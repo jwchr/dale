@@ -11,6 +11,13 @@ Earlier the same day: "every day use the boards to check all the buses to see if
 - The app's bus schedule data covers 163, 164, 165, 165T only (`scripts/build-gtfs.mjs` line 20). Route 166 is missing.
 - A local daily check (outside the repo) already compares the board with GPS for the early-morning window and writes a note. It proves the method; this plan moves it into the Worker so the app can show it.
 
+## One daily job, not two (overlap with #298)
+The Transit Trouble Tracker plan (#298, `docs/plans` on that PR, waiting on Neon h and the owner's card OK) already defines a daily corridor job for 163, 164, 165 and 165T: buses seen running, most at once, late buses, running totals, from the private journal census. This plan does not add a second job or second definitions:
+- "High today", "first seen", "last seen" and the running totals reuse #298's definitions and its daily job, extended to route 166 (its evidence filter is corridor-only today, `worker/history-evidence.ts`).
+- This plan adds only what #298 lacks: the live board view, the per-feed save numbers, "running now" and the intraday low, No GPS detected against the board and schedule, and the 3-of-7 "often missing" flag.
+- #298's public card shows no identifiers; these owner pages are the detailed private view of the same numbers.
+Build #298's daily job first (or together), then this plan's additions on top.
+
 ## Who can see it
 Both pages are owner only. The archive is private (D60, D84), and these pages read from it, so nothing here goes on a public no-key URL. The phone asks once for the owner key on a hidden "Owner data" entry, keeps it on that phone only, and sends it as the Authorization header. Without the key the pages do not appear. (New entry point: needs the owner's design OK, see Design check.)
 
@@ -41,8 +48,8 @@ Route section with a toggle: 166, 165, 164, 163 (165T inside 165, shown separate
 
 ## Data work (Worker)
 1. Add route 166 to the schedule build (`scripts/build-gtfs.mjs` default routes) and check the data file size stays reasonable.
-2. Per-route GPS counter: on each saved GPS poll, count distinct vehicles per route (163, 164, 165, 165T, 166) and keep a 5-minute series for today plus first/last seen, in the Durable Object's existing SQL storage. Small: about 288 rows a day per route.
-3. Nightly rollup (after the service day ends, about 4:30 AM): for each scheduled trip of the 5 routes, decide "GPS movement", "on the board, No GPS detected" or "neither", using the same rules as the daily check (bus number from the board, GPS within 10 minutes before to 30 minutes after the scheduled time, left the terminal = moved at least 0.5 km from it). Save one small JSON per day at `rollups/v1/<date>/routes.json` in R2 (private), plus a running all-time feed total at `rollups/v1/totals.json`.
+2. Per-route GPS counter (only "running now" and the intraday low; high, first and last seen come from #298): on each saved GPS poll, count distinct vehicles per route (163, 164, 165, 165T, 166) and keep a 5-minute series for today plus first/last seen, in the Durable Object's existing SQL storage. Small: about 288 rows a day per route.
+3. Nightly rollup, as a step of the #298 daily job (not a new cron): for each scheduled trip of the 5 routes, decide "GPS movement", "on the board, No GPS detected" or "neither", using the same rules as the daily check (bus number from the board, GPS within 10 minutes before to 30 minutes after the scheduled time, left the terminal = moved at least 0.5 km from it). Save one small JSON per day at `rollups/v1/<date>/routes.json` in R2 (private), plus a running all-time feed total at `rollups/v1/totals.json`.
 4. Owner endpoints, all behind the owner key, `cache-control: private, no-store`:
    - `/v1/owner/board?stop=PABT`: newest saved board for that stop today, its saved time, and the feed card numbers.
    - `/v1/owner/collection`: the feed list, totals, and the per-route numbers for today.
