@@ -154,8 +154,8 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
               const alarm = this.rideWake() === null && env.LIVE_GATES !== 'enabled' ? await ctx.storage.getAlarm() : null;
               this.historyAt = this.rideWake() !== null ? this.saved.historyAt ?? null : alarm !== null && alarm === this.midPositionsAt(clock()) ? null : alarm;
             }
-            // With collection off, an alarm runs only while a ride needs checking.
-            if (env.HISTORY_COLLECTION !== 'enabled' && this.rideWake() === null) {
+            // With collection off, an alarm runs only while a ride or live gates need checking; arm() keeps a gate alarm already set (Neon Nov28 f, #296).
+            if (env.HISTORY_COLLECTION !== 'enabled' && this.rideWake() === null && env.LIVE_GATES !== 'enabled') {
               if (await ctx.storage.getAlarm() !== null) await ctx.storage.deleteAlarm();
             } else await this.arm();
           } catch { this.collectionError = true; }

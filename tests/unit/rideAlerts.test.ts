@@ -726,6 +726,16 @@ describe('history collection with rides', () => {
     expect(collection).toMatchObject({ enabled: false, reason: 'disabled', alarmAt: null, wakeAt: h.alarmAt() });
   });
 
+  it('a restart with collection off keeps an imminent gate alarm instead of deleting and re-arming it (Neon Nov28 f, #296)', async () => {
+    const h = await harness({ collection: false, gates: true });
+    await h.api('/v1/collection');
+    const soon = h.now() + 5_000;
+    await h.ctx.storage.setAlarm(soon);
+    h.restart();
+    await h.api('/v1/collection');
+    expect(h.alarmAt()).toBe(soon);
+  });
+
   it('keeps the same upstream pacing, journal and alarm when collection is enabled', async () => {
     const plain = await run(false), riding = await run(true);
     expect(riding.calls).toEqual(plain.calls);
