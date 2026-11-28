@@ -55,9 +55,10 @@ export function createNormalizer(ds: Dataset) {
           if (trips.has(report.trip.tripId ?? '')) {
             diagnostics.knownTrips++;
             const reportedAt = skewed(seconds(report.timestamp), now);
-            // A timestamped report too old to count as live says nothing about today's trip, so it never hides fresh GPS as date-unknown (CodeRabbit, #323).
-            const stale = reportedAt !== undefined && now - reportedAt > LIVE_MAX_AGE_MS;
-            if (!report.trip.startDate && !stale && !resolveOmittedDate(ds, trips.get(report.trip.tripId!)!, reportedAt) && !output.unresolvedDateTrips!.includes(report.trip.tripId!)) output.unresolvedDateTrips!.push(report.trip.tripId!);
+            // A timestamped report too old to count as live, or too far ahead to be read as clock skew, says nothing about
+            // today's trip, so it never hides fresh GPS as date-unknown (CodeRabbit and Neon Nov28 f, #323).
+            const unusable = reportedAt !== undefined && (reportedAt > now || now - reportedAt > LIVE_MAX_AGE_MS);
+            if (!report.trip.startDate && !unusable && !resolveOmittedDate(ds, trips.get(report.trip.tripId!)!, reportedAt) && !output.unresolvedDateTrips!.includes(report.trip.tripId!)) output.unresolvedDateTrips!.push(report.trip.tripId!);
             if (!report.trip.startDate) diagnostics.missingServiceDates++;
             if (!seconds(report.timestamp)) diagnostics.missingObservationTimes++;
           }

@@ -100,6 +100,8 @@ describe('exact stop-specific upcoming arrivals', () => {
     expect(departureEvidence(b, b.items[0], NOW).kind).toBe('date-unknown');
     // The same report read five hours later is too old to be live, so it no longer hides the trip as date-unknown (CodeRabbit, #323).
     expect(normalize(binaryFeed([{ id: 'v', vehicle: vehicle({ trip: { tripId: 'T1', routeId: '10' }, timestamp: NOW / 1000 - 5 * 3600 }) }]), 'vehicles', NOW).unresolvedDateTrips).toEqual([]);
+    // A report dated hours ahead of the clock is rejected as a position, so it never hides the trip as date-unknown either (Neon Nov28 f, #323).
+    expect(normalize(binaryFeed([{ id: 'v', vehicle: vehicle({ trip: { tripId: 'T1', routeId: '10' }, timestamp: NOW / 1000 + 5 * 3600 }) }]), 'vehicles', NOW).unresolvedDateTrips).toEqual([]);
   });
   it('rejects incompatible/malformed/misbound response fields before rendering', () => {
     const b = batch();
