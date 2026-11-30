@@ -400,9 +400,12 @@ describe('BUSDV2 private raw archive', () => {
   it('sends nothing more in a poll once a sibling is rate limited', async () => {
     const h = harness(); h.answers.getVehicleLocations = c => c.fields.mode === 'BUS' ? new Response('', { status: 429 }) : Response.json({ synthetic: true });
     const r = result(await h.run());
-    // BUS and NLR start together on the two connections; nothing after them is sent.
-    expect(h.calls.map(c => c.method)).toEqual(['authenticateUser', 'getVehicleLocations', 'getVehicleLocations']);
-    expect(r.failures.filter(f => f.code === 'rate-limited').length).toBe(entries(r).length - 1);
+    // BUS vehicles and the next call start together on the two connections; nothing after them is sent.
+    expect(h.calls.map(c => c.method)).toHaveLength(3);
+    expect(h.calls.slice(0, 2).map(c => c.method)).toEqual(['authenticateUser', 'getVehicleLocations']);
+    const refused = entries(r).filter(e => e.status !== 'ok');
+    expect(refused.every(e => e.status === 'rate-limited')).toBe(true);
+    expect(r.failures.filter(f => f.code === 'rate-limited').length).toBe(refused.length);
   });
 
   it('starts nothing 12 seconds into its turn, so a slow NJ Transit cannot hold the live bus poll', async () => {
@@ -420,7 +423,7 @@ describe('BUSDV2 private raw archive', () => {
     vi.useFakeTimers();
     try {
       const h = harness(300, 60_000);
-      h.answers.getVehicleLocations = () => new Promise<Response>(() => {});
+      for (const m of ['getVehicleLocations', 'getLocations', 'getBusRoutes', 'getBusDV']) h.answers[m] = () => new Promise<Response>(() => {});
       const pending = h.run();
       let done = false; void pending.then(() => { done = true; });
       await vi.advanceTimersByTimeAsync(19_999); expect(done).toBe(false);
@@ -432,6 +435,35 @@ describe('BUSDV2 private raw archive', () => {
       expect(r.failures.length).toBe(entries(r).length);
       expect(r.failures.every(f => f.code === 'timed-out')).toBe(true);
     } finally { vi.useRealTimers(); }
+  });
+
+  it('sends boards before the rail vehicle calls, so four slow statewide answers cannot starve them (Nov 30, 2026)', async () => {
+    const h = harness();
+    let clock = NOW;
+    // Each vehicle answer takes 7 s, as the full statewide list did on Nov 30; boards answer at once.
+    h.answers.getVehicleLocations = () => { clock += 7_000; h.time(clock); return Response.json({ synthetic: true }); };
+    const r = result(await h.run());
+    const boards = entries(r).filter(e => e.method === 'getBusDV');
+    expect(boards.length).toBeGreaterThan(0);
+    expect(boards.every(e => e.status === 'ok')).toBe(true);
+    expect(entries(r).find(e => e.method === 'getVehicleLocations' && e.mode === 'BUS')!.status).toBe('ok');
+    // The 12 s start window closes after the second slow answer, so one rail vehicle call is never sent.
+    expect(entries(r).filter(e => e.method === 'getVehicleLocations' && e.status === 'timed-out').length).toBeGreaterThan(0);
+  });
+
+  it('asks a board that never started first on the next poll', async () => {
+    const h = harness();
+    await h.run(); // first poll fills the stop list
+    h.time(NOW + HISTORY_INTERVAL_MS);
+    const before = h.state.cursor;
+    let sent = 0;
+    h.answers.getBusDV = () => { if (++sent === 2) h.time(NOW + HISTORY_INTERVAL_MS + 12_000); return Response.json({ synthetic: true }); };
+    const r = result(await h.run());
+    const skipped = entries(r).filter(e => e.method === 'getBusDV' && e.status === 'timed-out');
+    expect(skipped.length).toBeGreaterThan(0);
+    const list = h.state.locations!;
+    expect(list[h.state.cursor]).toBe(skipped.map(e => e.stop!).sort((a, b) => list.indexOf(a) - list.indexOf(b)).find(
+      stop => list.indexOf(stop) >= before) ?? skipped[0]!.stop);
   });
 
   describe('vehicle coverage on the status page (statewide radius check)', () => {
