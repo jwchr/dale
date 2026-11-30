@@ -307,7 +307,7 @@ export class BusDvArchive {
     s.boardFraction = credit - Math.floor(credit);
     s.cursor = (cursor + boardCount) % locations.length;
     s.lastPollAt = now;
-    if (requests.at(-1)?.method === 'getTripStops') {
+    if (requests.some(r => r.method === 'getTripStops')) {
       // Spent before I/O like every other request: a trip is asked once, even if the answer fails.
       const ref = trips.queue.shift()!;
       trips.seen[tripKey(ref)] = now;
