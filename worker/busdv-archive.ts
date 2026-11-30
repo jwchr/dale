@@ -248,6 +248,13 @@ export class BusDvArchive {
       Math.floor(credit), remaining - mandatory);
     const cursor = s.cursor % locations.length;
     for (let n = 0; n < boardCount; n++) requests.push({ method: 'getBusDV', stop: locations[(cursor + n) % locations.length]! });
+    // Send order: bus vehicles, daily calls, boards, then the three rail vehicle calls. Since Nov 30, 2026
+    // NJ Transit answers every mode with the full statewide list (about 1.3 MB each at midday), so with
+    // two connections the four vehicle calls used up the 12 s start window and no board was ever sent.
+    // Rail vehicles go last: their answers repeated the bus list that day, and are small on a normal one.
+    const rank = (r: Request) => r.method === 'getVehicleLocations' ? (r.mode === 'BUS' ? 0 : 3)
+      : r.method === 'getBusDV' ? 2 : 1;
+    requests.sort((a, b) => rank(a) - rank(b));
     // The existing helper has a fixed 40,000 ceiling; the stricter check above is local.
     if (!reserveRequests(s.budget, requests.length + Number(mint), now)) return s.reason = 'request-ceiling';
     s.boardFraction = credit - Math.floor(credit);
@@ -275,6 +282,7 @@ export class BusDvArchive {
     if (this.clock() < (s.pauseUntil ?? 0)) { fail(undefined, 'rate-limited', false); return finish(); }
     this.collecting = true;
     const started = this.clock();
+    let unstarted: string | undefined;
     try {
       let authFailure: BusDvFailureCode | undefined;
       if (plan.mint) {
@@ -303,7 +311,11 @@ export class BusDvArchive {
         // The live bus poll waits for this turn, so a slow NJ Transit answer cannot hold it (Neon, #304):
         // nothing starts after ARCHIVE_START_MS, and nothing runs past ARCHIVE_TURN_MS.
         const elapsed = this.clock() - started;
-        if (elapsed >= ARCHIVE_START_MS) { fail(r, 'timed-out', false); return; }
+        if (elapsed >= ARCHIVE_START_MS) {
+          // A board that never started is asked first next poll instead of waiting a full rotation.
+          if (r.method === 'getBusDV' && unstarted === undefined) unstarted = r.stop;
+          fail(r, 'timed-out', false); return;
+        }
         const fields: Record<string, string> = { token };
         if (r.mode) fields.mode = r.mode;
         if (r.method === 'getVehicleLocations') Object.assign(fields, { lat: '40.2', lon: '-74.6', radius: STATEWIDE_RADIUS });
@@ -337,6 +349,10 @@ export class BusDvArchive {
           }
         } catch (error) { fail(r, failureCode(error)); }
       });
+      if (unstarted !== undefined) {
+        const locations = s.locations?.length ? s.locations : ['PABT'], at = locations.indexOf(unstarted);
+        if (at >= 0) s.cursor = at;
+      }
       if (entries.length) {
         entries.sort((a, b) => a.method.localeCompare(b.method) || (a.mode ?? a.stop ?? '').localeCompare(b.mode ?? b.stop ?? ''));
         const bytes = encode(JSON.stringify({ v: 1, source: 'NJ Transit BUSDV2', responses: entries }));
