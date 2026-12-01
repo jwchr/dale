@@ -32,10 +32,12 @@ dataChecks: {
   already kept) and River Line trips in the same poll's rail GTFS-RT getTripUpdates answer (route 16,
   decoded with the gtfs-realtime-bindings the Worker already uses). "During service hours" means the
   trip count is above 0. Flag `river-line-low` once cars stay under half of trips for 30 minutes.
-  Change from the issue: the issue says the archived static rail schedule; the Worker does not carry
-  that file (a weekly script saves it to R2), and NJ Transit's own live trip list is the same schedule
-  as it runs today. Before building, the Control Center's R2 reader confirms that route 16 trips appear
-  in saved rail getTripUpdates answers; if they do not, (d) waits and goes back to Jeff.
+  Checked Dec 1 (Control Center, 24 hourly saved rail getTripUpdates files, 7 PM Nov 29 to 6 PM Nov 30 ET):
+  River Line (route 16) appears in none of them, so NJ Transit's live trip list cannot be the yardstick.
+  The other way is the issue's own: the archived static rail schedule, which the Worker does not carry today
+  (a weekly script saves it to R2). That would mean a small River Line trips-per-half-hour table built from
+  the schedule at rollover and shipped with the Worker. **(d) waits for Jeff**: build it that way, or leave
+  (d) out. Checks (a), (b), (c) and (e) go ahead without it.
 - (e) Feed health. For every raw feed in `rawArchive.records`, mark `empty` (0 records),
   `unreadable` (the save step already counts `invalid-response`), `unchanged` (same bytes digest for
   longer than 3 times that feed's normal poll gap), or `no-answer` (no success for 3 poll gaps).
