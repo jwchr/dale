@@ -1,7 +1,7 @@
 import { qualifyEnabled } from './enabled-qualification.mjs';
 import { rollbackEnabled } from './enabled-rollback.mjs';
 import { isDeepStrictEqual } from 'node:util';
-import { preservationPins, requireEnabledResources, canonicalIdentity, observedCanonicalIdentity, readCanonicalBytes, readPreservedCanonical, readEnabledCheckpoint, readCollection, preservesEnabled, CODE_DEFERRAL_MS, waitForTransitionProgress, waitForRolloverProgress, waitForServedContext } from './enabled-continuity.mjs';
+import { preservationPins, requireEnabledResources, canonicalIdentity, observedCanonicalIdentity, readCanonicalBytes, readPreservedCanonical, readEnabledCheckpoint, readCollection, preservesEnabled, CODE_DEFERRAL_MS, waitForTransitionProgress, waitForRolloverProgress, waitForServedContext, alarmHealthy } from './enabled-continuity.mjs';
 import { rolloverCapacity } from './schedule-rollover.mjs';
 // Manual main-only deployment. Secret values and raw CLI/API errors never leave the runner.
 import { waitForReadiness } from './collection-readiness.mjs';
@@ -214,7 +214,7 @@ async function run() {
       || collection.archive.lastSuccessAt < deploymentStartedAt || !collection.scheduleContextStored) throw workerProofError('archive-readback-unverified');
   }
   if (!collection || collection.enabled !== (collectionMode === 'enabled') || collection.error
-    || (collectionMode === 'enabled' ? !Number.isSafeInteger(collection.alarmAt) || collection.alarmAt <= 0
+    || (collectionMode === 'enabled' ? !alarmHealthy(collection, Date.now())
       || collection.reason !== 'collecting' || !Number.isSafeInteger(collection.observations) || collection.observations <= 0
       : collection.alarmAt !== null)) throw workerProofError('collection-state-unverified');
   console.log('Worker deployed and canonical schedule verified. No credentials, tokens or raw responses logged.');
