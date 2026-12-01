@@ -8,10 +8,13 @@ const HOUR = 3_600_000, DAY = 24 * HOUR;
 export const BUSDV_REQUEST_LIMIT = 30_000;
 export const VEHICLE_MODES = ['BUS', 'NLR', 'HBLR', 'RL'] as const;
 // NJ Transit does not say what unit the radius is in. Live on Nov 26, 2026 (6:43 pm Eastern) a radius of 200
-// returned 0 vehicles in every mode while service was running, so it is likely feet. 528,000 is 100 miles in
+// returned 0 vehicles in every mode while service was running, so it is likely feet. The answer's VehicleDistanceMiles
+// is feet despite its name: in every saved record it is 5,280 times the miles from the request center (Control Center
+// and Dale checks, Nov 30, 2026), which supports feet for the radius too. 528,000 is 100 miles in
 // feet and reaches Cape May (about 89 miles) and High Point (about 77 miles) from the center; read as meters,
 // miles or km it reaches even farther. /v1/collection busDvCoverage shows whether it really covers the state.
 export const STATEWIDE_RADIUS = '528000';
+const FEET_PER_MILE = 5280;
 export const BUSDV_FEEDS = ['busdv-poll', 'busdv-getLocations', 'busdv-getBusRoutes'] as const;
 const BOARD_TARGET_MS = 15 * 60_000, TOKEN_AGE_MS = 23 * HOUR;
 const BOARD_MAX_BYTES = 2 * 1024 * 1024, OTHER_MAX_BYTES = 8 * 1024 * 1024;
@@ -44,13 +47,23 @@ export interface BusDvState {
   coverage?: Partial<Record<Mode, BusDvCoverage>>;
   /** Route 165 trips seen on boards and waiting for their stop list; `seen` keeps each trip to one ask a day. */
   trips?: { queue: (TripRef & { at: number })[]; seen: Record<string, number>; hour?: number; count?: number };
+  /** When each light rail mode last answered with the same list as BUS in the same poll (Neon Nov30 a). */
+  railSame?: Partial<Record<Mode, number>>;
+  /** Which repeating light rail mode is asked next, one a poll. */
+  railTurn?: number;
 }
 /** The three DVTrip fields getTripStops takes, copied exactly as the board sent them. */
 export interface TripRef { timing_point_id: string; sched_dep_time: string; internal_trip_number: string }
 const tripKey = (t: TripRef) => `${t.timing_point_id}|${t.sched_dep_time}|${t.internal_trip_number}`;
 /** How far one mode's last good vehicle answer reached: shows whether the statewide radius covers the state. */
 export interface BusDvCoverage {
-  at: number; vehicles: number; maxMiles: number | null;
+  /** vehicles counts each VehicleID once; rows is every record sent. NJ Transit repeated some vehicles on Nov 26 to 28,
+   *  sent each once from about 1:54 AM ET Nov 29, and since about 12:10 AM ET Nov 30 sends every vehicle about five times
+   *  (Control Center R2 recheck, Nov 30, 2026). maxMiles is real miles, converted from the feet NJ Transit sends. */
+  at: number; vehicles: number; rows?: number; maxMiles: number | null;
+  /** Light rail cars in the answer: a VehicleID and a VehicleRoute that are not plain numbers. In R2 only River Line
+   *  cars ("RvLN") look like that; buses have number IDs, and the few lettered bus IDs have number routes. */
+  railVehicles?: number;
   /** Rounded outward to 0.1 degree (about 11 km), so no exact vehicle position is published. */
   lat: [number, number] | null; lon: [number, number] | null;
 }
@@ -82,14 +95,21 @@ export function busDvCoverage(bytes: Uint8Array): Omit<BusDvCoverage, 'at'> | un
   let value: unknown;
   try { value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^\ufeff/, '')); } catch { return; }
   if (!Array.isArray(value)) return;
-  let vehicles = 0, maxMiles: number | null = null, lat: [number, number] | null = null, lon: [number, number] | null = null;
+  const ids = new Set<string>(), rail = new Set<string>();
+  let rows = 0, maxMiles: number | null = null, lat: [number, number] | null = null, lon: [number, number] | null = null;
   for (const row of value) {
     if (!row || typeof row !== 'object' || Array.isArray(row)) continue;
     const r = row as Record<string, unknown>;
     // Only rows that look like a vehicle count, so an error or note row does not raise the total (Neon Nov27 a).
     if (!('VehicleLat' in r || 'VehicleLong' in r || 'VehicleDistanceMiles' in r)) continue;
-    vehicles++;
-    const miles = coord(r.VehicleDistanceMiles, 0, 10_000), y = coord(r.VehicleLat, -90, 90), x = coord(r.VehicleLong, -180, 180);
+    rows++;
+    // A record with no VehicleID counts as its own vehicle, so a missing ID never hides one.
+    const id = r.VehicleID === undefined || r.VehicleID === null || r.VehicleID === '' ? `#${rows}` : String(r.VehicleID);
+    ids.add(id);
+    const route = typeof r.VehicleRoute === 'string' || typeof r.VehicleRoute === 'number' ? String(r.VehicleRoute).trim() : '';
+    if (route && !/^\d+$/.test(route) && !/^\d+$/.test(id) && !id.startsWith('#')) rail.add(id);
+    // VehicleDistanceMiles holds feet, not miles (see STATEWIDE_RADIUS), so it is divided by 5,280 here.
+    const feet = coord(r.VehicleDistanceMiles, 0, 10_000 * FEET_PER_MILE), miles = feet === undefined ? undefined : feet / FEET_PER_MILE, y = coord(r.VehicleLat, -90, 90), x = coord(r.VehicleLong, -180, 180);
     if (miles !== undefined) maxMiles = Math.max(maxMiles ?? 0, Math.ceil(miles));
     // 0,0 is a GPS with no fix, not a place in New Jersey, so it never widens the reach (Neon Nov27 a).
     if (y !== undefined && x !== undefined && !(y === 0 && x === 0)) {
@@ -97,12 +117,30 @@ export function busDvCoverage(bytes: Uint8Array): Omit<BusDvCoverage, 'at'> | un
       lon = [Math.min(lon?.[0] ?? Infinity, Math.floor(x * 10) / 10), Math.max(lon?.[1] ?? -Infinity, Math.ceil(x * 10) / 10)];
     }
   }
-  return { vehicles, maxMiles, lat, lon };
+  return { vehicles: ids.size, rows, railVehicles: rail.size, maxMiles, lat, lon };
+}
+/** Each record of a getVehicleLocations answer as exact JSON text; undefined unless the answer is a JSON array. */
+export function vehicleRecords(text: string): string[] | undefined {
+  let value: unknown;
+  try { value = JSON.parse(text.replace(/^\ufeff/, '')); } catch { return; }
+  return Array.isArray(value) ? value.map(row => JSON.stringify(row)) : undefined;
 }
 /** Totals for the public status page: counts and reach only, never the private state (it holds the token)
  *  and no map box, since anything public shows totals only (AGENTS.md; CodeRabbit, #324). */
+export interface BusDvCoverageTotals extends Pick<BusDvCoverage, 'at' | 'vehicles' | 'maxMiles'> {
+  rows?: number; railVehicles?: number;
+  /** Light rail modes only. 'same-as-bus': the last answer was exactly the BUS list; 'none': no light rail car in it.
+   *  Either one means Dale is not getting that line's own cars from this feed (Control Center check, Nov 30, 2026). */
+  lightRail?: 'ok' | 'same-as-bus' | 'none';
+}
 export const busDvCoverageStatus = (state: BusDvState | undefined) => state?.coverage
-  ? Object.fromEntries(Object.entries(state.coverage).filter(([, c]) => c).map(([mode, c]) => [mode, { at: c!.at, vehicles: c!.vehicles, maxMiles: c!.maxMiles }])) as Partial<Record<Mode, Pick<BusDvCoverage, 'at' | 'vehicles' | 'maxMiles'>>>
+  ? Object.fromEntries(Object.entries(state.coverage).filter(([, c]) => c).map(([mode, c]) => {
+    const totals: BusDvCoverageTotals = { at: c!.at, vehicles: c!.vehicles, maxMiles: c!.maxMiles };
+    if (c!.rows !== undefined) totals.rows = c!.rows;
+    if (c!.railVehicles !== undefined) totals.railVehicles = c!.railVehicles;
+    if (mode !== 'BUS' && c!.railVehicles !== undefined) totals.lightRail = state.railSame?.[mode as Mode] === c!.at ? 'same-as-bus' : c!.railVehicles ? 'ok' : 'none';
+    return [mode, totals];
+  })) as Partial<Record<Mode, BusDvCoverageTotals>>
   : null;
 
 /** A bad or partially malformed list must not silently remove previously discovered boards. */
@@ -263,7 +301,13 @@ export class BusDvArchive {
     const counts = Object.values(s.budget.hours);
     if (counts.some(n => !Number.isSafeInteger(n) || n < 0)) return s.reason = 'request-ceiling';
     const remaining = BUSDV_REQUEST_LIMIT - counts.reduce((a, b) => a + b, 0);
-    const requests: Request[] = VEHICLE_MODES.map(mode => ({ method: 'getVehicleLocations', mode }));
+    // A light rail mode whose last answer repeated the BUS list is asked one mode a poll, in turn, instead of
+    // all three: the skipped calls would only fetch the same BUS list again (Neon Nov30 a). Each is still
+    // asked every third poll, so rail answers come back within about 90 seconds once NJ Transit fixes it.
+    const repeating = VEHICLE_MODES.filter(mode => mode !== 'BUS' && now - (s.railSame?.[mode] ?? -Infinity) < HOUR);
+    const railAsk = repeating.length ? repeating[(s.railTurn ?? 0) % repeating.length] : undefined;
+    const requests: Request[] = VEHICLE_MODES.filter(mode => !repeating.includes(mode) || mode === railAsk)
+      .map(mode => ({ method: 'getVehicleLocations', mode }));
     for (const method of ['getLocations', 'getBusRoutes'] as const) for (const mode of VEHICLE_MODES) {
       const key: DailyKey = `${method}:${mode}`;
       if (now - (s.ok[key] ?? -Infinity) >= DAY && now - (s.tried[key] ?? -Infinity) >= HOUR) requests.push({ method, mode });
@@ -299,10 +343,11 @@ export class BusDvArchive {
       requests.push({ method: 'getTripStops', trip: { timing_point_id: trip.timing_point_id,
         sched_dep_time: trip.sched_dep_time, internal_trip_number: trip.internal_trip_number } });
     }
-    // Send order: bus vehicles, daily calls, boards, the route 165 stop list, then the three rail vehicle calls. Since Nov 30, 2026
-    // NJ Transit answers every mode with the full statewide list (about 1.3 MB each at midday), so with
-    // two connections the four vehicle calls used up the 12 s start window and no board was ever sent.
-    // Rail vehicles go last: their answers repeated the bus list that day, and are small on a normal one.
+    // Send order: bus vehicles, daily calls, boards, the route 165 stop list, then the light rail vehicle calls. On Nov 30, 2026
+    // the answers grew to about 1.3 MB each at midday (every vehicle sent about five times since about 12:10 AM ET), so with two connections
+    // the four vehicle calls used up the 12 s start window and no board was ever sent. The HBLR and NLR modes have
+    // answered with the BUS list since at least Nov 28, and no HBLR or NLR car was ever saved from this feed; the River Line
+    // mode does hold River Line cars, but BUS holds them too (Control Center R2 check, Nov 30). Light rail goes last.
     const rank = (r: Request) => r.method === 'getVehicleLocations' ? (r.mode === 'BUS' ? 0 : 3)
       : r.method === 'getBusDV' || r.method === 'getTripStops' ? 2 : 1;
     requests.sort((a, b) => rank(a) - rank(b));
@@ -317,6 +362,7 @@ export class BusDvArchive {
       trips.seen[tripKey(ref)] = now;
       trips.count = (trips.count ?? 0) + 1;
     }
+    if (railAsk) s.railTurn = ((s.railTurn ?? 0) + 1) % 6; // 6 divides evenly by 1, 2 or 3 repeating modes
     if (mint) s.mints.push(now);
     for (const r of requests) if (r.method === 'getLocations' || r.method === 'getBusRoutes') s.tried[`${r.method}:${r.mode!}`] = now;
     return { id: s.pending = ++s.sequence, at: now, mint, requests };
@@ -350,7 +396,7 @@ export class BusDvArchive {
     if (this.clock() < (s.pauseUntil ?? 0)) { fail(undefined, 'rate-limited', false); return finish(); }
     this.collecting = true;
     const started = this.clock();
-    let unstarted: string | undefined;
+    let unstarted: string | undefined, notSent = 0;
     try {
       let authFailure: BusDvFailureCode | undefined;
       if (plan.mint) {
@@ -373,16 +419,16 @@ export class BusDvArchive {
       // nothing retries inside this poll, and a rate limit blocks every subsequent poll for 1 h.
       // Two at a time: RailData takes two more, leaving rail GTFS-RT and R2 the rest of the Worker's 6.
       await inPool(plan.requests, ARCHIVE_CONNECTIONS, async r => {
-        if (authFailure || !token) { fail(r, authFailure ?? 'access-denied'); return; }
+        if (authFailure || !token) { notSent++; fail(r, authFailure ?? 'access-denied'); return; }
         // A rate limit from a sibling stops the rest of this poll too (Neon, #304).
-        if (this.clock() < (s.pauseUntil ?? 0)) { fail(r, 'rate-limited', false); return; }
+        if (this.clock() < (s.pauseUntil ?? 0)) { notSent++; fail(r, 'rate-limited', false); return; }
         // The live bus poll waits for this turn, so a slow NJ Transit answer cannot hold it (Neon, #304):
         // nothing starts after ARCHIVE_START_MS, and nothing runs past ARCHIVE_TURN_MS.
         const elapsed = this.clock() - started;
         if (elapsed >= ARCHIVE_START_MS) {
           // A board that never started is asked first next poll instead of waiting a full rotation.
           if (r.method === 'getBusDV' && unstarted === undefined) unstarted = r.stop;
-          fail(r, 'timed-out', false); return;
+          notSent++; fail(r, 'timed-out', false); return;
         }
         const fields: Record<string, string> = { token };
         if (r.mode) fields.mode = r.mode;
@@ -419,6 +465,22 @@ export class BusDvArchive {
           }
         } catch (error) { fail(r, failureCode(error)); }
       });
+      // A call that was never sent gives its reservation back; one that started counts, answered or not (Neon Nov30 a).
+      const hour = String(Math.floor(plan.at / HOUR));
+      if (notSent && s.budget.hours[hour] !== undefined) s.budget.hours[hour] = Math.max(0, s.budget.hours[hour]! - notSent);
+      // A light rail mode is marked repeating only when its answer holds exactly the same vehicle records, field for
+      // field, in the same poll's BUS answer, so skipping it later loses no record that BUS does not also hold.
+      // Rough coverage numbers are not enough: different answers can share them (Codex, #341).
+      const busEntry = entries.find(e => e.method === 'getVehicleLocations' && e.mode === 'BUS' && e.status === 'ok');
+      const busRows = busEntry?.text === undefined ? undefined : vehicleRecords(busEntry.text);
+      const busSet = busRows?.length ? new Set(busRows) : undefined;
+      for (const e of entries) if (e.method === 'getVehicleLocations' && e.mode !== 'BUS' && e.status === 'ok') {
+        const rows = e.text === undefined ? undefined : vehicleRecords(e.text);
+        // The whole list must match, not just fit inside BUS: a rail mode that recovers and returns its own
+        // smaller list goes back to every poll (Greptile, #341).
+        const same = !!busSet && !!rows?.length && new Set(rows).size === busSet.size && rows.every(row => busSet.has(row));
+        if (same) (s.railSame ??= {})[e.mode!] = e.receivedAt; else if (s.railSame) delete s.railSame[e.mode!];
+      }
       if (unstarted !== undefined) {
         // Same combined bus + light rail list as prepare(), so a skipped rail board goes first next poll (Codex, Greptile on #329).
         const at = boardLocations(s).indexOf(unstarted);

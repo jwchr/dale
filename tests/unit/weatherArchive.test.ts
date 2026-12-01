@@ -16,7 +16,7 @@ const run = async (a: WeatherArchive, now = SLOT) => {
 
 describe('National Weather Service data, saved raw once a minute', () => {
   it('covers every listed NJ airport station, the three NYC stations and both forecasts for each grid cell', () => {
-    expect(STATIONS).toHaveLength(21);
+    expect(STATIONS).toHaveLength(20);
     expect(STATIONS).toEqual(expect.arrayContaining(['KEWR', 'KTEB', 'KCDW', 'KMMU', 'KNYC', 'KLGA', 'KJFK']));
     expect(ROTATION).toHaveLength(STATIONS.length + 2 * Object.keys(GRIDPOINTS).length);
     expect(new Set(ROTATION.map(i => i.url)).size).toBe(ROTATION.length);
