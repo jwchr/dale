@@ -146,6 +146,10 @@ describe('enabled collector preservation without migration or mutation', () => {
     const stuck = replies([running]);
     await expect(readEnabledCheckpoint(env, ds.meta.feedVersion, { net: stuck.net, clock: () => NOW, sleep })).rejects.toThrow();
     expect(stuck.calls()).toBe(ALARM_REREAD_ATTEMPTS);
+    // A poll can run 14 s of a 30 s interval (live, Nov 30, 2026): the re-reads must outlast one whole interval.
+    expect((ALARM_REREAD_ATTEMPTS - 1) * ALARM_REREAD_MS).toBeGreaterThanOrEqual(30_000);
+    const longPoll = replies([...Array(7).fill(running), collection()]);
+    await expect(readEnabledCheckpoint(env, ds.meta.feedVersion, { net: longPoll.net, clock: () => NOW, sleep })).resolves.toMatchObject({ alarmAt: NOW + 30000 });
     const stale = replies([{ ...collection(), stale: true }, collection()]);
     await expect(readEnabledCheckpoint(env, ds.meta.feedVersion, { net: stale.net, clock: () => NOW, sleep })).rejects.toThrow();
     expect(stale.calls()).toBe(1);
