@@ -3,6 +3,7 @@ import type { HistoryArchive, HistoryBucket } from './history-archive';
 import type { RegionFilter } from './region-raw';
 import { countJson, type RecordCount } from './record-count';
 import { inPool } from './pool';
+import { FEED_RULES, isCheckFeed, type FeedAnswers, type TimedCount } from './data-checks';
 
 // Alerts are saved raw only (D84: "All the data, save all the data."); nothing in Dale reads them yet.
 export type RawFeed = 'getVehiclePositions' | 'getTripUpdates' | 'getAlerts' | 'rail-getVehiclePositions' | 'rail-getTripUpdates' | 'rail-getAlerts'
@@ -24,6 +25,17 @@ export interface RawResponse { feed: RawFeed; bytes: Uint8Array<ArrayBuffer>; re
    *  answer counts as done only here, so one the archive could not take is asked again in an hour, not a
    *  day (CodeRabbit, #324). Not called for an answer dropped for a full queue, a secret or no budget. */
   onAccepted?: () => void }
+/** In-memory diagnostics for one capture. Only aggregated check state is persisted. */
+export interface RawCheckPoll { answers: FeedAnswers; positions: TimedCount[] }
+export function noteRawCheckFailure(checks: RawCheckPoll, stream: string, code: string, at: number) {
+  try {
+    if (!isCheckFeed(stream) || checks.answers[stream]?.invalid) return;
+    const answer = { at, records: null };
+    if (code === 'invalid-response') checks.answers[stream] = { ...answer, invalid: true };
+    else if (code === 'empty-response') checks.answers[stream] = { ...answer, emptyBody: true };
+    else if (!checks.answers[stream]) checks.answers[stream] = { ...answer, missed: true };
+  } catch { /* Archive failure counts are independent of the diagnostics. */ }
+}
 interface Counts { count: number; rawBytes: number; gzipBytes: number; identical: number }
 interface Manifest extends Counts {
   v: 1; feed: RawFeed; receivedAt: number; sha256: string; gzipSHA256: string;
@@ -78,11 +90,21 @@ async function bounded<T>(task: Promise<T>): Promise<T> {
   finally { clearTimeout(timer); }
 }
 /** One decode gives the header time and the entity count, so a large bus feed is not decoded twice. */
-function decodeFeed(bytes: Uint8Array): { timestamp: number | null; entities: number | null } {
+function decodeFeed(bytes: Uint8Array) {
   try {
     const message = bindings.transit_realtime.FeedMessage.decode(bytes), value = Number(message.header.timestamp);
-    return { timestamp: Number.isSafeInteger(value) && value > 0 ? value : null, entities: message.entity.length };
+    return { timestamp: Number.isSafeInteger(value) && value > 0 ? value : null, entities: message.entity };
   } catch { return { timestamp: null, entities: null }; }
+}
+
+async function entriesDigest(entities: bindings.transit_realtime.IFeedEntity[]) {
+  const ordered = [...entities].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  const [first] = ordered;
+  if (!first) return;
+  const entity = bindings.transit_realtime.FeedEntity;
+  const writer = entity.encodeDelimited(first);
+  for (let i = 1; i < ordered.length; i++) entity.encode(ordered[i]!, writer.fork()).ldelim();
+  return (await hash(new Uint8Array(writer.finish()))).slice(0, 16);
 }
 /** Exact known secrets are rejected, never redacted: redaction would alter the original evidence. */
 /** Searches the bytes directly: decoding a 32 MiB response into a string for each poll would
@@ -187,7 +209,7 @@ export class RawArchive {
       hoursUTC: Object.values(this.state.ledgers), records: this.state.records ?? {} };
   }
   /** Fixed codes only, never upstream error text. Oversized streams have no saved/truncated original. */
-  recordFailure(feed: RawFeed, code: string, at: number) {
+  recordFailure(feed: RawFeed, code: string, at: number, checks?: RawCheckPoll, stream: string = feed, emptyBody?: true) {
     const safe = ['response-too-large', 'request-ceiling', 'authentication-cooldown', 'sql-write-budget', 'access-denied', 'rate-limited', 'http-error', 'empty-response',
       'timed-out', 'network-error', 'invalid-token', 'invalid-response', 'redirect-refused', 'configuration-missing', 'token-limit'].includes(code) ? code : 'unknown-error';
     const h = hour(at), ledger = this.state.ledgers[h] ??= { hour: h, feeds: {} };
@@ -195,11 +217,13 @@ export class RawArchive {
     events[safe] = (events[safe] ?? 0) + 1;
     this.state.sourceErrors = (this.state.sourceErrors ?? 0) + 1;
     if (safe === 'response-too-large') this.state.missing++;
+    if (checks) noteRawCheckFailure(checks, stream, emptyBody ? 'empty-response' : safe, at);
   }
-  async capture(responses: RawResponse[], now: number, secrets: string[]): Promise<void> {
+  async capture(responses: RawResponse[], now: number, secrets: string[], checks?: RawCheckPoll): Promise<void> {
     const failuresBefore = this.state.failures, blockedBefore = this.state.blockedSecrets;
     // Stage receipt comparisons until credit and recovery allow the new intents to commit.
     const last = { ...this.state.last }, lastAt = { ...this.state.lastAt }, records = { ...this.state.records };
+    const observed: RawCheckPoll = { answers: {}, positions: [] };
     // Prepare bounded originals independently; a bad/failed feed never prevents the other.
     const prepared: { item: Pending; gzip: Uint8Array<ArrayBuffer>; gzipSum: ArrayBuffer; response: RawResponse }[] = [];
     for (const response of responses) {
@@ -220,7 +244,21 @@ export class RawArchive {
           upstreamHeaderTimestamp: feedInfo ? feedInfo.timestamp : null, ...(response.filtered ? { filtered: response.filtered } : {}),
           ...(response.label ? { label: response.label } : {}) };
         last[stream] = sha256; lastAt[stream] = response.receivedAt;
-        const counted = feedInfo ? { [stream]: { at: response.receivedAt, records: feedInfo.entities } } : countJson(stream, response.bytes, response.receivedAt);
+        const invalid = new Set<string>(), jsonEntries = new Map<string, string>();
+        const observe = checks ? {
+          invalid: (key: string) => { invalid.add(key); },
+          entries: (key: string) => {
+            if (!isCheckFeed(key) || !('digest' in FEED_RULES[key])) return;
+            return (entries: unknown[]) => {
+              try {
+                if (entries.length) jsonEntries.set(key, JSON.stringify(entries.map(entry => JSON.stringify(entry)).sort()));
+              } catch { /* A digest is optional for recording. */ }
+            };
+          },
+        } : undefined;
+        const counted: Record<string, RecordCount> = feedInfo
+          ? { [stream]: { at: response.receivedAt, records: feedInfo.entities?.length ?? null, ...(!response.bytes.byteLength ? { emptyBody: true } : {}) } }
+          : countJson(stream, response.bytes, response.receivedAt, observe);
         // A readable bundle's per-answer counts replace an older whole-bundle count (Neon Nov27 a). A readable
         // empty bundle also clears older per-answer counts, so no old number stays beside its 0; an unreadable
         // one keeps them, with their own times, since it says nothing about its parts (Neon Nov27 b).
@@ -228,6 +266,27 @@ export class RawArchive {
         else if (counted[stream]!.records === 0) for (const key of Object.keys(records)) if (key.startsWith(`${stream}/`)) delete records[key];
         Object.assign(records, counted);
         prepared.push({ gzipSum, item: { key: `raw/v1/${new Date(response.receivedAt).toISOString().slice(0, 10)}/${response.feed}/${response.receivedAt}-${response.label ? `${response.label}-` : ''}${sha256}.${isJson(response.feed) ? 'json' : 'pb'}.gz`, manifest }, gzip, response });
+        if (checks) try {
+          const at = response.receivedAt;
+          if (response.feed === 'getVehiclePositions' && feedInfo?.entities) observed.positions.push({ at,
+            count: response.filtered?.entities ?? feedInfo.entities.length });
+          if (!(stream in counted) && isCheckFeed(stream) && Object.values(counted).some(c => c.answers !== c.failed)) {
+            observed.answers[stream] = { at, records: 1 };
+          }
+          for (const [key, count] of Object.entries(counted)) {
+            if (isCheckFeed(key) && (invalid.has(key) || count.answers === undefined || count.answers !== count.failed)) {
+              observed.answers[key] = { at, records: response.filtered?.entities ?? count.records, emptyBody: invalid.has(key) ? undefined : count.emptyBody, tooLarge: count.tooLarge,
+                invalid: invalid.has(key) ? true : undefined };
+              const entries = jsonEntries.get(key);
+              if (entries !== undefined) observed.answers[key]!.digest = (await hash(encode(entries))).slice(0, 16);
+            }
+          }
+          if (isCheckFeed(stream) && 'digest' in FEED_RULES[stream] && feedInfo?.entities) {
+            const answer = observed.answers[stream];
+            if (answer) answer.digest = await entriesDigest(response.filtered && response.sourceBytes
+              ? decodeFeed(response.sourceBytes).entities ?? [] : feedInfo.entities);
+          }
+        } catch { /* Diagnostics never reject an original. */ }
       } catch { this.state.failures++; }
     }
     // Recovery runs first and buys no new bytes: each original's manifest was reserved when it
@@ -284,6 +343,14 @@ export class RawArchive {
     if (admitted) {
       this.state.last = last; this.state.lastAt = lastAt; this.state.records = records;
       this.state.pending.push(...prepared.map(p => p.item));
+      if (checks) try {
+        for (const [key, answer] of Object.entries(observed.answers)) if (isCheckFeed(key)) {
+          // A malformed saved answer can also have an invalid-response event. Count the poll once.
+          const event = checks.answers[key];
+          checks.answers[key] = event?.invalid && !answer!.tooLarge ? { ...answer!, invalid: true } : answer;
+        }
+        checks.positions.push(...observed.positions);
+      } catch { /* Diagnostics never prevent the archive checkpoint. */ }
     }
     await this.checkpoint();
     if (admitted) for (const p of prepared) p.response.onAccepted?.();

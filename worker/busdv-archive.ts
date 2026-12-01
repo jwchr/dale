@@ -33,6 +33,9 @@ const CODES: readonly string[] = ['configuration-missing', 'token-limit', 'acces
   'http-error', 'response-too-large', 'timed-out', 'network-error', 'invalid-response', 'request-ceiling'];
 const failureCode = (error: unknown): BusDvFailureCode => error instanceof NjtError && CODES.includes(error.code)
   ? error.code as BusDvFailureCode : 'network-error';
+class BusDvEmptyBody extends NjtError {
+  constructor() { super('invalid-response'); }
+}
 
 export interface BusDvState {
   budget: RequestBudget; cursor: number; locations?: string[];
@@ -124,7 +127,7 @@ export const newBusDvState = (): BusDvState => ({ budget: { hours: {} }, cursor:
 interface Request { method: Exclude<Method, 'authenticateUser'>; mode?: Mode; stop?: string; trip?: TripRef }
 export interface BusDvPlan { id: number; at: number; mint: boolean; requests: Request[]; refusal?: BusDvFailureCode }
 export interface BusDvFailure {
-  feed: `busdv-${Method}` | 'busdv-poll'; code: BusDvFailureCode; at: number; mode?: Mode; stop?: string;
+  feed: `busdv-${Method}` | 'busdv-poll'; code: BusDvFailureCode; at: number; mode?: Mode; stop?: string; emptyBody?: true;
 }
 type LocalResponse = Omit<RawResponse, 'feed'> & { feed: typeof BUSDV_FEEDS[number]; label?: Mode };
 /** RawFeed integration is deliberately confined to the return boundary until its union is extended. */
@@ -285,7 +288,7 @@ async function request(method: Method, fields: Record<string, string>, maxBytes:
       throw new NjtError(response.status === 401 || response.status === 403 ? 'access-denied'
         : response.status === 429 ? 'rate-limited' : 'http-error');
     }
-    if (!response.body) throw new NjtError('invalid-response');
+    if (!response.body) throw new BusDvEmptyBody();
     const reader = response.body.getReader(), chunks: Uint8Array[] = [];
     const cancel = () => { void reader.cancel().catch(() => {}); };
     ctl.signal.addEventListener('abort', cancel, { once: true });
@@ -301,7 +304,7 @@ async function request(method: Method, fields: Record<string, string>, maxBytes:
       }
     } finally { ctl.signal.removeEventListener('abort', cancel); reader.releaseLock(); }
     if (ctl.signal.aborted) throw new NjtError('timed-out');
-    if (!size) throw new NjtError('invalid-response');
+    if (!size) throw new BusDvEmptyBody();
     const bytes = new Uint8Array(size); let at = 0;
     for (const chunk of chunks) { bytes.set(chunk, at); at += chunk.byteLength; }
     const code = errorBody(bytes);
@@ -442,9 +445,9 @@ export class BusDvArchive {
     const s = this.state, responses: LocalResponse[] = [], failures: BusDvFailure[] = [], entries: Entry[] = [];
     const secrets = new Set([this.credentials.NJT_API_USERNAME, this.credentials.NJT_API_PASSWORD, s.token?.value ?? ''].filter(Boolean));
     const finish = () => ({ responses: responses as unknown as BusDvResponse[], failures, secrets: [...secrets] });
-    const fail = (r: Request | undefined, code: BusDvFailureCode, updateState = true) => {
+    const fail = (r: Request | undefined, code: BusDvFailureCode, updateState = true, emptyBody = false) => {
       failures.push({ feed: r ? `busdv-${r.method}` : 'busdv-poll', code, at: this.clock(),
-        ...(r?.mode ? { mode: r.mode } : {}), ...(r?.stop ? { stop: r.stop } : {}) });
+        ...(r?.mode ? { mode: r.mode } : {}), ...(r?.stop ? { stop: r.stop } : {}), ...(emptyBody ? { emptyBody: true } : {}) });
       if (r) entries.push({ ...r, receivedAt: this.clock(), status: code });
       if (updateState && code === 'access-denied') delete s.token;
       if (updateState && code === 'rate-limited') s.pauseUntil = Math.max(s.pauseUntil ?? 0, this.clock() + HOUR);
@@ -525,7 +528,7 @@ export class BusDvArchive {
             const coverage = r.method === 'getVehicleLocations' ? busDvCoverage(bytes) : undefined;
             if (coverage) (s.coverage ??= {})[r.mode!] = { at: receivedAt, ...coverage };
           }
-        } catch (error) { fail(r, failureCode(error)); }
+        } catch (error) { fail(r, failureCode(error), true, error instanceof BusDvEmptyBody); }
       });
       // A call that was never sent gives its reservation back; one that started counts, answered or not (Neon Nov30 a).
       const hour = String(Math.floor(plan.at / HOUR));

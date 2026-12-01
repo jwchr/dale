@@ -1,0 +1,10 @@
+trip_id,arrival_time,departure_time,stop_id,stop_sequence
+overnight,24:20:00,24:20:00,second,3
+overnight,23:40:00,23:45:00,first,1
+overnight,,,middle,2
+day-trip,10:00:00,10:00:00,first,1
+day-trip,10:30:00,10:31:00,second,2
+fall-trip,00:45:00,00:45:00,first,1
+fall-trip,01:00:00,01:00:00,second,2
+other-trip,10:00:00,10:00:00,first,1
+other-trip,12:00:00,12:00:00,second,2

@@ -133,7 +133,7 @@ export class TrafficArchive {
    *  ARCHIVE_TURN_MS after `started`. Weather follows with the same `started`, so none starts after
    *  TRAFFIC_START_MS, and once a server times out the rest of its feeds wait for the next minute: one hung
    *  server can never use up the turn for the other servers and the weather (Neon Nov26 g, #314). */
-  async collect(slot: number, started = this.clock()): Promise<{ responses: RawResponse[]; failures: { feed: RawFeed; code: string; at: number }[]; secrets: string[] }> {
+  async collect(slot: number, started = this.clock(), observeFailure?: (stream: string, code: string, at: number) => void): Promise<{ responses: RawResponse[]; failures: { feed: RawFeed; code: string; at: number }[]; secrets: string[] }> {
     const entries: Entry[] = [], failures: { feed: RawFeed; code: string; at: number }[] = [], hung = new Set<string>();
     for (const source of dueSources(slot)) {
       const { feed, url: build, shape } = TRAFFIC_SOURCES[source] as Source, url = build(slot), host = new URL(url).host;
@@ -146,6 +146,7 @@ export class TrafficArchive {
         const code = safeNjtFailure(error), at = this.clock();
         if (code === 'timed-out') hung.add(host);
         failures.push({ feed, code, at });
+        try { observeFailure?.(`traffic-poll/${source}`, code, at); } catch { /* Diagnostics only. */ }
         entries.push({ source, url, receivedAt: at, status: code });
       }
     }
