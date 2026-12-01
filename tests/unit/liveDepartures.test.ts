@@ -22,6 +22,15 @@ describe('exact stop-specific upcoming arrivals', () => {
     const noGps = { ...b, vehicles: { state: 'unavailable' as const } };
     expect(departureEvidence(noGps, item, NOW).kind).toBe('live');
   });
+  it('a stale copy of a trip update next to a fresh one does not make the trip ambiguous or hide its GPS (Neon DEEP Nov 26)', () => {
+    const u = updates(), fresh = u.updates[0]!;
+    u.updates.push({ ...fresh, observedAt: NOW - 10 * 60_000, cancelled: true });
+    const item = summarizeDepartures(ds, [q], positions(), u, NOW)[0]!;
+    expect(item.problem).toBeUndefined();
+    expect(item.gps).toBeDefined();
+    expect(item.cancelledAt).toBeUndefined();
+    expect(item.updatedAt).toBe(fresh.observedAt);
+  });
   it('uses an explicit street-stop arrival when no departure is available, but never treats PABT staging as a departure', () => {
     const u = updates({ stopTimeUpdate: [{ stopId: '2', arrival: { time: NOW / 1000 + 300 } }] });
     const b = { ...batch(), items: summarizeDepartures(ds, [q], positions(), u, NOW) };
@@ -82,12 +91,21 @@ describe('exact stop-specific upcoming arrivals', () => {
     expect(departureEvidence(duplicates, duplicates.items[0], NOW).kind).toBe('ambiguous');
   });
   it('explains an actually observed unresolved trip date without inferring today', () => {
-    // 2:20 AM: outside every active day's window for the 7:00 AM trip, so no date fits.
-    const v = normalize(binaryFeed([{ id: 'v', vehicle: vehicle({ trip: { tripId: 'T1', routeId: '10' }, timestamp: NOW / 1000 - 5 * 3600 }) }]), 'vehicles', NOW);
+    // A fresh report at 2:20 AM: outside every active day's window for the 7:00 AM trip, so no date fits.
+    const early = NOW - 5 * 3600_000 + 5_000;
+    const v = normalize(binaryFeed([{ id: 'v', vehicle: vehicle({ trip: { tripId: 'T1', routeId: '10' }, timestamp: NOW / 1000 - 5 * 3600 }) }], { timestamp: NOW / 1000 - 5 * 3600 }), 'vehicles', early);
     expect(v.observations).toEqual([]);
     expect(v.unresolvedDateTrips).toEqual(['T1']);
     const u = { ...updates(), updates: [] }, b = { ...batch(), items: summarizeDepartures(ds,[q], v, u, NOW) };
     expect(departureEvidence(b, b.items[0], NOW).kind).toBe('date-unknown');
+    // The same report read five hours later is too old to be live, so it no longer hides the trip as date-unknown (CodeRabbit, #323).
+    expect(normalize(binaryFeed([{ id: 'v', vehicle: vehicle({ trip: { tripId: 'T1', routeId: '10' }, timestamp: NOW / 1000 - 5 * 3600 }) }]), 'vehicles', NOW).unresolvedDateTrips).toEqual([]);
+    // A report dated hours ahead of the clock is rejected as a position, so it never hides the trip as date-unknown either (Neon Nov28 f, #323).
+    expect(normalize(binaryFeed([{ id: 'v', vehicle: vehicle({ trip: { tripId: 'T1', routeId: '10' }, timestamp: NOW / 1000 + 5 * 3600 }) }]), 'vehicles', NOW).unresolvedDateTrips).toEqual([]);
+    // An undated cancellation ten minutes old in a fresh feed does not hide the trip either; a fresh one still does (Greptile, #323).
+    const cancel = (ageS: number) => normalize(binaryFeed([{ id: 'u', tripUpdate: update({ trip: { tripId: 'T1', routeId: '10', scheduleRelationship: 3 }, timestamp: NOW / 1000 - ageS }) }]), 'updates', NOW).unresolvedDateTrips;
+    expect(cancel(600)).toEqual([]);
+    expect(cancel(30)).toEqual(['T1']);
   });
   it('rejects incompatible/malformed/misbound response fields before rendering', () => {
     const b = batch();
