@@ -22,6 +22,7 @@ import { BackupDeadlines } from './BackupDeadlines';
 import type { RescueOption } from '../domain/rescue';
 import { RideMode } from './RideMode';
 import { ShareUpdate } from './ShareUpdate';
+import { LockConflict } from './FollowBus';
 import { useScreenWakeLock } from './useScreenWakeLock';
 
 const terminalLock = (session: BusSession) => ['needs_confirmation', 'cancelled', 'ended'].includes(session.lock.status) || ['ended', 'left'].includes(session.phase);
@@ -45,10 +46,11 @@ interface Props {
   onOpenBackup: (o: RescueOption) => void;
   onAlternatives: () => void;
   onPenn: () => void;
+  followControls?: ReactNode;
 }
 
 /** The view accepts evidence; it never polls NJ Transit or requests the rider's location. */
-export function BusLockPanel({ ds, session, alightIndex, now, t, lang, keepAwake, onKeepAwake, onEvent, onAdvanceDemo, onUnlock, gateText, badge, onOpenBackup, onAlternatives, onPenn }: Props) {
+export function BusLockPanel({ ds, session, alightIndex, now, t, lang, keepAwake, onKeepAwake, onEvent, onAdvanceDemo, onUnlock, gateText, badge, onOpenBackup, onAlternatives, onPenn, followControls }: Props) {
   const b = t.busLock;
   const { departure: dep, lock } = session;
   const heading = useRef<HTMLHeadingElement>(null);
@@ -64,17 +66,17 @@ export function BusLockPanel({ ds, session, alightIndex, now, t, lang, keepAwake
   const last = lock.last;
   const lastRecord = session.history.slice().reverse().find((p) => p.vehicleId === last?.vehicleId && p.observedAt === last?.observedAt);
   const geometry = useRouteGeometry(ds, liveApiUrl(import.meta.env.VITE_LIVE_API_URL));
-  const routeDistance = lastRecord?.source === 'official' && !session.stopChanges?.indices.length && !terminalLock(session) ? reportedRouteDistance(ds, geometry, dep.tripId, dep.serviceDate,
+  const routeDistance = dep.stopIndex !== null && lastRecord?.source === 'official' && !session.stopChanges?.indices.length && !terminalLock(session) ? reportedRouteDistance(ds, geometry, dep.tripId, dep.serviceDate,
     session.phase === 'onboard' ? alightIndex : dep.stopIndex, last, now, lastRecord.receivedAt, lock.vehicleId) : undefined;
   if (routeDistance && lock.status !== 'tracked') routeDistance.stale = true;
   const date = dep.serviceDate;
   const dateText = lang === 'es' ? `${+date.slice(6, 8)}/${+date.slice(4, 6)}/${date.slice(0, 4)}` : `${+date.slice(4, 6)}/${+date.slice(6, 8)}/${date.slice(0, 4)}`;
   const minutesPast = Math.max(0, Math.floor((now - dep.departs) / 60_000));
   const terminal = session.phase === 'left' || session.phase === 'ended';
-  const passed = session.reports.some((report) => report.kind === 'passed_without_stopping');
+  const passed = session.reports.some((report) => report.kind === 'passed_without_stopping' && report.stopIndex === dep.stopIndex);
   // Capacity: only from someone who saw the bus (arrived, on board, or it passed them by).
   const canReportCapacity = !terminal && (session.phase === 'arrived' || session.phase === 'onboard' || (waiting && passed));
-  const capacityReport = session.reports.find((report) => report.kind === 'capacity');
+  const capacityReport = session.reports.find((report) => report.kind === 'capacity' && report.stopIndex === dep.stopIndex);
 
   useEffect(() => {
     heading.current?.focus({ preventScroll: true });
@@ -89,10 +91,11 @@ export function BusLockPanel({ ds, session, alightIndex, now, t, lang, keepAwake
 
   // These controls exist only on the explicit, banner-marked invented dataset.
   function simulateGps(replacement = false) {
-    if (!ds.meta.demo) return;
-    const upstream = Math.max(0, dep.stopIndex - 1);
+    if (!ds.meta.demo || dep.stopIndex === null) return;
+    const board = dep.stopIndex;
+    const upstream = Math.max(0, board - 1);
     const a = ds.stops.find((s) => s.id === dep.pattern.stopIds[upstream]);
-    const z = ds.stops.find((s) => s.id === dep.pattern.stopIds[dep.stopIndex]);
+    const z = ds.stops.find((s) => s.id === dep.pattern.stopIds[board]);
     if (a?.lat === undefined || a.lon === undefined || z?.lat === undefined || z.lon === undefined) return;
     const vehicleId = replacement ? 'DEMO-REPLACEMENT' : lock.vehicleId ?? 'DEMO-BUS';
     const observations = replacement
@@ -114,22 +117,27 @@ export function BusLockPanel({ ds, session, alightIndex, now, t, lang, keepAwake
         <button className="ghost" onClick={onUnlock}><ButtonLabel translate={other => other.unlockBus}>{t.unlockBus}</ButtonLabel></button>
       </div>
       <p className="lock-route">{routeHeadsign(dep.pattern.headsign, dep.route.shortName, t.gateTurnpikeExpress)}</p>
-      <p className="small">{b.schedule(dateText, `${dep.estimated ? '~' : ''}${clock(dep.departs)}`, stopName(dep.pattern.stopIds[dep.stopIndex]!))}</p>
+      <p className="small">{b.schedule(dateText, `${dep.estimated ? '~' : ''}${clock(dep.departs)}`, dep.stopIndex === null ? '' : stopName(dep.pattern.stopIds[dep.stopIndex]!))}</p>
       {dep.estimated && <p className="muted small">{t.estimatedNote}</p>}
       <p className={`lock-status ${lock.status === 'tracked' && lastRecord?.source === 'official' ? 'live-glow' : ''}`} data-status={lock.status}>
         {lastRecord?.source !== 'demo' && !terminal && <LiveIndicator live={lock.status === 'tracked' && lastRecord?.source === 'official'} />}
         {lock.status === 'tracked' && !lastRecord ? b.sourceUnknown
           : lock.status === 'tracked' && lastRecord?.source === 'demo' ? b.demoLive : t.lockStatus[lock.status]}
+        {lock.status === 'tracked' && last && <span className="lock-status-age"> · {b.age(Math.max(0, Math.floor((now - last.observedAt) / 1000)))}</span>}
       </p>
       {!ds.meta.demo && !ds.meta.realtime && <p className="muted small">{b.liveUnavailable}</p>}
 
       {session.phase !== 'onboard' && <RouteDistance value={routeDistance} lang={lang} now={now} />}
-      {session.phase !== 'onboard' && <DestinationArrival ds={ds} session={session} index={alightIndex} now={now} t={t} lang={lang} onEvent={onEvent} />}
+      {!['onboard', 'following', 'passed'].includes(session.phase) && <DestinationArrival ds={ds} session={session} index={alightIndex} now={now} t={t} lang={lang} onEvent={onEvent} />}
       {(!ds.meta.realtime || ds.meta.demo) && <SignalWarning session={session} now={now} t={t} estimated={!terminal && !passed && ['scheduled_only', 'stale', 'vanished'].includes(lock.status) && showScheduleMarker} />}
+      {session.phase === 'passed' && <>
+        {followControls}
+        {lock.status !== 'cancelled' && <button type="button" className="chase-follow" onClick={() => record('boarded')}><ButtonLabel translate={other => other.busLock.boarded}>{b.boarded}</ButtonLabel></button>}
+      </>}
       {offerAlternatives(session, now) && <Alternatives t={t} onBuses={onAlternatives} onGuide={onPenn} />}
       <div className="lock-waiting">
-        <p className="lock-phase" role="status">{b.phase[session.phase]}</p>
-        {session.waitingSince !== undefined && <p className="small">{b.waitSince(clock(session.waitingSince))}</p>}
+        {session.phase !== 'following' && session.phase !== 'passed' && <p className="lock-phase" role="status">{b.phase[session.phase]}</p>}
+        {session.phase !== 'passed' && session.waitingSince !== undefined && <p className="small">{b.waitSince(clock(session.waitingSince))}</p>}
         {waiting && !passed && now >= dep.departs && <p className="warn small">{b.due(minutesPast)}</p>}
         {waiting && session.waitingSince !== undefined && session.waitingSince > dep.departs && <p className="small">{b.lateStart}</p>}
         {session.phase === 'viewing' && lock.status !== 'cancelled' && <button className="primary wide" onClick={() => record('start_waiting')}><ButtonLabel translate={other => other.busLock.begin}>{b.begin}</ButtonLabel></button>}
@@ -140,6 +148,7 @@ export function BusLockPanel({ ds, session, alightIndex, now, t, lang, keepAwake
             <button onClick={() => record('passed_without_stopping')}><ButtonLabel translate={other => other.busLock.passed}>{b.passed}</ButtonLabel></button>
             <button onClick={() => record('left')}><ButtonLabel translate={other => other.busLock.left}>{b.left}</ButtonLabel></button>
           </div>
+          {followControls}
           {passed && <p className="warn small">{b.passedHelp}</p>}
           <BackupDeadlines ds={ds} session={session} alightIndex={alightIndex} now={now} t={t} lang={lang} gateText={gateText} badge={badge} onOpen={onOpenBackup} />
           {now < dep.departs && <p className="muted small">{b.beforeDue}</p>}
@@ -148,8 +157,9 @@ export function BusLockPanel({ ds, session, alightIndex, now, t, lang, keepAwake
           {keepAwake && wake.status === 'unavailable' && <button className="ghost" onClick={wake.retry}>{b.wakeRetry}</button>}
           <p className="muted small">{b.foregroundOnly}</p>
         </>}
+        {session.phase === 'waiting' && !waiting && followControls}
         {/* After NJ Transit cancels the trip the waiting controls go, but the backups are what matter. */}
-        {session.phase === 'waiting' && lock.status === 'cancelled' && <BackupDeadlines ds={ds} session={session} alightIndex={alightIndex} now={now} t={t} lang={lang} gateText={gateText} badge={badge} onOpen={onOpenBackup} />}
+        {(session.phase === 'passed' || (session.phase === 'waiting' && lock.status === 'cancelled')) && <BackupDeadlines ds={ds} session={session} alightIndex={alightIndex} now={now} t={t} lang={lang} gateText={gateText} badge={badge} onOpen={onOpenBackup} />}
         {session.phase === 'arrived' && <div className="lock-actions"><button className="primary" onClick={() => record('boarded')}><ButtonLabel translate={other => other.busLock.boarded}>{b.boarded}</ButtonLabel></button><button onClick={() => record('left')}><ButtonLabel translate={other => other.busLock.left}>{b.left}</ButtonLabel></button></div>}
         {session.phase === 'onboard' && <><RideMode routeDistance={routeDistance} ds={ds} session={session} alightIndex={alightIndex} now={now} t={t} lang={lang} onEvent={onEvent} onAdvanceDemo={onAdvanceDemo} gateText={gateText} badge={badge} onOpenTrip={onOpenBackup} /><p className="small">{b.ridePrivacy}</p><button onClick={() => record('end')}><ButtonLabel translate={other => other.busLock.stopRide}>{b.stopRide}</ButtonLabel></button></>}
         {/* On board, ride mode carries its own share button (it may fill the screen). */}
@@ -169,13 +179,7 @@ export function BusLockPanel({ ds, session, alightIndex, now, t, lang, keepAwake
         {!ds.meta.demo && <p className="muted small">{b.keptOnPhone}</p>}
       </div>
 
-      {lock.status === 'needs_confirmation' && lock.pending && <div className="warn">
-        <p>{b.conflict}</p><p>{b.candidate(lock.pending.vehicleId)}</p>
-        {lock.pending.tripInstanceId === dep.tripInstanceId
-          ? <button onClick={() => onEvent({ type: 'confirm_pending', now })}>{b.acceptVehicle}</button>
-          : <p>{b.otherTrip}</p>}
-        <button onClick={() => onEvent({ type: 'reject_pending', now })}>{b.keepVehicle}</button>
-      </div>}
+      <LockConflict session={session} now={now} t={t} onEvent={onEvent} />
 
       <dl className="lock-facts">
         <div><dt>{b.vehicle}</dt><dd>{lock.vehicleId ?? b.notLinked}</dd></div>
@@ -189,7 +193,7 @@ export function BusLockPanel({ ds, session, alightIndex, now, t, lang, keepAwake
         {lastRecord && <p className="muted small">{b.received}: {clock(lastRecord.receivedAt)}</p>}
       </div>}
 
-      {!terminal && !passed && !['tracked', 'cancelled', 'needs_confirmation'].includes(lock.status) && <div className="lock-estimate" data-testid="schedule-projection">
+      {!terminal && !passed && session.phase !== 'passed' && !['tracked', 'cancelled', 'needs_confirmation'].includes(lock.status) && <div className="lock-estimate" data-testid="schedule-projection">
         <p className="lock-estimate-label">{b.estimated}</p>
         {stopTimes.length > 1 && showScheduleMarker && <progress className="schedule-progress" aria-label={b.estimated} max={stopTimes.length - 1} value={timetablePosition(stopTimes.map((s) => s.at), now)} />}
         <p>{projection.kind === 'between' && projection.fromIndex !== undefined && projection.toIndex !== undefined
@@ -219,7 +223,7 @@ export function BusLockPanel({ ds, session, alightIndex, now, t, lang, keepAwake
         </li>)}</ol>
       </details>
       {ds.meta.transcribed && <p className="muted small">{b.noMap}</p>}
-      {ds.meta.realtime && !terminal && !passed && session.phase !== 'onboard' && <WaitingMap ds={ds} session={session} alightIndex={alightIndex} now={now} t={t}
+      {ds.meta.realtime && !terminal && !passed && session.phase !== 'passed' && session.phase !== 'onboard' && <WaitingMap ds={ds} session={session} alightIndex={alightIndex} now={now} t={t}
         estimate={!['tracked', 'cancelled', 'needs_confirmation'].includes(lock.status) && showScheduleMarker} />}
       {ds.meta.demo && !terminal && <details className="lock-demo">
         <summary>{b.demoControls}</summary>

@@ -19,6 +19,11 @@ export function samePlace(ds: Dataset, a: string, b: string): boolean {
   return ids.has(a) && ids.has(b);
 }
 
+/** A Port Authority stop (any platform). */
+export function terminalStop(ds: Dataset, id: string): boolean {
+  return pabtIds(ds).has(id);
+}
+
 /** First index at or after `from` where the pattern serves the rider's stop; -1 when it does not. */
 export function placeIndex(ds: Dataset, pattern: Pattern, stopId: string, from = 0): number {
   for (let i = Math.max(0, from); i < pattern.stopIds.length; i++) if (samePlace(ds, pattern.stopIds[i]!, stopId)) return i;
@@ -50,4 +55,10 @@ export function dropIndex(ds: Dataset, pattern: Pattern, stopId: string, from: n
   for (let i = pattern.stopIds.length - 1; i >= Math.max(0, from); i--)
     if (samePlace(ds, pattern.stopIds[i]!, stopId) && !pattern.noDropOff?.includes(i)) return i;
   return -1;
+}
+
+/** dropIndex, but only a call where riders may get off; -1 otherwise (Greptile review of #348). */
+export function alightableIndex(ds: Dataset, pattern: Pattern, stopId: string, from: number): number {
+  const i = dropIndex(ds, pattern, stopId, from);
+  return i >= 0 && !pattern.noDropOff?.includes(i) ? i : -1;
 }

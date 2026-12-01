@@ -250,8 +250,9 @@ main { flex: 1; padding-bottom: 24px; }
     var(--paper);
 }
 .trip-ticket .muted, .trip-ticket .badge-sched { color: #6b2b27; border-color: #6b2b27; }
-.trip-ticket .big-time { font-family: ui-monospace, 'SF Mono', Menlo, monospace; letter-spacing: -0.02em; font-size: clamp(1.4rem, 7vw, 1.9rem); white-space: nowrap; }
+.trip-ticket .big-time { font-family: ui-monospace, 'SF Mono', Menlo, monospace; letter-spacing: -0.02em; font-size: clamp(1.4rem, 7vw, 1.9rem); overflow-wrap: anywhere; }
 .trip-ticket .row-between { flex-wrap: wrap; column-gap: 16px; }
+.trip-ticket .row-between > div { min-inline-size: 0; max-inline-size: 100%; overflow-wrap: anywhere; }
 .trip-ticket-label { margin: 0 0 6px; font-size: 0.72rem; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; color: #6b2b27; }
 
 .ticket-guide summary { cursor: pointer; list-style: none; }
@@ -735,21 +736,26 @@ main { flex: 1; padding-bottom: 24px; }
 .routes-stop .dash-fullday > span { flex: 1 1 auto; min-inline-size: 0; overflow-wrap: anywhere; }
 .routes-lock .icon-next { inline-size: 1em; block-size: 1em; }
 
-/* Earlier arrivals reuse Household panels and scale with text rather than fixed tracks. */
-.earlier-buses { min-inline-size: 0; container-type: inline-size; overflow-wrap: anywhere; }
+.just-left, .earlier-buses, .follow-bus, .follow-stops, .chase-follow { font-size: 1rem; }
+.earlier-buses, .follow-bus, .follow-stops { min-inline-size: 0; overflow-wrap: anywhere; }
+.just-left, .earlier-row { display: grid; gap: .2rem; inline-size: 100%; min-inline-size: 0; text-align: start; overflow-wrap: anywhere; }
+.just-left { margin-block: .5rem; }
+.just-left-more { color: var(--brand-text); font-weight: 600; }
+/* Focus moves to these headings for screen readers; they are not controls, so no ring. */
+#follow-heading:focus, #earlier-heading:focus { outline: none; }
 .earlier-list { list-style: none; padding: 0; margin: .5rem 0; }
-.earlier-list li { border-block-start: 1px solid var(--line); }
-.earlier-list summary { cursor: pointer; padding: .75rem 0; min-block-size: 2.75rem; overflow-wrap: anywhere; }
-.earlier-list summary:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
-.earlier-summary, .earlier-evidence { display: grid; gap: .2rem; margin-block: .4rem; }
-.earlier-place { min-inline-size: 0; }
-.earlier-source, .earlier-place > .small { display: block; }
-.earlier-details-label { text-decoration: underline; }
-.earlier-list dl { margin: .5rem 0; }
-.earlier-list dd { margin-inline-start: 0; margin-block-end: .75rem; }
-@container (min-width: 30rem) {
-  .earlier-summary { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
-}
+.earlier-list > li { border-block-start: 1px solid var(--line); padding-block: .5rem; }
+.earlier-row { padding: .55rem .75rem; }
+.earlier-source { display: block; }
+.earlier-detail { margin: .5rem .75rem 0; }
+.earlier-detail dt { font-weight: 650; }
+.earlier-detail dd { margin-inline-start: 0; margin-block-end: .5rem; }
+.follow-bus h1, .earlier-buses h1 { margin-block: 0 .4rem; }
+.follow-bus .lock-heading { flex-wrap: wrap; }
+.follow-stop { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem 1rem; }
+.follow-stop > div { flex: 1 1 10rem; min-inline-size: 0; }
+.follow-stop button, .chase-follow { max-inline-size: 100%; overflow-wrap: anywhere; }
+.chase-follow { margin-block: .5rem; margin-inline-end: .5rem; }
 
 .strip-sched { display: block; font-size: 0.75em; color: #9aa3b2; white-space: nowrap; font-variant-numeric: tabular-nums; }
 /* A wider column while a schedule line shows, so neighbouring times never touch. */
