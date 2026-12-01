@@ -3,7 +3,7 @@ import { createBusSession } from '../../src/domain/busLock';
 import { destinationsFrom, reaches } from '../../src/domain/direction';
 import { loadLock, saveLock } from '../../src/domain/lockStore';
 import { requestFor } from '../../src/domain/liveDepartures';
-import { alightableIndex, boardIndex, dropIndex, placeIndex, samePlace } from '../../src/domain/place';
+import { alightableIndex, boardIndex, canBoardAt, dropIndex, placeIndex, samePlace } from '../../src/domain/place';
 import { departuresOn } from '../../src/domain/schedule';
 import type { Dataset } from '../../src/domain/types';
 
@@ -62,6 +62,14 @@ describe('Port Authority is one place', () => {
   it('searches only after the given index', () => {
     expect(placeIndex(ds, ds.patterns[2]!, 'P-DAY', 0)).toBe(1);
     expect(placeIndex(ds, ds.patterns[1]!, 'P-DAY', 1)).toBe(-1);
+  });
+  it('no one boards at the Port Authority drop off or gate on a New York-bound bus', () => {
+    const inDrop = ds.patterns[3]!; // H, P-DROP, P-DAY
+    expect(canBoardAt(ds, inDrop, 0)).toBe(true);
+    expect(canBoardAt(ds, inDrop, 1)).toBe(false);
+    expect(canBoardAt(ds, inDrop, 2)).toBe(false);
+    expect(canBoardAt(ds, ds.patterns[0]!, 0)).toBe(true);
+    expect(canBoardAt(ds, { ...inDrop, noPickup: [0] }, 0)).toBe(false);
   });
   it('a New York-bound bus passing the drop off is an arrival, never a departure to New Jersey', () => {
     expect(boardIndex(ds, ds.patterns[3]!, 'P-DAY')).toBe(-1);
