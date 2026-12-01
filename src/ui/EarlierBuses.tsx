@@ -1,15 +1,31 @@
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { BusSession } from '../domain/busLock';
 import { loadEarlierBuses } from '../data/earlierBuses';
-import { parseEarlierQuery, type EarlierAnswer, type EarlierBus, type EarlierTime } from '../domain/earlierBuses';
+import { earlierBusTrip, parseEarlierQuery, type EarlierAnswer, type EarlierBus, type EarlierTime } from '../domain/earlierBuses';
 import { formatTime12, localYmd } from '../domain/time';
 import { routeLabel } from '../domain/routeDisplay';
-import { boardIndex, samePlace } from '../domain/place';
-import type { Dataset } from '../domain/types';
-import { strings, type Lang } from './i18n';
+import { lockableTrips } from '../domain/schedule';
+import { alightableIndex, boardIndex, samePlace } from '../domain/place';
+import type { Dataset, Departure } from '../domain/types';
+import { strings, type Lang, type Strings } from './i18n';
 
-interface Props { ds: Dataset; stop: string; routeIds: string[]; direction?: 0 | 1; toStop?: string; lang: Lang; now: number; api?: string }
-export function EarlierBuses({ ds, stop, routeIds, direction, toStop, lang, now, api }: Props) {
-  const s = strings[lang].earlierBuses, heading = useId();
+export interface EarlierSelection {
+  stop: string;
+  toStop?: string;
+  routeIds: string[];
+  direction?: 0 | 1;
+}
+
+interface EarlierData extends EarlierSelection { ds: Dataset; lang: Lang; now: number; api?: string }
+
+function useEarlierBuses({ ds, stop, routeIds, direction, toStop, now, api }: EarlierData) {
+  const today = localYmd(now, ds.meta.timezone);
+  const schedule = useMemo(() => lockableTrips(ds, { stopId: stop, routeIds, directionId: direction }, now).filter((d): d is Departure =>
+    d.stopIndex !== null && localYmd(d.departs, ds.meta.timezone) === today
+    && (!toStop || alightableIndex(ds, d.pattern, toStop, d.stopIndex + 1) > d.stopIndex)),
+  // The lockable pool changes at Eastern midnight. Exact elapsed times are checked below on each tick.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  [ds, today, stop, routeIds.join('|'), direction, toStop]);
   const queries = useMemo(() => {
     const routes = new Set(routeIds), seen = new Set<string>();
     return ds.patterns.flatMap(p => {
@@ -24,7 +40,7 @@ export function EarlierBuses({ ds, stop, routeIds, direction, toStop, lang, now,
       return query ? [query] : [];
     });
   }, [ds, stop, routeIds.join('|'), direction, toStop]);
-  const today = localYmd(now, ds.meta.timezone), key = `${today}|${JSON.stringify(queries)}`;
+  const key = `${today}|${JSON.stringify(queries)}`;
   const [view, setView] = useState<{ key: string; answers?: (EarlierAnswer | undefined)[] }>({ key: '' });
   useEffect(() => {
     // Nothing to ask the server: answer at once, with no timer or visibility listener (Neon BONUS Nov24).
@@ -36,59 +52,153 @@ export function EarlierBuses({ ds, stop, routeIds, direction, toStop, lang, now,
     }, typeof document === 'undefined' ? undefined : document, 60_000);
     return () => { alive = false; end(); };
   }, [key, today, api, ds.meta.demo]);
-  const loading = view.key !== key || !view.answers;
-  const answers = view.key === key ? view.answers ?? [] : [];
-  const clock = (at: number) => formatTime12(at, ds.meta.timezone, lang);
-  const coverageClock = (at: number) => localYmd(at, ds.meta.timezone) === today ? clock(at)
-    : new Intl.DateTimeFormat(lang === 'es' ? 'es-US' : 'en-US', { timeZone: ds.meta.timezone, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true }).format(at);
-  return <section className="dash-panel earlier-buses" aria-labelledby={heading}>
-    <h3 className="dash-title" id={heading}>{s.title}</h3>
-    <div aria-live="polite">{loading ? <p className="muted">{s.loading}</p> : !queries.length ? <p className="muted">{s.unavailable}</p>
-      : queries.map((query, qi) => {
-        const a = answers[qi], routeKey = `${query.route}|${query.direction}`;
-        if (!a || localYmd(a.generatedAt, ds.meta.timezone) !== today || now - a.generatedAt >= 10 * 60_000)
-          return <p key={routeKey} className="muted">{routeLabel(query.route, strings[lang].gateTurnpikeExpress)} · {s.unavailable}</p>;
-        return <div key={routeKey}>
-        <p className="small muted">{routeLabel(a.query.route, strings[lang].gateTurnpikeExpress)} · {s.coverage} {coverageClock(a.coverageStart)} · {s.through} {coverageClock(a.through)}</p>
-        {a.gap && <p className="small warn">{s.gap}</p>}
-        {!a.items.length ? <p className="muted">{s.empty}</p> : <ul className="earlier-list">{earlierKeys(a.items).map(([bus, itemKey]) => <li key={itemKey}>
-          <EarlierBusDetails bus={bus} ds={ds} lang={lang} now={now} />
-        </li>)}</ul>}
-      </div>; })}</div>
-    <p className="small muted">{s.scheduleSource} · {Number.isFinite(Date.parse(ds.meta.builtAt)) ? s.age(Math.max(0, Math.floor((now - Date.parse(ds.meta.builtAt)) / 60_000))) : s.unknown}</p>
-    <p className="small muted">{s.explain}</p>
+  const answers = view.key === key ? view.answers : undefined;
+  const valid = answers?.map(a => a && localYmd(a.generatedAt, ds.meta.timezone) === today
+    && now - a.generatedAt < 10 * 60_000 ? '1' : '0').join('');
+  const history = useMemo(() => answers?.map((a, index) => valid?.[index] === '1' ? a : undefined) ?? [], [answers, valid]);
+  const next = schedule.findIndex(dep => dep.departs >= now);
+  const elapsed = next < 0 ? schedule.length : next;
+  // Rebuild only when a departure crosses the cutoff or history changes. Source ages still update each tick.
+  const rows = useMemo(() => earlierRows(schedule.slice(0, elapsed), history.filter((a): a is EarlierAnswer => !!a), now),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [schedule, elapsed, history]);
+  return {
+    rows,
+    coverage: queries.map((query, index) => ({ query, answer: history[index] })),
+    loading: !!api && !ds.meta.demo && view.key !== key,
+  };
+}
+
+export function EarlierBuses({ onOpen, ...data }: EarlierData & {
+  onOpen: (selection: EarlierSelection, button: HTMLButtonElement) => void;
+}) {
+  const { ds, stop, routeIds, direction, toStop, lang, now } = data;
+  const s = strings[lang].earlierBuses;
+  const { rows } = useEarlierBuses(data);
+  const newest = rows[0];
+  if (!newest) return null;
+  const route = routeLabel(newest.route, strings[lang].gateTurnpikeExpress);
+  const at = newest.stop.evidence?.kind === 'gps' ? newest.stop.evidence.at : newest.stop.scheduledAt;
+  return <button type="button" className="just-left" onClick={e => onOpen({ stop, routeIds, direction, toStop }, e.currentTarget)}>
+    <strong>{s.justLeft}</strong>
+    <span>{at === null || newest.stop.evidence?.kind !== 'gps' ? `${route} · ${at === null ? s.unknown : earlierClock(ds, lang, now, at)}`
+      : s.leftYourStop(route, earlierClock(ds, lang, now, at))}</span>
+    <span className="small muted"><EarlierSource bus={newest} ds={ds} lang={lang} now={now} /></span>
+    <span className="just-left-more">{s.seeAll} <span aria-hidden="true">›</span></span>
+  </button>;
+}
+
+export function EarlierBusList({ session, onSelect, ...data }: EarlierData & {
+  session?: BusSession;
+  onSelect: (dep: Departure, bus: EarlierBus) => void;
+}) {
+  const { ds, lang, now, stop, api } = data;
+  const t = strings[lang], s = t.earlierBuses;
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    window.scrollTo(0, 0);
+    heading.current?.focus({ preventScroll: true });
+  }, []);
+  const { rows, coverage, loading } = useEarlierBuses(data);
+  const today = localYmd(now, ds.meta.timezone);
+  const matches = useMemo(() => rows.map(bus => earlierBusTrip(ds, bus, stop, now)),
+    // Matching uses the service-date pool, so advancing the clock within the same date does not change the result.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [rows, ds, stop, today]);
+  const blocked = !!session;
+  const notReporting = !!session && ['stale', 'vanished'].includes(session.lock.status);
+  return <section className="card earlier-buses" aria-labelledby="earlier-heading">
+    <h1 id="earlier-heading" tabIndex={-1} ref={heading}>{s.title}</h1>
+    {!rows.length && <p className="muted">{loading ? s.loading : s.empty}</p>}
+    {blocked && <p className="small" role="status">{t.busLock.anotherLock}</p>}
+    {rows.length > 0 && <ul className="earlier-list">{earlierKeys(rows).map(([bus, key], index) => {
+      const dep = matches[index];
+      const title = dep ? followTitle(ds, t, dep) : `${routeLabel(bus.route, t.gateTurnpikeExpress)} · ${bus.direction === 0 ? t.dash.toNewYork : t.dash.toNewJersey}`;
+      const at = bus.stop.evidence?.kind === 'gps' ? bus.stop.evidence.at : bus.stop.scheduledAt;
+      const label = <><strong>{title}</strong><span>{at === null ? s.unknown : earlierClock(ds, lang, now, at)}</span>
+        <span className="small muted"><EarlierSource bus={bus} ds={ds} lang={lang} now={now} /></span>
+        {notReporting && dep && session.departure.tripInstanceId === dep.tripInstanceId && <span className="small warn">
+          {s.notReporting}{session.lock.last && <> · {s.gpsShort} · {t.busLock.age(Math.max(0, Math.floor((now - session.lock.last.observedAt) / 1000)))}</>}
+        </span>}</>;
+      return <li key={key}>
+        {dep && !blocked ? <button type="button" className="earlier-row" onClick={() => onSelect(dep, bus)}>{label}</button>
+          : <div className="earlier-row">{label}</div>}
+        {(bus.stop.evidence || bus.portAuthority) && <EarlierBusDetails bus={bus} ds={ds} lang={lang} now={now} />}
+      </li>;
+    })}</ul>}
+    {!!api && !ds.meta.demo && !loading && coverage.map(({ query, answer }) => <p key={`${query.route}|${query.direction}`} className="small muted">
+      {routeLabel(query.route, t.gateTurnpikeExpress)} · {answer ? <>
+        {s.coverage} {earlierClock(ds, lang, now, answer.coverageStart)} · {s.through} {earlierClock(ds, lang, now, answer.through)}
+        {answer.gap && <> · {s.gap}</>}
+      </> : s.unavailable}
+    </p>)}
+    {coverage.some(x => x.answer?.items.length) && <p className="small muted">{s.explain}</p>}
   </section>;
 }
 
-/** Shared disclosure for an exact earlier-bus record, also usable by #252's just-left row.
- * No lock action or rider storage access. The caller supplies the exact record, never a route-only match.
- */
-export function EarlierBusDetails({ bus, ds, lang, now }: { bus: EarlierBus; ds: Dataset; lang: Lang; now: number }) {
-  const s = strings[lang].earlierBuses;
-  const today = localYmd(now, ds.meta.timezone);
-  const clock = (at: number) => localYmd(at, ds.meta.timezone) === today ? formatTime12(at, ds.meta.timezone, lang)
-    : new Intl.DateTimeFormat(lang === 'es' ? 'es-US' : 'en-US', { timeZone: ds.meta.timezone, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true }).format(at);
-  const age = (at: number) => s.age(Math.max(0, Math.floor((now - at) / 60_000)));
-  const scheduleAge = Date.parse(ds.meta.builtAt);
-  function evidence(t: EarlierTime) {
-    const e = t.evidence;
-    return e ? <><strong>{e.kind === 'gps' ? s.observed : s.expected}: {clock(e.at)}{e.minutesLate !== null && <> · {s.late(e.minutesLate)}</>}</strong>
-      <span className="small muted">{e.kind === 'gps' ? s.gps : s.prediction} · {age(e.sourceAt)}</span></>
-      : <span className="muted">{s.unknown}</span>;
+export function earlierClock(ds: Dataset, lang: Lang, now: number, at: number) {
+  const timeZone = ds.meta.timezone;
+  const clock = formatTime12(at, timeZone, lang);
+  const locale = lang === 'es' ? 'es-US' : 'en-US';
+  const repeating = [at - 3600_000, at + 3600_000].some(other => formatTime12(other, timeZone, lang) === clock);
+  const zone = repeating ? new Intl.DateTimeFormat(locale, { timeZone, timeZoneName: 'short' })
+    .formatToParts(at).find(part => part.type === 'timeZoneName')?.value : undefined;
+  const display = localYmd(at, timeZone) === localYmd(now, timeZone) ? clock
+    : new Intl.DateTimeFormat(locale, { timeZone, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true }).format(at);
+  return zone ? `${display} ${zone}` : display;
+}
+
+export function followTitle(ds: Dataset, t: Strings, dep: Departure) {
+  const sign = dep.pattern.headsign.trim();
+  const [prefix, ...rest] = sign.split(/\s+/);
+  const destination = prefix?.toUpperCase() === dep.route.shortName.toUpperCase() ? rest.join(' ') : sign;
+  const finalStop = dep.pattern.stopIds.at(-1);
+  const headsign = destination || ds.stops.find(s => s.id === finalStop)?.name || t.unknownStop;
+  return t.earlierBuses.to(routeLabel(dep.route.shortName, t.gateTurnpikeExpress), headsign);
+}
+
+export function EarlierSource({ bus, ds, lang, now }: { bus: EarlierBus; ds: Dataset; lang: Lang; now: number }) {
+  const t = strings[lang], s = t.earlierBuses;
+  const gps = bus.stop.evidence?.kind === 'gps' ? bus.stop.evidence : undefined;
+  if (gps) return <>{s.gpsShort} · {t.busLock.age(Math.max(0, Math.floor((now - gps.sourceAt) / 1000)))}</>;
+  const builtAt = Date.parse(ds.meta.builtAt);
+  return <>{s.scheduledLeft} · {ds.meta.demo ? s.demoSchedule : s.scheduleSource}
+    {Number.isFinite(builtAt) && <> · {s.timetableAge(t.commuteChanges.briefing.age(Math.max(0, Math.floor((now - builtAt) / 60_000))))}</>}</>;
+}
+
+/** Schedule rows cover the day. Available history supplies evidence, never trip identity. */
+export function earlierRows(schedule: Departure[], history: EarlierAnswer[], now: number): EarlierBus[] {
+  const observed = history.flatMap(a => a.items);
+  const key = (route: string, direction: number, at: number | null) => `${route}|${direction}|${at}`;
+  const seen = new Set(observed.map(b => key(b.route, b.direction, b.order ?? b.stop.scheduledAt)));
+  const timetable = new Map<string, EarlierBus>();
+  for (const dep of schedule) {
+    if (dep.departs >= now) continue;
+    const route = dep.route.shortName, direction = dep.pattern.directionId;
+    const id = key(route, direction, dep.departs);
+    const previous = timetable.get(id);
+    if (seen.has(id) || (previous && (dep.estimated || previous.stop.scheduledAt !== null))) continue;
+    timetable.set(id, { route, direction, order: dep.departs,
+      stop: { scheduledAt: dep.estimated ? null : dep.departs, evidence: null }, portAuthority: null });
   }
-  return <details>
-    <summary><span>{routeLabel(bus.route, strings[lang].gateTurnpikeExpress)} · {s.scheduled} {bus.stop.scheduledAt === null ? s.unknown : clock(bus.stop.scheduledAt)}</span>
-      <span className="earlier-summary"><span className="earlier-place">{s.atStop}: {evidence(bus.stop)}</span>{bus.portAuthority !== null && <span className="earlier-place">{s.terminal}: {evidence(bus.portAuthority)}</span>}</span>
-      <span className="small earlier-details-label">{s.details}</span>
-    </summary>
-    <dl>{([[s.atStop, bus.stop], ...(bus.portAuthority !== null ? [[s.terminal, bus.portAuthority] as const] : [])] as const).map(([label, time]) => <div key={label}>
-      <dt>{label}</dt><dd>{s.scheduled}: {time?.scheduledAt ? clock(time.scheduledAt) : s.unknown}
-        <span className="small muted earlier-source">{s.scheduleSource} · {Number.isFinite(scheduleAge) ? age(scheduleAge) : s.unknown}</span>
-        <div>{s.actual}: {s.unknown}</div>
-        {time && <div className="earlier-evidence">{evidence(time)}</div>}
-      </dd></div>)}</dl>
-    <p className="small muted">{s.explain}</p>
-  </details>;
+  const order = (b: EarlierBus) => (b.stop.evidence?.kind === 'gps' ? b.stop.evidence.at : b.order ?? b.stop.scheduledAt) ?? 0;
+  return [...observed, ...timetable.values()].sort((a, b) => order(b) - order(a));
+}
+
+export function EarlierBusDetails({ bus, ds, lang, now }: { bus: EarlierBus; ds: Dataset; lang: Lang; now: number }) {
+  const t = strings[lang], s = t.earlierBuses;
+  const clock = (at: number) => earlierClock(ds, lang, now, at);
+  const evidence = (time: EarlierTime) => {
+    const e = time.evidence;
+    return e ? <div>{e.kind === 'gps' ? s.observed : s.expected}: {clock(e.at)}{e.minutesLate !== null && <> · {s.late(e.minutesLate)}</>}
+      <span className="small muted earlier-source">{e.kind === 'gps' ? s.gps : s.prediction} · {t.busLock.age(Math.max(0, Math.floor((now - e.sourceAt) / 1000)))}</span></div> : null;
+  };
+  return <dl className="small earlier-detail">
+    {([[s.atStop, bus.stop], ...(bus.portAuthority !== null ? [[s.terminal, bus.portAuthority] as const] : [])] as const).map(([label, time]) => <div key={label}>
+      <dt>{label}</dt><dd>{s.scheduled}: {time.scheduledAt === null ? s.unknown : clock(time.scheduledAt)}
+        {evidence(time)}
+      </dd></div>)}
+  </dl>;
 }
 
 /** Stable list keys, so a newly listed bus does not close an open row (Neon BONUS Nov24). */
@@ -96,7 +206,7 @@ export function EarlierBusDetails({ bus, ds, lang, now }: { bus: EarlierBus; ds:
 export function earlierKeys(items: EarlierBus[]): [EarlierBus, string][] {
   const seen = new Map<string, number>();
   return items.map(bus => {
-    const base = `${bus.route}|${bus.order ?? bus.stop.scheduledAt ?? `e${bus.stop.evidence?.at ?? ''}`}`, n = seen.get(base) ?? 0;
+    const base = `${bus.route}|${bus.direction}|${bus.order ?? bus.stop.scheduledAt ?? `e${bus.stop.evidence?.at ?? ''}`}`, n = seen.get(base) ?? 0;
     seen.set(base, n + 1);
     return [bus, n ? `${base}|${n}` : base];
   });

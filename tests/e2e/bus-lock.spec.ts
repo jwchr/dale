@@ -31,7 +31,7 @@ test('waiting survives overdue time; GPS history, estimates and reports keep the
   await expect(page.getByRole('button', { name: 'No bus yet', exact: true })).toBeDisabled();
   await page.getByText('Try Bus Lock · invented demo only', { exact: true }).click();
   await page.getByRole('button', { name: 'Simulate GPS observations' }).click();
-  await expect(panel.locator('.lock-status')).toHaveText('Demo GPS: fresh simulated observation');
+  await expect(panel.locator('.lock-status')).toHaveText(/^Demo GPS: fresh simulated observation · \d+ sec ago$/);
   await expect(panel).toContainText('GPS history for this lock (2)');
   await expect(panel.getByTestId('schedule-projection')).toHaveCount(0);
 
