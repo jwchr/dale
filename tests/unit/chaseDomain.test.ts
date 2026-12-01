@@ -116,6 +116,14 @@ describe('anywhere and passed locks', () => {
     expect(kept.phase).toBe('passed');
   });
 
+  it('keeps a rider who said the bus arrived in that state, so "I boarded" stays available (Codex, #332)', () => {
+    let s = reduceBusSession(createBusSession(departure(), NOW), { type: 'start_waiting', now: NOW });
+    s = reduceBusSession(s, { type: 'arrived', now: NOW + 1_000 });
+    expect(s.phase).toBe('arrived');
+    expect(observe(s, 2).phase).toBe('arrived');
+    expect(reduceBusSession(observe(s, 2), { type: 'boarded', now: NOW + 70_000 }).phase).toBe('onboard');
+  });
+
   it('changes waiting to passed only on accepted official, exact-trip, valid downstream stop evidence', () => {
     const waiting = reduceBusSession(createBusSession(departure(), NOW), { type: 'start_waiting', now: NOW });
     expect(observe(waiting, 0).phase).toBe('waiting'); // still coming

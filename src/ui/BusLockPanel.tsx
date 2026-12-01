@@ -150,7 +150,7 @@ export function BusLockPanel({ ds, session, alightIndex, now, t, lang, keepAwake
           <p className="muted small">{b.foregroundOnly}</p>
         </>}
         {/* After NJ Transit cancels the trip the waiting controls go, but the backups are what matter. */}
-        {session.phase === 'waiting' && lock.status === 'cancelled' && <BackupDeadlines ds={ds} session={session} alightIndex={alightIndex} now={now} t={t} lang={lang} gateText={gateText} badge={badge} onOpen={onOpenBackup} />}
+        {(session.phase === 'passed' || (session.phase === 'waiting' && lock.status === 'cancelled')) && <BackupDeadlines ds={ds} session={session} alightIndex={alightIndex} now={now} t={t} lang={lang} gateText={gateText} badge={badge} onOpen={onOpenBackup} />}
         {session.phase === 'arrived' && <div className="lock-actions"><button className="primary" onClick={() => record('boarded')}><ButtonLabel translate={other => other.busLock.boarded}>{b.boarded}</ButtonLabel></button><button onClick={() => record('left')}><ButtonLabel translate={other => other.busLock.left}>{b.left}</ButtonLabel></button></div>}
         {session.phase === 'onboard' && <><RideMode routeDistance={routeDistance} ds={ds} session={session} alightIndex={alightIndex} now={now} t={t} lang={lang} onEvent={onEvent} onAdvanceDemo={onAdvanceDemo} gateText={gateText} badge={badge} onOpenTrip={onOpenBackup} /><p className="small">{b.ridePrivacy}</p><button onClick={() => record('end')}><ButtonLabel translate={other => other.busLock.stopRide}>{b.stopRide}</ButtonLabel></button></>}
         {/* On board, ride mode carries its own share button (it may fill the screen). */}

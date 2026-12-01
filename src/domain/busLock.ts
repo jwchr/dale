@@ -125,7 +125,8 @@ function riderReport(s: BusSession, kind: RiderReportKind, now: number, phase: R
  *  must not hide that the bus already stopped beyond the chosen stop (Codex review of #332). */
 function passedPhase(s: BusSession): BusSession {
   const dep = s.departure, last = s.lock.last, stopIndex = dep.stopIndex;
-  if (!['viewing', 'waiting', 'arrived'].includes(s.phase) || stopIndex === null || !last || last.tripInstanceId !== dep.tripInstanceId
+  // A rider who said the bus arrived may already be on it, so a later stop never takes away "I boarded" (Codex, #332).
+  if (!['viewing', 'waiting'].includes(s.phase) || stopIndex === null || !last || last.tripInstanceId !== dep.tripInstanceId
     || ['needs_confirmation', 'cancelled', 'ended'].includes(s.lock.status)) return s;
   const beyond = s.history.some((p) => {
     const call = p.stopCall;
