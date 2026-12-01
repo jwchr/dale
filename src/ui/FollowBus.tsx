@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import type { BusSession, BusSessionEvent } from '../domain/busLock';
 import type { EarlierBus } from '../domain/earlierBuses';
 import { LIVE_MAX_AGE_MS } from '../domain/liveBus';
-import { alightableIndex, samePlace } from '../domain/place';
+import { alightableIndex, canBoardAt, samePlace } from '../domain/place';
 import { tripStopTimes } from '../domain/schedule';
 import type { Dataset, Departure } from '../domain/types';
 import { ButtonLabel } from './BilingualButtons';
@@ -107,7 +107,7 @@ export function FollowStops({ ds, dep, session, lang, now, live, origin, toStopI
         const prediction = predictions.filter(p => p.stopIndex === index && p.observedAt <= now
           && now - p.observedAt <= LIVE_MAX_AGE_MS && p.at >= now && !snapshot?.skippedStops.includes(index))
           .sort((a, b) => b.observedAt - a.observedAt || Number(b.kind === 'departure') - Number(a.kind === 'departure'))[0];
-        const canWait = index < times.length - 1 && !dep.pattern.noPickup?.includes(index) && lock.status !== 'cancelled'
+        const canWait = canBoardAt(ds, dep.pattern, index) && lock.status !== 'cancelled'
           && (!toStopId || alightableIndex(ds, dep.pattern, toStopId, index + 1) > index);
         return <li className="follow-stop" key={index}>
           <div><strong>{stopName(stopId)}</strong>

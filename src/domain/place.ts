@@ -62,3 +62,13 @@ export function alightableIndex(ds: Dataset, pattern: Pattern, stopId: string, f
   const i = dropIndex(ds, pattern, stopId, from);
   return i >= 0 && !pattern.noDropOff?.includes(i) ? i : -1;
 }
+
+/**
+ * A rider can board at this call: pickup is allowed and the bus goes on to another place. A Port Authority
+ * call followed only by more Port Authority calls (the drop-off, then the gate) is the inbound end, not a boarding stop.
+ */
+export function canBoardAt(ds: Dataset, pattern: Pattern, index: number): boolean {
+  const id = pattern.stopIds[index];
+  return id !== undefined && !pattern.noPickup?.includes(index)
+    && pattern.stopIds.slice(index + 1).some(later => !samePlace(ds, later, id));
+}
