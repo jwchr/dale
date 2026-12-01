@@ -120,17 +120,20 @@ function riderReport(s: BusSession, kind: RiderReportKind, now: number, phase: R
   return { ...s, phase, lastActionAt: now, reports: [...reports, report] };
 }
 
-/** Only accepted official stop-sequence evidence says a chosen stop is behind the bus. */
+/** Only accepted official stop-sequence evidence says a chosen stop is behind the bus. Any accepted official
+ *  report from the locked bus on this trip counts, not just the newest: a later position without a stop call
+ *  must not hide that the bus already stopped beyond the chosen stop (Codex review of #332). */
 function passedPhase(s: BusSession): BusSession {
-  const dep = s.departure, last = s.lock.last, call = last?.stopCall;
-  if (!['viewing', 'waiting', 'arrived'].includes(s.phase) || dep.stopIndex === null || !last || !call
-    || call.status !== 'stopped_at' || !Number.isInteger(call.stopIndex) || call.stopIndex <= dep.stopIndex
-    || call.stopIndex >= dep.pattern.stopIds.length || typeof call.stopId !== 'string'
-    || dep.pattern.stopIds[call.stopIndex] !== call.stopId || last.tripInstanceId !== dep.tripInstanceId
-    || ['needs_confirmation', 'cancelled', 'ended'].includes(s.lock.status)
-    || !s.history.some(p => p.source === 'official' && p.vehicleId === last.vehicleId
-      && p.tripInstanceId === dep.tripInstanceId && p.observedAt === last.observedAt)) return s;
-  return { ...s, phase: 'passed' };
+  const dep = s.departure, last = s.lock.last, stopIndex = dep.stopIndex;
+  if (!['viewing', 'waiting', 'arrived'].includes(s.phase) || stopIndex === null || !last || last.tripInstanceId !== dep.tripInstanceId
+    || ['needs_confirmation', 'cancelled', 'ended'].includes(s.lock.status)) return s;
+  const beyond = s.history.some((p) => {
+    const call = p.stopCall;
+    return p.source === 'official' && p.vehicleId === s.lock.vehicleId && p.tripInstanceId === dep.tripInstanceId && !!call
+      && call.status === 'stopped_at' && Number.isInteger(call.stopIndex) && call.stopIndex > stopIndex
+      && call.stopIndex < dep.pattern.stopIds.length && typeof call.stopId === 'string' && dep.pattern.stopIds[call.stopIndex] === call.stopId;
+  });
+  return beyond ? { ...s, phase: 'passed' } : s;
 }
 
 export function reduceBusSession(session: BusSession, event: BusSessionEvent): BusSession {

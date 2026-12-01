@@ -89,6 +89,20 @@ describe('anywhere and passed locks', () => {
     expect(following.lock).toEqual(s.lock);
   });
 
+  it('keeps passed evidence when a newer position has no stop call and a later stop is chosen (Codex, #332)', () => {
+    const dep = departure();
+    const atD = observe(createBusSession(dep, NOW), 3);
+    expect(atD.phase).toBe('passed');
+    const moved = reduceBusSession(atD, { type: 'observation', source: 'official', receivedAt: NOW + 30_000, obs: {
+      tripInstanceId: dep.tripInstanceId, vehicleId: 'synthetic-vehicle', observedAt: NOW + 30_000, lat: 40.01, lon: -74 } });
+    expect(moved.lock.last?.stopCall).toBeUndefined();
+    const later = lockableTrips(dataset(), { stopId: 'C' }, NOW).find(d => d.tripInstanceId === dep.tripInstanceId)! as Departure;
+    expect(reduceBusSession(moved, { type: 'choose_stop', departure: later, now: NOW + 30_000 }).phase).toBe('passed');
+    // A demo report beyond the stop never counts.
+    const demo = observe(createBusSession(dep, NOW), 3, NOW, 'demo');
+    expect(demo.phase).toBe('viewing');
+  });
+
   it('changes waiting to passed only on accepted official, exact-trip, valid downstream stop evidence', () => {
     const waiting = reduceBusSession(createBusSession(departure(), NOW), { type: 'start_waiting', now: NOW });
     expect(observe(waiting, 0).phase).toBe('waiting'); // still coming
