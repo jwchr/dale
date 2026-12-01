@@ -44,7 +44,7 @@ export function BackupDeadlines({ ds, session, alightIndex, now, t, lang, gateTe
       </div>
       {state.show && <section aria-labelledby="backup-buses-heading">
         <h3 id="backup-buses-heading">{b.title}</h3>
-        <p className="small" role="status">{state.reason === 'cancelled' ? b.cancelledIntro : state.reason === 'passed' ? b.passedIntro : state.reason === 'passed_official' ? b.passedOfficialIntro : b.lateIntro(state.lateMin)}</p>
+        <p className="small" role="status">{state.reason === 'cancelled' ? b.cancelledIntro : state.reason === 'passed' ? b.passedIntro : b.lateIntro(state.lateMin)}</p>
         {!state.backups.length && <p className="warn small" role="note">{b.none}</p>}
         <ol className="rescue-list">
           {state.backups.map(({ option: o, minutesLeft }) => {

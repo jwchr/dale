@@ -19,11 +19,6 @@ export function samePlace(ds: Dataset, a: string, b: string): boolean {
   return ids.has(a) && ids.has(b);
 }
 
-/** A Port Authority stop (any platform). */
-export function terminalStop(ds: Dataset, id: string): boolean {
-  return pabtIds(ds).has(id);
-}
-
 /** First index at or after `from` where the pattern serves the rider's stop; -1 when it does not. */
 export function placeIndex(ds: Dataset, pattern: Pattern, stopId: string, from = 0): number {
   for (let i = Math.max(0, from); i < pattern.stopIds.length; i++) if (samePlace(ds, pattern.stopIds[i]!, stopId)) return i;
