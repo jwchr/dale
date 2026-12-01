@@ -414,6 +414,9 @@ describe('private as-received raw archives', () => {
     expect(h.calls.filter(c => c === 'put:' + key)).toHaveLength(2);
     expect(h.objects.has(key + '.manifest.json')).toBe(true);
     expect(h.raw.status()).toMatchObject({ pending: 0, missing: 0, failures: 0, retrySaved: 1, reason: 'ready' });
+    // The retry's credit is checkpointed before its upload: one save more than the same poll without a failure.
+    const plain = await harness(); await plain.raw.capture([input()], NOW, []);
+    expect(h.checkpoints).toBe(plain.checkpoints + 1);
     await h.raw.capture([input(NOW + 30_000)], NOW + 30_000, []);
     expect(h.raw.status()).toMatchObject({ pending: 0, missing: 0 });
   });

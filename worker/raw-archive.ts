@@ -178,6 +178,9 @@ export class RawArchive {
     try { await this.put(key, gzip, 'application/gzip', gzipSum); return; } catch (error) {
       if (!this.credit(0, 1, 1, now)) throw error;
     }
+    // The retry's debit is saved before its R2 calls, so a restart cannot spend the same credit twice
+    // (Codex and CodeRabbit, #357). A failed save stops the retry and counts as this item's failure.
+    await this.checkpoint();
     await this.put(key, gzip, 'application/gzip', gzipSum);
     this.state.retrySaved = (this.state.retrySaved ?? 0) + 1;
   }
