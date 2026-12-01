@@ -24,7 +24,7 @@ Both pages are owner only. The archive is private (D60, D84), and these pages re
 ## Page 1: Departure board
 - Stop picker: Port Authority first, then the other saved stops in the order the owner uses them; remembers the last pick.
 - The board as NJ Transit sent it: route, destination, scheduled time, status, gate, remarks. Exact NJ Transit wording, translated labels only. 12-hour times.
-- Big "as of" line: "Saved 7 minutes ago (NJ Transit updates this stop about every 15 minutes in our recording)." Older than 30 minutes shows a warning color. No board saved today shows "No board saved yet today", never an empty table.
+- Big "as of" line: "Saved 7 minutes ago (Dale saves this stop about every 15 minutes)." How often NJ Transit itself updates the board is not known and is not claimed (Codex, Nov 30). Older than 30 minutes shows a warning color. No board saved today shows "No board saved yet today", never an empty table.
 - Feed card under the board:
   - Feed name: "NJ Transit bus departure boards (BUSDV2)".
   - How often we save: "Every 30 seconds, one stop at a time; each stop about every 15 minutes."
@@ -35,7 +35,7 @@ Both pages are owner only. The archive is private (D60, D84), and these pages re
 ## Page 2: Data collected
 Top: every feed in one list, one row each, tap to open details.
 - Name in plain words (for example "Bus GPS positions"), source agency, how often we save, last saved (age), today, yesterday, all-time count and size, failures today. Daily-once feeds show "once a day" instead of an hourly rate.
-- Totals line: all feeds, all time, and R2 storage used against the Free limit (from the Worker's own counters).
+- Totals line: all feeds, all time, and R2 storage used against the approved 500 GB storage guard (D86, `worker/history-archive.ts`), with the free 10 GB allowance shown separately so it is not mistaken for the ceiling (Greptile, Nov 30). From the Worker's own counters.
 
 Route section with a toggle: 166, 165, 164, 163 (165T inside 165, shown separately in the details).
 - Running right now: buses on this route with a GPS fix in the last 2 minutes.
@@ -47,15 +47,15 @@ Route section with a toggle: 166, 165, 164, 163 (165T inside 165, shown separate
 - Each number says where it came from (board, GPS or schedule) and how old it is.
 
 ## Data work (Worker)
-1. Add route 166 to the schedule build (`scripts/build-gtfs.mjs` default routes) and check the data file size stays reasonable.
+1. Add route 166 to the schedule build (`scripts/build-gtfs.mjs` default routes) and to the deploy build (`scripts/prepare-live-worker.mjs`, its `routeShortNames` list and the matching corridor check), so the deployed collector has 166 trips too (Greptile, Nov 30). Check the data file size stays reasonable.
 2. Per-route GPS counter (only "running now" and the intraday low; high, first and last seen come from #298): on each saved GPS poll, count distinct vehicles per route (163, 164, 165, 165T, 166) and keep a 5-minute series for today plus first/last seen, in the Durable Object's existing SQL storage. Small: about 288 rows a day per route.
-3. Nightly rollup, as a step of the #298 daily job (not a new cron): for each scheduled trip of the 5 routes, decide "GPS movement", "on the board, No GPS detected" or "neither", using the same rules as the daily check (bus number from the board, GPS within 10 minutes before to 30 minutes after the scheduled time, left the terminal = moved at least 0.5 km from it). Save one small JSON per day at `rollups/v1/<date>/routes.json` in R2 (private), plus a running all-time feed total at `rollups/v1/totals.json`.
+3. Nightly rollup, as a step of the #298 daily job (not a new cron): for each scheduled trip of the 5 routes, decide "GPS movement", "on the board, No GPS detected" or "neither", using the same rules as the daily check (bus number from the board, GPS within 10 minutes before to 30 minutes after the scheduled time, left the terminal = moved at least 0.5 km from it). Save one small JSON per day at `rollups/v1/<date>/routes.json` in R2 (private), written once and never rewritten. The running all-time feed total lives in the Durable Object's SQL storage, not in an R2 object, so no archived object is ever overwritten (Codex, Nov 30).
 4. Owner endpoints, all behind the owner key, `cache-control: private, no-store`:
-   - `/v1/owner/board?stop=PABT`: newest saved board for that stop today, its saved time, and the feed card numbers.
+   - `/v1/owner/board?stop=PABT`: newest saved board for that stop today, its saved time, and the feed card numbers. Bundle keys are by receipt time and hash, not stop, so at save time the Worker keeps one SQL row per stop (stop, newest bundle key, saved time), updated inside the existing write counter; the endpoint reads that row and does one R2 get (Codex, Nov 30).
    - `/v1/owner/collection`: the feed list, totals, and the per-route numbers for today.
    - `/v1/owner/routes?route=166&days=7`: daily rollups and the often-missing list.
    Bus numbers stay inside the Worker; the pages show trip times, not vehicle IDs.
-5. No new NJ Transit requests. Everything comes from data already saved. R2 reads per page load are capped (newest board: at most 2 list calls and 1 get; stats: cached 60 seconds).
+5. No new NJ Transit requests. Everything comes from data already saved. R2 reads per page load are capped (newest board: 1 SQL read and 1 get, no list calls; stats: cached 60 seconds).
 
 ## Limits and safety
 - Never changes or deletes raw archive files; rollups are new, separate files. Writes stay inside the existing daily write counter.
