@@ -59,25 +59,28 @@ function entries(r: Result): Entry[] {
 
 describe('BUSDV2 private raw archive', () => {
   it.each([{ count: 300, gap: 30 * 60_000 }, { count: 100, gap: 15 * 60_000 + 42_000 }])(
-    'paces a day of 42 s polls for $count boards within $gap ms, with all four vehicles every poll', async ({ count, gap }) => {
-      const h = harness(count), boardAt = new Map<string, number[]>();
+    'paces a day of 42 s polls for $count boards within $gap ms, with BUS and one light rail mode in turn every poll (Control Center, Dec 1)', async ({ count, gap }) => {
+      const h = harness(count), boardAt = new Map<string, number[]>(), railModes = VEHICLE_MODES.filter(m => m !== 'BUS');
       let polls = 0, dailyResponses = 0;
       for (let offset = 0; offset < DAY; offset += 42_000) {
         const at = NOW + offset; h.time(at);
         const start = h.calls.length, r = result(await h.run());
         expect(r.failures).toEqual([]);
         const current = h.calls.slice(start);
-        expect(current.filter(c => c.method === 'getVehicleLocations').map(c => c.fields.mode).sort()).toEqual([...VEHICLE_MODES].sort());
+        expect(current.filter(c => c.method === 'getVehicleLocations').map(c => c.fields.mode)).toEqual(['BUS', railModes[polls % railModes.length]]);
         for (const c of current.filter(c => c.method === 'getBusDV')) {
           const times = boardAt.get(c.fields.stop!) ?? [];
           times.push(at); boardAt.set(c.fields.stop!, times);
         }
-        expect(entries(r).filter(e => e.method === 'getVehicleLocations' && e.status === 'ok')).toHaveLength(4);
+        expect(entries(r).filter(e => e.method === 'getVehicleLocations' && e.status === 'ok')).toHaveLength(2);
         dailyResponses += r.responses.filter(v => String(v.feed) !== 'busdv-poll').length;
         polls++;
       }
       const select = (method: string) => h.calls.filter(c => c.method === method);
-      expect(select('getVehicleLocations')).toHaveLength(polls * 4);
+      expect(select('getVehicleLocations')).toHaveLength(polls * 2);
+      for (const [n, mode] of railModes.entries()) {
+        expect(select('getVehicleLocations').filter(c => c.fields.mode === mode)).toHaveLength(Math.ceil((polls - n) / railModes.length));
+      }
       expect(select('authenticateUser')).toHaveLength(2);
       expect(dailyResponses).toBe(8);
       for (const method of ['getLocations', 'getBusRoutes']) for (const mode of VEHICLE_MODES) {
@@ -120,7 +123,7 @@ describe('BUSDV2 private raw archive', () => {
     const r = result(await h.run());
     expect(r.failures).toContainEqual(expect.objectContaining({ feed: 'busdv-getBusDV', stop: 'PABT', code: 'http-error' }));
     expect(entries(r)).toContainEqual(expect.objectContaining({ method: 'getBusDV', stop: 'PABT', status: 'http-error' }));
-    expect(entries(r).filter(e => e.method === 'getVehicleLocations' && e.status === 'ok')).toHaveLength(4);
+    expect(entries(r).filter(e => e.method === 'getVehicleLocations' && e.status === 'ok')).toHaveLength(2); // BUS and one light rail mode
     expect(JSON.stringify(entries(r))).not.toContain('upstream details');
   });
 
@@ -128,8 +131,9 @@ describe('BUSDV2 private raw archive', () => {
     const h = harness();
     for (const method of ['getVehicleLocations', 'getBusDV', 'getLocations', 'getBusRoutes']) h.answers[method] = () => new Response('', { status: 503 });
     const r = result(await h.run());
-    expect(entries(r)).toHaveLength(13);
-    expect(r.failures).toHaveLength(13);
+    // Two vehicle calls (BUS and one light rail mode), eight daily lists and the Port Authority board.
+    expect(entries(r)).toHaveLength(11);
+    expect(r.failures).toHaveLength(11);
     expect(entries(r).every(e => e.status === 'http-error')).toBe(true);
   });
 
@@ -141,7 +145,7 @@ describe('BUSDV2 private raw archive', () => {
     expect(r.failures).toContainEqual(expect.objectContaining({ code: 'access-denied', mode: 'NLR' }));
     expect(h.state.token).toBeUndefined();
     expect(JSON.stringify(entries(r))).not.toContain('Invalid token');
-    expect(entries(r).filter(e => e.status === 'ok' && e.method === 'getVehicleLocations')).toHaveLength(3);
+    expect(entries(r).filter(e => e.status === 'ok' && e.method === 'getVehicleLocations')).toHaveLength(1); // BUS; NLR was this poll's rail mode
     delete h.answers.getVehicleLocations; h.time(NOW + 42_000); r = result(await h.run());
     expect(r.failures).toEqual([]);
     expect(h.calls.filter(c => c.method === 'authenticateUser')).toHaveLength(2);
@@ -186,10 +190,10 @@ describe('BUSDV2 private raw archive', () => {
   });
 
   it('reduces board work to protect vehicles near the ceiling', async () => {
-    const h = harness(); h.state.budget.hours[Math.floor(NOW / HOUR)] = BUSDV_REQUEST_LIMIT - 13;
+    const h = harness(); h.state.budget.hours[Math.floor(NOW / HOUR)] = BUSDV_REQUEST_LIMIT - 11;
     const r = result(await h.run());
     expect(r.failures).toEqual([]);
-    expect(h.calls).toHaveLength(13); // Authentication, four vehicles and eight daily calls.
+    expect(h.calls).toHaveLength(11); // Authentication, two vehicles (BUS and one light rail mode) and eight daily calls.
     expect(h.calls.some(c => c.method === 'getBusDV')).toBe(false);
   });
 
@@ -459,52 +463,34 @@ describe('BUSDV2 private raw archive', () => {
     expect(Object.values(h.state.budget.hours).reduce((x, y) => x + y, 0)).toBe(h.calls.length);
   });
 
-  it('asks a light rail mode that repeats the BUS list one mode a poll, without failures, until it differs (Neon Nov30 a)', async () => {
+  it('asks BUS and one light rail mode a poll, in turn NLR, HBLR, RL, whatever the answers hold (Control Center, Dec 1)', async () => {
     const h = harness(5);
     const statewide = [{ VehicleLat: 40.76, VehicleLong: -73.99, VehicleDistanceMiles: 30 }, { VehicleLat: 39.36, VehicleLong: -74.44, VehicleDistanceMiles: 75 }];
-    let fixed = false;
-    h.answers.getVehicleLocations = c => Response.json(fixed && c.fields.mode !== 'BUS' ? [{ VehicleLat: 40.73, VehicleLong: -74.03, VehicleDistanceMiles: 2 }] : statewide);
-    const rail = () => h.calls.filter(c => c.method === 'getVehicleLocations' && c.fields.mode !== 'BUS').map(c => c.fields.mode);
-    expect(result(await h.run()).failures).toEqual([]);
-    expect([...rail()].sort()).toEqual(['HBLR', 'NLR', 'RL']);
-    expect(Object.keys(h.state.railSame ?? {}).sort()).toEqual(['HBLR', 'NLR', 'RL']);
-    const asked: string[] = [];
-    for (let n = 1; n <= 3; n++) {
-      const before = rail().length; h.time(NOW + n * HISTORY_INTERVAL_MS);
-      const r = result(await h.run());
-      expect(r.failures).toEqual([]);
-      expect(h.calls.filter(c => c.at === NOW + n * HISTORY_INTERVAL_MS && c.method === 'getVehicleLocations' && c.fields.mode === 'BUS')).toHaveLength(1);
-      expect(rail().length - before).toBe(1); asked.push(rail().at(-1)!);
+    // Answers switch each poll between repeating the BUS list, a smaller list BUS also holds, and a list of their own,
+    // so no answer content can change which mode is asked (the old railSame skip rule, Neon Nov30 a, Greptile and Codex on #341).
+    const rail = [statewide, [statewide[0]], [{ VehicleLat: 40.73, VehicleLong: -74.03, VehicleDistanceMiles: 2 }]];
+    let poll = 0;
+    h.answers.getVehicleLocations = c => Response.json(c.fields.mode === 'BUS' ? statewide : rail[poll % rail.length]);
+    const asked: string[][] = [];
+    for (; poll < 7; poll++) {
+      const at = NOW + poll * HISTORY_INTERVAL_MS; h.time(at);
+      expect(result(await h.run()).failures).toEqual([]);
+      asked.push(h.calls.filter(c => c.at === at && c.method === 'getVehicleLocations').map(c => c.fields.mode!));
     }
-    expect(asked.sort()).toEqual(['HBLR', 'NLR', 'RL']);
-    // Once a rail answer differs from BUS, that mode is asked every poll again.
-    fixed = true;
-    for (let n = 4; n <= 6; n++) { h.time(NOW + n * HISTORY_INTERVAL_MS); result(await h.run()); }
-    expect(h.state.railSame).toEqual({});
-    const before = rail().length; h.time(NOW + 7 * HISTORY_INTERVAL_MS); result(await h.run());
-    expect(rail().length - before).toBe(3);
+    expect(asked).toEqual([['BUS', 'NLR'], ['BUS', 'HBLR'], ['BUS', 'RL'], ['BUS', 'NLR'], ['BUS', 'HBLR'], ['BUS', 'RL'], ['BUS', 'NLR']]);
   });
 
-  it('asks every light rail mode each poll once it returns a smaller list that BUS also holds (Greptile, #341)', async () => {
-    const h = harness(5);
-    const statewide = [{ VehicleLat: 40.76, VehicleLong: -73.99, VehicleDistanceMiles: 30 }, { VehicleLat: 39.36, VehicleLong: -74.44, VehicleDistanceMiles: 75 }];
-    h.answers.getVehicleLocations = c => Response.json(c.fields.mode === 'BUS' ? statewide : [statewide[0]]);
-    expect(result(await h.run()).failures).toEqual([]);
-    expect(h.state.railSame ?? {}).toEqual({});
-    const rail = () => h.calls.filter(c => c.method === 'getVehicleLocations' && c.fields.mode !== 'BUS').length;
-    const before = rail(); h.time(NOW + HISTORY_INTERVAL_MS); result(await h.run());
-    expect(rail() - before).toBe(3);
-  });
-
-  it('keeps asking a light rail mode whose answer has the same reach as BUS but a different record (Codex, #341)', async () => {
-    const h = harness(5);
-    const bus = [{ VehicleLat: 40.76, VehicleLong: -73.99, VehicleDistanceMiles: 30, VehicleRoute: '165' }];
-    h.answers.getVehicleLocations = c => Response.json(c.fields.mode === 'BUS' ? bus : [{ ...bus[0], VehicleRoute: 'HBLR' }]);
-    expect(result(await h.run()).failures).toEqual([]);
-    expect(h.state.railSame ?? {}).toEqual({});
-    const rail = () => h.calls.filter(c => c.method === 'getVehicleLocations' && c.fields.mode !== 'BUS').length;
-    const before = rail(); h.time(NOW + HISTORY_INTERVAL_MS); result(await h.run());
-    expect(rail() - before).toBe(3);
+  it('asks each light rail mode exactly once over 3 polls, with exactly 2 vehicle calls a poll (Control Center, Dec 1)', async () => {
+    const h = harness(5), rail: string[] = [];
+    for (let n = 0; n < 3; n++) {
+      const at = NOW + n * HISTORY_INTERVAL_MS; h.time(at);
+      expect(result(await h.run()).failures).toEqual([]);
+      const vehicles = h.calls.filter(c => c.at === at && c.method === 'getVehicleLocations');
+      expect(vehicles).toHaveLength(2);
+      expect(vehicles.filter(c => c.fields.mode === 'BUS')).toHaveLength(1);
+      rail.push(...vehicles.filter(c => c.fields.mode !== 'BUS').map(c => c.fields.mode!));
+    }
+    expect([...rail].sort()).toEqual(['HBLR', 'NLR', 'RL']);
   });
 
   it('ends a hung call by 20 seconds into the turn even when its own limit is longer', async () => {
@@ -525,7 +511,7 @@ describe('BUSDV2 private raw archive', () => {
     } finally { vi.useRealTimers(); }
   });
 
-  it('sends boards before the rail vehicle calls, so four slow statewide answers cannot starve them (Nov 30, 2026)', async () => {
+  it('sends boards before the rail vehicle call, so slow statewide answers cannot starve them (Nov 30, 2026; Control Center, Dec 1)', async () => {
     const h = harness();
     let clock = NOW;
     // Each vehicle answer takes 7 s, as the full statewide list did on Nov 30; boards answer at once.
@@ -535,8 +521,10 @@ describe('BUSDV2 private raw archive', () => {
     expect(boards.length).toBeGreaterThan(0);
     expect(boards.every(e => e.status === 'ok')).toBe(true);
     expect(entries(r).find(e => e.method === 'getVehicleLocations' && e.mode === 'BUS')!.status).toBe('ok');
-    // The 12 s start window closes after the second slow answer, so one rail vehicle call is never sent.
-    expect(entries(r).filter(e => e.method === 'getVehicleLocations' && e.status === 'timed-out').length).toBeGreaterThan(0);
+    // With one rail mode a poll, both slow vehicle calls now start inside the 12 s window.
+    const vehicles = entries(r).filter(e => e.method === 'getVehicleLocations');
+    expect(vehicles.map(e => [e.mode, e.status])).toEqual([['BUS', 'ok'], ['NLR', 'ok']]);
+    expect(h.calls.filter(c => c.method === 'getVehicleLocations').map(c => c.at - NOW).every(t => t < 12_000)).toBe(true);
   });
 
   it('asks a board that never started first on the next poll', async () => {
@@ -597,13 +585,14 @@ describe('BUSDV2 private raw archive', () => {
       expect(busDvCoverage(rows(bus, bus, bus, bus, bus, train, train, letteredBus, { VehicleLat: '40.5', VehicleLong: '-74.1' })))
         .toMatchObject({ vehicles: 4, rows: 9, railVehicles: 1 });
     });
-    it('flags a light rail mode that repeats the BUS list or holds no light rail car (Control Center, Nov 30)', async () => {
+    it('flags a light rail mode that repeats the BUS list or holds no light rail car, one mode a poll (Control Center, Nov 30 and Dec 1)', async () => {
       const h = harness();
       const bus = { VehicleID: '9001', VehicleRoute: '165', VehicleLat: '40.8', VehicleLong: '-74.0' };
       const train = { VehicleID: 'SynRail 1', VehicleRoute: 'SynLR', VehicleLat: '40.0', VehicleLong: '-74.8' };
       h.answers.getVehicleLocations = c => Response.json(c.fields.mode === 'BUS' || c.fields.mode === 'HBLR' ? [bus, bus, train]
         : c.fields.mode === 'RL' ? [train] : [bus]);
-      result(await h.run());
+      // Three polls ask NLR, HBLR and RL in turn; the label still comes from each mode's own last answer.
+      for (let n = 0; n < 3; n++) { h.time(NOW + n * HISTORY_INTERVAL_MS); result(await h.run()); }
       const status = busDvCoverageStatus(h.state)!;
       expect(status.BUS!.lightRail).toBeUndefined();
       expect(status.HBLR!.lightRail).toBe('same-as-bus');
@@ -684,7 +673,7 @@ describe('BUSDV2 private raw archive', () => {
       const keys = asked(h).map(c => c.fields.internal_trip_number);
       expect(new Set(keys).size).toBe(keys.length);
       const polls = h.calls.filter(c => c.method === 'getVehicleLocations').length;
-      expect(polls).toBe(4 * 2 * 120);
+      expect(polls).toBe(2 * 2 * 120); // BUS and one light rail mode a poll
     });
 
     it('counts a failed ask, saves the failure, and does not ask that trip again', async () => {
