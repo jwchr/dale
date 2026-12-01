@@ -555,7 +555,8 @@ describe('raw collection through the bus Worker', () => {
     const methods = new Set(saved.responses.map((r: { method: string }) => r.method));
     // Until the first stop list arrives, the board falls back to the Port Authority Bus Terminal.
     expect(methods).toEqual(new Set(['getVehicleLocations', 'getBusDV']));
-    expect(saved.responses.filter((r: { method: string }) => r.method === 'getVehicleLocations').map((r: { mode: string }) => r.mode).sort()).toEqual(['BUS', 'HBLR', 'NLR', 'RL']);
+    // BUS plus one light rail mode a poll, NLR first (Control Center, Dec 1).
+    expect(saved.responses.filter((r: { method: string }) => r.method === 'getVehicleLocations').map((r: { mode: string }) => r.mode)).toEqual(['BUS', 'NLR']);
     expect(saved.responses.every((r: { status: string; text: string }) => r.status === 'ok' && JSON.parse(r.text).synthetic)).toBe(true);
     const labels = (feed: string) => [...h.objects.keys()].filter(k => k.includes(`/${feed}/`) && k.endsWith('.manifest.json'))
       .map(k => JSON.parse(new TextDecoder().decode(h.objects.get(k))).label).sort();

@@ -52,7 +52,7 @@ export interface BusDvState {
   pabtAskedAt?: number;
   /** When each light rail mode last answered with the same list as BUS in the same poll (Neon Nov30 a). */
   railSame?: Partial<Record<Mode, number>>;
-  /** Which repeating light rail mode is asked next, one a poll. */
+  /** Which light rail mode (NLR, HBLR, RL) is asked next, one a poll. */
   railTurn?: number;
 }
 /** Newest Port Authority board, gate fields only (no bus numbers), for the public /v1/pabt-gates page.
@@ -349,13 +349,13 @@ export class BusDvArchive {
     const counts = Object.values(s.budget.hours);
     if (counts.some(n => !Number.isSafeInteger(n) || n < 0)) return s.reason = 'request-ceiling';
     const remaining = BUSDV_REQUEST_LIMIT - counts.reduce((a, b) => a + b, 0);
-    // A light rail mode whose last answer repeated the BUS list is asked one mode a poll, in turn, instead of
-    // all three: the skipped calls would only fetch the same BUS list again (Neon Nov30 a). Each is still
-    // asked every third poll, so rail answers come back within about 90 seconds once NJ Transit fixes it.
-    const repeating = VEHICLE_MODES.filter(mode => mode !== 'BUS' && now - (s.railSame?.[mode] ?? -Infinity) < HOUR);
-    const railAsk = repeating.length ? repeating[(s.railTurn ?? 0) % repeating.length] : undefined;
-    const requests: Request[] = VEHICLE_MODES.filter(mode => !repeating.includes(mode) || mode === railAsk)
-      .map(mode => ({ method: 'getVehicleLocations', mode }));
+    // One light rail mode a poll, in turn (NLR, HBLR, RL), each about every third poll. All three answer with the whole
+    // statewide BUS list (about 1.7 MB each at rush hour), so four such downloads stopped fitting in the 12 s start
+    // window: from about 10:45Z Dec 1 HBLR and RL timed out on every poll (Control Center R2 check). The older
+    // rule skipped only modes whose answer matched BUS exactly, which stopped matching once the answers came seconds apart.
+    const railModes = VEHICLE_MODES.filter(mode => mode !== 'BUS');
+    const railAsk = railModes[(s.railTurn ?? 0) % railModes.length]!;
+    const requests: Request[] = (['BUS', railAsk] as const).map(mode => ({ method: 'getVehicleLocations', mode }));
     for (const method of ['getLocations', 'getBusRoutes'] as const) for (const mode of VEHICLE_MODES) {
       const key: DailyKey = `${method}:${mode}`;
       if (now - (s.ok[key] ?? -Infinity) >= DAY && now - (s.tried[key] ?? -Infinity) >= HOUR) requests.push({ method, mode });
@@ -421,7 +421,7 @@ export class BusDvArchive {
       trips.seen[tripKey(ref)] = now;
       trips.count = (trips.count ?? 0) + 1;
     }
-    if (railAsk) s.railTurn = ((s.railTurn ?? 0) + 1) % 6; // 6 divides evenly by 1, 2 or 3 repeating modes
+    s.railTurn = ((s.railTurn ?? 0) + 1) % railModes.length;
     if (mint) s.mints.push(now);
     for (const r of requests) if (r.method === 'getLocations' || r.method === 'getBusRoutes') s.tried[`${r.method}:${r.mode!}`] = now;
     return { id: s.pending = ++s.sequence, at: now, mint, requests };
@@ -530,8 +530,8 @@ export class BusDvArchive {
       // A call that was never sent gives its reservation back; one that started counts, answered or not (Neon Nov30 a).
       const hour = String(Math.floor(plan.at / HOUR));
       if (notSent && s.budget.hours[hour] !== undefined) s.budget.hours[hour] = Math.max(0, s.budget.hours[hour]! - notSent);
-      // A light rail mode is marked repeating only when its answer holds exactly the same vehicle records, field for
-      // field, in the same poll's BUS answer, so skipping it later loses no record that BUS does not also hold.
+      // A light rail mode is marked same-as-bus (for the status only) when its answer holds exactly the same vehicle
+      // records, field for field, as the same poll's BUS answer.
       // Rough coverage numbers are not enough: different answers can share them (Codex, #341).
       const busEntry = entries.find(e => e.method === 'getVehicleLocations' && e.mode === 'BUS' && e.status === 'ok');
       const busRows = busEntry?.text === undefined ? undefined : vehicleRecords(busEntry.text);
