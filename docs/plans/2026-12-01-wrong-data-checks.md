@@ -36,9 +36,11 @@ dataChecks: {
   River Line (route 16) appears in none of them, so NJ Transit's live trip list cannot be the yardstick.
   The other way is the issue's own: the archived static rail schedule, which the Worker does not carry today
   (a weekly script saves it to R2). That would mean a small River Line trips-per-half-hour table built from
-  the schedule at rollover and shipped with the Worker. **(d) waits for Jeff**: build it that way, or leave
-  (d) out. If built, "trips" means only trips the schedule has running at the poll time, in Eastern
-  service time, including trips that run past midnight. Checks (a), (b), (c) and (e) go ahead without it.
+  the schedule at rollover and shipped with the Worker. **Jeff chose this way** (Dec 1, 2026, via the Control
+  Center: "Yes to all", approving the schedule-based table): build the table from NJ Transit's public rail
+  schedule. "Trips" means only trips the schedule has running at the poll time, in Eastern service time,
+  including trips that run past midnight. Flag `river-line-low` when live cars stay under half of scheduled
+  trips for 30 minutes; no flag when the table has 0 trips for that half hour.
 - (e) Feed health, with a rule per feed (reviews Dec 1: zero alerts or an unchanged forecast is healthy).
   Every feed in `rawArchive.records` gets an entry in one table in code, and a test fails if a feed has none.
   `no-answer` (no success for 3 poll gaps) and `unreadable` apply to all feeds. `unreadable` counts both the save
@@ -70,7 +72,7 @@ clean poll.
 ## Tests
 
 Unit tests with made-up answers for each flag: on and off at each threshold, the 2-minute pairing
-window, the 30-minute River Line hold, a feed that stops changing while its header time moves, a
+window, the 30-minute River Line hold, the River Line table across midnight and a half hour with 0 scheduled trips, a feed that stops changing while its header time moves, a
 healthy empty alerts feed and unchanged forecast raising nothing, the unchanged clock surviving a restart,
 the hold time at each boundary, a feed missing from the rule table, a malformed answer that is saved with `records: null` raising `unreadable`, a large valid answer left uncounted (`tooLarge`) raising nothing, and a check that throws without
 stopping the save. One test that `/v1/collection` holds no vehicle ID.
