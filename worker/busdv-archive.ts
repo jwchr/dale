@@ -47,10 +47,56 @@ export interface BusDvState {
   coverage?: Partial<Record<Mode, BusDvCoverage>>;
   /** Route 165 trips seen on boards and waiting for their stop list; `seen` keeps each trip to one ask a day. */
   trips?: { queue: (TripRef & { at: number })[]; seen: Record<string, number>; hour?: number; count?: number };
+  /** When Port Authority's board was last sent for the gate page. The board itself is kept under its own
+   * storage key (PabtBoard), so this state stays small (Neon Nov28 j). */
+  pabtAskedAt?: number;
   /** When each light rail mode last answered with the same list as BUS in the same poll (Neon Nov30 a). */
   railSame?: Partial<Record<Mode, number>>;
   /** Which repeating light rail mode is asked next, one a poll. */
   railTurn?: number;
+}
+/** Newest Port Authority board, gate fields only (no bus numbers), for the public /v1/pabt-gates page.
+ * total counts every board row NJ Transit sent; truncated says some were left out to stay under the size cap. */
+export interface PabtBoard { at: number; rows: PabtGateRow[]; total: number; truncated: boolean }
+/** One Port Authority board row as NJ Transit sent it: route, destination, scheduled time, gate, status. */
+export interface PabtGateRow { route: string; header: string; sched: string; gate: string; status: string }
+/** Port Authority's board is asked at least this often, so a posted gate is never more than about 2 minutes old
+ * (Jeff, Nov 28, 2026: "Dale served the gate himself", for the travel helper's 166 trip). */
+export const PABT_GATE_MS = 2 * 60_000;
+/** Kept well under a Durable Object value's 128 KiB, even at rush hour (Neon Nov28 j). */
+export const PABT_ROWS_MAX = 800, PABT_BYTES_MAX = 100_000;
+const PABT_FIELD_MAX = 80;
+/** Gate rows from a getBusDV board. Odd or missing text becomes "", never a guess; vehicle_id is never kept.
+ * A board whose rows all fail to read is undefined, so it never replaces the last good board with nothing. */
+export function pabtGateRows(bytes: Uint8Array): Omit<PabtBoard, 'at'> | undefined {
+  let value: unknown;
+  try { value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^\ufeff/, '')); } catch { return undefined; }
+  const boards = Array.isArray(value) ? value : [value], out: PabtGateRow[] = [];
+  // Line breaks, tabs and other control characters become one space; accented letters and dashes stay.
+  const text = (v: unknown) => {
+    if (typeof v !== 'string') return '';
+    const t = v.replace(/[\x00-\x1f\x7f]+/g, ' ').replace(/ {2,}/g, ' ').trim();
+    return t.length <= PABT_FIELD_MAX ? t : '';
+  };
+  // Counted in UTF-8 bytes, as storage counts them, not string length (Codex, Greptile on #339).
+  let found = false, total = 0, bytesUsed = 2, truncated = false;
+  for (const board of boards) {
+    const rows = board && typeof board === 'object' ? (board as { DVTrip?: unknown }).DVTrip : undefined;
+    if (!Array.isArray(rows)) continue;
+    found = true;
+    for (const row of rows) {
+      total++;
+      if (!row || typeof row !== 'object' || Array.isArray(row)) continue;
+      const r = row as Record<string, unknown>, route = text(r.public_route), sched = text(r.sched_dep_time);
+      if (!route || !sched) continue;
+      const kept: PabtGateRow = { route, header: text(r.header), sched, gate: text(r.lanegate), status: text(r.departurestatus) };
+      const size = new TextEncoder().encode(JSON.stringify(kept)).length + 1;
+      if (out.length >= PABT_ROWS_MAX || bytesUsed + size > PABT_BYTES_MAX) { truncated = true; continue; }
+      out.push(kept); bytesUsed += size;
+    }
+  }
+  if (!found || (total > 0 && out.length === 0)) return undefined;
+  return { rows: out, total, truncated };
 }
 /** The three DVTrip fields getTripStops takes, copied exactly as the board sent them. */
 export interface TripRef { timing_point_id: string; sched_dep_time: string; internal_trip_number: string }
@@ -275,6 +321,8 @@ async function request(method: Method, fields: Record<string, string>, maxBytes:
 
 export class BusDvArchive {
   private collecting = false;
+  /** Set by collect when a readable Port Authority board arrives; the service saves it under its own key. */
+  pabtBoard?: PabtBoard;
   constructor(private state: BusDvState, private credentials: Credentials,
     private fetchImpl: typeof fetch = fetch, private clock = Date.now, private timeoutMs = 20_000) {}
 
@@ -327,10 +375,19 @@ export class BusDvArchive {
     const spacing = Math.min(45_000, Math.max(HISTORY_INTERVAL_MS, now - (s.lastPollAt ?? now - HISTORY_INTERVAL_MS)));
     const credit = boardShare * spacing / horizon + s.boardFraction;
     const locations = boardLocations(s);
-    const boardCount = Math.min(locations.length, Math.ceil(locations.length * spacing / BOARD_TARGET_MS),
-      Math.floor(credit), remaining - mandatory);
+    // A due Port Authority board keeps its slot ahead of the rotation and is sent first (Neon Nov28 j; Codex, Greptile on #339).
+    const pabtDue = now - (s.pabtAskedAt ?? -Infinity) >= PABT_GATE_MS;
+    const boardCount = Math.max(0, Math.min(locations.length, Math.ceil(locations.length * spacing / BOARD_TARGET_MS),
+      Math.floor(credit), remaining - mandatory - Number(pabtDue)));
     const cursor = s.cursor % locations.length;
     for (let n = 0; n < boardCount; n++) requests.push({ method: 'getBusDV', stop: locations[(cursor + n) % locations.length]! });
+    // Port Authority's gate page needs a fresh board; ask it on top of the rotation when it is due (PABT_GATE_MS).
+    // Boards keep their order through the stable sort below, so putting it first sends it before the rotation.
+    const pabtAt = requests.findIndex(r => r.method === 'getBusDV' && r.stop === 'PABT');
+    if (pabtDue && pabtAt >= 0) requests.unshift(...requests.splice(pabtAt, 1));
+    // The extra ask also leaves the calls reserved for later polls untouched (Greptile on #339).
+    else if (pabtDue && remaining - mandatory - boardCount >= 1 && boardShare - boardCount >= 1) requests.unshift({ method: 'getBusDV', stop: 'PABT' });
+    const boardsAsked = requests.filter(r => r.method === 'getBusDV').length;
     // One route 165 stop list a poll, at most four an hour, only in room left after vehicles, daily calls and boards,
     // both this poll's and the ones reserved until the budget horizon (Neon Nov28 d).
     const trips = s.trips ??= { queue: [], seen: {} };
@@ -338,8 +395,8 @@ export class BusDvArchive {
     for (const [key, at] of Object.entries(trips.seen)) if (!(at <= now && now - at < DAY)) delete trips.seen[key];
     if (trips.hour !== hour) { trips.hour = hour; trips.count = 0; }
     const trip = trips.queue[0];
-    if (trip && (trips.count ?? 0) < TRIP_STOPS_PER_HOUR && remaining - mandatory - boardCount >= 1
-      && remaining - futureVehicles - futureDaily - 3 - boardCount >= 1) {
+    if (trip && (trips.count ?? 0) < TRIP_STOPS_PER_HOUR && remaining - mandatory - boardsAsked >= 1
+      && remaining - futureVehicles - futureDaily - 3 - boardsAsked >= 1) {
       requests.push({ method: 'getTripStops', trip: { timing_point_id: trip.timing_point_id,
         sched_dep_time: trip.sched_dep_time, internal_trip_number: trip.internal_trip_number } });
     }
@@ -354,6 +411,8 @@ export class BusDvArchive {
     // The existing helper has a fixed 40,000 ceiling; the stricter check above is local.
     if (!reserveRequests(s.budget, requests.length + Number(mint), now)) return s.reason = 'request-ceiling';
     s.boardFraction = credit - Math.floor(credit);
+    // Only once the requests are reserved, so a refused poll does not delay the next board (Neon Nov28 j).
+    if (requests.some(r => r.method === 'getBusDV' && r.stop === 'PABT')) s.pabtAskedAt = now;
     s.cursor = (cursor + boardCount) % locations.length;
     s.lastPollAt = now;
     if (requests.some(r => r.method === 'getTripStops')) {
@@ -427,7 +486,9 @@ export class BusDvArchive {
         const elapsed = this.clock() - started;
         if (elapsed >= ARCHIVE_START_MS) {
           // A board that never started is asked first next poll instead of waiting a full rotation.
-          if (r.method === 'getBusDV' && unstarted === undefined) unstarted = r.stop;
+          // A gate board that never started is due again next poll, so the gate page never waits 2 more minutes (Codex, Greptile on #339).
+          if (r.method === 'getBusDV' && r.stop === 'PABT') delete s.pabtAskedAt;
+          else if (r.method === 'getBusDV' && unstarted === undefined) unstarted = r.stop;
           notSent++; fail(r, 'timed-out', false); return;
         }
         const fields: Record<string, string> = { token };
@@ -460,6 +521,7 @@ export class BusDvArchive {
           } else {
             entries.push({ ...r, receivedAt, status: 'ok', ...preserve(bytes) });
             if (r.method === 'getBusDV') this.queueTrips(busDvTripRefs(bytes), receivedAt);
+            if (r.method === 'getBusDV' && r.stop === 'PABT') { const board = pabtGateRows(bytes); if (board) this.pabtBoard = { at: receivedAt, ...board }; }
             const coverage = r.method === 'getVehicleLocations' ? busDvCoverage(bytes) : undefined;
             if (coverage) (s.coverage ??= {})[r.mode!] = { at: receivedAt, ...coverage };
           }

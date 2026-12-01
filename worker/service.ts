@@ -7,7 +7,7 @@ import { authenticate, njtRequest, NjtError, RAW_RESPONSE_MAX_BYTES, safeNjtFail
 import { NJT_REQUEST_LIMIT, reserveRequests, type RequestBudget } from './request-budget';
 import { RailGtfsrt, newRailGtfsrtState, type RailGtfsrtState } from './rail-gtfsrt';
 import { RailDataArchive, newRailDataState, type RailDataState } from './raildata-archive';
-import { BusDvArchive, busDvCoverageStatus, newBusDvState, type BusDvState } from './busdv-archive';
+import { BusDvArchive, busDvCoverageStatus, newBusDvState, type BusDvState, type PabtBoard } from './busdv-archive';
 import { TrafficArchive, type TrafficState } from './traffic-archive';
 import { WeatherArchive, type WeatherState } from './weather-archive';
 import { createNormalizer, type NormalizedFeed } from './normalize';
@@ -38,6 +38,7 @@ interface Saved { busBudget?: RequestBudget; railGtfsrt?: RailGtfsrtState; railD
   /** The poll whose extra halfway bus positions answer was already tried (Jeff, Nov 27, 2026: "Yes, every 15 s"). */
   midPollAt?: number; vehicles?: NormalizedFeed; updates?: NormalizedFeed }
 /** Raw-only bus alerts give up sooner than the live feeds' 15 seconds (Neon Nov26 e, #301 P2). */
+const PABT_KEY = 'pabt-v1';
 const ALERTS_TIMEOUT_MS = 8_000;
 const unavailable = (): NormalizedFeed => ({ feed: { state: 'unavailable' }, observations: [], updates: [] });
 const POLL_MS = HISTORY_INTERVAL_MS, AUTH_RETRY_MS = 3600_000;
@@ -77,6 +78,8 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
     private upstreamVehicleAttempts = 0;
     private rides?: RideAlerts;
     private rail: RailBoards;
+    /** Newest Port Authority gate board, under its own storage key so 'state-v1' stays small (Neon Nov28 j). */
+    private pabt?: PabtBoard;
     /** "How sure are we?" aggregates (#91): derived counts only, folded from the private hot batches. */
     private confidence?: ArrivalConfidence;
     private earlier?: EarlierBuses;
@@ -94,6 +97,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       this.rail = new RailBoards(ctx.storage, env, fetchImpl, clock);
       this.ready = ctx.blockConcurrencyWhile(async () => {
         const stored = await ctx.storage.get<Saved>('state-v1');
+        this.pabt = await ctx.storage.get<PabtBoard>(PABT_KEY);
         if (stored && Number.isFinite(stored.authAt) && Number.isFinite(stored.pollAt)) {
           this.saved = {
             ...stored, transportVersion: 2, feedVersion: ds.meta.feedVersion,
@@ -511,6 +515,11 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
           for (const failure of result.failures) saving?.recordFailure(failure.feed, failure.code, failure.at);
         }
       }
+      // Written only when a new board arrived; a failed write keeps the board in memory and is counted.
+      if (busDv?.pabtBoard) {
+        this.pabt = busDv.pabtBoard;
+        try { await this.ctx.storage.put(PABT_KEY, this.pabt); } catch { this.saved.rawArchive!.failures++; }
+      }
       if (this.rawArchive) {
         // One capture at a time: live buses above never wait, only this archive step does, so a receipt
         // the halfway answer is still uploading is never recovered twice (Codex and CodeRabbit on #327).
@@ -567,6 +576,17 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         try { if (this.confidence) return Response.json(this.confidence.answer(key), { headers: { 'cache-control': 'public, max-age=600' } }); }
         catch { /* unreadable aggregate: unavailable, never a guess */ }
         return Response.json({ v: 1, state: 'unavailable' }, { status: 503, headers: { 'cache-control': 'no-store' } });
+      }
+      // Saved board only: never a demand refresh or an extra NJ Transit request.
+      if (url.pathname === '/v1/pabt-gates') {
+        const route = url.searchParams.get('route')?.toUpperCase(), board = this.pabt, now = clock();
+        const rows = board ? board.rows.filter(r => !route || r.route.toUpperCase() === route) : [];
+        return Response.json({ v: 1, source: 'NJ Transit DepartureVision (BUSDV2), Port Authority board', stop: 'PABT',
+          savedAt: board?.at ?? null, ageSeconds: board ? Math.max(0, Math.round((now - board.at) / 1000)) : null,
+          boardRows: board?.total ?? null, truncated: board?.truncated ?? false,
+          note: 'Gates as NJ Transit posted them when Dale last saved the board; they can change. Blank gate means not posted yet.',
+          noteEs: 'Puertas tal como NJ Transit las publicó cuando Dale guardó el tablero por última vez; pueden cambiar. Una puerta en blanco significa que aún no se ha publicado.', rows },
+        { headers: { 'cache-control': 'no-store' } });
       }
       if (url.pathname === '/v1/rail') {
         return Response.json(await this.rail.board(url.searchParams.get('station')!), { headers: { 'cache-control': 'no-store' } });
@@ -728,7 +748,11 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
           return reply(await response.text(), response.status);
         } catch { return reply('Arrival confidence unavailable', 503); }
       }
-      if (!['/v1/live', '/v1/status', '/v1/departures', '/v1/collection', '/v1/rail'].includes(url.pathname)) return reply('Not found', 404);
+      if (!['/v1/live', '/v1/status', '/v1/departures', '/v1/collection', '/v1/rail', '/v1/pabt-gates'].includes(url.pathname)) return reply('Not found', 404);
+      if (url.pathname === '/v1/pabt-gates') {
+        const keys = [...url.searchParams.keys()], route = url.searchParams.get('route');
+        if (keys.some(k => k !== 'route') || keys.length > 1 || (route !== null && !/^[0-9A-Z]{1,5}$/.test(route))) return reply('Invalid route', 400);
+      }
       if (url.pathname === '/v1/rail') {
         const station = url.searchParams.get('station');
         if (!station || !Object.hasOwn(RAIL_STATIONS, station) || [...url.searchParams.keys()].length !== 1) return reply('Invalid station', 400);
