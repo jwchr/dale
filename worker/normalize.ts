@@ -93,8 +93,9 @@ export function createNormalizer(ds: Dataset) {
           const update = entity.tripUpdate, sourceAt = seconds(update.timestamp), observedAt = skewed(sourceAt, now), match = identify(update.trip, observedAt);
           if (!match || !observedAt || observedAt > now || ![0, 3].includes(update.trip.scheduleRelationship ?? 0)) continue;
           // A cancellation can be posted long before its trip, so its timestamp does not prove the day: only NJ Transit's own date counts.
+          // An undated cancellation too old to count as live says nothing about today, so it never hides fresh GPS (Greptile, #323).
           if (update.trip.scheduleRelationship === 3 && !match.dated) {
-            if (!output.unresolvedDateTrips!.includes(update.trip.tripId!)) output.unresolvedDateTrips!.push(update.trip.tripId!);
+            if (now - observedAt <= LIVE_MAX_AGE_MS && !output.unresolvedDateTrips!.includes(update.trip.tripId!)) output.unresolvedDateTrips!.push(update.trip.tripId!);
             continue;
           }
           const normalized: NormalizedUpdate = { tripInstanceId: match.id, observedAt, ...(sourceAt !== observedAt ? { sourceAt } : {}), cancelled: update.trip.scheduleRelationship === 3, predictions: [], skippedStops: [] };

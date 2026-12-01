@@ -34,6 +34,8 @@ describe('trip progress while riding (owner request 2026-11-04)', () => {
     // The bus never shows behind stop 3, which GPS already confirmed (Neon Nov26 h).
     expect(p.position).toBeGreaterThanOrEqual(3);
     expect(p.position).toBeLessThan(4);
+    // Shown past the tap it is based on, so it is labeled as an estimate (Greptile, #323).
+    expect(p.projected).toBe(true);
   });
   it('a tap at a stop gives the delay and carries the bus forward at that pace', () => {
     // Reached stop 2 at 12:24, scheduled 12:20: 4 min behind.

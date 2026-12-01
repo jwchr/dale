@@ -102,6 +102,10 @@ describe('exact stop-specific upcoming arrivals', () => {
     expect(normalize(binaryFeed([{ id: 'v', vehicle: vehicle({ trip: { tripId: 'T1', routeId: '10' }, timestamp: NOW / 1000 - 5 * 3600 }) }]), 'vehicles', NOW).unresolvedDateTrips).toEqual([]);
     // A report dated hours ahead of the clock is rejected as a position, so it never hides the trip as date-unknown either (Neon Nov28 f, #323).
     expect(normalize(binaryFeed([{ id: 'v', vehicle: vehicle({ trip: { tripId: 'T1', routeId: '10' }, timestamp: NOW / 1000 + 5 * 3600 }) }]), 'vehicles', NOW).unresolvedDateTrips).toEqual([]);
+    // An undated cancellation ten minutes old in a fresh feed does not hide the trip either; a fresh one still does (Greptile, #323).
+    const cancel = (ageS: number) => normalize(binaryFeed([{ id: 'u', tripUpdate: update({ trip: { tripId: 'T1', routeId: '10', scheduleRelationship: 3 }, timestamp: NOW / 1000 - ageS }) }]), 'updates', NOW).unresolvedDateTrips;
+    expect(cancel(600)).toEqual([]);
+    expect(cancel(30)).toEqual(['T1']);
   });
   it('rejects incompatible/malformed/misbound response fields before rendering', () => {
     const b = batch();
