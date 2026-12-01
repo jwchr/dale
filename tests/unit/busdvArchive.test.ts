@@ -563,8 +563,8 @@ describe('BUSDV2 private raw archive', () => {
     const rows = (...r: unknown[]) => encode(JSON.stringify(r));
     it('counts vehicles and rounds the extents outward, from string or number fields', () => {
       expect(busDvCoverage(rows(
-        { VehicleID: 'SYN1', VehicleLat: '40.7581', VehicleLong: '-73.9912', VehicleDistanceMiles: '30.2' },
-        { VehicleID: 'SYN2', VehicleLat: 39.3611, VehicleLong: -74.4417, VehicleDistanceMiles: 75 },
+        { VehicleID: 'SYN1', VehicleLat: '40.7581', VehicleLong: '-73.9912', VehicleDistanceMiles: '159456' },
+        { VehicleID: 'SYN2', VehicleLat: 39.3611, VehicleLong: -74.4417, VehicleDistanceMiles: 396000 },
         { VehicleID: 'SYN3', VehicleLat: 'x', VehicleLong: '-74.1', VehicleDistanceMiles: '' },
         'not a row', null, { errorMessage: 'synthetic note' },
       ))).toEqual({ vehicles: 3, rows: 3, railVehicles: 0, maxMiles: 75, lat: [39.3, 40.8], lon: [-74.5, -73.9] });
@@ -607,7 +607,7 @@ describe('BUSDV2 private raw archive', () => {
     it('keeps each mode\'s last good answer, and the public copy has no token, IDs or exact positions', async () => {
       const h = harness();
       h.answers.getVehicleLocations = c => c.fields.mode === 'BUS'
-        ? Response.json([{ VehicleID: 'SYN-BUS-7', VehicleLat: '40.8912', VehicleLong: '-74.0431', VehicleDistanceMiles: '52.4' }])
+        ? Response.json([{ VehicleID: 'SYN-BUS-7', VehicleLat: '40.8912', VehicleLong: '-74.0431', VehicleDistanceMiles: '276672' }])
         : c.fields.mode === 'RL' ? new Response('<html>maintenance</html>') : Response.json([]);
       result(await h.run());
       const first = busDvCoverageStatus(h.state)!;

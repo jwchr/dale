@@ -8,10 +8,13 @@ const HOUR = 3_600_000, DAY = 24 * HOUR;
 export const BUSDV_REQUEST_LIMIT = 30_000;
 export const VEHICLE_MODES = ['BUS', 'NLR', 'HBLR', 'RL'] as const;
 // NJ Transit does not say what unit the radius is in. Live on Nov 26, 2026 (6:43 pm Eastern) a radius of 200
-// returned 0 vehicles in every mode while service was running, so it is likely feet. 528,000 is 100 miles in
+// returned 0 vehicles in every mode while service was running, so it is likely feet. The answer's VehicleDistanceMiles
+// is feet despite its name: in every saved record it is 5,280 times the miles from the request center (Control Center
+// and Dale checks, Nov 30, 2026), which supports feet for the radius too. 528,000 is 100 miles in
 // feet and reaches Cape May (about 89 miles) and High Point (about 77 miles) from the center; read as meters,
 // miles or km it reaches even farther. /v1/collection busDvCoverage shows whether it really covers the state.
 export const STATEWIDE_RADIUS = '528000';
+const FEET_PER_MILE = 5280;
 export const BUSDV_FEEDS = ['busdv-poll', 'busdv-getLocations', 'busdv-getBusRoutes'] as const;
 const BOARD_TARGET_MS = 15 * 60_000, TOKEN_AGE_MS = 23 * HOUR;
 const BOARD_MAX_BYTES = 2 * 1024 * 1024, OTHER_MAX_BYTES = 8 * 1024 * 1024;
@@ -54,8 +57,9 @@ export interface TripRef { timing_point_id: string; sched_dep_time: string; inte
 const tripKey = (t: TripRef) => `${t.timing_point_id}|${t.sched_dep_time}|${t.internal_trip_number}`;
 /** How far one mode's last good vehicle answer reached: shows whether the statewide radius covers the state. */
 export interface BusDvCoverage {
-  /** vehicles counts each VehicleID once; rows is every record sent. Since about 12:30 AM ET Nov 30, 2026 NJ Transit
-   *  sends most vehicles several times over (599 vehicles in 2,991 rows at 9 PM ET that day; Control Center R2 check). */
+  /** vehicles counts each VehicleID once; rows is every record sent. NJ Transit repeated some vehicles on Nov 26 to 28,
+   *  sent each once from about 1:54 AM ET Nov 29, and since about 12:10 AM ET Nov 30 sends every vehicle about five times
+   *  (Control Center R2 recheck, Nov 30, 2026). maxMiles is real miles, converted from the feet NJ Transit sends. */
   at: number; vehicles: number; rows?: number; maxMiles: number | null;
   /** Light rail cars in the answer: a VehicleID and a VehicleRoute that are not plain numbers. In R2 only River Line
    *  cars ("RvLN") look like that; buses have number IDs, and the few lettered bus IDs have number routes. */
@@ -104,7 +108,8 @@ export function busDvCoverage(bytes: Uint8Array): Omit<BusDvCoverage, 'at'> | un
     ids.add(id);
     const route = typeof r.VehicleRoute === 'string' || typeof r.VehicleRoute === 'number' ? String(r.VehicleRoute).trim() : '';
     if (route && !/^\d+$/.test(route) && !/^\d+$/.test(id) && !id.startsWith('#')) rail.add(id);
-    const miles = coord(r.VehicleDistanceMiles, 0, 10_000), y = coord(r.VehicleLat, -90, 90), x = coord(r.VehicleLong, -180, 180);
+    // VehicleDistanceMiles holds feet, not miles (see STATEWIDE_RADIUS), so it is divided by 5,280 here.
+    const feet = coord(r.VehicleDistanceMiles, 0, 10_000 * FEET_PER_MILE), miles = feet === undefined ? undefined : feet / FEET_PER_MILE, y = coord(r.VehicleLat, -90, 90), x = coord(r.VehicleLong, -180, 180);
     if (miles !== undefined) maxMiles = Math.max(maxMiles ?? 0, Math.ceil(miles));
     // 0,0 is a GPS with no fix, not a place in New Jersey, so it never widens the reach (Neon Nov27 a).
     if (y !== undefined && x !== undefined && !(y === 0 && x === 0)) {
@@ -339,7 +344,7 @@ export class BusDvArchive {
         sched_dep_time: trip.sched_dep_time, internal_trip_number: trip.internal_trip_number } });
     }
     // Send order: bus vehicles, daily calls, boards, the route 165 stop list, then the light rail vehicle calls. On Nov 30, 2026
-    // the answers grew to about 1.3 MB each at midday (most vehicles sent several times over), so with two connections
+    // the answers grew to about 1.3 MB each at midday (every vehicle sent about five times since about 12:10 AM ET), so with two connections
     // the four vehicle calls used up the 12 s start window and no board was ever sent. The HBLR and NLR modes have
     // answered with the BUS list since at least Nov 28, and no HBLR or NLR car was ever saved from this feed; the River Line
     // mode does hold River Line cars, but BUS holds them too (Control Center R2 check, Nov 30). Light rail goes last.
