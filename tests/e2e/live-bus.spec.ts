@@ -233,7 +233,10 @@ test('tracker opens close to bus, keeps manual overview, and offers transit geog
   const stop = liveDataset.stops.find(s => s.id === '2')!;
   const body = packet(); body.observations[0] = { ...body.observations[0]!, lat: stop.lat!, lon: stop.lon! };
   await setup(page, () => body);
-  await expect(page.locator('.earlier-buses')).toContainText('No earlier buses confirmed');
+  await expect(page.locator('.waiting-map .map-views .route-map canvas')).toBeVisible({ timeout: 15000 });
+  // Only timetable rows have left so far: the Just left button shows them, never as live.
+  await expect(page.locator('.just-left')).toContainText('Just left');
+  await expect(page.locator('.just-left')).not.toContainText('left your stop');
   const wrapper = page.locator('.waiting-map .map-views'), map = wrapper.locator('.route-map');
   await expect(map.locator('canvas')).toBeVisible({ timeout: 15000 }).catch(error => { throw new Error(String(error) + '\nMap diagnostics: ' + errors.join(' | ')); }); await expect(map).toHaveAttribute('data-camera', 'bus');
   await wrapper.getByRole('button', { name: 'Whole route', exact: true }).click(); await expect(map).toHaveAttribute('data-camera', 'route');

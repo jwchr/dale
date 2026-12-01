@@ -1,62 +1,68 @@
-import { createElement, useState } from 'react';
+import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { expect, it, vi } from 'vitest';
-import { EarlierBuses } from '../../src/ui/EarlierBuses';
+import { expect, it } from 'vitest';
+import { EarlierBuses, earlierRows, followTitle } from '../../src/ui/EarlierBuses';
 import { strings } from '../../src/ui/i18n';
-import { localYmd } from '../../src/domain/time';
-import { routeLabel } from '../../src/domain/routeDisplay';
-import type { EarlierAnswer, EarlierQuery } from '../../src/domain/earlierBuses';
+import { lockableTrips } from '../../src/domain/schedule';
+import type { EarlierAnswer, EarlierBus } from '../../src/domain/earlierBuses';
+import type { Departure } from '../../src/domain/types';
 import { liveDataset as ds, NOW } from '../helpers/liveBus';
 
-vi.mock('react', async importOriginal => ({ ...await importOriginal<typeof import('react')>(), useState: vi.fn() }));
+const schedule = lockableTrips(ds, { stopId: '1', routeIds: ['10', '11'], directionId: 0 }, NOW)
+  .filter((d): d is Departure => d.stopIndex !== null);
+const local = schedule.find(d => d.tripId === 'T1')!;
+const record: EarlierBus = {
+  route: '165', direction: 0, stop: { scheduledAt: local.departs,
+    evidence: { at: NOW - 20_000, sourceAt: NOW - 20_000, kind: 'gps', minutesLate: 20 } }, portAuthority: null,
+};
+const history: EarlierAnswer[] = [{
+  v: 1, query: { route: '165', direction: 0, stop: '1' }, generatedAt: NOW,
+  coverageStart: NOW - 60_000, through: NOW, gap: false, items: [record],
+}];
 
-const queries: EarlierQuery[] = ['165', '165T'].map(route => ({ route, stop: '1', direction: 0 }));
-const today = localYmd(NOW, ds.meta.timezone);
-const answer = (query: EarlierQuery, generatedAt = NOW): EarlierAnswer => ({
-  v: 1, query, generatedAt, coverageStart: NOW - 60_000, through: NOW, gap: false, items: [],
+it('merges history once and sorts the full schedule by latest departure evidence', () => {
+  const rows = earlierRows(schedule, history, NOW);
+  expect(rows[0]).toBe(record);
+  expect(rows.filter(r => r.stop.scheduledAt === local.departs)).toHaveLength(1);
+  const overnight = schedule.find(d => d.tripId === 'T2' && d.departs < NOW)!;
+  expect(rows).toContainEqual(expect.objectContaining({ order: overnight.departs, stop: { scheduledAt: overnight.departs, evidence: null } }));
+  expect(rows.every(r => (r.stop.scheduledAt ?? 0) < NOW)).toBe(true);
 });
-function render(lang: 'en' | 'es', answers: (EarlierAnswer | undefined)[]) {
-  vi.mocked(useState).mockReturnValue([{ key: `${today}|${JSON.stringify(queries)}`, answers }, vi.fn()]);
-  return renderToStaticMarkup(createElement(EarlierBuses, {
-    ds, stop: '1', routeIds: ds.routes.filter(r => ['165', '165T'].includes(r.shortName)).map(r => r.id),
-    direction: 0, lang, now: NOW, api: 'https://worker.test',
-  }));
-}
+
+it('orders timetable rows newest first and groups identical route, direction and time', () => {
+  const rows = earlierRows([...schedule, { ...local, tripId: 'duplicate' }], [], NOW);
+  expect(rows.filter(r => r.stop.scheduledAt === local.departs)).toHaveLength(1);
+  const times = rows.map(r => r.stop.scheduledAt);
+  expect(times).toEqual([...times].sort((a, b) => b! - a!));
+});
+
+it('keeps a published time when it coincides with an interpolated time', () => {
+  const rows = earlierRows([{ ...local, estimated: true }, local], [], NOW);
+  expect(rows.map(r => r.stop.scheduledAt)).toEqual([local.departs]);
+});
+
+it('keeps an interpolated stop time out of the exact-match field and excludes a departure exactly at now', () => {
+  expect(earlierRows([{ ...local, estimated: true }], [], NOW)[0]?.stop.scheduledAt).toBeNull();
+  expect(earlierRows([{ ...local, departs: NOW }], [], NOW)).toEqual([]);
+});
 
 for (const lang of ['en', 'es'] as const) {
-  for (const failedIndex of [0, 1]) {
-    for (const failure of ['missing', 'stale', 'yesterday'] as const) {
-      it(`keeps route ${queries[failedIndex]!.route} visible when ${failure} beside a successful route (${lang})`, () => {
-        const answers: (EarlierAnswer | undefined)[] = queries.map(q => answer(q));
-        answers[failedIndex] = failure === 'missing' ? undefined
-          : answer(queries[failedIndex]!, NOW - (failure === 'stale' ? 600_000 : 86400_000));
-        const html = render(lang, answers), s = strings[lang].earlierBuses;
-        expect(html).toContain(`${routeLabel(queries[failedIndex]!.route, strings[lang].gateTurnpikeExpress)} · ${s.unavailable}`);
-        expect(html).toContain(`${routeLabel(queries[1 - failedIndex]!.route, strings[lang].gateTurnpikeExpress)} · ${s.coverage}`);
-        expect(html).toContain(s.empty);
-      });
-    }
-  }
-  it(`shows each route's unavailability when both fail (${lang})`, () => {
-    const html = render(lang, [undefined, undefined]);
-    for (const q of queries) expect(html).toContain(`${routeLabel(q.route, strings[lang].gateTurnpikeExpress)} · ${strings[lang].earlierBuses.unavailable}`);
+  it(`shows a single timetable summary without history and hides it before the first trip (${lang})`, () => {
+    const render = (now: number) => renderToStaticMarkup(createElement(EarlierBuses, {
+      ds, stop: '1', routeIds: ['10'], direction: 0, lang, now, onOpen: () => {},
+    }));
+    const s = strings[lang].earlierBuses;
+    expect(render(NOW)).toContain(s.justLeft);
+    expect(render(NOW)).toContain(s.scheduledLeft);
+    expect(render(NOW)).not.toContain(s.title);
+    expect(render(Date.parse('2026-11-02T00:02:00-05:00'))).toBe('');
   });
-}
 
-for (const lang of ['en', 'es'] as const) {
-  for (const placement of ['after', 'before', 'unrelated'] as const) {
-    it(`matches equivalent destinations only after the origin: ${placement} (${lang})`, () => {
-      const data = structuredClone(ds);
-      data.stops.find(s => s.id === '3')!.terminal = 'PABT';
-      data.stops.push({ id: 'other-pabt', name: 'Synthetic terminal', terminal: 'PABT' });
-      for (const p of data.patterns) p.stopIds = placement === 'after' ? ['1', '2', '3']
-        : placement === 'before' ? ['3', '1', '2'] : ['1', '2'];
-      vi.mocked(useState).mockReturnValue([{ key: `${today}|${JSON.stringify(placement === 'after' ? queries : [])}`, answers: queries.map(q => answer(q)) }, vi.fn()]);
-      const html = renderToStaticMarkup(createElement(EarlierBuses, {
-        ds: data, stop: '1', routeIds: data.routes.map(r => r.id), toStop: 'other-pabt', direction: 0, lang, now: NOW,
-      }));
-      expect(html.includes(strings[lang].earlierBuses.empty)).toBe(placement === 'after');
-      expect(html.includes(strings[lang].earlierBuses.unavailable)).toBe(placement !== 'after');
-    });
-  }
+  it(`uses the route label once and preserves the agency destination (${lang})`, () => {
+    expect(followTitle(ds, strings[lang], local)).toBe(strings[lang].earlierBuses.to('165', 'NEW YORK'));
+    expect(followTitle(ds, strings[lang], { ...local, pattern: { ...local.pattern, headsign: 'New York via Boulevard' } }))
+      .toBe(strings[lang].earlierBuses.to('165', 'New York via Boulevard'));
+    expect(followTitle(ds, strings[lang], { ...local, pattern: { ...local.pattern, headsign: '' } }))
+      .toBe(strings[lang].earlierBuses.to('165', ds.stops.find(s => s.id === local.pattern.stopIds.at(-1))!.name));
+  });
 }

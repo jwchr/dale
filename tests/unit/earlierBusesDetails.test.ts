@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
-import { EarlierBusDetails } from '../../src/ui/EarlierBuses';
+import { EarlierBusDetails, earlierClock } from '../../src/ui/EarlierBuses';
 import { strings } from '../../src/ui/i18n';
 import type { EarlierBus } from '../../src/domain/earlierBuses';
 import { liveDataset as ds, NOW } from '../helpers/liveBus';
@@ -10,19 +10,18 @@ for (const lang of ['en', 'es'] as const) {
   const s = strings[lang].earlierBuses;
   const bus: EarlierBus = { route: '165', direction: 1,
     stop: { scheduledAt: NOW - 60_000, evidence: { at: NOW, sourceAt: NOW, kind: 'gps', minutesLate: 1 } }, portAuthority: null };
-  it(`omits an inapplicable terminal from both summary and details (${lang})`, () => {
+  it(`omits an inapplicable terminal from the details (${lang})`, () => {
     const html = renderToStaticMarkup(createElement(EarlierBusDetails, { bus, ds, lang, now: NOW }));
     expect(html).not.toContain(s.terminal);
     expect(html.match(/<dt>/g)).toHaveLength(1);
     expect(html).toContain(s.atStop);
     expect(html).toContain(s.observed);
-    expect(html).toContain(`${s.actual}: ${s.unknown}`);
   });
   it(`still shows a relevant terminal with unknown evidence and its scheduled time (${lang})`, () => {
     const inbound = { ...bus, direction: 0 as const, portAuthority: { scheduledAt: NOW + 60_000, evidence: null } };
     const html = renderToStaticMarkup(createElement(EarlierBusDetails, { bus: inbound, ds, lang, now: NOW }));
     expect(html.match(/<dt>/g)).toHaveLength(2);
-    expect(html).toContain(`${s.terminal}: <span class="muted">${s.unknown}</span>`);
+    expect(html).not.toContain(s.observed + ": 7:21");
     expect(html).toContain(`<dt>${s.terminal}</dt><dd>${s.scheduled}: 7:21`);
   });
 }
@@ -49,14 +48,25 @@ for (const lang of ['en', 'es'] as const) {
       expect(html).toContain(`<dt>${s.terminal}</dt><dd>${s.scheduled}: ${dates[i]}`);
       expect(html).toContain(clock!);
       expect(html).toMatch(/AM|PM|a\.\s*m\.|p\.\s*m\./);
-      expect(html).toContain(`${s.scheduled} ${i === 1 ? '11:55' : '12:05'}`); // Today's stop remains time-only.
+      expect(earlierClock(ds, lang, now, now)).toMatch(i === 1 ? /11:55/ : /12:05/);
     });
   }
   it(`keeps unknown times unknown (${lang})`, () => {
     const bus: EarlierBus = { route: '165', direction: 0, stop: { scheduledAt: null, evidence: null },
       portAuthority: { scheduledAt: null, evidence: null } };
     const html = renderToStaticMarkup(createElement(EarlierBusDetails, { bus, ds, lang, now: NOW }));
-    expect(html).toContain(`${s.scheduled} ${s.unknown}`);
+    expect(html).toContain(`${s.scheduled}: ${s.unknown}`);
     expect(html).toContain(`<dt>${s.terminal}</dt><dd>${s.scheduled}: ${s.unknown}`);
+  });
+}
+
+for (const lang of ['en', 'es'] as const) {
+  it(`distinguishes both Eastern 1:30 departures on the fall-back day (${lang})`, () => {
+    const first = Date.parse('2026-11-01T01:30:00-04:00');
+    const second = Date.parse('2026-11-01T01:30:00-05:00');
+    const labels = [first, second].map(at => earlierClock(ds, lang, second, at));
+    expect(labels[0]).toContain('1:30');
+    expect(labels[1]).toContain('1:30');
+    expect(labels[0]).not.toBe(labels[1]);
   });
 }
