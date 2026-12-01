@@ -92,7 +92,7 @@ export class OwnerHistory {
           }
           const obj = await this.bucket!.get(query.key);
           if (!obj) return json({ error: 'not-found' }, 404);
-          if (obj.size > 256_000) throw Error('size');
+          if (obj.size > MAX_BATCH_BYTES) throw Error('size');
           const bytes = await obj.arrayBuffer();
           if (bytes.byteLength !== obj.size) throw Error('size');
           const reader = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')).getReader();

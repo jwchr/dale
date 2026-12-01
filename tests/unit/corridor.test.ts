@@ -1,7 +1,9 @@
 import { describe, it, expect } from 'vitest';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { CORRIDOR_LINES, corridorLine, onCorridorLine } from '../../src/domain/corridor';
 // @ts-expect-error existing builder is ESM
-import { corridorShortNames } from '../../scripts/gtfs-lib.mjs';
+import { buildDataset, corridorShortNames } from '../../scripts/gtfs-lib.mjs';
 
 describe('corridor lines', () => {
   it('accepts every covered line and its lettered variants', () => {
@@ -16,5 +18,14 @@ describe('corridor lines', () => {
     const routes = 'route_id,agency_id,route_short_name,route_long_name,route_type\n'
       + ['1,NJT,165,A,3', '2,NJT,165t,A,3', '3,NJT,166X,A,3', '4,NJT,168,A,3', '5,NJT,127,A,3', '6,NJT,190,A,3', '7,NJT,1650,A,3'].join('\n') + '\n';
     expect(corridorShortNames({ 'routes.txt': routes })).toEqual(['127', '165', '165T', '166X', '168']);
+  });
+  it('keeps a lowercase feed name on the corridor after the build (CodeRabbit, #354)', () => {
+    const dir = join(__dirname, '../fixtures/gtfs-mini');
+    const files: Record<string, string> = Object.fromEntries(readdirSync(dir).map((f) => [f, readFileSync(join(dir, f), 'utf8')]));
+    const lower = { ...files, 'routes.txt': files['routes.txt']!.replace(',165T,', ',165t,') };
+    const names = corridorShortNames(lower);
+    const ds = buildDataset(lower, { routeShortNames: names, feedVersion: 'fx', builtAt: 'x' });
+    expect(ds.routes.length).toBeGreaterThan(0);
+    for (const route of ds.routes) expect(onCorridorLine(route.shortName)).toBe(true);
   });
 });
