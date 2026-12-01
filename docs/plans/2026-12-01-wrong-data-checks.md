@@ -37,11 +37,22 @@ dataChecks: {
   The other way is the issue's own: the archived static rail schedule, which the Worker does not carry today
   (a weekly script saves it to R2). That would mean a small River Line trips-per-half-hour table built from
   the schedule at rollover and shipped with the Worker. **(d) waits for Jeff**: build it that way, or leave
-  (d) out. Checks (a), (b), (c) and (e) go ahead without it.
-- (e) Feed health. For every raw feed in `rawArchive.records`, mark `empty` (0 records),
-  `unreadable` (the save step already counts `invalid-response`), `unchanged` (same bytes digest for
-  longer than 3 times that feed's normal poll gap), or `no-answer` (no success for 3 poll gaps).
-  The digest is a short hash kept in Worker memory, never the bytes themselves.
+  (d) out. If built, "trips" means only trips the schedule has running at the poll time, in Eastern
+  service time, including trips that run past midnight. Checks (a), (b), (c) and (e) go ahead without it.
+- (e) Feed health, with a rule per feed (reviews Dec 1: zero alerts or an unchanged forecast is healthy).
+  Every feed in `rawArchive.records` gets an entry in one table in code, and a test fails if a feed has none.
+  `no-answer` (no success for 3 poll gaps) and `unreadable` (the save step's `invalid-response` count)
+  apply to all feeds. `empty` (0 records) applies only where zero is never normal: bus and rail vehicle
+  positions and trip updates, and BUSDV2 boards and locations during service. `unchanged` applies only to
+  vehicle position and trip update feeds: the digest covers the vehicle or trip entries only, never the
+  header or its timestamp, so a frozen feed with a fresh header time is still caught. NWS alerts and
+  forecast, 511NJ, Port Authority alerts and incidents, and NJ Transit RSS get only `no-answer` and
+  `unreadable`. The digest (a short hash, never the bytes) and the time it last changed are kept in the
+  Worker's existing saved state, so a restart or deploy does not restart the clock.
+
+Hold times before a flag is raised, so one odd poll never wakes Jeff's phone: (a) and (b) three polls in a
+row; (c) three paired comparisons in a row; (d) 30 minutes; (e) as stated above. A flag clears after one
+clean poll.
 
 ## Limits and risks
 
@@ -55,5 +66,7 @@ dataChecks: {
 ## Tests
 
 Unit tests with made-up answers for each flag: on and off at each threshold, the 2-minute pairing
-window, the 30-minute River Line hold, a feed that stops changing, and a check that throws without
+window, the 30-minute River Line hold, a feed that stops changing while its header time moves, a
+healthy empty alerts feed and unchanged forecast raising nothing, the unchanged clock surviving a restart,
+the hold time at each boundary, a feed missing from the rule table, and a check that throws without
 stopping the save. One test that `/v1/collection` holds no vehicle ID.
