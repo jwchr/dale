@@ -46,6 +46,10 @@ dataChecks: {
   `no-answer` (no success for 3 poll gaps) and `unreadable` apply to all feeds. `unreadable` counts both the save
   step's `invalid-response` events and answers that were saved but could not be decoded (`records: null`, as
   `decodeFeed` and the statewide rail path record malformed answers), so a feed that answers with bad data is caught.
+  A successful answer with a 0-byte body is its own state, `empty-body`, never `unreadable`: NJ Transit's rail
+  `getAlerts` answered 0 bytes on every poll from 08:08Z Dec 1 (Control Center and builder checked saved files:
+  SHA-256 of zero bytes) while rail positions and trip updates stayed readable. The status counts it as
+  `{records: null, emptyBody: true}`; for alerts feeds it raises no flag, for vehicle and trip feeds it counts like `empty`.
   An answer left uncounted only because it is over the size limit (`tooLarge: true` from `countJson`) is not
   unreadable and never counts toward this flag. `empty` (0 records) applies only where zero is never normal: bus and rail vehicle
   positions and trip updates, and BUSDV2 boards and locations during service. `unchanged` applies only to
