@@ -168,9 +168,10 @@ type FeedChecks = Partial<Record<FeedKey, FeedCheck>>;
 export function busDvInService(coverage: CoverageChecks = {}, bus: FeedAnswer | undefined, riverTrips: number | null, at: number) {
   const feeds = new Set<FeedKey>();
   // Other than the River Line yardstick, use observed running service so overnight
-  // zeros cannot generate a BUSDV2 alert. Keep evidence across three rotated answers.
+  // zeros cannot generate a BUSDV2 alert. Keep evidence through the three-answer hold,
+  // plus one gap for processing delay and poll jitter.
   for (const mode of MODES) {
-    const recentlyRunning = at - (coverage[mode]?.runningAt ?? -Infinity) <= 3 * (mode === 'BUS' ? busDv.gap : railDv.gap);
+    const recentlyRunning = at - (coverage[mode]?.runningAt ?? -Infinity) <= (HOLD + 1) * (mode === 'BUS' ? busDv.gap : railDv.gap);
     const running = mode === 'BUS' ? (bus?.records ?? 0) > 0 || recentlyRunning
       : mode === 'RL' && riverTrips !== null ? riverTrips > 0
       : recentlyRunning;

@@ -141,6 +141,18 @@ describe('collection data checks', () => {
     expect(busDvInService({}, { at: 0, records: 10 }, 0, 0)).not.toContain('busdv-poll/getVehicleLocations:RL');
   });
 
+  it('keeps light rail service evidence through the three-answer empty hold, despite processing delays', () => {
+    const key = 'busdv-poll/getVehicleLocations:NLR', gap = 3 * POLL;
+    const coverage = { NLR: { at: 0, rows: 4, vehicles: 4, repeats: 0, same: 0, runningAt: 0 } };
+    let feeds: ReturnType<typeof checkFeeds> | undefined;
+    for (let i = 1; i <= 3; i++) {
+      const at = i * gap + 1000;
+      feeds = checkFeeds(feeds, { [key]: { at: i * gap, records: 0 } }, new Set(['busdv']), busDvInService(coverage, undefined, null, at), at);
+    }
+    expect(dataChecksStatus({ feeds }).feeds[key]).toBe('empty');
+    expect(busDvInService(coverage, undefined, null, 5 * gap)).not.toContain(key);
+  });
+
   it('raises no-answer at three expected gaps, including when no answer has ever arrived', () => {
     let state = checkFeeds(undefined, {}, new Set(['bus']), new Set(), 0);
     state = checkFeeds(state, {}, new Set(['bus']), new Set(), 3 * POLL - 1);
