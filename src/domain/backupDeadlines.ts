@@ -22,7 +22,8 @@ export interface BackupDeadline {
 export type BackupState =
   /** Not waiting, not late enough yet, or no destination to search to. */
   | { show: false }
-  | { show: true; reason: 'late' | 'passed' | 'cancelled'; lateMin: number; backups: BackupDeadline[] };
+  // 'passed' is the rider's own report; 'passed_official' is NJ Transit showing the bus stopped beyond the stop (Greptile, #332).
+  | { show: true; reason: 'late' | 'passed' | 'passed_official' | 'cancelled'; lateMin: number; backups: BackupDeadline[] };
 
 /**
  * Scheduled alternatives from the rider's stop (or across the street) to where they get off (or
@@ -30,9 +31,10 @@ export type BackupState =
  */
 export function backupDeadlines(ds: Dataset, session: BusSession, alightIndex: number, now: number, lateAfterMin: number): BackupState {
   const dep = session.departure;
-  if (session.phase !== 'waiting' || session.lock.status === 'ended') return { show: false };
+  if (dep.stopIndex === null || !['waiting', 'passed'].includes(session.phase) || session.lock.status === 'ended') return { show: false };
   if (!(alightIndex > dep.stopIndex) || alightIndex >= dep.pattern.stopIds.length) return { show: false };
-  const passed = session.reports.some((r) => r.kind === 'passed_without_stopping');
+  const reported = session.reports.some((r) => r.kind === 'passed_without_stopping' && r.stopIndex === dep.stopIndex);
+  const passed = session.phase === 'passed' || reported;
   // Only NJ Transit's own cancellation counts; a bus that stops reporting is just late (never "cancelled").
   const cancelled = session.lock.status === 'cancelled';
   const lateMin = Math.max(0, Math.floor((now - dep.departs) / 60_000));
@@ -47,5 +49,5 @@ export function backupDeadlines(ds: Dataset, session: BusSession, alightIndex: n
     .sort((a, b) => a.dep.departs - b.dep.departs || a.arrives - b.arrives)
     .slice(0, MAX_BACKUPS)
     .map((option) => ({ option, minutesLeft: Math.floor((option.dep.departs - now) / 60_000) }));
-  return { show: true, reason: cancelled ? 'cancelled' : passed ? 'passed' : 'late', lateMin, backups };
+  return { show: true, reason: cancelled ? 'cancelled' : reported ? 'passed' : passed ? 'passed_official' : 'late', lateMin, backups };
 }
