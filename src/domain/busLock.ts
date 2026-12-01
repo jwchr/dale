@@ -235,7 +235,8 @@ export function reduceBusSession(session: BusSession, event: BusSessionEvent): B
       let lock = reduceLock(session.lock, { type: 'reject_pending' });
       lock = reduceLock(lock, { type: 'tick', now });
       if (session.officialFeed && session.officialFeed.state !== 'ok' && lock.last && lock.status === 'tracked') lock = { ...lock, status: 'stale' };
-      return { ...session, lock, pendingPosition: undefined };
+      // Keeping the original bus re-checks its accepted stop reports, as confirming does (Codex, #332).
+      return passedPhase({ ...session, lock, pendingPosition: undefined });
     }
     case 'start_waiting':
       return session.phase === 'viewing' && now >= session.lastActionAt

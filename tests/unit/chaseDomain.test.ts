@@ -103,6 +103,19 @@ describe('anywhere and passed locks', () => {
     expect(demo.phase).toBe('viewing');
   });
 
+  it('rechecks passed after the rider keeps the original bus over a replacement (Codex, #332)', () => {
+    const dep = departure();
+    let s = observe(reduceBusSession(createBusSession(dep, NOW), { type: 'start_waiting', now: NOW }), 0);
+    s = reduceBusSession(s, { type: 'observation', source: 'official', receivedAt: NOW + 30_000, obs: {
+      tripInstanceId: dep.tripInstanceId, vehicleId: 'synthetic-replacement', observedAt: NOW + 30_000, lat: 40, lon: -74 } });
+    expect(s.lock.status).toBe('needs_confirmation');
+    s = observe(s, 2, NOW + 60_000);
+    expect(s.phase).toBe('waiting'); // held while the rider decides
+    const kept = reduceBusSession(s, { type: 'reject_pending', now: NOW + 90_000 });
+    expect(kept.lock.status).not.toBe('needs_confirmation');
+    expect(kept.phase).toBe('passed');
+  });
+
   it('changes waiting to passed only on accepted official, exact-trip, valid downstream stop evidence', () => {
     const waiting = reduceBusSession(createBusSession(departure(), NOW), { type: 'start_waiting', now: NOW });
     expect(observe(waiting, 0).phase).toBe('waiting'); // still coming
