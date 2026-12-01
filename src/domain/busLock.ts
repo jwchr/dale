@@ -63,8 +63,13 @@ export const MAX_POSITION_HISTORY = 120;
 /** A provisional report lifetime, to be calibrated on real rides; not an operational guarantee. */
 export const REPORT_TTL_MS = 10 * 60_000;
 
+/** Pattern positions that are Port Authority stops, from the schedule. */
+export function terminalIndicesFor(ds: Dataset, stopIds: readonly string[]): number[] {
+  return stopIds.flatMap((id, i) => terminalStop(ds, id) ? [i] : []);
+}
+
 export function createBusSession(dep: LockableDeparture, now: number, sessionId?: string, ds?: Dataset): BusSession {
-  const terminalIndices = ds ? dep.pattern.stopIds.flatMap((id, i) => terminalStop(ds, id) ? [i] : []) : [];
+  const terminalIndices = ds ? terminalIndicesFor(ds, dep.pattern.stopIds) : [];
   return {
     // A caller creating shared sessions must supply a server-validated random identifier.
     // The deterministic fallback is sufficient for this device-local, pure domain layer.

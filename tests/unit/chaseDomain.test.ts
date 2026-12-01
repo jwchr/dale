@@ -203,6 +203,19 @@ describe('passed checks at back-to-back stops (Codex and Greptile review of #332
     expect(loadLock(store, ds, NOW)).toBeUndefined();
   });
 
+  it('a lock saved before this update gets the Port Authority positions back on Resume', () => {
+    const ds = terminalDataset(), dep = terminalDeparture(ds);
+    const old = reduceBusSession(createBusSession(dep, NOW), { type: 'start_waiting', now: NOW });
+    expect(old.terminalIndices).toBeUndefined();
+    const values = new Map<string, string>();
+    const store = { getItem: (k: string) => values.get(k) ?? null, setItem: (k: string, v: string) => { values.set(k, v); }, removeItem: (k: string) => { values.delete(k); } };
+    saveLock(store, ds, { dep, leg: { fromStopId: 'T1', toStopId: 'D', routeIds: ['R'] }, session: old }, NOW);
+    const resumed = loadLock(store, ds, NOW)!.session;
+    expect(resumed.terminalIndices).toEqual([0, 1]);
+    expect(observe(resumed, 1).phase).toBe('waiting');
+    expect(observe(resumed, 2).phase).toBe('passed');
+  });
+
   it('says NJ Transit saw the bus past the stop, not that the rider reported it', () => {
     const ds = dataset(), dep = departure(ds);
     const waiting = reduceBusSession(createBusSession(dep, NOW, undefined, ds), { type: 'start_waiting', now: NOW });

@@ -4,6 +4,7 @@ import { validDestinationArrival } from './destinationArrival';
 // A saved lock is only offered back (never resumed silently) and only while it still matches the
 // loaded schedule, its trip, and its day. The invented demo is never saved.
 import type { BusSession } from './busLock';
+import { terminalIndicesFor } from './busLock';
 import type { Dataset, Departure } from './types';
 import { tripTimeAt } from './schedule';
 import { samePlace } from './place';
@@ -40,7 +41,13 @@ export function loadLock<L>(store: Store, ds: Dataset, now: number): SavedLock<L
   if (ds.meta.demo) return undefined;
   try {
     const saved = JSON.parse(store?.getItem(LOCK_KEY) ?? 'null') as SavedLock<L> | null;
-    if (saved && saved.v === 1 && saved.feedVersion === ds.meta.feedVersion && validFor(ds, saved, now)) return saved;
+    if (saved && saved.v === 1 && saved.feedVersion === ds.meta.feedVersion && validFor(ds, saved, now)) {
+      // Rebuilt from the schedule every time, so a lock saved before this field existed still treats
+      // back-to-back Port Authority stops as one place on Resume (Greptile on #332).
+      const { terminalIndices: _old, ...session } = saved.session;
+      const terminalIndices = terminalIndicesFor(ds, saved.dep.pattern.stopIds);
+      return { ...saved, session: terminalIndices.length ? { ...session, terminalIndices } : session };
+    }
   } catch { /* Corrupt nested state must not prevent the app from opening. */ }
   forgetLock(store);
   return undefined;
