@@ -123,9 +123,11 @@ export async function readCollection(env, { net = fetch, timeoutMs = 15_000 } = 
 }
 // Cloudflare clears a Durable Object's alarm while its handler runs, so about 1 read in 10 during a
 // 30-second poll shows no next alarm (measured on the live Worker, Nov 26, 2026: 4 of 40). That is
-// a poll in progress, not a stopped collector: re-read a few times before calling it unhealthy.
-// Every other field is still checked on the read that is returned.
-export const ALARM_REREAD_ATTEMPTS = 5, ALARM_REREAD_MS = 2_000;
+// a poll in progress, not a stopped collector: re-read before calling it unhealthy.
+// Every other field is still checked on the read that is returned. Polls grew to 13 to 14 seconds
+// of each 30 (measured on the live Worker, Nov 30, 2026: 67 of 142 reads over 150 s), so the
+// re-reads now span one full 30-second interval; the old 8-second span failed two deploys (#341).
+export const ALARM_REREAD_ATTEMPTS = 16, ALARM_REREAD_MS = 2_000;
 const alarmInFlight = (c, now) => !!c && c.enabled === true && (c.alarmAt === null || (typeof c.alarmAt === 'number' && c.alarmAt <= now));
 export async function readEnabledCheckpoint(env, feedVersion, { net = fetch, clock = Date.now, timeoutMs = 15_000,
   sleep = ms => new Promise(resolve => setTimeout(resolve, ms)) } = {}) {

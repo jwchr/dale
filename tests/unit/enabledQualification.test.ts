@@ -17,7 +17,7 @@ function qualification(scenario: string) {
     fs.readFileSync=(path,...args)=>{assert.ok(!String(path).includes('/generated/'),'FORBIDDEN_PREPARATION');return read(path,...args);};
     fs.writeFileSync=()=>{throw Error('FORBIDDEN_WRITE');};fs.mkdtempSync=()=>{throw Error('FORBIDDEN_TEMP');};cp.spawnSync=()=>{throw Error('FORBIDDEN_CLI');};syncBuiltinESMExports();
     globalThis.fetch=async(input,options={})=>{
-      reads++;assert.ok(reads<=18,'UNBOUNDED_READS');const url=new URL(input);assert.equal(options.redirect,'error');
+      reads++;assert.ok(reads<=30,'UNBOUNDED_READS');const url=new URL(input);assert.equal(options.redirect,'error');
       assert.ok(!options.method||options.method==='GET');assert.equal(options.body,undefined);
       if(url.hostname==='dale-live.synthetic.workers.dev'){
         assert.equal(options.headers,undefined);
@@ -52,9 +52,9 @@ function qualification(scenario: string) {
       }else throw Error('FORBIDDEN_ENDPOINT');return Response.json({success:true,result});
     };
     await import(${JSON.stringify(entry)});
-    assert.ok(reads<=18);if(['ok','auxiliary'].includes(scenario))assert.equal(reads,18,'CHANGED_REQUEST_COUNT');
+    assert.ok(reads<=30);if(['ok','auxiliary'].includes(scenario))assert.equal(reads,18,'CHANGED_REQUEST_COUNT');
   `], { env: { NODE_NO_WARNINGS: '1', GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: scenario === 'wrong-branch' ? 'refs/heads/unreviewed' : 'refs/heads/main', GITHUB_REPOSITORY: 'jwchr/dale', GITHUB_SHA: 'a'.repeat(40),
-    HISTORY_COLLECTION_MODE: 'qualify-enabled', CLOUDFLARE_API_TOKEN: 'PRIVATE_SENTINEL_TOKEN', CLOUDFLARE_ACCOUNT_ID: 'a'.repeat(32), DALE_WORKER_URL: 'https://dale-live.synthetic.workers.dev' }, encoding: 'utf8', timeout: 10000 });
+    HISTORY_COLLECTION_MODE: 'qualify-enabled', CLOUDFLARE_API_TOKEN: 'PRIVATE_SENTINEL_TOKEN', CLOUDFLARE_ACCOUNT_ID: 'a'.repeat(32), DALE_WORKER_URL: 'https://dale-live.synthetic.workers.dev' }, encoding: 'utf8', timeout: 45000 });
 }
 it('native GET-only qualification obtains ACTUAL current pins without prior pins/agency credentials and emits only bounded non-secret observations', () => {
   const r = qualification('ok'); expect(r.error).toBeUndefined(); expect(r.status, r.stderr).toBe(0);
@@ -73,7 +73,7 @@ it.each(['disabled', 'wrong-feed', 'old-alarm', 'wrong-rate', 'quota', 'backlog'
   const r = qualification(scenario); expect(r.error).toBeUndefined(); expect(r.status).toBe(1);
   expect(r.stdout).not.toContain('Enabled qualification observation:');
   expect(r.stdout + r.stderr).not.toMatch(/PRIVATE_SENTINEL|PRIVATE_MODULE|PRIVATE_AUXILIARY|PRIVATE_NAMESPACE|FORBIDDEN|AssertionError|https:/);
-}, 30_000); // old-alarm re-reads for about 8 s before refusing (a poll in progress clears the alarm).
+}, 60_000); // old-alarm re-reads for about 30 s, one full poll interval, before refusing (a poll in progress clears the alarm).
 it('existing manual workflow scopes qualification to CF GET evidence, without NJT credentials or guessed input pins', () => {
   const workflow = readFileSync(new URL('../../.github/workflows/live-worker.yml', import.meta.url), 'utf8');
   const step = workflow.split(/\n      - /).find(s => s.includes('GET-only enabled qualification'))!;
