@@ -21,8 +21,9 @@ const BACKOFF_MS = MINUTE, MAX_BACKOFF_MS = 15 * MINUTE;
 export const ROTATION_PER_MINUTE = 3;
 const HEADERS = { 'user-agent': 'Dale transit app (github.com/jwchr/dale)', accept: 'application/geo+json' };
 
-/** Every NJ airport weather station (ASOS) NWS lists for the state, plus the three in New York City. */
-export const STATIONS = ['KACY', 'KBLM', 'KCDW', 'KEWR', 'KFWN', 'KLDJ', 'KMIV', 'KMJX', 'KMMU', 'KN40', 'KOBI', 'KSMQ', 'KTEB',
+/** Every NJ airport weather station (ASOS) NWS lists for the state, plus the three in New York City. KN40 (Sky Manor)
+ *  is left out: NWS lists it but holds no observations for it, so every ask was a 404 (checked Nov 30, 2026). */
+export const STATIONS = ['KACY', 'KBLM', 'KCDW', 'KEWR', 'KFWN', 'KLDJ', 'KMIV', 'KMJX', 'KMMU', 'KOBI', 'KSMQ', 'KTEB',
   'KTTN', 'KVAY', 'KWRI', 'KWWD', 'K12N', 'KNYC', 'KLGA', 'KJFK'];
 /** NWS forecast grid cells across the state and Midtown, looked up from /points on Nov 26, 2026. */
 export const GRIDPOINTS: Record<string, string> = {
