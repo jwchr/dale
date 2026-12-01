@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { BusDvArchive, BUSDV_FEEDS, BUSDV_REQUEST_LIMIT, STATEWIDE_RADIUS, VEHICLE_MODES,
+import { boardLocations, BusDvArchive, BUSDV_FEEDS, BUSDV_REQUEST_LIMIT, STATEWIDE_RADIUS, VEHICLE_MODES,
   TRIP_STOPS_PER_HOUR, busDvCoverage, busDvCoverageStatus, busDvLocationCodes, busDvTripRefs, newBusDvState,
   type BusDvPlan, type BusDvState } from '../../worker/busdv-archive';
 import { HISTORY_INTERVAL_MS } from '../../worker/history-journal';
@@ -490,6 +490,19 @@ describe('BUSDV2 private raw archive', () => {
     const list = h.state.locations!;
     expect(list[h.state.cursor]).toBe(skipped.map(e => e.stop!).sort((a, b) => list.indexOf(a) - list.indexOf(b)).find(
       stop => list.indexOf(stop) >= before) ?? skipped[0]!.stop);
+  });
+
+  it('asks a light rail board that never started first on the next poll (Codex, Greptile on #329)', async () => {
+    const h = harness();
+    await h.run(); // first poll fills the lists
+    h.state.locations = ['B1']; h.state.railLocations = { NLR: Array.from({ length: 60 }, (_, i) => `N${i + 1}`) }; h.state.cursor = 1;
+    h.time(NOW + HISTORY_INTERVAL_MS);
+    let sent = 0;
+    h.answers.getBusDV = () => { if (++sent === 1) h.time(NOW + HISTORY_INTERVAL_MS + 12_000); return Response.json({ synthetic: true }); };
+    const r = result(await h.run());
+    const boards = entries(r).filter(e => e.method === 'getBusDV').map(e => [e.stop, e.status]);
+    expect(boards).toEqual([['N1', 'ok'], ['N2', 'timed-out'], ['N3', 'timed-out']]); // N2 never started inside the window
+    expect(boardLocations(h.state)[h.state.cursor]).toBe('N2');
   });
 
   describe('vehicle coverage on the status page (statewide radius check)', () => {

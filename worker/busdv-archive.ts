@@ -54,6 +54,12 @@ export interface BusDvCoverage {
   /** Rounded outward to 0.1 degree (about 11 km), so no exact vehicle position is published. */
   lat: [number, number] | null; lon: [number, number] | null;
 }
+/** Bus boards first, then each light rail line's stations; one mode's bad list keeps its last good one. */
+export function boardLocations(s: BusDvState): string[] {
+  return [...new Set([...(s.locations?.length ? s.locations : ['PABT']),
+    ...VEHICLE_MODES.flatMap(mode => mode === 'BUS' ? [] : s.railLocations?.[mode] ?? [])])];
+}
+
 export const newBusDvState = (): BusDvState => ({ budget: { hours: {} }, cursor: 0,
   tried: {}, ok: {}, boardFraction: 0, mints: [], sequence: 0 });
 interface Request { method: Exclude<Method, 'authenticateUser'>; mode?: Mode; stop?: string; trip?: TripRef }
@@ -276,9 +282,7 @@ export class BusDvArchive {
     const boardShare = Math.max(0, remaining - futureVehicles - futureDaily - futureTrips - 3);
     const spacing = Math.min(45_000, Math.max(HISTORY_INTERVAL_MS, now - (s.lastPollAt ?? now - HISTORY_INTERVAL_MS)));
     const credit = boardShare * spacing / horizon + s.boardFraction;
-    // Bus boards first, then each light rail line's stations; one mode's bad list keeps its last good one.
-    const locations = [...new Set([...(s.locations?.length ? s.locations : ['PABT']),
-      ...VEHICLE_MODES.flatMap(mode => mode === 'BUS' ? [] : s.railLocations?.[mode] ?? [])])];
+    const locations = boardLocations(s);
     const boardCount = Math.min(locations.length, Math.ceil(locations.length * spacing / BOARD_TARGET_MS),
       Math.floor(credit), remaining - mandatory);
     const cursor = s.cursor % locations.length;
@@ -416,7 +420,8 @@ export class BusDvArchive {
         } catch (error) { fail(r, failureCode(error)); }
       });
       if (unstarted !== undefined) {
-        const locations = s.locations?.length ? s.locations : ['PABT'], at = locations.indexOf(unstarted);
+        // Same combined bus + light rail list as prepare(), so a skipped rail board goes first next poll (Codex, Greptile on #329).
+        const at = boardLocations(s).indexOf(unstarted);
         if (at >= 0) s.cursor = at;
       }
       if (entries.length) {
