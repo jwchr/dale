@@ -43,7 +43,7 @@ Route section with a toggle: 166, 165, 164, 163 (165T inside 165, shown separate
 - First seen and last seen today (first and last GPS fix of any bus on the route).
 - Active buses with No GPS detected: trips the schedule or the board says should be running now with no GPS fix for that bus. Each shows trip time, destination and how long since it was due. Uses the words "No GPS detected" or "not reporting", never "cancelled" unless NJ Transit says so.
 - Scheduled vs ran, last 7 days: per day, trips scheduled, trips with GPS movement, trips listed on the board with No GPS detected, trips with neither.
-- Often missing: a trip time (same route, same scheduled time, same day type) with No GPS detected on 3 or more of its last 7 runs gets a flag and a short list of the dates. This is the "consistently not there" alarm.
+- Often missing: a recurring trip (same route, direction, first stop, last stop, scheduled time and day type, so two 8:10 departures on the same route in opposite directions are never merged; Codex, Nov 30) with No GPS detected on 3 or more of its last 7 runs gets a flag and a short list of the dates. This is the "consistently not there" alarm.
 - Each number says where it came from (board, GPS or schedule) and how old it is.
 
 ## Data work (Worker)
@@ -70,7 +70,7 @@ A rough version of both pages, made in the app with made-up data, goes on Drive 
 - Feed numbers: ledger fixtures give the right hour/day/total, including a daily-once feed.
 - Route counts: a GPS fixture series gives the right running-now, high, low (low ignores no-service hours), first and last seen.
 - No GPS detected: a scheduled trip with no fix shows; one with a fix does not; wording never says "cancelled".
-- Rollup: fixtures for moved, board-only and neither each land in the right bucket; 3 of 7 missing raises the flag, 2 of 7 does not.
+- Rollup: fixtures for moved, board-only and neither each land in the right bucket; 3 of 7 missing raises the flag, 2 of 7 does not. Two departures on the same route at the same time in opposite directions keep separate flags.
 - Owner key: no key or a wrong key gets 401 and no data; responses are `private, no-store`.
 - Broken on purpose: changing the 0.5 km rule or the 3-of-7 rule makes a test fail.
 - Every string in English and Spanish; 12-hour times; `npm run verify` passes.
