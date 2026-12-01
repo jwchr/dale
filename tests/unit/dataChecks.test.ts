@@ -95,6 +95,9 @@ describe('collection data checks', () => {
     expect(dataChecksStatus({ feeds }).feeds[key]).toBe('empty');
     feeds = checkFeeds(feeds, { [key]: { at: 9 * POLL, records: 0 } }, groups, new Set(), 9 * POLL);
     expect(dataChecksStatus({ feeds }).feeds[key]).toBe('empty');
+    // One malformed answer is not yet an unreadable warning, and it is not a recovery either (Codex review of #352).
+    feeds = checkFeeds(feeds, { [key]: { at: 10 * POLL, records: null, invalid: true } }, groups, new Set(), 10 * POLL);
+    expect(dataChecksStatus({ feeds }).feeds[key]).toBe('empty');
     feeds = checkFeeds(feeds, { [key]: { at: 12 * POLL, records: 3 } }, groups, new Set(), 12 * POLL);
     expect(dataChecksStatus({ feeds }).feeds[key]).toBe('ok');
   });

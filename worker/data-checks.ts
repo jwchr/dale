@@ -206,7 +206,8 @@ export function checkFeeds(previous: FeedChecks = {}, answers: FeedAnswers, enab
       const empty = zero && (rule.empty === 'always' || (rule.empty === 'service' && inService.has(feed)));
       state.invalid = streak(state.invalid, !!invalid);
       // A confirmed empty warning clears only on a readable answer with records, not when service evidence lapses.
-      state.empty = zero && state.empty >= HOLD ? state.empty : streak(state.empty, !!empty);
+      const records = !invalid && !answer.tooLarge && !zero;
+      state.empty = !records && state.empty >= HOLD ? state.empty : streak(state.empty, !!empty);
       if (!invalid) state.last = answer.at;
       if (rule.digest && !invalid && !empty && answer.digest !== undefined) {
         if (state.digest !== answer.digest) state.changedAt = answer.at;
