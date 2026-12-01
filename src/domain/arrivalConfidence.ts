@@ -9,10 +9,10 @@ import { validServiceDate } from './liveBus';
 import { isServiceActive, tripTimeAt } from './schedule';
 import { weekdayIndex } from './time';
 import type { Dataset, Departure, ServiceCalendar } from './types';
+import { onCorridorLine } from './corridor';
 
 export type ServiceDayType = 'weekday' | 'saturday' | 'sunday';
 export const DAY_TYPES: readonly ServiceDayType[] = ['weekday', 'saturday', 'sunday'];
-export const CONFIDENCE_ROUTES: readonly string[] = ['163', '164', '165', '165T'];
 /** Same abstain rule as the backtest: fewer measured days than this and the answer is "insufficient". */
 export const MIN_CONFIDENCE_SAMPLES = MIN_HISTORY;
 /** One-minute buckets cover 10 minutes early through 19 minutes late; both ends have an overflow bucket. */
@@ -96,7 +96,7 @@ export function arrivalEvents(ds: Dataset, arrivals: readonly ObservedArrival[])
     const serviceDate = a.tripInstanceId.slice(split + 1), pattern = trip && patterns.get(trip.patternId);
     const route = pattern && routes.get(pattern.routeId);
     if (split < 1 || !trip || !pattern || !route) { skip('unknown-trip'); continue; }
-    if (!CONFIDENCE_ROUTES.includes(route.shortName)) { skip('outside-corridor'); continue; }
+    if (!onCorridorLine(route.shortName)) { skip('outside-corridor'); continue; }
     if (pattern.stopIds[a.stopIndex] !== a.stopId) { skip('stop-mismatch'); continue; }
     const calendar = ds.calendars[trip.serviceId];
     if (!validServiceDate(serviceDate) || !calendar || !isServiceActive(calendar, serviceDate)) { skip('inactive-date'); continue; }
@@ -196,7 +196,7 @@ export function parseConfidenceQuery(params: URLSearchParams, ds: Dataset): Conf
   if (keys.length !== QUERY_KEYS.length || !QUERY_KEYS.every((k) => params.getAll(k).length === 1)) return;
   const route = params.get('route')!, stopId = params.get('stop')!, dir = params.get('dir')!, sched = params.get('sched')!, day = params.get('day')!;
   const time = /^([0-4][0-9]):([0-5][0-9])$/.exec(sched);
-  if (!CONFIDENCE_ROUTES.includes(route) || (dir !== '0' && dir !== '1') || !time || Number(time[1]) >= 48
+  if (!onCorridorLine(route) || (dir !== '0' && dir !== '1') || !time || Number(time[1]) >= 48
     || !(DAY_TYPES as readonly string[]).includes(day) || !/^[A-Za-z0-9_.:-]{1,64}$/.test(stopId)) return;
   const direction = Number(dir) as 0 | 1, routeIds = new Set(ds.routes.filter((r) => r.shortName === route).map((r) => r.id));
   if (!ds.patterns.some((p) => routeIds.has(p.routeId) && p.directionId === direction && p.stopIds.includes(stopId))) return;
@@ -210,7 +210,7 @@ export function parseConfidenceQuery(params: URLSearchParams, ds: Dataset): Conf
 export function confidenceKeyFor(ds: Dataset, dep: Pick<Departure, 'tripId' | 'serviceDate' | 'route' | 'pattern' | 'stopIndex'>): ConfidenceKey | undefined {
   const trip = ds.trips.find((t) => t.id === dep.tripId), calendar = trip && ds.calendars[trip.serviceId];
   const seconds = trip?.times[dep.stopIndex], stopId = dep.pattern.stopIds[dep.stopIndex];
-  if (!trip || !calendar || !stopId || !CONFIDENCE_ROUTES.includes(dep.route.shortName) || trip.estimated?.includes(dep.stopIndex)) return;
+  if (!trip || !calendar || !stopId || !onCorridorLine(dep.route.shortName) || trip.estimated?.includes(dep.stopIndex)) return;
   if (seconds === undefined || !Number.isSafeInteger(seconds) || seconds < 0 || seconds >= 48 * 3600) return;
   return { route: dep.route.shortName, direction: dep.pattern.directionId, stopId, schedMinute: Math.floor(seconds / 60), dayType: dayTypeOf(calendar, dep.serviceDate) };
 }

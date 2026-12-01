@@ -1,6 +1,7 @@
 import type { Dataset } from '../src/domain/types';
 import type { VehicleObservation } from '../src/domain/lock';
 import { isServiceActive } from '../src/domain/schedule';
+import { onCorridorLine } from '../src/domain/corridor';
 import { LIVE_MAX_AGE_MS, LIVE_SOURCE, validServiceDate, validVehicleId } from '../src/domain/liveBus';
 import { CLOCK_SKEW_MS, type NormalizedFeed } from './normalize';
 
@@ -35,7 +36,6 @@ export function createHistorySelector(ds: Dataset) {
   const trips = new Map(ds.trips.map(t => [t.id, t]));
   const patterns = new Map(ds.patterns.map(p => [p.id, p]));
   const routes = new Map(ds.routes.map(r => [r.id, r]));
-  const allowed = new Set(['163', '164', '165', '165T']);
   return (feed: NormalizedFeed, receivedAt: number, previous: Record<string, HistoryWatermark> = {}): HistorySelection => {
     const watermarks: Record<string, HistoryWatermark> = Object.fromEntries(Object.entries(previous)
       .filter(([, mark]) => Number.isSafeInteger(mark.observedAt) && mark.observedAt <= receivedAt + CLOCK_SKEW_MS && receivedAt - mark.observedAt <= LIVE_MAX_AGE_MS));
@@ -55,7 +55,7 @@ export function createHistorySelector(ds: Dataset) {
       const split = point.tripInstanceId.lastIndexOf('@');
       const trip = trips.get(point.tripInstanceId.slice(0, split)), serviceDate = point.tripInstanceId.slice(split + 1);
       const pattern = trip && patterns.get(trip.patternId), route = pattern && routes.get(pattern.routeId);
-      if (!trip || !pattern || !route || !allowed.has(route.shortName) || !validServiceDate(serviceDate)
+      if (!trip || !pattern || !route || !onCorridorLine(route.shortName) || !validServiceDate(serviceDate)
         || !isServiceActive(ds.calendars[trip.serviceId], serviceDate) || !validVehicleId(point.vehicleId)
         || !Number.isSafeInteger(point.observedAt) || point.observedAt <= 0 || point.observedAt > receivedAt || receivedAt - point.observedAt > LIVE_MAX_AGE_MS
         // NJ Transit's own time is kept only when it is a whole number just ahead of the clock time (Neon Nov27 c).

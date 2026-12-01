@@ -8,7 +8,7 @@ import { unzipSync, strFromU8 } from 'fflate';
 import { authenticate, njtRequest } from '../worker/njt-client.ts';
 import { parseDataset } from '../src/domain/dataset.ts';
 import { localYmd } from '../src/domain/time.ts';
-import { buildDataset } from './gtfs-lib.mjs';
+import { buildDataset, corridorShortNames } from './gtfs-lib.mjs';
 import { FARE_FILES, fareInventory } from './fare-inventory.mjs';
 import { readCanonicalBytes } from './enabled-continuity.mjs';
 import { compareSchedules, plainVerdict, windowDays } from './schedule-compare.mjs';
@@ -31,7 +31,7 @@ try {
   phase = 'candidate-build';
   const sourceSHA256 = createHash('sha256').update(bytes).digest('hex');
   // Same converter options as scripts/prepare-live-worker.mjs; stop city labels do not affect the comparison.
-  const candidate = buildDataset(files, { routeShortNames: ['163', '164', '165', '165T'], splitVariants: true, scheduledOnly: true,
+  const candidate = buildDataset(files, { routeShortNames: corridorShortNames(files), splitVariants: true, scheduledOnly: true,
     feedVersion: sourceSHA256.slice(0, 12), source: 'NJ Transit GTFS BUS G2' });
   parseDataset(candidate);
   phase = 'comparison';

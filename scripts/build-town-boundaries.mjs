@@ -13,13 +13,14 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { unzipSync } from 'fflate';
 import { STOP_CITY_SOURCE } from '../src/domain/stopInfo.ts';
+import { CORRIDOR_LINES } from '../src/domain/corridor.ts';
 
 const args = process.argv.slice(2);
 const opt = (name, dflt) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : dflt; };
 const year = opt('year', '2026');
 const out = opt('out', 'public/data/towns.json');
 const TIGER_URL = `https://www2.census.gov/geo/tiger/TIGER${year}/COUSUB/tl_${year}_34_cousub.zip`;
-const LINES = [163, 164, 165];
+const LINES = CORRIDOR_LINES.map(Number);
 const TOLERANCE_M = 10; // Douglas-Peucker tolerance in meters
 const DECIMALS = 5; // 1e-5 degrees is at most ~1.1 m
 const MAX_BYTES = 200 * 1024;

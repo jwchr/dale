@@ -1,4 +1,5 @@
 import { parseGtfsTime as strictGtfsTime } from '../src/domain/time.ts';
+import { onCorridorLine } from '../src/domain/corridor.ts';
 // Build Dale's compact corridor dataset from an NJ Transit GTFS feed (zip or folder).
 // Pure functions; scripts/build-gtfs.mjs handles files. No route tables are typed by hand.
 
@@ -105,6 +106,13 @@ export function interpolate(times) {
  * files: { [name]: string } with routes.txt, stops.txt, trips.txt, stop_times.txt and calendar.txt and/or calendar_dates.txt.
  * routeShortNames: which routes to include (the corridor).
  */
+/** Every route short name in this feed's routes.txt that is on a covered line (src/domain/corridor.ts). */
+export function corridorShortNames(files) {
+  if (files['routes.txt'] === undefined) throw new Error('missing routes.txt');
+  const names = [...new Set(parseCsv(files['routes.txt']).map((r) => (r.route_short_name || '').trim().toUpperCase()).filter(onCorridorLine))].sort();
+  if (!names.length) throw new Error('no covered line found in routes.txt');
+  return names;
+}
 export function buildDataset(files, { routeShortNames, feedVersion = 'unknown', builtAt = new Date().toISOString(), source = 'NJ Transit GTFS', splitVariants = false, scheduledOnly = false, patternPrefix = 'P' }) {
   const need = (n) => {
     if (files[n] === undefined) throw new Error(`missing ${n}`);

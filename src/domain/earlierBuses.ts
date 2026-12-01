@@ -1,4 +1,4 @@
-import { CONFIDENCE_ROUTES } from './arrivalConfidence';
+import { onCorridorLine } from './corridor';
 import { isServiceActive, lockableTrips, tripArrivalAt, tripTimeAt } from './schedule';
 import { addDays, localYmd } from './time';
 import { validServiceDate, type LivePrediction } from './liveBus';
@@ -35,7 +35,7 @@ export interface EarlierState {
 export function parseEarlierQuery(params: URLSearchParams, ds: Dataset): EarlierQuery | undefined {
   if ([...params.keys()].length !== 3 || !['route', 'stop', 'direction'].every(k => params.getAll(k).length === 1)) return;
   const route = params.get('route')!, stop = params.get('stop')!, direction = params.get('direction');
-  if (!CONFIDENCE_ROUTES.includes(route) || !['0', '1'].includes(direction!)) return;
+  if (!onCorridorLine(route) || !['0', '1'].includes(direction!)) return;
   const routes = new Set(ds.routes.filter(r => r.shortName === route).map(r => r.id));
   if (!ds.patterns.some(p => routes.has(p.routeId) && p.directionId === Number(direction) && placeIndex(ds, p, stop) >= 0)) return;
   return { route, stop, direction: Number(direction) as 0 | 1 };
@@ -48,7 +48,7 @@ export function createEarlierDomain(ds: Dataset) {
   function match(id: string): { trip: Trip; pattern: Pattern; date: string; route: string } | undefined {
     const at = id.lastIndexOf('@'), date = id.slice(at + 1), trip = trips.get(id.slice(0, at));
     const pattern = trip && patterns.get(trip.patternId), route = pattern && routes.get(pattern.routeId);
-    if (!trip || !pattern || !route || !CONFIDENCE_ROUTES.includes(route.shortName) || !validServiceDate(date)
+    if (!trip || !pattern || !route || !onCorridorLine(route.shortName) || !validServiceDate(date)
       || !ds.calendars[trip.serviceId] || !isServiceActive(ds.calendars[trip.serviceId]!, date)) return;
     return { trip, pattern, date, route: route.shortName };
   }

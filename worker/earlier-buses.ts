@@ -4,7 +4,8 @@ import type { Dataset } from '../src/domain/types';
 import type { HistoryStorage } from './history-journal';
 import type { SpareWrites } from './arrival-confidence';
 
-export const EARLIER_MAX_BYTES = 1_000_000, EARLIER_MAX_TRIPS = 2000, EARLIER_BATCHES = 24;
+// One private row for yesterday and today across the 11 covered lines; Durable Object SQLite allows 2 MB a row.
+export const EARLIER_MAX_BYTES = 1_800_000, EARLIER_MAX_TRIPS = 6000, EARLIER_BATCHES = 24;
 const INTERVAL = 300_000;
 /** Private daily projection of journal evidence. Reads never fetch, fold, write or access R2. */
 export class EarlierBuses {

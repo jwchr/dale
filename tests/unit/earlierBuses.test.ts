@@ -292,20 +292,20 @@ it('refuses unsafe storage but advances an oversized trip page with an explicit 
   h.databaseSize(4096); h.projection.fold(now + 300_000, () => { reserves++; return true; });
   expect(reserves).toBe(1); expect(h.projection.answer(query, now + 300_000)!.items).toHaveLength(1);
   const data = structuredClone(ds), t = data.trips.find(t => t.id === 'T1')!;
-  data.trips = Array.from({ length: 2001 }, (_, i) => ({ ...t, id: `CAP${i}` }));
+  data.trips = Array.from({ length: EARLIER_MAX_TRIPS + 1 }, (_, i) => ({ ...t, id: `CAP${i}` }));
   const full = harness(data);
-  for (let offset = 0; offset < 2001; offset += 100) {
-    full.insert(at('07:03') + offset, data.trips.slice(offset, offset + 100).map(trip => ({ observation: {
+  for (let offset = 0; offset < EARLIER_MAX_TRIPS + 1; offset += 500) {
+    full.insert(at('07:03') + offset, data.trips.slice(offset, offset + 500).map(trip => ({ observation: {
       tripInstanceId: `${trip.id}@20261104`, observedAt: at('07:03'), stopCall: { status: 'stopped_at', stopIndex: 0, stopId: '1' },
     } })));
   }
   let beyondLimitReserves = 0;
   full.projection.fold(now, () => { beyondLimitReserves++; return true; });
   expect(beyondLimitReserves).toBe(1);
-  expect(full.projection.answer(query, now)).toMatchObject({ gap: true, through: at('07:03') + 2000, items: [] });
+  expect(full.projection.answer(query, now)).toMatchObject({ gap: true, through: at('07:03') + EARLIER_MAX_TRIPS, items: [] });
   const saved = JSON.parse(String(full.db.prepare('SELECT body FROM dale_earlier_buses').get()!.body));
-  expect(saved.checkpoint).toBe(at('07:03') + 2000);
-  expect(Object.keys(saved.trips).length).toBeLessThanOrEqual(2000);
+  expect(saved.checkpoint).toBe(at('07:03') + EARLIER_MAX_TRIPS);
+  expect(Object.keys(saved.trips).length).toBeLessThanOrEqual(EARLIER_MAX_TRIPS);
   full.insert(at('07:43'), [], 'ctx');
   new EarlierBuses(full.storage, data, 'ctx').fold(now + 300000, () => true);
   expect(full.projection.answer(query, now + 300000)).toMatchObject({ gap: true, through: at('07:43') });
@@ -315,7 +315,7 @@ it('refuses unsafe storage but advances an oversized trip page with an explicit 
 it('omits an oversized byte page atomically, retains prior evidence, then continues replay after restart', () => {
   const data = structuredClone(ds), trip = data.trips.find(t => t.id === 'T1')!;
   const pattern = data.patterns.find(p => p.id === trip.patternId)!;
-  pattern.stopIds.push(...Array.from({ length: 15000 }, () => '1'));
+  pattern.stopIds.push(...Array.from({ length: Math.ceil(EARLIER_MAX_BYTES / 60) }, () => '1'));
   const h = harness(data);
   h.insert(at('07:03'), [sample(0, '07:03')]);
   h.projection.fold(now, () => true);
@@ -359,7 +359,7 @@ it.each(['trips', 'bytes'] as const)('prunes restored trips at advanced Eastern 
   const data = structuredClone(ds), trip = data.trips.find(t => t.id === 'T1')!;
   if (limit === 'trips') data.trips.push(...Array.from({ length: EARLIER_MAX_TRIPS + 1 }, (_, i) => ({ ...trip, id: `OVERFLOW${i}` })));
   const pattern = data.patterns.find(p => p.id === trip.patternId)!;
-  if (limit === 'bytes') pattern.stopIds.push(...Array.from({ length: 15000 }, () => '1'));
+  if (limit === 'bytes') pattern.stopIds.push(...Array.from({ length: Math.ceil(EARLIER_MAX_BYTES / 60) }, () => '1'));
   const h = harness(data);
   h.insert(before, [sample(0, '07:03', 'T1@20261103'), sample(0, '07:03')], 'ctx', { tripChanges: [{
     tripInstanceId: 'T2@20261104', observedAt: before,
