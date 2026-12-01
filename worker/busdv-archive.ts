@@ -341,7 +341,8 @@ export class BusDvArchive {
     // Boards keep their order through the stable sort below, so putting it first sends it before the rotation.
     const pabtAt = requests.findIndex(r => r.method === 'getBusDV' && r.stop === 'PABT');
     if (pabtDue && pabtAt >= 0) requests.unshift(...requests.splice(pabtAt, 1));
-    else if (pabtDue && remaining - mandatory - boardCount >= 1) requests.unshift({ method: 'getBusDV', stop: 'PABT' });
+    // The extra ask also leaves the calls reserved for later polls untouched (Greptile on #339).
+    else if (pabtDue && remaining - mandatory - boardCount >= 1 && boardShare - boardCount >= 1) requests.unshift({ method: 'getBusDV', stop: 'PABT' });
     const boardsAsked = requests.filter(r => r.method === 'getBusDV').length;
     // One route 165 stop list a poll, at most four an hour, only in room left after vehicles, daily calls and boards,
     // both this poll's and the ones reserved until the budget horizon (Neon Nov28 d).

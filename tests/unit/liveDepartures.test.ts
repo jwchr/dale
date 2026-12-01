@@ -169,7 +169,7 @@ describe('Port Authority gate page', () => {
     const answer = await router.fetch(new Request(`${base}?route=166`), env);
     expect(answer.status).toBe(200);
     expect(answer.headers.get('cache-control')).toBe('no-store');
-    expect(await answer.json()).toMatchObject({ v: 1, stop: 'PABT', savedAt: NOW - 90_000, ageSeconds: 90, boardRows: 2, truncated: false, rows: [rows[0]] });
+    expect(await answer.json()).toMatchObject({ v: 1, stop: 'PABT', savedAt: NOW - 90_000, ageSeconds: 90, boardRows: 2, truncated: false, rows: [rows[0]], noteEs: expect.stringContaining('Puertas') });
     expect(((await (await router.fetch(new Request(base), env)).json()) as { rows: unknown[] }).rows).toHaveLength(2);
     for (const query of ['?route=166;x', '?route=166&route=165', '?stop=PABT', '?route=toolongroute']) expect((await router.fetch(new Request(base + query), env)).status).toBe(400);
     expect(calls).toEqual([]);

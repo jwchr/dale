@@ -193,6 +193,12 @@ describe('BUSDV2 private raw archive', () => {
     expect(h.calls.some(c => c.method === 'getBusDV')).toBe(false);
   });
 
+  it('skips the extra Port Authority board when only the calls reserved for later polls are left (Greptile on #339)', async () => {
+    const h = harness(); h.state.budget.hours[Math.floor(NOW / HOUR)] = BUSDV_REQUEST_LIMIT - 20;
+    result(await h.run());
+    expect(h.calls.some(c => c.method === 'getBusDV')).toBe(false);
+  });
+
   // it.for passes each row whole; it.each would spread an array row into separate arguments (CodeRabbit, #324).
   it.for<unknown>([{}, [], [{ bus_terminal_code: 'S001' }, {}], [{ bus_terminal_code: 42 }], [{ bus_terminal_code: ' ' }]])(
     'keeps the previous location list on a malformed daily answer %j', async bad => {

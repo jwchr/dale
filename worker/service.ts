@@ -584,7 +584,8 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         return Response.json({ v: 1, source: 'NJ Transit DepartureVision (BUSDV2), Port Authority board', stop: 'PABT',
           savedAt: board?.at ?? null, ageSeconds: board ? Math.max(0, Math.round((now - board.at) / 1000)) : null,
           boardRows: board?.total ?? null, truncated: board?.truncated ?? false,
-          note: 'Gates as NJ Transit posted them when Dale last saved the board; they can change. Blank gate means not posted yet.', rows },
+          note: 'Gates as NJ Transit posted them when Dale last saved the board; they can change. Blank gate means not posted yet.',
+          noteEs: 'Puertas tal como NJ Transit las publicó cuando Dale guardó el tablero por última vez; pueden cambiar. Una puerta en blanco significa que aún no se ha publicado.', rows },
         { headers: { 'cache-control': 'no-store' } });
       }
       if (url.pathname === '/v1/rail') {
