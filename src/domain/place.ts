@@ -56,3 +56,9 @@ export function dropIndex(ds: Dataset, pattern: Pattern, stopId: string, from: n
     if (samePlace(ds, pattern.stopIds[i]!, stopId) && !pattern.noDropOff?.includes(i)) return i;
   return -1;
 }
+
+/** dropIndex, but only a call where riders may get off; -1 otherwise (Greptile review of #348). */
+export function alightableIndex(ds: Dataset, pattern: Pattern, stopId: string, from: number): number {
+  const i = dropIndex(ds, pattern, stopId, from);
+  return i >= 0 && !pattern.noDropOff?.includes(i) ? i : -1;
+}

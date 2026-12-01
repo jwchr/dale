@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createBusSession, reduceBusSession, type BusSession } from '../../src/domain/busLock';
+import { createBusSession, MAX_POSITION_HISTORY, reduceBusSession, type BusSession } from '../../src/domain/busLock';
 import { lockableTrips } from '../../src/domain/schedule';
 import { earlierBusTrip } from '../../src/domain/earlierBuses';
 import { offerAlternatives } from '../../src/domain/alternatives';
@@ -35,6 +35,17 @@ function observe(s: BusSession, index: number, at = NOW, source: 'official' | 'd
 }
 
 describe('anywhere and passed locks', () => {
+  it('still knows the bus passed a stop after the GPS history fills up (Greptile, #348)', () => {
+    const ds = dataset(), dep = departure(ds);
+    let s = observe(createBusSession({ ...dep, stopIndex: null }, NOW), 2, NOW + 1000);
+    for (let i = 2; i < MAX_POSITION_HISTORY + 20; i++)
+      s = reduceBusSession(s, { type: 'observation', source: 'official', receivedAt: NOW + i * 1000, obs: {
+        tripInstanceId: dep.tripInstanceId, vehicleId: 'synthetic-vehicle', observedAt: NOW + i * 1000, lat: 40, lon: -74 } });
+    expect(s.history.some(p => p.stopCall)).toBe(false);
+    expect(s.stopCalls?.map(p => p.stopCall!.stopIndex)).toEqual([2]);
+    s = reduceBusSession(s, { type: 'choose_stop', departure: dep, now: NOW + 200_000 });
+    expect(s.phase).toBe('passed');
+  });
   it('follows with no boarding stop through the final stop, without boarding claims or alerts', () => {
     const ds = dataset(), dep = { ...departure(ds), stopIndex: null };
     let s = createBusSession(dep, NOW);

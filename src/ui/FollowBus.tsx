@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import type { BusSession, BusSessionEvent } from '../domain/busLock';
 import type { EarlierBus } from '../domain/earlierBuses';
 import { LIVE_MAX_AGE_MS } from '../domain/liveBus';
-import { samePlace } from '../domain/place';
+import { alightableIndex, samePlace } from '../domain/place';
 import { tripStopTimes } from '../domain/schedule';
 import type { Dataset, Departure } from '../domain/types';
 import { ButtonLabel } from './BilingualButtons';
@@ -15,6 +15,8 @@ export interface FollowOrigin { index: number; bus: EarlierBus }
 interface Props {
   ds: Dataset; dep: Departure; session: BusSession; lang: Lang; now: number;
   live: ReturnType<typeof useLiveBus>; origin?: FollowOrigin;
+  /** The rider's destination: Wait here is offered only before it. */
+  toStopId?: string;
   onChooseStop: (dep: Departure) => void;
 }
 
@@ -58,14 +60,15 @@ export function LockConflict({ session, now, t, onEvent }: {
   </div>;
 }
 
-export function FollowStops({ ds, dep, session, lang, now, live, origin, onChooseStop }: Props) {
+export function FollowStops({ ds, dep, session, lang, now, live, origin, toStopId, onChooseStop }: Props) {
   const t = strings[lang], s = t.earlierBuses;
   const clock = (at: number) => earlierClock(ds, lang, now, at);
   const age = (at: number) => t.busLock.age(Math.max(0, Math.floor((now - at) / 1000)));
   const stopName = (id: string) => ds.stops.find(z => z.id === id)?.name ?? t.unknownStop;
   const { lock, departure } = session;
-  const calls = session.history.filter(p => p.source === 'official' && p.tripInstanceId === departure.tripInstanceId && p.vehicleId === lock.vehicleId
-    && p.stopCall?.status === 'stopped_at' && dep.pattern.stopIds[p.stopCall.stopIndex] === p.stopCall.stopId);
+  // Kept apart from the 120-entry GPS history, so a long ride still knows which stops are behind the bus (Greptile, #348).
+  const calls = (session.stopCalls ?? []).filter(p => p.tripInstanceId === departure.tripInstanceId && p.vehicleId === lock.vehicleId
+    && dep.pattern.stopIds[p.stopCall!.stopIndex] === p.stopCall!.stopId).sort((a, b) => a.observedAt - b.observedAt);
   const furthest = calls.reduce<typeof calls[number] | undefined>((best, p) =>
     !best || p.stopCall!.stopIndex >= best.stopCall!.stopIndex ? p : best, undefined);
   // A later official call at a different place is the evidence for the passed message.
@@ -104,7 +107,8 @@ export function FollowStops({ ds, dep, session, lang, now, live, origin, onChoos
         const prediction = predictions.filter(p => p.stopIndex === index && p.observedAt <= now
           && now - p.observedAt <= LIVE_MAX_AGE_MS && p.at >= now && !snapshot?.skippedStops.includes(index))
           .sort((a, b) => b.observedAt - a.observedAt || Number(b.kind === 'departure') - Number(a.kind === 'departure'))[0];
-        const canWait = index < times.length - 1 && !dep.pattern.noPickup?.includes(index) && lock.status !== 'cancelled';
+        const canWait = index < times.length - 1 && !dep.pattern.noPickup?.includes(index) && lock.status !== 'cancelled'
+          && (!toStopId || alightableIndex(ds, dep.pattern, toStopId, index + 1) > index);
         return <li className="follow-stop" key={index}>
           <div><strong>{stopName(stopId)}</strong>
             <div>{!prediction && estimated ? '~' : ''}{clock(prediction?.at ?? at)}</div>

@@ -5,7 +5,7 @@ import { earlierBusTrip, parseEarlierQuery, type EarlierAnswer, type EarlierBus,
 import { formatTime12, localYmd } from '../domain/time';
 import { routeLabel } from '../domain/routeDisplay';
 import { lockableTrips } from '../domain/schedule';
-import { boardIndex, dropIndex, samePlace } from '../domain/place';
+import { alightableIndex, boardIndex, samePlace } from '../domain/place';
 import type { Dataset, Departure } from '../domain/types';
 import { strings, type Lang, type Strings } from './i18n';
 
@@ -22,7 +22,7 @@ function useEarlierBuses({ ds, stop, routeIds, direction, toStop, now, api }: Ea
   const today = localYmd(now, ds.meta.timezone);
   const schedule = useMemo(() => lockableTrips(ds, { stopId: stop, routeIds, directionId: direction }, now).filter((d): d is Departure =>
     d.stopIndex !== null && localYmd(d.departs, ds.meta.timezone) === today
-    && (!toStop || dropIndex(ds, d.pattern, toStop, d.stopIndex + 1) > d.stopIndex)),
+    && (!toStop || alightableIndex(ds, d.pattern, toStop, d.stopIndex + 1) > d.stopIndex)),
   // The lockable pool changes at Eastern midnight. Exact elapsed times are checked below on each tick.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   [ds, today, stop, routeIds.join('|'), direction, toStop]);

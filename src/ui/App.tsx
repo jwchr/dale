@@ -23,7 +23,7 @@ import { addFavorite, favoriteLeg, isGeneratedFavoriteLabel, loadFavorites, move
 import { ARRIVE_BY_WINDOW_MS, arriveByDeadline, arriveByPick, canWalkTo, earliestArrival, leaveAdvice, MAX_CUSHION_MIN, MAX_WALK_MIN, type LeaveOption, type LeavePlan } from '../domain/leaveBy';
 import { nextExpress } from '../domain/nextExpress';
 import { fareBetween } from '../domain/fare';
-import { dropIndex, samePlace } from '../domain/place';
+import { alightableIndex, dropIndex, samePlace } from '../domain/place';
 import { gateFor, type GateAnswer } from '../domain/gate';
 import { isNjtHoliday } from '../domain/holidays';
 import { createBusSession, reduceBusSession, type BusSession, type BusSessionEvent } from '../domain/busLock';
@@ -495,14 +495,16 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
   };
   const chooseStop = (dep: Departure) => {
     if (!activeLock) return;
+    // Waiting at or past the rider's destination is refused, never turned into a ride to the last stop (Greptile, #348).
+    if (alightableIndex(ds, dep.pattern, activeLock.leg.toStopId, dep.stopIndex + 1) <= dep.stopIndex) return;
     const id = activeLock.session.id;
     setActiveLock(current => {
       if (current?.session.id !== id) return current;
+      const { toStopId, routeIds } = current.leg;
+      const destination = alightableIndex(ds, dep.pattern, toStopId, dep.stopIndex + 1);
+      if (destination <= dep.stopIndex) return current;
       const session = reduceBusSession(current.session, { type: 'choose_stop', departure: dep, now: lockNow });
       if (session === current.session) return current;
-      const { toStopId, routeIds } = current.leg;
-      const requested = dropIndex(ds, dep.pattern, toStopId, dep.stopIndex + 1);
-      const destination = requested > dep.stopIndex ? requested : dep.pattern.stopIds.length - 1;
       const leg = { fromStopId: dep.pattern.stopIds[dep.stopIndex]!, toStopId: dep.pattern.stopIds[destination]!, routeIds };
       // A previous destination result is still on the phone, but must not read as arrival at the new destination.
       const nextSession = session.destinationArrival && session.destinationArrival.stopIndex !== destination
@@ -517,7 +519,7 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
     if (!chaseOnScreen) updateTop({ name: 'locked-trip', sessionId: activeLock.session.id, dep: activeLock.dep, leg: activeLock.leg });
   };
   const followProps = activeLock && { ds, dep: activeLock.dep, session: activeLock.session, origin: activeLock.origin,
-    lang: settings.lang, now: lockNow, live: liveBus, onChooseStop: chooseStop };
+    lang: settings.lang, now: lockNow, live: liveBus, toStopId: activeLock.leg.toStopId, onChooseStop: chooseStop };
 
   const toolbar = <div className="home-toolbar"><TravelModeSelector
     mode={screen.name === 'penn' ? 'train' : 'bus'} t={t} onChange={(mode) => {

@@ -56,6 +56,9 @@ export interface BusSession {
   /** Pattern positions at Port Authority. Back-to-back ones are one place to a rider, so a stop call at the
    *  next one never means the bus left (Codex review of #332). Absent when the lock was made without a dataset. */
   terminalIndices?: number[];
+  /** Accepted official "stopped at" reports, one per bus and stop, kept apart from the 120-entry history so a long
+   *  ride never forgets that the bus already passed a stop (Greptile review of #348). */
+  stopCalls?: PositionRecord[];
 }
 
 /** A bounded in-memory history, not an archive or a promise of pre-lock coverage. */
@@ -111,6 +114,17 @@ function historyWith(history: PositionRecord[], record: PositionRecord): Positio
   return [...history, record].sort((a, b) => a.observedAt - b.observedAt).slice(-MAX_POSITION_HISTORY);
 }
 
+/** Keeps one accepted official stop call per bus and stop on this trip, the newest. Bounded by the trip's stop count. */
+function stopCallsWith(s: BusSession, record: PositionRecord): PositionRecord[] | undefined {
+  const call = record.stopCall, ids = s.departure.pattern.stopIds;
+  if (record.source !== 'official' || record.tripInstanceId !== s.departure.tripInstanceId || !call || call.status !== 'stopped_at'
+    || !Number.isInteger(call.stopIndex) || call.stopIndex < 0 || call.stopIndex >= ids.length || ids[call.stopIndex] !== call.stopId) return s.stopCalls;
+  const old = s.stopCalls ?? [];
+  const same = old.find((p) => p.vehicleId === record.vehicleId && p.stopCall!.stopIndex === call.stopIndex);
+  if (same && same.observedAt >= record.observedAt) return old;
+  return [...old.filter((p) => p !== same), record];
+}
+
 function riderReport(s: BusSession, kind: RiderReportKind, now: number, phase: RiderPhase = s.phase, capacity?: CapacityLevel): BusSession {
   if (s.departure.stopIndex === null) return s;
   const stopId = s.departure.pattern.stopIds[s.departure.stopIndex];
@@ -143,12 +157,7 @@ function passedPhase(s: BusSession): BusSession {
   const ids = dep.pattern.stopIds, term = new Set(s.terminalIndices ?? []);
   let end = stopIndex;
   while (end + 1 < ids.length && (ids[end + 1] === ids[stopIndex] || (term.has(stopIndex) && term.has(end + 1)))) end++;
-  const beyond = s.history.some((p) => {
-    const call = p.stopCall;
-    return p.source === 'official' && p.vehicleId === s.lock.vehicleId && p.tripInstanceId === dep.tripInstanceId && !!call
-      && call.status === 'stopped_at' && Number.isInteger(call.stopIndex) && call.stopIndex > end
-      && call.stopIndex < dep.pattern.stopIds.length && typeof call.stopId === 'string' && dep.pattern.stopIds[call.stopIndex] === call.stopId;
-  });
+  const beyond = (s.stopCalls ?? []).some((p) => p.vehicleId === s.lock.vehicleId && p.stopCall!.stopIndex > end);
   return beyond ? { ...s, phase: 'passed' } : s;
 }
 
@@ -208,6 +217,7 @@ export function reduceBusSession(session: BusSession, event: BusSessionEvent): B
       return passedPhase({
         ...session, lock, lastReceivedAt: now,
         history: accepted ? historyWith(session.history, record) : session.history,
+        stopCalls: accepted ? stopCallsWith(session, record) : session.stopCalls,
         pendingPosition: pending ? record : session.pendingPosition,
       });
     }
@@ -245,6 +255,7 @@ export function reduceBusSession(session: BusSession, event: BusSessionEvent): B
       return passedPhase({
         ...session, lock, pendingPosition: undefined,
         history: record && lock.last === pending ? historyWith(session.history, record) : session.history,
+        stopCalls: record && lock.last === pending ? stopCallsWith(session, record) : session.stopCalls,
       });
     }
     case 'reject_pending': {
