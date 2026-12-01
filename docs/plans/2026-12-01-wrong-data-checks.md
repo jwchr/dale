@@ -43,7 +43,9 @@ dataChecks: {
   Every feed in `rawArchive.records` gets an entry in one table in code, and a test fails if a feed has none.
   `no-answer` (no success for 3 poll gaps) and `unreadable` apply to all feeds. `unreadable` counts both the save
   step's `invalid-response` events and answers that were saved but could not be decoded (`records: null`, as
-  `decodeFeed` and the statewide rail path record malformed answers), so a feed that answers with bad data is caught. `empty` (0 records) applies only where zero is never normal: bus and rail vehicle
+  `decodeFeed` and the statewide rail path record malformed answers), so a feed that answers with bad data is caught.
+  An answer left uncounted only because it is over the size limit (`tooLarge: true` from `countJson`) is not
+  unreadable and never counts toward this flag. `empty` (0 records) applies only where zero is never normal: bus and rail vehicle
   positions and trip updates, and BUSDV2 boards and locations during service. `unchanged` applies only to
   vehicle position and trip update feeds: the digest covers the vehicle or trip entries only, never the
   header or its timestamp, so a frozen feed with a fresh header time is still caught. NWS alerts and
@@ -70,5 +72,5 @@ clean poll.
 Unit tests with made-up answers for each flag: on and off at each threshold, the 2-minute pairing
 window, the 30-minute River Line hold, a feed that stops changing while its header time moves, a
 healthy empty alerts feed and unchanged forecast raising nothing, the unchanged clock surviving a restart,
-the hold time at each boundary, a feed missing from the rule table, a malformed answer that is saved with `records: null` raising `unreadable`, and a check that throws without
+the hold time at each boundary, a feed missing from the rule table, a malformed answer that is saved with `records: null` raising `unreadable`, a large valid answer left uncounted (`tooLarge`) raising nothing, and a check that throws without
 stopping the save. One test that `/v1/collection` holds no vehicle ID.
