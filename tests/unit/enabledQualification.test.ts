@@ -24,7 +24,7 @@ function qualification(scenario: string) {
         if(url.pathname==='/v1/schedule')return new Response(scenario==='oversized'?new Uint8Array(16000001):scenario==='noncanonical'?text+' ':text);
         assert.equal(url.pathname,'/v1/collection');
         return Response.json({collection:{enabled:scenario!=='disabled',error:false,stale:false,reason:'collecting',scheduleVersion:scenario==='wrong-feed'?'other':'abcdef123456',scheduleContextStored:true,
-          alarmAt:scenario==='old-alarm'?now-1:now+30000,effectiveIntervalMs:scenario==='wrong-rate'?5000:30000,lastSuccessAt:now-1000,lastAttemptAt:now-1000,completedAttempt:now-1000,
+          alarmAt:scenario==='old-alarm'?now-1:now+30000,effectiveIntervalMs:scenario==='wrong-rate'?5000:30000,lastSuccessAt:now-1000,lastAttemptAt:scenario==='old-alarm'?now-60000:now-1000,completedAttempt:scenario==='old-alarm'?now-60000:now-1000,
           observations:100,batches:20,bytes:1000,reservedWrites:scenario==='quota'?74999:100,databaseBytes:2000,pendingInterruptionCount:scenario==='unknown-counter'?undefined:0,privateRecord:'PRIVATE_ARCHIVE_KEY',
           byteLimit:250000000,databaseByteLimit:500000000,dailyWriteReservationLimit:75000,budgetDay:'2026-11-04',
           archive:{configured:true,reason:'ready',failures:0,verifiedObjects:21,lastSuccessAt:now-500,reservedBytes:5000,classAReserved32Days:30,classBReserved32Days:30,

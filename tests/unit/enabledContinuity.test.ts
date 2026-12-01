@@ -4,7 +4,7 @@ import { liveDataset, NOW } from '../helpers/liveBus';
 import { historyContextKey } from '../../worker/history-journal';
 import { A_LIMIT, B_LIMIT, CORRIDOR_RESERVE } from '../../worker/history-archive';
 // @ts-expect-error native deployment helper
-import { canonicalIdentity, CORRIDOR_RESERVE as SCRIPT_RESERVE, APPROVED_ARCHIVE_CLASS_A_LIMIT, APPROVED_ARCHIVE_CLASS_B_LIMIT, APPROVED_RAW_LIMITS, enabledCheckpoint, preservesEnabled, preservationPins, readPreservedCanonical, readEnabledCheckpoint, ALARM_REREAD_ATTEMPTS, ALARM_REREAD_MS, waitForTransitionProgress, CODE_DEFERRAL_MS, TRANSITION_PROOF_MS } from '../../scripts/enabled-continuity.mjs';
+import { canonicalIdentity, CORRIDOR_RESERVE as SCRIPT_RESERVE, APPROVED_ARCHIVE_CLASS_A_LIMIT, APPROVED_ARCHIVE_CLASS_B_LIMIT, APPROVED_RAW_LIMITS, enabledCheckpoint, preservesEnabled, preservationPins, readPreservedCanonical, readEnabledCheckpoint, ALARM_REREAD_ATTEMPTS, ALARM_REREAD_MS, ALARM_FIRING_MAX_AGE_MS, waitForTransitionProgress, CODE_DEFERRAL_MS, TRANSITION_PROOF_MS } from '../../scripts/enabled-continuity.mjs';
 const ds = structuredClone(liveDataset); ds.meta.feedVersion = 'abcdef123456'; ds.meta.source = 'NJ Transit GTFS BUS G2';
 const text = JSON.stringify(ds), context = ds.meta.feedVersion + ':' + createHash('sha256').update(text).digest('hex');
 const env = { HISTORY_CANONICAL_CONTEXT: context, HISTORY_EXPECTED_WORKER_VERSION: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', DALE_WORKER_URL: 'https://dale-live.synthetic.workers.dev' };
@@ -28,7 +28,8 @@ describe('enabled collector preservation without migration or mutation', () => {
     const c = collection();
     if (kind === 'future-native') c.lastAttemptAt = c.completedAttempt = NOW + 1;
     if (kind === 'disabled') c.enabled = false;
-    if (kind === 'alarm') c.alarmAt = NOW - 1;
+    // A due alarm whose last poll began 60 s ago: the collector stopped firing.
+    if (kind === 'alarm') { c.alarmAt = NOW - 1; c.lastAttemptAt = c.completedAttempt = NOW - 60_000; }
     if (kind === 'context') c.scheduleVersion = 'other';
     if (kind === 'rate') c.effectiveIntervalMs = 5000;
     if (kind === 'archive') c.archive.configured = false;
@@ -143,9 +144,20 @@ describe('enabled collector preservation without migration or mutation', () => {
     const recovers = replies([running, past, collection()]);
     await expect(readEnabledCheckpoint(env, ds.meta.feedVersion, { net: recovers.net, clock: () => NOW, sleep })).resolves.toMatchObject({ alarmAt: NOW + 30000 });
     expect(recovers.calls()).toBe(3); expect(sleeps).toEqual([ALARM_REREAD_MS, ALARM_REREAD_MS]);
-    const stuck = replies([running]);
+    // Every re-read shows a poll running that began 1 s ago: back-to-back polls (live, Dec 1, 2026), healthy.
+    const busy = replies([running]);
+    await expect(readEnabledCheckpoint(env, ds.meta.feedVersion, { net: busy.net, clock: () => NOW, sleep })).resolves.toMatchObject({ alarmAt: null });
+    expect(busy.calls()).toBe(ALARM_REREAD_ATTEMPTS);
+    // Cleared alarm and no poll begun for 46 s: a stopped collector still fails after every re-read.
+    const stuck = replies([{ ...running, lastAttemptAt: NOW - ALARM_FIRING_MAX_AGE_MS - 1, completedAttempt: NOW - ALARM_FIRING_MAX_AGE_MS - 1 }]);
     await expect(readEnabledCheckpoint(env, ds.meta.feedVersion, { net: stuck.net, clock: () => NOW, sleep })).rejects.toThrow();
     expect(stuck.calls()).toBe(ALARM_REREAD_ATTEMPTS);
+    const pastStuck = replies([{ ...past, lastAttemptAt: NOW - 60_000, completedAttempt: NOW - 60_000 }]);
+    await expect(readEnabledCheckpoint(env, ds.meta.feedVersion, { net: pastStuck.net, clock: () => NOW, sleep })).rejects.toThrow();
+    // A next alarm more than two minutes out is still refused.
+    const far = replies([{ ...collection(), alarmAt: NOW + 120_001 }]);
+    await expect(readEnabledCheckpoint(env, ds.meta.feedVersion, { net: far.net, clock: () => NOW, sleep })).rejects.toThrow();
+    expect(far.calls()).toBe(1);
     // A poll can run 14 s of a 30 s interval (live, Nov 30, 2026): the re-reads must outlast one whole interval.
     expect((ALARM_REREAD_ATTEMPTS - 1) * ALARM_REREAD_MS).toBeGreaterThanOrEqual(30_000);
     const longPoll = replies([...Array(7).fill(running), collection()]);

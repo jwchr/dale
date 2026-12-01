@@ -34,10 +34,20 @@ export function canonicalIdentity(text, expectedContext) {
   if (observed.context !== expectedContext) fail();
   return observed;
 }
+// The collector is alive when its next alarm is set within two minutes, or when that alarm is firing
+// right now (cleared or due) and its poll began within 1.5 intervals. Polls grew to about 30 s of each
+// 30 s interval at rush hour (live, Dec 1, 2026: alarm in flight in 127 of 134 reads over 150 s), so a
+// running poll is the usual state, not a stopped collector; a stopped one has an old lastAttemptAt.
+export const ALARM_FIRING_MAX_AGE_MS = 45_000;
+export function alarmHealthy(c, now) {
+  if (stamp(c?.alarmAt) && c.alarmAt > now) return c.alarmAt <= now + 120_000;
+  return (c?.alarmAt === null || stamp(c?.alarmAt)) && stamp(c?.lastAttemptAt) && c.lastAttemptAt <= now
+    && now - c.lastAttemptAt <= ALARM_FIRING_MAX_AGE_MS;
+}
 export function enabledCheckpoint(collection, feedVersion, now) {
   const c = collection, a = c?.archive;
   if (!c || c.enabled !== true || c.error || c.stale || c.reason !== 'collecting' || c.scheduleVersion !== feedVersion
-    || c.scheduleContextStored !== true || !stamp(c.alarmAt) || c.alarmAt <= now || c.alarmAt > now + 120_000
+    || c.scheduleContextStored !== true || !alarmHealthy(c, now)
     || c.effectiveIntervalMs !== 30_000 || (c.cadenceTest?.expiresAt ?? 0) > now
     || !stamp(c.lastSuccessAt) || c.lastSuccessAt > now || now - c.lastSuccessAt > 120_000
     || !stamp(c.lastAttemptAt) || c.lastAttemptAt > now || !stamp(c.completedAttempt) || c.completedAttempt > c.lastAttemptAt || c.completedAttempt > c.lastSuccessAt
