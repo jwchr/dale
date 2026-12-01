@@ -41,8 +41,9 @@ dataChecks: {
   service time, including trips that run past midnight. Checks (a), (b), (c) and (e) go ahead without it.
 - (e) Feed health, with a rule per feed (reviews Dec 1: zero alerts or an unchanged forecast is healthy).
   Every feed in `rawArchive.records` gets an entry in one table in code, and a test fails if a feed has none.
-  `no-answer` (no success for 3 poll gaps) and `unreadable` (the save step's `invalid-response` count)
-  apply to all feeds. `empty` (0 records) applies only where zero is never normal: bus and rail vehicle
+  `no-answer` (no success for 3 poll gaps) and `unreadable` apply to all feeds. `unreadable` counts both the save
+  step's `invalid-response` events and answers that were saved but could not be decoded (`records: null`, as
+  `decodeFeed` and the statewide rail path record malformed answers), so a feed that answers with bad data is caught. `empty` (0 records) applies only where zero is never normal: bus and rail vehicle
   positions and trip updates, and BUSDV2 boards and locations during service. `unchanged` applies only to
   vehicle position and trip update feeds: the digest covers the vehicle or trip entries only, never the
   header or its timestamp, so a frozen feed with a fresh header time is still caught. NWS alerts and
@@ -51,7 +52,8 @@ dataChecks: {
   Worker's existing saved state, so a restart or deploy does not restart the clock.
 
 Hold times before a flag is raised, so one odd poll never wakes Jeff's phone: (a) and (b) three polls in a
-row; (c) three paired comparisons in a row; (d) 30 minutes; (e) as stated above. A flag clears after one
+row; (c) three paired comparisons in a row; (d) 30 minutes; (e) `no-answer` 3 poll gaps, `unreadable` and
+`empty` three polls in a row, `unchanged` when the entries digest has not changed for 3 poll gaps. A flag clears after one
 clean poll.
 
 ## Limits and risks
@@ -68,5 +70,5 @@ clean poll.
 Unit tests with made-up answers for each flag: on and off at each threshold, the 2-minute pairing
 window, the 30-minute River Line hold, a feed that stops changing while its header time moves, a
 healthy empty alerts feed and unchanged forecast raising nothing, the unchanged clock surviving a restart,
-the hold time at each boundary, a feed missing from the rule table, and a check that throws without
+the hold time at each boundary, a feed missing from the rule table, a malformed answer that is saved with `records: null` raising `unreadable`, and a check that throws without
 stopping the save. One test that `/v1/collection` holds no vehicle ID.
