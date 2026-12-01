@@ -164,6 +164,56 @@ describe('anywhere and passed locks', () => {
   });
 });
 
+describe('passed checks at back-to-back stops (Codex and Greptile review of #332)', () => {
+  // Synthetic: two Port Authority platforms in a row (T1, T2), then C and D.
+  function terminalDataset(): Dataset {
+    const ds = dataset();
+    return { ...ds,
+      stops: [{ id: 'T1', name: 'T1', terminal: 'PABT' }, { id: 'T2', name: 'T2', terminal: 'PABT' }, { id: 'C', name: 'C' }, { id: 'D', name: 'D' }],
+      patterns: [{ id: 'P', routeId: 'R', directionId: 0, headsign: 'D', stopIds: ['T1', 'T2', 'C', 'D'] }] };
+  }
+  function terminalDeparture(ds: Dataset): Departure {
+    return lockableTrips(ds, { stopId: 'T1' }, NOW).find(d => d.serviceDate === '20261103')! as Departure;
+  }
+
+  it('a stop at the next Port Authority platform does not mean the bus left', () => {
+    const ds = terminalDataset(), dep = terminalDeparture(ds);
+    expect(dep.stopIndex).toBe(0);
+    const s = reduceBusSession(createBusSession(dep, NOW, undefined, ds), { type: 'start_waiting', now: NOW });
+    expect(s.terminalIndices).toEqual([0, 1]);
+    expect(observe(s, 1).phase).toBe('waiting');
+    expect(observe(s, 2).phase).toBe('passed');
+  });
+
+  it('without the dataset the old stop-by-stop rule still applies', () => {
+    const ds = terminalDataset(), dep = terminalDeparture(ds);
+    const s = reduceBusSession(createBusSession(dep, NOW), { type: 'start_waiting', now: NOW });
+    expect(s.terminalIndices).toBeUndefined();
+    expect(observe(s, 1).phase).toBe('passed');
+  });
+
+  it('saves and reloads the Port Authority positions, and refuses bad ones', () => {
+    const ds = terminalDataset(), dep = terminalDeparture(ds);
+    const s = createBusSession(dep, NOW, undefined, ds);
+    const values = new Map<string, string>();
+    const store = { getItem: (k: string) => values.get(k) ?? null, setItem: (k: string, v: string) => { values.set(k, v); }, removeItem: (k: string) => { values.delete(k); } };
+    saveLock(store, ds, { dep, leg: { fromStopId: 'T1', toStopId: 'D', routeIds: ['R'] }, session: s }, NOW);
+    expect(loadLock(store, ds, NOW)?.session.terminalIndices).toEqual([0, 1]);
+    saveLock(store, ds, { dep, leg: { fromStopId: 'T1', toStopId: 'D', routeIds: ['R'] }, session: { ...s, terminalIndices: [0, 9] } }, NOW);
+    expect(loadLock(store, ds, NOW)).toBeUndefined();
+  });
+
+  it('says NJ Transit saw the bus past the stop, not that the rider reported it', () => {
+    const ds = dataset(), dep = departure(ds);
+    const waiting = reduceBusSession(createBusSession(dep, NOW, undefined, ds), { type: 'start_waiting', now: NOW });
+    const official = observe(waiting, 2);
+    expect(official.phase).toBe('passed');
+    expect(backupDeadlines(ds, official, 3, NOW, 10)).toMatchObject({ show: true, reason: 'passed_official' });
+    const reported = reduceBusSession(waiting, { type: 'passed_without_stopping', now: NOW });
+    expect(backupDeadlines(ds, reported, 3, NOW, 10)).toMatchObject({ show: true, reason: 'passed' });
+  });
+});
+
 describe('schedule-only trip pool and Earlier links', () => {
   it('keys overnight service to yesterday and excludes inactive service dates', () => {
     const ds = dataset();

@@ -2,7 +2,8 @@
 // observations, and a rider's explicit reports. A timer or phone location never creates a report.
 import { validDestinationArrival, type DestinationArrival } from './destinationArrival';
 import { createLock, reduceLock, type TripLock, type VehicleObservation } from './lock';
-import type { Departure, LockableDeparture, TripInstanceId } from './types';
+import { terminalStop } from './place';
+import type { Dataset, Departure, LockableDeparture, TripInstanceId } from './types';
 
 export type RiderPhase = 'viewing' | 'following' | 'passed' | 'waiting' | 'arrived' | 'onboard' | 'left' | 'ended';
 export type RiderReportKind = 'no_bus' | 'arrived' | 'boarded' | 'left' | 'passed_without_stopping' | 'capacity';
@@ -52,6 +53,9 @@ export interface BusSession {
   pendingPosition?: PositionRecord;
   /** First supported destination event, retained through ride completion. */
   destinationArrival?: DestinationArrival;
+  /** Pattern positions at Port Authority. Back-to-back ones are one place to a rider, so a stop call at the
+   *  next one never means the bus left (Codex review of #332). Absent when the lock was made without a dataset. */
+  terminalIndices?: number[];
 }
 
 /** A bounded in-memory history, not an archive or a promise of pre-lock coverage. */
@@ -59,7 +63,8 @@ export const MAX_POSITION_HISTORY = 120;
 /** A provisional report lifetime, to be calibrated on real rides; not an operational guarantee. */
 export const REPORT_TTL_MS = 10 * 60_000;
 
-export function createBusSession(dep: LockableDeparture, now: number, sessionId?: string): BusSession {
+export function createBusSession(dep: LockableDeparture, now: number, sessionId?: string, ds?: Dataset): BusSession {
+  const terminalIndices = ds ? dep.pattern.stopIds.flatMap((id, i) => terminalStop(ds, id) ? [i] : []) : [];
   return {
     // A caller creating shared sessions must supply a server-validated random identifier.
     // The deterministic fallback is sufficient for this device-local, pure domain layer.
@@ -70,6 +75,7 @@ export function createBusSession(dep: LockableDeparture, now: number, sessionId?
     lastActionAt: now,
     reports: [],
     history: [],
+    ...(terminalIndices.length ? { terminalIndices } : {}),
   };
 }
 
@@ -128,10 +134,14 @@ function passedPhase(s: BusSession): BusSession {
   // A rider who said the bus arrived may already be on it, so a later stop never takes away "I boarded" (Codex, #332).
   if (!['viewing', 'waiting'].includes(s.phase) || stopIndex === null || !last || last.tripInstanceId !== dep.tripInstanceId
     || ['needs_confirmation', 'cancelled', 'ended'].includes(s.lock.status)) return s;
+  // The bus has left only once it stops past every back-to-back call at the same place (the same stop, or Port Authority).
+  const ids = dep.pattern.stopIds, term = new Set(s.terminalIndices ?? []);
+  let end = stopIndex;
+  while (end + 1 < ids.length && (ids[end + 1] === ids[stopIndex] || (term.has(stopIndex) && term.has(end + 1)))) end++;
   const beyond = s.history.some((p) => {
     const call = p.stopCall;
     return p.source === 'official' && p.vehicleId === s.lock.vehicleId && p.tripInstanceId === dep.tripInstanceId && !!call
-      && call.status === 'stopped_at' && Number.isInteger(call.stopIndex) && call.stopIndex > stopIndex
+      && call.status === 'stopped_at' && Number.isInteger(call.stopIndex) && call.stopIndex > end
       && call.stopIndex < dep.pattern.stopIds.length && typeof call.stopId === 'string' && dep.pattern.stopIds[call.stopIndex] === call.stopId;
   });
   return beyond ? { ...s, phase: 'passed' } : s;
