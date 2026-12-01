@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { boardLocations, BusDvArchive, BUSDV_FEEDS, BUSDV_REQUEST_LIMIT, STATEWIDE_RADIUS, VEHICLE_MODES,
   TRIP_STOPS_PER_HOUR, busDvCoverage, busDvCoverageStatus, busDvLocationCodes, busDvTripRefs, newBusDvState,
-  type BusDvPlan, type BusDvState } from '../../worker/busdv-archive';
+  pabtGateRows, PABT_BYTES_MAX, PABT_GATE_MS, PABT_ROWS_MAX, type BusDvPlan, type PabtBoard, type BusDvState } from '../../worker/busdv-archive';
 import { HISTORY_INTERVAL_MS } from '../../worker/history-journal';
 
 // Acceptance evidence: the day simulations check every mode, board gap (including the start/end
@@ -16,7 +16,7 @@ interface Call { method: string; fields: Record<string, string>; at: number }
 type Answer = (call: Call) => Response | Promise<Response>;
 
 function harness(count = 300, timeoutMs = 20_000) {
-  let now = NOW, state = newBusDvState(), checkpoint: BusDvState;
+  let now = NOW, state = newBusDvState(), checkpoint: BusDvState, pabt: PabtBoard | undefined;
   const calls: Call[] = [], answers: Record<string, Answer> = {};
   const credentials = { NJT_API_USERNAME: USER, NJT_API_PASSWORD: PASSWORD };
   const fetchImpl = (async (url: RequestInfo | URL, init?: RequestInit) => {
@@ -31,7 +31,7 @@ function harness(count = 300, timeoutMs = 20_000) {
     return Response.json({ synthetic: call.method });
   }) as typeof fetch;
   const archive = () => new BusDvArchive(state, credentials, fetchImpl, () => now, timeoutMs);
-  return { calls, answers, credentials, fetchImpl, archive, get state() { return state; },
+  return { calls, answers, credentials, fetchImpl, archive, get state() { return state; }, get pabt() { return pabt; },
     time: (at: number) => { now = at; },
     /** accept: whether the raw archive takes this poll's answers (service.ts calls onAccepted from capture). */
     async run(accept = true) {
@@ -40,7 +40,8 @@ function harness(count = 300, timeoutMs = 20_000) {
       if (!plan || typeof plan === 'string') return plan;
       // A cold collector with the pre-I/O checkpoint must still honor the same reservation.
       state = checkpoint;
-      const result = await archive().collect(plan);
+      const collector = archive(), result = await collector.collect(plan);
+      if (collector.pabtBoard) pabt = collector.pabtBoard;
       if (accept) for (const response of result.responses) response.onAccepted?.();
       return result;
     } };
@@ -234,7 +235,8 @@ describe('BUSDV2 private raw archive', () => {
     expect(h.state.railLocations).toEqual({ NLR: ['B1', 'N1'], HBLR: ['H1'], RL: ['R1'] });
     // The first poll had only the default PABT board; from then on the lists drive the boards.
     for (let n = 1; n <= 40; n++) { h.time(NOW + n * HISTORY_INTERVAL_MS); result(await h.run()); }
-    const asked = h.calls.filter(c => c.method === 'getBusDV' && c.at > NOW).map(c => c.fields.stop!);
+    // The Port Authority gate board rides along every 2 minutes (#339); the rotation is the rest.
+    const asked = h.calls.filter(c => c.method === 'getBusDV' && c.at > NOW && c.fields.stop !== 'PABT').map(c => c.fields.stop!);
     expect(asked.slice(0, 5)).toEqual(['B1', 'B2', 'N1', 'H1', 'R1']);
   });
 
@@ -632,5 +634,102 @@ describe('BUSDV2 private raw archive', () => {
       expect(asked(h)).toEqual([]);
       expect(h.state.trips!.queue).toHaveLength(1);
     });
+  });
+});
+
+describe('Port Authority gate page (Jeff, Nov 28, 2026: "Dale served the gate himself")', () => {
+  const board = { DVTrip: [
+    { public_route: '166', header: '166 CRESSKILL', sched_dep_time: '11/29/2026 03:35:00 AM', lanegate: '80', departurestatus: 'in 4 mins', vehicle_id: '9999' },
+    { public_route: '165', header: '165 WESTWOOD', sched_dep_time: '11/29/2026 03:50:00 AM', lanegate: '', departurestatus: 'Scheduled' },
+    { public_route: '', sched_dep_time: '11/29/2026 04:00:00 AM', lanegate: '81' },
+    { public_route: '163', header: 'x'.repeat(200), sched_dep_time: '11/29/2026 04:05:00 AM', lanegate: { odd: true } } ] };
+  it('keeps route, destination, time, gate and status; never the bus number; odd text becomes blank', () => {
+    const parsed = pabtGateRows(encode(JSON.stringify(board)))!, rows = parsed.rows;
+    expect(parsed).toMatchObject({ total: 4, truncated: false });
+    expect(rows).toEqual([
+      { route: '166', header: '166 CRESSKILL', sched: '11/29/2026 03:35:00 AM', gate: '80', status: 'in 4 mins' },
+      { route: '165', header: '165 WESTWOOD', sched: '11/29/2026 03:50:00 AM', gate: '', status: 'Scheduled' },
+      { route: '163', header: '', sched: '11/29/2026 04:05:00 AM', gate: '', status: '' }]);
+    expect(JSON.stringify(rows)).not.toContain('9999');
+    expect(pabtGateRows(encode('not json'))).toBeUndefined();
+    expect(pabtGateRows(encode('{"other":1}'))).toBeUndefined();
+  });
+  it('line breaks become spaces, accented text stays, and a board with no readable rows keeps the last one', () => {
+    const odd = { DVTrip: [{ public_route: '166\n', header: 'CRESSKILL\r\nVIA\tTENAFLY', sched_dep_time: '11/29/2026 03:35:00 AM', lanegate: '80', departurestatus: 'Cancelado – más tarde' }] };
+    expect(pabtGateRows(encode(JSON.stringify(odd)))!.rows[0]).toEqual(
+      { route: '166', header: 'CRESSKILL VIA TENAFLY', sched: '11/29/2026 03:35:00 AM', gate: '80', status: 'Cancelado – más tarde' });
+    expect(pabtGateRows(encode(JSON.stringify({ DVTrip: [{ public_route: '', sched_dep_time: '' }, 'odd'] })))).toBeUndefined();
+    expect(pabtGateRows(encode(JSON.stringify({ DVTrip: [] })))).toEqual({ rows: [], total: 0, truncated: false });
+  });
+  it('a very busy board is cut to the row and size caps and says so', () => {
+    const many = { DVTrip: Array.from({ length: PABT_ROWS_MAX + 50 }, (_, n) => ({ public_route: String(100 + n % 900), header: 'H'.repeat(70),
+      sched_dep_time: '11/29/2026 03:35:00 AM', lanegate: String(n % 90), departurestatus: 'in 4 mins' })) };
+    const parsed = pabtGateRows(encode(JSON.stringify(many)))!;
+    expect(parsed.truncated).toBe(true);
+    expect(parsed.total).toBe(PABT_ROWS_MAX + 50);
+    expect(parsed.rows.length).toBeLessThanOrEqual(PABT_ROWS_MAX);
+    expect(JSON.stringify(parsed).length).toBeLessThan(110_000);
+  });
+  it('asks Port Authority at least every 2 minutes on top of the rotation, once per poll, and saves its rows', async () => {
+    const h = harness(300);
+    h.answers.getBusDV = call => Response.json(call.fields.stop === 'PABT' ? board : { DVTrip: [] });
+    const pabtAt: number[] = [];
+    for (let offset = 0; offset < HOUR; offset += 30_000) {
+      h.time(NOW + offset);
+      const start = h.calls.length; result(await h.run());
+      const asks = h.calls.slice(start).filter(c => c.method === 'getBusDV' && c.fields.stop === 'PABT');
+      expect(asks.length).toBeLessThanOrEqual(1);
+      if (asks.length) pabtAt.push(NOW + offset);
+    }
+    const gaps = pabtAt.slice(1).map((t, n) => t - pabtAt[n]!);
+    expect(Math.max(...gaps)).toBeLessThanOrEqual(PABT_GATE_MS);
+    expect(pabtAt.length).toBeLessThanOrEqual(HOUR / PABT_GATE_MS + 1);
+    expect(h.pabt!.rows[0]).toEqual(expect.objectContaining({ route: '166', gate: '80' }));
+    expect(JSON.stringify(h.pabt)).not.toContain('9999');
+    expect(JSON.stringify(h.state)).not.toContain('CRESSKILL');
+  });
+  it('counts the size cap in UTF-8 bytes, so accented text cannot push the saved board past it (Codex, Greptile on #339)', () => {
+    const many = { DVTrip: Array.from({ length: PABT_ROWS_MAX }, (_, n) => ({ public_route: String(100 + n % 900), header: 'É'.repeat(70),
+      sched_dep_time: '11/29/2026 03:35:00 AM', lanegate: String(n % 90), departurestatus: 'in 4 mins' })) };
+    const parsed = pabtGateRows(encode(JSON.stringify(many)))!;
+    expect(parsed.truncated).toBe(true);
+    expect(new TextEncoder().encode(JSON.stringify(parsed.rows)).length).toBeLessThanOrEqual(PABT_BYTES_MAX);
+  });
+  it('sends a due Port Authority board before the rotating boards (Codex, Greptile on #339)', async () => {
+    const h = harness(300);
+    result(await h.run());
+    h.time(NOW + PABT_GATE_MS);
+    const start = h.calls.length; result(await h.run());
+    const boards = h.calls.slice(start).filter(c => c.method === 'getBusDV').map(c => c.fields.stop);
+    expect(boards.length).toBeGreaterThan(1);
+    expect(boards[0]).toBe('PABT');
+    expect(boards.filter(stop => stop === 'PABT')).toHaveLength(1);
+  });
+  it('a Port Authority board that never started is asked again on the next poll (Codex, Greptile on #339)', async () => {
+    const h = harness(300);
+    result(await h.run());
+    h.time(NOW + PABT_GATE_MS);
+    const vehicles = h.answers.getVehicleLocations!;
+    h.answers.getVehicleLocations = call => { h.time(NOW + PABT_GATE_MS + 12_000); return vehicles(call); };
+    const r = result(await h.run());
+    expect(entries(r)).toContainEqual(expect.objectContaining({ method: 'getBusDV', stop: 'PABT', status: 'timed-out' }));
+    expect(h.state.pabtAskedAt).toBeUndefined();
+    h.answers.getVehicleLocations = vehicles;
+    h.time(NOW + PABT_GATE_MS + 30_000);
+    const start = h.calls.length; result(await h.run());
+    expect(h.calls.slice(start).filter(c => c.method === 'getBusDV')[0]?.fields.stop).toBe('PABT');
+  });
+  it('a poll refused at the request ceiling does not push back the next Port Authority board', async () => {
+    const h = harness(); h.state.budget.hours[Math.floor(NOW / HOUR)] = BUSDV_REQUEST_LIMIT - 2;
+    expect(await h.run()).toBe('request-ceiling');
+    expect(h.state.pabtAskedAt).toBeUndefined();
+  });
+  it('a failed Port Authority answer keeps the last good board', async () => {
+    const h = harness(300);
+    h.answers.getBusDV = call => Response.json(call.fields.stop === 'PABT' ? board : { DVTrip: [] });
+    result(await h.run()); const first = h.pabt!;
+    h.answers.getBusDV = () => new Response('down', { status: 503 });
+    h.time(NOW + PABT_GATE_MS); result(await h.run());
+    expect(h.pabt).toEqual(first);
   });
 });

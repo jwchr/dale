@@ -156,3 +156,31 @@ describe('bounded coalesced GPS distance evidence', () => {
     ]) expect(summarizeDepartures(ds, [q], bad, updates(), NOW)[0]?.gps).toBeUndefined();
   });
 });
+
+describe('Port Authority gate page', () => {
+  it('serves the saved board rows with source and age, filters by route, never asks NJ Transit, and rejects odd queries', async () => {
+    const rows = [{ route: '166', header: '166 CRESSKILL', sched: '11/04/2026 03:35:00 AM', gate: '80', status: 'in 4 mins' },
+      { route: '165', header: '165 WESTWOOD', sched: '11/04/2026 03:50:00 AM', gate: '', status: '' }];
+    const saved = new Map<string, unknown>([['state-v1', { authAt: 0, pollAt: 0 }], ['pabt-v1', { at: NOW - 90_000, rows, total: 2, truncated: false }]]), calls: string[] = [];
+    const ctx = { storage: { get: async <T,>(key: string) => saved.get(key) as T | undefined, put: async (key: string, value: unknown) => { saved.set(key, value); } }, blockConcurrencyWhile: async <T,>(f: () => Promise<T>) => f() };
+    const net = (async (url: RequestInfo | URL) => { calls.push(String(url)); throw new Error('no network'); }) as typeof fetch;
+    const Feed = createFeedClass(ds, net, () => NOW), env = { NJT_API_USERNAME: 'synthetic', NJT_API_PASSWORD: 'synthetic', FEED: { idFromName: () => 'one', get: () => object } }, object = new Feed(ctx, env), router = createRouter(ds);
+    const base = 'https://dale-live.test.workers.dev/v1/pabt-gates';
+    const answer = await router.fetch(new Request(`${base}?route=166`), env);
+    expect(answer.status).toBe(200);
+    expect(answer.headers.get('cache-control')).toBe('no-store');
+    expect(await answer.json()).toMatchObject({ v: 1, stop: 'PABT', savedAt: NOW - 90_000, ageSeconds: 90, boardRows: 2, truncated: false, rows: [rows[0]] });
+    expect(((await (await router.fetch(new Request(base), env)).json()) as { rows: unknown[] }).rows).toHaveLength(2);
+    for (const query of ['?route=166;x', '?route=166&route=165', '?stop=PABT', '?route=toolongroute']) expect((await router.fetch(new Request(base + query), env)).status).toBe(400);
+    expect(calls).toEqual([]);
+  });
+  it('before any board is saved it says so plainly instead of guessing', async () => {
+    const saved = new Map<string, unknown>();
+    const ctx = { storage: { get: async <T,>(key: string) => saved.get(key) as T | undefined, put: async (key: string, value: unknown) => { saved.set(key, value); } }, blockConcurrencyWhile: async <T,>(f: () => Promise<T>) => f() };
+    const net = (async () => { throw new Error('no network'); }) as typeof fetch;
+    const Feed = createFeedClass(ds, net, () => NOW), env = { NJT_API_USERNAME: 'synthetic', NJT_API_PASSWORD: 'synthetic', FEED: { idFromName: () => 'one', get: () => object } }, object = new Feed(ctx, env), router = createRouter(ds);
+    const answer = await router.fetch(new Request('https://dale-live.test.workers.dev/v1/pabt-gates?route=166'), env);
+    expect(answer.status).toBe(200);
+    expect(await answer.json()).toMatchObject({ savedAt: null, ageSeconds: null, boardRows: null, rows: [] });
+  });
+});
