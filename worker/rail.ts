@@ -51,7 +51,7 @@ export interface RailBoard {
   skippedRows: number;
 }
 
-export class RailError extends Error { constructor(readonly code: RailFailure) { super(code); } }
+export class RailError extends Error { constructor(readonly code: RailFailure, readonly emptyBody = false) { super(code); } }
 const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /** "18-Nov-2026 09:15:00 PM" in New York time, to epoch ms; undefined when it is not exactly that shape and a real date. */
@@ -145,7 +145,7 @@ async function railFetch(method: string, fields: Record<string, string>, fetchIm
     // and skip the pause (CodeRabbit, #324).
     if (response.status === 429) { void response.body?.cancel().catch(() => {}); throw new RailError('rate-limited'); }
     const statusFailure: RailFailure | undefined = response.ok ? undefined : 'http-error';
-    if (!response.body) throw new RailError(statusFailure ?? 'unexpected-response');
+    if (!response.body) throw new RailError(statusFailure ?? 'unexpected-response', raw && !statusFailure);
     const reader = response.body.getReader(), chunks: Uint8Array[] = [];
     let size = 0;
     try {
@@ -165,7 +165,7 @@ async function railFetch(method: string, fields: Record<string, string>, fetchIm
       // The body is read before the status, so a 400 or 500 saying "Invalid token." still drops the token
       // and "Daily usage limit" still pauses (Neon, #303). An HTML or XML page, or any other answer that is not JSON, is never saved as data.
       if (size <= 16_384) try { value = JSON.parse(new TextDecoder().decode(bytes)); } catch { /* kept as received */ }
-      if (!statusFailure && !looksLikeJson(bytes)) throw new RailError('unexpected-response');
+      if (!statusFailure && !looksLikeJson(bytes)) throw new RailError('unexpected-response', size === 0);
     } else try { value = JSON.parse(new TextDecoder().decode(bytes)); } catch { throw new RailError(statusFailure ?? 'unexpected-response'); }
     // NJ Transit's guide shows "Invalid token." as a body without naming an HTTP status, so the body decides.
     if (object(value) && typeof value.errorMessage === 'string') {

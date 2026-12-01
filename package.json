@@ -13,6 +13,7 @@
     "test": "vitest run",
     "test:e2e": "playwright test",
     "gtfs": "node scripts/build-gtfs.mjs",
+    "build:river-line": "node scripts/build-river-line-table.mjs",
     "timetable": "node scripts/build-timetable.mjs",
     "verify": "npm run check && npm test && npm run worker:check && npm run build:test && npm run test:e2e",
     "worker:check": "WRANGLER_SEND_METRICS=false node scripts/worker-fixture.mjs && WRANGLER_SEND_METRICS=false wrangler deploy --config worker/wrangler.jsonc --dry-run --outdir ../.wrangler/check",

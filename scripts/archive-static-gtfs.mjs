@@ -160,7 +160,7 @@ export async function archiveStaticGtfs({ credentials, fetchImpl, clock, bucket 
 }
 
 /** One public GET with a byte cap and one time limit covering redirects and the whole body. */
-async function download(url, max, fetchImpl, timeoutMs) {
+export async function downloadPublicGtfs(url, max, fetchImpl = fetch, timeoutMs = PUBLIC_TIMEOUT_MS) {
   const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), timeoutMs);
   // A source that ignores the abort signal still cannot hold the run past its time limit.
   const expired = new Promise((_, reject) => ctl.signal.addEventListener('abort', () => reject(new NjtError('timed-out'))));
@@ -208,7 +208,7 @@ export async function archivePublicGtfs({ credentials, fetchImpl, clock, bucket,
   for (const { feed, url, max, source } of list) {
     let operation = 'download', receivedAt;
     try {
-      const bytes = await download(url, max, fetchImpl, timeoutMs);
+      const bytes = await downloadPublicGtfs(url, max, fetchImpl, timeoutMs);
       receivedAt = clock();
       if (!Number.isSafeInteger(receivedAt) || receivedAt < 0) fail('invalid-response');
       if (!isZip(bytes) || containsSecret(bytes, secrets)) fail('invalid-response');

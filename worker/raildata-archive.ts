@@ -22,7 +22,7 @@ export interface RailDataState {
 type Step = 'vehicles' | 'boards' | 'messages' | 'list' | 'schedule';
 export const newRailDataState = (): RailDataState => ({ budget: { hours: {} }, cursor: 0, tried: {}, ok: {} });
 export interface RailDataPlan { vehicles: boolean; boards: string[]; messages: boolean; list: boolean; schedule: boolean }
-export interface RailDataFailure { feed: RawFeed; code: string; at: number }
+export interface RailDataFailure { feed: RawFeed; code: string; at: number; emptyBody?: true }
 export interface RailDataSource {
   archiveRequest(method: RailArchiveMethod, fields: Record<string, string>, maxBytes: number, timeoutMs?: number): Promise<{ bytes: Uint8Array<ArrayBuffer>; token: string }>;
 }
@@ -106,7 +106,7 @@ export class RailDataArchive {
         return bytes;
       } catch (error) {
         const code = railArchiveFailure(error), at = this.clock();
-        failures.push({ feed: `raildata-${method}`, code, at });
+        failures.push({ feed: `raildata-${method}`, code, at, ...(error instanceof RailError && error.emptyBody ? { emptyBody: true } : {}) });
         entries.push({ method, ...(station ? { station } : {}), receivedAt: at, status: code });
       }
     };
