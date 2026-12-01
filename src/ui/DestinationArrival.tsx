@@ -25,7 +25,7 @@ export function DestinationArrival({ ds, session, index, now, t, lang, onEvent }
   return <section className="destination-arrival" aria-label={a.title}>
     <h4>{a.title}</h4>
     {value ? <ArrivalResult value={value} t={t} lang={lang} tz={ds.meta.timezone} /> : <>
-      <p>{stop.name}</p><p>{a.scheduled}: {scheduled === undefined ? a.scheduleUnknown : formatTime12(scheduled, ds.meta.timezone, lang)}</p>
+      <p>{stop.name}</p><p>{scheduled === undefined ? a.scheduleUnknown : `${a.scheduled}: ${formatTime12(scheduled, ds.meta.timezone, lang)}`}</p>
       <p><strong>{a.unknown}</strong></p><p className="small">{a.noEvidence}</p>
       {report && <button type="button" onClick={() => onEvent({ type: 'destination_arrival', arrival: report, now })}>{a.confirm(stop.name)}</button>}
     </>}

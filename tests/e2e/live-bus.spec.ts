@@ -217,11 +217,15 @@ test('manual destination confirmation has its own source and is distinct from en
 
 for (const cancelled of [false, true]) test(`same-packet ${cancelled ? 'cancellation' : 'destination skip'} blocks stopped-at arrival confirmation`, async ({ page }) => {
   let body = packet(); await setup(page, () => body);
+  // Board first: arrival confirmation is for a rider on the bus. A rider only watching would see
+  // "The bus already passed" instead, where the arrival box is hidden (chase step 2).
+  await page.getByRole('button', { name: 'I’m waiting at this stop', exact: true }).click();
+  await page.getByRole('button', { name: 'Bus arrived', exact: true }).click(); await page.getByRole('button', { name: 'I boarded', exact: true }).click();
   const stop = liveDataset.stops.find(s => s.id === '3')!, at = NOW + 31000;
   body = packet(at, { observations: [{ tripInstanceId: 'T1@20261104', vehicleId: 'bus-A', observedAt: at - 15000, lat: stop.lat!, lon: stop.lon!, stopCall: { stopId: '3', stopIndex: 2, status: 'stopped_at' } }],
     ...(cancelled ? { cancelledAt: at - 20000 } : { skippedStops: [2] }) });
   await page.clock.fastForward(31000);
-  await expect(page.locator('.destination-arrival')).toContainText('Arrival not confirmed');
+  await expect(page.getByRole('dialog').locator('.destination-arrival')).toContainText('Arrival not confirmed');
   expect(await page.evaluate(() => localStorage.getItem('arriba.arrival.v1.g2'))).toBeNull();
 });
 

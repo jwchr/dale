@@ -123,11 +123,12 @@ export function BusLockPanel({ ds, session, alightIndex, now, t, lang, keepAwake
         {lastRecord?.source !== 'demo' && !terminal && <LiveIndicator live={lock.status === 'tracked' && lastRecord?.source === 'official'} />}
         {lock.status === 'tracked' && !lastRecord ? b.sourceUnknown
           : lock.status === 'tracked' && lastRecord?.source === 'demo' ? b.demoLive : t.lockStatus[lock.status]}
+        {lock.status === 'tracked' && last && <span className="lock-status-age"> · {b.age(Math.max(0, Math.floor((now - last.observedAt) / 1000)))}</span>}
       </p>
       {!ds.meta.demo && !ds.meta.realtime && <p className="muted small">{b.liveUnavailable}</p>}
 
       {session.phase !== 'onboard' && <RouteDistance value={routeDistance} lang={lang} now={now} />}
-      {session.phase !== 'onboard' && <DestinationArrival ds={ds} session={session} index={alightIndex} now={now} t={t} lang={lang} onEvent={onEvent} />}
+      {!['onboard', 'following', 'passed'].includes(session.phase) && <DestinationArrival ds={ds} session={session} index={alightIndex} now={now} t={t} lang={lang} onEvent={onEvent} />}
       {(!ds.meta.realtime || ds.meta.demo) && <SignalWarning session={session} now={now} t={t} estimated={!terminal && !passed && ['scheduled_only', 'stale', 'vanished'].includes(lock.status) && showScheduleMarker} />}
       {session.phase === 'passed' && <>
         {followControls}

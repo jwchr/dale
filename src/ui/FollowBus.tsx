@@ -32,7 +32,7 @@ export function FollowBus({ onUnlock, onEvent, ...props }: Props & {
   return <section className="card follow-bus" aria-labelledby="follow-heading">
     <div className="row-between lock-heading">
       <h1 id="follow-heading" ref={heading} tabIndex={-1}>{followTitle(ds, t, dep)}</h1>
-      <button type="button" className="ghost" onClick={onUnlock}><ButtonLabel translate={other => other.unlockBus}>{t.unlockBus}</ButtonLabel></button>
+      <button type="button" className="ghost" onClick={onUnlock}><ButtonLabel translate={other => other.earlierBuses.stopFollowing}>{s.stopFollowing}</ButtonLabel></button>
     </div>
     {session.lock.status === 'cancelled' && <p className="warn" role="status">{t.live.cancelled}</p>}
     {session.lock.status !== 'cancelled' && session.lock.status !== 'needs_confirmation' &&

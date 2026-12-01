@@ -62,7 +62,7 @@ for (const lang of ['en', 'es'] as const) {
     await expect(justFollow).toBeVisible();
     await justFollow.click();
     await expect(follow).toBeVisible();
-    await follow.getByRole('button', { name: es ? 'Dejar de seguir' : 'Unlock', exact: true }).click();
+    await follow.getByRole('button', { name: es ? 'Dejar de seguir' : 'Stop following', exact: true }).click();
     await expect(page.locator('.earlier-buses')).toBeVisible();
   });
 }

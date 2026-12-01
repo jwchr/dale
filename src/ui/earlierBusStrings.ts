@@ -2,6 +2,7 @@ export const earlierBusStrings = {
   en: {
     justLeft: 'Just left', leftYourStop: (route: string, time: string) => `${route} left your stop at ${time}`,
     scheduledLeft: 'Scheduled to have left', gpsShort: 'NJ Transit GPS', demoSchedule: 'Demo timetable',
+    timetableAge: (age: string) => `timetable updated ${age}`, seeAll: 'See all buses that left today', stopFollowing: 'Stop following',
     to: (route: string, headsign: string) => `${route} to ${headsign}`,
     leftAt: (stop: string, time: string) => `Left ${stop} at ${time}`,
     scheduledAt: (stop: string, time: string) => `${stop} · ${time}`,
@@ -21,6 +22,7 @@ export const earlierBusStrings = {
   es: {
     justLeft: 'Acaba de salir', leftYourStop: (route: string, time: string) => `El ${route} salió de tu parada a las ${time}`,
     scheduledLeft: 'Programado para haber salido', gpsShort: 'GPS de NJ Transit', demoSchedule: 'Horario de demostración',
+    timetableAge: (age: string) => `horario actualizado ${age}`, seeAll: 'Ver todos los que salieron hoy', stopFollowing: 'Dejar de seguir',
     to: (route: string, headsign: string) => `${route} hacia ${headsign}`,
     leftAt: (stop: string, time: string) => `Salió de ${stop} a las ${time}`,
     scheduledAt: (stop: string, time: string) => `${stop} · ${time}`,

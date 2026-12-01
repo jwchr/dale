@@ -84,6 +84,7 @@ export function EarlierBuses({ onOpen, ...data }: EarlierData & {
     <span>{at === null || newest.stop.evidence?.kind !== 'gps' ? `${route} · ${at === null ? s.unknown : earlierClock(ds, lang, now, at)}`
       : s.leftYourStop(route, earlierClock(ds, lang, now, at))}</span>
     <span className="small muted"><EarlierSource bus={newest} ds={ds} lang={lang} now={now} /></span>
+    <span className="just-left-more">{s.seeAll} <span aria-hidden="true">›</span></span>
   </button>;
 }
 
@@ -162,7 +163,7 @@ export function EarlierSource({ bus, ds, lang, now }: { bus: EarlierBus; ds: Dat
   if (gps) return <>{s.gpsShort} · {t.busLock.age(Math.max(0, Math.floor((now - gps.sourceAt) / 1000)))}</>;
   const builtAt = Date.parse(ds.meta.builtAt);
   return <>{s.scheduledLeft} · {ds.meta.demo ? s.demoSchedule : s.scheduleSource}
-    {Number.isFinite(builtAt) && <> · {t.commuteChanges.briefing.age(Math.max(0, Math.floor((now - builtAt) / 60_000)))}</>}</>;
+    {Number.isFinite(builtAt) && <> · {s.timetableAge(t.commuteChanges.briefing.age(Math.max(0, Math.floor((now - builtAt) / 60_000))))}</>}</>;
 }
 
 /** Schedule rows cover the day. Available history supplies evidence, never trip identity. */

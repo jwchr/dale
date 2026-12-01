@@ -740,6 +740,9 @@ main { flex: 1; padding-bottom: 24px; }
 .earlier-buses, .follow-bus, .follow-stops { min-inline-size: 0; overflow-wrap: anywhere; }
 .just-left, .earlier-row { display: grid; gap: .2rem; inline-size: 100%; min-inline-size: 0; text-align: start; overflow-wrap: anywhere; }
 .just-left { margin-block: .5rem; }
+.just-left-more { color: var(--brand-text); font-weight: 600; }
+/* Focus moves to these headings for screen readers; they are not controls, so no ring. */
+#follow-heading:focus, #earlier-heading:focus { outline: none; }
 .earlier-list { list-style: none; padding: 0; margin: .5rem 0; }
 .earlier-list > li { border-block-start: 1px solid var(--line); padding-block: .5rem; }
 .earlier-row { padding: .55rem .75rem; }
