@@ -67,6 +67,7 @@ describe('collection data checks', () => {
 
   it('holds River Line below half for 30 elapsed minutes and clears at half or with zero service', () => {
     let river = checkRiverLine(undefined, timed(0, 2), 5, true);
+    for (let t = 3 * MINUTE; t < 30 * MINUTE; t += 3 * MINUTE) river = checkRiverLine(river, timed(t, 2), 5, true);
     river = checkRiverLine(river, timed(30 * MINUTE - 1, 2), 5, true);
     expect(dataChecksStatus({ river })).toMatchObject({ flags: [], riverLine: { cars: 2, trips: 5, lowSince: 0 } });
     river = checkRiverLine(river, undefined, 5, false);
@@ -77,6 +78,39 @@ describe('collection data checks', () => {
     expect(dataChecksStatus({ river: checkRiverLine(river, undefined, 0, false) }).riverLine).toEqual({ cars: 2, trips: 0, lowSince: null });
     expect(dataChecksStatus({ river: checkRiverLine(river, undefined, 5, true) }).riverLine).toBeNull();
     expect(dataChecksStatus({ river: checkRiverLine(river, timed(31 * MINUTE, 0), null, true) }).riverLine).toBeNull();
+  });
+
+  it('restarts the River Line hold after a recording pause', () => {
+    let river = checkRiverLine(undefined, timed(0, 2), 5, true);
+    river = checkRiverLine(river, undefined, 5, false);
+    river = checkRiverLine(river, timed(40 * MINUTE, 2), 5, true);
+    expect(dataChecksStatus({ river })).toMatchObject({ flags: [], riverLine: { lowSince: 40 * MINUTE } });
+  });
+
+  it('keeps a confirmed empty light rail warning until a readable answer has records', () => {
+    const key = 'busdv-poll/getVehicleLocations:NLR';
+    const nlr = new Set<FeedKey>([key]);
+    let feeds: ReturnType<typeof checkFeeds> | undefined;
+    for (let i = 0; i < 3; i++) feeds = checkFeeds(feeds, { [key]: { at: i * 3 * POLL, records: 0 } }, groups, nlr, i * 3 * POLL);
+    expect(dataChecksStatus({ feeds }).feeds[key]).toBe('empty');
+    feeds = checkFeeds(feeds, { [key]: { at: 9 * POLL, records: 0 } }, groups, new Set(), 9 * POLL);
+    expect(dataChecksStatus({ feeds }).feeds[key]).toBe('empty');
+    feeds = checkFeeds(feeds, { [key]: { at: 12 * POLL, records: 3 } }, groups, new Set(), 12 * POLL);
+    expect(dataChecksStatus({ feeds }).feeds[key]).toBe('ok');
+  });
+
+  it('counts failed on-demand trip stop requests, not hours with no request', () => {
+    const key = 'busdv-poll/getTripStops';
+    let feeds = checkFeeds(undefined, { [key]: { at: 0, records: 5 } }, groups, inService, 0);
+    feeds = checkFeeds(feeds, {}, groups, inService, 5 * 60 * MINUTE);
+    expect(dataChecksStatus({ feeds }).feeds[key]).toBe('ok');
+    for (let i = 1; i <= 3; i++) {
+      const at = 5 * 60 * MINUTE + i * POLL;
+      feeds = checkFeeds(feeds, { [key]: { at, records: null, missed: true } }, groups, inService, at);
+      expect(dataChecksStatus({ feeds }).feeds[key]).toBe(i === 3 ? 'no-answer' : 'ok');
+    }
+    feeds = checkFeeds(feeds, { [key]: { at: 6 * 60 * MINUTE, records: 2 } }, groups, inService, 6 * 60 * MINUTE);
+    expect(dataChecksStatus({ feeds }).feeds[key]).toBe('ok');
   });
 
   it.each([['unreadable', { records: null }], ['empty', { records: 0 }], ['empty', { records: null, emptyBody: true as const }]] as const)

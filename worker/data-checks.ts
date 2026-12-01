@@ -150,7 +150,9 @@ export function checkRiverLine(previous: RiverChecks | undefined, cars: TimedCou
     if (!before.latest || trips > 0) return before;
     return { answerAt: before.answerAt, latest: { cars: before.latest.cars, trips, lowSince: null }, low: false };
   }
-  const lowSince = trips > 0 && cars.count * 2 < trips ? before.latest?.lowSince ?? cars.at : null;
+  // A paused or rate-limited stretch is not evidence: the hold restarts when the last count is too old.
+  const continuous = before.answerAt !== undefined && cars.at - before.answerAt <= HOLD * railDv.gap;
+  const lowSince = trips > 0 && cars.count * 2 < trips ? (continuous ? before.latest?.lowSince : undefined) ?? cars.at : null;
   return { answerAt: cars.at, latest: { cars: cars.count, trips, lowSince },
     low: lowSince !== null && cars.at - lowSince >= RIVER_HOLD };
 }
@@ -160,7 +162,7 @@ export interface FeedAnswer {
 }
 export type FeedAnswers = Partial<Record<FeedKey, FeedAnswer>>;
 export type FeedHealth = 'ok' | 'empty' | 'unreadable' | 'unchanged' | 'no-answer';
-interface FeedCheck { since: number; last?: number; invalid: number; empty: number; digest?: string; changedAt?: number; health: FeedHealth }
+interface FeedCheck { since: number; last?: number; invalid: number; empty: number; missed?: number; digest?: string; changedAt?: number; health: FeedHealth }
 type FeedChecks = Partial<Record<FeedKey, FeedCheck>>;
 
 export function busDvInService(coverage: CoverageChecks = {}, bus: FeedAnswer | undefined, riverTrips: number | null, at: number) {
@@ -195,12 +197,16 @@ export function checkFeeds(previous: FeedChecks = {}, answers: FeedAnswers, enab
       // Failed attempts break a pending streak. Confirmed flags clear on a readable answer.
       if (state.invalid < HOLD) state.invalid = 0;
       if (state.empty < HOLD) state.empty = 0;
+      // On-demand requests may not run for hours, so they count failed attempts, not elapsed time.
+      if (rule.onDemand) state.missed = streak(state.missed ?? 0, true);
     } else if (answer) {
+      if (rule.onDemand) state.missed = 0;
       const invalid = !answer.tooLarge && !answer.emptyBody && (answer.invalid || answer.records === null);
-      const empty = !invalid && !answer.tooLarge && (answer.emptyBody || answer.records === 0)
-        && (rule.empty === 'always' || (rule.empty === 'service' && inService.has(feed)));
+      const zero = !invalid && !answer.tooLarge && (answer.emptyBody || answer.records === 0);
+      const empty = zero && (rule.empty === 'always' || (rule.empty === 'service' && inService.has(feed)));
       state.invalid = streak(state.invalid, !!invalid);
-      state.empty = streak(state.empty, !!empty);
+      // A confirmed empty warning clears only on a readable answer with records, not when service evidence lapses.
+      state.empty = zero && state.empty >= HOLD ? state.empty : streak(state.empty, !!empty);
       if (!invalid) state.last = answer.at;
       if (rule.digest && !invalid && !empty && answer.digest !== undefined) {
         if (state.digest !== answer.digest) state.changedAt = answer.at;
@@ -213,7 +219,7 @@ export function checkFeeds(previous: FeedChecks = {}, answers: FeedAnswers, enab
     const hold = HOLD * rule.gap;
     if (state.invalid >= HOLD) state.health = 'unreadable';
     else if (state.empty >= HOLD) state.health = 'empty';
-    else if (at - (state.last ?? state.since) >= hold) state.health = 'no-answer';
+    else if (rule.onDemand ? (state.missed ?? 0) >= HOLD : at - (state.last ?? state.since) >= hold) state.health = 'no-answer';
     else if (state.changedAt !== undefined && state.last !== undefined && state.last - state.changedAt >= hold) state.health = 'unchanged';
     next[feed] = state;
   }
