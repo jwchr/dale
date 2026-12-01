@@ -38,7 +38,10 @@ export interface RawArchiveState {
   v: 1; credit: { bytes: number; a: number; b: number; writes: number; day: string };
   /** Keyed by feed, or feed:label for BUSDV2 modes. */
   last: Partial<Record<string, string>>; lastAt: Partial<Record<string, number>>; ledgers: Record<string, Ledger>;
-  pending: Pending[]; reason: string; failures: number; missing: number; blockedSecrets: number;
+  /** failures counts only our own save errors (R2, checksum, ledger). A source that timed out or answered with an
+   *  error is a sourceError instead: nothing was lost on our side (Jeff, Nov 30, 2026: "why do we have 47 errors?").
+   *  sourceErrors is absent in older checkpoints, whose failures still include source errors from before this split. */
+  pending: Pending[]; reason: string; failures: number; missing: number; blockedSecrets: number; sourceErrors?: number;
   /** When a storage, operation or SQL guard last refused raw saving (absent in older checkpoints). */
   budgetAt?: number;
   /** Records in each stream's last saved answer, for the status page (absent in older checkpoints). */
@@ -179,7 +182,7 @@ export class RawArchive {
   }
   /** Only safe totals leave the private checkpoint. Hashes, keys and bodies stay private. */
   status() {
-    return { configured: true, reason: this.state.reason, failures: this.state.failures, missing: this.state.missing,
+    return { configured: true, reason: this.state.reason, failures: this.state.failures, sourceErrors: this.state.sourceErrors ?? 0, missing: this.state.missing,
       blockedSecrets: this.state.blockedSecrets, pending: this.state.pending.length, stuck: this.state.stuck?.length ?? 0, stuckRecovered: this.state.stuckRecovered ?? 0,
       hoursUTC: Object.values(this.state.ledgers), records: this.state.records ?? {} };
   }
@@ -190,7 +193,7 @@ export class RawArchive {
     const h = hour(at), ledger = this.state.ledgers[h] ??= { hour: h, feeds: {} };
     const events = (ledger.events ??= {})[feed] ??= {};
     events[safe] = (events[safe] ?? 0) + 1;
-    this.state.failures++;
+    this.state.sourceErrors = (this.state.sourceErrors ?? 0) + 1;
     if (safe === 'response-too-large') this.state.missing++;
   }
   async capture(responses: RawResponse[], now: number, secrets: string[]): Promise<void> {

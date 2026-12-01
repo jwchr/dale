@@ -439,6 +439,10 @@ describe('BUSDV2 private raw archive', () => {
     expect(h.calls.slice(0, 2).map(c => c.method)).toEqual(['authenticateUser', 'getVehicleLocations']);
     const refused = entries(r).filter(e => e.status !== 'ok');
     expect(refused.every(e => e.status === 'rate-limited')).toBe(true);
+    // The sibling that got an answer is a daily list, saved on its own, so every poll entry is refused:
+    // BUS vehicles with its 429 and the rest unsent (Neon Nov30 a asked for a count check here).
+    expect(refused.length).toBe(entries(r).length);
+    expect(r.responses.filter(v => String(v.feed) === 'busdv-getLocations')).toHaveLength(1);
     expect(r.failures.filter(f => f.code === 'rate-limited').length).toBe(refused.length);
   });
 
@@ -451,6 +455,56 @@ describe('BUSDV2 private raw archive', () => {
     expect(entries(r).filter(e => e.status === 'ok')).toHaveLength(1);
     expect(r.failures.length).toBe(entries(r).length - 1);
     expect(r.failures.every(f => f.code === 'timed-out')).toBe(true);
+    // Calls never sent give their reservation back; the login and the one sent call stay counted (Neon Nov30 a).
+    expect(Object.values(h.state.budget.hours).reduce((x, y) => x + y, 0)).toBe(h.calls.length);
+  });
+
+  it('asks a light rail mode that repeats the BUS list one mode a poll, without failures, until it differs (Neon Nov30 a)', async () => {
+    const h = harness(5);
+    const statewide = [{ VehicleLat: 40.76, VehicleLong: -73.99, VehicleDistanceMiles: 30 }, { VehicleLat: 39.36, VehicleLong: -74.44, VehicleDistanceMiles: 75 }];
+    let fixed = false;
+    h.answers.getVehicleLocations = c => Response.json(fixed && c.fields.mode !== 'BUS' ? [{ VehicleLat: 40.73, VehicleLong: -74.03, VehicleDistanceMiles: 2 }] : statewide);
+    const rail = () => h.calls.filter(c => c.method === 'getVehicleLocations' && c.fields.mode !== 'BUS').map(c => c.fields.mode);
+    expect(result(await h.run()).failures).toEqual([]);
+    expect([...rail()].sort()).toEqual(['HBLR', 'NLR', 'RL']);
+    expect(Object.keys(h.state.railSame ?? {}).sort()).toEqual(['HBLR', 'NLR', 'RL']);
+    const asked: string[] = [];
+    for (let n = 1; n <= 3; n++) {
+      const before = rail().length; h.time(NOW + n * HISTORY_INTERVAL_MS);
+      const r = result(await h.run());
+      expect(r.failures).toEqual([]);
+      expect(h.calls.filter(c => c.at === NOW + n * HISTORY_INTERVAL_MS && c.method === 'getVehicleLocations' && c.fields.mode === 'BUS')).toHaveLength(1);
+      expect(rail().length - before).toBe(1); asked.push(rail().at(-1)!);
+    }
+    expect(asked.sort()).toEqual(['HBLR', 'NLR', 'RL']);
+    // Once a rail answer differs from BUS, that mode is asked every poll again.
+    fixed = true;
+    for (let n = 4; n <= 6; n++) { h.time(NOW + n * HISTORY_INTERVAL_MS); result(await h.run()); }
+    expect(h.state.railSame).toEqual({});
+    const before = rail().length; h.time(NOW + 7 * HISTORY_INTERVAL_MS); result(await h.run());
+    expect(rail().length - before).toBe(3);
+  });
+
+  it('asks every light rail mode each poll once it returns a smaller list that BUS also holds (Greptile, #341)', async () => {
+    const h = harness(5);
+    const statewide = [{ VehicleLat: 40.76, VehicleLong: -73.99, VehicleDistanceMiles: 30 }, { VehicleLat: 39.36, VehicleLong: -74.44, VehicleDistanceMiles: 75 }];
+    h.answers.getVehicleLocations = c => Response.json(c.fields.mode === 'BUS' ? statewide : [statewide[0]]);
+    expect(result(await h.run()).failures).toEqual([]);
+    expect(h.state.railSame ?? {}).toEqual({});
+    const rail = () => h.calls.filter(c => c.method === 'getVehicleLocations' && c.fields.mode !== 'BUS').length;
+    const before = rail(); h.time(NOW + HISTORY_INTERVAL_MS); result(await h.run());
+    expect(rail() - before).toBe(3);
+  });
+
+  it('keeps asking a light rail mode whose answer has the same reach as BUS but a different record (Codex, #341)', async () => {
+    const h = harness(5);
+    const bus = [{ VehicleLat: 40.76, VehicleLong: -73.99, VehicleDistanceMiles: 30, VehicleRoute: '165' }];
+    h.answers.getVehicleLocations = c => Response.json(c.fields.mode === 'BUS' ? bus : [{ ...bus[0], VehicleRoute: 'HBLR' }]);
+    expect(result(await h.run()).failures).toEqual([]);
+    expect(h.state.railSame ?? {}).toEqual({});
+    const rail = () => h.calls.filter(c => c.method === 'getVehicleLocations' && c.fields.mode !== 'BUS').length;
+    const before = rail(); h.time(NOW + HISTORY_INTERVAL_MS); result(await h.run());
+    expect(rail() - before).toBe(3);
   });
 
   it('ends a hung call by 20 seconds into the turn even when its own limit is longer', async () => {
@@ -517,37 +571,59 @@ describe('BUSDV2 private raw archive', () => {
     const rows = (...r: unknown[]) => encode(JSON.stringify(r));
     it('counts vehicles and rounds the extents outward, from string or number fields', () => {
       expect(busDvCoverage(rows(
-        { VehicleID: 'SYN1', VehicleLat: '40.7581', VehicleLong: '-73.9912', VehicleDistanceMiles: '30.2' },
-        { VehicleID: 'SYN2', VehicleLat: 39.3611, VehicleLong: -74.4417, VehicleDistanceMiles: 75 },
+        { VehicleID: 'SYN1', VehicleLat: '40.7581', VehicleLong: '-73.9912', VehicleDistanceMiles: '159456' },
+        { VehicleID: 'SYN2', VehicleLat: 39.3611, VehicleLong: -74.4417, VehicleDistanceMiles: 396000 },
         { VehicleID: 'SYN3', VehicleLat: 'x', VehicleLong: '-74.1', VehicleDistanceMiles: '' },
         'not a row', null, { errorMessage: 'synthetic note' },
-      ))).toEqual({ vehicles: 3, maxMiles: 75, lat: [39.3, 40.8], lon: [-74.5, -73.9] });
+      ))).toEqual({ vehicles: 3, rows: 3, railVehicles: 0, maxMiles: 75, lat: [39.3, 40.8], lon: [-74.5, -73.9] });
     });
     it('counts a vehicle with no GPS fix (0,0) but never widens the reach to it (Neon Nov27 a)', () => {
       expect(busDvCoverage(rows({ VehicleLat: 0, VehicleLong: '0' }, { VehicleLat: '40.9', VehicleLong: '-74.1' })))
-        .toEqual({ vehicles: 2, maxMiles: null, lat: [40.9, 40.9], lon: [-74.1, -74.1] });
+        .toEqual({ vehicles: 2, rows: 2, railVehicles: 0, maxMiles: null, lat: [40.9, 40.9], lon: [-74.1, -74.1] });
     });
     it('reports an empty list as zero vehicles, and refuses anything that is not a JSON array', () => {
-      expect(busDvCoverage(encode('\ufeff[]'))).toEqual({ vehicles: 0, maxMiles: null, lat: null, lon: null });
+      expect(busDvCoverage(encode('\ufeff[]'))).toEqual({ vehicles: 0, rows: 0, railVehicles: 0, maxMiles: null, lat: null, lon: null });
       for (const text of ['{"synthetic":1}', '<html></html>', '', '[1,']) expect(busDvCoverage(encode(text))).toBeUndefined();
       expect(busDvCoverage(new Uint8Array([0xff, 0x5b, 0x5d]))).toBeUndefined();
     });
     it('rejects out-of-range coordinates instead of widening the extents', () => {
       expect(busDvCoverage(rows({ VehicleLat: 400, VehicleLong: -74, VehicleDistanceMiles: -3 }, { VehicleLat: '40.0', VehicleLong: '-74.0' })))
-        .toEqual({ vehicles: 2, maxMiles: null, lat: [40, 40], lon: [-74, -74] });
+        .toEqual({ vehicles: 2, rows: 2, railVehicles: 0, maxMiles: null, lat: [40, 40], lon: [-74, -74] });
+    });
+    it('counts each VehicleID once when NJ Transit repeats a record (Control Center R2 check, Nov 30)', () => {
+      const bus = { VehicleID: '9001', VehicleRoute: '165', VehicleLat: '40.8', VehicleLong: '-74.0' };
+      const train = { VehicleID: 'SynRail 1', VehicleRoute: 'SynLR', VehicleLat: '40.0', VehicleLong: '-74.8' };
+      const letteredBus = { VehicleID: 'SYN 12345', VehicleRoute: '136', VehicleLat: '40.1', VehicleLong: '-74.2' };
+      expect(busDvCoverage(rows(bus, bus, bus, bus, bus, train, train, letteredBus, { VehicleLat: '40.5', VehicleLong: '-74.1' })))
+        .toMatchObject({ vehicles: 4, rows: 9, railVehicles: 1 });
+    });
+    it('flags a light rail mode that repeats the BUS list or holds no light rail car (Control Center, Nov 30)', async () => {
+      const h = harness();
+      const bus = { VehicleID: '9001', VehicleRoute: '165', VehicleLat: '40.8', VehicleLong: '-74.0' };
+      const train = { VehicleID: 'SynRail 1', VehicleRoute: 'SynLR', VehicleLat: '40.0', VehicleLong: '-74.8' };
+      h.answers.getVehicleLocations = c => Response.json(c.fields.mode === 'BUS' || c.fields.mode === 'HBLR' ? [bus, bus, train]
+        : c.fields.mode === 'RL' ? [train] : [bus]);
+      result(await h.run());
+      const status = busDvCoverageStatus(h.state)!;
+      expect(status.BUS!.lightRail).toBeUndefined();
+      expect(status.HBLR!.lightRail).toBe('same-as-bus');
+      expect(status.NLR!.lightRail).toBe('none');
+      expect(status.RL!.lightRail).toBe('ok');
+      expect(status.HBLR).toMatchObject({ vehicles: 2, rows: 3, railVehicles: 1 });
+      expect(JSON.stringify(status)).not.toContain('SynRail');
     });
     it('keeps each mode\'s last good answer, and the public copy has no token, IDs or exact positions', async () => {
       const h = harness();
       h.answers.getVehicleLocations = c => c.fields.mode === 'BUS'
-        ? Response.json([{ VehicleID: 'SYN-BUS-7', VehicleLat: '40.8912', VehicleLong: '-74.0431', VehicleDistanceMiles: '52.4' }])
+        ? Response.json([{ VehicleID: 'SYN-BUS-7', VehicleLat: '40.8912', VehicleLong: '-74.0431', VehicleDistanceMiles: '276672' }])
         : c.fields.mode === 'RL' ? new Response('<html>maintenance</html>') : Response.json([]);
       result(await h.run());
       const first = busDvCoverageStatus(h.state)!;
       // A mode stored without coverage is left out instead of breaking the status page (Neon Nov27 b).
       expect(busDvCoverageStatus({ ...h.state, coverage: { ...h.state.coverage, RL: undefined } })!.RL).toBeUndefined();
       // Totals only in public (CodeRabbit, #324): the map box stays in the private state.
-      expect(first.BUS).toEqual({ at: NOW, vehicles: 1, maxMiles: 53 });
-      expect(first.NLR).toEqual({ at: NOW, vehicles: 0, maxMiles: null });
+      expect(first.BUS).toEqual({ at: NOW, vehicles: 1, rows: 1, railVehicles: 0, maxMiles: 53 });
+      expect(first.NLR).toEqual({ at: NOW, vehicles: 0, rows: 0, railVehicles: 0, maxMiles: null, lightRail: 'none' });
       expect(h.state.coverage!.BUS).toMatchObject({ lat: [40.8, 40.9], lon: [-74.1, -74] });
       expect(first.RL).toBeUndefined();
       const published = JSON.stringify(first);

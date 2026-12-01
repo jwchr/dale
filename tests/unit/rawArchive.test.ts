@@ -626,7 +626,9 @@ describe('raw collection through the bus Worker', () => {
   it('counts bus protobuf decode failure without interrupting the other feed or rail', async () => {
     const h = await service(); h.malformed('getVehiclePositions'); await h.poll();
     const raw = (await h.health()).rawArchive;
-    expect(raw.failures).toBe(1);
+    // A bad answer from the source is a source error, not a lost save (Jeff, Nov 30, 2026).
+    expect(raw.failures).toBe(0);
+    expect(raw.sourceErrors).toBe(1);
     expect(raw.hoursUTC[0].events.getVehiclePositions['invalid-response']).toBe(1);
     expect(raw.hoursUTC[0].feeds.getVehiclePositions).toBeUndefined();
     expect(raw.hoursUTC[0].feeds.getTripUpdates.count).toBe(1);
