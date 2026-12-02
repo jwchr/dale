@@ -20,9 +20,10 @@ const commit = (() => {
 // in a git-ignored .env.development.local shows real buses.
 // The read-through drops the browser's origin, so the Worker serves reads and refuses every write (403 or 405).
 const proxyTarget = loadEnv('development', process.cwd(), 'DALE_').DALE_LIVE_PROXY_TARGET;
-export default defineConfig({
+// Only `npm run dev` forwards; `vite preview` would otherwise inherit server.proxy and reach the real Worker.
+export default defineConfig(({ command, isPreview }) => ({
   base: process.env.BASE ?? '/',
-  server: proxyTarget && /^https:\/\/dale-live\.[a-z0-9-]+\.workers\.dev$/.test(proxyTarget) ? {
+  server: command === 'serve' && !isPreview && proxyTarget && /^https:\/\/dale-live\.[a-z0-9-]+\.workers\.dev$/.test(proxyTarget) ? {
     proxy: { '/v1': { target: proxyTarget, changeOrigin: true,
       configure: (proxy) => proxy.on('proxyReq', (req) => { req.removeHeader('origin'); req.removeHeader('referer'); req.removeHeader('cookie'); }) } },
   } : undefined,
@@ -35,4 +36,4 @@ export default defineConfig({
     __DALE_BUILT_AT__: JSON.stringify(new Date().toISOString()),
   },
   test: { include: ['tests/unit/**/*.test.ts'], environment: 'node' },
-});
+}));
