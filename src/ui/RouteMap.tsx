@@ -22,7 +22,7 @@ export const MAP_FILE = 'map/nj-nyc-20261104.pmtiles';
 const COVERS: [number, number, number, number] = [-74.25, 40.7, -73.9, 41.1];
 
 export interface MapStop { id: string; city?: string; lat: number; lon: number; name: string; current?: boolean; state: 'passed' | 'next' | 'alight' | 'ahead' }
-export interface RouteMapProps { stops: MapStop[]; bus?: { lat: number; lon: number }; /** The rider's own phone position, opt-in, never sent. */ you?: { lat: number; lon: number }; dark: boolean; label: string; failedText: string; text: MapStrings; presentation?: 'street' | 'transit' }
+export interface RouteMapProps { stops: MapStop[]; bus?: { lat: number; lon: number }; /** The rider's own phone position, opt-in, never sent. */ you?: { lat: number; lon: number }; dark: boolean; label: string; failedText: string; text: MapStrings; presentation?: 'street' | 'transit'; /** Bus check: no view or camera buttons, just the map. */ simple?: boolean }
 
 let protocolAdded = false;
 
@@ -35,10 +35,12 @@ function followBus(m: MapLibreMap, bus: { lat: number; lon: number }, stops: Map
   m.jumpTo({ center: [bus.lon, bus.lat], zoom, padding });
 }
 
-export default function RouteMap({ stops, bus, you, dark, label, failedText, text, presentation = 'street' }: RouteMapProps) {
+export default function RouteMap({ stops, bus, you, dark, label, failedText, text, presentation = 'street', simple = false }: RouteMapProps) {
   const [failed, setFailed] = useState(false);
-  const [view, setView] = useState<'bus' | 'route' | 'manual'>(bus ? 'bus' : 'route');
-  const following = useRef(true);
+  const [view, setView] = useState<'bus' | 'route' | 'manual'>(bus && !simple ? 'bus' : 'route');
+  const following = useRef(!simple);
+  /** Bus check: frame the bus and the rider's stop once, when GPS first arrives, unless the rider has moved the map. */
+  const framedBus = useRef(!!bus);
   const drawn = useRef({ stops: '', bus: '', you: '' });
   const camera = useRef<{ center: [number, number]; zoom: number } | undefined>(undefined);
   const el = useRef<HTMLElement>(null);
@@ -54,7 +56,10 @@ export default function RouteMap({ stops, bus, you, dark, label, failedText, tex
     const inkDark = flavor === 'dark';
     const baseLayers = bundledLabelLayers(layers('protomaps', namedFlavor(flavor), { lang: 'en' }));
     const contextLayers = presentation === 'street' ? baseLayers : transitContextLayers(baseLayers);
-    const lons = stops.map((s) => s.lon), lats = stops.map((s) => s.lat);
+    // Bus check frames just the bus and the rider's stop; elsewhere the whole route.
+    const mine = stops.find(s => s.state === 'next');
+    const framed = simple && bus && mine ? [bus, mine] : stops;
+    const lons = framed.map((s) => s.lon), lats = framed.map((s) => s.lat);
     const container = el.current;
     let recoverableErrors = 0;
     container.dataset.mapErrors = '0';
@@ -76,7 +81,7 @@ export default function RouteMap({ stops, bus, you, dark, label, failedText, tex
         },
         layers: contextLayers,
       },
-      ...(camera.current ? camera.current : bus ? { center: [bus.lon, bus.lat] as [number, number], zoom: 13.5 }
+      ...(camera.current ? camera.current : bus && !simple ? { center: [bus.lon, bus.lat] as [number, number], zoom: 13.5 }
         : { bounds: [[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]] as [[number, number], [number, number]], fitBoundsOptions: { padding: 36, maxZoom: 14 } }),
       maxBounds: [[COVERS[0] - 0.08, COVERS[1] - 0.06], [COVERS[2] + 0.08, COVERS[3] + 0.06]],
       maxZoom: 17,
@@ -99,12 +104,13 @@ export default function RouteMap({ stops, bus, you, dark, label, failedText, tex
     m.on('webglcontextlost', () => setFailed(true));
     m.touchZoomRotate.disableRotation();
     m.addControl(new NavigationControl({ showCompass: false }), 'top-right');
-    const userMoved = () => { following.current = false; setView('manual'); };
+    const userMoved = () => { following.current = false; framedBus.current = true; setView('manual'); };
     m.on('dragstart', userMoved);
     m.on('zoomstart', e => { if (e.originalEvent) userMoved(); });
     m.on('style.load', () => {
       styleLoaded = true;
       if (following.current && latest.current.bus) { followBus(m, latest.current.bus, latest.current.stops, Math.max(13.5, m.getZoom())); setView('bus'); }
+      if (simple) frameBusAndStop(m);
       m.addSource('route', { type: 'geojson', data: routeData(latest.current.stops) });
       m.addSource('stops', { type: 'geojson', data: stopData(latest.current.stops) });
       m.addSource('bus', { type: 'geojson', data: busData(latest.current.bus) });
@@ -155,14 +161,22 @@ export default function RouteMap({ stops, bus, you, dark, label, failedText, tex
     if (busChanged) { (m.getSource('bus') as GeoJSONSource | undefined)?.setData(busData(bus)); drawn.current.bus = busKey; }
     // Passing a stop changes which stops lie ahead, so re-aim the lead even if the bus has not moved.
     if ((stopsChanged || busChanged) && following.current && bus) { followBus(m, bus, stops, Math.max(13.5, m.getZoom())); setView('bus'); }
-  }, [stops, bus, you]);
+    if (simple && busChanged) frameBusAndStop(m);
+  }, [stops, bus, you]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function frameBusAndStop(m: MapLibreMap) {
+    const { bus: b, stops: list } = latest.current, mine = list.find(s => s.state === 'next');
+    if (framedBus.current || !b || !mine) return;
+    framedBus.current = true;
+    m.fitBounds([[Math.min(b.lon, mine.lon), Math.min(b.lat, mine.lat)], [Math.max(b.lon, mine.lon), Math.max(b.lat, mine.lat)]], { padding: 36, maxZoom: 14, duration: 0 });
+  }
 
   // A labelled region, not an image: it holds the zoom buttons and the attribution link.
   if (failed) return <p className="warn small" role="note">{failedText}</p>;
-  return <><div className="choice-list map-camera-controls">
+  return <>{!simple && <div className="choice-list map-camera-controls">
     <button type="button" className="chip" disabled={!bus} aria-pressed={view === 'bus'} onClick={() => { if (!map.current || !bus) return; following.current = true; setView('bus'); followBus(map.current, bus, stops, 13.5); }}>{text.close}</button>
     <button type="button" className="chip" aria-pressed={view === 'route'} onClick={() => { if (!map.current || !stops.length) return; following.current = false; setView('route'); map.current.fitBounds([[Math.min(...stops.map(s => s.lon)), Math.min(...stops.map(s => s.lat))], [Math.max(...stops.map(s => s.lon)), Math.max(...stops.map(s => s.lat))]], { padding: 36, maxZoom: 14, duration: 0, absolutePadding: true }); }}>{text.route}</button>
-  </div><section className="route-map" ref={el} aria-label={label} data-camera={view} data-presentation={presentation} data-map-errors="0" /></>;
+  </div>}<section className="route-map" ref={el} aria-label={label} data-camera={view} data-presentation={presentation} data-map-errors="0" /></>;
 }
 
 function routeData(stops: MapStop[]): Feature {

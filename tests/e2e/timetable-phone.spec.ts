@@ -36,7 +36,7 @@ for (const skin of ['household', 'turnpike', 'parkway', 'nyc', 'garden', 'clean'
     // Keyboard activation still opens the same scheduled trip.
     const first = region.locator('.link-cell').first();
     await first.focus(); await page.keyboard.press('Enter');
-    await expect(page.locator('.trip-ticket')).toBeVisible();
+    await expect(page.locator('.bus-check')).toBeVisible();
     await page.getByRole('button', { name: t.back, exact: true }).click();
     const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
     expect(violations.map(v => v.id)).toEqual([]);

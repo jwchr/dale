@@ -78,7 +78,8 @@ test('a failed basemap archive shows its fallback and leaves ride controls usabl
   await page.getByRole('button', { name: 'Bus arrived', exact: true }).click();
   await page.getByRole('button', { name: 'I boarded', exact: true }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
-  await expect(page.getByText(strings.en.progress.mapFailed, { exact: true })).toBeVisible();
+  // The bus check map behind the dialog shows the same fallback; this test is about the ride-mode map.
+  await expect(page.getByRole('dialog').getByText(strings.en.progress.mapFailed, { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'I got off', exact: true }).click();
   await expect(page.locator('.lock-phase')).toHaveText('Session ended');
 });

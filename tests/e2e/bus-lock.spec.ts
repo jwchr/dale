@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { openMoreDetails } from '../helpers/moreDetails';
 import { demoDataset } from '../../src/data/demo';
 
 test.use({ serviceWorkers: 'block' });
@@ -114,6 +115,7 @@ test('printed last return includes its next-day date, earlier option, following 
   await page.getByRole('button', { name: /Port Authority Bus Terminal/ }).click();
   await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
   await page.locator('.dep').filter({ has: page.locator('.route-badge', { hasText: /^165$/ }) }).first().click();
+  await openMoreDetails(page);
   const card = page.locator('.last-return');
   await expect(card).toContainText('Route 165 · operating day 11/4/2026');
   await expect(card.locator('.return-time')).toHaveText('1:10 AM · 11/5/2026');
@@ -121,6 +123,7 @@ test('printed last return includes its next-day date, earlier option, following 
   await expect(card).toContainText('5:22 AM · 11/5/2026');
   await expect(card).toContainText('Scheduled, not a live departure');
   await page.getByRole('button', { name: 'See this return trip', exact: true }).click();
+  await openMoreDetails(page);
   await expect(page.locator('.last-return')).toHaveCount(0);
   await expect(page.locator('.trip-ticket')).toContainText('1:10 AM');
   await expect(page.locator('.stop-list li[data-role="alight"]')).toContainText('Westwood - Broadway at Irvington St. (to Westwood)');
@@ -459,6 +462,7 @@ test('report history: last week’s own reports show for the same bus, labeled a
   await page.getByRole('button', { name: /Port Authority Bus Terminal/ }).click();
   await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
   await page.locator('.dep').first().click();
+  await openMoreDetails(page);
   await expect(page.locator('.past-reports')).toHaveCount(0);
   await page.getByRole('button', { name: 'Lock onto this bus' }).click();
   await page.getByRole('button', { name: 'I’m waiting at this stop' }).click();
@@ -472,6 +476,7 @@ test('report history: last week’s own reports show for the same bus, labeled a
   // A week later, the same scheduled bus.
   await page.goto('/?printed=1&now=2026-11-04T06:10');
   await page.locator('.dep').first().click();
+  await openMoreDetails(page);
   const card = page.locator('.past-reports');
   await expect(card.getByRole('heading', { name: 'Your past reports for this bus' })).toBeVisible();
   await expect(card).toContainText('What you reported for this scheduled bus at this stop on weekdays: 1 past ride, 10/28/2026.');
@@ -491,6 +496,7 @@ test('report history: last week’s own reports show for the same bus, labeled a
   await expect(page.getByRole('heading', { name: 'Your report history' })).toBeFocused();
   await expect(page.getByRole('status').filter({ hasText: 'Your report history is cleared.' })).toBeVisible();
   await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await openMoreDetails(page);
   await expect(page.locator('.past-reports')).toHaveCount(0);
 });
 

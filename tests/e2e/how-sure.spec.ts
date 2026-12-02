@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { openMoreDetails } from '../helpers/moreDetails';
 
 test.use({ serviceWorkers: 'block' });
 
@@ -14,6 +15,7 @@ async function lockDemoTrip(page: Page, lang: 'en' | 'es' = 'en') {
   await page.getByRole('button', { name: es ? 'Guardar viaje' : 'Save trip', exact: true }).first().click();
   await page.locator('.dep').first().click();
   await page.getByRole('button', { name: es ? 'Seguir este autobús' : 'Lock onto this bus' }).click();
+  await openMoreDetails(page);
 }
 
 test('demo card is labeled sample history, toggles 1 and 5 minutes, and fits a narrow phone', async ({ page }) => {
@@ -60,6 +62,7 @@ test('a stop time Dale estimated is never measured, and nothing is shown as a pa
   await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
   await page.locator('.dep').first().click();
   await page.getByRole('button', { name: 'Lock onto this bus' }).click();
+  await openMoreDetails(page);
   const card = page.locator('.how-sure');
   await expect(card).toContainText('Not measured for this trip.');
   await expect(card.locator('.how-sure-bars')).toHaveCount(0);

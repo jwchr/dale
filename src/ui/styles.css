@@ -770,3 +770,52 @@ main { flex: 1; padding-bottom: 24px; }
 .just-left-chase { justify-self: start; max-inline-size: 100%; white-space: normal; overflow-wrap: anywhere; min-block-size: 44px; font: inherit; font-size: 1rem; padding: .5rem 1rem; border-radius: 999px; border: 0; background: #2a1600; color: #fff; font-weight: 800; }
 @media (forced-colors: active) { .just-left-card { border: 1px solid CanvasText; } .just-left-chase { border: 1px solid CanvasText; } }
 .just-left-route { display: inline-block; padding: 0 .55em; border-radius: 999px; background: #ffd21f; color: #1a1400; font-weight: 900; border: 1px solid #2a1600; }
+
+/* Bus check (Dec 2, 2026 mock-up v2): live heart, speed tiles, simple map and past-trips bar. */
+.bus-check { --bc-green: #3ddc84; --bc-green-ink: #12733c; --bc-amber: #f2b134; --bc-orange: #e8833a; --bc-red: #e05a4f; --bc-quiet: #8a96a6; margin-bottom: 12px; }
+:root[data-theme='dark'] .bus-check { --bc-green-ink: #5fe39a; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme='light']) .bus-check { --bc-green-ink: #5fe39a; } }
+.bus-check p { margin: 0; }
+.bus-check-top { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 4px 0 14px; }
+.bus-check-place { font-size: 1.15rem; font-weight: 700; }
+.bus-check-stop { color: var(--muted); font-size: 0.9rem; }
+.bus-check-hero { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; padding: 18px; border-radius: 20px; background: var(--surface); border: 2px solid var(--line); }
+.bus-check-hero[data-alive='true'] { border-color: var(--bc-green); }
+.bus-check-heart { flex: none; width: 64px; height: 64px; border-radius: 50%; display: grid; place-items: center; color: #fff; background: var(--bc-quiet); }
+.bus-check-hero[data-alive='true'] .bus-check-heart { background: var(--bc-green); box-shadow: 0 0 22px rgba(61, 220, 132, 0.55); }
+/* With large text on a narrow phone the badge and heart move above the words instead of squeezing them letter by letter. */
+.bus-check-top > div, .bus-check-hero > div:last-child { flex: 1 1 10rem; min-inline-size: 0; overflow-wrap: break-word; }
+.bus-check-big { font-size: clamp(1.3rem, 11vw, 2.125rem); font-weight: 800; line-height: 1.05; }
+.bus-check-sub { margin-top: 4px !important; font-size: 1rem; }
+.bus-check-miles { margin-top: 4px !important; font-size: 1rem; font-weight: 600; }
+.bus-check-gps { margin-top: 6px !important; font-size: 0.85rem; font-weight: 600; color: var(--muted); }
+.bus-check-hero[data-alive='true'] .bus-check-gps { color: var(--bc-green-ink); }
+.bus-check-speed { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr)); overflow-wrap: anywhere; gap: 10px; margin-top: 10px; }
+.bus-check-speed > div { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 12px 14px; }
+.bus-check-num { font-size: 1.75rem; font-weight: 800; line-height: 1.1; }
+.bus-check-num small { font-size: 0.95rem; font-weight: 600; color: var(--muted); }
+.bus-check-measuring { font-size: 1.05rem; font-weight: 600; color: var(--muted); }
+.bus-check-lbl { margin-top: 4px !important; font-size: 0.85rem; color: var(--muted); }
+.bus-check-note { margin-top: 6px !important; font-size: 0.85rem; color: var(--muted); }
+.bus-check-speed + .bus-check-note { padding-inline: 14px; }
+.bus-check-lock { margin-top: 10px; padding: 14px; border-radius: 14px; border: 0; background: var(--bc-green); color: #10261a; font-size: 1.05rem; font-weight: 800; }
+.bus-check-map { margin-top: 14px; }
+.bus-check-key { display: inline-block; width: 0.8em; height: 0.8em; box-sizing: border-box; vertical-align: -1px; margin-left: 4px; }
+/* Same colors as the map's own markers (RouteMap.tsx): yellow bus with a dark ring, white stop with a dark ring. */
+.bus-check-key.bus { border-radius: 50%; background: #ffd36e; border: 3px solid #111; }
+.bus-check-key.stop { border-radius: 50%; background: #fff; border: 2px solid #111; margin-left: 0; }
+.bus-check-keyitem { white-space: nowrap; margin-right: 12px; }
+.bus-check-hist { margin-top: 14px; padding: 16px; border-radius: 20px; background: var(--surface); border: 1px solid var(--line); }
+.bus-check-hist h3 { font-size: 0.95rem; margin: 0 0 4px; }
+.bus-check-sample { font-weight: 600; color: var(--muted); }
+.bus-check-hist-lead { font-weight: 700; margin-top: 4px !important; }
+.bus-check-bar { display: flex; height: 22px; border-radius: 8px; overflow: hidden; margin-top: 10px; }
+.bus-check-bar span { flex-basis: 0; }
+.bus-check-legend { list-style: none; padding: 0; margin: 10px 0 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(9.5rem, 100%), 1fr)); gap: 6px 12px; font-size: 0.9rem; overflow-wrap: anywhere; }
+.bus-check-legend span { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; }
+.band-onTime { background: var(--bc-green); }
+.band-five { background: var(--bc-amber); }
+.band-ten { background: var(--bc-orange); }
+.band-fifteen { background: var(--bc-red); }
+.bus-check-more { width: 100%; margin: 4px 0 12px; padding: 14px; border-radius: 14px; background: transparent; font-weight: 600; }
+@media (forced-colors: active) { .bus-check-heart, .bus-check-lock, .band-onTime, .band-five, .band-ten, .band-fifteen { forced-color-adjust: none; } .bus-check-hero[data-alive='true'] .bus-check-heart { box-shadow: none; } }

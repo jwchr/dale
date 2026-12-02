@@ -52,6 +52,8 @@ import { TicketGuide } from './TicketGuide';
 import { DEFAULT_SKIN, HOUSEHOLD_LOOK, SKINS, SkinBackdrop, type Skin } from './SkinBackdrop';
 import { BusLockPanel } from './BusLockPanel';
 import { HowSure } from './HowSure';
+import { BusCheck } from './BusCheck';
+import { busCheckStrings } from './busCheckStrings';
 import { EarlierBuses, EarlierBusList, type EarlierSelection } from './EarlierBuses';
 import { FollowBus, FollowStops, type FollowOrigin } from './FollowBus';
 import type { EarlierBus } from '../domain/earlierBuses';
@@ -1511,8 +1513,23 @@ function DepartureDetail({ ctx, dep, leg, pastReports, busSession, anotherLock, 
   // still shifts the rider's times, a change after getting off does not.
   const rideEnd = times[alightIndex > dep.stopIndex ? alightIndex : times.length - 1];
   const clockChange = rideEnd && times[0] ? clockChangeBetween(times[0].at, rideEnd.at, ctx.tz) : undefined;
+  // Bus check first (Jeff, Dec 2, 2026, mock-up v2); everything else waits under "More details".
+  const [more, setMore] = useState(false);
+  const bc = busCheckStrings[ctx.lang];
   return (
     <section>
+      <BusCheck ds={ds} dep={dep} toStopId={leg.toStopId} lang={ctx.lang} t={t} now={ctx.now} api={LIVE_API}
+        routeBadge={<RouteBadge ds={ds} routeId={dep.route.id} />} place={stopName(leg.toStopId)} stopName={stopName(dep.pattern.stopIds[dep.stopIndex]!)}
+        lock={busSession ? undefined : { another: anotherLock, onLock }} locked={!!busSession} lockedVehicleId={busSession?.lock.vehicleId} />
+      {alightNote && <p className="warn small" role="note">{alightNote}</p>}
+      {ds.meta.transcribed && isNjtHoliday(dep.serviceDate) && <p className="warn small" role="note">{t.holidayOn}</p>}
+      {clockChange && <p className="warn small" role="note">{clockChange === 'back' ? t.clockBackTrip : t.clockAheadTrip}</p>}
+      {busSession && <BusLockPanel ds={ds} session={busSession} alightIndex={alightIndex} now={lockNow} t={t} lang={ctx.lang}
+        keepAwake={keepAwake} onKeepAwake={onKeepAwake} onEvent={onLockEvent} onAdvanceDemo={onAdvanceDemo} onUnlock={onUnlock}
+        gateText={(o) => { const g = departureGate(ds, o.dep); return g && gateLine(t, g); }}
+        badge={(routeId) => <RouteBadge ds={ds} routeId={routeId} />} onOpenBackup={onOpenBackup} onAlternatives={onRescue} onPenn={onPenn} followControls={followControls} />}
+      <button type="button" className="bus-check-more" aria-expanded={more} aria-controls="departure-more" onClick={() => setMore(!more)}>{more ? bc.less : bc.more}</button>
+      {more && <div id="departure-more">
       {/* A printed timetable gives no sign text, so a transcribed dataset's headsign is Dale's own route-and-destination label, not what the sign reads. */}
       <div className="sign" aria-label={`${ds.meta.transcribed ? t.routeAndDirection : t.checkSign}: ${routeHeadsign(dep.pattern.headsign, dep.route.shortName, t.gateTurnpikeExpress)}`}>
         <span className="sign-label">{ds.meta.transcribed ? t.routeAndDirection : t.checkSign}</span>
@@ -1520,19 +1537,12 @@ function DepartureDetail({ ctx, dep, leg, pastReports, busSession, anotherLock, 
       </div>
       {dep.pattern.variant && t.variantNotes[dep.pattern.variant] && <p className="muted small">{t.variantNotes[dep.pattern.variant]}</p>}
       {boardStop?.noteId && t.stopNotes[boardStop.noteId] && <p className="muted small" role="note">{t.stopNotes[boardStop.noteId]}</p>}
-      {alightNote && <p className="warn small" role="note">{alightNote}</p>}
-      {ds.meta.transcribed && isNjtHoliday(dep.serviceDate) && <p className="warn small" role="note">{t.holidayOn}</p>}
-      {clockChange && <p className="warn small" role="note">{clockChange === 'back' ? t.clockBackTrip : t.clockAheadTrip}</p>}
       {(() => {
         // Past rides only: today's ride (this lock) is shown in the panel, not here.
         const summary = summarize(ds, pastReports, dep, busSession?.id);
         const wd = weekdayIndex(dep.serviceDate);
         return summary && <PastReports summary={summary} dayType={wd === 5 ? 'saturday' : wd === 6 ? 'sunday' : 'weekday'} t={t} fmtDate={(d) => fmtYmd(d, ctx.lang)} />;
       })()}
-      {busSession && <BusLockPanel ds={ds} session={busSession} alightIndex={alightIndex} now={lockNow} t={t} lang={ctx.lang}
-        keepAwake={keepAwake} onKeepAwake={onKeepAwake} onEvent={onLockEvent} onAdvanceDemo={onAdvanceDemo} onUnlock={onUnlock}
-        gateText={(o) => { const g = departureGate(ds, o.dep); return g && gateLine(t, g); }}
-        badge={(routeId) => <RouteBadge ds={ds} routeId={routeId} />} onOpenBackup={onOpenBackup} onAlternatives={onRescue} onPenn={onPenn} followControls={followControls} />}
       {busSession && busSession.departure.stopIndex !== null && <HowSure ds={ds} dep={{ ...busSession.departure, stopIndex: busSession.departure.stopIndex }} lang={ctx.lang} api={LIVE_API} />}
       <button className="boarding-open" onClick={onBoarding}>{t.boarding.open}</button>
       <div className="card trip-ticket">
@@ -1551,9 +1561,6 @@ function DepartureDetail({ ctx, dep, leg, pastReports, busSession, anotherLock, 
       </div>
 
       <EarlierBuses onOpen={ctx.openEarlier} onChase={ctx.chaseEarlier} ds={ds} stop={dep.pattern.stopIds[dep.stopIndex]!} direction={dep.pattern.directionId} routeIds={[dep.route.id]} lang={ctx.lang} now={ctx.now} api={LIVE_API} />
-      {!busSession && <div className="card">
-        {anotherLock ? <p className="small">{t.busLock.anotherLock}</p> : <button className="primary wide" onClick={onLock}><ButtonLabel translate={other => other.lockBus}>{t.lockBus}</ButtonLabel></button>}
-      </div>}
 
       <LastReturnCard ds={ds} outbound={dep} toStopId={leg.toStopId} t={t} lang={ctx.lang} now={ctx.now} onOpen={onReturn} />
       {/* Heading out of New York is heading home; into Port Authority it is just "other buses there". */}
@@ -1598,6 +1605,7 @@ function DepartureDetail({ ctx, dep, leg, pastReports, busSession, anotherLock, 
         ))}
       </ol>
       {times.some((x) => x.estimated) && <p className="muted small">{t.estimatedNote}</p>}
+      </div>}
     </section>
   );
 }

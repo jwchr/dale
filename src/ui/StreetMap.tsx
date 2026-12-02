@@ -10,9 +10,9 @@ class MapBoundary extends Component<{ fallback: ReactNode; children: ReactNode }
   render() { return this.state.failed ? this.props.fallback : this.props.children; }
 }
 export function StreetMap({ loadingText, ...props }: RouteMapProps & { loadingText: string }) {
-  const [view, setView] = useState(preferredView), text = props.text;
+  const [chosen, setView] = useState(preferredView), text = props.text, view = props.simple ? 'street' : chosen;
   return <div className="map-views">
-    <div className="choice-list" role="group" aria-label={text.views}>{(['street', 'transit', 'line'] as const).map(v => <button type="button" className="chip" key={v} aria-pressed={view === v} onClick={() => { preferredView = v; setView(v); }}>{text[v]}</button>)}</div>
+    {!props.simple && <div className="choice-list" role="group" aria-label={text.views}>{(['street', 'transit', 'line'] as const).map(v => <button type="button" className="chip" key={v} aria-pressed={view === v} onClick={() => { preferredView = v; setView(v); }}>{text[v]}</button>)}</div>}
     {view === 'line' ? <TransitLineMap stops={props.stops} bus={props.bus} text={text} />
       : <MapBoundary fallback={<p className="warn small" role="note">{props.failedText}</p>}>
         <Suspense fallback={<p className="small">{loadingText}</p>}><RouteMap {...props} presentation={view} /></Suspense>

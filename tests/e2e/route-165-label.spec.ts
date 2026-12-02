@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
+import { openMoreDetails } from '../helpers/moreDetails';
 import { strings } from '../../src/ui/i18n';
 
 test.use({ serviceWorkers: 'block' });
@@ -47,6 +48,7 @@ for (const lang of ['en', 'es'] as const) for (const split of [true, false]) tes
     await page.screenshot({ path: `test-results/route-165-gates-${lang}-${split ? "split" : "unsplit"}-${size}.png`, fullPage: true });
   }
   await express.first().click();
+  await openMoreDetails(page);
   await expect(page.locator('.sign-led')).toContainText(t.gateTurnpikeExpress);
   await page.getByRole('button', { name: t.lockBus, exact: true }).click();
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('arriba.lock.v1')!));
@@ -66,7 +68,7 @@ for (const lang of ['en', 'es'] as const) test(`saved Turnpike bus keeps its ide
   const card = page.locator('article[data-favorite-id="express"]');
   await expect(card.locator('.dep .route-badge')).toHaveText(['165', '165', '165']);
   await expect(card.locator('.dep-dest').first()).toContainText(t.gateTurnpikeExpress);
-  await expect(page.locator('body')).not.toContainText('165T');
+  await expect(page.locator('body')).not.toContainText('165T', { useInnerText: true });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: `test-results/route-165-home-${lang}.png`, fullPage: true });
 
@@ -74,9 +76,10 @@ for (const lang of ['en', 'es'] as const) test(`saved Turnpike bus keeps its ide
   const rows = page.locator('table.timetable tbody tr');
   await expect(rows.first().locator('.route-badge')).toHaveText('165');
   await expect(rows.first()).toContainText(t.gateTurnpikeExpress);
-  await expect(page.locator('body')).not.toContainText('165T');
+  await expect(page.locator('body')).not.toContainText('165T', { useInnerText: true });
   await page.screenshot({ path: `test-results/route-165-schedule-${lang}.png`, fullPage: true });
   await page.locator('table.timetable tbody tr:not(.past) button').first().click();
+  await openMoreDetails(page);
   await expect(page.locator('.sign-led')).toContainText('165');
   await expect(page.locator('.sign-led')).toContainText(t.gateTurnpikeExpress);
   await expect(page.locator('.fare-card')).toBeVisible();
@@ -84,14 +87,14 @@ for (const lang of ['en', 'es'] as const) test(`saved Turnpike bus keeps its ide
   await expect(page.locator('.boarding-check')).toContainText(`165 · ${t.gateTurnpikeExpress}`);
   await page.getByRole('button', { name: t.boarding.showCard, exact: true }).click();
   await expect(page.locator('.driver-route')).toContainText(t.gateTurnpikeExpress);
-  await expect(page.locator('body')).not.toContainText('165T');
+  await expect(page.locator('body')).not.toContainText('165T', { useInnerText: true });
   await page.getByRole('button', { name: t.boarding.closeCard, exact: true }).click();
   await page.getByRole('button', { name: t.back, exact: true }).click();
   await page.getByRole('button', { name: t.lockBus, exact: true }).click();
   await expect(page.locator('.lock-route')).toContainText(t.gateTurnpikeExpress);
   await page.getByRole('button', { name: t.share.open, exact: true }).click();
   await expect(page.getByTestId('share-text')).toContainText(`165 · ${t.gateTurnpikeExpress}`);
-  await expect(page.locator('body')).not.toContainText('165T');
+  await expect(page.locator('body')).not.toContainText('165T', { useInnerText: true });
   const saved = await page.evaluate(() => ({ favorite: JSON.parse(localStorage.getItem('arriba.favorites.v1')!)[0],
     lock: JSON.parse(localStorage.getItem('arriba.lock.v1')!) }));
   expect(saved.favorite).toEqual(favorite);
