@@ -3,7 +3,7 @@ import { loadRescueSchedule, type WiderState } from '../data/rescueSchedule';
 import { liveApiUrl } from '../domain/liveBus';
 import type { Dataset } from '../domain/types';
 
-const API = liveApiUrl(import.meta.env.VITE_LIVE_API_URL);
+const API = liveApiUrl(import.meta.env.VITE_LIVE_API_URL, import.meta.env.DEV);
 // One request per server and feed version per opening of Dale; a failed connection is tried again
 // the next time Rescue opens. Nothing here polls.
 const cache = new Map<string, Promise<WiderState>>();
