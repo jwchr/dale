@@ -26,22 +26,32 @@ interface Props {
   lock?: { another: boolean; onLock: () => void };
   /** A bus is locked: its panel already shows the live map and past trips, so this card leaves them out. */
   locked?: boolean;
+  /** The locked bus's vehicle number: GPS from any other bus is left out until the rider confirms it in the lock panel. */
+  lockedVehicleId?: string;
 }
 
 const Heart = () => <svg width="30" height="30" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12 21s-7.5-4.6-9.5-9.2C1 8.3 3.3 5 6.6 5c2 0 3.6 1.1 5.4 3 1.8-1.9 3.4-3 5.4-3C20.7 5 23 8.3 21.5 11.8 19.5 16.4 12 21 12 21z" /></svg>;
 
-export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, place, stopName, lock, locked }: Props) {
+export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, place, stopName, lock, locked, lockedVehicleId }: Props) {
   const s = busCheckStrings[lang];
   const request = useMemo(() => requestFor(ds, dep, toStopId), [ds, dep, toStopId]);
   const requests = useMemo(() => [request], [request]);
   const live = useLiveDepartures(ds, requests, api, now);
   const batch = live?.batch;
   const item = batch?.items.find(i => departureKey(i.query) === departureKey(request));
-  const evidence = live?.state === 'available' ? departureEvidence(batch, item, now) : undefined;
-  const distance = useDepartureDistances(ds, api, requests, batch, now)(request);
+  const rawEvidence = live?.state === 'available' ? departureEvidence(batch, item, now) : undefined;
+  const rawDistance = useDepartureDistances(ds, api, requests, batch, now)(request);
+  // An exact-bus lock never switches buses silently: another bus's GPS counts only after the rider confirms it.
+  const otherBus = !!lockedVehicleId && !!item?.gps && item.gps.vehicleId !== lockedVehicleId;
+  const evidence = otherBus && rawEvidence ? { ...rawEvidence, gpsObservedAt: undefined } : rawEvidence;
+  const distance = otherBus ? undefined : rawDistance;
+  const vehicle = otherBus ? undefined : item?.gps?.vehicleId;
 
-  // Road distance at each distinct official fix, for speed. Reset when the bus changes.
-  const sampleKey = `${dep.tripInstanceId}@${dep.stopIndex}`;
+  // Road distance at each distinct official fix, for speed. Reset when the bus or the vehicle changes.
+  const tripKey = `${dep.tripInstanceId}@${dep.stopIndex}`;
+  const [seenVehicle, setSeenVehicle] = useState<{ trip: string; id?: string }>({ trip: tripKey });
+  useEffect(() => { if (vehicle) setSeenVehicle(prev => prev.trip === tripKey && prev.id === vehicle ? prev : { trip: tripKey, id: vehicle }); }, [tripKey, vehicle]);
+  const sampleKey = `${tripKey}#${seenVehicle.trip === tripKey ? seenVehicle.id ?? '' : ''}`;
   const [samples, setSamples] = useState<{ trip: string; list: RoadSample[] }>({ trip: sampleKey, list: [] });
   const sampleAt = distance && !distance.stale ? distance.observedAt : undefined, sampleMeters = distance?.meters;
   useEffect(() => {
@@ -54,9 +64,12 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
   const speeds = roadSpeeds(list, now);
 
   const gpsAt = evidence?.gpsObservedAt;
-  const lastGps = item?.gps?.observedAt ?? list.at(-1)?.observedAt;
+  // The last GPS time is kept on its own, so a fix that could not be placed on the route still counts.
+  const [lastSeen, setLastSeen] = useState<{ key: string; at?: number }>({ key: sampleKey });
+  useEffect(() => { if (gpsAt !== undefined) setLastSeen(prev => prev.key === sampleKey && (prev.at ?? 0) >= gpsAt ? prev : { key: sampleKey, at: gpsAt }); }, [sampleKey, gpsAt]);
+  const lastGps = gpsAt ?? (lastSeen.key === sampleKey ? lastSeen.at : undefined) ?? list.at(-1)?.observedAt;
   // A bus that passed the stop, was cancelled or skips it is not coming, so it never shows as alive.
-  const over = evidence?.kind === 'cancelled' || evidence?.kind === 'passed' || evidence?.kind === 'boarding-skipped';
+  const over = evidence?.kind === 'cancelled' || evidence?.kind === 'passed' || evidence?.kind === 'boarding-skipped' || evidence?.kind === 'destination-skipped';
   const alive = gpsAt !== undefined && !over;
   const clock = (at: number) => formatTime12(at, ds.meta.timezone, lang);
   const boarding = evidence?.boarding;
@@ -71,6 +84,7 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
   else if (live.state === 'unavailable') { big = scheduled; sub = s.unavailable; }
   else if (evidence?.kind === 'cancelled') { big = scheduled; sub = s.cancelled; }
   else if (evidence?.kind === 'boarding-skipped') { big = scheduled; sub = s.skipped; }
+  else if (evidence?.kind === 'destination-skipped') { big = scheduled; sub = s.destinationSkipped; }
   else if (evidence?.kind === 'passed') { big = scheduled; sub = s.passed; }
   else {
     big = boarding ? s.away(Math.max(0, Math.round((boarding.at - now) / 60_000))) : scheduled;
@@ -90,7 +104,7 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
     const stop = ds.stops.find(x => x.id === id);
     return stop?.lat !== undefined && stop.lon !== undefined ? [{ id, city: stop.city, lat: stop.lat, lon: stop.lon, name: stop.name, state: i === dep.stopIndex ? 'next' as const : i < dep.stopIndex ? 'passed' as const : 'ahead' as const }] : [];
   }), [ds, dep.pattern, dep.stopIndex]);
-  const bus = alive && item?.gps ? { lat: item.gps.lat, lon: item.gps.lon } : undefined;
+  const bus = alive && !otherBus && item?.gps ? { lat: item.gps.lat, lon: item.gps.lon } : undefined;
 
   return (
     <section className="bus-check" aria-labelledby="bus-check-heading">

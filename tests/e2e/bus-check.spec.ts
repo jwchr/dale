@@ -18,22 +18,28 @@ const geometry: RouteGeometry = { v: 1, feedVersion: VERSION, sourceSHA256: SHA,
 const favorite = { id: 'bus-check-test', label: 'My commute', fromStopId: '2', toStopId: '3', routeIds: ['10'] };
 const at = (f: number) => ({ lat: a.lat! + (b.lat! - a.lat!) * f, lon: a.lon! + (b.lon! - a.lon!) * f });
 
-async function setup(page: Page, lang: 'en' | 'es') {
-  const state = { now: NOW, observedAt: NOW - 12000, departIn: 4 * 60_000 + 20_000, ...at(0.4) };
+async function setup(page: Page, lang: 'en' | 'es', opts: { noGeometry?: boolean } = {}) {
+  const state = { now: NOW, observedAt: NOW - 12000, departIn: 4 * 60_000 + 20_000, vehicleId: 'bus-A', gps: true, destinationSkipped: false, ...at(0.4) };
   await page.clock.install({ time: NOW });
   await page.addInitScript(({ favorite, lang }) => {
     localStorage.setItem('arriba.favorites.v1.g2', JSON.stringify([favorite]));
     localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang, skin: 'clean', theme: 'light', count: 3 }));
   }, { favorite, lang });
   await page.route(API + '/v1/schedule', r => r.fulfill({ json: ds }));
-  await page.route(API + '/v1/geometry?**', r => r.fulfill({ json: geometry }));
+  await page.route(API + '/v1/geometry?**', r => opts.noGeometry ? r.abort('failed') : r.fulfill({ json: geometry }));
+  // The lock panel's own feed: the locked bus is bus-A.
+  await page.route(API + '/v1/live?**', r => r.fulfill({ json: { v: 1, source: LIVE_SOURCE, feedVersion: VERSION, tripInstanceId: 'T1@20261104', receivedAt: state.now,
+    vehicles: { state: 'ok', timestamp: state.now - 10000 }, updates: { state: 'ok', timestamp: state.now - 10000 },
+    observations: [{ tripInstanceId: 'T1@20261104', vehicleId: 'bus-A', observedAt: state.now - 15000, ...at(0.4) }],
+    updatedAt: state.now - 20000, predictions: [], skippedStops: [] } }));
   await page.route(API + '/v1/arrival-confidence?**', r => r.abort('failed'));
   await page.route(API + '/v1/departures?**', r => {
     const queries = JSON.parse(new URL(r.request().url()).searchParams.get('q')!) as DepartureRequest[];
     const updatedAt = state.now - 10000;
     const items = queries.map(query => query.tripId === 'T1' && query.serviceDate === '20261104' ? { query, updatedAt,
       departure: { stopIndex: 1, at: state.now + state.departIn, observedAt: updatedAt, kind: 'departure' },
-      gps: { tripInstanceId: 'T1@20261104', vehicleId: 'bus-A', observedAt: state.observedAt, lat: state.lat, lon: state.lon }, gpsObservedAt: state.observedAt } : { query });
+      ...(state.destinationSkipped ? { destinationSkipped: true } : {}),
+      ...(state.gps ? { gps: { tripInstanceId: 'T1@20261104', vehicleId: state.vehicleId, observedAt: state.observedAt, lat: state.lat, lon: state.lon }, gpsObservedAt: state.observedAt } : {}) } : { query });
     return r.fulfill({ json: { v: 1, source: LIVE_SOURCE, feedVersion: VERSION, receivedAt: state.now,
       vehicles: { state: 'ok', timestamp: state.now - 10000 }, updates: { state: 'ok', timestamp: state.now - 10000 }, items } });
   });
@@ -105,4 +111,37 @@ test('a bus NJ Transit says already passed the stop never shows as alive, even w
   await expect(check.locator('.bus-check-speed')).toHaveCount(0);
   await expect(hero.locator('.bus-check-gps')).toHaveCount(0);
   await expect(check.locator('.bus-check-map')).not.toContainText('Your bus');
+});
+
+test('Greptile #363: NJ Transit saying the bus skips the destination stop is shown, never "coming"', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  const state = await setup(page, 'en'), hero = page.locator('.bus-check .bus-check-hero');
+  await expect(hero).toHaveAttribute('data-alive', 'true');
+  state.destinationSkipped = true; state.now += 30_000; state.observedAt += 30_000;
+  await page.clock.fastForward(30_000);
+  await expect(hero.locator('.bus-check-sub')).toHaveText(/will skip your destination stop/);
+  await expect(hero).toHaveAttribute('data-alive', 'false');
+});
+
+test('Greptile #363: the last GPS time is kept even when no fix lands on the route map', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  const state = await setup(page, 'en', { noGeometry: true }), hero = page.locator('.bus-check .bus-check-hero');
+  await expect(hero).toHaveAttribute('data-alive', 'true');
+  state.gps = false; state.now += 4 * 60_000;
+  await page.clock.fastForward(4 * 60_000);
+  await expect(hero).toHaveAttribute('data-alive', 'false');
+  await expect(hero.locator('.bus-check-gps')).toHaveText(/^No GPS for \d+ min$/);
+});
+
+test('Greptile #363: once locked, GPS from a different bus is not shown as the rider\'s bus', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  const state = await setup(page, 'en'), check = page.locator('.bus-check'), hero = check.locator('.bus-check-hero');
+  await expect(hero).toHaveAttribute('data-alive', 'true');
+  await page.getByRole('button', { name: 'Lock onto this bus', exact: true }).click();
+  await expect(hero).toHaveAttribute('data-alive', 'true');
+  state.vehicleId = 'bus-B'; state.now += 30_000; state.observedAt += 30_000;
+  await page.clock.fastForward(30_000);
+  await expect(hero).toHaveAttribute('data-alive', 'false');
+  await expect(hero.locator('.bus-check-miles')).toHaveCount(0);
+  await expect(check.locator('.bus-check-speed')).toHaveCount(0);
 });
