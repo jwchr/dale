@@ -58,8 +58,8 @@
 :root[data-look='household'] .wordmark::after { content: 'dale.'; font-size: min(1.6rem, 7.2cqi); font-weight: 800; letter-spacing: -0.04em; line-height: 1;
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55), 0 0 12px rgba(0, 0, 0, 0.3); }
 
-/* The wider "d" mark leaves less room, so on narrow bars the slogan takes its own row, as in Turnpike. */
-@container top-bar (max-width: 21rem) {
+/* The wider "d" mark and the version pill leave less room, so on phone-width bars the slogan takes its own row, as in Turnpike. */
+@container top-bar (max-width: 24rem) {
   /* Very large text: the version pill may take two lines inside the pill, so it stays beside the mark. */
   :root[data-look='household'] .top .beta-pill { white-space: normal; text-align: center; line-height: 1.15; }
   :root[data-look='household'] .top .top-version { order: 3; flex-basis: 100%; padding-inline-start: 0; margin-inline-start: 0; border-inline-start: 0; }
