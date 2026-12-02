@@ -60,7 +60,7 @@
 
 /* The wider "d" mark leaves less room, so on narrow bars the slogan takes its own row, as in Turnpike. */
 @container top-bar (max-width: 21rem) {
-  /* Very large text: "Household Beta" may take two lines inside the pill, so it stays beside the mark. */
+  /* Very large text: the version pill may take two lines inside the pill, so it stays beside the mark. */
   :root[data-look='household'] .top .beta-pill { white-space: normal; text-align: center; line-height: 1.15; }
   :root[data-look='household'] .top .top-version { order: 3; flex-basis: 100%; padding-inline-start: 0; margin-inline-start: 0; border-inline-start: 0; }
 }

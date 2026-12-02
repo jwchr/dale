@@ -29,9 +29,9 @@ export const BusIcon = () => <Icon className="icon-bus"><path d="M6.5 3h11A2.5 2
 export const RescueIcon = () => <Icon className="icon-rescue"><path d="M3 11.5 12 4l9 7.5M5.5 9.5V20h13V9.5M10 20v-5.5h4V20" /></Icon>;
 const Signpost = () => <Icon className="icon-signpost"><path d="M12 2.5v19M8.5 21.5h7M4.5 6.5h12.2l2.8 2.6-2.8 2.6H4.5zM19.5 13.5H7.3l-2.8 2.4 2.8 2.4h12.2z" /></Icon>;
 
-/** "Household Beta": the stage of this household tool; the build stamp stays in its title and in the footer. */
-export function BetaPill({ t, title }: { t: Strings; title?: string }) {
-  return <span className="beta-pill" title={title}><span className="beta-dot" aria-hidden="true" />{t.dash.beta}</span>;
+/** The version and when it was last updated (owner request 2026-12-02, replacing "Household Beta"); the full stamp stays in its title. */
+export function BetaPill({ label, title }: { label: string; title?: string }) {
+  return <span className="beta-pill" title={title}><span className="beta-dot" aria-hidden="true" />{label}</span>;
 }
 
 export interface DirectionChoice { key: string; label: string; icon: 'ny' | 'nj'; pressed: boolean; onPress: () => void }

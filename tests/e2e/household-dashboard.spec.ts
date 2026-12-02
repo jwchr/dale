@@ -290,3 +290,14 @@ for (const lang of ['en', 'es'] as const) test(`Routes & stops: the saved stop, 
   await expect(card).toHaveCount(0);
   await expect(page.getByRole('button', { name: t.lockBus, exact: true })).toBeVisible();
 });
+
+test('the top pill shows the version and its 24-hour update time, never "Beta", in English and Spanish', async ({ page }) => {
+  for (const lang of ['en', 'es'] as const) {
+    await setup(page, 'failed', lang);
+    const top = page.locator('.beta-pill');
+    await expect(top).toBeVisible();
+    // "v0.3.512 (12/2 17:42)": version, then month/day (day/month in Spanish) and a 24-hour clock.
+    await expect(top).toHaveText(/^v\d+\.\d+\.(\d+|local) \(\d{1,2}\/\d{1,2} ([01]\d|2[0-3]):[0-5]\d\)$/);
+    await expect(top).not.toContainText(/beta/i);
+  }
+});
