@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { openMoreDetails } from '../helpers/moreDetails';
 import { strings } from '../../src/ui/i18n';
 import { preview, type PreviewServer } from 'vite';
 
@@ -45,5 +46,6 @@ for (const lang of ['en', 'es'] as const) test(`saved commute and last schedule 
   expect(await page.evaluate(() => localStorage.getItem('arriba.favorites.v1'))).toBe(before);
   expect(await page.evaluate(() => navigator.onLine)).toBe(false);
   await page.locator('.dep').first().click();
+  await openMoreDetails(page);
   await expect(page.locator('.trip-ticket')).toBeVisible();
 });

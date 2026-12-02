@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { test, expect, type Page } from '@playwright/test';
+import { openMoreDetails } from '../helpers/moreDetails';
 import { liveDataset, NOW } from '../helpers/liveBus';
 import { LIVE_SOURCE, type LiveBusSnapshot } from '../../src/domain/liveBus';
 
@@ -239,6 +240,7 @@ test('tracker opens close to bus, keeps manual overview, and offers transit geog
   await setup(page, () => body);
   await expect(page.locator('.waiting-map .map-views .route-map canvas')).toBeVisible({ timeout: 15000 });
   // Only timetable rows have left so far: the Just left button shows them, never as live.
+  await openMoreDetails(page);
   await expect(page.locator('.just-left')).toContainText('Just left');
   await expect(page.locator('.just-left')).not.toContainText('left your stop');
   const wrapper = page.locator('.waiting-map .map-views'), map = wrapper.locator('.route-map');
