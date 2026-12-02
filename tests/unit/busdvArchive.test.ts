@@ -367,7 +367,9 @@ describe('BUSDV2 private raw archive', () => {
   it('spaces polls, checkpoints all requests before I/O, and refuses duplicate or superseded plans', async () => {
     const h = harness(), a = h.archive(), p = a.prepare(NOW) as BusDvPlan;
     expect(h.calls).toEqual([]);
-    expect(Object.values(h.state.budget.hours).reduce((x, y) => x + y, 0)).toBe(p.requests.length + 1);
+    // Every request, the token mint and the BUS retry's spare call are counted before any I/O (Codex on #366).
+    expect(p.retrySpare).toBe(true);
+    expect(Object.values(h.state.budget.hours).reduce((x, y) => x + y, 0)).toBe(p.requests.length + 2);
     expect(h.state.mints).toEqual([NOW]);
     expect(a.prepare(NOW + HISTORY_INTERVAL_MS - 1)).toBeUndefined();
     result(await a.collect(p)); const count = h.calls.length;
@@ -507,15 +509,38 @@ describe('BUSDV2 private raw archive', () => {
       expect(spent(h)).toBe(h.calls.length);
     });
 
-    it('never asks again when the extra call would pass the request ceiling', async () => {
-      const h = harness(); h.answers.getVehicleLocations = c => c.fields.mode === 'BUS' ? new Response('', { status: 503 }) : Response.json([]);
-      const a = h.archive(), plan = a.prepare(NOW);
+    it('never asks again when the request ceiling left no room for the spare call', async () => {
+      // Fill the rolling day a little more each try, until a poll still fits but its spare call does not.
+      let h = harness(), a = h.archive(), plan: ReturnType<typeof a.prepare>;
+      for (let room = 40; ; room--) {
+        if (room === 0) throw new Error('no poll without its spare');
+        h = harness(); h.answers.getVehicleLocations = c => c.fields.mode === 'BUS' ? new Response('', { status: 503 }) : Response.json([]);
+        h.state.budget.hours[String(Math.floor(NOW / HOUR) - 1)] = BUSDV_REQUEST_LIMIT - room;
+        a = h.archive(); plan = a.prepare(NOW);
+        if (plan && typeof plan !== 'string' && !plan.retrySpare) break;
+      }
       if (!plan || typeof plan === 'string') throw new Error('poll refused');
-      // Fill the rest of the rolling day once this poll's calls are reserved.
-      const hour = String(Math.floor(NOW / HOUR));
-      h.state.budget.hours[String(Number(hour) - 1)] = BUSDV_REQUEST_LIMIT - Object.values(h.state.budget.hours).reduce((x, y) => x + y, 0);
+      expect(plan.requests.some(r => r.method === 'getVehicleLocations' && r.mode === 'BUS')).toBe(true);
       await a.collect(plan);
       expect(busCalls(h)).toHaveLength(1);
+    });
+
+    it('keeps the spare counted when it is used and gives it back when it is not', async () => {
+      const total = (h: ReturnType<typeof harness>) => Object.values(h.state.budget.hours).reduce((x, y) => x + y, 0);
+      const used = harness(); let first = true;
+      used.answers.getVehicleLocations = c => c.fields.mode === 'BUS' && first ? (first = false, new Response('', { status: 503 })) : Response.json([]);
+      const a = used.archive(), plan = a.prepare(NOW);
+      if (!plan || typeof plan === 'string') throw new Error('poll refused');
+      const reserved = total(used);
+      await a.collect(plan);
+      expect(busCalls(used)).toHaveLength(2);
+      expect(total(used)).toBe(reserved);
+      const idle = harness(), b = idle.archive(), p2 = b.prepare(NOW);
+      if (!p2 || typeof p2 === 'string') throw new Error('poll refused');
+      const before = total(idle);
+      await b.collect(p2);
+      expect(busCalls(idle)).toHaveLength(1);
+      expect(total(idle)).toBe(before - 1);
     });
   });
 

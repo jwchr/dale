@@ -141,7 +141,9 @@ export function boardLocations(s: BusDvState): string[] {
 export const newBusDvState = (): BusDvState => ({ budget: { hours: {} }, cursor: 0,
   tried: {}, ok: {}, boardFraction: 0, mints: [], sequence: 0 });
 interface Request { method: Exclude<Method, 'authenticateUser'>; mode?: Mode; stop?: string; trip?: TripRef }
-export interface BusDvPlan { id: number; at: number; mint: boolean; requests: Request[]; refusal?: BusDvFailureCode }
+export interface BusDvPlan { id: number; at: number; mint: boolean; requests: Request[]; refusal?: BusDvFailureCode;
+  /** One call reserved, with the others before I/O, for asking a failed BUS vehicle call once more (Codex on #366). */
+  retrySpare?: boolean }
 export interface BusDvFailure {
   feed: `busdv-${Method}` | 'busdv-poll'; code: BusDvFailureCode; at: number; mode?: Mode; stop?: string; emptyBody?: true;
 }
@@ -429,6 +431,10 @@ export class BusDvArchive {
     requests.sort((a, b) => rank(a) - rank(b));
     // The existing helper has a fixed 40,000 ceiling; the stricter check above is local.
     if (!reserveRequests(s.budget, requests.length + Number(mint), now)) return s.reason = 'request-ceiling';
+    // The BUS vehicle retry's call is reserved here, so it is in the state saved before any request is sent and a restart
+    // mid-poll cannot leave it uncounted (Codex on #366). An unused spare is given back after the poll.
+    const retrySpare = requests.some(r => r.method === 'getVehicleLocations' && r.mode === 'BUS')
+      && reserveRequests(s.budget, 1, now, BUSDV_REQUEST_LIMIT);
     s.boardFraction = credit - Math.floor(credit);
     // Only once the requests are reserved, so a refused poll does not delay the next board (Neon Nov28 j).
     if (requests.some(r => r.method === 'getBusDV' && r.stop === 'PABT')) s.pabtAskedAt = now;
@@ -443,7 +449,7 @@ export class BusDvArchive {
     s.railTurn = ((s.railTurn ?? 0) + 1) % railModes.length;
     if (mint) s.mints.push(now);
     for (const r of requests) if (r.method === 'getLocations' || r.method === 'getBusRoutes') s.tried[`${r.method}:${r.mode!}`] = now;
-    return { id: s.pending = ++s.sequence, at: now, mint, requests };
+    return { id: s.pending = ++s.sequence, at: now, mint, requests, ...(retrySpare ? { retrySpare: true } : {}) };
   }
 
   /** New route 165 trips wait for a stop list ask; one already asked today, or a full queue, adds nothing. */
@@ -474,7 +480,7 @@ export class BusDvArchive {
     if (this.clock() < (s.pauseUntil ?? 0)) { fail(undefined, 'rate-limited', false); return finish(); }
     this.collecting = true;
     const started = this.clock();
-    let unstarted: string | undefined, notSent = 0;
+    let unstarted: string | undefined, notSent = 0, spare = plan.retrySpare === true;
     try {
       let authFailure: BusDvFailureCode | undefined;
       if (plan.mint) {
@@ -514,7 +520,7 @@ export class BusDvArchive {
         // A failed BUS vehicle call is asked once more in the same poll while the start window is still open, so one
         // NJ Transit hiccup does not leave a 30 s hole in the statewide bus record (Jeff via the Control Center, Dec 2,
         // 2026). Only short, plain failures qualify; a refusal, a rate limit or a bad answer is never asked again, and
-        // the retry takes one more call from the request budget only when it fits. Both answers stay in the bundle.
+        // the retry uses the one call prepare() reserved for it. Both answers stay in the bundle.
         for (let attempt = 1; ; attempt++) {
           const fields: Record<string, string> = { token };
           if (r.mode) fields.mode = r.mode;
@@ -557,12 +563,14 @@ export class BusDvArchive {
             elapsed = this.clock() - started;
             if (attempt >= 2 || !(r.method === 'getVehicleLocations' && r.mode === 'BUS')
               || !(empty || RETRY_CODES.includes(code)) || elapsed >= ARCHIVE_START_MS
-              || this.clock() < (s.pauseUntil ?? 0) || !reserveRequests(s.budget, 1, this.clock(), BUSDV_REQUEST_LIMIT)) return;
+              || this.clock() < (s.pauseUntil ?? 0) || !spare) return;
+            spare = false;
           }
         }
       });
       // A call that was never sent gives its reservation back; one that started counts, answered or not (Neon Nov30 a).
       const hour = String(Math.floor(plan.at / HOUR));
+      if (spare) notSent++;
       if (notSent && s.budget.hours[hour] !== undefined) s.budget.hours[hour] = Math.max(0, s.budget.hours[hour]! - notSent);
       // A light rail mode is marked same-as-bus (for the status only) when its answer holds exactly the same vehicle
       // records, field for field, as the same poll's BUS answer.
