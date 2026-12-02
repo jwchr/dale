@@ -78,12 +78,18 @@ export function EarlierBuses({ onOpen, onChase, ...data }: EarlierData & {
   const t = strings[lang], s = t.earlierBuses;
   const { rows } = useEarlierBuses(data);
   const newest = rows[0];
+  const today = localYmd(now, ds.meta.timezone);
+  // Chase only a bus that still goes on to the rider's drop-off. Matching uses the service-date pool, so it is cached per date.
+  const dep = useMemo(() => {
+    const d = onChase && newest ? earlierBusTrip(ds, newest, stop, now) : undefined;
+    return d && d.stopIndex !== null && (!toStop || alightableIndex(ds, d.pattern, toStop, d.stopIndex + 1) > d.stopIndex) ? d : undefined;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [!!onChase, newest, ds, stop, toStop, today]);
   if (!newest) return null;
   const selection = { stop, routeIds, direction, toStop };
   const route = routeLabel(newest.route, t.gateTurnpikeExpress);
   const gps = newest.stop.evidence?.kind === 'gps' ? newest.stop.evidence : undefined;
   const at = gps ? gps.at : newest.stop.scheduledAt;
-  const dep = onChase ? earlierBusTrip(ds, newest, stop, now) : undefined;
   return <div className="just-left-card">
     <button type="button" className="just-left" onClick={e => onOpen(selection, e.currentTarget)}>
       <span className="just-left-line"><strong>{s.justLeft}</strong>{' '}

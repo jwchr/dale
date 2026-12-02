@@ -990,7 +990,7 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, evidence, distance,
           <RouteBadge ds={ds} routeId={d.route.id} />
           <span className="dep-dest"><span className="dep-dest-main">{dest.main}</span>{dest.sub && <span className="dep-dest-sub">{dest.sub}</span>}</span>
           <span className="dep-right sr-only"><span className="dep-min">{minText}</span></span>
-          {(live?.kind === 'live' || SIM_GPS) && <GpsSign />}
+          {(live?.gpsObservedAt !== undefined || SIM_GPS) && <GpsSign />}
         </span>
         <MinutesTile t={t} {...(gone ? {} : { minutes })} text={minText} />
         <span className="sr-only">. {live?.kind === 'live' ? t.dash.live : t.dash.scheduled}.</span>
