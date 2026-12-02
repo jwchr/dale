@@ -766,6 +766,7 @@ main { flex: 1; padding-bottom: 24px; }
 .just-left-card .just-left-more { color: #2a1600; text-decoration: underline; }
 .just-left-line strong { margin-inline-end: .35rem; }
 .just-left-sched { font-weight: 600; }
-.just-left-chase { justify-self: start; min-block-size: 44px; padding: .5rem 1rem; border-radius: 999px; border: 0; background: #2a1600; color: #fff; font-weight: 800; }
+.just-left-card .just-left:focus-visible, .just-left-chase:focus-visible { outline: 3px solid #fff; outline-offset: 3px; box-shadow: 0 0 0 6px #2a1600; }
+.just-left-chase { justify-self: start; max-inline-size: 100%; white-space: normal; overflow-wrap: anywhere; min-block-size: 44px; font: inherit; font-size: 1rem; padding: .5rem 1rem; border-radius: 999px; border: 0; background: #2a1600; color: #fff; font-weight: 800; }
 @media (forced-colors: active) { .just-left-card { border: 1px solid CanvasText; } .just-left-chase { border: 1px solid CanvasText; } }
 .just-left-route { display: inline-block; padding: 0 .55em; border-radius: 999px; background: #ffd21f; color: #1a1400; font-weight: 900; border: 1px solid #2a1600; }

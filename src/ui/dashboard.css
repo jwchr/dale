@@ -176,4 +176,6 @@ html { scroll-padding-block-end: calc(var(--tab-bar-height, 72px) + 8px); }
 @media (forced-colors: active) { .dep-gps { color: CanvasText; text-shadow: none; } .dep-gps svg { filter: none; animation: none; } }
 /* ?simgps test switch: a status-bar style pill fixed at the top right. */
 .sim-gps { position: fixed; inset-block-start: 6px; inset-inline-end: 8px; z-index: 50; display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; background: #10261a; color: #7cffb2; font-size: .75rem; font-weight: 800; box-shadow: 0 0 10px rgba(46,204,113,.5); }
-.sim-gps .dep-gps { color: inherit; }
+.sim-gps .dep-gps { color: inherit; font-size: inherit; }
+/* Leave room so the test-only pill never covers the page. */
+body:has(.sim-gps) { padding-block-start: 2rem; }

@@ -89,8 +89,8 @@ export function EarlierBuses({ onOpen, onChase, ...data }: EarlierData & {
       <span className="just-left-line"><strong>{s.justLeft}</strong>{' '}
         <span className="just-left-route">{isTurnpikeExpress(newest.route) ? '165' : newest.route}</span>
         {isTurnpikeExpress(newest.route) && <> {t.gateTurnpikeExpress}</>}
-        <span>{' · '}{at === null ? s.unknown : gps ? s.leftStopAt(earlierClock(ds, lang, now, at)) : earlierClock(ds, lang, now, at)}</span>
-        {!gps && at !== null && <span className="just-left-sched"> · {s.noGps}</span>}
+        {' '}<span>{'·\u00a0'}{at === null ? s.unknown : gps ? s.leftStopAt(earlierClock(ds, lang, now, at)) : earlierClock(ds, lang, now, at)}</span>
+        {!gps && at !== null && <>{' '}<span className="just-left-sched">{'·\u00a0'}{s.noGps}</span></>}
       </span>
       {gps && <span className="small"><EarlierSource bus={newest} ds={ds} lang={lang} now={now} /></span>}
       <span className="just-left-more">{s.seeAll} <span aria-hidden="true">›</span></span>
