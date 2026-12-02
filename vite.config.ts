@@ -16,7 +16,8 @@ const commit = (() => {
 
 // BASE is set by the GitHub Pages workflow ("/dale/"); local dev and tests use "/".
 // Laptop only: `npm run dev` with DALE_LIVE_PROXY_TARGET (the Worker address) and
-// VITE_LIVE_API_URL=http://localhost:5199 in a git-ignored .env.development.local shows real buses.
+// VITE_LIVE_API_URL set to the address `npm run dev` prints (for example http://localhost:5173)
+// in a git-ignored .env.development.local shows real buses.
 // The read-through drops the browser's origin, so the Worker serves reads and refuses every write (403 or 405).
 const proxyTarget = loadEnv('development', process.cwd(), 'DALE_').DALE_LIVE_PROXY_TARGET;
 export default defineConfig({
