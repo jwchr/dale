@@ -144,7 +144,7 @@ describe('private as-received raw archives', () => {
       getVehiclePositions: { at: NOW, records: 1 }, getTripUpdates: { at: NOW, records: 0 },
       'busdv-poll/getVehicleLocations:BUS': { at: NOW, records: 0, answers: 1, failed: 0 },
       'busdv-poll/getVehicleLocations:RL': { at: NOW, records: 2, answers: 1, failed: 0 },
-      'busdv-poll/getBusDV:BUS': { at: NOW, records: null, answers: 1, failed: 1 } });
+      'busdv-poll/getBusDV:BUS': { at: NOW, records: null, answers: 1, failed: 1, failedWith: 'timed-out' } });
     // Counts survive a restart with the rest of the checkpoint.
     h.restart(); expect(h.raw.status().records['getTripUpdates']).toEqual({ at: NOW, records: 0 });
   });

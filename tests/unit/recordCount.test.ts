@@ -22,6 +22,17 @@ describe('record counts for the status page', () => {
     expect(textRecords('Service Unavailable')).toBeNull();
   });
 
+  it('names only a short fixed failure code, never free text', () => {
+    const poll = bytes({ v: 1, responses: [
+      { method: 'getVehicleLocations', mode: 'BUS', status: 'http-503' },
+      { method: 'getVehicleLocations', mode: 'NLR', status: 'Error: token abc123 refused by server' },
+      { method: 'getVehicleLocations', mode: 'RL', status: 'ok', text: '[{}]' }] });
+    expect(countJson('busdv-poll', poll, 3)).toEqual({
+      'busdv-poll/getVehicleLocations:BUS': { at: 3, records: null, answers: 1, failed: 1, failedWith: 'http-503' },
+      'busdv-poll/getVehicleLocations:NLR': { at: 3, records: null, answers: 1, failed: 1 },
+      'busdv-poll/getVehicleLocations:RL': { at: 3, records: 1, answers: 1, failed: 0 } });
+  });
+
   it('counts a plain answer by its stream and a poll bundle per kind of answer, with failures', () => {
     expect(countJson('busdv-getLocations:BUS', bytes([{}, {}]), 5)).toEqual({ 'busdv-getLocations:BUS': { at: 5, records: 2 } });
     const traffic = bytes({ v: 1, responses: [
@@ -31,7 +42,7 @@ describe('record counts for the status page', () => {
     expect(countJson('traffic-poll', traffic, 7)).toEqual({
       'traffic-poll/crossingTimes': { at: 7, records: 2, answers: 1, failed: 0 },
       'traffic-poll/njtAdvisories': { at: 7, records: 1, answers: 1, failed: 0 },
-      'traffic-poll/panynjAlerts': { at: 7, records: null, answers: 1, failed: 1 } });
+      'traffic-poll/panynjAlerts': { at: 7, records: null, answers: 1, failed: 1, failedWith: 'timed-out' } });
     const rail = bytes({ v: 1, responses: [
       { method: 'getTrainSchedule', station: 'NY', status: 'ok', text: '{"ITEMS":[{},{},{}]}' },
       { method: 'getTrainSchedule', station: 'NP', status: 'ok', text: '{"ITEMS":[{}]}' },

@@ -47,6 +47,8 @@ const CODES: readonly string[] = ['configuration-missing', 'token-limit', 'acces
   'http-error', 'response-too-large', 'timed-out', 'network-error', 'invalid-response', 'request-ceiling'];
 const failureCode = (error: unknown): BusDvFailureCode => error instanceof NjtError && CODES.includes(error.code)
   ? error.code as BusDvFailureCode : 'network-error';
+/** Failures worth one more ask in the same poll: the network, a server error, or a call that ended early. */
+const RETRY_CODES: readonly BusDvFailureCode[] = ['timed-out', 'network-error', 'http-error'];
 class BusDvEmptyBody extends NjtError {
   constructor() { super('invalid-response'); }
 }
@@ -139,7 +141,9 @@ export function boardLocations(s: BusDvState): string[] {
 export const newBusDvState = (): BusDvState => ({ budget: { hours: {} }, cursor: 0,
   tried: {}, ok: {}, boardFraction: 0, mints: [], sequence: 0 });
 interface Request { method: Exclude<Method, 'authenticateUser'>; mode?: Mode; stop?: string; trip?: TripRef }
-export interface BusDvPlan { id: number; at: number; mint: boolean; requests: Request[]; refusal?: BusDvFailureCode }
+export interface BusDvPlan { id: number; at: number; mint: boolean; requests: Request[]; refusal?: BusDvFailureCode;
+  /** One call reserved, with the others before I/O, for asking a failed BUS vehicle call once more (Codex on #366). */
+  retrySpare?: boolean }
 export interface BusDvFailure {
   feed: `busdv-${Method}` | 'busdv-poll'; code: BusDvFailureCode; at: number; mode?: Mode; stop?: string; emptyBody?: true;
 }
@@ -427,6 +431,10 @@ export class BusDvArchive {
     requests.sort((a, b) => rank(a) - rank(b));
     // The existing helper has a fixed 40,000 ceiling; the stricter check above is local.
     if (!reserveRequests(s.budget, requests.length + Number(mint), now)) return s.reason = 'request-ceiling';
+    // The BUS vehicle retry's call is reserved here, so it is in the state saved before any request is sent and a restart
+    // mid-poll cannot leave it uncounted (Codex on #366). An unused spare is given back after the poll.
+    const retrySpare = requests.some(r => r.method === 'getVehicleLocations' && r.mode === 'BUS')
+      && reserveRequests(s.budget, 1, now, BUSDV_REQUEST_LIMIT);
     s.boardFraction = credit - Math.floor(credit);
     // Only once the requests are reserved, so a refused poll does not delay the next board (Neon Nov28 j).
     if (requests.some(r => r.method === 'getBusDV' && r.stop === 'PABT')) s.pabtAskedAt = now;
@@ -441,7 +449,7 @@ export class BusDvArchive {
     s.railTurn = ((s.railTurn ?? 0) + 1) % railModes.length;
     if (mint) s.mints.push(now);
     for (const r of requests) if (r.method === 'getLocations' || r.method === 'getBusRoutes') s.tried[`${r.method}:${r.mode!}`] = now;
-    return { id: s.pending = ++s.sequence, at: now, mint, requests };
+    return { id: s.pending = ++s.sequence, at: now, mint, requests, ...(retrySpare ? { retrySpare: true } : {}) };
   }
 
   /** New route 165 trips wait for a stop list ask; one already asked today, or a full queue, adds nothing. */
@@ -472,7 +480,7 @@ export class BusDvArchive {
     if (this.clock() < (s.pauseUntil ?? 0)) { fail(undefined, 'rate-limited', false); return finish(); }
     this.collecting = true;
     const started = this.clock();
-    let unstarted: string | undefined, notSent = 0;
+    let unstarted: string | undefined, notSent = 0, spare = plan.retrySpare === true;
     try {
       let authFailure: BusDvFailureCode | undefined;
       if (plan.mint) {
@@ -492,7 +500,8 @@ export class BusDvArchive {
       const token = s.token?.value;
       if (!token && !authFailure) authFailure = 'access-denied';
       // All data calls use the same captured token. In-flight siblings still finish on a refusal;
-      // nothing retries inside this poll, and a rate limit blocks every subsequent poll for 1 h.
+      // only a failed BUS vehicle call is asked again inside this poll (below), and a rate limit blocks every
+      // subsequent poll for 1 h.
       // Two at a time: RailData takes two more, leaving rail GTFS-RT and R2 the rest of the Worker's 6.
       await inPool(plan.requests, ARCHIVE_CONNECTIONS, async r => {
         if (authFailure || !token) { notSent++; fail(r, authFailure ?? 'access-denied'); return; }
@@ -500,7 +509,7 @@ export class BusDvArchive {
         if (this.clock() < (s.pauseUntil ?? 0)) { notSent++; fail(r, 'rate-limited', false); return; }
         // The live bus poll waits for this turn, so a slow NJ Transit answer cannot hold it (Neon, #304):
         // nothing starts after ARCHIVE_START_MS, and nothing runs past ARCHIVE_TURN_MS.
-        const elapsed = this.clock() - started;
+        let elapsed = this.clock() - started;
         if (elapsed >= ARCHIVE_START_MS) {
           // A board that never started is asked first next poll instead of waiting a full rotation.
           // A gate board that never started is due again next poll, so the gate page never waits 2 more minutes (Codex, Greptile on #339).
@@ -508,44 +517,60 @@ export class BusDvArchive {
           else if (r.method === 'getBusDV' && unstarted === undefined) unstarted = r.stop;
           notSent++; fail(r, 'timed-out', false); return;
         }
-        const fields: Record<string, string> = { token };
-        if (r.mode) fields.mode = r.mode;
-        if (r.method === 'getVehicleLocations') Object.assign(fields, VEHICLE_AREAS[r.mode!]);
-        // Blank means all; not checked against a live answer.
-        if (r.method === 'getBusDV') Object.assign(fields, { stop: r.stop!, direction: '', route: '', IP: '', minutesRequested: '', maxVariants: '', sortMode: '' });
-        if (r.method === 'getTripStops') Object.assign(fields, r.trip!);
-        try {
-          const bytes = await request(r.method, fields, r.method === 'getBusDV' || r.method === 'getTripStops' ? BOARD_MAX_BYTES : OTHER_MAX_BYTES,
-            this.fetchImpl, Math.min(this.timeoutMs, ARCHIVE_TURN_MS - elapsed));
-          if (containsSecret(bytes, [...secrets])) throw new NjtError('invalid-response');
-          const receivedAt = this.clock();
-          if (r.method === 'getLocations' || r.method === 'getBusRoutes') {
-            const response: LocalResponse = { feed: `busdv-${r.method}`, label: r.mode!, bytes, receivedAt };
-            responses.push(response);
-            let valid = true;
-            if (r.method === 'getLocations') {
-              const codes = busDvLocationCodes(bytes), mode = r.mode!;
-              if (!codes) {
-                valid = false;
-                failures.push({ feed: 'busdv-getLocations', mode, code: 'invalid-response', at: receivedAt });
-              } else if (mode === 'BUS') s.locations = codes;
-              else (s.railLocations ??= {})[mode] = codes;
+        // A failed BUS vehicle call is asked once more in the same poll while the start window is still open, so one
+        // NJ Transit hiccup does not leave a 30 s hole in the statewide bus record (Jeff via the Control Center, Dec 2,
+        // 2026). Only short, plain failures qualify; a refusal, a rate limit or a bad answer is never asked again, and
+        // the retry uses the one call prepare() reserved for it. Both answers stay in the bundle.
+        for (let attempt = 1; ; attempt++) {
+          const fields: Record<string, string> = { token };
+          if (r.mode) fields.mode = r.mode;
+          if (r.method === 'getVehicleLocations') Object.assign(fields, VEHICLE_AREAS[r.mode!]);
+          // Blank means all; not checked against a live answer.
+          if (r.method === 'getBusDV') Object.assign(fields, { stop: r.stop!, direction: '', route: '', IP: '', minutesRequested: '', maxVariants: '', sortMode: '' });
+          if (r.method === 'getTripStops') Object.assign(fields, r.trip!);
+          try {
+            const bytes = await request(r.method, fields, r.method === 'getBusDV' || r.method === 'getTripStops' ? BOARD_MAX_BYTES : OTHER_MAX_BYTES,
+              this.fetchImpl, Math.min(this.timeoutMs, ARCHIVE_TURN_MS - elapsed));
+            if (containsSecret(bytes, [...secrets])) throw new NjtError('invalid-response');
+            const receivedAt = this.clock();
+            if (r.method === 'getLocations' || r.method === 'getBusRoutes') {
+              const response: LocalResponse = { feed: `busdv-${r.method}`, label: r.mode!, bytes, receivedAt };
+              responses.push(response);
+              let valid = true;
+              if (r.method === 'getLocations') {
+                const codes = busDvLocationCodes(bytes), mode = r.mode!;
+                if (!codes) {
+                  valid = false;
+                  failures.push({ feed: 'busdv-getLocations', mode, code: 'invalid-response', at: receivedAt });
+                } else if (mode === 'BUS') s.locations = codes;
+                else (s.railLocations ??= {})[mode] = codes;
+              }
+              // Done only once the raw archive has the answer, so one it could not take is asked again in an
+              // hour (CodeRabbit, #324; see RawResponse.onAccepted).
+              const step = `${r.method}:${r.mode!}` as const;
+              if (valid) response.onAccepted = () => { s.ok[step] = receivedAt; };
+            } else {
+              entries.push({ ...r, receivedAt, status: 'ok', ...preserve(bytes) });
+              if (r.method === 'getBusDV') this.queueTrips(busDvTripRefs(bytes), receivedAt);
+              if (r.method === 'getBusDV' && r.stop === 'PABT') { const board = pabtGateRows(bytes); if (board) this.pabtBoard = { at: receivedAt, ...board }; }
+              const coverage = r.method === 'getVehicleLocations' ? busDvCoverage(bytes) : undefined;
+              if (coverage) (s.coverage ??= {})[r.mode!] = { at: receivedAt, ...coverage };
             }
-            // Done only once the raw archive has the answer, so one it could not take is asked again in an
-            // hour (CodeRabbit, #324; see RawResponse.onAccepted).
-            const step = `${r.method}:${r.mode!}` as const;
-            if (valid) response.onAccepted = () => { s.ok[step] = receivedAt; };
-          } else {
-            entries.push({ ...r, receivedAt, status: 'ok', ...preserve(bytes) });
-            if (r.method === 'getBusDV') this.queueTrips(busDvTripRefs(bytes), receivedAt);
-            if (r.method === 'getBusDV' && r.stop === 'PABT') { const board = pabtGateRows(bytes); if (board) this.pabtBoard = { at: receivedAt, ...board }; }
-            const coverage = r.method === 'getVehicleLocations' ? busDvCoverage(bytes) : undefined;
-            if (coverage) (s.coverage ??= {})[r.mode!] = { at: receivedAt, ...coverage };
+            return;
+          } catch (error) {
+            const code = failureCode(error), empty = error instanceof BusDvEmptyBody;
+            fail(r, code, true, empty);
+            elapsed = this.clock() - started;
+            if (attempt >= 2 || !(r.method === 'getVehicleLocations' && r.mode === 'BUS')
+              || !(empty || RETRY_CODES.includes(code)) || elapsed >= ARCHIVE_START_MS
+              || this.clock() < (s.pauseUntil ?? 0) || !spare) return;
+            spare = false;
           }
-        } catch (error) { fail(r, failureCode(error), true, error instanceof BusDvEmptyBody); }
+        }
       });
       // A call that was never sent gives its reservation back; one that started counts, answered or not (Neon Nov30 a).
       const hour = String(Math.floor(plan.at / HOUR));
+      if (spare) notSent++;
       if (notSent && s.budget.hours[hour] !== undefined) s.budget.hours[hour] = Math.max(0, s.budget.hours[hour]! - notSent);
       // A light rail mode is marked same-as-bus (for the status only) when its answer holds exactly the same vehicle
       // records, field for field, as the same poll's BUS answer.
