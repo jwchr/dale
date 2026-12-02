@@ -8,6 +8,10 @@ export interface RecordCount {
   records: number | null;
   /** Answers of this kind inside one poll bundle, and how many of them failed. */
   answers?: number; failed?: number;
+  /** The fixed failure code of the last failed answer of this kind in the bundle (such as "timed-out"), so the
+   *  status page names why a source shows no records at rush hour without opening the private archive (Control
+   *  Center, Dec 2, 2026: vehicle calls showed null at 6, 7 and 5 PM ET). Only short lowercase codes pass. */
+  failedWith?: string;
   /** Set when the answer was larger than COUNT_MAX_BYTES and left uncounted (it is still saved). */
   tooLarge?: true;
   /** A successful, zero-byte body. */
@@ -17,6 +21,9 @@ export interface RecordCount {
 /** Counting decodes and parses the answer in Worker memory, so larger answers are not counted
  *  (Neon Nov27 a). The largest real JSON answers average about 2 MiB (hour ledgers, Nov 26 to 27); 6 MiB
  *  leaves room for those while the decoded text and parsed objects stay far under the 128 MB isolate (Neon Nov27 b). */
+/** Failure codes are fixed words like "timed-out" or "http-503"; anything else is left out of the status page. */
+const FAILURE_CODE = /^[a-z0-9-]{1,32}$/;
+
 export const COUNT_MAX_BYTES = 6 * 1024 * 1024;
 
 /** A list's length, or the summed lengths of an object's top-level lists ('@' keys such as JSON-LD
@@ -73,7 +80,11 @@ export function countJson(stream: string, bytes: Uint8Array, at: number, observe
     const key = `${stream}/${name}`;
     const count = out[key] ??= { at, records: null, answers: 0, failed: 0 };
     count.answers!++;
-    if (entry.status !== 'ok') { count.failed!++; continue; }
+    if (entry.status !== 'ok') {
+      count.failed!++;
+      if (typeof entry.status === 'string' && FAILURE_CODE.test(entry.status)) count.failedWith = entry.status;
+      continue;
+    }
     // A base64 entry (bytes that are not UTF-8) is kept but cannot be counted.
     let onEntries;
     try { onEntries = observe?.entries(key); } catch { /* Counting is independent of diagnostics. */ }

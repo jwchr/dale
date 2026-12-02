@@ -136,9 +136,9 @@ describe('BUSDV2 private raw archive', () => {
     const h = harness();
     for (const method of ['getVehicleLocations', 'getBusDV', 'getLocations', 'getBusRoutes']) h.answers[method] = () => new Response('', { status: 503 });
     const r = result(await h.run());
-    // Two vehicle calls (BUS and one light rail mode), eight daily lists and the Port Authority board.
-    expect(entries(r)).toHaveLength(11);
-    expect(r.failures).toHaveLength(11);
+    // Two vehicle calls (BUS and one light rail mode), the one extra BUS ask, eight daily lists and the Port Authority board.
+    expect(entries(r)).toHaveLength(12);
+    expect(r.failures).toHaveLength(12);
     expect(entries(r).every(e => e.status === 'http-error')).toBe(true);
   });
 
@@ -453,6 +453,70 @@ describe('BUSDV2 private raw archive', () => {
     expect(refused.length).toBe(entries(r).length);
     expect(r.responses.filter(v => String(v.feed) === 'busdv-getLocations')).toHaveLength(1);
     expect(r.failures.filter(f => f.code === 'rate-limited').length).toBe(refused.length);
+  });
+
+  describe('one more ask for a failed BUS vehicle call (Jeff via the Control Center, Dec 2, 2026)', () => {
+    const busCalls = (h: ReturnType<typeof harness>) => h.calls.filter(c => c.method === 'getVehicleLocations' && c.fields.mode === 'BUS');
+    const spent = (h: ReturnType<typeof harness>) => Object.values(h.state.budget.hours).reduce((x, y) => x + y, 0);
+
+    it.each([
+      ['a server error', () => new Response('upstream details', { status: 503 }), 'http-error'],
+      ['a dropped connection', () => { throw new Error('socket closed'); }, 'network-error'],
+    ] as const)('asks once more after %s, keeps both answers and the alert, and counts the extra call', async (_, first, code) => {
+      const h = harness(); let n = 0;
+      h.answers.getVehicleLocations = c => c.fields.mode === 'BUS' && n++ === 0 ? first() : Response.json([{ VehicleID: '1' }]);
+      const r = result(await h.run());
+      expect(busCalls(h)).toHaveLength(2);
+      expect(busCalls(h)[1]!.fields).toEqual(busCalls(h)[0]!.fields);
+      expect(entries(r).filter(e => e.method === 'getVehicleLocations' && e.mode === 'BUS').map(e => e.status)).toEqual([code, 'ok']);
+      expect(r.failures).toEqual([expect.objectContaining({ feed: 'busdv-getVehicleLocations', mode: 'BUS', code })]);
+      expect(h.state.coverage?.BUS).toBeDefined();
+      expect(spent(h)).toBe(h.calls.length);
+    });
+
+    it('asks only once more, even when the second ask fails too', async () => {
+      const h = harness(); h.answers.getVehicleLocations = c => c.fields.mode === 'BUS' ? new Response('', { status: 502 }) : Response.json([]);
+      const r = result(await h.run());
+      expect(busCalls(h)).toHaveLength(2);
+      expect(r.failures.filter(f => f.mode === 'BUS').map(f => f.code)).toEqual(['http-error', 'http-error']);
+      expect(spent(h)).toBe(h.calls.length);
+    });
+
+    it.each([
+      ['a refused token', () => new Response('', { status: 401 })],
+      ['a rate limit', () => new Response('', { status: 429 })],
+      ['a bad answer', () => Response.json({ errorMessage: 'Synthetic server problem' })],
+    ])('never asks again after %s', async (_, first) => {
+      const h = harness(); h.answers.getVehicleLocations = c => c.fields.mode === 'BUS' ? first() : Response.json([]);
+      result(await h.run());
+      expect(busCalls(h)).toHaveLength(1);
+      expect(spent(h)).toBe(h.calls.length);
+    });
+
+    it('never asks again for a light rail mode', async () => {
+      const h = harness(); h.answers.getVehicleLocations = c => c.fields.mode === 'BUS' ? Response.json([]) : new Response('', { status: 503 });
+      result(await h.run());
+      expect(h.calls.filter(c => c.method === 'getVehicleLocations')).toHaveLength(2);
+    });
+
+    it('never asks again once the 12 second start window has closed', async () => {
+      const h = harness();
+      h.answers.getVehicleLocations = c => { if (c.fields.mode === 'BUS') { h.time(NOW + 12_000); return new Response('', { status: 503 }); } return Response.json([]); };
+      result(await h.run());
+      expect(busCalls(h)).toHaveLength(1);
+      expect(spent(h)).toBe(h.calls.length);
+    });
+
+    it('never asks again when the extra call would pass the request ceiling', async () => {
+      const h = harness(); h.answers.getVehicleLocations = c => c.fields.mode === 'BUS' ? new Response('', { status: 503 }) : Response.json([]);
+      const a = h.archive(), plan = a.prepare(NOW);
+      if (!plan || typeof plan === 'string') throw new Error('poll refused');
+      // Fill the rest of the rolling day once this poll's calls are reserved.
+      const hour = String(Math.floor(NOW / HOUR));
+      h.state.budget.hours[String(Number(hour) - 1)] = BUSDV_REQUEST_LIMIT - Object.values(h.state.budget.hours).reduce((x, y) => x + y, 0);
+      await a.collect(plan);
+      expect(busCalls(h)).toHaveLength(1);
+    });
   });
 
   it('starts nothing 12 seconds into its turn, so a slow NJ Transit cannot hold the live bus poll', async () => {
