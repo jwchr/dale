@@ -15,6 +15,20 @@ export const VEHICLE_MODES = ['BUS', 'NLR', 'HBLR', 'RL'] as const;
 // miles or km it reaches even farther. /v1/collection busDvCoverage shows whether it really covers the state.
 export const STATEWIDE_RADIUS = '528000';
 const FEET_PER_MILE = 5280;
+/** Where each vehicle call looks. BUS stays statewide. Each light rail mode is asked only around its own line, because
+ *  NJ Transit answers every mode with every bus inside the radius: at rush hour on Dec 1 and 2, 2026 each light rail call
+ *  was the whole statewide list again (about 8,000 rows, the same size as BUS) and ran out of the turn, "timed-out" on
+ *  most polls from about 7 AM ET (status events and busDvCoverage). BUS already holds every bus statewide, so nothing is
+ *  lost. Centers sit between each line's end stations; each radius reaches past both ends with a few miles to spare. */
+export const VEHICLE_AREAS: Record<Mode, { lat: string; lon: string; radius: string }> = {
+  BUS: { lat: '40.2', lon: '-74.6', radius: STATEWIDE_RADIUS },
+  // Hudson-Bergen: Bayonne 8th Street to Tonnelle Avenue, Hoboken and West Side Avenue all within about 6 miles.
+  HBLR: { lat: '40.725', lon: '-74.07', radius: String(8 * FEET_PER_MILE) },
+  // Newark: Newark Penn to Grove Street (Bloomfield) and Broad Street, all within about 3 miles.
+  NLR: { lat: '40.76', lon: '-74.18', radius: String(5 * FEET_PER_MILE) },
+  // River Line: Trenton to Camden, each end about 14 miles from the center.
+  RL: { lat: '40.08', lon: '-74.94', radius: String(18 * FEET_PER_MILE) },
+};
 export const BUSDV_FEEDS = ['busdv-poll', 'busdv-getLocations', 'busdv-getBusRoutes'] as const;
 const BOARD_TARGET_MS = 15 * 60_000, TOKEN_AGE_MS = 23 * HOUR;
 const BOARD_MAX_BYTES = 2 * 1024 * 1024, OTHER_MAX_BYTES = 8 * 1024 * 1024;
@@ -104,7 +118,7 @@ export function pabtGateRows(bytes: Uint8Array): Omit<PabtBoard, 'at'> | undefin
 /** The three DVTrip fields getTripStops takes, copied exactly as the board sent them. */
 export interface TripRef { timing_point_id: string; sched_dep_time: string; internal_trip_number: string }
 const tripKey = (t: TripRef) => `${t.timing_point_id}|${t.sched_dep_time}|${t.internal_trip_number}`;
-/** How far one mode's last good vehicle answer reached: shows whether the statewide radius covers the state. */
+/** How far one mode's last good vehicle answer reached: for BUS, whether the statewide radius covers the state. */
 export interface BusDvCoverage {
   /** vehicles counts each VehicleID once; rows is every record sent. NJ Transit repeated some vehicles on Nov 26 to 28,
    *  sent each once from about 1:54 AM ET Nov 29, and since about 12:10 AM ET Nov 30 sends every vehicle about five times
@@ -352,10 +366,10 @@ export class BusDvArchive {
     const counts = Object.values(s.budget.hours);
     if (counts.some(n => !Number.isSafeInteger(n) || n < 0)) return s.reason = 'request-ceiling';
     const remaining = BUSDV_REQUEST_LIMIT - counts.reduce((a, b) => a + b, 0);
-    // One light rail mode a poll, in turn (NLR, HBLR, RL), each about every third poll. All three answer with the whole
-    // statewide BUS list (about 1.7 MB each at rush hour), so four such downloads stopped fitting in the 12 s start
-    // window: from about 10:45Z Dec 1 HBLR and RL timed out on every poll (Control Center R2 check). The older
-    // rule skipped only modes whose answer matched BUS exactly, which stopped matching once the answers came seconds apart.
+    // One light rail mode a poll, in turn (NLR, HBLR, RL), each about every third poll. Asked statewide, all three
+    // answered with the whole BUS list (about 1.7 MB each at rush hour) and timed out (Dec 1 and 2), so each now asks
+    // only around its own line (VEHICLE_AREAS). The older rule skipped only modes whose answer matched BUS exactly,
+    // which stopped matching once the answers came seconds apart.
     const railModes = VEHICLE_MODES.filter(mode => mode !== 'BUS');
     const railAsk = railModes[(s.railTurn ?? 0) % railModes.length]!;
     const requests: Request[] = (['BUS', railAsk] as const).map(mode => ({ method: 'getVehicleLocations', mode }));
@@ -496,7 +510,7 @@ export class BusDvArchive {
         }
         const fields: Record<string, string> = { token };
         if (r.mode) fields.mode = r.mode;
-        if (r.method === 'getVehicleLocations') Object.assign(fields, { lat: '40.2', lon: '-74.6', radius: STATEWIDE_RADIUS });
+        if (r.method === 'getVehicleLocations') Object.assign(fields, VEHICLE_AREAS[r.mode!]);
         // Blank means all; not checked against a live answer.
         if (r.method === 'getBusDV') Object.assign(fields, { stop: r.stop!, direction: '', route: '', IP: '', minutesRequested: '', maxVariants: '', sortMode: '' });
         if (r.method === 'getTripStops') Object.assign(fields, r.trip!);

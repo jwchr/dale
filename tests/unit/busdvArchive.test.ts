@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { boardLocations, BusDvArchive, BUSDV_FEEDS, BUSDV_REQUEST_LIMIT, STATEWIDE_RADIUS, VEHICLE_MODES,
+import { boardLocations, BusDvArchive, BUSDV_FEEDS, BUSDV_REQUEST_LIMIT, STATEWIDE_RADIUS, VEHICLE_AREAS, VEHICLE_MODES,
   TRIP_STOPS_PER_HOUR, busDvCoverage, busDvCoverageStatus, busDvLocationCodes, busDvTripRefs, newBusDvState,
   pabtGateRows, PABT_BYTES_MAX, PABT_GATE_MS, PABT_ROWS_MAX, type BusDvPlan, type PabtBoard, type BusDvState } from '../../worker/busdv-archive';
 import { HISTORY_INTERVAL_MS } from '../../worker/history-journal';
@@ -97,6 +97,11 @@ describe('BUSDV2 private raw archive', () => {
       expect(select('getVehicleLocations')[0]!.fields).toEqual({ token: TOKEN, mode: 'BUS', lat: '40.2', lon: '-74.6', radius: STATEWIDE_RADIUS });
       // 100 miles in feet: a radius of 200 returned no vehicles live (Nov 26, 2026), so the unit is likely feet.
       expect(STATEWIDE_RADIUS).toBe('528000');
+      // Each light rail call asks only around its own line, so it is not the whole statewide list again.
+      for (const mode of railModes) for (const c of select('getVehicleLocations').filter(v => v.fields.mode === mode)) {
+        expect(c.fields).toEqual({ token: TOKEN, mode, ...VEHICLE_AREAS[mode] });
+        expect(Number(c.fields.radius)).toBeLessThan(Number(STATEWIDE_RADIUS) / 5);
+      }
     }, 60_000);
 
   it('preserves UTF-8 including BOM, whitespace, non-UTF-8 bytes, and exact labeled daily bytes', async () => {
@@ -553,6 +558,27 @@ describe('BUSDV2 private raw archive', () => {
     const boards = entries(r).filter(e => e.method === 'getBusDV').map(e => [e.stop, e.status]);
     expect(boards).toEqual([['N1', 'ok'], ['N2', 'timed-out'], ['N3', 'timed-out']]); // N2 never started inside the window
     expect(boardLocations(h.state)[h.state.cursor]).toBe('N2');
+  });
+
+  it('each light rail area reaches both end stations of its line', () => {
+    // End and outlying stations from NJGIN "Light Rail Stations of NJT" (services1.arcgis.com/ze0XBzU1FXj94DJq,
+    // checked Dec 2, 2026; rounded to 4 places). Straight-line reach is right
+    // here because the radius is a straight-line search circle, not a trip.
+    const stations: Record<'HBLR' | 'NLR' | 'RL', [number, number][]> = {
+      HBLR: [[40.6543, -74.1289], [40.7873, -74.0313], [40.7341, -74.0292], [40.7146, -74.0876]],
+      NLR: [[40.7349, -74.1635], [40.7805, -74.188], [40.7472, -74.1715]],
+      RL: [[40.2184, -74.7551], [39.9409, -75.1285]],
+    };
+    const miles = (a: [number, number], b: [number, number]) => {
+      const r = Math.PI / 180, dLat = (b[0] - a[0]) * r, dLon = (b[1] - a[1]) * r;
+      const h = Math.sin(dLat / 2) ** 2 + Math.cos(a[0] * r) * Math.cos(b[0] * r) * Math.sin(dLon / 2) ** 2;
+      return 3958.8 * 2 * Math.asin(Math.sqrt(h));
+    };
+    for (const [mode, points] of Object.entries(stations) as ['HBLR' | 'NLR' | 'RL', [number, number][]][]) {
+      const a = VEHICLE_AREAS[mode], center: [number, number] = [Number(a.lat), Number(a.lon)];
+      const reach = Number(a.radius) / 5280;
+      for (const p of points) expect(miles(center, p), `${mode} ${p}`).toBeLessThan(reach - 1);
+    }
   });
 
   describe('vehicle coverage on the status page (statewide radius check)', () => {
