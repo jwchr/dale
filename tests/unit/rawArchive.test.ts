@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HistoryArchive, type HistoryBucket } from '../../worker/history-archive';
 import { reserveRequests, type RequestBudget } from '../../worker/request-budget';
 import { HistoryJournal, historyContextKey, type HistoryStorage } from '../../worker/history-journal';
-import { RawArchive, newRawArchiveState, type RawArchiveState, type RawCheckPoll, type RawResponse } from '../../worker/raw-archive';
+import { RawArchive, errorCode, newRawArchiveState, type RawArchiveState, type RawCheckPoll, type RawResponse } from '../../worker/raw-archive';
 import { REGION_COUNTIES } from '../../worker/region-raw';
 import { createFeedClass } from '../../worker/service';
 import * as dataChecks from '../../worker/data-checks';
@@ -419,6 +419,29 @@ describe('private as-received raw archives', () => {
     expect(h.checkpoints).toBe(plain.checkpoints + 1);
     await h.raw.capture([input(NOW + 30_000)], NOW + 30_000, []);
     expect(h.raw.status()).toMatchObject({ pending: 0, missing: 0 });
+  });
+  it('names each save error by step and fixed code, never by its text', async () => {
+    const h = await harness(); h.failOnce('.pb.gz');
+    await h.raw.capture([input()], NOW, []);
+    const at = new Date(NOW).toISOString();
+    expect(h.raw.status().errors).toEqual({ 'first-try:other-Error': { n: 1, first: at, last: at } });
+    h.fail('.manifest.json');
+    await h.raw.capture([input(NOW + 30_000)], NOW + 30_000, []);
+    expect(h.raw.status().errors['manifest:other-Error']).toMatchObject({ n: 1, last: new Date(NOW + 30_000).toISOString() });
+    expect(JSON.stringify(h.raw.status().errors)).not.toContain('synthetic');
+  });
+  it.each([
+    [new Error('put: We encountered an internal error. Please try again. (10001)'), 'r2-10001'],
+    [new Error('raw-timeout'), 'raw-timeout'], [new Error('Network connection lost.'), 'network-lost'],
+    [new TypeError('fetch failed at https://example.test/secret'), 'other-TypeError'], ['plain string', 'other'],
+  ])('gives %s the fixed code %s', (error, code) => { expect(errorCode(error)).toBe(code); });
+  it('counts error kinds past the table size as overflow', async () => {
+    const h = await harness(); h.fail('.pb.gz');
+    const state = (h.raw as unknown as { state: RawArchiveState }).state;
+    state.errors = Object.fromEntries(Array.from({ length: 40 }, (_, n) => ['x:' + n, { n: 1, first: '', last: '' }]));
+    await h.raw.capture([input()], NOW, []);
+    expect(h.raw.status().errors.overflow!.n).toBeGreaterThanOrEqual(1);
+    expect(Object.keys(h.raw.status().errors)).toHaveLength(41);
   });
   it('retries a late-answering original without writing it twice', async () => {
     const h = await harness(); h.ambiguous(1);

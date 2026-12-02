@@ -62,6 +62,8 @@ export interface RawArchiveState {
    *  feed open. Each keeps its whole manifest (the only copy until it is in R2) and is retried once an
    *  hour; none is ever dropped, so at STUCK_KEPT the next one stays pending (CodeRabbit, #321).
    *  The R2 originals are never touched. */
+  /** Save errors by step and fixed code, so a Cloudflare R2 failure can be named (Jeff, Dec 2, 2026). */
+  errors?: Record<string, { n: number; first: string; last: string }>;
   stuck?: Pending[]; stuckCount?: number; stuckRecovered?: number; retrySaved?: number; stuckTriedAt?: number;
 }
 export const newRawArchiveState = (): RawArchiveState => ({ v: 1, credit: { bytes: 0, a: 0, b: 0, writes: 0, day: '' },
@@ -84,6 +86,21 @@ export const startRailBudgetRetry = (state: RawArchiveState | undefined, now: nu
 };
 const ledgerKey = (ledger: Ledger) => `raw/v1/${ledger.hour.slice(0, 10)}/ledgers/${ledger.hour.slice(11)}.json`;
 
+const ERROR_KINDS_KEPT = 40;
+/** A fixed code for a save error: our own raw-* codes, an R2 error number, or one of a few known
+ *  Cloudflare messages. Never the error text itself, so nothing upstream reaches the status page. */
+export function errorCode(error: unknown): string {
+  const message = error instanceof Error ? error.message : '';
+  if (/^raw-[a-z]+$/.test(message)) return message;
+  const code = /\((\d{5})\)/.exec(message)?.[1];
+  if (code) return 'r2-' + code;
+  if (/network connection lost/i.test(message)) return 'network-lost';
+  if (/internal error/i.test(message)) return 'internal-error';
+  if (/too many|rate limit/i.test(message)) return 'rate-limited';
+  if (/timed? ?out/i.test(message)) return 'timeout';
+  const name = error instanceof Error ? error.name : '';
+  return /^[A-Za-z]{1,24}$/.test(name) ? 'other-' + name : 'other';
+}
 async function bounded<T>(task: Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try { return await Promise.race([task, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('raw-timeout')), 12_000); })]); }
@@ -176,6 +193,7 @@ export class RawArchive {
   private async putOriginal(key: string, gzip: Uint8Array<ArrayBuffer>, gzipSum: ArrayBuffer, now: number) {
     // A failure counts once, in the caller's catch, whether or not the retry runs.
     try { await this.put(key, gzip, 'application/gzip', gzipSum); return; } catch (error) {
+      this.noteError('first-try', error, now);
       if (!this.credit(0, 1, 1, now)) throw error;
     }
     // The retry's debit is saved before its R2 calls, so a restart cannot spend the same credit twice
@@ -214,13 +232,21 @@ export class RawArchive {
         this.state.stuckRecovered = (this.state.stuckRecovered ?? 0) + 1;
       }
       stuck.shift();
-    } catch { this.state.failures++; stuck.push(stuck.shift()!); }
+    } catch (error) { this.state.failures++; this.noteError('stuck', error, now); stuck.push(stuck.shift()!); }
     await this.checkpoint();
+  }
+  /** Counts each save error by step and fixed code, with its first and last time; a full table counts the rest as overflow. */
+  private noteError(step: string, error: unknown, now: number) {
+    const errors = this.state.errors ??= {}, at = new Date(now).toISOString();
+    let kind = step + ':' + errorCode(error);
+    if (!errors[kind] && Object.keys(errors).length >= ERROR_KINDS_KEPT) kind = 'overflow';
+    const entry = errors[kind] ??= { n: 0, first: at, last: at };
+    entry.n++; entry.last = at;
   }
   /** Only safe totals leave the private checkpoint. Hashes, keys and bodies stay private. */
   status() {
     return { configured: true, reason: this.state.reason, failures: this.state.failures, sourceErrors: this.state.sourceErrors ?? 0, missing: this.state.missing,
-      blockedSecrets: this.state.blockedSecrets, pending: this.state.pending.length, stuck: this.state.stuck?.length ?? 0, stuckRecovered: this.state.stuckRecovered ?? 0, retrySaved: this.state.retrySaved ?? 0,
+      blockedSecrets: this.state.blockedSecrets, pending: this.state.pending.length, stuck: this.state.stuck?.length ?? 0, stuckRecovered: this.state.stuckRecovered ?? 0, retrySaved: this.state.retrySaved ?? 0, errors: this.state.errors ?? {},
       hoursUTC: Object.values(this.state.ledgers), records: this.state.records ?? {} };
   }
   /** Fixed codes only, never upstream error text. Oversized streams have no saved/truncated original. */
@@ -302,7 +328,7 @@ export class RawArchive {
               ? decodeFeed(response.sourceBytes).entities ?? [] : feedInfo.entities);
           }
         } catch { /* Diagnostics never reject an original. */ }
-      } catch { this.state.failures++; }
+      } catch (error) { this.state.failures++; this.noteError('prepare', error, now); }
     }
     // Recovery runs first and buys no new bytes: each original's manifest was reserved when it
     // was prepared, so a full raw byte budget can never strand a receipt without its manifest.
@@ -318,8 +344,8 @@ export class RawArchive {
           await this.verifyObject(object, item.manifest.gzipBytes, item.manifest.gzipSHA256);
           await this.put(item.key + '.manifest.json', encode(JSON.stringify(item.manifest)), 'application/json');
           this.acknowledge(item);
-        } catch {
-          this.state.failures++;
+        } catch (error) {
+          this.state.failures++; this.noteError('recover', error, now);
           const stuck = this.state.stuck ??= [];
           if (now - item.manifest.receivedAt > STUCK_MS && stuck.length < STUCK_KEPT) {
             // This failure counts as the list's first try, so it is not tried again this same poll (Neon Nov26 h).
@@ -376,7 +402,7 @@ export class RawArchive {
       try {
         await this.put(ledgerKey(ledger), encode(JSON.stringify(ledger)), 'application/json');
         delete this.state.ledgers[h];
-      } catch { this.state.failures++; }
+      } catch (error) { this.state.failures++; this.noteError('ledger', error, now); }
     }
     if (prepared.length && !admitted) {
       this.state.reason = this.state.pending.length || this.state.failures > failuresBefore ? 'archive-error' : this.state.reason;
@@ -385,11 +411,13 @@ export class RawArchive {
     // A few at a time: Cloudflare queues calls past six open connections, and a queued put could time out
     // before it starts (Neon DEEP Nov 26, B1-1). Each original still goes before its manifest.
     await inPool(prepared, UPLOAD_CONNECTIONS, async ({ item, gzip, gzipSum }) => {
+      let step = 'original';
       try {
         await this.putOriginal(item.key, gzip, gzipSum, now);
+        step = 'manifest';
         await this.put(item.key + '.manifest.json', encode(JSON.stringify(item.manifest)), 'application/json');
         this.acknowledge(item);
-      } catch { this.state.failures++; }
+      } catch (error) { this.state.failures++; this.noteError(step, error, now); }
     });
     // A capture that saved nothing new has not shown the budget is back: keep a budget stop, so rail still
     // waits its hour instead of polling every minute while every fetch fails or repeats (Neon Nov24 d, #278).
