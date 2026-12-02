@@ -51,6 +51,8 @@ for (const lang of ['en', 'es'] as const) test(`bus check shows a live bus, its 
   await expect(hero).toHaveAttribute('data-alive', 'true');
   await expect(check.getByRole('img', { name: en ? 'Live: NJ Transit GPS is reporting' : 'En vivo: el GPS de NJ Transit está reportando' })).toBeVisible();
   await expect(hero.locator('.bus-check-big')).toHaveText(en ? '4 min away' : 'A 4 min');
+  // Neon Dec02 a: the countdown names its source and age.
+  await expect(hero).toContainText(en ? /Time from NJ Transit's prediction · \d+ seconds ago/ : /Hora del pronóstico de NJ Transit · hace \d+ segundos/);
   await expect(hero.locator('.bus-check-miles')).toHaveText(en ? /^\d+\.\d mi by road$/ : /^\d+\.\d mi por carretera$/);
   await expect(hero.locator('.bus-check-gps')).toHaveText(en ? 'GPS live · 12 seconds ago' : 'GPS en vivo · hace 12 segundos');
   // One fix is not a speed: never guess.
@@ -62,7 +64,7 @@ for (const lang of ['en', 'es'] as const) test(`bus check shows a live bus, its 
   await expect(check.locator('.bus-check-speed .bus-check-num').first()).toHaveText(/^\d+ mph/);
   await expect(check.locator('.bus-check-speed .bus-check-num').nth(1)).toHaveText(en ? 'Measuring…' : 'Midiendo…'); // average needs 2 min
   await expect(page.getByRole('button', { name: en ? 'Lock onto this bus' : 'Seguir este autobús', exact: true })).toBeVisible();
-  await expect(check.locator('.bus-check-map')).toContainText(en ? 'Your bus' : 'Su autobús');
+  await expect(check.locator('.bus-check-map')).toContainText(en ? 'Your bus' : 'Tu autobús');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect((await new AxeBuilder({ page }).include('.bus-check').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations).toEqual([]);
   await check.screenshot({ path: `test-results/bus-check-live-${lang}.png` });
@@ -74,7 +76,7 @@ for (const lang of ['en', 'es'] as const) test(`bus check shows a live bus, its 
   await expect(hero.locator('.bus-check-gps')).toHaveText(en ? 'No GPS for 4 min' : 'Sin GPS por 4 min');
   await expect(check.locator('.bus-check-speed')).toHaveCount(0);
   await expect(hero.locator('.bus-check-miles')).toHaveCount(0);
-  await expect(check.locator('.bus-check-map')).not.toContainText(en ? 'Your bus' : 'Su autobús');
+  await expect(check.locator('.bus-check-map')).not.toContainText(en ? 'Your bus' : 'Tu autobús');
   await check.screenshot({ path: `test-results/bus-check-quiet-${lang}.png` });
 
   // Everything else is one tap away.
@@ -84,6 +86,12 @@ for (const lang of ['en', 'es'] as const) test(`bus check shows a live bus, its 
   await more.click();
   await expect(more).toHaveAttribute('aria-expanded', 'true');
   await expect(page.locator('#departure-more')).toBeVisible();
+
+  // Neon Dec02 a: once locked, the lock panel owns the live map and past trips, so the bus check shows neither.
+  await expect(check.locator('.bus-check-map')).toHaveCount(1);
+  await page.getByRole('button', { name: en ? 'Lock onto this bus' : 'Seguir este autobús', exact: true }).click();
+  await expect(check.locator('.bus-check-map')).toHaveCount(0);
+  await expect(check.locator('.bus-check-hist')).toHaveCount(0);
 });
 
 test('a bus NJ Transit says already passed the stop never shows as alive, even with fresh GPS', async ({ page }) => {

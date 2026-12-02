@@ -1520,7 +1520,7 @@ function DepartureDetail({ ctx, dep, leg, pastReports, busSession, anotherLock, 
     <section>
       <BusCheck ds={ds} dep={dep} toStopId={leg.toStopId} lang={ctx.lang} t={t} now={ctx.now} api={LIVE_API}
         routeBadge={<RouteBadge ds={ds} routeId={dep.route.id} />} place={stopName(leg.toStopId)} stopName={stopName(dep.pattern.stopIds[dep.stopIndex]!)}
-        lock={busSession ? undefined : { another: anotherLock, onLock }} />
+        lock={busSession ? undefined : { another: anotherLock, onLock }} locked={!!busSession} />
       {alightNote && <p className="warn small" role="note">{alightNote}</p>}
       {ds.meta.transcribed && isNjtHoliday(dep.serviceDate) && <p className="warn small" role="note">{t.holidayOn}</p>}
       {clockChange && <p className="warn small" role="note">{clockChange === 'back' ? t.clockBackTrip : t.clockAheadTrip}</p>}

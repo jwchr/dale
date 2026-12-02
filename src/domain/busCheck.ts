@@ -38,11 +38,9 @@ export function roadSpeeds(samples: readonly RoadSample[], now: number, maxAgeMs
   const last = samples[samples.length - 1];
   if (!last || now - last.observedAt > maxAgeMs) return {};
   const out: RoadSpeeds = {};
-  const before = samples[samples.length - 2];
-  if (before) {
-    const gap = last.observedAt - before.observedAt;
-    if (gap >= MIN_GAP_MS && gap <= MAX_GAP_MS) { const v = mph(before, last); if (v !== undefined) out.nowMph = v; }
-  }
+  // The newest earlier fix far enough back to measure (fixes a few seconds apart are skipped, not a reason to stop).
+  const before = [...samples.slice(0, -1)].reverse().find(s => last.observedAt - s.observedAt >= MIN_GAP_MS);
+  if (before && last.observedAt - before.observedAt <= MAX_GAP_MS) { const v = mph(before, last); if (v !== undefined) out.nowMph = v; }
   const first = samples.find(s => last.observedAt - s.observedAt <= SPEED_WINDOW_MS);
   if (first && last.observedAt - first.observedAt >= MIN_AVERAGE_MS) {
     const v = mph(first, last);

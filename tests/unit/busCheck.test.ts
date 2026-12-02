@@ -17,6 +17,11 @@ describe('road speed from official GPS', () => {
     expect(speeds.averageMinutes).toBe(5);
   });
 
+  it('measures speed now from an older fix when the two newest are only seconds apart (Neon Dec02 a)', () => {
+    const list = build([at(0, 2), at(30, 1.9), at(35, 1.89)]);
+    expect(roadSpeeds(list, T0 + 40_000).nowMph).toBe(11); // 0.11 mi in 35 s
+  });
+
   it('shows nothing once the newest fix is older than two minutes, so an old speed never shows', () => {
     const list = build([at(0, 3), at(60, 2.75), at(180, 2.25)]);
     expect(roadSpeeds(list, T0 + 180_000 + 120_000).averageMph).toBe(15); // 0.75 mi in 180 s

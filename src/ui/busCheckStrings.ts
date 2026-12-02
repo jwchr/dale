@@ -11,6 +11,7 @@ const en = {
   coming: 'Coming',
   byRoad: (miles: string) => `${miles} mi by road`,
   gpsLive: (sec: number) => `GPS live · ${sec} seconds ago`,
+  predicted: (sec: number) => `Time from NJ Transit's prediction · ${sec} seconds ago`,
   noGpsFor: (min: number) => (min < 1 ? 'No GPS for under a minute' : `No GPS for ${min} min`),
   noGpsYet: 'No GPS from this bus yet',
   checking: 'Checking NJ Transit…',
@@ -50,13 +51,14 @@ export type BusCheckStrings = typeof en;
 const es: BusCheckStrings = {
   heading: 'Revisar el autobús',
   toward: (place) => `Hacia ${place}`,
-  yourStop: (name) => `Su parada: ${name}`,
+  yourStop: (name) => `Tu parada: ${name}`,
   away: (min) => (min < 1 ? 'Llega ahora' : `A ${min} min`),
   scheduledAt: (time) => `Horario: ${time}`,
   late: (min) => (min >= 1 ? `En camino · unos ${min} min tarde` : min <= -1 ? `En camino · unos ${-min} min antes` : 'En camino · a tiempo'),
   coming: 'En camino',
   byRoad: (miles) => `${miles} mi por carretera`,
   gpsLive: (sec) => `GPS en vivo · hace ${sec} segundos`,
+  predicted: (sec) => `Hora del pronóstico de NJ Transit · hace ${sec} segundos`,
   noGpsFor: (min) => (min < 1 ? 'Sin GPS por menos de un minuto' : `Sin GPS por ${min} min`),
   noGpsYet: 'Todavía no hay GPS de este autobús',
   checking: 'Consultando a NJ Transit…',
@@ -87,9 +89,9 @@ const es: BusCheckStrings = {
   band: { onTime: '0-5 min tarde', five: '5-10 min', ten: '10-15 min', fifteen: '15+ min tarde' },
   more: 'Más detalles',
   less: 'Menos detalles',
-  mapYourBus: 'Su autobús',
-  mapYourStop: 'Su parada',
-  mapFailed: 'El mapa no puede cargarse ahora. Las horas y el GPS de arriba siguen funcionando. Cierre y vuelva a abrir Dale para intentar de nuevo el mapa.',
+  mapYourBus: 'Tu autobús',
+  mapYourStop: 'Tu parada',
+  mapFailed: 'El mapa no puede cargarse ahora. Las horas y el GPS de arriba siguen funcionando. Cierra y vuelve a abrir Dale para intentar de nuevo el mapa.',
 };
 
 export const busCheckStrings: Record<'en' | 'es', BusCheckStrings> = { en, es };

@@ -39,6 +39,8 @@ export default function RouteMap({ stops, bus, you, dark, label, failedText, tex
   const [failed, setFailed] = useState(false);
   const [view, setView] = useState<'bus' | 'route' | 'manual'>(bus && !simple ? 'bus' : 'route');
   const following = useRef(!simple);
+  /** Bus check: frame the bus and the rider's stop once, when GPS first arrives, unless the rider has moved the map. */
+  const framedBus = useRef(!!bus);
   const drawn = useRef({ stops: '', bus: '', you: '' });
   const camera = useRef<{ center: [number, number]; zoom: number } | undefined>(undefined);
   const el = useRef<HTMLElement>(null);
@@ -102,12 +104,13 @@ export default function RouteMap({ stops, bus, you, dark, label, failedText, tex
     m.on('webglcontextlost', () => setFailed(true));
     m.touchZoomRotate.disableRotation();
     m.addControl(new NavigationControl({ showCompass: false }), 'top-right');
-    const userMoved = () => { following.current = false; setView('manual'); };
+    const userMoved = () => { following.current = false; framedBus.current = true; setView('manual'); };
     m.on('dragstart', userMoved);
     m.on('zoomstart', e => { if (e.originalEvent) userMoved(); });
     m.on('style.load', () => {
       styleLoaded = true;
       if (following.current && latest.current.bus) { followBus(m, latest.current.bus, latest.current.stops, Math.max(13.5, m.getZoom())); setView('bus'); }
+      if (simple) frameBusAndStop(m);
       m.addSource('route', { type: 'geojson', data: routeData(latest.current.stops) });
       m.addSource('stops', { type: 'geojson', data: stopData(latest.current.stops) });
       m.addSource('bus', { type: 'geojson', data: busData(latest.current.bus) });
@@ -158,7 +161,15 @@ export default function RouteMap({ stops, bus, you, dark, label, failedText, tex
     if (busChanged) { (m.getSource('bus') as GeoJSONSource | undefined)?.setData(busData(bus)); drawn.current.bus = busKey; }
     // Passing a stop changes which stops lie ahead, so re-aim the lead even if the bus has not moved.
     if ((stopsChanged || busChanged) && following.current && bus) { followBus(m, bus, stops, Math.max(13.5, m.getZoom())); setView('bus'); }
-  }, [stops, bus, you]);
+    if (simple && busChanged) frameBusAndStop(m);
+  }, [stops, bus, you]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function frameBusAndStop(m: MapLibreMap) {
+    const { bus: b, stops: list } = latest.current, mine = list.find(s => s.state === 'next');
+    if (framedBus.current || !b || !mine) return;
+    framedBus.current = true;
+    m.fitBounds([[Math.min(b.lon, mine.lon), Math.min(b.lat, mine.lat)], [Math.max(b.lon, mine.lon), Math.max(b.lat, mine.lat)]], { padding: 36, maxZoom: 14, duration: 0 });
+  }
 
   // A labelled region, not an image: it holds the zoom buttons and the attribution link.
   if (failed) return <p className="warn small" role="note">{failedText}</p>;
