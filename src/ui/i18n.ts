@@ -46,6 +46,7 @@ const en = {
   tour: tourStrings.en,
   confidence: confidenceStrings.en,
   appTagline: 'When you ride NJ Transit, you need all the help you can get!',
+  gpsSimulated: 'GPS simulated',
   demoBanner: 'Demo data: invented stops, times and gates. Do not use it to catch a real bus.',
   leaveDemo: 'Leave the demo',
   unknownStop: 'a stop not in this schedule',
@@ -65,7 +66,7 @@ const en = {
     `Typed in from NJ Transit's printed timetable issued ${issued}, not from NJ Transit's data feed. It lists main timepoints only, not every stop, and has no holiday schedules. Check njtransit.com before you rely on it.`,
   routeAndDirection: 'Route and destination',
   variantNotes: {
-    T: 'Turnpike express: runs express between Rt. 46 and Teaneck Rd. in Ridgefield Park and New York via the NJ Turnpike.',
+    T: 'Turnpike Express: runs express between Rt. 46 and Teaneck Rd. in Ridgefield Park and New York via the NJ Turnpike.',
     P: 'Parkway express: runs express between Garden State Parkway exit 165 in Paramus and New York.',
     R: 'Route 4 express: runs express between Teaneck (Rt. 4 at Margaret St.) and New York.',
     RF: 'Runs express from New York to River Edge via Rt. 4, then Oradell Ave. and Forest Ave. to Westwood.',
@@ -73,7 +74,7 @@ const en = {
     FP: 'Marked FP in the printed timetable. Its legend lists F (via Forest Avenue) and P (Parkway express).',
   } as Record<string, string>,
   gatePublished: (g: string, d?: string) => `Gate ${g}${d ? `, door ${d}` : ''}`,
-  gateTurnpikeExpress: 'Turnpike express',
+  gateTurnpikeExpress: 'Turnpike Express',
   gatePublishedNote: (effective: string) =>
     `NJ Transit's printed timetable lists this gate for this kind of trip and time (gate change effective ${effective}). It is a general rule, not a gate posted for this bus.`,
   wrongSideNoDistance: (stop: string) => `Wrong side of the street for this trip. Use ${stop}.`,
@@ -672,6 +673,7 @@ const es: Strings = {
   tour: tourStrings.es,
   confidence: confidenceStrings.es,
   appTagline: '¡Cuando viajas en NJ Transit, necesitas toda la ayuda posible!',
+  gpsSimulated: 'GPS simulado',
   demoBanner: 'Datos de demostración: paradas, horarios y puertas inventados. No los uses para tomar un autobús real.',
   leaveDemo: 'Salir de la demostración',
   unknownStop: 'una parada que no está en este horario',

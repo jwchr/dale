@@ -28,7 +28,7 @@ for (const lang of ['en', 'es'] as const) {
     const justLeft = page.getByRole('button', { name: es ? /^Acaba de salir/ : /^Just left/ });
     await expect(justLeft).toHaveCount(1);
     await expect(justLeft).toContainText(/7:00/);
-    await expect(justLeft).toContainText(es ? 'Programado para haber salido' : 'Scheduled to have left');
+    await expect(justLeft).toContainText(es ? 'hora del horario, sin GPS' : 'schedule time, no GPS');
     if (process.env.CHASE_SHOTS) await page.screenshot({ path: `${process.env.CHASE_SHOTS}/departures-${lang}.png` });
     await justLeft.focus();
     await page.keyboard.press('Enter');

@@ -62,6 +62,14 @@ export function StatusPill({ t, live }: { t: Strings; live: boolean }) {
   </p>;
 }
 
+/** Glowing signal mark on a board whose bus has live NJ Transit GPS right now (the words are read out separately). */
+export function GpsSign() {
+  return <span className="dep-gps" aria-hidden="true">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
+      <circle cx="12" cy="17" r="2" fill="currentColor" /><path d="M8 13a6 6 0 0 1 8 0" /><path d="M5 10a10 10 0 0 1 14 0" /><path d="M2 7a14 14 0 0 1 20 0" />
+    </svg>GPS</span>;
+}
+
 /** The light tile beside each board: the big number and "min" under it (or "Now", "Cancelled"...). */
 export function MinutesTile({ t, minutes, text }: { t: Strings; minutes?: number; text: string }) {
   return minutes !== undefined && minutes > 0

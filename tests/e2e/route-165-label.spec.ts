@@ -29,7 +29,7 @@ for (const lang of ['en', 'es'] as const) for (const split of [true, false]) tes
   const local = rows.filter({ has: page.locator('.gate-service', { hasText: /^165 / }) });
   expect(await express.count()).toBeGreaterThan(0);
   expect(await local.count()).toBeGreaterThan(0);
-  // textContent joins the separate badge and service label into "165Turnpike express".
+  // textContent joins the separate badge and service label into "165Turnpike Express".
   await expect(page.locator('.gate-trip')).not.toContainText('165T', { useInnerText: true });
   for (const size of [100, 200]) {
     await page.addStyleTag({ content: `html { font-size: ${size}% !important; } body { font-size: 1rem !important; }` });

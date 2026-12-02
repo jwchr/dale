@@ -53,7 +53,12 @@ for (const lang of ['en', 'es'] as const) {
     }));
     const s = strings[lang].earlierBuses;
     expect(render(NOW)).toContain(s.justLeft);
-    expect(render(NOW)).toContain(s.scheduledLeft);
+    expect(render(NOW)).toContain(s.noGps);
+    expect(render(NOW)).not.toContain(s.scheduledLeft);
+    expect(render(NOW)).not.toContain(s.chase);
+    expect(renderToStaticMarkup(createElement(EarlierBuses, {
+      ds, stop: '1', routeIds: ['10'], direction: 0, lang, now: NOW, onOpen: () => {}, onChase: () => {},
+    }))).toContain(s.chase);
     expect(render(NOW)).not.toContain(s.title);
     expect(render(Date.parse('2026-11-02T00:02:00-05:00'))).toBe('');
   });
