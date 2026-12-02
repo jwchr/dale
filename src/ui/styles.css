@@ -797,6 +797,7 @@ main { flex: 1; padding-bottom: 24px; }
 .bus-check-measuring { font-size: 1.05rem; font-weight: 600; color: var(--muted); }
 .bus-check-lbl { margin-top: 4px !important; font-size: 0.85rem; color: var(--muted); }
 .bus-check-note { margin-top: 6px !important; font-size: 0.85rem; color: var(--muted); }
+.bus-check-speed + .bus-check-note { padding-inline: 14px; }
 .bus-check-lock { margin-top: 10px; padding: 14px; border-radius: 14px; border: 0; background: var(--bc-green); color: #10261a; font-size: 1.05rem; font-weight: 800; }
 .bus-check-map { margin-top: 14px; }
 .bus-check-key { display: inline-block; width: 0.8em; height: 0.8em; box-sizing: border-box; vertical-align: -1px; margin-left: 4px; }
