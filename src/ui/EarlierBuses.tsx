@@ -3,7 +3,7 @@ import type { BusSession } from '../domain/busLock';
 import { loadEarlierBuses } from '../data/earlierBuses';
 import { earlierBusTrip, parseEarlierQuery, type EarlierAnswer, type EarlierBus, type EarlierTime } from '../domain/earlierBuses';
 import { formatTime12, localYmd } from '../domain/time';
-import { routeLabel } from '../domain/routeDisplay';
+import { isTurnpikeExpress, routeLabel } from '../domain/routeDisplay';
 import { lockableTrips } from '../domain/schedule';
 import { alightableIndex, boardIndex, samePlace } from '../domain/place';
 import type { Dataset, Departure } from '../domain/types';
@@ -69,23 +69,40 @@ function useEarlierBuses({ ds, stop, routeIds, direction, toStop, now, api }: Ea
   };
 }
 
-export function EarlierBuses({ onOpen, ...data }: EarlierData & {
+export function EarlierBuses({ onOpen, onChase, ...data }: EarlierData & {
   onOpen: (selection: EarlierSelection, button: HTMLButtonElement) => void;
+  /** Starts following the bus that just left; absent while another bus is locked. */
+  onChase?: ((dep: Departure, bus: EarlierBus, selection: EarlierSelection) => void) | undefined;
 }) {
   const { ds, stop, routeIds, direction, toStop, lang, now } = data;
-  const s = strings[lang].earlierBuses;
+  const t = strings[lang], s = t.earlierBuses;
   const { rows } = useEarlierBuses(data);
   const newest = rows[0];
+  const today = localYmd(now, ds.meta.timezone);
+  // Chase only a bus that still goes on to the rider's drop-off. Matching uses the service-date pool, so it is cached per date.
+  const dep = useMemo(() => {
+    const d = onChase && newest ? earlierBusTrip(ds, newest, stop, now) : undefined;
+    return d && d.stopIndex !== null && (!toStop || alightableIndex(ds, d.pattern, toStop, d.stopIndex + 1) > d.stopIndex) ? d : undefined;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [!!onChase, newest, ds, stop, toStop, today]);
   if (!newest) return null;
-  const route = routeLabel(newest.route, strings[lang].gateTurnpikeExpress);
-  const at = newest.stop.evidence?.kind === 'gps' ? newest.stop.evidence.at : newest.stop.scheduledAt;
-  return <button type="button" className="just-left" onClick={e => onOpen({ stop, routeIds, direction, toStop }, e.currentTarget)}>
-    <strong>{s.justLeft}</strong>
-    <span>{at === null || newest.stop.evidence?.kind !== 'gps' ? `${route} · ${at === null ? s.unknown : earlierClock(ds, lang, now, at)}`
-      : s.leftYourStop(route, earlierClock(ds, lang, now, at))}</span>
-    <span className="small muted"><EarlierSource bus={newest} ds={ds} lang={lang} now={now} /></span>
-    <span className="just-left-more">{s.seeAll} <span aria-hidden="true">›</span></span>
-  </button>;
+  const selection = { stop, routeIds, direction, toStop };
+  const route = routeLabel(newest.route, t.gateTurnpikeExpress);
+  const gps = newest.stop.evidence?.kind === 'gps' ? newest.stop.evidence : undefined;
+  const at = gps ? gps.at : newest.stop.scheduledAt;
+  return <div className="just-left-card">
+    <button type="button" className="just-left" onClick={e => onOpen(selection, e.currentTarget)}>
+      <span className="just-left-line"><strong>{s.justLeft}</strong>{' '}
+        <span className="just-left-route">{isTurnpikeExpress(newest.route) ? '165' : newest.route}</span>
+        {isTurnpikeExpress(newest.route) && <> {t.gateTurnpikeExpress}</>}
+        {' '}<span>{'·\u00a0'}{at === null ? s.unknown : gps ? s.leftStopAt(earlierClock(ds, lang, now, at)) : earlierClock(ds, lang, now, at)}</span>
+        {!gps && at !== null && <>{' '}<span className="just-left-sched">{'·\u00a0'}{s.noGps}</span></>}
+      </span>
+      <span className="small"><EarlierSource bus={newest} ds={ds} lang={lang} now={now} brief /></span>
+      <span className="just-left-more">{s.seeAll} <span aria-hidden="true">›</span></span>
+    </button>
+    {dep && onChase && <button type="button" className="just-left-chase" onClick={() => onChase(dep, newest, selection)}>{s.chase}</button>}
+  </div>;
 }
 
 export function EarlierBusList({ session, onSelect, ...data }: EarlierData & {
@@ -157,12 +174,13 @@ export function followTitle(ds: Dataset, t: Strings, dep: Departure) {
   return t.earlierBuses.to(routeLabel(dep.route.shortName, t.gateTurnpikeExpress), headsign);
 }
 
-export function EarlierSource({ bus, ds, lang, now }: { bus: EarlierBus; ds: Dataset; lang: Lang; now: number }) {
+/** `brief` drops the "Scheduled to have left" label where the line already says "schedule time, no GPS". */
+export function EarlierSource({ bus, ds, lang, now, brief }: { bus: EarlierBus; ds: Dataset; lang: Lang; now: number; brief?: boolean }) {
   const t = strings[lang], s = t.earlierBuses;
   const gps = bus.stop.evidence?.kind === 'gps' ? bus.stop.evidence : undefined;
   if (gps) return <>{s.gpsShort} · {t.busLock.age(Math.max(0, Math.floor((now - gps.sourceAt) / 1000)))}</>;
   const builtAt = Date.parse(ds.meta.builtAt);
-  return <>{s.scheduledLeft} · {ds.meta.demo ? s.demoSchedule : s.scheduleSource}
+  return <>{!brief && <>{s.scheduledLeft} · </>}{ds.meta.demo ? s.demoSchedule : s.scheduleSource}
     {Number.isFinite(builtAt) && <> · {s.timetableAge(t.commuteChanges.briefing.age(Math.max(0, Math.floor((now - builtAt) / 60_000))))}</>}</>;
 }
 

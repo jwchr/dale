@@ -1,3 +1,4 @@
+import { earlierBusStrings } from '../../src/ui/earlierBusStrings';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
@@ -53,7 +54,14 @@ for (const lang of ['en', 'es'] as const) {
     }));
     const s = strings[lang].earlierBuses;
     expect(render(NOW)).toContain(s.justLeft);
-    expect(render(NOW)).toContain(s.scheduledLeft);
+    expect(render(NOW)).toContain(s.noGps);
+    expect(render(NOW)).not.toContain(s.scheduledLeft);
+    // Neon Dec02 a: a schedule-only card still names its timetable source.
+    expect(render(NOW)).toMatch(new RegExp(`${s.demoSchedule}|${s.scheduleSource}`));
+    expect(render(NOW)).not.toContain(s.chase);
+    expect(renderToStaticMarkup(createElement(EarlierBuses, {
+      ds, stop: '1', routeIds: ['10'], direction: 0, lang, now: NOW, onOpen: () => {}, onChase: () => {},
+    }))).toContain(s.chase);
     expect(render(NOW)).not.toContain(s.title);
     expect(render(Date.parse('2026-11-02T00:02:00-05:00'))).toBe('');
   });
@@ -66,3 +74,8 @@ for (const lang of ['en', 'es'] as const) {
       .toBe(strings[lang].earlierBuses.to('165', ds.stops.find(s => s.id === local.pattern.stopIds.at(-1))!.name));
   });
 }
+
+it('Spanish earlier-bus times use "la" for 1 o\'clock and "las" otherwise (Neon Dec02 a)', () => {
+  expect(earlierBusStrings.es.leftStopAt('1:05 p. m.')).toBe('visto en tu parada a la 1:05 p. m.');
+  expect(earlierBusStrings.es.leftStopAt('11:05 a. m.')).toBe('visto en tu parada a las 11:05 a. m.');
+});

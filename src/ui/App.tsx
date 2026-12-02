@@ -40,7 +40,7 @@ import { StopChoice } from './StopChoice';
 import { StopSign } from './StopSign';
 import { TourGuide } from './TourGuide';
 import { NearMe } from './NearMe';
-import { ArrowRight, BetaPill, BusIcon, RescueIcon, DirectionPanel, FilterIcon, Pin, GuidanceBanner, MinutesTile, StatusPill, TabBar, type DirectionChoice, type Tab } from './Dashboard';
+import { ArrowRight, BetaPill, GpsSign, BusIcon, RescueIcon, DirectionPanel, FilterIcon, Pin, GuidanceBanner, MinutesTile, StatusPill, TabBar, type DirectionChoice, type Tab } from './Dashboard';
 import { HomeConnection } from './HomeConnection';
 import { stopLabel } from './StripMap';
 import type { VehicleObservation } from '../domain/lock';
@@ -476,7 +476,9 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
     justLeftFocus.current = { screen, index: Array.from(document.querySelectorAll('.just-left')).indexOf(button) };
     setScreen({ name: 'earlier', selection });
   };
-  const ctx: Ctx = { ds, tz, now, t, lang: settings.lang, stopName, fromCache, savedAt, openEarlier };
+  // startFollowing is declared below; the arrow only runs on a click, after it exists.
+  const ctx: Ctx = { ds, tz, now, t, lang: settings.lang, stopName, fromCache, savedAt, openEarlier,
+    chaseEarlier: activeLock ? undefined : (dep, bus, selection) => startFollowing(dep, bus, selection) };
 
   const unlock = () => {
     setActiveLock(undefined);
@@ -544,6 +546,7 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
           {settings.skin === 'household' && (screen.name === 'home' || screen.name === 'penn') && <BetaPill t={t} title={versionLine(t, settings.lang, tz)} />}
         </span>
       </AppHeader>
+      {SIM_GPS && <div className="sim-gps" role="note" aria-label={t.gpsSimulated}><GpsSign /> <span aria-hidden="true">{t.gpsSimulated.split(" ")[1]}</span></div>}
       {ds.meta.demo && <div className="demo-banner" role="note">{t.demoBanner}{demoInAddress() && <> <a className="link demo-leave" href={leaveDemoHref()}>{t.leaveDemo}</a></>}</div>}
       <FeedStatus ctx={ctx} />
       {ds.meta.transcribed && isNjtHoliday(localYmd(now, tz)) && <p className="status-line" data-level="warn" role="note">{t.holidayToday}</p>}
@@ -669,7 +672,8 @@ const money = (c: { min: number; max: number }) => {
   return c.min === c.max ? d(c.min) : `${d(c.min)}–${d(c.max)}`;
 };
 
-interface Ctx { ds: Dataset; tz: string; now: number; t: Strings; lang: Lang; stopName: (id: string) => string; fromCache?: boolean | undefined; savedAt?: number | undefined; openEarlier: (selection: EarlierSelection, button: HTMLButtonElement) => void }
+interface Ctx { ds: Dataset; tz: string; now: number; t: Strings; lang: Lang; stopName: (id: string) => string; fromCache?: boolean | undefined; savedAt?: number | undefined; openEarlier: (selection: EarlierSelection, button: HTMLButtonElement) => void;
+  chaseEarlier?: ((dep: Departure, bus: EarlierBus, selection: EarlierSelection) => void) | undefined }
 
 /** Offline state and schedule validity, so a stale or expired feed is never mistaken for "no buses". */
 function FeedStatus({ ctx }: { ctx: Ctx }) {
@@ -711,6 +715,8 @@ function TimeText({ ctx, at, estimated }: { ctx: Ctx; at: number; estimated: boo
 }
 
 /** True when the rider asked for the demo in the address (not when it is shown because no schedule is published). */
+/** ?simgps in the address: a test switch that shows the GPS sign on every board, always labeled simulated. */
+const SIM_GPS = typeof location !== 'undefined' && new URLSearchParams(location.search).has('simgps');
 const demoInAddress = () => location.search.slice(1).split('&').some((p) => p === 'demo' || p.startsWith('demo='));
 
 /** The same address without `?demo`, so the rider gets the real schedule back. */
@@ -958,7 +964,7 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, evidence, distance,
           <DepartureTimes evidence={live ?? { kind: 'unavailable' }} boarding={d.departs} boardingEstimated={d.estimated} arrival={arr} destination={arrivalPlace} t={t}
             time={(at, estimated) => <><TimeText ctx={ctx} at={at} estimated={estimated} />{localYmd(at, ctx.tz) !== localYmd(now, ctx.tz) && <span className="dep-date">{fmtYmd(localYmd(at, ctx.tz), ctx.lang)}</span>}</>} />
           <RouteDistance value={distance(d)} lang={ctx.lang} now={now} />
-          {!live && soonest?.index === i && <span className="tag tag-first">{t.leave.arrivesFirst}</span>}
+          {!live && soonest?.index === i && <span className="tag tag-first">{t.leave.arrivesFirst(to?.terminal === 'PABT' ? t.leave.newYork : to?.city ?? '')}</span>}
           {plan && !canWalkTo({ dep: { ...d, departs: shown } }, now, plan) && <span className="dep-toosoon">{t.leave.tooSoon}</span>}
           {(() => { const g = departureGate(ds, d); return g && <span className="dep-gate" data-status={g.status}>{gateLine(t, g)}</span>; })()}
         </span>
@@ -984,6 +990,7 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, evidence, distance,
           <RouteBadge ds={ds} routeId={d.route.id} />
           <span className="dep-dest"><span className="dep-dest-main">{dest.main}</span>{dest.sub && <span className="dep-dest-sub">{dest.sub}</span>}</span>
           <span className="dep-right sr-only"><span className="dep-min">{minText}</span></span>
+          {!gone && (live?.gpsObservedAt !== undefined || SIM_GPS) && <GpsSign />}
         </span>
         <MinutesTile t={t} {...(gone ? {} : { minutes })} text={minText} />
         <span className="sr-only">. {live?.kind === 'live' ? t.dash.live : t.dash.scheduled}.</span>
@@ -991,7 +998,7 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, evidence, distance,
           <DepartureTimes evidence={live ?? { kind: 'unavailable' }} boarding={d.departs} boardingEstimated={d.estimated} arrival={arr} destination={arrivalPlace} t={t}
             time={(at, estimated) => <><TimeText ctx={ctx} at={at} estimated={estimated} />{localYmd(at, ctx.tz) !== localYmd(now, ctx.tz) && <span className="dep-date">{fmtYmd(localYmd(at, ctx.tz), ctx.lang)}</span>}</>} />
           <RouteDistance value={distance(d)} lang={ctx.lang} now={now} />
-          {!live && soonest?.index === i && <span className="tag tag-first">{t.leave.arrivesFirst}</span>}
+          {!live && soonest?.index === i && <span className="tag tag-first">{t.leave.arrivesFirst(to?.terminal === 'PABT' ? t.leave.newYork : to?.city ?? '')}</span>}
           {plan && !canWalkTo({ dep: { ...d, departs: shown } }, now, plan) && <span className="dep-toosoon">{t.leave.tooSoon}</span>}
           {(() => { const g = departureGate(ds, d); return g && <span className="dep-gate" data-status={g.status}>{gateLine(t, g)}</span>; })()}
         </span>
@@ -1074,7 +1081,7 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, evidence, distance,
           </div>
           {!leg ? <p className="warn" role="alert">{t.noReturnStop}</p> : legGone ? <p className="warn" role="alert">{t.returnStopGone}</p> : deps.length === 0 ? <p className="muted">{t.noMoreToday}</p>
             : <ul className="deps dep-boards">{rows.map(boardItem)}</ul>}
-          {leg && !legGone && <EarlierBuses onOpen={ctx.openEarlier} ds={ds} stop={leg.fromStopId} toStop={leg.toStopId} routeIds={leg.routeIds} lang={ctx.lang} now={now} api={LIVE_API} />}
+          {leg && !legGone && <EarlierBuses onOpen={ctx.openEarlier} onChase={ctx.chaseEarlier} ds={ds} stop={leg.fromStopId} toStop={leg.toStopId} routeIds={leg.routeIds} lang={ctx.lang} now={now} api={LIVE_API} />}
           {leg && !legGone && <button type="button" className="dash-fullday" onClick={() => onAllDay(leg, title)}><BusIcon /><span>{d.fullDay}</span><ArrowRight /></button>}
           {/* "Get me home" right under the buses, not deep in Your trip where it went unnoticed (#32 step 3). */}
           {leg && to && <button type="button" className="dash-fullday dash-rescue rescue-chip" onClick={() => onRescue(leg, to.terminal ? 'other' : 'home', leg.routeIds.length === 1 ? leg.routeIds[0] : undefined)}>
@@ -1109,7 +1116,7 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, evidence, distance,
               {rows.map(rowItem)}
             </ul>
           )}
-          {leg && !legGone && <EarlierBuses onOpen={ctx.openEarlier} ds={ds} stop={leg.fromStopId} toStop={leg.toStopId} routeIds={leg.routeIds} lang={ctx.lang} now={now} api={LIVE_API} />}
+          {leg && !legGone && <EarlierBuses onOpen={ctx.openEarlier} onChase={ctx.chaseEarlier} ds={ds} stop={leg.fromStopId} toStop={leg.toStopId} routeIds={leg.routeIds} lang={ctx.lang} now={now} api={LIVE_API} />}
           {extras}
           {leg && <div className="row-between card-foot">
             <button className="link" onClick={() => onAllDay(leg, title)}>{t.allDay} →</button>
@@ -1217,7 +1224,7 @@ function RoutesStop({ ctx, fav, reversed, count, onReverse, onChangeStop, onDepa
           </div>
         </li>;
       })}</ul>}
-      <EarlierBuses onOpen={ctx.openEarlier} ds={ds} stop={leg.fromStopId} toStop={leg.toStopId} routeIds={shownRoutes} lang={ctx.lang} now={now} api={LIVE_API} />
+      <EarlierBuses onOpen={ctx.openEarlier} onChase={ctx.chaseEarlier} ds={ds} stop={leg.fromStopId} toStop={leg.toStopId} routeIds={shownRoutes} lang={ctx.lang} now={now} api={LIVE_API} />
       <button type="button" className="dash-fullday" onClick={() => onAllDay(leg, `${ctx.stopName(leg.fromStopId)} → ${place}`)}><BusIcon /><span>{r.fullDayFor(town)}</span><ArrowRight /></button>
     </section>
     {next && <HomeConnection ds={ds} t={t} lang={ctx.lang} now={now} dep={next} toStopId={leg.toStopId} onDetails={() => onDeparture(next, leg)} />}
@@ -1543,7 +1550,7 @@ function DepartureDetail({ ctx, dep, leg, pastReports, busSession, anotherLock, 
         {(dep.estimated || (alightIndex > dep.stopIndex && times[alightIndex]?.estimated)) && <p className="muted small">{t.estimatedNote}</p>}
       </div>
 
-      <EarlierBuses onOpen={ctx.openEarlier} ds={ds} stop={dep.pattern.stopIds[dep.stopIndex]!} direction={dep.pattern.directionId} routeIds={[dep.route.id]} lang={ctx.lang} now={ctx.now} api={LIVE_API} />
+      <EarlierBuses onOpen={ctx.openEarlier} onChase={ctx.chaseEarlier} ds={ds} stop={dep.pattern.stopIds[dep.stopIndex]!} direction={dep.pattern.directionId} routeIds={[dep.route.id]} lang={ctx.lang} now={ctx.now} api={LIVE_API} />
       {!busSession && <div className="card">
         {anotherLock ? <p className="small">{t.busLock.anotherLock}</p> : <button className="primary wide" onClick={onLock}><ButtonLabel translate={other => other.lockBus}>{t.lockBus}</ButtonLabel></button>}
       </div>}

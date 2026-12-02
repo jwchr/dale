@@ -1,6 +1,9 @@
+/** Spanish uses "la" for 1 o'clock times and "las" otherwise. */
+const laLas = (time: string) => `${/^~?1:/.test(time) ? 'la' : 'las'} ${time}`;
+
 export const earlierBusStrings = {
   en: {
-    justLeft: 'Just left', leftYourStop: (route: string, time: string) => `${route} left your stop at ${time}`,
+    justLeft: 'Just left', chase: 'Chase that bus', leftStopAt: (time: string) => `seen at your stop at ${time}`, noGps: 'schedule time, no GPS', leftYourStop: (route: string, time: string) => `${route} left your stop at ${time}`,
     scheduledLeft: 'Scheduled to have left', gpsShort: 'NJ Transit GPS', demoSchedule: 'Demo timetable',
     timetableAge: (age: string) => `timetable updated ${age}`, seeAll: 'See all buses that left today', stopFollowing: 'Stop following',
     to: (route: string, headsign: string) => `${route} to ${headsign}`,
@@ -20,17 +23,17 @@ export const earlierBusStrings = {
     late: (n: number) => n === 0 ? 'On time' : n > 0 ? `${n} min late` : `${-n} min early`,
   },
   es: {
-    justLeft: 'Acaba de salir', leftYourStop: (route: string, time: string) => `El ${route} salió de tu parada a las ${time}`,
+    justLeft: 'Acaba de salir', chase: 'Alcanza ese autobús', leftStopAt: (time: string) => `visto en tu parada a ${laLas(time)}`, noGps: 'hora del horario, sin GPS', leftYourStop: (route: string, time: string) => `El ${route} salió de tu parada a ${laLas(time)}`,
     scheduledLeft: 'Programado para haber salido', gpsShort: 'GPS de NJ Transit', demoSchedule: 'Horario de demostración',
     timetableAge: (age: string) => `horario actualizado ${age}`, seeAll: 'Ver todos los que salieron hoy', stopFollowing: 'Dejar de seguir',
     to: (route: string, headsign: string) => `${route} hacia ${headsign}`,
-    leftAt: (stop: string, time: string) => `Salió de ${stop} a las ${time}`,
+    leftAt: (stop: string, time: string) => `Salió de ${stop} a ${laLas(time)}`,
     scheduledAt: (stop: string, time: string) => `${stop} · ${time}`,
     nextStops: 'Próximas paradas', waitHere: 'Esperar aquí', justFollow: 'Solo seguir', viewBus: 'Ver autobús',
     alreadyPassed: (stop: string) => `El autobús ya pasó ${stop}`,
     report: 'Informe de NJ Transit', notReporting: 'El autobús no reporta',
     stillComing: (stop: string) => `El autobús aún va hacia ${stop}`,
-    lastStop: (stop: string, time: string) => `Registrado en la última parada, ${stop}, a las ${time}`,
+    lastStop: (stop: string, time: string) => `Registrado en la última parada, ${stop}, a ${laLas(time)}`,
     noLaterStops: 'No hay más paradas en el horario.',
     title: 'Autobuses anteriores de hoy', loading: 'Consultando autobuses anteriores…', unavailable: 'El historial no está disponible en este momento.',
     empty: 'No hay autobuses anteriores confirmados después de esta parada en el historial disponible.', atStop: 'Tu parada', terminal: 'Port Authority',

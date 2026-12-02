@@ -160,3 +160,22 @@ html { scroll-padding-block-end: calc(var(--tab-bar-height, 72px) + 8px); }
   .tab[aria-current='page'] { color: Highlight; }
   .dash-dir[aria-pressed='true'] { background: Highlight; color: HighlightText; forced-color-adjust: none; }
 }
+/* "Now": the bus is due at the stop. A glowing green tile so it stands out from the minute tiles. */
+:root[data-look] .dep-board .dep-tile[data-now], .dep-board .dep-tile[data-now] { background: #1f9d55; color: #fff; border-color: #6ee7a0; box-shadow: 0 0 0 2px rgba(110,231,160,.55), 0 0 18px 4px rgba(46,204,113,.65); }
+:root[data-look] .dep-board .dep-tile[data-now] .dep-tile-text, .dep-board .dep-tile[data-now] .dep-tile-text { font-size: 1.25rem; letter-spacing: .02em; }
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-live-motion='off']) .dep-board .dep-tile[data-now] { animation: dep-now-glow 1.6s ease-in-out infinite; }
+}
+@keyframes dep-now-glow { 50% { box-shadow: 0 0 0 3px rgba(110,231,160,.8), 0 0 28px 8px rgba(46,204,113,.85); } }
+@media (forced-colors: active) { :root[data-look] .dep-board .dep-tile[data-now] { animation: none; box-shadow: none; border: 2px solid CanvasText; } }
+/* Live GPS on a board: a glowing green signal mark at the right end of the sign. */
+.dep-board .dep-led .dep-gps { margin-inline-start: auto; flex: none; display: inline-flex; align-items: center; gap: 5px; font-size: .72rem; font-weight: 800; letter-spacing: .06em; color: #7cffb2; text-shadow: 0 0 6px #2ecc71; }
+.dep-gps svg { filter: drop-shadow(0 0 4px #2ecc71) drop-shadow(0 0 8px #2ecc71); }
+@media (prefers-reduced-motion: no-preference) { :root:not([data-live-motion='off']) .dep-gps svg { animation: dep-gps-pulse 2s ease-in-out infinite; } }
+@keyframes dep-gps-pulse { 50% { opacity: .55; } }
+@media (forced-colors: active) { .dep-gps { color: CanvasText; text-shadow: none; } .dep-gps svg { filter: none; animation: none; } }
+/* ?simgps test switch: a status-bar style pill fixed at the top right. */
+.sim-gps { position: fixed; inset-block-start: 6px; inset-inline-end: 8px; z-index: 50; display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; background: #10261a; color: #7cffb2; font-size: .75rem; font-weight: 800; box-shadow: 0 0 10px rgba(46,204,113,.5); }
+.sim-gps .dep-gps { color: inherit; font-size: inherit; }
+/* Leave room so the test-only pill never covers the page. */
+body:has(.sim-gps) { padding-block-start: 2rem; }

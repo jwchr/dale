@@ -760,3 +760,13 @@ main { flex: 1; padding-bottom: 24px; }
 .strip-sched { display: block; font-size: 0.75em; color: #9aa3b2; white-space: nowrap; font-variant-numeric: tabular-nums; }
 /* A wider column while a schedule line shows, so neighbouring times never touch. */
 .strip:has(.strip-sched) { --stop-w: 7em; }
+/* Just left: an orange card with the bus on one line and a Chase that bus button. */
+.just-left-card { display: grid; gap: .5rem; margin-block: .5rem; padding: .75rem .9rem; border-radius: 12px; background: #f39a2b; color: #2a1600; }
+.just-left-card .just-left { margin: 0; padding: 0; background: none; border: 0; color: inherit; }
+.just-left-card .just-left-more { color: #2a1600; text-decoration: underline; }
+.just-left-line strong { margin-inline-end: .35rem; }
+.just-left-sched { font-weight: 600; }
+.just-left-card .just-left:focus-visible, .just-left-chase:focus-visible { outline: 3px solid #fff; outline-offset: 3px; box-shadow: 0 0 0 6px #2a1600; }
+.just-left-chase { justify-self: start; max-inline-size: 100%; white-space: normal; overflow-wrap: anywhere; min-block-size: 44px; font: inherit; font-size: 1rem; padding: .5rem 1rem; border-radius: 999px; border: 0; background: #2a1600; color: #fff; font-weight: 800; }
+@media (forced-colors: active) { .just-left-card { border: 1px solid CanvasText; } .just-left-chase { border: 1px solid CanvasText; } }
+.just-left-route { display: inline-block; padding: 0 .55em; border-radius: 999px; background: #ffd21f; color: #1a1400; font-weight: 900; border: 1px solid #2a1600; }

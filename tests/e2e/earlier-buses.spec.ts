@@ -94,7 +94,7 @@ for (const lang of ['en', 'es'] as const) test(`refreshes history on the first c
 for (const lang of ['en', 'es'] as const) for (const state of ['empty', 'off'] as const) test(`schedule remains available when history is ${state} (${lang})`, async ({ page }) => {
   await setup(page, lang, state);
   const es = lang === 'es';
-  await expect(page.locator('.just-left')).toContainText(es ? 'Programado para haber salido' : 'Scheduled to have left');
+  await expect(page.locator('.just-left')).toContainText(es ? 'hora del horario, sin GPS' : 'schedule time, no GPS');
   const card = await openEarlier(page, lang);
   await expect(card.locator('.earlier-row').first()).toContainText(/7:00/);
   await expect(card.getByRole('button', { name: /165.*7:00/ })).toBeVisible();
