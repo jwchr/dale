@@ -90,7 +90,7 @@ type Screen =
   | { name: 'rescue'; fromStopId: string; homeStopId: string; usualRouteId?: string; label: 'home' | 'other' };
 
 const rawStore = (() => { try { return window.localStorage; } catch { return undefined; } })();
-const LIVE_API = liveApiUrl(import.meta.env.VITE_LIVE_API_URL);
+const LIVE_API = liveApiUrl(import.meta.env.VITE_LIVE_API_URL, import.meta.env.DEV);
 const sourceParams = new URLSearchParams(location.search);
 // Owner decision 2026-11-12: NJ Transit's official schedule from Dale's private server is the default
 // wherever that server is configured. The printed timetable stays one tap away and is remembered once chosen.

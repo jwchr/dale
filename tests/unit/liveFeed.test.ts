@@ -207,6 +207,10 @@ describe('safe live protocol and existing lock', () => {
     }
     expect(liveApiUrl('https://dale-live.test.workers.dev')).toBeDefined();
     for (const url of ['http://dale-live.test.workers.dev', 'https://evil.example', 'https://dale-live.test.workers.dev/?token=secret']) expect(liveApiUrl(url)).toBeUndefined();
+    // The laptop read-through is accepted only on the dev server, and only as plain localhost with a port.
+    expect(liveApiUrl('http://localhost:5199')).toBeUndefined();
+    expect(liveApiUrl('http://localhost:5199', true)).toBe('http://localhost:5199');
+    for (const url of ['http://evil.example', 'http://localhost:5199/v1', 'http://localhost:5199?x=1', 'http://localhost.evil.example:5199/live', 'https://evil.example']) expect(liveApiUrl(url, true)).toBeUndefined();
   });
   it.each(['confirm_pending', 'reject_pending'] as const)('keeps GPS loss visible when %s follows a missing feed', (type) => {
     let session = createBusSession(dep(), NOW - 30_000);

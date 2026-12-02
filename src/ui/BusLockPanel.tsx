@@ -65,7 +65,7 @@ export function BusLockPanel({ ds, session, alightIndex, now, t, lang, keepAwake
   const showScheduleMarker = projection.kind !== 'unavailable' && (projection.kind !== 'overdue_unknown' || gpsLost(session, now));
   const last = lock.last;
   const lastRecord = session.history.slice().reverse().find((p) => p.vehicleId === last?.vehicleId && p.observedAt === last?.observedAt);
-  const geometry = useRouteGeometry(ds, liveApiUrl(import.meta.env.VITE_LIVE_API_URL));
+  const geometry = useRouteGeometry(ds, liveApiUrl(import.meta.env.VITE_LIVE_API_URL, import.meta.env.DEV));
   const routeDistance = dep.stopIndex !== null && lastRecord?.source === 'official' && !session.stopChanges?.indices.length && !terminalLock(session) ? reportedRouteDistance(ds, geometry, dep.tripId, dep.serviceDate,
     session.phase === 'onboard' ? alightIndex : dep.stopIndex, last, now, lastRecord.receivedAt, lock.vehicleId) : undefined;
   if (routeDistance && lock.status !== 'tracked') routeDistance.stale = true;
