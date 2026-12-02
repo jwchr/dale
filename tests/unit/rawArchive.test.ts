@@ -36,7 +36,7 @@ async function harness() {
   const { db, storage } = sqlite();
   const journal = new HistoryJournal(storage, ds, await historyContextKey(ds)); journal.setEnabled(true, NOW);
   const objects = new Map<string, Uint8Array<ArrayBuffer>>(), calls: string[] = [];
-  let fail = '', ambiguous = false;
+  let fail = '', failOnce = '', ambiguous = 0, ambiguousKey = '';
   const bucket: HistoryBucket = {
     async put(key, bytes, options) {
       calls.push('put:' + key);
@@ -46,8 +46,10 @@ async function harness() {
       const meta = JSON.parse(String(db.prepare('SELECT body FROM dale_archive_meta').get()!.body));
       expect(meta.reservedBytes).toBeGreaterThan(bytes.byteLength);
       if (fail && key.includes(fail)) throw new Error('synthetic failure');
+      if (failOnce && key.includes(failOnce)) { failOnce = ''; throw new Error('synthetic one-time failure'); }
       if (!objects.has(key)) objects.set(key, new Uint8Array(bytes.slice(0)));
-      if (ambiguous) { ambiguous = false; throw new Error('synthetic ambiguous completion'); }
+      // A late answer repeats for the same key, so by default it outlasts the one immediate retry of an original.
+      if (ambiguous && (!ambiguousKey || key === ambiguousKey)) { ambiguous--; ambiguousKey = ambiguous ? key : ''; throw new Error('synthetic ambiguous completion'); }
       return null; // Conditional-create collisions still require identical readback.
     },
     async get(key) {
@@ -64,7 +66,7 @@ async function harness() {
     failNextCheckpoint: () => { failCheckpoint = true; },
     finish: () => { saved = structuredClone(state); },
     restart: () => { state = structuredClone(saved); raw = make(); },
-    fail: (value: string) => { fail = value; }, ambiguous: () => { ambiguous = true; } };
+    fail: (value: string) => { fail = value; }, failOnce: (value: string) => { failOnce = value; }, ambiguous: (times = 2) => { ambiguous = times; } };
 }
 describe('private as-received raw archives', () => {
   it('preserves the original bytes, both hashes and header time, with no normalization or filtering', async () => {
@@ -404,6 +406,25 @@ describe('private as-received raw archives', () => {
     expect(h.raw.status().hoursUTC[0]!.feeds.getTripUpdates!.count).toBe(2);
     expect(h.raw.status().hoursUTC[0]!.feeds['rail-getTripUpdates']!.count).toBe(2);
     expect(h.raw.status().missing).toBe(1);
+  });
+  it('retries a failed original once while its bytes are in hand, so a passing upload hiccup loses nothing', async () => {
+    const h = await harness(); h.failOnce('.pb.gz');
+    await h.raw.capture([input()], NOW, []);
+    const key = [...h.objects.keys()].find(k => k.endsWith('.pb.gz'))!;
+    expect(h.calls.filter(c => c === 'put:' + key)).toHaveLength(2);
+    expect(h.objects.has(key + '.manifest.json')).toBe(true);
+    expect(h.raw.status()).toMatchObject({ pending: 0, missing: 0, failures: 0, retrySaved: 1, reason: 'ready' });
+    // The retry's credit is checkpointed before its upload: one save more than the same poll without a failure.
+    const plain = await harness(); await plain.raw.capture([input()], NOW, []);
+    expect(h.checkpoints).toBe(plain.checkpoints + 1);
+    await h.raw.capture([input(NOW + 30_000)], NOW + 30_000, []);
+    expect(h.raw.status()).toMatchObject({ pending: 0, missing: 0 });
+  });
+  it('retries a late-answering original without writing it twice', async () => {
+    const h = await harness(); h.ambiguous(1);
+    await h.raw.capture([input()], NOW, []);
+    expect(h.raw.status()).toMatchObject({ pending: 0, missing: 0, retrySaved: 1 });
+    expect([...h.objects.keys()].filter(k => k.endsWith('.pb.gz'))).toHaveLength(1);
   });
   it('rejects secret echoes without redacting data or saving request fields, tokens or credentials', async () => {
     const h = await harness(), secrets = ['synthetic-user', 'synthetic-password', 'synthetic-token'];

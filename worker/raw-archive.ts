@@ -62,7 +62,7 @@ export interface RawArchiveState {
    *  feed open. Each keeps its whole manifest (the only copy until it is in R2) and is retried once an
    *  hour; none is ever dropped, so at STUCK_KEPT the next one stays pending (CodeRabbit, #321).
    *  The R2 originals are never touched. */
-  stuck?: Pending[]; stuckCount?: number; stuckRecovered?: number; stuckTriedAt?: number;
+  stuck?: Pending[]; stuckCount?: number; stuckRecovered?: number; retrySaved?: number; stuckTriedAt?: number;
 }
 export const newRawArchiveState = (): RawArchiveState => ({ v: 1, credit: { bytes: 0, a: 0, b: 0, writes: 0, day: '' },
   last: {}, lastAt: {}, ledgers: {}, pending: [], reason: 'waiting', failures: 0, missing: 0, blockedSecrets: 0 });
@@ -169,6 +169,21 @@ export class RawArchive {
       httpMetadata: { contentType, cacheControl: 'private, no-store' } }));
     await this.verify(key, bytes.byteLength, hex(sum));
   }
+  /** Only this poll holds the original's bytes: a pending item keeps just its key and manifest, so an
+   *  original that never reached R2 is counted missing on the next poll. One immediate retry, on its own
+   *  operation credit, saves it while the bytes are still here (Dec 1, 2026: 15 captures lost in 50 rush-hour
+   *  minutes). The conditional create makes a retry safe when the first put landed but answered late. */
+  private async putOriginal(key: string, gzip: Uint8Array<ArrayBuffer>, gzipSum: ArrayBuffer, now: number) {
+    // A failure counts once, in the caller's catch, whether or not the retry runs.
+    try { await this.put(key, gzip, 'application/gzip', gzipSum); return; } catch (error) {
+      if (!this.credit(0, 1, 1, now)) throw error;
+    }
+    // The retry's debit is saved before its R2 calls, so a restart cannot spend the same credit twice
+    // (Codex and CodeRabbit, #357). A failed save stops the retry and counts as this item's failure.
+    await this.checkpoint();
+    await this.put(key, gzip, 'application/gzip', gzipSum);
+    this.state.retrySaved = (this.state.retrySaved ?? 0) + 1;
+  }
   private async verify(key: string, size: number, sha256: string) {
     const object = await bounded(this.bucket.get(key));
     if (!object || object.size !== size) throw new Error('raw-size');
@@ -205,7 +220,7 @@ export class RawArchive {
   /** Only safe totals leave the private checkpoint. Hashes, keys and bodies stay private. */
   status() {
     return { configured: true, reason: this.state.reason, failures: this.state.failures, sourceErrors: this.state.sourceErrors ?? 0, missing: this.state.missing,
-      blockedSecrets: this.state.blockedSecrets, pending: this.state.pending.length, stuck: this.state.stuck?.length ?? 0, stuckRecovered: this.state.stuckRecovered ?? 0,
+      blockedSecrets: this.state.blockedSecrets, pending: this.state.pending.length, stuck: this.state.stuck?.length ?? 0, stuckRecovered: this.state.stuckRecovered ?? 0, retrySaved: this.state.retrySaved ?? 0,
       hoursUTC: Object.values(this.state.ledgers), records: this.state.records ?? {} };
   }
   /** Fixed codes only, never upstream error text. Oversized streams have no saved/truncated original. */
@@ -371,7 +386,7 @@ export class RawArchive {
     // before it starts (Neon DEEP Nov 26, B1-1). Each original still goes before its manifest.
     await inPool(prepared, UPLOAD_CONNECTIONS, async ({ item, gzip, gzipSum }) => {
       try {
-        await this.put(item.key, gzip, 'application/gzip', gzipSum);
+        await this.putOriginal(item.key, gzip, gzipSum, now);
         await this.put(item.key + '.manifest.json', encode(JSON.stringify(item.manifest)), 'application/json');
         this.acknowledge(item);
       } catch { this.state.failures++; }
