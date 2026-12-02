@@ -98,7 +98,7 @@ export function EarlierBuses({ onOpen, onChase, ...data }: EarlierData & {
         {' '}<span>{'·\u00a0'}{at === null ? s.unknown : gps ? s.leftStopAt(earlierClock(ds, lang, now, at)) : earlierClock(ds, lang, now, at)}</span>
         {!gps && at !== null && <>{' '}<span className="just-left-sched">{'·\u00a0'}{s.noGps}</span></>}
       </span>
-      {gps && <span className="small"><EarlierSource bus={newest} ds={ds} lang={lang} now={now} /></span>}
+      <span className="small"><EarlierSource bus={newest} ds={ds} lang={lang} now={now} brief /></span>
       <span className="just-left-more">{s.seeAll} <span aria-hidden="true">›</span></span>
     </button>
     {dep && onChase && <button type="button" className="just-left-chase" onClick={() => onChase(dep, newest, selection)}>{s.chase}</button>}
@@ -174,12 +174,13 @@ export function followTitle(ds: Dataset, t: Strings, dep: Departure) {
   return t.earlierBuses.to(routeLabel(dep.route.shortName, t.gateTurnpikeExpress), headsign);
 }
 
-export function EarlierSource({ bus, ds, lang, now }: { bus: EarlierBus; ds: Dataset; lang: Lang; now: number }) {
+/** `brief` drops the "Scheduled to have left" label where the line already says "schedule time, no GPS". */
+export function EarlierSource({ bus, ds, lang, now, brief }: { bus: EarlierBus; ds: Dataset; lang: Lang; now: number; brief?: boolean }) {
   const t = strings[lang], s = t.earlierBuses;
   const gps = bus.stop.evidence?.kind === 'gps' ? bus.stop.evidence : undefined;
   if (gps) return <>{s.gpsShort} · {t.busLock.age(Math.max(0, Math.floor((now - gps.sourceAt) / 1000)))}</>;
   const builtAt = Date.parse(ds.meta.builtAt);
-  return <>{s.scheduledLeft} · {ds.meta.demo ? s.demoSchedule : s.scheduleSource}
+  return <>{!brief && <>{s.scheduledLeft} · </>}{ds.meta.demo ? s.demoSchedule : s.scheduleSource}
     {Number.isFinite(builtAt) && <> · {s.timetableAge(t.commuteChanges.briefing.age(Math.max(0, Math.floor((now - builtAt) / 60_000))))}</>}</>;
 }
 

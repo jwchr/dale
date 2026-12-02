@@ -29,6 +29,8 @@ for (const lang of ['en', 'es'] as const) {
     await expect(justLeft).toHaveCount(1);
     await expect(justLeft).toContainText(/7:00/);
     await expect(justLeft).toContainText(es ? 'hora del horario, sin GPS' : 'schedule time, no GPS');
+    // Neon Dec02 a: a schedule-only row still names its source (demo timetable here).
+    await expect(justLeft).toContainText(es ? 'Horario de demostración' : 'Demo timetable');
     if (process.env.CHASE_SHOTS) await page.screenshot({ path: `${process.env.CHASE_SHOTS}/departures-${lang}.png` });
     await justLeft.focus();
     await page.keyboard.press('Enter');
