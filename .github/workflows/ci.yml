@@ -9,6 +9,8 @@ on:
   push:
     branches: [main]
     paths-ignore: ['docs/**', '**.md']
+  # Lets the owner's builder republish main by hand when GitHub fails a deploy (Dec 2, 2026: four main runs failed in a row).
+  workflow_dispatch:
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
@@ -33,18 +35,14 @@ jobs:
       - run: npm run build:test
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
-  pages:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+  # Build and deploy are separate jobs. On Dec 2, 2026 four main runs failed because deploy-pages, in the same job, asked
+  # GitHub for the artifact under a second after upload and got "Found 0 artifact(s)". A separate job starts later, and
+  # rerunning only a failed deploy job reuses the one artifact instead of uploading a second copy.
+  pages-build:
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -56,9 +54,21 @@ jobs:
         env:
           BASE: /dale/
           VITE_LIVE_API_URL: ${{ vars.DALE_LIVE_API_URL }}
-      - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:
           path: dist
+  pages:
+    needs: pages-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/configure-pages@v6
       - id: deploy
         uses: actions/deploy-pages@v5
