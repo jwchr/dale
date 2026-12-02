@@ -958,7 +958,7 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, evidence, distance,
           <DepartureTimes evidence={live ?? { kind: 'unavailable' }} boarding={d.departs} boardingEstimated={d.estimated} arrival={arr} destination={arrivalPlace} t={t}
             time={(at, estimated) => <><TimeText ctx={ctx} at={at} estimated={estimated} />{localYmd(at, ctx.tz) !== localYmd(now, ctx.tz) && <span className="dep-date">{fmtYmd(localYmd(at, ctx.tz), ctx.lang)}</span>}</>} />
           <RouteDistance value={distance(d)} lang={ctx.lang} now={now} />
-          {!live && soonest?.index === i && <span className="tag tag-first">{t.leave.arrivesFirst}</span>}
+          {!live && soonest?.index === i && <span className="tag tag-first">{t.leave.arrivesFirst(to?.terminal === 'PABT' ? t.leave.newYork : to?.name ?? '')}</span>}
           {plan && !canWalkTo({ dep: { ...d, departs: shown } }, now, plan) && <span className="dep-toosoon">{t.leave.tooSoon}</span>}
           {(() => { const g = departureGate(ds, d); return g && <span className="dep-gate" data-status={g.status}>{gateLine(t, g)}</span>; })()}
         </span>
@@ -991,7 +991,7 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, evidence, distance,
           <DepartureTimes evidence={live ?? { kind: 'unavailable' }} boarding={d.departs} boardingEstimated={d.estimated} arrival={arr} destination={arrivalPlace} t={t}
             time={(at, estimated) => <><TimeText ctx={ctx} at={at} estimated={estimated} />{localYmd(at, ctx.tz) !== localYmd(now, ctx.tz) && <span className="dep-date">{fmtYmd(localYmd(at, ctx.tz), ctx.lang)}</span>}</>} />
           <RouteDistance value={distance(d)} lang={ctx.lang} now={now} />
-          {!live && soonest?.index === i && <span className="tag tag-first">{t.leave.arrivesFirst}</span>}
+          {!live && soonest?.index === i && <span className="tag tag-first">{t.leave.arrivesFirst(to?.terminal === 'PABT' ? t.leave.newYork : to?.name ?? '')}</span>}
           {plan && !canWalkTo({ dep: { ...d, departs: shown } }, now, plan) && <span className="dep-toosoon">{t.leave.tooSoon}</span>}
           {(() => { const g = departureGate(ds, d); return g && <span className="dep-gate" data-status={g.status}>{gateLine(t, g)}</span>; })()}
         </span>

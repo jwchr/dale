@@ -587,7 +587,7 @@ test.describe('leave-by countdown (issue #54)', () => {
     await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
     const card = page.locator('article[data-favorite-id]');
     // Two 8:06 buses: the 165T express gets in first, and the card says why.
-    await expect(card.locator('.dep').nth(1).locator('.tag-first')).toHaveText('Arrives first');
+    await expect(card.locator('.dep').nth(1).locator('.tag-first')).toHaveText(/^Arrives first( in .+)?$/);
     await expect(card.locator('.tag-first')).toHaveCount(1);
     await expect(card.locator('.leave-why')).toHaveText(/^The 165 · Turnpike express at 8:06 AM leaves at the same time and is scheduled to arrive (about )?\d+ min sooner\.$/);
   });

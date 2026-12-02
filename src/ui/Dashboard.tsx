@@ -66,7 +66,7 @@ export function StatusPill({ t, live }: { t: Strings; live: boolean }) {
 export function MinutesTile({ t, minutes, text }: { t: Strings; minutes?: number; text: string }) {
   return minutes !== undefined && minutes > 0
     ? <span className="dep-tile" aria-hidden="true"><span className="dep-tile-num">{minutes}</span><span className="dep-tile-unit">{t.dash.minShort}</span></span>
-    : <span className="dep-tile" aria-hidden="true"><span className="dep-tile-text">{text}</span></span>;
+    : <span className="dep-tile" data-now={minutes !== undefined || undefined} aria-hidden="true"><span className="dep-tile-text">{text}</span></span>;
 }
 
 /** A stop drawn on the home map; `index` is its place in the bus's stop list, used to place the moving dots. */

@@ -160,3 +160,11 @@ html { scroll-padding-block-end: calc(var(--tab-bar-height, 72px) + 8px); }
   .tab[aria-current='page'] { color: Highlight; }
   .dash-dir[aria-pressed='true'] { background: Highlight; color: HighlightText; forced-color-adjust: none; }
 }
+/* "Now": the bus is due at the stop. A glowing green tile so it stands out from the minute tiles. */
+:root[data-look] .dep-board .dep-tile[data-now], .dep-board .dep-tile[data-now] { background: #1f9d55; color: #fff; border-color: #6ee7a0; box-shadow: 0 0 0 2px rgba(110,231,160,.55), 0 0 18px 4px rgba(46,204,113,.65); }
+:root[data-look] .dep-board .dep-tile[data-now] .dep-tile-text, .dep-board .dep-tile[data-now] .dep-tile-text { font-size: 1.25rem; letter-spacing: .02em; }
+@media (prefers-reduced-motion: no-preference) {
+  :root .dep-board .dep-tile[data-now] { animation: dep-now-glow 1.6s ease-in-out infinite; }
+}
+@keyframes dep-now-glow { 50% { box-shadow: 0 0 0 3px rgba(110,231,160,.8), 0 0 28px 8px rgba(46,204,113,.85); } }
+@media (forced-colors: active) { :root[data-look] .dep-board .dep-tile[data-now] { animation: none; box-shadow: none; border: 2px solid CanvasText; } }

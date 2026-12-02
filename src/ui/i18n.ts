@@ -356,7 +356,8 @@ const en = {
     arrivePickNow: (by: string, dep: string, arr: string) => `To arrive by ${by}: leave now for the ${dep} bus (scheduled to arrive ${arr}).`,
     arriveNone: (by: string) => `No listed bus you can reach is scheduled to arrive by ${by}.`,
     arriveUnknown: (by: string) => `Dale can't tell which bus arrives by ${by}: a trip lists no arrival time there.`,
-    arrivesFirst: 'Arrives first',
+    arrivesFirst: (place: string) => place ? `Arrives first in ${place}` : 'Arrives first',
+    newYork: 'New York',
     arrivesFirstWhy: (route: string, time: string, later: number, earlier: number, estimated: boolean) =>
       `The ${route} at ${time} ${later > 0 ? `leaves ${later} min later but` : 'leaves at the same time and'} is scheduled to arrive ${estimated ? 'about ' : ''}${earlier} min sooner.`,
     note: 'Scheduled times, not live. Dale does not remind you in the background; it shows this only while the app is open.',
@@ -978,7 +979,8 @@ const es: Strings = {
     arrivePickNow: (by: string, dep: string, arr: string) => `Para llegar a más tardar a ${laLas(by)}: sal ahora para el autobús de ${laLas(dep)} (llegada prevista a ${laLas(arr)}).`,
     arriveNone: (by: string) => `Ningún autobús del horario al que puedas llegar tiene llegada prevista a más tardar a ${laLas(by)}.`,
     arriveUnknown: (by: string) => `Dale no sabe qué autobús llega a más tardar a ${laLas(by)}: un viaje no indica hora de llegada allí.`,
-    arrivesFirst: 'Llega primero',
+    arrivesFirst: (place: string) => place ? `Llega primero a ${place}` : 'Llega primero',
+    newYork: 'Nueva York',
     arrivesFirstWhy: (route: string, time: string, later: number, earlier: number, estimated: boolean) =>
       `El ${route} de ${laLas(time)} ${later > 0 ? `sale ${later} min más tarde, pero` : 'sale a la misma hora y'} su llegada prevista es ${estimated ? 'unos ' : ''}${earlier} min antes.`,
     note: 'Horarios, no en vivo. Dale no te avisa en segundo plano; solo muestra esto con la app abierta.',
