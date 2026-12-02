@@ -139,9 +139,14 @@ test('Greptile #363: once locked, GPS from a different bus is not shown as the r
   await expect(hero).toHaveAttribute('data-alive', 'true');
   await page.getByRole('button', { name: 'Lock onto this bus', exact: true }).click();
   await expect(hero).toHaveAttribute('data-alive', 'true');
-  state.vehicleId = 'bus-B'; state.now += 30_000; state.observedAt += 30_000;
-  await page.clock.fastForward(30_000);
-  await expect(hero).toHaveAttribute('data-alive', 'false');
+  state.vehicleId = 'bus-B';
+  // Locking restarts the poll timer, so under a loaded test run one 30 s jump can land just before
+  // the next poll. Keep stepping the clock (with fresh GPS each step) until a poll sees bus-B.
+  await expect(async () => {
+    state.now += 30_000; state.observedAt += 30_000;
+    await page.clock.fastForward(30_000);
+    await expect(hero).toHaveAttribute('data-alive', 'false', { timeout: 1_500 });
+  }).toPass({ timeout: 15_000 });
   await expect(hero.locator('.bus-check-miles')).toHaveCount(0);
   await expect(check.locator('.bus-check-speed')).toHaveCount(0);
 });
