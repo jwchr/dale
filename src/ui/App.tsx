@@ -13,6 +13,7 @@ import { FavoriteCommutePicker, type CommutePickEnd } from './CommutePicker';
 import { SignText } from './SignText';
 import { useFitWords } from './useFitWords';
 import { DepartureTimes } from './DepartureTimes';
+import { versionPill } from './versionPill';
 import { ARRIVAL_KEY, observedDestinationArrival, readLastArrival, saveLastArrival } from '../domain/destinationArrival';
 import { ArrivalResult } from './DestinationArrival';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
@@ -545,7 +546,7 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
             <button className="icon-btn" onClick={back} aria-label={t.back}>‹</button>
           ) : null}
           {/* The Household mock-up's Beta pill; the other styles keep their own header with the build stamp. */}
-          {settings.skin === 'household' && (screen.name === 'home' || screen.name === 'penn') && <BetaPill t={t} title={versionLine(t, settings.lang, tz)} />}
+          {settings.skin === 'household' && (screen.name === 'home' || screen.name === 'penn') && <BetaPill label={versionPill(settings.lang, tz)} title={versionLine(t, settings.lang, tz)} />}
         </span>
       </AppHeader>
       {SIM_GPS && <div className="sim-gps" role="note" aria-label={t.gpsSimulated}><GpsSign /> <span aria-hidden="true">{t.gpsSimulated.split(" ")[1]}</span></div>}
