@@ -27,13 +27,15 @@ import { EarlierBuses } from './earlier-buses';
 import { OwnerHistory, OWNER_HISTORY_PATH, ownerAuthorization, ownerQuery } from './owner-history';
 import { parseEarlierQuery } from '../src/domain/earlierBuses';
 import { ArrivalBackfill, type ArchiveReader } from './arrival-backfill';
+import { TransitTrouble, readTrouble, troubleNotReady } from './transit-trouble';
+import { TROUBLE_PATH } from './transit-trouble-summary';
 import { parseConfidenceQuery } from '../src/domain/arrivalConfidence';
 interface Storage extends Partial<HistoryStorage> {
   get<T>(key: string): Promise<T | undefined>; put(key: string, value: unknown): Promise<void>;
   getAlarm?(): Promise<number | null>; setAlarm?(at: number): Promise<void>; deleteAlarm?(): Promise<void>;
 }
 interface State { storage: Storage; blockConcurrencyWhile<T>(fn: () => Promise<T>): Promise<T> }
-interface Env extends Credentials, RideEnv { LIVE_GATES?: string; RAW_ARCHIVE?: string; RAIL_GTFSRT_RAW?: string; RAILDATA_RAW?: string; BUSDV_RAW?: string; TRAFFIC_RAW?: string; WEATHER_RAW?: string; HISTORY_COLLECTION?: string; HISTORY_CADENCE_TEST_UNTIL?: string; ARRIVAL_BACKFILL?: string; ARRIVAL_CONFIDENCE?: string; EARLIER_BUSES?: string; OWNER_HISTORY_SECRET?: string; HISTORY_ARCHIVE?: HistoryBucket; FEED: { idFromName(name: string): unknown; get(id: unknown): { fetch(request: Request): Promise<Response> } } }
+interface Env extends Credentials, RideEnv { LIVE_GATES?: string; RAW_ARCHIVE?: string; RAIL_GTFSRT_RAW?: string; RAILDATA_RAW?: string; BUSDV_RAW?: string; TRAFFIC_RAW?: string; WEATHER_RAW?: string; HISTORY_COLLECTION?: string; HISTORY_CADENCE_TEST_UNTIL?: string; ARRIVAL_BACKFILL?: string; ARRIVAL_CONFIDENCE?: string; EARLIER_BUSES?: string; TRANSIT_TROUBLE?: string; OWNER_HISTORY_SECRET?: string; HISTORY_ARCHIVE?: HistoryBucket; FEED: { idFromName(name: string): unknown; get(id: unknown): { fetch(request: Request): Promise<Response> } } }
 interface ConnectionFailures { authentication?: { code: string; at: number }; vehicles?: { code: string; at: number }; updates?: { code: string; at: number } }
 interface Saved { gateBudget?: RequestBudget; busBudget?: RequestBudget; railGtfsrt?: RailGtfsrtState; railData?: RailDataState;
   /** Private: holds BUSDV2's own token. Never exposed by any endpoint. */
@@ -121,6 +123,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
     private confidence?: ArrivalConfidence;
     private earlier?: EarlierBuses;
     private backfill?: ArrivalBackfill;
+    private trouble?: TransitTrouble;
     /**
      * When history collection's own alarm is due: exactly the time the alarm would hold with no ride. Ride
      * wakes share the one alarm but never move this, so collection, archive flush and prune keep their
@@ -172,6 +175,9 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
             this.saved.pollAt = Math.max(this.saved.pollAt, this.journal.status(clock()).lastAttemptAt ?? 0);
             if (env.HISTORY_ARCHIVE && env.HISTORY_COLLECTION === 'enabled') {
               this.archive = new HistoryArchive(ctx.storage as HistoryStorage, this.journal, env.HISTORY_ARCHIVE);
+              const reader = env.HISTORY_ARCHIVE as HistoryBucket & Partial<ArchiveReader>;
+              if (env.TRANSIT_TROUBLE === 'on' && typeof reader.list === 'function')
+                this.trouble = new TransitTrouble(ctx.storage as HistoryStorage, this.journal, reader as HistoryBucket & ArchiveReader);
             }
             // Statewide raw saving shares the 39 GB archive guard (D79) with corridor history, behind a
             // corridor reserve (D78), so it is opt-in (Jeff, Nov 24, 2026): until RAW_ARCHIVE is 'enabled',
@@ -280,6 +286,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       const collect = !half && collecting && (onlyHistory || !this.journal || this.historyAt === null || this.historyAt <= clock());
       // Gates run beside history, so a slow DepartureVision board never delays a history poll; gate failures
       // never interrupt the G2 collector or archive. Reads never invoke this.
+      const troubleStarted = collect && this.trouble ? clock() : undefined;
       const gatesRun = this.gates.poll().catch(() => { /* the next paced alarm retries */ });
       try {
         if (half) {
@@ -316,6 +323,15 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
           await this.arm(rideAt !== null);
           // Gates are awaited last, so a slow board never delays ride alerts or the next alarm (CodeRabbit #296).
         } finally { await gatesRun; }
+      }
+      if (troubleStarted !== undefined && this.trouble && this.journal) {
+        try {
+          const alarmAt = await this.ctx.storage.getAlarm?.();
+          const now = clock(), interval = this.journal.intervalMs(now);
+          // The next normal wake is already scheduled, including a possible halfway positions wake.
+          if (alarmAt != null && now - troubleStarted <= interval / 2)
+            await this.trouble.step(now, alarmAt - now - 1_000);
+        } catch { /* Derived work cannot change collection or cause an alarm retry. */ }
       }
     }
     private async watchRides(deadline: number | null) {
@@ -653,7 +669,14 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       await this.ctx.storage.put('state-v1', this.saved);
     }
     async fetch(request: Request): Promise<Response> {
-      if (new URL(request.url).pathname === OWNER_HISTORY_PATH) {
+      const url = new URL(request.url);
+      if (url.pathname === TROUBLE_PATH) {
+        if (request.method !== 'GET') return new Response(null, { status: 405, headers: { allow: 'GET' } });
+        if (this.env.TRANSIT_TROUBLE !== 'on') return troubleNotReady();
+        if (url.search) return new Response(null, { status: 400 });
+        return readTrouble(this.ctx.storage.sql ? this.ctx.storage as HistoryStorage : undefined);
+      }
+      if (url.pathname === OWNER_HISTORY_PATH) {
         const denied = await ownerAuthorization(request, this.env.OWNER_HISTORY_SECRET);
         if (denied) return denied;
         const headers = { 'cache-control': 'private, no-store', 'vary': 'Authorization' };
@@ -667,7 +690,6 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
           .read(query, clock(), (units, at) => this.journal!.reserveReadWrites(units, at, 2500));
       }
       await this.ready;
-      const url = new URL(request.url);
       // Ride alert routes never trigger a demand refresh; the alarm polls for active rides.
       if (url.pathname === '/v1/ride-alerts' || url.pathname.startsWith('/v1/ride-alerts/')) {
         if (this.rides) return this.rides.handle(request, this.env);
@@ -685,7 +707,10 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         try { collection = this.journal ? { ...this.journal.status(clock()), error: this.collectionError,
           ...await this.alarms(), rawArchive: this.rawStatus(), busDvCoverage: busDvCoverageStatus(this.saved.busDv), dataChecks: this.wrongDataStatus(), archive: this.archive?.status(clock()) ?? { configured: !!this.env.HISTORY_ARCHIVE, enabled: false } } : { enabled: false, reason: this.collectionError ? 'storage-unavailable' : 'disabled', dataChecks: this.wrongDataStatus() }; }
         catch { collection = { enabled: this.env.HISTORY_COLLECTION === 'enabled', reason: 'storage-unavailable', error: true, dataChecks: this.wrongDataStatus() }; }
-        return Response.json({ v: 1, collection, gates: this.gates.health(), rideAlerts: this.rideHealth(), arrivalConfidence: this.confidenceHealth() }, { headers: { 'cache-control': 'no-store' } });
+        return Response.json({ v: 1, collection, gates: this.gates.health(), rideAlerts: this.rideHealth(), arrivalConfidence: this.confidenceHealth(),
+          ...(this.env.TRANSIT_TROUBLE === 'on' ? { transitTrouble: this.trouble?.health(clock()) ?? {
+            operation: 'transit-trouble', methodVersion: 1, reason: this.env.HISTORY_COLLECTION === 'enabled' ? 'storage-unavailable' : 'paused',
+          } } : {}) }, { headers: { 'cache-control': 'no-store' } });
       }
       if (url.pathname === '/v1/earlier-buses') {
         if (this.env.EARLIER_BUSES !== 'public') return new Response('Not found', { status: 404 });
@@ -838,6 +863,20 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
         } catch { return reply(JSON.stringify({ v: 1, available: false }), 503); }
       }
       if (request.method !== 'GET') return reply('Method not allowed', 405);
+      if (url.pathname === TROUBLE_PATH) {
+        headers.set('content-type', 'application/json');
+        const unavailable = () => reply(JSON.stringify({ status: 'not-ready' }), 503);
+        if (env.TRANSIT_TROUBLE !== 'on') return unavailable();
+        if (url.search) return reply(null, 400);
+        try {
+          const response = await env.FEED.get(env.FEED.idFromName('corridor-v1')).fetch(request);
+          if (response.status !== 200) return unavailable();
+          // Read the body first, so a failed read never leaves a cacheable header on the 503 (CodeRabbit on #380).
+          const body = await response.text();
+          headers.set('cache-control', 'public, max-age=600');
+          return reply(body);
+        } catch { return unavailable(); }
+      }
       if (url.pathname === '/health') { headers.set('content-type', 'application/json'); return reply(JSON.stringify({ v: 1, feedVersion: ds.meta.feedVersion, source: LIVE_SOURCE })); }
       if (url.pathname === '/v1/schedule' && url.searchParams.has('extra')) {
         if (url.searchParams.get('extra') !== 'rescue') return reply('Not found', 404);

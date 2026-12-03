@@ -1,0 +1,243 @@
+import { describe, expect, it } from 'vitest';
+import { LIVE_SOURCE } from '../../src/domain/liveBus';
+import { dayWindow, finishDay, foldPoll, isRush, matchContext, newWork, type TroubleBatch, type TroubleWork } from '../../worker/transit-trouble-reducer';
+import { updateSummary } from '../../worker/transit-trouble-summary';
+import { replayPreroll } from '../../worker/transit-trouble';
+
+import { batch, date, east, fixture, point, service, TRIP } from '../helpers/transitTrouble';
+
+function horizon(ds = fixture(), d = date, work = newWork()) {
+  const window = dayWindow(d), context = matchContext(ds);
+  return {
+    window, work,
+    poll(t: number, points: ReturnType<typeof point>[] = [], stops: ReturnType<typeof point>[] = [], options?: Partial<TroubleBatch>) {
+      foldPoll(work, window, t, batch(ds, t, points, stops, options), context);
+    },
+    result: () => finishDay(work, d, window),
+  };
+}
+function dailyWith(delay: number, ds = fixture()) {
+  const run = horizon(ds), at = east('08:00:00') + delay;
+  run.poll(at - 30_000);
+  run.poll(at, [point(at)], [point(at)]);
+  return run;
+}
+
+describe('Transit Trouble measurement, Eastern days and coverage', () => {
+  it('1: deduplicates 100 repeats, trip switches, daily thresholds and the peak within a poll', () => {
+    const schedule = fixture(undefined, [service(8 * 3600), service(8 * 3600 + 20 * 60, 'other')]);
+    const run = dailyWith(600_000, schedule);
+    const base = east('08:10:00');
+    for (let i = 1; i <= 100; i++) {
+      const t = base + i * 30_000, p = point(t, date, i <= 50 ? TRIP : 'other');
+      run.poll(t, [p, p], i === 1 || i === 51 ? [p] : []);
+    }
+    const one = run.result();
+    expect(one).toMatchObject({ busesSeen: 1, peak: 1, late5: 1, late10: 1, stopSamples: 2 });
+    const otherAt = base + 101 * 30_000;
+    run.poll(otherAt, [point(otherAt, date, TRIP, 'SYNTH_SECOND_BUS')]);
+    expect(run.result()).toMatchObject({ busesSeen: 2, peak: 1 });
+    run.poll(otherAt + 30_000, [point(otherAt + 30_000), point(otherAt + 30_000, date, 'other', 'SYNTH_SECOND_BUS')]);
+    expect(run.result()).toMatchObject({ busesSeen: 2, peak: 2 });
+    const d2 = horizon(fixture(), '20261202'), at = east('08:00:00', '2026-12-02');
+    d2.poll(at, [point(at, '20261202')]);
+    const first = updateSummary(undefined, one, undefined, base, { peak: 1, worstDelayMs: 600_000 });
+    expect(updateSummary(first, d2.result(), undefined, at, { peak: 1, worstDelayMs: 600_000 }).running.busDays).toBe(2);
+  });
+
+  it('2: an NJ Transit clock up to 30 s ahead of ours still counts, as the collector accepts it (Codex review on #380)', () => {
+    const at = east('08:05:00');
+    for (const skew of [20_000, 30_000]) {
+      const run = horizon(), t = at, early = point(t + skew);
+      run.poll(t - 30_000);
+      run.poll(t, [early], [], {
+        quality: { source: LIVE_SOURCE, generatedAt: t + skew, feedState: 'ok', censusAvailable: true, conflicts: 0 },
+      });
+      // The census keeps the agency time; the stop record clamps it to receipt and keeps it as sourceAt.
+      const stop = batch(fixture(), t + 30_000, [point(t + 30_000 + skew)], [point(t + 30_000)]);
+      const record = stop.records[0] as { observation: Record<string, unknown> };
+      record.observation = { ...record.observation, sourceAt: t + 30_000 + skew };
+      foldPoll(run.work, run.window, t + 30_000, stop, matchContext(fixture()));
+      expect(run.result()).toMatchObject({ busesSeen: 1, stopSamples: 1 });
+    }
+    // Beyond the collector's 30 s allowance it is still refused, and the day cannot claim a count.
+    const late = horizon();
+    late.poll(at - 30_000);
+    late.poll(at, [point(at + 35_000)]);
+    expect(late.result()).toMatchObject({ busesSeen: null, coverage: { exclusions: 1 } });
+  });
+
+  it('2: independent oracle for the first official 8:05 sample against an 8:00 arrival', () => {
+    const report = dailyWith(5 * 60 * 1000).result();
+    expect(report.worstDelayMinutes).toBe(5);
+    expect(report).toMatchObject({ late5: 1, late10: 0, measuredBuses: 1, worstDelayMs: 300_000, stopSamples: 1 });
+  });
+
+  it.each([
+    [299_999, 0, 0, 5], [300_000, 1, 0, 5], [599_999, 1, 0, 10], [600_000, 1, 1, 10], [-30_000, 0, 0, null],
+  ])('2: exact threshold for a %i ms delay', (offset, five, ten, minutes) => {
+    expect(dailyWith(offset).result()).toMatchObject({ late5: five, late10: ten, worstDelayMinutes: minutes });
+  });
+
+  it('2: excludes missing/estimated arrivals, lag after a gap, conflicting matches and predictions', () => {
+    const missing = { ...service(8 * 3600), arrivals: [null, null] }, estimated = { ...service(8 * 3600), estimated: [0] };
+    for (const trip of [missing, estimated]) {
+      expect(dailyWith(600_000, fixture(undefined, [trip])).result()).toMatchObject({ late5: null, measuredBuses: 0, unknownLatenessBuses: 1 });
+    }
+    const run = horizon(), at = east('08:10:00');
+    run.poll(at - 46_000);
+    run.poll(at, [point(at)], [point(at)]);
+    run.poll(at + 30_000, [point(at + 30_000)], [point(at + 30_000)]);
+    expect(run.result()).toMatchObject({ late5: null, worstDelayMs: null, unknownLatenessBuses: 1 });
+    const conflict = horizon();
+    conflict.poll(at - 30_000);
+    conflict.poll(at, [point(at), point(at, date, TRIP, 'SYNTH_SECOND_BUS')], [point(at)]);
+    expect(conflict.result()).toMatchObject({ busesSeen: null, late5: null, stopSamples: 0, coverage: { exclusions: 3 } });
+    const predictions = horizon();
+    predictions.poll(at - 30_000);
+    const onlyPrediction = { ...batch(fixture(), at, [point(at)]), tripChanges: [{ predictions: [{ at, kind: 'arrival' }] }] };
+    foldPoll(predictions.work, predictions.window, at, onlyPrediction, matchContext(fixture()));
+    expect(predictions.result()).toMatchObject({ busesSeen: 1, measuredBuses: 0, late5: null });
+  });
+
+  it('2: requires exact pinned route, service date, stop index and original feed clock', () => {
+    const ds = fixture(undefined, [service(8 * 3600), service(8 * 3600, 'outside-trip', 'outside')]);
+    const at = east('08:10:00'), run = horizon(ds), p = point(at);
+    run.poll(at - 30_000);
+    run.poll(at, [p, point(at, '20260230'), point(at, date, TRIP, 'bad-route', 'not-the-route'),
+      point(at, date, 'outside-trip', 'outside-bus', 'outside')], [p], {
+      records: [...batch(ds, at, [p], [p]).records.map((row) => ({ ...(row as object), generatedAt: at - 1 }))],
+    });
+    expect(run.result()).toMatchObject({ busesSeen: 1, late5: null, measuredBuses: 0, coverage: { exclusions: 3 } });
+  });
+
+  it('3: half-open 23/25-hour days, distinct 1:30 AM instants, and overnight sample attribution', () => {
+    expect(dayWindow('20270314')).toEqual({ start: Date.parse('2027-03-14T05:00:00Z'), end: Date.parse('2027-03-15T04:00:00Z') });
+    expect(dayWindow('20271107')).toEqual({ start: Date.parse('2027-11-07T04:00:00Z'), end: Date.parse('2027-11-08T05:00:00Z') });
+    const fall = horizon(fixture(), '20271107');
+    for (const offset of ['-04:00', '-05:00']) {
+      const at = Date.parse('2027-11-07T01:30:00' + offset);
+      fall.poll(at, [point(at, '20271107', TRIP, 'SYNTH_BUS_AT_' + offset)]);
+    }
+    expect(fall.result()).toMatchObject({ busesSeen: 2, peak: 1 });
+    const fri = '20261204', sat = '20261205';
+    const ds = fixture(undefined, [service(23 * 3600 + 55 * 60), service(24 * 3600 + 30 * 60, 'overnight')]);
+    const first = horizon(ds, fri), second = horizon(ds, sat);
+    const midnight = east('00:00:00', '2026-12-05'), before = point(midnight - 1, fri), after = point(midnight, fri, 'overnight');
+    first.poll(midnight, [before, after]);
+    second.poll(midnight, [before, after]);
+    expect(first.result().busesSeen).toBe(1);
+    expect(second.result().busesSeen).toBe(1);
+    const delayed = midnight + 5 * 60_000, delayedPoint = point(delayed, fri, TRIP, 'SYNTH_MIDNIGHT_BUS');
+    second.poll(delayed - 30_000);
+    second.poll(delayed, [delayedPoint], [delayedPoint]);
+    const later = east('00:35:00', '2026-12-05'), p = point(later, fri, 'overnight');
+    second.poll(later - 30_000);
+    second.poll(later, [p], [p]);
+    expect(second.result()).toMatchObject({ worstDelayMs: 600_000, stopSamples: 2,
+      rush: [{ dayType: 'weekday', normal: { late5: 2, late10: 1 } }] });
+  });
+
+  it('3: a stopped trip carried across midnight never contributes a second arrival', () => {
+    const ds = fixture(undefined, [service(23 * 3600 + 50 * 60)]);
+    const early = horizon(ds), midnight = early.window.end;
+    const before = point(midnight - 20_000);
+    early.poll(midnight - 50_000);
+    early.poll(midnight - 20_000, [before], [before]);
+    const following = horizon(ds, '20261202', newWork(early.work.stops, true));
+    following.poll(midnight - 20_000, [before], [before]);
+    following.poll(midnight + 10_000, [point(midnight + 10_000)], [point(midnight + 10_000)]);
+    expect(early.result().stopSamples).toBe(1);
+    expect(following.result()).toMatchObject({ busesSeen: 1, stopSamples: 0, late5: null, coverage: { continuity: 'seeded' } });
+  });
+
+  it('3: a replay without carry reads back far enough that a bus stopped before midnight is not a new arrival (CodeRabbit on #380)', () => {
+    const ds = fixture(undefined, [service(23 * 3600 + 50 * 60)]);
+    const midnight = dayWindow('20261202').start, stoppedAt = midnight - 7 * 60_000, again = midnight + 60_000;
+    expect(replayPreroll(false)).toBeLessThan(midnight - stoppedAt);
+    expect(replayPreroll(true)).toBeGreaterThan(midnight - stoppedAt);
+    const replay = (from: number) => {
+      const run = horizon(ds, '20261202');
+      for (let t = from; t <= again; t += 30_000) {
+        const p = t === stoppedAt || t === again ? [point(t)] : [];
+        run.poll(t, p, p);
+      }
+      return run.result();
+    };
+    // The old 5-minute lookback misses 23:53 and counts 00:01 as an 11-minute-late arrival on the wrong day.
+    expect(replay(midnight - replayPreroll(false))).toMatchObject({ stopSamples: 1, late10: 1 });
+    expect(replay(midnight - replayPreroll(true))).toMatchObject({ stopSamples: 0, late5: null, coverage: { continuity: 'uncertain' } });
+  });
+
+  it('3: assigns a fresh midnight-delayed receipt to the sample day and rejects a report older by 1 ms', () => {
+    const ds = fixture(undefined, [service(23 * 3600 + 50 * 60)]), run = horizon(ds);
+    const receipt = run.window.end + 119_999;
+    const valid = point(receipt - 120_000), stale = point(receipt - 120_001, date, TRIP, 'SYNTH_SECOND_BUS');
+    run.poll(receipt - 30_000);
+    run.poll(receipt, [valid, stale], [valid, stale]);
+    expect(run.result()).toMatchObject({ busesSeen: 1, measuredBuses: 1, worstDelayMs: 599_999, late5: 1, late10: 0 });
+  });
+
+  it('4: a stale bus last seen before midnight, reported in the lookahead poll, keeps the day partial (CodeRabbit on #380)', () => {
+    const run = horizon();
+    const { start, end } = run.window;
+    for (let t = start - 30_000; t <= end + 120_000; t += 30_000) {
+      if (t === end + 90_000) run.poll(t, [{ ...point(end - 1), qualification: 'stale' }]);
+      else run.poll(t);
+    }
+    const result = run.result();
+    expect(result.coverage.status).toBe('partial');
+    expect(result.busesSeen).toBe(null);
+  });
+
+  it.each(['empty', 'gap', 'no-first', 'no-last', 'stale-feed', 'stale-census', 'missing-census', 'interrupted', 'predictions', 'payload'] as const)(
+    '4: distinguishes healthy empty coverage from %s', (kind) => {
+      const run = horizon();
+      const { start, end } = run.window;
+      const at = start + 60_000;
+      const quality = batch(fixture(), at).quality;
+      for (let t = start - 30_000; t <= end + 120_000; t += 30_000) {
+        if ((kind === 'no-first' && t < start + 60_000) || (kind === 'no-last' && t >= end - 60_000)) continue;
+        if (t !== at) { run.poll(t); continue; }
+        if (kind === 'gap') run.poll(t + 16_000);
+        else if (kind === 'stale-feed') run.poll(t, [], [], { quality: { ...quality, generatedAt: t - 120_001 } });
+        else if (kind === 'stale-census') run.poll(t, [{ ...point(t), qualification: 'stale' }]);
+        else if (kind === 'missing-census') run.poll(t, [], [], { quality: { ...quality, censusAvailable: false } });
+        else if (kind === 'interrupted') run.poll(t, [], [], { quality: { ...quality, collectorInterruptions: {} } });
+        else if (kind === 'predictions') run.poll(t, [point(t)], [], { omissionReason: 'predictions-payload-limit' });
+        else if (kind === 'payload') run.poll(t, [], [], { omissionReason: 'payload-limit' });
+        else run.poll(t);
+      }
+      const result = run.result();
+      expect(result.coverage.status).toBe(kind === 'empty' ? 'complete' : 'partial');
+      expect(result.busesSeen).toBe(kind === 'empty' ? 0 : kind === 'predictions' ? 1 : null);
+      expect(result.late5).toBe(null);
+    });
+
+  it('4: no data is unknown, rush bounds are half-open, and denominators are separate', () => {
+    const noData = horizon().result();
+    expect(noData).toMatchObject({ busesSeen: null, peak: null, late5: null, coverage: { status: 'missing' } });
+    expect(updateSummary(undefined, noData, undefined, east('00:00:00'), { peak: null, worstDelayMs: null }).running)
+      .toMatchObject({ busDays: null, late5BusDays: null, late10BusDays: null, missingDays: 1 });
+    for (const [time, rush] of [['05:59:59', false], ['06:00:00', true], ['09:59:59', true], ['10:00:00', false],
+      ['15:59:59', false], ['16:00:00', true], ['19:59:59', true], ['20:00:00', false]] as const)
+      expect(isRush(east(time), date, 'weekday')).toBe(rush);
+    expect(isRush(east('06:00:00', '2026-12-25'), '20261225', 'holiday')).toBe(false);
+    const ds = fixture(undefined, [service(8 * 3600), service(12 * 3600, 'other')]), run = horizon(ds);
+    const morning = east('08:10:00'), noon = east('12:05:00');
+    const points = new Map([[morning, point(morning)], [noon, point(noon, date, 'other')]]);
+    for (let t = run.window.start - 30_000; t <= run.window.end + 120_000; t += 30_000) {
+      const p = points.get(t);
+      run.poll(t, p ? [p] : [], p ? [p] : []);
+    }
+    expect(run.result()).toMatchObject({ measuredBuses: 1, late5: 1, late10: 1,
+      rush: [{ comparison: 'ready', rush: { measuredBuses: 1 }, normal: { measuredBuses: 1 },
+        rushLate5Rate: 1, normalLate5Rate: 1, rushLate10Rate: 1, normalLate10Rate: 0 }] });
+    expect(dailyWith(600_000).result().rush[0]).toMatchObject({ comparison: 'incomplete', normalLate5Rate: null });
+    const missing: TroubleWork = { ...run.work, stops: Object.fromEntries(Object.entries(run.work.stops).filter(([, s]) => s.rush)) };
+    expect(finishDay(missing, date, run.window).rush[0]).toMatchObject({ comparison: 'insufficient', normalLate5Rate: null });
+    const holiday = horizon(ds, '20261225'), at = east('08:10:00', '2026-12-25'), p = point(at, '20261225');
+    holiday.poll(at - 30_000); holiday.poll(at, [p], [p]);
+    expect(holiday.result().rush[0]).toMatchObject({ dayType: 'holiday', rush: { measuredBuses: 0 }, normal: { measuredBuses: 1 } });
+  });
+});

@@ -1,0 +1,285 @@
+// Private per-day sets. Only finishDay's fixed aggregate fields can be published.
+import { dayTypeOf } from '../src/domain/arrivalConfidence';
+import { isNjtHoliday } from '../src/domain/holidays';
+import { LIVE_MAX_AGE_MS, LIVE_SOURCE, validServiceDate, validVehicleId } from '../src/domain/liveBus';
+import { isServiceActive, tripArrivalAt } from '../src/domain/schedule';
+import { CLOCK_SKEW_MS } from './normalize';
+import { addDays, localHour, parseYmd, weekdayIndex, zonedWallTime } from '../src/domain/time';
+import type { Dataset } from '../src/domain/types';
+
+export const EASTERN = 'America/New_York';
+export const MAX_POLL_GAP = 45_000;
+export const TROUBLE_ROUTES = ['163', '164', '165', '165T'] as const;
+export const DAY_TYPES = ['weekday', 'saturday', 'sunday', 'holiday'] as const;
+export const DAY_MS = 86_400_000;
+type Route = typeof TROUBLE_ROUTES[number];
+type DayType = typeof DAY_TYPES[number];
+type Window = { start: number; end: number };
+export const isoDate = (date: string) => date.slice(0, 4) + '-' + date.slice(4, 6) + '-' + date.slice(6);
+export const utcDate = (at: number) => new Date(at).toISOString().slice(0, 10);
+export function dayWindow(date: string): Window {
+  const midnight = (d: string) => zonedWallTime(...parseYmd(d), 0, 0, EASTERN);
+  return { start: midnight(date), end: midnight(addDays(date, 1)) };
+}
+export function isRush(scheduled: number, serviceDate: string, dayType: DayType) {
+  const hour = localHour(scheduled, EASTERN);
+  return dayType === 'weekday' && weekdayIndex(serviceDate) < 5 && ((hour >= 6 && hour < 10) || (hour >= 16 && hour < 20));
+}
+
+type Row = Record<string, unknown>;
+export const object = (value: unknown): Row | undefined =>
+  value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Row : undefined;
+export const integer = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value);
+const epoch = (value: unknown): value is number => integer(value) && value > 0;
+const fresh = (at: unknown, receivedAt: number): at is number => epoch(at) && at <= receivedAt && receivedAt - at <= LIVE_MAX_AGE_MS;
+/** An NJ Transit clock a little ahead of ours is clock skew, as the collector reads it (normalize.ts, Codex review on #380). */
+const freshSource = (at: unknown, receivedAt: number): at is number => epoch(at) && at <= receivedAt + CLOCK_SKEW_MS && receivedAt - at <= LIVE_MAX_AGE_MS;
+const inDay = (at: number, w: Window) => at >= w.start && at < w.end;
+const busKey = (vehicle: string) => ':' + vehicle;
+
+export interface TroubleBatch {
+  feedVersion: string; contextKey: string; receivedAt: number;
+  quality: Row; census?: unknown[]; records: unknown[]; omissionReason?: string;
+}
+export function readBatch(value: unknown, attempt: number): TroubleBatch | undefined {
+  const b = object(value), quality = object(b?.quality);
+  if (!b || b.v !== 1 || !quality || typeof b.feedVersion !== 'string' || typeof b.contextKey !== 'string'
+    || !epoch(b.receivedAt) || b.receivedAt < attempt || !Array.isArray(b.records)
+    || (b.census !== undefined && !Array.isArray(b.census))
+    || (b.omissionReason !== undefined && typeof b.omissionReason !== 'string')) return;
+  return { feedVersion: b.feedVersion, contextKey: b.contextKey, receivedAt: b.receivedAt, quality,
+    census: b.census, records: b.records, omissionReason: b.omissionReason };
+}
+
+interface Match {
+  route: Route; direction: 0 | 1; routeId: string; trip: Dataset['trips'][number]; stopIds: string[];
+}
+export function matchContext(ds: Dataset) {
+  const routes = new Map(ds.routes.map((r) => [r.id, r]));
+  const patterns = new Map(ds.patterns.map((p) => [p.id, p]));
+  const matches = new Map<string, Match>();
+  for (const trip of ds.trips) {
+    const pattern = patterns.get(trip.patternId), route = pattern && routes.get(pattern.routeId);
+    if (route && pattern && isTroubleRoute(route.shortName) && (pattern.directionId === 0 || pattern.directionId === 1))
+      matches.set(trip.id, { route: route.shortName, direction: pattern.directionId, routeId: route.feedRouteId ?? route.id, trip, stopIds: pattern.stopIds });
+  }
+  return { ds, matches, knownTrips: new Set(ds.trips.map((trip) => trip.id)) };
+}
+export function isTroubleRoute(route: unknown): route is Route {
+  return TROUBLE_ROUTES.some((r) => r === route);
+}
+
+interface Stop {
+  bus: string; at: number; stop: string; delay: number | null; group: string;
+  rush: boolean; conflict?: boolean;
+}
+export interface TroubleWork {
+  buses: Record<string, true>;
+  stops: Record<string, Stop>;
+  uncertain: Record<string, true>;
+  peak: number; polls: number; usablePolls: number; gaps: number; exclusions: number;
+  predictionOmissions: number; archiveGaps: number; lastAttempt: number; lastHealthy: number;
+  through: number; continuitySeeded: boolean;
+}
+export function newWork(stops: TroubleWork['stops'] = {}, continuitySeeded = false): TroubleWork {
+  return { buses: {}, stops, uncertain: {}, peak: 0, polls: 0, usablePolls: 0, gaps: 0, exclusions: 0,
+    predictionOmissions: 0, archiveGaps: 0, lastAttempt: 0, lastHealthy: 0, through: 0, continuitySeeded };
+}
+
+type Presence = { bus: string; instance: string; at: number; match: Match; serviceDate: string };
+function qualified(row: Row, receivedAt: number, context: ReturnType<typeof matchContext>): Presence | undefined {
+  const { vehicleId, tripId, tripInstanceId, routeId, observedAt } = row;
+  if (row.qualification !== 'matched' || !validVehicleId(vehicleId) || typeof tripInstanceId !== 'string' || !freshSource(observedAt, receivedAt)) return;
+  const split = tripInstanceId.lastIndexOf('@'), id = tripInstanceId.slice(0, split), serviceDate = tripInstanceId.slice(split + 1);
+  const match = context.matches.get(id);
+  if (!match || !validServiceDate(serviceDate) || (tripId !== undefined && tripId !== id)
+    || (routeId !== undefined && routeId !== match.routeId) || !isServiceActive(context.ds.calendars[match.trip.serviceId], serviceDate)) return;
+  return { bus: busKey(vehicleId), instance: tripInstanceId, at: observedAt, match, serviceDate };
+}
+const reportKey = (p: Presence) => JSON.stringify([p.bus, p.instance, p.at]);
+
+export function foldPoll(work: TroubleWork, day: Window, attempt: number, batch?: TroubleBatch, context?: ReturnType<typeof matchContext>) {
+  const receiptEnd = day.end + LIVE_MAX_AGE_MS;
+  const lastAttempt = work.lastAttempt;
+  work.lastAttempt = attempt;
+  const close = lastAttempt > 0 && attempt - lastAttempt <= MAX_POLL_GAP;
+  if (!close && attempt >= day.start && lastAttempt < receiptEnd) work.gaps++;
+  const inside = inDay(attempt, day);
+  if (inside) work.polls++;
+  const q = batch?.quality;
+  if (!batch || !context || !q) {
+    if (attempt >= day.start - MAX_POLL_GAP && attempt <= receiptEnd) work.archiveGaps++;
+    return;
+  }
+  const received = batch.receivedAt;
+  const predictionsOnly = batch.omissionReason === 'predictions-payload-limit';
+  const usable = q.feedState === 'ok' && freshSource(q.generatedAt, received) && q.censusAvailable === true && batch.census
+    && (!batch.omissionReason || predictionsOnly);
+  const paced = received - attempt <= MAX_POLL_GAP;
+  const interrupted = q.collectorInterruptions !== undefined;
+  const priorHealthy = close && work.lastHealthy === lastAttempt && !interrupted && paced;
+  if (!usable) {
+    if (attempt >= day.start - MAX_POLL_GAP && attempt <= receiptEnd) work.gaps++;
+    return;
+  }
+  if (inside) work.usablePolls++;
+  if ((predictionsOnly || interrupted || !paced) && attempt >= day.start - MAX_POLL_GAP && attempt <= receiptEnd) {
+    if (predictionsOnly) work.predictionOmissions++;
+    work.gaps++;
+  }
+  work.lastHealthy = paced ? attempt : 0;
+  if (attempt >= day.start && attempt <= receiptEnd && (priorHealthy || attempt - day.start <= MAX_POLL_GAP))
+    work.through = attempt;
+
+  const matches = new Map<string, Presence>();
+  const trips = new Map<string, string>();
+  const vehicles = new Map<string, string>();
+  const conflicts = new Set<string>();
+  for (const item of batch.census!) {
+    const row = object(item);
+    const instance = typeof row?.tripInstanceId === 'string' ? row.tripInstanceId : '';
+    const trip = typeof row?.tripId === 'string' ? row.tripId : instance.slice(0, instance.lastIndexOf('@'));
+    // A pinned, known trip on another corridor route is outside this report. An unmatched report stays an exclusion.
+    if (trip && !context.matches.has(trip) && context.knownTrips.has(trip)) continue;
+    const p = row && qualified(row, received, context);
+    if (!p) {
+      // A rejected report counts against the day it describes: a lookahead poll after midnight can carry a
+      // stale bus last seen before it (CodeRabbit on #380). Empty lookahead polls stay eligible for complete.
+      const observed = typeof row?.observedAt === 'number' && Number.isFinite(row.observedAt) && inDay(row.observedAt, day);
+      if (inside || observed) {
+        work.exclusions++;
+        if (row?.qualification === 'stale' || (row?.qualification === 'matched' && !freshSource(row.observedAt, received))) work.gaps++;
+      }
+      continue;
+    }
+    const tripTime = JSON.stringify([p.instance, p.at]), busTime = JSON.stringify([p.bus, p.at]);
+    const otherBus = trips.get(tripTime), otherTrip = vehicles.get(busTime);
+    if (otherBus && otherBus !== p.bus) conflicts.add(tripTime);
+    if (otherTrip && otherTrip !== p.instance) conflicts.add(busTime);
+    trips.set(tripTime, p.bus);
+    vehicles.set(busTime, p.instance);
+    matches.set(reportKey(p), p);
+  }
+
+  const seen = new Set<string>();
+  for (const [key, p] of matches) {
+    if (conflicts.has(JSON.stringify([p.instance, p.at])) || conflicts.has(JSON.stringify([p.bus, p.at]))) {
+      matches.delete(key);
+      if (inDay(p.at, day)) { work.exclusions++; work.uncertain[p.bus] = true; }
+      continue;
+    }
+    if (inDay(p.at, day)) { work.buses[p.bus] = true; seen.add(p.bus); }
+  }
+  work.peak = Math.max(work.peak, seen.size);
+  if (inside && integer(q.conflicts) && q.conflicts > 0) work.exclusions += q.conflicts;
+
+  for (const value of batch.records) {
+    const record = object(value), observation = object(record?.observation), call = object(observation?.stopCall);
+    if (!record || !observation || !call || !isTroubleRoute(record.route)) continue;
+    const at = observation.observedAt;
+    // The census preserves the agency clock; GPS can clamp a slightly early report to receipt time.
+    const sourceAt = observation.sourceAt ?? at;
+    const p = matches.get(JSON.stringify([typeof observation.vehicleId === 'string' ? busKey(observation.vehicleId) : null, observation.tripInstanceId, sourceAt]));
+    const i = call.stopIndex;
+    if (!p || !fresh(at, received) || !freshSource(sourceAt, received) || !integer(i) || i < 0 || call.status !== 'stopped_at'
+      || typeof call.stopId !== 'string' || p.match.stopIds[i] !== call.stopId || record.source !== LIVE_SOURCE
+      || record.feedVersion !== batch.feedVersion || record.receivedAt !== received || record.generatedAt !== q.generatedAt
+      || record.serviceDate !== p.serviceDate || record.route !== p.match.route || record.direction !== p.match.direction) {
+      if (inside) work.exclusions++;
+      continue;
+    }
+    if (at >= day.end) continue;
+    const key = JSON.stringify([p.instance, i]);
+    const saved = work.stops[key];
+    const prev = saved && at - saved.at < 2 * DAY_MS ? saved : undefined;
+    if (prev && prev.bus === p.bus && prev.stop === call.stopId && prev.at < at) continue;
+    const trip = p.match.trip, calendar = context.ds.calendars[trip.serviceId]!;
+    const dayType = isNjtHoliday(p.serviceDate) ? 'holiday' : dayTypeOf(calendar, p.serviceDate);
+    const scheduled = trip.estimated?.includes(i) ? undefined : tripArrivalAt(context.ds, trip, p.serviceDate, i);
+    const delay = scheduled !== undefined && priorHealthy ? at - scheduled : null;
+    if (prev && (prev.bus !== p.bus || prev.stop !== call.stopId
+      || (prev.at === at && prev.delay !== null && delay !== null && prev.delay !== delay))) {
+      prev.conflict = true;
+      if (inDay(at, day)) {
+        work.exclusions++;
+        work.uncertain[p.bus] = true;
+        work.uncertain[prev.bus] = true;
+      }
+      continue;
+    }
+    if (!prev || at < prev.at)
+      work.stops[key] = { bus: p.bus, at, stop: call.stopId, delay, group: `${p.match.route}|${p.match.direction}|${dayType}`,
+        rush: scheduled !== undefined && isRush(scheduled, p.serviceDate, dayType), conflict: prev?.conflict };
+  }
+}
+
+export interface Bucket { measuredBuses: number; late5: number; late10: number; worstDelayMs: number | null }
+export interface RushGroup {
+  route: Route; direction: 0 | 1; dayType: DayType; rush: Bucket; normal: Bucket;
+}
+export interface DailyRush extends RushGroup {
+  comparison: 'ready' | 'incomplete' | 'insufficient';
+  rushLate5Rate: number | null; normalLate5Rate: number | null;
+  rushLate10Rate: number | null; normalLate10Rate: number | null;
+}
+export interface DayReport {
+  date: string; busesSeen: number | null; peak: number | null; late5: number | null; late10: number | null;
+  worstDelayMs: number | null; worstDelayMinutes: number | null;
+  measuredBuses: number; unknownLatenessBuses: number; stopSamples: number;
+  coverage: { status: 'complete' | 'partial' | 'missing'; polls: number; usablePolls: number; gaps: number;
+    exclusions: number; predictionOmissions: number; archiveGaps: number; continuity: 'seeded' | 'uncertain' };
+  rush: DailyRush[];
+}
+
+const putWorst = (byBus: Map<string, number>, bus: string, delay: number) =>
+  byBus.set(bus, Math.max(byBus.get(bus) ?? -Infinity, delay));
+function bucket(byBus: Map<string, number>): Bucket {
+  let late5 = 0, late10 = 0, worstDelayMs: number | null = null;
+  for (const delay of byBus.values()) {
+    if (delay >= 300_000) late5++;
+    if (delay >= 600_000) late10++;
+    if (delay > 0) worstDelayMs = Math.max(worstDelayMs ?? 0, delay);
+  }
+  return { measuredBuses: byBus.size, late5, late10, worstDelayMs };
+}
+export const groupKey = (group: Pick<RushGroup, 'route' | 'direction' | 'dayType'>) => `${group.route}|${group.direction}|${group.dayType}`;
+export function dailyRush(group: RushGroup, complete: boolean): DailyRush {
+  const ready = complete && group.rush.measuredBuses > 0 && group.normal.measuredBuses > 0;
+  return { ...group, comparison: ready ? 'ready' : complete ? 'insufficient' : 'incomplete',
+    rushLate5Rate: ready ? group.rush.late5 / group.rush.measuredBuses : null,
+    normalLate5Rate: ready ? group.normal.late5 / group.normal.measuredBuses : null,
+    rushLate10Rate: ready ? group.rush.late10 / group.rush.measuredBuses : null,
+    normalLate10Rate: ready ? group.normal.late10 / group.normal.measuredBuses : null };
+}
+export function finishDay(work: TroubleWork, date: string, w: Window): DayReport {
+  const measured = new Map<string, number>();
+  const windows = new Map<string, [Map<string, number>, Map<string, number>]>();
+  const uncertain = new Set(Object.keys(work.uncertain));
+  let stopSamples = 0;
+  for (const stop of Object.values(work.stops)) {
+    if (!inDay(stop.at, w)) continue;
+    if (stop.conflict || stop.delay === null) { uncertain.add(stop.bus); continue; }
+    putWorst(measured, stop.bus, stop.delay);
+    if (!windows.has(stop.group)) windows.set(stop.group, [new Map(), new Map()]);
+    putWorst(windows.get(stop.group)![stop.rush ? 0 : 1], stop.bus, stop.delay);
+    stopSamples++;
+  }
+  const totals = bucket(measured);
+  const gaps = work.gaps + Number(work.through < w.end + LIVE_MAX_AGE_MS - MAX_POLL_GAP);
+  const status = !work.usablePolls && !Object.keys(work.buses).length ? 'missing'
+    : gaps || work.archiveGaps ? 'partial' : 'complete';
+  const seen = Object.keys(work.buses);
+  const knowCounts = seen.length > 0 || (status === 'complete' && work.exclusions === 0);
+  const rush = [...windows.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([key, [busy, normal]]) => {
+    const [route, direction, dayType] = key.split('|');
+    return dailyRush({ route: route as Route, direction: Number(direction) as 0 | 1, dayType: dayType as DayType,
+      rush: bucket(busy), normal: bucket(normal) }, status === 'complete');
+  });
+  for (const bus of seen) if (!measured.has(bus)) uncertain.add(bus);
+  return { date: isoDate(date), busesSeen: knowCounts ? seen.length : null, peak: knowCounts ? work.peak : null,
+    late5: measured.size ? totals.late5 : null, late10: measured.size ? totals.late10 : null,
+    worstDelayMs: totals.worstDelayMs, worstDelayMinutes: totals.worstDelayMs === null ? null : Math.round(totals.worstDelayMs / 60_000),
+    measuredBuses: measured.size, unknownLatenessBuses: uncertain.size, stopSamples,
+    coverage: { status, polls: work.polls, usablePolls: work.usablePolls, gaps, archiveGaps: work.archiveGaps,
+      exclusions: work.exclusions, predictionOmissions: work.predictionOmissions, continuity: work.continuitySeeded ? 'seeded' : 'uncertain' }, rush };
+}
