@@ -36,6 +36,15 @@ describe('stop passes from bus GPS (docs/plans/2026-12-03-gps-arrivals.md)', () 
     expect(r.passes[1]).toMatchObject({ notBefore: T0 + MIN, how: 'between-fixes' });
   });
 
+  it('a jump faster than any bus counts nothing and does not move the carry', () => {
+    // 0.5 -> 3.5 in one second (about 3.3 km): impossible, so no stops in between are invented.
+    const r = gpsPasses(stops, [fix(0.5, T0), fix(3.5, T0 + 1000)]);
+    expect(ids(r)).toEqual([]);
+    expect(r.carry).toEqual([T0, expect.any(Number), -1]);
+    // The next real fix still brackets stop 1 from the last good fix.
+    expect(ids(gpsPasses(stops, [fix(0.5, T0), fix(3.5, T0 + 1000), fix(1.5, T0 + 2 * MIN)]))).toEqual([1]);
+  });
+
   it('small backward jitter inside GPS noise does not block the next stop', () => {
     expect(ids(gpsPasses(stops, [fix(1.2, T0), fix(1.18, T0 + MIN), fix(2.4, T0 + 2 * MIN)]))).toEqual([2]);
   });

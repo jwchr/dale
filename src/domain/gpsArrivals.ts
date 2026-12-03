@@ -2,7 +2,7 @@
 // NJ Transit's vehicle feed never sends STOPPED_AT, so without this no arrival is ever recorded.
 // Pure and deterministic. Uses the app's own projection rules (fixPosition, stopReached), and carries
 // only a position along the trip and a time between calls, never coordinates.
-import { GPS_NOISE_M } from './rideGuide';
+import { GPS_NOISE_M, MAX_SPEED_MPS } from './rideGuide';
 import { fixPosition, hasLocations, metres, stopReached } from './tripProgress';
 import type { Stop } from './types';
 
@@ -30,7 +30,8 @@ export const validFix = (f: { lat?: unknown; lon?: unknown }): f is { lat: numbe
  * the matching position) or when two fixes at most GPS_BRACKET_MS apart bracket it; the bracketed time is
  * interpolated by distance along the stop line. The first stop never counts (a bus waits there before it
  * leaves) and the last stop (Port Authority on trips into New York) counts only at a fix that is at it.
- * A fix that moves back more than GPS_NOISE_M is ignored, so a street that doubles back never adds a stop.
+ * A fix that moves back more than GPS_NOISE_M is ignored, so a street that doubles back never adds a stop,
+ * and so is a fix that would need a speed over MAX_SPEED_MPS to reach.
  */
 export function gpsPasses(stops: readonly (Stop | undefined)[], fixes: readonly GpsFix[], carry?: GpsCarry): { passes: GpsPass[]; carry?: GpsCarry } {
   if (!hasLocations(stops)) return { passes: [], carry };
@@ -51,6 +52,12 @@ export function gpsPasses(stops: readonly (Stop | undefined)[], fixes: readonly 
     const d = dist(position), recent = !!state && f.at - state[0] <= GPS_BRACKET_MS;
     const before = state ? dist(state[1]) : undefined;
     let reached = state ? state[2] : -1;
+    if (state && before !== undefined && (Math.abs(d - before) - GPS_NOISE_M) / ((f.at - state[0]) / 1000) > MAX_SPEED_MPS) {
+      // Faster than any bus (Codex review on #383): a GPS glitch. Never counted and never moves the carry,
+      // except after a gap, when the new fix replaces the old position as with a backward jump.
+      if (!recent) state = [f.at, position, reached];
+      continue;
+    }
     if (state && before !== undefined && d < before - GPS_NOISE_M) {
       // Backward beyond GPS noise: never counted. After a gap the new fix replaces the old position,
       // so one bad fix cannot block the rest of the trip.

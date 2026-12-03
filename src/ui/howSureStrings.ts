@@ -19,6 +19,7 @@ const en = {
   scheduledFor: 'Scheduled for',
   oneMin: '1 min', fiveMin: '5 min', bucketSize: 'Group arrivals by',
   actual: 'Actual arrival', tripsShare: 'Trips / share',
+  actualGps: 'Arrival (mostly GPS estimates)',
   trips: (n: number) => (n === 1 ? '1 trip' : `${n} trips`),
   before: (time: string) => `before ${time}`,
   scrollNote: (time: string) => `Scroll through every arrival, through ${time}`,
@@ -29,6 +30,7 @@ const en = {
   source: 'Source: NJ Transit GPS, measured by Dale',
   explainTitle: 'Confidence explained.',
   explain: 'We look at past arrivals for this route, stop, time of day and type of day. An arrival is the first time NJ Transit\'s own GPS reports the bus stopped at this stop. These are past patterns, not a promise: the data may be incomplete or late.',
+  explainGps: 'We look at past arrivals for this route, stop, time of day and type of day. NJ Transit rarely reports a bus stopped at a stop, so most arrivals here are estimated from the bus\'s own GPS positions and can be off by a minute or two. These are past patterns, not a promise: the data may be incomplete or late.',
   days: { weekday: 'weekdays', saturday: 'Saturdays', sunday: 'Sundays and holidays' } satisfies Days,
 };
 const es: typeof en = {
@@ -49,6 +51,7 @@ const es: typeof en = {
   scheduledFor: 'Programado para las',
   oneMin: '1 min', fiveMin: '5 min', bucketSize: 'Agrupar llegadas por',
   actual: 'Llegada real', tripsShare: 'Viajes / parte',
+  actualGps: 'Llegada (casi siempre estimada por GPS)',
   trips: (n) => (n === 1 ? '1 viaje' : `${n} viajes`),
   before: (time) => `antes de ${time}`,
   scrollNote: (time) => `Desliza para ver cada llegada, hasta ${time}`,
@@ -59,6 +62,7 @@ const es: typeof en = {
   source: 'Fuente: GPS de NJ Transit, medido por Dale',
   explainTitle: 'Cómo se calcula.',
   explain: 'Miramos llegadas pasadas para esta ruta, parada, hora del día y tipo de día. Una llegada es la primera vez que el GPS de NJ Transit reporta el autobús detenido en esta parada. Son patrones pasados, no una promesa: los datos pueden estar incompletos o atrasados.',
+  explainGps: 'Miramos llegadas pasadas para esta ruta, parada, hora del día y tipo de día. NJ Transit casi nunca reporta un autobús detenido en una parada, así que la mayoría de estas llegadas se estiman con las posiciones GPS del propio autobús y pueden variar uno o dos minutos. Son patrones pasados, no una promesa: los datos pueden estar incompletos o atrasados.',
   days: { weekday: 'días laborables', saturday: 'sábados', sunday: 'domingos y feriados' },
 };
 export const howSureStrings = { en, es };

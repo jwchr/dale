@@ -1,6 +1,6 @@
 import { routeNumber, routeHeadsign } from '../domain/routeDisplay';
 import { useEffect, useMemo, useState } from 'react';
-import { BUCKET_COUNT, confidenceKeyFor, summarize, type ConfidenceAnswer, type ConfidenceBucket, type ConfidenceKey } from '../domain/arrivalConfidence';
+import { BUCKET_COUNT, CONFIDENCE_MEASUREMENT, confidenceKeyFor, summarize, type ConfidenceAnswer, type ConfidenceBucket, type ConfidenceKey } from '../domain/arrivalConfidence';
 import { addDays, formatTime12 } from '../domain/time';
 import type { Dataset, Departure } from '../domain/types';
 import { loadArrivalConfidence, type ConfidenceResult } from '../data/arrivalConfidence';
@@ -64,7 +64,7 @@ export function HowSure({ ds, dep, lang, api }: Props) {
         {answer?.state === 'insufficient' && <Lead title={s.building} help={s.buildingCount(answer.samples, answer.minimumSamples)} />}
         {answer?.state === 'ready' && <ReadyView a={answer} s={s} lang={lang} dep={dep} clock={clock} demo={demo} size={size} setSize={setSize} />}
       </div>
-      <p className="how-sure-explain small"><span aria-hidden="true">ⓘ</span> <span><strong>{s.explainTitle}</strong> {s.explain}</span></p>
+      <p className="how-sure-explain small"><span aria-hidden="true">ⓘ</span> <span><strong>{s.explainTitle}</strong> {answer?.state === 'ready' && answer.measurement === CONFIDENCE_MEASUREMENT ? s.explainGps : s.explain}</span></p>
     </section>
   );
 }
@@ -78,6 +78,8 @@ interface ReadyProps { a: Ready; s: HowSureStrings; lang: Lang; dep: Departure; 
 
 function ReadyView({ a, s, lang, dep, clock, demo, size, setSize }: ReadyProps) {
   const at = (minute: number) => dep.departs + minute * 60_000;
+  // GPS-derived history is estimated, never labelled as an exact arrival (Codex review on #383).
+  const actual = a.measurement === CONFIDENCE_MEASUREMENT ? s.actualGps : s.actual;
   const pct = (n: number) => Math.round((n / a.samples) * 100);
   const five = a.fiveMinute, top = five.reduce((m, b) => (b.count > m.count ? b : m), five[0]!);
   // Five-minute view: the windows that hold arrivals, never trimming one that does. One-minute view scrolls.
@@ -115,8 +117,8 @@ function ReadyView({ a, s, lang, dep, clock, demo, size, setSize }: ReadyProps) 
         <button type="button" aria-pressed={size === 5} onClick={() => setSize(5)}>{s.fiveMin}</button>
       </div>
     </div>
-    <div className="how-sure-cols small" aria-hidden="true"><span>{s.actual}{shared ? ` · ${shared}` : ''}</span><span>{s.tripsShare}</span></div>
-    <ol className={`how-sure-bars${size === 1 ? ' scroll' : ''}`} tabIndex={size === 1 ? 0 : undefined} aria-label={s.actual}>
+    <div className="how-sure-cols small" aria-hidden="true"><span>{actual}{shared ? ` · ${shared}` : ''}</span><span>{s.tripsShare}</span></div>
+    <ol className={`how-sure-bars${size === 1 ? ' scroll' : ''}`} tabIndex={size === 1 ? 0 : undefined} aria-label={actual}>
       {rows.map((b) => <li key={`${b.fromMinute}-${b.toMinute}`}>
         <span className="how-sure-time"><span aria-hidden="true">{label(b)}</span><span className="sr-only">{full(b)}</span></span>
         <span className="how-sure-track" aria-hidden="true"><span style={{ width: `${(b.count / max) * 100}%` }} /></span>
