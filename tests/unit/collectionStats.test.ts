@@ -1,0 +1,59 @@
+import { describe, expect, it } from 'vitest';
+import { formatBytes, hourlyPace, newestSave, parseCollection } from '../../src/domain/collectionStats';
+
+// Made-up numbers in the shape of the Worker's public /v1/collection answer.
+const body = () => ({
+  collection: {
+    startedAt: 1_000_000,
+    archive: { reservedBytes: 18_500_000_000 },
+    rawArchive: {
+      hoursUTC: [
+        { hour: '2026-12-03T14', feeds: { old: { count: 1, rawBytes: 1, gzipBytes: 1 } } },
+        { hour: '2026-12-03T15', feeds: { getVehiclePositions: { count: 40, rawBytes: 9_000_000, gzipBytes: 3_000_000 }, broken: { count: 'x' } } },
+      ],
+      records: { getVehiclePositions: { at: 5_000, records: 512 }, getAlerts: { at: 7_000, records: 151 }, bad: { at: null, records: 3 } },
+    },
+  },
+});
+
+describe('parseCollection', () => {
+  it('reads the newest hour, the total and each feed count with its save time', () => {
+    const s = parseCollection(body())!;
+    expect(s.hour).toBe('2026-12-03T15');
+    expect(s.totalBytes).toBe(18_500_000_000);
+    expect(s.feeds).toEqual({ getVehiclePositions: { count: 40, rawBytes: 9_000_000, gzipBytes: 3_000_000 } });
+    expect(s.records).toEqual({ getVehiclePositions: { at: 5_000, records: 512 }, getAlerts: { at: 7_000, records: 151 } });
+  });
+
+  it('returns null instead of guessing when the answer is missing or malformed', () => {
+    expect(parseCollection(null)).toBeNull();
+    expect(parseCollection({})).toBeNull();
+    const noHours = body(); noHours.collection.rawArchive.hoursUTC = [];
+    expect(parseCollection(noHours)).toBeNull();
+    const noTotal = body() as { collection: { archive: { reservedBytes?: unknown } } };
+    noTotal.collection.archive.reservedBytes = -1;
+    expect(parseCollection(noTotal)).toBeNull();
+  });
+});
+
+describe('sizes and pace', () => {
+  it('formats decimal sizes', () => {
+    expect(formatBytes(18_500_000_000)).toBe('18.5 GB');
+    expect(formatBytes(2_400_000)).toBe('2 MB');
+    expect(formatBytes(10)).toBe('1 KB');
+    expect(formatBytes(0)).toBe('0 KB'); // a measured zero is not rounded up to 1 KB
+    expect(formatBytes(1.2e12)).toBe('1.2 TB');
+  });
+
+  it('scales the bytes saved so far this hour to a full hour', () => {
+    const quarterPast = Date.UTC(2026, 11, 3, 15, 15, 0);
+    expect(hourlyPace(1_000, quarterPast)).toBe(4_000);
+    expect(hourlyPace(1_000, Date.UTC(2026, 11, 3, 15, 0, 0))).toBe(60_000); // first minute counts as one minute
+  });
+
+  it('names the newest save among the given feeds', () => {
+    const s = parseCollection(body())!;
+    expect(newestSave(s, ['getVehiclePositions', 'getAlerts'])).toBe(7_000);
+    expect(newestSave(s, ['nothing'])).toBeUndefined();
+  });
+});

@@ -823,3 +823,13 @@ main { flex: 1; padding-bottom: 24px; }
 .band-fifteen { background: var(--bc-red); }
 .bus-check-more { width: 100%; margin: 4px 0 12px; padding: 14px; border-radius: 14px; background: transparent; font-weight: 600; }
 @media (forced-colors: active) { .bus-check-heart, .bus-check-lock, .band-onTime, .band-five, .band-ten, .band-fifteen { forced-color-adjust: none; } .bus-check-hero[data-alive='true'] .bus-check-heart { box-shadow: none; } }
+
+/* Settings → See everything we record. rem sizes so the page grows with the phone's text size. */
+.data-usage { font-size: 1rem; }
+.data-usage .total { font-size: 1.15rem; }
+.data-usage table { width: 100%; border-collapse: collapse; }
+.data-usage td { padding: 4px 0; vertical-align: top; overflow-wrap: anywhere; }
+.data-usage td + td { text-align: end; padding-inline-start: 12px; white-space: nowrap; }
+.data-usage .high { display: block; font-size: 0.8rem; }
+.data-usage ul { margin: 4px 0 8px; padding-inline-start: 1.25em; }
+.data-toggle { font-size: 1rem; padding-inline: 16px; }
