@@ -91,7 +91,7 @@ Two small SQLite tables in the existing Durable Object:
 - **R2.** The live fold makes no R2 calls. The backfill is below.
 - **Requests.** The endpoint makes no NJ Transit request.
 
-## Backfill from the private archive (written, not run)
+## Backfill from the private archive
 
 `worker/arrival-backfill.ts` replays archived batches from 2026-11-08 forward through the same arrival rule and the same cells. It is manual, bounded and idempotent:
 
@@ -107,13 +107,13 @@ Two small SQLite tables in the existing Durable Object:
 
 ### How to run it (operator steps, after review)
 
-There is no script or workflow for this yet. Writing one (a lease set and cleared like `scripts/test-history-cadence.mjs` does for `HISTORY_CADENCE_TEST_UNTIL`) is follow-up work.
+`scripts/arrival-backfill-lease.mjs` sets and clears the lease from the manual Worker workflow (`live-worker.yml`, choices `backfill-dry-run`, `backfill-apply`, `backfill-clear`). It runs only from main, changes only `ARRIVAL_BACKFILL` (every other setting is sent as inherit), and checks afterward that the code, runtime and every other setting are unchanged. Setting a lease (`backfill-dry-run`, `backfill-apply`) refuses unless collection is enabled and healthy and `EARLIER_BUSES=public`, and refuses while a lease exists. `backfill-clear` skips the collection checks on purpose, so a leftover lease can still be removed after collection stopped or failed. The script makes no NJ Transit request. A dry-run lease lasts 24 hours, an apply lease 46.
 
 1. Deploy this code with the normal manual Worker run, after telling the owner. Until a lease is set, the backfill does nothing.
-2. Set the Worker setting `ARRIVAL_BACKFILL` (plain text) to `dry-run:<now + about 24 hours, in ms>`. Changing the Worker's settings restarts the Durable Object, the same as the cadence test.
-3. Watch `/v1/collection` until `arrivalConfidence.backfill.state` is `done`. Read the counts. Checksum failures, unreadable objects or unavailable schedules should be zero or explained.
-4. Set `ARRIVAL_BACKFILL` to `apply:<now + up to 48 hours, in ms>` and watch until `done`.
-5. Remove the `ARRIVAL_BACKFILL` setting. `scripts/deploy-live-worker.mjs` refuses to deploy while an unknown setting is present, so clear it before any other Worker run.
+2. Run the workflow with `backfill-dry-run`. Changing the Worker's settings restarts the Durable Object, the same as the cadence test.
+3. Watch `/v1/collection` until `arrivalConfidence.backfill.state` is `done`. Read the counts. Checksum failures, unreadable objects or unavailable schedules should be zero or explained. If `state` shows `expired` instead (the 24-hour dry-run lease ran out, for example while saves kept retrying), read the same counts and the `/v1/collection` error list to see what failed, then run `backfill-clear` and `backfill-dry-run` again; go on to step 4 only after a dry run reaches `done`.
+4. Run `backfill-clear`, then `backfill-apply`, and watch until `state` is `done` or `expired`. The cost estimate above (2 to 3 days of spare write budget) can be longer than the 46-hour apply lease, so `expired` is expected, not an error. To continue, run `backfill-clear`, then `backfill-apply` again. The new lease starts over at 2026-11-08, but days already applied add nothing (each cell already holds those service dates); they only cost reads and a few writes again, so a retry can also expire before the end. Repeat until `done`.
+5. Run `backfill-clear`. `scripts/deploy-live-worker.mjs` refuses to deploy while an unknown setting is present, so clear it before any other Worker run.
 
 ## Rollout
 
