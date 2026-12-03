@@ -73,6 +73,7 @@ No new vendor, package, paid feature, public export or scheduler. The Mac daily 
 | R2 bytes | Reserve gzip plus4,096manifest bytes before I/O; pause before 500,000,000,000 reserved bytes (D86, paid R2: at most about $7.35 a month; 39,000,000,000 until Nov 26, 2026). Failed/ambiguous retries are not refunded |
 | R2 operations | Reserve2ClassA and2ClassB before each object/manifest transaction, including failures/readbacks/retries. Caps 3,000,000 A / 9,000,000 B (D86, paid R2: at most about $9 a month of Class A above the free 1,000,000; Class B inside the free 10,000,000) over 34 UTC date buckets (boundary margin beyond32days); no calendar-month reset |
 | Capacity retry | Hourly, never a one-second alarm loop or purge |
+| Failed raw upload | Its bytes stay in Worker memory (up to 24 MB in all) and are uploaded again on each later poll until saved; only a restart loses them, and then they count as missing |
 
 At most2G2 calls/30seconds is5,760feed calls/day plus bounded authentication. A normal collection/archive/hot-cleanup cycle reserves24storage-write units, or69,120/day at continuous cadence; context/error/control costs and optional catch-up have additional reservations. Partial indexes avoid scanning archived backlogs or entire schedule contexts each poll; there are no per-bus SQL writes. Initial schema and other account/API consumers still require capacity review. Ordinary demand reads may continue with the collection budget paused; their bounded relay KV writes fit the remaining account margin under the observed deployment assumptions.
 
