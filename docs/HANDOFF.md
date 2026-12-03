@@ -41,6 +41,7 @@ Updated 2026-12-03. Repository `jwchr/dale`; public app https://jwchr.github.io/
 
 ## Waiting on the owner
 - Buses that just left (#263): `EARLIER_BUSES=public` is now part of the Worker config (`worker/wrangler.jsonc`), so the next normal deploy turns it on (Jeff approved, Dec 3, 2026). `OWNER_HISTORY_SECRET` is Jeff's setting; whether it is set is not checked.
+- Transit Trouble Tracker (#380): `TRANSIT_TROUBLE=on` is now part of the Worker config (`worker/wrangler.jsonc`), and the deploy scripts accept only that setting absent or the plain text `on`, so the next normal deploy turns it on (Jeff approved, Dec 3, 2026).
 - Whether to sign up for 511NY and TRANSCOM feeds (both need an account), so their data can be saved too.
 - Jeff's OK, under his Nov 24 keep-it-simple rule, before building: #251 (a tunnel and bridge traffic line, or only better arrival times). Asked through the Control Center Nov 24.
 - Gemini Neon review of the live gates plan (#272, docs only): file `Review-dale-272-for-Gemini.txt` in My Drive/Gemini Reviews.
