@@ -230,11 +230,13 @@ test('Codex #368: a saved spot is dropped when NJ Transit reports conflict for i
   await page.setViewportSize({ width: 390, height: 900 });
   const state = await setup(page, 'en'), hero = page.locator('.bus-check .bus-check-hero');
   await expect(hero).toHaveAttribute('data-alive', 'true');
+  // Each clock jump waits for the app's next departures poll, so a slow machine never checks between polls.
+  const polled = () => page.waitForResponse(r => r.url().includes('/v1/departures?'));
   state.gps = false; state.conflict = true; state.now += 60_000;
-  await page.clock.fastForward(60_000);
+  let poll = polled(); await page.clock.fastForward(60_000); await poll;
   await expect(hero).toHaveAttribute('data-alive', 'true');
   state.conflict = false; state.now += 4 * 60_000;
-  await page.clock.fastForward(4 * 60_000);
+  poll = polled(); await page.clock.fastForward(4 * 60_000); await poll;
   await expect(hero).toHaveAttribute('data-alive', 'false');
   await expect(hero.locator('.bus-check-gps:not(.bus-check-last)')).toHaveText(/^No GPS for \d+ min$/);
   await expect(hero.locator('.bus-check-last')).toHaveCount(0);
