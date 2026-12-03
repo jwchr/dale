@@ -27,6 +27,11 @@ in the buses-that-left list: "I authorize those things"). Risky: history collect
 3. **Backfill**: the archived history batches (since Nov 8) already keep lat/lon for Dale's routes.
    The existing `ARRIVAL_BACKFILL` replay runs the same derivation, dry-run first, then apply, inside
    its current read and write budgets. No raw-archive reads, no new storage, no new vendor.
+   Today `batchSamples` in `worker/arrival-confidence.ts` (used by the live fold and by
+   `worker/arrival-backfill.ts`) sets every lat/lon to 0, so it must keep the batch's coordinates,
+   dropping only non-finite or out-of-range ones. A synthetic batch is run through `batchSamples`
+   into the fold and through the backfill replay, and must produce a GPS arrival, so the wiring is
+   tested and not only the pure derivation (Codex review, Dec 3, 2026).
 4. **Earlier buses**: turn on `EARLIER_BUSES=public` at the same deploy so the list shows actual
    times and minutes late at the rider's stop and at Port Authority.
 
