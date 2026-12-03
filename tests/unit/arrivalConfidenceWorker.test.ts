@@ -401,7 +401,9 @@ describe('GPS stop passes reach the counts through the real batch path', () => {
   const gpsRecord = (trip: string, observedAt: number, lat: number, lon: number) => ({ source: 'synthetic', route: '165', direction: 0,
     observation: { tripInstanceId: trip, vehicleId: 'SECRET-BUS-4417', observedAt, lat, lon } });
   const terminalKey: ConfidenceKey = { route: '165', direction: 0, stopId: '3', schedMinute: 460, dayType: 'weekday' };
-  const savedGps = (db: DatabaseSync, id: number) => JSON.parse(String(db.prepare('SELECT body FROM dale_arrival_meta WHERE id=?').get(id)!.body)).gps ?? {};
+  // Saved carries are keyed by trip and a stop-sequence fingerprint; the tests look them up by trip.
+  const savedGps = (db: DatabaseSync, id: number): Record<string, unknown> => Object.fromEntries(Object.entries(
+    JSON.parse(String(db.prepare('SELECT body FROM dale_arrival_meta WHERE id=?').get(id)!.body)).gps ?? {}).map(([k, v]) => [k.split('\u0000')[0]!, v]));
   const GPS_PRIVATE = /SECRET|40\.87|74\.04|40\.75|73\.99|vehicle|"lat"|"lon"/;
   it('the live fold counts a bus seen at Port Authority, with no stop call at all, and stores no coordinates', () => {
     const h = harness();

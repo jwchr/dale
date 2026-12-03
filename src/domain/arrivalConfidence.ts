@@ -121,8 +121,17 @@ export function arrivalEvents(ds: Dataset, arrivals: readonly ObservedArrival[])
 
 /** The last explicit stop call per trip carried between folds, so a bus still stopped at a stop is not a new arrival. */
 export type Continuity = Record<string, [number, string, number]>;
-/** Per trip, the last accepted GPS fix as [time, position along the trip, highest stop counted]. Never coordinates. */
+/**
+ * Per trip, the last accepted GPS fix as [time, position along the trip, highest stop counted]. Never coordinates.
+ * Keyed by trip and a fingerprint of its stop sequence, so a position is never read against another schedule's stops.
+ */
 export type GpsContinuity = Record<string, GpsCarry>;
+/** FNV-1a over the stop ids: a schedule that changes a trip's stops gives a different key (Codex review on #383). */
+const stopsKey = (stopIds: readonly string[]) => {
+  let h = 0x811c9dc5;
+  for (const ch of stopIds.join('\u0001')) h = Math.imul(h ^ ch.charCodeAt(0), 0x01000193) >>> 0;
+  return h.toString(36);
+};
 const CONTINUITY_MS = 30 * 60_000, MAX_CONTINUITY = 2000;
 const bounded = <T extends [number, ...unknown[]]>(map: Record<string, T>, newest: number) =>
   Object.fromEntries(Object.entries(map).filter(([, [at]]) => newest - at <= CONTINUITY_MS).sort((a, b) => b[1][0] - a[1][0]).slice(0, MAX_CONTINUITY)) as Record<string, T>;
@@ -143,8 +152,9 @@ function gpsArrivals(ds: Dataset, samples: readonly VehicleObservation[], gps: G
     const route = pattern && routes.get(pattern.routeId);
     // Outside the corridor or unknown: arrivalEvents would skip it anyway, so no projection work is spent on it.
     if (!pattern || !route || !onCorridorLine(route.shortName)) continue;
-    const r = gpsPasses(pattern.stopIds.map((id) => stops.get(id)), fixes, gps[tripInstanceId]);
-    if (r.carry) next[tripInstanceId] = r.carry;
+    const key = `${tripInstanceId}\u0000${stopsKey(pattern.stopIds)}`;
+    const r = gpsPasses(pattern.stopIds.map((id) => stops.get(id)), fixes, gps[key]);
+    if (r.carry) next[key] = r.carry;
     for (const p of r.passes) arrivals.push({ tripInstanceId, stopIndex: p.stopIndex, stopId: pattern.stopIds[p.stopIndex]!, observedAt: p.at,
       ...(p.notBefore !== undefined ? { notBefore: p.notBefore } : {}) });
   }
