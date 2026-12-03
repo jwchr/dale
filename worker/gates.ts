@@ -20,6 +20,7 @@ export function newGateDiagnostics(now: number): GateDiagnostics {
 }
 /** The most rows read from one whole-terminal board; a rush-hour Port Authority board had 891 (live, Dec 3, 2026). */
 export const BOARD_ROWS_MAX = 3000;
+const DV_FIELDS = ['public_route', 'sched_dep_time', 'timing_point_id', 'lanegate'] as const;
 const field = (v: unknown) => typeof v === 'string' ? v : undefined;
 /** Rows from the whole Port Authority board the history recorder already saves (getBusDV, stop PABT, every route),
  * so gates cost no NJ Transit request of their own. Like parseDvResponse it keeps only the four fields; a board in an
@@ -35,9 +36,12 @@ export function boardDvRows(bytes: Uint8Array): DvRow[] | undefined {
       if (!/^dvtrip$/i.test(key) || !Array.isArray(list)) continue;
       found = true;
       for (const row of list) {
-        if (rows.length >= BOARD_ROWS_MAX) return rows;
+        // A board over the limit is refused whole, never matched as a partial board (CodeRabbit review on #385).
+        if (rows.length >= BOARD_ROWS_MAX) return undefined;
         if (!row || typeof row !== 'object' || Array.isArray(row)) continue;
         const r = row as Record<string, unknown>;
+        // A field of the wrong type skips the row, so a bad timing point never turns into a missing one (CodeRabbit review on #385).
+        if (DV_FIELDS.some(k => r[k] !== undefined && r[k] !== null && typeof r[k] !== 'string')) continue;
         rows.push({ public_route: field(r.public_route), sched_dep_time: field(r.sched_dep_time), timing_point_id: field(r.timing_point_id), lanegate: field(r.lanegate) });
       }
     }

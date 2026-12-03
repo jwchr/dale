@@ -18,12 +18,17 @@ const at = Date.UTC(2026, 10, 26, 12, 10); // 7:10 AM Eastern, five minutes befo
 describe('live gates from the saved Port Authority board (no request of their own)', () => {
   it('reads the four fields from a whole-terminal board, any shape NJ Transit sends', () => {
     const rows = boardDvRows(bytes({ DVTrip: [row({ vehicle_id: 'synthetic-private-field' }), 'junk', row({ public_route: 7 })] }))!;
-    expect(rows).toHaveLength(2);
+    expect(rows).toHaveLength(1);
     expect(rows[0]).toEqual({ public_route: '165', timing_point_id: 'NWYKPABT', sched_dep_time: '11/26/2026 7:15 AM', lanegate: '222-3' });
-    expect(rows[1]!.public_route).toBeUndefined();
     expect(boardDvRows(bytes([{ dvTrip: [row()] }, { DVTrip: [row({ public_route: '164' })] }]))).toHaveLength(2);
     // A rush-hour board is far over the 500 rows a one-route answer may have.
-    expect(boardDvRows(bytes({ DVTrip: Array.from({ length: BOARD_ROWS_MAX + 50 }, () => row()) }))).toHaveLength(BOARD_ROWS_MAX);
+    // A full board is read; one over the limit is refused whole, never matched as a partial board.
+    expect(boardDvRows(bytes({ DVTrip: Array.from({ length: BOARD_ROWS_MAX }, () => row()) }))).toHaveLength(BOARD_ROWS_MAX);
+    expect(boardDvRows(bytes({ DVTrip: Array.from({ length: BOARD_ROWS_MAX + 1 }, () => row()) }))).toBeUndefined();
+    // A wrong-typed field skips that row; missing or null fields keep it.
+    const typed = boardDvRows(bytes({ DVTrip: [row({ timing_point_id: 5 }), row({ lanegate: ['A'] }), row({ timing_point_id: null })] }));
+    expect(typed).toHaveLength(1);
+    expect(typed![0]!.timing_point_id).toBeUndefined();
     expect(boardDvRows(new TextEncoder().encode('﻿' + JSON.stringify({ DVTrip: [row()] })))).toHaveLength(1);
     expect(boardDvRows(bytes({ message: 'no board' }))).toBeUndefined();
     expect(boardDvRows(new TextEncoder().encode('not json'))).toBeUndefined();
