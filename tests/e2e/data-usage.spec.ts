@@ -33,11 +33,11 @@ for (const lang of ['en', 'es'] as const) test(`Settings shows everything we rec
   const page_ = page.locator('.data-usage');
   await expect(page_.getByRole('row', { name: es ? /^Autobuses reportando.*512$/ : /^Buses reporting.*512$/ })).toBeVisible();
   // A feed that stopped saving 20 minutes ago keeps its own time and is not shown as "right now".
-  await expect(page_.getByRole('row', { name: es ? /^Trenes reportando.*Último guardado.*N\/A$/ : /^Trains reporting.*Last saved.*N\/A$/ })).toBeVisible();
+  await expect(page_.getByRole('row', { name: es ? /^Trenes reportando.*Último guardado.*N\/D$/ : /^Trains reporting.*Last saved.*N\/A$/ })).toBeVisible();
   await expect(page_).toContainText('18.5 GB');
   await expect(page_).toContainText(es ? 'en 24 días' : 'in 24 days');
   await expect(page_).toContainText(es ? 'Autobuses de NJ Transit (todo el estado)' : 'NJ Transit buses (statewide)');
-  await expect(page_).toContainText('N/A'); // numbers the Worker does not keep yet are never guessed
+  await expect(page_).toContainText(es ? 'N/D' : 'N/A'); // numbers the Worker does not keep yet are never guessed
   await expect(page_).not.toContainText(es ? 'cancelado' : 'cancel');
 });
 
