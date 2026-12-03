@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { Dataset } from '../domain/types';
+import { GATE_MAX_AGE_MS } from '../domain/gate';
 import { currentGatePostings, loadLiveGates, type LiveGateReceipt } from '../data/liveGates';
 
 /** One corridor snapshot while the current screen actually has PABT departures. */
@@ -36,7 +37,7 @@ export function useLiveGates(ds: Dataset, api: string | undefined, demand: boole
   }, [enabled, api, ds]);
   useEffect(() => {
     if (!snapshot) return;
-    const remaining = snapshot.receipt.postings.map(p => 120_000 - p.ageMs - (performance.now() - snapshot.receipt.arrivedAt)).filter(ms => ms > 0);
+    const remaining = snapshot.receipt.postings.map(p => GATE_MAX_AGE_MS - p.ageMs - (performance.now() - snapshot.receipt.arrivedAt)).filter(ms => ms > 0);
     if (!remaining.length) return;
     const timeout = setTimeout(() => tick(n => n + 1), Math.min(...remaining));
     return () => clearTimeout(timeout);

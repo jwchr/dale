@@ -1,7 +1,7 @@
 import type { Dataset } from '../src/domain/types';
 import { localYmd } from '../src/domain/time';
 import { authenticateBusDv, njtRequest, NjtError, safeNjtFailure, type Credentials } from './njt-client';
-import { gateCandidates, GATE_MAX_AGE_MS, matchGateRows, newGateDiagnostics, parseDvResponse, type GateDiagnostics, type Posting } from './gates';
+import { gateCandidates, GATE_MAX_AGE_MS, matchGateRows, newGateDiagnostics, parseDvResponse, type DvRow, type GateDiagnostics, type Posting } from './gates';
 
 interface RouteState { lastAttemptAt?: number; lastSuccessAt?: number; state: 'ready' | 'empty' | 'unavailable' | 'quota-paused'; reason?: string; postings: Posting[]; diagnostics: GateDiagnostics }
 /** Only the BUSDV2 token and its failed-auth cooldown are durable. Postings expire in 120 s and stay in memory. */
@@ -98,6 +98,27 @@ export class GateCollector {
           try { await this.saveAuth(); } catch { /* memory is already clear; a restart spends one rejected call at most */ }
         }
       }
+    }
+  }
+  /** Gates from a whole Port Authority board fetched elsewhere. Routes on the board count as answered, so the
+   * per-route poll waits its usual minute and spends nothing; a route missing from the board is left to that poll. */
+  ingestBoard(rows: DvRow[], receivedAt: number) {
+    if (this.env.LIVE_GATES !== 'enabled' || !Number.isFinite(receivedAt)) return;
+    const now = this.clock();
+    // A board from the future (clock moved back) or older than a gate may be shown is not used.
+    if (receivedAt > now || now - receivedAt >= GATE_MAX_AGE_MS) return;
+    const candidates = gateCandidates(this.ds, receivedAt), byRoute = new Map<string, DvRow[]>();
+    for (const row of rows) if (typeof row.public_route === 'string') byRoute.set(row.public_route, [...byRoute.get(row.public_route) ?? [], row]);
+    for (const [route, routeRows] of byRoute) {
+      const routeCandidates = candidates.filter(c => c.route === route);
+      if (!routeCandidates.length) continue;
+      const r = this.routes[route] ??= { state: 'unavailable', postings: [], diagnostics: newGateDiagnostics(receivedAt) };
+      // Never replace newer evidence with an older board.
+      if (r.lastSuccessAt !== undefined && receivedAt < r.lastSuccessAt) continue;
+      if (r.diagnostics.day !== localYmd(receivedAt, 'America/New_York')) r.diagnostics = newGateDiagnostics(receivedAt);
+      const postings = matchGateRows(routeRows, routeCandidates, receivedAt, r.diagnostics);
+      r.postings = postings; r.lastSuccessAt = receivedAt; r.lastAttemptAt = Math.max(r.lastAttemptAt ?? -Infinity, receivedAt);
+      r.state = postings.length ? 'ready' : 'empty'; delete r.reason;
     }
   }
   answer() {

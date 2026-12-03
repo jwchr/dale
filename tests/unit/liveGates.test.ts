@@ -100,21 +100,21 @@ describe('exact trip and boarding-call match', () => {
 
 describe('phone monotonic gate freshness', () => {
   const packet = (ageMs: number) => ({ v: 1, schemaVersion: 1, feedVersion: dataset.meta.feedVersion, postings: [{ tripInstanceId: 't@20261126', boardingIndex: 0, gate: '311', source: 'njt-departurevision', ageMs }] });
-  it.each([-120_000, 120_000])('expires at precisely 120 seconds despite a %i ms wall-clock skew', skew => {
-    const receipt = parseLiveGates(packet(110_000), dataset, 1000, 500);
-    expect(currentGatePostings(receipt, 9499)[0]?.ageMs).toBe(119_999);
+  it.each([-120_000, 120_000])('expires at precisely 180 seconds despite a %i ms wall-clock skew', skew => {
+    const receipt = parseLiveGates(packet(170_000), dataset, 1000, 500);
+    expect(currentGatePostings(receipt, 9499)[0]?.ageMs).toBe(179_999);
     expect(currentGatePostings(receipt, 9500)).toEqual([]);
     // A wall-clock timestamp has no place in the age calculation.
     const p = currentGatePostings(receipt, 9499);
     expect(gateFor('t@20261126', 'out', 0, 'weekday', p, [], undefined, undefined, 0).status).toBe('posted');
-    expect(gateFor('t@20261126', 'out', 0, 'weekday', [{ ...p[0]!, observedAt: Date.now() + skew, ageMs: 120_000 }], [], undefined, undefined, 0).status).toBe('unknown');
+    expect(gateFor('t@20261126', 'out', 0, 'weekday', [{ ...p[0]!, observedAt: Date.now() + skew, ageMs: 180_000 }], [], undefined, undefined, 0).status).toBe('unknown');
     expect(gateFor('t@20261126', 'out', 0, 'weekday', p, [], undefined, undefined, 1).status).toBe('unknown');
     // The freshest posting wins, whatever its observedAt (Flash review #296).
     const pair = [{ ...p[0]!, gate: '111', observedAt: 0, ageMs: 50_000 }, { ...p[0]!, gate: '333', observedAt: 0, ageMs: 10_000 }];
     expect(gateFor('t@20261126', 'out', 0, 'weekday', pair, [], undefined, undefined, 0)).toMatchObject({ status: 'posted', gate: '333' });
   });
   it('counts the whole request duration and fails closed on a backwards monotonic clock', () => {
-    const receipt = parseLiveGates(packet(110_000), dataset, 20_000, 500);
+    const receipt = parseLiveGates(packet(170_000), dataset, 20_000, 500);
     expect(currentGatePostings(receipt, 500)).toEqual([]); expect(currentGatePostings(receipt, 499)).toEqual([]);
   });
   it('rejects wrong versions, duplicate postings, malformed gates and non-terminal calls', () => {
