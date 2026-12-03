@@ -405,7 +405,39 @@ describe('private as-received raw archives', () => {
     await h.raw.capture(batch(NOW + 30_000), NOW + 30_000, []);
     expect(h.raw.status().hoursUTC[0]!.feeds.getTripUpdates!.count).toBe(2);
     expect(h.raw.status().hoursUTC[0]!.feeds['rail-getTripUpdates']!.count).toBe(2);
-    expect(h.raw.status().missing).toBe(1);
+    // The failing feed's originals are kept and tried again, not counted missing.
+    expect(h.raw.status()).toMatchObject({ missing: 0, pending: 2, heldNow: 2 });
+  });
+  it('uploads a twice-failed original again on a later poll from its kept bytes, so nothing is counted missing', async () => {
+    const h = await harness(); h.fail('.pb.gz');
+    await h.raw.capture([input()], NOW, []);
+    expect(h.raw.status()).toMatchObject({ pending: 1, missing: 0, heldNow: 1, reason: 'archive-error' });
+    // Still failing on the next poll: it stays pending with its bytes, still not missing.
+    await h.raw.capture([], NOW + 30_000, []);
+    expect(h.raw.status()).toMatchObject({ pending: 1, missing: 0, heldNow: 1 });
+    h.fail('');
+    await h.raw.capture([], NOW + 60_000, []);
+    const key = [...h.objects.keys()].find(k => k.endsWith('.pb.gz'))!;
+    expect(gunzipSync(h.objects.get(key)!)).toEqual(Buffer.from(original()));
+    expect(h.objects.has(key + '.manifest.json')).toBe(true);
+    expect(h.raw.status()).toMatchObject({ pending: 0, missing: 0, heldNow: 0, heldSaved: 1 });
+    expect(h.raw.status().hoursUTC[0]!.feeds.getVehiclePositions!.count).toBe(1);
+  });
+  it('still counts a failed original missing when a restart lost its kept bytes', async () => {
+    const h = await harness(); h.fail('.pb.gz');
+    await h.raw.capture([input()], NOW, []); h.finish();
+    h.fail(''); h.restart();
+    await h.raw.capture([], NOW + 30_000, []);
+    expect(h.raw.status()).toMatchObject({ pending: 0, missing: 1, heldSaved: 0 });
+  });
+  it('uploads a stuck original from its kept bytes on the hourly retry', async () => {
+    const h = await harness(); h.fail('.pb.gz');
+    await h.raw.capture([input()], NOW, []);
+    await h.raw.capture([], NOW + 86_400_001, []);
+    expect(h.raw.status()).toMatchObject({ pending: 0, stuck: 1, missing: 0, heldNow: 1 });
+    h.fail('');
+    await h.raw.capture([], NOW + 86_400_001 + 3_600_000, []);
+    expect(h.raw.status()).toMatchObject({ stuck: 0, stuckRecovered: 1, heldSaved: 1, heldNow: 0, missing: 0 });
   });
   it('retries a failed original once while its bytes are in hand, so a passing upload hiccup loses nothing', async () => {
     const h = await harness(); h.failOnce('.pb.gz');
