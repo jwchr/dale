@@ -4,7 +4,7 @@ import { formatTime12 } from '../domain/time';
 import { formatBytes as size, hourlyPace, isFresh, parseCollection, type CollectionStats } from '../domain/collectionStats';
 
 // Settings → "See everything we record" (owner-approved v3 mock-up, Dec 3, 2026). Counts and sizes come only from the
-// Worker's public /v1/collection; numbers the Worker does not keep yet show N/A, never a guess.
+// Worker's public /v1/collection; numbers the Worker does not keep yet show N/A (Spanish N/D), never a guess.
 
 const NOW: [string, string, string][] = [
   ['getVehiclePositions', 'Buses reporting', 'Autobuses reportando'],
@@ -47,7 +47,7 @@ export function DataUsage({ api, lang, tz }: { api: string; lang: Lang; tz: stri
     return () => { live = false; };
   }, [api]);
   const es = lang === 'es';
-  const na = 'N/A';
+  const na = es ? 'N/D' : 'N/A'; // Spanish: no disponible
   if (err) return <p className="small">{es ? 'No se pudo leer el estado.' : 'Could not read the status.'}</p>;
   if (!s) return <p className="small muted">{es ? 'Cargando…' : 'Loading…'}</p>;
   const pace = (b: number) => hourlyPace(b, s.hour, readAt); // null when the Worker's newest hour is stale
