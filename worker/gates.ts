@@ -5,6 +5,9 @@ import { tripInstanceId, type Dataset } from '../src/domain/types';
 import { NjtError } from './njt-client';
 
 export const PABT_TIMING_POINTS: readonly string[] = ['NWYKPABT'];
+/** The board is requested for stop PABT, and NJ Transit leaves the timing point as "EMPTY" on those rows (live, Dec 3, 2026).
+ * A row with no named timing point is therefore from the stop asked for; any other named point is still dropped. */
+const UNNAMED_TIMING_POINTS: readonly unknown[] = ['EMPTY', '', null, undefined];
 export const GATE_MAX_AGE_MS = 120_000;
 const TZ = 'America/New_York';
 export interface DvRow { public_route: unknown; sched_dep_time: unknown; timing_point_id: unknown; lanegate: unknown }
@@ -86,7 +89,7 @@ export function matchGateRows(rows: DvRow[], candidates: GateCandidate[], receiv
     diagnostics.rowsSeen++;
     addShape(diagnostics.timingPoints, row.timing_point_id, false); addShape(diagnostics.scheduleShapes, row.sched_dep_time, true); addShape(diagnostics.gateShapes, row.lanegate, true);
     const drop = (reason: DropReason) => { diagnostics.drops[reason]++; };
-    if (!PABT_TIMING_POINTS.includes(row.timing_point_id as string)) { drop('wrong-terminal'); continue; }
+    if (!PABT_TIMING_POINTS.includes(row.timing_point_id as string) && !UNNAMED_TIMING_POINTS.includes(row.timing_point_id)) { drop('wrong-terminal'); continue; }
     const at = parseSchedDepTime(row.sched_dep_time);
     if (at === null) { drop('invalid-date'); continue; }
     const found = candidates.filter(c => c.route === row.public_route && c.at === at);

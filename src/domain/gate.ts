@@ -39,7 +39,8 @@ export type GateAnswer =
 export function parseLaneGate(raw: string | undefined | null): { gate: string; door?: string } | null {
   if (typeof raw !== 'string' || raw.length > 8 || !raw) return null;
   const s = raw;
-  const m = /^(\d{1,3})(?:\s*[-/]\s*(\d{1,2}))?$/.exec(s);
+  // NJ Transit's live board writes gate and door as "212_1" (seen on the live board, Dec 3, 2026).
+  const m = /^(\d{1,3})(?:\s*[-/_]\s*(\d{1,2}))?$/.exec(s);
   if (!m) return null;
   return m[2] ? { gate: m[1]!, door: m[2] } : { gate: m[1]! };
 }

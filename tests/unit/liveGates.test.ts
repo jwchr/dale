@@ -14,7 +14,8 @@ describe('strict DepartureVision parsing', () => {
     expect(parseSchedDepTime(text)).toBe(NOW + 900_000);
   });
   it.each(['3/8/2026 2:30 AM', '11/1/2026 1:30 AM', '2026-02-30T07:15', '2026-11-26T24:00', '2026-11-26T07:15Z', '11/26/2026 0:15 AM', '2026-11-26T07:15:60', '', 'garbage', ' 11/26/2026 7:15 AM', '11/26/2026 7:15 am'])('rejects invalid or ambiguous date %s', text => expect(parseSchedDepTime(text)).toBeNull());
-  it.each(['311', '222-3', '222/3'])('accepts gate %s', gate => expect(parseLaneGate(gate)).not.toBeNull());
+  it('reads the live board shape 212_1 as gate 212, door 1', () => expect(parseLaneGate('212_1')).toEqual({ gate: '212', door: '1' }));
+  it.each(['311', '222-3', '222/3', '212_1'])('accepts gate %s', gate => expect(parseLaneGate(gate)).not.toBeNull());
   it.each(['', null, '..', 'A1', '123456789', '1234', '222 - 333', '1/123', ' 311', '311 '])('rejects invalid gate %s', gate => {
     expect(parseLaneGate(gate)).toBeNull();
   });
@@ -45,6 +46,14 @@ describe('exact trip and boarding-call match', () => {
       { tripInstanceId: 't@20261126', boardingIndex: 1, gate: '311', source: 'njt-departurevision', receivedAt: NOW },
     ]);
     expect(d.rowsSeen).toBe(2); expect(d.matched).toBe(2);
+  });
+  it('matches live-shaped rows whose timing point is EMPTY or missing, and still drops a named other terminal', () => {
+    const c = gateCandidates(dataset, NOW).filter(x => x.boardingIndex === 0);
+    const d = newGateDiagnostics(NOW);
+    expect(matchGateRows([row({ timing_point_id: 'EMPTY', lanegate: '212_1' })], c, NOW, d)).toEqual([expect.objectContaining({ gate: '212', door: '1' })]);
+    expect(matchGateRows([row({ timing_point_id: null })], c, NOW)).toHaveLength(1);
+    expect(matchGateRows([row({ timing_point_id: 'NWYKGWB' })], c, NOW)).toEqual([]);
+    expect(d).toMatchObject({ rowsSeen: 1, matched: 1 });
   });
   it('never posts a different-time, ambiguous, invalid, conflicting or wrong-terminal row; counters account for every row', () => {
     const c = gateCandidates(dataset, NOW), d = newGateDiagnostics(NOW);
