@@ -10,7 +10,7 @@ export const PABT_TIMING_POINTS: readonly string[] = ['NWYKPABT'];
 const UNNAMED_TIMING_POINTS: readonly unknown[] = ['EMPTY', '', null, undefined];
 export { GATE_MAX_AGE_MS };
 const TZ = 'America/New_York';
-export interface DvRow { public_route: unknown; sched_dep_time: unknown; timing_point_id: unknown; lanegate: unknown }
+export interface DvRow { public_route: unknown; sched_dep_time: unknown; timing_point_id: unknown; lanegate: unknown; variant?: string }
 export interface Posting { tripInstanceId: string; boardingIndex: number; gate: string; door?: string; source: 'njt-departurevision'; receivedAt: number }
 export interface GateCandidate { tripInstanceId: string; boardingIndex: number; route: string; at: number }
 export type DropReason = 'invalid-date' | 'invalid-gate' | 'unmatched' | 'ambiguous' | 'conflict' | 'wrong-terminal';
@@ -22,6 +22,17 @@ export function newGateDiagnostics(now: number): GateDiagnostics {
 export const BOARD_ROWS_MAX = 3000;
 const DV_FIELDS = ['public_route', 'sched_dep_time', 'timing_point_id', 'lanegate'] as const;
 const field = (v: unknown) => typeof v === 'string' ? v : undefined;
+/** The board posts every variant of a route under its base number ("165" for 165, 165P, 165T, 165R and 165RF) and
+ * names the variant only as the first word of the sign text ("165T TURNPIKE EXPRESS ORADELL", live, Dec 3, 2026).
+ * Keep only that first word, and only when it is a route number that starts with the posted route; the rest of the
+ * sign text is never kept. No variant means the posted route is used, as before. */
+export function rowVariant(publicRoute: unknown, header: unknown): string | undefined {
+  if (typeof publicRoute !== 'string' || typeof header !== 'string') return undefined;
+  const route = publicRoute.trim(), first = header.trim().split(/\s+/, 1)[0] ?? '';
+  return route && /^\d{1,4}[A-Z]{0,3}$/.test(first) && first.startsWith(route) ? first : undefined;
+}
+/** The GTFS route a board row belongs to: its variant when the sign names one, else the posted route. */
+export const rowRoute = (row: DvRow): unknown => row.variant ?? row.public_route;
 /** Rows from the whole Port Authority board the history recorder already saves (getBusDV, stop PABT, every route),
  * so gates cost no NJ Transit request of their own. Like parseDvResponse it keeps only the four fields; a board in an
  * odd shape gives undefined, never a guess. */
@@ -42,13 +53,14 @@ export function boardDvRows(bytes: Uint8Array): DvRow[] | undefined {
         const r = row as Record<string, unknown>;
         // A field of the wrong type skips the row, so a bad timing point never turns into a missing one (CodeRabbit review on #385).
         if (DV_FIELDS.some(k => r[k] !== undefined && r[k] !== null && typeof r[k] !== 'string')) continue;
-        rows.push({ public_route: field(r.public_route), sched_dep_time: field(r.sched_dep_time), timing_point_id: field(r.timing_point_id), lanegate: field(r.lanegate) });
+        const variant = rowVariant(r.public_route, r.header);
+        rows.push({ public_route: field(r.public_route), sched_dep_time: field(r.sched_dep_time), timing_point_id: field(r.timing_point_id), lanegate: field(r.lanegate), ...(variant && { variant }) });
       }
     }
   }
   return found ? rows : undefined;
 }
-/** Only copy the four relevant fields. Never retain the body or unrelated row properties. */
+/** Only copy the four relevant fields (plus the route variant from the sign text). Never retain the body or unrelated row properties. */
 export function parseDvResponse(bytes: Uint8Array): DvRow[] {
   if (bytes.byteLength > 256 * 1024) throw new NjtError('response-too-large');
   let value: unknown;
@@ -60,7 +72,8 @@ export function parseDvResponse(bytes: Uint8Array): DvRow[] {
     if (!row || typeof row !== 'object' || Array.isArray(row)) throw new NjtError('invalid-response');
     const r = row as Record<string, unknown>;
     if (['public_route', 'sched_dep_time', 'timing_point_id', 'lanegate'].some(k => r[k] !== undefined && r[k] !== null && typeof r[k] !== 'string')) throw new NjtError('invalid-response');
-    return { public_route: r.public_route, sched_dep_time: r.sched_dep_time, timing_point_id: r.timing_point_id, lanegate: r.lanegate };
+    const variant = rowVariant(r.public_route, r.header);
+    return { public_route: r.public_route, sched_dep_time: r.sched_dep_time, timing_point_id: r.timing_point_id, lanegate: r.lanegate, ...(variant && { variant }) };
   });
 }
 /** Strict Eastern wall time, rejecting both DST gaps and repeated hours. */
@@ -122,7 +135,7 @@ export function matchGateRows(rows: DvRow[], candidates: GateCandidate[], receiv
     if (!PABT_TIMING_POINTS.includes(row.timing_point_id as string) && !UNNAMED_TIMING_POINTS.includes(row.timing_point_id)) { drop('wrong-terminal'); continue; }
     const at = parseSchedDepTime(row.sched_dep_time);
     if (at === null) { drop('invalid-date'); continue; }
-    const found = candidates.filter(c => c.route === row.public_route && c.at === at);
+    const route = rowRoute(row), found = candidates.filter(c => c.route === route && c.at === at);
     if (found.length !== 1) { drop(found.length ? 'ambiguous' : 'unmatched'); continue; }
     const gate = parseLaneGate(typeof row.lanegate === 'string' ? row.lanegate : null);
     if (!gate) { drop('invalid-gate'); continue; }
