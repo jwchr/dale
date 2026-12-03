@@ -1,6 +1,6 @@
 import { parseLaneGate } from '../src/domain/gate';
 import { isServiceActive, tripTimeAt } from '../src/domain/schedule';
-import { addDays, localHour, localYmd, tzOffsetMinutes } from '../src/domain/time';
+import { addDays, localYmd, tzOffsetMinutes } from '../src/domain/time';
 import { tripInstanceId, type Dataset } from '../src/domain/types';
 import { NjtError } from './njt-client';
 
@@ -49,10 +49,13 @@ export function parseSchedDepTime(text: unknown): number | null {
   const valid = [...offsets].map(offset => wall - offset * 60_000).filter(at => at + tzOffsetMinutes(at, TZ) * 60_000 === wall);
   return valid.length === 1 ? valid[0]! : null;
 }
+/** Candidates within this much of now; boards ask for the next 60 minutes, so this leaves room on both sides. */
+const CANDIDATE_WINDOW_MS = 3 * 3600_000;
 /** All exact PABT calls, including a second terminal boarding call on the same pattern. */
 export function gateCandidates(ds: Dataset, now: number): GateCandidate[] {
-  const today = localYmd(now, TZ), dates = [addDays(today, -1), today];
-  if (localHour(now, TZ) === 23) dates.push(addDays(today, 1));
+  // Every service date that can reach the next hours (yesterday's 24:15, tomorrow's 00:15 and the clock-change
+  // nights alike), kept or dropped by the real instant tripTimeAt gives, never by service-day seconds (Codex, Greptile #296).
+  const today = localYmd(now, TZ), dates = [addDays(today, -1), today, addDays(today, 1)];
   const pabt = new Set(ds.stops.filter(s => s.terminal === 'PABT').map(s => s.id));
   const patterns = new Map(ds.patterns.map(p => [p.id, p])), routes = new Map(ds.routes.map(r => [r.id, r.shortName]));
   const out: GateCandidate[] = [];
@@ -64,9 +67,9 @@ export function gateCandidates(ds: Dataset, now: number): GateCandidate[] {
     p.stopIds.forEach((id, i) => {
       const seconds = trip.times[i];
       if (!pabt.has(id) || !p.stopIds.slice(i + 1).some(stop => !pabt.has(stop)) || i === p.stopIds.length - 1 || p.noPickup?.includes(i) || trip.estimated?.includes(i) || seconds === undefined || !Number.isFinite(seconds)) return;
-      if (serviceDate < today && seconds < 86400) return;
-      if (serviceDate > today && seconds >= 3600) return;
-      out.push({ tripInstanceId: tripInstanceId(trip.id, serviceDate), boardingIndex: i, route, at: tripTimeAt(ds, trip, serviceDate, i) });
+      const at = tripTimeAt(ds, trip, serviceDate, i);
+      if (at < now - CANDIDATE_WINDOW_MS || at >= now + CANDIDATE_WINDOW_MS) return;
+      out.push({ tripInstanceId: tripInstanceId(trip.id, serviceDate), boardingIndex: i, route, at });
     });
   }
   return out;

@@ -96,15 +96,25 @@ describe('gates in the existing corridor alarm', () => {
     h.block(); h.routeBodies.set('165', { DVTrip: [row({ lanegate: '311' })] }); h.setTime(NOW + 120_000); await h.object.alarm();
     expect((await h.read()).postings[0].gate).toBe('311');
   });
-  it('paces each route by its own attempt time even when an earlier route is slow', async () => {
+  it('a slow board ends gate work at its budget; skipped routes go first next minute (Codex, Greptile #296)', async () => {
     const h = harness({ ds: fourRoutes() }); let release!: () => void;
     h.block(new Promise<void>(r => { release = r; })); const pending = h.object.alarm();
     for (let i = 0; i < 50 && !h.calls.some(c => c.url.endsWith('getBusDV')); i++) await Promise.resolve();
     h.setTime(NOW + 30_000); release(); await pending; h.block();
-    expect(h.calls.find(c => c.route === '164')?.at).toBe(NOW + 30_000);
+    expect(h.calls.filter(c => c.url.endsWith('getBusDV')).map(c => c.route)).toEqual(['163']);
     h.setTime(NOW + 60_000); await h.object.alarm();
-    expect(h.calls.filter(c => c.route === '163')).toHaveLength(2);
-    expect(h.calls.filter(c => c.route === '164')).toHaveLength(1);
+    expect(h.calls.filter(c => c.url.endsWith('getBusDV')).map(c => c.route)).toEqual(['163', '164', '165', '165T', '163']);
+  });
+  it('the next board request times out at the gate budget, never the full 15 seconds', async () => {
+    const h = harness({ ds: fourRoutes() }); const timeouts: number[] = [];
+    const realSet = globalThis.setTimeout;
+    globalThis.setTimeout = ((fn: () => void, ms?: number) => { timeouts.push(ms ?? 0); return realSet(fn, ms); }) as typeof setTimeout;
+    try {
+      h.setTime(NOW); const first = h.object.alarm();
+      for (let i = 0; i < 50 && !h.calls.some(c => c.url.endsWith('getBusDV')); i++) await Promise.resolve();
+      await first;
+    } finally { globalThis.setTimeout = realSet; }
+    expect(Math.max(...timeouts.filter(ms => ms >= 1_000 && ms <= 15_000))).toBeLessThanOrEqual(10_000);
   });
   it('clears persisted postings on feed rollover but retains durable request accounting', async () => {
     const h = harness(); await h.object.alarm(); expect((await h.read()).postings).toHaveLength(1);

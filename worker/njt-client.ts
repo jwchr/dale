@@ -42,9 +42,9 @@ export async function njtRequest(endpoint: NjtEndpoint, fields: Record<string, s
     throw new NjtError(ctl.signal.aborted ? 'timed-out' : 'network-error');
   } finally { clearTimeout(timer); ctl.abort(); }
 }
-export async function authenticate(env: Credentials, fetchImpl: typeof fetch = fetch, api: 'bus' | 'bus-dv' = 'bus'): Promise<string> {
+export async function authenticate(env: Credentials, fetchImpl: typeof fetch = fetch, api: 'bus' | 'bus-dv' = 'bus', timeoutMs = 15_000): Promise<string> {
   if (!env.NJT_API_USERNAME?.trim() || !env.NJT_API_PASSWORD?.trim()) throw new NjtError('configuration-missing');
-  const bytes = await njtRequest('authenticateUser', { username: env.NJT_API_USERNAME, password: env.NJT_API_PASSWORD }, 16_384, fetchImpl, 15_000, api);
+  const bytes = await njtRequest('authenticateUser', { username: env.NJT_API_USERNAME, password: env.NJT_API_PASSWORD }, 16_384, fetchImpl, timeoutMs, api);
   try {
     const value = JSON.parse(new TextDecoder().decode(bytes));
     if (value?.Authenticated !== true && String(value?.Authenticated).toLowerCase() !== 'true') throw new NjtError('access-denied');
@@ -53,4 +53,4 @@ export async function authenticate(env: Credentials, fetchImpl: typeof fetch = f
   } catch (error) { throw error instanceof NjtError ? error : new NjtError('invalid-response'); }
 }
 
-export const authenticateBusDv = (env: Credentials, fetchImpl: typeof fetch = fetch) => authenticate(env, fetchImpl, 'bus-dv');
+export const authenticateBusDv = (env: Credentials, fetchImpl: typeof fetch = fetch, timeoutMs = 15_000) => authenticate(env, fetchImpl, 'bus-dv', timeoutMs);

@@ -10,6 +10,11 @@ interface GateStorage { get<T>(key: string): Promise<T | undefined>; put(key: st
 /** Requests reserved durably in one write and spent from memory, so a gate poll costs no storage write per request.
  * Unspent credit is lost on restart, which only makes the rolling ceiling more conservative. */
 const LEASE = 40;
+/** Gate work shares the corridor alarm, so one alarm spends at most this long on boards. It ends well before the
+ * 15-second halfway position save and the 30-second history poll; routes left over go first next minute (Codex, Greptile #296). */
+export const GATE_BUDGET_MS = 10_000;
+/** A request needs at least this much of the budget left to start. */
+const MIN_REQUEST_MS = 2_000;
 /** A helper of the corridor alarm, never a collector/alarm of its own. */
 export class GateCollector {
   private routes: Record<string, RouteState> = {};
@@ -44,15 +49,20 @@ export class GateCollector {
     this.credit -= count;
     return true;
   }
-  poll(): Promise<void> {
+  poll(budgetMs = GATE_BUDGET_MS): Promise<void> {
     if (this.env.LIVE_GATES !== 'enabled') return Promise.resolve();
-    return this.pending ??= this.collect().finally(() => { this.pending = undefined; });
+    return this.pending ??= this.collect(budgetMs).finally(() => { this.pending = undefined; });
   }
-  private async collect() {
-    const startedAt = this.clock(), candidates = gateCandidates(this.ds, startedAt);
-    const routes = [...new Set(candidates.filter(c => c.at >= startedAt && c.at < startedAt + 3600_000).map(c => c.route))].sort();
+  private async collect(budgetMs: number) {
+    const startedAt = this.clock(), deadline = startedAt + budgetMs, candidates = gateCandidates(this.ds, startedAt);
+    // Least recently tried first, so a slow board never starves the routes after it.
+    const tried = (route: string) => this.routes[route]?.lastAttemptAt ?? -Infinity;
+    const routes = [...new Set(candidates.filter(c => c.at >= startedAt && c.at < startedAt + 3600_000).map(c => c.route))]
+      .sort((a, b) => tried(a) - tried(b) || (a < b ? -1 : a > b ? 1 : 0));
     for (const route of routes) {
       const now = this.clock();
+      // Out of budget (or a clock that moved back): stop, so the alarm is free for positions and history.
+      if (now < startedAt || deadline - now < MIN_REQUEST_MS) break;
       if (!candidates.some(c => c.route === route && c.at >= now && c.at < now + 3600_000)) continue;
       const r = this.routes[route] ??= { state: 'unavailable', postings: [], diagnostics: newGateDiagnostics(now) };
       // A clock that moved backwards also waits (negative difference).
@@ -67,12 +77,14 @@ export class GateCollector {
           // The cooldown is durable before the attempt, so a restart cannot retry authentication sooner.
           // Memory takes the cooldown only after it is saved, so a failed write never blocks for an hour (Neon review #296).
           await this.saveAuth({ ...this.auth, authAt: now }); this.auth.authAt = now;
-          this.auth.token = { value: await authenticateBusDv(this.env, this.fetchImpl), expiresAt: now + 20 * 3600_000 };
+          this.auth.token = { value: await authenticateBusDv(this.env, this.fetchImpl, Math.max(1_000, Math.min(15_000, deadline - now))), expiresAt: now + 20 * 3600_000 };
           // Slow authentication must not shorten this route's next board-request interval.
           r.lastAttemptAt = this.clock();
           try { await this.saveAuth(); } catch { /* the token still works from memory; a restart waits out the cooldown */ }
         }
-        const bytes = await njtRequest('getBusDV', { token: this.auth.token!.value, stop: 'PABT', route, direction: '', minutesRequested: '60' }, 256 * 1024, this.fetchImpl, 15_000, 'bus-dv');
+        const left = deadline - this.clock();
+        if (left < MIN_REQUEST_MS) { r.lastAttemptAt = undefined; break; }
+        const bytes = await njtRequest('getBusDV', { token: this.auth.token!.value, stop: 'PABT', route, direction: '', minutesRequested: '60' }, 256 * 1024, this.fetchImpl, Math.min(15_000, left), 'bus-dv');
         const receivedAt = this.clock(), rows = parseDvResponse(bytes);
         // No overlapping poll can overwrite newer evidence; backwards clocks fail closed too.
         if (receivedAt < now || (r.lastSuccessAt !== undefined && receivedAt < r.lastSuccessAt)) continue;

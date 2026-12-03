@@ -3,6 +3,7 @@ import { gateCandidates, matchGateRows, newGateDiagnostics, parseDvResponse, par
 import { gateFor, parseLaneGate } from '../../src/domain/gate';
 import { currentGatePostings, parseLiveGates } from '../../src/data/liveGates';
 import { strings } from '../../src/ui/i18n';
+import { tripTimeAt } from '../../src/domain/schedule';
 import type { Dataset } from '../../src/domain/types';
 
 import { NOW, dataset, row } from '../helpers/gates';
@@ -66,6 +67,20 @@ describe('exact trip and boarding-call match', () => {
     expect(matchGateRows([row({ sched_dep_time: '11/27/2026 12:15 AM' })], gateCandidates(ds, now), now)[0]?.tripInstanceId).toBe('t@20261126');
     ds.trips[0]!.times = [900, 1800, 3600];
     expect(matchGateRows([row({ sched_dep_time: '11/27/2026 12:15 AM' })], gateCandidates(ds, Date.UTC(2026, 10, 27, 4, 30)), now)[0]?.tripInstanceId).toBe('t@20261127');
+  });
+  it.each([
+    ['spring-forward night', Date.UTC(2026, 2, 8, 3, 30)], ['spring-forward 01:15', Date.UTC(2026, 2, 8, 6, 15)],
+    ['fall-back 01:30 (first)', Date.UTC(2026, 10, 1, 5, 30)], ['fall-back night 23:30', Date.UTC(2026, 10, 2, 4, 30)],
+    ['ordinary 23:30', Date.UTC(2026, 10, 27, 4, 30)], ['ordinary 00:30', Date.UTC(2026, 10, 27, 5, 30)],
+  ])('keeps every PABT call in the next hour by its real instant on the %s (Codex, Greptile #296)', (_name, now) => {
+    const ds = structuredClone(dataset);
+    ds.trips = Array.from({ length: 28 * 4 }, (_, k) => ({ id: 'q' + k, patternId: 'out', serviceId: 'daily', times: [k * 900, k * 900 + 300, k * 900 + 1200] }));
+    const got = new Set(gateCandidates(ds, now).filter(c => c.boardingIndex === 0 && c.at >= now && c.at < now + 3600_000).map(c => c.tripInstanceId));
+    const want = new Set<string>();
+    for (const date of ['20260307', '20260308', '20260309', '20261031', '20261101', '20261102', '20261126', '20261127', '20261128'])
+      for (const trip of ds.trips) { const at = tripTimeAt(ds, trip, date, 0); if (at >= now && at < now + 3600_000) want.add(`${trip.id}@${date}`); }
+    expect(want.size).toBeGreaterThan(0);
+    expect([...got].sort()).toEqual([...want].sort());
   });
   it('excludes no-pickup, estimated, inactive and inbound calls without assuming a direction-ID convention', () => {
     for (const alter of [(ds: Dataset) => { ds.patterns[0]!.noPickup = [0, 1]; }, (ds: Dataset) => { ds.trips[0]!.estimated = [0, 1]; }, (ds: Dataset) => { ds.calendars.daily!.removed = ['20261126']; }, (ds: Dataset) => { ds.patterns[0]!.stopIds = ['d', 'p', 'p2']; }]) {
