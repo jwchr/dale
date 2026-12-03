@@ -19,7 +19,7 @@ const favorite = { id: 'bus-check-test', label: 'My commute', fromStopId: '2', t
 const at = (f: number) => ({ lat: a.lat! + (b.lat! - a.lat!) * f, lon: a.lon! + (b.lon! - a.lon!) * f });
 
 async function setup(page: Page, lang: 'en' | 'es', opts: { noGeometry?: boolean } = {}) {
-  const state = { now: NOW, observedAt: NOW - 12000, departIn: 4 * 60_000 + 20_000, vehicleId: 'bus-A', gps: true, destinationSkipped: false, ...at(0.4) };
+  const state = { now: NOW, observedAt: NOW - 12000, departIn: 4 * 60_000 + 20_000, vehicleId: 'bus-A', gps: true, timeOnly: false, destinationSkipped: false, ...at(0.4) };
   await page.clock.install({ time: NOW });
   await page.addInitScript(({ favorite, lang }) => {
     localStorage.setItem('arriba.favorites.v1.g2', JSON.stringify([favorite]));
@@ -39,6 +39,7 @@ async function setup(page: Page, lang: 'en' | 'es', opts: { noGeometry?: boolean
     const items = queries.map(query => query.tripId === 'T1' && query.serviceDate === '20261104' ? { query, updatedAt,
       departure: { stopIndex: 1, at: state.now + state.departIn, observedAt: updatedAt, kind: 'departure' },
       ...(state.destinationSkipped ? { destinationSkipped: true } : {}),
+      ...(state.timeOnly ? { gpsObservedAt: state.observedAt } : {}),
       ...(state.gps ? { gps: { tripInstanceId: 'T1@20261104', vehicleId: state.vehicleId, observedAt: state.observedAt, lat: state.lat, lon: state.lon }, gpsObservedAt: state.observedAt } : {}) } : { query });
     return r.fulfill({ json: { v: 1, source: LIVE_SOURCE, feedVersion: VERSION, receivedAt: state.now,
       vehicles: { state: 'ok', timestamp: state.now - 10000 }, updates: { state: 'ok', timestamp: state.now - 10000 }, items } });
@@ -205,4 +206,19 @@ for (const width of [320, 390]) for (const scale of [150, 200]) test(`map key st
   if (items[1].top >= items[0].bottom - 1) expect(Math.abs(items[1].dotLeft - items[0].dotLeft), 'stacked dots line up').toBeLessThanOrEqual(0.5);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await key.screenshot({ path: `test-results/bus-check-mapkey-es-${width}-${scale}.png` });
+});
+
+// Codex #368: NJ Transit can send a GPS time with no usable position (worker/departures.ts drops conflicting
+// equal-time fixes). That time is kept, so when GPS stops the card says how long, never "No GPS yet".
+test('Codex #368: a GPS time without a position is kept once GPS stops', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  const state = await setup(page, 'en'), hero = page.locator('.bus-check .bus-check-hero');
+  await expect(hero).toHaveAttribute('data-alive', 'true');
+  state.gps = false; state.timeOnly = true; state.now += 2 * 60_000; state.observedAt = state.now - 5000;
+  await page.clock.fastForward(2 * 60_000);
+  await expect(hero).toHaveAttribute('data-alive', 'true');
+  state.timeOnly = false; state.now += 4 * 60_000;
+  await page.clock.fastForward(4 * 60_000);
+  await expect(hero).toHaveAttribute('data-alive', 'false');
+  await expect(hero.locator('.bus-check-gps:not(.bus-check-last)')).toHaveText(/^No GPS for 4 min$/);
 });

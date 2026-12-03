@@ -70,11 +70,18 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
   // quiet bus still shows where and when it was last seen. Another bus's fix never counts while one is locked.
   const fix = otherBus ? undefined : item?.gps;
   const fixAt = fix?.observedAt, fixLat = fix?.lat, fixLon = fix?.lon;
-  const [lastSeen, setLastSeen] = useState<{ key: string; at?: number; lat?: number; lon?: number }>({ key: sampleKey });
+  // The GPS time is kept on its own: NJ Transit can report when a bus was last heard from without a usable position.
+  const heardAt = otherBus ? undefined : item?.gpsObservedAt;
+  const [lastSeen, setLastSeen] = useState<{ key: string; at?: number; spotAt?: number; lat?: number; lon?: number }>({ key: sampleKey });
   useEffect(() => {
-    if (fixAt === undefined || fixLat === undefined || fixLon === undefined) return;
-    setLastSeen(prev => prev.key === sampleKey && (prev.at ?? 0) >= fixAt ? prev : { key: sampleKey, at: fixAt, lat: fixLat, lon: fixLon });
-  }, [sampleKey, fixAt, fixLat, fixLon]);
+    setLastSeen(prev => {
+      let next = prev.key === sampleKey ? prev : { key: sampleKey };
+      if (heardAt !== undefined && (next.at ?? 0) < heardAt) next = { ...next, at: heardAt };
+      if (fixAt !== undefined && fixLat !== undefined && fixLon !== undefined && (next.spotAt ?? 0) < fixAt)
+        next = { ...next, at: Math.max(next.at ?? 0, fixAt), spotAt: fixAt, lat: fixLat, lon: fixLon };
+      return next;
+    });
+  }, [sampleKey, heardAt, fixAt, fixLat, fixLon]);
   const seen = lastSeen.key === sampleKey ? lastSeen : undefined;
   const lastGps = gpsAt ?? seen?.at ?? list.at(-1)?.observedAt;
   // A bus that passed the stop, was cancelled or skips it is not coming, so it never shows as alive.
@@ -115,7 +122,7 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
   }), [ds, dep.pattern, dep.stopIndex]);
   // GPS gone quiet: the last reported spot (gray on the map) and the speeds as they were then, never called "now".
   const quiet = !!live && live.state === 'available' && !over && !alive;
-  const lastSpot = quiet && seen?.lat !== undefined && seen.lon !== undefined && seen.at !== undefined ? { lat: seen.lat, lon: seen.lon, at: seen.at } : undefined;
+  const lastSpot = quiet && seen?.lat !== undefined && seen.lon !== undefined && seen.spotAt !== undefined ? { lat: seen.lat, lon: seen.lon, at: seen.spotAt } : undefined;
   const lastPlace = lastSpot ? nearestStop(mapStops, lastSpot) : undefined;
   const lastLine = lastSpot ? (lastPlace ? s.lastSeenNear(lastPlace.name, clock(lastSpot.at)) : s.lastSeenAt(clock(lastSpot.at))) : undefined;
   const lastSpeeds = quiet && lastSpot ? lastKnownSpeeds(list, lastSpot.at) : undefined;
