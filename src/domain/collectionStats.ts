@@ -6,7 +6,7 @@ export type FeedHour = { count: number; rawBytes: number; gzipBytes: number };
 export type CollectionStats = {
   hour: string; // UTC hour the per-feed numbers belong to, as the Worker sent it
   feeds: Record<string, FeedHour>;
-  totalBytes: number; // archive.reservedBytes: everything saved so far
+  totalBytes: number; // archive.reservedBytes: storage reserved before each upload, so it can include failed uploads and unused credit
   startedAt: number; // epoch ms when collection started
   records: Record<string, { at: number; records: number }>; // newest count per feed and when it was saved
 };
@@ -44,15 +44,23 @@ export function formatBytes(bytes: number): string {
   return `${Math.max(1, Math.round(bytes / 1e3))} KB`;
 }
 
-/** Bytes per hour, scaled from what the current UTC hour has saved so far (at least one minute, so a fresh hour is not divided by zero). */
-export function hourlyPace(bytesThisHour: number, now: number): number {
-  const d = new Date(now);
+/** UTC hour key like the Worker's ('2026-12-03T15'). */
+const utcHour = (t: number) => new Date(t).toISOString().slice(0, 13);
+
+/**
+ * Bytes per hour, scaled from what the Worker's current UTC hour has saved by the moment the answer was read
+ * (at least one minute, so a fresh hour is not divided by zero). Null when the Worker's newest hour is not the hour
+ * of that moment (a paused or stale ledger): its bytes are not a current pace.
+ */
+export function hourlyPace(bytesThisHour: number, hour: string, readAt: number): number | null {
+  if (hour !== utcHour(readAt)) return null;
+  const d = new Date(readAt);
   const minutes = Math.max(1, d.getUTCMinutes() + d.getUTCSeconds() / 60);
   return bytesThisHour * 60 / minutes;
 }
 
-/** Newest save time across the given feeds, or undefined when none has one. */
-export function newestSave(stats: CollectionStats, feeds: string[]): number | undefined {
-  const times = feeds.map(k => stats.records[k]?.at).filter((t): t is number => t !== undefined);
-  return times.length ? Math.max(...times) : undefined;
+/** A feed's newest count is current only if it was saved within 5 minutes of reading (the Worker polls every 30 seconds). */
+export const FRESH_MS = 5 * 60_000;
+export function isFresh(savedAt: number, readAt: number): boolean {
+  return readAt - savedAt <= FRESH_MS;
 }

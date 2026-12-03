@@ -8,8 +8,8 @@ const collection = {
     startedAt: NOW - 24 * 864e5,
     archive: { reservedBytes: 18_500_000_000 },
     rawArchive: {
-      hoursUTC: [{ hour: '2026-11-04T15', feeds: { getVehiclePositions: { count: 40, rawBytes: 9_000_000, gzipBytes: 3_000_000 } } }],
-      records: { getVehiclePositions: { at: NOW - 60_000, records: 512 } },
+      hoursUTC: [{ hour: '2026-11-04T12', feeds: { getVehiclePositions: { count: 40, rawBytes: 9_000_000, gzipBytes: 3_000_000 } } }],
+      records: { getVehiclePositions: { at: NOW - 60_000, records: 512 }, 'rail-getVehiclePositions': { at: NOW - 20 * 60_000, records: 30 } },
     },
   },
 };
@@ -32,6 +32,8 @@ for (const lang of ['en', 'es'] as const) test(`Settings shows everything we rec
   await expect(open).toHaveAttribute('aria-expanded', 'true');
   const page_ = page.locator('.data-usage');
   await expect(page_.getByRole('row', { name: es ? /^Autobuses reportando.*512$/ : /^Buses reporting.*512$/ })).toBeVisible();
+  // A feed that stopped saving 20 minutes ago keeps its own time and is not shown as "right now".
+  await expect(page_.getByRole('row', { name: es ? /^Trenes reportando.*Último guardado.*N\/A$/ : /^Trains reporting.*Last saved.*N\/A$/ })).toBeVisible();
   await expect(page_).toContainText('18.5 GB');
   await expect(page_).toContainText(es ? 'en 24 días' : 'in 24 days');
   await expect(page_).toContainText(es ? 'Autobuses de NJ Transit (todo el estado)' : 'NJ Transit buses (statewide)');

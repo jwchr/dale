@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatBytes, hourlyPace, newestSave, parseCollection } from '../../src/domain/collectionStats';
+import { FRESH_MS, formatBytes, hourlyPace, isFresh, parseCollection } from '../../src/domain/collectionStats';
 
 // Made-up numbers in the shape of the Worker's public /v1/collection answer.
 const body = () => ({
@@ -45,15 +45,21 @@ describe('sizes and pace', () => {
     expect(formatBytes(1.2e12)).toBe('1.2 TB');
   });
 
-  it('scales the bytes saved so far this hour to a full hour', () => {
+  it('scales the bytes saved so far this hour to a full hour, measured at the moment the answer was read', () => {
     const quarterPast = Date.UTC(2026, 11, 3, 15, 15, 0);
-    expect(hourlyPace(1_000, quarterPast)).toBe(4_000);
-    expect(hourlyPace(1_000, Date.UTC(2026, 11, 3, 15, 0, 0))).toBe(60_000); // first minute counts as one minute
+    expect(hourlyPace(1_000, '2026-12-03T15', quarterPast)).toBe(4_000);
+    expect(hourlyPace(1_000, '2026-12-03T15', Date.UTC(2026, 11, 3, 15, 0, 0))).toBe(60_000); // first minute counts as one minute
   });
 
-  it('names the newest save among the given feeds', () => {
-    const s = parseCollection(body())!;
-    expect(newestSave(s, ['getVehiclePositions', 'getAlerts'])).toBe(7_000);
-    expect(newestSave(s, ['nothing'])).toBeUndefined();
+  it('gives no pace when the Worker\'s newest hour is not the current hour (paused or stale ledger)', () => {
+    expect(hourlyPace(1_000, '2026-12-03T14', Date.UTC(2026, 11, 3, 15, 15, 0))).toBeNull();
+    expect(hourlyPace(1_000, '2026-12-02T15', Date.UTC(2026, 11, 3, 15, 15, 0))).toBeNull();
+  });
+
+  it('treats a feed count as current only when it was saved within 5 minutes of reading', () => {
+    const t = Date.UTC(2026, 11, 3, 15, 15, 0);
+    expect(isFresh(t - 30_000, t)).toBe(true);
+    expect(isFresh(t - FRESH_MS, t)).toBe(true);
+    expect(isFresh(t - FRESH_MS - 1, t)).toBe(false);
   });
 });

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { Lang } from './i18n';
 import { formatTime12 } from '../domain/time';
-import { formatBytes as size, hourlyPace, newestSave, parseCollection, type CollectionStats } from '../domain/collectionStats';
+import { formatBytes as size, hourlyPace, isFresh, parseCollection, type CollectionStats } from '../domain/collectionStats';
 
 // Settings → "See everything we record" (owner-approved v3 mock-up, Dec 3, 2026). Counts and sizes come only from the
 // Worker's public /v1/collection; numbers the Worker does not keep yet show N/A, never a guess.
@@ -35,13 +35,14 @@ const SOURCES: Source[] = [
 
 export function DataUsage({ api, lang, tz }: { api: string; lang: Lang; tz: string }) {
   const [s, setS] = useState<CollectionStats | null>(null);
+  const [readAt, setReadAt] = useState(0); // when the answer arrived: every pace and age is measured from it, not from later renders
   const [err, setErr] = useState(false);
   useEffect(() => {
     let live = true;
     fetch(`${api}/v1/collection`, { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(d => {
       const parsed = parseCollection(d);
       if (!live) return;
-      if (parsed) setS(parsed); else setErr(true);
+      if (parsed) { setReadAt(Date.now()); setS(parsed); } else setErr(true);
     }).catch(() => { if (live) setErr(true); });
     return () => { live = false; };
   }, [api]);
@@ -49,32 +50,36 @@ export function DataUsage({ api, lang, tz }: { api: string; lang: Lang; tz: stri
   const na = 'N/A';
   if (err) return <p className="small">{es ? 'No se pudo leer el estado.' : 'Could not read the status.'}</p>;
   if (!s) return <p className="small muted">{es ? 'Cargando…' : 'Loading…'}</p>;
-  const now = Date.now();
-  const pace = (b: number) => hourlyPace(b, now);
+  const pace = (b: number) => hourlyPace(b, s.hour, readAt); // null when the Worker's newest hour is stale
+  const show = (n: number | null) => n === null ? na : size(n);
   const totalHour = Object.values(s.feeds).reduce((a, f) => a + f.gzipBytes, 0);
-  const days = (now - s.startedAt) / 864e5;
-  const asOf = newestSave(s, NOW.map(([k]) => k));
+  const total = pace(totalHour);
+  const days = (readAt - s.startedAt) / 864e5;
   const label = (en: string, sp: string) => es ? sp : en;
   return (
     <div className="data-usage">
       <div className="card">
-        <p className="small muted">{label('Right now', 'Ahora mismo')}{asOf !== undefined && <> · {label('saved', 'guardado')} {formatTime12(asOf, tz, lang)}</>}</p>
+        <p className="small muted">{label('Right now', 'Ahora mismo')}</p>
         <table className="small">
           <tbody>
-            {NOW.map(([k, en, sp]) => <tr key={k}><td>{label(en, sp)}<span className="muted high">{label("Today's high", 'Máximo de hoy')}: {na}</span></td><td><strong>{s.records[k] ? s.records[k].records.toLocaleString(lang) : na}</strong></td></tr>)}
+            {NOW.map(([k, en, sp]) => {
+              const r = s.records[k];
+              const fresh = r !== undefined && isFresh(r.at, readAt); // each row carries its own save time; an old count is not "right now"
+              return <tr key={k}><td>{label(en, sp)}<span className="muted high">{r && <>{label(fresh ? 'Saved' : 'Last saved', fresh ? 'Guardado' : 'Último guardado')} {formatTime12(r.at, tz, lang)} · </>}{label("Today's high", 'Máximo de hoy')}: {na}</span></td><td><strong>{fresh ? r.records.toLocaleString(lang) : na}</strong></td></tr>;
+            })}
           </tbody>
         </table>
       </div>
       <div className="card">
-        <p className="small muted">{label('Everything saved', 'Todo lo guardado')}</p>
+        <p className="small muted">{label('Storage reserved for saved data', 'Espacio reservado para datos guardados')}</p>
         <p className="total"><strong>{size(s.totalBytes)}</strong> {label(`in ${Math.floor(days)} days`, `en ${Math.floor(days)} días`)}</p>
         <table className="small">
           <tbody>
-            <tr><td>{label('Per hour (now)', 'Por hora (ahora)')}</td><td>{size(pace(totalHour))}</td></tr>
+            <tr><td>{label('Per hour (now)', 'Por hora (ahora)')}</td><td>{show(total)}</td></tr>
             <tr><td>{label('Last 24 hours', 'Últimas 24 horas')}</td><td>{na}</td></tr>
             <tr><td>{label('Last 7 days', 'Últimos 7 días')}</td><td>{na}</td></tr>
             <tr><td>{label('Last 30 days', 'Últimos 30 días')}</td><td>{na}</td></tr>
-            <tr><td>{label('Month, estimated', 'Mes, estimado')}</td><td>{size(pace(totalHour) * 24 * 30)}</td></tr>
+            <tr><td>{label('Month, estimated', 'Mes, estimado')}</td><td>{show(total === null ? null : total * 24 * 30)}</td></tr>
           </tbody>
         </table>
       </div>
@@ -82,18 +87,18 @@ export function DataUsage({ api, lang, tz }: { api: string; lang: Lang; tz: stri
         const known = src.feeds.some(k => s.feeds[k]);
         const bytes = src.feeds.reduce((t, k) => t + (s.feeds[k]?.gzipBytes ?? 0), 0);
         const hour = pace(bytes);
-        const est = (n: number) => known ? size(n) : na; // no save from this source this hour: unknown, not zero
+        const est = (k: number) => known && hour !== null ? size(hour * k) : na; // no save this hour, or a stale hour: unknown, not zero
         return (
           <div className="card" key={src.who[0]}>
             <p className="source-title"><strong>{label(...src.who)}</strong></p>
             <ul className="small">{src.items.map(([en, sp]) => <li key={en}>{label(en, sp)}</li>)}</ul>
             <table className="small">
               <tbody>
-                <tr><td>{label('Per hour (measured now)', 'Por hora (medido ahora)')}</td><td>{est(hour)}</td></tr>
-                <tr><td>{label('Per day (estimated)', 'Por día (estimado)')}</td><td>{est(hour * 24)}</td></tr>
-                <tr><td>{label('Per week (estimated)', 'Por semana (estimado)')}</td><td>{est(hour * 24 * 7)}</td></tr>
-                <tr><td>{label('Per month (estimated)', 'Por mes (estimado)')}</td><td>{est(hour * 24 * 30)}</td></tr>
-                <tr><td>{label('Per year (estimated)', 'Por año (estimado)')}</td><td>{est(hour * 24 * 365)}</td></tr>
+                <tr><td>{label('Per hour (measured now)', 'Por hora (medido ahora)')}</td><td>{est(1)}</td></tr>
+                <tr><td>{label('Per day (estimated)', 'Por día (estimado)')}</td><td>{est(24)}</td></tr>
+                <tr><td>{label('Per week (estimated)', 'Por semana (estimado)')}</td><td>{est(24 * 7)}</td></tr>
+                <tr><td>{label('Per month (estimated)', 'Por mes (estimado)')}</td><td>{est(24 * 30)}</td></tr>
+                <tr><td>{label('Per year (estimated)', 'Por año (estimado)')}</td><td>{est(24 * 365)}</td></tr>
               </tbody>
             </table>
           </div>
