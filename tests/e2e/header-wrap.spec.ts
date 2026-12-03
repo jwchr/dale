@@ -1,11 +1,12 @@
 import { expect, test } from '@playwright/test';
 
 // The top bar at enlarged text, in every skin and both languages, on the home and train screens. Settings moved to
-// the Household tab (#101 part 2); the last header control is now the Beta pill or Back.
+// the Household tab (#101 part 2); the last header control is now the Beta pill or Back. #113 adds a trip screen,
+// where the wordmark sits beside Back.
 // DejaVu Sans is the wide fallback font on the Linux CI runner; Turnpike has the widest (boxed) wordmark.
 const favorites = [{ id: 'reference', label: 'Hackensack → New York', fromStopId: 'N10', toStopId: 'PABT', routeIds: [] }];
 test.use({ serviceWorkers: 'block' });
-for (const skin of ['household', 'turnpike', 'parkway', 'nyc', 'garden', 'clean']) for (const lang of ['en', 'es'] as const) for (const screen of ['home', 'train'] as const) {
+for (const skin of ['household', 'turnpike', 'parkway', 'nyc', 'garden', 'clean']) for (const lang of ['en', 'es'] as const) for (const screen of ['home', 'train', 'trip'] as const) {
   test(`top bar keeps its last control with the wordmark or Back at enlarged text (${skin}, ${lang}, ${screen})`, async ({ page }) => {
     await page.addInitScript(({ skin, lang, favorites }) => {
       localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang, theme: 'light', skin }));
@@ -16,6 +17,9 @@ for (const skin of ['household', 'turnpike', 'parkway', 'nyc', 'garden', 'clean'
       await page.goto('/?printed=1&now=2026-11-04T07:50');
       await expect(page.locator('.dep').first()).toBeVisible();
       if (screen === 'train') await page.getByRole('button', { name: lang === 'es' ? 'Tren' : 'Train', exact: true }).click();
+      // #113: a screen with Back still shows the Dale wordmark beside it.
+      if (screen === 'trip') { await page.locator('.dep').first().click(); await expect(page.locator('header.top .icon-btn').first()).toBeVisible(); }
+      await expect(page.locator('header.top .wordmark')).toBeVisible();
       await expect(page.locator('header.top .top-version')).toBeVisible();
       for (const font of ['', 'DejaVu Sans']) for (let scale = 100; scale <= 200; scale += 10) {
         const header = await page.locator('header.top').evaluate((node, { scale, font }) => {
