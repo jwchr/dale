@@ -11,7 +11,7 @@ const NOT_CHECKED: [string, string] = ['Could not check', 'No se pudo revisar'];
 // worker/service.ts feed states (aged() marks a feed stale after 2 minutes without new data).
 const FEED_WORDS: Record<string, [string, string]> = {
   stale: ['Not working: no new data in 2 minutes', 'No funciona: sin datos nuevos en 2 minutos'],
-  invalid: ['Not working: GPS data does not agree', 'No funciona: los datos de GPS no coinciden'],
+  invalid: ['Not working: the data does not agree', 'No funciona: los datos no coinciden'], // used for both feeds (Neon on #391)
   unavailable: ['Not working: no usable data from NJ Transit', 'No funciona: NJ Transit no da datos útiles'],
 };
 // worker/raw-archive.ts and the archive's stop reasons.

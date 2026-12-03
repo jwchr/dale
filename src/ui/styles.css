@@ -849,6 +849,15 @@ main { flex: 1; padding-bottom: 24px; }
 .data-usage .health-why { display: block; font-size: 0.85rem; color: #4d6b55; }
 .data-usage .health-why.problem { color: #b42318; font-weight: 500; }
 .data-usage .health-why.unknown { color: #6b7280; }
+/* Dark theme: the light-mode inks are too dark on a dark card (Neon on #391). */
+:root[data-theme='dark'] .data-usage .health-why { color: #89f3ac; }
+:root[data-theme='dark'] .data-usage .health-why.problem { color: var(--alert); }
+:root[data-theme='dark'] .data-usage .health-why.unknown { color: var(--muted); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .data-usage .health-why { color: #89f3ac; }
+  :root:not([data-theme='light']) .data-usage .health-why.problem { color: var(--alert); }
+  :root:not([data-theme='light']) .data-usage .health-why.unknown { color: var(--muted); }
+}
 .data-usage .health-count { display: flex; flex-direction: column; align-items: flex-end; text-align: end; flex: none; }
 .data-usage .health-count .muted { font-size: 0.8rem; }
 .health-dot { flex: none; inline-size: 12px; block-size: 12px; border-radius: 50%; margin-top: 0.3em; background: #6b7280; }

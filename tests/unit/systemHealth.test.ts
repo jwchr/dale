@@ -33,6 +33,10 @@ describe('systemHealth', () => {
     expect(systemHealth(null, null)[0]?.why).toEqual(['Could not check', 'No se pudo revisar']);
   });
 
+  it('says plainly when feed data does not agree', () => {
+    expect(systemHealth(status('invalid', 'invalid'), null)[1]?.why).toEqual(['Not working: the data does not agree', 'No funciona: los datos no coinciden']);
+  });
+
   it('the operation limit is a pause, not an unnamed failure', () => {
     const rows = systemHealth(status('ok', 'ok'), collection('free-operation-budget', 'ready', 5));
     expect(rows[2]).toMatchObject({ light: 'problem', why: ['Paused: operation limit reached', 'En pausa: límite de operaciones alcanzado'] });

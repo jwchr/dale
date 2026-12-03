@@ -25,11 +25,11 @@ describe('parseCollection', () => {
     expect(s.records).toEqual({ getVehiclePositions: { at: 5_000, records: 512 }, getAlerts: { at: 7_000, records: 151 } });
   });
 
-  it("reads the Worker's own feed checks and warnings, dropping unknown values and feed-* flags", () => {
+  it("reads the Worker's own feed checks and warnings; an unknown status is 'other', never dropped (Neon on #391)", () => {
     const b = body() as { collection: Record<string, unknown> };
     b.collection.dataChecks = { at: 9_000, feeds: { getAlerts: 'ok', getTripUpdates: 'no-answer', odd: 'maybe', n: 3 }, flags: ['river-line-low', 'feed-empty:getAlerts', 4] };
     const s = parseCollection(b)!;
-    expect(s.checks).toEqual({ getAlerts: 'ok', getTripUpdates: 'no-answer' });
+    expect(s.checks).toEqual({ getAlerts: 'ok', getTripUpdates: 'no-answer', odd: 'other' });
     expect(s.checkedAt).toBe(9_000);
     expect(s.flags).toEqual(['river-line-low']);
   });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { FEED_RULES } from '../../worker/data-checks';
-import { flagWords, itemLight, itemRecords, RECORDED_SOURCES } from '../../src/domain/recordedSources';
+import { flagWords, HEALTH_WORDS, itemLight, itemRecords, RECORDED_SOURCES } from '../../src/domain/recordedSources';
 
 const listed = RECORDED_SOURCES.flatMap(s => [s.bundle, ...s.items.flatMap(i => i.feeds)]);
 
@@ -27,6 +27,10 @@ describe('itemLight', () => {
   it('is red with the reason when any feed is not ok, even if another is unchecked', () => {
     expect(itemLight(['a', 'b'], { b: 'no-answer' })).toEqual({ light: 'problem', worst: 'no-answer' });
     expect(itemLight(['a', 'b'], { a: 'ok', b: 'empty' })).toEqual({ light: 'problem', worst: 'empty' });
+  });
+  it('an unknown Worker status is a problem in plain words, never green or hidden', () => {
+    expect(itemLight(['a'], { a: 'other' })).toEqual({ light: 'problem', worst: 'other' });
+    expect(HEALTH_WORDS.other).toEqual(['Not working', 'No funciona']);
   });
 });
 

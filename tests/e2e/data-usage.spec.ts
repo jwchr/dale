@@ -42,7 +42,7 @@ for (const lang of ['en', 'es'] as const) test(`Settings shows everything we rec
   const page_ = page.locator('.data-usage');
   await expect(page_.getByRole('row', { name: es ? /^Autobuses reportando.*512$/ : /^Buses reporting.*512$/ })).toBeVisible();
   // A feed that stopped saving 20 minutes ago keeps its own time and is not shown as "right now".
-  await expect(page_.getByRole('row', { name: es ? /^Trenes reportando.*Último guardado/ : /^Trains reporting.*Last saved/ })).toBeVisible();
+  await expect(page_.getByRole('row', { name: es ? /^Trenes reportando.*Último guardado.*N\/D$/ : /^Trains reporting.*Last saved.*N\/A$/ })).toBeVisible();
   await expect(page_).toContainText('18.5 GB');
   await expect(page_).toContainText(es ? 'en 24 días' : 'in 24 days');
   // Health: the five plain checks, each working or named in plain words.

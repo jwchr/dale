@@ -2,7 +2,8 @@
 // Pure: no fetch, no clock. Anything missing or malformed returns null, so the page says it could not read the status
 // instead of showing a made-up number.
 
-export type FeedHealth = 'ok' | 'empty' | 'unreadable' | 'unchanged' | 'no-answer'; // worker/data-checks.ts
+// worker/data-checks.ts; 'other' is any status this app does not know yet, shown as a problem, never as unchecked (Neon on #391).
+export type FeedHealth = 'ok' | 'empty' | 'unreadable' | 'unchanged' | 'no-answer' | 'other';
 const HEALTH = new Set<string>(['ok', 'empty', 'unreadable', 'unchanged', 'no-answer']);
 export type FeedHour = { count: number; rawBytes: number; gzipBytes: number };
 export type CollectionStats = {
@@ -40,7 +41,7 @@ export function parseCollection(body: unknown): CollectionStats | null {
   const dc = c.dataChecks as { at?: unknown; feeds?: unknown; flags?: unknown } | undefined;
   const checks: CollectionStats['checks'] = {};
   if (dc?.feeds && typeof dc.feeds === 'object') {
-    for (const [k, h] of Object.entries(dc.feeds as Record<string, unknown>)) if (typeof h === 'string' && HEALTH.has(h)) checks[k] = h as FeedHealth;
+    for (const [k, h] of Object.entries(dc.feeds as Record<string, unknown>)) if (typeof h === 'string' && h) checks[k] = HEALTH.has(h) ? h as FeedHealth : 'other';
   }
   return { hour: last.hour, feeds, totalBytes: archive.reservedBytes, startedAt: c.startedAt, records, checks, checkedAt: num(dc?.at) ? dc.at : null,
     flags: Array.isArray(dc?.flags) ? dc.flags.filter((f): f is string => typeof f === 'string' && !f.startsWith('feed-')) : [] };

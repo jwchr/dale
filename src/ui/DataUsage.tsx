@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { Lang } from './i18n';
-import { formatTime12 } from '../domain/time';
+import { formatTime12, localYmd } from '../domain/time';
 import { formatBytes as size, hourlyPace, isFresh, parseCollection, type CollectionStats } from '../domain/collectionStats';
 import { flagWords, HEALTH_WORDS, itemLight, itemRecords, RECORDED_SOURCES, type Light } from '../domain/recordedSources';
 import { systemHealth } from '../domain/systemHealth';
@@ -25,9 +25,13 @@ export function DataUsage({ api, lang, tz }: { api: string; lang: Lang; tz: stri
   const [err, setErr] = useState(false);
   const [body, setBody] = useState<unknown>(null); // the raw /v1/collection answer, for the five checks
   const [status, setStatus] = useState<unknown>(null); // /v1/status; stays null when it fails, so its checks say "Could not check"
+  const [statusDone, setStatusDone] = useState(false); // a request still in flight is not "Could not check" (Neon on #391)
   useEffect(() => {
     let live = true;
-    fetch(`${api}/v1/status`, { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(d => { if (live) setStatus(d); }).catch(() => {});
+    // A new address starts clean, so no answer from the old one is shown (Neon on #391).
+    setS(null); setErr(false); setBody(null); setStatus(null); setStatusDone(false); setReadAt(0);
+    fetch(`${api}/v1/status`, { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(d => { if (live) setStatus(d); }).catch(() => {})
+      .finally(() => { if (live) setStatusDone(true); });
     fetch(`${api}/v1/collection`, { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(d => {
       const parsed = parseCollection(d);
       if (!live) return;
@@ -40,6 +44,9 @@ export function DataUsage({ api, lang, tz }: { api: string; lang: Lang; tz: stri
   const na = es ? 'N/D' : 'N/A'; // Spanish: no disponible
   const label = (en: string, sp: string) => es ? sp : en;
   const time = (t: number) => formatTime12(t, tz, lang);
+  // A save from an earlier day names its date, so "4:00 AM" two days ago never reads as today (Neon on #391).
+  const when = (t: number) => readAt && localYmd(t, tz) !== localYmd(readAt, tz)
+    ? `${new Intl.DateTimeFormat(es ? 'es-US' : 'en-US', { timeZone: tz, month: 'short', day: 'numeric' }).format(t)}, ${time(t)}` : time(t);
   const countProblems = (n: number) => label(`${n} problem${n > 1 ? 's' : ''}`, `${n} problema${n > 1 ? 's' : ''}`);
   // The five checks stay on screen when the statistics cannot load: an unreachable recorder shows "Could not check" (CodeRabbit on #391).
   const checks = systemHealth(status, body, readAt || Date.now());
@@ -53,6 +60,7 @@ export function DataUsage({ api, lang, tz }: { api: string; lang: Lang; tz: stri
       {readAt > 0 && <p className="small muted">{label('Checked', 'Revisado')} {time(readAt)}</p>}
     </div>
   );
+  if (!statusDone) return <p className="small muted">{label('Loading…', 'Cargando…')}</p>;
   if (err) return <div className="data-usage">{healthCard}<p className="small">{label('Could not read the status.', 'No se pudo leer el estado.')}</p></div>;
   if (!s) return <p className="small muted">{label('Loading…', 'Cargando…')}</p>;
   const pace = (b: number) => hourlyPace(b, s.hour, readAt); // null when the Worker's newest hour is stale
@@ -101,7 +109,7 @@ export function DataUsage({ api, lang, tz }: { api: string; lang: Lang; tz: stri
             {NOW.map(([k, en, sp]) => {
               const r = s.records[k];
               const fresh = r !== undefined && isFresh(r.at, readAt); // each row carries its own save time; an old count is not "right now"
-              return <tr key={k}><td>{label(en, sp)}<span className="muted high">{r && <>{label(fresh ? 'Saved' : 'Last saved', fresh ? 'Guardado' : 'Último guardado')} {time(r.at)}</>}</span></td><td><strong>{fresh ? r.records.toLocaleString(lang) : na}</strong></td></tr>;
+              return <tr key={k}><td>{label(en, sp)}<span className="muted high">{r && <>{label(fresh ? 'Saved' : 'Last saved', fresh ? 'Guardado' : 'Último guardado')} {when(r.at)}</>}</span></td><td><strong>{fresh ? r.records.toLocaleString(lang) : na}</strong></td></tr>;
             })}
           </tbody>
         </table>
@@ -133,7 +141,7 @@ export function DataUsage({ api, lang, tz }: { api: string; lang: Lang; tz: stri
               const word = l.light === 'unknown' ? label('Not checked yet', 'Aún no revisado') : label(...HEALTH_WORDS[l.worst ?? 'ok']);
               const fresh = r !== null && isFresh(r.at, readAt);
               return <li key={it.en}><Dot light={l.light} /><span className="health-item"><span>{label(it.en, it.es)}<span className={`health-why ${l.light}`}>{word}</span></span>
-                <span className="health-count"><strong>{r ? r.records.toLocaleString(lang) : na}</strong><span className="muted">{r ? `${label(fresh ? 'Saved' : 'Last saved', fresh ? 'Guardado' : 'Último guardado')} ${time(r.at)}` : label('No count yet', 'Sin conteo aún')}</span></span></span></li>;
+                <span className="health-count"><strong>{r ? r.records.toLocaleString(lang) : na}</strong><span className="muted">{r ? `${label(fresh ? 'Saved' : 'Last saved', fresh ? 'Guardado' : 'Último guardado')} ${when(r.at)}` : label('No count yet', 'Sin conteo aún')}</span></span></span></li>;
             })}</ul>
             {src.sizes.length > 0 ? <table className="small">
               <tbody>

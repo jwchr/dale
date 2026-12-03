@@ -99,4 +99,5 @@ export const HEALTH_WORDS: Record<FeedHealth, [string, string]> = {
   unreadable: ["Answer can't be read", 'No se puede leer la respuesta'],
   unchanged: ['Same answer for too long', 'La misma respuesta por mucho tiempo'],
   'no-answer': ['Not answering', 'No responde'],
+  other: ['Not working', 'No funciona'],
 };
