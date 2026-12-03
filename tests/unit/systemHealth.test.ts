@@ -1,0 +1,35 @@
+import { describe, expect, it } from 'vitest';
+import { systemHealth } from '../../src/domain/systemHealth';
+
+const status = (vehicles: string, updates: string) => ({ v: 1, vehicles: { state: vehicles }, updates: { state: updates } });
+const collection = (raw: string, archive: string, arrivals: number) => ({ v: 1, collection: { rawArchive: { reason: raw }, archive: { reason: archive } }, arrivalConfidence: { arrivals } });
+const lights = (rows: ReturnType<typeof systemHealth>) => rows.map(r => `${r.key}:${r.light}`);
+
+describe('systemHealth', () => {
+  it('all five working', () => {
+    const rows = systemHealth(status('ok', 'ok'), collection('ready', 'ready', 14783));
+    expect(lights(rows)).toEqual(['vehicles:ok', 'updates:ok', 'raw:ok', 'archive:ok', 'arrivals:ok']);
+    expect(rows.every(r => r.why[0] === 'Working' && r.why[1] === 'Funciona')).toBe(true);
+  });
+
+  it('names each failure in plain words', () => {
+    const rows = systemHealth(status('stale', 'unavailable'), collection('archive-error', 'sql-write-budget', 0));
+    expect(lights(rows)).toEqual(['vehicles:problem', 'updates:problem', 'raw:problem', 'archive:problem', 'arrivals:problem']);
+    expect(rows.map(r => r.why[0])).toEqual([
+      'Not working: no new data in 2 minutes', 'Not working: no usable data from NJ Transit',
+      'Not working: uploads failing', 'Paused: daily write limit reached', 'Not working: 0 arrivals counted',
+    ]);
+  });
+
+  it('an unknown state or reason is a problem, never working', () => {
+    const rows = systemHealth(status('weird', 'ok'), collection('something-new', 'ready', 5));
+    expect(rows[0]).toMatchObject({ light: 'problem', why: ['Not working', 'No funciona'] });
+    expect(rows[2]).toMatchObject({ light: 'problem', why: ['Not working', 'No funciona'] });
+  });
+
+  it('a failed or malformed answer is not checked, not a guess', () => {
+    expect(lights(systemHealth(null, null))).toEqual(['vehicles:unknown', 'updates:unknown', 'raw:unknown', 'archive:unknown', 'arrivals:unknown']);
+    expect(lights(systemHealth({ v: 1 }, { collection: [] }))).toEqual(['vehicles:unknown', 'updates:unknown', 'raw:unknown', 'archive:unknown', 'arrivals:unknown']);
+    expect(systemHealth(null, null)[0]?.why).toEqual(['Could not check', 'No se pudo revisar']);
+  });
+});

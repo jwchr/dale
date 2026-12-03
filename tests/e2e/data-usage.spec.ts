@@ -1,18 +1,26 @@
 import { expect, test } from '@playwright/test';
 import { liveDataset, NOW } from '../helpers/liveBus';
 
+import { FEED_RULES } from '../../worker/data-checks';
+const FEEDS = Object.keys(FEED_RULES);
 const API = 'https://dale-live.test.workers.dev';
 // Made-up numbers in the shape of the Worker's public /v1/collection answer.
 const collection = {
   collection: {
     startedAt: NOW - 24 * 864e5,
-    archive: { reservedBytes: 18_500_000_000 },
+    archive: { reservedBytes: 18_500_000_000, reason: 'ready' },
     rawArchive: {
+      reason: 'ready',
       hoursUTC: [{ hour: '2026-11-04T12', feeds: { getVehiclePositions: { count: 40, rawBytes: 9_000_000, gzipBytes: 3_000_000 } } }],
       records: { getVehiclePositions: { at: NOW - 60_000, records: 512 }, 'rail-getVehiclePositions': { at: NOW - 20 * 60_000, records: 30 } },
     },
+    // Every feed checked ok except bus predictions; PATH alerts left unchecked.
+    dataChecks: { at: NOW - 30_000, flags: ['river-line-low'], feeds: Object.fromEntries(FEEDS.filter(k => k !== 'traffic-poll/pathAlerts').map(k => [k, k === 'getTripUpdates' ? 'no-answer' : 'ok'])) },
   },
+  arrivalConfidence: { arrivals: 900 },
 };
+// /v1/status: bus GPS fine, arrival predictions stale.
+const status = { v: 1, vehicles: { state: 'ok' }, updates: { state: 'stale' } };
 
 for (const lang of ['en', 'es'] as const) test(`Settings shows everything we record from the Worker's own numbers (${lang})`, async ({ page }) => {
   await page.addInitScript(lang => localStorage.setItem('arriba.settings.v1', JSON.stringify({ skin: 'household', lang, theme: 'light' })), lang);
@@ -22,6 +30,7 @@ for (const lang of ['en', 'es'] as const) test(`Settings shows everything we rec
   await page.route(API + '/v1/geometry?**', route => route.abort('failed'));
   let calls = 0;
   await page.route(API + '/v1/collection', route => { calls++; return route.fulfill({ json: collection }); });
+  await page.route(API + '/v1/status', route => route.fulfill({ json: status }));
   await page.goto('/?live=1');
   const es = lang === 'es';
   await page.getByRole('navigation', { name: es ? 'Principal' : 'Main' }).getByRole('button', { name: es ? 'Hogar' : 'Household', exact: true }).click();
@@ -33,10 +42,29 @@ for (const lang of ['en', 'es'] as const) test(`Settings shows everything we rec
   const page_ = page.locator('.data-usage');
   await expect(page_.getByRole('row', { name: es ? /^Autobuses reportando.*512$/ : /^Buses reporting.*512$/ })).toBeVisible();
   // A feed that stopped saving 20 minutes ago keeps its own time and is not shown as "right now".
-  await expect(page_.getByRole('row', { name: es ? /^Trenes reportando.*Último guardado.*N\/D$/ : /^Trains reporting.*Last saved.*N\/A$/ })).toBeVisible();
+  await expect(page_.getByRole('row', { name: es ? /^Trenes reportando.*Último guardado/ : /^Trains reporting.*Last saved/ })).toBeVisible();
   await expect(page_).toContainText('18.5 GB');
   await expect(page_).toContainText(es ? 'en 24 días' : 'in 24 days');
-  await expect(page_).toContainText(es ? 'Autobuses de NJ Transit (todo el estado)' : 'NJ Transit buses (statewide)');
+  // Health: the five plain checks, each working or named in plain words.
+  const checks = page_.getByRole('status');
+  await expect(checks).toContainText(es ? '1 problema' : '1 problem');
+  await expect(checks.getByRole('listitem')).toHaveCount(5);
+  await expect(checks.getByRole('listitem').filter({ hasText: es ? 'GPS de autobuses' : 'Bus GPS' })).toContainText(es ? 'Funciona' : 'Working');
+  await expect(checks.getByRole('listitem').filter({ hasText: es ? 'Horarios previstos' : 'Arrival predictions' })).toContainText(es ? 'No funciona: sin datos nuevos en 2 minutos' : 'Not working: no new data in 2 minutes');
+  await expect(checks).toContainText(es ? 'Revisado' : 'Checked');
+  // Every source: one problem named with its reason, the unchecked item grey, the Worker's warning in words.
+  const health = page_.locator('.card', { hasText: es ? 'Cada fuente' : 'Every source' });
+  await expect(health).toContainText(es ? '1 problema' : '1 problem');
+  await expect(health).toContainText(es ? 'Llegan 40 de 42 tipos de datos (1 aún sin revisar)' : '40 of 42 kinds of data coming in (1 not checked yet)');
+  await expect(health.getByRole('listitem').filter({ hasText: es ? 'Horarios previstos de llegada' : 'Predicted arrival times' })).toContainText(es ? 'No responde' : 'Not answering');
+  await expect(health).toContainText(es ? 'El GPS de River Line muestra menos trenes' : 'River Line GPS shows fewer trains');
+  // Every source has a card, and each item shows its light word and newest count.
+  for (const name of es ? ['Autobuses de NJ Transit', 'Trenes de NJ Transit', 'Tren ligero de NJ Transit', 'Port Authority', '511NJ', 'Servicio Meteorológico Nacional'] : ['NJ Transit buses', 'NJ Transit trains', 'NJ Transit light rail', 'Port Authority', '511NJ', 'National Weather Service'])
+    await expect(page_.locator('.source-title', { hasText: new RegExp(`^${name}$`) })).toBeVisible();
+  const gps = page_.locator('.health-list li', { hasText: es ? 'Ubicación GPS de autobuses' : 'Bus GPS locations' }).first();
+  await expect(gps).toContainText(es ? 'Recibiendo' : 'Receiving');
+  await expect(gps).toContainText('512');
+  await expect(page_.locator('.health-list li', { hasText: es ? 'Avisos de PATH' : 'PATH alerts' })).toContainText(es ? 'Aún no revisado' : 'Not checked yet');
   await expect(page_).toContainText(es ? 'N/D' : 'N/A'); // numbers the Worker does not keep yet are never guessed
   await expect(page_).not.toContainText(es ? 'cancelado' : 'cancel');
 });
@@ -48,6 +76,7 @@ test('Settings says it could not read the status when the Worker answer is broke
   await page.route(API + '/v1/departures?**', route => route.abort('failed'));
   await page.route(API + '/v1/geometry?**', route => route.abort('failed'));
   await page.route(API + '/v1/collection', route => route.fulfill({ json: { collection: { rawArchive: { hoursUTC: [] } } } }));
+  await page.route(API + '/v1/status', route => route.abort('failed'));
   await page.goto('/?live=1');
   await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Household', exact: true }).click();
   await page.getByRole('button', { name: 'See everything we record' }).click();
