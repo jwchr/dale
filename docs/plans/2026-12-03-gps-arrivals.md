@@ -35,6 +35,18 @@ in the buses-that-left list: "I authorize those things"). Risky: history collect
 4. **Earlier buses**: turn on `EARLIER_BUSES=public` at the same deploy so the list shows actual
    times and minutes late at the rider's stop and at Port Authority.
 
+## Checked before building (Dec 3, 2026)
+- TransitClock (github.com/TheTransitClock/transitime): turns raw vehicle positions into arrival
+  times, the closest match. GPL-3.0, Java server with its own database, last push July 2024. Not used:
+  it cannot run in a Cloudflare Worker, and running a separate server is new hosting.
+- OneBusAway application modules (github.com/OneBusAway/onebusaway-application-modules): maintained
+  (pushed Nov 2026), Java, license not stated by GitHub; it hands arrival detection to TransitClock. Not used.
+- TransitCast (github.com/TrendingTechnology/transitcast): GTFS-RT positions to stop-to-stop times,
+  MPL-2.0, Go, last change 2021. Not used: unmaintained and a separate server.
+- Turf.js (github.com/Turfjs/turf): MIT, maintained (pushed Dec 2026), point-on-line math. Not used:
+  Dale already has `progressAlong`/`fixPosition` with tests for the same projection, so no new package.
+- Result: build the small pure derivation on Dale's existing projection code (about 150 lines).
+
 ## Checks
 - Unit: synthetic trips (stop hit, bracketed pass, 4-minute gap = unknown, doubling-back street,
   bus that stops reporting, Port Authority loop). Mutation: a wrong interpolation fails a test.
