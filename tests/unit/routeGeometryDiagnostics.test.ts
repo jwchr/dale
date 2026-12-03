@@ -8,6 +8,7 @@ import {
   GEOMETRY_COUNT_KEYS, GEOMETRY_FAILURE_REASONS, MAX_GEOMETRY_TRIPS,
 // @ts-expect-error pure ESM build helper without declaration files
 } from '../../scripts/route-geometry.mjs';
+import { geometryV1 } from '../helpers/geometryV1';
 
 // Synthetic only. Sentinel IDs and distinctive coordinates prove nothing identifying reaches the diagnostic.
 const SHA = 'c'.repeat(64), VERSION = SHA.slice(0, 12);
@@ -75,9 +76,9 @@ describe('geometry builder report', () => {
   it('returns the same geometry as before plus fixed-key aggregate counts', () => {
     const { geometry, counts } = buildRouteGeometryWithReport(files(), dataset(), SHA);
     expect(geometry).toEqual(buildRouteGeometry(files(), dataset(), SHA));
-    expect(JSON.stringify(geometry)).toBe(BASELINE.accepted);
+    expect(JSON.stringify(geometryV1(geometry))).toBe(BASELINE.accepted);
     expect(Object.keys(geometry.trips)).toEqual(['PRIVTRIP_A', 'PRIVTRIP_B']);
-    expect(geometry.trips.PRIVTRIP_A.stopMeters[2]).toBeCloseTo(AB + BC, 0);
+    expect(geometryV1(geometry).trips.PRIVTRIP_A.stopMeters[2]).toBeCloseTo(AB + BC, 0);
     expect(Object.keys(counts)).toEqual([...GEOMETRY_COUNT_KEYS]);
     expect(counts).toMatchObject({ shapesFile: 1, shapeMeasureColumn: 1, tripShapeColumn: 1, stopTimeMeasureColumn: 1,
       datasetTrips: 2, sourceTripRows: 2, requestedShapes: 1, foundShapes: 1, validShapes: 1, matchedTrips: 2, outputShapes: 1,
@@ -89,7 +90,7 @@ describe('geometry builder report', () => {
     const f = files(), ds = dataset(); mutate(f, ds);
     const before = JSON.stringify(ds), { geometry, counts } = buildRouteGeometryWithReport(f, ds, SHA);
     expect(geometry).toEqual(buildRouteGeometry(f, ds, SHA));
-    expect(JSON.stringify(geometry)).toBe(BASELINE[name]);
+    expect(JSON.stringify(geometryV1(geometry))).toBe(BASELINE[name]);
     expect(counts).toMatchObject(expected);
     expect(Object.keys(geometry.trips)).toHaveLength(counts.matchedTrips);
     expect(JSON.stringify(ds)).toBe(before);
@@ -136,7 +137,7 @@ describe('stop distance evidence', () => {
       const f = files(), values = [0, AB * scale, (AB + BC) * scale]; measures(f, values, values);
       const { geometry, counts } = buildRouteGeometryWithReport(f, dataset(), SHA);
       expect(counts[key]).toBe(1); expect(counts.shapeUnitOther).toBe(0); expect(counts.matchedTrips).toBe(2);
-      expect(JSON.stringify(geometry)).toBe(BASELINE.accepted);
+      expect(JSON.stringify(geometryV1(geometry))).toBe(BASELINE.accepted);
     }
   });
   it('splits every rejected trip into exactly one bucket of each kind', () => {
@@ -185,12 +186,12 @@ describe('unit factor (#154 part 2)', () => {
     const { f, ds } = mixedFeetMiles(), before = JSON.stringify(ds);
     const { geometry, counts } = buildRouteGeometryWithReport(f, ds, SHA);
     expect(counts).toMatchObject({ validShapes: 81, shapeUnitFeet: 81, datasetTrips: 1770,
-      unitFactor: 2, matchedTrips: 1557, outputShapes: 81, tripStopDistance: 213 });
+      unitFactor: 2, matchedTrips: 1557, outputShapes: 1, tripStopDistance: 213 });
     expect(Object.keys(geometry.trips)).toHaveLength(1557);
     expect(geometry.trips.PRIVTRIP_1557).toBeUndefined();
     expect(geometry.trips.PRIVTRIP_1745).toBeUndefined();
-    expect(geometry.trips.PRIVTRIP_0.stopMeters).toEqual([0, Math.round(AB * 10) / 10, Math.round((AB + BC) * 10) / 10]);
-    expect(parseRouteGeometry(geometry, ds)).toBe(geometry);
+    expect(geometryV1(geometry).trips.PRIVTRIP_0.stopMeters).toEqual([0, Math.round(AB * 10) / 10, Math.round((AB + BC) * 10) / 10]);
+    expect(parseRouteGeometry(geometry, ds).trips).toEqual(geometryV1(geometry).trips);
     expect(JSON.stringify(ds)).toBe(before);
     expectPrivate(geometryFailureDiagnostic(new GeometryError('no-matched-trips', 'x', counts)));
   });
@@ -198,7 +199,7 @@ describe('unit factor (#154 part 2)', () => {
     const f = files(); measures(f, [0, AB * FEET, (AB + BC) * FEET], [0, AB / MILE, (AB + BC) / MILE]);
     const { geometry, counts } = buildRouteGeometryWithReport(f, dataset(), SHA);
     expect(counts).toMatchObject({ unitFactor: 2, matchedTrips: 2, tripStopDistance: 0 });
-    expect(JSON.stringify(geometry)).toBe(BASELINE.accepted);
+    expect(JSON.stringify(geometryV1(geometry))).toBe(BASELINE.accepted);
   });
   it('keeps same units when they already match', () => {
     expect(buildRouteGeometryWithReport(files(), dataset(), SHA).counts).toMatchObject({ unitFactor: 1, matchedTrips: 2 });
@@ -217,7 +218,7 @@ describe('unit factor (#154 part 2)', () => {
     const { geometry, counts } = buildRouteGeometryWithReport(f, dataset(), SHA);
     expect(counts).toMatchObject({ unitFactor: 8, matchedTrips: 1, tripBackward: 1 });
     expect(Object.keys(geometry.trips)).toEqual(['PRIVTRIP_A']);
-    expect(JSON.stringify(geometry.trips.PRIVTRIP_A)).toBe(JSON.stringify(JSON.parse(BASELINE.accepted!).trips.PRIVTRIP_A));
+    expect(JSON.stringify(geometryV1(geometry).trips.PRIVTRIP_A)).toBe(JSON.stringify(JSON.parse(BASELINE.accepted!).trips.PRIVTRIP_A));
   });
   it('chooses the best single conversion rather than the first one that recovers a trip', () => {
     const f = files(), ds = dataset(['PRIVTRIP_A', 'PRIVTRIP_B', 'PRIVTRIP_C']);
@@ -250,28 +251,28 @@ describe('geometry failure reasons', () => {
     expect(Object.keys(parseRouteGeometry(report.geometry, ds).trips)).toHaveLength(2199);
   });
   it('types the trip and shape size limits with counts gathered so far', () => {
-    const ids = Array.from({ length: 4001 }, (_, i) => `PRIVTRIP_${i}`), f = files();
+    const ids = Array.from({ length: MAX_GEOMETRY_TRIPS + 1 }, (_, i) => `PRIVTRIP_${i}`), f = files();
     f['trips.txt'] = 'route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\n' + ids.map(id => `r,s,${id},Synthetic,0,PRIVSHAPE\n`).join('');
     const trip = geometryFailureDiagnostic(failure(() => buildRouteGeometryWithReport(f, dataset(ids), SHA)));
-    expect(trip).toMatchObject({ reason: 'trip-limit', counts: { datasetTrips: 4001, sourceTripRows: 4001, foundShapes: 1 } }); expectPrivate(trip);
+    expect(trip).toMatchObject({ reason: 'trip-limit', counts: { datasetTrips: MAX_GEOMETRY_TRIPS + 1, sourceTripRows: MAX_GEOMETRY_TRIPS + 1, foundShapes: 1 } }); expectPrivate(trip);
 
-    const many = Array.from({ length: 257 }, (_, i) => `PRIVTRIP_${i}`), g = files();
+    const many = Array.from({ length: 4097 }, (_, i) => `PRIVTRIP_${i}`), g = files();
     g['trips.txt'] = 'route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\n' + many.map((id, i) => `r,s,${id},Synthetic,0,PRIVSHAPE${i}\n`).join('');
     g['shapes.txt'] = 'shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence,shape_dist_traveled\n' + many.map((_, i) => `PRIVSHAPE${i},${A.lat},${A.lon},1,0\nPRIVSHAPE${i},${B.lat},${B.lon},2,1\n`).join('');
     const shape = geometryFailureDiagnostic(failure(() => buildRouteGeometryWithReport(g, dataset(many), SHA)));
-    expect(shape).toMatchObject({ reason: 'shape-limit', counts: { requestedShapes: 257, foundShapes: 257 } }); expectPrivate(shape);
+    expect(shape).toMatchObject({ reason: 'shape-limit', counts: { requestedShapes: 4097, foundShapes: 4097 } }); expectPrivate(shape);
   });
   it('keeps the count of shapes completed before the point limit stops the build', () => {
-    // 251 zigzag shapes of 202 points, 200 retained after simplification: 250 fit exactly within 50,000 points, the 251st exceeds it.
-    const ids = Array.from({ length: 251 }, (_, i) => `PRIVTRIP_${i}`), f = files();
+    // 501 distinct zigzag shapes of 202 points, 200 retained after simplification: 500 fit exactly within 100,000 points, the 501st exceeds it.
+    const ids = Array.from({ length: 501 }, (_, i) => `PRIVTRIP_${i}`), f = files();
     f['trips.txt'] = 'route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\n' + ids.map((id, i) => `r,s,${id},Synthetic,0,PRIVSHAPE${i}\n`).join('');
     f['shapes.txt'] = 'shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence,shape_dist_traveled\n' + ids.map((_, i) => Array.from({ length: 202 }, (_, k) =>
-      `PRIVSHAPE${i},${(A.lat + k * 0.00001).toFixed(6)},${(A.lon + (k % 2) * 0.0002).toFixed(6)},${k + 1},${k}\n`).join('')).join('');
+      `PRIVSHAPE${i},${(A.lat + k * 0.00001 + i * 0.000001).toFixed(6)},${(A.lon + (k % 2) * 0.0002).toFixed(6)},${k + 1},${k}\n`).join('')).join('');
     const diagnostic = geometryFailureDiagnostic(failure(() => buildRouteGeometryWithReport(f, dataset(ids), SHA)));
-    expect(diagnostic).toMatchObject({ reason: 'point-limit', counts: { requestedShapes: 251, foundShapes: 251, validShapes: 250 } }); expectPrivate(diagnostic);
+    expect(diagnostic).toMatchObject({ reason: 'point-limit', counts: { requestedShapes: 501, foundShapes: 501, validShapes: 500 } }); expectPrivate(diagnostic);
     // The shape that trips the limit is not kept, so it is not counted as unit evidence either.
     const units = Object.entries(diagnostic.counts).filter(([k]) => k.startsWith('shapeUnit')).reduce((n, [, v]) => n + (v as number), 0);
-    expect(units).toBe(250);
+    expect(units).toBe(500);
   });
   it('wraps an internal exception without its message (which can name columns)', () => {
     const f = files(); f['trips.txt'] = 'route_id,service_id,PRIVTRIP_COLUMN,shape_id\n';

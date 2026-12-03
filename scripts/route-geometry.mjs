@@ -1,7 +1,10 @@
 // Pure same-input derivation. No authentication, network, files, recorder state or Dataset mutation.
 import { parseCsv, filterCsvByColumn } from './gtfs-lib.mjs';
-// Same cap as MAX_GEOMETRY_TRIPS in src/domain/routeDistance.ts (the Worker and phone parser).
-export const MAX_GEOMETRY_TRIPS = 4000;
+// Same caps as src/domain/routeDistance.ts (the Worker and phone parser), version 2. NJ Transit's Dec 2026 file has
+// 7,409 trips on the 11 covered lines and 981 shape ids, but only 203 distinct shapes (32,703 points, 1.27 MB),
+// so the file stores each distinct shape and each distinct stop path once and maps every trip to its path.
+export const MAX_GEOMETRY_TRIPS = 20_000;
+const MAX_SOURCE_SHAPES = 4096, MAX_OUTPUT_SHAPES = 1024, MAX_OUTPUT_PATHS = 4096, MAX_POINTS = 100_000, MAX_BYTES = 4_000_000;
 const meters = (a, b) => {
   const rad = Math.PI / 180, p = (b[0] - a[0]) * rad, q = (b[1] - a[1]) * rad;
   const x = Math.sin(p / 2) ** 2 + Math.cos(a[0] * rad) * Math.cos(b[0] * rad) * Math.sin(q / 2) ** 2;
@@ -173,7 +176,7 @@ function checkTrip({ shape, pattern, calls }, stops, factor) {
 }
 function derive(files, ds, sourceSHA256, counts, bump) {
   if (!/^[a-f0-9]{64}$/.test(sourceSHA256) || sourceSHA256.slice(0, 12) !== ds.meta.feedVersion) throw new GeometryError('source-mismatch', 'Geometry source mismatch', counts);
-  const output = { v: 1, feedVersion: ds.meta.feedVersion, sourceSHA256, shapes: Object.create(null), trips: Object.create(null) };
+  const output = { v: 2, feedVersion: ds.meta.feedVersion, sourceSHA256, shapes: Object.create(null), paths: Object.create(null), trips: Object.create(null) };
   counts.shapesFile = files['shapes.txt'] ? 1 : 0;
   counts.shapeMeasureColumn = hasColumn(files['shapes.txt'], 'shape_dist_traveled');
   counts.tripShapeColumn = hasColumn(files['trips.txt'], 'shape_id');
@@ -188,9 +191,9 @@ function derive(files, ds, sourceSHA256, counts, bump) {
     const list = byShape.get(row.shape_id) ?? []; list.push(row); byShape.set(row.shape_id, list);
   }
   counts.foundShapes = byShape.size;
-  if (byShape.size > 256) throw new GeometryError('shape-limit', 'Geometry size limit', counts);
+  if (byShape.size > MAX_SOURCE_SHAPES) throw new GeometryError('shape-limit', 'Geometry size limit', counts);
   if (trips.length > MAX_GEOMETRY_TRIPS) throw new GeometryError('trip-limit', 'Geometry size limit', counts);
-  const normalized = new Map(); let totalPoints = 0;
+  const normalized = new Map(), canonical = new Map(); let totalPoints = 0;
   for (const [id, rows] of byShape) {
     rows.sort((a, b) => Number(a.shape_pt_sequence) - Number(b.shape_pt_sequence));
     const points = []; let rejected = rows.length >= 2 ? undefined : 'shapeTooFewPoints', previous = -1;
@@ -206,10 +209,15 @@ function derive(files, ds, sourceSHA256, counts, bump) {
     if (rejected) { bump(rejected); continue; }
     if (points.at(-1)?.m <= 0 || points.at(-1)?.m > 250000) { bump('shapeLength'); continue; }
     const compact = simplify(points.map(p => [p.lat, p.lon, p.m]));
-    totalPoints += compact.length; if (totalPoints > 50000) throw new GeometryError('point-limit', 'Geometry size limit', counts);
+    // Many shape ids repeat the same line; identical points share one stored shape and count once.
+    const key = JSON.stringify(compact);
+    if (!canonical.has(key)) {
+      canonical.set(key, id);
+      totalPoints += compact.length; if (totalPoints > MAX_POINTS) throw new GeometryError('point-limit', 'Geometry size limit', counts);
+    }
     // Unit evidence only for shapes that are kept, so its total always equals validShapes.
     shapeUnitEvidence(points, bump);
-    normalized.set(id, { points, compact }); counts.validShapes = normalized.size;
+    normalized.set(id, { points, compact, canonicalId: canonical.get(key) }); counts.validShapes = normalized.size;
   }
   const stops = new Map(ds.stops.map(s => [s.id, s])), times = new Map();
   for (const row of parseCsv(filterCsvByColumn(files['stop_times.txt'], 'trip_id', new Set(wantedTrips.keys())))) {
@@ -238,15 +246,23 @@ function derive(files, ds, sourceSHA256, counts, bump) {
     }
     counts.unitFactor = chosen + 1;
   }
-  const factor = UNIT_FACTORS[chosen];
+  const factor = UNIT_FACTORS[chosen], pathIds = new Map();
   for (const c of candidates) {
     const { rejected, failed, stopMeters } = checkTrip(c, stops, factor);
     if (rejected) { bump(rejected); if (rejected === 'tripStopDistance') stopDistanceEvidence(c.shape.points, c.calls, stops, failed, factor, bump); continue; }
-    output.shapes[c.source.shape_id] = { points: c.shape.compact };
-    output.trips[c.source.trip_id] = { shapeId: c.source.shape_id, stopIds: [...c.pattern.stopIds], stopMeters };
+    const shapeId = c.shape.canonicalId, pathKey = JSON.stringify([shapeId, c.pattern.stopIds, stopMeters]);
+    let pathId = pathIds.get(pathKey);
+    if (pathId === undefined) {
+      pathId = String(pathIds.size); pathIds.set(pathKey, pathId);
+      output.shapes[shapeId] = { points: c.shape.compact };
+      output.paths[pathId] = { shapeId, stopIds: [...c.pattern.stopIds], stopMeters };
+    }
+    output.trips[c.source.trip_id] = pathId;
     bump('matchedTrips');
   }
   counts.outputShapes = Object.keys(output.shapes).length;
-  if (Buffer.byteLength(JSON.stringify(output)) > 4000000) throw new GeometryError('byte-limit', 'Geometry size limit', counts);
+  if (counts.outputShapes > MAX_OUTPUT_SHAPES) throw new GeometryError('shape-limit', 'Geometry size limit', counts);
+  if (pathIds.size > MAX_OUTPUT_PATHS) throw new GeometryError('trip-limit', 'Geometry size limit', counts);
+  if (Buffer.byteLength(JSON.stringify(output)) > MAX_BYTES) throw new GeometryError('byte-limit', 'Geometry size limit', counts);
   return output;
 }

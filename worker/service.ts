@@ -715,7 +715,7 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
   if (rawGeometry != null) {
     try {
       const text = JSON.stringify(rawGeometry);
-      if (new TextEncoder().encode(text).byteLength <= MAX_GEOMETRY_BYTES) geometry = JSON.stringify(parseRouteGeometry(rawGeometry, ds));
+      if (new TextEncoder().encode(text).byteLength <= MAX_GEOMETRY_BYTES) { parseRouteGeometry(rawGeometry, ds); geometry = text; } // serve the checked file as built (compact), not the in-memory expansion
     } catch { /* Optional malformed geometry disables distance, never the recorder/router. */ }
   }
   // The wider rescue schedule (#32) is static delivery too: it never reaches the recorder, the

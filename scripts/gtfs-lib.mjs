@@ -1,4 +1,5 @@
 import { parseGtfsTime as strictGtfsTime } from '../src/domain/time.ts';
+import { onCorridorLine } from '../src/domain/corridor.ts';
 // Build Dale's compact corridor dataset from an NJ Transit GTFS feed (zip or folder).
 // Pure functions; scripts/build-gtfs.mjs handles files. No route tables are typed by hand.
 
@@ -105,6 +106,13 @@ export function interpolate(times) {
  * files: { [name]: string } with routes.txt, stops.txt, trips.txt, stop_times.txt and calendar.txt and/or calendar_dates.txt.
  * routeShortNames: which routes to include (the corridor).
  */
+/** Every route short name in this feed's routes.txt that is on a covered line (src/domain/corridor.ts). */
+export function corridorShortNames(files) {
+  if (files['routes.txt'] === undefined) throw new Error('missing routes.txt');
+  const names = [...new Set(parseCsv(files['routes.txt']).map((r) => (r.route_short_name || '').trim().toUpperCase()).filter(onCorridorLine))].sort();
+  if (!names.length) throw new Error('no covered line found in routes.txt');
+  return names;
+}
 export function buildDataset(files, { routeShortNames, feedVersion = 'unknown', builtAt = new Date().toISOString(), source = 'NJ Transit GTFS', splitVariants = false, scheduledOnly = false, patternPrefix = 'P' }) {
   const need = (n) => {
     if (files[n] === undefined) throw new Error(`missing ${n}`);
@@ -113,7 +121,7 @@ export function buildDataset(files, { routeShortNames, feedVersion = 'unknown', 
   const agency = files['agency.txt'] ? parseCsv(files['agency.txt']) : [];
   const timezone = agency[0]?.agency_timezone || 'America/New_York';
   const wanted = new Set(routeShortNames.map((s) => s.toUpperCase()));
-  const routes = need('routes.txt').filter((r) => wanted.has((r.route_short_name || '').toUpperCase()));
+  const routes = need('routes.txt').filter((r) => wanted.has((r.route_short_name || '').trim().toUpperCase()));
   if (!routes.length) throw new Error(`none of ${routeShortNames.join(', ')} found in routes.txt`);
   const routeIds = new Set(routes.map((r) => r.route_id));
   const trips = need('trips.txt').filter((t) => routeIds.has(t.route_id));
@@ -142,10 +150,11 @@ export function buildDataset(files, { routeShortNames, feedVersion = 'unknown', 
     const dir = t.direction_id === '1' ? 1 : 0;
     const headsign = t.trip_headsign || sts[sts.length - 1].stop_headsign || '';
     const baseRoute = sourceRoutes.get(t.route_id);
-    const variant = splitVariants ? new RegExp(`^${baseRoute.route_short_name}([A-Z]+)\\b`).exec(headsign)?.[1] : undefined;
+    const baseName = (baseRoute.route_short_name || '').trim().toUpperCase();
+    const variant = splitVariants ? new RegExp(`^${baseName}([A-Z]+)\\b`).exec(headsign)?.[1] : undefined;
     const routeId = variant ? `${t.route_id}:${variant}` : t.route_id;
     if (!outputRoutes.has(routeId)) outputRoutes.set(routeId, {
-      id: routeId, shortName: baseRoute.route_short_name + (variant || ''), longName: baseRoute.route_long_name || '',
+      id: routeId, shortName: baseName + (variant || ''), longName: baseRoute.route_long_name || '',
       ...(variant ? { feedRouteId: t.route_id } : {}), ...(baseRoute.route_color ? { color: baseRoute.route_color } : {}),
     });
     const noPickup = sts.flatMap((s, i) => s.pickup_type && s.pickup_type !== '0' ? [i] : []);

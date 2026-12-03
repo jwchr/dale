@@ -4,15 +4,19 @@ import { isServiceActive } from './schedule';
 import { distanceM } from './direction';
 import { LIVE_MAX_AGE_MS, validServiceDate, validVehicleId } from './liveBus';
 
-/** Derived delivery data, deliberately separate from the canonical archived Dataset. */
+/** Derived delivery data, deliberately separate from the canonical archived Dataset.
+ * In memory every version looks like this; version 2 files share one path per distinct shape and stop list. */
 export interface RouteGeometry {
-  v: 1; feedVersion: string; sourceSHA256: string;
+  v: 1 | 2; feedVersion: string; sourceSHA256: string;
   shapes: Record<string, { points: [number, number, number][] }>;
   trips: Record<string, { shapeId: string; stopIds: string[]; stopMeters: number[] }>;
 }
 export const MAX_GEOMETRY_BYTES = 4_000_000;
-/** Same cap as scripts/route-geometry.mjs. NJ Transit's Nov 25, 2026 file has 2,199 corridor trips; bytes and points stay capped. */
-export const MAX_GEOMETRY_TRIPS = 4000;
+/** Same caps as scripts/route-geometry.mjs (version 2). NJ Transit's Dec 2026 file has 7,409 trips on the 11 covered
+ * lines, 981 shape ids but 203 distinct shapes (32,703 points, 1.27 MB). Version 1 keeps its old caps. */
+export const MAX_GEOMETRY_TRIPS = 20_000;
+export const MAX_GEOMETRY_SHAPES = 1024, MAX_GEOMETRY_POINTS = 100_000, MAX_GEOMETRY_PATHS = 4096;
+const V1_MAX_SHAPES = 256, V1_MAX_TRIPS = 4000, V1_MAX_POINTS = 50_000;
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const safeId = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 128
   && !/[\u0000-\u001f\u007f]/.test(v) && !['__proto__', 'constructor', 'prototype'].includes(v);
@@ -36,17 +40,24 @@ function mappedStop(points: [number, number, number][], meters: number, stop: Da
 }
 const fail = (): never => { throw new Error('Invalid route geometry'); };
 
+type GeometryPath = RouteGeometry['trips'][string];
 /** All identity and size checks precede rider use. Unknown/mismatched geometry never repairs itself. */
 export function parseRouteGeometry(raw: unknown, ds: Dataset): RouteGeometry {
-  if (!object(raw) || raw.v !== 1 || raw.feedVersion !== ds.meta.feedVersion
+  if (!object(raw) || (raw.v !== 1 && raw.v !== 2) || raw.feedVersion !== ds.meta.feedVersion
     || typeof raw.sourceSHA256 !== 'string' || !/^[a-f0-9]{64}$/.test(raw.sourceSHA256)
     || raw.sourceSHA256.slice(0, 12) !== raw.feedVersion || !object(raw.shapes) || !object(raw.trips)) return fail();
-  const shapes = Object.entries(raw.shapes), trips = Object.entries(raw.trips);
-  if (shapes.length > 256 || trips.length > MAX_GEOMETRY_TRIPS) return fail();
+  const v1 = raw.v === 1;
+  if (!v1 && !object(raw.paths)) return fail();
+  // Version 1 is one path per trip, keyed by the trip id.
+  const rawPaths = (v1 ? raw.trips : raw.paths) as Record<string, unknown>;
+  const shapes = Object.entries(raw.shapes), paths = Object.entries(rawPaths), trips = Object.entries(raw.trips);
+  if (shapes.length > (v1 ? V1_MAX_SHAPES : MAX_GEOMETRY_SHAPES) || trips.length > (v1 ? V1_MAX_TRIPS : MAX_GEOMETRY_TRIPS)
+    || paths.length > (v1 ? V1_MAX_TRIPS : MAX_GEOMETRY_PATHS)) return fail();
+  const pointCap = v1 ? V1_MAX_POINTS : MAX_GEOMETRY_POINTS;
   let totalPoints = 0;
   for (const [key, shape] of shapes) {
     if (!safeId(key) || !object(shape) || !Array.isArray(shape.points) || shape.points.length < 2) return fail();
-    totalPoints += shape.points.length; if (totalPoints > 50_000) return fail();
+    totalPoints += shape.points.length; if (totalPoints > pointCap) return fail();
     let previous = -1;
     for (const p of shape.points) {
       if (!Array.isArray(p) || p.length !== 3 || !finite(p[0]) || Math.abs(p[0]) > 90
@@ -56,23 +67,32 @@ export function parseRouteGeometry(raw: unknown, ds: Dataset): RouteGeometry {
     if (shape.points[0][2] !== 0 || previous <= 0) return fail();
   }
   const stops = new Map(ds.stops.map(s => [s.id, s]));
-  const sourceTrips = new Map(ds.trips.map(t => [t.id, t])), patterns = new Map(ds.patterns.map(p => [p.id, p]));
-  for (const [key, entry] of trips) {
-    if (!safeId(key) || !object(entry) || !safeId(entry.shapeId) || !Object.hasOwn(raw.shapes, entry.shapeId)) return fail();
-    const pattern = patterns.get(sourceTrips.get(key)?.patternId ?? '');
-    if (!pattern || !Array.isArray(entry.stopIds) || !Array.isArray(entry.stopMeters)
-      || entry.stopIds.length !== pattern.stopIds.length || entry.stopIds.length > 250
-      || entry.stopMeters.length !== entry.stopIds.length) return fail();
+  const checked = new Map<string, GeometryPath>();
+  for (const [key, entry] of paths) {
+    if (!safeId(key) || !object(entry) || !safeId(entry.shapeId) || !Object.hasOwn(raw.shapes, entry.shapeId)
+      || !Array.isArray(entry.stopIds) || !Array.isArray(entry.stopMeters) || entry.stopIds.length < 1
+      || entry.stopIds.length > 250 || entry.stopMeters.length !== entry.stopIds.length) return fail();
     const shape = raw.shapes[entry.shapeId] as { points: [number, number, number][] };
     const end = shape.points.at(-1)![2]; let previous = -1;
     for (let i = 0; i < entry.stopIds.length; i++) {
-      const m = entry.stopMeters[i];
-      if (entry.stopIds[i] !== pattern.stopIds[i] || !finite(m) || m < 0 || m < previous || m > end + .1
-        || !mappedStop(shape.points, m, stops.get(pattern.stopIds[i]!))) return fail();
+      const m = entry.stopMeters[i], id = entry.stopIds[i];
+      if (!safeId(id) || !finite(m) || m < 0 || m < previous || m > end + .1 || !mappedStop(shape.points, m, stops.get(id))) return fail();
       previous = m;
     }
+    checked.set(key, entry as unknown as GeometryPath);
   }
-  return raw as unknown as RouteGeometry;
+  const sourceTrips = new Map(ds.trips.map(t => [t.id, t])), patterns = new Map(ds.patterns.map(p => [p.id, p]));
+  const out: RouteGeometry['trips'] = Object.create(null);
+  for (const [key, ref] of trips) {
+    const path = v1 ? checked.get(key) : safeId(ref) ? checked.get(ref) : undefined;
+    const pattern = patterns.get(sourceTrips.get(key)?.patternId ?? '');
+    if (!safeId(key) || !path || !pattern || path.stopIds.length !== pattern.stopIds.length
+      || path.stopIds.some((id, i) => id !== pattern.stopIds[i])) return fail();
+    out[key] = path;
+  }
+  if (v1) return raw as unknown as RouteGeometry;
+  return { v: raw.v, feedVersion: raw.feedVersion, sourceSHA256: raw.sourceSHA256,
+    shapes: raw.shapes as RouteGeometry['shapes'], trips: out };
 }
 
 export interface ReportedRouteDistance { meters: number; observedAt: number; stale: boolean }

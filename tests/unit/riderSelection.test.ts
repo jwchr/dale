@@ -24,11 +24,22 @@ describe('verified stop information and city labels', () => {
   });
   it('bounds public-only source queries; failed or truncated GIS never breaks the core schedule', async () => {
     let calls = 0;
-    const net = async (url: string, init: RequestInit) => { calls++; expect(new URL(url).searchParams.get('where')).toBe('LINE IN (163,164,165)'); expect(init.credentials).toBe('omit'); expect(init.headers).toBeUndefined(); return Response.json({ features: [], exceededTransferLimit: true }); };
+    const net = async (url: string, init: RequestInit) => { calls++; expect(new URL(url).searchParams.get('where')).toBe('LINE IN (127,158,159,160,161,163,164,165,166,167,168)'); expect(init.credentials).toBe('omit'); expect(init.headers).toBeUndefined(); return Response.json({ features: [], exceededTransferLimit: true }); };
     const output = await addStopCities(ds(), net);
-    expect(calls).toBe(4); expect(output.meta.stopCities.state).toBe('unavailable'); expect(output.trips).toEqual(liveDataset.trips);
+    expect(calls).toBe(8); expect(output.meta.stopCities.state).toBe('unavailable'); expect(output.trips).toEqual(liveDataset.trips);
     const failed = await addStopCities(ds(), async () => { throw new Error('offline'); });
     expect(failed.meta.stopCities.state).toBe('unavailable');
+  });
+  it('matches stops served only by a newer line or its lettered bus, including on a later page', async () => {
+    const only = (name: string) => { const input = ds(); for (const r of input.routes) r.shortName = name; Object.assign(input.stops.find(s => s.id === '2')!, { code: '0002', lat: 40.89, lon: -74.04 }); return input; };
+    const city = (out: { stops: { id: string; city?: string }[] }) => out.stops.find(s => s.id === '2')?.city;
+    expect(city(withStopCities(only('166'), [record({ LINE: 166, MUNICIPALITY: 'Teaneck' })]))).toBe('Teaneck');
+    expect(city(withStopCities(only('166'), [record({ MUNICIPALITY: 'Teaneck' })]))).toBeUndefined();
+    let page = 0;
+    const net = async () => (++page === 1 ? Response.json({ features: [{ attributes: record({ STOP_NUM: '9999', LINE: 168, MUNICIPALITY: 'Elsewhere' }) }], exceededTransferLimit: true })
+      : Response.json({ features: [{ attributes: record({ LINE: 168, MUNICIPALITY: 'Paramus' }) }] }));
+    const output = await addStopCities(only('168T'), net);
+    expect(page).toBe(2); expect(output.meta.stopCities.state).toBe('verified'); expect(city(output)).toBe('Paramus');
   });
   it('names only boardable pattern destinations, without a compass guess from direction0/1', () => {
     const input = ds(), pattern = input.patterns.find(p => p.stopIds.includes('2'))!;

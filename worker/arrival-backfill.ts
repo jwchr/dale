@@ -10,7 +10,7 @@ import type { VehicleObservation } from '../src/domain/lock';
 import type { Dataset } from '../src/domain/types';
 import { ArrivalConfidence, batchSamples, type SpareWrites } from './arrival-confidence';
 import { A_LIMIT, B_LIMIT } from './history-archive';
-import type { HistoryStorage } from './history-journal';
+import { MAX_BATCH_BYTES, type HistoryStorage } from './history-journal';
 
 export interface ArchiveReader {
   list(options: { prefix: string; limit: number; startAfter?: string }): Promise<{ objects: { key: string; size: number }[]; truncated: boolean }>;
@@ -20,7 +20,8 @@ export const BACKFILL_FIRST_DAY = '2026-11-08', BACKFILL_STEP_OBJECTS = 120, BAC
 /** Spare SQLite write units the backfill always leaves for live folds, archive catch-up and a schedule rollover. */
 export const BACKFILL_KEEP_WRITES = 2500, STEP_BOOKKEEPING_WRITES = 3;
 const BATCH_KEY = /^v1\/(\d{4}-\d{2}-\d{2})\/batches\/\d{13}-([a-f0-9]{64})\.json\.gz$/;
-const MAX_BATCH_RAW = 256_000, MAX_CONTEXT_RAW = 16_000_000, DAY = 86400_000;
+// Same limit the journal writes with (Codex, #354), so every batch it stores stays readable here.
+const MAX_BATCH_RAW = MAX_BATCH_BYTES, MAX_CONTEXT_RAW = 16_000_000, DAY = 86400_000;
 type Mode = 'dry-run' | 'apply';
 interface Counters {
   steps: number; listCalls: number; objectsRead: number; batchesReplayed: number; checksumFailures: number; unreadable: number;

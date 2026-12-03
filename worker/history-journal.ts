@@ -8,7 +8,10 @@ interface Cursor { toArray(): Record<string, unknown>[] }
 export interface HistorySql { readonly databaseSize: number; exec(query: string, ...bindings: (string | number | null)[]): Cursor }
 export interface HistoryStorage { sql: HistorySql; transactionSync<T>(callback: () => T): T }
 export const HISTORY_INTERVAL_MS = 30_000;
-const MAX_BATCH_BYTES = 128_000, MAX_JOURNAL_BYTES = 250_000_000, MAX_DATABASE_BYTES = 500_000_000;
+// One journal row a poll. 512 KB leaves the 11 covered lines (Dec 1, 2026; about 3.6 times the trips of 163-165)
+// room at rush hour; Durable Object SQLite allows 2 MB a row.
+export const MAX_BATCH_BYTES = 512_000;
+const MAX_JOURNAL_BYTES = 250_000_000, MAX_DATABASE_BYTES = 500_000_000;
 // Conservative per-attempt reservation covers journal insert/metadata,
 // existing relay cache writes, authentication rollover and one alarm reschedule.
 // 1,000,000 SQL rows written a day on Workers Paid (D85; 31 days is 31 million, inside the 50 million included
