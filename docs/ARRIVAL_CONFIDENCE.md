@@ -111,7 +111,7 @@ Two small SQLite tables in the existing Durable Object:
 
 1. Deploy this code with the normal manual Worker run, after telling the owner. Until a lease is set, the backfill does nothing.
 2. Run the workflow with `backfill-dry-run`. Changing the Worker's settings restarts the Durable Object, the same as the cadence test.
-3. Watch `/v1/collection` until `arrivalConfidence.backfill.state` is `done`. Read the counts. Checksum failures, unreadable objects or unavailable schedules should be zero or explained.
+3. Watch `/v1/collection` until `arrivalConfidence.backfill.state` is `done`. Read the counts. Checksum failures, unreadable objects or unavailable schedules should be zero or explained. If `state` shows `expired` instead (the 24-hour dry-run lease ran out, for example while saves kept retrying), read the same counts and the `/v1/collection` error list to see what failed, then run `backfill-clear` and `backfill-dry-run` again; go on to step 4 only after a dry run reaches `done`.
 4. Run `backfill-clear`, then `backfill-apply`, and watch until `state` is `done` or `expired`. The cost estimate above (2 to 3 days of spare write budget) can be longer than the 46-hour apply lease, so `expired` is expected, not an error. To continue, run `backfill-clear`, then `backfill-apply` again. The new lease starts over at 2026-11-08, but days already applied add nothing (each cell already holds those service dates); they only cost reads and a few writes again, so a retry can also expire before the end. Repeat until `done`.
 5. Run `backfill-clear`. `scripts/deploy-live-worker.mjs` refuses to deploy while an unknown setting is present, so clear it before any other Worker run.
 
