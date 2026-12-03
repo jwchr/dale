@@ -3,6 +3,7 @@ import { dayTypeOf } from '../src/domain/arrivalConfidence';
 import { isNjtHoliday } from '../src/domain/holidays';
 import { LIVE_MAX_AGE_MS, LIVE_SOURCE, validServiceDate, validVehicleId } from '../src/domain/liveBus';
 import { isServiceActive, tripArrivalAt } from '../src/domain/schedule';
+import { CLOCK_SKEW_MS } from './normalize';
 import { addDays, localHour, parseYmd, weekdayIndex, zonedWallTime } from '../src/domain/time';
 import type { Dataset } from '../src/domain/types';
 
@@ -31,6 +32,8 @@ export const object = (value: unknown): Row | undefined =>
 export const integer = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value);
 const epoch = (value: unknown): value is number => integer(value) && value > 0;
 const fresh = (at: unknown, receivedAt: number): at is number => epoch(at) && at <= receivedAt && receivedAt - at <= LIVE_MAX_AGE_MS;
+/** An NJ Transit clock a little ahead of ours is clock skew, as the collector reads it (normalize.ts, Codex review on #380). */
+const freshSource = (at: unknown, receivedAt: number): at is number => epoch(at) && at <= receivedAt + CLOCK_SKEW_MS && receivedAt - at <= LIVE_MAX_AGE_MS;
 const inDay = (at: number, w: Window) => at >= w.start && at < w.end;
 const busKey = (vehicle: string) => ':' + vehicle;
 
@@ -86,7 +89,7 @@ export function newWork(stops: TroubleWork['stops'] = {}, continuitySeeded = fal
 type Presence = { bus: string; instance: string; at: number; match: Match; serviceDate: string };
 function qualified(row: Row, receivedAt: number, context: ReturnType<typeof matchContext>): Presence | undefined {
   const { vehicleId, tripId, tripInstanceId, routeId, observedAt } = row;
-  if (row.qualification !== 'matched' || !validVehicleId(vehicleId) || typeof tripInstanceId !== 'string' || !fresh(observedAt, receivedAt)) return;
+  if (row.qualification !== 'matched' || !validVehicleId(vehicleId) || typeof tripInstanceId !== 'string' || !freshSource(observedAt, receivedAt)) return;
   const split = tripInstanceId.lastIndexOf('@'), id = tripInstanceId.slice(0, split), serviceDate = tripInstanceId.slice(split + 1);
   const match = context.matches.get(id);
   if (!match || !validServiceDate(serviceDate) || (tripId !== undefined && tripId !== id)
@@ -110,7 +113,7 @@ export function foldPoll(work: TroubleWork, day: Window, attempt: number, batch?
   }
   const received = batch.receivedAt;
   const predictionsOnly = batch.omissionReason === 'predictions-payload-limit';
-  const usable = q.feedState === 'ok' && fresh(q.generatedAt, received) && q.censusAvailable === true && batch.census
+  const usable = q.feedState === 'ok' && freshSource(q.generatedAt, received) && q.censusAvailable === true && batch.census
     && (!batch.omissionReason || predictionsOnly);
   const paced = received - attempt <= MAX_POLL_GAP;
   const interrupted = q.collectorInterruptions !== undefined;
@@ -145,7 +148,7 @@ export function foldPoll(work: TroubleWork, day: Window, attempt: number, batch?
       const observed = typeof row?.observedAt === 'number' && Number.isFinite(row.observedAt) && inDay(row.observedAt, day);
       if (inside || observed) {
         work.exclusions++;
-        if (row?.qualification === 'stale' || (row?.qualification === 'matched' && !fresh(row.observedAt, received))) work.gaps++;
+        if (row?.qualification === 'stale' || (row?.qualification === 'matched' && !freshSource(row.observedAt, received))) work.gaps++;
       }
       continue;
     }
@@ -178,7 +181,7 @@ export function foldPoll(work: TroubleWork, day: Window, attempt: number, batch?
     const sourceAt = observation.sourceAt ?? at;
     const p = matches.get(JSON.stringify([typeof observation.vehicleId === 'string' ? busKey(observation.vehicleId) : null, observation.tripInstanceId, sourceAt]));
     const i = call.stopIndex;
-    if (!p || !fresh(at, received) || !fresh(sourceAt, received) || !integer(i) || i < 0 || call.status !== 'stopped_at'
+    if (!p || !fresh(at, received) || !freshSource(sourceAt, received) || !integer(i) || i < 0 || call.status !== 'stopped_at'
       || typeof call.stopId !== 'string' || p.match.stopIds[i] !== call.stopId || record.source !== LIVE_SOURCE
       || record.feedVersion !== batch.feedVersion || record.receivedAt !== received || record.generatedAt !== q.generatedAt
       || record.serviceDate !== p.serviceDate || record.route !== p.match.route || record.direction !== p.match.direction) {

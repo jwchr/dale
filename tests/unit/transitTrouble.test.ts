@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { LIVE_SOURCE } from '../../src/domain/liveBus';
 import { dayWindow, finishDay, foldPoll, isRush, matchContext, newWork, type TroubleBatch, type TroubleWork } from '../../worker/transit-trouble-reducer';
 import { updateSummary } from '../../worker/transit-trouble-summary';
 import { replayPreroll } from '../../worker/transit-trouble';
@@ -42,6 +43,28 @@ describe('Transit Trouble measurement, Eastern days and coverage', () => {
     d2.poll(at, [point(at, '20261202')]);
     const first = updateSummary(undefined, one, undefined, base, { peak: 1, worstDelayMs: 600_000 });
     expect(updateSummary(first, d2.result(), undefined, at, { peak: 1, worstDelayMs: 600_000 }).running.busDays).toBe(2);
+  });
+
+  it('2: an NJ Transit clock up to 30 s ahead of ours still counts, as the collector accepts it (Codex review on #380)', () => {
+    const at = east('08:05:00');
+    for (const skew of [20_000, 30_000]) {
+      const run = horizon(), t = at, early = point(t + skew);
+      run.poll(t - 30_000);
+      run.poll(t, [early], [], {
+        quality: { source: LIVE_SOURCE, generatedAt: t + skew, feedState: 'ok', censusAvailable: true, conflicts: 0 },
+      });
+      // The census keeps the agency time; the stop record clamps it to receipt and keeps it as sourceAt.
+      const stop = batch(fixture(), t + 30_000, [point(t + 30_000 + skew)], [point(t + 30_000)]);
+      const record = stop.records[0] as { observation: Record<string, unknown> };
+      record.observation = { ...record.observation, sourceAt: t + 30_000 + skew };
+      foldPoll(run.work, run.window, t + 30_000, stop, matchContext(fixture()));
+      expect(run.result()).toMatchObject({ busesSeen: 1, stopSamples: 1 });
+    }
+    // Beyond the collector's 30 s allowance it is still refused, and the day cannot claim a count.
+    const late = horizon();
+    late.poll(at - 30_000);
+    late.poll(at, [point(at + 35_000)]);
+    expect(late.result()).toMatchObject({ busesSeen: null, coverage: { exclusions: 1 } });
   });
 
   it('2: independent oracle for the first official 8:05 sample against an 8:00 arrival', () => {
