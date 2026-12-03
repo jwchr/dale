@@ -24,6 +24,12 @@ describe('a prediction feed over the saved-state limit', () => {
     expect(fit.diagnostics!.trimmedUpdates).toBe(updates.length - fit.updates.length);
     expect(fit.diagnostics!.trimmedUpdates).toBeGreaterThan(0);
   });
+  it('keeps or leaves out both reports of one trip together, so a conflict never looks certain', () => {
+    const far = { ...trip(500, 600), tripInstanceId: 'trip-700:20261203' }; // a second, conflicting report for a cancelled trip
+    const updates = [...Array.from({ length: 150 }, (_, n) => trip(n, 120 + n)), trip(700, 400, true), far];
+    const fit = fitSaved(feed(updates), NOW)!;
+    expect(fit.updates.filter(u => u.tripInstanceId === 'trip-700:20261203')).toHaveLength(2);
+  });
   it('leaves a feed under the limit untouched', () => {
     const small = feed([trip(1, 5)]);
     expect(fitSaved(small, NOW)).toBe(small);

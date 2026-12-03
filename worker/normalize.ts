@@ -22,10 +22,14 @@ export function fitSaved(output: NormalizedFeed, now: number): NormalizedFeed | 
   if (byteLength(output) <= NORMALIZED_MAX_BYTES) return output;
   if (!output.updates.length || output.presence) return;
   const nearest = (u: NormalizedUpdate) => u.cancelled ? -1 : u.predictions.reduce((best, p) => Math.min(best, Math.abs(p.at - now)), Number.POSITIVE_INFINITY);
-  const ranked = output.updates.map(u => ({ u, rank: nearest(u), bytes: byteLength(u) + 1 })).sort((a, b) => a.rank - b.rank);
-  const kept: NormalizedUpdate[] = [];
+  // A trip is kept or left out whole: two reports for one trip stay two (ambiguous), never one that looks certain (Codex #378).
+  const groups = new Map<string, NormalizedUpdate[]>();
+  for (const u of output.updates) groups.set(u.tripInstanceId, [...groups.get(u.tripInstanceId) ?? [], u]);
+  const ranked = [...groups.values()].map(us => ({ us, rank: Math.min(...us.map(nearest)), bytes: us.reduce((n, u) => n + byteLength(u) + 1, 0) })).sort((a, b) => a.rank - b.rank);
+  const keep = new Set<NormalizedUpdate>();
   let budget = NORMALIZED_MAX_BYTES - byteLength({ ...output, updates: [], diagnostics: { ...output.diagnostics, trimmedUpdates: output.updates.length } });
-  for (const item of ranked) if (item.bytes <= budget) { kept.push(item.u); budget -= item.bytes; }
+  for (const item of ranked) if (item.bytes <= budget) { item.us.forEach(u => keep.add(u)); budget -= item.bytes; }
+  const kept = output.updates.filter(u => keep.has(u));
   const trimmed: NormalizedFeed = { ...output, updates: kept, diagnostics: { ...output.diagnostics!, trimmedUpdates: output.updates.length - kept.length } };
   return byteLength(trimmed) <= NORMALIZED_MAX_BYTES ? trimmed : undefined;
 }
