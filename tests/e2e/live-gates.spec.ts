@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { dataset, NOW } from '../helpers/gates';
 import { strings } from '../../src/ui/i18n';
+import { openMoreDetails } from '../helpers/moreDetails';
 const API = 'https://dale-live.test.workers.dev';
 test.use({ serviceWorkers: 'block', viewport: { width: 390, height: 844 } });
 // The page clock keeps running after the posting loads, so a slow runner can show a few more seconds.
@@ -39,6 +40,7 @@ for (const lang of ['en', 'es'] as const) test(`source and receipt age on home, 
   await expect(page.locator('.gate-row .dep-gate[data-status="posted"]').first()).toContainText('NJ Transit');
   await page.screenshot({ path: info.outputPath(`gates-${lang}.png`), fullPage: true });
   await page.locator('.gate-row').first().click();
+  await openMoreDetails(page);
   await expect(page.locator('.gate-big')).toHaveText(t.gatePosted('222', '3'));
   await expect(page.locator('.gate-source')).toHaveText(sourceAge(t));
   await page.screenshot({ path: info.outputPath(`trip-${lang}.png`), fullPage: true });
