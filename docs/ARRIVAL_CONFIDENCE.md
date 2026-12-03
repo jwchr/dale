@@ -91,7 +91,7 @@ Two small SQLite tables in the existing Durable Object:
 - **R2.** The live fold makes no R2 calls. The backfill is below.
 - **Requests.** The endpoint makes no NJ Transit request.
 
-## Backfill from the private archive (written, not run)
+## Backfill from the private archive
 
 `worker/arrival-backfill.ts` replays archived batches from 2026-11-08 forward through the same arrival rule and the same cells. It is manual, bounded and idempotent:
 
@@ -107,13 +107,13 @@ Two small SQLite tables in the existing Durable Object:
 
 ### How to run it (operator steps, after review)
 
-There is no script or workflow for this yet. Writing one (a lease set and cleared like `scripts/test-history-cadence.mjs` does for `HISTORY_CADENCE_TEST_UNTIL`) is follow-up work.
+`scripts/arrival-backfill-lease.mjs` sets and clears the lease from the manual Worker workflow (`live-worker.yml`, choices `backfill-dry-run`, `backfill-apply`, `backfill-clear`). It runs only from main, changes only `ARRIVAL_BACKFILL` (every other setting is sent as inherit), and checks afterward that the code, runtime and every other setting are unchanged. It refuses unless collection is enabled and `EARLIER_BUSES=public`, refuses to set a lease while one exists, and makes no NJ Transit request. A dry-run lease lasts 24 hours, an apply lease 46.
 
 1. Deploy this code with the normal manual Worker run, after telling the owner. Until a lease is set, the backfill does nothing.
-2. Set the Worker setting `ARRIVAL_BACKFILL` (plain text) to `dry-run:<now + about 24 hours, in ms>`. Changing the Worker's settings restarts the Durable Object, the same as the cadence test.
+2. Run the workflow with `backfill-dry-run`. Changing the Worker's settings restarts the Durable Object, the same as the cadence test.
 3. Watch `/v1/collection` until `arrivalConfidence.backfill.state` is `done`. Read the counts. Checksum failures, unreadable objects or unavailable schedules should be zero or explained.
-4. Set `ARRIVAL_BACKFILL` to `apply:<now + up to 48 hours, in ms>` and watch until `done`.
-5. Remove the `ARRIVAL_BACKFILL` setting. `scripts/deploy-live-worker.mjs` refuses to deploy while an unknown setting is present, so clear it before any other Worker run.
+4. Run `backfill-clear`, then `backfill-apply`, and watch until `done`.
+5. Run `backfill-clear`. `scripts/deploy-live-worker.mjs` refuses to deploy while an unknown setting is present, so clear it before any other Worker run.
 
 ## Rollout
 

@@ -17,6 +17,13 @@ export const gateSwitchOk = (bindings, expected) => {
   if (expected !== undefined) return found.length === 1 && found[0].type === 'plain_text' && found[0].text === expected;
   return found.length <= 1 && found.every(b => b.type === 'plain_text' && (b.text === 'off' || b.text === 'enabled'));
 };
+// EARLIER_BUSES (Buses that just left, #263; Jeff, Dec 3, 2026: "I authorize those things") is absent or the plain variable 'public'.
+// With `expected` (the reviewed worker/wrangler.jsonc value, or undefined for absent) the binding must be exactly that.
+export const earlierBusesOk = (bindings, ...expected) => {
+  const found = bindings.filter(b => b.name === 'EARLIER_BUSES');
+  if (expected.length) return expected[0] === undefined ? found.length === 0 : expected[0] === 'public' && found.length === 1 && found[0].type === 'plain_text' && found[0].text === 'public';
+  return found.length <= 1 && found.every(b => b.type === 'plain_text' && b.text === 'public');
+};
 export async function verifyUploadedWorker(env, directory, before, options) {
   // Current reviewed bundle has one ESM file; its source map and pinned Wrangler README are not uploaded.
   // Any new auxiliary module requires explicit reviewed manifest support.
@@ -34,7 +41,7 @@ export async function verifyUploadedWorker(env, directory, before, options) {
   const current = await readActiveWorkerIdentity(env, options);
   // The declared mode variables and raw switches are checked by name and value by the caller; every other binding must be unchanged.
   if (!gateSwitchOk(before.bindings) || !gateSwitchOk(current.bindings)) throw workerProofError('worker-upload-bindings-mismatch');
-  const others = bindings => bindings.filter(b => b.name !== 'LIVE_GATES' && b.name !== 'HISTORY_COLLECTION' && b.name !== 'ARRIVAL_CONFIDENCE' && !RAW_SWITCHES.includes(b.name));
+  const others = bindings => bindings.filter(b => b.name !== 'LIVE_GATES' && b.name !== 'HISTORY_COLLECTION' && b.name !== 'ARRIVAL_CONFIDENCE' && b.name !== 'EARLIER_BUSES' && !RAW_SWITCHES.includes(b.name));
   if (!isDeepStrictEqual(expected, current.content)) {
     console.error(`Upload module comparison: ${JSON.stringify(workerContentComparison(expected, current.content))}`);
     throw workerProofError('worker-upload-content-mismatch');

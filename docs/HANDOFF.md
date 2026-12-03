@@ -39,7 +39,7 @@ Updated 2026-12-03. Repository `jwchr/dale`; public app https://jwchr.github.io/
 - Route distance (D68): the Dec 3 rollover log (run 47048912978) shows route geometry `matchedTrips` 1401, `outputShapes` 65, `unitFactor` 2. Not yet checked on a real ride on the public site.
 
 ## Waiting on the owner
-- `EARLIER_BUSES=public` and `OWNER_HISTORY_SECRET` for Buses that just left (#263) are Jeff's settings; whether they are set is not checked.
+- Buses that just left (#263): `EARLIER_BUSES=public` is now part of the Worker config (`worker/wrangler.jsonc`), so the next normal deploy turns it on (Jeff approved, Dec 3, 2026). `OWNER_HISTORY_SECRET` is Jeff's setting; whether it is set is not checked.
 - Whether to sign up for 511NY and TRANSCOM feeds (both need an account), so their data can be saved too.
 - Jeff's OK, under his Nov 24 keep-it-simple rule, before building: #251 (a tunnel and bridge traffic line, or only better arrival times). Asked through the Control Center Nov 24.
 - Gemini Neon review of the live gates plan (#272, docs only): file `Review-dale-272-for-Gemini.txt` in My Drive/Gemini Reviews.
