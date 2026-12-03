@@ -1,0 +1,135 @@
+import { expect, test, type Page } from '@playwright/test';
+import { demoDataset } from '../../src/data/demo';
+import { LIVE_SOURCE } from '../../src/domain/liveBus';
+
+const API = 'https://dale-live.test.workers.dev';
+const NOW = Date.parse('2026-11-04T07:20:00-05:00');
+const TRIP = 'L0-WKDY-420';
+const DATE = '20261104';
+test.use({ serviceWorkers: 'block', viewport: { width: 390, height: 844 } });
+
+async function setup(page: Page, lang: 'en' | 'es', live = false, now = '07:20') {
+  await page.addInitScript(({ lang, live }) => {
+    localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang, skin: 'household', theme: 'light' }));
+    localStorage.setItem(live ? 'arriba.favorites.v1.g2' : 'arriba.favorites.v1', JSON.stringify([{
+      id: 'demo-commute', label: 'Demo commute', fromStopId: 'D1', toStopId: 'PABT', routeIds: ['R165'],
+    }]));
+  }, { lang, live });
+  await page.goto(`/?${live ? 'live' : 'demo'}=1&now=2026-11-04T${now}`);
+}
+
+const savedLock = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem('arriba.lock.v1.g2') ?? 'null'));
+
+for (const lang of ['en', 'es'] as const) {
+  test(`opens today's departures, follows a unique trip and waits at a later stop (${lang})`, async ({ page }) => {
+    await setup(page, lang);
+    const es = lang === 'es';
+    await expect(page.locator('.demo-banner')).toBeVisible();
+    const justLeft = page.getByRole('button', { name: es ? /^Acaba de salir/ : /^Just left/ });
+    await expect(justLeft).toHaveCount(1);
+    await expect(justLeft).toContainText(/7:00/);
+    await expect(justLeft).toContainText(es ? 'hora del horario, sin GPS' : 'schedule time, no GPS');
+    // Neon Dec02 a: a schedule-only row still names its source (demo timetable here).
+    await expect(justLeft).toContainText(es ? 'Horario de demostración' : 'Demo timetable');
+    if (process.env.CHASE_SHOTS) await page.screenshot({ path: `${process.env.CHASE_SHOTS}/departures-${lang}.png` });
+    await justLeft.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('heading', { name: es ? 'Autobuses anteriores de hoy' : 'Earlier buses today' })).toBeFocused();
+    await expect(page.getByRole('button', { name: es ? 'Atrás' : 'Back', exact: true })).toBeInViewport();
+    const rows = page.locator('.earlier-list .earlier-row');
+    await expect(rows).toHaveCount(6);
+    await expect(rows.first()).toContainText(/7:00/);
+    await expect(rows.last()).toContainText(/12:15/);
+    if (process.env.CHASE_SHOTS) await page.screenshot({ path: `${process.env.CHASE_SHOTS}/earlier-${lang}.png` });
+    await rows.first().focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('heading', { name: es ? '165 hacia NEW YORK' : '165 to NEW YORK' })).toBeFocused();
+    const follow = page.locator('.follow-bus');
+    await expect(follow).toContainText(/Demo Terminal.*7:00/);
+    await expect(follow.getByRole('heading', { name: es ? 'Próximas paradas' : 'Next stops' })).toBeVisible();
+    await expect(follow.getByRole('listitem')).toHaveCount(4);
+    const wait = follow.getByRole('button', { name: es ? /^Esperar aquí.*Maple/ : /^Wait here.*Maple/ });
+    expect((await wait.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    if (process.env.CHASE_SHOTS) await page.screenshot({ path: `${process.env.CHASE_SHOTS}/follow-${lang}.png` });
+    await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    if (process.env.CHASE_SHOTS) await page.screenshot({ path: `${process.env.CHASE_SHOTS}/follow-large-${lang}.png` });
+    await wait.focus();
+    await page.keyboard.press('Enter');
+    const lock = page.locator('.bus-lock');
+    await expect(lock).toContainText(es ? 'Esperando en esta parada' : 'Waiting at this stop');
+    await expect(lock).toContainText(/Maple Ave.*7:06|7:06.*Maple Ave/);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    const justFollow = lock.getByRole('button', { name: es ? 'Solo seguir' : 'Just follow' });
+    await expect(justFollow).toBeVisible();
+    await justFollow.click();
+    await expect(follow).toBeVisible();
+    await follow.getByRole('button', { name: es ? 'Dejar de seguir' : 'Stop following', exact: true }).click();
+    await expect(page.locator('.earlier-buses')).toBeVisible();
+  });
+}
+
+test('hides Just left before the first departure of the day', async ({ page }) => {
+  await setup(page, 'en', false, '00:01');
+  await expect(page.locator('.dep').first()).toBeVisible();
+  await expect(page.locator('.just-left')).toHaveCount(0);
+});
+
+test('exact locked trip uses the existing live poll and an official passed report keeps choices and backups', async ({ page }) => {
+  const requests: URL[] = [];
+  const dataset = structuredClone(demoDataset);
+  dataset.meta = { ...dataset.meta, demo: false, realtime: { provider: 'njt-bus-g2' } };
+  await page.clock.install({ time: NOW });
+  const cors = { 'access-control-allow-origin': '*' };
+  await page.route(API + '/**', r => r.fulfill({ status: 503, headers: cors }));
+  await page.route(API + '/v1/schedule', r => r.fulfill({ json: dataset, headers: cors }));
+  await page.route(API + '/v1/live?**', r => {
+    const url = new URL(r.request().url());
+    requests.push(url);
+    const passed = requests.length === 2, missing = requests.length > 2;
+    return r.fulfill({ headers: cors, json: {
+      v: 1, source: LIVE_SOURCE, feedVersion: dataset.meta.feedVersion, tripInstanceId: `${TRIP}@${DATE}`, receivedAt: NOW,
+      vehicles: { state: missing ? 'unavailable' : 'ok' }, updates: { state: missing ? 'unavailable' : 'ok' }, updatedAt: NOW - 20_000,
+      observations: missing ? [] : [{ tripInstanceId: `${TRIP}@${DATE}`, vehicleId: 'synthetic-bus', observedAt: NOW - (passed ? 5_000 : 10_000), lat: 40.86, lon: -74.03,
+        ...(passed ? { stopCall: { status: 'stopped_at', stopIndex: 2, stopId: 'D3' } } : {}) }],
+      predictions: missing ? [] : [{ stopIndex: passed ? 3 : 1, at: NOW + 10 * 60_000, observedAt: NOW - 20_000, kind: 'departure' }],
+      skippedStops: [],
+    }});
+  });
+  await setup(page, 'en', true);
+  await page.locator('.just-left').click();
+  await page.getByRole('button', { name: /165 to NEW YORK.*7:00/ }).click();
+  await expect(page.locator('.follow-bus')).toContainText('NJ Transit prediction');
+  expect(await savedLock(page)).toBeNull();
+  await page.getByRole('button', { name: /Wait here.*Maple/ }).click();
+  await expect.poll(async () => (await savedLock(page))?.session.phase).toBe('waiting');
+  expect(requests).toHaveLength(1);
+  await page.clock.runFor(30_000);
+  const lock = page.locator('.bus-lock');
+  await expect(lock).toContainText('The bus already passed Maple Ave');
+  await expect(lock).toContainText('NJ Transit report · 5 sec ago');
+  await expect(lock.getByRole('heading', { name: 'Backup buses' })).toBeVisible();
+  await expect(lock.getByRole('button', { name: 'Just follow', exact: true })).toBeVisible();
+  await expect(lock.getByRole('button', { name: 'I boarded', exact: true })).toBeVisible();
+  await expect(lock.getByRole('button', { name: /Wait here.*Oak/ })).toHaveCount(0);
+  if (process.env.CHASE_SHOTS) await page.screenshot({ path: `${process.env.CHASE_SHOTS}/passed.png` });
+  await lock.getByRole('button', { name: /Wait here.*Park/ }).click();
+  await expect.poll(async () => {
+    const saved = await savedLock(page);
+    return [saved?.session.phase, saved?.dep.tripId, saved?.dep.serviceDate, saved?.dep.stopIndex, saved?.dep.departs];
+  }).toEqual(['waiting', TRIP, DATE, 3, NOW + 4 * 60_000]);
+  expect(requests).toHaveLength(2);
+  expect(requests.every(url => url.searchParams.get('trip') === TRIP && url.searchParams.get('date') === DATE)).toBe(true);
+
+  await lock.getByRole('button', { name: 'Just follow', exact: true }).click();
+  await expect.poll(() => savedLock(page)).toBeNull();
+  await page.clock.runFor(30_000);
+  await expect(page.locator('.follow-bus')).toContainText('Bus not reporting');
+  await expect(page.locator('.follow-bus')).not.toContainText('NJ Transit prediction');
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(page.locator('.earlier-buses')).toContainText('Bus not reporting');
+  await expect(page.locator('.earlier-buses .earlier-row:is(button)')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'View bus', exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.locator('.lock-return')).toHaveCount(0);
+});

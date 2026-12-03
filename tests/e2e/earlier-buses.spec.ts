@@ -6,7 +6,7 @@ import type { EarlierAnswer } from '../../src/domain/earlierBuses';
 const API = 'https://dale-live.test.workers.dev';
 test.use({ serviceWorkers: 'block' });
 async function setup(page: Page, lang: 'en' | 'es', state: 'ready' | 'empty' | 'off' | 'mixed' = 'ready',
-  options: { allRoutes?: boolean; outbound?: boolean; midnight?: boolean } = {}) {
+  options: { allRoutes?: boolean; outbound?: boolean; midnight?: boolean; ambiguous?: boolean } = {}) {
   const initial = options.midnight ? Date.parse('2026-11-04T23:59:40-05:00') : NOW;
   await page.clock.install({ time: initial });
   await page.setViewportSize({ width: 320, height: 850 });
@@ -16,6 +16,7 @@ async function setup(page: Page, lang: 'en' | 'es', state: 'ready' | 'empty' | '
       fromStopId: options.outbound ? '3' : '1', toStopId: options.outbound ? '1' : '3', routeIds: options.allRoutes ? [] : ['10'] }]));
   }, { lang, options });
   const dataset = structuredClone(liveDataset);
+  if (options.ambiguous) dataset.trips.push({ ...dataset.trips.find(t => t.id === 'T1')!, id: 'T1-copy' });
   if (options.outbound) for (const p of dataset.patterns) {
     p.stopIds.reverse(); p.directionId = 1; p.headsign = 'Synthetic New Jersey';
   }
@@ -42,117 +43,75 @@ async function setup(page: Page, lang: 'en' | 'es', state: 'ready' | 'empty' | '
   await page.goto(options.midnight ? '/?live=1' : '/?live=1&now=2026-11-04T07:20');
 }
 
-for (const lang of ['en', 'es'] as const) test(`all-routes commutes load both matching routes at 320px and 200% text (${lang})`, async ({ page }) => {
-  const requested: string[] = [];
+async function openEarlier(page: Page, lang: 'en' | 'es') {
+  const button = page.getByRole('button', { name: lang === 'es' ? /^Acaba de salir/ : /^Just left/ });
+  await button.focus();
+  await page.keyboard.press('Enter');
+  const heading = page.getByRole('heading', { name: lang === 'es' ? 'Autobuses anteriores de hoy' : 'Earlier buses today' });
+  await expect(heading).toBeFocused();
+  return page.locator('.earlier-buses');
+}
+
+for (const lang of ['en', 'es'] as const) test(`all-routes history keeps source and terminal detail at 320px and 200% text (${lang})`, async ({ page }) => {
+  const es = lang === 'es', requested: string[] = [];
   page.on('request', r => { if (r.url().includes('/v1/earlier-buses?')) requested.push(new URL(r.url()).searchParams.get('route')!); });
   await setup(page, lang, 'ready', { allRoutes: true });
-  const card = page.locator('.earlier-buses').first();
-  await expect(card.locator('details')).toHaveCount(2);
-  expect([...new Set(requested)].sort()).toEqual(['165', '165T']);
-  await card.locator('summary').first().click();
-  await expect(card).toContainText(lang === 'es' ? '3 min de retraso' : '3 min late');
-  await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
-  expect(await card.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
-});
-
-for (const lang of ['en', 'es'] as const) test(`outbound history omits the inapplicable terminal at 320px and 200% text (${lang})`, async ({ page }) => {
-  await setup(page, lang, 'ready', { outbound: true });
-  const card = page.locator('.earlier-buses').first();
-  await expect(card.locator('summary')).toContainText(lang === 'es' ? '3 min de retraso' : '3 min late');
-  await expect(card.locator('summary')).not.toContainText('Port Authority');
-  await card.locator('summary').focus(); await page.keyboard.press('Enter');
-  await expect(card.locator('dl dt')).toHaveCount(1);
-  await expect(card.locator('dl')).not.toContainText('Port Authority');
-  await expect(card.locator('dl')).toContainText(lang === 'es' ? 'Hora real exacta: Desconocido' : 'Exact actual time: Unknown');
-  await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
-  expect(await card.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
-  await card.screenshot({ path: `/tmp/earlier-buses-outbound-${lang}.png` });
-});
-
-for (const lang of ['en', 'es'] as const) test(`refreshes immediately on the first clock update past Eastern midnight (${lang})`, async ({ page }) => {
-  const requested: string[] = [];
-  page.on('request', r => { if (r.url().includes('/v1/earlier-buses?')) requested.push(r.url()); });
-  await setup(page, lang, 'empty', { midnight: true });
-  const card = page.locator('.earlier-buses').first();
-  await expect(card).toContainText(lang === 'es' ? 'No hay autobuses anteriores confirmados' : 'No earlier buses confirmed');
-  expect(requested).toHaveLength(1);
-  await page.clock.runFor(30_000);
-  await expect.poll(() => requested.length).toBe(2);
-  await expect(card).toContainText(lang === 'es' ? 'No hay autobuses anteriores confirmados' : 'No earlier buses confirmed');
-  await expect(card).not.toContainText(lang === 'es' ? 'no está disponible' : 'unavailable right now');
-});
-
-for (const lang of ['en', 'es'] as const) test(`earlier buses on picker and exact-bus lock, 320px and large text (${lang})`, async ({ page }) => {
-  await setup(page, lang);
-  const es = lang === 'es', card = page.locator('.earlier-buses').first();
-  await expect(card).toContainText(es ? 'Autobuses anteriores de hoy' : 'Earlier buses today');
+  await expect.poll(() => [...new Set(requested)].sort()).toEqual(['165', '165T']);
+  await expect(page.locator('.earlier-buses')).toHaveCount(0);
+  const card = await openEarlier(page, lang);
   await expect(card).toContainText(es ? '3 min de retraso' : '3 min late');
   await expect(card).toContainText(es ? 'hace 17 min' : '17 min ago');
   await expect(card).toContainText(es ? 'Predicción de NJ Transit' : 'NJ Transit prediction');
-  await expect(card).toContainText(/7:00/);
-  await card.locator('summary').click();
-  await expect(card.locator('details')).toHaveAttribute('open', '');
-  await expect(card.locator('dl')).toContainText(/7:40/);
-  await expect(card.locator('dl')).toContainText(/7:46/);
+  await expect(card).toContainText(/7:46/);
+  await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+  expect(await card.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
   const axe = await new AxeBuilder({ page }).include('.earlier-buses').analyze();
   expect(axe.violations).toEqual([]);
-  for (const scale of [100, 200]) {
-    await page.evaluate(scale => { document.documentElement.style.fontSize = `${scale}%`; }, scale);
-    const box = await card.boundingBox();
-    expect(box!.x + box!.width).toBeLessThanOrEqual(320);
-    expect(await card.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
-  }
-  await page.evaluate(() => { document.documentElement.style.fontSize = '100%'; });
-  await page.locator('.dep').first().click();
-  await page.getByRole('button', { name: es ? 'Seguir este autobús' : 'Lock onto this bus', exact: true }).click();
-  // Official feed health may settle while reading history. Compare bus identity,
-  // the exact-bus lock and rider actions, rather than volatile feed metadata.
-  const lockedTrip = () => page.evaluate(() => {
-    const saved = JSON.parse(localStorage.getItem('arriba.lock.v1.g2')!);
-    const { officialFeed: _feed, ...session } = saved.session;
-    return { ...saved, session };
-  });
-  const before = await lockedTrip();
-  await page.locator('.earlier-buses summary').first().click();
-  await expect(page.locator('.earlier-buses').first()).toContainText(es ? '3 min de retraso' : '3 min late');
-  expect(await lockedTrip()).toEqual(before);
-  await page.screenshot({ path: `/tmp/earlier-buses-${lang}.png`, fullPage: true });
+  await page.getByRole('button', { name: es ? 'Atrás' : 'Back', exact: true }).click();
+  await expect(page.locator('.just-left')).toBeFocused();
 });
 
-for (const lang of ['en', 'es'] as const) for (const state of ['empty', 'off'] as const) test(`${state} state is clear (${lang})`, async ({ page }) => {
+for (const lang of ['en', 'es'] as const) test(`outbound history omits the inapplicable terminal (${lang})`, async ({ page }) => {
+  await setup(page, lang, 'ready', { outbound: true });
+  await expect(page.locator('.just-left')).toContainText(lang === 'es' ? 'GPS de NJ Transit' : 'NJ Transit GPS');
+  const card = await openEarlier(page, lang);
+  await expect(card.locator('dl dt')).toHaveCount(1);
+  await expect(card.locator('dl')).not.toContainText('Port Authority');
+});
+
+for (const lang of ['en', 'es'] as const) test(`refreshes history on the first clock update past Eastern midnight (${lang})`, async ({ page }) => {
+  const requested: string[] = [];
+  page.on('request', r => { if (r.url().includes('/v1/earlier-buses?')) requested.push(r.url()); });
+  await setup(page, lang, 'empty', { midnight: true });
+  await expect.poll(() => requested.length).toBe(1);
+  await expect(page.locator('.just-left')).toBeVisible();
+  await page.clock.runFor(30_000);
+  await expect.poll(() => requested.length).toBe(2);
+  await expect(page.locator('.just-left')).toHaveCount(0);
+});
+
+for (const lang of ['en', 'es'] as const) for (const state of ['empty', 'off'] as const) test(`schedule remains available when history is ${state} (${lang})`, async ({ page }) => {
   await setup(page, lang, state);
-  const card = page.locator('.earlier-buses').first();
-  await expect(card).toContainText(state === 'empty'
-    ? lang === 'es' ? 'No hay autobuses anteriores confirmados' : 'No earlier buses confirmed'
-    : lang === 'es' ? 'no está disponible' : 'unavailable right now');
-  await expect(card.locator('summary')).toHaveCount(0);
+  const es = lang === 'es';
+  await expect(page.locator('.just-left')).toContainText(es ? 'hora del horario, sin GPS' : 'schedule time, no GPS');
+  const card = await openEarlier(page, lang);
+  await expect(card.locator('.earlier-row').first()).toContainText(/7:00/);
+  await expect(card.getByRole('button', { name: /165.*7:00/ })).toBeVisible();
 });
 
-for (const lang of ['en', 'es'] as const) test(`each departed row opens its own times by keyboard; samples never become exact actuals (${lang})`, async ({ page }) => {
-  await setup(page, lang, 'mixed');
-  const es = lang === 'es', card = page.locator('.earlier-buses').first();
-  const rows = card.locator('details');
-  await expect(rows).toHaveCount(2);
-  for (const i of [0, 1]) {
-    await rows.nth(i).locator('summary').focus(); await page.keyboard.press('Enter');
-    await expect(rows.nth(i)).toHaveAttribute('open', '');
-    await expect(rows.nth(i).locator('dl')).toContainText(es ? 'Hora real exacta: Desconocido' : 'Exact actual time: Unknown');
-    await expect(rows.nth(i).locator('dl')).toContainText(es ? 'Horario de NJ Transit' : 'NJ Transit schedule');
-  }
-  await expect(rows.nth(0).locator('dl')).toContainText(es ? 'Previsto: 7:46' : 'Expected: 7:46');
-  await expect(rows.nth(1).locator('dl')).toContainText(es ? 'Muestra observada en parada: 7:19' : 'Observed stop sample: 7:19');
-  await expect(rows.nth(1).locator('dl')).not.toContainText(es ? 'Previsto:' : 'Expected:');
-  await page.addStyleTag({ content: 'html { font-size: 200% !important; } body { font-family: Verdana, sans-serif !important; }' });
-  for (const skin of ['household', 'turnpike', 'parkway', 'nyc', 'garden', 'clean']) {
-    await page.evaluate(skin => { document.documentElement.dataset.skin = skin; }, skin);
-    for (const width of [305, 320]) {
-      await page.setViewportSize({ width, height: 900 });
-      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-      expect(await card.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-    }
-  }
-  expect(await page.evaluate(() => localStorage.getItem('arriba.lock.v1.g2'))).toBeNull();
+for (const lang of ['en', 'es'] as const) test(`ambiguous and unmatched rows stay plain text (${lang})`, async ({ page }) => {
+  await setup(page, lang, 'mixed', { ambiguous: true });
+  const es = lang === 'es';
+  await expect(page.locator('.just-left')).toContainText(es ? 'GPS de NJ Transit' : 'NJ Transit GPS');
+  const card = await openEarlier(page, lang);
+  const ambiguous = card.getByRole('listitem').filter({ hasText: /7:03/ });
+  await expect(ambiguous).toContainText(es ? '3 min de retraso' : '3 min late');
+  await expect(ambiguous.getByRole('button')).toHaveCount(0);
+  await expect(ambiguous.getByRole('link')).toHaveCount(0);
+  const unmatched = card.getByRole('listitem').filter({ hasText: /6:59/ });
+  await expect(unmatched.getByRole('button')).toHaveCount(0);
+  await expect(unmatched).toContainText(es ? 'Programado para haber salido' : 'Scheduled to have left');
+  await expect(unmatched).toContainText(/7:19/);
+  await expect(card.getByRole('button', { name: /12:10/ })).toBeVisible();
 });

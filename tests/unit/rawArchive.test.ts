@@ -1,4 +1,4 @@
-import { dueSources } from '../../worker/traffic-archive';
+import { dueSources, TRAFFIC_SOURCES } from '../../worker/traffic-archive';
 import bindings from 'gtfs-realtime-bindings';
 import { DatabaseSync } from 'node:sqlite';
 import { gunzipSync } from 'node:zlib';
@@ -7,9 +7,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HistoryArchive, type HistoryBucket } from '../../worker/history-archive';
 import { reserveRequests, type RequestBudget } from '../../worker/request-budget';
 import { HistoryJournal, historyContextKey, type HistoryStorage } from '../../worker/history-journal';
-import { RawArchive, newRawArchiveState, type RawArchiveState, type RawResponse } from '../../worker/raw-archive';
+import { RawArchive, errorCode, newRawArchiveState, type RawArchiveState, type RawCheckPoll, type RawResponse } from '../../worker/raw-archive';
 import { REGION_COUNTIES } from '../../worker/region-raw';
 import { createFeedClass } from '../../worker/service';
+import * as dataChecks from '../../worker/data-checks';
+import { VEHICLE_MODES } from '../../worker/busdv-archive';
+import { ALERTS, ROTATION, ROTATION_PER_MINUTE } from '../../worker/weather-archive';
+import { COUNT_MAX_BYTES, countJson } from '../../worker/record-count';
 import { liveDataset as ds, NOW, binaryFeed, vehicle, update } from '../helpers/liveBus';
 const databases: DatabaseSync[] = [];
 afterEach(() => { vi.restoreAllMocks(); for (const db of databases.splice(0)) db.close(); });
@@ -32,7 +36,7 @@ async function harness() {
   const { db, storage } = sqlite();
   const journal = new HistoryJournal(storage, ds, await historyContextKey(ds)); journal.setEnabled(true, NOW);
   const objects = new Map<string, Uint8Array<ArrayBuffer>>(), calls: string[] = [];
-  let fail = '', ambiguous = false;
+  let fail = '', failOnce = '', ambiguous = 0, ambiguousKey = '';
   const bucket: HistoryBucket = {
     async put(key, bytes, options) {
       calls.push('put:' + key);
@@ -42,8 +46,10 @@ async function harness() {
       const meta = JSON.parse(String(db.prepare('SELECT body FROM dale_archive_meta').get()!.body));
       expect(meta.reservedBytes).toBeGreaterThan(bytes.byteLength);
       if (fail && key.includes(fail)) throw new Error('synthetic failure');
+      if (failOnce && key.includes(failOnce)) { failOnce = ''; throw new Error('synthetic one-time failure'); }
       if (!objects.has(key)) objects.set(key, new Uint8Array(bytes.slice(0)));
-      if (ambiguous) { ambiguous = false; throw new Error('synthetic ambiguous completion'); }
+      // A late answer repeats for the same key, so by default it outlasts the one immediate retry of an original.
+      if (ambiguous && (!ambiguousKey || key === ambiguousKey)) { ambiguous--; ambiguousKey = ambiguous ? key : ''; throw new Error('synthetic ambiguous completion'); }
       return null; // Conditional-create collisions still require identical readback.
     },
     async get(key) {
@@ -60,7 +66,7 @@ async function harness() {
     failNextCheckpoint: () => { failCheckpoint = true; },
     finish: () => { saved = structuredClone(state); },
     restart: () => { state = structuredClone(saved); raw = make(); },
-    fail: (value: string) => { fail = value; }, ambiguous: () => { ambiguous = true; } };
+    fail: (value: string) => { fail = value; }, failOnce: (value: string) => { failOnce = value; }, ambiguous: (times = 2) => { ambiguous = times; } };
 }
 describe('private as-received raw archives', () => {
   it('preserves the original bytes, both hashes and header time, with no normalization or filtering', async () => {
@@ -138,7 +144,7 @@ describe('private as-received raw archives', () => {
       getVehiclePositions: { at: NOW, records: 1 }, getTripUpdates: { at: NOW, records: 0 },
       'busdv-poll/getVehicleLocations:BUS': { at: NOW, records: 0, answers: 1, failed: 0 },
       'busdv-poll/getVehicleLocations:RL': { at: NOW, records: 2, answers: 1, failed: 0 },
-      'busdv-poll/getBusDV:BUS': { at: NOW, records: null, answers: 1, failed: 1 } });
+      'busdv-poll/getBusDV:BUS': { at: NOW, records: null, answers: 1, failed: 1, failedWith: 'timed-out' } });
     // Counts survive a restart with the rest of the checkpoint.
     h.restart(); expect(h.raw.status().records['getTripUpdates']).toEqual({ at: NOW, records: 0 });
   });
@@ -401,6 +407,48 @@ describe('private as-received raw archives', () => {
     expect(h.raw.status().hoursUTC[0]!.feeds['rail-getTripUpdates']!.count).toBe(2);
     expect(h.raw.status().missing).toBe(1);
   });
+  it('retries a failed original once while its bytes are in hand, so a passing upload hiccup loses nothing', async () => {
+    const h = await harness(); h.failOnce('.pb.gz');
+    await h.raw.capture([input()], NOW, []);
+    const key = [...h.objects.keys()].find(k => k.endsWith('.pb.gz'))!;
+    expect(h.calls.filter(c => c === 'put:' + key)).toHaveLength(2);
+    expect(h.objects.has(key + '.manifest.json')).toBe(true);
+    expect(h.raw.status()).toMatchObject({ pending: 0, missing: 0, failures: 0, retrySaved: 1, reason: 'ready' });
+    // The retry's credit is checkpointed before its upload: one save more than the same poll without a failure.
+    const plain = await harness(); await plain.raw.capture([input()], NOW, []);
+    expect(h.checkpoints).toBe(plain.checkpoints + 1);
+    await h.raw.capture([input(NOW + 30_000)], NOW + 30_000, []);
+    expect(h.raw.status()).toMatchObject({ pending: 0, missing: 0 });
+  });
+  it('names each save error by step and fixed code, never by its text', async () => {
+    const h = await harness(); h.failOnce('.pb.gz');
+    await h.raw.capture([input()], NOW, []);
+    const at = new Date(NOW).toISOString();
+    expect(h.raw.status().errors).toEqual({ 'first-try:other-Error': { n: 1, first: at, last: at } });
+    h.fail('.manifest.json');
+    await h.raw.capture([input(NOW + 30_000)], NOW + 30_000, []);
+    expect(h.raw.status().errors['manifest:other-Error']).toMatchObject({ n: 1, last: new Date(NOW + 30_000).toISOString() });
+    expect(JSON.stringify(h.raw.status().errors)).not.toContain('synthetic');
+  });
+  it.each([
+    [new Error('put: We encountered an internal error. Please try again. (10001)'), 'r2-10001'],
+    [new Error('raw-timeout'), 'raw-timeout'], [new Error('Network connection lost.'), 'network-lost'],
+    [new TypeError('fetch failed at https://example.test/secret'), 'other-TypeError'], ['plain string', 'other'],
+  ])('gives %s the fixed code %s', (error, code) => { expect(errorCode(error)).toBe(code); });
+  it('counts error kinds past the table size as overflow', async () => {
+    const h = await harness(); h.fail('.pb.gz');
+    const state = (h.raw as unknown as { state: RawArchiveState }).state;
+    state.errors = Object.fromEntries(Array.from({ length: 40 }, (_, n) => ['x:' + n, { n: 1, first: '', last: '' }]));
+    await h.raw.capture([input()], NOW, []);
+    expect(h.raw.status().errors.overflow!.n).toBeGreaterThanOrEqual(1);
+    expect(Object.keys(h.raw.status().errors)).toHaveLength(41);
+  });
+  it('retries a late-answering original without writing it twice', async () => {
+    const h = await harness(); h.ambiguous(1);
+    await h.raw.capture([input()], NOW, []);
+    expect(h.raw.status()).toMatchObject({ pending: 0, missing: 0, retrySaved: 1 });
+    expect([...h.objects.keys()].filter(k => k.endsWith('.pb.gz'))).toHaveLength(1);
+  });
   it('rejects secret echoes without redacting data or saving request fields, tokens or credentials', async () => {
     const h = await harness(), secrets = ['synthetic-user', 'synthetic-password', 'synthetic-token'];
     await h.raw.capture(secrets.map((secret, n) => ({ feed: 'rail-getVehiclePositions', receivedAt: NOW + n,
@@ -428,6 +476,31 @@ describe('private as-received raw archives', () => {
     expect(decode.mock.calls.some(([bytes]) => ((bytes as ArrayBufferView | undefined)?.byteLength ?? 0) >= big.byteLength)).toBe(false);
     expect(h.raw.status().blockedSecrets).toBe(0); expect(h.raw.status().reason).toBe('ready');
   });
+  it('saves an over-limit JSON answer without treating an uncounted body as unreadable', async () => {
+    const h = await harness();
+    const bytes = new TextEncoder().encode('[' + ' '.repeat(COUNT_MAX_BYTES) + ']');
+    let feeds: ReturnType<typeof dataChecks.checkFeeds> | undefined;
+    for (let i = 0; i < 3; i++) {
+      const at = NOW + i * 30_000, checks: RawCheckPoll = { answers: {}, positions: [] };
+      await h.raw.capture([{ feed: 'raildata-getStationSchedule', bytes, receivedAt: at }], at, [], checks);
+      expect(h.raw.status().records['raildata-getStationSchedule']).toEqual({ at, records: null, tooLarge: true });
+      feeds = dataChecks.checkFeeds(feeds, checks.answers, new Set(['raildata']), new Set(), at);
+      expect(dataChecks.dataChecksStatus({ feeds }).feeds['raildata-getStationSchedule']).toBe('ok');
+    }
+    expect(h.raw.status().hoursUTC[0]?.feeds['raildata-getStationSchedule']?.count).toBe(3);
+  });
+  it('still saves the original and following feeds when extracting an entries digest throws', async () => {
+    const h = await harness(), checks: RawCheckPoll = { answers: {}, positions: [] };
+    const fail = vi.spyOn(bindings.transit_realtime.FeedEntity, 'encodeDelimited').mockImplementationOnce(() => { throw Error('synthetic digest failure'); });
+    await h.raw.capture([input(), { ...input(), feed: 'rail-getVehiclePositions' }], NOW, [], checks);
+    expect(fail).toHaveBeenCalledTimes(2);
+    expect(h.raw.status()).toMatchObject({ pending: 0, failures: 0, reason: 'ready' });
+    expect(h.raw.status().hoursUTC[0]?.feeds.getVehiclePositions?.count).toBe(1);
+    expect(h.raw.status().hoursUTC[0]?.feeds['rail-getVehiclePositions']?.count).toBe(1);
+    expect(checks.answers.getVehiclePositions).toMatchObject({ records: 1 });
+    expect(checks.answers.getVehiclePositions?.digest).toBeUndefined();
+    expect(checks.answers['rail-getVehiclePositions']?.digest).toMatch(/^[0-9a-f]{16}$/);
+  });
 });
 
 describe('raw collection through the bus Worker', () => {
@@ -435,7 +508,8 @@ describe('raw collection through the bus Worker', () => {
   async function service(enabled = true, railEnabled = true, rawEnabled = true, region?: unknown, busEntities?: bindings.transit_realtime.IFeedEntity[], railData = false, busDv = false, traffic = false, weather = false) {
     const dependency = arguments.length >= 4 ? region : regionAsset;
     const h = await harness(); let now = NOW, railCalls = 0, busFailure = false, railFailure = false, authFailure = false;
-    let oversized = '', large = '', malformed = '', echo = false, hang = false;
+    let oversized = '', large = '', malformed = '', emptyBody = '', rejected = '', echo = false, hang = false, tickHeader = false;
+    let busDvPositions: ((mode: string) => unknown[] | null) | undefined;
     const urls: string[] = [];
     const saved = new Map<string, unknown>(); let alarmAt: number | null = null, heldPut: Promise<void> | undefined;
     const storage = { ...h.storage, get: async <T,>(key: string) => structuredClone(saved.get(key)) as T | undefined,
@@ -462,6 +536,10 @@ describe('raw collection through the bus Worker', () => {
       }
       if (String(url).includes('/BUSDV2/') && endpoint !== 'authenticateUser') {
         if (!busDv) throw new Error('No background BUSDV2 calls');
+        if (endpoint === 'getVehicleLocations' && busDvPositions) {
+          const positions = busDvPositions(String((init?.body as FormData).get('mode')));
+          return positions ? Response.json(positions) : new Response(new Uint8Array());
+        }
         return Response.json(endpoint === 'getLocations' ? [{ bus_terminal_code: 'S001' }, { bus_terminal_code: 'S002' }] : { synthetic: endpoint });
       }
       if (authFailure && endpoint === 'authenticateUser') return new Response('', { status: 401 });
@@ -469,6 +547,8 @@ describe('raw collection through the bus Worker', () => {
       if (isRail) { railCalls++; if (railFailure) return new Response('', { status: 503 }); }
       if (isRail && echo) return new Response(new Uint8Array(binaryFeed([{ id: 'synthetic-token', vehicle: vehicle() }])));
       const feed = (isRail ? 'rail-' : '') + endpoint;
+      if (feed === emptyBody) return new Response(new Uint8Array());
+      if (feed === rejected) return Response.json({ errorMessage: 'synthetic invalid data' });
       if (feed === malformed) return new Response(new Uint8Array([0]));
       if (feed === oversized) {
         let n = 0;
@@ -478,7 +558,7 @@ describe('raw collection through the bus Worker', () => {
         const largeBytes = new Uint8Array(binaryFeed([{ id: 'large-synthetic', vehicle: vehicle({ vehicle: { id: 'x'.repeat(9 * 1024 * 1024) } }) }]));
         return new Response(largeBytes);
       }
-      if (!isRail && busEntities) return new Response(new Uint8Array(binaryFeed(busEntities)));
+      if (!isRail && busEntities) return new Response(new Uint8Array(binaryFeed(busEntities, tickHeader ? { timestamp: now / 1000 } : {})));
       if (!isRail && busFailure && endpoint === 'getVehiclePositions') return new Response('', { status: 503 });
       return new Response(new Uint8Array(binaryFeed([{ id: 'synthetic', ...(endpoint === 'getVehiclePositions' ? { vehicle: vehicle() } : { tripUpdate: update() }) }])));
     }) as typeof fetch;
@@ -488,8 +568,122 @@ describe('raw collection through the bus Worker', () => {
     let object = new Feed(ctx, env);
     const poll = async () => { await object.fetch(new Request('https://test/v1/status')); };
     return { ...h, poll, saved, urls, env, malformed: (feed: string) => { malformed = feed; }, oversized: (feed: string) => { oversized = feed; }, large: (feed: string) => { large = feed; }, failAuth: () => { authFailure = true; }, get railCalls() { return railCalls; }, time: (at: number) => { now = at; }, failBus: () => { busFailure = true; }, failRail: () => { railFailure = true; }, echoSecret: () => { echo = true; },
+      emptyBody: (feed: string) => { emptyBody = feed; }, reject: (feed: string) => { rejected = feed; }, changeHeader: () => { tickHeader = true; },
+      busDvPositions: (positions: NonNullable<typeof busDvPositions>) => { busDvPositions = positions; },
       restart: () => { object = new Feed(ctx, env); }, feed: () => object as unknown as { journal: { pruneVerified(now: number): void }; rawArchive: { capture(...a: unknown[]): Promise<void> } }, hang: () => { hang = true; }, holdNextPut: (gate: Promise<void>) => { heldPut = gate; }, alarm: async () => { await (object as unknown as { ready: Promise<void> }).ready; alarmAt = null; return object.alarm(); }, get alarmAt() { return alarmAt; }, moveAlarm: (at: number) => { alarmAt = at; }, health: async () => (await (await object.fetch(new Request('https://test/v1/collection'))).json()).collection };
   }
+
+  it('detects unchanged entries across a restart and exposes no vehicle, trip, block or digest', async () => {
+    const markers = ['synthetic-private-vehicle', 'synthetic-private-trip', 'synthetic-private-block'];
+    const entity = { id: 'synthetic-private-entity', vehicle: vehicle({ vehicle: { id: markers[0] },
+      trip: { tripId: markers[1], routeId: '10', startDate: '20261104', blockId: markers[2] } }) };
+    const h = await service(true, false, true, null, [entity, { id: 'second', vehicle: vehicle() }]);
+    h.changeHeader();
+    for (let i = 0; i <= 3; i++) {
+      h.time(NOW + i * 30_000);
+      if (i === 2) h.restart();
+      await h.poll();
+      expect((await h.health()).dataChecks.feeds.getVehiclePositions).toBe(i === 3 ? 'unchanged' : 'ok');
+    }
+    const health = await h.health();
+    expect(health.dataChecks.flags).toContain('feed-unchanged:getVehiclePositions');
+    expect(Object.keys(health.dataChecks).sort()).toEqual(['at', 'busDvRepeats', 'busDvVsGtfsRt', 'feeds', 'flags', 'riverLine']);
+    const state = (h.saved.get('state-v1') as { dataChecks: dataChecks.DataCheckState }).dataChecks;
+    const digest = state.feeds?.getVehiclePositions?.digest;
+    expect(digest).toMatch(/^[0-9a-f]{16}$/);
+    expect(state.feeds?.getVehiclePositions?.changedAt).toBe(NOW);
+    for (const marker of [...markers, entity.id, 'bus-A', digest!]) expect(JSON.stringify(health)).not.toContain(marker);
+    for (const marker of markers) expect(JSON.stringify(state)).not.toContain(marker);
+    entity.vehicle.vehicle.id = 'synthetic-changed-vehicle';
+    h.time(NOW + 120_000); await h.poll();
+    expect((await h.health()).dataChecks.feeds.getVehiclePositions).toBe('ok');
+  });
+
+  it('pairs bus counts and holds repeats and BUS echoes by the real BUSDV2 rail rotation', async () => {
+    const h = await service(true, false, true, null, undefined, false, true);
+    const row = (id: string, route: string) => ({ VehicleID: id, VehicleRoute: route, VehicleLat: 40 });
+    const bus = [row('synthetic-bus-one', '10'), row('synthetic-bus-two', '10')];
+    const rail = row('synthetic-rail', 'light');
+    let recovered = false;
+    h.busDvPositions(mode => mode === 'BUS' || (mode === 'NLR' && !recovered) ? bus
+      : mode === 'HBLR' && !recovered ? [rail, rail] : [rail]);
+    for (let i = 0; i < 11; i++) {
+      recovered = i >= 9;
+      h.time(NOW + i * 30_000); await h.poll();
+      const { dataChecks: status } = await h.health();
+      expect(status.flags.includes('lightrail-same-as-bus:NLR')).toBe(i >= 6 && i < 9);
+      expect(status.flags.includes('busdv-repeats')).toBe(i >= 7 && i < 10);
+      expect(status.flags.includes('bus-feeds-disagree')).toBe(i >= 2);
+      expect(status.busDvVsGtfsRt).toEqual({ busDv: 2, gtfsRt: 1, gapPercent: 50, minutesApart: 0 });
+      expect(JSON.stringify(status)).not.toMatch(/synthetic-bus|synthetic-rail/);
+    }
+  });
+
+  it('counts a zero-byte BUSDV2 locations answer as empty during service', async () => {
+    const h = await service(true, false, true, null, undefined, false, true);
+    h.busDvPositions(mode => mode === 'BUS' ? null : []);
+    for (let i = 0; i < 3; i++) {
+      h.time(NOW + i * 30_000); await h.poll();
+      const { dataChecks: status } = await h.health();
+      expect(status.feeds['busdv-poll/getVehicleLocations:BUS']).toBe(i === 2 ? 'empty' : 'ok');
+    }
+  });
+
+  it('flags saved malformed data and invalid-response events after three polls, with zero-byte alerts healthy', async () => {
+    const h = await service(true, true, true, null);
+    h.malformed('rail-getTripUpdates');
+    h.reject('rail-getVehiclePositions');
+    h.emptyBody('rail-getAlerts');
+    for (let i = 0; i < 4; i++) {
+      h.time(NOW + i * 30_000); await h.poll();
+      const { dataChecks: status, rawArchive } = await h.health();
+      expect(rawArchive.records['rail-getTripUpdates']).toEqual({ at: NOW + i * 30_000, records: null });
+      expect(rawArchive.records['rail-getAlerts']).toEqual({ at: NOW + i * 30_000, records: null, emptyBody: true });
+      for (const key of ['rail-getTripUpdates', 'rail-getVehiclePositions']) {
+        expect(status.feeds[key]).toBe(i >= 2 ? 'unreadable' : 'ok');
+        expect(status.flags.includes('feed-unreadable:' + key)).toBe(i >= 2);
+      }
+      expect(status.feeds['rail-getAlerts']).toBe('ok');
+      expect(status.flags.some((flag: string) => flag.endsWith(':rail-getAlerts'))).toBe(false);
+    }
+    h.malformed(''); h.reject('');
+    h.time(NOW + 120_000); await h.poll();
+    expect((await h.health()).dataChecks.flags).not.toContain('feed-unreadable:rail-getTripUpdates');
+    expect((await h.health()).dataChecks.flags).not.toContain('feed-unreadable:rail-getVehiclePositions');
+  });
+
+  it('keeps saving when a data check throws', async () => {
+    const failure = vi.spyOn(dataChecks, 'checkFeeds').mockImplementationOnce(() => { throw Error('synthetic check failure'); });
+    const h = await service(true, true, true, null);
+    await h.poll();
+    expect(failure).toHaveBeenCalledOnce();
+    expect((await h.health()).rawArchive).toMatchObject({ reason: 'ready', failures: 0, pending: 0 });
+    expect([...h.objects.keys()].some(key => key.endsWith('.pb.gz.manifest.json'))).toBe(true);
+    h.time(NOW + 30_000); await h.poll();
+    expect((await h.health()).dataChecks.feeds.getVehiclePositions).toBe('ok');
+  });
+
+  it('has a rule for every stream written into rawArchive.records', async () => {
+    const h = await service(true, true, true, null, undefined, true, true, true, true);
+    for (let i = 0; i < 4; i++) { h.time(NOW + i * 30_000); await h.poll(); }
+    const historicalKeys = Object.keys((await h.health()).rawArchive.records);
+    const bundleKeys = (bundle: string, entries: Record<string, string>[]) => Object.keys(countJson(bundle,
+      new TextEncoder().encode(JSON.stringify({ responses: entries.map(entry => ({ ...entry, status: 'ok', text: '[]' })) })), NOW));
+    const keys = [...historicalKeys, 'busdv-poll', 'raildata-poll', 'traffic-poll', 'weather-poll',
+      ...bundleKeys('traffic-poll', Object.keys(TRAFFIC_SOURCES).map(source => ({ source }))),
+      ...bundleKeys('weather-poll', [ALERTS, ...ROTATION].map(({ kind }) => ({ kind }))),
+      ...bundleKeys('busdv-poll', [...VEHICLE_MODES.map(mode => ({ method: 'getVehicleLocations', mode })), { method: 'getTripStops' }]),
+    ];
+    expect(historicalKeys.length).toBeGreaterThan(20);
+    expect(keys.filter(key => !dataChecks.isCheckFeed(key))).toEqual([]);
+    for (const kind of ['observation', 'forecastHourly', 'gridData'] as const) {
+      const minutes = Array.from({ length: 2 * ROTATION.length }, (_, minute) => minute).filter(minute =>
+        Array.from({ length: ROTATION_PER_MINUTE }, (_, n) => (minute * ROTATION_PER_MINUTE + n) % ROTATION.length)
+          .some(index => ROTATION[index]?.kind === kind));
+      const gap = Math.max(...minutes.slice(1).map((minute, i) => minute - minutes[i]!));
+      expect(dataChecks.FEED_RULES[`weather-poll/${kind}`].gap).toBe(gap * 60_000);
+    }
+  });
 
   it.each(['vehicle', 'tripUpdate'] as const)('filters %s bus entities and records original provenance', async kind => {
     const entity = (id: string, routeId?: string) => ({ id, [kind]: kind === 'vehicle'
@@ -555,7 +749,8 @@ describe('raw collection through the bus Worker', () => {
     const methods = new Set(saved.responses.map((r: { method: string }) => r.method));
     // Until the first stop list arrives, the board falls back to the Port Authority Bus Terminal.
     expect(methods).toEqual(new Set(['getVehicleLocations', 'getBusDV']));
-    expect(saved.responses.filter((r: { method: string }) => r.method === 'getVehicleLocations').map((r: { mode: string }) => r.mode).sort()).toEqual(['BUS', 'HBLR', 'NLR', 'RL']);
+    // BUS plus one light rail mode a poll, NLR first (Control Center, Dec 1).
+    expect(saved.responses.filter((r: { method: string }) => r.method === 'getVehicleLocations').map((r: { mode: string }) => r.mode)).toEqual(['BUS', 'NLR']);
     expect(saved.responses.every((r: { status: string; text: string }) => r.status === 'ok' && JSON.parse(r.text).synthetic)).toBe(true);
     const labels = (feed: string) => [...h.objects.keys()].filter(k => k.includes(`/${feed}/`) && k.endsWith('.manifest.json'))
       .map(k => JSON.parse(new TextDecoder().decode(h.objects.get(k))).label).sort();
@@ -626,7 +821,9 @@ describe('raw collection through the bus Worker', () => {
   it('counts bus protobuf decode failure without interrupting the other feed or rail', async () => {
     const h = await service(); h.malformed('getVehiclePositions'); await h.poll();
     const raw = (await h.health()).rawArchive;
-    expect(raw.failures).toBe(1);
+    // A bad answer from the source is a source error, not a lost save (Jeff, Nov 30, 2026).
+    expect(raw.failures).toBe(0);
+    expect(raw.sourceErrors).toBe(1);
     expect(raw.hoursUTC[0].events.getVehiclePositions['invalid-response']).toBe(1);
     expect(raw.hoursUTC[0].feeds.getVehiclePositions).toBeUndefined();
     expect(raw.hoursUTC[0].feeds.getTripUpdates.count).toBe(1);

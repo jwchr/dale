@@ -29,9 +29,9 @@ export const BusIcon = () => <Icon className="icon-bus"><path d="M6.5 3h11A2.5 2
 export const RescueIcon = () => <Icon className="icon-rescue"><path d="M3 11.5 12 4l9 7.5M5.5 9.5V20h13V9.5M10 20v-5.5h4V20" /></Icon>;
 const Signpost = () => <Icon className="icon-signpost"><path d="M12 2.5v19M8.5 21.5h7M4.5 6.5h12.2l2.8 2.6-2.8 2.6H4.5zM19.5 13.5H7.3l-2.8 2.4 2.8 2.4h12.2z" /></Icon>;
 
-/** "Household Beta": the stage of this household tool; the build stamp stays in its title and in the footer. */
-export function BetaPill({ t, title }: { t: Strings; title?: string }) {
-  return <span className="beta-pill" title={title}><span className="beta-dot" aria-hidden="true" />{t.dash.beta}</span>;
+/** The version and when it was last updated (owner request 2026-12-02, replacing "Household Beta"); the full stamp stays in its title. */
+export function BetaPill({ label, title }: { label: string; title?: string }) {
+  return <span className="beta-pill" title={title}><span className="beta-dot" aria-hidden="true" />{label}</span>;
 }
 
 export interface DirectionChoice { key: string; label: string; icon: 'ny' | 'nj'; pressed: boolean; onPress: () => void }
@@ -62,11 +62,19 @@ export function StatusPill({ t, live }: { t: Strings; live: boolean }) {
   </p>;
 }
 
+/** Glowing signal mark on a board whose bus has live NJ Transit GPS right now (the words are read out separately). */
+export function GpsSign() {
+  return <span className="dep-gps" aria-hidden="true">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
+      <circle cx="12" cy="17" r="2" fill="currentColor" /><path d="M8 13a6 6 0 0 1 8 0" /><path d="M5 10a10 10 0 0 1 14 0" /><path d="M2 7a14 14 0 0 1 20 0" />
+    </svg>GPS</span>;
+}
+
 /** The light tile beside each board: the big number and "min" under it (or "Now", "Cancelled"...). */
 export function MinutesTile({ t, minutes, text }: { t: Strings; minutes?: number; text: string }) {
   return minutes !== undefined && minutes > 0
     ? <span className="dep-tile" aria-hidden="true"><span className="dep-tile-num">{minutes}</span><span className="dep-tile-unit">{t.dash.minShort}</span></span>
-    : <span className="dep-tile" aria-hidden="true"><span className="dep-tile-text">{text}</span></span>;
+    : <span className="dep-tile" data-now={minutes !== undefined || undefined} aria-hidden="true"><span className="dep-tile-text">{text}</span></span>;
 }
 
 /** A stop drawn on the home map; `index` is its place in the bus's stop list, used to place the moving dots. */

@@ -45,9 +45,13 @@ export function parseLiveSnapshot(value: unknown, ds: Dataset, tripId: string, s
   return value as unknown as LiveBusSnapshot;
 }
 
-/** Public backend address only; credentials are never accepted as URL parameters or browser config. */
-export function liveApiUrl(raw: unknown): string | undefined {
-  return typeof raw === 'string' && /^https:\/\/dale-live\.[a-z0-9-]+\.workers\.dev$/.test(raw) ? raw : undefined;
+/** Public backend address only; credentials are never accepted as URL parameters or browser config.
+ * `dev` (Vite's dev server only, never a build) also accepts the local read-through at http://localhost:<port> (Vite forwards /v1),
+ * so a builder can see real buses on a laptop; the Worker refuses writes that arrive without Dale's own origin. */
+export function liveApiUrl(raw: unknown, dev = false): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  if (/^https:\/\/dale-live\.[a-z0-9-]+\.workers\.dev$/.test(raw)) return raw;
+  return dev && /^http:\/\/localhost:\d{2,5}$/.test(raw) ? raw : undefined;
 }
 
 export function validServiceDate(value: string): boolean {

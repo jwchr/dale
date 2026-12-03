@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { openMoreDetails } from '../helpers/moreDetails';
 import { demoDataset } from '../../src/data/demo';
 
 test.use({ serviceWorkers: 'block' });
@@ -31,7 +32,7 @@ test('waiting survives overdue time; GPS history, estimates and reports keep the
   await expect(page.getByRole('button', { name: 'No bus yet', exact: true })).toBeDisabled();
   await page.getByText('Try Bus Lock · invented demo only', { exact: true }).click();
   await page.getByRole('button', { name: 'Simulate GPS observations' }).click();
-  await expect(panel.locator('.lock-status')).toHaveText('Demo GPS: fresh simulated observation');
+  await expect(panel.locator('.lock-status')).toHaveText(/^Demo GPS: fresh simulated observation · \d+ sec ago$/);
   await expect(panel).toContainText('GPS history for this lock (2)');
   await expect(panel.getByTestId('schedule-projection')).toHaveCount(0);
 
@@ -114,6 +115,7 @@ test('printed last return includes its next-day date, earlier option, following 
   await page.getByRole('button', { name: /Port Authority Bus Terminal/ }).click();
   await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
   await page.locator('.dep').filter({ has: page.locator('.route-badge', { hasText: /^165$/ }) }).first().click();
+  await openMoreDetails(page);
   const card = page.locator('.last-return');
   await expect(card).toContainText('Route 165 · operating day 11/4/2026');
   await expect(card.locator('.return-time')).toHaveText('1:10 AM · 11/5/2026');
@@ -121,6 +123,7 @@ test('printed last return includes its next-day date, earlier option, following 
   await expect(card).toContainText('5:22 AM · 11/5/2026');
   await expect(card).toContainText('Scheduled, not a live departure');
   await page.getByRole('button', { name: 'See this return trip', exact: true }).click();
+  await openMoreDetails(page);
   await expect(page.locator('.last-return')).toHaveCount(0);
   await expect(page.locator('.trip-ticket')).toContainText('1:10 AM');
   await expect(page.locator('.stop-list li[data-role="alight"]')).toContainText('Westwood - Broadway at Irvington St. (to Westwood)');
@@ -325,7 +328,7 @@ test('trip update: the rider shares or copies a plain message; Dale sends nothin
   const lock = page.locator('.bus-lock');
   await page.getByRole('button', { name: 'I’m waiting at this stop' }).click();
   await lock.getByRole('button', { name: 'Share a trip update' }).click();
-  await expect(lock.getByTestId('share-text')).toHaveText(/^\[DEMO, invented data\] Waiting at Maple Ave & Main St for the \d{1,2}:\d\d AM 165(?: · Turnpike express)?\.$/);
+  await expect(lock.getByTestId('share-text')).toHaveText(/^\[DEMO, invented data\] Waiting at Maple Ave & Main St for the \d{1,2}:\d\d AM 165(?: · Turnpike Express)?\.$/);
   await expect(lock.getByTestId('share-text')).toBeFocused();
   await expect(lock.locator('.share-update')).toContainText('Dale sends nothing');
   await expect(lock.locator('.share-update')).toContainText('No GPS location is included; the message names your stop.');
@@ -351,7 +354,7 @@ test('trip update: the rider shares or copies a plain message; Dale sends nothin
   await page.getByRole('button', { name: 'I boarded', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: /Riding to/ });
   await dialog.getByRole('button', { name: 'Share a trip update' }).click();
-  await expect(dialog.getByTestId('share-text')).toHaveText(/^\[DEMO, invented data\] I'm on the \d{1,2}:\d\d AM 165(?: · Turnpike express)? from Maple Ave & Main St\. Scheduled to reach Port Authority Bus Terminal at \d{1,2}:\d\d AM\.$/);
+  await expect(dialog.getByTestId('share-text')).toHaveText(/^\[DEMO, invented data\] I'm on the \d{1,2}:\d\d AM 165(?: · Turnpike Express)? from Maple Ave & Main St\. Scheduled to reach Port Authority Bus Terminal at \d{1,2}:\d\d AM\.$/);
   await expect(dialog.getByTestId('share-text')).not.toContainText(/\d+\.\d{3}/); // no coordinates
 });
 
@@ -459,6 +462,7 @@ test('report history: last week’s own reports show for the same bus, labeled a
   await page.getByRole('button', { name: /Port Authority Bus Terminal/ }).click();
   await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
   await page.locator('.dep').first().click();
+  await openMoreDetails(page);
   await expect(page.locator('.past-reports')).toHaveCount(0);
   await page.getByRole('button', { name: 'Lock onto this bus' }).click();
   await page.getByRole('button', { name: 'I’m waiting at this stop' }).click();
@@ -472,6 +476,7 @@ test('report history: last week’s own reports show for the same bus, labeled a
   // A week later, the same scheduled bus.
   await page.goto('/?printed=1&now=2026-11-04T06:10');
   await page.locator('.dep').first().click();
+  await openMoreDetails(page);
   const card = page.locator('.past-reports');
   await expect(card.getByRole('heading', { name: 'Your past reports for this bus' })).toBeVisible();
   await expect(card).toContainText('What you reported for this scheduled bus at this stop on weekdays: 1 past ride, 10/28/2026.');
@@ -491,6 +496,7 @@ test('report history: last week’s own reports show for the same bus, labeled a
   await expect(page.getByRole('heading', { name: 'Your report history' })).toBeFocused();
   await expect(page.getByRole('status').filter({ hasText: 'Your report history is cleared.' })).toBeVisible();
   await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await openMoreDetails(page);
   await expect(page.locator('.past-reports')).toHaveCount(0);
 });
 

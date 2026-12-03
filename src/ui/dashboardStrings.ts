@@ -1,7 +1,6 @@
 // The home dashboard and the bottom tab bar (#101 part 2). Layout from docs/design/mockups/04-dashboard.jpg.
 export const dashboardStrings = {
   en: {
-    beta: 'Household Beta',
     direction: 'Direction of your saved trip',
     toNewYork: 'To New York', toNewJersey: 'To New Jersey', toPlace: (place: string) => `To ${place}`,
     from: 'From', changeFrom: 'change the stop you leave from',
@@ -59,7 +58,6 @@ export const dashboardStrings = {
     },
   },
   es: {
-    beta: 'Hogar Beta',
     direction: 'Dirección de tu viaje guardado',
     toNewYork: 'A Nueva York', toNewJersey: 'A Nueva Jersey', toPlace: (place: string) => `A ${place}`,
     from: 'Desde', changeFrom: 'cambiar la parada de salida',

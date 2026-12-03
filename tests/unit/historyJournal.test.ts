@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { writeFileSync } from 'node:fs';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
-import { HistoryJournal, type HistoryStorage } from '../../worker/history-journal';
+import { HistoryJournal, MAX_BATCH_BYTES, type HistoryStorage } from '../../worker/history-journal';
 import { createNormalizer } from '../../worker/normalize';
 import { liveDataset as ds, NOW, binaryFeed, vehicle } from '../helpers/liveBus';
 const databases: DatabaseSync[] = [];
@@ -75,9 +75,23 @@ describe('private SQLite history journal', () => {
     const tomorrow = Date.parse('2026-11-05T00:00:00Z');
     expect(h.journal.beginAttempt(tomorrow)).toBe(tomorrow); expect(h.journal.status(tomorrow).reservedWrites).toBe(12);
   });
+  it('leaves raw saving its lane before backlog catch-up runs (CodeRabbit, #324)', () => {
+    const h = harness(); h.journal.setEnabled(true, NOW);
+    const intervals = Math.ceil((Date.parse(new Date(NOW).toISOString().slice(0, 10) + 'T00:00:00Z') + 86400_000 - NOW) / 30_000);
+    const set = (left: number) => {
+      const state = JSON.parse(String(h.db.prepare('SELECT body FROM dale_history_meta').get()!.body));
+      state.budgetDay = new Date(NOW).toISOString().slice(0, 10); state.reservedWrites = 1_000_000 - left;
+      h.db.prepare('UPDATE dale_history_meta SET body=?').run(JSON.stringify(state));
+    };
+    // The whole pass (schedule context 8 + batch 8 + failure record 2) must fit above the reserve (CodeRabbit, #323).
+    set(intervals * 30 + 16 + 18); expect(h.journal.canCatchUpArchive(NOW)).toBe(true);
+    set(intervals * 30 + 16 + 17); expect(h.journal.canCatchUpArchive(NOW)).toBe(false);
+    set(intervals * 30 + 16); expect(h.journal.canCatchUpArchive(NOW)).toBe(false);
+    set(intervals * 24 + 16); expect(h.journal.canCatchUpArchive(NOW)).toBe(false);
+  });
   it('fails closed on oversized evidence without advancing its dedupe checkpoint', () => {
     const h = harness(), many = feed(), original = many.observations[0]!;
-    many.observations = Array.from({ length: 500 }, (_, i) => ({ ...original, vehicleId: `bus-${i}` }));
+    many.observations = Array.from({ length: Math.ceil(MAX_BATCH_BYTES / 250) }, (_, i) => ({ ...original, vehicleId: `bus-${i}` }));
     h.journal.setEnabled(true, NOW); h.journal.complete(h.journal.beginAttempt(NOW)!, many, NOW);
     expect(h.journal.status(NOW)).toMatchObject({ reason: 'payload-limit', observations: 0, batches: 1 });
     const state = JSON.parse(String(h.db.prepare('SELECT body FROM dale_history_meta').get()!.body));
@@ -263,7 +277,7 @@ it('omits oversized optional predictions while preserving GPS, context, watermar
   journal.setEnabled(true, NOW);
   const updates = { feed: { state: 'ok' as const, timestamp: NOW }, observations: [], updates: [{
     tripInstanceId: 'T1@20261104', observedAt: NOW, cancelled: false, skippedStops: [1],
-    predictions: Array.from({ length: 2000 }, () => ({ stopIndex: 2, at: NOW + 60000, observedAt: NOW, kind: 'arrival' as const })),
+    predictions: Array.from({ length: Math.ceil(MAX_BATCH_BYTES / 50) }, () => ({ stopIndex: 2, at: NOW + 60000, observedAt: NOW, kind: 'arrival' as const })),
   }] };
   journal.complete(journal.beginAttempt(NOW)!, feed(), NOW, updates);
   const row = h.db.prepare('SELECT body,bytes FROM dale_history_batches').get()!;
@@ -271,7 +285,7 @@ it('omits oversized optional predictions while preserving GPS, context, watermar
   expect(body.records).toHaveLength(1);
   expect(body.omissionReason).toBe('predictions-payload-limit');
   expect(body.tripChanges).toEqual([{ tripInstanceId: 'T1@20261104', observedAt: NOW, cancelled: false, skippedStops: [1] }]);
-  expect(Buffer.byteLength(String(row.body))).toBeLessThanOrEqual(128000);
+  expect(Buffer.byteLength(String(row.body))).toBeLessThanOrEqual(MAX_BATCH_BYTES);
   expect(row.bytes).toBe(Buffer.byteLength(String(row.body)));
   expect(journal.status(NOW)).toMatchObject({ observations: 1, reason: 'collecting' });
   journal.complete(journal.beginAttempt(NOW + 30000)!, feed(), NOW + 30000);
@@ -280,10 +294,10 @@ it('omits oversized optional predictions while preserving GPS, context, watermar
 
 it('still applies the payload fallback when GPS cannot fit without optional predictions', () => {
   const h = harness(), journal = new HistoryJournal(h.storage, ds, ds.meta.feedVersion, true), many = feed();
-  many.observations = Array.from({ length: 500 }, (_, i) => ({ ...many.observations[0]!, vehicleId: `synthetic-${i}` }));
+  many.observations = Array.from({ length: Math.ceil(MAX_BATCH_BYTES / 250) }, (_, i) => ({ ...many.observations[0]!, vehicleId: `synthetic-${i}` }));
   journal.setEnabled(true, NOW); journal.complete(journal.beginAttempt(NOW)!, many, NOW);
   const row = h.db.prepare('SELECT body,bytes FROM dale_history_batches').get()!;
   expect(JSON.parse(String(row.body))).toMatchObject({ records: [], omissionReason: 'payload-limit' });
-  expect(row.bytes).toBeLessThanOrEqual(128000);
+  expect(row.bytes).toBeLessThanOrEqual(MAX_BATCH_BYTES);
   expect(journal.status(NOW)).toMatchObject({ observations: 0, reason: 'payload-limit' });
 });

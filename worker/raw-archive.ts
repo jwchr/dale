@@ -3,6 +3,7 @@ import type { HistoryArchive, HistoryBucket } from './history-archive';
 import type { RegionFilter } from './region-raw';
 import { countJson, type RecordCount } from './record-count';
 import { inPool } from './pool';
+import { FEED_RULES, isCheckFeed, type FeedAnswers, type TimedCount } from './data-checks';
 
 // Alerts are saved raw only (D84: "All the data, save all the data."); nothing in Dale reads them yet.
 export type RawFeed = 'getVehiclePositions' | 'getTripUpdates' | 'getAlerts' | 'rail-getVehiclePositions' | 'rail-getTripUpdates' | 'rail-getAlerts'
@@ -10,7 +11,7 @@ export type RawFeed = 'getVehiclePositions' | 'getTripUpdates' | 'getAlerts' | '
   | 'raildata-poll' | 'raildata-getStationList' | 'raildata-getStationSchedule'
   | 'raildata-getVehicleData' | 'raildata-getTrainSchedule' | 'raildata-getStationMSG'
   | 'busdv-poll' | 'busdv-getLocations' | 'busdv-getBusRoutes'
-  | 'busdv-authenticateUser' | 'busdv-getVehicleLocations' | 'busdv-getBusDV'
+  | 'busdv-authenticateUser' | 'busdv-getVehicleLocations' | 'busdv-getBusDV' | 'busdv-getTripStops'
   // Crossings and incidents: one JSON bundle a minute, and per-source names for failures only.
   | 'traffic-poll' | 'panynj-crossingTimes' | 'panynj-crossingAlerts' | '511nj-events' | 'panynj-incidents' | 'panynj-path' | 'njt-rss'
   | 'weather-poll' | 'nws-alerts' | 'nws-observation' | 'nws-forecast';
@@ -24,6 +25,17 @@ export interface RawResponse { feed: RawFeed; bytes: Uint8Array<ArrayBuffer>; re
    *  answer counts as done only here, so one the archive could not take is asked again in an hour, not a
    *  day (CodeRabbit, #324). Not called for an answer dropped for a full queue, a secret or no budget. */
   onAccepted?: () => void }
+/** In-memory diagnostics for one capture. Only aggregated check state is persisted. */
+export interface RawCheckPoll { answers: FeedAnswers; positions: TimedCount[] }
+export function noteRawCheckFailure(checks: RawCheckPoll, stream: string, code: string, at: number) {
+  try {
+    if (!isCheckFeed(stream) || checks.answers[stream]?.invalid) return;
+    const answer = { at, records: null };
+    if (code === 'invalid-response') checks.answers[stream] = { ...answer, invalid: true };
+    else if (code === 'empty-response') checks.answers[stream] = { ...answer, emptyBody: true };
+    else if (!checks.answers[stream]) checks.answers[stream] = { ...answer, missed: true };
+  } catch { /* Archive failure counts are independent of the diagnostics. */ }
+}
 interface Counts { count: number; rawBytes: number; gzipBytes: number; identical: number }
 interface Manifest extends Counts {
   v: 1; feed: RawFeed; receivedAt: number; sha256: string; gzipSHA256: string;
@@ -38,7 +50,10 @@ export interface RawArchiveState {
   v: 1; credit: { bytes: number; a: number; b: number; writes: number; day: string };
   /** Keyed by feed, or feed:label for BUSDV2 modes. */
   last: Partial<Record<string, string>>; lastAt: Partial<Record<string, number>>; ledgers: Record<string, Ledger>;
-  pending: Pending[]; reason: string; failures: number; missing: number; blockedSecrets: number;
+  /** failures counts only our own save errors (R2, checksum, ledger). A source that timed out or answered with an
+   *  error is a sourceError instead: nothing was lost on our side (Jeff, Nov 30, 2026: "why do we have 47 errors?").
+   *  sourceErrors is absent in older checkpoints, whose failures still include source errors from before this split. */
+  pending: Pending[]; reason: string; failures: number; missing: number; blockedSecrets: number; sourceErrors?: number;
   /** When a storage, operation or SQL guard last refused raw saving (absent in older checkpoints). */
   budgetAt?: number;
   /** Records in each stream's last saved answer, for the status page (absent in older checkpoints). */
@@ -47,7 +62,9 @@ export interface RawArchiveState {
    *  feed open. Each keeps its whole manifest (the only copy until it is in R2) and is retried once an
    *  hour; none is ever dropped, so at STUCK_KEPT the next one stays pending (CodeRabbit, #321).
    *  The R2 originals are never touched. */
-  stuck?: Pending[]; stuckCount?: number; stuckRecovered?: number; stuckTriedAt?: number;
+  /** Save errors by step and fixed code, so a Cloudflare R2 failure can be named (Jeff, Dec 2, 2026). */
+  errors?: Record<string, { n: number; first: string; last: string }>;
+  stuck?: Pending[]; stuckCount?: number; stuckRecovered?: number; retrySaved?: number; stuckTriedAt?: number;
 }
 export const newRawArchiveState = (): RawArchiveState => ({ v: 1, credit: { bytes: 0, a: 0, b: 0, writes: 0, day: '' },
   last: {}, lastAt: {}, ledgers: {}, pending: [], reason: 'waiting', failures: 0, missing: 0, blockedSecrets: 0 });
@@ -69,17 +86,42 @@ export const startRailBudgetRetry = (state: RawArchiveState | undefined, now: nu
 };
 const ledgerKey = (ledger: Ledger) => `raw/v1/${ledger.hour.slice(0, 10)}/ledgers/${ledger.hour.slice(11)}.json`;
 
+const ERROR_KINDS_KEPT = 40;
+/** A fixed code for a save error: our own raw-* codes, an R2 error number, or one of a few known
+ *  Cloudflare messages. Never the error text itself, so nothing upstream reaches the status page. */
+export function errorCode(error: unknown): string {
+  const message = error instanceof Error ? error.message : '';
+  if (/^raw-[a-z]+$/.test(message)) return message;
+  const code = /\((\d{5})\)/.exec(message)?.[1];
+  if (code) return 'r2-' + code;
+  if (/network connection lost/i.test(message)) return 'network-lost';
+  if (/internal error/i.test(message)) return 'internal-error';
+  if (/too many|rate limit/i.test(message)) return 'rate-limited';
+  if (/timed? ?out/i.test(message)) return 'timeout';
+  const name = error instanceof Error ? error.name : '';
+  return /^[A-Za-z]{1,24}$/.test(name) ? 'other-' + name : 'other';
+}
 async function bounded<T>(task: Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try { return await Promise.race([task, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('raw-timeout')), 12_000); })]); }
   finally { clearTimeout(timer); }
 }
 /** One decode gives the header time and the entity count, so a large bus feed is not decoded twice. */
-function decodeFeed(bytes: Uint8Array): { timestamp: number | null; entities: number | null } {
+function decodeFeed(bytes: Uint8Array) {
   try {
     const message = bindings.transit_realtime.FeedMessage.decode(bytes), value = Number(message.header.timestamp);
-    return { timestamp: Number.isSafeInteger(value) && value > 0 ? value : null, entities: message.entity.length };
+    return { timestamp: Number.isSafeInteger(value) && value > 0 ? value : null, entities: message.entity };
   } catch { return { timestamp: null, entities: null }; }
+}
+
+async function entriesDigest(entities: bindings.transit_realtime.IFeedEntity[]) {
+  const ordered = [...entities].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  const [first] = ordered;
+  if (!first) return;
+  const entity = bindings.transit_realtime.FeedEntity;
+  const writer = entity.encodeDelimited(first);
+  for (let i = 1; i < ordered.length; i++) entity.encode(ordered[i]!, writer.fork()).ldelim();
+  return (await hash(new Uint8Array(writer.finish()))).slice(0, 16);
 }
 /** Exact known secrets are rejected, never redacted: redaction would alter the original evidence. */
 /** Searches the bytes directly: decoding a 32 MiB response into a string for each poll would
@@ -144,6 +186,22 @@ export class RawArchive {
       httpMetadata: { contentType, cacheControl: 'private, no-store' } }));
     await this.verify(key, bytes.byteLength, hex(sum));
   }
+  /** Only this poll holds the original's bytes: a pending item keeps just its key and manifest, so an
+   *  original that never reached R2 is counted missing on the next poll. One immediate retry, on its own
+   *  operation credit, saves it while the bytes are still here (Dec 1, 2026: 15 captures lost in 50 rush-hour
+   *  minutes). The conditional create makes a retry safe when the first put landed but answered late. */
+  private async putOriginal(key: string, gzip: Uint8Array<ArrayBuffer>, gzipSum: ArrayBuffer, now: number) {
+    // A failure counts once, in the caller's catch, whether or not the retry runs.
+    try { await this.put(key, gzip, 'application/gzip', gzipSum); return; } catch (error) {
+      this.noteError('first-try', error, now);
+      if (!this.credit(0, 1, 1, now)) throw error;
+    }
+    // The retry's debit is saved before its R2 calls, so a restart cannot spend the same credit twice
+    // (Codex and CodeRabbit, #357). A failed save stops the retry and counts as this item's failure.
+    await this.checkpoint();
+    await this.put(key, gzip, 'application/gzip', gzipSum);
+    this.state.retrySaved = (this.state.retrySaved ?? 0) + 1;
+  }
   private async verify(key: string, size: number, sha256: string) {
     const object = await bounded(this.bucket.get(key));
     if (!object || object.size !== size) throw new Error('raw-size');
@@ -174,29 +232,39 @@ export class RawArchive {
         this.state.stuckRecovered = (this.state.stuckRecovered ?? 0) + 1;
       }
       stuck.shift();
-    } catch { this.state.failures++; stuck.push(stuck.shift()!); }
+    } catch (error) { this.state.failures++; this.noteError('stuck', error, now); stuck.push(stuck.shift()!); }
     await this.checkpoint();
+  }
+  /** Counts each save error by step and fixed code, with its first and last time; a full table counts the rest as overflow. */
+  private noteError(step: string, error: unknown, now: number) {
+    const errors = this.state.errors ??= {}, at = new Date(now).toISOString();
+    let kind = step + ':' + errorCode(error);
+    if (!errors[kind] && Object.keys(errors).length >= ERROR_KINDS_KEPT) kind = 'overflow';
+    const entry = errors[kind] ??= { n: 0, first: at, last: at };
+    entry.n++; entry.last = at;
   }
   /** Only safe totals leave the private checkpoint. Hashes, keys and bodies stay private. */
   status() {
-    return { configured: true, reason: this.state.reason, failures: this.state.failures, missing: this.state.missing,
-      blockedSecrets: this.state.blockedSecrets, pending: this.state.pending.length, stuck: this.state.stuck?.length ?? 0, stuckRecovered: this.state.stuckRecovered ?? 0,
+    return { configured: true, reason: this.state.reason, failures: this.state.failures, sourceErrors: this.state.sourceErrors ?? 0, missing: this.state.missing,
+      blockedSecrets: this.state.blockedSecrets, pending: this.state.pending.length, stuck: this.state.stuck?.length ?? 0, stuckRecovered: this.state.stuckRecovered ?? 0, retrySaved: this.state.retrySaved ?? 0, errors: this.state.errors ?? {},
       hoursUTC: Object.values(this.state.ledgers), records: this.state.records ?? {} };
   }
   /** Fixed codes only, never upstream error text. Oversized streams have no saved/truncated original. */
-  recordFailure(feed: RawFeed, code: string, at: number) {
+  recordFailure(feed: RawFeed, code: string, at: number, checks?: RawCheckPoll, stream: string = feed, emptyBody?: true) {
     const safe = ['response-too-large', 'request-ceiling', 'authentication-cooldown', 'sql-write-budget', 'access-denied', 'rate-limited', 'http-error', 'empty-response',
       'timed-out', 'network-error', 'invalid-token', 'invalid-response', 'redirect-refused', 'configuration-missing', 'token-limit'].includes(code) ? code : 'unknown-error';
     const h = hour(at), ledger = this.state.ledgers[h] ??= { hour: h, feeds: {} };
     const events = (ledger.events ??= {})[feed] ??= {};
     events[safe] = (events[safe] ?? 0) + 1;
-    this.state.failures++;
+    this.state.sourceErrors = (this.state.sourceErrors ?? 0) + 1;
     if (safe === 'response-too-large') this.state.missing++;
+    if (checks) noteRawCheckFailure(checks, stream, emptyBody ? 'empty-response' : safe, at);
   }
-  async capture(responses: RawResponse[], now: number, secrets: string[]): Promise<void> {
+  async capture(responses: RawResponse[], now: number, secrets: string[], checks?: RawCheckPoll): Promise<void> {
     const failuresBefore = this.state.failures, blockedBefore = this.state.blockedSecrets;
     // Stage receipt comparisons until credit and recovery allow the new intents to commit.
     const last = { ...this.state.last }, lastAt = { ...this.state.lastAt }, records = { ...this.state.records };
+    const observed: RawCheckPoll = { answers: {}, positions: [] };
     // Prepare bounded originals independently; a bad/failed feed never prevents the other.
     const prepared: { item: Pending; gzip: Uint8Array<ArrayBuffer>; gzipSum: ArrayBuffer; response: RawResponse }[] = [];
     for (const response of responses) {
@@ -217,7 +285,21 @@ export class RawArchive {
           upstreamHeaderTimestamp: feedInfo ? feedInfo.timestamp : null, ...(response.filtered ? { filtered: response.filtered } : {}),
           ...(response.label ? { label: response.label } : {}) };
         last[stream] = sha256; lastAt[stream] = response.receivedAt;
-        const counted = feedInfo ? { [stream]: { at: response.receivedAt, records: feedInfo.entities } } : countJson(stream, response.bytes, response.receivedAt);
+        const invalid = new Set<string>(), jsonEntries = new Map<string, string>();
+        const observe = checks ? {
+          invalid: (key: string) => { invalid.add(key); },
+          entries: (key: string) => {
+            if (!isCheckFeed(key) || !('digest' in FEED_RULES[key])) return;
+            return (entries: unknown[]) => {
+              try {
+                if (entries.length) jsonEntries.set(key, JSON.stringify(entries.map(entry => JSON.stringify(entry)).sort()));
+              } catch { /* A digest is optional for recording. */ }
+            };
+          },
+        } : undefined;
+        const counted: Record<string, RecordCount> = feedInfo
+          ? { [stream]: { at: response.receivedAt, records: feedInfo.entities?.length ?? null, ...(!response.bytes.byteLength ? { emptyBody: true } : {}) } }
+          : countJson(stream, response.bytes, response.receivedAt, observe);
         // A readable bundle's per-answer counts replace an older whole-bundle count (Neon Nov27 a). A readable
         // empty bundle also clears older per-answer counts, so no old number stays beside its 0; an unreadable
         // one keeps them, with their own times, since it says nothing about its parts (Neon Nov27 b).
@@ -225,7 +307,28 @@ export class RawArchive {
         else if (counted[stream]!.records === 0) for (const key of Object.keys(records)) if (key.startsWith(`${stream}/`)) delete records[key];
         Object.assign(records, counted);
         prepared.push({ gzipSum, item: { key: `raw/v1/${new Date(response.receivedAt).toISOString().slice(0, 10)}/${response.feed}/${response.receivedAt}-${response.label ? `${response.label}-` : ''}${sha256}.${isJson(response.feed) ? 'json' : 'pb'}.gz`, manifest }, gzip, response });
-      } catch { this.state.failures++; }
+        if (checks) try {
+          const at = response.receivedAt;
+          if (response.feed === 'getVehiclePositions' && feedInfo?.entities) observed.positions.push({ at,
+            count: response.filtered?.entities ?? feedInfo.entities.length });
+          if (!(stream in counted) && isCheckFeed(stream) && Object.values(counted).some(c => c.answers !== c.failed)) {
+            observed.answers[stream] = { at, records: 1 };
+          }
+          for (const [key, count] of Object.entries(counted)) {
+            if (isCheckFeed(key) && (invalid.has(key) || count.answers === undefined || count.answers !== count.failed)) {
+              observed.answers[key] = { at, records: response.filtered?.entities ?? count.records, emptyBody: invalid.has(key) ? undefined : count.emptyBody, tooLarge: count.tooLarge,
+                invalid: invalid.has(key) ? true : undefined };
+              const entries = jsonEntries.get(key);
+              if (entries !== undefined) observed.answers[key]!.digest = (await hash(encode(entries))).slice(0, 16);
+            }
+          }
+          if (isCheckFeed(stream) && 'digest' in FEED_RULES[stream] && feedInfo?.entities) {
+            const answer = observed.answers[stream];
+            if (answer) answer.digest = await entriesDigest(response.filtered && response.sourceBytes
+              ? decodeFeed(response.sourceBytes).entities ?? [] : feedInfo.entities);
+          }
+        } catch { /* Diagnostics never reject an original. */ }
+      } catch (error) { this.state.failures++; this.noteError('prepare', error, now); }
     }
     // Recovery runs first and buys no new bytes: each original's manifest was reserved when it
     // was prepared, so a full raw byte budget can never strand a receipt without its manifest.
@@ -241,8 +344,8 @@ export class RawArchive {
           await this.verifyObject(object, item.manifest.gzipBytes, item.manifest.gzipSHA256);
           await this.put(item.key + '.manifest.json', encode(JSON.stringify(item.manifest)), 'application/json');
           this.acknowledge(item);
-        } catch {
-          this.state.failures++;
+        } catch (error) {
+          this.state.failures++; this.noteError('recover', error, now);
           const stuck = this.state.stuck ??= [];
           if (now - item.manifest.receivedAt > STUCK_MS && stuck.length < STUCK_KEPT) {
             // This failure counts as the list's first try, so it is not tried again this same poll (Neon Nov26 h).
@@ -281,6 +384,14 @@ export class RawArchive {
     if (admitted) {
       this.state.last = last; this.state.lastAt = lastAt; this.state.records = records;
       this.state.pending.push(...prepared.map(p => p.item));
+      if (checks) try {
+        for (const [key, answer] of Object.entries(observed.answers)) if (isCheckFeed(key)) {
+          // A malformed saved answer can also have an invalid-response event. Count the poll once.
+          const event = checks.answers[key];
+          checks.answers[key] = event?.invalid && !answer!.tooLarge ? { ...answer!, invalid: true } : answer;
+        }
+        checks.positions.push(...observed.positions);
+      } catch { /* Diagnostics never prevent the archive checkpoint. */ }
     }
     await this.checkpoint();
     if (admitted) for (const p of prepared) p.response.onAccepted?.();
@@ -291,7 +402,7 @@ export class RawArchive {
       try {
         await this.put(ledgerKey(ledger), encode(JSON.stringify(ledger)), 'application/json');
         delete this.state.ledgers[h];
-      } catch { this.state.failures++; }
+      } catch (error) { this.state.failures++; this.noteError('ledger', error, now); }
     }
     if (prepared.length && !admitted) {
       this.state.reason = this.state.pending.length || this.state.failures > failuresBefore ? 'archive-error' : this.state.reason;
@@ -300,11 +411,13 @@ export class RawArchive {
     // A few at a time: Cloudflare queues calls past six open connections, and a queued put could time out
     // before it starts (Neon DEEP Nov 26, B1-1). Each original still goes before its manifest.
     await inPool(prepared, UPLOAD_CONNECTIONS, async ({ item, gzip, gzipSum }) => {
+      let step = 'original';
       try {
-        await this.put(item.key, gzip, 'application/gzip', gzipSum);
+        await this.putOriginal(item.key, gzip, gzipSum, now);
+        step = 'manifest';
         await this.put(item.key + '.manifest.json', encode(JSON.stringify(item.manifest)), 'application/json');
         this.acknowledge(item);
-      } catch { this.state.failures++; }
+      } catch (error) { this.state.failures++; this.noteError(step, error, now); }
     });
     // A capture that saved nothing new has not shown the budget is back: keep a budget stop, so rail still
     // waits its hour instead of polling every minute while every fetch fails or repeats (Neon Nov24 d, #278).

@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { unzipSync, strFromU8 } from 'fflate';
 import { authenticate, njtRequest } from '../worker/njt-client.ts';
 import { parseDataset } from '../src/domain/dataset.ts';
-import { buildDataset } from './gtfs-lib.mjs';
+import { buildDataset, corridorShortNames } from './gtfs-lib.mjs';
 import { buildRouteGeometryWithReport, GeometryError, geometryFailureDiagnostic } from './route-geometry.mjs';
 import { addStopCities } from './stop-cities.mjs';
 import { addOfficialFares, addZoneChecks } from './official-fares.mjs';
@@ -62,7 +62,7 @@ try {
   }
   let ds = preserve ? retained.ds : undefined;
   if (!ds) {
-    ds = buildDataset(files, { routeShortNames: ['163', '164', '165', '165T'], splitVariants: true, scheduledOnly: true,
+    ds = buildDataset(files, { routeShortNames: corridorShortNames(files), splitVariants: true, scheduledOnly: true,
       feedVersion: sourceSHA256.slice(0, 12), source: 'NJ Transit GTFS BUS G2' });
     ds.meta.realtime = { provider: 'njt-bus-g2' };
     ds = await addStopCities(ds);

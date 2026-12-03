@@ -13,3 +13,4 @@ recordings/
 .wrangler/
 worker/generated/*
 !worker/generated/.gitkeep
+!worker/generated/river-line-trips.ts

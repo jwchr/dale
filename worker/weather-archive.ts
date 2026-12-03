@@ -21,8 +21,9 @@ const BACKOFF_MS = MINUTE, MAX_BACKOFF_MS = 15 * MINUTE;
 export const ROTATION_PER_MINUTE = 3;
 const HEADERS = { 'user-agent': 'Dale transit app (github.com/jwchr/dale)', accept: 'application/geo+json' };
 
-/** Every NJ airport weather station (ASOS) NWS lists for the state, plus the three in New York City. */
-export const STATIONS = ['KACY', 'KBLM', 'KCDW', 'KEWR', 'KFWN', 'KLDJ', 'KMIV', 'KMJX', 'KMMU', 'KN40', 'KOBI', 'KSMQ', 'KTEB',
+/** Every NJ airport weather station (ASOS) NWS lists for the state, plus the three in New York City. KN40 (Sky Manor)
+ *  is left out: NWS lists it but holds no observations for it, so every ask was a 404 (checked Nov 30, 2026). */
+export const STATIONS = ['KACY', 'KBLM', 'KCDW', 'KEWR', 'KFWN', 'KLDJ', 'KMIV', 'KMJX', 'KMMU', 'KOBI', 'KSMQ', 'KTEB',
   'KTTN', 'KVAY', 'KWRI', 'KWWD', 'K12N', 'KNYC', 'KLGA', 'KJFK'];
 /** NWS forecast grid cells across the state and Midtown, looked up from /points on Nov 26, 2026. */
 export const GRIDPOINTS: Record<string, string> = {
@@ -73,7 +74,7 @@ export class WeatherArchive {
   /** One request at a time, after the crossings, so it never adds a connection beside them. `started` is
    *  the crossings' own start, so both together keep the shared turn budget (Neon on #307). After a time-out
    *  or a rate limit the rest of the minute's calls are not sent (Neon Nov26 g, #308 and #314). */
-  async collect(plan: { slot: number; items: Item[] }, started = this.clock()): Promise<{ responses: RawResponse[]; failures: { feed: RawFeed; code: string; at: number }[]; secrets: string[] }> {
+  async collect(plan: { slot: number; items: Item[] }, started = this.clock(), observeFailure?: (stream: string, code: string, at: number) => void): Promise<{ responses: RawResponse[]; failures: { feed: RawFeed; code: string; at: number }[]; secrets: string[] }> {
     const entries: Entry[] = [], failures: { feed: RawFeed; code: string; at: number }[] = [];
     let stop: string | undefined, limited = false;
     for (const { kind, id, feed, url } of plan.items) {
@@ -91,6 +92,7 @@ export class WeatherArchive {
           this.state.pauseUntil = at + Math.min(MAX_BACKOFF_MS, BACKOFF_MS * 2 ** (this.state.limits - 1));
         }
         failures.push({ feed, code, at });
+        try { observeFailure?.(`weather-poll/${kind}`, code, at); } catch { /* Diagnostics only. */ }
         entries.push({ kind, id, url, receivedAt: at, status: code });
       }
     }

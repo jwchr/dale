@@ -8,16 +8,37 @@ const HOUR = 3_600_000, DAY = 24 * HOUR;
 export const BUSDV_REQUEST_LIMIT = 30_000;
 export const VEHICLE_MODES = ['BUS', 'NLR', 'HBLR', 'RL'] as const;
 // NJ Transit does not say what unit the radius is in. Live on Nov 26, 2026 (6:43 pm Eastern) a radius of 200
-// returned 0 vehicles in every mode while service was running, so it is likely feet. 528,000 is 100 miles in
+// returned 0 vehicles in every mode while service was running, so it is likely feet. The answer's VehicleDistanceMiles
+// is feet despite its name: in every saved record it is 5,280 times the miles from the request center (Control Center
+// and Dale checks, Nov 30, 2026), which supports feet for the radius too. 528,000 is 100 miles in
 // feet and reaches Cape May (about 89 miles) and High Point (about 77 miles) from the center; read as meters,
 // miles or km it reaches even farther. /v1/collection busDvCoverage shows whether it really covers the state.
 export const STATEWIDE_RADIUS = '528000';
+const FEET_PER_MILE = 5280;
+/** Where each vehicle call looks. BUS stays statewide. Each light rail mode is asked only around its own line, because
+ *  NJ Transit answers every mode with every bus inside the radius: at rush hour on Dec 1 and 2, 2026 each light rail call
+ *  was the whole statewide list again (about 8,000 rows, the same size as BUS) and ran out of the turn, "timed-out" on
+ *  most polls from about 7 AM ET (status events and busDvCoverage). BUS already holds every bus statewide, so nothing is
+ *  lost. Centers sit between each line's end stations; each radius reaches past both ends with a few miles to spare. */
+export const VEHICLE_AREAS: Record<Mode, { lat: string; lon: string; radius: string }> = {
+  BUS: { lat: '40.2', lon: '-74.6', radius: STATEWIDE_RADIUS },
+  // Hudson-Bergen: Bayonne 8th Street to Tonnelle Avenue, Hoboken and West Side Avenue all within about 6 miles.
+  HBLR: { lat: '40.725', lon: '-74.07', radius: String(8 * FEET_PER_MILE) },
+  // Newark: Newark Penn to Grove Street (Bloomfield) and Broad Street, all within about 3 miles.
+  NLR: { lat: '40.76', lon: '-74.18', radius: String(5 * FEET_PER_MILE) },
+  // River Line: Trenton to Camden, each end about 14 miles from the center.
+  RL: { lat: '40.08', lon: '-74.94', radius: String(18 * FEET_PER_MILE) },
+};
 export const BUSDV_FEEDS = ['busdv-poll', 'busdv-getLocations', 'busdv-getBusRoutes'] as const;
 const BOARD_TARGET_MS = 15 * 60_000, TOKEN_AGE_MS = 23 * HOUR;
 const BOARD_MAX_BYTES = 2 * 1024 * 1024, OTHER_MAX_BYTES = 8 * 1024 * 1024;
 const ERROR_MAX_BYTES = 16 * 1024;
+// Jeff, Nov 28, 2026: "just the 165 to the port authority route". A few of its trips an hour get their stop list
+// (getTripStops), to see what the list adds to the board, such as ManLaneGate (meaning not checked).
+export const TRIP_STOPS_ROUTE = '165', TRIP_STOPS_PER_HOUR = 4;
+const TRIP_QUEUE_MAX = 20, TRIP_FIELD_MAX = 64, TRIP_QUEUE_MS = 2 * HOUR;
 type Mode = typeof VEHICLE_MODES[number];
-type Method = 'authenticateUser' | 'getVehicleLocations' | 'getBusDV' | 'getLocations' | 'getBusRoutes';
+type Method = 'authenticateUser' | 'getVehicleLocations' | 'getBusDV' | 'getLocations' | 'getBusRoutes' | 'getTripStops';
 type DailyMethod = 'getLocations' | 'getBusRoutes';
 type DailyKey = `${DailyMethod}:${Mode}`;
 export type BusDvFailureCode = 'configuration-missing' | 'token-limit' | 'access-denied' | 'rate-limited'
@@ -26,9 +47,16 @@ const CODES: readonly string[] = ['configuration-missing', 'token-limit', 'acces
   'http-error', 'response-too-large', 'timed-out', 'network-error', 'invalid-response', 'request-ceiling'];
 const failureCode = (error: unknown): BusDvFailureCode => error instanceof NjtError && CODES.includes(error.code)
   ? error.code as BusDvFailureCode : 'network-error';
+/** Failures worth one more ask in the same poll: the network, a server error, or a call that ended early. */
+const RETRY_CODES: readonly BusDvFailureCode[] = ['timed-out', 'network-error', 'http-error'];
+class BusDvEmptyBody extends NjtError {
+  constructor() { super('invalid-response'); }
+}
 
 export interface BusDvState {
   budget: RequestBudget; cursor: number; locations?: string[];
+  /** Light rail stations from each mode's daily getLocations list (Jeff, Nov 28, 2026: "do the light rail boards"). */
+  railLocations?: Partial<Record<Exclude<Mode, 'BUS'>, string[]>>;
   tried: Partial<Record<DailyKey, number>>; ok: Partial<Record<DailyKey, number>>;
   lastPollAt?: number; boardFraction: number; mints: number[]; pauseUntil?: number;
   /** Private caller checkpoint only. Never pass this state to the raw archive or a public endpoint. */
@@ -36,19 +64,88 @@ export interface BusDvState {
   sequence: number; pending?: number; reason?: string;
   /** Aggregate counts only (no vehicle IDs or exact positions), safe for the public status page. */
   coverage?: Partial<Record<Mode, BusDvCoverage>>;
+  /** Route 165 trips seen on boards and waiting for their stop list; `seen` keeps each trip to one ask a day. */
+  trips?: { queue: (TripRef & { at: number })[]; seen: Record<string, number>; hour?: number; count?: number };
+  /** When Port Authority's board was last sent for the gate page. The board itself is kept under its own
+   * storage key (PabtBoard), so this state stays small (Neon Nov28 j). */
+  pabtAskedAt?: number;
+  /** When each light rail mode last answered with the same list as BUS in the same poll (Neon Nov30 a). */
+  railSame?: Partial<Record<Mode, number>>;
+  /** Which light rail mode (NLR, HBLR, RL) is asked next, one a poll. */
+  railTurn?: number;
 }
-/** How far one mode's last good vehicle answer reached: shows whether the statewide radius covers the state. */
+/** Newest Port Authority board, gate fields only (no bus numbers), for the public /v1/pabt-gates page.
+ * total counts every board row NJ Transit sent; truncated says some were left out to stay under the size cap. */
+export interface PabtBoard { at: number; rows: PabtGateRow[]; total: number; truncated: boolean }
+/** One Port Authority board row as NJ Transit sent it: route, destination, scheduled time, gate, status. */
+export interface PabtGateRow { route: string; header: string; sched: string; gate: string; status: string }
+/** Port Authority's board is asked at least this often, so a posted gate is never more than about 2 minutes old
+ * (Jeff, Nov 28, 2026: "Dale served the gate himself", for the travel helper's 166 trip). */
+export const PABT_GATE_MS = 2 * 60_000;
+/** Kept well under a Durable Object value's 128 KiB, even at rush hour (Neon Nov28 j). */
+export const PABT_ROWS_MAX = 800, PABT_BYTES_MAX = 100_000;
+const PABT_FIELD_MAX = 80;
+/** Gate rows from a getBusDV board. Odd or missing text becomes "", never a guess; vehicle_id is never kept.
+ * A board whose rows all fail to read is undefined, so it never replaces the last good board with nothing. */
+export function pabtGateRows(bytes: Uint8Array): Omit<PabtBoard, 'at'> | undefined {
+  let value: unknown;
+  try { value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^\ufeff/, '')); } catch { return undefined; }
+  const boards = Array.isArray(value) ? value : [value], out: PabtGateRow[] = [];
+  // Line breaks, tabs and other control characters become one space; accented letters and dashes stay.
+  const text = (v: unknown) => {
+    if (typeof v !== 'string') return '';
+    const t = v.replace(/[\x00-\x1f\x7f]+/g, ' ').replace(/ {2,}/g, ' ').trim();
+    return t.length <= PABT_FIELD_MAX ? t : '';
+  };
+  // Counted in UTF-8 bytes, as storage counts them, not string length (Codex, Greptile on #339).
+  let found = false, total = 0, bytesUsed = 2, truncated = false;
+  for (const board of boards) {
+    const rows = board && typeof board === 'object' ? (board as { DVTrip?: unknown }).DVTrip : undefined;
+    if (!Array.isArray(rows)) continue;
+    found = true;
+    for (const row of rows) {
+      total++;
+      if (!row || typeof row !== 'object' || Array.isArray(row)) continue;
+      const r = row as Record<string, unknown>, route = text(r.public_route), sched = text(r.sched_dep_time);
+      if (!route || !sched) continue;
+      const kept: PabtGateRow = { route, header: text(r.header), sched, gate: text(r.lanegate), status: text(r.departurestatus) };
+      const size = new TextEncoder().encode(JSON.stringify(kept)).length + 1;
+      if (out.length >= PABT_ROWS_MAX || bytesUsed + size > PABT_BYTES_MAX) { truncated = true; continue; }
+      out.push(kept); bytesUsed += size;
+    }
+  }
+  if (!found || (total > 0 && out.length === 0)) return undefined;
+  return { rows: out, total, truncated };
+}
+/** The three DVTrip fields getTripStops takes, copied exactly as the board sent them. */
+export interface TripRef { timing_point_id: string; sched_dep_time: string; internal_trip_number: string }
+const tripKey = (t: TripRef) => `${t.timing_point_id}|${t.sched_dep_time}|${t.internal_trip_number}`;
+/** How far one mode's last good vehicle answer reached: for BUS, whether the statewide radius covers the state. */
 export interface BusDvCoverage {
-  at: number; vehicles: number; maxMiles: number | null;
+  /** vehicles counts each VehicleID once; rows is every record sent. NJ Transit repeated some vehicles on Nov 26 to 28,
+   *  sent each once from about 1:54 AM ET Nov 29, and since about 12:10 AM ET Nov 30 sends every vehicle about five times
+   *  (Control Center R2 recheck, Nov 30, 2026). maxMiles is real miles, converted from the feet NJ Transit sends. */
+  at: number; vehicles: number; rows?: number; maxMiles: number | null;
+  /** Light rail cars in the answer: a VehicleID and a VehicleRoute that are not plain numbers. In R2 only River Line
+   *  cars ("RvLN") look like that; buses have number IDs, and the few lettered bus IDs have number routes. */
+  railVehicles?: number;
   /** Rounded outward to 0.1 degree (about 11 km), so no exact vehicle position is published. */
   lat: [number, number] | null; lon: [number, number] | null;
 }
+/** Bus boards first, then each light rail line's stations; one mode's bad list keeps its last good one. */
+export function boardLocations(s: BusDvState): string[] {
+  return [...new Set([...(s.locations?.length ? s.locations : ['PABT']),
+    ...VEHICLE_MODES.flatMap(mode => mode === 'BUS' ? [] : s.railLocations?.[mode] ?? [])])];
+}
+
 export const newBusDvState = (): BusDvState => ({ budget: { hours: {} }, cursor: 0,
   tried: {}, ok: {}, boardFraction: 0, mints: [], sequence: 0 });
-interface Request { method: Exclude<Method, 'authenticateUser'>; mode?: Mode; stop?: string }
-export interface BusDvPlan { id: number; at: number; mint: boolean; requests: Request[]; refusal?: BusDvFailureCode }
+interface Request { method: Exclude<Method, 'authenticateUser'>; mode?: Mode; stop?: string; trip?: TripRef }
+export interface BusDvPlan { id: number; at: number; mint: boolean; requests: Request[]; refusal?: BusDvFailureCode;
+  /** One call reserved, with the others before I/O, for asking a failed BUS vehicle call once more (Codex on #366). */
+  retrySpare?: boolean }
 export interface BusDvFailure {
-  feed: `busdv-${Method}` | 'busdv-poll'; code: BusDvFailureCode; at: number; mode?: Mode; stop?: string;
+  feed: `busdv-${Method}` | 'busdv-poll'; code: BusDvFailureCode; at: number; mode?: Mode; stop?: string; emptyBody?: true;
 }
 type LocalResponse = Omit<RawResponse, 'feed'> & { feed: typeof BUSDV_FEEDS[number]; label?: Mode };
 /** RawFeed integration is deliberately confined to the return boundary until its union is extended. */
@@ -65,14 +162,21 @@ export function busDvCoverage(bytes: Uint8Array): Omit<BusDvCoverage, 'at'> | un
   let value: unknown;
   try { value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^\ufeff/, '')); } catch { return; }
   if (!Array.isArray(value)) return;
-  let vehicles = 0, maxMiles: number | null = null, lat: [number, number] | null = null, lon: [number, number] | null = null;
+  const ids = new Set<string>(), rail = new Set<string>();
+  let rows = 0, maxMiles: number | null = null, lat: [number, number] | null = null, lon: [number, number] | null = null;
   for (const row of value) {
     if (!row || typeof row !== 'object' || Array.isArray(row)) continue;
     const r = row as Record<string, unknown>;
     // Only rows that look like a vehicle count, so an error or note row does not raise the total (Neon Nov27 a).
     if (!('VehicleLat' in r || 'VehicleLong' in r || 'VehicleDistanceMiles' in r)) continue;
-    vehicles++;
-    const miles = coord(r.VehicleDistanceMiles, 0, 10_000), y = coord(r.VehicleLat, -90, 90), x = coord(r.VehicleLong, -180, 180);
+    rows++;
+    // A record with no VehicleID counts as its own vehicle, so a missing ID never hides one.
+    const id = r.VehicleID === undefined || r.VehicleID === null || r.VehicleID === '' ? `#${rows}` : String(r.VehicleID);
+    ids.add(id);
+    const route = typeof r.VehicleRoute === 'string' || typeof r.VehicleRoute === 'number' ? String(r.VehicleRoute).trim() : '';
+    if (route && !/^\d+$/.test(route) && !/^\d+$/.test(id) && !id.startsWith('#')) rail.add(id);
+    // VehicleDistanceMiles holds feet, not miles (see STATEWIDE_RADIUS), so it is divided by 5,280 here.
+    const feet = coord(r.VehicleDistanceMiles, 0, 10_000 * FEET_PER_MILE), miles = feet === undefined ? undefined : feet / FEET_PER_MILE, y = coord(r.VehicleLat, -90, 90), x = coord(r.VehicleLong, -180, 180);
     if (miles !== undefined) maxMiles = Math.max(maxMiles ?? 0, Math.ceil(miles));
     // 0,0 is a GPS with no fix, not a place in New Jersey, so it never widens the reach (Neon Nov27 a).
     if (y !== undefined && x !== undefined && !(y === 0 && x === 0)) {
@@ -80,12 +184,30 @@ export function busDvCoverage(bytes: Uint8Array): Omit<BusDvCoverage, 'at'> | un
       lon = [Math.min(lon?.[0] ?? Infinity, Math.floor(x * 10) / 10), Math.max(lon?.[1] ?? -Infinity, Math.ceil(x * 10) / 10)];
     }
   }
-  return { vehicles, maxMiles, lat, lon };
+  return { vehicles: ids.size, rows, railVehicles: rail.size, maxMiles, lat, lon };
+}
+/** Each record of a getVehicleLocations answer as exact JSON text; undefined unless the answer is a JSON array. */
+export function vehicleRecords(text: string): string[] | undefined {
+  let value: unknown;
+  try { value = JSON.parse(text.replace(/^\ufeff/, '')); } catch { return; }
+  return Array.isArray(value) ? value.map(row => JSON.stringify(row)) : undefined;
 }
 /** Totals for the public status page: counts and reach only, never the private state (it holds the token)
  *  and no map box, since anything public shows totals only (AGENTS.md; CodeRabbit, #324). */
+export interface BusDvCoverageTotals extends Pick<BusDvCoverage, 'at' | 'vehicles' | 'maxMiles'> {
+  rows?: number; railVehicles?: number;
+  /** Light rail modes only. 'same-as-bus': the last answer was exactly the BUS list; 'none': no light rail car in it.
+   *  Either one means Dale is not getting that line's own cars from this feed (Control Center check, Nov 30, 2026). */
+  lightRail?: 'ok' | 'same-as-bus' | 'none';
+}
 export const busDvCoverageStatus = (state: BusDvState | undefined) => state?.coverage
-  ? Object.fromEntries(Object.entries(state.coverage).filter(([, c]) => c).map(([mode, c]) => [mode, { at: c!.at, vehicles: c!.vehicles, maxMiles: c!.maxMiles }])) as Partial<Record<Mode, Pick<BusDvCoverage, 'at' | 'vehicles' | 'maxMiles'>>>
+  ? Object.fromEntries(Object.entries(state.coverage).filter(([, c]) => c).map(([mode, c]) => {
+    const totals: BusDvCoverageTotals = { at: c!.at, vehicles: c!.vehicles, maxMiles: c!.maxMiles };
+    if (c!.rows !== undefined) totals.rows = c!.rows;
+    if (c!.railVehicles !== undefined) totals.railVehicles = c!.railVehicles;
+    if (mode !== 'BUS' && c!.railVehicles !== undefined) totals.lightRail = state.railSame?.[mode as Mode] === c!.at ? 'same-as-bus' : c!.railVehicles ? 'ok' : 'none';
+    return [mode, totals];
+  })) as Partial<Record<Mode, BusDvCoverageTotals>>
   : null;
 
 /** A bad or partially malformed list must not silently remove previously discovered boards. */
@@ -103,6 +225,27 @@ export function busDvLocationCodes(bytes: Uint8Array): string[] | undefined {
     }
     return [...new Set(codes)].sort();
   } catch { return; }
+}
+
+/** Route 165 trips on a getBusDV board. A row missing a field, or with an odd one, is skipped, never guessed. */
+export function busDvTripRefs(bytes: Uint8Array, route = TRIP_STOPS_ROUTE): TripRef[] {
+  let value: unknown;
+  try { value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^\ufeff/, '')); } catch { return []; }
+  // The swagger answer is one object with a DVTrip list; an array of such objects is read the same way.
+  const boards = Array.isArray(value) ? value : [value], refs: TripRef[] = [];
+  const field = (v: unknown) => typeof v === 'string' && v.trim() && v.length <= TRIP_FIELD_MAX && /^[\x20-\x7e]+$/.test(v) ? v : undefined;
+  for (const board of boards) {
+    const rows = board && typeof board === 'object' ? (board as { DVTrip?: unknown }).DVTrip : undefined;
+    if (!Array.isArray(rows)) continue;
+    for (const row of rows) {
+      if (!row || typeof row !== 'object' || Array.isArray(row)) continue;
+      const r = row as Record<string, unknown>;
+      if (typeof r.public_route !== 'string' || r.public_route.trim() !== route) continue;
+      const t = field(r.timing_point_id), d = field(r.sched_dep_time), n = field(r.internal_trip_number);
+      if (t && d && n) refs.push({ timing_point_id: t, sched_dep_time: d, internal_trip_number: n });
+    }
+  }
+  return refs;
 }
 
 function preserve(bytes: Uint8Array): Pick<Entry, 'text' | 'base64'> {
@@ -163,7 +306,7 @@ async function request(method: Method, fields: Record<string, string>, maxBytes:
       throw new NjtError(response.status === 401 || response.status === 403 ? 'access-denied'
         : response.status === 429 ? 'rate-limited' : 'http-error');
     }
-    if (!response.body) throw new NjtError('invalid-response');
+    if (!response.body) throw new BusDvEmptyBody();
     const reader = response.body.getReader(), chunks: Uint8Array[] = [];
     const cancel = () => { void reader.cancel().catch(() => {}); };
     ctl.signal.addEventListener('abort', cancel, { once: true });
@@ -179,7 +322,7 @@ async function request(method: Method, fields: Record<string, string>, maxBytes:
       }
     } finally { ctl.signal.removeEventListener('abort', cancel); reader.releaseLock(); }
     if (ctl.signal.aborted) throw new NjtError('timed-out');
-    if (!size) throw new NjtError('invalid-response');
+    if (!size) throw new BusDvEmptyBody();
     const bytes = new Uint8Array(size); let at = 0;
     for (const chunk of chunks) { bytes.set(chunk, at); at += chunk.byteLength; }
     const code = errorBody(bytes);
@@ -199,6 +342,8 @@ async function request(method: Method, fields: Record<string, string>, maxBytes:
 
 export class BusDvArchive {
   private collecting = false;
+  /** Set by collect when a readable Port Authority board arrives; the service saves it under its own key. */
+  pabtBoard?: PabtBoard;
   constructor(private state: BusDvState, private credentials: Credentials,
     private fetchImpl: typeof fetch = fetch, private clock = Date.now, private timeoutMs = 20_000) {}
 
@@ -225,7 +370,13 @@ export class BusDvArchive {
     const counts = Object.values(s.budget.hours);
     if (counts.some(n => !Number.isSafeInteger(n) || n < 0)) return s.reason = 'request-ceiling';
     const remaining = BUSDV_REQUEST_LIMIT - counts.reduce((a, b) => a + b, 0);
-    const requests: Request[] = VEHICLE_MODES.map(mode => ({ method: 'getVehicleLocations', mode }));
+    // One light rail mode a poll, in turn (NLR, HBLR, RL), each about every third poll. Asked statewide, all three
+    // answered with the whole BUS list (about 1.7 MB each at rush hour) and timed out (Dec 1 and 2), so each now asks
+    // only around its own line (VEHICLE_AREAS). The older rule skipped only modes whose answer matched BUS exactly,
+    // which stopped matching once the answers came seconds apart.
+    const railModes = VEHICLE_MODES.filter(mode => mode !== 'BUS');
+    const railAsk = railModes[(s.railTurn ?? 0) % railModes.length]!;
+    const requests: Request[] = (['BUS', railAsk] as const).map(mode => ({ method: 'getVehicleLocations', mode }));
     for (const method of ['getLocations', 'getBusRoutes'] as const) for (const mode of VEHICLE_MODES) {
       const key: DailyKey = `${method}:${mode}`;
       if (now - (s.ok[key] ?? -Infinity) >= DAY && now - (s.tried[key] ?? -Infinity) >= HOUR) requests.push({ method, mode });
@@ -240,31 +391,85 @@ export class BusDvArchive {
     const horizon = Math.max(HISTORY_INTERVAL_MS, (firstHour + 25) * HOUR - now);
     const futureVehicles = VEHICLE_MODES.length * Math.ceil(horizon / HISTORY_INTERVAL_MS);
     const futureDaily = 2 * VEHICLE_MODES.length * Math.ceil(horizon / HOUR);
-    const boardShare = Math.max(0, remaining - futureVehicles - futureDaily - 3);
+    const futureTrips = TRIP_STOPS_PER_HOUR * Math.ceil(horizon / HOUR);
+    const boardShare = Math.max(0, remaining - futureVehicles - futureDaily - futureTrips - 3);
     const spacing = Math.min(45_000, Math.max(HISTORY_INTERVAL_MS, now - (s.lastPollAt ?? now - HISTORY_INTERVAL_MS)));
     const credit = boardShare * spacing / horizon + s.boardFraction;
-    const locations = s.locations?.length ? s.locations : ['PABT'];
-    const boardCount = Math.min(locations.length, Math.ceil(locations.length * spacing / BOARD_TARGET_MS),
-      Math.floor(credit), remaining - mandatory);
+    const locations = boardLocations(s);
+    // A due Port Authority board keeps its slot ahead of the rotation and is sent first (Neon Nov28 j; Codex, Greptile on #339).
+    const pabtDue = now - (s.pabtAskedAt ?? -Infinity) >= PABT_GATE_MS;
+    const boardCount = Math.max(0, Math.min(locations.length, Math.ceil(locations.length * spacing / BOARD_TARGET_MS),
+      Math.floor(credit), remaining - mandatory - Number(pabtDue)));
     const cursor = s.cursor % locations.length;
     for (let n = 0; n < boardCount; n++) requests.push({ method: 'getBusDV', stop: locations[(cursor + n) % locations.length]! });
+    // Port Authority's gate page needs a fresh board; ask it on top of the rotation when it is due (PABT_GATE_MS).
+    // Boards keep their order through the stable sort below, so putting it first sends it before the rotation.
+    const pabtAt = requests.findIndex(r => r.method === 'getBusDV' && r.stop === 'PABT');
+    if (pabtDue && pabtAt >= 0) requests.unshift(...requests.splice(pabtAt, 1));
+    // The extra ask also leaves the calls reserved for later polls untouched (Greptile on #339).
+    else if (pabtDue && remaining - mandatory - boardCount >= 1 && boardShare - boardCount >= 1) requests.unshift({ method: 'getBusDV', stop: 'PABT' });
+    const boardsAsked = requests.filter(r => r.method === 'getBusDV').length;
+    // One route 165 stop list a poll, at most four an hour, only in room left after vehicles, daily calls and boards,
+    // both this poll's and the ones reserved until the budget horizon (Neon Nov28 d).
+    const trips = s.trips ??= { queue: [], seen: {} };
+    trips.queue = trips.queue.filter(q => q.at <= now && now - q.at < TRIP_QUEUE_MS);
+    for (const [key, at] of Object.entries(trips.seen)) if (!(at <= now && now - at < DAY)) delete trips.seen[key];
+    if (trips.hour !== hour) { trips.hour = hour; trips.count = 0; }
+    const trip = trips.queue[0];
+    if (trip && (trips.count ?? 0) < TRIP_STOPS_PER_HOUR && remaining - mandatory - boardsAsked >= 1
+      && remaining - futureVehicles - futureDaily - 3 - boardsAsked >= 1) {
+      requests.push({ method: 'getTripStops', trip: { timing_point_id: trip.timing_point_id,
+        sched_dep_time: trip.sched_dep_time, internal_trip_number: trip.internal_trip_number } });
+    }
+    // Send order: bus vehicles, daily calls, boards, the route 165 stop list, then the light rail vehicle calls. On Nov 30, 2026
+    // the answers grew to about 1.3 MB each at midday (every vehicle sent about five times since about 12:10 AM ET), so with two connections
+    // the four vehicle calls used up the 12 s start window and no board was ever sent. The HBLR and NLR modes have
+    // answered with the BUS list since at least Nov 28, and no HBLR or NLR car was ever saved from this feed; the River Line
+    // mode does hold River Line cars, but BUS holds them too (Control Center R2 check, Nov 30). Light rail goes last.
+    const rank = (r: Request) => r.method === 'getVehicleLocations' ? (r.mode === 'BUS' ? 0 : 3)
+      : r.method === 'getBusDV' || r.method === 'getTripStops' ? 2 : 1;
+    requests.sort((a, b) => rank(a) - rank(b));
     // The existing helper has a fixed 40,000 ceiling; the stricter check above is local.
     if (!reserveRequests(s.budget, requests.length + Number(mint), now)) return s.reason = 'request-ceiling';
+    // The BUS vehicle retry's call is reserved here, so it is in the state saved before any request is sent and a restart
+    // mid-poll cannot leave it uncounted (Codex on #366). An unused spare is given back after the poll.
+    const retrySpare = requests.some(r => r.method === 'getVehicleLocations' && r.mode === 'BUS')
+      && reserveRequests(s.budget, 1, now, BUSDV_REQUEST_LIMIT);
     s.boardFraction = credit - Math.floor(credit);
+    // Only once the requests are reserved, so a refused poll does not delay the next board (Neon Nov28 j).
+    if (requests.some(r => r.method === 'getBusDV' && r.stop === 'PABT')) s.pabtAskedAt = now;
     s.cursor = (cursor + boardCount) % locations.length;
     s.lastPollAt = now;
+    if (requests.some(r => r.method === 'getTripStops')) {
+      // Spent before I/O like every other request: a trip is asked once, even if the answer fails.
+      const ref = trips.queue.shift()!;
+      trips.seen[tripKey(ref)] = now;
+      trips.count = (trips.count ?? 0) + 1;
+    }
+    s.railTurn = ((s.railTurn ?? 0) + 1) % railModes.length;
     if (mint) s.mints.push(now);
     for (const r of requests) if (r.method === 'getLocations' || r.method === 'getBusRoutes') s.tried[`${r.method}:${r.mode!}`] = now;
-    return { id: s.pending = ++s.sequence, at: now, mint, requests };
+    return { id: s.pending = ++s.sequence, at: now, mint, requests, ...(retrySpare ? { retrySpare: true } : {}) };
+  }
+
+  /** New route 165 trips wait for a stop list ask; one already asked today, or a full queue, adds nothing. */
+  private queueTrips(refs: TripRef[], at: number) {
+    const trips = this.state.trips ??= { queue: [], seen: {} };
+    const known = new Set([...Object.keys(trips.seen), ...trips.queue.map(tripKey)]);
+    for (const ref of refs) {
+      if (trips.queue.length >= TRIP_QUEUE_MAX) return;
+      const key = tripKey(ref);
+      if (!known.has(key)) { known.add(key); trips.queue.push({ ...ref, at }); }
+    }
   }
 
   async collect(plan: BusDvPlan): Promise<{ responses: BusDvResponse[]; failures: BusDvFailure[]; secrets: string[] }> {
     const s = this.state, responses: LocalResponse[] = [], failures: BusDvFailure[] = [], entries: Entry[] = [];
     const secrets = new Set([this.credentials.NJT_API_USERNAME, this.credentials.NJT_API_PASSWORD, s.token?.value ?? ''].filter(Boolean));
     const finish = () => ({ responses: responses as unknown as BusDvResponse[], failures, secrets: [...secrets] });
-    const fail = (r: Request | undefined, code: BusDvFailureCode, updateState = true) => {
+    const fail = (r: Request | undefined, code: BusDvFailureCode, updateState = true, emptyBody = false) => {
       failures.push({ feed: r ? `busdv-${r.method}` : 'busdv-poll', code, at: this.clock(),
-        ...(r?.mode ? { mode: r.mode } : {}), ...(r?.stop ? { stop: r.stop } : {}) });
+        ...(r?.mode ? { mode: r.mode } : {}), ...(r?.stop ? { stop: r.stop } : {}), ...(emptyBody ? { emptyBody: true } : {}) });
       if (r) entries.push({ ...r, receivedAt: this.clock(), status: code });
       if (updateState && code === 'access-denied') delete s.token;
       if (updateState && code === 'rate-limited') s.pauseUntil = Math.max(s.pauseUntil ?? 0, this.clock() + HOUR);
@@ -275,6 +480,7 @@ export class BusDvArchive {
     if (this.clock() < (s.pauseUntil ?? 0)) { fail(undefined, 'rate-limited', false); return finish(); }
     this.collecting = true;
     const started = this.clock();
+    let unstarted: string | undefined, notSent = 0, spare = plan.retrySpare === true;
     try {
       let authFailure: BusDvFailureCode | undefined;
       if (plan.mint) {
@@ -294,51 +500,99 @@ export class BusDvArchive {
       const token = s.token?.value;
       if (!token && !authFailure) authFailure = 'access-denied';
       // All data calls use the same captured token. In-flight siblings still finish on a refusal;
-      // nothing retries inside this poll, and a rate limit blocks every subsequent poll for 1 h.
+      // only a failed BUS vehicle call is asked again inside this poll (below), and a rate limit blocks every
+      // subsequent poll for 1 h.
       // Two at a time: RailData takes two more, leaving rail GTFS-RT and R2 the rest of the Worker's 6.
       await inPool(plan.requests, ARCHIVE_CONNECTIONS, async r => {
-        if (authFailure || !token) { fail(r, authFailure ?? 'access-denied'); return; }
+        if (authFailure || !token) { notSent++; fail(r, authFailure ?? 'access-denied'); return; }
         // A rate limit from a sibling stops the rest of this poll too (Neon, #304).
-        if (this.clock() < (s.pauseUntil ?? 0)) { fail(r, 'rate-limited', false); return; }
+        if (this.clock() < (s.pauseUntil ?? 0)) { notSent++; fail(r, 'rate-limited', false); return; }
         // The live bus poll waits for this turn, so a slow NJ Transit answer cannot hold it (Neon, #304):
         // nothing starts after ARCHIVE_START_MS, and nothing runs past ARCHIVE_TURN_MS.
-        const elapsed = this.clock() - started;
-        if (elapsed >= ARCHIVE_START_MS) { fail(r, 'timed-out', false); return; }
-        const fields: Record<string, string> = { token };
-        if (r.mode) fields.mode = r.mode;
-        if (r.method === 'getVehicleLocations') Object.assign(fields, { lat: '40.2', lon: '-74.6', radius: STATEWIDE_RADIUS });
-        // Blank means all; not checked against a live answer.
-        if (r.method === 'getBusDV') Object.assign(fields, { stop: r.stop!, direction: '', route: '', IP: '', minutesRequested: '', maxVariants: '', sortMode: '' });
-        try {
-          const bytes = await request(r.method, fields, r.method === 'getBusDV' ? BOARD_MAX_BYTES : OTHER_MAX_BYTES,
-            this.fetchImpl, Math.min(this.timeoutMs, ARCHIVE_TURN_MS - elapsed));
-          if (containsSecret(bytes, [...secrets])) throw new NjtError('invalid-response');
-          const receivedAt = this.clock();
-          if (r.method === 'getLocations' || r.method === 'getBusRoutes') {
-            const response: LocalResponse = { feed: `busdv-${r.method}`, label: r.mode!, bytes, receivedAt };
-            responses.push(response);
-            let valid = true;
-            if (r.method === 'getLocations' && r.mode === 'BUS') {
-              const codes = busDvLocationCodes(bytes);
-              if (codes) s.locations = codes;
-              else {
-                valid = false;
-                failures.push({ feed: 'busdv-getLocations', mode: 'BUS', code: 'invalid-response', at: receivedAt });
+        let elapsed = this.clock() - started;
+        if (elapsed >= ARCHIVE_START_MS) {
+          // A board that never started is asked first next poll instead of waiting a full rotation.
+          // A gate board that never started is due again next poll, so the gate page never waits 2 more minutes (Codex, Greptile on #339).
+          if (r.method === 'getBusDV' && r.stop === 'PABT') delete s.pabtAskedAt;
+          else if (r.method === 'getBusDV' && unstarted === undefined) unstarted = r.stop;
+          notSent++; fail(r, 'timed-out', false); return;
+        }
+        // A failed BUS vehicle call is asked once more in the same poll while the start window is still open, so one
+        // NJ Transit hiccup does not leave a 30 s hole in the statewide bus record (Jeff via the Control Center, Dec 2,
+        // 2026). Only short, plain failures qualify; a refusal, a rate limit or a bad answer is never asked again, and
+        // the retry uses the one call prepare() reserved for it. Both answers stay in the bundle.
+        for (let attempt = 1; ; attempt++) {
+          const fields: Record<string, string> = { token };
+          if (r.mode) fields.mode = r.mode;
+          if (r.method === 'getVehicleLocations') Object.assign(fields, VEHICLE_AREAS[r.mode!]);
+          // Blank means all; not checked against a live answer.
+          if (r.method === 'getBusDV') Object.assign(fields, { stop: r.stop!, direction: '', route: '', IP: '', minutesRequested: '', maxVariants: '', sortMode: '' });
+          if (r.method === 'getTripStops') Object.assign(fields, r.trip!);
+          try {
+            const bytes = await request(r.method, fields, r.method === 'getBusDV' || r.method === 'getTripStops' ? BOARD_MAX_BYTES : OTHER_MAX_BYTES,
+              this.fetchImpl, Math.min(this.timeoutMs, ARCHIVE_TURN_MS - elapsed));
+            if (containsSecret(bytes, [...secrets])) throw new NjtError('invalid-response');
+            const receivedAt = this.clock();
+            if (r.method === 'getLocations' || r.method === 'getBusRoutes') {
+              const response: LocalResponse = { feed: `busdv-${r.method}`, label: r.mode!, bytes, receivedAt };
+              responses.push(response);
+              let valid = true;
+              if (r.method === 'getLocations') {
+                const codes = busDvLocationCodes(bytes), mode = r.mode!;
+                if (!codes) {
+                  valid = false;
+                  failures.push({ feed: 'busdv-getLocations', mode, code: 'invalid-response', at: receivedAt });
+                } else if (mode === 'BUS') s.locations = codes;
+                else (s.railLocations ??= {})[mode] = codes;
               }
+              // Done only once the raw archive has the answer, so one it could not take is asked again in an
+              // hour (CodeRabbit, #324; see RawResponse.onAccepted).
+              const step = `${r.method}:${r.mode!}` as const;
+              if (valid) response.onAccepted = () => { s.ok[step] = receivedAt; };
+            } else {
+              entries.push({ ...r, receivedAt, status: 'ok', ...preserve(bytes) });
+              if (r.method === 'getBusDV') this.queueTrips(busDvTripRefs(bytes), receivedAt);
+              if (r.method === 'getBusDV' && r.stop === 'PABT') { const board = pabtGateRows(bytes); if (board) this.pabtBoard = { at: receivedAt, ...board }; }
+              const coverage = r.method === 'getVehicleLocations' ? busDvCoverage(bytes) : undefined;
+              if (coverage) (s.coverage ??= {})[r.mode!] = { at: receivedAt, ...coverage };
             }
-            // Done only once the raw archive has the answer, so one it could not take is asked again in an
-            // hour (CodeRabbit, #324; see RawResponse.onAccepted).
-            const step = `${r.method}:${r.mode!}` as const;
-            if (valid) response.onAccepted = () => { s.ok[step] = receivedAt; };
-          } else {
-            entries.push({ ...r, receivedAt, status: 'ok', ...preserve(bytes) });
-            const coverage = r.method === 'getVehicleLocations' ? busDvCoverage(bytes) : undefined;
-            if (coverage) (s.coverage ??= {})[r.mode!] = { at: receivedAt, ...coverage };
+            return;
+          } catch (error) {
+            const code = failureCode(error), empty = error instanceof BusDvEmptyBody;
+            fail(r, code, true, empty);
+            elapsed = this.clock() - started;
+            if (attempt >= 2 || !(r.method === 'getVehicleLocations' && r.mode === 'BUS')
+              || !(empty || RETRY_CODES.includes(code)) || elapsed >= ARCHIVE_START_MS
+              || this.clock() < (s.pauseUntil ?? 0) || !spare) return;
+            spare = false;
           }
-        } catch (error) { fail(r, failureCode(error)); }
+        }
       });
+      // A call that was never sent gives its reservation back; one that started counts, answered or not (Neon Nov30 a).
+      const hour = String(Math.floor(plan.at / HOUR));
+      if (spare) notSent++;
+      if (notSent && s.budget.hours[hour] !== undefined) s.budget.hours[hour] = Math.max(0, s.budget.hours[hour]! - notSent);
+      // A light rail mode is marked same-as-bus (for the status only) when its answer holds exactly the same vehicle
+      // records, field for field, as the same poll's BUS answer.
+      // Rough coverage numbers are not enough: different answers can share them (Codex, #341).
+      const busEntry = entries.find(e => e.method === 'getVehicleLocations' && e.mode === 'BUS' && e.status === 'ok');
+      const busRows = busEntry?.text === undefined ? undefined : vehicleRecords(busEntry.text);
+      const busSet = busRows?.length ? new Set(busRows) : undefined;
+      for (const e of entries) if (e.method === 'getVehicleLocations' && e.mode !== 'BUS' && e.status === 'ok') {
+        const rows = e.text === undefined ? undefined : vehicleRecords(e.text);
+        // The whole list must match, not just fit inside BUS: a rail mode that recovers and returns its own
+        // smaller list goes back to every poll (Greptile, #341).
+        const same = !!busSet && !!rows?.length && new Set(rows).size === busSet.size && rows.every(row => busSet.has(row));
+        if (same) (s.railSame ??= {})[e.mode!] = e.receivedAt; else if (s.railSame) delete s.railSame[e.mode!];
+      }
+      if (unstarted !== undefined) {
+        // Same combined bus + light rail list as prepare(), so a skipped rail board goes first next poll (Codex, Greptile on #329).
+        const at = boardLocations(s).indexOf(unstarted);
+        if (at >= 0) s.cursor = at;
+      }
       if (entries.length) {
-        entries.sort((a, b) => a.method.localeCompare(b.method) || (a.mode ?? a.stop ?? '').localeCompare(b.mode ?? b.stop ?? ''));
+        const order = (e: Entry) => e.mode ?? e.stop ?? (e.trip ? tripKey(e.trip) : '');
+        entries.sort((a, b) => a.method.localeCompare(b.method) || order(a).localeCompare(order(b)));
         const bytes = encode(JSON.stringify({ v: 1, source: 'NJ Transit BUSDV2', responses: entries }));
         if (containsSecret(bytes, [...secrets])) fail(undefined, 'invalid-response');
         else responses.push({ feed: 'busdv-poll', receivedAt: Math.max(...entries.map(e => e.receivedAt)), bytes });

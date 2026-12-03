@@ -8,6 +8,7 @@ import { distanceM } from '../../src/domain/direction';
 import { historyContextKey } from '../../worker/history-journal';
 // @ts-expect-error pure ESM build helper without declaration files
 import { buildRouteGeometry } from '../../scripts/route-geometry.mjs';
+import { geometryV1 } from '../helpers/geometryV1';
 
 const SHA = 'a'.repeat(64), VERSION = SHA.slice(0, 12), NOW = Date.UTC(2026, 10, 8, 12);
 const A = { lat: 40, lon: -74 }, B = { lat: 40, lon: -73.99 }, C = { lat: 40.01, lon: -73.99 };
@@ -115,8 +116,8 @@ describe('same-fetch geometry preparation without recorder/context changes', () 
   it('maps arbitrary provider units onto original metric road length and preserves canonical context bytes/hash', async () => {
     const f = fixture(), before = JSON.stringify(f.ds), hash = await historyContextKey(f.ds);
     const geometry = buildRouteGeometry(files(), f.ds, SHA); parseRouteGeometry(geometry, f.ds);
-    expect(geometry.trips.TripA.stopMeters[1]).toBeCloseTo(AB, 0);
-    expect(geometry.trips.TripA.stopMeters[2]).toBeCloseTo(AB + BC, 0);
+    expect(geometryV1(geometry).trips.TripA.stopMeters[1]).toBeCloseTo(AB, 0);
+    expect(geometryV1(geometry).trips.TripA.stopMeters[2]).toBeCloseTo(AB + BC, 0);
     expect(JSON.stringify(f.ds)).toBe(before); expect(await historyContextKey(f.ds)).toBe(hash);
     expect(f.ds).not.toHaveProperty('shapes'); expect(f.ds).not.toHaveProperty('geometry');
   });
@@ -161,5 +162,53 @@ describe('separate static geometry delivery', () => {
     const stream = new ReadableStream({ start(c) { c.enqueue(new Uint8Array(4000001)); }, cancel() { cancelled = true; } });
     await expect(loadRouteGeometry(f.ds, 'https://dale-live.test.workers.dev', signal, async () => new Response(stream))).rejects.toThrow('oversized');
     expect(cancelled).toBe(true);
+  });
+});
+
+// Version 2: each distinct shape and each distinct stop path is stored once; every trip names its path.
+function compact(f: ReturnType<typeof fixture>): any {
+  return { v: 2, feedVersion: VERSION, sourceSHA256: SHA, shapes: structuredClone(f.geometry.shapes),
+    paths: { 0: structuredClone(f.geometry.trips.TripA), 1: structuredClone(f.geometry.trips.TripB) }, trips: { TripA: '0', TripB: '1' } };
+}
+describe('compact version 2 geometry', () => {
+  it('stores a shape shared by many shape ids once and one path for trips with the same stops', () => {
+    const f = fixture(), input = files();
+    input['trips.txt'] = input['trips.txt'].replace('TripB,Synthetic,0,ShapeA', 'TripB,Synthetic,0,ShapeCopy');
+    input['shapes.txt'] += input['shapes.txt'].split('\n').slice(1).filter(Boolean).map(l => l.replace('ShapeA', 'ShapeCopy')).join('\n') + '\n';
+    const g = buildRouteGeometry(input, f.ds, SHA);
+    expect(g.v).toBe(2); expect(Object.keys(g.shapes)).toEqual(['ShapeA']);
+    expect(Object.keys(g.paths)).toEqual(['0']); expect(g.trips).toEqual({ TripA: '0', TripB: '0' });
+    const parsed = parseRouteGeometry(g, f.ds);
+    expect(parsed.trips.TripB).toEqual({ shapeId: 'ShapeA', stopIds: ['A', 'B', 'C'], stopMeters: g.paths['0'].stopMeters });
+  });
+  it('reads version 2 into the same distances as version 1', () => {
+    const f = fixture(), v1 = evaluate(f)!;
+    f.geometry = parseRouteGeometry(compact(f), f.ds);
+    expect(evaluate(f)).toEqual(v1);
+  });
+  it.each(['missing-path', 'stop-order', 'bad-path', 'too-many-trips', 'too-many-points', 'no-paths'] as const)('rejects version 2: %s', kind => {
+    const f = fixture(), raw = compact(f);
+    if (kind === 'missing-path') raw.trips.TripB = '7';
+    if (kind === 'stop-order') { raw.paths[1].stopIds.reverse(); raw.paths[1].stopMeters = [0, AB, AB + 3 * BC]; }
+    if (kind === 'bad-path') raw.paths[1].stopMeters = [0, 0, 999999];
+    if (kind === 'too-many-trips') for (let i = 0; i <= 20_000; i++) raw.trips[`Extra${i}`] = '0';
+    if (kind === 'too-many-points') raw.shapes.ShapeA.points = Array.from({ length: 100_001 }, (_, i) => [A.lat, A.lon, i]);
+    if (kind === 'no-paths') delete raw.paths;
+    expect(() => parseRouteGeometry(raw, f.ds)).toThrow();
+  });
+  it('accepts more than the version 1 point cap in version 2', () => {
+    const f = fixture(), raw = compact(f), end = AB + BC, n = 60_000;
+    // A to B, then B to C, each in n / 2 even steps, so the stops still sit on the line at the same meters.
+    const half = n / 2, leg = (from: typeof A, to: typeof A, start: number, length: number) => Array.from({ length: half }, (_, i) => {
+      const t = i / (half - 1); return [from.lat + (to.lat - from.lat) * t, from.lon + (to.lon - from.lon) * t, start + length * t]; });
+    raw.shapes.ShapeA.points = [...leg(A, B, 0, AB), ...leg(B, C, AB, BC)];
+    expect(raw.shapes.ShapeA.points.at(-1)[2]).toBeCloseTo(end, 6);
+    expect(() => parseRouteGeometry(raw, f.ds)).not.toThrow();
+  });
+  it('serves the checked compact file unchanged', async () => {
+    const f = fixture(), raw = compact(f);
+    const env = { FEED: { idFromName: vi.fn(), get: vi.fn() }, NJT_API_USERNAME: 'unused', NJT_API_PASSWORD: 'unused' };
+    const response = await createRouter(f.ds, raw).fetch(new Request(`https://dale-live.test.workers.dev/v1/geometry?feedVersion=${VERSION}`), env);
+    expect(response.status).toBe(200); expect(await response.text()).toBe(JSON.stringify(raw));
   });
 });

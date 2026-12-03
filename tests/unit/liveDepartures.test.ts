@@ -22,6 +22,15 @@ describe('exact stop-specific upcoming arrivals', () => {
     const noGps = { ...b, vehicles: { state: 'unavailable' as const } };
     expect(departureEvidence(noGps, item, NOW).kind).toBe('live');
   });
+  it('a stale copy of a trip update next to a fresh one does not make the trip ambiguous or hide its GPS (Neon DEEP Nov 26)', () => {
+    const u = updates(), fresh = u.updates[0]!;
+    u.updates.push({ ...fresh, observedAt: NOW - 10 * 60_000, cancelled: true });
+    const item = summarizeDepartures(ds, [q], positions(), u, NOW)[0]!;
+    expect(item.problem).toBeUndefined();
+    expect(item.gps).toBeDefined();
+    expect(item.cancelledAt).toBeUndefined();
+    expect(item.updatedAt).toBe(fresh.observedAt);
+  });
   it('uses an explicit street-stop arrival when no departure is available, but never treats PABT staging as a departure', () => {
     const u = updates({ stopTimeUpdate: [{ stopId: '2', arrival: { time: NOW / 1000 + 300 } }] });
     const b = { ...batch(), items: summarizeDepartures(ds, [q], positions(), u, NOW) };
@@ -82,12 +91,21 @@ describe('exact stop-specific upcoming arrivals', () => {
     expect(departureEvidence(duplicates, duplicates.items[0], NOW).kind).toBe('ambiguous');
   });
   it('explains an actually observed unresolved trip date without inferring today', () => {
-    // 2:20 AM: outside every active day's window for the 7:00 AM trip, so no date fits.
-    const v = normalize(binaryFeed([{ id: 'v', vehicle: vehicle({ trip: { tripId: 'T1', routeId: '10' }, timestamp: NOW / 1000 - 5 * 3600 }) }]), 'vehicles', NOW);
+    // A fresh report at 2:20 AM: outside every active day's window for the 7:00 AM trip, so no date fits.
+    const early = NOW - 5 * 3600_000 + 5_000;
+    const v = normalize(binaryFeed([{ id: 'v', vehicle: vehicle({ trip: { tripId: 'T1', routeId: '10' }, timestamp: NOW / 1000 - 5 * 3600 }) }], { timestamp: NOW / 1000 - 5 * 3600 }), 'vehicles', early);
     expect(v.observations).toEqual([]);
     expect(v.unresolvedDateTrips).toEqual(['T1']);
     const u = { ...updates(), updates: [] }, b = { ...batch(), items: summarizeDepartures(ds,[q], v, u, NOW) };
     expect(departureEvidence(b, b.items[0], NOW).kind).toBe('date-unknown');
+    // The same report read five hours later is too old to be live, so it no longer hides the trip as date-unknown (CodeRabbit, #323).
+    expect(normalize(binaryFeed([{ id: 'v', vehicle: vehicle({ trip: { tripId: 'T1', routeId: '10' }, timestamp: NOW / 1000 - 5 * 3600 }) }]), 'vehicles', NOW).unresolvedDateTrips).toEqual([]);
+    // A report dated hours ahead of the clock is rejected as a position, so it never hides the trip as date-unknown either (Neon Nov28 f, #323).
+    expect(normalize(binaryFeed([{ id: 'v', vehicle: vehicle({ trip: { tripId: 'T1', routeId: '10' }, timestamp: NOW / 1000 + 5 * 3600 }) }]), 'vehicles', NOW).unresolvedDateTrips).toEqual([]);
+    // An undated cancellation ten minutes old in a fresh feed does not hide the trip either; a fresh one still does (Greptile, #323).
+    const cancel = (ageS: number) => normalize(binaryFeed([{ id: 'u', tripUpdate: update({ trip: { tripId: 'T1', routeId: '10', scheduleRelationship: 3 }, timestamp: NOW / 1000 - ageS }) }]), 'updates', NOW).unresolvedDateTrips;
+    expect(cancel(600)).toEqual([]);
+    expect(cancel(30)).toEqual(['T1']);
   });
   it('rejects incompatible/malformed/misbound response fields before rendering', () => {
     const b = batch();
@@ -154,5 +172,33 @@ describe('bounded coalesced GPS distance evidence', () => {
       { ...v, observations: [point, { ...point, vehicleId: 'another' }] },
       { ...v, unresolvedDateTrips: [q.tripId] },
     ]) expect(summarizeDepartures(ds, [q], bad, updates(), NOW)[0]?.gps).toBeUndefined();
+  });
+});
+
+describe('Port Authority gate page', () => {
+  it('serves the saved board rows with source and age, filters by route, never asks NJ Transit, and rejects odd queries', async () => {
+    const rows = [{ route: '166', header: '166 CRESSKILL', sched: '11/04/2026 03:35:00 AM', gate: '80', status: 'in 4 mins' },
+      { route: '165', header: '165 WESTWOOD', sched: '11/04/2026 03:50:00 AM', gate: '', status: '' }];
+    const saved = new Map<string, unknown>([['state-v1', { authAt: 0, pollAt: 0 }], ['pabt-v1', { at: NOW - 90_000, rows, total: 2, truncated: false }]]), calls: string[] = [];
+    const ctx = { storage: { get: async <T,>(key: string) => saved.get(key) as T | undefined, put: async (key: string, value: unknown) => { saved.set(key, value); } }, blockConcurrencyWhile: async <T,>(f: () => Promise<T>) => f() };
+    const net = (async (url: RequestInfo | URL) => { calls.push(String(url)); throw new Error('no network'); }) as typeof fetch;
+    const Feed = createFeedClass(ds, net, () => NOW), env = { NJT_API_USERNAME: 'synthetic', NJT_API_PASSWORD: 'synthetic', FEED: { idFromName: () => 'one', get: () => object } }, object = new Feed(ctx, env), router = createRouter(ds);
+    const base = 'https://dale-live.test.workers.dev/v1/pabt-gates';
+    const answer = await router.fetch(new Request(`${base}?route=166`), env);
+    expect(answer.status).toBe(200);
+    expect(answer.headers.get('cache-control')).toBe('no-store');
+    expect(await answer.json()).toMatchObject({ v: 1, stop: 'PABT', savedAt: NOW - 90_000, ageSeconds: 90, boardRows: 2, truncated: false, rows: [rows[0]], noteEs: expect.stringContaining('Puertas') });
+    expect(((await (await router.fetch(new Request(base), env)).json()) as { rows: unknown[] }).rows).toHaveLength(2);
+    for (const query of ['?route=166;x', '?route=166&route=165', '?stop=PABT', '?route=toolongroute']) expect((await router.fetch(new Request(base + query), env)).status).toBe(400);
+    expect(calls).toEqual([]);
+  });
+  it('before any board is saved it says so plainly instead of guessing', async () => {
+    const saved = new Map<string, unknown>();
+    const ctx = { storage: { get: async <T,>(key: string) => saved.get(key) as T | undefined, put: async (key: string, value: unknown) => { saved.set(key, value); } }, blockConcurrencyWhile: async <T,>(f: () => Promise<T>) => f() };
+    const net = (async () => { throw new Error('no network'); }) as typeof fetch;
+    const Feed = createFeedClass(ds, net, () => NOW), env = { NJT_API_USERNAME: 'synthetic', NJT_API_PASSWORD: 'synthetic', FEED: { idFromName: () => 'one', get: () => object } }, object = new Feed(ctx, env), router = createRouter(ds);
+    const answer = await router.fetch(new Request('https://dale-live.test.workers.dev/v1/pabt-gates?route=166'), env);
+    expect(answer.status).toBe(200);
+    expect(await answer.json()).toMatchObject({ savedAt: null, ageSeconds: null, boardRows: null, rows: [] });
   });
 });

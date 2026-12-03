@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { test, expect, type Page } from '@playwright/test';
+import { openMoreDetails } from '../helpers/moreDetails';
 import { liveDataset, NOW } from '../helpers/liveBus';
 import { LIVE_SOURCE, type LiveBusSnapshot } from '../../src/domain/liveBus';
 
@@ -217,11 +218,15 @@ test('manual destination confirmation has its own source and is distinct from en
 
 for (const cancelled of [false, true]) test(`same-packet ${cancelled ? 'cancellation' : 'destination skip'} blocks stopped-at arrival confirmation`, async ({ page }) => {
   let body = packet(); await setup(page, () => body);
+  // Board first: arrival confirmation is for a rider on the bus. A rider only watching would see
+  // "The bus already passed" instead, where the arrival box is hidden (chase step 2).
+  await page.getByRole('button', { name: 'I’m waiting at this stop', exact: true }).click();
+  await page.getByRole('button', { name: 'Bus arrived', exact: true }).click(); await page.getByRole('button', { name: 'I boarded', exact: true }).click();
   const stop = liveDataset.stops.find(s => s.id === '3')!, at = NOW + 31000;
   body = packet(at, { observations: [{ tripInstanceId: 'T1@20261104', vehicleId: 'bus-A', observedAt: at - 15000, lat: stop.lat!, lon: stop.lon!, stopCall: { stopId: '3', stopIndex: 2, status: 'stopped_at' } }],
     ...(cancelled ? { cancelledAt: at - 20000 } : { skippedStops: [2] }) });
   await page.clock.fastForward(31000);
-  await expect(page.locator('.destination-arrival')).toContainText('Arrival not confirmed');
+  await expect(page.getByRole('dialog').locator('.destination-arrival')).toContainText('Arrival not confirmed');
   expect(await page.evaluate(() => localStorage.getItem('arriba.arrival.v1.g2'))).toBeNull();
 });
 
@@ -233,7 +238,11 @@ test('tracker opens close to bus, keeps manual overview, and offers transit geog
   const stop = liveDataset.stops.find(s => s.id === '2')!;
   const body = packet(); body.observations[0] = { ...body.observations[0]!, lat: stop.lat!, lon: stop.lon! };
   await setup(page, () => body);
-  await expect(page.locator('.earlier-buses')).toContainText('No earlier buses confirmed');
+  await expect(page.locator('.waiting-map .map-views .route-map canvas')).toBeVisible({ timeout: 15000 });
+  // Only timetable rows have left so far: the Just left button shows them, never as live.
+  await openMoreDetails(page);
+  await expect(page.locator('.just-left')).toContainText('Just left');
+  await expect(page.locator('.just-left')).not.toContainText('left your stop');
   const wrapper = page.locator('.waiting-map .map-views'), map = wrapper.locator('.route-map');
   await expect(map.locator('canvas')).toBeVisible({ timeout: 15000 }).catch(error => { throw new Error(String(error) + '\nMap diagnostics: ' + errors.join(' | ')); }); await expect(map).toHaveAttribute('data-camera', 'bus');
   await wrapper.getByRole('button', { name: 'Whole route', exact: true }).click(); await expect(map).toHaveAttribute('data-camera', 'route');

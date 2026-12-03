@@ -13,6 +13,7 @@ import { FavoriteCommutePicker, type CommutePickEnd } from './CommutePicker';
 import { SignText } from './SignText';
 import { useFitWords } from './useFitWords';
 import { DepartureTimes } from './DepartureTimes';
+import { versionPill } from './versionPill';
 import { ARRIVAL_KEY, observedDestinationArrival, readLastArrival, saveLastArrival } from '../domain/destinationArrival';
 import { ArrivalResult } from './DestinationArrival';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
@@ -23,7 +24,7 @@ import { addFavorite, favoriteLeg, isGeneratedFavoriteLabel, loadFavorites, move
 import { ARRIVE_BY_WINDOW_MS, arriveByDeadline, arriveByPick, canWalkTo, earliestArrival, leaveAdvice, MAX_CUSHION_MIN, MAX_WALK_MIN, type LeaveOption, type LeavePlan } from '../domain/leaveBy';
 import { nextExpress } from '../domain/nextExpress';
 import { fareBetween } from '../domain/fare';
-import { dropIndex, samePlace } from '../domain/place';
+import { alightableIndex, dropIndex, samePlace } from '../domain/place';
 import { gateFor, type GateAnswer, type GatePosting } from '../domain/gate';
 import { isNjtHoliday } from '../domain/holidays';
 import { createBusSession, reduceBusSession, type BusSession, type BusSessionEvent } from '../domain/busLock';
@@ -40,7 +41,7 @@ import { StopChoice } from './StopChoice';
 import { StopSign } from './StopSign';
 import { TourGuide } from './TourGuide';
 import { NearMe } from './NearMe';
-import { ArrowRight, BetaPill, BusIcon, RescueIcon, DirectionPanel, FilterIcon, Pin, GuidanceBanner, MinutesTile, StatusPill, TabBar, type DirectionChoice, type Tab } from './Dashboard';
+import { ArrowRight, BetaPill, GpsSign, BusIcon, RescueIcon, DirectionPanel, FilterIcon, Pin, GuidanceBanner, MinutesTile, StatusPill, TabBar, type DirectionChoice, type Tab } from './Dashboard';
 import { HomeConnection } from './HomeConnection';
 import { stopLabel } from './StripMap';
 import type { VehicleObservation } from '../domain/lock';
@@ -52,7 +53,11 @@ import { TicketGuide } from './TicketGuide';
 import { DEFAULT_SKIN, HOUSEHOLD_LOOK, SKINS, SkinBackdrop, type Skin } from './SkinBackdrop';
 import { BusLockPanel } from './BusLockPanel';
 import { HowSure } from './HowSure';
-import { EarlierBuses } from './EarlierBuses';
+import { BusCheck } from './BusCheck';
+import { busCheckStrings } from './busCheckStrings';
+import { EarlierBuses, EarlierBusList, type EarlierSelection } from './EarlierBuses';
+import { FollowBus, FollowStops, type FollowOrigin } from './FollowBus';
+import type { EarlierBus } from '../domain/earlierBuses';
 import { liveApiUrl } from '../domain/liveBus';
 import { loadLiveSchedule } from '../data/liveSchedule';
 import { useLiveBus } from './useLiveBus';
@@ -71,7 +76,7 @@ import { useLockedRideAlerts } from './lockedRideAlerts';
 type Theme = 'system' | 'light' | 'dark';
 interface Settings { lang: Lang; theme: Theme; count: 3 | 5; skin: Skin; liveMotion: boolean; bilingualButtons: boolean; rotateSlogans: boolean }
 interface Leg { fromStopId: string; toStopId: string; routeIds: string[] }
-interface ActiveLock { dep: Departure; leg: Leg; session: BusSession }
+interface ActiveLock { dep: Departure; leg: Leg; session: BusSession; origin?: FollowOrigin }
 type Screen =
   | { name: 'home' }
   | { name: 'search'; nearMe?: boolean }
@@ -80,6 +85,8 @@ type Screen =
   | { name: 'commute'; favoriteId: string; reversed: boolean; end: CommutePickEnd; level: 'city' | 'stop' }
   | { name: 'timetable'; leg: Leg; title: string; date?: string }
   | { name: 'departure'; dep: Departure; leg: Leg }
+  | { name: 'earlier'; selection: EarlierSelection }
+  | { name: 'locked-trip'; sessionId: string; dep: Departure; leg: Leg }
   | { name: 'settings' }
   | { name: 'guide' }
   | { name: 'penn'; railOnly?: boolean }
@@ -87,7 +94,7 @@ type Screen =
   | { name: 'rescue'; fromStopId: string; homeStopId: string; usualRouteId?: string; label: 'home' | 'other' };
 
 const rawStore = (() => { try { return window.localStorage; } catch { return undefined; } })();
-const LIVE_API = liveApiUrl(import.meta.env.VITE_LIVE_API_URL);
+const LIVE_API = liveApiUrl(import.meta.env.VITE_LIVE_API_URL, import.meta.env.DEV);
 const sourceParams = new URLSearchParams(location.search);
 // Owner decision 2026-11-12: NJ Transit's official schedule from Dale's private server is the default
 // wherever that server is configured. The printed timetable stays one tap away and is remembered once chosen.
@@ -347,6 +354,14 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
   // A short history: Back returns to the screen the rider came from; going home starts over.
   const [stack, setStack] = useState<Screen[]>([{ name: 'home' }]);
   const screen = stack[stack.length - 1]!;
+  const justLeftFocus = useRef<{ screen: Screen; index: number } | undefined>(undefined);
+  useEffect(() => {
+    const target = justLeftFocus.current;
+    if (target?.screen === screen) {
+      document.querySelectorAll<HTMLButtonElement>('.just-left')[target.index]?.focus({ preventScroll: true });
+      justLeftFocus.current = undefined;
+    }
+  }, [screen]);
   const pickerFocus = useRef<{ favoriteId: string; end: CommutePickEnd; level: 'city' | 'stop' } | undefined>(undefined);
   useEffect(() => {
     if (screen.name !== 'home' || !pickerFocus.current) return;
@@ -404,15 +419,27 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
   useEffect(() => { setResumable(loadLock<Leg>(store, ds, now)); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // An offer left on screen expires like a saved lock does (and is cleared from the phone then).
   useEffect(() => { if (resumable && !loadLock<Leg>(store, ds, now)) setResumable(undefined); }, [now]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (activeLock) saveLock(store, ds, activeLock, now); }, [activeLock]); // eslint-disable-line react-hooks/exhaustive-deps
-  const lockOnScreen = screen.name === 'departure' && activeLock?.dep.tripInstanceId === screen.dep.tripInstanceId && activeLock.dep.stopIndex === screen.dep.stopIndex;
-  const lockEvent = (event: BusSessionEvent) => setActiveLock((current) => current ? { ...current, session: reduceBusSession(current.session, event) } : current);
+  useEffect(() => {
+    if (activeLock) saveLock(store, ds, activeLock.session.phase === 'following' ? undefined : activeLock, now);
+  }, [activeLock]); // eslint-disable-line react-hooks/exhaustive-deps
+  const following = activeLock?.session.phase === 'following';
+  const chaseOnScreen = screen.name === 'locked-trip' && screen.sessionId === activeLock?.session.id;
+  const followOnScreen = following && chaseOnScreen;
+  const departureScreen = screen.name === 'departure' ? screen
+    : screen.name === 'locked-trip' && !followOnScreen ? (chaseOnScreen ? activeLock : screen) : undefined;
+  const lockOnScreen = !following && !!departureScreen && activeLock?.dep.tripInstanceId === departureScreen.dep.tripInstanceId
+    && activeLock.dep.stopIndex === departureScreen.dep.stopIndex;
+  const lockEvent = (event: BusSessionEvent) => setActiveLock((current) => {
+    if (!current) return current;
+    const session = reduceBusSession(current.session, event);
+    return session === current.session ? current : { ...current, session };
+  });
   const [lastArrival, setLastArrival] = useState(() => ds.meta.demo ? undefined : readLastArrival(store, Date.now()));
   const savedArrival = useRef('');
   // Runs after the complete feed packet (including cancellations/skips) has updated the session.
   useEffect(() => {
     setActiveLock(current => {
-      if (!current) return current;
+      if (!current || current.session.phase === 'following') return current;
       const index = dropIndex(ds, current.dep.pattern, current.leg.toStopId, current.dep.stopIndex + 1);
       const arrival = observedDestinationArrival(ds, current.session, index, lockNow);
       return arrival ? { ...current, session: reduceBusSession(current.session, { type: 'destination_arrival', arrival, now: lockNow }) } : current;
@@ -456,7 +483,56 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
       : screen.name === 'departure' || screen.name === 'boarding' ? hasPabt(screen.dep.pattern.stopIds[screen.dep.stopIndex]!)
         : screen.name === 'rescue' ? hasPabt(screen.fromStopId) : false, [screen, favorites, reversedIds, ds, now]);
   const liveGatePostings = useLiveGates(ds, LIVE_API, gateDemand);
-  const ctx: Ctx = { ds, tz, now, t, lang: settings.lang, stopName, fromCache, savedAt, gates: liveGatePostings };
+  const openEarlier: Ctx['openEarlier'] = (selection, button) => {
+    justLeftFocus.current = { screen, index: Array.from(document.querySelectorAll('.just-left')).indexOf(button) };
+    setScreen({ name: 'earlier', selection });
+  };
+  // startFollowing is declared below; the arrow only runs on a click, after it exists.
+  const ctx: Ctx = { ds, tz, now, t, lang: settings.lang, stopName, fromCache, savedAt, gates: liveGatePostings, openEarlier,
+    chaseEarlier: activeLock ? undefined : (dep, bus, selection) => startFollowing(dep, bus, selection) };
+
+  const unlock = () => {
+    setActiveLock(undefined);
+    if (!ds.meta.demo) forgetLock(store);
+    setDemoAdvanceMs(0);
+  };
+  const startFollowing = (dep: Departure, bus: EarlierBus, selection: EarlierSelection) => {
+    if (activeLock) return;
+    const fromStopId = dep.pattern.stopIds[dep.stopIndex]!;
+    const toStopId = selection.toStop ?? dep.pattern.stopIds[dep.pattern.stopIds.length - 1]!;
+    const session = createBusSession({ ...dep, stopIndex: null }, lockNow, undefined, ds);
+    setResumable(undefined);
+    const leg = { fromStopId, toStopId, routeIds: [dep.route.id] };
+    setActiveLock({ dep, leg, session, origin: { index: dep.stopIndex, bus } });
+    setScreen({ name: 'locked-trip', sessionId: session.id, dep, leg });
+  };
+  const chooseStop = (dep: Departure) => {
+    if (!activeLock) return;
+    // Waiting at or past the rider's destination is refused, never turned into a ride to the last stop (Greptile, #348).
+    if (alightableIndex(ds, dep.pattern, activeLock.leg.toStopId, dep.stopIndex + 1) <= dep.stopIndex) return;
+    const id = activeLock.session.id;
+    setActiveLock(current => {
+      if (current?.session.id !== id) return current;
+      const { toStopId, routeIds } = current.leg;
+      const destination = alightableIndex(ds, dep.pattern, toStopId, dep.stopIndex + 1);
+      if (destination <= dep.stopIndex) return current;
+      const session = reduceBusSession(current.session, { type: 'choose_stop', departure: dep, now: lockNow });
+      if (session === current.session) return current;
+      const leg = { fromStopId: dep.pattern.stopIds[dep.stopIndex]!, toStopId: dep.pattern.stopIds[destination]!, routeIds };
+      // A previous destination result is still on the phone, but must not read as arrival at the new destination.
+      const nextSession = session.destinationArrival && session.destinationArrival.stopIndex !== destination
+        ? { ...session, destinationArrival: undefined } : session;
+      return { ...current, dep, leg, session: nextSession };
+    });
+    if (!chaseOnScreen) updateTop({ name: 'locked-trip', sessionId: id, dep: activeLock.dep, leg: activeLock.leg });
+  };
+  const justFollow = () => {
+    if (!activeLock) return;
+    lockEvent({ type: 'follow', now: lockNow });
+    if (!chaseOnScreen) updateTop({ name: 'locked-trip', sessionId: activeLock.session.id, dep: activeLock.dep, leg: activeLock.leg });
+  };
+  const followProps = activeLock && { ds, dep: activeLock.dep, session: activeLock.session, origin: activeLock.origin,
+    lang: settings.lang, now: lockNow, live: liveBus, toStopId: activeLock.leg.toStopId, onChooseStop: chooseStop };
 
   const toolbar = <div className="home-toolbar"><TravelModeSelector
     mode={screen.name === 'penn' ? 'train' : 'bus'} t={t} onChange={(mode) => {
@@ -478,9 +554,10 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
             <button className="icon-btn" onClick={back} aria-label={t.back}>‹</button>
           ) : null}
           {/* The Household mock-up's Beta pill; the other styles keep their own header with the build stamp. */}
-          {settings.skin === 'household' && (screen.name === 'home' || screen.name === 'penn') && <BetaPill t={t} title={versionLine(t, settings.lang, tz)} />}
+          {settings.skin === 'household' && (screen.name === 'home' || screen.name === 'penn') && <BetaPill label={versionPill(settings.lang, tz)} title={versionLine(t, settings.lang, tz)} />}
         </span>
       </AppHeader>
+      {SIM_GPS && <div className="sim-gps" role="note" aria-label={t.gpsSimulated}><GpsSign /> <span aria-hidden="true">{t.gpsSimulated.split(" ")[1]}</span></div>}
       {ds.meta.demo && <div className="demo-banner" role="note">{t.demoBanner}{demoInAddress() && <> <a className="link demo-leave" href={leaveDemoHref()}>{t.leaveDemo}</a></>}</div>}
       <FeedStatus ctx={ctx} />
       {ds.meta.transcribed && isNjtHoliday(localYmd(now, tz)) && <p className="status-line" data-level="warn" role="note">{t.holidayToday}</p>}
@@ -493,9 +570,10 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
             <button onClick={() => { forgetLock(store); setResumable(undefined); }}>{t.busLock.resumeNo}</button>
           </div>
         </aside>}
-        {activeLock && !lockOnScreen && <aside className="lock-return">
-          <button className="primary wide" onClick={() => setScreen({ name: 'departure', dep: activeLock.dep, leg: activeLock.leg })}>
-            {t.busLock.resume} · {routeLabel(activeLock.dep.route.shortName, t.gateTurnpikeExpress)} · {formatTime12(activeLock.dep.departs, tz, settings.lang)}
+        {activeLock && !lockOnScreen && !followOnScreen && <aside className="lock-return">
+          <button className="primary wide" onClick={() => setScreen(following
+            ? { name: 'locked-trip', sessionId: activeLock.session.id, dep: activeLock.dep, leg: activeLock.leg } : { name: 'departure', dep: activeLock.dep, leg: activeLock.leg })}>
+            {following ? t.earlierBuses.viewBus : `${t.busLock.resume} · ${routeLabel(activeLock.dep.route.shortName, t.gateTurnpikeExpress)} · ${formatTime12(activeLock.dep.departs, tz, settings.lang)}`}
           </button>
         </aside>}
         {liveBus && activeLock && lockOnScreen && <LiveBusStatus ds={ds} state={liveBus.state} hasStopChanges={!!activeLock.session.stopChanges?.indices.length} skippedKnown={activeLock.session.stopChanges?.indices.includes(activeLock.dep.stopIndex)} lockStatus={activeLock.session.lock.status} lockVehicleId={activeLock.session.lock.vehicleId} snapshot={liveBus.snapshot} dep={activeLock.dep} now={lockNow} t={t} lang={settings.lang} tz={tz} />}
@@ -547,19 +625,29 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
           <Timetable ctx={ctx} leg={screen.leg} title={screen.title} date={screen.date} onDate={(date) => updateTop({ ...screen, date })}
             onDeparture={(dep) => setScreen({ name: 'departure', dep, leg: screen.leg })} />
         )}
-        {screen.name === 'departure' && (
-          <DepartureDetail ctx={ctx} dep={screen.dep} leg={screen.leg} pastReports={pastReports}
+        {screen.name === 'earlier' && <EarlierBusList {...screen.selection} ds={ds} lang={settings.lang} now={now} api={LIVE_API}
+          session={activeLock?.session} onSelect={(dep, bus) => startFollowing(dep, bus, screen.selection)} />}
+        {followOnScreen && followProps && <FollowBus {...followProps} onEvent={lockEvent} onUnlock={() => { unlock(); back(); }} />}
+        {departureScreen && (
+          <DepartureDetail key={`${departureScreen.dep.tripInstanceId}/${departureScreen.dep.stopIndex}`} ctx={ctx} dep={departureScreen.dep} leg={departureScreen.leg} pastReports={pastReports}
             busSession={lockOnScreen ? activeLock?.session : undefined} anotherLock={!!activeLock && !lockOnScreen}
+            followControls={lockOnScreen && followProps && ['waiting', 'passed'].includes(followProps.session.phase) ? <>
+              {followProps.session.phase === 'passed' && <FollowStops {...followProps} />}
+              <button type="button" className="chase-follow" onClick={justFollow}><ButtonLabel translate={other => other.earlierBuses.justFollow}>{t.earlierBuses.justFollow}</ButtonLabel></button>
+            </> : undefined}
             lockNow={lockNow} keepAwake={keepAwake} onKeepAwake={setKeepAwake} onLockEvent={lockEvent}
             onAdvanceDemo={(minutes) => { if (ds.meta.demo) setDemoAdvanceMs((value) => value + minutes * 60_000); }}
-            onLock={() => { if (!activeLock) { setResumable(undefined); setActiveLock({ dep: screen.dep, leg: screen.leg, session: createBusSession(screen.dep, lockNow) }); } }}
+            onLock={() => { if (!activeLock) { setResumable(undefined); setActiveLock({ dep: departureScreen.dep, leg: departureScreen.leg, session: createBusSession(departureScreen.dep, lockNow, undefined, ds) }); } }}
             onReturn={(dep, leg) => setScreen({ name: 'departure', dep, leg })}
             onPenn={() => setScreen({ name: 'penn' })}
-            onBoarding={() => setScreen({ name: 'boarding', dep: screen.dep, leg: screen.leg })}
+            onBoarding={() => setScreen({ name: 'boarding', dep: departureScreen.dep, leg: departureScreen.leg })}
             onOpenBackup={(o) => setScreen({ name: 'departure', dep: o.dep, leg: { fromStopId: o.boardStopId, toStopId: o.alightStopId, routeIds: [] } })}
-            onRescue={() => setScreen({ name: 'rescue', fromStopId: screen.leg.fromStopId, homeStopId: screen.leg.toStopId, usualRouteId: screen.dep.route.id,
-              label: ds.stops.find((s) => s.id === screen.leg.toStopId)?.terminal ? 'other' : 'home' })}
-            onUnlock={() => { setActiveLock(undefined); if (!ds.meta.demo) forgetLock(store); setDemoAdvanceMs(0); }} />
+            onRescue={() => setScreen({ name: 'rescue', fromStopId: departureScreen.leg.fromStopId, homeStopId: departureScreen.leg.toStopId, usualRouteId: departureScreen.dep.route.id,
+              label: ds.stops.find((s) => s.id === departureScreen.leg.toStopId)?.terminal ? 'other' : 'home' })}
+            onUnlock={() => {
+              unlock();
+              if (chaseOnScreen) updateTop({ name: 'departure', dep: departureScreen.dep, leg: departureScreen.leg });
+            }} />
         )}
         {screen.name === 'settings' && <SettingsScreen ctx={ctx} settings={settings} setSettings={setSettings} onGuide={() => setScreen({ name: 'guide' })}
           historyCount={pastReports.length} onClearHistory={() => { const ok = clearHistory(store, Math.min(lockNow, Date.now())); if (ok) setPastReports([]); return ok; }} />}
@@ -595,7 +683,8 @@ const money = (c: { min: number; max: number }) => {
   return c.min === c.max ? d(c.min) : `${d(c.min)}–${d(c.max)}`;
 };
 
-interface Ctx { gates: GatePosting[]; ds: Dataset; tz: string; now: number; t: Strings; lang: Lang; stopName: (id: string) => string; fromCache?: boolean | undefined; savedAt?: number | undefined }
+interface Ctx { gates: GatePosting[]; ds: Dataset; tz: string; now: number; t: Strings; lang: Lang; stopName: (id: string) => string; fromCache?: boolean | undefined; savedAt?: number | undefined; openEarlier: (selection: EarlierSelection, button: HTMLButtonElement) => void;
+  chaseEarlier?: ((dep: Departure, bus: EarlierBus, selection: EarlierSelection) => void) | undefined }
 
 /** Offline state and schedule validity, so a stale or expired feed is never mistaken for "no buses". */
 function FeedStatus({ ctx }: { ctx: Ctx }) {
@@ -637,6 +726,8 @@ function TimeText({ ctx, at, estimated }: { ctx: Ctx; at: number; estimated: boo
 }
 
 /** True when the rider asked for the demo in the address (not when it is shown because no schedule is published). */
+/** ?simgps in the address: a test switch that shows the GPS sign on every board, always labeled simulated. */
+const SIM_GPS = typeof location !== 'undefined' && new URLSearchParams(location.search).has('simgps');
 const demoInAddress = () => location.search.slice(1).split('&').some((p) => p === 'demo' || p.startsWith('demo='));
 
 /** The same address without `?demo`, so the rider gets the real schedule back. */
@@ -884,7 +975,7 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, evidence, distance,
           <DepartureTimes evidence={live ?? { kind: 'unavailable' }} boarding={d.departs} boardingEstimated={d.estimated} arrival={arr} destination={arrivalPlace} t={t}
             time={(at, estimated) => <><TimeText ctx={ctx} at={at} estimated={estimated} />{localYmd(at, ctx.tz) !== localYmd(now, ctx.tz) && <span className="dep-date">{fmtYmd(localYmd(at, ctx.tz), ctx.lang)}</span>}</>} />
           <RouteDistance value={distance(d)} lang={ctx.lang} now={now} />
-          {!live && soonest?.index === i && <span className="tag tag-first">{t.leave.arrivesFirst}</span>}
+          {!live && soonest?.index === i && <span className="tag tag-first">{t.leave.arrivesFirst(to?.terminal === 'PABT' ? t.leave.newYork : to?.city ?? '')}</span>}
           {plan && !canWalkTo({ dep: { ...d, departs: shown } }, now, plan) && <span className="dep-toosoon">{t.leave.tooSoon}</span>}
           {(() => { const g = departureGate(ds, d, ctx.gates); return g && <span className="dep-gate" data-status={g.status}><GateText t={t} g={g} /></span>; })()}
         </span>
@@ -910,6 +1001,7 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, evidence, distance,
           <RouteBadge ds={ds} routeId={d.route.id} />
           <span className="dep-dest"><span className="dep-dest-main">{dest.main}</span>{dest.sub && <span className="dep-dest-sub">{dest.sub}</span>}</span>
           <span className="dep-right sr-only"><span className="dep-min">{minText}</span></span>
+          {!gone && (live?.gpsObservedAt !== undefined || SIM_GPS) && <GpsSign />}
         </span>
         <MinutesTile t={t} {...(gone ? {} : { minutes })} text={minText} />
         <span className="sr-only">. {live?.kind === 'live' ? t.dash.live : t.dash.scheduled}.</span>
@@ -917,7 +1009,7 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, evidence, distance,
           <DepartureTimes evidence={live ?? { kind: 'unavailable' }} boarding={d.departs} boardingEstimated={d.estimated} arrival={arr} destination={arrivalPlace} t={t}
             time={(at, estimated) => <><TimeText ctx={ctx} at={at} estimated={estimated} />{localYmd(at, ctx.tz) !== localYmd(now, ctx.tz) && <span className="dep-date">{fmtYmd(localYmd(at, ctx.tz), ctx.lang)}</span>}</>} />
           <RouteDistance value={distance(d)} lang={ctx.lang} now={now} />
-          {!live && soonest?.index === i && <span className="tag tag-first">{t.leave.arrivesFirst}</span>}
+          {!live && soonest?.index === i && <span className="tag tag-first">{t.leave.arrivesFirst(to?.terminal === 'PABT' ? t.leave.newYork : to?.city ?? '')}</span>}
           {plan && !canWalkTo({ dep: { ...d, departs: shown } }, now, plan) && <span className="dep-toosoon">{t.leave.tooSoon}</span>}
           {(() => { const g = departureGate(ds, d, ctx.gates); return g && <span className="dep-gate" data-status={g.status}><GateText t={t} g={g} /></span>; })()}
         </span>
@@ -1000,12 +1092,12 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, evidence, distance,
           </div>
           {!leg ? <p className="warn" role="alert">{t.noReturnStop}</p> : legGone ? <p className="warn" role="alert">{t.returnStopGone}</p> : deps.length === 0 ? <p className="muted">{t.noMoreToday}</p>
             : <ul className="deps dep-boards">{rows.map(boardItem)}</ul>}
+          {leg && !legGone && <EarlierBuses onOpen={ctx.openEarlier} onChase={ctx.chaseEarlier} ds={ds} stop={leg.fromStopId} toStop={leg.toStopId} routeIds={leg.routeIds} lang={ctx.lang} now={now} api={LIVE_API} />}
           {leg && !legGone && <button type="button" className="dash-fullday" onClick={() => onAllDay(leg, title)}><BusIcon /><span>{d.fullDay}</span><ArrowRight /></button>}
           {/* "Get me home" right under the buses, not deep in Your trip where it went unnoticed (#32 step 3). */}
           {leg && to && <button type="button" className="dash-fullday dash-rescue rescue-chip" onClick={() => onRescue(leg, to.terminal ? 'other' : 'home', leg.routeIds.length === 1 ? leg.routeIds[0] : undefined)}>
             <RescueIcon /><span><ButtonLabel translate={other => to.terminal ? other.rescue.otherWays : other.rescue.title}>{to.terminal ? t.rescue.otherWays : t.rescue.title}</ButtonLabel></span><ArrowRight /></button>}
         </section>
-        {leg && <EarlierBuses ds={ds} stop={leg.fromStopId} toStop={leg.toStopId} routeIds={leg.routeIds} lang={ctx.lang} now={now} api={LIVE_API} />}
         {leg && next && <HomeConnection ds={ds} t={t} lang={ctx.lang} now={now} dep={next.d} toStopId={leg.toStopId} gps={dash.gps(next.d, leg.toStopId)} onDetails={() => onDeparture(next.d, leg)} />}
         {dash.guidance}
         <section className="dash-panel dash-trip" aria-label={d.yourTrip}>
@@ -1035,8 +1127,8 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, evidence, distance,
               {rows.map(rowItem)}
             </ul>
           )}
+          {leg && !legGone && <EarlierBuses onOpen={ctx.openEarlier} onChase={ctx.chaseEarlier} ds={ds} stop={leg.fromStopId} toStop={leg.toStopId} routeIds={leg.routeIds} lang={ctx.lang} now={now} api={LIVE_API} />}
           {extras}
-          {leg && <EarlierBuses ds={ds} stop={leg.fromStopId} toStop={leg.toStopId} routeIds={leg.routeIds} lang={ctx.lang} now={now} api={LIVE_API} />}
           {leg && <div className="row-between card-foot">
             <button className="link" onClick={() => onAllDay(leg, title)}>{t.allDay} →</button>
             {deps.length > 0 && <span className="muted small tap-hint">{t.tapHint}</span>}
@@ -1143,9 +1235,9 @@ function RoutesStop({ ctx, fav, reversed, count, onReverse, onChangeStop, onDepa
           </div>
         </li>;
       })}</ul>}
+      <EarlierBuses onOpen={ctx.openEarlier} onChase={ctx.chaseEarlier} ds={ds} stop={leg.fromStopId} toStop={leg.toStopId} routeIds={shownRoutes} lang={ctx.lang} now={now} api={LIVE_API} />
       <button type="button" className="dash-fullday" onClick={() => onAllDay(leg, `${ctx.stopName(leg.fromStopId)} → ${place}`)}><BusIcon /><span>{r.fullDayFor(town)}</span><ArrowRight /></button>
     </section>
-    <EarlierBuses ds={ds} stop={leg.fromStopId} toStop={leg.toStopId} routeIds={shownRoutes} lang={ctx.lang} now={now} api={LIVE_API} />
     {next && <HomeConnection ds={ds} t={t} lang={ctx.lang} now={now} dep={next} toStopId={leg.toStopId} onDetails={() => onDeparture(next, leg)} />}
     <GuidanceBanner t={t} onOpen={onGuide} />
   </>;
@@ -1412,7 +1504,7 @@ const gateLine = (t: Strings, g: GateAnswer) =>
       : g.status === 'published' ? `${t.gatePublished(g.gate, g.door)} · ${t.gateRuleTag}`
         : t.gateUnknown;
 
-function DepartureDetail({ ctx, dep, leg, pastReports, busSession, anotherLock, lockNow, keepAwake, onKeepAwake, onLockEvent, onAdvanceDemo, onLock, onUnlock, onReturn, onRescue, onBoarding, onOpenBackup, onPenn }: {
+function DepartureDetail({ ctx, dep, leg, pastReports, busSession, anotherLock, lockNow, keepAwake, onKeepAwake, onLockEvent, onAdvanceDemo, onLock, onUnlock, onReturn, onRescue, onBoarding, onOpenBackup, onPenn, followControls }: {
   ctx: Ctx; dep: Departure; leg: Leg; pastReports: PastReport[]; busSession?: BusSession; anotherLock: boolean; lockNow: number;
   keepAwake: boolean; onKeepAwake: (value: boolean) => void; onLockEvent: (event: BusSessionEvent) => void;
   onAdvanceDemo: (minutes: number) => void; onLock: () => void; onUnlock: () => void;
@@ -1421,6 +1513,7 @@ function DepartureDetail({ ctx, dep, leg, pastReports, busSession, anotherLock, 
   onOpenBackup: (o: RescueOption) => void;
   onBoarding: () => void;
   onPenn: () => void;
+  followControls?: ReactNode;
 }) {
   const { ds, t, stopName } = ctx;
   const times = tripStopTimes(ds, dep);
@@ -1438,8 +1531,23 @@ function DepartureDetail({ ctx, dep, leg, pastReports, busSession, anotherLock, 
   // still shifts the rider's times, a change after getting off does not.
   const rideEnd = times[alightIndex > dep.stopIndex ? alightIndex : times.length - 1];
   const clockChange = rideEnd && times[0] ? clockChangeBetween(times[0].at, rideEnd.at, ctx.tz) : undefined;
+  // Bus check first (Jeff, Dec 2, 2026, mock-up v2); everything else waits under "More details".
+  const [more, setMore] = useState(false);
+  const bc = busCheckStrings[ctx.lang];
   return (
     <section>
+      <BusCheck ds={ds} dep={dep} toStopId={leg.toStopId} lang={ctx.lang} t={t} now={ctx.now} api={LIVE_API}
+        routeBadge={<RouteBadge ds={ds} routeId={dep.route.id} />} place={stopName(leg.toStopId)} stopName={stopName(dep.pattern.stopIds[dep.stopIndex]!)}
+        lock={busSession ? undefined : { another: anotherLock, onLock }} locked={!!busSession} lockedVehicleId={busSession?.lock.vehicleId} />
+      {alightNote && <p className="warn small" role="note">{alightNote}</p>}
+      {ds.meta.transcribed && isNjtHoliday(dep.serviceDate) && <p className="warn small" role="note">{t.holidayOn}</p>}
+      {clockChange && <p className="warn small" role="note">{clockChange === 'back' ? t.clockBackTrip : t.clockAheadTrip}</p>}
+      {busSession && <BusLockPanel ds={ds} session={busSession} alightIndex={alightIndex} now={lockNow} t={t} lang={ctx.lang}
+        keepAwake={keepAwake} onKeepAwake={onKeepAwake} onEvent={onLockEvent} onAdvanceDemo={onAdvanceDemo} onUnlock={onUnlock}
+        gateText={(o) => { const g = departureGate(ds, o.dep, ctx.gates); return g && gateLine(t, g); }}
+        badge={(routeId) => <RouteBadge ds={ds} routeId={routeId} />} onOpenBackup={onOpenBackup} onAlternatives={onRescue} onPenn={onPenn} followControls={followControls} />}
+      <button type="button" className="bus-check-more" aria-expanded={more} aria-controls="departure-more" onClick={() => setMore(!more)}>{more ? bc.less : bc.more}</button>
+      {more && <div id="departure-more">
       {/* A printed timetable gives no sign text, so a transcribed dataset's headsign is Dale's own route-and-destination label, not what the sign reads. */}
       <div className="sign" aria-label={`${ds.meta.transcribed ? t.routeAndDirection : t.checkSign}: ${routeHeadsign(dep.pattern.headsign, dep.route.shortName, t.gateTurnpikeExpress)}`}>
         <span className="sign-label">{ds.meta.transcribed ? t.routeAndDirection : t.checkSign}</span>
@@ -1447,28 +1555,22 @@ function DepartureDetail({ ctx, dep, leg, pastReports, busSession, anotherLock, 
       </div>
       {dep.pattern.variant && t.variantNotes[dep.pattern.variant] && <p className="muted small">{t.variantNotes[dep.pattern.variant]}</p>}
       {boardStop?.noteId && t.stopNotes[boardStop.noteId] && <p className="muted small" role="note">{t.stopNotes[boardStop.noteId]}</p>}
-      {alightNote && <p className="warn small" role="note">{alightNote}</p>}
-      {ds.meta.transcribed && isNjtHoliday(dep.serviceDate) && <p className="warn small" role="note">{t.holidayOn}</p>}
-      {clockChange && <p className="warn small" role="note">{clockChange === 'back' ? t.clockBackTrip : t.clockAheadTrip}</p>}
       {(() => {
         // Past rides only: today's ride (this lock) is shown in the panel, not here.
         const summary = summarize(ds, pastReports, dep, busSession?.id);
         const wd = weekdayIndex(dep.serviceDate);
         return summary && <PastReports summary={summary} dayType={wd === 5 ? 'saturday' : wd === 6 ? 'sunday' : 'weekday'} t={t} fmtDate={(d) => fmtYmd(d, ctx.lang)} />;
       })()}
-      {busSession && <BusLockPanel ds={ds} session={busSession} alightIndex={alightIndex} now={lockNow} t={t} lang={ctx.lang}
-        keepAwake={keepAwake} onKeepAwake={onKeepAwake} onEvent={onLockEvent} onAdvanceDemo={onAdvanceDemo} onUnlock={onUnlock}
-        gateText={(o) => { const g = departureGate(ds, o.dep, ctx.gates); return g && gateLine(t, g); }}
-        badge={(routeId) => <RouteBadge ds={ds} routeId={routeId} />} onOpenBackup={onOpenBackup} onAlternatives={onRescue} onPenn={onPenn} />}
-      <EarlierBuses ds={ds} stop={dep.pattern.stopIds[dep.stopIndex]!} direction={dep.pattern.directionId} routeIds={[dep.route.id]} lang={ctx.lang} now={ctx.now} api={LIVE_API} />
-      {busSession && <HowSure ds={ds} dep={busSession.departure} lang={ctx.lang} api={LIVE_API} />}
+      {busSession && busSession.departure.stopIndex !== null && <HowSure ds={ds} dep={{ ...busSession.departure, stopIndex: busSession.departure.stopIndex }} lang={ctx.lang} api={LIVE_API} />}
       <button className="boarding-open" onClick={onBoarding}>{t.boarding.open}</button>
       <div className="card trip-ticket">
         <p className="trip-ticket-label">{t.tripCard}</p>
         <div className="row-between">
           <div><span className="muted">{t.departs}</span><div className="big-time"><TimeText ctx={ctx} at={dep.departs} estimated={dep.estimated} /></div></div>
           {alightIndex > dep.stopIndex && (
-            <div className="right"><span className="muted">{t.arrivesLabel}</span><div className="big-time">{scheduledArrival ? <TimeText ctx={ctx} at={scheduledArrival.at} estimated={scheduledArrival.estimated} /> : t.arrival.scheduleUnknown}</div></div>
+            <div className="right">{scheduledArrival
+              ? <><span className="muted">{t.arrivesLabel}</span><div className="big-time"><TimeText ctx={ctx} at={scheduledArrival.at} estimated={scheduledArrival.estimated} /></div></>
+              : <span className="muted">{t.arrival.scheduleUnknown}</span>}</div>
           )}
         </div>
         <p className="badge-sched block">{t.scheduledOnly}</p>
@@ -1476,9 +1578,7 @@ function DepartureDetail({ ctx, dep, leg, pastReports, busSession, anotherLock, 
         {(dep.estimated || (alightIndex > dep.stopIndex && times[alightIndex]?.estimated)) && <p className="muted small">{t.estimatedNote}</p>}
       </div>
 
-      {!busSession && <div className="card">
-        {anotherLock ? <p className="small">{t.busLock.anotherLock}</p> : <button className="primary wide" onClick={onLock}><ButtonLabel translate={other => other.lockBus}>{t.lockBus}</ButtonLabel></button>}
-      </div>}
+      <EarlierBuses onOpen={ctx.openEarlier} onChase={ctx.chaseEarlier} ds={ds} stop={dep.pattern.stopIds[dep.stopIndex]!} direction={dep.pattern.directionId} routeIds={[dep.route.id]} lang={ctx.lang} now={ctx.now} api={LIVE_API} />
 
       <LastReturnCard ds={ds} outbound={dep} toStopId={leg.toStopId} t={t} lang={ctx.lang} now={ctx.now} onOpen={onReturn} />
       {/* Heading out of New York is heading home; into Port Authority it is just "other buses there". */}
@@ -1523,6 +1623,7 @@ function DepartureDetail({ ctx, dep, leg, pastReports, busSession, anotherLock, 
         ))}
       </ol>
       {times.some((x) => x.estimated) && <p className="muted small">{t.estimatedNote}</p>}
+      </div>}
     </section>
   );
 }

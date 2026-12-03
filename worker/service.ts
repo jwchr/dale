@@ -8,7 +8,7 @@ import { GateCollector } from './gate-collector';
 import { NJT_REQUEST_LIMIT, reserveRequests, type RequestBudget } from './request-budget';
 import { RailGtfsrt, newRailGtfsrtState, type RailGtfsrtState } from './rail-gtfsrt';
 import { RailDataArchive, newRailDataState, type RailDataState } from './raildata-archive';
-import { BusDvArchive, busDvCoverageStatus, newBusDvState, type BusDvState } from './busdv-archive';
+import { BusDvArchive, busDvCoverageStatus, newBusDvState, type BusDvState, type PabtBoard } from './busdv-archive';
 import { TrafficArchive, type TrafficState } from './traffic-archive';
 import { WeatherArchive, type WeatherState } from './weather-archive';
 import { createNormalizer, type NormalizedFeed } from './normalize';
@@ -16,7 +16,9 @@ import { readDepartureRequests } from '../src/domain/liveDepartures';
 import { summarizeDepartures } from './departures';
 import { HistoryJournal, historyContextKey, HISTORY_INTERVAL_MS, type HistoryStorage } from './history-journal';
 import { HistoryArchive, type HistoryBucket } from './history-archive';
-import { RawArchive, newRawArchiveState, rawBudgetPausesRail, startRailBudgetRetry, type RawArchiveState, type RawResponse } from './raw-archive';
+import { RawArchive, newRawArchiveState, noteRawCheckFailure, rawBudgetPausesRail, startRailBudgetRetry, type RawArchiveState, type RawCheckPoll, type RawFeed, type RawResponse } from './raw-archive';
+import { busDvInService, checkBusPair, checkCoverage, checkFeeds, checkRiverLine, dataChecksStatus, scheduledRiverTrips, type DataCheckState, type FeedGroup } from './data-checks';
+import { riverLineTrips } from './generated/river-line-trips';
 import { filterRegionRaw, readRegionRoutes } from './region-raw';
 import { RideAlerts, RIDE_PATH, MAX_BODY_BYTES, type RideEnv } from './ride-alerts';
 import { RailBoards, RAIL_STATIONS } from './rail';
@@ -36,9 +38,11 @@ interface ConnectionFailures { authentication?: { code: string; at: number }; ve
 interface Saved { gateBudget?: RequestBudget; busBudget?: RequestBudget; railGtfsrt?: RailGtfsrtState; railData?: RailDataState;
   /** Private: holds BUSDV2's own token. Never exposed by any endpoint. */
   busDv?: BusDvState; traffic?: TrafficState; weather?: WeatherState; rawArchive?: RawArchiveState; transportVersion?: number; failures?: ConnectionFailures; feedVersion?: string; token?: { value: string; expiresAt: number }; authAt: number; authMints?: number[]; pollAt: number; historyAt?: number;
+  dataChecks?: DataCheckState;
   /** The poll whose extra halfway bus positions answer was already tried (Jeff, Nov 27, 2026: "Yes, every 15 s"). */
   midPollAt?: number; vehicles?: NormalizedFeed; updates?: NormalizedFeed }
 /** Raw-only bus alerts give up sooner than the live feeds' 15 seconds (Neon Nov26 e, #301 P2). */
+const PABT_KEY = 'pabt-v1';
 const ALERTS_TIMEOUT_MS = 8_000;
 const unavailable = (): NormalizedFeed => ({ feed: { state: 'unavailable' }, observations: [], updates: [] });
 const POLL_MS = HISTORY_INTERVAL_MS, AUTH_RETRY_MS = 3600_000;
@@ -76,10 +80,43 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       const status = this.rawArchive.status();
       return { ...status, saving: this.rawSaving, busRegion: regionRoutes ? 'ready' as const : 'statewide' as const };
     }
+    private wrongDataStatus() {
+      try { return dataChecksStatus(this.saved.dataChecks); }
+      catch { return { at: null, flags: [], busDvRepeats: {}, busDvVsGtfsRt: null, riverLine: null, feeds: {} }; }
+    }
+    private updateDataChecks(pollAt: number, at: number, checks: RawCheckPoll, coverage: ReturnType<typeof busDvCoverageStatus>, riverAsked: boolean) {
+      const state = this.saved.dataChecks ??= {};
+      const groups = new Set<FeedGroup>(['bus']);
+      if (!regionRoutes) groups.add('bus-alerts');
+      if (this.env.RAIL_GTFSRT_RAW === 'enabled') groups.add('rail');
+      if (this.env.RAILDATA_RAW === 'enabled') groups.add('raildata');
+      if (this.env.BUSDV_RAW === 'enabled') groups.add('busdv');
+      if (this.env.TRAFFIC_RAW === 'enabled') groups.add('traffic');
+      if (this.env.WEATHER_RAW === 'enabled') groups.add('weather');
+      let riverTrips = null;
+      try { state.coverage = checkCoverage(state.coverage, coverage ?? undefined); } catch { /* Collection is independent. */ }
+      try {
+        const bus = coverage?.BUS;
+        state.pair = checkBusPair(state.pair, bus && { at: bus.at, count: bus.vehicles }, checks.positions, at);
+      } catch { /* Collection is independent. */ }
+      try {
+        const river = coverage?.RL;
+        const cars = river && river.at >= pollAt && river.railVehicles !== undefined ? { at: river.at, count: river.railVehicles } : undefined;
+        riverTrips = scheduledRiverTrips(riverLineTrips, cars?.at ?? pollAt);
+        state.river = checkRiverLine(state.river, cars, riverTrips, riverAsked);
+      } catch { /* Collection is independent. */ }
+      try {
+        const service = busDvInService(state.coverage, checks.answers.getVehiclePositions, riverTrips, at);
+        state.feeds = checkFeeds(state.feeds, checks.answers, groups, service, at);
+      } catch { /* Collection is independent. */ }
+      state.at = at;
+    }
     private collectionError = false;
     private upstreamVehicleAttempts = 0;
     private rides?: RideAlerts;
     private rail: RailBoards;
+    /** Newest Port Authority gate board, under its own storage key so 'state-v1' stays small (Neon Nov28 j). */
+    private pabt?: PabtBoard;
     /** "How sure are we?" aggregates (#91): derived counts only, folded from the private hot batches. */
     private confidence?: ArrivalConfidence;
     private earlier?: EarlierBuses;
@@ -97,6 +134,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       this.rail = new RailBoards(ctx.storage, env, fetchImpl, clock);
       this.ready = ctx.blockConcurrencyWhile(async () => {
         const stored = await ctx.storage.get<Saved>('state-v1');
+        this.pabt = await ctx.storage.get<PabtBoard>(PABT_KEY);
         if (stored && Number.isFinite(stored.authAt) && Number.isFinite(stored.pollAt)) {
           this.saved = {
             ...stored, transportVersion: 2, feedVersion: ds.meta.feedVersion,
@@ -409,6 +447,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         await this.ctx.storage.put('state-v1', this.saved);
         if (!allowed) return;
         const raw: RawResponse[] = [];
+        const checks: RawCheckPoll = { answers: {}, positions: [] };
         try {
           // Ends before the next regular poll is due, so a slow answer never delays it (CodeRabbit on #327).
           const timeout = Math.max(1_000, Math.min(15_000, pollAt + MID_POSITIONS_LATEST_MS - clock()));
@@ -416,11 +455,20 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
           if (!regionRoutes) raw.push({ feed: 'getVehiclePositions', bytes, receivedAt });
           else {
             try { raw.push(await filterRegionRaw({ feed: 'getVehiclePositions', bytes, receivedAt }, regionRoutes)); }
-            catch { saving.recordFailure('getVehiclePositions', 'invalid-response', receivedAt); }
+            catch { saving.recordFailure('getVehiclePositions', 'invalid-response', receivedAt, checks); }
           }
-        } catch (error) { saving.recordFailure('getVehiclePositions', safeNjtFailure(error), clock()); }
-        try { await saving.capture(raw, clock(), [this.env.NJT_API_USERNAME, this.env.NJT_API_PASSWORD, token!.value]); }
+        } catch (error) { saving.recordFailure('getVehiclePositions', safeNjtFailure(error), clock(), checks); }
+        const checkedAt = clock();
+        try { await saving.capture(raw, checkedAt, [this.env.NJT_API_USERNAME, this.env.NJT_API_PASSWORD, token!.value], checks); }
         catch { this.saved.rawArchive!.reason = 'archive-error'; this.saved.rawArchive!.failures++; }
+        const state = this.saved.dataChecks ??= {};
+        try {
+          state.pair = checkBusPair(state.pair, undefined, checks.positions, checkedAt);
+        } catch { /* Collection is independent. */ }
+        try {
+          state.feeds = checkFeeds(state.feeds, checks.answers, new Set(['bus']), new Set(), checkedAt, 'getVehiclePositions');
+        } catch { /* Collection is independent. */ }
+        state.at = checkedAt;
         await this.ctx.storage.put('state-v1', this.saved);
       })();
       this.midWork = work.finally(() => { this.midWork = undefined; });
@@ -430,6 +478,9 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       const now = clock(); this.saved.pollAt = now;
       // Only a switched-on archive saves or counts new responses; a draining one just finishes old work.
       const saving = this.rawSaving ? this.rawArchive : undefined;
+      const checks: RawCheckPoll = { answers: {}, positions: [] };
+      const recordFailure = (feed: RawFeed, code: string, at: number, stream?: string, emptyBody?: true) =>
+        saving?.recordFailure(feed, code, at, checks, stream, emptyBody);
       // Decide the budget pause once: the hourly retry below restarts the pause clock, and a second
       // check after it would skip every feed decided later in this poll.
       const rawOpen = !!saving && !rawBudgetPausesRail(this.saved.rawArchive, now);
@@ -438,13 +489,13 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       const railDataDue = rawOpen && this.env.RAILDATA_RAW === 'enabled';
       const railData = railDataDue ? new RailDataArchive(this.saved.railData ??= newRailDataState(), this.rail, clock) : undefined;
       const railDataPlan = railData?.prepare(now);
-      if (railDataPlan === 'request-ceiling') saving?.recordFailure('raildata-poll', 'request-ceiling', now);
+      if (railDataPlan === 'request-ceiling') recordFailure('raildata-poll', 'request-ceiling', now);
       // D84: BUSDV2 (every bus stop's departure board, bus and light rail vehicle locations) is its own
       // NJ Transit API with its own 40,000 a day; it shares only the raw archive's guards.
       const busDvDue = rawOpen && this.env.BUSDV_RAW === 'enabled';
       const busDv = busDvDue ? new BusDvArchive(this.saved.busDv ??= newBusDvState(), this.env, fetchImpl, clock) : undefined;
       const busDvPlan = busDv?.prepare(now);
-      if (busDvPlan === 'request-ceiling') saving?.recordFailure('busdv-poll', 'request-ceiling', now);
+      if (busDvPlan === 'request-ceiling') recordFailure('busdv-poll', 'request-ceiling', now);
       // Port Authority crossings and 511NJ incidents: once a minute, under the same raw guards.
       const trafficDue = rawOpen && this.env.TRAFFIC_RAW === 'enabled';
       const traffic = trafficDue ? new TrafficArchive(this.saved.traffic ??= {}, fetchImpl, clock) : undefined;
@@ -460,7 +511,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       const railPlan = rail?.prepare(now);
       const railReason = this.saved.railGtfsrt?.reason;
       if (rail && !railPlan && railReason && ['request-ceiling', 'token-limit', 'configuration-missing'].includes(railReason)) {
-        for (const feed of ['rail-getVehiclePositions', 'rail-getTripUpdates', 'rail-getAlerts'] as const) saving?.recordFailure(feed, railReason, now);
+        for (const feed of ['rail-getVehiclePositions', 'rail-getTripUpdates', 'rail-getAlerts'] as const) recordFailure(feed, railReason, now);
       }
       const needsAuth = !this.saved.token || this.saved.token.expiresAt <= now;
       // Bus alerts are saved whole, raw only, while statewide saving is on (no region file).
@@ -502,12 +553,12 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
             if (saving && regionRoutes) {
               // Filtering/decoding failure must never replace live data or interrupt corridor history.
               try { raw.push(await filterRegionRaw({ feed: endpoint, bytes, receivedAt }, regionRoutes)); }
-              catch { saving.recordFailure(endpoint, 'invalid-response', receivedAt); }
+              catch { recordFailure(endpoint, 'invalid-response', receivedAt); }
             }
             const feed = normalize(bytes, kind, receivedAt); if (feed.feed.state !== 'invalid') successes++; return feed;
           }
           catch (error) {
-            saving?.recordFailure(endpoint, safeNjtFailure(error), clock());
+            recordFailure(endpoint, safeNjtFailure(error), clock());
             this.saved.failures![kind] = { code: safeNjtFailure(error), at: now };
             if (error instanceof NjtError && error.code === 'access-denied') denials++;
             return unavailable();
@@ -520,9 +571,9 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
             const bytes = await njtRequest('getAlerts', { token }, RAW_RESPONSE_MAX_BYTES, fetchImpl, ALERTS_TIMEOUT_MS), receivedAt = clock();
             if (bytes.byteLength <= 16_384 && new TextDecoder().decode(bytes.subarray(0, 32)).trimStart().startsWith('{')) throw new NjtError('invalid-response');
             raw.push({ feed: 'getAlerts', bytes, receivedAt });
-          } catch (error) { saving?.recordFailure('getAlerts', safeNjtFailure(error), clock()); }
+          } catch (error) { recordFailure('getAlerts', safeNjtFailure(error), clock()); }
         };
-        if (busAlerts && !alertsAllowed) saving?.recordFailure('getAlerts', 'request-ceiling', now);
+        if (busAlerts && !alertsAllowed) recordFailure('getAlerts', 'request-ceiling', now);
         const alerts = alertsAllowed ? saveAlerts() : undefined;
         const [vehicles, updates] = await Promise.all([fetchFeed('getVehiclePositions', 'vehicles'), fetchFeed('getTripUpdates', 'updates')]);
         if (denials > 0 && successes === 0) this.saved.token = undefined;
@@ -530,7 +581,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         this.saved.vehicles = vehicles; this.saved.updates = updates;
         await alerts;
       } catch (error) {
-        for (const feed of busAlerts ? ['getVehiclePositions', 'getTripUpdates', 'getAlerts'] as const : ['getVehiclePositions', 'getTripUpdates'] as const) saving?.recordFailure(feed, safeNjtFailure(error), now);
+        for (const feed of busAlerts ? ['getVehiclePositions', 'getTripUpdates', 'getAlerts'] as const : ['getVehiclePositions', 'getTripUpdates'] as const) recordFailure(feed, safeNjtFailure(error), now);
         // Preserve the original failure throughout authentication cooldown instead of hiding it.
         if (!(error instanceof NjtError && error.code === 'authentication-cooldown' && this.saved.failures.authentication))
           this.saved.failures.authentication = { code: safeNjtFailure(error), at: now };
@@ -544,7 +595,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         try {
           const result = await rail.collect(railPlan);
           raw.push(...result.responses); rawSecrets.push(...result.secrets);
-          for (const failure of result.failures) saving?.recordFailure(failure.feed, failure.code, failure.at);
+          for (const { feed, code, at } of result.failures) recordFailure(feed, code, at);
         } catch { this.saved.rawArchive!.failures++; }
       }
       // After the rail feeds, so with RailData and BUSDV2 at most five connections are open at once.
@@ -552,24 +603,49 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       // their time budget from this one start, so the pair ends as RailData and BUSDV2 do (Neon on #307).
       // The crossings stop starting calls 8 seconds in, so weather always gets its turn (Neon Nov26 g, #314).
       const laneStart = clock();
-      const trafficWork = traffic && trafficSlot !== undefined ? traffic.collect(trafficSlot, laneStart).catch(() => undefined) : undefined;
-      const weatherWork = weather && weatherPlan ? (trafficWork ?? Promise.resolve()).then(() => weather.collect(weatherPlan, laneStart)).catch(() => undefined) : undefined;
+      const observeFailure = (stream: string, code: string, at: number) => noteRawCheckFailure(checks, stream, code, at);
+      const trafficWork = traffic && trafficSlot !== undefined ? traffic.collect(trafficSlot, laneStart, observeFailure).catch(() => undefined) : undefined;
+      const weatherWork = weather && weatherPlan ? (trafficWork ?? Promise.resolve()).then(() => weather.collect(weatherPlan, laneStart, observeFailure)).catch(() => undefined) : undefined;
       for (const work of [railDataWork, busDvWork, trafficWork, weatherWork]) {
         if (!work) continue;
         const result = await work;
         if (!result) this.saved.rawArchive!.failures++;
         else {
           raw.push(...result.responses); rawSecrets.push(...result.secrets);
-          for (const failure of result.failures) saving?.recordFailure(failure.feed, failure.code, failure.at);
+          for (const failure of result.failures) {
+            const { feed, code, at } = failure, mode = 'mode' in failure ? failure.mode : undefined;
+            let stream: string | undefined;
+            if (feed === 'busdv-getVehicleLocations' && mode) stream = `busdv-poll/getVehicleLocations:${mode}`;
+            if (feed === 'busdv-getLocations' && mode) stream = `busdv-getLocations:${mode}`;
+            if (feed === 'busdv-getBusRoutes' && mode) stream = `busdv-getBusRoutes:${mode}`;
+            if (feed === 'busdv-getBusDV') stream = 'busdv-poll/getBusDV';
+            if (feed === 'busdv-getTripStops') stream = 'busdv-poll/getTripStops';
+            if (feed === 'raildata-getVehicleData' || feed === 'raildata-getTrainSchedule' || feed === 'raildata-getStationMSG')
+              stream = `raildata-poll/${feed.slice('raildata-'.length)}`;
+            recordFailure(feed, code, at, stream, 'emptyBody' in failure && failure.emptyBody === true ? true : undefined);
+          }
         }
+      }
+      // Written only when a new board arrived; a failed write keeps the board in memory and is counted.
+      if (busDv?.pabtBoard) {
+        this.pabt = busDv.pabtBoard;
+        try { await this.ctx.storage.put(PABT_KEY, this.pabt); } catch { this.saved.rawArchive!.failures++; }
       }
       if (this.rawArchive) {
         // One capture at a time: live buses above never wait, only this archive step does, so a receipt
         // the halfway answer is still uploading is never recovered twice (Codex and CodeRabbit on #327).
         if (this.midWork) await this.midWork.catch(() => undefined);
+        const checkedAt = clock();
         // Raw writes cannot interrupt live buses or normalized corridor evidence.
-        try { await this.rawArchive.capture(raw, clock(), rawSecrets); }
+        try { await this.rawArchive.capture(raw, checkedAt, rawSecrets, saving ? checks : undefined); }
         catch { this.saved.rawArchive!.reason = 'archive-error'; this.saved.rawArchive!.failures++; }
+        if (saving) try {
+          const coverage = busDvCoverageStatus(this.saved.busDv);
+          const newCoverage = coverage && Object.fromEntries(Object.entries(coverage).filter(([, value]) => value.at >= now));
+          const riverAsked = typeof busDvPlan === 'object' && busDvPlan.requests.some(request =>
+            request.method === 'getVehicleLocations' && request.mode === 'RL');
+          this.updateDataChecks(now, checkedAt, checks, newCoverage, riverAsked);
+        } catch { /* Collection is independent. */ }
       }
       await this.ctx.storage.put('state-v1', this.saved);
     }
@@ -604,8 +680,8 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       if (url.pathname === '/v1/collection') {
         let collection: unknown;
         try { collection = this.journal ? { ...this.journal.status(clock()), error: this.collectionError,
-          ...await this.alarms(), rawArchive: this.rawStatus(), busDvCoverage: busDvCoverageStatus(this.saved.busDv), archive: this.archive?.status(clock()) ?? { configured: !!this.env.HISTORY_ARCHIVE, enabled: false } } : { enabled: false, reason: this.collectionError ? 'storage-unavailable' : 'disabled' }; }
-        catch { collection = { enabled: this.env.HISTORY_COLLECTION === 'enabled', reason: 'storage-unavailable', error: true }; }
+          ...await this.alarms(), rawArchive: this.rawStatus(), busDvCoverage: busDvCoverageStatus(this.saved.busDv), dataChecks: this.wrongDataStatus(), archive: this.archive?.status(clock()) ?? { configured: !!this.env.HISTORY_ARCHIVE, enabled: false } } : { enabled: false, reason: this.collectionError ? 'storage-unavailable' : 'disabled', dataChecks: this.wrongDataStatus() }; }
+        catch { collection = { enabled: this.env.HISTORY_COLLECTION === 'enabled', reason: 'storage-unavailable', error: true, dataChecks: this.wrongDataStatus() }; }
         return Response.json({ v: 1, collection, gates: this.gates.health(), rideAlerts: this.rideHealth(), arrivalConfidence: this.confidenceHealth() }, { headers: { 'cache-control': 'no-store' } });
       }
       if (url.pathname === '/v1/earlier-buses') {
@@ -626,6 +702,17 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         catch { /* unreadable aggregate: unavailable, never a guess */ }
         return Response.json({ v: 1, state: 'unavailable' }, { status: 503, headers: { 'cache-control': 'no-store' } });
       }
+      // Saved board only: never a demand refresh or an extra NJ Transit request.
+      if (url.pathname === '/v1/pabt-gates') {
+        const route = url.searchParams.get('route')?.toUpperCase(), board = this.pabt, now = clock();
+        const rows = board ? board.rows.filter(r => !route || r.route.toUpperCase() === route) : [];
+        return Response.json({ v: 1, source: 'NJ Transit DepartureVision (BUSDV2), Port Authority board', stop: 'PABT',
+          savedAt: board?.at ?? null, ageSeconds: board ? Math.max(0, Math.round((now - board.at) / 1000)) : null,
+          boardRows: board?.total ?? null, truncated: board?.truncated ?? false,
+          note: 'Gates as NJ Transit posted them when Dale last saved the board; they can change. Blank gate means not posted yet.',
+          noteEs: 'Puertas tal como NJ Transit las publicó cuando Dale guardó el tablero por última vez; pueden cambiar. Una puerta en blanco significa que aún no se ha publicado.', rows },
+        { headers: { 'cache-control': 'no-store' } });
+      }
       if (url.pathname === '/v1/rail') {
         return Response.json(await this.rail.board(url.searchParams.get('station')!), { headers: { 'cache-control': 'no-store' } });
       }
@@ -644,7 +731,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         let collection: unknown = { enabled: false, reason: 'disabled' };
         try {
           if (this.journal) collection = { ...this.journal.status(now), error: this.collectionError,
-            ...await this.alarms(), rawArchive: this.rawStatus(), busDvCoverage: busDvCoverageStatus(this.saved.busDv), archive: this.archive?.status(now) ?? { configured: !!this.env.HISTORY_ARCHIVE, enabled: false } };
+            ...await this.alarms(), rawArchive: this.rawStatus(), busDvCoverage: busDvCoverageStatus(this.saved.busDv), dataChecks: this.wrongDataStatus(), archive: this.archive?.status(now) ?? { configured: !!this.env.HISTORY_ARCHIVE, enabled: false } };
           else if (this.collectionError) collection = { enabled: false, reason: 'storage-unavailable', error: true };
         } catch { collection = { enabled: this.env.HISTORY_COLLECTION === 'enabled', reason: 'storage-unavailable', error: true }; }
         let rail: unknown = { error: true };
@@ -686,7 +773,7 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
   if (rawGeometry != null) {
     try {
       const text = JSON.stringify(rawGeometry);
-      if (new TextEncoder().encode(text).byteLength <= MAX_GEOMETRY_BYTES) geometry = JSON.stringify(parseRouteGeometry(rawGeometry, ds));
+      if (new TextEncoder().encode(text).byteLength <= MAX_GEOMETRY_BYTES) { parseRouteGeometry(rawGeometry, ds); geometry = text; } // serve the checked file as built (compact), not the in-memory expansion
     } catch { /* Optional malformed geometry disables distance, never the recorder/router. */ }
   }
   // The wider rescue schedule (#32) is static delivery too: it never reaches the recorder, the
@@ -786,8 +873,12 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
           return reply(await response.text(), response.status);
         } catch { return reply('Arrival confidence unavailable', 503); }
       }
-      if (!['/v1/live', '/v1/status', '/v1/departures', '/v1/collection', '/v1/rail', '/v1/gates'].includes(url.pathname)) return reply('Not found', 404);
+      if (!['/v1/live', '/v1/status', '/v1/departures', '/v1/collection', '/v1/rail', '/v1/gates', '/v1/pabt-gates'].includes(url.pathname)) return reply('Not found', 404);
       if (url.pathname === '/v1/gates' && url.search) return reply('Invalid gates query', 400);
+      if (url.pathname === '/v1/pabt-gates') {
+        const keys = [...url.searchParams.keys()], route = url.searchParams.get('route');
+        if (keys.some(k => k !== 'route') || keys.length > 1 || (route !== null && !/^[0-9A-Z]{1,5}$/.test(route))) return reply('Invalid route', 400);
+      }
       if (url.pathname === '/v1/rail') {
         const station = url.searchParams.get('station');
         if (!station || !Object.hasOwn(RAIL_STATIONS, station) || [...url.searchParams.keys()].length !== 1) return reply('Invalid station', 400);

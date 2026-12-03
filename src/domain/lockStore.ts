@@ -4,6 +4,7 @@ import { validDestinationArrival } from './destinationArrival';
 // A saved lock is only offered back (never resumed silently) and only while it still matches the
 // loaded schedule, its trip, and its day. The invented demo is never saved.
 import type { BusSession } from './busLock';
+import { terminalIndicesFor } from './busLock';
 import type { Dataset, Departure } from './types';
 import { tripTimeAt } from './schedule';
 import { samePlace } from './place';
@@ -40,7 +41,13 @@ export function loadLock<L>(store: Store, ds: Dataset, now: number): SavedLock<L
   if (ds.meta.demo) return undefined;
   try {
     const saved = JSON.parse(store?.getItem(LOCK_KEY) ?? 'null') as SavedLock<L> | null;
-    if (saved && saved.v === 1 && saved.feedVersion === ds.meta.feedVersion && validFor(ds, saved, now)) return saved;
+    if (saved && saved.v === 1 && saved.feedVersion === ds.meta.feedVersion && validFor(ds, saved, now)) {
+      // Rebuilt from the schedule every time, so a lock saved before this field existed still treats
+      // back-to-back Port Authority stops as one place on Resume (Greptile on #332).
+      const { terminalIndices: _old, ...session } = saved.session;
+      const terminalIndices = terminalIndicesFor(ds, saved.dep.pattern.stopIds);
+      return { ...saved, session: terminalIndices.length ? { ...session, terminalIndices } : session };
+    }
   } catch { /* Corrupt nested state must not prevent the app from opening. */ }
   forgetLock(store);
   return undefined;
@@ -71,16 +78,19 @@ function validFor<L>(ds: Dataset, s: SavedLock<L>, now: number): boolean {
   if (!dep || !session || typeof session.id !== 'string' || typeof dep.tripId !== 'string' || !Number.isFinite(dep.departs) || !Number.isFinite(dep.arrivesEnd)) return false;
   // The saved shape must be the one this version understands (bump `v` whenever BusSession changes).
   if (!Array.isArray(session.reports) || !Array.isArray(session.history) || !session.lock || !Number.isFinite(session.lastActionAt)) return false;
+  if (session.terminalIndices !== undefined && (!Array.isArray(session.terminalIndices) || !session.terminalIndices.every((i) => Number.isInteger(i) && i >= 0 && i < dep.pattern.stopIds.length))) return false;
   if (session.stopChanges && (!Array.isArray(session.stopChanges.indices) || !session.stopChanges.indices.every((i) => Number.isInteger(i) && i >= 0 && i < dep.pattern.stopIds.length) || !Number.isFinite(session.stopChanges.observedAt))) return false;
   if (session.officialFeed && (!['ok', 'missing', 'ambiguous'].includes(session.officialFeed.state) || !Number.isFinite(session.officialFeed.checkedAt))) return false;
   const optionalTime = (n: unknown) => n === undefined || (typeof n === 'number' && Number.isFinite(n) && n >= 0);
   if (!optionalTime(session.waitingSince) || !optionalTime(session.lastReceivedAt)
     || (session.phase === 'waiting' && session.waitingSince === undefined)
     || !Number.isFinite(session.lock.lockedAt) || (session.lock.vehicleId !== undefined && typeof session.lock.vehicleId !== 'string')) return false;
+  // This commute-resume format requires a boarding stop; stop-less following has no commute leg.
+  // A passed lock keeps its original stop and can resume for comparisons.
   // Same trip, same pattern, same boarding stop as the schedule now loaded.
   if (!Array.isArray(dep.pattern?.stopIds) || !dep.pattern.stopIds.every((id) => typeof id === 'string')) return false;
   if (!Number.isInteger(dep.stopIndex) || !/^\d{8}$/.test(dep.serviceDate) || dep.tripInstanceId !== `${dep.tripId}@${dep.serviceDate}`) return false;
-  if (!['viewing', 'waiting', 'arrived', 'onboard'].includes(session.phase) || session.lock.tripInstanceId !== dep.tripInstanceId) return false;
+  if (!['viewing', 'waiting', 'passed', 'arrived', 'onboard'].includes(session.phase) || session.lock.tripInstanceId !== dep.tripInstanceId) return false;
   if (!['scheduled_only', 'tracked', 'stale', 'vanished', 'needs_confirmation', 'cancelled'].includes(session.lock.status)) return false;
   const position = (p: NonNullable<BusSession['lock']['last']>) => p && typeof p.vehicleId === 'string' && typeof p.tripInstanceId === 'string'
     && (p.stopCall === undefined || (p.stopCall.status === 'stopped_at' && Number.isInteger(p.stopCall.stopIndex) && p.stopCall.stopIndex >= 0 && typeof p.stopCall.stopId === 'string'))

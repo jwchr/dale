@@ -1,0 +1,243 @@
+import { test, expect, type Page } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
+import { liveDataset, NOW } from '../helpers/liveBus';
+import { LIVE_SOURCE } from '../../src/domain/liveBus';
+import { distanceM } from '../../src/domain/direction';
+import type { DepartureRequest } from '../../src/domain/liveDepartures';
+import type { RouteGeometry } from '../../src/domain/routeDistance';
+// Bus check (mock-up v2): alive heart, road distance and speed from official GPS, and the quiet state.
+// Synthetic fixture only; no recorded feed responses.
+const API = 'https://dale-live.test.workers.dev', SHA = 'c'.repeat(64), VERSION = SHA.slice(0, 12);
+const ds = structuredClone(liveDataset); ds.meta.feedVersion = VERSION;
+const a = ds.stops.find(s => s.id === '1')!, b = ds.stops.find(s => s.id === '2')!, c = ds.stops.find(s => s.id === '3')!;
+const coord = (s: typeof a) => ({ lat: s.lat!, lon: s.lon! });
+const ab = distanceM(coord(a), coord(b)), bc = distanceM(coord(b), coord(c));
+const geometry: RouteGeometry = { v: 1, feedVersion: VERSION, sourceSHA256: SHA,
+  shapes: { test: { points: [[a.lat!, a.lon!, 0], [b.lat!, b.lon!, ab], [c.lat!, c.lon!, ab + bc]] } },
+  trips: { T1: { shapeId: 'test', stopIds: ['1', '2', '3'], stopMeters: [0, ab, ab + bc] } } };
+const favorite = { id: 'bus-check-test', label: 'My commute', fromStopId: '2', toStopId: '3', routeIds: ['10'] };
+const at = (f: number) => ({ lat: a.lat! + (b.lat! - a.lat!) * f, lon: a.lon! + (b.lon! - a.lon!) * f });
+
+async function setup(page: Page, lang: 'en' | 'es', opts: { noGeometry?: boolean } = {}) {
+  const state = { now: NOW, observedAt: NOW - 12000, departIn: 4 * 60_000 + 20_000, vehicleId: 'bus-A', gps: true, timeOnly: false, conflict: false, destinationSkipped: false, ...at(0.4) };
+  await page.clock.install({ time: NOW });
+  await page.addInitScript(({ favorite, lang }) => {
+    localStorage.setItem('arriba.favorites.v1.g2', JSON.stringify([favorite]));
+    localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang, skin: 'clean', theme: 'light', count: 3 }));
+  }, { favorite, lang });
+  await page.route(API + '/v1/schedule', r => r.fulfill({ json: ds }));
+  await page.route(API + '/v1/geometry?**', r => opts.noGeometry ? r.abort('failed') : r.fulfill({ json: geometry }));
+  // The lock panel's own feed: the locked bus is bus-A.
+  await page.route(API + '/v1/live?**', r => r.fulfill({ json: { v: 1, source: LIVE_SOURCE, feedVersion: VERSION, tripInstanceId: 'T1@20261104', receivedAt: state.now,
+    vehicles: { state: 'ok', timestamp: state.now - 10000 }, updates: { state: 'ok', timestamp: state.now - 10000 },
+    observations: [{ tripInstanceId: 'T1@20261104', vehicleId: 'bus-A', observedAt: state.now - 15000, ...at(0.4) }],
+    updatedAt: state.now - 20000, predictions: [], skippedStops: [] } }));
+  await page.route(API + '/v1/arrival-confidence?**', r => r.abort('failed'));
+  await page.route(API + '/v1/departures?**', r => {
+    const queries = JSON.parse(new URL(r.request().url()).searchParams.get('q')!) as DepartureRequest[];
+    const updatedAt = state.now - 10000;
+    const items = queries.map(query => query.tripId === 'T1' && query.serviceDate === '20261104' ? { query, updatedAt,
+      departure: { stopIndex: 1, at: state.now + state.departIn, observedAt: updatedAt, kind: 'departure' },
+      ...(state.destinationSkipped ? { destinationSkipped: true } : {}),
+      ...(state.timeOnly ? { gpsObservedAt: state.observedAt } : {}),
+      ...(state.conflict ? { gpsObservedAt: state.observedAt, gpsProblem: 'ambiguous' } : {}),
+      ...(state.gps ? { gps: { tripInstanceId: 'T1@20261104', vehicleId: state.vehicleId, observedAt: state.observedAt, lat: state.lat, lon: state.lon }, gpsObservedAt: state.observedAt } : {}) } : { query });
+    return r.fulfill({ json: { v: 1, source: LIVE_SOURCE, feedVersion: VERSION, receivedAt: state.now,
+      vehicles: { state: 'ok', timestamp: state.now - 10000 }, updates: { state: 'ok', timestamp: state.now - 10000 }, items } });
+  });
+  await page.goto('/?live=1');
+  const row = page.locator('.deps li[data-trip-instance="T1@20261104"]');
+  await expect(row).toBeVisible();
+  await row.getByRole('button').first().click();
+  return state;
+}
+
+for (const lang of ['en', 'es'] as const) test(`bus check shows a live bus, its road distance and speed, then goes gray when GPS stops (${lang})`, async ({ page }) => {
+  const en = lang === 'en';
+  await page.setViewportSize({ width: 390, height: 900 });
+  const state = await setup(page, lang), check = page.locator('.bus-check'), hero = check.locator('.bus-check-hero');
+  await expect(hero).toHaveAttribute('data-alive', 'true');
+  await expect(check.getByRole('img', { name: en ? 'Live: NJ Transit GPS is reporting' : 'En vivo: el GPS de NJ Transit está reportando' })).toBeVisible();
+  await expect(hero.locator('.bus-check-big')).toHaveText(en ? '4 min away' : 'A 4 min');
+  // Neon Dec02 a: the countdown names its source and age.
+  await expect(hero).toContainText(en ? /Time from NJ Transit's prediction · \d+ seconds ago/ : /Hora del pronóstico de NJ Transit · hace \d+ segundos/);
+  await expect(hero.locator('.bus-check-miles')).toHaveText(en ? /^\d+\.\d mi by road$/ : /^\d+\.\d mi por carretera$/);
+  await expect(hero.locator('.bus-check-gps')).toHaveText(en ? 'GPS live · 12 seconds ago' : 'GPS en vivo · hace 12 segundos');
+  // One fix is not a speed: never guess.
+  await expect(check.locator('.bus-check-speed .bus-check-num').first()).toHaveText(en ? 'Measuring…' : 'Midiendo…');
+
+  // The bus moves along the road; 30 seconds later there is a real speed.
+  state.now += 30_000; state.observedAt += 30_000; Object.assign(state, at(0.8));
+  await page.clock.fastForward(30_000);
+  await expect(check.locator('.bus-check-speed .bus-check-num').first()).toHaveText(/^\d+ mph/);
+  await expect(check.locator('.bus-check-speed .bus-check-num').nth(1)).toHaveText(en ? 'Measuring…' : 'Midiendo…'); // average needs 2 min
+  await expect(page.getByRole('button', { name: en ? 'Lock onto this bus' : 'Seguir este autobús', exact: true })).toBeVisible();
+  await expect(check.locator('.bus-check-map')).toContainText(en ? 'Your bus' : 'Tu autobús');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect((await new AxeBuilder({ page }).include('.bus-check').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations).toEqual([]);
+  await check.screenshot({ path: `test-results/bus-check-live-${lang}.png` });
+
+  // GPS goes quiet: the heart turns gray, live speed and miles disappear, the gap is named, and the
+  // last spot and the speed measured before GPS stopped stay, marked as not current.
+  state.now += 4 * 60_000;
+  await page.clock.fastForward(4 * 60_000);
+  await expect(hero).toHaveAttribute('data-alive', 'false');
+  await expect(hero.locator('.bus-check-gps:not(.bus-check-last)')).toHaveText(en ? 'No GPS for 4 min' : 'Sin GPS por 4 min');
+  await expect(hero.locator('.bus-check-last')).toContainText(en ? 'Last seen' : 'Visto por última vez');
+  await expect(check.locator('.bus-check-speed')).toHaveCount(1);
+  await expect(check.locator('.bus-check-speed')).toHaveAttribute('data-stale', /.*/);
+  // Spot and speed come from the same fix here, so they share the "when last seen" wording.
+  await expect(check.locator('.bus-check-speed .bus-check-lbl').first()).toHaveText(en ? 'Speed when last seen' : 'Velocidad al último reporte');
+  await expect(hero.locator('.bus-check-miles')).toHaveCount(0);
+  await expect(check.locator('.bus-check-map')).not.toContainText(en ? 'Your bus' : 'Tu autobús');
+  expect((await new AxeBuilder({ page }).include('.bus-check').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations).toEqual([]);
+  await check.screenshot({ path: `test-results/bus-check-quiet-${lang}.png` });
+
+  // Everything else is one tap away.
+  const more = page.locator('.bus-check-more');
+  await expect(more).toHaveText(en ? 'More details' : 'Más detalles');
+  await expect(more).toHaveAttribute('aria-expanded', 'false');
+  await more.click();
+  await expect(more).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.locator('#departure-more')).toBeVisible();
+
+  // Neon Dec02 a: once locked, the lock panel owns the live map and past trips, so the bus check shows neither.
+  await expect(check.locator('.bus-check-map')).toHaveCount(1);
+  await page.getByRole('button', { name: en ? 'Lock onto this bus' : 'Seguir este autobús', exact: true }).click();
+  await expect(check.locator('.bus-check-map')).toHaveCount(0);
+  await expect(check.locator('.bus-check-hist')).toHaveCount(0);
+});
+
+test('a bus NJ Transit says already passed the stop never shows as alive, even with fresh GPS', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  const state = await setup(page, 'en'), check = page.locator('.bus-check'), hero = check.locator('.bus-check-hero');
+  await expect(hero).toHaveAttribute('data-alive', 'true');
+  state.departIn = -60_000; state.now += 30_000; state.observedAt += 30_000;
+  await page.clock.fastForward(30_000);
+  await expect(hero.locator('.bus-check-sub')).toHaveText(/already passed your stop/);
+  await expect(hero).toHaveAttribute('data-alive', 'false');
+  await expect(check.locator('.bus-check-speed')).toHaveCount(0);
+  await expect(hero.locator('.bus-check-gps')).toHaveCount(0);
+  await expect(check.locator('.bus-check-map')).not.toContainText('Your bus');
+});
+
+test('Greptile #363: NJ Transit saying the bus skips the destination stop is shown, never "coming"', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  const state = await setup(page, 'en'), hero = page.locator('.bus-check .bus-check-hero');
+  await expect(hero).toHaveAttribute('data-alive', 'true');
+  state.destinationSkipped = true; state.now += 30_000; state.observedAt += 30_000;
+  await page.clock.fastForward(30_000);
+  await expect(hero.locator('.bus-check-sub')).toHaveText(/will skip your destination stop/);
+  await expect(hero).toHaveAttribute('data-alive', 'false');
+});
+
+test('Greptile #363: the last GPS time is kept even when no fix lands on the route map', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  const state = await setup(page, 'en', { noGeometry: true }), hero = page.locator('.bus-check .bus-check-hero');
+  await expect(hero).toHaveAttribute('data-alive', 'true');
+  state.gps = false; state.now += 4 * 60_000;
+  await page.clock.fastForward(4 * 60_000);
+  await expect(hero).toHaveAttribute('data-alive', 'false');
+  await expect(hero.locator('.bus-check-gps:not(.bus-check-last)')).toHaveText(/^No GPS for \d+ min$/);
+});
+
+test('Greptile #363: once locked, GPS from a different bus is not shown as the rider\'s bus', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  const state = await setup(page, 'en'), check = page.locator('.bus-check'), hero = check.locator('.bus-check-hero');
+  await expect(hero).toHaveAttribute('data-alive', 'true');
+  await page.getByRole('button', { name: 'Lock onto this bus', exact: true }).click();
+  await expect(hero).toHaveAttribute('data-alive', 'true');
+  state.vehicleId = 'bus-B';
+  // Locking restarts the poll timer, so under a loaded test run one 30 s jump can land just before
+  // the next poll. Keep stepping the clock (with fresh GPS each step) until a poll sees bus-B.
+  await expect(async () => {
+    state.now += 30_000; state.observedAt += 30_000;
+    await page.clock.fastForward(30_000);
+    await expect(hero).toHaveAttribute('data-alive', 'false', { timeout: 1_500 });
+  }).toPass({ timeout: 15_000 });
+  await expect(hero.locator('.bus-check-miles')).toHaveCount(0);
+  // Only the locked bus's own earlier speed may show, marked as not current; bus-B's never does.
+  await expect(check.locator('.bus-check-speed:not([data-stale])')).toHaveCount(0);
+});
+
+test('CodeRabbit #368: a last speed older than the last spot names its own time', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  const state = await setup(page, 'en'), check = page.locator('.bus-check'), hero = check.locator('.bus-check-hero');
+  Object.assign(state, at(0.8));
+  // Under a loaded run one 30 s jump can land just before a poll; keep stepping until a speed shows.
+  await expect(async () => {
+    state.now += 30_000; state.observedAt += 30_000;
+    await page.clock.fastForward(30_000);
+    await expect(check.locator('.bus-check-speed .bus-check-num').first()).toHaveText(/^\d+ mph/, { timeout: 1_500 });
+  }).toPass({ timeout: 15_000 });
+  const speedTime = await page.evaluate(t => new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' }), state.observedAt);
+  // A newer fix about 1 km off the route has no road distance, so it moves the spot but adds no speed.
+  state.now += 60_000; state.observedAt += 60_000; state.lat += 0.01;
+  await page.clock.fastForward(60_000);
+  await expect(hero.locator('.bus-check-gps')).toHaveText(/GPS live/);
+  state.now += 4 * 60_000;
+  await page.clock.fastForward(4 * 60_000);
+  await expect(hero).toHaveAttribute('data-alive', 'false');
+  await expect(check.locator('.bus-check-speed .bus-check-lbl').first()).toHaveText(new RegExp(`^(Speed|Stopped) at ${speedTime.replace(/\s/g, '\\s')}$`));
+});
+
+// Screenshot review of #368: at 150% text the Spanish map key split onto two lines with its dots out of line.
+// Each dot stays beside its own words, stacked items keep their dots lined up on the left, and nothing spills sideways.
+for (const width of [320, 390]) for (const scale of [150, 200]) test(`map key stays tidy with ${scale}% text at ${width} px (es, GPS quiet)`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 900 });
+  const state = await setup(page, 'es'), check = page.locator('.bus-check');
+  await expect(check.locator('.bus-check-hero')).toHaveAttribute('data-alive', 'true');
+  state.now += 4 * 60_000;
+  await page.clock.fastForward(4 * 60_000);
+  await expect(check.locator('.bus-check-hero')).toHaveAttribute('data-alive', 'false');
+  await page.evaluate(s => { document.documentElement.style.fontSize = `${s}%`; }, scale);
+  const key = check.locator('.bus-check-mapkey');
+  await expect(key).toContainText('Visto aquí por última vez');
+  const items = await key.locator('.bus-check-keyitem').evaluateAll(els => els.map(el => {
+    const dot = el.querySelector('.bus-check-key')!.getBoundingClientRect(), box = el.getBoundingClientRect();
+    return { dotLeft: dot.left, dotMid: dot.top + dot.height / 2, top: box.top, bottom: box.bottom, left: box.left, right: box.right };
+  }));
+  expect(items).toHaveLength(2);
+  const keyBox = (await key.boundingBox())!;
+  for (const it of items) {
+    expect(it.dotMid, 'dot sits within its own item').toBeGreaterThan(it.top);
+    expect(it.dotMid).toBeLessThan(it.bottom);
+    expect(it.right, 'item stays inside the key').toBeLessThanOrEqual(keyBox.x + keyBox.width + 0.5);
+  }
+  if (items[1].top >= items[0].bottom - 1) expect(Math.abs(items[1].dotLeft - items[0].dotLeft), 'stacked dots line up').toBeLessThanOrEqual(0.5);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await key.screenshot({ path: `test-results/bus-check-mapkey-es-${width}-${scale}.png` });
+});
+
+// Codex #368: NJ Transit can send a GPS time with no usable position (worker/departures.ts drops conflicting
+// equal-time fixes). That time is kept, so when GPS stops the card says how long, never "No GPS yet".
+test('Codex #368: a GPS time without a position is kept once GPS stops', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  const state = await setup(page, 'en'), hero = page.locator('.bus-check .bus-check-hero');
+  await expect(hero).toHaveAttribute('data-alive', 'true');
+  state.gps = false; state.timeOnly = true; state.now += 2 * 60_000; state.observedAt = state.now - 5000;
+  await page.clock.fastForward(2 * 60_000);
+  await expect(hero).toHaveAttribute('data-alive', 'true');
+  state.timeOnly = false; state.now += 4 * 60_000;
+  await page.clock.fastForward(4 * 60_000);
+  await expect(hero).toHaveAttribute('data-alive', 'false');
+  await expect(hero.locator('.bus-check-gps:not(.bus-check-last)')).toHaveText(/^No GPS for 4 min$/);
+});
+
+// Codex #368 (4edd871): when a later report says the same GPS fix conflicts, the saved spot is dropped, so a
+// quiet bus never shows a "Last seen near" place or map dot from a fix NJ Transit no longer stands behind.
+test('Codex #368: a saved spot is dropped when NJ Transit reports conflict for it', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  const state = await setup(page, 'en'), hero = page.locator('.bus-check .bus-check-hero');
+  await expect(hero).toHaveAttribute('data-alive', 'true');
+  // Each clock jump waits for the app's next departures poll, so a slow machine never checks between polls.
+  const polled = () => page.waitForResponse(r => r.url().includes('/v1/departures?'));
+  state.gps = false; state.conflict = true; state.now += 60_000;
+  let poll = polled(); await page.clock.fastForward(60_000); await poll;
+  await expect(hero).toHaveAttribute('data-alive', 'true');
+  state.conflict = false; state.now += 4 * 60_000;
+  poll = polled(); await page.clock.fastForward(4 * 60_000); await poll;
+  await expect(hero).toHaveAttribute('data-alive', 'false');
+  await expect(hero.locator('.bus-check-gps:not(.bus-check-last)')).toHaveText(/^No GPS for \d+ min$/);
+  await expect(hero.locator('.bus-check-last')).toHaveCount(0);
+});

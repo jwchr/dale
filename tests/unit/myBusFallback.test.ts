@@ -8,9 +8,9 @@ import { myBusStrings } from '../../src/ui/myBusStrings';
 import { liveDataset } from '../helpers/liveBus';
 
 it.each([
-  ['en', '165T', '165 NEW YORK', 'Turnpike express'],
+  ['en', '165T', '165 NEW YORK', 'Turnpike Express'],
   ['es', '165T', '165 NEW YORK', 'Expreso por Turnpike'],
-  ['en', '165', '165T NEW YORK', 'Turnpike express'],
+  ['en', '165', '165T NEW YORK', 'Turnpike Express'],
   ['es', '165', '165T NEW YORK', 'Expreso por Turnpike'],
 ] as const)('MyBus shows localized split and unsplit Turnpike service (%s, %s)', (lang, shortName, headsign, expected) => {
   const ds = structuredClone(liveDataset);

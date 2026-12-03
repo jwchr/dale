@@ -1,0 +1,5 @@
+route_id,service_id,trip_id
+16,regular,overnight
+16,extra,day-trip
+16,fall,fall-trip
+not-river,regular,other-trip

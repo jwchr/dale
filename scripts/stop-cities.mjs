@@ -1,9 +1,10 @@
 // Public NJ Transit GIS facts, joined only to the approved canonical corridor. No credentials or phone position.
 import { distanceM } from '../src/domain/direction.ts';
 import { STOP_CITY_SOURCE } from '../src/domain/stopInfo.ts';
+import { CORRIDOR_LINES, corridorLine } from '../src/domain/corridor.ts';
 export { STOP_CITY_SOURCE };
 export function withStopCities(ds, records) {
-  const routes = new Map(ds.routes.map(r => [r.id, Number(/^(163|164|165)/.exec(r.shortName)?.[1])]));
+  const routes = new Map(ds.routes.map(r => [r.id, Number(corridorLine(r.shortName))]));
   const lines = new Map();
   for (const p of ds.patterns) for (const id of p.stopIds) {
     if (!lines.has(id)) lines.set(id, new Set()); lines.get(id).add(routes.get(p.routeId));
@@ -30,9 +31,9 @@ export async function addStopCities(ds, net = fetch, now = Date.now()) {
   const provenance = { source: 'NJ Transit GIS Department', url: STOP_CITY_SOURCE, retrievedAt: new Date(now).toISOString() };
   try {
     const records = []; let complete = false;
-    for (let page = 0; page < 4; page++) {
+    for (let page = 0; page < 8; page++) {
       const url = new URL(STOP_CITY_SOURCE + '/query');
-      for (const [key, value] of Object.entries({ f: 'json', where: 'LINE IN (163,164,165)', outFields: 'STOP_NUM,MUNICIPALITY,LINE,DLAT_GIS,DLONG_GIS', returnGeometry: 'false', orderByFields: 'OBJECTID', resultOffset: String(page * 1000), resultRecordCount: '1000' })) url.searchParams.set(key, value);
+      for (const [key, value] of Object.entries({ f: 'json', where: `LINE IN (${CORRIDOR_LINES.join(',')})`, outFields: 'STOP_NUM,MUNICIPALITY,LINE,DLAT_GIS,DLONG_GIS', returnGeometry: 'false', orderByFields: 'OBJECTID', resultOffset: String(page * 1000), resultRecordCount: '1000' })) url.searchParams.set(key, value);
       const body = await json(url.href, net);
       if (!Array.isArray(body.features) || body.error || body.features.length > 1000) throw new Error('Invalid city response');
       records.push(...body.features.map(f => f.attributes));

@@ -1,4 +1,6 @@
 import type { HistoryStorage } from './history-journal';
+import { onCorridorLine } from '../src/domain/corridor';
+import { MAX_BATCH_BYTES } from './history-journal';
 import type { ArchiveReader } from './arrival-backfill';
 import { A_LIMIT, B_LIMIT } from './history-archive';
 
@@ -42,10 +44,10 @@ export function corridorHistory(raw: unknown) {
   const b = object(raw), records = Array.isArray(b.records) ? b.records : [];
   return { ...pick(b, ['v', 'feedVersion', 'contextKey', 'receivedAt', 'omissionReason']),
     quality: pick(b.quality, ['source', 'feedState', 'generatedAt', 'updateFeedState', 'updateGeneratedAt', 'duplicates', 'rejected', 'conflicts', 'outOfOrder']),
-    records: records.filter(r => ['163', '164', '165', '165T'].includes(String(object(r).route))).map(r => {
+    records: records.filter(r => onCorridorLine(String(object(r).route))).map(r => {
       const row = object(r), observation = object(row.observation);
       return { ...pick(row, ['source', 'feedVersion', 'generatedAt', 'receivedAt', 'route', 'direction', 'serviceDate']),
-        observation: { ...pick(observation, ['tripInstanceId', 'vehicleId', 'observedAt', 'lat', 'lon']),
+        observation: { ...pick(observation, ['tripInstanceId', 'vehicleId', 'observedAt', 'sourceAt', 'lat', 'lon']),
           ...(observation.stopCall ? { stopCall: pick(observation.stopCall, ['status', 'stopIndex', 'stopId']) } : {}) } };
     }) };
 }
@@ -90,13 +92,13 @@ export class OwnerHistory {
           }
           const obj = await this.bucket!.get(query.key);
           if (!obj) return json({ error: 'not-found' }, 404);
-          if (obj.size > 256_000) throw Error('size');
+          if (obj.size > MAX_BATCH_BYTES) throw Error('size');
           const bytes = await obj.arrayBuffer();
           if (bytes.byteLength !== obj.size) throw Error('size');
           const reader = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')).getReader();
           const chunks: Uint8Array[] = []; let size = 0;
           try {
-            for (;;) { const part = await reader.read(); if (part.done) break; size += part.value.byteLength; if (size > 128_000) throw Error('size'); chunks.push(part.value); }
+            for (;;) { const part = await reader.read(); if (part.done) break; size += part.value.byteLength; if (size > MAX_BATCH_BYTES) throw Error('size'); chunks.push(part.value); }
           } finally { await reader.cancel().catch(() => {}); }
           const raw = new Uint8Array(size); let offset = 0; for (const chunk of chunks) { raw.set(chunk, offset); offset += chunk.byteLength; }
           const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', raw))].map(n => n.toString(16).padStart(2, '0')).join('');

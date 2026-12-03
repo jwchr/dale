@@ -32,7 +32,7 @@ describe('NJ Transit route 165 presentation', () => {
   });
 
   it.each([
-    ['en', 'Turnpike express'],
+    ['en', 'Turnpike Express'],
     ['es', 'Expreso por Turnpike'],
   ] as const)('uses one localized service label for split and unsplit headsigns (%s)', (lang, expected) => {
     const localized = strings[lang].gateTurnpikeExpress;
@@ -46,11 +46,11 @@ describe('NJ Transit route 165 presentation', () => {
 
   it('shows the agency number while keeping express choices and other variants distinct', () => {
     expect(['163', '164', '165', '165T', '165P', '165R'].map(routeNumber)).toEqual(['163', '164', '165', '165', '165P', '165R']);
-    expect(routeList(['165', '165T', '165T'], label)).toBe('165, 165 · Turnpike express');
+    expect(routeList(['165', '165T', '165T'], label)).toBe('165, 165 · Turnpike Express');
     expect(routeLabel('165', label)).toBe('165');
     expect(routeHeadsign('165T NEW YORK TURNPIKE EXP', undefined, label)).toBe('165 NEW YORK TURNPIKE EXP');
-    expect(routeHeadsign('165T WESTWOOD', undefined, label)).toBe('165 WESTWOOD · Turnpike express');
-    expect(routeHeadsign('165 NEW YORK', '165T', label)).toBe('165 NEW YORK · Turnpike express');
+    expect(routeHeadsign('165T WESTWOOD', undefined, label)).toBe('165 WESTWOOD · Turnpike Express');
+    expect(routeHeadsign('165 NEW YORK', '165T', label)).toBe('165 NEW YORK · Turnpike Express');
     expect(routeHeadsign('165 NEW YORK', undefined, label)).toBe('165 NEW YORK');
     expect(routeHeadsign('165P NEW YORK PARKWAY EXP', undefined, label)).toBe('165P NEW YORK PARKWAY EXP');
   });
@@ -82,14 +82,14 @@ describe('NJ Transit route 165 presentation', () => {
   });
 
   it.each([
-    ['en', '165T', '165 WESTWOOD', 'Turnpike express'],
+    ['en', '165T', '165 WESTWOOD', 'Turnpike Express'],
     ['es', '165T', '165 WESTWOOD', 'Expreso por Turnpike'],
-    ['en', '165', '165T WESTWOOD', 'Turnpike express'],
+    ['en', '165', '165T WESTWOOD', 'Turnpike Express'],
     ['es', '165', '165T WESTWOOD', 'Expreso por Turnpike'],
   ] as const)('localizes boarding destinations without a terminal city (%s, %s)', (lang, shortName, headsign, expected) => {
     const ds: Dataset = {
       ...printed,
-      routes: [{ id: 'R165T', shortName, longName: 'Turnpike express' }],
+      routes: [{ id: 'R165T', shortName, longName: 'Turnpike Express' }],
       stops: [{ id: 'start', name: 'Boarding stop' }, { id: 'end', name: 'Last stop' }],
       patterns: [{ id: 'express', routeId: 'R165T', directionId: 1, headsign, stopIds: ['start', 'end'] }],
     };
@@ -106,7 +106,7 @@ describe('NJ Transit route 165 presentation', () => {
     expect(JSON.stringify(lines)).not.toContain('165T');
     const info = boardingInfo(printed, 'N19', label);
     expect(info.routes).toEqual(['165']);
-    expect(info.headsigns.some(h => h.includes('Turnpike express'))).toBe(true);
+    expect(info.headsigns.some(h => h.includes('Turnpike Express'))).toBe(true);
     expect(JSON.stringify(info)).not.toContain('165T');
   });
 });

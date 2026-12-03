@@ -44,10 +44,10 @@ export function stripTimes(stop: { at: number; estimated: boolean }, shift: numb
 
 export function StripMap({ ds, session, alightIndex, now, t, lang }: { ds: Dataset; session: BusSession; alightIndex: number; now: number; t: Strings; lang: Lang }) {
   const p = t.progress;
-  const dep = session.departure;
+  const dep = { ...session.departure, stopIndex: session.departure.stopIndex ?? 0 };
   const ids = dep.pattern.stopIds;
   const stops = useMemo(() => ids.map((id) => ds.stops.find((s) => s.id === id)), [ds, ids]);
-  const stopTimes = useMemo(() => tripStopTimes(ds, dep), [ds, dep]);
+  const stopTimes = useMemo(() => tripStopTimes(ds, session.departure), [ds, session.departure]);
   const times = stopTimes.map((x) => x.at);
   const located = hasLocations(stops);
   const clock = (at: number, estimated = false) => `${estimated ? '~' : ''}${formatTime12(at, ds.meta.timezone, lang)}`;
@@ -113,10 +113,13 @@ export function StripMap({ ds, session, alightIndex, now, t, lang }: { ds: Datas
     strip.current?.querySelector<HTMLElement>(`[data-i="${currentIndex ?? nextIndex}"]`)?.scrollIntoView?.({ block: 'nearest', inline: 'center' });
   }, [currentIndex, nextIndex]);
 
+  // The tap that set this estimate, not a newer GPS mark that has since expired (CodeRabbit #323).
+  const tapIndex = state.milestones.filter((m) => m.source === 'tap' && m.at === progress.observedAt)
+    .sort((a, b) => a.index - b.index).at(-1)?.index ?? dep.stopIndex;
   const delay = progress.delayMin;
   const pace = delay === undefined ? p.byTimetable : delay === 0 ? p.onTime : delay > 0 ? p.behind(delay) : p.ahead(-delay);
   const source = progress.basis === 'timetable' ? p.noEvidence
-    : progress.basis === 'tap' ? p.fromTap(((l) => (l.detail ? `${l.town}, ${l.detail}` : l.town))(stopLabel(name([...state.milestones].sort((a, b) => a.at - b.at).at(-1)?.index ?? dep.stopIndex))), clock(progress.observedAt!))
+    : progress.basis === 'tap' ? p.fromTap(((l) => (l.detail ? `${l.town}, ${l.detail}` : l.town))(stopLabel(name(tapIndex))), clock(progress.observedAt!))
       : progress.basis === 'bus_gps' ? (busIsDemo ? p.fromDemoBus : p.fromBus(Math.max(0, Math.round((now - progress.observedAt!) / 1000))))
         : p.fromPhone(Math.max(0, Math.round((now - progress.observedAt!) / 1000)));
   const first = dep.stopIndex;

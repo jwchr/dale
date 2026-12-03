@@ -1,0 +1,4 @@
+service_id,date,exception_type
+fall,20261101,1
+regular,20261102,2
+extra,20261103,1

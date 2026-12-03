@@ -1,6 +1,6 @@
 import { execSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 
 // Version, commit and build time shown in the footer and Settings, so the rider can tell which Dale they have.
@@ -15,8 +15,18 @@ const commit = (() => {
 })();
 
 // BASE is set by the GitHub Pages workflow ("/dale/"); local dev and tests use "/".
-export default defineConfig({
+// Laptop only: `npm run dev` with DALE_LIVE_PROXY_TARGET (the Worker address) and
+// VITE_LIVE_API_URL set to the address `npm run dev` prints (for example http://localhost:5173)
+// in a git-ignored .env.development.local shows real buses.
+// The read-through drops the browser's origin, so the Worker serves reads and refuses every write (403 or 405).
+const proxyTarget = loadEnv('development', process.cwd(), 'DALE_').DALE_LIVE_PROXY_TARGET;
+// Only `npm run dev` forwards; `vite preview` would otherwise inherit server.proxy and reach the real Worker.
+export default defineConfig(({ command, isPreview }) => ({
   base: process.env.BASE ?? '/',
+  server: command === 'serve' && !isPreview && proxyTarget && /^https:\/\/dale-live\.[a-z0-9-]+\.workers\.dev$/.test(proxyTarget) ? {
+    proxy: { '/v1': { target: proxyTarget, changeOrigin: true,
+      configure: (proxy) => proxy.on('proxyReq', (req) => { req.removeHeader('origin'); req.removeHeader('referer'); req.removeHeader('cookie'); }) } },
+  } : undefined,
   plugins: [react()],
   // The map's worker is an ES module (maplibre-gl 6).
   worker: { format: 'es' },
@@ -26,4 +36,4 @@ export default defineConfig({
     __DALE_BUILT_AT__: JSON.stringify(new Date().toISOString()),
   },
   test: { include: ['tests/unit/**/*.test.ts'], environment: 'node' },
-});
+}));

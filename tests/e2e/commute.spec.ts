@@ -1,6 +1,7 @@
 import AxeBuilder from '@axe-core/playwright';
 import { liveDataset } from '../helpers/liveBus';
 import { expect, test, type Page } from '@playwright/test';
+import { openMoreDetails } from '../helpers/moreDetails';
 
 // Wednesday Nov 4 2026, 7:50 AM New York time, on the invented demo dataset.
 const URL = '/?now=2026-11-04T07:50&demo';
@@ -56,6 +57,7 @@ test('reverse, gate card, exact-bus lock, all-day timetable, Spanish', async ({ 
   await expect(card).toHaveAccessibleName('Port Authority Bus Terminal → Maple Ave & Main St (to Demo Terminal)');
   await expect(card.locator('.dep-gate').first()).toHaveText('Usually gate 212, door 2'); // same answer as the trip screen
   await card.locator('.dep').first().click();
+  await openMoreDetails(page);
   await expect(page.locator('.sign-led')).toHaveText('165 DEMO TERMINAL');
   await expect(page.locator('.gate-card')).toContainText('Usually gate 212, door 2');
   await expect(page.locator('.gate-card')).toContainText('Ticket required before boarding');
@@ -138,6 +140,7 @@ test('ticket guide: labeled drawings of paper and app tickets, never a usable ti
   await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
   await page.getByRole('button', { name: /Reverse/ }).click();
   await page.locator('article[data-favorite-id]').locator('.dep').first().click();
+  await openMoreDetails(page);
 
   await expect(page.locator('.trip-ticket-label')).toHaveText('Trip card · not a ticket');
   const guide = page.locator('details.ticket-guide');
@@ -160,6 +163,7 @@ test('ticket guide: labeled drawings of paper and app tickets, never a usable ti
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await page.getByRole('button', { name: /Reverse/ }).click();
   await page.locator('article[data-favorite-id]').locator('.dep').first().click();
+  await openMoreDetails(page);
   await expect(page.locator('details.ticket-guide')).not.toHaveAttribute('open', '');
 });
 
@@ -202,6 +206,7 @@ test.describe('real data', () => {
     await expect(card).toContainText('Estimated by Dale');
 
     await card.locator('.dep').first().click();
+    await openMoreDetails(page);
     await expect(page.locator('.trip-ticket .big-time').first()).toContainText('~8:20 AM');
     await expect(page.locator('.trip-ticket')).toContainText('Estimated by Dale');
     await expect(page.locator('.fare-card')).toHaveCount(0); // no fare table in this dataset
@@ -292,12 +297,14 @@ test.describe('printed timetable data (route 165)', () => {
     await saveCommute(page, 'port authority', /^New York - Port Authority Bus Terminal$/, /^Oradell - Kinderkamack Rd\. at New Milford Ave\./);
     await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
     await page.locator('.dep').first().click();
+    await openMoreDetails(page);
     await expect(page.locator('.trip-ticket .big-time').first()).toContainText('1:10 AM');
     await expect(page.getByRole('note').filter({ hasText: 'Clocks go back an hour at 2 AM during this trip' })).toBeVisible();
     await expect(page.locator('.stop-list li[data-role="alight"] .stop-time')).toHaveText('1:08 AM');
     // An ordinary Saturday night: no note.
     await page.goto('/?printed=1&now=2026-11-08T01:00');
     await page.locator('.dep').first().click();
+    await openMoreDetails(page);
     await expect(page.locator('.trip-ticket .big-time').first()).toContainText('1:10 AM');
     await expect(page.locator('.stop-list li[data-role="alight"] .stop-time')).toHaveText('2:08 AM');
     await expect(page.getByRole('note').filter({ hasText: 'Clocks go' })).toHaveCount(0);
@@ -306,6 +313,7 @@ test.describe('printed timetable data (route 165)', () => {
     await saveCommute(page, 'port authority', /^New York - Port Authority Bus Terminal$/, /^Hackensack \(Sears\) .*\(to Westwood\)$/);
     await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
     await page.locator('article[data-favorite-id]').nth(1).locator('.dep').first().click();
+    await openMoreDetails(page);
     await expect(page.locator('.trip-ticket .big-time').first()).toContainText('1:10 AM');
     await expect(page.locator('.stop-list li[data-role="alight"] .stop-time')).toHaveText('1:57 AM');
     await expect(page.getByRole('note').filter({ hasText: 'Clocks go' })).toHaveCount(0);
@@ -318,6 +326,7 @@ test.describe('printed timetable data (route 165)', () => {
     await expect(card.locator('.dep-time').nth(0)).toHaveText('1:14 AM');
     await expect(card.locator('.dep-time').nth(1)).toHaveText('1:03 AM');
     await card.locator('.dep').nth(1).click();
+    await openMoreDetails(page);
     await expect(page.locator('.trip-ticket .big-time').first()).toContainText('1:03 AM');
     await expect(page.getByRole('note').filter({ hasText: 'Clocks go back an hour at 2 AM during this trip' })).toBeVisible();
     // The all-day timetable for that day explains the order too; the next day has no note.
@@ -387,6 +396,7 @@ test.describe('printed timetable data (route 165)', () => {
     await expect(card.locator('.dep-gate')).toHaveCount(3);
     await expect(card.locator('.dep-gate').first()).toHaveText(/^Gate (212|311|312|310)(, door \d+)? · printed rule$/);
     await card.locator('.dep').first().click();
+    await openMoreDetails(page);
     await expect(page.locator('.sign-label')).toHaveText('Route and destination');
     await expect(page.locator('.gate-card')).toContainText(/Gate (212|311|312|310)/);
     await expect(page.locator('.gate-card')).toContainText("NJ Transit's printed timetable lists this gate");
@@ -406,6 +416,7 @@ test.describe('printed timetable data (route 165)', () => {
     await page.getByRole('button', { name: 'Household', exact: true }).click();
     await page.getByRole('button', { name: 'Español' }).click();
     await page.getByRole('button', { name: 'Atrás' }).click();
+    await openMoreDetails(page);
     await expect(page.locator('.fare-card')).toContainText('Algunas zonas se comprobaron a mano en el planificador de viajes de NJ Transit el 21/11/2026.');
   });
 
@@ -440,25 +451,27 @@ test.describe('Get me home (issue #32)', () => {
     await saveCommute(page, 'irvington', /Irvington St\. \(to New York\)/, /Port Authority Bus Terminal/);
     await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
     await page.locator('.dep').first().click();
+    await openMoreDetails(page);
     await page.getByRole('button', { name: 'Other buses there' }).click(); // heading into New York
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Other buses there');
     await page.getByRole('button', { name: 'Back', exact: true }).click(); // back to the trip it came from
-    await expect(page.locator('.trip-ticket')).toBeVisible();
+    await expect(page.locator('.bus-check')).toBeVisible();
     await page.getByRole('button', { name: 'Back', exact: true }).click();
     await page.getByRole('button', { name: /Reverse/ }).click();
     await page.locator('.dep').first().click();
+    await openMoreDetails(page);
     await page.getByRole('button', { name: 'Get me the fuck home' }).click();
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Get me the fuck home');
     const items = page.locator('.rescue-list li');
     expect(await items.count()).toBeGreaterThan(2);
     await expect(items.first()).toContainText('Gate');
-    await expect(page.locator('.rescue')).toContainText('Only routes in Dale’s data are searched: 165, 165 · Turnpike express');
+    await expect(page.locator('.rescue')).toContainText('Only routes in Dale’s data are searched: 165, 165 · Turnpike Express');
     await expect(page.locator('.rescue')).toContainText('No walking routes or transfers are suggested');
     await expect(page.locator('.rescue')).toContainText('Last tonight on your line');
     const { violations } = await new AxeBuilder({ page }).include('.rescue').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
     expect(violations.map((v) => v.id)).toEqual([]);
     await items.first().click();
-    await expect(page.locator('.trip-ticket')).toBeVisible();
+    await expect(page.locator('.bus-check')).toBeVisible();
   });
 });
 
@@ -485,6 +498,7 @@ test.describe('history (issue #48)', () => {
     await page.getByRole('button', { name: /Reverse/ }).click();
     await page.locator('.dep').first().click();
     for (let i = 0; i < 12; i++) {
+      await openMoreDetails(page);
       await page.getByRole('button', { name: 'Get me the fuck home' }).click();
       await page.locator('.rescue-list li').first().click();
     }
@@ -510,7 +524,7 @@ test.describe('history (issue #48)', () => {
     await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
     const url = page.url();
     await page.locator('.dep').first().click();
-    await expect(page.locator('.trip-ticket')).toBeVisible();
+    await expect(page.locator('.bus-check')).toBeVisible();
     await page.goBack();
     await expect(page.getByRole('button', { name: /Reverse/ })).toBeVisible();
     expect(page.url()).toBe(url); // nothing about the trip was put in the address
@@ -524,6 +538,7 @@ test.describe('last-bus reminder (issue #58)', () => {
     await saveCommute(page, 'irvington', /Irvington St\. \(to New York\)/, /Port Authority Bus Terminal/);
     await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
     await page.locator('.dep').first().click();
+    await openMoreDetails(page);
     const card = page.locator('.last-return');
     await expect(card.locator('.last-bus-reminder p').first()).toHaveText(/^Leaves in \d+ h \d+ min \(scheduled\)\.$/);
     const download = page.waitForEvent('download');
@@ -546,6 +561,7 @@ test.describe('boarding check (issue #55)', () => {
     await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
     await page.getByRole('button', { name: /Reverse/ }).click();
     await page.locator('.dep').first().click();
+    await openMoreDetails(page);
     await page.getByRole('button', { name: 'Boarding check' }).click();
     const check = page.locator('.boarding-check');
     await expect(check.getByRole('status')).toContainText('This scheduled trip stops at Westwood - Broadway at Irvington St. (to Westwood)');
@@ -572,6 +588,7 @@ test.describe('boarding check on a request-only stop', () => {
     await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
     await page.getByRole('button', { name: /All day|full-day/ }).click();
     await page.locator('table.timetable tr').filter({ hasText: '5:15 PM' }).locator('.link-cell').click();
+    await openMoreDetails(page);
     await page.getByRole('button', { name: 'Boarding check' }).click();
     const check = page.locator('.boarding-check');
     await expect(check.getByRole('status')).toContainText('stops there only if you ask the driver when you board');
@@ -587,9 +604,9 @@ test.describe('leave-by countdown (issue #54)', () => {
     await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
     const card = page.locator('article[data-favorite-id]');
     // Two 8:06 buses: the 165T express gets in first, and the card says why.
-    await expect(card.locator('.dep').nth(1).locator('.tag-first')).toHaveText('Arrives first');
+    await expect(card.locator('.dep').nth(1).locator('.tag-first')).toHaveText(/^Arrives first( in .+)?$/);
     await expect(card.locator('.tag-first')).toHaveCount(1);
-    await expect(card.locator('.leave-why')).toHaveText(/^The 165 · Turnpike express at 8:06 AM leaves at the same time and is scheduled to arrive (about )?\d+ min sooner\.$/);
+    await expect(card.locator('.leave-why')).toHaveText(/^The 165 · Turnpike Express at 8:06 AM leaves at the same time and is scheduled to arrive (about )?\d+ min sooner\.$/);
   });
 
   test('counts down to leaving, plans an arrive-by time, and keeps the plan on this phone', async ({ page }) => {
@@ -650,6 +667,7 @@ test.describe('saved backup plans (issue #62)', () => {
     await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
     await page.getByRole('button', { name: /Reverse/ }).click();
     await page.locator('.dep').first().click();
+    await openMoreDetails(page);
     await page.getByRole('button', { name: 'Get me the fuck home' }).click();
     const box = page.locator('.backups');
     await expect(box.getByRole('heading', { name: 'Your backup plans' })).toBeVisible();
@@ -674,6 +692,7 @@ test.describe('saved backup plans (issue #62)', () => {
     await page.reload();
     await page.getByRole('button', { name: /Reverse/ }).click();
     await page.locator('.dep').first().click();
+    await openMoreDetails(page);
     await page.getByRole('button', { name: 'Get me the fuck home' }).click();
     await expect(box.locator('.backup-plan')).toHaveText('Take the 167 to Hackensack');
     await box.getByRole('button', { name: 'Edit' }).click();

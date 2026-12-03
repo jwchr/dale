@@ -5,7 +5,7 @@
 //  - US Census Bureau TIGER/Line county subdivisions for New Jersey (NJ municipalities are county
 //    subdivisions). Public domain. Downloaded once per run; the zip is never committed.
 //  - NJ Transit GIS public bus-stop layer (same layer as scripts/stop-cities.mjs), used only to find which
-//    municipalities Dale's lines 163/164/165 stop in. Stop coordinates are NOT written to the output.
+//    municipalities Dale's covered lines (src/domain/corridor.ts) stop in. Stop coordinates are NOT written to the output.
 // Output keeps only towns Dale's stops fall in plus the towns sharing a border with them, with
 // Douglas-Peucker-simplified polygons (max border shift = tolerance + rounding, well under 15 m).
 import { createHash } from 'node:crypto';
@@ -13,13 +13,14 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { unzipSync } from 'fflate';
 import { STOP_CITY_SOURCE } from '../src/domain/stopInfo.ts';
+import { CORRIDOR_LINES } from '../src/domain/corridor.ts';
 
 const args = process.argv.slice(2);
 const opt = (name, dflt) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : dflt; };
 const year = opt('year', '2026');
 const out = opt('out', 'public/data/towns.json');
 const TIGER_URL = `https://www2.census.gov/geo/tiger/TIGER${year}/COUSUB/tl_${year}_34_cousub.zip`;
-const LINES = [163, 164, 165];
+const LINES = CORRIDOR_LINES.map(Number);
 const TOLERANCE_M = 10; // Douglas-Peucker tolerance in meters
 const DECIMALS = 5; // 1e-5 degrees is at most ~1.1 m
 const MAX_BYTES = 200 * 1024;
@@ -174,7 +175,7 @@ const ds = {
     coordinates: '[longitude, latitude], NAD83 (EPSG:4269); differs from WGS84 GPS by about 1 m in New Jersey',
     polygons: 'Each town is a list of polygons; each polygon is [outer ring, ...holes]; rings are closed',
     simplification: { method: 'Douglas-Peucker per ring', toleranceM: TOLERANCE_M, decimals: DECIMALS, note: 'Borders move at most tolerance plus rounding; neighboring towns are simplified separately, so tiny gaps or overlaps (under ~20 m) can exist along shared borders.' },
-    selection: { rule: 'Towns containing an NJ Transit bus stop of lines 163/164/165, plus towns sharing a border with them', stopSource: STOP_CITY_SOURCE, stopCount: stops.length, stopsInNoNewJerseyTown: outside.length },
+    selection: { rule: 'Towns containing an NJ Transit bus stop of lines 127, 158-161 and 163-168 (and their lettered variants), plus towns sharing a border with them', stopSource: STOP_CITY_SOURCE, stopCount: stops.length, stopsInNoNewJerseyTown: outside.length },
   },
   towns,
 };
