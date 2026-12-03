@@ -1,7 +1,7 @@
 import type { Dataset } from '../src/domain/types';
 import { localYmd } from '../src/domain/time';
 import { authenticateBusDv, njtRequest, NjtError, safeNjtFailure, type Credentials } from './njt-client';
-import { gateCandidates, GATE_MAX_AGE_MS, matchGateRows, newGateDiagnostics, parseDvResponse, type DvRow, type GateDiagnostics, type Posting } from './gates';
+import { gateCandidates, GATE_MAX_AGE_MS, matchGateRows, rowRoute, newGateDiagnostics, parseDvResponse, type DvRow, type GateDiagnostics, type Posting } from './gates';
 
 interface RouteState { lastAttemptAt?: number; lastSuccessAt?: number; state: 'ready' | 'empty' | 'unavailable' | 'quota-paused'; reason?: string; postings: Posting[]; diagnostics: GateDiagnostics }
 /** Only the BUSDV2 token and its failed-auth cooldown are durable. Postings expire in 120 s and stay in memory. */
@@ -108,7 +108,8 @@ export class GateCollector {
     // A board from the future (clock moved back) or older than a gate may be shown is not used.
     if (receivedAt > now || now - receivedAt >= GATE_MAX_AGE_MS) return;
     const candidates = gateCandidates(this.ds, receivedAt), byRoute = new Map<string, DvRow[]>();
-    for (const row of rows) if (typeof row.public_route === 'string') byRoute.set(row.public_route, [...byRoute.get(row.public_route) ?? [], row]);
+    // Grouped by variant (165T, 165P), which the board posts under the base number "165".
+    for (const row of rows) { const route = rowRoute(row); if (typeof route === 'string') byRoute.set(route, [...byRoute.get(route) ?? [], row]); }
     for (const [route, routeRows] of byRoute) {
       const routeCandidates = candidates.filter(c => c.route === route);
       if (!routeCandidates.length) continue;
