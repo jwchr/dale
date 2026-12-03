@@ -868,9 +868,11 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
         if (request.url.length > 512 || !parseConfidenceQuery(url.searchParams, ds)) return reply('Invalid arrival confidence query', 400);
         try {
           const response = await env.FEED.get(env.FEED.idFromName('corridor-v1')).fetch(request);
+          // Read the body before marking it cacheable, so a failed read never returns a cacheable 503.
+          const body = await response.text();
           headers.set('content-type', 'application/json');
           if (response.status === 200) headers.set('cache-control', 'public, max-age=600');
-          return reply(await response.text(), response.status);
+          return reply(body, response.status);
         } catch { return reply('Arrival confidence unavailable', 503); }
       }
       if (!['/v1/live', '/v1/status', '/v1/departures', '/v1/collection', '/v1/rail', '/v1/gates', '/v1/pabt-gates'].includes(url.pathname)) return reply('Not found', 404);

@@ -147,6 +147,11 @@ describe('public arrival confidence endpoint', () => {
     status = 503;
     expect((await get(query)).headers.get('cache-control')).toBe('no-store');
     expect(forwarded).toBe(2);
+    // A 200 whose body fails to read is a 503 that is never cacheable.
+    const broken = { ...env, FEED: { idFromName: () => 'one', get: () => ({ fetch: async () => new Response(new ReadableStream({ start(c) { c.error(new Error('cut')); } }), { status: 200 }) }) } };
+    const failed = await router.fetch(new Request(`https://worker.test/v1/arrival-confidence?${query}`), broken as never);
+    expect(failed.status).toBe(503);
+    expect(failed.headers.get('cache-control')).toBe('no-store');
     expect((await router.fetch(new Request(`https://worker.test/v1/arrival-confidence?${query}`, { method: 'POST' }), env as never)).status).toBe(405);
   });
   it('the Durable Object answers from SQLite only: no NJ Transit call, and health shows counts but no ids', async () => {
