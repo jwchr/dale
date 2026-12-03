@@ -1,8 +1,10 @@
 // "How sure are we?" (#91): measured arrival patterns for one scheduled trip at one stop.
-// Pure and deterministic. An arrival is exactly the backtest's rule (`observedArrivals`): the first official
-// sample whose explicit stop call says the bus is stopped at that stop. Nothing here keeps or returns vehicle
+// Pure and deterministic. An arrival is the backtest's rule (`observedArrivals`): the first official sample whose
+// explicit stop call says the bus is stopped at that stop; or, since NJ Transit never sends those, a stop pass
+// estimated from the bus's own GPS (`gpsPasses`, docs/plans/2026-12-03-gps-arrivals.md). Nothing here keeps or returns vehicle
 // IDs, coordinates, trip IDs or per-trip rows; a cell holds only counts, a service-date set and three records.
 import { MIN_HISTORY, observedArrivals, type ObservedArrival } from './etaBacktest';
+import { gpsPasses, validFix, type GpsCarry, type GpsFix } from './gpsArrivals';
 import { isNjtHoliday } from './holidays';
 import type { VehicleObservation } from './lock';
 import { validServiceDate } from './liveBus';
@@ -84,6 +86,11 @@ export function dayTypeOf(calendar: ServiceCalendar, serviceDate: string): Servi
   return type ?? typeOfWeekday(weekdayIndex(serviceDate));
 }
 
+/** What one counted arrival is. The old value stays accepted: the Pages app and the Worker deploy separately. */
+export const CONFIDENCE_MEASUREMENT = 'stop-sample-or-gps-estimate' as const;
+const MEASUREMENTS: readonly string[] = ['first-official-stopped-at-sample', CONFIDENCE_MEASUREMENT];
+export type ConfidenceMeasurement = 'first-official-stopped-at-sample' | typeof CONFIDENCE_MEASUREMENT;
+
 export type SkipReason = 'unknown-trip' | 'outside-corridor' | 'stop-mismatch' | 'inactive-date' | 'estimated-time' | 'implausible-delay';
 /** Match each observed arrival to its scheduled time. Only NJ Transit's own times count, never Dale's estimates. */
 export function arrivalEvents(ds: Dataset, arrivals: readonly ObservedArrival[]): { events: ArrivalEvent[]; skipped: Partial<Record<SkipReason, number>> } {
@@ -114,24 +121,67 @@ export function arrivalEvents(ds: Dataset, arrivals: readonly ObservedArrival[])
 
 /** The last explicit stop call per trip carried between folds, so a bus still stopped at a stop is not a new arrival. */
 export type Continuity = Record<string, [number, string, number]>;
+/**
+ * Per trip, the last accepted GPS fix as [time, position along the trip, highest stop counted]. Never coordinates.
+ * Keyed by trip and a fingerprint of its stop sequence, so a position is never read against another schedule's stops.
+ */
+export type GpsContinuity = Record<string, GpsCarry>;
+/** FNV-1a over the stop ids: a schedule that changes a trip's stops gives a different key (Codex review on #383). */
+const stopsKey = (stopIds: readonly string[]) => {
+  let h = 0x811c9dc5;
+  for (const ch of stopIds.join('\u0001')) h = Math.imul(h ^ ch.charCodeAt(0), 0x01000193) >>> 0;
+  return h.toString(36);
+};
 const CONTINUITY_MS = 30 * 60_000, MAX_CONTINUITY = 2000;
+const bounded = <T extends [number, ...unknown[]]>(map: Record<string, T>, newest: number) =>
+  Object.fromEntries(Object.entries(map).filter(([, [at]]) => newest - at <= CONTINUITY_MS).sort((a, b) => b[1][0] - a[1][0]).slice(0, MAX_CONTINUITY)) as Record<string, T>;
+
+/** Stop passes estimated from each corridor trip's GPS fixes, in the same shape as an observed stop call. */
+function gpsArrivals(ds: Dataset, samples: readonly VehicleObservation[], gps: GpsContinuity): { arrivals: ObservedArrival[]; gps: GpsContinuity } {
+  const trips = new Map(ds.trips.map((t) => [t.id, t])), patterns = new Map(ds.patterns.map((p) => [p.id, p]));
+  const routes = new Map(ds.routes.map((r) => [r.id, r])), stops = new Map(ds.stops.map((s) => [s.id, s]));
+  const byTrip = new Map<string, GpsFix[]>();
+  for (const s of samples) {
+    if (!validFix(s) || !Number.isSafeInteger(s.observedAt)) continue;
+    const list = byTrip.get(s.tripInstanceId), f = { at: s.observedAt, lat: s.lat, lon: s.lon };
+    if (list) list.push(f); else byTrip.set(s.tripInstanceId, [f]);
+  }
+  const arrivals: ObservedArrival[] = [], next: GpsContinuity = { ...gps };
+  for (const [tripInstanceId, fixes] of byTrip) {
+    const trip = trips.get(tripInstanceId.slice(0, tripInstanceId.lastIndexOf('@'))), pattern = trip && patterns.get(trip.patternId);
+    const route = pattern && routes.get(pattern.routeId);
+    // Outside the corridor or unknown: arrivalEvents would skip it anyway, so no projection work is spent on it.
+    if (!pattern || !route || !onCorridorLine(route.shortName)) continue;
+    const key = `${tripInstanceId}\u0000${stopsKey(pattern.stopIds)}`;
+    const r = gpsPasses(pattern.stopIds.map((id) => stops.get(id)), fixes, gps[key]);
+    if (r.carry) next[key] = r.carry;
+    for (const p of r.passes) arrivals.push({ tripInstanceId, stopIndex: p.stopIndex, stopId: pattern.stopIds[p.stopIndex]!, observedAt: p.at,
+      ...(p.notBefore !== undefined ? { notBefore: p.notBefore } : {}) });
+  }
+  return { arrivals, gps: next };
+}
+
 /**
  * Derive new arrival events from samples in time order, with the previous fold's continuity. The backtest's rule
- * decides arrivals; an arrival whose first stopped sample is a carried-over one was already counted before.
+ * decides arrivals from explicit stop calls; an arrival whose first stopped sample is a carried-over one was already
+ * counted before. GPS stop passes fill in the rest; a stop with an explicit stop call in the same samples keeps that.
  */
-export function deriveArrivals(ds: Dataset, samples: readonly VehicleObservation[], continuity: Continuity = {}) {
+export function deriveArrivals(ds: Dataset, samples: readonly VehicleObservation[], continuity: Continuity = {}, gps: GpsContinuity = {}) {
   const carried: VehicleObservation[] = Object.entries(continuity).map(([tripInstanceId, [observedAt, stopId, stopIndex]]) =>
     ({ tripInstanceId, vehicleId: '', observedAt, lat: 0, lon: 0, stopCall: { status: 'stopped_at', stopId, stopIndex } }));
   const fresh = new Set(samples.filter((s) => s.stopCall).map((s) => `${s.tripInstanceId}\u0000${s.observedAt}\u0000${s.stopCall!.stopIndex}`));
-  const arrivals = observedArrivals([...carried, ...samples]).filter((a) => fresh.has(`${a.tripInstanceId}\u0000${a.observedAt}\u0000${a.stopIndex}`));
+  const all = observedArrivals([...carried, ...samples]);
+  const arrivals = all.filter((a) => fresh.has(`${a.tripInstanceId}\u0000${a.observedAt}\u0000${a.stopIndex}`));
+  const called = new Set(all.map((a) => `${a.tripInstanceId}\u0000${a.stopIndex}`));
+  const fromGps = gpsArrivals(ds, samples, gps);
+  arrivals.push(...fromGps.arrivals.filter((a) => !called.has(`${a.tripInstanceId}\u0000${a.stopIndex}`)));
   const next: Continuity = { ...continuity };
   let newest = 0;
   for (const s of samples) {
     newest = Math.max(newest, s.observedAt);
     if (s.stopCall && s.observedAt >= (next[s.tripInstanceId]?.[0] ?? -Infinity)) next[s.tripInstanceId] = [s.observedAt, s.stopCall.stopId, s.stopCall.stopIndex];
   }
-  const kept = Object.entries(next).filter(([, [at]]) => newest - at <= CONTINUITY_MS).sort((a, b) => b[1][0] - a[1][0]).slice(0, MAX_CONTINUITY);
-  return { ...arrivalEvents(ds, arrivals), continuity: Object.fromEntries(kept) as Continuity };
+  return { ...arrivalEvents(ds, arrivals), continuity: bounded(next, newest), gps: bounded(fromGps.gps, newest) };
 }
 
 const better = (a: RecordTuple, b: RecordTuple, score: (t: RecordTuple) => number) =>
@@ -162,7 +212,7 @@ export interface ConfidenceRecord { minutes: number; delaySeconds: number; servi
 export interface ConfidenceQueryEcho { route: string; direction: 0 | 1; stopId: string; scheduled: string; dayType: ServiceDayType }
 export type ConfidenceAnswer =
   | { v: 1; state: 'insufficient'; samples: number; minimumSamples: number; query: ConfidenceQueryEcho }
-  | { v: 1; state: 'ready'; samples: number; minimumSamples: number; query: ConfidenceQueryEcho; measurement: 'first-official-stopped-at-sample';
+  | { v: 1; state: 'ready'; samples: number; minimumSamples: number; query: ConfidenceQueryEcho; measurement: ConfidenceMeasurement;
     source: string; firstServiceDate: string; lastServiceDate: string; oneMinute: ConfidenceBucket[]; fiveMinute: ConfidenceBucket[];
     worst: ConfidenceRecord; best: ConfidenceRecord; earliest: ConfidenceRecord;
     uncertainty: { boundedSamples: number; meanWindowSeconds: number | null } };
@@ -183,7 +233,7 @@ export function summarize(cell: ConfidenceCell | undefined, key: ConfidenceKey, 
   for (let from = EARLY_LIMIT_MINUTES; from < LATE_LIMIT_MINUTES; from += 5)
     fiveMinute.push({ fromMinute: from, toMinute: from + 5, count: cell.c.slice(from - EARLY_LIMIT_MINUTES + 1, from - EARLY_LIMIT_MINUTES + 6).reduce((a, b) => a + b, 0) });
   fiveMinute.push(oneMinute[BUCKET_COUNT - 1]!);
-  return { v: 1, state: 'ready', samples, minimumSamples: MIN_CONFIDENCE_SAMPLES, query, measurement: 'first-official-stopped-at-sample', source,
+  return { v: 1, state: 'ready', samples, minimumSamples: MIN_CONFIDENCE_SAMPLES, query, measurement: CONFIDENCE_MEASUREMENT, source,
     firstServiceDate: isoDate(cell.f), lastServiceDate: isoDate(cell.l), oneMinute, fiveMinute,
     worst: record(cell.w), best: record(cell.b), earliest: record(cell.e),
     uncertainty: { boundedSamples: cell.u[0], meanWindowSeconds: cell.u[0] ? Math.round(cell.u[1] / cell.u[0]) : null } };
@@ -245,7 +295,7 @@ export function parseConfidenceAnswer(raw: unknown, key: ConfidenceKey): Confide
   const q = a.query, want = confidenceKeyEcho(key);
   if (!q || q.route !== want.route || q.direction !== want.direction || q.stopId !== want.stopId || q.scheduled !== want.scheduled || q.dayType !== want.dayType) return;
   if (a.state === 'insufficient') return a.samples < MIN_CONFIDENCE_SAMPLES ? { v: 1, state: 'insufficient', samples: a.samples, minimumSamples: a.minimumSamples, query: q } : undefined;
-  if (a.state !== 'ready' || a.samples < MIN_CONFIDENCE_SAMPLES || a.measurement !== 'first-official-stopped-at-sample') return;
+  if (a.state !== 'ready' || a.samples < MIN_CONFIDENCE_SAMPLES || !MEASUREMENTS.includes(a.measurement)) return;
   if (typeof a.source !== 'string' || a.source.length > 120 || !isDate(a.firstServiceDate) || !isDate(a.lastServiceDate) || a.firstServiceDate > a.lastServiceDate) return;
   if (!bucketsMatch(a.oneMinute, BUCKET_SHAPE.one) || !bucketsMatch(a.fiveMinute, BUCKET_SHAPE.five)) return;
   if (a.oneMinute.reduce((s, b) => s + b.count, 0) !== a.samples) return;

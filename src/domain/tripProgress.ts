@@ -91,7 +91,7 @@ export function stopReached(stops: readonly (Stop | undefined)[], after: number,
   return i > after && isLocated(s) && metres(s, fix) <= AT_STOP_M ? i : undefined;
 }
 
-function metres(a: { lat: number; lon: number }, b: { lat: number; lon: number }): number {
+export function metres(a: { lat: number; lon: number }, b: { lat: number; lon: number }): number {
   const kx = Math.cos((a.lat * Math.PI) / 180) * 111_320;
   return Math.hypot((a.lon - b.lon) * kx, (a.lat - b.lat) * 110_540);
 }

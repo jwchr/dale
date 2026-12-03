@@ -5,7 +5,7 @@ import type { EarlierAnswer } from '../../src/domain/earlierBuses';
 
 const API = 'https://dale-live.test.workers.dev';
 test.use({ serviceWorkers: 'block' });
-async function setup(page: Page, lang: 'en' | 'es', state: 'ready' | 'empty' | 'off' | 'mixed' = 'ready',
+async function setup(page: Page, lang: 'en' | 'es', state: 'ready' | 'empty' | 'off' | 'mixed' | 'estimate' = 'ready',
   options: { allRoutes?: boolean; outbound?: boolean; midnight?: boolean; ambiguous?: boolean } = {}) {
   const initial = options.midnight ? Date.parse('2026-11-04T23:59:40-05:00') : NOW;
   await page.clock.install({ time: initial });
@@ -31,6 +31,12 @@ async function setup(page: Page, lang: 'en' | 'es', state: 'ready' | 'empty' | '
         stop: { scheduledAt: NOW - 20 * 60_000, evidence: { at: NOW - 17 * 60_000, sourceAt: NOW - 17 * 60_000, kind: 'gps', minutesLate: 3 } },
         portAuthority: { scheduledAt: NOW + 20 * 60_000, evidence: { at: NOW + 26 * 60_000, sourceAt: NOW - 10 * 60_000, kind: 'prediction', minutesLate: 6 } } }] };
     if (options.outbound) for (const bus of answer.items) bus.portAuthority = null;
+    if (state === 'estimate') {
+      const bus = answer.items[0]!;
+      bus.stop.evidence = { at: NOW - 17 * 60_000, sourceAt: NOW - 17 * 60_000, kind: 'gps-estimate', minutesLate: 3 };
+      bus.portAuthority!.scheduledAt = NOW - 5 * 60_000;
+      bus.portAuthority!.evidence = { at: NOW - 60_000, sourceAt: NOW - 60_000, kind: 'gps-estimate', minutesLate: 4 };
+    }
     if (state === 'mixed') {
       const arrived = structuredClone(answer.items[0]!);
       arrived.stop.scheduledAt! -= 60_000;
@@ -114,4 +120,23 @@ for (const lang of ['en', 'es'] as const) test(`ambiguous and unmatched rows sta
   await expect(unmatched).toContainText(es ? 'Programado para haber salido' : 'Scheduled to have left');
   await expect(unmatched).toContainText(/7:19/);
   await expect(card.getByRole('button', { name: /12:10/ })).toBeVisible();
+});
+
+for (const lang of ['en', 'es'] as const) test(`GPS estimates show a ~ and their own label at 390px and 200% text (${lang})`, async ({ page }, info) => {
+  const es = lang === 'es';
+  await setup(page, lang, 'estimate');
+  await page.setViewportSize({ width: 390, height: 850 });
+  await expect(page.locator('.just-left')).toContainText('~7:03');
+  const card = await openEarlier(page, lang);
+  await expect(card).toContainText(es ? 'Estimado por GPS: ~7:19' : 'GPS estimate: ~7:19');
+  await expect(card.locator('.earlier-row').first()).toContainText('~7:03');
+  await expect(card).toContainText(es ? 'estimado con las posiciones del autobús' : 'estimated from bus positions');
+  await expect(card).toContainText(es ? '4 min de retraso' : '4 min late');
+  await page.screenshot({ path: info.outputPath(`earlier-estimate-${lang}.png`), fullPage: true });
+  await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+  expect(await card.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await page.screenshot({ path: info.outputPath(`earlier-estimate-${lang}-200.png`), fullPage: true });
+  const axe = await new AxeBuilder({ page }).include('.earlier-buses').analyze();
+  expect(axe.violations).toEqual([]);
 });

@@ -27,6 +27,10 @@ test('demo card is labeled sample history, toggles 1 and 5 minutes, and fits a n
   await expect(card).toContainText('Demo · all sample history');
   await expect(card).toContainText('fictional');
   await expect(card).toContainText('Scheduled for');
+  // GPS-derived arrivals are labeled as estimates, never as exact (Codex review on #383).
+  await expect(card).toContainText('Arrival (mostly GPS estimates)');
+  await expect(card).toContainText('estimated from the bus\'s own GPS positions');
+  await expect(card).not.toContainText('Actual arrival');
   await expect(card).not.toContainText(/\bLIVE\b/);
   const five = card.getByRole('button', { name: '5 min' }), one = card.getByRole('button', { name: '1 min' });
   await expect(five).toHaveAttribute('aria-pressed', 'true');
@@ -46,6 +50,8 @@ test('Spanish card has every label translated', async ({ page }) => {
   await expect(card.getByRole('heading', { name: /¿Qué tan seguros estamos\?/ })).toBeVisible();
   await expect(card).toContainText('El libro de récords');
   await expect(card).toContainText('Cómo se calcula.');
+  await expect(card).toContainText('Llegada (casi siempre estimada por GPS)');
+  await expect(card).toContainText('se estiman con las posiciones GPS');
   await expect(card).not.toContainText(/Record book|Scheduled for|trips\b/);
 });
 

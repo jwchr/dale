@@ -88,14 +88,15 @@ export function EarlierBuses({ onOpen, onChase, ...data }: EarlierData & {
   if (!newest) return null;
   const selection = { stop, routeIds, direction, toStop };
   const route = routeLabel(newest.route, t.gateTurnpikeExpress);
-  const gps = newest.stop.evidence?.kind === 'gps' ? newest.stop.evidence : undefined;
+  const gps = fromGps(newest.stop) ? newest.stop.evidence! : undefined;
   const at = gps ? gps.at : newest.stop.scheduledAt;
+  const shown = (when: number) => `${gps?.kind === 'gps-estimate' ? '~' : ''}${earlierClock(ds, lang, now, when)}`;
   return <div className="just-left-card">
     <button type="button" className="just-left" onClick={e => onOpen(selection, e.currentTarget)}>
       <span className="just-left-line"><strong>{s.justLeft}</strong>{' '}
         <span className="just-left-route">{isTurnpikeExpress(newest.route) ? '165' : newest.route}</span>
         {isTurnpikeExpress(newest.route) && <> {t.gateTurnpikeExpress}</>}
-        {' '}<span>{'·\u00a0'}{at === null ? s.unknown : gps ? s.leftStopAt(earlierClock(ds, lang, now, at)) : earlierClock(ds, lang, now, at)}</span>
+        {' '}<span>{'·\u00a0'}{at === null ? s.unknown : gps ? s.leftStopAt(shown(at)) : shown(at)}</span>
         {!gps && at !== null && <>{' '}<span className="just-left-sched">{'·\u00a0'}{s.noGps}</span></>}
       </span>
       <span className="small"><EarlierSource bus={newest} ds={ds} lang={lang} now={now} brief /></span>
@@ -131,8 +132,8 @@ export function EarlierBusList({ session, onSelect, ...data }: EarlierData & {
     {rows.length > 0 && <ul className="earlier-list">{earlierKeys(rows).map(([bus, key], index) => {
       const dep = matches[index];
       const title = dep ? followTitle(ds, t, dep) : `${routeLabel(bus.route, t.gateTurnpikeExpress)} · ${bus.direction === 0 ? t.dash.toNewYork : t.dash.toNewJersey}`;
-      const at = bus.stop.evidence?.kind === 'gps' ? bus.stop.evidence.at : bus.stop.scheduledAt;
-      const label = <><strong>{title}</strong><span>{at === null ? s.unknown : earlierClock(ds, lang, now, at)}</span>
+      const at = fromGps(bus.stop) ? bus.stop.evidence!.at : bus.stop.scheduledAt;
+      const label = <><strong>{title}</strong><span>{at === null ? s.unknown : `${bus.stop.evidence?.kind === 'gps-estimate' ? '~' : ''}${earlierClock(ds, lang, now, at)}`}</span>
         <span className="small muted"><EarlierSource bus={bus} ds={ds} lang={lang} now={now} /></span>
         {notReporting && dep && session.departure.tripInstanceId === dep.tripInstanceId && <span className="small warn">
           {s.notReporting}{session.lock.last && <> · {s.gpsShort} · {t.busLock.age(Math.max(0, Math.floor((now - session.lock.last.observedAt) / 1000)))}</>}
@@ -174,11 +175,14 @@ export function followTitle(ds: Dataset, t: Strings, dep: Departure) {
   return t.earlierBuses.to(routeLabel(dep.route.shortName, t.gateTurnpikeExpress), headsign);
 }
 
+/** A time NJ Transit GPS supports: a stopped sample, or a pass worked out from positions. */
+const fromGps = (t: EarlierTime) => t.evidence?.kind === 'gps' || t.evidence?.kind === 'gps-estimate';
+
 /** `brief` drops the "Scheduled to have left" label where the line already says "schedule time, no GPS". */
 export function EarlierSource({ bus, ds, lang, now, brief }: { bus: EarlierBus; ds: Dataset; lang: Lang; now: number; brief?: boolean }) {
   const t = strings[lang], s = t.earlierBuses;
-  const gps = bus.stop.evidence?.kind === 'gps' ? bus.stop.evidence : undefined;
-  if (gps) return <>{s.gpsShort} · {t.busLock.age(Math.max(0, Math.floor((now - gps.sourceAt) / 1000)))}</>;
+  const gps = fromGps(bus.stop) ? bus.stop.evidence! : undefined;
+  if (gps) return <>{gps.kind === 'gps-estimate' ? s.estimated : s.gpsShort} · {t.busLock.age(Math.max(0, Math.floor((now - gps.sourceAt) / 1000)))}</>;
   const builtAt = Date.parse(ds.meta.builtAt);
   return <>{!brief && <>{s.scheduledLeft} · </>}{ds.meta.demo ? s.demoSchedule : s.scheduleSource}
     {Number.isFinite(builtAt) && <> · {s.timetableAge(t.commuteChanges.briefing.age(Math.max(0, Math.floor((now - builtAt) / 60_000))))}</>}</>;
@@ -199,7 +203,7 @@ export function earlierRows(schedule: Departure[], history: EarlierAnswer[], now
     timetable.set(id, { route, direction, order: dep.departs,
       stop: { scheduledAt: dep.estimated ? null : dep.departs, evidence: null }, portAuthority: null });
   }
-  const order = (b: EarlierBus) => (b.stop.evidence?.kind === 'gps' ? b.stop.evidence.at : b.order ?? b.stop.scheduledAt) ?? 0;
+  const order = (b: EarlierBus) => (fromGps(b.stop) ? b.stop.evidence!.at : b.order ?? b.stop.scheduledAt) ?? 0;
   return [...observed, ...timetable.values()].sort((a, b) => order(b) - order(a));
 }
 
@@ -208,8 +212,8 @@ export function EarlierBusDetails({ bus, ds, lang, now }: { bus: EarlierBus; ds:
   const clock = (at: number) => earlierClock(ds, lang, now, at);
   const evidence = (time: EarlierTime) => {
     const e = time.evidence;
-    return e ? <div>{e.kind === 'gps' ? s.observed : s.expected}: {clock(e.at)}{e.minutesLate !== null && <> · {s.late(e.minutesLate)}</>}
-      <span className="small muted earlier-source">{e.kind === 'gps' ? s.gps : s.prediction} · {t.busLock.age(Math.max(0, Math.floor((now - e.sourceAt) / 1000)))}</span></div> : null;
+    return e ? <div>{e.kind === 'gps' ? s.observed : e.kind === 'gps-estimate' ? s.estimated : s.expected}: {e.kind === 'gps-estimate' ? '~' : ''}{clock(e.at)}{e.minutesLate !== null && <> · {s.late(e.minutesLate)}</>}
+      <span className="small muted earlier-source">{e.kind === 'gps' ? s.gps : e.kind === 'gps-estimate' ? s.gpsEstimate : s.prediction} · {t.busLock.age(Math.max(0, Math.floor((now - e.sourceAt) / 1000)))}</span></div> : null;
   };
   return <dl className="small earlier-detail">
     {([[s.atStop, bus.stop], ...(bus.portAuthority !== null ? [[s.terminal, bus.portAuthority] as const] : [])] as const).map(([label, time]) => <div key={label}>

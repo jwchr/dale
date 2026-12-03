@@ -75,7 +75,7 @@ export function FollowStops({ ds, dep, session, lang, now, live, origin, toStopI
   let passedIndex = dep.stopIndex;
   while (passedIndex + 1 < dep.pattern.stopIds.length && samePlace(ds, dep.pattern.stopIds[passedIndex + 1]!, dep.pattern.stopIds[dep.stopIndex]!)) passedIndex++;
   const passedReport = calls.slice().reverse().find(p => p.stopCall!.stopIndex > passedIndex);
-  const gps = origin?.bus.stop.evidence?.kind === 'gps' ? origin.bus.stop.evidence : undefined;
+  const gps = origin && ['gps', 'gps-estimate'].includes(origin.bus.stop.evidence?.kind ?? '') ? origin.bus.stop.evidence! : undefined;
   const originTime = gps?.at ?? origin?.bus.stop.scheduledAt;
   const originName = origin && stopName(dep.pattern.stopIds[origin.index]!);
   const stillComing = !gps && origin && furthest?.stopCall && lock.status === 'tracked'
@@ -90,7 +90,7 @@ export function FollowStops({ ds, dep, session, lang, now, live, origin, toStopI
     index > from && !session.stopChanges?.indices.includes(index));
   return <section className="follow-stops">
     {session.phase === 'following' && origin && originName && originTime != null && <p>
-      {stillComing ? s.stillComing(originName) : gps ? s.leftAt(originName, clock(originTime)) : s.scheduledAt(originName, clock(originTime))}
+      {stillComing ? s.stillComing(originName) : gps ? s.leftAt(originName, `${gps.kind === 'gps-estimate' ? '~' : ''}${clock(originTime)}`) : s.scheduledAt(originName, clock(originTime))}
       <span className="small muted earlier-source">{stillComing ? `${s.report} · ${age(stillComing.observedAt)}`
         : <EarlierSource bus={origin.bus} ds={ds} lang={lang} now={now} />}</span>
     </p>}

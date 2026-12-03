@@ -17,6 +17,29 @@ const event = (serviceDate: string, delaySeconds: number, arrivedAt = at(service
 const fill = (events: ArrivalEvent[]) => events.reduce<ConfidenceCell | undefined>((cell, e) => addToCell(cell, e), undefined)!;
 const WEEKDAYS = ['20261102', '20261103', '20261104', '20261105', '20261106', '20261109', '20261110'];
 
+describe('GPS stop passes across schedules (Codex review on #383)', () => {
+  it('a carried GPS position is never read against a schedule with a different stop sequence', () => {
+    // A stationary bus between stops 1 and 2. The next schedule inserts stop 0 before stop 1, so the old
+    // position (about 0.5) would land before stop 1 on the new line and the same spot two minutes later
+    // would bracket stop 1 as an invented arrival.
+    const bus = (observedAt: number): VehicleObservation => ({ tripInstanceId: 'T1@20261104', vehicleId: 'bus', observedAt, lat: 40.875, lon: -74.0425 });
+    const t0 = at('20261104', '07:05:00');
+    const first = deriveArrivals(ds, [bus(t0)]);
+    expect(Object.keys(first.gps)).toHaveLength(1);
+    const p1 = ds.patterns.find((p) => p.id === 'P1')!;
+    const inserted = { ...ds, stops: [...ds.stops, { id: '0', name: 'Inserted stop', lat: 40.89, lon: -74.05 }],
+      patterns: ds.patterns.map((p) => p.id === 'P1' ? { ...p, stopIds: ['0', ...p1.stopIds] } : p),
+      trips: ds.trips.map((t) => t.patternId === 'P1' ? { ...t, times: [t.times[0]! - 120, ...t.times], ...(t.arrivals ? { arrivals: [null, ...t.arrivals] } : {}) } : t) };
+    const second = deriveArrivals(inserted, [bus(t0 + 2 * 60_000)], {}, first.gps);
+    expect(second.events).toEqual([]);
+    expect(second.skipped).toEqual({});
+    // Same schedule: the carry still applies, so a real move past stop 2 counts.
+    const moved = deriveArrivals(ds, [{ ...bus(t0 + 2 * 60_000), lat: 40.865, lon: -74.0375 }], {}, first.gps);
+    // (The fixture's time at stop 2 is a build estimate, so the derived pass is skipped for that reason.)
+    expect(moved.skipped).toEqual({ 'estimated-time': 1 });
+  });
+});
+
 describe('arrival confidence buckets', () => {
   it('puts early, on-time, late and overflow delays in the right one-minute bucket', () => {
     expect(BUCKET_COUNT).toBe(32);
@@ -42,7 +65,7 @@ describe('arrival confidence buckets', () => {
     expect(answer.earliest).toMatchObject({ minutes: -11, delaySeconds: -700, serviceDate: '2026-11-02' });
     expect(answer.worst.arrivedAt).toBe(at('20261109', '07:21:00'));
     expect(answer).toMatchObject({ firstServiceDate: '2026-11-02', lastServiceDate: '2026-11-09', query: { scheduled: '07:00', dayType: 'weekday' },
-      uncertainty: { boundedSamples: 2, meanWindowSeconds: 40 }, measurement: 'first-official-stopped-at-sample' });
+      uncertainty: { boundedSamples: 2, meanWindowSeconds: 40 }, measurement: 'stop-sample-or-gps-estimate' });
   });
   it('answers insufficient below the backtest minimum, with no histogram or record', () => {
     expect(MIN_CONFIDENCE_SAMPLES).toBe(MIN_HISTORY);

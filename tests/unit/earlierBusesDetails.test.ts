@@ -24,6 +24,13 @@ for (const lang of ['en', 'es'] as const) {
     expect(html).not.toContain(s.observed + ": 7:21");
     expect(html).toContain(`<dt>${s.terminal}</dt><dd>${s.scheduled}: 7:21`);
   });
+  it(`marks a time worked out from GPS positions as an estimate (${lang})`, () => {
+    const inbound = { ...bus, direction: 0 as const, portAuthority: { scheduledAt: NOW + 60_000, evidence: { at: NOW + 120_000, sourceAt: NOW + 120_000, kind: 'gps-estimate' as const, minutesLate: 1 } } };
+    const html = renderToStaticMarkup(createElement(EarlierBusDetails, { bus: inbound, ds, lang, now: NOW }));
+    expect(html).toContain(`${s.estimated}: ~7:22`);
+    expect(html).toContain(s.gpsEstimate);
+    expect(html).toContain(`${s.observed}: 7:20`);
+  });
 }
 
 for (const lang of ['en', 'es'] as const) {

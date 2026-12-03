@@ -395,3 +395,50 @@ it.each([NaN, -1, 450000000])('refuses unsafe database size %s without checkpoin
   expect(reserves).toBe(0);
   expect(h.db.prepare('SELECT body FROM dale_earlier_buses').get()).toBeUndefined();
 });
+
+it('lists a bus from GPS positions alone, with an estimated Port Authority time, and keeps no coordinates (docs/plans/2026-12-03-gps-arrivals.md)', () => {
+  const d = createEarlierDomain(ds), state = fresh();
+  const stopIds = ds.patterns.find(p => p.id === ds.trips.find(t => t.id === 'T1')!.patternId)!.stopIds;
+  const where = (i: number) => ds.stops.find(s => s.id === stopIds[i])!;
+  const between = (i: number) => ({ lat: (where(i).lat! + where(i + 1).lat!) / 2, lon: (where(i).lon! + where(i + 1).lon!) / 2 });
+  const fix = (clock: string, p: { lat?: number; lon?: number }) => ({ observation: { tripInstanceId: 'T1@20261104', vehicleId: 'PRIVATE-VEHICLE', lat: p.lat, lon: p.lon, observedAt: at(clock) } });
+  // A fix at the boarding stop alone is not a departure: buses wait at the first stop.
+  d.fold(state, { records: [fix('07:02', where(0))] }, now);
+  expect(d.answer(state, query, now).items).toEqual([]);
+  d.fold(state, { records: [fix('07:12', between(0)), fix('07:14', where(1))] }, now);
+  expect(d.answer(state, query, now).items).toHaveLength(1);
+  d.fold(state, { records: [fix('07:44', where(stopIds.length - 1))] }, now);
+  const answer = d.answer(state, query, now);
+  expect(answer.items[0]).toMatchObject({ stop: { scheduledAt: at('07:00'), evidence: null },
+    portAuthority: { scheduledAt: at('07:40'), evidence: { kind: 'gps-estimate', at: at('07:44'), sourceAt: at('07:44'), minutesLate: 4 } } });
+  expect(parseEarlierAnswer(answer, query)).toEqual(answer);
+  // Replaying the same fixes changes nothing.
+  d.fold(state, { records: [fix('07:14', where(1)), fix('07:44', where(stopIds.length - 1))] }, now);
+  expect(d.answer(state, query, now)).toEqual(answer);
+  expect(JSON.stringify(state)).not.toMatch(/PRIVATE|"lat"|"lon"|40\.\d{3}/);
+  // A stop-call GPS sample still wins over the estimate.
+  d.fold(state, { records: [sample(stopIds.length - 1, '07:43')] }, now);
+  expect(d.answer(state, query, now).items[0]!.portAuthority!.evidence).toMatchObject({ kind: 'gps', at: at('07:43') });
+});
+
+it('rejects an estimated time whose source time differs from it', () => {
+  const d = createEarlierDomain(ds), state = fresh();
+  d.fold(state, { records: [sample(0, '07:03'), sample(2, '07:43')] }, now);
+  const answer = d.answer(state, query, now);
+  const bad = structuredClone(answer); bad.items[0]!.stop.evidence = { ...bad.items[0]!.stop.evidence!, kind: 'gps-estimate', sourceAt: at('07:01') };
+  expect(parseEarlierAnswer(bad, query)).toBeUndefined();
+  const ok = structuredClone(answer); ok.items[0]!.stop.evidence = { ...ok.items[0]!.stop.evidence!, kind: 'gps-estimate' };
+  expect(parseEarlierAnswer(ok, query)).toEqual(ok);
+});
+
+it('brackets a stop between fixes that arrive in different batches', () => {
+  const d = createEarlierDomain(ds), state = fresh();
+  const stopIds = ds.patterns.find(p => p.id === ds.trips.find(t => t.id === 'T1')!.patternId)!.stopIds;
+  const where = (i: number) => ds.stops.find(s => s.id === stopIds[i])!;
+  const part = (i: number, f: number) => ({ lat: where(i).lat! + f * (where(i + 1).lat! - where(i).lat!), lon: where(i).lon! + f * (where(i + 1).lon! - where(i).lon!) });
+  const fix = (clock: string, p: { lat: number; lon: number }) => ({ observation: { tripInstanceId: 'T1@20261104', observedAt: at(clock), ...p } });
+  d.fold(state, { records: [fix('07:20', part(0, 0.8))] }, now);
+  expect(d.answer(state, query, now).items).toEqual([]);
+  d.fold(state, { records: [fix('07:22', part(1, 0.02))] }, now);
+  expect(d.answer(state, query, now).items).toHaveLength(1);
+});
