@@ -45,6 +45,15 @@ describe('stop passes from bus GPS (docs/plans/2026-12-03-gps-arrivals.md)', () 
     expect(ids(gpsPasses(stops, [fix(0.5, T0), fix(3.5, T0 + 1000), fix(1.5, T0 + 2 * MIN)]))).toEqual([1]);
   });
 
+  it('a bad first fix cannot block the trip: two agreeing later fixes replace it (CodeRabbit review on #383)', () => {
+    // A glitch near stop 3 first, then the real bus near stop 0.5 moving forward.
+    const glitch = { lat: 40.9 + 3.5 * 0.01, lon: -74.0, at: T0 };
+    const r = gpsPasses(stops, [glitch, fix(0.5, T0 + 30_000), fix(0.6, T0 + 60_000), fix(1.5, T0 + 2 * MIN)]);
+    expect(ids(r)).toEqual([1]);
+    // One stray fix alone never replaces a good carry.
+    expect(ids(gpsPasses(stops, [fix(0.5, T0), fix(3.5, T0 + 30_000), fix(1.5, T0 + MIN)]))).toEqual([1]);
+  });
+
   it('small backward jitter inside GPS noise does not block the next stop', () => {
     expect(ids(gpsPasses(stops, [fix(1.2, T0), fix(1.18, T0 + MIN), fix(2.4, T0 + 2 * MIN)]))).toEqual([2]);
   });

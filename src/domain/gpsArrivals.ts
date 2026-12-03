@@ -44,26 +44,38 @@ export function gpsPasses(stops: readonly (Stop | undefined)[], fixes: readonly 
   };
   const passes: GpsPass[] = [];
   let state = carry;
+  // The last refused fix, placed from the start of the trip. Two refused fixes that agree with each other (CodeRabbit
+  // review on #383) replace a bad carry, so one glitch can never block a trip; the replacement itself counts nothing.
+  let refused: [at: number, position: number] | undefined;
+  const refuse = (at: number, fix: { lat: number; lon: number; at: number; accuracyM: number }) => {
+    const p = fixPosition(line, 0, fix, at);
+    if (p !== undefined && state && refused && at - refused[0] <= GPS_BRACKET_MS && dist(p) >= dist(refused[1]) - GPS_NOISE_M
+      && (Math.abs(dist(p) - dist(refused[1])) - GPS_NOISE_M) / ((at - refused[0]) / 1000) <= MAX_SPEED_MPS) {
+      state = [at, p, state[2]]; refused = undefined; return;
+    }
+    refused = p === undefined ? undefined : [at, p];
+  };
   for (const f of [...fixes].sort((a, b) => a.at - b.at)) {
     if (!validFix(f) || !Number.isSafeInteger(f.at) || (state && f.at <= state[0])) continue;
     const fix = { lat: f.lat, lon: f.lon, at: f.at, accuracyM: 0 };
     const position = fixPosition(line, state ? Math.floor(state[1]) : 0, fix, f.at);
-    if (position === undefined) continue;
+    if (position === undefined) { if (state) refuse(f.at, fix); continue; }
     const d = dist(position), recent = !!state && f.at - state[0] <= GPS_BRACKET_MS;
     const before = state ? dist(state[1]) : undefined;
     let reached = state ? state[2] : -1;
     if (state && before !== undefined && (Math.abs(d - before) - GPS_NOISE_M) / ((f.at - state[0]) / 1000) > MAX_SPEED_MPS) {
       // Faster than any bus (Codex review on #383): a GPS glitch. Never counted and never moves the carry,
       // except after a gap, when the new fix replaces the old position as with a backward jump.
-      if (!recent) state = [f.at, position, reached];
+      if (!recent) { state = [f.at, position, reached]; refused = undefined; } else refuse(f.at, fix);
       continue;
     }
     if (state && before !== undefined && d < before - GPS_NOISE_M) {
       // Backward beyond GPS noise: never counted. After a gap the new fix replaces the old position,
       // so one bad fix cannot block the rest of the trip.
-      if (!recent) state = [f.at, position, reached];
+      if (!recent) { state = [f.at, position, reached]; refused = undefined; } else refuse(f.at, fix);
       continue;
     }
+    refused = undefined;
     // A stop this fix is at counts at the fix itself, not by bracketing.
     const atStop = stopReached(line, reached, fix, position);
     if (recent && before !== undefined && d > before) {

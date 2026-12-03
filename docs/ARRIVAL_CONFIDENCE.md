@@ -7,6 +7,7 @@ This is the data side of the "How sure are we?" card (mock-up `docs/design/mocku
 For one scheduled stop time (route, direction, stop, scheduled time of day, and type of service day), Dale counts how early or late buses really arrived on past days.
 
 - **Arrival** means the same thing as in the ETA backtest (`docs/ETA_BACKTEST.md`): the first sample in Dale's private history where NJ Transit's own feed says the bus is `stopped_at` that stop. If the bus is still stopped at the next sample, it is the same arrival.
+- **GPS estimates** also count (docs/plans/2026-12-03-gps-arrivals.md), because NJ Transit's bus feed rarely sends `stopped_at`: a GPS position at the stop counts at that position's time, and a stop between two positions at most 3 minutes apart counts at a time interpolated by distance. Answers built this way say `measurement: "stop-sample-or-gps-estimate"` and the card says the times are GPS estimates.
 - **How late** is that arrival time minus NJ Transit's scheduled time for that trip and stop. Only official scheduled times count. A time that Dale estimated (the printed timetable's gaps) is skipped and counted.
 - **Day type** is weekday, Saturday, or Sunday-holiday. It comes from the trip's NJ Transit service calendar, not from guessing.
 - **Minimum evidence** is 5 service days, the same abstain rule as the backtest. Below 5 the answer is "Building confidence" with the count so far, and no chart or record.
@@ -68,7 +69,7 @@ Not enough evidence yet:
   "query": { "route": "165T", "direction": 0, "stopId": "1", "scheduled": "07:00", "dayType": "weekday" } }
 ```
 
-**Nothing here exposes what `/v1/collection` protects.** Stored cells and answers hold only counts, service dates, delay seconds and the clock time of three record arrivals. There are no vehicle IDs, coordinates, trip IDs, per-trip rows, samples, archive keys or cursors. The vehicle ID and coordinates are dropped when a private batch is read (`batchSamples`), before any arithmetic. Unit tests walk every output field against an allowlist and check that a synthetic vehicle ID and coordinate never appear in stored rows, answers or health. `/v1/collection` adds an `arrivalConfidence` block with counts and limits only.
+**Nothing here exposes what `/v1/collection` protects.** Stored cells and answers hold only counts, service dates, delay seconds and the clock time of three record arrivals. There are no vehicle IDs, coordinates, trip IDs, per-trip rows, samples, archive keys or cursors. The vehicle ID is dropped when a private batch is read (`batchSamples`). Validated coordinates are kept only in memory to place the bus along its trip for GPS estimates; the saved continuation between runs holds only a time and a position along the trip, never coordinates, and answers hold neither. Unit tests walk every output field against an allowlist and check that a synthetic vehicle ID and coordinate never appear in stored rows, answers or health. `/v1/collection` adds an `arrivalConfidence` block with counts and limits only.
 
 **Data terms (D73).** This endpoint publishes derived aggregate statistics (counts of how late buses were), not the feed itself and not any position. The owner approved showing them on 2026-11-20, after a check against NJ Transit's Data Feed Agreement, which allows serving the data from Dale's own server. The card must not imply the counts are accurate, complete or timely, and must not imply NJ Transit endorses Dale; it names NJ Transit's GPS as the source and says the counts are past patterns, not a promise. The endpoint answers 404 until the Worker setting `ARRIVAL_CONFIDENCE` is `public`; setting it is a Worker change and keeps the risky-change review.
 
@@ -128,7 +129,7 @@ There is no script or workflow for this yet. Writing one (a lease set and cleare
 - A timetable change that moves a trip's time starts a new cell. Old cells stay until a later cleanup.
 - Day type for a calendar that lists only dates (no weekdays) uses those dates: NJ Transit holidays mean Sunday-holiday, otherwise the most common day type.
 - `possibleGaps` can count after a planned collection pause. It is a signal, not an error.
-- The arrival time is the first official `stopped_at` sample, so it can be up to one poll (30 seconds) after the bus really arrived. `uncertainty.meanWindowSeconds` shows the typical gap.
+- An official `stopped_at` arrival can be up to one poll (30 seconds) after the bus really arrived. A GPS estimate between two positions can be off by more, up to the time between them (at most 3 minutes). `uncertainty.meanWindowSeconds` shows the typical gap.
 - Only routes 163, 164, 165 and 165T are counted.
 
 Code: `src/domain/arrivalConfidence.ts` (pure math), `worker/arrival-confidence.ts` (live fold and endpoint), `worker/arrival-backfill.ts` (backfill). Tests: `tests/unit/arrivalConfidence.test.ts`, `tests/unit/arrivalConfidenceWorker.test.ts`. All test data is synthetic.
