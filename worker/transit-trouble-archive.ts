@@ -1,0 +1,154 @@
+// Same prefix/startAfter and bounded gzip replay pattern as ArrivalBackfill.
+// Here both archive manifests are mandatory and only exact recorded contexts qualify.
+import { parseDataset } from '../src/domain/dataset';
+import type { ArchiveReader } from './arrival-backfill';
+import { MAX_BATCH_BYTES } from './history-journal';
+import { matchContext, object, readBatch, utcDate } from './transit-trouble-reducer';
+
+export const BATCHES_PER_STEP = 32;
+export const STEP_MS = 5_000;
+export const LISTS_PER_STEP = 2;
+const CONTEXT_LIMIT = 16_000_000;
+const MAX_PAGE_RAW = 2_000_000;
+const MANIFEST = '.manifest.json';
+const KEY = /^(\d{13})-([a-f0-9]{64})\.json\.gz(?:\.manifest\.json)?$/;
+const PREFIX_END = '~';
+
+export class ArchiveFailure extends Error {
+  constructor(readonly reason: 'archive-retry' | 'step-limit' | 'context-limit') { super(reason); }
+}
+const digest = async (bytes: ArrayBuffer | Uint8Array<ArrayBuffer>) => {
+  const hash = await crypto.subtle.digest('SHA-256', bytes);
+  return [...new Uint8Array(hash)].map((n) => n.toString(16).padStart(2, '0')).join('');
+};
+const decode = (bytes: ArrayBuffer | Uint8Array<ArrayBuffer>): unknown => JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+type Receipt = { key: string; attempt: number; hash: string; conflict: boolean; after: string };
+type Context = ReturnType<typeof matchContext>;
+
+export class TroubleArchive {
+  private cached?: { key: string; context: Context | undefined };
+  constructor(private readonly bucket: ArchiveReader) {}
+
+  page(start: number, end: number, deadline: number) {
+    let contextLoads = 0, rawRead = 0;
+    const io = async <T>(fn: () => Promise<T>): Promise<T> => {
+      const left = deadline - performance.now();
+      if (left <= 0) throw new ArchiveFailure('step-limit');
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        return await Promise.race([fn(), new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new ArchiveFailure('step-limit')), left);
+        })]);
+      } catch (error) {
+        throw error instanceof ArchiveFailure ? error : new ArchiveFailure('archive-retry');
+      } finally { if (timer !== undefined) clearTimeout(timer); }
+    };
+    const get = async (key: string, maxBytes: number, context = false) => {
+      const file = await io(() => this.bucket.get(key));
+      if (!file) return;
+      if (file.size > maxBytes && context) throw new ArchiveFailure('context-limit');
+      if (!Number.isSafeInteger(file.size) || file.size < 1 || file.size > maxBytes) return;
+      const bytes = await io(() => file.arrayBuffer());
+      if (bytes.byteLength === file.size) return bytes;
+    };
+    const unpack = async (key: string, manifest: Record<string, unknown>, hash: string, maxBytes: number, context = false) => {
+      const size = manifest.rawBytes;
+      if (typeof size === 'number' && size > maxBytes && context) throw new ArchiveFailure('context-limit');
+      if (manifest.v !== 1 || manifest.rawSHA256 !== hash || typeof size !== 'number'
+        || !Number.isSafeInteger(size) || size < 1 || size > maxBytes) return;
+      if (!context) {
+        if (rawRead + size > MAX_PAGE_RAW) throw new ArchiveFailure('step-limit');
+        rawRead += size;
+      }
+      const gzip = await get(key, maxBytes + 65_536, context);
+      if (!gzip || manifest.gzipBytes !== gzip.byteLength || await io(() => digest(gzip)) !== manifest.gzipSHA256) return;
+      const reader = new Blob([gzip]).stream().pipeThrough(new DecompressionStream('gzip')).getReader();
+      const raw = new Uint8Array(size);
+      let offset = 0;
+      try {
+        for (;;) {
+          // io also covers a stalled stream, while read errors mean corrupt compressed bytes.
+          const chunk = await io(() => reader.read().catch(() => null));
+          if (!chunk) return;
+          if (chunk.done) break;
+          if (offset + chunk.value.byteLength > raw.byteLength) return;
+          raw.set(chunk.value, offset);
+          offset += chunk.value.byteLength;
+        }
+      } finally { void reader.cancel().catch(() => {}); }
+      if (offset !== size || await io(() => digest(raw)) !== hash) return;
+      try { return decode(raw); } catch { return; }
+    };
+    const manifestFor = async (key: string) => {
+      const bytes = await get(key + MANIFEST, 4096);
+      try { return bytes && object(decode(bytes)); } catch { return; }
+    };
+    const schedule = async (version: string, contextKey: string, pointer: unknown) => {
+      if (version.length < 1 || version.length > 256 || !contextKey.startsWith(version + ':')) return;
+      const hash = contextKey.slice(version.length + 1);
+      if (!/^[a-f0-9]{64}$/.test(hash)) return;
+      const key = `v1/schedules/${(await io(() => digest(new TextEncoder().encode(version)))).slice(0, 24)}/${hash}.json.gz`;
+      if (pointer !== key + MANIFEST) return;
+      if (this.cached?.key === key) return this.cached.context;
+      if (contextLoads >= 1) throw new ArchiveFailure('step-limit');
+      contextLoads++;
+      const manifest = await manifestFor(key);
+      const value = manifest?.kind === 'schedule' && manifest.feedVersion === version
+        ? await unpack(key, manifest, hash, CONTEXT_LIMIT, true) : undefined;
+      let context: Context | undefined;
+      if (value) {
+        try {
+          const ds = parseDataset(value);
+          if (ds.meta.feedVersion === version && !ds.meta.demo && !ds.meta.transcribed && ds.meta.timezone === 'America/New_York')
+            context = matchContext(ds);
+        } catch { /* Invalid original schedule. */ }
+      }
+      if (performance.now() >= deadline) throw new ArchiveFailure('step-limit');
+      // A missing archive object can be reconciled by a later job.
+      if (context) this.cached = { key, context };
+      return context;
+    };
+    return {
+      list: async (partition: string, after?: string) => {
+        const prefix = `v1/${partition}/batches/`;
+        const lower = utcDate(start) === partition ? prefix + (start - 1) + '-' + PREFIX_END : undefined;
+        const listed = await io(() => this.bucket.list({ prefix, limit: 2 * (BATCHES_PER_STEP + 1), startAfter: after ?? lower }));
+        const receipts = new Map<number, Receipt>();
+        let pastEnd = false;
+        for (const { key } of listed.objects) {
+          const match = key.startsWith(prefix) && KEY.exec(key.slice(prefix.length));
+          if (!match) continue;
+          const attempt = Number(match[1]);
+          if (attempt < start || utcDate(attempt) !== partition) continue;
+          if (attempt > end) { pastEnd = true; break; }
+          const original = key.endsWith(MANIFEST) ? key.slice(0, -MANIFEST.length) : key;
+          const prior = receipts.get(attempt);
+          if (prior) prior.conflict ||= prior.key !== original;
+          else receipts.set(attempt, { key: original, attempt, hash: match[2]!, conflict: false, after: prefix + attempt + '-' + PREFIX_END });
+        }
+        const rows = [...receipts.values()].sort((a, b) => a.attempt - b.attempt);
+        // The last timestamp in a truncated listing might have another receipt on the next page.
+        // With only one distinct timestamp in a full page, reject that entire ambiguous timestamp and advance.
+        if (listed.truncated && !pastEnd && rows.length > 1) rows.pop();
+        if (listed.truncated && !pastEnd && rows.length === 1 && receipts.size === 1 && !rows[0]!.conflict) {
+          const row = rows[0]!;
+          // R2 can return a short page. Look past the last listed key before deciding
+          // whether this attempt has a second original, or just a split manifest.
+          const siblings = await io(() => this.bucket.list({ prefix: prefix + row.attempt + '-', limit: 1, startAfter: row.key + MANIFEST }));
+          row.conflict = siblings.objects.length > 0 || siblings.truncated;
+        }
+        return { rows: rows.slice(0, BATCHES_PER_STEP), exhausted: (!listed.truncated || pastEnd) && rows.length <= BATCHES_PER_STEP,
+          after: rows.length === 0 ? listed.objects.at(-1)?.key : undefined };
+      },
+      read: async (receipt: Receipt) => {
+        if (receipt.conflict) return;
+        const manifest = await manifestFor(receipt.key);
+        if (!manifest || manifest.kind !== 'batch' || manifest.attempt !== receipt.attempt) return;
+        const batch = readBatch(await unpack(receipt.key, manifest, receipt.hash, MAX_BATCH_BYTES), receipt.attempt);
+        if (!batch || batch.feedVersion !== manifest.feedVersion) return;
+        const context = await schedule(batch.feedVersion, batch.contextKey, manifest.contextManifestKey);
+        if (context) return { batch, context };
+      },
+    };
+  }
+}

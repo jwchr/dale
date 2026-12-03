@@ -1,0 +1,483 @@
+import { createHash } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import { gzipSync } from 'node:zlib';
+import bindings from 'gtfs-realtime-bindings';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { Dataset } from '../../src/domain/types';
+import { A_LIMIT, CORRIDOR_RESERVE, HistoryArchive } from '../../worker/history-archive';
+import { HistoryJournal, historyContextKey, type HistoryStorage } from '../../worker/history-journal';
+import { createFeedClass, createRouter } from '../../worker/service';
+import { readTrouble, TransitTrouble, TROUBLE_LIMITS } from '../../worker/transit-trouble';
+import { dayWindow, utcDate, type TroubleBatch } from '../../worker/transit-trouble-reducer';
+import { parseTroubleSummary, TROUBLE_PATH } from '../../worker/transit-trouble-summary';
+import { batch, date, east, fixture, LOCATION, point, SECRET, service, STOP, TRIP, VEHICLE } from '../helpers/transitTrouble';
+
+const hashes = (body: Uint8Array | string) => createHash('sha256').update(body).digest('hex');
+const utf8 = (body: object) => new TextEncoder().encode(JSON.stringify(body));
+const SENTINELS = [SECRET, VEHICLE, TRIP, STOP, LOCATION, 'private-archive-key', 'lat', 'lon', 'tripInstanceId', 'vehicleId'];
+const databases: DatabaseSync[] = [];
+afterEach(() => { for (const db of databases.splice(0)) db.close(); });
+
+function fakeR2() {
+  const objects = new Map<string, Uint8Array<ArrayBuffer>>();
+  const usage = { a: 0, b: 0, collectorA: 0, collectorB: 0, puts: 0 };
+  let failList = false, replay = false, pageSize = Infinity, onList: (() => void) | undefined;
+  const bucket = {
+    async put(key: string, body: ArrayBuffer) {
+      usage.collectorA++; usage.puts++;
+      if (!objects.has(key)) objects.set(key, new Uint8Array(body));
+    },
+    async get(key: string) {
+      if (replay) usage.b++;
+      else usage.collectorB++;
+      const found = objects.get(key);
+      return found ? { size: found.byteLength, arrayBuffer: async () => found.slice().buffer } : null;
+    },
+    async list({ prefix, limit, startAfter }: { prefix: string; limit: number; startAfter?: string }) {
+      replay = true; usage.a++;
+      onList?.();
+      if (failList) throw new Error(SECRET);
+      const keys = [...objects.keys()].filter((key) => key.startsWith(prefix) && (!startAfter || key > startAfter)).sort();
+      const count = Math.min(limit, pageSize);
+      return { objects: keys.slice(0, count).map((key) => ({ key, size: objects.get(key)!.byteLength })), truncated: keys.length > count };
+    },
+  };
+  function seal(body: object, kind: 'batch' | 'schedule', path: string, feedVersion: string, attempt?: number, contextManifestKey?: string) {
+    const raw = utf8(body), compressed = new Uint8Array(gzipSync(raw)), hash = hashes(raw);
+    const key = path + hash + '.json.gz';
+    const receipt = { v: 1, kind, feedVersion, attempt, contextManifestKey,
+      rawSHA256: hash, rawBytes: raw.length, gzipSHA256: hashes(compressed), gzipBytes: compressed.length };
+    objects.set(key, compressed);
+    objects.set(key + '.manifest.json', utf8(receipt));
+    return { key, hash, receipt, manifest: key + '.manifest.json' };
+  }
+  function context(ds: Dataset) {
+    const version = ds.meta.feedVersion;
+    const receipt = seal(ds, 'schedule', 'v1/schedules/' + hashes(version).slice(0, 24) + '/', version);
+    return { ...receipt, contextKey: version + ':' + receipt.hash };
+  }
+  function poll(attempt: number, payload: TroubleBatch, ctx: ReturnType<typeof context>) {
+    return seal({ ...payload, contextKey: ctx.contextKey, v: 1 },
+      'batch', `v1/${utcDate(attempt)}/batches/${attempt}-`, payload.feedVersion, attempt, ctx.manifest);
+  }
+  return { bucket, objects, usage, context, poll, collector: () => { replay = false; },
+    failList: (fail: boolean) => { failList = fail; }, onList: (handler: () => void) => { onList = handler; },
+    limitPage: (size: number) => { pageSize = size; } };
+}
+
+type Fault = (kind: 'page' | 'final', position: 'before' | 'after') => void;
+function sqlite() {
+  const db = new DatabaseSync(':memory:'); databases.push(db);
+  let alarmAt: number | null = null, databaseSize: number | undefined, fault: Fault | undefined, committing: 'page' | 'final' | undefined;
+  const usage = { sqlCalls: 0, resultRows: 0, rowWrites: 0, indexWrites: 0, featureWrites: 0, summaryReads: 0, kvWrites: 0, alarms: 0 };
+  const values = new Map<string, unknown>();
+  const changes = () => Number(db.prepare('SELECT total_changes() AS n').get()!.n);
+  const storage = {
+    sql: {
+      get databaseSize() { return databaseSize ?? Number(db.prepare('PRAGMA page_count').get()!.page_count) * 4096; },
+      exec(query: string, ...bindings: (string | number | null)[]) {
+        usage.sqlCalls++;
+        if (query.startsWith('SELECT body FROM dale_trouble_summary')) usage.summaryReads++;
+        const writes = /^(INSERT|UPDATE|DELETE) /.test(query), before = writes ? changes() : 0;
+        const rows = db.prepare(query).all(...bindings) as Record<string, unknown>[];
+        usage.resultRows += rows.length;
+        if (writes) {
+          const written = changes() - before;
+          usage.rowWrites += written;
+          if (query.startsWith('INSERT INTO dale_trouble_days')) usage.indexWrites += 2;
+          if (query.includes('dale_trouble_')) usage.featureWrites += written;
+        }
+        if (query.startsWith('INSERT INTO dale_trouble_summary')) committing = 'final';
+        else if (query.startsWith('INSERT INTO dale_trouble_scratch')) committing ??= 'page';
+        return { toArray: () => rows };
+      },
+    },
+    transactionSync<T>(callback: () => T): T {
+      db.exec('BEGIN');
+      committing = undefined;
+      let result: T;
+      try {
+        result = callback();
+        if (committing) fault?.(committing, 'before');
+        db.exec('COMMIT');
+      } catch (error) { db.exec('ROLLBACK'); throw error; }
+      if (committing) fault?.(committing, 'after');
+      return result;
+    },
+    get: async <T,>(key: string) => structuredClone(values.get(key)) as T | undefined,
+    put: async (key: string, value: unknown) => { usage.kvWrites++; values.set(key, structuredClone(value)); },
+    getAlarm: async () => alarmAt,
+    setAlarm: async (at: number) => { usage.alarms++; alarmAt = at; },
+    deleteAlarm: async () => { alarmAt = null; },
+  } satisfies HistoryStorage & Record<string, unknown>;
+  return { db, storage, usage, setFault: (fn: Fault) => { fault = fn; }, setDatabaseSize: (size: number) => { databaseSize = size; },
+    alarmAt: () => alarmAt, consumeAlarm: () => { alarmAt = null; } };
+}
+
+function jobHarness(ds = fixture()) {
+  const h = sqlite(), r2 = fakeR2();
+  const journal = new HistoryJournal(h.storage, ds, ds.meta.feedVersion);
+  journal.setEnabled(true, east('00:00:00'));
+  new HistoryArchive(h.storage, journal, r2.bucket);
+  const startJob = () => new TransitTrouble(h.storage, journal, r2.bucket);
+  return { ...h, r2, journal, startJob, job: startJob(), ctx: r2.context(ds), ds };
+}
+type Harness = ReturnType<typeof jobHarness>;
+const nextMorning = east('00:15:00', '2026-12-02');
+const statusKeys = ['operation', 'methodVersion', 'reason', 'pendingDate', 'lastAttemptAt', 'lastSuccessAt', 'retryAt', 'stale', 'coverage', 'budget'].sort();
+
+function summary(h: Pick<Harness, 'db'>) {
+  const exists = h.db.prepare("SELECT name FROM sqlite_master WHERE name='dale_trouble_summary'").get();
+  return exists ? parseTroubleSummary(h.db.prepare('SELECT body FROM dale_trouble_summary WHERE method=1').get()?.body) : undefined;
+}
+function privacy(value: unknown) {
+  const text = JSON.stringify(value);
+  expect(text).toBeDefined();
+  for (const marker of SENTINELS.filter((s) => s !== 'lat' && s !== 'lon')) expect(text).not.toContain(marker);
+  expect(text).not.toMatch(/"(lat|lon|contextKey|after|cursor|observation)"\s*:/);
+}
+function scanStored(h: Pick<Harness, 'db'>) {
+  const publicSummary = summary(h);
+  expect(publicSummary).toBeDefined();
+  privacy(publicSummary);
+  const rows = h.db.prepare('SELECT body,bytes FROM dale_trouble_days').all();
+  for (const row of rows) {
+    const report = JSON.parse(String(row.body));
+    // Apply the same recursive public field allowlist to every daily row, current or historical.
+    expect(parseTroubleSummary(JSON.stringify({ ...publicSummary, latestDay: report }))).toBeDefined();
+    expect(Number(row.bytes)).toBeLessThanOrEqual(16_384);
+    privacy(report);
+  }
+  return publicSummary!;
+}
+function populate(h: Harness, first: number, n: number, context = h.ctx, d = date) {
+  for (let i = 0; i < n; i++) {
+    const t = first + i * 30_000, p = point(t, d);
+    h.r2.poll(t, batch(h.ds, t, [p], i > 0 ? [p] : []), context);
+  }
+}
+async function finish(h: Harness, now: number, wantedDate: string, max = 30) {
+  for (let i = 0; i < max; i++) {
+    await h.job.step(now + i * 60_000, 5000);
+    if (summary(h)?.latestDay.date === wantedDate) return;
+  }
+  throw new Error('synthetic job did not finish');
+}
+
+describe('Transit Trouble replay and endpoint with real SQLite', () => {
+  it.each(['before', 'after'] as const)('5: aborts %s every page and final commit, then resumes from the same archive', async (position) => {
+    const baseline = jobHarness(), h = jobHarness(), at = east('08:04:30');
+    for (const fixture of [baseline, h]) populate(fixture, at, 70);
+    await finish(baseline, nextMorning, '2026-12-01');
+    const originals = [...h.r2.objects.entries()];
+    const fired = new Set<string>();
+    const beforeFault = (kind: 'page' | 'final', where: 'before' | 'after') => {
+      if (position !== where) return;
+      const checkpoint = h.db.prepare('SELECT body FROM dale_trouble_control WHERE method=1').get();
+      const job = JSON.parse(String(checkpoint!.body)).job;
+      const key = kind === 'final' ? 'final' : JSON.stringify([job.partition, job.after, job.finished]);
+      if (fired.has(key)) return;
+      fired.add(key);
+      throw new Error(SECRET);
+    };
+    h.setFault(beforeFault);
+    for (let i = 0; i < 20 && !summary(h); i++) {
+      await h.startJob().step(nextMorning + i * 60_000, 5000);
+    }
+    const expected = scanStored(baseline), actual = scanStored(h);
+    expect(actual.latestDay).toEqual(expected.latestDay);
+    expect(actual.running).toEqual(expected.running);
+    expect(actual.running.busDays).toBe(1);
+    expect(fired.size).toBeGreaterThanOrEqual(4);
+    expect(fired).toContain('final');
+    expect([...h.r2.objects.entries()]).toEqual(originals);
+    expect(h.r2.usage.puts).toBe(0);
+  });
+
+  it('5: exact archived schedules through rollover, ambiguous receipts, missing and corrupt originals', async () => {
+    const h = jobHarness(), pinned = fixture('synthetic-prior', [service(7 * 3600 + 55 * 60)]);
+    const older = h.r2.context(pinned), changed = h.r2.context(h.ds), at = east('08:05:00');
+    h.r2.poll(at - 30_000, batch(pinned, at - 30_000), older);
+    h.r2.poll(at, batch(pinned, at, [point(at)], [point(at)]), older);
+    h.r2.poll(at + 30_000, batch(h.ds, at + 30_000, [point(at + 30_000)], [point(at + 30_000)]), changed);
+    const badAt = at + 60_000, p = point(badAt, date, 'other', 'SYNTH_SECOND_BUS');
+    h.r2.poll(badAt, batch(h.ds, badAt, [p]), changed);
+    h.r2.poll(badAt, batch(h.ds, badAt, []), changed);
+    const absent = h.r2.poll(at + 90_000, batch(h.ds, at + 90_000), changed);
+    h.r2.objects.delete(absent.key);
+    const corrupt = h.r2.poll(at + 120_000, batch(h.ds, at + 120_000), changed);
+    h.r2.objects.set(corrupt.key, new Uint8Array([15, 20]));
+    const wrongContext = h.r2.poll(at + 150_000, batch(h.ds, at + 150_000), changed);
+    h.r2.objects.set(wrongContext.manifest, utf8({ ...wrongContext.receipt, contextManifestKey: older.manifest }));
+    await finish(h, nextMorning, '2026-12-01');
+    expect(scanStored(h).latestDay).toMatchObject({ busesSeen: 1, worstDelayMs: 600_000, stopSamples: 1,
+      coverage: { archiveGaps: 4, status: 'partial' } });
+  });
+
+  it('5: a short R2 page that separates a body from its manifest still consumes the receipt once', async () => {
+    const h = jobHarness(), at = east('08:05:00');
+    h.r2.limitPage(1);
+    populate(h, at - 30_000, 4);
+    await finish(h, nextMorning, '2026-12-01');
+    expect(scanStored(h).latestDay).toMatchObject({ busesSeen: 1, stopSamples: 1, worstDelayMs: 300_000, coverage: { archiveGaps: 0 } });
+    expect(h.r2.usage.a).toBeLessThanOrEqual(10);
+  });
+
+  it('5: wait for known backlog, finalize after six hours and revise totals and maxima after late input', async () => {
+    const h = jobHarness(), at = east('08:10:00');
+    populate(h, at - 30_000, 35);
+    const late = at - 5 * 60_000;
+    const pending = h.db.prepare('INSERT INTO dale_history_batches(attempt,received_at,feed_version,context_key,bytes,body) VALUES(?,?,?,?,?,?)');
+    pending.run(late, late, h.ds.meta.feedVersion, h.ctx.contextKey, 2, '{}');
+    await h.job.step(nextMorning - 1, 5000);
+    expect(summary(h)).toBeUndefined();
+    expect(h.r2.usage.a).toBe(0);
+    await h.job.step(nextMorning, 5000);
+    expect(h.job.health(nextMorning)).toMatchObject({ reason: 'archive-pending', pendingDate: '2026-12-01' });
+    expect(h.startJob().health(nextMorning)).toMatchObject({ reason: 'archive-pending', pendingDate: '2026-12-01' });
+    expect(h.r2.usage.a).toBe(0);
+    const sixHours = east('06:00:00', '2026-12-02');
+    await finish(h, sixHours, '2026-12-01');
+    expect(summary(h)?.running).toMatchObject({ busDays: 1, late10BusDays: 1, worstDelayMs: 600_000, partialDays: 1 });
+    h.r2.poll(late - 30_000, batch(h.ds, late - 30_000), h.ctx);
+    h.r2.poll(late, batch(h.ds, late, [point(late)], [point(late)]), h.ctx);
+    h.db.prepare("UPDATE dale_history_batches SET archive_receipt='fixture' WHERE attempt=?").run(late);
+    const afterMissedAlarm = east('07:00:00', '2026-12-04');
+    await finish(h, afterMissedAlarm, '2026-12-03');
+    for (let i = 0; i < 15; i++) await h.job.step(afterMissedAlarm + (30 + i) * 60_000, 5000);
+    const out = scanStored(h);
+    expect(out.running).toMatchObject({ busDays: 1, late5BusDays: 1, late10BusDays: 0, worstDelayMs: 300_000,
+      includedDays: 1, missingDays: 2, missingRanges: [{ first: '2026-12-02', last: '2026-12-03' }] });
+    expect(out.latestDay).toMatchObject({ date: '2026-12-03', busesSeen: null });
+    expect(h.db.prepare('SELECT COUNT(*) AS n FROM dale_trouble_days').get()!.n).toBe(3);
+    expect(h.r2.usage.puts).toBe(0);
+  });
+
+  it('5 and 7: refuses exhausted SQL/shared R2/daily budgets and recovers without submitting network writes', async () => {
+    const h = jobHarness();
+    populate(h, east('08:05:00'), 2);
+    h.job.health(nextMorning);
+    const spy = h.journal.reserveSpareWrites.bind(h.journal);
+    h.journal.reserveSpareWrites = () => false;
+    await h.job.step(nextMorning, 5000);
+    expect(h.job.health(nextMorning).reason).toBe('sql-budget');
+    expect(h.r2.usage.a).toBe(0);
+    h.journal.reserveSpareWrites = spy;
+    h.db.prepare('INSERT INTO dale_archive_days(day,class_a,class_b) VALUES(?,?,0)').run(utcDate(nextMorning), A_LIMIT - CORRIDOR_RESERVE.a);
+    await h.job.step(nextMorning + 60_000, 5000);
+    expect(h.job.health(nextMorning + 60_000).reason).toBe('r2-budget');
+    expect(h.r2.usage.a).toBe(0);
+    h.db.prepare('DELETE FROM dale_archive_days').run();
+    h.db.prepare("UPDATE dale_trouble_control SET body=json_set(body,'$.writes',?)").run(TROUBLE_LIMITS.writes);
+    const restarted = h.startJob();
+    await restarted.step(nextMorning + 120_000, 5000);
+    expect(restarted.health(nextMorning + 120_000).reason).toBe('sql-budget');
+    expect(h.r2.usage.a).toBe(0);
+    const nextUtc = Date.parse('2026-12-03T00:00:02Z');
+    await finish({ ...h, job: restarted }, nextUtc, '2026-12-01');
+    expect(scanStored(h).latestDay.busesSeen).toBe(1);
+  });
+
+  it('7: bounds context/scratch/database size, retries archive errors with fixed health codes', async () => {
+    const h = jobHarness(), at = east('08:05:00'), now = nextMorning;
+    populate(h, at, 3);
+    h.setDatabaseSize(TROUBLE_LIMITS.database);
+    await h.job.step(now, 5000);
+    expect(h.job.health(now).reason).toBe('storage-limit');
+    h.setDatabaseSize(8192);
+    h.r2.failList(true);
+    await h.job.step(now + 60_000, 5000);
+    expect(h.job.health(now + 60_000)).toMatchObject({ reason: 'archive-retry', retryAt: now + 120_000 });
+    h.r2.failList(false);
+    h.r2.objects.set(h.ctx.manifest, utf8({ ...h.ctx.receipt, rawBytes: 16_000_001 }));
+    await h.job.step(now + 120_000, 5000);
+    const health = h.job.health(now + 120_000);
+    expect(health).toMatchObject({ reason: 'context-limit', pendingDate: '2026-12-01', retryAt: now + 240_000 });
+    expect(Object.keys(health).sort()).toEqual(statusKeys);
+    privacy(health);
+    h.r2.objects.set(h.ctx.manifest, utf8(h.ctx.receipt));
+    h.db.prepare("UPDATE dale_trouble_control SET body=json_set(body,'$.carryBytes',?)").run(TROUBLE_LIMITS.scratch);
+    await h.job.step(now + 240_000, 5000);
+    expect(h.job.health(now + 240_000).reason).toBe('storage-limit');
+    expect(summary(h)).toBeUndefined();
+    const checkpoint = JSON.parse(String(h.db.prepare('SELECT body FROM dale_trouble_control').get()!.body));
+    expect(checkpoint.job.after).toBeUndefined();
+    h.db.prepare("UPDATE dale_trouble_control SET body=json_set(body,'$.carryBytes',0)").run();
+    await finish(h, now + 300_000, '2026-12-01');
+    expect(scanStored(h).latestDay.busesSeen).toBe(1);
+  });
+
+  it('5 and 7: serves one summary read, refuses poisoned results and upgrades no route into a trigger', async () => {
+    const h = jobHarness(), at = east('08:05:00');
+    populate(h, at, 2);
+    await finish(h, nextMorning, '2026-12-01');
+    const request = new Request('https://worker.invalid' + TROUBLE_PATH);
+    const net = async () => { throw new Error('external fetch forbidden'); };
+    const actor = new (createFeedClass(h.ds, net, () => nextMorning))({
+      storage: h.storage, blockConcurrencyWhile: async (fn) => fn(),
+    }, { TRANSIT_TROUBLE: 'on', HISTORY_COLLECTION: 'disabled' } as never);
+    // Finish unrelated actor startup first, then meter exactly the read path.
+    await actor.fetch(new Request('https://worker.invalid/v1/collection'));
+    let forwarded = 0;
+    const router = createRouter(h.ds);
+    const env = { TRANSIT_TROUBLE: 'on', FEED: { idFromName: () => 'corridor-v1', get: () => ({ fetch: (r: Request) => { forwarded++; return actor.fetch(r); } }) } };
+    const before = { ...h.usage }, r2 = { ...h.r2.usage };
+    for (const flag of [undefined, 'off', 'ON', 'enabled', ' on']) {
+      const off = await router.fetch(request, { ...env, TRANSIT_TROUBLE: flag } as never);
+      expect(off.status).toBe(503);
+      expect(await off.json()).toEqual({ status: 'not-ready' });
+    }
+    expect(forwarded).toBe(0);
+    expect((await router.fetch(new Request(request.url, { method: 'POST' }), env as never)).status).toBe(405);
+    expect((await router.fetch(new Request(request.url + '?bus=synthetic'), env as never)).status).toBe(400);
+    const reply = await router.fetch(request, env as never);
+    expect(reply.status).toBe(200);
+    expect(reply.headers.get('cache-control')).toBe('public, max-age=600');
+    expect(reply.headers.get('access-control-allow-origin')).toBe('https://jwchr.github.io');
+    const payload = await reply.json();
+    expect(payload).toMatchObject({ methodVersion: 1, latestDay: { date: '2026-12-01' },
+      weather: { status: 'unavailable' }, miles: { status: 'unavailable' }, source: { en: expect.any(String), es: expect.any(String) } });
+    privacy(payload);
+    expect(h.usage.sqlCalls - before.sqlCalls).toBe(1);
+    expect(h.usage.summaryReads - before.summaryReads).toBe(1);
+    expect(h.usage.rowWrites).toBe(before.rowWrites);
+    expect(h.usage.kvWrites).toBe(before.kvWrites);
+    expect(h.r2.usage).toEqual(r2);
+    expect(forwarded).toBe(1);
+    h.db.prepare("UPDATE dale_trouble_summary SET body=json_set(body,'$.latestDay.coverage.secret',?)").run(SECRET);
+    const rejected = await router.fetch(request, env as never);
+    expect(rejected.status).toBe(503);
+    expect(rejected.headers.get('cache-control')).toBe('no-store');
+    expect(await rejected.json()).toEqual({ status: 'not-ready' });
+    const broken = { ...h.storage, sql: { databaseSize: 0, exec: () => { throw new Error(SECRET); } } };
+    expect(await readTrouble(broken).json()).toEqual({ status: 'not-ready' });
+  });
+});
+
+function runningCollector(ds: Dataset, r2: ReturnType<typeof fakeR2>, start: number, flag?: string) {
+  const h = sqlite();
+  let now = start, duration = 0;
+  const calls: string[] = [], alarmTimes: number[] = [];
+  const net: typeof fetch = async (url) => {
+    const name = String(url).split('/').pop()!;
+    calls.push(name);
+    now += duration;
+    if (name === 'authenticateUser') return Response.json({ Authenticated: 'True', UserToken: SECRET });
+    const message = bindings.transit_realtime.FeedMessage.encode({
+      header: { gtfsRealtimeVersion: '2.0', timestamp: Math.floor(now / 1000) },
+      entity: [],
+    }).finish();
+    return new Response(new Uint8Array(message).buffer);
+  };
+  const actor = new (createFeedClass(ds, net, () => now))({ storage: h.storage, blockConcurrencyWhile: async (fn) => fn() }, {
+    HISTORY_COLLECTION: 'enabled', HISTORY_ARCHIVE: r2.bucket, TRANSIT_TROUBLE: flag,
+    NJT_API_USERNAME: SECRET, NJT_API_PASSWORD: SECRET,
+  } as never);
+  const health = async () => (await actor.fetch(new Request('https://worker.invalid/v1/collection'))).json();
+  const alarm = async () => {
+    now = Math.max(h.alarmAt() ?? now, now);
+    alarmTimes.push(now);
+    h.consumeAlarm();
+    r2.collector();
+    await actor.alarm();
+  };
+  return { ...h, calls, health, alarm, alarmTimes, slow: (ms: number) => { duration = ms; } };
+}
+
+describe('Transit Trouble measured on the existing alarm', () => {
+  it('7: replays a full 25-hour day alongside collection within measured limits and with unchanged alarm/request traces', async () => {
+    const date = '20271107', { start, end } = dayWindow(date);
+    const ds = fixture(), r2 = fakeR2(), ctx = r2.context(ds);
+    // Distinct 01:30 instants, a valid stopped observation, and duplicate census entities.
+    const extra = new Set([Date.parse('2027-11-07T01:30:00-04:00'), Date.parse('2027-11-07T01:30:00-05:00')]);
+    const late = Date.parse('2027-11-07T08:10:00-05:00');
+    for (let at = start - 30_000; at <= end + 120_000; at += 30_000) {
+      const p = point(at, date);
+      r2.poll(at, batch(ds, at, [p, p, ...(extra.has(at) ? [point(at, date, 'other', 'SYNTH_SECOND_BUS')] : [])], at === late ? [p] : []), ctx);
+    }
+    const originals = new Map(r2.objects), baselineArchive = fakeR2();
+    for (const [key, value] of originals) baselineArchive.objects.set(key, value);
+    const before = runningCollector(ds, baselineArchive, end + 15 * 60_000);
+    const enabled = runningCollector(ds, r2, end + 15 * 60_000, 'on');
+    await Promise.all([before.health(), enabled.health()]);
+    let workerMs = 0, cpuMs = 0, heapGrowth = 0, pendingVisible = false;
+    let replayWrites = 0, replayCalls = 0, replayRows = 0, stepWall = 0, stepCpu = 0, stepHeap = 0;
+    let stepStart: number | undefined, stepBaseline: typeof enabled.usage | undefined, startCpu: NodeJS.CpuUsage | undefined, startHeap = 0;
+    r2.onList(() => {
+      expect(enabled.alarmAt()).not.toBeNull();
+      stepStart = performance.now();
+      startCpu = process.cpuUsage();
+      startHeap = process.memoryUsage().heapUsed;
+      stepBaseline = { ...enabled.usage };
+      pendingVisible = true;
+    });
+    for (let alarms = 0; alarms < 240 && !summary(enabled); alarms++) {
+      await before.alarm();
+      stepStart = undefined;
+      const wall = performance.now(), cpu = process.cpuUsage(), heap = process.memoryUsage().heapUsed;
+      await enabled.alarm();
+      workerMs = Math.max(workerMs, performance.now() - wall);
+      const elapsed = process.cpuUsage(cpu);
+      cpuMs = Math.max(cpuMs, (elapsed.user + elapsed.system) / 1000);
+      heapGrowth = Math.max(heapGrowth, process.memoryUsage().heapUsed - heap);
+      if (stepStart !== undefined && stepBaseline && startCpu) {
+        const used = process.cpuUsage(startCpu);
+        stepCpu = Math.max(stepCpu, (used.user + used.system) / 1000);
+        stepWall = Math.max(stepWall, performance.now() - stepStart);
+        stepHeap = Math.max(stepHeap, process.memoryUsage().heapUsed - startHeap);
+        replayWrites += enabled.usage.rowWrites - stepBaseline.rowWrites;
+        replayCalls += enabled.usage.sqlCalls - stepBaseline.sqlCalls;
+        replayRows += enabled.usage.resultRows - stepBaseline.resultRows;
+      }
+    }
+    expect(pendingVisible).toBe(true);
+    expect(enabled.alarmTimes).toEqual(before.alarmTimes);
+    expect(enabled.alarmAt()).toBe(before.alarmAt());
+    expect(enabled.calls).toEqual(before.calls);
+    expect(enabled.calls.filter((key) => key === 'getVehiclePositions').length).toBeGreaterThan(90);
+    expect(r2.usage.puts).toBe(baselineArchive.usage.puts);
+    expect(baselineArchive.usage.a).toBe(0);
+    expect(before.usage.featureWrites).toBe(0);
+    expect(before.db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name LIKE 'dale_trouble_%'").get()!.n).toBe(0);
+    for (const [key, value] of originals) expect(r2.objects.get(key)).toBe(value);
+    const out = scanStored(enabled);
+    expect(out.latestDay).toMatchObject({ date: '2027-11-07', busesSeen: 2, peak: 2, late5: 1, late10: 1, worstDelayMs: 600_000,
+      coverage: { status: 'complete', polls: 3000, usablePolls: 3000, gaps: 0, archiveGaps: 0 } });
+    const health = (await enabled.health()).transitTrouble;
+    expect(Object.keys(health).sort()).toEqual(statusKeys);
+    privacy(health);
+    expect(r2.usage.a).toBeLessThanOrEqual(health.budget.classAReserved);
+    expect(r2.usage.a).toBeLessThanOrEqual(TROUBLE_LIMITS.steps);
+    expect(r2.usage.b).toBeLessThanOrEqual(health.budget.classBReserved);
+    expect(health.budget.classBReserved).toBeLessThanOrEqual(TROUBLE_LIMITS.b);
+    const writeDelta = enabled.usage.rowWrites + enabled.usage.indexWrites - before.usage.rowWrites - before.usage.indexWrites;
+    expect(writeDelta).toBeLessThanOrEqual(health.budget.sqlWritesReserved);
+    expect(health.budget.sqlWritesReserved).toBeLessThanOrEqual(TROUBLE_LIMITS.writes);
+    expect(workerMs).toBeLessThan(TROUBLE_LIMITS.wallMs);
+    expect(cpuMs).toBeLessThan(TROUBLE_LIMITS.cpuMs);
+    expect(stepWall).toBeLessThan(TROUBLE_LIMITS.wallMs);
+    expect(stepCpu).toBeLessThan(TROUBLE_LIMITS.cpuMs);
+    expect(stepHeap).toBeLessThan(TROUBLE_LIMITS.scratch);
+    // Local SQL calls and rows returned are measured. Physical scans and allocator behavior on Cloudflare need live qualification.
+    const addedCalls = enabled.usage.sqlCalls - before.usage.sqlCalls;
+    const addedRows = enabled.usage.resultRows - before.usage.resultRows;
+    expect(addedCalls).toBeGreaterThan(0);
+    expect(addedRows).toBeGreaterThan(0);
+    if (process.env.TRANSIT_TROUBLE_METER === '1') console.info('Transit Trouble synthetic meter', JSON.stringify({
+      count: out.latestDay.coverage.polls, alarms: enabled.alarmTimes.length, requests: enabled.calls.length, workerMs, cpuMs, heapGrowth,
+      stepWall, stepCpu, stepHeap, replayWrites, replayCalls, replayRows, writeDelta, addedCalls, addedRows,
+      lists: r2.usage.a, gets: r2.usage.b, budget: health.budget, scheduledDelayMs: 0,
+    }));
+  }, 30_000);
+
+  it('7: a slow existing poll still arms its next run and skips optional replay', async () => {
+    const ds = fixture(), r2 = fakeR2(), h = runningCollector(ds, r2, nextMorning, 'on');
+    await h.health();
+    h.slow(6_000);
+    await h.alarm();
+    expect(h.calls).toEqual(['authenticateUser', 'getVehiclePositions', 'getTripUpdates']);
+    expect(h.alarmAt()).not.toBeNull();
+    expect(r2.usage.a).toBe(0);
+    expect(h.usage.featureWrites).toBe(0);
+  });
+});

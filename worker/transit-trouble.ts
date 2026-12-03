@@ -1,0 +1,337 @@
+import { LIVE_MAX_AGE_MS, validServiceDate } from '../src/domain/liveBus';
+import { addDays, localYmd } from '../src/domain/time';
+import { type ArchiveReader } from './arrival-backfill';
+import { A_LIMIT, B_LIMIT, CORRIDOR_RESERVE } from './history-archive';
+import { HISTORY_HOT_MS, type HistoryJournal, type HistoryStorage } from './history-journal';
+import { ArchiveFailure, BATCHES_PER_STEP, LISTS_PER_STEP, STEP_MS, TroubleArchive } from './transit-trouble-archive';
+import { DAY_MS, EASTERN, dayWindow, finishDay, foldPoll, integer, isoDate, newWork, utcDate, type DayReport, type TroubleWork } from './transit-trouble-reducer';
+import { DAY_ROW_LIMIT, METHOD_VERSION, parseTroubleSummary, SUMMARY_LIMIT, updateSummary } from './transit-trouble-summary';
+
+export const TROUBLE_LIMITS = { steps: 128, writes: 2048, a: 256, b: 10_000, database: 450_000_000,
+  aggregates: 32_000_000, scratch: 16_000_000, wallMs: STEP_MS, cpuMs: 100 } as const;
+const MINUTE = 60_000, PREROLL = 5 * MINUTE, DAILY_START = 15 * MINUTE, KEEP_WRITES = 2500;
+// 250,001 UTF-16 code units encode to at most 750,003 bytes.
+const PART = 250_000;
+const READS = 2 * BATCHES_PER_STEP + 2;
+const bytes = (text: string) => new TextEncoder().encode(text).byteLength;
+const nextUtcDay = (utc: string) => utcDate(Date.parse(utc + 'T00:00:00Z') + DAY_MS);
+const max = (a: number | null, b: number | null) => a === null ? b : b === null ? a : Math.max(a, b);
+const REASONS = ['waiting', 'paused', 'archive-pending', 'archive-retry', 'context-limit', 'step-limit', 'sql-budget',
+  'r2-budget', 'storage-limit', 'storage-unavailable', 'ready'] as const;
+type Reason = typeof REASONS[number];
+interface Job {
+  date: string; repairing: boolean; partition: string; after?: string; finished?: boolean;
+  backlog: boolean; failures: number; retryAt?: number;
+}
+interface Control {
+  day: string; steps: number; writes: number; a: number; b: number;
+  aggregateBytes: number; workRows: number; carryRows: number; carryBytes: number; carryDate?: string;
+  nextDate: string; lastRepairOn?: string; job?: Job;
+  reason: Reason; lastAttemptAt?: number; lastSuccessAt?: number; latest?: DayReport['coverage'];
+}
+const newControl = (day: string, nextDate: string): Control =>
+  ({ day, steps: 0, writes: 0, a: 0, b: 0, aggregateBytes: 0, workRows: 0, carryRows: 0, carryBytes: 0, nextDate, reason: 'waiting' });
+const nextUtc = (now: number) => Date.parse(nextUtcDay(utcDate(now)) + 'T00:00:00Z');
+const emptyHealth = (reason: Reason) => ({ operation: 'transit-trouble', methodVersion: METHOD_VERSION, reason });
+const count = (v: unknown) => integer(v) && v >= 0 ? v : 0;
+
+export function troubleNotReady() {
+  return Response.json({ status: 'not-ready' }, { status: 503, headers: { 'cache-control': 'no-store' } });
+}
+export function readTrouble(storage: HistoryStorage | undefined): Response {
+  try {
+    const value = storage?.sql.exec('SELECT body FROM dale_trouble_summary WHERE method=?', METHOD_VERSION).toArray()[0]?.body;
+    const summary = parseTroubleSummary(value);
+    if (summary) return Response.json(summary, { headers: { 'cache-control': 'public, max-age=600' } });
+  } catch { /* Missing table and storage errors are both unavailable. */ }
+  return troubleNotReady();
+}
+
+export class TransitTrouble {
+  private archive: TroubleArchive;
+  private pending = false;
+  private retryAt = 0;
+  private reason?: Reason;
+  private initialized = false;
+
+  constructor(private readonly storage: HistoryStorage, private readonly journal: HistoryJournal, reader: ArchiveReader) {
+    this.archive = new TroubleArchive(reader);
+  }
+
+  async step(now: number, timeLeft: number) {
+    if (this.pending || now < this.retryAt || timeLeft < 250) return;
+    this.pending = true;
+    try { await this.run(now, Math.min(STEP_MS, timeLeft)); }
+    catch {
+      this.reason = 'storage-unavailable';
+      this.retryAt = now + MINUTE;
+    } finally { this.pending = false; }
+  }
+
+  private read(): Control | undefined {
+    const row = this.storage.sql.exec('SELECT body FROM dale_trouble_control WHERE method=?', METHOD_VERSION).toArray()[0];
+    return row ? JSON.parse(String(row.body)) as Control : undefined;
+  }
+
+  private save(state: Control) {
+    this.storage.sql.exec('INSERT INTO dale_trouble_control(method,body) VALUES(?,?) ON CONFLICT(method) DO UPDATE SET body=excluded.body',
+      METHOD_VERSION, JSON.stringify(state));
+  }
+
+  private schemaExists() {
+    return this.storage.sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='dale_trouble_control'").toArray().length > 0;
+  }
+
+  private prepare(now: number, firstDate: string) {
+    if (this.initialized) return true;
+    if (!this.schemaExists()) {
+      const utc = utcDate(now);
+      if (this.storage.sql.databaseSize >= TROUBLE_LIMITS.database) { this.pause('storage-limit', now); return false; }
+      // Includes schema/metadata headroom, the reservation write and the initial control row.
+      const schemaWrites = 16;
+      if (!this.journal.reserveSpareWrites(schemaWrites, now, KEEP_WRITES)) { this.pause('sql-budget', now); return false; }
+      this.storage.transactionSync(() => {
+        this.storage.sql.exec('CREATE TABLE IF NOT EXISTS dale_trouble_control (method INTEGER PRIMARY KEY, body TEXT NOT NULL)');
+        this.storage.sql.exec('CREATE TABLE IF NOT EXISTS dale_trouble_scratch (method INTEGER, kind TEXT, part INTEGER, body TEXT NOT NULL, PRIMARY KEY(method,kind,part)) WITHOUT ROWID');
+        this.storage.sql.exec('CREATE TABLE IF NOT EXISTS dale_trouble_days (method INTEGER, day TEXT, body TEXT NOT NULL, bytes INTEGER NOT NULL, peak INTEGER, worst INTEGER, repair_at INTEGER, PRIMARY KEY(method,day)) WITHOUT ROWID');
+        this.storage.sql.exec('CREATE INDEX IF NOT EXISTS dale_trouble_repairs ON dale_trouble_days(method,repair_at,day) WHERE repair_at IS NOT NULL');
+        this.storage.sql.exec('CREATE TABLE IF NOT EXISTS dale_trouble_summary (method INTEGER PRIMARY KEY, body TEXT NOT NULL)');
+        this.save({ ...newControl(utc, firstDate), writes: schemaWrites });
+      });
+    }
+    this.initialized = true;
+    return true;
+  }
+
+  // Debit capacity in a durable transaction before touching R2 or writing a page. A lost reservation
+  // stays spent. Class A/B are conservative credits, including the list, both batch reads and a schedule pair.
+  private reserve(state: Control, now: number, writes: number, steps = 0, a = 0, b = 0) {
+    const utc = utcDate(now);
+    if (state.day !== utc) Object.assign(state, { day: utc, steps: 0, writes: 0, a: 0, b: 0 });
+    if (this.storage.sql.databaseSize >= TROUBLE_LIMITS.database) return this.pause('storage-limit', now);
+    if (state.writes + writes > TROUBLE_LIMITS.writes || state.steps + steps > TROUBLE_LIMITS.steps)
+      return this.pause('sql-budget', now, nextUtc(now));
+    if (state.a + a > TROUBLE_LIMITS.a || state.b + b > TROUBLE_LIMITS.b) return this.pause('r2-budget', now, nextUtc(now));
+    if (a || b) {
+      const row = this.storage.sql.exec('SELECT COALESCE(SUM(class_a),0) AS a,COALESCE(SUM(class_b),0) AS b FROM dale_archive_days WHERE day>=?',
+        utcDate(now - 33 * DAY_MS)).toArray()[0]!;
+      // Optional replay leaves the entire corridor reserve available for preserving originals.
+      if (Number(row.a) + a > A_LIMIT - CORRIDOR_RESERVE.a || Number(row.b) + b > B_LIMIT - CORRIDOR_RESERVE.b)
+        return this.pause('r2-budget', now, nextUtc(now));
+    }
+    if (!this.journal.reserveSpareWrites(writes, now, KEEP_WRITES)) return this.pause('sql-budget', now);
+    this.storage.transactionSync(() => {
+      if (a || b) this.storage.sql.exec('INSERT INTO dale_archive_days(day,class_a,class_b) VALUES(?,?,?) ON CONFLICT(day) DO UPDATE SET class_a=class_a+excluded.class_a,class_b=class_b+excluded.class_b',
+        utc, a, b);
+      state.writes += writes; state.a += a; state.b += b; state.steps += steps;
+      this.save(state);
+    });
+    return true;
+  }
+
+  private pause(reason: Reason, now: number, retryAt = now + MINUTE): false {
+    this.reason = reason; this.retryAt = retryAt;
+    return false;
+  }
+
+  private scratch<T>(kind: 'carry' | 'work'): T | undefined {
+    const rows = this.storage.sql.exec('SELECT body FROM dale_trouble_scratch WHERE method=? AND kind=? ORDER BY part', METHOD_VERSION, kind).toArray();
+    return rows.length ? JSON.parse(rows.map((row) => String(row.body)).join('')) as T : undefined;
+  }
+
+  private writeScratch(kind: 'carry' | 'work', value: string, previous: number) {
+    let rows = 0;
+    for (let from = 0; from < value.length; rows++) {
+      let to = from + PART;
+      if (value.charCodeAt(to) >= 0xDC00 && value.charCodeAt(to) <= 0xDFFF) to++;
+      this.storage.sql.exec('INSERT INTO dale_trouble_scratch(method,kind,part,body) VALUES(?,?,?,?) ON CONFLICT(method,kind,part) DO UPDATE SET body=excluded.body',
+        METHOD_VERSION, kind, rows, value.slice(from, to));
+      from = to;
+    }
+    if (previous > rows) this.storage.sql.exec('DELETE FROM dale_trouble_scratch WHERE method=? AND kind=? AND part>=?', METHOD_VERSION, kind, rows);
+    return rows;
+  }
+
+  private async run(now: number, stepMs: number) {
+    const deadline = performance.now() + stepMs - 150;
+    const today = localYmd(now, EASTERN), todayStart = dayWindow(today).start;
+    if (!this.initialized && now < todayStart + DAILY_START) {
+      // Resume an existing job even before 00:15, without starting the first job early.
+      if (!this.schemaExists()) { this.retryAt = todayStart + DAILY_START; return; }
+    }
+    const due = addDays(localYmd(now - DAILY_START, EASTERN), -1);
+    if (!this.prepare(now, due)) return;
+    const state = this.read() ?? newControl(utcDate(now), due);
+    let job = state.job;
+    if (!job) {
+      const repair = state.nextDate > due && state.lastRepairOn !== today
+        ? this.storage.sql.exec('SELECT day FROM dale_trouble_days WHERE method=? AND repair_at<=? ORDER BY repair_at,day LIMIT 1',
+          METHOD_VERSION, now).toArray()[0]?.day : undefined;
+      const date = state.nextDate <= due ? state.nextDate : typeof repair === 'string' ? repair.replaceAll('-', '') : undefined;
+      if (!date) { this.retryAt = now + MINUTE; return; }
+      job = state.job = { date, repairing: typeof repair === 'string', partition: utcDate(dayWindow(date).start - PREROLL), backlog: false, failures: 0 };
+    }
+    if ((job.retryAt ?? 0) > now) { this.retryAt = job.retryAt!; return; }
+    this.reason = undefined;
+    const window = dayWindow(job.date), start = window.start - PREROLL, end = window.end + LIVE_MAX_AGE_MS;
+    const unarchived = !!this.storage.sql.exec('SELECT 1 FROM dale_history_batches WHERE attempt>=? AND attempt<=? AND archive_receipt IS NULL LIMIT 1', start, end).toArray().length;
+    if (unarchived && now < window.end + HISTORY_HOT_MS) {
+      if (state.reason !== 'archive-pending' || state.lastAttemptAt === undefined) {
+        state.reason = 'archive-pending'; state.lastAttemptAt = now;
+        if (!this.reserve(state, now, 2, 1)) return;
+      }
+      this.pause('archive-pending', now, Math.min(now + MINUTE, window.end + HISTORY_HOT_MS));
+      return;
+    }
+
+    const priorDate = addDays(job.date, -1);
+    const seeded = !job.repairing && state.carryDate === priorDate;
+    const work = this.scratch<TroubleWork>('work') ?? newWork(seeded ? this.scratch<TroubleWork['stops']>('carry') : undefined, seeded);
+    if (job.finished) {
+      this.finish(state, { ...job, backlog: job.backlog || unarchived }, work, now);
+      return;
+    }
+    // Don't initiate operations with credits belonging to a UTC day about to end.
+    if (nextUtc(now) - now <= STEP_MS) { this.retryAt = nextUtc(now); return; }
+    if (performance.now() >= deadline) return;
+    const next: Job = { ...job, backlog: job.backlog || unarchived };
+    state.lastAttemptAt = now;
+    state.reason = 'waiting';
+    if (!this.reserve(state, now, 3, 1, LISTS_PER_STEP, READS)) return;
+    const page = this.archive.page(start, end, deadline);
+    let processed = 0;
+    try {
+      const listing = await page.list(next.partition, next.after);
+      for (const row of listing.rows) {
+        if (performance.now() >= deadline) throw new ArchiveFailure('step-limit');
+        const value = await page.read(row);
+        foldPoll(work, window, row.attempt, value?.batch, value?.context);
+        next.after = row.after;
+        processed++;
+      }
+      if (listing.exhausted) {
+        if (next.partition === utcDate(end)) next.finished = true;
+        else { next.partition = nextUtcDay(next.partition); delete next.after; }
+      } else if (!processed) {
+        if (!listing.after || listing.after === next.after) throw new ArchiveFailure('archive-retry');
+        next.after = listing.after;
+      }
+      next.failures = 0;
+      delete next.retryAt;
+    } catch (error) {
+      if (!(error instanceof ArchiveFailure)) throw error;
+      if (error.reason === 'step-limit' && processed > 0) {
+        next.failures = 0;
+        delete next.retryAt;
+      } else {
+        // An incomplete page is replayed after backoff. Its private mutations stay in this invocation.
+        job.failures++;
+        job.retryAt = now + Math.min(60 * MINUTE, MINUTE * 2 ** Math.min(job.failures - 1, 6));
+        state.reason = error.reason;
+        if (this.reserve(state, now, 2)) this.pause(error.reason, now, job.retryAt);
+        return;
+      }
+    }
+
+    const body = JSON.stringify(work);
+    const size = bytes(body);
+    if (size + state.carryBytes > TROUBLE_LIMITS.scratch || this.storage.sql.databaseSize + size >= TROUBLE_LIMITS.database) {
+      this.pause('storage-limit', now); return;
+    }
+    // Keep the old job/cursor in the reservation row until the private scratch and new cursor commit together.
+    const writeRows = Math.max(state.workRows, Math.ceil(body.length / PART));
+    if (!this.reserve(state, now, 3 + writeRows)) return;
+    this.storage.transactionSync(() => {
+      state.workRows = this.writeScratch('work', body, state.workRows);
+      state.job = next;
+      this.save(state);
+    });
+  }
+
+  private finish(state: Control, job: Job, work: TroubleWork, now: number) {
+    const window = dayWindow(job.date);
+    if (job.backlog) work.archiveGaps = Math.max(1, work.archiveGaps);
+    const report = finishDay(work, job.date, window);
+    const body = JSON.stringify(report), size = bytes(body);
+    const previousRow = this.storage.sql.exec('SELECT body FROM dale_trouble_summary WHERE method=?', METHOD_VERSION).toArray()[0];
+    const previous = parseTroubleSummary(previousRow?.body);
+    if (previousRow && !previous) throw new Error('trouble-summary-invalid');
+    const old = this.storage.sql.exec('SELECT body,bytes FROM dale_trouble_days WHERE method=? AND day=?', METHOD_VERSION, report.date).toArray()[0];
+    const replaced = old && JSON.parse(String(old.body)) as DayReport;
+    const carry = job.repairing ? '' : JSON.stringify(Object.fromEntries(Object.entries(work.stops)
+      .filter(([, stop]) => stop.at >= window.end - 2 * DAY_MS)));
+    const carryBytes = bytes(carry);
+    const growth = size - Number(old?.bytes ?? 0);
+    if (size > DAY_ROW_LIMIT || carryBytes > TROUBLE_LIMITS.scratch || state.aggregateBytes + growth > TROUBLE_LIMITS.aggregates
+      || this.storage.sql.databaseSize + size + carryBytes + SUMMARY_LIMIT >= TROUBLE_LIMITS.database) {
+      this.pause('storage-limit', now); return;
+    }
+    // Budget the journal/control reservation rows, the daily and summary rows, the final control row,
+    // all scratch rows written or deleted, and up to two changes to the partial repair index.
+    const carryRows = job.repairing ? 0 : Math.max(state.carryRows, Math.ceil(carry.length / PART));
+    if (!this.reserve(state, now, 7 + state.workRows + carryRows, 1)) return;
+    try {
+      this.storage.transactionSync(() => {
+        // Retry incomplete input in later jobs. At most one repair starts per Eastern date, behind new dates.
+        const repairAt = job.backlog || report.coverage.status !== 'complete' ? now + DAY_MS : null;
+        this.storage.sql.exec('INSERT INTO dale_trouble_days(method,day,body,bytes,peak,worst,repair_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(method,day) DO UPDATE SET body=excluded.body,bytes=excluded.bytes,peak=excluded.peak,worst=excluded.worst,repair_at=excluded.repair_at',
+          METHOD_VERSION, report.date, body, size, report.peak, report.worstDelayMs, repairAt);
+        let peak = max(previous?.running.peak ?? null, report.peak);
+        let worstDelayMs = max(previous?.running.worstDelayMs ?? null, report.worstDelayMs);
+        if (replaced && ((replaced.peak !== null && replaced.peak === previous?.running.peak && replaced.peak !== report.peak)
+          || (replaced.worstDelayMs !== null && replaced.worstDelayMs === previous?.running.worstDelayMs && replaced.worstDelayMs !== report.worstDelayMs))) {
+          const result = this.storage.sql.exec('SELECT MAX(peak) AS peak, MAX(worst) AS worst FROM dale_trouble_days WHERE method=?', METHOD_VERSION).toArray()[0]!;
+          peak = result.peak as number | null;
+          worstDelayMs = result.worst as number | null;
+        }
+        const output = updateSummary(previous, report, replaced, now, { peak, worstDelayMs });
+        const summary = JSON.stringify(output);
+        const summarySize = bytes(summary);
+        const totalBytes = state.aggregateBytes + growth + summarySize - bytes(String(previousRow?.body ?? ''));
+        if (summarySize > SUMMARY_LIMIT || totalBytes > TROUBLE_LIMITS.aggregates || !parseTroubleSummary(summary)) throw new Error('trouble-aggregate-limit');
+        this.storage.sql.exec('INSERT INTO dale_trouble_summary(method,body) VALUES(?,?) ON CONFLICT(method) DO UPDATE SET body=excluded.body', METHOD_VERSION, summary);
+        this.writeScratch('work', '', state.workRows);
+        state.workRows = 0;
+        if (job.repairing) state.lastRepairOn = localYmd(now, EASTERN);
+        else {
+          state.carryRows = this.writeScratch('carry', carry, state.carryRows);
+          state.carryBytes = carryBytes;
+          state.carryDate = job.date;
+          state.nextDate = addDays(job.date, 1);
+        }
+        state.aggregateBytes = totalBytes;
+        state.lastSuccessAt = now;
+        state.reason = 'ready';
+        state.latest = output.latestDay.coverage;
+        delete state.job;
+        this.save(state);
+      });
+    } catch (error) {
+      if (!(error instanceof Error) || error.message !== 'trouble-aggregate-limit') throw error;
+      this.pause('storage-limit', now);
+    }
+  }
+
+  health(now: number) {
+    try {
+      const state = this.initialized || this.schemaExists() ? this.read() : undefined;
+      const fallback = state?.reason ?? 'waiting';
+      const reason = this.reason ?? (REASONS.includes(fallback) ? fallback : 'storage-unavailable');
+      const sameDay = state?.day === utcDate(now);
+      const coverage = state?.latest;
+      const pending = state?.job?.date, lastSuccessAt = count(state?.lastSuccessAt) || null;
+      return { ...emptyHealth(reason), pendingDate: typeof pending === 'string' && validServiceDate(pending) ? isoDate(pending) : null,
+        lastAttemptAt: count(state?.lastAttemptAt) || null, lastSuccessAt,
+        retryAt: Math.max(this.retryAt, count(state?.job?.retryAt)) || null,
+        stale: !lastSuccessAt || now - lastSuccessAt > DAY_MS
+          || (state?.nextDate ?? '') <= addDays(localYmd(now - DAILY_START, EASTERN), -1),
+        coverage: coverage && ['complete', 'partial', 'missing'].includes(coverage.status) ? {
+          status: coverage.status, polls: count(coverage.polls), usablePolls: count(coverage.usablePolls),
+          gaps: count(coverage.gaps), exclusions: count(coverage.exclusions), archiveGaps: count(coverage.archiveGaps),
+          predictionOmissions: count(coverage.predictionOmissions), continuity: coverage.continuity === 'seeded' ? 'seeded' : 'uncertain',
+        } : null,
+        budget: { steps: sameDay ? count(state?.steps) : 0, sqlWritesReserved: sameDay ? count(state?.writes) : 0,
+          classAReserved: sameDay ? count(state?.a) : 0, classBReserved: sameDay ? count(state?.b) : 0 } };
+    } catch { return emptyHealth('storage-unavailable'); }
+  }
+}
