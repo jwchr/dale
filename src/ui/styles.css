@@ -800,13 +800,15 @@ main { flex: 1; padding-bottom: 24px; }
 .bus-check-speed + .bus-check-note { padding-inline: 14px; }
 .bus-check-lock { margin-top: 10px; padding: 14px; border-radius: 14px; border: 0; background: var(--bc-green); color: #10261a; font-size: 1.05rem; font-weight: 800; }
 .bus-check-map { margin-top: 14px; }
-.bus-check-key { display: inline-block; width: 0.8em; height: 0.8em; box-sizing: border-box; vertical-align: -1px; margin-left: 4px; }
+.bus-check-key { display: inline-block; flex: none; width: 0.8em; height: 0.8em; box-sizing: border-box; }
+/* Map key: each dot stays beside its words; with large text the items stack with their dots lined up on the left. */
+.bus-check-mapkey { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.bus-check-keyitem { display: inline-flex; align-items: center; gap: 6px; min-inline-size: 0; }
 /* Same colors as the map's own markers (RouteMap.tsx): yellow bus with a dark ring, white stop with a dark ring. */
 .bus-check-key.bus { border-radius: 50%; background: #ffd36e; border: 3px solid #111; }
 .bus-check-key.bus.stale { background: #9ca3af; }
 .bus-check-speed[data-stale] .bus-check-num { color: var(--muted, #6b7280); }
-.bus-check-key.stop { border-radius: 50%; background: #fff; border: 2px solid #111; margin-left: 0; }
-.bus-check-keyitem { white-space: nowrap; margin-right: 12px; }
+.bus-check-key.stop { border-radius: 50%; background: #fff; border: 2px solid #111; }
 .bus-check-hist { margin-top: 14px; padding: 16px; border-radius: 20px; background: var(--surface); border: 1px solid var(--line); }
 .bus-check-hist h3 { font-size: 0.95rem; margin: 0 0 4px; }
 .bus-check-sample { font-weight: 600; color: var(--muted); }

@@ -178,3 +178,31 @@ test('CodeRabbit #368: a last speed older than the last spot names its own time'
   await expect(hero).toHaveAttribute('data-alive', 'false');
   await expect(check.locator('.bus-check-speed .bus-check-lbl').first()).toHaveText(new RegExp(`^(Speed|Stopped) at ${speedTime.replace(/\s/g, '\\s')}$`));
 });
+
+// Screenshot review of #368: at 150% text the Spanish map key split onto two lines with its dots out of line.
+// Each dot stays beside its own words, stacked items keep their dots lined up on the left, and nothing spills sideways.
+for (const width of [320, 390]) for (const scale of [150, 200]) test(`map key stays tidy with ${scale}% text at ${width} px (es, GPS quiet)`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 900 });
+  const state = await setup(page, 'es'), check = page.locator('.bus-check');
+  await expect(check.locator('.bus-check-hero')).toHaveAttribute('data-alive', 'true');
+  state.now += 4 * 60_000;
+  await page.clock.fastForward(4 * 60_000);
+  await expect(check.locator('.bus-check-hero')).toHaveAttribute('data-alive', 'false');
+  await page.evaluate(s => { document.documentElement.style.fontSize = `${s}%`; }, scale);
+  const key = check.locator('.bus-check-mapkey');
+  await expect(key).toContainText('Visto aquí por última vez');
+  const items = await key.locator('.bus-check-keyitem').evaluateAll(els => els.map(el => {
+    const dot = el.querySelector('.bus-check-key')!.getBoundingClientRect(), box = el.getBoundingClientRect();
+    return { dotLeft: dot.left, dotMid: dot.top + dot.height / 2, top: box.top, bottom: box.bottom, left: box.left, right: box.right };
+  }));
+  expect(items).toHaveLength(2);
+  const keyBox = (await key.boundingBox())!;
+  for (const it of items) {
+    expect(it.dotMid, 'dot sits within its own item').toBeGreaterThan(it.top);
+    expect(it.dotMid).toBeLessThan(it.bottom);
+    expect(it.right, 'item stays inside the key').toBeLessThanOrEqual(keyBox.x + keyBox.width + 0.5);
+  }
+  if (items[1].top >= items[0].bottom - 1) expect(Math.abs(items[1].dotLeft - items[0].dotLeft), 'stacked dots line up').toBeLessThanOrEqual(0.5);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await key.screenshot({ path: `test-results/bus-check-mapkey-es-${width}-${scale}.png` });
+});
