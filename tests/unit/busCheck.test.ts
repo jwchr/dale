@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { addToCell, summarize, type ArrivalEvent, type ConfidenceCell, type ConfidenceKey } from '../../src/domain/arrivalConfidence';
-import { addRoadSample, lateBands, minutesLate, roadSpeeds, usualBand, type RoadSample } from '../../src/domain/busCheck';
+import { addRoadSample, lastKnownSpeeds, lateBands, minutesLate, nearestStop, roadSpeeds, usualBand, type RoadSample } from '../../src/domain/busCheck';
 import { busCheckStrings } from '../../src/ui/busCheckStrings';
 
 // Synthetic only. 1609.344 m is one mile; a bus covering it in 3 minutes moves at 20 mph.
@@ -99,5 +99,28 @@ describe('bus check wording', () => {
     expect([en.late(1), en.late(-2), en.late(0)]).toEqual(['Coming · about 1 min late', 'Coming · about 2 min early', 'Coming · on time']);
     expect([en.noGpsFor(0), en.noGpsFor(3), es.noGpsFor(3)]).toEqual(['No GPS for under a minute', 'No GPS for 3 min', 'Sin GPS por 3 min']);
     expect(en.byRoad('1.4')).toBe('1.4 mi by road');
+  });
+});
+
+describe('last known spot and speed once GPS goes quiet', () => {
+  it('keeps the speeds as they were at the newest fix, long after live speed is withheld', () => {
+    const list = build([at(0, 3), at(60, 2.6667), at(120, 2.3333), at(180, 2)]);
+    const later = T0 + 60 * 60_000;
+    expect(roadSpeeds(list, later)).toEqual({});
+    expect(lastKnownSpeeds(list)).toEqual(roadSpeeds(list, T0 + 180_000));
+    expect(lastKnownSpeeds(list).nowMph).toBe(20);
+    expect(lastKnownSpeeds([])).toEqual({});
+  });
+  it('names the nearest stop only when the last fix is close to it', () => {
+    const stops = [{ name: 'A', lat: 40.9, lon: -74.1 }, { name: 'B', lat: 40.91, lon: -74.1 }];
+    expect(nearestStop(stops, { lat: 40.9095, lon: -74.1 })?.name).toBe('B');
+    expect(nearestStop(stops, { lat: 41.0, lon: -74.1 })).toBeUndefined();
+    expect(nearestStop([], { lat: 40.9, lon: -74.1 })).toBeUndefined();
+  });
+  it('says plainly that these are the last reported values, in both languages', () => {
+    const en = busCheckStrings.en, es = busCheckStrings.es;
+    expect(en.lastSeenNear('Main St', '1:12 PM')).toBe('Last seen near Main St · 1:12 PM');
+    expect(es.lastSeenNear('Main St', '1:12 PM')).toBe('Visto por última vez cerca de Main St · 1:12 PM');
+    expect([en.lastSpeed, es.lastSpeed, en.mapLastSeen, es.mapLastSeen].every(Boolean)).toBe(true);
   });
 });

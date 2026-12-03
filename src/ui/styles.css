@@ -803,6 +803,8 @@ main { flex: 1; padding-bottom: 24px; }
 .bus-check-key { display: inline-block; width: 0.8em; height: 0.8em; box-sizing: border-box; vertical-align: -1px; margin-left: 4px; }
 /* Same colors as the map's own markers (RouteMap.tsx): yellow bus with a dark ring, white stop with a dark ring. */
 .bus-check-key.bus { border-radius: 50%; background: #ffd36e; border: 3px solid #111; }
+.bus-check-key.bus.stale { background: #9ca3af; }
+.bus-check-speed[data-stale] .bus-check-num { color: var(--muted, #6b7280); }
 .bus-check-key.stop { border-radius: 50%; background: #fff; border: 2px solid #111; margin-left: 0; }
 .bus-check-keyitem { white-space: nowrap; margin-right: 12px; }
 .bus-check-hist { margin-top: 14px; padding: 16px; border-radius: 20px; background: var(--surface); border: 1px solid var(--line); }
