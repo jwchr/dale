@@ -219,7 +219,7 @@
 
 /* Bottom tab bar: frosted cream, dark outline icons, the open tab in dark green with a short underline. */
 :root[data-look='household'] .tab-bar { background: rgba(250, 247, 238, 0.94); border-block-start: 1px solid rgba(23, 61, 43, 0.1); box-shadow: 0 -4px 18px rgba(18, 34, 25, 0.12); }
-:root[data-look='household'] .tab { color: #3b4a41; font-size: .68rem; font-weight: 500; padding-inline: 0; letter-spacing: -0.01em; }
+:root[data-look='household'] .tab { color: #3b4a41; font-size: .68em; font-weight: 500; padding-inline: 0; letter-spacing: -0.01em; }
 :root[data-look='household'] .tab[aria-current='page'] { color: #1f5a3a; font-weight: 700; }
 :root[data-look='household'] .tab[aria-current='page']::after { inset-inline: 18%; block-size: 3px; background: #1f5a3a; }
 
