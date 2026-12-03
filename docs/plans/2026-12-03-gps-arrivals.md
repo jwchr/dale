@@ -1,0 +1,43 @@
+# Arrivals from GPS position (December 3, 2026)
+
+Owner request (Jeff, Dec 3, 2026, after "Not enough days yet" on the history page and no actual times
+in the buses-that-left list: "I authorize those things"). Risky: history collection and a Worker deploy.
+
+## Problem, as measured
+- Live `/v1/collection` → `arrivalConfidence`: 33,035 folds, **0 arrivals**, 0 cells, failures 0.
+- Arrivals today come only from a vehicle report with `currentStatus = STOPPED_AT` and a stop
+  (`worker/normalize.ts` `stopCall`). Live `/v1/live` observations for 9 buses on the road had none;
+  a 5-minute poll of 60 trips is recorded in the PR. `docs/RIDER_RELEASE_AUDIT.md` already listed
+  "whether NJ Transit actually supplies STOPPED_AT" as unmeasured. Treat it as absent.
+- The same gap blanks actual times in the buses-that-left list (`src/domain/earlierBuses.ts`).
+
+## What changes
+1. **Derive a stop pass from GPS position** (pure TypeScript, `src/domain/gpsArrivals.ts`, unit tests):
+   for one trip's fixes in time order, project each onto the trip's stop line with the app's existing
+   `progressAlong`/`fixPosition` rules (off-route and accuracy limits unchanged). A stop counts as
+   reached when a fix is within `AT_STOP_M` of it at the matching position (`stopReached`), or when
+   two consecutive fixes no more than 3 minutes apart bracket it; then the time is interpolated by
+   distance and labeled "GPS estimate". Port Authority counts at the first fix inside the terminal stop
+   radius. Never inferred: a bus that stops reporting, a gap over 3 minutes, a fix that moves backward
+   more than the doubling-back allowance, or a fix older than the live age limit.
+2. **Feed it to the existing consumers**: `deriveArrivals` (history cells) and the earlier-buses
+   projection take GPS-derived events next to STOPPED_AT events, with `kind: 'gps-pass'` so the UI can
+   say "about" and the source/age stay visible. Continuity state per trip keeps the last fix
+   (position, time), bounded like today's `MAX_CONTINUITY`.
+3. **Backfill**: the archived history batches (since Nov 8) already keep lat/lon for Dale's routes.
+   The existing `ARRIVAL_BACKFILL` replay runs the same derivation, dry-run first, then apply, inside
+   its current read and write budgets. No raw-archive reads, no new storage, no new vendor.
+4. **Earlier buses**: turn on `EARLIER_BUSES=public` at the same deploy so the list shows actual
+   times and minutes late at the rider's stop and at Port Authority.
+
+## Checks
+- Unit: synthetic trips (stop hit, bracketed pass, 4-minute gap = unknown, doubling-back street,
+  bus that stops reporting, Port Authority loop). Mutation: a wrong interpolation fails a test.
+- Measurement: on one archived weekday, compare GPS-pass times against NJ Transit's own predictions
+  at the moment of passing for the same trips; report median and 90th-percentile difference in
+  minutes in the PR. Label every result an estimate, never "exact".
+- Live after deploy: `arrivalConfidence.arrivals` rises within an hour; history page shows days once
+  5 samples exist; buses-that-left shows actual times. Health watcher alerts on any state change.
+
+## Not in scope
+Rail, other routes' public display, any change to collection cadence or request budget.
