@@ -38,9 +38,13 @@ in the buses-that-left list: "I authorize those things"). Risky: history collect
 ## Checks
 - Unit: synthetic trips (stop hit, bracketed pass, 4-minute gap = unknown, doubling-back street,
   bus that stops reporting, Port Authority loop). Mutation: a wrong interpolation fails a test.
-- Measurement: on one archived weekday, compare GPS-pass times against NJ Transit's own predictions
-  at the moment of passing for the same trips; report median and 90th-percentile difference in
-  minutes in the PR. Label every result an estimate, never "exact".
+- Measurement: archived batches from before this deploy hold no predictions (`tripChanges[].predictions`
+  is written only while `EARLIER_BUSES` is on), and this plan reads no raw archive, so the comparison
+  is prospective: on the first full weekday after the deploy, compare GPS-pass times against NJ
+  Transit's own prediction for the same trip and stop from the last batch before the pass; report
+  median and 90th-percentile difference in minutes on the PR and in HANDOFF. If the median is over
+  2 minutes or the 90th percentile over 5, turn GPS passes off in the display (same flag, no deploy of
+  new code) until fixed. Every GPS result is labeled an estimate, never "exact" (Codex review, Dec 3, 2026).
 - Live after deploy: `arrivalConfidence.arrivals` rises within an hour; history page shows days once
   5 samples exist; buses-that-left shows actual times. Health watcher alerts on any state change.
 
