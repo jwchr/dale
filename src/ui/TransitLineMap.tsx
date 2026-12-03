@@ -12,7 +12,7 @@ export function TransitLineMap({ stops, bus, text }: { stops: MapStop[]; bus?: {
     <span className="line-node" aria-hidden="true" /><span><strong>{stops[i]!.name}</strong>{stops[i]!.city && <small>{stops[i]!.city}</small>}
       {stops[i]!.state === 'alight' && <small>{text.yours}</small>}{stops[i]!.state === 'next' && <small>{text.next}</small>}
       {stops[i]!.current && <small>{text.here}</small>}
-      {marker && <small className="line-bus">● {text.marker}</small>}</span>
+      {marker && <small className="line-bus">● {bus?.stale ? text.lastMarker : text.marker}</small>}</span>
   </li>;
   return <section className="transit-line-map" aria-label={text.line}>
     <p className="small">{text.schematic}</p>
@@ -20,7 +20,7 @@ export function TransitLineMap({ stops, bus, text }: { stops: MapStop[]; bus?: {
     <ol className="line-stations">{selected.map((i, n) => <Fragment key={i}>
       {n > 0 && i > selected[n - 1]! + 1 && <li className="line-gap">{text.between(i - selected[n - 1]! - 1)}</li>}
       {item(i, !!stops[i]!.current)}
-      {position !== undefined && !stops.some(s => s.current) && i === Math.floor(position) && <li className="line-bus-between"><span className="line-bus">● {text.marker}</span></li>}
+      {position !== undefined && !stops.some(s => s.current) && i === Math.floor(position) && <li className="line-bus-between"><span className="line-bus">● {bus?.stale ? text.lastMarker : text.marker}</span></li>}
     </Fragment>)}</ol>
     {stops.length > 12 && <details><summary>{text.listed(stops.length)}</summary><ol className="line-stations">{stops.map((_, i) => item(i))}</ol></details>}
   </section>;

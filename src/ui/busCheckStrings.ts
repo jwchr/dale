@@ -50,9 +50,11 @@ const en = {
   lastSeenAt: (time: string) => `Last GPS · ${time}`,
   lastSpeed: 'Speed when last seen',
   lastStopped: 'Stopped when last seen',
+  speedAt: (time: string) => `Speed at ${time}`,
+  stoppedAt: (time: string) => `Stopped at ${time}`,
   lastAvg: (min: number) => `Average before GPS stopped, ${min}\u00a0min`,
   notMeasured: 'Not measured',
-  lastHelp: 'NJ Transit GPS stopped. These are its last spot and speed, not where the bus is now.',
+  lastHelp: 'NJ Transit GPS stopped. This is the last it reported, not where the bus is now.',
   mapFailed: "The map can't load right now. The times and GPS above still work. Close and reopen Dale to try the map again.",
 };
 export type BusCheckStrings = typeof en;
@@ -106,6 +108,8 @@ const es: BusCheckStrings = {
   lastSeenAt: (time) => `Último GPS · ${time}`,
   lastSpeed: 'Velocidad al último reporte',
   lastStopped: 'Detenido al último reporte',
+  speedAt: (time) => `Velocidad a las ${time}`,
+  stoppedAt: (time) => `Detenido a las ${time}`,
   lastAvg: (min) => `Promedio antes de perder el GPS, ${min}\u00a0min`,
   notMeasured: 'Sin medir',
   lastHelp: 'El GPS de NJ Transit dejó de reportar. Esto es lo último que reportó, no dónde está el autobús ahora.',

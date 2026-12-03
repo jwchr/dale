@@ -84,8 +84,11 @@ for (const lang of ['en', 'es'] as const) test(`bus check shows a live bus, its 
   await expect(hero.locator('.bus-check-last')).toContainText(en ? 'Last seen' : 'Visto por última vez');
   await expect(check.locator('.bus-check-speed')).toHaveCount(1);
   await expect(check.locator('.bus-check-speed')).toHaveAttribute('data-stale', /.*/);
+  // Spot and speed come from the same fix here, so they share the "when last seen" wording.
+  await expect(check.locator('.bus-check-speed .bus-check-lbl').first()).toHaveText(en ? 'Speed when last seen' : 'Velocidad al último reporte');
   await expect(hero.locator('.bus-check-miles')).toHaveCount(0);
   await expect(check.locator('.bus-check-map')).not.toContainText(en ? 'Your bus' : 'Tu autobús');
+  expect((await new AxeBuilder({ page }).include('.bus-check').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations).toEqual([]);
   await check.screenshot({ path: `test-results/bus-check-quiet-${lang}.png` });
 
   // Everything else is one tap away.
@@ -153,4 +156,25 @@ test('Greptile #363: once locked, GPS from a different bus is not shown as the r
   await expect(hero.locator('.bus-check-miles')).toHaveCount(0);
   // Only the locked bus's own earlier speed may show, marked as not current; bus-B's never does.
   await expect(check.locator('.bus-check-speed:not([data-stale])')).toHaveCount(0);
+});
+
+test('CodeRabbit #368: a last speed older than the last spot names its own time', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  const state = await setup(page, 'en'), check = page.locator('.bus-check'), hero = check.locator('.bus-check-hero');
+  Object.assign(state, at(0.8));
+  // Under a loaded run one 30 s jump can land just before a poll; keep stepping until a speed shows.
+  await expect(async () => {
+    state.now += 30_000; state.observedAt += 30_000;
+    await page.clock.fastForward(30_000);
+    await expect(check.locator('.bus-check-speed .bus-check-num').first()).toHaveText(/^\d+ mph/, { timeout: 1_500 });
+  }).toPass({ timeout: 15_000 });
+  const speedTime = await page.evaluate(t => new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' }), state.observedAt);
+  // A newer fix about 1 km off the route has no road distance, so it moves the spot but adds no speed.
+  state.now += 60_000; state.observedAt += 60_000; state.lat += 0.01;
+  await page.clock.fastForward(60_000);
+  await expect(hero.locator('.bus-check-gps')).toHaveText(/GPS live/);
+  state.now += 4 * 60_000;
+  await page.clock.fastForward(4 * 60_000);
+  await expect(hero).toHaveAttribute('data-alive', 'false');
+  await expect(check.locator('.bus-check-speed .bus-check-lbl').first()).toHaveText(new RegExp(`^(Speed|Stopped) at ${speedTime.replace(/\s/g, '\\s')}$`));
 });

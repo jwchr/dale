@@ -70,9 +70,16 @@ export function usualBand(bands: Record<LateBand, number>): LateBand {
 }
 
 /** Speeds as they were at the newest fix, for a bus whose GPS has gone quiet. Labelled as "when last seen", never as now. */
-export function lastKnownSpeeds(samples: readonly RoadSample[]): RoadSpeeds {
+/** Key for one bus's samples and last spot on one trip. A locked bus whose own GPS has not arrived yet gets its own
+ *  empty key, so it never inherits another vehicle's spot or speed. */
+export function sampleKeyFor(tripKey: string, seenVehicleId: string | undefined, lockedVehicleId: string | undefined): string {
+  return `${tripKey}#${lockedVehicleId && seenVehicleId !== lockedVehicleId ? `lock:${lockedVehicleId}` : seenVehicleId ?? ''}`;
+}
+
+/** asOf is the last spot's time: a speed measured more than two minutes before that spot is not shown beside it. */
+export function lastKnownSpeeds(samples: readonly RoadSample[], asOf?: number): RoadSpeeds {
   const last = samples[samples.length - 1];
-  return last ? roadSpeeds(samples, last.observedAt) : {};
+  return last ? roadSpeeds(samples, asOf ?? last.observedAt) : {};
 }
 
 /** A stop is named for the last GPS spot only when it is this close; farther off, Dale names no place. */

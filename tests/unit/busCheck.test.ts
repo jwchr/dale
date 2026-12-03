@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { addToCell, summarize, type ArrivalEvent, type ConfidenceCell, type ConfidenceKey } from '../../src/domain/arrivalConfidence';
-import { addRoadSample, lastKnownSpeeds, lateBands, minutesLate, nearestStop, roadSpeeds, usualBand, type RoadSample } from '../../src/domain/busCheck';
+import { addRoadSample, lastKnownSpeeds, sampleKeyFor, lateBands, minutesLate, nearestStop, roadSpeeds, usualBand, type RoadSample } from '../../src/domain/busCheck';
 import { busCheckStrings } from '../../src/ui/busCheckStrings';
 
 // Synthetic only. 1609.344 m is one mile; a bus covering it in 3 minutes moves at 20 mph.
@@ -110,6 +110,18 @@ describe('last known spot and speed once GPS goes quiet', () => {
     expect(lastKnownSpeeds(list)).toEqual(roadSpeeds(list, T0 + 180_000));
     expect(lastKnownSpeeds(list).nowMph).toBe(20);
     expect(lastKnownSpeeds([])).toEqual({});
+  });
+  it('Neon #368: a speed from long before the last spot is not shown beside it', () => {
+    const list = build([at(0, 3), at(60, 2.6667), at(120, 2.3333), at(180, 2)]);
+    expect(lastKnownSpeeds(list, T0 + 180_000 + 60_000).nowMph).toBe(20); // spot 1 min after the speed: kept, labelled with its own time
+    expect(lastKnownSpeeds(list, T0 + 180_000 + 12 * 60_000)).toEqual({}); // spot 12 min later (off route): not measured
+  });
+  it('CodeRabbit #368: a newly locked bus never inherits another vehicle\'s samples or last spot', () => {
+    expect(sampleKeyFor('T1@0', 'bus-A', undefined)).toBe('T1@0#bus-A');
+    expect(sampleKeyFor('T1@0', 'bus-A', 'bus-A')).toBe('T1@0#bus-A'); // locking the bus already shown keeps its data
+    expect(sampleKeyFor('T1@0', 'bus-A', 'bus-B')).not.toBe(sampleKeyFor('T1@0', 'bus-A', 'bus-A'));
+    expect(sampleKeyFor('T1@0', 'bus-A', 'bus-B')).not.toBe(sampleKeyFor('T1@0', 'bus-B', 'bus-B'));
+    expect(sampleKeyFor('T1@0', undefined, 'bus-B')).not.toBe(sampleKeyFor('T1@0', undefined, undefined));
   });
   it('names the nearest stop only when the last fix is close to it', () => {
     const stops = [{ name: 'A', lat: 40.9, lon: -74.1 }, { name: 'B', lat: 40.91, lon: -74.1 }];
