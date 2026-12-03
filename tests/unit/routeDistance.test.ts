@@ -8,6 +8,8 @@ import { distanceM } from '../../src/domain/direction';
 import { historyContextKey } from '../../worker/history-journal';
 // @ts-expect-error pure ESM build helper without declaration files
 import { buildRouteGeometry } from '../../scripts/route-geometry.mjs';
+// @ts-expect-error pure ESM build helper without declaration files
+import { lineListLabel } from '../../scripts/schedule-label.mjs';
 import { geometryV1 } from '../helpers/geometryV1';
 
 const SHA = 'a'.repeat(64), VERSION = SHA.slice(0, 12), NOW = Date.UTC(2026, 10, 8, 12);
@@ -124,6 +126,16 @@ describe('same-fetch geometry preparation without recorder/context changes', () 
   it('does not relabel a different source ZIP or guess missing geometry', () => {
     const f = fixture(); expect(() => buildRouteGeometry(files(), f.ds, 'b'.repeat(64))).toThrow('source mismatch');
     expect(buildRouteGeometry({ ...files(), 'shapes.txt': undefined }, f.ds, SHA).trips).toEqual({});
+  });
+  it('marks geometry for a line-list label and the phone accepts it only with that mark', () => {
+    const f = fixture(); f.ds.meta.feedVersion = lineListLabel(SHA, f.ds);
+    const geometry = buildRouteGeometry(files(), f.ds, SHA);
+    expect(geometry.feedVersion).toBe(f.ds.meta.feedVersion); expect(geometry.lineList).toBe(true);
+    expect(() => parseRouteGeometry(geometry, f.ds)).not.toThrow();
+    expect(() => parseRouteGeometry({ ...geometry, lineList: undefined }, f.ds)).toThrow();
+    expect(() => parseRouteGeometry({ ...geometry, v: 1, lineList: true }, f.ds)).toThrow();
+    expect(() => parseRouteGeometry({ ...geometry, feedVersion: VERSION }, f.ds)).toThrow();
+    const plain = buildRouteGeometry(files(), fixture().ds, SHA); expect(plain).not.toHaveProperty('lineList');
   });
   it('omits a trip with out-of-range or nonmonotonic stop mapping, leaving all schedules intact', () => {
     const f = fixture(), input = files(); input['stop_times.txt'] = input['stop_times.txt'].replace('TripA,B,2,17', 'TripA,B,2,99');

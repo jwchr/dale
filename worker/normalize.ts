@@ -6,12 +6,33 @@ import type { VehicleObservation } from '../src/domain/lock';
 import { resolveOmittedDate } from './service-date';
 type Descriptor = bindings.transit_realtime.ITripDescriptor;
 export interface NormalizedUpdate { tripInstanceId: string; observedAt: number; sourceAt?: number; cancelled: boolean; predictions: LivePrediction[]; skippedStops: number[] }
-export interface FeedDiagnostics { entities: number; knownTrips: number; corridorRoutes: number; missingServiceDates: number; missingObservationTimes: number }
+export interface FeedDiagnostics { entities: number; knownTrips: number; corridorRoutes: number; missingServiceDates: number; missingObservationTimes: number; trimmedUpdates?: number }
 export interface VehiclePresence { vehicleId: string; tripId?: string; tripInstanceId?: string; routeId?: string; observedAt?: number; qualification: 'unmatched' | 'invalid-position-or-time' | 'unsupported-service' | 'stale' | 'matched' }
 export interface NormalizedFeed { presence?: VehiclePresence[]; unresolvedDateTrips?: string[]; diagnostics?: FeedDiagnostics; feed: LiveFeed; observations: VehicleObservation[]; updates: NormalizedUpdate[] }
 const seconds = (v: unknown) => { const n = Number(v), ms = n * 1000; return Number.isSafeInteger(n) && n > 0 && Number.isSafeInteger(ms) && Number.isFinite(new Date(ms).getTime()) ? ms : undefined; };
 /** How far ahead of this Worker's clock an NJ Transit time may be and still count (the rider app allows the same 30 s). */
 export const CLOCK_SKEW_MS = 30_000;
+/** Most a normalized feed may take in the saved Worker state (both feeds share one 2 MB storage value). */
+export const NORMALIZED_MAX_BYTES = 700_000;
+const byteLength = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
+/** Over the limit, a prediction feed keeps the trips whose predictions are nearest to now and says how many it left out,
+ *  so more lines on the road never blank every prediction (Dec 3, 2026: 31 lines made the whole feed "invalid").
+ *  Cancellations are always kept first. A left-out trip reads as "no current prediction"; vehicles are never trimmed. */
+export function fitSaved(output: NormalizedFeed, now: number): NormalizedFeed | undefined {
+  if (byteLength(output) <= NORMALIZED_MAX_BYTES) return output;
+  if (!output.updates.length || output.presence) return;
+  const nearest = (u: NormalizedUpdate) => u.cancelled ? -1 : u.predictions.reduce((best, p) => Math.min(best, Math.abs(p.at - now)), Number.POSITIVE_INFINITY);
+  // A trip is kept or left out whole: two reports for one trip stay two (ambiguous), never one that looks certain (Codex #378).
+  const groups = new Map<string, NormalizedUpdate[]>();
+  for (const u of output.updates) groups.set(u.tripInstanceId, [...groups.get(u.tripInstanceId) ?? [], u]);
+  const ranked = [...groups.values()].map(us => ({ us, rank: Math.min(...us.map(nearest)), bytes: us.reduce((n, u) => n + byteLength(u) + 1, 0) })).sort((a, b) => a.rank - b.rank);
+  const keep = new Set<NormalizedUpdate>();
+  let budget = NORMALIZED_MAX_BYTES - byteLength({ ...output, updates: [], diagnostics: { ...output.diagnostics, trimmedUpdates: output.updates.length } });
+  for (const item of ranked) if (item.bytes <= budget) { item.us.forEach(u => keep.add(u)); budget -= item.bytes; }
+  const kept = output.updates.filter(u => keep.has(u));
+  const trimmed: NormalizedFeed = { ...output, updates: kept, diagnostics: { ...output.diagnostics!, trimmedUpdates: output.updates.length - kept.length } };
+  return byteLength(trimmed) <= NORMALIZED_MAX_BYTES ? trimmed : undefined;
+}
 
 export function createNormalizer(ds: Dataset) {
   const trips = new Map(ds.trips.map((t) => [t.id, t])), patterns = new Map(ds.patterns.map((p) => [p.id, p]));
@@ -114,7 +135,7 @@ export function createNormalizer(ds: Dataset) {
           output.updates.push(normalized);
         }
       }
-      return new TextEncoder().encode(JSON.stringify(output)).byteLength <= 700_000 ? output : empty;
+      return fitSaved(output, now) ?? empty;
     } catch { return empty; }
   };
 }

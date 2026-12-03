@@ -5,6 +5,8 @@ import { expect, it } from 'vitest';
 import { miniFiles, NOW } from '../helpers/liveBus';
 // @ts-expect-error established pure GTFS converter
 import { buildDataset } from '../../scripts/gtfs-lib.mjs';
+// @ts-expect-error plain ESM label helper
+import { lineListLabel } from '../../scripts/schedule-label.mjs';
 const entry = new URL('../../scripts/prepare-live-worker.mjs', import.meta.url).href;
 const zip = (input: Record<string, string>) => zipSync(Object.fromEntries(Object.entries(input).map(([k, v]) => [k, strToU8(v)])));
 function rollover(scenario: string) {
@@ -16,16 +18,20 @@ function rollover(scenario: string) {
     'shapes.txt': 'shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence,shape_dist_traveled\ns,40.88,-74.045,1,0\ns,40.87,-74.04,2,10\ns,40.757,-73.991,3,20\n',
   };
   const source = zip(files), sha = createHash('sha256').update(source).digest('hex');
-  const ds = buildDataset(files, { routeShortNames: ['165', '165T'], splitVariants: true, scheduledOnly: true, feedVersion: sha.slice(0, 12), source: 'NJ Transit GTFS BUS G2', builtAt: '2026-11-01T00:00:00Z' });
+  // more-lines: the live schedule was built from this same file with a shorter line list (165 only).
+  const ds = buildDataset(files, { routeShortNames: scenario === 'more-lines' ? ['165'] : ['165', '165T'], splitVariants: true, scheduledOnly: true, feedVersion: sha.slice(0, 12), source: 'NJ Transit GTFS BUS G2', builtAt: '2026-11-01T00:00:00Z' });
   ds.meta.realtime = { provider: 'njt-bus-g2' };
+  // relabeled-unchanged: the live schedule already carries the line-list label for this file and line list.
+  if (scenario === 'relabeled-unchanged') ds.meta.feedVersion = lineListLabel(sha, ds);
   const text = JSON.stringify(ds), context = ds.meta.feedVersion + ':' + createHash('sha256').update(text).digest('hex');
   // NJ Transit's next rolling window: every day through Nov 30 and one retimed trip.
   const next: Record<string, string> = { ...files,
     'calendar.txt': 'service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nWK,1,1,1,1,1,1,1,20261101,' + (scenario === 'coverage-gap' ? '20261106' : scenario === 'shorter' ? '20261120' : '20261130') + '\n',
     'stop_times.txt': files['stop_times.txt']!.replace('T0,07:40:00,07:40:00', 'T0,07:45:00,07:45:00') };
   if (scenario === 'no-geometry') next['shapes.txt'] = '';
-  const downloaded = scenario === 'unchanged' ? source : zip(next);
-  const nextFeed = createHash('sha256').update(downloaded).digest('hex').slice(0, 12);
+  const downloaded = ['unchanged', 'more-lines', 'relabeled-unchanged'].includes(scenario) ? source : zip(next);
+  const nextFeed = scenario === 'more-lines' ? lineListLabel(sha, { routes: [{ shortName: '165' }, { shortName: '165T' }] })
+    : createHash('sha256').update(downloaded).digest('hex').slice(0, 12);
   return { feed: ds.meta.feedVersion, nextFeed, context, result: spawnSync(process.execPath, ['--input-type=module', '--eval', `
     import assert from 'node:assert/strict'; import fs from 'node:fs'; import {syncBuiltinESMExports} from 'node:module'; import {createHash} from 'node:crypto';
     const scenario=${JSON.stringify(scenario)}, text=${JSON.stringify(text)}, feed=${JSON.stringify(ds.meta.feedVersion)}, context=${JSON.stringify(context)}, nextFeed=${JSON.stringify(nextFeed)}, now=${NOW};
@@ -67,7 +73,7 @@ function rollover(scenario: string) {
     const preflightRefusal=['changed-canonical','wrong-version'].includes(scenario);
     assert.equal(auth,preflightRefusal?0:1);assert.equal(download,auth);
     assert.ok(!writes.has('preservation.json'));
-    if(['ok','no-geometry'].includes(scenario)){
+    if(['ok','no-geometry','more-lines'].includes(scenario)){
       const corridor=writes.get('corridor.json'),parsed=JSON.parse(corridor);
       assert.notEqual(corridor,text);assert.equal(parsed.meta.feedVersion,nextFeed);assert.equal(cities,1);
       const receipt=JSON.parse(writes.get('rollover.json'));assert.equal(modes.get('rollover.json'),0o600);
@@ -75,7 +81,7 @@ function rollover(scenario: string) {
       assert.equal(receipt.v,1);assert.equal(receipt.kind,'rollover');assert.equal(receipt.fromContext,context);assert.equal(receipt.toFeedVersion,nextFeed);
       assert.equal(receipt.toContext,nextFeed+':'+createHash('sha256').update(corridor).digest('hex'));
       assert.equal(receipt.identity.versionId,'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee');assert.equal(receipt.checkpoint.feedVersion,feed);assert.equal(receipt.checkpoint.observations,100);
-      if(scenario==='ok'){const g=JSON.parse(writes.get('route-geometry.json'));assert.equal(g.feedVersion,nextFeed);assert.equal(Object.keys(g.trips).length,12);}
+      if(scenario!=='no-geometry'){const g=JSON.parse(writes.get('route-geometry.json'));assert.equal(g.feedVersion,nextFeed);assert.equal(Object.keys(g.trips).length,12);assert.equal(g.lineList,scenario==='more-lines'?true:undefined);}
       else assert.equal(writes.get('route-geometry.json'),'null');
     }else assert.equal(writes.size,0);
   `], { env: { NODE_NO_WARNINGS: '1', GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/main', GITHUB_REPOSITORY: 'jwchr/dale',
@@ -100,8 +106,15 @@ it('prepares a changed NJ Transit file as a fresh canonical schedule with an agg
   expect(r.stdout).not.toMatch(/"T\d+"|FIXTURE TERMINAL|07:45/);
   expect(r.stdout).toContain('Official G2 corridor prepared');
 });
+it('rebuilds the same NJ Transit file under a new label when only Dale\'s line list changed', () => {
+  const { result: r, feed, nextFeed } = rollover('more-lines'); expect(r.error).toBeUndefined(); expect(r.status, r.stderr).toBe(0);
+  expect(nextFeed).toMatch(/^[a-f0-9]{12}$/); expect(nextFeed).not.toBe(feed);
+  expect(r.stdout).toContain('Same NJ Transit file, new line list (route numbers only): added ["165T"], removed [].');
+  expect(r.stdout + r.stderr).not.toMatch(SECRET);
+  expect(r.stdout).toContain('Official G2 corridor prepared');
+});
 it.each([
-  ['unchanged', 'rollover-same-schedule-file'], ['coverage-gap', 'rollover-coverage'], ['shorter', 'rollover-end-date'],
+  ['unchanged', 'rollover-same-schedule-file'], ['relabeled-unchanged', 'rollover-same-schedule-file'], ['coverage-gap', 'rollover-coverage'], ['shorter', 'rollover-end-date'],
   ['capacity-bytes', 'rollover-capacity'], ['capacity-writes', 'rollover-capacity'],
   ['changed-canonical', 'enabled-preservation-preflight'], ['wrong-version', 'enabled-preservation-preflight'],
 ])('refuses %s at %s without writing anything', (scenario, phase) => {
