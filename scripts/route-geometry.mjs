@@ -1,5 +1,6 @@
 // Pure same-input derivation. No authentication, network, files, recorder state or Dataset mutation.
 import { parseCsv, filterCsvByColumn } from './gtfs-lib.mjs';
+import { isLineListLabel, labelFitsSource } from './schedule-label.mjs';
 // Same caps as src/domain/routeDistance.ts (the Worker and phone parser), version 2. NJ Transit's Dec 2026 file has
 // 7,409 trips on the 11 covered lines and 981 shape ids, but only 203 distinct shapes (32,703 points, 1.27 MB),
 // so the file stores each distinct shape and each distinct stop path once and maps every trip to its path.
@@ -175,8 +176,9 @@ function checkTrip({ shape, pattern, calls }, stops, factor) {
   return { stopMeters };
 }
 function derive(files, ds, sourceSHA256, counts, bump) {
-  if (!/^[a-f0-9]{64}$/.test(sourceSHA256) || sourceSHA256.slice(0, 12) !== ds.meta.feedVersion) throw new GeometryError('source-mismatch', 'Geometry source mismatch', counts);
+  if (!labelFitsSource(ds, sourceSHA256)) throw new GeometryError('source-mismatch', 'Geometry source mismatch', counts);
   const output = { v: 2, feedVersion: ds.meta.feedVersion, sourceSHA256, shapes: Object.create(null), paths: Object.create(null), trips: Object.create(null) };
+  if (isLineListLabel(ds, sourceSHA256)) output.lineList = true;
   counts.shapesFile = files['shapes.txt'] ? 1 : 0;
   counts.shapeMeasureColumn = hasColumn(files['shapes.txt'], 'shape_dist_traveled');
   counts.tripShapeColumn = hasColumn(files['trips.txt'], 'shape_id');

@@ -12,6 +12,7 @@ import { buildDataset, corridorShortNames } from './gtfs-lib.mjs';
 import { FARE_FILES, fareInventory } from './fare-inventory.mjs';
 import { readCanonicalBytes } from './enabled-continuity.mjs';
 import { compareSchedules, plainVerdict, windowDays } from './schedule-compare.mjs';
+import { labelFitsSource } from './schedule-label.mjs';
 
 let phase = 'preflight';
 try {
@@ -38,7 +39,7 @@ try {
   const today = localYmd(Date.now(), deployed.ds.meta.timezone);
   // Cover both calendars to their last date (at least 60 days, at most 366).
   const summary = compareSchedules(deployed.ds, candidate, { today, days: windowDays(deployed.ds, candidate, today) });
-  console.log(`Schedule check (aggregate counts and dates only): ${JSON.stringify({ ...summary, sameSourceFile: summary.candidate.feedVersion === summary.deployed.feedVersion, deployedContext: deployed.context, checkerCommit: process.env.GITHUB_SHA })}`);
+  console.log(`Schedule check (aggregate counts and dates only): ${JSON.stringify({ ...summary, sameSourceFile: labelFitsSource(deployed.ds, sourceSHA256), deployedContext: deployed.context, checkerCommit: process.env.GITHUB_SHA })}`);
   console.log(`Plain summary: ${plainVerdict(summary)}`);
   // Whether the official file can supply fare zones (#31): file names and counts only.
   console.log(`Fare data (counts only): ${JSON.stringify(fareInventory(entryNames, files, candidate.stops.map((s) => s.id)))}`);
