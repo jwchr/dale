@@ -140,13 +140,16 @@ html { scroll-padding-block-end: calc(var(--tab-bar-height, 72px) + 8px); }
 .tab-bar { position: fixed; inset-inline: 0; inset-block-end: 0; z-index: 30; padding: 4px max(6px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left));
   background: var(--glass-strong); border-block-start: 1px solid var(--glass-edge); box-shadow: 0 -6px 20px rgba(0, 0, 0, .12); }
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) { .tab-bar { -webkit-backdrop-filter: blur(16px) saturate(1.2); backdrop-filter: blur(16px) saturate(1.2); } }
-.tab-bar ul { display: grid; grid-template-columns: repeat(5, minmax(0, auto)); justify-content: space-between; gap: 2px; max-inline-size: 560px; margin: 0 auto; padding: 0; list-style: none; }
+.tab-bar ul { display: grid; grid-template-columns: repeat(5, minmax(min-content, auto)); justify-content: space-between; gap: 4px; max-inline-size: 560px; margin: 0 auto; padding: 0; list-style: none; }
 .tab { position: relative; display: grid; justify-items: center; align-content: center; gap: 3px; inline-size: 100%; min-block-size: 56px; padding: 6px 2px 8px; margin: 0;
-  border: 0; border-radius: 12px; background: none; color: var(--muted); font-size: .7rem; min-inline-size: min(3.6rem, 100%); padding-inline: 4px; font-weight: 600; line-height: 1.15; text-align: center; }
-/* Very large text on a narrow phone: the five tabs share the width and long labels wrap inside their own tab. */
+  border: 0; border-radius: 12px; background: none; color: var(--muted); font-size: .7em; min-inline-size: min(5.14em, 100%); padding-inline: 4px; font-weight: 600; line-height: 1.15; text-align: center; }
+/* Very large text on a narrow phone: labels wrap only between words, and once whole words no longer fit the
+   five tabs, the labels stop growing (icons and labels scale together, capped by the bar's width) so every tab stays on screen. */
+.tab-bar { container-type: inline-size; }
+.tab-bar ul { font-size: min(1rem, max(16px, 4.9cqi)); }
 .tab-bar li { min-inline-size: 0; }
-.tab .dash-icon { inline-size: 1.6rem; block-size: 1.6rem; max-inline-size: 100%; }
-.tab-label { overflow-wrap: anywhere; hyphens: auto; }
+.tab .dash-icon { inline-size: 2.29em; block-size: 2.29em; max-inline-size: 100%; }
+.tab-label { overflow-wrap: normal; hyphens: manual; }
 .tab[aria-current='page'] { color: var(--brand-text); font-weight: 800; }
 .tab[aria-current='page']::after { content: ''; position: absolute; inset-block-end: 2px; inset-inline: 22%; block-size: 3px; border-radius: 3px; background: currentColor; }
 .ride-full ~ .tab-bar, body:has(.ride-full) .tab-bar { display: none; }
