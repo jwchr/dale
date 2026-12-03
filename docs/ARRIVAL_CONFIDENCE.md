@@ -33,7 +33,7 @@ Ready answer (shortened: the real `oneMinute` list always has 32 entries):
 {
   "v": 1, "state": "ready", "samples": 23, "minimumSamples": 5,
   "query": { "route": "165T", "direction": 0, "stopId": "1", "scheduled": "07:00", "dayType": "weekday" },
-  "measurement": "first-official-stopped-at-sample",
+  "measurement": "stop-sample-or-gps-estimate",
   "source": "NJ Transit GTFS-RT G2, measured by Dale",
   "firstServiceDate": "2026-11-09", "lastServiceDate": "2026-12-11",
   "oneMinute": [

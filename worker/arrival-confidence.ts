@@ -1,9 +1,11 @@
 // "How sure are we?" aggregates (#91), kept in the collector's own SQLite object. See docs/ARRIVAL_CONFIDENCE.md.
 // Folds run inside the history alarm, at most hourly, from the private hot batches, and reserve SQLite writes only
 // from the collector's spare daily margin (never the normal collection/archive/prune reservations). Rows are
-// aggregate cells only: no vehicle ID, coordinate, trip ID or raw sample is stored or returned here.
+// aggregate cells only: no vehicle ID, coordinate, trip ID or raw sample is stored or returned here. Coordinates are
+// read from the batches only to estimate stop passes; continuity keeps a position along the trip, never a coordinate.
 import { addToCell, alreadyCounted, cellId, deriveArrivals, emptyRow, rowId, summarize, MIN_CONFIDENCE_SAMPLES,
-  type ArrivalEvent, type ConfidenceAnswer, type ConfidenceKey, type ConfidenceRow, type Continuity } from '../src/domain/arrivalConfidence';
+  type ArrivalEvent, type ConfidenceAnswer, type ConfidenceKey, type ConfidenceRow, type Continuity, type GpsContinuity } from '../src/domain/arrivalConfidence';
+import { validFix } from '../src/domain/gpsArrivals';
 import type { VehicleObservation } from '../src/domain/lock';
 import { LIVE_SOURCE } from '../src/domain/liveBus';
 import type { Dataset } from '../src/domain/types';
@@ -17,14 +19,17 @@ export type SpareWrites = (units: number, now: number, keep?: number) => boolean
 export interface FoldCounters { arrivals: number; duplicates: number; refusedRowLimit: number; skipped: Record<string, number> }
 interface Meta extends FoldCounters {
   v: 1; reason: 'waiting' | 'ready' | 'write-budget' | 'storage-limit' | 'error';
-  checkpoint?: number; continuity: Continuity; folds: number; cells: number; rows: number; bytes: number;
+  checkpoint?: number; continuity: Continuity; gps?: GpsContinuity; folds: number; cells: number; rows: number; bytes: number;
   possibleGaps: number; otherSchedule: number; failures: number; lastFoldAt?: number;
 }
 const initial = (): Meta => ({ v: 1, reason: 'waiting', continuity: {}, folds: 0, cells: 0, rows: 0, bytes: 0, arrivals: 0, duplicates: 0,
   refusedRowLimit: 0, skipped: {}, possibleGaps: 0, otherSchedule: 0, failures: 0 });
 const bytesOf = (text: string) => new TextEncoder().encode(text).byteLength;
 
-/** Only the normalized stop-call fields of a private batch. Vehicle IDs and coordinates are dropped right here. */
+/**
+ * Only the normalized stop-call fields and position of a private batch. Vehicle IDs are dropped right here; a
+ * coordinate that is not finite, out of range or 0,0 becomes 0,0, which every consumer treats as no fix.
+ */
 export function batchSamples(body: unknown): VehicleObservation[] {
   const records = (body as { records?: unknown })?.records;
   if (!Array.isArray(records)) return [];
@@ -35,7 +40,8 @@ export function batchSamples(body: unknown): VehicleObservation[] {
     const call = o.stopCall;
     const stopCall = call && call.status === 'stopped_at' && typeof call.stopId === 'string' && Number.isSafeInteger(call.stopIndex) && call.stopIndex >= 0
       ? { status: 'stopped_at' as const, stopId: call.stopId, stopIndex: call.stopIndex } : undefined;
-    out.push({ tripInstanceId: o.tripInstanceId, vehicleId: '', observedAt: o.observedAt!, lat: 0, lon: 0, ...(stopCall ? { stopCall } : {}) });
+    const fix = validFix(o) ? { lat: o.lat, lon: o.lon } : { lat: 0, lon: 0 };
+    out.push({ tripInstanceId: o.tripInstanceId, vehicleId: '', observedAt: o.observedAt!, ...fix, ...(stopCall ? { stopCall } : {}) });
   }
   return out;
 }
@@ -156,11 +162,11 @@ export class ArrivalConfidence {
     const meta = this.read();
     const oldest = this.storage.sql.exec('SELECT MIN(attempt) AS a FROM dale_history_batches').toArray()[0]?.a;
     if (oldest === null || oldest === undefined) { this.nextCheckAt = now + FOLD_MS; return; }
-    let checkpoint = meta.checkpoint, continuity = meta.continuity, missed = 0;
+    let checkpoint = meta.checkpoint, continuity = meta.continuity, gps = meta.gps ?? {}, missed = 0;
     const firstFold = checkpoint === undefined;
     // First fold: the first 15 retained minutes only seed continuity, so a bus already stopped is not a new arrival.
     if (checkpoint === undefined) checkpoint = Number(oldest) - 1;
-    else if (Number(oldest) > checkpoint + 45_000) { missed = 1; continuity = {}; }
+    else if (Number(oldest) > checkpoint + 45_000) { missed = 1; continuity = {}; gps = {}; }
     const rows = this.storage.sql.exec('SELECT attempt,context_key,body FROM dale_history_batches WHERE attempt>? ORDER BY attempt LIMIT ?', checkpoint, MAX_FOLD_BATCHES).toArray();
     if (!rows.length) { this.nextCheckAt = now + FOLD_MS; return; }
     const samples: VehicleObservation[] = [], seedOnly: VehicleObservation[] = [];
@@ -170,11 +176,11 @@ export class ArrivalConfidence {
       const list = batchSamples(JSON.parse(String(row.body)));
       (firstFold && Number(row.attempt) <= Number(oldest) + FIRST_CONTEXT_MS ? seedOnly : samples).push(...list);
     }
-    const seeded = seedOnly.length ? deriveArrivals(this.ds, seedOnly, continuity).continuity : continuity;
-    const derived = deriveArrivals(this.ds, samples, seeded);
+    const seed = seedOnly.length ? deriveArrivals(this.ds, seedOnly, continuity, gps) : { continuity, gps };
+    const derived = deriveArrivals(this.ds, samples, seed.continuity, seed.gps);
     const last = Number(rows[rows.length - 1]!.attempt), more = rows.length === MAX_FOLD_BATCHES;
     const result = this.apply(derived.events, now, reserve, { update: (m) => {
-      m.checkpoint = last; m.continuity = derived.continuity; m.folds++; m.lastFoldAt = now; m.reason = 'ready';
+      m.checkpoint = last; m.continuity = derived.continuity; m.gps = derived.gps; m.folds++; m.lastFoldAt = now; m.reason = 'ready';
       m.possibleGaps += missed; m.otherSchedule += other;
       for (const [reason, n] of Object.entries(derived.skipped)) m.skipped[reason] = (m.skipped[reason] ?? 0) + n;
     } });
@@ -188,7 +194,7 @@ export class ArrivalConfidence {
   }
   /** Health: counts and limits only. */
   status() {
-    const { continuity: _private, checkpoint, ...meta } = this.read();
+    const { continuity: _private, gps: _gps, checkpoint, ...meta } = this.read();
     return { available: true, ...meta, checkpointAt: checkpoint ?? null, minimumSamples: MIN_CONFIDENCE_SAMPLES,
       byteLimit: MAX_CONFIDENCE_BYTES, rowByteLimit: MAX_ROW_BYTES, foldIntervalMs: FOLD_MS };
   }

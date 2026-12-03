@@ -42,7 +42,7 @@ describe('arrival confidence buckets', () => {
     expect(answer.earliest).toMatchObject({ minutes: -11, delaySeconds: -700, serviceDate: '2026-11-02' });
     expect(answer.worst.arrivedAt).toBe(at('20261109', '07:21:00'));
     expect(answer).toMatchObject({ firstServiceDate: '2026-11-02', lastServiceDate: '2026-11-09', query: { scheduled: '07:00', dayType: 'weekday' },
-      uncertainty: { boundedSamples: 2, meanWindowSeconds: 40 }, measurement: 'first-official-stopped-at-sample' });
+      uncertainty: { boundedSamples: 2, meanWindowSeconds: 40 }, measurement: 'stop-sample-or-gps-estimate' });
   });
   it('answers insufficient below the backtest minimum, with no histogram or record', () => {
     expect(MIN_CONFIDENCE_SAMPLES).toBe(MIN_HISTORY);

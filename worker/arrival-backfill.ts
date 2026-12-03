@@ -4,7 +4,7 @@
 // docs/ARRIVAL_CONFIDENCE.md. Each step runs inside the history alarm: one list call and at most 120 object reads,
 // with R2 operations reserved in the archive's own ledger and SQLite writes from the spare daily margin only.
 // Replays are idempotent: every cell counts a service date once. Health shows counts only, never keys or samples.
-import { deriveArrivals, type ArrivalEvent, type Continuity } from '../src/domain/arrivalConfidence';
+import { deriveArrivals, type ArrivalEvent, type Continuity, type GpsContinuity } from '../src/domain/arrivalConfidence';
 import { parseDataset } from '../src/domain/dataset';
 import type { VehicleObservation } from '../src/domain/lock';
 import type { Dataset } from '../src/domain/types';
@@ -30,7 +30,7 @@ interface Counters {
 }
 interface BackfillState extends Counters {
   v: 1; lease: string; mode: Mode; deadline: number; state: 'running' | 'done' | 'expired'; day: string;
-  startAfter?: string; continuity: Continuity; startedAt: number; lastStepAt?: number; finishedAt?: number; retryAt?: number;
+  startAfter?: string; continuity: Continuity; gps?: GpsContinuity; startedAt: number; lastStepAt?: number; finishedAt?: number; retryAt?: number;
 }
 export function parseBackfillLease(value: unknown): { mode: Mode; deadline: number } | undefined {
   const m = typeof value === 'string' ? /^(dry-run|apply):([0-9]{13})$/.exec(value) : null;
@@ -163,9 +163,9 @@ export class ArrivalBackfill {
           const ds = await this.context(body.contextKey, next);
           if (!ds) next.contextUnavailable++;
           else {
-            const samples = batchSamples(body), derived = deriveArrivals(ds, samples, next.continuity);
+            const samples = batchSamples(body), derived = deriveArrivals(ds, samples, next.continuity, next.gps ?? {});
             next.batchesReplayed++; next.samples += samples.length;
-            next.continuity = derived.continuity; events.push(...derived.events);
+            next.continuity = derived.continuity; next.gps = derived.gps; events.push(...derived.events);
             for (const [reason, n] of Object.entries(derived.skipped)) next.skipped[reason] = (next.skipped[reason] ?? 0) + n;
           }
         }
@@ -237,7 +237,7 @@ export class ArrivalBackfill {
   status() {
     const state = this.read();
     if (!state) return { configured: parseBackfillLease(this.setting) !== undefined, state: 'not-started' };
-    const { continuity: _c, startAfter: _s, lease: _l, ...counts } = state;
+    const { continuity: _c, gps: _g, startAfter: _s, lease: _l, ...counts } = state;
     return { configured: parseBackfillLease(this.setting) !== undefined, ...counts };
   }
 }

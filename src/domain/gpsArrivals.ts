@@ -1,0 +1,77 @@
+// Stop passes worked out from NJ Transit bus GPS positions (docs/plans/2026-12-03-gps-arrivals.md).
+// NJ Transit's vehicle feed never sends STOPPED_AT, so without this no arrival is ever recorded.
+// Pure and deterministic. Uses the app's own projection rules (fixPosition, stopReached), and carries
+// only a position along the trip and a time between calls, never coordinates.
+import { GPS_NOISE_M } from './rideGuide';
+import { fixPosition, hasLocations, metres, stopReached } from './tripProgress';
+import type { Stop } from './types';
+
+/** Two fixes further apart than this never bracket a stop: the bus could have done anything in between. */
+export const GPS_BRACKET_MS = 3 * 60_000;
+
+export interface GpsFix { at: number; lat: number; lon: number }
+/** Carried between calls: [time of last accepted fix, its position as a fractional stop index, highest stop counted]. */
+export type GpsCarry = [at: number, position: number, reached: number];
+export interface GpsPass {
+  stopIndex: number;
+  /** Estimated time the bus reached the stop (ms). Always an estimate, never an exact instant. */
+  at: number;
+  /** The earlier fix the estimate lies after, when one within GPS_BRACKET_MS exists. */
+  notBefore?: number;
+  how: 'at-stop' | 'between-fixes';
+}
+
+export const validFix = (f: { lat?: unknown; lon?: unknown }): f is { lat: number; lon: number } =>
+  typeof f.lat === 'number' && typeof f.lon === 'number' && Number.isFinite(f.lat) && Number.isFinite(f.lon)
+  && Math.abs(f.lat) <= 90 && Math.abs(f.lon) <= 180 && !(f.lat === 0 && f.lon === 0);
+
+/**
+ * One trip's stop passes from its fixes. A stop counts when a fix is at it (stopReached, within AT_STOP_M at
+ * the matching position) or when two fixes at most GPS_BRACKET_MS apart bracket it; the bracketed time is
+ * interpolated by distance along the stop line. The first stop never counts (a bus waits there before it
+ * leaves) and the last stop (Port Authority on trips into New York) counts only at a fix that is at it.
+ * A fix that moves back more than GPS_NOISE_M is ignored, so a street that doubles back never adds a stop.
+ */
+export function gpsPasses(stops: readonly (Stop | undefined)[], fixes: readonly GpsFix[], carry?: GpsCarry): { passes: GpsPass[]; carry?: GpsCarry } {
+  if (!hasLocations(stops)) return { passes: [], carry };
+  const line = stops as (Stop & { lat: number; lon: number })[], last = line.length - 1;
+  const along = [0];
+  for (let i = 1; i <= last; i++) along.push(along[i - 1]! + metres(line[i - 1]!, line[i]!));
+  const dist = (p: number) => {
+    const i = Math.max(0, Math.min(last - 1, Math.floor(p)));
+    return along[i]! + (p - i) * (along[i + 1]! - along[i]!);
+  };
+  const passes: GpsPass[] = [];
+  let state = carry;
+  for (const f of [...fixes].sort((a, b) => a.at - b.at)) {
+    if (!validFix(f) || !Number.isSafeInteger(f.at) || (state && f.at <= state[0])) continue;
+    const fix = { lat: f.lat, lon: f.lon, at: f.at, accuracyM: 0 };
+    const position = fixPosition(line, state ? Math.floor(state[1]) : 0, fix, f.at);
+    if (position === undefined) continue;
+    const d = dist(position), recent = !!state && f.at - state[0] <= GPS_BRACKET_MS;
+    const before = state ? dist(state[1]) : undefined;
+    let reached = state ? state[2] : -1;
+    if (state && before !== undefined && d < before - GPS_NOISE_M) {
+      // Backward beyond GPS noise: never counted. After a gap the new fix replaces the old position,
+      // so one bad fix cannot block the rest of the trip.
+      if (!recent) state = [f.at, position, reached];
+      continue;
+    }
+    // A stop this fix is at counts at the fix itself, not by bracketing.
+    const atStop = stopReached(line, reached, fix, position);
+    if (recent && before !== undefined && d > before) {
+      for (let k = Math.max(1, reached + 1); k < last && k < (atStop ?? Infinity) && along[k]! <= d; k++) {
+        if (along[k]! <= before) continue;
+        const at = Math.round(state![0] + ((along[k]! - before) / (d - before)) * (f.at - state![0]));
+        passes.push({ stopIndex: k, at, notBefore: state![0], how: 'between-fixes' });
+        reached = k;
+      }
+    }
+    if (atStop !== undefined && atStop >= 1) {
+      passes.push({ stopIndex: atStop, at: f.at, ...(recent ? { notBefore: state![0] } : {}), how: 'at-stop' });
+      reached = atStop;
+    }
+    state = [f.at, before !== undefined && d < before ? state![1] : position, reached];
+  }
+  return { passes, carry: state };
+}

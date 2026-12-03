@@ -4,11 +4,14 @@ import { addDays, localYmd } from './time';
 import { validServiceDate, type LivePrediction } from './liveBus';
 import type { Dataset, Departure, Pattern, Trip } from './types';
 import { boardIndex, placeIndex, samePlace } from './place';
+import { gpsPasses, validFix, type GpsCarry, type GpsFix } from './gpsArrivals';
 
 export interface EarlierQuery { route: string; stop: string; direction: 0 | 1 }
 export interface EarlierTime {
   scheduledAt: number | null;
-  evidence: { at: number; sourceAt: number; kind: 'gps' | 'prediction'; minutesLate: number | null } | null;
+  /** 'gps' is a first stopped sample; 'gps-estimate' is a stop pass worked out from GPS positions
+   * (docs/plans/2026-12-03-gps-arrivals.md), shown as approximate. */
+  evidence: { at: number; sourceAt: number; kind: 'gps' | 'gps-estimate' | 'prediction'; minutesLate: number | null } | null;
 }
 export interface EarlierBus {
   route: string; direction: 0 | 1; stop: EarlierTime; portAuthority: EarlierTime | null;
@@ -25,6 +28,10 @@ export interface EarlierTrip {
   /** observedAt of the newest cancellation: a prediction from that same update never revives the trip. */
   cancelledAt?: number;
   gps: Record<string, number>;
+  /** Stop passes estimated from GPS positions, by stop index. */
+  est?: Record<string, number>;
+  /** gpsPasses carry: a time, a position along the trip and the highest stop counted. Never coordinates. */
+  fix?: GpsCarry;
   predictions: Record<string, LivePrediction>;
   updatedAt?: number;
 }
@@ -44,6 +51,7 @@ export function parseEarlierQuery(params: URLSearchParams, ds: Dataset): Earlier
 export function createEarlierDomain(ds: Dataset) {
   const trips = new Map(ds.trips.map(t => [t.id, t])), patterns = new Map(ds.patterns.map(p => [p.id, p]));
   const routes = new Map(ds.routes.map(r => [r.id, r]));
+  const stopById = new Map(ds.stops.map(s => [s.id, s]));
   const pabt = new Set(ds.stops.filter(s => s.terminal === 'PABT').map(s => s.id));
   function match(id: string): { trip: Trip; pattern: Pattern; date: string; route: string } | undefined {
     const at = id.lastIndexOf('@'), date = id.slice(at + 1), trip = trips.get(id.slice(0, at));
@@ -66,12 +74,17 @@ export function createEarlierDomain(ds: Dataset) {
     return Object.fromEntries(Object.entries(rows).filter(([id]) => keep(id)));
   }
   function fold(state: EarlierState, raw: unknown, now: number) {
-    const batch = raw as { records?: { observation?: { tripInstanceId?: string; observedAt?: number; stopCall?: { status: string; stopIndex: number; stopId: string } } }[];
+    const batch = raw as { records?: { observation?: { tripInstanceId?: string; observedAt?: number; lat?: number; lon?: number; stopCall?: { status: string; stopIndex: number; stopId: string } } }[];
       tripChanges?: { tripInstanceId: string; observedAt: number; cancelled?: boolean; skippedStops?: number[]; predictions?: LivePrediction[] }[] };
     const keep = keepAt(now);
     const validAt = (at: unknown): at is number => typeof at === 'number' && Number.isSafeInteger(at) && at > 0 && at <= now;
+    const fixes = new Map<string, GpsFix[]>();
     for (const r of batch.records ?? []) {
       const o = r.observation, call = o?.stopCall;
+      if (o && typeof o.tripInstanceId === 'string' && validAt(o.observedAt) && validFix({ lat: o.lat, lon: o.lon })) {
+        const id = o.tripInstanceId, list = fixes.get(id) ?? [];
+        list.push({ at: o.observedAt, lat: o.lat as number, lon: o.lon as number }); fixes.set(id, list);
+      }
       if (!o || typeof o.tripInstanceId !== 'string' || !validAt(o.observedAt) || !call || call.status !== 'stopped_at') continue;
       const m = keep(o.tripInstanceId);
       // A malformed call (missing stop ID, impossible index) never moves progress (Neon BONUS Nov24).
@@ -80,6 +93,18 @@ export function createEarlierDomain(ds: Dataset) {
       row.gps[call.stopIndex] = Math.min(row.gps[call.stopIndex] ?? Infinity, o.observedAt);
       if (!row.progress || call.stopIndex > row.progress[1] || (call.stopIndex === row.progress[1] && o.observedAt > row.progress[0]))
         row.progress = [o.observedAt, call.stopIndex];
+    }
+    // NJ Transit never sends STOPPED_AT, so most passes come from positions. The carry holds no coordinates.
+    for (const [id, list] of fixes) {
+      const m = keep(id); if (!m) continue;
+      const row = state.trips[id] ??= { gps: {}, predictions: {} };
+      const r = gpsPasses(m.pattern.stopIds.map(s => stopById.get(s)), list, row.fix);
+      if (r.carry) row.fix = r.carry;
+      for (const pass of r.passes) {
+        const est = row.est ??= {};
+        est[pass.stopIndex] = Math.min(est[pass.stopIndex] ?? Infinity, pass.at);
+        if (!row.progress || pass.stopIndex > row.progress[1]) row.progress = [pass.at, pass.stopIndex];
+      }
     }
     for (const u of batch.tripChanges ?? []) {
       if (typeof u.tripInstanceId !== 'string' || !validAt(u.observedAt)) continue;
@@ -119,8 +144,9 @@ export function createEarlierDomain(ds: Dataset) {
       if (localYmd(scheduled, ds.meta.timezone) !== today && localYmd(row.progress[0], ds.meta.timezone) !== today) continue;
       function time(i: number, arrival: boolean): EarlierTime {
         const scheduledAt = m!.trip.estimated?.includes(i) ? null : arrival ? tripArrivalAt(ds, m!.trip, m!.date, i) ?? null : tripTimeAt(ds, m!.trip, m!.date, i);
-        const gps = row.gps[i], p = row.predictions[`${i}:${arrival ? 'arrival' : 'departure'}`];
+        const gps = row.gps[i], est = row.est?.[i], p = row.predictions[`${i}:${arrival ? 'arrival' : 'departure'}`];
         const evidence = gps !== undefined ? { at: gps, sourceAt: gps, kind: 'gps' as const }
+          : est !== undefined ? { at: est, sourceAt: est, kind: 'gps-estimate' as const }
           : p ? { at: p.at, sourceAt: p.observedAt, kind: 'prediction' as const } : null;
         return { scheduledAt, evidence: evidence && { ...evidence, minutesLate: scheduledAt === null ? null : Math.round((evidence.at - scheduledAt) / 60_000) } };
       }
@@ -140,8 +166,8 @@ export function parseEarlierAnswer(raw: unknown, query: EarlierQuery): EarlierAn
   const a = raw as EarlierAnswer | null;
   const at = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n > 0;
   const time = (t: EarlierTime) => !!t && (t.scheduledAt === null || at(t.scheduledAt)) && (t.evidence === null
-    || (!!t.evidence && ['gps', 'prediction'].includes(t.evidence.kind) && at(t.evidence.at) && at(t.evidence.sourceAt)
-      && t.evidence.sourceAt <= a!.generatedAt && (t.evidence.kind !== 'gps' || t.evidence.at === t.evidence.sourceAt)
+    || (!!t.evidence && ['gps', 'gps-estimate', 'prediction'].includes(t.evidence.kind) && at(t.evidence.at) && at(t.evidence.sourceAt)
+      && t.evidence.sourceAt <= a!.generatedAt && (t.evidence.kind === 'prediction' || t.evidence.at === t.evidence.sourceAt)
       && t.evidence.minutesLate === (t.scheduledAt === null ? null : Math.round((t.evidence.at - t.scheduledAt) / 60_000))));
   if (!a || a.v !== 1 || !a.query || a.query.route !== query.route || a.query.stop !== query.stop || a.query.direction !== query.direction
     || !at(a.generatedAt) || !at(a.coverageStart) || !at(a.through) || a.coverageStart > a.through || a.through > a.generatedAt

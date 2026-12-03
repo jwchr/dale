@@ -1,0 +1,87 @@
+import { describe, expect, it } from 'vitest';
+import { GPS_BRACKET_MS, gpsPasses, validFix, type GpsFix } from '../../src/domain/gpsArrivals';
+import type { Stop } from '../../src/domain/types';
+
+const MIN = 60_000;
+const T0 = Date.UTC(2026, 11, 3, 12, 0);
+// Invented straight line, about 1.1 km between stops; stop 4 stands in for the terminal.
+const stops: Stop[] = [0, 1, 2, 3, 4].map((i) => ({ id: `S${i}`, name: `Stop ${i}`, lat: 40.9 + i * 0.01, lon: -74.0 }));
+const fix = (p: number, at: number): GpsFix => ({ lat: 40.9 + p * 0.01, lon: -74.0, at });
+const ids = (r: ReturnType<typeof gpsPasses>) => r.passes.map((p) => p.stopIndex);
+
+describe('stop passes from bus GPS (docs/plans/2026-12-03-gps-arrivals.md)', () => {
+  it('counts a stop when a fix is at it, at that fix time', () => {
+    const r = gpsPasses(stops, [fix(0.5, T0), fix(1, T0 + MIN)]);
+    expect(r.passes).toEqual([{ stopIndex: 1, at: T0 + MIN, notBefore: T0, how: 'at-stop' }]);
+  });
+
+  it('interpolates a stop between two fixes at most 3 minutes apart', () => {
+    const r = gpsPasses(stops, [fix(0.5, T0), fix(1.5, T0 + 2 * MIN)]);
+    expect(r.passes).toHaveLength(1);
+    expect(r.passes[0]).toMatchObject({ stopIndex: 1, notBefore: T0, how: 'between-fixes' });
+    expect(r.passes[0]!.at).toBeGreaterThan(T0 + MIN - 2000);
+    expect(r.passes[0]!.at).toBeLessThan(T0 + MIN + 2000);
+  });
+
+  it('infers nothing across a gap over 3 minutes', () => {
+    expect(ids(gpsPasses(stops, [fix(0.5, T0), fix(2.5, T0 + 4 * MIN)]))).toEqual([]);
+    // Exactly 3 minutes still brackets.
+    expect(GPS_BRACKET_MS).toBe(3 * MIN);
+    expect(ids(gpsPasses(stops, [fix(0.5, T0), fix(1.5, T0 + 3 * MIN)]))).toEqual([1]);
+  });
+
+  it('a fix that jumps backward is ignored and never counts a stop twice', () => {
+    const r = gpsPasses(stops, [fix(0.5, T0), fix(1.5, T0 + MIN), fix(0.9, T0 + 2 * MIN), fix(2.5, T0 + 3 * MIN)]);
+    expect(ids(r)).toEqual([1, 2]);
+    expect(r.passes[1]).toMatchObject({ notBefore: T0 + MIN, how: 'between-fixes' });
+  });
+
+  it('small backward jitter inside GPS noise does not block the next stop', () => {
+    expect(ids(gpsPasses(stops, [fix(1.2, T0), fix(1.18, T0 + MIN), fix(2.4, T0 + 2 * MIN)]))).toEqual([2]);
+  });
+
+  it('a bus that stops reporting adds no later stops', () => {
+    expect(ids(gpsPasses(stops, [fix(0.5, T0), fix(1.5, T0 + MIN)]))).toEqual([1]);
+  });
+
+  it('never counts the first stop, where buses wait before leaving', () => {
+    expect(ids(gpsPasses(stops, [fix(0, T0), fix(0.02, T0 + MIN), fix(0.5, T0 + 2 * MIN)]))).toEqual([]);
+  });
+
+  it('counts the terminal only at a fix that is at it, never by bracketing', () => {
+    // 3.5 -> 3.8 (about 220 m short): not at the terminal.
+    expect(ids(gpsPasses(stops, [fix(3.5, T0), fix(3.8, T0 + MIN)]))).toEqual([]);
+    // Level with the terminal but about 125 m to the side: still not at it, so nothing is bracketed.
+    expect(ids(gpsPasses(stops, [fix(3.5, T0), { lat: 40.94, lon: -73.9985, at: T0 + MIN }]))).toEqual([]);
+    // Then a fix within 80 m of it.
+    const r = gpsPasses(stops, [fix(3.5, T0), fix(3.8, T0 + MIN), fix(3.96, T0 + 2 * MIN)]);
+    expect(r.passes).toEqual([{ stopIndex: 4, at: T0 + 2 * MIN, notBefore: T0 + MIN, how: 'at-stop' }]);
+    // Circling near the terminal afterwards adds nothing.
+    expect(ids(gpsPasses(stops, [fix(3.96, T0 + 3 * MIN), fix(3.99, T0 + 4 * MIN)], r.carry))).toEqual([]);
+  });
+
+  it('gives the same passes when fixes arrive across calls (carry holds no coordinates)', () => {
+    const all = [fix(0.5, T0), fix(1.5, T0 + MIN), fix(2.5, T0 + 2 * MIN), fix(3.5, T0 + 3 * MIN)];
+    const once = gpsPasses(stops, all);
+    const first = gpsPasses(stops, all.slice(0, 2));
+    const second = gpsPasses(stops, all.slice(2), first.carry);
+    expect([...first.passes, ...second.passes]).toEqual(once.passes);
+    expect(second.carry).toHaveLength(3);
+    expect(second.carry!.every((v) => Number.isFinite(v))).toBe(true);
+    // Replaying a fix already used adds nothing.
+    expect(gpsPasses(stops, all.slice(3), second.carry).passes).toEqual([]);
+  });
+
+  it('ignores invalid and off-route fixes', () => {
+    expect(validFix({ lat: 0, lon: 0 })).toBe(false);
+    expect(validFix({ lat: Number.NaN, lon: -74 })).toBe(false);
+    expect(validFix({ lat: 91, lon: -74 })).toBe(false);
+    expect(validFix({ lat: 40.9, lon: -74 })).toBe(true);
+    const offRoute = { lat: 40.915, lon: -73.98, at: T0 + MIN }; // about 1.7 km east of the line
+    expect(ids(gpsPasses(stops, [fix(0.5, T0), offRoute, { lat: 0, lon: 0, at: T0 + 90_000 }, fix(1.5, T0 + 2 * MIN)]))).toEqual([1]);
+  });
+
+  it('returns nothing for stops without locations', () => {
+    expect(gpsPasses([{ id: 'A', name: 'A' }, { id: 'B', name: 'B' }], [fix(0.5, T0)]).passes).toEqual([]);
+  });
+});

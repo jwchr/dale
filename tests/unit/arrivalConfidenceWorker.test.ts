@@ -394,3 +394,44 @@ describe('archive backfill (manual, bounded, idempotent)', () => {
     expect(backfill.status()).toEqual({ configured: true, state: 'not-started' });
   });
 });
+
+// GPS stop passes (docs/plans/2026-12-03-gps-arrivals.md): NJ Transit never sends STOPPED_AT, so the only
+// arrivals are worked out from the coordinates each batch keeps. Fixture stops: 2 at 40.87,-74.04; Port Authority (3) at 40.757,-73.991.
+describe('GPS stop passes reach the counts through the real batch path', () => {
+  const gpsRecord = (trip: string, observedAt: number, lat: number, lon: number) => ({ source: 'synthetic', route: '165', direction: 0,
+    observation: { tripInstanceId: trip, vehicleId: 'SECRET-BUS-4417', observedAt, lat, lon } });
+  const terminalKey: ConfidenceKey = { route: '165', direction: 0, stopId: '3', schedMinute: 460, dayType: 'weekday' };
+  const savedGps = (db: DatabaseSync, id: number) => JSON.parse(String(db.prepare('SELECT body FROM dale_arrival_meta WHERE id=?').get(id)!.body)).gps ?? {};
+  const GPS_PRIVATE = /SECRET|40\.87|74\.04|40\.75|73\.99|vehicle|"lat"|"lon"/;
+  it('the live fold counts a bus seen at Port Authority, with no stop call at all, and stores no coordinates', () => {
+    const h = harness();
+    insert(h.db, at('20261102', '06:00'), [gpsRecord('T0@20261102', at('20261102', '06:00'), 40.87, -74.04)]);
+    for (const date of WEEKDAYS) {
+      insert(h.db, at(date, '07:20'), [gpsRecord(`T1@${date}`, at(date, '07:20'), 40.87, -74.04)]);
+      insert(h.db, at(date, '07:43'), [gpsRecord(`T1@${date}`, at(date, '07:43'), 40.7571, -73.9911)]);
+    }
+    h.confidence.fold(NOW, h.spare);
+    const answer = h.confidence.answer(terminalKey);
+    expect(answer).toMatchObject({ state: 'ready', samples: 6, measurement: 'stop-sample-or-gps-estimate' });
+    if (answer.state === 'ready') expect(answer.oneMinute.find((b) => b.fromMinute === 3)?.count).toBe(6);
+    const stored = JSON.stringify(h.db.prepare('SELECT * FROM dale_arrival_rows').all()) + JSON.stringify(h.db.prepare('SELECT * FROM dale_arrival_meta').all());
+    expect(stored).not.toMatch(GPS_PRIVATE);
+    expect(JSON.stringify(h.confidence.status())).not.toMatch(GPS_PRIVATE);
+    // The next fold continues from a saved position, never coordinates: [time, position along the trip, stop reached].
+    const carry = savedGps(h.db, 1)['T1@20261109'];
+    expect(carry).toEqual([at('20261109', '07:43'), expect.any(Number), 2]);
+  });
+  it('the archive backfill replays the same batches into the same GPS arrivals', async () => {
+    const h = harness(), a = archive();
+    for (const date of BACKFILL_DATES) {
+      a.putBatch(at(date, '07:20'), [gpsRecord(`T1@${date}`, at(date, '07:20'), 40.87, -74.04)], 'ctx');
+      a.putBatch(at(date, '07:43'), [gpsRecord(`T1@${date}`, at(date, '07:43'), 40.7571, -73.9911)], 'ctx');
+    }
+    const apply = new ArrivalBackfill(h.storage, h.confidence, a.reader, ds, 'ctx', `apply:${LATER + 24 * 3600_000}`);
+    await runToEnd(apply, h.spare);
+    expect(apply.status()).toMatchObject({ state: 'done', newArrivals: 5 });
+    expect(JSON.stringify(apply.status())).not.toMatch(GPS_PRIVATE);
+    expect(h.confidence.answer(terminalKey)).toMatchObject({ state: 'ready', samples: 5 });
+    expect(savedGps(h.db, 2)['T1@20261113']).toEqual([at('20261113', '07:43'), expect.any(Number), 2]);
+  });
+});
