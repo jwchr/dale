@@ -71,7 +71,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.log(lease ? `Backfill lease set: ${lease.split(':')[0]} until ${new Date(Number(lease.split(':')[1])).toISOString()}. Watch /v1/collection arrivalConfidence.backfill until state is done; the Worker may take up to five minutes to pick it up.`
       : 'Backfill lease removed; code, runtime and every other setting unchanged. Normal Worker deploys can run again.');
   } catch (error) {
-    console.error('Backfill lease diagnostic: reason=' + safeLeaseFailure(error) + '. Nothing else was changed; credentials and raw responses omitted.');
+    const reason = safeLeaseFailure(error);
+    // Only failures raised before the settings change can promise nothing changed (CodeRabbit on #386).
+    const untouched = ['manual-main-required', 'configuration-invalid', 'health-unavailable', 'lease-precondition', 'identity-changed'].includes(reason);
+    console.error('Backfill lease diagnostic: reason=' + reason + (untouched ? '. Nothing was changed' : '. The lease may have changed and the other settings were not verified; check the Worker settings before any deploy') + '; credentials and raw responses omitted.');
     process.exitCode = 1;
   }
 }

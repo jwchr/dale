@@ -107,7 +107,7 @@ Two small SQLite tables in the existing Durable Object:
 
 ### How to run it (operator steps, after review)
 
-`scripts/arrival-backfill-lease.mjs` sets and clears the lease from the manual Worker workflow (`live-worker.yml`, choices `backfill-dry-run`, `backfill-apply`, `backfill-clear`). It runs only from main, changes only `ARRIVAL_BACKFILL` (every other setting is sent as inherit), and checks afterward that the code, runtime and every other setting are unchanged. It refuses unless collection is enabled and `EARLIER_BUSES=public`, refuses to set a lease while one exists, and makes no NJ Transit request. A dry-run lease lasts 24 hours, an apply lease 46.
+`scripts/arrival-backfill-lease.mjs` sets and clears the lease from the manual Worker workflow (`live-worker.yml`, choices `backfill-dry-run`, `backfill-apply`, `backfill-clear`). It runs only from main, changes only `ARRIVAL_BACKFILL` (every other setting is sent as inherit), and checks afterward that the code, runtime and every other setting are unchanged. Setting a lease (`backfill-dry-run`, `backfill-apply`) refuses unless collection is enabled and healthy and `EARLIER_BUSES=public`, and refuses while a lease exists. `backfill-clear` skips the collection checks on purpose, so a leftover lease can still be removed after collection stopped or failed. The script and makes no NJ Transit request. A dry-run lease lasts 24 hours, an apply lease 46.
 
 1. Deploy this code with the normal manual Worker run, after telling the owner. Until a lease is set, the backfill does nothing.
 2. Run the workflow with `backfill-dry-run`. Changing the Worker's settings restarts the Durable Object, the same as the cadence test.
