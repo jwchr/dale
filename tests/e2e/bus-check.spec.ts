@@ -19,7 +19,7 @@ const favorite = { id: 'bus-check-test', label: 'My commute', fromStopId: '2', t
 const at = (f: number) => ({ lat: a.lat! + (b.lat! - a.lat!) * f, lon: a.lon! + (b.lon! - a.lon!) * f });
 
 async function setup(page: Page, lang: 'en' | 'es', opts: { noGeometry?: boolean } = {}) {
-  const state = { now: NOW, observedAt: NOW - 12000, departIn: 4 * 60_000 + 20_000, vehicleId: 'bus-A', gps: true, timeOnly: false, destinationSkipped: false, ...at(0.4) };
+  const state = { now: NOW, observedAt: NOW - 12000, departIn: 4 * 60_000 + 20_000, vehicleId: 'bus-A', gps: true, timeOnly: false, conflict: false, destinationSkipped: false, ...at(0.4) };
   await page.clock.install({ time: NOW });
   await page.addInitScript(({ favorite, lang }) => {
     localStorage.setItem('arriba.favorites.v1.g2', JSON.stringify([favorite]));
@@ -40,6 +40,7 @@ async function setup(page: Page, lang: 'en' | 'es', opts: { noGeometry?: boolean
       departure: { stopIndex: 1, at: state.now + state.departIn, observedAt: updatedAt, kind: 'departure' },
       ...(state.destinationSkipped ? { destinationSkipped: true } : {}),
       ...(state.timeOnly ? { gpsObservedAt: state.observedAt } : {}),
+      ...(state.conflict ? { gpsObservedAt: state.observedAt, gpsProblem: 'ambiguous' } : {}),
       ...(state.gps ? { gps: { tripInstanceId: 'T1@20261104', vehicleId: state.vehicleId, observedAt: state.observedAt, lat: state.lat, lon: state.lon }, gpsObservedAt: state.observedAt } : {}) } : { query });
     return r.fulfill({ json: { v: 1, source: LIVE_SOURCE, feedVersion: VERSION, receivedAt: state.now,
       vehicles: { state: 'ok', timestamp: state.now - 10000 }, updates: { state: 'ok', timestamp: state.now - 10000 }, items } });
@@ -221,4 +222,20 @@ test('Codex #368: a GPS time without a position is kept once GPS stops', async (
   await page.clock.fastForward(4 * 60_000);
   await expect(hero).toHaveAttribute('data-alive', 'false');
   await expect(hero.locator('.bus-check-gps:not(.bus-check-last)')).toHaveText(/^No GPS for 4 min$/);
+});
+
+// Codex #368 (4edd871): when a later report says the same GPS fix conflicts, the saved spot is dropped, so a
+// quiet bus never shows a "Last seen near" place or map dot from a fix NJ Transit no longer stands behind.
+test('Codex #368: a saved spot is dropped when NJ Transit reports conflict for it', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  const state = await setup(page, 'en'), hero = page.locator('.bus-check .bus-check-hero');
+  await expect(hero).toHaveAttribute('data-alive', 'true');
+  state.gps = false; state.conflict = true; state.now += 60_000;
+  await page.clock.fastForward(60_000);
+  await expect(hero).toHaveAttribute('data-alive', 'true');
+  state.conflict = false; state.now += 4 * 60_000;
+  await page.clock.fastForward(4 * 60_000);
+  await expect(hero).toHaveAttribute('data-alive', 'false');
+  await expect(hero.locator('.bus-check-gps:not(.bus-check-last)')).toHaveText(/^No GPS for \d+ min$/);
+  await expect(hero.locator('.bus-check-last')).toHaveCount(0);
 });

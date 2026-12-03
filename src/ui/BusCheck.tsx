@@ -72,16 +72,19 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
   const fixAt = fix?.observedAt, fixLat = fix?.lat, fixLon = fix?.lon;
   // The GPS time is kept on its own: NJ Transit can report when a bus was last heard from without a usable position.
   const heardAt = otherBus ? undefined : item?.gpsObservedAt;
+  // NJ Transit reports that now conflict make any saved spot untrustworthy, so it is dropped; the time heard stays.
+  const spotDoubt = !otherBus && !!(item?.gpsProblem || item?.problem);
   const [lastSeen, setLastSeen] = useState<{ key: string; at?: number; spotAt?: number; lat?: number; lon?: number }>({ key: sampleKey });
   useEffect(() => {
     setLastSeen(prev => {
       let next = prev.key === sampleKey ? prev : { key: sampleKey };
+      if (spotDoubt && next.spotAt !== undefined) next = { key: next.key, at: next.at };
       if (heardAt !== undefined && (next.at ?? 0) < heardAt) next = { ...next, at: heardAt };
-      if (fixAt !== undefined && fixLat !== undefined && fixLon !== undefined && (next.spotAt ?? 0) < fixAt)
+      if (!spotDoubt && fixAt !== undefined && fixLat !== undefined && fixLon !== undefined && (next.spotAt ?? 0) < fixAt)
         next = { ...next, at: Math.max(next.at ?? 0, fixAt), spotAt: fixAt, lat: fixLat, lon: fixLon };
       return next;
     });
-  }, [sampleKey, heardAt, fixAt, fixLat, fixLon]);
+  }, [sampleKey, heardAt, fixAt, fixLat, fixLon, spotDoubt]);
   const seen = lastSeen.key === sampleKey ? lastSeen : undefined;
   const lastGps = gpsAt ?? seen?.at ?? list.at(-1)?.observedAt;
   // A bus that passed the stop, was cancelled or skips it is not coming, so it never shows as alive.
