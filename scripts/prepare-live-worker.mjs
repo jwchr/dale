@@ -16,6 +16,7 @@ import { localYmd } from '../src/domain/time.ts';
 import { compareSchedules, plainVerdict, windowDays } from './schedule-compare.mjs';
 import { requireCoverage, requireNoShorter, rolloverCapacity } from './schedule-rollover.mjs';
 import { buildRescueSchedule } from './rescue-schedule.mjs';
+import { labelFitsSource, lineListLabel, routeList, sourceLabel } from './schedule-label.mjs';
 // Owner confirmed 2026-11-12 (D68): in rollover-enabled mode only, a route-geometry failure
 // ships the new schedule with route distance off (never straight-line distance) instead of
 // stopping the weekly rollover; the aggregate diagnostic is printed so the cause can be fixed.
@@ -53,17 +54,24 @@ try {
   const files = Object.fromEntries(Object.entries(zip).map(([name, value]) => [name.split('/').pop(), strFromU8(value)]));
   phase = 'corridor-validation';
   const sourceSHA256 = createHash('sha256').update(bytes).digest('hex');
-  if (preserve && sourceSHA256.slice(0, 12) !== retained.ds.meta.feedVersion) throw new Error('Current source requires independently reviewed migration');
-  if (rollover) {
-    // An unchanged file needs no rollover; preserve-enabled is the reviewed path for it.
-    phase = 'rollover-same-schedule-file';
-    if (sourceSHA256.slice(0, 12) === retained.ds.meta.feedVersion) throw new Error('Unchanged source: use preserve-enabled');
-    phase = 'corridor-validation';
-  }
+  if (preserve && !labelFitsSource(retained.ds, sourceSHA256)) throw new Error('Current source requires independently reviewed migration');
+  // Same NJ Transit file as the live schedule: a rollover is allowed only when Dale's line list changed
+  // (checked after the build below); the new schedule then gets the line-list label.
+  const sameFile = rollover && labelFitsSource(retained.ds, sourceSHA256);
   let ds = preserve ? retained.ds : undefined;
   if (!ds) {
     ds = buildDataset(files, { routeShortNames: corridorShortNames(files), splitVariants: true, scheduledOnly: true,
-      feedVersion: sourceSHA256.slice(0, 12), source: 'NJ Transit GTFS BUS G2' });
+      feedVersion: sourceLabel(sourceSHA256), source: 'NJ Transit GTFS BUS G2' });
+    if (sameFile) {
+      // An unchanged file with an unchanged line list needs no rollover; preserve-enabled is the reviewed path for it.
+      phase = 'rollover-same-schedule-file';
+      const before = routeList(retained.ds), after = routeList(ds);
+      if (before.join(',') === after.join(',')) throw new Error('Unchanged source and line list: use preserve-enabled');
+      ds.meta.feedVersion = lineListLabel(sourceSHA256, ds);
+      if (ds.meta.feedVersion === retained.ds.meta.feedVersion) throw new Error('Label collision');
+      console.log(`Same NJ Transit file, new line list (route numbers only): added ${JSON.stringify(after.filter((n) => !before.includes(n)))}, removed ${JSON.stringify(before.filter((n) => !after.includes(n)))}.`);
+      phase = 'corridor-validation';
+    }
     ds.meta.realtime = { provider: 'njt-bus-g2' };
     ds = await addStopCities(ds);
     // Printed route 165 fare zones on official stops (#31 step 2, #238). Aggregate counts only; below the anchor floor no fares are added.

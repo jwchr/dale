@@ -45,7 +45,9 @@ type GeometryPath = RouteGeometry['trips'][string];
 export function parseRouteGeometry(raw: unknown, ds: Dataset): RouteGeometry {
   if (!object(raw) || (raw.v !== 1 && raw.v !== 2) || raw.feedVersion !== ds.meta.feedVersion
     || typeof raw.sourceSHA256 !== 'string' || !/^[a-f0-9]{64}$/.test(raw.sourceSHA256)
-    || raw.sourceSHA256.slice(0, 12) !== raw.feedVersion || !object(raw.shapes) || !object(raw.trips)) return fail();
+    // The label is the file's SHA-256 prefix, or (lineList) a server-checked label that also covers Dale's line list.
+    || (raw.sourceSHA256.slice(0, 12) !== raw.feedVersion && !(raw.v === 2 && raw.lineList === true))
+    || !object(raw.shapes) || !object(raw.trips)) return fail();
   const v1 = raw.v === 1;
   if (!v1 && !object(raw.paths)) return fail();
   // Version 1 is one path per trip, keyed by the trip id.
