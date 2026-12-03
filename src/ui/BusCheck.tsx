@@ -3,7 +3,7 @@
 // road route from consecutive GPS fixes, and nothing live is shown once its source goes quiet.
 import { useEffect, useMemo, useState } from 'react';
 import { confidenceKeyFor, type ConfidenceAnswer } from '../domain/arrivalConfidence';
-import { addRoadSample, LATE_BANDS, lateBands, minutesLate, roadSpeeds, usualBand, type RoadSample } from '../domain/busCheck';
+import { addRoadSample, LATE_BANDS, sampleKeyFor, lastKnownSpeeds, lateBands, minutesLate, nearestStop, roadSpeeds, usualBand, type RoadSample, type RoadSpeeds } from '../domain/busCheck';
 import { departureEvidence, departureKey, requestFor } from '../domain/liveDepartures';
 import { formatTime12, localYmd } from '../domain/time';
 import type { Dataset, Departure } from '../domain/types';
@@ -51,7 +51,9 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
   const tripKey = `${dep.tripInstanceId}@${dep.stopIndex}`;
   const [seenVehicle, setSeenVehicle] = useState<{ trip: string; id?: string }>({ trip: tripKey });
   useEffect(() => { if (vehicle) setSeenVehicle(prev => prev.trip === tripKey && prev.id === vehicle ? prev : { trip: tripKey, id: vehicle }); }, [tripKey, vehicle]);
-  const sampleKey = `${tripKey}#${seenVehicle.trip === tripKey ? seenVehicle.id ?? '' : ''}`;
+  // A newly locked bus never inherits another vehicle's samples or last spot, even before its own GPS arrives.
+  const seenId = seenVehicle.trip === tripKey ? seenVehicle.id : undefined;
+  const sampleKey = sampleKeyFor(tripKey, seenId, lockedVehicleId);
   const [samples, setSamples] = useState<{ trip: string; list: RoadSample[] }>({ trip: sampleKey, list: [] });
   const sampleAt = distance && !distance.stale ? distance.observedAt : undefined, sampleMeters = distance?.meters;
   useEffect(() => {
@@ -64,10 +66,27 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
   const speeds = roadSpeeds(list, now);
 
   const gpsAt = evidence?.gpsObservedAt;
-  // The last GPS time is kept on its own, so a fix that could not be placed on the route still counts.
-  const [lastSeen, setLastSeen] = useState<{ key: string; at?: number }>({ key: sampleKey });
-  useEffect(() => { if (gpsAt !== undefined) setLastSeen(prev => prev.key === sampleKey && (prev.at ?? 0) >= gpsAt ? prev : { key: sampleKey, at: gpsAt }); }, [sampleKey, gpsAt]);
-  const lastGps = gpsAt ?? (lastSeen.key === sampleKey ? lastSeen.at : undefined) ?? list.at(-1)?.observedAt;
+  // The last official fix for this trip and vehicle (NJ Transit keeps sending it after it goes stale), kept so a
+  // quiet bus still shows where and when it was last seen. Another bus's fix never counts while one is locked.
+  const fix = otherBus ? undefined : item?.gps;
+  const fixAt = fix?.observedAt, fixLat = fix?.lat, fixLon = fix?.lon;
+  // The GPS time is kept on its own: NJ Transit can report when a bus was last heard from without a usable position.
+  const heardAt = otherBus ? undefined : item?.gpsObservedAt;
+  // NJ Transit reports that now conflict make any saved spot untrustworthy, so it is dropped; the time heard stays.
+  const spotDoubt = !otherBus && !!(item?.gpsProblem || item?.problem);
+  const [lastSeen, setLastSeen] = useState<{ key: string; at?: number; spotAt?: number; lat?: number; lon?: number }>({ key: sampleKey });
+  useEffect(() => {
+    setLastSeen(prev => {
+      let next = prev.key === sampleKey ? prev : { key: sampleKey };
+      if (spotDoubt && next.spotAt !== undefined) next = { key: next.key, at: next.at };
+      if (heardAt !== undefined && (next.at ?? 0) < heardAt) next = { ...next, at: heardAt };
+      if (!spotDoubt && fixAt !== undefined && fixLat !== undefined && fixLon !== undefined && (next.spotAt ?? 0) < fixAt)
+        next = { ...next, at: Math.max(next.at ?? 0, fixAt), spotAt: fixAt, lat: fixLat, lon: fixLon };
+      return next;
+    });
+  }, [sampleKey, heardAt, fixAt, fixLat, fixLon, spotDoubt]);
+  const seen = lastSeen.key === sampleKey ? lastSeen : undefined;
+  const lastGps = gpsAt ?? seen?.at ?? list.at(-1)?.observedAt;
   // A bus that passed the stop, was cancelled or skips it is not coming, so it never shows as alive.
   const over = evidence?.kind === 'cancelled' || evidence?.kind === 'passed' || evidence?.kind === 'boarding-skipped' || evidence?.kind === 'destination-skipped';
   const alive = gpsAt !== undefined && !over;
@@ -104,7 +123,18 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
     const stop = ds.stops.find(x => x.id === id);
     return stop?.lat !== undefined && stop.lon !== undefined ? [{ id, city: stop.city, lat: stop.lat, lon: stop.lon, name: stop.name, state: i === dep.stopIndex ? 'next' as const : i < dep.stopIndex ? 'passed' as const : 'ahead' as const }] : [];
   }), [ds, dep.pattern, dep.stopIndex]);
-  const bus = alive && !otherBus && item?.gps ? { lat: item.gps.lat, lon: item.gps.lon } : undefined;
+  // GPS gone quiet: the last reported spot (gray on the map) and the speeds as they were then, never called "now".
+  const quiet = !!live && live.state === 'available' && !over && !alive;
+  const lastSpot = quiet && seen?.lat !== undefined && seen.lon !== undefined && seen.spotAt !== undefined ? { lat: seen.lat, lon: seen.lon, at: seen.spotAt } : undefined;
+  const lastPlace = lastSpot ? nearestStop(mapStops, lastSpot) : undefined;
+  const lastLine = lastSpot ? (lastPlace ? s.lastSeenNear(lastPlace.name, clock(lastSpot.at)) : s.lastSeenAt(clock(lastSpot.at))) : undefined;
+  const lastSpeeds = quiet && lastSpot ? lastKnownSpeeds(list, lastSpot.at) : undefined;
+  // Speeds come from the last fix that had a road distance; when that is older than the spot shown, name its own time.
+  const speedAt = list.at(-1)?.observedAt;
+  const speedOlder = lastSpot && speedAt !== undefined && speedAt !== lastSpot.at && lastSpeeds?.nowMph !== undefined;
+  const lastNowLabel = lastSpeeds?.nowMph === 0 ? (speedOlder ? s.stoppedAt(clock(speedAt)) : s.lastStopped) : speedOlder ? s.speedAt(clock(speedAt)) : s.lastSpeed;
+  const bus = alive && !otherBus && item?.gps ? { lat: item.gps.lat, lon: item.gps.lon }
+    : lastSpot ? { lat: lastSpot.lat, lon: lastSpot.lon, stale: true } : undefined;
 
   return (
     <section className="bus-check" aria-labelledby="bus-check-heading">
@@ -120,28 +150,36 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
           {sub && <p className="bus-check-sub">{sub}</p>}
           {miles && <p className="bus-check-miles">{s.byRoad(miles)}</p>}
           {gpsLine && <p className="bus-check-gps">{gpsLine}</p>}
+          {lastLine && <p className="bus-check-gps bus-check-last">{lastLine}</p>}
           {predictedLine && <p className="bus-check-note">{predictedLine}</p>}
           {estimatedNote && <p className="bus-check-note">{estimatedNote}</p>}
         </div>
       </div>
       {alive && <>
-        <div className="bus-check-speed">
-          <div><p className="bus-check-num">{speeds.nowMph !== undefined ? <>{speeds.nowMph} <small aria-hidden="true">{s.mph}</small><span className="sr-only">{s.mphLong}</span></> : <span className="bus-check-measuring">{s.measuring}</span>}</p>
-            <p className="bus-check-lbl">{speeds.nowMph === 0 ? s.stoppedNow : s.speedNow}</p></div>
-          <div><p className="bus-check-num">{speeds.averageMph !== undefined ? <>{speeds.averageMph} <small aria-hidden="true">{s.mph}</small><span className="sr-only">{s.mphLong}</span></> : <span className="bus-check-measuring">{s.measuring}</span>}</p>
-            <p className="bus-check-lbl">{s.speedAvg(speeds.averageMinutes && speeds.averageMinutes < 5 ? speeds.averageMinutes : 5)}</p></div>
-        </div>
+        <Speeds v={speeds} s={s} empty={s.measuring} nowLabel={speeds.nowMph === 0 ? s.stoppedNow : s.speedNow} avgLabel={s.speedAvg(speeds.averageMinutes && speeds.averageMinutes < 5 ? speeds.averageMinutes : 5)} />
         <p className="bus-check-note">{s.speedHelp}</p>
+      </>}
+      {(lastSpot || lastSpeeds) && <>
+        {lastSpeeds && <Speeds v={lastSpeeds} s={s} empty={s.notMeasured} stale nowLabel={lastNowLabel} avgLabel={s.lastAvg(lastSpeeds.averageMinutes && lastSpeeds.averageMinutes < 5 ? lastSpeeds.averageMinutes : 5)} />}
+        <p className="bus-check-note">{s.lastHelp}</p>
       </>}
       {lock && (lock.another ? <p className="small bus-check-note">{t.busLock.anotherLock}</p>
         : <button className="primary wide bus-check-lock" onClick={lock.onLock}><ButtonLabel translate={other => other.lockBus}>{t.lockBus}</ButtonLabel></button>)}
       {!locked && mapStops.length >= 2 && <div className="bus-check-map">
         <StreetMap simple text={t.maps} key={dep.tripInstanceId} stops={mapStops} bus={bus} dark={!!mapIsDark()} label={t.live.mapLabel} loadingText={t.progress.mapLoading} failedText={s.mapFailed} />
-        <p className="bus-check-note">{bus && <span className="bus-check-keyitem"><span className="bus-check-key bus" aria-hidden="true" /> {s.mapYourBus}</span>}<span className="bus-check-keyitem"><span className="bus-check-key stop" aria-hidden="true" /> {s.mapYourStop}</span></p>
+        <p className="bus-check-note bus-check-mapkey">{bus && <span className="bus-check-keyitem"><span className={`bus-check-key bus${lastSpot && !alive ? ' stale' : ''}`} aria-hidden="true" /> {alive ? s.mapYourBus : s.mapLastSeen}</span>}<span className="bus-check-keyitem"><span className="bus-check-key stop" aria-hidden="true" /> {s.mapYourStop}</span></p>
       </div>}
       {!locked && <History ds={ds} dep={dep} api={api} s={s} />}
     </section>
   );
+}
+
+function Speeds({ v, s, empty, nowLabel, avgLabel, stale }: { v: RoadSpeeds; s: BusCheckStrings; empty: string; nowLabel: string; avgLabel: string; stale?: boolean }) {
+  const num = (mph: number | undefined) => mph !== undefined ? <>{mph} <small aria-hidden="true">{s.mph}</small><span className="sr-only">{s.mphLong}</span></> : <span className="bus-check-measuring">{empty}</span>;
+  return <div className="bus-check-speed" data-stale={stale || undefined}>
+    <div><p className="bus-check-num">{num(v.nowMph)}</p><p className="bus-check-lbl">{nowLabel}</p></div>
+    <div><p className="bus-check-num">{num(v.averageMph)}</p><p className="bus-check-lbl">{avgLabel}</p></div>
+  </div>;
 }
 
 type View = { state: 'loading' } | { state: 'none' } | ConfidenceResult | { state: 'demo'; answer: Ready };

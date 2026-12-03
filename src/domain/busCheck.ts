@@ -2,6 +2,7 @@
 // Pure and deterministic. Speed comes only from official GPS fixes projected onto the bus's own road route
 // (`reportedRouteDistance`), never from the timetable, and is withheld once the newest fix is too old.
 import type { ConfidenceAnswer } from './arrivalConfidence';
+import { distanceM } from './direction';
 import { LIVE_MAX_AGE_MS } from './liveBus';
 import { MAX_SPEED_MPS } from './rideGuide';
 
@@ -66,4 +67,25 @@ export function lateBands(answer: Extract<ConfidenceAnswer, { state: 'ready' }>)
 /** The largest group, for the one-line note. Ties go to the earlier (better) group. */
 export function usualBand(bands: Record<LateBand, number>): LateBand {
   return LATE_BANDS.reduce((best, b) => (bands[b] > bands[best] ? b : best), 'onTime' as LateBand);
+}
+
+/** Speeds as they were at the newest fix, for a bus whose GPS has gone quiet. Labelled as "when last seen", never as now. */
+/** Key for one bus's samples and last spot on one trip. A locked bus whose own GPS has not arrived yet gets its own
+ *  empty key, so it never inherits another vehicle's spot or speed. */
+export function sampleKeyFor(tripKey: string, seenVehicleId: string | undefined, lockedVehicleId: string | undefined): string {
+  return `${tripKey}#${lockedVehicleId && seenVehicleId !== lockedVehicleId ? `lock:${lockedVehicleId}` : seenVehicleId ?? ''}`;
+}
+
+/** asOf is the last spot's time: a speed measured more than two minutes before that spot is not shown beside it. */
+export function lastKnownSpeeds(samples: readonly RoadSample[], asOf?: number): RoadSpeeds {
+  const last = samples[samples.length - 1];
+  return last ? roadSpeeds(samples, asOf ?? last.observedAt) : {};
+}
+
+/** A stop is named for the last GPS spot only when it is this close; farther off, Dale names no place. */
+export const NEAR_STOP_M = 400;
+export function nearestStop<T extends { lat: number; lon: number }>(stops: readonly T[], at: { lat: number; lon: number }, maxM = NEAR_STOP_M): T | undefined {
+  let best: T | undefined, bestM = Infinity;
+  for (const s of stops) { const m = distanceM(s, at); if (m < bestM) { best = s; bestM = m; } }
+  return bestM <= maxM ? best : undefined;
 }
