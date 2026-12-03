@@ -75,12 +75,15 @@ for (const lang of ['en', 'es'] as const) test(`bus check shows a live bus, its 
   expect((await new AxeBuilder({ page }).include('.bus-check').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations).toEqual([]);
   await check.screenshot({ path: `test-results/bus-check-live-${lang}.png` });
 
-  // GPS goes quiet: the heart turns gray, the speed and bus marker disappear, and the gap is named.
+  // GPS goes quiet: the heart turns gray, live speed and miles disappear, the gap is named, and the
+  // last spot and the speed measured before GPS stopped stay, marked as not current.
   state.now += 4 * 60_000;
   await page.clock.fastForward(4 * 60_000);
   await expect(hero).toHaveAttribute('data-alive', 'false');
-  await expect(hero.locator('.bus-check-gps')).toHaveText(en ? 'No GPS for 4 min' : 'Sin GPS por 4 min');
-  await expect(check.locator('.bus-check-speed')).toHaveCount(0);
+  await expect(hero.locator('.bus-check-gps:not(.bus-check-last)')).toHaveText(en ? 'No GPS for 4 min' : 'Sin GPS por 4 min');
+  await expect(hero.locator('.bus-check-last')).toContainText(en ? 'Last seen' : 'Visto por última vez');
+  await expect(check.locator('.bus-check-speed')).toHaveCount(1);
+  await expect(check.locator('.bus-check-speed')).toHaveAttribute('data-stale', /.*/);
   await expect(hero.locator('.bus-check-miles')).toHaveCount(0);
   await expect(check.locator('.bus-check-map')).not.toContainText(en ? 'Your bus' : 'Tu autobús');
   await check.screenshot({ path: `test-results/bus-check-quiet-${lang}.png` });
@@ -130,7 +133,7 @@ test('Greptile #363: the last GPS time is kept even when no fix lands on the rou
   state.gps = false; state.now += 4 * 60_000;
   await page.clock.fastForward(4 * 60_000);
   await expect(hero).toHaveAttribute('data-alive', 'false');
-  await expect(hero.locator('.bus-check-gps')).toHaveText(/^No GPS for \d+ min$/);
+  await expect(hero.locator('.bus-check-gps:not(.bus-check-last)')).toHaveText(/^No GPS for \d+ min$/);
 });
 
 test('Greptile #363: once locked, GPS from a different bus is not shown as the rider\'s bus', async ({ page }) => {
@@ -148,5 +151,6 @@ test('Greptile #363: once locked, GPS from a different bus is not shown as the r
     await expect(hero).toHaveAttribute('data-alive', 'false', { timeout: 1_500 });
   }).toPass({ timeout: 15_000 });
   await expect(hero.locator('.bus-check-miles')).toHaveCount(0);
-  await expect(check.locator('.bus-check-speed')).toHaveCount(0);
+  // Only the locked bus's own earlier speed may show, marked as not current; bus-B's never does.
+  await expect(check.locator('.bus-check-speed:not([data-stale])')).toHaveCount(0);
 });

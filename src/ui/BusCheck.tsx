@@ -134,7 +134,7 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
           {sub && <p className="bus-check-sub">{sub}</p>}
           {miles && <p className="bus-check-miles">{s.byRoad(miles)}</p>}
           {gpsLine && <p className="bus-check-gps">{gpsLine}</p>}
-          {lastLine && <p className="bus-check-gps">{lastLine}</p>}
+          {lastLine && <p className="bus-check-gps bus-check-last">{lastLine}</p>}
           {predictedLine && <p className="bus-check-note">{predictedLine}</p>}
           {estimatedNote && <p className="bus-check-note">{estimatedNote}</p>}
         </div>
