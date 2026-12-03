@@ -103,9 +103,10 @@ export class TroubleArchive {
             context = matchContext(ds);
         } catch { /* Invalid original schedule. */ }
       }
-      if (performance.now() >= deadline) throw new ArchiveFailure('step-limit');
+      // Cache a validated context before the deadline check, so a late load is reused next run (CodeRabbit on #380).
       // A missing archive object can be reconciled by a later job.
       if (context) this.cached = { key, context };
+      if (performance.now() >= deadline) throw new ArchiveFailure('step-limit');
       return context;
     };
     return {

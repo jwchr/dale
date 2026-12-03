@@ -21,14 +21,14 @@ afterEach(() => { for (const db of databases.splice(0)) db.close(); });
 function fakeR2() {
   const objects = new Map<string, Uint8Array<ArrayBuffer>>();
   const usage = { a: 0, b: 0, collectorA: 0, collectorB: 0, puts: 0 };
-  let failList = false, replay = false, pageSize = Infinity, onList: (() => void) | undefined;
+  let failList = false, replay = false, pageSize = Infinity, onList: (() => void) | undefined, onGet: (() => void) | undefined;
   const bucket = {
     async put(key: string, body: ArrayBuffer) {
       usage.collectorA++; usage.puts++;
       if (!objects.has(key)) objects.set(key, new Uint8Array(body));
     },
     async get(key: string) {
-      if (replay) usage.b++;
+      if (replay) { usage.b++; onGet?.(); }
       else usage.collectorB++;
       const found = objects.get(key);
       return found ? { size: found.byteLength, arrayBuffer: async () => found.slice().buffer } : null;
@@ -61,7 +61,7 @@ function fakeR2() {
       'batch', `v1/${utcDate(attempt)}/batches/${attempt}-`, payload.feedVersion, attempt, ctx.manifest);
   }
   return { bucket, objects, usage, context, poll, collector: () => { replay = false; },
-    failList: (fail: boolean) => { failList = fail; }, onList: (handler: () => void) => { onList = handler; },
+    failList: (fail: boolean) => { failList = fail; }, onList: (handler: () => void) => { onList = handler; }, onGet: (handler: () => void) => { onGet = handler; },
     limitPage: (size: number) => { pageSize = size; } };
 }
 
@@ -403,11 +403,15 @@ describe('Transit Trouble measured on the existing alarm', () => {
     let workerMs = 0, cpuMs = 0, heapGrowth = 0, pendingVisible = false;
     let replayWrites = 0, replayCalls = 0, replayRows = 0, stepWall = 0, stepCpu = 0, stepHeap = 0;
     let stepStart: number | undefined, stepBaseline: typeof enabled.usage | undefined, startCpu: NodeJS.CpuUsage | undefined, startHeap = 0;
+    // Peak memory during a replay step, sampled at every archive read: JavaScript heap plus external
+    // (ArrayBuffer) memory, so decompressed archive bodies count (CodeRabbit on #380).
+    const memory = () => { const m = process.memoryUsage(); return m.heapUsed + m.external; };
+    r2.onGet(() => { if (stepStart !== undefined) stepHeap = Math.max(stepHeap, memory() - startHeap); });
     r2.onList(() => {
       expect(enabled.alarmAt()).not.toBeNull();
       stepStart = performance.now();
       startCpu = process.cpuUsage();
-      startHeap = process.memoryUsage().heapUsed;
+      startHeap = memory();
       stepBaseline = { ...enabled.usage };
       pendingVisible = true;
     });
@@ -424,7 +428,7 @@ describe('Transit Trouble measured on the existing alarm', () => {
         const used = process.cpuUsage(startCpu);
         stepCpu = Math.max(stepCpu, (used.user + used.system) / 1000);
         stepWall = Math.max(stepWall, performance.now() - stepStart);
-        stepHeap = Math.max(stepHeap, process.memoryUsage().heapUsed - startHeap);
+        stepHeap = Math.max(stepHeap, memory() - startHeap);
         replayWrites += enabled.usage.rowWrites - stepBaseline.rowWrites;
         replayCalls += enabled.usage.sqlCalls - stepBaseline.sqlCalls;
         replayRows += enabled.usage.resultRows - stepBaseline.resultRows;

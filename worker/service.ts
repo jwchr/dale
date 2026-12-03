@@ -868,8 +868,10 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
         try {
           const response = await env.FEED.get(env.FEED.idFromName('corridor-v1')).fetch(request);
           if (response.status !== 200) return unavailable();
+          // Read the body first, so a failed read never leaves a cacheable header on the 503 (CodeRabbit on #380).
+          const body = await response.text();
           headers.set('cache-control', 'public, max-age=600');
-          return reply(await response.text());
+          return reply(body);
         } catch { return unavailable(); }
       }
       if (url.pathname === '/health') { headers.set('content-type', 'application/json'); return reply(JSON.stringify({ v: 1, feedVersion: ds.meta.feedVersion, source: LIVE_SOURCE })); }

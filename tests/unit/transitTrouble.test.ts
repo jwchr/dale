@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { dayWindow, finishDay, foldPoll, isRush, matchContext, newWork, type TroubleBatch, type TroubleWork } from '../../worker/transit-trouble-reducer';
 import { updateSummary } from '../../worker/transit-trouble-summary';
+import { replayPreroll } from '../../worker/transit-trouble';
 
 import { batch, date, east, fixture, point, service, TRIP } from '../helpers/transitTrouble';
 
@@ -127,6 +128,24 @@ describe('Transit Trouble measurement, Eastern days and coverage', () => {
     expect(following.result()).toMatchObject({ busesSeen: 1, stopSamples: 0, late5: null, coverage: { continuity: 'seeded' } });
   });
 
+  it('3: a replay without carry reads back far enough that a bus stopped before midnight is not a new arrival (CodeRabbit on #380)', () => {
+    const ds = fixture(undefined, [service(23 * 3600 + 50 * 60)]);
+    const midnight = dayWindow('20261202').start, stoppedAt = midnight - 7 * 60_000, again = midnight + 60_000;
+    expect(replayPreroll(false)).toBeLessThan(midnight - stoppedAt);
+    expect(replayPreroll(true)).toBeGreaterThan(midnight - stoppedAt);
+    const replay = (from: number) => {
+      const run = horizon(ds, '20261202');
+      for (let t = from; t <= again; t += 30_000) {
+        const p = t === stoppedAt || t === again ? [point(t)] : [];
+        run.poll(t, p, p);
+      }
+      return run.result();
+    };
+    // The old 5-minute lookback misses 23:53 and counts 00:01 as an 11-minute-late arrival on the wrong day.
+    expect(replay(midnight - replayPreroll(false))).toMatchObject({ stopSamples: 1, late10: 1 });
+    expect(replay(midnight - replayPreroll(true))).toMatchObject({ stopSamples: 0, late5: null, coverage: { continuity: 'uncertain' } });
+  });
+
   it('3: assigns a fresh midnight-delayed receipt to the sample day and rejects a report older by 1 ms', () => {
     const ds = fixture(undefined, [service(23 * 3600 + 50 * 60)]), run = horizon(ds);
     const receipt = run.window.end + 119_999;
@@ -134,6 +153,18 @@ describe('Transit Trouble measurement, Eastern days and coverage', () => {
     run.poll(receipt - 30_000);
     run.poll(receipt, [valid, stale], [valid, stale]);
     expect(run.result()).toMatchObject({ busesSeen: 1, measuredBuses: 1, worstDelayMs: 599_999, late5: 1, late10: 0 });
+  });
+
+  it('4: a stale bus last seen before midnight, reported in the lookahead poll, keeps the day partial (CodeRabbit on #380)', () => {
+    const run = horizon();
+    const { start, end } = run.window;
+    for (let t = start - 30_000; t <= end + 120_000; t += 30_000) {
+      if (t === end + 90_000) run.poll(t, [{ ...point(end - 1), qualification: 'stale' }]);
+      else run.poll(t);
+    }
+    const result = run.result();
+    expect(result.coverage.status).toBe('partial');
+    expect(result.busesSeen).toBe(null);
   });
 
   it.each(['empty', 'gap', 'no-first', 'no-last', 'stale-feed', 'stale-census', 'missing-census', 'interrupted', 'predictions', 'payload'] as const)(

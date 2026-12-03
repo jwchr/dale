@@ -140,7 +140,10 @@ export function foldPoll(work: TroubleWork, day: Window, attempt: number, batch?
     if (trip && !context.matches.has(trip) && context.knownTrips.has(trip)) continue;
     const p = row && qualified(row, received, context);
     if (!p) {
-      if (inside) {
+      // A rejected report counts against the day it describes: a lookahead poll after midnight can carry a
+      // stale bus last seen before it (CodeRabbit on #380). Empty lookahead polls stay eligible for complete.
+      const observed = typeof row?.observedAt === 'number' && Number.isFinite(row.observedAt) && inDay(row.observedAt, day);
+      if (inside || observed) {
         work.exclusions++;
         if (row?.qualification === 'stale' || (row?.qualification === 'matched' && !fresh(row.observedAt, received))) work.gaps++;
       }

@@ -9,7 +9,7 @@ import { DAY_ROW_LIMIT, METHOD_VERSION, parseTroubleSummary, SUMMARY_LIMIT, upda
 
 export const TROUBLE_LIMITS = { steps: 128, writes: 2048, a: 256, b: 10_000, database: 450_000_000,
   aggregates: 32_000_000, scratch: 16_000_000, wallMs: STEP_MS, cpuMs: 100 } as const;
-const MINUTE = 60_000, PREROLL = 5 * MINUTE, DAILY_START = 15 * MINUTE, KEEP_WRITES = 2500;
+const MINUTE = 60_000, PREROLL = 5 * MINUTE, COLD_PREROLL = 45 * MINUTE, DAILY_START = 15 * MINUTE, KEEP_WRITES = 2500;
 // 250,001 UTF-16 code units encode to at most 750,003 bytes.
 const PART = 250_000;
 const READS = 2 * BATCHES_PER_STEP + 2;
@@ -22,7 +22,15 @@ type Reason = typeof REASONS[number];
 interface Job {
   date: string; repairing: boolean; partition: string; after?: string; finished?: boolean;
   backlog: boolean; failures: number; retryAt?: number;
+  /** How far before midnight replay starts; longer when there is no carry from the day before. */
+  preroll?: number;
 }
+/**
+ * A replay without the previous day's carry (a repair or a cold start) reads further back, so a bus already
+ * stopped at a stop before midnight is seen there and its next report after midnight is not a new arrival
+ * (CodeRabbit on #380). Its coverage still says continuity is uncertain.
+ */
+export const replayPreroll = (cold: boolean) => cold ? COLD_PREROLL : PREROLL;
 interface Control {
   day: string; steps: number; writes: number; a: number; b: number;
   aggregateBytes: number; workRows: number; carryRows: number; carryBytes: number; carryDate?: string;
@@ -169,11 +177,12 @@ export class TransitTrouble {
           METHOD_VERSION, now).toArray()[0]?.day : undefined;
       const date = state.nextDate <= due ? state.nextDate : typeof repair === 'string' ? repair.replaceAll('-', '') : undefined;
       if (!date) { this.retryAt = now + MINUTE; return; }
-      job = state.job = { date, repairing: typeof repair === 'string', partition: utcDate(dayWindow(date).start - PREROLL), backlog: false, failures: 0 };
+      const repairing = typeof repair === 'string', preroll = replayPreroll(repairing || state.carryDate !== addDays(date, -1));
+      job = state.job = { date, repairing, partition: utcDate(dayWindow(date).start - preroll), backlog: false, failures: 0, preroll };
     }
     if ((job.retryAt ?? 0) > now) { this.retryAt = job.retryAt!; return; }
     this.reason = undefined;
-    const window = dayWindow(job.date), start = window.start - PREROLL, end = window.end + LIVE_MAX_AGE_MS;
+    const window = dayWindow(job.date), start = window.start - (job.preroll ?? PREROLL), end = window.end + LIVE_MAX_AGE_MS;
     const unarchived = !!this.storage.sql.exec('SELECT 1 FROM dale_history_batches WHERE attempt>=? AND attempt<=? AND archive_receipt IS NULL LIMIT 1', start, end).toArray().length;
     if (unarchived && now < window.end + HISTORY_HOT_MS) {
       if (state.reason !== 'archive-pending' || state.lastAttemptAt === undefined) {
