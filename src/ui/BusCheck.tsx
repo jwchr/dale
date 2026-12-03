@@ -131,7 +131,7 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
   const lastSpeeds = quiet && lastSpot ? lastKnownSpeeds(list, lastSpot.at) : undefined;
   // Speeds come from the last fix that had a road distance; when that is older than the spot shown, name its own time.
   const speedAt = list.at(-1)?.observedAt;
-  const speedOlder = lastSpot && speedAt !== undefined && speedAt !== lastSpot.at;
+  const speedOlder = lastSpot && speedAt !== undefined && speedAt !== lastSpot.at && lastSpeeds?.nowMph !== undefined;
   const lastNowLabel = lastSpeeds?.nowMph === 0 ? (speedOlder ? s.stoppedAt(clock(speedAt)) : s.lastStopped) : speedOlder ? s.speedAt(clock(speedAt)) : s.lastSpeed;
   const bus = alive && !otherBus && item?.gps ? { lat: item.gps.lat, lon: item.gps.lon }
     : lastSpot ? { lat: lastSpot.lat, lon: lastSpot.lon, stale: true } : undefined;
