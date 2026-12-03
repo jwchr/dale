@@ -9,12 +9,13 @@ function run(scenario: string, mode: string) {
  const scenario=${JSON.stringify(scenario)},mode=${JSON.stringify(mode)},now=1794144000000;
  let patched=0,sent;
  const existing=scenario==='has-lease'||mode==='clear'?[{name:'ARRIVAL_BACKFILL',type:'plain_text',text:'apply:'+(now+1000)}]:[];
- const base=[{name:'EARLIER_BUSES',type:'plain_text',text:scenario==='earlier-off'?'off':'public'},{name:'FEED',type:'durable_object_namespace',namespace_id:'retained'},{name:'HISTORY_ARCHIVE',type:'r2_bucket',bucket_name:'dale-history'},{name:'HISTORY_COLLECTION',type:'plain_text',text:'enabled'}];
+ const base=[{name:'EARLIER_BUSES',type:'plain_text',text:scenario==='earlier-off'?'off':'public'},{name:'FEED',type:'durable_object_namespace',namespace_id:'retained'},{name:'HISTORY_ARCHIVE',type:'r2_bucket',bucket_name:'dale-history'},{name:'HISTORY_COLLECTION',type:'plain_text',text:scenario==='collector-off'?'disabled':'enabled'}];
  const env={GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_REF:scenario==='branch'?'refs/heads/other':'refs/heads/main',GITHUB_REPOSITORY:'jwchr/dale',CLOUDFLARE_ACCOUNT_ID:'a'.repeat(32),CLOUDFLARE_API_TOKEN:'private-sentinel',DALE_WORKER_URL:'https://dale-live.synthetic.workers.dev'};
  const fetchImpl=async(input,options={})=>{
   const url=new URL(input);assert.equal(options.redirect,'error');
   if(url.hostname==='dale-live.synthetic.workers.dev'){
    assert.equal(url.pathname,'/v1/collection');assert.equal(options.headers,undefined);
+   if(scenario==='health-down')return new Response('down',{status:503});
    return Response.json({collection:{enabled:scenario!=='collector-off',error:false}});
   }
   assert.equal(url.origin,'https://api.cloudflare.com');assert.equal(options.headers.Authorization,'Bearer private-sentinel');
@@ -84,6 +85,13 @@ it.each([
 it.each([['code-change'], ['drops-binding']])('fails closed when the change touched more than the lease: %s', scenario => {
   const o = out(scenario, 'apply');
   expect(o.reason).toBe('lease-preservation-unverified');
+  expect(o.patched).toBe(1);
+});
+
+it.each([['collector-off'], ['health-down'], ['earlier-off']])('clear still removes a leftover lease after collection stopped or failed: %s', scenario => {
+  const o = out(scenario, 'clear');
+  expect(o.reason).toBeUndefined();
+  expect(o.lease).toBeNull();
   expect(o.patched).toBe(1);
 });
 

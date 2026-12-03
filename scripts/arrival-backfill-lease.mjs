@@ -31,13 +31,18 @@ export async function setArrivalBackfillLease(env, mode, { fetchImpl = fetch, cl
     if (!response.ok) throw failure('health-unavailable');
     return (await response.json()).collection;
   };
-  const before = await identity(), first = await health();
+  const before = await identity();
   const plain = (name, text) => before.bindings.some(b => b.name === name && b.type === 'plain_text' && b.text === text);
   const flags = before.bindings.filter(b => b.name === FLAG);
+  if (flags.length > 1 || flags.some(b => b.type !== 'plain_text') || (mode === 'clear' ? flags.length === 0 : flags.length > 0)) throw failure('lease-precondition');
   // The backfill runs only inside an enabled collector (worker/service.ts). Requiring EARLIER_BUSES=public also proves the
-  // Worker already runs the deploy that added this switch, so a lease never rides on an older Worker.
-  if (first?.enabled !== true || first.error || !plain('HISTORY_COLLECTION', 'enabled') || !plain('EARLIER_BUSES', 'public')
-    || flags.length > 1 || flags.some(b => b.type !== 'plain_text') || (mode === 'clear' ? flags.length === 0 : flags.length > 0)) throw failure('lease-precondition');
+  // Worker already runs the deploy that added this switch, so a lease never rides on an older Worker. These checks apply
+  // only to setting a lease: clearing must still work after collection was stopped or turned unhealthy, or the leftover
+  // lease would block every later deploy (Codex and CodeRabbit on #386).
+  if (mode !== 'clear') {
+    const first = await health();
+    if (first?.enabled !== true || first.error || !plain('HISTORY_COLLECTION', 'enabled') || !plain('EARLIER_BUSES', 'public')) throw failure('lease-precondition');
+  }
   const lease = mode === 'clear' ? null : `${mode}:${clock() + LEASE_MS[mode]}`;
   const kept = before.bindings.filter(b => b.name !== FLAG);
   const expected = byName(lease ? [...kept, { name: FLAG, type: 'plain_text', text: lease }] : kept);
