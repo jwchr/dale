@@ -1,4 +1,4 @@
-import { parseLaneGate, type GatePosting } from '../domain/gate';
+import { GATE_MAX_AGE_MS, parseLaneGate, type GatePosting } from '../domain/gate';
 import { validServiceDate } from '../domain/liveBus';
 import { isServiceActive } from '../domain/schedule';
 import type { Dataset } from '../domain/types';
@@ -30,7 +30,7 @@ export function parseLiveGates(value: unknown, ds: Dataset, requestMs: number, a
 }
 export function currentGatePostings(receipt: LiveGateReceipt | undefined, monoNow: number): GatePosting[] {
   if (!receipt || !Number.isFinite(monoNow) || monoNow < receipt.arrivedAt) return [];
-  return receipt.postings.map(p => ({ ...p, ageMs: p.ageMs + monoNow - receipt.arrivedAt })).filter(p => p.ageMs < 120_000);
+  return receipt.postings.map(p => ({ ...p, ageMs: p.ageMs + monoNow - receipt.arrivedAt })).filter(p => p.ageMs < GATE_MAX_AGE_MS);
 }
 export async function loadLiveGates(api: string, ds: Dataset, signal: AbortSignal): Promise<LiveGateReceipt> {
   const start = performance.now();

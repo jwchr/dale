@@ -627,6 +627,9 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         }
       }
       // Written only when a new board arrived; a failed write keeps the board in memory and is counted.
+      // Live gates read the board just fetched, so they need no NJ Transit request of their own (gates showed
+      // "request-ceiling" on Dec 3, 2026, while this board held them).
+      if (busDv?.pabtDvRows) this.gates.ingestBoard(busDv.pabtDvRows.rows, busDv.pabtDvRows.at);
       if (busDv?.pabtBoard) {
         this.pabt = busDv.pabtBoard;
         try { await this.ctx.storage.put(PABT_KEY, this.pabt); } catch { this.saved.rawArchive!.failures++; }

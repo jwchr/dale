@@ -124,8 +124,8 @@ describe('gates in the existing corridor alarm', () => {
   });
   it('expires at the exclusive boundary and never exposes raw/private upstream fields; rejects queries at both layers', async () => {
     const h = harness(); h.routeBodies.set('165', { DVTrip: [row({ vehicle_id: 'synthetic-private-field', internal_trip_number: 'synthetic-private-field', passload: 'synthetic-private-field' })] });
-    await h.object.alarm(); h.setTime(NOW + 119_999); expect((await h.read()).postings).toHaveLength(1);
-    h.setTime(NOW + 120_000); const answer = await h.read(); expect(answer.postings).toEqual([]); expect(answer.routes[0].state).toBe('stale');
+    await h.object.alarm(); h.setTime(NOW + 179_999); expect((await h.read()).postings).toHaveLength(1);
+    h.setTime(NOW + 180_000); const answer = await h.read(); expect(answer.postings).toEqual([]); expect(answer.routes[0].state).toBe('stale');
     const text = JSON.stringify(answer); for (const secret of ['synthetic-private', 'vehicle_id', 'internal_trip_number', 'passload', 'UserToken', 'DVTrip', 'rawBody']) expect(text).not.toContain(secret);
     expect(JSON.stringify(h.saved.get('gates-v1'))).not.toContain('synthetic-private-field');
     expect((await h.object.fetch(h.request('/v1/gates?x=1'))).status).toBe(400);

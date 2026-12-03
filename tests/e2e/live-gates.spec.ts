@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { dataset, NOW } from '../helpers/gates';
 import { strings } from '../../src/ui/i18n';
+import { GATE_MAX_AGE_MS } from '../../src/domain/gate';
 import { openMoreDetails } from '../helpers/moreDetails';
 const API = 'https://dale-live.test.workers.dev';
 test.use({ serviceWorkers: 'block', viewport: { width: 390, height: 844 } });
@@ -53,7 +54,7 @@ for (const lang of ['en', 'es'] as const) test(`source and receipt age on home, 
   expect(state.calls()).toBe(1);
 });
 for (const skew of [-120_000, 120_000]) test(`expires on the phone despite ${skew} ms clock skew and failed polling`, async ({ page }) => {
-  const state = await setup(page, 'en', 119_000); state.fail();
+  const state = await setup(page, 'en', GATE_MAX_AGE_MS - 1000); state.fail();
   await page.clock.setSystemTime(NOW + skew);
   // Response time may include a few milliseconds. Check the final safe interval, then cross expiry.
   await expect(page.locator('.dep-gate[data-status="posted"]').first()).toBeVisible();

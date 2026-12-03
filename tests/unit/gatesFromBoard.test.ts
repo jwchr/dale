@@ -1,0 +1,69 @@
+import { describe, expect, it } from 'vitest';
+import { GateCollector } from '../../worker/gate-collector';
+import { boardDvRows, BOARD_ROWS_MAX, GATE_MAX_AGE_MS } from '../../worker/gates';
+import { NOW, dataset, row } from '../helpers/gates';
+
+const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
+function collector(enabled = true) {
+  let now = NOW;
+  const reserved: number[] = [], fetched: string[] = [];
+  const fetchImpl = (async (url: RequestInfo | URL) => { fetched.push(String(url)); return new Response('unexpected', { status: 500 }); }) as typeof fetch;
+  const storage = { get: async () => undefined, put: async () => undefined };
+  const env = { NJT_API_USERNAME: 'synthetic-user', NJT_API_PASSWORD: 'synthetic-password', LIVE_GATES: enabled ? 'enabled' : 'off' };
+  const gates = new GateCollector(dataset, storage, env, async (count) => { reserved.push(count); return false; }, fetchImpl, () => now);
+  return { gates, reserved, fetched, setTime: (at: number) => { now = at; } };
+}
+const at = Date.UTC(2026, 10, 26, 12, 10); // 7:10 AM Eastern, five minutes before the 7:15 trip
+
+describe('live gates from the saved Port Authority board (no request of their own)', () => {
+  it('reads the four fields from a whole-terminal board, any shape NJ Transit sends', () => {
+    const rows = boardDvRows(bytes({ DVTrip: [row({ vehicle_id: 'synthetic-private-field' }), 'junk', row({ public_route: 7 })] }))!;
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toEqual({ public_route: '165', timing_point_id: 'NWYKPABT', sched_dep_time: '11/26/2026 7:15 AM', lanegate: '222-3' });
+    expect(rows[1]!.public_route).toBeUndefined();
+    expect(boardDvRows(bytes([{ dvTrip: [row()] }, { DVTrip: [row({ public_route: '164' })] }]))).toHaveLength(2);
+    // A rush-hour board is far over the 500 rows a one-route answer may have.
+    expect(boardDvRows(bytes({ DVTrip: Array.from({ length: BOARD_ROWS_MAX + 50 }, () => row()) }))).toHaveLength(BOARD_ROWS_MAX);
+    expect(boardDvRows(new TextEncoder().encode('﻿' + JSON.stringify({ DVTrip: [row()] })))).toHaveLength(1);
+    expect(boardDvRows(bytes({ message: 'no board' }))).toBeUndefined();
+    expect(boardDvRows(new TextEncoder().encode('not json'))).toBeUndefined();
+  });
+
+  it('posts a gate from the board while the request ceiling is used up, spending nothing', async () => {
+    const c = collector(); c.setTime(at);
+    await c.gates.poll();
+    expect(c.gates.answer().postings).toEqual([]);
+    expect(c.gates.answer().diagnostics!['165']!.failure).toBe('request-ceiling');
+    c.reserved.length = 0;
+    c.gates.ingestBoard(boardDvRows(bytes({ DVTrip: [row({ timing_point_id: 'EMPTY' }), row({ public_route: '999' })] }))!, at);
+    const answer = c.gates.answer();
+    expect(answer.postings).toEqual([{ tripInstanceId: 't@20261126', boardingIndex: 0, gate: '222', door: '3', source: 'njt-departurevision', ageMs: 0 }]);
+    expect(answer.routes).toEqual([{ route: '165', state: 'ready', lastSuccessAt: at, lastAttemptAt: at }]);
+    expect(answer.diagnostics!['165']!.failure).toBeUndefined();
+    // The route just answered waits its usual minute, so the per-route poll spends nothing.
+    c.setTime(at + 30_000); await c.gates.poll();
+    expect(c.reserved).toEqual([]); expect(c.fetched).toEqual([]);
+    expect(c.gates.answer().postings?.[0]?.ageMs).toBe(30_000);
+  });
+
+  it('keeps a board gate shown until the next 2-minute board, then lets it expire', () => {
+    const c = collector(); c.setTime(at);
+    c.gates.ingestBoard([row()], at);
+    c.setTime(at + GATE_MAX_AGE_MS - 1); expect(c.gates.answer().postings).toHaveLength(1);
+    c.setTime(at + GATE_MAX_AGE_MS); expect(c.gates.answer().postings).toEqual([]);
+    expect(GATE_MAX_AGE_MS).toBeGreaterThan(2 * 60_000);
+  });
+
+  it('never lets an older board replace newer evidence, and ignores old, future or disabled boards', () => {
+    const c = collector(); c.setTime(at + 60_000);
+    c.gates.ingestBoard([row({ lanegate: '311' })], at + 60_000);
+    c.gates.ingestBoard([row({ lanegate: '222-3' })], at);
+    expect(c.gates.answer().postings?.[0]?.gate).toBe('311');
+    const old = collector(); old.setTime(at + GATE_MAX_AGE_MS);
+    old.gates.ingestBoard([row()], at); expect(old.gates.answer().postings).toEqual([]);
+    const future = collector(); future.setTime(at);
+    future.gates.ingestBoard([row()], at + 1000); expect(future.gates.answer().postings).toEqual([]);
+    const off = collector(false); off.setTime(at);
+    off.gates.ingestBoard([row()], at); expect(off.gates.answer()).toEqual({ v: 1, available: false });
+  });
+});

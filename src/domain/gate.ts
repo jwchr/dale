@@ -7,6 +7,10 @@
 
 import type { PublishedGates, TripInstanceId } from './types';
 
+/** How long a posted gate is shown. The Worker reads gates from the Port Authority board it saves every 2 minutes,
+ * so 3 minutes keeps a posted gate on screen between boards; its age is always shown with it. */
+export const GATE_MAX_AGE_MS = 180_000;
+
 export interface GatePosting {
   tripInstanceId: TripInstanceId;
   boardingIndex: number;
@@ -58,7 +62,7 @@ export function gateFor(
   boardingIndex = 0,
 ): GateAnswer {
   const posted = postings
-    .filter((p) => p.tripInstanceId === tripId && p.boardingIndex === boardingIndex && Number.isFinite(p.ageMs) && p.ageMs >= 0 && p.ageMs < 120_000)
+    .filter((p) => p.tripInstanceId === tripId && p.boardingIndex === boardingIndex && Number.isFinite(p.ageMs) && p.ageMs >= 0 && p.ageMs < GATE_MAX_AGE_MS)
     .sort((a, b) => a.ageMs - b.ageMs || (b.observedAt ?? 0) - (a.observedAt ?? 0))[0];
   if (posted) return { status: 'posted', gate: posted.gate, door: posted.door, observedAt: posted.observedAt, ageMs: posted.ageMs, source: posted.source };
   const u = usual

@@ -1,5 +1,6 @@
 import { HISTORY_INTERVAL_MS } from './history-journal';
 import { NjtError, type Credentials } from './njt-client';
+import { boardDvRows, type DvRow } from './gates';
 import { reserveRequests, type RequestBudget } from './request-budget';
 import type { RawResponse } from './raw-archive';
 import { ARCHIVE_CONNECTIONS, ARCHIVE_START_MS, ARCHIVE_TURN_MS, inPool, looksLikeJson } from './pool';
@@ -344,6 +345,8 @@ export class BusDvArchive {
   private collecting = false;
   /** Set by collect when a readable Port Authority board arrives; the service saves it under its own key. */
   pabtBoard?: PabtBoard;
+  /** The same board's rows for live gates, kept in memory only (never stored). */
+  pabtDvRows?: { at: number; rows: DvRow[] };
   constructor(private state: BusDvState, private credentials: Credentials,
     private fetchImpl: typeof fetch = fetch, private clock = Date.now, private timeoutMs = 20_000) {}
 
@@ -552,7 +555,10 @@ export class BusDvArchive {
             } else {
               entries.push({ ...r, receivedAt, status: 'ok', ...preserve(bytes) });
               if (r.method === 'getBusDV') this.queueTrips(busDvTripRefs(bytes), receivedAt);
-              if (r.method === 'getBusDV' && r.stop === 'PABT') { const board = pabtGateRows(bytes); if (board) this.pabtBoard = { at: receivedAt, ...board }; }
+              if (r.method === 'getBusDV' && r.stop === 'PABT') {
+                const board = pabtGateRows(bytes); if (board) this.pabtBoard = { at: receivedAt, ...board };
+                const rows = boardDvRows(bytes); if (rows) this.pabtDvRows = { at: receivedAt, rows };
+              }
               const coverage = r.method === 'getVehicleLocations' ? busDvCoverage(bytes) : undefined;
               if (coverage) (s.coverage ??= {})[r.mode!] = { at: receivedAt, ...coverage };
             }

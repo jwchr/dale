@@ -1,4 +1,4 @@
-import { parseLaneGate } from '../src/domain/gate';
+import { GATE_MAX_AGE_MS, parseLaneGate } from '../src/domain/gate';
 import { isServiceActive, tripTimeAt } from '../src/domain/schedule';
 import { addDays, localYmd, tzOffsetMinutes } from '../src/domain/time';
 import { tripInstanceId, type Dataset } from '../src/domain/types';
@@ -8,7 +8,7 @@ export const PABT_TIMING_POINTS: readonly string[] = ['NWYKPABT'];
 /** The board is requested for stop PABT, and NJ Transit leaves the timing point as "EMPTY" on those rows (live, Dec 3, 2026).
  * A row with no named timing point is therefore from the stop asked for; any other named point is still dropped. */
 const UNNAMED_TIMING_POINTS: readonly unknown[] = ['EMPTY', '', null, undefined];
-export const GATE_MAX_AGE_MS = 120_000;
+export { GATE_MAX_AGE_MS };
 const TZ = 'America/New_York';
 export interface DvRow { public_route: unknown; sched_dep_time: unknown; timing_point_id: unknown; lanegate: unknown }
 export interface Posting { tripInstanceId: string; boardingIndex: number; gate: string; door?: string; source: 'njt-departurevision'; receivedAt: number }
@@ -17,6 +17,32 @@ export type DropReason = 'invalid-date' | 'invalid-gate' | 'unmatched' | 'ambigu
 export interface GateDiagnostics { day: string; rowsSeen: number; matched: number; drops: Record<DropReason, number>; timingPoints: string[]; scheduleShapes: string[]; gateShapes: string[] }
 export function newGateDiagnostics(now: number): GateDiagnostics {
   return { day: localYmd(now, TZ), rowsSeen: 0, matched: 0, drops: { 'invalid-date': 0, 'invalid-gate': 0, unmatched: 0, ambiguous: 0, conflict: 0, 'wrong-terminal': 0 }, timingPoints: [], scheduleShapes: [], gateShapes: [] };
+}
+/** The most rows read from one whole-terminal board; a rush-hour Port Authority board had 891 (live, Dec 3, 2026). */
+export const BOARD_ROWS_MAX = 3000;
+const field = (v: unknown) => typeof v === 'string' ? v : undefined;
+/** Rows from the whole Port Authority board the history recorder already saves (getBusDV, stop PABT, every route),
+ * so gates cost no NJ Transit request of their own. Like parseDvResponse it keeps only the four fields; a board in an
+ * odd shape gives undefined, never a guess. */
+export function boardDvRows(bytes: Uint8Array): DvRow[] | undefined {
+  let value: unknown;
+  try { value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^\ufeff/, '')); } catch { return undefined; }
+  const rows: DvRow[] = [];
+  let found = false;
+  for (const board of Array.isArray(value) ? value : [value]) {
+    if (!board || typeof board !== 'object' || Array.isArray(board)) continue;
+    for (const [key, list] of Object.entries(board)) {
+      if (!/^dvtrip$/i.test(key) || !Array.isArray(list)) continue;
+      found = true;
+      for (const row of list) {
+        if (rows.length >= BOARD_ROWS_MAX) return rows;
+        if (!row || typeof row !== 'object' || Array.isArray(row)) continue;
+        const r = row as Record<string, unknown>;
+        rows.push({ public_route: field(r.public_route), sched_dep_time: field(r.sched_dep_time), timing_point_id: field(r.timing_point_id), lanegate: field(r.lanegate) });
+      }
+    }
+  }
+  return found ? rows : undefined;
 }
 /** Only copy the four relevant fields. Never retain the body or unrelated row properties. */
 export function parseDvResponse(bytes: Uint8Array): DvRow[] {
