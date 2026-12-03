@@ -81,5 +81,9 @@ test('Settings says it could not read the status when the Worker answer is broke
   await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Household', exact: true }).click();
   await page.getByRole('button', { name: 'See everything we record' }).click();
   await expect(page.getByText('Could not read the status.')).toBeVisible();
-  await expect(page.locator('.data-usage')).toHaveCount(0);
+  // The five checks stay on screen and say they could not check, never a guess (CodeRabbit on #391).
+  const checks = page.locator('.data-usage').getByRole('status');
+  await expect(checks).toContainText('Not all checked');
+  await expect(checks.getByRole('listitem').filter({ hasText: 'Could not check' })).toHaveCount(5);
+  await expect(page.locator('.data-usage')).not.toContainText('Every source');
 });

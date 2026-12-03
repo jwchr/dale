@@ -31,21 +31,35 @@ export function DataUsage({ api, lang, tz }: { api: string; lang: Lang; tz: stri
     fetch(`${api}/v1/collection`, { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(d => {
       const parsed = parseCollection(d);
       if (!live) return;
-      if (parsed) { setReadAt(Date.now()); setBody(d); setS(parsed); } else setErr(true);
-    }).catch(() => { if (live) setErr(true); });
+      setReadAt(Date.now()); setBody(d); // the five checks read the raw answer even when the statistics cannot (CodeRabbit on #391)
+      if (parsed) setS(parsed); else setErr(true);
+    }).catch(() => { if (live) { setReadAt(Date.now()); setErr(true); } });
     return () => { live = false; };
   }, [api]);
   const es = lang === 'es';
   const na = es ? 'N/D' : 'N/A'; // Spanish: no disponible
   const label = (en: string, sp: string) => es ? sp : en;
-  if (err) return <p className="small">{label('Could not read the status.', 'No se pudo leer el estado.')}</p>;
+  const time = (t: number) => formatTime12(t, tz, lang);
+  const countProblems = (n: number) => label(`${n} problem${n > 1 ? 's' : ''}`, `${n} problema${n > 1 ? 's' : ''}`);
+  // The five checks stay on screen when the statistics cannot load: an unreachable recorder shows "Could not check" (CodeRabbit on #391).
+  const checks = systemHealth(status, body, readAt || Date.now());
+  const bad = checks.filter(c => c.light === 'problem').length;
+  const unchecked = checks.filter(c => c.light === 'unknown').length;
+  const healthCard = (
+    <div className="card" role="status">
+      <p className="small muted">{label('Health', 'Estado')}</p>
+      <p className="health-summary"><Dot light={bad ? 'problem' : unchecked ? 'unknown' : 'ok'} /><strong>{bad ? countProblems(bad) : unchecked ? label('Not all checked', 'No todo revisado') : label('Everything working', 'Todo funciona')}</strong></p>
+      <ul className="small health-list plain">{checks.map(c => <li key={c.key}><Dot light={c.light} /><span>{label(c.en, c.es)}<span className={`health-why ${c.light}`}>{label(...c.why)}</span></span></li>)}</ul>
+      {readAt > 0 && <p className="small muted">{label('Checked', 'Revisado')} {time(readAt)}</p>}
+    </div>
+  );
+  if (err) return <div className="data-usage">{healthCard}<p className="small">{label('Could not read the status.', 'No se pudo leer el estado.')}</p></div>;
   if (!s) return <p className="small muted">{label('Loading…', 'Cargando…')}</p>;
   const pace = (b: number) => hourlyPace(b, s.hour, readAt); // null when the Worker's newest hour is stale
   const show = (n: number | null) => n === null ? na : size(n);
   const totalHour = Object.values(s.feeds).reduce((a, f) => a + f.gzipBytes, 0);
   const total = pace(totalHour);
   const days = (readAt - s.startedAt) / 864e5;
-  const time = (t: number) => formatTime12(t, tz, lang);
   // Problems for the summary: a whole download failing, then each item that is not ok.
   const problems: { key: string; en: string; es: string; why: [string, string] }[] = [];
   const unknown: string[] = [];
@@ -61,23 +75,16 @@ export function DataUsage({ api, lang, tz }: { api: string; lang: Lang; tz: stri
     }
   }
   const items = RECORDED_SOURCES.reduce((n, src) => n + src.items.length, 0);
-  const countProblems = (n: number) => label(`${n} problem${n > 1 ? 's' : ''}`, `${n} problema${n > 1 ? 's' : ''}`);
+  // Green only when every item was checked and is coming in; an unchecked item is grey, never "everything" (CodeRabbit on #391).
+  const sourcesLight: Light = s.checkedAt === null ? 'unknown' : problems.length ? 'problem' : unknown.length ? 'unknown' : 'ok';
   const summary = s.checkedAt === null ? label('Not checked yet', 'Aún no revisado')
-    : problems.length ? countProblems(problems.length) : label('Everything is coming in', 'Todo está llegando');
-  const checks = systemHealth(status, body);
-  const bad = checks.filter(c => c.light === 'problem').length;
-  const unchecked = checks.filter(c => c.light === 'unknown').length;
+    : problems.length ? countProblems(problems.length) : unknown.length ? label('Not all checked', 'No todo revisado') : label('Everything is coming in', 'Todo está llegando');
   return (
     <div className="data-usage">
-      <div className="card" role="status">
-        <p className="small muted">{label('Health', 'Estado')}</p>
-        <p className="health-summary"><Dot light={bad ? 'problem' : unchecked ? 'unknown' : 'ok'} /><strong>{bad ? countProblems(bad) : unchecked ? label('Not all checked', 'No todo revisado') : label('Everything working', 'Todo funciona')}</strong></p>
-        <ul className="small health-list plain">{checks.map(c => <li key={c.key}><Dot light={c.light} /><span>{label(c.en, c.es)}<span className={`health-why ${c.light}`}>{label(...c.why)}</span></span></li>)}</ul>
-        <p className="small muted">{label('Checked', 'Revisado')} {time(readAt)}</p>
-      </div>
+      {healthCard}
       <div className="card">
         <p className="small muted">{label('Every source', 'Cada fuente')}</p>
-        <p className="health-summary"><Dot light={s.checkedAt === null ? 'unknown' : problems.length ? 'problem' : 'ok'} /><strong>{summary}</strong></p>
+        <p className="health-summary"><Dot light={sourcesLight} /><strong>{summary}</strong></p>
         <p className="small">{label(`${receiving} of ${items} kinds of data coming in`, `Llegan ${receiving} de ${items} tipos de datos`)}
           {unknown.length > 0 && label(` (${unknown.length} not checked yet)`, ` (${unknown.length} aún sin revisar)`)}</p>
         {problems.length > 0 && <ul className="small health-list">{problems.map(p => <li key={p.key}><Dot light="problem" /><span>{label(p.en, p.es)}<span className="health-why problem">{label(...p.why)}</span></span></li>)}</ul>}

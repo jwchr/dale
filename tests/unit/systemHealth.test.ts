@@ -32,4 +32,17 @@ describe('systemHealth', () => {
     expect(lights(systemHealth({ v: 1 }, { collection: [] }))).toEqual(['vehicles:unknown', 'updates:unknown', 'raw:unknown', 'archive:unknown', 'arrivals:unknown']);
     expect(systemHealth(null, null)[0]?.why).toEqual(['Could not check', 'No se pudo revisar']);
   });
+
+  it('the operation limit is a pause, not an unnamed failure', () => {
+    const rows = systemHealth(status('ok', 'ok'), collection('free-operation-budget', 'ready', 5));
+    expect(rows[2]).toMatchObject({ light: 'problem', why: ['Paused: operation limit reached', 'En pausa: límite de operaciones alcanzado'] });
+  });
+
+  it('an upload in progress is working; one stuck over 2 hours is a problem', () => {
+    const now = 1_800_000_000_000;
+    const archiving = (at: number | undefined) => ({ v: 1, collection: { rawArchive: { reason: 'ready' }, archive: { reason: 'archiving', lastAttemptAt: at } }, arrivalConfidence: { arrivals: 5 } });
+    expect(systemHealth(status('ok', 'ok'), archiving(now - 60_000), now)[3]).toMatchObject({ light: 'ok', why: ['Working: saving now', 'Funciona: guardando ahora'] });
+    expect(systemHealth(status('ok', 'ok'), archiving(now - 3 * 3_600_000), now)[3]).toMatchObject({ light: 'problem', why: ['Not working: an upload stopped partway', 'No funciona: una subida se detuvo a medias'] });
+    expect(systemHealth(status('ok', 'ok'), archiving(undefined), now)[3]?.light).toBe('problem');
+  });
 });

@@ -18,12 +18,16 @@ const FEED_WORDS: Record<string, [string, string]> = {
 const SAVE_WORDS: Record<string, [string, string]> = {
   'archive-error': ['Not working: uploads failing', 'No funciona: fallan las subidas'],
   'free-storage-budget': ['Paused: storage limit reached', 'En pausa: límite de espacio alcanzado'],
+  'free-operation-budget': ['Paused: operation limit reached', 'En pausa: límite de operaciones alcanzado'],
   'sql-write-budget': ['Paused: daily write limit reached', 'En pausa: límite diario de escritura alcanzado'],
   'secret-response-rejected': ['Not working: an answer was refused for safety', 'No funciona: se rechazó una respuesta por seguridad'],
   disabled: ['Not working: turned off', 'No funciona: apagado'],
   waiting: ['Not working yet: starting', 'Aún no funciona: iniciando'],
 };
 const NOT_WORKING: [string, string] = ['Not working', 'No funciona'];
+// worker/history-archive.ts marks 'archiving' when a batch starts and replaces it when the upload ends. A normal upload is
+// working; one that started over 2 hours ago and never finished (the Worker stopped mid-upload) is a problem (CodeRabbit on #391).
+const STUCK_MS = 2 * 3_600_000;
 
 const obj = (v: unknown): Record<string, unknown> | null => v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null;
 const str = (v: unknown) => typeof v === 'string' ? v : null;
@@ -32,21 +36,27 @@ function feed(key: string, en: string, es: string, state: string | null): Health
   if (state === null) return { key, en, es, light: 'unknown', why: NOT_CHECKED };
   return { key, en, es, light: state === 'ok' ? 'ok' : 'problem', why: state === 'ok' ? WORKING : FEED_WORDS[state] ?? NOT_WORKING };
 }
-function saving(key: string, en: string, es: string, reason: string | null): HealthCheck {
+function saving(key: string, en: string, es: string, part: Record<string, unknown> | null, now: number): HealthCheck {
+  const reason = part ? str(part.reason) : null;
   if (reason === null) return { key, en, es, light: 'unknown', why: NOT_CHECKED };
+  if (reason === 'archiving') {
+    const at = typeof part?.lastAttemptAt === 'number' ? part.lastAttemptAt : null;
+    return at !== null && now - at < STUCK_MS ? { key, en, es, light: 'ok', why: ['Working: saving now', 'Funciona: guardando ahora'] }
+      : { key, en, es, light: 'problem', why: ['Not working: an upload stopped partway', 'No funciona: una subida se detuvo a medias'] };
+  }
   return { key, en, es, light: reason === 'ready' ? 'ok' : 'problem', why: reason === 'ready' ? WORKING : SAVE_WORDS[reason] ?? NOT_WORKING };
 }
 
-/** status: the /v1/status body (or null if it failed); collection: the /v1/collection body (or null). */
-export function systemHealth(status: unknown, collection: unknown): HealthCheck[] {
+/** status: the /v1/status body (or null if it failed); collection: the /v1/collection body (or null); now: when it was read. */
+export function systemHealth(status: unknown, collection: unknown, now = Date.now()): HealthCheck[] {
   const st = obj(status), body = obj(collection), c = obj(body?.collection);
   const ac = obj(body?.arrivalConfidence);
   const arrivals = typeof ac?.arrivals === 'number' && Number.isFinite(ac.arrivals) ? ac.arrivals : null;
   return [
     feed('vehicles', 'Bus GPS', 'GPS de autobuses', st ? str(obj(st.vehicles)?.state) : null),
     feed('updates', 'Arrival predictions', 'Horarios previstos', st ? str(obj(st.updates)?.state) : null),
-    saving('raw', 'Saving raw data', 'Guardando datos', c ? str(obj(c.rawArchive)?.reason) : null),
-    saving('archive', 'Long-term archive', 'Archivo permanente', c ? str(obj(c.archive)?.reason) : null),
+    saving('raw', 'Saving raw data', 'Guardando datos', obj(c?.rawArchive), now),
+    saving('archive', 'Long-term archive', 'Archivo permanente', obj(c?.archive), now),
     arrivals === null ? { key: 'arrivals', en: 'Arrivals counted for history', es: 'Llegadas contadas', light: 'unknown', why: NOT_CHECKED }
       : { key: 'arrivals', en: 'Arrivals counted for history', es: 'Llegadas contadas', light: arrivals > 0 ? 'ok' : 'problem',
         why: arrivals > 0 ? WORKING : ['Not working: 0 arrivals counted', 'No funciona: 0 llegadas contadas'] },
