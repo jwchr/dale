@@ -276,15 +276,22 @@ export class TransitTrouble {
       this.pause('storage-limit', now); return;
     }
     // Budget the journal/control reservation rows, the daily and summary rows, the final control row,
-    // all scratch rows written or deleted, and up to two changes to the partial repair index.
+    // all scratch rows written or deleted, and up to three changes to the partial repair index.
     const carryRows = job.repairing ? 0 : Math.max(state.carryRows, Math.ceil(carry.length / PART));
-    if (!this.reserve(state, now, 7 + state.workRows + carryRows, 1)) return;
+    if (!this.reserve(state, now, 8 + state.workRows + carryRows, 1)) return;
     try {
       this.storage.transactionSync(() => {
         // Retry incomplete input in later jobs. At most one repair starts per Eastern date, behind new dates.
         const repairAt = job.backlog || report.coverage.status !== 'complete' ? now + DAY_MS : null;
         this.storage.sql.exec('INSERT INTO dale_trouble_days(method,day,body,bytes,peak,worst,repair_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(method,day) DO UPDATE SET body=excluded.body,bytes=excluded.bytes,peak=excluded.peak,worst=excluded.worst,repair_at=excluded.repair_at',
           METHOD_VERSION, report.date, body, size, report.peak, report.worstDelayMs, repairAt);
+        // A repair that changed this day can move a stop's first sighting across midnight, so the
+        // following day is replayed too, even if it looked complete (Codex review on #380). The chain
+        // stops at the first repair that changes nothing.
+        if (job.repairing && old && String(old.body) !== body) {
+          this.storage.sql.exec('UPDATE dale_trouble_days SET repair_at=COALESCE(repair_at,?) WHERE method=? AND day=?',
+            now + DAY_MS, METHOD_VERSION, isoDate(addDays(job.date, 1)));
+        }
         let peak = max(previous?.running.peak ?? null, report.peak);
         let worstDelayMs = max(previous?.running.worstDelayMs ?? null, report.worstDelayMs);
         if (replaced && ((replaced.peak !== null && replaced.peak === previous?.running.peak && replaced.peak !== report.peak)

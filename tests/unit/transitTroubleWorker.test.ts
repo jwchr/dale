@@ -244,7 +244,11 @@ describe('Transit Trouble replay and endpoint with real SQLite', () => {
     h.db.prepare("UPDATE dale_history_batches SET archive_receipt='fixture' WHERE attempt=?").run(late);
     const afterMissedAlarm = east('07:00:00', '2026-12-04');
     await finish(h, afterMissedAlarm, '2026-12-03');
+    // Pretend the following day finished complete: a changed repair must still queue it again.
+    const nextRepair = h.db.prepare("SELECT repair_at AS r FROM dale_trouble_days WHERE day='2026-12-02'");
+    h.db.prepare("UPDATE dale_trouble_days SET repair_at=NULL WHERE day='2026-12-02'").run();
     for (let i = 0; i < 15; i++) await h.job.step(afterMissedAlarm + (30 + i) * 60_000, 5000);
+    expect(nextRepair.get()!.r).toBeGreaterThan(afterMissedAlarm);
     const out = scanStored(h);
     expect(out.running).toMatchObject({ busDays: 1, late5BusDays: 1, late10BusDays: 0, worstDelayMs: 300_000,
       includedDays: 1, missingDays: 2, missingRanges: [{ first: '2026-12-02', last: '2026-12-03' }] });
