@@ -10,8 +10,9 @@ import type { Stop } from './types';
 export const GPS_BRACKET_MS = 3 * 60_000;
 
 export interface GpsFix { at: number; lat: number; lon: number }
-/** Carried between calls: [time of last accepted fix, its position as a fractional stop index, highest stop counted]. */
-export type GpsCarry = [at: number, position: number, reached: number];
+/** Carried between calls: [time of last accepted fix, its position as a fractional stop index, highest stop counted],
+ * plus, while one is pending, the time and position of the last refused fix (so recovery works across calls). */
+export type GpsCarry = [at: number, position: number, reached: number, refusedAt?: number, refusedPosition?: number];
 export interface GpsPass {
   stopIndex: number;
   /** Estimated time the bus reached the stop (ms). Always an estimate, never an exact instant. */
@@ -43,20 +44,22 @@ export function gpsPasses(stops: readonly (Stop | undefined)[], fixes: readonly 
     return along[i]! + (p - i) * (along[i + 1]! - along[i]!);
   };
   const passes: GpsPass[] = [];
-  let state = carry;
+  let state: GpsCarry | undefined = carry && [carry[0], carry[1], carry[2]];
   // The last refused fix, placed from the start of the trip. Two refused fixes that agree with each other (CodeRabbit
   // review on #383) replace a bad carry, so one glitch can never block a trip; the replacement itself counts nothing.
-  let refused: [at: number, position: number] | undefined;
+  // Kept in the carry between calls (Codex review on #383): batches often hold one new fix per bus.
+  let refused: [at: number, position: number] | undefined =
+    carry && Number.isFinite(carry[3]) && Number.isFinite(carry[4]) ? [carry[3]!, carry[4]!] : undefined;
   const refuse = (at: number, fix: { lat: number; lon: number; at: number; accuracyM: number }) => {
     const p = fixPosition(line, 0, fix, at);
-    if (p !== undefined && state && refused && at - refused[0] <= GPS_BRACKET_MS && dist(p) >= dist(refused[1]) - GPS_NOISE_M
+    if (p !== undefined && state && refused && at > refused[0] && at - refused[0] <= GPS_BRACKET_MS && dist(p) >= dist(refused[1]) - GPS_NOISE_M
       && (Math.abs(dist(p) - dist(refused[1])) - GPS_NOISE_M) / ((at - refused[0]) / 1000) <= MAX_SPEED_MPS) {
       state = [at, p, state[2]]; refused = undefined; return;
     }
     refused = p === undefined ? undefined : [at, p];
   };
   for (const f of [...fixes].sort((a, b) => a.at - b.at)) {
-    if (!validFix(f) || !Number.isSafeInteger(f.at) || (state && f.at <= state[0])) continue;
+    if (!validFix(f) || !Number.isSafeInteger(f.at) || (state && f.at <= state[0]) || (refused && f.at <= refused[0])) continue;
     const fix = { lat: f.lat, lon: f.lon, at: f.at, accuracyM: 0 };
     const position = fixPosition(line, state ? Math.floor(state[1]) : 0, fix, f.at);
     if (position === undefined) { if (state) refuse(f.at, fix); continue; }
@@ -92,5 +95,5 @@ export function gpsPasses(stops: readonly (Stop | undefined)[], fixes: readonly 
     }
     state = [f.at, before !== undefined && d < before ? state![1] : position, reached];
   }
-  return { passes, carry: state };
+  return { passes, carry: state && refused ? [state[0], state[1], state[2], refused[0], refused[1]] : state };
 }

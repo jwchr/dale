@@ -40,7 +40,8 @@ describe('stop passes from bus GPS (docs/plans/2026-12-03-gps-arrivals.md)', () 
     // 0.5 -> 3.5 in one second (about 3.3 km): impossible, so no stops in between are invented.
     const r = gpsPasses(stops, [fix(0.5, T0), fix(3.5, T0 + 1000)]);
     expect(ids(r)).toEqual([]);
-    expect(r.carry).toEqual([T0, expect.any(Number), -1]);
+    // The accepted position stays put; the refused fix is only remembered as pending.
+    expect(r.carry).toEqual([T0, expect.any(Number), -1, T0 + 1000, expect.any(Number)]);
     // The next real fix still brackets stop 1 from the last good fix.
     expect(ids(gpsPasses(stops, [fix(0.5, T0), fix(3.5, T0 + 1000), fix(1.5, T0 + 2 * MIN)]))).toEqual([1]);
   });
@@ -52,6 +53,17 @@ describe('stop passes from bus GPS (docs/plans/2026-12-03-gps-arrivals.md)', () 
     expect(ids(r)).toEqual([1]);
     // One stray fix alone never replaces a good carry.
     expect(ids(gpsPasses(stops, [fix(0.5, T0), fix(3.5, T0 + 30_000), fix(1.5, T0 + MIN)]))).toEqual([1]);
+    // The same recovery works when each fix arrives in its own call (Codex review on #383).
+    let carry: ReturnType<typeof gpsPasses>['carry'];
+    const passes: number[] = [];
+    for (const f of [glitch, fix(0.5, T0 + 30_000), fix(0.6, T0 + 60_000), fix(1.5, T0 + 2 * MIN)]) {
+      const step = gpsPasses(stops, [f], carry);
+      passes.push(...ids(step)); carry = step.carry;
+      // Replaying a fix already seen changes nothing.
+      expect(gpsPasses(stops, [f], carry)).toEqual({ passes: [], carry });
+    }
+    expect(passes).toEqual([1]);
+    expect(carry).toHaveLength(3);
   });
 
   it('small backward jitter inside GPS noise does not block the next stop', () => {
