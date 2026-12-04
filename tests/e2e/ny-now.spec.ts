@@ -8,17 +8,17 @@ test.use({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
 const words = {
   en: { title: 'Get me the fuck to New York', entry: 'Get me to New York', gps: 'Live GPS', source: 'Prediction by NJ Transit 40s ago',
     scheduled: 'Scheduled', qualifier: 'scheduled', fastest: 'Fastest', leave: 'Leave at', arrive: 'Arrive by', time: 'Time',
-    home: 'Home', denied: "Can't get your location. Turn on location for this site or use Home.",
+    home: 'Home', denied: "Can't get your location. Turn on location for this site or use Home.", deniedNoHome: "Can't get your location. Turn on location for this site.",
     failed: 'Road times unavailable', unknown: 'Travel time unknown', date: 'Road times from Nov 30', map: 'Report a map error',
-    save: 'Save where I am as Home',
+    save: 'Save where I am as Home', other: 'Other buses there',
     privacy: "Get me to New York sends your exact location through Dale's server to FOSSGIS (routing.openstreetmap.de) to get road times. Dale keeps none of it; FOSSGIS keeps it in its server log.",
     osm: 'OpenStreetMap contributors',
     foot: 'Road times: estimated from road speeds, no traffic. Data © OpenStreetMap contributors (ODbL), routing by FOSSGIS.' },
   es: { title: 'Llévame a Nueva York ya', entry: 'Llévame a Nueva York', gps: 'GPS en vivo', source: 'Predicción de NJ Transit hace 40s',
     scheduled: 'Programado', qualifier: 'programado', fastest: 'Más rápido', leave: 'Salir a las', arrive: 'Llegar antes de', time: 'Hora',
-    home: 'Casa', denied: 'No podemos obtener tu ubicación. Activa la ubicación para este sitio o usa Casa.',
+    home: 'Casa', denied: 'No podemos obtener tu ubicación. Activa la ubicación para este sitio o usa Casa.', deniedNoHome: 'No podemos obtener tu ubicación. Activa la ubicación para este sitio.',
     failed: 'Tiempos de recorrido no disponibles', unknown: 'Tiempo de viaje desconocido', date: 'Tiempos de recorrido del 30 de nov.', map: 'Reportar un error del mapa',
-    save: 'Guardar donde estoy como Casa',
+    save: 'Guardar donde estoy como Casa', other: 'Otros autobuses hacia allá',
     privacy: 'Llévame a Nueva York envía tu ubicación exacta a FOSSGIS (routing.openstreetmap.de) a través del servidor de Dale para obtener los tiempos de recorrido. Dale no guarda nada; FOSSGIS la guarda en el registro de su servidor.',
     osm: 'colaboradores de OpenStreetMap',
     foot: 'Tiempos de recorrido: estimados por la velocidad de las vías, sin tráfico. Datos © colaboradores de OpenStreetMap (ODbL), rutas de FOSSGIS.' },
@@ -170,6 +170,18 @@ for (const lang of ['en', 'es'] as const) {
     expect(requests.roads).toBe(0);
     await page.locator('[data-tab=household]').click();
     await expect(page.getByText(s.privacy)).toBeVisible();
+  });
+
+  test(`${lang} with no location and no Home still offers the other buses from the saved stops`, async ({ page }) => {
+    await setup(page, lang, { gpsDenied: true });
+    await page.goto(appRoute);
+    await page.getByRole('button', { name: s.entry, exact: true }).click();
+    const warning = page.locator('.ny-now p.warn').filter({ has: page.getByRole('button', { name: s.other, exact: true }) });
+    await expect(warning).toContainText(s.deniedNoHome);
+    await expect(warning).not.toContainText(s.denied);
+    await page.locator('.ny-now [role=status]').getByRole('button', { name: s.other, exact: true }).click();
+    await expect(page.locator('.ny-now')).toHaveCount(0);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(s.other);
   });
 }
 

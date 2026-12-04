@@ -79,6 +79,7 @@ type Theme = 'system' | 'light' | 'dark';
 interface Settings { lang: Lang; theme: Theme; count: 3 | 5; skin: Skin; liveMotion: boolean; bilingualButtons: boolean; rotateSlogans: boolean }
 interface Leg { fromStopId: string; toStopId: string; routeIds: string[] }
 interface ActiveLock { dep: Departure; leg: Leg; session: BusSession; origin?: FollowOrigin }
+type RescueScreen = { name: 'rescue'; fromStopId: string; homeStopId: string; usualRouteId?: string; label: 'home' | 'other' };
 type Screen =
   | { name: 'home' }
   | { name: 'search'; nearMe?: boolean }
@@ -93,8 +94,8 @@ type Screen =
   | { name: 'guide' }
   | { name: 'penn'; railOnly?: boolean }
   | { name: 'boarding'; dep: Departure; leg: Leg }
-  | { name: 'ny-now' }
-  | { name: 'rescue'; fromStopId: string; homeStopId: string; usualRouteId?: string; label: 'home' | 'other' };
+  | { name: 'ny-now'; rescue: RescueScreen }
+  | RescueScreen;
 
 const rawStore = (() => { try { return window.localStorage; } catch { return undefined; } })();
 const NY_NOW = import.meta.env.VITE_NY_NOW === '1';
@@ -592,7 +593,10 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
             onAllDay={(leg, title) => setScreen({ name: 'timetable', leg, title })}
             onDeparture={(dep, leg) => setScreen({ name: 'departure', dep, leg })}
             onLocation={hasStopLocations(ds) ? () => setScreen({ name: 'search', nearMe: true }) : undefined}
-            onRescue={(leg, label, usualRouteId) => setScreen(NY_NOW && hasStopLocations(ds) && hasPabt(leg.toStopId) ? { name: 'ny-now' } : { name: 'rescue', fromStopId: leg.fromStopId, homeStopId: leg.toStopId, label, ...(usualRouteId ? { usualRouteId } : {}) })} />
+            onRescue={(leg, label, usualRouteId) => {
+              const rescue: RescueScreen = { name: 'rescue', fromStopId: leg.fromStopId, homeStopId: leg.toStopId, label, ...(usualRouteId ? { usualRouteId } : {}) };
+              setScreen(NY_NOW && hasStopLocations(ds) && hasPabt(leg.toStopId) ? { name: 'ny-now', rescue } : rescue);
+            }} />
         )}
         {screen.name === 'home' && <CommuteChanges {...commuteChanges} favorites={favorites} t={t} lang={settings.lang} tz={tz}
           ds={ds} now={now} reversedIds={reversedIds} checkedAt={checkedAt} fromCache={fromCache} savedAt={savedAt}
@@ -663,6 +667,7 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
             gate={(() => { const g = departureGate(ds, screen.dep, ctx.gates); return g && gateLine(t, g); })()} />
         )}
         {NY_NOW && screen.name === 'ny-now' && <NyNow ds={ds} t={t} lang={settings.lang} now={now} api={LIVE_API} store={store}
+          onOtherBuses={() => setScreen(screen.rescue)}
           badge={routeId => <RouteBadge ds={ds} routeId={routeId} />} />}
         {screen.name === 'rescue' && (
           <Rescue ds={ds} t={t} lang={settings.lang} now={now} fromStopId={screen.fromStopId} homeStopId={screen.homeStopId} usualRouteId={screen.usualRouteId} label={screen.label}
