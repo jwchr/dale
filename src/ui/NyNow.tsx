@@ -13,7 +13,9 @@ import { LiveIndicator } from './LiveIndicator';
 import './nyNow.css';
 
 type Props = { ds: Dataset; t: Strings; lang: Lang; now: number; api?: string; store?: Pick<Storage, 'getItem' | 'setItem'>;
-  badge: (routeId: string) => ReactNode };
+  badge: (routeId: string) => ReactNode;
+  // Opens the older list of buses from the rider's saved stops; used when there is no location and no Home.
+  onOtherBuses?: () => void };
 type Fix = { state: 'asking' | 'denied' } | { state: 'found'; point: Coordinates };
 const modes: NyNowMode[] = ['now', 'leave', 'arrive'];
 const stripeColors = ['#4c8dff', '#2ecc71', '#b07cff', '#ff9f1c', '#1fc7c7', '#ff5c8a'];
@@ -223,7 +225,8 @@ export function NyNow(props: Props) {
     {passed && <p role="status" className="warn">{s.timePassed}</p>}
     {getFix && fix.state === 'asking' && <p role="status">{s.finding}</p>}
     {getFix && fix.state === 'denied' && <p role="status" className="warn">{s.gpsError}{' '}
-      {home && <button type="button" className="chip" onClick={homeButton}>{s.home}</button>}</p>}
+      {home && <button type="button" className="chip" onClick={homeButton}>{s.home}</button>}
+      {!home && props.onOtherBuses && <button type="button" className="chip" onClick={props.onOtherBuses}>{t.rescue.otherWays}</button>}</p>}
     {origin && !road && <p role="status">{s.routing}</p>}
     {(road?.state === 'unavailable' || road?.outage) && <p role="status" className="warn">{s.roadUnavailable}</p>}
     {(road?.state === 'partial' || (road && nearby.limited)) && <p role="status" className="warn">{s.someStops}</p>}
