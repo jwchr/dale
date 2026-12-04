@@ -25,6 +25,9 @@ for (const lang of ['en', 'es'] as const) {
     await expect(map.locator('canvas')).toBeVisible({ timeout: 15_000 });
     await expect(map).toHaveAttribute('data-pins', /^\d+,\d+$/, { timeout: 15_000 });
     await expect(map).toContainText('OpenStreetMap');
+    // The map's own credits button speaks the app language too.
+    await expect(map.locator('.maplibregl-ctrl-attrib-button')).toHaveAttribute('aria-label', t.nearMe.mapCredits);
+    await expect(map.locator('canvas')).toHaveAttribute('aria-label', t.nearMe.mapTitle);
     // The rough-location status still says how exact distances are.
     await expect(nearby.getByRole('status')).toHaveText(t.nearMe.results(25));
     const [x, y] = (await map.getAttribute('data-pins'))!.split(',').map(Number);

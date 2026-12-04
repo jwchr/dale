@@ -13,9 +13,9 @@ import { MAP_FILE } from './RouteMap';
 
 let protocolAdded = false;
 
-export interface NearMapProps { you: { lat: number; lon: number }; stops: { id: string; lat: number; lon: number }[]; dark: boolean; label: string; failedText: string; onPin: (index: number) => void; onFail?: () => void }
+export interface NearMapProps { you: { lat: number; lon: number }; stops: { id: string; lat: number; lon: number }[]; dark: boolean; label: string; controls: { title: string; credits: string; feedback: string }; failedText: string; onPin: (index: number) => void; onFail?: () => void }
 
-export default function NearMap({ you, stops, dark, label, failedText, onPin, onFail }: NearMapProps) {
+export default function NearMap({ you, stops, dark, label, controls, failedText, onPin, onFail }: NearMapProps) {
   const [failed, setFailed] = useState(false);
   const fail = useRef(onFail);
   fail.current = onFail;
@@ -44,6 +44,8 @@ export default function NearMap({ you, stops, dark, label, failedText, onPin, on
         },
         bounds: [[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]],
         fitBoundsOptions: { padding: 28, maxZoom: 17 },
+        // The map's own control labels follow the app language (English and Spanish for every string).
+        locale: { 'Map.Title': controls.title, 'AttributionControl.ToggleAttribution': controls.credits, 'AttributionControl.MapFeedback': controls.feedback },
         maxZoom: 18, attributionControl: { compact: true }, dragRotate: false, pitchWithRotate: false,
       });
     } catch { glyphs.dispose(); setFailed(true); return; }
@@ -65,7 +67,7 @@ export default function NearMap({ you, stops, dark, label, failedText, onPin, on
       m.once('idle', () => { if (el.current) el.current.dataset.pins = stops.map(s => { const p = m.project([s.lon, s.lat]); return `${Math.round(p.x)},${Math.round(p.y)}`; }).join(' '); });
     });
     return () => { glyphs.dispose(); m.remove(); };
-  }, [dark, failed, you.lat, you.lon, stops.map(s => s.id).join()]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [dark, failed, controls.title, controls.credits, controls.feedback, you.lat, you.lon, stops.map(s => s.id).join()]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (failed) return <p className="warn small" role="note">{failedText}</p>;
   return <section className="route-map near-map" ref={el} aria-label={label} />;

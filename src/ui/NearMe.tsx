@@ -160,7 +160,7 @@ export function NearMe({ ds, t, onPick, autoAsk, visible, filter, leading, colla
       </div>
       {['denied', 'failed', 'timeout'].includes(state.status) && <details className="small"><summary>{n.help}</summary><p>{n.helpText}</p></details>}
       {showMap && state.status === 'done' && <>
-        <MapGuard fallback={<p className="warn small" role="note">{n.mapFailed}</p>} onFail={() => setMapFailed(true)}><Suspense fallback={<div className="route-map near-map" />}><NearMap you={state.you} stops={shown.map(r => ({ id: r.stop.id, lat: r.stop.lat!, lon: r.stop.lon! }))} dark={!!mapIsDark()} label={n.mapLabel} failedText={n.mapFailed} onPin={jump} onFail={() => setMapFailed(true)} /></Suspense></MapGuard>
+        <MapGuard fallback={<p className="warn small" role="note">{n.mapFailed}</p>} onFail={() => setMapFailed(true)}><Suspense fallback={<div className="route-map near-map" />}><NearMap you={state.you} stops={shown.map(r => ({ id: r.stop.id, lat: r.stop.lat!, lon: r.stop.lon! }))} dark={!!mapIsDark()} label={n.mapLabel} controls={{ title: n.mapTitle, credits: n.mapCredits, feedback: n.mapFeedback }} failedText={n.mapFailed} onPin={jump} onFail={() => setMapFailed(true)} /></Suspense></MapGuard>
       </>}
       {state.status === 'done' && shown.length > 0 && (
         <ul className={numbered ? 'results numbered' : 'results'}>
