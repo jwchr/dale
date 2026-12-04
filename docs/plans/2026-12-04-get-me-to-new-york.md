@@ -149,7 +149,7 @@ sign must fit; Spanish "GPS en vivo" included).
   qualifying stops keeps every line), ranking in all three modes, the formulas above, the 2-minute
   margin, one card per bus with the tie rule, road-mile 3-mile cut (2.9 vs 3.1), each left-out evidence
   kind, mixed evidence (live boarding, scheduled PABT), a trip after midnight from the previous service
-  day, a Leave at or Arrive by time that rolls over to tomorrow, a Leave at time in the spring-forward gap and in the fall-back hour, failure fallback (no Total time, order in each mode, Where I am never uses the saved home copy).
+  day, a Now search at 11:00 pm that finds a 12:30 am bus (window crosses midnight), a Leave at or Arrive by time that rolls over to tomorrow, a Leave at time in the spring-forward gap and in the fall-back hour, failure fallback (no Total time, order in each mode, Where I am never uses the saved home copy).
 - Worker (`tests/worker/roadTimes.test.ts`): CORS preflight 204 and the allow-origin header on 200, 4xx and 5xx; 403 with no Origin; 400 (NaN, outside the box, 0 or 41 stops, duplicate id),
   403 wrong origin, 405 GET, 413 over 8 KB, 429 per-IP and a 2nd waiter at the gate; FOSSGIS fetches made from the Durable Object; OSRM URL has lon,lat order,
   `sources=0`, `destinations`, annotations; foot call only for stops ≤ 1.5 miles and ≥ 1.1 s after the
