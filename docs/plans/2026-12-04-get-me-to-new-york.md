@@ -114,9 +114,10 @@ sign must fit; Spanish "GPS en vivo" included).
     time up to 4 hours ahead for Now and Leave at (start = the chosen time, tomorrow's when it rolled
     over); for Arrive by, from now up to the chosen time (also tomorrow's when it rolled over).
   - Leave at / Arrive by time box: a time earlier than now means tomorrow. On the spring-forward day a
-    time that doesn't exist (2:00–2:59 am) moves to 3:00 am; on the fall-back day a time that happens
-    twice means the first one (daylight time). Both go through the existing `zonedWallTime` and get
-    tests.
+    time that doesn't exist moves ahead by the one-hour gap (2:45 am becomes 3:45 am); on the fall-back
+    day a time that happens twice means the first one (daylight time). This is the existing
+    `zonedWallTime` rule (`src/domain/time.ts`, "compatible"), used as is so the app has one rule;
+    tests assert 2:45 am → 3:45 am EDT and 1:30 am → 1:30 am EDT exactly.
 - **Ranking** (`nyNowOptions`), with these formulas (live times used when the card's evidence has
   them, scheduled otherwise):
   - leaveBy = boarding − drive − 2 min (park-and-walk margin).
@@ -149,7 +150,7 @@ sign must fit; Spanish "GPS en vivo" included).
   qualifying stops keeps every line), ranking in all three modes, the formulas above, the 2-minute
   margin, one card per bus with the tie rule, road-mile 3-mile cut (2.9 vs 3.1), each left-out evidence
   kind, mixed evidence (live boarding, scheduled PABT), a trip after midnight from the previous service
-  day, a Now search at 11:00 pm that finds a 12:30 am bus (window crosses midnight), a Leave at or Arrive by time that rolls over to tomorrow, a Leave at time in the spring-forward gap and in the fall-back hour, failure fallback (no Total time, order in each mode, Where I am never uses the saved home copy).
+  day, a Now search at 11:00 pm that finds a 12:30 am bus (window crosses midnight), a Leave at or Arrive by time that rolls over to tomorrow, a Leave at time of 2:45 am on the spring-forward day (exactly 3:45 am EDT) and 1:30 am on the fall-back day (the first, EDT), failure fallback (no Total time, order in each mode, Where I am never uses the saved home copy).
 - Worker (`tests/worker/roadTimes.test.ts`): CORS preflight 204 and the allow-origin header on 200, 4xx and 5xx; 403 with no Origin; 400 (NaN, outside the box, 0 or 41 stops, duplicate id),
   403 wrong origin, 405 GET, 413 over 8 KB, 429 per-IP and a 2nd waiter at the gate; FOSSGIS fetches made from the Durable Object; OSRM URL has lon,lat order,
   `sources=0`, `destinations`, annotations; foot call only for stops ≤ 1.5 miles and ≥ 1.1 s after the
