@@ -66,6 +66,9 @@ for (const lang of ['en', 'es'] as const) {
     await canvas.evaluate(c => c.dispatchEvent(new Event('webglcontextlost', { cancelable: true })));
     await expect(nearby.getByRole('note')).toHaveText(t.nearMe.mapFailed);
     await expect(nearby.locator('.near-map')).toHaveCount(0);
+    // Map numbers go with the map, so none point at nothing.
+    await expect(nearby.locator('.results')).not.toHaveClass(/numbered/);
+    await expect(nearby.locator('.results li[data-n]')).toHaveCount(0);
     await nearby.locator('.results .stop-choice').first().click();
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Maple Ave & Main St (to NYC)');
   });
@@ -77,3 +80,29 @@ test('no map until there is a location', async ({ page, context }) => {
   await expect(page.locator('.near-map')).toHaveCount(0);
   await expect(page.locator('.near-me')).toContainText(strings.en.nearMe.explain);
 });
+
+for (const lang of ['en', 'es'] as const) {
+  test(`at Port Authority, going toward New York says to try the other way (${lang})`, async ({ page, context }) => {
+    const t = strings[lang];
+    await context.setGeolocation({ latitude: 40.757, longitude: -73.991, accuracy: 25 });
+    await openFindStop(page, lang);
+    const nearby = page.locator('.near-me');
+    await expect(nearby.getByRole('status')).toHaveText(t.nearMe.noneThisWay(500));
+    await nearby.getByRole('button', { name: t.bound.nj, exact: true }).click();
+    await expect(nearby.locator('.results li')).toHaveCount(1);
+    await expect(nearby.locator('.results')).toContainText('Port Authority');
+  });
+
+  test(`a town with no stops going the chosen way says so (${lang})`, async ({ page, context }) => {
+    const t = strings[lang];
+    await context.clearPermissions();
+    await openFindStop(page, lang);
+    const nearby = page.locator('.near-me');
+    await nearby.getByRole('button', { name: t.bound.nj, exact: true }).click();
+    await page.locator('.city-choice', { hasText: t.commuteNewYork }).click();
+    await expect(page.locator('.city-stop-results .stop-choice')).toHaveCount(1);
+    await nearby.getByRole('button', { name: t.bound.ny, exact: true }).click();
+    await expect(page.locator('.city-stop-results .stop-choice')).toHaveCount(0);
+    await expect(page.locator('search').getByRole('status')).toHaveText(t.bound.townNone);
+  });
+}

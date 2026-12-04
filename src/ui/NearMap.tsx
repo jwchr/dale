@@ -13,10 +13,14 @@ import { MAP_FILE } from './RouteMap';
 
 let protocolAdded = false;
 
-export interface NearMapProps { you: { lat: number; lon: number }; stops: { id: string; lat: number; lon: number }[]; dark: boolean; label: string; failedText: string; onPin: (index: number) => void }
+export interface NearMapProps { you: { lat: number; lon: number }; stops: { id: string; lat: number; lon: number }[]; dark: boolean; label: string; failedText: string; onPin: (index: number) => void; onFail?: () => void }
 
-export default function NearMap({ you, stops, dark, label, failedText, onPin }: NearMapProps) {
+export default function NearMap({ you, stops, dark, label, failedText, onPin, onFail }: NearMapProps) {
   const [failed, setFailed] = useState(false);
+  const fail = useRef(onFail);
+  fail.current = onFail;
+  // The list drops its map numbers once the map is gone (they would point at nothing).
+  useEffect(() => { if (failed) fail.current?.(); }, [failed]);
   const el = useRef<HTMLElement>(null);
   const pin = useRef(onPin);
   pin.current = onPin;
@@ -52,7 +56,7 @@ export default function NearMap({ you, stops, dark, label, failedText, onPin }: 
       m.addSource('you', { type: 'geojson', data: { type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [you.lon, you.lat] } } });
       m.addSource('pins', { type: 'geojson', data: { type: 'FeatureCollection', features: stops.map((s, i) => ({ type: 'Feature', properties: { n: String(i + 1), i }, geometry: { type: 'Point', coordinates: [s.lon, s.lat] } })) } });
       m.addLayer({ id: 'you', type: 'circle', source: 'you', paint: { 'circle-radius': 8, 'circle-color': '#1a73e8', 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 3 } });
-      m.addLayer({ id: 'pins', type: 'circle', source: 'pins', paint: { 'circle-radius': 12, 'circle-color': '#2f5d3a', 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2 } });
+      m.addLayer({ id: 'pins', type: 'circle', source: 'pins', paint: { 'circle-radius': 14, 'circle-color': '#2f5d3a', 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 2 } });
       m.addLayer({ id: 'pin-numbers', type: 'symbol', source: 'pins', layout: { 'text-field': ['get', 'n'], 'text-font': ['Noto Sans Medium'], 'text-size': 13, 'text-allow-overlap': true }, paint: { 'text-color': '#ffffff' } });
       m.on('click', 'pins', e => { const i = e.features?.[0]?.properties?.i; if (typeof i === 'number') pin.current(i); });
       m.on('mouseenter', 'pins', () => { m.getCanvas().style.cursor = 'pointer'; });

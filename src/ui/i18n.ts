@@ -215,7 +215,7 @@ const en = {
     noWalking: 'No walking routes or transfers are suggested: Dale has no walking or transfer data.',
     printed: 'Times are from the printed timetable, which lists main stops only.',
   },
-  bound: { label: 'Which way?', ny: 'To New York', nj: 'To New Jersey' },
+  bound: { label: 'Which way?', ny: 'To New York', nj: 'To New Jersey', townNone: 'No stops in this town go this way. Try the other direction.' },
   nearMe: {
     button: 'Stops near me',
     mapLabel: 'Map of the nearest stops and where you are. Numbers match the list.',
@@ -226,6 +226,7 @@ const en = {
     results: (accuracy: number) => `Nearest stops. Your device says your location is good to about ${accuracy} m. Distances are straight lines, not walking routes.`,
     rough: 'Your location is rough, so the first stop listed may not be the closest. Check the stop name and side of the street.',
     none: (radius: number) => `No stops within ${radius} m. Search by name instead.`,
+    noneThisWay: (radius: number) => `No stops within ${radius} m go this way. Try the other direction.`,
     denied: 'Location permission was denied by the browser or device. Allow location in both settings, then try again, or search by name.',
     failed: 'Your browser has no location available, even if you clicked Allow. Check the location settings below, try again, or search by name.',
     timeout: 'Finding your location took too long. Try again, or search by name.',
@@ -876,7 +877,7 @@ const es: Strings = {
     noWalking: 'No se sugieren caminatas ni transbordos: Dale no tiene datos de caminos a pie ni de transbordos.',
     printed: 'Las horas son del horario impreso, que muestra solo las paradas principales.',
   },
-  bound: { label: '¿Hacia dónde?', ny: 'A Nueva York', nj: 'A Nueva Jersey' },
+  bound: { label: '¿Hacia dónde?', ny: 'A Nueva York', nj: 'A Nueva Jersey', townNone: 'Ninguna parada de este pueblo va en esta dirección. Prueba la otra.' },
   nearMe: {
     button: 'Paradas cerca de mí',
     mapLabel: 'Mapa de las paradas más cercanas y dónde estás. Los números coinciden con la lista.',
@@ -887,6 +888,7 @@ const es: Strings = {
     results: (accuracy: number) => `Paradas más cercanas. Tu dispositivo dice que tu ubicación tiene un margen de unos ${accuracy} m. Las distancias son en línea recta, no rutas a pie.`,
     rough: 'Tu ubicación es aproximada, así que la primera parada puede no ser la más cercana. Revisa el nombre de la parada y el lado de la calle.',
     none: (radius: number) => `No hay paradas a menos de ${radius} m. Busca por nombre.`,
+    noneThisWay: (radius: number) => `Ninguna parada a menos de ${radius} m va en esta dirección. Prueba la otra.`,
     denied: 'El navegador o el dispositivo denegó el permiso de ubicación. Permítelo en ambos y vuelve a intentarlo, o busca por nombre.',
     failed: 'El navegador no tiene una ubicación disponible, aunque hayas pulsado Permitir. Revisa los ajustes de ubicación abajo, vuelve a intentarlo o busca por nombre.',
     timeout: 'Encontrar tu ubicación tardó demasiado. Vuelve a intentarlo o busca por nombre.',

@@ -1419,6 +1419,8 @@ function Search({ ctx, onSave, nearMe }: { ctx: Ctx; onSave: (f: Favorite) => vo
         {results.map(s => <li key={s.id}><StopChoice ds={ds} stop={s} t={t} onPick={pick} /></li>)}
       </ul></>}
       {q && !results.length && !visibleTowns.length && <p className="muted" role="status">{t.noResults}</p>}
+      {/* A town picked going one way may have no stops going the other (New York has none toward New York). */}
+      {!q && city !== undefined && !results.length && <p className="muted" role="status">{t.bound.townNone}</p>}
     </search>
   </section>;
   if (!stop) return <>{search}</>;
