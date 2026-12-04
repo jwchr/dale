@@ -224,7 +224,7 @@ export function NyNow(props: Props) {
     {!homeKept && from === 'home' && <p role="status" className="warn">{s.homeNotSaved}</p>}
     {passed && <p role="status" className="warn">{s.timePassed}</p>}
     {getFix && fix.state === 'asking' && <p role="status">{s.finding}</p>}
-    {getFix && fix.state === 'denied' && <p role="status" className="warn">{s.gpsError}{' '}
+    {getFix && fix.state === 'denied' && <p role="status" className="warn">{home ? s.gpsError : s.gpsErrorNoHome}{' '}
       {home && <button type="button" className="chip" onClick={homeButton}>{s.home}</button>}
       {!home && props.onOtherBuses && <button type="button" className="chip" onClick={props.onOtherBuses}>{t.rescue.otherWays}</button>}</p>}
     {origin && !road && <p role="status">{s.routing}</p>}
