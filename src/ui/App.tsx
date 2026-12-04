@@ -1,3 +1,4 @@
+import { NyNow } from './NyNow';
 import { DataUsage } from './DataUsage';
 import { routeNumber, routeLabel, routeHeadsign, isTurnpikeExpress } from '../domain/routeDisplay';
 import { BilingualButtons, ButtonLabel } from './BilingualButtons';
@@ -92,9 +93,12 @@ type Screen =
   | { name: 'guide' }
   | { name: 'penn'; railOnly?: boolean }
   | { name: 'boarding'; dep: Departure; leg: Leg }
+  | { name: 'ny-now' }
   | { name: 'rescue'; fromStopId: string; homeStopId: string; usualRouteId?: string; label: 'home' | 'other' };
 
 const rawStore = (() => { try { return window.localStorage; } catch { return undefined; } })();
+const NY_NOW = import.meta.env.VITE_NY_NOW === '1';
+const CONTACT_EMAIL = import.meta.env.VITE_CONTACT_EMAIL?.trim();
 const LIVE_API = liveApiUrl(import.meta.env.VITE_LIVE_API_URL, import.meta.env.DEV);
 const sourceParams = new URLSearchParams(location.search);
 // Owner decision 2026-11-12: NJ Transit's official schedule from Dale's private server is the default
@@ -588,7 +592,7 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
             onAllDay={(leg, title) => setScreen({ name: 'timetable', leg, title })}
             onDeparture={(dep, leg) => setScreen({ name: 'departure', dep, leg })}
             onLocation={hasStopLocations(ds) ? () => setScreen({ name: 'search', nearMe: true }) : undefined}
-            onRescue={(leg, label, usualRouteId) => setScreen({ name: 'rescue', fromStopId: leg.fromStopId, homeStopId: leg.toStopId, label, ...(usualRouteId ? { usualRouteId } : {}) })} />
+            onRescue={(leg, label, usualRouteId) => setScreen(NY_NOW && hasStopLocations(ds) && hasPabt(leg.toStopId) ? { name: 'ny-now' } : { name: 'rescue', fromStopId: leg.fromStopId, homeStopId: leg.toStopId, label, ...(usualRouteId ? { usualRouteId } : {}) })} />
         )}
         {screen.name === 'home' && <CommuteChanges {...commuteChanges} favorites={favorites} t={t} lang={settings.lang} tz={tz}
           ds={ds} now={now} reversedIds={reversedIds} checkedAt={checkedAt} fromCache={fromCache} savedAt={savedAt}
@@ -658,6 +662,8 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
           <BoardingCheck ds={ds} dep={screen.dep} toStopId={screen.leg.toStopId} t={t} lang={settings.lang}
             gate={(() => { const g = departureGate(ds, screen.dep, ctx.gates); return g && gateLine(t, g); })()} />
         )}
+        {NY_NOW && screen.name === 'ny-now' && <NyNow ds={ds} t={t} lang={settings.lang} now={now} api={LIVE_API} store={store}
+          badge={routeId => <RouteBadge ds={ds} routeId={routeId} />} />}
         {screen.name === 'rescue' && (
           <Rescue ds={ds} t={t} lang={settings.lang} now={now} fromStopId={screen.fromStopId} homeStopId={screen.homeStopId} usualRouteId={screen.usualRouteId} label={screen.label}
             gateText={(o) => { const g = departureGate(ds, o.dep, ctx.gates); return g && gateLine(t, g); }}
@@ -899,6 +905,10 @@ function boardDestination(ds: Dataset, d: Departure, t: Strings): { main: string
   return sub ? { main, sub } : { main };
 }
 
+// Printed timetables have no stop locations, so Get me to New York has nothing to search; Rescue stays.
+const nyNowLabel = (terminal: string | undefined, t: Strings, located: boolean) =>
+  NY_NOW && located && terminal === 'PABT' ? t.nyNow.entry : terminal ? t.rescue.otherWays : t.rescue.title;
+
 function FavoriteCard({ ctx, fav, count, model, liveEnabled, evidence, distance, editing, rev, onReverse, first, last, onMove, onRemove, onRename, onLeavePlan, onAllDay, onDeparture, onRescue, onChoose, dash }: {
   ctx: Ctx; fav: Favorite; count: number; model: UpcomingSet; distance: (d: Departure) => ReportedRouteDistance | undefined; liveEnabled: boolean; evidence: (d: Departure, toStopId: string) => DepartureEvidence | undefined; editing: boolean; rev: boolean; onReverse: () => void; first: boolean; last: boolean;
   onMove: (d: -1 | 1) => void; onRemove: () => void; onRename: (s: string) => void; onLeavePlan: (p: LeavePlan | undefined) => void;
@@ -1046,7 +1056,7 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, evidence, distance,
       actions={trigger => <div className="commute-controls">
         {!plan && !planning && <button ref={planButton} className="chip leave-set" onClick={() => setPlanning(true)}><span aria-hidden="true">⏱ </span><ButtonLabel translate={other => other.leave.set}>{t.leave.set}</ButtonLabel></button>}
         {/* On the Dashboard the same action sits under Next arrivals instead (#32 step 3). */}
-        {!dash && <button className="chip rescue-chip" onClick={() => onRescue(leg, to.terminal ? 'other' : 'home', leg.routeIds.length === 1 ? leg.routeIds[0] : undefined)}><ButtonLabel translate={other => to.terminal ? other.rescue.otherWays : other.rescue.title}>{to.terminal ? t.rescue.otherWays : t.rescue.title}</ButtonLabel></button>}
+        {!dash && <button className="chip rescue-chip" onClick={() => onRescue(leg, to.terminal ? 'other' : 'home', leg.routeIds.length === 1 ? leg.routeIds[0] : undefined)}><ButtonLabel translate={other => nyNowLabel(to.terminal, other, hasStopLocations(ds))}>{nyNowLabel(to.terminal, t, hasStopLocations(ds))}</ButtonLabel></button>}
         {trigger}
       </div>} /> : null}
   </div>
@@ -1098,7 +1108,7 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, evidence, distance,
           {leg && !legGone && <button type="button" className="dash-fullday" onClick={() => onAllDay(leg, title)}><BusIcon /><span>{d.fullDay}</span><ArrowRight /></button>}
           {/* "Get me home" right under the buses, not deep in Your trip where it went unnoticed (#32 step 3). */}
           {leg && to && <button type="button" className="dash-fullday dash-rescue rescue-chip" onClick={() => onRescue(leg, to.terminal ? 'other' : 'home', leg.routeIds.length === 1 ? leg.routeIds[0] : undefined)}>
-            <RescueIcon /><span><ButtonLabel translate={other => to.terminal ? other.rescue.otherWays : other.rescue.title}>{to.terminal ? t.rescue.otherWays : t.rescue.title}</ButtonLabel></span><ArrowRight /></button>}
+            <RescueIcon /><span><ButtonLabel translate={other => nyNowLabel(to.terminal, other, hasStopLocations(ds))}>{nyNowLabel(to.terminal, t, hasStopLocations(ds))}</ButtonLabel></span><ArrowRight /></button>}
         </section>
         {leg && next && <HomeConnection ds={ds} t={t} lang={ctx.lang} now={now} dep={next.d} toStopId={leg.toStopId} gps={dash.gps(next.d, leg.toStopId)} onDetails={() => onDeparture(next.d, leg)} />}
         {dash.guidance}
@@ -1690,6 +1700,8 @@ function SettingsScreen({ ctx, settings, setSettings, onGuide, historyCount, onC
       <p className="small">{versionLine(t, ctx.lang, ctx.tz)}</p>
       <p className="small"><a className="link" href={`${import.meta.env.BASE_URL}licenses.txt`}>{t.licenses}</a></p>
       <h2>{t.dataSource}</h2>
+      {NY_NOW && <p className="small">{t.nyNow.privacy}</p>}
+      {CONTACT_EMAIL && <p className="small">{t.nyNow.contact}{' '}<a className="link" href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a></p>}
       {ds.meta.realtime && <p className="small">{t.live.source}</p>}
       <p className="small">{ds.meta.source} · {ds.meta.feedVersion}</p>
       {ds.meta.transcribed && <p className="small">{t.transcribedBanner(fmtYmd(ds.meta.transcribed.issued, settings.lang))}</p>}

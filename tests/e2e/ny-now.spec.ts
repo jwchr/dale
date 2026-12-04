@@ -1,0 +1,264 @@
+import { expect, test, type Page } from '@playwright/test';
+import { NY_API, NY_DATE, NY_NOW, NY_ORIGIN, NY_SAVED_DATE, nyAt, nyDataset, nyPacket, nyTrip, prediction, roadTime } from '../helpers/nyNow';
+import type { DepartureRequest } from '../../src/domain/liveDepartures';
+import { NY_HOME_KEY, NY_ROADS_KEY, nyRoadKey } from '../../src/data/nyNow';
+
+test.use({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+
+const words = {
+  en: { title: 'Get me the fuck to New York', entry: 'Get me to New York', gps: 'Live GPS', source: 'Prediction by NJ Transit 40s ago',
+    scheduled: 'Scheduled', qualifier: 'scheduled', fastest: 'Fastest', leave: 'Leave at', arrive: 'Arrive by', time: 'Time',
+    home: 'Home', denied: "Can't get your location. Turn on location for this site or use Home.",
+    failed: 'Road times unavailable', unknown: 'Travel time unknown', date: 'Road times from Nov 30', map: 'Report a map error',
+    save: 'Save where I am as Home',
+    privacy: "Get me to New York sends your exact location through Dale's server to FOSSGIS (routing.openstreetmap.de) to get road times. Dale keeps none of it; FOSSGIS keeps it in its server log.",
+    osm: 'OpenStreetMap contributors',
+    foot: 'Road times: estimated from road speeds, no traffic. Data © OpenStreetMap contributors (ODbL), routing by FOSSGIS.' },
+  es: { title: 'Llévame a Nueva York ya', entry: 'Llévame a Nueva York', gps: 'GPS en vivo', source: 'Predicción de NJ Transit hace 40s',
+    scheduled: 'Programado', qualifier: 'programado', fastest: 'Más rápido', leave: 'Salir a las', arrive: 'Llegar antes de', time: 'Hora',
+    home: 'Casa', denied: 'No podemos obtener tu ubicación. Activa la ubicación para este sitio o usa Casa.',
+    failed: 'Tiempos de recorrido no disponibles', unknown: 'Tiempo de viaje desconocido', date: 'Tiempos de recorrido del 30 de nov.', map: 'Reportar un error del mapa',
+    save: 'Guardar donde estoy como Casa',
+    privacy: 'Llévame a Nueva York envía tu ubicación exacta a FOSSGIS (routing.openstreetmap.de) a través del servidor de Dale para obtener los tiempos de recorrido. Dale no guarda nada; FOSSGIS la guarda en el registro de su servidor.',
+    osm: 'colaboradores de OpenStreetMap',
+    foot: 'Tiempos de recorrido: estimados por la velocidad de las vías, sin tráfico. Datos © colaboradores de OpenStreetMap (ODbL), rutas de FOSSGIS.' },
+};
+
+const ds = nyDataset(2, [
+  nyTrip('early', [9, 12, 30]),
+  nyTrip('fast', [27, 38], 'express'),
+  nyTrip('boarding-only', [40, 43, 60]),
+  nyTrip('arrival-only', [42, 45, 67]),
+  nyTrip('gps-live', [48, 54, 70]),
+  ...Array.from({ length: 16 }, (_, i) => nyTrip('scheduled-' + i, [48 + i, 50 + i, 82 + i])),
+]);
+const cors = { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET, POST, OPTIONS', 'access-control-allow-headers': 'content-type' };
+const appRoute = '/ny-now-test/?live=1&now=2026-12-04T07:00';
+const saved = { key: nyRoadKey(NY_ORIGIN, ds.stops.filter(stop => stop.id === 'stop-0' || stop.id === 'stop-1')),
+  answer: { askedAt: NY_SAVED_DATE, source: 'FOSSGIS OSRM', stops: [roadTime('stop-0'), roadTime('stop-1', 6, 1448, null)] } };
+
+async function setup(page: Page, language: 'en' | 'es' = 'en', config: { failure?: boolean; gpsDenied?: boolean; home?: boolean; oldHome?: boolean } = {}) {
+  await page.addInitScript(({ language, origin, config, homeKey, roadsKey, saved }) => {
+    localStorage.setItem('arriba.favorites.v1.g2', JSON.stringify([
+      { id: 'ny', label: 'Example commute', fromStopId: 'stop-0', toStopId: 'pabt', routeIds: ['r165'] },
+    ]));
+    localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang: language, skin: 'clean', theme: 'light', count: 3 }));
+    if (config.home || config.oldHome) localStorage.setItem(homeKey, JSON.stringify(origin));
+    if (config.home || config.oldHome) localStorage.setItem(roadsKey, JSON.stringify(config.oldHome ? {
+      ...saved, answer: { ...saved.answer, askedAt: Date.parse('2026-10-01T15:00:00Z') },
+    } : saved));
+    Object.defineProperty(navigator.geolocation, 'getCurrentPosition', {
+      value: (success: PositionCallback, denied: PositionErrorCallback, options: PositionOptions) => {
+        if (!options.enableHighAccuracy || options.timeout !== 10_000) throw new Error('Wrong GPS options');
+        if (config.gpsDenied) denied({ code: 1 } as GeolocationPositionError);
+        else success({ coords: { latitude: origin.lat, longitude: origin.lon } } as GeolocationPosition);
+      },
+    });
+  }, { language, origin: NY_ORIGIN, config, homeKey: NY_HOME_KEY, roadsKey: NY_ROADS_KEY, saved });
+  const requests = { roads: 0, live: 0 };
+  await page.route('**/*', route => {
+    const url = new URL(route.request().url());
+    if (url.protocol === 'http:' && url.hostname === 'localhost') return route.continue();
+    if (url.origin !== NY_API) return route.abort();
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+    if (url.pathname === '/v1/schedule') return route.fulfill({ json: ds, headers: cors });
+    if (url.pathname === '/v1/road-times') {
+      requests.roads++;
+      const query = route.request().postDataJSON();
+      expect(query.origin).toEqual(NY_ORIGIN);
+      expect(query.stops.map((stop: { id: string }) => stop.id)).toEqual(['stop-0', 'stop-1']);
+      return config.failure ? route.fulfill({ status: 503, json: { error: 'routing_unavailable' }, headers: cors }) :
+        route.fulfill({ json: saved.answer, headers: cors });
+    }
+    if (url.pathname === '/v1/departures') {
+      requests.live++;
+      const queries: DepartureRequest[] = JSON.parse(url.searchParams.get('q')!);
+      const json = nyPacket(ds, queries, q => {
+        const observed = nyAt(-2/3);
+        if (q.tripId === 'boarding-only') return { updatedAt: observed, departure: prediction(nyAt(46 + q.stopIndex), q.stopIndex) };
+        if (q.tripId === 'arrival-only') return { updatedAt: observed, arrival: prediction(nyAt(66), q.toStopIndex, 'arrival') };
+        if (q.tripId === 'gps-live') return { updatedAt: observed, departure: prediction(nyAt(50 + q.stopIndex), q.stopIndex),
+          arrival: prediction(nyAt(69), q.toStopIndex, 'arrival'), gpsObservedAt: observed,
+          gps: { tripInstanceId: q.tripId + '@' + q.serviceDate, vehicleId: 'fixture-bus', observedAt: observed, ...NY_ORIGIN } };
+        if (q.tripId === 'scheduled-0') return { updatedAt: observed, gpsObservedAt: observed,
+          gps: { tripInstanceId: q.tripId + '@' + q.serviceDate, vehicleId: 'fixture-bus-2', observedAt: observed, ...NY_ORIGIN } };
+        return {};
+      });
+      return route.fulfill({ json, headers: cors });
+    }
+    return route.fulfill({ status: 503, json: { error: 'fixture_unavailable' }, headers: cors });
+  });
+  return requests;
+}
+
+const card = (page: Page, id: string) => page.locator('.ny-list').locator(`[data-trip-instance="${id}@${NY_DATE}"]`);
+const capture = async (page: Page, name: string) => {
+  if (process.env.DALE_NY_SCREENSHOTS) await page.screenshot({ path: `${process.env.DALE_NY_SCREENSHOTS}/${name}.png`, fullPage: true });
+};
+
+for (const lang of ['en', 'es'] as const) {
+  const s = words[lang];
+  test(`${lang} at 390px shows every bus, independent live time labels and GPS on the v11 cards`, async ({ page }) => {
+    await setup(page, lang);
+    await page.goto(appRoute);
+    await page.getByRole('button', { name: s.entry, exact: true }).click();
+    await expect(page.getByRole('heading', { name: s.title })).toBeVisible();
+    await expect(page.locator('.ny-card')).toHaveCount(ds.trips.length);
+    await expect(card(page, 'fast').getByText(s.fastest, { exact: true })).toBeVisible();
+    await expect(card(page, 'gps-live').getByText(s.source)).toBeVisible();
+    const gps = card(page, 'gps-live').getByRole('button', { name: new RegExp(s.gps + '.*40 s') });
+    await expect(gps).toBeVisible();
+    await expect(card(page, 'gps-live').locator('.ny-clock-source')).toHaveCount(0);
+    await expect(card(page, 'boarding-only').locator('.ny-source')).toHaveText(s.source);
+    await expect(card(page, 'boarding-only').locator('.ny-step').nth(2).locator('.ny-clock-source')).toHaveText(s.qualifier);
+    await expect(card(page, 'boarding-only').getByRole('button', { name: new RegExp(s.gps) })).toHaveCount(0);
+    await expect(card(page, 'boarding-only').getByText(s.scheduled, { exact: true })).toHaveCount(0);
+    await expect(card(page, 'arrival-only').locator('.ny-source')).toHaveText(s.source);
+    await expect(card(page, 'arrival-only').locator('.ny-step').nth(1).locator('.ny-clock-source')).toHaveText(s.qualifier);
+    await expect(card(page, 'arrival-only').locator('.ny-step').nth(2).locator('.ny-clock-source')).toHaveCount(0);
+    // GPS without predictions: the button shows, and both times say they are scheduled.
+    await expect(card(page, 'scheduled-0').getByRole('button', { name: new RegExp(s.gps) })).toBeVisible();
+    await expect(card(page, 'scheduled-0').locator('.ny-step').nth(1).locator('.ny-clock-source')).toHaveText(s.qualifier);
+    await expect(card(page, 'scheduled-0').locator('.ny-step').nth(2).locator('.ny-clock-source')).toHaveText(s.qualifier);
+    await expect(card(page, 'early').locator('.ny-source')).toHaveCount(0);
+    await expect(card(page, 'early').locator('.ny-scheduled')).toHaveText(s.scheduled);
+    await expect(page.getByRole('link', { name: s.osm })).toHaveAttribute('href', 'https://www.openstreetmap.org/copyright');
+    await expect(page.getByRole('link', { name: s.map })).toHaveAttribute('href', 'https://www.openstreetmap.org/fixthemap');
+    await expect(page.getByText(s.foot, { exact: true })).toBeVisible();
+
+    const sizes = await card(page, 'gps-live').evaluate(row => {
+      const sign = row.querySelector('.ny-sign')!.getBoundingClientRect(), source = row.querySelector('.ny-source')!.getBoundingClientRect();
+      const button = row.querySelector('.ny-gps')!.getBoundingClientRect();
+      const drive = row.querySelector('.ny-drive')!;
+      return { width: innerWidth, documentWidth: document.documentElement.scrollWidth, signRight: sign.right, gpsLeft: button.left,
+        sourceTop: source.top, signBottom: Math.max(sign.bottom, button.bottom), driveHeight: drive.getBoundingClientRect().height,
+        driveLine: parseFloat(getComputedStyle(drive).lineHeight), clipped: Array.from(row.querySelectorAll('.ny-sign, .ny-destination, .ny-drive, .ny-source'))
+          .some(el => el.scrollWidth > el.clientWidth + 1) };
+    });
+    expect(sizes).toMatchObject({ width: 390, documentWidth: 390, clipped: false });
+    expect(sizes.signRight).toBeLessThanOrEqual(sizes.gpsLeft);
+    expect(sizes.sourceTop).toBeGreaterThanOrEqual(sizes.signBottom);
+    expect(sizes.driveHeight).toBeLessThanOrEqual(sizes.driveLine + 1);
+    await capture(page, `ny-${lang}`);
+    await gps.focus();
+    await page.keyboard.press('Enter');
+    await expect(gps).toHaveAttribute('aria-expanded', 'true');
+    await expect(card(page, 'gps-live').locator('.bus-check')).toBeVisible();
+    await capture(page, `ny-${lang}-keyboard`);
+    await page.keyboard.press('Enter');
+    await expect(gps).toHaveAttribute('aria-expanded', 'false');
+
+    await page.getByRole('checkbox', { name: '164', exact: true }).uncheck();
+    await expect(card(page, 'fast')).toHaveCount(0);
+    await expect(card(page, 'boarding-only').getByText(s.fastest, { exact: true })).toBeVisible();
+    await page.getByRole('checkbox', { name: '164', exact: true }).check();
+    if (lang === 'es') {
+      await page.addStyleTag({ content: 'html { font-size: 130%; }' });
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+      await capture(page, 'ny-es-large');
+    }
+  });
+
+  test(`${lang} handles GPS denial, dated saved Home routing and the privacy line`, async ({ page }) => {
+    const requests = await setup(page, lang, { gpsDenied: true, home: true });
+    await page.goto(appRoute);
+    await page.getByRole('button', { name: s.entry, exact: true }).click();
+    await expect(page.getByText(s.denied)).toBeVisible();
+    await page.locator('.ny-now [role=status]').getByRole('button', { name: s.home, exact: true }).click();
+    await expect(page.getByText(s.date)).toBeVisible();
+    await expect(page.locator('.ny-card')).toHaveCount(ds.trips.length);
+    expect(requests.roads).toBe(0);
+    await page.locator('[data-tab=household]').click();
+    await expect(page.getByText(s.privacy)).toBeVisible();
+  });
+}
+
+test('Leave at and Arrive by keep the shortest Total highlighted away from the first card and reuse road times on filters and live ticks', async ({ page }) => {
+  const requests = await setup(page);
+  await page.clock.install({ time: NY_NOW });
+  await page.goto(appRoute);
+  await page.getByRole('button', { name: words.en.entry, exact: true }).click();
+  await expect(card(page, 'gps-live').locator('.ny-gps')).toBeVisible();
+  for (const [mode, time] of [[words.en.leave, '07:00'], [words.en.arrive, '08:40']]) {
+    await page.getByRole('button', { name: mode!, exact: true }).click();
+    await page.getByLabel(words.en.time, { exact: true }).fill(time!);
+    await expect(card(page, 'fast').locator('[data-fastest=true]')).toBeVisible();
+    await expect(page.locator('.ny-card').first()).toHaveAttribute('data-fastest', 'false');
+  }
+  const priorLive = requests.live;
+  await page.clock.fastForward(31_000);
+  await expect.poll(() => requests.live).toBeGreaterThan(priorLive);
+  expect(requests.roads).toBe(1);
+});
+
+test('road outage falls back to Travel time unknown and labels an expired Home answer', async ({ page }) => {
+  await setup(page, 'en', { failure: true, oldHome: true });
+  await page.goto(appRoute);
+  await page.getByRole('button', { name: words.en.entry, exact: true }).click();
+  await expect(page.getByText(words.en.failed)).toBeVisible();
+  await expect(card(page, 'early').getByText(words.en.unknown)).toBeVisible();
+  await expect(card(page, 'early').getByText('18 min by bus', { exact: true })).toBeVisible();
+  await expect(page.locator('.ny-fastest, .ny-drive')).toHaveCount(0);
+  await capture(page, 'ny-en-outage');
+  await page.getByRole('button', { name: words.en.home, exact: true }).click();
+  await expect(page.getByText('Road times from Oct 1')).toBeVisible();
+  await expect(page.getByText(words.en.failed)).toBeVisible();
+  await expect(page.locator('.ny-fastest')).toHaveCount(1);
+});
+
+test('one tap saves the current fix as Home, with a complete copy local to the phone', async ({ page }) => {
+  await setup(page);
+  await page.goto(appRoute);
+  await page.getByRole('button', { name: words.en.entry, exact: true }).click();
+  await page.getByRole('button', { name: words.en.home, exact: true }).click();
+  await page.getByRole('button', { name: words.en.save, exact: true }).click();
+  await expect(page.locator('.ny-card')).toHaveCount(ds.trips.length);
+  const values = await page.evaluate(([home, roads]) => [localStorage.getItem(home!), localStorage.getItem(roads!)], [NY_HOME_KEY, NY_ROADS_KEY]);
+  expect(JSON.parse(values[0]!)).toEqual(NY_ORIGIN);
+  expect(JSON.parse(values[1]!).answer.stops).toHaveLength(2);
+});
+
+test('a chosen time that passes says so instead of moving to tomorrow', async ({ page }) => {
+  await setup(page);
+  await page.clock.install({ time: NY_NOW });
+  // No pinned ?now=, so Dale's clock follows the page clock.
+  await page.goto('/ny-now-test/?live=1');
+  await page.getByRole('button', { name: words.en.entry, exact: true }).click();
+  await expect(page.locator('.ny-card')).toHaveCount(ds.trips.length);
+  for (const mode of [words.en.leave, words.en.arrive]) {
+    await page.getByRole('button', { name: mode, exact: true }).click();
+    await page.getByLabel(words.en.time, { exact: true }).fill('07:01');
+    await expect(page.getByText('That time has passed. Pick a new time.')).toHaveCount(0);
+  }
+  await page.clock.fastForward(120_000);
+  await expect(page.getByText('That time has passed. Pick a new time.')).toBeVisible();
+  await expect(page.locator('.ny-card')).toHaveCount(0);
+  await page.getByLabel(words.en.time, { exact: true }).fill('08:40');
+  await expect(page.getByText('That time has passed. Pick a new time.')).toHaveCount(0);
+});
+
+test('a phone that cannot save Home says Home is used only until Dale closes', async ({ page }) => {
+  await page.addInitScript(key => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (name: string, value: string) {
+      if (name === key) throw new DOMException('full', 'QuotaExceededError');
+      return set.call(this, name, value);
+    };
+  }, NY_HOME_KEY);
+  await setup(page);
+  await page.goto(appRoute);
+  await page.getByRole('button', { name: words.en.entry, exact: true }).click();
+  await page.getByRole('button', { name: words.en.home, exact: true }).click();
+  await page.getByRole('button', { name: words.en.save, exact: true }).click();
+  await expect(page.getByText('This phone did not save Home. It is used only until you close Dale.')).toBeVisible();
+  await expect(page.locator('.ny-card')).toHaveCount(ds.trips.length);
+});
+
+test('an unset build flag keeps the existing Other ways entry', async ({ page }) => {
+  const requests = await setup(page);
+  await page.goto('/?live=1&now=2026-12-04T07:00');
+  await expect(page.getByRole('button', { name: words.en.entry, exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Other buses there', exact: true }).click();
+  await expect(page.getByRole('heading', { name: words.en.title })).toHaveCount(0);
+  expect(requests.roads).toBe(0);
+});

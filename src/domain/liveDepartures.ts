@@ -75,8 +75,8 @@ export function departureEvidence(batch: DepartureBatch | undefined, item: Depar
   if (batch.updates.state !== 'ok') return { kind: batch.updates.state === 'stale' ? 'stale' : 'unavailable', gpsObservedAt };
   if (!fresh(batch.updates.timestamp)) return { kind: 'stale', gpsObservedAt };
   if (fresh(item.cancelledAt)) return { kind: 'cancelled', gpsObservedAt, reportedAt: item.cancelledAt };
-  if (fresh(item.updatedAt) && item.boardingSkipped) return { kind: 'boarding-skipped', gpsObservedAt, reportedAt: item.updatedAt };
   if (fresh(item.updatedAt) && item.destinationSkipped) return { kind: 'destination-skipped', gpsObservedAt, reportedAt: item.updatedAt };
+  if (fresh(item.updatedAt) && item.boardingSkipped) return { kind: 'boarding-skipped', gpsObservedAt, reportedAt: item.updatedAt };
   const prediction = (p: LivePrediction | undefined) => p && fresh(p.observedAt) && p.at >= checkedAt ? p : undefined;
   const boarding = prediction(item.departure) ?? prediction(item.boardingArrival), arrival = prediction(item.arrival);
   // A fresh report wins over a stale one (Gemini Flash, #280): a stale departure must not hide a fresh arrival report.

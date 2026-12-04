@@ -49,3 +49,14 @@ it('serves real Worker requests through a SQLite object without exposing secrets
   expect(upcoming.items[0].departure.at).toBe(Date.parse('2026-11-04T12:25:00Z'));
   expect((await fetch(base + '/v1/live?trip=unknown&date=20261104')).status).toBe(400);
 });
+
+it('forwards a browser road request through the real RoutingGate binding with mock upstream data', async () => {
+  const response = await fetch(base + '/v1/road-times', {
+    method: 'POST',
+    headers: { origin: 'https://jwchr.github.io', 'content-type': 'application/json' },
+    body: JSON.stringify({ origin: { lat: 40.55555, lon: -74.44444 }, stops: [{ id: 'mock-stop', lat: 40.55655, lon: -74.44444 }] }),
+  });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ source: 'FOSSGIS OSRM',
+    stops: [{ id: 'mock-stop', driveMin: 1, driveMeters: 1000, driveMiles: 0.6, walkMin: 1 }] });
+});

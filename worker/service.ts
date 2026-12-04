@@ -30,12 +30,13 @@ import { ArrivalBackfill, type ArchiveReader } from './arrival-backfill';
 import { TransitTrouble, readTrouble, troubleNotReady } from './transit-trouble';
 import { TROUBLE_PATH } from './transit-trouble-summary';
 import { parseConfidenceQuery } from '../src/domain/arrivalConfidence';
+import { createRoadTimesHandler, ROAD_PATH, type RoutingEnv } from './road-times';
 interface Storage extends Partial<HistoryStorage> {
   get<T>(key: string): Promise<T | undefined>; put(key: string, value: unknown): Promise<void>;
   getAlarm?(): Promise<number | null>; setAlarm?(at: number): Promise<void>; deleteAlarm?(): Promise<void>;
 }
 interface State { storage: Storage; blockConcurrencyWhile<T>(fn: () => Promise<T>): Promise<T> }
-interface Env extends Credentials, RideEnv { LIVE_GATES?: string; RAW_ARCHIVE?: string; RAIL_GTFSRT_RAW?: string; RAILDATA_RAW?: string; BUSDV_RAW?: string; TRAFFIC_RAW?: string; WEATHER_RAW?: string; HISTORY_COLLECTION?: string; HISTORY_CADENCE_TEST_UNTIL?: string; ARRIVAL_BACKFILL?: string; ARRIVAL_CONFIDENCE?: string; EARLIER_BUSES?: string; TRANSIT_TROUBLE?: string; OWNER_HISTORY_SECRET?: string; HISTORY_ARCHIVE?: HistoryBucket; FEED: { idFromName(name: string): unknown; get(id: unknown): { fetch(request: Request): Promise<Response> } } }
+interface Env extends Credentials, RideEnv, RoutingEnv { LIVE_GATES?: string; RAW_ARCHIVE?: string; RAIL_GTFSRT_RAW?: string; RAILDATA_RAW?: string; BUSDV_RAW?: string; TRAFFIC_RAW?: string; WEATHER_RAW?: string; HISTORY_COLLECTION?: string; HISTORY_CADENCE_TEST_UNTIL?: string; ARRIVAL_BACKFILL?: string; ARRIVAL_CONFIDENCE?: string; EARLIER_BUSES?: string; TRANSIT_TROUBLE?: string; OWNER_HISTORY_SECRET?: string; HISTORY_ARCHIVE?: HistoryBucket; FEED: { idFromName(name: string): unknown; get(id: unknown): { fetch(request: Request): Promise<Response> } } }
 interface ConnectionFailures { authentication?: { code: string; at: number }; vehicles?: { code: string; at: number }; updates?: { code: string; at: number } }
 interface SavedFeed extends NormalizedFeed { fetchedAt?: number; retainUntil?: number }
 interface BusFeeds { vehicles: SavedFeed; updates: SavedFeed }
@@ -839,6 +840,7 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
       if (new TextEncoder().encode(text).byteLength <= RESCUE_SCHEDULE_MAX_BYTES) { parseRescueSchedule(rawRescue, ds); rescue = text; }
     } catch { /* A malformed or mismatched wider schedule is not served; the corridor schedule is unaffected. */ }
   }
+  const roadTimes = createRoadTimesHandler();
   const schedule = JSON.stringify(ds), trips = new Map(ds.trips.map((t) => [t.id, t]));
   return {
     async fetch(request: Request, env: Env): Promise<Response> {
@@ -858,10 +860,18 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
           return new Response(response.body, { status: response.status, headers: { ...privateHeaders, 'content-type': 'application/json' } });
         } catch { return Response.json({ error: 'History unavailable' }, { status: 503, headers: privateHeaders }); }
       }
-      if (origin && origin !== 'https://jwchr.github.io') return reply('Origin not allowed', 403);
+      if (origin && origin !== 'https://jwchr.github.io' && (url.pathname !== ROAD_PATH || request.method === 'OPTIONS')) {
+        if (url.pathname === ROAD_PATH) return Response.json({ error: 'routing_origin' }, { status: 403, headers });
+        return reply('Origin not allowed', 403);
+      }
       if (request.method === 'OPTIONS') {
         headers.set('access-control-allow-methods', 'GET, POST, DELETE'); headers.set('access-control-allow-headers', 'content-type'); headers.set('access-control-max-age', '600');
         return reply(null, 204);
+      }
+      if (url.pathname === ROAD_PATH) {
+        const response = await roadTimes(request, env);
+        headers.set('content-type', 'application/json');
+        return new Response(response.body, { status: response.status, headers });
       }
       if (url.pathname === '/v1/ride-alerts' || url.pathname.startsWith('/v1/ride-alerts/')) {
         // Locked-phone stop alerts (#176 step C): JSON in and out, never cached, and writes only from Dale's own page.
