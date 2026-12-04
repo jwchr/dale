@@ -272,6 +272,7 @@ export class RawArchive {
         await this.verifyObject(object, item.manifest.gzipBytes, item.manifest.gzipSHA256);
         await this.put(item.key + '.manifest.json', encode(JSON.stringify(item.manifest)), 'application/json');
         this.state.stuckRecovered = (this.state.stuckRecovered ?? 0) + 1;
+        this.recovered(); // a saved manifest shows R2 is back, so pending recovery stops waiting (CodeRabbit, #393)
       }
       stuck.shift(); this.release(item.key);
     } catch (error) { this.state.failures++; this.noteError('stuck', error, now); stuck.push(stuck.shift()!); }
@@ -304,6 +305,8 @@ export class RawArchive {
     if (checks) noteRawCheckFailure(checks, stream, emptyBody ? 'empty-response' : safe, at);
   }
   async capture(responses: RawResponse[], now: number, secrets: string[], checks?: RawCheckPoll): Promise<void> {
+    // `now` is read just before this call, so time spent here is measured from this point (CodeRabbit, #393).
+    const entered = Date.now();
     const failuresBefore = this.state.failures, blockedBefore = this.state.blockedSecrets;
     // Stage receipt comparisons until credit and recovery allow the new intents to commit.
     const last = { ...this.state.last }, lastAt = { ...this.state.lastAt }, records = { ...this.state.records };
@@ -383,7 +386,6 @@ export class RawArchive {
       const total = recovering.reduce((t, item) => { const c = cost(item); return { a: t.a + c.a, b: t.b + c.b }; }, { a: 0, b: 0 });
       if (!this.credit(0, total.a, total.b, now)) return;
       await this.checkpoint();
-      const started = Date.now();
       for (const [i, item] of recovering.entries()) {
         try {
           // An original whose upload failed is uploaded again from its kept bytes; a failure keeps it pending.
@@ -400,10 +402,10 @@ export class RawArchive {
           const c = this.state.credit;
           for (const left of recovering.slice(i + 1)) { const back = cost(left); c.a += back.a; c.b += back.b; }
           this.recoverWait = Math.min(RECOVER_WAIT_MAX_MS, Math.max(RECOVER_WAIT_MIN_MS, this.recoverWait * 2));
-          // The wait starts when the failure happened, not when the poll began: slow R2 calls can take longer than
-          // the shortest wait (CodeRabbit, #393). `now` is the poll's clock; Date.now() measures only the time spent here,
-          // in whole seconds, so a quick failure still lets the poll 30 s later try again.
-          const slow = Math.floor(Math.max(0, Date.now() - started) / 1000) * 1000;
+          // The wait starts when the failure happened, not when the poll began: preparing, the checkpoint and slow R2
+          // calls can take longer than the shortest wait (CodeRabbit, #393). `now` is the poll's clock; Date.now() measures
+          // only the time spent since capture began, in whole seconds, so a quick failure still lets the poll 30 s later try again.
+          const slow = Math.floor(Math.max(0, Date.now() - entered) / 1000) * 1000;
           this.recoverAfter = now + slow + this.recoverWait;
           const stuck = this.state.stuck ??= [];
           this.state.pending = this.state.pending.filter(p => p !== item);
