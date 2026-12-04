@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HistoryArchive, type HistoryBucket } from '../../worker/history-archive';
 import { reserveRequests, type RequestBudget } from '../../worker/request-budget';
 import { HistoryJournal, historyContextKey, type HistoryStorage } from '../../worker/history-journal';
-import { RawArchive, RECOVER_PER_POLL, errorCode, newRawArchiveState, type RawArchiveState, type RawCheckPoll, type RawResponse } from '../../worker/raw-archive';
+import { RawArchive, RECOVER_PER_POLL, RECOVER_WAIT_MAX_MS, RECOVER_WAIT_MIN_MS, errorCode, newRawArchiveState, type RawArchiveState, type RawCheckPoll, type RawResponse } from '../../worker/raw-archive';
 import { REGION_COUNTIES } from '../../worker/region-raw';
 import { createFeedClass } from '../../worker/service';
 import * as dataChecks from '../../worker/data-checks';
@@ -58,12 +58,13 @@ async function harness() {
     },
   };
   const archive = new HistoryArchive(storage, journal, bucket);
-  let state = newRawArchiveState(), saved = structuredClone(state), checkpoints = 0, failCheckpoint = false;
-  const make = () => new RawArchive(state, archive, bucket, async () => { checkpoints++; if (failCheckpoint) { failCheckpoint = false; throw new Error('synthetic checkpoint failure'); } saved = structuredClone(state); });
+  let state = newRawArchiveState(), saved = structuredClone(state), checkpoints = 0, failCheckpoint = false, onCheckpoint: (() => void) | undefined;
+  const make = () => new RawArchive(state, archive, bucket, async () => { checkpoints++; onCheckpoint?.(); if (failCheckpoint) { failCheckpoint = false; throw new Error('synthetic checkpoint failure'); } saved = structuredClone(state); });
   let raw = make();
   return { db, storage, journal, archive, objects, calls, bucket,
     get raw() { return raw; }, get state() { return state; }, get checkpoints() { return checkpoints; },
     failNextCheckpoint: () => { failCheckpoint = true; },
+    onCheckpoint: (hook?: () => void) => { onCheckpoint = hook; },
     finish: () => { saved = structuredClone(state); },
     restart: () => { state = structuredClone(saved); raw = make(); },
     fail: (value: string) => { fail = value; }, failOnce: (value: string) => { failOnce = value; }, ambiguous: (times = 2) => { ambiguous = times; } };
@@ -439,6 +440,124 @@ describe('private as-received raw archives', () => {
     expect(h.raw.status().pending).toBe(12 - RECOVER_PER_POLL);
     await h.raw.capture([], NOW + 90_000, []);
     expect(h.raw.status()).toMatchObject({ pending: 0, missing: 0, heldNow: 0, heldSaved: 12 });
+  });
+  it('a failed recovery poll charges operation credit for the one original it tried, not the whole batch (Neon Dec03 c on #392)', async () => {
+    const h = await harness(); h.fail('.pb.gz');
+    await h.raw.capture(Array.from({ length: 12 }, (_, i) => input(NOW + i)), NOW, []);
+    let grantedA = 0, grantedB = 0;
+    const reserve = h.archive.reserveRaw.bind(h.archive);
+    h.archive.reserveRaw = (bytes, a, b, writes, now) => { const r = reserve(bytes, a, b, writes, now); if (!r) { grantedA += a; grantedB += b; } return r; };
+    const before = { ...h.state.credit };
+    await h.raw.capture([], NOW + 30_000, []);
+    // One kept original: its put and readback, plus the manifest put and readback it never reached.
+    expect(before.a + grantedA - h.state.credit.a).toBe(2);
+    expect(before.b + grantedB - h.state.credit.b).toBe(3);
+  });
+  it('waits longer after each failed recovery, up to 8 minutes, and starts again once anything saves (Neon Dec03 c on #392)', async () => {
+    expect([RECOVER_WAIT_MIN_MS, RECOVER_WAIT_MAX_MS]).toEqual([30_000, 480_000]);
+    const h = await harness(); h.fail('.pb.gz');
+    await h.raw.capture(Array.from({ length: 4 }, (_, i) => input(NOW + i)), NOW, []);
+    const tries = () => h.calls.filter(c => c.startsWith('put:') && c.endsWith('.pb.gz')).length;
+    let before = tries();
+    await h.raw.capture([], NOW + 30_000, []); // fails: waits 30 s
+    expect(tries() - before).toBe(1);
+    before = tries();
+    await h.raw.capture([], NOW + 45_000, []);
+    expect(tries() - before).toBe(0);
+    await h.raw.capture([], NOW + 60_000, []); // fails again: waits 60 s
+    expect(tries() - before).toBe(1);
+    before = tries();
+    await h.raw.capture([], NOW + 90_000, []);
+    expect(tries() - before).toBe(0);
+    // A new original that saves ends the wait, so the next poll (still inside the 60 s wait) sends the kept ones.
+    h.fail('');
+    await h.raw.capture([input(NOW + 95_000)], NOW + 95_000, []);
+    expect(h.raw.status().pending).toBe(4);
+    await h.raw.capture([], NOW + 100_000, []);
+    expect(h.raw.status()).toMatchObject({ pending: 0, missing: 0, heldNow: 0, heldSaved: 4 });
+  });
+  it('restarts at the shortest wait when a restored original saves but its manifest fails (CodeRabbit, #393)', async () => {
+    const h = await harness(); h.fail('.pb.gz');
+    await h.raw.capture([input(NOW)], NOW, []);
+    const manifests = () => h.calls.filter(c => c.startsWith('put:') && c.endsWith('.manifest.json')).length;
+    await h.raw.capture([], NOW + 30_000, []); // fails: waits 30 s
+    await h.raw.capture([], NOW + 60_000, []); // fails: waits 60 s, until +120 s
+    h.fail('.manifest.json');
+    await h.raw.capture([], NOW + 120_000, []); // the original saves, its manifest fails: waits 30 s, not 120 s
+    expect(h.raw.status()).toMatchObject({ pending: 1, heldSaved: 1 });
+    const before = manifests();
+    await h.raw.capture([], NOW + 150_000, []);
+    expect(manifests() - before).toBe(1);
+  });
+  it('starts the wait when a slow recovery failed, not when its poll began (CodeRabbit, #393)', async () => {
+    const h = await harness(); h.fail('.pb.gz');
+    await h.raw.capture([input(NOW)], NOW, []);
+    let clock = 1_000_000;
+    const spy = vi.spyOn(Date, 'now').mockImplementation(() => clock);
+    const put = h.bucket.put.bind(h.bucket);
+    h.bucket.put = async (...args) => { try { return await put(...args); } catch (error) { clock += 40_000; throw error; } };
+    try {
+      const tries = () => h.calls.filter(c => c.startsWith('put:') && c.endsWith('.pb.gz')).length;
+      await h.raw.capture([], NOW + 30_000, []); // the failure takes 40 s, so the 30 s wait runs to +100 s or later
+      let before = tries();
+      await h.raw.capture([], NOW + 60_000, []);
+      expect(tries() - before).toBe(0);
+      before = tries();
+      for (let t = NOW + 90_000; t <= NOW + 180_000; t += 30_000) await h.raw.capture([], t, []);
+      expect(tries() - before).toBeGreaterThan(0);
+    } finally { spy.mockRestore(); }
+  });
+  it('counts a slow checkpoint before recovery as part of the wait (CodeRabbit, #393)', async () => {
+    const h = await harness(); h.fail('.pb.gz');
+    await h.raw.capture([input(NOW)], NOW, []);
+    let clock = 1_000_000;
+    const spy = vi.spyOn(Date, 'now').mockImplementation(() => clock);
+    try {
+      const tries = () => h.calls.filter(c => c.startsWith('put:') && c.endsWith('.pb.gz')).length;
+      h.onCheckpoint(() => { clock += 35_000; });
+      await h.raw.capture([], NOW + 30_000, []); // 35 s pass before the quick failure, so the 30 s wait runs to +95 s
+      h.onCheckpoint();
+      let before = tries();
+      await h.raw.capture([], NOW + 60_000, []);
+      await h.raw.capture([], NOW + 90_000, []);
+      expect(tries() - before).toBe(0);
+      before = tries();
+      await h.raw.capture([], NOW + 120_000, []);
+      expect(tries() - before).toBe(1);
+    } finally { spy.mockRestore(); }
+  });
+  it('restarts at the shortest wait when the hourly retry saves a stuck manifest (CodeRabbit, #393)', async () => {
+    // Both originals reach R2; only their manifests fail, so the stuck retry saves a manifest and nothing else.
+    const h = await harness(); h.fail('.manifest.json');
+    await h.raw.capture([input(NOW)], NOW, []);
+    const S = NOW + 86_400_001;
+    // The old original moves to the stuck list; a new one keeps failing and its wait grows to 8 minutes.
+    await h.raw.capture([input(S)], S, []);
+    expect(h.raw.status()).toMatchObject({ pending: 1, stuck: 1 });
+    h.fail(`/${S}-`);
+    for (let t = S + 30_000; t < S + 3_600_000; t += 30_000) await h.raw.capture([], t, []);
+    const tries = () => h.calls.filter(c => c.startsWith('put:') && c.includes(`/${S}-`) && c.endsWith('.manifest.json')).length;
+    const originals = () => h.calls.filter(c => c.startsWith('put:') && c.endsWith('.pb.gz')).length;
+    let before = tries(); const uploaded = originals();
+    await h.raw.capture([], S + 3_600_000, []); // the new original is still waiting; the stuck manifest saves
+    expect(h.raw.status()).toMatchObject({ pending: 1, stuck: 0, stuckRecovered: 1 });
+    expect([tries() - before, originals() - uploaded]).toEqual([0, 0]);
+    h.fail('');
+    before = tries();
+    await h.raw.capture([], S + 3_630_000, []); // 30 s later, not up to 8 minutes
+    expect(tries() - before).toBe(1);
+    expect(h.raw.status().pending).toBe(0);
+  });
+  it('caps the wait between failed recoveries at 8 minutes', async () => {
+    const h = await harness(); h.fail('.pb.gz');
+    await h.raw.capture([input(NOW)], NOW, []);
+    const tries = () => h.calls.filter(c => c.startsWith('put:') && c.endsWith('.pb.gz')).length;
+    // Polls every 30 s for 40 minutes: waits of 30 s, 1, 2, 4, then 8 minutes each.
+    const at: number[] = [];
+    for (let t = NOW + 30_000; t <= NOW + 40 * 60_000; t += 30_000) { const b = tries(); await h.raw.capture([], t, []); if (tries() > b) at.push(t - NOW); }
+    const gaps = at.slice(1).map((t, i) => t - at[i]!);
+    expect(gaps.slice(0, 5)).toEqual([30_000, 60_000, 120_000, 240_000, 480_000]);
+    expect(Math.max(...gaps)).toBe(480_000);
   });
   it('moves an original that fails recovery to the back, so it never blocks the others (Neon on #390)', async () => {
     const h = await harness(); h.fail('.pb.gz');
