@@ -982,6 +982,7 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, evidence, distance,
     const reasonId = `${evidencePrefix}-${d.tripInstanceId}`;
     const reason = live && homeArrivalReason(ctx, d, live);
     const observedAt = live?.boarding?.observedAt ?? live?.arrival?.observedAt;
+    const gate = departureGate(ds, d, ctx.gates);
     return <li key={d.tripInstanceId} data-arrival-kind={live?.kind ?? 'scheduled'} data-trip-instance={d.tripInstanceId}>
       <button className={`dep ${live ? 'dep-has-live' : ''} ${i === 0 ? 'dep-next' : ''} ${i % 2 === 0 ? 'dep-alt' : ''}`} aria-describedby={live ? reasonId : undefined} onClick={() => onDeparture(d, leg!)}>
         <span className="dep-route"><RouteBadge ds={ds} routeId={d.route.id} />
@@ -994,11 +995,10 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, evidence, distance,
           <RouteDistance value={distance(d)} lang={ctx.lang} now={now} />
           {!live && soonest?.index === i && <span className="tag tag-first">{t.leave.arrivesFirst(to?.terminal === 'PABT' ? t.leave.newYork : to?.city ?? '')}</span>}
           {plan && !canWalkTo({ dep: { ...d, departs: shown } }, now, plan) && <span className="dep-toosoon">{t.leave.tooSoon}</span>}
-          {(() => { const g = departureGate(ds, d, ctx.gates); return g && <span className="dep-gate" data-status={g.status}><GateText t={t} g={g} /></span>; })()}
+          {gate && !(live && gate.status === 'unknown') && <span className="dep-gate" data-status={gate.status}><GateText t={t} g={gate} /></span>}
         </span>
       </button>
-      {live && <p id={reasonId} className="dep-evidence">{observedAt !== undefined ? <span className="dep-source">{t.live.rows.sourceAge(Math.max(0, Math.floor((now - observedAt) / 1000)))}</span>
-        : live.reportedAt !== undefined && <span className="dep-source">{t.live.rows.reportAge(Math.max(0, Math.floor((now - live.reportedAt) / 1000)))}</span>}{live.kind !== 'live' && <span className="dep-reason">{reason}</span>}</p>}
+      {live && <EvidenceLine t={t} now={now} observedAt={observedAt} live={live} reason={reason} gateUnknown={gate?.status === 'unknown'} id={reasonId} />}
     </li>;
   };
   // The dashboard's LED boards (#101): route and destination on the black board, minutes on the tile beside it,
@@ -1009,6 +1009,7 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, evidence, distance,
     const reasonId = `${evidencePrefix}-${d.tripInstanceId}`;
     const reason = live && homeArrivalReason(ctx, d, live);
     const observedAt = live?.boarding?.observedAt ?? live?.arrival?.observedAt;
+    const gate = departureGate(ds, d, ctx.gates);
     const minutes = minutesUntil(now, shown), gone = live?.kind === 'cancelled' || (shown < now && !!live);
     const minText = live?.kind === 'cancelled' ? t.live.rows.cancelledShort : shown < now && live ? t.live.rows.timePassed : t.busCountdown(minutes);
     const dest = boardDestination(ds, d, t);
@@ -1028,11 +1029,10 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, evidence, distance,
           <RouteDistance value={distance(d)} lang={ctx.lang} now={now} />
           {!live && soonest?.index === i && <span className="tag tag-first">{t.leave.arrivesFirst(to?.terminal === 'PABT' ? t.leave.newYork : to?.city ?? '')}</span>}
           {plan && !canWalkTo({ dep: { ...d, departs: shown } }, now, plan) && <span className="dep-toosoon">{t.leave.tooSoon}</span>}
-          {(() => { const g = departureGate(ds, d, ctx.gates); return g && <span className="dep-gate" data-status={g.status}><GateText t={t} g={g} /></span>; })()}
+          {gate && !(live && gate.status === 'unknown') && <span className="dep-gate" data-status={gate.status}><GateText t={t} g={gate} /></span>}
         </span>
       </button>
-      {live && <p id={reasonId} className="dep-evidence">{observedAt !== undefined ? <span className="dep-source">{t.live.rows.sourceAge(Math.max(0, Math.floor((now - observedAt) / 1000)))}</span>
-        : live.reportedAt !== undefined && <span className="dep-source">{t.live.rows.reportAge(Math.max(0, Math.floor((now - live.reportedAt) / 1000)))}</span>}{live.kind !== 'live' && <span className="dep-reason">{reason}</span>}</p>}
+      {live && <EvidenceLine t={t} now={now} observedAt={observedAt} live={live} reason={reason} gateUnknown={gate?.status === 'unknown'} id={reasonId} />}
     </li>;
   };
   const header = <>
@@ -1291,6 +1291,21 @@ function GatesScreen({ ctx, favorites, count, onGuide, onDeparture }: { ctx: Ctx
     </section>)}
   </section>
   </>;
+}
+
+/** The row's live line. An unconfirmed gate joins its first line, so the two never stack. */
+function EvidenceLine({ t, now, observedAt, live, reason, gateUnknown, id }: {
+  t: Strings; now: number; observedAt?: number; live: DepartureEvidence; reason?: string; gateUnknown: boolean; id: string;
+}) {
+  const source = observedAt !== undefined ? t.live.rows.sourceAge(Math.max(0, Math.floor((now - observedAt) / 1000)))
+    : live.reportedAt !== undefined ? t.live.rows.reportAge(Math.max(0, Math.floor((now - live.reportedAt) / 1000))) : undefined;
+  const why = live.kind !== 'live' ? reason : undefined;
+  const lead = gateUnknown ? <><span className="dep-gate" data-status="unknown">{t.gateUnknown}</span> · </> : null;
+  return <p id={id} className="dep-evidence">
+    {source !== undefined && <span className="dep-source">{lead}{source}</span>}
+    {why !== undefined && <span className="dep-reason">{source === undefined && lead}{why}</span>}
+    {source === undefined && why === undefined && lead && <span className="dep-reason"><span className="dep-gate" data-status="unknown">{t.gateUnknown}</span></span>}
+  </p>;
 }
 
 function homeArrivalReason(ctx: Ctx, dep: Departure, evidence: DepartureEvidence): string {
