@@ -53,6 +53,9 @@ const HELD_MAX_BYTES = 24 * 1_048_576;
 // spend the operation budget on calls that cannot succeed. So a poll tries at most this many and stops at the first failure,
 // and a failed one moves to the back so one bad original never blocks the rest (Neon on #390). 8 a poll drains about 960 an hour.
 export const RECOVER_PER_POLL = 8;
+// After a failed recovery the next tries wait 30 seconds, doubling to at most 8 minutes, so a long R2 outage does not
+// spend one failed get a poll for hours. Any original or manifest that saves resets the wait (Neon Dec03 c on #392).
+export const RECOVER_WAIT_MIN_MS = 30_000, RECOVER_WAIT_MAX_MS = 8 * 60_000;
 interface Ledger { hour: string; feeds: Partial<Record<RawFeed, Counts>>; events?: Partial<Record<RawFeed, Record<string, number>>> }
 export interface RawArchiveState {
   v: 1; credit: { bytes: number; a: number; b: number; writes: number; day: string };
@@ -161,6 +164,10 @@ export class RawArchive {
    *  responses, so a restart loses them and those originals are counted missing as before. */
   private held = new Map<string, { gzip: Uint8Array<ArrayBuffer>; gzipSum: ArrayBuffer }>();
   private heldBytes = 0;
+  /** Memory only: a restart tries recovery at once, which is the right first step after a restart anyway. */
+  private recoverWait = 0;
+  private recoverAfter = -Infinity;
+  private recovered() { this.recoverWait = 0; this.recoverAfter = -Infinity; }
   private hold(key: string, gzip: Uint8Array<ArrayBuffer>, gzipSum: ArrayBuffer) {
     if (this.held.has(key) || this.heldBytes + gzip.byteLength > HELD_MAX_BYTES) return;
     this.held.set(key, { gzip, gzipSum }); this.heldBytes += gzip.byteLength;
@@ -223,7 +230,7 @@ export class RawArchive {
    *  minutes). The conditional create makes a retry safe when the first put landed but answered late. */
   private async putOriginal(key: string, gzip: Uint8Array<ArrayBuffer>, gzipSum: ArrayBuffer, now: number) {
     // A failure counts once, in the caller's catch, whether or not the retry runs.
-    try { await this.put(key, gzip, 'application/gzip', gzipSum); return; } catch (error) {
+    try { await this.put(key, gzip, 'application/gzip', gzipSum); this.recovered(); return; } catch (error) {
       this.noteError('first-try', error, now);
       if (!this.credit(0, 1, 1, now)) throw error;
     }
@@ -231,6 +238,7 @@ export class RawArchive {
     // (Codex and CodeRabbit, #357). A failed save stops the retry and counts as this item's failure.
     await this.checkpoint();
     await this.put(key, gzip, 'application/gzip', gzipSum);
+    this.recovered();
     this.state.retrySaved = (this.state.retrySaved ?? 0) + 1;
   }
   private async verify(key: string, size: number, sha256: string) {
@@ -365,23 +373,31 @@ export class RawArchive {
     }
     // Recovery runs first and buys no new bytes: each original's manifest was reserved when it
     // was prepared, so a full raw byte budget can never strand a receipt without its manifest.
-    const recovering = this.state.pending.slice(0, RECOVER_PER_POLL);
+    const recovering = now < this.recoverAfter ? [] : this.state.pending.slice(0, RECOVER_PER_POLL);
     if (recovering.length) {
       // Each item costs one read of the original (B), one manifest put (A) and its readback (B); an original
       // whose bytes are kept may also need its own put (A) and readback (B).
-      const kept = recovering.filter(item => this.held.has(item.key)).length;
-      if (!this.credit(0, recovering.length + kept, 2 * recovering.length + kept, now)) return;
+      const cost = (item: Pending) => { const kept = this.held.has(item.key) ? 1 : 0; return { a: 1 + kept, b: 2 + kept }; };
+      const total = recovering.reduce((t, item) => { const c = cost(item); return { a: t.a + c.a, b: t.b + c.b }; }, { a: 0, b: 0 });
+      if (!this.credit(0, total.a, total.b, now)) return;
       await this.checkpoint();
-      for (const item of recovering) {
+      for (const [i, item] of recovering.entries()) {
         try {
           // An original whose upload failed is uploaded again from its kept bytes; a failure keeps it pending.
           const object = await bounded(this.bucket.get(item.key)) ?? await this.restore(item);
           if (!object) { this.state.missing++; this.state.pending = this.state.pending.filter(p => p !== item); continue; }
           await this.verifyObject(object, item.manifest.gzipBytes, item.manifest.gzipSHA256);
           await this.put(item.key + '.manifest.json', encode(JSON.stringify(item.manifest)), 'application/json');
-          this.acknowledge(item); this.release(item.key);
+          this.acknowledge(item); this.release(item.key); this.recovered();
         } catch (error) {
           this.state.failures++; this.noteError('recover', error, now);
+          // The originals not tried give their credit back, so one failure costs one item's credit, not the batch's
+          // (Neon Dec03 c on #392). Memory only until the next checkpoint: a restart before it keeps the larger,
+          // safe debit. Their kept bytes are unchanged, so cost() still matches what was reserved.
+          const c = this.state.credit;
+          for (const left of recovering.slice(i + 1)) { const back = cost(left); c.a += back.a; c.b += back.b; }
+          this.recoverWait = Math.min(RECOVER_WAIT_MAX_MS, Math.max(RECOVER_WAIT_MIN_MS, this.recoverWait * 2));
+          this.recoverAfter = now + this.recoverWait;
           const stuck = this.state.stuck ??= [];
           this.state.pending = this.state.pending.filter(p => p !== item);
           if (now - item.manifest.receivedAt > STUCK_MS && stuck.length < STUCK_KEPT) {
