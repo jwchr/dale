@@ -1,5 +1,5 @@
 import { departureEvidence, departureKey, parseDepartureBatch, type DepartureBatch, type DepartureReport } from '../domain/liveDepartures';
-import { nyNowDepartureKey, nyNowLiveBatches, ROAD_BATCH_SIZE, type Coordinates, type NyNowDeparture, type RoadAnswer, type RoadStop } from '../domain/nyNow';
+import { nyNowDepartureKey, nyNowLiveBatches, ROAD_BATCH_SIZE, ROAD_PHONE_TIMEOUT, type Coordinates, type NyNowDeparture, type RoadAnswer, type RoadStop } from '../domain/nyNow';
 import type { Dataset } from '../domain/types';
 import { localYmd } from '../domain/time';
 
@@ -7,6 +7,7 @@ export const NY_HOME_KEY = 'dale.nynow.home';
 export const NY_ROADS_KEY = 'dale.nynow.roads';
 const HOME_AGE = 30 * 86_400_000;
 const CLOCK_SKEW = 5 * 60_000;
+const NEXT_DAY_LIVE = 4 * 60 * 60_000;
 const isNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
 
 type Store = Pick<Storage, 'getItem' | 'setItem'> | undefined;
@@ -67,7 +68,7 @@ export async function loadNyRoads({ api, origin, stops, home, store, signal, now
       const batch = stops.slice(index, index + ROAD_BATCH_SIZE).map(({ id, lat, lon }) => ({ id, lat, lon }));
       const body = JSON.stringify({ origin: { lat: origin.lat, lon: origin.lon }, stops: batch });
       if (new TextEncoder().encode(body).byteLength > 8192) throw new Error('road_times_size');
-      const batchSignal = AbortSignal.any([signal, AbortSignal.timeout(8000)]);
+      const batchSignal = AbortSignal.any([signal, AbortSignal.timeout(ROAD_PHONE_TIMEOUT)]);
       const response = await fetchImpl(new URL('/v1/road-times', api), {
         method: 'POST', body, headers: { 'content-type': 'application/json' }, signal: batchSignal,
         cache: 'no-store', credentials: 'omit', redirect: 'error',
@@ -95,8 +96,11 @@ export type LiveRun = {
 
 export async function loadNyLive(ds: Dataset, candidates: readonly NyNowDeparture[], api: string, now: () => number,
   signal: AbortSignal, fetchImpl: typeof fetch = fetch): Promise<LiveRun> {
-  const serviceDate = localYmd(now(), ds.meta.timezone);
-  const batches = nyNowLiveBatches(candidates.filter(c => c.dep.serviceDate <= serviceDate));
+  // Ask only for buses that can have live data now: today's service or earlier, plus a next-day trip
+  // that leaves within the next 4 hours (after-midnight buses, and the spring-forward eve, where a
+  // next-day trip timed before 01:00 leaves before midnight). Buses on a later day stay scheduled.
+  const at = now(), serviceDate = localYmd(at, ds.meta.timezone);
+  const batches = nyNowLiveBatches(candidates.filter(c => c.dep.serviceDate <= serviceDate || c.dep.departs - at <= NEXT_DAY_LIVE));
   const answers: LiveRun['answers'] = new Map();
   const failedTrips = new Set<string>();
   for (const rows of batches) {

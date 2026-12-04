@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { RoutingGate, UPSTREAM_PER_DAY, UPSTREAM_PER_HOUR, type RoutingEnv } from '../../worker/road-times';
 import { createRouter } from '../../worker/service';
+import { ROAD_PHONE_TIMEOUT, ROAD_WORKER_DEADLINE } from '../../src/domain/nyNow';
 import { NY_NOW, NY_ORIGIN, nyDataset, roadStop } from '../helpers/nyNow';
 
 const origin = 'https://jwchr.github.io';
@@ -10,10 +11,19 @@ const requestBody = { origin: NY_ORIGIN, stops: [roadStop(1), roadStop(2), roadS
 const good = (durations: (number | null)[], distances?: (number | null)[]) => Response.json({ code: 'Ok', durations: [durations], distances: distances && [distances] });
 const proxy = () => new Proxy({}, { get: () => { throw new Error('Routing must not access storage or the transit feed'); } });
 const aborted = () => new DOMException('Aborted', 'AbortError');
+// The gate's own storage holds only the FOSSGIS call times, under one key.
+function gateState(saved?: number[]) {
+  const data = new Map<string, number[]>(saved ? [['upstream-calls', saved]] : []);
+  const storage = {
+    get: vi.fn(async (key: string) => { expect(key).toBe('upstream-calls'); return data.get(key); }),
+    put: vi.fn(async (key: string, value: number[]) => { expect(key).toBe('upstream-calls'); data.set(key, [...value]); }),
+  };
+  return { storage, data };
+}
 
 function setup(fetchImpl: typeof fetch, envPatch?: Partial<RoutingEnv>) {
   const config = { ...settings, ...envPatch };
-  const gate = new RoutingGate(proxy(), config, fetchImpl);
+  const gate = new RoutingGate(gateState(), config, fetchImpl);
   const forward = vi.fn((request: Request) => gate.fetch(request));
   const env = { ...config, ROUTING_GATE: { idFromName: vi.fn((name: string) => name), get: () => ({ fetch: forward }) },
     FEED: proxy(), HISTORY_ARCHIVE: proxy(), OTHER_KV: proxy() } as unknown as Parameters<ReturnType<typeof createRouter>['fetch']>[1];
@@ -168,6 +178,22 @@ it('runs car and foot together, rejects the second waiter, and spaces starts by 
   expect(starts).toEqual([['car', 1100], ['foot', 2500], ['car', 3600], ['foot', 4700]]);
 });
 
+it('waits for a slow FOSSGIS answer (about 8 s per call, seen Dec 4) for both calls', async () => {
+  const upstream = vi.fn<typeof fetch>(async (input, init) => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => resolve(String(input).includes('routed-car') ? good([60], [1500]) : good([600])), 8000);
+    init?.signal?.addEventListener('abort', () => { clearTimeout(timer); reject(init.signal?.reason); }, { once: true });
+  }));
+  const { send } = setup(upstream);
+  const answer = send(JSON.stringify({ origin: NY_ORIGIN, stops: [roadStop(1)] }));
+  await vi.advanceTimersByTimeAsync(1100 + 8000 + 1100 + 8000);
+  const response = await answer;
+  expect(response.status).toBe(200);
+  expect(upstream).toHaveBeenCalledTimes(2);
+  expect(((await response.json()) as { stops: { walkMin: number | null }[] }).stops[0]?.walkMin).toBe(10);
+  // The phone waits past the Worker deadline, so it sees the Worker's answer or its 504.
+  expect(ROAD_PHONE_TIMEOUT).toBeGreaterThan(ROAD_WORKER_DEADLINE);
+});
+
 it('returns 504 if a waiter reaches its deadline before it can start a FOSSGIS request', async () => {
   const upstream = vi.fn<typeof fetch>(async (_, init) => new Promise((_, reject) => {
     init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true });
@@ -176,7 +202,7 @@ it('returns 504 if a waiter reaches its deadline before it can start a FOSSGIS r
   const first = send();
   await vi.advanceTimersByTimeAsync(0);
   const second = send();
-  await vi.advanceTimersByTimeAsync(7000);
+  await vi.advanceTimersByTimeAsync(ROAD_WORKER_DEADLINE);
   expect((await first).status).toBe(504);
   expect((await second).status).toBe(504);
   expect(upstream).toHaveBeenCalledTimes(1);
@@ -226,7 +252,7 @@ it.each(['upstream', 'redirect', 'answer', 'throw'])('returns 503 for %s without
 it('fails closed at the hourly and daily FOSSGIS call caps without calling upstream, then reopens', async () => {
   let clock = NY_NOW;
   const upstream = vi.fn<typeof fetch>(async () => good([60], [5000]));
-  const gate = new RoutingGate(proxy(), settings, upstream, () => clock);
+  const gate = new RoutingGate(gateState(), settings, upstream, () => clock);
   const search = async () => {
     clock += 2000;
     const body = JSON.stringify({ origin: NY_ORIGIN, stops: [roadStop(1)], deadline: clock + 7000 });
@@ -252,3 +278,34 @@ it('fails closed at the hourly and daily FOSSGIS call caps without calling upstr
   clock += 24 * 60 * 60_000;
   expect(await search()).toBe(200);
 }, 20_000);
+
+it('keeps the FOSSGIS call caps across a gate restart, and fails closed when its storage fails', async () => {
+  let clock = NY_NOW;
+  const upstream = vi.fn<typeof fetch>(async () => good([60], [5000]));
+  const search = async (gate: RoutingGate) => {
+    clock += 2000;
+    const body = JSON.stringify({ origin: NY_ORIGIN, stops: [roadStop(1)], deadline: clock + 7000 });
+    const answer = gate.fetch(new Request('https://routing-gate.internal/', { method: 'POST', body }));
+    await vi.advanceTimersByTimeAsync(1100);
+    return (await answer).status;
+  };
+  // A search is saved before its FOSSGIS call; a fresh gate (restart) on the same storage counts it.
+  const state = gateState();
+  expect(await search(new RoutingGate(state, settings, upstream, () => clock))).toBe(200);
+  expect(state.data.get('upstream-calls')).toHaveLength(1);
+  const restarted = gateState(Array.from({ length: UPSTREAM_PER_HOUR - 2 }, () => clock - 60_000).concat(state.data.get('upstream-calls')!));
+  expect(await search(new RoutingGate(restarted, settings, upstream, () => clock))).toBe(429);
+  expect(upstream).toHaveBeenCalledTimes(1);
+  // Saved times older than a day no longer count.
+  const old = gateState(Array.from({ length: UPSTREAM_PER_DAY }, () => clock - 25 * 60 * 60_000));
+  expect(await search(new RoutingGate(old, settings, upstream, () => clock))).toBe(200);
+  expect(upstream).toHaveBeenCalledTimes(2);
+  // Storage that cannot be read or written: no FOSSGIS call.
+  const unreadable = gateState();
+  unreadable.storage.get.mockRejectedValue(new Error('storage down'));
+  expect(await search(new RoutingGate(unreadable, settings, upstream, () => clock))).toBe(503);
+  const unwritable = gateState();
+  unwritable.storage.put.mockRejectedValue(new Error('storage down'));
+  expect(await search(new RoutingGate(unwritable, settings, upstream, () => clock))).toBe(503);
+  expect(upstream).toHaveBeenCalledTimes(2);
+});

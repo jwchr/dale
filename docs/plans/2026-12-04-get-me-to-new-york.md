@@ -78,7 +78,7 @@ sign must fit; Spanish "GPS en vivo" included).
   generation are dropped. Home road times are saved on the phone only when every batch of that run
   succeeded, so a partial result never becomes the saved home copy.
 - **Road times, phone side**: the phone posts (`content-type: application/json`) `{ origin: {lat, lon}, stops: [{id, lat, lon}] }` (at
-  most 40 stops, body at most 8 KB) to `POST /v1/road-times` with an 8 s timeout. Stops over 3 road
+  most 40 stops, body at most 8 KB) to `POST /v1/road-times` with a 27 s timeout (2 s past the Worker limit, so the phone gets the Worker's answer or its 504). Stops over 3 road
   miles (car `driveMeters` > 4,828, compared before any rounding) are dropped on the phone.
 - **Road times, Worker side**:
   - CORS: the route sits behind the Worker's existing shared handler, so the browser preflight
@@ -99,7 +99,7 @@ sign must fit; Spanish "GPS en vivo" included).
   - A stop whose car duration or distance is null is dropped. A null walk duration, or a failed foot
     call, gives `walkMin: null`; the car answer still returns.
   - Response 200: `{ askedAt, source: "FOSSGIS OSRM", stops: [{ id, driveMin, driveMeters, driveMiles, walkMin|null }] }`
-    (`driveMeters` exact from OSRM, used for the 3-mile cut; minutes rounded up, `driveMiles` to 0.1 for display only). FOSSGIS error or bad answer → 503; over 7 s total → 504.
+    (`driveMeters` exact from OSRM, used for the 3-mile cut; minutes rounded up, `driveMiles` to 0.1 for display only). FOSSGIS error or bad answer → 503; over 25 s total → 504.
     Error bodies are a fixed code only (`{ error: "routing_unavailable" }`), never coordinates.
   - Every fetch is wrapped; on failure the Worker logs only a fixed code (for example
     `road_times_upstream_503`), never the URL, body or coordinates.
@@ -116,13 +116,18 @@ sign must fit; Spanish "GPS en vivo" included).
   previous one across all Worker copies. The FOSSGIS fetches themselves run inside the Durable Object
   (the Worker passes it the checked request; the DO returns only the parsed minutes and miles), so the
   spacing holds no matter which Worker copy took the request. At most 1 request waits behind the one
-  running; a 2nd waiting request gets 429 at once. Worst case for the waiter, with FOSSGIS answering
-  in up to 1 s per call: about 2.1 s behind the running request, then its own car call, 1.1 s, and its
-  foot call, about 5.3 s, inside the 7 s Worker limit; if its deadline would pass before its turn it
-  gets 504 without calling FOSSGIS. The gate keeps its queue and last-call time in memory only (no storage
-  writes; this timing state holds no rider data, so the no-storage privacy rule is not what decides it).
+  running; a 2nd waiting request gets 429 at once. FOSSGIS answered in 0.3 s to about 8 s per call
+  when checked on Dec 4 (the wait was on their side, before the first byte, even for one stop), so one
+  request (1.1 s spacing, car call, 1.1 s, foot call) can take about 18 s (one real 40-stop batch took 20 s); the Worker limit is 25 s
+  (Dec 4 follow-up: the first 7 s limit, sized for 1 s answers, made road times fail on real calls).
+  A waiter behind a slow request may reach its deadline; if its deadline would pass before its turn it
+  gets 504 without calling FOSSGIS. The gate keeps its queue and last-call time in memory only. It also caps FOSSGIS calls at 240 an
+  hour and 1,000 a day (429 `routing_limit` past that). Those call times (timestamps only, no rider data)
+  are saved in the gate's own Durable Object storage before each FOSSGIS call and read back after a
+  restart, so a restart does not reset the caps; if that storage cannot be read or written, the gate
+  makes no FOSSGIS call and answers 503 (Dec 4 follow-up to the review finding that the caps reset).
   Cloudflare can restart a Durable Object, which loses that memory, so a fresh gate (no last-call time
-  known) waits 1.1 s before its first call (worst case for a waiter then about 6.4 s, still inside 7 s).
+  known) waits 1.1 s before its first call.
   The 1.1 s spacing is therefore guaranteed within one gate instance and across an ordinary restart; it
   is not guaranteed in Cloudflare's rare case of two instances briefly overlapping during a restart, where
   at most one pair of calls could fall closer than 1.1 s. FOSSGIS's own limit (about 1 request a second)

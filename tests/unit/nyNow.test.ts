@@ -268,6 +268,22 @@ it('requests no lookback for Leave at 3 hours ahead or live feed for a future se
   expect(request).toHaveBeenCalledTimes(1);
 });
 
+it('asks live for a next-day bus leaving within 4 hours: after midnight, and on the spring-forward eve', async () => {
+  const asked = async (ds: ReturnType<typeof withTrips>, at: number, window = nyNowWindow('now', at)!) => {
+    expect(departures(ds, window).length).toBeGreaterThan(0);
+    const request = vi.fn(async (url: URL | RequestInfo) => Response.json(nyPacket(ds, jsonQueries(url))));
+    await loadNyLive(ds, departures(ds, window), NY_API, () => at, signal(), request);
+    return request.mock.calls.flatMap(([url]) => jsonQueries(url)).map(q => q.tripId + '@' + q.serviceDate);
+  };
+  // 00:30 next service day, asked at 11:00 pm (16 hours after the 7:00 am test clock).
+  const late = withTrips(nyTrip('late', [-390, -380]));
+  expect(await asked(late, nyAt(16 * 60))).toContain('late@20261205');
+  // Spring-forward day 2027-03-14: its 00:30 trip leaves at 11:30 pm EST on 2027-03-13 (noon-minus-12h rule).
+  expect(await asked(late, Date.parse('2027-03-14T04:00:00Z'))).toContain('late@20270314');
+  // A next-day bus more than 4 hours away stays scheduled: Leave at midnight, asked at 7:00 pm.
+  expect(await asked(late, nyAt(12 * 60), nyNowWindow('leave', nyAt(12 * 60), nyAt(17 * 60))!)).toEqual([]);
+});
+
 it('packs 50 per live batch without splitting ordinary trips and merges a later cancellation and new boarding time', async () => {
   const ds = withTrips(...Array.from({ length: 28 }, (_, i) => nyTrip('row-' + i, [40 + i, 48 + i, 90 + i])));
   const rows = departures(ds);

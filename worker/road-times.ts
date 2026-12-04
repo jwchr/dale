@@ -1,5 +1,5 @@
 import pkg from '../package.json' with { type: 'json' };
-import { ROAD_BATCH_SIZE, type Coordinates, type RoadAnswer, type RoadStop, type RoadTime } from '../src/domain/nyNow';
+import { ROAD_BATCH_SIZE, ROAD_WORKER_DEADLINE, type Coordinates, type RoadAnswer, type RoadStop, type RoadTime } from '../src/domain/nyNow';
 
 export const ROAD_PATH = '/v1/road-times';
 const DALE_ORIGIN = 'https://jwchr.github.io';
@@ -7,14 +7,17 @@ const DALE_URL = DALE_ORIGIN + '/dale/';
 const MAX_BYTES = 8192;
 const WALK_METERS = 2414;
 const SPACING = 1100;
-const DEADLINE = 7000;
+const DEADLINE = ROAD_WORKER_DEADLINE;
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
-// Whole-Worker caps on FOSSGIS calls, held in memory (no storage). A household search makes at most 4.
+// Whole-Worker caps on FOSSGIS calls. The gate keeps its call times (timestamps only, no rider data) in its
+// own Durable Object storage so a restart does not reset them. A household search makes at most 4.
 export const UPSTREAM_PER_HOUR = 240;
 export const UPSTREAM_PER_DAY = 1000;
 
 type Trip = { origin: Coordinates; stops: RoadStop[] };
+const CALLS_KEY = 'upstream-calls';
+export type GateStorage = { get(key: string): Promise<unknown>; put(key: string, value: number[]): Promise<void> };
 type RoutingSettings = { ROUTING_BASE_URL?: string; ROUTING_CONTACT?: string };
 export interface RoutingEnv extends RoutingSettings {
   ROUTING_GATE?: { idFromName(name: string): unknown; get(id: unknown): { fetch(request: Request): Promise<Response> } };
@@ -123,15 +126,16 @@ function tableRow(value: unknown, count: number): Row {
   throw new UpstreamError('road_times_upstream_bad_answer');
 }
 
-// No storage access. A caller holds the gate until both of its upstream calls have settled.
+// Storage holds only the FOSSGIS call times for the caps. A caller holds the gate until both of its upstream calls have settled.
 export class RoutingGate {
   private running = false;
   private waiting?: () => void;
   private lastCallStart?: number;
   private lastCallEnd = 0;
   private calls: number[] = [];
+  private loaded = false;
 
-  constructor(_state: unknown, private readonly env: RoutingSettings, private readonly fetchImpl: typeof fetch = fetch, private readonly clock = Date.now) {}
+  constructor(private readonly state: { storage: GateStorage }, private readonly env: RoutingSettings, private readonly fetchImpl: typeof fetch = fetch, private readonly clock = Date.now) {}
 
   async fetch(request: Request): Promise<Response> {
     // Private binding. The public Worker constructs this body from an allowlist.
@@ -154,6 +158,17 @@ export class RoutingGate {
     try {
       if (signal.aborted || this.clock() >= deadline) return stopped();
       // Fail closed before any upstream call when a search could pass either cap.
+      if (!this.loaded) {
+        // After a restart, read the saved call times before any upstream call; fail closed if storage cannot be read.
+        try {
+          const saved = await this.state.storage.get(CALLS_KEY);
+          this.calls = [...(Array.isArray(saved) ? saved.filter((n): n is number => Number.isFinite(n)) : []), ...this.calls];
+          this.loaded = true;
+        } catch {
+          console.warn('road_times_cap_store');
+          return error(503);
+        }
+      }
       const at = this.clock();
       this.calls = this.calls.filter(time => time > at - 24 * HOUR);
       const lastHour = this.calls.filter(time => time > at - HOUR).length;
@@ -219,6 +234,9 @@ export class RoutingGate {
       if (this.clock() >= deadline) throw new DOMException('Routing deadline', 'TimeoutError');
       this.lastCallStart = this.clock();
       this.calls.push(this.lastCallStart);
+      // Save the call before making it, so a restart right after still counts it.
+      try { await this.state.storage.put(CALLS_KEY, this.calls); } catch { throw new UpstreamError('road_times_cap_store'); }
+      signal.throwIfAborted();
       try {
         const response = await this.fetchImpl(url, { headers, signal, redirect: 'manual', cache: 'no-store' });
         if (!response.ok) {

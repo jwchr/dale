@@ -23,7 +23,7 @@ const fake = (async (url: RequestInfo | URL, init?: RequestInit) => {
 }) as typeof fetch;
 export class BusFeed extends createFeedClass(ds, fake, () => now) {}
 export class RoutingGate extends Gate {
-  constructor(state: unknown, env: ConstructorParameters<typeof Gate>[1]) {
+  constructor(state: ConstructorParameters<typeof Gate>[0], env: ConstructorParameters<typeof Gate>[1]) {
     super(state, env, async (url) => {
       const target = new URL(String(url));
       if (target.hostname !== 'routing.example.test') throw new Error('Unexpected routing host');
