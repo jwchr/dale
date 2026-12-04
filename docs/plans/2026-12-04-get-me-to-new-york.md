@@ -35,7 +35,11 @@ leaves the phone, a new Worker route and a Worker deploy.
    check inline.
    - **One change from v11, for honesty**: when the boarding time is live but the Port Authority time
      is only scheduled (the feed gives no prediction that far), the Port Authority row gets a small
-     "scheduled" / "programado" word. All-live and all-scheduled cards look exactly like v11.
+     "scheduled" / "programado" word. The reverse case gets the same treatment: when only the Port
+     Authority arrival is predicted (evidence kind `no-prediction` with `arrival` set and no
+     `boarding`), the boarding row ("Bus arrives at X") keeps the scheduled time with the small
+     "scheduled" word and the Port Authority row shows the live time with no word. Each clock is
+     qualified on its own (D54). All-live and all-scheduled cards look exactly like v11.
    - Walk time is left out of the drive line when unknown (never "0 min"). Walk is asked only for
      stops within 1.5 road miles.
 6. **Footnote**: "Road times: typical traffic, not live. Data © OpenStreetMap contributors (ODbL),
@@ -165,7 +169,10 @@ sign must fit; Spanish "GPS en vivo" included).
   checks), with that position's age. Kind `live` without `gpsObservedAt` (a fresh boarding prediction,
   no vehicle position) still uses its live boarding time, shows no Live GPS button, and shows the
   source and age line above instead of "Scheduled", so a live time is never labeled scheduled. A `live` result with no arrival prediction keeps the scheduled
-  Port Authority time and its "scheduled" word. `stale` and `unavailable` reuse the existing home-screen
+  Port Authority time and its "scheduled" word. A `no-prediction` result with a live `arrival` and no
+  `boarding` keeps the scheduled boarding time (with its "scheduled" word), uses the live Port
+  Authority arrival in the formulas, and shows that arrival prediction's source and age line; the
+  Live GPS button still needs `gpsObservedAt`. `stale` and `unavailable` reuse the existing home-screen
   wording. Never invented; unknown is allowed.
 - **When routing fails** (FOSSGIS down, 429, 503, 504, timeout, bad answer): banner "Road times
   unavailable", never straight-line miles. With a saved home copy (even expired), use it with its date.
@@ -182,7 +189,7 @@ sign must fit; Spanish "GPS en vivo" included).
 - Unit (`tests/unit/nyNow.test.ts`): candidates (pickup only, before PABT, prefilter edge, more than 40
   qualifying stops keeps every line), ranking in all three modes, the formulas above, the 2-minute
   margin, one card per bus with the tie rule, road-mile 3-mile cut on `driveMeters` (4,800 kept; 4,890, which rounds to 3.0 miles, dropped), Where I am never reuses an earlier fix's road times, live boarding after a scheduled arrival (arrival unknown, no Total, placed last, left out of Arrive by, also in the fallback), Leave at 1:30 asked during the second 1 am hour rolls to tomorrow, a bus scheduled 11:55 pm and predicted 12:15 am is found by a 12:05 am Now search (lookback) while a lookback bus with no live time is not, more than 50 live requests split into batches with a cancellation and a changed boarding time in a later batch both applied, mode and time switches and live ticks post no new road-times request, each left-out evidence
-  kind, mixed evidence (live boarding, scheduled PABT), a trip after midnight from the previous service
+  kind, mixed evidence both ways (live boarding with scheduled PABT; scheduled boarding with live PABT from a `no-prediction` result, each clock labeled on its own), a trip after midnight from the previous service
   day, a Now search at 11:00 pm that finds a 12:30 am bus (window crosses midnight), a Leave at or Arrive by time that rolls over to tomorrow, a Leave at time of 2:45 am on the spring-forward day (exactly 3:45 am EDT) and 1:30 am on the fall-back day (the first, EDT), failure fallback (no Total time, order in each mode, Where I am never uses the saved home copy).
 - Worker (`tests/worker/roadTimes.test.ts`): CORS preflight 204 and the allow-origin header on 200, 4xx and 5xx; 403 with no Origin; 400 (NaN, outside the box, 0 or 41 stops, duplicate id),
   403 wrong origin, 405 GET, 413 over 8 KB, 429 per-IP and a 2nd waiter at the gate; FOSSGIS fetches made from the Durable Object; OSRM URL has lon,lat order,
