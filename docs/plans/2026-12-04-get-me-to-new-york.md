@@ -124,7 +124,9 @@ sign must fit; Spanish "GPS en vivo" included).
   - Departures come from the existing `departuresOn`, which already merges the previous service day's
     trips past 24:00 and the next day. It is called with the service date of the window's start
     (`localYmd(start)`) and, when the window ends on a later calendar day, also with that day
-    (`localYmd(end)`); results are merged and de-duplicated by `tripInstanceId`. Like
+    (`localYmd(end)`); results are merged and de-duplicated by `tripInstanceId` plus boarding stop
+    index, so each stop of one bus stays its own candidate. Collapsing to one card per bus happens
+    only after live evidence and road times are applied to every stop. Like
     `src/domain/upcoming.ts`, candidates also include a bounded two-hour lookback (scheduled
     departures from start − 2 h, querying the previous calendar date too when that crosses midnight),
     only when the window start is less than 2 hours from now (Now mode, or a Leave at / Arrive by
@@ -165,9 +167,10 @@ sign must fit; Spanish "GPS en vivo" included).
   bus) into batches of at most 50, sent one after another on each 30 s refresh, and merges the answers
   before stop selection, exclusions and ranking. Batches are packed by `tripInstanceId`: all requests
   for one bus always go in the same batch (a bus has only a few candidate stops inside 3 road miles,
-  far under 50), so a bus's evidence is never half answered. Cancelled and passed exclusions are
-  applied per trip across all of its stops: if any stop's evidence says the trip is cancelled, the
-  whole bus is left out. A batch that fails leaves only its own buses scheduled. No request is cut.
+  far under 50), so a bus's evidence is never half answered. A cancellation applies to the whole
+  trip: if any stop's evidence says the trip is cancelled, the whole bus is left out. "Passed" stays
+  local to its own boarding stop (it only means the bus already left that stop): that stop is dropped
+  and the bus is still offered at a later candidate stop it has not reached, if that one is catchable. A batch that fails leaves only its own buses scheduled. No request is cut.
   Each refresh run carries a generation number and its own AbortController, like the existing
   `useLiveDepartures` (`src/ui/useLiveDepartures.ts`): a new 30 s tick never starts while the last
   run is still going (it is skipped), and switching mode, time, line filter, Drive from, or a new
@@ -198,7 +201,7 @@ sign must fit; Spanish "GPS en vivo" included).
 ## Tests
 - Unit (`tests/unit/nyNow.test.ts`): candidates (pickup only, before PABT, prefilter edge, more than 40
   qualifying stops keeps every line), ranking in all three modes, the formulas above, the 2-minute
-  margin, one card per bus with the tie rule, road-mile 3-mile cut on `driveMeters` (4,800 kept; 4,890, which rounds to 3.0 miles, dropped), Where I am never reuses an earlier fix's road times, live boarding after a scheduled arrival (arrival unknown, no Total, placed last, left out of Arrive by, also in the fallback), Leave at 1:30 asked during the second 1 am hour rolls to tomorrow, a bus scheduled 11:55 pm and predicted 12:15 am is found by a 12:05 am Now search (lookback) while a lookback bus with no live time is not, more than 50 live requests split into batches with a cancellation and a changed boarding time in a later batch both applied, all stops of one bus in the same batch, a bus cancelled at one stop left out even when another of its stops has no answer, one failed batch leaving only its own buses scheduled, a slow refresh that skips the next tick, a mode switch mid-loop whose late answers are dropped (old generation), a Leave at window 3 hours ahead with no lookback requests, mode and time switches and live ticks post no new road-times request, each left-out evidence
+  margin, one card per bus with the tie rule, road-mile 3-mile cut on `driveMeters` (4,800 kept; 4,890, which rounds to 3.0 miles, dropped), Where I am never reuses an earlier fix's road times, live boarding after a scheduled arrival (arrival unknown, no Total, placed last, left out of Arrive by, also in the fallback), Leave at 1:30 asked during the second 1 am hour rolls to tomorrow, a bus scheduled 11:55 pm and predicted 12:15 am is found by a 12:05 am Now search (lookback) while a lookback bus with no live time is not, more than 50 live requests split into batches with a cancellation and a changed boarding time in a later batch both applied, all stops of one bus in the same batch, a bus cancelled at one stop left out even when another of its stops has no answer, a bus passed at an upstream stop still offered at a catchable downstream stop, two stops of one bus from different date queries both kept until the one-card-per-bus step, one failed batch leaving only its own buses scheduled, a slow refresh that skips the next tick, a mode switch mid-loop whose late answers are dropped (old generation), a Leave at window 3 hours ahead with no lookback requests, mode and time switches and live ticks post no new road-times request, each left-out evidence
   kind, mixed evidence both ways (live boarding with scheduled PABT; scheduled boarding with live PABT from a `no-prediction` result, each clock labeled on its own), a trip after midnight from the previous service
   day, a Now search at 11:00 pm that finds a 12:30 am bus (window crosses midnight), a Leave at or Arrive by time that rolls over to tomorrow, a Leave at time of 2:45 am on the spring-forward day (exactly 3:45 am EDT) and 1:30 am on the fall-back day (the first, EDT), failure fallback (no Total time, order in each mode, Where I am never uses the saved home copy).
 - Worker (`tests/worker/roadTimes.test.ts`): CORS preflight 204 and the allow-origin header on 200, 4xx and 5xx; 403 with no Origin; 400 (NaN, outside the box, 0 or 41 stops, duplicate id),
