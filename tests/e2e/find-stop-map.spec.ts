@@ -72,6 +72,28 @@ for (const lang of ['en', 'es'] as const) {
     await nearby.locator('.results .stop-choice').first().click();
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Maple Ave & Main St (to NYC)');
   });
+
+  test(`if the map's code cannot load, the note shows and the list stays (${lang})`, async ({ page }) => {
+    const t = strings[lang];
+    await page.route(/\/NearMap-[^/]*\.js$/, r => r.abort());
+    await openFindStop(page, lang);
+    const nearby = page.locator('.near-me');
+    await expect(nearby.getByRole('note')).toHaveText(t.nearMe.mapFailed);
+    await expect(nearby.locator('.results li')).toHaveCount(1);
+    await expect(nearby.locator('.results li[data-n]')).toHaveCount(0);
+  });
+
+  test(`tapping Stops near me during a search clears it and shows nearby stops (${lang})`, async ({ page }) => {
+    const t = strings[lang];
+    await openFindStop(page, lang);
+    const nearby = page.locator('.near-me');
+    await expect(nearby.locator('.results li')).toHaveCount(1);
+    await page.locator('#stop-search').fill('Maple');
+    await expect(nearby.locator('.results')).toHaveCount(0);
+    await nearby.getByRole('button', { name: t.nearMe.button, exact: true }).click();
+    await expect(page.locator('#stop-search')).toHaveValue('');
+    await expect(nearby.locator('.results li')).toHaveCount(1);
+  });
 }
 
 test('no map until there is a location', async ({ page, context }) => {

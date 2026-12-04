@@ -1408,7 +1408,7 @@ function Search({ ctx, onSave, nearMe }: { ctx: Ctx; onSave: (f: Favorite) => vo
   const search = <section className="find-stop-towns" hidden={!!stop}>
     <h1 ref={heading} tabIndex={-1}>{city === undefined ? t.findStop : <>{t.findStop}: <SignText text={cityLabel(city)} /></>}</h1>
     {city !== undefined && <button type="button" className="link" onClick={() => { setCity(undefined); setQ(''); }}>{t.cityPicker.changeCity}</button>}
-<NearMe ds={ds} t={t} onPick={pick} visible={nearMeVisible} autoAsk={!!nearMe || located} filter={goesBound} leading={boundChoice} collapsed={!nearMeVisible} />
+<NearMe ds={ds} t={t} onPick={pick} visible={nearMeVisible} autoAsk={!!nearMe || located} filter={goesBound} leading={boundChoice} collapsed={!nearMeVisible} onExpand={() => { setCity(undefined); setQ(''); }} />
     <search aria-label={t.findStop}>
       <label htmlFor="stop-search">{city === undefined ? t.findStop : t.cityPicker.searchStop}</label>
       <input id="stop-search" name="stop-search" className="search" type="search" value={q} placeholder={t.searchPlaceholder} autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} enterKeyHint="search" onChange={e => setQ(e.currentTarget.value)} />

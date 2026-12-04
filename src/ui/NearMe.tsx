@@ -1,10 +1,18 @@
 // "Stops near me" (issue #31): opt-in, one position from the device, used locally to list nearby
 // stops and then dropped. Never stored, logged or sent. The rider picks the stop; the direction guard
 // and the printed fare zones still decide the rest. Explains when stops have no coordinates.
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Component, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { mapIsDark } from './SkinBackdrop';
 
 const NearMap = lazy(() => import('./NearMap'));
+
+/** If the map's code cannot load (offline, bad deploy), show the map's failure note and keep the list. */
+class MapGuard extends Component<{ fallback: ReactNode; onFail: () => void; children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  componentDidCatch() { this.props.onFail(); }
+  render() { return this.state.failed ? this.props.fallback : this.props.children; }
+}
 import { hasStopLocations, nearbyStops } from '../domain/direction';
 import type { Dataset, Stop } from '../domain/types';
 import { StopChoice } from './StopChoice';
@@ -26,7 +34,8 @@ type State =
 
 /** `autoAsk`: the rider already tapped "Use my location" on home, so ask once on opening instead of a second tap. */
 /** `filter`: only stops going the rider's chosen way (Find a stop's direction choice). */
-export function NearMe({ ds, t, onPick, autoAsk, visible, filter, leading, collapsed }: { ds: Dataset; t: Strings; onPick: (s: Stop) => void; autoAsk?: boolean; visible: boolean; filter?: (s: Stop) => boolean; leading?: ReactNode; collapsed?: boolean }) {
+/** `onExpand`: while a search or town hides the nearby list, tapping the button clears it so the result shows. */
+export function NearMe({ ds, t, onPick, autoAsk, visible, filter, leading, collapsed, onExpand }: { ds: Dataset; t: Strings; onPick: (s: Stop) => void; autoAsk?: boolean; visible: boolean; filter?: (s: Stop) => boolean; leading?: ReactNode; collapsed?: boolean; onExpand?: () => void }) {
   const n = t.nearMe;
   const [state, setState] = useState<State>({ status: 'idle' });
   const [mapFailed, setMapFailed] = useState(false);
@@ -130,7 +139,7 @@ export function NearMe({ ds, t, onPick, autoAsk, visible, filter, leading, colla
     <div className="near-me">
       {autoAsk && !collapsed && <h2 ref={heading} tabIndex={-1} className={leading ? 'sr-only' : undefined}>{n.button}</h2>}
       {/* Jeff, Dec 4: no dead space; on Find a stop the direction choice and this button share one row. */}
-      <div className={leading ? 'near-me-row' : undefined}>{leading}<button className={leading ? 'chip' : undefined} onClick={ask} disabled={state.status === 'asking'}>{n.button}</button></div>
+      <div className={leading ? 'near-me-row' : undefined}>{leading}<button className={leading ? 'chip' : undefined} onClick={() => { if (collapsed) onExpand?.(); ask(); }} disabled={state.status === 'asking'}>{n.button}</button></div>
       {!collapsed && <>
       {!showMap && <p className="muted small">{n.explain}</p>}
       <div role="status">
@@ -147,7 +156,7 @@ export function NearMe({ ds, t, onPick, autoAsk, visible, filter, leading, colla
       </div>
       {['denied', 'failed', 'timeout'].includes(state.status) && <details className="small"><summary>{n.help}</summary><p>{n.helpText}</p></details>}
       {showMap && state.status === 'done' && <>
-        <Suspense fallback={<div className="route-map near-map" />}><NearMap you={state.you} stops={shown.map(r => ({ id: r.stop.id, lat: r.stop.lat!, lon: r.stop.lon! }))} dark={!!mapIsDark()} label={n.mapLabel} failedText={n.mapFailed} onPin={jump} onFail={() => setMapFailed(true)} /></Suspense>
+        <MapGuard fallback={<p className="warn small" role="note">{n.mapFailed}</p>} onFail={() => setMapFailed(true)}><Suspense fallback={<div className="route-map near-map" />}><NearMap you={state.you} stops={shown.map(r => ({ id: r.stop.id, lat: r.stop.lat!, lon: r.stop.lon! }))} dark={!!mapIsDark()} label={n.mapLabel} failedText={n.mapFailed} onPin={jump} onFail={() => setMapFailed(true)} /></Suspense></MapGuard>
       </>}
       {state.status === 'done' && shown.length > 0 && (
         <ul className={numbered ? 'results numbered' : 'results'}>
