@@ -23,11 +23,14 @@ leaves the phone, a new Worker route and a Worker deploy.
    glowing "Live GPS" button with its age ("Live GPS · 40 s") to the right of the sign when the
    evidence has a fresh vehicle position; a live boarding prediction without one shows the home
    board's existing source and age line instead ("Prediction by NJ Transit 40s ago" / "Predicción de
-   NJ Transit hace 40s", `t.live.rows.sourceAge`); otherwise the word "Scheduled"; three flap-tile rows (am/pm one lowercase tile): Leave
+   NJ Transit hace 40s", `t.live.rows.sourceAge`), which drops to its own full-width line under the
+   sign when it does not fit beside it at 390 px (the Spanish line is about 33 characters); otherwise
+   the word "Scheduled"; three flap-tile rows (am/pm one lowercase tile): Leave
    home/Leave now with "0.3mi · 🚗1 min · 🚶6 min" on one line, "Bus arrives at <stop>, <town>",
    "Arrives at Port Authority"; then "Total time: 39 min / 33 min by bus" on one line. The card with
    the shortest Total time gets a red "Fastest" tag on the left and a gold outline (ties: earliest
-   Port Authority arrival); in Now mode that is usually the first card, but in Leave at and Arrive by
+   Port Authority arrival, then trip instance id, so the pick is stable); Fastest is computed over the
+   cards shown, after the line checkboxes filter them; in Now mode that is usually the first card, but in Leave at and Arrive by
    it may not be. A card with no Total time never gets it. Tapping Live GPS opens the existing bus
    check inline.
    - **One change from v11, for honesty**: when the boarding time is live but the Port Authority time
@@ -180,7 +183,7 @@ sign must fit; Spanish "GPS en vivo" included).
   coordinates in the body or logs (spy on `console`); nothing written to R2, KV or Durable Object
   storage.
 - e2e (Pixel 7, mocked `/v1/road-times` and live feed): en and es, 390 px, sign and drive line fit,
-  Fastest tag on the shortest Total (also when it is not the first card, in Leave at and Arrive by), every catchable bus listed (more than 15 in the window, none cut), Live GPS with age opens bus check, a live prediction with no vehicle position shows no Live GPS button and shows "Prediction by NJ Transit Ns ago" (es too), never "Scheduled", "scheduled" word on mixed evidence, failure banner
+  Fastest tag on the shortest Total (also when it is not the first card, in Leave at and Arrive by), every catchable bus listed (more than 15 in the window, none cut), Fastest moves when its line is unchecked, a long Spanish source line wraps under the sign without clipping, Live GPS with age opens bus check, a live prediction with no vehicle position shows no Live GPS button and shows "Prediction by NJ Transit Ns ago" (es too), never "Scheduled", "scheduled" word on mixed evidence, failure banner
   and "Travel time unknown" cards, saved home times with date, GPS denied message, `VITE_NY_NOW` unset
   keeps "Other ways".
 - Sensitivity: in a scratch copy, break the 2-minute margin, the 3-mile cut and the lon,lat order once
