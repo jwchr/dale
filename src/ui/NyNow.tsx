@@ -54,7 +54,7 @@ function NyNowCard({ option, fastest, home, town, stop, color, open, onToggle, .
         </div>
         {gpsAt !== undefined
           ? <button type="button" className="ny-gps" aria-expanded={open} onClick={onToggle}><LiveIndicator live />
-            <span>{s.liveGps}<small>· {s.seconds(age(gpsAt))}</small></span></button>
+            <span>{s.liveGps}<small>{s.seconds(age(gpsAt))}</small></span></button>
           : predictionAt === undefined && <span className="ny-scheduled">{s.scheduled}</span>}
       </div>
       {predictionAt !== undefined

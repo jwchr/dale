@@ -33,14 +33,17 @@
   border: 2px solid #2ee87f; background: #0f3a24; border-radius: 22px; color: #c9f7dc;
   box-shadow: 0 0 10px #2ee87f77; padding: .25rem .4rem; font: inherit; font-size: .85rem; font-weight: 700; line-height: 1.15;
 }
-.ny-gps .live-symbol { inline-size: .95em; block-size: .95em; flex: none; }
+.ny-gps .live-symbol { inline-size: 1.2em; block-size: 1.2em; flex: none; margin: 0; stroke-width: 2.6; }
+.ny-card .ny-gps .live-symbol, .ny-card .ny-gps .live-symbol[data-live='true'] { color: #8dffb8; }
 .ny-gps small { display: block; font-size: .73rem; font-weight: 500; }
 .ny-scheduled { color: #d0d6de; border: 1px solid #8795a7; border-radius: 12px; padding: .15rem .45rem; font-size: .76rem; }
 .ny-source, .ny-feed-status, .ny-clock-source, .ny-drive, .ny-unknown { color: #bfc9d6; font-size: .8rem; }
 .ny-source, .ny-feed-status { margin: .3rem 0 0; }
 .ny-step { display: grid; grid-template-columns: minmax(6.1rem, max-content) minmax(0, 1fr); align-items: center; gap: .4rem; margin-block: .45rem; font-size: .85rem; }
 .ny-card .ny-clock { color: #fff; text-transform: none; font-size: 1.1rem; white-space: nowrap; }
-.ny-clock .flap-char { min-inline-size: .64em; padding: 0 .08rem; }
+.ny-clock > span { display: inline-flex; gap: 2px; }
+.ny-clock .flap-char { min-inline-size: 1.05em; padding: 1px 2px; font-family: 'Helvetica Neue', Arial, sans-serif; }
+.ny-clock .flap-char:last-child { min-inline-size: auto; margin-inline-start: 3px; padding-inline: 4px; font-size: .8em; }
 .ny-clock-source, .ny-drive { display: block; }
 .ny-drive { line-height: 1.25; }
 .ny-drive > span { white-space: nowrap; }
