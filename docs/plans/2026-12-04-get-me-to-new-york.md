@@ -47,12 +47,17 @@ sign must fit; Spanish "GPS en vivo" included).
   The prefilter only limits the request; riders never see a straight-line distance. When more than 40
   qualify: sort by straight-line distance, take the nearest 3 per line first, then fill to 40 by
   distance (ties by stop id), so every nearby line keeps a stop.
-- **Road times, phone side**: the phone posts `{ origin: {lat, lon}, stops: [{id, lat, lon}] }` (at
+- **Road times, phone side**: the phone posts (`content-type: application/json`) `{ origin: {lat, lon}, stops: [{id, lat, lon}] }` (at
   most 40 stops, body at most 8 KB) to `POST /v1/road-times` with an 8 s timeout. Stops over 3 road
   miles are dropped on the phone.
 - **Road times, Worker side**:
-  - Checks: method POST (else 405), `Origin` in the existing allow-list (`https://jwchr.github.io`,
-    same check as `worker/service.ts:861`; else 403), body ≤ 8 KB (else 413), every coordinate finite
+  - CORS: the route sits behind the Worker's existing shared handler, so the browser preflight
+    (`OPTIONS`, `worker/service.ts:862`: 204 with `access-control-allow-methods` including POST and
+    `access-control-allow-headers: content-type`) and `access-control-allow-origin:
+    https://jwchr.github.io` plus `vary: Origin` on every reply, errors included, already apply. Tests
+    cover the preflight and the header on a 200 and a 4xx/5xx.
+  - Checks: method POST (else 405), `Origin` present and equal to `https://jwchr.github.io` (stricter
+    than the shared check at `worker/service.ts:861`, which lets a missing Origin through; else 403), body ≤ 8 KB (else 413), every coordinate finite
     and inside lat 39.5–41.5, lon −75.6 to −73.3, 1–40 stops with unique short ids (else 400).
   - Per-IP limit: 6 requests a minute per client IP, counted in memory in the Worker copy only, never
     written or logged (else 429). This route is a stateless exception to the "public shows totals
@@ -78,10 +83,13 @@ sign must fit; Spanish "GPS en vivo" included).
 - **One-per-second gate** (`RoutingGate`, a small Durable Object, one instance, new migration tag
   `v2` with `new_sqlite_classes: ["RoutingGate"]`): a road-times request takes the gate once and
   holds it for both of its calls (car, then foot 1.1 s later), so every call is ≥ 1.1 s after the
-  previous one across all Worker copies. At most 2 requests wait behind the one running; a 3rd waiting
-  request gets 429 at once. Worst case for a waiting request: 2 × (1.1 + 1.1) s of spacing plus its
-  own calls, inside the 7 s Worker limit; if its deadline would pass before its turn it gets 504
-  without calling FOSSGIS. The gate keeps its queue and last-call time in memory only (no storage
+  previous one across all Worker copies. The FOSSGIS fetches themselves run inside the Durable Object
+  (the Worker passes it the checked request; the DO returns only the parsed minutes and miles), so the
+  spacing holds no matter which Worker copy took the request. At most 1 request waits behind the one
+  running; a 2nd waiting request gets 429 at once. Worst case for the waiter, with FOSSGIS answering
+  in up to 1 s per call: about 2.1 s behind the running request, then its own car call, 1.1 s, and its
+  foot call, about 5.3 s, inside the 7 s Worker limit; if its deadline would pass before its turn it
+  gets 504 without calling FOSSGIS. The gate keeps its queue and last-call time in memory only (no storage
   writes). If the phone disconnects, a waiting request leaves the queue without calling FOSSGIS.
 - **Precise location** (Jeff, D93): coordinates are sent as the phone reports them (5 decimals), not
   rounded. Privacy limits instead: only the Worker calls FOSSGIS, so the rider's IP and phone never
@@ -94,13 +102,17 @@ sign must fit; Spanish "GPS en vivo" included).
 - **Saved road times**:
   - Home: after a successful Home search the phone keeps the answer in localStorage keyed by home +
     stop ids, with its date; reused for 30 days, so Home usually sends nothing. During an outage an
-    older copy may still be used, always with its date.
+    older copy may still be used, always with its date. The saved home copy is used only when "Start
+    from" is Home, never for "Where I am".
   - Where I am: kept only for the open tab (sessionStorage) and reused when the new fix is within
     100 m of the saved origin and the stop list is the same.
 - **Time** (all in `ds.meta.timezone`, America/New_York):
   - Departures come from the existing `departuresOn`, which already merges the previous service day's
-    trips past 24:00 and the next day. Window: from the start time up to 4 hours ahead for Now and
-    Leave at; for Arrive by, from now up to the chosen time.
+    trips past 24:00 and the next day. It is called with the service date of the window's start
+    (`localYmd(start)`) and, when the window ends on a later calendar day, also with that day
+    (`localYmd(end)`); results are merged and de-duplicated by `tripInstanceId`. Window: from the start
+    time up to 4 hours ahead for Now and Leave at (start = the chosen time, tomorrow's when it rolled
+    over); for Arrive by, from now up to the chosen time (also tomorrow's when it rolled over).
   - Leave at / Arrive by time box: a time earlier than now means tomorrow. On the spring-forward day a
     time that doesn't exist (2:00–2:59 am) moves to 3:00 am; on the fall-back day a time that happens
     twice means the first one (daylight time). Both go through the existing `zonedWallTime` and get
@@ -125,7 +137,11 @@ sign must fit; Spanish "GPS en vivo" included).
   unavailable", never straight-line miles. With a saved home copy (even expired), use it with its date.
   With none, cards list buses by Port Authority arrival, each marked "Travel time unknown" / "Tiempo de
   viaje desconocido", with no Leave row and no Fastest tag. Each bus still uses one stop, picked by the
-  rule above (latest boarding, ties by stop id).
+  rule above (latest boarding, ties by stop id). These cards show only the "Bus arrives at" and
+  "Arrives at Port Authority" rows and "<N> min by bus"; "Total time" is left out (never 0 or a
+  guess). Order without road times: Now = buses boarding at or after now, earliest Port Authority
+  arrival first; Leave at = boarding at or after the chosen time, earliest boarding first; Arrive by =
+  Port Authority arrival not after the chosen time, latest first.
 - **Backup**: OpenRouteService only if FOSSGIS refuses Dale; it needs a sign-up, so Jeff's yes first.
 
 ## Tests
@@ -133,9 +149,9 @@ sign must fit; Spanish "GPS en vivo" included).
   qualifying stops keeps every line), ranking in all three modes, the formulas above, the 2-minute
   margin, one card per bus with the tie rule, road-mile 3-mile cut (2.9 vs 3.1), each left-out evidence
   kind, mixed evidence (live boarding, scheduled PABT), a trip after midnight from the previous service
-  day, a Leave at time in the spring-forward gap and in the fall-back hour, failure fallback.
-- Worker (`tests/worker/roadTimes.test.ts`): 400 (NaN, outside the box, 0 or 41 stops, duplicate id),
-  403 wrong origin, 405 GET, 413 over 8 KB, 429 per-IP and gate full; OSRM URL has lon,lat order,
+  day, a Leave at or Arrive by time that rolls over to tomorrow, a Leave at time in the spring-forward gap and in the fall-back hour, failure fallback (no Total time, order in each mode, Where I am never uses the saved home copy).
+- Worker (`tests/worker/roadTimes.test.ts`): CORS preflight 204 and the allow-origin header on 200, 4xx and 5xx; 403 with no Origin; 400 (NaN, outside the box, 0 or 41 stops, duplicate id),
+  403 wrong origin, 405 GET, 413 over 8 KB, 429 per-IP and a 2nd waiter at the gate; FOSSGIS fetches made from the Durable Object; OSRM URL has lon,lat order,
   `sources=0`, `destinations`, annotations; foot call only for stops ≤ 1.5 miles and ≥ 1.1 s after the
   car call; null car → stop dropped; null or failed foot → `walkMin: null`; one request holds the gate
   for both calls; 504 when the deadline would pass; disconnect leaves the queue; User-Agent/Referer
