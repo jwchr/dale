@@ -49,6 +49,10 @@ const STUCK_MS = 86_400_000, STUCK_KEPT = 64, STUCK_RETRY_MS = 3_600_000, UPLOAD
  *  (Jeff, Dec 3, 2026: "Yes, please fix everything. Approved."). Past this, a failed original is counted
  *  missing as before. Cloudflare gives a Durable Object 128 MB in all. */
 const HELD_MAX_BYTES = 24 * 1_048_576;
+// During an R2 outage every pending original fails each poll; trying them all one after another could run the poll long and
+// spend the operation budget on calls that cannot succeed. So a poll tries at most this many and stops at the first failure,
+// and a failed one moves to the back so one bad original never blocks the rest (Neon on #390). 8 a poll drains about 960 an hour.
+export const RECOVER_PER_POLL = 8;
 interface Ledger { hour: string; feeds: Partial<Record<RawFeed, Counts>>; events?: Partial<Record<RawFeed, Record<string, number>>> }
 export interface RawArchiveState {
   v: 1; credit: { bytes: number; a: number; b: number; writes: number; day: string };
@@ -361,7 +365,7 @@ export class RawArchive {
     }
     // Recovery runs first and buys no new bytes: each original's manifest was reserved when it
     // was prepared, so a full raw byte budget can never strand a receipt without its manifest.
-    const recovering = this.state.pending.slice();
+    const recovering = this.state.pending.slice(0, RECOVER_PER_POLL);
     if (recovering.length) {
       // Each item costs one read of the original (B), one manifest put (A) and its readback (B); an original
       // whose bytes are kept may also need its own put (A) and readback (B).
@@ -379,13 +383,14 @@ export class RawArchive {
         } catch (error) {
           this.state.failures++; this.noteError('recover', error, now);
           const stuck = this.state.stuck ??= [];
+          this.state.pending = this.state.pending.filter(p => p !== item);
           if (now - item.manifest.receivedAt > STUCK_MS && stuck.length < STUCK_KEPT) {
             // This failure counts as the list's first try, so it is not tried again this same poll (Neon Nov26 h).
             if (!stuck.length) this.state.stuckTriedAt = now;
             stuck.push(item);
             this.state.stuckCount = (this.state.stuckCount ?? 0) + 1;
-            this.state.pending = this.state.pending.filter(p => p !== item);
-          }
+          } else this.state.pending.push(item); // to the back, so the next poll starts with the others
+          break; // R2 is likely down: the rest wait for the next poll (Neon on #390)
         }
       }
     }

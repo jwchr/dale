@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HistoryArchive, type HistoryBucket } from '../../worker/history-archive';
 import { reserveRequests, type RequestBudget } from '../../worker/request-budget';
 import { HistoryJournal, historyContextKey, type HistoryStorage } from '../../worker/history-journal';
-import { RawArchive, errorCode, newRawArchiveState, type RawArchiveState, type RawCheckPoll, type RawResponse } from '../../worker/raw-archive';
+import { RawArchive, RECOVER_PER_POLL, errorCode, newRawArchiveState, type RawArchiveState, type RawCheckPoll, type RawResponse } from '../../worker/raw-archive';
 import { REGION_COUNTIES } from '../../worker/region-raw';
 import { createFeedClass } from '../../worker/service';
 import * as dataChecks from '../../worker/data-checks';
@@ -422,6 +422,43 @@ describe('private as-received raw archives', () => {
     expect(h.objects.has(key + '.manifest.json')).toBe(true);
     expect(h.raw.status()).toMatchObject({ pending: 0, missing: 0, heldNow: 0, heldSaved: 1 });
     expect(h.raw.status().hoursUTC[0]!.feeds.getVehiclePositions!.count).toBe(1);
+  });
+  it('during an R2 outage tries at most RECOVER_PER_POLL originals a poll and stops at the first failure (Neon on #390)', async () => {
+    const h = await harness(); h.fail('.pb.gz');
+    await h.raw.capture(Array.from({ length: 12 }, (_, i) => input(NOW + i)), NOW, []);
+    expect(h.raw.status()).toMatchObject({ pending: 12, missing: 0 });
+    const puts = () => h.calls.filter(c => c.startsWith('put:') && c.endsWith('.pb.gz')).length;
+    let before = puts();
+    await h.raw.capture([], NOW + 30_000, []);
+    expect(puts() - before).toBe(1); // one failed restore, then the rest wait
+    expect(h.raw.status()).toMatchObject({ pending: 12, missing: 0 });
+    h.fail('');
+    before = puts();
+    await h.raw.capture([], NOW + 60_000, []);
+    expect(puts() - before).toBe(RECOVER_PER_POLL);
+    expect(h.raw.status().pending).toBe(12 - RECOVER_PER_POLL);
+    await h.raw.capture([], NOW + 90_000, []);
+    expect(h.raw.status()).toMatchObject({ pending: 0, missing: 0, heldNow: 0, heldSaved: 12 });
+  });
+  it('moves an original that fails recovery to the back, so it never blocks the others (Neon on #390)', async () => {
+    const h = await harness(); h.fail('.pb.gz');
+    await h.raw.capture([input(NOW), input(NOW + 1)], NOW, []);
+    h.fail(`/${NOW}-`); // only the first original keeps failing
+    await h.raw.capture([], NOW + 30_000, []);
+    await h.raw.capture([], NOW + 60_000, []);
+    expect([...h.objects.keys()].some(k => k.includes(`/${NOW + 1}-`) && k.endsWith('.pb.gz'))).toBe(true);
+    expect(h.raw.status()).toMatchObject({ pending: 1, missing: 0 });
+  });
+  it('keeps at most 24 MB of failed originals in memory; past that they are counted missing as before (Neon on #390)', async () => {
+    const h = await harness(); h.fail('.pb.gz');
+    const random = () => { const b = new Uint8Array(5 * 1_048_576); for (let i = 0; i < b.length; i += 65_536) crypto.getRandomValues(b.subarray(i, i + 65_536)); return b; };
+    await h.raw.capture(Array.from({ length: 6 }, (_, i) => input(NOW + i, random())), NOW, []);
+    const s = h.raw.status();
+    expect(s.pending).toBe(6);
+    expect(s.heldNow).toBe(4); // 4 x 5 MB fit under 24 MB; the 5th and 6th are not kept
+    h.fail('');
+    await h.raw.capture([], NOW + 30_000, []);
+    expect(h.raw.status()).toMatchObject({ pending: 0, heldSaved: 4, missing: 2, heldNow: 0 });
   });
   it('still counts a failed original missing when a restart lost its kept bytes', async () => {
     const h = await harness(); h.fail('.pb.gz');
