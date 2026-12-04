@@ -6,8 +6,10 @@ import { openMoreDetails } from '../helpers/moreDetails';
 // Wednesday Nov 4 2026, 7:50 AM New York time, on the invented demo dataset.
 const URL = '/?now=2026-11-04T07:50&demo';
 
-async function saveCommute(page: Page, query: string, pick: RegExp, dest: RegExp) {
+async function saveCommute(page: Page, query: string, pick: RegExp, dest: RegExp, bound?: 'nj') {
   await page.getByRole('button', { name: /find a stop/i }).first().click();
+  // Find a stop lists stops going toward New York first; stops going toward New Jersey need that choice (Jeff, Dec 4).
+  if (bound) await page.getByRole('group', { name: 'Which way?' }).getByRole('button', { name: 'To New Jersey', exact: true }).click();
   await page.getByRole('searchbox').fill(query);
   await page.getByRole('button', { name: new RegExp(pick.source.replace(/\$$/, ''), pick.flags) }).click();
   const choice = page.getByRole('button', { name: new RegExp(dest.source.replace(/\$$/, ''), dest.flags), includeHidden: true });
@@ -20,7 +22,7 @@ test('first run: wrong-side guard, save, zero-tap home on return', async ({ page
   await page.goto(URL);
   await expect(page.getByRole('note').first()).toContainText('Demo data');
   await expect(page.locator('footer.foot')).toContainText('may not be real time'); // NJ Transit data terms
-  await saveCommute(page, 'maple', /Maple Ave & Main St \(to Demo Terminal\)/, /Port Authority Bus Terminal/);
+  await saveCommute(page, 'maple', /Maple Ave & Main St \(to Demo Terminal\)/, /Port Authority Bus Terminal/, 'nj');
 
   // Buses on this side go the other way: the app points across the street.
   await expect(page.getByRole('alert')).toContainText('Wrong side of the street');
@@ -294,7 +296,7 @@ test.describe('printed timetable data (route 165)', () => {
   test('a trip that runs through the clock change says so', async ({ page }) => {
     // Fall-back night: the Saturday 1:10 AM bus toward Westwood runs to Oradell past 2 AM, when the clocks go back.
     await page.goto('/?printed=1&now=2026-11-01T01:00');
-    await saveCommute(page, 'port authority', /^New York - Port Authority Bus Terminal$/, /^Oradell - Kinderkamack Rd\. at New Milford Ave\./);
+    await saveCommute(page, 'port authority', /^New York - Port Authority Bus Terminal$/, /^Oradell - Kinderkamack Rd\. at New Milford Ave\./, 'nj');
     await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
     await page.locator('.dep').first().click();
     await openMoreDetails(page);
@@ -310,7 +312,7 @@ test.describe('printed timetable data (route 165)', () => {
     await expect(page.getByRole('note').filter({ hasText: 'Clocks go' })).toHaveCount(0);
     // Fall-back night again: a ride on the same bus that ends before 2 AM (Port Authority to Hackensack) gets no note.
     await page.goto('/?printed=1&now=2026-11-01T01:00');
-    await saveCommute(page, 'port authority', /^New York - Port Authority Bus Terminal$/, /^Hackensack \(Sears\) .*\(to Westwood\)$/);
+    await saveCommute(page, 'port authority', /^New York - Port Authority Bus Terminal$/, /^Hackensack \(Sears\) .*\(to Westwood\)$/, 'nj');
     await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
     await page.locator('article[data-favorite-id]').nth(1).locator('.dep').first().click();
     await openMoreDetails(page);
@@ -319,7 +321,7 @@ test.describe('printed timetable data (route 165)', () => {
     await expect(page.getByRole('note').filter({ hasText: 'Clocks go' })).toHaveCount(0);
     // ...but boarding the same bus after the change (River Edge to Oradell, 1:03 AM) does get the note.
     await page.getByRole('button', { name: 'Back', exact: true }).click();
-    await saveCommute(page, 'river edge', /^River Edge .*\(to Westwood\)$/, /^Oradell - Kinderkamack Rd\. at New Milford Ave\./);
+    await saveCommute(page, 'river edge', /^River Edge .*\(to Westwood\)$/, /^Oradell - Kinderkamack Rd\. at New Milford Ave\./, 'nj');
     await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
     // In real time the 1:14 AM bus (old clock) leaves before the 1:03 AM bus (new clock), so 1:14 is listed first.
     const card = page.locator('article[data-favorite-id]').nth(2);
@@ -343,7 +345,7 @@ test.describe('printed timetable data (route 165)', () => {
   test('the all-day timetable explains the clock change only where a listed bus runs through it', async ({ page }) => {
     // Spring-forward day: at Oradell the 1:10 AM bus's printed 2:08 arrival shows 3:08 AM, so the note shows.
     await page.goto('/?printed=1&now=2027-03-14T00:30');
-    await saveCommute(page, 'river edge', /^River Edge .*\(to Westwood\)$/, /^Oradell - Kinderkamack Rd\. at New Milford Ave\./);
+    await saveCommute(page, 'river edge', /^River Edge .*\(to Westwood\)$/, /^Oradell - Kinderkamack Rd\. at New Milford Ave\./, 'nj');
     await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
     await page.getByRole('button', { name: /All day|full-day/ }).click();
     await expect(page.locator('table.timetable .link-cell').first()).toBeVisible();
@@ -351,7 +353,7 @@ test.describe('printed timetable data (route 165)', () => {
     await expect(page.getByRole('note').filter({ hasText: 'Clocks go ahead an hour at 2 AM on this day' })).toBeVisible();
     // Same day, Weehawken to West New York: no bus runs through 2 AM there, every time reads as printed, no note.
     await page.getByRole('button', { name: 'Back', exact: true }).click();
-    await saveCommute(page, '47/48th', /^Weehawken - Blvd\. East at 47\/48th St\. \(to Westwood\)$/, /^West New York .*\(to Westwood\)$/);
+    await saveCommute(page, '47/48th', /^Weehawken - Blvd\. East at 47\/48th St\. \(to Westwood\)$/, /^West New York .*\(to Westwood\)$/, 'nj');
     await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
     await page.locator('article[data-favorite-id]').nth(1).getByRole('button', { name: /All day|full-day/ }).click();
     await expect(page.locator('table.timetable .link-cell').first()).toBeVisible();
@@ -372,7 +374,7 @@ test.describe('printed timetable data (route 165)', () => {
     await expect(page.getByText("on NJ Transit's holiday list")).toHaveCount(0);
 
     // A stop on the Westwood-bound side: buses here never reach Port Authority, and the twin is named without a distance.
-    await saveCommute(page, 'irvington', /Irvington St\. \(to Westwood\)/, /Port Authority Bus Terminal/);
+    await saveCommute(page, 'irvington', /Irvington St\. \(to Westwood\)/, /Port Authority Bus Terminal/, 'nj');
     await expect(page.getByRole('alert')).toContainText('Wrong side of the street');
     await expect(page.getByRole('alert')).not.toContainText(' m away');
     await page.getByRole('button', { name: 'Use that stop' }).click();
@@ -437,6 +439,7 @@ test.describe('printed timetable data (route 165)', () => {
   test('a stop whose buses never reach Port Authority says which side to use instead', async ({ page }) => {
     await page.goto('/?printed=1&now=2026-11-04T07:50');
     await page.getByRole('button', { name: /find a stop/i }).first().click();
+    await page.getByRole('group', { name: 'Which way?' }).getByRole('button', { name: 'To New Jersey', exact: true }).click();
     await page.getByRole('searchbox').fill('emerson');
     await page.getByRole('button', { name: /Emerson .*\(to Westwood\)/ }).click();
     await expect(page.getByRole('note').filter({ hasText: 'No bus from this stop goes to Port Authority' })).toBeVisible();
@@ -584,7 +587,7 @@ test.describe('boarding check on a request-only stop', () => {
   test.use({ serviceWorkers: 'block' });
   test('a PM Parkway express to the Exit 165 Park/Ride says it stops only if you ask', async ({ page }) => {
     await page.goto('/?printed=1&now=2026-11-04T17:10');
-    await saveCommute(page, 'port authority', /^New York - Port Authority Bus Terminal$/, /^Paramus - GSP Exit 165 Park\/Ride Lot/);
+    await saveCommute(page, 'port authority', /^New York - Port Authority Bus Terminal$/, /^Paramus - GSP Exit 165 Park\/Ride Lot/, 'nj');
     await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
     await page.getByRole('button', { name: /All day|full-day/ }).click();
     await page.locator('table.timetable tr').filter({ hasText: '5:15 PM' }).locator('.link-cell').click();

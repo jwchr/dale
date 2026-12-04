@@ -23,14 +23,17 @@ async function setup(page: import('@playwright/test').Page, lang: 'en' | 'es', d
 
 for (const lang of ['en', 'es'] as const) test(`Find a stop starts with towns and keeps direct search (${lang})`, async ({ page }) => {
   const t = await setup(page, lang);
-  await expect(page.locator('.find-stop-towns .city-choice')).toHaveCount(3);
+  await expect(page.locator('.find-stop-towns .city-choice')).toHaveCount(2); // Towns with a stop going toward New York.
   await expect(page.locator('.find-stop-towns .stop-choice')).toHaveCount(0);
   const town = page.locator('.find-stop-towns').getByRole('button', { name: /^Hackensack/ });
   await town.focus(); await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
-  await expect(page.locator('.find-stop-towns .stop-choice')).toHaveCount(2);
+  // Only the stop going the chosen way (To New York first); the one across the street shows after choosing To New Jersey.
+  await expect(page.locator('.find-stop-towns .stop-choice')).toHaveCount(1);
   await expect(page.locator('.find-stop-towns')).not.toContainText('Bridge Plaza');
   await page.getByRole('searchbox').fill('30005');
+  await expect(page.locator('.find-stop-towns .stop-choice')).toHaveCount(0);
+  await page.getByRole('button', { name: t.bound.nj, exact: true }).click();
   await expect(page.locator('.find-stop-towns .stop-choice')).toHaveCount(1);
   await expect(page.locator('.find-stop-towns .stop-choice')).toContainText(t.selection.stopNumber('30005'));
   await page.getByRole('button', { name: t.cityPicker.changeCity, exact: true }).click();
@@ -38,6 +41,7 @@ for (const lang of ['en', 'es'] as const) test(`Find a stop starts with towns an
   await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
   await page.getByRole('searchbox').fill('Hackensack');
   await expect(page.locator('.find-stop-towns .city-choice')).toHaveCount(1);
+  await page.getByRole('button', { name: t.bound.ny, exact: true }).click();
   await page.getByRole('searchbox').fill('30002');
   await expect(page.locator('.find-stop-towns .stop-choice')).toHaveCount(1);
   await expect(page.locator('.find-stop-towns .stop-choice')).toContainText('State Street at Lawrence Street');
@@ -61,7 +65,7 @@ test('town browsing includes every boardable stop, including beyond the global-s
   }
   await setup(page, 'en', ds);
   await page.locator('.find-stop-towns').getByRole('button', { name: /^Hackensack/ }).click();
-  await expect(page.locator('.find-stop-towns .stop-choice')).toHaveCount(27);
+  await expect(page.locator('.find-stop-towns .stop-choice')).toHaveCount(26); // 25 added stops plus the one going toward New York; the stop across the street goes the other way.
   await page.getByRole('searchbox').fill('600024');
   await expect(page.locator('.find-stop-towns .stop-choice')).toHaveCount(1);
   await expect(page.locator('.find-stop-towns .stop-choice')).toContainText('Extra Street 24');
