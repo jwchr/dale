@@ -26,9 +26,16 @@ function response(queries: DepartureRequest[], mode: Mode, now: number): Departu
   });
   return { v: 1, source: LIVE_SOURCE, feedVersion: liveDataset.meta.feedVersion, receivedAt: now, vehicles: { state: 'ok', timestamp: now - 10_000 }, updates: { state: mode === 'stale' ? 'stale' : 'ok', timestamp: observedAt }, items };
 }
-async function setup(page: Page, options: { mode?: Mode; lang?: 'en' | 'es'; now?: number; pinned?: boolean; wallTime?: number; skin?: string } = {}) {
+async function setup(page: Page, options: { mode?: Mode; lang?: 'en' | 'es'; now?: number; pinned?: boolean; wallTime?: number; skin?: string; pauseClock?: boolean } = {}) {
   const state = { mode: options.mode ?? 'live' as Mode, now: options.now ?? NOW, calls: 0, trackerCalls: 0 };
-  await page.clock.install({ time: options.wallTime ?? state.now });
+  const wallTime = options.wallTime ?? state.now;
+  if (options.pauseClock) {
+    // Install before the pause point so time spent setting up the page cannot age a prediction.
+    await page.clock.install({ time: wallTime - 60_000 });
+    await page.clock.pauseAt(wallTime);
+  } else {
+    await page.clock.install({ time: wallTime });
+  }
   await page.addInitScript(({ favorite, lang, skin }) => {
     localStorage.setItem('arriba.favorites.v1.g2', JSON.stringify([favorite]));
     localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang, skin, theme: 'light', count: 3 }));
@@ -306,7 +313,7 @@ for (const skin of ['household', 'turnpike', 'parkway', 'nyc', 'garden', 'clean'
 }
 
 for (const lang of ['en', 'es'] as const) test(`source age follows the destination-only prediction and never GPS (${lang})`, async ({ page }) => {
-  const state = await setup(page, { lang, now: NOW - 300_000 });
+  const state = await setup(page, { lang, now: NOW - 300_000, pauseClock: true });
   state.mode = 'arrival-only'; state.now += 31000;
   await page.clock.fastForward(31000);
   const row = current(page);

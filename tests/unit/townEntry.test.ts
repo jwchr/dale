@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { CORRIDOR_LINES } from '../../src/domain/corridor';
 import {
   BORDER_MARGIN_M, CONFIRM_SPAN_MS, MAX_FIX_ACCURACY_M, MAX_FIX_AGE_MS, distanceToBorderM, initialTownState, nextTownState,
   parseTowns, pointInTown, townAt, type LocationFix, type Ring, type Town, type TownState,
@@ -135,6 +136,7 @@ describe('bundled town borders', () => {
   it('records source, vintage and simplification, and stays small', () => {
     expect(file.meta.url).toMatch(/^https:\/\/www2\.census\.gov\/geo\/tiger\/TIGER\d{4}\/COUSUB\/tl_\d{4}_34_cousub\.zip$/);
     expect(file.meta.vintage).toMatch(/^\d{4}$/);
+    expect(file.meta.selection.rule).toContain(CORRIDOR_LINES.join(', '));
     expect(file.meta.simplification.toleranceM).toBeLessThanOrEqual(15);
     expect(readFileSync('public/data/towns.json').byteLength).toBeLessThan(200 * 1024);
     expect(new Set(towns.map(t => t.geoid)).size).toBe(towns.length);

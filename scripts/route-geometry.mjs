@@ -1,9 +1,8 @@
 // Pure same-input derivation. No authentication, network, files, recorder state or Dataset mutation.
 import { parseCsv, filterCsvByColumn } from './gtfs-lib.mjs';
 import { isLineListLabel, labelFitsSource } from './schedule-label.mjs';
-// Same caps as src/domain/routeDistance.ts (the Worker and phone parser), version 2. NJ Transit's Dec 2026 file has
-// 7,409 trips on the 11 covered lines and 981 shape ids, but only 203 distinct shapes (32,703 points, 1.27 MB),
-// so the file stores each distinct shape and each distinct stop path once and maps every trip to its path.
+// Same version 2 caps as src/domain/routeDistance.ts. The file stores each distinct shape and stop path
+// once and maps every trip to its path.
 export const MAX_GEOMETRY_TRIPS = 20_000;
 const MAX_SOURCE_SHAPES = 4096, MAX_OUTPUT_SHAPES = 1024, MAX_OUTPUT_PATHS = 4096, MAX_POINTS = 100_000, MAX_BYTES = 4_000_000;
 const meters = (a, b) => {
