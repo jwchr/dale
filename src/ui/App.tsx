@@ -1314,7 +1314,7 @@ function NjTonightScreen({ ctx, onDeparture }: { ctx: Ctx; onDeparture: (d: Depa
               {g && <span className="dep-gate" data-status={g.status}><GateText t={t} g={g} /></span>}
             </span>
             <span>{njHighlight(n.getOff(drop, dropAt), [dropAt, drop])}</span>
-            <span className="small">{n.drive(Math.max(1, Math.round(r.driveSeconds / 60)), (r.driveMeters / 1609.344).toFixed(1))}</span>
+            {r.driveMeters >= 100 && <span className="small">{n.drive(Math.max(1, Math.round(r.driveSeconds / 60)), (r.driveMeters / 1609.344).toFixed(1))}</span>}
           </span>
         </button>
       </li>;
