@@ -141,7 +141,7 @@ sign must fit; Spanish "GPS en vivo" included).
   "Arrives at Port Authority" rows and "<N> min by bus"; "Total time" is left out (never 0 or a
   guess). Order without road times: Now = buses boarding at or after now, earliest Port Authority
   arrival first; Leave at = boarding at or after the chosen time, earliest boarding first; Arrive by =
-  Port Authority arrival not after the chosen time, latest first.
+  boarding at or after now and Port Authority arrival not after the chosen time, latest first.
 - **Backup**: OpenRouteService only if FOSSGIS refuses Dale; it needs a sign-up, so Jeff's yes first.
 
 ## Tests
