@@ -104,8 +104,11 @@ sign must fit; Spanish "GPS en vivo" included).
     stop ids, with its date; reused for 30 days, so Home usually sends nothing. During an outage an
     older copy may still be used, always with its date. The saved home copy is used only when "Start
     from" is Home, never for "Where I am".
-  - Where I am: never saved or reused. Every search routes from the current fix, because two fixes
-    a few meters apart can sit on opposite sides of a divided road.
+  - Where I am: never reused for a different fix, because two fixes a few meters apart can sit on
+    opposite sides of a divided road. The phone takes one fix when the screen opens or the rider taps
+    refresh, and posts once for it. Switching Now / Leave at / Arrive by, changing the time or line
+    filter, and the 30 s live refresh reuse that answer (kept in memory only) and post nothing; a new
+    post happens only for a new fix or a changed stop list.
 - **Time** (all in `ds.meta.timezone`, America/New_York):
   - Departures come from the existing `departuresOn`, which already merges the previous service day's
     trips past 24:00 and the next day. It is called with the service date of the window's start
@@ -117,17 +120,21 @@ sign must fit; Spanish "GPS en vivo" included).
     time that doesn't exist moves ahead by the one-hour gap (2:45 am becomes 3:45 am); on the fall-back
     day a time that happens twice means the first one (daylight time). This is the existing
     `zonedWallTime` rule (`src/domain/time.ts`, "compatible"), used as is so the app has one rule;
-    tests assert 2:45 am → 3:45 am EDT and 1:30 am → 1:30 am EDT exactly.
+    tests assert 2:45 am → 3:45 am EDT and 1:30 am → 1:30 am EDT exactly. Known edge, accepted:
+    during the second 1 am hour (EST), "Leave at 1:30" means the EDT 1:30, which has already passed,
+    so it rolls to tomorrow's 1:30, like any past time.
 - **Ranking** (`nyNowOptions`), with these formulas (live times used when the card's evidence has
   them, scheduled otherwise):
   - leaveBy = boarding − drive − 2 min (park-and-walk margin).
   - total = Port Authority arrival − leaveBy; by bus = Port Authority arrival − boarding.
   - A bus counts only if leaveBy ≥ the start time.
   - Inconsistent times: when the Port Authority arrival is not after boarding (for example live
-    boarding 10:25 with only a scheduled 10:20 arrival), the arrival is shown as unknown, with no
+    boarding 10:25 with only a scheduled 10:20 arrival), the arrival is shown as "Arrival time
+    unknown" / "Hora de llegada desconocida", with no
     "by bus", no Total time and no Fastest tag. Such a card is never ranked by arrival: it goes after
     every card with a usable arrival, ordered by boarding (Arrive by leaves it out, since its arrival
-    can't be checked against the chosen time).
+    can't be checked against the chosen time). The same check runs on the no-road-times fallback
+    cards.
   - Now = earliest Port Authority arrival first; Leave at = leaveBy closest at or after the time; Arrive
     by = latest arrival not after the time.
   - One card per bus: the stop that lets you leave latest; ties by stop id, so the pick never changes
@@ -153,7 +160,7 @@ sign must fit; Spanish "GPS en vivo" included).
 ## Tests
 - Unit (`tests/unit/nyNow.test.ts`): candidates (pickup only, before PABT, prefilter edge, more than 40
   qualifying stops keeps every line), ranking in all three modes, the formulas above, the 2-minute
-  margin, one card per bus with the tie rule, road-mile 3-mile cut on `driveMeters` (4,800 kept; 4,890, which rounds to 3.0 miles, dropped), Where I am never reuses an earlier fix's road times, live boarding after a scheduled arrival (arrival unknown, no Total, placed last, left out of Arrive by), each left-out evidence
+  margin, one card per bus with the tie rule, road-mile 3-mile cut on `driveMeters` (4,800 kept; 4,890, which rounds to 3.0 miles, dropped), Where I am never reuses an earlier fix's road times, live boarding after a scheduled arrival (arrival unknown, no Total, placed last, left out of Arrive by, also in the fallback), Leave at 1:30 asked during the second 1 am hour rolls to tomorrow, mode and time switches and live ticks post no new road-times request, each left-out evidence
   kind, mixed evidence (live boarding, scheduled PABT), a trip after midnight from the previous service
   day, a Now search at 11:00 pm that finds a 12:30 am bus (window crosses midnight), a Leave at or Arrive by time that rolls over to tomorrow, a Leave at time of 2:45 am on the spring-forward day (exactly 3:45 am EDT) and 1:30 am on the fall-back day (the first, EDT), failure fallback (no Total time, order in each mode, Where I am never uses the saved home copy).
 - Worker (`tests/worker/roadTimes.test.ts`): CORS preflight 204 and the allow-origin header on 200, 4xx and 5xx; 403 with no Origin; 400 (NaN, outside the box, 0 or 41 stops, duplicate id),
