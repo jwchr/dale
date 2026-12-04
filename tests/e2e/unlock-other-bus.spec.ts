@@ -28,6 +28,10 @@ for (const lang of ['en', 'es'] as const) {
     await expect(page.getByRole('button', { name: t.lockBus, exact: true })).toHaveCount(0);
     const unlock = page.getByRole('button', { name: t.busLock.unlockOther, exact: true }).first();
     await expect(unlock).toBeVisible();
+    // Design check: a safe touch target, full width like the other bus-check buttons.
+    const box = await unlock.boundingBox();
+    expect(box!.height).toBeGreaterThanOrEqual(44);
+    expect(box!.width).toBeGreaterThan(300);
     expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: `test-results/unlock-other-${lang}-390.png`, fullPage: true });
@@ -48,5 +52,25 @@ for (const lang of ['en', 'es'] as const) {
     const badge = page.getByText(t.scheduledOnly, { exact: true }).first();
     await expect(badge).toBeVisible();
     await expect(badge).toHaveAttribute('title', t.scheduledOnlyWhy);
+  });
+
+  // Neon Dec04 zi: the same unlock button on the earlier-buses list.
+  test(`locked onto one bus, the rider unlocks it from the earlier-buses list (${lang})`, async ({ page }) => {
+    const t = strings[lang];
+    await page.addInitScript(lang => {
+      localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang, skin: 'household', theme: 'light' }));
+      localStorage.setItem('arriba.favorites.v1', JSON.stringify([{ id: 'demo-commute', label: 'Demo commute', fromStopId: 'D1', toStopId: 'PABT', routeIds: ['R165'] }]));
+    }, lang);
+    await page.goto('/?demo=1&now=2026-11-04T07:20');
+    await page.locator('.dep').first().click();
+    await page.getByRole('button', { name: t.lockBus, exact: true }).click();
+    await page.getByRole('button', { name: t.busLock.begin, exact: true }).click();
+    await page.getByRole('button', { name: t.back, exact: true }).click();
+    await page.getByRole('button', { name: lang === 'es' ? /^Acaba de salir/ : /^Just left/ }).click();
+    const list = page.locator('.earlier-buses');
+    await expect(list).toContainText(t.busLock.anotherLock);
+    await list.getByRole('button', { name: t.busLock.unlockOther, exact: true }).click();
+    await expect(list).not.toContainText(t.busLock.anotherLock);
+    await expect(list.getByRole('button', { name: t.busLock.unlockOther, exact: true })).toHaveCount(0);
   });
 }

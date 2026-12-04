@@ -105,10 +105,16 @@ export default function RouteMap({ stops, bus, you, dark, label, failedText, tex
     });
     // Android drops the map's graphics when Dale goes to the background or memory runs low, then usually gives them
     // back. Only a loss that is not restored within a few seconds of the page being on screen counts as failed.
+    // The deadline is paused while Dale is hidden and starts fresh each time it comes back on screen.
     let lostTimer: number | undefined;
-    const giveUp = () => { lostTimer = window.setTimeout(() => { if (document.visibilityState === 'hidden') giveUp(); else setFailed(true); }, CONTEXT_RESTORE_MS); };
-    m.on('webglcontextlost', () => { window.clearTimeout(lostTimer); giveUp(); });
-    m.on('webglcontextrestored', () => { window.clearTimeout(lostTimer); lostTimer = undefined; });
+    let contextLost = false;
+    const armDeadline = () => {
+      window.clearTimeout(lostTimer);
+      lostTimer = contextLost && document.visibilityState !== 'hidden' ? window.setTimeout(() => setFailed(true), CONTEXT_RESTORE_MS) : undefined;
+    };
+    document.addEventListener('visibilitychange', armDeadline);
+    m.on('webglcontextlost', () => { contextLost = true; armDeadline(); });
+    m.on('webglcontextrestored', () => { contextLost = false; armDeadline(); });
     m.touchZoomRotate.disableRotation();
     m.addControl(new NavigationControl({ showCompass: false }), 'top-right');
     const userMoved = () => { following.current = false; framedBus.current = true; setView('manual'); };
@@ -149,7 +155,7 @@ export default function RouteMap({ stops, bus, you, dark, label, failedText, tex
       m.addLayer({ id: 'bus', type: 'circle', source: 'bus', paint: { 'circle-radius': 7, 'circle-color': ['case', ['==', ['get', 'stale'], true], '#9ca3af', '#ffd36e'], 'circle-stroke-color': '#111111', 'circle-stroke-width': 3 } });
     });
     map.current = m;
-    return () => { window.clearTimeout(lostTimer); const c = m.getCenter(); camera.current = { center: [c.lng, c.lat], zoom: m.getZoom() }; glyphs.dispose(); m.remove(); map.current = undefined; };
+    return () => { window.clearTimeout(lostTimer); document.removeEventListener('visibilitychange', armDeadline); const c = m.getCenter(); camera.current = { center: [c.lng, c.lat], zoom: m.getZoom() }; glyphs.dispose(); m.remove(); map.current = undefined; };
   }, [dark, failed, presentation]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A failed map tries again by itself when the rider comes back to Dale (a phone often frees graphics then).

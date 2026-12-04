@@ -163,7 +163,7 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
         {lastSpeeds && <Speeds v={lastSpeeds} s={s} empty={s.notMeasured} stale nowLabel={lastNowLabel} avgLabel={s.lastAvg(lastSpeeds.averageMinutes && lastSpeeds.averageMinutes < 5 ? lastSpeeds.averageMinutes : 5)} />}
         <p className="bus-check-note">{s.lastHelp}</p>
       </>}
-      {lock && (lock.another ? <div className="bus-check-other" role="group" aria-label={t.busLock.anotherLock}><p className="small bus-check-note">{t.busLock.anotherLock}</p>
+      {lock && (lock.another ? <div className="bus-check-other" role="group" aria-labelledby="bus-check-other-note"><p id="bus-check-other-note" className="small bus-check-note">{t.busLock.anotherLock}</p>
           {/* Jeff, Dec 4: unlock from the bus he is looking at. Two taps (unlock, then lock), so the lock never switches silently. */}
           {lock.onUnlockOther && <button type="button" className="wide" onClick={lock.onUnlockOther}><ButtonLabel translate={other => other.busLock.unlockOther}>{t.busLock.unlockOther}</ButtonLabel></button>}</div>
         : <button className="primary wide bus-check-lock" onClick={lock.onLock}><ButtonLabel translate={other => other.lockBus}>{t.lockBus}</ButtonLabel></button>)}

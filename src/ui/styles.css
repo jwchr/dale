@@ -809,6 +809,9 @@ main { flex: 1; padding-bottom: 24px; }
 .bus-check-lbl { margin-top: 4px !important; font-size: 0.85rem; color: var(--muted); }
 .bus-check-note { margin-top: 6px !important; font-size: 0.85rem; color: var(--muted); }
 .bus-check-speed + .bus-check-note { padding-inline: 14px; }
+/* Design check, Dec 4: the unlock button gets full width, a safe touch height and room around it, like the other bus-check buttons. */
+.bus-check-other { margin: 10px 0 14px; }
+.bus-check-other button { width: 100%; min-height: 48px; margin-top: 8px; }
 .bus-check-lock { margin-top: 10px; padding: 14px; border-radius: 14px; border: 0; background: var(--bc-green); color: #10261a; font-size: 1.05rem; font-weight: 800; }
 .bus-check-map { margin-top: 14px; }
 .bus-check-key { display: inline-block; flex: none; width: 0.8em; height: 0.8em; box-sizing: border-box; }
