@@ -22,8 +22,10 @@ leaves the phone, a new Worker route and a Worker deploy.
    number, "NEW YORK" big and the route words (TURNPIKE EXPRESS, LOCAL VIA ...) small under it; the
    glowing "Live GPS" button with its age ("Live GPS · 40 s") to the right of the sign when the
    evidence has a fresh vehicle position, and under it the live prediction's own source and age line
-   (same `t.live.rows.sourceAge` wording), so every live time carries its source and age; a live
-   boarding prediction without a vehicle position shows only that source and age line ("Prediction by NJ Transit 40s ago" / "Predicción de
+   (same `t.live.rows.sourceAge` wording) on its own full-width row under the sign. The rule: the
+   source and age line shows whenever any time on the card is a live prediction (live boarding, live
+   Port Authority arrival, or both) and is hidden when none is; a card with live times but no vehicle
+   position shows only that source and age line ("Prediction by NJ Transit 40s ago" / "Predicción de
    NJ Transit hace 40s", `t.live.rows.sourceAge`), which drops to its own full-width line under the
    sign when it does not fit beside it at 390 px (the Spanish line is about 33 characters); otherwise
    the word "Scheduled"; three flap-tile rows (am/pm one lowercase tile): Leave
@@ -56,11 +58,19 @@ sign must fit; Spanish "GPS en vivo" included).
 ## How it works
 - **Candidate stops** (pure TypeScript, `src/domain/nyNow.ts`, unit tests): stops before Port
   Authority with pickup, on the corridor base lines, within a 3-mile straight-line prefilter (4,828 m).
-  The prefilter only limits the request; riders never see a straight-line distance. Every qualifying
-  stop is routed before any bus is picked: sorted by straight-line distance (ties by stop id), split
-  into batches of at most 40, sent one after another (nearest batch first). A failed batch leaves its
-  stops out, the others still count, and the screen shows "Some nearby stops could not be checked" /
-  "No se pudieron revisar algunas paradas cercanas" so a missing bus is never silent.
+  The prefilter only limits the request; riders never see a straight-line distance. Only stops with at
+  least one departure in the search window are routed, and all of them are routed before any bus is
+  picked, up to a hard cap of 80 stops (2 batches of at most 40, so at most 4 FOSSGIS calls per search,
+  within FOSSGIS's no-heavy-use terms). Over 80: sort by straight-line distance (ties by stop id), take
+  the nearest 3 per line first, then fill to 80 by distance, and show "Some nearby stops could not be
+  checked" / "No se pudieron revisar algunas paradas cercanas". Batches go one after another, nearest
+  first. The first 429, 5xx, timeout or offline answer stops the loop (no further batches): if a batch
+  already succeeded, its stops count and the same notice shows; if none succeeded, it is the full
+  failure fallback below ("Road times unavailable" banner, saved home copy or "Travel time unknown").
+  The road-times loop has a generation number and its own AbortController, like the live loop: a new
+  origin, a new GPS fix, a Drive-from switch or leaving the screen aborts it, and answers from an old
+  generation are dropped. Home road times are saved on the phone only when every batch of that run
+  succeeded, so a partial result never becomes the saved home copy.
 - **Road times, phone side**: the phone posts (`content-type: application/json`) `{ origin: {lat, lon}, stops: [{id, lat, lon}] }` (at
   most 40 stops, body at most 8 KB) to `POST /v1/road-times` with an 8 s timeout. Stops over 3 road
   miles (car `driveMeters` > 4,828, compared before any rounding) are dropped on the phone.
@@ -175,7 +185,9 @@ sign must fit; Spanish "GPS en vivo" included).
   bus) into batches of at most 50, sent one after another on each 30 s refresh, and merges the answers
   before stop selection, exclusions and ranking. Batches are packed by `tripInstanceId`: all requests
   for one bus always go in the same batch (a bus has only a few candidate stops inside 3 road miles,
-  far under 50), so a bus's evidence is never half answered. A cancellation applies to the whole
+  far under 50), so a bus's evidence is never half answered. If one bus ever has more than 50
+  requests, its requests fill consecutive batches and its evidence is decided only after all of them
+  answer, merged before exclusions; if any of them fails, that bus stays scheduled. A cancellation applies to the whole
   trip: if any stop's evidence says the trip is cancelled, the whole bus is left out. "Passed" stays
   local to its own boarding stop (it only means the bus already left that stop): that stop is dropped
   and the bus is still offered at a later candidate stop it has not reached, if that one is catchable. A batch that fails leaves only its own buses scheduled. No request is cut.
@@ -208,8 +220,12 @@ sign must fit; Spanish "GPS en vivo" included).
 
 ## Tests
 - Unit (`tests/unit/nyNow.test.ts`): candidates (pickup only, before PABT, prefilter edge, more than 40
-  qualifying stops all routed in batches of 40, a far stop that is the only catchable one for a bus
-  still offered, one failed batch leaves only its own stops out and shows the notice), ranking in all three modes, the formulas above, the 2-minute
+  qualifying stops with departures routed in batches of 40 up to the 80-stop cap, a far stop that is
+  the only catchable one for a bus still offered under the cap, over 80 keeps every line and shows the
+  notice, stops without a departure in the window not routed, a 429 or timeout stops the loop and
+  sends no later batch, all batches failed gives the full fallback, a new GPS fix mid-loop drops the old
+  answers, home times saved only when every batch succeeded, a bus with more than 50 requests split
+  across batches and merged before exclusions), ranking in all three modes, the formulas above, the 2-minute
   margin, one card per bus with the tie rule, road-mile 3-mile cut on `driveMeters` (4,800 kept; 4,890, which rounds to 3.0 miles, dropped), Where I am never reuses an earlier fix's road times, live boarding after a scheduled arrival (arrival unknown, no Total, placed last, left out of Arrive by, also in the fallback), Leave at 1:30 asked during the second 1 am hour rolls to tomorrow, a bus scheduled 11:55 pm and predicted 12:15 am is found by a 12:05 am Now search (lookback) while a lookback bus with no live time is not, more than 50 live requests split into batches with a cancellation and a changed boarding time in a later batch both applied, all stops of one bus in the same batch, a bus cancelled at one stop left out even when another of its stops has no answer, a bus passed at an upstream stop still offered at a catchable downstream stop, a bus boarding-skipped at one stop still offered at another, a destination-skipped bus left out at every stop, a scheduled boarding with an earlier live Port Authority arrival left out (and the reverse, live boarding after a scheduled arrival, shown with arrival unknown), two stops of one bus from different date queries both kept until the one-card-per-bus step, one failed batch leaving only its own buses scheduled, a slow refresh that skips the next tick, a mode switch mid-loop whose late answers are dropped (old generation), a Leave at window 3 hours ahead with no lookback requests, mode and time switches and live ticks post no new road-times request, each left-out evidence
   kind, mixed evidence both ways (live boarding with scheduled PABT; scheduled boarding with live PABT from a `no-prediction` result, each clock labeled on its own), a trip after midnight from the previous service
   day, a Now search at 11:00 pm that finds a 12:30 am bus (window crosses midnight), a Leave at or Arrive by time that rolls over to tomorrow, a Leave at time of 2:45 am on the spring-forward day (exactly 3:45 am EDT) and 1:30 am on the fall-back day (the first, EDT), failure fallback (no Total time, order in each mode, Where I am never uses the saved home copy).
@@ -222,7 +238,7 @@ sign must fit; Spanish "GPS en vivo" included).
   coordinates in the body or logs (spy on `console`); nothing written to R2, KV or Durable Object
   storage.
 - e2e (Pixel 7, mocked `/v1/road-times` and live feed): en and es, 390 px, sign and drive line fit,
-  Fastest tag on the shortest Total (also when it is not the first card, in Leave at and Arrive by), every catchable bus listed (more than 15 in the window, none cut), Fastest moves when its line is unchecked, a long Spanish source line wraps under the sign without clipping, Live GPS with age opens bus check and the card also shows the prediction's source and age line (es too), a live prediction with no vehicle position shows no Live GPS button and shows "Prediction by NJ Transit Ns ago" (es too), never "Scheduled", "scheduled" / "programado" word on mixed evidence in both directions (en and es), failure banner
+  Fastest tag on the shortest Total (also when it is not the first card, in Leave at and Arrive by), every catchable bus listed (more than 15 in the window, none cut), Fastest moves when its line is unchecked, a long Spanish source line wraps under the sign without clipping, Live GPS with age opens bus check and the card also shows the prediction's source and age line (es too), a scheduled boarding with a live Port Authority arrival shows the source and age line, an all-scheduled card shows none, a live prediction with no vehicle position shows no Live GPS button and shows "Prediction by NJ Transit Ns ago" (es too), never "Scheduled", "scheduled" / "programado" word on mixed evidence in both directions (en and es), failure banner
   and "Travel time unknown" cards, saved home times with date, GPS denied message, `VITE_NY_NOW` unset
   keeps "Other ways".
 - Sensitivity: in a scratch copy, break the 2-minute margin, the 3-mile cut and the lon,lat order once
