@@ -215,7 +215,7 @@ const en = {
     noWalking: 'No walking routes or transfers are suggested: Dale has no walking or transfer data.',
     printed: 'Times are from the printed timetable, which lists main stops only.',
   },
-  bound: { label: 'Which way?', ny: 'To New York', nj: 'To New Jersey', townNone: 'No stops in this town go this way. Try the other direction.' },
+  bound: { label: 'Which way?', ny: 'To New York', nj: 'To New Jersey', townNone: 'No stops in this town go this way. Try the other direction.', searchNone: 'No stops by that name go this way. Try the other direction.' },
   nearMe: {
     button: 'Stops near me',
     mapLabel: 'Map of the nearest stops and where you are. Numbers match the list.',
@@ -877,7 +877,7 @@ const es: Strings = {
     noWalking: 'No se sugieren caminatas ni transbordos: Dale no tiene datos de caminos a pie ni de transbordos.',
     printed: 'Las horas son del horario impreso, que muestra solo las paradas principales.',
   },
-  bound: { label: '¿Hacia dónde?', ny: 'A Nueva York', nj: 'A Nueva Jersey', townNone: 'Ninguna parada de este pueblo va en esta dirección. Prueba la otra.' },
+  bound: { label: '¿Hacia dónde?', ny: 'A Nueva York', nj: 'A Nueva Jersey', townNone: 'Ninguna parada de este pueblo va en esta dirección. Prueba la otra.', searchNone: 'Ninguna parada con ese nombre va en esta dirección. Prueba la otra.' },
   nearMe: {
     button: 'Paradas cerca de mí',
     mapLabel: 'Mapa de las paradas más cercanas y dónde estás. Los números coinciden con la lista.',

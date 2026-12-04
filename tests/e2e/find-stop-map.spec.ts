@@ -69,8 +69,27 @@ for (const lang of ['en', 'es'] as const) {
     // Map numbers go with the map, so none point at nothing.
     await expect(nearby.locator('.results')).not.toHaveClass(/numbered/);
     await expect(nearby.locator('.results li[data-n]')).toHaveCount(0);
+    // After a search hides the list and is cleared, a new map gets a fresh try and the numbers come back.
+    await page.locator('#stop-search').fill('Maple');
+    await expect(nearby.locator('.results')).toHaveCount(0);
+    await page.locator('#stop-search').fill('');
+    await expect(nearby.locator('.near-map canvas')).toBeVisible({ timeout: 15_000 });
+    await expect(nearby.locator('.results li').first()).toHaveAttribute('data-n', '1');
     await nearby.locator('.results .stop-choice').first().click();
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Maple Ave & Main St (to NYC)');
+  });
+
+  test(`a name that only matches stops going the other way says to try the other direction (${lang})`, async ({ page, context }) => {
+    const t = strings[lang];
+    await context.clearPermissions();
+    await openFindStop(page, lang);
+    await page.locator('#stop-search').fill('Port Authority');
+    await expect(page.locator('search').getByRole('status')).toHaveText(t.bound.searchNone);
+    await page.locator('#stop-search').fill('zzzz');
+    await expect(page.locator('search').getByRole('status')).toHaveText(t.noResults);
+    await page.locator('.near-me').getByRole('button', { name: t.bound.nj, exact: true }).click();
+    await page.locator('#stop-search').fill('Port Authority');
+    await expect(page.locator('search .stop-choice').first()).toContainText('Port Authority');
   });
 
   test(`if the map's code cannot load, the note shows and the list stays (${lang})`, async ({ page }) => {

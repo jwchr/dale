@@ -124,15 +124,19 @@ export function NearMe({ ds, t, onPick, autoAsk, visible, filter, leading, colla
     locate(true);
   }
 
+  // Every stop within the radius is kept until here; a Port Authority group counts if any platform goes the chosen way.
+  const shown = state.status === 'done' ? state.results.filter(r => !filter || r.stopIds.some(id => filter({ ...r.stop, id }))).slice(0, 5) : [];
+  const otherWay = state.status === 'done' && !!filter && state.results.length > 0 && !shown.length;
+  const showMap = hasLocations && !!leading && state.status === 'done' && shown.length > 0 && shown.every(r => r.stop.lat != null && r.stop.lon != null);
+  // A new map mounts after the list was hidden or emptied; it gets a fresh try, so its numbers come back with it.
+  const mapGone = !!collapsed || !showMap;
+  useEffect(() => { if (mapGone) setMapFailed(false); }, [mapGone]);
+
   const note = <p ref={unavailable} tabIndex={-1} className="muted small" role="note"
     onFocus={() => { unavailableFocused.current = true; }} onBlur={() => { unavailableFocused.current = false; }}>{n.unavailable}</p>;
   // Without stop locations the direction choice must still show, or stops going the other way could never be found.
   if (!hasLocations) return leading ? <div className="near-me"><div className="bound-row">{leading}</div>{!collapsed && note}</div> : note;
 
-  // Every stop within the radius is kept until here; a Port Authority group counts if any platform goes the chosen way.
-  const shown = state.status === 'done' ? state.results.filter(r => !filter || r.stopIds.some(id => filter({ ...r.stop, id }))).slice(0, 5) : [];
-  const otherWay = state.status === 'done' && !!filter && state.results.length > 0 && !shown.length;
-  const showMap = !!leading && state.status === 'done' && shown.length > 0 && shown.every(r => r.stop.lat != null && r.stop.lon != null);
   const numbered = showMap && !mapFailed;
   const jump = (i: number) => { const li = document.getElementById(`near-${i}`); li?.scrollIntoView({ block: 'center' }); li?.querySelector<HTMLElement>('button')?.focus({ preventScroll: true }); };
   return (

@@ -1388,6 +1388,8 @@ function Search({ ctx, onSave, nearMe }: { ctx: Ctx; onSave: (f: Favorite) => vo
     const stops = towns.find(town => town.city === city)?.stops ?? [];
     return q.trim() ? searchStops({ ...ds, stops }, q, stops.length) : stops;
   }, [ds, q, city, towns, bounds, bound]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A name or code that matches only stops going the other way says so, instead of "no results".
+  const otherWayOnly = useMemo(() => city === undefined && !!q.trim() && !results.length && searchStops(ds, q).length > 0, [ds, q, city, results]);
   // On the Routes & stops tab the saved stop's card is focused first (RoutesStop); the search never takes that focus away
   // (also when development StrictMode runs this effect twice). Only the shortcut's initial view focuses NearMe.
   useEffect(() => {
@@ -1418,7 +1420,7 @@ function Search({ ctx, onSave, nearMe }: { ctx: Ctx; onSave: (f: Favorite) => vo
       {results.length > 0 && <>{city === undefined && <h2>{t.cityPicker.stop}</h2>}<ul className="results city-stop-results">
         {results.map(s => <li key={s.id}><StopChoice ds={ds} stop={s} t={t} onPick={pick} /></li>)}
       </ul></>}
-      {q && !results.length && !visibleTowns.length && <p className="muted" role="status">{t.noResults}</p>}
+      {q && !results.length && !visibleTowns.length && <p className="muted" role="status">{otherWayOnly ? t.bound.searchNone : t.noResults}</p>}
       {/* A town picked going one way may have no stops going the other (New York has none toward New York). */}
       {!q && city !== undefined && !results.length && <p className="muted" role="status">{t.bound.townNone}</p>}
     </search>
