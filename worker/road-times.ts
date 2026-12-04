@@ -17,7 +17,7 @@ export const UPSTREAM_PER_DAY = 1000;
 
 type Trip = { origin: Coordinates; stops: RoadStop[] };
 const CALLS_KEY = 'upstream-calls';
-export type GateStorage = { get(key: string): Promise<unknown>; put(key: string, value: number[]): Promise<void> };
+export type GateStorage = { get(key: string): Promise<unknown>; put(key: string, value: number[]): Promise<void>; sync(): Promise<void> };
 type RoutingSettings = { ROUTING_BASE_URL?: string; ROUTING_CONTACT?: string };
 export interface RoutingEnv extends RoutingSettings {
   ROUTING_GATE?: { idFromName(name: string): unknown; get(id: unknown): { fetch(request: Request): Promise<Response> } };
@@ -235,8 +235,13 @@ export class RoutingGate {
       if (this.clock() >= deadline) throw new DOMException('Routing deadline', 'TimeoutError');
       // Save the call before making it, so a restart right after still counts it.
       // Memory changes only after the save works, so a failed save leaves no call that never happened.
-      const nextCalls = [...this.calls, this.clock()];
-      try { await this.state.storage.put(CALLS_KEY, nextCalls); } catch { throw new UpstreamError('road_times_cap_store'); }
+      // The saved time is the deadline, the latest the call can start, so the rolling hour never drops it early.
+      // sync() waits for the flush: Cloudflare holds outgoing requests until then, so the start below is the real one.
+      const nextCalls = [...this.calls, deadline];
+      try {
+        await this.state.storage.put(CALLS_KEY, nextCalls);
+        await this.state.storage.sync();
+      } catch { throw new UpstreamError('road_times_cap_store'); }
       this.calls = nextCalls;
       signal.throwIfAborted();
       if (this.clock() >= deadline) throw new DOMException('Routing deadline', 'TimeoutError');

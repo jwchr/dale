@@ -17,6 +17,7 @@ function gateState(saved?: number[]) {
   const storage = {
     get: vi.fn(async (key: string) => { expect(key).toBe('upstream-calls'); return data.get(key); }),
     put: vi.fn(async (key: string, value: number[]) => { expect(key).toBe('upstream-calls'); data.set(key, [...value]); }),
+    sync: vi.fn(async () => undefined),
   };
   return { storage, data };
 }
@@ -339,20 +340,34 @@ it('a failed save leaves no phantom call: the same gate counts only real calls a
   expect(state.data.get('upstream-calls')).toHaveLength(1);
 });
 
-it('spaces FOSSGIS calls from the real start even when saving the car call takes 1.5 s', async () => {
+it.each(['put', 'sync'] as const)('spaces FOSSGIS calls from the real start even when the car call\'s %s takes 1.5 s', async step => {
   const starts: number[] = [];
   const upstream = vi.fn<typeof fetch>(async url => {
     starts.push(Date.now() - NY_NOW);
     return String(url).includes('routed-car') ? good([60], [1000]) : good([60]);
   });
   const state = gateState();
-  // Only the first save is slow, so the foot call could otherwise start right after the car call.
-  state.storage.put.mockImplementation(() => new Promise(resolve => setTimeout(resolve, state.storage.put.mock.calls.length === 1 ? 1500 : 0)));
+  // Only the first save (or flush) is slow, so the foot call could otherwise start right after the car call.
+  const pause = (first: boolean) => first ? new Promise(resolve => setTimeout(resolve, 1500)) : Promise.resolve();
+  if (step === 'put') {
+    state.storage.put.mockImplementation(async (key, value) => {
+      await pause(state.storage.put.mock.calls.length === 1);
+      state.data.set(key, [...value]);
+    });
+  } else {
+    state.storage.sync.mockImplementation(async () => { await pause(state.storage.sync.mock.calls.length === 1); return undefined; });
+  }
   const gate = new RoutingGate(state, settings, upstream);
-  const body = JSON.stringify({ origin: NY_ORIGIN, stops: [roadStop(1)], deadline: NY_NOW + ROAD_WORKER_DEADLINE });
+  const deadline = NY_NOW + ROAD_WORKER_DEADLINE;
+  const body = JSON.stringify({ origin: NY_ORIGIN, stops: [roadStop(1)], deadline });
   const answer = gate.fetch(new Request('https://routing-gate.internal/', { method: 'POST', body }));
   await vi.advanceTimersByTimeAsync(10_000);
   expect((await answer).status).toBe(200);
   expect(starts).toHaveLength(2);
   expect(starts[1]! - starts[0]!).toBeGreaterThanOrEqual(1100);
+  expect(state.storage.sync).toHaveBeenCalledTimes(2);
+  // Each saved call is kept until at least its real start, so the rolling hour never drops it early.
+  const saved = state.data.get('upstream-calls')!;
+  expect(saved).toHaveLength(2);
+  saved.forEach((time, i) => expect(time).toBeGreaterThanOrEqual(NY_NOW + starts[i]!));
 });
