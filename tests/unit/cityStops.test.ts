@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { cityBoardingStops, cityDestinationStops, cityStopGroups, stopCity, changeFavoriteStops, stopBounds } from '../../src/domain/cityStops';
+import { cityBoardingStops, cityDestinationStops, cityStopGroups, stopCity, changeFavoriteStops, matchesOtherWay, stopBounds } from '../../src/domain/cityStops';
+import { demoDataset } from '../../src/data/demo';
 import { cityDataset } from '../helpers/cityStops';
 import type { Favorite } from '../../src/domain/favorites';
 
@@ -87,5 +88,28 @@ describe('stopBounds', () => {
     for (const p of ds.patterns) p.stopIds = p.stopIds.filter(id => id !== '3');
     const bounds = stopBounds(ds);
     for (const set of bounds.values()) expect([...set]).toEqual(['nj']);
+  });
+});
+
+describe('matchesOtherWay', () => {
+  const ds = demoDataset, bounds = stopBounds(ds);
+  it('is true only when stops really going the other way match', () => {
+    expect(matchesOtherWay(ds, bounds, 'ny', 'Port Authority')).toBe(true);
+    expect(matchesOtherWay(ds, bounds, 'nj', 'Port Authority')).toBe(false);
+    expect(matchesOtherWay(ds, bounds, 'ny', 'zzzz')).toBe(false);
+    expect(matchesOtherWay(ds, bounds, 'ny', '  ')).toBe(false);
+  });
+  it('never sends the rider the other way for a stop boardable in neither direction', () => {
+    const withLoose = { ...ds, stops: [...ds.stops, { ...ds.stops[1]!, id: 'LOOSE', name: 'Elm Plaza (no buses board)' }] };
+    const b = stopBounds(withLoose);
+    expect(b.has('LOOSE')).toBe(false);
+    expect(matchesOtherWay(withLoose, b, 'ny', 'Elm Plaza')).toBe(false);
+    expect(matchesOtherWay(withLoose, b, 'nj', 'Elm Plaza')).toBe(false);
+  });
+  it('with a town chosen, counts only that town', () => {
+    expect(matchesOtherWay(ds, bounds, 'ny', 'Port Authority', 'New York')).toBe(true);
+    expect(matchesOtherWay(ds, bounds, 'ny', 'Port Authority', '')).toBe(false);
+    expect(matchesOtherWay(ds, bounds, 'nj', 'Maple', '')).toBe(true);
+    expect(matchesOtherWay(ds, bounds, 'nj', 'Maple', 'New York')).toBe(false);
   });
 });

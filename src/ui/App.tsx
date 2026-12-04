@@ -10,7 +10,7 @@ import { useDepartureDistances } from './useDepartureDistances';
 import { RouteDistance } from './RouteDistance';
 import type { ReportedRouteDistance } from '../domain/routeDistance';
 import { AppHeader } from './AppHeader';
-import { cityBoardingStops, cityStopGroups, stopBounds, type Bound } from '../domain/cityStops';
+import { cityBoardingStops, cityStopGroups, matchesOtherWay, stopBounds, type Bound } from '../domain/cityStops';
 import { FavoriteCommutePicker, type CommutePickEnd } from './CommutePicker';
 import { SignText } from './SignText';
 import { useFitWords } from './useFitWords';
@@ -1389,7 +1389,7 @@ function Search({ ctx, onSave, nearMe }: { ctx: Ctx; onSave: (f: Favorite) => vo
     return q.trim() ? searchStops({ ...ds, stops }, q, stops.length) : stops;
   }, [ds, q, city, towns, bounds, bound]); // eslint-disable-line react-hooks/exhaustive-deps
   // A name or code that matches only stops going the other way says so, instead of "no results".
-  const otherWayOnly = useMemo(() => city === undefined && !!q.trim() && !results.length && searchStops(ds, q).length > 0, [ds, q, city, results]);
+  const otherWayOnly = useMemo(() => !results.length && matchesOtherWay(ds, bounds, bound, q, city), [ds, q, city, results, bounds, bound]);
   // On the Routes & stops tab the saved stop's card is focused first (RoutesStop); the search never takes that focus away
   // (also when development StrictMode runs this effect twice). Only the shortcut's initial view focuses NearMe.
   useEffect(() => {

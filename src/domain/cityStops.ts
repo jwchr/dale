@@ -1,4 +1,4 @@
-import { checkDirection, destinationsFrom, reaches } from './direction';
+import { checkDirection, destinationsFrom, reaches, searchStops } from './direction';
 import { favoriteLeg, isGeneratedFavoriteLabel, type Favorite } from './favorites';
 import { canBoardAt } from './place';
 import type { Dataset, Stop } from './types';
@@ -39,6 +39,17 @@ export function stopBounds(ds: Dataset): Map<string, Set<Bound>> {
     });
   }
   return bounds;
+}
+/**
+ * A name or code search found nothing going `bound`: do stops really going the other way match it?
+ * A stop boardable neither way never counts, and with a town chosen only that town's stops count.
+ */
+export function matchesOtherWay(ds: Dataset, bounds: Map<string, Set<Bound>>, bound: Bound, query: string, city?: string): boolean {
+  if (!query.trim()) return false;
+  const other: Bound = bound === 'ny' ? 'nj' : 'ny';
+  const stops = (city === undefined ? ds.stops : cityBoardingStops(ds, []).filter(stop => stopCity(ds, stop) === city))
+    .filter(stop => bounds.get(stop.id)?.has(other));
+  return searchStops({ ...ds, stops }, query, 1).length > 0;
 }
 /** Loaded, actually boardable stops on the saved commute's supported routes. */
 export function cityBoardingStops(ds: Dataset, routeIds: string[]): Stop[] {
