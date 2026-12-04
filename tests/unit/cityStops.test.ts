@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cityBoardingStops, cityDestinationStops, cityStopGroups, stopCity, changeFavoriteStops } from '../../src/domain/cityStops';
+import { cityBoardingStops, cityDestinationStops, cityStopGroups, stopCity, changeFavoriteStops, stopBounds } from '../../src/domain/cityStops';
 import { cityDataset } from '../helpers/cityStops';
 import type { Favorite } from '../../src/domain/favorites';
 
@@ -54,5 +54,38 @@ describe('source-qualified city selection', () => {
     expect(changeFavoriteStops(ds, { ...f, label: `${ds.stops[1]!.name} → ${ds.stops[2]!.name}` }, '1', '3', false)?.label).toBe('Bridge Plaza → PORT AUTHORITY BUS TERMINAL');
     expect(changeFavoriteStops(ds, f, 'absent', '3', false)).toBeUndefined();
     expect(changeFavoriteStops(ds, { ...f, routeIds: ['missing'] }, '1', '3', false)).toBeUndefined();
+  });
+});
+
+// Jeff, Dec 4: Find a stop splits stops by which way the rider is going.
+describe('stopBounds', () => {
+  const sorted = (m: Map<string, Set<string>>, id: string) => [...(m.get(id) ?? [])].sort();
+  it('marks a stop New York bound only when a later stop on the same bus is in New York', () => {
+    const ds = cityDataset(), outward = ds.patterns.find(p => p.id !== 'return')!;
+    const bounds = stopBounds(ds);
+    const beforeNy = outward.stopIds.slice(0, outward.stopIds.indexOf('3'));
+    expect(beforeNy.length).toBeGreaterThan(0);
+    for (const id of beforeNy) expect(sorted(bounds, id)).toContain('ny');
+    // The return bus boards in New York and heads back to New Jersey.
+    expect(sorted(bounds, '5')).toEqual(['nj']);
+    expect(sorted(bounds, '3')).toEqual(['nj']);
+  });
+  it('gives a stop both ways when buses board there in both directions, and never a stop with no boarding', () => {
+    const ds = cityDataset();
+    expect(sorted(stopBounds(ds), '1')).toEqual(['ny']);
+    // A local bus boarding at Bridge Plaza that stays in New Jersey adds the other way.
+    const ret = ds.patterns.find(p => p.id === 'return')!;
+    ds.patterns.push({ ...ret, id: 'local', stopIds: ['1', '5'], stopSequences: [1, 2] });
+    const bounds = stopBounds(ds);
+    expect(sorted(bounds, '1')).toEqual(['nj', 'ny']);
+    expect(bounds.has('unknown')).toBe(false);
+    ret.noPickup = [1];
+    expect(stopBounds(ds).has('5')).toBe(false);
+  });
+  it('treats a bus that never reaches New York as New Jersey bound', () => {
+    const ds = cityDataset();
+    for (const p of ds.patterns) p.stopIds = p.stopIds.filter(id => id !== '3');
+    const bounds = stopBounds(ds);
+    for (const set of bounds.values()) expect([...set]).toEqual(['nj']);
   });
 });

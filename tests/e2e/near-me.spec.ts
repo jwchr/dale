@@ -7,19 +7,22 @@ test.use({ serviceWorkers: 'block' });
 test.describe('with location allowed', () => {
   test.use({ permissions: ['geolocation'], geolocation: { latitude: 40.8701, longitude: -74.0400, accuracy: 25 } });
 
-  test('suggests nearby demo stops; the rider picks one and the direction guard still applies', async ({ page }) => {
+  test('suggests nearby demo stops going the chosen way; the rider picks one and the direction guard still applies', async ({ page }) => {
     await page.goto('/?now=2026-11-04T07:50&demo');
     await page.getByRole('button', { name: /find a stop/i }).first().click();
-    await expect(page.locator('.near-me')).toContainText('Dale does not save it or send it anywhere.');
-    await page.getByRole('button', { name: 'Stops near me' }).click();
+    // Location is already allowed, so the list fills in without a tap (Jeff, Dec 4).
     const list = page.locator('.near-me .results li');
-    await expect(list).toHaveCount(2);
+    await expect(list).toHaveCount(1);
+    await page.getByRole('button', { name: 'Stops near me' }).click();
+    await expect(list).toHaveCount(1);
     await expect(list.first()).toContainText('Maple Ave & Main St (to NYC)');
     await expect(page.locator('.near-me')).toContainText('good to about 25 m');
     await expect(page.locator('.near-me')).toContainText('straight lines, not walking routes');
     const { violations } = await new AxeBuilder({ page }).include('.near-me').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
     expect(violations.map((v) => v.id)).toEqual([]);
-    await list.nth(1).click(); // the stop across the street
+    await page.getByRole('button', { name: 'To New Jersey' }).click();
+    await expect(list).toHaveCount(1);
+    await list.first().click(); // the stop across the street, going the other way
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Maple Ave & Main St (to Demo Terminal)');
     await page.getByRole('button', { name: /Port Authority Bus Terminal/ }).click();
     await expect(page.getByRole('alert')).toContainText('Wrong side of the street');
@@ -91,11 +94,11 @@ for (const code of [2, 3]) test(`a precise location error ${code} tries one appr
   await page.goto('/?now=2026-11-04T07:50&demo');
   await page.getByRole('button', { name: /Find a stop/i }).click();
   await page.getByRole('button', { name: 'Stops near me' }).click();
-  await expect(page.locator('.near-me .results li')).toHaveCount(2);
+  await expect(page.locator('.near-me .results li')).toHaveCount(1);
   await expect(page.locator('.near-me')).toContainText('Your location is rough');
   expect(await page.evaluate(() => (window as any).locationCalls.map((c: PositionOptions) => c.enableHighAccuracy))).toEqual([true, false]);
   await page.evaluate(() => (window as any).latePosition());
-  await expect(page.locator('.near-me .results li')).toHaveCount(2);
+  await expect(page.locator('.near-me .results li')).toHaveCount(1);
 });
 
 test('denial never triggers an approximate retry; unavailable on both attempts explains OS settings', async ({ page }) => {
@@ -139,6 +142,6 @@ test('a late result after timeout cannot replace a fresh retry', async ({ page }
     (window as any).geoCallbacks[2]({ coords: { latitude: 40.8701, longitude: -74.04, accuracy: 25 } });
     (window as any).geoCallbacks[1]({ coords: { latitude: 0, longitude: 0, accuracy: 1 } });
   });
-  await expect(page.locator('.near-me .results li')).toHaveCount(2);
+  await expect(page.locator('.near-me .results li')).toHaveCount(1);
   await expect(page.locator('.near-me')).toContainText('good to about 25 m');
 });

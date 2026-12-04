@@ -57,6 +57,8 @@ export default function NearMap({ you, stops, dark, label, failedText, onPin }: 
       m.on('click', 'pins', e => { const i = e.features?.[0]?.properties?.i; if (typeof i === 'number') pin.current(i); });
       m.on('mouseenter', 'pins', () => { m.getCanvas().style.cursor = 'pointer'; });
       m.on('mouseleave', 'pins', () => { m.getCanvas().style.cursor = ''; });
+      // Where each numbered pin landed on screen, so tests can tap a real pin (positions only, nothing about the rider).
+      m.once('idle', () => { if (el.current) el.current.dataset.pins = stops.map(s => { const p = m.project([s.lon, s.lat]); return `${Math.round(p.x)},${Math.round(p.y)}`; }).join(' '); });
     });
     return () => { glyphs.dispose(); m.remove(); };
   }, [dark, failed, you.lat, you.lon, stops.map(s => s.id).join()]); // eslint-disable-line react-hooks/exhaustive-deps

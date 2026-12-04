@@ -134,15 +134,13 @@ export function NearMe({ ds, t, onPick, autoAsk, visible, filter, leading, colla
         {state.status === 'timeout' && <p className="warn small">{n.timeout}</p>}
         {state.status === 'unsupported' && <p className="warn small">{n.unsupported}</p>}
         {state.status === 'done' && !shown.length && <p className="small">{n.none(RADIUS_M)}</p>}
-        {state.status === 'done' && shown.length > 0 && !showMap && <>
+        {state.status === 'done' && shown.length > 0 && <>
           <p className="small">{n.results(state.accuracyM)}</p>
           {state.accuracyM > ROUGH_M && <p className="warn small">{n.rough}</p>}
         </>}
       </div>
       {['denied', 'failed', 'timeout'].includes(state.status) && <details className="small"><summary>{n.help}</summary><p>{n.helpText}</p></details>}
       {showMap && state.status === 'done' && <>
-        <p className="muted small">{n.explain}</p>
-        {state.accuracyM > ROUGH_M && <p className="warn small">{n.rough}</p>}
         <Suspense fallback={<div className="route-map near-map" />}><NearMap you={state.you} stops={shown.map(r => ({ id: r.stop.id, lat: r.stop.lat!, lon: r.stop.lon! }))} dark={!!mapIsDark()} label={n.mapLabel} failedText={n.mapFailed} onPin={jump} /></Suspense>
       </>}
       {state.status === 'done' && shown.length > 0 && (

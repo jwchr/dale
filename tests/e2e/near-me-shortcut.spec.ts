@@ -16,6 +16,15 @@ async function openHome(page: Page, lang: 'en' | 'es') {
   await page.goto('/?now=2026-11-04T07:50&demo');
 }
 
+// Tab forward until the target has focus; the direction chips and the map sit between the heading and the list.
+async function tabTo(page: Page, target: ReturnType<Page['locator']>, max = 6) {
+  for (let i = 0; i < max; i++) {
+    await page.keyboard.press('Tab');
+    if (await target.evaluate(el => el === document.activeElement)) return;
+  }
+  await expect(target).toBeFocused();
+}
+
 async function countLocationRequests(page: Page) {
   await page.addInitScript(() => {
     const requests: PositionOptions[] = [];
@@ -42,11 +51,13 @@ for (const lang of ['en', 'es'] as const) {
     await page.getByRole('button', { name: dashboardStrings[lang].useLocation, exact: true }).click();
     const nearby = page.locator('.near-me'), input = page.locator('#stop-search');
     await expect(nearby.getByRole('heading')).toBeFocused();
-    await expect(nearby.locator('.results li')).toHaveCount(2);
+    await expect(nearby.locator('.results li')).toHaveCount(1);
     expect(await calls()).toBe(1);
     for (let round = 0; round < 2; round++) {
       await input.fill('Broad');
-      await expect(nearby).toBeHidden();
+      // Typing folds the nearby list away; the direction chips stay, since they also filter the search.
+      await expect(nearby.locator('.results')).toBeHidden();
+      await expect(nearby.getByRole('button', { name: t.bound.nj, exact: true })).toBeVisible();
       if (clear === 'backspace') {
         await input.press('End');
         for (let i = 0; i < 'Broad'.length; i++) await input.press('Backspace');
@@ -54,7 +65,7 @@ for (const lang of ['en', 'es'] as const) {
       await expect(input).toHaveValue('');
       await expect(input).toBeFocused();
       await expect(nearby).toBeVisible();
-      await expect(nearby.locator('.results li')).toHaveCount(2);
+      await expect(nearby.locator('.results li')).toHaveCount(1);
       expect(await calls()).toBe(1);
     }
     expect(await nearby.evaluate(el => !!(el.compareDocumentPosition(document.querySelector('search')!) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
@@ -74,12 +85,12 @@ for (const lang of ['en', 'es'] as const) {
     await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
     await page.getByRole('button', { name: dashboardStrings[lang].useLocation, exact: true }).click();
     const nearby = page.locator('.near-me'), title = page.getByRole('heading', { level: 1 });
-    await expect(nearby.locator('.results li')).toHaveCount(2);
+    await expect(nearby.locator('.results li')).toHaveCount(1);
     await page.locator('.find-stop-towns .city-choice').first().click();
-    await expect(nearby).toBeHidden();
+    await expect(nearby.locator('.results')).toBeHidden();
     await page.getByRole('button', { name: t.cityPicker.changeCity, exact: true }).click();
     await expect(title).toBeFocused();
-    await expect(nearby.locator('.results li')).toHaveCount(2);
+    await expect(nearby.locator('.results li')).toHaveCount(1);
     expect(await calls()).toBe(1);
     await nearby.locator('.stop-choice').first().click();
     await expect(title).toHaveText('Maple Ave & Main St (to NYC)');
@@ -87,14 +98,14 @@ for (const lang of ['en', 'es'] as const) {
     await page.getByRole('button', { name: t.selection.change, exact: true }).click();
     await expect(title).toHaveText(t.findStop);
     await expect(title).toBeFocused();
-    await expect(nearby.locator('.results li')).toHaveCount(2);
+    await expect(nearby.locator('.results li')).toHaveCount(1);
     expect(await calls()).toBe(1);
     // A new explicit shortcut tap gets its own request and initial nearby focus.
     await page.getByRole('button', { name: t.dash.tabs.dashboard, exact: true }).click();
     expect(await calls()).toBe(1);
     await page.getByRole('button', { name: dashboardStrings[lang].useLocation, exact: true }).click();
     await expect(nearby.getByRole('heading')).toBeFocused();
-    await expect(nearby.locator('.results li')).toHaveCount(2);
+    await expect(nearby.locator('.results li')).toHaveCount(1);
     expect(await calls()).toBe(2);
   });
 
@@ -104,7 +115,7 @@ for (const lang of ['en', 'es'] as const) {
     await page.getByRole('button', { name: dashboardStrings[lang].useLocation, exact: true }).click();
     const nearby = page.locator('.near-me'), heading = nearby.getByRole('heading', { name: t.nearMe.button });
     const choices = nearby.getByRole('button', { name: /Maple Ave/ });
-    await expect(choices).toHaveCount(2);
+    await expect(choices).toHaveCount(1);
     await expect(heading).toBeFocused();
     // toBeVisible alone allows elements below the viewport. Require the full first stop on screen.
     await expect(choices.first()).toBeInViewport({ ratio: 1 });
@@ -112,9 +123,12 @@ for (const lang of ['en', 'es'] as const) {
     await expect(nearby.getByRole('status')).toHaveText(t.nearMe.results(25));
     expect(await nearby.evaluate(el => !!(el.compareDocumentPosition(document.querySelector('search')!) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
     await page.keyboard.press('Tab');
-    await expect(nearby.getByRole('button', { name: t.nearMe.button, exact: true })).toBeFocused();
+    await expect(nearby.getByRole('button', { name: t.bound.ny, exact: true })).toBeFocused();
     await page.keyboard.press('Tab');
-    await expect(choices.first()).toBeFocused();
+    await expect(nearby.getByRole('button', { name: t.bound.nj, exact: true })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(nearby.getByRole('button', { name: t.nearMe.button, exact: true })).toBeFocused();
+    await tabTo(page, choices.first());
     expect(await page.evaluate(() => scrollY)).toBe(scroll);
     await page.screenshot({ path: `test-results/near-me-shortcut-${lang}.png` });
     await page.keyboard.press('Enter');
@@ -127,12 +141,10 @@ for (const lang of ['en', 'es'] as const) {
     await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
     await page.getByRole('button', { name: dashboardStrings[lang].useLocation, exact: true }).click();
     const nearby = page.locator('.near-me');
-    await expect(nearby.locator('.results li')).toHaveCount(2);
+    await expect(nearby.locator('.results li')).toHaveCount(1);
     await expect(nearby.getByRole('heading')).toBeFocused();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await page.keyboard.press('Tab');
-    await page.keyboard.press('Tab');
-    await expect(nearby.locator('.stop-choice').first()).toBeFocused();
+    await tabTo(page, nearby.locator('.stop-choice').first());
     await expect(nearby.locator('.stop-choice').first()).toBeInViewport();
     const { violations } = await new AxeBuilder({ page }).include('.find-stop-towns').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
     expect(violations.map(v => v.id)).toEqual([]);
@@ -156,12 +168,28 @@ for (const lang of ['en', 'es'] as const) {
     expect(await nearby.evaluate(el => !!(el.compareDocumentPosition(document.querySelector('search')!) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
   });
 
-  test(`plain Find a stop keeps search first without asking for location (${lang})`, async ({ page }) => {
+  test(`plain Find a stop puts nearby stops above search and fills them in when location is already allowed (${lang})`, async ({ page }) => {
+    const calls = await countLocationRequests(page);
     await openHome(page, lang);
     await page.getByRole('button', { name: strings[lang].findStop, exact: true }).click();
     const nearby = page.locator('.near-me');
+    await expect(nearby.locator('.results li')).toHaveCount(1);
+    expect(await calls()).toBe(1);
+    // The auto-filled list never takes focus from where the page put it.
+    expect(await nearby.evaluate(el => el.contains(document.activeElement))).toBe(false);
+    expect(await nearby.evaluate(el => !!(el.compareDocumentPosition(document.querySelector('search')!) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
+  });
+
+  test(`plain Find a stop never asks for location when it is not already allowed (${lang})`, async ({ page, context }) => {
+    await context.clearPermissions();
+    const calls = await countLocationRequests(page);
+    await openHome(page, lang);
+    await page.getByRole('button', { name: strings[lang].findStop, exact: true }).click();
+    const nearby = page.locator('.near-me');
+    await expect(nearby.getByRole('button', { name: strings[lang].nearMe.button, exact: true })).toBeVisible();
     await expect(nearby.getByRole('status')).toBeEmpty();
     await expect(nearby.getByRole('heading')).toHaveCount(0);
-    expect(await nearby.evaluate(el => !!(el.compareDocumentPosition(document.querySelector('search')!) & Node.DOCUMENT_POSITION_PRECEDING))).toBe(true);
+    expect(await calls()).toBe(0);
+    expect(await nearby.evaluate(el => !!(el.compareDocumentPosition(document.querySelector('search')!) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
   });
 }
