@@ -54,6 +54,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme });
     await page.goto('/?now=2026-11-04T07:50&demo');
     await page.getByRole('button', { name: /Find a stop/i }).first().click();
+    await page.getByRole('group', { name: 'Which way?' }).getByRole('button', { name: 'To New Jersey', exact: true }).click();
     await page.getByRole('searchbox').fill('maple');
     await page.getByRole('button', { name: /Maple Ave & Main St \(to Demo Terminal\)/ }).click();
     await page.getByRole('button', { name: /Port Authority Bus Terminal/ }).click();

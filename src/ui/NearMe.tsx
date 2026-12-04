@@ -114,8 +114,10 @@ export function NearMe({ ds, t, onPick, autoAsk, visible, filter, leading, colla
     locate(true);
   }
 
-  if (!hasLocations) return <p ref={unavailable} tabIndex={-1} className="muted small" role="note"
+  const note = <p ref={unavailable} tabIndex={-1} className="muted small" role="note"
     onFocus={() => { unavailableFocused.current = true; }} onBlur={() => { unavailableFocused.current = false; }}>{n.unavailable}</p>;
+  // Without stop locations the direction choice must still show, or stops going the other way could never be found.
+  if (!hasLocations) return leading ? <div className="near-me"><div className="bound-row">{leading}</div>{note}</div> : note;
 
   const shown = state.status === 'done' ? state.results.filter(r => !filter || filter(r.stop)).slice(0, 5) : [];
   const showMap = !!leading && state.status === 'done' && shown.length > 0 && shown.every(r => r.stop.lat != null && r.stop.lon != null);
