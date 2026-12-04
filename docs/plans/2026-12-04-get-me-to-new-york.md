@@ -1,7 +1,7 @@
 # "Get me the fuck to New York" screen (December 4, 2026)
 
 Owner request (Jeff, Dec 4, 2026): one button that lists every bus he can still catch to Port
-Authority, fastest first, counting the drive to each stop. Title "Get me the fuck to New York",
+Authority, fastest first (the bus that gets him to Port Authority soonest), counting the drive to each stop. Title "Get me the fuck to New York",
 Spanish "Llévame a Nueva York ya". Look approved on the v11 mock-up (Drive, "Dale - Get me to New
 York mock (English|Spanish)", Jeff: "Yes, final"). Road routing: D93. Risky: precise rider location
 leaves the phone, a new Worker route and a Worker deploy.
@@ -120,7 +120,13 @@ sign must fit; Spanish "GPS en vivo" included).
   in up to 1 s per call: about 2.1 s behind the running request, then its own car call, 1.1 s, and its
   foot call, about 5.3 s, inside the 7 s Worker limit; if its deadline would pass before its turn it
   gets 504 without calling FOSSGIS. The gate keeps its queue and last-call time in memory only (no storage
-  writes). If the phone disconnects, a waiting request leaves the queue without calling FOSSGIS.
+  writes; this timing state holds no rider data, so the no-storage privacy rule is not what decides it).
+  Cloudflare can restart a Durable Object, which loses that memory, so a fresh gate (no last-call time
+  known) waits 1.1 s before its first call (worst case for a waiter then about 6.4 s, still inside 7 s).
+  The 1.1 s spacing is therefore guaranteed within one gate instance and across an ordinary restart; it
+  is not guaranteed in Cloudflare's rare case of two instances briefly overlapping during a restart, where
+  at most one pair of calls could fall closer than 1.1 s. FOSSGIS's own limit (about 1 request a second)
+  stays respected on average. If the phone disconnects, a waiting request leaves the queue without calling FOSSGIS.
 - **Precise location** (Jeff, D93): coordinates are sent as the phone reports them (5 decimals), not
   rounded. Privacy limits instead: only the Worker calls FOSSGIS, so the rider's IP and phone never
   reach it; the Worker stores nothing, has no cache, writes no coordinate to any log or archive, and
@@ -178,7 +184,9 @@ sign must fit; Spanish "GPS en vivo" included).
     per candidate stop, before the one-card-per-bus step, so a stale scheduled time at one stop never
     hides a usable live boarding time at another stop of the same bus. The same check runs on the no-road-times fallback
     cards.
-  - Now = earliest Port Authority arrival first; Leave at = leaveBy closest at or after the time; Arrive
+  - Now = earliest Port Authority arrival first (the approved v11 order: "fastest" means reaching New
+    York soonest; the Fastest tag separately marks the shortest door-to-door Total, which can be a later
+    card); Leave at = leaveBy closest at or after the time; Arrive
     by = latest arrival not after the time.
   - One card per bus: the stop that lets you leave latest; ties by stop id, so the pick never changes
     between refreshes. Every catchable bus in the window is listed (no card cap), so no bus the
