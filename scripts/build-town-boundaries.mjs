@@ -175,7 +175,7 @@ const ds = {
     coordinates: '[longitude, latitude], NAD83 (EPSG:4269); differs from WGS84 GPS by about 1 m in New Jersey',
     polygons: 'Each town is a list of polygons; each polygon is [outer ring, ...holes]; rings are closed',
     simplification: { method: 'Douglas-Peucker per ring', toleranceM: TOLERANCE_M, decimals: DECIMALS, note: 'Borders move at most tolerance plus rounding; neighboring towns are simplified separately, so tiny gaps or overlaps (under ~20 m) can exist along shared borders.' },
-    selection: { rule: 'Towns containing an NJ Transit bus stop of lines 127, 158-161 and 163-168 (and their lettered variants), plus towns sharing a border with them', stopSource: STOP_CITY_SOURCE, stopCount: stops.length, stopsInNoNewJerseyTown: outside.length },
+    selection: { rule: `Towns containing an NJ Transit bus stop of lines ${LINES.join(', ')} (and their lettered variants), plus towns sharing a border with them`, stopSource: STOP_CITY_SOURCE, stopCount: stops.length, stopsInNoNewJerseyTown: outside.length },
   },
   towns,
 };

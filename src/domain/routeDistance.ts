@@ -12,8 +12,7 @@ export interface RouteGeometry {
   trips: Record<string, { shapeId: string; stopIds: string[]; stopMeters: number[] }>;
 }
 export const MAX_GEOMETRY_BYTES = 4_000_000;
-/** Same caps as scripts/route-geometry.mjs (version 2). NJ Transit's Dec 2026 file has 7,409 trips on the 11 covered
- * lines, 981 shape ids but 203 distinct shapes (32,703 points, 1.27 MB). Version 1 keeps its old caps. */
+/** Same version 2 caps as scripts/route-geometry.mjs. Version 1 keeps its old caps. */
 export const MAX_GEOMETRY_TRIPS = 20_000;
 export const MAX_GEOMETRY_SHAPES = 1024, MAX_GEOMETRY_POINTS = 100_000, MAX_GEOMETRY_PATHS = 4096;
 const V1_MAX_SHAPES = 256, V1_MAX_TRIPS = 4000, V1_MAX_POINTS = 50_000;
