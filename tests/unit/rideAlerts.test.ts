@@ -41,11 +41,12 @@ async function secrets() {
 const databases: DatabaseSync[] = [];
 afterEach(() => { for (const db of databases.splice(0)) db.close(); });
 
-interface FeedState { stop: number | null; lonShift: number; age: number; vehicleId: string; second?: number; skipped: string[]; prediction?: { stopId: string; at: number; age?: number } }
+interface FeedState { stop: number | null; lonShift: number; age: number; headerAge?: number; vehicleId: string; second?: number; skipped: string[]; prediction?: { stopId: string; at: number; age?: number } }
 async function harness(options: { collection?: boolean; archive?: boolean; gates?: boolean; keys?: Partial<Awaited<ReturnType<typeof secrets>>> | null; sql?: boolean } = {}) {
   const db = new DatabaseSync(':memory:'); databases.push(db);
   let now = NOW, alarmAt: number | null = null, full = false, rideWrites = 0;
   const saved = new Map<string, unknown>(), calls: { endpoint: string; at: number }[] = [], pushes: { url: string; headers: Headers; bytes: number; at: number }[] = [];
+  const feedFailures = new Map<string, number>();
   let pushStatus: number | 'offline' = 201, pushDelay = 0;
   const feed: FeedState = { stop: 0, lonShift: 0, age: 1, vehicleId: 'bus-A', skipped: [] };
   const storage = {
@@ -76,12 +77,14 @@ async function harness(options: { collection?: boolean; archive?: boolean; gates
     }
     const endpoint = url.split('/').pop()!; calls.push({ endpoint, at: now });
     if (endpoint === 'authenticateUser') return Response.json({ Authenticated: 'True', UserToken: 'private-synthetic-token' });
+    const failure = feedFailures.get(endpoint);
+    if (failure !== undefined) return new Response(null, { status: failure });
     const seconds = Math.floor(now / 1000);
     if (endpoint === 'getVehiclePositions') {
       const entity = [];
       if (feed.stop !== null) entity.push({ id: 'v', vehicle: { trip: descriptor, vehicle: { id: feed.vehicleId }, timestamp: seconds - feed.age, position: at(feed.stop, feed.lonShift) } });
       if (feed.second !== undefined) entity.push({ id: 'w', vehicle: { trip: descriptor, vehicle: { id: 'bus-B' }, timestamp: seconds - 1, position: at(feed.second) } });
-      return new Response(new Uint8Array(binaryFeed(entity, { timestamp: seconds - 1 })).buffer);
+      return new Response(new Uint8Array(binaryFeed(entity, { timestamp: seconds - (feed.headerAge ?? 1) })).buffer);
     }
     const stops = [...feed.skipped.map((stopId) => ({ stopId, scheduleRelationship: 1 })),
       ...(feed.prediction ? [{ stopId: feed.prediction.stopId, arrival: { time: Math.floor(feed.prediction.at / 1000) } }] : [])];
@@ -95,7 +98,7 @@ async function harness(options: { collection?: boolean; archive?: boolean; gates
     ...(options.archive ? { HISTORY_ARCHIVE: {} as never } : {}), ...(options.gates ? { LIVE_GATES: 'enabled' } : {}) };
   const router = createRouter(ds);
   const h = {
-    object: new Feed(ctx, env), Feed, ctx, env, db, calls, pushes, feed, keys,
+    object: new Feed(ctx, env), Feed, ctx, env, db, calls, pushes, feed, keys, feedFailures,
     now: () => now, clock: (value: number) => { now = value; }, advance: (ms: number) => { now += ms; },
     alarmAt: () => alarmAt,
     /** Ride rows written (inserted, updated or deleted), as the Free plan counts rows written. */
@@ -129,6 +132,114 @@ async function harness(options: { collection?: boolean; archive?: boolean; gates
 }
 type Harness = Awaited<ReturnType<typeof harness>>;
 const pushCount = (h: Harness) => h.pushes.length;
+
+describe('live feed retention after a failed poll (#282)', () => {
+  const live = async (h: Harness): Promise<LiveBusSnapshot> =>
+    (await h.api('/v1/live?trip=T1&date=20261104&vehicle=bus-A')).json();
+  const failBoth = (h: Harness) => {
+    h.feedFailures.set('getVehiclePositions', 503);
+    h.feedFailures.set('getTripUpdates', 503);
+  };
+
+  it('serves the last bus and prediction with their original timestamps at 31 seconds', async () => {
+    const h = await harness({ keys: null });
+    h.feed.prediction = { stopId: 'L1', at: NOW + 300_000 };
+    const good = await live(h);
+    expect(good.observations).toHaveLength(1);
+    expect(good.predictions).toHaveLength(1);
+    failBoth(h);
+    h.clock(NOW + 30_000);
+    await live(h);
+    h.clock(NOW + 31_000);
+    const retained = await live(h);
+    expect(retained).toEqual({ ...good, receivedAt: NOW + 31_000 });
+    expect(retained.receivedAt - retained.observations[0]!.observedAt).toBe(32_000);
+    const q = [{ tripId: 'T1', serviceDate: '20261104', stopIndex: 1, toStopIndex: 2 }];
+    const departures = await (await h.api('/v1/departures?' + new URLSearchParams({ q: JSON.stringify(q) }))).json();
+    expect(departures.items).toMatchObject([{ gpsObservedAt: NOW - 1_000, boardingArrival: good.predictions[0] }]);
+  });
+
+  it('expires retained data when the agency timestamp reaches 120 seconds, between polls too', async () => {
+    const h = await harness({ keys: null });
+    await live(h);
+    failBoth(h);
+    // The agency stamped the data 1 s before it was fetched, so it may be kept until NOW + 119 s.
+    for (const elapsed of [30_000, 60_000, 118_500]) {
+      h.clock(NOW + elapsed);
+      await live(h);
+    }
+    expect(await live(h)).toMatchObject({ vehicles: { state: 'ok', timestamp: NOW - 1_000 } });
+    h.clock(NOW + 118_999);
+    h.restart();
+    expect(await live(h)).toMatchObject({ vehicles: { state: 'ok', timestamp: NOW - 1_000 } });
+    const calls = h.calls.length;
+    for (const elapsed of [119_000, 125_000]) {
+      h.clock(NOW + elapsed);
+      expect(await live(h)).toMatchObject({
+        vehicles: { state: 'unavailable' }, updates: { state: 'unavailable' }, observations: [], predictions: [],
+      });
+    }
+    expect(h.calls).toHaveLength(calls);
+  });
+
+  it('drops a feed that was already lagging when fetched as soon as its own timestamp passes 120 seconds (Neon Dec03 e)', async () => {
+    const h = await harness({ keys: null });
+    h.feed.age = 100; h.feed.headerAge = 100;
+    expect((await live(h)).observations).toHaveLength(1);
+    failBoth(h);
+    h.clock(NOW + 19_000);
+    await live(h);
+    expect(await live(h)).toMatchObject({ vehicles: { state: 'ok', timestamp: NOW - 100_000 } });
+    h.clock(NOW + 30_000);
+    expect(await live(h)).toMatchObject({ vehicles: { state: 'unavailable' }, observations: [] });
+  });
+
+  it('keeps both feeds when login is in cooldown', async () => {
+    const h = await harness({ keys: null });
+    const good = await live(h);
+    // Simulate a lost token while the persisted login cooldown is still active.
+    const state = await h.ctx.storage.get<Record<string, unknown>>('state-v1');
+    await h.ctx.storage.put('state-v1', { ...state, token: undefined });
+    h.restart();
+    const calls = h.calls.length;
+    h.clock(NOW + 30_000);
+    expect(await h.health()).toMatchObject({
+      connectionFailures: { authentication: { code: 'authentication-cooldown', at: NOW + 30_000 } },
+    });
+    expect(h.calls).toHaveLength(calls);
+    expect(await live(h)).toEqual({ ...good, receivedAt: NOW + 30_000 });
+  });
+
+  it('writes the actual failure and no carried-over records to the history journal', async () => {
+    const h = await harness({ collection: true, keys: null });
+    await live(h);
+    failBoth(h);
+    h.clock(NOW + 30_000);
+    const snapshot = await live(h);
+    const rows = h.db.prepare('SELECT body FROM dale_history_batches ORDER BY attempt').all();
+    expect(rows).toHaveLength(2);
+    expect(JSON.parse(String(rows[0]!.body)).records).toHaveLength(1);
+    expect(JSON.parse(String(rows[1]!.body))).toMatchObject({
+      receivedAt: NOW + 30_000, quality: { feedState: 'unavailable', updateFeedState: 'unavailable' },
+      records: [], census: [], tripChanges: [],
+    });
+    expect(snapshot.observations).toHaveLength(1);
+  });
+
+  it('replaces successful updates while retaining failed vehicles independently', async () => {
+    const h = await harness({ keys: null });
+    const good = await live(h);
+    h.feedFailures.set('getVehiclePositions', 503);
+    h.feed.prediction = { stopId: 'L1', at: NOW + 360_000 };
+    h.clock(NOW + 30_000);
+    const mixed = await live(h);
+    expect(mixed.updates).toEqual({ state: 'ok', timestamp: NOW + 29_000 });
+    expect(mixed.predictions).toMatchObject([{ at: NOW + 360_000, observedAt: NOW + 29_000 }]);
+    expect(mixed.vehicles).toEqual(good.vehicles);
+    expect(mixed.observations).toEqual(good.observations);
+    expect((await h.health()).connectionFailures).toEqual({ vehicles: { code: 'http-error', at: NOW + 30_000 } });
+  });
+});
 
 describe('ride alert routes', () => {
   it('serves the derived public key, and answers "not available" when either secret is missing or malformed', async () => {

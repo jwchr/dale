@@ -2,7 +2,7 @@ import { parseRouteGeometry, MAX_GEOMETRY_BYTES } from '../src/domain/routeDista
 import { parseRescueSchedule, RESCUE_SCHEDULE_MAX_BYTES } from '../src/domain/rescueSchedule';
 import type { Dataset } from '../src/domain/types';
 import { isServiceActive } from '../src/domain/schedule';
-import { validServiceDate, validVehicleId, LIVE_SOURCE, type LiveBusSnapshot } from '../src/domain/liveBus';
+import { validServiceDate, validVehicleId, LIVE_MAX_AGE_MS, LIVE_SOURCE, type LiveBusSnapshot } from '../src/domain/liveBus';
 import { authenticate, njtRequest, NjtError, RAW_RESPONSE_MAX_BYTES, safeNjtFailure, type Credentials } from './njt-client';
 import { GateCollector } from './gate-collector';
 import { NJT_REQUEST_LIMIT, reserveRequests, type RequestBudget } from './request-budget';
@@ -37,12 +37,14 @@ interface Storage extends Partial<HistoryStorage> {
 interface State { storage: Storage; blockConcurrencyWhile<T>(fn: () => Promise<T>): Promise<T> }
 interface Env extends Credentials, RideEnv { LIVE_GATES?: string; RAW_ARCHIVE?: string; RAIL_GTFSRT_RAW?: string; RAILDATA_RAW?: string; BUSDV_RAW?: string; TRAFFIC_RAW?: string; WEATHER_RAW?: string; HISTORY_COLLECTION?: string; HISTORY_CADENCE_TEST_UNTIL?: string; ARRIVAL_BACKFILL?: string; ARRIVAL_CONFIDENCE?: string; EARLIER_BUSES?: string; TRANSIT_TROUBLE?: string; OWNER_HISTORY_SECRET?: string; HISTORY_ARCHIVE?: HistoryBucket; FEED: { idFromName(name: string): unknown; get(id: unknown): { fetch(request: Request): Promise<Response> } } }
 interface ConnectionFailures { authentication?: { code: string; at: number }; vehicles?: { code: string; at: number }; updates?: { code: string; at: number } }
+interface SavedFeed extends NormalizedFeed { fetchedAt?: number; retainUntil?: number }
+interface BusFeeds { vehicles: SavedFeed; updates: SavedFeed }
 interface Saved { gateBudget?: RequestBudget; busBudget?: RequestBudget; railGtfsrt?: RailGtfsrtState; railData?: RailDataState;
   /** Private: holds BUSDV2's own token. Never exposed by any endpoint. */
   busDv?: BusDvState; traffic?: TrafficState; weather?: WeatherState; rawArchive?: RawArchiveState; transportVersion?: number; failures?: ConnectionFailures; feedVersion?: string; token?: { value: string; expiresAt: number }; authAt: number; authMints?: number[]; pollAt: number; historyAt?: number;
   dataChecks?: DataCheckState;
   /** The poll whose extra halfway bus positions answer was already tried (Jeff, Nov 27, 2026: "Yes, every 15 s"). */
-  midPollAt?: number; vehicles?: NormalizedFeed; updates?: NormalizedFeed }
+  midPollAt?: number; vehicles?: SavedFeed; updates?: SavedFeed }
 /** Raw-only bus alerts give up sooner than the live feeds' 15 seconds (Neon Nov26 e, #301 P2). */
 const PABT_KEY = 'pabt-v1';
 const ALERTS_TIMEOUT_MS = 8_000;
@@ -56,7 +58,21 @@ const MID_POSITIONS_MS = 15_000, MID_POSITIONS_LATEST_MS = POLL_MS - 2_000;
  * figure is not checked, so bus uses the same ten (Neon DEEP Nov 26: hourly retries alone allowed 24). */
 const AUTH_DAILY_LIMIT = 10, AUTH_DAY_MS = 86_400_000;
 // A successful fetch never refreshes the agency timestamps. Old retained data remains old.
-const aged = (feed: NormalizedFeed, now: number) => ({ ...feed.feed, ...(feed.feed.timestamp && now - feed.feed.timestamp > 120_000 ? { state: 'stale' as const } : {}) });
+const aged = (feed: NormalizedFeed, now: number) => ({ ...feed.feed, ...(feed.feed.timestamp && now - feed.feed.timestamp > LIVE_MAX_AGE_MS ? { state: 'stale' as const } : {}) });
+
+function keepFresh(previous: SavedFeed | undefined, polled: SavedFeed, now: number): SavedFeed {
+  if (polled.feed.state !== 'unavailable' || previous?.feed.timestamp === undefined) return polled;
+  // Keep data only while the agency's own timestamp is under the live limit (Neon Dec03 e on #394):
+  // a feed that was already lagging when fetched expires sooner, and a future-skewed agency clock
+  // can never stretch retention past fetch time plus the limit.
+  const retainUntil = Math.min(previous.fetchedAt ?? previous.feed.timestamp, previous.feed.timestamp) + LIVE_MAX_AGE_MS;
+  return now < retainUntil ? { ...previous, retainUntil } : polled;
+}
+
+function liveFeed(saved: SavedFeed | undefined, now: number): NormalizedFeed {
+  // A read can cross the retention deadline before the next poll is due.
+  return saved && (saved.retainUntil === undefined || now < saved.retainUntil) ? saved : unavailable();
+}
 
 /** One private object serializes demand/alarm polling and token reuse. Collection is explicitly enabled by reviewed deployment. */
 export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, clock = Date.now, region: unknown = null) {
@@ -260,9 +276,9 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         if (background && attempt === undefined && !forRides) return;
         this.pending = (async () => {
           const beforeVehicleAttempts = this.upstreamVehicleAttempts;
-          await this.refresh();
+          const polled = await this.refresh();
           if (attempt !== undefined) {
-            try { this.journal!.complete(attempt, this.saved.vehicles ?? unavailable(), clock(), this.saved.updates, this.upstreamVehicleAttempts > beforeVehicleAttempts); this.collectionError = false; }
+            try { this.journal!.complete(attempt, polled.vehicles, clock(), polled.updates, this.upstreamVehicleAttempts > beforeVehicleAttempts); this.collectionError = false; }
             catch { this.collectionError = true; }
           }
         })().finally(() => { this.pending = undefined; });
@@ -348,7 +364,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
     }
     /** The /v1/live answer for one trip instance and optional locked vehicle, from the latest poll. */
     private snapshot(trip: string, date: string, vehicle: string | null, now: number): LiveBusSnapshot {
-      const id = `${trip}@${date}`, vehicles = this.saved.vehicles ?? unavailable(), updates = this.saved.updates ?? unavailable();
+      const id = `${trip}@${date}`, vehicles = liveFeed(this.saved.vehicles, now), updates = liveFeed(this.saved.updates, now);
       const candidates = updates.updates.filter((u) => u.tripInstanceId === id).sort((a, b) => b.observedAt - a.observedAt);
       const update = candidates.length === 1 ? candidates[0] : undefined;
       // Keep distinct buses and reassignment evidence, but never choose an arbitrary
@@ -490,7 +506,11 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       this.midWork = work.finally(() => { this.midWork = undefined; });
       await this.midWork;
     }
-    private async refresh(): Promise<void> {
+    private saveLive(feeds: BusFeeds, now: number) {
+      this.saved.vehicles = keepFresh(this.saved.vehicles, feeds.vehicles, now);
+      this.saved.updates = keepFresh(this.saved.updates, feeds.updates, now);
+    }
+    private async refresh(): Promise<BusFeeds> {
       const now = clock(); this.saved.pollAt = now;
       // Only a switched-on archive saves or counts new responses; a draining one just finishes old work.
       const saving = this.rawSaving ? this.rawArchive : undefined;
@@ -542,6 +562,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       await this.ctx.storage.put('state-v1', this.saved);
       this.saved.failures = { ...this.saved.failures };
       const raw: RawResponse[] = [], rawSecrets = [this.env.NJT_API_USERNAME, this.env.NJT_API_PASSWORD];
+      let polled: BusFeeds;
       try {
         if (authCooldown) throw new NjtError('authentication-cooldown');
         if (!busAllowed) throw new NjtError('request-ceiling');
@@ -571,7 +592,9 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
               try { raw.push(await filterRegionRaw({ feed: endpoint, bytes, receivedAt }, regionRoutes)); }
               catch { recordFailure(endpoint, 'invalid-response', receivedAt); }
             }
-            const feed = normalize(bytes, kind, receivedAt); if (feed.feed.state !== 'invalid') successes++; return feed;
+            const feed = normalize(bytes, kind, receivedAt);
+            if (feed.feed.state !== 'invalid') successes++;
+            return { ...feed, fetchedAt: receivedAt };
           }
           catch (error) {
             recordFailure(endpoint, safeNjtFailure(error), clock());
@@ -594,14 +617,16 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         const [vehicles, updates] = await Promise.all([fetchFeed('getVehiclePositions', 'vehicles'), fetchFeed('getTripUpdates', 'updates')]);
         if (denials > 0 && successes === 0) this.saved.token = undefined;
         // Live buses are set before the alerts answer is awaited, so alerts never delay them.
-        this.saved.vehicles = vehicles; this.saved.updates = updates;
+        polled = { vehicles, updates };
+        this.saveLive(polled, clock());
         await alerts;
       } catch (error) {
         for (const feed of busAlerts ? ['getVehiclePositions', 'getTripUpdates', 'getAlerts'] as const : ['getVehiclePositions', 'getTripUpdates'] as const) recordFailure(feed, safeNjtFailure(error), now);
         // Preserve the original failure throughout authentication cooldown instead of hiding it.
         if (!(error instanceof NjtError && error.code === 'authentication-cooldown' && this.saved.failures.authentication))
           this.saved.failures.authentication = { code: safeNjtFailure(error), at: now };
-        this.saved.vehicles = unavailable(); this.saved.updates = unavailable();
+        polled = { vehicles: unavailable(), updates: unavailable() };
+        this.saveLive(polled, clock());
       }
       // Starts only after live buses are set: a Worker has 6 connections at a time, so archive calls
       // started earlier could queue the live bus fetches behind them. Runs beside the rail GTFS-RT fetch.
@@ -667,6 +692,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         } catch { /* Collection is independent. */ }
       }
       await this.ctx.storage.put('state-v1', this.saved);
+      return polled;
     }
     async fetch(request: Request): Promise<Response> {
       const url = new URL(request.url);
@@ -747,7 +773,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       await this.poll();
       try { await this.arm(); } catch { this.collectionError = true; }
       const trip = url.searchParams.get('trip')!, date = url.searchParams.get('date')!, vehicle = url.searchParams.get('vehicle');
-      const vehicles = this.saved.vehicles ?? unavailable(), updates = this.saved.updates ?? unavailable(), now = clock();
+      const now = clock(), vehicles = liveFeed(this.saved.vehicles, now), updates = liveFeed(this.saved.updates, now);
       const age = (feed: NormalizedFeed) => aged(feed, now);
       if (url.pathname === '/v1/departures') {
         const queries = readDepartureRequests(ds, url.searchParams.get('q'));
