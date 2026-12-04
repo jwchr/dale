@@ -106,8 +106,9 @@ export function EarlierBuses({ onOpen, onChase, ...data }: EarlierData & {
   </div>;
 }
 
-export function EarlierBusList({ session, onSelect, ...data }: EarlierData & {
+export function EarlierBusList({ session, onSelect, onUnlock, ...data }: EarlierData & {
   session?: BusSession;
+  onUnlock?: () => void;
   onSelect: (dep: Departure, bus: EarlierBus) => void;
 }) {
   const { ds, lang, now, stop, api } = data;
@@ -128,7 +129,8 @@ export function EarlierBusList({ session, onSelect, ...data }: EarlierData & {
   return <section className="card earlier-buses" aria-labelledby="earlier-heading">
     <h1 id="earlier-heading" tabIndex={-1} ref={heading}>{s.title}</h1>
     {!rows.length && <p className="muted">{loading ? s.loading : s.empty}</p>}
-    {blocked && <p className="small" role="status">{t.busLock.anotherLock}</p>}
+    {blocked && <><p className="small" role="status">{t.busLock.anotherLock}</p>
+      {onUnlock && <button type="button" className="wide" onClick={onUnlock}>{t.busLock.unlockOther}</button>}</>}
     {rows.length > 0 && <ul className="earlier-list">{earlierKeys(rows).map(([bus, key], index) => {
       const dep = matches[index];
       const title = dep ? followTitle(ds, t, dep) : `${routeLabel(bus.route, t.gateTurnpikeExpress)} · ${bus.direction === 0 ? t.dash.toNewYork : t.dash.toNewJersey}`;

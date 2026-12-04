@@ -62,7 +62,7 @@ test('another departure cannot replace a lock; returning preserves the waiting s
   await page.getByRole('button', { name: 'I’m waiting at this stop' }).click();
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await page.locator('.dep').nth(2).click();
-  await expect(page.getByText('Another trip is locked.', { exact: false })).toBeVisible();
+  await expect(page.getByText('You\'re locked onto a different bus.', { exact: false })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Lock onto this bus' })).toHaveCount(0);
   await page.getByRole('button', { name: /Return to Bus Lock/ }).click();
   await expect(page.locator('.bus-lock')).toContainText('Scheduled 11/4/2026, 8:06 AM');
@@ -401,7 +401,7 @@ test('backup buses appear once the bus is late past the rider’s threshold, and
   // Opening a backup shows that trip; the lock stays on the original bus.
   const lockedTime = await lock.locator('.small').first().textContent();
   await rows.first().locator('button').click();
-  await expect(page.getByText('Another trip is locked. Return to it and unlock before choosing a different bus.')).toBeVisible();
+  await expect(page.getByText("You're locked onto a different bus. Unlock it to choose this one.")).toBeVisible();
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(page.locator('.bus-lock .small').first()).toHaveText(lockedTime ?? '');
 });
@@ -450,7 +450,7 @@ test('missed stop / wrong bus: the rider says where they are and gets scheduled 
   await dialog.locator('.recovery .rescue-list li button').first().click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.locator('#root')).not.toHaveAttribute('inert', '');
-  await expect(page.getByText('Another trip is locked. Return to it and unlock before choosing a different bus.')).toBeVisible();
+  await expect(page.getByText("You're locked onto a different bus. Unlock it to choose this one.")).toBeVisible();
 });
 
 test('report history: last week’s own reports show for the same bus, labeled as past, and can be cleared', async ({ page }) => {

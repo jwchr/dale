@@ -91,7 +91,7 @@ export function Recovery({ sessionId, ds, dep, alightIndex, now, t, lang, gateTe
                     {o.acrossFromHome && <span className="dep-sub">{t.rescue.acrossHome}</span>}
                     {gate && <span className="dep-gate">{gate}</span>}
                   </span>
-                  <span className="dep-right"><span className="badge-sched">{t.scheduledOnly}</span></span>
+                  <span className="dep-right"><span className="badge-sched" title={t.scheduledOnlyWhy}>{t.scheduledOnly}</span></span>
                 </button>
               </li>
             );

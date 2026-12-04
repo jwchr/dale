@@ -82,8 +82,36 @@ for (const lang of ['en', 'es'] as const) test(`WebGL context loss still shows t
   const canvas = dialog.locator('.route-map canvas');
   await expect(canvas).toBeVisible({ timeout: 15_000 });
   await canvas.evaluate(c => c.dispatchEvent(new Event('webglcontextlost', { cancelable: true })));
-  await expect(dialog).toContainText(t.progress.mapFailed);
+  // Not given back within 5 seconds: the note shows, with a way to try again that needs no restart.
+  await expect(dialog).toContainText(t.progress.mapFailed, { timeout: 10_000 });
+  await expect(dialog).not.toContainText(/Close and reopen|Cierra y vuelve/);
   await expect(dialog.locator('.led-bar')).toBeVisible();
+  await dialog.getByRole('button', { name: t.maps.retry, exact: true }).click();
+  await expect(dialog.locator('.route-map canvas')).toBeVisible({ timeout: 15_000 });
+  await expect(dialog).not.toContainText(t.progress.mapFailed);
   await dialog.getByRole('button', { name: t.maps.line, exact: true }).click();
   await expect(dialog.locator('.transit-line-map')).toBeVisible();
+});
+
+for (const lang of ['en', 'es'] as const) test(`graphics lost and given back (Android in the background) keeps the map in ${lang}`, async ({ page }) => {
+  const dialog = await ride(page, lang), t = strings[lang];
+  const canvas = dialog.locator('.route-map canvas');
+  await expect(canvas).toBeVisible({ timeout: 15_000 });
+  await canvas.evaluate(c => c.dispatchEvent(new Event('webglcontextlost', { cancelable: true })));
+  await page.waitForTimeout(1000);
+  await canvas.evaluate(c => c.dispatchEvent(new Event('webglcontextrestored')));
+  await page.waitForTimeout(6000);
+  await expect(dialog).not.toContainText(t.progress.mapFailed);
+  await expect(dialog.locator('.route-map canvas')).toBeVisible();
+});
+
+for (const lang of ['en', 'es'] as const) test(`a failed map tries again by itself when the rider comes back to Dale in ${lang}`, async ({ page }) => {
+  const dialog = await ride(page, lang), t = strings[lang];
+  const canvas = dialog.locator('.route-map canvas');
+  await expect(canvas).toBeVisible({ timeout: 15_000 });
+  await canvas.evaluate(c => c.dispatchEvent(new Event('webglcontextlost', { cancelable: true })));
+  await expect(dialog).toContainText(t.progress.mapFailed, { timeout: 10_000 });
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(dialog.locator('.route-map canvas')).toBeVisible({ timeout: 15_000 });
+  await expect(dialog).not.toContainText(t.progress.mapFailed);
 });

@@ -17,14 +17,14 @@ export function DepartureTimes({ evidence, boarding, boardingEstimated, arrival,
     <span className="dep-clock boarding-clock">
       <span className="dep-place">{r.atYourStop}</span>
       <span className="dep-clock-line">{signal(!!liveBoard)}<span className="dep-time">{time(liveBoard?.at ?? boarding, liveBoard ? false : boardingEstimated)}</span></span>
-      <strong className={liveBoard ? 'badge-live' : 'badge-sched'}><SignText text={liveBoard ? liveBoard.kind === 'arrival' ? r.boardingArrival : r.live : t.scheduledOnly} /></strong>
+      <strong className={liveBoard ? 'badge-live' : 'badge-sched'} title={liveBoard ? undefined : t.scheduledOnlyWhy}><SignText text={liveBoard ? liveBoard.kind === 'arrival' ? r.boardingArrival : r.live : t.scheduledOnly} /></strong>
       {liveBoard && <span className="dep-original">{r.scheduleShort} {time(boarding, boardingEstimated)}</span>}
     </span>
     <span className="dep-clock destination-clock">
       <span className="dep-place">{destination}</span>
       <span className="dep-clock-line">{signal(!!liveArrival)}{liveArrival ? <span className="dep-arrival-time">{time(liveArrival.at, false)}</span>
         : arrival ? <span className="dep-arrival-scheduled">{time(arrival.at, arrival.estimated)}</span> : <span className="dep-arrival-scheduled"><SignText text={t.arrival.scheduleUnknown} /></span>}</span>
-      <strong className={liveArrival ? 'badge-destination-live' : 'badge-sched'}><SignText text={liveArrival ? r.live : t.scheduledOnly} /></strong>
+      <strong className={liveArrival ? 'badge-destination-live' : 'badge-sched'} title={liveArrival ? undefined : t.scheduledOnlyWhy}><SignText text={liveArrival ? r.live : t.scheduledOnly} /></strong>
       {liveArrival && arrival && <span className="dep-destination-original">{r.scheduleShort} {time(arrival.at, arrival.estimated)}</span>}
     </span>
   </span>;
