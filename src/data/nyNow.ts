@@ -6,14 +6,17 @@ import { localYmd } from '../domain/time';
 export const NY_HOME_KEY = 'dale.nynow.home';
 export const NY_ROADS_KEY = 'dale.nynow.roads';
 const HOME_AGE = 30 * 86_400_000;
+const CLOCK_SKEW = 5 * 60_000;
 const isNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
 
 type Store = Pick<Storage, 'getItem' | 'setItem'> | undefined;
 const read = (store: Store, key: string): unknown => {
   try { return JSON.parse(store?.getItem(key) ?? 'null'); } catch { return undefined; }
 };
+/** Returns false when the phone would not keep the value. */
 const save = (store: Store, key: string, value: unknown) => {
-  try { store?.setItem(key, JSON.stringify(value)); } catch { /* Device storage is optional. */ }
+  if (!store) return false;
+  try { store.setItem(key, JSON.stringify(value)); return true; } catch { return false; }
 };
 export function readNyHome(store: Store): Coordinates | undefined {
   const value = read(store, NY_HOME_KEY) as Coordinates | null | undefined;
@@ -41,8 +44,12 @@ function readRoadAnswer(value: unknown, stops: readonly RoadStop[]): RoadAnswer 
 export type RoadResult = { state: 'complete' | 'partial' | 'saved' | 'unavailable'; answer?: RoadAnswer; outage?: boolean };
 type RoadInput = { api?: string; origin: Coordinates; stops: readonly RoadStop[]; home: boolean; store: Store; signal: AbortSignal; now: number };
 
+// Keyed by both ends of every drive, so a stop that moves under the same ID asks again.
+export const nyRoadKey = (origin: Coordinates, stops: readonly RoadStop[]) =>
+  JSON.stringify([origin.lat, origin.lon, stops.map(s => [s.id, s.lat, s.lon]).sort((a, b) => String(a[0]).localeCompare(String(b[0])))]);
+
 export async function loadNyRoads({ api, origin, stops, home, store, signal, now }: RoadInput, fetchImpl: typeof fetch = fetch): Promise<RoadResult> {
-  const key = JSON.stringify([origin.lat, origin.lon, stops.map(s => s.id).sort()]);
+  const key = nyRoadKey(origin, stops);
   let stored: RoadAnswer | undefined;
   if (home) {
     const value = read(store, NY_ROADS_KEY) as { key?: string; answer?: unknown } | null;
@@ -51,7 +58,8 @@ export async function loadNyRoads({ api, origin, stops, home, store, signal, now
     }
   }
   signal.throwIfAborted();
-  if (stored && stored.askedAt <= now && now - stored.askedAt <= HOME_AGE) return { state: 'saved', answer: stored };
+  // The answer carries the Worker's clock; allow a phone clock a few minutes behind it.
+  if (stored && stored.askedAt <= now + CLOCK_SKEW && now - stored.askedAt <= HOME_AGE) return { state: 'saved', answer: stored };
   let answer: RoadAnswer | undefined;
   try {
     for (let index = 0; index < stops.length; index += ROAD_BATCH_SIZE) {
@@ -72,8 +80,9 @@ export async function loadNyRoads({ api, origin, stops, home, store, signal, now
     }
   } catch {
     signal.throwIfAborted();
-    if (answer) return { state: 'partial', answer };
-    return stored ? { state: 'saved', answer: stored, outage: true } : { state: 'unavailable' };
+    // A complete saved Home copy beats part of a fresh answer.
+    if (stored) return { state: 'saved', answer: stored, outage: true };
+    return answer ? { state: 'partial', answer } : { state: 'unavailable' };
   }
   if (home && answer) save(store, NY_ROADS_KEY, { key, answer });
   return { state: 'complete', answer };

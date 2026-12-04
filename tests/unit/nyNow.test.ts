@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { strings } from '../../src/ui/i18n';
-import { loadNyLive, loadNyRoads, nyLiveEvidence, nyNowRuns, NY_ROADS_KEY } from '../../src/data/nyNow';
+import { loadNyLive, loadNyRoads, nyLiveEvidence, nyNowRuns, NY_ROADS_KEY, saveNyHome } from '../../src/data/nyNow';
 import type { DepartureEvidence, DepartureRequest } from '../../src/domain/liveDepartures';
 import { fastestNyNow, nyNowCandidates, nyNowDepartures, nyNowDepartureKey, nyNowLiveBatches, nyNowOptions, nyNowWallTime,
   nyNowWindow, withinRoadMiles, type NyNowDeparture, type NyNowMode, type NyNowWindow } from '../../src/domain/nyNow';
@@ -305,7 +305,8 @@ it.each(['cancelled', 'destination-skipped', 'passed', 'live'] as const)('merges
     const long = result.find(row => row.dep.tripId === 'long');
     if (kind === 'cancelled' || kind === 'destination-skipped') expect(long).toBeUndefined();
     else expect(long).toMatchObject({ boarding: !failSecond && kind === 'live' ? nyAt(50) : nyAt(25),
-      stopId: !failSecond && kind === 'passed' ? 'stop-1' : 'stop-0', liveBoarding: !failSecond && kind === 'live' });
+      // A confirmed pass at stop 0 holds even when the sibling batch failed.
+      stopId: kind === 'passed' ? 'stop-1' : 'stop-0', liveBoarding: !failSecond && kind === 'live' });
   }
 });
 
@@ -346,4 +347,67 @@ it('formats the saved answer date in the agency timezone and in both languages',
   const date = Date.parse('2026-12-01T02:00:00Z');
   expect(strings.en.nyNow.savedDate(date, NY_ZONE)).toBe('Road times from Nov 30');
   expect(strings.es.nyNow.savedDate(date, NY_ZONE)).toBe('Tiempos de recorrido del 30 de nov.');
+});
+
+it('dates a card by the older of its boarding and arrival predictions', () => {
+  const ds = withTrips(nyTrip('t', [30, 39, 48]));
+  const [option] = nyNowOptions(departures(ds), nowWindow, roads, () => ({ kind: 'live',
+    boarding: prediction(nyAt(30), 0, 'departure', nyAt(-1)), arrival: prediction(nyAt(48), 2, 'arrival', nyAt(-3)) }));
+  expect(option!.predictionAt).toBe(nyAt(-3));
+});
+
+it('uses the saved Home copy when the phone clock runs a few minutes behind the Worker, not more', async () => {
+  const store = memory(), stops = [roadStop(0)];
+  const input = { api: NY_API, origin: NY_ORIGIN, stops, home: true, store, signal: signal(), now: NY_NOW };
+  await loadNyRoads(input, async () => roadAnswer(['stop-0']));
+  const fail = vi.fn(async () => new Response(null, { status: 503 }));
+  expect(await loadNyRoads({ ...input, now: NY_NOW - 4 * NY_MIN }, fail)).toMatchObject({ state: 'saved', answer: { askedAt: NY_NOW } });
+  expect(fail).not.toHaveBeenCalled();
+  expect(await loadNyRoads({ ...input, now: NY_NOW - 6 * NY_MIN }, fail)).toMatchObject({ state: 'saved', outage: true });
+  expect(fail).toHaveBeenCalled();
+});
+
+it('keeps the Port Authority arrival unknown when the feed publishes only a departure there', () => {
+  const missing = nyTrip('missing', [40, 75], 'express');
+  missing.arrivals = [missing.times[0]!, null];
+  const early = nyTrip('early', [40, 75], 'express');
+  early.arrivals = [early.times[0]!, early.times[1]! - 120];
+  const rows = departures(withTrips(missing, early));
+  expect(rows.find(row => row.dep.tripId === 'missing')?.scheduledArrival).toBeUndefined();
+  expect(rows.find(row => row.dep.tripId === 'early')?.scheduledArrival).toBe(nyAt(73));
+  const options = nyNowOptions(rows, nowWindow, roads);
+  expect(options.find(row => row.dep.tripId === 'missing')).toMatchObject({ arrival: undefined, total: undefined });
+  const arrive = nyNowWindow('arrive', NY_NOW, nyAt(120))!;
+  expect(named(nyNowOptions(rows, arrive, roads))).toEqual(['early']);
+});
+
+it('asks for road times again when a stop moves under the same ID, not when stops are reordered', async () => {
+  const store = memory(), stops = [roadStop(0), roadStop(1)];
+  const mocked = vi.fn(async (url: URL | RequestInfo, init?: RequestInit) => goodRoads(url, init));
+  const input = { api: NY_API, origin: NY_ORIGIN, stops, home: true, store, signal: signal(), now: NY_NOW };
+  await loadNyRoads(input, mocked);
+  expect((await loadNyRoads({ ...input, stops: [stops[1]!, stops[0]!] }, mocked)).state).toBe('saved');
+  expect(mocked).toHaveBeenCalledTimes(1);
+  const moved = [{ ...stops[0]!, lat: stops[0]!.lat + 0.01 }, stops[1]!];
+  expect((await loadNyRoads({ ...input, stops: moved }, mocked)).state).toBe('complete');
+  expect(mocked).toHaveBeenCalledTimes(2);
+});
+
+it('uses the complete saved Home copy, not part of a fresh answer, when a later batch fails', async () => {
+  const store = memory(), stops = Array.from({ length: 80 }, (_, i) => roadStop(i));
+  const old = NY_NOW - 31 * 24 * 3600_000;
+  const input = { api: NY_API, origin: NY_ORIGIN, stops, home: true, store, signal: signal(), now: old };
+  await loadNyRoads(input, vi.fn(async (_: URL | RequestInfo, init?: RequestInit) =>
+    roadAnswer(JSON.parse(String(init?.body)).stops.map((stop: { id: string }) => stop.id), old)));
+  const secondFails = vi.fn<typeof fetch>(async () => new Response(null, { status: 503 }))
+    .mockImplementationOnce(async (url, init) => goodRoads(url, init));
+  const result = await loadNyRoads({ ...input, now: NY_NOW }, secondFails);
+  expect(result).toMatchObject({ state: 'saved', outage: true });
+  expect(result.answer?.stops).toHaveLength(80);
+});
+
+it('reports when the phone will not keep Home', () => {
+  expect(saveNyHome(memory(), NY_ORIGIN)).toBe(true);
+  expect(saveNyHome({ getItem: () => null, setItem: () => { throw new Error('QuotaExceededError'); } }, NY_ORIGIN)).toBe(false);
+  expect(saveNyHome(undefined, NY_ORIGIN)).toBe(false);
 });

@@ -592,7 +592,7 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
             onAllDay={(leg, title) => setScreen({ name: 'timetable', leg, title })}
             onDeparture={(dep, leg) => setScreen({ name: 'departure', dep, leg })}
             onLocation={hasStopLocations(ds) ? () => setScreen({ name: 'search', nearMe: true }) : undefined}
-            onRescue={(leg, label, usualRouteId) => setScreen(NY_NOW && hasPabt(leg.toStopId) ? { name: 'ny-now' } : { name: 'rescue', fromStopId: leg.fromStopId, homeStopId: leg.toStopId, label, ...(usualRouteId ? { usualRouteId } : {}) })} />
+            onRescue={(leg, label, usualRouteId) => setScreen(NY_NOW && hasStopLocations(ds) && hasPabt(leg.toStopId) ? { name: 'ny-now' } : { name: 'rescue', fromStopId: leg.fromStopId, homeStopId: leg.toStopId, label, ...(usualRouteId ? { usualRouteId } : {}) })} />
         )}
         {screen.name === 'home' && <CommuteChanges {...commuteChanges} favorites={favorites} t={t} lang={settings.lang} tz={tz}
           ds={ds} now={now} reversedIds={reversedIds} checkedAt={checkedAt} fromCache={fromCache} savedAt={savedAt}
@@ -905,8 +905,9 @@ function boardDestination(ds: Dataset, d: Departure, t: Strings): { main: string
   return sub ? { main, sub } : { main };
 }
 
-const nyNowLabel = (terminal: string | undefined, t: Strings) =>
-  NY_NOW && terminal === 'PABT' ? t.nyNow.entry : terminal ? t.rescue.otherWays : t.rescue.title;
+// Printed timetables have no stop locations, so Get me to New York has nothing to search; Rescue stays.
+const nyNowLabel = (terminal: string | undefined, t: Strings, located: boolean) =>
+  NY_NOW && located && terminal === 'PABT' ? t.nyNow.entry : terminal ? t.rescue.otherWays : t.rescue.title;
 
 function FavoriteCard({ ctx, fav, count, model, liveEnabled, evidence, distance, editing, rev, onReverse, first, last, onMove, onRemove, onRename, onLeavePlan, onAllDay, onDeparture, onRescue, onChoose, dash }: {
   ctx: Ctx; fav: Favorite; count: number; model: UpcomingSet; distance: (d: Departure) => ReportedRouteDistance | undefined; liveEnabled: boolean; evidence: (d: Departure, toStopId: string) => DepartureEvidence | undefined; editing: boolean; rev: boolean; onReverse: () => void; first: boolean; last: boolean;
@@ -1055,7 +1056,7 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, evidence, distance,
       actions={trigger => <div className="commute-controls">
         {!plan && !planning && <button ref={planButton} className="chip leave-set" onClick={() => setPlanning(true)}><span aria-hidden="true">⏱ </span><ButtonLabel translate={other => other.leave.set}>{t.leave.set}</ButtonLabel></button>}
         {/* On the Dashboard the same action sits under Next arrivals instead (#32 step 3). */}
-        {!dash && <button className="chip rescue-chip" onClick={() => onRescue(leg, to.terminal ? 'other' : 'home', leg.routeIds.length === 1 ? leg.routeIds[0] : undefined)}><ButtonLabel translate={other => nyNowLabel(to.terminal, other)}>{nyNowLabel(to.terminal, t)}</ButtonLabel></button>}
+        {!dash && <button className="chip rescue-chip" onClick={() => onRescue(leg, to.terminal ? 'other' : 'home', leg.routeIds.length === 1 ? leg.routeIds[0] : undefined)}><ButtonLabel translate={other => nyNowLabel(to.terminal, other, hasStopLocations(ds))}>{nyNowLabel(to.terminal, t, hasStopLocations(ds))}</ButtonLabel></button>}
         {trigger}
       </div>} /> : null}
   </div>
@@ -1107,7 +1108,7 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, evidence, distance,
           {leg && !legGone && <button type="button" className="dash-fullday" onClick={() => onAllDay(leg, title)}><BusIcon /><span>{d.fullDay}</span><ArrowRight /></button>}
           {/* "Get me home" right under the buses, not deep in Your trip where it went unnoticed (#32 step 3). */}
           {leg && to && <button type="button" className="dash-fullday dash-rescue rescue-chip" onClick={() => onRescue(leg, to.terminal ? 'other' : 'home', leg.routeIds.length === 1 ? leg.routeIds[0] : undefined)}>
-            <RescueIcon /><span><ButtonLabel translate={other => nyNowLabel(to.terminal, other)}>{nyNowLabel(to.terminal, t)}</ButtonLabel></span><ArrowRight /></button>}
+            <RescueIcon /><span><ButtonLabel translate={other => nyNowLabel(to.terminal, other, hasStopLocations(ds))}>{nyNowLabel(to.terminal, t, hasStopLocations(ds))}</ButtonLabel></span><ArrowRight /></button>}
         </section>
         {leg && next && <HomeConnection ds={ds} t={t} lang={ctx.lang} now={now} dep={next.d} toStopId={leg.toStopId} gps={dash.gps(next.d, leg.toStopId)} onDetails={() => onDeparture(next.d, leg)} />}
         {dash.guidance}

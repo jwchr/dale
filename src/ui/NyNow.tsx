@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { loadNyLive, loadNyRoads, nyLiveEvidence, nyNowRuns, readNyHome, saveNyHome, type LiveRun, type RoadResult } from '../data/nyNow';
 import { corridorLine } from '../domain/corridor';
 import { fastestNyNow, nyNowCandidates, nyNowDepartures, nyNowOptions, nyNowWallTime, nyNowWindow, withinRoadMiles,
@@ -40,7 +40,8 @@ function NyNowCard({ option, fastest, home, town, stop, color, open, onToggle, .
   const duration = (ms: number) => s.minutes(Math.round(ms / 60_000));
   const age = (at: number) => Math.max(0, Math.floor((now - at) / 1000));
   const gpsAt = evidence?.gpsObservedAt;
-  const mixed = liveBoarding !== liveArrival;
+  // GPS without predictions still uses timetable times, so each time says so.
+  const mixed = liveBoarding !== liveArrival || (gpsAt !== undefined && predictionAt === undefined);
   const feedIssue = evidence?.kind === 'stale' || evidence?.kind === 'unavailable' ? t.live.rows.reasons[evidence.kind] : undefined;
   const shownStop = town ? `${stop}, ${town}` : stop;
 
@@ -68,7 +69,8 @@ function NyNowCard({ option, fastest, home, town, stop, color, open, onToggle, .
         </span></span>
       </div>}
       <div className="ny-step"><ClockTiles text={clock(boarding)} /><span>{s.bus(shownStop)}
-        {mixed && !liveBoarding && <small className="ny-clock-source">{s.scheduledTime}</small>}</span></div>
+        {!liveBoarding && dep.estimated ? <small className="ny-clock-source">{t.estimatedWord}</small>
+          : mixed && !liveBoarding && <small className="ny-clock-source">{s.scheduledTime}</small>}</span></div>
       {arrival === undefined ? <p className="ny-unknown">{s.arrivalUnknown}</p>
         : <div className="ny-step"><ClockTiles text={clock(arrival)} /><span>{s.arrives}
           {mixed && !liveArrival && <small className="ny-clock-source">{s.scheduledTime}</small>}</span></div>}
@@ -91,11 +93,14 @@ export function NyNow(props: Props) {
   const [hhmm, setHhmm] = useState(() => new Intl.DateTimeFormat('en-GB', {
     timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   }).format(now + 3600_000));
+  // The chosen time is resolved to a date when it is picked, so the clock passing it never moves it to tomorrow.
+  const [anchor, setAnchor] = useState(now);
+  const [homeKept, setHomeKept] = useState(true);
   const [hiddenLines, setHiddenLines] = useState<ReadonlySet<string>>(() => new Set());
   const [openTrip, setOpenTrip] = useState<string>();
   const [towns, setTowns] = useState<ReturnType<typeof parseTowns>>([]);
   const nowRef = useRef(now);
-  nowRef.current = now;
+  useLayoutEffect(() => { nowRef.current = now; }, [now]);
 
   const getFix = from === 'here' || !home;
   useEffect(() => {
@@ -138,8 +143,9 @@ export function NyNow(props: Props) {
   const roads = useMemo(() => road && road.state !== 'unavailable' ? withinRoadMiles(road.answer?.stops ?? []) : undefined, [road]);
   const stopIds = useMemo(() => roads ? [...roads.keys()] : nearby.stops.map(stop => stop.id), [roads, nearby]);
   const lines = useMemo(() => new Set(nearby.lines.filter(line => !hiddenLines.has(line))), [nearby, hiddenLines]);
-  const at = mode === 'now' ? undefined : nyNowWallTime(hhmm, now, tz);
-  const window = nyNowWindow(mode, now, at);
+  const at = mode === 'now' ? undefined : nyNowWallTime(hhmm, anchor, tz);
+  const passed = at !== undefined && at < now;
+  const window = passed ? undefined : nyNowWindow(mode, now, at);
   const minute = Math.floor(now / 60_000) * 60_000;
   const includeLookback = !!window && window.lookback < window.start;
   // A minute-wide discovery buffer keeps the schedule scan off the per-second source-age updates.
@@ -153,8 +159,9 @@ export function NyNow(props: Props) {
   }, [ds, stopIds, lines, mode, minute, at, road, includeLookback]);
   const candidates = window ? discovery.filter(c => c.dep.departs >= window.lookback && c.dep.departs <= window.end) : [];
   const latest = useRef(candidates);
-  latest.current = candidates;
-  const liveSearch = useMemo(() => ({ ds, api, road, mode, at, hhmm, lines }), [ds, api, road, mode, at, hhmm, lines]);
+  useLayoutEffect(() => { latest.current = candidates; });
+  // Line toggles fetch again at once but keep the live answers already shown.
+  const liveSearch = useMemo(() => ({ ds, api, road, mode, at, hhmm }), [ds, api, road, mode, at, hhmm]);
   const [liveRuns] = useState(nyNowRuns);
   const [liveResult, setLiveResult] = useState<{ search: typeof liveSearch; live: LiveRun }>();
   useEffect(() => {
@@ -173,7 +180,7 @@ export function NyNow(props: Props) {
       document.removeEventListener('visibilitychange', visible);
       liveRuns.cancel();
     };
-  }, [liveSearch, liveRuns, ds, api, road]);
+  }, [liveSearch, liveRuns, ds, api, road, lines]);
 
   const live = liveResult?.search === liveSearch ? liveResult.live : undefined;
   const options = road && window ? nyNowOptions(candidates, window, roads, c => nyLiveEvidence(live, c, now), live?.failedTrips) : [];
@@ -190,7 +197,7 @@ export function NyNow(props: Props) {
     refresh();
     setFrom('here');
   };
-  const saveHome = () => { if (point) { saveNyHome(store, point); setHome(point); } };
+  const saveHome = () => { if (point) { setHomeKept(saveNyHome(store, point)); setHome(point); } };
   const stopsById = useMemo(() => new Map(ds.stops.map(stop => [stop.id, stop])), [ds]);
 
   return <section className="ny-now">
@@ -204,14 +211,16 @@ export function NyNow(props: Props) {
     <div className="ny-controls" role="group" aria-label={s.when}>
       <span>{s.when}</span>
       {modes.map(value => <button type="button" key={value} className="ny-segment" aria-pressed={mode === value}
-        onClick={() => setMode(value)}>{s.modes[value]}</button>)}
-      {mode !== 'now' && <input type="time" aria-label={s.time} value={hhmm} onChange={event => setHhmm(event.target.value)} />}
+        onClick={() => { setMode(value); setAnchor(now); }}>{s.modes[value]}</button>)}
+      {mode !== 'now' && <input type="time" aria-label={s.time} value={hhmm} onChange={event => { setHhmm(event.target.value); setAnchor(now); }} />}
     </div>
     {!!nearby.lines.length && <fieldset className="ny-lines"><legend>{s.lines}</legend>
       {nearby.lines.map(line => <label key={line}><input type="checkbox" checked={lines.has(line)} onChange={() => toggleLine(line)} />{line}</label>)}
     </fieldset>}
     {from === 'home' && !home && <p className="small">{s.noHome}{' '}
       {point && <button type="button" className="chip" onClick={saveHome}>{s.saveHome}</button>}</p>}
+    {!homeKept && from === 'home' && <p role="status" className="warn">{s.homeNotSaved}</p>}
+    {passed && <p role="status" className="warn">{s.timePassed}</p>}
     {getFix && fix.state === 'asking' && <p role="status">{s.finding}</p>}
     {getFix && fix.state === 'denied' && <p role="status" className="warn">{s.gpsError}{' '}
       {home && <button type="button" className="chip" onClick={homeButton}>{s.home}</button>}</p>}

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { RoutingGate, type RoutingEnv } from '../../worker/road-times';
+import { RoutingGate, UPSTREAM_PER_DAY, UPSTREAM_PER_HOUR, type RoutingEnv } from '../../worker/road-times';
 import { createRouter } from '../../worker/service';
 import { NY_NOW, NY_ORIGIN, nyDataset, roadStop } from '../helpers/nyNow';
 
@@ -201,11 +201,13 @@ it('removes a disconnected waiter and admits the next rider without sending the 
   expect(String(upstream.mock.calls[1]![0])).toContain('-74.44444,40.55645');
 });
 
-it.each(['upstream', 'answer', 'throw'])('returns 503 for %s without coordinates in the error or logs', async kind => {
-  const { send } = setup(async () => {
+it.each(['upstream', 'redirect', 'answer', 'throw'])('returns 503 for %s without coordinates in the error or logs', async kind => {
+  const upstream = vi.fn<typeof fetch>(async () => {
     if (kind === 'throw') throw new Error('Coordinates: -74.44444,40.55555');
+    if (kind === 'redirect') return new Response(null, { status: 302, headers: { location: 'https://example.invalid/-74.44444,40.55555' } });
     return kind === 'upstream' ? new Response('-74.44444,40.55555', { status: 503 }) : good([60, null], [1000]);
   });
+  const { send } = setup(upstream);
   const response = send();
   await vi.advanceTimersByTimeAsync(1100);
   const reply = await response;
@@ -214,6 +216,39 @@ it.each(['upstream', 'answer', 'throw'])('returns 503 for %s without coordinates
   expect(reply.headers.get('vary')).toBe('Origin');
   expect(await reply.json()).toEqual({ error: 'routing_unavailable' });
   expect(console.warn).toHaveBeenCalledExactlyOnceWith({
-    upstream: 'road_times_upstream_503', answer: 'road_times_upstream_bad_answer', throw: 'road_times_upstream_failed',
+    upstream: 'road_times_upstream_503', redirect: 'road_times_upstream_302', answer: 'road_times_upstream_bad_answer', throw: 'road_times_upstream_failed',
   }[kind]);
+  // Workers at Dale's compatibility date reject redirect: 'error'; 'manual' hands back the 3xx, which is refused.
+  expect(upstream.mock.calls[0]?.[1]?.redirect).toBe('manual');
+  expect(upstream).toHaveBeenCalledTimes(1);
 });
+
+it('fails closed at the hourly and daily FOSSGIS call caps without calling upstream, then reopens', async () => {
+  let clock = NY_NOW;
+  const upstream = vi.fn<typeof fetch>(async () => good([60], [5000]));
+  const gate = new RoutingGate(proxy(), settings, upstream, () => clock);
+  const search = async () => {
+    clock += 2000;
+    const body = JSON.stringify({ origin: NY_ORIGIN, stops: [roadStop(1)], deadline: clock + 7000 });
+    const answer = gate.fetch(new Request('https://routing-gate.internal/', { method: 'POST', body }));
+    await vi.advanceTimersByTimeAsync(1100);
+    return (await answer).status;
+  };
+  for (let i = 0; i < UPSTREAM_PER_HOUR - 1; i++) expect(await search()).toBe(200);
+  expect(await search()).toBe(429);
+  expect(upstream).toHaveBeenCalledTimes(UPSTREAM_PER_HOUR - 1);
+  clock += 60 * 60_000;
+  expect(await search()).toBe(200);
+  // Spread the rest of the day's calls under the hourly cap until the daily cap closes.
+  let calls = UPSTREAM_PER_HOUR;
+  while (calls < UPSTREAM_PER_DAY - 1) {
+    if (calls % (UPSTREAM_PER_HOUR - 2) === 0) clock += 60 * 60_000;
+    expect(await search()).toBe(200);
+    calls++;
+  }
+  clock += 60 * 60_000;
+  expect(await search()).toBe(429);
+  expect(upstream).toHaveBeenCalledTimes(UPSTREAM_PER_DAY - 1);
+  clock += 24 * 60 * 60_000;
+  expect(await search()).toBe(200);
+}, 20_000);

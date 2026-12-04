@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { NY_API, NY_DATE, NY_NOW, NY_ORIGIN, NY_SAVED_DATE, nyAt, nyDataset, nyPacket, nyTrip, prediction, roadTime } from '../helpers/nyNow';
 import type { DepartureRequest } from '../../src/domain/liveDepartures';
-import { NY_HOME_KEY, NY_ROADS_KEY } from '../../src/data/nyNow';
+import { NY_HOME_KEY, NY_ROADS_KEY, nyRoadKey } from '../../src/data/nyNow';
 
 test.use({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
 
@@ -34,7 +34,7 @@ const ds = nyDataset(2, [
 ]);
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET, POST, OPTIONS', 'access-control-allow-headers': 'content-type' };
 const appRoute = '/ny-now-test/?live=1&now=2026-12-04T07:00';
-const saved = { key: JSON.stringify([NY_ORIGIN.lat, NY_ORIGIN.lon, ['stop-0', 'stop-1']]),
+const saved = { key: nyRoadKey(NY_ORIGIN, ds.stops.filter(stop => stop.id === 'stop-0' || stop.id === 'stop-1')),
   answer: { askedAt: NY_SAVED_DATE, source: 'FOSSGIS OSRM', stops: [roadTime('stop-0'), roadTime('stop-1', 6, 1448, null)] } };
 
 async function setup(page: Page, language: 'en' | 'es' = 'en', config: { failure?: boolean; gpsDenied?: boolean; home?: boolean; oldHome?: boolean } = {}) {
@@ -80,6 +80,8 @@ async function setup(page: Page, language: 'en' | 'es' = 'en', config: { failure
         if (q.tripId === 'gps-live') return { updatedAt: observed, departure: prediction(nyAt(50 + q.stopIndex), q.stopIndex),
           arrival: prediction(nyAt(69), q.toStopIndex, 'arrival'), gpsObservedAt: observed,
           gps: { tripInstanceId: q.tripId + '@' + q.serviceDate, vehicleId: 'fixture-bus', observedAt: observed, ...NY_ORIGIN } };
+        if (q.tripId === 'scheduled-0') return { updatedAt: observed, gpsObservedAt: observed,
+          gps: { tripInstanceId: q.tripId + '@' + q.serviceDate, vehicleId: 'fixture-bus-2', observedAt: observed, ...NY_ORIGIN } };
         return {};
       });
       return route.fulfill({ json, headers: cors });
@@ -114,6 +116,10 @@ for (const lang of ['en', 'es'] as const) {
     await expect(card(page, 'arrival-only').locator('.ny-source')).toHaveText(s.source);
     await expect(card(page, 'arrival-only').locator('.ny-step').nth(1).locator('.ny-clock-source')).toHaveText(s.qualifier);
     await expect(card(page, 'arrival-only').locator('.ny-step').nth(2).locator('.ny-clock-source')).toHaveCount(0);
+    // GPS without predictions: the button shows, and both times say they are scheduled.
+    await expect(card(page, 'scheduled-0').getByRole('button', { name: new RegExp(s.gps) })).toBeVisible();
+    await expect(card(page, 'scheduled-0').locator('.ny-step').nth(1).locator('.ny-clock-source')).toHaveText(s.qualifier);
+    await expect(card(page, 'scheduled-0').locator('.ny-step').nth(2).locator('.ny-clock-source')).toHaveText(s.qualifier);
     await expect(card(page, 'early').locator('.ny-source')).toHaveCount(0);
     await expect(card(page, 'early').locator('.ny-scheduled')).toHaveText(s.scheduled);
     await expect(page.getByRole('link', { name: s.osm })).toHaveAttribute('href', 'https://www.openstreetmap.org/copyright');
@@ -210,6 +216,42 @@ test('one tap saves the current fix as Home, with a complete copy local to the p
   const values = await page.evaluate(([home, roads]) => [localStorage.getItem(home!), localStorage.getItem(roads!)], [NY_HOME_KEY, NY_ROADS_KEY]);
   expect(JSON.parse(values[0]!)).toEqual(NY_ORIGIN);
   expect(JSON.parse(values[1]!).answer.stops).toHaveLength(2);
+});
+
+test('a chosen time that passes says so instead of moving to tomorrow', async ({ page }) => {
+  await setup(page);
+  await page.clock.install({ time: NY_NOW });
+  // No pinned ?now=, so Dale's clock follows the page clock.
+  await page.goto('/ny-now-test/?live=1');
+  await page.getByRole('button', { name: words.en.entry, exact: true }).click();
+  await expect(page.locator('.ny-card')).toHaveCount(ds.trips.length);
+  for (const mode of [words.en.leave, words.en.arrive]) {
+    await page.getByRole('button', { name: mode, exact: true }).click();
+    await page.getByLabel(words.en.time, { exact: true }).fill('07:01');
+    await expect(page.getByText('That time has passed. Pick a new time.')).toHaveCount(0);
+  }
+  await page.clock.fastForward(120_000);
+  await expect(page.getByText('That time has passed. Pick a new time.')).toBeVisible();
+  await expect(page.locator('.ny-card')).toHaveCount(0);
+  await page.getByLabel(words.en.time, { exact: true }).fill('08:40');
+  await expect(page.getByText('That time has passed. Pick a new time.')).toHaveCount(0);
+});
+
+test('a phone that cannot save Home says Home is used only until Dale closes', async ({ page }) => {
+  await page.addInitScript(key => {
+    const set = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (name: string, value: string) {
+      if (name === key) throw new DOMException('full', 'QuotaExceededError');
+      return set.call(this, name, value);
+    };
+  }, NY_HOME_KEY);
+  await setup(page);
+  await page.goto(appRoute);
+  await page.getByRole('button', { name: words.en.entry, exact: true }).click();
+  await page.getByRole('button', { name: words.en.home, exact: true }).click();
+  await page.getByRole('button', { name: words.en.save, exact: true }).click();
+  await expect(page.getByText('This phone did not save Home. It is used only until you close Dale.')).toBeVisible();
+  await expect(page.locator('.ny-card')).toHaveCount(ds.trips.length);
 });
 
 test('an unset build flag keeps the existing Other ways entry', async ({ page }) => {

@@ -9,6 +9,10 @@ const WALK_METERS = 2414;
 const SPACING = 1100;
 const DEADLINE = 7000;
 const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+// Whole-Worker caps on FOSSGIS calls, held in memory (no storage). A household search makes at most 4.
+export const UPSTREAM_PER_HOUR = 240;
+export const UPSTREAM_PER_DAY = 1000;
 
 type Trip = { origin: Coordinates; stops: RoadStop[] };
 type RoutingSettings = { ROUTING_BASE_URL?: string; ROUTING_CONTACT?: string };
@@ -125,6 +129,7 @@ export class RoutingGate {
   private waiting?: () => void;
   private lastCallStart?: number;
   private lastCallEnd = 0;
+  private calls: number[] = [];
 
   constructor(_state: unknown, private readonly env: RoutingSettings, private readonly fetchImpl: typeof fetch = fetch, private readonly clock = Date.now) {}
 
@@ -148,6 +153,14 @@ export class RoutingGate {
     this.running = true;
     try {
       if (signal.aborted || this.clock() >= deadline) return stopped();
+      // Fail closed before any upstream call when a search could pass either cap.
+      const at = this.clock();
+      this.calls = this.calls.filter(time => time > at - 24 * HOUR);
+      const lastHour = this.calls.filter(time => time > at - HOUR).length;
+      if (lastHour + 2 > UPSTREAM_PER_HOUR || this.calls.length + 2 > UPSTREAM_PER_DAY) {
+        console.warn('road_times_cap');
+        return error(429, 'routing_limit');
+      }
       const car = await this.table('car', origin, stops, deadline, signal);
       const answer: RoadTime[] = [];
       const walkStops: RoadStop[] = [], walking: RoadTime[] = [];
@@ -205,8 +218,9 @@ export class RoutingGate {
       signal.throwIfAborted();
       if (this.clock() >= deadline) throw new DOMException('Routing deadline', 'TimeoutError');
       this.lastCallStart = this.clock();
+      this.calls.push(this.lastCallStart);
       try {
-        const response = await this.fetchImpl(url, { headers, signal, redirect: 'error', cache: 'no-store' });
+        const response = await this.fetchImpl(url, { headers, signal, redirect: 'manual', cache: 'no-store' });
         if (!response.ok) {
           await response.body?.cancel().catch(() => undefined);
           throw new UpstreamError(`road_times_upstream_${response.status}`);

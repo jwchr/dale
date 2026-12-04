@@ -1,7 +1,7 @@
 import { corridorLine } from './corridor';
 import { distanceM } from './direction';
 import { departureKey, MAX_DEPARTURE_QUERIES, type DepartureEvidence, type DepartureRequest } from './liveDepartures';
-import { departuresOn, isServiceActive, tripArrivalAt, tripTimeAt } from './schedule';
+import { departuresOn, isServiceActive, tripArrivalAt } from './schedule';
 import { addDays, localYmd, parseYmd, zonedWallTime } from './time';
 import type { Dataset, Departure } from './types';
 
@@ -101,8 +101,8 @@ export function nyNowDepartures(ds: Dataset, stopIds: Iterable<string>, window: 
     const toStopIndex = dep.pattern.stopIds.findIndex((id, i) => i > dep.stopIndex && terminals.has(id) && !dep.pattern.noDropOff?.includes(i));
     if (toStopIndex < 0) continue;
     const trip = trips.get(dep.tripId)!;
-    const scheduledArrival = tripArrivalAt(ds, trip, dep.serviceDate, toStopIndex)
-      ?? (trip.times[toStopIndex] !== undefined ? tripTimeAt(ds, trip, dep.serviceDate, toStopIndex) : undefined);
+    // A departure time is not an arrival; without a published arrival the card says it is unknown.
+    const scheduledArrival = tripArrivalAt(ds, trip, dep.serviceDate, toStopIndex);
     const query = { tripId: dep.tripId, serviceDate: dep.serviceDate, stopIndex: dep.stopIndex, toStopIndex };
     candidates.set(JSON.stringify([dep.tripInstanceId, dep.stopIndex]), { dep, stopId, pabtId: dep.pattern.stopIds[toStopIndex]!, scheduledArrival, query });
   }
@@ -154,8 +154,9 @@ export function nyNowOptions(candidates: readonly NyNowDeparture[], window: NyNo
   for (const { candidate, report } of reported) {
     const id = candidate.dep.tripInstanceId;
     if (excluded.has(id)) continue;
+    // A confirmed pass or skip at this stop still holds when a sibling batch of the bus failed.
+    if (report?.kind === 'passed' || report?.kind === 'boarding-skipped') continue;
     const e = failedTrips.has(id) ? { kind: 'unavailable' as const } : report;
-    if (e?.kind === 'passed' || e?.kind === 'boarding-skipped') continue;
     const road = roads?.get(candidate.stopId);
     if (roads && !road) continue;
     const liveBoarding = e?.kind === 'live' ? e.boarding : undefined;
@@ -171,7 +172,9 @@ export function nyNowOptions(candidates: readonly NyNowDeparture[], window: NyNo
       arrival = undefined;
     }
     if (window.mode === 'arrive' && (arrival === undefined || arrival > window.end)) continue;
-    const predictionAt = liveBoarding?.observedAt ?? liveArrival?.observedAt;
+    // The card's source age is the older of the two predictions it uses.
+    const observed = [liveBoarding?.observedAt, liveArrival?.observedAt].filter((at): at is number => at !== undefined);
+    const predictionAt = observed.length ? Math.min(...observed) : undefined;
     const option: NyNowOption = { ...candidate, boarding, arrival, leaveBy, road, evidence: e,
       liveBoarding: Boolean(liveBoarding), liveArrival: Boolean(liveArrival && arrival !== undefined),
       predictionAt: arrival === undefined ? liveBoarding?.observedAt : predictionAt,
