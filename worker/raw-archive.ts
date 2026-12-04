@@ -181,6 +181,8 @@ export class RawArchive {
     const entry = this.held.get(item.key);
     if (!entry) return null;
     await this.put(item.key, entry.gzip, 'application/gzip', entry.gzipSum);
+    // A saved original shows R2 is taking writes, so a later manifest failure waits the shortest time (CodeRabbit, #393).
+    this.recovered();
     this.state.heldSaved = (this.state.heldSaved ?? 0) + 1;
     this.release(item.key);
     return { size: entry.gzip.byteLength, arrayBuffer: async () => entry.gzip.slice().buffer };
@@ -381,6 +383,7 @@ export class RawArchive {
       const total = recovering.reduce((t, item) => { const c = cost(item); return { a: t.a + c.a, b: t.b + c.b }; }, { a: 0, b: 0 });
       if (!this.credit(0, total.a, total.b, now)) return;
       await this.checkpoint();
+      const started = Date.now();
       for (const [i, item] of recovering.entries()) {
         try {
           // An original whose upload failed is uploaded again from its kept bytes; a failure keeps it pending.
@@ -397,7 +400,11 @@ export class RawArchive {
           const c = this.state.credit;
           for (const left of recovering.slice(i + 1)) { const back = cost(left); c.a += back.a; c.b += back.b; }
           this.recoverWait = Math.min(RECOVER_WAIT_MAX_MS, Math.max(RECOVER_WAIT_MIN_MS, this.recoverWait * 2));
-          this.recoverAfter = now + this.recoverWait;
+          // The wait starts when the failure happened, not when the poll began: slow R2 calls can take longer than
+          // the shortest wait (CodeRabbit, #393). `now` is the poll's clock; Date.now() measures only the time spent here,
+          // in whole seconds, so a quick failure still lets the poll 30 s later try again.
+          const slow = Math.floor(Math.max(0, Date.now() - started) / 1000) * 1000;
+          this.recoverAfter = now + slow + this.recoverWait;
           const stuck = this.state.stuck ??= [];
           this.state.pending = this.state.pending.filter(p => p !== item);
           if (now - item.manifest.receivedAt > STUCK_MS && stuck.length < STUCK_KEPT) {

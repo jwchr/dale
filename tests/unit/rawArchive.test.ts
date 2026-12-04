@@ -475,6 +475,37 @@ describe('private as-received raw archives', () => {
     await h.raw.capture([], NOW + 100_000, []);
     expect(h.raw.status()).toMatchObject({ pending: 0, missing: 0, heldNow: 0, heldSaved: 4 });
   });
+  it('restarts at the shortest wait when a restored original saves but its manifest fails (CodeRabbit, #393)', async () => {
+    const h = await harness(); h.fail('.pb.gz');
+    await h.raw.capture([input(NOW)], NOW, []);
+    const manifests = () => h.calls.filter(c => c.startsWith('put:') && c.endsWith('.manifest.json')).length;
+    await h.raw.capture([], NOW + 30_000, []); // fails: waits 30 s
+    await h.raw.capture([], NOW + 60_000, []); // fails: waits 60 s, until +120 s
+    h.fail('.manifest.json');
+    await h.raw.capture([], NOW + 120_000, []); // the original saves, its manifest fails: waits 30 s, not 120 s
+    expect(h.raw.status()).toMatchObject({ pending: 1, heldSaved: 1 });
+    const before = manifests();
+    await h.raw.capture([], NOW + 150_000, []);
+    expect(manifests() - before).toBe(1);
+  });
+  it('starts the wait when a slow recovery failed, not when its poll began (CodeRabbit, #393)', async () => {
+    const h = await harness(); h.fail('.pb.gz');
+    await h.raw.capture([input(NOW)], NOW, []);
+    let clock = 1_000_000;
+    const spy = vi.spyOn(Date, 'now').mockImplementation(() => clock);
+    const put = h.bucket.put.bind(h.bucket);
+    h.bucket.put = async (...args) => { try { return await put(...args); } catch (error) { clock += 40_000; throw error; } };
+    try {
+      const tries = () => h.calls.filter(c => c.startsWith('put:') && c.endsWith('.pb.gz')).length;
+      await h.raw.capture([], NOW + 30_000, []); // the failure takes 40 s, so the 30 s wait runs to +100 s or later
+      let before = tries();
+      await h.raw.capture([], NOW + 60_000, []);
+      expect(tries() - before).toBe(0);
+      before = tries();
+      for (let t = NOW + 90_000; t <= NOW + 180_000; t += 30_000) await h.raw.capture([], t, []);
+      expect(tries() - before).toBeGreaterThan(0);
+    } finally { spy.mockRestore(); }
+  });
   it('caps the wait between failed recoveries at 8 minutes', async () => {
     const h = await harness(); h.fail('.pb.gz');
     await h.raw.capture([input(NOW)], NOW, []);
