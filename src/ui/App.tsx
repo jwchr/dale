@@ -636,7 +636,7 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
             onDeparture={(dep) => setScreen({ name: 'departure', dep, leg: screen.leg })} />
         )}
         {screen.name === 'earlier' && <EarlierBusList {...screen.selection} ds={ds} lang={settings.lang} now={now} api={LIVE_API}
-          session={activeLock?.session} onSelect={(dep, bus) => startFollowing(dep, bus, screen.selection)} />}
+          session={activeLock?.session} onUnlock={unlock} onSelect={(dep, bus) => startFollowing(dep, bus, screen.selection)} />}
         {followOnScreen && followProps && <FollowBus {...followProps} onEvent={lockEvent} onUnlock={() => { unlock(); back(); }} />}
         {departureScreen && (
           <DepartureDetail key={`${departureScreen.dep.tripInstanceId}/${departureScreen.dep.stopIndex}`} ctx={ctx} dep={departureScreen.dep} leg={departureScreen.leg} pastReports={pastReports}
@@ -1572,7 +1572,7 @@ function DepartureDetail({ ctx, dep, leg, pastReports, busSession, anotherLock, 
     <section>
       <BusCheck ds={ds} dep={dep} toStopId={leg.toStopId} lang={ctx.lang} t={t} now={ctx.now} api={LIVE_API}
         routeBadge={<RouteBadge ds={ds} routeId={dep.route.id} />} place={stopName(leg.toStopId)} stopName={stopName(dep.pattern.stopIds[dep.stopIndex]!)}
-        lock={busSession ? undefined : { another: anotherLock, onLock }} locked={!!busSession} lockedVehicleId={busSession?.lock.vehicleId} />
+        lock={busSession ? undefined : { another: anotherLock, onLock, onUnlockOther: onUnlock }} locked={!!busSession} lockedVehicleId={busSession?.lock.vehicleId} />
       {alightNote && <p className="warn small" role="note">{alightNote}</p>}
       {ds.meta.transcribed && isNjtHoliday(dep.serviceDate) && <p className="warn small" role="note">{t.holidayOn}</p>}
       {clockChange && <p className="warn small" role="note">{clockChange === 'back' ? t.clockBackTrip : t.clockAheadTrip}</p>}
@@ -1607,7 +1607,7 @@ function DepartureDetail({ ctx, dep, leg, pastReports, busSession, anotherLock, 
               : <span className="muted">{t.arrival.scheduleUnknown}</span>}</div>
           )}
         </div>
-        <p className="badge-sched block">{t.scheduledOnly}</p>
+        <p className="badge-sched block" title={t.scheduledOnlyWhy}>{t.scheduledOnly}</p>
         <p className="muted small">{ds.meta.realtime ? t.live.scheduleHelp : t.scheduledOnlyHelp}</p>
         {(dep.estimated || (alightIndex > dep.stopIndex && times[alightIndex]?.estimated)) && <p className="muted small">{t.estimatedNote}</p>}
       </div>

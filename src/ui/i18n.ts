@@ -153,6 +153,7 @@ const en = {
   arrives: 'arrives',
   arrivesLabel: 'Arrives',
   scheduledOnly: 'Scheduled only',
+  scheduledOnlyWhy: "Scheduled only: this is the timetable time. NJ Transit hasn't sent a live time for this bus yet, which is normal before it starts its route. If its GPS shows up, you'll see a GPS tag; the time switches to Live once NJ Transit sends one.",
   scheduledOnlyHelp: 'No live bus is linked yet. Live tracking arrives with NJ Transit data (milestone M3).',
   estimatedNote: '~ Estimated by Dale. NJ Transit publishes no time for this stop; it is worked out from the stops before and after it.',
   /** Read by screen readers after an estimated time, in place of the "~". */
@@ -291,7 +292,8 @@ const en = {
   busLock: {
     title: 'Bus Lock',
     resume: 'Return to Bus Lock',
-    anotherLock: 'Another trip is locked. Return to it and unlock before choosing a different bus.',
+    anotherLock: "You're locked onto a different bus. Unlock it to choose this one.",
+    unlockOther: 'Unlock that bus',
     schedule: (date: string, time: string, stop: string) => `Scheduled ${date}, ${time} · ${stop}`,
     phase: { viewing: 'Trip selected', waiting: 'Waiting at this stop', arrived: 'You reported: bus arrived', onboard: 'You reported: boarded', left: 'You ended your wait', ended: 'Session ended' },
     begin: 'I’m waiting at this stop',
@@ -538,7 +540,7 @@ const en = {
     mapDotSeen: 'The dot is where GPS last saw the bus.',
     mapDotEstimate: 'The dot is an estimate on the line, not a GPS position.',
     mapNote: "The line is drawn stop to stop, not along the bus's exact streets. Map data © OpenStreetMap contributors, stored on Dale's own site.",
-    mapFailed: "The map can't load right now (no connection yet, or this phone can't draw it). Everything else in ride mode still works. Close and reopen Dale to try the map again.",
+    mapFailed: "The map can't load right now (no connection yet, or this phone can't draw it). Everything else in ride mode still works. It tries again when you come back to Dale, or tap Try the map again.",
   },
   lastReturn: {
     leavesIn: (h: number, m: number) => `Leaves in ${h ? `${h} h ` : ''}${m} min (scheduled).`,
@@ -818,6 +820,7 @@ const es: Strings = {
   arrives: 'llega',
   arrivesLabel: 'Llega',
   scheduledOnly: 'Solo horario',
+  scheduledOnlyWhy: 'Solo horario: es la hora del horario. NJ Transit todavía no ha enviado una hora en vivo para este autobús, algo normal antes de que empiece su ruta. Si aparece su GPS, verás una etiqueta GPS; la hora cambia a En vivo cuando NJ Transit la envíe.',
   scheduledOnlyHelp: 'Aún no hay un autobús en vivo vinculado. El seguimiento en vivo llega con los datos de NJ Transit (etapa M3).',
   estimatedNote: '~ Hora estimada por Dale. NJ Transit no publica una hora para esta parada; se calcula con las horas de la parada anterior y la siguiente.',
   estimatedWord: 'estimada',
@@ -954,7 +957,8 @@ const es: Strings = {
   busLock: {
     title: 'Bus Lock · seguir un viaje',
     resume: 'Volver a Bus Lock',
-    anotherLock: 'Ya estás siguiendo otro viaje. Vuelve a él y deja de seguirlo antes de elegir otro autobús.',
+    anotherLock: 'Ya estás siguiendo otro autobús. Deja de seguirlo para elegir este.',
+    unlockOther: 'Dejar de seguir ese autobús',
     schedule: (date: string, time: string, stop: string) => `Programado: ${date}, ${time} · ${stop}`,
     phase: { viewing: 'Viaje seleccionado', waiting: 'Esperando en esta parada', arrived: 'Reportaste: llegó el autobús', onboard: 'Reportaste: subiste', left: 'Terminaste la espera', ended: 'Sesión terminada' },
     begin: 'Estoy esperando en esta parada',
@@ -1201,7 +1205,7 @@ const es: Strings = {
     mapDotSeen: 'El punto es donde el GPS vio el autobús por última vez.',
     mapDotEstimate: 'El punto es una estimación sobre la línea, no una posición GPS.',
     mapNote: 'La línea va de parada a parada, no por las calles exactas del autobús. Datos del mapa © colaboradores de OpenStreetMap, guardados en el propio sitio de Dale.',
-    mapFailed: 'El mapa no puede cargarse ahora (todavía sin conexión, o este teléfono no puede dibujarlo). Todo lo demás del modo de viaje sigue funcionando. Cierra y vuelve a abrir Dale para intentar de nuevo el mapa.',
+    mapFailed: 'El mapa no puede cargarse ahora (todavía sin conexión, o este teléfono no puede dibujarlo). Todo lo demás del modo de viaje sigue funcionando. Lo intenta de nuevo cuando vuelves a Dale, o toca Intentar el mapa otra vez.',
   },
   lastReturn: {
     leavesIn: (h: number, m: number) => `Sale en ${h ? `${h} h ` : ''}${m} min (según el horario).`,

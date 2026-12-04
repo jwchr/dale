@@ -55,7 +55,7 @@ const en = {
   lastAvg: (min: number) => `Average before GPS stopped, ${min}\u00a0min`,
   notMeasured: 'Not measured',
   lastHelp: 'NJ Transit GPS stopped. This is the last it reported, not where the bus is now.',
-  mapFailed: "The map can't load right now. The times and GPS above still work. Close and reopen Dale to try the map again.",
+  mapFailed: "The map can't load right now. The times and GPS above still work. It tries again when you come back to Dale, or tap Try the map again.",
 };
 export type BusCheckStrings = typeof en;
 
@@ -113,7 +113,7 @@ const es: BusCheckStrings = {
   lastAvg: (min) => `Promedio antes de perder el GPS, ${min}\u00a0min`,
   notMeasured: 'Sin medir',
   lastHelp: 'El GPS de NJ Transit dejó de reportar. Esto es lo último que reportó, no dónde está el autobús ahora.',
-  mapFailed: 'El mapa no puede cargarse ahora. Las horas y el GPS de arriba siguen funcionando. Cierra y vuelve a abrir Dale para intentar de nuevo el mapa.',
+  mapFailed: 'El mapa no puede cargarse ahora. Las horas y el GPS de arriba siguen funcionando. Lo intenta de nuevo cuando vuelves a Dale, o toca Intentar el mapa otra vez.',
 };
 
 export const busCheckStrings: Record<'en' | 'es', BusCheckStrings> = { en, es };

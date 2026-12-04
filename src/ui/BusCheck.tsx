@@ -23,7 +23,7 @@ interface Props {
   ds: Dataset; dep: Departure; toStopId: string; lang: Lang; t: Strings; now: number; api: string | undefined;
   routeBadge: React.ReactNode; place: string; stopName: string;
   /** Shown only while no bus is locked; the lock panel takes over once one is. */
-  lock?: { another: boolean; onLock: () => void };
+  lock?: { another: boolean; onLock: () => void; onUnlockOther?: () => void };
   /** A bus is locked: its panel already shows the live map and past trips, so this card leaves them out. */
   locked?: boolean;
   /** The locked bus's vehicle number: GPS from any other bus is left out until the rider confirms it in the lock panel. */
@@ -163,7 +163,9 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
         {lastSpeeds && <Speeds v={lastSpeeds} s={s} empty={s.notMeasured} stale nowLabel={lastNowLabel} avgLabel={s.lastAvg(lastSpeeds.averageMinutes && lastSpeeds.averageMinutes < 5 ? lastSpeeds.averageMinutes : 5)} />}
         <p className="bus-check-note">{s.lastHelp}</p>
       </>}
-      {lock && (lock.another ? <p className="small bus-check-note">{t.busLock.anotherLock}</p>
+      {lock && (lock.another ? <div className="bus-check-other" role="group" aria-labelledby="bus-check-other-note"><p id="bus-check-other-note" className="small bus-check-note">{t.busLock.anotherLock}</p>
+          {/* Jeff, Dec 4: unlock from the bus he is looking at. Two taps (unlock, then lock), so the lock never switches silently. */}
+          {lock.onUnlockOther && <button type="button" className="wide" onClick={lock.onUnlockOther}><ButtonLabel translate={other => other.busLock.unlockOther}>{t.busLock.unlockOther}</ButtonLabel></button>}</div>
         : <button className="primary wide bus-check-lock" onClick={lock.onLock}><ButtonLabel translate={other => other.lockBus}>{t.lockBus}</ButtonLabel></button>)}
       {!locked && mapStops.length >= 2 && <div className="bus-check-map">
         <StreetMap simple text={t.maps} key={dep.tripInstanceId} stops={mapStops} bus={bus} dark={!!mapIsDark()} label={t.live.mapLabel} loadingText={t.progress.mapLoading} failedText={s.mapFailed} />

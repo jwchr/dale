@@ -49,6 +49,7 @@ beforeEach(() => {
   harness.listeners = {}; harness.sources = {};
   vi.clearAllMocks();
   vi.stubGlobal('location', { href: 'https://example.invalid/' });
+  vi.stubGlobal('document', { visibilityState: 'visible', addEventListener: () => {}, removeEventListener: () => {} });
 });
 afterEach(() => vi.unstubAllGlobals());
 

@@ -19,6 +19,8 @@ import { useEffect, useRef, useState } from 'react';
 /** The map file: its name carries the OpenStreetMap build date, so a new build is a new file. */
 export const MAP_FILE = 'map/nj-nyc-20261104.pmtiles';
 /** What the file covers; the map cannot be panned far outside it. */
+/** How long Android gets to give the map's graphics back before the map says it cannot load. */
+const CONTEXT_RESTORE_MS = 5000;
 const COVERS: [number, number, number, number] = [-74.25, 40.7, -73.9, 41.1];
 
 export interface MapStop { id: string; city?: string; lat: number; lon: number; name: string; current?: boolean; state: 'passed' | 'next' | 'alight' | 'ahead' }
@@ -101,7 +103,18 @@ export default function RouteMap({ stops, bus, you, dark, label, failedText, tex
       if (isFatalMapError(event, styleLoaded)) setFailed(true);
       else countFailure();
     });
-    m.on('webglcontextlost', () => setFailed(true));
+    // Android drops the map's graphics when Dale goes to the background or memory runs low, then usually gives them
+    // back. Only a loss that is not restored within a few seconds of the page being on screen counts as failed.
+    // The deadline is paused while Dale is hidden and starts fresh each time it comes back on screen.
+    let lostTimer: number | undefined;
+    let contextLost = false;
+    const armDeadline = () => {
+      window.clearTimeout(lostTimer);
+      lostTimer = contextLost && document.visibilityState !== 'hidden' ? window.setTimeout(() => setFailed(true), CONTEXT_RESTORE_MS) : undefined;
+    };
+    document.addEventListener('visibilitychange', armDeadline);
+    m.on('webglcontextlost', () => { contextLost = true; armDeadline(); });
+    m.on('webglcontextrestored', () => { contextLost = false; armDeadline(); });
     m.touchZoomRotate.disableRotation();
     m.addControl(new NavigationControl({ showCompass: false }), 'top-right');
     const userMoved = () => { following.current = false; framedBus.current = true; setView('manual'); };
@@ -142,8 +155,16 @@ export default function RouteMap({ stops, bus, you, dark, label, failedText, tex
       m.addLayer({ id: 'bus', type: 'circle', source: 'bus', paint: { 'circle-radius': 7, 'circle-color': ['case', ['==', ['get', 'stale'], true], '#9ca3af', '#ffd36e'], 'circle-stroke-color': '#111111', 'circle-stroke-width': 3 } });
     });
     map.current = m;
-    return () => { const c = m.getCenter(); camera.current = { center: [c.lng, c.lat], zoom: m.getZoom() }; glyphs.dispose(); m.remove(); map.current = undefined; };
+    return () => { window.clearTimeout(lostTimer); document.removeEventListener('visibilitychange', armDeadline); const c = m.getCenter(); camera.current = { center: [c.lng, c.lat], zoom: m.getZoom() }; glyphs.dispose(); m.remove(); map.current = undefined; };
   }, [dark, failed, presentation]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A failed map tries again by itself when the rider comes back to Dale (a phone often frees graphics then).
+  useEffect(() => {
+    if (!failed) return;
+    const back = () => { if (document.visibilityState === 'visible') setFailed(false); };
+    document.addEventListener('visibilitychange', back);
+    return () => document.removeEventListener('visibilitychange', back);
+  }, [failed]);
 
   // New progress moves the dots and the bus without rebuilding the map.
   useEffect(() => {
@@ -172,7 +193,7 @@ export default function RouteMap({ stops, bus, you, dark, label, failedText, tex
   }
 
   // A labelled region, not an image: it holds the zoom buttons and the attribution link.
-  if (failed) return <p className="warn small" role="note">{failedText}</p>;
+  if (failed) return <div className="map-failed"><p className="warn small" role="note">{failedText}</p><button type="button" className="ghost" onClick={() => setFailed(false)}>{text.retry}</button></div>;
   return <>{!simple && <div className="choice-list map-camera-controls">
     <button type="button" className="chip" disabled={!bus} aria-pressed={view === 'bus'} onClick={() => { if (!map.current || !bus) return; following.current = true; setView('bus'); followBus(map.current, bus, stops, 13.5); }}>{text.close}</button>
     <button type="button" className="chip" aria-pressed={view === 'route'} onClick={() => { if (!map.current || !stops.length) return; following.current = false; setView('route'); map.current.fitBounds([[Math.min(...stops.map(s => s.lon)), Math.min(...stops.map(s => s.lat))], [Math.max(...stops.map(s => s.lon)), Math.max(...stops.map(s => s.lat))]], { padding: 36, maxZoom: 14, duration: 0, absolutePadding: true }); }}>{text.route}</button>
