@@ -62,8 +62,10 @@ const aged = (feed: NormalizedFeed, now: number) => ({ ...feed.feed, ...(feed.fe
 
 function keepFresh(previous: SavedFeed | undefined, polled: SavedFeed, now: number): SavedFeed {
   if (polled.feed.state !== 'unavailable' || previous?.feed.timestamp === undefined) return polled;
-  // Caches written before fetchedAt use the agency timestamp as a conservative fallback.
-  const retainUntil = (previous.fetchedAt ?? previous.feed.timestamp) + LIVE_MAX_AGE_MS;
+  // Keep data only while the agency's own timestamp is under the live limit (Neon Dec03 e on #394):
+  // a feed that was already lagging when fetched expires sooner, and a future-skewed agency clock
+  // can never stretch retention past fetch time plus the limit.
+  const retainUntil = Math.min(previous.fetchedAt ?? previous.feed.timestamp, previous.feed.timestamp) + LIVE_MAX_AGE_MS;
   return now < retainUntil ? { ...previous, retainUntil } : polled;
 }
 

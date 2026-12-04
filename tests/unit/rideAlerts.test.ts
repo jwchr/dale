@@ -41,7 +41,7 @@ async function secrets() {
 const databases: DatabaseSync[] = [];
 afterEach(() => { for (const db of databases.splice(0)) db.close(); });
 
-interface FeedState { stop: number | null; lonShift: number; age: number; vehicleId: string; second?: number; skipped: string[]; prediction?: { stopId: string; at: number; age?: number } }
+interface FeedState { stop: number | null; lonShift: number; age: number; headerAge?: number; vehicleId: string; second?: number; skipped: string[]; prediction?: { stopId: string; at: number; age?: number } }
 async function harness(options: { collection?: boolean; archive?: boolean; gates?: boolean; keys?: Partial<Awaited<ReturnType<typeof secrets>>> | null; sql?: boolean } = {}) {
   const db = new DatabaseSync(':memory:'); databases.push(db);
   let now = NOW, alarmAt: number | null = null, full = false, rideWrites = 0;
@@ -84,7 +84,7 @@ async function harness(options: { collection?: boolean; archive?: boolean; gates
       const entity = [];
       if (feed.stop !== null) entity.push({ id: 'v', vehicle: { trip: descriptor, vehicle: { id: feed.vehicleId }, timestamp: seconds - feed.age, position: at(feed.stop, feed.lonShift) } });
       if (feed.second !== undefined) entity.push({ id: 'w', vehicle: { trip: descriptor, vehicle: { id: 'bus-B' }, timestamp: seconds - 1, position: at(feed.second) } });
-      return new Response(new Uint8Array(binaryFeed(entity, { timestamp: seconds - 1 })).buffer);
+      return new Response(new Uint8Array(binaryFeed(entity, { timestamp: seconds - (feed.headerAge ?? 1) })).buffer);
     }
     const stops = [...feed.skipped.map((stopId) => ({ stopId, scheduleRelationship: 1 })),
       ...(feed.prediction ? [{ stopId: feed.prediction.stopId, arrival: { time: Math.floor(feed.prediction.at / 1000) } }] : [])];
@@ -159,27 +159,39 @@ describe('live feed retention after a failed poll (#282)', () => {
     expect(departures.items).toMatchObject([{ gpsObservedAt: NOW - 1_000, boardingArrival: good.predictions[0] }]);
   });
 
-  it('marks the source stale and expires retained data at 120 seconds between polls', async () => {
+  it('expires retained data when the agency timestamp reaches 120 seconds, between polls too', async () => {
     const h = await harness({ keys: null });
     await live(h);
     failBoth(h);
-    // Fail a poll just before the cutoff, then read after it without another poll.
-    for (const elapsed of [30_000, 60_000, 119_500]) {
+    // The agency stamped the data 1 s before it was fetched, so it may be kept until NOW + 119 s.
+    for (const elapsed of [30_000, 60_000, 118_500]) {
       h.clock(NOW + elapsed);
       await live(h);
     }
-    expect(await live(h)).toMatchObject({ vehicles: { state: 'stale', timestamp: NOW - 1_000 } });
-    h.clock(NOW + 119_999);
+    expect(await live(h)).toMatchObject({ vehicles: { state: 'ok', timestamp: NOW - 1_000 } });
+    h.clock(NOW + 118_999);
     h.restart();
-    expect(await live(h)).toMatchObject({ vehicles: { state: 'stale', timestamp: NOW - 1_000 } });
+    expect(await live(h)).toMatchObject({ vehicles: { state: 'ok', timestamp: NOW - 1_000 } });
     const calls = h.calls.length;
-    for (const elapsed of [120_000, 125_000]) {
+    for (const elapsed of [119_000, 125_000]) {
       h.clock(NOW + elapsed);
       expect(await live(h)).toMatchObject({
         vehicles: { state: 'unavailable' }, updates: { state: 'unavailable' }, observations: [], predictions: [],
       });
     }
     expect(h.calls).toHaveLength(calls);
+  });
+
+  it('drops a feed that was already lagging when fetched as soon as its own timestamp passes 120 seconds (Neon Dec03 e)', async () => {
+    const h = await harness({ keys: null });
+    h.feed.age = 100; h.feed.headerAge = 100;
+    expect((await live(h)).observations).toHaveLength(1);
+    failBoth(h);
+    h.clock(NOW + 19_000);
+    await live(h);
+    expect(await live(h)).toMatchObject({ vehicles: { state: 'ok', timestamp: NOW - 100_000 } });
+    h.clock(NOW + 30_000);
+    expect(await live(h)).toMatchObject({ vehicles: { state: 'unavailable' }, observations: [] });
   });
 
   it('keeps both feeds when login is in cooldown', async () => {
