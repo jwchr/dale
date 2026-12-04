@@ -218,6 +218,8 @@ const en = {
   bound: { label: 'Which way?', ny: 'To New York', nj: 'To New Jersey' },
   nearMe: {
     button: 'Stops near me',
+    mapLabel: 'Map of the nearest stops and where you are. Numbers match the list.',
+    mapFailed: "The map can't load right now. The list below still works.",
     explain: 'Uses your location on this device to list nearby stops. Dale does not save it or send it anywhere.',
     asking: 'Asking your device for your location…',
     fallback: 'Trying an approximate location…',
@@ -877,6 +879,8 @@ const es: Strings = {
   bound: { label: '¿Hacia dónde?', ny: 'A Nueva York', nj: 'A Nueva Jersey' },
   nearMe: {
     button: 'Paradas cerca de mí',
+    mapLabel: 'Mapa de las paradas más cercanas y dónde estás. Los números coinciden con la lista.',
+    mapFailed: 'El mapa no puede cargarse ahora. La lista de abajo sigue funcionando.',
     explain: 'Usa tu ubicación en este dispositivo para mostrar paradas cercanas. Dale no la guarda ni la envía a ningún lado.',
     asking: 'Pidiéndole tu ubicación al dispositivo…',
     fallback: 'Intentando obtener una ubicación aproximada…',

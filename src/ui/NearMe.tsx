@@ -1,7 +1,10 @@
 // "Stops near me" (issue #31): opt-in, one position from the device, used locally to list nearby
 // stops and then dropped. Never stored, logged or sent. The rider picks the stop; the direction guard
 // and the printed fare zones still decide the rest. Explains when stops have no coordinates.
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
+import { mapIsDark } from './SkinBackdrop';
+
+const NearMap = lazy(() => import('./NearMap'));
 import { hasStopLocations, nearbyStops } from '../domain/direction';
 import type { Dataset, Stop } from '../domain/types';
 import { StopChoice } from './StopChoice';
@@ -18,12 +21,12 @@ const roundTo10 = (m: number) => Math.max(10, Math.round(m / 10) * 10);
 type State =
   | { status: 'idle' }
   | { status: 'asking'; fallback: boolean }
-  | { status: 'done'; results: ReturnType<typeof nearbyStops>; accuracyM: number }
+  | { status: 'done'; results: ReturnType<typeof nearbyStops>; accuracyM: number; you: { lat: number; lon: number } }
   | { status: 'denied' | 'failed' | 'timeout' | 'unsupported' };
 
 /** `autoAsk`: the rider already tapped "Use my location" on home, so ask once on opening instead of a second tap. */
 /** `filter`: only stops going the rider's chosen way (Find a stop's direction choice). */
-export function NearMe({ ds, t, onPick, autoAsk, visible, filter }: { ds: Dataset; t: Strings; onPick: (s: Stop) => void; autoAsk?: boolean; visible: boolean; filter?: (s: Stop) => boolean }) {
+export function NearMe({ ds, t, onPick, autoAsk, visible, filter, leading, collapsed }: { ds: Dataset; t: Strings; onPick: (s: Stop) => void; autoAsk?: boolean; visible: boolean; filter?: (s: Stop) => boolean; leading?: ReactNode; collapsed?: boolean }) {
   const n = t.nearMe;
   const [state, setState] = useState<State>({ status: 'idle' });
   const giveUp = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -101,10 +104,10 @@ export function NearMe({ ds, t, onPick, autoAsk, visible, filter }: { ds: Datase
           if (![lat, lon, accuracy].every(Number.isFinite) || Math.abs(lat) > 90 || Math.abs(lon) > 180 || accuracy < 0) {
             failed(2); return;
           }
-          // Coordinates never leave this callback. Only rounded distances and accuracy remain in
-          // screen memory; no storage, logs, external geocoder or background position watcher.
+          // Coordinates stay in screen memory only (the list and the small map); no storage, logs,
+          // external geocoder or background position watcher.
           const results = nearbyStops(ds, { lat, lon }, RADIUS_M, 30).map(x => ({ ...x, distanceM: roundTo10(x.distanceM) }));
-          finish({ status: 'done', results, accuracyM: Math.round(accuracy) });
+          finish({ status: 'done', results, accuracyM: Math.round(accuracy), you: { lat, lon } });
         }, e => failed(e.code), { enableHighAccuracy: highAccuracy, timeout: 8_000, maximumAge: 60_000 });
       } catch { failed(2); }
     };
@@ -114,12 +117,16 @@ export function NearMe({ ds, t, onPick, autoAsk, visible, filter }: { ds: Datase
   if (!hasLocations) return <p ref={unavailable} tabIndex={-1} className="muted small" role="note"
     onFocus={() => { unavailableFocused.current = true; }} onBlur={() => { unavailableFocused.current = false; }}>{n.unavailable}</p>;
 
-  const shown = state.status === 'done' ? state.results.filter(r => !filter || filter(r.stop)).slice(0, 6) : [];
+  const shown = state.status === 'done' ? state.results.filter(r => !filter || filter(r.stop)).slice(0, 5) : [];
+  const showMap = !!leading && state.status === 'done' && shown.length > 0 && shown.every(r => r.stop.lat != null && r.stop.lon != null);
+  const jump = (i: number) => { const li = document.getElementById(`near-${i}`); li?.scrollIntoView({ block: 'center' }); li?.querySelector<HTMLElement>('button')?.focus({ preventScroll: true }); };
   return (
     <div className="near-me">
-      {autoAsk && <h2 ref={heading} tabIndex={-1}>{n.button}</h2>}
-      <button onClick={ask} disabled={state.status === 'asking'}>{n.button}</button>
-      <p className="muted small">{n.explain}</p>
+      {autoAsk && !collapsed && <h2 ref={heading} tabIndex={-1} className={leading ? 'sr-only' : undefined}>{n.button}</h2>}
+      {/* Jeff, Dec 4: no dead space; on Find a stop the direction choice and this button share one row. */}
+      <div className={leading ? 'near-me-row' : undefined}>{leading}<button className={leading ? 'chip' : undefined} onClick={ask} disabled={state.status === 'asking'}>{n.button}</button></div>
+      {!collapsed && <>
+      {!showMap && <p className="muted small">{n.explain}</p>}
       <div role="status">
         {state.status === 'asking' && <p className="small">{state.fallback ? n.fallback : n.asking}</p>}
         {state.status === 'denied' && <p className="warn small">{n.denied}</p>}
@@ -127,19 +134,25 @@ export function NearMe({ ds, t, onPick, autoAsk, visible, filter }: { ds: Datase
         {state.status === 'timeout' && <p className="warn small">{n.timeout}</p>}
         {state.status === 'unsupported' && <p className="warn small">{n.unsupported}</p>}
         {state.status === 'done' && !shown.length && <p className="small">{n.none(RADIUS_M)}</p>}
-        {state.status === 'done' && shown.length > 0 && <>
+        {state.status === 'done' && shown.length > 0 && !showMap && <>
           <p className="small">{n.results(state.accuracyM)}</p>
           {state.accuracyM > ROUGH_M && <p className="warn small">{n.rough}</p>}
         </>}
       </div>
       {['denied', 'failed', 'timeout'].includes(state.status) && <details className="small"><summary>{n.help}</summary><p>{n.helpText}</p></details>}
+      {showMap && state.status === 'done' && <>
+        <p className="muted small">{n.explain}</p>
+        {state.accuracyM > ROUGH_M && <p className="warn small">{n.rough}</p>}
+        <Suspense fallback={<div className="route-map near-map" />}><NearMap you={state.you} stops={shown.map(r => ({ id: r.stop.id, lat: r.stop.lat!, lon: r.stop.lon! }))} dark={!!mapIsDark()} label={n.mapLabel} failedText={n.mapFailed} onPin={jump} /></Suspense>
+      </>}
       {state.status === 'done' && shown.length > 0 && (
-        <ul className="results">
-          {shown.map(({ stop, distanceM, stopIds }) => (
-            <li key={stop.id}><StopChoice ds={ds} stop={stop} stopIds={stopIds} t={t} onPick={onPick} distance={n.distance(distanceM)} /></li>
+        <ul className={showMap ? 'results numbered' : 'results'}>
+          {shown.map(({ stop, distanceM, stopIds }, i) => (
+            <li key={stop.id} id={`near-${i}`} data-n={showMap ? i + 1 : undefined}><StopChoice ds={ds} stop={stop} stopIds={stopIds} t={t} onPick={onPick} distance={n.distance(distanceM)} /></li>
           ))}
         </ul>
       )}
+      </>}
     </div>
   );
 }

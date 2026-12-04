@@ -303,6 +303,10 @@ main { flex: 1; padding-bottom: 24px; }
 .locked-status .ghost { min-height: 44px; }
 .locked-limits summary { min-height: 44px; padding-block: 11px; cursor: pointer; font-size: .9rem; font-weight: 600; color: var(--brand-text); }
 .near-me { margin: 12px 0; }
+/* Find a stop: To New York, To New Jersey and Stops near me share one row of three (Jeff, Dec 4: no dead space). */
+.near-me-row, .near-me-row .bound-choice { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.near-me-row .bound-choice { display: contents; }
+.near-me-row .chip { padding: 8px 6px; line-height: 1.2; text-align: center; overflow-wrap: anywhere; }
 /* Boarding check and driver card (issue #55). */
 .boarding-open { margin: 10px 0; }
 .boarding-ok { font-weight: 700; }
@@ -865,3 +869,6 @@ main { flex: 1; padding-bottom: 24px; }
 .health-dot.problem { background: #e8431c; }
 .health-dot.note { background: #f5a524; }
 @media (forced-colors: active) { .health-dot { forced-color-adjust: none; border: 1px solid CanvasText; } }
+.near-map { height: 200px; margin: 8px 0; }
+.results.numbered > li { position: relative; }
+.results.numbered > li::before { content: attr(data-n); position: absolute; top: 12px; right: 12px; z-index: 1; width: 26px; height: 26px; border-radius: 50%; background: #2f5d3a; color: #fff; font-weight: 700; font-size: 14px; display: grid; place-items: center; pointer-events: none; }

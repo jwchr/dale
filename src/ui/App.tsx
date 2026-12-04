@@ -1402,13 +1402,13 @@ function Search({ ctx, onSave, nearMe }: { ctx: Ctx; onSave: (f: Favorite) => vo
   // Keep NearMe mounted for this search visit, including during stop selection. Hiding a view must
   // not consume another shortcut tap, discard nearby results or take focus away from the search input.
   const nearMeVisible = !stop && !q && city === undefined;
+  const boundChoice = <div role="radiogroup" aria-label={t.bound.label} className="bound-choice">
+      {(['ny', 'nj'] as const).map(b => <button key={b} type="button" role="radio" className="chip" aria-checked={bound === b} data-selected={bound === b ? 'true' : undefined} onClick={() => setBound(b)}>{t.bound[b]}</button>)}
+    </div>;
   const search = <section className="find-stop-towns" hidden={!!stop}>
     <h1 ref={heading} tabIndex={-1}>{city === undefined ? t.findStop : <>{t.findStop}: <SignText text={cityLabel(city)} /></>}</h1>
     {city !== undefined && <button type="button" className="link" onClick={() => { setCity(undefined); setQ(''); }}>{t.cityPicker.changeCity}</button>}
-    <div className="choice-list bound-choice" role="radiogroup" aria-label={t.bound.label}>
-      {(['ny', 'nj'] as const).map(b => <button key={b} type="button" role="radio" className="chip" aria-checked={bound === b} data-selected={bound === b ? 'true' : undefined} onClick={() => setBound(b)}>{t.bound[b]}</button>)}
-    </div>
-    <div hidden={!!q || city !== undefined}><NearMe ds={ds} t={t} onPick={pick} visible={nearMeVisible} autoAsk={!!nearMe || located} filter={goesBound} /></div>
+<NearMe ds={ds} t={t} onPick={pick} visible={nearMeVisible} autoAsk={!!nearMe || located} filter={goesBound} leading={boundChoice} collapsed={!nearMeVisible} />
     <search aria-label={t.findStop}>
       <label htmlFor="stop-search">{city === undefined ? t.findStop : t.cityPicker.searchStop}</label>
       <input id="stop-search" name="stop-search" className="search" type="search" value={q} placeholder={t.searchPlaceholder} autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} enterKeyHint="search" onChange={e => setQ(e.currentTarget.value)} />
