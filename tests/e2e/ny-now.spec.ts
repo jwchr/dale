@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
 import { NY_API, NY_DATE, NY_NOW, NY_ORIGIN, NY_SAVED_DATE, nyAt, nyDataset, nyPacket, nyTrip, prediction, roadTime } from '../helpers/nyNow';
 import type { DepartureRequest } from '../../src/domain/liveDepartures';
 import { NY_HOME_KEY, NY_ROADS_KEY, nyRoadKey } from '../../src/data/nyNow';
@@ -9,6 +10,7 @@ const words = {
   en: { title: 'Get me the fuck to New York', entry: 'Get me to New York', gps: 'Live GPS', source: 'Prediction by NJ Transit 40s ago',
     scheduled: 'Scheduled', qualifier: 'scheduled', fastest: 'Fastest', leave: 'Leave at', arrive: 'Arrive by', time: 'Time',
     home: 'Home', denied: "Can't get your location. Turn on location for this site or use Home.", deniedNoHome: "Can't get your location. Turn on location for this site.",
+    leaveHome: 'Leave home', leaveHere: 'Leave from here', leaveNow: 'Leave now', tomorrow: 'tomorrow',
     failed: 'Road times unavailable', unknown: 'Travel time unknown', date: 'Road times from Nov 30', map: 'Report a map error',
     save: 'Save where I am as Home', other: 'Other buses there',
     privacy: "Get me to New York sends your exact location through Dale's server to FOSSGIS (routing.openstreetmap.de) to get road times. Dale keeps none of it; FOSSGIS keeps it in its server log.",
@@ -17,6 +19,7 @@ const words = {
   es: { title: 'Llévame a Nueva York ya', entry: 'Llévame a Nueva York', gps: 'GPS en vivo', source: 'Predicción de NJ Transit hace 40s',
     scheduled: 'Programado', qualifier: 'programado', fastest: 'Más rápido', leave: 'Salir a las', arrive: 'Llegar antes de', time: 'Hora',
     home: 'Casa', denied: 'No podemos obtener tu ubicación. Activa la ubicación para este sitio o usa Casa.', deniedNoHome: 'No podemos obtener tu ubicación. Activa la ubicación para este sitio.',
+    leaveHome: 'Sal de casa', leaveHere: 'Sal de aquí', leaveNow: 'Sal ahora', tomorrow: 'mañana',
     failed: 'Tiempos de recorrido no disponibles', unknown: 'Tiempo de viaje desconocido', date: 'Tiempos de recorrido del 30 de nov.', map: 'Reportar un error del mapa',
     save: 'Guardar donde estoy como Casa', other: 'Otros autobuses hacia allá',
     privacy: 'Llévame a Nueva York envía tu ubicación exacta a FOSSGIS (routing.openstreetmap.de) a través del servidor de Dale para obtener los tiempos de recorrido. Dale no guarda nada; FOSSGIS la guarda en el registro de su servidor.',
@@ -32,17 +35,26 @@ const ds = nyDataset(2, [
   nyTrip('gps-live', [48, 54, 70]),
   ...Array.from({ length: 16 }, (_, i) => nyTrip('scheduled-' + i, [48 + i, 50 + i, 82 + i])),
 ]);
+// Fixture times are minutes since 7 AM on Dec 4, including GTFS times past midnight.
+const overnight = nyDataset(2, [
+  nyTrip('same-evening', [1006, 1009, 1018]),
+  { ...nyTrip('crosses-midnight', [1021, 1022, 1045]), estimated: [0] },
+  nyTrip('leaves-after-midnight', [1030, 1032, 1060]),
+  nyTrip('arrives-two-days-later', [1007, 1010, 2485]),
+]);
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET, POST, OPTIONS', 'access-control-allow-headers': 'content-type' };
 const appRoute = '/ny-now-test/?live=1&now=2026-12-04T07:00';
 const saved = { key: nyRoadKey(NY_ORIGIN, ds.stops.filter(stop => stop.id === 'stop-0' || stop.id === 'stop-1')),
   answer: { askedAt: NY_SAVED_DATE, source: 'FOSSGIS OSRM', stops: [roadTime('stop-0'), roadTime('stop-1', 6, 1448, null)] } };
 
-async function setup(page: Page, language: 'en' | 'es' = 'en', config: { failure?: boolean; gpsDenied?: boolean; home?: boolean; oldHome?: boolean } = {}) {
-  await page.addInitScript(({ language, origin, config, homeKey, roadsKey, saved }) => {
+async function setup(page: Page, language: 'en' | 'es' = 'en', {
+  schedule = ds, theme = 'light', ...config
+}: { failure?: boolean; gpsDenied?: boolean; home?: boolean; oldHome?: boolean; schedule?: typeof ds; theme?: 'light' | 'system' } = {}) {
+  await page.addInitScript(({ language, theme, origin, config, homeKey, roadsKey, saved }) => {
     localStorage.setItem('arriba.favorites.v1.g2', JSON.stringify([
       { id: 'ny', label: 'Example commute', fromStopId: 'stop-0', toStopId: 'pabt', routeIds: ['r165'] },
     ]));
-    localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang: language, skin: 'clean', theme: 'light', count: 3 }));
+    localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang: language, skin: 'clean', theme, count: 3 }));
     if (config.home || config.oldHome) localStorage.setItem(homeKey, JSON.stringify(origin));
     if (config.home || config.oldHome) localStorage.setItem(roadsKey, JSON.stringify(config.oldHome ? {
       ...saved, answer: { ...saved.answer, askedAt: Date.parse('2026-10-01T15:00:00Z') },
@@ -54,14 +66,14 @@ async function setup(page: Page, language: 'en' | 'es' = 'en', config: { failure
         else success({ coords: { latitude: origin.lat, longitude: origin.lon } } as GeolocationPosition);
       },
     });
-  }, { language, origin: NY_ORIGIN, config, homeKey: NY_HOME_KEY, roadsKey: NY_ROADS_KEY, saved });
+  }, { language, theme, origin: NY_ORIGIN, config, homeKey: NY_HOME_KEY, roadsKey: NY_ROADS_KEY, saved });
   const requests = { roads: 0, live: 0 };
   await page.route('**/*', route => {
     const url = new URL(route.request().url());
     if (url.protocol === 'http:' && url.hostname === 'localhost') return route.continue();
     if (url.origin !== NY_API) return route.abort();
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
-    if (url.pathname === '/v1/schedule') return route.fulfill({ json: ds, headers: cors });
+    if (url.pathname === '/v1/schedule') return route.fulfill({ json: schedule, headers: cors });
     if (url.pathname === '/v1/road-times') {
       requests.roads++;
       const query = route.request().postDataJSON();
@@ -73,7 +85,7 @@ async function setup(page: Page, language: 'en' | 'es' = 'en', config: { failure
     if (url.pathname === '/v1/departures') {
       requests.live++;
       const queries: DepartureRequest[] = JSON.parse(url.searchParams.get('q')!);
-      const json = nyPacket(ds, queries, q => {
+      const json = nyPacket(schedule, queries, q => {
         const observed = nyAt(-2/3);
         if (q.tripId === 'boarding-only') return { updatedAt: observed, departure: prediction(nyAt(46 + q.stopIndex), q.stopIndex) };
         if (q.tripId === 'arrival-only') return { updatedAt: observed, arrival: prediction(nyAt(66), q.toStopIndex, 'arrival') };
@@ -98,6 +110,58 @@ const capture = async (page: Page, name: string) => {
 
 for (const lang of ['en', 'es'] as const) {
   const s = words[lang];
+  test(`${lang} uses Leave from here until the leave time is one minute away`, async ({ page }) => {
+    await setup(page, lang);
+    await page.goto('/ny-now-test/?live=1&now=2026-12-04T07:05');
+    await page.getByRole('button', { name: s.entry, exact: true }).click();
+
+    const later = card(page, 'fast').locator('.ny-step').first();
+    await expect(later.locator('time')).toHaveAttribute('datetime', '2026-12-04T12:24:00.000Z');
+    await expect(later.getByText(s.leaveHere)).toBeVisible();
+    await expect(later.getByText(s.leaveNow)).toHaveCount(0);
+
+    const oneMinute = card(page, 'early').locator('.ny-step').first();
+    await expect(oneMinute.locator('time')).toHaveAttribute('datetime', '2026-12-04T12:06:00.000Z');
+    await expect(oneMinute.getByText(s.leaveNow)).toBeVisible();
+    await expect(oneMinute.getByText(s.leaveHere)).toHaveCount(0);
+    await oneMinute.scrollIntoViewIfNeeded();
+    await capture(page, `ny-${lang}-leave-now`);
+  });
+
+  test.describe(`${lang} with the browser set to UTC`, () => {
+    test.use({ timezoneId: 'UTC' });
+
+    test('tags only tomorrow in New York and fits at 390px in light and dark', async ({ page }) => {
+      await setup(page, lang, { schedule: overnight, theme: 'system' });
+      await page.goto('/ny-now-test/?live=1&now=2026-12-04T23:40');
+      await page.getByRole('button', { name: s.entry, exact: true }).click();
+
+      const crossing = card(page, 'crosses-midnight').locator('.ny-step');
+      await expect(crossing.nth(0).locator('.ny-day')).toHaveCount(0);
+      await expect(crossing.nth(1).locator('.ny-day')).toHaveText(s.tomorrow);
+      await expect(crossing.nth(2).locator('.ny-day')).toHaveText(s.tomorrow);
+      await expect(card(page, 'leaves-after-midnight').locator('.ny-day')).toHaveText(Array(3).fill(s.tomorrow));
+      for (const id of ['same-evening', 'arrives-two-days-later']) {
+        await expect(card(page, id).locator('.ny-step')).toHaveCount(3);
+        await expect(card(page, id).locator('.ny-day')).toHaveCount(0);
+      }
+
+      const day = crossing.nth(1).locator('.ny-day');
+      const source = crossing.nth(1).locator('.ny-clock-source');
+      await expect(day).toBeVisible();
+      await expect(source).toBeVisible();
+      for (const colorScheme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme });
+        expect(await page.evaluate(() => [innerWidth, document.documentElement.scrollWidth])).toEqual([390, 390]);
+        const dayBox = (await day.boundingBox())!, sourceBox = (await source.boundingBox())!;
+        expect(sourceBox.y).toBeGreaterThanOrEqual(dayBox.y + dayBox.height);
+        const { violations } = await new AxeBuilder({ page }).include('.ny-card').withTags(['wcag2a', 'wcag2aa']).analyze();
+        expect(violations).toEqual([]);
+        await capture(page, `ny-overnight-${lang}-${colorScheme}`);
+      }
+    });
+  });
+
   test(`${lang} at 390px shows every bus, independent live time labels and GPS on the v11 cards`, async ({ page }) => {
     await setup(page, lang);
     await page.goto(appRoute);
@@ -167,6 +231,8 @@ for (const lang of ['en', 'es'] as const) {
     await page.locator('.ny-now [role=status]').getByRole('button', { name: s.home, exact: true }).click();
     await expect(page.getByText(s.date)).toBeVisible();
     await expect(page.locator('.ny-card')).toHaveCount(ds.trips.length);
+    await expect(card(page, 'early').locator('.ny-step').first().getByText(s.leaveHome)).toBeVisible();
+    await capture(page, `ny-${lang}-leave-home`);
     expect(requests.roads).toBe(0);
     await page.locator('[data-tab=household]').click();
     await expect(page.getByText(s.privacy)).toBeVisible();

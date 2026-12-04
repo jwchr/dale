@@ -44,7 +44,7 @@ Updated 2026-12-04. Repository `jwchr/dale`; public app https://jwchr.github.io/
 - Route distance (D68): the Dec 3 rollover log (run 47048912978) shows route geometry `matchedTrips` 1401, `outputShapes` 65, `unitFactor` 2. Not yet checked on a real ride on the public site.
 
 ## Waiting on the owner
-- Release of "Get me to New York": the `VITE_NY_NOW` site setting and a Worker deploy (new `/v1/road-times` route and RoutingGate Durable Object), after the backfill ends (deadline 9:56 PM ET Dec 5). Also his call: "Leave now" shown beside a later time, and a "tomorrow" mark on cards for a time that rolled to the next day (both from CodeRabbit).
+- Release of "Get me to New York": the `VITE_NY_NOW` site setting and a Worker deploy (new `/v1/road-times` route and RoutingGate Durable Object), after the backfill ends (deadline 9:56 PM ET Dec 5). Jeff approved Dec 4: "Leave from here" (Spanish "Sal de aquí") unless leaving within about a minute, then "Leave now", and a gray "tomorrow" / "mañana" tag on next-day times (PR "New York screen: Leave from here and tomorrow tag").
 - Whether to sign up for 511NY and TRANSCOM feeds (both need an account), so their data can be saved too.
 - Jeff's OK, under his Nov 24 keep-it-simple rule, before building: #251 (a tunnel and bridge traffic line, or only better arrival times). Asked through the Control Center Nov 24.
 - Gemini Neon review of the live gates plan (#272, docs only): file `Review-dale-272-for-Gemini.txt` in My Drive/Gemini Reviews.

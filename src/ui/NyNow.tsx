@@ -21,16 +21,17 @@ const modes: NyNowMode[] = ['now', 'leave', 'arrive'];
 const stripeColors = ['#4c8dff', '#2ecc71', '#b07cff', '#ff9f1c', '#1fc7c7', '#ff5c8a'];
 const nearbyNone = { stops: [], lines: [], limited: false };
 
-function ClockTiles({ text }: { text: string }) {
+function ClockTiles({ at, text }: { at: number; text: string }) {
   const [clock, period] = text.split(' ');
-  return <time className="flap-text ny-clock" aria-label={text}>
+  return <time className="flap-text ny-clock" dateTime={new Date(at).toISOString()}>
+    <span className="sr-only">{text}</span>
     <span aria-hidden="true">{[...clock!, period!].map((part, i) => <span className="flap-char" key={i}>{part}</span>)}</span>
   </time>;
 }
 
-function NyNowCard({ option, fastest, home, town, stop, color, open, onToggle, ...props }: Omit<Props, 'store'> & {
+function NyNowCard({ option, fastest, home, town, stop, color, open, onToggle, isTomorrow, ...props }: Omit<Props, 'store'> & {
   option: NyNowOption; fastest: boolean; home: boolean; town?: string; stop: string; color: string;
-  open: boolean; onToggle: () => void;
+  open: boolean; onToggle: () => void; isTomorrow: (at: number) => boolean;
 }) {
   const { ds, lang, t, now, api, badge } = props;
   const { dep, evidence, road, leaveBy, boarding, arrival, predictionAt, liveBoarding, liveArrival, total, byBus } = option;
@@ -46,6 +47,7 @@ function NyNowCard({ option, fastest, home, town, stop, color, open, onToggle, .
   const mixed = liveBoarding !== liveArrival || (gpsAt !== undefined && predictionAt === undefined);
   const feedIssue = evidence?.kind === 'stale' || evidence?.kind === 'unavailable' ? t.live.rows.reasons[evidence.kind] : undefined;
   const shownStop = town ? `${stop}, ${town}` : stop;
+  const dayTag = (at: number) => isTomorrow(at) && <small className="ny-day">{s.tomorrow}</small>;
 
   return <li data-trip-instance={dep.tripInstanceId}>
     <article className="ny-card" data-fastest={fastest} style={{ '--ny-stripe': color } as CSSProperties}>
@@ -64,17 +66,17 @@ function NyNowCard({ option, fastest, home, town, stop, color, open, onToggle, .
         ? <p className="ny-source">{t.live.rows.sourceAge(age(predictionAt))}</p>
         : feedIssue && <p className="ny-feed-status">{feedIssue}</p>}
       {road && leaveBy !== undefined && <div className="ny-step">
-        <ClockTiles text={clock(leaveBy)} />
-        <span>{home ? s.leaveHome : s.leaveNow}<span className="ny-drive">
+        <ClockTiles at={leaveBy} text={clock(leaveBy)} />
+        <span>{home ? s.leaveHome : Math.abs(leaveBy - now) <= 60_000 ? s.leaveNow : s.leaveHere}{dayTag(leaveBy)}<span className="ny-drive">
           <span>{s.miles(road.driveMiles.toFixed(1))}</span>{' · '}<span>🚗{s.minutes(road.driveMin)}</span>
           {road.walkMin !== null && <>{' · '}<span>🚶{s.minutes(road.walkMin)}</span></>}
         </span></span>
       </div>}
-      <div className="ny-step"><ClockTiles text={clock(boarding)} /><span>{s.bus(shownStop)}
+      <div className="ny-step"><ClockTiles at={boarding} text={clock(boarding)} /><span>{s.bus(shownStop)}{dayTag(boarding)}
         {!liveBoarding && dep.estimated ? <small className="ny-clock-source">{t.estimatedWord}</small>
           : mixed && !liveBoarding && <small className="ny-clock-source">{s.scheduledTime}</small>}</span></div>
       {arrival === undefined ? <p className="ny-unknown">{s.arrivalUnknown}</p>
-        : <div className="ny-step"><ClockTiles text={clock(arrival)} /><span>{s.arrives}
+        : <div className="ny-step"><ClockTiles at={arrival} text={clock(arrival)} /><span>{s.arrives}{dayTag(arrival)}
           {mixed && !liveArrival && <small className="ny-clock-source">{s.scheduledTime}</small>}</span></div>}
       {road === undefined && <p className="ny-unknown">{s.travelUnknown}</p>}
       {byBus !== undefined && <p className="ny-total">{total === undefined ? s.byBus(duration(byBus)) : s.total(duration(total), duration(byBus))}</p>}
@@ -201,6 +203,19 @@ export function NyNow(props: Props) {
   };
   const saveHome = () => { if (point) { setHomeKept(saveNyHome(store, point)); setHome(point); } };
   const stopsById = useMemo(() => new Map(ds.stops.map(stop => [stop.id, stop])), [ds]);
+  const dayFormat = useMemo(() => new Intl.DateTimeFormat('en-CA', {
+    timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit',
+  }), [tz]);
+  const calendarDate = (at: number) => {
+    const parts = dayFormat.formatToParts(at);
+    const value = (type: Intl.DateTimeFormatPartTypes) => parts.find(part => part.type === type)?.value;
+    return `${value('year')}-${value('month')}-${value('day')}`;
+  };
+  // Advance the calendar date in UTC so a local clock change cannot move it a day off.
+  const nextDate = new Date(`${calendarDate(now)}T00:00:00Z`);
+  nextDate.setUTCDate(nextDate.getUTCDate() + 1);
+  const tomorrow = nextDate.toISOString().slice(0, 10);
+  const isTomorrow = (at: number) => calendarDate(at) === tomorrow;
 
   return <section className="ny-now">
     <h1>{s.title}</h1>
@@ -239,7 +254,7 @@ export function NyNow(props: Props) {
         const lineIndex = nearby.lines.indexOf(corridorLine(option.dep.route.shortName) ?? '');
         return <NyNowCard key={id} {...props} option={option} town={town} stop={stop?.name ?? t.unknownStop}
           color={stripeColors[Math.max(0, lineIndex) % stripeColors.length]!}
-          home={from === 'home'} fastest={id === fastest} open={openTrip === id}
+          home={from === 'home'} fastest={id === fastest} open={openTrip === id} isTomorrow={isTomorrow}
           onToggle={() => setOpenTrip(openTrip === id ? undefined : id)} />;
       })}
     </ol>

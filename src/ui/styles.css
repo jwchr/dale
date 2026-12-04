@@ -66,6 +66,7 @@ main { flex: 1; padding-bottom: 24px; }
 .icon-btn { border: none; background: transparent; font-size: 1.5rem; min-width: 44px; padding: 4px 8px; }
 .data-banner { background: var(--warn-bg); color: var(--warn-ink); border-radius: 10px; padding: 8px 12px; font-size: 0.85rem; margin-bottom: 8px; }
 .demo-banner { background: var(--warn-bg); color: var(--warn-ink); border-radius: 10px; padding: 8px 12px; font-size: 0.9rem; font-weight: 600; margin-bottom: 8px; }
+.ny-day { display: block; color: #bfc9d6; font-size: .8rem; }
 .foot { color: var(--muted); font-size: 0.75rem; text-align: center; padding: 16px 0 24px; }
 
 .card { background: var(--glass); border: 1px solid var(--glass-border); border-radius: var(--radius); padding: 12px; margin: 10px 0;
