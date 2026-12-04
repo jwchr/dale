@@ -1310,7 +1310,7 @@ function NjTonightScreen({ ctx, onDeparture }: { ctx: Ctx; onDeparture: (d: Depa
             <span className="nj-tonight-arrive">{njHighlight(n.arrive(arrive), [arrive])}</span></span>
           <span className="dep-main">
             <span className="nj-tonight-leaves-line">
-              <span className="nj-tonight-leaves">{njHighlight(n.leaves(leaves), [leaves])}</span>
+              <span className="nj-tonight-leaves">{njHighlight(n.leaves(leaves), ['Port Authority', leaves])}</span>
               {g && <span className="dep-gate" data-status={g.status}><GateText t={t} g={g} /></span>}
             </span>
             <span>{njHighlight(n.getOff(drop, dropAt), [dropAt, drop])}</span>

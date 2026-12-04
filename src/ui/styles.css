@@ -899,6 +899,9 @@ main { flex: 1; padding-bottom: 24px; }
 :root .app .nj-tonight-row:focus-visible { outline: 3px solid #ffd23f; outline-offset: 2px; }
 :root .app .nj-tonight-row .small, :root .app .nj-tonight-row .dep-gate, :root .app .nj-tonight-row .dep-gate * { color: #fff; opacity: 1; }
 .nj-tonight-row .nj-hl { color: #ffd23f; }
+/* Bigger route number; express (T) badges get a light background so they stand out on the dark row. */
+:root .app .nj-tonight-row .route-badge { min-width: 4rem; height: auto; min-height: 2.9rem; padding: 0 12px; font-size: 1.5rem; }
+:root .app .nj-tonight-row .route-badge[data-express='true'] { background: #fff; color: #15181d; border-color: #fff; box-shadow: 0 0 0 3px var(--express); }
 .nj-tonight-leaves-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
 .nj-tonight-leaves-line .dep-gate[data-status='posted'] { display: inline; }
 .nj-tonight-lines { display: grid; grid-template-columns: repeat(auto-fill, minmax(5.2rem, 1fr)); gap: 6px; margin: 8px 0; padding: 0; border: 0; min-width: 0; }

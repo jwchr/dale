@@ -107,7 +107,7 @@ test('unticking a bus line hides it and is remembered; times and stop are yellow
     return { labels, text: getComputedStyle(row).color, bg: getComputedStyle(row).backgroundColor, hl };
   });
   expect(colors).toEqual({ labels: ['rgb(255, 255, 255)', 'rgb(255, 255, 255)', 'rgb(255, 255, 255)'], text: 'rgb(255, 255, 255)', bg: 'rgb(21, 24, 29)', hl: [
-    ['12:10 AM', 'rgb(255, 210, 63)'], ['11:50 PM', 'rgb(255, 210, 63)'],
+    ['12:10 AM', 'rgb(255, 210, 63)'], ['Port Authority', 'rgb(255, 210, 63)'], ['11:50 PM', 'rgb(255, 210, 63)'],
     ['12:05 AM', 'rgb(255, 210, 63)'], ['Example Avenue North', 'rgb(255, 210, 63)']] });
   const box165 = page.getByRole('checkbox', { name: '165' });
   await expect(box165).toBeChecked();
