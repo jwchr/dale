@@ -80,9 +80,11 @@ about 30 named and Christmas-week days a year, well over the 100 MB cap. Instead
   date, the date is held and the Health screen shows it, instead of counting the day as clear. A held date
   stays uncounted (unknown is a valid answer) until the builder resolves it with a private admin action
   that records the decision (left out or counted), the evidence and the time; the date then goes back to
-  pending and is processed normally.
-- Each service date has one state: pending (not yet processed), held (alert gap or archive not caught up
-  after 6 hours; shown on Health), left_out (storm day, zero arrivals counted) or done (counted).
+  pending with that saved weather decision, which replaces the gap check, so it is never held again for
+  the same gap.
+- Each service date has one state: pending (not yet processed, including a date waiting on the archive),
+  held (alert gap only; shown on Health), left_out (storm day, zero arrivals counted) or done (counted).
+  Waiting on the archive is never "held": it stays pending and recovers by itself.
 - Each date's verdict (left out or not, warning names and NWS IDs, source) is worked out once and saved.
   `/v1/collection` shows only the count of left-out days (public endpoints show totals only).
 
@@ -101,8 +103,10 @@ about 30 named and Christmas-week days a year, well over the 100 MB cap. Instead
   later. Held, left_out and done dates are skipped.
 - Late archive writes are never missed: a date is counted only when the archive has caught up, meaning
   the collector's saved-to-archive mark is past the date's end plus the overnight hour and no unarchived
-  hot rows remain for it; otherwise it stays pending and is tried again on the next alarm (held and shown on
-  Health after 6 hours). Each archive object a date used is listed in the journal. A weekly recheck
+  hot rows remain for it; otherwise it stays pending (shown on Health as "waiting on archive" after 6
+  hours) and the step stops there, so later dates wait their turn. When a run stops early this way,
+  `nextDailyRunAt` is set 15 minutes ahead instead of to the next 5 AM, so the step retries every 15
+  minutes, not on every polling alarm, until the archive catches up. Each archive object a date used is listed in the journal. A weekly recheck
   compares each done date's journal with the archive; an object that arrived later is counted then, and its
   counts and its journal entry are saved in one transaction, so it is counted exactly once. Left_out dates
   are skipped (they count nothing by design). The recheck alerts on Health for any date before the
@@ -132,9 +136,10 @@ about 30 named and Christmas-week days a year, well over the 100 MB cap. Instead
 Only the existing "How sure are we?" card changes: one line saying what it compares with ("Compared with
 ordinary weekdays", "Compared with past Thanksgivings", "No past Thanksgiving recorded yet"). When the saved
 alerts show one of these warnings in effect for the listed places at any time from 5 AM to 10 PM today
-(same rules as section 3, read from the latest saved alerts, not the next-day verdict) it adds "Weather
-warning today: storm days are left out of this history". If the saved alerts are more than an hour old,
-the line is not shown (never a guess). It still shows that day's own group:
+(same rules as section 3, read from all alerts saved since 5 AM today, so a warning that already ended at
+noon still counts; not the next-day verdict) it adds "Weather warning today: storm days are left out of
+this history". If the newest saved alerts are more than an hour old, the line is not shown (never a
+guess). It still shows that day's own group:
 ordinary numbers for an ordinary day, the named day's past years, or "No past ... recorded yet". English and
 Spanish, 12-hour times. A screenshot of the rough version goes to Jeff before it is built (design check).
 
@@ -150,13 +155,15 @@ Spanish, 12-hour times. A screenshot of the rough version goes to Jeff before it
   11 AM leaves it out; a 2-hour alert-saving gap holds the verdict; Test or Exercise alerts are ignored; a missing ends falls back to expires;
   Manhattan-only counts; a zone outside the list does not.
 - Daily step: a date waits while the archive is behind and is counted once after it catches up, even
-  when the archive is 3 days late; a late archive object found by the weekly recheck is counted once, and
+  when the archive is 3 days late (it stays pending, never held); while it waits the step retries every
+  15 minutes, not on every alarm; a date resolved by the admin action is not held again for the same
+  alert gap; a late archive object found by the weekly recheck is counted once, and
   a crash during the recheck does not count it twice; the recheck skips left_out dates and alerts on a
   date that is none of done, left_out or held; a held date stays uncounted until the admin action
   resolves it; the step runs after 5 AM Eastern on both daylight-saving change days and polling timing is
   unchanged; a crash between two writes of one day and a retry counts each arrival once and writes no
   chunk twice; the step does nothing before the v2 first date is saved.
-- Banner: shown for a warning from 2 PM today, not for one that ended at 4:59 AM, not when saved alerts
+- Banner: shown for a warning from 2 PM today and, at 3 PM, for one that ended at noon; not for one that ended at 4:59 AM, not when saved alerts
   are over an hour old.
 - Backfill and switch: v2 replay from fixtures counts Nov 26 as left out, a second replay adds nothing, the
   check blocks the switch when one date is missing.
