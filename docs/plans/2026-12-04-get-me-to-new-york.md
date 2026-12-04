@@ -8,23 +8,35 @@ leaves the phone, a new Worker route and a Worker deploy.
 
 ## What the rider sees
 1. **Entry**: on the home screen, the trip button that today reads "Other ways" when the trip ends at
-   Port Authority opens this screen instead (same place, new label). Nothing else on home changes.
-2. **Start from**: "Where I am" (phone GPS, `enableHighAccuracy`) or "Home". Home is saved on the
-   phone only (localStorage), set with one tap from the current GPS fix. Never sent to GitHub, never in
-   the build.
-3. **When**: Now / Leave at / Arrive by, with a time box for the last two (a time already past means
-   tomorrow).
+   Port Authority opens this screen instead (same place, new label). Only when the build setting
+   `VITE_NY_NOW=1` is on; unset, the button stays "Other ways" exactly as today. Nothing else on home
+   changes.
+2. **Start from**: "Where I am" (phone GPS, `enableHighAccuracy`, 10 s timeout) or "Home". Home is
+   saved on the phone only (localStorage), set with one tap from the current GPS fix. Never sent to
+   GitHub, never in the build. GPS denied or timed out: "Can't get your location. Turn on location for
+   this site or use Home." / "No podemos obtener tu ubicación. Activa la ubicación para este sitio o usa
+   Casa." with a Home button (hidden if no home is saved).
+3. **When**: Now / Leave at / Arrive by, with a time box for the last two (rules under Time below).
 4. **Lines**: one checkbox per nearby base line (all on by default).
 5. **Cards** (v11 look): dark board card, line color on the left stripe; LED sign with the route
    number, "NEW YORK" big and the route words (TURNPIKE EXPRESS, LOCAL VIA ...) small under it; the
-   glowing "Live GPS" button to the right of the sign when live evidence exists, else the word
-   "Scheduled"; three flap-tile rows (am/pm one lowercase tile): Leave home/Leave now with
-   "0.3mi · 🚗1 min · 🚶6 min" on one line, "Bus arrives at <stop>, <town>", "Arrives at Port
-   Authority"; then "Total time: 39 min / 33 min by bus" on one line. The first card has a red
-   "Fastest" tag on the left and a gold outline. No live/scheduled word next to each time (the Live
-   GPS button carries that). Tapping Live GPS opens the existing bus check inline.
+   glowing "Live GPS" button with its age ("Live GPS · 40 s") to the right of the sign when live
+   evidence exists, else the word "Scheduled"; three flap-tile rows (am/pm one lowercase tile): Leave
+   home/Leave now with "0.3mi · 🚗1 min · 🚶6 min" on one line, "Bus arrives at <stop>, <town>",
+   "Arrives at Port Authority"; then "Total time: 39 min / 33 min by bus" on one line. The first card
+   has a red "Fastest" tag on the left and a gold outline. Tapping Live GPS opens the existing bus
+   check inline.
+   - **One change from v11, for honesty**: when the boarding time is live but the Port Authority time
+     is only scheduled (the feed gives no prediction that far), the Port Authority row gets a small
+     "scheduled" / "programado" word. All-live and all-scheduled cards look exactly like v11.
+   - Walk time is left out of the drive line when unknown (never "0 min"). Walk is asked only for
+     stops within 1.5 road miles.
 6. **Footnote**: "Road times: typical traffic, not live. Data © OpenStreetMap contributors (ODbL),
-   routing by FOSSGIS." with a "Report a map error" link (openstreetmap.org/fixthemap).
+   routing by FOSSGIS." with a "Report a map error" link (openstreetmap.org/fixthemap). When the road
+   times came from the saved copy, it also says their date ("Road times from Nov 30").
+7. **Settings → Data source** gets one line, English and Spanish: "Get me to New York sends your exact
+   location through Dale's server to FOSSGIS (routing.openstreetmap.de) to get road times. Dale keeps
+   none of it; FOSSGIS keeps it in its server log." Plus the contact email (below).
 
 English and Spanish for every string, 12-hour times, 390 px with no clipping (the drive line and the
 sign must fit; Spanish "GPS en vivo" included).
@@ -32,68 +44,131 @@ sign must fit; Spanish "GPS en vivo" included).
 ## How it works
 - **Candidate stops** (pure TypeScript, `src/domain/nyNow.ts`, unit tests): stops before Port
   Authority with pickup, on the corridor base lines, within a 3-mile straight-line prefilter (4,828 m).
-  The prefilter only limits the request; riders never see a straight-line distance.
-- **Road times**: the phone posts `{ origin, stops: [{id, lat, lon}] }` to a new Worker route
-  `POST /v1/road-times` (max 40 stops). The Worker checks every coordinate is finite and inside a
-  fixed New Jersey/New York box, then calls FOSSGIS OSRM `table` with `sources=0`: `routed-car`
-  (duration, distance), then at least 1.1 s later `routed-foot` (duration). It returns minutes and
-  road miles per stop id, the time it asked, and `source: "FOSSGIS OSRM"`. Stops over 3 road miles
-  are dropped on the phone.
+  The prefilter only limits the request; riders never see a straight-line distance. When more than 40
+  qualify: sort by straight-line distance, take the nearest 3 per line first, then fill to 40 by
+  distance (ties by stop id), so every nearby line keeps a stop.
+- **Road times, phone side**: the phone posts `{ origin: {lat, lon}, stops: [{id, lat, lon}] }` (at
+  most 40 stops, body at most 8 KB) to `POST /v1/road-times` with an 8 s timeout. Stops over 3 road
+  miles are dropped on the phone.
+- **Road times, Worker side**:
+  - Checks: method POST (else 405), `Origin` in the existing allow-list (`https://jwchr.github.io`,
+    same check as `worker/service.ts:861`; else 403), body ≤ 8 KB (else 413), every coordinate finite
+    and inside lat 39.5–41.5, lon −75.6 to −73.3, 1–40 stops with unique short ids (else 400).
+  - Per-IP limit: 6 requests a minute per client IP, counted in memory in the Worker copy only, never
+    written or logged (else 429). This route is a stateless exception to the "public shows totals
+    only" check: it returns road times for the coordinates the caller sent, nothing stored.
+  - Calls FOSSGIS OSRM `table`, coordinates in lon,lat order, origin first:
+    `{base}/routed-car/table/v1/driving/{origin};{stops}?sources=0&destinations=1;2;…;N&annotations=duration,distance`.
+    Then, at least 1.1 s later, `routed-foot` the same way for only the stops whose car distance is
+    ≤ 1.5 miles (2,414 m), `annotations=duration`. Skipped when none qualify.
+  - A stop whose car duration or distance is null is dropped. A null walk duration, or a failed foot
+    call, gives `walkMin: null`; the car answer still returns.
+  - Response 200: `{ askedAt, source: "FOSSGIS OSRM", stops: [{ id, driveMin, driveMiles, walkMin|null }] }`
+    (minutes rounded up, miles to 0.1). FOSSGIS error or bad answer → 503; over 7 s total → 504.
+    Error bodies are a fixed code only (`{ error: "routing_unavailable" }`), never coordinates.
+  - Every fetch is wrapped; on failure the Worker logs only a fixed code (for example
+    `road_times_upstream_503`), never the URL, body or coordinates.
+- **FOSSGIS terms** (routing.openstreetmap.de/about.html, checked Dec 4): valid User-Agent and
+  correct referrer, one request per second at most, no scraping or heavy use; requests are saved in
+  their server log. The Worker sends `User-Agent: Dale/<app version> (+https://jwchr.github.io/dale/; <contact>)`
+  and `Referer: https://jwchr.github.io/dale/`. `<contact>` comes from a Worker plain-text setting
+  `ROUTING_CONTACT` set at deploy, never in git; unset, the part is left out. The base URL is a Worker
+  setting `ROUTING_BASE_URL`. Both settings go in deploy-live-worker `existingNames` and the test
+  bindings.
+- **One-per-second gate** (`RoutingGate`, a small Durable Object, one instance, new migration tag
+  `v2` with `new_sqlite_classes: ["RoutingGate"]`): a road-times request takes the gate once and
+  holds it for both of its calls (car, then foot 1.1 s later), so every call is ≥ 1.1 s after the
+  previous one across all Worker copies. At most 2 requests wait behind the one running; a 3rd waiting
+  request gets 429 at once. Worst case for a waiting request: 2 × (1.1 + 1.1) s of spacing plus its
+  own calls, inside the 7 s Worker limit; if its deadline would pass before its turn it gets 504
+  without calling FOSSGIS. The gate keeps its queue and last-call time in memory only (no storage
+  writes). If the phone disconnects, a waiting request leaves the queue without calling FOSSGIS.
 - **Precise location** (Jeff, D93): coordinates are sent as the phone reports them (5 decimals), not
   rounded. Privacy limits instead: only the Worker calls FOSSGIS, so the rider's IP and phone never
   reach it; the Worker stores nothing, has no cache, writes no coordinate to any log or archive, and
   Worker observability stays off (`worker/wrangler.jsonc` `"observability": { "enabled": false }`).
-  FOSSGIS states it keeps route requests in its server log; the plan accepts that (D93).
-- **FOSSGIS terms** (routing.openstreetmap.de/about.html, checked Dec 4): valid User-Agent and
-  correct referrer, one request per second at most, no scraping or heavy use; requests are saved in
-  their server log. The Worker sends `User-Agent: Dale/<version> (+<site>/#about)` and
-  `Referer: <site>`. One-per-second is enforced across all Worker copies by a small Durable Object
-  (`RoutingGate`, new migration tag) that spaces calls at least 1.1 s apart and refuses (429 to the
-  phone) when more than 4 calls are waiting. The base URL is a Worker setting `ROUTING_BASE_URL`
-  (added to deploy-live-worker `existingNames` and test bindings), not hard-coded.
+  FOSSGIS keeps route requests in its server log; the plan accepts that (D93).
 - **Contact email**: the operator email Jeff chose is shown in Settings → Data source. It is a build
-  setting (`VITE_CONTACT_EMAIL`, a GitHub repository variable), never written into the repository.
-  Missing setting: the line is hidden, the build still passes.
-- **Saved home times**: after a successful Home search, the phone keeps that answer in localStorage
-  keyed by home + stop ids, with the date it was asked; reused for 30 days, so Home usually sends
-  nothing. "Where I am" answers are kept only for the open tab (sessionStorage).
-- **Ranking** (`nyNowOptions`): Now = first to Port Authority first; Leave at = closest leave time at
-  or after; Arrive by = latest arrival not after the time. A bus counts only if the drive plus a
-  2-minute park-and-walk margin gets the rider there first. One card per bus (the stop that lets you
-  leave latest). Up to 15 cards.
-- **Live evidence**: the existing `useLiveDepartures` / `departureEvidence` per card; only kind
-  `live` lights the Live GPS button (with its age). Never invented, unknown is allowed.
-- **When routing fails** (FOSSGIS down, 429, timeout 8 s, bad answer): a banner "Road times
-  unavailable", no drive or walk numbers and never straight-line miles. With saved home times, show
-  them with their date ("Road times from Nov 30"). With none, cards still list buses by Port
-  Authority arrival with the note "Travel time to the stop is left out" and no Fastest tag.
+  setting (`VITE_CONTACT_EMAIL`, a GitHub repository variable) and the Worker setting `ROUTING_CONTACT`,
+  never written into the repository. Missing setting: the line is hidden, the build still passes.
+- **Saved road times**:
+  - Home: after a successful Home search the phone keeps the answer in localStorage keyed by home +
+    stop ids, with its date; reused for 30 days, so Home usually sends nothing. During an outage an
+    older copy may still be used, always with its date.
+  - Where I am: kept only for the open tab (sessionStorage) and reused when the new fix is within
+    100 m of the saved origin and the stop list is the same.
+- **Time** (all in `ds.meta.timezone`, America/New_York):
+  - Departures come from the existing `departuresOn`, which already merges the previous service day's
+    trips past 24:00 and the next day. Window: from the start time up to 4 hours ahead for Now and
+    Leave at; for Arrive by, from now up to the chosen time.
+  - Leave at / Arrive by time box: a time earlier than now means tomorrow. On the spring-forward day a
+    time that doesn't exist (2:00–2:59 am) moves to 3:00 am; on the fall-back day a time that happens
+    twice means the first one (daylight time). Both go through the existing `zonedWallTime` and get
+    tests.
+- **Ranking** (`nyNowOptions`), with these formulas (live times used when the card's evidence has
+  them, scheduled otherwise):
+  - leaveBy = boarding − drive − 2 min (park-and-walk margin).
+  - total = Port Authority arrival − leaveBy; by bus = Port Authority arrival − boarding.
+  - A bus counts only if leaveBy ≥ the start time.
+  - Now = earliest Port Authority arrival first; Leave at = leaveBy closest at or after the time; Arrive
+    by = latest arrival not after the time.
+  - One card per bus: the stop that lets you leave latest; ties by stop id, so the pick never changes
+    between refreshes. Up to 15 cards.
+  - Left out before ranking, as the home screen does: evidence kind `cancelled`, `boarding-skipped`,
+    `destination-skipped` or `passed`.
+- **Live evidence**: the existing `useLiveDepartures` / `departureEvidence` per card, attached only
+  through its exact trip and date match (a future-day trip never gets live GPS). Only kind `live` lights
+  the Live GPS button, with its age. A `live` result with no arrival prediction keeps the scheduled
+  Port Authority time and its "scheduled" word. `stale` and `unavailable` reuse the existing home-screen
+  wording. Never invented; unknown is allowed.
+- **When routing fails** (FOSSGIS down, 429, 503, 504, timeout, bad answer): banner "Road times
+  unavailable", never straight-line miles. With a saved home copy (even expired), use it with its date.
+  With none, cards list buses by Port Authority arrival, each marked "Travel time unknown" / "Tiempo de
+  viaje desconocido", with no Leave row and no Fastest tag. Each bus still uses one stop, picked by the
+  rule above (latest boarding, ties by stop id).
 - **Backup**: OpenRouteService only if FOSSGIS refuses Dale; it needs a sign-up, so Jeff's yes first.
 
 ## Tests
-- Unit: candidates (pickup, before PABT, prefilter edge), ranking in all three modes, the 2-minute
-  margin, one card per bus, road-mile 3-mile cut (a stop at 2.9 vs 3.1 road miles), failure fallback.
-- Worker: validation (NaN, outside the box, 41 stops), spacing of the two calls ≥ 1.1 s, the gate
-  refusing a 5th waiting call, User-Agent/Referer sent, `ROUTING_BASE_URL` used, FOSSGIS error →
-  503 with no coordinates in the body or logs (spy on `console`), nothing written to R2 or KV.
+- Unit (`tests/unit/nyNow.test.ts`): candidates (pickup only, before PABT, prefilter edge, more than 40
+  qualifying stops keeps every line), ranking in all three modes, the formulas above, the 2-minute
+  margin, one card per bus with the tie rule, road-mile 3-mile cut (2.9 vs 3.1), each left-out evidence
+  kind, mixed evidence (live boarding, scheduled PABT), a trip after midnight from the previous service
+  day, a Leave at time in the spring-forward gap and in the fall-back hour, failure fallback.
+- Worker (`tests/worker/roadTimes.test.ts`): 400 (NaN, outside the box, 0 or 41 stops, duplicate id),
+  403 wrong origin, 405 GET, 413 over 8 KB, 429 per-IP and gate full; OSRM URL has lon,lat order,
+  `sources=0`, `destinations`, annotations; foot call only for stops ≤ 1.5 miles and ≥ 1.1 s after the
+  car call; null car → stop dropped; null or failed foot → `walkMin: null`; one request holds the gate
+  for both calls; 504 when the deadline would pass; disconnect leaves the queue; User-Agent/Referer
+  sent, `ROUTING_BASE_URL` used, `ROUTING_CONTACT` unset leaves no blank; FOSSGIS error → 503 with no
+  coordinates in the body or logs (spy on `console`); nothing written to R2, KV or Durable Object
+  storage.
 - e2e (Pixel 7, mocked `/v1/road-times` and live feed): en and es, 390 px, sign and drive line fit,
-  Fastest tag, Live GPS opens bus check, failure banner, saved home times with date.
-- Sensitivity: break the 2-minute margin and the 3-mile cut once in a scratch copy; the tests must fail.
+  Fastest tag, Live GPS with age opens bus check, "scheduled" word on mixed evidence, failure banner
+  and "Travel time unknown" cards, saved home times with date, GPS denied message, `VITE_NY_NOW` unset
+  keeps "Other ways".
+- Sensitivity: in a scratch copy, break the 2-minute margin, the 3-mile cut and the lon,lat order once
+  each; the tests must fail.
 
 ## Design check
 The v11 mock-up is approved. Before the PR leaves draft, a fresh helper that never saw the code
 reviews real screenshots (390 px, English and Spanish, enlarged text, keyboard) against the Drive
-mock-up; real findings fixed and listed in the PR.
+mock-up; real findings fixed and listed in the PR. Jeff is told about the one change from v11 (the
+"scheduled" word on mixed cards).
 
 ## Release
 Codex builds (one task, tests above as acceptance). Reviews per the rules (risky: two outside
-reviewers). The Worker deploy and turning the screen on for riders wait on Jeff's OK; deploys keep the
-backfill lease rule (no deploy while the backfill runs).
+reviewers). The Worker deploy and turning on `VITE_NY_NOW` for riders wait on Jeff's OK; deploys keep
+the backfill lease rule (no deploy while the backfill runs).
 
 ## Checked before building (Dec 4, 2026)
-- FOSSGIS OSRM public server (routing.openstreetmap.de): free, no account; terms above; already
-  returns real road miles and minutes in the mock. Used. Council of AI, all three seats, no dissent
-  (case DALE-ROUTING-20261204).
-- OpenRouteService (HeiGIT): free tier needs a sign-up and key; kept as backup only.
+- FOSSGIS OSRM public server (routing.openstreetmap.de, terms at /about.html): free, no account; runs
+  OSRM ([Project-OSRM/osrm-backend](https://github.com/Project-OSRM/osrm-backend), BSD-2-Clause,
+  v26.11.0 released Nov 1, 2026, maintained). Already returns real road miles and minutes in the mock.
+  Used. Council of AI, all three seats, no dissent (case DALE-ROUTING-20261204).
+- OpenRouteService ([GIScience/openrouteservice](https://github.com/GIScience/openrouteservice),
+  GPL-3.0, v10.1.1 Nov 18, 2026, maintained): hosted free tier needs a sign-up and key. Backup only.
 - Google Distance Matrix / Mapbox Matrix: need an account with a card on file. Not used.
-- Self-hosted OSRM or Valhalla: no third party sees location, but a server to run and keep current. Not used.
+- Self-hosted OSRM or [Valhalla](https://github.com/valhalla/valhalla) (3.9.3 Nov 17, 2026,
+  maintained; GitHub shows its license as unrecognized, not checked further): no third party sees
+  location, but a server to run and keep current. Not used.
 - Map data: OpenStreetMap, ODbL; attribution in the footnote.
