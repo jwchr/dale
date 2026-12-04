@@ -142,8 +142,10 @@ sign must fit; Spanish "GPS en vivo" included).
   - Left out before ranking, as the home screen does: evidence kind `cancelled`, `boarding-skipped`,
     `destination-skipped` or `passed`.
 - **Live evidence**: the existing `useLiveDepartures` / `departureEvidence` per card, attached only
-  through its exact trip and date match (a future-day trip never gets live GPS). Only kind `live` lights
-  the Live GPS button, with its age. A `live` result with no arrival prediction keeps the scheduled
+  through its exact trip and date match (a future-day trip never gets live GPS). The Live GPS button
+  lights only when the evidence has a fresh vehicle position (`gpsObservedAt` set, as the home board
+  checks), with that position's age. Kind `live` without `gpsObservedAt` (a fresh boarding prediction,
+  no vehicle position) still uses its live boarding time but shows no Live GPS button. A `live` result with no arrival prediction keeps the scheduled
   Port Authority time and its "scheduled" word. `stale` and `unavailable` reuse the existing home-screen
   wording. Never invented; unknown is allowed.
 - **When routing fails** (FOSSGIS down, 429, 503, 504, timeout, bad answer): banner "Road times
@@ -172,7 +174,7 @@ sign must fit; Spanish "GPS en vivo" included).
   coordinates in the body or logs (spy on `console`); nothing written to R2, KV or Durable Object
   storage.
 - e2e (Pixel 7, mocked `/v1/road-times` and live feed): en and es, 390 px, sign and drive line fit,
-  Fastest tag, Live GPS with age opens bus check, "scheduled" word on mixed evidence, failure banner
+  Fastest tag, Live GPS with age opens bus check, a live prediction with no vehicle position shows no Live GPS button, "scheduled" word on mixed evidence, failure banner
   and "Travel time unknown" cards, saved home times with date, GPS denied message, `VITE_NY_NOW` unset
   keeps "Other ways".
 - Sensitivity: in a scratch copy, break the 2-minute margin, the 3-mile cut and the lon,lat order once
