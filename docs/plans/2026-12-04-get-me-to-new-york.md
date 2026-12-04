@@ -155,15 +155,20 @@ sign must fit; Spanish "GPS en vivo" included).
     unknown" / "Hora de llegada desconocida", with no
     "by bus", no Total time and no Fastest tag. Such a card is never ranked by arrival: it goes after
     every card with a usable arrival, ordered by boarding (Arrive by leaves it out, since its arrival
-    can't be checked against the chosen time). The same check runs on the no-road-times fallback
+    can't be checked against the chosen time). The check runs whichever side is live: when the
+    boarding time is only scheduled and a live Port Authority arrival comes at or before it, the bus
+    is running early and the boarding time can't be trusted, so catchability can't be checked and the
+    bus is left out (never shown with a boarding time known to be wrong). The same check runs on the no-road-times fallback
     cards.
   - Now = earliest Port Authority arrival first; Leave at = leaveBy closest at or after the time; Arrive
     by = latest arrival not after the time.
   - One card per bus: the stop that lets you leave latest; ties by stop id, so the pick never changes
     between refreshes. Every catchable bus in the window is listed (no card cap), so no bus the
     rider could take is hidden.
-  - Left out before ranking, as the home screen does: evidence kind `cancelled`, `boarding-skipped`,
-    `destination-skipped` or `passed`.
+  - Left out before ranking, as the home screen does: evidence kind `cancelled` or
+    `destination-skipped` leaves out the whole bus (it will not reach Port Authority from any stop);
+    `passed` or `boarding-skipped` leaves out only that boarding stop, and the bus is still offered at
+    another candidate stop if that one is catchable.
 - **Live evidence**: the existing `departureEvidence` per card, fed by the live departures batch.
   The existing `useLiveDepartures` caps one batch at `MAX_DEPARTURE_QUERIES` (50) and the Worker
   rejects larger ones, so the screen splits its de-duplicated requests (every candidate stop of every
@@ -205,7 +210,7 @@ sign must fit; Spanish "GPS en vivo" included).
 - Unit (`tests/unit/nyNow.test.ts`): candidates (pickup only, before PABT, prefilter edge, more than 40
   qualifying stops all routed in batches of 40, a far stop that is the only catchable one for a bus
   still offered, one failed batch leaves only its own stops out and shows the notice), ranking in all three modes, the formulas above, the 2-minute
-  margin, one card per bus with the tie rule, road-mile 3-mile cut on `driveMeters` (4,800 kept; 4,890, which rounds to 3.0 miles, dropped), Where I am never reuses an earlier fix's road times, live boarding after a scheduled arrival (arrival unknown, no Total, placed last, left out of Arrive by, also in the fallback), Leave at 1:30 asked during the second 1 am hour rolls to tomorrow, a bus scheduled 11:55 pm and predicted 12:15 am is found by a 12:05 am Now search (lookback) while a lookback bus with no live time is not, more than 50 live requests split into batches with a cancellation and a changed boarding time in a later batch both applied, all stops of one bus in the same batch, a bus cancelled at one stop left out even when another of its stops has no answer, a bus passed at an upstream stop still offered at a catchable downstream stop, two stops of one bus from different date queries both kept until the one-card-per-bus step, one failed batch leaving only its own buses scheduled, a slow refresh that skips the next tick, a mode switch mid-loop whose late answers are dropped (old generation), a Leave at window 3 hours ahead with no lookback requests, mode and time switches and live ticks post no new road-times request, each left-out evidence
+  margin, one card per bus with the tie rule, road-mile 3-mile cut on `driveMeters` (4,800 kept; 4,890, which rounds to 3.0 miles, dropped), Where I am never reuses an earlier fix's road times, live boarding after a scheduled arrival (arrival unknown, no Total, placed last, left out of Arrive by, also in the fallback), Leave at 1:30 asked during the second 1 am hour rolls to tomorrow, a bus scheduled 11:55 pm and predicted 12:15 am is found by a 12:05 am Now search (lookback) while a lookback bus with no live time is not, more than 50 live requests split into batches with a cancellation and a changed boarding time in a later batch both applied, all stops of one bus in the same batch, a bus cancelled at one stop left out even when another of its stops has no answer, a bus passed at an upstream stop still offered at a catchable downstream stop, a bus boarding-skipped at one stop still offered at another, a destination-skipped bus left out at every stop, a scheduled boarding with an earlier live Port Authority arrival left out (and the reverse, live boarding after a scheduled arrival, shown with arrival unknown), two stops of one bus from different date queries both kept until the one-card-per-bus step, one failed batch leaving only its own buses scheduled, a slow refresh that skips the next tick, a mode switch mid-loop whose late answers are dropped (old generation), a Leave at window 3 hours ahead with no lookback requests, mode and time switches and live ticks post no new road-times request, each left-out evidence
   kind, mixed evidence both ways (live boarding with scheduled PABT; scheduled boarding with live PABT from a `no-prediction` result, each clock labeled on its own), a trip after midnight from the previous service
   day, a Now search at 11:00 pm that finds a 12:30 am bus (window crosses midnight), a Leave at or Arrive by time that rolls over to tomorrow, a Leave at time of 2:45 am on the spring-forward day (exactly 3:45 am EDT) and 1:30 am on the fall-back day (the first, EDT), failure fallback (no Total time, order in each mode, Where I am never uses the saved home copy).
 - Worker (`tests/worker/roadTimes.test.ts`): CORS preflight 204 and the allow-origin header on 200, 4xx and 5xx; 403 with no Origin; 400 (NaN, outside the box, 0 or 41 stops, duplicate id),
@@ -217,7 +222,7 @@ sign must fit; Spanish "GPS en vivo" included).
   coordinates in the body or logs (spy on `console`); nothing written to R2, KV or Durable Object
   storage.
 - e2e (Pixel 7, mocked `/v1/road-times` and live feed): en and es, 390 px, sign and drive line fit,
-  Fastest tag on the shortest Total (also when it is not the first card, in Leave at and Arrive by), every catchable bus listed (more than 15 in the window, none cut), Fastest moves when its line is unchecked, a long Spanish source line wraps under the sign without clipping, Live GPS with age opens bus check and the card also shows the prediction's source and age line (es too), a live prediction with no vehicle position shows no Live GPS button and shows "Prediction by NJ Transit Ns ago" (es too), never "Scheduled", "scheduled" word on mixed evidence, failure banner
+  Fastest tag on the shortest Total (also when it is not the first card, in Leave at and Arrive by), every catchable bus listed (more than 15 in the window, none cut), Fastest moves when its line is unchecked, a long Spanish source line wraps under the sign without clipping, Live GPS with age opens bus check and the card also shows the prediction's source and age line (es too), a live prediction with no vehicle position shows no Live GPS button and shows "Prediction by NJ Transit Ns ago" (es too), never "Scheduled", "scheduled" / "programado" word on mixed evidence in both directions (en and es), failure banner
   and "Travel time unknown" cards, saved home times with date, GPS denied message, `VITE_NY_NOW` unset
   keeps "Other ways".
 - Sensitivity: in a scratch copy, break the 2-minute margin, the 3-mile cut and the lon,lat order once
