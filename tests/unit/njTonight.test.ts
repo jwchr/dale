@@ -1,0 +1,80 @@
+import { describe, expect, it } from 'vitest';
+import { njTonightRows } from '../../src/domain/njTonight';
+import { NJ_TONIGHT_DRIVE, NJ_TONIGHT_TARGET_STOP } from '../../src/data/njTonight';
+import type { Dataset } from '../../src/domain/types';
+
+// Synthetic schedule; the car-time table below is made up too.
+const hm = (h: number, m: number) => (h * 60 + m) * 60;
+const drive = { near: [1000, 120], mid: [3000, 300], target: [0, 0] } as const;
+const at = (iso: string) => Date.parse(iso);
+function ds(extra: Partial<Dataset> = {}): Dataset {
+  return {
+    meta: { demo: false, source: 'Synthetic', feedVersion: 'x', builtAt: '2026-12-01T10:00:00Z', timezone: 'America/New_York' },
+    routes: [{ id: 'r1', shortName: '1', longName: 'One' }, { id: 'r2', shortName: '2', longName: 'Two' }],
+    stops: [{ id: 'pabt', name: 'Terminal', terminal: 'PABT' }, { id: 'pabt2', name: 'Terminal upper', terminal: 'PABT' },
+      { id: 'near', name: 'Near' }, { id: 'mid', name: 'Mid' }, { id: 'target', name: 'Target' }, { id: 'far', name: 'Far' }],
+    patterns: [
+      // Slow bus: leaves first, gets there last.
+      { id: 'p1', routeId: 'r1', stopIds: ['pabt', 'mid', 'near', 'far'], directionId: 1, headsign: 'ONE' },
+      // Fast bus: leaves later, gets there first; it may not let riders off at "near".
+      { id: 'p2', routeId: 'r2', stopIds: ['pabt', 'near', 'mid', 'far'], directionId: 1, headsign: 'TWO', noDropOff: [1] },
+      { id: 'p3', routeId: 'r2', stopIds: ['pabt', 'far'], directionId: 1, headsign: 'FAR' },
+      { id: 'p4', routeId: 'r1', stopIds: ['pabt', 'pabt2', 'target'], directionId: 1, headsign: 'BOTH' },
+    ],
+    trips: [
+      { id: 't1', patternId: 'p1', serviceId: 'd', times: [hm(23, 45), hm(24, 10), hm(24, 30), hm(24, 40)] },
+      { id: 't2', patternId: 'p2', serviceId: 'd', times: [hm(23, 50), hm(24, 0), hm(24, 5), hm(24, 30)] },
+      { id: 't3', patternId: 'p3', serviceId: 'd', times: [hm(23, 41), hm(24, 30)] },
+    ],
+    calendars: { d: { days: [true, true, true, true, true, true, true], start: '20260101', end: '20271231', added: [], removed: [] } },
+    ...extra,
+  };
+}
+
+describe('njTonightRows', () => {
+  const now = at('2026-12-04T23:40:00-05:00');
+
+  it('sorts by arrival, picks the best drop stop, skips no-drop-off stops and trips that never get close', () => {
+    const rows = njTonightRows(ds(), drive, now);
+    expect(rows.map(r => [r.dep.tripId, r.dropStopId, new Date(r.arrives).toISOString()])).toEqual([
+      // t2: "near" is pick-up only, so it drops at "mid" 12:05 + 5 min = 12:10.
+      ['t2', 'mid', '2026-12-05T05:10:00.000Z'],
+      // t1: mid 12:10 + 5 = 12:15 beats near 12:30 + 2 = 12:32.
+      ['t1', 'mid', '2026-12-05T05:15:00.000Z'],
+    ]);
+    expect(rows[0]).toMatchObject({ driveMeters: 3000, driveSeconds: 300, dropAt: at('2026-12-05T00:05:00-05:00') });
+  });
+
+  it('keeps buses leaving within a minute ago and up to the window, and nothing outside it', () => {
+    expect(njTonightRows(ds(), drive, at('2026-12-04T23:46:00-05:00')).map(r => r.dep.tripId)).toEqual(['t2', 't1']);
+    expect(njTonightRows(ds(), drive, at('2026-12-04T23:47:00-05:00')).map(r => r.dep.tripId)).toEqual(['t2']);
+    expect(njTonightRows(ds(), drive, at('2026-12-04T23:00:00-05:00'), 40 * 60_000).map(r => r.dep.tripId)).toEqual([]);
+  });
+
+  it('finds tomorrow-dated trips after midnight', () => {
+    const rows = njTonightRows(ds(), drive, at('2026-12-05T23:30:00-05:00'));
+    expect(rows.map(r => [r.dep.tripId, r.dep.serviceDate])).toEqual([['t2', '20261205'], ['t1', '20261205']]);
+  });
+
+  it('lists a trip that calls at two terminal stops once, from the first one', () => {
+    const d = ds({ trips: [{ id: 't4', patternId: 'p4', serviceId: 'd', times: [hm(23, 50), hm(23, 55), hm(24, 20)] }] });
+    const rows = njTonightRows(d, drive, now);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.dep.stopIndex).toBe(0);
+    expect(rows[0]!.dropStopId).toBe('target');
+  });
+
+  it('returns nothing without a terminal stop', () => {
+    expect(njTonightRows(ds({ stops: [{ id: 'near', name: 'Near' }] }), drive, now)).toEqual([]);
+  });
+
+  it('ships a car-time table that includes the target stop at zero and only sane values', () => {
+    expect(NJ_TONIGHT_DRIVE[NJ_TONIGHT_TARGET_STOP]).toEqual([0, 0]);
+    for (const [meters, seconds] of Object.values(NJ_TONIGHT_DRIVE)) {
+      expect(meters).toBeGreaterThanOrEqual(0);
+      expect(meters).toBeLessThanOrEqual(3 * 1609.344);
+      expect(seconds).toBeGreaterThanOrEqual(0);
+      expect(seconds).toBeLessThan(30 * 60);
+    }
+  });
+});

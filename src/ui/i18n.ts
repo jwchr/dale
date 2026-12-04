@@ -31,6 +31,20 @@ const roadDateFormat = (lang: Lang, timeZone: string) => new Intl.DateTimeFormat
 });
 
 const en = {
+  njTonight: {
+    button: 'Get Me The Fuck To New Jersey',
+    title: 'Fastest buses tonight',
+    intro: (stop: string) => `From Port Authority, earliest arrival first. Each bus lets you off within 3 miles by car of ${stop}.`,
+    scheduled: 'Scheduled times',
+    leaves: (time: string) => `Leaves Port Authority at ${time}`,
+    getOff: (stop: string, time: string) => `Get off at ${time} at ${stop}`,
+    drive: (min: number, miles: string) => `Then about ${min}\u00a0min by car (${miles}\u00a0mi)`,
+    arrive: (time: string) => `Arrives home approx. ${time}`,
+    none: 'No more scheduled buses in the next 4 hours.',
+    lines: 'Bus lines (untick to hide)',
+    noneTicked: 'Tick at least one bus line to see buses.',
+    credit: 'Car times: OpenStreetMap roads (© OpenStreetMap contributors), routed with OSRM. No live traffic.',
+  },
   nyNow: {
     entry: 'Get me to New York',
     title: 'Get me the fuck to New York',
@@ -695,6 +709,20 @@ const en = {
 export type Strings = typeof en;
 
 const es: Strings = {
+  njTonight: {
+    button: 'Llévame a Nueva Jersey ya, carajo',
+    title: 'Los autobuses más rápidos esta noche',
+    intro: (stop: string) => `Desde Port Authority, primero el que llega antes. Cada autobús te deja a menos de 3 millas en carro de ${stop}.`,
+    scheduled: 'Horarios programados',
+    leaves: (time: string) => `Sale de Port Authority ${time.startsWith('1:') ? 'a la' : 'a las'} ${time}`,
+    getOff: (stop: string, time: string) => `Bájate ${time.startsWith('1:') ? 'a la' : 'a las'} ${time} en ${stop}`,
+    drive: (min: number, miles: string) => `Luego unos ${min}\u00a0min en carro (${miles}\u00a0mi)`,
+    arrive: (time: string) => `Llega a casa aprox. ${time.startsWith('1:') ? 'a la' : 'a las'} ${time}`,
+    none: 'No hay más autobuses programados en las próximas 4 horas.',
+    lines: 'Líneas (desmarca para ocultar)',
+    noneTicked: 'Marca al menos una línea para ver autobuses.',
+    credit: 'Tiempos en carro: calles de OpenStreetMap (© colaboradores de OpenStreetMap), calculados con OSRM. Sin tráfico en vivo.',
+  },
   nyNow: {
     entry: 'Llévame a Nueva York',
     title: 'Llévame a Nueva York ya',

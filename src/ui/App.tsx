@@ -1,4 +1,6 @@
 import { NyNow } from './NyNow';
+import { njTonightRows } from '../domain/njTonight';
+import { NJ_TONIGHT_DRIVE, NJ_TONIGHT_TARGET_STOP } from '../data/njTonight';
 import { DataUsage } from './DataUsage';
 import { routeNumber, routeLabel, routeHeadsign, isTurnpikeExpress } from '../domain/routeDisplay';
 import { BilingualButtons, ButtonLabel } from './BilingualButtons';
@@ -95,10 +97,14 @@ type Screen =
   | { name: 'penn'; railOnly?: boolean }
   | { name: 'boarding'; dep: Departure; leg: Leg }
   | { name: 'ny-now'; rescue: RescueScreen }
+  | { name: 'nj-tonight' }
   | RescueScreen;
 
 const rawStore = (() => { try { return window.localStorage; } catch { return undefined; } })();
 const NY_NOW = import.meta.env.VITE_NY_NOW === '1';
+// Tonight only (owner request, Dec 4, 2026): the red top button shows from 5 PM Dec 4 until noon Dec 5, New York time.
+const NJ_TONIGHT_FROM = Date.parse('2026-12-04T22:00:00Z');
+const NJ_TONIGHT_UNTIL = Date.parse('2026-12-05T17:00:00Z');
 const CONTACT_EMAIL = import.meta.env.VITE_CONTACT_EMAIL?.trim();
 const LIVE_API = liveApiUrl(import.meta.env.VITE_LIVE_API_URL, import.meta.env.DEV);
 const sourceParams = new URLSearchParams(location.search);
@@ -569,6 +575,7 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
       <FeedStatus ctx={ctx} />
       {ds.meta.transcribed && isNjtHoliday(localYmd(now, tz)) && <p className="status-line" data-level="warn" role="note">{t.holidayToday}</p>}
       <main>
+        {screen.name === 'home' && now >= NJ_TONIGHT_FROM && now < NJ_TONIGHT_UNTIL && <button className="nj-tonight-go" onClick={() => setScreen({ name: 'nj-tonight' })}>{t.njTonight.button}</button>}
         {((screen.name === 'home' && !favorites.length) || (screen.name === 'penn' && screen.railOnly)) && toolbar}
         {resumable && !activeLock && <aside className="lock-return" role="note">
           <p>{t.busLock.resumePrompt(formatTime12(resumable.dep.departs, tz, settings.lang), routeLabel(resumable.dep.route.shortName, t.gateTurnpikeExpress), stopName(resumable.dep.pattern.stopIds[resumable.dep.stopIndex]!))}</p>
@@ -621,6 +628,7 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
         </>}
         {screen.name === 'schedules' && <SchedulesScreen ctx={ctx} favorites={favorites} onAllDay={(leg, title) => setScreen({ name: 'timetable', leg, title })}
           onTrain={() => { journey.selectMode('train'); setScreen({ name: 'penn', railOnly: true }); }} onFind={() => setScreen({ name: 'search' })} />}
+        {screen.name === 'nj-tonight' && <NjTonightScreen ctx={ctx} onDeparture={(dep, leg) => setScreen({ name: 'departure', dep, leg })} />}
         {screen.name === 'gates' && <GatesScreen ctx={ctx} favorites={favorites} count={settings.count} onGuide={() => setScreen({ name: 'guide' })} onDeparture={(dep, leg) => setScreen({ name: 'departure', dep, leg })} />}
         {screen.name === 'commute' && (() => {
           const favorite = favorites.find(f => f.id === screen.favoriteId);
@@ -1261,6 +1269,77 @@ function RoutesStop({ ctx, fav, reversed, count, onReverse, onChangeStop, onDepa
 }
 
 /** PABT gates tab (#101): the gate line Dale already shows for each next bus from Port Authority. Never inferred from a route. */
+/** Tonight only (owner request, Dec 4, 2026): next Port Authority buses that get within 3 driving miles of one stop, earliest arrival first. */
+function NjTonightScreen({ ctx, onDeparture }: { ctx: Ctx; onDeparture: (d: Departure, leg: Leg) => void }) {
+  const { ds, t, tz, lang, now, stopName } = ctx;
+  const n = t.njTonight;
+  // Recompute once a minute, not on every tick.
+  const minute = Math.floor(now / 60_000);
+  const all = useMemo(() => njTonightRows(ds, NJ_TONIGHT_DRIVE, minute * 60_000), [ds, minute]);
+  // Lines the rider unticked stay hidden on this phone (owner request, Dec 4, 2026).
+  const [hidden, setHidden] = useState<string[]>(() => {
+    try { const v = JSON.parse(rawStore?.getItem(NJ_TONIGHT_HIDDEN_KEY) ?? '[]'); return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []; } catch { return []; }
+  });
+  const toggle = (routeId: string) => setHidden(h => {
+    const next = h.includes(routeId) ? h.filter(x => x !== routeId) : [...h, routeId];
+    try { rawStore?.setItem(NJ_TONIGHT_HIDDEN_KEY, JSON.stringify(next)); } catch { /* not saved */ }
+    return next;
+  });
+  const routes = useMemo(() => [...new Map(all.map(r => [r.dep.route.id, r.dep.route])).values()]
+    .sort((a, b) => a.shortName.localeCompare(b.shortName, 'en', { numeric: true })), [all]);
+  const rows = all.filter(r => !hidden.includes(r.dep.route.id)).slice(0, 20);
+  const time = (at: number) => formatTime12(at, tz, lang).replace(/ /g, "\u00a0");
+  return <section className="nj-tonight" aria-labelledby="nj-tonight-title">
+    <h1 id="nj-tonight-title">{n.title}</h1>
+    <p className="small">{n.intro(stopName(NJ_TONIGHT_TARGET_STOP))}</p>
+    {routes.length > 0 && <fieldset className="nj-tonight-lines">
+      <legend className="small">{n.lines}</legend>
+      {routes.map(rt => <label key={rt.id} className="nj-tonight-line">
+        <input type="checkbox" checked={!hidden.includes(rt.id)} onChange={() => toggle(rt.id)} /> {rt.shortName}
+      </label>)}
+    </fieldset>}
+    <p className="tag nj-tonight-scheduled">{n.scheduled}</p>
+    {rows.length ? <ol className="nj-tonight-list">{rows.map(r => {
+      const g = departureGate(ds, r.dep, ctx.gates);
+      const leg: Leg = { fromStopId: r.dep.pattern.stopIds[r.dep.stopIndex]!, toStopId: r.dropStopId, routeIds: [r.dep.route.id] };
+      const arrive = time(r.arrives), leaves = time(r.dep.departs), dropAt = time(r.dropAt);
+      const drop = [stopName(r.dropStopId), ds.stops.find(s => s.id === r.dropStopId)?.city].filter(Boolean).join(", ");
+      return <li key={r.dep.tripInstanceId} data-trip-instance={r.dep.tripInstanceId}>
+        <button className="dep nj-tonight-row" onClick={() => onDeparture(r.dep, leg)}>
+          <span className="dep-route"><RouteBadge ds={ds} routeId={r.dep.route.id} />
+            <span className="nj-tonight-arrive">{njHighlight(n.arrive(arrive), [arrive])}</span></span>
+          <span className="dep-main">
+            <span className="nj-tonight-leaves-line">
+              <span className="nj-tonight-leaves">{njHighlight(n.leaves(leaves), [leaves])}</span>
+              {g && <span className="dep-gate" data-status={g.status}><GateText t={t} g={g} /></span>}
+            </span>
+            <span>{njHighlight(n.getOff(drop, dropAt), [dropAt, drop])}</span>
+            <span className="small">{n.drive(Math.max(1, Math.round(r.driveSeconds / 60)), (r.driveMeters / 1609.344).toFixed(1))}</span>
+          </span>
+        </button>
+      </li>;
+    })}</ol> : <p>{all.length ? n.noneTicked : n.none}</p>}
+    <p className="small nj-tonight-credit">{n.credit}</p>
+  </section>;
+}
+
+const NJ_TONIGHT_HIDDEN_KEY = 'arriba.njTonight.hiddenRoutes.v1';
+
+/** Wraps each of `parts` (in order) in a yellow highlight; the rest of `text` stays plain. */
+function njHighlight(text: string, parts: string[]): ReactNode[] {
+  const out: ReactNode[] = [];
+  let rest = text;
+  parts.forEach((part, k) => {
+    const i = rest.indexOf(part);
+    if (!part || i < 0) return;
+    if (i) out.push(rest.slice(0, i));
+    out.push(<span key={k} className="nj-hl">{part}</span>);
+    rest = rest.slice(i + part.length);
+  });
+  if (rest) out.push(rest);
+  return out;
+}
+
 function GatesScreen({ ctx, favorites, count, onGuide, onDeparture }: { ctx: Ctx; favorites: Favorite[]; count: number; onGuide: () => void; onDeparture: (d: Departure, leg: Leg) => void }) {
   const { ds, t, now, stopName } = ctx, d = t.dash;
   const seen = new Set<string>();
