@@ -31,7 +31,7 @@ export const transitTroubleOk = (bindings, ...expected) => {
   if (expected.length) return expected[0] === undefined ? found.length === 0 : expected[0] === 'on' && found.length === 1 && found[0].type === 'plain_text' && found[0].text === 'on';
   return found.length <= 1 && found.every(b => b.type === 'plain_text' && b.text === 'on');
 };
-export async function verifyUploadedWorker(env, directory, before, options) {
+export async function verifyUploadedWorker(env, directory, before, options, transition) {
   // Current reviewed bundle has one ESM file; its source map and pinned Wrangler README are not uploaded.
   // Any new auxiliary module requires explicit reviewed manifest support.
   const files = readdirSync(directory);
@@ -53,7 +53,13 @@ export async function verifyUploadedWorker(env, directory, before, options) {
     console.error(`Upload module comparison: ${JSON.stringify(workerContentComparison(expected, current.content))}`);
     throw workerProofError('worker-upload-content-mismatch');
   }
-  if (!isDeepStrictEqual(before.runtime, current.runtime)) throw workerProofError('worker-upload-runtime-mismatch');
-  if (!isDeepStrictEqual(others(before.bindings), others(current.bindings))) throw workerProofError('worker-upload-bindings-mismatch');
+  if (!isDeepStrictEqual(transition?.runtime ?? before.runtime, current.runtime)) throw workerProofError('worker-upload-runtime-mismatch');
+  let actual = others(current.bindings);
+  if (transition?.newRoutingGate) {
+    const gate = actual.filter(b => b.name === 'ROUTING_GATE');
+    if (gate.length !== 1 || gate[0].type !== 'durable_object_namespace' || !gate[0].namespace_id) throw workerProofError('worker-upload-bindings-mismatch');
+    actual = actual.filter(b => b.name !== 'ROUTING_GATE');
+  }
+  if (!isDeepStrictEqual(others(before.bindings), actual)) throw workerProofError('worker-upload-bindings-mismatch');
   return current;
 }

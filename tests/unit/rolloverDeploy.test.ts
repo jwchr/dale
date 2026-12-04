@@ -68,7 +68,7 @@ function deployment(scenario: string) {
       }
       assert.equal(url.origin,'https://api.cloudflare.com'); assert.equal(options.headers.Authorization,'Bearer PRIVATE_SENTINEL_TOKEN');
       const path=url.pathname.split('/dale-live')[1], id=uploaded?newVersion:oldVersion;
-      const bindings=[{name:'FEED',type:'durable_object_namespace',namespace_id:'retained'},
+      const bindings=[...(uploaded?[{name:'ROUTING_GATE',type:'durable_object_namespace',namespace_id:'routing-test'}]:[]),{name:'FEED',type:'durable_object_namespace',namespace_id:'retained'},
         {name:'HISTORY_ARCHIVE',type:'r2_bucket',bucket_name:'dale-history'},{name:'NJT_API_USERNAME',type:'secret_text'},{name:'NJT_API_PASSWORD',type:'secret_text'},
         {name:'HISTORY_COLLECTION',type:'plain_text',text:'enabled'},...(uploaded?[{name:'LIVE_GATES',type:'plain_text',text:scenario==='gates-mismatch'?'off':'enabled'},{name:'EARLIER_BUSES',type:'plain_text',text:scenario==='earlier-mismatch'?'off':'public'},{name:'TRANSIT_TROUBLE',type:'plain_text',text:scenario==='trouble-mismatch'?'off':'on'},{name:'ARRIVAL_CONFIDENCE',type:'plain_text',text:scenario==='confidence-off'?'off':'public'}]:[]),...((uploaded&&scenario!=='raw-off')||scenario==='raw-already-on'?[{name:'RAW_ARCHIVE',type:'plain_text',text:'enabled'},{name:'RAIL_GTFSRT_RAW',type:'plain_text',text:'enabled'},{name:'RAILDATA_RAW',type:'plain_text',text:'enabled'},{name:'BUSDV_RAW',type:'plain_text',text:'enabled'},{name:'TRAFFIC_RAW',type:'plain_text',text:'enabled'},{name:'WEATHER_RAW',type:'plain_text',text:'enabled'}]:[]),...(scenario==='raw-before-bad'&&!uploaded?[{name:'RAW_ARCHIVE',type:'plain_text',text:'disabled'}]:[]),
         ...(scenario==='ride-secrets'?[{name:'VAPID_PRIVATE_KEY',type:'secret_text'},{name:'HOUSEHOLD_CODE_HASH',type:'secret_text'},{name:'OWNER_HISTORY_SECRET',type:'secret_text'}]:[]),
@@ -78,7 +78,7 @@ function deployment(scenario: string) {
       let result;
       if(path==='/deployments')result={deployments:[{versions:[{version_id:id,percentage:100}]}]};
       else if(path==='/versions')result={items:[{id}]};
-      else if(path.startsWith('/versions/'))result={id,resources:{script:{etag:id},script_runtime:{compatibility_date:'2026-11-06',compatibility_flags:['nodejs_compat'],migration_tag:'v1'}}};
+      else if(path.startsWith('/versions/'))result={id,resources:{script:{etag:id},script_runtime:{compatibility_date:'2026-11-06',compatibility_flags:uploaded?['nodejs_compat','enable_request_signal']:['nodejs_compat'],migration_tag:uploaded?'v2':'v1'}}};
       else if(path==='/settings')result={bindings};
       else if(path==='/content/v2'){
         const form=new FormData();form.set('index.js',new Blob(['export default {}'],{type:'application/javascript+module'}),'index.js');

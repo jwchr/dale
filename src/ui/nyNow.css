@@ -1,0 +1,60 @@
+.ny-now { min-inline-size: 0; }
+.ny-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-block: .5rem; }
+.ny-controls > span, .ny-lines legend { font-size: .85rem; }
+.ny-segment, .ny-controls input[type=time] {
+  font: inherit; color: inherit; background: var(--card, transparent); border: 1px solid var(--line);
+  min-block-size: 44px; padding: .25rem .7rem;
+}
+.ny-segment { border-radius: 22px; font-weight: 700; }
+.ny-segment[aria-pressed=true] { background: #ffd44e; color: #242226; border-color: transparent; }
+.ny-controls input[type=time] { border-radius: 8px; }
+.ny-lines { display: flex; flex-wrap: wrap; gap: 0 .6rem; padding: 0; margin: .25rem 0; border: 0; min-inline-size: 0; }
+.ny-lines label { display: flex; align-items: center; gap: .25rem; min-block-size: 44px; font-size: .85rem; }
+.ny-lines input { inline-size: 18px; block-size: 18px; margin: 0; }
+.ny-list { display: grid; gap: .85rem; list-style: none; margin: .8rem 0; padding: 0; }
+.ny-list > li { min-inline-size: 0; }
+.ny-card {
+  container-type: inline-size; position: relative; border-radius: 12px; padding: .7rem;
+  background: #1c222b; color: #f3f5f8; border-inline-start: 6px solid var(--ny-stripe);
+  box-shadow: 0 2px 6px #0004; overflow-wrap: anywhere;
+}
+.ny-card[data-fastest=true] { outline: 3px solid #ffc928; }
+.ny-fastest { position: absolute; inset-block-start: -.65rem; inset-inline-start: .8rem; background: #b92020; color: white; border-radius: 6px; padding: 2px 6px; font-size: .72rem; font-weight: 800; }
+.ny-sign-row { display: flex; gap: .35rem; align-items: center; }
+.ny-sign.led-bar { flex: 1; display: flex; align-items: center; gap: .3rem; padding: .4rem; min-inline-size: 0; }
+.ny-sign .led-key { flex: none; margin: 0; font: 800 clamp(1.1rem, 7.5cqi, 1.5rem)/1.1 ui-monospace, monospace; }
+.ny-destination.led-line { font-size: clamp(.78rem, 5.1cqi, 1.05rem); line-height: 1.1; letter-spacing: .02em; }
+.ny-destination small {
+  display: block; margin-block-start: 2px; font-size: .62rem; line-height: 1.15;
+  letter-spacing: .03em; overflow-wrap: anywhere;
+}
+.ny-gps {
+  display: inline-flex; align-items: center; gap: .25rem; flex: none; min-block-size: 44px;
+  border: 2px solid #2ee87f; background: #0f3a24; border-radius: 22px; color: #c9f7dc;
+  box-shadow: 0 0 10px #2ee87f77; padding: .25rem .4rem; font: inherit; font-size: .85rem; font-weight: 700; line-height: 1.15;
+}
+.ny-gps .live-symbol { inline-size: .95em; block-size: .95em; flex: none; }
+.ny-gps small { display: block; font-size: .73rem; font-weight: 500; }
+.ny-scheduled { color: #d0d6de; border: 1px solid #8795a7; border-radius: 12px; padding: .15rem .45rem; font-size: .76rem; }
+.ny-source, .ny-feed-status, .ny-clock-source, .ny-drive, .ny-unknown { color: #bfc9d6; font-size: .8rem; }
+.ny-source, .ny-feed-status { margin: .3rem 0 0; }
+.ny-step { display: grid; grid-template-columns: minmax(6.1rem, max-content) minmax(0, 1fr); align-items: center; gap: .4rem; margin-block: .45rem; font-size: .85rem; }
+.ny-card .ny-clock { color: #fff; text-transform: none; font-size: 1.1rem; white-space: nowrap; }
+.ny-clock .flap-char { min-inline-size: .64em; padding: 0 .08rem; }
+.ny-clock-source, .ny-drive { display: block; }
+.ny-drive { line-height: 1.25; }
+.ny-drive > span { white-space: nowrap; }
+.ny-total, .ny-unknown { margin: .35rem 0 0; }
+.ny-total { font-weight: 700; font-size: .9rem; }
+.ny-notes p { margin-block: .4rem; }
+.ny-card :focus-visible { outline: 3px solid #ffe6a3; outline-offset: 3px; }
+@container (max-width: 15rem) {
+  .ny-sign-row { flex-wrap: wrap; }
+  .ny-sign.led-bar { flex-basis: 100%; }
+  .ny-step { grid-template-columns: minmax(0, 1fr); gap: .2rem; }
+}
+@media (forced-colors: active) {
+  .ny-card { border: 1px solid CanvasText; }
+  .ny-card[data-fastest=true] { outline-color: Highlight; }
+  .ny-segment[aria-pressed=true] { border: 2px solid Highlight; }
+}

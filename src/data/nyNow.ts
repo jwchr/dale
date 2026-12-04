@@ -1,0 +1,143 @@
+import { departureEvidence, departureKey, parseDepartureBatch, type DepartureBatch, type DepartureReport } from '../domain/liveDepartures';
+import { nyNowDepartureKey, nyNowLiveBatches, ROAD_BATCH_SIZE, type Coordinates, type NyNowDeparture, type RoadAnswer, type RoadStop } from '../domain/nyNow';
+import type { Dataset } from '../domain/types';
+import { localYmd } from '../domain/time';
+
+export const NY_HOME_KEY = 'dale.nynow.home';
+export const NY_ROADS_KEY = 'dale.nynow.roads';
+const HOME_AGE = 30 * 86_400_000;
+const isNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
+
+type Store = Pick<Storage, 'getItem' | 'setItem'> | undefined;
+const read = (store: Store, key: string): unknown => {
+  try { return JSON.parse(store?.getItem(key) ?? 'null'); } catch { return undefined; }
+};
+const save = (store: Store, key: string, value: unknown) => {
+  try { store?.setItem(key, JSON.stringify(value)); } catch { /* Device storage is optional. */ }
+};
+export function readNyHome(store: Store): Coordinates | undefined {
+  const value = read(store, NY_HOME_KEY) as Coordinates | null | undefined;
+  if (value && Number.isFinite(value.lat) && Math.abs(value.lat) <= 90 && Number.isFinite(value.lon) && Math.abs(value.lon) <= 180) {
+    return { lat: value.lat, lon: value.lon };
+  }
+}
+export const saveNyHome = (store: Store, home: Coordinates) => save(store, NY_HOME_KEY, { lat: home.lat, lon: home.lon });
+
+function readRoadAnswer(value: unknown, stops: readonly RoadStop[]): RoadAnswer {
+  const bad = () => new Error('road_times_bad_answer');
+  if (!value || typeof value !== 'object') throw bad();
+  const answer = value as RoadAnswer;
+  if (answer.source !== 'FOSSGIS OSRM' || !isNumber(answer.askedAt) || answer.askedAt <= 0 || answer.askedAt > 8.64e15 || !Array.isArray(answer.stops)) throw bad();
+  const ids = new Set(stops.map(s => s.id));
+  for (const stop of answer.stops) {
+    if (!stop || !ids.delete(stop.id) || !Number.isSafeInteger(stop.driveMin) || stop.driveMin < 0
+      || !isNumber(stop.driveMeters) || !isNumber(stop.driveMiles)
+      || (stop.walkMin !== null && (!Number.isSafeInteger(stop.walkMin) || stop.walkMin < 0))) throw bad();
+  }
+  return { askedAt: answer.askedAt, source: answer.source,
+    stops: answer.stops.map(({ id, driveMin, driveMeters, driveMiles, walkMin }) => ({ id, driveMin, driveMeters, driveMiles, walkMin })) };
+}
+
+export type RoadResult = { state: 'complete' | 'partial' | 'saved' | 'unavailable'; answer?: RoadAnswer; outage?: boolean };
+type RoadInput = { api?: string; origin: Coordinates; stops: readonly RoadStop[]; home: boolean; store: Store; signal: AbortSignal; now: number };
+
+export async function loadNyRoads({ api, origin, stops, home, store, signal, now }: RoadInput, fetchImpl: typeof fetch = fetch): Promise<RoadResult> {
+  const key = JSON.stringify([origin.lat, origin.lon, stops.map(s => s.id).sort()]);
+  let stored: RoadAnswer | undefined;
+  if (home) {
+    const value = read(store, NY_ROADS_KEY) as { key?: string; answer?: unknown } | null;
+    if (value?.key === key) {
+      try { stored = readRoadAnswer(value.answer, stops); } catch { /* Ignore a corrupt saved copy. */ }
+    }
+  }
+  signal.throwIfAborted();
+  if (stored && stored.askedAt <= now && now - stored.askedAt <= HOME_AGE) return { state: 'saved', answer: stored };
+  let answer: RoadAnswer | undefined;
+  try {
+    for (let index = 0; index < stops.length; index += ROAD_BATCH_SIZE) {
+      if (!api) throw new Error('road_times_unconfigured');
+      const batch = stops.slice(index, index + ROAD_BATCH_SIZE).map(({ id, lat, lon }) => ({ id, lat, lon }));
+      const body = JSON.stringify({ origin: { lat: origin.lat, lon: origin.lon }, stops: batch });
+      if (new TextEncoder().encode(body).byteLength > 8192) throw new Error('road_times_size');
+      const batchSignal = AbortSignal.any([signal, AbortSignal.timeout(8000)]);
+      const response = await fetchImpl(new URL('/v1/road-times', api), {
+        method: 'POST', body, headers: { 'content-type': 'application/json' }, signal: batchSignal,
+        cache: 'no-store', credentials: 'omit', redirect: 'error',
+      });
+      if (!response.ok) throw new Error('road_times_failed');
+      const data = readRoadAnswer(await response.json(), batch);
+      batchSignal.throwIfAborted();
+      if (!answer) answer = { ...data, stops: [] };
+      answer.stops.push(...data.stops);
+    }
+  } catch {
+    signal.throwIfAborted();
+    if (answer) return { state: 'partial', answer };
+    return stored ? { state: 'saved', answer: stored, outage: true } : { state: 'unavailable' };
+  }
+  if (home && answer) save(store, NY_ROADS_KEY, { key, answer });
+  return { state: 'complete', answer };
+}
+
+export type LiveRun = {
+  answers: Map<string, { batch: DepartureBatch; item: DepartureReport }>;
+  failedTrips: Set<string>;
+};
+
+export async function loadNyLive(ds: Dataset, candidates: readonly NyNowDeparture[], api: string, now: () => number,
+  signal: AbortSignal, fetchImpl: typeof fetch = fetch): Promise<LiveRun> {
+  const serviceDate = localYmd(now(), ds.meta.timezone);
+  const batches = nyNowLiveBatches(candidates.filter(c => c.dep.serviceDate <= serviceDate));
+  const answers: LiveRun['answers'] = new Map();
+  const failedTrips = new Set<string>();
+  for (const rows of batches) {
+    signal.throwIfAborted();
+    try {
+      const queries = rows.map(row => row.query);
+      const url = new URL('/v1/departures', api);
+      url.searchParams.set('q', JSON.stringify(queries));
+      const batchSignal = AbortSignal.any([signal, AbortSignal.timeout(12_000)]);
+      const response = await fetchImpl(url, { signal: batchSignal, cache: 'no-store', credentials: 'omit', redirect: 'error' });
+      if (!response.ok) throw new Error('live_departures_failed');
+      const batch = parseDepartureBatch(await response.json(), ds, queries, now());
+      batchSignal.throwIfAborted();
+      for (const item of batch.items) answers.set(departureKey(item.query), { batch, item });
+    } catch {
+      signal.throwIfAborted();
+      for (const row of rows) failedTrips.add(row.dep.tripInstanceId);
+    }
+  }
+  return { answers, failedTrips };
+}
+
+export const nyLiveEvidence = (run: LiveRun | undefined, candidate: NyNowDeparture, now: number) => {
+  const answer = run?.answers.get(nyNowDepartureKey(candidate));
+  return answer && departureEvidence(answer.batch, answer.item, now);
+};
+
+/** One run at a time. Replacing the search invalidates its answers even if transport ignores abort. */
+export function nyNowRuns() {
+  let generation = 0;
+  let controller: AbortController | undefined;
+  return {
+    cancel() {
+      generation++;
+      controller?.abort();
+      controller = undefined;
+    },
+    async run<T>(load: (signal: AbortSignal) => Promise<T>, accept: (value: T) => void) {
+      if (controller) return;
+      const current = ++generation;
+      controller = new AbortController();
+      const signal = controller.signal;
+      try {
+        const result = await load(signal);
+        if (current === generation && !signal.aborted) accept(result);
+      } catch (cause) {
+        if (!signal.aborted && current === generation) throw cause;
+      } finally {
+        if (current === generation) controller = undefined;
+      }
+    },
+  };
+}

@@ -35,5 +35,5 @@ export default defineConfig(({ command, isPreview }) => ({
     __DALE_COMMIT__: JSON.stringify(commit),
     __DALE_BUILT_AT__: JSON.stringify(new Date().toISOString()),
   },
-  test: { include: ['tests/unit/**/*.test.ts'], environment: 'node' },
+  test: { include: ['tests/unit/**/*.test.ts', 'tests/worker/**/*.test.ts'], environment: 'node' },
 }));

@@ -1,0 +1,225 @@
+import pkg from '../package.json' with { type: 'json' };
+import { ROAD_BATCH_SIZE, type Coordinates, type RoadAnswer, type RoadStop, type RoadTime } from '../src/domain/nyNow';
+
+export const ROAD_PATH = '/v1/road-times';
+const DALE_ORIGIN = 'https://jwchr.github.io';
+const DALE_URL = DALE_ORIGIN + '/dale/';
+const MAX_BYTES = 8192;
+const WALK_METERS = 2414;
+const SPACING = 1100;
+const DEADLINE = 7000;
+const MINUTE = 60_000;
+
+type Trip = { origin: Coordinates; stops: RoadStop[] };
+type RoutingSettings = { ROUTING_BASE_URL?: string; ROUTING_CONTACT?: string };
+export interface RoutingEnv extends RoutingSettings {
+  ROUTING_GATE?: { idFromName(name: string): unknown; get(id: unknown): { fetch(request: Request): Promise<Response> } };
+}
+
+const error = (status: number, code = 'routing_unavailable') => Response.json({ error: code }, { status });
+const coordinate = (value: unknown): value is Coordinates => {
+  if (!value || typeof value !== 'object') return false;
+  const { lat, lon } = value as Coordinates;
+  return Number.isFinite(lat) && lat >= 39.5 && lat <= 41.5 && Number.isFinite(lon) && lon >= -75.6 && lon <= -73.3;
+};
+
+async function readTrip(request: Request, signal: AbortSignal): Promise<Trip | Response> {
+  if (Number(request.headers.get('content-length')) > MAX_BYTES) return error(413, 'routing_size');
+  if (!request.body) return error(400, 'routing_invalid');
+  const reader = request.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>(), { signal }).getReader();
+  const bytes = new Uint8Array(MAX_BYTES);
+  let offset = 0;
+  try {
+    while (true) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      if (offset + chunk.value.byteLength > MAX_BYTES) {
+        void reader.cancel().catch(() => undefined);
+        return error(413, 'routing_size');
+      }
+      bytes.set(chunk.value, offset);
+      offset += chunk.value.byteLength;
+    }
+    const data = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, offset))) as Trip;
+    if (!coordinate(data?.origin) || !Array.isArray(data.stops) || data.stops.length < 1 || data.stops.length > ROAD_BATCH_SIZE) return error(400, 'routing_invalid');
+    const seen = new Set<string>();
+    const stops: RoadStop[] = [];
+    for (const stop of data.stops) {
+      if (typeof stop?.id !== 'string' || !/^[a-zA-Z0-9_.:-]{1,64}$/.test(stop.id) || seen.has(stop.id) || !coordinate(stop)) return error(400, 'routing_invalid');
+      const { id, lat, lon } = stop;
+      seen.add(id);
+      stops.push({ id, lat, lon });
+    }
+    return { origin: { lat: data.origin.lat, lon: data.origin.lon }, stops };
+  } catch {
+    return error(400, 'routing_invalid');
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+/** The Worker validates and limits requests, and forwards only the checked coordinates to the gate. */
+export function createRoadTimesHandler(clock = Date.now) {
+  const attempts = new Map<string, number[]>();
+  return async (request: Request, env: RoutingEnv) => {
+    if (request.method !== 'POST') return error(405, 'routing_method');
+    if (request.headers.get('origin') !== DALE_ORIGIN) return error(403, 'routing_origin');
+    const now = clock(), deadline = now + DEADLINE;
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(DEADLINE)]);
+    const ip = request.headers.get('cf-connecting-ip') ?? '';
+    // Entries are ordered by last attempted request. Expire old addresses without scanning active ones.
+    for (const [key, times] of attempts) {
+      if (times[times.length - 1]! > now - MINUTE) break;
+      attempts.delete(key);
+    }
+    const recent = (attempts.get(ip) ?? []).filter(time => time > now - MINUTE);
+    if (recent.length >= 6) return error(429, 'routing_limit');
+    attempts.delete(ip);
+    attempts.set(ip, [...recent, now]);
+
+    try {
+      // Bound both the bytes and time spent reading an arbitrarily slow client body.
+      const body = await readTrip(request, signal);
+      if (signal.aborted || clock() >= deadline) return error(request.signal.aborted ? 499 : 504);
+      if (body instanceof Response) return body;
+      if (!env.ROUTING_GATE) return error(503);
+      const response = await env.ROUTING_GATE.get(env.ROUTING_GATE.idFromName('fossgis')).fetch(new Request('https://routing-gate.internal/', {
+        method: 'POST', body: JSON.stringify({ ...body, deadline }), signal,
+      }));
+      if (signal.aborted || clock() >= deadline) return error(request.signal.aborted ? 499 : 504);
+      return response;
+    } catch {
+      if (signal.aborted || clock() >= deadline) return error(request.signal.aborted ? 499 : 504);
+      console.warn('road_times_gate_failed');
+      return error(503);
+    }
+  };
+}
+
+function wait(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) { reject(signal.reason); return; }
+    const abort = () => { clearTimeout(timer); reject(signal.reason); };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', abort);
+      resolve();
+    }, ms);
+    signal.addEventListener('abort', abort, { once: true });
+  });
+}
+
+class UpstreamError extends Error {
+  constructor(readonly code: string) { super(code); }
+}
+
+type Row = (number | null)[];
+function tableRow(value: unknown, count: number): Row {
+  if (Array.isArray(value) && value.length === 1 && Array.isArray(value[0]) && value[0].length === count
+    && value[0].every((n: unknown) => n === null || (typeof n === 'number' && Number.isFinite(n) && n >= 0))) return value[0];
+  throw new UpstreamError('road_times_upstream_bad_answer');
+}
+
+// No storage access. A caller holds the gate until both of its upstream calls have settled.
+export class RoutingGate {
+  private running = false;
+  private waiting?: () => void;
+  private lastCallStart?: number;
+  private lastCallEnd = 0;
+
+  constructor(_state: unknown, private readonly env: RoutingSettings, private readonly fetchImpl: typeof fetch = fetch, private readonly clock = Date.now) {}
+
+  async fetch(request: Request): Promise<Response> {
+    // Private binding. The public Worker constructs this body from an allowlist.
+    const { origin, stops, deadline } = await request.json() as Trip & { deadline: number };
+    const remaining = deadline - this.clock();
+    if (remaining <= 0) return error(504);
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(remaining)]);
+    const stopped = () => error(request.signal.aborted ? 499 : 504);
+    if (signal.aborted) return stopped();
+    if (this.running) {
+      if (this.waiting) return error(429, 'routing_busy');
+      const admitted = await new Promise<boolean>(resolve => {
+        const abort = () => { this.waiting = undefined; resolve(false); };
+        this.waiting = () => { signal.removeEventListener('abort', abort); resolve(true); };
+        signal.addEventListener('abort', abort, { once: true });
+      });
+      if (!admitted) return stopped();
+    }
+    this.running = true;
+    try {
+      if (signal.aborted || this.clock() >= deadline) return stopped();
+      const car = await this.table('car', origin, stops, deadline, signal);
+      const answer: RoadTime[] = [];
+      const walkStops: RoadStop[] = [], walking: RoadTime[] = [];
+      stops.forEach((stop, i) => {
+        const driveMeters = car.distances![i]!, driveSeconds = car.durations[i]!;
+        if (driveMeters === null || driveSeconds === null) return;
+        const time: RoadTime = { id: stop.id, driveMeters, driveMin: Math.ceil(driveSeconds / 60),
+          driveMiles: Math.round(driveMeters / 1609.344 * 10) / 10, walkMin: null };
+        answer.push(time);
+        if (driveMeters <= WALK_METERS) { walkStops.push(stop); walking.push(time); }
+      });
+      if (walkStops.length) {
+        try {
+          const foot = await this.table('foot', origin, walkStops, deadline, signal);
+          walking.forEach((time, i) => {
+            const seconds = foot.durations[i]!;
+            if (seconds !== null) time.walkMin = Math.ceil(seconds / 60);
+          });
+        } catch (cause) {
+          if (signal.aborted || this.clock() >= deadline || !(cause instanceof UpstreamError)) throw cause;
+          console.warn(cause.code);
+        }
+      }
+      if (signal.aborted || this.clock() >= deadline) return stopped();
+      return Response.json({ askedAt: this.clock(), source: 'FOSSGIS OSRM', stops: answer } satisfies RoadAnswer);
+    } catch (cause) {
+      if (signal.aborted || this.clock() >= deadline || (cause instanceof DOMException && cause.name === 'TimeoutError')) {
+        if (!request.signal.aborted) console.warn('road_times_deadline');
+        return stopped();
+      }
+      console.warn(cause instanceof UpstreamError ? cause.code : 'road_times_upstream_failed');
+      return error(503);
+    } finally {
+      const next = this.waiting;
+      this.waiting = undefined;
+      this.running = Boolean(next);
+      next?.();
+    }
+  }
+
+  private async table(mode: 'car' | 'foot', origin: Coordinates, stops: RoadStop[], deadline: number, signal: AbortSignal) {
+    try {
+      const base = new URL(this.env.ROUTING_BASE_URL ?? '');
+      if (base.protocol !== 'https:' || base.username || base.password) throw new UpstreamError('road_times_base_unavailable');
+      const coords = [origin, ...stops].map(({ lat, lon }) => `${lon},${lat}`).join(';');
+      const url = new URL(`routed-${mode}/table/v1/driving/${coords}`, base.href.replace(/\/?$/, '/'));
+      const destinations = stops.map((_, i) => i + 1).join(';');
+      url.search = `sources=0&destinations=${destinations}&annotations=${mode === 'car' ? 'duration,distance' : 'duration'}`;
+      const contact = this.env.ROUTING_CONTACT?.trim();
+      const headers = { 'user-agent': `Dale/${(pkg as { version: string }).version} (+${DALE_URL}${contact ? `; ${contact}` : ''})`, referer: DALE_URL };
+      const now = this.clock();
+      const start = Math.max((this.lastCallStart ?? now) + SPACING, this.lastCallEnd);
+      if (start >= deadline) throw new DOMException('Routing deadline', 'TimeoutError');
+      if (start > now) await wait(start - now, signal);
+      signal.throwIfAborted();
+      if (this.clock() >= deadline) throw new DOMException('Routing deadline', 'TimeoutError');
+      this.lastCallStart = this.clock();
+      try {
+        const response = await this.fetchImpl(url, { headers, signal, redirect: 'error', cache: 'no-store' });
+        if (!response.ok) {
+          await response.body?.cancel().catch(() => undefined);
+          throw new UpstreamError(`road_times_upstream_${response.status}`);
+        }
+        const result = await response.json() as { code?: string; durations?: unknown; distances?: unknown };
+        if (result?.code !== 'Ok') throw new UpstreamError('road_times_upstream_bad_answer');
+        return { durations: tableRow(result.durations, stops.length), distances: mode === 'car' ? tableRow(result.distances, stops.length) : undefined };
+      } finally {
+        this.lastCallEnd = this.clock();
+      }
+    } catch (cause) {
+      if (cause instanceof UpstreamError || (cause instanceof DOMException && cause.name === 'TimeoutError') || signal.aborted) throw cause;
+      throw new UpstreamError('road_times_upstream_failed');
+    }
+  }
+}

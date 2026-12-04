@@ -26,7 +26,33 @@ const stop_ = (name: string) => (name.endsWith('.') ? name : `${name}.`);
 /** One period where a name or time ending in "." meets the end of a sentence. */
 const tidy = (text: string) => text.replace(/\.\.(?=\s|$)/g, '.');
 
+const roadDateFormat = (lang: Lang, timeZone: string) => new Intl.DateTimeFormat(lang === 'en' ? 'en-US' : 'es', {
+  day: 'numeric', month: 'short', timeZone,
+});
+
 const en = {
+  nyNow: {
+    entry: 'Get me to New York',
+    title: 'Get me the fuck to New York',
+    startFrom: 'Drive from', here: 'Where I am', home: 'Home', refresh: 'Refresh location',
+    saveHome: 'Save where I am as Home', noHome: 'No home saved on this phone yet.',
+    gpsError: "Can't get your location. Turn on location for this site or use Home.",
+    finding: 'Finding where you are…', routing: 'Working out road times…',
+    roadUnavailable: 'Road times unavailable', someStops: 'Some nearby stops could not be checked',
+    travelUnknown: 'Travel time unknown', arrivalUnknown: 'Arrival time unknown',
+    when: 'When', modes: { now: 'Now', leave: 'Leave at', arrive: 'Arrive by' }, time: 'Time', lines: 'Lines',
+    none: 'No buses fit this time and these lines.',
+    fastest: 'Fastest', liveGps: 'Live GPS', scheduled: 'Scheduled', scheduledTime: 'scheduled',
+    destination: 'NEW YORK', turnpike: 'Turnpike Express', routeWords: (words: string) => words,
+    leaveHome: 'Leave home', leaveNow: 'Leave now', bus: (stop: string) => `Bus arrives at ${stop}`, arrives: 'Arrives at Port Authority',
+    total: (total: string, bus: string) => `Total time: ${total} / ${bus} by bus`, byBus: (bus: string) => `${bus} by bus`,
+    miles: (mi: string) => `${mi}mi`, minutes: (n: number) => `${n} min`, seconds: (n: number) => `${n} s`,
+    roadIntro: 'Road times: estimated from road speeds, no traffic. Data © ',
+    osmCredit: 'OpenStreetMap contributors', roadCredit: ' (ODbL), routing by FOSSGIS.',
+    mapError: 'Report a map error', savedDate: (at: number, tz: string) => `Road times from ${roadDateFormat('en', tz).format(at)}`,
+    privacy: "Get me to New York sends your exact location through Dale's server to FOSSGIS (routing.openstreetmap.de) to get road times. Dale keeps none of it; FOSSGIS keeps it in its server log.",
+    contact: 'Contact',
+  },
   earlierBuses: earlierBusStrings.en,
   bilingualButtons: bilingualButtonStrings.en,
   homePhoto: homePhotoStrings.en,
@@ -657,6 +683,34 @@ const en = {
 export type Strings = typeof en;
 
 const es: Strings = {
+  nyNow: {
+    entry: 'Llévame a Nueva York',
+    title: 'Llévame a Nueva York ya',
+    startFrom: 'Manejar desde', here: 'Donde estoy', home: 'Casa', refresh: 'Actualizar ubicación',
+    saveHome: 'Guardar donde estoy como Casa', noHome: 'Todavía no hay casa guardada en este teléfono.',
+    gpsError: 'No podemos obtener tu ubicación. Activa la ubicación para este sitio o usa Casa.',
+    finding: 'Buscando dónde estás…', routing: 'Calculando tiempos de recorrido…',
+    roadUnavailable: 'Tiempos de recorrido no disponibles', someStops: 'No se pudieron revisar algunas paradas cercanas',
+    travelUnknown: 'Tiempo de viaje desconocido', arrivalUnknown: 'Hora de llegada desconocida',
+    when: 'Cuándo', modes: { now: 'Ahora', leave: 'Salir a las', arrive: 'Llegar antes de' }, time: 'Hora', lines: 'Líneas',
+    none: 'No hay autobuses para esta hora y estas líneas.',
+    fastest: 'Más rápido', liveGps: 'GPS en vivo', scheduled: 'Programado', scheduledTime: 'programado',
+    destination: 'NEW YORK', turnpike: 'Turnpike Expreso',
+    routeWords: (words: string) => words.replace(/\bturnpike express\b/gi, 'Turnpike Expreso')
+      .replace(/\bexpress\b/gi, 'Expreso').replace(/\bvia\b/gi, 'vía'),
+    leaveHome: 'Sal de casa', leaveNow: 'Sal ahora', bus: (stop: string) => `El autobús llega a ${stop}`, arrives: 'Llega a Port Authority',
+    total: (total: string, bus: string) => `Tiempo total: ${total} / ${bus} en autobús`, byBus: (bus: string) => `${bus} en autobús`,
+    miles: (mi: string) => `${mi}mi`, minutes: (n: number) => `${n} min`, seconds: (n: number) => `${n} s`,
+    roadIntro: 'Tiempos de recorrido: estimados por la velocidad de las vías, sin tráfico. Datos © ',
+    osmCredit: 'colaboradores de OpenStreetMap', roadCredit: ' (ODbL), rutas de FOSSGIS.',
+    mapError: 'Reportar un error del mapa', savedDate: (at: number, tz: string) => {
+      const parts = roadDateFormat('es', tz).formatToParts(at);
+      const day = parts.find(p => p.type === 'day')?.value, month = parts.find(p => p.type === 'month')?.value;
+      return `Tiempos de recorrido del ${day} de ${month?.replace(/\.$/, '')}.`;
+    },
+    privacy: 'Llévame a Nueva York envía tu ubicación exacta a FOSSGIS (routing.openstreetmap.de) a través del servidor de Dale para obtener los tiempos de recorrido. Dale no guarda nada; FOSSGIS la guarda en el registro de su servidor.',
+    contact: 'Contacto',
+  },
   earlierBuses: earlierBusStrings.es,
   bilingualButtons: bilingualButtonStrings.es,
   homePhoto: homePhotoStrings.es,

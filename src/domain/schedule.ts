@@ -47,29 +47,47 @@ export interface DepartureQuery {
   /** Only patterns that later reach this stop (a trip "to" somewhere). */
   toStopId?: string;
 }
+interface ExactDepartureQuery {
+  date: string;
+  /** Include every exact call at these stops, including repeated calls by one trip. */
+  stopIds: ReadonlySet<string>;
+}
 
 /**
  * Every scheduled departure from a stop on one local calendar date, both from that date's service
  * and from the previous service date's after-midnight trips (GTFS times past 24:00).
  * The last stop of a pattern is not a departure.
  */
-export function departuresOn(ds: Dataset, q: DepartureQuery): Departure[] {
+export function departuresOn(ds: Dataset, q: DepartureQuery | ExactDepartureQuery): Departure[] {
   const tz = ds.meta.timezone;
   const patterns = new Map(ds.patterns.map((p) => [p.id, p]));
   const routes = new Map(ds.routes.map((r) => [r.id, r]));
   const out: Departure[] = [];
+  const boardings = new Map<string, number[]>();
+  for (const pattern of ds.patterns) {
+    let indices: number[];
+    if ('stopIds' in q) {
+      indices = pattern.stopIds.flatMap((id, i) => q.stopIds.has(id) ? [i] : []);
+    } else {
+      if (!matchesPattern(ds, pattern, q)) continue;
+      indices = [boardIndex(ds, pattern, q.stopId)];
+    }
+    const allowed = indices.filter(i => i >= 0 && i < pattern.stopIds.length - 1 && !pattern.noPickup?.includes(i));
+    if (allowed.length) boardings.set(pattern.id, allowed);
+  }
   // Previous service day: trips past 24:00. Next service day: on a spring-forward date, GTFS times
   // before 01:00 fall on the evening before (noon-minus-12h rule), so they belong to q.date.
   for (const serviceDate of [addDays(q.date, -1), q.date, addDays(q.date, 1)]) {
     for (const trip of ds.trips) {
-      if (!isServiceActive(ds.calendars[trip.serviceId], serviceDate)) continue;
-      const pattern = patterns.get(trip.patternId);
-      if (!pattern || !matchesPattern(ds, pattern, q)) continue;
-      const stopIndex = boardIndex(ds, pattern, q.stopId);
-      if (stopIndex < 0 || stopIndex === pattern.stopIds.length - 1 || pattern.noPickup?.includes(stopIndex)) continue;
+      const indices = boardings.get(trip.patternId);
+      if (!indices || !isServiceActive(ds.calendars[trip.serviceId], serviceDate)) continue;
+      const pattern = patterns.get(trip.patternId)!;
       const route = routes.get(pattern.routeId);
-      const dep = route && scheduledDeparture(ds, trip, pattern, route, serviceDate, stopIndex);
-      if (dep && localYmd(dep.departs, tz) === q.date) out.push(dep);
+      if (!route) continue;
+      for (const stopIndex of indices) {
+        const dep = scheduledDeparture(ds, trip, pattern, route, serviceDate, stopIndex);
+        if (dep && localYmd(dep.departs, tz) === q.date) out.push(dep);
+      }
     }
   }
   return out.sort((a, b) => a.departs - b.departs || a.route.shortName.localeCompare(b.route.shortName));

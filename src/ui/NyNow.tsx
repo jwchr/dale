@@ -1,0 +1,240 @@
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { loadNyLive, loadNyRoads, nyLiveEvidence, nyNowRuns, readNyHome, saveNyHome, type LiveRun, type RoadResult } from '../data/nyNow';
+import { corridorLine } from '../domain/corridor';
+import { fastestNyNow, nyNowCandidates, nyNowDepartures, nyNowOptions, nyNowWallTime, nyNowWindow, withinRoadMiles,
+  type Coordinates, type NyNowMode, type NyNowOption } from '../domain/nyNow';
+import { routeHeadsign, routeNumber } from '../domain/routeDisplay';
+import { formatTime12 } from '../domain/time';
+import { parseTowns, townAt } from '../domain/townEntry';
+import type { Dataset } from '../domain/types';
+import { BusCheck } from './BusCheck';
+import type { Lang, Strings } from './i18n';
+import { LiveIndicator } from './LiveIndicator';
+import './nyNow.css';
+
+type Props = { ds: Dataset; t: Strings; lang: Lang; now: number; api?: string; store?: Pick<Storage, 'getItem' | 'setItem'>;
+  badge: (routeId: string) => ReactNode };
+type Fix = { state: 'asking' | 'denied' } | { state: 'found'; point: Coordinates };
+const modes: NyNowMode[] = ['now', 'leave', 'arrive'];
+const stripeColors = ['#4c8dff', '#2ecc71', '#b07cff', '#ff9f1c', '#1fc7c7', '#ff5c8a'];
+const nearbyNone = { stops: [], lines: [], limited: false };
+
+function ClockTiles({ text }: { text: string }) {
+  const [clock, period] = text.split(' ');
+  return <time className="flap-text ny-clock" aria-label={text}>
+    <span aria-hidden="true">{[...clock!, period!].map((part, i) => <span className="flap-char" key={i}>{part}</span>)}</span>
+  </time>;
+}
+
+function NyNowCard({ option, fastest, home, town, stop, color, open, onToggle, ...props }: Omit<Props, 'store'> & {
+  option: NyNowOption; fastest: boolean; home: boolean; town?: string; stop: string; color: string;
+  open: boolean; onToggle: () => void;
+}) {
+  const { ds, lang, t, now, api, badge } = props;
+  const { dep, evidence, road, leaveBy, boarding, arrival, predictionAt, liveBoarding, liveArrival, total, byBus } = option;
+  const s = t.nyNow;
+  const number = routeNumber(dep.route.shortName);
+  const words = s.routeWords(routeHeadsign(dep.pattern.headsign, dep.route.shortName, s.turnpike)
+    .replace(/^\d+[a-z]*\s*/i, '').replace(/^new york\s*/i, '').replace(/^\s*[·:-]\s*/, ''));
+  const clock = (at: number) => formatTime12(at, ds.meta.timezone, lang).replace(/\s*(a\.?\s*m\.?|p\.?\s*m\.?)$/i, (_, period: string) => ' ' + period.replace(/[.\s]/g, '').toLowerCase());
+  const duration = (ms: number) => s.minutes(Math.round(ms / 60_000));
+  const age = (at: number) => Math.max(0, Math.floor((now - at) / 1000));
+  const gpsAt = evidence?.gpsObservedAt;
+  const mixed = liveBoarding !== liveArrival;
+  const feedIssue = evidence?.kind === 'stale' || evidence?.kind === 'unavailable' ? t.live.rows.reasons[evidence.kind] : undefined;
+  const shownStop = town ? `${stop}, ${town}` : stop;
+
+  return <li data-trip-instance={dep.tripInstanceId}>
+    <article className="ny-card" data-fastest={fastest} style={{ '--ny-stripe': color } as CSSProperties}>
+      {fastest && <span className="ny-fastest">{s.fastest}</span>}
+      <div className="ny-sign-row">
+        <div className="led-bar ny-sign">
+          <span className="led-key">{number}</span>
+          <span className="led-line ny-destination">{s.destination}{words && <small>{words}</small>}</span>
+        </div>
+        {gpsAt !== undefined
+          ? <button type="button" className="ny-gps" aria-expanded={open} onClick={onToggle}><LiveIndicator live />
+            <span>{s.liveGps}<small>· {s.seconds(age(gpsAt))}</small></span></button>
+          : predictionAt === undefined && <span className="ny-scheduled">{s.scheduled}</span>}
+      </div>
+      {predictionAt !== undefined
+        ? <p className="ny-source">{t.live.rows.sourceAge(age(predictionAt))}</p>
+        : feedIssue && <p className="ny-feed-status">{feedIssue}</p>}
+      {road && leaveBy !== undefined && <div className="ny-step">
+        <ClockTiles text={clock(leaveBy)} />
+        <span>{home ? s.leaveHome : s.leaveNow}<span className="ny-drive">
+          <span>{s.miles(road.driveMiles.toFixed(1))}</span>{' · '}<span>🚗{s.minutes(road.driveMin)}</span>
+          {road.walkMin !== null && <>{' · '}<span>🚶{s.minutes(road.walkMin)}</span></>}
+        </span></span>
+      </div>}
+      <div className="ny-step"><ClockTiles text={clock(boarding)} /><span>{s.bus(shownStop)}
+        {mixed && !liveBoarding && <small className="ny-clock-source">{s.scheduledTime}</small>}</span></div>
+      {arrival === undefined ? <p className="ny-unknown">{s.arrivalUnknown}</p>
+        : <div className="ny-step"><ClockTiles text={clock(arrival)} /><span>{s.arrives}
+          {mixed && !liveArrival && <small className="ny-clock-source">{s.scheduledTime}</small>}</span></div>}
+      {road === undefined && <p className="ny-unknown">{s.travelUnknown}</p>}
+      {byBus !== undefined && <p className="ny-total">{total === undefined ? s.byBus(duration(byBus)) : s.total(duration(total), duration(byBus))}</p>}
+    </article>
+    {open && gpsAt !== undefined && <BusCheck ds={ds} dep={dep} toStopId={option.pabtId} lang={lang} t={t} now={now} api={api}
+      routeBadge={badge(dep.route.id)} place={ds.stops.find(s => s.id === option.pabtId)?.name ?? t.unknownStop} stopName={stop} />}
+  </li>;
+}
+
+export function NyNow(props: Props) {
+  const { ds, t, lang, now, api, store } = props;
+  const s = t.nyNow, tz = ds.meta.timezone;
+  const [from, setFrom] = useState<'here' | 'home'>('here');
+  const [home, setHome] = useState(() => readNyHome(store));
+  const [fix, setFix] = useState<Fix>({ state: 'asking' });
+  const [gpsRequest, requestFix] = useState(0);
+  const [mode, setMode] = useState<NyNowMode>('now');
+  const [hhmm, setHhmm] = useState(() => new Intl.DateTimeFormat('en-GB', {
+    timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).format(now + 3600_000));
+  const [hiddenLines, setHiddenLines] = useState<ReadonlySet<string>>(() => new Set());
+  const [openTrip, setOpenTrip] = useState<string>();
+  const [towns, setTowns] = useState<ReturnType<typeof parseTowns>>([]);
+  const nowRef = useRef(now);
+  nowRef.current = now;
+
+  const getFix = from === 'here' || !home;
+  useEffect(() => {
+    if (!getFix) return;
+    let current = true;
+    setFix({ state: 'asking' });
+    const denied = () => { if (current) setFix({ state: 'denied' }); };
+    if (navigator.geolocation) navigator.geolocation.getCurrentPosition(({ coords }) => {
+      if (current) setFix({ state: 'found', point: { lat: coords.latitude, lon: coords.longitude } });
+    }, denied, { enableHighAccuracy: true, timeout: 10_000, maximumAge: 0 });
+    else denied();
+    return () => { current = false; };
+  }, [getFix, gpsRequest]);
+
+  useEffect(() => {
+    if (ds.stops.every(stop => stop.city || stop.lat === undefined || stop.lon === undefined)) return;
+    const controller = new AbortController();
+    void fetch(`${import.meta.env.BASE_URL}data/towns.json`, { signal: controller.signal })
+      .then(response => response.ok ? response.json() : undefined)
+      .then(data => { if (!controller.signal.aborted) setTowns(parseTowns(data)); })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [ds]);
+
+  const point = fix.state === 'found' ? fix.point : undefined;
+  const origin = from === 'home' ? home : point;
+  const nearby = useMemo(() => origin ? nyNowCandidates(ds, origin) : nearbyNone, [ds, origin]);
+  const roadSearch = useMemo(() => ({ origin, from, nearby, api }), [origin, from, nearby, api]);
+  const [roadResult, setRoadResult] = useState<{ search: typeof roadSearch; road: RoadResult }>();
+  const [roadRuns] = useState(nyNowRuns);
+  useEffect(() => {
+    if (!roadSearch.origin) return;
+    const { origin, from, nearby, api } = roadSearch;
+    void roadRuns.run(signal => loadNyRoads({ api, origin, stops: nearby.stops, home: from === 'home', store, signal, now: nowRef.current }),
+      road => setRoadResult({ search: roadSearch, road }));
+    return () => roadRuns.cancel();
+  }, [roadSearch, roadRuns, store]);
+
+  const road = roadResult?.search === roadSearch ? roadResult.road : undefined;
+  const roads = useMemo(() => road && road.state !== 'unavailable' ? withinRoadMiles(road.answer?.stops ?? []) : undefined, [road]);
+  const stopIds = useMemo(() => roads ? [...roads.keys()] : nearby.stops.map(stop => stop.id), [roads, nearby]);
+  const lines = useMemo(() => new Set(nearby.lines.filter(line => !hiddenLines.has(line))), [nearby, hiddenLines]);
+  const at = mode === 'now' ? undefined : nyNowWallTime(hhmm, now, tz);
+  const window = nyNowWindow(mode, now, at);
+  const minute = Math.floor(now / 60_000) * 60_000;
+  const includeLookback = !!window && window.lookback < window.start;
+  // A minute-wide discovery buffer keeps the schedule scan off the per-second source-age updates.
+  // The ranking and the actual request window still use the current instant.
+  const discovery = useMemo(() => {
+    const window = nyNowWindow(mode, minute, at);
+    if (!road || !window) return [];
+    if (includeLookback) window.lookback = window.start - 2 * 3600_000;
+    if (mode === 'now') window.end += 59_999;
+    return nyNowDepartures(ds, stopIds, window, lines);
+  }, [ds, stopIds, lines, mode, minute, at, road, includeLookback]);
+  const candidates = window ? discovery.filter(c => c.dep.departs >= window.lookback && c.dep.departs <= window.end) : [];
+  const latest = useRef(candidates);
+  latest.current = candidates;
+  const liveSearch = useMemo(() => ({ ds, api, road, mode, at, hhmm, lines }), [ds, api, road, mode, at, hhmm, lines]);
+  const [liveRuns] = useState(nyNowRuns);
+  const [liveResult, setLiveResult] = useState<{ search: typeof liveSearch; live: LiveRun }>();
+  useEffect(() => {
+    if (!api || !road || ds.meta.demo || ds.meta.transcribed || ds.meta.realtime?.provider !== 'njt-bus-g2') return;
+    const poll = () => {
+      if (document.visibilityState === 'hidden' || !latest.current.length) return;
+      void liveRuns.run(signal => loadNyLive(ds, latest.current, api, () => nowRef.current, signal),
+        live => setLiveResult({ search: liveSearch, live }));
+    };
+    const visible = () => { if (document.visibilityState === 'hidden') liveRuns.cancel(); else poll(); };
+    poll();
+    const timer = setInterval(poll, 30_000);
+    document.addEventListener('visibilitychange', visible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', visible);
+      liveRuns.cancel();
+    };
+  }, [liveSearch, liveRuns, ds, api, road]);
+
+  const live = liveResult?.search === liveSearch ? liveResult.live : undefined;
+  const options = road && window ? nyNowOptions(candidates, window, roads, c => nyLiveEvidence(live, c, now), live?.failedTrips) : [];
+  const fastest = fastestNyNow(options);
+  const toggleLine = (line: string) => setHiddenLines(previous => {
+    const next = new Set(previous);
+    if (next.has(line)) next.delete(line); else next.add(line);
+    return next;
+  });
+  const homeButton = () => setFrom('home');
+  const refresh = () => { setFix({ state: 'asking' }); requestFix(value => value + 1); };
+  const chooseHere = () => {
+    if (from === 'here') return;
+    refresh();
+    setFrom('here');
+  };
+  const saveHome = () => { if (point) { saveNyHome(store, point); setHome(point); } };
+  const stopsById = useMemo(() => new Map(ds.stops.map(stop => [stop.id, stop])), [ds]);
+
+  return <section className="ny-now">
+    <h1>{s.title}</h1>
+    <div className="ny-controls" role="group" aria-label={s.startFrom}>
+      <span>{s.startFrom}</span>
+      <button type="button" className="ny-segment" aria-pressed={from === 'here'} onClick={chooseHere}>{s.here}</button>
+      {(home || fix.state !== 'denied' || from === 'home') && <button type="button" className="ny-segment" aria-pressed={from === 'home'} onClick={homeButton}>{s.home}</button>}
+      {from === 'here' && fix.state !== 'asking' && <button type="button" className="chip" onClick={refresh}>{s.refresh}</button>}
+    </div>
+    <div className="ny-controls" role="group" aria-label={s.when}>
+      <span>{s.when}</span>
+      {modes.map(value => <button type="button" key={value} className="ny-segment" aria-pressed={mode === value}
+        onClick={() => setMode(value)}>{s.modes[value]}</button>)}
+      {mode !== 'now' && <input type="time" aria-label={s.time} value={hhmm} onChange={event => setHhmm(event.target.value)} />}
+    </div>
+    {!!nearby.lines.length && <fieldset className="ny-lines"><legend>{s.lines}</legend>
+      {nearby.lines.map(line => <label key={line}><input type="checkbox" checked={lines.has(line)} onChange={() => toggleLine(line)} />{line}</label>)}
+    </fieldset>}
+    {from === 'home' && !home && <p className="small">{s.noHome}{' '}
+      {point && <button type="button" className="chip" onClick={saveHome}>{s.saveHome}</button>}</p>}
+    {getFix && fix.state === 'asking' && <p role="status">{s.finding}</p>}
+    {getFix && fix.state === 'denied' && <p role="status" className="warn">{s.gpsError}{' '}
+      {home && <button type="button" className="chip" onClick={homeButton}>{s.home}</button>}</p>}
+    {origin && !road && <p role="status">{s.routing}</p>}
+    {(road?.state === 'unavailable' || road?.outage) && <p role="status" className="warn">{s.roadUnavailable}</p>}
+    {(road?.state === 'partial' || (road && nearby.limited)) && <p role="status" className="warn">{s.someStops}</p>}
+    {road && window && !options.length && <p role="status">{s.none}</p>}
+    <ol className="ny-list">
+      {options.map(option => {
+        const id = option.dep.tripInstanceId;
+        const stop = stopsById.get(option.stopId);
+        const town = stop?.city ?? (stop?.lat !== undefined && stop.lon !== undefined ? townAt(stop.lat, stop.lon, towns)?.name : undefined);
+        const lineIndex = nearby.lines.indexOf(corridorLine(option.dep.route.shortName) ?? '');
+        return <NyNowCard key={id} {...props} option={option} town={town} stop={stop?.name ?? t.unknownStop}
+          color={stripeColors[Math.max(0, lineIndex) % stripeColors.length]!}
+          home={from === 'home'} fastest={id === fastest} open={openTrip === id}
+          onToggle={() => setOpenTrip(openTrip === id ? undefined : id)} />;
+      })}
+    </ol>
+    <footer className="ny-notes small muted">
+      {road?.state === 'saved' && road.answer && <p>{s.savedDate(road.answer.askedAt, tz)}</p>}
+      <p>{s.roadIntro}<a href="https://www.openstreetmap.org/copyright">{s.osmCredit}</a>{s.roadCredit}</p>
+      <p><a href="https://www.openstreetmap.org/fixthemap">{s.mapError}</a></p>
+    </footer>
+  </section>;
+}

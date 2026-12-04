@@ -58,7 +58,14 @@ async function run() {
   let config;
   try { config = JSON.parse(readFileSync(new URL('../worker/wrangler.jsonc', import.meta.url), 'utf8')); }
   catch { throw workerProofError('hosting-config-preflight-failed'); }
-  const existingNames = ['FEED', 'HISTORY_ARCHIVE', 'NJT_API_USERNAME', 'NJT_API_PASSWORD', 'HISTORY_COLLECTION', 'ARRIVAL_CONFIDENCE', 'LIVE_GATES', 'EARLIER_BUSES', 'TRANSIT_TROUBLE', ...RAW_SWITCHES];
+  const routingNames = ['ROUTING_BASE_URL', 'ROUTING_CONTACT'];
+  const existingNames = [...routingNames, 'ROUTING_GATE', 'FEED', 'HISTORY_ARCHIVE', 'NJT_API_USERNAME', 'NJT_API_PASSWORD', 'HISTORY_COLLECTION', 'ARRIVAL_CONFIDENCE', 'LIVE_GATES', 'EARLIER_BUSES', 'TRANSIT_TROUBLE', ...RAW_SWITCHES];
+  const routingSettings = before.bindings.filter(b => routingNames.includes(b.name));
+  const routingGate = before.bindings.find(b => b.name === 'ROUTING_GATE');
+  const routingNamespaceOk = b => b?.type === 'durable_object_namespace' && typeof b.namespace_id === 'string' && !!b.namespace_id;
+  const firstRoutingUpload = before.runtime.migration_tag === 'v1' && !routingGate;
+  const targetRuntime = { ...before.runtime, compatibility_flags: config.compatibility_flags, migration_tag: 'v2' };
+  const knownMigrations = [{ tag: 'v1', new_sqlite_classes: ['BusFeed'] }, { tag: 'v2', new_sqlite_classes: ['RoutingGate'] }];
   // "How sure are we?" counts are public (owner decision D73, Nov 20, 2026): the only accepted value is 'public', as a plain variable.
   const arrivalConfidenceOk = bindings => bindings.filter(b => b.name === 'ARRIVAL_CONFIDENCE').every(b => b.type === 'plain_text' && b.text === 'public');
   // The owner-set locked-phone alert secrets (docs/LOCKED_STOP_ALERTS.md) are optional and must be secrets; deploys keep them.
@@ -69,8 +76,12 @@ async function run() {
     || ![undefined, 'on'].includes(config.vars?.TRANSIT_TROUBLE) || !transitTroubleOk(before.bindings)
     || !rawSwitchesOk(before.bindings) || !RAW_SWITCHES.every(name => config.vars?.[name] === undefined || config.vars[name] === 'enabled')
     || config.compatibility_date !== before.runtime.compatibility_date
-    || JSON.stringify(config.compatibility_flags) !== JSON.stringify(before.runtime.compatibility_flags)
-    || config.migrations?.length !== 1 || config.migrations[0].tag !== before.runtime.migration_tag
+    || !isDeepStrictEqual(config.compatibility_flags, ['nodejs_compat', 'enable_request_signal'])
+    || !isDeepStrictEqual(before.runtime.compatibility_flags, firstRoutingUpload ? ['nodejs_compat'] : config.compatibility_flags)
+    || !isDeepStrictEqual(config.migrations, knownMigrations)
+    || !isDeepStrictEqual(config.durable_objects?.bindings, [{ name: 'FEED', class_name: 'BusFeed' }, { name: 'ROUTING_GATE', class_name: 'RoutingGate' }])
+    || !firstRoutingUpload && (before.runtime.migration_tag !== 'v2' || !routingNamespaceOk(routingGate))
+    || routingSettings.some(b => b.type !== 'plain_text' || typeof b.text !== 'string')
     || before.bindings.some(b => !existingNames.includes(b.name) && !(ownerSecrets.includes(b.name) && b.type === 'secret_text'))) throw workerProofError('worker-existing-configuration-mismatch');
   let continuityBefore;
   if (preserve) {
@@ -131,6 +142,7 @@ async function run() {
   if (!pinned) writeFileSync(secrets, JSON.stringify({ NJT_API_USERNAME: process.env.NJT_API_USERNAME, NJT_API_PASSWORD: process.env.NJT_API_PASSWORD }), { mode: 0o600, flag: 'wx' });
   const result = spawnSync(process.execPath, ['node_modules/wrangler/bin/wrangler.js', 'deploy', '--config', 'worker/wrangler.jsonc', ...(pinned ? [] : ['--secrets-file', secrets]),
     ...(pinned ? ['--durable-objects-code-update-mode', `deferred ${CODE_DEFERRAL_MS / 1000}s`] : []),
+    ...routingSettings.flatMap(b => ['--var', `${b.name}:${b.text}`]),
     '--var', `HISTORY_COLLECTION:${targetEnabled ? 'enabled' : 'disabled'}`, '--outdir', join(temporary, 'uploaded')], {
     encoding: 'utf8', maxBuffer: 1024 * 1024, timeout: 240_000,
     env: { ...process.env, WRANGLER_SEND_METRICS: 'false', WRANGLER_LOG: 'error' },
@@ -143,7 +155,7 @@ async function run() {
     throw workerProofError('deployment-failed');
   }
   const mutationAcknowledgedAt = Date.now();
-  const uploaded = await verifyUploadedWorker(process.env, join(temporary, 'uploaded'), before);
+  const uploaded = await verifyUploadedWorker(process.env, join(temporary, 'uploaded'), before, undefined, { runtime: targetRuntime, newRoutingGate: firstRoutingUpload });
   if (!uploaded.bindings.some(b => b.name === 'HISTORY_COLLECTION' && b.type === 'plain_text' && b.text === (targetEnabled ? 'enabled' : 'disabled'))) throw workerProofError('uploaded-mode-invalid');
   if (!uploaded.bindings.some(b => b.name === 'ARRIVAL_CONFIDENCE' && b.type === 'plain_text' && b.text === 'public') || !arrivalConfidenceOk(uploaded.bindings)) throw workerProofError('uploaded-arrival-confidence-invalid');
   if (!gateSwitchOk(uploaded.bindings, config.vars.LIVE_GATES) || !earlierBusesOk(uploaded.bindings, config.vars.EARLIER_BUSES) || !transitTroubleOk(uploaded.bindings, config.vars.TRANSIT_TROUBLE)) throw workerProofError('worker-upload-bindings-mismatch');

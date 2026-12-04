@@ -3,6 +3,7 @@ import bindings from 'gtfs-realtime-bindings';
 import raw from './generated/corridor.json';
 import { parseDataset } from '../src/domain/dataset';
 import { createFeedClass, createRouter } from './service';
+import { RoutingGate as Gate } from './road-times';
 const ds = parseDataset(raw), now = Date.parse('2026-11-04T12:20:00Z');
 if (!ds.meta.feedVersion.startsWith('SYNTHETIC')) throw new Error('Synthetic local-runtime fixture required');
 // Exercise the actual G2 missing-date shape against a provably unique synthetic calendar.
@@ -21,4 +22,14 @@ const fake = (async (url: RequestInfo | URL, init?: RequestInit) => {
   return new Response(new Uint8Array(bytes).buffer);
 }) as typeof fetch;
 export class BusFeed extends createFeedClass(ds, fake, () => now) {}
+export class RoutingGate extends Gate {
+  constructor(state: unknown, env: ConstructorParameters<typeof Gate>[1]) {
+    super(state, env, async (url) => {
+      const target = new URL(String(url));
+      if (target.hostname !== 'routing.example.test') throw new Error('Unexpected routing host');
+      const count = target.searchParams.get('destinations')?.split(';').length ?? 0;
+      return Response.json({ code: 'Ok', durations: [Array(count).fill(60)], distances: [Array(count).fill(1000)] });
+    });
+  }
+}
 export default createRouter(ds);

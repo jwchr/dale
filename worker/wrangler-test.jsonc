@@ -2,8 +2,8 @@
   "name": "dale-live-local-test",
   "main": "test-entry.ts",
   "compatibility_date": "2026-11-06",
-  "compatibility_flags": ["nodejs_compat"],
-  "vars": { "NJT_API_USERNAME": "local-test", "NJT_API_PASSWORD": "local-test" },
-  "durable_objects": { "bindings": [{ "name": "FEED", "class_name": "BusFeed" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["BusFeed"] }]
+  "compatibility_flags": ["nodejs_compat", "enable_request_signal"],
+  "vars": { "NJT_API_USERNAME": "local-test", "NJT_API_PASSWORD": "local-test", "ROUTING_BASE_URL": "https://routing.example.test/", "ROUTING_CONTACT": "local-test" },
+  "durable_objects": { "bindings": [{ "name": "FEED", "class_name": "BusFeed" }, { "name": "ROUTING_GATE", "class_name": "RoutingGate" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["BusFeed"] }, { "tag": "v2", "new_sqlite_classes": ["RoutingGate"] }]
 }
