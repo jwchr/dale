@@ -45,8 +45,8 @@ leaves the phone, a new Worker route and a Worker deploy.
      qualified on its own (D54). All-live and all-scheduled cards look exactly like v11.
    - Walk time is left out of the drive line when unknown (never "0 min"). Walk is asked only for
      stops within 1.5 road miles.
-6. **Footnote**: "Road times: typical traffic, not live. Data © OpenStreetMap contributors (ODbL),
-   routing by FOSSGIS." with a "Report a map error" link (openstreetmap.org/fixthemap). When the road
+6. **Footnote**: "Road times: estimated from road speeds, no traffic. Data © OpenStreetMap contributors (ODbL),
+   routing by FOSSGIS." (Spanish: "Tiempos de manejo: estimados por la velocidad de las vías, sin tráfico. Datos ...") with a "Report a map error" link (openstreetmap.org/fixthemap). When the road
    times came from the saved copy, it also says their date ("Road times from Nov 30").
 7. **Settings → Data source** gets one line, English and Spanish: "Get me to New York sends your exact
    location through Dale's server to FOSSGIS (routing.openstreetmap.de) to get road times. Dale keeps
