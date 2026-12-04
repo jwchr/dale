@@ -308,4 +308,51 @@ it('keeps the FOSSGIS call caps across a gate restart, and fails closed when its
   unwritable.storage.put.mockRejectedValue(new Error('storage down'));
   expect(await search(new RoutingGate(unwritable, settings, upstream, () => clock))).toBe(503);
   expect(upstream).toHaveBeenCalledTimes(2);
+  // Car saved and answered, then the foot save fails: 503, not a car-only answer, and no foot call.
+  const walkable = vi.fn<typeof fetch>(async () => good([60], [1500]));
+  const footUnwritable = gateState();
+  footUnwritable.storage.put.mockImplementation(async () => { if (footUnwritable.storage.put.mock.calls.length > 1) throw new Error('storage down'); });
+  const body = JSON.stringify({ origin: NY_ORIGIN, stops: [roadStop(1)], deadline: clock + ROAD_WORKER_DEADLINE });
+  const answer = new RoutingGate(footUnwritable, settings, walkable, () => clock).fetch(new Request('https://routing-gate.internal/', { method: 'POST', body }));
+  await vi.advanceTimersByTimeAsync(5000);
+  expect((await answer).status).toBe(503);
+  expect(footUnwritable.storage.put).toHaveBeenCalledTimes(2);
+  expect(walkable).toHaveBeenCalledOnce();
+  expect(String(walkable.mock.calls[0]![0])).toContain('routed-car');
+});
+
+it('a failed save leaves no phantom call: the same gate counts only real calls after storage recovers', async () => {
+  const upstream = vi.fn<typeof fetch>(async () => good([60], [5000]));
+  const state = gateState();
+  state.storage.put.mockRejectedValueOnce(new Error('storage down'));
+  const gate = new RoutingGate(state, settings, upstream);
+  const search = async () => {
+    const body = JSON.stringify({ origin: NY_ORIGIN, stops: [roadStop(1)], deadline: Date.now() + ROAD_WORKER_DEADLINE });
+    const answer = gate.fetch(new Request('https://routing-gate.internal/', { method: 'POST', body }));
+    await vi.advanceTimersByTimeAsync(5000);
+    return (await answer).status;
+  };
+  expect(await search()).toBe(503);
+  expect(upstream).not.toHaveBeenCalled();
+  expect(await search()).toBe(200);
+  expect(upstream).toHaveBeenCalledOnce();
+  expect(state.data.get('upstream-calls')).toHaveLength(1);
+});
+
+it('spaces FOSSGIS calls from the real start even when saving the car call takes 1.5 s', async () => {
+  const starts: number[] = [];
+  const upstream = vi.fn<typeof fetch>(async url => {
+    starts.push(Date.now() - NY_NOW);
+    return String(url).includes('routed-car') ? good([60], [1000]) : good([60]);
+  });
+  const state = gateState();
+  // Only the first save is slow, so the foot call could otherwise start right after the car call.
+  state.storage.put.mockImplementation(() => new Promise(resolve => setTimeout(resolve, state.storage.put.mock.calls.length === 1 ? 1500 : 0)));
+  const gate = new RoutingGate(state, settings, upstream);
+  const body = JSON.stringify({ origin: NY_ORIGIN, stops: [roadStop(1)], deadline: NY_NOW + ROAD_WORKER_DEADLINE });
+  const answer = gate.fetch(new Request('https://routing-gate.internal/', { method: 'POST', body }));
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect((await answer).status).toBe(200);
+  expect(starts).toHaveLength(2);
+  expect(starts[1]! - starts[0]!).toBeGreaterThanOrEqual(1100);
 });

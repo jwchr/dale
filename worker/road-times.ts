@@ -195,7 +195,8 @@ export class RoutingGate {
             if (seconds !== null) time.walkMin = Math.ceil(seconds / 60);
           });
         } catch (cause) {
-          if (signal.aborted || this.clock() >= deadline || !(cause instanceof UpstreamError)) throw cause;
+          // A cap-storage failure is not a foot-route failure: the whole answer becomes 503.
+          if (signal.aborted || this.clock() >= deadline || !(cause instanceof UpstreamError) || cause.code === 'road_times_cap_store') throw cause;
           console.warn(cause.code);
         }
       }
@@ -232,11 +233,15 @@ export class RoutingGate {
       if (start > now) await wait(start - now, signal);
       signal.throwIfAborted();
       if (this.clock() >= deadline) throw new DOMException('Routing deadline', 'TimeoutError');
-      this.lastCallStart = this.clock();
-      this.calls.push(this.lastCallStart);
       // Save the call before making it, so a restart right after still counts it.
-      try { await this.state.storage.put(CALLS_KEY, this.calls); } catch { throw new UpstreamError('road_times_cap_store'); }
+      // Memory changes only after the save works, so a failed save leaves no call that never happened.
+      const nextCalls = [...this.calls, this.clock()];
+      try { await this.state.storage.put(CALLS_KEY, nextCalls); } catch { throw new UpstreamError('road_times_cap_store'); }
+      this.calls = nextCalls;
       signal.throwIfAborted();
+      if (this.clock() >= deadline) throw new DOMException('Routing deadline', 'TimeoutError');
+      // Space the next call from the real start, after the save, so a slow save never shortens the 1.1 s gap.
+      this.lastCallStart = this.clock();
       try {
         const response = await this.fetchImpl(url, { headers, signal, redirect: 'manual', cache: 'no-store' });
         if (!response.ok) {

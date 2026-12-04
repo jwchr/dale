@@ -78,7 +78,7 @@ sign must fit; Spanish "GPS en vivo" included).
   generation are dropped. Home road times are saved on the phone only when every batch of that run
   succeeded, so a partial result never becomes the saved home copy.
 - **Road times, phone side**: the phone posts (`content-type: application/json`) `{ origin: {lat, lon}, stops: [{id, lat, lon}] }` (at
-  most 40 stops, body at most 8 KB) to `POST /v1/road-times` with a 27 s timeout (2 s past the Worker limit, so the phone gets the Worker's answer or its 504). Stops over 3 road
+  most 40 stops, body at most 8 KB) to `POST /v1/road-times` with a 30 s timeout (5 s past the Worker limit, room for a CORS preflight on a slow phone network, so the phone gets the Worker's answer or its 504). Stops over 3 road
   miles (car `driveMeters` > 4,828, compared before any rounding) are dropped on the phone.
 - **Road times, Worker side**:
   - CORS: the route sits behind the Worker's existing shared handler, so the browser preflight

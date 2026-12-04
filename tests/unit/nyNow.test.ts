@@ -3,7 +3,7 @@ import { strings } from '../../src/ui/i18n';
 import { loadNyLive, loadNyRoads, nyLiveEvidence, nyNowRuns, NY_ROADS_KEY, saveNyHome } from '../../src/data/nyNow';
 import type { DepartureEvidence, DepartureRequest } from '../../src/domain/liveDepartures';
 import { fastestNyNow, nyNowCandidates, nyNowDepartures, nyNowDepartureKey, nyNowLiveBatches, nyNowOptions, nyNowWallTime,
-  nyNowWindow, withinRoadMiles, type NyNowDeparture, type NyNowMode, type NyNowWindow } from '../../src/domain/nyNow';
+  nyNowWindow, withinRoadMiles, ROAD_PHONE_TIMEOUT, ROAD_WORKER_DEADLINE, type NyNowDeparture, type NyNowMode, type NyNowWindow } from '../../src/domain/nyNow';
 import { NY_API, NY_DATE, NY_MIN, NY_NOW, NY_ORIGIN, NY_ZONE, nyAt, nyDataset, nyPacket, nyTrip, prediction, roadStop, roadTime } from '../helpers/nyNow';
 
 const nowWindow = nyNowWindow('now', NY_NOW)!;
@@ -426,4 +426,30 @@ it('reports when the phone will not keep Home', () => {
   expect(saveNyHome(memory(), NY_ORIGIN)).toBe(true);
   expect(saveNyHome({ getItem: () => null, setItem: () => { throw new Error('QuotaExceededError'); } }, NY_ORIGIN)).toBe(false);
   expect(saveNyHome(undefined, NY_ORIGIN)).toBe(false);
+});
+
+it('waits for a slow road-times answer (20 s) but gives up after the phone timeout', async () => {
+  vi.useFakeTimers();
+  vi.spyOn(AbortSignal, 'timeout').mockImplementation(ms => {
+    const ctl = new AbortController();
+    setTimeout(() => ctl.abort(new DOMException('Deadline', 'TimeoutError')), ms);
+    return ctl.signal;
+  });
+  try {
+    const slow = (ms: number) => (url: URL | RequestInfo, init?: RequestInit) => new Promise<Response>((resolve, reject) => {
+      const timer = setTimeout(() => resolve(goodRoads(url, init)), ms);
+      init?.signal?.addEventListener('abort', () => { clearTimeout(timer); reject(init.signal?.reason); }, { once: true });
+    });
+    const input = { api: NY_API, origin: NY_ORIGIN, stops: [roadStop(1)], home: false, store: undefined, now: NY_NOW };
+    const ok = loadNyRoads({ ...input, signal: signal() }, slow(20_000));
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(await ok).toMatchObject({ state: 'complete' });
+    const late = loadNyRoads({ ...input, signal: signal() }, slow(ROAD_PHONE_TIMEOUT + 1_000));
+    await vi.advanceTimersByTimeAsync(ROAD_PHONE_TIMEOUT);
+    expect(await late).toEqual({ state: 'unavailable' });
+    expect(ROAD_PHONE_TIMEOUT).toBeGreaterThanOrEqual(ROAD_WORKER_DEADLINE + 5_000);
+  } finally {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  }
 });
