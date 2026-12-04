@@ -124,6 +124,8 @@ for (const lang of ['en', 'es'] as const) {
     await expect(oneMinute.locator('time')).toHaveAttribute('datetime', '2026-12-04T12:06:00.000Z');
     await expect(oneMinute.getByText(s.leaveNow)).toBeVisible();
     await expect(oneMinute.getByText(s.leaveHere)).toHaveCount(0);
+    await oneMinute.scrollIntoViewIfNeeded();
+    await capture(page, `ny-${lang}-leave-now`);
   });
 
   test.describe(`${lang} with the browser set to UTC`, () => {
@@ -230,6 +232,7 @@ for (const lang of ['en', 'es'] as const) {
     await expect(page.getByText(s.date)).toBeVisible();
     await expect(page.locator('.ny-card')).toHaveCount(ds.trips.length);
     await expect(card(page, 'early').locator('.ny-step').first().getByText(s.leaveHome)).toBeVisible();
+    await capture(page, `ny-${lang}-leave-home`);
     expect(requests.roads).toBe(0);
     await page.locator('[data-tab=household]').click();
     await expect(page.getByText(s.privacy)).toBeVisible();
