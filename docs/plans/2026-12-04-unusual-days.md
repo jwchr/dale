@@ -42,7 +42,8 @@ A full set of cells per named day would cost about one day's grid (roughly 25,00
 about 30 named and Christmas-week days a year, well over the 100 MB cap. Instead:
 - Ordinary days stay in cells (`dale_arrival_rows_v2`, same layout as today, about 30 MB a year).
 - Named and Christmas-week days are stored one row per service date and route, holding that route's
-  arrivals as compact pairs (cell key, delay in seconds). A busy route-day is a few thousand arrivals, a
+  arrivals as compact entries (direction, stop, scheduled minute, delay in seconds; today's cell key
+  `schedMinute|stopId` alone would mix directions). A busy route-day is a few thousand arrivals, a
   few tens of KB, far under D1's 1 MB row limit; the builder measures the largest real route-day from the
   archive (Black Friday and Nov 25) before choosing the layout, and a write over 512 KB is split, not
   dropped. Total about the size of 30 days of raw pairs a year (estimate; the builder reports the measured
@@ -87,6 +88,12 @@ about 30 named and Christmas-week days a year, well over the 100 MB cap. Instead
   leaves an hour after the last overnight trips) reads yesterday's finished arrivals from
   the private archive the same way the backfill does. One code path for backfill and daily counting; nothing
   waits in the 6-hour hot table.
+- Late archive writes are never missed: the daily step counts a date only when the archive has caught up,
+  meaning the collector's saved-to-archive mark is past the date's end plus the overnight hour and no
+  unarchived hot rows remain for it; otherwise it waits and tries again on the next alarm (shown on the
+  Health screen after 6 hours). Each archive object a date used is listed in the journal, and a weekly
+  recheck compares every done date's journal with the archive; an object that arrived later is counted
+  once then, and any count difference shows on the Health screen.
 - Crash or retry never double counts: a day takes several writes, and each write saves its counts and its
   place in that day (the step journal cursor) together, in one transaction; a retry resumes after the last
   saved place. The last write also marks the date done, and a done date is skipped. Backfill and daily
@@ -124,7 +131,8 @@ Spanish, 12-hour times. A screenshot of the rough version goes to Jeff before it
   at its cancel time; an update that drops Bergen at 4 AM leaves the day counted, one that drops it at
   11 AM leaves it out; a 2-hour alert-saving gap holds the verdict; Test or Exercise alerts are ignored; a missing ends falls back to expires;
   Manhattan-only counts; a zone outside the list does not.
-- Daily step: the alarm lands after 5 AM Eastern on both daylight-saving change days; a crash between two
+- Daily step: a date waits while the archive is behind and is counted once after it catches up; a late
+  archive object found by the weekly recheck is counted once; the alarm lands after 5 AM Eastern on both daylight-saving change days; a crash between two
   writes of one day and a retry counts each arrival once; the step does nothing before the v2 first date
   is saved.
 - Backfill and switch: v2 replay from fixtures counts Nov 26 as left out, a second replay adds nothing, the
