@@ -10,6 +10,10 @@ const HOUR = 60 * MINUTE;
 export const THREE_MILES_M = 4828;
 export const ROAD_BATCH_SIZE = 40;
 export const ROAD_STOP_LIMIT = 2 * ROAD_BATCH_SIZE;
+/** FOSSGIS was seen taking up to about 8 s per call (Dec 4), and a batch makes two calls 1.1 s apart. */
+export const ROAD_WORKER_DEADLINE = 25_000;
+/** The phone waits 5 s longer than the Worker (room for a CORS preflight on a slow phone network), so it gets the Worker's answer or its 504. */
+export const ROAD_PHONE_TIMEOUT = ROAD_WORKER_DEADLINE + 5_000;
 const PARK_AND_WALK = 2 * MINUTE;
 
 export type Coordinates = { lat: number; lon: number };
