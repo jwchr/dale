@@ -102,8 +102,9 @@ about 30 named and Christmas-week days a year, well over the 100 MB cap. Instead
   yesterday, not just yesterday. So a date the archive was late for is picked up on a later run, even days
   later. Held, left_out and done dates are skipped.
 - Late archive writes are never missed: a date is counted only when the archive has caught up, meaning
-  the collector's saved-to-archive mark is past the date's end plus the overnight hour and no unarchived
-  hot rows remain for it; otherwise it stays pending (shown on Health as "waiting on archive" after 6
+  the collector's saved-to-archive mark has reached 5 AM Eastern on the next calendar day (the service
+  date's last overnight trips end by 4 AM, plus one hour; the same 5 AM as `nextDailyRunAt`) and no
+  unarchived hot rows for that service date remain; otherwise it stays pending (shown on Health as "waiting on archive" after 6
   hours) and the step stops there, so later dates wait their turn. When a run stops early this way,
   `nextDailyRunAt` is set 15 minutes ahead instead of to the next 5 AM, so the step retries every 15
   minutes, not on every polling alarm, until the archive catches up. Each archive object a date used is listed in the journal. A weekly recheck
@@ -135,11 +136,15 @@ about 30 named and Christmas-week days a year, well over the 100 MB cap. Instead
 
 Only the existing "How sure are we?" card changes: one line saying what it compares with ("Compared with
 ordinary weekdays", "Compared with past Thanksgivings", "No past Thanksgiving recorded yet"). When the saved
-alerts show one of these warnings in effect for the listed places at any time from 5 AM to 10 PM today
-(same rules as section 3, read from all alerts saved since 5 AM today, so a warning that already ended at
-noon still counts; not the next-day verdict) it adds "Weather warning today: storm days are left out of
+alerts show one of these warnings in effect for the listed places at any time from 5 AM to 10 PM of the
+service date the card is showing (same rules as section 3; not the next-day verdict) it adds "Weather warning today: storm days are left out of
 this history". If the newest saved alerts are more than an hour old, the line is not shown (never a
-guess). It still shows that day's own group:
+guess). "Service date" is the card's own Eastern service date, so a trip at 1 AM uses the day before, and
+before 5 AM the window for a new day has not started, so no line shows for it yet. The card does not scan
+saved alerts: each time the Worker saves alerts (every minute), it updates one small row per service date
+listing the qualifying warnings seen for that date's 5 AM to 10 PM window and when they were seen; the
+card reads that one row, so a warning that ended at noon still shows at 3 PM. It still shows that day's
+own group:
 ordinary numbers for an ordinary day, the named day's past years, or "No past ... recorded yet". English and
 Spanish, 12-hour times. A screenshot of the rough version goes to Jeff before it is built (design check).
 
@@ -163,7 +168,7 @@ Spanish, 12-hour times. A screenshot of the rough version goes to Jeff before it
   resolves it; the step runs after 5 AM Eastern on both daylight-saving change days and polling timing is
   unchanged; a crash between two writes of one day and a retry counts each arrival once and writes no
   chunk twice; the step does nothing before the v2 first date is saved.
-- Banner: shown for a warning from 2 PM today and, at 3 PM, for one that ended at noon; not for one that ended at 4:59 AM, not when saved alerts
+- Banner: shown for a warning from 2 PM today and, at 3 PM, for one that ended at noon; a 1 AM trip uses the previous service date; the card reads one row, never a scan of saved alerts; not for one that ended at 4:59 AM, not when saved alerts
   are over an hour old.
 - Backfill and switch: v2 replay from fixtures counts Nov 26 as left out, a second replay adds nothing, the
   check blocks the switch when one date is missing.
