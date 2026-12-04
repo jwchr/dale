@@ -59,12 +59,14 @@ sign must fit; Spanish "GPS en vivo" included).
 - **Candidate stops** (pure TypeScript, `src/domain/nyNow.ts`, unit tests): stops before Port
   Authority with pickup, on the corridor base lines, within a 3-mile straight-line prefilter (4,828 m).
   The prefilter only limits the request; riders never see a straight-line distance. Only stops with at
-  least one departure in the search window are routed, and all of them are routed before any bus is
+  least one departure anywhere in the loaded schedule (any day, any time) are routed, not just in the
+  current search window, so a later mode or time switch never needs new road times and the saved home
+  copy always covers every stop a search could use; and all of them are routed before any bus is
   picked, up to a hard cap of 80 stops (2 batches of at most 40, so at most 4 FOSSGIS calls per search,
   within FOSSGIS's no-heavy-use terms). Over 80: sort by straight-line distance (ties by stop id), take
   the nearest 3 per line first, then fill to 80 by distance, and show "Some nearby stops could not be
   checked" / "No se pudieron revisar algunas paradas cercanas". Batches go one after another, nearest
-  first. The first 429, 5xx, timeout or offline answer stops the loop (no further batches): if a batch
+  first. The first non-2xx answer, timeout or offline error stops the loop (no further batches): if a batch
   already succeeded, its stops count and the same notice shows; if none succeeded, it is the full
   failure fallback below ("Road times unavailable" banner, saved home copy or "Travel time unknown").
   The road-times loop has a generation number and its own AbortController, like the live loop: a new
@@ -189,7 +191,7 @@ sign must fit; Spanish "GPS en vivo" included).
   for one bus always go in the same batch (a bus has only a few candidate stops inside 3 road miles,
   far under 50), so a bus's evidence is never half answered. If one bus ever has more than 50
   requests, its requests fill consecutive batches and its evidence is decided only after all of them
-  answer, merged before exclusions; if any of them fails, that bus stays scheduled. A cancellation applies to the whole
+  answer, merged before exclusions; if any of them fails, that bus stays scheduled, except that a cancelled or destination-skipped answer from a batch that did answer still wins over a sibling batch failure (the bus is left out). A cancellation applies to the whole
   trip: if any stop's evidence says the trip is cancelled, the whole bus is left out. "Passed" stays
   local to its own boarding stop (it only means the bus already left that stop): that stop is dropped
   and the bus is still offered at a later candidate stop it has not reached, if that one is catchable. A batch that fails leaves only its own buses scheduled. No request is cut.
@@ -224,7 +226,7 @@ sign must fit; Spanish "GPS en vivo" included).
 - Unit (`tests/unit/nyNow.test.ts`): candidates (pickup only, before PABT, prefilter edge, more than 40
   qualifying stops with departures routed in batches of 40 up to the 80-stop cap, a far stop that is
   the only catchable one for a bus still offered under the cap, over 80 keeps every line and shows the
-  notice, stops without a departure in the window not routed, a 429 or timeout stops the loop and
+  notice, stops with no departure anywhere in the loaded schedule not routed while a stop served only in the morning is routed during a late-night search (so a switch to a 7:30 am Leave at finds it with no new request, and the saved home copy keeps it), a 429, another non-2xx (400) or timeout stops the loop, a cancellation in batch 1 of a bus split over two batches still leaves it out when batch 2 fails and
   sends no later batch, all batches failed gives the full fallback, a new GPS fix mid-loop drops the old
   answers, home times saved only when every batch succeeded, a bus with more than 50 requests split
   across batches and merged before exclusions), ranking in all three modes, the formulas above, the 2-minute
