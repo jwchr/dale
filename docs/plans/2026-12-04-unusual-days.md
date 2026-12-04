@@ -138,12 +138,15 @@ Only the existing "How sure are we?" card changes: one line saying what it compa
 ordinary weekdays", "Compared with past Thanksgivings", "No past Thanksgiving recorded yet"). When the saved
 alerts show one of these warnings in effect for the listed places at any time from 5 AM to 10 PM of the
 service date the card is showing (same rules as section 3; not the next-day verdict) it adds "Weather warning today: storm days are left out of
-this history". If the newest saved alerts are more than an hour old, the line is not shown (never a
-guess). "Service date" is the card's own Eastern service date, so a trip at 1 AM uses the day before, and
+this history". If the poller's latest alert-save time (when Dale last saved any alerts, not when a
+warning was last seen) is more than an hour old, the line is not shown (never a guess). "Service date" is the card's own Eastern service date, so a trip at 1 AM uses the day before, and
 before 5 AM the window for a new day has not started, so no line shows for it yet. The card does not scan
 saved alerts: each time the Worker saves alerts (every minute), it updates one small row per service date
-listing the qualifying warnings seen for that date's 5 AM to 10 PM window and when they were seen; the
-card reads that one row, so a warning that ended at noon still shows at 3 PM. It still shows that day's
+holding each qualifying warning's message chain for the listed places (IDs, message types, times, zones).
+On every save the Worker recomputes each warning's in-effect window from its chain with section 3's rules,
+so a later Cancel or an Update that drops our counties removes or shortens it; the line shows only when a
+recomputed window overlapped that date's 5 AM to 10 PM window up to now. The card reads that one row, so
+a warning that ended at noon still shows at 3 PM, and one cancelled before its onset never shows. It still shows that day's
 own group:
 ordinary numbers for an ordinary day, the named day's past years, or "No past ... recorded yet". English and
 Spanish, 12-hour times. A screenshot of the rough version goes to Jeff before it is built (design check).
@@ -168,7 +171,7 @@ Spanish, 12-hour times. A screenshot of the rough version goes to Jeff before it
   resolves it; the step runs after 5 AM Eastern on both daylight-saving change days and polling timing is
   unchanged; a crash between two writes of one day and a retry counts each arrival once and writes no
   chunk twice; the step does nothing before the v2 first date is saved.
-- Banner: shown for a warning from 2 PM today and, at 3 PM, for one that ended at noon; a 1 AM trip uses the previous service date; the card reads one row, never a scan of saved alerts; not for one that ended at 4:59 AM, not when saved alerts
+- Banner: shown for a warning from 2 PM today and, at 3 PM, for one that ended at noon; a 1 AM trip uses the previous service date; the card reads one row, never a scan of saved alerts; a warning cancelled before its onset, or an Update that drops our counties before 5 AM, leaves no line; not for one that ended at 4:59 AM, not when saved alerts
   are over an hour old.
 - Backfill and switch: v2 replay from fixtures counts Nov 26 as left out, a second replay adds nothing, the
   check blocks the switch when one date is missing.
