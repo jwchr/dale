@@ -22,7 +22,8 @@ type State =
   | { status: 'denied' | 'failed' | 'timeout' | 'unsupported' };
 
 /** `autoAsk`: the rider already tapped "Use my location" on home, so ask once on opening instead of a second tap. */
-export function NearMe({ ds, t, onPick, autoAsk, visible }: { ds: Dataset; t: Strings; onPick: (s: Stop) => void; autoAsk?: boolean; visible: boolean }) {
+/** `filter`: only stops going the rider's chosen way (Find a stop's direction choice). */
+export function NearMe({ ds, t, onPick, autoAsk, visible, filter }: { ds: Dataset; t: Strings; onPick: (s: Stop) => void; autoAsk?: boolean; visible: boolean; filter?: (s: Stop) => boolean }) {
   const n = t.nearMe;
   const [state, setState] = useState<State>({ status: 'idle' });
   const giveUp = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -102,7 +103,7 @@ export function NearMe({ ds, t, onPick, autoAsk, visible }: { ds: Dataset; t: St
           }
           // Coordinates never leave this callback. Only rounded distances and accuracy remain in
           // screen memory; no storage, logs, external geocoder or background position watcher.
-          const results = nearbyStops(ds, { lat, lon }, RADIUS_M).map(x => ({ ...x, distanceM: roundTo10(x.distanceM) }));
+          const results = nearbyStops(ds, { lat, lon }, RADIUS_M, 30).map(x => ({ ...x, distanceM: roundTo10(x.distanceM) }));
           finish({ status: 'done', results, accuracyM: Math.round(accuracy) });
         }, e => failed(e.code), { enableHighAccuracy: highAccuracy, timeout: 8_000, maximumAge: 60_000 });
       } catch { failed(2); }
@@ -113,6 +114,7 @@ export function NearMe({ ds, t, onPick, autoAsk, visible }: { ds: Dataset; t: St
   if (!hasLocations) return <p ref={unavailable} tabIndex={-1} className="muted small" role="note"
     onFocus={() => { unavailableFocused.current = true; }} onBlur={() => { unavailableFocused.current = false; }}>{n.unavailable}</p>;
 
+  const shown = state.status === 'done' ? state.results.filter(r => !filter || filter(r.stop)).slice(0, 6) : [];
   return (
     <div className="near-me">
       {autoAsk && <h2 ref={heading} tabIndex={-1}>{n.button}</h2>}
@@ -124,16 +126,16 @@ export function NearMe({ ds, t, onPick, autoAsk, visible }: { ds: Dataset; t: St
         {state.status === 'failed' && <p className="warn small">{n.failed}</p>}
         {state.status === 'timeout' && <p className="warn small">{n.timeout}</p>}
         {state.status === 'unsupported' && <p className="warn small">{n.unsupported}</p>}
-        {state.status === 'done' && !state.results.length && <p className="small">{n.none(RADIUS_M)}</p>}
-        {state.status === 'done' && state.results.length > 0 && <>
+        {state.status === 'done' && !shown.length && <p className="small">{n.none(RADIUS_M)}</p>}
+        {state.status === 'done' && shown.length > 0 && <>
           <p className="small">{n.results(state.accuracyM)}</p>
           {state.accuracyM > ROUGH_M && <p className="warn small">{n.rough}</p>}
         </>}
       </div>
       {['denied', 'failed', 'timeout'].includes(state.status) && <details className="small"><summary>{n.help}</summary><p>{n.helpText}</p></details>}
-      {state.status === 'done' && state.results.length > 0 && (
+      {state.status === 'done' && shown.length > 0 && (
         <ul className="results">
-          {state.results.map(({ stop, distanceM, stopIds }) => (
+          {shown.map(({ stop, distanceM, stopIds }) => (
             <li key={stop.id}><StopChoice ds={ds} stop={stop} stopIds={stopIds} t={t} onPick={onPick} distance={n.distance(distanceM)} /></li>
           ))}
         </ul>

@@ -215,6 +215,7 @@ const en = {
     noWalking: 'No walking routes or transfers are suggested: Dale has no walking or transfer data.',
     printed: 'Times are from the printed timetable, which lists main stops only.',
   },
+  bound: { label: 'Which way?', ny: 'To New York', nj: 'To New Jersey' },
   nearMe: {
     button: 'Stops near me',
     explain: 'Uses your location on this device to list nearby stops. Dale does not save it or send it anywhere.',
@@ -873,6 +874,7 @@ const es: Strings = {
     noWalking: 'No se sugieren caminatas ni transbordos: Dale no tiene datos de caminos a pie ni de transbordos.',
     printed: 'Las horas son del horario impreso, que muestra solo las paradas principales.',
   },
+  bound: { label: '¿Hacia dónde?', ny: 'A Nueva York', nj: 'A Nueva Jersey' },
   nearMe: {
     button: 'Paradas cerca de mí',
     explain: 'Usa tu ubicación en este dispositivo para mostrar paradas cercanas. Dale no la guarda ni la envía a ningún lado.',

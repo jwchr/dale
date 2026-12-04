@@ -10,7 +10,7 @@ import { useDepartureDistances } from './useDepartureDistances';
 import { RouteDistance } from './RouteDistance';
 import type { ReportedRouteDistance } from '../domain/routeDistance';
 import { AppHeader } from './AppHeader';
-import { cityBoardingStops, cityStopGroups } from '../domain/cityStops';
+import { cityBoardingStops, cityStopGroups, stopBounds, type Bound } from '../domain/cityStops';
 import { FavoriteCommutePicker, type CommutePickEnd } from './CommutePicker';
 import { SignText } from './SignText';
 import { useFitWords } from './useFitWords';
@@ -1365,18 +1365,29 @@ function Search({ ctx, onSave, nearMe }: { ctx: Ctx; onSave: (f: Favorite) => vo
   const { ds, t, lang, stopName } = ctx;
   const [q, setQ] = useState(''), [stop, setStop] = useState<Stop>(), [dest, setDest] = useState<string>();
   const [city, setCity] = useState<string>();
+  // Jeff, Dec 4: pick a direction first, which halves the stops to look through.
+  const [bound, setBound] = useState<Bound>('ny');
+  const bounds = useMemo(() => stopBounds(ds), [ds]);
+  const goesBound = (s: Stop) => bounds.get(s.id)?.has(bound) ?? false;
+  // Jeff, Dec 4: when location is already allowed, list nearby stops without another tap.
+  const [located, setLocated] = useState(false);
+  useEffect(() => {
+    let live = true;
+    navigator.permissions?.query({ name: 'geolocation' }).then(p => { if (live && p.state === 'granted') setLocated(true); }, () => undefined);
+    return () => { live = false; };
+  }, []);
   const previousView = useRef({ city, stop });
   const heading = useRef<HTMLHeadingElement>(null);
   const [saveError, setSaveError] = useState(false), submitted = useRef(false), destinationHeading = useRef<HTMLHeadingElement>(null);
-  const towns = useMemo(() => cityStopGroups(ds, cityBoardingStops(ds, []), lang), [ds, lang]);
+  const towns = useMemo(() => cityStopGroups(ds, cityBoardingStops(ds, []).filter(s => bounds.get(s.id)?.has(bound)), lang), [ds, lang, bounds, bound]);
   const cityLabel = (name: string) => name === 'New York' ? t.commuteNewYork : name || t.selection.unknownCity;
   const fold = (text: string) => text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
   const visibleTowns = city === undefined ? towns.filter(town => fold(cityLabel(town.city)).includes(fold(q.trim()))) : [];
   const results = useMemo(() => {
-    if (city === undefined) return searchStops(ds, q); // Keep direct stop-name/code search across all loaded stops.
+    if (city === undefined) return searchStops({ ...ds, stops: ds.stops.filter(goesBound) }, q); // Name/code search within the chosen direction.
     const stops = towns.find(town => town.city === city)?.stops ?? [];
     return q.trim() ? searchStops({ ...ds, stops }, q, stops.length) : stops;
-  }, [ds, q, city, towns]);
+  }, [ds, q, city, towns, bounds, bound]); // eslint-disable-line react-hooks/exhaustive-deps
   // On the Routes & stops tab the saved stop's card is focused first (RoutesStop); the search never takes that focus away
   // (also when development StrictMode runs this effect twice). Only the shortcut's initial view focuses NearMe.
   useEffect(() => {
@@ -1394,7 +1405,10 @@ function Search({ ctx, onSave, nearMe }: { ctx: Ctx; onSave: (f: Favorite) => vo
   const search = <section className="find-stop-towns" hidden={!!stop}>
     <h1 ref={heading} tabIndex={-1}>{city === undefined ? t.findStop : <>{t.findStop}: <SignText text={cityLabel(city)} /></>}</h1>
     {city !== undefined && <button type="button" className="link" onClick={() => { setCity(undefined); setQ(''); }}>{t.cityPicker.changeCity}</button>}
-    {nearMe && <div hidden={!!q || city !== undefined}><NearMe ds={ds} t={t} onPick={pick} visible={nearMeVisible} autoAsk /></div>}
+    <div className="choice-list bound-choice" role="radiogroup" aria-label={t.bound.label}>
+      {(['ny', 'nj'] as const).map(b => <button key={b} type="button" role="radio" className="chip" aria-checked={bound === b} data-selected={bound === b ? 'true' : undefined} onClick={() => setBound(b)}>{t.bound[b]}</button>)}
+    </div>
+    <div hidden={!!q || city !== undefined}><NearMe ds={ds} t={t} onPick={pick} visible={nearMeVisible} autoAsk={!!nearMe || located} filter={goesBound} /></div>
     <search aria-label={t.findStop}>
       <label htmlFor="stop-search">{city === undefined ? t.findStop : t.cityPicker.searchStop}</label>
       <input id="stop-search" name="stop-search" className="search" type="search" value={q} placeholder={t.searchPlaceholder} autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} enterKeyHint="search" onChange={e => setQ(e.currentTarget.value)} />
@@ -1406,7 +1420,6 @@ function Search({ ctx, onSave, nearMe }: { ctx: Ctx; onSave: (f: Favorite) => vo
       </ul></>}
       {q && !results.length && !visibleTowns.length && <p className="muted" role="status">{t.noResults}</p>}
     </search>
-    {!nearMe && <div hidden={!!q || city !== undefined}><NearMe ds={ds} t={t} onPick={pick} visible={nearMeVisible} /></div>}
   </section>;
   if (!stop) return <>{search}</>;
   const destination = (s: Stop) => <button key={s.id} type="button" className="chip destination-choice" aria-pressed={dest === s.id} onClick={() => { setDest(s.id); setSaveError(false); }}>

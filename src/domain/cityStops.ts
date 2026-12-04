@@ -19,6 +19,27 @@ export function cityStopGroups(ds: Dataset, stops: Stop[], lang: string) {
   return [...groups].sort(([a], [b]) => !a ? 1 : !b ? -1 : a.localeCompare(b, lang))
     .map(([city, stops]) => ({ city, stops: [...stops].sort((a, b) => Number(!!b.terminal) - Number(!!a.terminal) || a.name.localeCompare(b.name, lang) || a.id.localeCompare(b.id)) }));
 }
+export type Bound = 'ny' | 'nj';
+/**
+ * Which way a bus boarded at each stop goes: 'ny' when a bus from there later stops in New York
+ * (Port Authority), 'nj' when it does not (it left New York or runs within New Jersey). A stop some
+ * buses leave both ways gets both. Only boardable calls count, as in cityBoardingStops.
+ */
+export function stopBounds(ds: Dataset): Map<string, Set<Bound>> {
+  const byId = new Map(ds.stops.map(stop => [stop.id, stop]));
+  const isNy = (id: string) => { const stop = byId.get(id); return !!stop && stopCity(ds, stop) === 'New York'; };
+  const bounds = new Map<string, Set<Bound>>();
+  for (const pattern of ds.patterns) {
+    const lastNy = pattern.stopIds.reduce((last, id, i) => isNy(id) ? i : last, -1);
+    pattern.stopIds.forEach((id, index) => {
+      if (!canBoardAt(ds, pattern, index)) return;
+      const bound: Bound = index < lastNy && !isNy(id) ? 'ny' : 'nj';
+      if (!bounds.has(id)) bounds.set(id, new Set());
+      bounds.get(id)!.add(bound);
+    });
+  }
+  return bounds;
+}
 /** Loaded, actually boardable stops on the saved commute's supported routes. */
 export function cityBoardingStops(ds: Dataset, routeIds: string[]): Stop[] {
   const ids = new Set<string>();
