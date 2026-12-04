@@ -117,7 +117,7 @@ for (const [mode, text] of [
   ['cancelled', 'NJ Transit reports this trip cancelled'],
   ['boarding-skipped', 'skip your boarding stop'],
   ['destination-skipped', 'skip your destination stop'],
-  ['gps-only', 'GPS available; no current NJ Transit prediction for your boarding stop'],
+  ['gps-only', 'NJ Transit has no live estimate for this stop yet'],
   ['date-unknown', 'NJ Transit omitted the trip date'],
   ['wrong-query', 'Live arrival feed unavailable'],
 ] as const) test(`normal home explains ${mode} without inventing a live arrival`, async ({ page }) => {
@@ -326,7 +326,7 @@ for (const lang of ['en', 'es'] as const) test(`source age follows the destinati
   await expect(row.locator('.dep-source')).toHaveCount(0);
   await expect(row.locator('.badge-live, .badge-destination-live')).toHaveCount(0);
   await expect(row.locator('.scheduled-warning')).toHaveCount(2);
-  await expect(row.locator('.dep-evidence')).toContainText(strings[lang].live.rows.gpsHint);
+  await expect(row.locator('.dep-evidence')).not.toContainText(lang === 'en' ? 'Tap this bus' : 'Toca este autobús');
 });
 
 
@@ -341,9 +341,8 @@ for (const lang of ['en', 'es'] as const) for (const mode of ['arrival-only-gps'
   await expect(row.locator('.destination-clock .badge-destination-live')).toHaveText(strings[lang].live.rows.live);
   await expect(row.locator('.destination-clock .dep-arrival-time')).toHaveText(lang === 'en' ? '7:55 AM' : '7:55 a.m.');
   await expect(row.locator('.dep-source')).toHaveText(lang === 'en' ? 'Prediction by NJ Transit 20s ago' : 'Predicción de NJ Transit hace 20s');
-  await expect(row.locator('.dep-evidence')).toContainText(lang === 'en' ? 'your boarding stop' : 'tu parada de salida');
   await expect(row.locator('.dep-evidence')).not.toContainText(lang === 'en' ? 'GPS location only—no NJ Transit arrival prediction' : 'Solo ubicación GPS; NJ Transit no ha dado una predicción de llegada');
-  await expect(row.locator('.dep-evidence')).toContainText(strings[lang].live.rows.gpsHint);
+  await expect(row.locator('.dep-evidence')).not.toContainText(lang === 'en' ? 'Tap this bus' : 'Toca este autobús');
   await row.getByRole('button').click();
   await expect(page.getByRole('button', { name: strings[lang].lockBus, exact: true })).toBeVisible();
   expect(await page.evaluate(() => localStorage.getItem('arriba.lock.v1.g2'))).toBeNull();
