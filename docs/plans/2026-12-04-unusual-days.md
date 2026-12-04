@@ -41,12 +41,13 @@ Measured Dec 4 on `/v1/collection`: 46,532 cells in 15.0 MB (about 320 bytes a c
 A full set of cells per named day would cost about one day's grid (roughly 25,000 cells, 8 MB) for each of
 about 30 named and Christmas-week days a year, well over the 100 MB cap. Instead:
 - Ordinary days stay in cells (`dale_arrival_rows_v2`, same layout as today, about 30 MB a year).
-- Named and Christmas-week days are stored one row per service date and route, holding that route's
-  arrivals as compact entries (direction, stop, scheduled minute, delay in seconds; today's cell key
-  `schedMinute|stopId` alone would mix directions). A busy route-day is a few thousand arrivals, a
+- Named and Christmas-week days are stored as chunk rows keyed (service date, route, chunk number),
+  each holding compact entries (direction, stop, scheduled minute, delay in seconds; today's cell key
+  `schedMinute|stopId` alone would mix directions). Each write of the daily step inserts new chunk rows
+  only, never reads and rewrites an old row, and the chunk number is saved with the journal cursor in the
+  same transaction, so a retry cannot write a chunk twice. A busy route-day is a few thousand arrivals, a
   few tens of KB, far under D1's 1 MB row limit; the builder measures the largest real route-day from the
-  archive (Black Friday and Nov 25) before choosing the layout, and a write over 512 KB is split, not
-  dropped. Total about the size of 30 days of raw pairs a year (estimate; the builder reports the measured
+  archive (Black Friday and Nov 25), and no chunk is over 512 KB. Total about the size of 30 days of raw pairs a year (estimate; the builder reports the measured
   size). The card reads only its own route's rows for the same day in past seasons.
 - While v1 and v2 both exist, the builder reports their measured sizes on `/v1/collection`; v2 stops at its
   own cap with v1, so the total stays under 100 MB. Old tables are removed only after Jeff's OK.
@@ -58,11 +59,12 @@ about 30 named and Christmas-week days a year, well over the 100 MB cap. Instead
 - Where: an explicit list of NWS forecast zones and county codes for Bergen, Passaic, Essex and Hudson
   Counties and New York County (Manhattan), confirmed from `api.weather.gov/zones` when built and kept in
   code with a test. No name or text matching.
-- When: only alerts with status "Actual" count. Each message in a warning's update chain covers the places
-  it lists from its own effective time until the next message's effective time (or the end); so an update
-  that drops Bergen at 4 AM ends the warning for Bergen at 4 AM even if it continues elsewhere. A cancelled
-  warning ends when it was cancelled. A warning is in effect from its onset (effective if no onset) to its
-  ends (expires if no ends). A service date is left out when a warning was in
+- When: only alerts with status "Actual" count. Each message in a warning's update chain (other than a
+  Cancel) is in effect for the places it lists from the later of its effective and onset times (effective
+  if no onset) to the earliest of its ends (expires if no ends) and the next message's effective time. So a
+  warning issued Thursday with onset Friday 6 AM starts Friday 6 AM, and an update that drops Bergen at
+  4 AM ends the warning for Bergen at 4 AM even if it continues elsewhere. A Cancel message ends the
+  warning at its effective time and starts nothing. A service date is left out when any message was in
   effect for those places at any time from 5 AM to 10 PM Eastern that date.
 - Source from Nov 26 on: the NWS alerts Dale already saves every minute (`nws-alerts`, area NJ and NY, so
   Manhattan is included). Before Nov 26: NWS's own alert service keeps only about 7 days (checked Dec 4: its
@@ -75,25 +77,36 @@ about 30 named and Christmas-week days a year, well over the 100 MB cap. Instead
   left out; Nov 27 is counted, because the warning ended before 5 AM. The builder confirms this against
   Dale's own saved alerts.
 - No guessing on gaps: if Dale's saved alerts have a gap longer than one hour between 5 AM and 10 PM that
-  date, the verdict waits and the Health screen shows it, instead of counting the day as clear. A date
-  still waiting after 7 days stays uncounted until the builder checks it (unknown is a valid answer).
+  date, the date is held and the Health screen shows it, instead of counting the day as clear. A held date
+  stays uncounted (unknown is a valid answer) until the builder resolves it with a private admin action
+  that records the decision (left out or counted), the evidence and the time; the date then goes back to
+  pending and is processed normally.
+- Each service date has one state: pending (not yet processed), held (alert gap or archive not caught up
+  after 6 hours; shown on Health), left_out (storm day, zero arrivals counted) or done (counted).
 - Each date's verdict (left out or not, warning names and NWS IDs, source) is worked out once and saved.
   `/v1/collection` shows only the count of left-out days (public endpoints show totals only).
 
 ## 4. Counting a day only when it is finished
 
 - A warning can start late in the day, after some arrivals were counted. So v2 counts a service date only
-  after it ends: one daily step after 5 AM Eastern (the Worker's existing Durable Object alarm, set from
-  the next 5 AM in America/New_York, not a fixed UTC hour, so it stays right across daylight saving; it
-  leaves an hour after the last overnight trips) reads yesterday's finished arrivals from
-  the private archive the same way the backfill does. One code path for backfill and daily counting; nothing
-  waits in the 6-hour hot table.
-- Late archive writes are never missed: the daily step counts a date only when the archive has caught up,
-  meaning the collector's saved-to-archive mark is past the date's end plus the overnight hour and no
-  unarchived hot rows remain for it; otherwise it waits and tries again on the next alarm (shown on the
-  Health screen after 6 hours). Each archive object a date used is listed in the journal, and a weekly
-  recheck compares every done date's journal with the archive; an object that arrived later is counted
-  once then, and any count difference shows on the Health screen.
+  after it ends: a daily step after 5 AM Eastern reads finished arrivals from the private archive the same
+  way the backfill does. One code path for backfill and daily counting; nothing waits in the 6-hour hot
+  table.
+- Timing: a Durable Object has one alarm slot, which the Worker already uses for polling. The daily step
+  does not replace it: a saved `nextDailyRunAt` (the next 5 AM in America/New_York, not a fixed UTC hour,
+  so it stays right across daylight saving; an hour after the last overnight trips) is checked inside the
+  existing alarm loop, and the step runs when that time has passed. Polling keeps its own timing.
+- Each run processes every pending date in date order, oldest first, from the v2 first date through
+  yesterday, not just yesterday. So a date the archive was late for is picked up on a later run, even days
+  later. Held, left_out and done dates are skipped.
+- Late archive writes are never missed: a date is counted only when the archive has caught up, meaning
+  the collector's saved-to-archive mark is past the date's end plus the overnight hour and no unarchived
+  hot rows remain for it; otherwise it stays pending and is tried again on the next alarm (held and shown on
+  Health after 6 hours). Each archive object a date used is listed in the journal. A weekly recheck
+  compares each done date's journal with the archive; an object that arrived later is counted then, and its
+  counts and its journal entry are saved in one transaction, so it is counted exactly once. Left_out dates
+  are skipped (they count nothing by design). The recheck alerts on Health for any date before the
+  archive's caught-up point that is neither done, left_out nor held.
 - Crash or retry never double counts: a day takes several writes, and each write saves its counts and its
   place in that day (the step journal cursor) together, in one transaction; a retry resumes after the last
   saved place. The last write also marks the date done, and a done date is skipped. Backfill and daily
@@ -106,35 +119,45 @@ about 30 named and Christmas-week days a year, well over the 100 MB cap. Instead
   starts and saved in its state, so no date is missed or counted twice. Until that date is saved, the
   daily step does nothing, so deploying before the backfill starts is safe.
 - Before the card switches to v2, a two-part check: (1) for every service date, the journal's count of
-  arrivals added (and, for named days, the stored pairs) equals the archive's arrivals for that date, and
-  left-out dates show zero; (2) the total count across all ordinary-day cells equals the sum of the
-  archive's arrivals over the counted ordinary dates. Any difference blocks the switch and is listed.
+  arrivals added (and, for named and Christmas-week days, the stored entries) equals the archive's
+  arrivals for that date, left_out dates show zero, and no date is pending or held; (2) the total count
+  across all ordinary-day cells equals the sum of the archive's arrivals over the counted ordinary dates,
+  and the total of stored entries equals the sum over the counted named and Christmas-week dates. Any
+  difference blocks the switch and is listed.
 - The current backfill keeps filling the old tables, which the card uses until the switch. The raw archive
   is never touched.
 
 ## 6. Screens
 
 Only the existing "How sure are we?" card changes: one line saying what it compares with ("Compared with
-ordinary weekdays", "Compared with past Thanksgivings", "No past Thanksgiving recorded yet"). On a day with
-one of these warnings in effect now (read from the latest saved alerts, not the next-day verdict) it adds
-"Weather warning today: storm days are left out of this history". It still shows that day's own group:
+ordinary weekdays", "Compared with past Thanksgivings", "No past Thanksgiving recorded yet"). When the saved
+alerts show one of these warnings in effect for the listed places at any time from 5 AM to 10 PM today
+(same rules as section 3, read from the latest saved alerts, not the next-day verdict) it adds "Weather
+warning today: storm days are left out of this history". If the saved alerts are more than an hour old,
+the line is not shown (never a guess). It still shows that day's own group:
 ordinary numbers for an ordinary day, the named day's past years, or "No past ... recorded yet". English and
 Spanish, 12-hour times. A screenshot of the rough version goes to Jeff before it is built (design check).
 
 ## 7. Tests and checks
 
 - Day groups: every named day in 2026 to 2028 gets exactly one name, including Dec 25, 2026, Jul 3, 2026,
-  Dec 24 and Dec 31, 2027; Christmas-week split; season year (Dec 29, 2026 and Jan 2, 2027 and 2028 find
-  no past season); Eastern service date for trips past midnight.
+  Dec 24 and Dec 31, 2027; Christmas-week split; season year (Dec 29, 2026 and Jan 2, 2027 find no past
+  season; Jan 2, 2028 finds no past season with only season-2027 data, and with season-2026 data it matches
+  Dec 27, 2026, a Sunday, the same kind); Eastern service date for trips past midnight.
 - Weather: Nov 26 left out and Nov 27 counted; a warning issued Thursday with onset Friday 6 AM leaves only
   Friday out; a warning from 11 PM does not count; one ending at 4:59 AM does not; a cancelled warning ends
   at its cancel time; an update that drops Bergen at 4 AM leaves the day counted, one that drops it at
   11 AM leaves it out; a 2-hour alert-saving gap holds the verdict; Test or Exercise alerts are ignored; a missing ends falls back to expires;
   Manhattan-only counts; a zone outside the list does not.
-- Daily step: a date waits while the archive is behind and is counted once after it catches up; a late
-  archive object found by the weekly recheck is counted once; the alarm lands after 5 AM Eastern on both daylight-saving change days; a crash between two
-  writes of one day and a retry counts each arrival once; the step does nothing before the v2 first date
-  is saved.
+- Daily step: a date waits while the archive is behind and is counted once after it catches up, even
+  when the archive is 3 days late; a late archive object found by the weekly recheck is counted once, and
+  a crash during the recheck does not count it twice; the recheck skips left_out dates and alerts on a
+  date that is none of done, left_out or held; a held date stays uncounted until the admin action
+  resolves it; the step runs after 5 AM Eastern on both daylight-saving change days and polling timing is
+  unchanged; a crash between two writes of one day and a retry counts each arrival once and writes no
+  chunk twice; the step does nothing before the v2 first date is saved.
+- Banner: shown for a warning from 2 PM today, not for one that ended at 4:59 AM, not when saved alerts
+  are over an hour old.
 - Backfill and switch: v2 replay from fixtures counts Nov 26 as left out, a second replay adds nothing, the
   check blocks the switch when one date is missing.
 - Sensitivity: break the group priority and the cancel rule on purpose and confirm the tests fail.
