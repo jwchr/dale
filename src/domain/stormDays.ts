@@ -112,8 +112,18 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
 
     const active = new Map<string, WarningInterval>();
     // Every id each message descends from (itself included), so a Cancel can end the live
-    // descendants of the message it names.
+    // descendants of the message it names. Read from the whole chain, so a child that sorts
+    // before its parent (same time or clock skew) still inherits the parent's ancestors.
+    const referencesById = new Map(chain.map(({ alert }) => [alert.id, alert.references.map((ref) => ref.identifier)]));
     const lineage = new Map<string, Set<string>>();
+    function ancestorsOf(id: string): Set<string> {
+      const known = lineage.get(id);
+      if (known) return known;
+      const ancestors = new Set([id]);
+      lineage.set(id, ancestors); // set first, so a reference loop cannot recurse forever
+      for (const parent of referencesById.get(id) ?? []) for (const a of ancestorsOf(parent)) ancestors.add(a);
+      return ancestors;
+    }
     function* closePlace(place: string, effective: number): Generator<WarningInterval> {
       const interval = active.get(place);
       if (!interval) return;
@@ -132,9 +142,6 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
         const ugc = alert.geocode.UGC;
         const isCancel = alert.messageType === 'Cancel';
         const references = new Set(alert.references.map((ref) => ref.identifier));
-        const ancestors = new Set([alert.id]);
-        for (const id of references) for (const a of lineage.get(id) ?? [id]) ancestors.add(a);
-        lineage.set(alert.id, ancestors);
         if (!isCancel) {
           // Only a replacing message's time ends a place it leaves out; a sibling Cancel's time does not.
           earliestEffective = Math.min(earliestEffective, effective);
@@ -145,7 +152,7 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
           // (none, if that branch already ended). Only a Cancel naming nothing ends the whole chain.
           const named = references.size === 0
             ? [...active.keys()]
-            : [...active].filter(([, interval]) => [...(lineage.get(interval.id) ?? [])].some((id) => references.has(id))).map(([place]) => place);
+            : [...active].filter(([, interval]) => [...ancestorsOf(interval.id)].some((id) => references.has(id))).map(([place]) => place);
           for (const place of named) yield* closePlace(place, effective);
           continue;
         }
