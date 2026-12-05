@@ -80,9 +80,9 @@ export class ArrivalConfidence {
     return { row, bytes: bytesOf(text) };
   }
   /** The endpoint's answer for one key: one primary-key read, aggregates only. */
-  answer(key: ConfidenceKey): ConfidenceAnswer {
+  answer(key: ConfidenceKey, pool = false): ConfidenceAnswer {
     const cells = this.row(key)?.row.cells, id = cellId(key);
-    return summarize(cells && Object.hasOwn(cells, id) ? cells[id] : undefined, key, CONFIDENCE_SOURCE);
+    return summarize(cells && Object.hasOwn(cells, id) ? cells[id] : undefined, key, CONFIDENCE_SOURCE, pool ? cells : undefined);
   }
   /** Dry run: how many events would be new, without any write. */
   countNew(events: readonly ArrivalEvent[]) {

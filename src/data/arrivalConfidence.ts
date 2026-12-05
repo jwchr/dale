@@ -7,8 +7,8 @@ const TIMEOUT_MS = 8000, KEEP_MS = 10 * 60 * 1000;
 const kept = new Map<string, { at: number; result: ConfidenceResult }>();
 
 /** Read-only and aggregate-only: one GET, no credentials, kept in memory for the Worker's own 10-minute cache time. */
-export async function loadArrivalConfidence(api: string, key: ConfidenceKey, now = Date.now()): Promise<ConfidenceResult> {
-  const url = `${api}/v1/arrival-confidence?${confidenceQueryString(key)}`;
+export async function loadArrivalConfidence(api: string, key: ConfidenceKey, now = Date.now(), pool = false): Promise<ConfidenceResult> {
+  const url = `${api}/v1/arrival-confidence?${confidenceQueryString(key, pool)}`;
   const hit = kept.get(url);
   if (hit && now - hit.at < KEEP_MS) return hit.result;
   const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);

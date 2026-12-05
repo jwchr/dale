@@ -753,7 +753,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       if (url.pathname === '/v1/arrival-confidence') {
         const key = parseConfidenceQuery(url.searchParams, ds);
         if (!key) return Response.json({ v: 1, error: 'invalid' }, { status: 400, headers: { 'cache-control': 'no-store' } });
-        try { if (this.confidence) return Response.json(this.confidence.answer(key), { headers: { 'cache-control': 'public, max-age=600' } }); }
+        try { if (this.confidence) return Response.json(this.confidence.answer(key, key.pool), { headers: { 'cache-control': 'public, max-age=600' } }); }
         catch { /* unreadable aggregate: unavailable, never a guess */ }
         return Response.json({ v: 1, state: 'unavailable' }, { status: 503, headers: { 'cache-control': 'no-store' } });
       }
