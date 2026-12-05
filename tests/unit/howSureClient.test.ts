@@ -116,8 +116,8 @@ describe('How sure are we? hour range', () => {
   it.each([
     [0, '12 and 1 AM', 'las 12 y la 1 AM'], [1, '1 and 2 AM', 'la 1 y las 2 AM'], [11, '11 AM and 12 PM', 'las 11 AM y las 12 PM'],
     [12, '12 and 1 PM', 'las 12 y la 1 PM'], [13, '1 and 2 PM', 'la 1 y las 2 PM'], [14, '2 and 3 PM', 'las 2 y las 3 PM'],
-    [23, '11 PM and 12 AM', 'las 11 PM y las 12 AM'], [24, '12 and 1 AM', 'las 12 y la 1 AM'],
-    [25, '1 and 2 AM', 'la 1 y las 2 AM'],
+    [23, '11 PM and 12 AM', 'las 11 PM y las 12 AM'], [24, '12 and 1 AM (after midnight)', 'las 12 y la 1 AM (después de la medianoche)'],
+    [25, '1 and 2 AM (after midnight)', 'la 1 y las 2 AM (después de la medianoche)'],
   ])('formats service hour %i on a 12-hour clock in both languages', (hour, en, es) => {
     expect(howSureHourRange(hour, 'en')).toBe(en);
     expect(howSureHourRange(hour, 'es')).toBe(es);

@@ -142,17 +142,17 @@ describe('same-hour confidence', () => {
   const empty = { ...otherStop, c: Array<number>(BUCKET_COUNT).fill(0) };
   const row = { '1450|1': exact, '1470|1': neighbor, '1475|3': otherStop, '1476|11': otherStop, '1480|1': empty, '1485|1': otherStop };
 
-  it('combines buckets, bounds, windows and records in either order without mutating either cell', () => {
+  it('combines buckets, bounds and windows (never records) in either order without mutating either cell', () => {
     const before = structuredClone(row);
     const reverse = Object.fromEntries(Object.entries(row).reverse());
     const pool = poolCells(row, key.stopId)!;
     expect(poolCells(reverse, key.stopId)).toEqual(pool);
     expect(row).toEqual(before);
-    expect(pool.trips).toBe(2);
-    expect(pool.cell).toMatchObject({ f: WEEKDAYS[0], l: WEEKDAYS[4], w: exact.w, b: exact.b, e: exact.e, u: [2, 80] });
+    expect(pool).toMatchObject({ f: WEEKDAYS[0], l: WEEKDAYS[4], u: [2, 80] });
+    for (const recordField of ['w', 'b', 'e']) expect(pool).not.toHaveProperty(recordField);
     const expectedBuckets = Array<number>(BUCKET_COUNT).fill(0);
     expectedBuckets[9] = 2; expectedBuckets[13] = 1; expectedBuckets[16] = 3;
-    expect(pool.cell.c).toEqual(expectedBuckets);
+    expect(pool.c).toEqual(expectedBuckets);
     expect(poolCells({ '1475|3': otherStop, '1480|1': empty }, '1')).toBeUndefined();
     const answer = summarize(exact, overnight, 'synthetic', row);
     expect(answer).toMatchObject({ scope: 'hour', state: 'ready', samples: 6, days: 5, hour: 24,
@@ -161,7 +161,7 @@ describe('same-hour confidence', () => {
     for (const privateField of ['worst', 'best', 'earliest', 'trips']) expect(answer).not.toHaveProperty(privateField);
   });
 
-  it('keeps records deterministic even when separate trips tie on both score and observed time', () => {
+  it('gives the same pool in either order when separate trips tie on both delay and observed time', () => {
     const time = at(WEEKDAYS[1]!, '07:00:00');
     const a = fill([event(WEEKDAYS[1]!, -60, time)]), b = fill([event(WEEKDAYS[1]!, 60, time)]);
     expect(poolCells({ '430|1': a, '432|1': b }, '1')).toEqual(poolCells({ '432|1': b, '430|1': a }, '1'));
@@ -193,13 +193,13 @@ describe('same-hour confidence', () => {
     const odd = { ...threeDays, c: threeDays.c.map((n, i) => (i === first ? n + 3 : n)) };
     const cells = { '1450|1': odd, '1470|1': neighbor };
     expect(summarize(odd, overnight, 'synthetic', cells)).toMatchObject({ state: 'ready', scope: 'trip', samples: 6 });
-    expect(poolCells(cells, '1')).toEqual({ cell: neighbor, trips: 1 });
+    expect(poolCells(cells, '1')).toEqual({ c: neighbor.c, d: neighbor.d, f: neighbor.f, l: neighbor.l, u: neighbor.u });
   });
 
   it('never uses a sibling that independently qualifies, even if it would supply missing days', () => {
     const readySibling = fill(WEEKDAYS.slice(1, 6).map((date) => event(date, 1200)));
     const cells = { '1450|1': exact, '1460|1': readySibling };
-    expect(poolCells(cells, '1')).toEqual({ cell: exact, trips: 1 });
+    expect(poolCells(cells, '1')).toEqual({ c: exact.c, d: exact.d, f: exact.f, l: exact.l, u: exact.u });
     expect(summarize(exact, overnight, 'synthetic', cells)).toEqual(summarize(exact, overnight, 'synthetic'));
   });
 });

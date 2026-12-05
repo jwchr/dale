@@ -77,8 +77,9 @@ test('a stop time Dale estimated is never measured, and nothing is shown as a pa
 });
 
 for (const lang of ['en', 'es'] as const) for (const scope of ['hour', 'trip'] as const) {
-  test(`Saturday ${scope} history uses the right labels and records (${lang}, Pixel 7)`, async ({ page }, testInfo) => {
+  test(`Saturday ${scope} history uses the right labels and records (${lang}, 390 px)`, async ({ page }, testInfo) => {
     const es = lang === 'es', pooled = scope === 'hour';
+    await page.setViewportSize({ width: 390, height: 900 }); // Neon P3-2: check the pooled lines at the 390 px rider width.
     // Exercise the server-backed card with synthetic schedule and answer fixtures, without enabling requests for pooling.
     const ds = { ...demoDataset, meta: { ...demoDataset.meta, demo: false } };
     await page.route('**/data/corridor.json', (route) => route.fulfill({ json: ds }));

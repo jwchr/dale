@@ -190,7 +190,7 @@ const better = (a: RecordTuple, b: RecordTuple, score: (t: RecordTuple) => numbe
 const worstScore = (t: RecordTuple) => -t[0];
 const bestScore = (t: RecordTuple) => Math.abs(t[0]);
 const earliestScore = (t: RecordTuple) => t[0];
-const sampleCount = (cell: ConfidenceCell) => cell.c.reduce((sum, count) => sum + count, 0);
+const sampleCount = (cell: PooledCell) => cell.c.reduce((sum, count) => sum + count, 0);
 
 function unionDays(a: string, b: string): string {
   let union = '';
@@ -208,37 +208,28 @@ function countDays(bitmap: string): number {
   return days;
 }
 
-function pooledRecord(a: RecordTuple, b: RecordTuple, score: (t: RecordTuple) => number): RecordTuple {
-  if (better(a, b, score)) return a;
-  if (better(b, a, score)) return b;
-  // Different trips can have the same score and arrival time. Resolve the remaining tie consistently.
-  return a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]) ? a : b;
-}
-
+/** Counts without the per-trip records: a pooled answer shows totals only, so records are never combined. */
+export type PooledCell = Omit<ConfidenceCell, 'w' | 'b' | 'e'>;
 /** Combine short cells at one stop. Each stored cell counts at most one arrival per service day. */
-export function poolCells(cells: Record<string, ConfidenceCell>, stopId: string): { cell: ConfidenceCell; trips: number } | undefined {
+export function poolCells(cells: Record<string, ConfidenceCell>, stopId: string): PooledCell | undefined {
   const suffix = `|${stopId}`;
-  let pooled: ConfidenceCell | undefined, trips = 0;
+  let pooled: PooledCell | undefined;
   for (const [id, cell] of Object.entries(cells)) {
     if (!id.endsWith(suffix)) continue;
     const samples = sampleCount(cell);
     if (samples === 0 || samples >= MIN_CONFIDENCE_SAMPLES) continue;
-    trips++;
     if (!pooled) {
-      pooled = { ...cell, c: [...cell.c], u: [...cell.u] };
+      pooled = { c: [...cell.c], d: cell.d, f: cell.f, l: cell.l, u: [...cell.u] };
       continue;
     }
     for (let i = 0; i < BUCKET_COUNT; i++) pooled.c[i] = pooled.c[i]! + cell.c[i]!;
     pooled.d = unionDays(pooled.d, cell.d);
     if (cell.f < pooled.f) pooled.f = cell.f;
     if (cell.l > pooled.l) pooled.l = cell.l;
-    pooled.w = pooledRecord(pooled.w, cell.w, worstScore);
-    pooled.b = pooledRecord(pooled.b, cell.b, bestScore);
-    pooled.e = pooledRecord(pooled.e, cell.e, earliestScore);
     pooled.u[0] += cell.u[0];
     pooled.u[1] += cell.u[1];
   }
-  return pooled && { cell: pooled, trips };
+  return pooled;
 }
 
 /** Has this cell already counted this service date? The same arrival seen twice, or replayed, counts once. */
@@ -283,26 +274,25 @@ const record = ([delaySeconds, serviceDate, arrivedAt]: RecordTuple): Confidence
 /** The public answer: aggregate counts only, or "insufficient" below the minimum evidence. */
 export function summarize(cell: ConfidenceCell | undefined, key: ConfidenceKey, source: string, row?: Record<string, ConfidenceCell>): ConfidenceAnswer {
   const query = confidenceKeyEcho(key);
-  let samples = cell ? sampleCount(cell) : 0;
-  let scope: PooledScope | undefined;
-  if (!cell || samples < MIN_CONFIDENCE_SAMPLES) {
-    const pooled = row && poolCells(row, key.stopId);
-    const days = pooled ? countDays(pooled.cell.d) : 0;
-    if (!pooled || days < MIN_CONFIDENCE_SAMPLES) return { v: 1, state: 'insufficient', samples, minimumSamples: MIN_CONFIDENCE_SAMPLES, query };
-    cell = pooled.cell;
-    samples = sampleCount(cell);
-    scope = { scope: 'hour', days, hour: rowId(key).hour };
-  }
+  const samples = cell ? sampleCount(cell) : 0;
+  if (cell && samples >= MIN_CONFIDENCE_SAMPLES)
+    return { ...readyAnswer(cell, samples, query, source), scope: 'trip', worst: record(cell.w), best: record(cell.b), earliest: record(cell.e) };
+  const pooled = row && poolCells(row, key.stopId);
+  const days = pooled ? countDays(pooled.d) : 0;
+  if (!pooled || days < MIN_CONFIDENCE_SAMPLES) return { v: 1, state: 'insufficient', samples, minimumSamples: MIN_CONFIDENCE_SAMPLES, query };
+  return { ...readyAnswer(pooled, sampleCount(pooled), query, source), scope: 'hour', days, hour: rowId(key).hour };
+}
+
+function readyAnswer(cell: PooledCell, samples: number, query: ConfidenceQueryEcho, source: string): ReadyConfidence {
   const oneMinute = cell.c.map((count, i): ConfidenceBucket => ({
     fromMinute: i === 0 ? null : EARLY_LIMIT_MINUTES + i - 1, toMinute: i === BUCKET_COUNT - 1 ? null : EARLY_LIMIT_MINUTES + i, count }));
   const fiveMinute: ConfidenceBucket[] = [oneMinute[0]!];
   for (let from = EARLY_LIMIT_MINUTES; from < LATE_LIMIT_MINUTES; from += 5)
     fiveMinute.push({ fromMinute: from, toMinute: from + 5, count: cell.c.slice(from - EARLY_LIMIT_MINUTES + 1, from - EARLY_LIMIT_MINUTES + 6).reduce((a, b) => a + b, 0) });
   fiveMinute.push(oneMinute[BUCKET_COUNT - 1]!);
-  const ready: ReadyConfidence = { v: 1, state: 'ready', samples, minimumSamples: MIN_CONFIDENCE_SAMPLES, query, measurement: CONFIDENCE_MEASUREMENT, source,
+  return { v: 1, state: 'ready', samples, minimumSamples: MIN_CONFIDENCE_SAMPLES, query, measurement: CONFIDENCE_MEASUREMENT, source,
     firstServiceDate: isoDate(cell.f), lastServiceDate: isoDate(cell.l), oneMinute, fiveMinute,
     uncertainty: { boundedSamples: cell.u[0], meanWindowSeconds: cell.u[0] ? Math.round(cell.u[1] / cell.u[0]) : null } };
-  return scope ? { ...ready, ...scope } : { ...ready, scope: 'trip', worst: record(cell.w), best: record(cell.b), earliest: record(cell.e) };
 }
 
 const QUERY_KEYS = ['route', 'stop', 'dir', 'sched', 'day'];

@@ -9,7 +9,10 @@ export function howSureHourRange(hour: number, lang: Lang): string {
     return lang === 'es' ? `${n === 1 ? 'la' : 'las'} ${n}` : String(n);
   };
   const first = `${label(start)}${period(start) === period(end) ? '' : ` ${period(start)}`}`;
-  return `${first}${lang === 'es' ? ' y ' : ' and '}${label(end)} ${period(end)}`;
+  // Hours 24 and up are the service day's buses after midnight, on the next calendar day (CodeRabbit, #414):
+  // "Saturday buses ... between 12 and 1 AM" must not read as early Saturday morning.
+  const late = hour >= 24 ? (lang === 'es' ? ' (después de la medianoche)' : ' (after midnight)') : '';
+  return `${first}${lang === 'es' ? ' y ' : ' and '}${label(end)} ${period(end)}${late}`;
 }
 
 type Days = Record<ServiceDayType, string>;
