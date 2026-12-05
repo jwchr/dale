@@ -51,9 +51,13 @@ test('reverse, gate card, exact-bus lock, all-day timetable, Spanish', async ({ 
   await saveCommute(page, '90002', /Maple Ave & Main St \(to NYC\)/, /Port Authority Bus Terminal/);
   await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
 
+  // Toward New York the buses arrive at the rider's stop; leaving Port Authority they depart from it (Jeff, Dec 5).
+  await expect(page.getByRole('heading', { name: 'Next arrivals', exact: true })).toBeVisible();
   // One tap reverses the commute; the return leg ends at the home stop's twin across the street.
   await page.getByRole('button', { name: /Reverse/ }).click();
   const card = page.locator('article[data-favorite-id]');
+  await expect(card.getByRole('heading', { name: 'Next departures', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Next arrivals', exact: true })).toHaveCount(0);
   await expect(card.locator('[data-end="from"] .highway-name')).toHaveText('New York');
   await expect(card.locator('[data-end="to"] .highway-name')).toHaveText('Maple Ave & Main St');
   await expect(card).toHaveAccessibleName('Port Authority Bus Terminal → Maple Ave & Main St (to Demo Terminal)');
@@ -87,6 +91,7 @@ test('reverse, gate card, exact-bus lock, all-day timetable, Spanish', async ({ 
   await expect(page.locator('table.timetable')).toBeVisible();
   await page.getByRole('button', { name: 'Atrás' }).click();
   await expect(page.getByRole('button', { name: /Invertir/ })).toBeVisible();
+  await expect(page.locator('article[data-favorite-id]').getByRole('heading', { name: 'Próximas salidas', exact: true })).toBeVisible();
   await expect(page.locator('article[data-favorite-id]').locator('.dep-time').first()).toHaveText(/^\d{1,2}:\d{2} (a|p)\.? ?m\.?$/i);
 });
 
