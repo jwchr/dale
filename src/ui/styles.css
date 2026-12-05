@@ -894,11 +894,11 @@ main { flex: 1; padding-bottom: 24px; }
 .nj-tonight-row .dep-main > span:not(.small) { font-size: 1rem; }
 .nj-tonight-credit { margin-top: 12px; }
 /* Owner request (Dec 4, 2026): white text on a dark row, times and the stop in yellow. */
-:root .app .nj-tonight-row { background: #15181d; border-color: #15181d; color: #fff; }
+:root .app .nj-tonight-row.dep { --text: #fff; --muted: #fff; background: #15181d; border-color: #15181d; color: #fff; }
 :root .app .nj-tonight-row:hover { border-color: #ffd23f; }
 :root .app .nj-tonight-row:focus-visible { outline: 3px solid #ffd23f; outline-offset: 2px; }
-:root .app .nj-tonight-row .small, :root .app .nj-tonight-row .dep-gate, :root .app .nj-tonight-row .dep-gate * { color: #fff; opacity: 1; }
-.nj-tonight-row .nj-hl { color: #ffd23f; }
+:root .app .nj-tonight-row.dep :is(.dep-main, .dep-route, .small, .dep-gate, .dep-gate *) { color: #fff; opacity: 1; text-shadow: none; }
+:root .app .nj-tonight-row.dep .nj-hl { color: #ffd23f; }
 /* Bigger route number; express (T) badges get a light background so they stand out on the dark row. */
 :root .app .nj-tonight-row .route-badge { min-width: 4rem; height: auto; min-height: 2.9rem; padding: 0 12px; font-size: 1.5rem; }
 :root .app .nj-tonight-row .route-badge[data-express='true'] { background: #fff; color: #15181d; border-color: #fff; box-shadow: 0 0 0 3px var(--express); }

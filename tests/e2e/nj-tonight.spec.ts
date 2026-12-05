@@ -41,10 +41,10 @@ const words = {
     credit: 'colaboradores de OpenStreetMap' },
 };
 
-async function setup(page: Page, lang: 'en' | 'es') {
-  await page.addInitScript(language => {
-    localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang: language, skin: 'clean', theme: 'light', count: 3 }));
-  }, lang);
+async function setup(page: Page, lang: 'en' | 'es', skin = 'clean') {
+  await page.addInitScript(([language, look]) => {
+    localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang: language, skin: look, theme: 'light', count: 3 }));
+  }, [lang, skin] as const);
   await page.route('**/*', route => {
     const url = new URL(route.request().url());
     if (url.protocol === 'http:' && url.hostname === 'localhost') return route.continue();
@@ -123,3 +123,21 @@ test('unticking a bus line hides it and is remembered; times and stop are yellow
   const { violations } = await new AxeBuilder({ page }).include('main').withTags(['wcag2a', 'wcag2aa']).analyze();
   expect(violations).toEqual([]);
 });
+
+// Every look (the household look paints bus rows like an amber sign) keeps plain words white and filled-in details yellow.
+for (const skin of ['household', 'garden', 'turnpike', 'parkway', 'nyc', 'clean'] as const) {
+  test(`tonight rows stay white with yellow details in the ${skin} look`, async ({ page }) => {
+    await setup(page, 'en', skin);
+    await page.goto('/ny-now-test/?live=1&now=2026-12-04T23:40');
+    await page.getByRole('button', { name: words.en.button, exact: true }).click();
+    const row = page.locator('.nj-tonight-list > li').nth(0);
+    await expect(row).toContainText('Leaves Port Authority at 11:50 PM');
+    // Polled: a look's colors can still be fading in when the page opens.
+    await expect.poll(() => row.evaluate(li => ({
+      labels: [...new Set([...li.querySelectorAll('.nj-tonight-arrive, .nj-tonight-leaves, .dep-main > span:not(.dep-route):not(.nj-tonight-leaves-line), .dep-gate, .small')]
+        .map(e => getComputedStyle(e).color))],
+      hl: [...new Set([...li.querySelectorAll('.nj-hl')].map(e => getComputedStyle(e).color))],
+      bg: getComputedStyle(li.querySelector('.nj-tonight-row')!).backgroundColor,
+    }))).toEqual({ labels: ['rgb(255, 255, 255)'], hl: ['rgb(255, 210, 63)'], bg: 'rgb(21, 24, 29)' });
+  });
+}

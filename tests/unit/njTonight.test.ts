@@ -56,6 +56,13 @@ describe('njTonightRows', () => {
     expect(rows.map(r => [r.dep.tripId, r.dep.serviceDate])).toEqual([['t2', '20261205'], ['t1', '20261205']]);
   });
 
+  it('finds a trip on tomorrow\'s service day that leaves after midnight', () => {
+    const d = ds({ trips: [{ id: 't8', patternId: 'p1', serviceId: 'd', times: [hm(0, 15), hm(0, 30), hm(0, 45), hm(0, 50)] }] });
+    const rows = njTonightRows(d, drive, at('2026-12-05T23:30:00-05:00'));
+    expect(rows.map(r => [r.dep.tripId, r.dep.serviceDate, new Date(r.dep.departs).toISOString()]))
+      .toEqual([['t8', '20261206', '2026-12-06T05:15:00.000Z']]);
+  });
+
   it('finds trips from yesterday\'s service day that leave after midnight', () => {
     const d = ds({ trips: [{ id: 't5', patternId: 'p1', serviceId: 'd', times: [hm(24, 20), hm(24, 40), hm(25, 0), hm(25, 10)] }] });
     const rows = njTonightRows(d, drive, at('2026-12-05T00:10:00-05:00'));
