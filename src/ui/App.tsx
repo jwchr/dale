@@ -1277,7 +1277,6 @@ interface NjPick { hhmm: string; anchor: number }
 function NjTonightScreen({ ctx, pick, onPick, onDeparture }: { ctx: Ctx; pick: NjPick; onPick: (p: NjPick) => void; onDeparture: (d: Departure, leg: Leg) => void }) {
   const { ds, t, tz, lang, now, stopName } = ctx;
   const n = t.njTonight;
-  // Recompute once a minute, not on every tick.
   const minute = Math.floor(now / 60_000);
   // A chosen leaving time (24-hour "HH:MM" from the time box), or '' for now. The time is pinned to a date when it is
   // picked, so a time earlier than now means tomorrow; once the clock reaches it the box clears and "Now" is pressed again.
@@ -1286,12 +1285,11 @@ function NjTonightScreen({ ctx, pick, onPick, onDeparture }: { ctx: Ctx; pick: N
   const picked = hhmm ? nyNowWallTime(hhmm, anchor, tz) : undefined;
   const isPicked = picked !== undefined && picked > minute * 60_000;
   useEffect(() => { if (hhmm && !isPicked) onPick({ hhmm: '', anchor }); }, [hhmm, isPicked, anchor, onPick]);
-  const start = isPicked ? picked : minute * 60_000;
-  // A chosen time lists buses from that minute on; only "now" keeps a bus that left in the last minute.
-  // The list is rebuilt at the top of each minute with one minute of grace (enough for the whole minute), then held to
-  // exactly one minute against the real clock. More grace could let a departed first stop hide a trip's later terminal stop.
-  const listed = useMemo(() => njTonightRows(ds, NJ_TONIGHT_DRIVE, start, undefined, isPicked ? 0 : 60_000), [ds, start, isPicked]);
-  const all = isPicked ? listed : listed.filter(r => r.dep.departs >= now - 60_000);
+  // A chosen time lists buses from that minute on; only "now" keeps a bus that left in the last minute. "Now" is listed
+  // against the real clock (each 10-second tick), so a departed first stop is dropped before a trip that calls at two
+  // terminal stops is matched to its later one.
+  const from = isPicked ? picked : now;
+  const all = useMemo(() => njTonightRows(ds, NJ_TONIGHT_DRIVE, from, undefined, isPicked ? 0 : 60_000), [ds, from, isPicked]);
   // Lines the rider unticked stay hidden on this phone (owner request, Dec 4, 2026).
   const [hidden, setHidden] = useState<string[]>(() => {
     try { const v = JSON.parse(rawStore?.getItem(NJ_TONIGHT_HIDDEN_KEY) ?? '[]'); return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []; } catch { return []; }
@@ -1341,7 +1339,7 @@ function NjTonightScreen({ ctx, pick, onPick, onDeparture }: { ctx: Ctx; pick: N
           </span>
         </button>
       </li>;
-    })}</ol> : <p>{all.length ? n.noneTicked : start === picked ? n.noneAfter : n.none}</p>}
+    })}</ol> : <p>{all.length ? n.noneTicked : isPicked ? n.noneAfter : n.none}</p>}
     {rows.some(r => r.dep.estimated || r.dropEstimated) && <p className="muted small">{t.estimatedNote}</p>}
     <p className="small nj-tonight-credit">{n.credit}</p>
   </section>;

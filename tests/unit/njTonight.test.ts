@@ -93,7 +93,17 @@ describe('njTonightRows', () => {
   it('carries the estimate flag of the chosen drop-off stop', () => {
     const d = ds({ trips: [{ id: 't7', patternId: 'p1', serviceId: 'd', times: [hm(23, 45), hm(24, 10), hm(24, 30), hm(24, 40)], estimated: [1] }] });
     expect(njTonightRows(d, drive, now).map(r => [r.dropStopId, r.dropEstimated])).toEqual([['mid', true]]);
-    expect(njTonightRows(ds(), drive, now).every(r => !r.dropEstimated)).toBe(true);
+    const published = ds();
+    published.trips = published.trips.map(t => ({ ...t, arrivals: [...t.times] }));
+    expect(njTonightRows(published, drive, now).every(r => !r.dropEstimated)).toBe(true);
+  });
+
+  it('marks the drop-off time as an estimate when NJ Transit publishes no arrival there', () => {
+    const d = ds({ trips: [{ id: 't10', patternId: 'p1', serviceId: 'd', times: [hm(23, 45), hm(24, 10), hm(24, 30), hm(24, 40)],
+      arrivals: [hm(23, 45), null, hm(24, 30), hm(24, 40)] }] });
+    const [row] = njTonightRows(d, drive, now);
+    expect(row).toMatchObject({ dropStopId: 'mid', dropEstimated: true });
+    expect(row!.dropAt - row!.dep.departs).toBe(25 * 60_000);
   });
 
   it('uses the published arrival at the drop stop, not the departure after the bus waits there', () => {
@@ -111,6 +121,12 @@ describe('njTonightRows', () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]!.dep.stopIndex).toBe(0);
     expect(rows[0]!.dropStopId).toBe('target');
+  });
+
+  it('keeps a two-terminal trip from its later terminal stop once the first one has left', () => {
+    const d = ds({ trips: [{ id: 't4', patternId: 'p4', serviceId: 'd', times: [hm(23, 50), hm(23, 55), hm(24, 20)] }] });
+    const rows = njTonightRows(d, drive, at('2026-12-04T23:51:10-05:00'));
+    expect(rows.map(r => [r.dep.tripId, r.dep.stopIndex])).toEqual([['t4', 1]]);
   });
 
   it('returns nothing without a terminal stop', () => {

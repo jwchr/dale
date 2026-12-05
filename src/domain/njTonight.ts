@@ -45,7 +45,9 @@ export function njTonightRows(ds: Dataset, drive: Readonly<Record<string, readon
       const stopId = dep.pattern.stopIds[i]!;
       const d = drive[stopId];
       // Use the published arrival at the drop stop when there is one; trip.times holds departures (after any dwell).
-      const at = (trip && tripArrivalAt(ds, trip, dep.serviceDate, i)) ?? times[i]?.at, est = times[i]?.estimated ?? false;
+      // With no published arrival the departure time stands in (the bus is there by then), labeled as Dale's estimate.
+      const arrival = trip && tripArrivalAt(ds, trip, dep.serviceDate, i);
+      const at = arrival ?? times[i]?.at, est = (times[i]?.estimated ?? false) || arrival === undefined;
       if (!d || at === undefined || dep.pattern.noDropOff?.includes(i)) continue;
       const arrives = at + d[1] * 1000, near = d[0] <= NJ_TONIGHT_NEAR_METERS;
       const better = !row ? true : near !== row.driveMeters <= NJ_TONIGHT_NEAR_METERS ? near

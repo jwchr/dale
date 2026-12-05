@@ -23,9 +23,9 @@ const ds: Dataset = {
     { id: 'away', routeId: 'r165', stopIds: ['pabt', 'far'], directionId: 1, headsign: '165 FAR' },
   ],
   trips: [
-    { id: 'slow', patternId: 'slow', serviceId: 'daily', times: [hm(23, 45), hm(24, 15), hm(24, 20), hm(24, 30)] },
-    { id: 'fast', patternId: 'fast', serviceId: 'daily', times: [hm(23, 50), hm(24, 5), hm(24, 30)] },
-    { id: 'away', patternId: 'away', serviceId: 'daily', times: [hm(23, 41), hm(24, 30)] },
+    { id: 'slow', patternId: 'slow', serviceId: 'daily', times: [hm(23, 45), hm(24, 15), hm(24, 20), hm(24, 30)], arrivals: [hm(23, 45), hm(24, 15), hm(24, 20), hm(24, 30)] },
+    { id: 'fast', patternId: 'fast', serviceId: 'daily', times: [hm(23, 50), hm(24, 5), hm(24, 30)], arrivals: [hm(23, 50), hm(24, 5), hm(24, 30)] },
+    { id: 'away', patternId: 'away', serviceId: 'daily', times: [hm(23, 41), hm(24, 30)], arrivals: [hm(23, 41), hm(24, 30)] },
   ],
   calendars: { daily: { days: [true, true, true, true, true, true, true], start: '20260101', end: '20271231', added: [], removed: [] } },
 };
