@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addToCell, alreadyCounted, arrivalEvents, bucketIndex, dayTypeOf, deriveArrivals, parseConfidenceQuery, summarize, BUCKET_COUNT, MIN_CONFIDENCE_SAMPLES,
+import { addToCell, alreadyCounted, arrivalEvents, bucketIndex, confidenceQueryString, dayTypeOf, deriveArrivals, parseConfidenceQuery, poolCells, summarize, BUCKET_COUNT, MIN_CONFIDENCE_SAMPLES,
   type ArrivalEvent, type ConfidenceCell, type ConfidenceKey } from '../../src/domain/arrivalConfidence';
 import { MIN_HISTORY } from '../../src/domain/etaBacktest';
 import type { VehicleObservation } from '../../src/domain/lock';
@@ -50,8 +50,8 @@ describe('arrival confidence buckets', () => {
     const cell = fill([event(WEEKDAYS[0]!, -700), event(WEEKDAYS[1]!, -30), event(WEEKDAYS[2]!, 0), event(WEEKDAYS[3]!, 240),
       { ...event(WEEKDAYS[4]!, 310), windowSeconds: 30 }, { ...event(WEEKDAYS[5]!, 1260), windowSeconds: 50 }]);
     const answer = summarize(cell, key, 'synthetic');
-    expect(answer.state).toBe('ready');
-    if (answer.state !== 'ready') return;
+    expect(answer).toMatchObject({ state: 'ready', scope: 'trip' });
+    if (answer.state !== 'ready' || answer.scope !== 'trip') return;
     expect(answer.samples).toBe(6);
     expect(answer.oneMinute).toHaveLength(32);
     expect(answer.oneMinute[0]).toEqual({ fromMinute: null, toMinute: -10, count: 1 });
@@ -134,6 +134,76 @@ describe('scheduled match and day type', () => {
   });
 });
 
+describe('same-hour confidence', () => {
+  const overnight = { ...key, schedMinute: 1450 };
+  const exact = fill([event(WEEKDAYS[0]!, 300), { ...event(WEEKDAYS[1]!, -120), windowSeconds: 30 }, event(WEEKDAYS[2]!, 300)]);
+  const neighbor = fill([event(WEEKDAYS[1]!, 120), event(WEEKDAYS[3]!, -120), { ...event(WEEKDAYS[4]!, 300), windowSeconds: 50 }]);
+  const otherStop = fill(WEEKDAYS.map((date) => event(date, 1200)));
+  const empty = { ...otherStop, c: Array<number>(BUCKET_COUNT).fill(0) };
+  const row = { '1450|1': exact, '1470|1': neighbor, '1475|3': otherStop, '1476|11': otherStop, '1480|1': empty, '1485|1': otherStop };
+
+  it('combines buckets, bounds and windows (never records) in either order without mutating either cell', () => {
+    const before = structuredClone(row);
+    const reverse = Object.fromEntries(Object.entries(row).reverse());
+    const pool = poolCells(row, key.stopId)!;
+    expect(poolCells(reverse, key.stopId)).toEqual(pool);
+    expect(row).toEqual(before);
+    expect(pool).toMatchObject({ f: WEEKDAYS[0], l: WEEKDAYS[4], u: [2, 80] });
+    for (const recordField of ['w', 'b', 'e']) expect(pool).not.toHaveProperty(recordField);
+    const expectedBuckets = Array<number>(BUCKET_COUNT).fill(0);
+    expectedBuckets[9] = 2; expectedBuckets[13] = 1; expectedBuckets[16] = 3;
+    expect(pool.c).toEqual(expectedBuckets);
+    expect(poolCells({ '1475|3': otherStop, '1480|1': empty }, '1')).toBeUndefined();
+    const answer = summarize(exact, overnight, 'synthetic', row);
+    expect(answer).toMatchObject({ scope: 'hour', state: 'ready', samples: 6, days: 5, hour: 24,
+      firstServiceDate: '2026-11-02', lastServiceDate: '2026-11-06', uncertainty: { boundedSamples: 2, meanWindowSeconds: 40 } });
+    expect(answer).toEqual(summarize(undefined, overnight, 'synthetic', reverse));
+    for (const privateField of ['worst', 'best', 'earliest', 'trips']) expect(answer).not.toHaveProperty(privateField);
+  });
+
+  it('gives the same pool in either order when separate trips tie on both delay and observed time', () => {
+    const time = at(WEEKDAYS[1]!, '07:00:00');
+    const a = fill([event(WEEKDAYS[1]!, -60, time)]), b = fill([event(WEEKDAYS[1]!, 60, time)]);
+    expect(poolCells({ '430|1': a, '432|1': b }, '1')).toEqual(poolCells({ '432|1': b, '430|1': a }, '1'));
+  });
+
+  it('requires five distinct dates, leaving the exact count if five buses ran on one date or dates overlap', () => {
+    const saturday = { ...key, dayType: 'saturday' as const };
+    const oneDay = fill([event('20261107', 60)]);
+    const fiveTrips = Object.fromEntries([420, 430, 440, 450, 460].map((minute) => [`${minute}|1`, oneDay]));
+    expect(summarize(oneDay, saturday, 'synthetic', fiveTrips)).toEqual(summarize(oneDay, saturday, 'synthetic'));
+    const overlap = fill([event(WEEKDAYS[0]!, 60), event(WEEKDAYS[1]!, 60), event(WEEKDAYS[3]!, 60)]);
+    expect(summarize(exact, overnight, 'synthetic', { ...row, '1470|1': overlap })).toEqual(summarize(exact, overnight, 'synthetic'));
+    expect(summarize(exact, overnight, 'synthetic')).toMatchObject({ state: 'insufficient', samples: 3 });
+  });
+
+  it('uses only the exact trip once it reaches the minimum, and never pools without an opted-in row', () => {
+    const enough = fill(WEEKDAYS.slice(0, 5).map((date) => event(date, 0)));
+    const trip = summarize(enough, overnight, 'synthetic');
+    expect(trip).toMatchObject({ state: 'ready', scope: 'trip', samples: 5 });
+    expect(summarize(enough, overnight, 'synthetic', { ...row, '1450|1': enough })).toEqual(trip);
+    expect(summarize(undefined, overnight, 'synthetic')).toMatchObject({ state: 'insufficient', samples: 0 });
+  });
+
+  it('uses one readiness test: a cell counted ready on its own is never pooled, even if its dates look short', () => {
+    // Defensive (Neon plan review P2-1): addToCell keeps one arrival per date, but a hand-built cell
+    // with 6 arrivals on 3 dates must still be either exact-ready or pooled, never both.
+    const threeDays = fill([event(WEEKDAYS[0]!, 0), event(WEEKDAYS[1]!, 0), event(WEEKDAYS[2]!, 0)]);
+    const first = threeDays.c.findIndex((n) => n > 0);
+    const odd = { ...threeDays, c: threeDays.c.map((n, i) => (i === first ? n + 3 : n)) };
+    const cells = { '1450|1': odd, '1470|1': neighbor };
+    expect(summarize(odd, overnight, 'synthetic', cells)).toMatchObject({ state: 'ready', scope: 'trip', samples: 6 });
+    expect(poolCells(cells, '1')).toEqual({ c: neighbor.c, d: neighbor.d, f: neighbor.f, l: neighbor.l, u: neighbor.u });
+  });
+
+  it('never uses a sibling that independently qualifies, even if it would supply missing days', () => {
+    const readySibling = fill(WEEKDAYS.slice(1, 6).map((date) => event(date, 1200)));
+    const cells = { '1450|1': exact, '1460|1': readySibling };
+    expect(poolCells(cells, '1')).toEqual({ c: exact.c, d: exact.d, f: exact.f, l: exact.l, u: exact.u });
+    expect(summarize(exact, overnight, 'synthetic', cells)).toEqual(summarize(exact, overnight, 'synthetic'));
+  });
+});
+
 describe('arrival confidence query and privacy', () => {
   const q = (s: string) => parseConfidenceQuery(new URLSearchParams(s), ds);
   it('accepts exactly route, stop, dir, sched and day', () => {
@@ -147,22 +217,33 @@ describe('arrival confidence query and privacy', () => {
       'route=165&stop=__proto__&dir=0&sched=07:00&day=weekday'])
       expect(q(bad), bad).toBeUndefined();
   });
+  it('allows only the optional trailing pool=hour, preserving the exact query by default', () => {
+    const query = confidenceQueryString(key);
+    expect(confidenceQueryString(key, true)).toBe(`${query}&pool=hour`);
+    expect(q(`${query}&pool=hour`)).toEqual({ ...key, pool: true });
+    for (const extra of ['pool=trip', 'pool=', 'pool=HOUR', 'pool=hour&pool=hour', 'pool=hour&vehicle=1', 'scope=hour'])
+      expect(q(`${query}&${extra}`), extra).toBeUndefined();
+    expect(q(`pool=hour&${query}`)).toBeUndefined();
+  });
   it('never carries a vehicle id, coordinate or trip id into stored cells or answers', () => {
     const trip = 'T1@20261104', samples: VehicleObservation[] = [];
     for (const date of WEEKDAYS) samples.push(moving(`T1@${date}`, at(date, '06:58:00')), stopped(`T1@${date}`, at(date, '07:03:00'), 0, '1'));
     const { events, continuity } = deriveArrivals(ds, samples);
     const cell = fill(events), answer = summarize(cell, key, 'synthetic');
+    const pooled = summarize(undefined, key, 'synthetic', { '421|1': fill(events.slice(0, 3)), '422|1': fill(events.slice(3)) });
     expect(answer.state).toBe('ready');
-    const text = JSON.stringify([events, cell, answer]);
+    expect(pooled).toMatchObject({ state: 'ready', scope: 'hour' });
+    const text = JSON.stringify([events, cell, answer, pooled]);
     for (const secret of ['SECRET-BUS', '40.9', '-74.05', 'lat', 'lon', 'vehicle', trip, 'T1@']) expect(text).not.toContain(secret);
     expect(JSON.stringify(continuity)).not.toMatch(/SECRET|40\.9|74\.05/);
     const allowed = new Set(['v', 'state', 'samples', 'minimumSamples', 'query', 'route', 'direction', 'stopId', 'scheduled', 'dayType', 'measurement', 'source',
       'firstServiceDate', 'lastServiceDate', 'oneMinute', 'fiveMinute', 'fromMinute', 'toMinute', 'count', 'worst', 'best', 'earliest', 'minutes', 'delaySeconds',
-      'serviceDate', 'arrivedAt', 'uncertainty', 'boundedSamples', 'meanWindowSeconds']);
+      'serviceDate', 'arrivedAt', 'uncertainty', 'boundedSamples', 'meanWindowSeconds', 'scope', 'days', 'hour']);
     const walk = (value: unknown): void => {
       if (Array.isArray(value)) value.forEach(walk);
       else if (value && typeof value === 'object') for (const [k, v] of Object.entries(value)) { expect(allowed.has(k), k).toBe(true); walk(v); }
     };
     walk(answer);
+    walk(pooled);
   });
 });
