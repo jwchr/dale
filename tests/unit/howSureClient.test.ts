@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { addToCell, confidenceKeyFor, historyDeparture, confidenceQueryString, parseConfidenceAnswer, parseConfidenceQuery, summarize,
   type ArrivalEvent, type ConfidenceCell, type ConfidenceKey } from '../../src/domain/arrivalConfidence';
 import { clearArrivalConfidenceCache, loadArrivalConfidence } from '../../src/data/arrivalConfidence';
+import { howSureHourRange } from '../../src/ui/howSureStrings';
+import { demoAnswer } from '../../src/ui/HowSure';
 import { liveDataset as ds } from '../helpers/liveBus';
 
 // Synthetic only: T1 (route 165) at stop "1" at 7:00 AM on weekdays.
@@ -9,7 +11,12 @@ const key: ConfidenceKey = { route: '165', direction: 0, stopId: '1', schedMinut
 const DATES = ['20261102', '20261103', '20261104', '20261105', '20261106', '20261109'];
 const at = (d: string) => Date.parse(`${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6)}T07:00:00-05:00`);
 const ev = (d: string, delay: number): ArrivalEvent => ({ key, serviceDate: d, arrivedAt: at(d) + delay * 1000, delaySeconds: delay });
-const ready = () => summarize(DATES.reduce<ConfidenceCell | undefined>((c, d, i) => addToCell(c, ev(d, i * 90)), undefined), key, 'NJ Transit GTFS-RT G2, measured by Dale');
+const ready = () => summarize(DATES.reduce<ConfidenceCell | undefined>((c, d, i) => addToCell(c, ev(d, i * 90)), undefined), key,
+  'NJ Transit GTFS-RT G2, measured by Dale') as Extract<ReturnType<typeof summarize>, { state: 'ready'; scope?: 'trip' }>;
+const pooledReady = () => {
+  const { worst: _worst, best: _best, earliest: _earliest, ...totals } = ready();
+  return { ...totals, scope: 'hour' as const, days: 5, hour: 7 };
+};
 const dep = () => {
   const trip = ds.trips.find((t) => t.id === 'T1')!, pattern = ds.patterns.find((p) => p.id === trip.patternId)!;
   const route = ds.routes.find((r) => r.id === pattern.routeId)!;
@@ -64,8 +71,30 @@ describe('How sure are we? answer check', () => {
     const low = summarize(undefined, key, 'x');
     expect(parseConfidenceAnswer(low, key)).toEqual(low);
   });
+  it('treats a legacy ready answer as trip scope and preserves the demo shape', () => {
+    const { scope: _scope, ...legacy } = ready();
+    expect(parseConfidenceAnswer(legacy, key)).toEqual({ ...legacy, scope: 'trip' });
+    expect(demoAnswer(key, DATES[0]!, at(DATES[0]!))).not.toHaveProperty('scope');
+  });
+  it('validates hour metadata and copies only known answer fields, including nested fields', () => {
+    const r = pooledReady();
+    const raw = { ...r, extra: true, trips: 2, query: { ...r.query, extra: true },
+      oneMinute: r.oneMinute.map((bucket) => ({ ...bucket, extra: true })),
+      fiveMinute: r.fiveMinute.map((bucket) => ({ ...bucket, extra: true })), uncertainty: { ...r.uncertainty, extra: true } };
+    expect(parseConfidenceAnswer(raw, key)).toEqual(r);
+    expect(parseConfidenceAnswer(r, key)).not.toBe(r);
+    const trip = ready();
+    expect(parseConfidenceAnswer({ ...trip, worst: { ...trip.worst, extra: true } }, key)).toEqual(trip);
+    for (const invalid of [{ scope: 'route' }, { scope: null }, { worst: trip.worst }, { best: trip.best }, { earliest: trip.earliest },
+      { days: 4 }, { days: 5.5 }, { days: r.samples + 1 }, { days: undefined }, { hour: '7' }, { hour: 8 }, { hour: undefined }])
+      expect(parseConfidenceAnswer({ ...r, ...invalid }, key), JSON.stringify(invalid)).toBeUndefined();
+    const low = summarize(undefined, key, 'x');
+    expect(parseConfidenceAnswer({ ...low, query: { ...low.query, extra: true } }, key)).toEqual(low);
+    expect(parseConfidenceAnswer({ ...low, scope: 'hour' }, key)).toBeUndefined();
+    expect(parseConfidenceAnswer({ ...low, scope: 'route' }, key)).toBeUndefined();
+  });
   it('rejects another stop or time, counts that do not add up, and bad records', () => {
-    const r = ready() as Extract<ReturnType<typeof ready>, { state: 'ready' }>;
+    const r = ready();
     expect(parseConfidenceAnswer(r, { ...key, stopId: '3' })).toBeUndefined();
     expect(parseConfidenceAnswer(r, { ...key, schedMinute: 7 * 60 + 1 })).toBeUndefined();
     expect(parseConfidenceAnswer({ ...r, samples: r.samples + 1 }, key)).toBeUndefined();
@@ -80,6 +109,18 @@ describe('How sure are we? answer check', () => {
       expect(parseConfidenceAnswer({ ...r, fiveMinute: moved }, key)).toBeUndefined();
     }
     expect(parseConfidenceAnswer(null, key)).toBeUndefined();
+  });
+});
+
+describe('How sure are we? hour range', () => {
+  it.each([
+    [0, '12 and 1 AM', 'las 12 y la 1 AM'], [1, '1 and 2 AM', 'la 1 y las 2 AM'], [11, '11 AM and 12 PM', 'las 11 AM y las 12 PM'],
+    [12, '12 and 1 PM', 'las 12 y la 1 PM'], [13, '1 and 2 PM', 'la 1 y las 2 PM'], [14, '2 and 3 PM', 'las 2 y las 3 PM'],
+    [23, '11 PM and 12 AM', 'las 11 PM y las 12 AM'], [24, '12 and 1 AM (after midnight)', 'las 12 y la 1 AM (después de la medianoche)'],
+    [25, '1 and 2 AM (after midnight)', 'la 1 y las 2 AM (después de la medianoche)'],
+  ])('formats service hour %i on a 12-hour clock in both languages', (hour, en, es) => {
+    expect(howSureHourRange(hour, 'en')).toBe(en);
+    expect(howSureHourRange(hour, 'es')).toBe(es);
   });
 });
 
@@ -101,5 +142,16 @@ describe('How sure are we? fetch', () => {
     expect(fetchMock).toHaveBeenCalledTimes(4);
     expect(fetchMock.mock.calls[3]![0]).toBe(`${api}/v1/arrival-confidence?route=165&stop=1&dir=0&sched=07%3A00&day=weekday`);
     expect(fetchMock.mock.calls[3]![1]).toMatchObject({ credentials: 'omit' });
+  });
+  it('keeps the opted-in response in a separate cache entry from the exact request', async () => {
+    const trip = ready(), hour = pooledReady();
+    const fetchMock = vi.fn().mockResolvedValueOnce(Response.json(trip)).mockResolvedValueOnce(Response.json(hour));
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await loadArrivalConfidence(api, key, 1000)).toMatchObject({ answer: trip });
+    expect(await loadArrivalConfidence(api, key, 1000, true)).toMatchObject({ answer: hour });
+    expect(await loadArrivalConfidence(api, key, 1001)).toMatchObject({ answer: trip });
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      `${api}/v1/arrival-confidence?${confidenceQueryString(key)}`, `${api}/v1/arrival-confidence?${confidenceQueryString(key)}&pool=hour`,
+    ]);
   });
 });

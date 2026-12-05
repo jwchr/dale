@@ -3,12 +3,12 @@ import { A_LIMIT } from '../../worker/history-archive';
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { gzipSync } from 'node:zlib';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ArrivalConfidence, FOLD_MS } from '../../worker/arrival-confidence';
 import { ArrivalBackfill, parseBackfillLease, type ArchiveReader } from '../../worker/arrival-backfill';
 import { HistoryJournal, type HistoryStorage } from '../../worker/history-journal';
 import { createFeedClass, createRouter } from '../../worker/service';
-import type { ConfidenceKey } from '../../src/domain/arrivalConfidence';
+import { addToCell, cellId, rowId, type ConfidenceCell, type ConfidenceKey } from '../../src/domain/arrivalConfidence';
 import { liveDataset as ds, NOW } from '../helpers/liveBus';
 
 // Synthetic batches only: invented trips, a fake vehicle id and fake coordinates that must never reach any output.
@@ -48,6 +48,20 @@ const morning = (db: DatabaseSync, date: string, late = '07:03') => {
   insert(db, at(date, late), [record(`T1@${date}`, at(date, late), [0, '1'])]);
 };
 const PRIVATE = /SECRET|40\.91|74\.05|T1@|vehicle|"lat"|"lon"|tripInstance|v1\/20/;
+
+function seedPool(db: DatabaseSync) {
+  const makeCell = (k: ConfidenceKey, dates: string[]) => dates.reduce<ConfidenceCell | undefined>((cell, serviceDate) =>
+    addToCell(cell, { key: k, serviceDate, arrivedAt: at(serviceDate, '07:03') + (k.schedMinute - key.schedMinute) * 60_000, delaySeconds: 180 }), undefined)!;
+  const neighbor = { ...key, schedMinute: 435 }, otherStop = { ...neighbor, stopId: '3' };
+  const readySibling = { ...key, schedMinute: 450 };
+  const cells = { [cellId(key)]: makeCell(key, WEEKDAYS.slice(0, 3)), [cellId(neighbor)]: makeCell(neighbor, WEEKDAYS.slice(2, 5)),
+    [cellId(otherStop)]: makeCell(otherStop, WEEKDAYS), [cellId(readySibling)]: makeCell(readySibling, WEEKDAYS) };
+  const { route, direction, dayType, hour } = rowId(key);
+  const insert = db.prepare('INSERT INTO dale_arrival_rows(route,direction,day_type,hour,body) VALUES(?,?,?,?,?)');
+  insert.run(route, direction, dayType, hour, JSON.stringify({ v: 1, cells }));
+  const outsideHour = { ...key, schedMinute: 480 };
+  insert.run(route, direction, dayType, hour + 1, JSON.stringify({ v: 1, cells: { [cellId(outsideHour)]: makeCell(outsideHour, WEEKDAYS) } }));
+}
 
 describe('live fold inside the collector', () => {
   it('folds private hot batches into aggregates, seeds on the first retained minutes and counts a date once', () => {
@@ -126,6 +140,16 @@ describe('live fold inside the collector', () => {
 
 describe('public arrival confidence endpoint', () => {
   const query = 'route=165&stop=1&dir=0&sched=07:00&day=weekday';
+  it('answers from exactly one row and performs no write with or without pooling', () => {
+    const h = harness();
+    seedPool(h.db);
+    const sql = vi.spyOn(h.storage.sql, 'exec');
+    expect(h.confidence.answer(key)).toMatchObject({ state: 'insufficient', samples: 3 });
+    expect(h.confidence.answer(key, true)).toMatchObject({ state: 'ready', scope: 'hour', hour: 7, samples: 6, days: 5 });
+    expect(sql.mock.calls).toEqual(Array.from({ length: 2 }, () => [
+      'SELECT body FROM dale_arrival_rows WHERE route=? AND direction=? AND day_type=? AND hour=?', '165', 0, 'weekday', 7,
+    ]));
+  });
   it('the router refuses bad input without waking the Durable Object, and caches only a good answer', async () => {
     const router = createRouter(ds);
     let forwarded = 0, status = 200;
@@ -134,7 +158,7 @@ describe('public arrival confidence endpoint', () => {
     expect(off.status).toBe(404);
     expect(forwarded).toBe(0);
     const get = (q: string) => router.fetch(new Request(`https://worker.test/v1/arrival-confidence?${q}`), env as never);
-    for (const bad of ['', 'route=165', `${query}&vehicle=1`, query.replace('07:00', '7am'), query.replace('stop=1', 'stop=9'), `${query}&pad=${'x'.repeat(600)}`]) {
+    for (const bad of ['', 'route=165', `${query}&vehicle=1`, `${query}&pool=trip`, query.replace('07:00', '7am'), query.replace('stop=1', 'stop=9'), `${query}&pad=${'x'.repeat(600)}`]) {
       const response = await get(bad);
       expect(response.status, bad).toBe(400);
       expect(response.headers.get('cache-control')).toBe('no-store');
@@ -173,6 +197,19 @@ describe('public arrival confidence endpoint', () => {
     expect(await answer.json()).toEqual({ v: 1, state: 'insufficient', samples: 0, minimumSamples: 5,
       query: { route: '165', direction: 0, stopId: '1', scheduled: '07:00', dayType: 'weekday' } });
     expect((await object.fetch(new Request('https://do.test/v1/arrival-confidence?route=165'))).status).toBe(400);
+    seedPool(db);
+    const router = createRouter(ds);
+    const env = { ARRIVAL_CONFIDENCE: 'public', FEED: { idFromName: () => 'one', get: () => object } };
+    const sql = vi.spyOn(storage.sql, 'exec');
+    const exact = await router.fetch(new Request(`https://worker.test/v1/arrival-confidence?${query}`), env as never);
+    const pooled = await router.fetch(new Request(`https://worker.test/v1/arrival-confidence?${query}&pool=hour`), env as never);
+    expect(await exact.json()).toMatchObject({ state: 'insufficient', samples: 3 });
+    expect(pooled.status).toBe(200);
+    const pooledBody = await pooled.text();
+    expect(JSON.parse(pooledBody)).toMatchObject({ state: 'ready', scope: 'hour', hour: 7, samples: 6, days: 5 });
+    expect(pooledBody).not.toMatch(/"(?:worst|best|earliest|trips|arrivedAt)"/);
+    expect(pooledBody).not.toMatch(PRIVATE);
+    expect(sql.mock.calls.map(([q]) => q)).toEqual(Array(2).fill('SELECT body FROM dale_arrival_rows WHERE route=? AND direction=? AND day_type=? AND hour=?'));
     const health = await (await object.fetch(new Request('https://do.test/v1/collection'))).json() as { arrivalConfidence: Record<string, unknown> };
     expect(health.arrivalConfidence).toMatchObject({ available: true, minimumSamples: 5, backfill: { configured: false } });
     expect(health.arrivalConfidence).not.toHaveProperty('continuity');

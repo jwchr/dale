@@ -1,24 +1,27 @@
 import { routeNumber, routeHeadsign } from '../domain/routeDisplay';
 import { useEffect, useMemo, useState } from 'react';
-import { BUCKET_COUNT, CONFIDENCE_MEASUREMENT, confidenceKeyFor, historyDeparture, summarize, type ConfidenceAnswer, type ConfidenceBucket, type ConfidenceKey } from '../domain/arrivalConfidence';
+import { BUCKET_COUNT, CONFIDENCE_MEASUREMENT, confidenceKeyFor, historyDeparture, summarize, type ConfidenceAnswer, type ConfidenceBucket, type ConfidenceKey, type ConfidenceRecord } from '../domain/arrivalConfidence';
 import { addDays, formatTime12 } from '../domain/time';
 import type { Dataset, Departure } from '../domain/types';
 import { loadArrivalConfidence, type ConfidenceResult } from '../data/arrivalConfidence';
-import { howSureStrings, type HowSureStrings } from './howSureStrings';
+import { howSureHourRange, howSureStrings, type HowSureStrings } from './howSureStrings';
 import { strings, type Lang } from './i18n';
 
 type Ready = Extract<ConfidenceAnswer, { state: 'ready' }>;
+type TripReady = Extract<Ready, { scope?: 'trip' }>;
 type View = { state: 'loading' } | { state: 'none' } | ConfidenceResult | { state: 'demo'; answer: Ready };
+const HOUR_POOL = import.meta.env.VITE_HOUR_POOL === '1';
 
 /** A labeled sample for demo data only: real summarize() shape, fictional dates and counts (meta.demo). */
-export function demoAnswer(key: ConfidenceKey, serviceDate: string, departs: number): Ready {
+export function demoAnswer(key: ConfidenceKey, serviceDate: string, departs: number): TripReady {
   const c = new Array<number>(BUCKET_COUNT).fill(0);
   [[11, 9], [12, 16], [13, 18], [14, 13], [15, 12], [16, 8], [17, 7], [18, 5], [19, 4], [20, 3], [21, 2], [22, 1], [24, 1], [31, 1]]
     .forEach(([i, n]) => { c[i!] = n!; });
   const first = addDays(serviceDate, -120), late = addDays(serviceDate, -38), best = addDays(serviceDate, -79);
   const answer = summarize({ c, d: '', f: first, l: addDays(serviceDate, -1), w: [20 * 60, late, departs + 20 * 60_000],
     b: [0, best, departs], e: [-60, addDays(serviceDate, -55), departs - 60_000], u: [0, 0] }, key, 'Demo sample');
-  return answer as Ready;
+  const { scope: _scope, ...demo } = answer as TripReady;
+  return demo;
 }
 
 const fmtDate = (iso: string, lang: Lang) => {
@@ -43,7 +46,7 @@ export function HowSure({ ds, dep: boarding, lang, api, toStopId, place }: Props
     if (!api) { setView({ state: 'off' }); return; }
     let alive = true;
     setView({ state: 'loading' });
-    void loadArrivalConfidence(api, key).then((r) => { if (alive) setView(r); });
+    void loadArrivalConfidence(api, key, undefined, HOUR_POOL).then((r) => { if (alive) setView(r); });
     return () => { alive = false; };
     // keyText stands for key; the departure's time is part of it.
   }, [keyText, ds.meta.demo, api, dep.serviceDate, dep.departs]);
@@ -82,7 +85,7 @@ interface ReadyProps { a: Ready; s: HowSureStrings; lang: Lang; dep: Departure; 
 function ReadyView({ a, s, lang, dep, clock, demo, size, setSize }: ReadyProps) {
   const at = (minute: number) => dep.departs + minute * 60_000;
   // GPS-derived history is estimated, never labelled as an exact arrival (Codex review on #383).
-  const actual = a.measurement === CONFIDENCE_MEASUREMENT ? s.actualGps : s.actual;
+  const arrivalLabel = a.scope === 'hour' ? s.expected : a.measurement === CONFIDENCE_MEASUREMENT ? s.actualGps : s.actual;
   const pct = (n: number) => Math.round((n / a.samples) * 100);
   const five = a.fiveMinute, top = five.reduce((m, b) => (b.count > m.count ? b : m), five[0]!);
   // Five-minute view: the windows that hold arrivals, never trimming one that does. One-minute view scrolls.
@@ -104,11 +107,13 @@ function ReadyView({ a, s, lang, dep, clock, demo, size, setSize }: ReadyProps) 
   const max = Math.max(...rows.map((b) => b.count), 1);
   const lastRow = rows[rows.length - 1]!;
   const days = s.days[a.query.dayType];
-  const record = (r: Ready['worst']) => r.minutes > 0 ? s.late(r.minutes) : r.minutes < 0 ? s.early(-r.minutes) : s.onTime;
+  const buses = s.buses[a.query.dayType];
+  const record = (r: ConfidenceRecord) => r.minutes > 0 ? s.late(r.minutes) : r.minutes < 0 ? s.early(-r.minutes) : s.onTime;
   const fictional = demo ? ` · ${s.fictional}` : '';
   return <>
     <p className="how-sure-lead">{s.mostOften(full(top))}</p>
-    <p className="how-sure-help">{s.share(pct(top.count), a.samples, days)}</p>
+    {a.scope === 'hour' && <p className="how-sure-help">{s.pooled(a.samples, buses, howSureHourRange(a.hour, lang))}</p>}
+    <p className="how-sure-help">{s.share(pct(top.count), a.samples, a.scope === 'hour' ? buses : days)}</p>
     <div className="how-sure-when">
       <div>
         <h3>{s.when}</h3>
@@ -120,8 +125,8 @@ function ReadyView({ a, s, lang, dep, clock, demo, size, setSize }: ReadyProps) 
         <button type="button" aria-pressed={size === 5} onClick={() => setSize(5)}>{s.fiveMin}</button>
       </div>
     </div>
-    <div className="how-sure-cols small" aria-hidden="true"><span>{actual}{shared ? ` · ${shared}` : ''}</span><span>{s.tripsShare}</span></div>
-    <ol className={`how-sure-bars${size === 1 ? ' scroll' : ''}`} tabIndex={size === 1 ? 0 : undefined} aria-label={actual}>
+    <div className="how-sure-cols small" aria-hidden="true"><span>{arrivalLabel}{shared ? ` · ${shared}` : ''}</span><span>{s.tripsShare}</span></div>
+    <ol className={`how-sure-bars${size === 1 ? ' scroll' : ''}`} tabIndex={size === 1 ? 0 : undefined} aria-label={arrivalLabel}>
       {rows.map((b) => <li key={`${b.fromMinute}-${b.toMinute}`}>
         <span className="how-sure-time"><span aria-hidden="true">{label(b)}</span><span className="sr-only">{full(b)}</span></span>
         <span className="how-sure-track" aria-hidden="true"><span style={{ width: `${(b.count / max) * 100}%` }} /></span>
@@ -129,7 +134,7 @@ function ReadyView({ a, s, lang, dep, clock, demo, size, setSize }: ReadyProps) 
       </li>)}
     </ol>
     {size === 1 && <p className="muted small">{s.scrollNote(full(lastRow))}</p>}
-    <div className="how-sure-records">
+    {a.scope !== 'hour' && <div className="how-sure-records">
       <div className="row-between"><span className="how-sure-cap">{s.recordBook}</span>{demo && <span className="how-sure-cap">{s.demoNote}</span>}</div>
       <div className="how-sure-record-grid">
         <div><p className="small">{s.worst}</p><p className="how-sure-worst"><strong>{record(a.worst)}</strong> <span className="clock">({clock(a.worst.arrivedAt)})</span></p>
@@ -137,7 +142,7 @@ function ReadyView({ a, s, lang, dep, clock, demo, size, setSize }: ReadyProps) 
         <div><p className="small">{s.best}</p><p className="how-sure-best"><strong>{record(a.best)}</strong> <span className="clock">({clock(a.best.arrivedAt)})</span></p>
           <p className="muted small">{fmtDate(a.best.serviceDate, lang)}{fictional}</p></div>
       </div>
-    </div>
+    </div>}
     <p className="muted small how-sure-source">{demo ? s.demoNote : s.source} · {s.measured(fmtDate(a.firstServiceDate, lang), fmtDate(a.lastServiceDate, lang), days)}</p>
   </>;
 }

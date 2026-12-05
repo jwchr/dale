@@ -261,6 +261,9 @@ for (const lang of ['en', 'es'] as const) test(`Routes & stops: the saved stop, 
   await page.getByRole('navigation', { name: t.dash.tabs.label }).getByRole('button', { name: t.dash.tabs.routes, exact: true }).click();
   const card = page.locator('.routes-stop');
   await expect(card.getByRole('heading', { level: 2 })).toHaveText(/Port Authority/);
+  // Port Authority is where these trips start, so the buses depart from it (Jeff, Dec 5).
+  await expect(card.getByRole('heading', { level: 3, name: t.dash.nextDepartures, exact: true })).toBeVisible();
+  await expect(card.getByRole('heading', { name: t.dash.nextArrivals, exact: true })).toHaveCount(0);
   await expect(page.getByRole('group', { name: t.dash.direction })).toBeVisible();
   // Every route the printed timetable runs from this stop to the saved one, counted, never guessed.
   const filter = card.getByRole('combobox', { name: r.filter });

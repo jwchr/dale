@@ -1,4 +1,19 @@
 import type { ServiceDayType } from '../domain/arrivalConfidence';
+import type { Lang } from './i18n';
+
+export function howSureHourRange(hour: number, lang: Lang): string {
+  const start = hour % 24, end = (hour + 1) % 24;
+  const period = (h: number) => h < 12 ? 'AM' : 'PM';
+  const label = (h: number) => {
+    const n = h % 12 || 12;
+    return lang === 'es' ? `${n === 1 ? 'la' : 'las'} ${n}` : String(n);
+  };
+  const first = `${label(start)}${period(start) === period(end) ? '' : ` ${period(start)}`}`;
+  // Hours 24 and up are the service day's buses after midnight, on the next calendar day (CodeRabbit, #414):
+  // "Saturday buses ... between 12 and 1 AM" must not read as early Saturday morning.
+  const late = hour >= 24 ? (lang === 'es' ? ' (después de la medianoche)' : ' (after midnight)') : '';
+  return `${first}${lang === 'es' ? ' y ' : ' and '}${label(end)} ${period(end)}${late}`;
+}
 
 type Days = Record<ServiceDayType, string>;
 const en = {
@@ -16,10 +31,11 @@ const en = {
   notMeasuredHelp: 'Only NJ Transit\'s own scheduled times on the 163, 164 and 165 (local and Turnpike Exp) are measured.',
   mostOften: (range: string) => `Most often ${range.replace(/\.$/, '')}.`,
   share: (pct: number, n: number, days: string) => `${pct}% of ${n} ${days}.`,
+  pooled: (n: number, buses: string, range: string) => `Based on ${n} ${buses} scheduled at this stop between ${range}.`,
   when: 'When does it actually arrive?',
   scheduledFor: 'Scheduled for',
   oneMin: '1 min', fiveMin: '5 min', bucketSize: 'Group arrivals by',
-  actual: 'Actual arrival', tripsShare: 'Trips / share',
+  actual: 'Actual arrival', expected: 'Expected arrival', tripsShare: 'Trips / share',
   actualGps: 'Arrival (mostly GPS estimates)',
   trips: (n: number) => (n === 1 ? '1 trip' : `${n} trips`),
   before: (time: string) => `before ${time}`,
@@ -33,6 +49,7 @@ const en = {
   explain: 'We look at past arrivals for this route, stop, time of day and type of day. An arrival is the first time NJ Transit\'s own GPS reports the bus stopped at this stop. These are past patterns, not a promise: the data may be incomplete or late.',
   explainGps: 'We look at past arrivals for this route, stop, time of day and type of day. NJ Transit rarely reports a bus stopped at a stop, so most arrivals here are estimated from the bus\'s own GPS positions and can be off by a minute or two. These are past patterns, not a promise: the data may be incomplete or late.',
   days: { weekday: 'weekdays', saturday: 'Saturdays', sunday: 'Sundays and holidays' } satisfies Days,
+  buses: { weekday: 'weekday buses', saturday: 'Saturday buses', sunday: 'Sunday and holiday buses' } satisfies Days,
 };
 const es: typeof en = {
   title: '¿Qué tan seguros estamos?',
@@ -49,10 +66,11 @@ const es: typeof en = {
   notMeasuredHelp: 'Solo se miden los horarios propios de NJ Transit en las rutas 163, 164 y 165 (local y Turnpike Exp).',
   mostOften: (range) => `Casi siempre ${range.replace(/\.$/, '')}.`,
   share: (pct, n, days) => `${pct}% de ${n} ${days}.`,
+  pooled: (n, buses, range) => `Según ${n} ${buses} programados en esta parada entre ${range}.`,
   when: '¿Cuándo llega de verdad?',
   scheduledFor: 'Programado para las',
   oneMin: '1 min', fiveMin: '5 min', bucketSize: 'Agrupar llegadas por',
-  actual: 'Llegada real', tripsShare: 'Viajes / parte',
+  actual: 'Llegada real', expected: 'Llegada esperada', tripsShare: 'Viajes / parte',
   actualGps: 'Llegada (casi siempre estimada por GPS)',
   trips: (n) => (n === 1 ? '1 viaje' : `${n} viajes`),
   before: (time) => `antes de ${time}`,
@@ -66,6 +84,7 @@ const es: typeof en = {
   explain: 'Miramos llegadas pasadas para esta ruta, parada, hora del día y tipo de día. Una llegada es la primera vez que el GPS de NJ Transit reporta el autobús detenido en esta parada. Son patrones pasados, no una promesa: los datos pueden estar incompletos o atrasados.',
   explainGps: 'Miramos llegadas pasadas para esta ruta, parada, hora del día y tipo de día. NJ Transit casi nunca reporta un autobús detenido en una parada, así que la mayoría de estas llegadas se estiman con las posiciones GPS del propio autobús y pueden variar uno o dos minutos. Son patrones pasados, no una promesa: los datos pueden estar incompletos o atrasados.',
   days: { weekday: 'días laborables', saturday: 'sábados', sunday: 'domingos y feriados' },
+  buses: { weekday: 'autobuses de lunes a viernes', saturday: 'autobuses de sábado', sunday: 'autobuses de domingo y feriados' },
 };
 export const howSureStrings = { en, es };
 export type HowSureStrings = typeof en;

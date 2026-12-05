@@ -187,6 +187,51 @@ export function deriveArrivals(ds: Dataset, samples: readonly VehicleObservation
 
 const better = (a: RecordTuple, b: RecordTuple, score: (t: RecordTuple) => number) =>
   score(a) < score(b) || (score(a) === score(b) && a[2] < b[2]);
+const worstScore = (t: RecordTuple) => -t[0];
+const bestScore = (t: RecordTuple) => Math.abs(t[0]);
+const earliestScore = (t: RecordTuple) => t[0];
+const sampleCount = (cell: PooledCell) => cell.c.reduce((sum, count) => sum + count, 0);
+
+function unionDays(a: string, b: string): string {
+  let union = '';
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    union += (parseInt(a[i] ?? '0', 16) | parseInt(b[i] ?? '0', 16)).toString(16);
+  }
+  return union;
+}
+
+function countDays(bitmap: string): number {
+  let days = 0;
+  for (const digit of bitmap) {
+    for (let bits = parseInt(digit, 16); bits; bits &= bits - 1) days++;
+  }
+  return days;
+}
+
+/** Counts without the per-trip records: a pooled answer shows totals only, so records are never combined. */
+export type PooledCell = Omit<ConfidenceCell, 'w' | 'b' | 'e'>;
+/** Combine short cells at one stop. Each stored cell counts at most one arrival per service day. */
+export function poolCells(cells: Record<string, ConfidenceCell>, stopId: string): PooledCell | undefined {
+  const suffix = `|${stopId}`;
+  let pooled: PooledCell | undefined;
+  for (const [id, cell] of Object.entries(cells)) {
+    if (!id.endsWith(suffix)) continue;
+    const samples = sampleCount(cell);
+    if (samples === 0 || samples >= MIN_CONFIDENCE_SAMPLES) continue;
+    if (!pooled) {
+      pooled = { c: [...cell.c], d: cell.d, f: cell.f, l: cell.l, u: [...cell.u] };
+      continue;
+    }
+    for (let i = 0; i < BUCKET_COUNT; i++) pooled.c[i] = pooled.c[i]! + cell.c[i]!;
+    pooled.d = unionDays(pooled.d, cell.d);
+    if (cell.f < pooled.f) pooled.f = cell.f;
+    if (cell.l > pooled.l) pooled.l = cell.l;
+    pooled.u[0] += cell.u[0];
+    pooled.u[1] += cell.u[1];
+  }
+  return pooled;
+}
+
 /** Has this cell already counted this service date? The same arrival seen twice, or replayed, counts once. */
 export function alreadyCounted(cell: ConfidenceCell | undefined, serviceDate: string) {
   return !!cell && hasDay(cell.d, dayIndex(serviceDate));
@@ -201,9 +246,9 @@ export function addToCell(cell: ConfidenceCell | undefined, e: ArrivalEvent): Co
   next.d = withDay(next.d, dayIndex(e.serviceDate));
   if (e.serviceDate < next.f) next.f = e.serviceDate;
   if (e.serviceDate > next.l) next.l = e.serviceDate;
-  if (better(record, next.w, (t) => -t[0])) next.w = record;
-  if (better(record, next.b, (t) => Math.abs(t[0]))) next.b = record;
-  if (better(record, next.e, (t) => t[0])) next.e = record;
+  if (better(record, next.w, worstScore)) next.w = record;
+  if (better(record, next.b, bestScore)) next.b = record;
+  if (better(record, next.e, earliestScore)) next.e = record;
   if (e.windowSeconds !== undefined) next.u = [next.u[0] + 1, next.u[1] + e.windowSeconds];
   return next;
 }
@@ -211,12 +256,15 @@ export function addToCell(cell: ConfidenceCell | undefined, e: ArrivalEvent): Co
 export interface ConfidenceBucket { fromMinute: number | null; toMinute: number | null; count: number }
 export interface ConfidenceRecord { minutes: number; delaySeconds: number; serviceDate: string; arrivedAt: number }
 export interface ConfidenceQueryEcho { route: string; direction: 0 | 1; stopId: string; scheduled: string; dayType: ServiceDayType }
+type PooledScope = { scope: 'hour'; days: number; hour: number };
+interface ReadyConfidence {
+  v: 1; state: 'ready'; samples: number; minimumSamples: number; query: ConfidenceQueryEcho; measurement: ConfidenceMeasurement;
+  source: string; firstServiceDate: string; lastServiceDate: string; oneMinute: ConfidenceBucket[]; fiveMinute: ConfidenceBucket[];
+  uncertainty: { boundedSamples: number; meanWindowSeconds: number | null };
+}
 export type ConfidenceAnswer =
   | { v: 1; state: 'insufficient'; samples: number; minimumSamples: number; query: ConfidenceQueryEcho }
-  | { v: 1; state: 'ready'; samples: number; minimumSamples: number; query: ConfidenceQueryEcho; measurement: ConfidenceMeasurement;
-    source: string; firstServiceDate: string; lastServiceDate: string; oneMinute: ConfidenceBucket[]; fiveMinute: ConfidenceBucket[];
-    worst: ConfidenceRecord; best: ConfidenceRecord; earliest: ConfidenceRecord;
-    uncertainty: { boundedSamples: number; meanWindowSeconds: number | null } };
+  | ReadyConfidence & ({ scope?: 'trip'; worst: ConfidenceRecord; best: ConfidenceRecord; earliest: ConfidenceRecord } | PooledScope);
 
 const hhmm = (minute: number) => `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
 const isoDate = (ymd: string) => `${ymd.slice(0, 4)}-${ymd.slice(4, 6)}-${ymd.slice(6, 8)}`;
@@ -224,10 +272,18 @@ const record = ([delaySeconds, serviceDate, arrivedAt]: RecordTuple): Confidence
   ({ minutes: Math.trunc(delaySeconds / 60), delaySeconds, serviceDate: isoDate(serviceDate), arrivedAt });
 
 /** The public answer: aggregate counts only, or "insufficient" below the minimum evidence. */
-export function summarize(cell: ConfidenceCell | undefined, key: ConfidenceKey, source: string): ConfidenceAnswer {
-  const query: ConfidenceQueryEcho = { route: key.route, direction: key.direction, stopId: key.stopId, scheduled: hhmm(key.schedMinute), dayType: key.dayType };
-  const samples = cell ? cell.c.reduce((a, b) => a + b, 0) : 0;
-  if (!cell || samples < MIN_CONFIDENCE_SAMPLES) return { v: 1, state: 'insufficient', samples, minimumSamples: MIN_CONFIDENCE_SAMPLES, query };
+export function summarize(cell: ConfidenceCell | undefined, key: ConfidenceKey, source: string, row?: Record<string, ConfidenceCell>): ConfidenceAnswer {
+  const query = confidenceKeyEcho(key);
+  const samples = cell ? sampleCount(cell) : 0;
+  if (cell && samples >= MIN_CONFIDENCE_SAMPLES)
+    return { ...readyAnswer(cell, samples, query, source), scope: 'trip', worst: record(cell.w), best: record(cell.b), earliest: record(cell.e) };
+  const pooled = row && poolCells(row, key.stopId);
+  const days = pooled ? countDays(pooled.d) : 0;
+  if (!pooled || days < MIN_CONFIDENCE_SAMPLES) return { v: 1, state: 'insufficient', samples, minimumSamples: MIN_CONFIDENCE_SAMPLES, query };
+  return { ...readyAnswer(pooled, sampleCount(pooled), query, source), scope: 'hour', days, hour: rowId(key).hour };
+}
+
+function readyAnswer(cell: PooledCell, samples: number, query: ConfidenceQueryEcho, source: string): ReadyConfidence {
   const oneMinute = cell.c.map((count, i): ConfidenceBucket => ({
     fromMinute: i === 0 ? null : EARLY_LIMIT_MINUTES + i - 1, toMinute: i === BUCKET_COUNT - 1 ? null : EARLY_LIMIT_MINUTES + i, count }));
   const fiveMinute: ConfidenceBucket[] = [oneMinute[0]!];
@@ -236,22 +292,22 @@ export function summarize(cell: ConfidenceCell | undefined, key: ConfidenceKey, 
   fiveMinute.push(oneMinute[BUCKET_COUNT - 1]!);
   return { v: 1, state: 'ready', samples, minimumSamples: MIN_CONFIDENCE_SAMPLES, query, measurement: CONFIDENCE_MEASUREMENT, source,
     firstServiceDate: isoDate(cell.f), lastServiceDate: isoDate(cell.l), oneMinute, fiveMinute,
-    worst: record(cell.w), best: record(cell.b), earliest: record(cell.e),
     uncertainty: { boundedSamples: cell.u[0], meanWindowSeconds: cell.u[0] ? Math.round(cell.u[1] / cell.u[0]) : null } };
 }
 
 const QUERY_KEYS = ['route', 'stop', 'dir', 'sched', 'day'];
-/** Strict endpoint input: exactly route, stop, dir, sched (HH:MM of the service day) and day, each once. */
-export function parseConfidenceQuery(params: URLSearchParams, ds: Dataset): ConfidenceKey | undefined {
+/** Strict endpoint input: the five key fields, each once, with optional trailing pool=hour. */
+export function parseConfidenceQuery(params: URLSearchParams, ds: Dataset): (ConfidenceKey & { pool?: true }) | undefined {
   const keys = [...params.keys()];
-  if (keys.length !== QUERY_KEYS.length || !QUERY_KEYS.every((k) => params.getAll(k).length === 1)) return;
+  const pool = keys.length === QUERY_KEYS.length + 1 && keys.at(-1) === 'pool' && params.get('pool') === 'hour';
+  if ((!pool && keys.length !== QUERY_KEYS.length) || !QUERY_KEYS.every((k) => params.getAll(k).length === 1)) return;
   const route = params.get('route')!, stopId = params.get('stop')!, dir = params.get('dir')!, sched = params.get('sched')!, day = params.get('day')!;
   const time = /^([0-4][0-9]):([0-5][0-9])$/.exec(sched);
   if (!onCorridorLine(route) || (dir !== '0' && dir !== '1') || !time || Number(time[1]) >= 48
     || !(DAY_TYPES as readonly string[]).includes(day) || !/^[A-Za-z0-9_.:-]{1,64}$/.test(stopId)) return;
   const direction = Number(dir) as 0 | 1, routeIds = new Set(ds.routes.filter((r) => r.shortName === route).map((r) => r.id));
   if (!ds.patterns.some((p) => routeIds.has(p.routeId) && p.directionId === direction && p.stopIds.includes(stopId))) return;
-  return { route, direction, stopId, schedMinute: Number(time[1]) * 60 + Number(time[2]), dayType: day as ServiceDayType };
+  return { route, direction, stopId, schedMinute: Number(time[1]) * 60 + Number(time[2]), dayType: day as ServiceDayType, ...(pool ? { pool: true } : {}) };
 }
 
 /**
@@ -279,8 +335,9 @@ export function historyDeparture<D extends Pick<Departure, 'tripId' | 'serviceDa
 }
 
 /** The endpoint's query string for a key, in the parameter order `parseConfidenceQuery` accepts. */
-export const confidenceQueryString = (key: ConfidenceKey) =>
-  new URLSearchParams({ route: key.route, stop: key.stopId, dir: String(key.direction), sched: hhmm(key.schedMinute), day: key.dayType }).toString();
+export const confidenceQueryString = (key: ConfidenceKey, pool = false) =>
+  new URLSearchParams({ route: key.route, stop: key.stopId, dir: String(key.direction), sched: hhmm(key.schedMinute), day: key.dayType,
+    ...(pool ? { pool: 'hour' } : {}) }).toString();
 
 const isInt = (v: unknown, min: number, max: number): v is number => Number.isSafeInteger(v) && (v as number) >= min && (v as number) <= max;
 const isDate = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && validServiceDate(v.replaceAll('-', ''));
@@ -291,6 +348,8 @@ const isRecord = (v: unknown): v is ConfidenceRecord => {
 };
 const bucketsMatch = (list: unknown, expected: readonly ConfidenceBucket[]) => Array.isArray(list) && list.length === expected.length
   && list.every((b: ConfidenceBucket, i) => !!b && b.fromMinute === expected[i]!.fromMinute && b.toMinute === expected[i]!.toMinute && isInt(b.count, 0, 1e6));
+const confidenceKeyEcho = (key: ConfidenceKey): ConfidenceQueryEcho =>
+  ({ route: key.route, direction: key.direction, stopId: key.stopId, scheduled: hhmm(key.schedMinute), dayType: key.dayType });
 // The bucket edges every valid answer has, taken from summarize() itself so the two never drift apart.
 const BUCKET_SHAPE = (() => {
   const shape = summarize({ c: new Array<number>(BUCKET_COUNT).fill(1), d: '', f: '20260101', l: '20260101', w: [0, '20260101', 0], b: [0, '20260101', 0], e: [0, '20260101', 0], u: [0, 0] },
@@ -305,10 +364,17 @@ const BUCKET_SHAPE = (() => {
 export function parseConfidenceAnswer(raw: unknown, key: ConfidenceKey): ConfidenceAnswer | undefined {
   const a = raw as ConfidenceAnswer | null;
   if (!a || typeof a !== 'object' || a.v !== 1 || !isInt(a.samples, 0, 1e6) || a.minimumSamples !== MIN_CONFIDENCE_SAMPLES) return;
+  const scope = (a as { scope?: unknown }).scope;
+  if (scope !== undefined && scope !== 'trip' && scope !== 'hour') return;
   const q = a.query, want = confidenceKeyEcho(key);
   if (!q || q.route !== want.route || q.direction !== want.direction || q.stopId !== want.stopId || q.scheduled !== want.scheduled || q.dayType !== want.dayType) return;
-  if (a.state === 'insufficient') return a.samples < MIN_CONFIDENCE_SAMPLES ? { v: 1, state: 'insufficient', samples: a.samples, minimumSamples: a.minimumSamples, query: q } : undefined;
+  if (a.state === 'insufficient') return scope !== 'hour' && a.samples < MIN_CONFIDENCE_SAMPLES
+    ? { v: 1, state: 'insufficient', samples: a.samples, minimumSamples: a.minimumSamples, query: want } : undefined;
   if (a.state !== 'ready' || a.samples < MIN_CONFIDENCE_SAMPLES || !MEASUREMENTS.includes(a.measurement)) return;
+  if (a.scope === 'hour') {
+    if (!isInt(a.days, MIN_CONFIDENCE_SAMPLES, a.samples) || a.hour !== rowId(key).hour
+      || ['worst', 'best', 'earliest'].some((field) => Object.hasOwn(a, field))) return;
+  } else if (!isRecord(a.worst) || !isRecord(a.best) || !isRecord(a.earliest)) return;
   if (typeof a.source !== 'string' || a.source.length > 120 || !isDate(a.firstServiceDate) || !isDate(a.lastServiceDate) || a.firstServiceDate > a.lastServiceDate) return;
   if (!bucketsMatch(a.oneMinute, BUCKET_SHAPE.one) || !bucketsMatch(a.fiveMinute, BUCKET_SHAPE.five)) return;
   if (a.oneMinute.reduce((s, b) => s + b.count, 0) !== a.samples) return;
@@ -316,10 +382,13 @@ export function parseConfidenceAnswer(raw: unknown, key: ConfidenceKey): Confide
   const one = a.oneMinute.map((b) => b.count), last = one.length - 1;
   if (!a.fiveMinute.every((b, i) => b.count === (i === 0 ? one[0] : i === a.fiveMinute.length - 1 ? one[last]
     : one.slice((i - 1) * 5 + 1, (i - 1) * 5 + 6).reduce((x, y) => x + y, 0)))) return;
-  if (!isRecord(a.worst) || !isRecord(a.best) || !isRecord(a.earliest)) return;
   const u = a.uncertainty;
   if (!u || !isInt(u.boundedSamples, 0, a.samples) || !(u.meanWindowSeconds === null || isInt(u.meanWindowSeconds, 0, 86400))) return;
-  return a;
+  const bucket = ({ fromMinute, toMinute, count }: ConfidenceBucket): ConfidenceBucket => ({ fromMinute, toMinute, count });
+  const copyRecord = ({ minutes, delaySeconds, serviceDate, arrivedAt }: ConfidenceRecord): ConfidenceRecord => ({ minutes, delaySeconds, serviceDate, arrivedAt });
+  const ready: ReadyConfidence = { v: 1, state: 'ready', samples: a.samples, minimumSamples: a.minimumSamples, query: want,
+    measurement: a.measurement, source: a.source, firstServiceDate: a.firstServiceDate, lastServiceDate: a.lastServiceDate,
+    oneMinute: a.oneMinute.map(bucket), fiveMinute: a.fiveMinute.map(bucket), uncertainty: { boundedSamples: u.boundedSamples, meanWindowSeconds: u.meanWindowSeconds } };
+  return a.scope === 'hour' ? { ...ready, scope: 'hour', days: a.days, hour: a.hour }
+    : { ...ready, scope: 'trip', worst: copyRecord(a.worst), best: copyRecord(a.best), earliest: copyRecord(a.earliest) };
 }
-const confidenceKeyEcho = (key: ConfidenceKey): ConfidenceQueryEcho =>
-  ({ route: key.route, direction: key.direction, stopId: key.stopId, scheduled: hhmm(key.schedMinute), dayType: key.dayType });
