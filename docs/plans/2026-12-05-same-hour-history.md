@@ -14,19 +14,23 @@ measured day a week, so after weeks of recording it can still say "3 of 5 days m
    scheduled time) at the same stop. Delays are already relative to each trip's own schedule, so buckets add.
    The minimum stays five distinct service days: count the union of the cells' date bitmaps, not arrivals
    (five trips on one Saturday is still one day). If the pool reaches five days, answer with `scope: 'hour'`,
-   `samples` = pooled arrivals, `days` = distinct service days, `trips` = pooled scheduled trips, and `hour`.
+   `samples` = pooled arrivals, `days` = distinct service days, and `hour`. No trip count: a cell is a
+   scheduled minute, not a trip identity, so the row cannot say how many trips it holds.
+   A pooled answer carries totals only (buckets, counts, first and last date): no worst, best or earliest
+   record, since those would expose single arrivals from trips that were each below the minimum.
 3. If the pool is also short, answer `insufficient` as today, with the exact trip's count (unchanged text).
 4. Never pool across routes, directions, stops or day types. "Buses today" is not used: one day is one or two
    buses that share that day's traffic, which says little about a pattern.
 
 ## Wording (EN and ES, only when `scope === 'hour'`)
-- One extra line under the lead: "Based on 14 Saturday buses at this stop between 2 and 3 PM." / "Según 14
-  autobuses de sábado en esta parada entre las 2 y las 3 PM." (14 = arrivals.)
+- One extra line under the lead: "Based on 14 Saturday buses scheduled at this stop between 2 and 3 PM." /
+  "Según 14 autobuses de sábado programados en esta parada entre las 2 y las 3 PM." (14 = arrivals; the hour is
+  the scheduled hour, since a 2:55 bus may arrive after 3.)
 - The share line counts buses, not days: "62% of 14 Saturday buses." / "62% de 14 autobuses de sábado."
 - Pooled times are projections for this bus, not observed arrivals: the bar column header says "Expected
   arrival" / "Llegada esperada" instead of "Actual arrival"; the times are this bus's schedule plus the
   pooled delays.
-- Record book (worst, best) shows minutes late or early and the date, without the other bus's clock time.
+- No record book in the pooled view (the answer has no records).
 - The exact-trip view (`scope: 'trip'`) is unchanged.
 
 ## Where
@@ -42,9 +46,10 @@ measured day a week, so after weeks of recording it can still say "3 of 5 days m
 
 ## Tests
 - Unit: exact cell at minimum wins; short exact + pool with five distinct days gives `hour` with correct
-  counts, days, trips and records in any cell order; five trips on one day stays `insufficient`; other stops,
+  counts and days, and no records; five trips on one day stays `insufficient`; other stops,
   directions and day types are never pooled; no `pool=hour` gives the exact answer; old answer without `scope`
-  parses as `trip`; bad `scope`, `trips`, `days` or `hour` is rejected; an hour past midnight labels correctly.
+  parses as `trip`; bad `scope`, `days` or `hour` is rejected, and a pooled answer that carries
+  records is rejected; an hour past midnight labels correctly.
 - Worker: answer() pools from the one row read only with the flag; no write happens on a read.
 - e2e: the pooled lines show in EN and ES at 390 px with mocked answers; the exact-trip view is unchanged.
 
