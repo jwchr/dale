@@ -1509,8 +1509,9 @@ function Timetable({ ctx, leg, title, date: chosen, onDate, onDeparture }: { ctx
         <thead><tr><th scope="col">{t.departs}</th><th scope="col">{t.route}</th><th scope="col">{t.arrives}</th></tr></thead>
         <tbody>
           {rows.map(({ d, arr }) => (
-            <tr key={d.tripInstanceId} className={d.departs < now ? 'past' : ''}>
-              <td className="tt-time"><button className="link-cell" onClick={() => onDeparture(d)}><TimeText ctx={ctx} at={d.departs} estimated={d.estimated} /></button></td>
+            // Jeff, Dec 5: tapping anywhere on the row opens that bus; the time stays a button for keyboards (its click bubbles here).
+            <tr key={d.tripInstanceId} className={d.departs < now ? 'past tt-row' : 'tt-row'} onClick={() => onDeparture(d)}>
+              <td className="tt-time"><button className="link-cell"><TimeText ctx={ctx} at={d.departs} estimated={d.estimated} /></button></td>
               <td><RouteBadge ds={ds} routeId={d.route.id} />{isTurnpikeExpress(d.route.shortName, d.pattern.headsign) && <span className="dep-sub">{routeHeadsign(d.pattern.headsign, d.route.shortName, t.gateTurnpikeExpress)}</span>}</td>
               <td>{arr ? <TimeText ctx={ctx} at={arr.at} estimated={arr.estimated} /> : ''}</td>
             </tr>

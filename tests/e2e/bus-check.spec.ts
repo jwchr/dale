@@ -249,6 +249,6 @@ for (const lang of ['en', 'es'] as const) test(`past trips for a bus boarded whe
   await setup(page, lang, { fromStopId: '1', now: Date.parse('2026-11-04T06:50:00-05:00'), onConfidence: url => asked.push(new URL(url).searchParams) });
   await expect.poll(() => asked.length).toBeGreaterThan(0);
   expect(asked.every(q => q.get('stop') === '3' && q.get('sched') === '07:40')).toBe(true);
-  const note = lang === 'en' ? `Times at ${c.name}, where you get off.` : `Horas en ${c.name}, donde se baja.`;
+  const note = lang === 'en' ? `At ${c.name}, where you get off.` : `En ${c.name}, donde se baja.`;
   await expect(page.locator('.bus-check-hist').getByText(note)).toBeVisible();
 });
