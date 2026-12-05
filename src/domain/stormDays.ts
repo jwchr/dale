@@ -48,6 +48,8 @@ export type WeatherVerdict =
 
 type TimedMessage = { alert: NwsAlertProperties; effective: number; issuanceTime: number };
 type WarningInterval = { id: string; event: string; start: number; end: number; unreadable?: true };
+// At the same issue and start time, a Cancel is applied after an Update, so the result never depends on message ids.
+const messageOrder: Record<string, number> = { Alert: 0, Update: 1, Cancel: 2 };
 
 function parseTimestamp(value: string | null): number | undefined {
   const timestamp = value === null ? NaN : Date.parse(value);
@@ -70,10 +72,11 @@ function warningChains(messages: readonly NwsAlertProperties[]): TimedMessage[][
 
   for (const alert of messages) {
     if (alert.status !== 'Actual' || byId.has(alert.id)) continue;
-    const effective = parseTimestamp(alert.effective);
-    // Without effective, the message cannot be ordered within its issuance.
+    const sent = parseTimestamp(alert.sent);
+    const effective = parseTimestamp(alert.effective) ?? sent;
+    // Without effective or sent, the message cannot be placed in time at all.
     if (effective === undefined) continue;
-    byId.set(alert.id, { alert, effective, issuanceTime: parseTimestamp(alert.sent) ?? effective });
+    byId.set(alert.id, { alert, effective, issuanceTime: sent ?? effective });
     for (const { identifier } of alert.references) {
       // An earlier message can be missing from this batch while still linking its successors.
       const ancestor = root(identifier);
@@ -94,11 +97,12 @@ function warningChains(messages: readonly NwsAlertProperties[]): TimedMessage[][
 
 function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<WarningInterval> {
   for (const chain of warningChains(messages)) {
-    const placesByMessage = new Map(chain.map(({ alert }) => [alert.id, alert.geocode.UGC]));
-    const referencesByMessage = new Map(chain.map(({ alert }) => [alert.id, alert.references]));
     const issuances = new Map<number, TimedMessage[]>();
     chain.sort((a, b) =>
-      a.issuanceTime - b.issuanceTime || a.effective - b.effective || a.alert.id.localeCompare(b.alert.id),
+      a.issuanceTime - b.issuanceTime ||
+      a.effective - b.effective ||
+      (messageOrder[a.alert.messageType] ?? 1) - (messageOrder[b.alert.messageType] ?? 1) ||
+      a.alert.id.localeCompare(b.alert.id),
     );
     for (const message of chain) {
       const issuance = issuances.get(message.issuanceTime);
@@ -117,22 +121,20 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
 
     for (const issuance of issuances.values()) {
       const listedPlaces = new Set<string>();
-      // NWS often lists every earlier message in references, not just the newest. Only the newest
-      // referenced messages (those no other referenced message points back past) say which places
-      // this issuance replaces, so an older Alert cannot end a sibling branch that is still active.
-      const referencedIds = new Set(issuance.flatMap(({ alert }) => alert.references.map((ref) => ref.identifier)));
-      const supersededIds = new Set([...referencedIds].flatMap((id) => (referencesByMessage.get(id) ?? []).map((ref) => ref.identifier)));
-      const referencedPlaces = new Set(
-        [...referencedIds].filter((id) => !supersededIds.has(id)).flatMap((id) => placesByMessage.get(id) ?? []),
-      );
+      // Ids of the messages this issuance's Alerts and Updates replace. A Cancel lists only what it
+      // ends, so it never drops a place by leaving it out.
+      const replacedIds = new Set<string>();
       let earliestEffective = Infinity;
       for (const { alert, effective } of issuance) {
         earliestEffective = Math.min(earliestEffective, effective);
-
         const ugc = alert.geocode.UGC;
         const isCancel = alert.messageType === 'Cancel';
+        const references = new Set(alert.references.map((ref) => ref.identifier));
+        if (!isCancel) for (const id of references) replacedIds.add(id);
         if (isCancel && ugc.length === 0) {
-          for (const place of active.keys()) yield* closePlace(place, effective);
+          // A Cancel with no places ends the branches it names; one that names no active branch ends the whole chain.
+          const named = [...active].filter(([, interval]) => references.has(interval.id)).map(([place]) => place);
+          for (const place of named.length > 0 ? named : [...active.keys()]) yield* closePlace(place, effective);
           continue;
         }
         const qualifies = !isCancel && stormEvents.has(alert.event);
@@ -151,9 +153,11 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
         }
       }
 
-      // An omitted place is dropped only when this issuance names a message covering it.
-      for (const place of referencedPlaces) {
-        if (!listedPlaces.has(place)) yield* closePlace(place, earliestEffective);
+      // A place an Update leaves out ends only when its active warning came from a message that
+      // Update replaces. A sibling branch (even one issued a second earlier) or an older message
+      // listed in a full-history references list never ends a warning another message reaffirmed.
+      for (const [place, interval] of [...active]) {
+        if (!listedPlaces.has(place) && replacedIds.has(interval.id)) yield* closePlace(place, earliestEffective);
       }
     }
     yield* active.values();

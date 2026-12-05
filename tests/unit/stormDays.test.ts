@@ -150,13 +150,16 @@ describe('storm-day weather verdicts', () => {
       .toEqual(leftOut(readable.event, readable.id));
   });
 
-  it('skips a message whose effective time is unreadable', () => {
-    const alert = warning();
-    const cancel = successor(alert, 'cancel', '2026-12-04T04:00:00-05:00', {
+  it('uses the sent time when effective is unreadable, and skips a message with neither', () => {
+    const alert = warning({ effective: 'garbage' });
+    expect(weatherVerdict(DAY, [alert], saves)).toEqual(leftOut(alert.event, alert.id));
+    const cancel = successor(warning(), 'cancel', '2026-12-04T04:00:00-05:00', {
       messageType: 'Cancel', effective: 'garbage',
     });
     expect(weatherVerdict(DAY, [cancel], saves)).toEqual(CLEAR);
-    expect(weatherVerdict(DAY, [alert, cancel], saves)).toEqual(leftOut(alert.event, alert.id));
+    expect(weatherVerdict(DAY, [warning(), cancel], saves)).toEqual(CLEAR);
+    const unplaced = { ...cancel, sent: 'garbage' };
+    expect(weatherVerdict(DAY, [warning(), unplaced], saves)).toEqual(leftOut(alert.event, alert.id));
   });
 
   it.each(['Test', 'Exercise'])('ignores %s alerts and their cancellations', (status) => {
@@ -360,5 +363,73 @@ describe('warning line for today', () => {
     const afterHours = warning({ onset: '2026-12-04T22:00:00-05:00', ends: '2026-12-05T01:00:00-05:00' });
     expect(warningActiveToday(DAY, [afterHours], END + HOUR, END + HOUR)).toBe(false);
     expect(warningActiveToday(DAY, [warning()], END + HOUR, END + HOUR)).toBe(true);
+  });
+
+  describe('partial cancels and split messages (Neon review o)', () => {
+    const both = () => warning({ geocode: { UGC: ['NJZ104', 'NJZ006'] }, ends: '2026-12-04T23:00:00-05:00' });
+    const ref = (m: NwsAlertProperties) => ({ identifier: m.id, sent: m.sent });
+
+    it('a Hudson-only Cancel with no sibling Update leaves Bergen active', () => {
+      const original = both();
+      const cancel = successor(original, 'cancel', '2026-12-04T04:00:00-05:00', { messageType: 'Cancel', geocode: { UGC: ['NJZ006'] } });
+      expect(weatherVerdict(DAY, [original, cancel], saves)).toEqual(leftOut(original.event, original.id));
+    });
+
+    it('a Cancel for a zone Dale does not track leaves Bergen active', () => {
+      const original = warning({ geocode: { UGC: ['NJZ104', 'NJZ108'] }, ends: '2026-12-04T23:00:00-05:00' });
+      const cancel = successor(original, 'cancel', '2026-12-04T04:00:00-05:00', { messageType: 'Cancel', geocode: { UGC: ['NJZ108'] } });
+      expect(weatherVerdict(DAY, [original, cancel], saves)).toEqual(leftOut(original.event, original.id));
+    });
+
+    it('a split Update and Cancel one second apart keep Bergen', () => {
+      const original = both();
+      const bergen = successor(original, 'bergen', '2026-12-04T04:00:00-05:00', { geocode: { UGC: ['NJZ104'] } });
+      const cancel = successor(original, 'cancel', '2026-12-04T04:00:01-05:00', { messageType: 'Cancel', geocode: { UGC: ['NJZ006'] } });
+      expect(weatherVerdict(DAY, [cancel, original, bergen], saves)).toEqual(leftOut(original.event, bergen.id));
+    });
+
+    it('two split Updates one second apart keep Bergen after Hudson is cancelled', () => {
+      const original = both();
+      const bergen = successor(original, 'bergen', '2026-12-04T04:00:00-05:00', { geocode: { UGC: ['NJZ104'] } });
+      const hudson = successor(original, 'hudson', '2026-12-04T04:00:01-05:00', { geocode: { UGC: ['NJZ006'] } });
+      const cancel = successor(hudson, 'cancel', '2026-12-04T04:30:00-05:00', { messageType: 'Cancel', geocode: { UGC: ['NJZ006'] } });
+      expect(weatherVerdict(DAY, [original, bergen, hudson, cancel], saves)).toEqual(leftOut(original.event, bergen.id));
+    });
+
+    it('a Cancel with no places ends only the branch it names', () => {
+      const original = both();
+      const time = '2026-12-04T04:00:00-05:00';
+      const bergen = successor(original, 'bergen', time, { geocode: { UGC: ['NJZ104'] } });
+      const hudson = successor(original, 'hudson', time, { geocode: { UGC: ['NJZ006'] } });
+      const cancel = successor(bergen, 'cancel', '2026-12-04T04:30:00-05:00', { messageType: 'Cancel', geocode: { UGC: [] } });
+      expect(weatherVerdict(DAY, [original, bergen, hudson, cancel], saves)).toEqual(leftOut(original.event, hudson.id));
+      // One that names no active branch (here, only the original) ends the whole warning.
+      const all = successor(original, 'all', '2026-12-04T04:30:00-05:00', { messageType: 'Cancel', geocode: { UGC: [] } });
+      expect(weatherVerdict(DAY, [original, bergen, hudson, all], saves)).toEqual(CLEAR);
+    });
+
+    it('a Cancel and an Update for the same place at the same moment give one answer, whatever their ids', () => {
+      const original = warning();
+      const time = '2026-12-04T04:00:00-05:00';
+      const make = (cancelId: string, updateId: string) => [
+        original,
+        successor(original, cancelId, time, { messageType: 'Cancel' }),
+        successor(original, updateId, time, {}),
+      ];
+      expect(weatherVerdict(DAY, make('a-cancel', 'z-update'), saves)).toEqual(CLEAR);
+      expect(weatherVerdict(DAY, make('z-cancel', 'a-update'), saves)).toEqual(CLEAR);
+    });
+
+    it('a references list that skips a middle message cannot end the other branch', () => {
+      const m1 = both();
+      const split = '2026-12-04T03:30:00-05:00';
+      const b2 = successor(m1, 'b2', split, { geocode: { UGC: ['NJZ104'] } });
+      const h2 = successor(m1, 'h2', split, { geocode: { UGC: ['NJZ006'] } });
+      const m3 = successor(b2, 'm3', '2026-12-04T03:45:00-05:00', {});
+      const m4 = successor(m3, 'm4', '2026-12-04T04:00:00-05:00', {
+        event: 'Winter Weather Advisory', references: [ref(m1), ref(m3)],
+      });
+      expect(weatherVerdict(DAY, [m1, b2, h2, m3, m4], saves)).toEqual(leftOut(m1.event, h2.id));
+    });
   });
 });
