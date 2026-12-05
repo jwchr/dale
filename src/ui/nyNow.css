@@ -1,13 +1,13 @@
 .ny-now { min-inline-size: 0; }
 .ny-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-block: .5rem; }
 .ny-controls > span, .ny-lines legend { font-size: .85rem; }
-.ny-segment, .ny-controls input[type=time], .nj-tonight-when input[type=time] {
+.ny-segment, .ny-controls input[type=time] {
   font: inherit; color: inherit; background: var(--card, transparent); border: 1px solid var(--line);
   min-block-size: 44px; padding: .25rem .7rem;
 }
 .ny-segment { border-radius: 22px; font-weight: 700; }
 .ny-segment[aria-pressed=true] { background: #ffd44e; color: #242226; border-color: transparent; }
-.ny-controls input[type=time], .nj-tonight-when input[type=time] { border-radius: 8px; }
+.ny-controls input[type=time] { border-radius: 8px; }
 .ny-lines { display: flex; flex-wrap: wrap; gap: 0 .6rem; padding: 0; margin: .25rem 0; border: 0; min-inline-size: 0; }
 .ny-lines label { display: flex; align-items: center; gap: .25rem; min-block-size: 44px; font-size: .85rem; }
 .ny-lines input { inline-size: 18px; block-size: 18px; margin: 0; }
