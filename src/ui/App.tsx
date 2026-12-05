@@ -1288,8 +1288,9 @@ function NjTonightScreen({ ctx, pick, onPick, onDeparture }: { ctx: Ctx; pick: N
   useEffect(() => { if (hhmm && !isPicked) onPick({ hhmm: '', anchor }); }, [hhmm, isPicked, anchor, onPick]);
   const start = isPicked ? picked : minute * 60_000;
   // A chosen time lists buses from that minute on; only "now" keeps a bus that left in the last minute.
-  // The list is rebuilt once a minute with two minutes of grace, then held to exactly one minute against the real clock.
-  const listed = useMemo(() => njTonightRows(ds, NJ_TONIGHT_DRIVE, start, undefined, isPicked ? 0 : 120_000), [ds, start, isPicked]);
+  // The list is rebuilt at the top of each minute with one minute of grace (enough for the whole minute), then held to
+  // exactly one minute against the real clock. More grace could let a departed first stop hide a trip's later terminal stop.
+  const listed = useMemo(() => njTonightRows(ds, NJ_TONIGHT_DRIVE, start, undefined, isPicked ? 0 : 60_000), [ds, start, isPicked]);
   const all = isPicked ? listed : listed.filter(r => r.dep.departs >= now - 60_000);
   // Lines the rider unticked stay hidden on this phone (owner request, Dec 4, 2026).
   const [hidden, setHidden] = useState<string[]>(() => {
