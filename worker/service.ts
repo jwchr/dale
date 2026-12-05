@@ -9,6 +9,7 @@ import { NJT_REQUEST_LIMIT, reserveRequests, type RequestBudget } from './reques
 import { RailGtfsrt, newRailGtfsrtState, type RailGtfsrtState } from './rail-gtfsrt';
 import { RailDataArchive, newRailDataState, type RailDataState } from './raildata-archive';
 import { BusDvArchive, busDvCoverageStatus, newBusDvState, type BusDvState, type PabtBoard } from './busdv-archive';
+import type { DvRow } from './gates';
 import { TrafficArchive, type TrafficState } from './traffic-archive';
 import { WeatherArchive, type WeatherState } from './weather-archive';
 import { createNormalizer, type NormalizedFeed } from './normalize';
@@ -40,6 +41,7 @@ interface Env extends Credentials, RideEnv, RoutingEnv { LIVE_GATES?: string; RA
 interface ConnectionFailures { authentication?: { code: string; at: number }; vehicles?: { code: string; at: number }; updates?: { code: string; at: number } }
 interface SavedFeed extends NormalizedFeed { fetchedAt?: number; retainUntil?: number }
 interface BusFeeds { vehicles: SavedFeed; updates: SavedFeed }
+type SavedPabtBoard = PabtBoard & { dvRows?: { at: number; rows: DvRow[] } };
 interface Saved { gateBudget?: RequestBudget; busBudget?: RequestBudget; railGtfsrt?: RailGtfsrtState; railData?: RailDataState;
   /** Private: holds BUSDV2's own token. Never exposed by any endpoint. */
   busDv?: BusDvState; traffic?: TrafficState; weather?: WeatherState; rawArchive?: RawArchiveState; transportVersion?: number; failures?: ConnectionFailures; feedVersion?: string; token?: { value: string; expiresAt: number }; authAt: number; authMints?: number[]; pollAt: number; historyAt?: number;
@@ -135,7 +137,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
     private rides?: RideAlerts;
     private rail: RailBoards;
     /** Newest Port Authority gate board, under its own storage key so 'state-v1' stays small (Neon Nov28 j). */
-    private pabt?: PabtBoard;
+    private pabt?: SavedPabtBoard;
     /** "How sure are we?" aggregates (#91): derived counts only, folded from the private hot batches. */
     private confidence?: ArrivalConfidence;
     private earlier?: EarlierBuses;
@@ -148,13 +150,15 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
      * pending it is also stored, so a restart keeps it.
      */
     private historyAt: number | null = null;
+    /** When this Durable Object instance started, in memory only: /v1/status shows it so restarts can be counted (Dec 5 gate gaps). */
+    private readonly bootedAt = clock();
     constructor(ctx: State, env: Env) {
       this.ctx = ctx; this.env = env;
       // Live trains (#80) keep their own token and pace; they never trigger a bus refresh.
       this.rail = new RailBoards(ctx.storage, env, fetchImpl, clock);
       this.ready = ctx.blockConcurrencyWhile(async () => {
         const stored = await ctx.storage.get<Saved>('state-v1');
-        this.pabt = await ctx.storage.get<PabtBoard>(PABT_KEY);
+        this.pabt = await ctx.storage.get<SavedPabtBoard>(PABT_KEY);
         if (stored && Number.isFinite(stored.authAt) && Number.isFinite(stored.pollAt)) {
           this.saved = {
             ...stored, transportVersion: 2, feedVersion: ds.meta.feedVersion,
@@ -168,6 +172,11 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         }
         this.gates = new GateCollector(ds, ctx.storage, env, (count) => this.reserveGate(count), fetchImpl, clock, () => this.gateWrites(3, clock()));
         await this.gates.load();
+        const dvRows = this.pabt?.dvRows;
+        // A damaged saved board must never stop the Worker from starting; it is simply not used.
+        if (dvRows && Array.isArray(dvRows.rows) && Number.isFinite(dvRows.at)) {
+          try { this.gates.ingestBoard(dvRows.rows, dvRows.at); } catch { /* ignore a corrupt saved board */ }
+        }
         if (ctx.storage.sql && ctx.storage.transactionSync && ctx.storage.getAlarm && ctx.storage.setAlarm && ctx.storage.deleteAlarm) {
           // Locked-phone stop alerts (#176 step C) keep their short-lived rides in the same SQLite storage.
           try { this.rides = new RideAlerts(ctx.storage as HistoryStorage, ds, { snapshot: (...a) => this.snapshot(...a), arm: (changed) => this.arm(changed) }, clock, fetchImpl); }
@@ -673,7 +682,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       // "request-ceiling" on Dec 3, 2026, while this board held them).
       if (busDv?.pabtDvRows) this.gates.ingestBoard(busDv.pabtDvRows.rows, busDv.pabtDvRows.at);
       if (busDv?.pabtBoard) {
-        this.pabt = busDv.pabtBoard;
+        this.pabt = { ...busDv.pabtBoard, dvRows: busDv.pabtDvRows };
         try { await this.ctx.storage.put(PABT_KEY, this.pabt); } catch { this.saved.rawArchive!.failures++; }
       }
       if (this.rawArchive) {
@@ -791,7 +800,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         } catch { collection = { enabled: this.env.HISTORY_COLLECTION === 'enabled', reason: 'storage-unavailable', error: true }; }
         let rail: unknown = { error: true };
         try { rail = await this.rail.health(); } catch { /* Health never fails on rail storage. */ }
-        return Response.json({ v: 1, source: LIVE_SOURCE, feedVersion: ds.meta.feedVersion, collection, rideAlerts: this.rideHealth(), rail,
+        return Response.json({ v: 1, source: LIVE_SOURCE, feedVersion: ds.meta.feedVersion, bootedAt: new Date(this.bootedAt).toISOString(), collection, rideAlerts: this.rideHealth(), rail,
         connectionFailures: this.saved.failures ?? {},
         vehicles: age(vehicles), updates: age(updates), vehicleDiagnostics: vehicles.diagnostics, updateDiagnostics: updates.diagnostics, reportingBuses: new Set(vehicles.observations.filter((o) => now - o.observedAt <= 120_000).map((o) => o.vehicleId)).size,
         // The newest fresh bus's trip and service date only (schedule data, no vehicle or position), for the deploy's

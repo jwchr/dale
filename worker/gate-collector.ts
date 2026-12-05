@@ -4,7 +4,8 @@ import { authenticateBusDv, njtRequest, NjtError, safeNjtFailure, type Credentia
 import { gateCandidates, GATE_MAX_AGE_MS, matchGateRows, rowRoute, newGateDiagnostics, parseDvResponse, type DvRow, type GateDiagnostics, type Posting } from './gates';
 
 interface RouteState { lastAttemptAt?: number; lastSuccessAt?: number; state: 'ready' | 'empty' | 'unavailable' | 'quota-paused'; reason?: string; postings: Posting[]; diagnostics: GateDiagnostics }
-/** Only the BUSDV2 token and its failed-auth cooldown are durable. Postings expire in 120 s and stay in memory. */
+/** Gate auth storage keeps the BUSDV2 token and failed-auth cooldown. Postings expire in 180 s and stay in memory.
+ * On restart, the Worker rebuilds postings from the saved Port Authority board while it is fresh. */
 export interface GateAuthState { token?: { value: string; expiresAt: number }; authAt?: number }
 interface GateStorage { get<T>(key: string): Promise<T | undefined>; put(key: string, value: unknown): Promise<void> }
 /** Requests reserved durably in one write and spent from memory, so a gate poll costs no storage write per request.

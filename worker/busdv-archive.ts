@@ -345,7 +345,7 @@ export class BusDvArchive {
   private collecting = false;
   /** Set by collect when a readable Port Authority board arrives; the service saves it under its own key. */
   pabtBoard?: PabtBoard;
-  /** The same board's rows for live gates, kept in memory only (never stored). */
+  /** The same board's rows for live gates, saved with the board so a restart can restore them. */
   pabtDvRows?: { at: number; rows: DvRow[] };
   constructor(private state: BusDvState, private credentials: Credentials,
     private fetchImpl: typeof fetch = fetch, private clock = Date.now, private timeoutMs = 20_000) {}
