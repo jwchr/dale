@@ -366,6 +366,8 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
   const finishMove = () => { setMoveDone(true); try { rawStore?.setItem(MOVE_DONE_KEY, '1'); } catch { /* still hidden for this visit */ } };
   // A short history: Back returns to the screen the rider came from; going home starts over.
   const [stack, setStack] = useState<Screen[]>([{ name: 'home' }]);
+  // The tonight screen's chosen leaving time lives here, so Back from a bus keeps it (CodeRabbit, PR 407).
+  const [njPick, setNjPick] = useState<NjPick>({ hhmm: '', anchor: 0 });
   const screen = stack[stack.length - 1]!;
   const justLeftFocus = useRef<{ screen: Screen; index: number } | undefined>(undefined);
   useEffect(() => {
@@ -629,7 +631,7 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
         </>}
         {screen.name === 'schedules' && <SchedulesScreen ctx={ctx} favorites={favorites} onAllDay={(leg, title) => setScreen({ name: 'timetable', leg, title })}
           onTrain={() => { journey.selectMode('train'); setScreen({ name: 'penn', railOnly: true }); }} onFind={() => setScreen({ name: 'search' })} />}
-        {screen.name === 'nj-tonight' && <NjTonightScreen ctx={ctx} onDeparture={(dep, leg) => setScreen({ name: 'departure', dep, leg })} />}
+        {screen.name === 'nj-tonight' && <NjTonightScreen ctx={ctx} pick={njPick} onPick={setNjPick} onDeparture={(dep, leg) => setScreen({ name: 'departure', dep, leg })} />}
         {screen.name === 'gates' && <GatesScreen ctx={ctx} favorites={favorites} count={settings.count} onGuide={() => setScreen({ name: 'guide' })} onDeparture={(dep, leg) => setScreen({ name: 'departure', dep, leg })} />}
         {screen.name === 'commute' && (() => {
           const favorite = favorites.find(f => f.id === screen.favoriteId);
@@ -1271,21 +1273,24 @@ function RoutesStop({ ctx, fav, reversed, count, onReverse, onChangeStop, onDepa
 
 /** PABT gates tab (#101): the gate line Dale already shows for each next bus from Port Authority. Never inferred from a route. */
 /** Tonight only (owner request, Dec 4, 2026): next Port Authority buses that get within 5 driving miles of one stop, earliest arrival first. */
-function NjTonightScreen({ ctx, onDeparture }: { ctx: Ctx; onDeparture: (d: Departure, leg: Leg) => void }) {
+interface NjPick { hhmm: string; anchor: number }
+function NjTonightScreen({ ctx, pick, onPick, onDeparture }: { ctx: Ctx; pick: NjPick; onPick: (p: NjPick) => void; onDeparture: (d: Departure, leg: Leg) => void }) {
   const { ds, t, tz, lang, now, stopName } = ctx;
   const n = t.njTonight;
   // Recompute once a minute, not on every tick.
   const minute = Math.floor(now / 60_000);
   // A chosen leaving time (24-hour "HH:MM" from the time box), or '' for now. The time is pinned to a date when it is
   // picked, so a time earlier than now means tomorrow; once the clock reaches it the box clears and "Now" is pressed again.
-  const [hhmm, setHhmm] = useState('');
-  const [anchor, setAnchor] = useState(now);
+  const { hhmm, anchor } = pick;
+  const setHhmm = (v: string) => onPick({ hhmm: v, anchor: v ? now : anchor });
   const picked = hhmm ? nyNowWallTime(hhmm, anchor, tz) : undefined;
   const isPicked = picked !== undefined && picked > minute * 60_000;
-  useEffect(() => { if (hhmm && !isPicked) setHhmm(''); }, [hhmm, isPicked]);
+  useEffect(() => { if (hhmm && !isPicked) onPick({ hhmm: '', anchor }); }, [hhmm, isPicked, anchor, onPick]);
   const start = isPicked ? picked : minute * 60_000;
   // A chosen time lists buses from that minute on; only "now" keeps a bus that left in the last minute.
-  const all = useMemo(() => njTonightRows(ds, NJ_TONIGHT_DRIVE, start, undefined, isPicked ? 0 : 60_000), [ds, start, isPicked]);
+  // The list is rebuilt once a minute with two minutes of grace, then held to exactly one minute against the real clock.
+  const listed = useMemo(() => njTonightRows(ds, NJ_TONIGHT_DRIVE, start, undefined, isPicked ? 0 : 120_000), [ds, start, isPicked]);
+  const all = isPicked ? listed : listed.filter(r => r.dep.departs >= now - 60_000);
   // Lines the rider unticked stay hidden on this phone (owner request, Dec 4, 2026).
   const [hidden, setHidden] = useState<string[]>(() => {
     try { const v = JSON.parse(rawStore?.getItem(NJ_TONIGHT_HIDDEN_KEY) ?? '[]'); return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []; } catch { return []; }
@@ -1305,7 +1310,7 @@ function NjTonightScreen({ ctx, onDeparture }: { ctx: Ctx; onDeparture: (d: Depa
     <div className="nj-tonight-when">
       <label htmlFor="nj-tonight-time">{n.leavingAt}</label>
       <button type="button" className="ny-segment" aria-pressed={!isPicked} onClick={() => setHhmm('')}>{n.now}</button>
-      <input id="nj-tonight-time" type="time" value={hhmm} onChange={e => { setHhmm(e.currentTarget.value); setAnchor(now); }} />
+      <input id="nj-tonight-time" type="time" value={hhmm} onChange={e => setHhmm(e.currentTarget.value)} />
     </div>
     {isPicked && <p className="small nj-tonight-from" role="status">{n.from(formatTime12(picked, tz, lang).replace(/ /g, "\u00a0"), localYmd(picked, tz) !== localYmd(now, tz))}</p>}
     {routes.length > 0 && <fieldset className="nj-tonight-lines">

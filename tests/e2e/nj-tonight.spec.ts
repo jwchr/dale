@@ -186,3 +186,34 @@ for (const lang of ['en', 'es'] as const) {
     await expect(rows).toHaveCount(2);
   });
 }
+
+test('"Now" keeps a bus that left within the last minute, by the real clock, and no longer', async ({ page }) => {
+  await setup(page, 'en');
+  // 11:46:50 PM: the 11:45 PM bus left 110 seconds ago, so only the 11:50 PM bus is listed.
+  await page.goto('/ny-now-test/?live=1&now=2026-12-04T23:46:50-05:00');
+  await page.getByRole('button', { name: words.en.button, exact: true }).click();
+  const rows = page.locator('.nj-tonight-list > li');
+  await expect(rows).toHaveCount(1);
+  await expect(rows.nth(0)).toContainText(words.en.rows[0]![2]!);
+  // 11:45:50 PM: 50 seconds after it left, it is still listed.
+  await page.goto('/ny-now-test/?live=1&now=2026-12-04T23:45:50-05:00');
+  await page.getByRole('button', { name: words.en.button, exact: true }).click();
+  await expect(rows).toHaveCount(2);
+});
+
+for (const lang of ['en', 'es'] as const) {
+  test(`a chosen leaving time stays when the rider opens a bus and comes back, in ${lang}`, async ({ page }) => {
+    await setup(page, lang);
+    await page.goto('/ny-now-test/?live=1&now=2026-12-04T23:40');
+    await page.getByRole('button', { name: words[lang].button, exact: true }).click();
+    const rows = page.locator('.nj-tonight-list > li'), box = page.getByLabel(when[lang].label, { exact: true });
+    await box.fill('23:47');
+    await expect(rows).toHaveCount(1);
+    await rows.nth(0).getByRole('button').click();
+    await expect(page.locator('.nj-tonight')).toHaveCount(0);
+    await page.getByRole('button', { name: lang === 'en' ? 'Back' : 'Atrás', exact: true }).click();
+    await expect(box).toHaveValue('23:47');
+    await expect(page.getByRole('button', { name: when[lang].now, exact: true })).toHaveAttribute('aria-pressed', 'false');
+    await expect(rows).toHaveCount(1);
+  });
+}
