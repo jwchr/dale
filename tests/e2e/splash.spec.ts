@@ -10,6 +10,7 @@ const wordmark = '.dale-splash-wordmark';
 const startMark = 'splash-test-start';
 const endMark = 'splash-test-end';
 const forced = (mascot: number) => `${base}&splash=1&mascot=${mascot}`;
+const mascotFile = /\/assets\/mascot-[12]-[\w-]+\.webp$/;
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(({ splash, startMark, endMark }) => {
@@ -41,13 +42,13 @@ for (const [mascot, entry] of [[1, 'drive'], [2, 'drop']] as const) {
     const requests: string[] = [];
     page.on('request', (request) => {
       const path = new URL(request.url()).pathname;
-      if (path.startsWith('/splash/')) requests.push(path);
+      if (mascotFile.test(path)) requests.push(path);
     });
     await page.goto(forced(mascot), { waitUntil: 'domcontentloaded' });
     const overlay = page.locator(splash);
     const image = overlay.locator('img');
     await expect(overlay).toHaveAttribute('aria-hidden', 'true');
-    await expect(image).toHaveAttribute('src', `/splash/mascot-${mascot}.webp`);
+    await expect(image).toHaveAttribute('src', new RegExp(`^/assets/mascot-${mascot}-[\\w-]+\\.webp$`));
     await expect(image).toHaveAttribute('alt', '');
     await expect(image).toBeVisible();
     await expect(overlay.locator(wordmark)).toHaveAttribute('aria-label', 'Dale!');
@@ -78,7 +79,8 @@ for (const [mascot, entry] of [[1, 'drive'], [2, 'drop']] as const) {
     await page.getByRole('button', { name: t.dash.tabs.household, exact: true }).click();
     await expect(page.getByRole('heading', { name: t.skin, exact: true })).toBeVisible();
     expect(await page.evaluate((mark) => performance.getEntriesByName(mark).length, startMark)).toBe(1);
-    expect(requests).toEqual([`/splash/mascot-${mascot}.webp`]);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatch(new RegExp(`^/assets/mascot-${mascot}-[\\w-]+\\.webp$`));
   });
 }
 
@@ -135,7 +137,7 @@ test('reduced motion holds a still scene before its shorter fade', async ({ page
 test('webdriver without the force flag never mounts or requests a splash', async ({ page }) => {
   const requests: string[] = [];
   page.on('request', (request) => {
-    if (new URL(request.url()).pathname.startsWith('/splash/')) requests.push(request.url());
+    if (mascotFile.test(new URL(request.url()).pathname)) requests.push(request.url());
   });
   await page.goto(`${base}&mascot=2`);
   expect(await page.evaluate(() => navigator.webdriver)).toBe(true);
@@ -146,8 +148,8 @@ test('webdriver without the force flag never mounts or requests a splash', async
 });
 
 test('an aborted mascot request leaves the wordmark and hides the broken image', async ({ page }) => {
-  await page.route('**/splash/mascot-1.webp', (route) => route.abort());
-  const failed = page.waitForEvent('requestfailed', (request) => request.url().endsWith('/splash/mascot-1.webp'));
+  await page.route(/\/assets\/mascot-1-[\w-]+\.webp$/, (route) => route.abort());
+  const failed = page.waitForEvent('requestfailed', (request) => /\/assets\/mascot-1-[\w-]+\.webp$/.test(request.url()));
   await page.goto(forced(1), { waitUntil: 'domcontentloaded' });
   await failed;
   await expect(page.locator(wordmark)).toBeVisible();
@@ -156,7 +158,7 @@ test('an aborted mascot request leaves the wordmark and hides the broken image',
 });
 
 test('a mascot arriving after the 350 ms deadline stays hidden', async ({ page }) => {
-  await page.route('**/splash/mascot-2.webp', async (route) => {
+  await page.route(/\/assets\/mascot-2-[\w-]+\.webp$/, async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 425));
     await route.continue();
   });

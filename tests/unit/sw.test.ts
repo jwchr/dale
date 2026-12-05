@@ -124,8 +124,8 @@ describe('service worker', () => {
   });
 
   it('saves each mascot only when requested, then serves it offline without a network request', async () => {
-    const bus = '/dale/splash/mascot-1.webp';
-    const sign = '/dale/splash/mascot-2.webp';
+    const bus = '/dale/assets/mascot-1-a1b2c3.webp';
+    const sign = '/dale/assets/mascot-2-d4e5f6.webp';
     net = async () => new Response('bus image', { headers: { 'content-type': 'image/webp' } });
     const first = handle(get(bus));
     expect(await (await first.res!).text()).toBe('bus image');

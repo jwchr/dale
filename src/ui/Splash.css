@@ -64,8 +64,9 @@
 .dale-splash-mascot[data-ready='true'] { visibility: visible; }
 
 @media (prefers-reduced-motion: no-preference) {
-  .dale-splash-mascot[data-mascot='1'] { animation: dale-splash-drive 600ms cubic-bezier(.2,.72,.3,1) both; }
-  .dale-splash-mascot[data-mascot='2'] { animation: dale-splash-drop 600ms cubic-bezier(.3,.55,.32,1) both; }
+  /* Neon Dec05 k: the entrance starts only once the picture is showing, so a slow picture never pops in mid-flight. */
+  .dale-splash-mascot[data-ready='true'][data-mascot='1'] { animation: dale-splash-drive 600ms cubic-bezier(.2,.72,.3,1) both; }
+  .dale-splash-mascot[data-ready='true'][data-mascot='2'] { animation: dale-splash-drop 600ms cubic-bezier(.3,.55,.32,1) both; }
   .dale-splash-letter {
     transform-box: fill-box;
     transform-origin: center;

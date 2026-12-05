@@ -314,14 +314,20 @@ test('the version pill stays at the top right of every tab at 390 px, in English
   await page.setViewportSize({ width: 390, height: 900 });
   for (const lang of ['en', 'es'] as const) {
     await setup(page, 'failed', lang);
-    for (const tab of ['schedules', 'routes', 'gates', 'household', 'dashboard']) {
-      await page.locator(`.tab-bar .tab[data-tab="${tab}"]`).click();
+    // Neon Dec05 k: also the train screen, where Back sits beside the pill and space is tightest.
+    for (const tab of ['schedules', 'routes', 'gates', 'household', 'dashboard', 'train']) {
+      if (tab === 'train') await page.getByRole('button', { name: lang === 'es' ? 'Tren' : 'Train', exact: true }).click();
+      else await page.locator(`.tab-bar .tab[data-tab="${tab}"]`).click();
       const pill = page.locator('.beta-pill');
       await expect(pill, `${lang} ${tab}`).toBeVisible();
       await expect(pill).toHaveText(/^v\d+\.\d+\.(\d+|local) \(\d{1,2}\/\d{1,2}\s([01]\d|2[0-3]):[0-5]\d\)$/);
       const box = (await pill.boundingBox())!;
       expect(box.x + box.width, `${lang} ${tab} pill inside the screen`).toBeLessThanOrEqual(390);
       expect(box.x, `${lang} ${tab} pill on the right half`).toBeGreaterThan(195);
+      // Same top row as the wordmark: a pill pushed onto a second header row would start below the wordmark.
+      const mark = (await page.locator('.top .wordmark').boundingBox())!;
+      expect(box.y, `${lang} ${tab} pill in the top row`).toBeLessThan(mark.y + mark.height);
+      expect(box.y + box.height, `${lang} ${tab} pill in the top row`).toBeGreaterThan(mark.y);
     }
   }
 });

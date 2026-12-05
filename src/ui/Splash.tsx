@@ -1,6 +1,9 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { Mascot } from '../domain/splash';
 import './Splash.css';
+// Imported so Vite gives each picture a content-hashed name: new art gets a new name, never a stale saved copy (Neon Dec05 k).
+import busUrl from '../assets/splash/mascot-1.webp';
+import signUrl from '../assets/splash/mascot-2.webp';
 
 const IMAGE_DEADLINE_MS = 350;
 const MAX_SPLASH_MS = 1300;
@@ -97,7 +100,7 @@ export function Splash({ mascot }: { mascot: Mascot }) {
           className="dale-splash-mascot"
           data-mascot={mascot}
           data-ready={ready}
-          src={`${import.meta.env.BASE_URL}splash/mascot-${mascot}.webp`}
+          src={mascot === 1 ? busUrl : signUrl}
           width={mascot === 1 ? 579 : 410}
           height={560}
           alt=""
