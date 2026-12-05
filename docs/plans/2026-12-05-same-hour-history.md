@@ -12,28 +12,44 @@ measured day a week, so after weeks of recording it can still say "3 of 5 days m
    `MIN_CONFIDENCE_SAMPLES` measured days, answer exactly as today (`scope: 'trip'`).
 2. Otherwise pool every cell in the same stored row (same route, direction, day type and clock hour of the
    scheduled time) at the same stop. Delays are already relative to each trip's own schedule, so buckets add.
-   If the pool reaches the minimum, answer with `scope: 'hour'`, `trips` = number of pooled scheduled trips,
-   and the hour shown as a 12-hour range (for example "between 2 and 3 PM").
+   The minimum stays five distinct service days: count the union of the cells' date bitmaps, not arrivals
+   (five trips on one Saturday is still one day). If the pool reaches five days, answer with `scope: 'hour'`,
+   `samples` = pooled arrivals, `days` = distinct service days, `trips` = pooled scheduled trips, and `hour`.
 3. If the pool is also short, answer `insufficient` as today, with the exact trip's count (unchanged text).
 4. Never pool across routes, directions, stops or day types. "Buses today" is not used: one day is one or two
    buses that share that day's traffic, which says little about a pattern.
 
+## Wording (EN and ES, only when `scope === 'hour'`)
+- One extra line under the lead: "Based on 14 Saturday buses at this stop between 2 and 3 PM." / "Según 14
+  autobuses de sábado en esta parada entre las 2 y las 3 PM." (14 = arrivals.)
+- The share line counts buses, not days: "62% of 14 Saturday buses." / "62% de 14 autobuses de sábado."
+- Pooled times are projections for this bus, not observed arrivals: the bar column header says "Expected
+  arrival" / "Llegada esperada" instead of "Actual arrival"; the times are this bus's schedule plus the
+  pooled delays.
+- Record book (worst, best) shows minutes late or early and the date, without the other bus's clock time.
+- The exact-trip view (`scope: 'trip'`) is unchanged.
+
 ## Where
-- `src/domain/arrivalConfidence.ts`: a pure `poolCells(cells, stopId)` and `summarize` taking an optional pooled
-  cell plus `scope`/`trips`. Records (worst, best, earliest) keep their existing tie rules across cells.
-  `parseConfidenceAnswer` accepts the new fields; an answer without `scope` is `trip` (old Worker still works).
+- `src/domain/arrivalConfidence.ts`: a pure `poolCells(cells, stopId)` (sums buckets, unions date bitmaps,
+  keeps the existing record tie rules across cells so cell order never matters) and `summarize` taking the row.
+  `parseConfidenceAnswer` accepts the new fields and checks them; an answer without `scope` is `trip`.
 - `worker/arrival-confidence.ts` `answer()`: the same single-row read it does now; no new reads or writes.
-- `src/ui/HowSure.tsx` + `howSureStrings.ts`: when `scope === 'hour'`, one extra line under the lead, EN and ES:
-  "Based on 14 Saturday buses at this stop between 2 and 3 PM." / "Según 14 autobuses de sábado en esta parada
-  entre las 2 y las 3 PM." No new screen, setting or control.
+  It pools only when the request carries `pool=hour`; without it, it answers the exact trip as today, so a tab
+  still running the old app never gets pooled numbers under exact-trip words.
+- Query: `parseConfidenceQuery` accepts the five keys as today, or six with exactly `pool=hour`.
+- Client: sends `pool=hour` only when the build flag `VITE_HOUR_POOL` is on (default off), because the Worker
+  live now rejects an extra key.
 
 ## Tests
-- Unit: exact cell at minimum wins; short exact + full pool gives `hour` with correct counts and records;
-  other stops, directions and day types in the row are never pooled; short pool stays `insufficient` with the
-  exact count; old answer without `scope` parses as `trip`; an hour past midnight (minute 1440+) labels correctly.
-- Worker: answer() pools from the one row read; no write happens on a read.
-- e2e: the pooled line shows in EN and ES at 390 px with mocked answers; the exact-trip view is unchanged.
+- Unit: exact cell at minimum wins; short exact + pool with five distinct days gives `hour` with correct
+  counts, days, trips and records in any cell order; five trips on one day stays `insufficient`; other stops,
+  directions and day types are never pooled; no `pool=hour` gives the exact answer; old answer without `scope`
+  parses as `trip`; bad `scope`, `trips`, `days` or `hour` is rejected; an hour past midnight labels correctly.
+- Worker: answer() pools from the one row read only with the flag; no write happens on a read.
+- e2e: the pooled lines show in EN and ES at 390 px with mocked answers; the exact-trip view is unchanged.
 
-## Release
-Client part is backward compatible and can merge first. The Worker part needs a deploy, which waits for the
-running backfill to finish and for Jeff's OK. Risky in Dale (Worker change): reviewed by CodeRabbit plus Neon.
+## Release order
+1. Merge (client flag off: the live app behaves exactly as today).
+2. After the running backfill finishes and with Jeff's OK: deploy the Worker (accepts `pool=hour`).
+3. Set `VITE_HOUR_POOL` and rebuild Pages; check live in EN and ES at 390 px.
+Risky in Dale (Worker change): reviewed by CodeRabbit plus Neon.
