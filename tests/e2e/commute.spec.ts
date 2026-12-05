@@ -95,6 +95,32 @@ test('reverse, gate card, exact-bus lock, all-day timetable, Spanish', async ({ 
   await expect(page.locator('article[data-favorite-id]').locator('.dep-time').first()).toHaveText(/^\d{1,2}:\d{2} (a|p)\.? ?m\.?$/i);
 });
 
+// Jeff, Dec 5: "I should be able to click anywhere on that whole line" in the all-day timetable.
+test('all-day timetable: tapping anywhere on a row opens that bus, in English and Spanish', async ({ page }) => {
+  await page.goto(URL);
+  await saveCommute(page, '90002', /Maple Ave & Main St \(to NYC\)/, /Port Authority Bus Terminal/);
+  await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
+  await page.getByRole('button', { name: /All day|full-day/ }).click();
+  const rows = page.locator('table.timetable tbody tr');
+  // Tap the last cell (not the time button): the bus's stop list opens.
+  await rows.nth(8).locator('td').last().click();
+  await expect(page.getByRole('heading', { name: 'Bus check', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect(page.locator('table.timetable')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Household', exact: true }).click();
+  await page.getByRole('button', { name: 'Español' }).click();
+  await page.getByRole('button', { name: 'Atrás' }).click();
+  await expect(page.locator('table.timetable')).toBeVisible();
+  await rows.nth(8).locator('td').nth(1).click();
+  await expect(page.getByRole('heading', { name: 'Revisar el autobús', exact: true })).toBeVisible();
+  // The time stays a real button, so keyboard riders can still open a bus.
+  await page.getByRole('button', { name: 'Atrás' }).click();
+  await rows.nth(9).locator('.link-cell').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { name: 'Revisar el autobús', exact: true })).toBeVisible();
+});
+
 test('favorites keep the rider order', async ({ page }) => {
   await page.goto(URL);
   await saveCommute(page, '90002', /Maple Ave & Main St \(to NYC\)/, /Port Authority Bus Terminal/);

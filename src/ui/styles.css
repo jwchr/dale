@@ -175,6 +175,7 @@ main { flex: 1; padding-bottom: 24px; }
 /* Past departures read dimmer through the muted text color (contrast-safe in both themes), not opacity. */
 .timetable tr.past, .timetable tr.past .link-cell { color: var(--muted); }
 .timetable tr.past .link-cell { font-weight: 500; }
+.timetable tr.tt-row { cursor: pointer; }
 .link-cell { border: none; background: none; padding: 6px 0; font-weight: 700; font-size: 1.05rem; color: var(--text); min-height: 40px; }
 .chip[data-weekend='true'] { font-style: italic; }
 
