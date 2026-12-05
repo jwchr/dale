@@ -27,22 +27,53 @@ function easter(y: number): string {
   return ymd(y, Math.floor(n / 31), (n % 31) + 1);
 }
 
-/** Every day on NJ Transit's printed holiday list in calendar year `y`, as YYYYMMDD. */
-export function njtHolidaysIn(y: number): string[] {
+const priority = { fridayBefore: 1, adjacent: 2, holiday: 3 } as const;
+type HolidayEntry = [date: string, name: string, kind?: keyof typeof priority];
+
+function holidayEntries(y: number): HolidayEntry[] {
   const memorial = nthWeekday(y, 5, 0, -1);
   const labor = nthWeekday(y, 9, 0, 1);
   const thanksgiving = nthWeekday(y, 11, 3, 4);
   return [
-    ymd(y, 1, 1), ymd(y, 1, 2), // New Year's Day, Day After New Year's
-    nthWeekday(y, 1, 0, 3), nthWeekday(y, 2, 0, 3), // Martin Luther King Jr. Day, Presidents Day
-    addDays(easter(y), -2), // Good Friday
-    fridayBefore(memorial), memorial, ymd(y, 6, 19), // Friday Before Memorial Day, Memorial Day, Juneteenth
-    fridayBefore(ymd(y, 7, 4)), ymd(y, 7, 3), ymd(y, 7, 4), ymd(y, 7, 5), // Independence Day and the days around it
-    fridayBefore(labor), labor, nthWeekday(y, 10, 0, 2), ymd(y, 11, 11), // Friday Before Labor Day, Labor Day, Columbus Day, Veterans Day
-    addDays(thanksgiving, -1), thanksgiving, addDays(thanksgiving, 1), // Wednesday Before, Thanksgiving, Friday After
-    fridayBefore(ymd(y, 12, 25)), ymd(y, 12, 24), ymd(y, 12, 25), ymd(y, 12, 26), // Friday Before Christmas, Christmas Eve, Day, Day After
-    fridayBefore(ymd(y + 1, 1, 1)), ymd(y, 12, 31), // Friday Before New Year's, New Year's Eve
+    [ymd(y, 1, 1), 'new-years-day'],
+    [ymd(y, 1, 2), 'day-after-new-years', 'adjacent'],
+    [nthWeekday(y, 1, 0, 3), 'mlk'],
+    [nthWeekday(y, 2, 0, 3), 'presidents'],
+    [addDays(easter(y), -2), 'good-friday'],
+    [fridayBefore(memorial), 'friday-before-memorial', 'fridayBefore'],
+    [memorial, 'memorial'],
+    [ymd(y, 6, 19), 'juneteenth'],
+    [fridayBefore(ymd(y, 7, 4)), 'friday-before-july-4', 'fridayBefore'],
+    [ymd(y, 7, 3), 'july-3', 'adjacent'],
+    [ymd(y, 7, 4), 'july-4'],
+    [ymd(y, 7, 5), 'july-5', 'adjacent'],
+    [fridayBefore(labor), 'friday-before-labor', 'fridayBefore'],
+    [labor, 'labor'],
+    [nthWeekday(y, 10, 0, 2), 'columbus'],
+    [ymd(y, 11, 11), 'veterans'],
+    [addDays(thanksgiving, -1), 'wed-before-thanksgiving', 'adjacent'],
+    [thanksgiving, 'thanksgiving'],
+    [addDays(thanksgiving, 1), 'black-friday', 'adjacent'],
+    [fridayBefore(ymd(y, 12, 25)), 'friday-before-christmas', 'fridayBefore'],
+    [ymd(y, 12, 24), 'christmas-eve', 'adjacent'],
+    [ymd(y, 12, 25), 'christmas'],
+    [ymd(y, 12, 26), 'day-after-christmas', 'adjacent'],
+    [fridayBefore(ymd(y + 1, 1, 1)), 'friday-before-new-years', 'fridayBefore'],
+    [ymd(y, 12, 31), 'new-years-eve', 'adjacent'],
   ];
+}
+
+/** Every day on NJ Transit's printed holiday list in calendar year `y`, as YYYYMMDD. */
+export function njtHolidaysIn(y: number): string[] {
+  return holidayEntries(y).map(([date]) => date);
+}
+
+/** One stable name per printed date. Later entries replace lower-priority names. */
+export function njtNamedHolidaysIn(y: number): ReadonlyMap<string, string> {
+  const names = new Map<string, string>();
+  const entries = holidayEntries(y).sort((a, b) => priority[a[2] ?? 'holiday'] - priority[b[2] ?? 'holiday']);
+  for (const [date, name] of entries) names.set(date, name);
+  return names;
 }
 
 /** Is this service date on NJ Transit's printed holiday list? */

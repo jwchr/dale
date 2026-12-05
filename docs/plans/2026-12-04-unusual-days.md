@@ -156,7 +156,9 @@ Spanish, 12-hour times. A screenshot of the rough version goes to Jeff before it
 - Day groups: every named day in 2026 to 2028 gets exactly one name, including Dec 25, 2026, Jul 3, 2026,
   Dec 24 and Dec 31, 2027; Christmas-week split; season year (Dec 29, 2026 and Jan 2, 2027 find no past
   season; Jan 2, 2028 finds no past season with only season-2027 data, and with season-2026 data it matches
-  Dec 27, 2026, a Sunday, the same kind); Eastern service date for trips past midnight.
+  Jan 2, 2027, the same named day; Dec 30, 2029, an unnamed Christmas-week Sunday, matches Dec 27, 2026, a
+  Sunday, the same kind. Corrected Dec 5, 2026: Jan 2 is a named day, so it never matches an unnamed one);
+  Eastern service date for trips past midnight.
 - Weather: Nov 26 left out and Nov 27 counted; a warning issued Thursday with onset Friday 6 AM leaves only
   Friday out; a warning from 11 PM does not count; one ending at 4:59 AM does not; a cancelled warning ends
   at its cancel time; an update that drops Bergen at 4 AM leaves the day counted, one that drops it at

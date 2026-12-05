@@ -1,0 +1,246 @@
+import { describe, expect, it } from 'vitest';
+import {
+  PRE_ARCHIVE_CLEAR,
+  STORM_COUNTY_UGCS,
+  STORM_FORECAST_ZONES,
+  weatherVerdict,
+  warningActiveToday,
+  type NwsAlertProperties,
+} from '../../src/domain/stormDays';
+
+const HOUR = 3_600_000;
+const DAY = '20261204';
+const START = Date.parse('2026-12-04T05:00:00-05:00');
+const END = Date.parse('2026-12-04T22:00:00-05:00');
+const CLEAR = { state: 'clear' };
+const hourlySaves = (start: number) => Array.from({ length: 18 }, (_, hour) => start + hour * HOUR);
+const saves = hourlySaves(START);
+
+function warning(overrides: Partial<NwsAlertProperties> = {}): NwsAlertProperties {
+  return {
+    id: 'original', status: 'Actual', messageType: 'Alert', event: 'Winter Storm Warning',
+    sent: '2026-12-04T03:00:00-05:00', effective: '2026-12-04T03:00:00-05:00',
+    onset: null, ends: '2026-12-04T20:00:00-05:00', expires: '2026-12-04T21:00:00-05:00',
+    geocode: { UGC: ['NJZ104'] }, references: [],
+    ...overrides,
+  };
+}
+
+function successor(
+  original: NwsAlertProperties,
+  id: string,
+  effective: string,
+  overrides: Partial<NwsAlertProperties>,
+): NwsAlertProperties {
+  return warning({
+    ...original, id, sent: effective, effective,
+    messageType: 'Update', references: [{ identifier: original.id, sent: original.sent }],
+    ...overrides,
+  });
+}
+
+const leftOut = (event: string, ...ids: string[]) => ({ state: 'left_out', warnings: [{ event, ids }] });
+
+describe('storm-day weather verdicts', () => {
+  it('uses the exact forecast and county codes from the approved NWS list', () => {
+    expect(STORM_FORECAST_ZONES).toEqual(['NJZ002', 'NJZ004', 'NJZ006', 'NJZ103', 'NJZ104', 'NJZ105', 'NJZ106', 'NYZ072']);
+    expect(STORM_COUNTY_UGCS).toEqual(['NJC003', 'NJC013', 'NJC017', 'NJC031', 'NYC061']);
+    for (const ugc of [...STORM_FORECAST_ZONES, ...STORM_COUNTY_UGCS]) {
+      const alert = warning({ geocode: { UGC: [ugc] } });
+      expect(weatherVerdict(DAY, [alert], saves), ugc).toEqual(leftOut(alert.event, alert.id));
+    }
+  });
+
+  it.each([
+    'Winter Storm Warning', 'Blizzard Warning', 'Ice Storm Warning',
+    'Flood Warning', 'Flash Flood Warning', 'Coastal Flood Warning',
+  ])('counts an Actual %s', (event) => {
+    const alert = warning({ event });
+    expect(weatherVerdict(DAY, [alert], saves)).toEqual(leftOut(event, alert.id));
+  });
+
+  it.each(['Winter Storm Watch', 'Winter Weather Advisory', 'High Wind Warning', 'Flood Advisory', 'Flood Warning Extra'])(
+    'ignores %s', (event) => expect(weatherVerdict(DAY, [warning({ event })], saves)).toEqual(CLEAR),
+  );
+
+  it.each(['NYZ034', 'NYZ035', 'NYC031'])('ignores the New York Essex code %s', (ugc) => {
+    expect(weatherVerdict(DAY, [warning({ geocode: { UGC: [ugc] } })], saves)).toEqual(CLEAR);
+  });
+
+  it('leaves out November 26 but counts November 27 for the approved Coastal Flood Warning fixture', () => {
+    // Reconstructed from the plan's actual event, places and interval. The fixture ID is synthetic.
+    const alert = warning({
+      id: 'nov-26-coastal-flood', event: 'Coastal Flood Warning',
+      sent: '2026-11-26T07:00:00-05:00', effective: '2026-11-26T07:00:00-05:00',
+      ends: '2026-11-27T04:16:00-05:00', expires: '2026-11-27T04:16:00-05:00',
+      geocode: { UGC: ['NJZ104', 'NJZ006', 'NJZ106', 'NYZ072'] },
+    });
+    expect(weatherVerdict('20261126', [alert], hourlySaves(Date.parse('2026-11-26T10:00:00Z'))))
+      .toEqual(leftOut(alert.event, alert.id));
+    expect(weatherVerdict('20261127', [alert], hourlySaves(Date.parse('2026-11-27T10:00:00Z')))).toEqual(CLEAR);
+  });
+
+  it('waits for Friday onset on a warning issued Thursday', () => {
+    const alert = warning({
+      sent: '2026-12-03T10:00:00-05:00', effective: '2026-12-03T11:00:00-05:00',
+      onset: '2026-12-04T06:00:00-05:00',
+    });
+    expect(weatherVerdict('20261203', [alert], hourlySaves(START - 24 * HOUR))).toEqual(CLEAR);
+    expect(weatherVerdict(DAY, [alert], [])).toEqual(leftOut(alert.event, alert.id));
+  });
+
+  it('starts at effective when onset is earlier', () => {
+    const alert = warning({
+      onset: '2026-12-04T21:00:00-05:00', effective: '2026-12-04T23:00:00-05:00',
+      ends: '2026-12-05T06:00:00-05:00',
+    });
+    expect(weatherVerdict(DAY, [alert], saves)).toEqual(CLEAR);
+  });
+
+  it.each(['22:00:00', '23:00:00'])('ignores a warning starting at %s Eastern', (time) => {
+    const alert = warning({ effective: `2026-12-04T${time}-05:00`, ends: '2026-12-05T06:00:00-05:00' });
+    expect(weatherVerdict(DAY, [alert], saves)).toEqual(CLEAR);
+  });
+
+  it.each(['04:59:00', '05:00:00'])('ignores a warning ending at %s Eastern', (time) => {
+    expect(weatherVerdict(DAY, [warning({ ends: `2026-12-04T${time}-05:00` })], saves)).toEqual(CLEAR);
+  });
+
+  it('uses expires as the end only when ends is null', () => {
+    const expires = '2026-12-04T05:01:00-05:00';
+    const alert = warning({ ends: null, expires });
+    expect(weatherVerdict(DAY, [alert], saves)).toEqual(leftOut(alert.event, alert.id));
+    expect(weatherVerdict(DAY, [{ ...alert, ends: '2026-12-04T04:59:00-05:00' }], saves)).toEqual(CLEAR);
+    expect(weatherVerdict(DAY, [{ ...alert, expires: '2026-12-04T04:59:00-05:00' }], saves)).toEqual(CLEAR);
+  });
+
+  it.each(['Test', 'Exercise'])('ignores %s alerts and their cancellations', (status) => {
+    const actual = warning();
+    const other = { ...actual, status };
+    const cancel = successor(actual, 'cancel', '2026-12-04T04:00:00-05:00', { messageType: 'Cancel', status });
+    expect(weatherVerdict(DAY, [other], saves)).toEqual(CLEAR);
+    expect(weatherVerdict(DAY, [actual, cancel], saves)).toEqual(leftOut(actual.event, actual.id));
+  });
+
+  it('ends a warning at the cancellation effective time, including cancellation before onset', () => {
+    const original = warning({ onset: '2026-12-04T06:00:00-05:00' });
+    const early = successor(original, 'cancel', '2026-12-04T05:59:00-05:00', {
+      messageType: 'Cancel', geocode: { UGC: [] },
+    });
+    const late = { ...early, sent: '2026-12-04T05:59:00-05:00', effective: '2026-12-04T06:01:00-05:00' };
+    expect(weatherVerdict(DAY, [early, original], saves)).toEqual(CLEAR);
+    expect(weatherVerdict(DAY, [late, original], saves)).toEqual(leftOut(original.event, original.id));
+  });
+
+  it.each([
+    ['04:00:00', 'clear'],
+    ['11:00:00', 'left_out'],
+  ])('uses the %s update to end the Bergen part of a warning', (time, expected) => {
+    const original = warning();
+    const update = successor(original, 'dropped-bergen', `2026-12-04T${time}-05:00`, { geocode: { UGC: ['NYZ034'] } });
+    expect(weatherVerdict(DAY, [update, original], saves))
+      .toEqual(expected === 'clear' ? CLEAR : leftOut(original.event, original.id));
+  });
+
+  it('follows transitive references, deduplicates archived copies and keeps only overlapping message IDs', () => {
+    const original = warning();
+    const update = successor(original, 'update', '2026-12-04T04:00:00-05:00', { geocode: { UGC: ['NJC003'] } });
+    const next = successor(update, 'next', '2026-12-04T11:00:00-05:00', { geocode: { UGC: ['NYC061'] } });
+    expect(weatherVerdict(DAY, [next, update, original, next, update], saves))
+      .toEqual(leftOut(original.event, update.id, next.id));
+  });
+
+  it('links an update and cancellation through a reference missing from the supplied messages', () => {
+    const original = warning();
+    const update = successor(original, 'update', '2026-12-04T04:00:00-05:00', {});
+    const cancel = successor(original, 'cancel', '2026-12-04T04:59:00-05:00', { messageType: 'Cancel' });
+    expect(weatherVerdict(DAY, [cancel, update], saves)).toEqual(CLEAR);
+  });
+
+  it('holds an interior two-hour gap and accepts exactly one hour, even with unordered duplicate saves', () => {
+    const gap = saves.filter((time) => time !== START + 2 * HOUR);
+    expect(weatherVerdict(DAY, [], gap)).toEqual({ state: 'held', gapStart: START + HOUR, gapEnd: START + 3 * HOUR });
+    expect(weatherVerdict(DAY, [], [...saves, START + HOUR].reverse())).toEqual(CLEAR);
+    expect(weatherVerdict(DAY, [], [...gap, START + 2 * HOUR + 1])).toEqual({
+      state: 'held', gapStart: START + HOUR, gapEnd: START + 2 * HOUR + 1,
+    });
+  });
+
+  it('clips leading and trailing gaps to the window and holds an empty day', () => {
+    expect(weatherVerdict(DAY, [], [START - HOUR, ...saves.slice(2)]))
+      .toEqual({ state: 'held', gapStart: START, gapEnd: START + 2 * HOUR });
+    expect(weatherVerdict(DAY, [], [...saves.slice(0, -2), END + HOUR]))
+      .toEqual({ state: 'held', gapStart: END - 2 * HOUR, gapEnd: END });
+    expect(weatherVerdict(DAY, [], [])).toEqual({ state: 'held', gapStart: START, gapEnd: END });
+  });
+
+  it('uses a saved gap decision and still reports an observed warning', () => {
+    const alert = warning();
+    expect(weatherVerdict(DAY, [], [], { decision: 'counted' })).toEqual(CLEAR);
+    expect(weatherVerdict(DAY, [], [], { decision: 'left_out' })).toEqual({ state: 'left_out', warnings: [] });
+    expect(weatherVerdict(DAY, [alert], [], { decision: 'counted' })).toEqual(leftOut(alert.event, alert.id));
+  });
+
+  it('uses the fixed pre-archive record from November 8 through November 25 inclusive', () => {
+    const dates = Array.from({ length: 18 }, (_, i) => `202611${String(i + 8).padStart(2, '0')}`);
+    expect([...PRE_ARCHIVE_CLEAR]).toEqual(dates);
+    const contradictoryFixture = warning({ effective: '2026-11-08T00:00:00-05:00', ends: '2026-11-26T22:00:00-05:00' });
+    for (const date of dates) expect(weatherVerdict(date, [contradictoryFixture], [])).toEqual(CLEAR);
+    expect(weatherVerdict('20261107', [], []).state).toBe('held');
+    expect(weatherVerdict('20261126', [], []).state).toBe('held');
+  });
+
+  it.each([
+    ['20260308', '2026-03-08T09:00:00Z', '2026-03-09T02:00:00Z'],
+    ['20261101', '2026-11-01T10:00:00Z', '2026-11-02T03:00:00Z'],
+  ])('uses 5 AM through 10 PM Eastern on clock-change date %s', (date, startUtc, endUtc) => {
+    const start = Date.parse(startUtc);
+    const end = Date.parse(endUtc);
+    const justBefore = warning({ effective: new Date(start - 1).toISOString(), ends: startUtc });
+    const first = warning({ effective: startUtc, ends: new Date(start + 1).toISOString() });
+    const last = warning({ effective: new Date(end - 1).toISOString(), ends: endUtc });
+    const justAfter = warning({ effective: endUtc, ends: new Date(end + 1).toISOString() });
+    expect(weatherVerdict(date, [], [])).toEqual({ state: 'held', gapStart: start, gapEnd: end });
+    for (const alert of [first, last]) {
+      expect(weatherVerdict(date, [alert], [])).toEqual(leftOut(alert.event, alert.id));
+    }
+    expect(weatherVerdict(date, [justBefore, justAfter], hourlySaves(start))).toEqual(CLEAR);
+  });
+});
+
+describe('warning line for today', () => {
+  const now = Date.parse('2026-12-04T15:00:00-05:00');
+
+  it('shows a warning that began at 2 PM or one that ended at noon', () => {
+    const afternoon = warning({ onset: '2026-12-04T14:00:00-05:00' });
+    const morning = warning({ ends: '2026-12-04T12:00:00-05:00' });
+    expect(warningActiveToday(DAY, [afternoon], now, now)).toBe(true);
+    expect(warningActiveToday(DAY, [morning], now, now - HOUR)).toBe(true);
+    expect(warningActiveToday(DAY, [afternoon], now - 2 * HOUR, now - 2 * HOUR)).toBe(false);
+    expect(warningActiveToday(DAY, [afternoon], now - HOUR, now - HOUR)).toBe(true);
+  });
+
+  it('hides the line before 5 AM or when the alert save is stale or missing', () => {
+    const alert = warning();
+    expect(warningActiveToday(DAY, [alert], START - 1, START - 1)).toBe(false);
+    expect(warningActiveToday(DAY, [alert], START, START)).toBe(true);
+    expect(warningActiveToday(DAY, [alert], now, now - HOUR - 1)).toBe(false);
+    expect(warningActiveToday(DAY, [alert], now, null)).toBe(false);
+  });
+
+  it('hides the line after a cancellation before onset, a geographic update before 5 AM, or an end at 4:59 AM', () => {
+    const original = warning({ onset: '2026-12-04T06:00:00-05:00' });
+    const cancel = successor(original, 'cancel', '2026-12-04T05:59:00-05:00', { messageType: 'Cancel' });
+    const update = successor(original, 'update', '2026-12-04T04:00:00-05:00', { geocode: { UGC: ['NYZ034'] } });
+    const overnight = warning({ ends: '2026-12-04T04:59:00-05:00' });
+    expect(warningActiveToday(DAY, [original, cancel], now, now)).toBe(false);
+    expect(warningActiveToday(DAY, [original, update], now, now)).toBe(false);
+    expect(warningActiveToday(DAY, [overnight], now, now)).toBe(false);
+  });
+
+  it('never extends the window past 10 PM', () => {
+    const afterHours = warning({ onset: '2026-12-04T22:00:00-05:00', ends: '2026-12-05T01:00:00-05:00' });
+    expect(warningActiveToday(DAY, [afterHours], END + HOUR, END + HOUR)).toBe(false);
+    expect(warningActiveToday(DAY, [warning()], END + HOUR, END + HOUR)).toBe(true);
+  });
+});
