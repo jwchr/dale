@@ -10,14 +10,21 @@ measured day a week, so after weeks of recording it can still say "3 of 5 days m
 ## Rule
 1. Exact trip first. If the exact cell (route, direction, stop, scheduled minute, day type) has at least
    `MIN_CONFIDENCE_SAMPLES` measured days, answer exactly as today (`scope: 'trip'`).
-2. Otherwise pool every cell in the same stored row (same route, direction, day type and clock hour of the
-   scheduled time) at the same stop. Delays are already relative to each trip's own schedule, so buckets add.
+2. Otherwise pool the cells in the same stored row (same route, direction, day type and clock hour of the
+   scheduled time) at the same stop that are each BELOW the minimum. Trips that already have their own answer
+   stay out of the pool, so subtracting their exact answers from a pooled answer can never isolate one short
+   trip: every short trip at that stop and hour gets the same pooled answer, and that pool as a whole meets the
+   minimum. Delays are already relative to each trip's own schedule, so buckets add.
    The minimum stays five distinct service days: count the union of the cells' date bitmaps, not arrivals
    (five trips on one Saturday is still one day). If the pool reaches five days, answer with `scope: 'hour'`,
    `samples` = pooled arrivals, `days` = distinct service days, and `hour`. No trip count: a cell is a
    scheduled minute, not a trip identity, so the row cannot say how many trips it holds.
    A pooled answer carries totals only (buckets, counts, first and last date): no worst, best or earliest
    record, since those would expose single arrivals from trips that were each below the minimum.
+   Over time, comparing answers before and after a fold shows what that fold added; that is already true of
+   today's exact answers (the five-day minimum is the evidence rule in `docs/ARRIVAL_CONFIDENCE.md`, and these
+   are counts about public buses, with no vehicle, rider or trip IDs), so this plan only guarantees that no
+   single snapshot of answers reveals a cell below the minimum.
 3. If the pool is also short, answer `insufficient` as today, with the exact trip's count (unchanged text).
 4. Never pool across routes, directions, stops or day types. "Buses today" is not used: one day is one or two
    buses that share that day's traffic, which says little about a pattern.
@@ -34,7 +41,7 @@ measured day a week, so after weeks of recording it can still say "3 of 5 days m
 - The exact-trip view (`scope: 'trip'`) is unchanged.
 
 ## Where
-- `src/domain/arrivalConfidence.ts`: a pure `poolCells(cells, stopId)` (sums buckets, unions date bitmaps,
+- `src/domain/arrivalConfidence.ts`: a pure `poolCells(cells, stopId)` (only cells below the minimum; sums buckets, unions date bitmaps,
   keeps the existing record tie rules across cells so cell order never matters) and `summarize` taking the row.
   `parseConfidenceAnswer` accepts the new fields and checks them; an answer without `scope` is `trip`.
 - `worker/arrival-confidence.ts` `answer()`: the same single-row read it does now; no new reads or writes.
@@ -46,7 +53,8 @@ measured day a week, so after weeks of recording it can still say "3 of 5 days m
 
 ## Tests
 - Unit: exact cell at minimum wins; short exact + pool with five distinct days gives `hour` with correct
-  counts and days, and no records; five trips on one day stays `insufficient`; other stops,
+  counts and days, and no records; a ready sibling trip is never in the pool, and with one ready trip and one
+  short trip at the stop the short trip stays `insufficient` (pooled answer minus exact answer cannot isolate it); five trips on one day stays `insufficient`; other stops,
   directions and day types are never pooled; no `pool=hour` gives the exact answer; old answer without `scope`
   parses as `trip`; bad `scope`, `days` or `hour` is rejected, and a pooled answer that carries
   records is rejected; an hour past midnight labels correctly.
