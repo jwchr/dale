@@ -31,7 +31,10 @@ const Signpost = () => <Icon className="icon-signpost"><path d="M12 2.5v19M8.5 2
 
 /** The version and when it was last updated (owner request 2026-12-02, replacing "Household Beta"); the full stamp stays in its title. */
 export function BetaPill({ label, title }: { label: string; title?: string }) {
-  return <span className="beta-pill" title={title}><span className="beta-dot" aria-hidden="true" />{label}</span>;
+  // Version and date are two pieces, so a narrow top bar can stack them in a pill no wider than its text.
+  const cut = label.lastIndexOf(' (');
+  const text = cut > 0 ? <span className="beta-label"><span>{label.slice(0, cut)}</span> <span>{label.slice(cut + 1)}</span></span> : label;
+  return <span className="beta-pill" title={title}><span className="beta-dot" aria-hidden="true" />{text}</span>;
 }
 
 export interface DirectionChoice { key: string; label: string; icon: 'ny' | 'nj'; pressed: boolean; onPress: () => void }

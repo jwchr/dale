@@ -3,6 +3,7 @@
 Updated 2026-12-05. Repository `jwchr/dale`; public app https://jwchr.github.io/dale/. Rules: `CLAUDE.md` ("How we work"). Committed `.claude/settings.json` pre-approves session, schedule and message tools for new local and single-repository cloud sessions (D72); cloud sessions with several repositories and cloud threads inside a Project do not load its permission rules, so start Dale sessions with this repository alone. History lives in git and the GitHub issues, not here.
 
 ## Built and live
+- Dec 5 (#414 plan, #415 build, 752714c; hidden until the New York release): "How sure are we?" can pool past trips from the same hour on other days when one trip has too few, and says so ("same hour, other days"). Off until the `VITE_HOUR_POOL` site setting is on and the Worker is deployed. Reviews: CodeRabbit CLI (0 findings) and Codex (no issues) at 46bcbac; Neon j (Merge, both P3 points fixed).
 - Dec 5 (#413, 3fd7f03): when your stop is where the trip starts (like Port Authority), the home list and Routes & stops say "Next departures" ("Próximas salidas") instead of "Next arrivals". Checked live v0.3.952 at 390 px in English and Spanish.
 - Dec 5 (#407, #410, #411, #412; removed after noon Dec 5 as planned): the one-night red "Get Me The Fuck To New Jersey" button and "Fastest buses tonight" page are gone, with their drive-time table and tests. #411 (5d9c0a2) had made the page show gates NJ Transit posted; checked live 4:30 AM Dec 5 (v0.3.948) in English and Spanish.
 - Dec 5 (#408, 3722320): past trips for a bus boarded where its trip starts (like the 165 at Port Authority) now use the stop where you get off and say so, instead of "0 of 5". Checked live 1:25 AM Dec 5: the 6:18 AM 165 shows 3 of 5 trips at the home stop.
@@ -50,7 +51,7 @@ Updated 2026-12-05. Repository `jwchr/dale`; public app https://jwchr.github.io/
 - Route distance (D68): the Dec 3 rollover log (run 47048912978) shows route geometry `matchedTrips` 1401, `outputShapes` 65, `unitFactor` 2. Not yet checked on a real ride on the public site.
 
 ## Waiting on the owner
-- Release of "Get me to New York": the `VITE_NY_NOW` site setting and a Worker deploy (new `/v1/road-times` route and RoutingGate Durable Object), after the backfill ends (deadline 9:56 PM ET Dec 5).
+- Release of "Get me to New York" and same-hour "How sure are we?": the `VITE_NY_NOW` and `VITE_HOUR_POOL` site settings and a Worker deploy (new `/v1/road-times` route and RoutingGate Durable Object), after the backfill ends (deadline 9:56 PM ET Dec 5).
 - Whether to sign up for 511NY and TRANSCOM feeds (both need an account), so their data can be saved too.
 - Jeff's OK, under his Nov 24 keep-it-simple rule, before building: #251 (a tunnel and bridge traffic line, or only better arrival times). Asked through the Control Center Nov 24.
 - Gemini Neon review of the live gates plan (#272, docs only): file `Review-dale-272-for-Gemini.txt` in My Drive/Gemini Reviews.

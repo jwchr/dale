@@ -308,3 +308,27 @@ test('the top pill shows the version and its 24-hour update time, never "Beta", 
   // Neon #364: the app passes the rider's language through, so Spanish swaps month and day.
   expect(dates.es).toEqual([...dates.en!].reverse());
 });
+
+// One test per language, so each page has only one settings initializer (CodeRabbit, Dec 5).
+for (const lang of ['en', 'es'] as const) test(`the version pill stays at the top right of every tab at 390 px (${lang})`, async ({ page }) => {
+  // Jeff (Dec 5, 2026): a version number, the day and the time on the top right of every screen.
+  await page.setViewportSize({ width: 390, height: 900 });
+  {
+    await setup(page, 'failed', lang);
+    // Neon Dec05 k: also the train screen, where Back sits beside the pill and space is tightest.
+    for (const tab of ['schedules', 'routes', 'gates', 'household', 'dashboard', 'train']) {
+      if (tab === 'train') await page.getByRole('button', { name: lang === 'es' ? 'Tren' : 'Train', exact: true }).click();
+      else await page.locator(`.tab-bar .tab[data-tab="${tab}"]`).click();
+      const pill = page.locator('.beta-pill');
+      await expect(pill, `${lang} ${tab}`).toBeVisible();
+      await expect(pill).toHaveText(/^v\d+\.\d+\.(\d+|local) \(\d{1,2}\/\d{1,2}\s([01]\d|2[0-3]):[0-5]\d\)$/);
+      const box = (await pill.boundingBox())!;
+      expect(box.x + box.width, `${lang} ${tab} pill inside the screen`).toBeLessThanOrEqual(390);
+      expect(box.x, `${lang} ${tab} pill on the right half`).toBeGreaterThan(195);
+      // Same top row as the wordmark: a pill pushed onto a second header row would start below the wordmark.
+      const mark = (await page.locator('.top .wordmark').boundingBox())!;
+      expect(box.y, `${lang} ${tab} pill in the top row`).toBeLessThan(mark.y + mark.height);
+      expect(box.y + box.height, `${lang} ${tab} pill in the top row`).toBeGreaterThan(mark.y);
+    }
+  }
+});

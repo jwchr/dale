@@ -123,6 +123,24 @@ describe('service worker', () => {
     expect(saved.has(`${ORIGIN}/dale/assets/index-abc.css`)).toBe(true);
   });
 
+  it('saves each mascot only when requested, then serves it offline without a network request', async () => {
+    const bus = '/dale/assets/mascot-1-a1b2c3.webp';
+    const sign = '/dale/assets/mascot-2-d4e5f6.webp';
+    net = async () => new Response('bus image', { headers: { 'content-type': 'image/webp' } });
+    const first = handle(get(bus));
+    expect(await (await first.res!).text()).toBe('bus image');
+    await Promise.all(first.kept);
+    expect([...saved.keys()]).toEqual([`${ORIGIN}${bus}`]);
+
+    net = () => Promise.reject(new TypeError('offline'));
+    const offline = await answer(get(bus));
+    expect(offline.headers.get('content-type')).toBe('image/webp');
+    expect(await offline.text()).toBe('bus image');
+    expect(calls.map(({ url }) => url)).toEqual([`${ORIGIN}${bus}`]);
+    await expect(answer(get(sign))).rejects.toThrow('offline');
+    expect([...saved.keys()]).toEqual([`${ORIGIN}${bus}`]);
+  });
+
   it('saves the page, its assets and the schedule on install, so the app opens offline after the first visit', async () => {
     const files: Record<string, string> = {
       [`${ORIGIN}/dale/`]: '<script type="module" src="/dale/assets/index-abc.js"></script><link rel="stylesheet" href="/dale/assets/index-def.css">',
@@ -135,6 +153,7 @@ describe('service worker', () => {
     handlers.install!({ respondWith: () => {}, waitUntil: (p) => { kept.push(p); } });
     await Promise.all(kept);
     expect([...saved.keys()].sort()).toEqual(Object.keys(files).sort());
+    expect(calls.map(({ url }) => url).sort()).toEqual(Object.keys(files).sort());
   });
 
   it('leaves other sites and non-GET requests alone', () => {
