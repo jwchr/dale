@@ -12,6 +12,7 @@ import { isServiceActive, tripStopTimes, tripTimeAt } from './schedule';
 import { weekdayIndex } from './time';
 import type { Dataset, Departure, ServiceCalendar } from './types';
 import { onCorridorLine } from './corridor';
+import { dropIndex } from './place';
 
 export type ServiceDayType = 'weekday' | 'saturday' | 'sunday';
 export const DAY_TYPES: readonly ServiceDayType[] = ['weekday', 'saturday', 'sunday'];
@@ -273,7 +274,7 @@ export function confidenceKeyFor(ds: Dataset, dep: Pick<Departure, 'tripId' | 's
 export function historyDeparture<D extends Pick<Departure, 'tripId' | 'serviceDate' | 'pattern' | 'stopIndex' | 'departs' | 'estimated'>>(
   ds: Dataset, dep: D, toStopId: string | undefined): D {
   if (dep.stopIndex !== 0 || !toStopId) return dep;
-  const i = dep.pattern.stopIds.indexOf(toStopId, 1), at = i > 0 ? tripStopTimes(ds, dep)[i] : undefined;
+  const i = dropIndex(ds, dep.pattern, toStopId, 1), at = i > 0 ? tripStopTimes(ds, dep)[i] : undefined;
   return at ? { ...dep, stopIndex: i, departs: at.at, estimated: at.estimated } : dep;
 }
 

@@ -43,6 +43,10 @@ describe('history for a bus that starts its trip where the rider boards', () => 
     expect(h.estimated).toBe(true);
     expect(confidenceKeyFor(ds, h)).toBeUndefined();
   });
+  it('matches a saved Port Authority stop to the trip\'s other Port Authority stop (Codex and CodeRabbit, PR 408)', () => {
+    const pa = { ...ds, stops: [...ds.stops.map(s => s.id === '3' ? { ...s, terminal: 'PABT' as const } : s), { id: 'P2', name: 'PORT AUTHORITY', terminal: 'PABT' as const }] };
+    expect(historyDeparture(pa, first(), 'P2').stopIndex).toBe(2);
+  });
   it('keeps the boarding stop when the rider boards later or the stop to get off is not on the trip', () => {
     const later = { ...first(), stopIndex: 1 };
     expect(historyDeparture(ds, later, '3')).toBe(later);
