@@ -1277,12 +1277,15 @@ function NjTonightScreen({ ctx, onDeparture }: { ctx: Ctx; onDeparture: (d: Depa
   // Recompute once a minute, not on every tick.
   const minute = Math.floor(now / 60_000);
   // A chosen leaving time (24-hour "HH:MM" from the time box), or '' for now. The time is pinned to a date when it is
-  // picked, so a time earlier than now means tomorrow; once the clock passes it the list simply follows now.
+  // picked, so a time earlier than now means tomorrow; once the clock reaches it the box clears and "Now" is pressed again.
   const [hhmm, setHhmm] = useState('');
   const [anchor, setAnchor] = useState(now);
   const picked = hhmm ? nyNowWallTime(hhmm, anchor, tz) : undefined;
-  const start = picked !== undefined && picked > minute * 60_000 ? picked : minute * 60_000;
-  const all = useMemo(() => njTonightRows(ds, NJ_TONIGHT_DRIVE, start), [ds, start]);
+  const isPicked = picked !== undefined && picked > minute * 60_000;
+  useEffect(() => { if (hhmm && !isPicked) setHhmm(''); }, [hhmm, isPicked]);
+  const start = isPicked ? picked : minute * 60_000;
+  // A chosen time lists buses from that minute on; only "now" keeps a bus that left in the last minute.
+  const all = useMemo(() => njTonightRows(ds, NJ_TONIGHT_DRIVE, start, undefined, isPicked ? 0 : 60_000), [ds, start, isPicked]);
   // Lines the rider unticked stay hidden on this phone (owner request, Dec 4, 2026).
   const [hidden, setHidden] = useState<string[]>(() => {
     try { const v = JSON.parse(rawStore?.getItem(NJ_TONIGHT_HIDDEN_KEY) ?? '[]'); return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []; } catch { return []; }
@@ -1301,10 +1304,10 @@ function NjTonightScreen({ ctx, onDeparture }: { ctx: Ctx; onDeparture: (d: Depa
     <p className="small">{n.intro(stopName(NJ_TONIGHT_TARGET_STOP))}</p>
     <div className="nj-tonight-when">
       <label htmlFor="nj-tonight-time">{n.leavingAt}</label>
-      <button type="button" className="ny-segment" aria-pressed={!hhmm} onClick={() => setHhmm('')}>{n.now}</button>
+      <button type="button" className="ny-segment" aria-pressed={!isPicked} onClick={() => setHhmm('')}>{n.now}</button>
       <input id="nj-tonight-time" type="time" value={hhmm} onChange={e => { setHhmm(e.currentTarget.value); setAnchor(now); }} />
     </div>
-    {picked !== undefined && start === picked && <p className="small nj-tonight-from" role="status">{n.from(formatTime12(picked, tz, lang).replace(/ /g, "\u00a0"), localYmd(picked, tz) !== localYmd(now, tz))}</p>}
+    {isPicked && <p className="small nj-tonight-from" role="status">{n.from(formatTime12(picked, tz, lang).replace(/ /g, "\u00a0"), localYmd(picked, tz) !== localYmd(now, tz))}</p>}
     {routes.length > 0 && <fieldset className="nj-tonight-lines">
       <legend className="small">{n.lines}</legend>
       {routes.map(rt => <label key={rt.id} className="nj-tonight-line">

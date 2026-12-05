@@ -161,6 +161,10 @@ for (const lang of ['en', 'es'] as const) {
     const rows = page.locator('.nj-tonight-list > li'), box = page.getByLabel(w.label, { exact: true }), now = page.getByRole('button', { name: w.now, exact: true });
     await expect(rows).toHaveCount(2);
     await expect(now).toHaveAttribute('aria-pressed', 'true');
+    // The 11:45 PM bus left a minute before the chosen 11:46 PM, so it is not listed.
+    await box.fill('23:46');
+    await expect(now).toHaveAttribute('aria-pressed', 'false');
+    await expect(rows).toHaveCount(1);
     await box.fill('23:47');
     await expect(page.locator('.nj-tonight-from')).toHaveText(w.from);
     await expect(now).toHaveAttribute('aria-pressed', 'false');

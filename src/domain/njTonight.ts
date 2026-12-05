@@ -22,18 +22,20 @@ export const NJ_TONIGHT_WINDOW_MS = 4 * 3_600_000;
 /**
  * Next scheduled departures from the Port Authority Bus Terminal whose trip later lets riders off at a stop in
  * `drive`, each with the drop stop that gets the rider to the target soonest. Sorted by that arrival, earliest first.
+ * `graceMs` keeps a bus that just left (for "now"); pass 0 for a chosen leaving time so earlier buses never show.
  */
 export function njTonightRows(ds: Dataset, drive: Readonly<Record<string, readonly [number, number]>>, now: number,
-  windowMs = NJ_TONIGHT_WINDOW_MS): NjTonightRow[] {
+  windowMs = NJ_TONIGHT_WINDOW_MS, graceMs = 60_000): NjTonightRow[] {
   const pabt = new Set(ds.stops.filter(s => s.terminal === 'PABT').map(s => s.id));
   if (!pabt.size) return [];
   const today = localYmd(now, ds.meta.timezone);
   // Yesterday too: at 12:00 AM the one-minute grace still covers a bus that left at 11:59 PM.
+  const tripsById = new Map(ds.trips.map(t => [t.id, t]));
   const deps = [addDays(today, -1), today, addDays(today, 1)].flatMap(date => departuresOn(ds, { date, stopIds: pabt }))
-    .filter(d => d.departs >= now - 60_000 && d.departs <= now + windowMs);
+    .filter(d => d.departs >= now - graceMs && d.departs <= now + windowMs);
   const best = new Map<string, NjTonightRow>();
   for (const dep of deps) {
-    const times = tripStopTimes(ds, dep), trip = ds.trips.find(t => t.id === dep.tripId);
+    const times = tripStopTimes(ds, dep), trip = tripsById.get(dep.tripId);
     let row: NjTonightRow | undefined;
     for (let i = dep.stopIndex + 1; i < dep.pattern.stopIds.length; i++) {
       const stopId = dep.pattern.stopIds[i]!;

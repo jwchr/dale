@@ -51,6 +51,11 @@ describe('njTonightRows', () => {
     expect(njTonightRows(ds(), drive, at('2026-12-04T23:00:00-05:00'), 40 * 60_000).map(r => r.dep.tripId)).toEqual([]);
   });
 
+  it('lists nothing that left before a chosen leaving time when the grace is 0', () => {
+    expect(njTonightRows(ds(), drive, at('2026-12-04T23:46:00-05:00'), undefined, 0).map(r => r.dep.tripId)).toEqual(['t2']);
+    expect(njTonightRows(ds(), drive, at('2026-12-04T23:45:00-05:00'), undefined, 0).map(r => r.dep.tripId)).toEqual(['t2', 't1']);
+  });
+
   it('finds tomorrow-dated trips after midnight', () => {
     const rows = njTonightRows(ds(), drive, at('2026-12-05T23:30:00-05:00'));
     expect(rows.map(r => [r.dep.tripId, r.dep.serviceDate])).toEqual([['t2', '20261205'], ['t1', '20261205']]);
