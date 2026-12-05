@@ -148,6 +148,9 @@ describe('njTonightRows', () => {
     expect(hid1.rows.map(r => r.arrives)).toEqual([12, 13, 14, 15]);
     expect(hid1.routes.map(r => r.id)).toEqual(['1', '2', '3']);
     expect(njTonightShown(all, ['1', '2', '3'])).toMatchObject({ rows: [], routes: [{ id: '1' }, { id: '2' }, { id: '3' }] });
+    // Line 3 ticked again: its bus is 16th, so it is not listed, but its box stays (Neon review, Dec 5).
+    expect(njTonightShown(all, [], ['3']).routes.map(r => r.id)).toEqual(['1', '3']);
+    expect(njTonightShown(all, []).routes.map(r => r.id)).toEqual(['1']);
   });
 
   it('returns nothing without a terminal stop', () => {
@@ -162,5 +165,15 @@ describe('njTonightRows', () => {
       expect(seconds).toBeGreaterThanOrEqual(0);
       expect(seconds).toBeLessThan(30 * 60);
     }
+  });
+});
+
+describe('next-morning buses are marked (Neon review, Dec 5)', () => {
+  it('says tomorrow in both languages only when asked', async () => {
+    const { strings } = await import('../../src/ui/i18n');
+    expect(strings.en.njTonight.leaves('6:15 AM', true)).toBe('Leaves Port Authority tomorrow at 6:15 AM');
+    expect(strings.en.njTonight.leaves('11:50 PM')).toBe('Leaves Port Authority at 11:50 PM');
+    expect(strings.es.njTonight.leaves('6:15 a.m.', true)).toBe('Sale de Port Authority mañana a las 6:15 a.m.');
+    expect(strings.es.njTonight.leaves('1:05 a.m.', true)).toBe('Sale de Port Authority mañana a la 1:05 a.m.');
   });
 });

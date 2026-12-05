@@ -1294,12 +1294,17 @@ function NjTonightScreen({ ctx, pick, onPick, onDeparture }: { ctx: Ctx; pick: N
   const [hidden, setHidden] = useState<string[]>(() => {
     try { const v = JSON.parse(rawStore?.getItem(NJ_TONIGHT_HIDDEN_KEY) ?? '[]'); return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []; } catch { return []; }
   });
-  const toggle = (routeId: string) => setHidden(h => {
-    const next = h.includes(routeId) ? h.filter(x => x !== routeId) : [...h, routeId];
-    try { rawStore?.setItem(NJ_TONIGHT_HIDDEN_KEY, JSON.stringify(next)); } catch { /* not saved */ }
-    return next;
-  });
-  const { rows, routes } = njTonightShown(all, hidden);
+  // Lines the rider ticked or unticked on this visit keep their box, even when their buses come after the first 10.
+  const [touched, setTouched] = useState<string[]>(() => hidden);
+  const toggle = (routeId: string) => {
+    setTouched(k => k.includes(routeId) ? k : [...k, routeId]);
+    setHidden(h => {
+      const next = h.includes(routeId) ? h.filter(x => x !== routeId) : [...h, routeId];
+      try { rawStore?.setItem(NJ_TONIGHT_HIDDEN_KEY, JSON.stringify(next)); } catch { /* not saved */ }
+      return next;
+    });
+  };
+  const { rows, routes } = njTonightShown(all, hidden, touched);
   const time = (at: number) => formatTime12(at, tz, lang).replace(/ /g, "\u00a0");
   return <section className="nj-tonight" aria-labelledby="nj-tonight-title">
     <h1 id="nj-tonight-title">{n.title}</h1>
@@ -1329,7 +1334,7 @@ function NjTonightScreen({ ctx, pick, onPick, onDeparture }: { ctx: Ctx; pick: N
             <span className="nj-tonight-arrive">{njHighlight(n.arrive(arrive), [arrive])}</span></span>
           <span className="dep-main">
             <span className="nj-tonight-leaves-line">
-              <span className="nj-tonight-leaves">{njHighlight(n.leaves(leaves), ['Port Authority', leaves])}{r.dep.estimated && <span className="sr-only">, {t.estimatedWord}</span>}</span>
+              <span className="nj-tonight-leaves">{njHighlight(n.leaves(leaves, localYmd(r.dep.departs, tz) !== localYmd(now, tz)), ['Port Authority', leaves])}{r.dep.estimated && <span className="sr-only">, {t.estimatedWord}</span>}</span>
               {g && <span className="dep-gate" data-status={g.status}><GateText t={t} g={g} /></span>}
             </span>
             <span>{njHighlight(n.getOff(drop, dropAt), [dropAt, drop])}{r.dropEstimated && <span className="sr-only">, {t.estimatedWord}</span>}</span>

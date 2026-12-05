@@ -67,11 +67,13 @@ export function njTonightRows(ds: Dataset, drive: Readonly<Record<string, readon
 
 /**
  * What the screen shows: the first `NJ_TONIGHT_COUNT` buses on lines the rider has not unticked, and the line boxes
- * for those buses plus every unticked line still running in the window, so a hidden line can be ticked again.
+ * for those buses plus every line in `keep` still running in the window. `keep` holds the unticked lines and any line
+ * the rider ticked again, so a box never vanishes under the rider's finger when its buses come after the first 10.
  */
-export function njTonightShown(all: readonly NjTonightRow[], hidden: readonly string[]): { rows: NjTonightRow[]; routes: Route[] } {
+export function njTonightShown(all: readonly NjTonightRow[], hidden: readonly string[], keep: readonly string[] = hidden): { rows: NjTonightRow[]; routes: Route[] } {
   const rows = all.filter(r => !hidden.includes(r.dep.route.id)).slice(0, NJ_TONIGHT_COUNT);
-  const routes = [...new Map([...rows, ...all.filter(r => hidden.includes(r.dep.route.id))].map(r => [r.dep.route.id, r.dep.route])).values()]
+  const kept = all.filter(r => hidden.includes(r.dep.route.id) || keep.includes(r.dep.route.id));
+  const routes = [...new Map([...rows, ...kept].map(r => [r.dep.route.id, r.dep.route])).values()]
     .sort((a, b) => a.shortName.localeCompare(b.shortName, 'en', { numeric: true }));
   return { rows, routes };
 }
