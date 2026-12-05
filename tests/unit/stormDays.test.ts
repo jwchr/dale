@@ -222,11 +222,25 @@ describe('storm-day weather verdicts', () => {
     const bergen = successor(original, 'bergen', time, { geocode: { UGC: ['NJZ104'] } });
     const hudson = successor(original, 'hudson', time, { geocode: { UGC: ['NJZ006'] } });
     const fullHistory = [{ identifier: original.id, sent: original.sent }, { identifier: bergen.id, sent: bergen.sent }];
-    const cancel = successor(bergen, 'cancel', '2026-12-04T04:30:00-05:00', { messageType: 'Cancel', references: fullHistory });
-    expect(weatherVerdict(DAY, [cancel, hudson, original, bergen], saves)).toEqual(leftOut(original.event, hudson.id));
+    // Bergen's next update replaces both earlier Bergen messages and ends before the 5 AM window; Hudson was not replaced.
+    const bergenUpdate = successor(bergen, 'bergen-update', '2026-12-04T04:30:00-05:00', {
+      references: fullHistory, ends: '2026-12-04T04:45:00-05:00',
+    });
+    expect(weatherVerdict(DAY, [bergenUpdate, hudson, original, bergen], saves)).toEqual(leftOut(original.event, hudson.id));
     // A real drop still works: an update that names the original as its newest reference and omits Hudson ends it.
     const drop = successor(original, 'drop', '2026-12-04T04:30:00-05:00', { geocode: { UGC: ['NJZ104'] }, ends: '2026-12-04T04:45:00-05:00' });
     expect(weatherVerdict(DAY, [original, drop], saves)).toEqual(CLEAR);
+  });
+
+  it('keeps a sibling branch that took over Bergen when a Cancel lists Bergen but names only the old branch', () => {
+    const original = warning();
+    const oldBranch = successor(original, 'old-branch', '2026-12-04T04:00:00-05:00', {});
+    const sibling = successor(original, 'sibling', '2026-12-04T04:10:00-05:00', {});
+    const cancel = successor(oldBranch, 'cancel', '2026-12-04T04:30:00-05:00', { messageType: 'Cancel' });
+    expect(weatherVerdict(DAY, [original, oldBranch, sibling, cancel], saves)).toEqual(leftOut(original.event, sibling.id));
+    // A Cancel that names the original still ends every branch that came from it.
+    const cancelAll = successor(original, 'cancel-all', '2026-12-04T04:30:00-05:00', { messageType: 'Cancel' });
+    expect(weatherVerdict(DAY, [original, oldBranch, sibling, cancelAll], saves)).toEqual(CLEAR);
   });
 
   it('ends the warning when the update downgrades Bergen to an advisory', () => {

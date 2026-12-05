@@ -124,6 +124,10 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
       for (const parent of referencesById.get(id) ?? []) for (const a of ancestorsOf(parent)) ancestors.add(a);
       return ancestors;
     }
+    function descendsFrom(id: string, references: Set<string>): boolean {
+      for (const ancestor of ancestorsOf(id)) if (references.has(ancestor)) return true;
+      return false;
+    }
     function* closePlace(place: string, effective: number): Generator<WarningInterval> {
       const interval = active.get(place);
       if (!interval) return;
@@ -152,7 +156,7 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
           // (none, if that branch already ended). Only a Cancel naming nothing ends the whole chain.
           const named = references.size === 0
             ? [...active.keys()]
-            : [...active].filter(([, interval]) => [...ancestorsOf(interval.id)].some((id) => references.has(id))).map(([place]) => place);
+            : [...active].filter(([, interval]) => descendsFrom(interval.id, references)).map(([place]) => place);
           for (const place of named) yield* closePlace(place, effective);
           continue;
         }
@@ -162,6 +166,10 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
         for (const place of new Set(ugc)) {
           if (!stormPlaces.has(place)) continue;
           listedPlaces.add(place);
+          // A Cancel that names messages ends a listed place only when that place's warning comes from one of them,
+          // so a Cancel for an old branch cannot end a sibling branch that took the place over.
+          const current = active.get(place);
+          if (isCancel && references.size > 0 && current && !descendsFrom(current.id, references)) continue;
           yield* closePlace(place, effective);
           if (qualifies && start < end) {
             active.set(place, {
