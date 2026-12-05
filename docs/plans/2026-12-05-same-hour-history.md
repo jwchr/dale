@@ -43,6 +43,11 @@ that service day's buses, never with Sunday's hour 0).
   - 0 or 24: "12 and 1 AM" / "las 12 y la 1 AM"; 1: "1 and 2 AM" / "la 1 y las 2 AM"
   - 11: "11 AM and 12 PM" / "las 11 AM y las 12 PM"; 12: "12 and 1 PM" / "las 12 y la 1 PM"
   - 13: "1 and 2 PM" / "la 1 y las 2 PM"; 23: "11 PM and 12 AM" / "las 11 PM y las 12 AM"
+  - Hours 24 and up are the same service day's buses after midnight, on the next calendar day, so the range adds
+    "(after midnight)" / "(después de la medianoche)": 24: "12 and 1 AM (after midnight)" /
+    "las 12 y la 1 AM (después de la medianoche)"; 25: "1 and 2 AM (after midnight)" /
+    "la 1 y las 2 AM (después de la medianoche)". Without it, "Saturday buses ... between 12 and 1 AM" would
+    read as early Saturday morning.
   So the Spanish line is "...en esta parada entre {range}." with the articles inside the range.
 - The share line counts buses, not days: "62% of 14 Saturday buses." / "62% de 14 autobuses de sábado."
 - Pooled times are projections for this bus, not observed arrivals: the bar column header says "Expected
@@ -81,6 +86,7 @@ that service day's buses, never with Sunday's hour 0).
 ## Release order
 1. Merge (client flag off: the live app behaves exactly as today).
 2. After the running backfill finishes and with Jeff's OK: deploy the Worker (accepts `pool=hour`).
-3. Set the `VITE_HOUR_POOL` repository variable (persistent, read by `ci.yml` like `VITE_NY_NOW`, so every
-   later Pages build keeps it) and rebuild Pages; check live in EN and ES at 390 px.
+3. Set the `VITE_HOUR_POOL` repository variable and rebuild Pages; check live in EN and ES at 390 px. The build
+   PR adds `VITE_HOUR_POOL: ${{ vars.VITE_HOUR_POOL }}` to the env of the Pages `npm run build` step in
+   `ci.yml`, next to `VITE_NY_NOW`, so the variable reaches that build and every later one keeps it.
 Risky in Dale (Worker change): reviewed by CodeRabbit plus Neon.
