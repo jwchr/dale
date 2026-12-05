@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { addToCell, confidenceKeyFor, confidenceQueryString, parseConfidenceAnswer, parseConfidenceQuery, summarize,
+import { addToCell, confidenceKeyFor, historyDeparture, confidenceQueryString, parseConfidenceAnswer, parseConfidenceQuery, summarize,
   type ArrivalEvent, type ConfidenceCell, type ConfidenceKey } from '../../src/domain/arrivalConfidence';
 import { clearArrivalConfidenceCache, loadArrivalConfidence } from '../../src/data/arrivalConfidence';
 import { liveDataset as ds } from '../helpers/liveBus';
@@ -26,6 +26,34 @@ describe('How sure are we? query', () => {
     const d = dep(), trip = ds.trips.find((t) => t.id === 'T1')!;
     expect(confidenceKeyFor({ ...ds, trips: ds.trips.map((t) => t === trip ? { ...t, estimated: [d.stopIndex] } : t) }, d)).toBeUndefined();
     expect(confidenceKeyFor(ds, { ...d, route: { ...d.route, shortName: '190' } })).toBeUndefined();
+  });
+});
+
+describe('history for a bus that starts its trip where the rider boards', () => {
+  // A bus waits at its first stop, so no arrival is ever counted there (Jeff, Dec 4, 2026: the 10:10 PM 165 showed 0 of 5).
+  const first = () => ({ ...dep(), departs: Date.parse('2026-11-04T07:00:00-05:00'), estimated: false });
+  it('uses the stop where the rider gets off, with its own scheduled time', () => {
+    const h = historyDeparture(ds, first(), '3');
+    expect(h.stopIndex).toBe(2);
+    expect(h.departs).toBe(Date.parse('2026-11-04T07:40:00-05:00'));
+    expect(confidenceKeyFor(ds, h)).toEqual({ ...key, stopId: '3', schedMinute: 7 * 60 + 40 });
+  });
+  it('asks nothing when the stop to get off has only an estimated time', () => {
+    const h = historyDeparture(ds, first(), '2');
+    expect(h.estimated).toBe(true);
+    expect(confidenceKeyFor(ds, h)).toBeUndefined();
+  });
+  it('matches a saved Port Authority stop to the trip\'s other Port Authority stop (Codex and CodeRabbit, PR 408)', () => {
+    const pa = { ...ds, stops: [...ds.stops.map(s => s.id === '3' ? { ...s, terminal: 'PABT' as const } : s), { id: 'P2', name: 'PORT AUTHORITY', terminal: 'PABT' as const }] };
+    expect(historyDeparture(pa, first(), 'P2').stopIndex).toBe(2);
+  });
+  it('keeps the boarding stop when the rider boards later or the stop to get off is not on the trip', () => {
+    const later = { ...first(), stopIndex: 1 };
+    expect(historyDeparture(ds, later, '3')).toBe(later);
+    const d = first();
+    expect(historyDeparture(ds, d, 'nowhere')).toBe(d);
+    expect(historyDeparture(ds, d, undefined)).toBe(d);
+    expect(historyDeparture(ds, d, '1')).toBe(d);
   });
 });
 
