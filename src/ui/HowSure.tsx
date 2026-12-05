@@ -1,6 +1,6 @@
 import { routeNumber, routeHeadsign } from '../domain/routeDisplay';
 import { useEffect, useMemo, useState } from 'react';
-import { BUCKET_COUNT, CONFIDENCE_MEASUREMENT, confidenceKeyFor, summarize, type ConfidenceAnswer, type ConfidenceBucket, type ConfidenceKey } from '../domain/arrivalConfidence';
+import { BUCKET_COUNT, CONFIDENCE_MEASUREMENT, confidenceKeyFor, historyDeparture, summarize, type ConfidenceAnswer, type ConfidenceBucket, type ConfidenceKey } from '../domain/arrivalConfidence';
 import { addDays, formatTime12 } from '../domain/time';
 import type { Dataset, Departure } from '../domain/types';
 import { loadArrivalConfidence, type ConfidenceResult } from '../data/arrivalConfidence';
@@ -26,11 +26,13 @@ const fmtDate = (iso: string, lang: Lang) => {
   return new Intl.DateTimeFormat(lang === 'es' ? 'es-US' : 'en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }).format(Date.UTC(y!, m! - 1, d!));
 };
 
-interface Props { ds: Dataset; dep: Departure; lang: Lang; api: string | undefined }
+/** `toStopId` and `place` name where the rider gets off, used when the bus starts its trip at the boarding stop. */
+interface Props { ds: Dataset; dep: Departure; lang: Lang; api: string | undefined; toStopId?: string; place?: string }
 
 /** "How sure are we?" (#91, mock-up 03): measured history only. Never a live signal, never a guess. */
-export function HowSure({ ds, dep, lang, api }: Props) {
+export function HowSure({ ds, dep: boarding, lang, api, toStopId, place }: Props) {
   const s = howSureStrings[lang];
+  const dep = useMemo(() => historyDeparture(ds, boarding, toStopId), [ds, boarding, toStopId]);
   const key = useMemo(() => confidenceKeyFor(ds, dep), [ds, dep]);
   const keyText = key && JSON.stringify(key);
   const [view, setView] = useState<View>({ state: 'loading' });
@@ -56,6 +58,7 @@ export function HowSure({ ds, dep, lang, api }: Props) {
         <h2 id="how-sure-heading"><span className="how-sure-icon" aria-hidden="true">((•))</span> {s.title}</h2>
         <span className="how-sure-badge">{demo ? s.demoBadge : s.badge}</span>
       </div>
+      {dep !== boarding && place && <p className="how-sure-help">{s.at(place)}</p>}
       <div aria-live="polite">
         {view.state === 'loading' && <p className="muted">{s.loading}</p>}
         {view.state === 'none' && <Lead title={s.notMeasured} help={s.notMeasuredHelp} />}

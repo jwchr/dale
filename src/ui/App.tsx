@@ -1610,7 +1610,8 @@ function DepartureDetail({ ctx, dep, leg, pastReports, busSession, anotherLock, 
         const wd = weekdayIndex(dep.serviceDate);
         return summary && <PastReports summary={summary} dayType={wd === 5 ? 'saturday' : wd === 6 ? 'sunday' : 'weekday'} t={t} fmtDate={(d) => fmtYmd(d, ctx.lang)} />;
       })()}
-      {busSession && busSession.departure.stopIndex !== null && <HowSure ds={ds} dep={{ ...busSession.departure, stopIndex: busSession.departure.stopIndex }} lang={ctx.lang} api={LIVE_API} />}
+      {busSession && busSession.departure.stopIndex !== null && <HowSure ds={ds} dep={{ ...busSession.departure, stopIndex: busSession.departure.stopIndex }} lang={ctx.lang} api={LIVE_API}
+        toStopId={leg.toStopId} place={stopName(leg.toStopId)} />}
       <button className="boarding-open" onClick={onBoarding}>{t.boarding.open}</button>
       <div className="card trip-ticket">
         <p className="trip-ticket-label">{t.tripCard}</p>

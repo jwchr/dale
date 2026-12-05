@@ -8,7 +8,7 @@ import { gpsPasses, validFix, type GpsCarry, type GpsFix } from './gpsArrivals';
 import { isNjtHoliday } from './holidays';
 import type { VehicleObservation } from './lock';
 import { validServiceDate } from './liveBus';
-import { isServiceActive, tripTimeAt } from './schedule';
+import { isServiceActive, tripStopTimes, tripTimeAt } from './schedule';
 import { weekdayIndex } from './time';
 import type { Dataset, Departure, ServiceCalendar } from './types';
 import { onCorridorLine } from './corridor';
@@ -263,6 +263,18 @@ export function confidenceKeyFor(ds: Dataset, dep: Pick<Departure, 'tripId' | 's
   if (!trip || !calendar || !stopId || !onCorridorLine(dep.route.shortName) || trip.estimated?.includes(dep.stopIndex)) return;
   if (seconds === undefined || !Number.isSafeInteger(seconds) || seconds < 0 || seconds >= 48 * 3600) return;
   return { route: dep.route.shortName, direction: dep.pattern.directionId, stopId, schedMinute: Math.floor(seconds / 60), dayType: dayTypeOf(calendar, dep.serviceDate) };
+}
+
+/**
+ * The departure whose history to show. A bus waits at the stop where its trip starts, so no arrival is ever counted
+ * there (see gpsArrivals); for a rider boarding at that first stop, show the stop where they get off instead.
+ * Returns the same departure when the rider boards later on the trip or the stop to get off is unknown.
+ */
+export function historyDeparture<D extends Pick<Departure, 'tripId' | 'serviceDate' | 'pattern' | 'stopIndex' | 'departs' | 'estimated'>>(
+  ds: Dataset, dep: D, toStopId: string | undefined): D {
+  if (dep.stopIndex !== 0 || !toStopId) return dep;
+  const i = dep.pattern.stopIds.indexOf(toStopId, 1), at = i > 0 ? tripStopTimes(ds, dep)[i] : undefined;
+  return at ? { ...dep, stopIndex: i, departs: at.at, estimated: at.estimated } : dep;
 }
 
 /** The endpoint's query string for a key, in the parameter order `parseConfidenceQuery` accepts. */

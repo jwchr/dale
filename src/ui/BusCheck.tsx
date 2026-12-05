@@ -2,7 +2,7 @@
 // Every live number is NJ Transit's own (GPS and predictions, with their age); speed is measured along the bus's
 // road route from consecutive GPS fixes, and nothing live is shown once its source goes quiet.
 import { useEffect, useMemo, useState } from 'react';
-import { confidenceKeyFor, type ConfidenceAnswer } from '../domain/arrivalConfidence';
+import { confidenceKeyFor, historyDeparture, type ConfidenceAnswer } from '../domain/arrivalConfidence';
 import { addRoadSample, LATE_BANDS, sampleKeyFor, lastKnownSpeeds, lateBands, minutesLate, nearestStop, roadSpeeds, usualBand, type RoadSample, type RoadSpeeds } from '../domain/busCheck';
 import { departureEvidence, departureKey, requestFor } from '../domain/liveDepartures';
 import { formatTime12, localYmd } from '../domain/time';
@@ -171,7 +171,7 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
         <StreetMap simple text={t.maps} key={dep.tripInstanceId} stops={mapStops} bus={bus} dark={!!mapIsDark()} label={t.live.mapLabel} loadingText={t.progress.mapLoading} failedText={s.mapFailed} />
         <p className="bus-check-note bus-check-mapkey">{bus && <span className="bus-check-keyitem"><span className={`bus-check-key bus${lastSpot && !alive ? ' stale' : ''}`} aria-hidden="true" /> {alive ? s.mapYourBus : s.mapLastSeen}</span>}<span className="bus-check-keyitem"><span className="bus-check-key stop" aria-hidden="true" /> {s.mapYourStop}</span></p>
       </div>}
-      {!locked && <History ds={ds} dep={dep} api={api} s={s} />}
+      {!locked && <History ds={ds} dep={dep} toStopId={toStopId} place={place} api={api} s={s} />}
     </section>
   );
 }
@@ -186,7 +186,8 @@ function Speeds({ v, s, empty, nowLabel, avgLabel, stale }: { v: RoadSpeeds; s: 
 
 type View = { state: 'loading' } | { state: 'none' } | ConfidenceResult | { state: 'demo'; answer: Ready };
 
-function History({ ds, dep, api, s }: { ds: Dataset; dep: Departure; api: string | undefined; s: BusCheckStrings }) {
+function History({ ds, dep: boarding, toStopId, place, api, s }: { ds: Dataset; dep: Departure; toStopId: string; place: string; api: string | undefined; s: BusCheckStrings }) {
+  const dep = useMemo(() => historyDeparture(ds, boarding, toStopId), [ds, boarding, toStopId]);
   const key = useMemo(() => confidenceKeyFor(ds, dep), [ds, dep]);
   const keyText = key && JSON.stringify(key);
   const [view, setView] = useState<View>({ state: 'loading' });
@@ -216,6 +217,7 @@ function History({ ds, dep, api, s }: { ds: Dataset; dep: Departure; api: string
   }
   return <div className="bus-check-hist">
     <h3>{answer?.state === 'ready' ? s.historyTitle(answer.samples) : s.historyHeading}{view.state === 'demo' && <span className="bus-check-sample"> · {s.historySample}</span>}</h3>
+    {dep !== boarding && <p className="bus-check-note">{s.historyAt(place)}</p>}
     {body}
   </div>;
 }

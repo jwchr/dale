@@ -3,6 +3,7 @@ import type { ServiceDayType } from '../domain/arrivalConfidence';
 type Days = Record<ServiceDayType, string>;
 const en = {
   title: 'How sure are we?',
+  at: (stop: string) => `Times at ${stop}, where you get off.`,
   badge: 'Past arrivals', demoBadge: 'Demo',
   loading: 'Checking past arrivals…',
   building: 'Building confidence.',
@@ -35,6 +36,7 @@ const en = {
 };
 const es: typeof en = {
   title: '¿Qué tan seguros estamos?',
+  at: (stop: string) => `Horas en ${stop}, donde se baja.`,
   badge: 'Llegadas pasadas', demoBadge: 'Demo',
   loading: 'Revisando llegadas pasadas…',
   building: 'Reuniendo datos.',

@@ -18,13 +18,13 @@ const geometry: RouteGeometry = { v: 1, feedVersion: VERSION, sourceSHA256: SHA,
 const favorite = { id: 'bus-check-test', label: 'My commute', fromStopId: '2', toStopId: '3', routeIds: ['10'] };
 const at = (f: number) => ({ lat: a.lat! + (b.lat! - a.lat!) * f, lon: a.lon! + (b.lon! - a.lon!) * f });
 
-async function setup(page: Page, lang: 'en' | 'es', opts: { noGeometry?: boolean } = {}) {
-  const state = { now: NOW, observedAt: NOW - 12000, departIn: 4 * 60_000 + 20_000, vehicleId: 'bus-A', gps: true, timeOnly: false, conflict: false, destinationSkipped: false, ...at(0.4) };
-  await page.clock.install({ time: NOW });
+async function setup(page: Page, lang: 'en' | 'es', opts: { noGeometry?: boolean; fromStopId?: string; now?: number; onConfidence?: (url: string) => void } = {}) {
+  const state = { now: opts.now ?? NOW, observedAt: NOW - 12000, departIn: 4 * 60_000 + 20_000, vehicleId: 'bus-A', gps: true, timeOnly: false, conflict: false, destinationSkipped: false, ...at(0.4) };
+  await page.clock.install({ time: state.now });
   await page.addInitScript(({ favorite, lang }) => {
     localStorage.setItem('arriba.favorites.v1.g2', JSON.stringify([favorite]));
     localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang, skin: 'clean', theme: 'light', count: 3 }));
-  }, { favorite, lang });
+  }, { favorite: opts.fromStopId ? { ...favorite, fromStopId: opts.fromStopId } : favorite, lang });
   await page.route(API + '/v1/schedule', r => r.fulfill({ json: ds }));
   await page.route(API + '/v1/geometry?**', r => opts.noGeometry ? r.abort('failed') : r.fulfill({ json: geometry }));
   // The lock panel's own feed: the locked bus is bus-A.
@@ -32,7 +32,7 @@ async function setup(page: Page, lang: 'en' | 'es', opts: { noGeometry?: boolean
     vehicles: { state: 'ok', timestamp: state.now - 10000 }, updates: { state: 'ok', timestamp: state.now - 10000 },
     observations: [{ tripInstanceId: 'T1@20261104', vehicleId: 'bus-A', observedAt: state.now - 15000, ...at(0.4) }],
     updatedAt: state.now - 20000, predictions: [], skippedStops: [] } }));
-  await page.route(API + '/v1/arrival-confidence?**', r => r.abort('failed'));
+  await page.route(API + '/v1/arrival-confidence?**', r => { opts.onConfidence?.(r.request().url()); return r.abort('failed'); });
   await page.route(API + '/v1/departures?**', r => {
     const queries = JSON.parse(new URL(r.request().url()).searchParams.get('q')!) as DepartureRequest[];
     const updatedAt = state.now - 10000;
@@ -240,4 +240,15 @@ test('Codex #368: a saved spot is dropped when NJ Transit reports conflict for i
   await expect(hero).toHaveAttribute('data-alive', 'false');
   await expect(hero.locator('.bus-check-gps:not(.bus-check-last)')).toHaveText(/^No GPS for \d+ min$/);
   await expect(hero.locator('.bus-check-last')).toHaveCount(0);
+});
+
+// Jeff, Dec 4, 2026: the 10:10 PM 165 from the Port Authority showed "0 of 5" because a bus is never timed at the stop
+// where its trip starts. Boarding there, past trips come from the stop where the rider gets off.
+for (const lang of ['en', 'es'] as const) test(`past trips for a bus boarded where its trip starts use the stop to get off (${lang})`, async ({ page }) => {
+  const asked: URLSearchParams[] = [];
+  await setup(page, lang, { fromStopId: '1', now: Date.parse('2026-11-04T06:50:00-05:00'), onConfidence: url => asked.push(new URL(url).searchParams) });
+  await expect.poll(() => asked.length).toBeGreaterThan(0);
+  expect(asked.every(q => q.get('stop') === '3' && q.get('sched') === '07:40')).toBe(true);
+  const note = lang === 'en' ? `Times at ${c.name}, where you get off.` : `Horas en ${c.name}, donde se baja.`;
+  await expect(page.locator('.bus-check-hist').getByText(note)).toBeVisible();
 });
