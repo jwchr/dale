@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { njTonightRows } from '../../src/domain/njTonight';
+import { NJ_TONIGHT_COUNT, njTonightRows, njTonightShown, type NjTonightRow } from '../../src/domain/njTonight';
 import { NJ_TONIGHT_DRIVE, NJ_TONIGHT_TARGET_STOP } from '../../src/data/njTonight';
 import type { Dataset } from '../../src/domain/types';
 
@@ -127,6 +127,27 @@ describe('njTonightRows', () => {
     const d = ds({ trips: [{ id: 't4', patternId: 'p4', serviceId: 'd', times: [hm(23, 50), hm(23, 55), hm(24, 20)] }] });
     const rows = njTonightRows(d, drive, at('2026-12-04T23:51:10-05:00'));
     expect(rows.map(r => [r.dep.tripId, r.dep.stopIndex])).toEqual([['t4', 1]]);
+  });
+
+  it('looks 12 hours ahead by default, so an overnight list still fills up', () => {
+    // t1 leaves 11:45 PM: listed from 11:46 AM (11 h 59 min before), not from 11:44 AM (12 h 1 min before).
+    expect(njTonightRows(ds(), drive, at('2026-12-04T11:46:00-05:00')).map(r => r.dep.tripId)).toContain('t1');
+    expect(njTonightRows(ds(), drive, at('2026-12-04T11:44:00-05:00')).map(r => r.dep.tripId)).not.toContain('t1');
+  });
+
+  it('shows the first 10 buses on ticked lines, and boxes for those lines plus the unticked ones', () => {
+    const route = (id: string) => ({ id, shortName: id, longName: id });
+    const row = (i: number, routeId: string) => ({ dep: { route: route(routeId), tripInstanceId: `x${i}` }, arrives: i } as unknown as NjTonightRow);
+    // 12 buses on line 1, then 3 on line 2, then one on line 3.
+    const all = [...Array.from({ length: 12 }, (_, i) => row(i, '1')), row(12, '2'), row(13, '2'), row(14, '2'), row(15, '3')];
+    const open = njTonightShown(all, []);
+    expect(NJ_TONIGHT_COUNT).toBe(10);
+    expect(open.rows.map(r => r.arrives)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(open.routes.map(r => r.id)).toEqual(['1']);
+    const hid1 = njTonightShown(all, ['1']);
+    expect(hid1.rows.map(r => r.arrives)).toEqual([12, 13, 14, 15]);
+    expect(hid1.routes.map(r => r.id)).toEqual(['1', '2', '3']);
+    expect(njTonightShown(all, ['1', '2', '3'])).toMatchObject({ rows: [], routes: [{ id: '1' }, { id: '2' }, { id: '3' }] });
   });
 
   it('returns nothing without a terminal stop', () => {

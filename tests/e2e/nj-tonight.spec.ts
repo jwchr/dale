@@ -148,9 +148,9 @@ for (const skin of ['household', 'garden', 'turnpike', 'parkway', 'nyc', 'clean'
 // Owner request (Dec 4, 2026): pick a leaving time instead of now. A time earlier than now means tomorrow.
 const when = {
   en: { label: 'Leaving at', now: 'Now', from: 'Buses leaving at 11:47 PM or later', tomorrow: 'Buses leaving at 11:30 PM tomorrow or later',
-    none: 'No scheduled buses in the 4 hours after that time.' },
+    none: 'No scheduled buses in the 12 hours after that time.' },
   es: { label: 'Hora de salida', now: 'Ahora', from: 'Autobuses que salen a las 11:47 p.m. o más tarde',
-    tomorrow: 'Autobuses que salen mañana a las 11:30 p.m. o más tarde', none: 'No hay autobuses programados en las 4 horas después de esa hora.' },
+    tomorrow: 'Autobuses que salen mañana a las 11:30 p.m. o más tarde', none: 'No hay autobuses programados en las 12 horas después de esa hora.' },
 };
 for (const lang of ['en', 'es'] as const) {
   const w = when[lang];

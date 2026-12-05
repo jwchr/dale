@@ -1,5 +1,5 @@
 import { NyNow } from './NyNow';
-import { njTonightRows } from '../domain/njTonight';
+import { njTonightRows, njTonightShown } from '../domain/njTonight';
 import { nyNowWallTime } from '../domain/nyNow';
 import { NJ_TONIGHT_DRIVE, NJ_TONIGHT_TARGET_STOP } from '../data/njTonight';
 import { DataUsage } from './DataUsage';
@@ -1299,9 +1299,7 @@ function NjTonightScreen({ ctx, pick, onPick, onDeparture }: { ctx: Ctx; pick: N
     try { rawStore?.setItem(NJ_TONIGHT_HIDDEN_KEY, JSON.stringify(next)); } catch { /* not saved */ }
     return next;
   });
-  const routes = useMemo(() => [...new Map(all.map(r => [r.dep.route.id, r.dep.route])).values()]
-    .sort((a, b) => a.shortName.localeCompare(b.shortName, 'en', { numeric: true })), [all]);
-  const rows = all.filter(r => !hidden.includes(r.dep.route.id)).slice(0, 20);
+  const { rows, routes } = njTonightShown(all, hidden);
   const time = (at: number) => formatTime12(at, tz, lang).replace(/ /g, "\u00a0");
   return <section className="nj-tonight" aria-labelledby="nj-tonight-title">
     <h1 id="nj-tonight-title">{n.title}</h1>
