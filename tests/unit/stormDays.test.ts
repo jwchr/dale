@@ -432,4 +432,28 @@ describe('warning line for today', () => {
       expect(weatherVerdict(DAY, [m1, b2, h2, m3, m4], saves)).toEqual(leftOut(m1.event, h2.id));
     });
   });
+
+  describe('no-place Cancels and sibling Cancel times (Neon review p)', () => {
+    const both = () => warning({ geocode: { UGC: ['NJZ104', 'NJZ006'] }, ends: '2026-12-04T23:00:00-05:00' });
+
+    it('a no-place Cancel naming a branch that already ended leaves the other branch active', () => {
+      const original = both();
+      const time = '2026-12-04T04:00:00-05:00';
+      const bergen = successor(original, 'bergen', time, { geocode: { UGC: ['NJZ104'] } });
+      const hudson = successor(original, 'hudson', time, { geocode: { UGC: ['NJZ006'] } });
+      const endBergen = successor(bergen, 'end-bergen', '2026-12-04T04:30:00-05:00', { messageType: 'Cancel' });
+      const late = successor(bergen, 'late', '2026-12-04T04:45:00-05:00', { messageType: 'Cancel', geocode: { UGC: [] } });
+      expect(weatherVerdict(DAY, [original, bergen, hudson, endBergen, late], saves)).toEqual(leftOut(original.event, hudson.id));
+    });
+
+    it('a place an Update leaves out ends at the Update time, not a sibling Cancel time', () => {
+      // Bergen starts at 9:40. The Hudson Cancel (9:30) and the Update that drops Bergen (10:00) share
+      // one sent time; Bergen must run 9:40 to 10:00, not end at 9:30 before it began.
+      const original = warning({ geocode: { UGC: ['NJZ104', 'NJZ006'] }, onset: '2026-12-04T09:40:00-05:00', ends: '2026-12-04T23:00:00-05:00' });
+      const sent = '2026-12-04T09:00:00-05:00';
+      const cancel = successor(original, 'cancel', '2026-12-04T09:30:00-05:00', { sent, messageType: 'Cancel', geocode: { UGC: ['NJZ006'] } });
+      const update = successor(original, 'update', '2026-12-04T10:00:00-05:00', { sent, geocode: { UGC: ['NJZ108'] } });
+      expect(weatherVerdict(DAY, [original, cancel, update], saves)).toEqual(leftOut(original.event, original.id));
+    });
+  });
 });

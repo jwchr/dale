@@ -111,6 +111,9 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
     }
 
     const active = new Map<string, WarningInterval>();
+    // Every id each message descends from (itself included), so a Cancel can end the live
+    // descendants of the message it names.
+    const lineage = new Map<string, Set<string>>();
     function* closePlace(place: string, effective: number): Generator<WarningInterval> {
       const interval = active.get(place);
       if (!interval) return;
@@ -126,15 +129,24 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
       const replacedIds = new Set<string>();
       let earliestEffective = Infinity;
       for (const { alert, effective } of issuance) {
-        earliestEffective = Math.min(earliestEffective, effective);
         const ugc = alert.geocode.UGC;
         const isCancel = alert.messageType === 'Cancel';
         const references = new Set(alert.references.map((ref) => ref.identifier));
-        if (!isCancel) for (const id of references) replacedIds.add(id);
+        const ancestors = new Set([alert.id]);
+        for (const id of references) for (const a of lineage.get(id) ?? [id]) ancestors.add(a);
+        lineage.set(alert.id, ancestors);
+        if (!isCancel) {
+          // Only a replacing message's time ends a place it leaves out; a sibling Cancel's time does not.
+          earliestEffective = Math.min(earliestEffective, effective);
+          for (const id of references) replacedIds.add(id);
+        }
         if (isCancel && ugc.length === 0) {
-          // A Cancel with no places ends the branches it names; one that names no active branch ends the whole chain.
-          const named = [...active].filter(([, interval]) => references.has(interval.id)).map(([place]) => place);
-          for (const place of named.length > 0 ? named : [...active.keys()]) yield* closePlace(place, effective);
+          // A Cancel with no places ends the live warnings that descend from the messages it names
+          // (none, if that branch already ended). Only a Cancel naming nothing ends the whole chain.
+          const named = references.size === 0
+            ? [...active.keys()]
+            : [...active].filter(([, interval]) => [...(lineage.get(interval.id) ?? [])].some((id) => references.has(id))).map(([place]) => place);
+          for (const place of named) yield* closePlace(place, effective);
           continue;
         }
         const qualifies = !isCancel && stormEvents.has(alert.event);
