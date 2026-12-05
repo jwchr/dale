@@ -309,10 +309,11 @@ test('the top pill shows the version and its 24-hour update time, never "Beta", 
   expect(dates.es).toEqual([...dates.en!].reverse());
 });
 
-test('the version pill stays at the top right of every tab at 390 px, in English and Spanish', async ({ page }) => {
+// One test per language, so each page has only one settings initializer (CodeRabbit, Dec 5).
+for (const lang of ['en', 'es'] as const) test(`the version pill stays at the top right of every tab at 390 px (${lang})`, async ({ page }) => {
   // Jeff (Dec 5, 2026): a version number, the day and the time on the top right of every screen.
   await page.setViewportSize({ width: 390, height: 900 });
-  for (const lang of ['en', 'es'] as const) {
+  {
     await setup(page, 'failed', lang);
     // Neon Dec05 k: also the train screen, where Back sits beside the pill and space is tightest.
     for (const tab of ['schedules', 'routes', 'gates', 'household', 'dashboard', 'train']) {
