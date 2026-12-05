@@ -1302,7 +1302,8 @@ function NjTonightScreen({ ctx, onDeparture }: { ctx: Ctx; onDeparture: (d: Depa
     {rows.length ? <ol className="nj-tonight-list">{rows.map(r => {
       const g = departureGate(ds, r.dep, ctx.gates);
       const leg: Leg = { fromStopId: r.dep.pattern.stopIds[r.dep.stopIndex]!, toStopId: r.dropStopId, routeIds: [r.dep.route.id] };
-      const arrive = time(r.arrives), leaves = time(r.dep.departs), dropAt = time(r.dropAt);
+      // "~" marks Dale's estimates, as on every other screen; the note under the list explains it.
+      const arrive = time(r.arrives), leaves = (r.dep.estimated ? '~' : '') + time(r.dep.departs), dropAt = (r.dropEstimated ? '~' : '') + time(r.dropAt);
       const drop = [stopName(r.dropStopId), ds.stops.find(s => s.id === r.dropStopId)?.city].filter(Boolean).join(", ");
       return <li key={r.dep.tripInstanceId} data-trip-instance={r.dep.tripInstanceId}>
         <button className="dep nj-tonight-row" onClick={() => onDeparture(r.dep, leg)}>
@@ -1319,6 +1320,7 @@ function NjTonightScreen({ ctx, onDeparture }: { ctx: Ctx; onDeparture: (d: Depa
         </button>
       </li>;
     })}</ol> : <p>{all.length ? n.noneTicked : n.none}</p>}
+    {rows.some(r => r.dep.estimated || r.dropEstimated) && <p className="muted small">{t.estimatedNote}</p>}
     <p className="small nj-tonight-credit">{n.credit}</p>
   </section>;
 }

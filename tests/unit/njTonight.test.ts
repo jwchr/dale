@@ -63,6 +63,18 @@ describe('njTonightRows', () => {
       .toEqual([['t5', '20261204', '2026-12-05T05:20:00.000Z']]);
   });
 
+  it('keeps a bus that left at 11:59 PM within the one-minute grace at 12:00 AM', () => {
+    const d = ds({ trips: [{ id: 't6', patternId: 'p1', serviceId: 'd', times: [hm(23, 59), hm(24, 20), hm(24, 40), hm(24, 50)] }] });
+    expect(njTonightRows(d, drive, at('2026-12-05T00:00:00-05:00')).map(r => [r.dep.tripId, r.dep.serviceDate])).toEqual([['t6', '20261204']]);
+    expect(njTonightRows(d, drive, at('2026-12-05T00:01:00-05:00'))).toEqual([]);
+  });
+
+  it('carries the estimate flag of the chosen drop-off stop', () => {
+    const d = ds({ trips: [{ id: 't7', patternId: 'p1', serviceId: 'd', times: [hm(23, 45), hm(24, 10), hm(24, 30), hm(24, 40)], estimated: [1] }] });
+    expect(njTonightRows(d, drive, now).map(r => [r.dropStopId, r.dropEstimated])).toEqual([['mid', true]]);
+    expect(njTonightRows(ds(), drive, now).every(r => !r.dropEstimated)).toBe(true);
+  });
+
   it('lists a trip that calls at two terminal stops once, from the first one', () => {
     const d = ds({ trips: [{ id: 't4', patternId: 'p4', serviceId: 'd', times: [hm(23, 50), hm(23, 55), hm(24, 20)] }] });
     const rows = njTonightRows(d, drive, now);

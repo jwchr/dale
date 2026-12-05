@@ -8,6 +8,8 @@ export interface NjTonightRow {
   dropStopId: string;
   /** Scheduled time at the stop to get off (epoch ms). */
   dropAt: number;
+  /** True when dropAt is Dale's estimate between published stops, so the screen must label it. */
+  dropEstimated: boolean;
   driveMeters: number;
   driveSeconds: number;
   /** dropAt plus the car time: when the rider would get to the target stop. */
@@ -26,7 +28,8 @@ export function njTonightRows(ds: Dataset, drive: Readonly<Record<string, readon
   const pabt = new Set(ds.stops.filter(s => s.terminal === 'PABT').map(s => s.id));
   if (!pabt.size) return [];
   const today = localYmd(now, ds.meta.timezone);
-  const deps = [today, addDays(today, 1)].flatMap(date => departuresOn(ds, { date, stopIds: pabt }))
+  // Yesterday too: at 12:00 AM the one-minute grace still covers a bus that left at 11:59 PM.
+  const deps = [addDays(today, -1), today, addDays(today, 1)].flatMap(date => departuresOn(ds, { date, stopIds: pabt }))
     .filter(d => d.departs >= now - 60_000 && d.departs <= now + windowMs);
   const best = new Map<string, NjTonightRow>();
   for (const dep of deps) {
@@ -35,10 +38,10 @@ export function njTonightRows(ds: Dataset, drive: Readonly<Record<string, readon
     for (let i = dep.stopIndex + 1; i < dep.pattern.stopIds.length; i++) {
       const stopId = dep.pattern.stopIds[i]!;
       const d = drive[stopId];
-      const at = times[i]?.at;
+      const at = times[i]?.at, est = times[i]?.estimated ?? false;
       if (!d || at === undefined || dep.pattern.noDropOff?.includes(i)) continue;
       const arrives = at + d[1] * 1000;
-      if (!row || arrives < row.arrives) row = { dep, dropStopId: stopId, dropAt: at, driveMeters: d[0], driveSeconds: d[1], arrives };
+      if (!row || arrives < row.arrives) row = { dep, dropStopId: stopId, dropAt: at, dropEstimated: est, driveMeters: d[0], driveSeconds: d[1], arrives };
     }
     if (!row) continue;
     // A trip that calls at two terminal stops is listed once, from the stop it leaves first.
