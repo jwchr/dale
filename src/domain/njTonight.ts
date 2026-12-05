@@ -1,6 +1,6 @@
 import { departuresOn, tripArrivalAt, tripStopTimes } from './schedule';
 import { addDays, localYmd } from './time';
-import type { Dataset, Departure } from './types';
+import type { Dataset, Departure, Route } from './types';
 
 /** One Port Authority departure and the best place to get off for the target stop. All times are scheduled. */
 export interface NjTonightRow {
@@ -19,8 +19,11 @@ export interface NjTonightRow {
 /** A bus that comes this close by car gets the stop with the earliest arrival home; others get the closest stop (3 miles). */
 export const NJ_TONIGHT_NEAR_METERS = 4828;
 
-/** Buses leaving this long from now are listed (late-night service is sparse). */
-export const NJ_TONIGHT_WINDOW_MS = 4 * 3_600_000;
+/** Buses leaving this long from now are considered: wide enough to fill the list even overnight (owner request, Dec 5, 2026). */
+export const NJ_TONIGHT_WINDOW_MS = 12 * 3_600_000;
+
+/** How many buses the screen lists, earliest arrival first (owner request, Dec 5, 2026: "the next 10 buses"). */
+export const NJ_TONIGHT_COUNT = 10;
 
 /**
  * Next scheduled departures from the Port Authority Bus Terminal whose trip later lets riders off at a stop in
@@ -60,4 +63,26 @@ export function njTonightRows(ds: Dataset, drive: Readonly<Record<string, readon
     if (!prev || dep.departs < prev.dep.departs) best.set(dep.tripInstanceId, row);
   }
   return [...best.values()].sort((a, b) => a.arrives - b.arrives || a.dep.departs - b.dep.departs);
+}
+
+/**
+ * What the screen shows: the first `NJ_TONIGHT_COUNT` buses on lines the rider has not unticked, and the line boxes
+ * for those buses plus every line in `keep` still running in the window. `keep` holds the unticked lines and any line
+ * the rider ticked again, so a box never vanishes under the rider's finger when its buses come after the first 10.
+ */
+export function njTonightShown(all: readonly NjTonightRow[], hidden: readonly string[], keep: readonly string[] = hidden): { rows: NjTonightRow[]; routes: Route[] } {
+  const rows = all.filter(r => !hidden.includes(r.dep.route.id)).slice(0, NJ_TONIGHT_COUNT);
+  const kept = all.filter(r => hidden.includes(r.dep.route.id) || keep.includes(r.dep.route.id));
+  const routes = [...new Map([...rows, ...kept].map(r => [r.dep.route.id, r.dep.route])).values()]
+    .sort((a, b) => a.shortName.localeCompare(b.shortName, 'en', { numeric: true }));
+  return { rows, routes };
+}
+
+/**
+ * How a departure's calendar date reads next to its time (dates are YYYYMMDD in Eastern time): undefined for today,
+ * 'tomorrow' for the next calendar day, else the date itself. A bus that left in the last minute before midnight
+ * still reads as today's.
+ */
+export function njLeavesDay(day: string, today: string): 'tomorrow' | string | undefined {
+  return day <= today ? undefined : day === addDays(today, 1) ? 'tomorrow' : day;
 }

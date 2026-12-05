@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { njTonightRows } from '../../src/domain/njTonight';
+import { NJ_TONIGHT_COUNT, njLeavesDay, njTonightRows, njTonightShown, type NjTonightRow } from '../../src/domain/njTonight';
 import { NJ_TONIGHT_DRIVE, NJ_TONIGHT_TARGET_STOP } from '../../src/data/njTonight';
 import type { Dataset } from '../../src/domain/types';
 
@@ -129,6 +129,30 @@ describe('njTonightRows', () => {
     expect(rows.map(r => [r.dep.tripId, r.dep.stopIndex])).toEqual([['t4', 1]]);
   });
 
+  it('looks 12 hours ahead by default, so an overnight list still fills up', () => {
+    // t1 leaves 11:45 PM: listed from 11:46 AM (11 h 59 min before), not from 11:44 AM (12 h 1 min before).
+    expect(njTonightRows(ds(), drive, at('2026-12-04T11:46:00-05:00')).map(r => r.dep.tripId)).toContain('t1');
+    expect(njTonightRows(ds(), drive, at('2026-12-04T11:44:00-05:00')).map(r => r.dep.tripId)).not.toContain('t1');
+  });
+
+  it('shows the first 10 buses on ticked lines, and boxes for those lines plus the unticked ones', () => {
+    const route = (id: string) => ({ id, shortName: id, longName: id });
+    const row = (i: number, routeId: string) => ({ dep: { route: route(routeId), tripInstanceId: `x${i}` }, arrives: i } as unknown as NjTonightRow);
+    // 12 buses on line 1, then 3 on line 2, then one on line 3.
+    const all = [...Array.from({ length: 12 }, (_, i) => row(i, '1')), row(12, '2'), row(13, '2'), row(14, '2'), row(15, '3')];
+    const open = njTonightShown(all, []);
+    expect(NJ_TONIGHT_COUNT).toBe(10);
+    expect(open.rows.map(r => r.arrives)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(open.routes.map(r => r.id)).toEqual(['1']);
+    const hid1 = njTonightShown(all, ['1']);
+    expect(hid1.rows.map(r => r.arrives)).toEqual([12, 13, 14, 15]);
+    expect(hid1.routes.map(r => r.id)).toEqual(['1', '2', '3']);
+    expect(njTonightShown(all, ['1', '2', '3'])).toMatchObject({ rows: [], routes: [{ id: '1' }, { id: '2' }, { id: '3' }] });
+    // Line 3 ticked again: its bus is 16th, so it is not listed, but its box stays (Neon review, Dec 5).
+    expect(njTonightShown(all, [], ['3']).routes.map(r => r.id)).toEqual(['1', '3']);
+    expect(njTonightShown(all, []).routes.map(r => r.id)).toEqual(['1']);
+  });
+
   it('returns nothing without a terminal stop', () => {
     expect(njTonightRows(ds({ stops: [{ id: 'near', name: 'Near' }] }), drive, now)).toEqual([]);
   });
@@ -141,5 +165,28 @@ describe('njTonightRows', () => {
       expect(seconds).toBeGreaterThanOrEqual(0);
       expect(seconds).toBeLessThan(30 * 60);
     }
+  });
+});
+
+describe('next-morning buses are marked (Neon review, Dec 5)', () => {
+  it('says tomorrow in both languages only when asked', async () => {
+    const { strings } = await import('../../src/ui/i18n');
+    expect(strings.en.njTonight.leaves('6:15 AM', true)).toBe('Leaves Port Authority tomorrow at 6:15 AM');
+    expect(strings.en.njTonight.leaves('11:50 PM')).toBe('Leaves Port Authority at 11:50 PM');
+    expect(strings.es.njTonight.leaves('6:15 a.m.', true)).toBe('Sale de Port Authority mañana a las 6:15 a.m.');
+    expect(strings.es.njTonight.leaves('1:05 a.m.', true)).toBe('Sale de Port Authority mañana a la 1:05 a.m.');
+    expect(strings.en.njTonight.leaves('1:00 AM', '12/7/2026')).toBe('Leaves Port Authority on 12/7/2026 at 1:00 AM');
+    expect(strings.es.njTonight.leaves('1:00 a.m.', '7/12/2026')).toBe('Sale de Port Authority el 7/12/2026 a la 1:00 a.m.');
+  });
+});
+
+describe('which day a departure is on (CodeRabbit review, Dec 5)', () => {
+  it('says tomorrow only for the next calendar day, across month and year ends', () => {
+    expect(njLeavesDay('20261205', '20261205')).toBeUndefined();
+    expect(njLeavesDay('20261204', '20261205')).toBeUndefined(); // left in the last minute before midnight
+    expect(njLeavesDay('20261206', '20261205')).toBe('tomorrow');
+    expect(njLeavesDay('20261207', '20261205')).toBe('20261207');
+    expect(njLeavesDay('20270101', '20261231')).toBe('tomorrow');
+    expect(njLeavesDay('20261201', '20261130')).toBe('tomorrow');
   });
 });
