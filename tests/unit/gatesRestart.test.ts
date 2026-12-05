@@ -91,6 +91,26 @@ describe('Port Authority gates across a Worker restart', () => {
     expect(h.saved.get('pabt-v1')).toHaveProperty('dvRows.rows', [{ ...dvRow, variant: '165' }]);
   });
 
+  it('ignores a saved board dated in the future (clock moved back)', async () => {
+    const h = harness(); await h.collect();
+    const board = h.saved.get('pabt-v1') as { dvRows: { at: number } };
+    board.dvRows.at = NOW + 60_000;
+    h.net.mockClear(); h.restart(30_000);
+    expect((await h.read()).postings).toEqual([]);
+    expect(h.net).not.toHaveBeenCalled();
+  });
+
+  it('starts normally when the saved board rows are damaged', async () => {
+    for (const rows of [null, 'not rows', [null, 42]]) {
+      const h = harness(); await h.collect();
+      (h.saved.get('pabt-v1') as { dvRows: { rows: unknown } }).dvRows.rows = rows;
+      h.restart(30_000);
+      const answer = await h.read();
+      expect(answer.postings).toEqual([]);
+      expect((await h.read('/v1/status')).bootedAt).toBe(new Date(NOW + 30_000).toISOString());
+    }
+  });
+
   it('status shows when this instance started, so restarts can be counted', async () => {
     const h = harness();
     const first = (await h.read('/v1/status')).bootedAt;

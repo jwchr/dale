@@ -173,7 +173,10 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         this.gates = new GateCollector(ds, ctx.storage, env, (count) => this.reserveGate(count), fetchImpl, clock, () => this.gateWrites(3, clock()));
         await this.gates.load();
         const dvRows = this.pabt?.dvRows;
-        if (dvRows) this.gates.ingestBoard(dvRows.rows, dvRows.at);
+        // A damaged saved board must never stop the Worker from starting; it is simply not used.
+        if (dvRows && Array.isArray(dvRows.rows) && Number.isFinite(dvRows.at)) {
+          try { this.gates.ingestBoard(dvRows.rows, dvRows.at); } catch { /* ignore a corrupt saved board */ }
+        }
         if (ctx.storage.sql && ctx.storage.transactionSync && ctx.storage.getAlarm && ctx.storage.setAlarm && ctx.storage.deleteAlarm) {
           // Locked-phone stop alerts (#176 step C) keep their short-lived rides in the same SQLite storage.
           try { this.rides = new RideAlerts(ctx.storage as HistoryStorage, ds, { snapshot: (...a) => this.snapshot(...a), arm: (changed) => this.arm(changed) }, clock, fetchImpl); }
