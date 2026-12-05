@@ -41,7 +41,7 @@ const words = {
     credit: 'colaboradores de OpenStreetMap' },
 };
 
-async function setup(page: Page, lang: 'en' | 'es', skin = 'clean') {
+async function setup(page: Page, lang: 'en' | 'es', skin = 'clean', gates?: unknown) {
   await page.addInitScript(([language, look]) => {
     localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang: language, skin: look, theme: 'light', count: 3 }));
   }, [lang, skin] as const);
@@ -50,6 +50,7 @@ async function setup(page: Page, lang: 'en' | 'es', skin = 'clean') {
     if (url.protocol === 'http:' && url.hostname === 'localhost') return route.continue();
     if (url.origin !== NY_API) return route.abort();
     if (url.pathname === '/v1/schedule') return route.fulfill({ json: ds, headers: { 'access-control-allow-origin': '*' } });
+    if (url.pathname === '/v1/gates' && gates) return route.fulfill({ json: gates, headers: { 'access-control-allow-origin': '*' } });
     return route.fulfill({ status: 503, json: { error: 'fixture_unavailable' }, headers: { 'access-control-allow-origin': '*' } });
   });
 }
@@ -79,6 +80,24 @@ for (const lang of ['en', 'es'] as const) {
     // A row opens that bus, like any departure row.
     await rows.nth(0).getByRole('button').click();
     await expect(page.locator('.nj-tonight')).toHaveCount(0);
+  });
+}
+
+// A gate NJ Transit posted shows on the tonight row, with its source, as on every other screen (Dec 5, 2026).
+const gatePosted = { en: ['Gate 222, door 3', 'NJ Transit'], es: ['Puerta 222, acceso 3', 'NJ Transit'] };
+for (const lang of ['en', 'es'] as const) {
+  test(`a posted gate shows on the tonight row, in ${lang}`, async ({ page }) => {
+    await setup(page, lang, 'clean', { v: 1, schemaVersion: 1, feedVersion: ds.meta.feedVersion,
+      postings: [{ tripInstanceId: 'fast@20261204', boardingIndex: 0, gate: '222', door: '3', source: 'njt-departurevision', ageMs: 5_000 }] });
+    await page.goto('/ny-now-test/?live=1&now=2026-12-04T23:40');
+    await page.getByRole('button', { name: words[lang].button, exact: true }).click();
+    const rows = page.locator('.nj-tonight-list > li');
+    await expect(rows).toHaveCount(2);
+    const posted = rows.nth(0).locator('.dep-gate[data-status="posted"]');
+    for (const text of gatePosted[lang]) await expect(posted).toContainText(text);
+    // The other bus has no posting, so its gate stays unconfirmed.
+    await expect(rows.nth(1).locator('.dep-gate[data-status="unknown"]')).toHaveCount(1);
+    expect(await page.evaluate(() => [innerWidth, document.documentElement.scrollWidth])).toEqual([390, 390]);
   });
 }
 

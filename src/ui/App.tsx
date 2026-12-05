@@ -496,7 +496,9 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
   const gateDemand = useMemo(() => screen.name === 'home' ? favorites.some(f => hasGateDepartures(legFor(ds, f, reversedIds.has(f.id))))
     : screen.name === 'gates' ? favorites.some(f => [false, true].some(rev => hasGateDepartures(legFor(ds, f, rev))))
       : screen.name === 'departure' || screen.name === 'boarding' ? hasPabt(screen.dep.pattern.stopIds[screen.dep.stopIndex]!)
-        : screen.name === 'rescue' ? hasPabt(screen.fromStopId) : false, [screen, favorites, reversedIds, ds, now]);
+        : screen.name === 'rescue' ? hasPabt(screen.fromStopId)
+          // Every tonight row leaves Port Authority, so the page asks for posted gates too.
+          : screen.name === 'nj-tonight', [screen, favorites, reversedIds, ds, now]);
   const liveGatePostings = useLiveGates(ds, LIVE_API, gateDemand);
   const openEarlier: Ctx['openEarlier'] = (selection, button) => {
     justLeftFocus.current = { screen, index: Array.from(document.querySelectorAll('.just-left')).indexOf(button) };
