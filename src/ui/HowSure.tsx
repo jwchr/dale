@@ -58,7 +58,7 @@ export function HowSure({ ds, dep: boarding, lang, api, toStopId, place }: Props
         <h2 id="how-sure-heading"><span className="how-sure-icon" aria-hidden="true">((•))</span> {s.title}</h2>
         <span className="how-sure-badge">{demo ? s.demoBadge : s.badge}</span>
       </div>
-      {dep !== boarding && place && <p className="how-sure-help">{s.at(place)}</p>}
+      {dep !== boarding && place && view.state !== 'none' && <p className="how-sure-help">{s.at(place)}</p>}
       <div aria-live="polite">
         {view.state === 'loading' && <p className="muted">{s.loading}</p>}
         {view.state === 'none' && <Lead title={s.notMeasured} help={s.notMeasuredHelp} />}

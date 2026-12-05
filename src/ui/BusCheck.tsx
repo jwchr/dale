@@ -217,7 +217,7 @@ function History({ ds, dep: boarding, toStopId, place, api, s }: { ds: Dataset; 
   }
   return <div className="bus-check-hist">
     <h3>{answer?.state === 'ready' ? s.historyTitle(answer.samples) : s.historyHeading}{view.state === 'demo' && <span className="bus-check-sample"> · {s.historySample}</span>}</h3>
-    {dep !== boarding && <p className="bus-check-note">{s.historyAt(place)}</p>}
+    {dep !== boarding && view.state !== 'none' && <p className="bus-check-note">{s.historyAt(place)}</p>}
     {body}
   </div>;
 }
