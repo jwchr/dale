@@ -144,3 +144,41 @@ for (const skin of ['household', 'garden', 'turnpike', 'parkway', 'nyc', 'clean'
       `${getComputedStyle(b).backgroundColor}/${getComputedStyle(b).color}`))])).toEqual(['rgb(255, 255, 255)/rgb(21, 24, 29)']);
   });
 }
+
+// Owner request (Dec 4, 2026): pick a leaving time instead of now. A time earlier than now means tomorrow.
+const when = {
+  en: { label: 'Leaving at', now: 'Now', from: 'Buses leaving at 11:47 PM or later', tomorrow: 'Buses leaving at 11:30 PM tomorrow or later',
+    none: 'No scheduled buses in the 4 hours after that time.' },
+  es: { label: 'Hora de salida', now: 'Ahora', from: 'Autobuses que salen a las 11:47 p.m. o más tarde',
+    tomorrow: 'Autobuses que salen mañana a las 11:30 p.m. o más tarde', none: 'No hay autobuses programados en las 4 horas después de esa hora.' },
+};
+for (const lang of ['en', 'es'] as const) {
+  const w = when[lang];
+  test(`a chosen leaving time lists the buses from then on, in ${lang}`, async ({ page }) => {
+    await setup(page, lang);
+    await page.goto('/ny-now-test/?live=1&now=2026-12-04T23:40');
+    await page.getByRole('button', { name: words[lang].button, exact: true }).click();
+    const rows = page.locator('.nj-tonight-list > li'), box = page.getByLabel(w.label, { exact: true }), now = page.getByRole('button', { name: w.now, exact: true });
+    await expect(rows).toHaveCount(2);
+    await expect(now).toHaveAttribute('aria-pressed', 'true');
+    await box.fill('23:47');
+    await expect(page.locator('.nj-tonight-from')).toHaveText(w.from);
+    await expect(now).toHaveAttribute('aria-pressed', 'false');
+    await expect(rows).toHaveCount(1);
+    await expect(rows.nth(0)).toContainText(words[lang].rows[0]![2]!);
+    expect(await page.evaluate(() => [innerWidth, document.documentElement.scrollWidth])).toEqual([390, 390]);
+    const { violations } = await new AxeBuilder({ page }).include('main').withTags(['wcag2a', 'wcag2aa']).analyze();
+    expect(violations).toEqual([]);
+    if (process.env.DALE_NJ_SCREENSHOTS) await page.screenshot({ path: `${process.env.DALE_NJ_SCREENSHOTS}/nj-tonight-time-${lang}.png`, fullPage: true });
+    // Earlier than now: the same time tomorrow night.
+    await box.fill('23:30');
+    await expect(page.locator('.nj-tonight-from')).toHaveText(w.tomorrow);
+    await expect(rows).toHaveCount(2);
+    // A morning with no buses says so plainly.
+    await box.fill('06:00');
+    await expect(page.getByText(w.none, { exact: true })).toBeVisible();
+    await now.click();
+    await expect(page.locator('.nj-tonight-from')).toHaveCount(0);
+    await expect(rows).toHaveCount(2);
+  });
+}

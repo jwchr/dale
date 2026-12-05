@@ -906,6 +906,8 @@ main { flex: 1; padding-bottom: 24px; }
 :root .app .nj-tonight-row.dep .route-badge[data-express='true'] { box-shadow: 0 0 0 3px var(--express); }
 .nj-tonight-leaves-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
 .nj-tonight-leaves-line .dep-gate[data-status='posted'] { display: inline; }
+.nj-tonight-when { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
+.nj-tonight-when label { font-weight: 800; }
 .nj-tonight-lines { display: grid; grid-template-columns: repeat(auto-fill, minmax(5.2rem, 1fr)); gap: 6px; margin: 8px 0; padding: 0; border: 0; min-width: 0; }
 .nj-tonight-lines legend { margin-bottom: 4px; padding: 0; }
 .nj-tonight-line { display: flex; align-items: center; gap: 4px; min-height: max(48px, 3rem); padding: 0 6px; white-space: nowrap; border-radius: 10px; border: 1px solid var(--glass-edge); background: var(--glass-strong); font-weight: 800; }
