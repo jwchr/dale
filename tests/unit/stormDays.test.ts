@@ -243,6 +243,16 @@ describe('storm-day weather verdicts', () => {
     expect(weatherVerdict(DAY, [original, oldBranch, sibling, cancelAll], saves)).toEqual(CLEAR);
   });
 
+  it('lets an Update end Bergen by leaving it out when a same-time Cancel lists Bergen but names only an old branch', () => {
+    const original = warning({ geocode: { UGC: ['NJZ104', 'NJZ006'] }, ends: '2026-12-04T23:00:00-05:00' });
+    const oldBranch = successor(original, 'old-branch', '2026-12-04T04:00:00-05:00', {});
+    const sibling = successor(original, 'sibling', '2026-12-04T04:10:00-05:00', {});
+    const time = '2026-12-04T04:30:00-05:00';
+    const drop = successor(sibling, 'drop', time, { geocode: { UGC: ['NJZ006'] } });
+    const staleCancel = successor(oldBranch, 'stale-cancel', time, { messageType: 'Cancel', geocode: { UGC: ['NJZ104'] } });
+    expect(weatherVerdict(DAY, [original, oldBranch, sibling, drop, staleCancel], saves)).toEqual(leftOut(original.event, drop.id));
+  });
+
   it('ends the warning when the update downgrades Bergen to an advisory', () => {
     const original = warning();
     const update = successor(original, 'advisory', '2026-12-04T04:00:00-05:00', { event: 'Winter Weather Advisory' });

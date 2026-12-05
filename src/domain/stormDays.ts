@@ -165,11 +165,12 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
         const end = parseTimestamp(alert.ends) ?? parseTimestamp(alert.expires) ?? Infinity;
         for (const place of new Set(ugc)) {
           if (!stormPlaces.has(place)) continue;
-          listedPlaces.add(place);
           // A Cancel that names messages ends a listed place only when that place's warning comes from one of them,
-          // so a Cancel for an old branch cannot end a sibling branch that took the place over.
+          // so a Cancel for an old branch cannot end a sibling branch that took the place over. Such a Cancel does not
+          // count as listing the place either, so an Update in the same issuance can still end it by leaving it out.
           const current = active.get(place);
           if (isCancel && references.size > 0 && current && !descendsFrom(current.id, references)) continue;
+          listedPlaces.add(place);
           yield* closePlace(place, effective);
           if (qualifies && start < end) {
             active.set(place, {
