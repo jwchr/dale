@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { NJ_TONIGHT_COUNT, njTonightRows, njTonightShown, type NjTonightRow } from '../../src/domain/njTonight';
+import { NJ_TONIGHT_COUNT, njLeavesDay, njTonightRows, njTonightShown, type NjTonightRow } from '../../src/domain/njTonight';
 import { NJ_TONIGHT_DRIVE, NJ_TONIGHT_TARGET_STOP } from '../../src/data/njTonight';
 import type { Dataset } from '../../src/domain/types';
 
@@ -175,5 +175,18 @@ describe('next-morning buses are marked (Neon review, Dec 5)', () => {
     expect(strings.en.njTonight.leaves('11:50 PM')).toBe('Leaves Port Authority at 11:50 PM');
     expect(strings.es.njTonight.leaves('6:15 a.m.', true)).toBe('Sale de Port Authority mañana a las 6:15 a.m.');
     expect(strings.es.njTonight.leaves('1:05 a.m.', true)).toBe('Sale de Port Authority mañana a la 1:05 a.m.');
+    expect(strings.en.njTonight.leaves('1:00 AM', '12/7/2026')).toBe('Leaves Port Authority on 12/7/2026 at 1:00 AM');
+    expect(strings.es.njTonight.leaves('1:00 a.m.', '7/12/2026')).toBe('Sale de Port Authority el 7/12/2026 a la 1:00 a.m.');
+  });
+});
+
+describe('which day a departure is on (CodeRabbit review, Dec 5)', () => {
+  it('says tomorrow only for the next calendar day, across month and year ends', () => {
+    expect(njLeavesDay('20261205', '20261205')).toBeUndefined();
+    expect(njLeavesDay('20261204', '20261205')).toBeUndefined(); // left in the last minute before midnight
+    expect(njLeavesDay('20261206', '20261205')).toBe('tomorrow');
+    expect(njLeavesDay('20261207', '20261205')).toBe('20261207');
+    expect(njLeavesDay('20270101', '20261231')).toBe('tomorrow');
+    expect(njLeavesDay('20261201', '20261130')).toBe('tomorrow');
   });
 });

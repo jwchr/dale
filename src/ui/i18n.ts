@@ -36,7 +36,8 @@ const en = {
     title: 'Fastest buses tonight',
     intro: (stop: string) => `The next 10 buses from Port Authority, earliest arrival first. Each bus lets you off within 5 miles by car of ${stop}.`,
     scheduled: 'Scheduled times',
-    leaves: (time: string, tomorrow = false) => `Leaves Port Authority ${tomorrow ? 'tomorrow ' : ''}at ${time}`,
+    /** `day`: true for tomorrow, a date such as 12/7/2026 for a later day, nothing for today. */
+    leaves: (time: string, day?: true | string) => `Leaves Port Authority ${day === true ? 'tomorrow ' : day ? `on ${day} ` : ''}at ${time}`,
     getOff: (stop: string, time: string) => `Get off at ${time} at ${stop}`,
     drive: (min: number, miles: string) => `Then about ${min}\u00a0min by car (${miles}\u00a0mi)`,
     arrive: (time: string) => `Arrives home approx. ${time}`,
@@ -718,7 +719,7 @@ const es: Strings = {
     title: 'Los autobuses más rápidos esta noche',
     intro: (stop: string) => `Los próximos 10 autobuses desde Port Authority, primero el que llega antes. Cada autobús te deja a menos de 5 millas en carro de ${stop}.`,
     scheduled: 'Horarios programados',
-    leaves: (time: string, tomorrow = false) => `Sale de Port Authority ${tomorrow ? 'mañana ' : ''}${/^~?1:/.test(time) ? 'a la' : 'a las'} ${time}`,
+    leaves: (time: string, day?: true | string) => `Sale de Port Authority ${day === true ? 'mañana ' : day ? `el ${day} ` : ''}${/^~?1:/.test(time) ? 'a la' : 'a las'} ${time}`,
     getOff: (stop: string, time: string) => `Bájate ${/^~?1:/.test(time) ? 'a la' : 'a las'} ${time} en ${stop}`,
     drive: (min: number, miles: string) => `Luego unos ${min}\u00a0min en carro (${miles}\u00a0mi)`,
     arrive: (time: string) => `Llega a casa aprox. ${/^~?1:/.test(time) ? 'a la' : 'a las'} ${time}`,

@@ -1,5 +1,5 @@
 import { NyNow } from './NyNow';
-import { njTonightRows, njTonightShown } from '../domain/njTonight';
+import { njLeavesDay, njTonightRows, njTonightShown } from '../domain/njTonight';
 import { nyNowWallTime } from '../domain/nyNow';
 import { NJ_TONIGHT_DRIVE, NJ_TONIGHT_TARGET_STOP } from '../data/njTonight';
 import { DataUsage } from './DataUsage';
@@ -1327,6 +1327,7 @@ function NjTonightScreen({ ctx, pick, onPick, onDeparture }: { ctx: Ctx; pick: N
       const leg: Leg = { fromStopId: r.dep.pattern.stopIds[r.dep.stopIndex]!, toStopId: r.dropStopId, routeIds: [r.dep.route.id] };
       // "~" marks Dale's estimates, as on every other screen; the note under the list explains it.
       const arrive = time(r.arrives), leaves = (r.dep.estimated ? '~' : '') + time(r.dep.departs), dropAt = (r.dropEstimated ? '~' : '') + time(r.dropAt);
+      const day = njLeavesDay(localYmd(r.dep.departs, tz), localYmd(now, tz));
       const drop = [stopName(r.dropStopId), ds.stops.find(s => s.id === r.dropStopId)?.city].filter(Boolean).join(", ");
       return <li key={r.dep.tripInstanceId} data-trip-instance={r.dep.tripInstanceId}>
         <button className="dep nj-tonight-row" onClick={() => onDeparture(r.dep, leg)}>
@@ -1334,7 +1335,7 @@ function NjTonightScreen({ ctx, pick, onPick, onDeparture }: { ctx: Ctx; pick: N
             <span className="nj-tonight-arrive">{njHighlight(n.arrive(arrive), [arrive])}</span></span>
           <span className="dep-main">
             <span className="nj-tonight-leaves-line">
-              <span className="nj-tonight-leaves">{njHighlight(n.leaves(leaves, localYmd(r.dep.departs, tz) !== localYmd(now, tz)), ['Port Authority', leaves])}{r.dep.estimated && <span className="sr-only">, {t.estimatedWord}</span>}</span>
+              <span className="nj-tonight-leaves">{njHighlight(n.leaves(leaves, day === 'tomorrow' || (day && fmtYmd(day, lang))), ['Port Authority', leaves])}{r.dep.estimated && <span className="sr-only">, {t.estimatedWord}</span>}</span>
               {g && <span className="dep-gate" data-status={g.status}><GateText t={t} g={g} /></span>}
             </span>
             <span>{njHighlight(n.getOff(drop, dropAt), [dropAt, drop])}{r.dropEstimated && <span className="sr-only">, {t.estimatedWord}</span>}</span>

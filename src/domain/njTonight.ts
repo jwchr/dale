@@ -77,3 +77,12 @@ export function njTonightShown(all: readonly NjTonightRow[], hidden: readonly st
     .sort((a, b) => a.shortName.localeCompare(b.shortName, 'en', { numeric: true }));
   return { rows, routes };
 }
+
+/**
+ * How a departure's calendar date reads next to its time (dates are YYYYMMDD in Eastern time): undefined for today,
+ * 'tomorrow' for the next calendar day, else the date itself. A bus that left in the last minute before midnight
+ * still reads as today's.
+ */
+export function njLeavesDay(day: string, today: string): 'tomorrow' | string | undefined {
+  return day <= today ? undefined : day === addDays(today, 1) ? 'tomorrow' : day;
+}
