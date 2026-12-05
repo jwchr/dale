@@ -139,5 +139,8 @@ for (const skin of ['household', 'garden', 'turnpike', 'parkway', 'nyc', 'clean'
       hl: [...new Set([...li.querySelectorAll('.nj-hl')].map(e => getComputedStyle(e).color))],
       bg: getComputedStyle(li.querySelector('.nj-tonight-row')!).backgroundColor,
     }))).toEqual({ labels: ['rgb(255, 255, 255)'], hl: ['rgb(255, 210, 63)'], bg: 'rgb(21, 24, 29)' });
+    // Every route number, express or not, is dark on white.
+    await expect.poll(() => page.locator('.nj-tonight-list .route-badge').evaluateAll(bs => [...new Set(bs.map(b =>
+      `${getComputedStyle(b).backgroundColor}/${getComputedStyle(b).color}`))])).toEqual(['rgb(255, 255, 255)/rgb(21, 24, 29)']);
   });
 }
