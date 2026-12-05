@@ -60,8 +60,12 @@
 
 /* The wider "d" mark and the version pill leave less room, so on phone-width bars the slogan takes its own row, as in Turnpike. */
 @container top-bar (max-width: 24rem) {
-  /* Very large text: the version pill may take two lines inside the pill, so it stays beside the mark. */
-  :root[data-look='household'] .top .beta-pill { white-space: normal; text-align: center; line-height: 1.15; }
+  /* Narrow bars: the version pill stacks version over date, right after its dot, and is only as wide as its text. */
+  :root[data-look='household'] .top .beta-pill { white-space: normal; text-align: start; line-height: 1.15; }
+  :root[data-look='household'] .top .beta-label > span { display: block; }
+  /* The pill now shows on every screen, Back included: its group starts from zero width so it wraps inside the pill
+     (two short lines) instead of dropping onto a row of its own. */
+  :root[data-look='household'] .top .top-actions { flex: 1 1 0; justify-content: flex-end; }
   :root[data-look='household'] .top .top-version { order: 3; flex-basis: 100%; padding-inline-start: 0; margin-inline-start: 0; border-inline-start: 0; }
 }
 

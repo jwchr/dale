@@ -305,3 +305,20 @@ test('the top pill shows the version and its 24-hour update time, never "Beta", 
   // Neon #364: the app passes the rider's language through, so Spanish swaps month and day.
   expect(dates.es).toEqual([...dates.en!].reverse());
 });
+
+test('the version pill stays at the top right of every tab at 390 px, in English and Spanish', async ({ page }) => {
+  // Jeff (Dec 5, 2026): a version number, the day and the time on the top right of every screen.
+  await page.setViewportSize({ width: 390, height: 900 });
+  for (const lang of ['en', 'es'] as const) {
+    await setup(page, 'failed', lang);
+    for (const tab of ['schedules', 'routes', 'gates', 'household', 'dashboard']) {
+      await page.locator(`.tab-bar .tab[data-tab="${tab}"]`).click();
+      const pill = page.locator('.beta-pill');
+      await expect(pill, `${lang} ${tab}`).toBeVisible();
+      await expect(pill).toHaveText(/^v\d+\.\d+\.(\d+|local) \(\d{1,2}\/\d{1,2}\s([01]\d|2[0-3]):[0-5]\d\)$/);
+      const box = (await pill.boundingBox())!;
+      expect(box.x + box.width, `${lang} ${tab} pill inside the screen`).toBeLessThanOrEqual(390);
+      expect(box.x, `${lang} ${tab} pill on the right half`).toBeGreaterThan(195);
+    }
+  }
+});

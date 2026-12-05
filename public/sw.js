@@ -9,7 +9,7 @@
 // - Pages are saved under one address without the query string, so `?now=` and `?demo` share the newest page.
 // - Install saves the page, its assets and the schedule, so the app works offline after the first visit.
 // - The map file (/map/*.pmtiles) is read in byte ranges: each range is saved on its own, so map areas the
-//   rider has already looked at work offline. Map fonts and icons never change, so their saved copy is used.
+//   rider has already looked at work offline. Map fonts, icons and splash mascots use the saved copy first.
 // tests/unit/sw.test.ts runs this file against stand-in fetch and caches.
 // Cache and header names keep the app's first name (Arriba) so saved copies survive the rename to Dale.
 const CACHE = 'arriba-v1';
@@ -25,7 +25,7 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(req.url);
   if (req.method !== 'GET' || url.origin !== self.location.origin) return;
   const { response, done } = url.pathname.endsWith('.pmtiles') ? rangeSaved(req, url)
-    : url.pathname.includes('/assets/') || url.pathname.includes('/map/') ? savedFirst(req) : networkFirst(req, url);
+    : /\/(assets|map|splash)\//.test(url.pathname) ? savedFirst(req) : networkFirst(req, url);
   e.respondWith(response);
   e.waitUntil(done);
 });
