@@ -1,4 +1,4 @@
-import { departuresOn, tripStopTimes } from './schedule';
+import { departuresOn, tripArrivalAt, tripStopTimes } from './schedule';
 import { addDays, localYmd } from './time';
 import type { Dataset, Departure } from './types';
 
@@ -33,12 +33,13 @@ export function njTonightRows(ds: Dataset, drive: Readonly<Record<string, readon
     .filter(d => d.departs >= now - 60_000 && d.departs <= now + windowMs);
   const best = new Map<string, NjTonightRow>();
   for (const dep of deps) {
-    const times = tripStopTimes(ds, dep);
+    const times = tripStopTimes(ds, dep), trip = ds.trips.find(t => t.id === dep.tripId);
     let row: NjTonightRow | undefined;
     for (let i = dep.stopIndex + 1; i < dep.pattern.stopIds.length; i++) {
       const stopId = dep.pattern.stopIds[i]!;
       const d = drive[stopId];
-      const at = times[i]?.at, est = times[i]?.estimated ?? false;
+      // Use the published arrival at the drop stop when there is one; trip.times holds departures (after any dwell).
+      const at = (trip && tripArrivalAt(ds, trip, dep.serviceDate, i)) ?? times[i]?.at, est = times[i]?.estimated ?? false;
       if (!d || at === undefined || dep.pattern.noDropOff?.includes(i)) continue;
       const arrives = at + d[1] * 1000;
       if (!row || arrives < row.arrives) row = { dep, dropStopId: stopId, dropAt: at, dropEstimated: est, driveMeters: d[0], driveSeconds: d[1], arrives };

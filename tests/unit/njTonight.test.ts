@@ -82,6 +82,15 @@ describe('njTonightRows', () => {
     expect(njTonightRows(ds(), drive, now).every(r => !r.dropEstimated)).toBe(true);
   });
 
+  it('uses the published arrival at the drop stop, not the departure after the bus waits there', () => {
+    const d = ds({ trips: [{ id: 't9', patternId: 'p1', serviceId: 'd', times: [hm(23, 45), hm(24, 10), hm(24, 30), hm(24, 40)],
+      arrivals: [null, hm(24, 5), null, null] }] });
+    const [row] = njTonightRows(d, drive, now);
+    expect(row!.dropStopId).toBe('mid');
+    expect(row!.dropAt - row!.dep.departs).toBe(20 * 60_000);
+    expect(row!.arrives - row!.dropAt).toBe(300_000);
+  });
+
   it('lists a trip that calls at two terminal stops once, from the first one', () => {
     const d = ds({ trips: [{ id: 't4', patternId: 'p4', serviceId: 'd', times: [hm(23, 50), hm(23, 55), hm(24, 20)] }] });
     const rows = njTonightRows(d, drive, now);
