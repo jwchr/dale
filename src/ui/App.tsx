@@ -1104,7 +1104,7 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, evidence, distance,
         <DirectionPanel t={t} choices={choices} fromLabel={fromLabel} onFrom={leg ? () => onChoose('from', 'stop') : undefined} onLocation={dash.onLocation} />
         <section className="dash-panel dash-arrivals" aria-labelledby={`${evidencePrefix}-arrivals`}>
           <div className="dash-section-head">
-            <div><p className="dash-eyebrow">{d.atYourStop}</p><h2 className="dash-title" id={`${evidencePrefix}-arrivals`}>{d.nextArrivals}</h2></div>
+            <div><p className="dash-eyebrow">{d.atYourStop}</p><h2 className="dash-title" id={`${evidencePrefix}-arrivals`}>{from?.terminal ? d.nextDepartures : d.nextArrivals}</h2></div>
             <StatusPill t={t} live={anyLive} />
           </div>
           {!leg ? <p className="warn" role="alert">{t.noReturnStop}</p> : legGone ? <p className="warn" role="alert">{t.returnStopGone}</p> : deps.length === 0 ? <p className="muted">{t.noMoreToday}</p>
@@ -1226,7 +1226,7 @@ function RoutesStop({ ctx, fav, reversed, count, onReverse, onChangeStop, onDepa
       </div>
       <p className="routes-stop-facts"><span><Pin />{town}</span><span><BusIcon />{r.routesTo(routeIds.length, place)}</span></p>
       <div className="dash-section-head routes-arrivals-head">
-        <h3 className="dash-title">{d.nextArrivals}</h3>
+        <h3 className="dash-title">{from?.terminal ? d.nextDepartures : d.nextArrivals}</h3>
         {routeIds.length > 1 && <label className="routes-filter"><span className="sr-only">{r.filter}</span><FilterIcon />
           <select value={only} onChange={e => setOnly(e.currentTarget.value)}>
             <option value="">{r.allRoutes(routeIds.length)}</option>
