@@ -1270,7 +1270,7 @@ function RoutesStop({ ctx, fav, reversed, count, onReverse, onChangeStop, onDepa
 }
 
 /** PABT gates tab (#101): the gate line Dale already shows for each next bus from Port Authority. Never inferred from a route. */
-/** Tonight only (owner request, Dec 4, 2026): next Port Authority buses that get within 3 driving miles of one stop, earliest arrival first. */
+/** Tonight only (owner request, Dec 4, 2026): next Port Authority buses that get within 5 driving miles of one stop, earliest arrival first. */
 function NjTonightScreen({ ctx, onDeparture }: { ctx: Ctx; onDeparture: (d: Departure, leg: Leg) => void }) {
   const { ds, t, tz, lang, now, stopName } = ctx;
   const n = t.njTonight;

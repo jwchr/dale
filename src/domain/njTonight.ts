@@ -16,12 +16,16 @@ export interface NjTonightRow {
   arrives: number;
 }
 
+/** A bus that comes this close by car gets the stop with the earliest arrival home; others get the closest stop (3 miles). */
+export const NJ_TONIGHT_NEAR_METERS = 4828;
+
 /** Buses leaving this long from now are listed (late-night service is sparse). */
 export const NJ_TONIGHT_WINDOW_MS = 4 * 3_600_000;
 
 /**
  * Next scheduled departures from the Port Authority Bus Terminal whose trip later lets riders off at a stop in
- * `drive`, each with the drop stop that gets the rider to the target soonest. Sorted by that arrival, earliest first.
+ * `drive`. A trip that reaches a stop within `NJ_TONIGHT_NEAR_METERS` gets the one of those that gets the rider to the
+ * target soonest; a trip that never comes that close gets its closest stop by car. Sorted by arrival, earliest first.
  * `graceMs` keeps a bus that just left (for "now"); pass 0 for a chosen leaving time so earlier buses never show.
  */
 export function njTonightRows(ds: Dataset, drive: Readonly<Record<string, readonly [number, number]>>, now: number,
@@ -43,8 +47,10 @@ export function njTonightRows(ds: Dataset, drive: Readonly<Record<string, readon
       // Use the published arrival at the drop stop when there is one; trip.times holds departures (after any dwell).
       const at = (trip && tripArrivalAt(ds, trip, dep.serviceDate, i)) ?? times[i]?.at, est = times[i]?.estimated ?? false;
       if (!d || at === undefined || dep.pattern.noDropOff?.includes(i)) continue;
-      const arrives = at + d[1] * 1000;
-      if (!row || arrives < row.arrives) row = { dep, dropStopId: stopId, dropAt: at, dropEstimated: est, driveMeters: d[0], driveSeconds: d[1], arrives };
+      const arrives = at + d[1] * 1000, near = d[0] <= NJ_TONIGHT_NEAR_METERS;
+      const better = !row ? true : near !== row.driveMeters <= NJ_TONIGHT_NEAR_METERS ? near
+        : near ? arrives < row.arrives : d[0] < row.driveMeters || (d[0] === row.driveMeters && arrives < row.arrives);
+      if (better) row = { dep, dropStopId: stopId, dropAt: at, dropEstimated: est, driveMeters: d[0], driveSeconds: d[1], arrives };
     }
     if (!row) continue;
     // A trip that calls at two terminal stops is listed once, from the stop it leaves first.

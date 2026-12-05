@@ -51,6 +51,15 @@ describe('njTonightRows', () => {
     expect(njTonightRows(ds(), drive, at('2026-12-04T23:00:00-05:00'), 40 * 60_000).map(r => r.dep.tripId)).toEqual([]);
   });
 
+  it('uses the closest stop for a bus that never comes within 3 miles, and the earliest arrival within 3 miles', () => {
+    // t1 calls at mid, near, far: with only mid and far in the outer ring it gets far (closer) though mid is earlier.
+    const outer = { mid: [7000, 300], far: [6000, 900] } as const;
+    expect(njTonightRows(ds(), outer, at('2026-12-04T23:44:00-05:00')).find(r => r.dep.tripId === 't1')).toMatchObject({ dropStopId: 'far', driveMeters: 6000 });
+    // A stop within 3 miles always wins over a closer-to-the-route outer stop.
+    const mixed = { mid: [4000, 900], far: [4900, 60] } as const;
+    expect(njTonightRows(ds(), mixed, at('2026-12-04T23:44:00-05:00')).find(r => r.dep.tripId === 't1')).toMatchObject({ dropStopId: 'mid' });
+  });
+
   it('lists nothing that left before a chosen leaving time when the grace is 0', () => {
     expect(njTonightRows(ds(), drive, at('2026-12-04T23:46:00-05:00'), undefined, 0).map(r => r.dep.tripId)).toEqual(['t2']);
     expect(njTonightRows(ds(), drive, at('2026-12-04T23:45:00-05:00'), undefined, 0).map(r => r.dep.tripId)).toEqual(['t2', 't1']);
@@ -112,7 +121,7 @@ describe('njTonightRows', () => {
     expect(NJ_TONIGHT_DRIVE[NJ_TONIGHT_TARGET_STOP]).toEqual([0, 0]);
     for (const [meters, seconds] of Object.values(NJ_TONIGHT_DRIVE)) {
       expect(meters).toBeGreaterThanOrEqual(0);
-      expect(meters).toBeLessThanOrEqual(3 * 1609.344);
+      expect(meters).toBeLessThanOrEqual(5 * 1609.344);
       expect(seconds).toBeGreaterThanOrEqual(0);
       expect(seconds).toBeLessThan(30 * 60);
     }

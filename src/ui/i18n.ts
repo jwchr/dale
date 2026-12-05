@@ -34,7 +34,7 @@ const en = {
   njTonight: {
     button: 'Get Me The Fuck To New Jersey',
     title: 'Fastest buses tonight',
-    intro: (stop: string) => `From Port Authority, earliest arrival first. Each bus lets you off within 3 miles by car of ${stop}.`,
+    intro: (stop: string) => `From Port Authority, earliest arrival first. Each bus lets you off within 5 miles by car of ${stop}.`,
     scheduled: 'Scheduled times',
     leaves: (time: string) => `Leaves Port Authority at ${time}`,
     getOff: (stop: string, time: string) => `Get off at ${time} at ${stop}`,
@@ -716,7 +716,7 @@ const es: Strings = {
   njTonight: {
     button: 'Llévame a Nueva Jersey ya, carajo',
     title: 'Los autobuses más rápidos esta noche',
-    intro: (stop: string) => `Desde Port Authority, primero el que llega antes. Cada autobús te deja a menos de 3 millas en carro de ${stop}.`,
+    intro: (stop: string) => `Desde Port Authority, primero el que llega antes. Cada autobús te deja a menos de 5 millas en carro de ${stop}.`,
     scheduled: 'Horarios programados',
     leaves: (time: string) => `Sale de Port Authority ${/^~?1:/.test(time) ? 'a la' : 'a las'} ${time}`,
     getOff: (stop: string, time: string) => `Bájate ${/^~?1:/.test(time) ? 'a la' : 'a las'} ${time} en ${stop}`,
