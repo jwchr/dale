@@ -176,7 +176,7 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
       const lineage = ancestorsOf(interval.id);
       const unknownEnd = untimedEnders.some((ender) =>
         (ender.messageType !== 'Cancel' || ender.geocode.UGC.length === 0 || ender.geocode.UGC.includes(place)) &&
-        ender.references.some(({ identifier }) => lineage.has(identifier)));
+        !lineage.has(ender.id) && ender.references.some(({ identifier }) => lineage.has(identifier)));
       return unknownEnd ? { ...interval, endedAtUnknownTime: true } : interval;
     }
     // Each place an issuance's Alerts and Updates list, with the ids of the messages that list it. A Cancel
@@ -194,13 +194,26 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
       const stillListed = [...(listers.get(place) ?? [])].some((lister) => !replacedAt.has(lister) && replaces(lister, id));
       return stillListed ? Infinity : replacedAt.get(id) ?? Infinity;
     }
-    function* closeWarning(place: string, interval: WarningInterval, effective: number): Generator<WarningInterval> {
+    // Ended warnings, kept until the whole chain is read, since a later Cancel can still move their ends earlier.
+    const done: { place: string; interval: WarningInterval }[] = [];
+    function closeWarning(place: string, interval: WarningInterval, effective: number, cancel = false): void {
       const live = active.get(place);
       if (!live?.delete(interval.id)) return;
       if (live.size === 0) active.delete(place);
       // An earlier Update of the same issuance that left the place out ends it first.
       const end = Math.min(interval.end, effective, omittedAt(place, interval.id));
-      if (interval.start < end) yield finish(place, { ...interval, end });
+      // A Cancel also ends, from its own time, the earlier warnings this one replaced. An Update that took effect
+      // after the Cancel ended them at its own later time, so without this they would run past the Cancel, even
+      // when it came before their onset (CodeRabbit CLI at 1d2ea75).
+      if (cancel) {
+        const lineage = ancestorsOf(interval.id);
+        for (const earlier of done) {
+          if (earlier.place === place && lineage.has(earlier.interval.id)) {
+            earlier.interval.end = Math.min(earlier.interval.end, effective);
+          }
+        }
+      }
+      done.push({ place, interval: { ...interval, end } });
     }
     function liveWarnings(): [string, WarningInterval][] {
       return [...active].flatMap(([place, live]) => [...live.values()].map((interval): [string, WarningInterval] => [place, interval]));
@@ -245,11 +258,17 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
         const ugc = alert.geocode.UGC;
         const isCancel = alert.messageType === 'Cancel';
         const references = new Set(alert.references.map((ref) => ref.identifier));
+        // A references list can carry the whole history. A named message that another named message descends
+        // from adds nothing, so only the latest message named on each branch says what an Update replaces; a
+        // shared original then reaches a sibling branch only when it is the latest named (CodeRabbit CLI at 1d2ea75).
+        const latest = new Set([...references].filter((ref) =>
+          ![...references].some((other) => other !== ref && ancestorsOf(other).has(ref))));
+        const replacedBranches = latest.size > 0 ? latest : references;
         if (isCancel && ugc.length === 0) {
           // A Cancel with no places ends the live warnings that descend from the messages it names
           // (none, if that branch already ended). Only a Cancel naming nothing ends the whole chain.
           for (const [place, interval] of liveWarnings()) {
-            if (references.size === 0 || descendsFrom(interval.id, references)) yield* closeWarning(place, interval, effective);
+            if (references.size === 0 || descendsFrom(interval.id, references)) closeWarning(place, interval, effective, true);
           }
           continue;
         }
@@ -269,8 +288,8 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
               // A later one ends a warning only when it replaces it or names a message it descends from, so a
               // parallel branch it does not name keeps its own warning (CodeRabbit CLI at df4232b).
               : references.size > 0 && !ancestorsOf(alert.id).has(interval.id) &&
-                !descendsFrom(interval.id, references))) continue;
-            yield* closeWarning(place, interval, effective);
+                !descendsFrom(interval.id, replacedBranches))) continue;
+            closeWarning(place, interval, effective, isCancel);
           }
           if (qualifies && start < end) {
             const live = active.get(place) ?? new Map<string, WarningInterval>();
@@ -289,10 +308,11 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
       // A listing by a message that another message in this issuance replaces does not keep the place.
       for (const [place, interval] of liveWarnings()) {
         const omitted = omittedAt(place, interval.id);
-        if (omitted !== Infinity) yield* closeWarning(place, interval, omitted);
+        if (omitted !== Infinity) closeWarning(place, interval, omitted);
       }
     }
-    for (const [place, interval] of liveWarnings()) yield finish(place, interval);
+    for (const [place, interval] of liveWarnings()) done.push({ place, interval });
+    for (const { place, interval } of done) if (interval.start < interval.end) yield finish(place, interval);
   }
 }
 
