@@ -279,6 +279,27 @@ describe('storm-day weather verdicts', () => {
     expect(warningActiveToday(DAY, [sixAm, untimedCancel(sixAm, [])], noon, noon)).toBe(true);
   });
 
+  it('an untimed Update naming one branch, with the original only as history, leaves the other branch alone (CodeRabbit CLI at efd0104)', () => {
+    const m1 = warning({ geocode: { UGC: ['NJZ104', 'NJZ006'] } });
+    const named = (alert: NwsAlertProperties) => ({ identifier: alert.id, sent: alert.sent });
+    const split = '2026-12-04T03:30:00-05:00';
+    const b2 = successor(m1, 'b2', split, { geocode: { UGC: ['NJZ104'] } });
+    const h2 = successor(m1, 'h2', split, { geocode: { UGC: ['NJZ006'] } });
+    const advisory = (references: NwsAlertProperties[]) => warning({
+      id: 'advisory', messageType: 'Update', event: 'Winter Weather Advisory', sent: 'garbage', effective: 'garbage',
+      references: references.map(named),
+    });
+    const noon = START + 7 * HOUR;
+    const history = advisory([m1, b2]);
+    expect(warningActiveToday(DAY, [m1, b2, h2, history], noon, noon)).toBe(true);
+    expect(warningActiveToday(DAY, [history, h2, b2, m1], noon, noon)).toBe(true);
+    expect(weatherVerdict(DAY, [m1, b2, h2, history], saves)).toEqual(leftOut(m1.event, h2.id));
+    // Naming only the original may have ended both branches.
+    const held = { state: 'held', gapStart: START, gapEnd: END, reason: 'unreadable_alert' };
+    expect(weatherVerdict(DAY, [m1, b2, h2, advisory([m1])], saves)).toEqual(held);
+    expect(warningActiveToday(DAY, [m1, b2, h2, advisory([m1])], noon, noon)).toBe(false);
+  });
+
   it('a readable Cancel naming an untimed warning ends it (CodeRabbit CLI at 5a37256)', () => {
     const untimed = warning({ id: 'untimed', sent: 'garbage', effective: 'garbage', onset: '2026-12-04T06:00:00-05:00' });
     const cancel = warning({
@@ -324,6 +345,23 @@ describe('storm-day weather verdicts', () => {
     expect(weatherVerdict(DAY, [actual, cancel], saves)).toEqual(leftOut(actual.event, actual.id));
   });
 
+  it('a Cancel naming an advisory that already ended a warning ends that warning from the Cancel time (CodeRabbit CLI at efd0104)', () => {
+    const at = (time: string) => `2026-12-04T${time}:00-05:00`;
+    const sixAm = warning({ onset: at('06:00'), ends: at('23:00') });
+    const advisory = successor(sixAm, 'advisory', at('04:00'), { effective: at('07:00'), onset: null, event: 'Winter Weather Advisory' });
+    const cancel = successor(advisory, 'cancel', at('04:30'), { messageType: 'Cancel' });
+    // Without the Cancel, the warning runs 6 to 7 AM.
+    expect(weatherVerdict(DAY, [sixAm, advisory], saves)).toEqual(leftOut(sixAm.event, sixAm.id));
+    expect(weatherVerdict(DAY, [sixAm, advisory, cancel], saves)).toEqual(CLEAR);
+    expect(weatherVerdict(DAY, [cancel, advisory, sixAm], saves)).toEqual(CLEAR);
+    expect(weatherVerdict(DAY, [sixAm, advisory, { ...cancel, geocode: { UGC: [] } }], saves)).toEqual(CLEAR);
+    // A Cancel for another place, or for a message on another branch, leaves it.
+    expect(weatherVerdict(DAY, [sixAm, advisory, { ...cancel, geocode: { UGC: ['NJZ006'] } }], saves)).toEqual(leftOut(sixAm.event, sixAm.id));
+    const other = warning({ id: 'other', geocode: { UGC: ['NJZ006'] } });
+    const cancelOther = successor(other, 'cancel-other', at('04:30'), { messageType: 'Cancel', geocode: { UGC: [] } });
+    expect(weatherVerdict(DAY, [sixAm, advisory, other, cancelOther], saves)).toEqual(leftOut(sixAm.event, sixAm.id));
+  });
+
   it('a Cancel before onset also ends the warning an Update replaced at a later effective time (CodeRabbit CLI at 1d2ea75)', () => {
     const alert = warning({ onset: '2026-12-04T06:00:00-05:00' });
     const update = successor(alert, 'update', '2026-12-04T04:00:00-05:00', { effective: '2026-12-04T07:00:00-05:00', onset: null });
@@ -332,6 +370,13 @@ describe('storm-day weather verdicts', () => {
     expect(weatherVerdict(DAY, [cancel, update, alert], saves)).toEqual(CLEAR);
     const sixThirty = START + 1.5 * HOUR;
     expect(warningActiveToday(DAY, [alert, update, cancel], sixThirty, sixThirty)).toBe(false);
+    // A Cancel for one of two parallel Updates leaves the Alert running until the other takes over (Neon zg).
+    const branchA = successor(alert, 'branch-a', '2026-12-04T04:00:00-05:00', { effective: '2026-12-04T07:00:00-05:00', onset: null });
+    const branchB = successor(alert, 'branch-b', '2026-12-04T04:00:00-05:00', { effective: '2026-12-04T07:00:00-05:00', onset: null });
+    const cancelA = successor(branchA, 'cancel-a', '2026-12-04T04:30:00-05:00', { messageType: 'Cancel' });
+    expect(weatherVerdict(DAY, [alert, branchA, branchB, cancelA], saves)).toEqual(leftOut(alert.event, alert.id, branchB.id));
+    expect(weatherVerdict(DAY, [cancelA, branchB, branchA, alert], saves)).toEqual(leftOut(alert.event, alert.id, branchB.id));
+    expect(warningActiveToday(DAY, [alert, branchA, branchB, cancelA], sixThirty, sixThirty)).toBe(true);
     // Without the Cancel, the Alert still runs from 6 AM until the Update takes over at 7 AM.
     expect(weatherVerdict(DAY, [alert, update], saves)).toEqual(leftOut(alert.event, alert.id, update.id));
     expect(warningActiveToday(DAY, [alert, update], sixThirty, sixThirty)).toBe(true);
@@ -509,12 +554,13 @@ describe('storm-day weather verdicts', () => {
     it('a third Update of the same issuance that drops Bergen from one of them ends only that one (Neon za)', () => {
       for (const [long, short] of pairs) {
         for (const ends of [at('20:00'), 'garbage']) {
+          // The branch it leaves alone runs to 9 AM, so ending it too would change the answer (CodeRabbit CLI at efd0104).
           const pair = { long: successor(original, long, at('04:00'), { ends, expires: 'garbage' }),
-            short: parallel(long, short).short };
+            short: successor(original, short, at('04:00'), { ends: at('09:00') }) };
           const third = successor(original, 'c', at('04:20'), {
             sent: at('04:00'), references: [ref(pair.long)], geocode: { UGC: ['NJZ108'] } });
           for (const alerts of both([original, pair.long, pair.short, third])) {
-            expect(weatherVerdict(DAY, alerts, saves)).toEqual(CLEAR);
+            expect(weatherVerdict(DAY, alerts, saves)).toEqual(leftOut(original.event, short));
           }
         }
       }
@@ -957,7 +1003,9 @@ describe('warning line for today', () => {
       });
       const sent = '2026-12-04T09:00:00-05:00';
       const hudson = successor(original, 'hudson', '2026-12-04T09:30:00-05:00', { sent, geocode: { UGC: ['NJZ006'] }, references: [] });
-      const update = successor(original, 'update', '2026-12-04T10:00:00-05:00', { sent, geocode: { UGC: ['NJZ108'] } });
+      // The 10:00 Update names both, so all three share one chain (CodeRabbit CLI at efd0104).
+      const update = successor(original, 'update', '2026-12-04T10:00:00-05:00', { sent, geocode: { UGC: ['NJZ108'] },
+        references: [{ identifier: original.id, sent: original.sent }, { identifier: hudson.id, sent }] });
       // The Hudson Update is a warning of its own (9:30 to 11 PM), so it is listed too.
       expect(weatherVerdict(DAY, [original, hudson, update], saves)).toEqual(leftOut(original.event, original.id, hudson.id));
       expect(weatherVerdict(DAY, [update, hudson, original], saves)).toEqual(leftOut(original.event, original.id, hudson.id));
