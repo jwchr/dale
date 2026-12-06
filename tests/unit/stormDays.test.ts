@@ -296,8 +296,93 @@ describe('storm-day weather verdicts', () => {
     const refs = (other: string) => [{ identifier: original.id, sent: original.sent }, { identifier: other, sent: time }];
     const x = successor(original, 'x', time, { references: refs('w') });
     const w = successor(original, 'w', time, { references: refs('x') });
-    expect(weatherVerdict(DAY, [original, x, w], saves)).toEqual(leftOut(original.event, 'x'));
-    expect(weatherVerdict(DAY, [w, x, original], saves)).toEqual(leftOut(original.event, 'x'));
+    // Neither loop member replaces the other, so both stay in effect for Bergen.
+    expect(weatherVerdict(DAY, [original, x, w], saves)).toEqual(leftOut(original.event, 'w', 'x'));
+    expect(weatherVerdict(DAY, [w, x, original], saves)).toEqual(leftOut(original.event, 'w', 'x'));
+  });
+
+  describe('two Updates sent together that do not replace each other stay closable (Neon z)', () => {
+    const at = (time: string) => `2026-12-04T${time}:00-05:00`;
+    const original = warning({ ends: at('23:00'), expires: at('23:30') });
+    const ref = (alert: NwsAlertProperties) => ({ identifier: alert.id, sent: alert.sent });
+    // One message runs to 8 PM and one ends at 4:30 AM; the ids swap so id order never decides.
+    const pairs = [['a', 'b'], ['b', 'a']] as const;
+    const parallel = (long: string, short: string) => ({
+      long: successor(original, long, at('04:00'), { ends: at('20:00') }),
+      short: successor(original, short, at('04:00'), { ends: at('04:30') }),
+    });
+    const both = (alerts: NwsAlertProperties[]) => [alerts, [...alerts].reverse()];
+
+    it('without a later message the longer one counts', () => {
+      for (const [long, short] of pairs) {
+        const pair = parallel(long, short);
+        for (const alerts of both([original, pair.long, pair.short])) {
+          expect(weatherVerdict(DAY, alerts, saves)).toEqual(leftOut(original.event, long));
+        }
+      }
+    });
+
+    it('a Cancel naming the original, sent with them, ends both', () => {
+      for (const [long, short] of pairs) {
+        const pair = parallel(long, short);
+        const cancel = successor(original, 'cancel', at('04:15'), { sent: at('04:00'), messageType: 'Cancel' });
+        for (const alerts of both([original, pair.long, pair.short, cancel])) {
+          expect(weatherVerdict(DAY, alerts, saves)).toEqual(CLEAR);
+        }
+      }
+    });
+
+    it('a later Cancel naming both ends both', () => {
+      for (const [long, short] of pairs) {
+        const pair = parallel(long, short);
+        const cancel = successor(original, 'cancel', at('04:30'), {
+          messageType: 'Cancel', references: [ref(pair.long), ref(pair.short)] });
+        for (const alerts of both([original, pair.long, pair.short, cancel])) {
+          expect(weatherVerdict(DAY, alerts, saves)).toEqual(CLEAR);
+        }
+      }
+    });
+
+    it('a later Update naming all three that downgrades, shortens or drops Bergen ends both', () => {
+      const changes: Partial<NwsAlertProperties>[] = [
+        { event: 'Winter Weather Advisory' },
+        { ends: at('04:45') },
+        { geocode: { UGC: ['NJZ108'] } },
+      ];
+      for (const [long, short] of pairs) {
+        const pair = parallel(long, short);
+        for (const change of changes) {
+          const update = successor(original, 'update', at('04:30'), {
+            references: [ref(original), ref(pair.long), ref(pair.short)], ...change });
+          for (const alerts of both([original, pair.long, pair.short, update])) {
+            expect(weatherVerdict(DAY, alerts, saves)).toEqual(CLEAR);
+          }
+        }
+      }
+    });
+
+    it('a third Update of the same issuance that names both replaces both', () => {
+      for (const [long, short] of pairs) {
+        const pair = parallel(long, short);
+        const third = successor(original, 'c', at('04:20'), {
+          sent: at('04:00'), ends: at('04:30'), references: [ref(pair.long), ref(pair.short)] });
+        for (const alerts of both([original, pair.long, pair.short, third])) {
+          expect(weatherVerdict(DAY, alerts, saves)).toEqual(CLEAR);
+        }
+      }
+    });
+
+    it('two Updates of one issuance that name each other both stay in effect', () => {
+      for (const [long, short] of pairs) {
+        const longer = successor(original, long, at('04:00'), {
+          ends: at('20:00'), references: [ref(original), { identifier: short, sent: at('04:00') }] });
+        const shorter = successor(original, short, at('04:00'), {
+          ends: at('04:30'), references: [ref(original), { identifier: long, sent: at('04:00') }] });
+        for (const alerts of both([original, longer, shorter])) {
+          expect(weatherVerdict(DAY, alerts, saves)).toEqual(leftOut(original.event, long));
+        }
+      }
+    });
   });
 
   it('a same-issuance Cancel later than an Update that dropped the place ends it at the Update time', () => {

@@ -130,7 +130,9 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
     }
     for (const [time, members] of issuances) issuances.set(time, referenceOrder(members));
 
-    const active = new Map<string, WarningInterval>();
+    // Every live warning for each place, by message id. Usually one; two Alerts or Updates of one issuance
+    // that do not replace each other both stay live, so a later Cancel or Update can still end either.
+    const active = new Map<string, Map<string, WarningInterval>>();
     // Every id each message descends from (itself included), so a Cancel can end the live
     // descendants of the message it names. Read from the whole chain, so a child that sorts
     // before its parent (same time or clock skew) still inherits the parent's ancestors.
@@ -166,13 +168,16 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
       const stillListed = [...(listers.get(place) ?? [])].some((lister) => !replacedAt.has(lister));
       return stillListed ? Infinity : replacedAt.get(id) ?? Infinity;
     }
-    function* closePlace(place: string, effective: number): Generator<WarningInterval> {
-      const interval = active.get(place);
-      if (!interval) return;
-      active.delete(place);
+    function* closeWarning(place: string, interval: WarningInterval, effective: number): Generator<WarningInterval> {
+      const live = active.get(place);
+      if (!live?.delete(interval.id)) return;
+      if (live.size === 0) active.delete(place);
       // An earlier Update of the same issuance that left the place out ends it first.
       const end = Math.min(interval.end, effective, omittedAt(place, interval.id));
       if (interval.start < end) yield { ...interval, end };
+    }
+    function liveWarnings(): [string, WarningInterval][] {
+      return [...active].flatMap(([place, live]) => [...live.values()].map((interval): [string, WarningInterval] => [place, interval]));
     }
 
     for (const issuance of issuances.values()) {
@@ -216,10 +221,9 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
         if (isCancel && ugc.length === 0) {
           // A Cancel with no places ends the live warnings that descend from the messages it names
           // (none, if that branch already ended). Only a Cancel naming nothing ends the whole chain.
-          const named = references.size === 0
-            ? [...active.keys()]
-            : [...active].filter(([, interval]) => descendsFrom(interval.id, references)).map(([place]) => place);
-          for (const place of named) yield* closePlace(place, effective);
+          for (const [place, interval] of liveWarnings()) {
+            if (references.size === 0 || descendsFrom(interval.id, references)) yield* closeWarning(place, interval, effective);
+          }
           continue;
         }
         const qualifies = !isCancel && stormEvents.has(alert.event);
@@ -227,20 +231,23 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
         const end = parseTimestamp(alert.ends) ?? parseTimestamp(alert.expires) ?? Infinity;
         for (const place of new Set(ugc)) {
           if (!stormPlaces.has(place)) continue;
-          // A Cancel that names messages ends a listed place only when that place's warning comes from one of them,
-          // so a Cancel for an old branch cannot end a sibling branch that took the place over.
-          const current = active.get(place);
-          if (isCancel && references.size > 0 && current && !descendsFrom(current.id, references)) continue;
-          // Two Alerts or Updates of one issuance that do not replace each other are parallel messages: the
-          // later one in sort order does not cut the earlier one short, so ids never decide how long a place ran.
-          const parallel = !isCancel && current !== undefined && current.id !== alert.id &&
-            issuanceIds.has(current.id) && !ancestorsOf(alert.id).has(current.id);
-          yield* closePlace(place, parallel ? Infinity : effective);
+          for (const interval of [...(active.get(place)?.values() ?? [])]) {
+            // A Cancel that names messages ends a listed place's warning only when it comes from one of them,
+            // so a Cancel for an old branch cannot end a sibling branch that took the place over.
+            if (isCancel && references.size > 0 && !descendsFrom(interval.id, references)) continue;
+            // Two Alerts or Updates of one issuance are parallel unless one replaces the other (a reference
+            // loop replaces neither way): the later one in sort order does not cut the earlier one short.
+            if (!isCancel && interval.id !== alert.id && issuanceIds.has(interval.id) &&
+              !(reaches(alert.id, interval.id) && !reaches(interval.id, alert.id))) continue;
+            yield* closeWarning(place, interval, effective);
+          }
           if (qualifies && start < end) {
-            active.set(place, {
+            const live = active.get(place) ?? new Map<string, WarningInterval>();
+            live.set(alert.id, {
               id: alert.id, event: alert.event, start, end,
               unreadable: end === Infinity ? true : undefined,
             });
+            active.set(place, live);
           }
         }
       }
@@ -249,12 +256,12 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
       // Update replaces. A sibling branch (even one issued a second earlier) or an older message
       // listed in a full-history references list never ends a warning another message reaffirmed.
       // A listing by a message that another message in this issuance replaces does not keep the place.
-      for (const [place, interval] of [...active]) {
+      for (const [place, interval] of liveWarnings()) {
         const omitted = omittedAt(place, interval.id);
-        if (omitted !== Infinity) yield* closePlace(place, omitted);
+        if (omitted !== Infinity) yield* closeWarning(place, interval, omitted);
       }
     }
-    yield* active.values();
+    for (const [, interval] of liveWarnings()) yield interval;
   }
 }
 
