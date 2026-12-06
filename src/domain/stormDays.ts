@@ -290,7 +290,8 @@ function cancelledAt(alert: NwsAlertProperties, messages: readonly NwsAlertPrope
     if (!cancel.references.some(({ identifier }) => identifier === alert.id)) continue;
     const time = parseTimestamp(cancel.effective) ?? parseTimestamp(cancel.sent);
     if (time === undefined) continue;
-    const listed = cancel.geocode.UGC.filter((place) => stormPlaces.has(place));
+    // Like the main loop, only a Cancel with no places is global; one naming places must name all of ours.
+    const listed = cancel.geocode.UGC;
     if (listed.length > 0 && !ours.every((place) => listed.includes(place))) continue;
     at = Math.min(at, time);
   }

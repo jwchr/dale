@@ -206,11 +206,14 @@ describe('storm-day weather verdicts', () => {
     });
     expect(weatherVerdict(DAY, [untimed, cancel], saves)).toEqual(CLEAR);
     expect(weatherVerdict(DAY, [cancel, untimed], saves)).toEqual(CLEAR);
-    // A Cancel that lists no place of ours also ends it.
-    expect(weatherVerdict(DAY, [untimed, { ...cancel, geocode: { UGC: ['NJZ999'] } }], saves)).toEqual(CLEAR);
-    // A Cancel for only some of its places, one naming another message, an unreadable one or a later one still holds.
+    // A Cancel that lists no places at all also ends it.
+    expect(weatherVerdict(DAY, [untimed, { ...cancel, geocode: { UGC: [] } }], saves)).toEqual(CLEAR);
+    // A Cancel for only some of its places or only outside places (Neon zb), one naming another message,
+    // an unreadable one or a later one still holds.
     const held = [
       { ...cancel, geocode: { UGC: ['NJZ006'] } },
+      { ...cancel, geocode: { UGC: ['NJZ999'] } },
+      { ...cancel, geocode: { UGC: ['NJZ001'] } },
       { ...cancel, references: [{ identifier: 'other', sent: untimed.sent }] },
       { ...cancel, sent: 'garbage', effective: 'garbage' },
       { ...cancel, sent: '2026-12-04T07:00:00-05:00', effective: '2026-12-04T07:00:00-05:00' },
