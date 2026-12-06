@@ -119,6 +119,8 @@ describe('storm-day weather verdicts', () => {
     expect(weatherVerdict(DAY, [alert], saves)).toEqual(leftOut(alert.event, alert.id));
     expect(warningActiveToday(DAY, [alert], START, START)).toBe(false);
     expect(warningActiveToday(DAY, [alert], START + HOUR, START + HOUR)).toBe(true);
+    // A save time later than now is not a fresh save.
+    expect(warningActiveToday(DAY, [alert], START + HOUR, START + HOUR + 1)).toBe(false);
   });
 
   it('falls back to expires for an unreadable ends', () => {
@@ -162,6 +164,24 @@ describe('storm-day weather verdicts', () => {
     expect(weatherVerdict(DAY, [warning(), unplaced], saves)).toEqual(leftOut(alert.event, alert.id));
   });
 
+  it('holds the day for a warning whose sent and effective times are both unreadable', () => {
+    const untimed = warning({ id: 'untimed', sent: 'garbage', effective: 'garbage' });
+    expect(weatherVerdict(DAY, [untimed], saves)).toEqual({
+      state: 'held', gapStart: START, gapEnd: END, reason: 'unreadable_alert',
+    });
+    const readable = warning({ id: 'readable', geocode: { UGC: ['NJZ006'] } });
+    expect(weatherVerdict(DAY, [untimed, readable], saves)).toEqual(leftOut(readable.event, readable.id));
+    expect(weatherVerdict(DAY, [untimed], saves, { decision: 'counted' })).toEqual(CLEAR);
+    // Only an Actual qualifying warning for our places holds the day.
+    const others: NwsAlertProperties[] = [
+      { ...untimed, event: 'Winter Weather Advisory' },
+      { ...untimed, geocode: { UGC: ['NJZ999'] } },
+      { ...untimed, status: 'Test' },
+      { ...untimed, messageType: 'Cancel' },
+    ];
+    for (const other of others) expect(weatherVerdict(DAY, [other], saves)).toEqual(CLEAR);
+  });
+
   it.each(['Test', 'Exercise'])('ignores %s alerts and their cancellations', (status) => {
     const actual = warning();
     const other = { ...actual, status };
@@ -195,6 +215,20 @@ describe('storm-day weather verdicts', () => {
     const original = warning({ geocode: { UGC: ['NJZ104', 'NJZ006'] } });
     const update = successor(original, 'hudson', '2026-12-04T04:00:00-05:00', { geocode: { UGC: ['NJZ006'] } });
     expect(weatherVerdict(DAY, [original, update], saves)).toEqual(leftOut(update.event, update.id));
+  });
+
+  it.each([
+    ['a lists Bergen, z replaces it', 'a', 'z'],
+    ['z lists Bergen, a replaces it', 'z', 'a'],
+  ])('ends Bergen when one same-time Update lists it and another replaces that Update (%s)', (_, listerId, replacerId) => {
+    const original = warning({ geocode: { UGC: ['NJZ104', 'NJZ006'] } });
+    const time = '2026-12-04T04:00:00-05:00';
+    const lister = successor(original, listerId, time, { geocode: { UGC: ['NJZ104'] } });
+    const replacer = successor(original, replacerId, time, {
+      geocode: { UGC: ['NJZ006'] },
+      references: [{ identifier: original.id, sent: original.sent }, { identifier: listerId, sent: time }],
+    });
+    expect(weatherVerdict(DAY, [original, lister, replacer], saves)).toEqual(leftOut(original.event, replacerId));
   });
 
   it('drops Bergen when the only update lists an untracked zone', () => {
@@ -341,15 +375,16 @@ describe('storm-day weather verdicts', () => {
   ])('uses 5 AM through 10 PM Eastern on clock-change date %s', (date, startUtc, endUtc) => {
     const start = Date.parse(startUtc);
     const end = Date.parse(endUtc);
-    const justBefore = warning({ effective: new Date(start - 1).toISOString(), ends: startUtc });
+    const justBefore = warning({ id: 'just-before', effective: new Date(start - 1).toISOString(), ends: startUtc });
     const first = warning({ effective: startUtc, ends: new Date(start + 1).toISOString() });
     const last = warning({ effective: new Date(end - 1).toISOString(), ends: endUtc });
-    const justAfter = warning({ effective: endUtc, ends: new Date(end + 1).toISOString() });
+    const justAfter = warning({ id: 'just-after', effective: endUtc, ends: new Date(end + 1).toISOString() });
     expect(weatherVerdict(date, [], [])).toEqual({ state: 'held', gapStart: start, gapEnd: end, reason: 'save_gap' });
     for (const alert of [first, last]) {
       expect(weatherVerdict(date, [alert], [])).toEqual(leftOut(alert.event, alert.id));
     }
     expect(weatherVerdict(date, [justBefore, justAfter], hourlySaves(start))).toEqual(CLEAR);
+    for (const alert of [justBefore, justAfter]) expect(weatherVerdict(date, [alert], hourlySaves(start)), alert.id).toEqual(CLEAR);
   });
 });
 

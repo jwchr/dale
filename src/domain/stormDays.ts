@@ -74,7 +74,7 @@ function warningChains(messages: readonly NwsAlertProperties[]): TimedMessage[][
     if (alert.status !== 'Actual' || byId.has(alert.id)) continue;
     const sent = parseTimestamp(alert.sent);
     const effective = parseTimestamp(alert.effective) ?? sent;
-    // Without effective or sent, the message cannot be placed in time at all.
+    // Without effective or sent, the message cannot be placed in time; weatherVerdict holds the day instead.
     if (effective === undefined) continue;
     byId.set(alert.id, { alert, effective, issuanceTime: sent ?? effective });
     for (const { identifier } of alert.references) {
@@ -137,7 +137,8 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
     }
 
     for (const issuance of issuances.values()) {
-      const listedPlaces = new Set<string>();
+      // Each place this issuance lists, with the ids of the messages that list it.
+      const listers = new Map<string, Set<string>>();
       // Ids of the messages this issuance's Alerts and Updates replace. A Cancel lists only what it
       // ends, so it never drops a place by leaving it out.
       const replacedIds = new Set<string>();
@@ -170,7 +171,9 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
           // count as listing the place either, so an Update in the same issuance can still end it by leaving it out.
           const current = active.get(place);
           if (isCancel && references.size > 0 && current && !descendsFrom(current.id, references)) continue;
-          listedPlaces.add(place);
+          const ids = listers.get(place);
+          if (ids) ids.add(alert.id);
+          else listers.set(place, new Set([alert.id]));
           yield* closePlace(place, effective);
           if (qualifies && start < end) {
             active.set(place, {
@@ -184,12 +187,20 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
       // A place an Update leaves out ends only when its active warning came from a message that
       // Update replaces. A sibling branch (even one issued a second earlier) or an older message
       // listed in a full-history references list never ends a warning another message reaffirmed.
+      // A listing by a message that another message in this issuance replaces does not keep the place.
       for (const [place, interval] of [...active]) {
-        if (!listedPlaces.has(place) && replacedIds.has(interval.id)) yield* closePlace(place, earliestEffective);
+        const stillListed = [...(listers.get(place) ?? [])].some((id) => !replacedIds.has(id));
+        if (!stillListed && replacedIds.has(interval.id)) yield* closePlace(place, earliestEffective);
       }
     }
     yield* active.values();
   }
+}
+
+function untimedWarning(alert: NwsAlertProperties): boolean {
+  return alert.status === 'Actual' && alert.messageType !== 'Cancel' && stormEvents.has(alert.event) &&
+    alert.geocode.UGC.some((place) => stormPlaces.has(place)) &&
+    parseTimestamp(alert.sent) === undefined && parseTimestamp(alert.effective) === undefined;
 }
 
 function weatherWindow(serviceDate: string): [start: number, end: number] {
@@ -220,6 +231,9 @@ export function weatherVerdict(
     if (ids) ids.add(interval.id);
     else warnings.set(interval.event, new Set([interval.id]));
   }
+  // A real warning for our places with neither a readable sent nor effective time cannot be placed in
+  // time, so it may have touched this day: hold the day instead of calling it clear.
+  if (messages.some(untimedWarning)) unreadableStart = -Infinity;
   if (warnings.size) return { state: 'left_out', warnings: [...warnings].map(([event, ids]) => ({ event, ids: [...ids] })) };
   if (resolved) return resolved.decision === 'counted' ? { state: 'clear' } : { state: 'left_out', warnings: [] };
   if (unreadableStart < end) {
@@ -242,7 +256,10 @@ export function warningActiveToday(
   nowMs: number,
   lastSaveMs: number | null,
 ): boolean {
-  if (lastSaveMs === null || !Number.isFinite(lastSaveMs) || nowMs - lastSaveMs > HOUR_MS) return false;
+  if (lastSaveMs === null || !Number.isFinite(lastSaveMs)) return false;
+  const saveAge = nowMs - lastSaveMs;
+  if (saveAge < 0 || saveAge > HOUR_MS) return false; // a save from the future is not a fresh save
+
   const [start, end] = weatherWindow(serviceDate);
   if (nowMs < start) return false;
   for (const interval of warningIntervals(messages)) {
