@@ -46,8 +46,8 @@ export type WeatherVerdict =
   | { state: 'held'; gapStart: number; gapEnd: number; reason: 'save_gap' | 'unreadable_alert' }
   | { state: 'clear' };
 
-type TimedMessage = { alert: NwsAlertProperties; effective: number; issuanceTime: number };
-// issued is when the message that opened the warning was issued. endedAtUnknownTime marks a warning that a
+type TimedMessage = { alert: NwsAlertProperties; effective: number; issuanceTime: number; sent: number | undefined };
+// issued is when the message that opened the warning was issued (-Infinity if unreadable). endedAtUnknownTime marks a warning that a
 // message with no readable time may have replaced or cancelled (see warningIntervals).
 type WarningInterval = {
   id: string; event: string; start: number; end: number; issued: number; unreadable?: true; endedAtUnknownTime?: true;
@@ -108,7 +108,7 @@ function warningChains(messages: readonly NwsAlertProperties[]): {
     // Without effective or sent, the message cannot be placed in time, so it stays off the timeline
     // (weatherVerdict holds the day instead), but it still links the messages it names to its successors.
     referencesById.set(alert.id, alert.references.map(({ identifier }) => identifier));
-    if (effective !== undefined) byId.set(alert.id, { alert, effective, issuanceTime: sent ?? effective });
+    if (effective !== undefined) byId.set(alert.id, { alert, effective, issuanceTime: sent ?? effective, sent });
     for (const { identifier } of alert.references) {
       // An earlier message can be missing from this batch while still linking its successors.
       const ancestor = root(identifier);
@@ -256,12 +256,15 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
       // later time, so without this they would run past the end, even when it came before their onset (CodeRabbit
       // CLI at 1d2ea75 and ef093cb).
       // A parallel Update that replaced the same warning and is still in force keeps it running (Neon zg).
+      // When the issuance that ends it also left the place out earlier, the earlier warnings end then too
+      // (CodeRabbit CLI at f372fcb).
+      const cut = Math.min(effective, omittedAt(place, interval.id));
       const lineage = ancestorsOf(interval.id);
       const stillReplacing = [...live.values()].map(({ id }) => ancestorsOf(id));
       for (const earlier of done) {
         if (earlier.place === place && lineage.has(earlier.interval.id) &&
           !stillReplacing.some((ancestors) => ancestors.has(earlier.interval.id))) {
-          earlier.interval.end = Math.min(earlier.interval.end, effective);
+          earlier.interval.end = Math.min(earlier.interval.end, cut);
         }
       }
       done.push({ place, interval: { ...interval, end } });
@@ -328,7 +331,7 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
           else listers.set(place, new Set([alert.id]));
         }
       }
-      for (const { alert, effective, issuanceTime } of issuance) {
+      for (const { alert, effective, sent } of issuance) {
         const ugc = alert.geocode.UGC;
         const isCancel = alert.messageType === 'Cancel';
         const references = new Set(alert.references.map((ref) => ref.identifier));
@@ -375,7 +378,8 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
           if (qualifies && start < until) {
             const live = active.get(place) ?? new Map<string, WarningInterval>();
             live.set(alert.id, {
-              id: alert.id, event: alert.event, start, end: until, issued: issuanceTime,
+              // An unreadable sent time proves nothing about when it was issued (CodeRabbit CLI at f372fcb).
+              id: alert.id, event: alert.event, start, end: until, issued: sent ?? -Infinity,
               unreadable: end === Infinity ? true : undefined,
             });
             active.set(place, live);

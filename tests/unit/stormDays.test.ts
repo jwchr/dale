@@ -760,6 +760,35 @@ describe('storm-day weather verdicts', () => {
     expect(weatherVerdict(DAY, [cancelAll, dropped, original], saves)).toEqual(CLEAR);
   });
 
+  it('a Cancel that ends an Update also ends the warning it replaced at the time the Update was dropped, if earlier (CodeRabbit CLI at f372fcb)', () => {
+    // A 3 AM Bergen warning; a 3:30 AM Update moves it to 7 AM. The 4:20 AM issuance replaces that Update
+    // without Bergen and cancels it from 6:30 AM. Bergen ended at 4:20, before the 5 AM window.
+    const original = warning();
+    const moved = successor(original, 'moved', '2026-12-04T07:00:00-05:00', { sent: '2026-12-04T03:30:00-05:00' });
+    const sent = '2026-12-04T04:20:00-05:00';
+    const drop = successor(moved, 'drop', '2026-12-04T04:20:00-05:00', { geocode: { UGC: ['NJZ108'] } });
+    for (const UGC of [['NJZ104'], []]) {
+      const cancel = successor(moved, 'cancel', '2026-12-04T06:30:00-05:00', { sent, messageType: 'Cancel', geocode: { UGC } });
+      expect(weatherVerdict(DAY, [original, moved, drop, cancel], saves), UGC.join()).toEqual(CLEAR);
+      expect(weatherVerdict(DAY, [cancel, drop, moved, original], saves), UGC.join()).toEqual(CLEAR);
+    }
+  });
+
+  it('a warning with an unreadable sent time is not proof it ran when a message with no time names it (CodeRabbit CLI at f372fcb)', () => {
+    // Taking effect at 6 AM says nothing about when it was issued, so an untimed Cancel may have come before 6.
+    const held = { state: 'held', gapStart: START, gapEnd: END, reason: 'unreadable_alert' };
+    const sixAm = warning({ sent: 'garbage', effective: '2026-12-04T06:00:00-05:00' });
+    const untimedCancel = warning({
+      id: 'cancel', messageType: 'Cancel', sent: 'garbage', effective: 'garbage', geocode: { UGC: [] },
+      references: [{ identifier: sixAm.id, sent: sixAm.sent }],
+    });
+    expect(weatherVerdict(DAY, [sixAm, untimedCancel], saves)).toEqual({ ...held, gapStart: START + HOUR });
+    const noon = START + 7 * HOUR;
+    expect(warningActiveToday(DAY, [sixAm, untimedCancel], noon, noon)).toBe(false);
+    // Without the untimed message it still counts.
+    expect(weatherVerdict(DAY, [sixAm], saves)).toEqual(leftOut(sixAm.event, sixAm.id));
+  });
+
   it('a no-place Cancel ends every warning that descends from the message it names, even through a reference loop', () => {
     const original = warning({ geocode: { UGC: ['NJZ104', 'NJZ006'] } });
     // One issuance: a (Bergen) names b and then the original; b (Hudson) names a. Bergen is checked first.
