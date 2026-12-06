@@ -183,6 +183,11 @@ describe('storm-day weather verdicts', () => {
     expect(weatherVerdict(DAY, [lateOnset], saves)).toEqual(CLEAR);
     expect(weatherVerdict(DAY, [{ ...lateOnset, onset: '2026-12-04T21:59:59-05:00' }], saves).state).toBe('held');
     expect(weatherVerdict(DAY, [{ ...lateOnset, onset: 'garbage' }], saves).state).toBe('held');
+    // A readable onset at or after its readable end never ran, so it holds nothing; 7 AM to 8 AM still holds.
+    const backwards = { ...untimed, onset: '2026-12-04T08:00:00-05:00', ends: '2026-12-04T07:00:00-05:00' };
+    expect(weatherVerdict(DAY, [backwards], saves)).toEqual(CLEAR);
+    expect(weatherVerdict(DAY, [{ ...backwards, ends: '2026-12-04T08:00:00-05:00' }], saves)).toEqual(CLEAR);
+    expect(weatherVerdict(DAY, [{ ...backwards, onset: '2026-12-04T07:00:00-05:00', ends: '2026-12-04T08:00:00-05:00' }], saves).state).toBe('held');
     // Only an Actual qualifying warning for our places holds the day.
     const others: NwsAlertProperties[] = [
       { ...untimed, event: 'Winter Weather Advisory' },
@@ -680,13 +685,29 @@ describe('warning line for today', () => {
     });
 
     it('a place an Update leaves out ends at the Update time, not a sibling Cancel time', () => {
-      // Bergen starts at 9:40. The Hudson Cancel (9:30) and the Update that drops Bergen (10:00) share
-      // one sent time; Bergen must run 9:40 to 10:00, not end at 9:30 before it began.
+      // Bergen and Hudson get their own branches at 4:00, both starting at 9:40. The Hudson Cancel (9:30)
+      // and the Update that drops Bergen (10:00) share one sent time; Bergen must run 9:40 to 10:00, not
+      // end at 9:30 before it began, and Hudson never starts.
       const original = warning({ geocode: { UGC: ['NJZ104', 'NJZ006'] }, onset: '2026-12-04T09:40:00-05:00', ends: '2026-12-04T23:00:00-05:00' });
+      const bergen = successor(original, 'bergen', '2026-12-04T04:00:00-05:00', { geocode: { UGC: ['NJZ104'] } });
+      const hudson = successor(original, 'hudson', '2026-12-04T04:00:00-05:00', { geocode: { UGC: ['NJZ006'] } });
       const sent = '2026-12-04T09:00:00-05:00';
-      const cancel = successor(original, 'cancel', '2026-12-04T09:30:00-05:00', { sent, messageType: 'Cancel', geocode: { UGC: ['NJZ006'] } });
-      const update = successor(original, 'update', '2026-12-04T10:00:00-05:00', { sent, geocode: { UGC: ['NJZ108'] } });
-      expect(weatherVerdict(DAY, [original, cancel, update], saves)).toEqual(leftOut(original.event, original.id));
+      const cancel = successor(hudson, 'cancel', '2026-12-04T09:30:00-05:00', { sent, messageType: 'Cancel', geocode: { UGC: ['NJZ006'] } });
+      const update = successor(bergen, 'update', '2026-12-04T10:00:00-05:00', { sent, geocode: { UGC: ['NJZ108'] } });
+      expect(weatherVerdict(DAY, [original, bergen, hudson, cancel, update], saves)).toEqual(leftOut(original.event, 'bergen'));
+      expect(weatherVerdict(DAY, [update, cancel, hudson, bergen, original], saves)).toEqual(leftOut(original.event, 'bergen'));
+    });
+
+    it('two Updates of one issuance that do not replace each other both count, whatever their ids', () => {
+      // Both replace the original and list Bergen; one ends at 4:30, the other at 8 PM. The 8 PM one
+      // leaves the day out whichever id sorts first.
+      const original = warning({ ends: '2026-12-04T23:00:00-05:00' });
+      for (const [short, long] of [['a', 'b'], ['b', 'a']] as const) {
+        const brief = successor(original, short, '2026-12-04T04:00:00-05:00', { ends: '2026-12-04T04:30:00-05:00' });
+        const lasting = successor(original, long, '2026-12-04T04:00:00-05:00', { ends: '2026-12-04T20:00:00-05:00' });
+        expect(weatherVerdict(DAY, [original, brief, lasting], saves)).toEqual(leftOut(original.event, long));
+        expect(weatherVerdict(DAY, [lasting, brief, original], saves)).toEqual(leftOut(original.event, long));
+      }
     });
 
     it('a place an Update leaves out ends at its own replacing Update time, not an unrelated same-issuance Update', () => {

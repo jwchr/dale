@@ -176,6 +176,7 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
     }
 
     for (const issuance of issuances.values()) {
+      const issuanceIds = new Set(issuance.map(({ alert }) => alert.id));
       listers = new Map();
       replacedAt = new Map();
       const replacing = issuance.filter(({ alert }) => alert.messageType !== 'Cancel');
@@ -230,7 +231,11 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
           // so a Cancel for an old branch cannot end a sibling branch that took the place over.
           const current = active.get(place);
           if (isCancel && references.size > 0 && current && !descendsFrom(current.id, references)) continue;
-          yield* closePlace(place, effective);
+          // Two Alerts or Updates of one issuance that do not replace each other are parallel messages: the
+          // later one in sort order does not cut the earlier one short, so ids never decide how long a place ran.
+          const parallel = !isCancel && current !== undefined && current.id !== alert.id &&
+            issuanceIds.has(current.id) && !ancestorsOf(alert.id).has(current.id);
+          yield* closePlace(place, parallel ? Infinity : effective);
           if (qualifies && start < end) {
             active.set(place, {
               id: alert.id, event: alert.event, start, end,
@@ -291,9 +296,13 @@ export function weatherVerdict(
   // time, so it may have touched this day: hold the day instead of calling it clear.
   // A readable end before the window, or a readable onset after it, rules the day out, as it would
   // for a timed warning.
-  if (messages.some((alert) => untimedWarning(alert) &&
-    (parseTimestamp(alert.ends) ?? parseTimestamp(alert.expires) ?? Infinity) > start &&
-    (parseTimestamp(alert.onset) ?? -Infinity) < end)) unreadableStart = -Infinity;
+  // A readable onset at or after a readable end means the warning never ran, so it holds nothing.
+  if (messages.some((alert) => {
+    if (!untimedWarning(alert)) return false;
+    const until = parseTimestamp(alert.ends) ?? parseTimestamp(alert.expires) ?? Infinity;
+    const from = parseTimestamp(alert.onset) ?? -Infinity;
+    return from < until && until > start && from < end;
+  })) unreadableStart = -Infinity;
   if (warnings.size) return { state: 'left_out', warnings: [...warnings].map(([event, ids]) => ({ event, ids: [...ids] })) };
   if (resolved) return resolved.decision === 'counted' ? { state: 'clear' } : { state: 'left_out', warnings: [] };
   if (unreadableStart < end) {
