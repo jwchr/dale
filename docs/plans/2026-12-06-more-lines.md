@@ -42,7 +42,8 @@ newer does the phone then download the new version from Cloudflare."
    Get me to New York itself still waits on Jeff's release OK.
 4. Live GPS: no new NJ Transit request types. The live vehicle feed (getVehiclePositions) is statewide, and bus
    board reads (getBusDV) run inside the fixed budget in `worker/busdv-archive.ts`. The build confirms no request
-   is added per line, and the 24-hour bus count (near 40,000 on Dec 5) is checked before and after.
+   is added per line. Before and after, compare saved bus answers a day (11,131 on Dec 5 from the hourly R2 ledgers,
+   far under 40,000) and history writes a day, and check whether `quota-paused` comes back.
 5. History: corridor history grows with the lines; the existing write limits stay as they are.
 6. Riders get it at the next weekly rollover after merge, which needs Jeff's OK (Worker deploy rules unchanged).
 
