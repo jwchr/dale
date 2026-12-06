@@ -239,24 +239,23 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
     }
     // Ended warnings, kept until the whole chain is read, since a later Cancel can still move their ends earlier.
     const done: { place: string; interval: WarningInterval }[] = [];
-    function closeWarning(place: string, interval: WarningInterval, effective: number, cancel = false): void {
+    function closeWarning(place: string, interval: WarningInterval, effective: number): void {
       const live = active.get(place);
       if (!live?.delete(interval.id)) return;
       if (live.size === 0) active.delete(place);
       // An earlier Update of the same issuance that left the place out ends it first.
       const end = Math.min(interval.end, effective, omittedAt(place, interval.id));
-      // A Cancel also ends, from its own time, the earlier warnings this one replaced. An Update that took effect
-      // after the Cancel ended them at its own later time, so without this they would run past the Cancel, even
-      // when it came before their onset (CodeRabbit CLI at 1d2ea75).
-      if (cancel) {
-        // A parallel Update that replaced the same warning and is still in force keeps it running (Neon zg).
-        const lineage = ancestorsOf(interval.id);
-        const stillReplacing = [...live.values()].map(({ id }) => ancestorsOf(id));
-        for (const earlier of done) {
-          if (earlier.place === place && lineage.has(earlier.interval.id) &&
-            !stillReplacing.some((ancestors) => ancestors.has(earlier.interval.id))) {
-            earlier.interval.end = Math.min(earlier.interval.end, effective);
-          }
+      // Whatever ends this warning (a Cancel, a downgrade or an Update that leaves the place out) also ends, from
+      // its own time, the earlier warnings this one replaced. An Update that took effect later ended them at its own
+      // later time, so without this they would run past the end, even when it came before their onset (CodeRabbit
+      // CLI at 1d2ea75 and ef093cb).
+      // A parallel Update that replaced the same warning and is still in force keeps it running (Neon zg).
+      const lineage = ancestorsOf(interval.id);
+      const stillReplacing = [...live.values()].map(({ id }) => ancestorsOf(id));
+      for (const earlier of done) {
+        if (earlier.place === place && lineage.has(earlier.interval.id) &&
+          !stillReplacing.some((ancestors) => ancestors.has(earlier.interval.id))) {
+          earlier.interval.end = Math.min(earlier.interval.end, effective);
         }
       }
       done.push({ place, interval: { ...interval, end } });
@@ -337,7 +336,7 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
           // A Cancel with no places ends the live warnings that descend from the messages it names
           // (none, if that branch already ended). Only a Cancel naming nothing ends the whole chain.
           for (const [place, interval] of liveWarnings()) {
-            if (references.size === 0 || descendsFrom(interval.id, references)) closeWarning(place, interval, effective, true);
+            if (references.size === 0 || descendsFrom(interval.id, references)) closeWarning(place, interval, effective);
           }
           if (references.size > 0) cancelEnded(alert.id, references, effective, null);
           continue;
@@ -359,7 +358,7 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
               // parallel branch it does not name keeps its own warning (CodeRabbit CLI at df4232b).
               : references.size > 0 && !ancestorsOf(alert.id).has(interval.id) &&
                 !descendsFrom(interval.id, replacedBranches))) continue;
-            closeWarning(place, interval, effective, isCancel);
+            closeWarning(place, interval, effective);
           }
           if (isCancel && references.size > 0) cancelEnded(alert.id, references, effective, place);
           const until = Math.min(end, cancelledBefore(alert.id, place));

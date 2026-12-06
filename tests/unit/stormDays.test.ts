@@ -724,6 +724,22 @@ describe('storm-day weather verdicts', () => {
     expect(weatherVerdict(DAY, [downgradeCopy, original, downgrade], saves)).toEqual(leftOut(original.event, original.id));
   });
 
+  it('a later downgrade also ends the warning an earlier Update replaced (CodeRabbit CLI at ef093cb)', () => {
+    // A warning to 7 AM; a 4 AM Update moves it to an 8 AM start; a 4:30 AM Advisory replaces that Update.
+    const original = warning({ ends: '2026-12-04T07:00:00-05:00', expires: '2026-12-04T07:00:00-05:00' });
+    const moved = successor(original, 'moved', '2026-12-04T08:00:00-05:00', {
+      sent: '2026-12-04T04:00:00-05:00', onset: '2026-12-04T08:00:00-05:00',
+      ends: '2026-12-04T20:00:00-05:00', expires: '2026-12-04T20:00:00-05:00',
+    });
+    const advisory = successor(moved, 'advisory', '2026-12-04T04:30:00-05:00', { event: 'Winter Weather Advisory' });
+    // From 4:30 AM no warning is in force, so the original stops then too.
+    expect(weatherVerdict(DAY, [original, moved, advisory], saves)).toEqual(CLEAR);
+    expect(weatherVerdict(DAY, [advisory, moved, original], saves)).toEqual(CLEAR);
+    // The same when the 4:30 AM Update simply leaves Bergen out.
+    const dropped = { ...advisory, event: 'Winter Storm Warning', geocode: { UGC: ['NJZ108'] } };
+    expect(weatherVerdict(DAY, [original, moved, dropped], saves)).toEqual(CLEAR);
+  });
+
   it('a no-place Cancel ends every warning that descends from the message it names, even through a reference loop', () => {
     const original = warning({ geocode: { UGC: ['NJZ104', 'NJZ006'] } });
     // One issuance: a (Bergen) names b and then the original; b (Hudson) names a. Bergen is checked first.
