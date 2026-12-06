@@ -90,7 +90,9 @@ export function createBusSession(dep: LockableDeparture, now: number, sessionId?
 }
 
 export type BusSessionEvent =
-  | { type: 'choose_stop'; departure: Departure; now: number }
+  /** terminalIndices: `terminalIndicesFor` at the new stop. The reducer has no schedule, so the caller supplies them;
+   *  without them the stop-by-stop rule applies (CodeRabbit #424: a followed bus had none to keep). */
+  | { type: 'choose_stop'; departure: Departure; now: number; terminalIndices?: number[] }
   | { type: 'follow'; now: number }
   | { type: 'destination_arrival'; arrival: DestinationArrival; now: number }
   | { type: 'start_waiting' | Exclude<RiderReportKind, 'capacity'> | 'end' | 'tick' | 'confirm_pending' | 'reject_pending'; now: number }
@@ -183,7 +185,9 @@ export function reduceBusSession(session: BusSession, event: BusSessionEvent): B
         || old.pattern.noPickup?.includes(dep.stopIndex) || dep.pattern.noPickup?.includes(dep.stopIndex)
         || session.stopChanges?.indices.includes(dep.stopIndex) || !finiteTime(dep.departs) || dep.arrivesEnd !== old.arrivesEnd) return session;
       const next = { ...old, stopIndex: dep.stopIndex, departs: dep.departs, estimated: dep.estimated };
-      return passedPhase({ ...session, departure: next, phase: 'waiting', waitingSince: now, lastActionAt: now });
+      const term = event.terminalIndices?.filter((i) => Number.isInteger(i) && i >= 0 && i < old.pattern.stopIds.length);
+      const { terminalIndices: _old, ...rest } = session;
+      return passedPhase({ ...rest, ...(term?.length ? { terminalIndices: term } : {}), departure: next, phase: 'waiting', waitingSince: now, lastActionAt: now });
     }
     case 'destination_arrival': {
       const a = event.arrival, dep = session.departure;

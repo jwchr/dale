@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createBusSession, MAX_POSITION_HISTORY, reduceBusSession, type BusSession } from '../../src/domain/busLock';
+import { createBusSession, MAX_POSITION_HISTORY, reduceBusSession, terminalIndicesFor, type BusSession } from '../../src/domain/busLock';
 import { lockableTrips } from '../../src/domain/schedule';
 import { earlierBusTrip } from '../../src/domain/earlierBuses';
 import { offerAlternatives } from '../../src/domain/alternatives';
@@ -210,6 +210,26 @@ describe('passed checks at back-to-back stops (Codex and Greptile review of #332
     const m = reduceBusSession(createBusSession(terminalDeparture(mixed), NOW, undefined, mixed), { type: 'start_waiting', now: NOW });
     expect(m.terminalIndices).toEqual([0]);
     expect(observe(m, 1).phase).toBe('passed');
+  });
+
+  it('a followed bus that gets a Port Authority boarding stop uses that station only (CodeRabbit #424)', () => {
+    const base = terminalDataset();
+    // T1 and T2 are Port Authority, G1 is the GWB Bus Station; the followed bus starts with no boarding stop.
+    const ds: Dataset = { ...base, stops: [{ id: 'S', name: 'S' }, { id: 'T1', name: 'T1', terminal: 'PABT' }, { id: 'T2', name: 'T2', terminal: 'PABT' },
+      { id: 'G1', name: 'G1', terminal: 'GWB' }],
+      patterns: [{ ...base.patterns[0]!, stopIds: ['S', 'T1', 'T2', 'G1'] }] };
+    const dep = lockableTrips(ds, { stopId: 'S' }, NOW).find(d => d.serviceDate === '20261103')! as Departure;
+    const followed = createBusSession({ ...dep, stopIndex: null }, NOW, undefined, ds);
+    expect(followed.terminalIndices).toBeUndefined();
+    const atT1 = { ...dep, stopIndex: 1 } as Departure;
+    const s = reduceBusSession(followed, { type: 'choose_stop', departure: atT1, now: NOW, terminalIndices: terminalIndicesFor(ds, atT1.pattern.stopIds, 1) });
+    expect(s.terminalIndices).toEqual([1, 2]);
+    expect(observe(s, 2).phase).toBe('waiting');
+    expect(observe(s, 3).phase).toBe('passed');
+    // Without the caller's positions, the stop-by-stop rule applies and stale ones are dropped.
+    const plain = reduceBusSession({ ...followed, terminalIndices: [3] }, { type: 'choose_stop', departure: atT1, now: NOW });
+    expect(plain.terminalIndices).toBeUndefined();
+    expect(observe(plain, 2).phase).toBe('passed');
   });
 
   it('without the dataset the old stop-by-stop rule still applies', () => {

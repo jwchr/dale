@@ -29,7 +29,7 @@ import { fareBetween } from '../domain/fare';
 import { alightableIndex, dropIndex, isNyTerminal, samePlace } from '../domain/place';
 import { gateFor, type GateAnswer, type GatePosting } from '../domain/gate';
 import { isNjtHoliday } from '../domain/holidays';
-import { createBusSession, reduceBusSession, type BusSession, type BusSessionEvent } from '../domain/busLock';
+import { createBusSession, reduceBusSession, terminalIndicesFor, type BusSession, type BusSessionEvent } from '../domain/busLock';
 import { forgetLock, loadLock, saveLock, type SavedLock } from '../domain/lockStore';
 import { clearHistory, pruneHistory, recordSession, summarize, type PastReport } from '../domain/reportHistory';
 import { departuresOn, nextDepartures, tripArrivalAt, tripStopTimes } from '../domain/schedule';
@@ -522,7 +522,8 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
       const { toStopId, routeIds } = current.leg;
       const destination = alightableIndex(ds, dep.pattern, toStopId, dep.stopIndex + 1);
       if (destination <= dep.stopIndex) return current;
-      const session = reduceBusSession(current.session, { type: 'choose_stop', departure: dep, now: lockNow });
+      const session = reduceBusSession(current.session, { type: 'choose_stop', departure: dep, now: lockNow,
+        terminalIndices: terminalIndicesFor(ds, dep.pattern.stopIds, dep.stopIndex) });
       if (session === current.session) return current;
       const leg = { fromStopId: dep.pattern.stopIds[dep.stopIndex]!, toStopId: dep.pattern.stopIds[destination]!, routeIds };
       // A previous destination result is still on the phone, but must not read as arrival at the new destination.
