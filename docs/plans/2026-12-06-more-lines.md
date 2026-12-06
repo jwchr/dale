@@ -30,21 +30,28 @@ newer does the phone then download the new version from Cloudflare."
 4. Tests: same version downloads nothing; newer version replaces the copy; a bad download keeps the old copy.
 
 ## Step 1: Bergen to New York (one PR, risky: it changes the schedule riders get)
-1. Add the 22 lines to `CORRIDOR_LINES`. Everything that reads it (schedule build, town names, earlier buses,
-   history evidence, Get me to New York) picks them up.
+1. Add the 22 lines to `CORRIDOR_LINES`. The schedule build, earlier buses and history evidence read it directly.
+   Town names do not: regenerate `public/data/towns.json` with `scripts/build-town-boundaries.mjs` in the same PR
+   (`tests/unit/townEntry.test.ts` checks it against the line list and its 200 KB limit).
 2. GWB lines: arrivals and "Arrives first" must name the George Washington Bridge Bus Station, never Port Authority.
    Tests cover one GWB trip in English and Spanish.
-3. Live GPS: no new NJ Transit request types. The live vehicle feed (getVehiclePositions) is statewide, and bus
+3. Get me to New York only counts trips that reach a stop tagged `PABT` (`src/domain/nyNow.ts`, tag set in
+   `scripts/gtfs-lib.mjs` from "PORT AUTHORITY" stop names), so it would skip the seven GWB lines. Jeff asked for
+   every Bergen bus to the city, so GWB trips count too: tag the GWB Bus Station stops as a second terminal, accept
+   either terminal in `nyNow.ts`, and name the station on the card. Tests cover one GWB trip in English and Spanish.
+   Get me to New York itself still waits on Jeff's release OK.
+4. Live GPS: no new NJ Transit request types. The live vehicle feed (getVehiclePositions) is statewide, and bus
    board reads (getBusDV) run inside the fixed budget in `worker/busdv-archive.ts`. The build confirms no request
    is added per line, and the 24-hour bus count (near 40,000 on Dec 5) is checked before and after.
-4. History: corridor history grows with the lines; the existing write limits stay as they are.
-5. Riders get it at the next weekly rollover after merge, which needs Jeff's OK (Worker deploy rules unchanged).
+5. History: corridor history grows with the lines; the existing write limits stay as they are.
+6. Riders get it at the next weekly rollover after merge, which needs Jeff's OK (Worker deploy rules unchanged).
 
 ## Step 2: all four counties (its own plan PR after step 1 is live)
 26 MB of schedule is too much to keep on a phone. Proposed (Dec 6): the Worker answers questions such as "next buses at
 this stop" for any line, and the phone keeps a saved copy of only the rider's own lines for use with no signal.
-Open question for Jeff: Dale stays a New York commute app, and also shows times for other four-county trips, or
-New York trips only. Design, size limits and a mock come in that plan.
+Jeff's answer, Dec 6, 2026, after a mock-up of Hackensack Bus Terminal comparing "New York only" with "Also other
+trips": "Also other places". Next departures keeps New York buses on top and lists buses to other places in the four
+counties below them. Design, size limits and the final mock come in that plan.
 
 ## Not changed
 - No new data source, no new account, no cost. NJ Transit terms (attribution, 40,000 requests a day) unchanged.
