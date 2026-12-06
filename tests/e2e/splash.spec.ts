@@ -115,10 +115,11 @@ for (const lang of ['en', 'es'] as const) test.describe(`opening video (${lang})
   for (const input of ['tap', 'click', 'key'] as const) test(`${input} skips immediately`, async ({ page }) => {
     await page.goto(forced, { waitUntil: 'domcontentloaded' });
     await expect(page.locator(splash)).toBeAttached();
+    if (input === 'key') await expect(page.locator('main button').first()).toBeAttached();
     // A focused app control stops bubbling; capture must still see any key.
     await page.evaluate((input) => {
       if (input === 'key') {
-        const button = document.querySelector<HTMLButtonElement>('.top button')!;
+        const button = document.querySelector<HTMLButtonElement>('main button')!;
         button.addEventListener('keydown', (event) => event.stopPropagation());
         button.focus();
       }
