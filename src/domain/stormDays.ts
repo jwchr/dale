@@ -167,9 +167,13 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
     // Each message an issuance's Alerts and Updates replace, with the earliest effective time of the messages
     // that replace it.
     let replacedAt = new Map<string, number>();
+    // Whether one Alert or Update of the current issuance replaces another (set per issuance).
+    let replaces: (from: string, to: string) => boolean = () => false;
     // When a place whose warning came from this message is left out by the issuance, the time it ends then.
+    // Only a message that replaces this one keeps the place listed for it; a parallel sibling that lists
+    // the place keeps its own warning, not this one.
     function omittedAt(place: string, id: string): number {
-      const stillListed = [...(listers.get(place) ?? [])].some((lister) => !replacedAt.has(lister));
+      const stillListed = [...(listers.get(place) ?? [])].some((lister) => !replacedAt.has(lister) && replaces(lister, id));
       return stillListed ? Infinity : replacedAt.get(id) ?? Infinity;
     }
     function* closeWarning(place: string, interval: WarningInterval, effective: number): Generator<WarningInterval> {
@@ -198,6 +202,7 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
         seen.add(from);
         return (issuanceRefs.get(from) ?? []).some((next) => reaches(next, to, seen));
       };
+      replaces = (from, to) => from !== to && reaches(from, to) && !reaches(to, from);
       // Read the whole issuance first, so a Cancel applied after an Update still sees what that Update left out.
       for (const { alert, effective } of replacing) {
         // Only a replacing message's time ends a place it leaves out; a sibling Cancel's time does not,
@@ -242,7 +247,7 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
             // Two Alerts or Updates of one issuance are parallel unless one replaces the other (a reference
             // loop replaces neither way): the later one in sort order does not cut the earlier one short.
             if (!isCancel && interval.id !== alert.id && issuanceIds.has(interval.id) &&
-              !(reaches(alert.id, interval.id) && !reaches(interval.id, alert.id))) continue;
+              !replaces(alert.id, interval.id)) continue;
             yield* closeWarning(place, interval, effective);
           }
           if (qualifies && start < end) {
@@ -258,7 +263,7 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
 
       // A place an Update leaves out ends only when its active warning came from a message that
       // Update replaces. A sibling branch (even one issued a second earlier) or an older message
-      // listed in a full-history references list never ends a warning another message reaffirmed.
+      // listed in a full-history references list never ends a warning another message replaced and relisted.
       // A listing by a message that another message in this issuance replaces does not keep the place.
       for (const [place, interval] of liveWarnings()) {
         const omitted = omittedAt(place, interval.id);

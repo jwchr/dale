@@ -406,6 +406,20 @@ describe('storm-day weather verdicts', () => {
       }
     });
 
+    it('a third Update of the same issuance that drops Bergen from one of them ends only that one (Neon za)', () => {
+      for (const [long, short] of pairs) {
+        for (const ends of [at('20:00'), 'garbage']) {
+          const pair = { long: successor(original, long, at('04:00'), { ends, expires: 'garbage' }),
+            short: parallel(long, short).short };
+          const third = successor(original, 'c', at('04:20'), {
+            sent: at('04:00'), references: [ref(pair.long)], geocode: { UGC: ['NJZ108'] } });
+          for (const alerts of both([original, pair.long, pair.short, third])) {
+            expect(weatherVerdict(DAY, alerts, saves)).toEqual(CLEAR);
+          }
+        }
+      }
+    });
+
     it('two Updates of one issuance that name each other both stay in effect', () => {
       for (const [long, short] of pairs) {
         const longer = successor(original, long, at('04:00'), {
