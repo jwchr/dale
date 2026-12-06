@@ -204,7 +204,7 @@ export function buildDataset(files, { routeShortNames, feedVersion = 'unknown', 
       if (s.stop_code) o.code = s.stop_code;
       // Owner-verified display correction only; retain the provider's spelling and canonical IDs.
       if (s.stop_code === '32728' && s.stop_name === 'STATE ST AT LAWERENCE ST') { o.sourceName = s.stop_name; o.name = 'STATE ST AT LAWRENCE ST'; }
-      if (/GW BRIDGE BUS TERMINAL|GEORGE WASHINGTON BRIDGE BUS/i.test(s.stop_name)) o.terminal = 'GWB';
+      if (/GW BRIDGE BUS (TERMINAL|STATION)|GEORGE WASHINGTON BRIDGE BUS/i.test(s.stop_name)) o.terminal = 'GWB';
       else if (/PORT AUTHORITY/i.test(s.stop_name)) o.terminal = 'PABT';
       return o;
     });

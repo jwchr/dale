@@ -59,7 +59,7 @@ describe('GTFS build', () => {
     expect(ds.meta).toMatchObject({ demo: false, timezone: 'America/New_York' });
   });
 
-  it.each(['GW BRIDGE BUS TERMINAL', 'George Washington Bridge Bus Station'])('tags %s as GWB', name => {
+  it.each(['GW BRIDGE BUS TERMINAL', 'GW BRIDGE BUS STATION', 'George Washington Bridge Bus Station'])('tags %s as GWB', name => {
     const source = { ...files, 'stops.txt': files['stops.txt']!.replace('PORT AUTHORITY BUS TERMINAL', name) };
     const ds: Dataset = buildDataset(source, { routeShortNames: ['165', '165t'], feedVersion: 'fx', builtAt: 'x' });
     expect(ds.stops.find(stop => stop.id === '3')).toMatchObject({ name, terminal: 'GWB' });

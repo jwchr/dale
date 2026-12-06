@@ -28,7 +28,7 @@ function fixture() {
     { id: 'gwb-b', name: 'GW BRIDGE BUS TERMINAL', terminal: 'GWB', ...NY_ORIGIN },
   );
   ds.patterns.push(
-    { id: 'bridge-out', routeId: 'r171', directionId: 1, headsign: '171 NEW YORK', stopIds: ['stop-1', 'gwb-a'] },
+    { id: 'bridge-out', routeId: 'r171', directionId: 1, headsign: '171 NEW YORK GW BRIDGE BUS STATION', stopIds: ['stop-1', 'gwb-a'] },
     { id: 'bridge-back', routeId: 'r171', directionId: 0, headsign: '171 EXAMPLE TOWN', stopIds: ['gwb-b', 'stop-1'] },
     { id: 'pabt-back', routeId: 'r164', directionId: 1, headsign: '164 EXAMPLE TOWN', stopIds: ['pabt', 'stop-0'] },
   );
@@ -58,7 +58,7 @@ it('excludes bridge trips without an allowed drop-off from New York directions a
 
 it.each([
   ['en', 'Arrives at George Washington Bridge Bus Station', 'Arrives at Port Authority', 'George Washington Bridge Bus Station'],
-  ['es', 'Llega a Terminal de Autobuses del Puente George Washington', 'Llega a Port Authority', 'Terminal de Autobuses del Puente George Washington'],
+  ['es', 'Llega a la Terminal de Autobuses del Puente George Washington', 'Llega a Port Authority', 'Terminal de Autobuses del Puente George Washington'],
 ] as const)('counts both trips and renders their scheduled arrival stations in %s', (lang, gwbLabel, pabtLabel, station) => {
   const ds = fixture(), t = strings[lang];
   const nearby = nyNowCandidates(ds, NY_ORIGIN);
@@ -75,6 +75,8 @@ it.each([
   })));
   expect(html[0]).toContain(gwbLabel);
   expect(html[0]).not.toContain('Port Authority');
+  // The sign names the station once; NJ Transit's English sign text is not repeated under it (Neon #424 P3.3).
+  expect(html[0]).not.toMatch(/GW BRIDGE BUS STATION/i);
   expect(html[1]).toContain(pabtLabel);
   const stop = ds.stops.find(stop => stop.id === 'stop-1')!;
   expect(renderToStaticMarkup(createElement(StopChoice, { ds, stop, t, onPick: () => {} }))).toContain(station);

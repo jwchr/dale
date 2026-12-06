@@ -354,6 +354,20 @@ it('shares pure pruning with normal folding for stale, future, unknown and inact
   expect(domain.prune({ 'T1@20261126': row }, Date.parse('2026-11-26T12:00:00-05:00'))).toEqual({});
 });
 
+it('drops finished trips from yesterday after 3 a.m. so a full two days never fills the trip limit (Neon #424 P2.1)', () => {
+  const domain = createEarlierDomain(ds), day = (clock: string) => Date.parse(`2026-11-05T${clock}:00-05:00`);
+  const old = { gps: { 0: at('07:03') }, predictions: {}, progress: [at('07:43'), 2] as [number, number] };
+  const overnight = { gps: { 0: at('23:58') }, predictions: {}, progress: [day('00:20'), 2] as [number, number] };
+  const predicted = { gps: {}, predictions: { '2:arrival': { stopIndex: 2, kind: 'arrival' as const, at: day('03:40'), observedAt: day('03:05') } } };
+  const input = { 'T1@20261104': old, 'T2@20261104': overnight, 'T1@20261103': predicted, 'T1@20261105': structuredClone(old) };
+  // Before 3 a.m. every trip from yesterday stays, as before.
+  expect(Object.keys(domain.prune(input, day('02:59'))).sort()).toEqual(['T1@20261104', 'T1@20261105', 'T2@20261104']);
+  // After 3 a.m. only today's trips and yesterday's trips that reported today stay.
+  expect(Object.keys(domain.prune(input, day('03:00'))).sort()).toEqual(['T1@20261105', 'T2@20261104']);
+  const late = { ...input, 'T1@20261104': { ...old, predictions: predicted.predictions } };
+  expect(Object.keys(domain.prune(late, day('09:00'))).sort()).toEqual(['T1@20261104', 'T1@20261105', 'T2@20261104']);
+});
+
 it.each(['trips', 'bytes'] as const)('prunes restored trips at advanced Eastern through after repeated %s overflows', limit => {
   const midnight = Date.parse('2026-11-05T00:00:00-05:00'), before = midnight - 30_000;
   const data = structuredClone(ds), trip = data.trips.find(t => t.id === 'T1')!;

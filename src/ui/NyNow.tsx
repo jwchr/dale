@@ -29,6 +29,8 @@ function ClockTiles({ at, text }: { at: number; text: string }) {
   </time>;
 }
 
+const GWB_SIGN = /^(gw|george washington) bridge bus (station|terminal)\b\s*[·:-]?\s*/i;
+
 export function NyNowCard({ option, fastest, home, town, stop, color, open, onToggle, isTomorrow, ...props }: Omit<Props, 'store'> & {
   option: NyNowOption; fastest: boolean; home: boolean; town?: string; stop: string; color: string;
   open: boolean; onToggle: () => void; isTomorrow: (at: number) => boolean;
@@ -40,7 +42,9 @@ export function NyNowCard({ option, fastest, home, town, stop, color, open, onTo
   const gwb = terminalStop?.terminal === 'GWB';
   const number = routeNumber(dep.route.shortName);
   const words = s.routeWords(routeHeadsign(dep.pattern.headsign, dep.route.shortName, s.turnpike)
-    .replace(/^\d+[a-z]*\s*/i, '').replace(/^new york\s*/i, '').replace(/^\s*[·:-]\s*/, ''));
+    .replace(/^\d+[a-z]*\s*/i, '').replace(/^new york\s*/i, '').replace(/^\s*[·:-]\s*/, '')
+    // GWB trips: the sign already names the station, so NJ Transit's English "GW BRIDGE BUS STATION" is not repeated.
+    .replace(GWB_SIGN, match => gwb ? '' : match));
   const clock = (at: number) => formatTime12(at, ds.meta.timezone, lang).replace(/\s*(a\.?\s*m\.?|p\.?\s*m\.?)$/i, (_, period: string) => ' ' + period.replace(/[.\s]/g, '').toLowerCase());
   const duration = (ms: number) => s.minutes(Math.round(ms / 60_000));
   const age = (at: number) => Math.max(0, Math.floor((now - at) / 1000));

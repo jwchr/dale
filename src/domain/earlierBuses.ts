@@ -68,10 +68,19 @@ export function createEarlierDomain(ds: Dataset) {
       return m;
     };
   }
-  /** Return retained evidence without mutating the input; yesterday's service may run overnight. */
+  /** Return retained evidence without mutating the input; yesterday's service may run overnight. After 3 a.m.
+   * Eastern, a trip from yesterday stays only if it reported today: answer() can no longer list the others, and
+   * keeping a full day of them would pass EARLIER_MAX_TRIPS once Dale covers 38 lines (Neon #424 P2.1). */
   function prune(rows: EarlierState['trips'], through: number): EarlierState['trips'] {
-    const keep = keepAt(through);
-    return Object.fromEntries(Object.entries(rows).filter(([id]) => keep(id)));
+    const keep = keepAt(through), tz = ds.meta.timezone, today = localYmd(through, tz);
+    const grace = localYmd(through - 3 * 3_600_000, tz) !== today;
+    const reportedToday = (row: EarlierTrip) => [row.progress?.[0], row.updatedAt, row.cancelledAt, row.fix?.[0],
+      ...Object.values(row.gps), ...Object.values(row.est ?? {}), ...Object.values(row.predictions).map(p => p.observedAt)]
+      .some(at => typeof at === 'number' && Number.isFinite(at) && localYmd(at, tz) === today);
+    return Object.fromEntries(Object.entries(rows).filter(([id, row]) => {
+      const m = keep(id);
+      return m && (m.date === today || grace || reportedToday(row));
+    }));
   }
   function fold(state: EarlierState, raw: unknown, now: number) {
     const batch = raw as { records?: { observation?: { tripInstanceId?: string; observedAt?: number; lat?: number; lon?: number; stopCall?: { status: string; stopIndex: number; stopId: string } } }[];

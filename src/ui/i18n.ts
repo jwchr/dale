@@ -719,7 +719,7 @@ const es: Strings = {
     routeWords: (words: string) => words.replace(/\bturnpike express\b/gi, 'Turnpike Expreso')
       .replace(/\bexpress\b/gi, 'Expreso').replace(/\bvia\b/gi, 'vía'),
     leaveHome: 'Sal de casa', leaveHere: 'Sal de aquí', leaveNow: 'Sal ahora', tomorrow: 'mañana',
-    bus: (stop: string) => `El autobús llega a ${stop}`, arrives: (station: string) => `Llega a ${station}`,
+    bus: (stop: string) => `El autobús llega a ${stop}`, arrives: (station: string) => `Llega a ${/^Terminal\b/.test(station) ? 'la ' : ''}${station}`,
     total: (total: string, bus: string) => `Tiempo total: ${total} / ${bus} en autobús`, byBus: (bus: string) => `${bus} en autobús`,
     miles: (mi: string) => `${mi}mi`, minutes: (n: number) => `${n} min`, seconds: (n: number) => `${n} s`,
     roadIntro: 'Tiempos de recorrido: estimados por la velocidad de las vías, sin tráfico. Datos © ',
