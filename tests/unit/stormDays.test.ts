@@ -295,6 +295,63 @@ describe('storm-day weather verdicts', () => {
     expect(weatherVerdict(DAY, [w, x, original], saves)).toEqual(leftOut(original.event, 'x'));
   });
 
+  it('a same-issuance Cancel later than an Update that dropped the place ends it at the Update time', () => {
+    const original = warning();
+    const sent = '2026-12-04T04:00:00-05:00';
+    const update = successor(original, 'drop', '2026-12-04T04:00:00-05:00', { sent, geocode: { UGC: ['NJZ108'] } });
+    const cancel = successor(original, 'cancel', '2026-12-04T06:00:00-05:00', { sent, messageType: 'Cancel' });
+    // Bergen ends at 4 AM when the Update leaves it out, not at the 6 AM Cancel.
+    expect(weatherVerdict(DAY, [original, update, cancel], saves)).toEqual(CLEAR);
+    expect(weatherVerdict(DAY, [cancel, update, original], saves)).toEqual(CLEAR);
+    // With no Update leaving Bergen out, the Cancel still ends it at 6 AM.
+    expect(weatherVerdict(DAY, [original, cancel], saves)).toEqual(leftOut(original.event, original.id));
+  });
+
+  it('a Cancel does not keep a place listed after a later Update in its issuance drops it', () => {
+    const original = warning();
+    const sent = '2026-12-04T04:00:00-05:00';
+    const cancel = successor(original, 'cancel', '2026-12-04T04:00:00-05:00', { sent, messageType: 'Cancel' });
+    const reopen = successor(original, 'reopen', '2026-12-04T04:10:00-05:00', { sent });
+    const drop = successor(original, 'drop', '2026-12-04T04:20:00-05:00', {
+      sent, geocode: { UGC: ['NJZ108'] }, references: [{ identifier: reopen.id, sent }],
+    });
+    // Bergen: original until 4:00, the reopened warning 4:10 to 4:20; nothing reaches 5 AM.
+    expect(weatherVerdict(DAY, [original, cancel, reopen, drop], saves)).toEqual(CLEAR);
+    expect(weatherVerdict(DAY, [drop, reopen, cancel, original], saves)).toEqual(CLEAR);
+  });
+
+  it('a reference cycle through a Cancel does not stop an Update from replacing the message it names', () => {
+    const original = warning();
+    const sent = '2026-12-04T04:00:00-05:00';
+    const kept = successor(original, 'kept', '2026-12-04T04:00:00-05:00', {
+      sent, references: [{ identifier: original.id, sent: original.sent }, { identifier: 'cancel', sent }],
+    });
+    const drop = successor(original, 'drop', '2026-12-04T04:10:00-05:00', {
+      sent, geocode: { UGC: ['NJZ108'] }, references: [{ identifier: kept.id, sent }],
+    });
+    const cancel = successor(original, 'cancel', '2026-12-04T05:30:00-05:00', {
+      sent, messageType: 'Cancel', geocode: { UGC: [] }, references: [{ identifier: drop.id, sent }],
+    });
+    // drop replaces kept and leaves Bergen out at 4:10. Counting the Cancel's reference would make a
+    // loop (kept, cancel, drop), keep kept alive and end Bergen only at the 5:30 Cancel.
+    expect(weatherVerdict(DAY, [original, kept, drop, cancel], saves)).toEqual(CLEAR);
+  });
+
+  it('a no-place Cancel ends every warning that descends from the message it names, even through a reference loop', () => {
+    const original = warning({ geocode: { UGC: ['NJZ104', 'NJZ006'] } });
+    // One issuance: a (Bergen) names b and then the original; b (Hudson) names a. Bergen is checked first.
+    const sent = '2026-12-04T03:30:00-05:00';
+    const a = successor(original, 'a', '2026-12-04T03:30:00-05:00', {
+      sent, geocode: { UGC: ['NJZ104'] },
+      references: [{ identifier: 'b', sent }, { identifier: original.id, sent: original.sent }],
+    });
+    const b = successor(original, 'b', '2026-12-04T03:40:00-05:00', {
+      sent, geocode: { UGC: ['NJZ006'] }, references: [{ identifier: a.id, sent }],
+    });
+    const cancel = successor(original, 'cancel', '2026-12-04T04:00:00-05:00', { messageType: 'Cancel', geocode: { UGC: [] } });
+    expect(weatherVerdict(DAY, [original, a, b, cancel], saves)).toEqual(CLEAR);
+  });
+
   it('an Update that names itself still keeps the places it lists', () => {
     const original = warning();
     const time = '2026-12-04T04:00:00-05:00';
@@ -611,7 +668,10 @@ describe('warning line for today', () => {
 
     it('a place an Update leaves out ends at its own replacing Update time, not an unrelated same-issuance Update', () => {
       // A Hudson-only Update at 9:30 does not replace the Bergen warning; only the 10:00 Update does.
-      const original = warning({ geocode: { UGC: ['NJZ104'] }, onset: '2026-12-04T09:40:00-05:00', ends: '2026-12-04T23:00:00-05:00' });
+      const original = warning({
+        geocode: { UGC: ['NJZ104'] }, effective: '2026-12-04T09:40:00-05:00',
+        onset: '2026-12-04T09:40:00-05:00', ends: '2026-12-04T23:00:00-05:00',
+      });
       const sent = '2026-12-04T09:00:00-05:00';
       const hudson = successor(original, 'hudson', '2026-12-04T09:30:00-05:00', { sent, geocode: { UGC: ['NJZ006'] }, references: [] });
       const update = successor(original, 'update', '2026-12-04T10:00:00-05:00', { sent, geocode: { UGC: ['NJZ108'] } });

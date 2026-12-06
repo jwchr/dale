@@ -139,51 +139,74 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
     function ancestorsOf(id: string): Set<string> {
       const known = lineage.get(id);
       if (known) return known;
+      // Walk the whole graph for each id and cache only the finished set, so a reference loop
+      // can never leave a partial ancestry behind for another message to reuse.
       const ancestors = new Set([id]);
-      lineage.set(id, ancestors); // set first, so a reference loop cannot recurse forever
-      for (const parent of referencesById.get(id) ?? []) for (const a of ancestorsOf(parent)) ancestors.add(a);
+      const queue = [id];
+      for (let next = queue.pop(); next !== undefined; next = queue.pop()) {
+        for (const parent of referencesById.get(next) ?? []) {
+          if (!ancestors.has(parent)) { ancestors.add(parent); queue.push(parent); }
+        }
+      }
+      lineage.set(id, ancestors);
       return ancestors;
     }
     function descendsFrom(id: string, references: Set<string>): boolean {
       for (const ancestor of ancestorsOf(id)) if (references.has(ancestor)) return true;
       return false;
     }
+    // Each place an issuance's Alerts and Updates list, with the ids of the messages that list it. A Cancel
+    // lists only what it ends, so it never keeps a place listed and never drops a place by leaving it out.
+    let listers = new Map<string, Set<string>>();
+    // Each message an issuance's Alerts and Updates replace, with the earliest effective time of the messages
+    // that replace it.
+    let replacedAt = new Map<string, number>();
+    // When a place whose warning came from this message is left out by the issuance, the time it ends then.
+    function omittedAt(place: string, id: string): number {
+      const stillListed = [...(listers.get(place) ?? [])].some((lister) => !replacedAt.has(lister));
+      return stillListed ? Infinity : replacedAt.get(id) ?? Infinity;
+    }
     function* closePlace(place: string, effective: number): Generator<WarningInterval> {
       const interval = active.get(place);
       if (!interval) return;
       active.delete(place);
-      const end = Math.min(interval.end, effective);
+      // An earlier Update of the same issuance that left the place out ends it first.
+      const end = Math.min(interval.end, effective, omittedAt(place, interval.id));
       if (interval.start < end) yield { ...interval, end };
     }
 
     for (const issuance of issuances.values()) {
-      // Each place this issuance lists, with the ids of the messages that list it.
-      const listers = new Map<string, Set<string>>();
-      // Each message this issuance's Alerts and Updates replace, with the earliest effective time of
-      // the messages that replace it. A Cancel lists only what it ends, so it never drops a place by
-      // leaving it out.
-      const replacedAt = new Map<string, number>();
-      // A message never replaces itself, and two messages of one issuance that name each other (a reference
-      // loop) do not replace each other: neither one's places end because the other left them out.
-      const issuanceRefs = new Map(issuance.map(({ alert }) => [alert.id, alert.references.map((ref) => ref.identifier)]));
+      listers = new Map();
+      replacedAt = new Map();
+      const replacing = issuance.filter(({ alert }) => alert.messageType !== 'Cancel');
+      // A message never replaces itself, and two Alerts or Updates of one issuance that name each other (a
+      // reference loop) do not replace each other: neither one's places end because the other left them out.
+      const issuanceRefs = new Map(replacing.map(({ alert }) => [alert.id, alert.references.map((ref) => ref.identifier)]));
       const reaches = (from: string, to: string, seen = new Set<string>()): boolean => {
         if (from === to) return true;
         if (seen.has(from)) return false;
         seen.add(from);
         return (issuanceRefs.get(from) ?? []).some((next) => reaches(next, to, seen));
       };
+      // Read the whole issuance first, so a Cancel applied after an Update still sees what that Update left out.
+      for (const { alert, effective } of replacing) {
+        // Only a replacing message's time ends a place it leaves out; a sibling Cancel's time does not,
+        // and neither does the time of a message that does not replace that place's warning.
+        for (const { identifier } of alert.references) {
+          if (reaches(identifier, alert.id)) continue;
+          replacedAt.set(identifier, Math.min(replacedAt.get(identifier) ?? Infinity, effective));
+        }
+        for (const place of alert.geocode.UGC) {
+          if (!stormPlaces.has(place)) continue;
+          const ids = listers.get(place);
+          if (ids) ids.add(alert.id);
+          else listers.set(place, new Set([alert.id]));
+        }
+      }
       for (const { alert, effective } of issuance) {
         const ugc = alert.geocode.UGC;
         const isCancel = alert.messageType === 'Cancel';
         const references = new Set(alert.references.map((ref) => ref.identifier));
-        if (!isCancel) {
-          // Only a replacing message's time ends a place it leaves out; a sibling Cancel's time does not,
-          // and neither does the time of a message that does not replace that place's warning.
-          for (const id of references) {
-            if (reaches(id, alert.id)) continue;
-            replacedAt.set(id, Math.min(replacedAt.get(id) ?? Infinity, effective));
-          }
-        }
         if (isCancel && ugc.length === 0) {
           // A Cancel with no places ends the live warnings that descend from the messages it names
           // (none, if that branch already ended). Only a Cancel naming nothing ends the whole chain.
@@ -199,13 +222,9 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
         for (const place of new Set(ugc)) {
           if (!stormPlaces.has(place)) continue;
           // A Cancel that names messages ends a listed place only when that place's warning comes from one of them,
-          // so a Cancel for an old branch cannot end a sibling branch that took the place over. Such a Cancel does not
-          // count as listing the place either, so an Update in the same issuance can still end it by leaving it out.
+          // so a Cancel for an old branch cannot end a sibling branch that took the place over.
           const current = active.get(place);
           if (isCancel && references.size > 0 && current && !descendsFrom(current.id, references)) continue;
-          const ids = listers.get(place);
-          if (ids) ids.add(alert.id);
-          else listers.set(place, new Set([alert.id]));
           yield* closePlace(place, effective);
           if (qualifies && start < end) {
             active.set(place, {
@@ -221,9 +240,8 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
       // listed in a full-history references list never ends a warning another message reaffirmed.
       // A listing by a message that another message in this issuance replaces does not keep the place.
       for (const [place, interval] of [...active]) {
-        const stillListed = [...(listers.get(place) ?? [])].some((id) => !replacedAt.has(id));
-        const replaced = replacedAt.get(interval.id);
-        if (!stillListed && replaced !== undefined) yield* closePlace(place, replaced);
+        const omitted = omittedAt(place, interval.id);
+        if (omitted !== Infinity) yield* closePlace(place, omitted);
       }
     }
     yield* active.values();
