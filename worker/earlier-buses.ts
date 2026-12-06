@@ -55,10 +55,12 @@ export class EarlierBuses {
         } else if (attempt > next.checkpoint + 45_000) next.gap = true;
         const batch = JSON.parse(String(row.body));
         if (batch.omissionReason || (batch.quality && batch.quality.feedState !== 'ok')) next.gap = true;
-        if (String(row.context_key) === this.context) this.domain.fold(next, batch, now);
+        if (String(row.context_key) === this.context) this.domain.fold(next, batch, now, false);
         else next.gap = true;
         next.checkpoint = attempt; next.through = attempt;
       }
+      // Prune once for the whole page, as of its last batch, like the overflow path below (CodeRabbit #424).
+      next.trips = this.domain.prune(next.trips, next.through);
       let body = JSON.stringify(next);
       if (new TextEncoder().encode(body).byteLength > EARLIER_MAX_BYTES || Object.keys(next.trips).length > EARLIER_MAX_TRIPS) {
         // Omit this page's derived evidence explicitly, preserving the prior bounded evidence.

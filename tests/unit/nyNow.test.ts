@@ -1,3 +1,4 @@
+import { CORRIDOR_LINES } from '../../src/domain/corridor';
 import { expect, it, vi } from 'vitest';
 import { strings } from '../../src/ui/i18n';
 import { loadNyLive, loadNyRoads, nyLiveEvidence, nyNowRuns, NY_ROADS_KEY, saveNyHome } from '../../src/data/nyNow';
@@ -32,7 +33,7 @@ it('only routes pickup calls before Port Authority on a served corridor pattern,
   ds.patterns.push({ ...pattern, id: 'unused', stopIds: ['stop-5', 'pabt'] }, { ...pattern, id: 'never', stopIds: ['stop-5', 'pabt'] });
   ds.calendars.never = { days: [false, false, false, false, false, false, false], start: '20260101', end: '20270101', added: [], removed: [] };
   ds.trips.push({ ...nyTrip('inactive', [8, 20], 'never'), serviceId: 'never' });
-  ds.routes.push({ shortName: '191', id: 'out', longName: 'Outside' });
+  ds.routes.push({ shortName: '999', id: 'out', longName: 'Outside' });
   ds.patterns.push({ ...pattern, id: 'off-corridor', routeId: 'out', stopIds: ['stop-5', 'pabt'] });
   ds.trips.push(nyTrip('out', [10, 20], 'off-corridor'));
   expect(nyNowCandidates(ds, NY_ORIGIN)).toMatchObject({ stops: [{ id: 'stop-0' }, { id: 'stop-2' }, { id: 'stop-3' }], lines: ['165'], limited: false });
@@ -65,6 +66,20 @@ it('caps at 80, reserves the three nearest stops per line, and routes both batch
   expect(batches.map(batch => batch.length)).toEqual([40, 40]);
   expect(batches.flat()).toEqual(nearby.stops.map(stop => stop.id));
   expect(result.answer?.stops).toHaveLength(80);
+});
+
+it('keeps the 80-stop road limit when all corridor lines have separate nearby stops', () => {
+  const ds = nyDataset(CORRIDOR_LINES.length * 3);
+  ds.routes = CORRIDOR_LINES.map(shortName => ({ id: shortName, shortName, longName: 'Synthetic route' }));
+  ds.patterns = ds.routes.map(({ id }, index) => ({
+    id, routeId: id, directionId: 0, headsign: 'NEW YORK',
+    stopIds: ['stop-' + (index * 3), 'stop-' + (index * 3 + 1), 'stop-' + (index * 3 + 2), 'pabt'],
+  }));
+  ds.trips = ds.patterns.map(({ id }) => nyTrip(id, [25, 26, 27, 50], id));
+  const result = nyNowCandidates(ds, NY_ORIGIN);
+  expect(result.limited).toBe(true);
+  expect(result.stops).toHaveLength(80);
+  expect(CORRIDOR_LINES.every((_, i) => result.stops.some(stop => stop.id === 'stop-' + (i * 3)))).toBe(true);
 });
 
 it('includes a morning-only stop in a late-night Home routing run and reuses the complete copy', async () => {

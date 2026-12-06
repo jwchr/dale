@@ -26,17 +26,17 @@ import { addFavorite, favoriteLeg, isGeneratedFavoriteLabel, loadFavorites, move
 import { ARRIVE_BY_WINDOW_MS, arriveByDeadline, arriveByPick, canWalkTo, earliestArrival, leaveAdvice, MAX_CUSHION_MIN, MAX_WALK_MIN, type LeaveOption, type LeavePlan } from '../domain/leaveBy';
 import { nextExpress } from '../domain/nextExpress';
 import { fareBetween } from '../domain/fare';
-import { alightableIndex, dropIndex, samePlace } from '../domain/place';
+import { alightableIndex, dropIndex, isNyTerminal, samePlace } from '../domain/place';
 import { gateFor, type GateAnswer, type GatePosting } from '../domain/gate';
 import { isNjtHoliday } from '../domain/holidays';
-import { createBusSession, reduceBusSession, type BusSession, type BusSessionEvent } from '../domain/busLock';
+import { createBusSession, reduceBusSession, terminalIndicesFor, type BusSession, type BusSessionEvent } from '../domain/busLock';
 import { forgetLock, loadLock, saveLock, type SavedLock } from '../domain/lockStore';
 import { clearHistory, pruneHistory, recordSession, summarize, type PastReport } from '../domain/reportHistory';
 import { departuresOn, nextDepartures, tripArrivalAt, tripStopTimes } from '../domain/schedule';
 import { addDays, clockChangeBetween, formatTime12, localYmd, weekdayIndex, zonedWallTime } from '../domain/time';
 import type { Dataset, Departure, Stop } from '../domain/types';
 import type { RescueOption } from '../domain/rescue';
-import { strings, type Lang, type Strings } from './i18n';
+import { displayStopName, nyTerminalName, strings, type Lang, type Strings } from './i18n';
 import { BoardingCheck } from './BoardingCheck';
 import { boardingInfo, destinationGroups } from '../domain/stopInfo';
 import { StopChoice } from './StopChoice';
@@ -481,7 +481,7 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
 
 
   // Never show a stop's internal code: a stop this dataset doesn't have reads as "a stop not in this schedule".
-  const stopName = (id: string) => ds.stops.find((s) => s.id === id)?.name ?? t.unknownStop;
+  const stopName = (id: string) => displayStopName(ds.stops.find(s => s.id === id), t);
   const hasPabt = (id: string) => ds.stops.some(s => s.id === id && s.terminal === 'PABT');
   const hasGateDepartures = (leg: Leg | undefined) => !!leg && hasPabt(leg.fromStopId) && nextDepartures(ds, { stopId: leg.fromStopId, toStopId: leg.toStopId, routeIds: leg.routeIds }, now, 1).length > 0;
   const gateDemand = useMemo(() => screen.name === 'home' ? favorites.some(f => hasGateDepartures(legFor(ds, f, reversedIds.has(f.id))))
@@ -522,7 +522,8 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
       const { toStopId, routeIds } = current.leg;
       const destination = alightableIndex(ds, dep.pattern, toStopId, dep.stopIndex + 1);
       if (destination <= dep.stopIndex) return current;
-      const session = reduceBusSession(current.session, { type: 'choose_stop', departure: dep, now: lockNow });
+      const session = reduceBusSession(current.session, { type: 'choose_stop', departure: dep, now: lockNow,
+        terminalIndices: terminalIndicesFor(ds, dep.pattern.stopIds, dep.stopIndex) });
       if (session === current.session) return current;
       const leg = { fromStopId: dep.pattern.stopIds[dep.stopIndex]!, toStopId: dep.pattern.stopIds[destination]!, routeIds };
       // A previous destination result is still on the phone, but must not read as arrival at the new destination.
@@ -595,7 +596,7 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
             onLocation={hasStopLocations(ds) ? () => setScreen({ name: 'search', nearMe: true }) : undefined}
             onRescue={(leg, label, usualRouteId) => {
               const rescue: RescueScreen = { name: 'rescue', fromStopId: leg.fromStopId, homeStopId: leg.toStopId, label, ...(usualRouteId ? { usualRouteId } : {}) };
-              setScreen(NY_NOW && hasStopLocations(ds) && hasPabt(leg.toStopId) ? { name: 'ny-now', rescue } : rescue);
+              setScreen(NY_NOW && hasStopLocations(ds) && isNyTerminal(ds.stops.find(s => s.id === leg.toStopId)?.terminal) ? { name: 'ny-now', rescue } : rescue);
             }} />
         )}
         {screen.name === 'home' && <CommuteChanges {...commuteChanges} favorites={favorites} t={t} lang={settings.lang} tz={tz}
@@ -604,7 +605,7 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
           onReselect={(favorite, reversed) => setScreen({ name: 'commute', favoriteId: favorite.id, reversed, end: 'from', level: 'stop' })} />}
         {screen.name === 'home' && favorites.length > 0 && toolbar}
         {screen.name === 'home' && lastArrival && <details className="card last-arrival">
-          <summary>{t.arrival.last}</summary><ArrivalResult value={lastArrival} t={t} lang={settings.lang} tz={tz} />
+          <summary>{t.arrival.last}</summary><ArrivalResult value={lastArrival} ds={ds} t={t} lang={settings.lang} tz={tz} />
           <button type="button" onClick={() => { saveLastArrival(store, undefined); setLastArrival(undefined); }}>{t.arrival.dismiss}</button>
         </details>}
         {screen.name === 'home' && !ds.meta.demo && (liveMode || LIVE_API) && <details className="card live-mode">
@@ -874,7 +875,7 @@ const stopPlace = (name: string): string => name.replace(/\s+\(to [^)]+\)$/i, ''
 
 // The printed dataset explicitly uses "Town (landmark) - stop"; other sources keep their full place name.
 function commutePlace(stop: Stop | undefined, name: string, printed: boolean, t: Strings, verifiedCities: boolean): { name: string; detail: string } {
-  if (stop?.terminal === 'PABT') return { name: t.commuteNewYork, detail: t.commutePabt };
+  if (isNyTerminal(stop?.terminal)) return { name: t.commuteNewYork, detail: nyTerminalName(stop.terminal, t) };
   const place = stopPlace(name);
   if (verifiedCities && stop?.city) return { name: stop.city, detail: place };
   const split = printed ? place.indexOf(' - ') : -1;
@@ -901,18 +902,18 @@ interface DashboardParts { onLocation?: (() => void) | undefined; gps: (d: Depar
 /** The LED board's two destination lines, from the trip's own sign text and its last stop; never invented. */
 function boardDestination(ds: Dataset, d: Departure, t: Strings): { main: string; sub?: string } {
   const last = ds.stops.find(s => s.id === d.pattern.stopIds[d.pattern.stopIds.length - 1]);
-  const toPabt = last?.terminal === 'PABT';
+  const terminal = last?.terminal;
   const sign = routeHeadsign(d.pattern.headsign, d.route.shortName, t.gateTurnpikeExpress);
   const prefix = routeNumber(d.route.shortName).toLowerCase() + ' ';
   const head = (sign.toLowerCase().startsWith(prefix) ? sign.slice(prefix.length) : sign).trim();
-  const main = head || (toPabt ? t.commuteNewYork : stopLabel(last?.name ?? '').town);
-  const sub = [toPabt ? t.dash.portAuthority : undefined, /turnpike/i.test(d.route.longName) ? t.dash.turnpike : undefined].filter(Boolean).join(' / ');
+  const main = head || (isNyTerminal(terminal) ? t.commuteNewYork : stopLabel(last?.name ?? '').town);
+  const sub = [isNyTerminal(terminal) ? nyTerminalName(terminal, t, true) : undefined, /turnpike/i.test(d.route.longName) ? t.dash.turnpike : undefined].filter(Boolean).join(' / ');
   return sub ? { main, sub } : { main };
 }
 
 // Printed timetables have no stop locations, so Get me to New York has nothing to search; Rescue stays.
 const nyNowLabel = (terminal: string | undefined, t: Strings, located: boolean) =>
-  NY_NOW && located && terminal === 'PABT' ? t.nyNow.entry : terminal ? t.rescue.otherWays : t.rescue.title;
+  NY_NOW && located && isNyTerminal(terminal) ? t.nyNow.entry : terminal ? t.rescue.otherWays : t.rescue.title;
 
 function FavoriteCard({ ctx, fav, count, model, liveEnabled, evidence, distance, editing, rev, onReverse, first, last, onMove, onRemove, onRename, onLeavePlan, onAllDay, onDeparture, onRescue, onChoose, dash }: {
   ctx: Ctx; fav: Favorite; count: number; model: UpcomingSet; distance: (d: Departure) => ReportedRouteDistance | undefined; liveEnabled: boolean; evidence: (d: Departure, toStopId: string) => DepartureEvidence | undefined; editing: boolean; rev: boolean; onReverse: () => void; first: boolean; last: boolean;
@@ -976,9 +977,11 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, evidence, distance,
       </article>
     );
   }
+  const arrivalPlace = isNyTerminal(to?.terminal) ? nyTerminalName(to.terminal, t) : to?.name ?? t.unknownStop;
+  const arrivesFirst = to?.terminal === 'GWB' ? t.leave.arrivesFirstGwb
+    : t.leave.arrivesFirst(isNyTerminal(to?.terminal) ? t.leave.newYork : to?.city ?? '');
   const rowItem = ({ d, arr, live }: typeof rows[number], i: number) => {
     const shown = live?.boarding?.at ?? d.departs;
-    const arrivalPlace = to?.terminal === 'PABT' ? t.commutePabt : to?.name ?? t.unknownStop;
     const reasonId = `${evidencePrefix}-${d.tripInstanceId}`;
     const reason = live && homeArrivalReason(ctx, d, live);
     const observedAt = live?.boarding?.observedAt ?? live?.arrival?.observedAt;
@@ -993,7 +996,7 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, evidence, distance,
           <DepartureTimes evidence={live ?? { kind: 'unavailable' }} boarding={d.departs} boardingEstimated={d.estimated} arrival={arr} destination={arrivalPlace} t={t}
             time={(at, estimated) => <><TimeText ctx={ctx} at={at} estimated={estimated} />{localYmd(at, ctx.tz) !== localYmd(now, ctx.tz) && <span className="dep-date">{fmtYmd(localYmd(at, ctx.tz), ctx.lang)}</span>}</>} />
           <RouteDistance value={distance(d)} lang={ctx.lang} now={now} />
-          {!live && soonest?.index === i && <span className="tag tag-first">{t.leave.arrivesFirst(to?.terminal === 'PABT' ? t.leave.newYork : to?.city ?? '')}</span>}
+          {!live && soonest?.index === i && <span className="tag tag-first">{arrivesFirst}</span>}
           {plan && !canWalkTo({ dep: { ...d, departs: shown } }, now, plan) && <span className="dep-toosoon">{t.leave.tooSoon}</span>}
           {gate && !(live && gate.status === 'unknown') && <span className="dep-gate" data-status={gate.status}><GateText t={t} g={gate} /></span>}
         </span>
@@ -1005,7 +1008,6 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, evidence, distance,
   // and the clock times, evidence, gate and cancellations kept on the compact line underneath.
   const boardItem = ({ d, arr, live }: typeof rows[number], i: number) => {
     const shown = live?.boarding?.at ?? d.departs;
-    const arrivalPlace = to?.terminal === 'PABT' ? t.commutePabt : to?.name ?? t.unknownStop;
     const reasonId = `${evidencePrefix}-${d.tripInstanceId}`;
     const reason = live && homeArrivalReason(ctx, d, live);
     const observedAt = live?.boarding?.observedAt ?? live?.arrival?.observedAt;
@@ -1027,7 +1029,7 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, evidence, distance,
           <DepartureTimes evidence={live ?? { kind: 'unavailable' }} boarding={d.departs} boardingEstimated={d.estimated} arrival={arr} destination={arrivalPlace} t={t}
             time={(at, estimated) => <><TimeText ctx={ctx} at={at} estimated={estimated} />{localYmd(at, ctx.tz) !== localYmd(now, ctx.tz) && <span className="dep-date">{fmtYmd(localYmd(at, ctx.tz), ctx.lang)}</span>}</>} />
           <RouteDistance value={distance(d)} lang={ctx.lang} now={now} />
-          {!live && soonest?.index === i && <span className="tag tag-first">{t.leave.arrivesFirst(to?.terminal === 'PABT' ? t.leave.newYork : to?.city ?? '')}</span>}
+          {!live && soonest?.index === i && <span className="tag tag-first">{arrivesFirst}</span>}
           {plan && !canWalkTo({ dep: { ...d, departs: shown } }, now, plan) && <span className="dep-toosoon">{t.leave.tooSoon}</span>}
           {gate && !(live && gate.status === 'unknown') && <span className="dep-gate" data-status={gate.status}><GateText t={t} g={gate} /></span>}
         </span>
@@ -1086,15 +1088,15 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, evidence, distance,
     const d = t.dash;
     const endOf = (reversedView: boolean) => ds.stops.find(s => s.id === (legFor(ds, fav, reversedView)?.toStopId ?? (reversedView ? fav.fromStopId : fav.toStopId)));
     const outEnd = endOf(false), backEnd = endOf(true);
-    const nyIsBack = outEnd?.terminal !== 'PABT' && backEnd?.terminal === 'PABT';
+    const nyIsBack = !isNyTerminal(outEnd?.terminal) && isNyTerminal(backEnd?.terminal);
     const choice = (reversedView: boolean): DirectionChoice => {
-      const end = reversedView ? backEnd : outEnd, ny = end?.terminal === 'PABT';
+      const end = reversedView ? backEnd : outEnd, ny = isNyTerminal(end?.terminal);
       const other = reversedView ? outEnd : backEnd;
-      const label = ny ? d.toNewYork : other?.terminal === 'PABT' ? d.toNewJersey : d.toPlace(commutePlace(end, end?.name ?? t.unknownStop, !!ds.meta.transcribed, t, verifiedCities).name);
+      const label = ny ? d.toNewYork : isNyTerminal(other?.terminal) ? d.toNewJersey : d.toPlace(commutePlace(end, end?.name ?? t.unknownStop, !!ds.meta.transcribed, t, verifiedCities).name);
       return { key: reversedView ? 'back' : 'out', label, icon: ny ? 'ny' : 'nj', pressed: rev === reversedView, onPress: reverseTrip };
     };
     const choices = nyIsBack ? [choice(true), choice(false)] : [choice(false), choice(true)];
-    const fromLabel = from?.terminal === 'PABT' ? t.commutePabt : stopPlace(stopName(fromId));
+    const fromLabel = isNyTerminal(from?.terminal) ? nyTerminalName(from.terminal, t, true) : stopPlace(stopName(fromId));
     const anyLive = rows.some(r => r.live?.kind === 'live');
     // The connection map follows the next bus that will actually carry the rider: a cancelled bus, or one that
     // skips the rider's boarding or destination stop, stays on the board but is not drawn as their connection.
@@ -1197,18 +1199,18 @@ function RoutesStop({ ctx, fav, reversed, count, onReverse, onChangeStop, onDepa
   const endOf = (rv: boolean) => ds.stops.find(s => s.id === (legFor(ds, fav, rv)?.toStopId ?? (rv ? fav.fromStopId : fav.toStopId)));
   const outEnd = endOf(false), backEnd = endOf(true);
   const choice = (rv: boolean): DirectionChoice => {
-    const end = rv ? backEnd : outEnd, other = rv ? outEnd : backEnd, ny = end?.terminal === 'PABT';
-    const label = ny ? d.toNewYork : other?.terminal === 'PABT' ? d.toNewJersey : d.toPlace(commutePlace(end, end?.name ?? t.unknownStop, !!ds.meta.transcribed, t, verified).name);
+    const end = rv ? backEnd : outEnd, other = rv ? outEnd : backEnd, ny = isNyTerminal(end?.terminal);
+    const label = ny ? d.toNewYork : isNyTerminal(other?.terminal) ? d.toNewJersey : d.toPlace(commutePlace(end, end?.name ?? t.unknownStop, !!ds.meta.transcribed, t, verified).name);
     return { key: rv ? 'back' : 'out', label, icon: ny ? 'ny' : 'nj', pressed: reversed === rv, onPress: onReverse };
   };
-  const nyIsBack = outEnd?.terminal !== 'PABT' && backEnd?.terminal === 'PABT';
+  const nyIsBack = !isNyTerminal(outEnd?.terminal) && isNyTerminal(backEnd?.terminal);
   const directions = <DirectionPanel t={t} choices={nyIsBack ? [choice(true), choice(false)] : [choice(false), choice(true)]} />;
   // A direction with no bus keeps the direction buttons while the other way still runs, so the rider can switch back.
   if (!saved) return reversed ? <>{directions}<p className="warn" role="alert">{t.noReturnStop}</p></> : null;
   if (!routeIds.length) return reversed || legFor(ds, fav, true) ? directions : null;
   const from = ds.stops.find(s => s.id === saved.fromStopId), to = ds.stops.find(s => s.id === saved.toStopId);
-  const town = from?.terminal === 'PABT' ? d.portAuthority : verified && from?.city ? from.city : stopLabel(from?.name ?? '').town;
-  const place = to?.terminal === 'PABT' ? t.commuteNewYork : commutePlace(to, to?.name ?? t.unknownStop, !!ds.meta.transcribed, t, verified).name;
+  const town = isNyTerminal(from?.terminal) ? nyTerminalName(from.terminal, t, true) : verified && from?.city ? from.city : stopLabel(from?.name ?? '').town;
+  const place = to?.terminal === 'GWB' ? t.commuteGwb : isNyTerminal(to?.terminal) ? t.commuteNewYork : commutePlace(to, to?.name ?? t.unknownStop, !!ds.meta.transcribed, t, verified).name;
   const shownRoutes = only && routeIds.includes(only) ? [only] : routeIds;
   const leg: Leg = { fromStopId: saved.fromStopId, toStopId: saved.toStopId, routeIds: shownRoutes };
   const deps = upcomingCandidates(ds, { stopId: leg.fromStopId, toStopId: leg.toStopId, routeIds: shownRoutes }, now, count).ahead.slice(0, count);
@@ -1398,13 +1400,14 @@ function Search({ ctx, onSave, nearMe }: { ctx: Ctx; onSave: (f: Favorite) => vo
   const cityLabel = (name: string) => name === 'New York' ? t.commuteNewYork : name || t.selection.unknownCity;
   const fold = (text: string) => text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
   const visibleTowns = city === undefined ? towns.filter(town => fold(cityLabel(town.city)).includes(fold(q.trim()))) : [];
+  const shown = useCallback((s: Stop) => displayStopName(s, t), [t]); // Search the name the rider sees (CodeRabbit #424).
   const results = useMemo(() => {
-    if (city === undefined) return searchStops({ ...ds, stops: ds.stops.filter(goesBound) }, q); // Name/code search within the chosen direction.
+    if (city === undefined) return searchStops({ ...ds, stops: ds.stops.filter(goesBound) }, q, undefined, shown); // Name/code search within the chosen direction.
     const stops = towns.find(town => town.city === city)?.stops ?? [];
-    return q.trim() ? searchStops({ ...ds, stops }, q, stops.length) : stops;
-  }, [ds, q, city, towns, bounds, bound]); // eslint-disable-line react-hooks/exhaustive-deps
+    return q.trim() ? searchStops({ ...ds, stops }, q, stops.length, shown) : stops;
+  }, [ds, q, city, towns, bounds, bound, shown]); // eslint-disable-line react-hooks/exhaustive-deps
   // A name or code that matches only stops going the other way says so, instead of "no results".
-  const otherWayOnly = useMemo(() => !results.length && matchesOtherWay(ds, bounds, bound, q, city), [ds, q, city, results, bounds, bound]);
+  const otherWayOnly = useMemo(() => !results.length && matchesOtherWay(ds, bounds, bound, q, city, shown), [ds, q, city, results, bounds, bound, shown]);
   // On the Routes & stops tab the saved stop's card is focused first (RoutesStop); the search never takes that focus away
   // (also when development StrictMode runs this effect twice). Only the shortcut's initial view focuses NearMe.
   useEffect(() => {
@@ -1442,16 +1445,19 @@ function Search({ ctx, onSave, nearMe }: { ctx: Ctx; onSave: (f: Favorite) => vo
   </section>;
   if (!stop) return <>{search}</>;
   const destination = (s: Stop) => <button key={s.id} type="button" className="chip destination-choice" aria-pressed={dest === s.id} onClick={() => { setDest(s.id); setSaveError(false); }}>
-    <span>{s.name}</span>{s.code && <span className="small">{t.selection.stopNumber(s.code)}</span>}
+    <span>{displayStopName(s, t)}</span>{s.code && <span className="small">{t.selection.stopNumber(s.code)}</span>}
   </button>;
+  const terminal = groups.terminal[0]?.terminal;
+  const terminalHeading = isNyTerminal(terminal) && groups.terminal.every(s => s.terminal === terminal)
+    ? nyTerminalName(terminal, t) : t.commuteNewYork;
   const saveButton = () => <button type="submit" className="primary save-trip">{t.selection.save}</button>;
   return <>{search}<form className="trip-selection" onSubmit={e => {
     e.preventDefault();
     if (!dest || !check?.ok) { setSaveError(true); destinationHeading.current?.focus(); return; }
     if (submitted.current) return; submitted.current = true;
-    onSave({ id: `${stop.id}>${dest}`, label: `${stopName(stop.id)} → ${stopName(dest)}`, fromStopId: stop.id, toStopId: dest, routeIds: [] });
+    onSave({ id: `${stop.id}>${dest}`, label: `${stop.name} → ${ds.stops.find(s => s.id === dest)?.name ?? t.unknownStop}`, fromStopId: stop.id, toStopId: dest, routeIds: [] });
   }}>
-    <h1>{stop.name}</h1>
+    <h1>{displayStopName(stop, t)}</h1>
     {/* Stop number and the change link share one line, wrapping only when there is no room (owner, #155). */}
     <div className="stop-number-row"><p>{stop.code ? t.selection.stopNumber(stop.code) : t.selection.numberUnknown}</p>
       <button type="button" className="link" onClick={() => { setStop(undefined); setDest(undefined); }}>{t.selection.change}</button></div>
@@ -1459,12 +1465,12 @@ function Search({ ctx, onSave, nearMe }: { ctx: Ctx; onSave: (f: Favorite) => vo
     <h2 ref={destinationHeading} tabIndex={-1}>{t.whereTo}</h2>
     {dest && <p className="selected-destination"><strong>{t.selection.selected}:</strong> {stopName(dest)}</p>}
     {saveError && <p className="warn" role="alert">{check && !check.ok ? t.notServed : t.selection.choose}</p>}
-    {groups.terminal.length > 0 && <div className="pinned-destinations"><h3>{t.commutePabt}</h3><div className="choice-list">{groups.terminal.map(destination)}</div></div>}
+    {groups.terminal.length > 0 && <div className="pinned-destinations"><h3>{terminalHeading}</h3><div className="choice-list">{groups.terminal.map(destination)}</div></div>}
     {groups.cities.length > 0 && <fieldset className="destination-cities"><legend>{t.selection.cities}</legend>{groups.cities.map(group => <details key={group.city || 'unknown'}>
       <summary>{group.city || t.selection.unknownCity} ({group.stops.length})</summary><div className="choice-list">{group.stops.map(destination)}</div>
     </details>)}</fieldset>}
-    {!stop.terminal && !destinations.some(s => s.terminal) && <p className="warn small" role="note">{t.noTerminalFromHere}</p>}
-    {check && !check.ok && check.reason === 'wrong-side' && <div className="warn" role="alert"><p>{check.distanceM === undefined ? t.wrongSideNoDistance(`${check.useStop.name}${check.useStop.code ? ' · ' + t.selection.stopNumber(check.useStop.code) : ''}`) : t.wrongSide(`${check.useStop.name}${check.useStop.code ? ' · ' + t.selection.stopNumber(check.useStop.code) : ''}`, check.distanceM)}</p><button type="button" className="primary" onClick={() => pick(check.useStop)}>{t.useThatStop}</button></div>}
+    {!isNyTerminal(stop.terminal) && !destinations.some(s => isNyTerminal(s.terminal)) && <p className="warn small" role="note">{t.noTerminalFromHere}</p>}
+    {check && !check.ok && check.reason === 'wrong-side' && <div className="warn" role="alert"><p>{check.distanceM === undefined ? t.wrongSideNoDistance(`${displayStopName(check.useStop, t)}${check.useStop.code ? ' · ' + t.selection.stopNumber(check.useStop.code) : ''}`) : t.wrongSide(`${displayStopName(check.useStop, t)}${check.useStop.code ? ' · ' + t.selection.stopNumber(check.useStop.code) : ''}`, check.distanceM)}</p><button type="button" className="primary" onClick={() => pick(check.useStop)}>{t.useThatStop}</button></div>}
     {check && !check.ok && check.reason === 'not-served' && <div className="warn" role="alert">{t.notServed}</div>}
     {/* One Save trip, pinned to the bottom of the screen while the destinations scroll (owner, #155). */}
     {saveButton()}
@@ -1554,6 +1560,26 @@ const gateLine = (t: Strings, g: GateAnswer) =>
       : g.status === 'published' ? `${t.gatePublished(g.gate, g.door)} · ${t.gateRuleTag}`
         : t.gateUnknown;
 
+export function DepartureGateCard({ ds, dep, postings, t, lang }: {
+  ds: Dataset; dep: Departure; postings: GatePosting[]; t: Strings; lang: Lang;
+}) {
+  const gate = departureGate(ds, dep, postings);
+  if (!gate) return null;
+  return (
+    <div className="card gate-card" data-status={gate.status}>
+      <h2>{t.gateTitle}</h2>
+      {gate.status === 'posted' && <><p className="gate-big">{t.gatePosted(gate.gate, gate.door)}</p><p className="muted small gate-source"><GateSource t={t} ageMs={gate.ageMs} /></p></>}
+      {gate.status === 'usual' && <><p className="gate-big">{t.gateUsual(gate.gate, gate.door)}</p><p className="muted small">{t.gateUsualNote(gate.samples)}</p></>}
+      {gate.status === 'published' && <><p className="gate-big">{t.gatePublished(gate.gate, gate.door)}</p><p className="muted small">{t.gatePublishedNote(fmtYmd(gate.effective, lang))}</p></>}
+      {gate.status === 'unknown' && <p className="gate-big">{t.gateUnknown}</p>}
+      <p className="small">{t.gateConfirm}</p>
+      {!ds.meta.demo && <p className="muted small" role="note">{t.gateConstruction}</p>}
+      <p className="warn small" role="note">{t.ticketWarning}</p>
+      <a className="link" href="https://www.njtransit.com/app" target="_blank" rel="noreferrer">{t.buyTicket} ↗</a>
+    </div>
+  );
+}
+
 function DepartureDetail({ ctx, dep, leg, pastReports, busSession, anotherLock, lockNow, keepAwake, onKeepAwake, onLockEvent, onAdvanceDemo, onLock, onUnlock, onReturn, onRescue, onBoarding, onOpenBackup, onPenn, followControls }: {
   ctx: Ctx; dep: Departure; leg: Leg; pastReports: PastReport[]; busSession?: BusSession; anotherLock: boolean; lockNow: number;
   keepAwake: boolean; onKeepAwake: (value: boolean) => void; onLockEvent: (event: BusSessionEvent) => void;
@@ -1576,7 +1602,6 @@ function DepartureDetail({ ctx, dep, leg, pastReports, busSession, anotherLock, 
   const alightNote = alightStop?.noteId && (alightStop.noteId !== 'parkride-request' || ['P', 'FP'].includes(dep.pattern.variant ?? '')) ? t.stopNotes[alightStop.noteId] : undefined;
   const atPabt = boardStop?.terminal === 'PABT';
   const fare = boardStop && alightStop ? fareBetween(ds, dep.pattern.routeId, boardStop.id, alightStop.id) : undefined;
-  const gate = departureGate(ds, dep, ctx.gates);
   // From the trip's first stop (read as printed) to where the rider gets off: a change before boarding
   // still shifts the rider's times, a change after getting off does not.
   const rideEnd = times[alightIndex > dep.stopIndex ? alightIndex : times.length - 1];
@@ -1632,7 +1657,7 @@ function DepartureDetail({ ctx, dep, leg, pastReports, busSession, anotherLock, 
       <EarlierBuses onOpen={ctx.openEarlier} onChase={ctx.chaseEarlier} ds={ds} stop={dep.pattern.stopIds[dep.stopIndex]!} direction={dep.pattern.directionId} routeIds={[dep.route.id]} lang={ctx.lang} now={ctx.now} api={LIVE_API} />
 
       <LastReturnCard ds={ds} outbound={dep} toStopId={leg.toStopId} t={t} lang={ctx.lang} now={ctx.now} onOpen={onReturn} />
-      {/* Heading out of New York is heading home; into Port Authority it is just "other buses there". */}
+      {/* Heading out of New York is heading home; into New York it is just "other buses there". */}
       <button className="ghost rescue-open" onClick={onRescue}>{ds.stops.find((s) => s.id === leg.toStopId)?.terminal ? t.rescue.otherWays : t.rescue.title}</button>
 
       {fare && ds.publishedFares && (
@@ -1646,19 +1671,7 @@ function DepartureDetail({ ctx, dep, leg, pastReports, busSession, anotherLock, 
         </div>
       )}
 
-      {gate && (
-        <div className="card gate-card" data-status={gate.status}>
-          <h2>{t.gateTitle}</h2>
-          {gate.status === 'posted' && <><p className="gate-big">{t.gatePosted(gate.gate, gate.door)}</p><p className="muted small gate-source"><GateSource t={t} ageMs={gate.ageMs} /></p></>}
-          {gate.status === 'usual' && <><p className="gate-big">{t.gateUsual(gate.gate, gate.door)}</p><p className="muted small">{t.gateUsualNote(gate.samples)}</p></>}
-          {gate.status === 'published' && <><p className="gate-big">{t.gatePublished(gate.gate, gate.door)}</p><p className="muted small">{t.gatePublishedNote(fmtYmd(gate.effective, ctx.lang))}</p></>}
-          {gate.status === 'unknown' && <p className="gate-big">{t.gateUnknown}</p>}
-          <p className="small">{t.gateConfirm}</p>
-          {!ds.meta.demo && <p className="muted small" role="note">{t.gateConstruction}</p>}
-          <p className="warn small" role="note">{t.ticketWarning}</p>
-          <a className="link" href="https://www.njtransit.com/app" target="_blank" rel="noreferrer">{t.buyTicket} ↗</a>
-        </div>
-      )}
+      <DepartureGateCard ds={ds} dep={dep} postings={ctx.gates} t={t} lang={ctx.lang} />
 
       <TicketGuide t={t} defaultOpen={atPabt} />
 

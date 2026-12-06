@@ -1,5 +1,5 @@
 import type { Dataset, Stop } from './types';
-import { boardIndex, canBoardAt, dropIndex } from './place.ts';
+import { boardIndex, canBoardAt, dropIndex, isNyTerminal } from './place.ts';
 
 /** Great-circle distance in meters. */
 export function distanceM(a: { lat: number; lon: number }, b: { lat: number; lon: number }): number {
@@ -93,10 +93,16 @@ function reachableFrom(ds: Dataset, fromStopId: string, routeIds?: string[]): Se
     // Like `reaches`, board at the first matching call and search for destinations only after it.
     const i = boardIndex(ds, p, fromStopId);
     if (i < 0 || p.noPickup?.includes(i)) continue;
-    p.stopIds.forEach((to, j) => { if (j > i && p.stopIds.indexOf(to, i + 1) === j && !p.noDropOff?.includes(j)) out.add(to); });
+    const reached = new Set<string>();
+    p.stopIds.forEach((to, j) => {
+      if (j > i && p.stopIds.indexOf(to, i + 1) === j && !p.noDropOff?.includes(j)) { out.add(to); reached.add(to); }
+    });
+    // Reaching one platform of a New York station reaches its other platforms, but only those this pattern does not
+    // call at: a platform it does call at keeps its own drop-off rule, as in reaches/dropIndex (CodeRabbit #424).
+    const terminals = new Set(ds.stops.filter(s => reached.has(s.id) && isNyTerminal(s.terminal)).map(s => s.terminal));
+    if (terminals.size) for (const s of ds.stops)
+      if (isNyTerminal(s.terminal) && terminals.has(s.terminal) && p.stopIds.indexOf(s.id, i + 1) < 0) out.add(s.id);
   }
-  // Reaching one Port Authority stop reaches Port Authority (src/domain/place.ts).
-  if (ds.stops.some((s) => s.terminal === 'PABT' && out.has(s.id))) for (const s of ds.stops) if (s.terminal === 'PABT') out.add(s.id);
   return out;
 }
 
@@ -137,17 +143,18 @@ function computeReturnLeg(ds: Dataset, fromStopId: string, toStopId: string, rou
 /**
  * Case- and accent-insensitive stop search by name or exact stop code. An exact code ranks first, then
  * names that match without their direction label ("Westwood - ..." before "... (to Westwood)").
+ * `label` is the name the rider sees (GWB Bus Station in their language, CodeRabbit #424); the feed name still matches.
  */
-export function searchStops(ds: Dataset, query: string, limit = 20): Stop[] {
+export function searchStops(ds: Dataset, query: string, limit = 20, label: (s: Stop) => string = (s) => s.name): Stop[] {
   const norm = (s: string) => s.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
   const q = norm(query.trim());
   if (!q) return [];
   const words = q.split(/\s+/);
   const rank = (s: Stop) => {
     if (s.code === query.trim()) return 0;
-    const place = norm(s.name.replace(/\s*\(to [^)]*\)$/i, ''));
+    const shown = label(s), place = norm(shown.replace(/\s*\(to [^)]*\)$/i, ''));
     if (words.every((w) => place.includes(w))) return 1;
-    return words.every((w) => norm(s.name).includes(w)) ? 2 : 3;
+    return words.every((w) => norm(`${shown} ${s.name}`).includes(w)) ? 2 : 3;
   };
   return ds.stops
     .map((s) => ({ s, r: rank(s) }))
@@ -174,7 +181,7 @@ export function destinationsFrom(ds: Dataset, stopId: string): Stop[] {
   // Compute downstream reachability once per boarding stop, instead of rescanning every pattern
   // and measuring every nearby stop again for every possible destination.
   for (const p of ds.patterns) for (const board of [stopId, ...nearby]) {
-    // Any Port Authority stop ID counts as the boarding stop, as in boardIndex (CodeRabbit, #241).
+    // boardIndex also checks equivalent platforms within the same terminal.
     const i = boardIndex(ds, p, board);
     if (i < 0 || p.noPickup?.includes(i)) continue;
     const target = board === stopId ? direct : across;
@@ -197,18 +204,16 @@ export function destinationsFrom(ds: Dataset, stopId: string): Stop[] {
  * coordinates (a printed timetable) never appear. The position is not kept by this function.
  */
 export function nearbyStops(ds: Dataset, pos: { lat: number; lon: number }, radiusM = 500, limit = 6): { stop: Stop; distanceM: number; stopIds: string[] }[] {
-  // A stop counts only where a rider can board: pickup allowed and the bus goes on to another place
-  // (a Port Authority call followed only by more Port Authority calls is the inbound terminal, as in boardingInfo).
+  // A stop counts only where a rider can board: pickup allowed and the bus goes on to another place.
   const served = new Set(ds.patterns.flatMap((p) => p.stopIds.filter((_, i) => canBoardAt(ds, p, i))));
-  // Port Authority is one place (src/domain/place.ts), so its platform entries show once and a tap on
-  // any of them boards every platform. Other stops stay separate: a tap selects exactly one stop ID.
+  // Show one entry per New York terminal. Its platform IDs stay together for route and direction filtering.
   const groups = new Map<string, { stop: Stop; distanceM: number; stopIds: string[] }>();
   ds.stops.filter((s): s is Located => served.has(s.id) && located(s))
     .map((s) => ({ stop: s as Stop, d: distanceM(pos, s) }))
     .filter(({ d }) => Number.isFinite(d))
     .sort((a, b) => a.d - b.d || a.stop.name.localeCompare(b.stop.name))
     .forEach(({ stop, d }) => {
-      const key = stop.terminal === 'PABT' ? 'terminal:PABT' : `id:${stop.id}`;
+      const key = isNyTerminal(stop.terminal) ? `terminal:${stop.terminal}` : `id:${stop.id}`;
       const group = groups.get(key);
       if (group) { if (!group.stopIds.includes(stop.id)) group.stopIds.push(stop.id); }
       else groups.set(key, { stop, distanceM: d, stopIds: [stop.id] });

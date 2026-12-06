@@ -1,10 +1,11 @@
 import { ButtonLabel } from './BilingualButtons';
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { isNyTerminal } from '../domain/place';
 import type { Dataset, Stop } from '../domain/types';
 import {
   resolveStopScene, SIGN_NUMBER, SIGN_VIEW, signRowBand, signRowPlacement, stopSignLines, type SignPlacement,
 } from '../domain/stopSign';
-import type { Strings } from './i18n';
+import { displayStopName, nyTerminalName, type Strings } from './i18n';
 import './stopSign.css';
 
 // Import URLs, not image bytes. Only the chosen photo is requested after opening.
@@ -43,10 +44,11 @@ export function StopSign({ ds, from, to, routeIds, now, t, actions }: {
   const [open, setOpen] = useState(false);
   const [failed, setFailed] = useState(false);
   // Always New Jersey's current season; no picture-style control (owner, #155).
-  const scene = open ? resolveStopScene('auto', now) : undefined;
-  const destination = to.terminal === 'PABT' ? `${t.commuteNewYork} · ${t.commutePabt}` : to.name;
-  // Physical sign wording stays as printed; surrounding controls/explanations translate.
-  const signDestination = to.terminal === 'PABT' ? 'New York · Port Authority' : to.name;
+  const gwb = to.terminal === 'GWB' || from.terminal === 'GWB';
+  const scene = open && !gwb ? resolveStopScene('auto', now) : undefined;
+  const destination = isNyTerminal(to.terminal) ? `${t.commuteNewYork} · ${nyTerminalName(to.terminal, t)}` : to.name;
+  // Physical sign wording stays as printed; the plain GWB sign uses its station label.
+  const signDestination = to.terminal === 'PABT' ? 'New York · Port Authority' : to.terminal === 'GWB' ? t.commuteGwbShort : to.name;
   const lines = open ? stopSignLines(ds, from.id, to.id, routeIds) : [];
   const yourRow = lines.findIndex(line => line.yours);
   const number = from.code ? t.selection.stopNumber(from.code) : t.selection.numberUnknown;
@@ -56,7 +58,7 @@ export function StopSign({ ds, from, to, routeIds, now, t, actions }: {
     <section id={`${id}-panel`} className="stop-sign" hidden={!open} aria-label={s.title}>
     {open && <div className="stop-sign-content">
       <h3>{s.title}</h3>
-      <p><strong>{from.name}</strong><br />{number}<br />{t.selection.towards}: {destination}</p>
+      <p><strong>{displayStopName(from, t)}</strong><br />{number}<br />{t.selection.towards}: {destination}</p>
       {/* Accessible list of every route shown on the sign, with the rider's own bus noted;
           route numbers stay language-neutral, "Your bus" translates. */}
       <p>{s.routes}: {lines.length
@@ -85,14 +87,14 @@ export function StopSign({ ds, from, to, routeIds, now, t, actions }: {
         </div>}
         {/* Plain drawn sign when the photo is unavailable or the device forces its own colors. */}
         <div className="stop-sign-face" data-fallback={photo ? 'forced-colors' : 'always'} aria-hidden="true">
-          <span>Bus Stop</span>
+          <span>{gwb ? s.stop : 'Bus Stop'}</span>
           <strong className="stop-sign-face-number">{from.code || '—'}</strong>
           <div className="stop-sign-route-tags">{lines.filter(line => line.route).map(line => <strong key={line.text} className={line.yours ? 'stop-sign-tag-yours' : undefined}>{line.route}</strong>)}</div>
           <span>{signDestination}</span>
         </div>
-        <figcaption>{s.illustration}</figcaption>
+        <figcaption>{gwb ? t.stopSignDrawing : s.illustration}</figcaption>
       </figure>
-      {(!scene || failed) && <p role="status">{s.failed}</p>}
+      {!gwb && (!scene || failed) && <p role="status">{s.failed}</p>}
       <p className="small">{s.note}</p>
     </div>}
     </section>

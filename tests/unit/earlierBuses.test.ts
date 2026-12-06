@@ -354,6 +354,41 @@ it('shares pure pruning with normal folding for stale, future, unknown and inact
   expect(domain.prune({ 'T1@20261126': row }, Date.parse('2026-11-26T12:00:00-05:00'))).toEqual({});
 });
 
+it('drops finished trips from yesterday after 3 a.m. so a full two days never fills the trip limit (Neon #424 P2.1)', () => {
+  const domain = createEarlierDomain(ds), day = (clock: string) => Date.parse(`2026-11-05T${clock}:00-05:00`);
+  const old = { gps: { 0: at('07:03') }, predictions: {}, progress: [at('07:43'), 2] as [number, number] };
+  const overnight = { gps: { 0: at('23:58') }, predictions: {}, progress: [day('00:20'), 2] as [number, number] };
+  const predicted = { gps: {}, predictions: { '2:arrival': { stopIndex: 2, kind: 'arrival' as const, at: day('03:40'), observedAt: day('03:05') } } };
+  const input = { 'T1@20261104': old, 'T2@20261104': overnight, 'T1@20261103': predicted, 'T1@20261105': structuredClone(old) };
+  // Before 3 a.m. every trip from yesterday stays, as before.
+  expect(Object.keys(domain.prune(input, day('02:59'))).sort()).toEqual(['T1@20261104', 'T1@20261105', 'T2@20261104']);
+  // After 3 a.m. only today's trips and yesterday's trips that reported today stay.
+  expect(Object.keys(domain.prune(input, day('03:00'))).sort()).toEqual(['T1@20261105', 'T2@20261104']);
+  const late = { ...input, 'T1@20261104': { ...old, predictions: predicted.predictions } };
+  expect(Object.keys(domain.prune(late, day('09:00'))).sort()).toEqual(['T1@20261104', 'T1@20261105', 'T2@20261104']);
+});
+
+it('keeps a trip from yesterday scheduled after midnight even when the bus left early, before midnight (CodeRabbit #424)', () => {
+  const domain = createEarlierDomain(ds), day = (clock: string) => Date.parse(`2026-11-05T${clock}:00-05:00`);
+  const early = { gps: { 0: at('23:58') }, predictions: {}, progress: [at('23:59'), 1] as [number, number] };
+  const state = { ...fresh(), through: day('03:00'), trips: domain.prune({ 'T2@20261104': early }, day('03:00')) };
+  expect(Object.keys(state.trips)).toEqual(['T2@20261104']);
+  expect(domain.answer(state, query, day('03:00')).items).toHaveLength(1);
+});
+
+it('uses the 3 a.m. Eastern clock hour on both clock-change days (CodeRabbit #424)', () => {
+  const data = structuredClone(ds);
+  data.calendars.WK = { ...data.calendars.WK!, start: '20261001', added: [...data.calendars.WK!.added, '20261031', '20270313'] };
+  const domain = createEarlierDomain(data), row = { gps: { 0: Date.parse('2026-10-31T07:03:00-04:00') }, predictions: {} };
+  // Clocks go back on Nov 1, 2026: 2:30 a.m. is still before 3 a.m., so yesterday's trip stays.
+  expect(Object.keys(domain.prune({ 'T1@20261031': row }, Date.parse('2026-11-01T02:30:00-05:00')))).toEqual(['T1@20261031']);
+  expect(domain.prune({ 'T1@20261031': row }, Date.parse('2026-11-01T03:00:00-05:00'))).toEqual({});
+  // Clocks go ahead on Mar 14, 2027: 3:30 a.m. is past 3 a.m., so it goes.
+  const spring = { gps: { 0: Date.parse('2027-03-13T07:03:00-05:00') }, predictions: {} };
+  expect(Object.keys(domain.prune({ 'T1@20270313': spring }, Date.parse('2027-03-14T01:59:00-05:00')))).toEqual(['T1@20270313']);
+  expect(domain.prune({ 'T1@20270313': spring }, Date.parse('2027-03-14T03:30:00-04:00'))).toEqual({});
+});
+
 it.each(['trips', 'bytes'] as const)('prunes restored trips at advanced Eastern through after repeated %s overflows', limit => {
   const midnight = Date.parse('2026-11-05T00:00:00-05:00'), before = midnight - 30_000;
   const data = structuredClone(ds), trip = data.trips.find(t => t.id === 'T1')!;
@@ -441,4 +476,15 @@ it('brackets a stop between fixes that arrive in different batches', () => {
   expect(d.answer(state, query, now).items).toEqual([]);
   d.fold(state, { records: [fix('07:22', part(1, 0.02))] }, now);
   expect(d.answer(state, query, now).items).toHaveLength(1);
+});
+
+it('a delayed replay keeps earlier evidence for a trip a later batch reports again (CodeRabbit #424)', () => {
+  const h = harness(), nov5 = (clock: string) => Date.parse(`2026-11-05T${clock}:00-05:00`);
+  h.insert(at('07:03'), [sample(0, '07:03')]);
+  h.insert(nov5('00:10'), [], 'ctx', { tripChanges: [{ tripInstanceId: 'T1@20261104', observedAt: nov5('00:10'), predictions: [] }] });
+  // Processed after 3 a.m.: pruning after the first batch by this clock used to drop the 7:03 boarding.
+  h.projection.fold(nov5('03:30'), () => true);
+  const saved = JSON.parse(String((h.db.prepare('SELECT body FROM dale_earlier_buses').get() as { body: string }).body));
+  expect(saved.through).toBe(nov5('00:10'));
+  expect(saved.trips['T1@20261104']).toMatchObject({ gps: { 0: at('07:03') }, updatedAt: nov5('00:10') });
 });

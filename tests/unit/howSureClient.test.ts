@@ -32,7 +32,7 @@ describe('How sure are we? query', () => {
   it('asks nothing for an estimated stop time or a route outside the corridor', () => {
     const d = dep(), trip = ds.trips.find((t) => t.id === 'T1')!;
     expect(confidenceKeyFor({ ...ds, trips: ds.trips.map((t) => t === trip ? { ...t, estimated: [d.stopIndex] } : t) }, d)).toBeUndefined();
-    expect(confidenceKeyFor(ds, { ...d, route: { ...d.route, shortName: '190' } })).toBeUndefined();
+    expect(confidenceKeyFor(ds, { ...d, route: { ...d.route, shortName: '999' } })).toBeUndefined();
   });
 });
 

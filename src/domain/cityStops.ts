@@ -1,11 +1,11 @@
 import { checkDirection, destinationsFrom, reaches, searchStops } from './direction';
 import { favoriteLeg, isGeneratedFavoriteLabel, type Favorite } from './favorites';
-import { canBoardAt } from './place';
+import { canBoardAt, isNyTerminal } from './place';
 import type { Dataset, Stop } from './types';
 
-/** Only verified GIS cities, the authorized printed town prefix, or the confirmed PABT city. */
+/** Only verified GIS cities, the authorized printed town prefix, or the New York terminals. */
 export function stopCity(ds: Dataset, stop: Stop): string {
-  if (stop.terminal === 'PABT') return 'New York';
+  if (isNyTerminal(stop.terminal)) return 'New York';
   if (ds.meta.stopCities?.state === 'verified' && stop.city?.trim()) return stop.city.trim();
   return ds.meta.transcribed ? /^(.+?)(?: \([^()]+\))? - /.exec(stop.name)?.[1] ?? '' : '';
 }
@@ -22,7 +22,7 @@ export function cityStopGroups(ds: Dataset, stops: Stop[], lang: string) {
 export type Bound = 'ny' | 'nj';
 /**
  * Which way a bus boarded at each stop goes: 'ny' when a bus from there later stops in New York
- * (Port Authority), 'nj' when it does not (it left New York or runs within New Jersey). A stop some
+ * at either New York terminal (or another known New York stop), 'nj' when it does not (it left New York or runs within New Jersey). A stop some
  * buses leave both ways gets both. Only boardable calls count, as in cityBoardingStops.
  */
 export function stopBounds(ds: Dataset): Map<string, Set<Bound>> {
@@ -30,7 +30,7 @@ export function stopBounds(ds: Dataset): Map<string, Set<Bound>> {
   const isNy = (id: string) => { const stop = byId.get(id); return !!stop && stopCity(ds, stop) === 'New York'; };
   const bounds = new Map<string, Set<Bound>>();
   for (const pattern of ds.patterns) {
-    const lastNy = pattern.stopIds.reduce((last, id, i) => isNy(id) ? i : last, -1);
+    const lastNy = pattern.stopIds.reduce((last, id, i) => isNy(id) && !pattern.noDropOff?.includes(i) ? i : last, -1);
     pattern.stopIds.forEach((id, index) => {
       if (!canBoardAt(ds, pattern, index)) return;
       const bound: Bound = index < lastNy && !isNy(id) ? 'ny' : 'nj';
@@ -44,12 +44,12 @@ export function stopBounds(ds: Dataset): Map<string, Set<Bound>> {
  * A name or code search found nothing going `bound`: do stops really going the other way match it?
  * A stop boardable neither way never counts, and with a town chosen only that town's stops count.
  */
-export function matchesOtherWay(ds: Dataset, bounds: Map<string, Set<Bound>>, bound: Bound, query: string, city?: string): boolean {
+export function matchesOtherWay(ds: Dataset, bounds: Map<string, Set<Bound>>, bound: Bound, query: string, city?: string, label?: (s: Stop) => string): boolean {
   if (!query.trim()) return false;
   const other: Bound = bound === 'ny' ? 'nj' : 'ny';
   const stops = (city === undefined ? ds.stops : cityBoardingStops(ds, []).filter(stop => stopCity(ds, stop) === city))
     .filter(stop => bounds.get(stop.id)?.has(other));
-  return searchStops({ ...ds, stops }, query, 1).length > 0;
+  return searchStops({ ...ds, stops }, query, 1, label).length > 0;
 }
 /** Loaded, actually boardable stops on the saved commute's supported routes. */
 export function cityBoardingStops(ds: Dataset, routeIds: string[]): Stop[] {

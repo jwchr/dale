@@ -6,6 +6,7 @@ import { routeLabel } from '../domain/routeDisplay';
 import { useMemo, useState } from 'react';
 import type { Dataset, Departure } from '../domain/types';
 import type { VehicleObservation } from '../domain/lock';
+import { isNyTerminal } from '../domain/place';
 import { tripStopTimes } from '../domain/schedule';
 import { formatTime12 } from '../domain/time';
 import { busOnTrip, FIX_MAX_AGE_MS, fixPosition, hasLocations } from '../domain/tripProgress';
@@ -17,7 +18,7 @@ import { mapIsDark } from './SkinBackdrop';
 import { stopLabel } from './StripMap';
 import { usePhoneFix } from './usePhoneFix';
 import type { MapStop } from './RouteMap';
-import type { Lang, Strings } from './i18n';
+import { nyTerminalName, type Lang, type Strings } from './i18n';
 
 export function HomeConnection({ ds, t, lang, now, dep, toStopId, gps, onDetails }: {
   ds: Dataset; t: Strings; lang: Lang; now: number; dep: Departure; toStopId: string;
@@ -35,11 +36,11 @@ export function HomeConnection({ ds, t, lang, now, dep, toStopId, gps, onDetails
   const verified = ds.meta.stopCities?.state === 'verified';
   const town = (i: number) => {
     const s = stops[i];
-    if (s?.terminal === 'PABT') return d.portAuthority;
+    if (isNyTerminal(s?.terminal)) return nyTerminalName(s.terminal, t, true);
     return verified && s?.city ? s.city : stopLabel(s?.name ?? ids[i] ?? '').town;
   };
   const point = (i: number, isBoard = false): MapPoint => ({ name: town(i), index: i, ...(isBoard ? { board: true } : {}) });
-  const toNy = stops[alight]?.terminal === 'PABT', fromNy = stops[board]?.terminal === 'PABT';
+  const toNy = isNyTerminal(stops[alight]?.terminal), fromNy = isNyTerminal(stops[board]?.terminal);
   const nj = toNy ? [...(board > 0 ? [point(0)] : []), point(board, true)]
     : fromNy ? [...(alight < last ? [point(last)] : []), point(alight)]
     : [...(board > 0 ? [point(0)] : []), point(board, true), point(alight)];

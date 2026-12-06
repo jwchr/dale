@@ -1,6 +1,7 @@
 import { strings } from '../../src/ui/i18n';
 import { describe, it, expect } from 'vitest';
 import { demoDataset } from '../../src/data/demo';
+import { CORRIDOR_LINES } from '../../src/domain/corridor';
 import { boardingInfo, destinationGroups } from '../../src/domain/stopInfo';
 import { checkDirection, destinationsFrom, searchStops } from '../../src/domain/direction';
 import { liveDataset, miniFiles } from '../helpers/liveBus';
@@ -24,7 +25,7 @@ describe('verified stop information and city labels', () => {
   });
   it('bounds public-only source queries; failed or truncated GIS never breaks the core schedule', async () => {
     let calls = 0;
-    const net = async (url: string, init: RequestInit) => { calls++; expect(new URL(url).searchParams.get('where')).toBe('LINE IN (127,144,151,155,157,158,159,160,161,162,163,164,165,166,167,168)'); expect(init.credentials).toBe('omit'); expect(init.headers).toBeUndefined(); return Response.json({ features: [], exceededTransferLimit: true }); };
+    const net = async (url: string, init: RequestInit) => { calls++; expect(new URL(url).searchParams.get('where')).toBe(`LINE IN (${CORRIDOR_LINES.join(',')})`); expect(init.credentials).toBe('omit'); expect(init.headers).toBeUndefined(); return Response.json({ features: [], exceededTransferLimit: true }); };
     const output = await addStopCities(ds(), net);
     expect(calls).toBe(8); expect(output.meta.stopCities.state).toBe('unavailable'); expect(output.trips).toEqual(liveDataset.trips);
     const failed = await addStopCities(ds(), async () => { throw new Error('offline'); });
