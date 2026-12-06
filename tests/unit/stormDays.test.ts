@@ -352,6 +352,29 @@ describe('storm-day weather verdicts', () => {
     expect(weatherVerdict(DAY, [original, a, b, cancel], saves)).toEqual(CLEAR);
   });
 
+  it('a downgrade to an Advisory does not keep a place listed against a same-issuance Update that drops it', () => {
+    const original = warning();
+    const sent = '2026-12-04T04:00:00-05:00';
+    const drop = successor(original, 'drop', '2026-12-04T04:00:00-05:00', { sent, geocode: { UGC: ['NJZ108'] } });
+    const advisory = successor(original, 'advisory', '2026-12-04T06:00:00-05:00', { sent, event: 'Winter Weather Advisory' });
+    // Bergen ends at 4 AM when the Update leaves it out; the 6 AM Advisory opens nothing.
+    expect(weatherVerdict(DAY, [original, drop, advisory], saves)).toEqual(CLEAR);
+    expect(weatherVerdict(DAY, [advisory, drop, original], saves)).toEqual(CLEAR);
+  });
+
+  it('an earlier downgrade does not keep a reopened place listed after a later Update drops it', () => {
+    const original = warning();
+    const sent = '2026-12-04T04:00:00-05:00';
+    const downgrade = successor(original, 'downgrade', '2026-12-04T04:00:00-05:00', { sent, event: 'Winter Weather Advisory' });
+    // The reopen names the original, not the downgrade, so nothing replaces the downgrade.
+    const reopen = successor(original, 'reopen', '2026-12-04T04:10:00-05:00', { sent });
+    const drop = successor(original, 'drop', '2026-12-04T04:20:00-05:00', {
+      sent, geocode: { UGC: ['NJZ108'] }, references: [{ identifier: reopen.id, sent }],
+    });
+    expect(weatherVerdict(DAY, [original, downgrade, reopen, drop], saves)).toEqual(CLEAR);
+    expect(weatherVerdict(DAY, [drop, reopen, downgrade, original], saves)).toEqual(CLEAR);
+  });
+
   it('an Update that names itself still keeps the places it lists', () => {
     const original = warning();
     const time = '2026-12-04T04:00:00-05:00';

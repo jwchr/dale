@@ -196,6 +196,11 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
           if (reaches(identifier, alert.id)) continue;
           replacedAt.set(identifier, Math.min(replacedAt.get(identifier) ?? Infinity, effective));
         }
+        // Only a message that opens a warning keeps a place listed; a downgrade (for example to an
+        // Advisory) or an already-ended warning lists nothing.
+        const start = Math.max(effective, parseTimestamp(alert.onset) ?? effective);
+        const end = parseTimestamp(alert.ends) ?? parseTimestamp(alert.expires) ?? Infinity;
+        if (!stormEvents.has(alert.event) || start >= end) continue;
         for (const place of alert.geocode.UGC) {
           if (!stormPlaces.has(place)) continue;
           const ids = listers.get(place);
