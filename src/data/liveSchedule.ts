@@ -41,11 +41,12 @@ export async function loadLiveSchedule(api: string | undefined, signal: AbortSig
     const response = await fetch(url, options);
     if (!response.ok) throw new Error('Schedule unavailable');
     const text = await response.text();
-    const version = await sha256Hex(text);
     signal.throwIfAborted();
     const ds = validate(JSON.parse(text));
     const checkedAt = Date.now();
     try {
+      // Hash only a schedule that passed checks; without crypto.subtle the new copy is still used, just not saved.
+      const version = await sha256Hex(text);
       await cache?.put(url, new Response(text, { headers: {
         'content-type': 'application/json', 'x-arriba-saved-at': String(Date.now()), [VERSION_HEADER]: version,
       } }));

@@ -158,3 +158,23 @@ it.each([
   expect(cache.put).not.toHaveBeenCalled();
   expect(entries.get(scheduleUrl)).toBe(original);
 });
+
+it('uses a valid download without saving it when the phone cannot hash (no crypto.subtle)', async () => {
+  vi.spyOn(crypto.subtle, 'digest').mockRejectedValue(new Error('No subtle crypto'));
+  fetchMock.mockResolvedValueOnce(new Response(body));
+  const { signal } = new AbortController();
+
+  expect(await loadLiveSchedule(api, signal)).toEqual({ ds: dataset, checkedAt: now });
+  expect(entries.has(scheduleUrl)).toBe(false);
+});
+
+it('does not hash a download that fails validation', async () => {
+  const digest = vi.spyOn(crypto.subtle, 'digest');
+  seed();
+  fetchMock.mockResolvedValueOnce(Response.json({ v: 1, version: updatedVersion })).mockResolvedValueOnce(new Response('{"not":"a schedule"}'));
+  const { signal } = new AbortController();
+
+  expect(await loadLiveSchedule(api, signal)).toEqual({ ds: dataset, savedAt, fromCache: true });
+  expect(digest).not.toHaveBeenCalled();
+  expect(entries.get(scheduleUrl)!.headers.get(versionHeader)).toBe(version);
+});

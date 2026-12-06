@@ -56,3 +56,13 @@ it('rejects queries and non-GET requests on the new endpoint', async () => {
   expect((await get('schedule-version?extra=rescue')).status).toBe(400);
   expect((await get('schedule-version', origin, 'POST')).status).toBe(405);
 });
+
+it('retries the hash after a failed one instead of keeping the failure for the life of the isolate', async () => {
+  const { dataset, get } = setup();
+  vi.spyOn(crypto.subtle, 'digest').mockRejectedValueOnce(new Error('digest failed'));
+  const failed = await get('schedule-version').catch(() => undefined);
+  expect(failed === undefined || failed.status >= 500).toBe(true);
+  const retried = await get('schedule-version');
+  expect(retried.status).toBe(200);
+  expect(await retried.json()).toEqual({ v: 1, version: createHash('sha256').update(JSON.stringify(dataset), 'utf8').digest('hex') });
+});

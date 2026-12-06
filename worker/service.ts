@@ -936,7 +936,8 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
       if (url.pathname === '/v1/schedule') { headers.set('content-type', 'application/json'); return reply(schedule); }
       if (url.pathname === '/v1/schedule-version') {
         if (url.search) return reply('Invalid schedule version query', 400);
-        scheduleVersion ??= sha256Hex(schedule);
+        // A failed hash must not stay cached for the life of the isolate; the next request retries.
+        scheduleVersion ??= sha256Hex(schedule).catch(error => { scheduleVersion = undefined; throw error; });
         headers.set('content-type', 'application/json');
         return reply(JSON.stringify({ v: 1, version: await scheduleVersion }));
       }
