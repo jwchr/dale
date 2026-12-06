@@ -73,7 +73,7 @@ export function CommutePicker({ ds, t, lang, initialFrom, initialTo, routeIds, e
   const searchQuery = showSearch ? query.trim() : '';
   const visible = city === undefined ? groups.filter(group => folded(cityLabel(group.city)).includes(folded(searchQuery)))
     : groups.filter(group => group.city === city);
-  const stops = visible.flatMap(group => group.stops).filter(stop => folded(searchQuery).split(/\s+/).every(word => folded(`${stop.name} ${stop.code ?? ''}`).includes(word)));
+  const stops = visible.flatMap(group => group.stops).filter(stop => folded(searchQuery).split(/\s+/).every(word => folded(`${displayStopName(stop, t)} ${stop.name} ${stop.code ?? ''}`).includes(word)));
   return <section className="card commute-picker">
     <h1 ref={heading} tabIndex={-1}>{stage === 'from' ? t.commuteFrom : t.commuteToLabel}: {city === undefined ? s.city : s.stop}</h1>
     {city !== undefined && <div className="picker-city"><strong>{cityLabel(city)}</strong><button type="button" className="link" onClick={() => { setCity(undefined); setQuery(''); }}>{s.changeCity}</button></div>}

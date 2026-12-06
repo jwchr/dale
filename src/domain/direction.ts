@@ -93,10 +93,16 @@ function reachableFrom(ds: Dataset, fromStopId: string, routeIds?: string[]): Se
     // Like `reaches`, board at the first matching call and search for destinations only after it.
     const i = boardIndex(ds, p, fromStopId);
     if (i < 0 || p.noPickup?.includes(i)) continue;
-    p.stopIds.forEach((to, j) => { if (j > i && p.stopIds.indexOf(to, i + 1) === j && !p.noDropOff?.includes(j)) out.add(to); });
+    const reached = new Set<string>();
+    p.stopIds.forEach((to, j) => {
+      if (j > i && p.stopIds.indexOf(to, i + 1) === j && !p.noDropOff?.includes(j)) { out.add(to); reached.add(to); }
+    });
+    // Reaching one platform of a New York station reaches its other platforms, but only those this pattern does not
+    // call at: a platform it does call at keeps its own drop-off rule, as in reaches/dropIndex (CodeRabbit #424).
+    const terminals = new Set(ds.stops.filter(s => reached.has(s.id) && isNyTerminal(s.terminal)).map(s => s.terminal));
+    if (terminals.size) for (const s of ds.stops)
+      if (isNyTerminal(s.terminal) && terminals.has(s.terminal) && p.stopIds.indexOf(s.id, i + 1) < 0) out.add(s.id);
   }
-  const terminals = new Set(ds.stops.filter(s => out.has(s.id) && isNyTerminal(s.terminal)).map(s => s.terminal));
-  for (const s of ds.stops) if (isNyTerminal(s.terminal) && terminals.has(s.terminal)) out.add(s.id);
   return out;
 }
 
@@ -137,17 +143,18 @@ function computeReturnLeg(ds: Dataset, fromStopId: string, toStopId: string, rou
 /**
  * Case- and accent-insensitive stop search by name or exact stop code. An exact code ranks first, then
  * names that match without their direction label ("Westwood - ..." before "... (to Westwood)").
+ * `label` is the name the rider sees (GWB Bus Station in their language, CodeRabbit #424); the feed name still matches.
  */
-export function searchStops(ds: Dataset, query: string, limit = 20): Stop[] {
+export function searchStops(ds: Dataset, query: string, limit = 20, label: (s: Stop) => string = (s) => s.name): Stop[] {
   const norm = (s: string) => s.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
   const q = norm(query.trim());
   if (!q) return [];
   const words = q.split(/\s+/);
   const rank = (s: Stop) => {
     if (s.code === query.trim()) return 0;
-    const place = norm(s.name.replace(/\s*\(to [^)]*\)$/i, ''));
+    const shown = label(s), place = norm(shown.replace(/\s*\(to [^)]*\)$/i, ''));
     if (words.every((w) => place.includes(w))) return 1;
-    return words.every((w) => norm(s.name).includes(w)) ? 2 : 3;
+    return words.every((w) => norm(`${shown} ${s.name}`).includes(w)) ? 2 : 3;
   };
   return ds.stops
     .map((s) => ({ s, r: rank(s) }))

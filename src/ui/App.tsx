@@ -1399,13 +1399,14 @@ function Search({ ctx, onSave, nearMe }: { ctx: Ctx; onSave: (f: Favorite) => vo
   const cityLabel = (name: string) => name === 'New York' ? t.commuteNewYork : name || t.selection.unknownCity;
   const fold = (text: string) => text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
   const visibleTowns = city === undefined ? towns.filter(town => fold(cityLabel(town.city)).includes(fold(q.trim()))) : [];
+  const shown = useCallback((s: Stop) => displayStopName(s, t), [t]); // Search the name the rider sees (CodeRabbit #424).
   const results = useMemo(() => {
-    if (city === undefined) return searchStops({ ...ds, stops: ds.stops.filter(goesBound) }, q); // Name/code search within the chosen direction.
+    if (city === undefined) return searchStops({ ...ds, stops: ds.stops.filter(goesBound) }, q, undefined, shown); // Name/code search within the chosen direction.
     const stops = towns.find(town => town.city === city)?.stops ?? [];
-    return q.trim() ? searchStops({ ...ds, stops }, q, stops.length) : stops;
-  }, [ds, q, city, towns, bounds, bound]); // eslint-disable-line react-hooks/exhaustive-deps
+    return q.trim() ? searchStops({ ...ds, stops }, q, stops.length, shown) : stops;
+  }, [ds, q, city, towns, bounds, bound, shown]); // eslint-disable-line react-hooks/exhaustive-deps
   // A name or code that matches only stops going the other way says so, instead of "no results".
-  const otherWayOnly = useMemo(() => !results.length && matchesOtherWay(ds, bounds, bound, q, city), [ds, q, city, results, bounds, bound]);
+  const otherWayOnly = useMemo(() => !results.length && matchesOtherWay(ds, bounds, bound, q, city, shown), [ds, q, city, results, bounds, bound, shown]);
   // On the Routes & stops tab the saved stop's card is focused first (RoutesStop); the search never takes that focus away
   // (also when development StrictMode runs this effect twice). Only the shortcut's initial view focuses NearMe.
   useEffect(() => {

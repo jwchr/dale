@@ -88,7 +88,9 @@ export function createEarlierDomain(ds: Dataset) {
       return m && (m.date === today || grace || reportedToday(row) || runsToday(m));
     }));
   }
-  function fold(state: EarlierState, raw: unknown, now: number) {
+  /** `pruneAfter` false lets a replay of stored batches prune once at the end (CodeRabbit #424): pruning after each
+   * batch by the processing clock dropped late-night evidence that a later batch in the same replay reports again. */
+  function fold(state: EarlierState, raw: unknown, now: number, pruneAfter = true) {
     const batch = raw as { records?: { observation?: { tripInstanceId?: string; observedAt?: number; lat?: number; lon?: number; stopCall?: { status: string; stopIndex: number; stopId: string } } }[];
       tripChanges?: { tripInstanceId: string; observedAt: number; cancelled?: boolean; skippedStops?: number[]; predictions?: LivePrediction[] }[] };
     const keep = keepAt(now);
@@ -138,7 +140,7 @@ export function createEarlierDomain(ds: Dataset) {
         if (p.observedAt > (row.predictions[key]?.observedAt ?? 0)) row.predictions[key] = { stopIndex: p.stopIndex, kind: p.kind, at: p.at, observedAt: p.observedAt };
       }
     }
-    state.trips = prune(state.trips, now);
+    if (pruneAfter) state.trips = prune(state.trips, now);
   }
   function answer(state: EarlierState, query: EarlierQuery, now: number): EarlierAnswer {
     const today = localYmd(now, ds.meta.timezone);

@@ -477,3 +477,14 @@ it('brackets a stop between fixes that arrive in different batches', () => {
   d.fold(state, { records: [fix('07:22', part(1, 0.02))] }, now);
   expect(d.answer(state, query, now).items).toHaveLength(1);
 });
+
+it('a delayed replay keeps earlier evidence for a trip a later batch reports again (CodeRabbit #424)', () => {
+  const h = harness(), nov5 = (clock: string) => Date.parse(`2026-11-05T${clock}:00-05:00`);
+  h.insert(at('07:03'), [sample(0, '07:03')]);
+  h.insert(nov5('00:10'), [], 'ctx', { tripChanges: [{ tripInstanceId: 'T1@20261104', observedAt: nov5('00:10'), predictions: [] }] });
+  // Processed after 3 a.m.: pruning after the first batch by this clock used to drop the 7:03 boarding.
+  h.projection.fold(nov5('03:30'), () => true);
+  const saved = JSON.parse(String((h.db.prepare('SELECT body FROM dale_earlier_buses').get() as { body: string }).body));
+  expect(saved.through).toBe(nov5('00:10'));
+  expect(saved.trips['T1@20261104']).toMatchObject({ gps: { 0: at('07:03') }, updatedAt: nov5('00:10') });
+});

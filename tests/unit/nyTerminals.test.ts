@@ -2,14 +2,14 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterAll, expect, it, vi } from 'vitest';
 import { stopBounds } from '../../src/domain/cityStops';
-import { nearbyStops, reaches } from '../../src/domain/direction';
+import { alightingStopFor, nearbyStops, reaches, searchStops } from '../../src/domain/direction';
 import type { GatePosting } from '../../src/domain/gate';
 import { nyNowCandidates, nyNowDepartures, nyNowOptions, nyNowWindow } from '../../src/domain/nyNow';
 import { departuresOn } from '../../src/domain/schedule';
 import { DepartureGateCard } from '../../src/ui/App';
 import { NyNowCard } from '../../src/ui/NyNow';
 import { StopChoice } from '../../src/ui/StopChoice';
-import { strings } from '../../src/ui/i18n';
+import { displayStopName, strings } from '../../src/ui/i18n';
 import { NY_DATE, NY_NOW, NY_ORIGIN, nyDataset, nyTrip } from '../helpers/nyNow';
 
 // App initializes its schedule source from the browser's query string at import time.
@@ -95,4 +95,22 @@ it.each(['en', 'es'] as const)('keeps the Port Authority gate and ticket warning
   expect(pabt).toContain(t.gateTitle);
   expect(pabt).toContain(t.ticketWarning.replaceAll('&', '&amp;'));
   expect(pabt).toContain('301');
+});
+
+it('never sends a rider to a GWB platform where the bus lets no one off (CodeRabbit #424)', () => {
+  const ds = fixture(), p = ds.patterns.find(p => p.id === 'bridge-out')!;
+  // A platform the bus does not call at counts as the same station.
+  expect(alightingStopFor(ds, 'stop-1', 'gwb-b', ['r171'])?.id).toBe('gwb-b');
+  expect(reaches(ds, 'stop-1', 'gwb-b', ['r171'])).toBe(true);
+  // A platform it calls at without drop-off is refused; the rider is sent to the platform that allows it.
+  p.stopIds = ['stop-1', 'gwb-b', 'gwb-a']; p.noDropOff = [1];
+  expect(reaches(ds, 'stop-1', 'gwb-b', ['r171'])).toBe(false);
+  expect(alightingStopFor(ds, 'stop-1', 'gwb-b', ['r171'])?.id).toBe('gwb-a');
+  expect(reaches(ds, 'stop-1', 'gwb-a', ['r171'])).toBe(true);
+});
+
+it.each([['en', 'bus station'], ['es', 'puente washington']] as const)('finds GWB by the name the rider sees in %s (CodeRabbit #424)', (lang, q) => {
+  const ds = fixture(), shown = (s: Parameters<typeof displayStopName>[0]) => displayStopName(s, strings[lang]);
+  expect(searchStops(ds, q, 20, shown).map(s => s.id)).toEqual(['gwb-a', 'gwb-b']);
+  expect(searchStops(ds, 'gw bridge', 20, shown).map(s => s.id)).toEqual(['gwb-a', 'gwb-b']); // The feed name still works.
 });
