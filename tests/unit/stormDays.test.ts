@@ -740,6 +740,26 @@ describe('storm-day weather verdicts', () => {
     expect(weatherVerdict(DAY, [original, moved, dropped], saves)).toEqual(CLEAR);
   });
 
+  it('an earlier Cancel of an Update also ends the warning that Update replaced (CodeRabbit CLI at 5808019)', () => {
+    // A warning due at 6 AM; an Update with an unreadable sent time moves it to 7 AM; a 4:30 AM Cancel names the
+    // Update, so the Update came first and the Cancel ended everything at 4:30, before the 6 AM start.
+    const original = warning({ onset: '2026-12-04T06:00:00-05:00' });
+    const moved = successor(original, 'moved', '2026-12-04T07:00:00-05:00', {
+      sent: 'garbage', onset: '2026-12-04T07:00:00-05:00',
+    });
+    const cancel = successor(moved, 'cancel', '2026-12-04T04:30:00-05:00', { messageType: 'Cancel' });
+    expect(weatherVerdict(DAY, [original, moved, cancel], saves)).toEqual(CLEAR);
+    expect(weatherVerdict(DAY, [cancel, moved, original], saves)).toEqual(CLEAR);
+    // A Cancel for another place leaves Bergen's warning running.
+    const elsewhere = { ...cancel, geocode: { UGC: ['NJZ006'] } };
+    expect(weatherVerdict(DAY, [original, moved, elsewhere], saves).state).toBe('left_out');
+    // The same when the Update leaves Bergen out and a Cancel with no places names it.
+    const dropped = { ...moved, geocode: { UGC: ['NJZ108'] } };
+    const cancelAll = { ...cancel, references: [{ identifier: dropped.id, sent: dropped.sent }], geocode: { UGC: [] } };
+    expect(weatherVerdict(DAY, [original, dropped, cancelAll], saves)).toEqual(CLEAR);
+    expect(weatherVerdict(DAY, [cancelAll, dropped, original], saves)).toEqual(CLEAR);
+  });
+
   it('a no-place Cancel ends every warning that descends from the message it names, even through a reference loop', () => {
     const original = warning({ geocode: { UGC: ['NJZ104', 'NJZ006'] } });
     // One issuance: a (Bergen) names b and then the original; b (Hudson) names a. Bergen is checked first.

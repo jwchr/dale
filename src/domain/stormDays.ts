@@ -221,6 +221,9 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
     // Each message an issuance's Alerts and Updates replace, with the earliest effective time of the messages
     // that replace it.
     let replacedAt = new Map<string, number>();
+    // The same, with each replacing message's own id and time, so a place it leaves out can end at an earlier
+    // Cancel of it.
+    let replacedBy = new Map<string, { id: string; effective: number }[]>();
     // Whether one Alert or Update of the current issuance replaces another (set per issuance).
     let replaces: (from: string, to: string) => boolean = () => false;
     // The ids of the current issuance's Alerts and Updates.
@@ -235,7 +238,10 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
       const droppedBefore = (lister: string) => replacingIds.some((between) =>
         !listed.has(between) && replaces(lister, between) && replaces(between, id));
       const stillListed = [...listed].some((lister) => !replacedAt.has(lister) && replaces(lister, id) && !droppedBefore(lister));
-      return stillListed ? Infinity : replacedAt.get(id) ?? Infinity;
+      if (stillListed) return Infinity;
+      // An Update a readable Cancel already named came before that Cancel, so the place ended by then
+      // (CodeRabbit CLI at 5808019).
+      return Math.min(...(replacedBy.get(id) ?? []).map((by) => Math.min(by.effective, cancelledBefore(by.id, place))));
     }
     // Ended warnings, kept until the whole chain is read, since a later Cancel can still move their ends earlier.
     const done: { place: string; interval: WarningInterval }[] = [];
@@ -288,6 +294,7 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
       const issuanceIds = new Set(issuance.map(({ alert }) => alert.id));
       listers = new Map();
       replacedAt = new Map();
+      replacedBy = new Map();
       const replacing = issuance.filter(({ alert }) => alert.messageType !== 'Cancel');
       // A message never replaces itself, and two Alerts or Updates of one issuance that name each other (a
       // reference loop) do not replace each other: neither one's places end because the other left them out.
@@ -307,6 +314,7 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
         for (const { identifier } of alert.references) {
           if (reaches(identifier, alert.id)) continue;
           replacedAt.set(identifier, Math.min(replacedAt.get(identifier) ?? Infinity, effective));
+          replacedBy.set(identifier, [...(replacedBy.get(identifier) ?? []), { id: alert.id, effective }]);
         }
         // Only a message that opens a warning keeps a place listed; a downgrade (for example to an
         // Advisory) or an already-ended warning lists nothing.
@@ -358,7 +366,9 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
               // parallel branch it does not name keeps its own warning (CodeRabbit CLI at df4232b).
               : references.size > 0 && !ancestorsOf(alert.id).has(interval.id) &&
                 !descendsFrom(interval.id, replacedBranches))) continue;
-            closeWarning(place, interval, effective);
+            // An Update a readable Cancel already named came before that Cancel, which ended the warnings it
+            // replaced at its own time (CodeRabbit CLI at 5808019).
+            closeWarning(place, interval, Math.min(effective, cancelledBefore(alert.id, place)));
           }
           if (isCancel && references.size > 0) cancelEnded(alert.id, references, effective, place);
           const until = Math.min(end, cancelledBefore(alert.id, place));
