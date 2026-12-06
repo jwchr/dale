@@ -45,10 +45,12 @@ export async function loadLiveSchedule(api: string | undefined, signal: AbortSig
     const ds = validate(JSON.parse(text));
     const checkedAt = Date.now();
     try {
-      // Hash only a schedule that passed checks; without crypto.subtle the new copy is still used, just not saved.
-      const version = await sha256Hex(text);
+      // Hash only a schedule that passed checks. Without crypto.subtle the copy is saved with no version,
+      // so offline use gets this newer copy and the next online open downloads it again.
+      let version: string | undefined;
+      try { version = await sha256Hex(text); } catch { /* Save without a version. */ }
       await cache?.put(url, new Response(text, { headers: {
-        'content-type': 'application/json', 'x-arriba-saved-at': String(Date.now()), [VERSION_HEADER]: version,
+        'content-type': 'application/json', 'x-arriba-saved-at': String(Date.now()), ...(version ? { [VERSION_HEADER]: version } : {}),
       } }));
     } catch { /* Offline storage is optional; the current verified data remains usable. */ }
     return { ds, checkedAt };

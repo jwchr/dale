@@ -159,13 +159,21 @@ it.each([
   expect(entries.get(scheduleUrl)).toBe(original);
 });
 
-it('uses a valid download without saving it when the phone cannot hash (no crypto.subtle)', async () => {
+it('saves a valid download with no version when the phone cannot hash (no crypto.subtle), so offline never falls back to the older copy', async () => {
   vi.spyOn(crypto.subtle, 'digest').mockRejectedValue(new Error('No subtle crypto'));
-  fetchMock.mockResolvedValueOnce(new Response(body));
-  const { signal } = new AbortController();
+  seed();
+  fetchMock.mockResolvedValueOnce(Response.json({ v: 1, version: updatedVersion })).mockResolvedValueOnce(new Response(updatedBody));
 
-  expect(await loadLiveSchedule(api, signal)).toEqual({ ds: dataset, checkedAt: now });
-  expect(entries.has(scheduleUrl)).toBe(false);
+  expect(await loadLiveSchedule(api, new AbortController().signal)).toEqual({ ds: updated, checkedAt: now });
+  const saved = entries.get(scheduleUrl)!;
+  expect(saved.headers.get(versionHeader)).toBeNull();
+  expect(await saved.clone().text()).toBe(updatedBody);
+
+  // Offline later: the newer copy is used, not the one saved before it.
+  fetchMock.mockReset().mockRejectedValue(new TypeError('Failed to fetch'));
+  expect(await loadLiveSchedule(api, new AbortController().signal)).toEqual({ ds: updated, savedAt: now, fromCache: true });
+  // A copy with no version skips the version check and downloads in full.
+  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([scheduleUrl]);
 });
 
 it('does not hash a download that fails validation', async () => {
