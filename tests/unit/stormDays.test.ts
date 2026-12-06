@@ -224,6 +224,54 @@ describe('storm-day weather verdicts', () => {
     expect(weatherVerdict(DAY, [later, update], saves).state).toBe('left_out');
   });
 
+  it('a later Update ends only the parallel warning it replaces (CodeRabbit CLI at df4232b)', () => {
+    const original = warning();
+    const short = successor(original, 'short', '2026-12-04T04:00:00-05:00', { ends: '2026-12-04T04:30:00-05:00' });
+    const long = successor(original, 'long', '2026-12-04T04:00:00-05:00', {});
+    const downgrade = successor(short, 'downgrade', '2026-12-04T04:15:00-05:00', { event: 'Winter Weather Advisory' });
+    for (const alerts of [[original, short, long, downgrade], [downgrade, long, short, original]]) {
+      expect(weatherVerdict(DAY, alerts, saves)).toEqual(leftOut(long.event, long.id));
+    }
+    // An Update that names the shared original takes the place over from both branches.
+    const takeover = successor(original, 'takeover', '2026-12-04T04:15:00-05:00', { event: 'Winter Weather Advisory' });
+    for (const alerts of [[original, short, long, takeover], [takeover, long, short, original]]) {
+      expect(weatherVerdict(DAY, alerts, saves)).toEqual(CLEAR);
+    }
+  });
+
+  it('a message with no readable time holds every warning it may have ended, by lineage and place (Neon ze, CodeRabbit CLI at df4232b)', () => {
+    const held = { state: 'held', gapStart: START, gapEnd: END, reason: 'unreadable_alert' };
+    const original = warning();
+    const untimedCancel = (names: NwsAlertProperties, UGC: string[]) => warning({
+      id: 'cancel', messageType: 'Cancel', sent: 'garbage', effective: 'garbage', geocode: { UGC },
+      references: [{ identifier: names.id, sent: names.sent }],
+    });
+    // A Cancel naming the original may have ended the Update that replaced it, too.
+    const update = successor(original, 'update', '2026-12-04T04:00:00-05:00', {});
+    for (const UGC of [[], ['NJZ104']]) {
+      expect(weatherVerdict(DAY, [original, update, untimedCancel(original, UGC)], saves)).toEqual(held);
+      expect(weatherVerdict(DAY, [untimedCancel(original, UGC), update, original], saves)).toEqual(held);
+    }
+    // A Cancel that lists only other places, ours or not, leaves this one's warning alone.
+    for (const UGC of [['NJZ006'], ['NJZ999']]) {
+      expect(weatherVerdict(DAY, [original, untimedCancel(original, UGC)], saves)).toEqual(leftOut(original.event, original.id));
+      expect(weatherVerdict(DAY, [original, update, untimedCancel(original, UGC)], saves)).toEqual(leftOut(update.event, update.id));
+    }
+    // A warning issued at 3 AM for a 6 AM start may have been cancelled before it began.
+    const future = warning({ onset: '2026-12-04T06:00:00-05:00' });
+    expect(weatherVerdict(DAY, [future], saves)).toEqual(leftOut(future.event, future.id));
+    expect(weatherVerdict(DAY, [future, untimedCancel(future, [])], saves))
+      .toEqual({ ...held, gapStart: START + HOUR });
+    // The live line does not show a warning whose end is unknown, unless it took effect inside the window.
+    const noon = START + 7 * HOUR;
+    expect(warningActiveToday(DAY, [original], noon, noon)).toBe(true);
+    expect(warningActiveToday(DAY, [original, untimedCancel(original, [])], noon, noon)).toBe(false);
+    expect(warningActiveToday(DAY, [original, update, untimedCancel(original, ['NJZ104'])], noon, noon)).toBe(false);
+    expect(warningActiveToday(DAY, [original, untimedCancel(original, ['NJZ006'])], noon, noon)).toBe(true);
+    const sixAm = warning({ sent: '2026-12-04T06:00:00-05:00', effective: '2026-12-04T06:00:00-05:00' });
+    expect(warningActiveToday(DAY, [sixAm, untimedCancel(sixAm, [])], noon, noon)).toBe(true);
+  });
+
   it('a readable Cancel naming an untimed warning ends it (CodeRabbit CLI at 5a37256)', () => {
     const untimed = warning({ id: 'untimed', sent: 'garbage', effective: 'garbage', onset: '2026-12-04T06:00:00-05:00' });
     const cancel = warning({

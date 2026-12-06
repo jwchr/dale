@@ -47,7 +47,11 @@ export type WeatherVerdict =
   | { state: 'clear' };
 
 type TimedMessage = { alert: NwsAlertProperties; effective: number; issuanceTime: number };
-type WarningInterval = { id: string; event: string; start: number; end: number; unreadable?: true };
+// issued is when the message that opened the warning was issued. endedAtUnknownTime marks a warning that a
+// message with no readable time may have replaced or cancelled (see warningIntervals).
+type WarningInterval = {
+  id: string; event: string; start: number; end: number; issued: number; unreadable?: true; endedAtUnknownTime?: true;
+};
 // At the same issue and start time, a Cancel is applied after an Update, and within one issuance a message is
 // applied after the messages it references, so the result never depends on message ids.
 const messageOrder: Record<string, number> = { Alert: 0, Update: 1, Cancel: 2 };
@@ -119,6 +123,10 @@ function referenceOrder(members: TimedMessage[]): TimedMessage[] {
 }
 
 function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<WarningInterval> {
+  // Messages with neither a readable sent nor effective time are left out of the chains, so when they replaced
+  // or cancelled the messages they name is unknown (CodeRabbit CLI at 9d34609).
+  const untimedEnders = messages.filter((alert) => alert.status === 'Actual' && alert.references.length > 0 &&
+    parseTimestamp(alert.sent) === undefined && parseTimestamp(alert.effective) === undefined);
   for (const chain of warningChains(messages)) {
     const issuances = new Map<number, TimedMessage[]>();
     chain.sort((a, b) =>
@@ -161,6 +169,16 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
       for (const ancestor of ancestorsOf(id)) if (references.has(ancestor)) return true;
       return false;
     }
+    // Marks a warning an untimed message may have ended: one naming it or any message it descends from. A Cancel
+    // that lists places ends only those; an Update or Alert may end it anywhere, by leaving a place out or
+    // downgrading it (Neon ze, CodeRabbit CLI at df4232b).
+    function finish(place: string, interval: WarningInterval): WarningInterval {
+      const lineage = ancestorsOf(interval.id);
+      const unknownEnd = untimedEnders.some((ender) =>
+        (ender.messageType !== 'Cancel' || ender.geocode.UGC.length === 0 || ender.geocode.UGC.includes(place)) &&
+        ender.references.some(({ identifier }) => lineage.has(identifier)));
+      return unknownEnd ? { ...interval, endedAtUnknownTime: true } : interval;
+    }
     // Each place an issuance's Alerts and Updates list, with the ids of the messages that list it. A Cancel
     // lists only what it ends, so it never keeps a place listed and never drops a place by leaving it out.
     let listers = new Map<string, Set<string>>();
@@ -182,7 +200,7 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
       if (live.size === 0) active.delete(place);
       // An earlier Update of the same issuance that left the place out ends it first.
       const end = Math.min(interval.end, effective, omittedAt(place, interval.id));
-      if (interval.start < end) yield { ...interval, end };
+      if (interval.start < end) yield finish(place, { ...interval, end });
     }
     function liveWarnings(): [string, WarningInterval][] {
       return [...active].flatMap(([place, live]) => [...live.values()].map((interval): [string, WarningInterval] => [place, interval]));
@@ -223,7 +241,7 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
           else listers.set(place, new Set([alert.id]));
         }
       }
-      for (const { alert, effective } of issuance) {
+      for (const { alert, effective, issuanceTime } of issuance) {
         const ugc = alert.geocode.UGC;
         const isCancel = alert.messageType === 'Cancel';
         const references = new Set(alert.references.map((ref) => ref.identifier));
@@ -244,16 +262,20 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
             // A Cancel that names messages ends a listed place's warning only when it comes from one of them,
             // so a Cancel for an old branch cannot end a sibling branch that took the place over.
             if (isCancel && references.size > 0 && !descendsFrom(interval.id, references)) continue;
-            // Two Alerts or Updates of one issuance are parallel unless one replaces the other (a reference
-            // loop replaces neither way): the later one in sort order does not cut the earlier one short.
-            if (!isCancel && interval.id !== alert.id && issuanceIds.has(interval.id) &&
-              !replaces(alert.id, interval.id)) continue;
+            if (!isCancel && interval.id !== alert.id && (issuanceIds.has(interval.id)
+              // Two Alerts or Updates of one issuance are parallel unless one replaces the other (a reference
+              // loop replaces neither way): the later one in sort order does not cut the earlier one short.
+              ? !replaces(alert.id, interval.id)
+              // A later one ends a warning only when it replaces it or names a message it descends from, so a
+              // parallel branch it does not name keeps its own warning (CodeRabbit CLI at df4232b).
+              : references.size > 0 && !ancestorsOf(alert.id).has(interval.id) &&
+                !descendsFrom(interval.id, references))) continue;
             yield* closeWarning(place, interval, effective);
           }
           if (qualifies && start < end) {
             const live = active.get(place) ?? new Map<string, WarningInterval>();
             live.set(alert.id, {
-              id: alert.id, event: alert.event, start, end,
+              id: alert.id, event: alert.event, start, end, issued: issuanceTime,
               unreadable: end === Infinity ? true : undefined,
             });
             active.set(place, live);
@@ -270,7 +292,7 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
         if (omitted !== Infinity) yield* closeWarning(place, interval, omitted);
       }
     }
-    for (const [, interval] of liveWarnings()) yield interval;
+    for (const [place, interval] of liveWarnings()) yield finish(place, interval);
   }
 }
 
@@ -298,6 +320,14 @@ function cancelledAt(alert: NwsAlertProperties, messages: readonly NwsAlertPrope
   return at;
 }
 
+// Whether a warning surely overlapped a window that opens at start: its times are readable, and no message with
+// an unknown time may have ended it first. A warning that took effect when issued, inside the window, surely
+// touched it; one already on before the window, or issued for a later onset, may have ended before either.
+function surelyRan(interval: WarningInterval, start: number): boolean {
+  if (interval.unreadable) return false;
+  return !interval.endedAtUnknownTime || (interval.start >= start && interval.start <= interval.issued);
+}
+
 function weatherWindow(serviceDate: string): [start: number, end: number] {
   const [y, m, d] = parseYmd(serviceDate);
   return [
@@ -316,17 +346,10 @@ export function weatherVerdict(
   const [start, end] = weatherWindow(serviceDate);
   const warnings = new Map<string, Set<string>>();
   let unreadableStart = Infinity;
-  // A message with neither a readable sent nor effective time cannot be placed in time, so when it replaced
-  // or cancelled the messages it names is unknown (CodeRabbit CLI at 9d34609).
-  const endedAtUnknownTime = new Set(messages
-    .filter((alert) => alert.status === 'Actual' &&
-      parseTimestamp(alert.sent) === undefined && parseTimestamp(alert.effective) === undefined)
-    .flatMap((alert) => alert.references.map(({ identifier }) => identifier)));
   for (const interval of warningIntervals(messages)) {
     if (interval.start >= end || interval.end <= start) continue;
-    // A warning already on when the window opened may have ended before it, so hold the day instead of
-    // leaving it out. One that began inside the window surely touched it, so it still leaves the day out.
-    if (interval.unreadable || (endedAtUnknownTime.has(interval.id) && interval.start <= start)) {
+    // A warning that may not have touched the window holds the day instead of leaving it out.
+    if (!surelyRan(interval, start)) {
       unreadableStart = Math.min(unreadableStart, interval.start);
       continue;
     }
@@ -377,7 +400,7 @@ export function warningActiveToday(
   const [start, end] = weatherWindow(serviceDate);
   if (nowMs < start) return false;
   for (const interval of warningIntervals(messages)) {
-    if (!interval.unreadable && interval.start <= nowMs && interval.start < end && interval.end > start) return true;
+    if (surelyRan(interval, start) && interval.start <= nowMs && interval.start < end && interval.end > start) return true;
   }
   return false;
 }
