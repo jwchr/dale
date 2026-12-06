@@ -172,6 +172,10 @@ describe('storm-day weather verdicts', () => {
     const readable = warning({ id: 'readable', geocode: { UGC: ['NJZ006'] } });
     expect(weatherVerdict(DAY, [untimed, readable], saves)).toEqual(leftOut(readable.event, readable.id));
     expect(weatherVerdict(DAY, [untimed], saves, { decision: 'counted' })).toEqual(CLEAR);
+    // A readable end before the window starts rules the day out; an end after it still holds.
+    expect(weatherVerdict(DAY, [{ ...untimed, ends: '2026-12-04T05:00:00-05:00' }], saves)).toEqual(CLEAR);
+    expect(weatherVerdict(DAY, [{ ...untimed, ends: null, expires: '2026-12-03T20:00:00-05:00' }], saves)).toEqual(CLEAR);
+    expect(weatherVerdict(DAY, [{ ...untimed, ends: '2026-12-04T05:00:01-05:00' }], saves).state).toBe('held');
     // Only an Actual qualifying warning for our places holds the day.
     const others: NwsAlertProperties[] = [
       { ...untimed, event: 'Winter Weather Advisory' },
@@ -229,6 +233,29 @@ describe('storm-day weather verdicts', () => {
       references: [{ identifier: original.id, sent: original.sent }, { identifier: listerId, sent: time }],
     });
     expect(weatherVerdict(DAY, [original, lister, replacer], saves)).toEqual(leftOut(original.event, replacerId));
+  });
+
+  it.each([
+    ['warning first', 'a-warning', 'z-advisory'],
+    ['advisory first', 'z-warning', 'a-advisory'],
+  ])('applies a same-time Update after the Update it replaces (%s by id)', (_, warningId, advisoryId) => {
+    const original = warning({ effective: '2026-12-04T02:00:00-05:00', sent: '2026-12-04T02:00:00-05:00' });
+    const time = '2026-12-04T04:00:00-05:00';
+    const reaffirm = successor(original, warningId, time, {});
+    const downgrade = successor(original, advisoryId, time, {
+      event: 'Winter Weather Advisory',
+      references: [{ identifier: original.id, sent: original.sent }, { identifier: warningId, sent: time }],
+    });
+    expect(weatherVerdict(DAY, [original, reaffirm, downgrade], saves)).toEqual(CLEAR);
+    expect(weatherVerdict(DAY, [downgrade, reaffirm, original], saves)).toEqual(CLEAR);
+  });
+
+  it('keeps sorted order when same-issuance references loop', () => {
+    const original = warning({ geocode: { UGC: ['NJZ104', 'NJZ006'] } });
+    const time = '2026-12-04T04:00:00-05:00';
+    const x = successor(original, 'x', time, { references: [{ identifier: 'w', sent: time }] });
+    const w = successor(original, 'w', time, { references: [{ identifier: 'x', sent: time }] });
+    expect(weatherVerdict(DAY, [original, x, w], saves).state).toBe('left_out');
   });
 
   it('drops Bergen when the only update lists an untracked zone', () => {

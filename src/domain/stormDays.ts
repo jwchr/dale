@@ -48,7 +48,8 @@ export type WeatherVerdict =
 
 type TimedMessage = { alert: NwsAlertProperties; effective: number; issuanceTime: number };
 type WarningInterval = { id: string; event: string; start: number; end: number; unreadable?: true };
-// At the same issue and start time, a Cancel is applied after an Update, so the result never depends on message ids.
+// At the same issue and start time, a Cancel is applied after an Update, and within one issuance a message is
+// applied after the messages it references, so the result never depends on message ids.
 const messageOrder: Record<string, number> = { Alert: 0, Update: 1, Cancel: 2 };
 
 function parseTimestamp(value: string | null): number | undefined {
@@ -95,6 +96,24 @@ function warningChains(messages: readonly NwsAlertProperties[]): TimedMessage[][
   return [...chains.values()];
 }
 
+// Puts each message after every message of the same issuance that it references, keeping the sorted order
+// otherwise. If references loop, the first remaining message in sorted order goes next.
+function referenceOrder(members: TimedMessage[]): TimedMessage[] {
+  if (members.length < 2) return members;
+  const ids = new Set(members.map(({ alert }) => alert.id));
+  const placed = new Set<string>();
+  const remaining = [...members];
+  const ordered: TimedMessage[] = [];
+  while (remaining.length) {
+    const ready = remaining.findIndex(({ alert }) => alert.references.every(({ identifier }) =>
+      identifier === alert.id || !ids.has(identifier) || placed.has(identifier)));
+    const [next] = remaining.splice(Math.max(ready, 0), 1) as [TimedMessage];
+    placed.add(next.alert.id);
+    ordered.push(next);
+  }
+  return ordered;
+}
+
 function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<WarningInterval> {
   for (const chain of warningChains(messages)) {
     const issuances = new Map<number, TimedMessage[]>();
@@ -109,6 +128,7 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
       if (issuance) issuance.push(message);
       else issuances.set(message.issuanceTime, [message]);
     }
+    for (const [time, members] of issuances) issuances.set(time, referenceOrder(members));
 
     const active = new Map<string, WarningInterval>();
     // Every id each message descends from (itself included), so a Cancel can end the live
@@ -233,7 +253,9 @@ export function weatherVerdict(
   }
   // A real warning for our places with neither a readable sent nor effective time cannot be placed in
   // time, so it may have touched this day: hold the day instead of calling it clear.
-  if (messages.some(untimedWarning)) unreadableStart = -Infinity;
+  // A readable end before the window rules the day out, as it would for a timed warning.
+  if (messages.some((alert) => untimedWarning(alert) &&
+    (parseTimestamp(alert.ends) ?? parseTimestamp(alert.expires) ?? Infinity) > start)) unreadableStart = -Infinity;
   if (warnings.size) return { state: 'left_out', warnings: [...warnings].map(([event, ids]) => ({ event, ids: [...ids] })) };
   if (resolved) return resolved.decision === 'counted' ? { state: 'clear' } : { state: 'left_out', warnings: [] };
   if (unreadableStart < end) {
