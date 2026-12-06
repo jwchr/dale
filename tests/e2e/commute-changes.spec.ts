@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import AxeBuilder from '@axe-core/playwright';
 import { test, expect, type Page } from '@playwright/test';
 import { liveDataset } from '../helpers/liveBus';
@@ -13,6 +14,7 @@ const next = (version = 'fixture-v2') => {
   t.times = t.times.map(x => x + 180); t.arrivals = t.arrivals?.map(x => x === null ? null : x + 180);
   return ds;
 };
+const sha256 = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex');
 async function setup(page: Page, dataset: () => Dataset, lang = 'en', skin = 'clean', waitForSavedBaseline = true) {
   await page.addInitScript(({ favorite, lang, skin }) => {
     if (!localStorage.getItem('notice-fixture')) {
@@ -22,7 +24,9 @@ async function setup(page: Page, dataset: () => Dataset, lang = 'en', skin = 'cl
     }
   }, { favorite, lang, skin });
   await page.route(API + '/**', async route => {
-    if (new URL(route.request().url()).pathname === '/v1/schedule') await route.fulfill({ json: dataset(), headers: { 'access-control-allow-origin': '*' } });
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/v1/schedule') await route.fulfill({ json: dataset(), headers: { 'access-control-allow-origin': '*' } });
+    else if (path === '/v1/schedule-version') await route.fulfill({ json: { v: 1, version: sha256(JSON.stringify(dataset())) }, headers: { 'access-control-allow-origin': '*' } });
     else await route.abort();
   });
   await page.goto('/?live=1&now=2026-11-04T06:50');

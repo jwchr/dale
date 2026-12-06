@@ -1,8 +1,10 @@
+import { createHash } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { liveDataset, NOW } from '../helpers/liveBus';
 import { STOP_CITY_SOURCE } from '../../src/domain/stopInfo';
 import { strings } from '../../src/ui/i18n';
+const sha256 = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex');
 
 /** Resolves once every sign name's fit and box are unchanged for three consecutive frames (bounded). */
 async function signsSettled(page: Page) {
@@ -53,6 +55,7 @@ for (const skin of ['household', 'turnpike', 'parkway', 'nyc', 'garden', 'clean'
     await page.clock.install({ time: NOW });
     await page.route(API + '/v1/geometry?**', r => r.abort('failed'));
     await page.route(API + '/v1/schedule', route => route.fulfill({ json: ds }));
+    await page.route(API + '/v1/schedule-version', route => route.fulfill({ json: { v: 1, version: sha256(JSON.stringify(ds)) } }));
     await page.route(API + '/v1/departures?**', route => route.abort('failed'));
     await page.goto('/?live=1');
     await expect(page.locator('.dep').first()).toBeVisible();
