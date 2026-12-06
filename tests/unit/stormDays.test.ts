@@ -154,7 +154,7 @@ describe('storm-day weather verdicts', () => {
       .toEqual(leftOut(readable.event, readable.id));
   });
 
-  it('uses the sent time when effective is unreadable, and skips a message with neither', () => {
+  it('uses the sent time when effective is unreadable, and holds when a message has neither', () => {
     const alert = warning({ effective: 'garbage' });
     expect(weatherVerdict(DAY, [alert], saves)).toEqual(leftOut(alert.event, alert.id));
     const cancel = successor(warning(), 'cancel', '2026-12-04T04:00:00-05:00', {
@@ -162,8 +162,11 @@ describe('storm-day weather verdicts', () => {
     });
     expect(weatherVerdict(DAY, [cancel], saves)).toEqual(CLEAR);
     expect(weatherVerdict(DAY, [warning(), cancel], saves)).toEqual(CLEAR);
+    // A Cancel with neither cannot be placed in time, so the warning may have ended before 5 AM: held.
     const unplaced = { ...cancel, sent: 'garbage' };
-    expect(weatherVerdict(DAY, [warning(), unplaced], saves)).toEqual(leftOut(alert.event, alert.id));
+    expect(weatherVerdict(DAY, [warning(), unplaced], saves)).toEqual({
+      state: 'held', gapStart: START, gapEnd: END, reason: 'unreadable_alert',
+    });
   });
 
   it('holds the day for a warning whose sent and effective times are both unreadable', () => {
@@ -196,6 +199,29 @@ describe('storm-day weather verdicts', () => {
       { ...untimed, messageType: 'Cancel' },
     ];
     for (const other of others) expect(weatherVerdict(DAY, [other], saves)).toEqual(CLEAR);
+  });
+
+  it('a warning replaced or cancelled by a message with no readable time is held, not left out (CodeRabbit CLI at 9d34609)', () => {
+    const original = warning();
+    const update = warning({
+      id: 'update', messageType: 'Update', sent: 'garbage', effective: 'garbage', ends: '2026-12-04T04:59:00-05:00',
+      references: [{ identifier: original.id, sent: original.sent }],
+    });
+    const cancel = warning({
+      id: 'cancel', messageType: 'Cancel', sent: '2026-12-04T04:59:00-05:00', effective: '2026-12-04T04:59:00-05:00',
+      references: [{ identifier: update.id, sent: update.sent }],
+    });
+    const held = { state: 'held', gapStart: START, gapEnd: END, reason: 'unreadable_alert' };
+    expect(weatherVerdict(DAY, [original], saves).state).toBe('left_out');
+    for (const alerts of [[original, update, cancel], [cancel, update, original], [original, update]]) {
+      expect(weatherVerdict(DAY, alerts, saves)).toEqual(held);
+    }
+    // An untimed Cancel naming the warning leaves its end just as unknown.
+    expect(weatherVerdict(DAY, [original, { ...cancel, sent: 'garbage', effective: 'garbage',
+      references: [{ identifier: original.id, sent: original.sent }] }], saves)).toEqual(held);
+    // A warning that began inside the window surely touched it, so the day is still left out.
+    const later = warning({ sent: '2026-12-04T06:00:00-05:00', effective: '2026-12-04T06:00:00-05:00' });
+    expect(weatherVerdict(DAY, [later, update], saves).state).toBe('left_out');
   });
 
   it('a readable Cancel naming an untimed warning ends it (CodeRabbit CLI at 5a37256)', () => {

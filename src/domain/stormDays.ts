@@ -316,9 +316,17 @@ export function weatherVerdict(
   const [start, end] = weatherWindow(serviceDate);
   const warnings = new Map<string, Set<string>>();
   let unreadableStart = Infinity;
+  // A message with neither a readable sent nor effective time cannot be placed in time, so when it replaced
+  // or cancelled the messages it names is unknown (CodeRabbit CLI at 9d34609).
+  const endedAtUnknownTime = new Set(messages
+    .filter((alert) => alert.status === 'Actual' &&
+      parseTimestamp(alert.sent) === undefined && parseTimestamp(alert.effective) === undefined)
+    .flatMap((alert) => alert.references.map(({ identifier }) => identifier)));
   for (const interval of warningIntervals(messages)) {
     if (interval.start >= end || interval.end <= start) continue;
-    if (interval.unreadable) {
+    // A warning already on when the window opened may have ended before it, so hold the day instead of
+    // leaving it out. One that began inside the window surely touched it, so it still leaves the day out.
+    if (interval.unreadable || (endedAtUnknownTime.has(interval.id) && interval.start <= start)) {
       unreadableStart = Math.min(unreadableStart, interval.start);
       continue;
     }
