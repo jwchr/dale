@@ -65,8 +65,14 @@ function parseTimestamp(value: string | null): number | undefined {
   return Number.isFinite(timestamp) ? timestamp : undefined;
 }
 
-function warningChains(messages: readonly NwsAlertProperties[]): TimedMessage[][] {
+function warningChains(messages: readonly NwsAlertProperties[]): {
+  chains: TimedMessage[][];
+  referencesById: Map<string, string[]>;
+} {
   const byId = new Map<string, TimedMessage>();
+  // The ids each message names, untimed ones included, so lineage runs through a message that cannot be
+  // placed in time (CodeRabbit CLI at a3e2b51). A timed copy of an id wins over an untimed one.
+  const referencesById = new Map<string, string[]>();
   const parents = new Map<string, string>();
   function root(id: string): string {
     let parent = parents.get(id);
@@ -83,9 +89,15 @@ function warningChains(messages: readonly NwsAlertProperties[]): TimedMessage[][
     if (alert.status !== 'Actual' || byId.has(alert.id)) continue;
     const sent = parseTimestamp(alert.sent);
     const effective = parseTimestamp(alert.effective) ?? sent;
-    // Without effective or sent, the message cannot be placed in time; weatherVerdict holds the day instead.
-    if (effective === undefined) continue;
-    byId.set(alert.id, { alert, effective, issuanceTime: sent ?? effective });
+    // Without effective or sent, the message cannot be placed in time, so it stays off the timeline
+    // (weatherVerdict holds the day instead), but it still links the messages it names to its successors.
+    const references = alert.references.map(({ identifier }) => identifier);
+    if (effective !== undefined) {
+      byId.set(alert.id, { alert, effective, issuanceTime: sent ?? effective });
+      referencesById.set(alert.id, references);
+    } else if (!referencesById.has(alert.id)) {
+      referencesById.set(alert.id, references);
+    }
     for (const { identifier } of alert.references) {
       // An earlier message can be missing from this batch while still linking its successors.
       const ancestor = root(identifier);
@@ -101,7 +113,7 @@ function warningChains(messages: readonly NwsAlertProperties[]): TimedMessage[][
     if (chain) chain.push(message);
     else chains.set(id, [message]);
   }
-  return [...chains.values()];
+  return { chains: [...chains.values()], referencesById };
 }
 
 // Puts each message after every message of the same issuance that it references, keeping the sorted order
@@ -127,7 +139,8 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
   // or cancelled the messages they name is unknown (CodeRabbit CLI at 9d34609).
   const untimedEnders = messages.filter((alert) => alert.status === 'Actual' && alert.references.length > 0 &&
     parseTimestamp(alert.sent) === undefined && parseTimestamp(alert.effective) === undefined);
-  for (const chain of warningChains(messages)) {
+  const { chains, referencesById } = warningChains(messages);
+  for (const chain of chains) {
     const issuances = new Map<number, TimedMessage[]>();
     chain.sort((a, b) =>
       a.issuanceTime - b.issuanceTime ||
@@ -146,9 +159,8 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
     // that do not replace each other both stay live, so a later Cancel or Update can still end either.
     const active = new Map<string, Map<string, WarningInterval>>();
     // Every id each message descends from (itself included), so a Cancel can end the live
-    // descendants of the message it names. Read from the whole chain, so a child that sorts
+    // descendants of the message it names. Read from the whole batch, so a child that sorts
     // before its parent (same time or clock skew) still inherits the parent's ancestors.
-    const referencesById = new Map(chain.map(({ alert }) => [alert.id, alert.references.map((ref) => ref.identifier)]));
     const lineage = new Map<string, Set<string>>();
     function ancestorsOf(id: string): Set<string> {
       const known = lineage.get(id);
@@ -172,9 +184,10 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
     // A references list can carry the whole history. A named message that another named message descends
     // from adds nothing, so only the latest message named on each branch says what an Update replaces; a
     // shared original then reaches a sibling branch only when it is the latest named (CodeRabbit CLI at 1d2ea75).
+    // Named messages that reach each other (a reference loop) are all kept (CodeRabbit CLI at a3e2b51).
     function latestOf(references: Set<string>): Set<string> {
-      const latest = new Set([...references].filter((ref) =>
-        ![...references].some((other) => other !== ref && ancestorsOf(other).has(ref))));
+      const latest = new Set([...references].filter((ref) => ![...references].some((other) =>
+        other !== ref && ancestorsOf(other).has(ref) && !ancestorsOf(ref).has(other))));
       return latest.size > 0 ? latest : references;
     }
     // Marks a warning an untimed message may have ended: one naming it or any message it descends from. A Cancel
@@ -347,22 +360,25 @@ function untimedWarning(alert: NwsAlertProperties): boolean {
     parseTimestamp(alert.sent) === undefined && parseTimestamp(alert.effective) === undefined;
 }
 
-// A readable Cancel that names this warning and covers each of its places (or lists no places at all)
-// ends it at the Cancel's time, even when the warning's own sent and effective times are unreadable.
+// Readable Cancels that name this warning end each place they list (a Cancel listing no places ends them all),
+// even when the warning's own sent and effective times are unreadable. The warning ends once every one of
+// its places has (CodeRabbit CLI at a3e2b51).
 function cancelledAt(alert: NwsAlertProperties, messages: readonly NwsAlertProperties[]): number {
   const ours = alert.geocode.UGC.filter((place) => stormPlaces.has(place));
-  let at = Infinity;
+  const endedAt = new Map<string, number>();
   for (const cancel of messages) {
     if (cancel.status !== 'Actual' || cancel.messageType !== 'Cancel') continue;
     if (!cancel.references.some(({ identifier }) => identifier === alert.id)) continue;
     const time = parseTimestamp(cancel.effective) ?? parseTimestamp(cancel.sent);
     if (time === undefined) continue;
-    // Like the main loop, only a Cancel with no places is global; one naming places must name all of ours.
+    // Like the main loop, only a Cancel with no places is global; one naming places ends only those.
     const listed = cancel.geocode.UGC;
-    if (listed.length > 0 && !ours.every((place) => listed.includes(place))) continue;
-    at = Math.min(at, time);
+    for (const place of ours) {
+      if (listed.length > 0 && !listed.includes(place)) continue;
+      endedAt.set(place, Math.min(endedAt.get(place) ?? Infinity, time));
+    }
   }
-  return at;
+  return ours.length === 0 ? Infinity : Math.max(...ours.map((place) => endedAt.get(place) ?? Infinity));
 }
 
 // Whether a warning surely overlapped a window that opens at start: its times are readable, and no message with

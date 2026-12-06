@@ -323,6 +323,27 @@ describe('storm-day weather verdicts', () => {
     for (const other of held) expect(weatherVerdict(DAY, [untimed, other], saves).state).toBe('held');
   });
 
+  it('readable Cancels that together cover every place of an untimed warning end it at the latest one (CodeRabbit CLI at a3e2b51)', () => {
+    const at = (time: string) => `2026-12-04T${time}:00-05:00`;
+    const untimed = warning({
+      id: 'untimed', sent: 'garbage', effective: 'garbage', onset: at('06:00'), geocode: { UGC: ['NJZ104', 'NJZ006'] },
+    });
+    const cancelFor = (id: string, time: string, UGC: string[]) => warning({
+      id, messageType: 'Cancel', sent: at(time), effective: at(time), geocode: { UGC },
+      references: [{ identifier: untimed.id, sent: untimed.sent }],
+    });
+    const first = cancelFor('cancel-first', '04:30', ['NJZ104']);
+    const second = cancelFor('cancel-second', '04:59', ['NJZ006']);
+    // Both places ended by 4:59, before the 6 AM onset.
+    expect(weatherVerdict(DAY, [untimed, first, second], saves)).toEqual(CLEAR);
+    expect(weatherVerdict(DAY, [second, untimed, first], saves)).toEqual(CLEAR);
+    // A no-place Cancel covers the place the first Cancel left.
+    expect(weatherVerdict(DAY, [untimed, first, { ...second, geocode: { UGC: [] } }], saves)).toEqual(CLEAR);
+    // One place still open, or ended only after onset, may have run into the window.
+    expect(weatherVerdict(DAY, [untimed, first], saves).state).toBe('held');
+    expect(weatherVerdict(DAY, [untimed, first, cancelFor('cancel-late', '07:00', ['NJZ006'])], saves).state).toBe('held');
+  });
+
   it('treats a time with no zone as unreadable, whatever zone the computer is in (CodeRabbit CLI at 5a37256)', () => {
     // A 4:30 AM warning whose end has no zone falls back to its 6 AM expiry, so the day is left out.
     const alert = warning({
@@ -360,6 +381,21 @@ describe('storm-day weather verdicts', () => {
     const other = warning({ id: 'other', geocode: { UGC: ['NJZ006'] } });
     const cancelOther = successor(other, 'cancel-other', at('04:30'), { messageType: 'Cancel', geocode: { UGC: [] } });
     expect(weatherVerdict(DAY, [sixAm, advisory, other, cancelOther], saves)).toEqual(leftOut(sixAm.event, sixAm.id));
+  });
+
+  it('links messages through an advisory whose times are unreadable (CodeRabbit CLI at a3e2b51)', () => {
+    const at = (time: string) => `2026-12-04T${time}:00-05:00`;
+    const original = warning({ ends: at('23:00') });
+    const advisory = successor(original, 'advisory', at('03:30'), {
+      sent: 'garbage', effective: 'garbage', event: 'Winter Weather Advisory',
+    });
+    const update = successor(advisory, 'update', at('04:00'), { event: 'Winter Storm Warning', onset: at('06:00') });
+    const cancel = successor(original, 'cancel', at('04:59'), { messageType: 'Cancel' });
+    // The 4 AM Update replaces the original through the advisory and runs from 6 AM.
+    expect(weatherVerdict(DAY, [original, advisory, update], saves)).toEqual(leftOut(update.event, update.id));
+    // A 4:59 Cancel of the original also ends the Update that descends from it, before its onset.
+    expect(weatherVerdict(DAY, [original, advisory, update, cancel], saves)).toEqual(CLEAR);
+    expect(weatherVerdict(DAY, [cancel, update, advisory, original], saves)).toEqual(CLEAR);
   });
 
   it('a Cancel before onset also ends the warning an Update replaced at a later effective time (CodeRabbit CLI at 1d2ea75)', () => {
@@ -619,6 +655,23 @@ describe('storm-day weather verdicts', () => {
     // drop replaces kept and leaves Bergen out at 4:10. Counting the Cancel's reference would make a
     // loop (kept, cancel, drop), keep kept alive and end Bergen only at the 5:30 Cancel.
     expect(weatherVerdict(DAY, [original, kept, drop, cancel], saves)).toEqual(CLEAR);
+  });
+
+  it('an untimed Update that names a reference loop and another branch may have ended both (CodeRabbit CLI at a3e2b51)', () => {
+    const sent = '2026-12-04T03:00:00-05:00';
+    const first = warning({ id: 'loop-a', references: [{ identifier: 'loop-b', sent }] });
+    const second = warning({ id: 'loop-b', references: [{ identifier: 'loop-a', sent }] });
+    const other = warning({ id: 'other', geocode: { UGC: ['NJZ006'] } });
+    const untimed = warning({
+      id: 'untimed', messageType: 'Update', sent: 'garbage', effective: 'garbage', event: 'Winter Weather Advisory',
+      geocode: { UGC: ['NJZ104', 'NJZ006'] },
+      references: [first, second, other].map(({ id }) => ({ identifier: id, sent })),
+    });
+    // Without the Update, all three warnings count.
+    expect(weatherVerdict(DAY, [first, second, other], saves).state).toBe('left_out');
+    // It may have downgraded every one of them before 5 AM, so the day is held.
+    expect(weatherVerdict(DAY, [first, second, other, untimed], saves).state).toBe('held');
+    expect(weatherVerdict(DAY, [untimed, other, second, first], saves).state).toBe('held');
   });
 
   it('a no-place Cancel ends every warning that descends from the message it names, even through a reference loop', () => {
