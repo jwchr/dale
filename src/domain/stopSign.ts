@@ -1,6 +1,6 @@
 import { routeNumber } from './routeDisplay.ts';
 import type { Dataset } from './types';
-import { boardIndex, dropIndex } from './place';
+import { boardIndex, dropIndex, isNyTerminal } from './place';
 import { localYmd } from './time';
 
 export const STOP_SCENES = ['spring-clear', 'spring-rain', 'summer-clear', 'summer-storm', 'autumn-clear', 'autumn-mist', 'winter-clear', 'winter-snow'] as const;
@@ -78,7 +78,7 @@ export function stopSignLines(ds: Dataset, fromId: string, toId: string, routeId
     if (from < 0 || from >= p.stopIds.length - 1 || p.noPickup?.includes(from) || !lastId) continue;
     const route = routeName.get(p.routeId), last = stops.get(lastId);
     if (!route || !last) continue;
-    const text = `${route} To ${last.terminal === 'PABT' ? 'New York' : last.name}`;
+    const text = `${route} To ${isNyTerminal(last.terminal) ? 'New York' : last.name}`;
     const to = dropIndex(ds, p, toId, from + 1);
     const yours = to > from && !p.noDropOff?.includes(to) && (!routeIds.length || routeIds.includes(p.routeId));
     const line = lines.get(text) ?? { route, text, yours: false };

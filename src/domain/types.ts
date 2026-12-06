@@ -91,7 +91,7 @@ export interface Stop {
   twin?: string;
   /** Key of a note the UI shows to riders boarding here (see i18n `stopNotes`). */
   noteId?: string;
-  /** Terminal id when this stop is a terminal with gates, e.g. "PABT". */
+  /** Terminal id when this stop is part of a bus terminal, e.g. "PABT" or "GWB". */
   terminal?: string;
 }
 

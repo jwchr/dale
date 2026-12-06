@@ -8,7 +8,7 @@
 // with one change of bus is offered only at the same stop (no walk between stops), with time to make it.
 import { distanceM, twinOf } from './direction';
 import { isNjtHoliday } from './holidays';
-import { samePlace } from './place';
+import { isNyTerminal, samePlace } from './place';
 import { departuresOn, tripStopTimes, tripTimeAt } from './schedule';
 import { addDays, localYmd, parseYmd, zonedWallTime } from './time';
 import { withRescueSchedule, type RescueSchedule } from './rescueSchedule';
@@ -220,14 +220,14 @@ export function rescueOptions(corridor: Dataset, fromStopId: string, homeStopId:
 
 type StopRef = Pick<Stop, 'id' | 'terminal'>;
 
-/** Keep the first ordinary home/twin call; Port Authority uses its final allowed arrival call. */
+/** Keep the first ordinary home/twin call; a New York terminal uses its final allowed arrival call. */
 // `allow` limits the calls that count, so an unusable later call never hides a usable earlier one.
 function homeDropIndex(ds: Dataset, pattern: Pattern, homes: StopRef[], from: number, allow?: (stopId: string) => boolean): number {
   let found = -1;
   for (let i = from; i < pattern.stopIds.length; i++) {
     if (pattern.noDropOff?.includes(i) || (allow && !allow(pattern.stopIds[i]!)) || !homes.some(h => samePlace(ds, h.id, pattern.stopIds[i]!))) continue;
     found = i;
-    if (homes[0]?.terminal !== 'PABT') break;
+    if (!isNyTerminal(homes[0]?.terminal)) break;
   }
   return found;
 }
@@ -278,8 +278,7 @@ function oneChange(ds: Dataset, boards: StopRef[], homes: StopRef[], fromId: str
       // Only the trips that go on from this stop to home: searching just those keeps this fast.
       const trips = [...changeStops.get(stopId) ?? []].flatMap((id) => tripsByPattern.get(id) ?? []);
       for (const next of departuresOn({ ...ds, trips }, { stopId, date })) {
-        // samePlace admits every Port Authority stop ID; offer only a drop-off stop with a known location
-        // (CodeRabbit, #280), the last such one for Port Authority (Neon, #280).
+        // At a New York terminal, use the last allowed drop-off with a known location (#280).
         const h = homeDropIndex(ds, next.pattern, homes, next.stopIndex + 1, (id) => locatedIds.has(id));
         if (h < 0) continue;
         const end = timeAt(next, h);

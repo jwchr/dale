@@ -3,7 +3,7 @@ import { changeFavoriteStops, cityBoardingStops, cityDestinationStops, cityStopG
 import { checkDirection } from '../domain/direction';
 import { favoriteLeg, type Favorite } from '../domain/favorites';
 import type { Dataset, Stop } from '../domain/types';
-import type { Lang, Strings } from './i18n';
+import { displayStopName, type Lang, type Strings } from './i18n';
 import { StopChoice } from './StopChoice';
 
 export type CommutePickEnd = 'from' | 'to';
@@ -53,7 +53,7 @@ export function CommutePicker({ ds, t, lang, initialFrom, initialTo, routeIds, e
   useEffect(() => { heading.current?.focus(); }, [stage, city, from, to]);
   const reviewStop = (stopId: string) => {
     const stop = ds.stops.find(stop => stop.id === stopId);
-    return stop ? <><strong>{cityLabel(stopCity(ds, stop))}</strong><span>{stop.name}</span><small>{stop.code ? t.selection.stopNumber(stop.code) : t.selection.numberUnknown}</small></> : t.unknownStop;
+    return stop ? <><strong>{cityLabel(stopCity(ds, stop))}</strong><span>{displayStopName(stop, t)}</span><small>{stop.code ? t.selection.stopNumber(stop.code) : t.selection.numberUnknown}</small></> : t.unknownStop;
   };
   if (stage === 'review') return <form className="card commute-picker" onSubmit={event => {
     event.preventDefault();
@@ -64,7 +64,7 @@ export function CommutePicker({ ds, t, lang, initialFrom, initialTo, routeIds, e
     <h1 ref={heading} tabIndex={-1}>{s.review}</h1>
     <dl className="picker-review"><div><dt>{t.commuteFrom}</dt><dd>{reviewStop(from)}<button type="button" className="link" onClick={() => reset('from')}>{s.changeFrom}</button></dd></div>
       <div><dt>{t.commuteToLabel}</dt><dd>{reviewStop(to)}<button type="button" className="link" onClick={() => reset('to')}>{s.changeTo}</button></dd></div></dl>
-    {!check.ok && check.reason === 'wrong-side' && <div className="warn" role="alert"><p>{t.wrongSideNoDistance(`${check.useStop.name}${check.useStop.code ? ' · ' + t.selection.stopNumber(check.useStop.code) : ''}`)}</p>
+    {!check.ok && check.reason === 'wrong-side' && <div className="warn" role="alert"><p>{t.wrongSideNoDistance(`${displayStopName(check.useStop, t)}${check.useStop.code ? ' · ' + t.selection.stopNumber(check.useStop.code) : ''}`)}</p>
       <button type="button" onClick={() => { setFrom(check.useStop.id); setError(false); }}>{t.useThatStop}</button></div>}
     {(!check.ok && check.reason === 'not-served' || error) && <p className="warn" role="alert">{t.notServed}</p>}
     <div className="choice-list"><button type="submit" className="primary save-trip">{t.selection.save}</button><button type="button" className="chip" onClick={onCancel}>{s.cancel}</button></div>

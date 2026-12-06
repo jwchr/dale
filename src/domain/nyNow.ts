@@ -1,6 +1,7 @@
 import { corridorLine } from './corridor';
 import { distanceM } from './direction';
 import { departureKey, MAX_DEPARTURE_QUERIES, type DepartureEvidence, type DepartureRequest } from './liveDepartures';
+import { isNyTerminal } from './place';
 import { departuresOn, isServiceActive, tripArrivalAt } from './schedule';
 import { addDays, localYmd, parseYmd, zonedWallTime } from './time';
 import type { Dataset, Departure } from './types';
@@ -43,11 +44,11 @@ export function nyNowCandidates(ds: Dataset, origin: Coordinates) {
   for (const pattern of ds.patterns) {
     const line = lines.get(pattern.routeId), departures = trips.get(pattern.id);
     if (!line || !departures?.length) continue;
-    const terminal = pattern.stopIds.findIndex((id, i) => stops.get(id)?.terminal === 'PABT' && !pattern.noDropOff?.includes(i));
+    const terminal = pattern.stopIds.findIndex((id, i) => isNyTerminal(stops.get(id)?.terminal) && !pattern.noDropOff?.includes(i));
     for (let i = 0; i < terminal; i++) {
       if (pattern.noPickup?.includes(i) || !departures.some(trip => Number.isFinite(trip.times[i]))) continue;
       const stop = stops.get(pattern.stopIds[i]!);
-      if (stop?.lat === undefined || stop.lon === undefined) continue;
+      if (stop?.lat === undefined || stop.lon === undefined || isNyTerminal(stop.terminal)) continue;
       const existing = nearby.get(stop.id);
       if (existing) {
         if (!existing.lines.includes(line)) existing.lines.push(line);
@@ -61,7 +62,16 @@ export function nyNowCandidates(ds: Dataset, origin: Coordinates) {
   const ordered = [...nearby.values()].sort((a, b) => a.distanceM - b.distanceM || a.id.localeCompare(b.id));
   const nearbyLines = [...new Set(ordered.flatMap(stop => stop.lines))].sort((a, b) => Number(a) - Number(b));
   if (ordered.length <= ROAD_STOP_LIMIT) return { stops: ordered, lines: nearbyLines, limited: false };
-  const chosen = new Set(nearbyLines.flatMap(line => ordered.filter(stop => stop.lines.includes(line)).slice(0, 3)));
+  const closestByLine = nearbyLines.map(line => ordered.filter(stop => stop.lines.includes(line)).slice(0, 3));
+  const chosen = new Set<NyNowStop>();
+  // Give each line its nearest stop before reserving a second or third within the road lookup limit.
+  for (let rank = 0; rank < 3 && chosen.size < ROAD_STOP_LIMIT; rank++) {
+    for (const stops of closestByLine) {
+      if (chosen.size >= ROAD_STOP_LIMIT) break;
+      const stop = stops[rank];
+      if (stop) chosen.add(stop);
+    }
+  }
   for (const stop of ordered) {
     if (chosen.size >= ROAD_STOP_LIMIT) break;
     chosen.add(stop);
@@ -87,28 +97,28 @@ export function nyNowWindow(mode: NyNowMode, now: number, at?: number): NyNowWin
   return { mode, start, end: mode === 'arrive' ? at! : start + 4 * HOUR, lookback: start - now < 2 * HOUR ? start - 2 * HOUR : start };
 }
 
-export type NyNowDeparture = { dep: Departure; stopId: string; pabtId: string; scheduledArrival?: number; query: DepartureRequest };
+export type NyNowDeparture = { dep: Departure; stopId: string; terminalStopId: string; scheduledArrival?: number; query: DepartureRequest };
 export const nyNowDepartureKey = (d: NyNowDeparture) => departureKey(d.query);
 
 export function nyNowDepartures(ds: Dataset, stopIds: Iterable<string>, window: NyNowWindow, lines: ReadonlySet<string>): NyNowDeparture[] {
   const tz = ds.meta.timezone, dates = [];
   const endDate = localYmd(window.end, tz);
   for (let date = localYmd(window.lookback, tz); date <= endDate; date = addDays(date, 1)) dates.push(date);
-  const terminals = new Set(ds.stops.filter(s => s.terminal === 'PABT').map(s => s.id));
+  const terminals = new Set(ds.stops.filter(s => isNyTerminal(s.terminal)).map(s => s.id));
   const trips = new Map(ds.trips.map(t => [t.id, t]));
   const candidates = new Map<string, NyNowDeparture>(), selectedStops = new Set(stopIds);
   if (!selectedStops.size || !lines.size) return [];
   for (const date of dates) for (const dep of departuresOn(ds, { stopIds: selectedStops, date })) {
     const stopId = dep.pattern.stopIds[dep.stopIndex]!;
     const line = corridorLine(dep.route.shortName);
-    if (!line || !lines.has(line) || dep.departs < window.lookback || dep.departs > window.end) continue;
+    if (!line || !lines.has(line) || terminals.has(stopId) || dep.departs < window.lookback || dep.departs > window.end) continue;
     const toStopIndex = dep.pattern.stopIds.findIndex((id, i) => i > dep.stopIndex && terminals.has(id) && !dep.pattern.noDropOff?.includes(i));
     if (toStopIndex < 0) continue;
     const trip = trips.get(dep.tripId)!;
     // A departure time is not an arrival; without a published arrival the card says it is unknown.
     const scheduledArrival = tripArrivalAt(ds, trip, dep.serviceDate, toStopIndex);
     const query = { tripId: dep.tripId, serviceDate: dep.serviceDate, stopIndex: dep.stopIndex, toStopIndex };
-    candidates.set(JSON.stringify([dep.tripInstanceId, dep.stopIndex]), { dep, stopId, pabtId: dep.pattern.stopIds[toStopIndex]!, scheduledArrival, query });
+    candidates.set(JSON.stringify([dep.tripInstanceId, dep.stopIndex]), { dep, stopId, terminalStopId: dep.pattern.stopIds[toStopIndex]!, scheduledArrival, query });
   }
   return [...candidates.values()];
 }

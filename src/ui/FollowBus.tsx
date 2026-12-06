@@ -7,7 +7,7 @@ import { tripStopTimes } from '../domain/schedule';
 import type { Dataset, Departure } from '../domain/types';
 import { ButtonLabel } from './BilingualButtons';
 import { earlierClock, EarlierSource, followTitle } from './EarlierBuses';
-import { strings, type Lang, type Strings } from './i18n';
+import { displayStopName, strings, type Lang, type Strings } from './i18n';
 import type { useLiveBus } from './useLiveBus';
 
 export interface FollowOrigin { index: number; bus: EarlierBus }
@@ -64,7 +64,7 @@ export function FollowStops({ ds, dep, session, lang, now, live, origin, toStopI
   const t = strings[lang], s = t.earlierBuses;
   const clock = (at: number) => earlierClock(ds, lang, now, at);
   const age = (at: number) => t.busLock.age(Math.max(0, Math.floor((now - at) / 1000)));
-  const stopName = (id: string) => ds.stops.find(z => z.id === id)?.name ?? t.unknownStop;
+  const stopName = (id: string) => displayStopName(ds.stops.find(z => z.id === id), t);
   const { lock, departure } = session;
   // Kept apart from the 120-entry GPS history, so a long ride still knows which stops are behind the bus (Greptile, #348).
   const calls = (session.stopCalls ?? []).filter(p => p.tripInstanceId === departure.tripInstanceId && p.vehicleId === lock.vehicleId

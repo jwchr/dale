@@ -29,13 +29,15 @@ function ClockTiles({ at, text }: { at: number; text: string }) {
   </time>;
 }
 
-function NyNowCard({ option, fastest, home, town, stop, color, open, onToggle, isTomorrow, ...props }: Omit<Props, 'store'> & {
+export function NyNowCard({ option, fastest, home, town, stop, color, open, onToggle, isTomorrow, ...props }: Omit<Props, 'store'> & {
   option: NyNowOption; fastest: boolean; home: boolean; town?: string; stop: string; color: string;
   open: boolean; onToggle: () => void; isTomorrow: (at: number) => boolean;
 }) {
   const { ds, lang, t, now, api, badge } = props;
   const { dep, evidence, road, leaveBy, boarding, arrival, predictionAt, liveBoarding, liveArrival, total, byBus } = option;
   const s = t.nyNow;
+  const terminalStop = ds.stops.find(stop => stop.id === option.terminalStopId);
+  const gwb = terminalStop?.terminal === 'GWB';
   const number = routeNumber(dep.route.shortName);
   const words = s.routeWords(routeHeadsign(dep.pattern.headsign, dep.route.shortName, s.turnpike)
     .replace(/^\d+[a-z]*\s*/i, '').replace(/^new york\s*/i, '').replace(/^\s*[·:-]\s*/, ''));
@@ -55,7 +57,7 @@ function NyNowCard({ option, fastest, home, town, stop, color, open, onToggle, i
       <div className="ny-sign-row">
         <div className="led-bar ny-sign">
           <span className="led-key">{number}</span>
-          <span className="led-line ny-destination">{s.destination}{words && <small>{words}</small>}</span>
+          <span className="led-line ny-destination">{gwb ? t.commuteGwbShort : s.destination}{words && <small>{words}</small>}</span>
         </div>
         {gpsAt !== undefined
           ? <button type="button" className="ny-gps" aria-expanded={open} onClick={onToggle}><LiveIndicator live />
@@ -76,13 +78,13 @@ function NyNowCard({ option, fastest, home, town, stop, color, open, onToggle, i
         {!liveBoarding && dep.estimated ? <small className="ny-clock-source">{t.estimatedWord}</small>
           : mixed && !liveBoarding && <small className="ny-clock-source">{s.scheduledTime}</small>}</span></div>
       {arrival === undefined ? <p className="ny-unknown">{s.arrivalUnknown}</p>
-        : <div className="ny-step"><ClockTiles at={arrival} text={clock(arrival)} /><span>{s.arrives}{dayTag(arrival)}
+        : <div className="ny-step"><ClockTiles at={arrival} text={clock(arrival)} /><span>{s.arrives(gwb ? t.commuteGwb : t.commutePabt)}{dayTag(arrival)}
           {mixed && !liveArrival && <small className="ny-clock-source">{s.scheduledTime}</small>}</span></div>}
       {road === undefined && <p className="ny-unknown">{s.travelUnknown}</p>}
       {byBus !== undefined && <p className="ny-total">{total === undefined ? s.byBus(duration(byBus)) : s.total(duration(total), duration(byBus))}</p>}
     </article>
-    {open && gpsAt !== undefined && <BusCheck ds={ds} dep={dep} toStopId={option.pabtId} lang={lang} t={t} now={now} api={api}
-      routeBadge={badge(dep.route.id)} place={ds.stops.find(s => s.id === option.pabtId)?.name ?? t.unknownStop} stopName={stop} />}
+    {open && gpsAt !== undefined && <BusCheck ds={ds} dep={dep} toStopId={option.terminalStopId} lang={lang} t={t} now={now} api={api}
+      routeBadge={badge(dep.route.id)} place={gwb ? t.commuteGwb : terminalStop?.name ?? t.unknownStop} stopName={stop} />}
   </li>;
 }
 

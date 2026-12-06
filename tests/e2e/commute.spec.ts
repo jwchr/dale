@@ -467,13 +467,13 @@ test.describe('printed timetable data (route 165)', () => {
     await expect(holidayNote).toBeVisible();
   });
 
-  test('a stop whose buses never reach Port Authority says which side to use instead', async ({ page }) => {
+  test('a stop whose buses never reach New York says which side to use instead', async ({ page }) => {
     await page.goto('/?printed=1&now=2026-11-04T07:50');
     await page.getByRole('button', { name: /find a stop/i }).first().click();
     await page.getByRole('group', { name: 'Which way?' }).getByRole('button', { name: 'To New Jersey', exact: true }).click();
     await page.getByRole('searchbox').fill('emerson');
     await page.getByRole('button', { name: /Emerson .*\(to Westwood\)/ }).click();
-    await expect(page.getByRole('note').filter({ hasText: 'No bus from this stop goes to Port Authority' })).toBeVisible();
+    await expect(page.getByRole('note').filter({ hasText: 'No bus from this stop goes to New York' })).toBeVisible();
     await expect(page.getByRole('button', { name: /Port Authority/ })).toHaveCount(0);
   });
 });

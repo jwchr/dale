@@ -3,6 +3,7 @@ import type { BusSession } from './busLock';
 import type { Dataset } from './types';
 import { tripArrivalAt } from './schedule';
 import { distanceM } from './direction';
+import { isNyTerminal } from './place';
 import { LIVE_MAX_AGE_MS, validServiceDate } from './liveBus';
 export interface DestinationArrival {
   tripInstanceId: string; stopId: string; stopIndex: number; destination: string; route: string;
@@ -43,8 +44,8 @@ export function observedDestinationArrival(ds: Dataset, s: BusSession, index: nu
     || record.receivedAt > now || now - record.receivedAt > LIVE_MAX_AGE_MS || s.officialFeed.checkedAt > now || now - s.officialFeed.checkedAt > LIVE_MAX_AGE_MS
     || record.stopCall?.stopIndex !== index || record.stopCall.stopId !== value.stopId || record.stopCall.status !== 'stopped_at') return;
   const stop = ds.stops.find(x => x.id === value.stopId)!;
-  // Port Authority intermediate staging is never the final terminal arrival.
-  if (stop.terminal === 'PABT' && index !== s.departure.pattern.stopIds.length - 1) return;
+  // Use the final terminal call for automatic arrival evidence, after any staging calls.
+  if (isNyTerminal(stop.terminal) && index !== s.departure.pattern.stopIds.length - 1) return;
   if (stop.lat === undefined || stop.lon === undefined || distanceM(record, { lat: stop.lat, lon: stop.lon }) > 60) return;
   return { ...value, source: 'njt_stopped_at', vehicleId: record.vehicleId, at: record.observedAt };
 }

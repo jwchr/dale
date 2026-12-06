@@ -279,7 +279,7 @@ for (const lang of ['en', 'es'] as const) test(`Routes & stops: the saved stop, 
   await expect(rows.locator('.route-badge')).toHaveText(['165', '165', '165']);
   await expect(rows.first().locator('.dep-dest')).toContainText(/Turnpike/i);
   await expect(page.locator('body')).not.toContainText('165T');
-  await expect(card.getByRole('button', { name: r.fullDayFor(t.dash.portAuthority) })).toBeVisible();
+  await expect(card.getByRole('button', { name: r.fullDayFor(t.commutePabt) })).toBeVisible();
   // The card's title is focused first, and each bus button names its time for screen readers.
   await expect(card.getByRole('heading', { level: 2 })).toBeFocused();
   await expect(rows.first().locator('button.dep')).toContainText(/\d:\d\d/);

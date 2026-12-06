@@ -16,6 +16,7 @@ import { stopSignStrings } from './stopSignStrings';
 import { tourStrings } from './tourStrings';
 import { dashboardStrings } from './dashboardStrings';
 import type { UncertainReason } from '../domain/rideGuide';
+import type { Stop } from '../domain/types';
 import type { TripUpdate } from '../domain/tripUpdate';
 export type Lang = 'en' | 'es';
 
@@ -48,7 +49,7 @@ const en = {
     fastest: 'Fastest', liveGps: 'Live GPS', scheduled: 'Scheduled', scheduledTime: 'scheduled',
     destination: 'NEW YORK', turnpike: 'Turnpike Express', routeWords: (words: string) => words,
     leaveHome: 'Leave home', leaveHere: 'Leave from here', leaveNow: 'Leave now', tomorrow: 'tomorrow',
-    bus: (stop: string) => `Bus arrives at ${stop}`, arrives: 'Arrives at Port Authority',
+    bus: (stop: string) => `Bus arrives at ${stop}`, arrives: (station: string) => `Arrives at ${station}`,
     total: (total: string, bus: string) => `Total time: ${total} / ${bus} by bus`, byBus: (bus: string) => `${bus} by bus`,
     miles: (mi: string) => `${mi}mi`, minutes: (n: number) => `${n} min`, seconds: (n: number) => `${n} s`,
     roadIntro: 'Road times: estimated from road speeds, no traffic. Data © ',
@@ -133,7 +134,7 @@ const en = {
   wrongSide: (stop: string, m: number) => `Wrong side of the street for this trip. Use ${stop}, about ${m} m away.`,
   useThatStop: 'Use that stop',
   notServed: 'No bus from this stop goes there.',
-  noTerminalFromHere: 'No bus from this stop goes to Port Authority. To go to New York, search for the stop on the New York-bound side of the street.',
+  noTerminalFromHere: 'No bus from this stop goes to New York. To go to New York, search for the stop on the New York-bound side of the street.',
   saveFavorite: 'Save to my commutes',
   edit: 'Edit',
   done: 'Done',
@@ -146,6 +147,9 @@ const en = {
   commuteToLabel: 'To',
   commuteNewYork: 'New York',
   commutePabt: 'Port Authority',
+  commuteGwb: 'George Washington Bridge Bus Station',
+  commuteGwbShort: 'GWB Bus Station',
+  stopSignDrawing: 'Illustrated stop sign',
   allDay: 'All day',
   tapHint: 'Tap a bus to lock onto it, ride, check it or share',
   busCountdown: (n: number) => n <= 0 ? 'Now' : `In ${n} ${n === 1 ? 'minute' : 'minutes'}`,
@@ -397,6 +401,7 @@ const en = {
     arriveNone: (by: string) => `No listed bus you can reach is scheduled to arrive by ${by}.`,
     arriveUnknown: (by: string) => `Dale can't tell which bus arrives by ${by}: a trip lists no arrival time there.`,
     arrivesFirst: (place: string) => place ? `Arrives first in ${place}` : 'Arrives first',
+    arrivesFirstGwb: 'Arrives first at GWB Bus Station',
     newYork: 'New York',
     arrivesFirstWhy: (route: string, time: string, later: number, earlier: number, estimated: boolean) =>
       `The ${route} at ${time} ${later > 0 ? `leaves ${later} min later but` : 'leaves at the same time and'} is scheduled to arrive ${estimated ? 'about ' : ''}${earlier} min sooner.`,
@@ -714,7 +719,7 @@ const es: Strings = {
     routeWords: (words: string) => words.replace(/\bturnpike express\b/gi, 'Turnpike Expreso')
       .replace(/\bexpress\b/gi, 'Expreso').replace(/\bvia\b/gi, 'vía'),
     leaveHome: 'Sal de casa', leaveHere: 'Sal de aquí', leaveNow: 'Sal ahora', tomorrow: 'mañana',
-    bus: (stop: string) => `El autobús llega a ${stop}`, arrives: 'Llega a Port Authority',
+    bus: (stop: string) => `El autobús llega a ${stop}`, arrives: (station: string) => `Llega a ${station}`,
     total: (total: string, bus: string) => `Tiempo total: ${total} / ${bus} en autobús`, byBus: (bus: string) => `${bus} en autobús`,
     miles: (mi: string) => `${mi}mi`, minutes: (n: number) => `${n} min`, seconds: (n: number) => `${n} s`,
     roadIntro: 'Tiempos de recorrido: estimados por la velocidad de las vías, sin tráfico. Datos © ',
@@ -801,7 +806,7 @@ const es: Strings = {
   wrongSide: (stop: string, m: number) => `Lado equivocado de la calle para este viaje. Usa ${stop}, a unos ${m} m.`,
   useThatStop: 'Usar esa parada',
   notServed: 'Ningún autobús de esta parada va allí.',
-  noTerminalFromHere: 'Ningún autobús de esta parada va a Port Authority. Para ir a Nueva York, busca la parada del lado de la calle donde pasan los autobuses hacia Nueva York.',
+  noTerminalFromHere: 'Ningún autobús de esta parada va a Nueva York. Para ir a Nueva York, busca la parada del lado de la calle donde pasan los autobuses hacia Nueva York.',
   saveFavorite: 'Guardar en mis viajes',
   edit: 'Editar',
   done: 'Listo',
@@ -814,6 +819,9 @@ const es: Strings = {
   commuteToLabel: 'A',
   commuteNewYork: 'Nueva York',
   commutePabt: 'Port Authority',
+  commuteGwb: 'Terminal de Autobuses del Puente George Washington',
+  commuteGwbShort: 'Terminal GWB',
+  stopSignDrawing: 'Letrero ilustrado de la parada',
   allDay: 'Todo el día',
   tapHint: 'Toca un autobús para seguirlo, viajar, revisarlo o compartir',
   busCountdown: (n: number) => n <= 0 ? 'Ahora' : `En ${n} ${n === 1 ? 'minuto' : 'minutos'}`,
@@ -1064,6 +1072,7 @@ const es: Strings = {
     arriveNone: (by: string) => `Ningún autobús del horario al que puedas llegar tiene llegada prevista a más tardar a ${laLas(by)}.`,
     arriveUnknown: (by: string) => `Dale no sabe qué autobús llega a más tardar a ${laLas(by)}: un viaje no indica hora de llegada allí.`,
     arrivesFirst: (place: string) => place ? `Llega primero a ${place}` : 'Llega primero',
+    arrivesFirstGwb: 'Llega primero a la Terminal GWB',
     newYork: 'Nueva York',
     arrivesFirstWhy: (route: string, time: string, later: number, earlier: number, estimated: boolean) =>
       `El ${route} de ${laLas(time)} ${later > 0 ? `sale ${later} min más tarde, pero` : 'sale a la misma hora y'} su llegada prevista es ${estimated ? 'unos ' : ''}${earlier} min antes.`,
@@ -1357,3 +1366,12 @@ const es: Strings = {
 };
 
 export const strings: Record<Lang, Strings> = { en, es };
+
+export function nyTerminalName(terminal: 'PABT' | 'GWB', t: Strings, short = false): string {
+  return terminal === 'PABT' ? t.commutePabt : short ? t.commuteGwbShort : t.commuteGwb;
+}
+
+/** Preserve feed names for individual stops; use the localized station name for GWB. */
+export function displayStopName(stop: Stop | undefined, t: Strings): string {
+  return stop?.terminal === 'GWB' ? t.commuteGwb : stop?.name ?? t.unknownStop;
+}
