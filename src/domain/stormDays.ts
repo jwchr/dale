@@ -65,13 +65,30 @@ function parseTimestamp(value: string | null): number | undefined {
   return Number.isFinite(timestamp) ? timestamp : undefined;
 }
 
+const hasReadableTime = (alert: NwsAlertProperties): boolean =>
+  (parseTimestamp(alert.effective) ?? parseTimestamp(alert.sent)) !== undefined;
+
+// One Actual message per id: the first copy with a readable time, else the first copy. The timeline and the
+// checks on unreadable messages both read this list, so an unreadable copy of a placed message neither holds
+// the day nor makes its ends unsure (CodeRabbit CLI at 6227bda).
+function preferredCopies(messages: readonly NwsAlertProperties[]): NwsAlertProperties[] {
+  const byId = new Map<string, NwsAlertProperties>();
+  for (const alert of messages) {
+    if (alert.status !== 'Actual') continue;
+    const kept = byId.get(alert.id);
+    if (kept && (hasReadableTime(kept) || !hasReadableTime(alert))) continue;
+    byId.set(alert.id, alert);
+  }
+  return [...byId.values()];
+}
+
 function warningChains(messages: readonly NwsAlertProperties[]): {
   chains: TimedMessage[][];
   referencesById: Map<string, string[]>;
 } {
   const byId = new Map<string, TimedMessage>();
   // The ids each message names, untimed ones included, so lineage runs through a message that cannot be
-  // placed in time (CodeRabbit CLI at a3e2b51). A timed copy of an id wins over an untimed one.
+  // placed in time (CodeRabbit CLI at a3e2b51). Messages arrive one per id (see preferredCopies).
   const referencesById = new Map<string, string[]>();
   const parents = new Map<string, string>();
   function root(id: string): string {
@@ -86,18 +103,12 @@ function warningChains(messages: readonly NwsAlertProperties[]): {
   }
 
   for (const alert of messages) {
-    if (alert.status !== 'Actual' || byId.has(alert.id)) continue;
     const sent = parseTimestamp(alert.sent);
     const effective = parseTimestamp(alert.effective) ?? sent;
     // Without effective or sent, the message cannot be placed in time, so it stays off the timeline
     // (weatherVerdict holds the day instead), but it still links the messages it names to its successors.
-    const references = alert.references.map(({ identifier }) => identifier);
-    if (effective !== undefined) {
-      byId.set(alert.id, { alert, effective, issuanceTime: sent ?? effective });
-      referencesById.set(alert.id, references);
-    } else if (!referencesById.has(alert.id)) {
-      referencesById.set(alert.id, references);
-    }
+    referencesById.set(alert.id, alert.references.map(({ identifier }) => identifier));
+    if (effective !== undefined) byId.set(alert.id, { alert, effective, issuanceTime: sent ?? effective });
     for (const { identifier } of alert.references) {
       // An earlier message can be missing from this batch while still linking its successors.
       const ancestor = root(identifier);
@@ -134,11 +145,11 @@ function referenceOrder(members: TimedMessage[]): TimedMessage[] {
   return ordered;
 }
 
+// Reads messages already reduced to one Actual copy per id (see preferredCopies).
 function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<WarningInterval> {
   // Messages with neither a readable sent nor effective time are left out of the chains, so when they replaced
   // or cancelled the messages they name is unknown (CodeRabbit CLI at 9d34609).
-  const untimedEnders = messages.filter((alert) => alert.status === 'Actual' && alert.references.length > 0 &&
-    parseTimestamp(alert.sent) === undefined && parseTimestamp(alert.effective) === undefined);
+  const untimedEnders = messages.filter((alert) => alert.references.length > 0 && !hasReadableTime(alert));
   const { chains, referencesById } = warningChains(messages);
   for (const chain of chains) {
     const issuances = new Map<number, TimedMessage[]>();
@@ -212,11 +223,18 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
     let replacedAt = new Map<string, number>();
     // Whether one Alert or Update of the current issuance replaces another (set per issuance).
     let replaces: (from: string, to: string) => boolean = () => false;
+    // The ids of the current issuance's Alerts and Updates.
+    let replacingIds: string[] = [];
     // When a place whose warning came from this message is left out by the issuance, the time it ends then.
     // Only a message that replaces this one keeps the place listed for it; a parallel sibling that lists
     // the place keeps its own warning, not this one.
+    // A message that relists the place after another one between them left it out does not keep it either: the
+    // warning ends at the drop and the relist opens its own (CodeRabbit CLI at 6227bda).
     function omittedAt(place: string, id: string): number {
-      const stillListed = [...(listers.get(place) ?? [])].some((lister) => !replacedAt.has(lister) && replaces(lister, id));
+      const listed = listers.get(place) ?? new Set<string>();
+      const droppedBefore = (lister: string) => replacingIds.some((between) =>
+        !listed.has(between) && replaces(lister, between) && replaces(between, id));
+      const stillListed = [...listed].some((lister) => !replacedAt.has(lister) && replaces(lister, id) && !droppedBefore(lister));
       return stillListed ? Infinity : replacedAt.get(id) ?? Infinity;
     }
     // Ended warnings, kept until the whole chain is read, since a later Cancel can still move their ends earlier.
@@ -256,6 +274,13 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
         earlier.interval.end = Math.min(earlier.interval.end, effective);
       }
     }
+    // Each message a Cancel already read names, with that Cancel's time and places. A warning whose sent time is
+    // unreadable can sort after a readable Cancel of it; it still ends there (CodeRabbit CLI at 6227bda).
+    const earlierCancels = new Map<string, { time: number; places: readonly string[] }[]>();
+    function cancelledBefore(id: string, place: string): number {
+      const cancels = (earlierCancels.get(id) ?? []).filter(({ places }) => places.length === 0 || places.includes(place));
+      return Math.min(...cancels.map(({ time }) => time));
+    }
     function liveWarnings(): [string, WarningInterval][] {
       return [...active].flatMap(([place, live]) => [...live.values()].map((interval): [string, WarningInterval] => [place, interval]));
     }
@@ -275,6 +300,7 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
         return (issuanceRefs.get(from) ?? []).some((next) => reaches(next, to, seen));
       };
       replaces = (from, to) => from !== to && reaches(from, to) && !reaches(to, from);
+      replacingIds = replacing.map(({ alert }) => alert.id);
       // Read the whole issuance first, so a Cancel applied after an Update still sees what that Update left out.
       for (const { alert, effective } of replacing) {
         // Only a replacing message's time ends a place it leaves out; a sibling Cancel's time does not,
@@ -300,6 +326,13 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
         const isCancel = alert.messageType === 'Cancel';
         const references = new Set(alert.references.map((ref) => ref.identifier));
         const replacedBranches = latestOf(references);
+        if (isCancel) {
+          for (const id of references) {
+            const cancels = earlierCancels.get(id) ?? [];
+            cancels.push({ time: effective, places: ugc });
+            earlierCancels.set(id, cancels);
+          }
+        }
         if (isCancel && ugc.length === 0) {
           // A Cancel with no places ends the live warnings that descend from the messages it names
           // (none, if that branch already ended). Only a Cancel naming nothing ends the whole chain.
@@ -329,10 +362,11 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
             closeWarning(place, interval, effective, isCancel);
           }
           if (isCancel && references.size > 0) cancelEnded(alert.id, references, effective, place);
-          if (qualifies && start < end) {
+          const until = Math.min(end, cancelledBefore(alert.id, place));
+          if (qualifies && start < until) {
             const live = active.get(place) ?? new Map<string, WarningInterval>();
             live.set(alert.id, {
-              id: alert.id, event: alert.event, start, end, issued: issuanceTime,
+              id: alert.id, event: alert.event, start, end: until, issued: issuanceTime,
               unreadable: end === Infinity ? true : undefined,
             });
             active.set(place, live);
@@ -404,6 +438,7 @@ export function weatherVerdict(
   resolved?: { decision: 'left_out' | 'counted' },
 ): WeatherVerdict {
   if (PRE_ARCHIVE_CLEAR.has(serviceDate)) return { state: 'clear' };
+  messages = preferredCopies(messages);
   const [start, end] = weatherWindow(serviceDate);
   const warnings = new Map<string, Set<string>>();
   let unreadableStart = Infinity;
@@ -460,7 +495,7 @@ export function warningActiveToday(
 
   const [start, end] = weatherWindow(serviceDate);
   if (nowMs < start) return false;
-  for (const interval of warningIntervals(messages)) {
+  for (const interval of warningIntervals(preferredCopies(messages))) {
     if (surelyRan(interval, start) && interval.start <= nowMs && interval.start < end && interval.end > start) return true;
   }
   return false;

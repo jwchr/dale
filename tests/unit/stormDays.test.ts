@@ -674,6 +674,56 @@ describe('storm-day weather verdicts', () => {
     expect(weatherVerdict(DAY, [untimed, other, second, first], saves).state).toBe('held');
   });
 
+  it('an Update that relists a place another Update of its issuance dropped leaves a gap (CodeRabbit CLI at 6227bda)', () => {
+    const original = warning();
+    const sent = '2026-12-04T04:00:00-05:00';
+    // At 4 AM one Update leaves Bergen out; a second one in the same issuance relists it from 10 PM.
+    const drop = successor(original, 'drop', sent, { sent, geocode: { UGC: ['NJZ108'] } });
+    const relist = successor(original, 'relist', '2026-12-04T22:00:00-05:00', {
+      sent, ends: '2026-12-05T06:00:00-05:00', expires: '2026-12-05T06:00:00-05:00',
+      references: [{ identifier: drop.id, sent }],
+    });
+    // Bergen is off from 4 AM to 10 PM, so nothing touches the 5 AM to 10 PM window.
+    expect(weatherVerdict(DAY, [original, drop, relist], saves)).toEqual(CLEAR);
+    expect(weatherVerdict(DAY, [relist, drop, original], saves)).toEqual(CLEAR);
+    // The same with a full-history references list.
+    const fullHistory = { ...relist, references: [{ identifier: original.id, sent: original.sent }, { identifier: drop.id, sent }] };
+    expect(weatherVerdict(DAY, [original, drop, fullHistory], saves)).toEqual(CLEAR);
+    // A parallel Update that keeps Bergen without a drop before it still keeps the warning running.
+    const kept = successor(original, 'kept', sent, { sent });
+    expect(weatherVerdict(DAY, [original, drop, kept], saves)).toEqual(leftOut(original.event, kept.id));
+  });
+
+  it('a readable Cancel ends a named warning that sorts after it (CodeRabbit CLI at 6227bda)', () => {
+    // The warning's sent time is unreadable, so it is placed at its 7 AM effective time, after the Cancel.
+    const late = warning({
+      sent: 'garbage', effective: '2026-12-04T07:00:00-05:00', onset: '2026-12-04T07:00:00-05:00',
+    });
+    const cancel = successor(late, 'cancel', '2026-12-04T04:30:00-05:00', { messageType: 'Cancel' });
+    expect(weatherVerdict(DAY, [late, cancel], saves)).toEqual(CLEAR);
+    expect(weatherVerdict(DAY, [cancel, late], saves)).toEqual(CLEAR);
+    // A Cancel for another place does not end it.
+    const elsewhere = { ...cancel, geocode: { UGC: ['NJZ006'] } };
+    expect(weatherVerdict(DAY, [late, elsewhere], saves)).toEqual(leftOut(late.event, late.id));
+  });
+
+  it('a timed copy of a message wins over an unreadable copy with the same id (CodeRabbit CLI at 6227bda)', () => {
+    // A warning that ended at 4:30 AM, plus a copy of it whose times are all unreadable.
+    const timed = warning({ ends: '2026-12-04T04:30:00-05:00', expires: '2026-12-04T04:30:00-05:00' });
+    const untimed = warning({ sent: 'garbage', effective: 'garbage', ends: null, expires: 'garbage' });
+    expect(weatherVerdict(DAY, [timed, untimed], saves)).toEqual(CLEAR);
+    expect(weatherVerdict(DAY, [untimed, timed], saves)).toEqual(CLEAR);
+    // With no timed copy, the unreadable warning still holds the day.
+    expect(weatherVerdict(DAY, [untimed], saves).state).toBe('held');
+
+    // A 6 AM downgrade ends a warning that ran from 3 AM; an unreadable copy of the downgrade does not make that end unsure.
+    const original = warning();
+    const downgrade = successor(original, 'downgrade', '2026-12-04T06:00:00-05:00', { event: 'Winter Weather Advisory' });
+    const downgradeCopy = { ...downgrade, sent: 'garbage', effective: 'garbage' };
+    expect(weatherVerdict(DAY, [original, downgrade, downgradeCopy], saves)).toEqual(leftOut(original.event, original.id));
+    expect(weatherVerdict(DAY, [downgradeCopy, original, downgrade], saves)).toEqual(leftOut(original.event, original.id));
+  });
+
   it('a no-place Cancel ends every warning that descends from the message it names, even through a reference loop', () => {
     const original = warning({ geocode: { UGC: ['NJZ104', 'NJZ006'] } });
     // One issuance: a (Bergen) names b and then the original; b (Hudson) names a. Bergen is checked first.
