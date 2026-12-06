@@ -45,7 +45,7 @@ export function loadLock<L>(store: Store, ds: Dataset, now: number): SavedLock<L
       // Rebuilt from the schedule every time, so a lock saved before this field existed still treats
       // back-to-back Port Authority stops as one place on Resume (Greptile on #332).
       const { terminalIndices: _old, ...session } = saved.session;
-      const terminalIndices = terminalIndicesFor(ds, saved.dep.pattern.stopIds);
+      const terminalIndices = terminalIndicesFor(ds, saved.dep.pattern.stopIds, saved.dep.stopIndex);
       return { ...saved, session: terminalIndices.length ? { ...session, terminalIndices } : session };
     }
   } catch { /* Corrupt nested state must not prevent the app from opening. */ }

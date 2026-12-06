@@ -24,9 +24,9 @@ export function samePlace(ds: Dataset, a: string, b: string): boolean {
   return terminal !== undefined && terminal === ids.get(b);
 }
 
-/** A Port Authority stop (any platform), used by the existing ride-lock format. */
-export function terminalStop(ds: Dataset, id: string): boolean {
-  return terminalIds(ds).get(id) === 'PABT';
+/** The New York station a stop belongs to (any platform), or undefined for every other stop. */
+export function nyTerminalAt(ds: Dataset, id: string | undefined): 'PABT' | 'GWB' | undefined {
+  return id === undefined ? undefined : terminalIds(ds).get(id);
 }
 
 /** First index at or after `from` where the pattern serves the rider's stop; -1 when it does not. */

@@ -368,6 +368,27 @@ it('drops finished trips from yesterday after 3 a.m. so a full two days never fi
   expect(Object.keys(domain.prune(late, day('09:00'))).sort()).toEqual(['T1@20261104', 'T1@20261105', 'T2@20261104']);
 });
 
+it('keeps a trip from yesterday scheduled after midnight even when the bus left early, before midnight (CodeRabbit #424)', () => {
+  const domain = createEarlierDomain(ds), day = (clock: string) => Date.parse(`2026-11-05T${clock}:00-05:00`);
+  const early = { gps: { 0: at('23:58') }, predictions: {}, progress: [at('23:59'), 1] as [number, number] };
+  const state = { ...fresh(), through: day('03:00'), trips: domain.prune({ 'T2@20261104': early }, day('03:00')) };
+  expect(Object.keys(state.trips)).toEqual(['T2@20261104']);
+  expect(domain.answer(state, query, day('03:00')).items).toHaveLength(1);
+});
+
+it('uses the 3 a.m. Eastern clock hour on both clock-change days (CodeRabbit #424)', () => {
+  const data = structuredClone(ds);
+  data.calendars.WK = { ...data.calendars.WK!, start: '20261001', added: [...data.calendars.WK!.added, '20261031', '20270313'] };
+  const domain = createEarlierDomain(data), row = { gps: { 0: Date.parse('2026-10-31T07:03:00-04:00') }, predictions: {} };
+  // Clocks go back on Nov 1, 2026: 2:30 a.m. is still before 3 a.m., so yesterday's trip stays.
+  expect(Object.keys(domain.prune({ 'T1@20261031': row }, Date.parse('2026-11-01T02:30:00-05:00')))).toEqual(['T1@20261031']);
+  expect(domain.prune({ 'T1@20261031': row }, Date.parse('2026-11-01T03:00:00-05:00'))).toEqual({});
+  // Clocks go ahead on Mar 14, 2027: 3:30 a.m. is past 3 a.m., so it goes.
+  const spring = { gps: { 0: Date.parse('2027-03-13T07:03:00-05:00') }, predictions: {} };
+  expect(Object.keys(domain.prune({ 'T1@20270313': spring }, Date.parse('2027-03-14T01:59:00-05:00')))).toEqual(['T1@20270313']);
+  expect(domain.prune({ 'T1@20270313': spring }, Date.parse('2027-03-14T03:30:00-04:00'))).toEqual({});
+});
+
 it.each(['trips', 'bytes'] as const)('prunes restored trips at advanced Eastern through after repeated %s overflows', limit => {
   const midnight = Date.parse('2026-11-05T00:00:00-05:00'), before = midnight - 30_000;
   const data = structuredClone(ds), trip = data.trips.find(t => t.id === 'T1')!;

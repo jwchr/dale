@@ -1,6 +1,6 @@
 import { onCorridorLine } from './corridor';
 import { isServiceActive, lockableTrips, tripArrivalAt, tripTimeAt } from './schedule';
-import { addDays, localYmd } from './time';
+import { addDays, localHour, localYmd } from './time';
 import { validServiceDate, type LivePrediction } from './liveBus';
 import type { Dataset, Departure, Pattern, Trip } from './types';
 import { boardIndex, placeIndex, samePlace } from './place';
@@ -69,17 +69,23 @@ export function createEarlierDomain(ds: Dataset) {
     };
   }
   /** Return retained evidence without mutating the input; yesterday's service may run overnight. After 3 a.m.
-   * Eastern, a trip from yesterday stays only if it reported today: answer() can no longer list the others, and
-   * keeping a full day of them would pass EARLIER_MAX_TRIPS once Dale covers 38 lines (Neon #424 P2.1). */
+   * Eastern, a trip from yesterday stays only if it reported today or its schedule still runs into today:
+   * answer() can no longer list the others, and keeping a full day of them would pass EARLIER_MAX_TRIPS once Dale
+   * covers 38 lines (Neon #424 P2.1). The cutoff is the local clock hour, so clock-change days keep 3 a.m.
+   * (CodeRabbit #424). */
   function prune(rows: EarlierState['trips'], through: number): EarlierState['trips'] {
     const keep = keepAt(through), tz = ds.meta.timezone, today = localYmd(through, tz);
-    const grace = localYmd(through - 3 * 3_600_000, tz) !== today;
+    const grace = localHour(through, tz) < 3;
+    // answer() lists a trip whose scheduled boarding is today even if the bus left early, before midnight; the
+    // last scheduled call is the latest boarding any rider can have (CodeRabbit #424).
+    const runsToday = (m: { trip: Trip; pattern: Pattern; date: string }) =>
+      localYmd(tripTimeAt(ds, m.trip, m.date, m.pattern.stopIds.length - 1), tz) === today;
     const reportedToday = (row: EarlierTrip) => [row.progress?.[0], row.updatedAt, row.cancelledAt, row.fix?.[0],
       ...Object.values(row.gps), ...Object.values(row.est ?? {}), ...Object.values(row.predictions).map(p => p.observedAt)]
       .some(at => typeof at === 'number' && Number.isFinite(at) && localYmd(at, tz) === today);
     return Object.fromEntries(Object.entries(rows).filter(([id, row]) => {
       const m = keep(id);
-      return m && (m.date === today || grace || reportedToday(row));
+      return m && (m.date === today || grace || reportedToday(row) || runsToday(m));
     }));
   }
   function fold(state: EarlierState, raw: unknown, now: number) {

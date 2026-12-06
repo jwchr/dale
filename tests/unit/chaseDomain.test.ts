@@ -196,6 +196,22 @@ describe('passed checks at back-to-back stops (Codex and Greptile review of #332
     expect(observe(s, 2).phase).toBe('passed');
   });
 
+  it('back-to-back GWB Bus Station platforms are one place too, and never merge with Port Authority (CodeRabbit #424)', () => {
+    const base = terminalDataset();
+    const gwb: Dataset = { ...base, stops: [{ id: 'G1', name: 'G1', terminal: 'GWB' }, { id: 'G2', name: 'G2', terminal: 'GWB' }, { id: 'C', name: 'C' }, { id: 'D', name: 'D' }],
+      patterns: [{ ...base.patterns[0]!, stopIds: ['G1', 'G2', 'C', 'D'] }] };
+    const dep = lockableTrips(gwb, { stopId: 'G1' }, NOW).find(d => d.serviceDate === '20261103')! as Departure;
+    const s = reduceBusSession(createBusSession(dep, NOW, undefined, gwb), { type: 'start_waiting', now: NOW });
+    expect(s.terminalIndices).toEqual([0, 1]);
+    expect(observe(s, 1).phase).toBe('waiting');
+    expect(observe(s, 2).phase).toBe('passed');
+    const mixed: Dataset = { ...base, stops: [{ id: 'T1', name: 'T1', terminal: 'PABT' }, { id: 'G1', name: 'G1', terminal: 'GWB' }, { id: 'C', name: 'C' }, { id: 'D', name: 'D' }],
+      patterns: [{ ...base.patterns[0]!, stopIds: ['T1', 'G1', 'C', 'D'] }] };
+    const m = reduceBusSession(createBusSession(terminalDeparture(mixed), NOW, undefined, mixed), { type: 'start_waiting', now: NOW });
+    expect(m.terminalIndices).toEqual([0]);
+    expect(observe(m, 1).phase).toBe('passed');
+  });
+
   it('without the dataset the old stop-by-stop rule still applies', () => {
     const ds = terminalDataset(), dep = terminalDeparture(ds);
     const s = reduceBusSession(createBusSession(dep, NOW), { type: 'start_waiting', now: NOW });
