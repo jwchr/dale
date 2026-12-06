@@ -198,6 +198,40 @@ describe('storm-day weather verdicts', () => {
     for (const other of others) expect(weatherVerdict(DAY, [other], saves)).toEqual(CLEAR);
   });
 
+  it('a readable Cancel naming an untimed warning ends it (CodeRabbit CLI at 5a37256)', () => {
+    const untimed = warning({ id: 'untimed', sent: 'garbage', effective: 'garbage', onset: '2026-12-04T06:00:00-05:00' });
+    const cancel = warning({
+      id: 'cancel', messageType: 'Cancel', sent: '2026-12-04T04:59:00-05:00', effective: '2026-12-04T04:59:00-05:00',
+      references: [{ identifier: untimed.id, sent: untimed.sent }],
+    });
+    expect(weatherVerdict(DAY, [untimed, cancel], saves)).toEqual(CLEAR);
+    expect(weatherVerdict(DAY, [cancel, untimed], saves)).toEqual(CLEAR);
+    // A Cancel that lists no place of ours also ends it.
+    expect(weatherVerdict(DAY, [untimed, { ...cancel, geocode: { UGC: ['NJZ999'] } }], saves)).toEqual(CLEAR);
+    // A Cancel for only some of its places, one naming another message, an unreadable one or a later one still holds.
+    const held = [
+      { ...cancel, geocode: { UGC: ['NJZ006'] } },
+      { ...cancel, references: [{ identifier: 'other', sent: untimed.sent }] },
+      { ...cancel, sent: 'garbage', effective: 'garbage' },
+      { ...cancel, sent: '2026-12-04T07:00:00-05:00', effective: '2026-12-04T07:00:00-05:00' },
+    ];
+    for (const other of held) expect(weatherVerdict(DAY, [untimed, other], saves).state).toBe('held');
+  });
+
+  it('treats a time with no zone as unreadable, whatever zone the computer is in (CodeRabbit CLI at 5a37256)', () => {
+    // A 4:30 AM warning whose end has no zone falls back to its 6 AM expiry, so the day is left out.
+    const alert = warning({
+      sent: '2026-12-04T04:30:00-05:00', effective: '2026-12-04T04:30:00-05:00',
+      ends: '2026-12-04T05:30:00', expires: '2026-12-04T06:00:00-05:00',
+    });
+    expect(weatherVerdict(DAY, [alert], saves)).toEqual(leftOut(alert.event, alert.id));
+    // A zoneless end before the window: with expiry before 5 AM too, the day is clear.
+    expect(weatherVerdict(DAY, [{ ...alert, expires: '2026-12-04T04:45:00-05:00' }], saves)).toEqual(CLEAR);
+    // A time ending in Z is read as UTC: 10:30Z is 5:30 AM Eastern, inside the window.
+    expect(weatherVerdict(DAY, [{ ...alert, ends: '2026-12-04T10:30:00Z' }], saves)).toEqual(leftOut(alert.event, alert.id));
+    expect(weatherVerdict(DAY, [{ ...alert, ends: '2026-12-04T09:59:00Z' }], saves)).toEqual(CLEAR);
+  });
+
   it.each(['Test', 'Exercise'])('ignores %s alerts and their cancellations', (status) => {
     const actual = warning();
     const other = { ...actual, status };

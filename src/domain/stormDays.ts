@@ -52,8 +52,12 @@ type WarningInterval = { id: string; event: string; start: number; end: number; 
 // applied after the messages it references, so the result never depends on message ids.
 const messageOrder: Record<string, number> = { Alert: 0, Update: 1, Cancel: 2 };
 
+// NWS times always carry a zone. One without Z or an offset would be read in the computer's own
+// zone, so the same record could give different answers on different machines; treat it as unreadable.
+const zoned = /(?:Z|[+-]\d{2}:?\d{2})$/i;
+
 function parseTimestamp(value: string | null): number | undefined {
-  const timestamp = value === null ? NaN : Date.parse(value);
+  const timestamp = value === null || !zoned.test(value.trim()) ? NaN : Date.parse(value);
   return Number.isFinite(timestamp) ? timestamp : undefined;
 }
 
@@ -271,6 +275,23 @@ function untimedWarning(alert: NwsAlertProperties): boolean {
     parseTimestamp(alert.sent) === undefined && parseTimestamp(alert.effective) === undefined;
 }
 
+// A readable Cancel that names this warning and covers each of its places (or lists none of ours)
+// ends it at the Cancel's time, even when the warning's own sent and effective times are unreadable.
+function cancelledAt(alert: NwsAlertProperties, messages: readonly NwsAlertProperties[]): number {
+  const ours = alert.geocode.UGC.filter((place) => stormPlaces.has(place));
+  let at = Infinity;
+  for (const cancel of messages) {
+    if (cancel.status !== 'Actual' || cancel.messageType !== 'Cancel') continue;
+    if (!cancel.references.some(({ identifier }) => identifier === alert.id)) continue;
+    const time = parseTimestamp(cancel.effective) ?? parseTimestamp(cancel.sent);
+    if (time === undefined) continue;
+    const listed = cancel.geocode.UGC.filter((place) => stormPlaces.has(place));
+    if (listed.length > 0 && !ours.every((place) => listed.includes(place))) continue;
+    at = Math.min(at, time);
+  }
+  return at;
+}
+
 function weatherWindow(serviceDate: string): [start: number, end: number] {
   const [y, m, d] = parseYmd(serviceDate);
   return [
@@ -304,9 +325,11 @@ export function weatherVerdict(
   // A readable end before the window, or a readable onset after it, rules the day out, as it would
   // for a timed warning.
   // A readable onset at or after a readable end means the warning never ran, so it holds nothing.
+  // A readable Cancel naming the warning counts as its end (see cancelledAt).
   if (messages.some((alert) => {
     if (!untimedWarning(alert)) return false;
-    const until = parseTimestamp(alert.ends) ?? parseTimestamp(alert.expires) ?? Infinity;
+    const until = Math.min(parseTimestamp(alert.ends) ?? parseTimestamp(alert.expires) ?? Infinity,
+      cancelledAt(alert, messages));
     const from = parseTimestamp(alert.onset) ?? -Infinity;
     return from < until && until > start && from < end;
   })) unreadableStart = -Infinity;
