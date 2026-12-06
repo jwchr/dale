@@ -1,5 +1,8 @@
 import { parseDataset } from '../domain/dataset';
 import type { Dataset } from '../domain/types';
+import { sha256Hex } from './sha256';
+
+const VERSION_HEADER = 'x-dale-schedule-version';
 
 /** Keep only a validated static schedule offline. Live packets are never cached by this loader. */
 export async function loadLiveSchedule(api: string | undefined, signal: AbortSignal): Promise<{ ds: Dataset; fromCache?: boolean; savedAt?: number; checkedAt?: number }> {
@@ -10,27 +13,47 @@ export async function loadLiveSchedule(api: string | undefined, signal: AbortSig
     if (ds.meta.realtime?.provider !== 'njt-bus-g2') throw new Error('Incompatible live schedule');
     return ds;
   };
+  let cache: Cache | undefined;
+  let saved: { ds: Dataset; savedAt?: number } | undefined;
+  let savedVersion: string | null = null;
   try {
-    const response = await fetch(url, { signal, cache: 'no-store', credentials: 'omit', redirect: 'error' });
+    cache = await caches.open('dale-live-schedule-v1');
+    const copy = await cache.match(url);
+    if (copy) {
+      const ds = validate(await copy.json()), at = Number(copy.headers.get('x-arriba-saved-at'));
+      saved = { ds, ...(Number.isFinite(at) && at > 0 ? { savedAt: at } : {}) };
+      savedVersion = copy.headers.get(VERSION_HEADER);
+    }
+  } catch { /* Invalid or inaccessible saved data needs a full download. */ }
+
+  const options = { signal, cache: 'no-store', credentials: 'omit', redirect: 'error' } as const;
+  try {
+    if (saved && savedVersion) {
+      // A network failure means offline: use the saved copy. A server that answers without a usable
+      // version (older Worker, error page, bad JSON) is reachable, so fall through to a full download.
+      const check = await fetch(api + '/v1/schedule-version', options);
+      const info: unknown = check.status === 200 ? await check.json().catch(() => undefined) : undefined;
+      signal.throwIfAborted();
+      const version = info && typeof info === 'object' && (info as { v?: unknown }).v === 1 ? (info as { version?: unknown }).version : undefined;
+      if (typeof version === 'string' && /^[0-9a-f]{64}$/.test(version) && version === savedVersion) return { ...saved, checkedAt: Date.now() };
+    }
+
+    const response = await fetch(url, options);
     if (!response.ok) throw new Error('Schedule unavailable');
-    const ds = validate(await response.json());
+    const text = await response.text();
+    const version = await sha256Hex(text);
+    signal.throwIfAborted();
+    const ds = validate(JSON.parse(text));
     const checkedAt = Date.now();
     try {
-      const cache = await caches.open('dale-live-schedule-v1');
-      await cache.put(url, new Response(JSON.stringify(ds), { headers: { 'content-type': 'application/json', 'x-arriba-saved-at': String(Date.now()) } }));
+      await cache?.put(url, new Response(text, { headers: {
+        'content-type': 'application/json', 'x-arriba-saved-at': String(Date.now()), [VERSION_HEADER]: version,
+      } }));
     } catch { /* Offline storage is optional; the current verified data remains usable. */ }
     return { ds, checkedAt };
   } catch {
     // The caller guards obsolete loads. A timed-out network still gets the saved static schedule.
-    {
-      try {
-        const cache = await caches.open('dale-live-schedule-v1'), saved = await cache.match(url);
-        if (saved) {
-          const ds = validate(await saved.json()), at = Number(saved.headers.get('x-arriba-saved-at'));
-          return { ds, fromCache: true, ...(Number.isFinite(at) && at > 0 ? { savedAt: at } : {}) };
-        }
-      } catch { /* Invalid or inaccessible saved data goes to the existing error/Retry flow. */ }
-    }
+    if (saved) return { ...saved, fromCache: true };
     throw new Error('Live schedule unavailable');
   }
 }
