@@ -280,7 +280,7 @@ function untimedWarning(alert: NwsAlertProperties): boolean {
     parseTimestamp(alert.sent) === undefined && parseTimestamp(alert.effective) === undefined;
 }
 
-// A readable Cancel that names this warning and covers each of its places (or lists none of ours)
+// A readable Cancel that names this warning and covers each of its places (or lists no places at all)
 // ends it at the Cancel's time, even when the warning's own sent and effective times are unreadable.
 function cancelledAt(alert: NwsAlertProperties, messages: readonly NwsAlertProperties[]): number {
   const ours = alert.geocode.UGC.filter((place) => stormPlaces.has(place));
