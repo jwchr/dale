@@ -1,3 +1,4 @@
+import { sha256Hex } from '../src/data/sha256';
 import { parseRouteGeometry, MAX_GEOMETRY_BYTES } from '../src/domain/routeDistance';
 import { parseRescueSchedule, RESCUE_SCHEDULE_MAX_BYTES } from '../src/domain/rescueSchedule';
 import type { Dataset } from '../src/domain/types';
@@ -851,6 +852,7 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
   }
   const roadTimes = createRoadTimesHandler();
   const schedule = JSON.stringify(ds), trips = new Map(ds.trips.map((t) => [t.id, t]));
+  let scheduleVersion: Promise<string> | undefined;
   return {
     async fetch(request: Request, env: Env): Promise<Response> {
       const origin = request.headers.get('origin'), url = new URL(request.url);
@@ -932,6 +934,13 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
         return reply(rescue);
       }
       if (url.pathname === '/v1/schedule') { headers.set('content-type', 'application/json'); return reply(schedule); }
+      if (url.pathname === '/v1/schedule-version') {
+        if (url.search) return reply('Invalid schedule version query', 400);
+        // A failed hash must not stay cached for the life of the isolate; the next request retries.
+        scheduleVersion ??= sha256Hex(schedule).catch(error => { scheduleVersion = undefined; throw error; });
+        headers.set('content-type', 'application/json');
+        return reply(JSON.stringify({ v: 1, version: await scheduleVersion }));
+      }
       if (url.pathname === '/v1/geometry') {
         if (url.searchParams.get('feedVersion') !== ds.meta.feedVersion) return reply('Feed mismatch', 409);
         if (!geometry) return reply('Geometry unavailable', 404);

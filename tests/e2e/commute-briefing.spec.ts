@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import AxeBuilder from '@axe-core/playwright';
 import { test, expect, type Page } from '@playwright/test';
 import { liveDataset } from '../helpers/liveBus';
@@ -5,6 +6,7 @@ import { advanceCommuteChanges } from '../../src/domain/commuteChanges';
 import type { Dataset } from '../../src/domain/types';
 import { parseDataset } from '../../src/domain/dataset';
 import type { Favorite } from '../../src/domain/favorites';
+const sha256 = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex');
 
 const API = 'https://dale-live.test.workers.dev';
 const PIN = '2026-11-21T08:00:00-05:00';
@@ -31,6 +33,7 @@ async function setup(page: Page, dataset: Dataset, lang = 'en', pin = PIN, notic
     const url = new URL(route.request().url());
     if (url.origin === API) {
       if (url.pathname === '/v1/schedule') return route.fulfill({ json: dataset, headers: { 'access-control-allow-origin': '*' } });
+      if (url.pathname === '/v1/schedule-version') return route.fulfill({ json: { v: 1, version: sha256(JSON.stringify(dataset)) }, headers: { 'access-control-allow-origin': '*' } });
       if (!['/v1/departures','/v1/geometry','/v1/arrival-confidence','/v1/earlier-buses'].includes(url.pathname)) unexpected.push(url.pathname);
       return route.abort();
     }
@@ -212,6 +215,7 @@ for (const lang of ['en','es']) {
   test(`${lang}: offline copy is last known, source age increases, failed checks keep changes`, async ({ page }) => {
     const ds = replacement(); await setup(page, ds, lang, PIN, true);
     await page.route(API + '/v1/schedule', route => route.abort());
+    await page.route(API + '/v1/schedule-version', route => route.abort());
     await page.reload(); await expect(region(page).locator('.commute-change')).toHaveCount(1);
     await region(page).locator('.briefing-commute summary').click();
     await expect(region(page)).toContainText(lang === 'en' ? 'Offline saved schedule' : 'Horario guardado sin conexión');
