@@ -18,6 +18,17 @@ Date: 2026-12-06. Status: plan for review, nothing built.
 Step 1 adds 22 lines: 109 128 145 148 153 154 156 171 175 177 178 181 182 186 188 190 191 192 195 199 321 355.
 Seven of them (171 175 178 181 182 186 188) end at the George Washington Bridge Bus Station, not Port Authority.
 
+## Step 0: download the schedule only when it changes (before step 1)
+Today the app downloads the whole schedule from the Worker on every open (`src/data/liveSchedule.ts`, `cache: 'no-store'`),
+1.2 MB each time, though NJ Transit changes it about once a week. Jeff, Dec 6, 2026: "Can we keep a local copy and a
+Cloudflare copy? And when the app boots, it checks the local copy versus the cloud copy ... Only if the cloud copy is
+newer does the phone then download the new version from Cloudflare."
+1. The phone keeps its saved copy (it already saves one for offline use) and opens with it at once.
+2. On open it asks the Worker only for the current schedule version (a few bytes). Same version: nothing downloads.
+   Newer version: the phone downloads it, checks it like today, then switches to it.
+3. No signal: the saved copy is used and its age is shown, as today.
+4. Tests: same version downloads nothing; newer version replaces the copy; a bad download keeps the old copy.
+
 ## Step 1: Bergen to New York (one PR, risky: it changes the schedule riders get)
 1. Add the 22 lines to `CORRIDOR_LINES`. Everything that reads it (schedule build, town names, earlier buses,
    history evidence, Get me to New York) picks them up.
@@ -30,9 +41,10 @@ Seven of them (171 175 178 181 182 186 188) end at the George Washington Bridge 
 5. Riders get it at the next weekly rollover after merge, which needs Jeff's OK (Worker deploy rules unchanged).
 
 ## Step 2: all four counties (its own plan PR after step 1 is live)
-26 MB of schedule on every open is too much for a phone. Step 2 splits the schedule by line so a phone loads only
-the lines it needs (favorites, lines near the rider's stops, lines they search). Design and size limits come in
-that plan, with a mock of how a rider adds a line from another county.
+26 MB of schedule is too much to keep on a phone. Proposed (Dec 6): the Worker answers questions such as "next buses at
+this stop" for any line, and the phone keeps a saved copy of only the rider's own lines for use with no signal.
+Open question for Jeff: Dale stays a New York commute app, and also shows times for other four-county trips, or
+New York trips only. Design, size limits and a mock come in that plan.
 
 ## Not changed
 - No new data source, no new account, no cost. NJ Transit terms (attribution, 40,000 requests a day) unchanged.
