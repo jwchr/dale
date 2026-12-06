@@ -70,7 +70,8 @@ for (const lang of ['en', 'es'] as const) test.describe(`opening video (${lang})
     const video = overlay.locator('video');
     await expect(overlay).toHaveAttribute('aria-hidden', 'true');
     await expect(video).toHaveAttribute('src', videoFile);
-    await expect(video).toHaveAttribute('poster', posterFile);
+    // No poster: the last frame must not flash before the first one plays.
+    await expect(video).not.toHaveAttribute('poster', /./);
     await expect(video).toHaveAttribute('playsinline', '');
     await expect(video).toHaveAttribute('autoplay', '');
     await expect(video).toHaveAttribute('preload', 'auto');
@@ -116,20 +117,26 @@ for (const lang of ['en', 'es'] as const) test.describe(`opening video (${lang})
     await page.goto(forced, { waitUntil: 'domcontentloaded' });
     await expect(page.locator(splash)).toBeAttached();
     if (input === 'key') await expect(page.locator('main button').first()).toBeAttached();
-    // A focused app control stops bubbling; capture must still see any key.
-    await page.evaluate((input) => {
+    // A focused app control stops bubbling; capture must still see the key, and the key must not press it.
+    const focused = await page.evaluate((input) => {
+      let ok = true;
       if (input === 'key') {
         const button = document.querySelector<HTMLButtonElement>('main button')!;
         button.addEventListener('keydown', (event) => event.stopPropagation());
+        button.addEventListener('click', () => { (window as unknown as { pressedUnder: boolean }).pressedUnder = true; });
         button.focus();
+        ok = document.activeElement === button;
       }
       performance.mark('splash-test-input');
+      return ok;
     }, input);
+    expect(focused).toBe(true);
     if (input === 'tap') await page.touchscreen.tap(20, 20);
     if (input === 'click') await page.mouse.click(20, 20);
-    if (input === 'key') await page.keyboard.press('a');
+    if (input === 'key') await page.keyboard.press('Enter');
     await expectDismissed(page, 3400);
     expect(await page.evaluate((end) => performance.measure('skip', 'splash-test-input', end).duration, endMark)).toBeLessThan(300);
+    if (input === 'key') expect(await page.evaluate(() => (window as unknown as { pressedUnder?: boolean }).pressedUnder ?? false)).toBe(false);
   });
 
   for (const failure of ['rejected play', 'media error'] as const) test(`${failure} shows the poster for at most one second`, async ({ page }) => {

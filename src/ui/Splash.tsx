@@ -18,14 +18,20 @@ export function Splash() {
   useLayoutEffect(() => {
     if (!show) return;
     const skip = () => setShow(false);
+    // The key that skips the opening must not also press the app control under it.
+    const onKey = (event: KeyboardEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      skip();
+    };
     // Start fading early enough to finish within the mount deadline, even if play() never settles.
     const fade = window.setTimeout(() => setFading(true), MAX_SPLASH_MS - FADE_MS);
     const cap = window.setTimeout(skip, MAX_SPLASH_MS);
-    window.addEventListener('keydown', skip, true);
+    window.addEventListener('keydown', onKey, true);
     return () => {
       window.clearTimeout(fade);
       window.clearTimeout(cap);
-      window.removeEventListener('keydown', skip, true);
+      window.removeEventListener('keydown', onKey, true);
     };
   }, [show]);
 
@@ -69,7 +75,6 @@ export function Splash() {
           ref={videoRef}
           className="dale-splash-media"
           src={videoUrl}
-          poster={posterUrl}
           width={720}
           height={1280}
           muted
