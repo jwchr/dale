@@ -159,18 +159,30 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
     for (const issuance of issuances.values()) {
       // Each place this issuance lists, with the ids of the messages that list it.
       const listers = new Map<string, Set<string>>();
-      // Ids of the messages this issuance's Alerts and Updates replace. A Cancel lists only what it
-      // ends, so it never drops a place by leaving it out.
-      const replacedIds = new Set<string>();
-      let earliestEffective = Infinity;
+      // Each message this issuance's Alerts and Updates replace, with the earliest effective time of
+      // the messages that replace it. A Cancel lists only what it ends, so it never drops a place by
+      // leaving it out.
+      const replacedAt = new Map<string, number>();
+      // A message never replaces itself, and two messages of one issuance that name each other (a reference
+      // loop) do not replace each other: neither one's places end because the other left them out.
+      const issuanceRefs = new Map(issuance.map(({ alert }) => [alert.id, alert.references.map((ref) => ref.identifier)]));
+      const reaches = (from: string, to: string, seen = new Set<string>()): boolean => {
+        if (from === to) return true;
+        if (seen.has(from)) return false;
+        seen.add(from);
+        return (issuanceRefs.get(from) ?? []).some((next) => reaches(next, to, seen));
+      };
       for (const { alert, effective } of issuance) {
         const ugc = alert.geocode.UGC;
         const isCancel = alert.messageType === 'Cancel';
         const references = new Set(alert.references.map((ref) => ref.identifier));
         if (!isCancel) {
-          // Only a replacing message's time ends a place it leaves out; a sibling Cancel's time does not.
-          earliestEffective = Math.min(earliestEffective, effective);
-          for (const id of references) replacedIds.add(id);
+          // Only a replacing message's time ends a place it leaves out; a sibling Cancel's time does not,
+          // and neither does the time of a message that does not replace that place's warning.
+          for (const id of references) {
+            if (reaches(id, alert.id)) continue;
+            replacedAt.set(id, Math.min(replacedAt.get(id) ?? Infinity, effective));
+          }
         }
         if (isCancel && ugc.length === 0) {
           // A Cancel with no places ends the live warnings that descend from the messages it names
@@ -209,8 +221,9 @@ function* warningIntervals(messages: readonly NwsAlertProperties[]): Generator<W
       // listed in a full-history references list never ends a warning another message reaffirmed.
       // A listing by a message that another message in this issuance replaces does not keep the place.
       for (const [place, interval] of [...active]) {
-        const stillListed = [...(listers.get(place) ?? [])].some((id) => !replacedIds.has(id));
-        if (!stillListed && replacedIds.has(interval.id)) yield* closePlace(place, earliestEffective);
+        const stillListed = [...(listers.get(place) ?? [])].some((id) => !replacedAt.has(id));
+        const replaced = replacedAt.get(interval.id);
+        if (!stillListed && replaced !== undefined) yield* closePlace(place, replaced);
       }
     }
     yield* active.values();
@@ -253,9 +266,11 @@ export function weatherVerdict(
   }
   // A real warning for our places with neither a readable sent nor effective time cannot be placed in
   // time, so it may have touched this day: hold the day instead of calling it clear.
-  // A readable end before the window rules the day out, as it would for a timed warning.
+  // A readable end before the window, or a readable onset after it, rules the day out, as it would
+  // for a timed warning.
   if (messages.some((alert) => untimedWarning(alert) &&
-    (parseTimestamp(alert.ends) ?? parseTimestamp(alert.expires) ?? Infinity) > start)) unreadableStart = -Infinity;
+    (parseTimestamp(alert.ends) ?? parseTimestamp(alert.expires) ?? Infinity) > start &&
+    (parseTimestamp(alert.onset) ?? -Infinity) < end)) unreadableStart = -Infinity;
   if (warnings.size) return { state: 'left_out', warnings: [...warnings].map(([event, ids]) => ({ event, ids: [...ids] })) };
   if (resolved) return resolved.decision === 'counted' ? { state: 'clear' } : { state: 'left_out', warnings: [] };
   if (unreadableStart < end) {
