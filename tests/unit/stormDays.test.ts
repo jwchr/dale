@@ -121,6 +121,8 @@ describe('storm-day weather verdicts', () => {
     expect(warningActiveToday(DAY, [alert], START + HOUR, START + HOUR)).toBe(true);
     // A save time later than now is not a fresh save.
     expect(warningActiveToday(DAY, [alert], START + HOUR, START + HOUR + 1)).toBe(false);
+    // A now that is not a number is never fresh.
+    expect(warningActiveToday(DAY, [alert], Number.NaN, START + HOUR)).toBe(false);
   });
 
   it('falls back to expires for an unreadable ends', () => {
@@ -248,6 +250,21 @@ describe('storm-day weather verdicts', () => {
     });
     expect(weatherVerdict(DAY, [original, reaffirm, downgrade], saves)).toEqual(CLEAR);
     expect(weatherVerdict(DAY, [downgrade, reaffirm, original], saves)).toEqual(CLEAR);
+  });
+
+  it.each([
+    ['reaffirm first', 'a-reaffirm', 'z-shorten'],
+    ['shorten first', 'z-reaffirm', 'a-shorten'],
+  ])('applies a same-time shorter end after the Update it replaces (%s by id)', (_, reaffirmId, shortenId) => {
+    const original = warning({ effective: '2026-12-04T02:00:00-05:00', sent: '2026-12-04T02:00:00-05:00' });
+    const time = '2026-12-04T04:00:00-05:00';
+    const reaffirm = successor(original, reaffirmId, time, {});
+    const shorten = successor(original, shortenId, time, {
+      ends: '2026-12-04T04:30:00-05:00', expires: '2026-12-04T04:30:00-05:00',
+      references: [{ identifier: original.id, sent: original.sent }, { identifier: reaffirmId, sent: time }],
+    });
+    expect(weatherVerdict(DAY, [original, reaffirm, shorten], saves)).toEqual(CLEAR);
+    expect(weatherVerdict(DAY, [shorten, reaffirm, original], saves)).toEqual(CLEAR);
   });
 
   it('keeps sorted order when same-issuance references loop', () => {

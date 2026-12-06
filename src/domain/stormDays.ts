@@ -280,7 +280,8 @@ export function warningActiveToday(
 ): boolean {
   if (lastSaveMs === null || !Number.isFinite(lastSaveMs)) return false;
   const saveAge = nowMs - lastSaveMs;
-  if (saveAge < 0 || saveAge > HOUR_MS) return false; // a save from the future is not a fresh save
+  // A save from the future, or a now that is not a number, is not a fresh save.
+  if (!(saveAge >= 0 && saveAge <= HOUR_MS)) return false;
 
   const [start, end] = weatherWindow(serviceDate);
   if (nowMs < start) return false;
