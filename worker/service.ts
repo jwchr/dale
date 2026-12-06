@@ -938,8 +938,11 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
         if (url.search) return reply('Invalid schedule version query', 400);
         // A failed hash must not stay cached for the life of the isolate; the next request retries.
         scheduleVersion ??= sha256Hex(schedule).catch(error => { scheduleVersion = undefined; throw error; });
+        // A failed hash answers 503 with the usual headers instead of an uncaught error the phone would read as offline.
+        let version: string;
+        try { version = await scheduleVersion; } catch { return reply('Schedule version unavailable', 503); }
         headers.set('content-type', 'application/json');
-        return reply(JSON.stringify({ v: 1, version: await scheduleVersion }));
+        return reply(JSON.stringify({ v: 1, version }));
       }
       if (url.pathname === '/v1/geometry') {
         if (url.searchParams.get('feedVersion') !== ds.meta.feedVersion) return reply('Feed mismatch', 409);

@@ -14,16 +14,18 @@ export async function loadLiveSchedule(api: string | undefined, signal: AbortSig
     return ds;
   };
   let cache: Cache | undefined;
+  const readSaved = async () => {
+    const copy = await cache!.match(url);
+    if (!copy) return undefined;
+    const ds = validate(await copy.json()), at = Number(copy.headers.get('x-arriba-saved-at'));
+    return { saved: { ds, ...(Number.isFinite(at) && at > 0 ? { savedAt: at } : {}) }, version: copy.headers.get(VERSION_HEADER) };
+  };
   let saved: { ds: Dataset; savedAt?: number } | undefined;
   let savedVersion: string | null = null;
   try {
     cache = await caches.open('dale-live-schedule-v1');
-    const copy = await cache.match(url);
-    if (copy) {
-      const ds = validate(await copy.json()), at = Number(copy.headers.get('x-arriba-saved-at'));
-      saved = { ds, ...(Number.isFinite(at) && at > 0 ? { savedAt: at } : {}) };
-      savedVersion = copy.headers.get(VERSION_HEADER);
-    }
+    const copy = await readSaved();
+    if (copy) { saved = copy.saved; savedVersion = copy.version; }
   } catch { /* Invalid or inaccessible saved data needs a full download. */ }
 
   const options = { signal, cache: 'no-store', credentials: 'omit', redirect: 'error' } as const;
@@ -55,8 +57,10 @@ export async function loadLiveSchedule(api: string | undefined, signal: AbortSig
     } catch { /* Offline storage is optional; the current verified data remains usable. */ }
     return { ds, checkedAt };
   } catch {
-    // The caller guards obsolete loads. A timed-out network still gets the saved static schedule.
-    if (saved) return { ...saved, fromCache: true };
+    // The caller guards obsolete loads. A timed-out network still gets the saved static schedule: the newest
+    // one, since another tab may have saved a newer copy while this request waited (CodeRabbit, #423).
+    const latest = cache ? await readSaved().catch(() => undefined) : undefined;
+    if (latest || saved) return { ...(latest?.saved ?? saved!), fromCache: true };
     throw new Error('Live schedule unavailable');
   }
 }

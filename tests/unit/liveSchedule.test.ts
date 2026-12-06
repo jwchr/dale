@@ -90,8 +90,36 @@ it('uses the saved time and offline copy when the version check gets a network e
   expect(cache.put).not.toHaveBeenCalled();
 });
 
+it('returns the newest saved copy offline when another tab saved one while the version check waited', async () => {
+  seed();
+  fetchMock.mockImplementationOnce(async () => {
+    seed(updatedBody, { [versionHeader]: updatedVersion, 'x-arriba-saved-at': String(savedAt + 60_000) });
+    throw new TypeError('Fetch failed');
+  });
+
+  expect(await loadLiveSchedule(api, new AbortController().signal)).toEqual({ ds: updated, fromCache: true, savedAt: savedAt + 60_000 });
+  expect(cache.put).not.toHaveBeenCalled();
+});
+
+it('keeps the first saved copy offline when the second cache read fails or is invalid', async () => {
+  seed();
+  fetchMock.mockImplementationOnce(async () => {
+    seed('{', { [versionHeader]: updatedVersion });
+    throw new TypeError('Fetch failed');
+  });
+  expect(await loadLiveSchedule(api, new AbortController().signal)).toEqual({ ds: dataset, fromCache: true, savedAt });
+
+  seed();
+  fetchMock.mockImplementationOnce(async () => {
+    cache.match.mockRejectedValueOnce(new Error('Cache unavailable'));
+    throw new TypeError('Fetch failed');
+  });
+  expect(await loadLiveSchedule(api, new AbortController().signal)).toEqual({ ds: dataset, fromCache: true, savedAt });
+});
+
 const unusableAnswers = [
   ['a 404 from an older Worker', () => new Response('Not found', { status: 404 })],
+  ['a 503 when the Worker cannot hash', () => new Response('Schedule version unavailable', { status: 503 })],
   ['a non-200 response', () => Response.json({ v: 1, version }, { status: 201 })],
   ['malformed JSON', () => new Response('{')],
   ['a missing version', () => Response.json({ v: 1 })],
