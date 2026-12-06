@@ -55,7 +55,7 @@ Updated 2026-12-05. Repository `jwchr/dale`; public app https://jwchr.github.io/
 - Route distance (D68): the Dec 3 rollover log (run 47048912978) shows route geometry `matchedTrips` 1401, `outputShapes` 65, `unitFactor` 2. Not yet checked on a real ride on the public site.
 
 ## Waiting on the owner
-- Release of "Get me to New York" and same-hour "How sure are we?": the `VITE_NY_NOW` and `VITE_HOUR_POOL` site settings and a Worker deploy (new `/v1/road-times` route and RoutingGate Durable Object), The arrival-count backfill is over (lease cleared Dec 5, run 47602920117), so this needs only Jeff's OK.
+- Release of "Get me to New York" and same-hour "How sure are we?": only the `VITE_NY_NOW` and `VITE_HOUR_POOL` site settings are left; the Worker parts (`/v1/road-times` route and RoutingGate Durable Object) went live with Worker 5bd0ca2f on Dec 5. Needs only Jeff's OK.
 - Whether to sign up for 511NY and TRANSCOM feeds (both need an account), so their data can be saved too.
 - Jeff's OK, under his Nov 24 keep-it-simple rule, before building: #251 (a tunnel and bridge traffic line, or only better arrival times). Asked through the Control Center Nov 24.
 - Gemini Neon review of the live gates plan (#272, docs only): file `Review-dale-272-for-Gemini.txt` in My Drive/Gemini Reviews.
