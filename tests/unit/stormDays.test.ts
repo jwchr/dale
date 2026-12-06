@@ -1129,12 +1129,14 @@ describe('warning line for today', () => {
     });
 
     it('a no-place Cancel naming the original ends a child Update that sorted before its parent (Neon review q)', () => {
+      // The child is sent a minute before its parent, so it sorts first (CodeRabbit CLI at 73a6d16).
       const original = both();
-      const sent = '2026-12-04T04:00:00-05:00';
-      const parent = successor(original, 'parent', '2026-12-04T04:10:00-05:00', { sent, geocode: { UGC: ['NJZ006'] } });
-      const child = successor(parent, 'child', '2026-12-04T04:00:00-05:00', { sent, geocode: { UGC: ['NJZ104'] } });
+      const parent = successor(original, 'parent', '2026-12-04T04:10:00-05:00', { sent: '2026-12-04T04:00:00-05:00', geocode: { UGC: ['NJZ006'] } });
+      const child = successor(parent, 'child', '2026-12-04T04:00:00-05:00', { sent: '2026-12-04T03:59:00-05:00', geocode: { UGC: ['NJZ104'] } });
       const end = successor(original, 'end', '2026-12-04T04:30:00-05:00', { messageType: 'Cancel', geocode: { UGC: [] } });
+      expect(weatherVerdict(DAY, [original, child, parent], saves).state).toBe('left_out');
       expect(weatherVerdict(DAY, [original, child, parent, end], saves)).toEqual(CLEAR);
+      expect(weatherVerdict(DAY, [end, parent, child, original], saves)).toEqual(CLEAR);
     });
 
     it('a place an Update leaves out ends at the Update time, not a sibling Cancel time', () => {
