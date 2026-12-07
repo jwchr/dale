@@ -426,7 +426,7 @@ export class RawArchive {
       const cost = (item: Pending) => { const kept = this.held.has(item.key) ? 1 : 0; return { a: 1 + kept, b: 2 + kept }; };
       const total = recovering.reduce((t, item) => { const c = cost(item); return { a: t.a + c.a, b: t.b + c.b }; }, { a: 0, b: 0 });
       if (!this.credit(0, total.a, total.b, now)) { this.dropBoards(prepared); return; }
-      await this.checkpoint();
+      await this.checkpoint().catch(error => { this.dropBoards(prepared); throw error; });
       for (const [i, item] of recovering.entries()) {
         try {
           // An original whose upload failed is uploaded again from its kept bytes; a failure keeps it pending.
@@ -460,7 +460,7 @@ export class RawArchive {
         }
       }
     }
-    await this.retryStuck(now);
+    await this.retryStuck(now).catch(error => { this.dropBoards(prepared); throw error; });
     // An hour closes only when nothing from it is pending, including originals received in it this
     // poll before the clock crossed the hour (Neon, #278).
     const closingHours = new Set(Object.keys(this.state.ledgers).filter(h => h < hour(now)
@@ -479,10 +479,10 @@ export class RawArchive {
       ...prepared.map(p => hour(p.item.manifest.receivedAt))]);
     const bytes = prepared.reduce((sum, p) => sum + p.gzip.byteLength + 4096, 0);
     const admitted = prepared.length > 0 && this.credit(bytes, 2 * prepared.length, 2 * prepared.length, now, stillOpen.size * 4096);
+    if (!admitted) this.dropBoards(prepared);
     if (!closing && !admitted) {
       // New originals wait for budget; recovered acknowledgments still need saving.
       if (recovering.length && this.credit(0, 0, 0, now)) await this.checkpoint();
-      this.dropBoards(prepared);
       return;
     }
     if (admitted) {
@@ -509,8 +509,6 @@ export class RawArchive {
       } catch (error) { this.state.failures++; this.noteError('ledger', error, now); }
     }
     if (prepared.length && !admitted) {
-      // Originals not admitted are dropped (the next poll fetches fresh answers), and so are their board rows.
-      this.dropBoards(prepared);
       this.state.reason = this.state.pending.length || this.state.failures > failuresBefore ? 'archive-error' : this.state.reason;
       return;
     }

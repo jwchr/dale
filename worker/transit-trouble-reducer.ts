@@ -147,6 +147,8 @@ export function foldPoll(work: TroubleWork, day: Window, attempt: number, batch?
   const receiptEnd = day.end + LIVE_MAX_AGE_MS;
   if (ghost) {
     const usable = batch && context && foldGhostFixes(batch, ghost.record);
+    if (attempt >= ghost.earlyStart && (batch?.quality.ghostFixesOmitted || batch?.quality.collectorInterruptions !== undefined))
+      work.ghostHasGap = true;
     // Trips whose -10 minute window opens before the Trouble Tracker day need their own gap check there,
     // or a missed early poll could leave a 'complete' rollup (CodeRabbit, #428).
     if (ghost.earlyStart < day.start && attempt >= ghost.earlyStart && !work.ghostEarlyDone) {

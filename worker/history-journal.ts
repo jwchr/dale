@@ -1,5 +1,5 @@
 import { emptyCadenceSummary, recordCadencePoll, publicCadenceSummary, upgradeCadenceSummary, type CadenceSummary, type CadenceClocks } from './cadence-summary';
-import type { NormalizedFeed } from './normalize';
+import { withoutUnmatchedFixes, type NormalizedFeed, type VehiclePresence } from './normalize';
 import { createHistorySelector, type HistoryWatermark } from './history-evidence';
 import type { Dataset } from '../src/domain/types';
 import { LIVE_MAX_AGE_MS, LIVE_SOURCE } from '../src/domain/liveBus';
@@ -208,6 +208,7 @@ export class HistoryJournal {
       const pendingAttribution = test && state.pendingCollectorInterruptions ? attributeInterruptions(state.pendingCollectorInterruptions,test.expiresAt) : undefined;
       const quality = { ...(state.pendingCollectorInterruptions ? {collectorInterruptions:interruptionEvidence(state.pendingCollectorInterruptions)} : {}), source: LIVE_SOURCE, feedState: feed.feed.state, generatedAt: feed.feed.timestamp, diagnostics,
         censusAvailable: feed.presence !== undefined,
+        ghostFixesOmitted: feed.ghostFixesOmitted,
         updateFeedState: updates?.feed.state ?? 'unavailable', updateGeneratedAt: updates?.feed.timestamp,
         duplicates: selected.duplicates, rejected: selected.rejected, conflicts: selected.conflicts, outOfOrder: selected.outOfOrder };
       // Preserve known cancellations/skips and their source clock as context,
@@ -217,14 +218,22 @@ export class HistoryJournal {
         ? updates.updates.filter(u => u.observedAt <= receivedAt && receivedAt - u.observedAt <= LIVE_MAX_AGE_MS)
           .map(u => ({ tripInstanceId: u.tripInstanceId, observedAt: u.observedAt, ...(u.sourceAt !== undefined ? { sourceAt: u.sourceAt } : {}), cancelled: u.cancelled, skippedStops: [...u.skippedStops], ...(this.keepPredictions ? { predictions: u.predictions.map(p => ({ stopIndex: p.stopIndex, at: p.at, observedAt: p.observedAt, kind: p.kind })) } : {}) })) : [];
       let records = selected.records;
-      const census = (feed.presence ?? []).map(p => ({ vehicleId: p.vehicleId, tripId: p.tripId, tripInstanceId: p.tripInstanceId, routeId: p.routeId,
+      const census: VehiclePresence[] = (feed.presence ?? []).map(p => ({ vehicleId: p.vehicleId, tripId: p.tripId, tripInstanceId: p.tripInstanceId, routeId: p.routeId,
         observedAt: p.observedAt, qualification: p.qualification, lat: p.lat, lon: p.lon }));
       state.reason = selected.feedUsable ? 'collecting' : 'feed-gap';
-      let body = JSON.stringify({ v: 1, feedVersion: this.feedVersion, contextKey: this.contextKey, receivedAt, quality, census, tripChanges, records });
+      const payload = { v: 1, feedVersion: this.feedVersion, contextKey: this.contextKey, receivedAt, quality, census, tripChanges, records };
+      let body = JSON.stringify(payload);
+      if (new TextEncoder().encode(body).byteLength > MAX_BATCH_BYTES) {
+        const trimmed = withoutUnmatchedFixes(census);
+        if (trimmed) {
+          quality.ghostFixesOmitted = true;
+          payload.census = trimmed;
+          body = JSON.stringify(payload);
+        }
+      }
       if (this.keepPredictions && new TextEncoder().encode(body).byteLength > MAX_BATCH_BYTES) {
         const withoutPredictions = tripChanges.map(({ predictions: _predictions, ...change }) => change);
-        body = JSON.stringify({ v: 1, feedVersion: this.feedVersion, contextKey: this.contextKey, receivedAt, quality, census,
-          tripChanges: withoutPredictions, omissionReason: 'predictions-payload-limit', records });
+        body = JSON.stringify({ ...payload, tripChanges: withoutPredictions, omissionReason: 'predictions-payload-limit' });
       }
       if (new TextEncoder().encode(body).byteLength > MAX_BATCH_BYTES
         || new TextEncoder().encode(JSON.stringify(selected.watermarks)).byteLength > 256_000) {

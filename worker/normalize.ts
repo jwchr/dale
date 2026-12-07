@@ -8,19 +8,34 @@ type Descriptor = bindings.transit_realtime.ITripDescriptor;
 export interface NormalizedUpdate { tripInstanceId: string; observedAt: number; sourceAt?: number; cancelled: boolean; predictions: LivePrediction[]; skippedStops: number[] }
 export interface FeedDiagnostics { entities: number; knownTrips: number; corridorRoutes: number; missingServiceDates: number; missingObservationTimes: number; trimmedUpdates?: number }
 export interface VehiclePresence { vehicleId: string; tripId?: string; tripInstanceId?: string; routeId?: string; observedAt?: number; lat?: number; lon?: number; qualification: 'unmatched' | 'invalid-position-or-time' | 'unsupported-service' | 'stale' | 'matched' }
-export interface NormalizedFeed { presence?: VehiclePresence[]; unresolvedDateTrips?: string[]; diagnostics?: FeedDiagnostics; feed: LiveFeed; observations: VehicleObservation[]; updates: NormalizedUpdate[] }
+export interface NormalizedFeed { presence?: VehiclePresence[]; ghostFixesOmitted?: true; unresolvedDateTrips?: string[]; diagnostics?: FeedDiagnostics; feed: LiveFeed; observations: VehicleObservation[]; updates: NormalizedUpdate[] }
 const seconds = (v: unknown) => { const n = Number(v), ms = n * 1000; return Number.isSafeInteger(n) && n > 0 && Number.isSafeInteger(ms) && Number.isFinite(new Date(ms).getTime()) ? ms : undefined; };
 /** How far ahead of this Worker's clock an NJ Transit time may be and still count (the rider app allows the same 30 s). */
 export const CLOCK_SKEW_MS = 30_000;
 /** Most a normalized feed may take in the saved Worker state (both feeds share one 2 MB storage value). */
 export const NORMALIZED_MAX_BYTES = 700_000;
 const byteLength = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
+/** Keep the original census evidence when the optional private coordinates would exceed a payload cap. */
+export function withoutUnmatchedFixes(census: VehiclePresence[]): VehiclePresence[] | undefined {
+  if (!census.some(row => row.qualification === 'unmatched' && (row.lat !== undefined || row.lon !== undefined))) return;
+  return census.map(row => {
+    if (row.qualification !== 'unmatched') return row;
+    const { lat: _lat, lon: _lon, ...required } = row;
+    return required;
+  });
+}
 /** Over the limit, a prediction feed keeps the trips whose predictions are nearest to now and says how many it left out,
  *  so more lines on the road never blank every prediction (Dec 3, 2026: 31 lines made the whole feed "invalid").
  *  Cancellations are always kept first. A left-out trip reads as "no current prediction"; vehicles are never trimmed. */
 export function fitSaved(output: NormalizedFeed, now: number): NormalizedFeed | undefined {
   if (byteLength(output) <= NORMALIZED_MAX_BYTES) return output;
-  if (!output.updates.length || output.presence) return;
+  if (output.presence) {
+    const presence = withoutUnmatchedFixes(output.presence);
+    if (!presence) return;
+    const trimmed: NormalizedFeed = { ...output, presence, ghostFixesOmitted: true };
+    return byteLength(trimmed) <= NORMALIZED_MAX_BYTES ? trimmed : undefined;
+  }
+  if (!output.updates.length) return;
   const nearest = (u: NormalizedUpdate) => u.cancelled ? -1 : u.predictions.reduce((best, p) => Math.min(best, Math.abs(p.at - now)), Number.POSITIVE_INFINITY);
   // A trip is kept or left out whole: two reports for one trip stay two (ambiguous), never one that looks certain (Codex #378).
   const groups = new Map<string, NormalizedUpdate[]>();

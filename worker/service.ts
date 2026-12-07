@@ -50,7 +50,7 @@ interface Saved { gateBudget?: RequestBudget; busBudget?: RequestBudget; railGtf
   busDv?: BusDvState; traffic?: TrafficState; weather?: WeatherState; rawArchive?: RawArchiveState; transportVersion?: number; failures?: ConnectionFailures; feedVersion?: string; token?: { value: string; expiresAt: number }; authAt: number; authMints?: number[]; pollAt: number; historyAt?: number;
   dataChecks?: DataCheckState;
   /** Private ghost-bus board index health (failure spans only, no board rows or vehicle ids). */
-  ghostBoardHealth?: BoardIndexHealth;
+  ghostBoardHealth?: BoardIndexHealth & { rawCollector?: true };
   /** The poll whose extra halfway bus positions answer was already tried (Jeff, Nov 27, 2026: "Yes, every 15 s"). */
   midPollAt?: number; vehicles?: SavedFeed; updates?: SavedFeed }
 /** Raw-only bus alerts give up sooner than the live feeds' 15 seconds (Neon Nov26 e, #301 P2). */
@@ -205,13 +205,19 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
             // A reset can happen before refresh persists its cache. The durable
             // attempt reservation remains the conservative shared pace anchor.
             this.saved.pollAt = Math.max(this.saved.pollAt, this.journal.status(clock()).lastAttemptAt ?? 0);
+            this.rawSaving = env.RAW_ARCHIVE === 'enabled';
+            const priorBoardHealth = this.saved.ghostBoardHealth;
             if (env.HISTORY_ARCHIVE && env.HISTORY_COLLECTION === 'enabled') {
               this.archive = new HistoryArchive(ctx.storage as HistoryStorage, this.journal, env.HISTORY_ARCHIVE);
               const reader = env.HISTORY_ARCHIVE as HistoryBucket & Partial<ArchiveReader>;
               if (env.TRANSIT_TROUBLE === 'on' && typeof reader.list === 'function') {
-                if (env.BUSDV_RAW === 'enabled') this.ghostBoard = new GhostBoardStore(ctx.storage as HistoryStorage,
-                  (units, now, keep) => this.journal!.reserveSpareWrites(units, now, keep),
-                  this.saved.ghostBoardHealth ??= { since: clock(), failures: [] });
+                if (this.rawSaving && env.BUSDV_RAW === 'enabled') {
+                  // Older checkpoints could have started the clock with raw collection off.
+                  const health = this.saved.ghostBoardHealth = priorBoardHealth?.rawCollector
+                    ? priorBoardHealth : { since: clock(), failures: [], rawCollector: true };
+                  this.ghostBoard = new GhostBoardStore(ctx.storage as HistoryStorage,
+                    (units, now, keep) => this.journal!.reserveSpareWrites(units, now, keep), health);
+                }
                 const ghost = this.ghostBoard && { ds, board: this.ghostBoard, bucket: env.HISTORY_ARCHIVE, archive: this.archive };
                 this.trouble = new TransitTrouble(ctx.storage as HistoryStorage, this.journal, reader as HistoryBucket & ArchiveReader, ghost);
               }
@@ -223,7 +229,6 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
             // no bus or rail original is saved. Turned off, it still drains: interrupted saves get their
             // manifests and open hourly ledgers close, without saving anything new.
             const rawState = this.saved.rawArchive;
-            this.rawSaving = env.RAW_ARCHIVE === 'enabled';
             const draining = !this.rawSaving && !!rawState && (rawState.pending.length > 0 || Object.keys(rawState.ledgers).length > 0);
             if (this.archive && env.HISTORY_ARCHIVE && (this.rawSaving || draining)) {
               this.saved.rawArchive ??= newRawArchiveState();
@@ -244,6 +249,8 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
             if (env.HISTORY_COLLECTION !== 'enabled' && this.rideWake() === null && env.LIVE_GATES !== 'enabled') {
               if (await ctx.storage.getAlarm() !== null) await ctx.storage.deleteAlarm();
             } else await this.arm();
+            if (this.saved.ghostBoardHealth !== priorBoardHealth) try { await ctx.storage.put('state-v1', this.saved); }
+            catch { /* The next collection checkpoint carries the change. */ }
           } catch { this.collectionError = true; }
         } else if (env.HISTORY_COLLECTION === 'enabled') this.collectionError = true;
         if (env.LIVE_GATES === 'enabled') await this.arm();

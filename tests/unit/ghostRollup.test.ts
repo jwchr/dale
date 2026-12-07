@@ -1,20 +1,22 @@
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { gzipSync } from 'node:zlib';
+import bindings from 'gtfs-realtime-bindings';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { LIVE_SOURCE } from '../../src/domain/liveBus';
+import { LIVE_MAX_AGE_MS, LIVE_SOURCE } from '../../src/domain/liveBus';
 import { busDvBoardSightings } from '../../worker/busdv-archive';
 import { BOARD_KEEP_MS, GhostBoardStore } from '../../worker/ghost-board-store';
 import { appendGhostRuns, ghostBucket, ghostBusId, ghostFixRecorder, ghostSchedule, makeGhostRollup, matchGhostBoards,
   oftenMissing, type GhostBucket, type GhostRollup, type GhostRuns, type GhostTrips } from '../../worker/ghost-rollup';
 import { HistoryArchive, type HistoryBucket } from '../../worker/history-archive';
-import { HistoryJournal, type HistoryStorage } from '../../worker/history-journal';
+import { HistoryJournal, MAX_BATCH_BYTES, type HistoryStorage } from '../../worker/history-journal';
+import { createNormalizer, NORMALIZED_MAX_BYTES } from '../../worker/normalize';
 import { readOwnerRoutes, rollupKey } from '../../worker/owner-routes';
 import { newRawArchiveState, RawArchive } from '../../worker/raw-archive';
 import { createFeedClass, createRouter } from '../../worker/service';
-import { readGhostRuns, TransitTrouble } from '../../worker/transit-trouble';
+import { readGhostRuns, readTrouble, TransitTrouble } from '../../worker/transit-trouble';
 import { METHOD_VERSION } from '../../worker/transit-trouble-summary';
-import { dayWindow, foldPoll, matchContext, newWork, utcDate } from '../../worker/transit-trouble-reducer';
+import { dayWindow, foldPoll, matchContext, newWork, readBatch, utcDate } from '../../worker/transit-trouble-reducer';
 import { batch, date, east, fixture, point, SECRET, service, STOP, TRIP, VEHICLE } from '../helpers/transitTrouble';
 
 const AT = east('08:10:00');
@@ -263,7 +265,7 @@ describe('board rows that are dropped mark the ghost count partial (Neon, #428)'
     const board = new GhostBoardStore(storage, () => true, state), rawState = newRawArchiveState();
     const index = { save: vi.fn((rows: ReturnType<typeof busDvBoardSightings>, now: number) => board.save(rows, now)), failed: vi.fn((at: number) => board.failed(at)) };
     const reserveRaw = vi.fn((..._args: unknown[]): string | undefined => undefined);
-    const start = (raw = rawState) => new RawArchive(raw, { reserveRaw }, r2.bucket, async () => {}, index);
+    const start = (raw = rawState, checkpoint = async () => {}) => new RawArchive(raw, { reserveRaw }, r2.bucket, checkpoint, index);
     return { ...r2, state, rawState, index, start, reserveRaw };
   };
 
@@ -323,6 +325,55 @@ describe('board rows that are dropped mark the ghost count partial (Neon, #428)'
     expect(index.failed.mock.calls).toEqual([[AT + MINUTE]]);
   });
 
+  it('marks a discarded board before the ledger-closing checkpoint can reject', async () => {
+    const { rawState, start, reserveRaw, index, bucket } = setup();
+    await start().capture([bundle(AT)], AT, []);
+    const now = east('09:00:00');
+    rawState.credit.bytes = 4096;
+    reserveRaw.mockImplementation(bytes => Number(bytes) > 0 ? 'free-storage-budget' : undefined);
+    const checkpoint = vi.fn(async () => {
+      expect(index.failed).toHaveBeenCalledWith(now);
+      throw new Error('synthetic checkpoint failure');
+    });
+    bucket.put.mockClear();
+    await expect(start(rawState, checkpoint).capture([bundle(now)], now, [])).rejects.toThrow('synthetic checkpoint failure');
+    expect(rawState.pending).toHaveLength(0);
+    expect(bucket.put).not.toHaveBeenCalled();
+  });
+
+  it('marks a discarded board before the recovery-only checkpoint can reject', async () => {
+    const { rawState, start, reserveRaw, index, bucket } = setup();
+    const put = bucket.put.getMockImplementation()!;
+    bucket.put.mockImplementation(async (...args) => { if (args[0].endsWith('manifest.json')) throw new Error('synthetic manifest failure'); await put(...args); });
+    await start().capture([bundle(AT)], AT, []);
+    expect(rawState.pending).toHaveLength(1);
+    bucket.put.mockImplementation(put);
+    const now = AT + MINUTE;
+    rawState.credit.bytes = 0;
+    reserveRaw.mockImplementation(bytes => Number(bytes) > 0 ? 'free-storage-budget' : undefined);
+    let checkpoints = 0;
+    const checkpoint = async () => {
+      if (++checkpoints === 2) {
+        expect(index.failed).toHaveBeenCalledWith(now);
+        throw new Error('synthetic checkpoint failure');
+      }
+    };
+    await expect(start(rawState, checkpoint).capture([bundle(now)], now, [])).rejects.toThrow('synthetic checkpoint failure');
+    expect(rawState.pending).toHaveLength(0);
+    expect(index.save).toHaveBeenCalledTimes(1);
+  });
+
+  it('marks a board lost when the initial recovery checkpoint aborts capture', async () => {
+    const { rawState, start, index, bucket } = setup();
+    bucket.put.mockRejectedValue(new Error('synthetic R2 outage'));
+    await start().capture([bundle(AT)], AT, []);
+    const now = AT + MINUTE;
+    await expect(start(rawState, async () => { throw new Error('synthetic checkpoint failure'); })
+      .capture([bundle(now)], now, [])).rejects.toThrow('synthetic checkpoint failure');
+    expect(index.failed).toHaveBeenCalledWith(now);
+    expect(rawState.pending).toHaveLength(1);
+  });
+
   it('marks receipts still waiting with board rows when the Worker restarts (CodeRabbit, #428)', async () => {
     const { index, start, rawState, bucket } = setup();
     const put = bucket.put.getMockImplementation()!;
@@ -345,7 +396,7 @@ describe('board rows that are dropped mark the ghost count partial (Neon, #428)'
   });
 });
 
-it('replays archived GPS through the end of an overnight window, then writes once even after a lost put acknowledgement', async () => {
+it('recovers the overnight rollup after a lost put acknowledgement with bytes for just one copy', async () => {
   const at = east('00:20:00', '2026-12-02'), ds = schedule(24 * 3600 + 20 * 60);
   const { storage } = sqlite(), r2 = fakeR2(), { bucket } = r2;
   const journal = new HistoryJournal(storage, ds, ds.meta.feedVersion);
@@ -370,11 +421,19 @@ it('replays archived GPS through the end of an overnight window, then writes onc
   const key = rollupKey(rollupDate);
   const put = bucket.put.getMockImplementation()!;
   bucket.put.mockImplementationOnce(async (...args) => { await put(...args); throw new Error('synthetic lost acknowledgement'); });
+  const expectedTrips = ghostSchedule(ds, date);
+  testFix(expectedTrips, seen, 0.6);
+  matchGhostBoards(expectedTrips, [{ ...aBoard, direction: 1, stop: 'PABT', bus: alternateBus, scheduledAt: at, seenAt: at - MINUTE }]);
+  testFix(expectedTrips, seen, 0, alternateBus, null);
+  const limit = archive.status(nextMorning).rawByteLimit;
+  const oneCopy = encode(makeGhostRollup(rollupDate, expectedTrips, 'partial', 'complete')).byteLength;
+  expect(archive.reserveRaw(limit - oneCopy - 1, 0, 0, 1, nextMorning)).toBeUndefined();
   let now = seen + 3 * MINUTE;
   for (let step = 0; step < 10 && !r2.available.has(key); step++, now += MINUTE) await job.step(now, 5000);
   expect(r2.available.has(key)).toBe(true);
   expect(readGhostRuns(storage)).toBeUndefined();
   expect(job.health(now).reason).toBe('rollup-archive-retry');
+  expect(archive.status(now).reservedBytes).toBe(limit - 1);
   job = start();
   for (let step = 0; step < 4; step++, now += MINUTE) await job.step(now, 5000);
   const rollup = JSON.parse(new TextDecoder().decode(r2.available.get(key))) as GhostRollup;
@@ -382,7 +441,70 @@ it('replays archived GPS through the end of an overnight window, then writes onc
   expect(rollup.trips.map(trip => [trip.key[1], trip.bucket])).toEqual([[0, 'moved'], [1, 'gpsNotMoved']]);
   expect(Object.values(readGhostRuns(storage)!).map(trip => trip.runs)).toEqual([[[rollupDate, false]], [[rollupDate, false]]]);
   expect(bucket.put.mock.calls.map(([key]) => key)).toEqual([key]);
+  expect(archive.status(now).reservedBytes).toBe(limit - 1);
   expect(bucket.list.mock.calls.every(([query]) => query.prefix.startsWith('v1/') && !query.prefix.includes('raw/'))).toBe(true);
+});
+
+it('publishes consecutive public days even when private rollup storage stays full', async () => {
+  const ds = fixture(), { storage } = sqlite(), r2 = fakeR2(), { bucket } = r2;
+  const journal = new HistoryJournal(storage, ds, ds.meta.feedVersion);
+  journal.setEnabled(true, AT);
+  const archive = new HistoryArchive(storage, journal, bucket);
+  const limit = archive.status(AT).rawByteLimit;
+  expect(archive.reserveRaw(limit - 1, 0, 0, 1, AT)).toBeUndefined();
+  const seal = journalContext(ds, r2), nextAfternoon = east('12:00:00', '2026-12-02');
+  seal(AT, batch(ds, AT, [point(AT)]));
+  seal(nextAfternoon, batch(ds, nextAfternoon, [point(nextAfternoon, '20261202'),
+    point(nextAfternoon, '20261202', 'other', alternateBus)]));
+  const board = new GhostBoardStore(storage, () => true, health());
+  const start = () => new TransitTrouble(storage, journal, bucket, { ds, board, archive, bucket });
+  let trouble = start();
+  for (const [morning, report, busesSeen] of [['2026-12-02', rollupDate, 1], ['2026-12-03', '2026-12-02', 2]] as const) {
+    const now = east('00:15:00', morning);
+    for (let step = 0; step < 8; step++) await trouble.step(now + step * MINUTE, 5000);
+    const response = readTrouble(storage);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ latestDay: { date: report, busesSeen } });
+    trouble = start();
+  }
+  expect(bucket.get.mock.calls).toContainEqual([rollupKey(rollupDate)]);
+  expect(bucket.get.mock.calls).toContainEqual([rollupKey('2026-12-02')]);
+  expect(bucket.put).not.toHaveBeenCalled();
+  expect(readGhostRuns(storage)).toBeUndefined();
+  expect(archive.status(nextMorning).reservedBytes).toBe(limit - 1);
+});
+
+it('starts board coverage only during raw collection and resets it after draining', async () => {
+  const ds = schedule(), { storage } = sqlite(), { bucket, available } = fakeR2();
+  const rawArchive = newRawArchiveState();
+  const put = bucket.put.getMockImplementation()!;
+  bucket.put.mockImplementation(async (...args) => { if (args[0].endsWith('manifest.json')) throw new Error('synthetic manifest failure'); await put(...args); });
+  await new RawArchive(rawArchive, { reserveRaw: () => undefined }, bucket, async () => {}).capture([bundle(AT)], AT, []);
+  expect(rawArchive.pending).toHaveLength(1);
+  bucket.put.mockImplementation(put);
+  await storage.put('state-v1', { transportVersion: 2, authAt: AT, pollAt: 0, rawArchive,
+    ghostBoardHealth: { since: AT - 3 * 60 * MINUTE, failures: [], rawCollector: true } });
+  let now = AT;
+  const unexpectedFetch = vi.fn(async () => { throw new Error('unexpected synthetic upstream call'); });
+  const Feed = createFeedClass(ds, unexpectedFetch, () => now);
+  const start = (RAW_ARCHIVE: string) => {
+    const env = { NJT_API_USERNAME: '', NJT_API_PASSWORD: '', HISTORY_COLLECTION: 'enabled', HISTORY_ARCHIVE: bucket,
+      OWNER_HISTORY_SECRET: SECRET, TRANSIT_TROUBLE: 'on', BUSDV_RAW: 'enabled', RAW_ARCHIVE,
+      FEED: { idFromName: () => 'synthetic', get: () => feed } };
+    const feed = new Feed({ storage, blockConcurrencyWhile: fn => fn() }, env);
+    return feed;
+  };
+  const get = async (feed: ReturnType<typeof start>) => (await feed.fetch(new Request('https://worker.invalid/v1/owner/routes?route=166&days=1',
+    { headers: { authorization: `Bearer ${SECRET}` } }))).json();
+  const draining = start('off');
+  expect(await get(draining)).toMatchObject({ boardIndexFailureTrackedSince: null });
+  expect(await storage.get('state-v1')).not.toHaveProperty('ghostBoardHealth');
+  await draining.alarm();
+  expect(available.has(rawArchive.pending[0]!.key + '.manifest.json')).toBe(true);
+  now += 3 * 60 * MINUTE;
+  expect(await get(start('enabled'))).toMatchObject({ boardIndexFailureTrackedSince: now });
+  expect(await get(start('enabled'))).toMatchObject({ boardIndexFailureTrackedSince: now });
+  expect(unexpectedFetch).not.toHaveBeenCalled();
 });
 
 it('serves owner-only directions, named stops, missing days and prior runs within the R2 read cap', async () => {
@@ -552,5 +674,93 @@ describe('CodeRabbit fixes on #428', () => {
     expect(state.failures[0]![0]).toBe(AT - 2 * 60 * MINUTE);
     board.failed(AT + BOARD_KEEP_MS + 2 * 60 * MINUTE);
     expect(state.failures[0]![1]).toBeGreaterThanOrEqual(AT + 2 * 60 * MINUTE);
+  });
+});
+
+describe('CodeRabbit round three on #428', () => {
+  const vehiclePacket = (count: number) => bindings.transit_realtime.FeedMessage.encode({
+    header: { gtfsRealtimeVersion: '2.0', timestamp: AT / 1000 },
+    entity: Array.from({ length: count + 1 }, (_, i) => ({
+      id: `SYNTH_ENTITY_${i}`,
+      vehicle: {
+        trip: { tripId: i ? 'SYNTH_WITHOUT_MATCH' : TRIP, routeId: 'fake-route', startDate: date },
+        vehicle: { id: i ? `SYNTH_UNMATCHED_${'V'.repeat(22)}${String(i).padStart(4, '0')}` : VEHICLE },
+        position: { latitude: 1.23456789, longitude: -2.34567891 },
+        timestamp: AT / 1000,
+      },
+    })),
+  }).finish();
+
+  it('journals a full census and matched evidence when only the ghost coordinates exceed the batch cap', () => {
+    const ds = fixture(), { db, storage } = sqlite();
+    const normalize = createNormalizer(ds), packet = vehiclePacket(3000);
+    const feed = normalize(packet, 'vehicles', AT, true);
+    const bare = normalize(packet, 'vehicles', AT);
+    expect(feed.presence).toHaveLength(3001);
+    expect(feed.presence?.[1]).toHaveProperty('lat');
+    expect(encode(feed.presence).byteLength).toBeGreaterThan(MAX_BATCH_BYTES);
+    expect(encode(bare.presence).byteLength).toBeLessThan(MAX_BATCH_BYTES);
+
+    const journal = new HistoryJournal(storage, ds, ds.meta.feedVersion, true);
+    journal.setEnabled(true, AT);
+    const attempt = journal.beginAttempt(AT)!;
+    const prediction = { stopIndex: 0, at: AT + MINUTE, observedAt: AT, kind: 'departure' as const };
+    journal.complete(attempt, feed, AT, { feed: feed.feed, observations: [],
+      updates: [{ tripInstanceId: instance, observedAt: AT, cancelled: false, skippedStops: [], predictions: [prediction] }] });
+    const body = String(db.prepare('SELECT body FROM dale_history_batches').get()?.body);
+    const archived = JSON.parse(body);
+    expect(encode(archived).byteLength).toBeLessThanOrEqual(MAX_BATCH_BYTES);
+    expect(archived.census).toEqual(bare.presence);
+    expect(archived.records).toEqual([expect.objectContaining({ observation: feed.observations[0] })]);
+    expect(archived.tripChanges[0].predictions).toEqual([prediction]);
+    expect(archived).not.toHaveProperty('omissionReason');
+    expect(archived.quality).toMatchObject({ censusAvailable: true, ghostFixesOmitted: true });
+    const work = newWork(), publicOnly = newWork(), window = dayWindow(date), context = matchContext(ds);
+    const record = vi.fn();
+    const replay = readBatch(archived, attempt);
+    foldPoll(work, window, attempt, replay, context, { record, troubleStart: window.start, earlyStart: window.start });
+    foldPoll(publicOnly, window, attempt, replay, context);
+    expect(record).toHaveBeenCalledWith(feed.observations[0], AT);
+    expect(work).toEqual({ ...publicOnly, ghostHasGap: true });
+  });
+
+  it('keeps live matched observations when only the ghost coordinates exceed the normalized cap', () => {
+    const normalize = createNormalizer(fixture()), packet = vehiclePacket(4000);
+    const bare = normalize(packet, 'vehicles', AT);
+    expect(bare.observations).toEqual([expect.objectContaining({ vehicleId: VEHICLE })]);
+    const enriched = normalize(vehiclePacket(1), 'vehicles', AT, true);
+    const fix = enriched.presence?.[1]!;
+    expect(fix).toHaveProperty('lat');
+    const wouldOverflow = { ...bare, presence: bare.presence?.map(row =>
+      row.qualification === 'unmatched' ? { ...row, lat: fix.lat, lon: fix.lon } : row) };
+    expect(encode(wouldOverflow).byteLength).toBeGreaterThan(NORMALIZED_MAX_BYTES);
+    const trimmed = normalize(packet, 'vehicles', AT, true);
+    expect(trimmed).toEqual({ ...bare, ghostFixesOmitted: true });
+    expect(encode(trimmed).byteLength).toBeLessThanOrEqual(NORMALIZED_MAX_BYTES);
+    expect(normalize(vehiclePacket(4500), 'vehicles', AT, true).feed.state).toBe('invalid');
+  });
+
+  it.each(['early', 'overnight'] as const)('marks a collector interruption in the %s ghost window while keeping fixes', (windowName) => {
+    const ds = schedule(), window = dayWindow(date), context = matchContext(ds);
+    const early = windowName === 'early', earlyStart = window.start - MINUTE;
+    const receiptEnd = window.end + LIVE_MAX_AGE_MS;
+    const first = (early ? earlyStart : receiptEnd) + 5_000;
+    const work = newWork();
+    work.through = receiptEnd;
+    if (!early) work.ghostEarlyDone = true;
+    const record = vi.fn(), ghost = { record, troubleStart: window.start, earlyStart };
+    const usable = (at: number) => batch(ds, at, [], [], { census: [{ ...point(at), ...fix(at, 0.6) }] });
+    const progress = () => early ? work.ghostEarlyThrough : work.ghostThrough;
+    foldPoll(work, window, first, usable(first), context, ghost);
+    expect(work.ghostHasGap).toBeUndefined();
+    expect(progress()).toBe(first);
+    const next = first + 10_000;
+    const interrupted = usable(next);
+    interrupted.quality.collectorInterruptions = { count: 1 };
+    foldPoll(work, window, next, interrupted, context, ghost);
+    expect(progress()).toBe(next);
+    expect(record).toHaveBeenCalledTimes(2);
+    expect(work.ghostHasGap).toBe(true);
+    expect(work.polls).toBe(0);
   });
 });
