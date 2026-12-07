@@ -30,12 +30,19 @@ export class GhostBoardStore {
   get lastFailureAt(): number | undefined { return this.health.failures.at(-1)?.[1]; }
   get trackedSince() { return this.health.since; }
 
-  /** Record that a board bundle could not be indexed, so the day's rollup says its board count may be short. */
-  failed(now: number) {
-    const spans = this.health.failures, last = spans.at(-1);
-    if (last && now >= last[0] && now - last[1] <= FAILURE_MERGE_MS) last[1] = Math.max(last[1], now);
-    else spans.push([now, now]);
-    while (spans.length && spans[0]![1] < now - BOARD_KEEP_MS) spans.shift();
+  /** Record that a board bundle received at `at` could not be indexed, so that day's rollup says its board count
+   *  may be short. `at` is the bundle's receipt time, which can be older than the last span when a delayed save
+   *  fails (Neon, #428), so spans stay sorted and merged. */
+  failed(at: number) {
+    const spans = this.health.failures;
+    spans.push([at, at]);
+    spans.sort((a, b) => a[0] - b[0]);
+    for (let i = spans.length - 1; i > 0; i--) {
+      const before = spans[i - 1]!, span = spans[i]!;
+      if (span[0] - before[1] <= FAILURE_MERGE_MS) { before[1] = Math.max(before[1], span[1]); spans.splice(i, 1); }
+    }
+    const newest = spans.at(-1)![1];
+    while (spans.length && spans[0]![1] < newest - BOARD_KEEP_MS) spans.shift();
     // Over the cap, the two oldest spans merge: wider, never lost.
     while (spans.length > FAILURE_SPANS) spans.splice(0, 2, [spans[0]![0], spans[1]![1]]);
   }

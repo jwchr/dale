@@ -46,7 +46,8 @@ interface Manifest extends Counts {
   filtered?: RegionFilter; label?: string;
 }
 interface Pending { key: string; manifest: Manifest; boardSightings?: BoardSighting[] }
-interface BoardIndex { save(rows: BoardSighting[], now: number): void; failed(now: number): void }
+/** save() returns false when the rows were not indexed. failed() takes the bundle's receipt time. */
+interface BoardIndex { save(rows: BoardSighting[], now: number): boolean; failed(receivedAt: number): void }
 /** A pending original still failing recovery a day after it was received (Neon DEEP Nov 26). */
 const STUCK_MS = 86_400_000, STUCK_KEPT = 64, STUCK_RETRY_MS = 3_600_000, UPLOAD_CONNECTIONS = 4;
 /** Memory kept for the bytes of originals whose upload failed, so later polls can upload them again
@@ -259,8 +260,14 @@ export class RawArchive {
   private indexBoard(item: Pending, now: number) {
     if (!item.boardSightings?.length) return;
     // Index failures never interrupt raw archive receipts. Recovery of an unacknowledged receipt can safely upsert again.
-    try { this.boardIndex?.save(item.boardSightings, now); }
-    catch { this.boardIndex?.failed(now); }
+    try { if (this.boardIndex && !this.boardIndex.save(item.boardSightings, now)) this.boardLost(item.manifest.receivedAt); }
+    catch { this.boardLost(item.manifest.receivedAt); }
+  }
+  /** Board rows that will not be indexed (now, or before the nightly count) mark their receipt time as a failure
+   *  span, so that day's ghost count says partial instead of looking complete (Neon, #428). */
+  private boardLost(receivedAt: number, rows?: { boardSightings?: unknown[]; boardIndexDropped?: true }) {
+    if (rows && !rows.boardSightings?.length && !rows.boardIndexDropped) return;
+    try { this.boardIndex?.failed(receivedAt); } catch { /* health is advisory; raw saving goes on */ }
   }
   private acknowledge(item: Pending, now: number) {
     this.indexBoard(item, now);
@@ -281,7 +288,7 @@ export class RawArchive {
     await this.checkpoint();
     try {
       const object = await bounded(this.bucket.get(item.key)) ?? await this.restore(item);
-      if (!object) this.state.missing++;
+      if (!object) { this.state.missing++; this.boardLost(item.manifest.receivedAt, item); }
       else {
         await this.verifyObject(object, item.manifest.gzipBytes, item.manifest.gzipSHA256);
         await this.put(item.key + '.manifest.json', encode(JSON.stringify(item.manifest)), 'application/json');
@@ -332,8 +339,8 @@ export class RawArchive {
     for (const response of responses) {
       // A label (BUSDV2 mode) makes answers received in the same millisecond distinct responses.
       if (this.state.pending.some(p => p.manifest.feed === response.feed && p.manifest.receivedAt === response.receivedAt && p.manifest.label === response.label)) { response.onAccepted?.(); continue; }
-      if (this.state.pending.filter(p => p.manifest.feed === response.feed).length >= 8) { this.state.missing++; continue; }
-      if (containsSecret(response.sourceBytes ?? response.bytes, secrets)) { this.state.blockedSecrets++; this.state.reason = 'secret-response-rejected'; continue; }
+      if (this.state.pending.filter(p => p.manifest.feed === response.feed).length >= 8) { this.state.missing++; this.boardLost(response.receivedAt, response); continue; }
+      if (containsSecret(response.sourceBytes ?? response.bytes, secrets)) { this.state.blockedSecrets++; this.state.reason = 'secret-response-rejected'; this.boardLost(response.receivedAt, response); continue; }
       try {
         const gzip = new Uint8Array(await new Response(new Blob([response.bytes]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
         const sha256 = await hash(response.bytes), gzipSum = await digest(gzip);
@@ -377,9 +384,9 @@ export class RawArchive {
           if (boardCheckpointBytes + incoming <= BOARD_CHECKPOINT_MAX_BYTES) {
             boardCheckpointBytes += incoming;
             boardSightings = response.boardSightings;
-          } else this.boardIndex.failed(now);
+          } else this.boardLost(response.receivedAt);
         }
-        if (response.boardIndexDropped) this.boardIndex?.failed(now);
+        if (response.boardIndexDropped) this.boardLost(response.receivedAt);
         prepared.push({ gzipSum, item: { key: `raw/v1/${new Date(response.receivedAt).toISOString().slice(0, 10)}/${response.feed}/${response.receivedAt}-${response.label ? `${response.label}-` : ''}${sha256}.${isJson(response.feed) ? 'json' : 'pb'}.gz`, manifest, ...(boardSightings?.length ? { boardSightings } : {}) }, gzip, response });
         if (checks) try {
           const at = response.receivedAt;
@@ -402,7 +409,7 @@ export class RawArchive {
               ? decodeFeed(response.sourceBytes).entities ?? [] : feedInfo.entities);
           }
         } catch { /* Diagnostics never reject an original. */ }
-      } catch (error) { this.state.failures++; this.noteError('prepare', error, now); }
+      } catch (error) { this.state.failures++; this.noteError('prepare', error, now); this.boardLost(response.receivedAt, response); }
     }
     // Recovery runs first and buys no new bytes: each original's manifest was reserved when it
     // was prepared, so a full raw byte budget can never strand a receipt without its manifest.
@@ -418,12 +425,12 @@ export class RawArchive {
         try {
           // An original whose upload failed is uploaded again from its kept bytes; a failure keeps it pending.
           const object = await bounded(this.bucket.get(item.key)) ?? await this.restore(item);
-          if (!object) { this.state.missing++; this.state.pending = this.state.pending.filter(p => p !== item); continue; }
+          if (!object) { this.state.missing++; this.boardLost(item.manifest.receivedAt, item); this.state.pending = this.state.pending.filter(p => p !== item); continue; }
           await this.verifyObject(object, item.manifest.gzipBytes, item.manifest.gzipSHA256);
           await this.put(item.key + '.manifest.json', encode(JSON.stringify(item.manifest)), 'application/json');
           this.acknowledge(item, now); this.release(item.key); this.recovered();
         } catch (error) {
-          this.state.failures++; this.noteError('recover', error, now);
+          this.state.failures++; this.noteError('recover', error, now); this.boardLost(item.manifest.receivedAt, item);
           // The originals not tried give their credit back, so one failure costs one item's credit, not the batch's
           // (Neon Dec03 c on #392). Memory only until the next checkpoint: a restart before it keeps the larger,
           // safe debit. Their kept bytes are unchanged, so cost() still matches what was reserved.
@@ -495,6 +502,8 @@ export class RawArchive {
       } catch (error) { this.state.failures++; this.noteError('ledger', error, now); }
     }
     if (prepared.length && !admitted) {
+      // Originals not admitted are dropped (the next poll fetches fresh answers), and so are their board rows.
+      for (const { item } of prepared) this.boardLost(item.manifest.receivedAt, item);
       this.state.reason = this.state.pending.length || this.state.failures > failuresBefore ? 'archive-error' : this.state.reason;
       return;
     }
@@ -510,7 +519,10 @@ export class RawArchive {
         step = 'manifest';
         await this.put(item.key + '.manifest.json', encode(JSON.stringify(item.manifest)), 'application/json');
         this.acknowledge(item, now);
-      } catch (error) { this.state.failures++; this.noteError(step, error, now); }
+      } catch (error) {
+        // Recovery saves it later, maybe after that night's count, so the count is marked partial now (Neon, #428).
+        this.state.failures++; this.noteError(step, error, now); this.boardLost(item.manifest.receivedAt, item);
+      }
     });
     // A capture that saved nothing new has not shown the budget is back: keep a budget stop, so rail still
     // waits its hour instead of polling every minute while every fetch fails or repeats (Neon Nov24 d, #278).

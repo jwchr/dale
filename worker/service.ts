@@ -229,8 +229,8 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
               this.saved.rawArchive ??= newRawArchiveState();
               this.rawArchive = new RawArchive(this.saved.rawArchive, this.archive, env.HISTORY_ARCHIVE,
                 () => ctx.storage.put('state-v1', this.saved), this.ghostBoard && {
-                  save: (rows, now) => { if (!this.ghostBoard!.save(rows, now)) this.ghostBoard!.failed(now); },
-                  failed: now => { this.ghostBoard!.failed(now); },
+                  save: (rows, now) => this.ghostBoard!.save(rows, now),
+                  failed: receivedAt => { this.ghostBoard!.failed(receivedAt); },
                 });
             }
             if (env.HISTORY_COLLECTION === 'enabled') {

@@ -218,7 +218,7 @@ it('indexes 30 verified bundles as one sighting per route and prunes only older 
   const { db, storage } = sqlite(), { bucket } = fakeR2();
   const reserve = vi.fn(() => true), board = new GhostBoardStore(storage, reserve, health());
   const rawState = newRawArchiveState();
-  const index = { save: (rows: ReturnType<typeof busDvBoardSightings>, now: number) => { board.save(rows, now); }, failed: vi.fn() };
+  const index = { save: (rows: ReturnType<typeof busDvBoardSightings>, now: number) => board.save(rows, now), failed: vi.fn() };
   const archive = new RawArchive(rawState, { reserveRaw: () => undefined }, bucket, async () => {}, index);
   const first = AT - MINUTE;
   expect(bundle(first, null).boardSightings.map(row => [row.route, row.bus, row.direction])).toEqual([['166', '', null], ['165T', '', null]]);
@@ -238,7 +238,7 @@ it('indexes 30 verified bundles as one sighting per route and prunes only older 
 it('waits for raw archive readback and indexes a pending board after restart without changing the bundle', async () => {
   const { db, storage } = sqlite(), { bucket, available } = fakeR2();
   const board = new GhostBoardStore(storage, () => true, health()), rawState = newRawArchiveState();
-  const index = { save: (rows: ReturnType<typeof busDvBoardSightings>, now: number) => { board.save(rows, now); }, failed: vi.fn() };
+  const index = { save: (rows: ReturnType<typeof busDvBoardSightings>, now: number) => board.save(rows, now), failed: vi.fn() };
   const start = (state: typeof rawState) => new RawArchive(state, { reserveRaw: () => undefined }, bucket, async () => {}, index);
   const put = bucket.put.getMockImplementation()!;
   const response = bundle(AT);
@@ -248,11 +248,65 @@ it('waits for raw archive readback and indexes a pending board after restart wit
   });
   await start(rawState).capture([response], AT, []);
   expect(db.prepare("SELECT 1 FROM sqlite_master WHERE name='dale_ghost_board'").get()).toBeUndefined();
+  // Not indexed yet, and maybe not before that night's count: its receipt time is marked (Neon, #428).
+  expect(index.failed.mock.calls).toEqual([[AT]]);
   const original = [...available.values()][0];
   bucket.put.mockImplementation(put);
   await start(structuredClone(rawState)).capture([], AT + MINUTE, []);
   expect(db.prepare('SELECT count(*) AS n FROM dale_ghost_board').get()?.n).toBe(2);
   expect([...available.values()][0]).toBe(original);
+});
+
+describe('board rows that are dropped mark the ghost count partial (Neon, #428)', () => {
+  const setup = () => {
+    const { storage } = sqlite(), r2 = fakeR2(), state = health();
+    const board = new GhostBoardStore(storage, () => true, state), rawState = newRawArchiveState();
+    const index = { save: vi.fn((rows: ReturnType<typeof busDvBoardSightings>, now: number) => board.save(rows, now)), failed: vi.fn((at: number) => board.failed(at)) };
+    const start = (raw = rawState) => new RawArchive(raw, { reserveRaw: () => undefined }, r2.bucket, async () => {}, index);
+    return { ...r2, state, rawState, index, start };
+  };
+
+  it('marks a bundle rejected for a secret, at its receipt time', async () => {
+    const { index, start } = setup();
+    await start().capture([bundle(AT)], AT + MINUTE, ['165T Synthetic']);
+    expect(index.save).not.toHaveBeenCalled();
+    expect(index.failed.mock.calls).toEqual([[AT]]);
+  });
+
+  it('marks a bundle skipped because eight are already waiting', async () => {
+    const { index, start, rawState, bucket } = setup();
+    bucket.put.mockRejectedValue(new Error('synthetic R2 outage'));
+    const archive = start();
+    for (let i = 0; i < 8; i++) await archive.capture([bundle(AT + i * 1000)], AT + i * 1000, []);
+    expect(rawState.pending).toHaveLength(8);
+    index.failed.mockClear();
+    await archive.capture([bundle(AT + 9000)], AT + 9000, []);
+    expect(index.failed.mock.calls.map(([at]) => at)).toContain(AT + 9000);
+  });
+
+  it('marks a pending bundle whose original is gone when recovery finds nothing', async () => {
+    const { index, start, rawState, bucket, available } = setup();
+    const put = bucket.put.getMockImplementation()!;
+    bucket.put.mockImplementation(async (...args) => { if (args[0].endsWith('manifest.json')) throw new Error('synthetic manifest failure'); await put(...args); });
+    await start().capture([bundle(AT)], AT, []);
+    available.clear();
+    bucket.put.mockImplementation(put);
+    index.failed.mockClear();
+    await start(structuredClone(rawState)).capture([], AT + MINUTE, []);
+    expect(index.save).not.toHaveBeenCalled();
+    expect(index.failed.mock.calls).toEqual([[AT]]);
+  });
+
+  it('keeps failure spans sorted and merged when a late failure names an older receipt', () => {
+    const { storage } = sqlite(), state = health(), board = new GhostBoardStore(storage, () => true, state);
+    board.failed(AT + 60 * MINUTE);
+    board.failed(AT);
+    board.failed(AT + 5 * MINUTE);
+    expect(state.failures).toEqual([[AT, AT + 5 * MINUTE], [AT + 60 * MINUTE, AT + 60 * MINUTE]]);
+    board.failed(AT + 55 * MINUTE);
+    expect(state.failures).toEqual([[AT, AT + 5 * MINUTE], [AT + 55 * MINUTE, AT + 60 * MINUTE]]);
+    expect(board.coverage(planned())).toBe('partial');
+  });
 });
 
 it('replays archived GPS through the end of an overnight window, then writes once even after a lost put acknowledgement', async () => {
@@ -410,6 +464,18 @@ describe('CodeRabbit fixes on #428', () => {
     foldPoll(newWork(), window, AT + 30_000, repeated, context, ghost);
     expect(record).toHaveBeenCalledTimes(1);
     expect(ghostBucket(trips[instance]!)).toBe('moved');
+  });
+
+  it('keeps the trip-bearing row when a census repeat has the same bus, time and position (Neon, #428)', () => {
+    const ds = schedule(), trips = ghostSchedule(ds, date), window = dayWindow(date), context = matchContext(ds);
+    const record = vi.fn(ghostFixRecorder(trips));
+    const ghost = { record, troubleStart: window.start, earlyStart: window.start };
+    const matched = { ...point(AT, date, TRIP, VEHICLE), ...fix(AT, 0.6), tripInstanceId: instance };
+    const poll = batch(ds, AT, [], [matched]);
+    poll.census = [{ ...fix(AT, 0.6, VEHICLE, null), qualification: 'unmatched' }];
+    foldPoll(newWork(), window, AT, poll, context, ghost);
+    expect(record).toHaveBeenCalledTimes(1);
+    expect(record.mock.calls[0]![0]).toMatchObject({ tripInstanceId: instance });
   });
 
   it('marks a gap when polls before the Trouble Tracker day are missing or unusable', () => {

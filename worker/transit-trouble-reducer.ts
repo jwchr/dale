@@ -106,16 +106,17 @@ function foldGhostFixes(batch: TroubleBatch, record: RecordGhostFix): boolean {
   if (quality.feedState !== 'ok' || !freshSource(quality.generatedAt, receivedAt)
     || quality.censusAvailable !== true || (batch.omissionReason && batch.omissionReason !== 'predictions-payload-limit')) return false;
   const rows: Row[] = [];
-  for (const value of batch.census ?? []) {
-    const row = object(value);
-    if (row?.qualification === 'matched' || row?.qualification === 'unmatched') rows.push(row);
-  }
   // Deduplicated matched fixes in old and new journals use the source clock, just like the census.
+  // They go first, so an identical census repeat never replaces the row that names the trip (Neon, #428).
   for (const value of batch.records) {
     const row = object(value), observation = object(row?.observation);
     if (row?.source !== LIVE_SOURCE || row.feedVersion !== batch.feedVersion || row.receivedAt !== receivedAt
       || row.generatedAt !== quality.generatedAt || !observation || !fresh(observation.observedAt, receivedAt)) continue;
     rows.push(observation.sourceAt === undefined ? observation : { ...observation, observedAt: observation.sourceAt });
+  }
+  for (const value of batch.census ?? []) {
+    const row = object(value);
+    if (row?.qualification === 'matched' || row?.qualification === 'unmatched') rows.push(row);
   }
   // One bus at one source time with two different positions is not trusted: drop every fix with that key.
   // Identical repeats are recorded once (CodeRabbit, #428).
