@@ -1010,6 +1010,27 @@ describe('Ghost rollup round four', () => {
     expect(h.bucket.put.mock.calls.map(([key]) => key)).toEqual([rollupKey(rollupDate)]);
   });
 
+  it('NEON-u counts pending private ghost work in the scratch budget before a repair starts', async () => {
+    const h = replayHarness();
+    const limit = h.archive.status(AT).rawByteLimit;
+    expect(h.archive.reserveRaw(limit - 1, 0, 0, 1, AT)).toBeUndefined();
+    const trouble = h.start();
+    let now = nextMorning;
+    for (let step = 0; step < 8; step++, now += MINUTE) {
+      await trouble.step(now, 5000);
+      if (h.control().ghostPending) break;
+    }
+    expect(h.control().ghostPending?.rows).toBeGreaterThan(0);
+    // Trailing JSON whitespace keeps the pending work readable while filling the 16 MB scratch budget.
+    h.db.prepare('INSERT INTO dale_trouble_scratch(method,kind,part,body) VALUES(?,?,?,?)').run(METHOD_VERSION, 'ghost-pending', 999, ' '.repeat(16_000_000));
+    h.db.prepare('UPDATE dale_trouble_days SET repair_at=? WHERE method=? AND day=?').run(now, METHOD_VERSION, rollupDate);
+    let at = now + 30_000;
+    for (let step = 0; step < 6 && trouble.health(at).reason !== 'storage-limit'; step++, at += MINUTE) await trouble.step(at, 5000);
+    expect(trouble.health(at).reason).toBe('storage-limit');
+    expect(h.control().job?.repairing).toBe(true);
+    expect(h.control().ghostPending?.date).toBe(date);
+  });
+
   it.each([false, true])('NEON-t holds a repair during transient backoff and permits it when private storage is full (%s)', async full => {
     const h = replayHarness();
     if (full) {

@@ -209,6 +209,15 @@ export class TransitTrouble {
     return rows;
   }
 
+  /** Bytes of private ghost work still waiting in scratch; they share the scratch budget with new work. */
+  private ghostPendingBytes(state: Control) {
+    const pending = state.ghostPending;
+    if (!pending) return 0;
+    const row = this.storage.sql.exec('SELECT COALESCE(SUM(LENGTH(CAST(body AS BLOB))),0) AS n FROM dale_trouble_scratch WHERE method=? AND kind=?',
+      METHOD_VERSION, pending.rows === undefined ? 'work' : 'ghost-pending').toArray()[0];
+    return Number(row?.n ?? 0);
+  }
+
   private separateGhostWork(state: Control, pending: GhostPending) {
     this.storage.sql.exec("UPDATE dale_trouble_scratch SET kind='ghost-pending' WHERE method=? AND kind='work'", METHOD_VERSION);
     pending.rows = state.workRows;
@@ -275,7 +284,7 @@ export class TransitTrouble {
         work.ghost = ghostTrips;
         work.ghostFixes = {};
         const body = JSON.stringify(work), size = bytes(body);
-        if (size + state.carryBytes + (state.ghostRunBytes ?? 0) > TROUBLE_LIMITS.scratch
+        if (size + state.carryBytes + (state.ghostRunBytes ?? 0) + this.ghostPendingBytes(state) > TROUBLE_LIMITS.scratch
           || this.storage.sql.databaseSize + size >= TROUBLE_LIMITS.database) { this.pause('storage-limit', now); return; }
         // The reservation may save the control row, so leave the new cursor out until scratch commits.
         delete state.job;
@@ -369,7 +378,7 @@ export class TransitTrouble {
 
     const body = JSON.stringify(work);
     const size = bytes(body);
-    if (size + state.carryBytes + (state.ghostRunBytes ?? 0) > TROUBLE_LIMITS.scratch || this.storage.sql.databaseSize + size >= TROUBLE_LIMITS.database) {
+    if (size + state.carryBytes + (state.ghostRunBytes ?? 0) + this.ghostPendingBytes(state) > TROUBLE_LIMITS.scratch || this.storage.sql.databaseSize + size >= TROUBLE_LIMITS.database) {
       this.pause('storage-limit', now); return;
     }
     // Keep the old job/cursor in the reservation row until the private scratch and new cursor commit together.
@@ -450,7 +459,8 @@ export class TransitTrouble {
       }
       const runBody = JSON.stringify(checkpoint), runBytes = bytes(runBody);
       const pendingRows = job.rows ?? state.workRows;
-      if (runBytes + state.carryBytes + pendingRows * PART * 3 > TROUBLE_LIMITS.scratch
+      // The pending rows are deleted in the same transaction, so only the new runs record and the carry remain.
+      if (runBytes + state.carryBytes > TROUBLE_LIMITS.scratch
         || this.storage.sql.databaseSize + runBytes >= TROUBLE_LIMITS.database) { this.pause('storage-limit', now); return; }
       const runRows = Math.max(state.ghostRunRows ?? 0, Math.ceil(runBody.length / PART));
       if (!this.reserve(state, now, 2 + runRows + pendingRows)) return;
