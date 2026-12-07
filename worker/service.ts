@@ -30,7 +30,7 @@ import { OwnerHistory, OWNER_HISTORY_PATH, ownerAuthorization, ownerQuery } from
 import { parseEarlierQuery } from '../src/domain/earlierBuses';
 import { ArrivalBackfill, type ArchiveReader } from './arrival-backfill';
 import { TransitTrouble, readGhostRuns, readTrouble, troubleNotReady } from './transit-trouble';
-import { GhostBoardStore } from './ghost-board-store';
+import { GhostBoardStore, type BoardIndexHealth } from './ghost-board-store';
 import { OWNER_ROUTES_PATH, ownerRoutesError, ownerRoutesQuery, privateOwnerHeaders, readOwnerRoutes } from './owner-routes';
 import { TROUBLE_PATH } from './transit-trouble-summary';
 import { parseConfidenceQuery } from '../src/domain/arrivalConfidence';
@@ -49,6 +49,8 @@ interface Saved { gateBudget?: RequestBudget; busBudget?: RequestBudget; railGtf
   /** Private: holds BUSDV2's own token. Never exposed by any endpoint. */
   busDv?: BusDvState; traffic?: TrafficState; weather?: WeatherState; rawArchive?: RawArchiveState; transportVersion?: number; failures?: ConnectionFailures; feedVersion?: string; token?: { value: string; expiresAt: number }; authAt: number; authMints?: number[]; pollAt: number; historyAt?: number;
   dataChecks?: DataCheckState;
+  /** Private ghost-bus board index health (failure spans only, no board rows or vehicle ids). */
+  ghostBoardHealth?: BoardIndexHealth;
   /** The poll whose extra halfway bus positions answer was already tried (Jeff, Nov 27, 2026: "Yes, every 15 s"). */
   midPollAt?: number; vehicles?: SavedFeed; updates?: SavedFeed }
 /** Raw-only bus alerts give up sooner than the live feeds' 15 seconds (Neon Nov26 e, #301 P2). */
@@ -208,11 +210,14 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
               const reader = env.HISTORY_ARCHIVE as HistoryBucket & Partial<ArchiveReader>;
               if (env.TRANSIT_TROUBLE === 'on' && typeof reader.list === 'function') {
                 if (env.BUSDV_RAW === 'enabled') this.ghostBoard = new GhostBoardStore(ctx.storage as HistoryStorage,
-                  (units, now, keep) => this.journal!.reserveSpareWrites(units, now, keep), clock());
+                  (units, now, keep) => this.journal!.reserveSpareWrites(units, now, keep),
+                  this.saved.ghostBoardHealth ??= { since: clock(), failures: [] });
                 const ghost = this.ghostBoard && { ds, board: this.ghostBoard, bucket: env.HISTORY_ARCHIVE, archive: this.archive };
                 this.trouble = new TransitTrouble(ctx.storage as HistoryStorage, this.journal, reader as HistoryBucket & ArchiveReader, ghost);
               }
             }
+            // Board index health means nothing while indexing is off; turned back on, it starts a fresh 'since'.
+            if (!this.ghostBoard) delete this.saved.ghostBoardHealth;
             // Statewide raw saving shares the 39 GB archive guard (D79) with corridor history, behind a
             // corridor reserve (D78), so it is opt-in (Jeff, Nov 24, 2026): until RAW_ARCHIVE is 'enabled',
             // no bus or rail original is saved. Turned off, it still drains: interrupted saves get their
@@ -224,8 +229,8 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
               this.saved.rawArchive ??= newRawArchiveState();
               this.rawArchive = new RawArchive(this.saved.rawArchive, this.archive, env.HISTORY_ARCHIVE,
                 () => ctx.storage.put('state-v1', this.saved), this.ghostBoard && {
-                  save: (rows, now) => { if (!this.ghostBoard!.save(rows, now)) this.ghostBoard!.lastFailureAt = now; },
-                  failed: now => { this.ghostBoard!.lastFailureAt = now; },
+                  save: (rows, now) => { if (!this.ghostBoard!.save(rows, now)) this.ghostBoard!.failed(now); },
+                  failed: now => { this.ghostBoard!.failed(now); },
                 });
             }
             if (env.HISTORY_COLLECTION === 'enabled') {
@@ -340,7 +345,8 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
           try { this.journal?.pruneVerified(clock()); } catch { /* rows stay until proven saved */ }
           // Derived work last, from spare write margin only; it never throws into collection.
           const spare = (units: number, now: number, keep?: number) => this.journal?.reserveSpareWrites(units, now, keep) ?? false;
-          try { this.ghostBoard?.prune(clock()); } catch { if (this.ghostBoard) this.ghostBoard.lastFailureAt = clock(); }
+          // A failed prune loses no sighting, so it does not mark any day partial.
+          try { this.ghostBoard?.prune(clock()); } catch { /* retried next minute */ }
           try { this.earlier?.fold(clock(), spare); } catch { /* independent derived work */ }
           try { this.confidence?.fold(clock(), spare); } catch { /* counted inside */ }
           try { if (this.archive) await this.backfill?.step(clock(), spare); } catch { /* counted inside */ }

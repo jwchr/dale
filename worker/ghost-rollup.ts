@@ -39,8 +39,17 @@ export interface GhostTrip {
 export type GhostTrips = Record<string, GhostTrip>;
 export type GhostCounts = Record<GhostBucket, number> & { scheduled: number };
 export type GhostGroup = GhostCounts & { route: TroubleRoute; direction: 0 | 1 };
-export type GhostRollup = { date: string; gpsCoverage: 'complete' | 'partial' | 'missing'; groups: GhostGroup[];
+export type GhostRollup = { date: string; gpsCoverage: 'complete' | 'partial' | 'missing';
+  /** 'partial' when a board sighting may have been lost (an index failure, or tracking that began too late), so a
+   *  trip in 'neither' may really belong in 'boardNoGps' (CodeRabbit, #428). */
+  boardCoverage: 'complete' | 'partial'; groups: GhostGroup[];
   trips: { key: TripKey; scheduledAt: number; bucket: GhostBucket }[] };
+
+/** Both sides of the private board-number join use the same trimmed ID (CodeRabbit, #428). */
+export function ghostBusId(value: unknown): string | undefined {
+  const id = typeof value === 'string' ? value.trim() : undefined;
+  return validVehicleId(id) && id !== 'EMPTY' ? id : undefined;
+}
 
 export function position(lat: unknown, lon: unknown): Position | undefined {
   if (typeof lat === 'number' && typeof lon === 'number' && Math.abs(lat) <= 90 && Math.abs(lon) <= 180) return { lat, lon };
@@ -125,16 +134,16 @@ export function ghostFixRecorder(trips: GhostTrips) {
     if (!exact && !inWindow) return;
     const km = trip.origin ? distanceM(trip.origin, fix) / 1000 : 0;
     const gps = trip.gps ??= { vehicles: {}, firstFixAt: at, maxKm: km };
-    const vehicle = gps.vehicles[':' + bus] ??= { inWindow, maxKm: km };
-    vehicle.inWindow ||= inWindow;
-    vehicle.maxKm = Math.max(vehicle.maxKm, km);
+    const vehicle = gps.vehicles[':' + bus] ??= { inWindow: false, maxKm: 0 };
+    // Movement counts only inside the -10/+30 minute window, as the plan defines it (CodeRabbit, #428).
+    if (inWindow) { vehicle.inWindow = true; vehicle.maxKm = Math.max(vehicle.maxKm, km); }
     gps.firstFixAt = Math.min(gps.firstFixAt, at);
     gps.maxKm = Math.max(gps.maxKm, km);
   };
   return (row: Record<string, unknown>, received: number) => {
-    const { vehicleId: bus, observedAt: at, tripInstanceId: instance } = row;
+    const { observedAt: at, tripInstanceId: instance } = row, bus = ghostBusId(row.vehicleId);
     const fix = position(row.lat, row.lon);
-    if (!fix || !validVehicleId(bus) || typeof at !== 'number' || !Number.isSafeInteger(at) || at <= 0
+    if (!fix || !bus || typeof at !== 'number' || !Number.isSafeInteger(at) || at <= 0
       || at > received + CLOCK_SKEW_MS || received - at > LIVE_MAX_AGE_MS) return;
     const direct = typeof instance === 'string' ? trips[instance] : undefined;
     const boarded = boardedBuses.get(bus);
@@ -144,7 +153,8 @@ export function ghostFixRecorder(trips: GhostTrips) {
   };
 }
 
-export function makeGhostRollup(date: string, schedule: GhostTrips, gpsCoverage: GhostRollup['gpsCoverage']): GhostRollup {
+export function makeGhostRollup(date: string, schedule: GhostTrips, gpsCoverage: GhostRollup['gpsCoverage'],
+  boardCoverage: GhostRollup['boardCoverage']): GhostRollup {
   const groups: GhostGroup[] = TROUBLE_ROUTES.flatMap(route => ([0, 1] as const).map(direction =>
     ({ route, direction, moved: 0, gpsNotMoved: 0, boardNoGps: 0, neither: 0, scheduled: 0 })));
   const trips = Object.values(schedule).map(trip => {
@@ -155,7 +165,7 @@ export function makeGhostRollup(date: string, schedule: GhostTrips, gpsCoverage:
     group.scheduled++;
     return { key: trip.key, scheduledAt: trip.scheduledAt, bucket };
   });
-  return { date, gpsCoverage, groups, trips };
+  return { date, gpsCoverage, boardCoverage, groups, trips };
 }
 
 export type GhostRuns = Record<string, { key: TripKey; scheduledAt: number; stopNames?: [string, string]; runs: [string, boolean][] }>;

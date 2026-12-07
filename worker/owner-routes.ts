@@ -25,8 +25,9 @@ const stopId = (value: unknown) => typeof value === 'string' && value.length > 0
 const exact = (value: Record<string, unknown>, keys: string[]) => Object.keys(value).length === keys.length && keys.every(k => Object.hasOwn(value, k));
 export function parseGhostRollup(value: unknown, date: string): GhostRollup | undefined {
   const data = object(value), shape = ['route', 'direction', 'scheduled', ...GHOST_BUCKETS];
-  if (!data || !exact(data, ['date', 'gpsCoverage', 'groups', 'trips']) || data.date !== date || !validServiceDate(date.replaceAll('-', ''))
+  if (!data || !exact(data, ['date', 'gpsCoverage', 'boardCoverage', 'groups', 'trips']) || data.date !== date || !validServiceDate(date.replaceAll('-', ''))
     || (data.gpsCoverage !== 'complete' && data.gpsCoverage !== 'partial' && data.gpsCoverage !== 'missing')
+    || (data.boardCoverage !== 'complete' && data.boardCoverage !== 'partial')
     || !Array.isArray(data.groups) || data.groups.length !== 2 * TROUBLE_ROUTES.length || !Array.isArray(data.trips)) return;
   const groups = new Map<string, GhostGroup>();
   for (const item of data.groups) {
@@ -79,11 +80,11 @@ export async function readOwnerRoutes(bucket: Pick<HistoryBucket, 'get'>, ds: Da
     const stops = new Map(ds.stops.map(stop => [stop.id, stop.name]));
     const flags = recentRuns ? oftenMissingRuns(recentRuns, query.route) : oftenMissing(rollups.filter(day => day !== null), query.route);
     return Response.json({ route: query.route, lastBoardIndexFailureAt: boardIndex?.lastFailureAt ?? null,
-      // The failure time lives in memory, so it only covers failures since this Worker instance started.
+      // Failure spans are saved with the Worker's state; indexing began at boardIndexFailureTrackedSince.
       boardIndexFailureTrackedSince: boardIndex?.trackedSince ?? null,
       days: dates.map((date, i) => {
         const day = rollups[i];
-        return day ? { date, status: 'available', gpsCoverage: day.gpsCoverage, directions: day.groups.filter(group => group.route === query.route) }
+        return day ? { date, status: 'available', gpsCoverage: day.gpsCoverage, boardCoverage: day.boardCoverage, directions: day.groups.filter(group => group.route === query.route) }
           : { date, status: 'missing' };
       }),
       oftenMissing: flags.map(({ key, scheduledAt, datesMissed, stopNames }) => ({

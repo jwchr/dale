@@ -1,4 +1,4 @@
-import type { BoardSighting, GhostTrips } from './ghost-rollup';
+import { GHOST_AFTER_MS, type BoardSighting, type GhostRollup, type GhostTrips } from './ghost-rollup';
 import type { HistoryStorage } from './history-journal';
 
 export const BOARD_KEEP_MS = 9 * 86_400_000;
@@ -9,15 +9,44 @@ const MINUTE = 60_000;
 const KEEP_WRITES = 2500;
 const DATABASE_CAP = 450_000_000;
 
+/** Failures within 10 minutes of each other share one span; spans live as long as board rows do, at most 50. */
+const FAILURE_MERGE_MS = 10 * MINUTE;
+const FAILURE_SPANS = 50;
+/** A trip's board row repeats on every poll until it leaves, so only a failure from an hour before the first
+ *  trip to the -10/+30 window's end can lose one. */
+const BOARD_LOOKBACK_MS = 60 * MINUTE;
+
+/** Board index health. It rides in the Worker's saved state, which every poll already writes, so a failure costs
+ *  no extra write and survives a restart (CodeRabbit, #428). since is when indexing began. */
+export interface BoardIndexHealth { since: number; failures: [number, number][] }
+
 /** Private derived evidence. The primary key serves the replay's scheduled-time range query. */
 export class GhostBoardStore {
   private ready = false;
   private nextPrune = 0;
-  /** In memory only, so a failure costs no extra write. trackedSince says how far back lastFailureAt can see. */
-  lastFailureAt?: number;
-  readonly trackedSince: number;
-  constructor(private storage: HistoryStorage, private reserve: (units: number, now: number, keep: number) => boolean, now = Date.now()) {
-    this.trackedSince = now;
+  constructor(private storage: HistoryStorage, private reserve: (units: number, now: number, keep: number) => boolean,
+    private health: BoardIndexHealth) {}
+
+  get lastFailureAt(): number | undefined { return this.health.failures.at(-1)?.[1]; }
+  get trackedSince() { return this.health.since; }
+
+  /** Record that a board bundle could not be indexed, so the day's rollup says its board count may be short. */
+  failed(now: number) {
+    const spans = this.health.failures, last = spans.at(-1);
+    if (last && now >= last[0] && now - last[1] <= FAILURE_MERGE_MS) last[1] = Math.max(last[1], now);
+    else spans.push([now, now]);
+    while (spans.length && spans[0]![1] < now - BOARD_KEEP_MS) spans.shift();
+    // Over the cap, the two oldest spans merge: wider, never lost.
+    while (spans.length > FAILURE_SPANS) spans.splice(0, 2, [spans[0]![0], spans[1]![1]]);
+  }
+
+  /** 'partial' when indexing began too late, or failed, for any of these trips' board rows. */
+  coverage(trips: GhostTrips): GhostRollup['boardCoverage'] {
+    const times = Object.values(trips).map(trip => trip.scheduledAt);
+    if (!times.length) return 'complete';
+    const from = Math.min(...times) - BOARD_LOOKBACK_MS, to = Math.max(...times) + GHOST_AFTER_MS;
+    if (this.health.since > from) return 'partial';
+    return this.health.failures.some(([start, end]) => start <= to && end >= from) ? 'partial' : 'complete';
   }
 
   private exists() {

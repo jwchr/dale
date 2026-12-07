@@ -7,7 +7,7 @@ import { CLOCK_SKEW_MS } from './normalize';
 import { addDays, localHour, parseYmd, weekdayIndex, zonedWallTime } from '../src/domain/time';
 import type { Dataset } from '../src/domain/types';
 
-import { DAY_TYPES, EASTERN, isTroubleRoute, type GhostTrips, type TroubleRoute } from './ghost-rollup';
+import { DAY_TYPES, EASTERN, ghostBusId, isTroubleRoute, position, type GhostTrips, type TroubleRoute } from './ghost-rollup';
 export { DAY_TYPES, EASTERN, isTroubleRoute, TROUBLE_ROUTES } from './ghost-rollup';
 export const MAX_POLL_GAP = 45_000;
 export const DAY_MS = 86_400_000;
@@ -79,6 +79,9 @@ export interface TroubleWork {
   ghost?: GhostTrips;
   ghostThrough?: number;
   ghostHasGap?: boolean;
+  /** Last usable poll in the early ghost window before the Trouble Tracker day starts (CodeRabbit, #428). */
+  ghostEarlyThrough?: number;
+  ghostEarlyDone?: boolean;
 }
 export function newWork(stops: TroubleWork['stops'] = {}, continuitySeeded = false): TroubleWork {
   return { buses: {}, stops, uncertain: {}, peak: 0, polls: 0, usablePolls: 0, gaps: 0, exclusions: 0,
@@ -102,25 +105,55 @@ function foldGhostFixes(batch: TroubleBatch, record: RecordGhostFix): boolean {
   const { quality, receivedAt } = batch;
   if (quality.feedState !== 'ok' || !freshSource(quality.generatedAt, receivedAt)
     || quality.censusAvailable !== true || (batch.omissionReason && batch.omissionReason !== 'predictions-payload-limit')) return false;
+  const rows: Row[] = [];
   for (const value of batch.census ?? []) {
     const row = object(value);
-    if (row?.qualification === 'matched' || row?.qualification === 'unmatched') record(row, receivedAt);
+    if (row?.qualification === 'matched' || row?.qualification === 'unmatched') rows.push(row);
   }
   // Deduplicated matched fixes in old and new journals use the source clock, just like the census.
   for (const value of batch.records) {
     const row = object(value), observation = object(row?.observation);
     if (row?.source !== LIVE_SOURCE || row.feedVersion !== batch.feedVersion || row.receivedAt !== receivedAt
       || row.generatedAt !== quality.generatedAt || !observation || !fresh(observation.observedAt, receivedAt)) continue;
-    record(observation.sourceAt === undefined ? observation : { ...observation, observedAt: observation.sourceAt }, receivedAt);
+    rows.push(observation.sourceAt === undefined ? observation : { ...observation, observedAt: observation.sourceAt });
+  }
+  // One bus at one source time with two different positions is not trusted: drop every fix with that key.
+  // Identical repeats are recorded once (CodeRabbit, #428).
+  const fixKey = (row: Row) => {
+    const bus = ghostBusId(row.vehicleId), fix = position(row.lat, row.lon);
+    return bus && fix && typeof row.observedAt === 'number'
+      ? { key: JSON.stringify([bus, row.observedAt]), at: JSON.stringify([fix.lat, fix.lon]) } : undefined;
+  };
+  const seen = new Map<string, string>(), conflicted = new Set<string>(), recorded = new Set<string>();
+  for (const row of rows) {
+    const fix = fixKey(row);
+    if (!fix) continue;
+    const prior = seen.get(fix.key);
+    if (prior === undefined) seen.set(fix.key, fix.at);
+    else if (prior !== fix.at) conflicted.add(fix.key);
+  }
+  for (const row of rows) {
+    const fix = fixKey(row);
+    if (fix && (conflicted.has(fix.key) || recorded.has(fix.key))) continue;
+    if (fix) recorded.add(fix.key);
+    record(row, receivedAt);
   }
   return true;
 }
 
 export function foldPoll(work: TroubleWork, day: Window, attempt: number, batch?: TroubleBatch, context?: ReturnType<typeof matchContext>,
-  ghost?: { record: RecordGhostFix; troubleStart: number }) {
+  ghost?: { record: RecordGhostFix; troubleStart: number; earlyStart: number }) {
   const receiptEnd = day.end + LIVE_MAX_AGE_MS;
   if (ghost) {
     const usable = batch && context && foldGhostFixes(batch, ghost.record);
+    // Trips whose -10 minute window opens before the Trouble Tracker day need their own gap check there,
+    // or a missed early poll could leave a 'complete' rollup (CodeRabbit, #428).
+    if (ghost.earlyStart < day.start && attempt >= ghost.earlyStart && !work.ghostEarlyDone) {
+      if (attempt - (work.ghostEarlyThrough ?? ghost.earlyStart) > MAX_POLL_GAP) work.ghostHasGap = true;
+      if (attempt >= day.start) work.ghostEarlyDone = true;
+      else if (usable) work.ghostEarlyThrough = attempt;
+      else work.ghostHasGap = true;
+    }
     if (attempt > receiptEnd) {
       if (!usable || attempt - (work.ghostThrough ?? work.through) > MAX_POLL_GAP) work.ghostHasGap = true;
       if (usable) work.ghostThrough = attempt;

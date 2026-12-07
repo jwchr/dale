@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LIVE_SOURCE } from '../../src/domain/liveBus';
 import { busDvBoardSightings } from '../../worker/busdv-archive';
 import { BOARD_KEEP_MS, GhostBoardStore } from '../../worker/ghost-board-store';
-import { appendGhostRuns, ghostBucket, ghostFixRecorder, ghostSchedule, makeGhostRollup, matchGhostBoards,
+import { appendGhostRuns, ghostBucket, ghostBusId, ghostFixRecorder, ghostSchedule, makeGhostRollup, matchGhostBoards,
   oftenMissing, type GhostBucket, type GhostRollup, type GhostRuns, type GhostTrips } from '../../worker/ghost-rollup';
 import { HistoryArchive, type HistoryBucket } from '../../worker/history-archive';
 import { HistoryJournal, type HistoryStorage } from '../../worker/history-journal';
@@ -26,6 +26,7 @@ const nextMorning = east('00:15:00', '2026-12-02');
 const rollupDate = '2026-12-01';
 const secondStop = 'synthetic-end';
 const alternateBus = 'SYNTH_SECOND_NUMBER';
+const health = () => ({ since: 0, failures: [] as [number, number][] });
 const latitudeFor500m = 500 / 6_371_000 * (180 / Math.PI);
 
 function schedule(at = 8 * 3600 + 10 * 60) {
@@ -44,7 +45,7 @@ const testFix = (trips: GhostTrips, at: number, km?: number, bus?: string, insta
 
 function day(n: number, forward: GhostBucket, reverse: GhostBucket = 'neither') {
   const trips = planned();
-  const rollup = makeGhostRollup(`2026-12-${String(n).padStart(2, '0')}`, trips, 'complete');
+  const rollup = makeGhostRollup(`2026-12-${String(n).padStart(2, '0')}`, trips, 'complete', 'complete');
   const buckets = [forward, reverse];
   for (const [i, trip] of rollup.trips.entries()) {
     const bucket = buckets[i]!;
@@ -131,7 +132,7 @@ describe('nightly No GPS detected classification', () => {
     testFix(trips, AT + 1_000, 0.5);
     expect(trip.gps?.maxKm).toBeCloseTo(0.5, 12);
     expect(ghostBucket(trip)).toBe('moved');
-    const result = makeGhostRollup(rollupDate, trips, 'complete');
+    const result = makeGhostRollup(rollupDate, trips, 'complete', 'complete');
     expect(result.groups.find(g => g.route === '166' && g.direction === 0)).toMatchObject({ scheduled: 1, moved: 1 });
     expect(JSON.stringify(result)).not.toContain(VEHICLE);
     expect(JSON.stringify(result)).not.toContain(TRIP);
@@ -150,7 +151,10 @@ describe('nightly No GPS detected classification', () => {
     testFix(trips, AT + 31 * MINUTE, 0.6, VEHICLE, null);
     testFix(trips, AT - 11 * MINUTE, 0.6, alternateBus);
     expect(ghostBucket(trip)).toBe('gpsNotMoved');
+    // An exact trip ID outside the window still does not count as movement (CodeRabbit, #428).
     testFix(trips, AT + 31 * MINUTE, 0.6);
+    expect(ghostBucket(trip)).toBe('gpsNotMoved');
+    testFix(trips, AT + 30 * MINUTE, 0.6);
     expect(ghostBucket(trip)).toBe('moved');
   });
 
@@ -212,7 +216,7 @@ describe('nightly No GPS detected classification', () => {
 
 it('indexes 30 verified bundles as one sighting per route and prunes only older rows', async () => {
   const { db, storage } = sqlite(), { bucket } = fakeR2();
-  const reserve = vi.fn(() => true), board = new GhostBoardStore(storage, reserve);
+  const reserve = vi.fn(() => true), board = new GhostBoardStore(storage, reserve, health());
   const rawState = newRawArchiveState();
   const index = { save: (rows: ReturnType<typeof busDvBoardSightings>, now: number) => { board.save(rows, now); }, failed: vi.fn() };
   const archive = new RawArchive(rawState, { reserveRaw: () => undefined }, bucket, async () => {}, index);
@@ -233,7 +237,7 @@ it('indexes 30 verified bundles as one sighting per route and prunes only older 
 
 it('waits for raw archive readback and indexes a pending board after restart without changing the bundle', async () => {
   const { db, storage } = sqlite(), { bucket, available } = fakeR2();
-  const board = new GhostBoardStore(storage, () => true), rawState = newRawArchiveState();
+  const board = new GhostBoardStore(storage, () => true, health()), rawState = newRawArchiveState();
   const index = { save: (rows: ReturnType<typeof busDvBoardSightings>, now: number) => { board.save(rows, now); }, failed: vi.fn() };
   const start = (state: typeof rawState) => new RawArchive(state, { reserveRaw: () => undefined }, bucket, async () => {}, index);
   const put = bucket.put.getMockImplementation()!;
@@ -257,7 +261,7 @@ it('replays archived GPS through the end of an overnight window, then writes onc
   const journal = new HistoryJournal(storage, ds, ds.meta.feedVersion);
   journal.setEnabled(true, AT);
   const archive = new HistoryArchive(storage, journal, bucket);
-  const board = new GhostBoardStore(storage, (units, now, keep) => journal.reserveSpareWrites(units, now, keep));
+  const board = new GhostBoardStore(storage, (units, now, keep) => journal.reserveSpareWrites(units, now, keep), health());
   board.save([{ ...aBoard, scheduledAt: at, seenAt: at - MINUTE }], at);
   const seal = journalContext(ds, r2);
   const seen = at + 30 * MINUTE;
@@ -343,7 +347,7 @@ it('keeps a synthetic full replay page at one GPS accumulator per scheduled trip
   const ds = schedule(), { storage, db } = sqlite();
   ds.trips = Array.from({ length: 600 }, (_, i) => service(8 * 3600 + 10 * 60 + Math.floor(i / 2) * MINUTE / 1000,
     `Synthetic-${i}`, i % 2 ? 'opposite' : 'pattern'));
-  const reserve = vi.fn(() => true), board = new GhostBoardStore(storage, reserve);
+  const reserve = vi.fn(() => true), board = new GhostBoardStore(storage, reserve, health());
   const trips = ghostSchedule(ds, date), work = newWork();
   const rows = ds.trips.slice(0, 180).map((trip, i) => ({ ...aBoard, stop: i % 2 ? 'PABT' : STOP,
     direction: (i % 2) as 0 | 1, bus: `Synthetic-Bus-${i}`, scheduledAt: trips[`${trip.id}@${date}`]!.scheduledAt }));
@@ -357,7 +361,7 @@ it('keeps a synthetic full replay page at one GPS accumulator per scheduled trip
   expect(db.prepare('SELECT count(*) AS n FROM dale_ghost_board').get()?.n).toBe(180);
   const replayCpuStart = process.cpuUsage();
   matchGhostBoards(trips, board.sightings(trips, AT));
-  const ghost = { record: ghostFixRecorder(trips), troubleStart: dayWindow(date).start - 45 * MINUTE };
+  const ghost = { record: ghostFixRecorder(trips), troubleStart: dayWindow(date).start - 45 * MINUTE, earlyStart: dayWindow(date).start };
   const context = matchContext(ds), window = dayWindow(date);
   for (let i = 0; i < 32; i++) {
     const at = AT + 30_000 * i;
@@ -373,6 +377,69 @@ it('keeps a synthetic full replay page at one GPS accumulator per scheduled trip
   if (process.env.DALE_GHOST_METER === '1') console.info('Synthetic ghost meter', JSON.stringify({
     boardRows: rows.length, reservedBoardWrites: 181, boardCpuMs: (boardCpu.user + boardCpu.system) / 1000,
     replayTrips: 600, polls: 32, fixes: 4800, replayCpuMs: (replayCpu.user + replayCpu.system) / 1000, workBytes,
-    rollupBytes: encode(makeGhostRollup(rollupDate, trips, 'partial')).byteLength,
+    rollupBytes: encode(makeGhostRollup(rollupDate, trips, 'partial', 'complete')).byteLength,
   }));
+});
+
+describe('CodeRabbit fixes on #428', () => {
+  it('trims bus numbers and ignores EMPTY or blank ones', () => {
+    expect([ghostBusId(` ${VEHICLE} `), ghostBusId('EMPTY'), ghostBusId('  '), ghostBusId(7)]).toEqual([VEHICLE, undefined, undefined, undefined]);
+    const trips = planned(), trip = trips[instance]!;
+    matchGhostBoards(trips, [aBoard]);
+    testFix(trips, AT, 0.6, ` ${VEHICLE} `, null);
+    expect(ghostBucket(trip)).toBe('moved');
+  });
+
+  it('drops one bus at one time with two positions, and records identical repeats once', () => {
+    const ds = schedule(), trips = ghostSchedule(ds, date), window = dayWindow(date), context = matchContext(ds);
+    const record = vi.fn(ghostFixRecorder(trips));
+    const ghost = { record, troubleStart: window.start, earlyStart: window.start };
+    const row = (km: number) => ({ ...point(AT, date, TRIP, VEHICLE), ...fix(AT, km) });
+    const conflicting = batch(ds, AT);
+    conflicting.census = [row(0.6), row(0)];
+    foldPoll(newWork(), window, AT, conflicting, context, ghost);
+    expect(record).not.toHaveBeenCalled();
+    expect(trips[instance]!.gps).toBeUndefined();
+    const repeated = batch(ds, AT + 30_000);
+    repeated.census = [row(0.6), row(0.6)];
+    foldPoll(newWork(), window, AT + 30_000, repeated, context, ghost);
+    expect(record).toHaveBeenCalledTimes(1);
+    expect(ghostBucket(trips[instance]!)).toBe('moved');
+  });
+
+  it('marks a gap when polls before the Trouble Tracker day are missing or unusable', () => {
+    const ds = schedule(), window = dayWindow(date), context = matchContext(ds);
+    const run = (times: number[], usable = true) => {
+      const work = newWork(), trips = ghostSchedule(ds, date);
+      const ghost = { record: ghostFixRecorder(trips), troubleStart: window.start, earlyStart: window.start - 15 * MINUTE };
+      for (const at of times) foldPoll(work, window, at, usable ? batch(ds, at) : undefined, context, ghost);
+      return work.ghostHasGap ?? false;
+    };
+    const steady = Array.from({ length: 32 }, (_, i) => window.start - 15 * MINUTE + i * 30_000);
+    expect(run(steady)).toBe(false);
+    expect(run([window.start])).toBe(true);
+    expect(run(steady.filter((_, i) => i !== 10))).toBe(true);
+    expect(run(steady, false)).toBe(true);
+  });
+
+  it('keeps board index failures as merged, pruned, capped spans and reports coverage', () => {
+    const { storage } = sqlite(), state = { since: AT - 3 * 60 * MINUTE, failures: [] as [number, number][] };
+    const board = new GhostBoardStore(storage, () => true, state);
+    const trips = planned();
+    expect(board.coverage({})).toBe('complete');
+    expect(board.coverage(trips)).toBe('complete');
+    board.failed(AT - 2 * 60 * MINUTE);
+    expect(board.coverage(trips)).toBe('complete');
+    board.failed(AT + 5 * MINUTE);
+    board.failed(AT + 14 * MINUTE);
+    expect(state.failures.at(-1)).toEqual([AT + 5 * MINUTE, AT + 14 * MINUTE]);
+    expect(board.lastFailureAt).toBe(AT + 14 * MINUTE);
+    expect(board.coverage(trips)).toBe('partial');
+    expect(new GhostBoardStore(storage, () => true, { since: AT - 30 * MINUTE, failures: [] }).coverage(trips)).toBe('partial');
+    for (let i = 1; i <= 60; i++) board.failed(AT + i * 20 * MINUTE);
+    expect(state.failures).toHaveLength(50);
+    expect(state.failures[0]![0]).toBe(AT - 2 * 60 * MINUTE);
+    board.failed(AT + BOARD_KEEP_MS + 2 * 60 * MINUTE);
+    expect(state.failures[0]![1]).toBeGreaterThanOrEqual(AT + 2 * 60 * MINUTE);
+  });
 });

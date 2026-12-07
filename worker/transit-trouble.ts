@@ -32,6 +32,8 @@ interface Job {
   ghostEnd?: number;
   ghostStart?: number;
   ghostArchived?: boolean;
+  /** Board index health for this day's trips, fixed when the board join is read. */
+  boardCoverage?: 'complete' | 'partial';
   ghostBacklog?: boolean;
 }
 /**
@@ -48,6 +50,9 @@ interface Control {
 }
 const newControl = (day: string, nextDate: string): Control =>
   ({ day, steps: 0, writes: 0, a: 0, b: 0, aggregateBytes: 0, workRows: 0, carryRows: 0, carryBytes: 0, nextDate, reason: 'waiting' });
+/** Earliest ghost-window poll a trip needs: 10 minutes before its scheduled time, less clock skew. */
+const ghostEarlyStart = (trips: GhostTrips, dayStart: number) =>
+  Object.values(trips).reduce((start, trip) => Math.min(start, trip.scheduledAt - GHOST_BEFORE_MS - CLOCK_SKEW_MS), dayStart);
 const nextUtc = (now: number) => Date.parse(nextUtcDay(utcDate(now)) + 'T00:00:00Z');
 const emptyHealth = (reason: Reason) => ({ operation: 'transit-trouble', methodVersion: METHOD_VERSION, reason });
 const count = (v: unknown) => integer(v) && v >= 0 ? v : 0;
@@ -218,6 +223,7 @@ export class TransitTrouble {
           if (now <= job.ghostEnd) { this.retryAt = job.ghostEnd + 1; return; }
           job.partition = utcDate(job.ghostStart);
           matchGhostBoards(trips, this.ghost.board.sightings(trips, now));
+          job.boardCoverage = this.ghost.board.coverage(trips);
         }
       }
       state.job = job;
@@ -279,7 +285,7 @@ export class TransitTrouble {
     state.reason = 'waiting';
     if (!this.reserve(state, now, 3, 1, LISTS_PER_STEP, READS)) return;
     const page = this.archive.page(start, end, deadline);
-    const ghost = work.ghost && { record: ghostFixRecorder(work.ghost), troubleStart };
+    const ghost = work.ghost && { record: ghostFixRecorder(work.ghost), troubleStart, earlyStart: ghostEarlyStart(work.ghost, window.start) };
     let processed = 0;
     try {
       const listing = await page.list(next.partition, next.after);
@@ -334,12 +340,13 @@ export class TransitTrouble {
     if (performance.now() >= deadline || nextUtc(now) - now <= STEP_MS) return;
     const window = dayWindow(job.date);
     let coverage = finishDay(work, job.date, window).coverage.status;
-    const extendedGap = work.ghostHasGap || (job.ghostEnd !== undefined && job.ghostEnd > window.end + LIVE_MAX_AGE_MS
+    const extendedGap = work.ghostHasGap || (ghostEarlyStart(work.ghost!, window.start) < window.start && !work.ghostEarlyDone)
+      || (job.ghostEnd !== undefined && job.ghostEnd > window.end + LIVE_MAX_AGE_MS
       && (work.ghostThrough ?? 0) < job.ghostEnd - MAX_POLL_GAP);
     if (coverage === 'missing' && (work.ghostThrough || Object.values(work.ghost!).some(trip => trip.gps))) coverage = 'partial';
     else if (coverage === 'complete' && (unarchived || job.backlog || job.ghostBacklog || extendedGap)) coverage = 'partial';
     const date = isoDate(job.date);
-    const rollup = makeGhostRollup(date, work.ghost!, coverage);
+    const rollup = makeGhostRollup(date, work.ghost!, coverage, job.boardCoverage ?? 'partial');
     const data = new TextEncoder().encode(JSON.stringify(rollup));
     if (data.byteLength > GHOST_ROLLUP_MAX_BYTES) { this.pause('storage-limit', now); return; }
     // Reserve a conditional create, both reads, the archive byte ledger and the durable completion marker.
