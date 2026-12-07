@@ -47,12 +47,13 @@ export class GhostBoardStore {
     while (spans.length > FAILURE_SPANS) spans.splice(0, 2, [spans[0]![0], spans[1]![1]]);
   }
 
-  /** 'partial' when indexing began too late, or failed, for any of these trips' board rows. */
-  coverage(trips: GhostTrips): GhostRollup['boardCoverage'] {
+  /** 'partial' when indexing began too late, or failed, for any of these trips' board rows, or when a replay
+   *  runs so late that some of those rows (or their failure spans) were already pruned (CodeRabbit, #428). */
+  coverage(trips: GhostTrips, now: number): GhostRollup['boardCoverage'] {
     const times = Object.values(trips).map(trip => trip.scheduledAt);
     if (!times.length) return 'complete';
     const from = Math.min(...times) - BOARD_LOOKBACK_MS, to = Math.max(...times) + GHOST_AFTER_MS;
-    if (this.health.since > from) return 'partial';
+    if (this.health.since > from || from < now - BOARD_KEEP_MS) return 'partial';
     return this.health.failures.some(([start, end]) => start <= to && end >= from) ? 'partial' : 'complete';
   }
 

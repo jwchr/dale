@@ -262,8 +262,9 @@ describe('board rows that are dropped mark the ghost count partial (Neon, #428)'
     const { storage } = sqlite(), r2 = fakeR2(), state = health();
     const board = new GhostBoardStore(storage, () => true, state), rawState = newRawArchiveState();
     const index = { save: vi.fn((rows: ReturnType<typeof busDvBoardSightings>, now: number) => board.save(rows, now)), failed: vi.fn((at: number) => board.failed(at)) };
-    const start = (raw = rawState) => new RawArchive(raw, { reserveRaw: () => undefined }, r2.bucket, async () => {}, index);
-    return { ...r2, state, rawState, index, start };
+    const reserveRaw = vi.fn((..._args: unknown[]): string | undefined => undefined);
+    const start = (raw = rawState) => new RawArchive(raw, { reserveRaw }, r2.bucket, async () => {}, index);
+    return { ...r2, state, rawState, index, start, reserveRaw };
   };
 
   it('marks a bundle rejected for a secret, at its receipt time', async () => {
@@ -291,9 +292,44 @@ describe('board rows that are dropped mark the ghost count partial (Neon, #428)'
     await start().capture([bundle(AT)], AT, []);
     available.clear();
     bucket.put.mockImplementation(put);
+    const restarted = start(structuredClone(rawState));
     index.failed.mockClear();
-    await start(structuredClone(rawState)).capture([], AT + MINUTE, []);
+    await restarted.capture([], AT + MINUTE, []);
     expect(index.save).not.toHaveBeenCalled();
+    expect(index.failed.mock.calls).toEqual([[AT]]);
+  });
+
+  it('marks a bundle the raw byte budget refuses (CodeRabbit, #428)', async () => {
+    const { index, start, reserveRaw } = setup();
+    reserveRaw.mockReturnValue('free-storage-budget');
+    await start().capture([bundle(AT)], AT, []);
+    expect(index.save).not.toHaveBeenCalled();
+    expect(index.failed.mock.calls).toEqual([[AT]]);
+  });
+
+  it('marks a new bundle dropped because recovery credit is refused (CodeRabbit, #428)', async () => {
+    const { index, start, rawState, bucket, reserveRaw } = setup();
+    const put = bucket.put.getMockImplementation()!;
+    bucket.put.mockImplementation(async (...args) => { if (args[0].endsWith('manifest.json')) throw new Error('synthetic manifest failure'); await put(...args); });
+    await start().capture([bundle(AT)], AT, []);
+    bucket.put.mockImplementation(put);
+    const saved = structuredClone(rawState);
+    saved.credit.a = 0; saved.credit.b = 0;
+    reserveRaw.mockReturnValue('free-operation-budget');
+    const restarted = start(saved);
+    index.failed.mockClear();
+    await restarted.capture([bundle(AT + MINUTE)], AT + MINUTE, []);
+    expect(saved.pending).toHaveLength(1);
+    expect(index.failed.mock.calls).toEqual([[AT + MINUTE]]);
+  });
+
+  it('marks receipts still waiting with board rows when the Worker restarts (CodeRabbit, #428)', async () => {
+    const { index, start, rawState, bucket } = setup();
+    const put = bucket.put.getMockImplementation()!;
+    bucket.put.mockImplementation(async (...args) => { if (args[0].endsWith('manifest.json')) throw new Error('synthetic manifest failure'); await put(...args); });
+    await start().capture([bundle(AT)], AT, []);
+    index.failed.mockClear();
+    start(structuredClone(rawState));
     expect(index.failed.mock.calls).toEqual([[AT]]);
   });
 
@@ -305,7 +341,7 @@ describe('board rows that are dropped mark the ghost count partial (Neon, #428)'
     expect(state.failures).toEqual([[AT, AT + 5 * MINUTE], [AT + 60 * MINUTE, AT + 60 * MINUTE]]);
     board.failed(AT + 55 * MINUTE);
     expect(state.failures).toEqual([[AT, AT + 5 * MINUTE], [AT + 55 * MINUTE, AT + 60 * MINUTE]]);
-    expect(board.coverage(planned())).toBe('partial');
+    expect(board.coverage(planned(), AT)).toBe('partial');
   });
 });
 
@@ -497,16 +533,20 @@ describe('CodeRabbit fixes on #428', () => {
     const { storage } = sqlite(), state = { since: AT - 3 * 60 * MINUTE, failures: [] as [number, number][] };
     const board = new GhostBoardStore(storage, () => true, state);
     const trips = planned();
-    expect(board.coverage({})).toBe('complete');
-    expect(board.coverage(trips)).toBe('complete');
+    expect(board.coverage({}, AT)).toBe('complete');
+    expect(board.coverage(trips, AT)).toBe('complete');
+    // A replay later than the 9-day keep has lost some rows, so it is never complete (CodeRabbit, #428).
+    const from = Math.min(...Object.values(trips).map(trip => trip.scheduledAt)) - 60 * MINUTE;
+    expect(board.coverage(trips, from + BOARD_KEEP_MS)).toBe('complete');
+    expect(board.coverage(trips, from + BOARD_KEEP_MS + 1)).toBe('partial');
     board.failed(AT - 2 * 60 * MINUTE);
-    expect(board.coverage(trips)).toBe('complete');
+    expect(board.coverage(trips, AT)).toBe('complete');
     board.failed(AT + 5 * MINUTE);
     board.failed(AT + 14 * MINUTE);
     expect(state.failures.at(-1)).toEqual([AT + 5 * MINUTE, AT + 14 * MINUTE]);
     expect(board.lastFailureAt).toBe(AT + 14 * MINUTE);
-    expect(board.coverage(trips)).toBe('partial');
-    expect(new GhostBoardStore(storage, () => true, { since: AT - 30 * MINUTE, failures: [] }).coverage(trips)).toBe('partial');
+    expect(board.coverage(trips, AT)).toBe('partial');
+    expect(new GhostBoardStore(storage, () => true, { since: AT - 30 * MINUTE, failures: [] }).coverage(trips, AT)).toBe('partial');
     for (let i = 1; i <= 60; i++) board.failed(AT + i * 20 * MINUTE);
     expect(state.failures).toHaveLength(50);
     expect(state.failures[0]![0]).toBe(AT - 2 * 60 * MINUTE);

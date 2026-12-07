@@ -196,7 +196,11 @@ export class RawArchive {
     return { size: entry.gzip.byteLength, arrayBuffer: async () => entry.gzip.slice().buffer };
   }
   constructor(private state: RawArchiveState, private archive: Pick<HistoryArchive, 'reserveRaw'>,
-    private bucket: HistoryBucket, private checkpoint: () => Promise<void>, private boardIndex?: BoardIndex) {}
+    private bucket: HistoryBucket, private checkpoint: () => Promise<void>, private boardIndex?: BoardIndex) {
+    // After a restart, a saved original with board rows may wait many polls for recovery, maybe past that night's
+    // count, so its receipt time is marked now; saving it later still indexes its rows (CodeRabbit, #428).
+    for (const item of [...state.pending, ...state.stuck ?? []]) this.boardLost(item.manifest.receivedAt, item);
+  }
 
   /** `keepBytes` must remain after this use: storage held back so each open hourly ledger can
    *  always be closed, even once the raw byte stop refuses new originals (Neon, #278). */
@@ -265,6 +269,8 @@ export class RawArchive {
   }
   /** Board rows that will not be indexed (now, or before the nightly count) mark their receipt time as a failure
    *  span, so that day's ghost count says partial instead of looking complete (Neon, #428). */
+  /** Every path that drops prepared originals drops their board rows too (CodeRabbit, #428). */
+  private dropBoards(prepared: { item: Pending }[]) { for (const { item } of prepared) this.boardLost(item.manifest.receivedAt, item); }
   private boardLost(receivedAt: number, rows?: { boardSightings?: unknown[]; boardIndexDropped?: true }) {
     if (rows && !rows.boardSightings?.length && !rows.boardIndexDropped) return;
     try { this.boardIndex?.failed(receivedAt); } catch { /* health is advisory; raw saving goes on */ }
@@ -419,7 +425,7 @@ export class RawArchive {
       // whose bytes are kept may also need its own put (A) and readback (B).
       const cost = (item: Pending) => { const kept = this.held.has(item.key) ? 1 : 0; return { a: 1 + kept, b: 2 + kept }; };
       const total = recovering.reduce((t, item) => { const c = cost(item); return { a: t.a + c.a, b: t.b + c.b }; }, { a: 0, b: 0 });
-      if (!this.credit(0, total.a, total.b, now)) return;
+      if (!this.credit(0, total.a, total.b, now)) { this.dropBoards(prepared); return; }
       await this.checkpoint();
       for (const [i, item] of recovering.entries()) {
         try {
@@ -476,6 +482,7 @@ export class RawArchive {
     if (!closing && !admitted) {
       // New originals wait for budget; recovered acknowledgments still need saving.
       if (recovering.length && this.credit(0, 0, 0, now)) await this.checkpoint();
+      this.dropBoards(prepared);
       return;
     }
     if (admitted) {
@@ -503,7 +510,7 @@ export class RawArchive {
     }
     if (prepared.length && !admitted) {
       // Originals not admitted are dropped (the next poll fetches fresh answers), and so are their board rows.
-      for (const { item } of prepared) this.boardLost(item.manifest.receivedAt, item);
+      this.dropBoards(prepared);
       this.state.reason = this.state.pending.length || this.state.failures > failuresBefore ? 'archive-error' : this.state.reason;
       return;
     }

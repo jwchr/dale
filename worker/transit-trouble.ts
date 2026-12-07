@@ -223,7 +223,7 @@ export class TransitTrouble {
           if (now <= job.ghostEnd) { this.retryAt = job.ghostEnd + 1; return; }
           job.partition = utcDate(job.ghostStart);
           matchGhostBoards(trips, this.ghost.board.sightings(trips, now));
-          job.boardCoverage = this.ghost.board.coverage(trips);
+          job.boardCoverage = this.ghost.board.coverage(trips, now);
         }
       }
       state.job = job;
