@@ -81,7 +81,8 @@ export function ghostSchedule(ds: Dataset, date: string): GhostTrips {
     if (first.terminal === 'PABT') boardStops.push('PABT');
     result[tripInstanceId(trip.id, date)] = {
       key: [route, pattern.directionId, first.id, last.id, serviceTime, holiday ? 'holiday' : dayTypeOf(calendar, date)],
-      scheduledAt, endsAt: scheduledAt + (lastSeconds - seconds) * 1000, origin: position(first.lat, first.lon),
+      scheduledAt, endsAt: base === 'gtfs' ? midnight + lastSeconds * 1000 : serviceTimeToInstant(date, lastSeconds, EASTERN, base),
+      origin: position(first.lat, first.lon),
       stopNames: [first.name, last.name], boardStops, boardBuses: [], onBoard: false,
     };
   }
@@ -128,15 +129,13 @@ export function ghostFixRecorder(trips: GhostTrips) {
       else boardedBuses.set(bus, [trip]);
     }
   }
-  const record = (trip: GhostTrip, bus: string, at: number, fix: Position, exact: boolean) => {
-    const inWindow = at >= trip.scheduledAt - GHOST_BEFORE_MS && at <= trip.scheduledAt + GHOST_AFTER_MS;
-    // A board number alone cannot tie out-of-window positions to this run. An exact trip ID can.
-    if (!exact && !inWindow) return;
+  const inWindow = (trip: GhostTrip, at: number) => at >= trip.scheduledAt - GHOST_BEFORE_MS && at <= trip.scheduledAt + GHOST_AFTER_MS;
+  const record = (trip: GhostTrip, bus: string, at: number, fix: Position) => {
     const km = trip.origin ? distanceM(trip.origin, fix) / 1000 : 0;
     const gps = trip.gps ??= { vehicles: {}, firstFixAt: at, maxKm: km };
     const vehicle = gps.vehicles[':' + bus] ??= { inWindow: false, maxKm: 0 };
     // Movement counts only inside the -10/+30 minute window, as the plan defines it (CodeRabbit, #428).
-    if (inWindow) { vehicle.inWindow = true; vehicle.maxKm = Math.max(vehicle.maxKm, km); }
+    if (inWindow(trip, at)) { vehicle.inWindow = true; vehicle.maxKm = Math.max(vehicle.maxKm, km); }
     gps.firstFixAt = Math.min(gps.firstFixAt, at);
     gps.maxKm = Math.max(gps.maxKm, km);
   };
@@ -147,9 +146,12 @@ export function ghostFixRecorder(trips: GhostTrips) {
       || at > received + CLOCK_SKEW_MS || received - at > LIVE_MAX_AGE_MS) return;
     if (typeof instance === 'string' && instance) {
       const direct = Object.hasOwn(trips, instance) ? trips[instance] : undefined;
-      if (direct) record(direct, bus, at, fix, true);
+      if (direct) record(direct, bus, at, fix);
     } else {
-      for (const trip of boardedBuses.get(bus) ?? []) record(trip, bus, at, fix, false);
+      // A board number alone identifies a run only when exactly one window contains the fix.
+      const [trip, other] = (boardedBuses.get(bus) ?? []).filter(candidate => inWindow(candidate, at));
+      if (other) return false;
+      if (trip) record(trip, bus, at, fix);
     }
   };
 }

@@ -50,7 +50,7 @@ export const replayPreroll = (cold: boolean) => cold ? COLD_PREROLL : PREROLL;
 interface Control {
   day: string; steps: number; ghostSteps?: number; writes: number; a: number; b: number;
   aggregateBytes: number; ghostRunRows?: number; ghostRunBytes?: number; workRows: number; carryRows: number; carryBytes: number; carryDate?: string;
-  nextDate: string; lastRepairOn?: string; job?: Job; ghostPending?: GhostPending;
+  nextDate: string; lastRepairOn?: string; job?: Job; ghostPending?: GhostPending; ghostSkippedDays?: string[];
   reason: Reason; lastAttemptAt?: number; lastSuccessAt?: number; latest?: DayReport['coverage'];
 }
 const newControl = (day: string, nextDate: string): Control =>
@@ -98,6 +98,16 @@ export function readGhostRuns(storage: HistoryStorage) {
   return ghostRunsCheckpoint(storage);
 }
 
+function readControl(storage: HistoryStorage): Control | undefined {
+  const row = storage.sql.exec('SELECT body FROM dale_trouble_control WHERE method=?', METHOD_VERSION).toArray()[0];
+  return row ? JSON.parse(String(row.body)) as Control : undefined;
+}
+
+export function readGhostSkippedDays(storage: HistoryStorage) {
+  if (!storage.sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='dale_trouble_control'").toArray().length) return;
+  return readControl(storage)?.ghostSkippedDays;
+}
+
 interface GhostJobInputs {
   ds: Dataset; board: GhostBoardStore; bucket: HistoryBucket; archive: HistoryArchive;
 }
@@ -126,8 +136,7 @@ export class TransitTrouble {
   }
 
   private read(): Control | undefined {
-    const row = this.storage.sql.exec('SELECT body FROM dale_trouble_control WHERE method=?', METHOD_VERSION).toArray()[0];
-    return row ? JSON.parse(String(row.body)) as Control : undefined;
+    return readControl(this.storage);
   }
 
   private save(state: Control) {
@@ -534,6 +543,9 @@ export class TransitTrouble {
         }
         if (job.repairing) state.lastRepairOn = localYmd(now, EASTERN);
         else {
+          // Keep missed private days visible for the owner's 14-day window without queuing more replay work.
+          if (this.ghost && !ghostPending && state.ghostPending)
+            state.ghostSkippedDays = [...(state.ghostSkippedDays ?? []).slice(-13), report.date];
           state.carryRows = this.writeScratch('carry', carry, state.carryRows);
           state.carryBytes = carryBytes;
           state.carryDate = job.date;

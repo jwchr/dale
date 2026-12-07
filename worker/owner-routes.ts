@@ -69,7 +69,7 @@ export async function readGhostRollup(bucket: Pick<HistoryBucket, 'get'>, date: 
 }
 
 export async function readOwnerRoutes(bucket: Pick<HistoryBucket, 'get'>, ds: Dataset, query: OwnerRoutesQuery, now: number,
-  boardIndex?: { lastFailureAt?: number; trackedSince: number }, checkpoint?: GhostRunsCheckpoint) {
+  boardIndex?: { lastFailureAt?: number; trackedSince: number }, checkpoint?: GhostRunsCheckpoint, skippedDays?: readonly string[]) {
   const today = localYmd(now, EASTERN);
   const dates = Array.from({ length: query.days }, (_, i) => isoDate(addDays(today, -1 - i)));
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -91,7 +91,7 @@ export async function readOwnerRoutes(bucket: Pick<HistoryBucket, 'get'>, ds: Da
       days: dates.map((date, i) => {
         const day = rollups[i];
         return day ? { date, status: 'available', gpsCoverage: day.gpsCoverage, boardCoverage: day.boardCoverage, directions: day.groups.filter(group => group.route === query.route) }
-          : { date, status: 'missing' };
+          : { date, status: 'missing', ...(skippedDays?.includes(date) ? { reason: 'prior-rollup-pending' } : {}) };
       }),
       oftenMissing: flags.map(({ key, scheduledAt, datesMissed, stopNames }) => ({
         route: key[0], direction: key[1], firstStop: stops.get(key[2]) ?? stopNames?.[0] ?? null, lastStop: stops.get(key[3]) ?? stopNames?.[1] ?? null,

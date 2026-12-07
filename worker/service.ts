@@ -29,7 +29,7 @@ import { EarlierBuses } from './earlier-buses';
 import { OwnerHistory, OWNER_HISTORY_PATH, ownerAuthorization, ownerQuery } from './owner-history';
 import { parseEarlierQuery } from '../src/domain/earlierBuses';
 import { ArrivalBackfill, type ArchiveReader } from './arrival-backfill';
-import { TransitTrouble, readGhostRuns, readTrouble, troubleNotReady } from './transit-trouble';
+import { TransitTrouble, readGhostRuns, readGhostSkippedDays, readTrouble, troubleNotReady } from './transit-trouble';
 import { GhostBoardStore, type BoardIndexHealth } from './ghost-board-store';
 import { OWNER_ROUTES_PATH, ownerRoutesError, ownerRoutesQuery, privateOwnerHeaders, readOwnerRoutes } from './owner-routes';
 import { TROUBLE_PATH } from './transit-trouble-summary';
@@ -217,6 +217,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
                     ? priorBoardHealth : { since: clock(), failures: [], rawCollector: true };
                   this.ghostBoard = new GhostBoardStore(ctx.storage as HistoryStorage,
                     (units, now, keep) => this.journal!.reserveSpareWrites(units, now, keep), health);
+                  this.recoverBusDvPoll();
                 }
                 const ghost = this.ghostBoard && { ds, board: this.ghostBoard, bucket: env.HISTORY_ARCHIVE, archive: this.archive };
                 this.trouble = new TransitTrouble(ctx.storage as HistoryStorage, this.journal, reader as HistoryBucket & ArchiveReader, ghost);
@@ -549,7 +550,20 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       this.saved.vehicles = keepFresh(this.saved.vehicles, feeds.vehicles, now);
       this.saved.updates = keepFresh(this.saved.updates, feeds.updates, now);
     }
+    private boardGap(at: number) {
+      try { this.ghostBoard?.failed(at); } catch { /* Private index health never interrupts raw collection. */ }
+    }
+    private recoverBusDvPoll() {
+      const state = this.saved.busDv, pending = state?.pending;
+      if (!state || pending === undefined) return;
+      // A reserved poll is spent even if the Worker stopped before collecting it. The next state save persists
+      // the gap and removes the marker together, leaving the reserved requests and cursor alone.
+      const at = typeof pending === 'number' ? state.lastPollAt ?? this.saved.pollAt : pending?.board ? pending.at : undefined;
+      if (at !== undefined && Number.isFinite(at) && at > 0) this.boardGap(at);
+      delete state.pending;
+    }
     private async refresh(): Promise<BusFeeds> {
+      this.recoverBusDvPoll();
       const now = clock(); this.saved.pollAt = now;
       // Only a switched-on archive saves or counts new responses; a draining one just finishes old work.
       const saving = this.rawSaving ? this.rawArchive : undefined;
@@ -570,10 +584,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       const busDvDue = rawOpen && this.env.BUSDV_RAW === 'enabled';
       const busDv = busDvDue ? new BusDvArchive(this.saved.busDv ??= newBusDvState(), this.env, fetchImpl, clock, undefined, !!this.ghostBoard) : undefined;
       const busDvPlan = busDv?.prepare(now);
-      const boardGap = (at: number) => {
-        try { this.ghostBoard?.failed(at); } catch { /* Private index health never interrupts raw collection. */ }
-      };
-      if (!busDvDue || busDvPlan === 'request-ceiling' || (typeof busDvPlan === 'object' && busDvPlan.refusal)) boardGap(now);
+      if (!busDvDue || busDvPlan === 'request-ceiling' || (typeof busDvPlan === 'object' && busDvPlan.refusal)) this.boardGap(now);
       if (busDvPlan === 'request-ceiling') recordFailure('busdv-poll', 'request-ceiling', now);
       // Port Authority crossings and 511NJ incidents: once a minute, under the same raw guards.
       const trafficDue = rawOpen && this.env.TRAFFIC_RAW === 'enabled';
@@ -677,9 +688,9 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       const railDataWork = railData && typeof railDataPlan === 'object' ? railData.collect(railDataPlan).catch(() => undefined) : undefined;
       const busDvWork = busDv && typeof busDvPlan === 'object' ? busDv.collect(busDvPlan).then(result => {
         if (busDvPlan.requests.some(request => request.method === 'getBusDV')
-          && !result.responses.some(response => response.feed === 'busdv-poll')) boardGap(now);
+          && !result.responses.some(response => response.feed === 'busdv-poll')) this.boardGap(now);
         return result;
-      }, () => { boardGap(now); return undefined; }) : undefined;
+      }, () => { this.boardGap(now); return undefined; }) : undefined;
       if (rail && railPlan) {
         try {
           const result = await rail.collect(railPlan);
@@ -707,7 +718,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
             if (feed === 'busdv-getVehicleLocations' && mode) stream = `busdv-poll/getVehicleLocations:${mode}`;
             if (feed === 'busdv-getLocations' && mode) stream = `busdv-getLocations:${mode}`;
             if (feed === 'busdv-getBusRoutes' && mode) stream = `busdv-getBusRoutes:${mode}`;
-            if (feed === 'busdv-getBusDV') { stream = 'busdv-poll/getBusDV'; boardGap(at); }
+            if (feed === 'busdv-getBusDV') { stream = 'busdv-poll/getBusDV'; this.boardGap(at); }
             if (feed === 'busdv-getTripStops') stream = 'busdv-poll/getTripStops';
             if (feed === 'raildata-getVehicleData' || feed === 'raildata-getTrainSchedule' || feed === 'raildata-getStationMSG')
               stream = `raildata-poll/${feed.slice('raildata-'.length)}`;
@@ -763,7 +774,8 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         try {
           if (!new OwnerHistory(this.ctx.storage as HistoryStorage).reserve(0, query.days, now,
             (units, at) => journal.reserveReadWrites(units, at, 2500))) return ownerRoutesError('archive-budget', 503);
-          return await readOwnerRoutes(bucket, ds, query, now, this.ghostBoard, readGhostRuns(this.ctx.storage as HistoryStorage));
+          const storage = this.ctx.storage as HistoryStorage;
+          return await readOwnerRoutes(bucket, ds, query, now, this.ghostBoard, readGhostRuns(storage), readGhostSkippedDays(storage));
         } catch { return ownerRoutesError('rollup-unavailable', 503); }
       }
       if (url.pathname === OWNER_HISTORY_PATH) {

@@ -222,7 +222,8 @@ export class HistoryJournal {
       const census: VehiclePresence[] = (feed.presence ?? []).map(p => ({ vehicleId: p.vehicleId, tripId: p.tripId, tripInstanceId: p.tripInstanceId, routeId: p.routeId,
         observedAt: p.observedAt, qualification: p.qualification, lat: p.lat, lon: p.lon }));
       state.reason = selected.feedUsable ? 'collecting' : 'feed-gap';
-      const payload = { v: 1, feedVersion: this.feedVersion, contextKey: this.contextKey, receivedAt, quality, census, tripChanges, records: selected.records };
+      const payload = { v: 1, feedVersion: this.feedVersion, contextKey: this.contextKey, receivedAt, quality, census, tripChanges, records: selected.records,
+        ghostConflicts: selected.conflicts ? selected.ghostConflicts : undefined };
       const encoder = new TextEncoder();
       const overLimit = (body: string) => encoder.encode(body).byteLength > MAX_BATCH_BYTES;
       let omitted = ghostFixesOmitted;
@@ -233,6 +234,11 @@ export class HistoryJournal {
           : body;
       };
       let body = encode();
+      // Conflict markers are private replay evidence. At the cap, the census and conflict count still give replay a conservative fallback.
+      if (payload.ghostConflicts && overLimit(body)) {
+        payload.ghostConflicts = undefined;
+        body = encode();
+      }
       if (overLimit(body)) {
         const trimmed = withoutUnmatchedFixes(census);
         if (trimmed) {

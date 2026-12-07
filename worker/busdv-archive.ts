@@ -65,7 +65,7 @@ export interface BusDvState {
   lastPollAt?: number; boardFraction: number; mints: number[]; pauseUntil?: number;
   /** Private caller checkpoint only. Never pass this state to the raw archive or a public endpoint. */
   token?: { value: string; mintedAt: number };
-  sequence: number; pending?: number; reason?: string;
+  sequence: number; pending?: number | { id: number; at: number; board?: true }; reason?: string;
   /** Aggregate counts only (no vehicle IDs or exact positions), safe for the public status page. */
   coverage?: Partial<Record<Mode, BusDvCoverage>>;
   /** Route 165 trips seen on boards and waiting for their stop list; `seen` keeps each trip to one ask a day. */
@@ -397,7 +397,9 @@ export class BusDvArchive {
     if (!Number.isFinite(now) || now < 0 || now < (s.lastPollAt ?? -Infinity) || this.collecting) return;
     const refusal = (code: BusDvFailureCode): BusDvPlan => {
       s.reason = code;
-      return { id: s.pending = ++s.sequence, at: now, mint: false, requests: [], refusal: code };
+      const id = ++s.sequence;
+      s.pending = { id, at: now };
+      return { id, at: now, mint: false, requests: [], refusal: code };
     };
     if (now < (s.pauseUntil ?? 0)) return refusal('rate-limited');
     if (!this.credentials.NJT_API_USERNAME?.trim() || !this.credentials.NJT_API_PASSWORD?.trim()) return refusal('configuration-missing');
@@ -492,7 +494,9 @@ export class BusDvArchive {
     s.railTurn = ((s.railTurn ?? 0) + 1) % railModes.length;
     if (mint) s.mints.push(now);
     for (const r of requests) if (r.method === 'getLocations' || r.method === 'getBusRoutes') s.tried[`${r.method}:${r.mode!}`] = now;
-    return { id: s.pending = ++s.sequence, at: now, mint, requests, ...(retrySpare ? { retrySpare: true } : {}) };
+    const id = ++s.sequence;
+    s.pending = { id, at: now, ...(boardsAsked ? { board: true } : {}) };
+    return { id, at: now, mint, requests, ...(retrySpare ? { retrySpare: true } : {}) };
   }
 
   /** New route 165 trips wait for a stop list ask; one already asked today, or a full queue, adds nothing. */
@@ -517,7 +521,7 @@ export class BusDvArchive {
       if (updateState && code === 'access-denied') delete s.token;
       if (updateState && code === 'rate-limited') s.pauseUntil = Math.max(s.pauseUntil ?? 0, this.clock() + HOUR);
     };
-    if (s.pending !== plan.id || this.collecting) { fail(undefined, 'invalid-response'); return finish(); }
+    if (typeof s.pending !== 'object' || s.pending?.id !== plan.id || this.collecting) { fail(undefined, 'invalid-response'); return finish(); }
     delete s.pending;
     if (plan.refusal) { fail(undefined, plan.refusal, false); return finish(); }
     if (this.clock() < (s.pauseUntil ?? 0)) { fail(undefined, 'rate-limited', false); return finish(); }

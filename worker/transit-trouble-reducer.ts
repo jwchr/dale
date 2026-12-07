@@ -39,7 +39,7 @@ const busKey = (vehicle: string) => ':' + vehicle;
 
 export interface TroubleBatch {
   feedVersion: string; contextKey: string; receivedAt: number;
-  quality: Row; census?: unknown[]; records: unknown[]; omissionReason?: string;
+  quality: Row; census?: unknown[]; records: unknown[]; omissionReason?: string; ghostConflicts?: unknown[];
 }
 export function readBatch(value: unknown, attempt: number): TroubleBatch | undefined {
   const b = object(value), quality = object(b?.quality);
@@ -50,7 +50,8 @@ export function readBatch(value: unknown, attempt: number): TroubleBatch | undef
   const censusQuality = quality.censusAvailable === CENSUS_WITH_GHOST_OMISSION
     ? { ...quality, censusAvailable: true, ghostFixesOmitted: true } : quality;
   return { feedVersion: b.feedVersion, contextKey: b.contextKey, receivedAt: b.receivedAt, quality: censusQuality,
-    census: b.census, records: b.records, omissionReason: b.omissionReason };
+    census: b.census, records: b.records, omissionReason: b.omissionReason,
+    ...(Array.isArray(b.ghostConflicts) ? { ghostConflicts: b.ghostConflicts } : {}) };
 }
 
 interface Match {
@@ -105,7 +106,7 @@ function qualified(row: Row, receivedAt: number, context: ReturnType<typeof matc
 }
 const reportKey = (p: Presence) => JSON.stringify([p.bus, p.instance, p.at]);
 
-type RecordGhostFix = (row: Row, receivedAt: number) => void;
+type RecordGhostFix = (row: Row, receivedAt: number) => false | void;
 type PendingGhostFix = { lat: number; lon: number; tripInstanceId?: string; receivedAt: number };
 
 export function flushGhostFixes(work: TroubleWork, record: RecordGhostFix, before = Infinity) {
@@ -113,7 +114,8 @@ export function flushGhostFixes(work: TroubleWork, record: RecordGhostFix, befor
     const observedAt = Number(time);
     if (observedAt >= before) continue;
     for (const [bus, fix] of Object.entries(fixes)) {
-      if (fix) record({ vehicleId: bus.slice(1), observedAt, lat: fix.lat, lon: fix.lon, tripInstanceId: fix.tripInstanceId }, fix.receivedAt);
+      if (fix && record({ vehicleId: bus.slice(1), observedAt, lat: fix.lat, lon: fix.lon, tripInstanceId: fix.tripInstanceId }, fix.receivedAt) === false)
+        work.ghostHasGap = true;
     }
     delete work.ghostFixes![time];
   }
@@ -122,8 +124,21 @@ export function flushGhostFixes(work: TroubleWork, record: RecordGhostFix, befor
 function foldGhostFixes(work: TroubleWork, batch: TroubleBatch): boolean {
   const { quality, receivedAt } = batch;
   if (quality.feedState !== 'ok' || !freshSource(quality.generatedAt, receivedAt)
-    || quality.censusAvailable !== true || !batch.census
-    || (batch.omissionReason && batch.omissionReason !== 'predictions-payload-limit')) return false;
+    || quality.censusAvailable !== true || !batch.census) return false;
+  const pending = work.ghostFixes ??= {};
+  if (integer(quality.conflicts) && quality.conflicts > 0) {
+    // Older and capped batches only identify the possible conflicts through matched census clocks.
+    const conflicts = batch.ghostConflicts ?? batch.census.flatMap(value => {
+      const row = object(value);
+      return row?.qualification === 'matched' ? [[row.vehicleId, row.observedAt]] : [];
+    });
+    for (const value of conflicts) {
+      if (!Array.isArray(value)) continue;
+      const bus = ghostBusId(value[0]), at: unknown = value[1];
+      if (bus && freshSource(at, receivedAt)) (pending[at] ??= {})[busKey(bus)] = null;
+    }
+  }
+  if (batch.omissionReason && batch.omissionReason !== 'predictions-payload-limit') return false;
   const rows: Row[] = [];
   // Deduplicated matched fixes in old and new journals use the source clock, just like the census.
   // They go first, so an identical census repeat never replaces the row that names the trip (Neon, #428).
@@ -137,7 +152,6 @@ function foldGhostFixes(work: TroubleWork, batch: TroubleBatch): boolean {
     const row = object(value);
     if (row?.qualification === 'matched' || row?.qualification === 'unmatched') rows.push(row);
   }
-  const pending = work.ghostFixes ??= {};
   for (const row of rows) {
     const bus = ghostBusId(row.vehicleId), fix = position(row.lat, row.lon);
     if (!bus || !fix || !freshSource(row.observedAt, receivedAt)) continue;
