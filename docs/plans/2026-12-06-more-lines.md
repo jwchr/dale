@@ -42,11 +42,17 @@ newer does the phone then download the new version from Cloudflare."
    Get me to New York itself still waits on Jeff's release OK.
 4. Live GPS: no new NJ Transit request types. The live vehicle feed (getVehiclePositions) is statewide, and bus
    board reads (getBusDV) run inside the fixed budget in `worker/busdv-archive.ts`. The build confirms no request
-   is added per line. Each API has its own 40,000 a day, so count them apart: GTFSG2 (getVehiclePositions,
+   is added per line. NJ Transit's terms allow 100,000 requests a day across all its APIs (only the RailData guide
+   says 40,000), so count them apart: GTFSG2 (getVehiclePositions,
    `busBudget` in `worker/service.ts`) and BUSDV2 (getBusDV, the board archive budget plus `gateBudget`), each with
-   every attempt, including failed or unclear ones and token calls, and compare each with its own 40,000. The Worker
+   every attempt, including failed or unclear ones and token calls, and compare their sum, with rail added, to
+   100,000; keep each one under 40,000 as a margin. The Worker
    keeps each budget's Eastern-day total (`easternDay` in `worker/request-budget.ts`) but shows it nowhere, and the
-   next day's first request replaces it. So the Step 1 build adds those two numbers, today's and yesterday's, to an
+   next day's first request replaces it. It also counts reserved calls, not sent ones: a BUSDV2 poll reserves a
+   spare call for a vehicle retry, and when the retry does not run it gives the spare back to `hours` only
+   (`worker/busdv-archive.ts`), never to `easternDay`. So the Step 1 build first makes that give-back also lower
+   `easternDay` when it is the same Eastern day, with a test that a poll with no retry adds exactly the calls it
+   sent. Then it adds those two numbers, today's and yesterday's, to an
    owner-key-only read (same check as `/v1/owner/history`, `private, no-store`, nothing public), deployed before the
    rollover; read yesterday's pair on at least two days before the rollover and two after. Saved bus answers (11,131
    on Dec 5 Eastern time from the hourly R2 ledgers) are only a lower bound. Also compare history writes a day, and
@@ -62,7 +68,7 @@ trips": "Also other places". Next departures keeps New York buses on top and lis
 counties below them. Design, size limits and the final mock come in that plan.
 
 ## Not changed
-- No new data source, no new account, no cost. NJ Transit terms (attribution, 40,000 requests a day) unchanged.
+- No new data source, no new account, no cost. NJ Transit terms (attribution, 100,000 requests a day in all) unchanged.
 - No change to gate boards, Port Authority data or train data.
 
 ## Checks
