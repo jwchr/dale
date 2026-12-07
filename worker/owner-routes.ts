@@ -1,7 +1,7 @@
 import { validServiceDate } from '../src/domain/liveBus';
 import { addDays, formatTime12, localYmd } from '../src/domain/time';
 import type { Dataset } from '../src/domain/types';
-import { DAY_TYPES, EASTERN, GHOST_BUCKETS, TROUBLE_ROUTES, appendGhostRuns, isTroubleRoute, oftenMissingRuns,
+import { DAY_TYPES, EASTERN, GHOST_BUCKETS, TROUBLE_ROUTES, appendGhostRuns, hasGhostRunGap, isTroubleRoute, oftenMissingRuns,
   type GhostRunsCheckpoint, type GhostGroup, type GhostRollup, type TroubleRoute } from './ghost-rollup';
 import type { HistoryBucket } from './history-archive';
 import { isoDate, object } from './transit-trouble-reducer';
@@ -97,18 +97,22 @@ export async function readOwnerRoutes(bucket: Pick<HistoryBucket, 'get'>, ds: Da
     }));
     const stops = new Map(ds.stops.map(stop => [stop.id, stop.name]));
     const recent = structuredClone(checkpoint?.runs ?? {});
+    const missing = new Map((skippedDays ?? []).map(day => typeof day === 'string'
+      ? [day, 'prior-rollup-pending'] as const : [day.date, day.reason] as const));
     // The response lists newest first. Fold only newer archive days, in chronological order.
     for (const day of [...rollups].reverse()) {
-      if (day && (!checkpoint?.through || day.date > checkpoint.through)) appendGhostRuns(recent, day, stops);
+      if (!day) continue;
+      missing.delete(day.date);
+      if (!checkpoint?.through || day.date > checkpoint.through) appendGhostRuns(recent, day, stops);
     }
+    oftenMissingHistoryIncomplete ||= hasGhostRunGap(recent, query.route, dates[0]!, [...missing.keys()].filter(date => date <= dates[0]!));
     const flags = oftenMissingRuns(recent, query.route, dates[0]!);
     return Response.json({ route: query.route, lastBoardIndexFailureAt: boardIndex?.lastFailureAt ?? null,
       // Failure spans are saved with the Worker's state; indexing began at boardIndexFailureTrackedSince.
       boardIndexFailureTrackedSince: boardIndex?.trackedSince ?? null,
       days: dates.slice(0, query.days).map((date, i) => {
         const day = rollups[i];
-        const skipped = skippedDays?.find(skipped => (typeof skipped === 'string' ? skipped : skipped.date) === date);
-        const reason = typeof skipped === 'string' ? 'prior-rollup-pending' : skipped?.reason;
+        const reason = missing.get(date);
         return day ? { date, status: 'available', gpsCoverage: day.gpsCoverage, boardCoverage: day.boardCoverage, directions: day.groups.filter(group => group.route === query.route) }
           : { date, status: 'missing', ...(reason ? { reason } : {}) };
       }),

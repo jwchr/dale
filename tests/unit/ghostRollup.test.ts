@@ -1606,6 +1606,33 @@ describe('Ghost rollup round eight', () => {
   });
 });
 
+it('CR9-1 marks known skipped days inside a last-seven-runs window as incomplete', async () => {
+  const { bucket, available } = fakeR2(), runs: GhostRuns = {};
+  for (const n of [1, 2, 3, 4, 8]) {
+    const value = day(n, n <= 3 ? 'boardNoGps' : 'moved');
+    appendGhostRuns(runs, value);
+    available.set(rollupKey(value.date), encode(value));
+  }
+  const skipped = ['2026-12-05', '2026-12-06', '2026-12-07'];
+  const read = async (through: string, today: string) => {
+    const response = await readOwnerRoutes(bucket, schedule(), { route: '166', days: 1 },
+      east('09:00:00', today), undefined, { runs, through }, skipped);
+    expect(response.status).toBe(200);
+    return response.json();
+  };
+  expect(await read('2026-12-08', '2026-12-09')).toMatchObject({ days: [{ date: '2026-12-08', status: 'available' }],
+    oftenMissingHistoryIncomplete: true, oftenMissing: [{ datesMissed: ['2026-12-03', '2026-12-02', '2026-12-01'] }] });
+
+  // Seven newer runs make the skipped days irrelevant to the current flags.
+  for (let n = 9; n <= 14; n++) {
+    const value = day(n, 'moved');
+    appendGhostRuns(runs, value);
+    available.set(rollupKey(value.date), encode(value));
+  }
+  expect(await read('2026-12-14', '2026-12-15')).toMatchObject({ days: [{ date: '2026-12-14', status: 'available' }],
+    oftenMissingHistoryIncomplete: false, oftenMissing: [] });
+});
+
 describe('Deferred ghost rollups', () => {
   async function finishReplay(h: ReturnType<typeof replayHarness>, now: number, steps = 8) {
     for (let i = 0; i < steps; i++) await h.start().step(now + i * MINUTE, 5000);
@@ -1661,6 +1688,35 @@ describe('Deferred ghost rollups', () => {
     expect(readRollup(h)).toMatchObject({ boardCoverage: 'complete', trips: [
       expect.objectContaining({ bucket: exact ? 'moved' : 'boardNoGps' }), expect.objectContaining({ bucket: 'neither' }),
     ] });
+  });
+
+  it.each([
+    ['different bus', alternateBus, null, 'moved'],
+    ['same bus', VEHICLE, null, 'gpsNotMoved'],
+    ['exact trip', VEHICLE, instance, 'moved'],
+  ] as const)('CR9-2 reconciles deferred GPS fixes when the recovered board names a %s', async (_kind, returnBus, assignment, bucket) => {
+    const ds = schedule(24 * 3600 + 30 * 60);
+    ds.trips[1] = service(24 * 3600 + 40 * 60, 'synthetic-return', 'opposite');
+    const h = replayHarness(ds), departure = east('00:30:00', '2026-12-02');
+    await finishReplay(h, nextMorning, 6);
+    expect(h.control().ghostPending).toMatchObject({ date, replay: expect.any(Object) });
+    h.board.save([{ ...aBoard, scheduledAt: departure, seenAt: departure - MINUTE }], departure - MINUTE);
+    const early = departure - 2 * MINUTE, later = departure + MINUTE;
+    for (const [at, km, tripInstance] of [[early, 0.1, null], [later, 0.6, assignment]] as const) {
+      const census = tripInstance ? { ...point(at), ...fix(at, km) }
+        : { ...fix(at, km, VEHICLE, null), qualification: 'unmatched' };
+      h.seal(at, batch(ds, at, [], [], { census: [census] }));
+    }
+    const get = h.bucket.get.getMockImplementation()!;
+    h.bucket.get.mockImplementation(key => {
+      if (key.includes(`/batches/${later}-`)) h.board.save([{ ...aBoard, stop: 'PABT', bus: returnBus,
+        scheduledAt: departure + 10 * MINUTE, seenAt: later }], later);
+      return get(key);
+    });
+
+    await finishReplay(h, east('01:15:00', '2026-12-02'));
+    expect(await h.latest()).toBe(rollupDate);
+    expect(readRollup(h)).toMatchObject({ boardCoverage: 'complete', trips: [{ bucket }, { bucket: 'boardNoGps' }] });
   });
 
   it.each(['missing', 'complete'] as const)('uses the trip roster to qualify %s GPS coverage after a deferred replay', async status => {

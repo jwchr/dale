@@ -1,6 +1,6 @@
 import { CLOCK_SKEW_MS } from './normalize';
 import type { Dataset } from '../src/domain/types';
-import { GHOST_AFTER_MS, GHOST_BEFORE_MS, appendGhostRuns, ghostFixRecorder, ghostSchedule, makeGhostRollup, matchGhostBoards,
+import { GHOST_AFTER_MS, GHOST_BEFORE_MS, appendGhostRuns, ghostFixRecorder, ghostSchedule, makeGhostRollup, matchGhostBoards, reconcileGhostBoardGps,
   type GhostRollup, type GhostRuns, type GhostRunsCheckpoint, type GhostTrips } from './ghost-rollup';
 import type { GhostBoardStore } from './ghost-board-store';
 import { GHOST_ROLLUP_MAX_BYTES, readGhostRollup, rollupKey, type GhostSkippedDay } from './owner-routes';
@@ -587,8 +587,9 @@ export class TransitTrouble {
       const before = updated.boardEvidence;
       saved.ghostAdjacent = await this.joinGhostBoards(updated, trips, saved.ghostNeighbors, now) ?? saved.ghostAdjacent;
       if (updated.boardEvidence && updated.boardEvidence === before) return false;
-      // A refreshed assignment can make earlier board-only fixes ambiguous. Preserve exact-trip GPS.
-      for (const trip of Object.values(trips)) delete trip.boardGps;
+      if (updated.boardEvidence) reconcileGhostBoardGps(trips, saved.ghostAdjacent);
+      else for (const trip of Object.values(trips)) delete trip.boardGps;
+      // A changed join may also qualify fixes already passed by the cursor. Their absence is uncertain.
       return true;
     };
     if (!cursor.after && cursor.partition === utcDate(cursor.start) && await refreshBoards()

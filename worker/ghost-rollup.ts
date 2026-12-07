@@ -25,6 +25,7 @@ export type TripKey = [route: TroubleRoute, direction: 0 | 1, firstStopId: strin
   serviceTime: string, dayType: typeof DAY_TYPES[number]];
 export type BoardSighting = { stop: string; route: TroubleRoute; direction: 0 | 1 | null; scheduledAt: number; bus: string; seenAt: number };
 export type Position = { lat: number; lon: number };
+type GpsVehicle = { inWindow: boolean; maxKm?: number; boardFixes?: [at: number, km?: number][] };
 export interface GhostTrip {
   key: TripKey;
   scheduledAt: number;
@@ -34,7 +35,7 @@ export interface GhostTrip {
   boardStops: string[];
   boardBuses: string[];
   onBoard: boolean;
-  gps?: { vehicles: Record<string, { inWindow: boolean; maxKm?: number }>; firstFixAt: number; maxKm?: number };
+  gps?: { vehicles: Record<string, GpsVehicle>; firstFixAt: number; maxKm?: number };
   boardGps?: GhostTrip['gps'];
 }
 export type GhostTrips = Record<string, GhostTrip>;
@@ -127,8 +128,7 @@ export function ghostBucket(trip: Pick<GhostTrip, 'gps' | 'boardGps' | 'onBoard'
   return trip.onBoard ? 'boardNoGps' : 'neither';
 }
 
-/** One accumulator per scheduled trip. The index is rebuilt from private, checkpointed trip state. */
-export function ghostFixRecorder(trips: GhostTrips, adjacent: GhostBoardWindow[] = []) {
+function indexBoardWindows(trips: GhostTrips, adjacent: GhostBoardWindow[]) {
   const boardedBuses = new Map<string, { scheduledAt: number; trip?: GhostTrip }[]>();
   const index = (window: GhostBoardWindow, trip?: GhostTrip) => {
     const candidate = { scheduledAt: window.scheduledAt, trip };
@@ -140,15 +140,54 @@ export function ghostFixRecorder(trips: GhostTrips, adjacent: GhostBoardWindow[]
   };
   for (const trip of Object.values(trips)) index(trip, trip);
   for (const window of adjacent) index(window);
-  const inWindow = ({ scheduledAt }: { scheduledAt: number }, at: number) =>
-    at >= scheduledAt - GHOST_BEFORE_MS && at <= scheduledAt + GHOST_AFTER_MS;
+  return boardedBuses;
+}
+
+const inWindow = ({ scheduledAt }: { scheduledAt: number }, at: number) =>
+  at >= scheduledAt - GHOST_BEFORE_MS && at <= scheduledAt + GHOST_AFTER_MS;
+
+/** Keep only board fixes still uniquely attributable to the same trip after a fresh join. */
+export function reconcileGhostBoardGps(trips: GhostTrips, adjacent: GhostBoardWindow[] = []) {
+  const boardedBuses = indexBoardWindows(trips, adjacent);
+  for (const trip of Object.values(trips)) {
+    const gps = trip.boardGps;
+    if (!gps) continue;
+    for (const [key, vehicle] of Object.entries(gps.vehicles)) {
+      const windows = boardedBuses.get(key.slice(1)) ?? [];
+      if (windows.some(window => window.trip === trip)) {
+        const competitors = windows.filter(window => window.trip !== trip);
+        if (vehicle.boardFixes) {
+          const fixes = vehicle.boardFixes.filter(([at]) => !competitors.some(window => inWindow(window, at)));
+          if (fixes.length === vehicle.boardFixes.length) continue;
+          if (fixes.length) {
+            vehicle.boardFixes = fixes;
+            vehicle.maxKm = fixes.reduce<number | undefined>((max, [, km]) => km === undefined ? max : Math.max(max ?? 0, km), undefined);
+            continue;
+          }
+        } else {
+          // Older scratch only has a maximum. Keep it if every possible fix time is still unique.
+          const overlaps = competitors.some(window => window.scheduledAt + GHOST_AFTER_MS >= gps.firstFixAt
+            && window.scheduledAt - GHOST_BEFORE_MS <= trip.scheduledAt + GHOST_AFTER_MS);
+          if (!overlaps) continue;
+        }
+      }
+      delete gps.vehicles[key];
+    }
+    if (!Object.keys(gps.vehicles).length) delete trip.boardGps;
+  }
+}
+
+/** One accumulator per scheduled trip. The index is rebuilt from private, checkpointed trip state. */
+export function ghostFixRecorder(trips: GhostTrips, adjacent: GhostBoardWindow[] = []) {
+  const boardedBuses = indexBoardWindows(trips, adjacent);
   const record = (trip: GhostTrip, bus: string, at: number, fix: Position, evidence: 'gps' | 'boardGps') => {
     const km = trip.origin ? distanceM(trip.origin, fix) / 1000 : undefined;
     const gps = trip[evidence] ??= { vehicles: {}, firstFixAt: at, maxKm: km };
-    const vehicle = gps.vehicles[':' + bus] ??= { inWindow: false };
+    const vehicle = gps.vehicles[':' + bus] ??= { inWindow: false, ...(evidence === 'boardGps' ? { boardFixes: [] } : {}) };
     // Movement counts only inside the -10/+30 minute window, as the plan defines it (CodeRabbit, #428).
     if (inWindow(trip, at)) {
       vehicle.inWindow = true;
+      vehicle.boardFixes?.push(km === undefined ? [at] : [at, km]);
       if (km !== undefined) vehicle.maxKm = Math.max(vehicle.maxKm ?? 0, km);
     }
     gps.firstFixAt = Math.min(gps.firstFixAt, at);
@@ -228,6 +267,14 @@ export function oftenMissingRuns(recent: GhostRuns, route: TroubleRoute, through
     if (key[0] !== route || (through && retired(group, through))) return [];
     const datesMissed = runs.filter(([, missed]) => missed).map(([date]) => date);
     return datesMissed.length >= MISSING_THRESHOLD ? [{ key, scheduledAt, datesMissed, ...(stopNames ? { stopNames } : {}) }] : [];
+  });
+}
+
+export function hasGhostRunGap(recent: GhostRuns, route: TroubleRoute, through: string, skipped: string[]) {
+  return skipped.length > 0 && Object.values(recent).some(group => {
+    if (group.key[0] !== route || retired(group, through)) return false;
+    const oldest = group.runs[MISSING_RUNS - 1]?.[0];
+    return skipped.some(date => (!oldest || date > oldest) && !group.runs.some(([runDate]) => runDate === date));
   });
 }
 
