@@ -50,11 +50,12 @@ interface Saved { gateBudget?: RequestBudget; busBudget?: RequestBudget; railGtf
   busDv?: BusDvState; traffic?: TrafficState; weather?: WeatherState; rawArchive?: RawArchiveState; transportVersion?: number; failures?: ConnectionFailures; feedVersion?: string; token?: { value: string; expiresAt: number }; authAt: number; authMints?: number[]; pollAt: number; historyAt?: number;
   dataChecks?: DataCheckState;
   /** Private ghost-bus board index health (failure spans only, no board rows or vehicle ids). */
-  ghostBoardHealth?: BoardIndexHealth & { rawCollector?: true };
+  ghostBoardHealth?: BoardIndexHealth & { rawCollector?: true; resetId?: string };
   /** The poll whose extra halfway bus positions answer was already tried (Jeff, Nov 27, 2026: "Yes, every 15 s"). */
   midPollAt?: number; vehicles?: SavedFeed; updates?: SavedFeed }
 /** Raw-only bus alerts give up sooner than the live feeds' 15 seconds (Neon Nov26 e, #301 P2). */
 const PABT_KEY = 'pabt-v1';
+const GHOST_BOARD_HEALTH_RESET = 'ghost-board-health-reset-v1';
 const ALERTS_TIMEOUT_MS = 8_000;
 const unavailable = (): NormalizedFeed => ({ feed: { state: 'unavailable' }, observations: [], updates: [] });
 const POLL_MS = HISTORY_INTERVAL_MS, AUTH_RETRY_MS = 3600_000;
@@ -207,14 +208,16 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
             this.saved.pollAt = Math.max(this.saved.pollAt, this.journal.status(clock()).lastAttemptAt ?? 0);
             this.rawSaving = env.RAW_ARCHIVE === 'enabled';
             const priorBoardHealth = this.saved.ghostBoardHealth;
+            const boardResetId = await ctx.storage.get<string>(GHOST_BOARD_HEALTH_RESET).catch(() => null);
             if (env.HISTORY_ARCHIVE && env.HISTORY_COLLECTION === 'enabled') {
               this.archive = new HistoryArchive(ctx.storage as HistoryStorage, this.journal, env.HISTORY_ARCHIVE);
               const reader = env.HISTORY_ARCHIVE as HistoryBucket & Partial<ArchiveReader>;
               if (env.TRANSIT_TROUBLE === 'on' && typeof reader.list === 'function') {
                 if (this.rawSaving && env.BUSDV_RAW === 'enabled') {
                   // Older checkpoints could have started the clock with raw collection off.
-                  const health = this.saved.ghostBoardHealth = priorBoardHealth?.rawCollector
-                    ? priorBoardHealth : { since: clock(), failures: [], rawCollector: true };
+                  const health = this.saved.ghostBoardHealth = priorBoardHealth?.rawCollector && boardResetId !== null
+                    && priorBoardHealth.resetId === boardResetId
+                    ? priorBoardHealth : { since: clock(), failures: [], rawCollector: true, resetId: boardResetId ?? undefined };
                   this.ghostBoard = new GhostBoardStore(ctx.storage as HistoryStorage,
                     (units, now, keep) => this.journal!.reserveSpareWrites(units, now, keep), health);
                   this.recoverBusDvPoll();
@@ -225,6 +228,17 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
             }
             // Board index health means nothing while indexing is off; turned back on, it starts a fresh 'since'.
             if (!this.ghostBoard) delete this.saved.ghostBoardHealth;
+            if (this.saved.ghostBoardHealth !== priorBoardHealth) {
+              const removing = !this.ghostBoard;
+              // The reset ID invalidates old coverage even if both state-v1 writes fail while collection
+              // is off. A new health checkpoint carries this ID and can be reused on the next restart.
+              if (removing) await ctx.storage.put(GHOST_BOARD_HEALTH_RESET, crypto.randomUUID()).catch(() => {});
+              const save = () => ctx.storage.put('state-v1', this.saved);
+              try {
+                if (removing) await save().catch(save);
+                else await save();
+              } catch { /* The reset ID remains durable independently of state-v1. */ }
+            }
             // Statewide raw saving shares the 39 GB archive guard (D79) with corridor history, behind a
             // corridor reserve (D78), so it is opt-in (Jeff, Nov 24, 2026): until RAW_ARCHIVE is 'enabled',
             // no bus or rail original is saved. Turned off, it still drains: interrupted saves get their
@@ -250,8 +264,6 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
             if (env.HISTORY_COLLECTION !== 'enabled' && this.rideWake() === null && env.LIVE_GATES !== 'enabled') {
               if (await ctx.storage.getAlarm() !== null) await ctx.storage.deleteAlarm();
             } else await this.arm();
-            if (this.saved.ghostBoardHealth !== priorBoardHealth) try { await ctx.storage.put('state-v1', this.saved); }
-            catch { /* The next collection checkpoint carries the change. */ }
           } catch { this.collectionError = true; }
         } else if (env.HISTORY_COLLECTION === 'enabled') this.collectionError = true;
         if (env.LIVE_GATES === 'enabled') await this.arm();

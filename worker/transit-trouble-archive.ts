@@ -3,7 +3,7 @@
 import { parseDataset } from '../src/domain/dataset';
 import type { ArchiveReader } from './arrival-backfill';
 import { MAX_BATCH_BYTES } from './history-journal';
-import { matchContext, object, readBatch, utcDate } from './transit-trouble-reducer';
+import { matchContext, object, readBatch, utcDate, type TroubleBatch } from './transit-trouble-reducer';
 
 export const BATCHES_PER_STEP = 32;
 export const STEP_MS = 5_000;
@@ -29,18 +29,28 @@ export class TroubleArchive {
   private cached?: { key: string; context: Context | undefined };
   constructor(private readonly bucket: ArchiveReader) {}
 
-  /** The first receipt within one Eastern day pins its roster to a verified archived context.
-   *  null means a receipt was present but its context could not be verified. */
-  async firstContext(start: number, end: number, deadline: number) {
+  /** Pin the first receipt, or search one replay step for a receipt that names the prior service date.
+   *  null means the context could not be verified or the scan did not exhaust the range. */
+  async firstContext(start: number, end: number, deadline: number, matches?: (batch: TroubleBatch) => boolean) {
+    if (end <= start) return;
     const page = this.page(start, end - 1, deadline);
+    let listsLeft = LISTS_PER_STEP, readsLeft = BATCHES_PER_STEP;
     for (const partition of new Set([utcDate(start), utcDate(end - 1)])) {
-      const listing = await page.list(partition);
-      const row = listing.rows[0];
-      if (row) {
-        const value = await page.read(row);
-        return value?.context ? { batch: value.batch, context: value.context } : null;
+      let after: string | undefined;
+      for (;;) {
+        if (listsLeft-- <= 0) return null;
+        const listing = await page.list(partition, after);
+        for (const row of listing.rows) {
+          if (readsLeft-- <= 0) return null;
+          const value = await page.read(row, matches);
+          if (matches && !value) continue;
+          return value?.context ? { batch: value.batch, context: value.context } : null;
+        }
+        if (listing.exhausted) break;
+        const next = listing.rows.at(-1)?.after ?? listing.after;
+        if (!matches || !next || next === after || readsLeft <= 0) return null;
+        after = next;
       }
-      if (!listing.exhausted) return null;
     }
   }
 
@@ -156,12 +166,12 @@ export class TroubleArchive {
         return { rows: rows.slice(0, BATCHES_PER_STEP), exhausted: (!listed.truncated || pastEnd) && rows.length <= BATCHES_PER_STEP,
           after: rows.length === 0 ? listed.objects.at(-1)?.key : undefined };
       },
-      read: async (receipt: Receipt) => {
+      read: async (receipt: Receipt, matches?: (batch: TroubleBatch) => boolean) => {
         if (receipt.conflict) return;
         const manifest = await manifestFor(receipt.key);
         if (!manifest || manifest.kind !== 'batch' || manifest.attempt !== receipt.attempt) return;
         const batch = readBatch(await unpack(receipt.key, manifest, receipt.hash, MAX_BATCH_BYTES), receipt.attempt);
-        if (!batch || batch.feedVersion !== manifest.feedVersion) return;
+        if (!batch || batch.feedVersion !== manifest.feedVersion || (matches && !matches(batch))) return;
         const context = await schedule(batch.feedVersion, batch.contextKey, manifest.contextManifestKey);
         return { batch, context };
       },

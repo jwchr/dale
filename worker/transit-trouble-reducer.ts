@@ -82,6 +82,7 @@ export interface TroubleWork {
   through: number; continuitySeeded: boolean;
   ghost?: GhostTrips;
   ghostAdjacent?: GhostBoardWindow[];
+  ghostNeighbors?: GhostTrips;
   /** Positions stay provisional until their source time can no longer recur in a fresh poll. */
   ghostFixes?: Record<string, Record<string, PendingGhostFix | null>>;
   ghostThrough?: number;

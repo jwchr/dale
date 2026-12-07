@@ -550,7 +550,7 @@ it('serves owner-only directions, named stops, missing days and prior runs withi
   expect(await response.json()).toMatchObject({ route: '166', lastBoardIndexFailureAt: null, boardIndexFailureTrackedSince: null, days: [
     { date: '2026-12-08', status: 'available', boardCoverage: 'complete', directions: [{ direction: 0, boardNoGps: 1 }, { direction: 1, neither: 1 }] },
     { date: '2026-12-07', status: 'missing' },
-  ], oftenMissing: [{ route: '166', direction: 0, firstStop: ds.stops[0]!.name, lastStop: ds.stops[1]!.name, scheduledTime: '8:10 AM', scheduledAt: AT,
+  ], oftenMissingHistoryIncomplete: false, oftenMissing: [{ route: '166', direction: 0, firstStop: ds.stops[0]!.name, lastStop: ds.stops[1]!.name, scheduledTime: '8:10 AM', scheduledAt: AT,
     datesMissed: ['2026-12-08', '2026-12-05', '2026-12-02'] }] });
   expect(bucket.get.mock.calls).toEqual([[rollupKey('2026-12-08')], [rollupKey('2026-12-07')]]);
   bucket.get.mockClear();
@@ -1513,5 +1513,184 @@ describe('Ghost rollup round seven', () => {
         expect.objectContaining({ scheduledAt: AT, bucket: 'neither' }),
       ]);
     }
+  });
+});
+
+describe('Ghost rollup round eight', () => {
+  it.each(['corrupt', 'timeout'])('CR8-1 serves the requested rollup when older flag history is %s', async failure => {
+    const { bucket, available } = fakeR2(), ds = schedule();
+    for (const n of [5, 6, 8]) {
+      const value = day(n, 'boardNoGps');
+      available.set(rollupKey(value.date), encode(value));
+    }
+    const badKey = rollupKey('2026-12-07');
+    const now = east('09:00:00', '2026-12-09');
+    const read = (days: number) => readOwnerRoutes(bucket, ds, { route: '166', days }, now);
+    if (failure === 'corrupt') available.set(badKey, encode({ invalid: true }));
+    else {
+      const get = bucket.get.getMockImplementation()!;
+      bucket.get.mockImplementation(key => key === badKey ? new Promise(() => {}) : get(key));
+    }
+    vi.useFakeTimers();
+    try {
+      const optional = read(1), required = read(2);
+      await vi.advanceTimersByTimeAsync(4_000);
+      const response = await optional;
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ days: [{ date: '2026-12-08', status: 'available' }],
+        oftenMissingHistoryIncomplete: true, oftenMissing: [{ datesMissed: ['2026-12-08', '2026-12-06', '2026-12-05'] }] });
+      expect((await required).status).toBe(503);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each([1, 2])('CR8-2 discards old board health after %i failed startup state writes with collection off', async failures => {
+    const ds = schedule(), { storage } = sqlite(), { bucket } = fakeR2();
+    await storage.put('state-v1', { transportVersion: 2, authAt: AT, pollAt: 0,
+      ghostBoardHealth: { since: AT - 3 * MINUTE, failures: [], rawCollector: true } });
+    let now = AT;
+    const fetch = vi.fn(async () => { throw new Error('unexpected synthetic upstream call'); });
+    const Feed = createFeedClass(ds, fetch, () => now);
+    const start = (HISTORY_COLLECTION: string) => new Feed({ storage, blockConcurrencyWhile: fn => fn() }, {
+      NJT_API_USERNAME: '', NJT_API_PASSWORD: '', HISTORY_COLLECTION, HISTORY_ARCHIVE: bucket,
+      OWNER_HISTORY_SECRET: SECRET, TRANSIT_TROUBLE: 'on', RAW_ARCHIVE: 'enabled', BUSDV_RAW: 'enabled',
+      FEED: { idFromName: () => 'synthetic', get: () => { throw new Error('unexpected synthetic routing'); } },
+    });
+    const get = async (feed: ReturnType<typeof start>) => (await feed.fetch(new Request('https://worker.invalid/v1/owner/routes?route=166&days=1',
+      { headers: { authorization: `Bearer ${SECRET}` } }))).json();
+    const put = storage.put.bind(storage);
+    let attempts = 0;
+    const failingPut = vi.spyOn(storage, 'put').mockImplementation(async (key, value) => {
+      if (key === 'state-v1' && ++attempts <= failures) throw new Error('synthetic startup write failure');
+      await put(key, value);
+    });
+    const alarm = vi.spyOn(storage, 'setAlarm');
+    await start('off').alarm();
+    expect(alarm).not.toHaveBeenCalled();
+    if (failures === 1) expect(await storage.get('state-v1')).not.toHaveProperty('ghostBoardHealth');
+    failingPut.mockRestore();
+    now += 3 * MINUTE;
+    expect(await get(start('enabled'))).toMatchObject({ boardIndexFailureTrackedSince: now });
+    const since = now;
+    now += MINUTE;
+    expect(await get(start('enabled'))).toMatchObject({ boardIndexFailureTrackedSince: since });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('CR8-3 finds an overnight receipt that names the service date after an unrelated receipt at rollover', async () => {
+    const old = schedule(24 * 3600 + 10 * 60), installed = schedule();
+    installed.meta.feedVersion = 'synthetic-overnight-rollover';
+    installed.meta.builtAt = new Date(nextMorning - MINUTE).toISOString();
+    const h = replayHarness(installed), seal = journalContext(old, h);
+    const named = east('00:10:00', '2026-12-02');
+    for (let at = east('00:00:00', '2026-12-02'); at < named; at += 30_000) {
+      h.seal(at, batch(installed, at, [point(at, '20261202')]));
+    }
+    seal(named, batch(old, named, [], [], { census: [{ ...point(named), ...fix(named, 0.6) }] }));
+
+    const worker = h.start();
+    await worker.step(nextMorning, 5_000);
+    const { a, b, steps, job } = h.control();
+    expect(job.ghostFeedVersion).toBe(old.meta.feedVersion);
+    expect(h.bucket.list.mock.calls.length).toBeLessThanOrEqual(a);
+    expect(h.bucket.get.mock.calls.length).toBeLessThanOrEqual(b);
+    expect(steps).toBe(1); // The roster checkpoint is the only public step so far.
+    for (let i = 1; i <= 35; i++) await worker.step(nextMorning + i * MINUTE, 5_000);
+    expect(await h.latest()).toBe(rollupDate);
+    const raw = h.available.get(rollupKey(rollupDate));
+    expect(raw, JSON.stringify(h.control())).toBeDefined();
+    const rollup = JSON.parse(new TextDecoder().decode(raw)) as GhostRollup;
+    expect(rollup.trips).toEqual([
+      expect.objectContaining({ key: expect.arrayContaining(['24:10']), scheduledAt: named, bucket: 'moved' }),
+      expect.objectContaining({ key: expect.arrayContaining(['24:10']), scheduledAt: named, bucket: 'neither' }),
+    ]);
+  });
+});
+
+describe('Deferred ghost rollups', () => {
+  async function finishReplay(h: ReturnType<typeof replayHarness>, now: number, steps = 8) {
+    for (let i = 0; i < steps; i++) await h.start().step(now + i * MINUTE, 5000);
+  }
+
+  function readRollup(h: ReturnType<typeof replayHarness>) {
+    const raw = h.available.get(rollupKey(rollupDate));
+    expect(raw, JSON.stringify(h.control())).toBeDefined();
+    return JSON.parse(new TextDecoder().decode(raw)) as GhostRollup;
+  }
+
+  it.each([false, true])('joins an overnight board sighting collected after the seed step (GPS %s)', async withGps => {
+    const h = replayHarness(schedule(24 * 3600 + 30 * 60));
+    const departure = east('00:30:00', '2026-12-02'), seen = departure - 5 * MINUTE;
+    await finishReplay(h, nextMorning, 6);
+    expect(await h.latest()).toBe(rollupDate);
+    expect(h.control().ghostPending).toMatchObject({ date, replay: expect.any(Object) });
+    expect(h.available.has(rollupKey(rollupDate))).toBe(false);
+    h.board.save([{ ...aBoard, scheduledAt: departure, seenAt: seen }], seen);
+    if (withGps) h.seal(departure, batch(h.ds, departure, [], [], {
+      census: [{ ...fix(departure, 0.6, VEHICLE, null), qualification: 'unmatched' }],
+    }));
+
+    await finishReplay(h, east('01:03:00', '2026-12-02'));
+    expect(readRollup(h)).toMatchObject({ boardCoverage: 'complete', trips: [
+      expect.objectContaining({ bucket: withGps ? 'moved' : 'boardNoGps' }), expect.objectContaining({ bucket: 'neither' }),
+    ] });
+  });
+
+  it.each(['board-only', 'recovered during replay', 'exact'] as const)('joins a late next-date boarding with overlapping %s GPS', async evidence => {
+    const ds = schedule(24 * 3600 + 30 * 60);
+    ds.trips[1] = service(40 * 60, 'synthetic-return', 'opposite');
+    const h = replayHarness(ds), departure = east('00:30:00', '2026-12-02');
+    await finishReplay(h, nextMorning, 6);
+    const next = departure + 10 * MINUTE, seenAt = next - MINUTE;
+    const neighbor = { ...aBoard, stop: 'PABT', direction: 1 as const, scheduledAt: next, seenAt };
+    h.board.save([{ ...aBoard, scheduledAt: departure, seenAt: departure - MINUTE }], seenAt);
+    if (evidence === 'recovered during replay') {
+      const get = h.bucket.get.getMockImplementation()!;
+      h.bucket.get.mockImplementation(key => {
+        if (key.includes(`/batches/${next}-`)) h.board.save([neighbor], seenAt);
+        return get(key);
+      });
+    } else h.board.save([neighbor], seenAt);
+    const exact = evidence === 'exact';
+    const census = exact ? { ...point(next), ...fix(next, 0.6) }
+      : { ...fix(next, 0.6, VEHICLE, null), qualification: 'unmatched' };
+    h.seal(next, batch(ds, next, [], [], { census: [census] }));
+
+    await finishReplay(h, east('01:03:00', '2026-12-02'), 1);
+    expect(h.available.has(rollupKey(rollupDate))).toBe(false);
+    await finishReplay(h, east('01:13:00', '2026-12-02'));
+    expect(readRollup(h)).toMatchObject({ boardCoverage: 'complete', trips: [
+      expect.objectContaining({ bucket: exact ? 'moved' : 'boardNoGps' }), expect.objectContaining({ bucket: 'neither' }),
+    ] });
+  });
+
+  it.each(['missing', 'complete'] as const)('uses the trip roster to qualify %s GPS coverage after a deferred replay', async status => {
+    const h = replayHarness(schedule(5 * 60));
+    const early = east('23:57:00', '2026-11-30');
+    if (status === 'missing') h.seal(early, batch(h.ds, early, [], [], { census: [{ ...point(early), ...fix(early, 0.6) }] }));
+    await h.start().step(nextMorning, 5000);
+    const control = h.control();
+    // Model a checkpoint resuming from the start of the private replay after early input cleared its backlog.
+    control.job.ghostReplayFrom = control.job.ghostStart;
+    h.db.prepare('UPDATE dale_trouble_control SET body=? WHERE method=?').run(JSON.stringify(control), METHOD_VERSION);
+    let now = nextMorning + MINUTE;
+    while (now < nextMorning + 8 * MINUTE && !h.control().job?.finished) {
+      await h.start().step(now, 5000);
+      now += MINUTE;
+    }
+    expect(h.control().job?.finished).toBe(true);
+    if (status === 'complete') {
+      // A synthetic complete public checkpoint avoids generating an entire day's polls. The private replay has no early receipt.
+      const row = h.db.prepare("SELECT body FROM dale_trouble_scratch WHERE kind='work' AND part=0").get()!;
+      const work = JSON.parse(String(row.body));
+      work.usablePolls = 1;
+      work.through = dayWindow(date).end + LIVE_MAX_AGE_MS;
+      h.db.prepare("UPDATE dale_trouble_scratch SET body=? WHERE kind='work' AND part=0").run(JSON.stringify(work));
+    }
+
+    await finishReplay(h, now);
+    expect((await readTrouble(h.storage).json()).latestDay.coverage.status).toBe(status);
+    expect(readRollup(h)).toMatchObject({ gpsCoverage: 'partial', boardCoverage: 'complete', trips: [
+      expect.objectContaining({ bucket: status === 'missing' ? 'moved' : 'neither' }), expect.objectContaining({ bucket: 'neither' }),
+    ] });
   });
 });

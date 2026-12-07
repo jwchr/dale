@@ -86,10 +86,15 @@ export async function readOwnerRoutes(bucket: Pick<HistoryBucket, 'get'>, ds: Da
   const dates = ownerRollupDates(now, query.days, checkpoint?.through);
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const rollups = await Promise.race([
-      Promise.all(dates.map(date => readGhostRollup(bucket, date))),
-      new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('ghost-rollup-timeout')), READ_TIMEOUT_MS); }),
-    ]);
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('ghost-rollup-timeout')), READ_TIMEOUT_MS);
+    });
+    let oftenMissingHistoryIncomplete = false;
+    const rollups = await Promise.all(dates.map((date, i) => {
+      const read = Promise.race([readGhostRollup(bucket, date), timeout]);
+      if (i < query.days) return read;
+      return read.catch(() => { oftenMissingHistoryIncomplete = true; return null; });
+    }));
     const stops = new Map(ds.stops.map(stop => [stop.id, stop.name]));
     const recent = structuredClone(checkpoint?.runs ?? {});
     // The response lists newest first. Fold only newer archive days, in chronological order.
@@ -107,6 +112,7 @@ export async function readOwnerRoutes(bucket: Pick<HistoryBucket, 'get'>, ds: Da
         return day ? { date, status: 'available', gpsCoverage: day.gpsCoverage, boardCoverage: day.boardCoverage, directions: day.groups.filter(group => group.route === query.route) }
           : { date, status: 'missing', ...(reason ? { reason } : {}) };
       }),
+      oftenMissingHistoryIncomplete,
       oftenMissing: flags.map(({ key, scheduledAt, datesMissed, stopNames }) => ({
         route: key[0], direction: key[1], firstStop: stops.get(key[2]) ?? stopNames?.[0] ?? null, lastStop: stops.get(key[3]) ?? stopNames?.[1] ?? null,
         scheduledAt, scheduledTime: formatTime12(scheduledAt, EASTERN), datesMissed,

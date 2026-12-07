@@ -45,13 +45,14 @@ interface Job {
   /** Board index health for this day's trips, fixed when the board join is read. */
   boardCoverage?: 'complete' | 'partial';
   boardEvidence?: string;
+  boardContextIncomplete?: boolean;
   ghostBacklog?: boolean;
 }
-type GhostPending = Pick<Job, 'date' | 'boardCoverage' | 'boardEvidence' | 'ghostStart' | 'ghostEnd' | 'ghostReadyAt' | 'ghostContext'
+type GhostPending = Pick<Job, 'date' | 'boardCoverage' | 'boardEvidence' | 'boardContextIncomplete' | 'ghostStart' | 'ghostEnd' | 'ghostReadyAt' | 'ghostContext'
   | 'ghostFeedVersion' | 'backlog' | 'ghostBacklog'> & {
   unarchived: boolean; rows?: number; replay?: { start: number; partition: string; after?: string };
 };
-type GhostArchiveWork = Pick<TroubleWork, 'ghost' | 'ghostAdjacent'> & { gpsCoverage: GhostRollup['gpsCoverage']; replay?: TroubleWork };
+type GhostArchiveWork = Pick<TroubleWork, 'ghost' | 'ghostAdjacent' | 'ghostNeighbors'> & { gpsCoverage: GhostRollup['gpsCoverage']; replay?: TroubleWork };
 /**
  * A replay without the previous day's carry (a repair or a cold start) reads further back, so a bus already
  * stopped at a stop before midnight is seen there and its next report after midnight is not a new arrival
@@ -69,12 +70,11 @@ const newControl = (day: string, nextDate: string): Control =>
 /** Earliest ghost-window poll a trip needs: 10 minutes before its scheduled time, less clock skew. */
 const ghostEarlyStart = (trips: GhostTrips, dayStart: number) =>
   Object.values(trips).reduce((start, trip) => Math.min(start, trip.scheduledAt - GHOST_BEFORE_MS - CLOCK_SKEW_MS), dayStart);
-function ghostGpsCoverage(job: GhostPending, work: TroubleWork, coverage: GhostRollup['gpsCoverage'], window: ReturnType<typeof dayWindow>) {
-  const trips = work.ghost ?? {};
+function ghostGpsCoverage(job: GhostPending, work: TroubleWork, trips: GhostTrips, coverage: GhostRollup['gpsCoverage'], window: ReturnType<typeof dayWindow>) {
   const extendedGap = work.ghostHasGap || (ghostEarlyStart(trips, window.start) < window.start && !work.ghostEarlyDone)
     || (job.ghostEnd !== undefined && job.ghostEnd > window.end + LIVE_MAX_AGE_MS
       && (work.ghostThrough ?? 0) < job.ghostEnd - MAX_POLL_GAP);
-  if (coverage === 'missing' && (work.ghostThrough || Object.values(trips).some(trip => trip.gps))) return 'partial';
+  if (coverage === 'missing' && (work.ghostThrough || Object.values(trips).some(trip => trip.gps || trip.boardGps))) return 'partial';
   if (coverage === 'complete' && (job.unarchived || job.backlog || job.ghostBacklog || extendedGap)) return 'partial';
   return coverage;
 }
@@ -276,6 +276,23 @@ export class TransitTrouble {
       start, end).toArray().length;
   }
 
+  private async joinGhostBoards(job: Pick<Job, 'boardContextIncomplete' | 'boardCoverage' | 'boardEvidence'>,
+    trips: GhostTrips, neighbors: GhostTrips, now: number) {
+    const board = this.ghost!.board, roster = { ...trips, ...neighbors };
+    job.boardCoverage = 'partial';
+    delete job.boardEvidence;
+    try {
+      const sightings = board.sightings(roster, now);
+      const digest = await boardDigest(sightings);
+      for (const trip of Object.values(roster)) { trip.onBoard = false; trip.boardBuses = []; }
+      const unambiguous = matchGhostBoards(roster, sightings);
+      const adjacent = Object.values(neighbors).map(({ scheduledAt, boardBuses }) => ({ scheduledAt, boardBuses }));
+      if (unambiguous && !job.boardContextIncomplete) job.boardCoverage = board.coverage(trips, now, adjacent);
+      job.boardEvidence = digest;
+      return adjacent;
+    } catch { /* A failed board read cannot certify the join. */ }
+  }
+
   private async seedGhost(state: Control, job: Job, now: number, deadline: number) {
     const input = this.ghost!, date = job.date, window = dayWindow(date);
     const start = window.start - job.preroll!;
@@ -288,14 +305,28 @@ export class TransitTrouble {
       skip();
       return;
     }
-    const probe = (day: ReturnType<typeof dayWindow>) => this.archive.firstContext(day.start, Math.min(day.end, now), deadline);
+    const probe = (day: ReturnType<typeof dayWindow>, matches?: (batch: TroubleBatch) => boolean) =>
+      this.archive.firstContext(day.start, Math.min(day.end, now), deadline, matches);
     try {
       const current = await probe(window);
       if (current === null) return skip();
       const nextDate = addDays(date, 1), previousDate = addDays(date, -1);
       const next = await probe(dayWindow(nextDate)), previous = await probe(dayWindow(previousDate));
       // An overnight batch that explicitly names this service date can pin a day without daytime receipts.
-      const dated = current ?? (next && referencesServiceDate(next.batch, date) ? next : undefined);
+      let dated = current ?? (next && referencesServiceDate(next.batch, date) ? next : undefined);
+      let overnightIncomplete = false;
+      if (!dated && next !== undefined) {
+        // Reserve one bounded scan, including possible sibling listings and one schedule load.
+        // This belongs to the private probe and does not debit a public replay step.
+        const reserved = this.reserve(state, now, 2, 0, 2 * LISTS_PER_STEP, READS, 0, true);
+        this.retryAt = publicRetryAt;
+        const overnight = reserved ? await probe(dayWindow(nextDate), batch => referencesServiceDate(batch, date)).catch(error => {
+          if (!(error instanceof ArchiveFailure)) throw error;
+          return null;
+        }) : null;
+        dated = overnight ?? undefined;
+        overnightIncomplete = overnight === null;
+      }
       // A board-only day with no dated GPS receipt uses the installed schedule if its calendar covers the date.
       const ds = dated?.context.ds ?? input.ds;
       if (!dated && !(Date.parse(ds.meta.builtAt) <= window.start)) return skip();
@@ -310,22 +341,15 @@ export class TransitTrouble {
       const span = GHOST_BEFORE_MS + GHOST_AFTER_MS;
       const neighbors = (day: string, schedule: Dataset) => Object.fromEntries(Object.entries(ghostSchedule(schedule, day))
         .filter(([, trip]) => currentTrips.some(current => Math.abs(current.scheduledAt - trip.scheduledAt) <= span)));
-      const earlier = neighbors(previousDate, previous?.context.ds ?? input.ds);
-      const later = neighbors(nextDate, next?.context.ds ?? input.ds);
-      const roster = { ...trips, ...earlier, ...later };
-      let adjacent: TroubleWork['ghostAdjacent'];
-      let boardCoverage: Job['boardCoverage'] = 'partial', boardEvidence: string | undefined;
-      try {
-        const sightings = input.board.sightings(roster, now);
-        const unambiguous = matchGhostBoards(roster, sightings);
-        adjacent = Object.values({ ...earlier, ...later }).map(({ scheduledAt, boardBuses }) => ({ scheduledAt, boardBuses }));
-        boardCoverage = unambiguous && previous !== null && next !== null ? input.board.coverage(trips, now, adjacent) : 'partial';
-        boardEvidence = await boardDigest(sightings);
-      } catch { boardCoverage = 'partial'; }
+      const adjacentRoster = { ...neighbors(previousDate, previous?.context.ds ?? input.ds), ...neighbors(nextDate, next?.context.ds ?? input.ds) };
+      job.boardContextIncomplete = previous === null || next === null || overnightIncomplete;
+      const adjacent = await this.joinGhostBoards(job, trips, adjacentRoster, now);
+      const ghostReadyAt = Object.values(adjacentRoster).reduce((end, trip) =>
+        Math.max(end, trip.scheduledAt + GHOST_AFTER_MS + LIVE_MAX_AGE_MS), ghostEnd);
       Object.assign(job, { ghostStart, ghostEnd, ghostContext: dated?.batch.contextKey, ghostFeedVersion: ds.meta.feedVersion,
-        boardCoverage, boardEvidence, partition: utcDate(ghostStart),
-        ghostReadyAt: (adjacent ?? []).reduce((end, trip) => Math.max(end, trip.scheduledAt + GHOST_AFTER_MS + LIVE_MAX_AGE_MS), ghostEnd) });
-      return { trips, adjacent };
+        partition: utcDate(ghostStart), ghostReadyAt });
+      if (now <= ghostReadyAt) job.ghostReplayFrom = window.end + LIVE_MAX_AGE_MS + 1;
+      return { trips, adjacent, adjacentRoster };
     } catch (error) {
       if (!(error instanceof ArchiveFailure)) throw error;
       return skip();
@@ -376,6 +400,7 @@ export class TransitTrouble {
           const work = newWork(seeded ? this.scratch<TroubleWork['stops']>('carry') : undefined, seeded);
           work.ghost = roster.trips;
           work.ghostAdjacent = roster.adjacent;
+          work.ghostNeighbors = roster.adjacentRoster;
           work.ghostFixes = {};
           const body = JSON.stringify(work), size = bytes(body);
           if (size + state.carryBytes + (state.ghostRunBytes ?? 0) + this.ghostPendingBytes(state) <= TROUBLE_LIMITS.scratch
@@ -456,7 +481,7 @@ export class TransitTrouble {
     let processed = 0;
     try {
       const listing = await page.list(next.partition, next.after);
-      if (ghost && !work.ghostFixes && Object.values(work.ghost!).some(trip => trip.gps)) work.ghostHasGap = true;
+      if (ghost && !work.ghostFixes && Object.values(work.ghost!).some(trip => trip.gps || trip.boardGps)) work.ghostHasGap = true;
       for (const row of listing.rows) {
         if (performance.now() >= deadline) throw new ArchiveFailure('step-limit');
         const value = await page.read(row);
@@ -501,7 +526,7 @@ export class TransitTrouble {
     let body = JSON.stringify(work);
     if (work.ghost && (next.ghostSkip || !fits(body))) {
       next.ghostSkip ??= 'storage-limit';
-      delete work.ghost; delete work.ghostAdjacent; delete work.ghostFixes;
+      delete work.ghost; delete work.ghostAdjacent; delete work.ghostNeighbors; delete work.ghostFixes;
       body = JSON.stringify(work);
     }
     if (!fits(body)) { this.pause('storage-limit', now); return; }
@@ -555,8 +580,20 @@ export class TransitTrouble {
       return;
     }
     if (performance.now() >= deadline || nextUtc(now) - now <= STEP_MS) return;
-    const work = saved.replay!, window = dayWindow(pending.date);
-    const ghost = { record: ghostFixRecorder(saved.ghost!, saved.ghostAdjacent), earlyStart: ghostEarlyStart(saved.ghost!, window.start) };
+    const work = saved.replay!, trips = saved.ghost!, window = dayWindow(pending.date);
+    const updated = { ...pending };
+    const refreshBoards = async () => {
+      if (!saved.ghostNeighbors) { updated.boardCoverage = 'partial'; return false; }
+      const before = updated.boardEvidence;
+      saved.ghostAdjacent = await this.joinGhostBoards(updated, trips, saved.ghostNeighbors, now) ?? saved.ghostAdjacent;
+      if (updated.boardEvidence && updated.boardEvidence === before) return false;
+      // A refreshed assignment can make earlier board-only fixes ambiguous. Preserve exact-trip GPS.
+      for (const trip of Object.values(trips)) delete trip.boardGps;
+      return true;
+    };
+    if (!cursor.after && cursor.partition === utcDate(cursor.start) && await refreshBoards()
+      && cursor.start !== pending.ghostStart) work.ghostHasGap = true;
+    const ghost = { record: ghostFixRecorder(trips, saved.ghostAdjacent), earlyStart: ghostEarlyStart(trips, window.start) };
     const next = { ...cursor };
     let finished = cursor.start > end;
     if (!finished) {
@@ -588,8 +625,10 @@ export class TransitTrouble {
     }
     if (finished) {
       flushGhostFixes(work, ghost.record);
-      saved.gpsCoverage = ghostGpsCoverage({ ...pending, unarchived: false }, work, saved.gpsCoverage, window);
+      if (await refreshBoards()) work.ghostHasGap = true;
+      saved.gpsCoverage = ghostGpsCoverage({ ...pending, unarchived: false }, work, trips, saved.gpsCoverage, window);
       delete saved.replay;
+      delete saved.ghostNeighbors;
     }
     const body = JSON.stringify(saved), size = bytes(body);
     if (size + state.carryBytes + (state.ghostRunBytes ?? 0) > TROUBLE_LIMITS.scratch
@@ -599,8 +638,9 @@ export class TransitTrouble {
     }
     if (!this.reserve(state, now, 2 + Math.max(pending.rows!, Math.ceil(body.length / PART)))) return;
     this.storage.transactionSync(() => {
-      pending.rows = this.writeScratch('ghost-pending', body, pending.rows!);
-      pending.replay = finished ? undefined : next;
+      updated.rows = this.writeScratch('ghost-pending', body, pending.rows!);
+      updated.replay = finished ? undefined : next;
+      state.ghostPending = updated;
       this.save(state);
     });
   }
@@ -623,7 +663,7 @@ export class TransitTrouble {
         if (!work?.ghost) throw new Error('ghost-rollup-scratch');
         const trips = work.ghost, window = dayWindow(job.date);
         const coverage = 'gpsCoverage' in work ? work.gpsCoverage
-          : ghostGpsCoverage(job, work, finishDay(work, job.date, window).coverage.status, window);
+          : ghostGpsCoverage(job, work, trips, finishDay(work, job.date, window).coverage.status, window);
         const boardRevision = input.board.revision;
         let boardChanged = true;
         try {
@@ -631,7 +671,8 @@ export class TransitTrouble {
         } catch { /* A failed evidence read cannot certify the joined classifications. */ }
         const encodeRollup = (changed: boolean) => {
           const boardCoverage = !changed && job.boardCoverage === 'complete' ? input.board.coverage(trips, now, work.ghostAdjacent) : 'partial';
-          return new TextEncoder().encode(JSON.stringify(makeGhostRollup(date, trips,
+          const evidence = changed ? Object.fromEntries(Object.entries(trips).map(([id, trip]) => [id, { ...trip, boardGps: undefined }])) : trips;
+          return new TextEncoder().encode(JSON.stringify(makeGhostRollup(date, evidence,
             changed && coverage === 'complete' ? 'partial' : coverage, boardCoverage)));
         };
         let data = encodeRollup(boardChanged);
@@ -707,11 +748,13 @@ export class TransitTrouble {
     }
     // Keep the private roster and final GPS coverage for retry. The public reducer state is no longer needed.
     const pendingWork: GhostArchiveWork | undefined = ghostPending && {
-      ghost: work.ghost, ghostAdjacent: work.ghostAdjacent, gpsCoverage: ghostGpsCoverage(ghostPending, work, report.coverage.status, window),
+      ghost: work.ghost, ghostAdjacent: work.ghostAdjacent,
+      gpsCoverage: ghostGpsCoverage(ghostPending, work, work.ghost!, report.coverage.status, window),
     };
     if (ghostPending?.replay && pendingWork) {
       const restart = ghostPending.replay.start === ghostPending.ghostStart;
-      if (restart) for (const trip of Object.values(work.ghost ?? {})) delete trip.gps;
+      if (restart) for (const trip of Object.values(work.ghost ?? {})) { delete trip.gps; delete trip.boardGps; }
+      pendingWork.ghostNeighbors = work.ghostNeighbors;
       pendingWork.gpsCoverage = report.coverage.status;
       pendingWork.replay = { ...newWork(), through: work.through, ghostFixes: restart ? {} : work.ghostFixes,
         ghostHasGap: !restart && work.ghostHasGap, ghostEarlyThrough: restart ? undefined : work.ghostEarlyThrough,
