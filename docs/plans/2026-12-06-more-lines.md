@@ -44,7 +44,7 @@ newer does the phone then download the new version from Cloudflare."
    board reads (getBusDV) run inside the fixed budget in `worker/busdv-archive.ts`. The build confirms no request
    is added per line. Before and after, compare the bus-API requests the Worker reserved a day from its request
    budget (every attempt, including failed or unclear ones and token calls; this is what counts toward NJ Transit's
-   40,000 a day), not only saved bus answers (11,131 on Dec 5 from the hourly R2 ledgers, a lower bound), plus history
+   40,000 a day), not only saved bus answers (11,131 on Dec 5 Eastern time from the hourly R2 ledgers, a lower bound; compare days on the same clock), plus history
    writes a day, and check whether `quota-paused` comes back.
 5. History: corridor history grows with the lines; the existing write limits stay as they are.
 6. Riders get it at the next weekly rollover after merge, which needs Jeff's OK (Worker deploy rules unchanged).
