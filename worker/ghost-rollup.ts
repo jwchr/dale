@@ -3,7 +3,7 @@ import { distanceM } from '../src/domain/direction';
 import { isNjtHoliday } from '../src/domain/holidays';
 import { LIVE_MAX_AGE_MS, validVehicleId } from '../src/domain/liveBus';
 import { isServiceActive, timeBaseOf } from '../src/domain/schedule';
-import { serviceTimeToInstant, tzOffsetMinutes } from '../src/domain/time';
+import { serviceTimeToInstant } from '../src/domain/time';
 import { tripInstanceId, type Dataset } from '../src/domain/types';
 import { CLOCK_SKEW_MS } from './normalize';
 
@@ -22,7 +22,7 @@ const BOARD_TOLERANCE_MS = MINUTE;
 export const GHOST_BUCKETS = ['moved', 'gpsNotMoved', 'boardNoGps', 'neither'] as const;
 export type GhostBucket = typeof GHOST_BUCKETS[number];
 export type TripKey = [route: TroubleRoute, direction: 0 | 1, firstStopId: string, lastStopId: string,
-  localTime: string, dayType: typeof DAY_TYPES[number]];
+  serviceTime: string, dayType: typeof DAY_TYPES[number]];
 export type BoardSighting = { stop: string; route: TroubleRoute; direction: 0 | 1 | null; scheduledAt: number; bus: string; seenAt: number };
 export type Position = { lat: number; lon: number };
 export interface GhostTrip {
@@ -65,12 +65,13 @@ export function ghostSchedule(ds: Dataset, date: string): GhostTrips {
     if (!first || !last || seconds === undefined) continue;
     const lastSeconds = trip.times.at(-1) ?? seconds;
     const scheduledAt = base === 'gtfs' ? midnight + seconds * 1000 : serviceTimeToInstant(date, seconds, EASTERN, base);
-    const localTime = new Date(scheduledAt + tzOffsetMinutes(scheduledAt, EASTERN) * MINUTE).toISOString().slice(11, 16);
+    // GTFS service time, so 00:10 and 24:10 on one service date stay separate runs (hours can pass 24).
+    const serviceTime = `${String(Math.floor(seconds / 3600)).padStart(2, '0')}:${String(Math.floor(seconds / 60) % 60).padStart(2, '0')}`;
     const boardStops = [first.id];
     if (first.code && first.id !== first.code) boardStops.push(first.code);
     if (first.terminal === 'PABT' || last.terminal === 'PABT') boardStops.push('PABT');
     result[tripInstanceId(trip.id, date)] = {
-      key: [route, pattern.directionId, first.id, last.id, localTime, holiday ? 'holiday' : dayTypeOf(calendar, date)],
+      key: [route, pattern.directionId, first.id, last.id, serviceTime, holiday ? 'holiday' : dayTypeOf(calendar, date)],
       scheduledAt, endsAt: scheduledAt + (lastSeconds - seconds) * 1000, origin: position(first.lat, first.lon),
       stopNames: [first.name, last.name], boardStops, startsAtPabt: first.terminal === 'PABT', boardBuses: [], onBoard: false,
     };

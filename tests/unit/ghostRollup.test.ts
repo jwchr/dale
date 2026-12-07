@@ -170,7 +170,10 @@ describe('nightly No GPS detected classification', () => {
     const ds = schedule(24 * 3600 + 10 * 60);
     const overnight = ghostSchedule(ds, date)[instance]!;
     expect(overnight.scheduledAt).toBe(east('00:10:00', '2026-12-02'));
-    expect(overnight.key[4]).toBe('00:10');
+    expect(overnight.key[4]).toBe('24:10');
+    const early = ghostSchedule(schedule(10 * 60), date)[instance]!;
+    expect(early.key[4]).toBe('00:10');
+    expect(early.key).not.toEqual(overnight.key);
     const dst = schedule(90 * 60);
     expect(ghostSchedule(dst, '20261101')[`${TRIP}@20261101`]!.scheduledAt).toBe(Date.parse('2026-11-01T01:30:00-05:00'));
     expect(ghostSchedule(dst, '20260308')[`${TRIP}@20260308`]!.scheduledAt).toBe(Date.parse('2026-03-08T00:30:00-05:00'));
