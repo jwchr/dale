@@ -43,7 +43,7 @@ interface State { storage: Storage; blockConcurrencyWhile<T>(fn: () => Promise<T
 interface Env extends Credentials, RideEnv, RoutingEnv { LIVE_GATES?: string; RAW_ARCHIVE?: string; RAIL_GTFSRT_RAW?: string; RAILDATA_RAW?: string; BUSDV_RAW?: string; TRAFFIC_RAW?: string; WEATHER_RAW?: string; HISTORY_COLLECTION?: string; HISTORY_CADENCE_TEST_UNTIL?: string; ARRIVAL_BACKFILL?: string; ARRIVAL_CONFIDENCE?: string; EARLIER_BUSES?: string; TRANSIT_TROUBLE?: string; OWNER_HISTORY_SECRET?: string; HISTORY_ARCHIVE?: HistoryBucket; FEED: { idFromName(name: string): unknown; get(id: unknown): { fetch(request: Request): Promise<Response> } } }
 interface ConnectionFailures { authentication?: { code: string; at: number }; vehicles?: { code: string; at: number }; updates?: { code: string; at: number } }
 interface SavedFeed extends NormalizedFeed { fetchedAt?: number; retainUntil?: number }
-interface BusFeeds { vehicles: SavedFeed; updates: SavedFeed }
+interface BusFeeds { vehicles: SavedFeed; updates: SavedFeed; ghostFixesOmitted?: true }
 type SavedPabtBoard = PabtBoard & { dvRows?: { at: number; rows: DvRow[] } };
 interface Saved { gateBudget?: RequestBudget; busBudget?: RequestBudget; railGtfsrt?: RailGtfsrtState; railData?: RailDataState;
   /** Private: holds BUSDV2's own token. Never exposed by any endpoint. */
@@ -311,7 +311,11 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
           const beforeVehicleAttempts = this.upstreamVehicleAttempts;
           const polled = await this.refresh();
           if (attempt !== undefined) {
-            try { this.journal!.complete(attempt, polled.vehicles, clock(), polled.updates, this.upstreamVehicleAttempts > beforeVehicleAttempts); this.collectionError = false; }
+            try {
+              this.journal!.complete(attempt, polled.vehicles, clock(), polled.updates,
+                this.upstreamVehicleAttempts > beforeVehicleAttempts, polled.ghostFixesOmitted);
+              this.collectionError = false;
+            }
             catch { this.collectionError = true; }
           }
         })().finally(() => { this.pending = undefined; });
@@ -566,6 +570,10 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       const busDvDue = rawOpen && this.env.BUSDV_RAW === 'enabled';
       const busDv = busDvDue ? new BusDvArchive(this.saved.busDv ??= newBusDvState(), this.env, fetchImpl, clock, undefined, !!this.ghostBoard) : undefined;
       const busDvPlan = busDv?.prepare(now);
+      const boardGap = (at: number) => {
+        try { this.ghostBoard?.failed(at); } catch { /* Private index health never interrupts raw collection. */ }
+      };
+      if (!busDvDue || busDvPlan === 'request-ceiling' || (typeof busDvPlan === 'object' && busDvPlan.refusal)) boardGap(now);
       if (busDvPlan === 'request-ceiling') recordFailure('busdv-poll', 'request-ceiling', now);
       // Port Authority crossings and 511NJ incidents: once a minute, under the same raw guards.
       const trafficDue = rawOpen && this.env.TRAFFIC_RAW === 'enabled';
@@ -598,6 +606,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       this.saved.failures = { ...this.saved.failures };
       const raw: RawResponse[] = [], rawSecrets = [this.env.NJT_API_USERNAME, this.env.NJT_API_PASSWORD];
       let polled: BusFeeds;
+      let ghostFixesOmitted: true | undefined;
       try {
         if (authCooldown) throw new NjtError('authentication-cooldown');
         if (!busAllowed) throw new NjtError('request-ceiling');
@@ -627,7 +636,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
               try { raw.push(await filterRegionRaw({ feed: endpoint, bytes, receivedAt }, regionRoutes)); }
               catch { recordFailure(endpoint, 'invalid-response', receivedAt); }
             }
-            const feed = normalize(bytes, kind, receivedAt, !!this.ghostBoard);
+            const feed = normalize(bytes, kind, receivedAt, !!this.ghostBoard, () => { ghostFixesOmitted = true; });
             if (feed.feed.state !== 'invalid') successes++;
             return { ...feed, fetchedAt: receivedAt };
           }
@@ -652,7 +661,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         const [vehicles, updates] = await Promise.all([fetchFeed('getVehiclePositions', 'vehicles'), fetchFeed('getTripUpdates', 'updates')]);
         if (denials > 0 && successes === 0) this.saved.token = undefined;
         // Live buses are set before the alerts answer is awaited, so alerts never delay them.
-        polled = { vehicles, updates };
+        polled = { vehicles, updates, ghostFixesOmitted };
         this.saveLive(polled, clock());
         await alerts;
       } catch (error) {
@@ -666,7 +675,11 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       // Starts only after live buses are set: a Worker has 6 connections at a time, so archive calls
       // started earlier could queue the live bus fetches behind them. Runs beside the rail GTFS-RT fetch.
       const railDataWork = railData && typeof railDataPlan === 'object' ? railData.collect(railDataPlan).catch(() => undefined) : undefined;
-      const busDvWork = busDv && typeof busDvPlan === 'object' ? busDv.collect(busDvPlan).catch(() => undefined) : undefined;
+      const busDvWork = busDv && typeof busDvPlan === 'object' ? busDv.collect(busDvPlan).then(result => {
+        if (busDvPlan.requests.some(request => request.method === 'getBusDV')
+          && !result.responses.some(response => response.feed === 'busdv-poll')) boardGap(now);
+        return result;
+      }, () => { boardGap(now); return undefined; }) : undefined;
       if (rail && railPlan) {
         try {
           const result = await rail.collect(railPlan);
@@ -694,7 +707,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
             if (feed === 'busdv-getVehicleLocations' && mode) stream = `busdv-poll/getVehicleLocations:${mode}`;
             if (feed === 'busdv-getLocations' && mode) stream = `busdv-getLocations:${mode}`;
             if (feed === 'busdv-getBusRoutes' && mode) stream = `busdv-getBusRoutes:${mode}`;
-            if (feed === 'busdv-getBusDV') stream = 'busdv-poll/getBusDV';
+            if (feed === 'busdv-getBusDV') { stream = 'busdv-poll/getBusDV'; boardGap(at); }
             if (feed === 'busdv-getTripStops') stream = 'busdv-poll/getTripStops';
             if (feed === 'raildata-getVehicleData' || feed === 'raildata-getTrainSchedule' || feed === 'raildata-getStationMSG')
               stream = `raildata-poll/${feed.slice('raildata-'.length)}`;

@@ -145,11 +145,12 @@ export function ghostFixRecorder(trips: GhostTrips) {
     const fix = position(row.lat, row.lon);
     if (!fix || !bus || typeof at !== 'number' || !Number.isSafeInteger(at) || at <= 0
       || at > received + CLOCK_SKEW_MS || received - at > LIVE_MAX_AGE_MS) return;
-    const direct = typeof instance === 'string' ? trips[instance] : undefined;
-    const boarded = boardedBuses.get(bus);
-    if (!direct && !boarded) return;
-    if (direct) record(direct, bus, at, fix, true);
-    for (const trip of boarded ?? []) if (trip !== direct) record(trip, bus, at, fix, false);
+    if (typeof instance === 'string' && instance) {
+      const direct = Object.hasOwn(trips, instance) ? trips[instance] : undefined;
+      if (direct) record(direct, bus, at, fix, true);
+    } else {
+      for (const trip of boardedBuses.get(bus) ?? []) record(trip, bus, at, fix, false);
+    }
   };
 }
 
@@ -169,6 +170,7 @@ export function makeGhostRollup(date: string, schedule: GhostTrips, gpsCoverage:
 }
 
 export type GhostRuns = Record<string, { key: TripKey; scheduledAt: number; stopNames?: [string, string]; runs: [string, boolean][] }>;
+export type GhostRunsCheckpoint = { through: string | undefined; runs: GhostRuns };
 
 /** Add one finished service day. A recurring key contributes at most one run per date. */
 export function appendGhostRuns(recent: GhostRuns, day: GhostRollup, stops?: ReadonlyMap<string, string>) {
@@ -186,22 +188,24 @@ export function appendGhostRuns(recent: GhostRuns, day: GhostRollup, stops?: Rea
       if (group.runs.length > MISSING_RUNS) group.runs.pop();
     }
   }
-  // Drop retired keys (timetable changes) so the saved runs stay small. Holiday keys run only a few times a year.
-  for (const [id, group] of Object.entries(recent)) {
-    const newest = group.runs[0]?.[0];
-    const keep = group.key[5] === 'holiday' ? RETIRED_HOLIDAY_DAYS : RETIRED_DAYS;
-    if (!newest || daysBetween(newest, day.date) > keep) delete recent[id];
-  }
+  // Drop retired timetable keys so the saved runs stay small.
+  for (const [id, group] of Object.entries(recent)) if (retired(group, day.date)) delete recent[id];
 }
 
 /** A key with no run for this many days is retired and dropped from the saved runs. */
 export const RETIRED_DAYS = 35;
 export const RETIRED_HOLIDAY_DAYS = 400;
 const daysBetween = (from: string, to: string) => (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000;
+const retired = (group: GhostRuns[string], date: string) => {
+  const newest = group.runs[0]?.[0];
+  const keep = group.key[5] === 'holiday' ? RETIRED_HOLIDAY_DAYS : RETIRED_DAYS;
+  return !newest || daysBetween(newest, date) > keep;
+};
 
-export function oftenMissingRuns(recent: GhostRuns, route: TroubleRoute) {
-  return Object.values(recent).flatMap(({ key, scheduledAt, stopNames, runs }) => {
-    if (key[0] !== route) return [];
+export function oftenMissingRuns(recent: GhostRuns, route: TroubleRoute, through?: string) {
+  return Object.values(recent).flatMap(group => {
+    const { key, scheduledAt, stopNames, runs } = group;
+    if (key[0] !== route || (through && retired(group, through))) return [];
     const datesMissed = runs.filter(([, missed]) => missed).map(([date]) => date);
     return datesMissed.length >= MISSING_THRESHOLD ? [{ key, scheduledAt, datesMissed, ...(stopNames ? { stopNames } : {}) }] : [];
   });

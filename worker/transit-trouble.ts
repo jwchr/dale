@@ -1,6 +1,7 @@
 import { CLOCK_SKEW_MS } from './normalize';
 import type { Dataset } from '../src/domain/types';
-import { GHOST_AFTER_MS, GHOST_BEFORE_MS, appendGhostRuns, ghostFixRecorder, ghostSchedule, makeGhostRollup, matchGhostBoards, type GhostRuns, type GhostTrips } from './ghost-rollup';
+import { GHOST_AFTER_MS, GHOST_BEFORE_MS, appendGhostRuns, ghostFixRecorder, ghostSchedule, makeGhostRollup, matchGhostBoards,
+  type GhostRuns, type GhostRunsCheckpoint, type GhostTrips } from './ghost-rollup';
 import type { GhostBoardStore } from './ghost-board-store';
 import { GHOST_ROLLUP_MAX_BYTES, readGhostRollup, rollupKey } from './owner-routes';
 import { LIVE_MAX_AGE_MS, validServiceDate } from '../src/domain/liveBus';
@@ -9,12 +10,15 @@ import { type ArchiveReader } from './arrival-backfill';
 import { A_LIMIT, B_LIMIT, CORRIDOR_RESERVE, type HistoryArchive, type HistoryBucket } from './history-archive';
 import { HISTORY_HOT_MS, type HistoryJournal, type HistoryStorage } from './history-journal';
 import { ArchiveFailure, BATCHES_PER_STEP, LISTS_PER_STEP, STEP_MS, TroubleArchive } from './transit-trouble-archive';
-import { DAY_MS, EASTERN, MAX_POLL_GAP, dayWindow, finishDay, foldPoll, integer, isoDate, newWork, utcDate, type DayReport, type TroubleWork } from './transit-trouble-reducer';
+import { DAY_MS, EASTERN, MAX_POLL_GAP, dayWindow, finishDay, flushGhostFixes, foldPoll, integer, isoDate, newWork, utcDate,
+  type DayReport, type TroubleWork } from './transit-trouble-reducer';
 import { DAY_ROW_LIMIT, METHOD_VERSION, parseTroubleSummary, SUMMARY_LIMIT, updateSummary } from './transit-trouble-summary';
 
 export const TROUBLE_LIMITS = { steps: 128, writes: 2048, a: 256, b: 10_000, database: 450_000_000,
   aggregates: 32_000_000, scratch: 16_000_000, wallMs: STEP_MS, cpuMs: 100 } as const;
 const MINUTE = 60_000, PREROLL = 5 * MINUTE, COLD_PREROLL = 45 * MINUTE, DAILY_START = 15 * MINUTE, KEEP_WRITES = 2500;
+// Private archive retries may spend at most eight of the 128 daily steps.
+const GHOST_ARCHIVE_STEPS = 8;
 // 250,001 UTF-16 code units encode to at most 750,003 bytes.
 const PART = 250_000;
 const READS = 2 * BATCHES_PER_STEP + 2;
@@ -36,7 +40,7 @@ interface Job {
   boardCoverage?: 'complete' | 'partial';
   ghostBacklog?: boolean;
 }
-type GhostPending = Pick<Job, 'date' | 'boardCoverage' | 'ghostEnd' | 'backlog' | 'ghostBacklog'> & { unarchived: boolean };
+type GhostPending = Pick<Job, 'date' | 'boardCoverage' | 'ghostEnd' | 'backlog' | 'ghostBacklog'> & { unarchived: boolean; rows?: number };
 /**
  * A replay without the previous day's carry (a repair or a cold start) reads further back, so a bus already
  * stopped at a stop before midnight is seen there and its next report after midnight is not a new arrival
@@ -44,7 +48,7 @@ type GhostPending = Pick<Job, 'date' | 'boardCoverage' | 'ghostEnd' | 'backlog' 
  */
 export const replayPreroll = (cold: boolean) => cold ? COLD_PREROLL : PREROLL;
 interface Control {
-  day: string; steps: number; writes: number; a: number; b: number;
+  day: string; steps: number; ghostSteps?: number; writes: number; a: number; b: number;
   aggregateBytes: number; ghostRunRows?: number; ghostRunBytes?: number; workRows: number; carryRows: number; carryBytes: number; carryDate?: string;
   nextDate: string; lastRepairOn?: string; job?: Job; ghostPending?: GhostPending;
   reason: Reason; lastAttemptAt?: number; lastSuccessAt?: number; latest?: DayReport['coverage'];
@@ -75,9 +79,23 @@ function readScratch<T>(storage: HistoryStorage, kind: string): T | undefined {
   return rows.length ? JSON.parse(rows.map(row => String(row.body)).join('')) as T : undefined;
 }
 
+function ghostRunsCheckpoint(storage: HistoryStorage): GhostRunsCheckpoint | undefined {
+  const saved = readScratch<GhostRuns | GhostRunsCheckpoint>(storage, 'ghost-runs');
+  if (!saved) return;
+  if (typeof saved.through === 'string') return saved as GhostRunsCheckpoint;
+  // Legacy checkpoints only contain run groups. Their latest recorded run is the last known applied date.
+  const runs = saved as GhostRuns;
+  let through: string | undefined;
+  for (const group of Object.values(runs)) {
+    const latest = group.runs[0]?.[0];
+    if (latest && (!through || latest > through)) through = latest;
+  }
+  return { through, runs };
+}
+
 export function readGhostRuns(storage: HistoryStorage) {
   if (!storage.sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='dale_trouble_scratch'").toArray().length) return;
-  return readScratch<GhostRuns>(storage, 'ghost-runs');
+  return ghostRunsCheckpoint(storage);
 }
 
 interface GhostJobInputs {
@@ -89,6 +107,7 @@ export class TransitTrouble {
   private pending = false;
   private retryAt = 0;
   private ghostRetryAt = 0;
+  private ghostRetryReason?: Reason;
   private reason?: Reason;
   private initialized = false;
 
@@ -143,9 +162,10 @@ export class TransitTrouble {
 
   // Debit capacity in a durable transaction before touching R2 or writing a page. A lost reservation
   // stays spent. Class A/B are conservative credits, including the list, both batch reads and a schedule pair.
-  private reserve(state: Control, now: number, writes: number, steps = 0, a = 0, b = 0, archiveBytes = 0) {
+  private reserve(state: Control, now: number, writes: number, steps = 0, a = 0, b = 0, archiveBytes = 0, ghostStep = false) {
     const utc = utcDate(now);
-    if (state.day !== utc) Object.assign(state, { day: utc, steps: 0, writes: 0, a: 0, b: 0 });
+    if (state.day !== utc) Object.assign(state, { day: utc, steps: 0, ghostSteps: 0, writes: 0, a: 0, b: 0 });
+    if (ghostStep && (state.ghostSteps ?? 0) >= GHOST_ARCHIVE_STEPS) return this.pause('step-limit', now, nextUtc(now));
     if (this.storage.sql.databaseSize >= TROUBLE_LIMITS.database) return this.pause('storage-limit', now);
     if (state.writes + writes > TROUBLE_LIMITS.writes || state.steps + steps > TROUBLE_LIMITS.steps)
       return this.pause('sql-budget', now, nextUtc(now));
@@ -163,6 +183,7 @@ export class TransitTrouble {
       if (a || b) this.storage.sql.exec('INSERT INTO dale_archive_days(day,class_a,class_b) VALUES(?,?,?) ON CONFLICT(day) DO UPDATE SET class_a=class_a+excluded.class_a,class_b=class_b+excluded.class_b',
         utc, a, b);
       state.writes += writes; state.a += a; state.b += b; state.steps += steps;
+      if (ghostStep) state.ghostSteps = (state.ghostSteps ?? 0) + 1;
       this.save(state);
       return true;
     });
@@ -173,9 +194,9 @@ export class TransitTrouble {
     return false;
   }
 
-  private scratch<T>(kind: 'carry' | 'work' | 'ghost-runs'): T | undefined { return readScratch<T>(this.storage, kind); }
+  private scratch<T>(kind: 'carry' | 'work' | 'ghost-pending'): T | undefined { return readScratch<T>(this.storage, kind); }
 
-  private writeScratch(kind: 'carry' | 'work' | 'ghost-runs', value: string, previous: number) {
+  private writeScratch(kind: 'carry' | 'work' | 'ghost-pending' | 'ghost-runs', value: string, previous: number) {
     let rows = 0;
     for (let from = 0; from < value.length; rows++) {
       let to = from + PART;
@@ -186,6 +207,12 @@ export class TransitTrouble {
     }
     if (previous > rows) this.storage.sql.exec('DELETE FROM dale_trouble_scratch WHERE method=? AND kind=? AND part>=?', METHOD_VERSION, kind, rows);
     return rows;
+  }
+
+  private separateGhostWork(state: Control, pending: GhostPending) {
+    this.storage.sql.exec("UPDATE dale_trouble_scratch SET kind='ghost-pending' WHERE method=? AND kind='work'", METHOD_VERSION);
+    pending.rows = state.workRows;
+    state.workRows = 0;
   }
 
   private async run(now: number, stepMs: number) {
@@ -201,9 +228,14 @@ export class TransitTrouble {
     let job = state.job;
     let ghostTrips: GhostTrips | undefined;
     if (!job) {
-      if (this.ghost && state.ghostPending && state.nextDate > due && now >= this.ghostRetryAt) {
-        await this.retryGhost(state, now, deadline);
-        return;
+      if (this.ghost && state.ghostPending && state.nextDate > due) {
+        if (now >= this.ghostRetryAt) {
+          await this.retryGhost(state, now, deadline);
+          return;
+        }
+        // Let a transient retry finish before taking a repair slot. Storage and budget limits
+        // can last much longer, so repairs may proceed while the pending rollup stays on disk.
+        if (this.ghostRetryReason === 'rollup-archive-retry') return;
       }
       const repair = state.nextDate > due && state.lastRepairOn !== today
         ? this.storage.sql.exec('SELECT day FROM dale_trouble_days WHERE method=? AND repair_at<=? ORDER BY repair_at,day LIMIT 1',
@@ -214,7 +246,7 @@ export class TransitTrouble {
       const window = dayWindow(date);
       const start = window.start - preroll;
       job = { date, repairing, partition: utcDate(start), backlog: false, failures: 0, preroll };
-      if (this.ghost && !repairing) {
+      if (this.ghost && !repairing && !state.ghostPending) {
         const trips = ghostSchedule(this.ghost.ds, date);
         // If the installed schedule does not cover the date, leave the owner rollup missing.
         if (Object.keys(trips).length || Object.values(this.ghost.ds.calendars).some(calendar =>
@@ -228,8 +260,10 @@ export class TransitTrouble {
           }
           if (now <= job.ghostEnd) { this.retryAt = job.ghostEnd + 1; return; }
           job.partition = utcDate(job.ghostStart);
-          matchGhostBoards(trips, this.ghost.board.sightings(trips, now));
-          job.boardCoverage = this.ghost.board.coverage(trips, now);
+          try {
+            matchGhostBoards(trips, this.ghost.board.sightings(trips, now));
+            job.boardCoverage = this.ghost.board.coverage(trips, now);
+          } catch { job.boardCoverage = 'partial'; }
         }
       }
       state.job = job;
@@ -239,6 +273,7 @@ export class TransitTrouble {
         const seeded = state.carryDate === addDays(job.date, -1);
         const work = newWork(seeded ? this.scratch<TroubleWork['stops']>('carry') : undefined, seeded);
         work.ghost = ghostTrips;
+        work.ghostFixes = {};
         const body = JSON.stringify(work), size = bytes(body);
         if (size + state.carryBytes + (state.ghostRunBytes ?? 0) > TROUBLE_LIMITS.scratch
           || this.storage.sql.databaseSize + size >= TROUBLE_LIMITS.database) { this.pause('storage-limit', now); return; }
@@ -247,7 +282,6 @@ export class TransitTrouble {
         if (!this.reserve(state, now, 3 + Math.max(state.workRows, Math.ceil(body.length / PART)), 1)) return;
         this.storage.transactionSync(() => {
           state.workRows = this.writeScratch('work', body, state.workRows);
-          delete state.ghostPending;
           state.job = job;
           this.save(state);
         });
@@ -274,7 +308,9 @@ export class TransitTrouble {
 
     const priorDate = addDays(job.date, -1);
     const seeded = !job.repairing && state.carryDate === priorDate;
-    const work = (!state.ghostPending ? this.scratch<TroubleWork>('work') : undefined)
+    // Older checkpoints left pending private work in the public scratch slot.
+    const legacyPending = state.ghostPending?.rows === undefined ? state.ghostPending : undefined;
+    const work = (!legacyPending ? this.scratch<TroubleWork>('work') : undefined)
       ?? newWork(seeded ? this.scratch<TroubleWork['stops']>('carry') : undefined, seeded);
     if (job.finished) {
       const finished = { ...job, backlog: job.backlog || troubleUnarchived };
@@ -296,6 +332,7 @@ export class TransitTrouble {
     let processed = 0;
     try {
       const listing = await page.list(next.partition, next.after);
+      if (ghost && !work.ghostFixes && Object.values(work.ghost!).some(trip => trip.gps)) work.ghostHasGap = true;
       for (const row of listing.rows) {
         if (performance.now() >= deadline) throw new ArchiveFailure('step-limit');
         const value = await page.read(row);
@@ -304,7 +341,10 @@ export class TransitTrouble {
         processed++;
       }
       if (listing.exhausted) {
-        if (next.partition === utcDate(end)) next.finished = true;
+        if (next.partition === utcDate(end)) {
+          if (ghost) flushGhostFixes(work, ghost.record);
+          next.finished = true;
+        }
         else { next.partition = nextUtcDay(next.partition); delete next.after; }
       } else if (!processed) {
         if (!listing.after || listing.after === next.after) throw new ArchiveFailure('archive-retry');
@@ -333,11 +373,11 @@ export class TransitTrouble {
       this.pause('storage-limit', now); return;
     }
     // Keep the old job/cursor in the reservation row until the private scratch and new cursor commit together.
-    const writeRows = Math.max(state.workRows, Math.ceil(body.length / PART));
+    const writeRows = legacyPending ? state.workRows + Math.ceil(body.length / PART) : Math.max(state.workRows, Math.ceil(body.length / PART));
     if (!this.reserve(state, now, 3 + writeRows)) return;
     this.storage.transactionSync(() => {
+      if (legacyPending) this.separateGhostWork(state, legacyPending);
       state.workRows = this.writeScratch('work', body, state.workRows);
-      delete state.ghostPending;
       state.job = next;
       this.save(state);
     });
@@ -345,51 +385,47 @@ export class TransitTrouble {
 
   private async retryGhost(state: Control, now: number, deadline: number) {
     const publicRetryAt = this.retryAt;
+    this.reason = undefined;
     try {
-      const work = this.scratch<TroubleWork>('work');
-      if (!work?.ghost) throw new Error('ghost-rollup-scratch');
+      const work = this.scratch<TroubleWork>(state.ghostPending!.rows === undefined ? 'work' : 'ghost-pending');
       await this.archiveGhost(state, state.ghostPending!, work, now, deadline);
     } catch { this.pause('rollup-archive-retry', now); }
     finally {
+      this.ghostRetryReason = this.reason;
       this.ghostRetryAt = Math.max(now + MINUTE, this.retryAt);
       this.retryAt = publicRetryAt;
     }
   }
 
-  private async archiveGhost(state: Control, job: GhostPending, work: TroubleWork, now: number, deadline: number) {
+  private async archiveGhost(state: Control, job: GhostPending, work: TroubleWork | undefined, now: number, deadline: number) {
     const input = this.ghost!;
     if (performance.now() >= deadline || nextUtc(now) - now <= STEP_MS) return;
-    const window = dayWindow(job.date);
-    let coverage = finishDay(work, job.date, window).coverage.status;
-    const extendedGap = work.ghostHasGap || (ghostEarlyStart(work.ghost!, window.start) < window.start && !work.ghostEarlyDone)
-      || (job.ghostEnd !== undefined && job.ghostEnd > window.end + LIVE_MAX_AGE_MS
-      && (work.ghostThrough ?? 0) < job.ghostEnd - MAX_POLL_GAP);
-    if (coverage === 'missing' && (work.ghostThrough || Object.values(work.ghost!).some(trip => trip.gps))) coverage = 'partial';
-    else if (coverage === 'complete' && (job.unarchived || job.backlog || job.ghostBacklog || extendedGap)) coverage = 'partial';
     const date = isoDate(job.date);
-    const boardCoverage = job.boardCoverage === 'complete' ? input.board.coverage(work.ghost!, now) : 'partial';
-    const rollup = makeGhostRollup(date, work.ghost!, coverage, boardCoverage);
-    const data = new TextEncoder().encode(JSON.stringify(rollup));
-    if (data.byteLength > GHOST_ROLLUP_MAX_BYTES) { this.pause('storage-limit', now); return; }
-    const runs = this.scratch<GhostRuns>('ghost-runs') ?? {};
-    const names = new Map(Object.values(work.ghost!).flatMap(trip => [
-      [trip.key[2], trip.stopNames[0]], [trip.key[3], trip.stopNames[1]],
-    ] as const));
-    appendGhostRuns(runs, rollup, names);
-    const runBody = JSON.stringify(runs), runBytes = bytes(runBody);
-    if (runBytes + state.carryBytes + state.workRows * PART * 3 > TROUBLE_LIMITS.scratch
-      || this.storage.sql.databaseSize + runBytes >= TROUBLE_LIMITS.database) { this.pause('storage-limit', now); return; }
-    const runRows = Math.max(state.ghostRunRows ?? 0, Math.ceil(runBody.length / PART));
     // Check the deadline before reserving, so a step that cannot start never debits the counters.
     const until = deadline - performance.now();
     if (until <= 0) return;
     // Recover an existing object with one read. Reserve storage and create/readback only for a new object.
-    if (!this.reserve(state, now, 2, 1, 0, 1)) return;
+    if (!this.reserve(state, now, 2, 1, 0, 1, 0, true)) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const save = async () => {
         const previous = await readGhostRollup(input.bucket, date);
         if (previous) return previous;
+        if (performance.now() >= deadline) throw new Error('ghost-rollup-deadline');
+        const trips = work?.ghost;
+        if (!trips) throw new Error('ghost-rollup-scratch');
+        const window = dayWindow(job.date);
+        let coverage = finishDay(work, job.date, window).coverage.status;
+        const extendedGap = work.ghostHasGap || (ghostEarlyStart(trips, window.start) < window.start && !work.ghostEarlyDone)
+          || (job.ghostEnd !== undefined && job.ghostEnd > window.end + LIVE_MAX_AGE_MS
+          && (work.ghostThrough ?? 0) < job.ghostEnd - MAX_POLL_GAP);
+        if (coverage === 'missing' && (work.ghostThrough || Object.values(trips).some(trip => trip.gps))) coverage = 'partial';
+        else if (coverage === 'complete' && (job.unarchived || job.backlog || job.ghostBacklog || extendedGap)) coverage = 'partial';
+        const boardCoverage = job.boardCoverage === 'complete' ? input.board.coverage(trips, now) : 'partial';
+        const rollup = makeGhostRollup(date, trips, coverage, boardCoverage);
+        const data = new TextEncoder().encode(JSON.stringify(rollup));
+        if (performance.now() >= deadline) throw new Error('ghost-rollup-deadline');
+        if (data.byteLength > GHOST_ROLLUP_MAX_BYTES) { this.pause('storage-limit', now); return; }
         const sha256 = await crypto.subtle.digest('SHA-256', data);
         if (performance.now() >= deadline) throw new Error('ghost-rollup-deadline');
         if (!this.reserve(state, now, 3, 0, 1, 1, data.byteLength)) return undefined;
@@ -402,13 +438,27 @@ export class TransitTrouble {
         timer = setTimeout(() => reject(new Error('ghost-rollup-deadline')), until);
       })]);
       if (saved === undefined) return;
-      if (!saved || JSON.stringify(saved.trips) !== JSON.stringify(rollup.trips)) throw new Error('ghost-rollup-readback');
-      if (!this.reserve(state, now, 2 + runRows + state.workRows)) return;
+      if (!saved) throw new Error('ghost-rollup-readback');
+      // The validated immutable object is authoritative, including after a lost put acknowledgement.
+      const checkpoint = ghostRunsCheckpoint(this.storage) ?? { runs: {}, through: undefined };
+      if (!checkpoint.through || saved.date > checkpoint.through) {
+        const names = new Map(Object.values(work?.ghost ?? {}).flatMap(trip => [
+          [trip.key[2], trip.stopNames[0]], [trip.key[3], trip.stopNames[1]],
+        ] as const));
+        appendGhostRuns(checkpoint.runs, saved, names);
+        checkpoint.through = saved.date;
+      }
+      const runBody = JSON.stringify(checkpoint), runBytes = bytes(runBody);
+      const pendingRows = job.rows ?? state.workRows;
+      if (runBytes + state.carryBytes + pendingRows * PART * 3 > TROUBLE_LIMITS.scratch
+        || this.storage.sql.databaseSize + runBytes >= TROUBLE_LIMITS.database) { this.pause('storage-limit', now); return; }
+      const runRows = Math.max(state.ghostRunRows ?? 0, Math.ceil(runBody.length / PART));
+      if (!this.reserve(state, now, 2 + runRows + pendingRows)) return;
       this.storage.transactionSync(() => {
         state.ghostRunRows = this.writeScratch('ghost-runs', runBody, state.ghostRunRows ?? 0);
         state.ghostRunBytes = runBytes;
-        this.writeScratch('work', '', state.workRows);
-        state.workRows = 0;
+        this.writeScratch(job.rows === undefined ? 'work' : 'ghost-pending', '', pendingRows);
+        if (job.rows === undefined) state.workRows = 0;
         delete state.ghostPending;
         this.save(state);
       });
@@ -437,7 +487,7 @@ export class TransitTrouble {
     // Budget the journal/control reservation rows, the daily and summary rows, the final control row,
     // all scratch rows written or deleted, and up to three changes to the partial repair index.
     const carryRows = job.repairing ? 0 : Math.max(state.carryRows, Math.ceil(carry.length / PART));
-    if (!this.reserve(state, now, 8 + (ghostPending ? 0 : state.workRows) + carryRows, 1)) return;
+    if (!this.reserve(state, now, 8 + state.workRows + carryRows, 1)) return;
     try {
       this.storage.transactionSync(() => {
         // Retry incomplete input in later jobs. At most one repair starts per Eastern date, behind new dates.
@@ -465,12 +515,13 @@ export class TransitTrouble {
         const totalBytes = state.aggregateBytes + growth + summarySize - bytes(String(previousRow?.body ?? ''));
         if (summarySize > SUMMARY_LIMIT || totalBytes > TROUBLE_LIMITS.aggregates || !parseTroubleSummary(summary)) throw new Error('trouble-aggregate-limit');
         this.storage.sql.exec('INSERT INTO dale_trouble_summary(method,body) VALUES(?,?) ON CONFLICT(method) DO UPDATE SET body=excluded.body', METHOD_VERSION, summary);
-        // Keep one private retry in the finished work slot. The next public replay can reclaim it.
-        if (!ghostPending) {
+        if (ghostPending) {
+          this.separateGhostWork(state, ghostPending);
+          state.ghostPending = ghostPending;
+        } else {
           this.writeScratch('work', '', state.workRows);
           state.workRows = 0;
         }
-        state.ghostPending = ghostPending;
         if (job.repairing) state.lastRepairOn = localYmd(now, EASTERN);
         else {
           state.carryRows = this.writeScratch('carry', carry, state.carryRows);

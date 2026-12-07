@@ -253,25 +253,28 @@ export function busDvTripRefs(bytes: Uint8Array, route = TRIP_STOPS_ROUTE): Trip
 }
 
 /** Read only successful getBusDV members of the bundle that is about to be archived. */
-export function busDvBoardSightings(entries: Pick<Entry, 'method' | 'status' | 'stop' | 'receivedAt' | 'text'>[]): BoardSighting[] {
+export function busDvBoardSightings(entries: Pick<Entry, 'method' | 'status' | 'stop' | 'receivedAt' | 'text'>[],
+  noteGap?: () => void): BoardSighting[] {
   const sightings = new Map<string, BoardSighting>();
   for (const entry of entries) {
-    if (entry.method !== 'getBusDV' || entry.status !== 'ok' || !entry.stop || entry.stop.length > 128 || !entry.text) continue;
+    if (entry.method !== 'getBusDV' || entry.status !== 'ok') continue;
+    if (!entry.stop || entry.stop.length > 128 || !entry.text) { noteGap?.(); continue; }
     let parsed: unknown;
-    try { parsed = JSON.parse(entry.text.replace(/^\ufeff/, '')); } catch { continue; }
+    try { parsed = JSON.parse(entry.text.replace(/^\ufeff/, '')); } catch { noteGap?.(); continue; }
     let count = 0;
     for (const board of Array.isArray(parsed) ? parsed : [parsed]) {
-      if (!board || typeof board !== 'object' || Array.isArray(board)) continue;
+      if (!board || typeof board !== 'object' || Array.isArray(board)) { noteGap?.(); continue; }
       for (const [field, rows] of Object.entries(board)) {
-        if (!/^dvtrip$/i.test(field) || !Array.isArray(rows)) continue;
+        if (!/^dvtrip$/i.test(field)) continue;
+        if (!Array.isArray(rows)) { if (rows !== null) noteGap?.(); continue; }
         count += rows.length;
         if (count > BOARD_ROWS_MAX) throw new Error('ghost-board-row-limit');
         for (const row of rows) {
-          if (!row || typeof row !== 'object' || Array.isArray(row)) continue;
+          if (!row || typeof row !== 'object' || Array.isArray(row) || typeof row.public_route !== 'string') { noteGap?.(); continue; }
           const route = rowVariant(row.public_route, row.header) ?? (typeof row.public_route === 'string' ? row.public_route.trim() : row.public_route);
           if (!isTroubleRoute(route)) continue;
           const scheduledAt = parseSchedDepTime(row.sched_dep_time);
-          if (scheduledAt === null) continue;
+          if (scheduledAt === null) { noteGap?.(); continue; }
           const rawBus = typeof row.vehicle_id === 'string' ? row.vehicle_id.trim()
             : Number.isSafeInteger(row.vehicle_id) && row.vehicle_id > 0 ? String(row.vehicle_id) : undefined;
           const bus = validVehicleId(rawBus) && rawBus !== 'EMPTY' ? rawBus : '';
@@ -641,7 +644,7 @@ export class BusDvArchive {
         else {
           const response: LocalResponse = { feed: 'busdv-poll', receivedAt: Math.max(...entries.map(e => e.receivedAt)), bytes };
           if (this.indexBoards) {
-            try { response.boardSightings = busDvBoardSightings(entries); }
+            try { response.boardSightings = busDvBoardSightings(entries, () => { response.boardIndexDropped = true; }); }
             catch { response.boardIndexDropped = true; }
           }
           responses.push(response);

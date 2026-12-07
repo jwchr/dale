@@ -1,7 +1,8 @@
 import { validServiceDate } from '../src/domain/liveBus';
 import { addDays, formatTime12, localYmd } from '../src/domain/time';
 import type { Dataset } from '../src/domain/types';
-import { DAY_TYPES, EASTERN, GHOST_BUCKETS, TROUBLE_ROUTES, isTroubleRoute, oftenMissing, oftenMissingRuns, type GhostRuns, type GhostGroup, type GhostRollup, type TroubleRoute } from './ghost-rollup';
+import { DAY_TYPES, EASTERN, GHOST_BUCKETS, TROUBLE_ROUTES, appendGhostRuns, isTroubleRoute, oftenMissingRuns,
+  type GhostRunsCheckpoint, type GhostGroup, type GhostRollup, type TroubleRoute } from './ghost-rollup';
 import type { HistoryBucket } from './history-archive';
 import { isoDate, object } from './transit-trouble-reducer';
 
@@ -68,7 +69,7 @@ export async function readGhostRollup(bucket: Pick<HistoryBucket, 'get'>, date: 
 }
 
 export async function readOwnerRoutes(bucket: Pick<HistoryBucket, 'get'>, ds: Dataset, query: OwnerRoutesQuery, now: number,
-  boardIndex?: { lastFailureAt?: number; trackedSince: number }, recentRuns?: GhostRuns) {
+  boardIndex?: { lastFailureAt?: number; trackedSince: number }, checkpoint?: GhostRunsCheckpoint) {
   const today = localYmd(now, EASTERN);
   const dates = Array.from({ length: query.days }, (_, i) => isoDate(addDays(today, -1 - i)));
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -78,7 +79,12 @@ export async function readOwnerRoutes(bucket: Pick<HistoryBucket, 'get'>, ds: Da
       new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('ghost-rollup-timeout')), READ_TIMEOUT_MS); }),
     ]);
     const stops = new Map(ds.stops.map(stop => [stop.id, stop.name]));
-    const flags = recentRuns ? oftenMissingRuns(recentRuns, query.route) : oftenMissing(rollups.filter(day => day !== null), query.route);
+    const recent = structuredClone(checkpoint?.runs ?? {});
+    // The response lists newest first. Fold only newer archive days, in chronological order.
+    for (const day of [...rollups].reverse()) {
+      if (day && (!checkpoint?.through || day.date > checkpoint.through)) appendGhostRuns(recent, day, stops);
+    }
+    const flags = oftenMissingRuns(recent, query.route, isoDate(addDays(today, -1)));
     return Response.json({ route: query.route, lastBoardIndexFailureAt: boardIndex?.lastFailureAt ?? null,
       // Failure spans are saved with the Worker's state; indexing began at boardIndexFailureTrackedSince.
       boardIndexFailureTrackedSince: boardIndex?.trackedSince ?? null,

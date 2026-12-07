@@ -8,7 +8,7 @@ type Descriptor = bindings.transit_realtime.ITripDescriptor;
 export interface NormalizedUpdate { tripInstanceId: string; observedAt: number; sourceAt?: number; cancelled: boolean; predictions: LivePrediction[]; skippedStops: number[] }
 export interface FeedDiagnostics { entities: number; knownTrips: number; corridorRoutes: number; missingServiceDates: number; missingObservationTimes: number; trimmedUpdates?: number }
 export interface VehiclePresence { vehicleId: string; tripId?: string; tripInstanceId?: string; routeId?: string; observedAt?: number; lat?: number; lon?: number; qualification: 'unmatched' | 'invalid-position-or-time' | 'unsupported-service' | 'stale' | 'matched' }
-export interface NormalizedFeed { presence?: VehiclePresence[]; ghostFixesOmitted?: true; unresolvedDateTrips?: string[]; diagnostics?: FeedDiagnostics; feed: LiveFeed; observations: VehicleObservation[]; updates: NormalizedUpdate[] }
+export interface NormalizedFeed { presence?: VehiclePresence[]; unresolvedDateTrips?: string[]; diagnostics?: FeedDiagnostics; feed: LiveFeed; observations: VehicleObservation[]; updates: NormalizedUpdate[] }
 const seconds = (v: unknown) => { const n = Number(v), ms = n * 1000; return Number.isSafeInteger(n) && n > 0 && Number.isSafeInteger(ms) && Number.isFinite(new Date(ms).getTime()) ? ms : undefined; };
 /** How far ahead of this Worker's clock an NJ Transit time may be and still count (the rider app allows the same 30 s). */
 export const CLOCK_SKEW_MS = 30_000;
@@ -27,13 +27,15 @@ export function withoutUnmatchedFixes(census: VehiclePresence[]): VehiclePresenc
 /** Over the limit, a prediction feed keeps the trips whose predictions are nearest to now and says how many it left out,
  *  so more lines on the road never blank every prediction (Dec 3, 2026: 31 lines made the whole feed "invalid").
  *  Cancellations are always kept first. A left-out trip reads as "no current prediction"; vehicles are never trimmed. */
-export function fitSaved(output: NormalizedFeed, now: number): NormalizedFeed | undefined {
+export function fitSaved(output: NormalizedFeed, now: number, noteGhostOmission?: () => void): NormalizedFeed | undefined {
   if (byteLength(output) <= NORMALIZED_MAX_BYTES) return output;
   if (output.presence) {
     const presence = withoutUnmatchedFixes(output.presence);
     if (!presence) return;
-    const trimmed: NormalizedFeed = { ...output, presence, ghostFixesOmitted: true };
-    return byteLength(trimmed) <= NORMALIZED_MAX_BYTES ? trimmed : undefined;
+    const trimmed = { ...output, presence };
+    if (byteLength(trimmed) > NORMALIZED_MAX_BYTES) return;
+    noteGhostOmission?.();
+    return trimmed;
   }
   if (!output.updates.length) return;
   const nearest = (u: NormalizedUpdate) => u.cancelled ? -1 : u.predictions.reduce((best, p) => Math.min(best, Math.abs(p.at - now)), Number.POSITIVE_INFINITY);
@@ -74,7 +76,8 @@ export function createNormalizer(ds: Dataset) {
   /** A time a little ahead of this Worker's clock is clock skew, read as now; further ahead stays rejected
    *  (Neon DEEP Nov 26: 1 ms ahead dropped the whole feed). Never later than now, so it never looks newer. */
   const skewed = (at: number | undefined, now: number) => at !== undefined && at > now && at <= now + CLOCK_SKEW_MS ? now : at;
-  return function normalize(bytes: Uint8Array, kind: 'vehicles' | 'updates', now: number, retainUnmatchedFixes = false): NormalizedFeed {
+  return function normalize(bytes: Uint8Array, kind: 'vehicles' | 'updates', now: number, retainUnmatchedFixes = false,
+    noteGhostOmission?: () => void): NormalizedFeed {
     const empty: NormalizedFeed = { feed: { state: 'invalid' }, observations: [], updates: [] };
     try {
       const data = bindings.transit_realtime.FeedMessage.decode(bytes), sent = seconds(data.header.timestamp);
@@ -156,7 +159,7 @@ export function createNormalizer(ds: Dataset) {
           output.updates.push(normalized);
         }
       }
-      return fitSaved(output, now) ?? empty;
+      return fitSaved(output, now, noteGhostOmission) ?? empty;
     } catch { return empty; }
   };
 }

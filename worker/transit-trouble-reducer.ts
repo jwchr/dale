@@ -4,6 +4,7 @@ import { isNjtHoliday } from '../src/domain/holidays';
 import { LIVE_MAX_AGE_MS, LIVE_SOURCE, validServiceDate, validVehicleId } from '../src/domain/liveBus';
 import { isServiceActive, tripArrivalAt } from '../src/domain/schedule';
 import { CLOCK_SKEW_MS } from './normalize';
+import { CENSUS_WITH_GHOST_OMISSION } from './history-journal';
 import { addDays, localHour, parseYmd, weekdayIndex, zonedWallTime } from '../src/domain/time';
 import type { Dataset } from '../src/domain/types';
 
@@ -46,7 +47,9 @@ export function readBatch(value: unknown, attempt: number): TroubleBatch | undef
     || !epoch(b.receivedAt) || b.receivedAt < attempt || !Array.isArray(b.records)
     || (b.census !== undefined && !Array.isArray(b.census))
     || (b.omissionReason !== undefined && typeof b.omissionReason !== 'string')) return;
-  return { feedVersion: b.feedVersion, contextKey: b.contextKey, receivedAt: b.receivedAt, quality,
+  const censusQuality = quality.censusAvailable === CENSUS_WITH_GHOST_OMISSION
+    ? { ...quality, censusAvailable: true, ghostFixesOmitted: true } : quality;
+  return { feedVersion: b.feedVersion, contextKey: b.contextKey, receivedAt: b.receivedAt, quality: censusQuality,
     census: b.census, records: b.records, omissionReason: b.omissionReason };
 }
 
@@ -77,6 +80,8 @@ export interface TroubleWork {
   predictionOmissions: number; archiveGaps: number; lastAttempt: number; lastHealthy: number;
   through: number; continuitySeeded: boolean;
   ghost?: GhostTrips;
+  /** Positions stay provisional until their source time can no longer recur in a fresh poll. */
+  ghostFixes?: Record<string, Record<string, PendingGhostFix | null>>;
   ghostThrough?: number;
   ghostHasGap?: boolean;
   /** Last usable poll in the early ghost window before the Trouble Tracker day starts (CodeRabbit, #428). */
@@ -101,10 +106,24 @@ function qualified(row: Row, receivedAt: number, context: ReturnType<typeof matc
 const reportKey = (p: Presence) => JSON.stringify([p.bus, p.instance, p.at]);
 
 type RecordGhostFix = (row: Row, receivedAt: number) => void;
-function foldGhostFixes(batch: TroubleBatch, record: RecordGhostFix): boolean {
+type PendingGhostFix = { lat: number; lon: number; tripInstanceId?: string; receivedAt: number };
+
+export function flushGhostFixes(work: TroubleWork, record: RecordGhostFix, before = Infinity) {
+  for (const [time, fixes] of Object.entries(work.ghostFixes ?? {})) {
+    const observedAt = Number(time);
+    if (observedAt >= before) continue;
+    for (const [bus, fix] of Object.entries(fixes)) {
+      if (fix) record({ vehicleId: bus.slice(1), observedAt, lat: fix.lat, lon: fix.lon, tripInstanceId: fix.tripInstanceId }, fix.receivedAt);
+    }
+    delete work.ghostFixes![time];
+  }
+}
+
+function foldGhostFixes(work: TroubleWork, batch: TroubleBatch): boolean {
   const { quality, receivedAt } = batch;
   if (quality.feedState !== 'ok' || !freshSource(quality.generatedAt, receivedAt)
-    || quality.censusAvailable !== true || (batch.omissionReason && batch.omissionReason !== 'predictions-payload-limit')) return false;
+    || quality.censusAvailable !== true || !batch.census
+    || (batch.omissionReason && batch.omissionReason !== 'predictions-payload-limit')) return false;
   const rows: Row[] = [];
   // Deduplicated matched fixes in old and new journals use the source clock, just like the census.
   // They go first, so an identical census repeat never replaces the row that names the trip (Neon, #428).
@@ -114,30 +133,24 @@ function foldGhostFixes(batch: TroubleBatch, record: RecordGhostFix): boolean {
       || row.generatedAt !== quality.generatedAt || !observation || !fresh(observation.observedAt, receivedAt)) continue;
     rows.push(observation.sourceAt === undefined ? observation : { ...observation, observedAt: observation.sourceAt });
   }
-  for (const value of batch.census ?? []) {
+  for (const value of batch.census) {
     const row = object(value);
     if (row?.qualification === 'matched' || row?.qualification === 'unmatched') rows.push(row);
   }
-  // One bus at one source time with two different positions is not trusted: drop every fix with that key.
-  // Identical repeats are recorded once (CodeRabbit, #428).
-  const fixKey = (row: Row) => {
+  const pending = work.ghostFixes ??= {};
+  for (const row of rows) {
     const bus = ghostBusId(row.vehicleId), fix = position(row.lat, row.lon);
-    return bus && fix && typeof row.observedAt === 'number'
-      ? { key: JSON.stringify([bus, row.observedAt]), at: JSON.stringify([fix.lat, fix.lon]) } : undefined;
-  };
-  const seen = new Map<string, string>(), conflicted = new Set<string>(), recorded = new Set<string>();
-  for (const row of rows) {
-    const fix = fixKey(row);
-    if (!fix) continue;
-    const prior = seen.get(fix.key);
-    if (prior === undefined) seen.set(fix.key, fix.at);
-    else if (prior !== fix.at) conflicted.add(fix.key);
-  }
-  for (const row of rows) {
-    const fix = fixKey(row);
-    if (fix && (conflicted.has(fix.key) || recorded.has(fix.key))) continue;
-    if (fix) recorded.add(fix.key);
-    record(row, receivedAt);
+    if (!bus || !fix || !freshSource(row.observedAt, receivedAt)) continue;
+    const fixes = pending[row.observedAt] ??= {}, key = busKey(bus);
+    const prior = fixes[key], assignment = typeof row.tripInstanceId === 'string' ? row.tripInstanceId : undefined;
+    if (prior === null) continue;
+    if (prior && (prior.lat !== fix.lat || prior.lon !== fix.lon
+      || (prior.tripInstanceId && assignment && prior.tripInstanceId !== assignment))) {
+      fixes[key] = null;
+      work.ghostHasGap = true;
+    } else if (!prior || (!prior.tripInstanceId && assignment)) {
+      fixes[key] = { ...fix, tripInstanceId: assignment, receivedAt };
+    }
   }
   return true;
 }
@@ -146,8 +159,11 @@ export function foldPoll(work: TroubleWork, day: Window, attempt: number, batch?
   ghost?: { record: RecordGhostFix; troubleStart: number; earlyStart: number }) {
   const receiptEnd = day.end + LIVE_MAX_AGE_MS;
   if (ghost) {
-    const usable = batch && context && foldGhostFixes(batch, ghost.record);
-    if (attempt >= ghost.earlyStart && (batch?.quality.ghostFixesOmitted || batch?.quality.collectorInterruptions !== undefined))
+    // Batches replay in attempt order and a receipt cannot precede its attempt.
+    flushGhostFixes(work, ghost.record, attempt - LIVE_MAX_AGE_MS);
+    const usable = batch && context && foldGhostFixes(work, batch);
+    if (attempt >= ghost.earlyStart && (batch?.quality.ghostFixesOmitted || batch?.quality.collectorInterruptions !== undefined
+      || (integer(batch?.quality.conflicts) && batch.quality.conflicts > 0)))
       work.ghostHasGap = true;
     // Trips whose -10 minute window opens before the Trouble Tracker day need their own gap check there,
     // or a missed early poll could leave a 'complete' rollup (CodeRabbit, #428).
