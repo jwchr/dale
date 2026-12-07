@@ -66,6 +66,8 @@ export interface BusDvState {
   /** Private caller checkpoint only. Never pass this state to the raw archive or a public endpoint. */
   token?: { value: string; mintedAt: number };
   sequence: number; pending?: number | { id: number; at: number; board?: true }; reason?: string;
+  /** A consumed board reservation stays recoverable until the service saves its outcome. */
+  boardPendingAt?: number;
   /** Aggregate counts only (no vehicle IDs or exact positions), safe for the public status page. */
   coverage?: Partial<Record<Mode, BusDvCoverage>>;
   /** Route 165 trips seen on boards and waiting for their stop list; `seen` keeps each trip to one ask a day. */
@@ -146,6 +148,7 @@ export const newBusDvState = (): BusDvState => ({ budget: { hours: {} }, cursor:
   tried: {}, ok: {}, boardFraction: 0, mints: [], sequence: 0 });
 interface Request { method: Exclude<Method, 'authenticateUser'>; mode?: Mode; stop?: string; trip?: TripRef }
 export interface BusDvPlan { id: number; at: number; mint: boolean; requests: Request[]; refusal?: BusDvFailureCode;
+  boardBudgetPaused?: true;
   /** One call reserved, with the others before I/O, for asking a failed BUS vehicle call once more (Codex on #366). */
   retrySpare?: boolean }
 export interface BusDvFailure {
@@ -496,7 +499,8 @@ export class BusDvArchive {
     for (const r of requests) if (r.method === 'getLocations' || r.method === 'getBusRoutes') s.tried[`${r.method}:${r.mode!}`] = now;
     const id = ++s.sequence;
     s.pending = { id, at: now, ...(boardsAsked ? { board: true } : {}) };
-    return { id, at: now, mint, requests, ...(retrySpare ? { retrySpare: true } : {}) };
+    return { id, at: now, mint, requests, ...(retrySpare ? { retrySpare: true } : {}),
+      ...(!boardsAsked && boardShare === 0 ? { boardBudgetPaused: true } : {}) };
   }
 
   /** New route 165 trips wait for a stop list ask; one already asked today, or a full queue, adds nothing. */
@@ -522,6 +526,7 @@ export class BusDvArchive {
       if (updateState && code === 'rate-limited') s.pauseUntil = Math.max(s.pauseUntil ?? 0, this.clock() + HOUR);
     };
     if (typeof s.pending !== 'object' || s.pending?.id !== plan.id || this.collecting) { fail(undefined, 'invalid-response'); return finish(); }
+    if (s.pending.board) s.boardPendingAt = s.pending.at;
     delete s.pending;
     if (plan.refusal) { fail(undefined, plan.refusal, false); return finish(); }
     if (this.clock() < (s.pauseUntil ?? 0)) { fail(undefined, 'rate-limited', false); return finish(); }

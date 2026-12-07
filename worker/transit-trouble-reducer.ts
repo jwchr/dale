@@ -8,7 +8,7 @@ import { CENSUS_WITH_GHOST_OMISSION } from './history-journal';
 import { addDays, localHour, parseYmd, weekdayIndex, zonedWallTime } from '../src/domain/time';
 import type { Dataset } from '../src/domain/types';
 
-import { DAY_TYPES, EASTERN, ghostBusId, isTroubleRoute, position, type GhostTrips, type TroubleRoute } from './ghost-rollup';
+import { DAY_TYPES, EASTERN, ghostBusId, isTroubleRoute, position, type GhostBoardWindow, type GhostTrips, type TroubleRoute } from './ghost-rollup';
 export { DAY_TYPES, EASTERN, isTroubleRoute, TROUBLE_ROUTES } from './ghost-rollup';
 export const MAX_POLL_GAP = 45_000;
 export const DAY_MS = 86_400_000;
@@ -81,6 +81,7 @@ export interface TroubleWork {
   predictionOmissions: number; archiveGaps: number; lastAttempt: number; lastHealthy: number;
   through: number; continuitySeeded: boolean;
   ghost?: GhostTrips;
+  ghostAdjacent?: GhostBoardWindow[];
   /** Positions stay provisional until their source time can no longer recur in a fresh poll. */
   ghostFixes?: Record<string, Record<string, PendingGhostFix | null>>;
   ghostThrough?: number;

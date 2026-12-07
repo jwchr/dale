@@ -37,6 +37,7 @@ export interface GhostTrip {
   gps?: { vehicles: Record<string, { inWindow: boolean; maxKm: number }>; firstFixAt: number; maxKm: number };
 }
 export type GhostTrips = Record<string, GhostTrip>;
+export type GhostBoardWindow = Pick<GhostTrip, 'scheduledAt' | 'boardBuses'>;
 export type GhostCounts = Record<GhostBucket, number> & { scheduled: number };
 export type GhostGroup = GhostCounts & { route: TroubleRoute; direction: 0 | 1 };
 export type GhostRollup = { date: string; gpsCoverage: 'complete' | 'partial' | 'missing';
@@ -120,16 +121,20 @@ export function ghostBucket(trip: Pick<GhostTrip, 'gps' | 'onBoard'>): GhostBuck
 }
 
 /** One accumulator per scheduled trip. The index is rebuilt from private, checkpointed trip state. */
-export function ghostFixRecorder(trips: GhostTrips) {
-  const boardedBuses = new Map<string, GhostTrip[]>();
-  for (const trip of Object.values(trips)) {
-    for (const bus of trip.boardBuses) {
+export function ghostFixRecorder(trips: GhostTrips, adjacent: GhostBoardWindow[] = []) {
+  const boardedBuses = new Map<string, { scheduledAt: number; trip?: GhostTrip }[]>();
+  const index = (window: GhostBoardWindow, trip?: GhostTrip) => {
+    const candidate = { scheduledAt: window.scheduledAt, trip };
+    for (const bus of window.boardBuses) {
       const group = boardedBuses.get(bus);
-      if (group) group.push(trip);
-      else boardedBuses.set(bus, [trip]);
+      if (group) group.push(candidate);
+      else boardedBuses.set(bus, [candidate]);
     }
-  }
-  const inWindow = (trip: GhostTrip, at: number) => at >= trip.scheduledAt - GHOST_BEFORE_MS && at <= trip.scheduledAt + GHOST_AFTER_MS;
+  };
+  for (const trip of Object.values(trips)) index(trip, trip);
+  for (const window of adjacent) index(window);
+  const inWindow = ({ scheduledAt }: { scheduledAt: number }, at: number) =>
+    at >= scheduledAt - GHOST_BEFORE_MS && at <= scheduledAt + GHOST_AFTER_MS;
   const record = (trip: GhostTrip, bus: string, at: number, fix: Position) => {
     const km = trip.origin ? distanceM(trip.origin, fix) / 1000 : 0;
     const gps = trip.gps ??= { vehicles: {}, firstFixAt: at, maxKm: km };
@@ -149,9 +154,11 @@ export function ghostFixRecorder(trips: GhostTrips) {
       if (direct) record(direct, bus, at, fix);
     } else {
       // A board number alone identifies a run only when exactly one window contains the fix.
-      const [trip, other] = (boardedBuses.get(bus) ?? []).filter(candidate => inWindow(candidate, at));
-      if (other) return false;
-      if (trip) record(trip, bus, at, fix);
+      const candidates = (boardedBuses.get(bus) ?? []).filter(candidate => inWindow(candidate, at));
+      const current = candidates.find(candidate => candidate.trip)?.trip;
+      if (!current) return;
+      if (candidates.length > 1) return false;
+      record(current, bus, at, fix);
     }
   };
 }

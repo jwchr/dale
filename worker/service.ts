@@ -555,12 +555,13 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
     }
     private recoverBusDvPoll() {
       const state = this.saved.busDv, pending = state?.pending;
-      if (!state || pending === undefined) return;
+      if (!state) return;
       // A reserved poll is spent even if the Worker stopped before collecting it. The next state save persists
       // the gap and removes the marker together, leaving the reserved requests and cursor alone.
-      const at = typeof pending === 'number' ? state.lastPollAt ?? this.saved.pollAt : pending?.board ? pending.at : undefined;
+      const at = state.boardPendingAt ?? (typeof pending === 'number' ? state.lastPollAt ?? this.saved.pollAt : pending?.board ? pending.at : undefined);
       if (at !== undefined && Number.isFinite(at) && at > 0) this.boardGap(at);
       delete state.pending;
+      delete state.boardPendingAt;
     }
     private async refresh(): Promise<BusFeeds> {
       this.recoverBusDvPoll();
@@ -584,7 +585,8 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       const busDvDue = rawOpen && this.env.BUSDV_RAW === 'enabled';
       const busDv = busDvDue ? new BusDvArchive(this.saved.busDv ??= newBusDvState(), this.env, fetchImpl, clock, undefined, !!this.ghostBoard) : undefined;
       const busDvPlan = busDv?.prepare(now);
-      if (!busDvDue || busDvPlan === 'request-ceiling' || (typeof busDvPlan === 'object' && busDvPlan.refusal)) this.boardGap(now);
+      if (!busDvDue || busDvPlan === 'request-ceiling'
+        || (typeof busDvPlan === 'object' && (busDvPlan.refusal || busDvPlan.boardBudgetPaused))) this.boardGap(now);
       if (busDvPlan === 'request-ceiling') recordFailure('busdv-poll', 'request-ceiling', now);
       // Port Authority crossings and 511NJ incidents: once a minute, under the same raw guards.
       const trafficDue = rawOpen && this.env.TRAFFIC_RAW === 'enabled';
@@ -750,6 +752,9 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
           this.updateDataChecks(now, checkedAt, checks, newCoverage, riverAsked);
         } catch { /* Collection is independent. */ }
       }
+      // Other checkpoints can run during the board request and raw capture. Clear the marker only
+      // when this save also carries the raw capture and coverage outcome.
+      if (this.saved.busDv?.boardPendingAt === now) delete this.saved.busDv.boardPendingAt;
       await this.ctx.storage.put('state-v1', this.saved);
       return polled;
     }

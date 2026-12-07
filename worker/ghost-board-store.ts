@@ -1,4 +1,4 @@
-import { GHOST_AFTER_MS, type BoardSighting, type GhostRollup, type GhostTrips } from './ghost-rollup';
+import { GHOST_AFTER_MS, type BoardSighting, type GhostBoardWindow, type GhostRollup, type GhostTrips } from './ghost-rollup';
 import type { HistoryStorage } from './history-journal';
 
 export const BOARD_KEEP_MS = 9 * 86_400_000;
@@ -49,8 +49,8 @@ export class GhostBoardStore {
 
   /** 'partial' when indexing began too late, or failed, for any of these trips' board rows, or when a replay
    *  runs so late that some of those rows (or their failure spans) were already pruned (CodeRabbit, #428). */
-  coverage(trips: GhostTrips, now: number): GhostRollup['boardCoverage'] {
-    const times = Object.values(trips).map(trip => trip.scheduledAt);
+  coverage(trips: GhostTrips, now: number, adjacent: GhostBoardWindow[] = []): GhostRollup['boardCoverage'] {
+    const times = [...Object.values(trips), ...adjacent].map(trip => trip.scheduledAt);
     if (!times.length) return 'complete';
     const from = Math.min(...times) - BOARD_LOOKBACK_MS, to = Math.max(...times) + GHOST_AFTER_MS;
     if (this.health.since > from || from < now - BOARD_KEEP_MS) return 'partial';

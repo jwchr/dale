@@ -1,7 +1,7 @@
 import { CLOCK_SKEW_MS } from './normalize';
 import type { Dataset } from '../src/domain/types';
 import { GHOST_AFTER_MS, GHOST_BEFORE_MS, appendGhostRuns, ghostFixRecorder, ghostSchedule, makeGhostRollup, matchGhostBoards,
-  type GhostRuns, type GhostRunsCheckpoint, type GhostTrips } from './ghost-rollup';
+  type GhostRollup, type GhostRuns, type GhostRunsCheckpoint, type GhostTrips } from './ghost-rollup';
 import type { GhostBoardStore } from './ghost-board-store';
 import { GHOST_ROLLUP_MAX_BYTES, readGhostRollup, rollupKey } from './owner-routes';
 import { LIVE_MAX_AGE_MS, validServiceDate } from '../src/domain/liveBus';
@@ -41,6 +41,7 @@ interface Job {
   ghostBacklog?: boolean;
 }
 type GhostPending = Pick<Job, 'date' | 'boardCoverage' | 'ghostEnd' | 'backlog' | 'ghostBacklog'> & { unarchived: boolean; rows?: number };
+type GhostArchiveWork = Pick<TroubleWork, 'ghost' | 'ghostAdjacent'> & { gpsCoverage: GhostRollup['gpsCoverage'] };
 /**
  * A replay without the previous day's carry (a repair or a cold start) reads further back, so a bus already
  * stopped at a stop before midnight is seen there and its next report after midnight is not a new arrival
@@ -58,6 +59,15 @@ const newControl = (day: string, nextDate: string): Control =>
 /** Earliest ghost-window poll a trip needs: 10 minutes before its scheduled time, less clock skew. */
 const ghostEarlyStart = (trips: GhostTrips, dayStart: number) =>
   Object.values(trips).reduce((start, trip) => Math.min(start, trip.scheduledAt - GHOST_BEFORE_MS - CLOCK_SKEW_MS), dayStart);
+function ghostGpsCoverage(job: GhostPending, work: TroubleWork, coverage: GhostRollup['gpsCoverage'], window: ReturnType<typeof dayWindow>) {
+  const trips = work.ghost ?? {};
+  const extendedGap = work.ghostHasGap || (ghostEarlyStart(trips, window.start) < window.start && !work.ghostEarlyDone)
+    || (job.ghostEnd !== undefined && job.ghostEnd > window.end + LIVE_MAX_AGE_MS
+      && (work.ghostThrough ?? 0) < job.ghostEnd - MAX_POLL_GAP);
+  if (coverage === 'missing' && (work.ghostThrough || Object.values(trips).some(trip => trip.gps))) return 'partial';
+  if (coverage === 'complete' && (job.unarchived || job.backlog || job.ghostBacklog || extendedGap)) return 'partial';
+  return coverage;
+}
 const nextUtc = (now: number) => Date.parse(nextUtcDay(utcDate(now)) + 'T00:00:00Z');
 const emptyHealth = (reason: Reason) => ({ operation: 'transit-trouble', methodVersion: METHOD_VERSION, reason });
 const count = (v: unknown) => integer(v) && v >= 0 ? v : 0;
@@ -245,6 +255,7 @@ export class TransitTrouble {
     const state = this.read() ?? newControl(utcDate(now), due);
     let job = state.job;
     let ghostTrips: GhostTrips | undefined;
+    let adjacentWindows: TroubleWork['ghostAdjacent'];
     if (!job) {
       if (this.ghost && state.ghostPending && state.nextDate > due) {
         if (now >= this.ghostRetryAt) {
@@ -272,15 +283,29 @@ export class TransitTrouble {
           ghostTrips = trips;
           job.ghostStart = start;
           job.ghostEnd = window.end + LIVE_MAX_AGE_MS;
-          for (const trip of Object.values(trips)) {
+          const currentTrips = Object.values(trips);
+          for (const trip of currentTrips) {
             job.ghostStart = Math.min(job.ghostStart, trip.scheduledAt - GHOST_BEFORE_MS - CLOCK_SKEW_MS);
             job.ghostEnd = Math.max(job.ghostEnd, Math.max(trip.endsAt, trip.scheduledAt + GHOST_AFTER_MS) + LIVE_MAX_AGE_MS);
           }
-          if (now <= job.ghostEnd) { this.retryAt = job.ghostEnd + 1; return; }
+          // Overnight runs can share a board bus with yesterday's or tomorrow's service. Only
+          // neighboring departures whose GPS windows overlap can challenge this day's join.
+          const span = GHOST_BEFORE_MS + GHOST_AFTER_MS;
+          const ds = this.ghost.ds;
+          const neighbors = (offset: number) => Object.fromEntries(Object.entries(ghostSchedule(ds, addDays(date, offset)))
+            .filter(([, trip]) => currentTrips.some(current => Math.abs(current.scheduledAt - trip.scheduledAt) <= span)));
+          const earlier = neighbors(-1), later = neighbors(1), adjacentTrips = { ...earlier, ...later };
+          const readyAt = Object.values(adjacentTrips).reduce((end, trip) =>
+            Math.max(end, trip.scheduledAt + GHOST_AFTER_MS + LIVE_MAX_AGE_MS), job.ghostEnd);
+          if (now <= readyAt) { this.retryAt = readyAt + 1; return; }
           job.partition = utcDate(job.ghostStart);
           try {
-            matchGhostBoards(trips, this.ghost.board.sightings(trips, now));
-            job.boardCoverage = this.ghost.board.coverage(trips, now);
+            const sightings = this.ghost.board.sightings({ ...trips, ...adjacentTrips }, now);
+            matchGhostBoards(trips, sightings);
+            matchGhostBoards(earlier, sightings);
+            matchGhostBoards(later, sightings);
+            adjacentWindows = Object.values(adjacentTrips).map(({ scheduledAt, boardBuses }) => ({ scheduledAt, boardBuses }));
+            job.boardCoverage = this.ghost.board.coverage(trips, now, adjacentWindows);
           } catch { job.boardCoverage = 'partial'; }
         }
       }
@@ -291,6 +316,7 @@ export class TransitTrouble {
         const seeded = state.carryDate === addDays(job.date, -1);
         const work = newWork(seeded ? this.scratch<TroubleWork['stops']>('carry') : undefined, seeded);
         work.ghost = ghostTrips;
+        work.ghostAdjacent = adjacentWindows;
         work.ghostFixes = {};
         const body = JSON.stringify(work), size = bytes(body);
         if (size + state.carryBytes + (state.ghostRunBytes ?? 0) + this.ghostPendingBytes(state) > TROUBLE_LIMITS.scratch
@@ -346,7 +372,7 @@ export class TransitTrouble {
     state.reason = 'waiting';
     if (!this.reserve(state, now, 3, 1, LISTS_PER_STEP, READS)) return;
     const page = this.archive.page(start, end, deadline);
-    const ghost = work.ghost && { record: ghostFixRecorder(work.ghost), troubleStart, earlyStart: ghostEarlyStart(work.ghost, window.start) };
+    const ghost = work.ghost && { record: ghostFixRecorder(work.ghost, work.ghostAdjacent), troubleStart, earlyStart: ghostEarlyStart(work.ghost, window.start) };
     let processed = 0;
     try {
       const listing = await page.list(next.partition, next.after);
@@ -405,7 +431,7 @@ export class TransitTrouble {
     const publicRetryAt = this.retryAt;
     this.reason = undefined;
     try {
-      const work = this.scratch<TroubleWork>(state.ghostPending!.rows === undefined ? 'work' : 'ghost-pending');
+      const work = this.scratch<TroubleWork | GhostArchiveWork>(state.ghostPending!.rows === undefined ? 'work' : 'ghost-pending');
       await this.archiveGhost(state, state.ghostPending!, work, now, deadline);
     } catch { this.pause('rollup-archive-retry', now); }
     finally {
@@ -415,7 +441,7 @@ export class TransitTrouble {
     }
   }
 
-  private async archiveGhost(state: Control, job: GhostPending, work: TroubleWork | undefined, now: number, deadline: number) {
+  private async archiveGhost(state: Control, job: GhostPending, work: TroubleWork | GhostArchiveWork | undefined, now: number, deadline: number) {
     const input = this.ghost!;
     if (performance.now() >= deadline || nextUtc(now) - now <= STEP_MS) return;
     const date = isoDate(job.date);
@@ -430,16 +456,11 @@ export class TransitTrouble {
         const previous = await readGhostRollup(input.bucket, date);
         if (previous) return previous;
         if (performance.now() >= deadline) throw new Error('ghost-rollup-deadline');
-        const trips = work?.ghost;
-        if (!trips) throw new Error('ghost-rollup-scratch');
-        const window = dayWindow(job.date);
-        let coverage = finishDay(work, job.date, window).coverage.status;
-        const extendedGap = work.ghostHasGap || (ghostEarlyStart(trips, window.start) < window.start && !work.ghostEarlyDone)
-          || (job.ghostEnd !== undefined && job.ghostEnd > window.end + LIVE_MAX_AGE_MS
-          && (work.ghostThrough ?? 0) < job.ghostEnd - MAX_POLL_GAP);
-        if (coverage === 'missing' && (work.ghostThrough || Object.values(trips).some(trip => trip.gps))) coverage = 'partial';
-        else if (coverage === 'complete' && (job.unarchived || job.backlog || job.ghostBacklog || extendedGap)) coverage = 'partial';
-        const boardCoverage = job.boardCoverage === 'complete' ? input.board.coverage(trips, now) : 'partial';
+        if (!work?.ghost) throw new Error('ghost-rollup-scratch');
+        const trips = work.ghost, window = dayWindow(job.date);
+        const coverage = 'gpsCoverage' in work ? work.gpsCoverage
+          : ghostGpsCoverage(job, work, finishDay(work, job.date, window).coverage.status, window);
+        const boardCoverage = job.boardCoverage === 'complete' ? input.board.coverage(trips, now, work.ghostAdjacent) : 'partial';
         const rollup = makeGhostRollup(date, trips, coverage, boardCoverage);
         const data = new TextEncoder().encode(JSON.stringify(rollup));
         if (performance.now() >= deadline) throw new Error('ghost-rollup-deadline');
@@ -503,10 +524,19 @@ export class TransitTrouble {
       || this.storage.sql.databaseSize + size + carryBytes + SUMMARY_LIMIT >= TROUBLE_LIMITS.database) {
       this.pause('storage-limit', now); return;
     }
+    // Keep the private roster and final GPS coverage for retry. The public reducer state is no longer needed.
+    const pendingWork: GhostArchiveWork | undefined = ghostPending && {
+      ghost: work.ghost, ghostAdjacent: work.ghostAdjacent, gpsCoverage: ghostGpsCoverage(ghostPending, work, report.coverage.status, window),
+    };
+    const pendingBody = pendingWork ? JSON.stringify(pendingWork) : '';
+    const pendingBytes = bytes(pendingBody);
+    const keepGhost = ghostPending && pendingBytes + carryBytes + (state.ghostRunBytes ?? 0) <= TROUBLE_LIMITS.scratch
+      && this.storage.sql.databaseSize + size + carryBytes + SUMMARY_LIMIT + pendingBytes < TROUBLE_LIMITS.database;
     // Budget the journal/control reservation rows, the daily and summary rows, the final control row,
     // all scratch rows written or deleted, and up to three changes to the partial repair index.
     const carryRows = job.repairing ? 0 : Math.max(state.carryRows, Math.ceil(carry.length / PART));
-    if (!this.reserve(state, now, 8 + state.workRows + carryRows, 1)) return;
+    const pendingRows = keepGhost ? Math.ceil(pendingBody.length / PART) : 0;
+    if (!this.reserve(state, now, 8 + state.workRows + carryRows + pendingRows, 1)) return;
     try {
       this.storage.transactionSync(() => {
         // Retry incomplete input in later jobs. At most one repair starts per Eastern date, behind new dates.
@@ -534,12 +564,11 @@ export class TransitTrouble {
         const totalBytes = state.aggregateBytes + growth + summarySize - bytes(String(previousRow?.body ?? ''));
         if (summarySize > SUMMARY_LIMIT || totalBytes > TROUBLE_LIMITS.aggregates || !parseTroubleSummary(summary)) throw new Error('trouble-aggregate-limit');
         this.storage.sql.exec('INSERT INTO dale_trouble_summary(method,body) VALUES(?,?) ON CONFLICT(method) DO UPDATE SET body=excluded.body', METHOD_VERSION, summary);
-        if (ghostPending) {
-          this.separateGhostWork(state, ghostPending);
+        this.writeScratch('work', '', state.workRows);
+        state.workRows = 0;
+        if (keepGhost) {
+          ghostPending.rows = this.writeScratch('ghost-pending', pendingBody, 0);
           state.ghostPending = ghostPending;
-        } else {
-          this.writeScratch('work', '', state.workRows);
-          state.workRows = 0;
         }
         if (job.repairing) state.lastRepairOn = localYmd(now, EASTERN);
         else {
