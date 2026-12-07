@@ -14,6 +14,7 @@ export const privateOwnerHeaders = { 'cache-control': 'private, no-store', 'vary
 export const ownerRoutesError = (error: string, status: number) => Response.json({ error }, { status, headers: privateOwnerHeaders });
 
 type OwnerRoutesQuery = { route: TroubleRoute; days: number };
+export type GhostSkippedDay = { date: string; reason: 'prior-rollup-pending' | 'storage-limit' | 'schedule-context-unavailable' | 'archive-timeout' };
 export function ownerRoutesQuery(url: URL): OwnerRoutesQuery | undefined {
   const p = url.searchParams, route = p.get('route'), days = p.get('days') ?? '7';
   if (url.href.length > 512 || p.getAll('route').length !== 1 || p.getAll('days').length > 1
@@ -31,14 +32,20 @@ export function parseGhostRollup(value: unknown, date: string): GhostRollup | un
     || (data.boardCoverage !== 'complete' && data.boardCoverage !== 'partial')
     || !Array.isArray(data.groups) || data.groups.length !== 2 * TROUBLE_ROUTES.length || !Array.isArray(data.trips)) return;
   const groups = new Map<string, GhostGroup>();
-  for (const item of data.groups) {
+  // Existing immutable v1 rollups predate the unknown-movement bucket.
+  const legacyShape = shape.filter(key => key !== 'gpsUnknown');
+  const savedGroups = data.groups.map(item => {
+    const group = object(item);
+    return group && exact(group, legacyShape) ? { ...group, gpsUnknown: 0 } : item;
+  });
+  for (const item of savedGroups) {
     const group = object(item);
     if (!group || !exact(group, shape) || !isTroubleRoute(group.route) || (group.direction !== 0 && group.direction !== 1)
       || !count(group.scheduled) || !GHOST_BUCKETS.every(bucket => count(group[bucket]))
       || GHOST_BUCKETS.reduce((total, bucket) => total + (group[bucket] as number), 0) !== group.scheduled) return;
     const id = `${group.route}|${group.direction}`;
     if (groups.has(id)) return;
-    groups.set(id, { route: group.route, direction: group.direction, scheduled: 0, moved: 0, gpsNotMoved: 0, boardNoGps: 0, neither: 0 });
+    groups.set(id, { route: group.route, direction: group.direction, scheduled: 0, moved: 0, gpsNotMoved: 0, boardNoGps: 0, neither: 0, gpsUnknown: 0 });
   }
   for (const item of data.trips) {
     const trip = object(item);
@@ -52,9 +59,9 @@ export function parseGhostRollup(value: unknown, date: string): GhostRollup | un
     group.scheduled++;
     group[trip.bucket as typeof GHOST_BUCKETS[number]]++;
   }
-  if (data.groups.some((group: GhostGroup) => shape.slice(2).some(key =>
+  if (savedGroups.some((group: GhostGroup) => shape.slice(2).some(key =>
     groups.get(`${group.route}|${group.direction}`)![key as keyof GhostGroup] !== group[key as keyof GhostGroup]))) return;
-  return data as GhostRollup;
+  return { ...data, groups: savedGroups } as GhostRollup;
 }
 
 export async function readGhostRollup(bucket: Pick<HistoryBucket, 'get'>, date: string): Promise<GhostRollup | null> {
@@ -68,10 +75,15 @@ export async function readGhostRollup(bucket: Pick<HistoryBucket, 'get'>, date: 
   return rollup;
 }
 
-export async function readOwnerRoutes(bucket: Pick<HistoryBucket, 'get'>, ds: Dataset, query: OwnerRoutesQuery, now: number,
-  boardIndex?: { lastFailureAt?: number; trackedSince: number }, checkpoint?: GhostRunsCheckpoint, skippedDays?: readonly string[]) {
+export function ownerRollupDates(now: number, requested: number, through?: string) {
   const today = localYmd(now, EASTERN);
-  const dates = Array.from({ length: query.days }, (_, i) => isoDate(addDays(today, -1 - i)));
+  return Array.from({ length: 14 }, (_, i) => isoDate(addDays(today, -1 - i)))
+    .filter((date, i) => i < requested || !through || date > through);
+}
+
+export async function readOwnerRoutes(bucket: Pick<HistoryBucket, 'get'>, ds: Dataset, query: OwnerRoutesQuery, now: number,
+  boardIndex?: { lastFailureAt?: number; trackedSince: number }, checkpoint?: GhostRunsCheckpoint, skippedDays?: readonly (string | GhostSkippedDay)[]) {
+  const dates = ownerRollupDates(now, query.days, checkpoint?.through);
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const rollups = await Promise.race([
@@ -84,14 +96,16 @@ export async function readOwnerRoutes(bucket: Pick<HistoryBucket, 'get'>, ds: Da
     for (const day of [...rollups].reverse()) {
       if (day && (!checkpoint?.through || day.date > checkpoint.through)) appendGhostRuns(recent, day, stops);
     }
-    const flags = oftenMissingRuns(recent, query.route, isoDate(addDays(today, -1)));
+    const flags = oftenMissingRuns(recent, query.route, dates[0]!);
     return Response.json({ route: query.route, lastBoardIndexFailureAt: boardIndex?.lastFailureAt ?? null,
       // Failure spans are saved with the Worker's state; indexing began at boardIndexFailureTrackedSince.
       boardIndexFailureTrackedSince: boardIndex?.trackedSince ?? null,
-      days: dates.map((date, i) => {
+      days: dates.slice(0, query.days).map((date, i) => {
         const day = rollups[i];
+        const skipped = skippedDays?.find(skipped => (typeof skipped === 'string' ? skipped : skipped.date) === date);
+        const reason = typeof skipped === 'string' ? 'prior-rollup-pending' : skipped?.reason;
         return day ? { date, status: 'available', gpsCoverage: day.gpsCoverage, boardCoverage: day.boardCoverage, directions: day.groups.filter(group => group.route === query.route) }
-          : { date, status: 'missing', ...(skippedDays?.includes(date) ? { reason: 'prior-rollup-pending' } : {}) };
+          : { date, status: 'missing', ...(reason ? { reason } : {}) };
       }),
       oftenMissing: flags.map(({ key, scheduledAt, datesMissed, stopNames }) => ({
         route: key[0], direction: key[1], firstStop: stops.get(key[2]) ?? stopNames?.[0] ?? null, lastStop: stops.get(key[3]) ?? stopNames?.[1] ?? null,

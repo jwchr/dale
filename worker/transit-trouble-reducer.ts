@@ -170,29 +170,35 @@ function foldGhostFixes(work: TroubleWork, batch: TroubleBatch): boolean {
   return true;
 }
 
+export function foldGhostPoll(work: TroubleWork, day: Window, attempt: number, batch: TroubleBatch | undefined,
+  context: ReturnType<typeof matchContext> | undefined, ghost: { record: RecordGhostFix; earlyStart: number }) {
+  const receiptEnd = day.end + LIVE_MAX_AGE_MS;
+  // Batches replay in attempt order and a receipt cannot precede its attempt.
+  flushGhostFixes(work, ghost.record, attempt - LIVE_MAX_AGE_MS);
+  const usable = batch && context && foldGhostFixes(work, batch) && batch.receivedAt - attempt <= MAX_POLL_GAP;
+  if (attempt >= ghost.earlyStart && (batch?.quality.ghostFixesOmitted || batch?.quality.collectorInterruptions !== undefined
+    || (integer(batch?.quality.conflicts) && batch.quality.conflicts > 0)))
+    work.ghostHasGap = true;
+  // Trips whose -10 minute window opens before the Trouble Tracker day need their own gap check there,
+  // or a missed early poll could leave a 'complete' rollup (CodeRabbit, #428).
+  if (ghost.earlyStart < day.start && attempt >= ghost.earlyStart && !work.ghostEarlyDone) {
+    if (attempt - (work.ghostEarlyThrough ?? ghost.earlyStart) > MAX_POLL_GAP) work.ghostHasGap = true;
+    if (attempt >= day.start) work.ghostEarlyDone = true;
+    else if (usable) work.ghostEarlyThrough = attempt;
+    else work.ghostHasGap = true;
+  }
+  if (attempt > receiptEnd) {
+    if (!usable || attempt - (work.ghostThrough ?? work.through) > MAX_POLL_GAP) work.ghostHasGap = true;
+    if (usable) work.ghostThrough = attempt;
+  }
+}
+
 export function foldPoll(work: TroubleWork, day: Window, attempt: number, batch?: TroubleBatch, context?: ReturnType<typeof matchContext>,
   ghost?: { record: RecordGhostFix; troubleStart: number; earlyStart: number }) {
   const receiptEnd = day.end + LIVE_MAX_AGE_MS;
   if (ghost) {
-    // Batches replay in attempt order and a receipt cannot precede its attempt.
-    flushGhostFixes(work, ghost.record, attempt - LIVE_MAX_AGE_MS);
-    const usable = batch && context && foldGhostFixes(work, batch);
-    if (attempt >= ghost.earlyStart && (batch?.quality.ghostFixesOmitted || batch?.quality.collectorInterruptions !== undefined
-      || (integer(batch?.quality.conflicts) && batch.quality.conflicts > 0)))
-      work.ghostHasGap = true;
-    // Trips whose -10 minute window opens before the Trouble Tracker day need their own gap check there,
-    // or a missed early poll could leave a 'complete' rollup (CodeRabbit, #428).
-    if (ghost.earlyStart < day.start && attempt >= ghost.earlyStart && !work.ghostEarlyDone) {
-      if (attempt - (work.ghostEarlyThrough ?? ghost.earlyStart) > MAX_POLL_GAP) work.ghostHasGap = true;
-      if (attempt >= day.start) work.ghostEarlyDone = true;
-      else if (usable) work.ghostEarlyThrough = attempt;
-      else work.ghostHasGap = true;
-    }
-    if (attempt > receiptEnd) {
-      if (!usable || attempt - (work.ghostThrough ?? work.through) > MAX_POLL_GAP) work.ghostHasGap = true;
-      if (usable) work.ghostThrough = attempt;
-      return;
-    }
+    foldGhostPoll(work, day, attempt, batch, context, ghost);
+    if (attempt > receiptEnd) return;
     if (attempt < ghost.troubleStart) return;
   }
   const lastAttempt = work.lastAttempt;

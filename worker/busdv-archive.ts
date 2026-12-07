@@ -264,12 +264,13 @@ export function busDvBoardSightings(entries: Pick<Entry, 'method' | 'status' | '
     if (!entry.stop || entry.stop.length > 128 || !entry.text) { noteGap?.(); continue; }
     let parsed: unknown;
     try { parsed = JSON.parse(entry.text.replace(/^\ufeff/, '')); } catch { noteGap?.(); continue; }
-    let count = 0;
+    let count = 0, recognized = false;
     for (const board of Array.isArray(parsed) ? parsed : [parsed]) {
       if (!board || typeof board !== 'object' || Array.isArray(board)) { noteGap?.(); continue; }
       for (const [field, rows] of Object.entries(board)) {
         if (!/^dvtrip$/i.test(field)) continue;
-        if (!Array.isArray(rows)) { if (rows !== null) noteGap?.(); continue; }
+        if (!Array.isArray(rows)) { noteGap?.(); continue; }
+        recognized = true;
         count += rows.length;
         if (count > BOARD_ROWS_MAX) throw new Error('ghost-board-row-limit');
         for (const row of rows) {
@@ -288,6 +289,7 @@ export function busDvBoardSightings(entries: Pick<Entry, 'method' | 'status' | '
         }
       }
     }
+    if (!recognized) noteGap?.();
   }
   return [...sightings.values()];
 }

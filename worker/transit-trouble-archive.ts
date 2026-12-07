@@ -29,6 +29,21 @@ export class TroubleArchive {
   private cached?: { key: string; context: Context | undefined };
   constructor(private readonly bucket: ArchiveReader) {}
 
+  /** The first receipt within one Eastern day pins its roster to a verified archived context.
+   *  null means a receipt was present but its context could not be verified. */
+  async firstContext(start: number, end: number, deadline: number) {
+    const page = this.page(start, end - 1, deadline);
+    for (const partition of new Set([utcDate(start), utcDate(end - 1)])) {
+      const listing = await page.list(partition);
+      const row = listing.rows[0];
+      if (row) {
+        const value = await page.read(row);
+        return value?.context ? { batch: value.batch, context: value.context } : null;
+      }
+      if (!listing.exhausted) return null;
+    }
+  }
+
   page(start: number, end: number, deadline: number) {
     let contextLoads = 0, rawRead = 0;
     const io = async <T>(fn: () => Promise<T>): Promise<T> => {
@@ -148,7 +163,7 @@ export class TroubleArchive {
         const batch = readBatch(await unpack(receipt.key, manifest, receipt.hash, MAX_BATCH_BYTES), receipt.attempt);
         if (!batch || batch.feedVersion !== manifest.feedVersion) return;
         const context = await schedule(batch.feedVersion, batch.contextKey, manifest.contextManifestKey);
-        if (context) return { batch, context };
+        return { batch, context };
       },
     };
   }

@@ -16,7 +16,7 @@ import { newRawArchiveState, RawArchive } from '../../worker/raw-archive';
 import { createFeedClass, createRouter } from '../../worker/service';
 import { readGhostRuns, readTrouble, TransitTrouble, TROUBLE_LIMITS } from '../../worker/transit-trouble';
 import { METHOD_VERSION } from '../../worker/transit-trouble-summary';
-import { dayWindow, flushGhostFixes, foldPoll, matchContext, newWork, readBatch, utcDate } from '../../worker/transit-trouble-reducer';
+import { MAX_POLL_GAP, dayWindow, flushGhostFixes, foldPoll, matchContext, newWork, readBatch, utcDate } from '../../worker/transit-trouble-reducer';
 import { batch, date, east, fixture, point, SECRET, service, STOP, TRIP, VEHICLE } from '../helpers/transitTrouble';
 
 const AT = east('08:10:00');
@@ -111,6 +111,19 @@ function journalContext(ds: ReturnType<typeof schedule>, r2: ReturnType<typeof f
   const ctx = seal(encode(ds), `v1/schedules/${sha(version).slice(0, 24)}/`, 'schedule', {});
   return (at: number, payload: ReturnType<typeof batch>) => seal(encode({ ...payload, v: 1, contextKey: `${version}:${ctx.hash}` }),
     `v1/${utcDate(at)}/batches/${at}-`, 'batch', { contextManifestKey: ctx.manifest, attempt: at });
+}
+
+function replayHarness(ds = schedule()) {
+  const { storage, db } = sqlite(), r2 = fakeR2(), { bucket } = r2;
+  const journal = new HistoryJournal(storage, ds, ds.meta.feedVersion);
+  journal.setEnabled(true, AT);
+  const archive = new HistoryArchive(storage, journal, bucket);
+  const board = new GhostBoardStore(storage, () => true, health());
+  const start = () => new TransitTrouble(storage, journal, bucket, { ds, board, archive, bucket });
+  const seal = journalContext(ds, r2);
+  const control = () => JSON.parse(String(db.prepare('SELECT body FROM dale_trouble_control WHERE method=?').get(METHOD_VERSION)?.body));
+  const latest = async () => (await readTrouble(storage).json()).latestDay?.date;
+  return { ...r2, db, storage, archive, board, start, seal, control, latest, ds };
 }
 
 function bundle(seenAt: number, vehicle_id: string | null = VEHICLE) {
@@ -417,7 +430,7 @@ it('recovers the overnight rollup after a lost put acknowledgement with bytes fo
   const start = () => new TransitTrouble(storage, journal, bucket, { ds, board, archive, bucket });
   let job = start();
   await job.step(nextMorning, 5000);
-  expect(bucket.list).not.toHaveBeenCalled();
+  expect(bucket.put).not.toHaveBeenCalled();
   const key = rollupKey(rollupDate);
   const put = bucket.put.getMockImplementation()!;
   bucket.put.mockImplementationOnce(async (...args) => { await put(...args); throw new Error('synthetic lost acknowledgement'); });
@@ -866,18 +879,6 @@ describe('Ghost rollup round four', () => {
     expect(ghostBucket(inbound)).toBe('moved');
   });
 
-  function replayHarness(ds = schedule()) {
-    const { storage, db } = sqlite(), r2 = fakeR2(), { bucket } = r2;
-    const journal = new HistoryJournal(storage, ds, ds.meta.feedVersion);
-    journal.setEnabled(true, AT);
-    const archive = new HistoryArchive(storage, journal, bucket);
-    const board = new GhostBoardStore(storage, () => true, health());
-    const start = () => new TransitTrouble(storage, journal, bucket, { ds, board, archive, bucket });
-    const seal = journalContext(ds, r2);
-    const control = () => JSON.parse(String(db.prepare('SELECT body FROM dale_trouble_control WHERE method=?').get(METHOD_VERSION)?.body));
-    const latest = async () => (await readTrouble(storage).json()).latestDay?.date;
-    return { ...r2, db, storage, archive, board, start, seal, control, latest, ds };
-  }
 
   it.each([0, 0.6])('CR2 drops both positions split across replay checkpoints (first %s km)', async first => {
     const h = replayHarness(), second = first === 0 ? 0.6 : 0;
@@ -922,13 +923,13 @@ describe('Ghost rollup round four', () => {
       if (n <= 6) appendGhostRuns(runs, value);
     }
     const original = structuredClone(runs);
-    const query = { route: '166', days: 4 } as const;
+    const query = { route: '166', days: 1 } as const;
     const response = await readOwnerRoutes(bucket, schedule(), query, east('00:05:00', '2026-12-09'),
       undefined, { runs, through: '2026-12-06' });
-    expect(await response.json()).toMatchObject({ oftenMissing: [{
+    expect(await response.json()).toMatchObject({ days: [expect.objectContaining({ date: '2026-12-08' })], oftenMissing: [{
       scheduledAt: east('08:10:00', '2026-12-08'), datesMissed: ['2026-12-07', '2026-12-06', '2026-12-05'],
     }] });
-    expect(bucket.get).toHaveBeenCalledTimes(4);
+    expect(bucket.get).toHaveBeenCalledTimes(2);
     expect(runs).toEqual(original);
   });
 
@@ -1056,7 +1057,8 @@ describe('Ghost rollup round four', () => {
       await trouble.step(afterReset + step * MINUTE, 5000);
     }
     expect.soft(h.bucket.get.mock.calls.filter(([key]) => key === rollupKey(rollupDate))).toHaveLength(8);
-    expect.soft(h.control().steps).toBe(8);
+    expect.soft(h.control().steps).toBe(0);
+    expect.soft(h.control().ghostSteps).toBe(8);
     h.bucket.get.mockImplementation(get);
     const following = east('00:15:00', '2026-12-03');
     for (let step = 0; step < 8; step++) await trouble.step(following + step * MINUTE, 5000);
@@ -1315,5 +1317,201 @@ describe('Ghost rollup round five', () => {
     const saved = await restarted.get<SavedPoll>('state-v1');
     expect(requestedStops).toEqual([STOP, 'PABT', nextStop]);
     expect(saved?.ghostBoardHealth.failures).toEqual([[AT, AT]]);
+  });
+});
+
+describe('Ghost rollup round seven', () => {
+  const readRollup = (h: ReturnType<typeof replayHarness>, day = rollupDate) =>
+    JSON.parse(new TextDecoder().decode(h.available.get(rollupKey(day)))) as GhostRollup;
+  const run = async (h: ReturnType<typeof replayHarness>, now = nextMorning, steps = 8) => {
+    for (let i = 0; i < steps; i++) await h.start().step(now + i * MINUTE, 5000);
+  };
+
+  it('CR7-1 publishes the public day when only the private roster exceeds scratch space', async () => {
+    const h = replayHarness();
+    await h.start().step(nextMorning, 5000);
+    const control = h.control();
+    delete control.job;
+    control.workRows = 0;
+    control.ghostRunBytes = TROUBLE_LIMITS.scratch - 400;
+    h.db.prepare("DELETE FROM dale_trouble_scratch WHERE kind='work'").run();
+    h.db.prepare('UPDATE dale_trouble_control SET body=? WHERE method=?').run(JSON.stringify(control), METHOD_VERSION);
+    h.seal(AT, batch(h.ds, AT));
+    await run(h, nextMorning + MINUTE);
+    expect(await h.latest()).toBe(rollupDate);
+    expect(h.control().ghostSkippedDays).toContainEqual({ date: rollupDate, reason: 'storage-limit' });
+    expect(h.available.has(rollupKey(rollupDate))).toBe(false);
+  });
+
+  it('CR7-2 flags an unrecognized board envelope and accepts an explicitly empty board', () => {
+    for (const [body, gap] of [[{ status: 'ok' }, true], [{ DVTrip: null }, true], [{ DVTrip: [] }, false]] as const) {
+      const noteGap = vi.fn();
+      expect(busDvBoardSightings([{ method: 'getBusDV', status: 'ok', receivedAt: AT, stop: STOP, text: JSON.stringify(body) }], noteGap)).toEqual([]);
+      expect(noteGap.mock.calls.length > 0).toBe(gap);
+    }
+  });
+
+  it('CR7-3 marks a checkpointed join partial when raw recovery adds a board row', async () => {
+    const h = replayHarness();
+    h.seal(AT, batch(h.ds, AT));
+    await h.start().step(nextMorning, 5000);
+    expect(h.control().job).toMatchObject({ date, boardCoverage: 'complete' });
+    h.board.save([aBoard], nextMorning + MINUTE);
+    await run(h, nextMorning + MINUTE);
+    expect(readRollup(h)).toMatchObject({
+      boardCoverage: 'partial',
+      trips: [expect.objectContaining({ bucket: 'neither' }), expect.objectContaining({ bucket: 'neither' })],
+    });
+  });
+
+  it.each([false, true])('CR7-4 publishes the public day before ghost-only archive input resolves (timeout %s)', async timeout => {
+    const ds = schedule(24 * 3600 + 20 * 60), h = replayHarness(ds);
+    const late = east('00:31:00', '2026-12-02'), now = east('01:00:00', '2026-12-02');
+    h.seal(AT, batch(ds, AT));
+    h.db.prepare('INSERT INTO dale_history_batches(attempt,received_at,feed_version,bytes,body) VALUES(?,?,?,?,?)')
+      .run(late, late, ds.meta.feedVersion, 2, '{}');
+    await run(h, now);
+    expect(await h.latest()).toBe(rollupDate);
+    expect(h.control().ghostPending).toMatchObject({ date, replay: expect.any(Object) });
+    expect(h.available.has(rollupKey(rollupDate))).toBe(false);
+    if (timeout) {
+      await run(h, east('07:00:00', '2026-12-02'));
+      expect(h.control().ghostSkippedDays).toContainEqual({ date: rollupDate, reason: 'archive-timeout' });
+      expect(h.available.has(rollupKey(rollupDate))).toBe(false);
+    } else {
+      h.seal(late, batch(ds, late, [], [], { census: [{ ...point(late), ...fix(late, 0.6) }] }));
+      h.db.prepare("UPDATE dale_history_batches SET archive_receipt='fixture' WHERE attempt=?").run(late);
+      await run(h, now + 9 * MINUTE);
+      expect(readRollup(h).trips[0]?.bucket).toBe('moved');
+      expect(readGhostRuns(h.storage)?.through).toBe(rollupDate);
+    }
+    expect(h.control().ghostPending).toBeUndefined();
+    expect(await h.latest()).toBe(rollupDate);
+  });
+
+  it.each(['early', 'overnight'])('CR7-5 retains a late %s fix without using it for GPS continuity', edge => {
+    const window = dayWindow(date), ds = schedule(), work = newWork(), context = matchContext(ds);
+    const attempt = edge === 'early' ? window.start - MINUTE : window.end + LIVE_MAX_AGE_MS + 30_000;
+    const receivedAt = attempt + MAX_POLL_GAP + 1;
+    const trips = planned();
+    trips[instance]!.scheduledAt = receivedAt;
+    const ghost = { record: ghostFixRecorder(trips), earlyStart: window.start - MINUTE, troubleStart: window.start };
+    work.through = attempt - 30_000;
+    const data = batch(ds, receivedAt, [], [], { census: [{ ...point(receivedAt), ...fix(receivedAt, 0.6) }] });
+    foldPoll(work, window, attempt, readBatch({ ...data, v: 1 }, attempt), context, ghost);
+    flushGhostFixes(work, ghost.record);
+    expect(ghostBucket(trips[instance]!)).toBe('moved');
+    expect(work.ghostHasGap).toBe(true);
+    expect(edge === 'early' ? work.ghostEarlyThrough : work.ghostThrough).toBeUndefined();
+  });
+
+  it('CR7-6 reports observed GPS with unknown movement when the origin is missing', () => {
+    const trips = planned();
+    delete trips[instance]!.origin;
+    testFix(trips, AT, 0.6);
+    expect(trips[instance]!.gps?.vehicles[':' + VEHICLE]).toMatchObject({ inWindow: true });
+    expect(trips[instance]!.gps?.maxKm).toBeUndefined();
+    const report = makeGhostRollup(rollupDate, trips, 'complete', 'complete');
+    expect(report).toMatchObject({ gpsCoverage: 'partial', trips: [
+      expect.objectContaining({ bucket: 'gpsUnknown' }), expect.objectContaining({ bucket: 'neither' }),
+    ] });
+    expect(report.groups.find(group => group.route === '166' && group.direction === 0)).toMatchObject({
+      scheduled: 1, gpsUnknown: 1, gpsNotMoved: 0, moved: 0,
+    });
+    const measured = planned();
+    testFix(measured, AT);
+    expect(ghostBucket(measured[instance]!)).toBe('gpsNotMoved');
+  });
+
+  it.each([false, true])('CR7-7 assigns one midnight board row across both service dates (rollover %s)', async rollover => {
+    const prior = schedule();
+    prior.trips = [service(24 * 3600 + 10 * 60 + 30), service(10 * 60, 'synthetic-early')];
+    const next = structuredClone(prior);
+    if (rollover) {
+      prior.trips.pop();
+      next.trips.shift();
+      next.meta.feedVersion = 'synthetic-midnight-rollover';
+    }
+    const h = replayHarness(next), at = east('00:10:00', '2026-12-02');
+    journalContext(prior, h)(AT, batch(prior, AT));
+    h.seal(at, batch(next, at, [], [], { census: [{ ...fix(at, 0.6, VEHICLE, null), qualification: 'unmatched' }] }));
+    h.board.save([{ ...aBoard, scheduledAt: at, seenAt: at - MINUTE }], at);
+    await run(h, at + 50 * MINUTE);
+    await run(h, east('01:00:00', '2026-12-03'));
+    expect(readRollup(h).trips.find(trip => trip.key[4] === '24:10')?.bucket).toBe('neither');
+    expect(readRollup(h, '2026-12-02').trips.find(trip => trip.key[4] === '00:10')?.bucket).toBe('moved');
+  });
+
+  it('CR7-8 saves the gap at the reserved time when the raw capture checkpoint rejects', async () => {
+    const ds = schedule(), { storage } = sqlite(), { bucket, available } = fakeR2();
+    const busDv = newBusDvState(), nextStop = 'SYNTH_NEXT_BOARD';
+    busDv.locations = [STOP, nextStop, 'SYNTH_LAST_BOARD'];
+    busDv.pabtAskedAt = AT;
+    busDv.token = { value: 'synthetic-busdv-token', mintedAt: AT - MINUTE };
+    await storage.put('state-v1', { transportVersion: 2, feedVersion: ds.meta.feedVersion, authAt: AT, pollAt: 0,
+      token: { value: 'synthetic-g2-token', expiresAt: AT + 60 * MINUTE }, rawArchive: newRawArchiveState(), busDv,
+      ghostBoardHealth: { since: AT - 2 * MINUTE, failures: [], rawCollector: true } });
+    let now = AT;
+    const requested: FormDataEntryValue[] = [];
+    const fetchImpl = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (String(url).endsWith('/getBusDV')) {
+        requested.push((init?.body as FormData).get('stop')!);
+        return Response.json({ DVTrip: [] });
+      }
+      if (String(url).includes('/BUSDV2/')) return Response.json([]);
+      return new Response(new Uint8Array(bindings.transit_realtime.FeedMessage.encode({
+        header: { gtfsRealtimeVersion: '2.0', timestamp: now / 1000 },
+      }).finish()));
+    });
+    const Feed = createFeedClass(ds, fetchImpl, () => now);
+    const env = { NJT_API_USERNAME: 'synthetic-user', NJT_API_PASSWORD: 'synthetic-password', HISTORY_COLLECTION: 'enabled',
+      HISTORY_ARCHIVE: bucket, TRANSIT_TROUBLE: 'on', BUSDV_RAW: 'enabled', RAW_ARCHIVE: 'enabled',
+      FEED: { idFromName: () => 'synthetic', get: () => feed } };
+    let feed = new Feed({ storage, blockConcurrencyWhile: fn => fn() }, env);
+    const put = storage.put;
+    let rejected = false;
+    type Saved = { rawArchive?: ReturnType<typeof newRawArchiveState>; busDv?: BusDvState; ghostBoardHealth?: ReturnType<typeof health> };
+    const fault = vi.spyOn(storage, 'put').mockImplementation(async (key, value) => {
+      if (!rejected && key === 'state-v1' && (value as Saved).rawArchive?.pending.some(item => item.manifest.feed === 'busdv-poll')) {
+        rejected = true;
+        throw new Error('synthetic raw checkpoint interruption');
+      }
+      await put(key, value);
+    });
+    await feed.alarm();
+    fault.mockRestore();
+    expect(rejected).toBe(true);
+    const saved = await storage.get<Saved>('state-v1');
+    expect(saved?.ghostBoardHealth?.failures).toEqual([[AT, AT]]);
+    expect(saved?.busDv?.boardPendingAt).toBeUndefined();
+    expect([...available.keys()].some(key => key.includes('/busdv-poll/') && key.endsWith('.json.gz'))).toBe(false);
+    now += 11 * MINUTE;
+    feed = new Feed({ storage, blockConcurrencyWhile: fn => fn() }, env);
+    await feed.alarm();
+    expect(requested.filter(stop => stop !== 'PABT')).toEqual([STOP, nextStop]);
+    expect([...available.keys()].some(key => key.includes('/busdv-poll/') && key.endsWith('.json.gz'))).toBe(true);
+  });
+
+  it.each([false, true])('CR7-9 uses the archived service-date schedule after rollover (missing context %s)', async missing => {
+    const old = schedule(), installed = schedule();
+    installed.meta.feedVersion = 'synthetic-rollover';
+    installed.meta.builtAt = new Date(nextMorning - MINUTE).toISOString();
+    installed.trips.shift();
+    const h = replayHarness(installed), seal = journalContext(old, h);
+    seal(AT, batch(old, AT, [], [], { census: [{ ...point(AT), ...fix(AT, 0.6) }] }));
+    if (missing) {
+      for (const key of h.available.keys()) if (key.startsWith('v1/schedules/')) h.available.delete(key);
+    }
+    await run(h);
+    expect(await h.latest()).toBe(rollupDate);
+    if (missing) {
+      expect(h.available.has(rollupKey(rollupDate))).toBe(false);
+      expect(h.control().ghostSkippedDays).toContainEqual({ date: rollupDate, reason: 'schedule-context-unavailable' });
+    } else {
+      expect(readRollup(h).trips).toEqual([
+        expect.objectContaining({ scheduledAt: AT, bucket: 'moved', key: expect.arrayContaining([STOP]) }),
+        expect.objectContaining({ scheduledAt: AT, bucket: 'neither' }),
+      ]);
+    }
   });
 });

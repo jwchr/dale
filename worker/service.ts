@@ -31,7 +31,7 @@ import { parseEarlierQuery } from '../src/domain/earlierBuses';
 import { ArrivalBackfill, type ArchiveReader } from './arrival-backfill';
 import { TransitTrouble, readGhostRuns, readGhostSkippedDays, readTrouble, troubleNotReady } from './transit-trouble';
 import { GhostBoardStore, type BoardIndexHealth } from './ghost-board-store';
-import { OWNER_ROUTES_PATH, ownerRoutesError, ownerRoutesQuery, privateOwnerHeaders, readOwnerRoutes } from './owner-routes';
+import { OWNER_ROUTES_PATH, ownerRollupDates, ownerRoutesError, ownerRoutesQuery, privateOwnerHeaders, readOwnerRoutes } from './owner-routes';
 import { TROUBLE_PATH } from './transit-trouble-summary';
 import { parseConfidenceQuery } from '../src/domain/arrivalConfidence';
 import { createRoadTimesHandler, ROAD_PATH, type RoutingEnv } from './road-times';
@@ -743,7 +743,10 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         const checkedAt = clock();
         // Raw writes cannot interrupt live buses or normalized corridor evidence.
         try { await this.rawArchive.capture(raw, checkedAt, rawSecrets, saving ? checks : undefined); }
-        catch { this.saved.rawArchive!.reason = 'archive-error'; this.saved.rawArchive!.failures++; }
+        catch {
+          this.saved.rawArchive!.reason = 'archive-error'; this.saved.rawArchive!.failures++;
+          if (this.saved.busDv?.boardPendingAt === now) this.boardGap(now);
+        }
         if (saving) try {
           const coverage = busDvCoverageStatus(this.saved.busDv);
           const newCoverage = coverage && Object.fromEntries(Object.entries(coverage).filter(([, value]) => value.at >= now));
@@ -777,10 +780,12 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         if (!journal || !bucket) return ownerRoutesError('rollup-unavailable', 503);
         const now = clock();
         try {
-          if (!new OwnerHistory(this.ctx.storage as HistoryStorage).reserve(0, query.days, now,
-            (units, at) => journal.reserveReadWrites(units, at, 2500))) return ownerRoutesError('archive-budget', 503);
           const storage = this.ctx.storage as HistoryStorage;
-          return await readOwnerRoutes(bucket, ds, query, now, this.ghostBoard, readGhostRuns(storage), readGhostSkippedDays(storage));
+          const checkpoint = readGhostRuns(storage);
+          const reads = ownerRollupDates(now, query.days, checkpoint?.through).length;
+          if (!new OwnerHistory(storage).reserve(0, reads, now,
+            (units, at) => journal.reserveReadWrites(units, at, 2500))) return ownerRoutesError('archive-budget', 503);
+          return await readOwnerRoutes(bucket, ds, query, now, this.ghostBoard, checkpoint, readGhostSkippedDays(storage));
         } catch { return ownerRoutesError('rollup-unavailable', 503); }
       }
       if (url.pathname === OWNER_HISTORY_PATH) {

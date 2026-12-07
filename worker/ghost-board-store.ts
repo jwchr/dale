@@ -24,6 +24,7 @@ export interface BoardIndexHealth { since: number; failures: [number, number][] 
 export class GhostBoardStore {
   private ready = false;
   private nextPrune = 0;
+  revision = 0;
   constructor(private storage: HistoryStorage, private reserve: (units: number, now: number, keep: number) => boolean,
     private health: BoardIndexHealth) {}
 
@@ -34,6 +35,7 @@ export class GhostBoardStore {
    *  may be short. `at` is the bundle's receipt time, which can be older than the last span when a delayed save
    *  fails (Neon, #428), so spans stay sorted and merged. */
   failed(at: number) {
+    this.revision++;
     const spans = this.health.failures;
     spans.push([at, at]);
     spans.sort((a, b) => a[0] - b[0]);
@@ -92,6 +94,7 @@ export class GhostBoardStore {
         WHERE dale_ghost_board.direction IS NULL AND excluded.direction IS NOT NULL`,
       row.scheduledAt, row.stop, row.route, row.bus, row.direction, row.seenAt);
     });
+    this.revision++;
     return true;
   }
 
@@ -104,18 +107,20 @@ export class GhostBoardStore {
     if (!count || !this.reserve(1 + count, now, KEEP_WRITES)) return;
     this.storage.sql.exec(`DELETE FROM dale_ghost_board WHERE (scheduled_at,stop,route,bus) IN
       (SELECT scheduled_at,stop,route,bus FROM dale_ghost_board WHERE scheduled_at<? ORDER BY scheduled_at LIMIT ?)`, cutoff, PRUNE_PAGE);
+    this.revision++;
   }
 
-  sightings(trips: GhostTrips, now: number): BoardSighting[] {
+  sightings(trips: GhostTrips, now: number, adjacent: GhostBoardWindow[] = []): BoardSighting[] {
     if (!this.exists()) return [];
     let first = Infinity, last = -Infinity;
-    for (const trip of Object.values(trips)) {
+    for (const trip of [...Object.values(trips), ...adjacent]) {
       first = Math.min(first, trip.scheduledAt);
       last = Math.max(last, trip.scheduledAt);
     }
     if (first > last) return [];
     const rows = this.storage.sql.exec(`SELECT stop,route,bus,direction,scheduled_at AS scheduledAt,first_seen AS seenAt FROM dale_ghost_board
-      WHERE scheduled_at BETWEEN ? AND ? LIMIT ?`, Math.max(first - MINUTE, now - BOARD_KEEP_MS), last + MINUTE, QUERY_CAP + 1).toArray();
+      WHERE scheduled_at BETWEEN ? AND ? ORDER BY scheduled_at,stop,route,bus LIMIT ?`,
+    Math.max(first - MINUTE, now - BOARD_KEEP_MS), last + MINUTE, QUERY_CAP + 1).toArray();
     if (rows.length > QUERY_CAP) throw new Error('ghost-board-query-limit');
     // Only save() writes this table, with typed input from the board parser.
     return rows as BoardSighting[];
