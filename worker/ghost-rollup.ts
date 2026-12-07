@@ -32,7 +32,6 @@ export interface GhostTrip {
   origin?: Position;
   stopNames: [string, string];
   boardStops: string[];
-  startsAtPabt: boolean;
   boardBuses: string[];
   onBoard: boolean;
   gps?: { vehicles: Record<string, { inWindow: boolean; maxKm: number }>; firstFixAt: number; maxKm: number };
@@ -69,11 +68,12 @@ export function ghostSchedule(ds: Dataset, date: string): GhostTrips {
     const serviceTime = `${String(Math.floor(seconds / 3600)).padStart(2, '0')}:${String(Math.floor(seconds / 60) % 60).padStart(2, '0')}`;
     const boardStops = [first.id];
     if (first.code && first.id !== first.code) boardStops.push(first.code);
-    if (first.terminal === 'PABT' || last.terminal === 'PABT') boardStops.push('PABT');
+    // The PABT DepartureVision board lists departures from PABT only, so a NY-bound trip never matches it.
+    if (first.terminal === 'PABT') boardStops.push('PABT');
     result[tripInstanceId(trip.id, date)] = {
       key: [route, pattern.directionId, first.id, last.id, serviceTime, holiday ? 'holiday' : dayTypeOf(calendar, date)],
       scheduledAt, endsAt: scheduledAt + (lastSeconds - seconds) * 1000, origin: position(first.lat, first.lon),
-      stopNames: [first.name, last.name], boardStops, startsAtPabt: first.terminal === 'PABT', boardBuses: [], onBoard: false,
+      stopNames: [first.name, last.name], boardStops, boardBuses: [], onBoard: false,
     };
   }
   return result;
@@ -93,9 +93,8 @@ export function matchGhostBoards(trips: GhostTrips, sightings: BoardSighting[]) 
     const eligible = candidates.filter(trip => trip.boardStops.includes(sighting.stop)
       && (sighting.direction === null || sighting.direction === trip.key[1])
       && Math.abs(sighting.scheduledAt - trip.scheduledAt) <= BOARD_TOLERANCE_MS);
-    // An exact first stop beats the PABT exception, then the closest scheduled time wins. A tie is ambiguous.
-    const score = (trip: GhostTrip) => Math.abs(sighting.scheduledAt - trip.scheduledAt)
-      + (sighting.stop === 'PABT' && !trip.startsAtPabt ? MINUTE + 1 : 0);
+    // The closest scheduled time wins. A tie is ambiguous.
+    const score = (trip: GhostTrip) => Math.abs(sighting.scheduledAt - trip.scheduledAt);
     eligible.sort((a, b) => score(a) - score(b));
     const [trip, second] = eligible;
     if (!trip || (second && score(trip) === score(second))) continue;
@@ -177,7 +176,18 @@ export function appendGhostRuns(recent: GhostRuns, day: GhostRollup, stops?: Rea
       if (group.runs.length > MISSING_RUNS) group.runs.pop();
     }
   }
+  // Drop retired keys (timetable changes) so the saved runs stay small. Holiday keys run only a few times a year.
+  for (const [id, group] of Object.entries(recent)) {
+    const newest = group.runs[0]?.[0];
+    const keep = group.key[5] === 'holiday' ? RETIRED_HOLIDAY_DAYS : RETIRED_DAYS;
+    if (!newest || daysBetween(newest, day.date) > keep) delete recent[id];
+  }
 }
+
+/** A key with no run for this many days is retired and dropped from the saved runs. */
+export const RETIRED_DAYS = 35;
+export const RETIRED_HOLIDAY_DAYS = 400;
+const daysBetween = (from: string, to: string) => (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000;
 
 export function oftenMissingRuns(recent: GhostRuns, route: TroubleRoute) {
   return Object.values(recent).flatMap(({ key, scheduledAt, stopNames, runs }) => {

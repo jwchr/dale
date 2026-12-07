@@ -208,7 +208,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
               const reader = env.HISTORY_ARCHIVE as HistoryBucket & Partial<ArchiveReader>;
               if (env.TRANSIT_TROUBLE === 'on' && typeof reader.list === 'function') {
                 if (env.BUSDV_RAW === 'enabled') this.ghostBoard = new GhostBoardStore(ctx.storage as HistoryStorage,
-                  (units, now, keep) => this.journal!.reserveSpareWrites(units, now, keep));
+                  (units, now, keep) => this.journal!.reserveSpareWrites(units, now, keep), clock());
                 const ghost = this.ghostBoard && { ds, board: this.ghostBoard, bucket: env.HISTORY_ARCHIVE, archive: this.archive };
                 this.trouble = new TransitTrouble(ctx.storage as HistoryStorage, this.journal, reader as HistoryBucket & ArchiveReader, ghost);
               }
@@ -737,7 +737,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         try {
           if (!new OwnerHistory(this.ctx.storage as HistoryStorage).reserve(0, query.days, now,
             (units, at) => journal.reserveReadWrites(units, at, 2500))) return ownerRoutesError('archive-budget', 503);
-          return await readOwnerRoutes(bucket, ds, query, now, this.ghostBoard?.lastFailureAt, readGhostRuns(this.ctx.storage as HistoryStorage));
+          return await readOwnerRoutes(bucket, ds, query, now, this.ghostBoard, readGhostRuns(this.ctx.storage as HistoryStorage));
         } catch { return ownerRoutesError('rollup-unavailable', 503); }
       }
       if (url.pathname === OWNER_HISTORY_PATH) {

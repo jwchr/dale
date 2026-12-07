@@ -352,11 +352,12 @@ export class TransitTrouble {
     if (runBytes + state.carryBytes + state.workRows * PART * 3 > TROUBLE_LIMITS.scratch
       || this.storage.sql.databaseSize + runBytes >= TROUBLE_LIMITS.database) { this.pause('storage-limit', now); return; }
     const runRows = Math.max(state.ghostRunRows ?? 0, Math.ceil(runBody.length / PART));
+    // Check the deadline before reserving, so a step that cannot start never debits the counters.
+    const until = deadline - performance.now();
+    if (until <= 0) return;
     if (!this.reserve(state, now, 5 + runRows, 1, 1, 2, data.byteLength)) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const until = deadline - performance.now();
-      if (until <= 0) return;
       const save = async () => {
         const previous = await readGhostRollup(input.bucket, date);
         if (previous) return previous;

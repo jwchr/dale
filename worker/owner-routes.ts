@@ -66,7 +66,8 @@ export async function readGhostRollup(bucket: Pick<HistoryBucket, 'get'>, date: 
   return rollup;
 }
 
-export async function readOwnerRoutes(bucket: Pick<HistoryBucket, 'get'>, ds: Dataset, query: OwnerRoutesQuery, now: number, lastBoardIndexFailureAt?: number, recentRuns?: GhostRuns) {
+export async function readOwnerRoutes(bucket: Pick<HistoryBucket, 'get'>, ds: Dataset, query: OwnerRoutesQuery, now: number,
+  boardIndex?: { lastFailureAt?: number; trackedSince: number }, recentRuns?: GhostRuns) {
   const today = localYmd(now, EASTERN);
   const dates = Array.from({ length: query.days }, (_, i) => isoDate(addDays(today, -1 - i)));
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -77,7 +78,9 @@ export async function readOwnerRoutes(bucket: Pick<HistoryBucket, 'get'>, ds: Da
     ]);
     const stops = new Map(ds.stops.map(stop => [stop.id, stop.name]));
     const flags = recentRuns ? oftenMissingRuns(recentRuns, query.route) : oftenMissing(rollups.filter(day => day !== null), query.route);
-    return Response.json({ route: query.route, lastBoardIndexFailureAt: lastBoardIndexFailureAt ?? null,
+    return Response.json({ route: query.route, lastBoardIndexFailureAt: boardIndex?.lastFailureAt ?? null,
+      // The failure time lives in memory, so it only covers failures since this Worker instance started.
+      boardIndexFailureTrackedSince: boardIndex?.trackedSince ?? null,
       days: dates.map((date, i) => {
         const day = rollups[i];
         return day ? { date, status: 'available', gpsCoverage: day.gpsCoverage, directions: day.groups.filter(group => group.route === query.route) }

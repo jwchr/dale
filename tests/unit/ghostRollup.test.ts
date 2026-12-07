@@ -9,10 +9,11 @@ import { appendGhostRuns, ghostBucket, ghostFixRecorder, ghostSchedule, makeGhos
   oftenMissing, type GhostBucket, type GhostRollup, type GhostRuns, type GhostTrips } from '../../worker/ghost-rollup';
 import { HistoryArchive, type HistoryBucket } from '../../worker/history-archive';
 import { HistoryJournal, type HistoryStorage } from '../../worker/history-journal';
-import { rollupKey } from '../../worker/owner-routes';
+import { readOwnerRoutes, rollupKey } from '../../worker/owner-routes';
 import { newRawArchiveState, RawArchive } from '../../worker/raw-archive';
 import { createFeedClass, createRouter } from '../../worker/service';
 import { readGhostRuns, TransitTrouble } from '../../worker/transit-trouble';
+import { METHOD_VERSION } from '../../worker/transit-trouble-summary';
 import { dayWindow, foldPoll, matchContext, newWork, utcDate } from '../../worker/transit-trouble-reducer';
 import { batch, date, east, fixture, point, SECRET, service, STOP, TRIP, VEHICLE } from '../helpers/transitTrouble';
 
@@ -153,14 +154,17 @@ describe('nightly No GPS detected classification', () => {
     expect(ghostBucket(trip)).toBe('moved');
   });
 
-  it('matches the first stop ID or code, including one minute at either end, and applies the NY-bound PABT exception', () => {
+  it('matches the first stop ID or code, including one minute at either end, and PABT only for trips that leave PABT', () => {
     const trips = planned(), returnTrip = trips[`synthetic-return@${date}`]!;
     const trip = trips[instance]!;
+    expect(trip.boardStops).not.toContain('PABT');
+    expect(returnTrip.boardStops).toContain('PABT');
+    // The PABT board lists departures from PABT, so it never marks the NY-bound trip that ends there.
     matchGhostBoards(trips, [{ ...aBoard, stop: 'wrong', scheduledAt: AT }, { ...aBoard, scheduledAt: AT - MINUTE - 1 },
-      { ...aBoard, stop: 'PABT', direction: 0, scheduledAt: AT + 1 }]);
-    expect(trip.onBoard).toBe(true);
-    expect(returnTrip.onBoard).toBe(false);
-    trip.onBoard = false;
+      { ...aBoard, stop: 'PABT', direction: 0, scheduledAt: AT + 1 }, { ...aBoard, stop: 'PABT', direction: null, scheduledAt: AT }]);
+    expect(trip.onBoard).toBe(false);
+    expect(returnTrip.onBoard).toBe(true);
+    returnTrip.onBoard = false;
     matchGhostBoards(trips, [{ ...aBoard, stop: 'SYNTH_CODE', scheduledAt: AT - MINUTE }, { ...aBoard, stop: 'PABT', scheduledAt: AT + MINUTE }]);
     expect(trip.onBoard).toBe(true);
     expect(returnTrip.onBoard).toBe(true);
@@ -187,6 +191,23 @@ describe('nightly No GPS detected classification', () => {
     expect(oftenMissing(days.slice(0, 7), '166').map(flag => flag.key[1])).toEqual([0, 1]);
     expect(oftenMissing(Array.from({ length: 7 }, (_, i) => day(i + 1, 'gpsNotMoved')), '166')).toEqual([]);
   });
+
+  it('drops a key with no run for more than 35 days, and a holiday key only after 400', () => {
+    const runs: GhostRuns = {};
+    const later = (date: string): GhostRollup => ({ ...day(2, 'moved'), date, trips: [] });
+    appendGhostRuns(runs, day(1, 'boardNoGps'));
+    appendGhostRuns(runs, later('2027-01-05'));
+    expect(Object.keys(runs)).toHaveLength(2);
+    appendGhostRuns(runs, later('2027-01-06'));
+    expect(runs).toEqual({});
+    const holiday = day(1, 'boardNoGps');
+    for (const trip of holiday.trips) trip.key = [...trip.key.slice(0, 5), 'holiday'] as GhostRollup['trips'][number]['key'];
+    appendGhostRuns(runs, holiday);
+    appendGhostRuns(runs, later('2028-01-05'));
+    expect(Object.keys(runs)).toHaveLength(2);
+    appendGhostRuns(runs, later('2028-01-06'));
+    expect(runs).toEqual({});
+  });
 });
 
 it('indexes 30 verified bundles as one sighting per route and prunes only older rows', async () => {
@@ -198,14 +219,15 @@ it('indexes 30 verified bundles as one sighting per route and prunes only older 
   const first = AT - MINUTE;
   expect(bundle(first, null).boardSightings.map(row => [row.route, row.bus, row.direction])).toEqual([['166', '', null], ['165T', '', null]]);
   for (let i = 0; i < 30; i++) await archive.capture([bundle(first + i)], first + i, []);
-  expect(db.prepare('SELECT route, bus, first_seen, last_seen FROM dale_ghost_board ORDER BY route').all()).toEqual([
-    { route: '165T', bus: VEHICLE, first_seen: first, last_seen: first + 29 }, { route: '166', bus: VEHICLE, first_seen: first, last_seen: first + 29 },
+  expect(db.prepare('SELECT route, bus, first_seen FROM dale_ghost_board ORDER BY route').all()).toEqual([
+    { route: '165T', bus: VEHICLE, first_seen: first }, { route: '166', bus: VEHICLE, first_seen: first },
   ]);
-  expect(reserve).toHaveBeenCalledWith(7, first, 2500);
+  // One table setup and one write reservation for the two new rows; the 29 repeat polls reserve nothing.
+  expect(reserve.mock.calls).toEqual([[8, first, 2500], [3, first, 2500]]);
   expect(index.failed).not.toHaveBeenCalled();
-  board.prune(first + 29 + BOARD_KEEP_MS);
+  board.prune(AT + BOARD_KEEP_MS);
   expect(db.prepare('SELECT count(*) AS n FROM dale_ghost_board').get()?.n).toBe(2);
-  board.prune(first + 29 + BOARD_KEEP_MS + MINUTE);
+  board.prune(AT + BOARD_KEEP_MS + MINUTE);
   expect(db.prepare('SELECT count(*) AS n FROM dale_ghost_board').get()?.n).toBe(0);
 });
 
@@ -292,11 +314,11 @@ it('serves owner-only directions, named stops, missing days and prior runs withi
   const runs: GhostRuns = {};
   [day(2, 'boardNoGps'), day(5, 'boardNoGps'), latest].forEach(value => appendGhostRuns(runs, value));
   db.exec('CREATE TABLE dale_trouble_scratch (method INTEGER, kind TEXT, part INTEGER, body TEXT)');
-  db.prepare("INSERT INTO dale_trouble_scratch VALUES(1,'ghost-runs',0,?)").run(JSON.stringify(runs));
+  db.prepare("INSERT INTO dale_trouble_scratch VALUES(?,'ghost-runs',0,?)").run(METHOD_VERSION, JSON.stringify(runs));
   const response = await get('route=166&days=2', SECRET);
   expect(response.status).toBe(200);
   expect(response.headers.get('cache-control')).toBe('private, no-store');
-  expect(await response.json()).toMatchObject({ route: '166', days: [
+  expect(await response.json()).toMatchObject({ route: '166', lastBoardIndexFailureAt: null, boardIndexFailureTrackedSince: null, days: [
     { date: '2026-12-08', status: 'available', directions: [{ direction: 0, boardNoGps: 1 }, { direction: 1, neither: 1 }] },
     { date: '2026-12-07', status: 'missing' },
   ], oftenMissing: [{ route: '166', direction: 0, firstStop: ds.stops[0]!.name, lastStop: ds.stops[1]!.name, scheduledTime: '8:10 AM', scheduledAt: AT,
@@ -311,6 +333,9 @@ it('serves owner-only directions, named stops, missing days and prior runs withi
   const corrupt = await get('route=166&days=1', SECRET);
   expect(corrupt.status).toBe(503);
   expect(await corrupt.text()).not.toContain(VEHICLE);
+  available.set(rollupKey(latest.date), encode(latest));
+  const tracked = await readOwnerRoutes(bucket, ds, { route: '166', days: 1 }, east('09:00:00', '2026-12-09'), { lastFailureAt: AT, trackedSince: AT - MINUTE });
+  expect(await tracked.json()).toMatchObject({ lastBoardIndexFailureAt: AT, boardIndexFailureTrackedSince: AT - MINUTE });
 });
 
 
@@ -325,7 +350,10 @@ it('keeps a synthetic full replay page at one GPS accumulator per scheduled trip
   const boardCpuStart = process.cpuUsage();
   board.save(rows, AT);
   const boardCpu = process.cpuUsage(boardCpuStart);
-  expect(reserve).toHaveBeenCalledWith(541, AT, 2500);
+  expect(reserve).toHaveBeenCalledWith(181, AT, 2500);
+  reserve.mockClear();
+  board.save(rows, AT + MINUTE);
+  expect(reserve).not.toHaveBeenCalled();
   expect(db.prepare('SELECT count(*) AS n FROM dale_ghost_board').get()?.n).toBe(180);
   const replayCpuStart = process.cpuUsage();
   matchGhostBoards(trips, board.sightings(trips, AT));
@@ -343,7 +371,7 @@ it('keeps a synthetic full replay page at one GPS accumulator per scheduled trip
   expect(Object.values(trips).filter(trip => trip.gps).length).toBe(150);
   expect(Object.values(trips).reduce((n, trip) => n + Object.keys(trip.gps?.vehicles ?? {}).length, 0)).toBe(150);
   if (process.env.DALE_GHOST_METER === '1') console.info('Synthetic ghost meter', JSON.stringify({
-    boardRows: rows.length, reservedBoardWrites: 541, boardCpuMs: (boardCpu.user + boardCpu.system) / 1000,
+    boardRows: rows.length, reservedBoardWrites: 181, boardCpuMs: (boardCpu.user + boardCpu.system) / 1000,
     replayTrips: 600, polls: 32, fixes: 4800, replayCpuMs: (replayCpu.user + replayCpu.system) / 1000, workBytes,
     rollupBytes: encode(makeGhostRollup(rollupDate, trips, 'partial')).byteLength,
   }));

@@ -3,7 +3,8 @@ import { addDays } from '../src/domain/time';
 import { DAY_TYPES, groupKey, integer, isTroubleRoute, isoDate, object, TROUBLE_ROUTES, type DayReport } from './transit-trouble-reducer';
 
 export const TROUBLE_PATH = '/v1/transit-trouble';
-export const METHOD_VERSION = 1;
+// 2: route 166 joined (Dec 2026); running totals restart so 166 is not mixed into method-1 history.
+export const METHOD_VERSION = 2;
 export const DAY_ROW_LIMIT = 16_384;
 export const SUMMARY_LIMIT = 128_000;
 export const SOURCE = {
