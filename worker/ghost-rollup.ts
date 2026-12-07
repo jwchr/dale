@@ -270,14 +270,6 @@ export function oftenMissingRuns(recent: GhostRuns, route: TroubleRoute, through
   });
 }
 
-export function hasGhostRunGap(recent: GhostRuns, route: TroubleRoute, through: string, skipped: string[]) {
-  return skipped.length > 0 && Object.values(recent).some(group => {
-    if (group.key[0] !== route || retired(group, through)) return false;
-    const oldest = group.runs[MISSING_RUNS - 1]?.[0];
-    return skipped.some(date => (!oldest || date > oldest) && !group.runs.some(([runDate]) => runDate === date));
-  });
-}
-
 export function oftenMissing(rollups: GhostRollup[], route: TroubleRoute) {
   const recent: GhostRuns = {};
   for (const day of [...rollups].sort((a, b) => a.date.localeCompare(b.date))) appendGhostRuns(recent, day);

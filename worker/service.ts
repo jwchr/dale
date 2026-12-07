@@ -185,6 +185,18 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
           try { this.gates.ingestBoard(dvRows.rows, dvRows.at); } catch { /* ignore a corrupt saved board */ }
         }
         if (ctx.storage.sql && ctx.storage.transactionSync && ctx.storage.getAlarm && ctx.storage.setAlarm && ctx.storage.deleteAlarm) {
+          this.rawSaving = env.RAW_ARCHIVE === 'enabled';
+          const reader = env.HISTORY_ARCHIVE as (HistoryBucket & Partial<ArchiveReader>) | undefined;
+          const boardEnabled = env.HISTORY_COLLECTION === 'enabled' && env.TRANSIT_TROUBLE === 'on'
+            && this.rawSaving && env.BUSDV_RAW === 'enabled' && typeof reader?.list === 'function';
+          const priorBoardHealth = this.saved.ghostBoardHealth;
+          if (!boardEnabled && priorBoardHealth) {
+            // Invalidate coverage before journal setup, independently of any state-v1 write failure.
+            delete this.saved.ghostBoardHealth;
+            await ctx.storage.put(GHOST_BOARD_HEALTH_RESET, crypto.randomUUID()).catch(() => {});
+            const save = () => ctx.storage.put('state-v1', this.saved);
+            await save().catch(save).catch(() => {});
+          }
           // Locked-phone stop alerts (#176 step C) keep their short-lived rides in the same SQLite storage.
           try { this.rides = new RideAlerts(ctx.storage as HistoryStorage, ds, { snapshot: (...a) => this.snapshot(...a), arm: (changed) => this.arm(changed) }, clock, fetchImpl); }
           catch { this.rides = undefined; }
@@ -197,7 +209,6 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
             // Derived aggregates never stop collection: a failure here only leaves the endpoint unavailable.
             try {
               this.confidence = new ArrivalConfidence(ctx.storage as HistoryStorage, ds, contextKey);
-              const reader = env.HISTORY_ARCHIVE as unknown as Partial<ArchiveReader> | undefined;
               if (env.HISTORY_COLLECTION === 'enabled' && env.ARRIVAL_BACKFILL && typeof reader?.list === 'function' && typeof reader.get === 'function')
                 this.backfill = new ArrivalBackfill(ctx.storage as HistoryStorage, this.confidence, reader as ArchiveReader, ds, contextKey, env.ARRIVAL_BACKFILL);
             } catch { this.confidence = undefined; this.backfill = undefined; }
@@ -206,14 +217,11 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
             // A reset can happen before refresh persists its cache. The durable
             // attempt reservation remains the conservative shared pace anchor.
             this.saved.pollAt = Math.max(this.saved.pollAt, this.journal.status(clock()).lastAttemptAt ?? 0);
-            this.rawSaving = env.RAW_ARCHIVE === 'enabled';
-            const priorBoardHealth = this.saved.ghostBoardHealth;
-            const boardResetId = await ctx.storage.get<string>(GHOST_BOARD_HEALTH_RESET).catch(() => null);
             if (env.HISTORY_ARCHIVE && env.HISTORY_COLLECTION === 'enabled') {
               this.archive = new HistoryArchive(ctx.storage as HistoryStorage, this.journal, env.HISTORY_ARCHIVE);
-              const reader = env.HISTORY_ARCHIVE as HistoryBucket & Partial<ArchiveReader>;
-              if (env.TRANSIT_TROUBLE === 'on' && typeof reader.list === 'function') {
-                if (this.rawSaving && env.BUSDV_RAW === 'enabled') {
+              if (env.TRANSIT_TROUBLE === 'on' && typeof reader?.list === 'function') {
+                if (boardEnabled) {
+                  const boardResetId = await ctx.storage.get<string>(GHOST_BOARD_HEALTH_RESET).catch(() => null);
                   // Older checkpoints could have started the clock with raw collection off.
                   const health = this.saved.ghostBoardHealth = priorBoardHealth?.rawCollector && boardResetId !== null
                     && priorBoardHealth.resetId === boardResetId
@@ -221,23 +229,11 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
                   this.ghostBoard = new GhostBoardStore(ctx.storage as HistoryStorage,
                     (units, now, keep) => this.journal!.reserveSpareWrites(units, now, keep), health);
                   this.recoverBusDvPoll();
+                  if (health !== priorBoardHealth) await ctx.storage.put('state-v1', this.saved).catch(() => {});
                 }
                 const ghost = this.ghostBoard && { ds, board: this.ghostBoard, bucket: env.HISTORY_ARCHIVE, archive: this.archive };
                 this.trouble = new TransitTrouble(ctx.storage as HistoryStorage, this.journal, reader as HistoryBucket & ArchiveReader, ghost);
               }
-            }
-            // Board index health means nothing while indexing is off; turned back on, it starts a fresh 'since'.
-            if (!this.ghostBoard) delete this.saved.ghostBoardHealth;
-            if (this.saved.ghostBoardHealth !== priorBoardHealth) {
-              const removing = !this.ghostBoard;
-              // The reset ID invalidates old coverage even if both state-v1 writes fail while collection
-              // is off. A new health checkpoint carries this ID and can be reused on the next restart.
-              if (removing) await ctx.storage.put(GHOST_BOARD_HEALTH_RESET, crypto.randomUUID()).catch(() => {});
-              const save = () => ctx.storage.put('state-v1', this.saved);
-              try {
-                if (removing) await save().catch(save);
-                else await save();
-              } catch { /* The reset ID remains durable independently of state-v1. */ }
             }
             // Statewide raw saving shares the 39 GB archive guard (D79) with corridor history, behind a
             // corridor reserve (D78), so it is opt-in (Jeff, Nov 24, 2026): until RAW_ARCHIVE is 'enabled',

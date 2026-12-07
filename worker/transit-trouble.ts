@@ -11,7 +11,7 @@ import { A_LIMIT, B_LIMIT, CORRIDOR_RESERVE, type HistoryArchive, type HistoryBu
 import { HISTORY_HOT_MS, type HistoryJournal, type HistoryStorage } from './history-journal';
 import { ArchiveFailure, BATCHES_PER_STEP, LISTS_PER_STEP, STEP_MS, TroubleArchive } from './transit-trouble-archive';
 import { DAY_MS, EASTERN, MAX_POLL_GAP, dayWindow, finishDay, flushGhostFixes, foldGhostPoll, foldPoll, integer, isoDate, newWork, object, utcDate,
-  type DayReport, type TroubleBatch, type TroubleWork } from './transit-trouble-reducer';
+  type DayReport, type GhostFixRow, type TroubleBatch, type TroubleWork } from './transit-trouble-reducer';
 import { DAY_ROW_LIMIT, METHOD_VERSION, parseTroubleSummary, SUMMARY_LIMIT, updateSummary } from './transit-trouble-summary';
 
 export const TROUBLE_LIMITS = { steps: 128, writes: 2048, a: 256, b: 10_000, database: 450_000_000,
@@ -50,9 +50,11 @@ interface Job {
 }
 type GhostPending = Pick<Job, 'date' | 'boardCoverage' | 'boardEvidence' | 'boardContextIncomplete' | 'ghostStart' | 'ghostEnd' | 'ghostReadyAt' | 'ghostContext'
   | 'ghostFeedVersion' | 'backlog' | 'ghostBacklog'> & {
-  unarchived: boolean; rows?: number; replay?: { start: number; partition: string; after?: string };
+  unarchived: boolean; rows?: number; archivePutAttempted?: true; replay?: { start: number; partition: string; after?: string };
 };
-type GhostArchiveWork = Pick<TroubleWork, 'ghost' | 'ghostAdjacent' | 'ghostNeighbors'> & { gpsCoverage: GhostRollup['gpsCoverage']; replay?: TroubleWork };
+type GhostArchiveWork = Pick<TroubleWork, 'ghost' | 'ghostAdjacent' | 'ghostNeighbors'> & {
+  gpsCoverage: GhostRollup['gpsCoverage']; replay?: TroubleWork; deferredBoardFixes?: [GhostFixRow, number][];
+};
 /**
  * A replay without the previous day's carry (a repair or a cold start) reads further back, so a bus already
  * stopped at a stop before midnight is seen there and its next report after midnight is not a new arrival
@@ -330,7 +332,7 @@ export class TransitTrouble {
       // A board-only day with no dated GPS receipt uses the installed schedule if its calendar covers the date.
       const ds = dated?.context.ds ?? input.ds;
       if (!dated && !(Date.parse(ds.meta.builtAt) <= window.start)) return skip();
-      if (!Object.values(ds.calendars).some(calendar => date >= calendar.start && date <= calendar.end)) return skip();
+      if (!Object.values(ds.calendars).some(calendar => calendar.added.includes(date) || (date >= calendar.start && date <= calendar.end))) return skip();
       const trips = ghostSchedule(ds, date), currentTrips = Object.values(trips);
       const ghostStart = currentTrips.reduce((from, trip) =>
         Math.min(from, trip.scheduledAt - GHOST_BEFORE_MS - CLOCK_SKEW_MS), start);
@@ -559,11 +561,13 @@ export class TransitTrouble {
     }
   }
 
-  /** A deferred replay has never attempted an immutable put. It can be recorded as missing safely. */
-  private skipDeferredGhost(state: Control, pending: GhostPending, now: number, reason: GhostSkippedDay['reason']) {
-    if (!this.reserve(state, now, 2 + pending.rows!)) return;
+  /** Release scratch only when the day can safely be recorded as unwritten. */
+  private skipUnwrittenGhost(state: Control, pending: GhostPending, now: number, reason: GhostSkippedDay['reason']) {
+    const rows = pending.rows ?? state.workRows;
+    if (!this.reserve(state, now, 2 + rows)) return;
     this.storage.transactionSync(() => {
-      this.writeScratch('ghost-pending', '', pending.rows!);
+      this.writeScratch(pending.rows === undefined ? 'work' : 'ghost-pending', '', rows);
+      if (pending.rows === undefined) state.workRows = 0;
       noteGhostSkip(state, isoDate(pending.date), reason);
       delete state.ghostPending;
       this.save(state);
@@ -575,7 +579,7 @@ export class TransitTrouble {
     const end = pending.ghostEnd!, readyAt = pending.ghostReadyAt ?? end;
     if (now <= readyAt) { this.pause('archive-pending', now, readyAt + 1); return; }
     if (this.hasUnarchived(cursor.start, end)) {
-      if (now >= end + HISTORY_HOT_MS - LIVE_MAX_AGE_MS) this.skipDeferredGhost(state, pending, now, 'archive-timeout');
+      if (now >= end + HISTORY_HOT_MS - LIVE_MAX_AGE_MS) this.skipUnwrittenGhost(state, pending, now, 'archive-timeout');
       else this.pause('archive-pending', now, Math.min(now + MINUTE, end + HISTORY_HOT_MS - LIVE_MAX_AGE_MS));
       return;
     }
@@ -594,7 +598,18 @@ export class TransitTrouble {
     };
     if (!cursor.after && cursor.partition === utcDate(cursor.start) && await refreshBoards()
       && cursor.start !== pending.ghostStart) work.ghostHasGap = true;
-    const ghost = { record: ghostFixRecorder(trips, saved.ghostAdjacent), earlyStart: ghostEarlyStart(trips, window.start) };
+    const roster = Object.values(trips);
+    const first = roster.reduce((at, trip) => Math.min(at, trip.scheduledAt - GHOST_BEFORE_MS), Infinity);
+    const last = roster.reduce((at, trip) => Math.max(at, trip.scheduledAt + GHOST_AFTER_MS), -Infinity);
+    const recordExact = ghostFixRecorder(trips);
+    const ghost = {
+      earlyStart: ghostEarlyStart(trips, window.start),
+      record: (fix: GhostFixRow, receivedAt: number) => {
+        if (fix.tripInstanceId) return recordExact(fix, receivedAt);
+        // Keep board-only fixes after the freshness flush, through any cursor checkpoint.
+        if (fix.observedAt >= first && fix.observedAt <= last) (saved.deferredBoardFixes ??= []).push([fix, receivedAt]);
+      },
+    };
     const next = { ...cursor };
     let finished = cursor.start > end;
     if (!finished) {
@@ -606,7 +621,7 @@ export class TransitTrouble {
         for (const row of listing.rows) {
           const value = await page.read(row);
           if (wrongGhostContext(pending, value?.batch, row.attempt, window, !!value?.context)) {
-            this.skipDeferredGhost(state, pending, now, 'schedule-context-unavailable');
+            this.skipUnwrittenGhost(state, pending, now, 'schedule-context-unavailable');
             return;
           }
           foldGhostPoll(work, window, row.attempt, value?.batch, value?.context, ghost);
@@ -627,14 +642,19 @@ export class TransitTrouble {
     if (finished) {
       flushGhostFixes(work, ghost.record);
       if (await refreshBoards()) work.ghostHasGap = true;
+      if (updated.boardEvidence) {
+        const record = ghostFixRecorder(trips, saved.ghostAdjacent);
+        for (const [fix, receivedAt] of saved.deferredBoardFixes ?? []) if (record(fix, receivedAt) === false) work.ghostHasGap = true;
+      }
       saved.gpsCoverage = ghostGpsCoverage({ ...pending, unarchived: false }, work, trips, saved.gpsCoverage, window);
+      delete saved.deferredBoardFixes;
       delete saved.replay;
       delete saved.ghostNeighbors;
     }
     const body = JSON.stringify(saved), size = bytes(body);
     if (size + state.carryBytes + (state.ghostRunBytes ?? 0) > TROUBLE_LIMITS.scratch
       || this.storage.sql.databaseSize + size >= TROUBLE_LIMITS.database) {
-      this.skipDeferredGhost(state, pending, now, 'storage-limit');
+      this.skipUnwrittenGhost(state, pending, now, 'storage-limit');
       return;
     }
     if (!this.reserve(state, now, 2 + Math.max(pending.rows!, Math.ceil(body.length / PART)))) return;
@@ -683,9 +703,14 @@ export class TransitTrouble {
           data = encodeRollup(true);
           sha256 = await crypto.subtle.digest('SHA-256', data);
         }
-        if (data.byteLength > GHOST_ROLLUP_MAX_BYTES) { this.pause('storage-limit', now); return; }
+        if (data.byteLength > GHOST_ROLLUP_MAX_BYTES) return 'oversized' as const;
         if (performance.now() >= deadline) throw new Error('ghost-rollup-deadline');
-        if (!this.reserve(state, now, 3, 0, 1, 1, data.byteLength)) return undefined;
+        const attempted = job.archivePutAttempted;
+        job.archivePutAttempted = true;
+        if (!this.reserve(state, now, 3, 0, 1, 1, data.byteLength)) {
+          job.archivePutAttempted = attempted;
+          return undefined;
+        }
         await input.bucket.put(rollupKey(date), data.buffer, { onlyIf: { etagDoesNotMatch: '*' }, sha256, storageClass: 'Standard',
           httpMetadata: { contentType: 'application/json', cacheControl: 'private, no-store' } });
         if (performance.now() >= deadline) throw new Error('ghost-rollup-deadline');
@@ -694,6 +719,12 @@ export class TransitTrouble {
       const saved = await Promise.race([save(), new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new Error('ghost-rollup-deadline')), until);
       })]);
+      if (saved === 'oversized') {
+        // An earlier put may still land even after a failed or timed-out response.
+        if (job.archivePutAttempted) this.pause('storage-limit', now);
+        else this.skipUnwrittenGhost(state, job, now, 'storage-limit');
+        return;
+      }
       if (saved === undefined) return;
       if (!saved) throw new Error('ghost-rollup-readback');
       // The validated immutable object is authoritative, including after a lost put acknowledgement.

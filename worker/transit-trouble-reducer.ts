@@ -108,7 +108,8 @@ function qualified(row: Row, receivedAt: number, context: ReturnType<typeof matc
 }
 const reportKey = (p: Presence) => JSON.stringify([p.bus, p.instance, p.at]);
 
-type RecordGhostFix = (row: Row, receivedAt: number) => false | void;
+export type GhostFixRow = { vehicleId: string; observedAt: number; lat: number; lon: number; tripInstanceId?: string };
+type RecordGhostFix = (row: GhostFixRow, receivedAt: number) => false | void;
 type PendingGhostFix = { lat: number; lon: number; tripInstanceId?: string; receivedAt: number };
 
 export function flushGhostFixes(work: TroubleWork, record: RecordGhostFix, before = Infinity) {

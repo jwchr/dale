@@ -1,7 +1,7 @@
 import { validServiceDate } from '../src/domain/liveBus';
 import { addDays, formatTime12, localYmd } from '../src/domain/time';
 import type { Dataset } from '../src/domain/types';
-import { DAY_TYPES, EASTERN, GHOST_BUCKETS, TROUBLE_ROUTES, appendGhostRuns, hasGhostRunGap, isTroubleRoute, oftenMissingRuns,
+import { DAY_TYPES, EASTERN, GHOST_BUCKETS, TROUBLE_ROUTES, appendGhostRuns, isTroubleRoute, oftenMissingRuns,
   type GhostRunsCheckpoint, type GhostGroup, type GhostRollup, type TroubleRoute } from './ghost-rollup';
 import type { HistoryBucket } from './history-archive';
 import { isoDate, object } from './transit-trouble-reducer';
@@ -105,7 +105,12 @@ export async function readOwnerRoutes(bucket: Pick<HistoryBucket, 'get'>, ds: Da
       missing.delete(day.date);
       if (!checkpoint?.through || day.date > checkpoint.through) appendGhostRuns(recent, day, stops);
     }
-    oftenMissingHistoryIncomplete ||= hasGhostRunGap(recent, query.route, dates[0]!, [...missing.keys()].filter(date => date <= dates[0]!));
+    if (missing.size && !oftenMissingHistoryIncomplete) {
+      // A run stored for the date proves its whole archived roster was applied. Seven newer runs
+      // bound a known key's flags, but an uncovered day could hide a key absent from the checkpoint.
+      const covered = new Set(Object.values(checkpoint?.runs ?? {}).flatMap(group => group.runs.map(([date]) => date)));
+      oftenMissingHistoryIncomplete = [...missing.keys()].some(date => date <= dates[0]! && !covered.has(date));
+    }
     const flags = oftenMissingRuns(recent, query.route, dates[0]!);
     return Response.json({ route: query.route, lastBoardIndexFailureAt: boardIndex?.lastFailureAt ?? null,
       // Failure spans are saved with the Worker's state; indexing began at boardIndexFailureTrackedSince.
