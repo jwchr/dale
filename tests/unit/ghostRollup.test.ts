@@ -323,7 +323,7 @@ it('serves owner-only directions, named stops, missing days and prior runs withi
   expect(response.status).toBe(200);
   expect(response.headers.get('cache-control')).toBe('private, no-store');
   expect(await response.json()).toMatchObject({ route: '166', lastBoardIndexFailureAt: null, boardIndexFailureTrackedSince: null, days: [
-    { date: '2026-12-08', status: 'available', directions: [{ direction: 0, boardNoGps: 1 }, { direction: 1, neither: 1 }] },
+    { date: '2026-12-08', status: 'available', boardCoverage: 'complete', directions: [{ direction: 0, boardNoGps: 1 }, { direction: 1, neither: 1 }] },
     { date: '2026-12-07', status: 'missing' },
   ], oftenMissing: [{ route: '166', direction: 0, firstStop: ds.stops[0]!.name, lastStop: ds.stops[1]!.name, scheduledTime: '8:10 AM', scheduledAt: AT,
     datesMissed: ['2026-12-08', '2026-12-05', '2026-12-02'] }] });
@@ -337,6 +337,11 @@ it('serves owner-only directions, named stops, missing days and prior runs withi
   const corrupt = await get('route=166&days=1', SECRET);
   expect(corrupt.status).toBe(503);
   expect(await corrupt.text()).not.toContain(VEHICLE);
+  const { boardCoverage: _dropped, ...noCoverage } = latest;
+  available.set(rollupKey(latest.date), encode(noCoverage));
+  expect((await get('route=166&days=1', SECRET)).status).toBe(503);
+  available.set(rollupKey(latest.date), encode({ ...latest, boardCoverage: 'unknown' }));
+  expect((await get('route=166&days=1', SECRET)).status).toBe(503);
   available.set(rollupKey(latest.date), encode(latest));
   const tracked = await readOwnerRoutes(bucket, ds, { route: '166', days: 1 }, east('09:00:00', '2026-12-09'), { lastFailureAt: AT, trackedSince: AT - MINUTE });
   expect(await tracked.json()).toMatchObject({ lastBoardIndexFailureAt: AT, boardIndexFailureTrackedSince: AT - MINUTE });
