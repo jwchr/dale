@@ -55,7 +55,7 @@ export function corridorHistory(raw: unknown) {
 /** Never polls, writes bus evidence, changes a checkpoint, or puts/deletes an R2 object. */
 export class OwnerHistory {
   constructor(private storage: HistoryStorage, private bucket?: ArchiveReader) {}
-  private reserve(a: number, b: number, now: number, spare: (units: number, now: number) => boolean) {
+  reserve(a: number, b: number, now: number, spare: (units: number, now: number) => boolean) {
     // Check the shared R2 cap before charging writes; an absent ledger fails closed in read().
     // This synchronous check and reservation cannot interleave with another request. No R2 I/O before reservation.
     const row = this.storage.sql.exec('SELECT COALESCE(SUM(class_a),0) AS a,COALESCE(SUM(class_b),0) AS b FROM dale_archive_days WHERE day>=?', day(now - 33 * 86400_000)).toArray()[0]!;

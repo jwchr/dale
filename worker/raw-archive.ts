@@ -1,3 +1,4 @@
+import type { BoardSighting } from './ghost-rollup';
 import bindings from 'gtfs-realtime-bindings';
 import type { HistoryArchive, HistoryBucket } from './history-archive';
 import type { RegionFilter } from './region-raw';
@@ -24,7 +25,9 @@ export interface RawResponse { feed: RawFeed; bytes: Uint8Array<ArrayBuffer>; re
   /** Called once capture has the answer: saved before, or written into the checkpoint for upload. A daily
    *  answer counts as done only here, so one the archive could not take is asked again in an hour, not a
    *  day (CodeRabbit, #324). Not called for an answer dropped for a full queue, a secret or no budget. */
-  onAccepted?: () => void }
+  onAccepted?: () => void;
+  /** Private metadata for verified busdv-poll receipts. This is outside the archived bytes and manifest. */
+  boardSightings?: BoardSighting[]; boardIndexDropped?: true }
 /** In-memory diagnostics for one capture. Only aggregated check state is persisted. */
 export interface RawCheckPoll { answers: FeedAnswers; positions: TimedCount[] }
 export function noteRawCheckFailure(checks: RawCheckPoll, stream: string, code: string, at: number) {
@@ -42,12 +45,16 @@ interface Manifest extends Counts {
   upstreamHeaderTimestamp: number | null;
   filtered?: RegionFilter; label?: string;
 }
-interface Pending { key: string; manifest: Manifest }
+interface Pending { key: string; manifest: Manifest; boardSightings?: BoardSighting[] }
+interface BoardIndex { save(rows: BoardSighting[], now: number): void; failed(now: number): void }
 /** A pending original still failing recovery a day after it was received (Neon DEEP Nov 26). */
 const STUCK_MS = 86_400_000, STUCK_KEPT = 64, STUCK_RETRY_MS = 3_600_000, UPLOAD_CONNECTIONS = 4;
 /** Memory kept for the bytes of originals whose upload failed, so later polls can upload them again
  *  (Jeff, Dec 3, 2026: "Yes, please fix everything. Approved."). Past this, a failed original is counted
  *  missing as before. Cloudflare gives a Durable Object 128 MB in all. */
+// Keep optional board metadata small even during an extended upload outage. The relay's existing
+// state-v1 value also holds the normalized feeds and raw receipts and has its own size limit.
+const BOARD_CHECKPOINT_MAX_BYTES = 64 * 1024;
 const HELD_MAX_BYTES = 24 * 1_048_576;
 // During an R2 outage every pending original fails each poll; trying them all one after another could run the poll long and
 // spend the operation budget on calls that cannot succeed. So a poll tries at most this many and stops at the first failure,
@@ -188,7 +195,7 @@ export class RawArchive {
     return { size: entry.gzip.byteLength, arrayBuffer: async () => entry.gzip.slice().buffer };
   }
   constructor(private state: RawArchiveState, private archive: Pick<HistoryArchive, 'reserveRaw'>,
-    private bucket: HistoryBucket, private checkpoint: () => Promise<void>) {}
+    private bucket: HistoryBucket, private checkpoint: () => Promise<void>, private boardIndex?: BoardIndex) {}
 
   /** `keepBytes` must remain after this use: storage held back so each open hourly ledger can
    *  always be closed, even once the raw byte stop refuses new originals (Neon, #278). */
@@ -249,7 +256,14 @@ export class RawArchive {
     const bytes = new Uint8Array(await bounded(object.arrayBuffer()));
     if (bytes.byteLength !== size || await hash(bytes) !== sha256) throw new Error('raw-checksum');
   }
-  private acknowledge(item: Pending) {
+  private indexBoard(item: Pending, now: number) {
+    if (!item.boardSightings?.length) return;
+    // Index failures never interrupt raw archive receipts. Recovery of an unacknowledged receipt can safely upsert again.
+    try { this.boardIndex?.save(item.boardSightings, now); }
+    catch { this.boardIndex?.failed(now); }
+  }
+  private acknowledge(item: Pending, now: number) {
+    this.indexBoard(item, now);
     const m = item.manifest, h = hour(m.receivedAt);
     const current = this.state.ledgers[h] ??= { hour: h, feeds: {} };
     const counts = current.feeds[m.feed] ??= totals();
@@ -271,6 +285,7 @@ export class RawArchive {
       else {
         await this.verifyObject(object, item.manifest.gzipBytes, item.manifest.gzipSHA256);
         await this.put(item.key + '.manifest.json', encode(JSON.stringify(item.manifest)), 'application/json');
+        this.indexBoard(item, now);
         this.state.stuckRecovered = (this.state.stuckRecovered ?? 0) + 1;
         this.recovered(); // a saved manifest shows R2 is back, so pending recovery stops waiting (CodeRabbit, #393)
       }
@@ -312,6 +327,7 @@ export class RawArchive {
     const last = { ...this.state.last }, lastAt = { ...this.state.lastAt }, records = { ...this.state.records };
     const observed: RawCheckPoll = { answers: {}, positions: [] };
     // Prepare bounded originals independently; a bad/failed feed never prevents the other.
+    let boardCheckpointBytes: number | undefined;
     const prepared: { item: Pending; gzip: Uint8Array<ArrayBuffer>; gzipSum: ArrayBuffer; response: RawResponse }[] = [];
     for (const response of responses) {
       // A label (BUSDV2 mode) makes answers received in the same millisecond distinct responses.
@@ -352,7 +368,19 @@ export class RawArchive {
         if (!(stream in counted)) delete records[stream];
         else if (counted[stream]!.records === 0) for (const key of Object.keys(records)) if (key.startsWith(`${stream}/`)) delete records[key];
         Object.assign(records, counted);
-        prepared.push({ gzipSum, item: { key: `raw/v1/${new Date(response.receivedAt).toISOString().slice(0, 10)}/${response.feed}/${response.receivedAt}-${response.label ? `${response.label}-` : ''}${sha256}.${isJson(response.feed) ? 'json' : 'pb'}.gz`, manifest }, gzip, response });
+        let boardSightings: BoardSighting[] | undefined;
+        if (this.boardIndex && response.boardSightings?.length) {
+          const sightingBytes = (rows: BoardSighting[]) => encode(JSON.stringify(rows)).byteLength + 32;
+          boardCheckpointBytes ??= [...this.state.pending, ...this.state.stuck ?? []]
+            .reduce((sum, item) => sum + (item.boardSightings ? sightingBytes(item.boardSightings) : 0), 0);
+          const incoming = sightingBytes(response.boardSightings);
+          if (boardCheckpointBytes + incoming <= BOARD_CHECKPOINT_MAX_BYTES) {
+            boardCheckpointBytes += incoming;
+            boardSightings = response.boardSightings;
+          } else this.boardIndex.failed(now);
+        }
+        if (response.boardIndexDropped) this.boardIndex?.failed(now);
+        prepared.push({ gzipSum, item: { key: `raw/v1/${new Date(response.receivedAt).toISOString().slice(0, 10)}/${response.feed}/${response.receivedAt}-${response.label ? `${response.label}-` : ''}${sha256}.${isJson(response.feed) ? 'json' : 'pb'}.gz`, manifest, ...(boardSightings?.length ? { boardSightings } : {}) }, gzip, response });
         if (checks) try {
           const at = response.receivedAt;
           if (response.feed === 'getVehiclePositions' && feedInfo?.entities) observed.positions.push({ at,
@@ -393,7 +421,7 @@ export class RawArchive {
           if (!object) { this.state.missing++; this.state.pending = this.state.pending.filter(p => p !== item); continue; }
           await this.verifyObject(object, item.manifest.gzipBytes, item.manifest.gzipSHA256);
           await this.put(item.key + '.manifest.json', encode(JSON.stringify(item.manifest)), 'application/json');
-          this.acknowledge(item); this.release(item.key); this.recovered();
+          this.acknowledge(item, now); this.release(item.key); this.recovered();
         } catch (error) {
           this.state.failures++; this.noteError('recover', error, now);
           // The originals not tried give their credit back, so one failure costs one item's credit, not the batch's
@@ -481,7 +509,7 @@ export class RawArchive {
         this.release(item.key);
         step = 'manifest';
         await this.put(item.key + '.manifest.json', encode(JSON.stringify(item.manifest)), 'application/json');
-        this.acknowledge(item);
+        this.acknowledge(item, now);
       } catch (error) { this.state.failures++; this.noteError(step, error, now); }
     });
     // A capture that saved nothing new has not shown the budget is back: keep a budget stop, so rail still

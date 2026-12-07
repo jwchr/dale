@@ -218,7 +218,7 @@ export class HistoryJournal {
           .map(u => ({ tripInstanceId: u.tripInstanceId, observedAt: u.observedAt, ...(u.sourceAt !== undefined ? { sourceAt: u.sourceAt } : {}), cancelled: u.cancelled, skippedStops: [...u.skippedStops], ...(this.keepPredictions ? { predictions: u.predictions.map(p => ({ stopIndex: p.stopIndex, at: p.at, observedAt: p.observedAt, kind: p.kind })) } : {}) })) : [];
       let records = selected.records;
       const census = (feed.presence ?? []).map(p => ({ vehicleId: p.vehicleId, tripId: p.tripId, tripInstanceId: p.tripInstanceId, routeId: p.routeId,
-        observedAt: p.observedAt, qualification: p.qualification }));
+        observedAt: p.observedAt, qualification: p.qualification, lat: p.lat, lon: p.lon }));
       state.reason = selected.feedUsable ? 'collecting' : 'feed-gap';
       let body = JSON.stringify({ v: 1, feedVersion: this.feedVersion, contextKey: this.contextKey, receivedAt, quality, census, tripChanges, records });
       if (this.keepPredictions && new TextEncoder().encode(body).byteLength > MAX_BATCH_BYTES) {

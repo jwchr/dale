@@ -1,0 +1,193 @@
+import { dayTypeOf } from '../src/domain/arrivalConfidence';
+import { distanceM } from '../src/domain/direction';
+import { isNjtHoliday } from '../src/domain/holidays';
+import { LIVE_MAX_AGE_MS, validVehicleId } from '../src/domain/liveBus';
+import { isServiceActive, timeBaseOf } from '../src/domain/schedule';
+import { serviceTimeToInstant, tzOffsetMinutes } from '../src/domain/time';
+import { tripInstanceId, type Dataset } from '../src/domain/types';
+import { CLOCK_SKEW_MS } from './normalize';
+
+export const TROUBLE_ROUTES = ['163', '164', '165', '165T', '166'] as const;
+export type TroubleRoute = typeof TROUBLE_ROUTES[number];
+export const DAY_TYPES = ['weekday', 'saturday', 'sunday', 'holiday'] as const;
+export const EASTERN = 'America/New_York';
+export const isTroubleRoute = (value: unknown): value is TroubleRoute => TROUBLE_ROUTES.some(route => route === value);
+export const MOVED_KM = 0.5;
+export const MISSING_THRESHOLD = 3;
+export const MISSING_RUNS = 7;
+const MINUTE = 60_000;
+export const GHOST_BEFORE_MS = 10 * MINUTE;
+export const GHOST_AFTER_MS = 30 * MINUTE;
+const BOARD_TOLERANCE_MS = MINUTE;
+export const GHOST_BUCKETS = ['moved', 'gpsNotMoved', 'boardNoGps', 'neither'] as const;
+export type GhostBucket = typeof GHOST_BUCKETS[number];
+export type TripKey = [route: TroubleRoute, direction: 0 | 1, firstStopId: string, lastStopId: string,
+  localTime: string, dayType: typeof DAY_TYPES[number]];
+export type BoardSighting = { stop: string; route: TroubleRoute; direction: 0 | 1 | null; scheduledAt: number; bus: string; seenAt: number };
+export type Position = { lat: number; lon: number };
+export interface GhostTrip {
+  key: TripKey;
+  scheduledAt: number;
+  endsAt: number;
+  origin?: Position;
+  stopNames: [string, string];
+  boardStops: string[];
+  startsAtPabt: boolean;
+  boardBuses: string[];
+  onBoard: boolean;
+  gps?: { vehicles: Record<string, { inWindow: boolean; maxKm: number }>; firstFixAt: number; maxKm: number };
+}
+export type GhostTrips = Record<string, GhostTrip>;
+export type GhostCounts = Record<GhostBucket, number> & { scheduled: number };
+export type GhostGroup = GhostCounts & { route: TroubleRoute; direction: 0 | 1 };
+export type GhostRollup = { date: string; gpsCoverage: 'complete' | 'partial' | 'missing'; groups: GhostGroup[];
+  trips: { key: TripKey; scheduledAt: number; bucket: GhostBucket }[] };
+
+export function position(lat: unknown, lon: unknown): Position | undefined {
+  if (typeof lat === 'number' && typeof lon === 'number' && Math.abs(lat) <= 90 && Math.abs(lon) <= 180) return { lat, lon };
+}
+
+export function ghostSchedule(ds: Dataset, date: string): GhostTrips {
+  const routes = new Map(ds.routes.map(route => [route.id, route.shortName]));
+  const patterns = new Map(ds.patterns.map(pattern => [pattern.id, pattern]));
+  const stops = new Map(ds.stops.map(stop => [stop.id, stop]));
+  const holiday = isNjtHoliday(date);
+  const base = timeBaseOf(ds);
+  const midnight = serviceTimeToInstant(date, 0, EASTERN, base);
+  const result: GhostTrips = {};
+  for (const trip of ds.trips) {
+    const calendar = ds.calendars[trip.serviceId];
+    if (!calendar || !isServiceActive(calendar, date)) continue;
+    const pattern = patterns.get(trip.patternId), route = pattern && routes.get(pattern.routeId);
+    if (!pattern || !isTroubleRoute(route) || (pattern.directionId !== 0 && pattern.directionId !== 1)) continue;
+    const first = stops.get(pattern.stopIds[0]!), last = stops.get(pattern.stopIds.at(-1)!);
+    const seconds = trip.times[0];
+    if (!first || !last || seconds === undefined) continue;
+    const lastSeconds = trip.times.at(-1) ?? seconds;
+    const scheduledAt = base === 'gtfs' ? midnight + seconds * 1000 : serviceTimeToInstant(date, seconds, EASTERN, base);
+    const localTime = new Date(scheduledAt + tzOffsetMinutes(scheduledAt, EASTERN) * MINUTE).toISOString().slice(11, 16);
+    const boardStops = [first.id];
+    if (first.code && first.id !== first.code) boardStops.push(first.code);
+    if (first.terminal === 'PABT' || last.terminal === 'PABT') boardStops.push('PABT');
+    result[tripInstanceId(trip.id, date)] = {
+      key: [route, pattern.directionId, first.id, last.id, localTime, holiday ? 'holiday' : dayTypeOf(calendar, date)],
+      scheduledAt, endsAt: scheduledAt + (lastSeconds - seconds) * 1000, origin: position(first.lat, first.lon),
+      stopNames: [first.name, last.name], boardStops, startsAtPabt: first.terminal === 'PABT', boardBuses: [], onBoard: false,
+    };
+  }
+  return result;
+}
+
+export function matchGhostBoards(trips: GhostTrips, sightings: BoardSighting[]) {
+  const byRouteMinute = new Map<string, GhostTrip[]>();
+  for (const trip of Object.values(trips)) {
+    const key = `${trip.key[0]}|${Math.floor(trip.scheduledAt / MINUTE)}`;
+    const group = byRouteMinute.get(key);
+    if (group) group.push(trip);
+    else byRouteMinute.set(key, [trip]);
+  }
+  for (const sighting of sightings) {
+    const minute = Math.floor(sighting.scheduledAt / MINUTE);
+    const candidates = [minute - 1, minute, minute + 1].flatMap(n => byRouteMinute.get(`${sighting.route}|${n}`) ?? []);
+    const eligible = candidates.filter(trip => trip.boardStops.includes(sighting.stop)
+      && (sighting.direction === null || sighting.direction === trip.key[1])
+      && Math.abs(sighting.scheduledAt - trip.scheduledAt) <= BOARD_TOLERANCE_MS);
+    // An exact first stop beats the PABT exception, then the closest scheduled time wins. A tie is ambiguous.
+    const score = (trip: GhostTrip) => Math.abs(sighting.scheduledAt - trip.scheduledAt)
+      + (sighting.stop === 'PABT' && !trip.startsAtPabt ? MINUTE + 1 : 0);
+    eligible.sort((a, b) => score(a) - score(b));
+    const [trip, second] = eligible;
+    if (!trip || (second && score(trip) === score(second))) continue;
+    trip.onBoard = true;
+    if (sighting.bus && !trip.boardBuses.includes(sighting.bus)) trip.boardBuses.push(sighting.bus);
+  }
+}
+
+export function ghostBucket(trip: Pick<GhostTrip, 'gps' | 'onBoard'>): GhostBucket {
+  const reporting = Object.values(trip.gps?.vehicles ?? {}).filter(vehicle => vehicle.inWindow);
+  if (reporting.length) return reporting.some(vehicle => vehicle.maxKm + Number.EPSILON >= MOVED_KM) ? 'moved' : 'gpsNotMoved';
+  return trip.onBoard ? 'boardNoGps' : 'neither';
+}
+
+/** One accumulator per scheduled trip. The index is rebuilt from private, checkpointed trip state. */
+export function ghostFixRecorder(trips: GhostTrips) {
+  const boardedBuses = new Map<string, GhostTrip[]>();
+  for (const trip of Object.values(trips)) {
+    for (const bus of trip.boardBuses) {
+      const group = boardedBuses.get(bus);
+      if (group) group.push(trip);
+      else boardedBuses.set(bus, [trip]);
+    }
+  }
+  const record = (trip: GhostTrip, bus: string, at: number, fix: Position, exact: boolean) => {
+    const inWindow = at >= trip.scheduledAt - GHOST_BEFORE_MS && at <= trip.scheduledAt + GHOST_AFTER_MS;
+    // A board number alone cannot tie out-of-window positions to this run. An exact trip ID can.
+    if (!exact && !inWindow) return;
+    const km = trip.origin ? distanceM(trip.origin, fix) / 1000 : 0;
+    const gps = trip.gps ??= { vehicles: {}, firstFixAt: at, maxKm: km };
+    const vehicle = gps.vehicles[':' + bus] ??= { inWindow, maxKm: km };
+    vehicle.inWindow ||= inWindow;
+    vehicle.maxKm = Math.max(vehicle.maxKm, km);
+    gps.firstFixAt = Math.min(gps.firstFixAt, at);
+    gps.maxKm = Math.max(gps.maxKm, km);
+  };
+  return (row: Record<string, unknown>, received: number) => {
+    const { vehicleId: bus, observedAt: at, tripInstanceId: instance } = row;
+    const fix = position(row.lat, row.lon);
+    if (!fix || !validVehicleId(bus) || typeof at !== 'number' || !Number.isSafeInteger(at) || at <= 0
+      || at > received + CLOCK_SKEW_MS || received - at > LIVE_MAX_AGE_MS) return;
+    const direct = typeof instance === 'string' ? trips[instance] : undefined;
+    const boarded = boardedBuses.get(bus);
+    if (!direct && !boarded) return;
+    if (direct) record(direct, bus, at, fix, true);
+    for (const trip of boarded ?? []) if (trip !== direct) record(trip, bus, at, fix, false);
+  };
+}
+
+export function makeGhostRollup(date: string, schedule: GhostTrips, gpsCoverage: GhostRollup['gpsCoverage']): GhostRollup {
+  const groups: GhostGroup[] = TROUBLE_ROUTES.flatMap(route => ([0, 1] as const).map(direction =>
+    ({ route, direction, moved: 0, gpsNotMoved: 0, boardNoGps: 0, neither: 0, scheduled: 0 })));
+  const trips = Object.values(schedule).map(trip => {
+    const [route, direction] = trip.key;
+    const group = groups[TROUBLE_ROUTES.indexOf(route) * 2 + direction]!;
+    const bucket = ghostBucket(trip);
+    group[bucket]++;
+    group.scheduled++;
+    return { key: trip.key, scheduledAt: trip.scheduledAt, bucket };
+  });
+  return { date, gpsCoverage, groups, trips };
+}
+
+export type GhostRuns = Record<string, { key: TripKey; scheduledAt: number; stopNames?: [string, string]; runs: [string, boolean][] }>;
+
+/** Add one finished service day. A recurring key contributes at most one run per date. */
+export function appendGhostRuns(recent: GhostRuns, day: GhostRollup, stops?: ReadonlyMap<string, string>) {
+  for (const trip of day.trips) {
+    const key = JSON.stringify(trip.key);
+    const group = recent[key] ??= { key: trip.key, scheduledAt: trip.scheduledAt, runs: [] };
+    const sameDay = group.runs[0]?.[0] === day.date;
+    const missed = trip.bucket === 'boardNoGps';
+    if (sameDay) group.runs[0]![1] ||= missed;
+    else {
+      group.scheduledAt = trip.scheduledAt;
+      const first = stops?.get(trip.key[2]), last = stops?.get(trip.key[3]);
+      if (first && last) group.stopNames = [first, last];
+      group.runs.unshift([day.date, missed]);
+      if (group.runs.length > MISSING_RUNS) group.runs.pop();
+    }
+  }
+}
+
+export function oftenMissingRuns(recent: GhostRuns, route: TroubleRoute) {
+  return Object.values(recent).flatMap(({ key, scheduledAt, stopNames, runs }) => {
+    if (key[0] !== route) return [];
+    const datesMissed = runs.filter(([, missed]) => missed).map(([date]) => date);
+    return datesMissed.length >= MISSING_THRESHOLD ? [{ key, scheduledAt, datesMissed, ...(stopNames ? { stopNames } : {}) }] : [];
+  });
+}
+
+export function oftenMissing(rollups: GhostRollup[], route: TroubleRoute) {
+  const recent: GhostRuns = {};
+  for (const day of [...rollups].sort((a, b) => a.date.localeCompare(b.date))) appendGhostRuns(recent, day);
+  return oftenMissingRuns(recent, route);
+}

@@ -7,12 +7,11 @@ import { CLOCK_SKEW_MS } from './normalize';
 import { addDays, localHour, parseYmd, weekdayIndex, zonedWallTime } from '../src/domain/time';
 import type { Dataset } from '../src/domain/types';
 
-export const EASTERN = 'America/New_York';
+import { DAY_TYPES, EASTERN, isTroubleRoute, type GhostTrips, type TroubleRoute } from './ghost-rollup';
+export { DAY_TYPES, EASTERN, isTroubleRoute, TROUBLE_ROUTES } from './ghost-rollup';
 export const MAX_POLL_GAP = 45_000;
-export const TROUBLE_ROUTES = ['163', '164', '165', '165T'] as const;
-export const DAY_TYPES = ['weekday', 'saturday', 'sunday', 'holiday'] as const;
 export const DAY_MS = 86_400_000;
-type Route = typeof TROUBLE_ROUTES[number];
+type Route = TroubleRoute;
 type DayType = typeof DAY_TYPES[number];
 type Window = { start: number; end: number };
 export const isoDate = (date: string) => date.slice(0, 4) + '-' + date.slice(4, 6) + '-' + date.slice(6);
@@ -65,9 +64,6 @@ export function matchContext(ds: Dataset) {
   }
   return { ds, matches, knownTrips: new Set(ds.trips.map((trip) => trip.id)) };
 }
-export function isTroubleRoute(route: unknown): route is Route {
-  return TROUBLE_ROUTES.some((r) => r === route);
-}
 
 interface Stop {
   bus: string; at: number; stop: string; delay: number | null; group: string;
@@ -80,6 +76,9 @@ export interface TroubleWork {
   peak: number; polls: number; usablePolls: number; gaps: number; exclusions: number;
   predictionOmissions: number; archiveGaps: number; lastAttempt: number; lastHealthy: number;
   through: number; continuitySeeded: boolean;
+  ghost?: GhostTrips;
+  ghostThrough?: number;
+  ghostHasGap?: boolean;
 }
 export function newWork(stops: TroubleWork['stops'] = {}, continuitySeeded = false): TroubleWork {
   return { buses: {}, stops, uncertain: {}, peak: 0, polls: 0, usablePolls: 0, gaps: 0, exclusions: 0,
@@ -98,8 +97,37 @@ function qualified(row: Row, receivedAt: number, context: ReturnType<typeof matc
 }
 const reportKey = (p: Presence) => JSON.stringify([p.bus, p.instance, p.at]);
 
-export function foldPoll(work: TroubleWork, day: Window, attempt: number, batch?: TroubleBatch, context?: ReturnType<typeof matchContext>) {
+type RecordGhostFix = (row: Row, receivedAt: number) => void;
+function foldGhostFixes(batch: TroubleBatch, record: RecordGhostFix): boolean {
+  const { quality, receivedAt } = batch;
+  if (quality.feedState !== 'ok' || !freshSource(quality.generatedAt, receivedAt)
+    || quality.censusAvailable !== true || (batch.omissionReason && batch.omissionReason !== 'predictions-payload-limit')) return false;
+  for (const value of batch.census ?? []) {
+    const row = object(value);
+    if (row?.qualification === 'matched' || row?.qualification === 'unmatched') record(row, receivedAt);
+  }
+  // Deduplicated matched fixes in old and new journals use the source clock, just like the census.
+  for (const value of batch.records) {
+    const row = object(value), observation = object(row?.observation);
+    if (row?.source !== LIVE_SOURCE || row.feedVersion !== batch.feedVersion || row.receivedAt !== receivedAt
+      || row.generatedAt !== quality.generatedAt || !observation || !fresh(observation.observedAt, receivedAt)) continue;
+    record(observation.sourceAt === undefined ? observation : { ...observation, observedAt: observation.sourceAt }, receivedAt);
+  }
+  return true;
+}
+
+export function foldPoll(work: TroubleWork, day: Window, attempt: number, batch?: TroubleBatch, context?: ReturnType<typeof matchContext>,
+  ghost?: { record: RecordGhostFix; troubleStart: number }) {
   const receiptEnd = day.end + LIVE_MAX_AGE_MS;
+  if (ghost) {
+    const usable = batch && context && foldGhostFixes(batch, ghost.record);
+    if (attempt > receiptEnd) {
+      if (!usable || attempt - (work.ghostThrough ?? work.through) > MAX_POLL_GAP) work.ghostHasGap = true;
+      if (usable) work.ghostThrough = attempt;
+      return;
+    }
+    if (attempt < ghost.troubleStart) return;
+  }
   const lastAttempt = work.lastAttempt;
   work.lastAttempt = attempt;
   const close = lastAttempt > 0 && attempt - lastAttempt <= MAX_POLL_GAP;

@@ -112,6 +112,14 @@ export class HistoryArchive {
       return undefined;
     });
   }
+  /** The derived job already reserved SQL and R2 operations. Call within its SQL transaction. */
+  reserveDerivedBytes(bytes: number): boolean {
+    const state = this.read();
+    if (state.reservedBytes + bytes >= RAW_BYTE_LIMIT) return false;
+    state.reservedBytes += bytes;
+    this.write(state);
+    return true;
+  }
   private async upload(body: string, kind: 'schedule' | 'batch', version: string, now: number, attempt?: number, contextManifestKey?: string): Promise<ArchiveReceipt | undefined> {
     const raw = encode(body), rawDigest = await sha(raw), rawSHA256 = hex(rawDigest);
     const versionHash = hex(await sha(encode(version))).slice(0, 24);

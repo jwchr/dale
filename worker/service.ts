@@ -29,7 +29,9 @@ import { EarlierBuses } from './earlier-buses';
 import { OwnerHistory, OWNER_HISTORY_PATH, ownerAuthorization, ownerQuery } from './owner-history';
 import { parseEarlierQuery } from '../src/domain/earlierBuses';
 import { ArrivalBackfill, type ArchiveReader } from './arrival-backfill';
-import { TransitTrouble, readTrouble, troubleNotReady } from './transit-trouble';
+import { TransitTrouble, readGhostRuns, readTrouble, troubleNotReady } from './transit-trouble';
+import { GhostBoardStore } from './ghost-board-store';
+import { OWNER_ROUTES_PATH, ownerRoutesError, ownerRoutesQuery, privateOwnerHeaders, readOwnerRoutes } from './owner-routes';
 import { TROUBLE_PATH } from './transit-trouble-summary';
 import { parseConfidenceQuery } from '../src/domain/arrivalConfidence';
 import { createRoadTimesHandler, ROAD_PATH, type RoutingEnv } from './road-times';
@@ -144,6 +146,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
     private earlier?: EarlierBuses;
     private backfill?: ArrivalBackfill;
     private trouble?: TransitTrouble;
+    private ghostBoard?: GhostBoardStore;
     /**
      * When history collection's own alarm is due: exactly the time the alarm would hold with no ride. Ride
      * wakes share the one alarm but never move this, so collection, archive flush and prune keep their
@@ -203,8 +206,12 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
             if (env.HISTORY_ARCHIVE && env.HISTORY_COLLECTION === 'enabled') {
               this.archive = new HistoryArchive(ctx.storage as HistoryStorage, this.journal, env.HISTORY_ARCHIVE);
               const reader = env.HISTORY_ARCHIVE as HistoryBucket & Partial<ArchiveReader>;
-              if (env.TRANSIT_TROUBLE === 'on' && typeof reader.list === 'function')
-                this.trouble = new TransitTrouble(ctx.storage as HistoryStorage, this.journal, reader as HistoryBucket & ArchiveReader);
+              if (env.TRANSIT_TROUBLE === 'on' && typeof reader.list === 'function') {
+                if (env.BUSDV_RAW === 'enabled') this.ghostBoard = new GhostBoardStore(ctx.storage as HistoryStorage,
+                  (units, now, keep) => this.journal!.reserveSpareWrites(units, now, keep));
+                const ghost = this.ghostBoard && { ds, board: this.ghostBoard, bucket: env.HISTORY_ARCHIVE, archive: this.archive };
+                this.trouble = new TransitTrouble(ctx.storage as HistoryStorage, this.journal, reader as HistoryBucket & ArchiveReader, ghost);
+              }
             }
             // Statewide raw saving shares the 39 GB archive guard (D79) with corridor history, behind a
             // corridor reserve (D78), so it is opt-in (Jeff, Nov 24, 2026): until RAW_ARCHIVE is 'enabled',
@@ -216,7 +223,10 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
             if (this.archive && env.HISTORY_ARCHIVE && (this.rawSaving || draining)) {
               this.saved.rawArchive ??= newRawArchiveState();
               this.rawArchive = new RawArchive(this.saved.rawArchive, this.archive, env.HISTORY_ARCHIVE,
-                () => ctx.storage.put('state-v1', this.saved));
+                () => ctx.storage.put('state-v1', this.saved), this.ghostBoard && {
+                  save: (rows, now) => { if (!this.ghostBoard!.save(rows, now)) this.ghostBoard!.lastFailureAt = now; },
+                  failed: now => { this.ghostBoard!.lastFailureAt = now; },
+                });
             }
             if (env.HISTORY_COLLECTION === 'enabled') {
               // A halfway bus positions alarm is not the history time, so a ride starting after a restart cannot
@@ -330,6 +340,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
           try { this.journal?.pruneVerified(clock()); } catch { /* rows stay until proven saved */ }
           // Derived work last, from spare write margin only; it never throws into collection.
           const spare = (units: number, now: number, keep?: number) => this.journal?.reserveSpareWrites(units, now, keep) ?? false;
+          try { this.ghostBoard?.prune(clock()); } catch { if (this.ghostBoard) this.ghostBoard.lastFailureAt = clock(); }
           try { this.earlier?.fold(clock(), spare); } catch { /* independent derived work */ }
           try { this.confidence?.fold(clock(), spare); } catch { /* counted inside */ }
           try { if (this.archive) await this.backfill?.step(clock(), spare); } catch { /* counted inside */ }
@@ -540,7 +551,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       // D84: BUSDV2 (every bus stop's departure board, bus and light rail vehicle locations) is its own
       // NJ Transit API with its own 40,000 a day; it shares only the raw archive's guards.
       const busDvDue = rawOpen && this.env.BUSDV_RAW === 'enabled';
-      const busDv = busDvDue ? new BusDvArchive(this.saved.busDv ??= newBusDvState(), this.env, fetchImpl, clock) : undefined;
+      const busDv = busDvDue ? new BusDvArchive(this.saved.busDv ??= newBusDvState(), this.env, fetchImpl, clock, undefined, !!this.ghostBoard) : undefined;
       const busDvPlan = busDv?.prepare(now);
       if (busDvPlan === 'request-ceiling') recordFailure('busdv-poll', 'request-ceiling', now);
       // Port Authority crossings and 511NJ incidents: once a minute, under the same raw guards.
@@ -603,7 +614,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
               try { raw.push(await filterRegionRaw({ feed: endpoint, bytes, receivedAt }, regionRoutes)); }
               catch { recordFailure(endpoint, 'invalid-response', receivedAt); }
             }
-            const feed = normalize(bytes, kind, receivedAt);
+            const feed = normalize(bytes, kind, receivedAt, !!this.ghostBoard);
             if (feed.feed.state !== 'invalid') successes++;
             return { ...feed, fetchedAt: receivedAt };
           }
@@ -712,6 +723,22 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         if (this.env.TRANSIT_TROUBLE !== 'on') return troubleNotReady();
         if (url.search) return new Response(null, { status: 400 });
         return readTrouble(this.ctx.storage.sql ? this.ctx.storage as HistoryStorage : undefined);
+      }
+      if (url.pathname === OWNER_ROUTES_PATH) {
+        const denied = await ownerAuthorization(request, this.env.OWNER_HISTORY_SECRET);
+        if (denied) return denied.status === 404 ? ownerRoutesError('unauthorized', 401) : denied;
+        if (request.method !== 'GET') return ownerRoutesError('method', 405);
+        const query = ownerRoutesQuery(url);
+        if (!query) return ownerRoutesError('invalid-query', 400);
+        await this.ready;
+        const { journal } = this, bucket = this.env.HISTORY_ARCHIVE;
+        if (!journal || !bucket) return ownerRoutesError('rollup-unavailable', 503);
+        const now = clock();
+        try {
+          if (!new OwnerHistory(this.ctx.storage as HistoryStorage).reserve(0, query.days, now,
+            (units, at) => journal.reserveReadWrites(units, at, 2500))) return ownerRoutesError('archive-budget', 503);
+          return await readOwnerRoutes(bucket, ds, query, now, this.ghostBoard?.lastFailureAt, readGhostRuns(this.ctx.storage as HistoryStorage));
+        } catch { return ownerRoutesError('rollup-unavailable', 503); }
       }
       if (url.pathname === OWNER_HISTORY_PATH) {
         const denied = await ownerAuthorization(request, this.env.OWNER_HISTORY_SECRET);
@@ -858,18 +885,18 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
       const origin = request.headers.get('origin'), url = new URL(request.url);
       const headers = new Headers({ 'access-control-allow-origin': 'https://jwchr.github.io', 'vary': 'Origin', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
       const reply = (body: string | null, status = 200) => new Response(body, { status, headers });
-      if (url.pathname === OWNER_HISTORY_PATH) {
+      if (url.pathname === OWNER_HISTORY_PATH || url.pathname === OWNER_ROUTES_PATH) {
         // Owner scripts only: no browser CORS grant, token URL, demand poll or public caching.
+        const isRoutes = url.pathname === OWNER_ROUTES_PATH;
         const denied = await ownerAuthorization(request, env.OWNER_HISTORY_SECRET);
-        if (denied) return denied;
-        const privateHeaders = { 'cache-control': 'private, no-store', 'vary': 'Authorization', 'x-content-type-options': 'nosniff' };
-        if (origin) return Response.json({ error: 'Origin not allowed' }, { status: 403, headers: privateHeaders });
-        if (request.method !== 'GET') return Response.json({ error: 'Method not allowed' }, { status: 405, headers: privateHeaders });
-        if (!ownerQuery(url)) return Response.json({ error: 'Invalid query' }, { status: 400, headers: privateHeaders });
+        if (denied) return isRoutes && denied.status === 404 ? ownerRoutesError('unauthorized', 401) : denied;
+        if (origin) return ownerRoutesError('Origin not allowed', 403);
+        if (request.method !== 'GET') return ownerRoutesError('Method not allowed', 405);
+        if (!(isRoutes ? ownerRoutesQuery(url) : ownerQuery(url))) return ownerRoutesError('Invalid query', 400);
         try {
           const response = await env.FEED.get(env.FEED.idFromName('corridor-v1')).fetch(new Request(request.url, { headers: { authorization: request.headers.get('authorization')! } }));
-          return new Response(response.body, { status: response.status, headers: { ...privateHeaders, 'content-type': 'application/json' } });
-        } catch { return Response.json({ error: 'History unavailable' }, { status: 503, headers: privateHeaders }); }
+          return new Response(response.body, { status: response.status, headers: { ...privateOwnerHeaders, 'content-type': 'application/json' } });
+        } catch { return ownerRoutesError(isRoutes ? 'rollup-unavailable' : 'History unavailable', 503); }
       }
       if (origin && origin !== 'https://jwchr.github.io' && (url.pathname !== ROAD_PATH || request.method === 'OPTIONS')) {
         if (url.pathname === ROAD_PATH) return Response.json({ error: 'routing_origin' }, { status: 403, headers });

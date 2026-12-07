@@ -1,0 +1,93 @@
+import { validServiceDate } from '../src/domain/liveBus';
+import { addDays, formatTime12, localYmd } from '../src/domain/time';
+import type { Dataset } from '../src/domain/types';
+import { DAY_TYPES, EASTERN, GHOST_BUCKETS, TROUBLE_ROUTES, isTroubleRoute, oftenMissing, oftenMissingRuns, type GhostRuns, type GhostGroup, type GhostRollup, type TroubleRoute } from './ghost-rollup';
+import type { HistoryBucket } from './history-archive';
+import { isoDate, object } from './transit-trouble-reducer';
+
+export const OWNER_ROUTES_PATH = '/v1/owner/routes';
+export const GHOST_ROLLUP_MAX_BYTES = 1_000_000;
+const READ_TIMEOUT_MS = 4_000;
+export const rollupKey = (date: string) => `rollups/v1/${date}.json`;
+export const privateOwnerHeaders = { 'cache-control': 'private, no-store', 'vary': 'Authorization', 'x-content-type-options': 'nosniff' };
+export const ownerRoutesError = (error: string, status: number) => Response.json({ error }, { status, headers: privateOwnerHeaders });
+
+type OwnerRoutesQuery = { route: TroubleRoute; days: number };
+export function ownerRoutesQuery(url: URL): OwnerRoutesQuery | undefined {
+  const p = url.searchParams, route = p.get('route'), days = p.get('days') ?? '7';
+  if (url.href.length > 512 || p.getAll('route').length !== 1 || p.getAll('days').length > 1
+    || [...p.keys()].some(key => key !== 'route' && key !== 'days') || !isTroubleRoute(route) || !/^(?:[1-9]|1[0-4])$/.test(days)) return;
+  return { route, days: Number(days) };
+}
+
+const count = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+const stopId = (value: unknown) => typeof value === 'string' && value.length > 0 && value.length <= 256;
+const exact = (value: Record<string, unknown>, keys: string[]) => Object.keys(value).length === keys.length && keys.every(k => Object.hasOwn(value, k));
+export function parseGhostRollup(value: unknown, date: string): GhostRollup | undefined {
+  const data = object(value), shape = ['route', 'direction', 'scheduled', ...GHOST_BUCKETS];
+  if (!data || !exact(data, ['date', 'gpsCoverage', 'groups', 'trips']) || data.date !== date || !validServiceDate(date.replaceAll('-', ''))
+    || (data.gpsCoverage !== 'complete' && data.gpsCoverage !== 'partial' && data.gpsCoverage !== 'missing')
+    || !Array.isArray(data.groups) || data.groups.length !== 2 * TROUBLE_ROUTES.length || !Array.isArray(data.trips)) return;
+  const groups = new Map<string, GhostGroup>();
+  for (const item of data.groups) {
+    const group = object(item);
+    if (!group || !exact(group, shape) || !isTroubleRoute(group.route) || (group.direction !== 0 && group.direction !== 1)
+      || !count(group.scheduled) || !GHOST_BUCKETS.every(bucket => count(group[bucket]))
+      || GHOST_BUCKETS.reduce((total, bucket) => total + (group[bucket] as number), 0) !== group.scheduled) return;
+    const id = `${group.route}|${group.direction}`;
+    if (groups.has(id)) return;
+    groups.set(id, { route: group.route, direction: group.direction, scheduled: 0, moved: 0, gpsNotMoved: 0, boardNoGps: 0, neither: 0 });
+  }
+  for (const item of data.trips) {
+    const trip = object(item);
+    if (!trip || !exact(trip, ['key', 'scheduledAt', 'bucket']) || !Array.isArray(trip.key) || trip.key.length !== 6
+      || !count(trip.scheduledAt) || trip.scheduledAt === 0 || trip.scheduledAt > 8.64e15 || !GHOST_BUCKETS.includes(trip.bucket as never)) return;
+    const [route, direction, first, last, time, dayType] = trip.key as unknown[];
+    if (!isTroubleRoute(route) || (direction !== 0 && direction !== 1) || !stopId(first) || !stopId(last)
+      || typeof time !== 'string' || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time) || !DAY_TYPES.includes(dayType as never)) return;
+    const group = groups.get(`${route}|${direction}`);
+    if (!group) return;
+    group.scheduled++;
+    group[trip.bucket as typeof GHOST_BUCKETS[number]]++;
+  }
+  if (data.groups.some((group: GhostGroup) => shape.slice(2).some(key =>
+    groups.get(`${group.route}|${group.direction}`)![key as keyof GhostGroup] !== group[key as keyof GhostGroup]))) return;
+  return data as GhostRollup;
+}
+
+export async function readGhostRollup(bucket: Pick<HistoryBucket, 'get'>, date: string): Promise<GhostRollup | null> {
+  const file = await bucket.get(rollupKey(date));
+  if (!file) return null;
+  if (file.size < 1 || file.size > GHOST_ROLLUP_MAX_BYTES) throw new Error('ghost-rollup-size');
+  const body = await file.arrayBuffer();
+  if (body.byteLength !== file.size) throw new Error('ghost-rollup-truncated');
+  const rollup = parseGhostRollup(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body)), date);
+  if (!rollup) throw new Error('ghost-rollup-invalid');
+  return rollup;
+}
+
+export async function readOwnerRoutes(bucket: Pick<HistoryBucket, 'get'>, ds: Dataset, query: OwnerRoutesQuery, now: number, lastBoardIndexFailureAt?: number, recentRuns?: GhostRuns) {
+  const today = localYmd(now, EASTERN);
+  const dates = Array.from({ length: query.days }, (_, i) => isoDate(addDays(today, -1 - i)));
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const rollups = await Promise.race([
+      Promise.all(dates.map(date => readGhostRollup(bucket, date))),
+      new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('ghost-rollup-timeout')), READ_TIMEOUT_MS); }),
+    ]);
+    const stops = new Map(ds.stops.map(stop => [stop.id, stop.name]));
+    const flags = recentRuns ? oftenMissingRuns(recentRuns, query.route) : oftenMissing(rollups.filter(day => day !== null), query.route);
+    return Response.json({ route: query.route, lastBoardIndexFailureAt: lastBoardIndexFailureAt ?? null,
+      days: dates.map((date, i) => {
+        const day = rollups[i];
+        return day ? { date, status: 'available', gpsCoverage: day.gpsCoverage, directions: day.groups.filter(group => group.route === query.route) }
+          : { date, status: 'missing' };
+      }),
+      oftenMissing: flags.map(({ key, scheduledAt, datesMissed, stopNames }) => ({
+        route: key[0], direction: key[1], firstStop: stops.get(key[2]) ?? stopNames?.[0] ?? null, lastStop: stops.get(key[3]) ?? stopNames?.[1] ?? null,
+        scheduledAt, scheduledTime: formatTime12(scheduledAt, EASTERN), datesMissed,
+      })),
+    }, { headers: privateOwnerHeaders });
+  } catch { return ownerRoutesError('rollup-unavailable', 503); }
+  finally { if (timer !== undefined) clearTimeout(timer); }
+}

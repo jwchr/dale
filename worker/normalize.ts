@@ -7,7 +7,7 @@ import { resolveOmittedDate } from './service-date';
 type Descriptor = bindings.transit_realtime.ITripDescriptor;
 export interface NormalizedUpdate { tripInstanceId: string; observedAt: number; sourceAt?: number; cancelled: boolean; predictions: LivePrediction[]; skippedStops: number[] }
 export interface FeedDiagnostics { entities: number; knownTrips: number; corridorRoutes: number; missingServiceDates: number; missingObservationTimes: number; trimmedUpdates?: number }
-export interface VehiclePresence { vehicleId: string; tripId?: string; tripInstanceId?: string; routeId?: string; observedAt?: number; qualification: 'unmatched' | 'invalid-position-or-time' | 'unsupported-service' | 'stale' | 'matched' }
+export interface VehiclePresence { vehicleId: string; tripId?: string; tripInstanceId?: string; routeId?: string; observedAt?: number; lat?: number; lon?: number; qualification: 'unmatched' | 'invalid-position-or-time' | 'unsupported-service' | 'stale' | 'matched' }
 export interface NormalizedFeed { presence?: VehiclePresence[]; unresolvedDateTrips?: string[]; diagnostics?: FeedDiagnostics; feed: LiveFeed; observations: VehicleObservation[]; updates: NormalizedUpdate[] }
 const seconds = (v: unknown) => { const n = Number(v), ms = n * 1000; return Number.isSafeInteger(n) && n > 0 && Number.isSafeInteger(ms) && Number.isFinite(new Date(ms).getTime()) ? ms : undefined; };
 /** How far ahead of this Worker's clock an NJ Transit time may be and still count (the rider app allows the same 30 s). */
@@ -59,7 +59,7 @@ export function createNormalizer(ds: Dataset) {
   /** A time a little ahead of this Worker's clock is clock skew, read as now; further ahead stays rejected
    *  (Neon DEEP Nov 26: 1 ms ahead dropped the whole feed). Never later than now, so it never looks newer. */
   const skewed = (at: number | undefined, now: number) => at !== undefined && at > now && at <= now + CLOCK_SKEW_MS ? now : at;
-  return function normalize(bytes: Uint8Array, kind: 'vehicles' | 'updates', now: number): NormalizedFeed {
+  return function normalize(bytes: Uint8Array, kind: 'vehicles' | 'updates', now: number, retainUnmatchedFixes = false): NormalizedFeed {
     const empty: NormalizedFeed = { feed: { state: 'invalid' }, observations: [], updates: [] };
     try {
       const data = bindings.transit_realtime.FeedMessage.decode(bytes), sent = seconds(data.header.timestamp);
@@ -97,10 +97,16 @@ export function createNormalizer(ds: Dataset) {
               ...(sourceAt !== undefined ? { observedAt: sourceAt } : {}), qualification: match ? 'invalid-position-or-time' : 'unmatched' };
             output.presence!.push(presence);
           }
-          if (presence && (vehicle.trip?.scheduleRelationship ?? 0) !== 0) presence.qualification = 'unsupported-service';
-          if (!match || !observedAt || observedAt > now || !validVehicleId(vehicle.vehicle?.id) || !pos
-            || !Object.hasOwn(pos, 'latitude') || !Object.hasOwn(pos, 'longitude') || !Number.isFinite(pos.latitude) || !Number.isFinite(pos.longitude)
-            || Math.abs(pos.latitude) > 90 || Math.abs(pos.longitude) > 180 || (vehicle.trip?.scheduleRelationship ?? 0) !== 0) continue;
+          const scheduled = (vehicle.trip?.scheduleRelationship ?? 0) === 0;
+          const validFix = pos && Object.hasOwn(pos, 'latitude') && Object.hasOwn(pos, 'longitude')
+            && Number.isFinite(pos.latitude) && Number.isFinite(pos.longitude) && Math.abs(pos.latitude) <= 90 && Math.abs(pos.longitude) <= 180;
+          if (presence && !scheduled) presence.qualification = 'unsupported-service';
+          // Exact trip fixes are already journaled as records. A corridor fix with no trip match is useful
+          // only to the private board-number join, so it stays in the private census.
+          if (retainUnmatchedFixes && presence && !match && scheduled && validFix && observedAt && observedAt <= now && now - observedAt <= LIVE_MAX_AGE_MS) {
+            presence.lat = pos.latitude; presence.lon = pos.longitude;
+          }
+          if (!match || !observedAt || observedAt > now || !validVehicleId(vehicle.vehicle?.id) || !validFix || !scheduled) continue;
           if (presence) presence.qualification = now - observedAt > LIVE_MAX_AGE_MS ? 'stale' : 'matched';
           const candidates = match.pattern.stopIds.flatMap((id, i) => (!vehicle.stopId || vehicle.stopId === id)
             && (!Object.hasOwn(vehicle, 'currentStopSequence') || vehicle.currentStopSequence === match.pattern.stopSequences?.[i]) ? [i] : []);
