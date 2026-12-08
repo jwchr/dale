@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { STATS_PATH, STATS_REGIONS, STATS_ROUTES, STATS_ZONE, YESTERDAY_ROUTES, parseStats, statsClock, type StatsResponse, type YesterdayRouteId } from '../domain/stats';
 import { formatTime12 } from '../domain/time';
 import { strings, type Lang } from './i18n';
@@ -31,6 +31,12 @@ export function Stats({ api, lang, now }: { api: string; lang: Lang; now: number
     void load();
     return () => { stop = true; ctrl.abort(); clearTimeout(refresh); clearTimeout(deadline); };
   }, [api]);
+  // Start the hour chart at its right end, so the latest hour shows first on a narrow phone.
+  const chartScroll = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = chartScroll.current;
+    if (el) el.scrollLeft = el.scrollWidth;
+  }, [response, region]);
 
   if (!response || 'state' in response) return <div className="stats">
     <h2>{s.title}</h2>
@@ -40,7 +46,7 @@ export function Stats({ api, lang, now }: { api: string; lang: Lang; now: number
   const data = response;
   const locale = lang === 'es' ? 'es-US' : 'en-US';
   const n = (value: number) => value.toLocaleString(locale, { maximumFractionDigits: 1 });
-  const date = (day: string) => new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(day + 'T00:00:00Z'));
+  const date = (day: string) => new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(day + 'T00:00:00Z')).replace(/ /g, '\u00a0');
   const time = (at: number) => formatTime12(at, STATS_ZONE, lang);
   const value = (count: number | null | undefined, unit?: string) => count == null
     ? <span className="sm-missing">{s.unavailable}</span> : <>{n(count)}{unit && <small> {unit}</small>}</>;
@@ -100,7 +106,7 @@ export function Stats({ api, lang, now }: { api: string; lang: Lang; now: number
         {CHART_REGIONS.map(key => <button key={key} className="chip" aria-pressed={region === key} onClick={() => setRegion(key)}>{s.chartRegions[key]}</button>)}
       </div>
       {max < 0 ? unavailable : <>
-        <div className="sm-chart-scroll" tabIndex={0} role="group" aria-label={s.hourTitle}>
+        <div className="sm-chart-scroll" ref={chartScroll} tabIndex={0} role="group" aria-label={s.hourTitle}>
           <div className="sm-chart" style={{ '--stats-hours': chart.length } as CSSProperties} role="img"
             aria-label={chart.map((v, i) => `${hourLabel(i)} ${v === null ? s.unavailable : n(v)}`).join(', ')}>
             {chart.map((v, i) => <div key={i} className={`sm-col${i === peakIndex ? ' peak' : ''}${i === chart.length - 1 ? ' now' : ''}`}>
@@ -158,7 +164,7 @@ export function Stats({ api, lang, now }: { api: string; lang: Lang; now: number
         </div>
         <p className="small muted">{s.rushLine(pct(rush), pct(other))}</p>
       </> : unavailable}
-      {source(s.gpsSchedule, data.yesterday ? s.from(date(data.yesterday.date)) : undefined)}
+      {source(s.gpsSchedule, y && data.yesterday ? s.from(date(data.yesterday.date)) : undefined)}
     </section>
 
     <section className="card sm-section">
@@ -191,7 +197,7 @@ export function Stats({ api, lang, now }: { api: string; lang: Lang; now: number
         <div><p className="sm-lbl">{s.recBusy}</p><p className="sm-big">{value(records?.busiestDay?.distinct)}</p>
           {records?.busiestDay && <p className="sm-sub">{s.distinct} · {date(records.busiestDay.date)}</p>}
           {source(s.gps, records?.busiestDay ? s.through(date(records.busiestDay.date)) : undefined)}</div>
-        <div><p className="sm-lbl">{s.recMiles}</p><p className="sm-big">{value(records?.mostMiles?.miles, s.miles)}</p>
+        <div className="sm-wide"><p className="sm-lbl">{s.recMiles}</p><p className="sm-big">{value(records?.mostMiles?.miles, s.miles)}</p>
           {records?.mostMiles && <p className="sm-sub">{s.regions.nj} · {date(records.mostMiles.date)}</p>}
           {source(s.gps, records?.mostMiles ? s.through(date(records.mostMiles.date)) : undefined)}</div>
       </div>

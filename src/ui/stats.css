@@ -50,6 +50,11 @@
 .stats .sm-big { white-space: nowrap; }
 /* The number never splits; the unit after it may move to the next line at very large text. */
 .stats .sm-big small { white-space: normal; }
+/* Most miles is the longest number in Records; give it the full row so it never spills out. */
+.stats .sm-pair > .sm-wide { grid-column: 1 / -1; }
+/* Keep the number and a wrapped unit close together at large text sizes. */
+.stats .sm-big { line-height: 1; }
+.stats .sm-big small { line-height: 1.15; }
 .stats .sm-section .sm-h3 { font-size: 1rem; margin: 14px 0 4px; }
 .stats .sm-age { overflow-wrap: anywhere; }
 .stats .sm-chart-scroll { overflow-x: auto; }

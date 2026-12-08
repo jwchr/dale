@@ -38,10 +38,10 @@ for (const lang of ['en', 'es'] as const) test(`shows live-shaped stats and sour
   await expect(stats).toContainText(es ? 'del camino a la Luna' : 'of the way to the Moon');
   await expect(stats).toContainText(es ? 'Autobuses revisados' : 'Buses checked');
   await expect(stats.getByRole('button', { name: '165T', exact: true })).toHaveCount(0);
-  await expect(stats).toContainText(es ? /9\s*viajes\s*Sin movimiento o sin GPS detectado el 6 dic 2026, sus líneas/ : /9\s*trips\s*No movement or GPS detected on Dec 6, 2026, your lines/);
+  await expect(stats).toContainText(es ? /9\s*viajes\s*Sin movimiento o sin GPS detectado el 6\sdic\s2026, sus líneas/ : /9\s*trips\s*No movement or GPS detected on Dec\s6,\s2026, your lines/);
   await expect(stats).toContainText(es ? 'Más millas en un día' : 'Most miles in a day');
   await expect(stats).toContainText('152,300');
-  await expect(stats).toContainText(es ? /Revisado desde el .+20/ : /Checked since .+20/);
+  await expect(stats).toContainText(es ? /Retrasos revisados desde el .+20/ : /Delays checked since .+20/);
   await expect(stats).toContainText(es ? 'solo cuentan días sin datos de GPS faltantes' : 'count only days with no missing GPS data');
   await expect(stats).not.toContainText(es ? 'Día parcial' : 'Partial day');
   await expect(stats.getByRole('row', { name: es ? /Realizados con GPS/ : /Ran with GPS/ })).toContainText('1,018');
@@ -61,13 +61,22 @@ for (const lang of ['en', 'es'] as const) test(`shows live-shaped stats and sour
   await expect(stats).not.toContainText(es ? 'Aún no disponible' : 'Not available yet');
   await expect(stats).not.toContainText('Mock-up');
   await expect.poll(() => stats.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  for (const tile of await stats.locator('.sm-pair > div').all())
+    await expect.poll(() => tile.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  // The hour chart opens at its right end, so the latest hour is in view.
+  await expect.poll(() => stats.locator('.sm-chart-scroll').evaluate(el => el.scrollLeft + el.clientWidth >= el.scrollWidth - 1)).toBe(true);
   await stats.screenshot({ path: testInfo.outputPath(`stats-${lang}-390.png`), animations: 'disabled' });
   await stats.getByRole('button', { name: 'Bergen', exact: true }).click();
   await expect(stats.getByRole('button', { name: 'Bergen', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await stats.getByRole('button', { name: '164', exact: true }).click();
   await expect(stats.locator('.sm-section').nth(4)).toContainText(es ? 'Aún no disponible' : 'Not available yet');
+  // A route with no data does not show a date for data it does not have.
+  await expect(stats.locator('.sm-section').nth(4)).not.toContainText(es ? 'Datos del' : 'Data for');
   await page.addStyleTag({ content: 'html { font-size: 200%; }' });
   await expect.poll(() => stats.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  // No Records number spills out of its box at 200% text.
+  for (const tile of await stats.locator('.sm-pair > div').all())
+    await expect.poll(() => tile.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   await stats.screenshot({ path: testInfo.outputPath(`stats-${lang}-390-large.png`), animations: 'disabled' });
 });
 
