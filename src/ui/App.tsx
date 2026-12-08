@@ -1,5 +1,6 @@
 import { NyNow } from './NyNow';
 import { DataUsage } from './DataUsage';
+import { Stats } from './Stats';
 import { routeNumber, routeLabel, routeHeadsign, isTurnpikeExpress } from '../domain/routeDisplay';
 import { BilingualButtons, ButtonLabel } from './BilingualButtons';
 import { HomePhotoProvider, HomePhotoSettings } from './HomePhoto';
@@ -1711,6 +1712,7 @@ function SettingsScreen({ ctx, settings, setSettings, onGuide, historyCount, onC
     <button className="chip" aria-pressed={settings[k] === v} onClick={() => setSettings({ ...settings, [k]: v })}>{label}</button>
   );
   const [showData, setShowData] = useState(false);
+  const [showStats, setShowStats] = useState(false);
   return (
     <section>
       <h1>{t.settings}</h1>
@@ -1759,7 +1761,11 @@ function SettingsScreen({ ctx, settings, setSettings, onGuide, historyCount, onC
       {ds.meta.transcribed && <p className="small">{t.transcribedBanner(fmtYmd(ds.meta.transcribed.issued, settings.lang))}</p>}
       {ds.meta.stopCities && <p className="small">{ds.meta.stopCities.state === 'verified' ? <>{t.selection.citySource} {new Intl.DateTimeFormat(settings.lang, { timeZone: ctx.tz, dateStyle: 'medium' }).format(new Date(ds.meta.stopCities.retrievedAt))}</> : t.selection.cityUnavailable}</p>}
       <p className="small muted">{dataNotice(ds, t)}</p>
-      {LIVE_API && <button className="ghost data-toggle" aria-expanded={showData} onClick={() => setShowData(v => !v)}>{t.seeRecorded}</button>}
+      {LIVE_API && <div className="stats-toggles">
+        <button className="ghost data-toggle" aria-expanded={showData} onClick={() => setShowData(v => !v)}>{t.seeRecorded}</button>
+        <button className="ghost data-toggle" aria-expanded={showStats} aria-controls="dale-stats" onClick={() => setShowStats(v => !v)}>{t.stats.open}</button>
+      </div>}
+      {LIVE_API && <div id="dale-stats" hidden={!showStats}>{showStats && <Stats api={LIVE_API} lang={settings.lang} now={ctx.now} />}</div>}
       {showData && LIVE_API && <DataUsage api={LIVE_API} lang={settings.lang} tz={ctx.tz} />}
       <p className="small muted">{t.appTagline}</p>
     </section>

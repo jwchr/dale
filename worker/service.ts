@@ -36,6 +36,8 @@ import { OWNER_ROUTES_PATH, ownerRoutesError, ownerRoutesQuery, privateOwnerHead
 import { METHOD_VERSION, TROUBLE_PATH } from './transit-trouble-summary';
 import { parseConfidenceQuery } from '../src/domain/arrivalConfidence';
 import { createRoadTimesHandler, ROAD_PATH, type RoutingEnv } from './road-times';
+import { STATS_PATH } from '../src/domain/stats';
+import { StatsStore, STATS_OFF } from './stats-store';
 interface Storage extends Partial<HistoryStorage> {
   get<T>(key: string): Promise<T | undefined>; put(key: string, value: unknown): Promise<void>;
   getAlarm?(): Promise<number | null>; setAlarm?(at: number): Promise<void>; deleteAlarm?(): Promise<void>;
@@ -151,6 +153,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
     private earlier?: EarlierBuses;
     private backfill?: ArrivalBackfill;
     private trouble?: TransitTrouble;
+    private stats?: StatsStore;
     private ghostBoard?: GhostBoardStore;
     /**
      * When history collection's own alarm is due: exactly the time the alarm would hold with no ride. Ride
@@ -216,6 +219,11 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
             } catch { this.confidence = undefined; this.backfill = undefined; }
             this.journal.setEnabled(env.HISTORY_COLLECTION === 'enabled', clock());
             this.journal.setCadenceTest(env.HISTORY_CADENCE_TEST_UNTIL, clock());
+            if (env.HISTORY_COLLECTION === 'enabled' && this.rawSaving && env.BUSDV_RAW === 'enabled' && env.HISTORY_ARCHIVE) {
+              const at = clock();
+              this.stats = new StatsStore(ctx.storage as Storage & HistoryStorage, this.journal, at, env.HISTORY_ARCHIVE, env.TRANSIT_TROUBLE === 'on');
+              await this.stats.restore(at).catch(() => { /* An unavailable checkpoint never stops collection. */ });
+            }
             // A reset can happen before refresh persists its cache. The durable
             // attempt reservation remains the conservative shared pace anchor.
             this.saved.pollAt = Math.max(this.saved.pollAt, this.journal.status(clock()).lastAttemptAt ?? 0);
@@ -594,8 +602,10 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       // D84: BUSDV2 (every bus stop's departure board, bus and light rail vehicle locations) is its own
       // NJ Transit API with its own 40,000 a day; it shares only the raw archive's guards.
       const busDvDue = rawOpen && this.env.BUSDV_RAW === 'enabled';
+      let statsAnswer: { bytes: Uint8Array; at: number } | undefined;
       const busDvState = busDvDue ? this.saved.busDv ??= newBusDvState() : undefined;
-      const busDv = busDvState && new BusDvArchive(busDvState, this.env, fetchImpl, clock, undefined, !!this.ghostBoard);
+      const busDv = busDvState && new BusDvArchive(busDvState, this.env, fetchImpl, clock, undefined, !!this.ghostBoard,
+        (bytes, at) => { statsAnswer = { bytes, at }; });
       if (busDvState) {
         // Position polls and the extra PABT board can continue while the rotation is stalled.
         const sweepStart = busDvState.boardSweepAt ?? busDvState.boardRotationAt ?? busDvState.lastPollAt;
@@ -781,10 +791,21 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       // when this save also carries the raw capture and coverage outcome.
       if (this.saved.busDv?.boardPendingAt === now) delete this.saved.busDv.boardPendingAt;
       await this.ctx.storage.put('state-v1', this.saved);
+      if (statsAnswer) await this.stats?.addVehicleAnswer(statsAnswer.bytes, statsAnswer.at, clock())
+        .catch(() => { /* Derived stats cannot interrupt raw collection. */ });
       return polled;
     }
     async fetch(request: Request): Promise<Response> {
       const url = new URL(request.url);
+      if (url.pathname === STATS_PATH) {
+        if (request.method !== 'GET') return new Response(null, { status: 405, headers: { allow: 'GET' } });
+        if (url.search) return new Response(null, { status: 400 });
+        await this.ready;
+        const body = this.stats ? await this.stats.body(clock()) : JSON.stringify(STATS_OFF);
+        // The saved counter could not be read: say "try again", never "not turned on", so the page keeps its last numbers.
+        if (body === null) return new Response(null, { status: 503, headers: { 'cache-control': 'no-store', 'retry-after': '60' } });
+        return new Response(body, { headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
+      }
       if (url.pathname === TROUBLE_PATH) {
         if (request.method !== 'GET') return new Response(null, { status: 405, headers: { allow: 'GET' } });
         if (this.env.TRANSIT_TROUBLE !== 'on') return troubleNotReady();
@@ -1071,7 +1092,8 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
           return reply(body, response.status);
         } catch { return reply('Arrival confidence unavailable', 503); }
       }
-      if (!['/v1/live', '/v1/status', '/v1/departures', '/v1/collection', '/v1/rail', '/v1/gates', '/v1/pabt-gates'].includes(url.pathname)) return reply('Not found', 404);
+      if (!['/v1/live', '/v1/status', '/v1/departures', '/v1/collection', '/v1/rail', '/v1/gates', '/v1/pabt-gates', STATS_PATH].includes(url.pathname)) return reply('Not found', 404);
+      if (url.pathname === STATS_PATH && url.search) return reply('Invalid stats query', 400);
       if (url.pathname === '/v1/gates' && url.search) return reply('Invalid gates query', 400);
       if (url.pathname === '/v1/pabt-gates') {
         const keys = [...url.searchParams.keys()], route = url.searchParams.get('route');

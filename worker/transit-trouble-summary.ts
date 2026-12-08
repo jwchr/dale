@@ -120,6 +120,13 @@ const day = shape({ date, busesSeen: maybe(count), peak: maybe(count), late5: ma
     rushLate5Rate: rate, normalLate5Rate: rate, rushLate10Rate: rate, normalLate10Rate: rate }), 2 * TROUBLE_ROUTES.length * DAY_TYPES.length),
 });
 const disabledMetric = shape({ status: oneOf('unavailable') });
+export function parseTroubleDay(json: unknown): DayReport | undefined {
+  if (typeof json !== 'string' || json.length > DAY_ROW_LIMIT) return;
+  try {
+    const value: unknown = JSON.parse(json);
+    if (day(value)) return value as DayReport;
+  } catch { /* Unavailable. */ }
+}
 const summary = shape({ methodVersion: oneOf(METHOD_VERSION), computedAt: positive, source: shape({ en: oneOf(SOURCE.en), es: oneOf(SOURCE.es) }),
   latestDay: day, running: shape({ ...Object.fromEntries(countFields.map((field) => [field, count])),
     firstDate: date, lastCompletedDate: date, busDays: maybe(count), late5BusDays: maybe(count), late10BusDays: maybe(count),

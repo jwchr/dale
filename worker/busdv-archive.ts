@@ -169,29 +169,43 @@ const coord = (v: unknown, lo: number, hi: number) => {
   const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : NaN;
   return Number.isFinite(n) && n >= lo && n <= hi ? n : undefined;
 };
-/** Counts and outward-rounded extents of a getVehicleLocations answer; undefined unless it is a JSON array. */
-export function busDvCoverage(bytes: Uint8Array): Omit<BusDvCoverage, 'at'> | undefined {
+export function vehicleLocationRows(bytes: Uint8Array) {
   let value: unknown;
   try { value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^\ufeff/, '')); } catch { return; }
-  if (!Array.isArray(value)) return;
+  if (Array.isArray(value)) return value as unknown[];
+}
+export const isVehicleLocationRow = (r: unknown): r is Record<string, unknown> =>
+  !!r && typeof r === 'object' && !Array.isArray(r) && ('VehicleLat' in r || 'VehicleLong' in r || 'VehicleDistanceMiles' in r);
+export const locationVehicleId = (r: Record<string, unknown>) =>
+  r.VehicleID === undefined || r.VehicleID === null || r.VehicleID === '' ? undefined : String(r.VehicleID);
+export const locationRoute = (r: Record<string, unknown>) =>
+  typeof r.VehicleRoute === 'string' || typeof r.VehicleRoute === 'number' ? String(r.VehicleRoute).trim() : '';
+export const isRailLocation = (route: string, id: string) =>
+  !!route && !/^\d+$/.test(route) && !/^\d+$/.test(id) && !id.startsWith('#');
+export function locationFix(r: Record<string, unknown>) {
+  const lat = coord(r.VehicleLat, -90, 90), lon = coord(r.VehicleLong, -180, 180);
+  if (lat !== undefined && lon !== undefined && (lat !== 0 || lon !== 0)) return { lat, lon };
+}
+/** Counts and outward-rounded extents of a getVehicleLocations answer; undefined unless it is a JSON array. */
+export function busDvCoverage(bytes: Uint8Array): Omit<BusDvCoverage, 'at'> | undefined {
+  const value = vehicleLocationRows(bytes);
+  if (!value) return;
   const ids = new Set<string>(), rail = new Set<string>();
   let rows = 0, maxMiles: number | null = null, lat: [number, number] | null = null, lon: [number, number] | null = null;
-  for (const row of value) {
-    if (!row || typeof row !== 'object' || Array.isArray(row)) continue;
-    const r = row as Record<string, unknown>;
-    // Only rows that look like a vehicle count, so an error or note row does not raise the total (Neon Nov27 a).
-    if (!('VehicleLat' in r || 'VehicleLong' in r || 'VehicleDistanceMiles' in r)) continue;
+  for (const r of value) {
+    if (!isVehicleLocationRow(r)) continue;
     rows++;
     // A record with no VehicleID counts as its own vehicle, so a missing ID never hides one.
-    const id = r.VehicleID === undefined || r.VehicleID === null || r.VehicleID === '' ? `#${rows}` : String(r.VehicleID);
+    const id = locationVehicleId(r) ?? `#${rows}`;
     ids.add(id);
-    const route = typeof r.VehicleRoute === 'string' || typeof r.VehicleRoute === 'number' ? String(r.VehicleRoute).trim() : '';
-    if (route && !/^\d+$/.test(route) && !/^\d+$/.test(id) && !id.startsWith('#')) rail.add(id);
+    if (isRailLocation(locationRoute(r), id)) rail.add(id);
     // VehicleDistanceMiles holds feet, not miles (see STATEWIDE_RADIUS), so it is divided by 5,280 here.
-    const feet = coord(r.VehicleDistanceMiles, 0, 10_000 * FEET_PER_MILE), miles = feet === undefined ? undefined : feet / FEET_PER_MILE, y = coord(r.VehicleLat, -90, 90), x = coord(r.VehicleLong, -180, 180);
+    const feet = coord(r.VehicleDistanceMiles, 0, 10_000 * FEET_PER_MILE), miles = feet === undefined ? undefined : feet / FEET_PER_MILE;
+    const fix = locationFix(r);
     if (miles !== undefined) maxMiles = Math.max(maxMiles ?? 0, Math.ceil(miles));
     // 0,0 is a GPS with no fix, not a place in New Jersey, so it never widens the reach (Neon Nov27 a).
-    if (y !== undefined && x !== undefined && !(y === 0 && x === 0)) {
+    if (fix) {
+      const { lat: y, lon: x } = fix;
       lat = [Math.min(lat?.[0] ?? Infinity, Math.floor(y * 10) / 10), Math.max(lat?.[1] ?? -Infinity, Math.ceil(y * 10) / 10)];
       lon = [Math.min(lon?.[0] ?? Infinity, Math.floor(x * 10) / 10), Math.max(lon?.[1] ?? -Infinity, Math.ceil(x * 10) / 10)];
     }
@@ -406,7 +420,8 @@ export class BusDvArchive {
   /** The same board's rows for live gates, saved with the board so a restart can restore them. */
   pabtDvRows?: { at: number; rows: DvRow[] };
   constructor(private state: BusDvState, private credentials: Credentials,
-    private fetchImpl: typeof fetch = fetch, private clock = Date.now, private timeoutMs = 20_000, private indexBoards = false) {}
+    private fetchImpl: typeof fetch = fetch, private clock = Date.now, private timeoutMs = 20_000, private indexBoards = false,
+    private onBusLocations?: (bytes: Uint8Array, at: number) => void) {}
 
   /** No I/O here. Persist the private state after prepare and before collect. Requests, token
    * attempts, daily retries and cursor movement are spent even if the process dies before I/O. */
@@ -637,6 +652,9 @@ export class BusDvArchive {
               }
               const coverage = r.method === 'getVehicleLocations' ? busDvCoverage(bytes) : undefined;
               if (coverage) (s.coverage ??= {})[r.mode!] = { at: receivedAt, ...coverage };
+              if (coverage && r.mode === 'BUS') {
+                try { this.onBusLocations?.(bytes, receivedAt); } catch { /* Derived stats cannot interrupt raw collection. */ }
+              }
             }
             return;
           } catch (error) {
