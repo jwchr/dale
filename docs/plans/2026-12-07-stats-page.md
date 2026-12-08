@@ -83,17 +83,19 @@ says "Not available yet", never a guess. English and Spanish, 12-hour times, Eas
 - Write counts, each reserved separately: 1 write the first time the `dale_stats_days` table is created, 1 per
   pending day row inserted (in their own transaction), and 1 for the `stats-v1` checkpoint put. The insert and the
   checkpoint are separate operations, so neither can use the other's reservation.
-- Gaps are shown, not hidden: the Worker polls about every 30 seconds, so a gap is any stretch of more than 2 minutes
-  (about four missed polls) with no counted answer. The same rule applies while running (two answers more than
-  2 minutes apart), after a restart (the checkpoint's last answer time to the first new answer, which also covers a
-  refused save), at the start of a day (3 AM to the first answer) and at its end (last answer to 3 AM). The day is
-  then marked incomplete with the missing span, and the page says "Partial day: missing 3:10 to 3:45 PM" next to the
-  hourly chart, miles and that day's records. Partial days never set the busiest-day or most-miles record. Replaying
-  archived answers to fill gaps is not in this plan.
+- Gaps are shown, not hidden: the Worker polls about every 30 seconds, so while running a gap is any stretch of more
+  than 2 minutes (about four missed polls) with no counted answer: two answers more than 2 minutes apart, 3 AM to the
+  day's first answer, or its last answer to 3 AM. A restart is stricter, because answers counted after the last
+  successful save are lost with the memory: the span from the checkpoint's last answer time to the first new answer
+  is a gap whenever it is longer than 45 seconds (more than one poll), however short, which also covers saves that
+  were refused before the restart. The day is then marked incomplete with the missing span, and the page says
+  "Partial day: missing 3:10 to 3:45 PM" next to the hourly chart, miles and that day's records. Partial days never
+  set the busiest-day or most-miles record. Replaying archived answers to fill gaps is not in this plan.
 - Miles across a restart: the last fix of each bus is kept only in memory, never saved, so no locations are stored.
   After a restart each bus's first fix starts a new segment, and the distance it covered between its last fix before
-  the restart and its first fix after is not counted. A restart under 2 minutes loses at most one reading per bus
-  (miles are already labeled "about"); a longer one also marks the day partial, so that day cannot set a record.
+  the restart and its first fix after is not counted. A restart within one poll of the last save loses at most one
+  reading per bus (miles are already labeled "about"); a longer one also marks the day partial (Gaps, above), so that
+  day cannot set a record.
 - Distinct counts: each region (All NJ Transit, North Jersey, Bergen, your lines) keeps its own private set of
   vehicle IDs for the current hour and for the whole service day (in the checkpoint only, never in the endpoint), so
   the hourly and daily totals both count each bus once. About 3,000 IDs a day; the hour set clears when the hour
@@ -107,6 +109,10 @@ says "Not available yet", never a guess. English and Spanish, 12-hour times, Eas
   the `stats-v1` checkpoint. Every save retries pending rows in one transaction (`ON CONFLICT DO NOTHING`, so a
   replay after a crash cannot double count) and drops them only after the insert commits. A refused or failed
   write at the rollover therefore loses nothing; the distinct-bus sets are not needed once the counts are taken.
+  If the Worker restarts before either the insert or a checkpoint with the pending row succeeds, the checkpoint it
+  loads still holds that day's totals as of its last save; a checkpoint whose service day has ended is turned into
+  the pending row on load, marked partial with the span from its last answer to 3 AM, so the day is kept (never
+  counted twice, because of `ON CONFLICT DO NOTHING`) and cannot set a record.
 
 ## Endpoint and privacy
 New `GET /v1/stats`, same CORS and headers as `/v1/status`, cached about 60 seconds. It returns only totals and times:
@@ -130,5 +136,7 @@ detail are not included.
 Reducer: distinct counts per hour, peak, miles with jump and speed caps, service-day rollover at 3 AM including DST
 days, region assignment with a fixture polygon, rail and 0,0 rows skipped. Endpoint: shape has no IDs or positions,
 CORS like `/v1/status`, write refusal keeps totals, repeated refusals then a restart mark the day incomplete with
-the right span, a bus seen in two hours counts once for the day. UI: e2e on Pixel 7 in English and Spanish, "not turned on" and
+the right span, a restart 1 minute after the last save marks the day partial (under the 2-minute running rule it
+would not), a restart across 3 AM with the row and checkpoint both refused keeps the finished day as one partial row,
+a replayed insert does not double count, a bus seen in two hours counts once for the day. UI: e2e on Pixel 7 in English and Spanish, "not turned on" and
 "not available yet" states, enlarged text, keyboard.
