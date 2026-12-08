@@ -44,7 +44,7 @@ export interface StatsSnapshot {
   gaps: StatsGap[];
   since: string | null;
 }
-interface DelayCounts { busesChecked: number; late5: number; late10: number }
+interface DelayCounts { runsChecked: number; late5: number; late10: number }
 export interface YesterdayRoute extends DelayCounts {
   worstDelayMs: number | null;
   rush: DelayCounts;
@@ -52,6 +52,8 @@ export interface YesterdayRoute extends DelayCounts {
 }
 export interface YesterdayStats {
   date: string;
+  /** Transit Trouble's coverage for that day was partial (some GPS polls missing). */
+  partial: boolean;
   routes: Record<YesterdayRouteId, YesterdayRoute | null>;
 }
 export interface GhostStats {
@@ -111,10 +113,10 @@ const snapshot = { statsVersion: (v: unknown) => v === 1, generatedAt: instant, 
   regions: shape({ nj: region, north: maybe(region), bergen: maybe(region), lines: region }),
   lines: byKey(STATS_ROUTES, line), since: isStatsDate,
   gaps: (v: unknown) => Array.isArray(v) && v.length <= STATS_MAX_GAPS && Array.from(v).every(shape({ from: instant, to: instant })) };
-const delays = { busesChecked: count, late5: count, late10: count };
+const delays = { runsChecked: count, late5: count, late10: count };
 const delayGroup = shape(delays);
 const yesterdayRoute = shape({ ...delays, worstDelayMs: maybe(count), rush: delayGroup, normal: delayGroup });
-const yesterday = shape({ date: isStatsDate, routes: byKey(YESTERDAY_ROUTES, maybe(yesterdayRoute)) });
+const yesterday = shape({ date: isStatsDate, partial: v => typeof v === 'boolean', routes: byKey(YESTERDAY_ROUTES, maybe(yesterdayRoute)) });
 const oftenTrip = shape({ route: v => YESTERDAY_ROUTES.some(route => route === v), scheduledAt: instant,
   to: maybe(v => typeof v === 'string' && v.length > 0 && v.length <= 80),
   runs: v => Array.isArray(v) && v.length >= 1 && v.length <= 7 && Array.from(v).every(run => typeof run === 'boolean') });
@@ -146,7 +148,7 @@ export function parseStats(value: unknown): StatsResponse | undefined {
     } else if (line.firstSeenAt > line.lastSeenAt || line.lastSeenAt > data.sourceAt) return;
   }
   for (const route of Object.values(data.yesterday?.routes ?? {})) {
-    if (route && [route, route.rush, route.normal].some(g => g.late10 > g.late5 || g.late5 > g.busesChecked)) return;
+    if (route && [route, route.rush, route.normal].some(g => g.late10 > g.late5 || g.late5 > g.runsChecked)) return;
   }
   const week = data.ghost?.week;
   if (week && week.moved + week.gpsNotMoved + week.boardNoGps + week.neither > week.scheduled) return;

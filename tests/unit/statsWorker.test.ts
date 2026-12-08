@@ -81,11 +81,11 @@ function harness(start = STATS_NOW) {
   };
 }
 
-function seedHistory(h: ReturnType<typeof harness>) {
+function seedHistory(h: ReturnType<typeof harness>, coverage: DayReport['coverage']['status'] = 'complete') {
   const report: DayReport = {
     date: '2026-12-06', busesSeen: 200, measuredBuses: 19, unknownLatenessBuses: 0, peak: 20,
     worstDelayMs: 660_000, worstDelayMinutes: 11, late5: 4, late10: 1, stopSamples: 19,
-    coverage: { status: 'complete', polls: 500, usablePolls: 500, gaps: 0, exclusions: 0, predictionOmissions: 0, archiveGaps: 0, continuity: 'seeded' },
+    coverage: { status: coverage, polls: 500, usablePolls: 500, gaps: 0, exclusions: 0, predictionOmissions: 0, archiveGaps: 0, continuity: 'seeded' },
     rush: [{ route: '165', direction: 0, dayType: 'weekday', comparison: 'ready', rushLate5Rate: 0.3,
       rushLate10Rate: 0.1, normalLate5Rate: 0.2, normalLate10Rate: 0,
       rush: { measuredBuses: 10, late5: 3, late10: 1, worstDelayMs: 660_000 },
@@ -138,8 +138,8 @@ it('collects only from the BUS answer, shares status headers, caches and project
   const json = await stats.json();
   expect(json).toMatchObject({
     regions: { nj: { now: 1 }, north: null, bergen: null, lines: { now: 1 } },
-    yesterday: { routes: { '165': { busesChecked: 19, late5: 4, late10: 1, worstDelayMs: 660_000,
-      rush: { busesChecked: 10 }, normal: { busesChecked: 9 } } } },
+    yesterday: { partial: false, routes: { '165': { runsChecked: 19, late5: 4, late10: 1, worstDelayMs: 660_000,
+      rush: { runsChecked: 10 }, normal: { runsChecked: 9 } } } },
     ghost: { through: '2026-12-06', latest: 3, week: { scheduled: 35, moved: 7, gpsNotMoved: 7, boardNoGps: 7, neither: 7 },
       oftenMissing: [{ route: '165', scheduledAt: STATS_NOW - 1000, to: 'SYNTH_LAST_NAME', runs: [true, true, false, true] }], partial: true },
     records: { worstDelay: { delayMs: 660_000, since: '2026-12-06' }, busiestDay: null, mostMiles: null },
@@ -166,6 +166,18 @@ it('collects only from the BUS answer, shares status headers, caches and project
   h.objects.set(rollupKey(completedToday.date), new TextEncoder().encode(JSON.stringify(completedToday)).buffer);
   h.time(STATS_NOW + 900_000);
   expect((await h.json()).ghost).toMatchObject({ through: '2026-12-07', latest: 3 });
+});
+
+it.each([['partial', true], ['complete', false]] as const)('labels a %s Transit Trouble day', async (coverage, partial) => {
+  const h = harness(); seedHistory(h, coverage);
+  await h.alarm();
+  expect((await h.json()).yesterday).toMatchObject({ date: '2026-12-06', partial, routes: { '165': { runsChecked: 19 } } });
+});
+
+it('shows no yesterday when Transit Trouble missed the day', async () => {
+  const h = harness(); seedHistory(h, 'missing');
+  await h.alarm();
+  expect((await h.json()).yesterday).toBeNull();
 });
 
 it.each(['ghost', 'trouble'])('keeps the other section after the %s read fails', async failing => {

@@ -65,7 +65,7 @@ export function Stats({ api, lang, now }: { api: string; lang: Lang; now: number
   const hourLabel = (index: number) => clockHour(hour(index));
   const peak = data.regions.nj?.peak;
   const y = data.yesterday?.routes[route];
-  const lateRate = (group: NonNullable<typeof y>['rush']) => group.busesChecked ? 100 * group.late5 / group.busesChecked : null;
+  const lateRate = (group: NonNullable<typeof y>['rush']) => group.runsChecked ? 100 * group.late5 / group.runsChecked : null;
   const rush = y && lateRate(y.rush), other = y && lateRate(y.normal);
   const pct = (v: number | null | undefined) => v == null ? s.unavailable : `${n(v)}%`;
   const ghost = data.ghost, week = ghost?.week;
@@ -152,7 +152,7 @@ export function Stats({ api, lang, now }: { api: string; lang: Lang; now: number
       </div>
       {y ? <>
         <div className="sm-grid4">
-          <div><p className="sm-big">{n(y.busesChecked)}</p><p className="sm-lbl">{s.seen}</p></div>
+          <div><p className="sm-big">{n(y.runsChecked)}</p><p className="sm-lbl">{s.seen}</p></div>
           <div><p className="sm-big">{n(y.late5)}</p><p className="sm-lbl">{s.late5}</p></div>
           <div><p className="sm-big">{n(y.late10)}</p><p className="sm-lbl">{s.late10}</p></div>
           <div><p className="sm-big">{value(y.worstDelayMs === null ? null : y.worstDelayMs / 60_000, s.min)}</p><p className="sm-lbl">{s.worst}</p></div>
@@ -163,7 +163,9 @@ export function Stats({ api, lang, now }: { api: string; lang: Lang; now: number
           <span className="sm-split-bar other"><span style={{ width: `${other ?? 0}%` }} /></span><span className="small">{s.otherHours} · <strong>{pct(other)}</strong></span>
         </div>
         <p className="small muted">{s.rushLine(pct(rush), pct(other))}</p>
+        <p className="small muted">{s.runsNote}</p>
       </> : unavailable}
+      {y && data.yesterday?.partial && <p className="small muted">{s.yPartial}</p>}
       {source(s.gpsSchedule, y && data.yesterday ? s.from(date(data.yesterday.date)) : undefined)}
     </section>
 

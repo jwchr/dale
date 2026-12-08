@@ -36,7 +36,8 @@ for (const lang of ['en', 'es'] as const) test(`shows live-shaped stats and sour
   await expect(stats.getByRole('img')).toHaveAccessibleName(es ? /8 a\.\s?m\. 760/ : /8 AM 760/);
   await expect(stats).toContainText('131,400');
   await expect(stats).toContainText(es ? 'del camino a la Luna' : 'of the way to the Moon');
-  await expect(stats).toContainText(es ? 'Autobuses revisados' : 'Buses checked');
+  await expect(stats).toContainText(es ? 'Recorridos revisados' : 'Bus runs checked');
+  await expect(stats).toContainText(es ? 'Un autobús cuenta una vez por cada sentido' : 'A bus counts once for each direction');
   await expect(stats.getByRole('button', { name: '165T', exact: true })).toHaveCount(0);
   await expect(stats).toContainText(es ? /9\s*viajes\s*Sin movimiento o sin GPS detectado el 6\sdic\s2026, sus líneas/ : /9\s*trips\s*No movement or GPS detected on Dec\s6,\s2026, your lines/);
   await expect(stats).toContainText(es ? 'Más millas en un día' : 'Most miles in a day');
@@ -123,9 +124,11 @@ test('names a partial day and shows the 165T chip only when it has data', async 
   const body = statsSample(), dayStart = Date.parse('2026-12-07T03:00:00-05:00');
   body.gaps = [{ from: dayStart, to: dayStart + 5 * 60_000 }];
   body.yesterday!.routes['165T'] = body.yesterday!.routes['165'];
+  body.yesterday!.partial = true;
   const { toggle, stats } = await settings(page, 'en', body);
   await toggle.click();
   await expect(stats).toContainText(/Partial day: missing 3:00\s?am to 3:05\s?am/i);
+  await expect(stats).toContainText('Partial day: some GPS readings are missing.');
   await stats.getByRole('button', { name: '165T', exact: true }).click();
   await expect(stats.getByRole('button', { name: '165T', exact: true })).toHaveAttribute('aria-pressed', 'true');
 });

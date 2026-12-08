@@ -12,14 +12,14 @@ export function statsSample(): AvailableStats {
     peak: { count: 760, at: SAMPLE_AT - 6 * 3600_000 },
   });
   const line: LineStats = { now: 5, firstSeenAt: SAMPLE_AT - 6 * 3600_000, lastSeenAt: SAMPLE_AT };
-  const counts = { busesChecked: 10, late5: 4, late10: 1 };
+  const counts = { runsChecked: 10, late5: 4, late10: 1 };
   return {
     statsVersion: 1, generatedAt: STATS_NOW, sourceAt: SAMPLE_AT, serviceDay: '2026-12-07', since: '2026-12-01', gaps: [],
     regions: { nj: region(630, 131_400), north: region(200, 48_700), bergen: region(90, 13_000), lines: region(20, 6700) },
     lines: { '163': line, '164': line, '165': line, '166': line },
-    yesterday: { date: '2026-12-06', routes: {
+    yesterday: { date: '2026-12-06', partial: false, routes: {
       '163': null, '164': null,
-      '165': { ...counts, worstDelayMs: 18 * 60_000, rush: { busesChecked: 5, late5: 3, late10: 1 }, normal: { busesChecked: 5, late5: 1, late10: 0 } },
+      '165': { ...counts, worstDelayMs: 18 * 60_000, rush: { runsChecked: 5, late5: 3, late10: 1 }, normal: { runsChecked: 5, late5: 1, late10: 0 } },
       '165T': null, '166': null,
     } },
     ghost: { through: '2026-12-06', latest: 9, week: { scheduled: 1064, moved: 1018, gpsNotMoved: 6, boardNoGps: 27, neither: 13 }, partial: false, oftenMissing: [

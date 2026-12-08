@@ -14,7 +14,7 @@ export const STATS_OFF = { statsVersion: 1, state: 'off' } as const;
 type Storage = HistoryStorage & { get<T>(key: string): Promise<T | undefined>; put(key: string, value: unknown): Promise<void> };
 type Budget = Pick<HistoryJournal, 'reserveSpareWrites' | 'reserveReadWrites'>;
 const shift = (date: string, days: number) => statsDate(addDays(date.replaceAll('-', ''), days));
-const emptyDelayGroup = () => ({ busesChecked: 0, late5: 0, late10: 0 });
+const emptyDelayGroup = () => ({ runsChecked: 0, late5: 0, late10: 0 });
 
 function yesterday(storage: HistoryStorage, date: string): YesterdayStats | null {
   const body = storage.sql.exec('SELECT body FROM dale_trouble_days WHERE method=? AND day=?', METHOD_VERSION, date).toArray()[0]?.body;
@@ -27,16 +27,16 @@ function yesterday(storage: HistoryStorage, date: string): YesterdayStats | null
     for (const group of groups) {
       for (const period of ['rush', 'normal'] as const) {
         const counts = group[period];
-        total[period].busesChecked += counts.measuredBuses;
+        total[period].runsChecked += counts.measuredBuses;
         total[period].late5 += counts.late5;
         total[period].late10 += counts.late10;
         if (counts.worstDelayMs !== null) total.worstDelayMs = Math.max(total.worstDelayMs ?? 0, counts.worstDelayMs);
       }
     }
-    for (const key of ['busesChecked', 'late5', 'late10'] as const) total[key] = total.rush[key] + total.normal[key];
-    routes[route] = total.busesChecked ? total : null;
+    for (const key of ['runsChecked', 'late5', 'late10'] as const) total[key] = total.rush[key] + total.normal[key];
+    routes[route] = total.runsChecked ? total : null;
   }
-  return { date, routes };
+  return { date, partial: day.coverage.status === 'partial', routes };
 }
 
 const attempt = <T>(read: () => T): T | null => {

@@ -24,6 +24,8 @@ it('rejects undefined, unexpected fields, wrong types, missing hours, dates and 
     { ...sample, records: { ...sample.records, busiestDay: { date: '2026-12-01', distinct: Infinity } } },
     { ...sample, yesterday: { ...sample.yesterday, routes: { ...sample.yesterday?.routes,
       '165': { ...sample.yesterday?.routes['165'], late5: 11 } } } },
+    { ...sample, yesterday: { ...sample.yesterday, partial: 'yes' } },
+    { ...sample, yesterday: { date: sample.yesterday?.date, routes: sample.yesterday?.routes } },
   ]) expect(parseStats(broken)).toBeUndefined();
 });
 
