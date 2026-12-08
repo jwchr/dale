@@ -66,7 +66,10 @@ export function Stats({ api, lang, now }: { api: string; lang: Lang; now: number
   const period = (h: number) => clock.formatToParts(Date.UTC(2026, 0, 1, h)).find(part => part.type === 'dayPeriod')?.value ?? '';
   const hourLabel = (index: number) => clockHour(hour(index));
   const peak = data.regions.nj?.peak;
-  const y = data.yesterday?.routes[route];
+  // 165T (a 165 short turn) gets a chip only on days it has data. If a refresh drops the chosen chip, show 165.
+  const yRoutes = YESTERDAY_ROUTES.filter(key => key !== '165T' || data.yesterday?.routes[key]);
+  const shownRoute = yRoutes.includes(route) ? route : '165';
+  const y = data.yesterday?.routes[shownRoute];
   const lateRate = (group: NonNullable<typeof y>['rush']) => group.runsChecked ? 100 * group.late5 / group.runsChecked : null;
   const rush = y && lateRate(y.rush), other = y && lateRate(y.normal);
   const pct = (v: number | null | undefined) => v == null ? s.unavailable : `${n(v)}%`;
@@ -75,8 +78,6 @@ export function Stats({ api, lang, now }: { api: string; lang: Lang; now: number
   const records = data.records;
   const old = now - data.sourceAt > 300_000;
   const unavailable = <p className="small muted">{s.unavailable}</p>;
-  // 165T (a 165 short turn) gets a chip only on days it has data.
-  const yRoutes = YESTERDAY_ROUTES.filter(key => key !== '165T' || data.yesterday?.routes[key]);
   const gapText = data.gaps.slice(0, 3).map(gap => s.range(time(gap.from), time(gap.to))).join(', ')
     + (data.gaps.length > 3 ? ' ' + s.more(data.gaps.length - 3) : '');
 
@@ -153,7 +154,7 @@ export function Stats({ api, lang, now }: { api: string; lang: Lang; now: number
     <section className="card sm-section">
       <h3>{data.yesterday && !isCalendarYesterday(data.yesterday.date, now) ? s.yOn(weekday(data.yesterday.date)) : s.yTitle}</h3>
       <div className="choice-list sm-switch" role="group" aria-label={s.route}>
-        {yRoutes.map(key => <button key={key} className="chip" aria-pressed={route === key} onClick={() => setRoute(key)}>{key}</button>)}
+        {yRoutes.map(key => <button key={key} className="chip" aria-pressed={shownRoute === key} onClick={() => setRoute(key)}>{key}</button>)}
       </div>
       {y ? <>
         <div className="sm-grid4">

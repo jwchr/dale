@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { compileCountyShapes, type CountyShapes } from '../../worker/county-shapes';
-import { addGap, createStatsTally } from '../../worker/stats-tally';
+import { addGap, createStatsTally, STATS_CLOCK_SKEW_MS } from '../../worker/stats-tally';
 import { STATS_GAP_MS, STATS_MAX_GAPS, type StatsGap } from '../../src/domain/stats';
 import { bus, giveAnswer } from '../helpers/stats';
 
@@ -256,4 +256,32 @@ it('marks a short restart across 3 AM only on the new service day', () => {
   resumed.addVehicleAnswer(answer, next);
   expect(resumed.finishedDays()).toMatchObject([{ date: '2026-12-06', milesPartial: false }]);
   expect(resumed.snapshot(next)).toMatchObject({ serviceDay: '2026-12-07', gaps: [], milesRestartAt: next });
+});
+
+it('records each whole service day with no GPS answer as a partial day without totals, at most a month of them', () => {
+  const start = Date.parse('2026-12-06T22:00:00-05:00'), tally = createStatsTally({ now: start, counties });
+  tally.addVehicleAnswer(giveAnswer([bus('1')]), start);
+  tally.addVehicleAnswer(giveAnswer([bus('1')]), Date.parse('2026-12-08T04:00:00-05:00'));
+  const none = { nj: null, north: null, bergen: null, lines: null };
+  expect(tally.finishedDays().map(row => row.date)).toEqual(['2026-12-06', '2026-12-07']);
+  expect(tally.finishedDays()[1]).toEqual({ date: '2026-12-07', partial: true, milesPartial: true, regions: none });
+  // A restored checkpoint keeps the no-GPS day.
+  const copy = createStatsTally({ now: Date.parse('2026-12-08T04:01:00-05:00'), counties });
+  expect(copy.restore(tally.serialize())).toBe(true);
+  expect(copy.finishedDays()[1]).toEqual({ date: '2026-12-07', partial: true, milesPartial: true, regions: none });
+
+  const long = createStatsTally({ now: start, counties });
+  long.addVehicleAnswer(giveAnswer([bus('1')]), start);
+  long.addVehicleAnswer(giveAnswer([bus('1')]), Date.parse('2027-02-15T12:00:00-05:00'));
+  const dates = long.finishedDays().map(row => row.date);
+  expect(dates).toHaveLength(32);
+  expect(dates.slice(0, 2)).toEqual(['2026-12-06', '2027-01-15']);
+  expect(dates.at(-1)).toBe('2027-02-14');
+});
+
+it('restores a tally saved a little after the current clock, but not one far ahead of it', () => {
+  const start = at('10:00:00'), tally = createStatsTally({ now: start, counties });
+  tally.addVehicleAnswer(giveAnswer([bus('1')]), start);
+  expect(createStatsTally({ now: start - 10 * 60_000, counties }).restore(tally.serialize())).toBe(true);
+  expect(createStatsTally({ now: start - STATS_CLOCK_SKEW_MS - 1, counties }).restore(tally.serialize())).toBe(false);
 });

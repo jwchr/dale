@@ -1,12 +1,12 @@
-import { STATS_OFTEN_MAX, YESTERDAY_ROUTES, isStatsDate, statsClock, statsDate, type AvailableStats, type GhostStats, type StatsRecords, type StatsResponse, type YesterdayRoute, type YesterdayStats } from '../src/domain/stats';
-import { addDays } from '../src/domain/time';
+import { STATS_OFTEN_MAX, STATS_ZONE, YESTERDAY_ROUTES, isStatsDate, statsClock, statsDate, type AvailableStats, type GhostStats, type StatsRecords, type StatsResponse, type YesterdayRoute, type YesterdayStats } from '../src/domain/stats';
+import { addDays, localYmd } from '../src/domain/time';
 import { DATABASE_HEADROOM_BYTES } from './arrival-confidence';
 import { oftenMissingRuns, TROUBLE_ROUTES, type GhostRollup } from './ghost-rollup';
 import type { HistoryBucket } from './history-archive';
 import type { HistoryJournal, HistoryStorage } from './history-journal';
 import { OwnerHistory } from './owner-history';
 import { readGhostRollup } from './owner-routes';
-import { createStatsTally } from './stats-tally';
+import { createStatsTally, STATS_CLOCK_SKEW_MS } from './stats-tally';
 import { NJ_COUNTIES } from './nj-counties';
 import { readGhostRuns, readGhostSkippedDays } from './transit-trouble';
 import { METHOD_VERSION, parseTroubleDay, parseTroubleSummary } from './transit-trouble-summary';
@@ -87,6 +87,8 @@ export class StatsStore {
   private dayTable = false;
   private cached?: { until: number; body: Promise<string> };
   private ghostCache?: { day: string; until: number; value: GhostStats | null };
+  /** False until the saved checkpoint was read (or found missing), so a failed read never lets a new answer overwrite it. */
+  private ready = false;
   constructor(private storage: Storage, private budget: Budget, now: number,
     private bucket?: HistoryBucket, private troubleEnabled = false) {
     this.tally = createStatsTally({ now, counties: NJ_COUNTIES });
@@ -94,11 +96,17 @@ export class StatsStore {
 
   async restore(now: number) {
     const saved = await this.storage.get<{ at: number; tally: string }>(KEY);
-    if (saved && Number.isSafeInteger(saved.at) && saved.at <= now) this.tally.restore(saved.tally);
+    // Allow some clock skew: after a backward clock correction the saved tally is still the newest counted history.
+    if (saved && Number.isSafeInteger(saved.at) && saved.at <= now + STATS_CLOCK_SKEW_MS) this.tally.restore(saved.tally);
+    this.ready = true;
   }
 
   async addVehicleAnswer(bytes: Uint8Array, at: number, now = at) {
     while (this.saving) await this.saving;
+    if (!this.ready) {
+      // Retry the startup read first; while it keeps failing, skip counting rather than replace saved history.
+      try { await this.restore(now); } catch { return; }
+    }
     const next = this.tally.fork();
     if (!next.addVehicleAnswer(bytes, at)) return;
     this.saving = this.persist(next, now);
@@ -161,7 +169,8 @@ export class StatsStore {
       busiestDay: attempt(() => busiestDay(this.storage)),
       mostMiles: attempt(() => mostMiles(this.storage)),
     };
-    const ghost = await this.ghost(today, base.generatedAt);
+    // Ghost rollups are searched from the Eastern calendar date, so midnight (not 3 AM) moves the two-day window.
+    const ghost = await this.ghost(statsDate(localYmd(base.generatedAt, STATS_ZONE)), base.generatedAt);
     return { ...base, yesterday: delays, records, ghost };
   }
 

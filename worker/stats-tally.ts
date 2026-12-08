@@ -6,6 +6,10 @@ import { compileCountyShapes, type CountyShapes } from './county-shapes';
 
 const NORTH = new Set(['bergen', 'essex', 'hudson', 'morris', 'passaic', 'sussex', 'union', 'warren']);
 const MIN_FIX_GAP = 10_000, MAX_FIX_GAP = 180_000, MAX_MPH = 70;
+/** Most whole no-GPS days one rollover records (a month); older ones in a longer outage are left out. */
+const STATS_MISSED_DAYS_MAX = 31;
+/** A saved tally up to this far ahead of the clock is kept, so a backward clock correction does not drop it. */
+export const STATS_CLOCK_SKEW_MS = 60 * 60_000;
 const byKey = <K extends string, V>(keys: readonly K[], make: (key: K) => V) =>
   Object.fromEntries(keys.map(key => [key, make(key)])) as Record<K, V>;
 type Fix = NonNullable<ReturnType<typeof locationFix>> & { at: number };
@@ -91,6 +95,14 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
           const r = regions[key];
           return r && { peak: r.peak.count, peakAt: r.peak.at, miles: Math.round(r.miles), distinct: r.dayIds.size };
         }) });
+        // Whole service days with no GPS answer at all are still finished days: record them as partial with no
+        // totals (never zeros), so they stay out of records. A long outage records at most the last month of them.
+        const missed: string[] = [];
+        for (let next = statsDate(addDays(day.replaceAll('-', ''), 1)); next < time.day; next = statsDate(addDays(next.replaceAll('-', ''), 1))) {
+          missed.push(next);
+          if (missed.length > STATS_MISSED_DAYS_MAX) missed.shift();
+        }
+        for (const date of missed) pending.push({ date, partial: true, milesPartial: true, regions: byKey(STATS_REGIONS, () => null) });
       }
       regions = newRegions(); lines = newLines(); day = time.day; gaps = []; milesRestartAt = null;
       const start = statsDayStart(day);
@@ -151,7 +163,7 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
     try {
       const saved = JSON.parse(json);
       const data = parseStats({ ...saved.public, yesterday: null, ghost: null, records: null });
-      if (!data || 'state' in data || data.sourceAt > now || !Array.isArray(saved.pending)) return false;
+      if (!data || 'state' in data || data.sourceAt > now + STATS_CLOCK_SKEW_MS || !Array.isArray(saved.pending)) return false;
       const restored = newRegions();
       for (const key of STATS_REGIONS) {
         const r = data.regions[key], details = saved.private?.[key];

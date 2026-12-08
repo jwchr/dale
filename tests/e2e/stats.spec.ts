@@ -168,6 +168,22 @@ test('names a partial day and shows the 165T chip only when it has data', async 
   await expect(stats.getByRole('button', { name: '165T', exact: true })).toHaveAttribute('aria-pressed', 'true');
 });
 
+test('falls back to a visible route when a refresh removes the chosen 165T chip', async ({ page }) => {
+  await page.clock.install();
+  const first = statsSample();
+  first.yesterday!.routes['165T'] = first.yesterday!.routes['165'];
+  const { toggle, stats } = await settings(page, 'en', first);
+  await page.unroute(API + '/v1/stats');
+  let served = 0;
+  await page.route(API + '/v1/stats', route => route.fulfill({ json: served++ === 0 ? first : statsSample() }));
+  await toggle.click();
+  await stats.getByRole('button', { name: '165T', exact: true }).click();
+  await page.clock.runFor(61_000);
+  await expect.poll(() => served).toBeGreaterThanOrEqual(2);
+  await expect(stats.getByRole('button', { name: '165T', exact: true })).toHaveCount(0);
+  await expect(stats.getByRole('button', { name: '165', exact: true })).toHaveAttribute('aria-pressed', 'true');
+});
+
 for (const lang of ['en', 'es'] as const) test(`names the date instead of yesterday from midnight to 3 AM in ${lang}`, async ({ page }) => {
   const { toggle, stats } = await settings(page, lang, statsSample(), '2026-12-08T01:30');
   await toggle.click();

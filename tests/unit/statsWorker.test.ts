@@ -18,7 +18,7 @@ afterEach(() => { vi.restoreAllMocks(); for (const db of databases.splice(0)) db
 function harness(start = STATS_NOW) {
   const db = new DatabaseSync(':memory:'); databases.push(db);
   const values = new Map<string, unknown>(), objects = new Map<string, ArrayBuffer>(), upstream: string[] = [];
-  let alarm: number | null = null, now = start, failStatsPut = false, failGhostRead = false, failTroubleRead = false;
+  let alarm: number | null = null, now = start, failStatsPut = false, failStatsGet = false, failGhostRead = false, failTroubleRead = false;
   let count = 1, lon = 0.1;
   let onStatsPut: (() => Promise<void>) | undefined;
   const dayInserts: string[] = [];
@@ -46,7 +46,10 @@ function harness(start = STATS_NOW) {
       try { const result = fn(); db.exec('COMMIT'); return result; }
       catch (error) { db.exec('ROLLBACK'); throw error; }
     },
-    get: async <T,>(key: string) => structuredClone(values.get(key)) as T | undefined, put,
+    get: async <T,>(key: string) => {
+      if (key === 'stats-v1' && failStatsGet) throw new Error('fixture checkpoint read refused');
+      return structuredClone(values.get(key)) as T | undefined;
+    }, put,
     getAlarm: async () => alarm, setAlarm: async (at: number) => { alarm = at; }, deleteAlarm: async () => { alarm = null; },
   };
   const bucket = { get, put: async (key: string, bytes: ArrayBuffer) => { if (!objects.has(key)) objects.set(key, bytes.slice(0)); } };
@@ -86,7 +89,7 @@ function harness(start = STATS_NOW) {
       actor = new Feed(ctx, { ...env, HISTORY_COLLECTION: paused ? 'disabled' : 'enabled' });
     },
     failGhost: () => { failGhostRead = true; }, failTrouble: () => { failTroubleRead = true; },
-    failPut: (fail = true) => { failStatsPut = fail; },
+    failPut: (fail = true) => { failStatsPut = fail; }, failGet: (fail = true) => { failStatsGet = fail; },
     beforeStatsPut: (fn: () => Promise<void>) => { onStatsPut = fn; },
   };
 }
@@ -492,4 +495,35 @@ it('counts a Bergen bus in North Jersey and Bergen, and a New York bus only in A
   await store.addVehicleAnswer(giveAnswer([bus('1', -74.0434, 40.8859), bus('2', -74.1645, 40.7342), bus('3', -73.9903, 40.757)]), STATS_NOW);
   const regions = JSON.parse(await store.body(STATS_NOW)).regions;
   expect([regions.nj.now, regions.north.now, regions.bergen.now]).toEqual([3, 2, 1]);
+});
+
+it('never replaces the saved checkpoint while it cannot be read, and resumes from it once it can', async () => {
+  const h = harness();
+  h.count(3); await h.alarm();
+  const saved = await h.checkpoint();
+  expect(saved.public.regions.nj.peak.count).toBe(3);
+  h.failGet(); h.restart();
+  h.time(STATS_NOW + 60_000); h.count(1); await h.alarm();
+  h.failGet(false);
+  expect(await h.checkpoint()).toEqual(saved);
+  h.time(STATS_NOW + 120_000); await h.alarm();
+  const resumed = await h.checkpoint();
+  expect(resumed.public).toMatchObject({ since: saved.public.since, regions: { nj: { now: 1, peak: { count: 3 } } } });
+});
+
+it('keeps a checkpoint saved shortly before a backward clock correction', async () => {
+  const h = harness();
+  h.count(3); await h.alarm();
+  h.restart(); h.time(STATS_NOW - 10 * 60_000); h.count(1); await h.alarm();
+  expect((await h.json()).regions.nj).toMatchObject({ now: 3, peak: { count: 3 } });
+});
+
+it('searches ghost rollups from the Eastern calendar date, not the 3 AM stats day', async () => {
+  const h = harness(Date.parse('2026-12-08T01:00:00-05:00')); seedHistory(h);
+  h.objects.delete(rollupKey('2026-12-06'));
+  await h.alarm();
+  const body = await h.json();
+  expect(body.serviceDay).toBe('2026-12-07');
+  // Yesterday (Dec 7) and the day before (Dec 6) have no rollup, so there is no ghost section.
+  expect(body.ghost).toBeNull();
 });
