@@ -22,6 +22,8 @@ export function Stats({ api, lang, now }: { api: string; lang: Lang; now: number
         const body = result.ok ? parseStats(await result.json()) : null;
         // A failed refresh keeps the last good numbers; the source-age warning shows once they are old.
         if (!stop) setResponse(prev => result.status === 404 ? { statsVersion: 1, state: 'off' } : body ?? prev ?? null);
+        // When 165T drops out, the chosen chip falls back to 165 for good, so it does not jump back if 165T returns.
+        if (!stop && body && !('state' in body) && !body.yesterday?.routes['165T']) setRoute(r => r === '165T' ? '165' : r);
       } catch {
         if (!stop) setResponse(prev => prev ?? null);
       } finally {

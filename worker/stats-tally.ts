@@ -48,7 +48,8 @@ type StatsTally = {
   snapshot(now: number): StatsSnapshot;
   addVehicleAnswer(bytes: Uint8Array, at: number): boolean;
   serialize(): string;
-  restore(json: unknown): boolean;
+  /** `at` is the current time for the clock-skew check (defaults to the time the tally was made). */
+  restore(json: unknown, at?: number): boolean;
   fork(): StatsTally;
   finishedDays(): StatsDay[];
   markFinishedThrough(date: string): void;
@@ -97,12 +98,11 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
         }) });
         // Whole service days with no GPS answer at all are still finished days: record them as partial with no
         // totals (never zeros), so they stay out of records. A long outage records at most the last month of them.
-        const missed: string[] = [];
-        for (let next = statsDate(addDays(day.replaceAll('-', ''), 1)); next < time.day; next = statsDate(addDays(next.replaceAll('-', ''), 1))) {
-          missed.push(next);
-          if (missed.length > STATS_MISSED_DAYS_MAX) missed.shift();
+        const after = (date: string, n: number) => statsDate(addDays(date.replaceAll('-', ''), n));
+        const oldest = after(time.day, -STATS_MISSED_DAYS_MAX), first = after(day, 1);
+        for (let date = oldest > first ? oldest : first; date < time.day; date = after(date, 1)) {
+          pending.push({ date, partial: true, milesPartial: true, regions: byKey(STATS_REGIONS, () => null) });
         }
-        for (const date of missed) pending.push({ date, partial: true, milesPartial: true, regions: byKey(STATS_REGIONS, () => null) });
       }
       regions = newRegions(); lines = newLines(); day = time.day; gaps = []; milesRestartAt = null;
       const start = statsDayStart(day);
@@ -158,12 +158,12 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
       }) });
   }
 
-  function restore(json: unknown) {
+  function restore(json: unknown, at = now) {
     if (typeof json !== 'string') return false;
     try {
       const saved = JSON.parse(json);
       const data = parseStats({ ...saved.public, yesterday: null, ghost: null, records: null });
-      if (!data || 'state' in data || data.sourceAt > now + STATS_CLOCK_SKEW_MS || !Array.isArray(saved.pending)) return false;
+      if (!data || 'state' in data || data.sourceAt > at + STATS_CLOCK_SKEW_MS || !Array.isArray(saved.pending)) return false;
       const restored = newRegions();
       for (const key of STATS_REGIONS) {
         const r = data.regions[key], details = saved.private?.[key];

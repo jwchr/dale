@@ -94,10 +94,20 @@ export class StatsStore {
     this.tally = createStatsTally({ now, counties: NJ_COUNTIES });
   }
 
-  async restore(now: number) {
+  private restoring?: Promise<void>;
+
+  /** Read the saved checkpoint once; callers that arrive while a read is running share it. */
+  restore(now: number): Promise<void> {
+    if (this.ready) return Promise.resolve();
+    this.restoring ??= this.read(now).finally(() => { this.restoring = undefined; });
+    return this.restoring;
+  }
+
+  private async read(now: number) {
     const saved = await this.storage.get<{ at: number; tally: string }>(KEY);
     // Allow some clock skew: after a backward clock correction the saved tally is still the newest counted history.
-    if (saved && Number.isSafeInteger(saved.at) && saved.at <= now + STATS_CLOCK_SKEW_MS) this.tally.restore(saved.tally);
+    // A checkpoint that does not parse is left to be replaced; otherwise stats could never resume.
+    if (saved && Number.isSafeInteger(saved.at) && saved.at <= now + STATS_CLOCK_SKEW_MS) this.tally.restore(saved.tally, now);
     this.ready = true;
   }
 
@@ -150,9 +160,14 @@ export class StatsStore {
     } catch { /* The next answer uses the last saved totals and fixes. */ }
   }
 
-  async body(now: number) {
+  /** Null while the saved checkpoint cannot be read, so the caller answers "try again" instead of "not turned on". */
+  async body(now: number): Promise<string | null> {
+    if (!this.ready) { try { await this.restore(now); } catch { return null; } }
     const slice = this.tally.snapshot(now);
     if (slice.sourceAt === null || slice.since === null) return JSON.stringify(STATS_OFF);
+    // After a short backward clock correction the last answer looks newer than now: hold publishing until the clock
+    // passes it, so the page keeps its last good numbers instead of getting an answer it must reject.
+    if (slice.sourceAt > now) return null;
     if (!this.cached || now >= this.cached.until) {
       const base = { ...slice, sourceAt: slice.sourceAt, since: slice.since };
       this.cached = { until: now + CACHE_MS, body: this.build(base).then(body => JSON.stringify(body)) };

@@ -802,6 +802,8 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         if (url.search) return new Response(null, { status: 400 });
         await this.ready;
         const body = this.stats ? await this.stats.body(clock()) : JSON.stringify(STATS_OFF);
+        // The saved counter could not be read: say "try again", never "not turned on", so the page keeps its last numbers.
+        if (body === null) return new Response(null, { status: 503, headers: { 'cache-control': 'no-store', 'retry-after': '60' } });
         return new Response(body, { headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
       }
       if (url.pathname === TROUBLE_PATH) {

@@ -168,19 +168,23 @@ test('names a partial day and shows the 165T chip only when it has data', async 
   await expect(stats.getByRole('button', { name: '165T', exact: true })).toHaveAttribute('aria-pressed', 'true');
 });
 
-test('falls back to a visible route when a refresh removes the chosen 165T chip', async ({ page }) => {
+test('falls back to 165 for good when a refresh removes the chosen 165T chip, even if 165T comes back', async ({ page }) => {
   await page.clock.install();
   const first = statsSample();
   first.yesterday!.routes['165T'] = first.yesterday!.routes['165'];
   const { toggle, stats } = await settings(page, 'en', first);
   await page.unroute(API + '/v1/stats');
   let served = 0;
-  await page.route(API + '/v1/stats', route => route.fulfill({ json: served++ === 0 ? first : statsSample() }));
+  await page.route(API + '/v1/stats', route => route.fulfill({ json: served++ === 1 ? statsSample() : first }));
   await toggle.click();
   await stats.getByRole('button', { name: '165T', exact: true }).click();
   await page.clock.runFor(61_000);
   await expect.poll(() => served).toBeGreaterThanOrEqual(2);
   await expect(stats.getByRole('button', { name: '165T', exact: true })).toHaveCount(0);
+  await expect(stats.getByRole('button', { name: '165', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  // The third answer has 165T again: the chip comes back, but 165 stays chosen.
+  await page.clock.runFor(61_000);
+  await expect(stats.getByRole('button', { name: '165T', exact: true })).toHaveAttribute('aria-pressed', 'false');
   await expect(stats.getByRole('button', { name: '165', exact: true })).toHaveAttribute('aria-pressed', 'true');
 });
 
