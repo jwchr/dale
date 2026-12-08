@@ -117,7 +117,8 @@ const reportKey = (p: Presence) => JSON.stringify([p.bus, p.instance, p.at]);
 
 export type GhostFixRow = { vehicleId: string; observedAt: number; lat: number; lon: number; tripInstanceId?: string; route?: string };
 type RecordGhostFix = (row: GhostFixRow, receivedAt: number) => false | void;
-type PendingGhostFix = { lat: number; lon: number; tripInstanceId?: string; route?: string; receivedAt: number };
+type PendingGhostFix = { lat: number; lon: number; tripInstanceId?: string; route?: string; receivedAt: number }
+  | { positionless: true };
 
 export function flushGhostFixes(work: TroubleWork, record: RecordGhostFix, before = Infinity) {
   for (const [time, fixes] of Object.entries(work.ghostFixes ?? {})) {
@@ -125,7 +126,7 @@ export function flushGhostFixes(work: TroubleWork, record: RecordGhostFix, befor
     if (observedAt >= before) continue;
     const assignments = work.ghostAssignments?.[time];
     for (const [bus, fix] of Object.entries(fixes)) {
-      if (fix && (!fix.tripInstanceId || assignments?.[busKey(fix.tripInstanceId)] !== null)
+      if (fix && !('positionless' in fix) && (!fix.tripInstanceId || assignments?.[busKey(fix.tripInstanceId)] !== null)
         && record({ vehicleId: bus.slice(1), observedAt, lat: fix.lat, lon: fix.lon, tripInstanceId: fix.tripInstanceId,
         ...(fix.route ? { route: fix.route } : {}) }, fix.receivedAt) === false)
         work.ghostHasGap = true;
@@ -145,7 +146,7 @@ function foldGhostFixes(work: TroubleWork, batch: TroubleBatch, context: ReturnT
     // Checkpoints from before the assignment map still carry the exact rows in their fix buffer.
     const fixes = pending[at] ??= {}, times = work.ghostAssignments ??= {};
     const assignments = times[at] ??= Object.fromEntries(Object.entries(fixes).flatMap(([key, fix]) =>
-      fix?.tripInstanceId ? [[busKey(fix.tripInstanceId), key.slice(1)]] as const : []));
+      fix && !('positionless' in fix) && fix.tripInstanceId ? [[busKey(fix.tripInstanceId), key.slice(1)]] as const : []));
     const key = busKey(instance), prior = assignments[key];
     if (prior !== undefined && prior !== bus) {
       assignments[key] = null;
@@ -168,9 +169,12 @@ function foldGhostFixes(work: TroubleWork, batch: TroubleBatch, context: ReturnT
     const row = object(value);
     if (!row || (row.qualification !== 'unmatched' && row.qualification !== 'invalid-position-or-time')
       || position(row.lat, row.lon) || !freshSource(row.observedAt, receivedAt)) continue;
-    const bus = ghostBusId(row.vehicleId), fixes = pending[row.observedAt];
-    if (bus && fixes?.[busKey(bus)]) {
-      fixes[busKey(bus)] = null;
+    const bus = ghostBusId(row.vehicleId);
+    if (!bus) continue;
+    const fixes = pending[row.observedAt] ??= {}, key = busKey(bus), prior = fixes[key];
+    if (prior === undefined) fixes[key] = { positionless: true };
+    else if (prior && !('positionless' in prior)) {
+      fixes[key] = null;
       work.ghostHasGap = true;
     }
   }
@@ -198,7 +202,7 @@ function foldGhostFixes(work: TroubleWork, batch: TroubleBatch, context: ReturnT
     const route = (typeof row.routeId === 'string' ? context.routeNames.get(row.routeId) : undefined)
       ?? (typeof row.tripId === 'string' ? context.tripRoutes.get(row.tripId) : undefined);
     if (prior === null) continue;
-    if (prior && (prior.lat !== fix.lat || prior.lon !== fix.lon
+    if (prior && ('positionless' in prior || prior.lat !== fix.lat || prior.lon !== fix.lon
       || (prior.tripInstanceId && assignment && prior.tripInstanceId !== assignment)
       || (prior.route && route && prior.route !== route))) {
       fixes[key] = null;

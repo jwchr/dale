@@ -645,6 +645,37 @@ describe('CodeRabbit fixes on #428', () => {
     expect(ghostBucket(trips[instance]!)).toBe('moved');
   });
 
+  it('Neon k P3 voids a fix with a positionless census row in the same batch', () => {
+    const ds = schedule(), window = dayWindow(date), work = newWork(), record = vi.fn();
+    const positionless = { vehicleId: VEHICLE, observedAt: AT, qualification: 'unmatched' };
+    const valid = { ...point(AT), ...fix(AT, 0.6) };
+    foldPoll(work, window, AT, batch(ds, AT, [], [], { census: [positionless, valid] }), matchContext(ds),
+      { record, troubleStart: window.start, earlyStart: window.start });
+    flushGhostFixes(work, record);
+    expect(record).not.toHaveBeenCalled();
+    expect(work.ghostHasGap).toBe(true);
+  });
+
+  it('Neon k P3 voids a fix across checkpoints in either order and ignores a positionless row alone', () => {
+    const ds = schedule(), window = dayWindow(date), context = matchContext(ds);
+    const positionless = { vehicleId: VEHICLE, observedAt: AT, qualification: 'invalid-position-or-time' };
+    const valid = { ...point(AT), ...fix(AT, 0.6) };
+    const run = (first: typeof positionless, second?: typeof positionless) => {
+      const work = newWork(), record = vi.fn();
+      const ghost = { record, troubleStart: window.start, earlyStart: window.start };
+      foldPoll(work, window, AT, batch(ds, AT, [], [], { census: [first] }), context, ghost);
+      const restored: typeof work = JSON.parse(JSON.stringify(work));
+      const next = AT + 30_000;
+      if (second) foldPoll(restored, window, next, batch(ds, next, [], [], { census: [second] }), context, ghost);
+      flushGhostFixes(restored, record);
+      expect(record).not.toHaveBeenCalled();
+      expect(restored.ghostHasGap).toBe(second ? true : undefined);
+    };
+    run(positionless);
+    run(valid, positionless);
+    run(positionless, valid);
+  });
+
   it('keeps the trip-bearing row when a census repeat has the same bus, time and position (Neon, #428)', () => {
     const ds = schedule(), trips = ghostSchedule(ds, date), window = dayWindow(date), context = matchContext(ds);
     const record = vi.fn(ghostFixRecorder(trips));
@@ -1891,6 +1922,48 @@ describe('Deferred ghost rollups', () => {
     expect(readRollup(h)).toMatchObject({ boardCoverage: 'complete', trips: [
       expect.objectContaining({ bucket: withGps ? 'moved' : 'boardNoGps' }), expect.objectContaining({ bucket: 'neither' }),
     ] });
+  });
+
+  it('Neon k P2 keeps complete overnight GPS coverage after a late board row and marks a failed refresh partial', async () => {
+    const departure = east('00:45:00', '2026-12-02'), fixAt = departure - 5 * MINUTE;
+    const receiptEnd = dayWindow(date).end + LIVE_MAX_AGE_MS;
+    for (const failed of [true, false]) {
+      const ds = schedule(24 * 3600 + 45 * 60);
+      ds.trips[1] = service(8 * 3600, 'synthetic-return', 'opposite');
+      const h = replayHarness(ds);
+      h.seal(AT, batch(ds, AT));
+      await h.start().step(nextMorning, 5000);
+      const seeded = h.control().job;
+      expect(seeded).toMatchObject({ boardCoverage: 'complete', ghostReplayFrom: receiptEnd + 1 });
+
+      let now = nextMorning + MINUTE;
+      while (now < nextMorning + 8 * MINUTE && !h.control().job?.finished) {
+        await h.start().step(now, 5000);
+        now += MINUTE;
+      }
+      expect(h.control().job?.finished).toBe(true);
+      // Use a complete daytime checkpoint, so only the overnight replay can lower GPS coverage.
+      const saved = h.db.prepare("SELECT body FROM dale_trouble_scratch WHERE kind='work' AND part=0").get()!;
+      const work = JSON.parse(String(saved.body));
+      Object.assign(work, { gaps: 0, through: receiptEnd });
+      h.db.prepare("UPDATE dale_trouble_scratch SET body=? WHERE kind='work' AND part=0").run(JSON.stringify(work));
+      await h.start().step(now, 5000);
+      expect((await readTrouble(h.storage).json()).latestDay.coverage.status).toBe('complete');
+      expect(h.control().ghostPending).toMatchObject({ boardEvidence: seeded.boardEvidence, replay: { start: receiptEnd + 1 } });
+
+      for (let at = receiptEnd + 30_000; at <= seeded.ghostEnd; at += 30_000) {
+        const census = at === fixAt ? [{ ...fix(at, 0.6, VEHICLE, null), qualification: 'unmatched' }] : [];
+        h.seal(at, batch(ds, at, [], [], { census }));
+      }
+      h.board.save([{ ...aBoard, scheduledAt: departure, seenAt: departure }], departure);
+      if (failed) vi.spyOn(h.board, 'sightings').mockImplementationOnce(() => { throw new Error('synthetic board read failure'); });
+
+      await finishReplay(h, seeded.ghostReadyAt + MINUTE);
+      expect(readRollup(h)).toMatchObject({
+        boardCoverage: 'complete', gpsCoverage: failed ? 'partial' : 'complete',
+        trips: expect.arrayContaining([expect.objectContaining({ scheduledAt: departure, bucket: 'moved' })]),
+      });
+    }
   });
 
   it.each(['board-only', 'recovered during replay', 'exact'] as const)('joins a late next-date boarding with overlapping %s GPS', async evidence => {

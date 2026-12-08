@@ -692,8 +692,8 @@ export class TransitTrouble {
       if (updated.boardEvidence && updated.boardEvidence === before) return false;
       if (updated.boardEvidence) reconcileGhostBoardGps(trips, saved.ghostAdjacent);
       else for (const trip of Object.values(trips)) delete trip.boardGps;
-      // A changed join may also qualify fixes already passed by the cursor. Their absence is uncertain.
-      return true;
+      // Board-only fixes wait for the final join, so only a failed refresh makes GPS coverage uncertain.
+      return !updated.boardEvidence;
     };
     if (!cursor.after && cursor.partition === utcDate(cursor.start) && await refreshBoards()
       && cursor.start !== pending.ghostStart) work.ghostHasGap = true;
