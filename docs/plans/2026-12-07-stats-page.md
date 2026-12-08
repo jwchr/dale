@@ -14,8 +14,10 @@ says "Not available yet", never a guess. English and Spanish, 12-hour times, Eas
 3. **Miles today**: GPS miles driven by reporting buses, for All NJ Transit and North Jersey, with the mock's fun
    comparisons and the note "Estimate from GPS readings about 30 seconds apart".
 4. **Today so far**: most buses reporting at once (with time), first and last bus seen on your lines.
-5. **Your lines yesterday**: per route, buses checked, 5+ and 10+ minutes late, worst delay, rush vs other share.
+5. **Your lines yesterday**: per route, bus runs checked, 5+ and 10+ minutes late, worst delay, rush vs other share.
    Transit Trouble adds route 166 with #428 (method 2, Dec 2026); any route with no measured day says "Not available yet".
+   Transit Trouble's day coverage comes along: a `partial` day shows "Partial day: some GPS readings missing" under the
+   section, a `missing` day shows "Not available yet" for every route.
 6. **Ghost buses**: the last finished day's "No GPS detected" count (labeled with its date) and 7-day scheduled vs
    ran, from the ghost rollups (#428). Rollups are written only for finished days, so there is no count for today.
 7. **Records**: busiest day and most miles, counting since the first stats day; worst delay ever, labeled with the
@@ -34,8 +36,11 @@ says "Not available yet", never a guess. English and Spanish, 12-hour times, Eas
   OK), county tiles say "Not available yet".
 - Service day: 3 AM to 3 AM Eastern, so a 1 AM bus counts on the evening it belongs to.
 - Section 5: the existing Transit Trouble days (`dale_trouble_days`, rush groups) for yesterday, routes 163, 164,
-  165, 165T and 166 (166 from #428 on). "Buses checked" is its measured-bus count (one vehicle on several trips
-  counts once per group), not a trip count.
+  165, 165T and 166 (166 from #428 on). Transit Trouble counts each bus once per group (route, direction, day type) and
+  per rush or other hours, so one bus that runs both ways, or in and out of rush hour, counts more than once. The page
+  therefore says "Bus runs checked" with the note "A bus counts once for each direction, in rush hour and in other
+  hours", never "buses", and adds the 5+ and 10+ minute counts the same way. A distinct-bus count per route would
+  need Transit Trouble to keep a new private set and is not in this plan.
 - Section 6: the newest ghost rollup in R2 (`rollups/v1/<date>.json`) from #428, which is always a finished day.
 - Section 7: busiest day and most miles from the stats day rows below; worst delay from Transit Trouble running
   totals, shown with Transit Trouble's start date.
@@ -44,11 +49,17 @@ says "Not available yet", never a guess. English and Spanish, 12-hour times, Eas
 - In memory per poll; saved to Durable Object storage key `stats-v1` at most every 5 minutes (about 290 writes a
   day), only through `reserveSpareWrites`, so stats never take writes from raw history (D84). If refused, the next
   save carries the totals.
-- Gaps are shown, not hidden: the checkpoint records the time of the last answer it includes. On restart, if that
-  time is more than 2 minutes before the first new answer (a restart, a refused save, or a polling gap), the day is
-  marked incomplete with the missing span, and the page says "Partial day: missing 3:10 to 3:45 PM" next to the
+- Gaps are shown, not hidden: the Worker polls about every 30 seconds, so a gap is any stretch of more than 2 minutes
+  (about four missed polls) with no counted answer. The same rule applies while running (two answers more than
+  2 minutes apart), after a restart (the checkpoint's last answer time to the first new answer, which also covers a
+  refused save), at the start of a day (3 AM to the first answer) and at its end (last answer to 3 AM). The day is
+  then marked incomplete with the missing span, and the page says "Partial day: missing 3:10 to 3:45 PM" next to the
   hourly chart, miles and that day's records. Partial days never set the busiest-day or most-miles record. Replaying
   archived answers to fill gaps is not in this plan.
+- Miles across a restart: the last fix of each bus is kept only in memory, never saved, so no locations are stored.
+  After a restart each bus's first fix starts a new segment, and the distance it covered between its last fix before
+  the restart and its first fix after is not counted. A restart under 2 minutes loses at most one reading per bus
+  (miles are already labeled "about"); a longer one also marks the day partial, so that day cannot set a record.
 - Distinct counts: the current hour and the whole service day each keep a private set of vehicle IDs (in storage
   only, never in the endpoint), so the hourly and daily totals both count each bus once. About 3,000 IDs a day;
   both sets are cleared when the hour or day ends. Past hours keep only a number. Each finished service day becomes one small row (date, peak, peak time, miles, distinct buses per region)
