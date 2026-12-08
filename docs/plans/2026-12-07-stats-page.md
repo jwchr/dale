@@ -46,8 +46,11 @@ says "Not available yet", never a guess. English and Spanish, 12-hour times, Eas
   under 70 mph; anything else starts a new segment. Credited to the region of the newer fix.
 - Regions: All NJ Transit is every reporting bus (some are in New York). North Jersey is Bergen, Essex, Hudson,
   Morris, Passaic, Sussex, Union and Warren counties. Counties come from US Census cartographic boundary polygons
-  (public domain), simplified and committed as a small static file. Until that file is added (download needs Jeff's
-  OK), North Jersey and Bergen are returned as null, never 0, and their tiles say "Not available yet". Each fix is
+  (public domain), simplified and committed as a small static file (the 2024 1:20M county file; Jeff OK'd the download
+  Dec 8). It ships in the same release as the stats code, so no counted answer is ever left without a county and no
+  day's regional totals can start partway through it (a later boundary update only moves answers between counties,
+  it never leaves some uncounted). If the file is ever
+  missing, North Jersey and Bergen are returned as null, never 0, and their tiles say "Not available yet". Each fix is
   checked against a county's bounding box before the polygon test, so the per-poll cost stays small (about 2,500
   fixes, 8 counties); the Worker runs on Workers Paid (D85) with its default 30-second CPU limit per request.
 - Service day: 3 AM to 3 AM Eastern, so a 1 AM bus counts on the evening it belongs to. This applies only to the
@@ -144,7 +147,9 @@ says "Not available yet", never a guess. English and Spanish, 12-hour times, Eas
   The rollover is part of the answer that crosses 3 AM, so the finished day's pending row is saved in the same put as
   that answer; if that put fails, neither happens and the next answer tries again. If the Worker restarts after 3 AM
   before any answer of the new day is counted, the loaded checkpoint still holds the old day, and the first answer
-  counted rolls it over (its tail after the last answer is a gap only if it is over 2 minutes). The finished day joins
+  counted rolls it over. The checkpoint keeps the time of the last answer before the restart, so the same whole-gap
+  rule applies: the full stretch from that answer to the first answer after the restart is tested against 2 minutes
+  before clipping (2:59:00 to 3:01:30 AM marks both days). The finished day joins
   any pending rows already in the checkpoint (one per day, never replacing another day's row). `ON CONFLICT DO
   NOTHING` keeps a retried insert from counting a day twice.
 
