@@ -20,9 +20,10 @@ export function Stats({ api, lang, now }: { api: string; lang: Lang; now: number
       try {
         const result = await fetch(api + STATS_PATH, { signal: ctrl.signal });
         const body = result.ok ? parseStats(await result.json()) : null;
-        if (!stop) setResponse(result.status === 404 ? { statsVersion: 1, state: 'off' } : body ?? null);
+        // A failed refresh keeps the last good numbers; the source-age warning shows once they are old.
+        if (!stop) setResponse(prev => result.status === 404 ? { statsVersion: 1, state: 'off' } : body ?? prev ?? null);
       } catch {
-        if (!stop) setResponse(null);
+        if (!stop) setResponse(prev => prev ?? null);
       } finally {
         clearTimeout(deadline);
         if (!stop) refresh = setTimeout(load, REFRESH_MS);
@@ -133,7 +134,7 @@ export function Stats({ api, lang, now }: { api: string; lang: Lang; now: number
           {comparison !== null && comparison >= 0.05 && <p className="sm-fun">{key === 'nj' ? s.moon(n(comparison)) : s.earth(n(comparison))}</p>}</div>;
       })}</div>
       <p className="small muted">{s.milesNote}</p>
-      {data.milesRestartAt !== null && <p className="small muted">{s.milesRestart(formatTime12(data.milesRestartAt, STATS_ZONE))}</p>}
+      {data.milesRestartAt !== null && <p className="small muted">{s.milesRestart(time(data.milesRestartAt))}</p>}
       {gps}
     </section>
 

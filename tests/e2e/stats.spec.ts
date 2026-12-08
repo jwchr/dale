@@ -87,7 +87,7 @@ for (const lang of ['en', 'es'] as const) test(`shows the Miles restart note onl
   await page.setViewportSize({ width: 390, height: 820 });
   const { toggle, stats } = await settings(page, lang, { ...statsSample(), milesRestartAt: SAMPLE_AT });
   await toggle.click();
-  const text = lang === 'en' ? 'Miles leave out a restart at 2:14 PM' : 'Las millas no incluyen un reinicio a las 2:14 PM';
+  const text = lang === 'en' ? 'Miles leave out a restart at 2:14 PM' : 'Las millas no incluyen un reinicio a las 2:14 p.m.';
   const miles = stats.locator('section').filter({ has: page.getByRole('heading', { name: strings[lang].stats.milesTitle }) });
   await expect(miles.getByText(text, { exact: true })).toBeVisible();
   await expect(stats.getByText(text, { exact: true })).toHaveCount(1);
@@ -124,6 +124,22 @@ test('rejects an invalid response rather than showing a bad number', async ({ pa
   await toggle.click();
   await expect(stats.getByRole('status')).toHaveText('Aún no disponible');
   await expect(stats.locator('.sm-tile')).toHaveCount(0);
+});
+
+test('a failed refresh keeps the last good numbers on screen', async ({ page }) => {
+  await page.clock.install();
+  const { toggle, stats, reads } = await settings(page, 'en', statsSample());
+  await page.unroute(API + '/v1/stats');
+  let served = 0;
+  await page.route(API + '/v1/stats', route => served++ === 0 ? route.fulfill({ json: statsSample() }) : route.abort('failed'));
+  await toggle.click();
+  await expect(stats.locator('.sm-tile').first()).toBeVisible();
+  const before = await stats.locator('.sm-tile').count();
+  await page.clock.runFor(61_000);
+  await expect.poll(() => served).toBeGreaterThanOrEqual(2);
+  await expect(stats.locator('.sm-tile')).toHaveCount(before);
+  await expect(stats.getByText('Not available yet', { exact: true })).toHaveCount(0);
+  expect(reads()).toBe(0);
 });
 
 test('marks a stale source and leaves missing county totals unavailable', async ({ page }) => {
