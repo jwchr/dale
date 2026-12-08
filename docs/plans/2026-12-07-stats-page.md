@@ -79,8 +79,14 @@ says "Not available yet", never a guess. English and Spanish, 12-hour times, Eas
   never holds a counted answer that is not saved, and a restart loses nothing that was counted. One save per poll is
   about 2,880 puts a day; each reservation also writes its own counter row, so about 5,760 rows written a day, far
   inside the 50 million rows a month that Workers Paid includes for SQLite-backed Durable Objects (Cloudflare
-  Durable Objects pricing page). If raw history collection is turned off, `reserveSpareWrites` refuses every
-  reservation, so nothing is counted and those hours show as gaps.
+  Durable Objects pricing page). Against Dale's own budget of 1,000,000 writes a UTC day (D84), stats reserve about
+  2,880 units a day: on Dec 8, 2026 at 5:31 AM ET `/v1/status` showed 53,461 of 1,000,000 used, and
+  `reserveSpareWrites` always leaves 30 writes for every 30-second poll left in the day for collection and raw saving,
+  so stats are refused only near the cap, where those answers become gaps. If raw history collection is turned off,
+  `reserveSpareWrites` refuses every reservation, so nothing is counted and those hours show as gaps.
+- Older answers are ignored: an answer received at or before the saved `sourceAt` (a retried poll, a duplicate or a
+  clock step back) is not counted and changes nothing, so it cannot double count, shorten a gap or add a backward
+  miles segment.
 - Checkpoint size: the stats code lives in the BusFeed Durable Object, which is SQLite-backed
   (`new_sqlite_classes: ["BusFeed"]` in worker/wrangler.jsonc), where one key plus value may be up to 8 MB (the
   128 KiB limit applies only to the older KV-backed Durable Objects). The checkpoint holds the public totals, pending
@@ -91,7 +97,9 @@ says "Not available yet", never a guess. English and Spanish, 12-hour times, Eas
   checkpoint are separate operations, so neither can use the other's reservation.
 - Gaps are shown, not hidden: the Worker polls about every 30 seconds, so a gap is any stretch of more than 2 minutes
   (about four missed polls) with no counted answer: two counted answers more than 2 minutes apart, 3 AM to the day's
-  first answer, or its last answer to 3 AM. The day is then marked incomplete with the missing span, and the page says
+  first answer, or its last answer to 3 AM. Every span is clipped to its own service day, so a gap across 3 AM is
+  split into the old day's tail and the new day's start. The day is then marked incomplete with the missing span,
+  and the page says
   "Partial day: missing 3:10 to 3:45 PM" next to the hourly chart, miles and that day's records. Partial days never
   set the busiest-day or most-miles record. Replaying archived answers to fill gaps is not in this plan.
 - Sections 1 to 4 all come from counted answers: "On the road now" is the newest counted answer, so it and the day
@@ -100,10 +108,13 @@ says "Not available yet", never a guess. English and Spanish, 12-hour times, Eas
   is no replay from R2 and no catch-up.
 - Miles across a restart: the last fix of each bus is kept only in memory, never saved, so no locations are stored.
   After a restart the first fix of each bus starts a new segment, so the miles between the last answer before the
-  restart and the first after it are not counted. The day of the first answer counted after the restart is therefore
-  marked partial, with the missing span from the last answer in the checkpoint to that first answer, so it cannot set
-  a record; this holds even when that span is under 2 minutes. Restarts come from Worker deploys (which need Jeff's
-  OK) and from Cloudflare moving or resetting the Durable Object; if partial days from restarts turn out to be common,
+  restart and the first after it are not counted. Counts and distinct sets are restored exactly, so only miles are
+  affected: when that span is 2 minutes or less, the day of the first answer counted after the restart gets
+  `milesPartial = 1` and a note on Miles only ("Miles leave out a restart at 2:14 PM"), with no gap notice; it cannot
+  set the most-miles record but can still set the busiest-day record. A longer span is a normal gap (above). The
+  restart mark goes into the same copy as that first answer, so it is cleared only when that put succeeds; a refused
+  or failed first put leaves it for the next answer. Restarts come from Worker deploys (which need Jeff's
+  OK) and from Cloudflare moving or resetting the Durable Object; if miles notes from restarts turn out to be common,
   saving the last fixes is a separate decision.
 - Distinct counts: each region (All NJ Transit, North Jersey, Bergen, your lines) keeps its own private set of
   vehicle IDs for the current hour and for the whole service day (in the checkpoint only, never in the endpoint), so
@@ -111,9 +122,11 @@ says "Not available yet", never a guess. English and Spanish, 12-hour times, Eas
   bucket changes and the day set at 3 AM. Past hours keep only a number. No locations are stored by the stats code.
 - Day rows: each finished service day becomes one row in SQLite
   `dale_stats_days(day TEXT PRIMARY KEY, body TEXT NOT NULL) WITHOUT ROWID`, kept forever. `body` is JSON:
-  `{date, partial, regions: {nj, north, bergen, lines}}`, where each region is `{peak, peakAt, miles, distinct}` or
-  null when that region has no polygons yet; `partial` is 1 when the day had a gap. Busiest day is the highest
-  `regions.nj.distinct` and most miles the highest `regions.nj.miles`, both only over rows with `partial = 0`.
+  `{date, partial, milesPartial, regions: {nj, north, bergen, lines}}`, where each region is
+  `{peak, peakAt, miles, distinct}` or null when that region has no polygons yet; `partial` is 1 when the day had a
+  gap and `milesPartial` is 1 when a short restart broke the miles. Busiest day is the highest `regions.nj.distinct`
+  over rows with `partial = 0`; most miles is the highest `regions.nj.miles` over rows with `partial = 0` and
+  `milesPartial = 0`.
 - Finished-day row: when a day ends, its totals (a few numbers, no IDs) become a pending row kept in memory and in
   the `stats-v1` checkpoint. Every save retries pending rows in one transaction (`ON CONFLICT DO NOTHING`, so a
   retry after a crash cannot double count) and drops them only after the insert commits. A refused or failed
@@ -158,7 +171,9 @@ days, region assignment with a fixture polygon, rail and 0,0 rows skipped. Endpo
 CORS like `/v1/status`, a refused reservation or failed put leaves the totals exactly as before that answer (counts,
 miles, distinct sets, last fixes and "On the road now") and its time shows as a gap, an answer after a refused one is
 counted normally, a restart loads exactly the counted totals (same totals as an uninterrupted run up to the last
-counted answer), the day of the first answer after a restart is partial even when the restart took under 2 minutes, a
+counted answer), a restart of 2 minutes or less sets only `milesPartial` (no gap notice, busiest day still eligible),
+a longer one is a gap, a refused or failed first put after a restart keeps the restart mark for the next answer, an
+answer at or before the saved `sourceAt` changes nothing, a gap across 3 AM is split between the two days, a
 restart across 3 AM rolls the old day over on the first new answer and keeps it as one row beside an earlier pending
 row, the pending row is saved in the same put as the answer that crossed 3 AM, a retried insert does not double
 count, a bus seen in two hours counts once for the day. UI: e2e on Pixel 7 in English and Spanish, "not turned on"
