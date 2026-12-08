@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { statsSample } from '../helpers/stats';
+import { SAMPLE_AT, statsSample } from '../helpers/stats';
 import { strings, type Lang } from '../../src/ui/i18n';
 
 const API = 'https://dale-live.test.workers.dev';
@@ -9,6 +9,7 @@ async function settings(page: Page, lang: Lang, body: unknown, pinned = '2026-12
   const t = strings[lang];
   await page.addInitScript(lang => localStorage.setItem('arriba.settings.v1', JSON.stringify({ skin: 'household', lang, theme: 'light' })), lang);
   let statsReads = 0;
+  await page.route('**/*', route => new URL(route.request().url()).hostname === 'localhost' ? route.continue() : route.abort());
   await page.route(API + '/**', route => route.abort('failed'));
   await page.route(API + '/v1/stats', route => { statsReads++; return route.fulfill({ json: body }); });
   await page.goto(`/?printed=1&now=${pinned}`);
@@ -80,6 +81,23 @@ for (const lang of ['en', 'es'] as const) test(`shows live-shaped stats and sour
   for (const tile of await stats.locator('.sm-pair > div').all())
     await expect.poll(() => tile.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   await stats.screenshot({ path: testInfo.outputPath(`stats-${lang}-390-large.png`), animations: 'disabled' });
+});
+
+for (const lang of ['en', 'es'] as const) test(`shows the Miles restart note only in Miles in ${lang} at 390 px`, async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 820 });
+  const { toggle, stats } = await settings(page, lang, { ...statsSample(), milesRestartAt: SAMPLE_AT });
+  await toggle.click();
+  const text = lang === 'en' ? 'Miles leave out a restart at 2:14 PM' : 'Las millas no incluyen un reinicio a las 2:14 PM';
+  const miles = stats.locator('section').filter({ has: page.getByRole('heading', { name: strings[lang].stats.milesTitle }) });
+  await expect(miles.getByText(text, { exact: true })).toBeVisible();
+  await expect(stats.getByText(text, { exact: true })).toHaveCount(1);
+  await expect(stats).not.toContainText(lang === 'en' ? 'Partial day' : 'Día parcial');
+  await expect.poll(() => miles.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await miles.screenshot({ path: testInfo.outputPath(`stats-restart-${lang}-390.png`), animations: 'disabled' });
+  await page.addStyleTag({ content: 'html { font-size: 200%; }' });
+  await expect(miles.getByText(text, { exact: true })).toBeVisible();
+  await expect.poll(() => miles.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await miles.screenshot({ path: testInfo.outputPath(`stats-restart-${lang}-390-large.png`), animations: 'disabled' });
 });
 
 test('opens and closes from the keyboard, including the off state', async ({ page }) => {

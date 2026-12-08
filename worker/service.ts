@@ -602,9 +602,10 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       // D84: BUSDV2 (every bus stop's departure board, bus and light rail vehicle locations) is its own
       // NJ Transit API with its own 40,000 a day; it shares only the raw archive's guards.
       const busDvDue = rawOpen && this.env.BUSDV_RAW === 'enabled';
+      let statsAnswer: { bytes: Uint8Array; at: number } | undefined;
       const busDvState = busDvDue ? this.saved.busDv ??= newBusDvState() : undefined;
       const busDv = busDvState && new BusDvArchive(busDvState, this.env, fetchImpl, clock, undefined, !!this.ghostBoard,
-        (bytes, at) => this.stats?.addVehicleAnswer(bytes, at));
+        (bytes, at) => { statsAnswer = { bytes, at }; });
       if (busDvState) {
         // Position polls and the extra PABT board can continue while the rotation is stalled.
         const sweepStart = busDvState.boardSweepAt ?? busDvState.boardRotationAt ?? busDvState.lastPollAt;
@@ -790,7 +791,8 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       // when this save also carries the raw capture and coverage outcome.
       if (this.saved.busDv?.boardPendingAt === now) delete this.saved.busDv.boardPendingAt;
       await this.ctx.storage.put('state-v1', this.saved);
-      if (busDv) await this.stats?.save(clock());
+      if (statsAnswer) await this.stats?.addVehicleAnswer(statsAnswer.bytes, statsAnswer.at, clock())
+        .catch(() => { /* Derived stats cannot interrupt raw collection. */ });
       return polled;
     }
     async fetch(request: Request): Promise<Response> {

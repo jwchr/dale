@@ -59,7 +59,8 @@ it('uses a 3 AM boundary and records whole-day distinct counts, peak and miles i
   expect(tally.snapshot(start + 60_000)).toMatchObject({ serviceDay: '2026-12-07', since: '2026-12-06' });
   const totals = { peak: 2, peakAt: start, miles: 0, distinct: 3 };
   // The tally started mid-day, so the missing first part of the day makes it partial.
-  expect(tally.finishedDays()).toEqual([{ date: '2026-12-06', partial: true, regions: { nj: totals, north: totals, bergen: totals, lines: totals } }]);
+  expect(tally.finishedDays()).toEqual([{ date: '2026-12-06', partial: true, milesPartial: false,
+    regions: { nj: totals, north: totals, bergen: totals, lines: totals } }]);
 });
 
 it('leaves spring’s skipped 2 AM hour unobserved and rolls at the first 3 AM', () => {
@@ -186,4 +187,55 @@ it('restores missing-GPS gaps and the partial flag, and refuses a saved day with
   const parsed = JSON.parse(saved);
   delete parsed.pending[0].partial;
   expect(createStatsTally({ now: at('04:00:00') }).restore(JSON.stringify(parsed))).toBe(false);
+});
+
+it.each([STATS_GAP_MS, STATS_GAP_MS + 1])('distinguishes a %s ms restart from missing GPS for the finished day', span => {
+  const start = at('03:00:00');
+  const end = Date.parse('2026-12-08T03:00:00-05:00');
+  const first = createStatsTally({ now: start }), resumed = createStatsTally({ now: start + span });
+  const answer = giveAnswer([bus('1')]);
+  first.addVehicleAnswer(answer, start);
+  expect(resumed.restore(first.serialize())).toBe(true);
+  resumed.addVehicleAnswer(answer, start + span);
+  const short = span === STATS_GAP_MS;
+  expect(resumed.snapshot(start + span)).toMatchObject({ milesRestartAt: short ? start + span : null,
+    gaps: short ? [] : [{ from: start, to: start + span }], regions: { nj: { now: 1, miles: 0 } } });
+  for (let t = start + span + STATS_GAP_MS; t < end; t += STATS_GAP_MS) resumed.addVehicleAnswer(answer, t);
+  resumed.addVehicleAnswer(answer, end);
+  expect(resumed.finishedDays()).toMatchObject([{ date: '2026-12-07', partial: !short, milesPartial: short }]);
+  expect(resumed.snapshot(end)).toMatchObject({ milesRestartAt: null, gaps: [] });
+});
+
+it('clips a long restart across 3 AM to each day and keeps an earlier legacy pending row', () => {
+  const start = at('03:00:00');
+  const boundary = Date.parse('2026-12-08T03:00:00-05:00');
+  const first = createStatsTally({ now: start }), resumed = createStatsTally({ now: boundary + 180_000 });
+  const answer = giveAnswer([bus('1')]);
+  first.addVehicleAnswer(answer, start - 30_000);
+  for (let t = start; t < boundary - 120_000; t += STATS_GAP_MS) first.addVehicleAnswer(answer, t);
+  const last = boundary - 180_000;
+  first.addVehicleAnswer(answer, last);
+  expect(first.snapshot(last).gaps).toEqual([]);
+  const legacy = JSON.parse(first.serialize());
+  delete legacy.public.milesRestartAt;
+  delete legacy.pending[0].milesPartial;
+  expect(resumed.restore(JSON.stringify(legacy))).toBe(true);
+  resumed.addVehicleAnswer(answer, boundary + 180_000);
+  expect(resumed.finishedDays()).toMatchObject([
+    { date: '2026-12-06', partial: true, milesPartial: false },
+    { date: '2026-12-07', partial: true, milesPartial: false },
+  ]);
+  expect(resumed.snapshot(boundary + 180_000)).toMatchObject({ serviceDay: '2026-12-08', milesRestartAt: null,
+    gaps: [{ from: boundary, to: boundary + 180_000 }] });
+});
+
+it('marks a short restart across 3 AM only on the new service day', () => {
+  const atBoundary = at('03:00:00'), start = atBoundary - 30_000, next = atBoundary + 30_000;
+  const first = createStatsTally({ now: start }), resumed = createStatsTally({ now: next });
+  const answer = giveAnswer([bus('1')]);
+  first.addVehicleAnswer(answer, start);
+  expect(resumed.restore(first.serialize())).toBe(true);
+  resumed.addVehicleAnswer(answer, next);
+  expect(resumed.finishedDays()).toMatchObject([{ date: '2026-12-06', milesPartial: false }]);
+  expect(resumed.snapshot(next)).toMatchObject({ serviceDay: '2026-12-07', gaps: [], milesRestartAt: next });
 });

@@ -10,7 +10,7 @@ import { NJ_COUNTIES } from './nj-counties';
 import { readGhostRuns, readGhostSkippedDays } from './transit-trouble';
 import { METHOD_VERSION, parseTroubleDay, parseTroubleSummary } from './transit-trouble-summary';
 
-const KEY = 'stats-v1', SAVE_MS = 300_000, CACHE_MS = 60_000, GHOST_CACHE_MS = 900_000, KEEP_WRITES = 2500;
+const KEY = 'stats-v1', CACHE_MS = 60_000, GHOST_CACHE_MS = 900_000, KEEP_WRITES = 2500;
 export const STATS_OFF = { statsVersion: 1, state: 'off' } as const;
 type Storage = HistoryStorage & { get<T>(key: string): Promise<T | undefined>; put(key: string, value: unknown): Promise<void> };
 type Budget = Pick<HistoryJournal, 'reserveSpareWrites' | 'reserveReadWrites'>;
@@ -46,8 +46,9 @@ const attempt = <T>(read: () => T): T | null => {
 
 /** The day with the largest New Jersey value, from complete days only: a partial day's totals are lower bounds. */
 function bestCompleteDay(storage: HistoryStorage, field: 'distinct' | 'miles') {
+  const completeMiles = field === 'miles' ? " AND COALESCE(json_extract(body, '$.milesPartial'), 0) = 0" : '';
   const row = storage.sql.exec(`SELECT day, json_extract(body, '$.regions.nj.${field}') AS value FROM dale_stats_days
-    WHERE json_extract(body, '$.partial') = 0 ORDER BY value DESC, day LIMIT 1`).toArray()[0];
+    WHERE json_extract(body, '$.partial') = 0${completeMiles} ORDER BY value DESC, day LIMIT 1`).toArray()[0];
   const value = row?.value;
   return isStatsDate(row?.day) && typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
     ? { date: row.day, value } : null;
@@ -80,8 +81,7 @@ function ghostCounts(days: GhostRollup[]) {
 }
 
 export class StatsStore {
-  private readonly tally: ReturnType<typeof createStatsTally>;
-  private savedAt = -Infinity;
+  private tally: ReturnType<typeof createStatsTally>;
   private saving?: Promise<void>;
   private dayTable = false;
   private cached?: { until: number; body: Promise<string> };
@@ -93,46 +93,45 @@ export class StatsStore {
 
   async restore(now: number) {
     const saved = await this.storage.get<{ at: number; tally: string }>(KEY);
-    if (saved && Number.isSafeInteger(saved.at) && saved.at <= now && this.tally.restore(saved.tally)) this.savedAt = saved.at;
+    if (saved && Number.isSafeInteger(saved.at) && saved.at <= now) this.tally.restore(saved.tally);
   }
 
-  addVehicleAnswer(bytes: Uint8Array, at: number) {
-    this.tally.addVehicleAnswer(bytes, at);
+  async addVehicleAnswer(bytes: Uint8Array, at: number, now = at) {
+    while (this.saving) await this.saving;
+    const next = this.tally.fork();
+    if (!next.addVehicleAnswer(bytes, at)) return;
+    this.saving = this.persist(next, now);
+    try { await this.saving; } finally { this.saving = undefined; }
   }
 
-  save(now: number): Promise<void> {
-    if (this.saving) return this.saving;
-    if (this.tally.snapshot(now).sourceAt === null) return Promise.resolve();
-    this.saving = this.persist(now).finally(() => { this.saving = undefined; });
-    return this.saving;
-  }
-
-  private async persist(now: number) {
-    // A crash after the insert and before checkpointing replays the same key. The first completed row wins.
+  private async persist(next: ReturnType<typeof createStatsTally>, now: number) {
+    // Retry previously saved rows. A new rollover row stays in this answer's checkpoint until the put succeeds.
     const days = this.tally.finishedDays();
     if (days.length) {
       try {
+        this.dayTable ||= this.storage.sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='dale_stats_days'").toArray().length > 0;
         if (!this.dayTable && this.budget.reserveSpareWrites(1, now, KEEP_WRITES)) {
           this.storage.sql.exec('CREATE TABLE IF NOT EXISTS dale_stats_days(day TEXT PRIMARY KEY, body TEXT NOT NULL) WITHOUT ROWID');
           this.dayTable = true;
         }
         if (this.dayTable && this.budget.reserveSpareWrites(days.length, now, KEEP_WRITES)) {
+          // A crash before the next checkpoint can replay an inserted row. Its original body wins.
           this.storage.transactionSync(() => {
             for (const day of days) this.storage.sql.exec('INSERT INTO dale_stats_days(day,body) VALUES(?,?) ON CONFLICT(day) DO NOTHING',
               day.date, JSON.stringify(day));
           });
-          this.tally.markFinishedThrough(days[days.length - 1]!.date);
+          const through = days[days.length - 1]!.date;
+          this.tally.markFinishedThrough(through);
+          next.markFinishedThrough(through);
         }
       } catch { /* Pending finished days remain in memory for retry. */ }
     }
-    if (now - this.savedAt < SAVE_MS) return;
     try {
       if (this.budget.reserveSpareWrites(1, now, KEEP_WRITES)) {
-        // Throttle issued writes too, including one whose acknowledgement was lost.
-        this.savedAt = now;
-        await this.storage.put(KEY, { at: now, tally: this.tally.serialize() });
+        await this.storage.put(KEY, { at: now, tally: next.serialize() });
+        this.tally = next;
       }
-    } catch { /* The next checkpoint still includes the in-memory totals. */ }
+    } catch { /* The next answer uses the last saved totals and fixes. */ }
   }
 
   async body(now: number) {

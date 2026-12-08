@@ -14,7 +14,7 @@ export function statsSample(): AvailableStats {
   const line: LineStats = { now: 5, firstSeenAt: SAMPLE_AT - 6 * 3600_000, lastSeenAt: SAMPLE_AT };
   const counts = { runsChecked: 10, late5: 4, late10: 1 };
   return {
-    statsVersion: 1, generatedAt: STATS_NOW, sourceAt: SAMPLE_AT, serviceDay: '2026-12-07', since: '2026-12-01', gaps: [],
+    statsVersion: 1, generatedAt: STATS_NOW, sourceAt: SAMPLE_AT, serviceDay: '2026-12-07', since: '2026-12-01', gaps: [], milesRestartAt: null,
     regions: { nj: region(630, 131_400), north: region(200, 48_700), bergen: region(90, 13_000), lines: region(20, 6700) },
     lines: { '163': line, '164': line, '165': line, '166': line },
     yesterday: { date: '2026-12-06', partial: false, routes: {

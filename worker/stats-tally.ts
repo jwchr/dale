@@ -11,7 +11,7 @@ const byKey = <K extends string, V>(keys: readonly K[], make: (key: K) => V) =>
 type Fix = NonNullable<ReturnType<typeof locationFix>> & { at: number };
 type FinishedRegion = { peak: number; peakAt: number | null; miles: number; distinct: number };
 /** `partial` means some of the day had no bus GPS answer, so its totals are lower bounds. */
-export type StatsDay = { date: string; partial: boolean; regions: Record<StatsRegion, FinishedRegion | null> };
+export type StatsDay = { date: string; partial: boolean; milesPartial: boolean; regions: Record<StatsRegion, FinishedRegion | null> };
 
 /** Adds a missing stretch, merging touching ones; past the cap, the two closest merge (overstating, never hiding, missing time). */
 export function addGap(gaps: StatsGap[], gap: StatsGap) {
@@ -33,20 +33,40 @@ function newRegion() {
 const isRoute = (value: string): value is StatsRoute => STATS_ROUTES.some(route => route === value);
 const ids = (value: unknown): value is string[] => Array.isArray(value) && value.every(id => typeof id === 'string');
 const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+const newLines = () => byKey<StatsRoute, LineStats>(STATS_ROUTES, () => ({ now: 0, firstSeenAt: null, lastSeenAt: null }));
+
+type TallyState = {
+  day: string; bucket: number; since: string | null; sourceAt: number | null; milesRestartAt: number | null;
+  restartPending: boolean; regions: Record<StatsRegion, ReturnType<typeof newRegion> | null>;
+  lines: ReturnType<typeof newLines>; pending: StatsDay[]; gaps: StatsGap[]; fixes: Map<string, Fix>;
+};
+type StatsTally = {
+  snapshot(now: number): StatsSnapshot;
+  addVehicleAnswer(bytes: Uint8Array, at: number): boolean;
+  serialize(): string;
+  restore(json: unknown): boolean;
+  fork(): StatsTally;
+  finishedDays(): StatsDay[];
+  markFinishedThrough(date: string): void;
+};
 
 export function createStatsTally({ counties, now }: { counties?: CountyShapes; now: number }) {
-  const countyAt = counties && compileCountyShapes(counties);
+  return createTally(now, counties && compileCountyShapes(counties));
+}
+
+function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShapes>, initial?: TallyState): StatsTally {
   const enabled = (key: StatsRegion) => key === 'nj' || key === 'lines' || !!countyAt;
   const newRegions = () => byKey(STATS_REGIONS, key => enabled(key) ? newRegion() : null);
-  const newLines = () => byKey<StatsRoute, LineStats>(STATS_ROUTES, () => ({ now: 0, firstSeenAt: null, lastSeenAt: null }));
-  let { day, bucket } = statsClock(now);
-  let since: string | null = null, sourceAt: number | null = null;
-  let regions = newRegions(), lines = newLines(), pending: StatsDay[] = [], gaps: StatsGap[] = [];
+  const state: TallyState = initial ?? {
+    ...statsClock(now), since: null, sourceAt: null, milesRestartAt: null, restartPending: false,
+    regions: newRegions(), lines: newLines(), pending: [], gaps: [], fixes: new Map(),
+  };
+  let { day, bucket, since, sourceAt, milesRestartAt, restartPending, regions, lines, pending, gaps } = state;
   // Positions are ephemeral. A restart intentionally breaks the mileage segment.
-  const fixes = new Map<string, Fix>();
+  const { fixes } = state;
 
   function snapshot(now: number): StatsSnapshot {
-    return { statsVersion: 1, generatedAt: now, sourceAt, serviceDay: day, since, gaps: gaps.map(gap => ({ ...gap })),
+    return { statsVersion: 1, generatedAt: now, sourceAt, serviceDay: day, since, milesRestartAt, gaps: gaps.map(gap => ({ ...gap })),
       regions: byKey(STATS_REGIONS, key => {
         const region = regions[key];
         if (!region) return null;
@@ -66,12 +86,12 @@ export function createStatsTally({ counties, now }: { counties?: CountyShapes; n
         // The previous day ends at the next 3 AM; a late last answer leaves its tail missing.
         const end = statsDayStart(statsDate(addDays(day.replaceAll('-', ''), 1)));
         if (end - sourceAt > STATS_GAP_MS) addGap(gaps, { from: sourceAt, to: end });
-        pending.push({ date: day, partial: gaps.length > 0, regions: byKey(STATS_REGIONS, key => {
+        pending.push({ date: day, partial: gaps.length > 0, milesPartial: milesRestartAt !== null, regions: byKey(STATS_REGIONS, key => {
           const r = regions[key];
           return r && { peak: r.peak.count, peakAt: r.peak.at, miles: Math.round(r.miles), distinct: r.dayIds.size };
         }) });
       }
-      regions = newRegions(); lines = newLines(); day = time.day; gaps = [];
+      regions = newRegions(); lines = newLines(); day = time.day; gaps = []; milesRestartAt = null;
       // Counting that starts after 3 AM (first answer ever, or after an outage across midnight) misses the start.
       const start = statsDayStart(day);
       if (at - start > STATS_GAP_MS) addGap(gaps, { from: start, to: at });
@@ -81,6 +101,8 @@ export function createStatsTally({ counties, now }: { counties?: CountyShapes; n
     if (time.day === day && sourceAt !== null && bucket !== time.bucket) {
       for (const region of Object.values(regions)) region?.hourIds.clear();
     }
+    if (restartPending && sourceAt !== null && at - sourceAt <= STATS_GAP_MS) milesRestartAt = at;
+    restartPending = false;
     sourceAt = at; bucket = time.bucket; since ??= day;
     for (const region of Object.values(regions)) if (region) region.now = 0;
     for (const line of Object.values(lines)) line.now = 0;
@@ -141,6 +163,7 @@ export function createStatsTally({ counties, now }: { counties?: CountyShapes; n
       const days: StatsDay[] = [];
       for (const row of saved.pending) {
         if (!isStatsDate(row?.date) || row.date >= data.serviceDay || !row.regions || typeof row.partial !== 'boolean') return false;
+        if (row.milesPartial !== undefined && typeof row.milesPartial !== 'boolean') return false;
         const totals = byKey(STATS_REGIONS, key => {
           const r = row.regions[key];
           if (r === null) return null;
@@ -148,14 +171,18 @@ export function createStatsTally({ counties, now }: { counties?: CountyShapes; n
             || (r.peakAt !== null && !isCount(r.peakAt))) throw new Error('Invalid stats day');
           return { peak: r.peak, peakAt: r.peakAt, miles: r.miles, distinct: r.distinct };
         });
-        days.push({ date: row.date, partial: row.partial, regions: totals });
+        days.push({ date: row.date, partial: row.partial, milesPartial: row.milesPartial ?? false, regions: totals });
       }
       regions = restored; lines = data.lines; pending = days; gaps = data.gaps; fixes.clear();
       day = data.serviceDay; bucket = statsClock(data.sourceAt).bucket; sourceAt = data.sourceAt; since = data.since;
+      milesRestartAt = data.milesRestartAt; restartPending = true;
       return true;
     } catch { return false; }
   }
 
   return { addVehicleAnswer, snapshot, serialize, restore, finishedDays: () => structuredClone(pending),
+    fork: () => createTally(now, countyAt, structuredClone({
+      day, bucket, since, sourceAt, milesRestartAt, restartPending, regions, lines, pending, gaps, fixes,
+    })),
     markFinishedThrough: (date: string) => { pending = pending.filter(row => row.date > date); } };
 }

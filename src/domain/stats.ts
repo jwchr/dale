@@ -45,6 +45,8 @@ export interface StatsSnapshot {
   lines: Record<StatsRoute, LineStats>;
   /** Stretches of this service day with no bus GPS answer, oldest first. */
   gaps: StatsGap[];
+  /** First counted answer after the latest short restart in this service day. */
+  milesRestartAt: number | null;
   since: string | null;
 }
 interface DelayCounts { runsChecked: number; late5: number; late10: number }
@@ -114,7 +116,7 @@ const region = shape({ now: count, hourly: v => Array.isArray(v) && v.length ===
 const line = shape({ now: count, firstSeenAt: maybe(instant), lastSeenAt: maybe(instant) });
 const snapshot = { statsVersion: (v: unknown) => v === 1, generatedAt: instant, sourceAt: instant, serviceDay: isStatsDate,
   regions: shape({ nj: region, north: maybe(region), bergen: maybe(region), lines: region }),
-  lines: byKey(STATS_ROUTES, line), since: isStatsDate,
+  lines: byKey(STATS_ROUTES, line), since: isStatsDate, milesRestartAt: maybe(instant),
   gaps: (v: unknown) => Array.isArray(v) && v.length <= STATS_MAX_GAPS && Array.from(v).every(shape({ from: instant, to: instant })) };
 const delays = { runsChecked: count, late5: count, late10: count };
 const delayGroup = shape(delays);
@@ -133,10 +135,15 @@ const off = shape({ statsVersion: snapshot.statsVersion, state: v => v === 'off'
 
 export function parseStats(value: unknown): StatsResponse | undefined {
   if (off(value)) return value as StatsResponse;
+  // Older version-1 snapshots and checkpoints have no restart note.
+  if (value && typeof value === 'object' && !Array.isArray(value) && !Object.hasOwn(value, 'milesRestartAt')) {
+    value = { ...value, milesRestartAt: null };
+  }
   if (!available(value)) return;
   const data = value as AvailableStats;
   if (data.sourceAt > data.generatedAt || data.since > data.serviceDay || statsClock(data.sourceAt).day !== data.serviceDay) return;
   let after = statsDayStart(data.serviceDay);
+  if (data.milesRestartAt !== null && (data.milesRestartAt < after || data.milesRestartAt > data.sourceAt)) return;
   for (const gap of data.gaps) {
     if (gap.from < after || gap.to <= gap.from || gap.to > data.sourceAt) return;
     after = gap.to;

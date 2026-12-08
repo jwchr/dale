@@ -132,7 +132,9 @@ export function Stats({ api, lang, now }: { api: string; lang: Lang; now: number
         return <div key={key}><p className="sm-name">{s.regions[key]}</p><p className="sm-big">{value(miles, s.miles)}</p>
           {comparison !== null && comparison >= 0.05 && <p className="sm-fun">{key === 'nj' ? s.moon(n(comparison)) : s.earth(n(comparison))}</p>}</div>;
       })}</div>
-      <p className="small muted">{s.milesNote}</p>{gps}
+      <p className="small muted">{s.milesNote}</p>
+      {data.milesRestartAt !== null && <p className="small muted">{s.milesRestart(formatTime12(data.milesRestartAt, STATS_ZONE))}</p>}
+      {gps}
     </section>
 
     <section className="card sm-section">
