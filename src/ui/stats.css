@@ -39,12 +39,12 @@
 .sm-h3 { font-size: 1rem; margin: 14px 0 4px; }
 .sm-table { width: 100%; border-collapse: collapse; background: var(--surface); border-radius: 12px; overflow: hidden; }
 .sm-table th, .sm-table td { padding: 8px 10px; border-bottom: 1px solid var(--line); font-size: .9rem; }
-.sm-table th { text-align: left; font-weight: 500; }
+.sm-table th { text-align: left; font-weight: 500; overflow-wrap: anywhere; hyphens: auto; }
 .sm-table td { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
 .sm-table tr:last-child th, .sm-table tr:last-child td { border-bottom: none; }
 .sm-table tr.total th, .sm-table tr.total td { font-weight: 800; }
 .sm-often { display: flex; flex-direction: column; gap: 4px; background: var(--surface); border: 1px solid var(--line); border-left: 4px solid #c76a00; border-radius: 12px; padding: 10px 12px; margin-top: 6px; }
-.sm-switch .chip { padding: 8px; font-size: .92rem; }
+.sm-switch .chip { padding: 8px; font-size: .85rem; }
 .stats-toggles { display: flex; flex-wrap: wrap; gap: 8px; }
 .stats { min-width: 0; margin-top: 16px; font-size: 1rem; }
 .stats .sm-big { white-space: nowrap; }
@@ -54,6 +54,10 @@
 .stats .sm-pair > .sm-wide { grid-column: 1 / -1; }
 /* Keep the number and a wrapped unit close together at large text sizes. */
 .stats .sm-big { line-height: 1; }
+/* Big numbers grow with the text size but stop at 12% of the screen width, so "152,300" still fits its box at 200% text on a phone. */
+.stats .sm-big { font-size: min(2rem, 12vw); }
+/* Long words (Spanish "Aproximadamente" at large text) break instead of spilling out of their box. */
+.stats .sm-section p { overflow-wrap: break-word; hyphens: auto; }
 .stats .sm-big small { line-height: 1.15; }
 .stats .sm-section .sm-h3 { font-size: 1rem; margin: 14px 0 4px; }
 .stats .sm-age { overflow-wrap: anywhere; }

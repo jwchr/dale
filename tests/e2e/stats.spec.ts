@@ -13,6 +13,8 @@ async function settings(page: Page, lang: Lang, body: unknown, pinned = '2026-12
   await page.route(API + '/**', route => route.abort('failed'));
   await page.route(API + '/v1/stats', route => { statsReads++; return route.fulfill({ json: body }); });
   await page.goto(`/?printed=1&now=${pinned}`);
+  // Lay out with a wide font (Verdana on a Mac, DejaVu Sans on Linux CI), so a layout that only fits the narrow Mac font fails here too.
+  await page.addStyleTag({ content: "body { font-family: Verdana, 'DejaVu Sans', sans-serif !important; }" });
   await page.getByRole('button', { name: t.dash.tabs.household, exact: true }).click();
   const toggle = page.getByRole('button', { name: t.stats.open, exact: true });
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
