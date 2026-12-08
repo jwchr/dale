@@ -1,0 +1,61 @@
+# Plan: Stats page with real numbers
+
+Owner decision: Jeff, Dec 7, 2026, after seeing the Stats mock-up: "just get the version with the usable stats on my
+phone or online or wahtever", then picked "Real Stats page" and said "GET going sir" (D100).
+
+## What the rider sees
+A "See stats" button beside "See recorded data" in Settings → Data source opens the Stats section, laid out like the
+approved mock-up (`StatsMock.tsx`, not merged). Every number shows its source and age; a number Dale does not have
+says "Not available yet", never a guess. English and Spanish, 12-hour times, Eastern time.
+
+1. **On the road now**: buses reporting GPS in the last poll, for All NJ Transit, North Jersey, Bergen County and
+   your lines (163, 164, 165, 166).
+2. **Today by hour** (5 AM to now): distinct buses seen each clock hour, with a region switch and the busiest hour.
+3. **Miles today**: GPS miles driven by reporting buses, for All NJ Transit and North Jersey, with the mock's fun
+   comparisons and the note "Estimate from GPS readings about 30 seconds apart".
+4. **Today so far**: most buses reporting at once (with time), first and last bus seen on your lines.
+5. **Your lines yesterday**: per route, trips checked, 5+ and 10+ minutes late, worst delay, rush vs other share.
+6. **Ghost buses**: today's "No GPS detected" count and 7-day scheduled vs ran, from the ghost rollups (#428).
+7. **Records**: worst delay ever, busiest day, counting since the first stats day.
+
+## Where the numbers come from
+- Sections 1 to 4: the statewide NJ Transit `getVehicleLocations` (BUS) answer the Worker already polls about every
+  30 seconds for history. A new pure reducer (`worker/stats-tally.ts`) reads each answer's VehicleID, VehicleLat,
+  VehicleLong and VehicleRoute, the same fields `busDvCoverage` already counts. Rows with no fix, a 0,0 fix or a
+  non-numeric route on a non-numeric vehicle (rail) are skipped, as there.
+- Miles: distance between a vehicle's last two fixes, only when they are 10 seconds to 3 minutes apart and imply
+  under 70 mph; anything else starts a new segment. Credited to the region of the newer fix.
+- Regions: All NJ Transit is every reporting bus (some are in New York). North Jersey is Bergen, Essex, Hudson,
+  Morris, Passaic, Sussex, Union and Warren counties. Counties come from US Census cartographic boundary polygons
+  (public domain), simplified and committed as a small static file. Until that file is added (download needs Jeff's
+  OK), county tiles say "Not available yet".
+- Service day: 3 AM to 3 AM Eastern, so a 1 AM bus counts on the evening it belongs to.
+- Section 5: the existing Transit Trouble days (`dale_trouble_days`, rush groups) for yesterday. "Trips checked" is
+  its measured-bus count, not every scheduled trip.
+- Section 6: the ghost rollups in R2 (`rollups/v1/<date>.json`) from #428.
+- Section 7: worst delay from Transit Trouble running totals; busiest day from the stats day rows below.
+
+## Storage and limits
+- In memory per poll; saved to Durable Object storage key `stats-v1` at most every 5 minutes (about 290 writes a
+  day), only through `reserveSpareWrites`, so stats never take writes from raw history (D84). If refused, the next
+  save carries the totals; a restart loses at most 5 minutes.
+- The current hour keeps vehicle IDs (private, in storage only) so the count is distinct; past hours keep only a
+  number. Each finished service day becomes one small row (date, peak, peak time, miles, distinct buses per region)
+  in SQLite `dale_stats_days`, kept forever. No locations are stored by the stats code.
+
+## Endpoint and privacy
+New `GET /v1/stats`, same CORS and headers as `/v1/status`, cached about 60 seconds. It returns only totals and times:
+no vehicle IDs, positions, trip IDs or rider data. That makes these counts readable by anyone who finds the URL, like
+`/v1/transit-trouble` already is. They describe public buses, not riders. The alternative, an owner token in the
+browser, would put a secret on the phone, so it is not used. Going live needs a Worker deploy, which waits for
+Jeff's OK; until then the page says "Stats are not turned on yet".
+
+## Not in this plan
+The "Data and limits" mock-up (Cloudflare limits) is a separate decision for Jeff. Rail stats, maps and per-bus
+detail are not included.
+
+## Tests
+Reducer: distinct counts per hour, peak, miles with jump and speed caps, service-day rollover at 3 AM including DST
+days, region assignment with a fixture polygon, rail and 0,0 rows skipped. Endpoint: shape has no IDs or positions,
+CORS like `/v1/status`, write refusal keeps totals. UI: e2e on Pixel 7 in English and Spanish, "not turned on" and
+"not available yet" states, enlarged text, keyboard.
