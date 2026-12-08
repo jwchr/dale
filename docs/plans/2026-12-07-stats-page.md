@@ -15,7 +15,8 @@ says "Not available yet", never a guess. English and Spanish, 12-hour times, Eas
    has 24 hour buckets, 3 AM to 2 AM. The chart draws 5 AM up to the current hour, so after midnight it also shows
    12, 1 and 2 AM; buses seen 3 to 4:59 AM count in the day's totals but get no bar, and from 3 to 4:59 AM (before
    the new day's first bar) the chart says "Not available yet". The busiest hour is picked from the drawn bars. On the fall-back night both 1 AM hours are
-   one bar (each bus counted once across them); on the spring-forward night the 2 AM bar is empty.
+   one bar (each bus counted once across them); on the spring-forward night the 2 AM bar is empty. A note under
+   the chart says "Days run 3 AM to 3 AM" in English and Spanish.
 3. **Miles today**: GPS miles driven by reporting buses, for All NJ Transit and North Jersey, with the mock's fun
    comparisons and the note "Estimate from GPS readings about 30 seconds apart".
 4. **Today so far**: most buses reporting at once (with time), first and last bus seen on your lines (163 to 166,
@@ -47,7 +48,8 @@ says "Not available yet", never a guess. English and Spanish, 12-hour times, Eas
 - Regions: All NJ Transit is every reporting bus (some are in New York). North Jersey is Bergen, Essex, Hudson,
   Morris, Passaic, Sussex, Union and Warren counties. Counties come from US Census cartographic boundary polygons
   (public domain), simplified and committed as a small static file (the 2024 1:20M county file; Jeff OK'd the download
-  Dec 8). It ships in the same release as the stats code, so no counted answer is ever left without a county and no
+  Dec 8). At that scale a fix lands in the right county about 98% of the time in Bergen, 99% in Essex, 94% in
+  Passaic and 83% in Hudson (the Hudson waterfront is weakest); a finer file would need a new download OK. It ships in the same release as the stats code, so no counted answer is ever left without a county and no
   day's regional totals can start partway through it (a later boundary update only moves answers between counties,
   it never leaves some uncounted). If the file is ever
   missing, North Jersey and Bergen are returned as null, never 0, and their tiles say "Not available yet". Each fix is
@@ -58,7 +60,7 @@ says "Not available yet", never a guess. English and Spanish, 12-hour times, Eas
   sources already use and always show that date ("Data for Dec 6, 2026"), so the two day rules are never mixed in one
   number: Transit Trouble puts each stop reading in the Eastern calendar day it was observed (midnight to midnight),
   so a Friday trip seen at 12:35 AM Saturday is in Saturday's row; the ghost rollup keys each trip by its scheduled
-  date. Section 5 reads the day before the current 3 AM service day, the newest Transit Trouble day that is finished.
+  date. Section 5 reads the day before the current 3 AM service day.
   Its heading says "yesterday" only when that is the previous calendar date; from midnight to 3 AM it is two calendar
   days back, so the heading names the date instead ("Your lines on Sun, Dec 6").
 - Section 5: the existing Transit Trouble days (`dale_trouble_days`, rush groups) for that day, routes 163, 164,
