@@ -89,22 +89,31 @@ says "Not available yet", never a guess. English and Spanish, 12-hour times, Eas
   "Partial day: missing 3:10 to 3:45 PM" next to the hourly chart, miles and that day's records. Partial days never
   set the busiest-day or most-miles record. Apart from restarts (below), replaying archived answers to fill gaps is
   not in this plan; a poll that failed has no archived answer anyway.
+- Only archived answers are counted: day totals (hourly counts, miles, peaks, first and last answer, distinct sets)
+  take a BUS answer only once the raw archive has durably accepted the `busdv-poll` bundle holding it (the archive's
+  existing `onAccepted` hook in `worker/raw-archive.ts`, which the build attaches to that bundle in
+  `worker/busdv-archive.ts`), so everything counted is already in R2 and a restart can always recover it. An answer the
+  archive never accepts (raw saving off or paused, or an upload that failed) is never counted and falls under the gap
+  rule above. "On the road now" stays live from the newest answer, since it is not part of any day total.
 - Restarts: answers counted after the last successful save are lost with the memory, so after a restart, before it
-  counts its first new answer, the Worker replays the statewide bus answers the raw archive already saved in R2
-  (`raw/v1/<UTC date>/busdv-getVehicleLocations/`, keys in receive-time order) from just after the checkpoint's last
-  answer time up to that first new answer, with the bounded list-and-read pattern Transit Trouble's replay already
-  uses (`worker/transit-trouble-archive.ts`). Each replayed answer is counted exactly as it was live; answers at or
-  before the checkpoint's last answer time are never counted again, and the distinct-bus sets come from the
-  checkpoint, so each bus still counts once. Replay that crosses 3 AM rolls the day over as live polling does, so
-  whether the checkpoint's day has ended is decided here, on the first new answer, not when the checkpoint loads.
-  The gap rule above then covers the replayed span too: an answer the archive never saved (one still waiting to
-  upload when the Worker stopped, or raw saving off or paused), a failed R2 read, or a replay cut short leaves a gap,
-  and over 2 minutes it marks the day partial. Replay reads at most 30 minutes of answers (about 60 R2 reads and a few
-  lists, inside R2's free monthly operations), must finish within 2 minutes, and writes nothing; anything beyond that
-  stays a gap. New live answers that arrive during replay wait in memory and are counted after it, in order.
+  counts anything new, the Worker catches up from the archive. It reads the `busdv-poll` bundles under
+  `raw/v1/<UTC date>/busdv-poll/` (`worker/busdv-archive.ts`): each bundle holds several polls, and its key time is
+  the newest entry's receive time, so the list starts a few minutes before the checkpoint's last answer time and
+  follows the UTC date prefix across midnight. From each bundle it takes only entries with method
+  `getVehicleLocations`, mode `BUS` and status `ok`, sorts them by their own `receivedAt`, and counts each one after
+  the checkpoint's last answer time exactly as it was counted live; entries at or before that time are never counted
+  again, and the distinct-bus sets come from the checkpoint, so each bus still counts once. There is no time limit:
+  catch-up runs in bounded steps (the Transit Trouble replay pattern in `worker/transit-trouble-archive.ts`, at most
+  32 reads per 5-second step, saving a checkpoint between steps) until it reaches the newest archived answer, then
+  switches to new `onAccepted` answers strictly after the last one it counted, so nothing waits in memory and nothing
+  counts twice. Catch-up that crosses 3 AM rolls the day over as live polling does, so whether the checkpoint's day
+  has ended is decided during catch-up, not when the checkpoint loads. A failed R2 read is retried on the next step;
+  only archived answers that truly are missing leave a gap, and over 2 minutes the day is partial. A day of catch-up
+  is about 2,900 answers in a few hundred bundles, far inside R2's free monthly operations; catch-up writes only the
+  checkpoint.
 - Miles across a restart: the last fix of each bus is kept only in memory, never saved, so no locations are stored.
-  Replay first re-reads the archived answer at the checkpoint's last answer time only to restore each bus's last fix
-  (it is not counted again), so miles continue across the restart. If that answer cannot be read, each bus's first
+  Catch-up first re-reads the archived entry at the checkpoint's last answer time only to restore each bus's last fix
+  (it is not counted again), so miles continue across the restart. If that entry cannot be read, each bus's first
   replayed fix starts a new segment and the day is marked partial, so it cannot set a record.
 - Distinct counts: each region (All NJ Transit, North Jersey, Bergen, your lines) keeps its own private set of
   vehicle IDs for the current hour and for the whole service day (in the checkpoint only, never in the endpoint), so
@@ -121,7 +130,7 @@ says "Not available yet", never a guess. English and Spanish, 12-hour times, Eas
   write at the rollover therefore loses nothing; the distinct-bus sets are not needed once the counts are taken.
   If the Worker restarts before either the insert or a checkpoint holding the pending row succeeds, the checkpoint it
   loads still holds that day's totals as of its last save, and replay (Restarts, above) counts the rest of that day's
-  archived answers up to 3 AM before rolling over. The finished day then joins any pending rows already in the
+  archived answers up to 3 AM during catch-up before rolling over. The finished day then joins any pending rows already in the
   checkpoint (one per day, never replacing another day's row) and is partial only if a gap remains. `ON CONFLICT DO
   NOTHING` keeps a replayed insert from counting a day twice.
 
@@ -146,10 +155,14 @@ detail are not included.
 ## Tests
 Reducer: distinct counts per hour, peak, miles with jump and speed caps, service-day rollover at 3 AM including DST
 days, region assignment with a fixture polygon, rail and 0,0 rows skipped. Endpoint: shape has no IDs or positions,
-CORS like `/v1/status`, write refusal keeps totals, a restart replays the archived answers after the checkpoint and
-gives the same totals and miles as an uninterrupted run, an answer at or before the checkpoint's last answer is not
-counted again, repeated refusals then a restart with archived answers missing for over 2 minutes (or a failed R2 read)
-mark the day incomplete with the right span, a replay longer than 30 minutes counts the first 30 and marks the rest
-partial, a restart across 3 AM with the row and checkpoint both refused replays to 3 AM and keeps the finished day as
-one row beside an earlier pending row, a replayed insert does not double count, a bus seen in two hours counts once for the day. UI: e2e on Pixel 7 in English and Spanish, "not turned on" and
+CORS like `/v1/status`, write refusal keeps totals, an answer the archive never accepts is not counted and shows as a
+gap, every answer counted before a restart is recovered by catch-up (same totals and miles as an uninterrupted run,
+including an answer counted seconds before the restart), a bundle whose key time is later than its entries' times
+is still found and its entries counted by their own times, rail modes and non-`getVehicleLocations` entries in a
+bundle are skipped, an answer at or before the checkpoint's last answer is not counted again, catch-up across the UTC
+midnight prefix, a catch-up longer than 30 minutes recovers fully in bounded steps, a failed R2 read is retried and
+does not leave a gap once it succeeds, archived answers missing for over 2 minutes mark the day incomplete with the
+right span, the first `onAccepted` answer after catch-up is not counted twice, a restart across 3 AM with the row
+and checkpoint both refused catches up to 3 AM and keeps the finished day as one row beside an earlier pending row,
+a replayed insert does not double count, a bus seen in two hours counts once for the day. UI: e2e on Pixel 7 in English and Spanish, "not turned on" and
 "not available yet" states, enlarged text, keyboard.
