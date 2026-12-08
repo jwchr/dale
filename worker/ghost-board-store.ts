@@ -1,0 +1,159 @@
+import { GHOST_AFTER_MS, type BoardSighting, type GhostBoardWindow, type GhostRollup, type GhostTrips } from './ghost-rollup';
+import type { HistoryStorage } from './history-journal';
+
+export const BOARD_KEEP_MS = 9 * 86_400_000;
+export const BOARD_SIGHTINGS_PER_BUNDLE = 512;
+const PRUNE_PAGE = 256;
+const QUERY_CAP = 20_000;
+const MINUTE = 60_000;
+const KEEP_WRITES = 2500;
+const DATABASE_CAP = 450_000_000;
+
+/** Failures within 10 minutes of each other share one span; spans live as long as board rows do, at most 50. */
+const FAILURE_MERGE_MS = 10 * MINUTE;
+const FAILURE_SPANS = 50;
+/** A trip's board row repeats on every poll until it leaves, so only a failure from an hour before the first
+ *  trip to the -10/+30 window's end can lose one. */
+const BOARD_LOOKBACK_MS = 60 * MINUTE;
+
+/** Board index health. It rides in the Worker's saved state, which every poll already writes, so a failure costs
+ *  no extra write and survives a restart (CodeRabbit, #428). since is when indexing began. */
+export interface BoardIndexHealth {
+  since: number; failures: [number, number][];
+  samplingSince?: number;
+  /** Latest receipt, or when the watch started if the terminal has yet to answer. */
+  sampledAt?: Record<string, number>;
+}
+
+/** Private derived evidence. The primary key serves the replay's scheduled-time range query. */
+export class GhostBoardStore {
+  private ready = false;
+  private nextPrune = 0;
+  revision = 0;
+  constructor(private storage: HistoryStorage, private reserve: (units: number, now: number, keep: number) => boolean,
+    private health: BoardIndexHealth) {}
+
+  get lastFailureAt(): number | undefined { return this.health.failures.at(-1)?.[1]; }
+  get trackedSince() { return this.health.since; }
+
+  /** Record that a board bundle received at `at` could not be indexed, so that day's rollup says its board count
+   *  may be short. `at` is the bundle's receipt time, which can be older than the last span when a delayed save
+   *  fails (Neon, #428), so spans stay sorted and merged. `until` widens it to a whole outage. */
+  failed(at: number, until = at) {
+    this.revision++;
+    const spans = this.health.failures;
+    spans.push([at, Math.max(at, until)]);
+    spans.sort((a, b) => a[0] - b[0]);
+    let merged = 0;
+    for (const span of spans) {
+      const previous = spans[merged - 1];
+      if (previous && span[0] - previous[1] <= FAILURE_MERGE_MS) previous[1] = Math.max(previous[1], span[1]);
+      else spans[merged++] = span;
+    }
+    spans.length = merged;
+    const newest = spans.at(-1)![1];
+    while (spans.length && spans[0]![1] < newest - BOARD_KEEP_MS) spans.shift();
+    // Over the cap, the two oldest spans merge: wider, never lost.
+    while (spans.length > FAILURE_SPANS) spans.splice(0, 2, [spans[0]![0], spans[1]![1]]);
+  }
+
+  /** Watch scheduled origin boards on the provider's roster. Reuse the bounded day-wide
+   * failure spans, so a gap can make other trips in the same window partial too. */
+  sampleTerminals(terminals: ReadonlySet<string>, roster: readonly string[], samples: ReadonlyMap<string, number>,
+    now: number, maxGap: number) {
+    this.health.samplingSince ??= now;
+    const previous = this.health.sampledAt ?? {};
+    const next: Record<string, number> = Object.create(null);
+    for (const stop of roster) if (terminals.has(stop)) next[stop] = now;
+    for (const [stop, at] of samples) if (terminals.has(stop)) next[stop] = at;
+    // Keep watching a scheduled terminal that disappeared from the provider roster.
+    for (const stop of Object.keys(previous)) if (terminals.has(stop)) next[stop] = previous[stop]!;
+    let gapStart = Infinity, gapEnd = 0;
+    for (const stop of Object.keys(next)) {
+      const last = next[stop]!, at = samples.get(stop) ?? now;
+      if (at - last > maxGap) { gapStart = Math.min(gapStart, last); gapEnd = Math.max(gapEnd, at); }
+      if (samples.has(stop)) next[stop] = Math.max(last, at);
+    }
+    this.health.sampledAt = next;
+    if (gapStart < Infinity) this.failed(gapStart, gapEnd);
+  }
+
+  /** 'partial' when indexing began too late, or failed, for any of these trips' board rows, or when a replay
+   *  runs so late that some of those rows (or their failure spans) were already pruned (CodeRabbit, #428). */
+  coverage(trips: GhostTrips, now: number, adjacent: GhostBoardWindow[] = []): GhostRollup['boardCoverage'] {
+    const times = [...Object.values(trips), ...adjacent].map(trip => trip.scheduledAt);
+    if (!times.length) return 'complete';
+    const from = Math.min(...times) - BOARD_LOOKBACK_MS, to = Math.max(...times) + GHOST_AFTER_MS;
+    // No terminal watch yet (saved state from before it, or no board polling) is unknown, never complete (Neon, #428).
+    const sampling = this.health.samplingSince;
+    if (sampling === undefined || Math.max(this.health.since, sampling) > from || from < now - BOARD_KEEP_MS) return 'partial';
+    return this.health.failures.some(([start, end]) => start <= to && end >= from) ? 'partial' : 'complete';
+  }
+
+  private exists() {
+    return this.ready ||= this.storage.sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='dale_ghost_board'").toArray().length > 0;
+  }
+
+  private prepare(now: number) {
+    if (this.exists()) return true;
+    if (!this.reserve(8, now, KEEP_WRITES)) return false;
+    this.storage.transactionSync(() => {
+      // Expiry uses the primary key's leading scheduled time, so no second index is written per row.
+      this.storage.sql.exec(`CREATE TABLE IF NOT EXISTS dale_ghost_board (
+        scheduled_at INTEGER, stop TEXT, route TEXT, bus TEXT, direction INTEGER, first_seen INTEGER NOT NULL,
+        PRIMARY KEY(scheduled_at, stop, route, bus)) WITHOUT ROWID`);
+    });
+    return this.ready = true;
+  }
+
+  save(sightings: BoardSighting[], now: number): boolean {
+    const cutoff = now - BOARD_KEEP_MS;
+    const current = sightings.filter(row => row.scheduledAt >= cutoff);
+    if (!current.length) return true;
+    if (current.length > BOARD_SIGHTINGS_PER_BUNDLE || this.storage.sql.databaseSize >= DATABASE_CAP || !this.prepare(now)) return false;
+    // A board repeats the same rows every poll. Only a new row (or a first known direction) costs a write.
+    const fresh = current.filter(row => {
+      const old = this.storage.sql.exec('SELECT direction FROM dale_ghost_board WHERE scheduled_at=? AND stop=? AND route=? AND bus=?',
+        row.scheduledAt, row.stop, row.route, row.bus).toArray()[0];
+      return !old || (old.direction === null && row.direction !== null);
+    });
+    if (!fresh.length) return true;
+    if (!this.reserve(1 + fresh.length, now, KEEP_WRITES)) return false;
+    this.storage.transactionSync(() => {
+      for (const row of fresh) this.storage.sql.exec(`INSERT INTO dale_ghost_board(scheduled_at, stop, route, bus, direction, first_seen)
+        VALUES(?,?,?,?,?,?) ON CONFLICT(scheduled_at, stop, route, bus) DO UPDATE SET direction=excluded.direction
+        WHERE dale_ghost_board.direction IS NULL AND excluded.direction IS NOT NULL`,
+      row.scheduledAt, row.stop, row.route, row.bus, row.direction, row.seenAt);
+    });
+    this.revision++;
+    return true;
+  }
+
+  prune(now: number) {
+    if (now < this.nextPrune || !this.exists()) return;
+    this.nextPrune = now + MINUTE;
+    const cutoff = now - BOARD_KEEP_MS;
+    const { n } = this.storage.sql.exec('SELECT COUNT(*) AS n FROM (SELECT 1 FROM dale_ghost_board WHERE scheduled_at<? LIMIT ?)', cutoff, PRUNE_PAGE).toArray()[0]!;
+    const count = Number(n);
+    if (!count || !this.reserve(1 + count, now, KEEP_WRITES)) return;
+    this.storage.sql.exec(`DELETE FROM dale_ghost_board WHERE (scheduled_at,stop,route,bus) IN
+      (SELECT scheduled_at,stop,route,bus FROM dale_ghost_board WHERE scheduled_at<? ORDER BY scheduled_at LIMIT ?)`, cutoff, PRUNE_PAGE);
+    this.revision++;
+  }
+
+  sightings(trips: GhostTrips, now: number, adjacent: GhostBoardWindow[] = []): BoardSighting[] {
+    if (!this.exists()) return [];
+    let first = Infinity, last = -Infinity;
+    for (const trip of [...Object.values(trips), ...adjacent]) {
+      first = Math.min(first, trip.scheduledAt);
+      last = Math.max(last, trip.scheduledAt);
+    }
+    if (first > last) return [];
+    const rows = this.storage.sql.exec(`SELECT stop,route,bus,direction,scheduled_at AS scheduledAt,first_seen AS seenAt FROM dale_ghost_board
+      WHERE scheduled_at BETWEEN ? AND ? ORDER BY scheduled_at,stop,route,bus LIMIT ?`,
+    Math.max(first - MINUTE, now - BOARD_KEEP_MS), last + MINUTE, QUERY_CAP + 1).toArray();
+    if (rows.length > QUERY_CAP) throw new Error('ghost-board-query-limit');
+    // Only save() writes this table, with typed input from the board parser.
+    return rows as BoardSighting[];
+  }
+}

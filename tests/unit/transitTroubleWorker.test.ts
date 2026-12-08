@@ -128,7 +128,7 @@ const statusKeys = ['operation', 'methodVersion', 'reason', 'pendingDate', 'last
 
 function summary(h: Pick<Harness, 'db'>) {
   const exists = h.db.prepare("SELECT name FROM sqlite_master WHERE name='dale_trouble_summary'").get();
-  return exists ? parseTroubleSummary(h.db.prepare('SELECT body FROM dale_trouble_summary WHERE method=1').get()?.body) : undefined;
+  return exists ? parseTroubleSummary(h.db.prepare('SELECT body FROM dale_trouble_summary WHERE method=2').get()?.body) : undefined;
 }
 function privacy(value: unknown) {
   const text = JSON.stringify(value);
@@ -173,7 +173,7 @@ describe('Transit Trouble replay and endpoint with real SQLite', () => {
     const fired = new Set<string>();
     const beforeFault = (kind: 'page' | 'final', where: 'before' | 'after') => {
       if (position !== where) return;
-      const checkpoint = h.db.prepare('SELECT body FROM dale_trouble_control WHERE method=1').get();
+      const checkpoint = h.db.prepare('SELECT body FROM dale_trouble_control WHERE method=2').get();
       const job = JSON.parse(String(checkpoint!.body)).job;
       const key = kind === 'final' ? 'final' : JSON.stringify([job.partition, job.after, job.finished]);
       if (fired.has(key)) return;
@@ -321,7 +321,8 @@ describe('Transit Trouble replay and endpoint with real SQLite', () => {
       storage: h.storage, blockConcurrencyWhile: async (fn) => fn(),
     }, { TRANSIT_TROUBLE: 'on', HISTORY_COLLECTION: 'disabled' } as never);
     // Finish unrelated actor startup first, then meter exactly the read path.
-    await actor.fetch(new Request('https://worker.invalid/v1/collection'));
+    const paused = await (await actor.fetch(new Request('https://worker.invalid/v1/collection'))).json() as { transitTrouble: unknown };
+    expect(paused.transitTrouble).toEqual({ operation: 'transit-trouble', methodVersion: 2, reason: 'paused' });
     let forwarded = 0;
     const router = createRouter(h.ds);
     const env = { TRANSIT_TROUBLE: 'on', FEED: { idFromName: () => 'corridor-v1', get: () => ({ fetch: (r: Request) => { forwarded++; return actor.fetch(r); } }) } };
@@ -339,7 +340,7 @@ describe('Transit Trouble replay and endpoint with real SQLite', () => {
     expect(reply.headers.get('cache-control')).toBe('public, max-age=600');
     expect(reply.headers.get('access-control-allow-origin')).toBe('https://jwchr.github.io');
     const payload = await reply.json();
-    expect(payload).toMatchObject({ methodVersion: 1, latestDay: { date: '2026-12-01' },
+    expect(payload).toMatchObject({ methodVersion: 2, latestDay: { date: '2026-12-01' },
       weather: { status: 'unavailable' }, miles: { status: 'unavailable' }, source: { en: expect.any(String), es: expect.any(String) } });
     privacy(payload);
     expect(h.usage.sqlCalls - before.sqlCalls).toBe(1);

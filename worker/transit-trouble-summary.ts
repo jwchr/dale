@@ -1,9 +1,10 @@
 import { validServiceDate } from '../src/domain/liveBus';
 import { addDays } from '../src/domain/time';
-import { DAY_TYPES, groupKey, integer, isTroubleRoute, isoDate, object, type DayReport } from './transit-trouble-reducer';
+import { DAY_TYPES, groupKey, integer, isTroubleRoute, isoDate, object, TROUBLE_ROUTES, type DayReport } from './transit-trouble-reducer';
 
 export const TROUBLE_PATH = '/v1/transit-trouble';
-export const METHOD_VERSION = 1;
+// 2: route 166 joined (Dec 2026); running totals restart so 166 is not mixed into method-1 history.
+export const METHOD_VERSION = 2;
 export const DAY_ROW_LIMIT = 16_384;
 export const SUMMARY_LIMIT = 128_000;
 export const SOURCE = {
@@ -116,7 +117,7 @@ const day = shape({ date, busesSeen: maybe(count), peak: maybe(count), late5: ma
   coverage: shape({ status: oneOf('partial', 'complete', 'missing'), polls: count, usablePolls: count, gaps: count, exclusions: count,
     predictionOmissions: count, archiveGaps: count, continuity: oneOf('seeded', 'uncertain') }),
   rush: array(shape({ ...groupIdentity, rush: dailyCounts, normal: dailyCounts, comparison: oneOf('ready', 'incomplete', 'insufficient'),
-    rushLate5Rate: rate, normalLate5Rate: rate, rushLate10Rate: rate, normalLate10Rate: rate }), 32),
+    rushLate5Rate: rate, normalLate5Rate: rate, rushLate10Rate: rate, normalLate10Rate: rate }), 2 * TROUBLE_ROUTES.length * DAY_TYPES.length),
 });
 const disabledMetric = shape({ status: oneOf('unavailable') });
 const summary = shape({ methodVersion: oneOf(METHOD_VERSION), computedAt: positive, source: shape({ en: oneOf(SOURCE.en), es: oneOf(SOURCE.es) }),
@@ -124,7 +125,7 @@ const summary = shape({ methodVersion: oneOf(METHOD_VERSION), computedAt: positi
     firstDate: date, lastCompletedDate: date, busDays: maybe(count), late5BusDays: maybe(count), late10BusDays: maybe(count),
     peak: maybe(count), worstDelayMs: maybe(positive), lowerBound: bool,
     missingRanges: array(shape({ first: date, last: date }), 3000),
-    rush: array(shape({ ...groupIdentity, rush: shape(groupCounts), normal: shape(groupCounts) }), 32),
+    rush: array(shape({ ...groupIdentity, rush: shape(groupCounts), normal: shape(groupCounts) }), 2 * TROUBLE_ROUTES.length * DAY_TYPES.length),
   }), weather: disabledMetric, miles: disabledMetric,
 });
 export function parseTroubleSummary(json: unknown): TroubleSummary | undefined {

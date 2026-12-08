@@ -1,6 +1,9 @@
+import { BOARD_SIGHTINGS_PER_BUNDLE } from './ghost-board-store';
+import { isTroubleRoute, type BoardSighting } from './ghost-rollup';
+import { validVehicleId } from '../src/domain/liveBus';
 import { HISTORY_INTERVAL_MS } from './history-journal';
 import { NjtError, type Credentials } from './njt-client';
-import { boardDvRows, type DvRow } from './gates';
+import { BOARD_ROWS_MAX, boardDvRows, parseSchedDepTime, rowVariant, type DvRow } from './gates';
 import { reserveRequests, type RequestBudget } from './request-budget';
 import type { RawResponse } from './raw-archive';
 import { ARCHIVE_CONNECTIONS, ARCHIVE_START_MS, ARCHIVE_TURN_MS, inPool, looksLikeJson } from './pool';
@@ -31,7 +34,8 @@ export const VEHICLE_AREAS: Record<Mode, { lat: string; lon: string; radius: str
   RL: { lat: '40.08', lon: '-74.94', radius: String(18 * FEET_PER_MILE) },
 };
 export const BUSDV_FEEDS = ['busdv-poll', 'busdv-getLocations', 'busdv-getBusRoutes'] as const;
-const BOARD_TARGET_MS = 15 * 60_000, TOKEN_AGE_MS = 23 * HOUR;
+export const BOARD_TARGET_MS = 15 * 60_000;
+const TOKEN_AGE_MS = 23 * HOUR;
 const BOARD_MAX_BYTES = 2 * 1024 * 1024, OTHER_MAX_BYTES = 8 * 1024 * 1024;
 const ERROR_MAX_BYTES = 16 * 1024;
 // Jeff, Nov 28, 2026: "just the 165 to the port authority route". A few of its trips an hour get their stop list
@@ -60,9 +64,15 @@ export interface BusDvState {
   railLocations?: Partial<Record<Exclude<Mode, 'BUS'>, string[]>>;
   tried: Partial<Record<DailyKey, number>>; ok: Partial<Record<DailyKey, number>>;
   lastPollAt?: number; boardFraction: number; mints: number[]; pauseUntil?: number;
+  /** Most recent full board rotation, excluding the extra PABT gate read. */
+  boardRotationAt?: number;
+  /** Start of the current board sweep, saved with its cursor before I/O. */
+  boardSweepAt?: number;
   /** Private caller checkpoint only. Never pass this state to the raw archive or a public endpoint. */
   token?: { value: string; mintedAt: number };
-  sequence: number; pending?: number; reason?: string;
+  sequence: number; pending?: number | { id: number; at: number; board?: true }; reason?: string;
+  /** A consumed board reservation stays recoverable until the service saves its outcome. */
+  boardPendingAt?: number;
   /** Aggregate counts only (no vehicle IDs or exact positions), safe for the public status page. */
   coverage?: Partial<Record<Mode, BusDvCoverage>>;
   /** Route 165 trips seen on boards and waiting for their stop list; `seen` keeps each trip to one ask a day. */
@@ -143,6 +153,7 @@ export const newBusDvState = (): BusDvState => ({ budget: { hours: {} }, cursor:
   tried: {}, ok: {}, boardFraction: 0, mints: [], sequence: 0 });
 interface Request { method: Exclude<Method, 'authenticateUser'>; mode?: Mode; stop?: string; trip?: TripRef }
 export interface BusDvPlan { id: number; at: number; mint: boolean; requests: Request[]; refusal?: BusDvFailureCode;
+  boardBudgetPaused?: true;
   /** One call reserved, with the others before I/O, for asking a failed BUS vehicle call once more (Codex on #366). */
   retrySpare?: boolean }
 export interface BusDvFailure {
@@ -249,6 +260,51 @@ export function busDvTripRefs(bytes: Uint8Array, route = TRIP_STOPS_ROUTE): Trip
   return refs;
 }
 
+/** Read only successful getBusDV members of the bundle that is about to be archived. */
+export function busDvBoardSightings(entries: Pick<Entry, 'method' | 'status' | 'stop' | 'receivedAt' | 'text'>[],
+  noteGap?: () => void, sampled?: (stop: string, at: number) => void): BoardSighting[] {
+  const sightings = new Map<string, BoardSighting>();
+  for (const entry of entries) {
+    if (entry.method !== 'getBusDV' || entry.status !== 'ok') continue;
+    if (!entry.stop || entry.stop.length > 128 || !entry.text) { noteGap?.(); continue; }
+    let parsed: unknown;
+    try { parsed = JSON.parse(entry.text.replace(/^\ufeff/, '')); } catch { noteGap?.(); continue; }
+    let count = 0, complete = true;
+    const gap = () => { complete = false; noteGap?.(); };
+    const boards = Array.isArray(parsed) ? parsed : [parsed];
+    if (!boards.length) gap();
+    for (const board of boards) {
+      if (!board || typeof board !== 'object' || Array.isArray(board)) { gap(); continue; }
+      // Each member must carry its own DVTrip list. An explicit empty list is a valid empty board.
+      let recognized = false;
+      for (const [field, rows] of Object.entries(board)) {
+        if (!/^dvtrip$/i.test(field)) continue;
+        if (!Array.isArray(rows)) { gap(); continue; }
+        recognized = true;
+        count += rows.length;
+        if (count > BOARD_ROWS_MAX) throw new Error('ghost-board-row-limit');
+        for (const row of rows) {
+          if (!row || typeof row !== 'object' || Array.isArray(row) || typeof row.public_route !== 'string') { gap(); continue; }
+          const route = rowVariant(row.public_route, row.header) ?? (typeof row.public_route === 'string' ? row.public_route.trim() : row.public_route);
+          if (!isTroubleRoute(route)) continue;
+          const scheduledAt = parseSchedDepTime(row.sched_dep_time);
+          if (scheduledAt === null) { gap(); continue; }
+          const rawBus = typeof row.vehicle_id === 'string' ? row.vehicle_id.trim()
+            : Number.isSafeInteger(row.vehicle_id) && row.vehicle_id > 0 ? String(row.vehicle_id) : undefined;
+          const bus = validVehicleId(rawBus) && rawBus !== 'EMPTY' ? rawBus : '';
+          // getBusDV supplies the queried terminal code. No dependable GTFS direction is carried by a DVTrip row.
+          const sighting: BoardSighting = { stop: entry.stop, route, direction: null, scheduledAt, bus, seenAt: entry.receivedAt };
+          sightings.set(JSON.stringify([entry.stop, route, scheduledAt, bus]), sighting);
+          if (sightings.size > BOARD_SIGHTINGS_PER_BUNDLE) throw new Error('ghost-board-bundle-limit');
+        }
+      }
+      if (!recognized) gap();
+    }
+    if (complete) sampled?.(entry.stop, entry.receivedAt);
+  }
+  return [...sightings.values()];
+}
+
 function preserve(bytes: Uint8Array): Pick<Entry, 'text' | 'base64'> {
   // ignoreBOM retains an initial UTF-8 BOM, allowing exact byte reconstruction.
   try { return { text: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes) }; }
@@ -343,12 +399,14 @@ async function request(method: Method, fields: Record<string, string>, maxBytes:
 
 export class BusDvArchive {
   private collecting = false;
+  /** Receipt time for each board response in this poll, including readable empty boards. */
+  readonly boardSamples = new Map<string, number>();
   /** Set by collect when a readable Port Authority board arrives; the service saves it under its own key. */
   pabtBoard?: PabtBoard;
   /** The same board's rows for live gates, saved with the board so a restart can restore them. */
   pabtDvRows?: { at: number; rows: DvRow[] };
   constructor(private state: BusDvState, private credentials: Credentials,
-    private fetchImpl: typeof fetch = fetch, private clock = Date.now, private timeoutMs = 20_000) {}
+    private fetchImpl: typeof fetch = fetch, private clock = Date.now, private timeoutMs = 20_000, private indexBoards = false) {}
 
   /** No I/O here. Persist the private state after prepare and before collect. Requests, token
    * attempts, daily retries and cursor movement are spent even if the process dies before I/O. */
@@ -357,7 +415,9 @@ export class BusDvArchive {
     if (!Number.isFinite(now) || now < 0 || now < (s.lastPollAt ?? -Infinity) || this.collecting) return;
     const refusal = (code: BusDvFailureCode): BusDvPlan => {
       s.reason = code;
-      return { id: s.pending = ++s.sequence, at: now, mint: false, requests: [], refusal: code };
+      const id = ++s.sequence;
+      s.pending = { id, at: now };
+      return { id, at: now, mint: false, requests: [], refusal: code };
     };
     if (now < (s.pauseUntil ?? 0)) return refusal('rate-limited');
     if (!this.credentials.NJT_API_USERNAME?.trim() || !this.credentials.NJT_API_PASSWORD?.trim()) return refusal('configuration-missing');
@@ -403,7 +463,8 @@ export class BusDvArchive {
     const pabtDue = now - (s.pabtAskedAt ?? -Infinity) >= PABT_GATE_MS;
     const boardCount = Math.max(0, Math.min(locations.length, Math.ceil(locations.length * spacing / BOARD_TARGET_MS),
       Math.floor(credit), remaining - mandatory - Number(pabtDue)));
-    const cursor = s.cursor % locations.length;
+    // Older indexed cursors have no sweep start and cannot attest to a full pass.
+    const cursor = this.indexBoards && s.boardSweepAt === undefined ? 0 : s.cursor % locations.length;
     for (let n = 0; n < boardCount; n++) requests.push({ method: 'getBusDV', stop: locations[(cursor + n) % locations.length]! });
     // Port Authority's gate page needs a fresh board; ask it on top of the rotation when it is due (PABT_GATE_MS).
     // Boards keep their order through the stable sort below, so putting it first sends it before the rotation.
@@ -442,6 +503,16 @@ export class BusDvArchive {
     // Only once the requests are reserved, so a refused poll does not delay the next board (Neon Nov28 j).
     if (requests.some(r => r.method === 'getBusDV' && r.stop === 'PABT')) s.pabtAskedAt = now;
     s.cursor = (cursor + boardCount) % locations.length;
+    if (this.indexBoards) {
+      if (s.boardSweepAt === undefined) {
+        s.boardSweepAt = s.boardRotationAt ?? s.lastPollAt ?? now;
+        delete s.boardRotationAt;
+      }
+      if (s.locations?.length && cursor + boardCount >= locations.length) {
+        s.boardRotationAt = now;
+        s.boardSweepAt = now;
+      }
+    }
     s.lastPollAt = now;
     if (requests.some(r => r.method === 'getTripStops')) {
       // Spent before I/O like every other request: a trip is asked once, even if the answer fails.
@@ -452,7 +523,10 @@ export class BusDvArchive {
     s.railTurn = ((s.railTurn ?? 0) + 1) % railModes.length;
     if (mint) s.mints.push(now);
     for (const r of requests) if (r.method === 'getLocations' || r.method === 'getBusRoutes') s.tried[`${r.method}:${r.mode!}`] = now;
-    return { id: s.pending = ++s.sequence, at: now, mint, requests, ...(retrySpare ? { retrySpare: true } : {}) };
+    const id = ++s.sequence;
+    s.pending = { id, at: now, ...(boardsAsked ? { board: true } : {}) };
+    return { id, at: now, mint, requests, ...(retrySpare ? { retrySpare: true } : {}),
+      ...(!boardsAsked && boardShare === 0 ? { boardBudgetPaused: true } : {}) };
   }
 
   /** New route 165 trips wait for a stop list ask; one already asked today, or a full queue, adds nothing. */
@@ -477,12 +551,14 @@ export class BusDvArchive {
       if (updateState && code === 'access-denied') delete s.token;
       if (updateState && code === 'rate-limited') s.pauseUntil = Math.max(s.pauseUntil ?? 0, this.clock() + HOUR);
     };
-    if (s.pending !== plan.id || this.collecting) { fail(undefined, 'invalid-response'); return finish(); }
+    if (typeof s.pending !== 'object' || s.pending?.id !== plan.id || this.collecting) { fail(undefined, 'invalid-response'); return finish(); }
+    if (s.pending.board) s.boardPendingAt = s.pending.at;
     delete s.pending;
     if (plan.refusal) { fail(undefined, plan.refusal, false); return finish(); }
     if (this.clock() < (s.pauseUntil ?? 0)) { fail(undefined, 'rate-limited', false); return finish(); }
     this.collecting = true;
     const started = this.clock();
+    const roster = this.indexBoards && plan.requests.some(request => request.method === 'getLocations') ? boardLocations(s) : undefined;
     let unstarted: string | undefined, notSent = 0, spare = plan.retrySpare === true;
     try {
       let authFailure: BusDvFailureCode | undefined;
@@ -596,12 +672,27 @@ export class BusDvArchive {
         const at = boardLocations(s).indexOf(unstarted);
         if (at >= 0) s.cursor = at;
       }
+      if (roster) {
+        const updated = boardLocations(s);
+        // Start from the first board if the roster changed, without delaying the gap deadline.
+        if (roster.length !== updated.length || roster.some((stop, i) => stop !== updated[i])) s.cursor = 0;
+      }
       if (entries.length) {
         const order = (e: Entry) => e.mode ?? e.stop ?? (e.trip ? tripKey(e.trip) : '');
         entries.sort((a, b) => a.method.localeCompare(b.method) || order(a).localeCompare(order(b)));
         const bytes = encode(JSON.stringify({ v: 1, source: 'NJ Transit BUSDV2', responses: entries }));
         if (containsSecret(bytes, [...secrets])) fail(undefined, 'invalid-response');
-        else responses.push({ feed: 'busdv-poll', receivedAt: Math.max(...entries.map(e => e.receivedAt)), bytes });
+        else {
+          const response: LocalResponse = { feed: 'busdv-poll', receivedAt: Math.max(...entries.map(e => e.receivedAt)), bytes };
+          if (this.indexBoards) {
+            try {
+              response.boardSightings = busDvBoardSightings(entries, () => { response.boardIndexDropped = true; },
+                (stop, at) => this.boardSamples.set(stop, at));
+            }
+            catch { response.boardIndexDropped = true; }
+          }
+          responses.push(response);
+        }
       }
       s.reason = failures[0]?.code ?? 'ready';
       return finish();

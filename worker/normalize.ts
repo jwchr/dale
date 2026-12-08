@@ -7,7 +7,7 @@ import { resolveOmittedDate } from './service-date';
 type Descriptor = bindings.transit_realtime.ITripDescriptor;
 export interface NormalizedUpdate { tripInstanceId: string; observedAt: number; sourceAt?: number; cancelled: boolean; predictions: LivePrediction[]; skippedStops: number[] }
 export interface FeedDiagnostics { entities: number; knownTrips: number; corridorRoutes: number; missingServiceDates: number; missingObservationTimes: number; trimmedUpdates?: number }
-export interface VehiclePresence { vehicleId: string; tripId?: string; tripInstanceId?: string; routeId?: string; observedAt?: number; qualification: 'unmatched' | 'invalid-position-or-time' | 'unsupported-service' | 'stale' | 'matched' }
+export interface VehiclePresence { vehicleId: string; tripId?: string; tripInstanceId?: string; routeId?: string; observedAt?: number; lat?: number; lon?: number; qualification: 'unmatched' | 'invalid-position-or-time' | 'unsupported-service' | 'stale' | 'matched' }
 export interface NormalizedFeed { presence?: VehiclePresence[]; unresolvedDateTrips?: string[]; diagnostics?: FeedDiagnostics; feed: LiveFeed; observations: VehicleObservation[]; updates: NormalizedUpdate[] }
 const seconds = (v: unknown) => { const n = Number(v), ms = n * 1000; return Number.isSafeInteger(n) && n > 0 && Number.isSafeInteger(ms) && Number.isFinite(new Date(ms).getTime()) ? ms : undefined; };
 /** How far ahead of this Worker's clock an NJ Transit time may be and still count (the rider app allows the same 30 s). */
@@ -15,12 +15,29 @@ export const CLOCK_SKEW_MS = 30_000;
 /** Most a normalized feed may take in the saved Worker state (both feeds share one 2 MB storage value). */
 export const NORMALIZED_MAX_BYTES = 700_000;
 const byteLength = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
+/** Keep the original census evidence when the optional private coordinates would exceed a payload cap. */
+export function withoutUnmatchedFixes(census: VehiclePresence[]): VehiclePresence[] | undefined {
+  if (!census.some(row => row.qualification === 'unmatched' && (row.lat !== undefined || row.lon !== undefined))) return;
+  return census.map(row => {
+    if (row.qualification !== 'unmatched') return row;
+    const { lat: _lat, lon: _lon, ...required } = row;
+    return required;
+  });
+}
 /** Over the limit, a prediction feed keeps the trips whose predictions are nearest to now and says how many it left out,
  *  so more lines on the road never blank every prediction (Dec 3, 2026: 31 lines made the whole feed "invalid").
  *  Cancellations are always kept first. A left-out trip reads as "no current prediction"; vehicles are never trimmed. */
-export function fitSaved(output: NormalizedFeed, now: number): NormalizedFeed | undefined {
+export function fitSaved(output: NormalizedFeed, now: number, noteGhostOmission?: () => void): NormalizedFeed | undefined {
   if (byteLength(output) <= NORMALIZED_MAX_BYTES) return output;
-  if (!output.updates.length || output.presence) return;
+  if (output.presence) {
+    const presence = withoutUnmatchedFixes(output.presence);
+    if (!presence) return;
+    const trimmed = { ...output, presence };
+    if (byteLength(trimmed) > NORMALIZED_MAX_BYTES) return;
+    noteGhostOmission?.();
+    return trimmed;
+  }
+  if (!output.updates.length) return;
   const nearest = (u: NormalizedUpdate) => u.cancelled ? -1 : u.predictions.reduce((best, p) => Math.min(best, Math.abs(p.at - now)), Number.POSITIVE_INFINITY);
   // A trip is kept or left out whole: two reports for one trip stay two (ambiguous), never one that looks certain (Codex #378).
   const groups = new Map<string, NormalizedUpdate[]>();
@@ -59,7 +76,8 @@ export function createNormalizer(ds: Dataset) {
   /** A time a little ahead of this Worker's clock is clock skew, read as now; further ahead stays rejected
    *  (Neon DEEP Nov 26: 1 ms ahead dropped the whole feed). Never later than now, so it never looks newer. */
   const skewed = (at: number | undefined, now: number) => at !== undefined && at > now && at <= now + CLOCK_SKEW_MS ? now : at;
-  return function normalize(bytes: Uint8Array, kind: 'vehicles' | 'updates', now: number): NormalizedFeed {
+  return function normalize(bytes: Uint8Array, kind: 'vehicles' | 'updates', now: number, retainUnmatchedFixes = false,
+    noteGhostOmission?: () => void): NormalizedFeed {
     const empty: NormalizedFeed = { feed: { state: 'invalid' }, observations: [], updates: [] };
     try {
       const data = bindings.transit_realtime.FeedMessage.decode(bytes), sent = seconds(data.header.timestamp);
@@ -97,10 +115,20 @@ export function createNormalizer(ds: Dataset) {
               ...(sourceAt !== undefined ? { observedAt: sourceAt } : {}), qualification: match ? 'invalid-position-or-time' : 'unmatched' };
             output.presence!.push(presence);
           }
-          if (presence && (vehicle.trip?.scheduleRelationship ?? 0) !== 0) presence.qualification = 'unsupported-service';
-          if (!match || !observedAt || observedAt > now || !validVehicleId(vehicle.vehicle?.id) || !pos
-            || !Object.hasOwn(pos, 'latitude') || !Object.hasOwn(pos, 'longitude') || !Number.isFinite(pos.latitude) || !Number.isFinite(pos.longitude)
-            || Math.abs(pos.latitude) > 90 || Math.abs(pos.longitude) > 180 || (vehicle.trip?.scheduleRelationship ?? 0) !== 0) continue;
+          const scheduled = (vehicle.trip?.scheduleRelationship ?? 0) === 0;
+          const validFix = pos && Object.hasOwn(pos, 'latitude') && Object.hasOwn(pos, 'longitude')
+            && Number.isFinite(pos.latitude) && Number.isFinite(pos.longitude) && Math.abs(pos.latitude) <= 90 && Math.abs(pos.longitude) <= 180;
+          if (presence && !scheduled) presence.qualification = 'unsupported-service';
+          // Exact trip fixes are already journaled as records. A corridor fix with no trip match is useful
+          // only to the private board-number join, so it stays in the private census.
+          if (retainUnmatchedFixes && presence && !match && scheduled && validFix && observedAt && observedAt <= now && now - observedAt <= LIVE_MAX_AGE_MS) {
+            const trip = trips.get(vehicle.trip?.tripId ?? ''), pattern = trip && patterns.get(trip.patternId);
+            const route = pattern && routes.get(pattern.routeId), reportedRoute = vehicle.trip?.routeId;
+            if (!reportedRoute || !route || reportedRoute === (route.feedRouteId ?? route.id)) {
+              presence.lat = pos.latitude; presence.lon = pos.longitude;
+            }
+          }
+          if (!match || !observedAt || observedAt > now || !validVehicleId(vehicle.vehicle?.id) || !validFix || !scheduled) continue;
           if (presence) presence.qualification = now - observedAt > LIVE_MAX_AGE_MS ? 'stale' : 'matched';
           const candidates = match.pattern.stopIds.flatMap((id, i) => (!vehicle.stopId || vehicle.stopId === id)
             && (!Object.hasOwn(vehicle, 'currentStopSequence') || vehicle.currentStopSequence === match.pattern.stopSequences?.[i]) ? [i] : []);
@@ -135,7 +163,7 @@ export function createNormalizer(ds: Dataset) {
           output.updates.push(normalized);
         }
       }
-      return fitSaved(output, now) ?? empty;
+      return fitSaved(output, now, noteGhostOmission) ?? empty;
     } catch { return empty; }
   };
 }

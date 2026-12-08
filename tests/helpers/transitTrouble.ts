@@ -34,7 +34,7 @@ export function batch(ds: Dataset, receivedAt: number, points: ReturnType<typeof
   stops: ReturnType<typeof point>[] = [], options: Partial<TroubleBatch> = {}): TroubleBatch {
   return {
     feedVersion: ds.meta.feedVersion, contextKey: 'fixture', receivedAt, census: points,
-    quality: { source: LIVE_SOURCE, generatedAt: receivedAt, feedState: 'ok', censusAvailable: true, conflicts: 0 },
+    quality: { source: LIVE_SOURCE, generatedAt: receivedAt, feedState: 'ok', censusAvailable: true, conflicts: 0, ghostFixesOmitted: false },
     records: stops.map((p) => ({
       source: LIVE_SOURCE, feedVersion: ds.meta.feedVersion, generatedAt: receivedAt, receivedAt,
       serviceDate: p.tripInstanceId.split('@')[1], route: '165',

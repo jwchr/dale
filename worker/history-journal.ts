@@ -1,5 +1,5 @@
 import { emptyCadenceSummary, recordCadencePoll, publicCadenceSummary, upgradeCadenceSummary, type CadenceSummary, type CadenceClocks } from './cadence-summary';
-import type { NormalizedFeed } from './normalize';
+import { withoutUnmatchedFixes, type NormalizedFeed, type VehiclePresence } from './normalize';
 import { createHistorySelector, type HistoryWatermark } from './history-evidence';
 import type { Dataset } from '../src/domain/types';
 import { LIVE_MAX_AGE_MS, LIVE_SOURCE } from '../src/domain/liveBus';
@@ -10,6 +10,10 @@ export interface HistoryStorage { sql: HistorySql; transactionSync<T>(callback: 
 export const HISTORY_INTERVAL_MS = 30_000;
 // One journal row per poll. The rush-hour cap leaves room under SQLite's 2 MB row limit.
 export const MAX_BATCH_BYTES = 512_000;
+/** In v2 an absent ghost omission marker means no omission; in v1 it can mean unknown. */
+export const HISTORY_BATCH_VERSION = 2;
+/** Compact form of censusAvailable:true plus ghostFixesOmitted:true at the batch cap. */
+export const CENSUS_WITH_GHOST_OMISSION = 1;
 const MAX_JOURNAL_BYTES = 250_000_000, MAX_DATABASE_BYTES = 500_000_000;
 // Conservative per-attempt reservation covers journal insert/metadata,
 // existing relay cache writes, authentication rollover and one alarm reschedule.
@@ -189,7 +193,8 @@ export class HistoryJournal {
       this.write(state); return now;
     });
   }
-  complete(attempt: number, feed: NormalizedFeed, receivedAt: number, updates?: NormalizedFeed, upstreamVehicleAttempted = false): void {
+  complete(attempt: number, feed: NormalizedFeed, receivedAt: number, updates?: NormalizedFeed, upstreamVehicleAttempted = false,
+    ghostFixesOmitted?: true): void {
     this.storage.transactionSync(() => {
       const state = this.read(receivedAt);
       if (!state.enabled || state.lastAttemptAt !== attempt || state.completedAttempt === attempt) return;
@@ -216,22 +221,73 @@ export class HistoryJournal {
         && updates.feed.timestamp <= receivedAt && receivedAt - updates.feed.timestamp <= LIVE_MAX_AGE_MS
         ? updates.updates.filter(u => u.observedAt <= receivedAt && receivedAt - u.observedAt <= LIVE_MAX_AGE_MS)
           .map(u => ({ tripInstanceId: u.tripInstanceId, observedAt: u.observedAt, ...(u.sourceAt !== undefined ? { sourceAt: u.sourceAt } : {}), cancelled: u.cancelled, skippedStops: [...u.skippedStops], ...(this.keepPredictions ? { predictions: u.predictions.map(p => ({ stopIndex: p.stopIndex, at: p.at, observedAt: p.observedAt, kind: p.kind })) } : {}) })) : [];
-      let records = selected.records;
-      const census = (feed.presence ?? []).map(p => ({ vehicleId: p.vehicleId, tripId: p.tripId, tripInstanceId: p.tripInstanceId, routeId: p.routeId,
-        observedAt: p.observedAt, qualification: p.qualification }));
+      const census: VehiclePresence[] = (feed.presence ?? []).map(p => ({ vehicleId: p.vehicleId, tripId: p.tripId, tripInstanceId: p.tripInstanceId, routeId: p.routeId,
+        observedAt: p.observedAt, qualification: p.qualification, lat: p.lat, lon: p.lon }));
       state.reason = selected.feedUsable ? 'collecting' : 'feed-gap';
-      let body = JSON.stringify({ v: 1, feedVersion: this.feedVersion, contextKey: this.contextKey, receivedAt, quality, census, tripChanges, records });
-      if (this.keepPredictions && new TextEncoder().encode(body).byteLength > MAX_BATCH_BYTES) {
-        const withoutPredictions = tripChanges.map(({ predictions: _predictions, ...change }) => change);
-        body = JSON.stringify({ v: 1, feedVersion: this.feedVersion, contextKey: this.contextKey, receivedAt, quality, census,
-          tripChanges: withoutPredictions, omissionReason: 'predictions-payload-limit', records });
+      const payload = { v: HISTORY_BATCH_VERSION, feedVersion: this.feedVersion, contextKey: this.contextKey, receivedAt, quality, census, tripChanges, records: selected.records,
+        ghostConflicts: selected.conflicts || selected.outOfOrder ? selected.ghostConflicts : undefined };
+      const encoder = new TextEncoder();
+      const overLimit = (body: string) => encoder.encode(body).byteLength > MAX_BATCH_BYTES;
+      let omitted = ghostFixesOmitted ?? false;
+      const encode = (omissionReason?: string, batchQuality: Partial<typeof quality> = quality) => {
+        const body = JSON.stringify({ ...payload, quality: { ...batchQuality, ghostFixesOmitted: omitted || undefined }, omissionReason });
+        return omitted && quality.censusAvailable && overLimit(body)
+          ? JSON.stringify({ ...payload, quality: { ...batchQuality, censusAvailable: CENSUS_WITH_GHOST_OMISSION }, omissionReason })
+          : body;
+      };
+      let body = encode();
+      const ghostConflicts = payload.ghostConflicts;
+      // A missing conflict list tells private replay to discard any still-fresh provisional fix.
+      if (payload.ghostConflicts && overLimit(body)) {
+        payload.ghostConflicts = undefined;
+        body = encode();
       }
-      if (new TextEncoder().encode(body).byteLength > MAX_BATCH_BYTES
-        || new TextEncoder().encode(JSON.stringify(selected.watermarks)).byteLength > 256_000) {
-        state.reason = 'payload-limit'; records = [];
-        body = JSON.stringify({ v: 1, feedVersion: this.feedVersion, contextKey: this.contextKey, receivedAt, quality, omissionReason: 'payload-limit', records });
+      if (overLimit(body)) {
+        const trimmed = withoutUnmatchedFixes(census);
+        if (trimmed) {
+          omitted = true;
+          payload.census = trimmed;
+          body = encode();
+          if (ghostConflicts) {
+            payload.ghostConflicts = ghostConflicts;
+            const withConflicts = encode();
+            if (overLimit(withConflicts)) payload.ghostConflicts = undefined;
+            else body = withConflicts;
+          }
+        }
       }
-      const bytes = new TextEncoder().encode(body).byteLength;
+      if (this.keepPredictions && overLimit(body)) {
+        payload.tripChanges = tripChanges.map(({ predictions: _predictions, ...change }) => change);
+        payload.ghostConflicts = ghostConflicts;
+        body = encode('predictions-payload-limit');
+        if (payload.ghostConflicts && overLimit(body)) {
+          payload.ghostConflicts = undefined;
+          body = encode('predictions-payload-limit');
+        }
+      }
+      if (overLimit(body) || encoder.encode(JSON.stringify(selected.watermarks)).byteLength > 256_000) {
+        state.reason = 'payload-limit';
+        payload.records = [];
+        payload.ghostConflicts = ghostConflicts;
+        body = encode('payload-limit');
+        if (payload.ghostConflicts && overLimit(body)) {
+          payload.ghostConflicts = undefined;
+          body = encode('payload-limit');
+        }
+        if (overLimit(body)) {
+          // Make room for the omission reason before dropping a census or a trip change that still fits.
+          const { diagnostics: _diagnostics, duplicates: _duplicates, rejected: _rejected, ...requiredQuality } = quality;
+          body = encode('payload-limit', requiredQuality);
+        }
+        if (overLimit(body)) {
+          // Without a census, the conflict markers alone let replay drop the earlier fixes they contradict.
+          const minimal = (conflicts?: [string, number][]) => JSON.stringify({ v: HISTORY_BATCH_VERSION, feedVersion: this.feedVersion, contextKey: this.contextKey, receivedAt,
+            quality: { ...quality, censusAvailable: false, ghostFixesOmitted: omitted || undefined }, omissionReason: 'payload-limit', records: [], ghostConflicts: conflicts });
+          body = minimal(ghostConflicts);
+          if (overLimit(body)) body = minimal();
+        }
+      }
+      const bytes = encoder.encode(body).byteLength;
       if (this.databaseFull() || state.bytes + bytes > MAX_JOURNAL_BYTES) state.reason = 'storage-limit';
       else {
         // Empty/error polls retain quality evidence too, so a recovered feed does
@@ -248,8 +304,8 @@ export class HistoryJournal {
           // insert/ack or storage refusal retains pending evidence for recovery.
           delete state.pendingCollectorInterruptions;
         }
-        state.bytes += bytes; state.batches++; state.observations += records.length;
-        if (records.length) state.lastObservationAt = Math.max(...records.map(r => r.observation.observedAt));
+        state.bytes += bytes; state.batches++; state.observations += payload.records.length;
+        if (payload.records.length) state.lastObservationAt = Math.max(...payload.records.map(r => r.observation.observedAt));
       }
       if (state.reason === 'collecting') {
         state.watermarks = selected.watermarks;

@@ -25,8 +25,16 @@ export interface HistorySelection {
   early: number;
   rejected: number;
   conflicts: number;
+  ghostConflicts: [string, number][];
   outOfOrder: number;
   feedUsable: boolean;
+}
+
+function changedPosition(saved: string, point: VehicleObservation) {
+  try {
+    const { lat, lon } = JSON.parse(saved);
+    return lat !== point.lat || lon !== point.lon;
+  } catch { return true; }
 }
 
 /** Select normalized official corridor samples, never predictions or derived arrivals.
@@ -39,13 +47,14 @@ export function createHistorySelector(ds: Dataset) {
   return (feed: NormalizedFeed, receivedAt: number, previous: Record<string, HistoryWatermark> = {}): HistorySelection => {
     const watermarks: Record<string, HistoryWatermark> = Object.fromEntries(Object.entries(previous)
       .filter(([, mark]) => Number.isSafeInteger(mark.observedAt) && mark.observedAt <= receivedAt + CLOCK_SKEW_MS && receivedAt - mark.observedAt <= LIVE_MAX_AGE_MS));
-    const result: HistorySelection = { records: [], watermarks, duplicates: 0, early: 0, rejected: 0, conflicts: 0, outOfOrder: 0, feedUsable: false };
+    const result: HistorySelection = { records: [], watermarks, duplicates: 0, early: 0, rejected: 0, conflicts: 0, ghostConflicts: [], outOfOrder: 0, feedUsable: false };
     const generatedAt = feed.feed.timestamp;
     if (ds.meta.demo || ds.meta.transcribed || ds.meta.realtime?.provider !== 'njt-bus-g2'
       || !Number.isSafeInteger(receivedAt) || receivedAt <= 0 || feed.feed.state !== 'ok' || generatedAt === undefined
       || !Number.isSafeInteger(generatedAt) || generatedAt > receivedAt || receivedAt - generatedAt > LIVE_MAX_AGE_MS) return result;
     result.feedUsable = true;
-    const candidates = new Map<string, { key: string; evidence: HistoryEvidence; sourceAt: number; fingerprint: string; conflict: boolean; early: boolean }>();
+    const candidates = new Map<string, { key: string; evidence: HistoryEvidence; sourceAt: number; fingerprint: string;
+      conflict: boolean; positionConflict?: true; early: boolean }>();
     for (const point of feed.observations) {
       // A time ahead of the clock reads as now, which moves each poll. The report is saved the first time it is
       // seen, at that now, and later polls know it by NJ Transit's own time, so it is saved once. Waiting for the
@@ -82,15 +91,24 @@ export function createHistorySelector(ds: Dataset) {
       const { sourceAt: _kept, ...compared } = observation;
       const fingerprint = JSON.stringify({ ...compared, observedAt: sourceAt }), saved = watermarks[key];
       if (saved && sourceAt <= saved.observedAt) {
-        if (sourceAt === saved.observedAt && fingerprint !== saved.fingerprint) result.conflicts++;
-        else if (sourceAt < saved.observedAt) result.outOfOrder++;
+        if (sourceAt === saved.observedAt && fingerprint !== saved.fingerprint) {
+          result.conflicts++;
+          if (changedPosition(saved.fingerprint, observation)) result.ghostConflicts.push([point.vehicleId, sourceAt]);
+        } else if (sourceAt < saved.observedAt) {
+          result.outOfOrder++;
+          // The newest watermark cannot verify this older position. Private replay may still hold it.
+          result.ghostConflicts.push([point.vehicleId, sourceAt]);
+        }
         else result.duplicates++;
         continue;
       }
       const sampleKey = JSON.stringify([key, sourceAt]), prior = candidates.get(sampleKey);
       if (prior) {
-        if (fingerprint !== prior.fingerprint) prior.conflict = true;
-        else result.duplicates++;
+        if (fingerprint !== prior.fingerprint) {
+          prior.conflict = true;
+          const first = prior.evidence.observation;
+          if (first.lat !== observation.lat || first.lon !== observation.lon) prior.positionConflict = true;
+        } else result.duplicates++;
         continue;
       }
       candidates.set(sampleKey, { key, evidence: { source: LIVE_SOURCE, feedVersion: ds.meta.feedVersion, generatedAt, receivedAt,
@@ -99,7 +117,11 @@ export function createHistorySelector(ds: Dataset) {
     // In NJ Transit's own time order, so an early report (read as now) never lands after a later one and the
     // watermark always ends on the newest report (Neon Nov27 b).
     for (const candidate of [...candidates.values()].sort((a, b) => a.sourceAt - b.sourceAt || a.evidence.observation.observedAt - b.evidence.observation.observedAt)) {
-      if (candidate.conflict) { result.conflicts++; continue; }
+      if (candidate.conflict) {
+        result.conflicts++;
+        if (candidate.positionConflict) result.ghostConflicts.push([candidate.evidence.observation.vehicleId, candidate.sourceAt]);
+        continue;
+      }
       // Counted only for reports actually saved, not ones rejected or seen before (Neon Nov27 b).
       if (candidate.early) result.early++;
       result.records.push(candidate.evidence);
