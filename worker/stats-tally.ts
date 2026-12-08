@@ -81,21 +81,21 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
     const rows = vehicleLocationRows(bytes);
     if (!rows || (rows.length > 0 && !rows.some(isVehicleLocationRow))) return false;
     const time = statsClock(at);
+    const missing = sourceAt !== null && at - sourceAt > STATS_GAP_MS;
     if (time.day !== day || sourceAt === null) {
       if (sourceAt !== null) {
-        // The previous day ends at the next 3 AM; a late last answer leaves its tail missing.
+        // Measure the whole gap first, then clip the old day's tail at its next 3 AM.
         const end = statsDayStart(statsDate(addDays(day.replaceAll('-', ''), 1)));
-        if (end - sourceAt > STATS_GAP_MS) addGap(gaps, { from: sourceAt, to: end });
+        if (missing && end > sourceAt) addGap(gaps, { from: sourceAt, to: end });
         pending.push({ date: day, partial: gaps.length > 0, milesPartial: milesRestartAt !== null, regions: byKey(STATS_REGIONS, key => {
           const r = regions[key];
           return r && { peak: r.peak.count, peakAt: r.peak.at, miles: Math.round(r.miles), distinct: r.dayIds.size };
         }) });
       }
       regions = newRegions(); lines = newLines(); day = time.day; gaps = []; milesRestartAt = null;
-      // Counting that starts after 3 AM (first answer ever, or after an outage across midnight) misses the start.
       const start = statsDayStart(day);
-      if (at - start > STATS_GAP_MS) addGap(gaps, { from: start, to: at });
-    } else if (at - sourceAt > STATS_GAP_MS) {
+      if (sourceAt === null ? at - start > STATS_GAP_MS : missing && at > start) addGap(gaps, { from: start, to: at });
+    } else if (missing) {
       addGap(gaps, { from: sourceAt, to: at });
     }
     if (time.day === day && sourceAt !== null && bucket !== time.bucket) {

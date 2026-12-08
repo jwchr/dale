@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it, vi } from 'vitest';
 import { parseStats, YESTERDAY_ROUTES } from '../../src/domain/stats';
 import { createFeedClass, createRouter } from '../../worker/service';
+import { DATABASE_HEADROOM_BYTES } from '../../worker/arrival-confidence';
 import { StatsStore } from '../../worker/stats-store';
 import { HistoryJournal } from '../../worker/history-journal';
 import { GHOST_BUCKETS, TROUBLE_ROUTES, type GhostRollup, type TripKey } from '../../worker/ghost-rollup';
@@ -239,6 +240,99 @@ it.each(['reservation refusal', 'put failure'])('drops an answer on %s and count
   expect((await h.checkpoint()).public.sourceAt).toBe(nextAt);
   h.restart();
   expect((await h.json()).sourceAt).toBe(nextAt);
+});
+
+it.each([DATABASE_HEADROOM_BYTES, NaN])('drops the checkpoint at database size %s without reserving writes', async bytes => {
+  const start = Date.parse('2026-12-07T03:00:00-05:00'), h = harness(start);
+  const size = vi.spyOn(h.storage.sql, 'databaseSize', 'get');
+  const reserveSpareWrites = vi.fn(() => true);
+  const store = new StatsStore(h.storage, { reserveReadWrites: () => true, reserveSpareWrites }, start);
+  await store.addVehicleAnswer(giveAnswer([bus('1')]), start);
+  const saved = await h.checkpoint(), before = JSON.parse(await store.body(start));
+  const droppedAt = start + 60_000;
+  size.mockReturnValue(bytes);
+  await store.addVehicleAnswer(giveAnswer([bus('1'), bus('2')]), droppedAt);
+  expect(JSON.parse(await store.body(droppedAt))).toEqual({ ...before, generatedAt: droppedAt });
+  expect(await h.checkpoint()).toEqual(saved);
+  expect(reserveSpareWrites).toHaveBeenCalledTimes(1);
+  expect(h.put).toHaveBeenCalledTimes(1);
+
+  const resumedAt = start + 150_000;
+  size.mockReturnValue(DATABASE_HEADROOM_BYTES - 1);
+  await store.addVehicleAnswer(giveAnswer([bus('1'), bus('3')]), resumedAt);
+  expect(JSON.parse(await store.body(resumedAt))).toMatchObject({ sourceAt: resumedAt,
+    gaps: [{ from: start, to: resumedAt }], regions: { nj: { now: 2, hourly: [2, ...Array(23).fill(null)] } } });
+  expect((await h.checkpoint()).public.sourceAt).toBe(resumedAt);
+  expect(reserveSpareWrites).toHaveBeenCalledTimes(2);
+});
+
+it('checks database size again after a refused stats table create and after a successful create', async () => {
+  const start = Date.parse('2026-12-07T02:59:30-05:00'), h = harness(start);
+  const size = vi.spyOn(h.storage.sql, 'databaseSize', 'get');
+  const reserveSpareWrites = vi.fn(() => true);
+  const store = new StatsStore(h.storage, { reserveReadWrites: () => true, reserveSpareWrites }, start);
+  const answer = giveAnswer([bus('1')]);
+  await store.addVehicleAnswer(answer, start);
+  await store.addVehicleAnswer(answer, start + 60_000);
+  const [pending] = (await h.checkpoint()).pending;
+  expect(pending).toMatchObject({ date: '2026-12-06' });
+  const tableExists = () => h.db.prepare("SELECT 1 FROM sqlite_master WHERE name='dale_stats_days'").get() !== undefined;
+
+  // The create is refused, but space is available by the time the checkpoint is considered.
+  reserveSpareWrites.mockClear();
+  size.mockReturnValueOnce(DATABASE_HEADROOM_BYTES).mockReturnValue(DATABASE_HEADROOM_BYTES - 1);
+  await store.addVehicleAnswer(answer, start + 120_000);
+  expect(tableExists()).toBe(false);
+  expect(reserveSpareWrites.mock.calls).toEqual([[1, start + 120_000, 2500]]);
+  expect((await h.checkpoint()).pending).toEqual([pending]);
+
+  // The create fits but the insert does not. The checkpoint still carries the pending day.
+  reserveSpareWrites.mockClear();
+  size.mockReturnValueOnce(DATABASE_HEADROOM_BYTES - 1).mockReturnValueOnce(DATABASE_HEADROOM_BYTES);
+  await store.addVehicleAnswer(answer, start + 180_000);
+  expect(tableExists()).toBe(true);
+  expect(h.dayInserts).toEqual([]);
+  expect(reserveSpareWrites.mock.calls).toEqual([[1, start + 180_000, 2500], [1, start + 180_000, 2500]]);
+  expect((await h.checkpoint()).pending).toEqual([pending]);
+
+  await store.addVehicleAnswer(answer, start + 240_000);
+  expect(h.dayInserts).toEqual([pending.date]);
+  const row = h.db.prepare('SELECT body FROM dale_stats_days').get();
+  expect(JSON.parse(String(row?.body))).toEqual(pending);
+  expect((await h.checkpoint()).pending).toEqual([]);
+});
+
+it('checks each finished day separately and retries only the day blocked by database growth', async () => {
+  const start = Date.parse('2026-12-07T02:59:30-05:00'), h = harness(start);
+  const reserveSpareWrites = vi.fn(() => true);
+  const store = new StatsStore(h.storage, { reserveReadWrites: () => true, reserveSpareWrites }, start);
+  const answer = giveAnswer([bus('1')]);
+  await store.addVehicleAnswer(answer, start);
+  await store.addVehicleAnswer(answer, start + 60_000);
+  reserveSpareWrites.mockReturnValueOnce(false); // Keep the first finished day pending through the next rollover.
+  const rollover = start + 86_400_000 + 60_000;
+  await store.addVehicleAnswer(answer, rollover);
+  const saved = await h.checkpoint();
+  expect(saved.pending.map((day: { date: string }) => day.date)).toEqual(['2026-12-06', '2026-12-07']);
+  const size = vi.spyOn(h.storage.sql, 'databaseSize', 'get');
+  const exec = h.storage.sql.exec;
+  const growOnInsert = vi.spyOn(h.storage.sql, 'exec').mockImplementation((query, ...params) => {
+    const result = exec(query, ...params);
+    if (query.startsWith('INSERT INTO dale_stats_days')) size.mockReturnValue(DATABASE_HEADROOM_BYTES);
+    return result;
+  });
+  reserveSpareWrites.mockClear();
+  const blockedAt = rollover + 60_000;
+  await store.addVehicleAnswer(answer, blockedAt);
+  expect(h.dayInserts).toEqual(['2026-12-06']);
+  expect(reserveSpareWrites.mock.calls).toEqual([[1, blockedAt, 2500], [1, blockedAt, 2500]]);
+  expect(await h.checkpoint()).toEqual(saved);
+
+  growOnInsert.mockRestore();
+  size.mockReturnValue(DATABASE_HEADROOM_BYTES - 1);
+  await store.addVehicleAnswer(answer, rollover + 120_000);
+  expect(h.dayInserts).toEqual(['2026-12-06', '2026-12-07']);
+  expect((await h.checkpoint()).pending).toEqual([]);
 });
 
 it('keeps /v1/stats at the previous answer until the checkpoint put resolves', async () => {

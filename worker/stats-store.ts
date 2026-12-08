@@ -1,5 +1,6 @@
 import { STATS_OFTEN_MAX, YESTERDAY_ROUTES, isStatsDate, statsClock, statsDate, type AvailableStats, type GhostStats, type StatsRecords, type StatsResponse, type YesterdayRoute, type YesterdayStats } from '../src/domain/stats';
 import { addDays } from '../src/domain/time';
+import { DATABASE_HEADROOM_BYTES } from './arrival-confidence';
 import { oftenMissingRuns, TROUBLE_ROUTES, type GhostRollup } from './ghost-rollup';
 import type { HistoryBucket } from './history-archive';
 import type { HistoryJournal, HistoryStorage } from './history-journal';
@@ -104,30 +105,37 @@ export class StatsStore {
     try { await this.saving; } finally { this.saving = undefined; }
   }
 
+  private reserveStatsWrite(now: number) {
+    const size = this.storage.sql.databaseSize;
+    return Number.isSafeInteger(size) && size < DATABASE_HEADROOM_BYTES
+      && this.budget.reserveSpareWrites(1, now, KEEP_WRITES);
+  }
+
   private async persist(next: ReturnType<typeof createStatsTally>, now: number) {
     // Retry previously saved rows. A new rollover row stays in this answer's checkpoint until the put succeeds.
     const days = this.tally.finishedDays();
     if (days.length) {
       try {
         this.dayTable ||= this.storage.sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='dale_stats_days'").toArray().length > 0;
-        if (!this.dayTable && this.budget.reserveSpareWrites(1, now, KEEP_WRITES)) {
+        if (!this.dayTable && this.reserveStatsWrite(now)) {
           this.storage.sql.exec('CREATE TABLE IF NOT EXISTS dale_stats_days(day TEXT PRIMARY KEY, body TEXT NOT NULL) WITHOUT ROWID');
           this.dayTable = true;
         }
-        if (this.dayTable && this.budget.reserveSpareWrites(days.length, now, KEEP_WRITES)) {
-          // A crash before the next checkpoint can replay an inserted row. Its original body wins.
-          this.storage.transactionSync(() => {
-            for (const day of days) this.storage.sql.exec('INSERT INTO dale_stats_days(day,body) VALUES(?,?) ON CONFLICT(day) DO NOTHING',
+        if (this.dayTable) {
+          // Keep pending days in order so a refused write leaves that day and all later days for retry.
+          for (const day of days.sort((a, b) => a.date.localeCompare(b.date))) {
+            if (!this.reserveStatsWrite(now)) break;
+            // A crash before the next checkpoint can replay an inserted row. Its original body wins.
+            this.storage.sql.exec('INSERT INTO dale_stats_days(day,body) VALUES(?,?) ON CONFLICT(day) DO NOTHING',
               day.date, JSON.stringify(day));
-          });
-          const through = days[days.length - 1]!.date;
-          this.tally.markFinishedThrough(through);
-          next.markFinishedThrough(through);
+            this.tally.markFinishedThrough(day.date);
+            next.markFinishedThrough(day.date);
+          }
         }
       } catch { /* Pending finished days remain in memory for retry. */ }
     }
     try {
-      if (this.budget.reserveSpareWrites(1, now, KEEP_WRITES)) {
+      if (this.reserveStatsWrite(now)) {
         await this.storage.put(KEY, { at: now, tally: next.serialize() });
         this.tally = next;
       }

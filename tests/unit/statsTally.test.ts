@@ -147,7 +147,7 @@ it('merges touching gaps and, past the cap, merges the two closest so no missing
   expect(many[STATS_MAX_GAPS - 1]!.to).toBe(STATS_MAX_GAPS * 1000 - 499 + STATS_MAX_GAPS ** 2 + 500);
 });
 
-it('records missing GPS at the start, inside and at the end of a day, and marks only that day partial', () => {
+it('records missing GPS at the start, inside and at the end of a day, and carries the gap past 3 AM', () => {
   const tally = createStatsTally({ now: at('03:00:00') });
   tally.addVehicleAnswer(giveAnswer([bus('1')]), at('03:05:00'));
   tally.addVehicleAnswer(giveAnswer([bus('1')]), at('03:05:00') + STATS_GAP_MS);
@@ -160,20 +160,38 @@ it('records missing GPS at the start, inside and at the end of a day, and marks 
   tally.addVehicleAnswer(giveAnswer([bus('1')]), late);
   tally.addVehicleAnswer(giveAnswer([bus('1')]), next);
   expect(tally.finishedDays().map(day => [day.date, day.partial])).toEqual([['2026-12-07', true]]);
-  // 30 s after 3 AM is inside the allowance, so the new day starts whole.
-  expect(tally.snapshot(next).gaps).toEqual([]);
+  // The whole outage was longer than two minutes, so the first 30 seconds of the new day are missing too.
+  expect(tally.snapshot(next).gaps).toEqual([{ from: next - 30_000, to: next }]);
 });
 
 it('keeps a day with an answer at least every two minutes complete, and a missing tail makes it partial', () => {
+  const end = Date.parse('2026-12-08T03:00:00-05:00');
   const run = (lastAt: number) => {
     const tally = createStatsTally({ now: at('03:00:00') });
     for (let t = at('03:00:00'); t <= lastAt; t += STATS_GAP_MS) tally.addVehicleAnswer(giveAnswer([bus('1')]), t);
-    tally.addVehicleAnswer(giveAnswer([bus('1')]), Date.parse('2026-12-08T03:00:10-05:00'));
+    tally.addVehicleAnswer(giveAnswer([bus('1')]), end);
     return tally.finishedDays()[0]?.partial;
   };
-  const end = Date.parse('2026-12-08T03:00:00-05:00');
   expect(run(end - STATS_GAP_MS)).toBe(false);
   expect(run(end - 3 * STATS_GAP_MS)).toBe(true);
+});
+
+it('tests the whole gap before clipping it to each side of 3 AM', () => {
+  const first = Date.parse('2026-12-06T03:00:00-05:00'), boundary = at('03:00:00');
+  const answer = giveAnswer([bus('1')]);
+  const oldDay = createStatsTally({ now: first });
+  for (let t = first; t < boundary; t += STATS_GAP_MS) oldDay.addVehicleAnswer(answer, t);
+  oldDay.addVehicleAnswer(answer, at('02:59:00'));
+  expect(oldDay.snapshot(at('02:59:00')).gaps).toEqual([]);
+
+  for (const time of ['03:01:30', '03:01:00', '03:00:30']) {
+    const next = at(time), gap = time === '03:01:30';
+    const tally = oldDay.fork();
+    tally.addVehicleAnswer(answer, next);
+    expect(tally.finishedDays()).toMatchObject([{ date: '2026-12-06', partial: gap, milesPartial: false }]);
+    expect(tally.snapshot(next)).toMatchObject({ serviceDay: '2026-12-07', milesRestartAt: null,
+      gaps: gap ? [{ from: boundary, to: next }] : [] });
+  }
 });
 
 it('restores missing-GPS gaps and the partial flag, and refuses a saved day without that flag', () => {
