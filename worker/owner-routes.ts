@@ -1,7 +1,7 @@
 import { validServiceDate } from '../src/domain/liveBus';
 import { addDays, formatTime12, localYmd } from '../src/domain/time';
 import type { Dataset } from '../src/domain/types';
-import { DAY_TYPES, EASTERN, GHOST_BUCKETS, TROUBLE_ROUTES, appendGhostRuns, isTroubleRoute, oftenMissingRuns,
+import { DAY_TYPES, EASTERN, GHOST_BUCKETS, RETIRED_HOLIDAY_DAYS, TROUBLE_ROUTES, appendGhostRuns, isTroubleRoute, oftenMissingRuns,
   type GhostRunsCheckpoint, type GhostGroup, type GhostRollup, type TroubleRoute } from './ghost-rollup';
 import type { HistoryBucket } from './history-archive';
 import { isoDate, object } from './transit-trouble-reducer';
@@ -14,7 +14,7 @@ export const privateOwnerHeaders = { 'cache-control': 'private, no-store', 'vary
 export const ownerRoutesError = (error: string, status: number) => Response.json({ error }, { status, headers: privateOwnerHeaders });
 
 type OwnerRoutesQuery = { route: TroubleRoute; days: number };
-export type GhostSkippedDay = { date: string; reason: 'prior-rollup-pending' | 'storage-limit' | 'schedule-context-unavailable' | 'archive-timeout' };
+export type GhostSkippedDay = { date: string; reason: 'prior-rollup-pending' | 'storage-limit' | 'schedule-context-unavailable' | 'archive-timeout' | 'rollup-invalid' };
 export function ownerRoutesQuery(url: URL): OwnerRoutesQuery | undefined {
   const p = url.searchParams, route = p.get('route'), days = p.get('days') ?? '7';
   if (url.href.length > 512 || p.getAll('route').length !== 1 || p.getAll('days').length > 1
@@ -109,7 +109,8 @@ export async function readOwnerRoutes(bucket: Pick<HistoryBucket, 'get'>, ds: Da
       // A run stored for the date proves its whole archived roster was applied. Seven newer runs
       // bound a known key's flags, but an uncovered day could hide a key absent from the checkpoint.
       const covered = new Set(Object.values(checkpoint?.runs ?? {}).flatMap(group => group.runs.map(([date]) => date)));
-      oftenMissingHistoryIncomplete = [...missing.keys()].some(date => date <= dates[0]! && !covered.has(date));
+      const oldest = isoDate(addDays(dates[0]!.replaceAll('-', ''), -RETIRED_HOLIDAY_DAYS));
+      oftenMissingHistoryIncomplete = [...missing.keys()].some(date => date >= oldest && date <= dates[0]! && !covered.has(date));
     }
     const flags = oftenMissingRuns(recent, query.route, dates[0]!);
     return Response.json({ route: query.route, lastBoardIndexFailureAt: boardIndex?.lastFailureAt ?? null,

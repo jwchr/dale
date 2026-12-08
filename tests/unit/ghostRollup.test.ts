@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { gzipSync } from 'node:zlib';
 import bindings from 'gtfs-realtime-bindings';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { parseDataset } from '../../src/domain/dataset';
 import { LIVE_MAX_AGE_MS, LIVE_SOURCE } from '../../src/domain/liveBus';
 import { BUSDV_REQUEST_LIMIT, busDvBoardSightings, newBusDvState, type BusDvState } from '../../worker/busdv-archive';
 import { BOARD_KEEP_MS, GhostBoardStore } from '../../worker/ghost-board-store';
@@ -1686,6 +1687,54 @@ it('CR10-2 reports skipped Mondays that could hide a whole group', async () => {
     oftenMissingHistoryIncomplete: false, oftenMissing: [] });
 });
 
+it('CR11-1 expires a skipped day only after the 400-day retirement horizon', async () => {
+  const { bucket } = fakeR2(), skipped = ['2026-12-01'];
+  const read = async (today: string) => {
+    const response = await readOwnerRoutes(bucket, schedule(), { route: '166', days: 1 }, east('00:05:00', today), undefined, undefined, skipped);
+    expect(response.status).toBe(200);
+    return response.json();
+  };
+  expect(await read('2028-01-06')).toMatchObject({ days: [{ date: '2028-01-05' }], oftenMissingHistoryIncomplete: true });
+  expect(await read('2028-01-07')).toMatchObject({ days: [{ date: '2028-01-06' }], oftenMissingHistoryIncomplete: false });
+});
+
+it.each([256, 257])('CR11-2 validates an archived schedule with a %i-character stop ID before put', async length => {
+  const archived = schedule(), h = replayHarness();
+  archived.meta.feedVersion = 'synthetic-long-stop';
+  const longer = 's'.repeat(length);
+  archived.stops[0]!.id = longer;
+  for (const pattern of archived.patterns) pattern.stopIds = pattern.stopIds.map(id => id === STOP ? longer : id);
+  journalContext(parseDataset(archived), h)(AT, batch(archived, AT));
+
+  for (let step = 0; step < 8; step++) await h.start().step(nextMorning + step * MINUTE, 5000);
+  expect(await h.latest()).toBe(rollupDate);
+  if (length === 256) {
+    expect(h.bucket.put.mock.calls.map(([key]) => key)).toEqual([rollupKey(rollupDate)]);
+    expect(readGhostRuns(h.storage)?.through).toBe(rollupDate);
+  } else {
+    expect(h.bucket.put).not.toHaveBeenCalled();
+    expect(h.control().ghostPending).toBeUndefined();
+    expect(h.control().ghostSkippedDays).toContainEqual({ date: rollupDate, reason: 'rollup-invalid' });
+    const response = await readOwnerRoutes(h.bucket, h.ds, { route: '166', days: 1 }, nextMorning, undefined, undefined, h.control().ghostSkippedDays);
+    expect(await response.json()).toMatchObject({ days: [{ date: rollupDate, status: 'missing', reason: 'rollup-invalid' }] });
+    const following = east('00:15:00', '2026-12-03');
+    for (let step = 0; step < 8; step++) await h.start().step(following + step * MINUTE, 5000);
+    expect(await h.latest()).toBe('2026-12-02');
+    expect(h.bucket.put.mock.calls.map(([key]) => key)).toEqual([rollupKey('2026-12-02')]);
+  }
+});
+
+it.each([['23:45:00', 'missing', 'neither'], ['23:57:00', 'partial', 'moved']] as const)(
+  'CR11-3 a %s exact fix for a 00:05 trip gives %s GPS coverage', async (time, gpsCoverage, bucket) => {
+    const h = replayHarness(schedule(5 * 60)), at = east(time, '2026-11-30');
+    h.seal(at, batch(h.ds, at, [], [], { census: [{ ...point(at), ...fix(at, 0.6) }] }));
+    for (let step = 0; step < 8; step++) await h.start().step(nextMorning + step * MINUTE, 5000);
+    expect((await readTrouble(h.storage).json()).latestDay.coverage.status).toBe('missing');
+    const raw = h.available.get(rollupKey(rollupDate));
+    expect(raw).toBeDefined();
+    expect(JSON.parse(new TextDecoder().decode(raw))).toMatchObject({ gpsCoverage, trips: [{ bucket }, { bucket: 'neither' }] });
+  });
+
 it('CR10-4 resets board coverage even when the disabling journal write rejects', async () => {
   const ds = schedule(), { storage } = sqlite(), { bucket } = fakeR2();
   let now = AT;
@@ -1747,6 +1796,37 @@ describe('Deferred ghost rollups', () => {
     expect(raw, JSON.stringify(h.control())).toBeDefined();
     return JSON.parse(new TextDecoder().decode(raw)) as GhostRollup;
   }
+
+  it.each([true, false])('CR11-4 uses an already-flushed public-phase board fix (row at seed %s)', async atSeed => {
+    const ds = schedule(24 * 3600 + 5 * 60);
+    ds.trips[1] = service(24 * 3600 + 30 * 60, 'synthetic-return', 'opposite');
+    const h = replayHarness(ds), departure = east('00:05:00', '2026-12-02');
+    const at = east('23:58:00'), flushAt = east('00:01:00', '2026-12-02');
+    const census = [{ ...fix(at, 0.6, VEHICLE, null), qualification: 'unmatched' }];
+    h.seal(at, batch(ds, at, [], [], { census }));
+    h.seal(at + MINUTE, batch(ds, at + MINUTE, [], [], { census }));
+    h.seal(flushAt, batch(ds, flushAt));
+    const seenAt = departure - MINUTE;
+    const addBoard = () => h.board.save([{ ...aBoard, scheduledAt: departure, seenAt }], seenAt);
+    if (atSeed) addBoard();
+
+    await finishReplay(h, nextMorning, 6);
+    expect(await h.latest()).toBe(rollupDate);
+    expect(h.control().ghostPending?.replay.start).toBeGreaterThan(flushAt);
+    expect(h.available.has(rollupKey(rollupDate))).toBe(false);
+    if (!atSeed) addBoard();
+
+    const ready = east('01:04:00', '2026-12-02');
+    await finishReplay(h, ready, 1);
+    const rows = h.db.prepare("SELECT body FROM dale_trouble_scratch WHERE kind='ghost-pending' ORDER BY part").all();
+    const pending = JSON.parse(rows.map(row => String(row.body)).join(''));
+    expect.soft(pending.ghost[instance].boardGps?.vehicles[':' + VEHICLE].boardFixes.map(([time]: [number, number]) => time)).toEqual([at]);
+
+    await finishReplay(h, ready + MINUTE);
+    expect(readRollup(h)).toMatchObject({ boardCoverage: 'complete', trips: [{ bucket: 'moved' }, { bucket: 'neither' }] });
+    expect(Object.values(readGhostRuns(h.storage)!.runs).find(run => run.key[1] === 0)?.runs).toEqual([[rollupDate, false]]);
+    expect(h.bucket.put.mock.calls.map(([key]) => key)).toEqual([rollupKey(rollupDate)]);
+  });
 
   it.each([1, 2, 33])('CR10-3 keeps a board-only fix when its first board row arrives on poll %i', async polls => {
     const h = replayHarness(schedule(24 * 3600 + 30 * 60));

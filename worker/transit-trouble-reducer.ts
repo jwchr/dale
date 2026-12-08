@@ -85,6 +85,8 @@ export interface TroubleWork {
   ghostNeighbors?: GhostTrips;
   /** Positions stay provisional until their source time can no longer recur in a fresh poll. */
   ghostFixes?: Record<string, Record<string, PendingGhostFix | null>>;
+  /** Deduplicated board-only fixes waiting for the final board join. */
+  deferredBoardFixes?: [GhostFixRow, number][];
   ghostThrough?: number;
   ghostHasGap?: boolean;
   /** Last usable poll in the early ghost window before the Trouble Tracker day starts (CodeRabbit, #428). */
