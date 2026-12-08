@@ -77,7 +77,9 @@ export function ghostSchedule(ds: Dataset, date: string): GhostTrips {
     const lastSeconds = trip.times.at(-1) ?? seconds;
     const scheduledAt = base === 'gtfs' ? midnight + seconds * 1000 : serviceTimeToInstant(date, seconds, EASTERN, base);
     // GTFS service time, so 00:10 and 24:10 on one service date stay separate runs (hours can pass 24).
-    const serviceTime = `${String(Math.floor(seconds / 3600)).padStart(2, '0')}:${String(Math.floor(seconds / 60) % 60).padStart(2, '0')}`;
+    // Seconds are added only when present, so 08:10:00 and 08:10:30 stay separate while saved HH:MM keys keep matching.
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const serviceTime = `${pad(Math.floor(seconds / 3600))}:${pad(Math.floor(seconds / 60) % 60)}${seconds % 60 ? `:${pad(seconds % 60)}` : ''}`;
     const boardStops = [first.id];
     if (first.code && first.id !== first.code) boardStops.push(first.code);
     // The PABT DepartureVision board lists departures from PABT only, so a NY-bound trip never matches it.
@@ -207,6 +209,8 @@ export function ghostFixRecorder(trips: GhostTrips, adjacent: GhostBoardWindow[]
       const current = candidates.find(candidate => candidate.trip)?.trip;
       if (!current) return;
       if (candidates.length > 1) return false;
+      // A fix whose own feed names another route is not this board run, even on the same bus number.
+      if (typeof row.route === 'string' && row.route !== current.key[0]) return;
       record(current, bus, at, fix, 'boardGps');
     }
   };

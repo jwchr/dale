@@ -34,7 +34,7 @@ export class TroubleArchive {
   async firstContext(start: number, end: number, deadline: number, matches?: (batch: TroubleBatch) => boolean) {
     if (end <= start) return;
     const page = this.page(start, end - 1, deadline);
-    let listsLeft = LISTS_PER_STEP, readsLeft = BATCHES_PER_STEP;
+    let listsLeft = LISTS_PER_STEP, readsLeft = BATCHES_PER_STEP, unreadable = false;
     for (const partition of new Set([utcDate(start), utcDate(end - 1)])) {
       let after: string | undefined;
       for (;;) {
@@ -42,8 +42,10 @@ export class TroubleArchive {
         const listing = await page.list(partition, after);
         for (const row of listing.rows) {
           if (readsLeft-- <= 0) return null;
-          const value = await page.read(row, matches);
-          if (matches && !value) continue;
+          // Only a verified batch that fails the predicate is a nonmatch. An unreadable receipt might have matched.
+          let mismatch = false;
+          const value = await page.read(row, matches && (batch => !(mismatch = !matches(batch))));
+          if (matches && !value) { unreadable ||= !mismatch; continue; }
           return value?.context ? { batch: value.batch, context: value.context } : null;
         }
         if (listing.exhausted) break;
@@ -52,6 +54,7 @@ export class TroubleArchive {
         after = next;
       }
     }
+    if (unreadable) return null;
   }
 
   page(start: number, end: number, deadline: number) {

@@ -5,6 +5,7 @@ import bindings from 'gtfs-realtime-bindings';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parseDataset } from '../../src/domain/dataset';
 import { LIVE_MAX_AGE_MS, LIVE_SOURCE } from '../../src/domain/liveBus';
+import { addDays } from '../../src/domain/time';
 import { BUSDV_REQUEST_LIMIT, busDvBoardSightings, newBusDvState, type BusDvState } from '../../worker/busdv-archive';
 import { BOARD_KEEP_MS, GhostBoardStore } from '../../worker/ghost-board-store';
 import { appendGhostRuns, ghostBucket, ghostBusId, ghostFixRecorder, ghostSchedule, makeGhostRollup, matchGhostBoards,
@@ -12,12 +13,13 @@ import { appendGhostRuns, ghostBucket, ghostBusId, ghostFixRecorder, ghostSchedu
 import { A_LIMIT, CORRIDOR_RESERVE, HistoryArchive, type HistoryBucket } from '../../worker/history-archive';
 import { HistoryJournal, MAX_BATCH_BYTES, type HistoryStorage } from '../../worker/history-journal';
 import { createNormalizer, NORMALIZED_MAX_BYTES, type NormalizedFeed } from '../../worker/normalize';
-import { GHOST_ROLLUP_MAX_BYTES, readOwnerRoutes, rollupKey } from '../../worker/owner-routes';
+import { GHOST_ROLLUP_MAX_BYTES, parseGhostRollup, readOwnerRoutes, rollupKey } from '../../worker/owner-routes';
 import { newRawArchiveState, RawArchive } from '../../worker/raw-archive';
 import { createFeedClass, createRouter } from '../../worker/service';
 import { readGhostRuns, readTrouble, retainGhostBoardFixes, TransitTrouble, TROUBLE_LIMITS } from '../../worker/transit-trouble';
 import { METHOD_VERSION } from '../../worker/transit-trouble-summary';
-import { MAX_POLL_GAP, dayWindow, flushGhostFixes, foldPoll, matchContext, newWork, readBatch, utcDate } from '../../worker/transit-trouble-reducer';
+import { TroubleArchive } from '../../worker/transit-trouble-archive';
+import { MAX_POLL_GAP, dayWindow, flushGhostFixes, foldPoll, isoDate, matchContext, newWork, readBatch, utcDate } from '../../worker/transit-trouble-reducer';
 import { batch, date, east, fixture, point, SECRET, service, STOP, TRIP, VEHICLE } from '../helpers/transitTrouble';
 
 const AT = east('08:10:00');
@@ -1440,7 +1442,7 @@ describe('Ghost rollup round seven', () => {
     h.board.save([{ ...aBoard, scheduledAt: at, seenAt: at - MINUTE }], at);
     await run(h, at + 50 * MINUTE);
     await run(h, east('01:00:00', '2026-12-03'));
-    expect(readRollup(h).trips.find(trip => trip.key[4] === '24:10')?.bucket).toBe('neither');
+    expect(readRollup(h).trips.find(trip => trip.key[4] === '24:10:30')?.bucket).toBe('neither');
     expect(readRollup(h, '2026-12-02').trips.find(trip => trip.key[4] === '00:10')?.bucket).toBe('moved');
   });
 
@@ -1684,12 +1686,22 @@ it('CR10-2 reports skipped Mondays that could hide a whole group', async () => {
   // The first Monday is outside the bounded archive read. Its stored run proves that day's roster was applied.
   checkpoint.through = skipped[0];
   appendGhostRuns(runs, { ...day(1, 'moved'), date: skipped[0]! });
+  // Every other read day has a valid rollup with no trips, so only the skipped Mondays are in question.
+  for (let n = 1; n <= 14; n++) {
+    const date = isoDate(addDays('20261208', -n));
+    if (!available.has(rollupKey(date))) available.set(rollupKey(date), encode(makeGhostRollup(date, {}, 'complete', 'complete')));
+  }
   expect(await read()).toMatchObject({ days: [{ date: skipped[2], status: 'available' }],
     oftenMissingHistoryIncomplete: false, oftenMissing: [] });
 });
 
 it('CR11-1 expires a skipped day only after the 400-day retirement horizon', async () => {
-  const { bucket } = fakeR2(), skipped = ['2026-12-01'];
+  const { bucket, available } = fakeR2(), skipped = ['2026-12-01'];
+  // Both read windows hold valid rollups with no trips, so only the old skipped day is in question.
+  for (let n = 1; n <= 15; n++) {
+    const date = isoDate(addDays('20280107', -n));
+    available.set(rollupKey(date), encode(makeGhostRollup(date, {}, 'complete', 'complete')));
+  }
   const read = async (today: string) => {
     const response = await readOwnerRoutes(bucket, schedule(), { route: '166', days: 1 }, east('00:05:00', today), undefined, undefined, skipped);
     expect(response.status).toBe(200);
@@ -2015,5 +2027,229 @@ describe('Ghost rollup round twelve (CodeRabbit, #428)', () => {
       boardCoverage: changed ? 'partial' : 'complete',
       trips: [expect.objectContaining({ bucket: changed ? 'neither' : 'boardNoGps' }), expect.objectContaining({ bucket: 'neither' })],
     });
+  });
+});
+
+describe('Ghost rollup round thirteen (CodeRabbit, #428)', () => {
+  it('CR13-2 keeps departures within the same minute as separate recurring runs', () => {
+    const at = 8 * 3600 + 10 * 60;
+    const ds = fixture('synthetic-ghost', [service(at), service(at + 30, 'synthetic-half-minute')]);
+    ds.routes[0]!.shortName = '166';
+    const trips = ghostSchedule(ds, date);
+    expect(trips[instance]!.key[4]).toBe('08:10');
+    expect(trips[`synthetic-half-minute@${date}`]!.key[4]).toBe('08:10:30');
+    const rollup = makeGhostRollup(rollupDate, trips, 'complete', 'complete');
+    expect(parseGhostRollup(JSON.parse(JSON.stringify(rollup)), rollupDate)).toBeDefined();
+    const recent: GhostRuns = {};
+    appendGhostRuns(recent, rollup);
+    expect(Object.keys(recent)).toHaveLength(2);
+  });
+
+  it('CR13-4 marks a pending day newer than the checkpoint as incomplete history', async () => {
+    const { bucket, available } = fakeR2(), runs: GhostRuns = {};
+    // Every read day up to 2026-12-06 is folded; 2026-12-07 is still waiting for its rollup.
+    for (let n = 1; n <= 6; n++) {
+      const value = day(n, 'moved');
+      appendGhostRuns(runs, value);
+      available.set(rollupKey(value.date), encode(value));
+    }
+    const read = async () => (await readOwnerRoutes(bucket, schedule(), { route: '166', days: 1 },
+      east('09:00:00', '2026-12-08'), undefined, { runs, through: '2026-12-06' }, [])).json();
+    expect(await read()).toMatchObject({ days: [{ date: '2026-12-07', status: 'missing' }], oftenMissingHistoryIncomplete: true });
+    // A valid archived day with no trips is complete history.
+    available.set(rollupKey('2026-12-07'), encode(makeGhostRollup('2026-12-07', {}, 'complete', 'complete')));
+    expect(await read()).toMatchObject({ days: [{ date: '2026-12-07', status: 'available' }], oftenMissingHistoryIncomplete: false });
+  });
+
+  it('CR13-6 treats an unreadable receipt as an incomplete predicate scan, and a verified mismatch as absent', async () => {
+    const r2 = fakeR2(), ds = schedule(), seal = journalContext(ds, r2);
+    seal(AT, batch(ds, AT));
+    const second = seal(AT + MINUTE, batch(ds, AT + MINUTE));
+    const archive = new TroubleArchive(r2.bucket);
+    const scan = () => archive.firstContext(AT - MINUTE, AT + 2 * MINUTE, performance.now() + 5000, () => false);
+    expect(await scan()).toBeUndefined();
+    // One receipt's compressed bytes are lost: it might have matched, so the scan is not proof of absence.
+    r2.available.delete(second.manifest.slice(0, -'.manifest.json'.length));
+    expect(await scan()).toBeNull();
+  });
+
+  it('CR13-5 flags an unrecognized member of a mixed board response and keeps the other member rows', () => {
+    const row = { public_route: '166', sched_dep_time: '12/01/2026 08:10:00 AM', vehicle_id: VEHICLE };
+    for (const [body, gap] of [[[{ DVTrip: [row] }, { status: 'ok' }], true], [[{ DVTrip: [row] }, { DVTrip: [] }], false], [[], true]] as const) {
+      const noteGap = vi.fn();
+      const sightings = busDvBoardSightings([{ method: 'getBusDV', status: 'ok', receivedAt: AT, stop: STOP, text: JSON.stringify(body) }], noteGap);
+      expect(sightings).toHaveLength(body.length ? 1 : 0);
+      expect(noteGap.mock.calls.length > 0).toBe(gap);
+    }
+  });
+
+  it('CR13-7 applies the board metadata cap after recovery frees pending receipts', async () => {
+    const { storage } = sqlite(), { bucket } = fakeR2();
+    const board = new GhostBoardStore(storage, () => true, health()), rawState = newRawArchiveState();
+    const index = { save: vi.fn((rows: ReturnType<typeof busDvBoardSightings>, now: number) => board.save(rows, now)), failed: vi.fn() };
+    const start = (state: typeof rawState) => new RawArchive(state, { reserveRaw: () => undefined }, bucket, async () => {}, index);
+    // Each bundle carries about 40 KB of board rows, so two never fit the 64 KB checkpoint cap together.
+    const big = (at: number) => {
+      const base = bundle(at);
+      const boardSightings = Array.from({ length: 300 }, (_, i) => ({ ...base.boardSightings[0]!, scheduledAt: AT + i * MINUTE }));
+      return { ...base, boardSightings };
+    };
+    const put = bucket.put.getMockImplementation()!;
+    bucket.put.mockImplementation(async (...args) => {
+      if (args[0].endsWith('manifest.json')) throw new Error('synthetic manifest failure');
+      await put(...args);
+    });
+    await start(rawState).capture([big(AT)], AT, []);
+    expect(rawState.pending).toHaveLength(1);
+    bucket.put.mockImplementation(put);
+    const restarted = structuredClone(rawState), archive = start(restarted);
+    index.failed.mockClear();
+    await archive.capture([big(AT + MINUTE)], AT + MINUTE, []);
+    // Recovery acknowledged the first receipt in this poll, so the second one's rows fit and are indexed.
+    expect(index.failed).not.toHaveBeenCalled();
+    expect(index.save.mock.calls.map(([rows]) => rows[0]!.seenAt)).toEqual([AT, AT + MINUTE]);
+    expect(restarted.pending).toEqual([]);
+  });
+
+  it('CR13-1 keeps the public replay inside its own window when an archived after-midnight read fails', async () => {
+    const ds = schedule(24 * 3600 + 20 * 60), h = replayHarness(ds);
+    const late = east('00:31:00', '2026-12-02'), now = east('07:00:00', '2026-12-02');
+    h.seal(AT, batch(ds, AT));
+    h.db.prepare('INSERT INTO dale_history_batches(attempt,received_at,feed_version,bytes,body) VALUES(?,?,?,?,?)')
+      .run(late, late, ds.meta.feedVersion, 2, '{}');
+    h.seal(late, batch(ds, late, [], [], { census: [{ ...point(late), ...fix(late, 0.6) }] }));
+    h.db.prepare("UPDATE dale_history_batches SET archive_receipt='fixture' WHERE attempt=?").run(late);
+    // The schedule probe reads the late receipt once; every later read of it fails.
+    const get = h.bucket.get.getMockImplementation()!;
+    let lateReads = 0;
+    h.bucket.get.mockImplementation(async key => {
+      if (key.startsWith(`v1/${utcDate(late)}/batches/${late}-`) && key.endsWith('.json.gz') && lateReads++) throw new Error('R2 unavailable');
+      return get(key);
+    });
+    for (let i = 0; i < 8; i++) await h.start().step(now + i * MINUTE, 5000);
+    expect(await h.latest()).toBe(rollupDate);
+    expect(h.control().ghostPending).toMatchObject({ date, replay: expect.any(Object) });
+  });
+
+  it('CR13-3 debits a rollup\'s bytes once when a put that created nothing is retried', async () => {
+    const h = replayHarness();
+    h.seal(AT, batch(h.ds, AT));
+    const before = h.archive.status(nextMorning).reservedBytes;
+    h.bucket.put.mockImplementationOnce(async () => { throw new Error('synthetic put failure'); });
+    let now = nextMorning;
+    for (let step = 0; step < 12 && !h.available.has(rollupKey(rollupDate)); step++, now += MINUTE) await h.start().step(now, 5000);
+    expect(h.bucket.put).toHaveBeenCalledTimes(2);
+    expect(h.archive.status(now).reservedBytes - before).toBe(h.available.get(rollupKey(rollupDate))!.byteLength);
+  });
+
+  it('CR13-9 rejoins again when the board changes during the second rollup digest', async () => {
+    const h = replayHarness();
+    h.seal(AT, batch(h.ds, AT));
+    const digest = crypto.subtle.digest.bind(crypto.subtle);
+    let rollupDigests = 0;
+    const spy = vi.spyOn(crypto.subtle, 'digest').mockImplementation(async (algorithm, data) => {
+      const result = await digest(algorithm, data);
+      if (ArrayBuffer.isView(data) && new TextDecoder().decode(data).includes(`"date":"${rollupDate}"`)) {
+        rollupDigests++;
+        if (rollupDigests === 1) h.board.revision++;
+        if (rollupDigests === 2) h.board.save([aBoard], nextMorning);
+      }
+      return result;
+    });
+    let now = nextMorning;
+    for (let step = 0; step < 12 && !h.available.has(rollupKey(rollupDate)); step++, now += MINUTE) await h.start().step(now, 5000);
+    spy.mockRestore();
+    expect(rollupDigests).toBeGreaterThanOrEqual(3);
+    const rollup = JSON.parse(new TextDecoder().decode(h.available.get(rollupKey(rollupDate)))) as GhostRollup;
+    expect(rollup.trips.find(trip => trip.key[1] === 0)?.bucket).toBe('boardNoGps');
+  });
+
+  it('CR13-8 keeps board-linked GPS that still belongs to the same trip after a rejoin', async () => {
+    const h = replayHarness(), seen = AT + 5 * MINUTE;
+    h.board.save([aBoard], AT);
+    const boardOnly = { ...point(seen, date, 'unknown', VEHICLE), ...fix(seen, 0.6, VEHICLE, null), qualification: 'unmatched' };
+    h.seal(seen, batch(h.ds, seen, [], [], { census: [boardOnly] }));
+    const digest = crypto.subtle.digest.bind(crypto.subtle);
+    let bumped = false;
+    const spy = vi.spyOn(crypto.subtle, 'digest').mockImplementation(async (algorithm, data) => {
+      const result = await digest(algorithm, data);
+      // A board revision during the digest forces the rejoin without changing who boarded.
+      if (!bumped && ArrayBuffer.isView(data) && new TextDecoder().decode(data).includes(`"date":"${rollupDate}"`)) bumped = !!++h.board.revision;
+      return result;
+    });
+    let now = nextMorning;
+    for (let step = 0; step < 12 && !h.available.has(rollupKey(rollupDate)); step++, now += MINUTE) await h.start().step(now, 5000);
+    spy.mockRestore();
+    const rollup = JSON.parse(new TextDecoder().decode(h.available.get(rollupKey(rollupDate)))) as GhostRollup;
+    expect(rollup.boardCoverage).toBe('partial');
+    expect(rollup.trips.find(trip => trip.key[1] === 0)?.bucket).toBe('moved');
+  });
+
+  it.each([['outside', 'boardNoGps'], ['fake-route', 'moved'], [undefined, 'moved']] as const)(
+    'CR13-11 keeps a board-only fix from route %s off another route\'s board run', (routeId, bucket) => {
+      const window = dayWindow(date), ds = schedule(), work = newWork(), context = matchContext(ds), trips = planned();
+      matchGhostBoards(trips, [aBoard]);
+      const ghost = { record: ghostFixRecorder(trips), earlyStart: window.start, troubleStart: window.start };
+      const row: Record<string, unknown> = { ...point(AT, date, 'unknown', VEHICLE), ...fix(AT, 0.6, VEHICLE, null), qualification: 'unmatched', routeId };
+      work.through = AT - 30_000;
+      foldPoll(work, window, AT, readBatch({ ...batch(ds, AT, [], [], { census: [row] }), v: 1 }, AT), context, ghost);
+      flushGhostFixes(work, ghost.record);
+      expect(ghostBucket(trips[instance]!)).toBe(bucket);
+    });
+
+  it.each([true, false])('CR13-12 drops an earlier fix when a capped batch keeps only its conflict count (markers kept %s)', markers => {
+    const ds = schedule(), trips = ghostSchedule(ds, date), { db, storage } = sqlite();
+    const journal = new HistoryJournal(storage, ds, ds.meta.feedVersion);
+    journal.setEnabled(true, AT);
+    const small = [point(AT)] as NonNullable<NormalizedFeed['presence']>;
+    // Enough matched census rows that even the bare capped batch cannot hold them.
+    const huge = Array.from({ length: 6000 }, (_, i) => point(AT, date, TRIP, `BUS${i}`)) as NonNullable<NormalizedFeed['presence']>;
+    for (const [at, km, presence] of [[AT, 0.6, small], [AT + 30_000, 0, huge]] as const) {
+      journal.complete(journal.beginAttempt(at)!, { feed: { state: 'ok', timestamp: at }, updates: [], presence,
+        observations: [{ ...fix(AT, km), tripInstanceId: instance }] }, at);
+    }
+    const rows = db.prepare('SELECT attempt, body FROM dale_history_batches ORDER BY attempt').all();
+    const capped = JSON.parse(String(rows[1]!.body));
+    expect(capped).toMatchObject({ quality: { conflicts: 1, censusAvailable: false }, omissionReason: 'payload-limit' });
+    expect(capped.ghostConflicts).toEqual([[VEHICLE, AT]]);
+    if (!markers) delete capped.ghostConflicts;
+    const work = newWork(), window = dayWindow(date), record = ghostFixRecorder(trips), context = matchContext(ds);
+    for (const [i, body] of [JSON.parse(String(rows[0]!.body)), capped].entries()) {
+      const at = Number(rows[i]!.attempt);
+      foldPoll(work, window, at, readBatch(body, at), context, { record, troubleStart: window.start, earlyStart: window.start });
+    }
+    flushGhostFixes(work, record);
+    expect(ghostBucket(trips[instance]!)).toBe('neither');
+    expect(work.ghostHasGap).toBe(true);
+  });
+
+  it.each([
+    ['an outage longer than a board rotation', 60 * MINUTE, [[AT - 60 * MINUTE, AT]]],
+    ['an ordinary gap between polls', 5 * MINUTE, []],
+  ])('CR13-10 records %s as a board gap without a pending poll', async (_label, since, failures) => {
+    const ds = schedule(), { storage } = sqlite(), { bucket } = fakeR2();
+    const busDv = newBusDvState();
+    busDv.locations = [STOP];
+    busDv.pabtAskedAt = AT;
+    busDv.lastPollAt = AT - since;
+    busDv.token = { value: 'synthetic-busdv-token', mintedAt: AT - MINUTE };
+    await storage.put('state-v1', { transportVersion: 2, feedVersion: ds.meta.feedVersion, authAt: AT, pollAt: AT - since,
+      token: { value: 'synthetic-g2-token', expiresAt: AT + 60 * MINUTE }, rawArchive: newRawArchiveState(), busDv,
+      ghostBoardHealth: { since: AT - 3 * 60 * MINUTE, failures: [], rawCollector: true } });
+    const now = AT;
+    const fetchImpl = vi.fn(async (url: RequestInfo | URL) => {
+      if (String(url).endsWith('/getBusDV')) return Response.json({ DVTrip: [] });
+      if (String(url).includes('/BUSDV2/')) return Response.json([]);
+      const packet = bindings.transit_realtime.FeedMessage.encode({ header: { gtfsRealtimeVersion: '2.0', timestamp: now / 1000 } }).finish();
+      return new Response(new Uint8Array(packet));
+    });
+    const Feed = createFeedClass(ds, fetchImpl, () => now);
+    const env = { NJT_API_USERNAME: 'synthetic-user', NJT_API_PASSWORD: 'synthetic-password', HISTORY_COLLECTION: 'enabled',
+      HISTORY_ARCHIVE: bucket, TRANSIT_TROUBLE: 'on', BUSDV_RAW: 'enabled', RAW_ARCHIVE: 'enabled',
+      FEED: { idFromName: () => 'synthetic', get: () => feed } };
+    const feed = new Feed({ storage, blockConcurrencyWhile: fn => fn() }, env);
+    await feed.alarm();
+    const saved = await storage.get<{ ghostBoardHealth: { failures: [number, number][] } }>('state-v1');
+    expect(saved?.ghostBoardHealth.failures).toEqual(failures);
   });
 });

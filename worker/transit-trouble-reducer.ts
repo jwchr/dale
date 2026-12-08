@@ -66,7 +66,9 @@ export function matchContext(ds: Dataset) {
     if (route && pattern && isTroubleRoute(route.shortName) && (pattern.directionId === 0 || pattern.directionId === 1))
       matches.set(trip.id, { route: route.shortName, direction: pattern.directionId, routeId: route.feedRouteId ?? route.id, trip, stopIds: pattern.stopIds });
   }
-  return { ds, matches, knownTrips: new Set(ds.trips.map((trip) => trip.id)) };
+  // Feed route IDs to route numbers, so a fix with no trip can still be kept off another route's board match.
+  const routeNames = new Map(ds.routes.map((r) => [r.feedRouteId ?? r.id, r.shortName]));
+  return { ds, matches, routeNames, knownTrips: new Set(ds.trips.map((trip) => trip.id)) };
 }
 
 interface Stop {
@@ -110,39 +112,44 @@ function qualified(row: Row, receivedAt: number, context: ReturnType<typeof matc
 }
 const reportKey = (p: Presence) => JSON.stringify([p.bus, p.instance, p.at]);
 
-export type GhostFixRow = { vehicleId: string; observedAt: number; lat: number; lon: number; tripInstanceId?: string };
+export type GhostFixRow = { vehicleId: string; observedAt: number; lat: number; lon: number; tripInstanceId?: string; route?: string };
 type RecordGhostFix = (row: GhostFixRow, receivedAt: number) => false | void;
-type PendingGhostFix = { lat: number; lon: number; tripInstanceId?: string; receivedAt: number };
+type PendingGhostFix = { lat: number; lon: number; tripInstanceId?: string; route?: string; receivedAt: number };
 
 export function flushGhostFixes(work: TroubleWork, record: RecordGhostFix, before = Infinity) {
   for (const [time, fixes] of Object.entries(work.ghostFixes ?? {})) {
     const observedAt = Number(time);
     if (observedAt >= before) continue;
     for (const [bus, fix] of Object.entries(fixes)) {
-      if (fix && record({ vehicleId: bus.slice(1), observedAt, lat: fix.lat, lon: fix.lon, tripInstanceId: fix.tripInstanceId }, fix.receivedAt) === false)
+      if (fix && record({ vehicleId: bus.slice(1), observedAt, lat: fix.lat, lon: fix.lon, tripInstanceId: fix.tripInstanceId,
+        ...(fix.route ? { route: fix.route } : {}) }, fix.receivedAt) === false)
         work.ghostHasGap = true;
     }
     delete work.ghostFixes![time];
   }
 }
 
-function foldGhostFixes(work: TroubleWork, batch: TroubleBatch): boolean {
+function foldGhostFixes(work: TroubleWork, batch: TroubleBatch, context: ReturnType<typeof matchContext>): boolean {
   const { quality, receivedAt } = batch;
-  if (quality.feedState !== 'ok' || !freshSource(quality.generatedAt, receivedAt)
-    || quality.censusAvailable !== true || !batch.census) return false;
+  const census = quality.feedState === 'ok' && freshSource(quality.generatedAt, receivedAt)
+    && quality.censusAvailable === true && batch.census ? batch.census : undefined;
   const pending = work.ghostFixes ??= {};
   if (integer(quality.conflicts) && quality.conflicts > 0) {
     // Older and capped batches only identify the possible conflicts through matched census clocks.
-    const conflicts = batch.ghostConflicts ?? batch.census.flatMap(value => {
+    const conflicts = batch.ghostConflicts ?? census?.flatMap(value => {
       const row = object(value);
       return row?.qualification === 'matched' ? [[row.vehicleId, row.observedAt]] : [];
     });
-    for (const value of conflicts) {
+    for (const value of conflicts ?? []) {
       if (!Array.isArray(value)) continue;
       const bus = ghostBusId(value[0]), at: unknown = value[1];
       if (bus && freshSource(at, receivedAt)) (pending[at] ??= {})[busKey(bus)] = null;
     }
+    // With neither markers nor a census, any earlier fix the conflict could name is dropped.
+    if (!conflicts) for (const [time, fixes] of Object.entries(pending))
+      if (freshSource(Number(time), receivedAt)) for (const bus of Object.keys(fixes)) fixes[bus] = null;
   }
+  if (!census) return false;
   if (batch.omissionReason && batch.omissionReason !== 'predictions-payload-limit') return false;
   const rows: Row[] = [];
   // Deduplicated matched fixes in old and new journals use the source clock, just like the census.
@@ -153,7 +160,7 @@ function foldGhostFixes(work: TroubleWork, batch: TroubleBatch): boolean {
       || row.generatedAt !== quality.generatedAt || !observation || !fresh(observation.observedAt, receivedAt)) continue;
     rows.push(observation.sourceAt === undefined ? observation : { ...observation, observedAt: observation.sourceAt });
   }
-  for (const value of batch.census) {
+  for (const value of census) {
     const row = object(value);
     if (row?.qualification === 'matched' || row?.qualification === 'unmatched') rows.push(row);
   }
@@ -162,13 +169,14 @@ function foldGhostFixes(work: TroubleWork, batch: TroubleBatch): boolean {
     if (!bus || !fix || !freshSource(row.observedAt, receivedAt)) continue;
     const fixes = pending[row.observedAt] ??= {}, key = busKey(bus);
     const prior = fixes[key], assignment = typeof row.tripInstanceId === 'string' ? row.tripInstanceId : undefined;
+    const route = typeof row.routeId === 'string' ? context.routeNames.get(row.routeId) : undefined;
     if (prior === null) continue;
     if (prior && (prior.lat !== fix.lat || prior.lon !== fix.lon
       || (prior.tripInstanceId && assignment && prior.tripInstanceId !== assignment))) {
       fixes[key] = null;
       work.ghostHasGap = true;
     } else if (!prior || (!prior.tripInstanceId && assignment)) {
-      fixes[key] = { ...fix, tripInstanceId: assignment, receivedAt };
+      fixes[key] = { ...fix, tripInstanceId: assignment, receivedAt, ...(route ?? prior?.route ? { route: route ?? prior!.route } : {}) };
     }
   }
   return true;
@@ -179,7 +187,7 @@ export function foldGhostPoll(work: TroubleWork, day: Window, attempt: number, b
   const receiptEnd = day.end + LIVE_MAX_AGE_MS;
   // Batches replay in attempt order and a receipt cannot precede its attempt.
   flushGhostFixes(work, ghost.record, attempt - LIVE_MAX_AGE_MS);
-  const usable = batch && context && foldGhostFixes(work, batch) && batch.receivedAt - attempt <= MAX_POLL_GAP;
+  const usable = batch && context && foldGhostFixes(work, batch, context) && batch.receivedAt - attempt <= MAX_POLL_GAP;
   if (attempt >= ghost.earlyStart && (batch?.quality.ghostFixesOmitted || batch?.quality.collectorInterruptions !== undefined
     || (integer(batch?.quality.conflicts) && batch.quality.conflicts > 0)))
     work.ghostHasGap = true;

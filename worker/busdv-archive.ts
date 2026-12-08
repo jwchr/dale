@@ -34,7 +34,8 @@ export const VEHICLE_AREAS: Record<Mode, { lat: string; lon: string; radius: str
   RL: { lat: '40.08', lon: '-74.94', radius: String(18 * FEET_PER_MILE) },
 };
 export const BUSDV_FEEDS = ['busdv-poll', 'busdv-getLocations', 'busdv-getBusRoutes'] as const;
-const BOARD_TARGET_MS = 15 * 60_000, TOKEN_AGE_MS = 23 * HOUR;
+export const BOARD_TARGET_MS = 15 * 60_000;
+const TOKEN_AGE_MS = 23 * HOUR;
 const BOARD_MAX_BYTES = 2 * 1024 * 1024, OTHER_MAX_BYTES = 8 * 1024 * 1024;
 const ERROR_MAX_BYTES = 16 * 1024;
 // Jeff, Nov 28, 2026: "just the 165 to the port authority route". A few of its trips an hour get their stop list
@@ -264,9 +265,13 @@ export function busDvBoardSightings(entries: Pick<Entry, 'method' | 'status' | '
     if (!entry.stop || entry.stop.length > 128 || !entry.text) { noteGap?.(); continue; }
     let parsed: unknown;
     try { parsed = JSON.parse(entry.text.replace(/^\ufeff/, '')); } catch { noteGap?.(); continue; }
-    let count = 0, recognized = false;
-    for (const board of Array.isArray(parsed) ? parsed : [parsed]) {
+    let count = 0;
+    const boards = Array.isArray(parsed) ? parsed : [parsed];
+    if (!boards.length) noteGap?.();
+    for (const board of boards) {
       if (!board || typeof board !== 'object' || Array.isArray(board)) { noteGap?.(); continue; }
+      // Each member must carry its own DVTrip list. An explicit empty list is a valid empty board.
+      let recognized = false;
       for (const [field, rows] of Object.entries(board)) {
         if (!/^dvtrip$/i.test(field)) continue;
         if (!Array.isArray(rows)) { noteGap?.(); continue; }
@@ -288,8 +293,8 @@ export function busDvBoardSightings(entries: Pick<Entry, 'method' | 'status' | '
           if (sightings.size > BOARD_SIGHTINGS_PER_BUNDLE) throw new Error('ghost-board-bundle-limit');
         }
       }
+      if (!recognized) noteGap?.();
     }
-    if (!recognized) noteGap?.();
   }
   return [...sightings.values()];
 }

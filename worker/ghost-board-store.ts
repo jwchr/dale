@@ -33,11 +33,11 @@ export class GhostBoardStore {
 
   /** Record that a board bundle received at `at` could not be indexed, so that day's rollup says its board count
    *  may be short. `at` is the bundle's receipt time, which can be older than the last span when a delayed save
-   *  fails (Neon, #428), so spans stay sorted and merged. */
-  failed(at: number) {
+   *  fails (Neon, #428), so spans stay sorted and merged. `until` widens it to a whole outage. */
+  failed(at: number, until = at) {
     this.revision++;
     const spans = this.health.failures;
-    spans.push([at, at]);
+    spans.push([at, Math.max(at, until)]);
     spans.sort((a, b) => a[0] - b[0]);
     for (let i = spans.length - 1; i > 0; i--) {
       const before = spans[i - 1]!, span = spans[i]!;

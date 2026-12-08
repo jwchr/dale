@@ -9,7 +9,7 @@ import { GateCollector } from './gate-collector';
 import { NJT_REQUEST_LIMIT, reserveRequests, type RequestBudget } from './request-budget';
 import { RailGtfsrt, newRailGtfsrtState, type RailGtfsrtState } from './rail-gtfsrt';
 import { RailDataArchive, newRailDataState, type RailDataState } from './raildata-archive';
-import { BusDvArchive, busDvCoverageStatus, newBusDvState, type BusDvState, type PabtBoard } from './busdv-archive';
+import { BOARD_TARGET_MS, BusDvArchive, busDvCoverageStatus, newBusDvState, type BusDvState, type PabtBoard } from './busdv-archive';
 import type { DvRow } from './gates';
 import { TrafficArchive, type TrafficState } from './traffic-archive';
 import { WeatherArchive, type WeatherState } from './weather-archive';
@@ -32,7 +32,7 @@ import { ArrivalBackfill, type ArchiveReader } from './arrival-backfill';
 import { TransitTrouble, readGhostRuns, readGhostSkippedDays, readTrouble, troubleNotReady } from './transit-trouble';
 import { GhostBoardStore, type BoardIndexHealth } from './ghost-board-store';
 import { OWNER_ROUTES_PATH, ownerRollupDates, ownerRoutesError, ownerRoutesQuery, privateOwnerHeaders, readOwnerRoutes } from './owner-routes';
-import { TROUBLE_PATH } from './transit-trouble-summary';
+import { METHOD_VERSION, TROUBLE_PATH } from './transit-trouble-summary';
 import { parseConfidenceQuery } from '../src/domain/arrivalConfidence';
 import { createRoadTimesHandler, ROAD_PATH, type RoutingEnv } from './road-times';
 interface Storage extends Partial<HistoryStorage> {
@@ -558,8 +558,8 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       this.saved.vehicles = keepFresh(this.saved.vehicles, feeds.vehicles, now);
       this.saved.updates = keepFresh(this.saved.updates, feeds.updates, now);
     }
-    private boardGap(at: number) {
-      try { this.ghostBoard?.failed(at); } catch { /* Private index health never interrupts raw collection. */ }
+    private boardGap(at: number, until = at) {
+      try { this.ghostBoard?.failed(at, until); } catch { /* Private index health never interrupts raw collection. */ }
     }
     private recoverBusDvPoll() {
       const state = this.saved.busDv, pending = state?.pending;
@@ -592,6 +592,10 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       // NJ Transit API with its own 40,000 a day; it shares only the raw archive's guards.
       const busDvDue = rawOpen && this.env.BUSDV_RAW === 'enabled';
       const busDv = busDvDue ? new BusDvArchive(this.saved.busDv ??= newBusDvState(), this.env, fetchImpl, clock, undefined, !!this.ghostBoard) : undefined;
+      // A Worker outage leaves no pending marker. Polls stopped for longer than one full board rotation left some
+      // boards unread, so the whole outage counts as a gap; ordinary polls come every 30 s (CodeRabbit, #428).
+      const lastBoardPoll = this.saved.busDv?.lastPollAt;
+      if (busDvDue && lastBoardPoll !== undefined && now - lastBoardPoll > BOARD_TARGET_MS) this.boardGap(lastBoardPoll, now);
       const busDvPlan = busDv?.prepare(now);
       if (!busDvDue || busDvPlan === 'request-ceiling'
         || (typeof busDvPlan === 'object' && (busDvPlan.refusal || busDvPlan.boardBudgetPaused))) this.boardGap(now);
@@ -829,7 +833,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         catch { collection = { enabled: this.env.HISTORY_COLLECTION === 'enabled', reason: 'storage-unavailable', error: true, dataChecks: this.wrongDataStatus() }; }
         return Response.json({ v: 1, collection, gates: this.gates.health(), rideAlerts: this.rideHealth(), arrivalConfidence: this.confidenceHealth(),
           ...(this.env.TRANSIT_TROUBLE === 'on' ? { transitTrouble: this.trouble?.health(clock()) ?? {
-            operation: 'transit-trouble', methodVersion: 1, reason: this.env.HISTORY_COLLECTION === 'enabled' ? 'storage-unavailable' : 'paused',
+            operation: 'transit-trouble', methodVersion: METHOD_VERSION, reason: this.env.HISTORY_COLLECTION === 'enabled' ? 'storage-unavailable' : 'paused',
           } } : {}) }, { headers: { 'cache-control': 'no-store' } });
       }
       if (url.pathname === '/v1/earlier-buses') {

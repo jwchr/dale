@@ -340,7 +340,6 @@ export class RawArchive {
     const last = { ...this.state.last }, lastAt = { ...this.state.lastAt }, records = { ...this.state.records };
     const observed: RawCheckPoll = { answers: {}, positions: [] };
     // Prepare bounded originals independently; a bad/failed feed never prevents the other.
-    let boardCheckpointBytes: number | undefined;
     const prepared: { item: Pending; gzip: Uint8Array<ArrayBuffer>; gzipSum: ArrayBuffer; response: RawResponse }[] = [];
     for (const response of responses) {
       // A label (BUSDV2 mode) makes answers received in the same millisecond distinct responses.
@@ -381,17 +380,8 @@ export class RawArchive {
         if (!(stream in counted)) delete records[stream];
         else if (counted[stream]!.records === 0) for (const key of Object.keys(records)) if (key.startsWith(`${stream}/`)) delete records[key];
         Object.assign(records, counted);
-        let boardSightings: BoardSighting[] | undefined;
-        if (this.boardIndex && response.boardSightings?.length) {
-          const sightingBytes = (rows: BoardSighting[]) => encode(JSON.stringify(rows)).byteLength + 32;
-          boardCheckpointBytes ??= [...this.state.pending, ...this.state.stuck ?? []]
-            .reduce((sum, item) => sum + (item.boardSightings ? sightingBytes(item.boardSightings) : 0), 0);
-          const incoming = sightingBytes(response.boardSightings);
-          if (boardCheckpointBytes + incoming <= BOARD_CHECKPOINT_MAX_BYTES) {
-            boardCheckpointBytes += incoming;
-            boardSightings = response.boardSightings;
-          } else this.boardLost(response.receivedAt);
-        }
+        // The checkpoint cap is applied after recovery, once recovered receipts have left pending.
+        const boardSightings = this.boardIndex && response.boardSightings?.length ? response.boardSightings : undefined;
         if (response.boardIndexDropped) this.boardLost(response.receivedAt);
         prepared.push({ gzipSum, item: { key: `raw/v1/${new Date(response.receivedAt).toISOString().slice(0, 10)}/${response.feed}/${response.receivedAt}-${response.label ? `${response.label}-` : ''}${sha256}.${isJson(response.feed) ? 'json' : 'pb'}.gz`, manifest, ...(boardSightings?.length ? { boardSightings } : {}) }, gzip, response });
         if (checks) try {
@@ -461,6 +451,16 @@ export class RawArchive {
       }
     }
     await this.retryStuck(now).catch(error => { this.dropBoards(prepared); throw error; });
+    // Board metadata is capped against receipts still pending or stuck after recovery (CodeRabbit, #428).
+    const sightingBytes = (rows: BoardSighting[]) => encode(JSON.stringify(rows)).byteLength + 32;
+    let boardCheckpointBytes = [...this.state.pending, ...this.state.stuck ?? []]
+      .reduce((sum, item) => sum + (item.boardSightings ? sightingBytes(item.boardSightings) : 0), 0);
+    for (const { item } of prepared) {
+      if (!item.boardSightings) continue;
+      const incoming = sightingBytes(item.boardSightings);
+      if (boardCheckpointBytes + incoming <= BOARD_CHECKPOINT_MAX_BYTES) boardCheckpointBytes += incoming;
+      else { this.boardLost(item.manifest.receivedAt); delete item.boardSightings; }
+    }
     // An hour closes only when nothing from it is pending, including originals received in it this
     // poll before the clock crossed the hour (Neon, #278).
     const closingHours = new Set(Object.keys(this.state.ledgers).filter(h => h < hour(now)

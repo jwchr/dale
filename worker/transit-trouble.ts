@@ -50,7 +50,7 @@ interface Job {
 }
 type GhostPending = Pick<Job, 'date' | 'boardCoverage' | 'boardEvidence' | 'boardContextIncomplete' | 'ghostStart' | 'ghostEnd' | 'ghostReadyAt' | 'ghostContext'
   | 'ghostFeedVersion' | 'backlog' | 'ghostBacklog'> & {
-  unarchived: boolean; rows?: number; archivePutAttempted?: true; replay?: { start: number; partition: string; after?: string };
+  unarchived: boolean; rows?: number; archivePutAttempted?: true; archiveReservedBytes?: number; replay?: { start: number; partition: string; after?: string };
 };
 type GhostArchiveWork = Pick<TroubleWork, 'ghost' | 'ghostAdjacent' | 'ghostNeighbors' | 'deferredBoardFixes'> & {
   gpsCoverage: GhostRollup['gpsCoverage']; replay?: TroubleWork;
@@ -474,7 +474,7 @@ export class TransitTrouble {
     // An extended input can wait in its own checkpoint while the public replay finishes on its original bounds.
     if (!job.ghostSkip && job.ghostEnd !== undefined && (earlyUnarchived
       || now <= (job.ghostReadyAt ?? job.ghostEnd)
-      || (ghostEnd > troubleEnd && unarchived && this.hasUnarchived(troubleEnd + 1, ghostEnd)))) {
+      || ghostEnd > troubleEnd)) {
       job.ghostReplayFrom = earlyUnarchived ? ghostStart : job.ghostReplayFrom ?? troubleEnd + 1;
     }
     const deferred = job.ghostReplayFrom !== undefined;
@@ -702,7 +702,7 @@ export class TransitTrouble {
         const trips = work.ghost, window = dayWindow(job.date);
         const coverage = 'gpsCoverage' in work ? work.gpsCoverage
           : ghostGpsCoverage(job, work, trips, finishDay(work, job.date, window).coverage.status, window);
-        const boardRevision = input.board.revision;
+        let boardRevision = input.board.revision;
         let boardChanged = true;
         try {
           boardChanged = !job.boardEvidence || job.boardEvidence !== await boardDigest(input.board.sightings(trips, now, work.ghostAdjacent));
@@ -710,15 +710,17 @@ export class TransitTrouble {
         // Changed board rows: redo the board join on copies, so a row that now names another trip clears the old match.
         // Without the neighbor roster the join could pick the wrong trip, so the earlier match stays (coverage is partial).
         const rejoin = () => {
-          const copy = (all: GhostTrips) => Object.fromEntries(Object.entries(all).map(([id, trip]) =>
-            [id, { ...trip, boardGps: undefined, onBoard: false, boardBuses: [] as string[] }]));
-          const cleared = copy(trips);
+          // Board-linked GPS is copied, then kept only where the fresh join still gives that bus to the same trip alone.
+          const copy = (all: GhostTrips, keepGps = false) => Object.fromEntries(Object.entries(all).map(([id, trip]) =>
+            [id, { ...trip, boardGps: keepGps && trip.boardGps ? structuredClone(trip.boardGps) : undefined, onBoard: false, boardBuses: [] as string[] }]));
+          const cleared = copy(trips, true);
           const keepEarlier = () => Object.fromEntries(Object.entries(cleared).map(([id, trip]) =>
-            [id, { ...trip, onBoard: trips[id]!.onBoard, boardBuses: trips[id]!.boardBuses }]));
+            [id, { ...trip, boardGps: undefined, onBoard: trips[id]!.onBoard, boardBuses: trips[id]!.boardBuses }]));
           if (!work.ghostNeighbors) return keepEarlier();
           try {
             const roster = { ...copy(work.ghostNeighbors), ...cleared };
             matchGhostBoards(roster, input.board.sightings(roster, now));
+            reconcileGhostBoardGps(roster);
             return cleared;
           } catch { return keepEarlier(); }
         };
@@ -733,17 +735,22 @@ export class TransitTrouble {
         let data = encodeRollup(boardChanged);
         if (typeof data === 'string') return data;
         let sha256 = await crypto.subtle.digest('SHA-256', data);
-        // Board recovery can run during the digest. Downgrade before dispatching the immutable put.
-        if (!boardChanged && input.board.revision !== boardRevision) {
+        // Board recovery can run during any digest. Rejoin and digest again until the revision holds still, before the immutable put.
+        while (input.board.revision !== boardRevision) {
+          if (performance.now() >= deadline) throw new Error('ghost-rollup-deadline');
+          boardRevision = input.board.revision;
           data = encodeRollup(true);
           if (typeof data === 'string') return data;
           sha256 = await crypto.subtle.digest('SHA-256', data);
         }
         if (performance.now() >= deadline) throw new Error('ghost-rollup-deadline');
-        const attempted = job.archivePutAttempted;
+        // A retry of an uncreated object reserves only growth beyond the bytes already debited for this key.
+        const attempted = job.archivePutAttempted, reserved = job.archiveReservedBytes ?? 0;
         job.archivePutAttempted = true;
-        if (!this.reserve(state, now, 3, 0, 1, 1, data.byteLength)) {
+        job.archiveReservedBytes = Math.max(reserved, data.byteLength);
+        if (!this.reserve(state, now, 3, 0, 1, 1, Math.max(0, data.byteLength - reserved))) {
           job.archivePutAttempted = attempted;
+          if (reserved) job.archiveReservedBytes = reserved; else delete job.archiveReservedBytes;
           return undefined;
         }
         await input.bucket.put(rollupKey(date), data.buffer, { onlyIf: { etagDoesNotMatch: '*' }, sha256, storageClass: 'Standard',

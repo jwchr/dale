@@ -234,6 +234,7 @@ export class HistoryJournal {
           : body;
       };
       let body = encode();
+      const ghostConflicts = payload.ghostConflicts;
       // Conflict markers are private replay evidence. At the cap, the census and conflict count still give replay a conservative fallback.
       if (payload.ghostConflicts && overLimit(body)) {
         payload.ghostConflicts = undefined;
@@ -256,8 +257,11 @@ export class HistoryJournal {
         payload.records = [];
         body = encode('payload-limit');
         if (overLimit(body)) {
-          body = JSON.stringify({ v: 1, feedVersion: this.feedVersion, contextKey: this.contextKey, receivedAt,
-            quality: { ...quality, censusAvailable: false, ghostFixesOmitted: omitted }, omissionReason: 'payload-limit', records: [] });
+          // Without a census, the conflict markers alone let replay drop the earlier fixes they contradict.
+          const minimal = (conflicts?: [string, number][]) => JSON.stringify({ v: 1, feedVersion: this.feedVersion, contextKey: this.contextKey, receivedAt,
+            quality: { ...quality, censusAvailable: false, ghostFixesOmitted: omitted }, omissionReason: 'payload-limit', records: [], ghostConflicts: conflicts });
+          body = minimal(ghostConflicts);
+          if (overLimit(body)) body = minimal();
         }
       }
       const bytes = encoder.encode(body).byteLength;

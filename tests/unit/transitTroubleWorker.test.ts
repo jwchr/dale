@@ -321,7 +321,8 @@ describe('Transit Trouble replay and endpoint with real SQLite', () => {
       storage: h.storage, blockConcurrencyWhile: async (fn) => fn(),
     }, { TRANSIT_TROUBLE: 'on', HISTORY_COLLECTION: 'disabled' } as never);
     // Finish unrelated actor startup first, then meter exactly the read path.
-    await actor.fetch(new Request('https://worker.invalid/v1/collection'));
+    const paused = await (await actor.fetch(new Request('https://worker.invalid/v1/collection'))).json() as { transitTrouble: unknown };
+    expect(paused.transitTrouble).toEqual({ operation: 'transit-trouble', methodVersion: 2, reason: 'paused' });
     let forwarded = 0;
     const router = createRouter(h.ds);
     const env = { TRANSIT_TROUBLE: 'on', FEED: { idFromName: () => 'corridor-v1', get: () => ({ fetch: (r: Request) => { forwarded++; return actor.fetch(r); } }) } };
