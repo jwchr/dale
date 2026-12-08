@@ -18,6 +18,9 @@ export function statsClock(at: number) {
   const hour = localHour(at, STATS_ZONE), ymd = localYmd(at, STATS_ZONE);
   return { day: statsDate(hour < 3 ? addDays(ymd, -1) : ymd), bucket: (hour + 21) % 24 };
 }
+/** True when day (YYYY-MM-DD) is the calendar date before now's Eastern date; from midnight to 3 AM the
+ * newest finished Transit Trouble day is two calendar days back, so the page names its date instead. */
+export const isCalendarYesterday = (day: string, now: number) => statsDate(addDays(localYmd(now, STATS_ZONE), -1)) === day;
 /** The instant a service day starts: 3 AM Eastern on that date. */
 export function statsDayStart(day: string) {
   const [y, m, d] = parseYmd(day.replaceAll('-', ''));

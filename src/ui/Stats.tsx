@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import { STATS_PATH, STATS_REGIONS, STATS_ROUTES, STATS_ZONE, YESTERDAY_ROUTES, parseStats, statsClock, type StatsResponse, type YesterdayRouteId } from '../domain/stats';
+import { STATS_PATH, STATS_REGIONS, STATS_ROUTES, STATS_ZONE, YESTERDAY_ROUTES, isCalendarYesterday, parseStats, statsClock, type StatsResponse, type YesterdayRouteId } from '../domain/stats';
 import { formatTime12 } from '../domain/time';
 import { strings, type Lang } from './i18n';
 import './stats.css';
@@ -50,6 +50,7 @@ export function Stats({ api, lang, now }: { api: string; lang: Lang; now: number
   const time = (at: number) => formatTime12(at, STATS_ZONE, lang);
   const value = (count: number | null | undefined, unit?: string) => count == null
     ? <span className="sm-missing">{s.unavailable}</span> : <>{n(count)}{unit && <small> {unit}</small>}</>;
+  const weekday = (day: string) => new Intl.DateTimeFormat(locale, { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' }).format(new Date(day + 'T00:00:00Z'));
   const age = (at: number) => s.updated(Math.max(0, Math.floor((now - at) / 60_000)));
   const source = (label: string, freshness?: string) => <p className="sm-src">{label}{freshness && <> · {freshness}</>}</p>;
   const gps = source(s.gps, age(data.sourceAt));
@@ -147,7 +148,7 @@ export function Stats({ api, lang, now }: { api: string; lang: Lang; now: number
     </section>
 
     <section className="card sm-section">
-      <h3>{s.yTitle}</h3>
+      <h3>{data.yesterday && !isCalendarYesterday(data.yesterday.date, now) ? s.yOn(weekday(data.yesterday.date)) : s.yTitle}</h3>
       <div className="choice-list sm-switch" role="group" aria-label={s.route}>
         {yRoutes.map(key => <button key={key} className="chip" aria-pressed={route === key} onClick={() => setRoute(key)}>{key}</button>)}
       </div>

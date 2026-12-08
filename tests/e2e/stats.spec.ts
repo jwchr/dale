@@ -133,3 +133,9 @@ test('names a partial day and shows the 165T chip only when it has data', async 
   await stats.getByRole('button', { name: '165T', exact: true }).click();
   await expect(stats.getByRole('button', { name: '165T', exact: true })).toHaveAttribute('aria-pressed', 'true');
 });
+
+for (const lang of ['en', 'es'] as const) test(`names the date instead of yesterday from midnight to 3 AM in ${lang}`, async ({ page }) => {
+  const { toggle, stats } = await settings(page, lang, statsSample(), '2026-12-08T01:30');
+  await toggle.click();
+  await expect(stats.getByRole('heading', { name: lang === 'es' ? 'Sus líneas del dom, 6 de dic' : 'Your lines on Sun, Dec 6' })).toBeVisible();
+});

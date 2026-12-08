@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { parseStats } from '../../src/domain/stats';
+import { isCalendarYesterday, parseStats } from '../../src/domain/stats';
 import { statsSample } from '../helpers/stats';
 
 it('accepts an off answer, a complete answer, and independently unavailable sources', () => {
@@ -51,4 +51,12 @@ it('accepts often-missing trip rows and rejects IDs, unknown routes, bad runs an
     [{ ...trip, runs: Array.from({ length: 8 }, () => true) }], [{ ...trip, runs: [1, 0] }], [{ ...trip, to: '' }],
     [{ ...trip, to: 'x'.repeat(81) }], [{ ...trip, scheduledAt: -1 }], Array.from({ length: 11 }, () => trip),
   ]) expect(parseStats(withTrips(oftenMissing))).toBeUndefined();
+});
+
+it('calls a Transit Trouble day yesterday only when it is the previous calendar date', () => {
+  const at = (iso: string) => Date.parse(iso);
+  expect(isCalendarYesterday('2026-12-07', at('2026-12-08T14:00:00-05:00'))).toBe(true);
+  expect(isCalendarYesterday('2026-12-06', at('2026-12-08T01:30:00-05:00'))).toBe(false);
+  expect(isCalendarYesterday('2026-12-07', at('2026-12-08T00:05:00-05:00'))).toBe(true);
+  expect(isCalendarYesterday('2026-12-06', at('2026-12-07T23:59:00-05:00'))).toBe(true);
 });
