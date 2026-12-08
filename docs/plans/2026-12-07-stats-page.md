@@ -34,7 +34,11 @@ says "Not available yet", never a guess. English and Spanish, 12-hour times, Eas
   Morris, Passaic, Sussex, Union and Warren counties. Counties come from US Census cartographic boundary polygons
   (public domain), simplified and committed as a small static file. Until that file is added (download needs Jeff's
   OK), county tiles say "Not available yet".
-- Service day: 3 AM to 3 AM Eastern, so a 1 AM bus counts on the evening it belongs to.
+- Service day: 3 AM to 3 AM Eastern, so a 1 AM bus counts on the evening it belongs to. This applies only to the
+  GPS counts (sections 1 to 4 and the busiest-day and most-miles records). Sections 5 and 6 keep the days their
+  sources already use (Transit Trouble and the ghost rollup key each trip by its scheduled date, midnight to midnight
+  Eastern) and always show that date ("Data for Dec 6, 2026"), so the two day rules are never mixed in one number.
+  "Yesterday" there means the source day before the current 3 AM service day.
 - Section 5: the existing Transit Trouble days (`dale_trouble_days`, rush groups) for yesterday, routes 163, 164,
   165, 165T and 166 (166 from #428 on). Transit Trouble counts each bus once per group (route, direction, day type) and
   per rush or other hours, so one bus that runs both ways, or in and out of rush hour, counts more than once. The page
@@ -64,6 +68,10 @@ says "Not available yet", never a guess. English and Spanish, 12-hour times, Eas
   only, never in the endpoint), so the hourly and daily totals both count each bus once. About 3,000 IDs a day;
   both sets are cleared when the hour or day ends. Past hours keep only a number. Each finished service day becomes one small row (date, peak, peak time, miles, distinct buses per region)
   in SQLite `dale_stats_days`, kept forever. No locations are stored by the stats code.
+- Finished-day row: when a day ends, its totals (a few numbers, no IDs) become a pending row kept in memory and in
+  the `stats-v1` checkpoint. Every save retries pending rows in one transaction (`ON CONFLICT DO NOTHING`, so a
+  replay after a crash cannot double count) and drops them only after the insert commits. A refused or failed
+  write at the rollover therefore loses nothing; the distinct-bus sets are not needed once the counts are taken.
 
 ## Endpoint and privacy
 New `GET /v1/stats`, same CORS and headers as `/v1/status`, cached about 60 seconds. It returns only totals and times:
