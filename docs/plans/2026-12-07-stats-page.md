@@ -39,8 +39,8 @@ says "Not available yet", never a guess. English and Spanish, 12-hour times, Eas
 - Sections 1 to 4: the statewide NJ Transit `getVehicleLocations` (BUS) answer the Worker already polls about every
   30 seconds for history. A new pure reducer (`worker/stats-tally.ts`) reads each answer's VehicleID, VehicleLat,
   VehicleLong and VehicleRoute, the same fields `busDvCoverage` already counts. Rows with no fix, a 0,0 fix or a
-  non-numeric route on a non-numeric vehicle (rail) are skipped. `busDvCoverage` does not skip them (it only leaves
-  them out of its map range), so the new reducer must apply these exclusions itself.
+  non-numeric route on a non-numeric vehicle (rail) are skipped. `busDvCoverage` counts all of them (it leaves only
+  no-fix and 0,0 rows out of its map range), so the new reducer must apply these exclusions itself.
 - Miles: straight-line (haversine, Earth radius 6,371 km) distance in statute miles between a vehicle's last two
   fixes, using Dale's existing `distanceM` (src/domain/direction.ts), only when they are 10 seconds to 3 minutes apart and imply
   under 70 mph; anything else starts a new segment. Credited to the region of the newer fix.
