@@ -72,14 +72,20 @@ says "Not available yet", never a guess. English and Spanish, 12-hour times, Eas
   totals, shown with Transit Trouble's start date.
 
 ## Storage and limits
-- In memory per poll; saved to Durable Object storage key `stats-v1` at most every 5 minutes (about 290 writes a
-  day), only through `reserveSpareWrites`, so stats never take writes from raw history (D84). If refused, the next
-  save carries the totals.
+- Counted and saved together: each poll's BUS answer is folded into a copy of the totals, and the copy is saved to
+  Durable Object storage key `stats-v1`, only through `reserveSpareWrites`, so stats never take writes from raw
+  history (D84). Only when that put succeeds does the copy replace the totals in memory; if the reservation is refused
+  or the put fails, the copy is dropped and that answer is not counted, so it becomes a gap (below). Memory therefore
+  never holds a counted answer that is not saved, and a restart loses nothing that was counted. One save per poll is
+  about 2,880 puts a day; each reservation also writes its own counter row, so about 5,760 rows written a day, far
+  inside the 50 million rows a month that Workers Paid includes for SQLite-backed Durable Objects (Cloudflare
+  Durable Objects pricing page). If raw history collection is turned off, `reserveSpareWrites` refuses every
+  reservation, so nothing is counted and those hours show as gaps.
 - Checkpoint size: the stats code lives in the BusFeed Durable Object, which is SQLite-backed
   (`new_sqlite_classes: ["BusFeed"]` in worker/wrangler.jsonc), where one key plus value may be up to 8 MB (the
   128 KiB limit applies only to the older KV-backed Durable Objects). The checkpoint holds the public totals, pending
   day rows and, per region, the miles and the hour and day ID sets: about 3,000 short IDs x 4 regions x 2 sets, well
-  under 200 KB. A failed put is caught and the next save retries with the totals still in memory.
+  under 200 KB. A failed put is caught and only drops that poll's answer, as above.
 - Write counts, each reserved separately: 1 write the first time the `dale_stats_days` table is created, 1 per
   pending day row inserted (in their own transaction), and 1 for the `stats-v1` checkpoint put. The insert and the
   checkpoint are separate operations, so neither can use the other's reservation.
@@ -87,44 +93,18 @@ says "Not available yet", never a guess. English and Spanish, 12-hour times, Eas
   (about four missed polls) with no counted answer: two counted answers more than 2 minutes apart, 3 AM to the day's
   first answer, or its last answer to 3 AM. The day is then marked incomplete with the missing span, and the page says
   "Partial day: missing 3:10 to 3:45 PM" next to the hourly chart, miles and that day's records. Partial days never
-  set the busiest-day or most-miles record. Apart from restarts (below), replaying archived answers to fill gaps is
-  not in this plan; a poll that failed has no archived answer anyway.
-- Only stored answers are counted: day totals (hourly counts, miles, peaks, first and last answer, distinct sets)
-  take a BUS answer only once the original `busdv-poll` bundle holding it is verified in R2. The raw archive's
-  existing `onAccepted` hook is not enough, because it fires when a bundle is admitted to the pending list, before its
-  upload (`worker/raw-archive.ts`, the `admitted` branch); the build adds a `onStored` callback fired right after
-  `putOriginal` verifies the original, in the same poll, and attaches it to the bundle in `worker/busdv-archive.ts`.
-  So everything counted is already in R2 and a restart can always recover it. An answer that is not stored in its own
-  poll (raw saving off or paused, a failed upload, or one uploaded later from the pending list) is not counted live
-  and falls under the gap rule above; catch-up after a restart may still find it. "On the road now" stays live from
-  the newest answer, since it is not part of any day total.
-- Restarts: answers counted after the last successful save are lost with the memory, so after a restart, before it
-  counts anything new, the Worker catches up from R2. It lists `raw/v1/<UTC date>/busdv-poll/`
-  (`worker/busdv-archive.ts`). Each bundle holds one collection cycle's answers and its key time is the newest entry's
-  receive time, so the first list starts 3 minutes before the checkpoint's last answer time, each later list uses
-  `startAfter` the last key read, and listing follows the UTC date prefix across midnight. From each bundle it takes
-  only entries with method `getVehicleLocations`, mode `BUS` and status `ok`, in order of their own `receivedAt`, and
-  counts each one after the checkpoint's last answer time exactly as live counting would; entries at or before that
-  time are never counted again, and the distinct-bus sets come from the checkpoint, so each bus still counts once.
-  There is no time limit: catch-up runs in bounded steps (the Transit Trouble replay pattern in
-  `worker/transit-trouble-archive.ts`, at most 32 reads per 5-second step, each step a separate alarm, saving a
-  checkpoint between steps), so no single step runs long or holds more than 32 bundles in memory. A day of downtime
-  is about 2,900 bundles, so about 8 minutes of catch-up, far inside R2's free monthly operations; catch-up writes
-  only the checkpoint. While catching up, the Worker does not count stored answers live; it only keeps the receive
-  time of the newest one it was told about (one number). Catch-up ends at the end of a step whose list found nothing
-  after the last counted answer and that newest stored time is not after it; otherwise it takes another step,
-  because that answer is already in R2. From then on stored answers strictly after the last counted one are counted
-  live, so nothing is counted twice or out of order and nothing waits in memory. Catch-up that crosses 3 AM rolls the
-  day over as live polling does, so whether the checkpoint's day has ended is decided during catch-up, not when the
-  checkpoint loads. A failed R2 list or read is retried on the next step; only answers truly missing from R2 leave a
-  gap, and over 2 minutes the day is partial. Until catch-up ends, `/v1/stats` returns today's section as not ready,
-  and the page shows the existing "Not available yet" for today; finished days and records are unaffected.
+  set the busiest-day or most-miles record. Replaying archived answers to fill gaps is not in this plan.
+- Sections 1 to 4 all come from counted answers: "On the road now" is the newest counted answer, so it and the day
+  totals share one `sourceAt`, and an answer that was not counted shows nowhere on the page.
+- Restarts: the Worker loads `stats-v1`, which holds every answer counted so far, and keeps counting from there. There
+  is no replay from R2 and no catch-up.
 - Miles across a restart: the last fix of each bus is kept only in memory, never saved, so no locations are stored.
-  Catch-up first reads the archived entries from the 3 minutes before the checkpoint's last answer time (the longest
-  gap a mile segment can span) only to restore each bus's newest fix at or before that time; they are not counted
-  again, so miles continue across the restart. If any of those bundles cannot be read, each bus with no restored fix
-  starts a new segment and the service day of the first answer counted after the checkpoint is marked partial, so it
-  cannot set a record.
+  After a restart the first fix of each bus starts a new segment, so the miles between the last answer before the
+  restart and the first after it are not counted. The day of the first answer counted after the restart is therefore
+  marked partial, with the missing span from the last answer in the checkpoint to that first answer, so it cannot set
+  a record; this holds even when that span is under 2 minutes. Restarts come from Worker deploys (which need Jeff's
+  OK) and from Cloudflare moving or resetting the Durable Object; if partial days from restarts turn out to be common,
+  saving the last fixes is a separate decision.
 - Distinct counts: each region (All NJ Transit, North Jersey, Bergen, your lines) keeps its own private set of
   vehicle IDs for the current hour and for the whole service day (in the checkpoint only, never in the endpoint), so
   the hourly and daily totals both count each bus once. About 3,000 IDs a day; the hour set clears when the hour
@@ -136,13 +116,14 @@ says "Not available yet", never a guess. English and Spanish, 12-hour times, Eas
   `regions.nj.distinct` and most miles the highest `regions.nj.miles`, both only over rows with `partial = 0`.
 - Finished-day row: when a day ends, its totals (a few numbers, no IDs) become a pending row kept in memory and in
   the `stats-v1` checkpoint. Every save retries pending rows in one transaction (`ON CONFLICT DO NOTHING`, so a
-  replay after a crash cannot double count) and drops them only after the insert commits. A refused or failed
+  retry after a crash cannot double count) and drops them only after the insert commits. A refused or failed
   write at the rollover therefore loses nothing; the distinct-bus sets are not needed once the counts are taken.
-  If the Worker restarts before either the insert or a checkpoint holding the pending row succeeds, the checkpoint it
-  loads still holds that day's totals as of its last save, and replay (Restarts, above) counts the rest of that day's
-  archived answers up to 3 AM during catch-up before rolling over. The finished day then joins any pending rows already in the
-  checkpoint (one per day, never replacing another day's row) and is partial only if a gap remains. `ON CONFLICT DO
-  NOTHING` keeps a replayed insert from counting a day twice.
+  The rollover is part of the answer that crosses 3 AM, so the finished day's pending row is saved in the same put as
+  that answer; if that put fails, neither happens and the next answer tries again. If the Worker restarts after 3 AM
+  before any answer of the new day is counted, the loaded checkpoint still holds the old day, and the first answer
+  counted rolls it over (its tail after the last answer is a gap only if it is over 2 minutes). The finished day joins
+  any pending rows already in the checkpoint (one per day, never replacing another day's row). `ON CONFLICT DO
+  NOTHING` keeps a retried insert from counting a day twice.
 
 ## Endpoint and privacy
 New `GET /v1/stats`, same CORS and headers as `/v1/status`, cached about 60 seconds. It returns only totals and times:
@@ -165,16 +146,11 @@ detail are not included.
 ## Tests
 Reducer: distinct counts per hour, peak, miles with jump and speed caps, service-day rollover at 3 AM including DST
 days, region assignment with a fixture polygon, rail and 0,0 rows skipped. Endpoint: shape has no IDs or positions,
-CORS like `/v1/status`, write refusal keeps totals, an answer not stored in R2 in its own poll (including one admitted to
-the archive's pending list but not yet uploaded) is not counted and shows as a gap, every answer counted before a restart is recovered by catch-up (same totals and miles as an uninterrupted run,
-including an answer counted seconds before the restart), a bundle whose key time is later than its entries' times
-is still found and its entries counted by their own times, rail modes and non-`getVehicleLocations` entries in a
-bundle are skipped, an answer at or before the checkpoint's last answer is not counted again, catch-up across the UTC
-midnight prefix, a catch-up longer than 30 minutes recovers fully in bounded steps, a failed R2 read is retried and
-does not leave a gap once it succeeds, archived answers missing for over 2 minutes mark the day incomplete with the
-right span, a stored answer that arrives while catch-up is listing is counted once (by catch-up, not live), `/v1/stats`
-reports today as not ready until catch-up ends, a bus missing from the checkpoint-time answer but seen 2 minutes
-earlier keeps its miles segment, a restart across 3 AM with the row
-and checkpoint both refused catches up to 3 AM and keeps the finished day as one row beside an earlier pending row,
-a replayed insert does not double count, a bus seen in two hours counts once for the day. UI: e2e on Pixel 7 in English and Spanish, "not turned on" and
-"not available yet" states, enlarged text, keyboard.
+CORS like `/v1/status`, a refused reservation or failed put leaves the totals exactly as before that answer (counts,
+miles, distinct sets, last fixes and "On the road now") and its time shows as a gap, an answer after a refused one is
+counted normally, a restart loads exactly the counted totals (same totals as an uninterrupted run up to the last
+counted answer), the day of the first answer after a restart is partial even when the restart took under 2 minutes, a
+restart across 3 AM rolls the old day over on the first new answer and keeps it as one row beside an earlier pending
+row, the pending row is saved in the same put as the answer that crossed 3 AM, a retried insert does not double
+count, a bus seen in two hours counts once for the day. UI: e2e on Pixel 7 in English and Spanish, "not turned on"
+and "not available yet" states, enlarged text, keyboard.
