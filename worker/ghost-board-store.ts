@@ -84,7 +84,9 @@ export class GhostBoardStore {
     const times = [...Object.values(trips), ...adjacent].map(trip => trip.scheduledAt);
     if (!times.length) return 'complete';
     const from = Math.min(...times) - BOARD_LOOKBACK_MS, to = Math.max(...times) + GHOST_AFTER_MS;
-    if (Math.max(this.health.since, this.health.samplingSince ?? 0) > from || from < now - BOARD_KEEP_MS) return 'partial';
+    // No terminal watch yet (saved state from before it, or no board polling) is unknown, never complete (Neon, #428).
+    const sampling = this.health.samplingSince;
+    if (sampling === undefined || Math.max(this.health.since, sampling) > from || from < now - BOARD_KEEP_MS) return 'partial';
     return this.health.failures.some(([start, end]) => start <= to && end >= from) ? 'partial' : 'complete';
   }
 

@@ -31,7 +31,7 @@ const nextMorning = east('00:15:00', '2026-12-02');
 const rollupDate = '2026-12-01';
 const secondStop = 'synthetic-end';
 const alternateBus = 'SYNTH_SECOND_NUMBER';
-const health = () => ({ since: 0, failures: [] as [number, number][] });
+const health = () => ({ since: 0, samplingSince: 0, failures: [] as [number, number][] });
 const latitudeFor500m = 500 / 6_371_000 * (180 / Math.PI);
 
 function schedule(at = 8 * 3600 + 10 * 60) {
@@ -523,7 +523,7 @@ it('starts board coverage only during raw collection and resets it after drainin
   expect(rawArchive.pending).toHaveLength(1);
   bucket.put.mockImplementation(put);
   await storage.put('state-v1', { transportVersion: 2, authAt: AT, pollAt: 0, rawArchive,
-    ghostBoardHealth: { since: AT - 3 * 60 * MINUTE, failures: [], rawCollector: true } });
+    ghostBoardHealth: { since: AT - 3 * 60 * MINUTE, samplingSince: AT - 3 * 60 * MINUTE, failures: [], rawCollector: true } });
   let now = AT;
   const unexpectedFetch = vi.fn(async () => { throw new Error('unexpected synthetic upstream call'); });
   const Feed = createFeedClass(ds, unexpectedFetch, () => now);
@@ -729,8 +729,20 @@ describe('CodeRabbit fixes on #428', () => {
     expect(run(steady, false)).toBe(true);
   });
 
+  it('Neon o P2 never reports complete before terminal sampling has run', () => {
+    const { storage } = sqlite(), trips = planned();
+    // Saved state from before the terminal watch (or no board polling): indexing began long ago, sampling never did.
+    const legacy = { since: AT - 3 * 60 * MINUTE, failures: [] as [number, number][] };
+    const board = new GhostBoardStore(storage, () => true, legacy);
+    expect(board.coverage(trips, AT)).toBe('partial');
+    expect(board.coverage({}, AT)).toBe('complete');
+    board.sampleTerminals(new Set(), [], new Map(), AT - 3 * 60 * MINUTE, 15.5 * MINUTE);
+    expect(legacy).toMatchObject({ samplingSince: AT - 3 * 60 * MINUTE });
+    expect(board.coverage(trips, AT)).toBe('complete');
+  });
+
   it('keeps board index failures as merged, pruned, capped spans and reports coverage', () => {
-    const { storage } = sqlite(), state = { since: AT - 3 * 60 * MINUTE, failures: [] as [number, number][] };
+    const { storage } = sqlite(), state = { since: AT - 3 * 60 * MINUTE, samplingSince: AT - 3 * 60 * MINUTE, failures: [] as [number, number][] };
     const board = new GhostBoardStore(storage, () => true, state);
     const trips = planned();
     expect(board.coverage({}, AT)).toBe('complete');
@@ -1311,10 +1323,10 @@ describe('Ghost rollup round five', () => {
     const busDv = newBusDvState(), nextStop = 'SYNTH_NEXT_BOARD';
     busDv.locations = [STOP, nextStop, 'SYNTH_LAST_BOARD'];
     busDv.token = { value: 'synthetic-busdv-token', mintedAt: AT - MINUTE };
-    type SavedPoll = { busDv: BusDvState; ghostBoardHealth: { since: number; failures: [number, number][]; rawCollector: true } };
+    type SavedPoll = { busDv: BusDvState; ghostBoardHealth: { since: number; samplingSince?: number; failures: [number, number][]; rawCollector: true } };
     await storage.put('state-v1', { transportVersion: 2, feedVersion: ds.meta.feedVersion, authAt: AT, pollAt: 0,
       token: { value: 'synthetic-g2-token', expiresAt: AT + 60 * MINUTE }, rawArchive: newRawArchiveState(), busDv,
-      ghostBoardHealth: { since: AT - 2 * 60 * MINUTE, failures: [], rawCollector: true } });
+      ghostBoardHealth: { since: AT - 2 * 60 * MINUTE, samplingSince: AT - 2 * 60 * MINUTE, failures: [], rawCollector: true } });
     let now = AT;
     const fetchImpl = vi.fn(async (url: RequestInfo | URL, _init?: RequestInit) => {
       if (String(url).endsWith('/getBusDV')) return Response.json({ DVTrip: [] });
@@ -1363,7 +1375,7 @@ describe('Ghost rollup round five', () => {
     busDv.token = { value: 'synthetic-busdv-token', mintedAt: AT - MINUTE };
     await storage.put('state-v1', { transportVersion: 2, feedVersion: ds.meta.feedVersion, authAt: AT, pollAt: 0,
       token: { value: 'synthetic-g2-token', expiresAt: AT + 60 * MINUTE }, rawArchive: newRawArchiveState(), busDv,
-      ghostBoardHealth: { since: AT - 2 * 60 * MINUTE, failures: [], rawCollector: true } });
+      ghostBoardHealth: { since: AT - 2 * 60 * MINUTE, samplingSince: AT - 2 * 60 * MINUTE, failures: [], rawCollector: true } });
     let now = AT;
     let markBoardStarted!: () => void, releaseBoard!: () => void;
     const boardStarted = new Promise<void>(resolve => { markBoardStarted = resolve; });
@@ -1542,7 +1554,7 @@ describe('Ghost rollup round seven', () => {
     busDv.token = { value: 'synthetic-busdv-token', mintedAt: AT - MINUTE };
     await storage.put('state-v1', { transportVersion: 2, feedVersion: ds.meta.feedVersion, authAt: AT, pollAt: 0,
       token: { value: 'synthetic-g2-token', expiresAt: AT + 60 * MINUTE }, rawArchive: newRawArchiveState(), busDv,
-      ghostBoardHealth: { since: AT - 2 * MINUTE, failures: [], rawCollector: true } });
+      ghostBoardHealth: { since: AT - 2 * MINUTE, samplingSince: AT - 2 * MINUTE, failures: [], rawCollector: true } });
     let now = AT;
     const requested: FormDataEntryValue[] = [];
     const fetchImpl = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
@@ -1638,7 +1650,7 @@ describe('Ghost rollup round eight', () => {
   it.each([1, 2])('CR8-2 discards old board health after %i failed startup state writes with collection off', async failures => {
     const ds = schedule(), { storage } = sqlite(), { bucket } = fakeR2();
     await storage.put('state-v1', { transportVersion: 2, authAt: AT, pollAt: 0,
-      ghostBoardHealth: { since: AT - 3 * MINUTE, failures: [], rawCollector: true } });
+      ghostBoardHealth: { since: AT - 3 * MINUTE, samplingSince: AT - 3 * MINUTE, failures: [], rawCollector: true } });
     let now = AT;
     const fetch = vi.fn(async () => { throw new Error('unexpected synthetic upstream call'); });
     const Feed = createFeedClass(ds, fetch, () => now);
