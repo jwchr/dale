@@ -53,7 +53,7 @@ export function parseGhostRollup(value: unknown, date: string): GhostRollup | un
       || !count(trip.scheduledAt) || trip.scheduledAt === 0 || trip.scheduledAt > 8.64e15 || !GHOST_BUCKETS.includes(trip.bucket as never)) return;
     const [route, direction, first, last, time, dayType] = trip.key as unknown[];
     if (!isTroubleRoute(route) || (direction !== 0 && direction !== 1) || !stopId(first) || !stopId(last)
-      || typeof time !== 'string' || !/^(?:[0-3]\d|4[0-7]):[0-5]\d(?::[0-5]\d)?$/.test(time) || !DAY_TYPES.includes(dayType as never)) return;
+      || typeof time !== 'string' || !/^\d{2,}:[0-5]\d(?::[0-5]\d)?$/.test(time) || !DAY_TYPES.includes(dayType as never)) return;
     const group = groups.get(`${route}|${direction}`);
     if (!group) return;
     group.scheduled++;

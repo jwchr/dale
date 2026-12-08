@@ -595,8 +595,8 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       const busDv = busDvState && new BusDvArchive(busDvState, this.env, fetchImpl, clock, undefined, !!this.ghostBoard);
       if (busDvState) {
         // Position polls and the extra PABT board can continue while the rotation is stalled.
-        const lastRotation = busDvState.boardRotationAt ?? busDvState.lastPollAt;
-        if (lastRotation !== undefined && now - lastRotation > BOARD_TARGET_MS) this.boardGap(lastRotation, now);
+        const sweepStart = busDvState.boardSweepAt ?? busDvState.boardRotationAt ?? busDvState.lastPollAt;
+        if (sweepStart !== undefined && now - sweepStart > BOARD_TARGET_MS + HISTORY_INTERVAL_MS) this.boardGap(sweepStart, now);
         if (!busDvState.locations?.length) this.boardGap(busDvState.lastPollAt ?? now, now);
       }
       const busDvPlan = busDv?.prepare(now);
@@ -634,7 +634,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       this.saved.failures = { ...this.saved.failures };
       const raw: RawResponse[] = [], rawSecrets = [this.env.NJT_API_USERNAME, this.env.NJT_API_PASSWORD];
       let polled: BusFeeds;
-      let ghostFixesOmitted: true | undefined;
+      let ghostFixesOmitted: true | undefined = this.ghostBoard ? undefined : true;
       try {
         if (authCooldown) throw new NjtError('authentication-cooldown');
         if (!busAllowed) throw new NjtError('request-ceiling');

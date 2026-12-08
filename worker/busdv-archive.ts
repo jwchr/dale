@@ -64,8 +64,10 @@ export interface BusDvState {
   railLocations?: Partial<Record<Exclude<Mode, 'BUS'>, string[]>>;
   tried: Partial<Record<DailyKey, number>>; ok: Partial<Record<DailyKey, number>>;
   lastPollAt?: number; boardFraction: number; mints: number[]; pauseUntil?: number;
-  /** Last reserved slot in the board rotation, excluding the extra PABT gate read. */
+  /** Most recent full board rotation, excluding the extra PABT gate read. */
   boardRotationAt?: number;
+  /** Start of the current board sweep, saved with its cursor before I/O. */
+  boardSweepAt?: number;
   /** Private caller checkpoint only. Never pass this state to the raw archive or a public endpoint. */
   token?: { value: string; mintedAt: number };
   sequence: number; pending?: number | { id: number; at: number; board?: true }; reason?: string;
@@ -457,7 +459,8 @@ export class BusDvArchive {
     const pabtDue = now - (s.pabtAskedAt ?? -Infinity) >= PABT_GATE_MS;
     const boardCount = Math.max(0, Math.min(locations.length, Math.ceil(locations.length * spacing / BOARD_TARGET_MS),
       Math.floor(credit), remaining - mandatory - Number(pabtDue)));
-    const cursor = s.cursor % locations.length;
+    // Older indexed cursors have no sweep start and cannot attest to a full pass.
+    const cursor = this.indexBoards && s.boardSweepAt === undefined ? 0 : s.cursor % locations.length;
     for (let n = 0; n < boardCount; n++) requests.push({ method: 'getBusDV', stop: locations[(cursor + n) % locations.length]! });
     // Port Authority's gate page needs a fresh board; ask it on top of the rotation when it is due (PABT_GATE_MS).
     // Boards keep their order through the stable sort below, so putting it first sends it before the rotation.
@@ -496,7 +499,16 @@ export class BusDvArchive {
     // Only once the requests are reserved, so a refused poll does not delay the next board (Neon Nov28 j).
     if (requests.some(r => r.method === 'getBusDV' && r.stop === 'PABT')) s.pabtAskedAt = now;
     s.cursor = (cursor + boardCount) % locations.length;
-    if (this.indexBoards) s.boardRotationAt = boardCount ? now : s.boardRotationAt ?? s.lastPollAt ?? now;
+    if (this.indexBoards) {
+      if (s.boardSweepAt === undefined) {
+        s.boardSweepAt = s.boardRotationAt ?? s.lastPollAt ?? now;
+        delete s.boardRotationAt;
+      }
+      if (s.locations?.length && cursor + boardCount >= locations.length) {
+        s.boardRotationAt = now;
+        s.boardSweepAt = now;
+      }
+    }
     s.lastPollAt = now;
     if (requests.some(r => r.method === 'getTripStops')) {
       // Spent before I/O like every other request: a trip is asked once, even if the answer fails.
@@ -542,6 +554,7 @@ export class BusDvArchive {
     if (this.clock() < (s.pauseUntil ?? 0)) { fail(undefined, 'rate-limited', false); return finish(); }
     this.collecting = true;
     const started = this.clock();
+    const roster = this.indexBoards && plan.requests.some(request => request.method === 'getLocations') ? boardLocations(s) : undefined;
     let unstarted: string | undefined, notSent = 0, spare = plan.retrySpare === true;
     try {
       let authFailure: BusDvFailureCode | undefined;
@@ -654,6 +667,11 @@ export class BusDvArchive {
         // Same combined bus + light rail list as prepare(), so a skipped rail board goes first next poll (Codex, Greptile on #329).
         const at = boardLocations(s).indexOf(unstarted);
         if (at >= 0) s.cursor = at;
+      }
+      if (roster) {
+        const updated = boardLocations(s);
+        // Start from the first board if the roster changed, without delaying the gap deadline.
+        if (roster.length !== updated.length || roster.some((stop, i) => stop !== updated[i])) s.cursor = 0;
       }
       if (entries.length) {
         const order = (e: Entry) => e.mode ?? e.stop ?? (e.trip ? tripKey(e.trip) : '');

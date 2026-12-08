@@ -239,6 +239,8 @@ export type GhostRunsCheckpoint = { through: string | undefined; runs: GhostRuns
 export function appendGhostRuns(recent: GhostRuns, day: GhostRollup, stops?: ReadonlyMap<string, string>) {
   for (const trip of day.trips) {
     const key = JSON.stringify(trip.key);
+    const prior = recent[key];
+    if (prior && retired(prior, day.date)) delete recent[key];
     const group = recent[key] ??= { key: trip.key, scheduledAt: trip.scheduledAt, runs: [] };
     const sameDay = group.runs[0]?.[0] === day.date;
     const missed = trip.bucket === 'boardNoGps';

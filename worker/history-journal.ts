@@ -226,7 +226,7 @@ export class HistoryJournal {
         ghostConflicts: selected.conflicts || selected.outOfOrder ? selected.ghostConflicts : undefined };
       const encoder = new TextEncoder();
       const overLimit = (body: string) => encoder.encode(body).byteLength > MAX_BATCH_BYTES;
-      let omitted = ghostFixesOmitted;
+      let omitted = ghostFixesOmitted ?? false;
       const encode = (omissionReason?: string, batchQuality: Partial<typeof quality> = quality) => {
         const body = JSON.stringify({ ...payload, quality: { ...batchQuality, ghostFixesOmitted: omitted }, omissionReason });
         return omitted && quality.censusAvailable && overLimit(body)
@@ -246,6 +246,12 @@ export class HistoryJournal {
           omitted = true;
           payload.census = trimmed;
           body = encode();
+          if (ghostConflicts) {
+            payload.ghostConflicts = ghostConflicts;
+            const withConflicts = encode();
+            if (overLimit(withConflicts)) payload.ghostConflicts = undefined;
+            else body = withConflicts;
+          }
         }
       }
       if (this.keepPredictions && overLimit(body)) {

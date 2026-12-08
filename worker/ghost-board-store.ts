@@ -39,10 +39,13 @@ export class GhostBoardStore {
     const spans = this.health.failures;
     spans.push([at, Math.max(at, until)]);
     spans.sort((a, b) => a[0] - b[0]);
-    for (let i = spans.length - 1; i > 0; i--) {
-      const before = spans[i - 1]!, span = spans[i]!;
-      if (span[0] - before[1] <= FAILURE_MERGE_MS) { before[1] = Math.max(before[1], span[1]); spans.splice(i, 1); }
+    let merged = 0;
+    for (const span of spans) {
+      const previous = spans[merged - 1];
+      if (previous && span[0] - previous[1] <= FAILURE_MERGE_MS) previous[1] = Math.max(previous[1], span[1]);
+      else spans[merged++] = span;
     }
+    spans.length = merged;
     const newest = spans.at(-1)![1];
     while (spans.length && spans[0]![1] < newest - BOARD_KEEP_MS) spans.shift();
     // Over the cap, the two oldest spans merge: wider, never lost.

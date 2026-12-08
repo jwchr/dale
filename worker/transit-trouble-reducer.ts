@@ -66,8 +66,13 @@ export function matchContext(ds: Dataset) {
     if (route && pattern && isTroubleRoute(route.shortName) && (pattern.directionId === 0 || pattern.directionId === 1))
       matches.set(trip.id, { route: route.shortName, direction: pattern.directionId, routeId: route.feedRouteId ?? route.id, trip, stopIds: pattern.stopIds });
   }
-  // Feed route IDs to route numbers, so a fix with no trip can still be kept off another route's board match.
-  const routeNames = new Map(ds.routes.map((r) => [r.feedRouteId ?? r.id, r.shortName]));
+  // Only unambiguous feed route IDs constrain board-only GPS. Split routes can share one ID.
+  const routeNames = new Map<string, string | undefined>();
+  for (const route of ds.routes) {
+    const id = route.feedRouteId ?? route.id;
+    if (!routeNames.has(id)) routeNames.set(id, route.shortName);
+    else if (routeNames.get(id) !== route.shortName) routeNames.set(id, undefined);
+  }
   const tripRoutes = new Map(ds.trips.map(trip => [trip.id, routes.get(patterns.get(trip.patternId)?.routeId ?? '')?.shortName]));
   return { ds, matches, routeNames, tripRoutes };
 }
@@ -199,8 +204,8 @@ function foldGhostFixes(work: TroubleWork, batch: TroubleBatch, context: ReturnT
     if (assignment) assign(row.observedAt, assignment, bus);
     if (!fix) continue;
     const fixes = pending[row.observedAt] ??= {}, key = busKey(bus), prior = fixes[key];
-    const route = (typeof row.routeId === 'string' ? context.routeNames.get(row.routeId) : undefined)
-      ?? (typeof row.tripId === 'string' ? context.tripRoutes.get(row.tripId) : undefined);
+    const route = (typeof row.tripId === 'string' ? context.tripRoutes.get(row.tripId) : undefined)
+      ?? (typeof row.routeId === 'string' ? context.routeNames.get(row.routeId) : undefined);
     if (prior === null) continue;
     if (prior && ('positionless' in prior || prior.lat !== fix.lat || prior.lon !== fix.lon
       || (prior.tripInstanceId && assignment && prior.tripInstanceId !== assignment)
@@ -223,7 +228,7 @@ export function foldGhostPoll(work: TroubleWork, day: Window, attempt: number, b
   // Batches replay in attempt order and a receipt cannot precede its attempt.
   flushGhostFixes(work, ghost.record, attempt - LIVE_MAX_AGE_MS);
   const usable = batch && context && foldGhostFixes(work, batch, context) && batch.receivedAt - attempt <= MAX_POLL_GAP;
-  if (attempt >= ghost.earlyStart && (!usable || batch?.quality.ghostFixesOmitted || batch?.quality.collectorInterruptions !== undefined
+  if (attempt >= ghost.earlyStart && (!usable || batch?.quality.ghostFixesOmitted !== false || batch?.quality.collectorInterruptions !== undefined
     || (batch && reportedGhostConflicts(batch.quality))))
     work.ghostHasGap = true;
   // Trips whose -10 minute window opens before the Trouble Tracker day need their own gap check there,

@@ -24,6 +24,14 @@ function harness() {
 }
 const feed = () => createNormalizer(ds)(binaryFeed([{ id: 'v', vehicle: vehicle() }]), 'vehicles', NOW);
 describe('private SQLite history journal', () => {
+  it('CR15 HBG writes an explicit false omission flag for an ordinary new batch', () => {
+    const h = harness();
+    h.journal.setEnabled(true, NOW);
+    h.journal.complete(h.journal.beginAttempt(NOW)!, feed(), NOW);
+    const batch = JSON.parse(String(h.db.prepare('SELECT body FROM dale_history_batches').get()!.body));
+    expect(batch.quality.ghostFixesOmitted).toBe(false);
+  });
+
   it('starts disabled, survives recreation and deduplicates repeated completed/alarm work', () => {
     const h = harness(); expect(h.journal.beginAttempt(NOW)).toBeUndefined();
     h.journal.setEnabled(true, NOW); const attempt = h.journal.beginAttempt(NOW)!;
