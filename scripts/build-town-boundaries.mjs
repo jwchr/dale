@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { unzipSync } from 'fflate';
+import { readDbf, readShp } from './shapefile-lib.mjs';
 import { STOP_CITY_SOURCE } from '../src/domain/stopInfo.ts';
 import { CORRIDOR_LINES } from '../src/domain/corridor.ts';
 
@@ -48,40 +49,6 @@ async function servedStops() {
 }
 
 // --- shapefile (.shp polygons + .dbf attributes) ---
-function readDbf(buf) {
-  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-  const count = dv.getUint32(4, true), headerLen = dv.getUint16(8, true), recordLen = dv.getUint16(10, true);
-  const fields = [];
-  for (let o = 32; buf[o] !== 0x0d; o += 32) {
-    fields.push({ name: new TextDecoder().decode(buf.subarray(o, o + 11)).replace(/\0.*$/s, ''), len: buf[o + 16] });
-  }
-  const dec = new TextDecoder('utf-8'), rows = [];
-  for (let i = 0; i < count; i++) {
-    let o = headerLen + i * recordLen + 1; const row = {};
-    for (const f of fields) { row[f.name] = dec.decode(buf.subarray(o, o + f.len)).trim(); o += f.len; }
-    rows.push(row);
-  }
-  return rows;
-}
-function readShp(buf) {
-  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-  const end = dv.getInt32(24, false) * 2, shapes = [];
-  for (let o = 100; o < end;) {
-    const len = dv.getInt32(o + 4, false) * 2, c = o + 8, type = dv.getInt32(c, true);
-    if (type !== 5) throw new Error(`Unexpected shape type ${type}`);
-    const numParts = dv.getInt32(c + 36, true), numPoints = dv.getInt32(c + 40, true);
-    const starts = []; for (let p = 0; p < numParts; p++) starts.push(dv.getInt32(c + 44 + p * 4, true));
-    const pts = c + 44 + numParts * 4, rings = [];
-    for (let p = 0; p < numParts; p++) {
-      const ring = [];
-      for (let k = starts[p]; k < (p + 1 < numParts ? starts[p + 1] : numPoints); k++) ring.push([dv.getFloat64(pts + k * 16, true), dv.getFloat64(pts + k * 16 + 8, true)]);
-      rings.push(ring);
-    }
-    shapes.push(rings); o = c + len;
-  }
-  return shapes;
-}
-
 // --- geometry helpers ---
 /** Positive for clockwise rings (shapefile outer rings). */
 const signedArea = r => { let a = 0; for (let i = 0, j = r.length - 1; i < r.length; j = i++) a += (r[i][0] - r[j][0]) * (r[i][1] + r[j][1]); return a / 2; };

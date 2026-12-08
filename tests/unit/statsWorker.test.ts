@@ -137,7 +137,7 @@ it('collects only from the BUS answer, shares status headers, caches and project
   expect(Object.fromEntries(stats.headers)).toEqual(Object.fromEntries(status.headers));
   const json = await stats.json();
   expect(json).toMatchObject({
-    regions: { nj: { now: 1 }, north: null, bergen: null, lines: { now: 1 } },
+    regions: { nj: { now: 1 }, north: { now: 0 }, bergen: { now: 0 }, lines: { now: 1 } },
     yesterday: { partial: false, routes: { '165': { runsChecked: 19, late5: 4, late10: 1, worstDelayMs: 660_000,
       rush: { runsChecked: 10 }, normal: { runsChecked: 9 } } } },
     ghost: { through: '2026-12-06', latest: 3, week: { scheduled: 35, moved: 7, gpsNotMoved: 7, boardNoGps: 7, neither: 7 },
@@ -276,4 +276,13 @@ it.each([
 
 it('offers yesterday chips for exactly the Transit Trouble routes', () => {
   expect([...YESTERDAY_ROUTES].sort()).toEqual([...TROUBLE_ROUTES].sort());
+});
+
+it('counts a Bergen bus in North Jersey and Bergen, and a New York bus only in All NJ Transit', async () => {
+  const h = harness();
+  const store = new StatsStore(h.storage, { reserveReadWrites: () => true, reserveSpareWrites: () => true }, STATS_NOW);
+  // Hackensack (Bergen), Newark (Essex), Port Authority Bus Terminal (New York).
+  store.addVehicleAnswer(giveAnswer([bus('1', -74.0434, 40.8859), bus('2', -74.1645, 40.7342), bus('3', -73.9903, 40.757)]), STATS_NOW);
+  const regions = JSON.parse(await store.body(STATS_NOW)).regions;
+  expect([regions.nj.now, regions.north.now, regions.bergen.now]).toEqual([3, 2, 1]);
 });

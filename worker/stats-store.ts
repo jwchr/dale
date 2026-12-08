@@ -6,6 +6,7 @@ import type { HistoryJournal, HistoryStorage } from './history-journal';
 import { OwnerHistory } from './owner-history';
 import { readGhostRollup } from './owner-routes';
 import { createStatsTally } from './stats-tally';
+import { NJ_COUNTIES } from './nj-counties';
 import { readGhostRuns, readGhostSkippedDays } from './transit-trouble';
 import { METHOD_VERSION, parseTroubleDay, parseTroubleSummary } from './transit-trouble-summary';
 
@@ -87,7 +88,7 @@ export class StatsStore {
   private ghostCache?: { day: string; until: number; value: GhostStats | null };
   constructor(private storage: Storage, private budget: Budget, now: number,
     private bucket?: HistoryBucket, private troubleEnabled = false) {
-    this.tally = createStatsTally({ now });
+    this.tally = createStatsTally({ now, counties: NJ_COUNTIES });
   }
 
   async restore(now: number) {
