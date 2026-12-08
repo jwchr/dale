@@ -155,10 +155,13 @@ The stats code writes no logs, so the checkpoint and its IDs never reach Worker 
 ## Checked before building
 - Distance: reuses Dale's own `distanceM` (`src/domain/direction.ts`); no new code or package.
 - Bus GPS parsing: reuses the `worker/busdv-archive.ts` helpers by export instead of copying them.
-- Point in polygon: `@turf/boolean-point-in-polygon` (MIT, maintained) would add a dependency Jeff has not approved,
-  so a short ray-casting check (under 50 lines) with the bounding-box prefilter does the job, with unit tests.
-- County shapes: US Census cartographic boundary county file (public domain, primary government source; Jeff OK'd the
-  download on Dec 8, 2026).
+- Point in polygon: `@turf/boolean-point-in-polygon`
+  (https://github.com/Turfjs/turf/tree/master/packages/turf-boolean-point-in-polygon; MIT, last push Dec 2, 2026)
+  would add a dependency Jeff has not approved, so a short ray-casting check (under 50 lines) with the bounding-box
+  prefilter does the job, with unit tests.
+- County shapes: US Census 2024 cartographic boundary county file, 1:20,000,000
+  (https://www2.census.gov/geo/tiger/GENZ2024/shp/cb_2024_us_county_20m.zip; public domain, 17 U.S.C. 105; primary
+  government source; Jeff OK'd the download on Dec 8, 2026).
 - Storage: the existing BusFeed Durable Object, its SQLite storage and `reserveSpareWrites` budget; no new service.
 
 ## Not in this plan
