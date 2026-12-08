@@ -34,6 +34,7 @@ for (const lang of ['en', 'es'] as const) test(`shows live-shaped stats and sour
   await expect(stats).toContainText(es ? 'Actualizado hace 2 min' : 'Updated 2 min ago');
   await expect(stats.locator('.sm-tile').first()).toContainText('630');
   await expect(stats.getByRole('img')).toHaveAccessibleName(es ? /8 a\.\s?m\. 760/ : /8 AM 760/);
+  await expect(stats).toContainText(es ? 'Los días van de 3 a. m. a 3 a. m.' : 'Days run 3 AM to 3 AM');
   await expect(stats).toContainText('131,400');
   await expect(stats).toContainText(es ? 'del camino a la Luna' : 'of the way to the Moon');
   await expect(stats).toContainText(es ? 'Recorridos revisados' : 'Bus runs checked');

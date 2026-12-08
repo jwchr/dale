@@ -102,6 +102,7 @@ export function Stats({ api, lang, now }: { api: string; lang: Lang; now: number
 
     <section className="card sm-section">
       <h3>{s.hourTitle}</h3><p className="small muted">{s.hourSub(clockHour(hour(0)))}</p>
+      <p className="small muted">{s.dayNote}</p>
       <div className="choice-list sm-switch" role="group" aria-label={s.hourTitle}>
         {CHART_REGIONS.map(key => <button key={key} className="chip" aria-pressed={region === key} onClick={() => setRegion(key)}>{s.chartRegions[key]}</button>)}
       </div>
