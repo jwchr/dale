@@ -139,6 +139,15 @@ for section 7. When `sourceAt` is more than 5 minutes old the page shows a stale
 old the last counted answer is.
 The stats code writes no logs, so the checkpoint and its IDs never reach Worker logs.
 
+## Checked before building
+- Distance: reuses Dale's own `distanceM` (`src/domain/direction.ts`); no new code or package.
+- Bus GPS parsing: reuses the `worker/busdv-archive.ts` helpers by export instead of copying them.
+- Point in polygon: `@turf/boolean-point-in-polygon` (MIT, maintained) would add a dependency Jeff has not approved,
+  so a short ray-casting check (under 50 lines) with the bounding-box prefilter does the job, with unit tests.
+- County shapes: US Census cartographic boundary county file (public domain, primary government source; Jeff OK'd the
+  download on Dec 8, 2026).
+- Storage: the existing BusFeed Durable Object, its SQLite storage and `reserveSpareWrites` budget; no new service.
+
 ## Not in this plan
 The "Data and limits" mock-up (Cloudflare limits) is a separate decision for Jeff. Rail stats, maps and per-bus
 detail are not included.
