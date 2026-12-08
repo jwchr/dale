@@ -13,14 +13,16 @@ says "Not available yet", never a guess. English and Spanish, 12-hour times, Eas
    says so; 165T rows are not counted there (section 5 includes 165T because Transit Trouble already does).
 2. **Today by hour**: distinct buses seen each clock hour, with a region switch and the busiest hour. The service day
    has 24 hour buckets, 3 AM to 2 AM. The chart draws 5 AM up to the current hour, so after midnight it also shows
-   12, 1 and 2 AM; buses seen 3 to 4:59 AM count in the day's totals but get no bar, and before 5 AM the chart says
-   "Not available yet". The busiest hour is picked from the drawn bars. On the fall-back night both 1 AM hours are
+   12, 1 and 2 AM; buses seen 3 to 4:59 AM count in the day's totals but get no bar, and from 3 to 4:59 AM (before
+   the new day's first bar) the chart says "Not available yet". The busiest hour is picked from the drawn bars. On the fall-back night both 1 AM hours are
    one bar (each bus counted once across them); on the spring-forward night the 2 AM bar is empty.
 3. **Miles today**: GPS miles driven by reporting buses, for All NJ Transit and North Jersey, with the mock's fun
    comparisons and the note "Estimate from GPS readings about 30 seconds apart".
 4. **Today so far**: most buses reporting at once (with time), first and last bus seen on your lines (163 to 166,
    as in section 1). First and last seen are stored and returned as times only, never with a bus ID or position.
-5. **Your lines yesterday**: per route, bus runs checked, 5+ and 10+ minutes late, worst delay, rush vs other share.
+   When only one bus has run on a route, its time is still that public bus's own time, which NJ Transit already
+   publishes live; it carries nothing about riders.
+5. **Your lines yesterday** (or "on <date>" from midnight to 3 AM, see Service day): per route, bus runs checked, 5+ and 10+ minutes late, worst delay, rush vs other share.
    Transit Trouble adds route 166 with #428 (method 2, Dec 2026); any route with no measured day says "Not available yet".
    Transit Trouble's day coverage comes along: a `partial` day shows "Partial day: some GPS readings missing" under the
    section, a `missing` day shows "Not available yet" for every route.
@@ -49,18 +51,23 @@ says "Not available yet", never a guess. English and Spanish, 12-hour times, Eas
   fixes, 8 counties); the Worker runs on Workers Paid (D85) with its default 30-second CPU limit per request.
 - Service day: 3 AM to 3 AM Eastern, so a 1 AM bus counts on the evening it belongs to. This applies only to the
   GPS counts (sections 1 to 4 and the busiest-day and most-miles records). Sections 5 and 6 keep the days their
-  sources already use (Transit Trouble and the ghost rollup key each trip by its scheduled date, midnight to midnight
-  Eastern) and always show that date ("Data for Dec 6, 2026"), so the two day rules are never mixed in one number.
-  "Yesterday" there means the source day before the current 3 AM service day.
-- Section 5: the existing Transit Trouble days (`dale_trouble_days`, rush groups) for yesterday, routes 163, 164,
+  sources already use and always show that date ("Data for Dec 6, 2026"), so the two day rules are never mixed in one
+  number: Transit Trouble puts each stop reading in the Eastern calendar day it was observed (midnight to midnight),
+  so a Friday trip seen at 12:35 AM Saturday is in Saturday's row; the ghost rollup keys each trip by its scheduled
+  date. Section 5 reads the day before the current 3 AM service day, the newest Transit Trouble day that is finished.
+  Its heading says "yesterday" only when that is the previous calendar date; from midnight to 3 AM it is two calendar
+  days back, so the heading names the date instead ("Your lines on Sun, Dec 6").
+- Section 5: the existing Transit Trouble days (`dale_trouble_days`, rush groups) for that day, routes 163, 164,
   165, 165T and 166 (166 from #428 on). Transit Trouble counts each bus once per group (route, direction, day type) and
   per rush or other hours, so one bus that runs both ways, or in and out of rush hour, counts more than once. The page
   therefore says "Bus runs checked" with the note "A bus counts once for each direction, in rush hour and in other
   hours", never "buses", and adds the 5+ and 10+ minute counts the same way. A distinct-bus count per route would
   need Transit Trouble to keep a new private set and is not in this plan.
 - Section 6: the newest ghost rollups in R2 (`rollups/v1/<date>.json`) from #428, always finished days. One request
-  reads at most 9 dates (today and the 8 days before it: the newest rollup is usually yesterday's, up to 2 more days back are tried, then the 7 days ending on it), and the
-  result is cached in memory for 15 minutes, so most page opens read nothing from R2.
+  reads at most 9 dates, today and the 8 days before it. Today never has a rollup, so the newest is yesterday's or,
+  before that is written, the day before's; if neither exists there is no ghost section. Then it reads the 7 days
+  ending on that newest rollup, which at most reaches 8 days back. The result is cached in memory for 15 minutes, so
+  most page opens read nothing from R2.
 - Section 7: busiest day and most miles from the stats day rows below; worst delay from Transit Trouble running
   totals, shown with Transit Trouble's start date.
 
@@ -108,9 +115,11 @@ no vehicle IDs, positions, trip IDs or rider data. That makes these counts reada
 browser, would put a secret on the phone, so it is not used. Going live needs a Worker deploy, which waits for
 Jeff's OK; until then the page says "Stats are not turned on yet".
 
-Each part of the answer carries its own date or time: `sourceAt` (last counted GPS answer) for sections 1 to 4,
+Each part of the answer carries its own date or time: `sourceAt` (when the Worker received the last counted GPS
+answer, not a per-bus reading time) for sections 1 to 4,
 `yesterday.date` for section 5, `ghost.through` for section 6, and `records.since` plus `records.worstDelay.sourceAt`
-for section 7. When `sourceAt` is more than 5 minutes old the page shows a stale warning above the live sections.
+for section 7. When `sourceAt` is more than 5 minutes old the page shows a stale warning above the live sections; it measures how
+old the last counted answer is.
 The stats code writes no logs, so the checkpoint and its IDs never reach Worker logs.
 
 ## Not in this plan
