@@ -83,14 +83,19 @@ function ghostGpsCoverage(job: GhostPending, work: TroubleWork, trips: GhostTrip
   return coverage;
 }
 
-function retainGhostBoardFixes(trips: GhostTrips, target: Pick<TroubleWork, 'deferredBoardFixes'>) {
-  const roster = Object.values(trips);
-  const first = roster.reduce((at, trip) => Math.min(at, trip.scheduledAt - GHOST_BEFORE_MS), Infinity);
-  const last = roster.reduce((at, trip) => Math.max(at, trip.scheduledAt + GHOST_AFTER_MS), -Infinity);
+export function retainGhostBoardFixes(trips: GhostTrips, target: Pick<TroubleWork, 'deferredBoardFixes'>) {
+  // Keep a board-only fix only inside some trip's -10/+30 minute window, the only place the later join can use it.
+  // The span between the first and last trip is not enough: unmatched buses would pile up for hours (CodeRabbit, #428).
+  const starts = Object.values(trips).map(trip => trip.scheduledAt).sort((a, b) => a - b);
+  const inSomeWindow = (at: number) => {
+    let lo = 0, hi = starts.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (starts[mid]! < at - GHOST_AFTER_MS) lo = mid + 1; else hi = mid; }
+    return lo < starts.length && starts[lo]! <= at + GHOST_BEFORE_MS;
+  };
   const recordExact = ghostFixRecorder(trips);
   return (fix: GhostFixRow, receivedAt: number) => {
     if (fix.tripInstanceId) return recordExact(fix, receivedAt);
-    if (fix.observedAt >= first && fix.observedAt <= last) (target.deferredBoardFixes ??= []).push([fix, receivedAt]);
+    if (inSomeWindow(fix.observedAt)) (target.deferredBoardFixes ??= []).push([fix, receivedAt]);
   };
 }
 
@@ -229,19 +234,21 @@ export class TransitTrouble {
 
   // Debit capacity in a durable transaction before touching R2 or writing a page. A lost reservation
   // stays spent. Class A/B are conservative credits, including the list, both batch reads and a schedule pair.
-  private reserve(state: Control, now: number, writes: number, steps = 0, a = 0, b = 0, archiveBytes = 0, ghostStep = false) {
+  /** `headroom` keeps one public replay page of R2 credits free, for optional private probes that must never take them. */
+  private reserve(state: Control, now: number, writes: number, steps = 0, a = 0, b = 0, archiveBytes = 0, ghostStep = false, headroom = false) {
+    const ha = headroom ? LISTS_PER_STEP : 0, hb = headroom ? READS : 0;
     const utc = utcDate(now);
     if (state.day !== utc) Object.assign(state, { day: utc, steps: 0, ghostSteps: 0, writes: 0, a: 0, b: 0 });
     if (ghostStep && (state.ghostSteps ?? 0) >= GHOST_ARCHIVE_STEPS) return this.pause('step-limit', now, nextUtc(now));
     if (this.storage.sql.databaseSize >= TROUBLE_LIMITS.database) return this.pause('storage-limit', now);
     if (state.writes + writes > TROUBLE_LIMITS.writes || (!ghostStep && state.steps + steps > TROUBLE_LIMITS.steps))
       return this.pause('sql-budget', now, nextUtc(now));
-    if (state.a + a > TROUBLE_LIMITS.a || state.b + b > TROUBLE_LIMITS.b) return this.pause('r2-budget', now, nextUtc(now));
+    if (state.a + a + ha > TROUBLE_LIMITS.a || state.b + b + hb > TROUBLE_LIMITS.b) return this.pause('r2-budget', now, nextUtc(now));
     if (a || b) {
       const row = this.storage.sql.exec('SELECT COALESCE(SUM(class_a),0) AS a,COALESCE(SUM(class_b),0) AS b FROM dale_archive_days WHERE day>=?',
         utcDate(now - 33 * DAY_MS)).toArray()[0]!;
       // Optional replay leaves the entire corridor reserve available for preserving originals.
-      if (Number(row.a) + a > A_LIMIT - CORRIDOR_RESERVE.a || Number(row.b) + b > B_LIMIT - CORRIDOR_RESERVE.b)
+      if (Number(row.a) + a + ha > A_LIMIT - CORRIDOR_RESERVE.a || Number(row.b) + b + hb > B_LIMIT - CORRIDOR_RESERVE.b)
         return this.pause('r2-budget', now, nextUtc(now));
     }
     if (!this.journal.reserveSpareWrites(writes, now, KEEP_WRITES)) return this.pause('sql-budget', now);
@@ -321,7 +328,7 @@ export class TransitTrouble {
     // Three Eastern dates, at most two UTC partitions and one sibling check per partition.
     // Reserve before probing. Optional probes cannot put the public replay into backoff.
     const publicRetryAt = this.retryAt;
-    if (!this.reserve(state, now, 2, 1, 12, 12, 0, true)) {
+    if (!this.reserve(state, now, 2, 1, 12, 12, 0, true, true)) {
       this.retryAt = publicRetryAt;
       skip();
       return;
@@ -339,7 +346,7 @@ export class TransitTrouble {
       if (!dated && next !== undefined) {
         // Reserve one bounded scan, including possible sibling listings and one schedule load.
         // This belongs to the private probe and does not debit a public replay step.
-        const reserved = this.reserve(state, now, 2, 0, 2 * LISTS_PER_STEP, READS, 0, true);
+        const reserved = this.reserve(state, now, 2, 0, 2 * LISTS_PER_STEP, READS, 0, true, true);
         this.retryAt = publicRetryAt;
         const overnight = reserved ? await probe(dayWindow(nextDate), batch => referencesServiceDate(batch, date)).catch(error => {
           if (!(error instanceof ArchiveFailure)) throw error;
@@ -660,7 +667,6 @@ export class TransitTrouble {
       saved.gpsCoverage = ghostGpsCoverage({ ...pending, unarchived: false }, work, trips, saved.gpsCoverage, window);
       delete saved.deferredBoardFixes;
       delete saved.replay;
-      delete saved.ghostNeighbors;
     }
     const body = JSON.stringify(saved), size = bytes(body);
     if (size + state.carryBytes + (state.ghostRunBytes ?? 0) > TROUBLE_LIMITS.scratch
@@ -701,9 +707,24 @@ export class TransitTrouble {
         try {
           boardChanged = !job.boardEvidence || job.boardEvidence !== await boardDigest(input.board.sightings(trips, now, work.ghostAdjacent));
         } catch { /* A failed evidence read cannot certify the joined classifications. */ }
+        // Changed board rows: redo the board join on copies, so a row that now names another trip clears the old match.
+        // Without the neighbor roster the join could pick the wrong trip, so the earlier match stays (coverage is partial).
+        const rejoin = () => {
+          const copy = (all: GhostTrips) => Object.fromEntries(Object.entries(all).map(([id, trip]) =>
+            [id, { ...trip, boardGps: undefined, onBoard: false, boardBuses: [] as string[] }]));
+          const cleared = copy(trips);
+          const keepEarlier = () => Object.fromEntries(Object.entries(cleared).map(([id, trip]) =>
+            [id, { ...trip, onBoard: trips[id]!.onBoard, boardBuses: trips[id]!.boardBuses }]));
+          if (!work.ghostNeighbors) return keepEarlier();
+          try {
+            const roster = { ...copy(work.ghostNeighbors), ...cleared };
+            matchGhostBoards(roster, input.board.sightings(roster, now));
+            return cleared;
+          } catch { return keepEarlier(); }
+        };
         const encodeRollup = (changed: boolean) => {
           const boardCoverage = !changed && job.boardCoverage === 'complete' ? input.board.coverage(trips, now, work.ghostAdjacent) : 'partial';
-          const evidence = changed ? Object.fromEntries(Object.entries(trips).map(([id, trip]) => [id, { ...trip, boardGps: undefined }])) : trips;
+          const evidence = changed ? rejoin() : trips;
           const rollup = makeGhostRollup(date, evidence, changed && coverage === 'complete' ? 'partial' : coverage, boardCoverage);
           if (!parseGhostRollup(rollup, date)) return 'rollup-invalid' as const;
           const data = new TextEncoder().encode(JSON.stringify(rollup));
@@ -795,13 +816,13 @@ export class TransitTrouble {
     // Keep the private roster and final GPS coverage for retry. The public reducer state is no longer needed.
     if (ghostPending && !ghostPending.replay) joinRetainedGhostFixes(work, work.ghost!, work);
     const pendingWork: GhostArchiveWork | undefined = ghostPending && {
-      ghost: work.ghost, ghostAdjacent: work.ghostAdjacent,
+      // The neighbor roster stays until the rollup is written, so a changed board can be joined again then.
+      ghost: work.ghost, ghostAdjacent: work.ghostAdjacent, ghostNeighbors: work.ghostNeighbors,
       gpsCoverage: ghostGpsCoverage(ghostPending, work, work.ghost!, report.coverage.status, window),
     };
     if (ghostPending?.replay && pendingWork) {
       const restart = ghostPending.replay.start === ghostPending.ghostStart;
       if (restart) for (const trip of Object.values(work.ghost ?? {})) { delete trip.gps; delete trip.boardGps; }
-      pendingWork.ghostNeighbors = work.ghostNeighbors;
       if (!restart) pendingWork.deferredBoardFixes = work.deferredBoardFixes;
       pendingWork.gpsCoverage = report.coverage.status;
       pendingWork.replay = { ...newWork(), through: work.through, ghostFixes: restart ? {} : work.ghostFixes,

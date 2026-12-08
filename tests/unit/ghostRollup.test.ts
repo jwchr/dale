@@ -9,13 +9,13 @@ import { BUSDV_REQUEST_LIMIT, busDvBoardSightings, newBusDvState, type BusDvStat
 import { BOARD_KEEP_MS, GhostBoardStore } from '../../worker/ghost-board-store';
 import { appendGhostRuns, ghostBucket, ghostBusId, ghostFixRecorder, ghostSchedule, makeGhostRollup, matchGhostBoards,
   oftenMissing, type GhostBucket, type GhostRollup, type GhostRuns, type GhostTrips } from '../../worker/ghost-rollup';
-import { HistoryArchive, type HistoryBucket } from '../../worker/history-archive';
+import { A_LIMIT, CORRIDOR_RESERVE, HistoryArchive, type HistoryBucket } from '../../worker/history-archive';
 import { HistoryJournal, MAX_BATCH_BYTES, type HistoryStorage } from '../../worker/history-journal';
 import { createNormalizer, NORMALIZED_MAX_BYTES, type NormalizedFeed } from '../../worker/normalize';
 import { GHOST_ROLLUP_MAX_BYTES, readOwnerRoutes, rollupKey } from '../../worker/owner-routes';
 import { newRawArchiveState, RawArchive } from '../../worker/raw-archive';
 import { createFeedClass, createRouter } from '../../worker/service';
-import { readGhostRuns, readTrouble, TransitTrouble, TROUBLE_LIMITS } from '../../worker/transit-trouble';
+import { readGhostRuns, readTrouble, retainGhostBoardFixes, TransitTrouble, TROUBLE_LIMITS } from '../../worker/transit-trouble';
 import { METHOD_VERSION } from '../../worker/transit-trouble-summary';
 import { MAX_POLL_GAP, dayWindow, flushGhostFixes, foldPoll, matchContext, newWork, readBatch, utcDate } from '../../worker/transit-trouble-reducer';
 import { batch, date, east, fixture, point, SECRET, service, STOP, TRIP, VEHICLE } from '../helpers/transitTrouble';
@@ -1359,9 +1359,10 @@ describe('Ghost rollup round seven', () => {
     expect(h.control().job).toMatchObject({ date, boardCoverage: 'complete' });
     h.board.save([aBoard], nextMorning + MINUTE);
     await run(h, nextMorning + MINUTE);
+    // The rollup redoes the board join with the recovered row (CR12-3) and stays partial.
     expect(readRollup(h)).toMatchObject({
       boardCoverage: 'partial',
-      trips: [expect.objectContaining({ bucket: 'neither' }), expect.objectContaining({ bucket: 'neither' })],
+      trips: [expect.objectContaining({ bucket: 'boardNoGps' }), expect.objectContaining({ bucket: 'neither' })],
     });
   });
 
@@ -1966,5 +1967,53 @@ describe('Deferred ghost rollups', () => {
     expect(readRollup(h)).toMatchObject({ gpsCoverage: 'partial', boardCoverage: 'complete', trips: [
       expect.objectContaining({ bucket: status === 'missing' ? 'moved' : 'neither' }), expect.objectContaining({ bucket: 'neither' }),
     ] });
+  });
+});
+
+describe('Ghost rollup round twelve (CodeRabbit, #428)', () => {
+  const readRollup = (h: ReturnType<typeof replayHarness>) =>
+    JSON.parse(new TextDecoder().decode(h.available.get(rollupKey(rollupDate)))) as GhostRollup;
+  const run = async (h: ReturnType<typeof replayHarness>, now = nextMorning, steps = 8) => {
+    for (let i = 0; i < steps; i++) await h.start().step(now + i * MINUTE, 5000);
+  };
+
+  it('CR12-1 skips the private probe instead of spending the public page\'s last R2 credits', async () => {
+    const h = replayHarness();
+    h.seal(AT, batch(h.ds, AT));
+    // Exactly the private probe's 12 Class A operations are left before the corridor reserve.
+    h.db.prepare('INSERT INTO dale_archive_days(day,class_a,class_b) VALUES(?,?,?)')
+      .run(utcDate(nextMorning), A_LIMIT - CORRIDOR_RESERVE.a - 12, 0);
+    await run(h);
+    expect(await h.latest()).toBe(rollupDate);
+    expect(h.available.has(rollupKey(rollupDate))).toBe(false);
+  });
+
+  it('CR12-2 keeps a board-only fix only inside some trip window, not in the hours between trips', () => {
+    const trips = planned(), ids = Object.keys(trips);
+    trips[ids[0]!]!.scheduledAt = AT;
+    trips[ids[1]!]!.scheduledAt = AT + 12 * 3600_000;
+    const target: Parameters<typeof retainGhostBoardFixes>[1] = {};
+    const keep = retainGhostBoardFixes(trips, target);
+    const times = [AT - 10 * MINUTE, AT + 30 * MINUTE, AT + 31 * MINUTE, AT + 6 * 3600_000,
+      AT + 12 * 3600_000 - 10 * MINUTE - 1_000, AT + 12 * 3600_000 - 10 * MINUTE, AT - 10 * MINUTE - 1_000];
+    type Row = Parameters<typeof keep>[0];
+    for (const at of times) keep({ ...fix(at, 0.6), tripInstanceId: undefined } as unknown as Row, at);
+    expect((target.deferredBoardFixes ?? []).map(([row]) => row.observedAt))
+      .toEqual([AT - 10 * MINUTE, AT + 30 * MINUTE, AT + 12 * 3600_000 - 10 * MINUTE]);
+  });
+
+  it.each([false, true])('CR12-3 redoes the board join before writing when board rows change (changed %s)', async changed => {
+    const h = replayHarness();
+    h.seal(AT, batch(h.ds, AT));
+    h.board.save([aBoard], aBoard.seenAt);
+    await h.start().step(nextMorning, 5000);
+    expect(h.control().job).toMatchObject({ date, boardCoverage: 'complete' });
+    // The row the earlier join used is gone from the current board evidence.
+    if (changed) vi.spyOn(h.board, 'sightings').mockReturnValue([]);
+    await run(h, nextMorning + MINUTE);
+    expect(readRollup(h)).toMatchObject({
+      boardCoverage: changed ? 'partial' : 'complete',
+      trips: [expect.objectContaining({ bucket: changed ? 'neither' : 'boardNoGps' }), expect.objectContaining({ bucket: 'neither' })],
+    });
   });
 });
