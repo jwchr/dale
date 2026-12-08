@@ -223,7 +223,15 @@ export class StatsStore {
     const oftenMissing = attempt(() => {
       const checkpoint = readGhostRuns(this.storage);
       if (!checkpoint?.through || checkpoint.through !== latest.date) return null;
-      if (readGhostSkippedDays(this.storage)?.some(day => (typeof day === 'string' ? day : day.date) <= latest.date)) return null;
+      // A skipped day matters only while some kept run history reaches back to it; older skips no longer change any row.
+      const oldest = Object.values(checkpoint.runs).reduce((min, group) => {
+        const date = group.runs.at(-1)?.[0];
+        return date && date < min ? date : min;
+      }, latest.date);
+      if (readGhostSkippedDays(this.storage)?.some(day => {
+        const date = typeof day === 'string' ? day : day.date;
+        return date >= oldest && date <= latest.date;
+      })) return null;
       const flagged = new Set(TROUBLE_ROUTES.flatMap(route => oftenMissingRuns(checkpoint.runs, route, latest.date))
         .map(trip => JSON.stringify(trip.key)));
       // Route, time, last stop name and the run pattern only: no trip or stop IDs leave the Worker.
@@ -232,7 +240,8 @@ export class StatsStore {
         runs: group.runs.slice(0, 7).reverse().map(([, missed]) => missed) })).sort((a, b) => b.runs.filter(Boolean).length - a.runs.filter(Boolean).length || a.scheduledAt - b.scheduledAt)
         .slice(0, STATS_OFTEN_MAX);
     });
-    return { through: latest.date, latest: daily.gpsNotMoved + daily.boardNoGps + daily.neither,
+    // Headline counts only trips with no bus GPS (plan 2026-12-07); GPS that never moved stays in the week table.
+    return { through: latest.date, latest: daily.boardNoGps + daily.neither,
       week: weekDays.length === 7 ? ghostCounts(weekDays) : null,
       partial: weekDays.some(day => day.gpsCoverage !== 'complete' || day.boardCoverage !== 'complete'
         || day.groups.some(g => g.gpsUnknown > 0)), oftenMissing };

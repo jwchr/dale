@@ -153,7 +153,7 @@ it('collects only from the BUS answer, shares status headers, caches and project
     regions: { nj: { now: 1 }, north: { now: 0 }, bergen: { now: 0 }, lines: { now: 1 } },
     yesterday: { partial: false, routes: { '165': { runsChecked: 19, late5: 4, late10: 1, worstDelayMs: 660_000,
       rush: { runsChecked: 10 }, normal: { runsChecked: 9 } } } },
-    ghost: { through: '2026-12-06', latest: 3, week: { scheduled: 35, moved: 7, gpsNotMoved: 7, boardNoGps: 7, neither: 7 },
+    ghost: { through: '2026-12-06', latest: 2, week: { scheduled: 35, moved: 7, gpsNotMoved: 7, boardNoGps: 7, neither: 7 },
       oftenMissing: [{ route: '165', scheduledAt: STATS_NOW - 1000, to: 'SYNTH_LAST_NAME', runs: [true, true, false, true] }], partial: true },
     records: { worstDelay: { delayMs: 660_000, since: '2026-12-06' }, busiestDay: null, mostMiles: null },
   });
@@ -178,7 +178,7 @@ it('collects only from the BUS answer, shares status headers, caches and project
   completedToday.date = '2026-12-07';
   h.objects.set(rollupKey(completedToday.date), new TextEncoder().encode(JSON.stringify(completedToday)).buffer);
   h.time(STATS_NOW + 900_000);
-  expect((await h.json()).ghost).toMatchObject({ through: '2026-12-07', latest: 3 });
+  expect((await h.json()).ghost).toMatchObject({ through: '2026-12-07', latest: 2 });
 });
 
 it.each([['partial', true], ['complete', false]] as const)('labels a %s Transit Trouble day', async (coverage, partial) => {
@@ -201,6 +201,22 @@ it.each(['ghost', 'trouble'])('keeps the other section after the %s read fails',
   expect(body.regions.nj.now).toBe(1);
   expect(body[failing === 'ghost' ? 'ghost' : 'yesterday']).toBeNull();
   expect(body[failing === 'ghost' ? 'yesterday' : 'ghost']).not.toBeNull();
+});
+
+// The seeded trip keeps runs from Dec 3 to Dec 6, so only a skipped day in that span can change its row.
+it.each([
+  ['before every kept run', { date: '2026-12-02', reason: 'archive-timeout' }, true],
+  ['as an old plain date', '2026-11-20', true],
+  ['inside the kept runs', { date: '2026-12-04', reason: 'archive-timeout' }, false],
+  ['on the oldest kept run', '2026-12-03', false],
+])('a skipped ghost day %s decides whether Often missing shows', async (_, skipped, shown) => {
+  const h = harness(); seedHistory(h);
+  h.db.exec('CREATE TABLE IF NOT EXISTS dale_trouble_control (method INTEGER PRIMARY KEY, body TEXT NOT NULL)');
+  h.db.prepare('INSERT INTO dale_trouble_control VALUES(?,?)').run(METHOD_VERSION,
+    JSON.stringify({ nextDate: '2026-12-07', ghostSkippedDays: [skipped] }));
+  await h.alarm();
+  const { ghost } = await h.json();
+  if (shown) expect(ghost.oftenMissing).toHaveLength(1); else expect(ghost.oftenMissing).toBeNull();
 });
 
 function refuseStatsWrites(shouldRefuse: (units: number) => boolean) {
@@ -485,7 +501,7 @@ it('lets a miles-partial day set busiest day and a legacy complete row set most 
 });
 
 it.each([
-  ['the latest rollup two days back', ['2026-12-06'], { through: '2026-12-05', latest: 3,
+  ['the latest rollup two days back', ['2026-12-06'], { through: '2026-12-05', latest: 2,
     week: { scheduled: 35, moved: 7, gpsNotMoved: 7, boardNoGps: 7, neither: 7 } }],
   ['no rollup in the last three days (only on day four)', ['2026-12-06', '2026-12-05'], null],
 ])('reads ghost counts from %s', async (_, missing, expected) => {

@@ -43,7 +43,7 @@ for (const lang of ['en', 'es'] as const) test(`shows live-shaped stats and sour
   await expect(stats).toContainText(es ? 'Recorridos revisados' : 'Bus runs checked');
   await expect(stats).toContainText(es ? 'Un autobús cuenta una vez por cada sentido' : 'A bus counts once for each direction');
   await expect(stats.getByRole('button', { name: '165T', exact: true })).toHaveCount(0);
-  await expect(stats).toContainText(es ? /9\s*viajes\s*Sin movimiento o sin GPS detectado el 6\sdic\s2026, sus líneas/ : /9\s*trips\s*No movement or GPS detected on Dec\s6,\s2026, your lines/);
+  await expect(stats).toContainText(es ? /9\s*viajes\s*Sin GPS detectado el 6\sdic\s2026, sus líneas/ : /9\s*trips\s*No GPS detected on Dec\s6,\s2026, your lines/);
   await expect(stats).toContainText(es ? 'Más millas en un día' : 'Most miles in a day');
   await expect(stats).toContainText('152,300');
   await expect(stats).toContainText(es ? /Retrasos revisados desde el .+20/ : /Delays checked since .+20/);
@@ -58,7 +58,7 @@ for (const lang of ['en', 'es'] as const) test(`shows live-shaped stats and sour
   await expect(often.nth(1).locator('strong')).toHaveText(es ? /^Ruta 163 · 5:05\s*p\.\s*m\.$/ : /^Route 163 · 5:05\s*PM$/);
   await expect(often.first().locator('.sm-dots i')).toHaveCount(7);
   await expect(often.first().locator('.sm-dots i.miss')).toHaveCount(4);
-  await expect(stats.locator('.sm-legend')).toContainText(es ? /GPS visto.*Sin GPS detectado/ : /GPS seen.*No GPS detected/);
+  await expect(stats.locator('.sm-legend')).toContainText(es ? /No contado como faltante.*Sin GPS detectado/ : /Not counted missing.*No GPS detected/);
   // The region and route chips each stay on one line at 390 px.
   for (const group of await stats.locator('.sm-switch').all())
     await expect.poll(() => group.evaluate(el => new Set(Array.from(el.children, c => (c as HTMLElement).offsetTop)).size)).toBe(1);
