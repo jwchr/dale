@@ -94,7 +94,11 @@ export function createHistorySelector(ds: Dataset) {
         if (sourceAt === saved.observedAt && fingerprint !== saved.fingerprint) {
           result.conflicts++;
           if (changedPosition(saved.fingerprint, observation)) result.ghostConflicts.push([point.vehicleId, sourceAt]);
-        } else if (sourceAt < saved.observedAt) result.outOfOrder++;
+        } else if (sourceAt < saved.observedAt) {
+          result.outOfOrder++;
+          // The newest watermark cannot verify this older position. Private replay may still hold it.
+          result.ghostConflicts.push([point.vehicleId, sourceAt]);
+        }
         else result.duplicates++;
         continue;
       }

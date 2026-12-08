@@ -223,19 +223,19 @@ export class HistoryJournal {
         observedAt: p.observedAt, qualification: p.qualification, lat: p.lat, lon: p.lon }));
       state.reason = selected.feedUsable ? 'collecting' : 'feed-gap';
       const payload = { v: 1, feedVersion: this.feedVersion, contextKey: this.contextKey, receivedAt, quality, census, tripChanges, records: selected.records,
-        ghostConflicts: selected.conflicts ? selected.ghostConflicts : undefined };
+        ghostConflicts: selected.conflicts || selected.outOfOrder ? selected.ghostConflicts : undefined };
       const encoder = new TextEncoder();
       const overLimit = (body: string) => encoder.encode(body).byteLength > MAX_BATCH_BYTES;
       let omitted = ghostFixesOmitted;
-      const encode = (omissionReason?: string) => {
-        const body = JSON.stringify({ ...payload, quality: { ...quality, ghostFixesOmitted: omitted }, omissionReason });
+      const encode = (omissionReason?: string, batchQuality: Partial<typeof quality> = quality) => {
+        const body = JSON.stringify({ ...payload, quality: { ...batchQuality, ghostFixesOmitted: omitted }, omissionReason });
         return omitted && quality.censusAvailable && overLimit(body)
-          ? JSON.stringify({ ...payload, quality: { ...quality, censusAvailable: CENSUS_WITH_GHOST_OMISSION }, omissionReason })
+          ? JSON.stringify({ ...payload, quality: { ...batchQuality, censusAvailable: CENSUS_WITH_GHOST_OMISSION }, omissionReason })
           : body;
       };
       let body = encode();
       const ghostConflicts = payload.ghostConflicts;
-      // Conflict markers are private replay evidence. At the cap, the census and conflict count still give replay a conservative fallback.
+      // A missing conflict list tells private replay to discard any still-fresh provisional fix.
       if (payload.ghostConflicts && overLimit(body)) {
         payload.ghostConflicts = undefined;
         body = encode();
@@ -255,7 +255,17 @@ export class HistoryJournal {
       if (overLimit(body) || encoder.encode(JSON.stringify(selected.watermarks)).byteLength > 256_000) {
         state.reason = 'payload-limit';
         payload.records = [];
+        payload.ghostConflicts = ghostConflicts;
         body = encode('payload-limit');
+        if (payload.ghostConflicts && overLimit(body)) {
+          payload.ghostConflicts = undefined;
+          body = encode('payload-limit');
+        }
+        if (overLimit(body)) {
+          // Make room for the omission reason before dropping a census or a trip change that still fits.
+          const { diagnostics: _diagnostics, duplicates: _duplicates, rejected: _rejected, ...requiredQuality } = quality;
+          body = encode('payload-limit', requiredQuality);
+        }
         if (overLimit(body)) {
           // Without a census, the conflict markers alone let replay drop the earlier fixes they contradict.
           const minimal = (conflicts?: [string, number][]) => JSON.stringify({ v: 1, feedVersion: this.feedVersion, contextKey: this.contextKey, receivedAt,

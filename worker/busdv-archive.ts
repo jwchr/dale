@@ -64,6 +64,8 @@ export interface BusDvState {
   railLocations?: Partial<Record<Exclude<Mode, 'BUS'>, string[]>>;
   tried: Partial<Record<DailyKey, number>>; ok: Partial<Record<DailyKey, number>>;
   lastPollAt?: number; boardFraction: number; mints: number[]; pauseUntil?: number;
+  /** Last reserved slot in the board rotation, excluding the extra PABT gate read. */
+  boardRotationAt?: number;
   /** Private caller checkpoint only. Never pass this state to the raw archive or a public endpoint. */
   token?: { value: string; mintedAt: number };
   sequence: number; pending?: number | { id: number; at: number; board?: true }; reason?: string;
@@ -494,6 +496,7 @@ export class BusDvArchive {
     // Only once the requests are reserved, so a refused poll does not delay the next board (Neon Nov28 j).
     if (requests.some(r => r.method === 'getBusDV' && r.stop === 'PABT')) s.pabtAskedAt = now;
     s.cursor = (cursor + boardCount) % locations.length;
+    if (this.indexBoards) s.boardRotationAt = boardCount ? now : s.boardRotationAt ?? s.lastPollAt ?? now;
     s.lastPollAt = now;
     if (requests.some(r => r.method === 'getTripStops')) {
       // Spent before I/O like every other request: a trip is asked once, even if the answer fails.

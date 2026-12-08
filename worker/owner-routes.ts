@@ -75,26 +75,22 @@ export async function readGhostRollup(bucket: Pick<HistoryBucket, 'get'>, date: 
   return rollup;
 }
 
-export function ownerRollupDates(now: number, requested: number, through?: string) {
+export function ownerRollupDates(now: number, requested: number) {
   const today = localYmd(now, EASTERN);
-  return Array.from({ length: 14 }, (_, i) => isoDate(addDays(today, -1 - i)))
-    .filter((date, i) => i < requested || !through || date > through);
+  return Array.from({ length: requested }, (_, i) => isoDate(addDays(today, -1 - i)));
 }
 
 export async function readOwnerRoutes(bucket: Pick<HistoryBucket, 'get'>, ds: Dataset, query: OwnerRoutesQuery, now: number,
   boardIndex?: { lastFailureAt?: number; trackedSince: number }, checkpoint?: GhostRunsCheckpoint, skippedDays?: readonly (string | GhostSkippedDay)[]) {
-  const dates = ownerRollupDates(now, query.days, checkpoint?.through);
+  const dates = ownerRollupDates(now, query.days);
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new Error('ghost-rollup-timeout')), READ_TIMEOUT_MS);
     });
-    let oftenMissingHistoryIncomplete = false;
-    const rollups = await Promise.all(dates.map((date, i) => {
-      const read = Promise.race([readGhostRollup(bucket, date), timeout]);
-      if (i < query.days) return read;
-      return read.catch(() => { oftenMissingHistoryIncomplete = true; return null; });
-    }));
+    const beforeWindow = isoDate(addDays(dates.at(-1)!.replaceAll('-', ''), -1));
+    let oftenMissingHistoryIncomplete = !checkpoint?.through || checkpoint.through < beforeWindow;
+    const rollups = await Promise.all(dates.map(date => Promise.race([readGhostRollup(bucket, date), timeout])));
     const stops = new Map(ds.stops.map(stop => [stop.id, stop.name]));
     const recent = structuredClone(checkpoint?.runs ?? {});
     const missing = new Map((skippedDays ?? []).map(day => typeof day === 'string'
@@ -118,7 +114,7 @@ export async function readOwnerRoutes(bucket: Pick<HistoryBucket, 'get'>, ds: Da
     return Response.json({ route: query.route, lastBoardIndexFailureAt: boardIndex?.lastFailureAt ?? null,
       // Failure spans are saved with the Worker's state; indexing began at boardIndexFailureTrackedSince.
       boardIndexFailureTrackedSince: boardIndex?.trackedSince ?? null,
-      days: dates.slice(0, query.days).map((date, i) => {
+      days: dates.map((date, i) => {
         const day = rollups[i];
         const reason = missing.get(date);
         return day ? { date, status: 'available', gpsCoverage: day.gpsCoverage, boardCoverage: day.boardCoverage, directions: day.groups.filter(group => group.route === query.route) }

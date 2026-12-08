@@ -31,7 +31,7 @@ import { parseEarlierQuery } from '../src/domain/earlierBuses';
 import { ArrivalBackfill, type ArchiveReader } from './arrival-backfill';
 import { TransitTrouble, readGhostRuns, readGhostSkippedDays, readTrouble, troubleNotReady } from './transit-trouble';
 import { GhostBoardStore, type BoardIndexHealth } from './ghost-board-store';
-import { OWNER_ROUTES_PATH, ownerRollupDates, ownerRoutesError, ownerRoutesQuery, privateOwnerHeaders, readOwnerRoutes } from './owner-routes';
+import { OWNER_ROUTES_PATH, ownerRoutesError, ownerRoutesQuery, privateOwnerHeaders, readOwnerRoutes } from './owner-routes';
 import { METHOD_VERSION, TROUBLE_PATH } from './transit-trouble-summary';
 import { parseConfidenceQuery } from '../src/domain/arrivalConfidence';
 import { createRoadTimesHandler, ROAD_PATH, type RoutingEnv } from './road-times';
@@ -591,11 +591,14 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       // D84: BUSDV2 (every bus stop's departure board, bus and light rail vehicle locations) is its own
       // NJ Transit API with its own 40,000 a day; it shares only the raw archive's guards.
       const busDvDue = rawOpen && this.env.BUSDV_RAW === 'enabled';
-      const busDv = busDvDue ? new BusDvArchive(this.saved.busDv ??= newBusDvState(), this.env, fetchImpl, clock, undefined, !!this.ghostBoard) : undefined;
-      // A Worker outage leaves no pending marker. Polls stopped for longer than one full board rotation left some
-      // boards unread, so the whole outage counts as a gap; ordinary polls come every 30 s (CodeRabbit, #428).
-      const lastBoardPoll = this.saved.busDv?.lastPollAt;
-      if (busDvDue && lastBoardPoll !== undefined && now - lastBoardPoll > BOARD_TARGET_MS) this.boardGap(lastBoardPoll, now);
+      const busDvState = busDvDue ? this.saved.busDv ??= newBusDvState() : undefined;
+      const busDv = busDvState && new BusDvArchive(busDvState, this.env, fetchImpl, clock, undefined, !!this.ghostBoard);
+      if (busDvState) {
+        // Position polls and the extra PABT board can continue while the rotation is stalled.
+        const lastRotation = busDvState.boardRotationAt ?? busDvState.lastPollAt;
+        if (lastRotation !== undefined && now - lastRotation > BOARD_TARGET_MS) this.boardGap(lastRotation, now);
+        if (!busDvState.locations?.length) this.boardGap(busDvState.lastPollAt ?? now, now);
+      }
       const busDvPlan = busDv?.prepare(now);
       if (!busDvDue || busDvPlan === 'request-ceiling'
         || (typeof busDvPlan === 'object' && (busDvPlan.refusal || busDvPlan.boardBudgetPaused))) this.boardGap(now);
@@ -794,7 +797,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         try {
           const storage = this.ctx.storage as HistoryStorage;
           const checkpoint = readGhostRuns(storage);
-          const reads = ownerRollupDates(now, query.days, checkpoint?.through).length;
+          const reads = query.days;
           if (!new OwnerHistory(storage).reserve(0, reads, now,
             (units, at) => journal.reserveReadWrites(units, at, 2500))) return ownerRoutesError('archive-budget', 503);
           return await readOwnerRoutes(bucket, ds, query, now, this.ghostBoard, checkpoint, readGhostSkippedDays(storage));
