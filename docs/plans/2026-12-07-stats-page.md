@@ -15,7 +15,7 @@ says "Not available yet", never a guess. English and Spanish, 12-hour times, Eas
    comparisons and the note "Estimate from GPS readings about 30 seconds apart".
 4. **Today so far**: most buses reporting at once (with time), first and last bus seen on your lines.
 5. **Your lines yesterday**: per route, buses checked, 5+ and 10+ minutes late, worst delay, rush vs other share.
-   Route 166 is not measured by Transit Trouble, so its row says "Not available yet".
+   Transit Trouble adds route 166 with #428 (method 2, Dec 2026); any route with no measured day says "Not available yet".
 6. **Ghost buses**: the last finished day's "No GPS detected" count (labeled with its date) and 7-day scheduled vs
    ran, from the ghost rollups (#428). Rollups are written only for finished days, so there is no count for today.
 7. **Records**: busiest day and most miles, counting since the first stats day; worst delay ever, labeled with the
@@ -34,7 +34,7 @@ says "Not available yet", never a guess. English and Spanish, 12-hour times, Eas
   OK), county tiles say "Not available yet".
 - Service day: 3 AM to 3 AM Eastern, so a 1 AM bus counts on the evening it belongs to.
 - Section 5: the existing Transit Trouble days (`dale_trouble_days`, rush groups) for yesterday, routes 163, 164,
-  165 and 165T (166 is not tracked there). "Buses checked" is its measured-bus count (one vehicle on several trips
+  165, 165T and 166 (166 from #428 on). "Buses checked" is its measured-bus count (one vehicle on several trips
   counts once per group), not a trip count.
 - Section 6: the newest ghost rollup in R2 (`rollups/v1/<date>.json`) from #428, which is always a finished day.
 - Section 7: busiest day and most miles from the stats day rows below; worst delay from Transit Trouble running
