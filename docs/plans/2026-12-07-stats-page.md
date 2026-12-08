@@ -9,17 +9,27 @@ approved mock-up (`StatsMock.tsx`, not merged). Every number shows its source an
 says "Not available yet", never a guess. English and Spanish, 12-hour times, Eastern time.
 
 1. **On the road now**: buses reporting GPS in the last poll, for All NJ Transit, North Jersey, Bergen County and
-   your lines (163, 164, 165, 166).
-2. **Today by hour** (5 AM to now): distinct buses seen each clock hour, with a region switch and the busiest hour.
+   your lines. In sections 1 and 4 "your lines" means GPS route numbers 163, 164, 165 and 166 exactly, and the label
+   says so; 165T rows are not counted there (section 5 includes 165T because Transit Trouble already does).
+2. **Today by hour**: distinct buses seen each clock hour, with a region switch and the busiest hour. The service day
+   has 24 hour buckets, 3 AM to 2 AM. The chart draws 5 AM up to the current hour, so after midnight it also shows
+   12, 1 and 2 AM; buses seen 3 to 4:59 AM count in the day's totals but get no bar, and before 5 AM the chart says
+   "Not available yet". The busiest hour is picked from the drawn bars. On the fall-back night both 1 AM hours are
+   one bar (each bus counted once across them); on the spring-forward night the 2 AM bar is empty.
 3. **Miles today**: GPS miles driven by reporting buses, for All NJ Transit and North Jersey, with the mock's fun
    comparisons and the note "Estimate from GPS readings about 30 seconds apart".
-4. **Today so far**: most buses reporting at once (with time), first and last bus seen on your lines.
+4. **Today so far**: most buses reporting at once (with time), first and last bus seen on your lines (163 to 166,
+   as in section 1). First and last seen are stored and returned as times only, never with a bus ID or position.
 5. **Your lines yesterday**: per route, bus runs checked, 5+ and 10+ minutes late, worst delay, rush vs other share.
    Transit Trouble adds route 166 with #428 (method 2, Dec 2026); any route with no measured day says "Not available yet".
    Transit Trouble's day coverage comes along: a `partial` day shows "Partial day: some GPS readings missing" under the
    section, a `missing` day shows "Not available yet" for every route.
 6. **Ghost buses**: the last finished day's "No GPS detected" count (labeled with its date) and 7-day scheduled vs
    ran, from the ghost rollups (#428). Rollups are written only for finished days, so there is no count for today.
+   The four rollup buckets are shown as separate rows (ran with GPS, GPS but never left, on the board with no GPS,
+   neither); "GPS but never left" is never counted as missing. The 7-day table appears only when all 7 daily rollups
+   exist; with fewer it says "Not available yet". A day the rollup flags as partial (coverage gap or unknown GPS)
+   is labeled partial.
 7. **Records**: busiest day and most miles, counting since the first stats day; worst delay ever, labeled with the
    date Transit Trouble started counting (its own start, which can be earlier).
 
@@ -28,12 +38,15 @@ says "Not available yet", never a guess. English and Spanish, 12-hour times, Eas
   30 seconds for history. A new pure reducer (`worker/stats-tally.ts`) reads each answer's VehicleID, VehicleLat,
   VehicleLong and VehicleRoute, the same fields `busDvCoverage` already counts. Rows with no fix, a 0,0 fix or a
   non-numeric route on a non-numeric vehicle (rail) are skipped, as there.
-- Miles: distance between a vehicle's last two fixes, only when they are 10 seconds to 3 minutes apart and imply
+- Miles: straight-line (haversine, Earth radius 6,371 km) distance in statute miles between a vehicle's last two
+  fixes, using Dale's existing `distanceM` (src/domain/direction.ts), only when they are 10 seconds to 3 minutes apart and imply
   under 70 mph; anything else starts a new segment. Credited to the region of the newer fix.
 - Regions: All NJ Transit is every reporting bus (some are in New York). North Jersey is Bergen, Essex, Hudson,
   Morris, Passaic, Sussex, Union and Warren counties. Counties come from US Census cartographic boundary polygons
   (public domain), simplified and committed as a small static file. Until that file is added (download needs Jeff's
-  OK), county tiles say "Not available yet".
+  OK), North Jersey and Bergen are returned as null, never 0, and their tiles say "Not available yet". Each fix is
+  checked against a county's bounding box before the polygon test, so the per-poll cost stays small (about 2,500
+  fixes, 8 counties); the Worker runs on Workers Paid (D85) with its default 30-second CPU limit per request.
 - Service day: 3 AM to 3 AM Eastern, so a 1 AM bus counts on the evening it belongs to. This applies only to the
   GPS counts (sections 1 to 4 and the busiest-day and most-miles records). Sections 5 and 6 keep the days their
   sources already use (Transit Trouble and the ghost rollup key each trip by its scheduled date, midnight to midnight
@@ -45,7 +58,9 @@ says "Not available yet", never a guess. English and Spanish, 12-hour times, Eas
   therefore says "Bus runs checked" with the note "A bus counts once for each direction, in rush hour and in other
   hours", never "buses", and adds the 5+ and 10+ minute counts the same way. A distinct-bus count per route would
   need Transit Trouble to keep a new private set and is not in this plan.
-- Section 6: the newest ghost rollup in R2 (`rollups/v1/<date>.json`) from #428, which is always a finished day.
+- Section 6: the newest ghost rollups in R2 (`rollups/v1/<date>.json`) from #428, always finished days. One request
+  reads at most 9 dates (today and the 8 days before it: the newest rollup is usually yesterday's, up to 2 more days back are tried, then the 7 days ending on it), and the
+  result is cached in memory for 15 minutes, so most page opens read nothing from R2.
 - Section 7: busiest day and most miles from the stats day rows below; worst delay from Transit Trouble running
   totals, shown with Transit Trouble's start date.
 
@@ -53,6 +68,14 @@ says "Not available yet", never a guess. English and Spanish, 12-hour times, Eas
 - In memory per poll; saved to Durable Object storage key `stats-v1` at most every 5 minutes (about 290 writes a
   day), only through `reserveSpareWrites`, so stats never take writes from raw history (D84). If refused, the next
   save carries the totals.
+- Checkpoint size: the stats code lives in the BusFeed Durable Object, which is SQLite-backed
+  (`new_sqlite_classes: ["BusFeed"]` in worker/wrangler.jsonc), where one key plus value may be up to 8 MB (the
+  128 KiB limit applies only to the older KV-backed Durable Objects). The checkpoint holds the public totals, pending
+  day rows and, per region, the miles and the hour and day ID sets: about 3,000 short IDs x 4 regions x 2 sets, well
+  under 200 KB. A failed put is caught and the next save retries with the totals still in memory.
+- Write counts, each reserved separately: 1 write the first time the `dale_stats_days` table is created, 1 per
+  pending day row inserted (in their own transaction), and 1 for the `stats-v1` checkpoint put. The insert and the
+  checkpoint are separate operations, so neither can use the other's reservation.
 - Gaps are shown, not hidden: the Worker polls about every 30 seconds, so a gap is any stretch of more than 2 minutes
   (about four missed polls) with no counted answer. The same rule applies while running (two answers more than
   2 minutes apart), after a restart (the checkpoint's last answer time to the first new answer, which also covers a
@@ -64,10 +87,15 @@ says "Not available yet", never a guess. English and Spanish, 12-hour times, Eas
   After a restart each bus's first fix starts a new segment, and the distance it covered between its last fix before
   the restart and its first fix after is not counted. A restart under 2 minutes loses at most one reading per bus
   (miles are already labeled "about"); a longer one also marks the day partial, so that day cannot set a record.
-- Distinct counts: the current hour and the whole service day each keep a private set of vehicle IDs (in storage
-  only, never in the endpoint), so the hourly and daily totals both count each bus once. About 3,000 IDs a day;
-  both sets are cleared when the hour or day ends. Past hours keep only a number. Each finished service day becomes one small row (date, peak, peak time, miles, distinct buses per region)
-  in SQLite `dale_stats_days`, kept forever. No locations are stored by the stats code.
+- Distinct counts: each region (All NJ Transit, North Jersey, Bergen, your lines) keeps its own private set of
+  vehicle IDs for the current hour and for the whole service day (in the checkpoint only, never in the endpoint), so
+  the hourly and daily totals both count each bus once. About 3,000 IDs a day; the hour set clears when the hour
+  bucket changes and the day set at 3 AM. Past hours keep only a number. No locations are stored by the stats code.
+- Day rows: each finished service day becomes one row in SQLite
+  `dale_stats_days(day TEXT PRIMARY KEY, body TEXT NOT NULL) WITHOUT ROWID`, kept forever. `body` is JSON:
+  `{date, partial, regions: {nj, north, bergen, lines}}`, where each region is `{peak, peakAt, miles, distinct}` or
+  null when that region has no polygons yet; `partial` is 1 when the day had a gap. Busiest day is the highest
+  `regions.nj.distinct` and most miles the highest `regions.nj.miles`, both only over rows with `partial = 0`.
 - Finished-day row: when a day ends, its totals (a few numbers, no IDs) become a pending row kept in memory and in
   the `stats-v1` checkpoint. Every save retries pending rows in one transaction (`ON CONFLICT DO NOTHING`, so a
   replay after a crash cannot double count) and drops them only after the insert commits. A refused or failed
@@ -79,6 +107,11 @@ no vehicle IDs, positions, trip IDs or rider data. That makes these counts reada
 `/v1/transit-trouble` already is. They describe public buses, not riders. The alternative, an owner token in the
 browser, would put a secret on the phone, so it is not used. Going live needs a Worker deploy, which waits for
 Jeff's OK; until then the page says "Stats are not turned on yet".
+
+Each part of the answer carries its own date or time: `sourceAt` (last counted GPS answer) for sections 1 to 4,
+`yesterday.date` for section 5, `ghost.through` for section 6, and `records.since` plus `records.worstDelay.sourceAt`
+for section 7. When `sourceAt` is more than 5 minutes old the page shows a stale warning above the live sections.
+The stats code writes no logs, so the checkpoint and its IDs never reach Worker logs.
 
 ## Not in this plan
 The "Data and limits" mock-up (Cloudflare limits) is a separate decision for Jeff. Rail stats, maps and per-bus
