@@ -4,6 +4,7 @@ import { gzipSync, gunzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
 import { HistoryJournal, MAX_BATCH_BYTES, type HistoryStorage } from '../../worker/history-journal';
 import { createNormalizer } from '../../worker/normalize';
+import { readBatch } from '../../worker/transit-trouble-reducer';
 import { liveDataset as ds, NOW, binaryFeed, vehicle } from '../helpers/liveBus';
 const databases: DatabaseSync[] = [];
 afterEach(() => { for (const db of databases.splice(0)) db.close(); });
@@ -24,12 +25,24 @@ function harness() {
 }
 const feed = () => createNormalizer(ds)(binaryFeed([{ id: 'v', vehicle: vehicle() }]), 'vehicles', NOW);
 describe('private SQLite history journal', () => {
-  it('CR15 HBG writes an explicit false omission flag for an ordinary new batch', () => {
-    const h = harness();
-    h.journal.setEnabled(true, NOW);
-    h.journal.complete(h.journal.beginAttempt(NOW)!, feed(), NOW);
-    const batch = JSON.parse(String(h.db.prepare('SELECT body FROM dale_history_batches').get()!.body));
-    expect(batch.quality.ghostFixesOmitted).toBe(false);
+  it('CR16-1 keeps GPS at the byte cap without a false omission marker', () => {
+    const record = (input: ReturnType<typeof feed>) => {
+      const h = harness();
+      h.journal.setEnabled(true, NOW);
+      h.journal.complete(h.journal.beginAttempt(NOW)!, input, NOW);
+      return String(h.db.prepare('SELECT body FROM dale_history_batches').get()!.body);
+    };
+    const ordinary = JSON.parse(record(feed()));
+    delete ordinary.quality.ghostFixesOmitted;
+    const padded = feed();
+    padded.presence![0]!.tripId += 'p'.repeat(MAX_BATCH_BYTES - Buffer.byteLength(JSON.stringify(ordinary)));
+    const body = record(padded), archived = JSON.parse(body);
+    expect(archived.records).toHaveLength(1);
+    expect(archived.omissionReason).toBeUndefined();
+    expect(Buffer.byteLength(body)).toBe(MAX_BATCH_BYTES);
+    expect(archived.quality).not.toHaveProperty('ghostFixesOmitted');
+    expect(readBatch(archived, NOW)?.quality.ghostFixesOmitted).toBe(false);
+    expect(readBatch({ ...archived, v: 1 }, NOW)?.quality).not.toHaveProperty('ghostFixesOmitted');
   });
 
   it('starts disabled, survives recreation and deduplicates repeated completed/alarm work', () => {

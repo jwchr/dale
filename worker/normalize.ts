@@ -122,7 +122,11 @@ export function createNormalizer(ds: Dataset) {
           // Exact trip fixes are already journaled as records. A corridor fix with no trip match is useful
           // only to the private board-number join, so it stays in the private census.
           if (retainUnmatchedFixes && presence && !match && scheduled && validFix && observedAt && observedAt <= now && now - observedAt <= LIVE_MAX_AGE_MS) {
-            presence.lat = pos.latitude; presence.lon = pos.longitude;
+            const trip = trips.get(vehicle.trip?.tripId ?? ''), pattern = trip && patterns.get(trip.patternId);
+            const route = pattern && routes.get(pattern.routeId), reportedRoute = vehicle.trip?.routeId;
+            if (!reportedRoute || !route || reportedRoute === (route.feedRouteId ?? route.id)) {
+              presence.lat = pos.latitude; presence.lon = pos.longitude;
+            }
           }
           if (!match || !observedAt || observedAt > now || !validVehicleId(vehicle.vehicle?.id) || !validFix || !scheduled) continue;
           if (presence) presence.qualification = now - observedAt > LIVE_MAX_AGE_MS ? 'stale' : 'matched';

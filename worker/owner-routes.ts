@@ -23,7 +23,7 @@ export function ownerRoutesQuery(url: URL): OwnerRoutesQuery | undefined {
 }
 
 const count = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
-const stopId = (value: unknown) => typeof value === 'string' && value.length > 0 && value.length <= 256;
+const stopId = (value: unknown) => typeof value === 'string' && value.trim().length > 0;
 const exact = (value: Record<string, unknown>, keys: string[]) => Object.keys(value).length === keys.length && keys.every(k => Object.hasOwn(value, k));
 export function parseGhostRollup(value: unknown, date: string): GhostRollup | undefined {
   const data = object(value), shape = ['route', 'direction', 'scheduled', ...GHOST_BUCKETS];

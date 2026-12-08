@@ -4,7 +4,7 @@ import { isNjtHoliday } from '../src/domain/holidays';
 import { LIVE_MAX_AGE_MS, LIVE_SOURCE, validServiceDate, validVehicleId } from '../src/domain/liveBus';
 import { isServiceActive, tripArrivalAt } from '../src/domain/schedule';
 import { CLOCK_SKEW_MS } from './normalize';
-import { CENSUS_WITH_GHOST_OMISSION } from './history-journal';
+import { CENSUS_WITH_GHOST_OMISSION, HISTORY_BATCH_VERSION } from './history-journal';
 import { addDays, localHour, parseYmd, weekdayIndex, zonedWallTime } from '../src/domain/time';
 import type { Dataset } from '../src/domain/types';
 
@@ -43,12 +43,13 @@ export interface TroubleBatch {
 }
 export function readBatch(value: unknown, attempt: number): TroubleBatch | undefined {
   const b = object(value), quality = object(b?.quality);
-  if (!b || b.v !== 1 || !quality || typeof b.feedVersion !== 'string' || typeof b.contextKey !== 'string'
+  if (!b || (b.v !== 1 && b.v !== HISTORY_BATCH_VERSION) || !quality || typeof b.feedVersion !== 'string' || typeof b.contextKey !== 'string'
     || !epoch(b.receivedAt) || b.receivedAt < attempt || !Array.isArray(b.records)
     || (b.census !== undefined && !Array.isArray(b.census))
     || (b.omissionReason !== undefined && typeof b.omissionReason !== 'string')) return;
   const censusQuality = quality.censusAvailable === CENSUS_WITH_GHOST_OMISSION
-    ? { ...quality, censusAvailable: true, ghostFixesOmitted: true } : quality;
+    ? { ...quality, censusAvailable: true, ghostFixesOmitted: true }
+    : b.v === HISTORY_BATCH_VERSION && quality.ghostFixesOmitted === undefined ? { ...quality, ghostFixesOmitted: false } : quality;
   return { feedVersion: b.feedVersion, contextKey: b.contextKey, receivedAt: b.receivedAt, quality: censusQuality,
     census: b.census, records: b.records, omissionReason: b.omissionReason,
     ...(Array.isArray(b.ghostConflicts) ? { ghostConflicts: b.ghostConflicts } : {}) };
@@ -66,12 +67,13 @@ export function matchContext(ds: Dataset) {
     if (route && pattern && isTroubleRoute(route.shortName) && (pattern.directionId === 0 || pattern.directionId === 1))
       matches.set(trip.id, { route: route.shortName, direction: pattern.directionId, routeId: route.feedRouteId ?? route.id, trip, stopIds: pattern.stopIds });
   }
-  // Only unambiguous feed route IDs constrain board-only GPS. Split routes can share one ID.
-  const routeNames = new Map<string, string | undefined>();
+  // Split routes can share one feed ID while still excluding unrelated routes.
+  const routeNames = new Map<string, string[]>();
   for (const route of ds.routes) {
     const id = route.feedRouteId ?? route.id;
-    if (!routeNames.has(id)) routeNames.set(id, route.shortName);
-    else if (routeNames.get(id) !== route.shortName) routeNames.set(id, undefined);
+    const names = routeNames.get(id);
+    if (!names) routeNames.set(id, [route.shortName]);
+    else if (!names.includes(route.shortName)) names.push(route.shortName);
   }
   const tripRoutes = new Map(ds.trips.map(trip => [trip.id, routes.get(patterns.get(trip.patternId)?.routeId ?? '')?.shortName]));
   return { ds, matches, routeNames, tripRoutes };
@@ -120,9 +122,11 @@ function qualified(row: Row, receivedAt: number, context: ReturnType<typeof matc
 }
 const reportKey = (p: Presence) => JSON.stringify([p.bus, p.instance, p.at]);
 
-export type GhostFixRow = { vehicleId: string; observedAt: number; lat: number; lon: number; tripInstanceId?: string; route?: string };
+/** Older replay checkpoints stored one route instead of a list. */
+type GhostRouteHint = { routes?: readonly string[]; route?: string };
+export type GhostFixRow = { vehicleId: string; observedAt: number; lat: number; lon: number; tripInstanceId?: string } & GhostRouteHint;
 type RecordGhostFix = (row: GhostFixRow, receivedAt: number) => false | void;
-type PendingGhostFix = { lat: number; lon: number; tripInstanceId?: string; route?: string; receivedAt: number }
+type PendingGhostFix = ({ lat: number; lon: number; tripInstanceId?: string; receivedAt: number } & GhostRouteHint)
   | { positionless: true };
 
 export function flushGhostFixes(work: TroubleWork, record: RecordGhostFix, before = Infinity) {
@@ -133,7 +137,7 @@ export function flushGhostFixes(work: TroubleWork, record: RecordGhostFix, befor
     for (const [bus, fix] of Object.entries(fixes)) {
       if (fix && !('positionless' in fix) && (!fix.tripInstanceId || assignments?.[busKey(fix.tripInstanceId)] !== null)
         && record({ vehicleId: bus.slice(1), observedAt, lat: fix.lat, lon: fix.lon, tripInstanceId: fix.tripInstanceId,
-        ...(fix.route ? { route: fix.route } : {}) }, fix.receivedAt) === false)
+        routes: fix.routes, route: fix.route }, fix.receivedAt) === false)
         work.ghostHasGap = true;
     }
     delete work.ghostFixes![time];
@@ -204,17 +208,19 @@ function foldGhostFixes(work: TroubleWork, batch: TroubleBatch, context: ReturnT
     if (assignment) assign(row.observedAt, assignment, bus);
     if (!fix) continue;
     const fixes = pending[row.observedAt] ??= {}, key = busKey(bus), prior = fixes[key];
-    const route = (typeof row.tripId === 'string' ? context.tripRoutes.get(row.tripId) : undefined)
-      ?? (typeof row.routeId === 'string' ? context.routeNames.get(row.routeId) : undefined);
     if (prior === null) continue;
+    const tripRoute = typeof row.tripId === 'string' ? context.tripRoutes.get(row.tripId) : undefined;
+    const routes = tripRoute ? [tripRoute] : typeof row.routeId === 'string' ? context.routeNames.get(row.routeId) : undefined;
+    const previous = prior && !('positionless' in prior) ? prior.routes ?? (prior.route ? [prior.route] : undefined) : undefined;
+    const compatible = previous && routes ? previous.filter(route => routes.includes(route)) : previous ?? routes;
     if (prior && ('positionless' in prior || prior.lat !== fix.lat || prior.lon !== fix.lon
       || (prior.tripInstanceId && assignment && prior.tripInstanceId !== assignment)
-      || (prior.route && route && prior.route !== route))) {
+      || compatible?.length === 0)) {
       fixes[key] = null;
       work.ghostHasGap = true;
     } else if (!prior || (!prior.tripInstanceId && assignment)) {
-      fixes[key] = { ...fix, tripInstanceId: assignment, receivedAt, ...(route ?? prior?.route ? { route: route ?? prior!.route } : {}) };
-    } else if (!prior.route && route) prior.route = route;
+      fixes[key] = { ...fix, tripInstanceId: assignment, receivedAt, routes: compatible };
+    } else if (routes) prior.routes = compatible;
   }
   return true;
 }

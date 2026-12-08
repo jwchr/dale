@@ -74,6 +74,8 @@ const newControl = (day: string, nextDate: string): Control =>
 /** Earliest ghost-window poll a trip needs: 10 minutes before its scheduled time, less clock skew. */
 const ghostEarlyStart = (trips: GhostTrips, dayStart: number) =>
   Object.values(trips).reduce((start, trip) => Math.min(start, trip.scheduledAt - GHOST_BEFORE_MS - CLOCK_SKEW_MS), dayStart);
+const ghostReceiptEnd = (trips: GhostBoardWindow[], earliest: number) =>
+  trips.reduce((end, trip) => Math.max(end, trip.scheduledAt + GHOST_AFTER_MS + LIVE_MAX_AGE_MS), earliest);
 const hasInWindowGhostFix = (trips: GhostTrips) => Object.values(trips).some(trip => [trip.gps, trip.boardGps].some(gps =>
   Object.values(gps?.vehicles ?? {}).some(vehicle => vehicle.inWindow)));
 function ghostGpsCoverage(job: GhostPending, work: TroubleWork, trips: GhostTrips, coverage: GhostRollup['gpsCoverage'], window: ReturnType<typeof dayWindow>) {
@@ -360,8 +362,7 @@ export class TransitTrouble {
       const trips = ghostSchedule(ds, date), currentTrips = Object.values(trips);
       const ghostStart = currentTrips.reduce((from, trip) =>
         Math.min(from, trip.scheduledAt - GHOST_BEFORE_MS - CLOCK_SKEW_MS), start);
-      const ghostEnd = currentTrips.reduce((end, trip) =>
-        Math.max(end, Math.max(trip.endsAt, trip.scheduledAt + GHOST_AFTER_MS) + LIVE_MAX_AGE_MS), window.end + LIVE_MAX_AGE_MS);
+      const ghostEnd = ghostReceiptEnd(currentTrips, window.end + LIVE_MAX_AGE_MS);
       // Neighboring dates use their own archived contexts when available. Only windows that can compete
       // with this date's GPS or board assignment are retained.
       const span = GHOST_BEFORE_MS + GHOST_AFTER_MS;
@@ -370,8 +371,7 @@ export class TransitTrouble {
       const adjacentRoster = { ...neighbors(previousDate, previous?.context.ds ?? input.ds), ...neighbors(nextDate, next?.context.ds ?? input.ds) };
       job.boardContextIncomplete = previous === null || next === null || overnightIncomplete;
       const adjacent = await this.joinGhostBoards(job, trips, adjacentRoster, now);
-      const ghostReadyAt = Object.values(adjacentRoster).reduce((end, trip) =>
-        Math.max(end, trip.scheduledAt + GHOST_AFTER_MS + LIVE_MAX_AGE_MS), ghostEnd);
+      const ghostReadyAt = ghostReceiptEnd(Object.values(adjacentRoster), ghostEnd);
       Object.assign(job, { ghostStart, ghostEnd, ghostContext: dated?.batch.contextKey, ghostFeedVersion: ds.meta.feedVersion,
         ghostReadyAt });
       if (now <= ghostReadyAt) job.ghostReplayFrom = window.end + LIVE_MAX_AGE_MS + 1;
@@ -675,7 +675,10 @@ export class TransitTrouble {
 
   private async replayGhost(state: Control, pending: GhostPending, cursor: NonNullable<GhostPending['replay']>,
     saved: GhostArchiveWork, now: number, deadline: number) {
-    const end = pending.ghostEnd!, readyAt = pending.ghostReadyAt ?? end;
+    const trips = saved.ghost!, window = dayWindow(pending.date);
+    // Older checkpoints could still have a cutoff based on the scheduled end of a long trip.
+    const end = ghostReceiptEnd(Object.values(trips), window.end + LIVE_MAX_AGE_MS);
+    const readyAt = saved.ghostNeighbors ? ghostReceiptEnd(Object.values(saved.ghostNeighbors), end) : pending.ghostReadyAt ?? end;
     if (now <= readyAt) { this.pause('archive-pending', now, readyAt + 1); return; }
     if (this.hasUnarchived(cursor.start, end)) {
       if (now >= end + HISTORY_HOT_MS - LIVE_MAX_AGE_MS) this.skipUnwrittenGhost(state, pending, now, 'archive-timeout');
@@ -683,8 +686,8 @@ export class TransitTrouble {
       return;
     }
     if (performance.now() >= deadline || nextUtc(now) - now <= STEP_MS) return;
-    const work = saved.replay!, trips = saved.ghost!, window = dayWindow(pending.date);
-    const updated = { ...pending };
+    const work = saved.replay!;
+    const updated = { ...pending, ghostEnd: end, ghostReadyAt: readyAt };
     const refreshBoards = async () => {
       if (!saved.ghostNeighbors) { updated.boardCoverage = 'partial'; return false; }
       const before = updated.boardEvidence;
@@ -702,7 +705,7 @@ export class TransitTrouble {
       record: retainGhostBoardFixes(trips, saved),
     };
     const next = { ...cursor };
-    let finished = cursor.start > end;
+    let finished = cursor.start > end || cursor.partition > utcDate(end);
     if (!finished) {
       if (!this.reserve(state, now, 2, 1, LISTS_PER_STEP, READS, 0, true, true)) return;
       const page = this.archive.page(cursor.start, end, deadline);
@@ -733,7 +736,7 @@ export class TransitTrouble {
     if (finished) {
       flushGhostFixes(work, ghost.record);
       if (await refreshBoards()) work.ghostHasGap = true;
-      saved.gpsCoverage = ghostGpsCoverage({ ...pending, unarchived: false }, work, trips, saved.gpsCoverage, window);
+      saved.gpsCoverage = ghostGpsCoverage({ ...updated, unarchived: false }, work, trips, saved.gpsCoverage, window);
       delete saved.replay;
     }
     const body = JSON.stringify(saved), size = bytes(body);

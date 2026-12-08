@@ -10,6 +10,8 @@ export interface HistoryStorage { sql: HistorySql; transactionSync<T>(callback: 
 export const HISTORY_INTERVAL_MS = 30_000;
 // One journal row per poll. The rush-hour cap leaves room under SQLite's 2 MB row limit.
 export const MAX_BATCH_BYTES = 512_000;
+/** In v2 an absent ghost omission marker means no omission; in v1 it can mean unknown. */
+export const HISTORY_BATCH_VERSION = 2;
 /** Compact form of censusAvailable:true plus ghostFixesOmitted:true at the batch cap. */
 export const CENSUS_WITH_GHOST_OMISSION = 1;
 const MAX_JOURNAL_BYTES = 250_000_000, MAX_DATABASE_BYTES = 500_000_000;
@@ -222,13 +224,13 @@ export class HistoryJournal {
       const census: VehiclePresence[] = (feed.presence ?? []).map(p => ({ vehicleId: p.vehicleId, tripId: p.tripId, tripInstanceId: p.tripInstanceId, routeId: p.routeId,
         observedAt: p.observedAt, qualification: p.qualification, lat: p.lat, lon: p.lon }));
       state.reason = selected.feedUsable ? 'collecting' : 'feed-gap';
-      const payload = { v: 1, feedVersion: this.feedVersion, contextKey: this.contextKey, receivedAt, quality, census, tripChanges, records: selected.records,
+      const payload = { v: HISTORY_BATCH_VERSION, feedVersion: this.feedVersion, contextKey: this.contextKey, receivedAt, quality, census, tripChanges, records: selected.records,
         ghostConflicts: selected.conflicts || selected.outOfOrder ? selected.ghostConflicts : undefined };
       const encoder = new TextEncoder();
       const overLimit = (body: string) => encoder.encode(body).byteLength > MAX_BATCH_BYTES;
       let omitted = ghostFixesOmitted ?? false;
       const encode = (omissionReason?: string, batchQuality: Partial<typeof quality> = quality) => {
-        const body = JSON.stringify({ ...payload, quality: { ...batchQuality, ghostFixesOmitted: omitted }, omissionReason });
+        const body = JSON.stringify({ ...payload, quality: { ...batchQuality, ghostFixesOmitted: omitted || undefined }, omissionReason });
         return omitted && quality.censusAvailable && overLimit(body)
           ? JSON.stringify({ ...payload, quality: { ...batchQuality, censusAvailable: CENSUS_WITH_GHOST_OMISSION }, omissionReason })
           : body;
@@ -256,7 +258,12 @@ export class HistoryJournal {
       }
       if (this.keepPredictions && overLimit(body)) {
         payload.tripChanges = tripChanges.map(({ predictions: _predictions, ...change }) => change);
+        payload.ghostConflicts = ghostConflicts;
         body = encode('predictions-payload-limit');
+        if (payload.ghostConflicts && overLimit(body)) {
+          payload.ghostConflicts = undefined;
+          body = encode('predictions-payload-limit');
+        }
       }
       if (overLimit(body) || encoder.encode(JSON.stringify(selected.watermarks)).byteLength > 256_000) {
         state.reason = 'payload-limit';
@@ -274,8 +281,8 @@ export class HistoryJournal {
         }
         if (overLimit(body)) {
           // Without a census, the conflict markers alone let replay drop the earlier fixes they contradict.
-          const minimal = (conflicts?: [string, number][]) => JSON.stringify({ v: 1, feedVersion: this.feedVersion, contextKey: this.contextKey, receivedAt,
-            quality: { ...quality, censusAvailable: false, ghostFixesOmitted: omitted }, omissionReason: 'payload-limit', records: [], ghostConflicts: conflicts });
+          const minimal = (conflicts?: [string, number][]) => JSON.stringify({ v: HISTORY_BATCH_VERSION, feedVersion: this.feedVersion, contextKey: this.contextKey, receivedAt,
+            quality: { ...quality, censusAvailable: false, ghostFixesOmitted: omitted || undefined }, omissionReason: 'payload-limit', records: [], ghostConflicts: conflicts });
           body = minimal(ghostConflicts);
           if (overLimit(body)) body = minimal();
         }

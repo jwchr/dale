@@ -31,6 +31,7 @@ import { parseEarlierQuery } from '../src/domain/earlierBuses';
 import { ArrivalBackfill, type ArchiveReader } from './arrival-backfill';
 import { TransitTrouble, readGhostRuns, readGhostSkippedDays, readTrouble, troubleNotReady } from './transit-trouble';
 import { GhostBoardStore, type BoardIndexHealth } from './ghost-board-store';
+import { ghostOriginBoards } from './ghost-rollup';
 import { OWNER_ROUTES_PATH, ownerRoutesError, ownerRoutesQuery, privateOwnerHeaders, readOwnerRoutes } from './owner-routes';
 import { METHOD_VERSION, TROUBLE_PATH } from './transit-trouble-summary';
 import { parseConfidenceQuery } from '../src/domain/arrivalConfidence';
@@ -49,7 +50,7 @@ interface Saved { gateBudget?: RequestBudget; busBudget?: RequestBudget; railGtf
   /** Private: holds BUSDV2's own token. Never exposed by any endpoint. */
   busDv?: BusDvState; traffic?: TrafficState; weather?: WeatherState; rawArchive?: RawArchiveState; transportVersion?: number; failures?: ConnectionFailures; feedVersion?: string; token?: { value: string; expiresAt: number }; authAt: number; authMints?: number[]; pollAt: number; historyAt?: number;
   dataChecks?: DataCheckState;
-  /** Private ghost-bus board index health (failure spans only, no board rows or vehicle ids). */
+  /** Private ghost-bus board index health (timing only, no board rows or vehicle IDs). */
   ghostBoardHealth?: BoardIndexHealth & { rawCollector?: true; resetId?: string };
   /** The poll whose extra halfway bus positions answer was already tried (Jeff, Nov 27, 2026: "Yes, every 15 s"). */
   midPollAt?: number; vehicles?: SavedFeed; updates?: SavedFeed }
@@ -87,6 +88,7 @@ function liveFeed(saved: SavedFeed | undefined, now: number): NormalizedFeed {
 export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, clock = Date.now, region: unknown = null) {
   const normalize = createNormalizer(ds);
   const regionRoutes = readRegionRoutes(region, ds.meta.feedVersion);
+  let ghostTerminals: ReadonlySet<string> | undefined;
   return class Feed {
     private saved: Saved = { transportVersion: 2, feedVersion: ds.meta.feedVersion, authAt: 0, pollAt: 0 };
     private pending?: Promise<void>;
@@ -228,6 +230,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
                     ? priorBoardHealth : { since: clock(), failures: [], rawCollector: true, resetId: boardResetId ?? undefined };
                   this.ghostBoard = new GhostBoardStore(ctx.storage as HistoryStorage,
                     (units, now, keep) => this.journal!.reserveSpareWrites(units, now, keep), health);
+                  ghostTerminals ??= ghostOriginBoards(ds);
                   this.recoverBusDvPoll();
                   if (health !== priorBoardHealth) await ctx.storage.put('state-v1', this.saved).catch(() => {});
                 }
@@ -769,6 +772,10 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
             request.method === 'getVehicleLocations' && request.mode === 'RL');
           this.updateDataChecks(now, checkedAt, checks, newCoverage, riverAsked);
         } catch { /* Collection is independent. */ }
+      }
+      if (this.ghostBoard && ghostTerminals && busDvState && busDv) {
+        this.ghostBoard.sampleTerminals(ghostTerminals, busDvState.locations ?? [], busDv.boardSamples,
+          clock(), BOARD_TARGET_MS + HISTORY_INTERVAL_MS);
       }
       // Other checkpoints can run during the board request and raw capture. Clear the marker only
       // when this save also carries the raw capture and coverage outcome.

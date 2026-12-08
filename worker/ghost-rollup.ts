@@ -4,7 +4,7 @@ import { isNjtHoliday } from '../src/domain/holidays';
 import { LIVE_MAX_AGE_MS, validVehicleId } from '../src/domain/liveBus';
 import { isServiceActive, timeBaseOf } from '../src/domain/schedule';
 import { serviceTimeToInstant } from '../src/domain/time';
-import { tripInstanceId, type Dataset } from '../src/domain/types';
+import { tripInstanceId, type Dataset, type Stop } from '../src/domain/types';
 import { CLOCK_SKEW_MS } from './normalize';
 
 export const TROUBLE_ROUTES = ['163', '164', '165', '165T', '166'] as const;
@@ -58,6 +58,20 @@ export function position(lat: unknown, lon: unknown): Position | undefined {
   if (typeof lat === 'number' && typeof lon === 'number' && Math.abs(lat) <= 90 && Math.abs(lon) <= 180) return { lat, lon };
 }
 
+function ghostBoardStops(first: Stop) {
+  const stops = [first.id];
+  if (first.code && first.id !== first.code) stops.push(first.code);
+  // The PABT DepartureVision board lists departures from PABT only.
+  if (first.terminal === 'PABT') stops.push('PABT');
+  return stops;
+}
+
+export function ghostOriginBoards(ds: Dataset) {
+  const routes = new Set(ds.routes.filter(route => isTroubleRoute(route.shortName)).map(route => route.id));
+  const origins = new Set(ds.patterns.filter(pattern => routes.has(pattern.routeId)).map(pattern => pattern.stopIds[0]));
+  return new Set(ds.stops.filter(stop => origins.has(stop.id)).flatMap(ghostBoardStops));
+}
+
 export function ghostSchedule(ds: Dataset, date: string): GhostTrips {
   const routes = new Map(ds.routes.map(route => [route.id, route.shortName]));
   const patterns = new Map(ds.patterns.map(pattern => [pattern.id, pattern]));
@@ -80,15 +94,11 @@ export function ghostSchedule(ds: Dataset, date: string): GhostTrips {
     // Seconds are added only when present, so 08:10:00 and 08:10:30 stay separate while saved HH:MM keys keep matching.
     const pad = (n: number) => String(n).padStart(2, '0');
     const serviceTime = `${pad(Math.floor(seconds / 3600))}:${pad(Math.floor(seconds / 60) % 60)}${seconds % 60 ? `:${pad(seconds % 60)}` : ''}`;
-    const boardStops = [first.id];
-    if (first.code && first.id !== first.code) boardStops.push(first.code);
-    // The PABT DepartureVision board lists departures from PABT only, so a NY-bound trip never matches it.
-    if (first.terminal === 'PABT') boardStops.push('PABT');
     result[tripInstanceId(trip.id, date)] = {
       key: [route, pattern.directionId, first.id, last.id, serviceTime, holiday ? 'holiday' : dayTypeOf(calendar, date)],
       scheduledAt, endsAt: base === 'gtfs' ? midnight + lastSeconds * 1000 : serviceTimeToInstant(date, lastSeconds, EASTERN, base),
       origin: position(first.lat, first.lon),
-      stopNames: [first.name, last.name], boardStops, boardBuses: [], onBoard: false,
+      stopNames: [first.name, last.name], boardStops: ghostBoardStops(first), boardBuses: [], onBoard: false,
     };
   }
   return result;
@@ -210,6 +220,7 @@ export function ghostFixRecorder(trips: GhostTrips, adjacent: GhostBoardWindow[]
       if (!current) return;
       if (candidates.length > 1) return false;
       // A fix whose own feed names another route is not this board run, even on the same bus number.
+      if (Array.isArray(row.routes) && !row.routes.includes(current.key[0])) return;
       if (typeof row.route === 'string' && row.route !== current.key[0]) return;
       record(current, bus, at, fix, 'boardGps');
     }

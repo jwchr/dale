@@ -262,32 +262,33 @@ export function busDvTripRefs(bytes: Uint8Array, route = TRIP_STOPS_ROUTE): Trip
 
 /** Read only successful getBusDV members of the bundle that is about to be archived. */
 export function busDvBoardSightings(entries: Pick<Entry, 'method' | 'status' | 'stop' | 'receivedAt' | 'text'>[],
-  noteGap?: () => void): BoardSighting[] {
+  noteGap?: () => void, sampled?: (stop: string, at: number) => void): BoardSighting[] {
   const sightings = new Map<string, BoardSighting>();
   for (const entry of entries) {
     if (entry.method !== 'getBusDV' || entry.status !== 'ok') continue;
     if (!entry.stop || entry.stop.length > 128 || !entry.text) { noteGap?.(); continue; }
     let parsed: unknown;
     try { parsed = JSON.parse(entry.text.replace(/^\ufeff/, '')); } catch { noteGap?.(); continue; }
-    let count = 0;
+    let count = 0, complete = true;
+    const gap = () => { complete = false; noteGap?.(); };
     const boards = Array.isArray(parsed) ? parsed : [parsed];
-    if (!boards.length) noteGap?.();
+    if (!boards.length) gap();
     for (const board of boards) {
-      if (!board || typeof board !== 'object' || Array.isArray(board)) { noteGap?.(); continue; }
+      if (!board || typeof board !== 'object' || Array.isArray(board)) { gap(); continue; }
       // Each member must carry its own DVTrip list. An explicit empty list is a valid empty board.
       let recognized = false;
       for (const [field, rows] of Object.entries(board)) {
         if (!/^dvtrip$/i.test(field)) continue;
-        if (!Array.isArray(rows)) { noteGap?.(); continue; }
+        if (!Array.isArray(rows)) { gap(); continue; }
         recognized = true;
         count += rows.length;
         if (count > BOARD_ROWS_MAX) throw new Error('ghost-board-row-limit');
         for (const row of rows) {
-          if (!row || typeof row !== 'object' || Array.isArray(row) || typeof row.public_route !== 'string') { noteGap?.(); continue; }
+          if (!row || typeof row !== 'object' || Array.isArray(row) || typeof row.public_route !== 'string') { gap(); continue; }
           const route = rowVariant(row.public_route, row.header) ?? (typeof row.public_route === 'string' ? row.public_route.trim() : row.public_route);
           if (!isTroubleRoute(route)) continue;
           const scheduledAt = parseSchedDepTime(row.sched_dep_time);
-          if (scheduledAt === null) { noteGap?.(); continue; }
+          if (scheduledAt === null) { gap(); continue; }
           const rawBus = typeof row.vehicle_id === 'string' ? row.vehicle_id.trim()
             : Number.isSafeInteger(row.vehicle_id) && row.vehicle_id > 0 ? String(row.vehicle_id) : undefined;
           const bus = validVehicleId(rawBus) && rawBus !== 'EMPTY' ? rawBus : '';
@@ -297,8 +298,9 @@ export function busDvBoardSightings(entries: Pick<Entry, 'method' | 'status' | '
           if (sightings.size > BOARD_SIGHTINGS_PER_BUNDLE) throw new Error('ghost-board-bundle-limit');
         }
       }
-      if (!recognized) noteGap?.();
+      if (!recognized) gap();
     }
+    if (complete) sampled?.(entry.stop, entry.receivedAt);
   }
   return [...sightings.values()];
 }
@@ -397,6 +399,8 @@ async function request(method: Method, fields: Record<string, string>, maxBytes:
 
 export class BusDvArchive {
   private collecting = false;
+  /** Receipt time for each board response in this poll, including readable empty boards. */
+  readonly boardSamples = new Map<string, number>();
   /** Set by collect when a readable Port Authority board arrives; the service saves it under its own key. */
   pabtBoard?: PabtBoard;
   /** The same board's rows for live gates, saved with the board so a restart can restore them. */
@@ -681,7 +685,10 @@ export class BusDvArchive {
         else {
           const response: LocalResponse = { feed: 'busdv-poll', receivedAt: Math.max(...entries.map(e => e.receivedAt)), bytes };
           if (this.indexBoards) {
-            try { response.boardSightings = busDvBoardSightings(entries, () => { response.boardIndexDropped = true; }); }
+            try {
+              response.boardSightings = busDvBoardSightings(entries, () => { response.boardIndexDropped = true; },
+                (stop, at) => this.boardSamples.set(stop, at));
+            }
             catch { response.boardIndexDropped = true; }
           }
           responses.push(response);

@@ -18,7 +18,12 @@ const BOARD_LOOKBACK_MS = 60 * MINUTE;
 
 /** Board index health. It rides in the Worker's saved state, which every poll already writes, so a failure costs
  *  no extra write and survives a restart (CodeRabbit, #428). since is when indexing began. */
-export interface BoardIndexHealth { since: number; failures: [number, number][] }
+export interface BoardIndexHealth {
+  since: number; failures: [number, number][];
+  samplingSince?: number;
+  /** Latest receipt, or when the watch started if the terminal has yet to answer. */
+  sampledAt?: Record<string, number>;
+}
 
 /** Private derived evidence. The primary key serves the replay's scheduled-time range query. */
 export class GhostBoardStore {
@@ -52,13 +57,34 @@ export class GhostBoardStore {
     while (spans.length > FAILURE_SPANS) spans.splice(0, 2, [spans[0]![0], spans[1]![1]]);
   }
 
+  /** Watch scheduled origin boards on the provider's roster. Reuse the bounded day-wide
+   * failure spans, so a gap can make other trips in the same window partial too. */
+  sampleTerminals(terminals: ReadonlySet<string>, roster: readonly string[], samples: ReadonlyMap<string, number>,
+    now: number, maxGap: number) {
+    this.health.samplingSince ??= now;
+    const previous = this.health.sampledAt ?? {};
+    const next: Record<string, number> = Object.create(null);
+    for (const stop of roster) if (terminals.has(stop)) next[stop] = now;
+    for (const [stop, at] of samples) if (terminals.has(stop)) next[stop] = at;
+    // Keep watching a scheduled terminal that disappeared from the provider roster.
+    for (const stop of Object.keys(previous)) if (terminals.has(stop)) next[stop] = previous[stop]!;
+    let gapStart = Infinity, gapEnd = 0;
+    for (const stop of Object.keys(next)) {
+      const last = next[stop]!, at = samples.get(stop) ?? now;
+      if (at - last > maxGap) { gapStart = Math.min(gapStart, last); gapEnd = Math.max(gapEnd, at); }
+      if (samples.has(stop)) next[stop] = Math.max(last, at);
+    }
+    this.health.sampledAt = next;
+    if (gapStart < Infinity) this.failed(gapStart, gapEnd);
+  }
+
   /** 'partial' when indexing began too late, or failed, for any of these trips' board rows, or when a replay
    *  runs so late that some of those rows (or their failure spans) were already pruned (CodeRabbit, #428). */
   coverage(trips: GhostTrips, now: number, adjacent: GhostBoardWindow[] = []): GhostRollup['boardCoverage'] {
     const times = [...Object.values(trips), ...adjacent].map(trip => trip.scheduledAt);
     if (!times.length) return 'complete';
     const from = Math.min(...times) - BOARD_LOOKBACK_MS, to = Math.max(...times) + GHOST_AFTER_MS;
-    if (this.health.since > from || from < now - BOARD_KEEP_MS) return 'partial';
+    if (Math.max(this.health.since, this.health.samplingSince ?? 0) > from || from < now - BOARD_KEEP_MS) return 'partial';
     return this.health.failures.some(([start, end]) => start <= to && end >= from) ? 'partial' : 'complete';
   }
 
