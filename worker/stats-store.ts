@@ -1,0 +1,207 @@
+import { STATS_OFTEN_MAX, YESTERDAY_ROUTES, isStatsDate, statsClock, statsDate, type AvailableStats, type GhostStats, type StatsRecords, type StatsResponse, type YesterdayRoute, type YesterdayStats } from '../src/domain/stats';
+import { addDays } from '../src/domain/time';
+import { oftenMissingRuns, TROUBLE_ROUTES, type GhostRollup } from './ghost-rollup';
+import type { HistoryBucket } from './history-archive';
+import type { HistoryJournal, HistoryStorage } from './history-journal';
+import { OwnerHistory } from './owner-history';
+import { readGhostRollup } from './owner-routes';
+import { createStatsTally } from './stats-tally';
+import { readGhostRuns, readGhostSkippedDays } from './transit-trouble';
+import { METHOD_VERSION, parseTroubleDay, parseTroubleSummary } from './transit-trouble-summary';
+
+const KEY = 'stats-v1', SAVE_MS = 300_000, CACHE_MS = 60_000, GHOST_CACHE_MS = 900_000, KEEP_WRITES = 2500;
+export const STATS_OFF = { statsVersion: 1, state: 'off' } as const;
+type Storage = HistoryStorage & { get<T>(key: string): Promise<T | undefined>; put(key: string, value: unknown): Promise<void> };
+type Budget = Pick<HistoryJournal, 'reserveSpareWrites' | 'reserveReadWrites'>;
+const shift = (date: string, days: number) => statsDate(addDays(date.replaceAll('-', ''), days));
+const emptyDelayGroup = () => ({ busesChecked: 0, late5: 0, late10: 0 });
+
+function yesterday(storage: HistoryStorage, date: string): YesterdayStats | null {
+  const body = storage.sql.exec('SELECT body FROM dale_trouble_days WHERE method=? AND day=?', METHOD_VERSION, date).toArray()[0]?.body;
+  const day = parseTroubleDay(body);
+  if (!day || day.date !== date || day.coverage.status === 'missing') return null;
+  const routes = {} as YesterdayStats['routes'];
+  for (const route of YESTERDAY_ROUTES) {
+    const groups = day.rush.filter(g => g.route === route);
+    const total: YesterdayRoute = { ...emptyDelayGroup(), rush: emptyDelayGroup(), normal: emptyDelayGroup(), worstDelayMs: null };
+    for (const group of groups) {
+      for (const period of ['rush', 'normal'] as const) {
+        const counts = group[period];
+        total[period].busesChecked += counts.measuredBuses;
+        total[period].late5 += counts.late5;
+        total[period].late10 += counts.late10;
+        if (counts.worstDelayMs !== null) total.worstDelayMs = Math.max(total.worstDelayMs ?? 0, counts.worstDelayMs);
+      }
+    }
+    for (const key of ['busesChecked', 'late5', 'late10'] as const) total[key] = total.rush[key] + total.normal[key];
+    routes[route] = total.busesChecked ? total : null;
+  }
+  return { date, routes };
+}
+
+const attempt = <T>(read: () => T): T | null => {
+  try { return read(); } catch { return null; }
+};
+
+/** The day with the largest New Jersey value, from complete days only: a partial day's totals are lower bounds. */
+function bestCompleteDay(storage: HistoryStorage, field: 'distinct' | 'miles') {
+  const row = storage.sql.exec(`SELECT day, json_extract(body, '$.regions.nj.${field}') AS value FROM dale_stats_days
+    WHERE json_extract(body, '$.partial') = 0 ORDER BY value DESC, day LIMIT 1`).toArray()[0];
+  const value = row?.value;
+  return isStatsDate(row?.day) && typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+    ? { date: row.day, value } : null;
+}
+function busiestDay(storage: HistoryStorage): StatsRecords['busiestDay'] {
+  const best = bestCompleteDay(storage, 'distinct');
+  return best && { date: best.date, distinct: best.value };
+}
+function mostMiles(storage: HistoryStorage): StatsRecords['mostMiles'] {
+  const best = bestCompleteDay(storage, 'miles');
+  return best && { date: best.date, miles: best.value };
+}
+
+function worstDelay(storage: HistoryStorage): StatsRecords['worstDelay'] {
+  const row = storage.sql.exec('SELECT body FROM dale_trouble_summary WHERE method=?', METHOD_VERSION).toArray()[0];
+  const summary = parseTroubleSummary(row?.body), delayMs = summary?.running.worstDelayMs;
+  if (delayMs == null || !summary) return null;
+  const since = summary.running.firstDate;
+  return { delayMs, since: isStatsDate(since) ? since : null, sourceAt: summary.computedAt };
+}
+
+function ghostCounts(days: GhostRollup[]) {
+  const totals = { scheduled: 0, moved: 0, gpsNotMoved: 0, boardNoGps: 0, neither: 0 };
+  for (const day of days) {
+    for (const group of day.groups) {
+      for (const key of ['scheduled', 'moved', 'gpsNotMoved', 'boardNoGps', 'neither'] as const) totals[key] += group[key];
+    }
+  }
+  return totals;
+}
+
+export class StatsStore {
+  private readonly tally: ReturnType<typeof createStatsTally>;
+  private savedAt = -Infinity;
+  private saving?: Promise<void>;
+  private dayTable = false;
+  private cached?: { until: number; body: Promise<string> };
+  private ghostCache?: { day: string; until: number; value: GhostStats | null };
+  constructor(private storage: Storage, private budget: Budget, now: number,
+    private bucket?: HistoryBucket, private troubleEnabled = false) {
+    this.tally = createStatsTally({ now });
+  }
+
+  async restore(now: number) {
+    const saved = await this.storage.get<{ at: number; tally: string }>(KEY);
+    if (saved && Number.isSafeInteger(saved.at) && saved.at <= now && this.tally.restore(saved.tally)) this.savedAt = saved.at;
+  }
+
+  addVehicleAnswer(bytes: Uint8Array, at: number) {
+    this.tally.addVehicleAnswer(bytes, at);
+  }
+
+  save(now: number): Promise<void> {
+    if (this.saving) return this.saving;
+    if (this.tally.snapshot(now).sourceAt === null) return Promise.resolve();
+    this.saving = this.persist(now).finally(() => { this.saving = undefined; });
+    return this.saving;
+  }
+
+  private async persist(now: number) {
+    // A crash after the insert and before checkpointing replays the same key. The first completed row wins.
+    const days = this.tally.finishedDays();
+    if (days.length) {
+      try {
+        if (!this.dayTable && this.budget.reserveSpareWrites(1, now, KEEP_WRITES)) {
+          this.storage.sql.exec('CREATE TABLE IF NOT EXISTS dale_stats_days(day TEXT PRIMARY KEY, body TEXT NOT NULL) WITHOUT ROWID');
+          this.dayTable = true;
+        }
+        if (this.dayTable && this.budget.reserveSpareWrites(days.length, now, KEEP_WRITES)) {
+          this.storage.transactionSync(() => {
+            for (const day of days) this.storage.sql.exec('INSERT INTO dale_stats_days(day,body) VALUES(?,?) ON CONFLICT(day) DO NOTHING',
+              day.date, JSON.stringify(day));
+          });
+          this.tally.markFinishedThrough(days[days.length - 1]!.date);
+        }
+      } catch { /* Pending finished days remain in memory for retry. */ }
+    }
+    if (now - this.savedAt < SAVE_MS) return;
+    try {
+      if (this.budget.reserveSpareWrites(1, now, KEEP_WRITES)) {
+        // Throttle issued writes too, including one whose acknowledgement was lost.
+        this.savedAt = now;
+        await this.storage.put(KEY, { at: now, tally: this.tally.serialize() });
+      }
+    } catch { /* The next checkpoint still includes the in-memory totals. */ }
+  }
+
+  async body(now: number) {
+    const slice = this.tally.snapshot(now);
+    if (slice.sourceAt === null || slice.since === null) return JSON.stringify(STATS_OFF);
+    if (!this.cached || now >= this.cached.until) {
+      const base = { ...slice, sourceAt: slice.sourceAt, since: slice.since };
+      this.cached = { until: now + CACHE_MS, body: this.build(base).then(body => JSON.stringify(body)) };
+    }
+    return this.cached.body;
+  }
+
+  private async build(base: Omit<AvailableStats, 'yesterday' | 'ghost' | 'records'>): Promise<StatsResponse> {
+    const today = statsClock(base.generatedAt).day;
+    const delays = this.troubleEnabled ? attempt(() => yesterday(this.storage, shift(today, -1))) : null;
+    const records: StatsRecords = {
+      since: base.since,
+      worstDelay: this.troubleEnabled ? attempt(() => worstDelay(this.storage)) : null,
+      busiestDay: attempt(() => busiestDay(this.storage)),
+      mostMiles: attempt(() => mostMiles(this.storage)),
+    };
+    const ghost = await this.ghost(today, base.generatedAt);
+    return { ...base, yesterday: delays, records, ghost };
+  }
+
+  private async ghost(today: string, now: number) {
+    if (!this.bucket || !this.troubleEnabled) return null;
+    if (this.ghostCache?.day === today && now < this.ghostCache.until) return this.ghostCache.value;
+    let timer: ReturnType<typeof setTimeout> | undefined, expired = false;
+    const value = await Promise.race([this.readGhost(today, now, () => expired).catch(() => null),
+      new Promise<null>(resolve => { timer = setTimeout(() => { expired = true; resolve(null); }, 5_000); })])
+      .finally(() => clearTimeout(timer));
+    this.ghostCache = { day: today, until: now + GHOST_CACHE_MS, value };
+    return value;
+  }
+
+  private async readGhost(today: string, now: number, expired: () => boolean): Promise<GhostStats | null> {
+    const bucket = this.bucket!;
+    // The latest rollup is usually yesterday's; look back up to 2 more days, then read the 7 days ending on it.
+    const dates = Array.from({ length: 9 }, (_, i) => shift(today, -i));
+    if (!new OwnerHistory(this.storage).reserve(0, dates.length, now,
+      (units, at) => this.budget.reserveReadWrites(units, at, KEEP_WRITES))) return null;
+    const days: (GhostRollup | null)[] = [];
+    let start = -1;
+    for (const date of dates) {
+      if (expired()) return null;
+      if (start < 0 && days.length === 3) return null;
+      if (start >= 0 && days.length === start + 7) break;
+      const day = await readGhostRollup(bucket, date);
+      if (start < 0 && day) start = days.length;
+      days.push(day);
+    }
+    if (start < 0) return null;
+    const latest = days[start]!, daily = ghostCounts([latest]);
+    const weekDays = days.slice(start, start + 7).filter((day): day is GhostRollup => day !== null);
+    const oftenMissing = attempt(() => {
+      const checkpoint = readGhostRuns(this.storage);
+      if (!checkpoint?.through || checkpoint.through !== latest.date) return null;
+      if (readGhostSkippedDays(this.storage)?.some(day => (typeof day === 'string' ? day : day.date) <= latest.date)) return null;
+      const flagged = new Set(TROUBLE_ROUTES.flatMap(route => oftenMissingRuns(checkpoint.runs, route, latest.date))
+        .map(trip => JSON.stringify(trip.key)));
+      // Route, time, last stop name and the run pattern only: no trip or stop IDs leave the Worker.
+      return Object.values(checkpoint.runs).filter(group => flagged.has(JSON.stringify(group.key))).map(group => ({
+        route: group.key[0], scheduledAt: group.scheduledAt, to: group.stopNames?.[1].slice(0, 80) || null,
+        runs: group.runs.slice(0, 7).reverse().map(([, missed]) => missed) })).sort((a, b) => b.runs.filter(Boolean).length - a.runs.filter(Boolean).length || a.scheduledAt - b.scheduledAt)
+        .slice(0, STATS_OFTEN_MAX);
+    });
+    return { through: latest.date, latest: daily.gpsNotMoved + daily.boardNoGps + daily.neither,
+      week: weekDays.length === 7 ? ghostCounts(weekDays) : null,
+      partial: weekDays.some(day => day.gpsCoverage !== 'complete' || day.boardCoverage !== 'complete'
+        || day.groups.some(g => g.gpsUnknown > 0)), oftenMissing };
+  }
+}

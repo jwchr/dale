@@ -1,0 +1,122 @@
+import { expect, test, type Page } from '@playwright/test';
+import { statsSample } from '../helpers/stats';
+import { strings, type Lang } from '../../src/ui/i18n';
+
+const API = 'https://dale-live.test.workers.dev';
+test.use({ serviceWorkers: 'block' });
+
+async function settings(page: Page, lang: Lang, body: unknown, pinned = '2026-12-07T14:16') {
+  const t = strings[lang];
+  await page.addInitScript(lang => localStorage.setItem('arriba.settings.v1', JSON.stringify({ skin: 'household', lang, theme: 'light' })), lang);
+  let statsReads = 0;
+  await page.route(API + '/**', route => route.abort('failed'));
+  await page.route(API + '/v1/stats', route => { statsReads++; return route.fulfill({ json: body }); });
+  await page.goto(`/?printed=1&now=${pinned}`);
+  await page.getByRole('button', { name: t.dash.tabs.household, exact: true }).click();
+  const toggle = page.getByRole('button', { name: t.stats.open, exact: true });
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  expect(statsReads).toBe(0);
+  return { toggle, stats: page.locator('#dale-stats'), reads: () => statsReads };
+}
+
+for (const lang of ['en', 'es'] as const) test(`shows live-shaped stats and source dates in ${lang} at 390 px`, async ({ page }, testInfo) => {
+  const sample = statsSample();
+  await page.setViewportSize({ width: 390, height: 820 });
+  const { toggle, stats } = await settings(page, lang, sample);
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  const es = lang === 'es';
+  await expect.poll(() => stats.getByRole('heading').allTextContents()).toEqual(es
+    ? ['Estadísticas', 'En la calle ahora mismo', 'Hoy por hora', 'Millas recorridas hoy (aprox.)', 'Hoy hasta ahora',
+      'Sus líneas ayer', 'Autobuses fantasma', 'Programados vs realizados, últimos 7 días', 'Falta a menudo', 'Récords']
+    : ['Stats', 'On the road right now', 'Today by hour', 'Miles driven today (about)', 'Today so far',
+      'Your lines yesterday', 'Ghost buses', 'Scheduled vs ran, last 7 days', 'Often missing', 'Records']);
+  await expect(stats).toContainText(es ? 'Actualizado hace 2 min' : 'Updated 2 min ago');
+  await expect(stats.locator('.sm-tile').first()).toContainText('630');
+  await expect(stats.getByRole('img')).toHaveAccessibleName(es ? /8 a\.\s?m\. 760/ : /8 AM 760/);
+  await expect(stats).toContainText('131,400');
+  await expect(stats).toContainText(es ? 'del camino a la Luna' : 'of the way to the Moon');
+  await expect(stats).toContainText(es ? 'Autobuses revisados' : 'Buses checked');
+  await expect(stats.getByRole('button', { name: '165T', exact: true })).toHaveCount(0);
+  await expect(stats).toContainText(es ? /9\s*viajes\s*Sin movimiento o sin GPS detectado el 6 dic 2026, sus líneas/ : /9\s*trips\s*No movement or GPS detected on Dec 6, 2026, your lines/);
+  await expect(stats).toContainText(es ? 'Más millas en un día' : 'Most miles in a day');
+  await expect(stats).toContainText('152,300');
+  await expect(stats).toContainText(es ? /Revisado desde el .+20/ : /Checked since .+20/);
+  await expect(stats).toContainText(es ? 'solo cuentan días sin datos de GPS faltantes' : 'count only days with no missing GPS data');
+  await expect(stats).not.toContainText(es ? 'Día parcial' : 'Partial day');
+  await expect(stats.getByRole('row', { name: es ? /Realizados con GPS/ : /Ran with GPS/ })).toContainText('1,018');
+  await expect(stats).toContainText('2,041');
+  const often = stats.locator('.sm-often');
+  await expect(often).toHaveCount(2);
+  await expect(often.first()).toContainText(es ? /Ruta 165 · 7:42\s*a\.\s*m\. a Port Authority Bus Terminal/ : /Route 165 · 7:42\s*AM to Port Authority Bus Terminal/);
+  await expect(often.first()).toContainText(es ? 'Sin GPS en 4 de las últimas 7 salidas' : 'No GPS on 4 of the last 7 runs');
+  await expect(often.nth(1).locator('strong')).toHaveText(es ? /^Ruta 163 · 5:05\s*p\.\s*m\.$/ : /^Route 163 · 5:05\s*PM$/);
+  await expect(often.first().locator('.sm-dots i')).toHaveCount(7);
+  await expect(often.first().locator('.sm-dots i.miss')).toHaveCount(4);
+  await expect(stats.locator('.sm-legend')).toContainText(es ? /GPS visto.*Sin GPS detectado/ : /GPS seen.*No GPS detected/);
+  // The region and route chips each stay on one line at 390 px.
+  for (const group of await stats.locator('.sm-switch').all())
+    await expect.poll(() => group.evaluate(el => new Set(Array.from(el.children, c => (c as HTMLElement).offsetTop)).size)).toBe(1);
+  // Every section of the full sample has data; the 164 chip below checks the unavailable text.
+  await expect(stats).not.toContainText(es ? 'Aún no disponible' : 'Not available yet');
+  await expect(stats).not.toContainText('Mock-up');
+  await expect.poll(() => stats.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await stats.screenshot({ path: testInfo.outputPath(`stats-${lang}-390.png`), animations: 'disabled' });
+  await stats.getByRole('button', { name: 'Bergen', exact: true }).click();
+  await expect(stats.getByRole('button', { name: 'Bergen', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await stats.getByRole('button', { name: '164', exact: true }).click();
+  await expect(stats.locator('.sm-section').nth(4)).toContainText(es ? 'Aún no disponible' : 'Not available yet');
+  await page.addStyleTag({ content: 'html { font-size: 200%; }' });
+  await expect.poll(() => stats.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await stats.screenshot({ path: testInfo.outputPath(`stats-${lang}-390-large.png`), animations: 'disabled' });
+});
+
+test('opens and closes from the keyboard, including the off state', async ({ page }) => {
+  const { toggle, stats, reads } = await settings(page, 'en', { statsVersion: 1, state: 'off' });
+  await toggle.focus();
+  await page.keyboard.press('Enter');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(stats.getByRole('status')).toHaveText('Stats are not turned on yet. They start after Dale’s server update is installed.');
+  await expect(toggle).toBeFocused();
+  await page.keyboard.press('Space');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(stats).toBeHidden();
+  expect(reads()).toBe(1);
+});
+
+test('shows Spanish off copy', async ({ page }) => {
+  const { toggle, stats } = await settings(page, 'es', { statsVersion: 1, state: 'off' });
+  await toggle.click();
+  await expect(stats.getByRole('status')).toHaveText('Las estadísticas aún no están activadas. Empiezan cuando se instale la actualización del servidor de Dale.');
+});
+
+test('rejects an invalid response rather than showing a bad number', async ({ page }) => {
+  const { toggle, stats } = await settings(page, 'es', { ...statsSample(), statsVersion: 2 });
+  await toggle.click();
+  await expect(stats.getByRole('status')).toHaveText('Aún no disponible');
+  await expect(stats.locator('.sm-tile')).toHaveCount(0);
+});
+
+test('marks a stale source and leaves missing county totals unavailable', async ({ page }) => {
+  const body = statsSample();
+  body.regions.north = null;
+  body.regions.bergen = null;
+  const { toggle, stats } = await settings(page, 'en', body, '2026-12-07T14:20');
+  await toggle.click();
+  await expect(stats.getByRole('status')).toHaveText('Bus GPS data is more than 5 minutes old');
+  await expect(stats).toContainText('Updated 6 min ago');
+  await expect(stats.locator('.sm-tile').nth(1)).toContainText('Not available yet');
+  await stats.getByRole('button', { name: 'North Jersey', exact: true }).click();
+  await expect(stats.getByRole('img')).toHaveCount(0);
+});
+
+test('names a partial day and shows the 165T chip only when it has data', async ({ page }) => {
+  const body = statsSample(), dayStart = Date.parse('2026-12-07T03:00:00-05:00');
+  body.gaps = [{ from: dayStart, to: dayStart + 5 * 60_000 }];
+  body.yesterday!.routes['165T'] = body.yesterday!.routes['165'];
+  const { toggle, stats } = await settings(page, 'en', body);
+  await toggle.click();
+  await expect(stats).toContainText(/Partial day: missing 3:00\s?am to 3:05\s?am/i);
+  await stats.getByRole('button', { name: '165T', exact: true }).click();
+  await expect(stats.getByRole('button', { name: '165T', exact: true })).toHaveAttribute('aria-pressed', 'true');
+});
