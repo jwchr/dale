@@ -93,13 +93,22 @@ says "Not available yet", never a guess. English and Spanish, 12-hour times, Eas
   128 KiB limit applies only to the older KV-backed Durable Objects). The checkpoint holds the public totals, pending
   day rows and, per region, the miles and the hour and day ID sets: about 3,000 short IDs x 4 regions x 2 sets, well
   under 200 KB. A failed put is caught and only drops that poll's answer, as above.
+- Database size: `reserveSpareWrites` checks only the daily write count, not the database size. So before the table
+  is created, before each day-row insert and before each `stats-v1` put, the stats code reads
+  `storage.sql.databaseSize` and refuses the write when it is not a safe integer or is at or above
+  `DATABASE_HEADROOM_BYTES` (450,000,000, the same headroom arrival confidence uses in worker/arrival-confidence.ts),
+  well clear of raw history's own 500,000,000-byte guard (`MAX_DATABASE_BYTES` in worker/history-journal.ts). A refused
+  write is treated like a refused reservation: that answer is dropped and becomes a gap, so stats can never push raw
+  history into `storage-limit`.
 - Write counts, each reserved separately: 1 write the first time the `dale_stats_days` table is created, 1 per
   pending day row inserted (in their own transaction), and 1 for the `stats-v1` checkpoint put. The insert and the
   checkpoint are separate operations, so neither can use the other's reservation.
 - Gaps are shown, not hidden: the Worker polls about every 30 seconds, so a gap is any stretch of more than 2 minutes
   (about four missed polls) with no counted answer: two counted answers more than 2 minutes apart, 3 AM to the day's
-  first answer, or its last answer to 3 AM. Every span is clipped to its own service day, so a gap across 3 AM is
-  split into the old day's tail and the new day's start. The day is then marked incomplete with the missing span,
+  first answer, or its last answer to 3 AM. The 2-minute test applies to the whole gap between two counted answers,
+  before any clipping: 2:59:00 to 3:01:30 AM is a 150-second gap even though each side of 3 AM is under 2 minutes.
+  Only a gap that qualifies is then clipped to its service days, so a gap across 3 AM gives the old day its tail and
+  the new day its start, and both days are marked. The day is then marked incomplete with the missing span,
   and the page says
   "Partial day: missing 3:10 to 3:45 PM" next to the hourly chart, miles and that day's records. Partial days never
   set the busiest-day or most-miles record. Replaying archived answers to fill gaps is not in this plan.
@@ -174,10 +183,11 @@ Reducer: distinct counts per hour, peak, miles with jump and speed caps, service
 days, region assignment with a fixture polygon, rail and 0,0 rows skipped. Endpoint: shape has no IDs or positions,
 CORS like `/v1/status`, a refused reservation or failed put leaves the totals exactly as before that answer (counts,
 miles, distinct sets, last fixes and "On the road now") and its time shows as a gap, an answer after a refused one is
-counted normally, a restart loads exactly the counted totals (same totals as an uninterrupted run up to the last
+counted normally, a database at or above `DATABASE_HEADROOM_BYTES` (or a size that is not a safe integer) refuses the
+table create, day-row insert and `stats-v1` put and that answer becomes a gap, a restart loads exactly the counted totals (same totals as an uninterrupted run up to the last
 counted answer), a restart of 2 minutes or less sets only `milesPartial` (no gap notice, busiest day still eligible),
 a longer one is a gap, a refused or failed first put after a restart keeps the restart mark for the next answer, an
-answer at or before the saved `sourceAt` changes nothing, a gap across 3 AM is split between the two days, a
+answer at or before the saved `sourceAt` changes nothing, a gap across 3 AM is split between the two days (2:59:00 to 3:01:30 AM marks both days partial), a
 restart across 3 AM rolls the old day over on the first new answer and keeps it as one row beside an earlier pending
 row, the pending row is saved in the same put as the answer that crossed 3 AM, a retried insert does not double
 count, a bus seen in two hours counts once for the day. UI: e2e on Pixel 7 in English and Spanish, "not turned on"
