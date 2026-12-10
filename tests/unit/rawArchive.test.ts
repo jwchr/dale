@@ -6,8 +6,10 @@ import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HistoryArchive, type HistoryBucket } from '../../worker/history-archive';
 import { reserveRequests, type RequestBudget } from '../../worker/request-budget';
-import { HistoryJournal, historyContextKey, type HistoryStorage } from '../../worker/history-journal';
-import { RawArchive, RECOVER_PER_POLL, RECOVER_WAIT_MAX_MS, RECOVER_WAIT_MIN_MS, errorCode, newRawArchiveState, type RawArchiveState, type RawCheckPoll, type RawResponse } from '../../worker/raw-archive';
+import { HistoryJournal, historyContextKey } from '../../worker/history-journal';
+import { RawArchive, PENDING_PER_FEED, RECOVER_PER_POLL, RECOVER_WAIT_MAX_MS, RECOVER_WAIT_MIN_MS, errorCode, newRawArchiveState, type RawArchiveState, type RawCheckPoll, type RawResponse } from '../../worker/raw-archive';
+import { DURABLE_HELD_MAX_BYTES, HELD_CHUNK_BYTES, RawHeldStore, type RawHeldStorage } from '../../worker/raw-held';
+import { DATABASE_HEADROOM_BYTES } from '../../worker/arrival-confidence';
 import { REGION_COUNTIES } from '../../worker/region-raw';
 import { createFeedClass } from '../../worker/service';
 import * as dataChecks from '../../worker/data-checks';
@@ -22,9 +24,12 @@ const original = () => new Uint8Array(binaryFeed([{ id: 'synthetic', vehicle: ve
 const input = (receivedAt = NOW, bytes = original()): RawResponse => ({ feed: 'getVehiclePositions', receivedAt, bytes });
 function sqlite() {
   const db = new DatabaseSync(':memory:'); databases.push(db);
-  const storage: HistoryStorage = {
+  const storage: RawHeldStorage = {
     sql: { get databaseSize() { return Number(db.prepare('PRAGMA page_count').get()!.page_count) * 4096; },
-      exec(query, ...bindings) { const rows = db.prepare(query).all(...bindings) as Record<string, unknown>[]; return { toArray: () => rows }; } },
+      exec(query, ...bindings: (string | number | ArrayBuffer | null)[]) {
+        const rows = db.prepare(query).all(...bindings.map(value => value instanceof ArrayBuffer ? new Uint8Array(value) : value)) as Record<string, unknown>[];
+        return { toArray: () => rows };
+      } },
     transactionSync<T>(callback: () => T): T {
       db.exec('BEGIN'); try { const result = callback(); db.exec('COMMIT'); return result; }
       catch (error) { db.exec('ROLLBACK'); throw error; }
@@ -59,7 +64,8 @@ async function harness() {
   };
   const archive = new HistoryArchive(storage, journal, bucket);
   let state = newRawArchiveState(), saved = structuredClone(state), checkpoints = 0, failCheckpoint = false, onCheckpoint: (() => void) | undefined;
-  const make = () => new RawArchive(state, archive, bucket, async () => { checkpoints++; onCheckpoint?.(); if (failCheckpoint) { failCheckpoint = false; throw new Error('synthetic checkpoint failure'); } saved = structuredClone(state); });
+  const make = () => new RawArchive(state, archive, bucket, async () => { checkpoints++; onCheckpoint?.(); if (failCheckpoint) { failCheckpoint = false; throw new Error('synthetic checkpoint failure'); } saved = structuredClone(state); },
+    undefined, new RawHeldStore(storage, (units, now) => journal.reserveRawWrites(units, now)));
   let raw = make();
   return { db, storage, journal, archive, objects, calls, bucket,
     get raw() { return raw; }, get state() { return state; }, get checkpoints() { return checkpoints; },
@@ -69,6 +75,101 @@ async function harness() {
     restart: () => { state = structuredClone(saved); raw = make(); },
     fail: (value: string) => { fail = value; }, failOnce: (value: string) => { failOnce = value; }, ambiguous: (times = 2) => { ambiguous = times; } };
 }
+
+describe('raw archive durability', () => {
+  const rows = (db: DatabaseSync) => db.prepare('SELECT key, chunk, length(gzip) AS bytes, gzip_sum FROM dale_raw_held ORDER BY key, chunk').all();
+  const manifest = (objects: Map<string, Uint8Array<ArrayBuffer>>, key: string) =>
+    JSON.parse(new TextDecoder().decode(objects.get(key + '.manifest.json')));
+  const randomBytes = (size: number) => {
+    const bytes = new Uint8Array(size);
+    for (let start = 0; start < bytes.length; start += 65_536) crypto.getRandomValues(bytes.subarray(start, start + 65_536));
+    return bytes;
+  };
+
+  it('A1 recovers and removes chunked held bytes after a restart', async () => {
+    const h = await harness(), bytes = randomBytes(HELD_CHUNK_BYTES + 100);
+    h.fail('.pb.gz'); await h.raw.capture([input(NOW, bytes)], NOW, []);
+    const { key, manifest: receipt } = h.state.pending[0]!;
+    expect(h.calls.filter(call => call === 'put:' + key)).toHaveLength(2);
+    const saved = rows(h.db);
+    expect(saved).toEqual([
+      { key, chunk: 0, bytes: 1_500_000, gzip_sum: receipt.gzipSHA256 },
+      { key, chunk: 1, bytes: receipt.gzipBytes - 1_500_000, gzip_sum: receipt.gzipSHA256 },
+    ]);
+    h.restart(); h.fail('');
+    await h.raw.capture([], NOW + 30_000, []);
+    expect(Buffer.compare(gunzipSync(h.objects.get(key)!), bytes)).toBe(0);
+    expect(h.raw.status()).toMatchObject({ pending: 0, heldSaved: 1, missing: 0, heldNow: 0 });
+    expect(rows(h.db)).toEqual([]);
+  });
+
+  it('A2 discards corrupted chunks without uploading them', async () => {
+    const h = await harness(); h.fail('.pb.gz'); await h.raw.capture([input()], NOW, []);
+    h.db.exec('UPDATE dale_raw_held SET gzip=zeroblob(length(gzip))');
+    h.restart(); h.fail(''); h.calls.length = 0;
+    await h.raw.capture([], NOW + 30_000, []);
+    expect(h.calls.some(call => call.startsWith('put:'))).toBe(false);
+    expect(h.raw.status()).toMatchObject({ pending: 0, missing: 1, heldSaved: 0, heldNow: 0 });
+    expect(rows(h.db)).toEqual([]);
+  });
+
+  it('retains the SQLite copy through a manifest failure and a refused cleanup reservation', async () => {
+    const h = await harness(); h.fail('.pb.gz'); await h.raw.capture([input()], NOW, []);
+    const { key } = h.state.pending[0]!;
+    h.fail('.manifest.json'); await h.raw.capture([], NOW + 30_000, []);
+    expect(h.objects.has(key)).toBe(true);
+    expect(h.objects.has(key + '.manifest.json')).toBe(false);
+    expect(rows(h.db)).toHaveLength(1);
+    const reserve = h.journal.reserveRawWrites.bind(h.journal);
+    const budget = vi.spyOn(h.journal, 'reserveRawWrites').mockImplementation((units, now) => units === 2 ? false : reserve(units, now));
+    h.fail(''); await h.raw.capture([], NOW + 60_000, []);
+    expect(h.objects.has(key + '.manifest.json')).toBe(true);
+    expect(rows(h.db)).toHaveLength(1);
+    expect(h.raw.status()).toMatchObject({ pending: 1, heldSaved: 1, missing: 0 });
+    budget.mockRestore(); h.finish(); h.restart();
+    await h.raw.capture([], NOW + 90_000, []);
+    expect(rows(h.db)).toEqual([]);
+    expect(h.raw.status()).toMatchObject({ pending: 0, heldSaved: 1, missing: 0 });
+    expect(h.raw.status().hoursUTC[0]!.feeds.getVehiclePositions!.count).toBe(1);
+  });
+
+  it.each(['held cap', 'database headroom'])('A3 counts an absent original missing at the %s', async limit => {
+    const h = await harness(); h.fail('.pb.gz');
+    await h.raw.capture([input()], NOW, []);
+    if (limit === 'held cap') {
+      const exec = h.storage.sql.exec.bind(h.storage.sql);
+      vi.spyOn(h.storage.sql, 'exec').mockImplementation((query, ...bindings) => query.includes('SUM(length(gzip))')
+        ? { toArray: () => [{ bytes: DURABLE_HELD_MAX_BYTES }] } : exec(query, ...bindings));
+    } else vi.spyOn(h.storage.sql, 'databaseSize', 'get').mockReturnValue(DATABASE_HEADROOM_BYTES - 1);
+    await h.raw.capture([input(NOW + 1)], NOW + 1, []);
+    expect(rows(h.db)).toHaveLength(1);
+    h.restart(); h.fail(''); await h.raw.capture([], NOW + 30_000, []);
+    expect(h.raw.status()).toMatchObject({ pending: 0, missing: 1, heldSaved: 1 });
+  });
+
+  it('A4 keeps a failed upload in memory when its chunk write reservation is refused', async () => {
+    const h = await harness(), reserve = h.journal.reserveRawWrites.bind(h.journal);
+    const budget = vi.spyOn(h.journal, 'reserveRawWrites').mockImplementation((units, now) => units === 4 ? false : reserve(units, now));
+    h.fail('.pb.gz'); await h.raw.capture([input()], NOW, []);
+    expect(budget).toHaveBeenCalledWith(4, NOW);
+    expect(h.db.prepare("SELECT name FROM sqlite_master WHERE name='dale_raw_held'").get()).toBeUndefined();
+    expect(h.raw.status()).toMatchObject({ pending: 1, heldNow: 1, missing: 0 });
+    h.fail(''); await h.raw.capture([], NOW + 30_000, []);
+    expect(h.raw.status()).toMatchObject({ pending: 0, heldNow: 0, heldSaved: 1, missing: 0 });
+  });
+
+  it('A5 holds more than eight polls and bounds pending receipts on the same feed', async () => {
+    const h = await harness(); h.fail('.pb.gz');
+    for (let i = 0; i <= PENDING_PER_FEED; i++) {
+      const at = NOW + i * 30_000;
+      await h.raw.capture([input(at)], at, []);
+      if (i === 8) expect(h.raw.status()).toMatchObject({ pending: 9, heldNow: 9, missing: 0 });
+    }
+    expect(h.raw.status()).toMatchObject({ pending: 32, heldNow: 32, missing: 1 });
+    expect(rows(h.db)).toHaveLength(32);
+  });
+
+});
 describe('private as-received raw archives', () => {
   it('preserves the original bytes, both hashes and header time, with no normalization or filtering', async () => {
     const h = await harness(), bytes = original(); await h.raw.capture([input(NOW, bytes)], NOW, []);
@@ -173,10 +274,11 @@ describe('private as-received raw archives', () => {
     await h.raw.capture([answer(NOW + 1, '["synthetic-secret"]', 'secret')], NOW + 1, ['synthetic-secret']);
     h.fail('.manifest.json'); // Each original waits for its manifest.
     await h.raw.capture([answer(NOW + 2, '[2]', 'waiting')], NOW + 2, []);
-    for (let n = 3; n < 10; n++) await h.raw.capture([answer(NOW + n, `[${n}]`, `waiting ${n}`)], NOW + n, []);
-    // Eight answers of this feed already wait, so a ninth is dropped and is not taken.
-    await h.raw.capture([answer(NOW + 10, '[10]', 'full')], NOW + 10, []);
-    expect(taken).toEqual(['saved', 'seen before', 'waiting', ...Array.from({ length: 7 }, (_, i) => `waiting ${i + 3}`)]);
+    for (let n = 3; n <= PENDING_PER_FEED + 1; n++) await h.raw.capture([answer(NOW + n, `[${n}]`, `waiting ${n}`)], NOW + n, []);
+    // Once the feed queue is full, its next answer is dropped without being marked taken.
+    const fullAt = NOW + PENDING_PER_FEED + 2;
+    await h.raw.capture([answer(fullAt, '[]', 'full')], fullAt, []);
+    expect(taken).toEqual(['saved', 'seen before', 'waiting', ...Array.from({ length: PENDING_PER_FEED - 1 }, (_, i) => `waiting ${i + 3}`)]);
   });
   it('preserves successful response bodies even when the protobuf cannot normalize, with an unknown header time', async () => {
     const h = await harness(), bytes = new Uint8Array([255, 0, 64, 201, 17]);
@@ -211,10 +313,10 @@ describe('private as-received raw archives', () => {
     const at = retry === 'same-receipt' ? NOW + 30_000 : NOW + 60_000;
     const bytes = retry === 'same-receipt' ? changed : original();
     await h.raw.capture([input(at, bytes)], at, []);
-    const key = [...h.objects.keys()].find(key => key.includes(`/${at}-`) && key.endsWith('.pb.gz'))!;
+    const key = [...h.objects.keys()].find(key => key.includes(`/${at}-`) && key.endsWith('.pb.gz.manifest.json'))!.slice(0, -'.manifest.json'.length);
     expect(key).toBeDefined();
-    expect(new Uint8Array(gunzipSync(h.objects.get(key)!))).toEqual(bytes);
     const manifest = JSON.parse(new TextDecoder().decode(h.objects.get(key + '.manifest.json')));
+    expect(new Uint8Array(gunzipSync(h.objects.get(key)!))).toEqual(bytes);
     expect(manifest.identical).toBe(retry === 'same-receipt' ? 0 : 1);
     await h.raw.capture([input(at, bytes)], at, []);
     expect(h.objects.size).toBe(4);
@@ -570,6 +672,8 @@ describe('private as-received raw archives', () => {
   });
   it('keeps at most 24 MB of failed originals in memory; past that they are counted missing as before (Neon on #390)', async () => {
     const h = await harness(); h.fail('.pb.gz');
+    const reserve = h.journal.reserveRawWrites.bind(h.journal);
+    vi.spyOn(h.journal, 'reserveRawWrites').mockImplementation((units, now) => units === 7 ? false : reserve(units, now));
     const random = () => { const b = new Uint8Array(5 * 1_048_576); for (let i = 0; i < b.length; i += 65_536) crypto.getRandomValues(b.subarray(i, i + 65_536)); return b; };
     await h.raw.capture(Array.from({ length: 6 }, (_, i) => input(NOW + i, random())), NOW, []);
     const s = h.raw.status();
@@ -581,6 +685,8 @@ describe('private as-received raw archives', () => {
   });
   it('still counts a failed original missing when a restart lost its kept bytes', async () => {
     const h = await harness(); h.fail('.pb.gz');
+    const reserve = h.journal.reserveRawWrites.bind(h.journal);
+    vi.spyOn(h.journal, 'reserveRawWrites').mockImplementation((units, now) => units === 4 ? false : reserve(units, now));
     await h.raw.capture([input()], NOW, []); h.finish();
     h.fail(''); h.restart();
     await h.raw.capture([], NOW + 30_000, []);
@@ -591,7 +697,7 @@ describe('private as-received raw archives', () => {
     await h.raw.capture([input()], NOW, []);
     await h.raw.capture([], NOW + 86_400_001, []);
     expect(h.raw.status()).toMatchObject({ pending: 0, stuck: 1, missing: 0, heldNow: 1 });
-    h.fail('');
+    h.finish(); h.restart(); h.fail('');
     await h.raw.capture([], NOW + 86_400_001 + 3_600_000, []);
     expect(h.raw.status()).toMatchObject({ stuck: 0, stuckRecovered: 1, heldSaved: 1, heldNow: 0, missing: 0 });
   });

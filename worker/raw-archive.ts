@@ -5,6 +5,7 @@ import type { RegionFilter } from './region-raw';
 import { countJson, type RecordCount } from './record-count';
 import { inPool } from './pool';
 import { FEED_RULES, isCheckFeed, type FeedAnswers, type TimedCount } from './data-checks';
+import type { RawHeldStore } from './raw-held';
 
 // Alerts are saved raw only (D84: "All the data, save all the data."); nothing in Dale reads them yet.
 export type RawFeed = 'getVehiclePositions' | 'getTripUpdates' | 'getAlerts' | 'rail-getVehiclePositions' | 'rail-getTripUpdates' | 'rail-getAlerts'
@@ -46,16 +47,18 @@ interface Manifest extends Counts {
   filtered?: RegionFilter; label?: string;
 }
 interface Pending { key: string; manifest: Manifest; boardSightings?: BoardSighting[] }
+const streamOf = ({ feed, label }: { feed: RawFeed; label?: string }) => label ? `${feed}:${label}` : feed;
 /** save() returns false when the rows were not indexed. failed() takes the bundle's receipt time. */
 interface BoardIndex { save(rows: BoardSighting[], now: number): boolean; failed(receivedAt: number): void }
 /** A pending original still failing recovery a day after it was received (Neon DEEP Nov 26). */
 const STUCK_MS = 86_400_000, STUCK_KEPT = 64, STUCK_RETRY_MS = 3_600_000, UPLOAD_CONNECTIONS = 4;
-/** Memory kept for the bytes of originals whose upload failed, so later polls can upload them again
- *  (Jeff, Dec 3, 2026: "Yes, please fix everything. Approved."). Past this, a failed original is counted
- *  missing as before. Cloudflare gives a Durable Object 128 MB in all. */
 // Keep optional board metadata small even during an extended upload outage. The relay's existing
 // state-v1 value also holds the normalized feeds and raw receipts and has its own size limit.
 const BOARD_CHECKPOINT_MAX_BYTES = 64 * 1024;
+const RECEIPT_CHECKPOINT_MAX_BYTES = 192 * 1024;
+export const PENDING_PER_FEED = 32;
+const PENDING_TOTAL = 256;
+/** Volatile fallback for the daily SQLite write-budget stop. */
 const HELD_MAX_BYTES = 24 * 1_048_576;
 // During an R2 outage every pending original fails each poll; trying them all one after another could run the poll long and
 // spend the operation budget on calls that cannot succeed. So a poll tries at most this many and stops at the first failure,
@@ -84,12 +87,13 @@ export interface RawArchiveState {
   /** Save errors by step and fixed code, so a Cloudflare R2 failure can be named (Jeff, Dec 2, 2026). */
   errors?: Record<string, { n: number; first: string; last: string }>;
   stuck?: Pending[]; stuckCount?: number; stuckRecovered?: number; retrySaved?: number; stuckTriedAt?: number;
-  /** Originals saved on a later poll from bytes kept in memory after their first upload failed (absent in older checkpoints). */
+  /** Originals saved on a later poll from bytes kept after their first upload failed (absent in older checkpoints). */
   heldSaved?: number;
 }
 export const newRawArchiveState = (): RawArchiveState => ({ v: 1, credit: { bytes: 0, a: 0, b: 0, writes: 0, day: '' },
   last: {}, lastAt: {}, ledgers: {}, pending: [], reason: 'waiting', failures: 0, missing: 0, blockedSecrets: 0 });
 const encode = (text: string) => new TextEncoder().encode(text);
+const receiptBytes = ({ key, manifest }: Pending) => encode(JSON.stringify({ key, manifest })).byteLength + 1;
 const hex = (bytes: ArrayBuffer) => [...new Uint8Array(bytes)].map(n => n.toString(16).padStart(2, '0')).join('');
 const digest = async (bytes: Uint8Array<ArrayBuffer>) => crypto.subtle.digest('SHA-256', bytes);
 const hash = async (bytes: Uint8Array<ArrayBuffer>) => hex(await digest(bytes));
@@ -165,38 +169,50 @@ function includesBytes(haystack: Uint8Array, needle: Uint8Array) {
 
 /** Private immutable originals. Metadata-only intents are checkpointed together for the whole poll
  * using the relay's existing state. Hourly ledgers and last hashes survive eviction. An interrupted
- * data upload is reconciled by checksum before its manifest/count is acknowledged; missing data
- * is explicitly counted, since bytes not durably received by R2 cannot be reconstructed. */
+ * data upload is reconciled by checksum before its manifest/count is acknowledged. */
 export class RawArchive {
-  /** Bytes of originals whose upload failed, by key. Memory only: the checkpoint has no room for whole
-   *  responses, so a restart loses them and those originals are counted missing as before. */
-  private held = new Map<string, { gzip: Uint8Array<ArrayBuffer>; gzipSum: ArrayBuffer }>();
+  private held = new Map<string, Uint8Array<ArrayBuffer>>();
   private heldBytes = 0;
   /** Memory only: a restart tries recovery at once, which is the right first step after a restart anyway. */
   private recoverWait = 0;
   private recoverAfter = -Infinity;
   private recovered() { this.recoverWait = 0; this.recoverAfter = -Infinity; }
-  private hold(key: string, gzip: Uint8Array<ArrayBuffer>, gzipSum: ArrayBuffer) {
+  private hold(item: Pending, gzip: Uint8Array<ArrayBuffer>, now: number) {
+    const { key, manifest } = item;
+    try {
+      const result = this.durable?.save(key, gzip, manifest.gzipSHA256, now);
+      if (result === 'saved') return;
+      if (result === 'limit') { this.noteError('hold', new Error('raw-heldlimit'), now); return; }
+      if (result === 'budget') this.noteError('hold', new Error('raw-heldbudget'), now);
+    } catch (error) { this.noteError('hold', error, now); }
     if (this.held.has(key) || this.heldBytes + gzip.byteLength > HELD_MAX_BYTES) return;
-    this.held.set(key, { gzip, gzipSum }); this.heldBytes += gzip.byteLength;
+    this.held.set(key, gzip); this.heldBytes += gzip.byteLength;
   }
-  private release(key: string) {
+  private release(key: string, now: number) {
+    this.durable?.remove(key, now);
     const entry = this.held.get(key);
-    if (entry) { this.heldBytes -= entry.gzip.byteLength; this.held.delete(key); }
+    if (entry) { this.heldBytes -= entry.byteLength; this.held.delete(key); }
   }
-  /** Uploads a missing original again from its kept bytes. Its credit (one put, one readback) was booked by the caller. */
-  private async restore(item: Pending): Promise<{ size: number; arrayBuffer(): Promise<ArrayBuffer> } | null> {
-    const entry = this.held.get(item.key);
-    if (!entry) return null;
-    await this.put(item.key, entry.gzip, 'application/gzip', entry.gzipSum);
+  /** Uploads a missing original again from its verified held bytes. The caller booked its R2 credit. */
+  private async restore(item: Pending, now: number) {
+    const { key, manifest } = item;
+    const gzip = this.held.get(key) ?? this.durable?.read(key, manifest.gzipBytes, manifest.gzipSHA256);
+    if (gzip === undefined) return false;
+    const sum = gzip && await digest(gzip);
+    if (!gzip || !sum || gzip.byteLength !== manifest.gzipBytes || hex(sum) !== manifest.gzipSHA256) {
+      this.release(key, now);
+      this.noteError('hold', new Error('raw-checksum'), now);
+      return false;
+    }
+    await this.put(key, gzip, 'application/gzip', sum);
     // A saved original shows R2 is taking writes, so a later manifest failure waits the shortest time (CodeRabbit, #393).
     this.recovered();
     this.state.heldSaved = (this.state.heldSaved ?? 0) + 1;
-    this.release(item.key);
-    return { size: entry.gzip.byteLength, arrayBuffer: async () => entry.gzip.slice().buffer };
+    return true;
   }
   constructor(private state: RawArchiveState, private archive: Pick<HistoryArchive, 'reserveRaw'>,
-    private bucket: HistoryBucket, private checkpoint: () => Promise<void>, private boardIndex?: BoardIndex) {
+    private bucket: HistoryBucket, private checkpoint: () => Promise<void>, private boardIndex?: BoardIndex,
+    private durable?: RawHeldStore) {
     // After a restart, a saved original with board rows may wait many polls for recovery, maybe past that night's
     // count, so its receipt time is marked now; saving it later still indexes its rows (CodeRabbit, #428).
     for (const item of [...state.pending, ...state.stuck ?? []]) this.boardLost(item.manifest.receivedAt, item);
@@ -238,8 +254,7 @@ export class RawArchive {
       httpMetadata: { contentType, cacheControl: 'private, no-store' } }));
     await this.verify(key, bytes.byteLength, hex(sum));
   }
-  /** A pending item keeps just its key and manifest in the checkpoint; its bytes stay in memory (held) until
-   *  the original is in R2, and later polls upload them again. One immediate retry, on its own
+  /** A pending item keeps just its key and manifest in the checkpoint. One immediate retry, on its own
    *  operation credit, saves it while the bytes are still here (Dec 1, 2026: 15 captures lost in 50 rush-hour
    *  minutes). The conditional create makes a retry safe when the first put landed but answered late. */
   private async putOriginal(key: string, gzip: Uint8Array<ArrayBuffer>, gzipSum: ArrayBuffer, now: number) {
@@ -283,26 +298,37 @@ export class RawArchive {
     for (const name of ['count', 'rawBytes', 'gzipBytes', 'identical'] as const) counts[name] += m[name];
     this.state.pending = this.state.pending.filter(p => p !== item);
   }
+  private recoveryCost(item: Pending) {
+    const kept = this.held.has(item.key) || this.durable?.has(item.key) ? 1 : 0;
+    return { a: 1 + kept, b: 2 + kept };
+  }
+  /** Resolve a raw receipt to its verified original, uploading it again from held bytes if R2 lacks it. */
+  private async reconcile(item: Pending, now: number) {
+    const { key, manifest } = item;
+    const object = await bounded(this.bucket.get(key));
+    if (object) await this.verifyObject(object, manifest.gzipBytes, manifest.gzipSHA256);
+    else if (!await this.restore(item, now)) return false;
+    await this.put(key + '.manifest.json', encode(JSON.stringify(manifest)), 'application/json');
+    this.release(key, now);
+    return true;
+  }
   /** One stuck original an hour gets its manifest written. Its hour already closed, so its ledger is not
    *  reopened (that would write a second ledger for a finished hour): it is counted as recovered instead. */
   private async retryStuck(now: number) {
     const stuck = this.state.stuck, item = stuck?.[0];
     if (!stuck || !item || now - (this.state.stuckTriedAt ?? -Infinity) < STUCK_RETRY_MS) return;
-    const kept = this.held.has(item.key) ? 1 : 0;
-    if (!this.credit(0, 1 + kept, 2 + kept, now)) return;
+    const { a, b } = this.recoveryCost(item);
+    if (!this.credit(0, a, b, now)) return;
     this.state.stuckTriedAt = now;
     await this.checkpoint();
     try {
-      const object = await bounded(this.bucket.get(item.key)) ?? await this.restore(item);
-      if (!object) { this.state.missing++; this.boardLost(item.manifest.receivedAt, item); }
+      if (!await this.reconcile(item, now)) { this.state.missing++; this.boardLost(item.manifest.receivedAt, item); }
       else {
-        await this.verifyObject(object, item.manifest.gzipBytes, item.manifest.gzipSHA256);
-        await this.put(item.key + '.manifest.json', encode(JSON.stringify(item.manifest)), 'application/json');
         this.indexBoard(item, now);
         this.state.stuckRecovered = (this.state.stuckRecovered ?? 0) + 1;
         this.recovered(); // a saved manifest shows R2 is back, so pending recovery stops waiting (CodeRabbit, #393)
       }
-      stuck.shift(); this.release(item.key);
+      stuck.shift();
     } catch (error) { this.state.failures++; this.noteError('stuck', error, now); stuck.push(stuck.shift()!); }
     await this.checkpoint();
   }
@@ -318,7 +344,7 @@ export class RawArchive {
   status() {
     return { configured: true, reason: this.state.reason, failures: this.state.failures, sourceErrors: this.state.sourceErrors ?? 0, missing: this.state.missing,
       blockedSecrets: this.state.blockedSecrets, pending: this.state.pending.length, stuck: this.state.stuck?.length ?? 0, stuckRecovered: this.state.stuckRecovered ?? 0, retrySaved: this.state.retrySaved ?? 0,
-      heldSaved: this.state.heldSaved ?? 0, heldNow: this.held.size, errors: this.state.errors ?? {},
+      heldSaved: this.state.heldSaved ?? 0, heldNow: this.held.size + (this.durable?.count() ?? 0), errors: this.state.errors ?? {},
       hoursUTC: Object.values(this.state.ledgers), records: this.state.records ?? {} };
   }
   /** Fixed codes only, never upstream error text. Oversized streams have no saved/truncated original. */
@@ -340,25 +366,40 @@ export class RawArchive {
     const last = { ...this.state.last }, lastAt = { ...this.state.lastAt }, records = { ...this.state.records };
     const observed: RawCheckPoll = { answers: {}, positions: [] };
     // Prepare bounded originals independently; a bad/failed feed never prevents the other.
-    const prepared: { item: Pending; gzip: Uint8Array<ArrayBuffer>; gzipSum: ArrayBuffer; response: RawResponse }[] = [];
+    const prepared: { item: Pending; original: { gzip: Uint8Array<ArrayBuffer>; sum: ArrayBuffer };
+      manifestBytes: Uint8Array<ArrayBuffer>; response: RawResponse }[] = [];
+    const countsByFeed = new Map<RawFeed, number>();
+    for (const { manifest: { feed } } of this.state.pending) countsByFeed.set(feed, (countsByFeed.get(feed) ?? 0) + 1);
+    const unresolved = [...this.state.pending, ...this.state.stuck ?? []];
+    let receiptCheckpointBytes = unresolved.reduce((sum, item) => sum + receiptBytes(item), 0);
     for (const response of responses) {
       // A label (BUSDV2 mode) makes answers received in the same millisecond distinct responses.
-      if (this.state.pending.some(p => p.manifest.feed === response.feed && p.manifest.receivedAt === response.receivedAt && p.manifest.label === response.label)) { response.onAccepted?.(); continue; }
-      if (this.state.pending.filter(p => p.manifest.feed === response.feed).length >= 8) { this.state.missing++; this.boardLost(response.receivedAt, response); continue; }
+      if (unresolved.some(p => p.manifest.feed === response.feed && p.manifest.receivedAt === response.receivedAt && p.manifest.label === response.label)) { response.onAccepted?.(); continue; }
+      const feedCount = countsByFeed.get(response.feed) ?? 0;
+      if (feedCount >= PENDING_PER_FEED || unresolved.length + prepared.length >= PENDING_TOTAL) {
+        this.state.missing++; this.boardLost(response.receivedAt, response); continue;
+      }
       if (containsSecret(response.sourceBytes ?? response.bytes, secrets)) { this.state.blockedSecrets++; this.state.reason = 'secret-response-rejected'; this.boardLost(response.receivedAt, response); continue; }
       try {
-        const gzip = new Uint8Array(await new Response(new Blob([response.bytes]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
-        const sha256 = await hash(response.bytes), gzipSum = await digest(gzip);
+        const sha256 = await hash(response.bytes);
         // Each BUSDV2 mode is its own stream, compared only with its own last answer (Flash, #304).
-        const stream = response.label ? `${response.feed}:${response.label}` : response.feed;
+        const stream = streamOf(response);
         if (lastAt[stream] === response.receivedAt && last[stream] === sha256) { response.onAccepted?.(); continue; }
         const feedInfo = isJson(response.feed) ? undefined : decodeFeed(response.bytes);
+        const gzip = new Uint8Array(await new Response(new Blob([response.bytes]).stream()
+          .pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
+        const original = { gzip, sum: await digest(gzip) };
         const manifest: Manifest = { v: 1, feed: response.feed, receivedAt: response.receivedAt,
-          count: 1, rawBytes: response.bytes.byteLength, gzipBytes: gzip.byteLength, sha256, gzipSHA256: hex(gzipSum),
-          identical: last[stream] === sha256 ? 1 : 0,
+          count: 1, rawBytes: response.bytes.byteLength, gzipBytes: gzip.byteLength, sha256,
+          gzipSHA256: hex(original.sum), identical: last[stream] === sha256 ? 1 : 0,
           upstreamHeaderTimestamp: feedInfo ? feedInfo.timestamp : null, ...(response.filtered ? { filtered: response.filtered } : {}),
           ...(response.label ? { label: response.label } : {}) };
-        last[stream] = sha256; lastAt[stream] = response.receivedAt;
+        const key = `raw/v1/${new Date(response.receivedAt).toISOString().slice(0, 10)}/${response.feed}/${response.receivedAt}-${response.label ? `${response.label}-` : ''}${sha256}.${isJson(response.feed) ? 'json' : 'pb'}.gz`;
+        const item: Pending = { key, manifest };
+        const incoming = receiptBytes(item);
+        if (receiptCheckpointBytes + incoming > RECEIPT_CHECKPOINT_MAX_BYTES) {
+          this.state.missing++; this.boardLost(response.receivedAt, response); continue;
+        }
         const invalid = new Set<string>(), jsonEntries = new Map<string, string>();
         const observe = checks ? {
           invalid: (key: string) => { invalid.add(key); },
@@ -383,7 +424,11 @@ export class RawArchive {
         // The checkpoint cap is applied after recovery, once recovered receipts have left pending.
         const boardSightings = this.boardIndex && response.boardSightings?.length ? response.boardSightings : undefined;
         if (response.boardIndexDropped) this.boardLost(response.receivedAt);
-        prepared.push({ gzipSum, item: { key: `raw/v1/${new Date(response.receivedAt).toISOString().slice(0, 10)}/${response.feed}/${response.receivedAt}-${response.label ? `${response.label}-` : ''}${sha256}.${isJson(response.feed) ? 'json' : 'pb'}.gz`, manifest, ...(boardSightings?.length ? { boardSightings } : {}) }, gzip, response });
+        if (boardSightings) item.boardSightings = boardSightings;
+        prepared.push({ item, original, manifestBytes: encode(JSON.stringify(manifest)), response });
+        countsByFeed.set(response.feed, feedCount + 1);
+        receiptCheckpointBytes += incoming;
+        last[stream] = sha256; lastAt[stream] = response.receivedAt;
         if (checks) try {
           const at = response.receivedAt;
           if (response.feed === 'getVehiclePositions' && feedInfo?.entities) observed.positions.push({ at,
@@ -413,18 +458,14 @@ export class RawArchive {
     if (recovering.length) {
       // Each item costs one read of the original (B), one manifest put (A) and its readback (B); an original
       // whose bytes are kept may also need its own put (A) and readback (B).
-      const cost = (item: Pending) => { const kept = this.held.has(item.key) ? 1 : 0; return { a: 1 + kept, b: 2 + kept }; };
+      const cost = (item: Pending) => this.recoveryCost(item);
       const total = recovering.reduce((t, item) => { const c = cost(item); return { a: t.a + c.a, b: t.b + c.b }; }, { a: 0, b: 0 });
       if (!this.credit(0, total.a, total.b, now)) { this.dropBoards(prepared); return; }
       await this.checkpoint().catch(error => { this.dropBoards(prepared); throw error; });
       for (const [i, item] of recovering.entries()) {
         try {
-          // An original whose upload failed is uploaded again from its kept bytes; a failure keeps it pending.
-          const object = await bounded(this.bucket.get(item.key)) ?? await this.restore(item);
-          if (!object) { this.state.missing++; this.boardLost(item.manifest.receivedAt, item); this.state.pending = this.state.pending.filter(p => p !== item); continue; }
-          await this.verifyObject(object, item.manifest.gzipBytes, item.manifest.gzipSHA256);
-          await this.put(item.key + '.manifest.json', encode(JSON.stringify(item.manifest)), 'application/json');
-          this.acknowledge(item, now); this.release(item.key); this.recovered();
+          if (!await this.reconcile(item, now)) { this.state.missing++; this.boardLost(item.manifest.receivedAt, item); this.state.pending = this.state.pending.filter(p => p !== item); continue; }
+          this.acknowledge(item, now); this.recovered();
         } catch (error) {
           this.state.failures++; this.noteError('recover', error, now); this.boardLost(item.manifest.receivedAt, item);
           // The originals not tried give their credit back, so one failure costs one item's credit, not the batch's
@@ -477,7 +518,7 @@ export class RawArchive {
     // New originals/manifests and readbacks, keeping 4096 bytes for every ledger still open afterwards.
     const stillOpen = new Set([...Object.keys(this.state.ledgers).filter(h => !(closing && closingHours.has(h))),
       ...prepared.map(p => hour(p.item.manifest.receivedAt))]);
-    const bytes = prepared.reduce((sum, p) => sum + p.gzip.byteLength + 4096, 0);
+    const bytes = prepared.reduce((sum, p) => sum + p.original.gzip.byteLength + 4096, 0);
     const admitted = prepared.length > 0 && this.credit(bytes, 2 * prepared.length, 2 * prepared.length, now, stillOpen.size * 4096);
     if (!admitted) this.dropBoards(prepared);
     if (!closing && !admitted) {
@@ -514,17 +555,15 @@ export class RawArchive {
     }
     // A few at a time: Cloudflare queues calls past six open connections, and a queued put could time out
     // before it starts (Neon DEEP Nov 26, B1-1). Each original still goes before its manifest.
-    await inPool(prepared, UPLOAD_CONNECTIONS, async ({ item, gzip, gzipSum }) => {
+    await inPool(prepared, UPLOAD_CONNECTIONS, async ({ item, original, manifestBytes }) => {
       let step = 'original';
       try {
-        // Kept until the original is in R2, so a failed upload is tried again on later polls.
-        this.hold(item.key, gzip, gzipSum);
-        await this.putOriginal(item.key, gzip, gzipSum, now);
-        this.release(item.key);
+        await this.putOriginal(item.key, original.gzip, original.sum, now);
         step = 'manifest';
-        await this.put(item.key + '.manifest.json', encode(JSON.stringify(item.manifest)), 'application/json');
+        await this.put(item.key + '.manifest.json', manifestBytes, 'application/json');
         this.acknowledge(item, now);
       } catch (error) {
+        if (step === 'original') this.hold(item, original.gzip, now);
         // Recovery saves it later, maybe after that night's count, so the count is marked partial now (Neon, #428).
         this.state.failures++; this.noteError(step, error, now); this.boardLost(item.manifest.receivedAt, item);
       }

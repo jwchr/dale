@@ -19,6 +19,7 @@ import { summarizeDepartures } from './departures';
 import { HistoryJournal, historyContextKey, HISTORY_INTERVAL_MS, type HistoryStorage } from './history-journal';
 import { HistoryArchive, type HistoryBucket } from './history-archive';
 import { RawArchive, newRawArchiveState, noteRawCheckFailure, rawBudgetPausesRail, startRailBudgetRetry, type RawArchiveState, type RawCheckPoll, type RawFeed, type RawResponse } from './raw-archive';
+import { RawHeldStore, type RawHeldStorage } from './raw-held';
 import { busDvInService, checkBusPair, checkCoverage, checkFeeds, checkRiverLine, dataChecksStatus, scheduledRiverTrips, type DataCheckState, type FeedGroup } from './data-checks';
 import { riverLineTrips } from './generated/river-line-trips';
 import { filterRegionRaw, readRegionRoutes } from './region-raw';
@@ -251,14 +252,14 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
             // no bus or rail original is saved. Turned off, it still drains: interrupted saves get their
             // manifests and open hourly ledgers close, without saving anything new.
             const rawState = this.saved.rawArchive;
-            const draining = !this.rawSaving && !!rawState && (rawState.pending.length > 0 || Object.keys(rawState.ledgers).length > 0);
+            const draining = !this.rawSaving && !!rawState && (rawState.pending.length > 0 || !!rawState.stuck?.length || Object.keys(rawState.ledgers).length > 0);
             if (this.archive && env.HISTORY_ARCHIVE && (this.rawSaving || draining)) {
               this.saved.rawArchive ??= newRawArchiveState();
               this.rawArchive = new RawArchive(this.saved.rawArchive, this.archive, env.HISTORY_ARCHIVE,
                 () => ctx.storage.put('state-v1', this.saved), this.ghostBoard && {
                   save: (rows, now) => this.ghostBoard!.save(rows, now),
                   failed: receivedAt => { this.ghostBoard!.failed(receivedAt); },
-                });
+                }, new RawHeldStore(ctx.storage as RawHeldStorage, (units, now) => this.journal!.reserveRawWrites(units, now)));
             }
             if (env.HISTORY_COLLECTION === 'enabled') {
               // A halfway bus positions alarm is not the history time, so a ride starting after a restart cannot
