@@ -46,6 +46,8 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      attempt: ${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -88,7 +90,13 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          BUILD_ATTEMPT: ${{ needs.pages-build.outputs.attempt }}
         run: |
+          # "Re-run failed jobs" reuses an earlier attempt's build, whose site settings (vars) may be out of date (CodeRabbit).
+          if [[ "$BUILD_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ]]; then
+            echo "::notice::Pages deploy skipped because this build is from an earlier attempt; use Re-run all jobs to rebuild."
+            exit 0
+          fi
           # Publishes only the newest app code on main. Waiting publish jobs queue (queue: max never drops one) and run
           # one at a time, not always in order, so each checks main's tip itself; run-number checks were dropped (#434 reviews).
           main_tip=$(git ls-remote --exit-code "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git" refs/heads/main)

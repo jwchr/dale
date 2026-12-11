@@ -28,6 +28,8 @@ test('Pages serializes publishing and only deploys the newest app code on main',
   assert.equal(ci.concurrency['cancel-in-progress'], "${{ github.event_name == 'pull_request' }}");
   assert.equal(pages.needs, 'pages-build');
   assert.equal(ci.jobs['pages-build'].needs, 'test');
+  assert.equal(ci.jobs['pages-build'].outputs.attempt, '${{ github.run_attempt }}');
+  assert.equal(guard.env.BUILD_ATTEMPT, '${{ needs.pages-build.outputs.attempt }}');
   assert.equal(guard.shell, 'bash');
   assert.equal(pages.steps.indexOf(guard) + 1, pages.steps.indexOf(deploy));
   assert.equal(deploy.if, "steps.main-tip.outputs.current == 'true'");
@@ -48,8 +50,10 @@ test('Pages serializes publishing and only deploys the newest app code on main',
     'printf "%s" "$COMPARE"',
   ].join('\n'), { mode: 0o700 });
   const newer = 'b'.repeat(40);
-  for (const [tip, status, expected, compare = ''] of [
+  for (const [tip, status, expected, compare = '', built = '1', attempt = '1'] of [
     [sha, 0, 'current=true\n'],
+    // "Re-run failed jobs" keeps attempt 1's build; its site settings may be stale, so it never publishes (CodeRabbit, #434).
+    [sha, 0, '', '', '1', '2'],
     [newer, 0, '', 'src/ui/App.tsx'],
     // A docs-only push after this build starts no CI run, so this build still publishes (CodeRabbit, #434).
     [newer, 0, 'current=true\n', 'docs/HANDOFF.md\nREADME.md'],
@@ -62,7 +66,7 @@ test('Pages serializes publishing and only deploys the newest app code on main',
     writeFileSync(output, '');
     const result = spawnSync('bash', ['-eo', 'pipefail', '-c', guard.run], { env: {
       ...process.env, PATH: `${directory}/bin:${process.env.PATH}`, MAIN_TIP: tip, GITHUB_SHA: sha,
-      COMPARE: compare,
+      COMPARE: compare, BUILD_ATTEMPT: built, GITHUB_RUN_ATTEMPT: attempt,
       GITHUB_OUTPUT: output, GITHUB_SERVER_URL: 'https://example.test', GITHUB_REPOSITORY: 'owner/repo',
     } });
     assert.equal(result.status, status, `main SHA ${tip}, compare ${compare}`);
