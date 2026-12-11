@@ -88,6 +88,14 @@ test('a newer failed or cancelled run on the same commit does not stop an older 
   assert.deepEqual(out.trim().split('\n').map(Number), [100, 99, 104]);
 });
 
+test('a file renamed from app code into docs still counts as an app change', () => {
+  const guard = workflow('ci.yml').jobs.pages.steps.find(step => step.id === 'main-tip');
+  const filter = guard.run.match(/compare[^\n]*\n\s*--jq '([^']+)'/)[1];
+  const run = files => execFileSync('jq', ['-r', filter], { input: JSON.stringify({ status: 'ahead', files }), encoding: 'utf8' }).trim().split('\n');
+  assert.deepEqual(run([{ filename: 'docs/old.md', previous_filename: 'src/ui/App.tsx' }]), ['docs/old.md', 'src/ui/App.tsx']);
+  assert.deepEqual(run([{ filename: 'docs/HANDOFF.md' }]), ['docs/HANDOFF.md']);
+});
+
 test('an omitted Worker dispatch mode selects read-only qualification', () => {
   const worker = workflow('live-worker.yml');
   // Psych uses YAML 1.1 and interprets the unquoted "on" key as true.

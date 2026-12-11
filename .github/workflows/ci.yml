@@ -113,7 +113,7 @@ jobs:
           fi
           # Newer docs-only commits start no CI run of their own (paths-ignore above), so they must not strand this build.
           changed=$(gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...$tip" \
-            --jq 'if .status == "ahead" and (.files | length) < 300 then .files[].filename else "::not-docs-only::" end')
+            --jq 'if .status == "ahead" and (.files | length) < 300 then (.files[] | .filename, (.previous_filename // empty)) else "::not-docs-only::" end')
           if ! grep -qvE '^$|^docs/|\.md$' <<< "$changed"; then
             echo 'current=true' >> "$GITHUB_OUTPUT"
           else
