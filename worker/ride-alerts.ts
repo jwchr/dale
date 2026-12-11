@@ -348,11 +348,13 @@ export class RideAlerts {
   activeCount() { return this.store.count('active'); }
 
   async handle(request: Request, env: RideEnv): Promise<Response> {
-    const url = new URL(request.url), now = this.clock();
+    const url = new URL(request.url);
     const body = request.method === 'POST' ? await readBody(request) : undefined;
     if (body === 'size') return json({ v: 1, error: 'size' }, 413);
     if (body === 'invalid') return json({ v: 1, error: 'invalid' }, 400);
     const vapid = await loadVapid(env.VAPID_PRIVATE_KEY), available = !!vapid && validCodeHash(env.HOUSEHOLD_CODE_HASH);
+    // Read the clock only after the upload is in, so a slow upload cannot date a new ride in the past (CodeRabbit).
+    const now = this.clock();
     if (url.pathname === '/v1/ride-alerts/config' && request.method === 'GET') return json(available ? { v: 1, available: true, publicKey: vapid!.publicKey } : { v: 1, available: false });
     if (!available) return json({ v: 1, available: false }, 503);
     if (request.method !== 'GET') this.purge(now);

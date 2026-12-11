@@ -242,6 +242,22 @@ describe('live feed retention after a failed poll (#282)', () => {
 });
 
 describe('ride alert routes', () => {
+  it('dates a new ride after its upload arrives, so a slow upload cannot expire it before activation', async () => {
+    const h = await harness();
+    const text = new TextEncoder().encode(JSON.stringify({ v: 1, code: CODE, endpoint: 'https://fcm.googleapis.com/fcm/send/synthetic-ride', trip: 'T1', date: '20261104',
+      vehicle: 'bus-A', board: 0, alight: 5, lang: 'en' }));
+    let sent = 0;
+    const body = new ReadableStream<Uint8Array>({ pull(c) {
+      if (sent === 0) { c.enqueue(text.slice(0, 10)); sent = 1; return; }
+      h.advance(121_000); // the rest of the upload arrives after more than the 2-minute pending window
+      c.enqueue(text.slice(10)); c.close();
+    } });
+    const made = await h.api('/v1/ride-alerts', { method: 'POST', body, duplex: 'half',
+      headers: { origin: ORIGIN, 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.7' } } as RequestInit);
+    expect(made.status).toBe(201);
+    const { id } = await made.json() as { id: string };
+    expect((await h.post(`/v1/ride-alerts/${id}/activate`, {})).status).toBe(200);
+  });
   it('serves the derived public key, and answers "not available" when either secret is missing or malformed', async () => {
     const h = await harness();
     expect(await (await h.api('/v1/ride-alerts/config')).json()).toEqual({ v: 1, available: true, publicKey: h.keys.publicKey });
