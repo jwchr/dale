@@ -341,3 +341,42 @@ it('carries the legacy reservation into the small budget row without rewriting j
   replacement.complete(attempt, feed(), NOW);
   expect(replacement.status(NOW)).toMatchObject({ reservedWrites: 41_025, observations: 1, batches: 1 });
 });
+
+describe('budget row after a rollback to an older Worker and a redeploy (Neon, #437)', () => {
+  const today = new Date(NOW).toISOString().slice(0, 10);
+  // An older Worker knows only the meta record: simulate what it wrote while the new row sat untouched.
+  const olderWorkerWrites = (h: ReturnType<typeof harness>, change: Record<string, unknown>) => {
+    const meta = JSON.parse(String(h.db.prepare('SELECT body FROM dale_history_meta').get()!.body));
+    h.db.prepare('UPDATE dale_history_meta SET body=?').run(JSON.stringify({ ...meta, ...change }));
+  };
+  const row = (h: ReturnType<typeof harness>) => h.db.prepare('SELECT enabled, day, reserved FROM dale_history_budget').get();
+
+  it('keeps the larger count on the same day', () => {
+    const h = harness(); h.journal.setEnabled(true, NOW);
+    expect(h.journal.reserveStorageWrites(100, NOW)).toBe(true);
+    const before = Number(row(h)!.reserved);
+    olderWorkerWrites(h, { reservedWrites: before + 5_000 });
+    const redeployed = new HistoryJournal(h.storage, ds, ds.meta.feedVersion);
+    expect(row(h)).toMatchObject({ day: today, reserved: before + 5_000 });
+    expect(redeployed.storageWritesRemaining(NOW)).toBe(1_000_000 - before - 5_000);
+  });
+
+  it('honors a stop made by the older Worker', () => {
+    const h = harness(); h.journal.setEnabled(true, NOW);
+    olderWorkerWrites(h, { enabled: false });
+    const redeployed = new HistoryJournal(h.storage, ds, ds.meta.feedVersion);
+    expect(row(h)).toMatchObject({ enabled: 0 });
+    expect(redeployed.reserveStorageWrites(1, NOW)).toBe(false);
+  });
+
+  it('takes a newer day from meta and keeps the row when meta is older', () => {
+    const h = harness(); h.journal.setEnabled(true, NOW);
+    h.journal.reserveStorageWrites(10, NOW);
+    olderWorkerWrites(h, { budgetDay: '2099-01-01', reservedWrites: 7 });
+    new HistoryJournal(h.storage, ds, ds.meta.feedVersion);
+    expect(row(h)).toMatchObject({ day: '2099-01-01', reserved: 7 });
+    olderWorkerWrites(h, { budgetDay: '2000-01-01', reservedWrites: 999_999 });
+    new HistoryJournal(h.storage, ds, ds.meta.feedVersion);
+    expect(row(h)).toMatchObject({ day: '2099-01-01', reserved: 7 });
+  });
+});

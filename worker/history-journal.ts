@@ -84,6 +84,21 @@ export class HistoryJournal {
     storage.sql.exec('CREATE INDEX IF NOT EXISTS dale_history_archived ON dale_history_batches(attempt) WHERE archive_receipt IS NOT NULL');
     storage.sql.exec('CREATE TABLE IF NOT EXISTS dale_history_schedules (feed_version TEXT NOT NULL, part INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY(feed_version,part)) WITHOUT ROWID');
     storage.sql.exec("CREATE INDEX IF NOT EXISTS dale_history_cold_contexts ON dale_history_schedules(feed_version) WHERE part=-1 AND json_extract(body,'$.archiveReceipt.manifestKey') IS NOT NULL AND json_extract(body,'$.localRemoved') IS NULL");
+    this.reconcileBudget();
+  }
+  /** An older Worker writes only the meta record. After a rollback and redeploy the budget row can be stale, so it is
+   * reconciled once when the journal opens: on/off always comes from meta, a newer UTC day wins, and on the same day
+   * the larger count is kept. Meta is rewritten on every attempt, so it lags the row by at most one interval (Neon, #437). */
+  private reconcileBudget() {
+    const row = this.readBudgetRow(), body = this.storage.sql.exec('SELECT body FROM dale_history_meta WHERE id=1').toArray()[0]?.body;
+    if (!row || body === undefined) return;
+    const meta = JSON.parse(String(body)) as Partial<JournalState>;
+    if (typeof meta.enabled !== 'boolean' || typeof meta.budgetDay !== 'string'
+      || !Number.isSafeInteger(meta.reservedWrites) || meta.reservedWrites! < 0) return;
+    const next: WriteBudget = meta.budgetDay > row.budgetDay ? { enabled: meta.enabled, budgetDay: meta.budgetDay, reservedWrites: meta.reservedWrites! }
+      : meta.budgetDay < row.budgetDay ? { ...row, enabled: meta.enabled }
+      : { enabled: meta.enabled, budgetDay: row.budgetDay, reservedWrites: Math.max(row.reservedWrites, meta.reservedWrites!) };
+    if (next.enabled !== row.enabled || next.budgetDay !== row.budgetDay || next.reservedWrites !== row.reservedWrites) this.writeBudget(next);
   }
   private readMeta(now: number): JournalState {
     const row = this.storage.sql.exec('SELECT body FROM dale_history_meta WHERE id=1').toArray()[0];
