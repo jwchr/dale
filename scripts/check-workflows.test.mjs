@@ -19,7 +19,7 @@ function fixture(t) {
   return directory;
 }
 
-test('Pages serializes publishing and only deploys the latest run at the current main SHA', t => {
+test('Pages serializes publishing and only deploys the newest app code on main', t => {
   const ci = workflow('ci.yml');
   const pages = ci.jobs.pages;
   const deploy = pages.steps.find(step => step.id === 'deploy');
@@ -43,49 +43,31 @@ test('Pages serializes publishing and only deploys the latest run at the current
   ].join('\n'), { mode: 0o700 });
   writeFileSync(join(directory, 'bin', 'gh'), [
     '#!/bin/sh',
-    'case "$*" in "api repos/owner/repo/compare/$GITHUB_SHA...$MAIN_TIP --jq "*) printf "%s" "$COMPARE"; exit 0 ;; esac',
-    'case "$*" in "api --method GET --paginate repos/owner/repo/actions/workflows/ci.yml/runs -f branch=main -f head_sha=$GITHUB_SHA "*) ;; *) exit 99 ;; esac',
-    '[ "$RUN_NUMBERS" != "unavailable" ] || exit 3',
-    'printf "%s\\n" "$RUN_NUMBERS"',
+    'case "$*" in "api repos/owner/repo/compare/$GITHUB_SHA...$MAIN_TIP --jq "*) ;; *) exit 99 ;; esac',
+    '[ "$COMPARE" != "unavailable" ] || exit 3',
+    'printf "%s" "$COMPARE"',
   ].join('\n'), { mode: 0o700 });
   const newer = 'b'.repeat(40);
-  for (const [tip, runs, status, expected, compare = ''] of [
-    [sha, '40\n42\n41', 0, 'current=true\n'],
-    [sha, '43\n42', 0, ''],
-    [newer, '42', 0, '', 'src/ui/App.tsx'],
+  for (const [tip, status, expected, compare = ''] of [
+    [sha, 0, 'current=true\n'],
+    [newer, 0, '', 'src/ui/App.tsx'],
     // A docs-only push after this build starts no CI run, so this build still publishes (CodeRabbit, #434).
-    [newer, '42', 0, 'current=true\n', 'docs/HANDOFF.md\nREADME.md'],
-    [newer, '42', 0, 'current=true\n', ''],
-    [newer, '42', 0, '', 'docs/HANDOFF.md\nworker/service.ts'],
-    [newer, '42', 0, '', '::not-docs-only::'],
-    ['', '42', 2, ''],
-    [sha, 'unavailable', 3, ''],
-    [sha, '', 1, ''],
+    [newer, 0, 'current=true\n', 'docs/HANDOFF.md\nREADME.md'],
+    [newer, 0, 'current=true\n', ''],
+    [newer, 0, '', 'docs/HANDOFF.md\nworker/service.ts'],
+    [newer, 0, '', '::not-docs-only::'],
+    ['', 2, ''],
+    [newer, 3, '', 'unavailable'],
   ]) {
     writeFileSync(output, '');
     const result = spawnSync('bash', ['-eo', 'pipefail', '-c', guard.run], { env: {
       ...process.env, PATH: `${directory}/bin:${process.env.PATH}`, MAIN_TIP: tip, GITHUB_SHA: sha,
-      RUN_NUMBERS: runs, GITHUB_RUN_NUMBER: '42', COMPARE: compare,
+      COMPARE: compare,
       GITHUB_OUTPUT: output, GITHUB_SERVER_URL: 'https://example.test', GITHUB_REPOSITORY: 'owner/repo',
     } });
-    assert.equal(result.status, status, `main SHA ${tip}, CI runs ${runs}`);
+    assert.equal(result.status, status, `main SHA ${tip}, compare ${compare}`);
     assert.equal(readFileSync(output, 'utf8'), expected);
   }
-});
-
-test('a newer failed or cancelled run on the same commit does not stop an older successful build from publishing', () => {
-  const guard = workflow('ci.yml').jobs.pages.steps.find(step => step.id === 'main-tip');
-  const filter = guard.run.match(/--jq '([^']+)'/)[1];
-  const runs = { workflow_runs: [
-    { run_number: 100, event: 'push', conclusion: null },
-    { run_number: 101, event: 'workflow_dispatch', conclusion: 'failure' },
-    { run_number: 102, event: 'workflow_dispatch', conclusion: 'cancelled' },
-    { run_number: 103, event: 'pull_request', conclusion: null },
-    { run_number: 99, event: 'push', conclusion: 'success' },
-    { run_number: 104, event: 'workflow_dispatch', conclusion: null },
-  ] };
-  const out = execFileSync('jq', ['-r', filter], { input: JSON.stringify(runs), encoding: 'utf8' });
-  assert.deepEqual(out.trim().split('\n').map(Number), [100, 99, 104]);
 });
 
 test('a file renamed from app code into docs still counts as an app change', () => {

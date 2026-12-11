@@ -75,7 +75,6 @@ jobs:
     # Let deploy-pages reach its own 10-minute timeout and cancel the deployment first.
     timeout-minutes: 12
     permissions:
-      actions: read
       contents: read
       pages: write
       id-token: write
@@ -90,21 +89,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # Manual runs can rebuild the same SHA with different Pages variables.
-          # A newer run that failed or was cancelled never publishes, so it must not stop this one (Neon, #434).
-          latest_run=$(gh api --method GET --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
-            -f branch=main -f head_sha="$GITHUB_SHA" -F per_page=100 \
-            --jq '.workflow_runs[] | select((.event == "push" or .event == "workflow_dispatch") and (.conclusion == null or .conclusion == "success")) | .run_number' \
-            | sort -nr | sed -n '1p')
-          if [[ ! "$latest_run" =~ ^[0-9]+$ || "$latest_run" -lt "$GITHUB_RUN_NUMBER" ]]; then
-            echo "::error::Could not verify the latest CI run for commit $GITHUB_SHA."
-            exit 1
-          fi
-          if [[ "$latest_run" != "$GITHUB_RUN_NUMBER" ]]; then
-            echo "::notice::Pages deploy skipped because CI run $latest_run superseded this build."
-            exit 0
-          fi
-
+          # Publishes only the newest app code on main. Runs on the same commit publish one at a time in order
+          # (concurrency above); comparing run numbers was dropped after it kept missing edge cases (#434 reviews).
           main_tip=$(git ls-remote --exit-code "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git" refs/heads/main)
           tip="${main_tip%%$'\t'*}"
           if [[ "$tip" == "$GITHUB_SHA" ]]; then
