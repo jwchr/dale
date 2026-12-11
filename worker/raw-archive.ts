@@ -182,7 +182,8 @@ export class RawArchive {
     try {
       const result = this.durable?.save(key, gzip, manifest.gzipSHA256, now);
       if (result === 'saved') return;
-      if (result === 'limit') { this.noteError('hold', new Error('raw-heldlimit'), now); return; }
+      // A full SQLite hold or database still leaves the smaller memory hold as a last chance before the next poll (Neon).
+      if (result === 'limit') this.noteError('hold', new Error('raw-heldlimit'), now);
       if (result === 'budget') this.noteError('hold', new Error('raw-heldbudget'), now);
     } catch (error) { this.noteError('hold', error, now); }
     if (this.held.has(key) || this.heldBytes + gzip.byteLength > HELD_MAX_BYTES) return;

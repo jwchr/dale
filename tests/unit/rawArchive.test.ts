@@ -147,6 +147,19 @@ describe('raw archive durability', () => {
     expect(h.raw.status()).toMatchObject({ pending: 0, missing: 1, heldSaved: 1 });
   });
 
+  it.each(['held cap', 'database headroom'])('A3b keeps a failed upload in memory when the SQLite hold is full at the %s', async limit => {
+    const h = await harness(); h.fail('.pb.gz');
+    if (limit === 'held cap') {
+      const exec = h.storage.sql.exec.bind(h.storage.sql);
+      vi.spyOn(h.storage.sql, 'exec').mockImplementation((query, ...bindings) => query.includes('SUM(length(gzip))')
+        ? { toArray: () => [{ bytes: DURABLE_HELD_MAX_BYTES }] } : exec(query, ...bindings));
+    } else vi.spyOn(h.storage.sql, 'databaseSize', 'get').mockReturnValue(DATABASE_HEADROOM_BYTES - 1);
+    await h.raw.capture([input()], NOW, []);
+    expect(h.raw.status()).toMatchObject({ pending: 1, heldNow: 1, missing: 0 });
+    h.fail(''); await h.raw.capture([], NOW + 30_000, []);
+    expect(h.raw.status()).toMatchObject({ pending: 0, heldNow: 0, missing: 0 });
+  });
+
   it('A4 keeps a failed upload in memory when its chunk write reservation is refused', async () => {
     const h = await harness(), reserve = h.journal.reserveRawWrites.bind(h.journal);
     const budget = vi.spyOn(h.journal, 'reserveRawWrites').mockImplementation((units, now) => units === 4 ? false : reserve(units, now));
