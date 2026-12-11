@@ -89,8 +89,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # Publishes only the newest app code on main. Runs on the same commit publish one at a time in order
-          # (concurrency above); comparing run numbers was dropped after it kept missing edge cases (#434 reviews).
+          # Publishes only the newest app code on main. Waiting publish jobs queue (queue: max never drops one) and run
+          # one at a time, not always in order, so each checks main's tip itself; run-number checks were dropped (#434 reviews).
           main_tip=$(git ls-remote --exit-code "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git" refs/heads/main)
           tip="${main_tip%%$'\t'*}"
           if [[ "$tip" == "$GITHUB_SHA" ]]; then
