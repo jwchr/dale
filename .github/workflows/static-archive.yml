@@ -22,7 +22,22 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
+      - name: Prepare the Wrangler-only dependency manifest
+        shell: bash
+        run: |
+          deps="$RUNNER_TEMP/dale-static-archive"
+          mkdir "$deps"
+          cp package-lock.json "$deps/"
+          node -e '
+            const {name, version, packages} = require("./package-lock.json");
+            require("node:fs").writeFileSync(process.argv[1], JSON.stringify({
+              name, version, private: true, dependencies: {wrangler: packages[""].devDependencies.wrangler},
+            }));
+          ' "$deps/package.json"
+          ln -s "$deps/node_modules" node_modules
+      - name: Install locked Wrangler dependencies
+        working-directory: ${{ runner.temp }}/dale-static-archive
+        run: npm ci --no-audit --no-fund
       - name: Save distinct bus, rail and partner timetable originals privately
         run: node scripts/archive-static-gtfs.mjs
         env:

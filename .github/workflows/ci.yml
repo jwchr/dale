@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:
@@ -30,16 +30,17 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - run: node --test scripts/check-workflows.test.mjs
       - run: npm ci
       - run: npm run check
       - run: npm test
       - run: npm run worker:check
       - run: npm run build:test
-      - run: npx playwright install --with-deps chromium
+      - run: npx playwright install --with-deps --only-shell chromium
       - run: npm run test:e2e
   # Build and deploy are separate jobs. On Dec 2, 2026 four main runs failed because deploy-pages, in the same job, asked
   # GitHub for the artifact under a second after upload and got "Found 0 artifact(s)". A separate job starts later, and
-  # rerunning only a failed deploy job reuses the one artifact instead of uploading a second copy.
+  # the latest run at the tip of main can retry a failed deploy with its original artifact.
   pages-build:
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     needs: test
@@ -66,9 +67,15 @@ jobs:
           path: dist
   pages:
     needs: pages-build
+    concurrency:
+      group: dale-pages-main
+      cancel-in-progress: false
+      queue: max
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # Let deploy-pages reach its own 10-minute timeout and cancel the deployment first.
+    timeout-minutes: 12
     permissions:
+      actions: read
       contents: read
       pages: write
       id-token: write
@@ -77,5 +84,32 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - name: Verify the artifact is current for main
+        id: main-tip
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Manual runs can rebuild the same SHA with different Pages variables.
+          latest_run=$(gh api --method GET --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
+            -f branch=main -f head_sha="$GITHUB_SHA" -F per_page=100 \
+            --jq '.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch") | .run_number' \
+            | sort -nr | sed -n '1p')
+          if [[ ! "$latest_run" =~ ^[0-9]+$ || "$latest_run" -lt "$GITHUB_RUN_NUMBER" ]]; then
+            echo "::error::Could not verify the latest CI run for commit $GITHUB_SHA."
+            exit 1
+          fi
+          if [[ "$latest_run" != "$GITHUB_RUN_NUMBER" ]]; then
+            echo "::notice::Pages deploy skipped because CI run $latest_run superseded this build."
+            exit 0
+          fi
+
+          main_tip=$(git ls-remote --exit-code "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git" refs/heads/main)
+          if [[ "${main_tip%%$'\t'*}" == "$GITHUB_SHA" ]]; then
+            echo 'current=true' >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Pages deploy skipped because commit $GITHUB_SHA is no longer the tip of main."
+          fi
       - id: deploy
+        if: steps.main-tip.outputs.current == 'true'
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
