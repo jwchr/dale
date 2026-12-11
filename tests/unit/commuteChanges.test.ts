@@ -175,6 +175,19 @@ describe('notice lifetime and atomic persistence', () => {
     const again = createCommuteChangeStore(persistence);
     expect((await again.advance(ds, [favorite], NOW))!.state.notices).toEqual([]);
   });
+  it('keeps a dismissed notice hidden when the next dismissal read fails', async () => {
+    let raw: unknown;
+    const persistence = { ...dismissalStorage(), read: async () => structuredClone(raw), write: async (state: unknown) => { raw = structuredClone(state); } };
+    const store = createCommuteChangeStore(persistence);
+    await store.advance(old(), [favorite], NOW);
+    const ds = newer(); retime(ds);
+    const id = (await store.advance(ds, [favorite], NOW))!.state.notices[0]!.id;
+    await store.dismiss(id);
+    persistence.readDismissals.mockRejectedValueOnce(new Error('storage unavailable'));
+    const after = (await store.advance(ds, [favorite], NOW))!;
+    expect(after.durable).toBe(false);
+    expect(after.state.notices).toEqual([]);
+  });
   it('dismisses in two tabs without reading or rewriting the saved baseline', async () => {
     let raw: unknown;
     const persistence = {

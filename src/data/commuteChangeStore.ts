@@ -43,6 +43,8 @@ export interface SavedCommuteChanges { state: CommuteChangeState; durable: boole
 /** The baseline and generated notices advance together. Dismissals use a small record under the same lock. */
 export function createCommuteChangeStore(persistence: Persistence, exclusive: <T>(job: () => Promise<T>) => Promise<T> = job => job(), currentFavorites?: () => Favorite[] | undefined, initiallyDurable = true) {
   let state: CommuteChangeState | undefined, loaded = false, durable = initiallyDurable;
+  // Last dismissals this tab knows of, used when a later read fails so a reloaded baseline cannot bring them back.
+  let known = new Set<string>();
   let tail: Promise<unknown> = Promise.resolve();
   const run = (body: () => Promise<SavedCommuteChanges | undefined>) => {
     const job = tail.then(async () => {
@@ -64,12 +66,12 @@ export function createCommuteChangeStore(persistence: Persistence, exclusive: <T
     if (!loaded || (durable && refreshBaseline)) {
       try { state = parseCommuteChangeState(await persistence.read()) ?? state; } catch { durable = false; }
     }
-    let dismissed = new Set<string>();
+    let dismissed = new Set(known);
     if (durable || !loaded) {
       try {
         const raw = await persistence.readDismissals();
         if (raw !== undefined && !texts(raw)) throw Error('Invalid saved commute dismissals');
-        dismissed = new Set(raw);
+        dismissed = known = new Set(raw);
       } catch { durable = false; }
     }
     loaded = true;
@@ -101,6 +103,7 @@ export function createCommuteChangeStore(persistence: Persistence, exclusive: <T
       if (!state) return undefined;
       if (state.notices.some(n => n.id === id)) {
         state = { ...state, notices: state.notices.filter(n => n.id !== id) };
+        known.add(id);
         if (durable) try {
           dismissed.add(id);
           await persistence.writeDismissals([...dismissed]);
