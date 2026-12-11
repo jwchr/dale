@@ -43,14 +43,21 @@ test('Pages serializes publishing and only deploys the latest run at the current
   ].join('\n'), { mode: 0o700 });
   writeFileSync(join(directory, 'bin', 'gh'), [
     '#!/bin/sh',
+    'case "$*" in "api repos/owner/repo/compare/$GITHUB_SHA...$MAIN_TIP --jq "*) printf "%s" "$COMPARE"; exit 0 ;; esac',
     'case "$*" in "api --method GET --paginate repos/owner/repo/actions/workflows/ci.yml/runs -f branch=main -f head_sha=$GITHUB_SHA "*) ;; *) exit 99 ;; esac',
     '[ "$RUN_NUMBERS" != "unavailable" ] || exit 3',
     'printf "%s\\n" "$RUN_NUMBERS"',
   ].join('\n'), { mode: 0o700 });
-  for (const [tip, runs, status, expected] of [
+  const newer = 'b'.repeat(40);
+  for (const [tip, runs, status, expected, compare = ''] of [
     [sha, '40\n42\n41', 0, 'current=true\n'],
     [sha, '43\n42', 0, ''],
-    ['b'.repeat(40), '42', 0, ''],
+    [newer, '42', 0, '', 'src/ui/App.tsx'],
+    // A docs-only push after this build starts no CI run, so this build still publishes (CodeRabbit, #434).
+    [newer, '42', 0, 'current=true\n', 'docs/HANDOFF.md\nREADME.md'],
+    [newer, '42', 0, 'current=true\n', ''],
+    [newer, '42', 0, '', 'docs/HANDOFF.md\nworker/service.ts'],
+    [newer, '42', 0, '', '::not-docs-only::'],
     ['', '42', 2, ''],
     [sha, 'unavailable', 3, ''],
     [sha, '', 1, ''],
@@ -58,7 +65,7 @@ test('Pages serializes publishing and only deploys the latest run at the current
     writeFileSync(output, '');
     const result = spawnSync('bash', ['-eo', 'pipefail', '-c', guard.run], { env: {
       ...process.env, PATH: `${directory}/bin:${process.env.PATH}`, MAIN_TIP: tip, GITHUB_SHA: sha,
-      RUN_NUMBERS: runs, GITHUB_RUN_NUMBER: '42',
+      RUN_NUMBERS: runs, GITHUB_RUN_NUMBER: '42', COMPARE: compare,
       GITHUB_OUTPUT: output, GITHUB_SERVER_URL: 'https://example.test', GITHUB_REPOSITORY: 'owner/repo',
     } });
     assert.equal(result.status, status, `main SHA ${tip}, CI runs ${runs}`);
