@@ -49,9 +49,9 @@ export function parseCollection(body: unknown): CollectionStats | null {
 
 /** Human size, decimal units like the Cloudflare dashboard. */
 export function formatBytes(bytes: number): string {
-  if (bytes >= 1e12) return `${(bytes / 1e12).toFixed(1)} TB`;
-  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`;
-  if (bytes >= 1e6) return `${Math.round(bytes / 1e6)} MB`;
+  if (bytes >= 999_950_000_000) return `${(bytes / 1e12).toFixed(1)} TB`;
+  if (bytes >= 999_500_000) return `${(bytes / 1e9).toFixed(1)} GB`;
+  if (bytes >= 999_500) return `${Math.round(bytes / 1e6)} MB`;
   if (bytes === 0) return '0 KB';
   return `${Math.max(1, Math.round(bytes / 1e3))} KB`;
 }

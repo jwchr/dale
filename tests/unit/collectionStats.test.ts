@@ -54,6 +54,11 @@ describe('parseCollection', () => {
 
 describe('sizes and pace', () => {
   it('formats decimal sizes', () => {
+    expect(formatBytes(999_499)).toBe('999 KB');
+    expect(formatBytes(999_500)).toBe('1 MB');
+    expect(formatBytes(999_499_999)).toBe('999 MB');
+    expect(formatBytes(999_500_000)).toBe('1.0 GB');
+    expect(formatBytes(999_950_000_000)).toBe('1.0 TB');
     expect(formatBytes(18_500_000_000)).toBe('18.5 GB');
     expect(formatBytes(2_400_000)).toBe('2 MB');
     expect(formatBytes(10)).toBe('1 KB');

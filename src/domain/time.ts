@@ -129,3 +129,18 @@ export function parseGtfsTime(s: string): number {
   if (!Number.isSafeInteger(seconds)) throw new Error('Invalid GTFS time');
   return seconds;
 }
+
+export type WeekdayType = 'weekday' | 'saturday' | 'sunday';
+
+export function weekdayType(date: string): WeekdayType {
+  const day = weekdayIndex(date);
+  return day === 5 ? 'saturday' : day === 6 ? 'sunday' : 'weekday';
+}
+
+/** Valid compact schedule date, with the same year range as the GTFS date parser. */
+export function validServiceDate(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{8}$/.test(value)) return false;
+  const [year, month, day] = parseYmd(value);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}

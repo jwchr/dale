@@ -1,6 +1,4 @@
-import { NyNow } from './NyNow';
-import { DataUsage } from './DataUsage';
-import { Stats } from './Stats';
+import { byId } from '../domain/datasetIndex';
 import { routeNumber, routeLabel, routeHeadsign, isTurnpikeExpress } from '../domain/routeDisplay';
 import { BilingualButtons, ButtonLabel } from './BilingualButtons';
 import { HomePhotoProvider, HomePhotoSettings } from './HomePhoto';
@@ -19,7 +17,7 @@ import { DepartureTimes } from './DepartureTimes';
 import { versionPill } from './versionPill';
 import { ARRIVAL_KEY, observedDestinationArrival, readLastArrival, saveLastArrival } from '../domain/destinationArrival';
 import { ArrivalResult } from './DestinationArrival';
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import { lazy, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { demoDataset, demoUsualGates } from '../data/demo';
 import { parseDataset } from '../domain/dataset';
 import { checkDirection, destinationsFrom, hasStopLocations, searchStops } from '../domain/direction';
@@ -32,9 +30,9 @@ import { gateFor, type GateAnswer, type GatePosting } from '../domain/gate';
 import { isNjtHoliday } from '../domain/holidays';
 import { createBusSession, reduceBusSession, terminalIndicesFor, type BusSession, type BusSessionEvent } from '../domain/busLock';
 import { forgetLock, loadLock, saveLock, type SavedLock } from '../domain/lockStore';
-import { clearHistory, pruneHistory, recordSession, summarize, type PastReport } from '../domain/reportHistory';
-import { departuresOn, nextDepartures, tripArrivalAt, tripStopTimes } from '../domain/schedule';
-import { addDays, clockChangeBetween, formatTime12, localYmd, weekdayIndex, zonedWallTime } from '../domain/time';
+import { clearHistory, historyDayType, pruneHistory, recordSession, summarize, type PastReport } from '../domain/reportHistory';
+import { cacheDepartureLists, departuresOn, nextDepartures, tripArrivalAt, tripStopTimes } from '../domain/schedule';
+import { addDays, clockChangeBetween, formatTime12, localYmd, weekdayIndex, weekdayType, zonedWallTime } from '../domain/time';
 import type { Dataset, Departure, Stop } from '../domain/types';
 import type { RescueOption } from '../domain/rescue';
 import { displayStopName, nyTerminalName, strings, type Lang, type Strings } from './i18n';
@@ -61,9 +59,9 @@ import { busCheckStrings } from './busCheckStrings';
 import { EarlierBuses, EarlierBusList, type EarlierSelection } from './EarlierBuses';
 import { FollowBus, FollowStops, type FollowOrigin } from './FollowBus';
 import type { EarlierBus } from '../domain/earlierBuses';
-import { liveApiUrl } from '../domain/liveBus';
+import { liveApiUrl, type LiveBusSnapshot } from '../domain/liveBus';
 import { loadLiveSchedule } from '../data/liveSchedule';
-import { useLiveBus } from './useLiveBus';
+import { useLiveBus, type LiveRequestState } from './useLiveBus';
 import { LiveBusStatus } from './LiveBusStatus';
 import { MyBusFallback } from './MyBusFallback';
 import { useLiveGates } from './useLiveGates';
@@ -71,10 +69,17 @@ import { useLiveDepartures } from './useLiveDepartures';
 import { departureEvidence, departureKey, requestFor, type DepartureEvidence } from '../domain/liveDepartures';
 import { upcomingCandidates, selectUpcoming, type UpcomingSet } from '../domain/upcoming';
 import { LastReturnCard } from './LastReturnCard';
+import { GateSource } from './GateSource';
+import { LazyScreen } from './LazyScreen';
+// Get me to New York stays in the main bundle: the offline cache saves only files the page names, and it must open offline.
+import { NyNow } from './NyNow';
 import { GateGuide } from './GateGuide';
 import { PastReports } from './PastReports';
 import { LockedAlertsSetting } from './LockedAlertsSetting';
 import { useLockedRideAlerts } from './lockedRideAlerts';
+
+const DataUsage = lazy(() => import('./DataUsage').then(({ DataUsage }) => ({ default: DataUsage })));
+const Stats = lazy(() => import('./Stats').then(({ Stats }) => ({ default: Stats })));
 
 type Theme = 'system' | 'light' | 'dark';
 interface Settings { lang: Lang; theme: Theme; count: 3 | 5; skin: Skin; liveMotion: boolean; bilingualButtons: boolean; rotateSlogans: boolean }
@@ -340,6 +345,7 @@ function LoadScreen({ status, onRetry, guide, onGuide, onBack, journey }: {
 }
 
 function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fromCache?: boolean | undefined; savedAt?: number | undefined; checkedAt?: number; journey: JourneyModel }) {
+  cacheDepartureLists(ds);
   const tz = ds.meta.timezone;
   const [activeLock, setActiveLock] = useState<ActiveLock | undefined>();
   const [demoAdvanceMs, setDemoAdvanceMs] = useState(0);
@@ -642,7 +648,7 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
         {followOnScreen && followProps && <FollowBus {...followProps} onEvent={lockEvent} onUnlock={() => { unlock(); back(); }} />}
         {departureScreen && (
           <DepartureDetail key={`${departureScreen.dep.tripInstanceId}/${departureScreen.dep.stopIndex}`} ctx={ctx} dep={departureScreen.dep} leg={departureScreen.leg} pastReports={pastReports}
-            busSession={lockOnScreen ? activeLock?.session : undefined} anotherLock={!!activeLock && !lockOnScreen}
+            busSession={lockOnScreen ? activeLock?.session : undefined} lockedLive={lockOnScreen ? liveBus : undefined} anotherLock={!!activeLock && !lockOnScreen}
             followControls={lockOnScreen && followProps && ['waiting', 'passed'].includes(followProps.session.phase) ? <>
               {followProps.session.phase === 'passed' && <FollowStops {...followProps} />}
               <button type="button" className="chase-follow" onClick={justFollow}><ButtonLabel translate={other => other.earlierBuses.justFollow}>{t.earlierBuses.justFollow}</ButtonLabel></button>
@@ -1534,22 +1540,18 @@ function Timetable({ ctx, leg, title, date: chosen, onDate, onDeparture }: { ctx
 
 /** The Port Authority gate answer for a departure boarding there (same answer on home and the trip screen); undefined elsewhere. */
 function departureGate(ds: Dataset, dep: Departure, postings: GatePosting[]): GateAnswer | undefined {
-  const boardStop = ds.stops.find((s) => s.id === dep.pattern.stopIds[dep.stopIndex]);
+  const { stops, trips } = byId(ds);
+  const boardStop = stops.get(dep.pattern.stopIds[dep.stopIndex] ?? '');
   if (boardStop?.terminal !== 'PABT') return undefined;
-  // Usual-gate windows use service-day minutes (a 24:00 trip is 1440, not 0) and the service date's day type.
-  const localMin = Math.round((ds.trips.find((x) => x.id === dep.tripId)?.times[dep.stopIndex] ?? 0) / 60);
-  const wd = weekdayIndex(dep.serviceDate);
-  return gateFor(dep.tripInstanceId, dep.pattern.id, localMin, wd === 5 ? 'saturday' : wd === 6 ? 'sunday' : 'weekday', ds.meta.demo ? [] : postings, ds.meta.demo ? demoUsualGates : [], ds.publishedGates, dep.pattern.variant, dep.stopIndex);
+  const serviceMinute = Math.round((trips.get(dep.tripId)?.times[dep.stopIndex] ?? 0) / 60);
+  return gateFor(dep.tripInstanceId, dep.pattern.id, serviceMinute, weekdayType(dep.serviceDate), ds.meta.demo ? [] : postings, ds.meta.demo ? demoUsualGates : [], ds.publishedGates, dep.pattern.variant, dep.stopIndex);
 }
 
 /** Source and receipt age of a posted gate, with the latency notice past one minute. */
-const gateSource = (t: Strings, ageMs = 0) => `NJ Transit · ${t.gateReceiptAge(ageMs)}${ageMs > 60_000 ? ` · ${t.gateLatencyNotice}` : ''}`;
-/** The same source line for screens: "NJ Transit" and the age never split across lines. */
-const GateSource = ({ t, ageMs = 0 }: { t: Strings; ageMs?: number }) =>
-  <><span className="nowrap">NJ Transit</span> · <span className="nowrap">{t.gateReceiptAge(ageMs)}</span>{ageMs > 60_000 && <> · {t.gateLatencyNotice}</>}</>;
+const gateSource = (t: Strings, ageMs = 0) => `NJ Transit · ${t.gateReceiptAge(ageMs)}${ageMs >= 60_000 ? ` · ${t.gateLatencyNotice}` : ''}`;
 /** Departure-row gate: a posted gate stands out, with its source and age on a quieter line under it. */
 const GateText = ({ t, g }: { t: Strings; g: GateAnswer }) => g.status === 'posted'
-  ? <><span className="gate-posted">{t.gatePosted(g.gate, g.door)}</span><span className="gate-row-source"><GateSource t={t} ageMs={g.ageMs} /></span></>
+  ? <><span className="gate-posted">{t.gatePosted(g.gate, g.door)}</span><span className="gate-row-source"><GateSource t={t} ageMs={g.ageMs} measuredAt={g.ageMeasuredAt} /></span></>
   : <>{gateLine(t, g)}</>;
 /**
  * Every gate surface uses the same source-qualified receipt age and latency notice.
@@ -1569,7 +1571,7 @@ export function DepartureGateCard({ ds, dep, postings, t, lang }: {
   return (
     <div className="card gate-card" data-status={gate.status}>
       <h2>{t.gateTitle}</h2>
-      {gate.status === 'posted' && <><p className="gate-big">{t.gatePosted(gate.gate, gate.door)}</p><p className="muted small gate-source"><GateSource t={t} ageMs={gate.ageMs} /></p></>}
+      {gate.status === 'posted' && <><p className="gate-big">{t.gatePosted(gate.gate, gate.door)}</p><p className="muted small gate-source"><GateSource t={t} ageMs={gate.ageMs} measuredAt={gate.ageMeasuredAt} /></p></>}
       {gate.status === 'usual' && <><p className="gate-big">{t.gateUsual(gate.gate, gate.door)}</p><p className="muted small">{t.gateUsualNote(gate.samples)}</p></>}
       {gate.status === 'published' && <><p className="gate-big">{t.gatePublished(gate.gate, gate.door)}</p><p className="muted small">{t.gatePublishedNote(fmtYmd(gate.effective, lang))}</p></>}
       {gate.status === 'unknown' && <p className="gate-big">{t.gateUnknown}</p>}
@@ -1581,8 +1583,8 @@ export function DepartureGateCard({ ds, dep, postings, t, lang }: {
   );
 }
 
-function DepartureDetail({ ctx, dep, leg, pastReports, busSession, anotherLock, lockNow, keepAwake, onKeepAwake, onLockEvent, onAdvanceDemo, onLock, onUnlock, onReturn, onRescue, onBoarding, onOpenBackup, onPenn, followControls }: {
-  ctx: Ctx; dep: Departure; leg: Leg; pastReports: PastReport[]; busSession?: BusSession; anotherLock: boolean; lockNow: number;
+function DepartureDetail({ ctx, dep, leg, pastReports, busSession, lockedLive, anotherLock, lockNow, keepAwake, onKeepAwake, onLockEvent, onAdvanceDemo, onLock, onUnlock, onReturn, onRescue, onBoarding, onOpenBackup, onPenn, followControls }: {
+  ctx: Ctx; dep: Departure; leg: Leg; pastReports: PastReport[]; busSession?: BusSession; lockedLive?: { state: LiveRequestState; snapshot?: LiveBusSnapshot }; anotherLock: boolean; lockNow: number;
   keepAwake: boolean; onKeepAwake: (value: boolean) => void; onLockEvent: (event: BusSessionEvent) => void;
   onAdvanceDemo: (minutes: number) => void; onLock: () => void; onUnlock: () => void;
   onReturn: (dep: Departure, leg: Leg) => void;
@@ -1614,7 +1616,7 @@ function DepartureDetail({ ctx, dep, leg, pastReports, busSession, anotherLock, 
     <section>
       <BusCheck ds={ds} dep={dep} toStopId={leg.toStopId} lang={ctx.lang} t={t} now={ctx.now} api={LIVE_API}
         routeBadge={<RouteBadge ds={ds} routeId={dep.route.id} />} place={stopName(leg.toStopId)} stopName={stopName(dep.pattern.stopIds[dep.stopIndex]!)}
-        lock={busSession ? undefined : { another: anotherLock, onLock, onUnlockOther: onUnlock }} locked={!!busSession} lockedVehicleId={busSession?.lock.vehicleId} />
+        lock={busSession ? undefined : { another: anotherLock, onLock, onUnlockOther: onUnlock }} locked={!!busSession} lockedLive={lockedLive} lockedVehicleId={busSession?.lock.vehicleId} />
       {alightNote && <p className="warn small" role="note">{alightNote}</p>}
       {ds.meta.transcribed && isNjtHoliday(dep.serviceDate) && <p className="warn small" role="note">{t.holidayOn}</p>}
       {clockChange && <p className="warn small" role="note">{clockChange === 'back' ? t.clockBackTrip : t.clockAheadTrip}</p>}
@@ -1634,8 +1636,7 @@ function DepartureDetail({ ctx, dep, leg, pastReports, busSession, anotherLock, 
       {(() => {
         // Past rides only: today's ride (this lock) is shown in the panel, not here.
         const summary = summarize(ds, pastReports, dep, busSession?.id);
-        const wd = weekdayIndex(dep.serviceDate);
-        return summary && <PastReports summary={summary} dayType={wd === 5 ? 'saturday' : wd === 6 ? 'sunday' : 'weekday'} t={t} fmtDate={(d) => fmtYmd(d, ctx.lang)} />;
+        return summary && <PastReports summary={summary} dayType={historyDayType(dep.serviceDate)} t={t} fmtDate={(d) => fmtYmd(d, ctx.lang)} />;
       })()}
       {busSession && busSession.departure.stopIndex !== null && <HowSure ds={ds} dep={{ ...busSession.departure, stopIndex: busSession.departure.stopIndex }} lang={ctx.lang} api={LIVE_API}
         toStopId={leg.toStopId} place={stopName(leg.toStopId)} />}
@@ -1765,8 +1766,8 @@ function SettingsScreen({ ctx, settings, setSettings, onGuide, historyCount, onC
         <button className="ghost data-toggle" aria-expanded={showData} onClick={() => setShowData(v => !v)}>{t.seeRecorded}</button>
         <button className="ghost data-toggle" aria-expanded={showStats} aria-controls="dale-stats" onClick={() => setShowStats(v => !v)}>{t.stats.open}</button>
       </div>}
-      {LIVE_API && <div id="dale-stats" hidden={!showStats}>{showStats && <Stats api={LIVE_API} lang={settings.lang} now={ctx.now} />}</div>}
-      {showData && LIVE_API && <DataUsage api={LIVE_API} lang={settings.lang} tz={ctx.tz} />}
+      {LIVE_API && <div id="dale-stats" hidden={!showStats}>{showStats && <LazyScreen t={t}><Stats api={LIVE_API} lang={settings.lang} now={ctx.now} /></LazyScreen>}</div>}
+      {showData && LIVE_API && <LazyScreen t={t}><DataUsage api={LIVE_API} lang={settings.lang} tz={ctx.tz} /></LazyScreen>}
       <p className="small muted">{t.appTagline}</p>
     </section>
   );

@@ -213,6 +213,9 @@ const en = {
   savedCopy: (date: string, time: string) => `The network is slow or down. Showing the schedule saved ${date}, ${time}.`,
   savedCopyUnknown: 'The network is slow or down. Showing a saved schedule; when it was saved is unknown.',
   loading: 'Loading the schedule…',
+  loadingSection: 'Loading…',
+  loadingSectionFailed: 'This section could not load. Reconnect and reload Dale to try again.',
+  busCheckPredictedAt: (time: string) => `NJ Transit predicts ${time}`,
   loadFailed: "Couldn't load the schedule. Check your connection and try again.",
   retry: 'Try again',
   offlineHelp: 'Travel help is still available',
@@ -528,7 +531,7 @@ const en = {
   },
   history: {
     title: 'Your past reports for this bus',
-    dayType: { weekday: 'on weekdays', saturday: 'on Saturdays', sunday: 'on Sundays' } as Record<'weekday' | 'saturday' | 'sunday', string>,
+    dayType: { weekday: 'on weekdays', saturday: 'on Saturdays', sunday: 'on Sundays', holiday: 'on holidays' },
     basis: (days: string, rides: number, first: string, last: string) =>
       `What you reported for this scheduled bus at this stop ${days}: ${rides} past ride${rides === 1 ? '' : 's'}, ${first === last ? first : `${first} to ${last}`}.`,
     arrived: (count: number, median: number, min: number, max: number) => {
@@ -926,6 +929,9 @@ const es: Strings = {
   savedCopy: (date: string, time: string) => `La red está lenta o sin conexión. Mostrando el horario guardado el ${date}, ${time}.`,
   savedCopyUnknown: 'La red está lenta o sin conexión. Mostrando un horario guardado; no se sabe cuándo se guardó.',
   loading: 'Cargando el horario…',
+  loadingSection: 'Cargando…',
+  loadingSectionFailed: 'No se pudo cargar esta sección. Vuelve a conectarte y recarga Dale para reintentar.',
+  busCheckPredictedAt: (time: string) => `NJ Transit prevé las ${time}`,
   loadFailed: 'No se pudo cargar el horario. Revisa tu conexión e inténtalo de nuevo.',
   retry: 'Intentar de nuevo',
   offlineHelp: 'La ayuda para viajar sigue disponible',
@@ -1241,7 +1247,7 @@ const es: Strings = {
   },
   history: {
     title: 'Tus reportes anteriores de este autobús',
-    dayType: { weekday: 'entre semana', saturday: 'los sábados', sunday: 'los domingos' } as Record<'weekday' | 'saturday' | 'sunday', string>,
+    dayType: { weekday: 'entre semana', saturday: 'los sábados', sunday: 'los domingos', holiday: 'los días feriados' },
     basis: (days: string, rides: number, first: string, last: string) =>
       `Lo que reportaste de este autobús del horario en esta parada ${days}: ${rides} ${rides === 1 ? 'viaje anterior' : 'viajes anteriores'}, ${first === last ? first : `del ${first} al ${last}`}.`,
     arrived: (count: number, median: number, min: number, max: number) => {

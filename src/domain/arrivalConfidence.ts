@@ -1,3 +1,4 @@
+import { byId } from './datasetIndex.ts';
 // "How sure are we?" (#91): measured arrival patterns for one scheduled trip at one stop.
 // Pure and deterministic. An arrival is the backtest's rule (`observedArrivals`): the first official sample whose
 // explicit stop call says the bus is stopped at that stop; or, since NJ Transit never sends those, a stop pass
@@ -9,12 +10,12 @@ import { isNjtHoliday } from './holidays';
 import type { VehicleObservation } from './lock';
 import { validServiceDate } from './liveBus';
 import { isServiceActive, tripStopTimes, tripTimeAt } from './schedule';
-import { weekdayIndex } from './time';
+import { weekdayType, type WeekdayType } from './time';
 import type { Dataset, Departure, ServiceCalendar } from './types';
 import { onCorridorLine } from './corridor';
 import { dropIndex } from './place';
 
-export type ServiceDayType = 'weekday' | 'saturday' | 'sunday';
+export type ServiceDayType = WeekdayType;
 export const DAY_TYPES: readonly ServiceDayType[] = ['weekday', 'saturday', 'sunday'];
 /** Same abstain rule as the backtest: fewer measured days than this and the answer is "insufficient". */
 export const MIN_CONFIDENCE_SAMPLES = MIN_HISTORY;
@@ -78,13 +79,13 @@ export function dayTypeOf(calendar: ServiceCalendar, serviceDate: string): Servi
       if (calendar.added.every(isNjtHoliday)) type = 'sunday';
       else {
         const tally = new Map<ServiceDayType, number>();
-        for (const date of calendar.added) { const t = typeOfWeekday(weekdayIndex(date)); tally.set(t, (tally.get(t) ?? 0) + 1); }
+        for (const date of calendar.added) { const t = weekdayType(date); tally.set(t, (tally.get(t) ?? 0) + 1); }
         for (const [t, n] of tally) if (n * 2 > calendar.added.length) type = t;
       }
     }
     calendarTypes.set(calendar, type);
   }
-  return type ?? typeOfWeekday(weekdayIndex(serviceDate));
+  return type ?? weekdayType(serviceDate);
 }
 
 /** What one counted arrival is. The old value stays accepted: the Pages app and the Worker deploy separately. */
@@ -315,7 +316,7 @@ export function parseConfidenceQuery(params: URLSearchParams, ds: Dataset): (Con
  * a stop time Dale estimated (only NJ Transit's own times are counted) or an unknown trip or calendar.
  */
 export function confidenceKeyFor(ds: Dataset, dep: Pick<Departure, 'tripId' | 'serviceDate' | 'route' | 'pattern' | 'stopIndex'>): ConfidenceKey | undefined {
-  const trip = ds.trips.find((t) => t.id === dep.tripId), calendar = trip && ds.calendars[trip.serviceId];
+  const trip = byId(ds).trips.get(dep.tripId), calendar = trip && ds.calendars[trip.serviceId];
   const seconds = trip?.times[dep.stopIndex], stopId = dep.pattern.stopIds[dep.stopIndex];
   if (!trip || !calendar || !stopId || !onCorridorLine(dep.route.shortName) || trip.estimated?.includes(dep.stopIndex)) return;
   if (seconds === undefined || !Number.isSafeInteger(seconds) || seconds < 0 || seconds >= 48 * 3600) return;

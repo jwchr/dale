@@ -1,3 +1,4 @@
+import { byId } from './datasetIndex';
 // "Get me the fuck home" (issue #32, D45): when the usual bus is late, missing or full, list every
 // scheduled way Dale's data knows from here (or the stop across the street) to home (or the stop
 // across from it), ranked by arrival. Coverage is stated, never implied: routes outside Dale's data
@@ -6,10 +7,10 @@
 // so the screen says what was not searched. There is no walking data: a bus that stops near home is
 // listed separately with the straight-line distance, which is never presented as a verified walk. A trip
 // with one change of bus is offered only at the same stop (no walk between stops), with time to make it.
-import { distanceM, twinOf } from './direction';
+import { distanceM, hasCoordinates, twinOf } from './direction';
 import { isNjtHoliday } from './holidays';
 import { isNyTerminal, samePlace } from './place';
-import { departuresOn, tripStopTimes, tripTimeAt } from './schedule';
+import { cacheDepartureLists, departuresOn, tripStopTimes, tripTimeAt } from './schedule';
 import { addDays, localYmd, parseYmd, zonedWallTime } from './time';
 import { withRescueSchedule, type RescueSchedule } from './rescueSchedule';
 import type { Dataset, Departure, Pattern, Stop } from './types';
@@ -96,12 +97,12 @@ const LAST_SEARCH_MS = 20 * 3600_000;
  */
 export function rescueOptions(corridor: Dataset, fromStopId: string, homeStopId: string, now: number, usualRouteId?: string, limit = 6, horizonMs = RESCUE_HORIZON_MS, wider?: RescueWider): RescueResult {
   const { ds, widerRouteIds } = withRescueSchedule(corridor, wider?.state === 'ready' ? wider.schedule : undefined);
+  if (ds !== corridor) cacheDepartureLists(ds);
   const tz = ds.meta.timezone;
-  const stop = (id: string) => ds.stops.find((s) => s.id === id);
+  const stop = (id: string) => byId(ds).stops.get(id);
   const from = stop(fromStopId);
   const home = stop(homeStopId);
-  const located = (s: { lat?: number; lon?: number } | undefined): s is { lat: number; lon: number } => typeof s?.lat === 'number' && typeof s?.lon === 'number';
-  const walkable = located(home);
+  const walkable = hasCoordinates(home);
   const limitations: RescueLimitation[] = ['schedule_only', 'routes_in_data_only'];
   limitations.push(...(walkable ? ['transfers_same_stop_only', 'walk_straight_line_only'] as const : ['no_walking_or_transfers'] as const));
   if (ds.meta.transcribed) limitations.push('printed_timepoints_only');
@@ -120,7 +121,7 @@ export function rescueOptions(corridor: Dataset, fromStopId: string, homeStopId:
   const nearStops = new Map<string, number>();
   if (walkable) {
     for (const s of ds.stops) {
-      if (homes.some((h) => samePlace(ds, h.id, s.id)) || !located(s)) continue;
+      if (homes.some((h) => samePlace(ds, h.id, s.id)) || !hasCoordinates(s)) continue;
       const m = Math.round(distanceM(home, s));
       if (m <= NEAR_HOME_M) nearStops.set(s.id, m);
     }
@@ -130,9 +131,11 @@ export function rescueOptions(corridor: Dataset, fromStopId: string, homeStopId:
   const near = new Map<string, RescueNearHome>();
   const line = new Map<string, RescueOption>();
 
+  const departing = new Map(boards.map(board => [board.id, [today, addDays(today, 1), addDays(today, 2)]
+    .map(date => departuresOn(ds, { stopId: board.id, date }))] as const));
   for (const board of boards) {
-    for (const date of [today, addDays(today, 1), addDays(today, 2)]) {
-      for (const dep of departuresOn(ds, { stopId: board.id, date })) {
+    for (const list of departing.get(board.id)!) {
+      for (const dep of list) {
         const ids = dep.pattern.stopIds;
         // A stop the pattern does not let riders off at (GTFS drop_off_type) is never a way home.
         const alightIndex = homeDropIndex(ds, dep.pattern, homes, dep.stopIndex + 1);
@@ -212,8 +215,8 @@ export function rescueOptions(corridor: Dataset, fromStopId: string, homeStopId:
   // gets home before every direct bus found.
   const firstDirect = Math.min(...[...found.values()].map((o) => o.arrives));
   // Every stop in a change (boarding, changing, getting off) must have a known location.
-  const locatedIds = new Set(ds.stops.filter(located).map((s) => s.id));
-  const transfers = walkable ? oneChange(ds, boards.filter(located), homes.filter(located), from.id, home.id, now, until, firstDirect, usualRouteId, widerRouteIds, locatedIds)
+  const locatedIds = new Set(ds.stops.filter(hasCoordinates).map((s) => s.id));
+  const transfers = walkable ? oneChange(ds, boards.filter(hasCoordinates), homes.filter(hasCoordinates), from.id, home.id, now, until, firstDirect, usualRouteId, widerRouteIds, locatedIds, departing)
     .filter((x) => x.arrives < firstDirect).slice(0, TRANSFER_LIMIT) : [];
   return { ...base, options, nearHome, transfers };
 }
@@ -235,7 +238,7 @@ function homeDropIndex(ds: Dataset, pattern: Pattern, homes: StopRef[], from: nu
 /** Trips home with one change of bus at the same stop, soonest arrival first, one per second bus. */
 // `beat` is the first direct arrival: a change that gets home at or after it is not worth offering.
 function oneChange(ds: Dataset, boards: StopRef[], homes: StopRef[], fromId: string, homeId: string, now: number, until: number, beat: number,
-  usualRouteId: string | undefined, widerRouteIds: Set<string>, locatedIds: Set<string>): RescueTransfer[] {
+  usualRouteId: string | undefined, widerRouteIds: Set<string>, locatedIds: Set<string>, departing: ReadonlyMap<string, Departure[][]>): RescueTransfer[] {
   const tz = ds.meta.timezone;
   const atHome = (id: string) => homes.some(h => samePlace(ds, h.id, id));
   const boardIds = new Set(boards.map((b) => b.id));
@@ -263,8 +266,7 @@ function oneChange(ds: Dataset, boards: StopRef[], homes: StopRef[], fromId: str
     if (list) list.push(x); else tripsByPattern.set(x.patternId, [x]);
   }
   type Onward = { next: Departure; h: number; end: { at: number; estimated: boolean } };
-  // Trip lookups by id (tripStopTimes searches the whole trip list on every call).
-  const tripById = new Map(ds.trips.map((x) => [x.id, x] as const));
+  const tripById = byId(ds).trips;
   const timeAt = (d: Departure, i: number) => {
     const trip = tripById.get(d.tripId);
     return trip && trip.times[i] !== undefined ? { at: tripTimeAt(ds, trip, d.serviceDate, i), estimated: trip.estimated?.includes(i) ?? false } : undefined;
@@ -289,13 +291,11 @@ function oneChange(ds: Dataset, boards: StopRef[], homes: StopRef[], fromId: str
     }
     return list;
   };
-  const departing = (stopId: string, date: string) => departuresOn(ds, { stopId, date });
   const tag = (dep: Departure) => ({ sameLine: dep.route.id === usualRouteId, lastOnLine: false, ...(widerRouteIds.has(dep.route.id) ? { wider: true } : {}) });
   const best = new Map<string, RescueTransfer>();
-  const today = localYmd(now, tz);
   for (const board of boards) {
-    for (const date of [today, addDays(today, 1)]) {
-      for (const dep of departing(board.id, date)) {
+    for (const list of departing.get(board.id)!.slice(0, 2)) {
+      for (const dep of list) {
         if (dep.departs < now - 60_000 || dep.departs > until || dep.departs >= beat) continue;
         const ids = dep.pattern.stopIds;
         // A bus that also reaches home can still be the first half of a change to a faster bus, changing

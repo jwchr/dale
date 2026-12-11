@@ -1,3 +1,4 @@
+import { hasCoordinates, type Located } from './direction';
 // Trip progress while riding (owner request 2026-11-04): where the bus is along the line and whether
 // it is ahead of or behind the timetable, from the freshest evidence available. Evidence, best first
 // when equally fresh: the matched bus's GPS, the rider's own phone GPS (they are on the bus), and the
@@ -49,9 +50,7 @@ export const AT_STOP_M = 80;
 export const TAP_MAX_AGE_MS = 20 * 60_000;
 const OFF_ROUTE_M = 400;
 
-type Located = Stop & { lat: number; lon: number };
-const isLocated = (s: Stop | undefined): s is Located => typeof s?.lat === 'number' && typeof s?.lon === 'number';
-export const hasLocations = (stops: readonly (Stop | undefined)[]) => stops.length > 1 && stops.every(isLocated);
+export const hasLocations = (stops: readonly (Stop | undefined)[]) => stops.length > 1 && stops.every(hasCoordinates);
 
 /** Scheduled time at a fractional position along the trip. */
 export function scheduledAt(times: readonly number[], p: number): number {
@@ -88,7 +87,7 @@ export function stopReached(stops: readonly (Stop | undefined)[], after: number,
   if (position === undefined || fix.accuracyM > AT_STOP_M) return undefined;
   const i = Math.round(position);
   const s = stops[i];
-  return i > after && isLocated(s) && metres(s, fix) <= AT_STOP_M ? i : undefined;
+  return i > after && hasCoordinates(s) && metres(s, fix) <= AT_STOP_M ? i : undefined;
 }
 
 export function metres(a: { lat: number; lon: number }, b: { lat: number; lon: number }): number {

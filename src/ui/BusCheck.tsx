@@ -1,10 +1,13 @@
 // Bus check (Jeff, Dec 2, 2026: "Yes, build it", mock-up v2): one glance to know the bus is alive and coming.
 // Every live number is NJ Transit's own (GPS and predictions, with their age); speed is measured along the bus's
 // road route from consecutive GPS fixes, and nothing live is shown once its source goes quiet.
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { confidenceKeyFor, historyDeparture, type ConfidenceAnswer } from '../domain/arrivalConfidence';
 import { addRoadSample, LATE_BANDS, sampleKeyFor, lastKnownSpeeds, lateBands, minutesLate, nearestStop, roadSpeeds, usualBand, type RoadSample, type RoadSpeeds } from '../domain/busCheck';
-import { departureEvidence, departureKey, requestFor } from '../domain/liveDepartures';
+import { departureBatchFromLock, departureEvidence, departureKey, requestFor } from '../domain/liveDepartures';
+import { byId } from '../domain/datasetIndex';
+import type { LiveBusSnapshot } from '../domain/liveBus';
+import type { LiveRequestState } from './useLiveBus';
 import { formatTime12, localYmd } from '../domain/time';
 import type { Dataset, Departure } from '../domain/types';
 import { loadArrivalConfidence, type ConfidenceResult } from '../data/arrivalConfidence';
@@ -26,17 +29,23 @@ interface Props {
   lock?: { another: boolean; onLock: () => void; onUnlockOther?: () => void };
   /** A bus is locked: its panel already shows the live map and past trips, so this card leaves them out. */
   locked?: boolean;
+  lockedLive?: { state: LiveRequestState; snapshot?: LiveBusSnapshot };
   /** The locked bus's vehicle number: GPS from any other bus is left out until the rider confirms it in the lock panel. */
   lockedVehicleId?: string;
 }
 
 const Heart = () => <svg width="30" height="30" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12 21s-7.5-4.6-9.5-9.2C1 8.3 3.3 5 6.6 5c2 0 3.6 1.1 5.4 3 1.8-1.9 3.4-3 5.4-3C20.7 5 23 8.3 21.5 11.8 19.5 16.4 12 21 12 21z" /></svg>;
 
-export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, place, stopName, lock, locked, lockedVehicleId }: Props) {
+export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, place, stopName, lock, locked, lockedLive, lockedVehicleId }: Props) {
   const s = busCheckStrings[lang];
   const request = useMemo(() => requestFor(ds, dep, toStopId), [ds, dep, toStopId]);
   const requests = useMemo(() => [request], [request]);
-  const live = useLiveDepartures(ds, requests, api, now);
+  const unlockedLive = useLiveDepartures(ds, requests, locked ? undefined : api, now);
+  const snapshot = lockedLive?.snapshot;
+  const lockBatch = useMemo(() => snapshot && departureBatchFromLock(ds, request, snapshot, lockedVehicleId),
+    [ds, request, snapshot, lockedVehicleId]);
+  const lockState = lockBatch ? 'available' : api && lockedLive?.state === 'checking' ? 'checking' : 'unavailable';
+  const live = locked && unlockedLive ? { state: lockState, batch: lockBatch } : unlockedLive;
   const batch = live?.batch;
   const item = batch?.items.find(i => departureKey(i.query) === departureKey(request));
   const rawEvidence = live?.state === 'available' ? departureEvidence(batch, item, now) : undefined;
@@ -114,13 +123,18 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
       : lastGps !== undefined ? s.noGpsFor(Math.floor(Math.max(0, now - lastGps) / 60_000)) : s.noGpsYet;
   }
   const showsPrediction = !!boarding && big !== scheduled;
+  const announcement = [
+    showsPrediction ? t.busCheckPredictedAt(clock(boarding.at)) : scheduled,
+    sub,
+    live?.state === 'available' && !over ? alive ? s.heartLive : s.heartQuiet : undefined,
+  ].filter(Boolean).join('. ');
   const predictedLine = showsPrediction ? s.predicted(Math.max(0, Math.round((now - boarding.observedAt) / 1000))) : undefined;
   const estimatedNote = !showsPrediction && dep.estimated ? t.estimatedNote : undefined;
   const miles = alive && distance && !distance.stale ? (distance.meters / 1609.344).toFixed(1) : undefined;
 
   // Map: the pattern's stops, the rider's stop marked, and the bus only while its GPS is live.
   const mapStops: MapStop[] = useMemo(() => dep.pattern.stopIds.flatMap((id, i) => {
-    const stop = ds.stops.find(x => x.id === id);
+    const stop = byId(ds).stops.get(id);
     return stop?.lat !== undefined && stop.lon !== undefined ? [{ id, city: stop.city, lat: stop.lat, lon: stop.lon, name: stop.name, state: i === dep.stopIndex ? 'next' as const : i < dep.stopIndex ? 'passed' as const : 'ahead' as const }] : [];
   }), [ds, dep.pattern, dep.stopIndex]);
   // GPS gone quiet: the last reported spot (gray on the map) and the speeds as they were then, never called "now".
@@ -136,6 +150,8 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
   const bus = alive && !otherBus && item?.gps ? { lat: item.gps.lat, lon: item.gps.lon }
     : lastSpot ? { lat: lastSpot.lat, lon: lastSpot.lon, stale: true } : undefined;
 
+  const [showMap, setShowMap] = useState(false);
+  const mapId = useId();
   return (
     <section className="bus-check" aria-labelledby="bus-check-heading">
       <h2 id="bus-check-heading" className="sr-only">{s.heading}</h2>
@@ -145,7 +161,8 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
       </div>
       <div className="bus-check-hero" data-alive={alive}>
         <div className="bus-check-heart" role="img" aria-label={alive ? s.heartLive : s.heartQuiet}><Heart /></div>
-        <div aria-live="polite" aria-atomic="true">
+        <div>
+          <p className="sr-only" role="status" aria-atomic="true">{announcement}</p>
           <p className="bus-check-big">{big}</p>
           {sub && <p className="bus-check-sub">{sub}</p>}
           {miles && <p className="bus-check-miles">{s.byRoad(miles)}</p>}
@@ -168,8 +185,13 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
           {lock.onUnlockOther && <button type="button" className="wide" onClick={lock.onUnlockOther}><ButtonLabel translate={other => other.busLock.unlockOther}>{t.busLock.unlockOther}</ButtonLabel></button>}</div>
         : <button className="primary wide bus-check-lock" onClick={lock.onLock}><ButtonLabel translate={other => other.lockBus}>{t.lockBus}</ButtonLabel></button>)}
       {!locked && mapStops.length >= 2 && <div className="bus-check-map">
-        <StreetMap simple text={t.maps} key={dep.tripInstanceId} stops={mapStops} bus={bus} dark={!!mapIsDark()} label={t.live.mapLabel} loadingText={t.progress.mapLoading} failedText={s.mapFailed} />
-        <p className="bus-check-note bus-check-mapkey">{bus && <span className="bus-check-keyitem"><span className={`bus-check-key bus${lastSpot && !alive ? ' stale' : ''}`} aria-hidden="true" /> {alive ? s.mapYourBus : s.mapLastSeen}</span>}<span className="bus-check-keyitem"><span className="bus-check-key stop" aria-hidden="true" /> {s.mapYourStop}</span></p>
+        <button type="button" className="ghost" aria-expanded={showMap} aria-controls={mapId} onClick={() => setShowMap(open => !open)}>
+          {showMap ? t.progress.hideMap : t.progress.showMap}
+        </button>
+        <div id={mapId} hidden={!showMap}>{showMap && <>
+            <StreetMap simple text={t.maps} key={dep.tripInstanceId} stops={mapStops} bus={bus} dark={!!mapIsDark()} label={t.live.mapLabel} loadingText={t.progress.mapLoading} failedText={s.mapFailed} />
+            <p className="bus-check-note bus-check-mapkey">{bus && <span className="bus-check-keyitem"><span className={`bus-check-key bus${lastSpot && !alive ? ' stale' : ''}`} aria-hidden="true" /> {alive ? s.mapYourBus : s.mapLastSeen}</span>}<span className="bus-check-keyitem"><span className="bus-check-key stop" aria-hidden="true" /> {s.mapYourStop}</span></p>
+        </>}</div>
       </div>}
       {!locked && <History ds={ds} dep={dep} toStopId={toStopId} place={place} api={api} s={s} />}
     </section>

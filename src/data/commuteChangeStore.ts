@@ -30,26 +30,21 @@ export function parseCommuteChangeState(raw: unknown): CommuteChangeState | unde
     return { version: 1, baseline, favoriteKeys: raw.favoriteKeys, notices: raw.notices };
   } catch { return undefined; }
 }
-interface Persistence { read(): Promise<unknown>; write(state: CommuteChangeState): Promise<void> }
+interface Persistence {
+  read(): Promise<unknown>;
+  write(state: CommuteChangeState): Promise<void>;
+  readDismissals(): Promise<unknown>;
+  writeDismissals(ids: string[]): Promise<void>;
+}
+// Keep recently folded dismissals visible to tabs still showing an older schedule.
+const RECENT_DISMISSALS = 256;
+
 export interface SavedCommuteChanges { state: CommuteChangeState; durable: boolean }
-/** Serialize read/compare/dismiss/write in this tab; one cache entry atomically holds the baseline and its notices. */
+/** The baseline and generated notices advance together. Dismissals use a small record under the same lock. */
 export function createCommuteChangeStore(persistence: Persistence, exclusive: <T>(job: () => Promise<T>) => Promise<T> = job => job(), currentFavorites?: () => Favorite[] | undefined, initiallyDurable = true) {
   let state: CommuteChangeState | undefined, loaded = false, durable = initiallyDurable;
   let tail: Promise<unknown> = Promise.resolve();
-  const run = (transform: (previous: CommuteChangeState | undefined) => CommuteChangeState | undefined) => {
-    const body = async (): Promise<SavedCommuteChanges | undefined> => {
-      if (!loaded || durable) {
-        try { state = parseCommuteChangeState(await persistence.read()) ?? state; } catch { durable = false; }
-        loaded = true;
-      }
-      const next = transform(state);
-      if (!next) return undefined;
-      state = next;
-      // A failed page stays session-only. Retrying a whole-state write later could
-      // replace another tab's newer baseline or restore a notice it dismissed.
-      if (durable) try { await persistence.write(next); } catch { durable = false; }
-      return { state: next, durable };
-    };
+  const run = (body: () => Promise<SavedCommuteChanges | undefined>) => {
     const job = tail.then(async () => {
       let entered = false;
       try {
@@ -65,8 +60,26 @@ export function createCommuteChangeStore(persistence: Persistence, exclusive: <T
     tail = job.catch(() => undefined);
     return job;
   };
+  async function load(refreshBaseline: boolean): Promise<Set<string>> {
+    if (!loaded || (durable && refreshBaseline)) {
+      try { state = parseCommuteChangeState(await persistence.read()) ?? state; } catch { durable = false; }
+    }
+    let dismissed = new Set<string>();
+    if (durable || !loaded) {
+      try {
+        const raw = await persistence.readDismissals();
+        if (raw !== undefined && !texts(raw)) throw Error('Invalid saved commute dismissals');
+        dismissed = new Set(raw);
+      } catch { durable = false; }
+    }
+    loaded = true;
+    if (state && dismissed.size) state = { ...state, notices: state.notices.filter(n => !dismissed.has(n.id)) };
+    return dismissed;
+  }
+
   return {
-    advance: (ds: Dataset, favorites: Favorite[], now: number, observeSchedule = true) => run(previous => {
+    advance: (ds: Dataset, favorites: Favorite[], now: number, observeSchedule = true) => run(async () => {
+      const dismissed = await load(true);
       // Favorites are shared storage, while React's snapshot belongs to one tab.
       // Read the saved selection inside the same lock before pruning notices.
       if (durable && currentFavorites) {
@@ -75,11 +88,29 @@ export function createCommuteChangeStore(persistence: Persistence, exclusive: <T
         if (confirmed) favorites = confirmed;
         else durable = false;
       }
-      return advanceCommuteChanges(previous, ds, favorites, now, observeSchedule);
+      state = advanceCommuteChanges(state, ds, favorites, now, observeSchedule);
+      if (durable) try {
+        await persistence.write(state);
+        // Trim only after the filtered notices are durable. Older tabs can still see recent dismissals.
+        if (dismissed.size > RECENT_DISMISSALS) await persistence.writeDismissals([...dismissed].slice(-RECENT_DISMISSALS));
+      } catch { durable = false; }
+      return { state, durable };
     }),
-    dismiss: (id: string) => run(previous => previous && ({ ...previous, notices: previous.notices.filter(n => n.id !== id) })),
+    dismiss: (id: string) => run(async () => {
+      const dismissed = await load(false);
+      if (!state) return undefined;
+      if (state.notices.some(n => n.id === id)) {
+        state = { ...state, notices: state.notices.filter(n => n.id !== id) };
+        if (durable) try {
+          dismissed.add(id);
+          await persistence.writeDismissals([...dismissed]);
+        } catch { durable = false; }
+      }
+      return { state, durable };
+    }),
   };
 }
+
 const stores = new Map<string, ReturnType<typeof createCommuteChangeStore>>();
 export function commuteChangeStore(api: string, favoriteStorage: Pick<Storage, 'getItem'> | undefined) {
   let store = stores.get(api);
@@ -99,9 +130,14 @@ export function commuteChangeStore(api: string, favoriteStorage: Pick<Storage, '
     try { initiallyDurable = readFavorites() !== undefined; } catch { /* Session-only. */ }
     // This is only a Cache API key. It is never fetched, sent to the Worker or shared with another service.
     const key = api + '/v1/local-commute-changes';
+    const dismissalKey = key + '/dismissed';
+    const read = async (entry: string) => (await (await caches.open('dale-commute-changes-v1')).match(entry))?.json();
+    const write = async (entry: string, value: unknown) => {
+      await (await caches.open('dale-commute-changes-v1')).put(entry, new Response(JSON.stringify(value), { headers: { 'content-type': 'application/json' } }));
+    };
     store = createCommuteChangeStore({
-      read: async () => (await (await caches.open('dale-commute-changes-v1')).match(key))?.json(),
-      write: async state => { await (await caches.open('dale-commute-changes-v1')).put(key, new Response(JSON.stringify(state), { headers: { 'content-type': 'application/json' } })); },
+      read: () => read(key), write: state => write(key, state),
+      readDismissals: () => read(dismissalKey), writeDismissals: ids => write(dismissalKey, ids),
     }, job => navigator.locks ? navigator.locks.request(key, job) : Promise.reject(Error('Cross-tab locking unavailable')), readFavorites, initiallyDurable);
     stores.set(api, store);
   }

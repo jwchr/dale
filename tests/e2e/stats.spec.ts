@@ -195,3 +195,21 @@ for (const lang of ['en', 'es'] as const) test(`names the date instead of yester
   await toggle.click();
   await expect(stats.getByRole('heading', { name: lang === 'es' ? 'Sus líneas del dom, 6 de dic' : 'Your lines on Sun, Dec 6' })).toBeVisible();
 });
+
+test('downloads settings sections only on opening and leaves Settings usable if a chunk fails', async ({ page }) => {
+  const requested: string[] = [];
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    if (/\/assets\/(Stats|DataUsage)-.*\.js$/.test(path)) requested.push(path);
+  });
+  const { toggle, stats } = await settings(page, 'en', statsSample());
+  expect(requested).toEqual([]);
+  await page.route('**/assets/Stats-*.js', route => route.abort());
+  await toggle.click();
+  await expect(stats.getByRole('status')).toHaveText(strings.en.loadingSectionFailed);
+  expect(requested.map(path => path.split('/').at(-1))).toEqual([expect.stringMatching(/^Stats-/)]);
+  const data = page.getByRole('button', { name: strings.en.seeRecorded, exact: true });
+  await data.click();
+  await expect.poll(() => requested.some(path => path.includes('/DataUsage-'))).toBe(true);
+  await expect(data).toHaveAttribute('aria-expanded', 'true');
+});

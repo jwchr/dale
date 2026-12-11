@@ -1,3 +1,4 @@
+import { byId } from './datasetIndex.ts';
 import type { Dataset } from './types';
 import type { VehicleObservation } from './lock';
 import { isServiceActive } from './schedule';
@@ -128,15 +129,16 @@ export function reportedRouteDistance(ds: Dataset, geometry: RouteGeometry | und
     || !stamp(now) || !stamp(receivedAt) || receivedAt > now + 30_000
     || !stamp(fix.observedAt) || fix.observedAt > receivedAt
     || !finite(fix.lat) || !finite(fix.lon) || Math.abs(fix.lat) > 90 || Math.abs(fix.lon) > 180) return;
-  const canonical = ds.trips.find(t => t.id === tripId);
+  const { trips, stops } = byId(ds);
+  const canonical = trips.get(tripId);
   if (!canonical || !isServiceActive(ds.calendars[canonical.serviceId], serviceDate)) return;
   const trip = Object.hasOwn(geometry.trips, tripId) ? geometry.trips[tripId] : undefined;
   if (!trip || !Number.isInteger(targetIndex) || targetIndex < 0 || targetIndex >= trip.stopIds.length) return;
   const shape = geometry.shapes[trip.shapeId]; if (!shape
-    || !mappedStop(shape.points, trip.stopMeters[targetIndex]!, ds.stops.find(s => s.id === trip.stopIds[targetIndex]))) return;
+    || !mappedStop(shape.points, trip.stopMeters[targetIndex]!, stops.get(trip.stopIds[targetIndex] ?? ''))) return;
   let anchor: number | undefined;
   if (fix.stopCall) {
-    const i = fix.stopCall.stopIndex, stop = ds.stops.find(s => s.id === trip.stopIds[i]);
+    const i = fix.stopCall.stopIndex, stop = stops.get(trip.stopIds[i] ?? '');
     if (fix.stopCall.status !== 'stopped_at' || !Number.isInteger(i) || trip.stopIds[i] !== fix.stopCall.stopId
       || stop?.lat === undefined || stop.lon === undefined || distanceM(fix, { lat: stop.lat, lon: stop.lon }) > OFF_ROUTE_M) return;
     anchor = trip.stopMeters[i];

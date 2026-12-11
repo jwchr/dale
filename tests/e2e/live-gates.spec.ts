@@ -29,6 +29,24 @@ async function setup(page: Page, lang: 'en' | 'es', ageMs = 40_000) {
   await expect(page.locator('.dep-gate[data-status="posted"]').first()).toBeVisible();
   return { calls: () => calls, fail: () => { fail = true; } };
 }
+test('the gate source counts seconds without a one-second app interval', async ({ page }) => {
+  await page.addInitScript(() => {
+    const original = window.setInterval;
+    let intervals = 0;
+    Object.defineProperty(window, 'gateSecondIntervals', { get: () => intervals });
+    window.setInterval = (...args: Parameters<typeof window.setInterval>) => {
+      if (args[1] === 1000) intervals++;
+      return original(...args);
+    };
+  });
+  await setup(page, 'en');
+  const age = page.locator('.gate-row-source .nowrap').nth(1);
+  const first = await age.textContent();
+  await page.clock.runFor(2_000);
+  await expect(age).not.toHaveText(first!);
+  expect(await page.evaluate(() => Reflect.get(window, 'gateSecondIntervals'))).toBe(0);
+});
+
 for (const lang of ['en', 'es'] as const) test(`source and receipt age on home, Gates and trip (${lang})`, async ({ page }, info) => {
   const state = await setup(page, lang), t = strings[lang];
   const row = page.locator('.dep-gate[data-status="posted"]').first();

@@ -1,3 +1,5 @@
+import { validServiceDate } from './time.ts';
+import { byId } from './datasetIndex.ts';
 // Public, normalized corridor protocol. Raw NJ Transit responses and tokens stay on the server.
 import type { Dataset } from './types';
 import type { VehicleObservation } from './lock';
@@ -24,12 +26,13 @@ export function parseLiveSnapshot(value: unknown, ds: Dataset, tripId: string, s
   const receivedAt = value.receivedAt;
   const feed = (v: unknown) => object(v) && ['ok', 'stale', 'unavailable', 'invalid'].includes(String(v.state))
     && (v.timestamp === undefined || (time(v.timestamp) && v.timestamp <= receivedAt));
-  const trip = ds.trips.find((t) => t.id === tripId), pattern = ds.patterns.find((p) => p.id === trip?.patternId);
+  const { trips, patterns } = byId(ds);
+  const trip = trips.get(tripId), pattern = trip && patterns.get(trip.patternId);
   if (!pattern || !feed(value.vehicles) || !feed(value.updates)) return fail();
   const stopCall = (p: Record<string, unknown>) => {
     if (p.stopCall === undefined) return true;
     const parts = typeof p.tripInstanceId === 'string' ? p.tripInstanceId.split('@') : [];
-    const ownTrip = ds.trips.find(t => t.id === parts[0]), ownPattern = ds.patterns.find(x => x.id === ownTrip?.patternId), call = p.stopCall;
+    const ownTrip = trips.get(parts[0] ?? ''), ownPattern = ownTrip && patterns.get(ownTrip.patternId), call = p.stopCall;
     return parts.length === 2 && validServiceDate(parts[1]!) && ownPattern && object(call) && call.status === 'stopped_at'
       && typeof call.stopIndex === 'number' && Number.isInteger(call.stopIndex) && call.stopIndex >= 0 && ownPattern.stopIds[call.stopIndex] === call.stopId;
   };
@@ -53,9 +56,4 @@ export function liveApiUrl(raw: unknown, dev = false): string | undefined {
   if (/^https:\/\/dale-live\.[a-z0-9-]+\.workers\.dev$/.test(raw)) return raw;
   return dev && /^http:\/\/localhost:\d{2,5}$/.test(raw) ? raw : undefined;
 }
-
-export function validServiceDate(value: string): boolean {
-  if (!/^\d{8}$/.test(value)) return false;
-  const date = new Date(Date.UTC(Number(value.slice(0, 4)), Number(value.slice(4, 6)) - 1, Number(value.slice(6, 8))));
-  return date.toISOString().slice(0, 10).replaceAll('-', '') === value;
-}
+export { validServiceDate } from './time.ts';

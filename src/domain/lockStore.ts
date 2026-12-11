@@ -1,3 +1,4 @@
+import { byId } from './datasetIndex.ts';
 import { validDestinationArrival } from './destinationArrival';
 // Bus Lock on this phone across a refresh or a closed app (issue #53). The saved lock keeps its
 // original timestamps, so a report from 8:10 still reads 8:10 after reopening, and GPS ages honestly.
@@ -108,8 +109,9 @@ function validFor<L>(ds: Dataset, s: SavedLock<L>, now: number): boolean {
     || !leg.routeIds.every((id) => typeof id === 'string') || !samePlace(ds, leg.fromStopId, String(dep.pattern.stopIds[dep.stopIndex]))) return false;
   // Any Port Authority stop ID is the same place: a saved Port Authority commute can lock a late bus that leaves
   // from another Port Authority stop ID (Codex, #241); the exact trip and its stop index stay pinned above.
-  const trip = ds.trips.find((t) => t.id === dep.tripId);
-  const pattern = ds.patterns.find((p) => p.id === dep.pattern?.id);
+  const { trips, patterns } = byId(ds);
+  const trip = trips.get(dep.tripId);
+  const pattern = dep.pattern && patterns.get(dep.pattern.id);
   if (!trip || !pattern || trip.patternId !== pattern.id || pattern.stopIds.join() !== dep.pattern.stopIds.join()) return false;
   if (dep.route?.id !== pattern.routeId || typeof dep.route.shortName !== 'string' || typeof dep.pattern.headsign !== 'string') return false;
   if (dep.departs !== tripTimeAt(ds, trip, dep.serviceDate, dep.stopIndex) || dep.arrivesEnd !== tripTimeAt(ds, trip, dep.serviceDate, trip.times.length - 1)) return false;

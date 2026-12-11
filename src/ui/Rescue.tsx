@@ -38,7 +38,8 @@ export function Rescue({ ds, t, lang, now, fromStopId, homeStopId, usualRouteId,
     const wider: RescueWider = loaded.state === 'ready' ? { state: 'ready', schedule: loaded.schedule } : loaded;
     return rescueOptions(ds, fromStopId, homeStopId, minute * 60_000, usualRouteId, undefined, undefined, wider);
   }, [ds, fromStopId, homeStopId, minute, usualRouteId, widerKey]);
-  const stops = new Map([...ds.stops, ...(loaded.state === 'ready' ? loaded.schedule.stops : [])].map((s) => [s.id, s] as const));
+  const widerSchedule = loaded.state === 'ready' ? loaded.schedule : undefined;
+  const stops = useMemo(() => new Map([...ds.stops, ...(widerSchedule?.stops ?? [])].map(s => [s.id, s])), [ds, widerSchedule]);
   const name = (id: string) => stops.get(id)?.name ?? id;
   const clock = (at: number) => formatTime12(at, ds.meta.timezone, lang);
   const soon = result.options.filter((o) => !o.lastOnLine || o.dep.departs <= result.searchedUntil);
