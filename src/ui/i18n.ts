@@ -931,7 +931,7 @@ const es: Strings = {
   loading: 'Cargando el horario…',
   loadingSection: 'Cargando…',
   loadingSectionFailed: 'No se pudo cargar esta sección. Vuelve a conectarte y recarga Dale para reintentar.',
-  busCheckPredictedAt: (time: string) => `NJ Transit prevé las ${time}`,
+  busCheckPredictedAt: (time: string) => `NJ Transit prevé ${/^1:/.test(time) ? 'la' : 'las'} ${time}`,
   loadFailed: 'No se pudo cargar el horario. Revisa tu conexión e inténtalo de nuevo.',
   retry: 'Intentar de nuevo',
   offlineHelp: 'La ayuda para viajar sigue disponible',
