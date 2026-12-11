@@ -9,6 +9,7 @@ import { ArrivalBackfill, parseBackfillLease, type ArchiveReader } from '../../w
 import { HistoryJournal, type HistoryStorage } from '../../worker/history-journal';
 import { createFeedClass, createRouter } from '../../worker/service';
 import { addToCell, cellId, rowId, type ConfidenceCell, type ConfidenceKey } from '../../src/domain/arrivalConfidence';
+import * as arrivalDomain from '../../src/domain/arrivalConfidence';
 import { liveDataset as ds, NOW } from '../helpers/liveBus';
 
 // Synthetic batches only: invented trips, a fake vehicle id and fake coordinates that must never reach any output.
@@ -330,7 +331,17 @@ describe('archive backfill (manual, bounded, idempotent)', () => {
     await backfill.step(LATER + 1000, h.spare);
     expect(backfill.status()).toMatchObject({ day: '2026-11-09', contextsRead: 1, batchesReplayed: 1 });
     await runToEnd(backfill, h.spare, LATER + 60_000);
-    expect(backfill.status()).toMatchObject({ state: 'done', contextsRead: 4, batchesReplayed: 3, contextUnavailable: 1 });
+    expect(backfill.status()).toMatchObject({ state: 'done', contextsRead: 4, objectsRead: 4, batchesReplayed: 3, contextUnavailable: 1 });
+    expect(a.counts().gets).toBe(8);
+  });
+  it('records a failed derivation and advances to the next verified batch', async () => {
+    const h = harness(), a = archive(), day = '20261109';
+    a.putBatch(at(day, '07:01'), [], 'ctx');
+    a.putBatch(at(day, '07:02'), [], 'ctx');
+    const backfill = new ArrivalBackfill(h.storage, h.confidence, a.reader, ds, 'ctx', `dry-run:${LATER + 3600_000}`);
+    const derive = vi.spyOn(arrivalDomain, 'deriveArrivals').mockImplementationOnce(() => { throw new Error('synthetic reducer failure'); });
+    try { await runToEnd(backfill, h.spare); } finally { derive.mockRestore(); }
+    expect(backfill.status()).toMatchObject({ state: 'done', objectsRead: 2, unreadable: 1, batchesReplayed: 1 });
   });
   it('a transient schedule read failure keeps the cursor, backs off, and the lease still finishes with every arrival', async () => {
     const h = harness(), a = archive();

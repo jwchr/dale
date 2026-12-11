@@ -14,7 +14,8 @@ const seconds = (v: unknown) => { const n = Number(v), ms = n * 1000; return Num
 export const CLOCK_SKEW_MS = 30_000;
 /** Most a normalized feed may take in the saved Worker state (both feeds share one 2 MB storage value). */
 export const NORMALIZED_MAX_BYTES = 700_000;
-const byteLength = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
+const encoder = new TextEncoder();
+const byteLength = (value: unknown) => encoder.encode(JSON.stringify(value)).byteLength;
 /** Keep the original census evidence when the optional private coordinates would exceed a payload cap. */
 export function withoutUnmatchedFixes(census: VehiclePresence[]): VehiclePresence[] | undefined {
   if (!census.some(row => row.qualification === 'unmatched' && (row.lat !== undefined || row.lon !== undefined))) return;
@@ -28,27 +29,44 @@ export function withoutUnmatchedFixes(census: VehiclePresence[]): VehiclePresenc
  *  so more lines on the road never blank every prediction (Dec 3, 2026: 31 lines made the whole feed "invalid").
  *  Cancellations are always kept first. A left-out trip reads as "no current prediction"; vehicles are never trimmed. */
 export function fitSaved(output: NormalizedFeed, now: number, noteGhostOmission?: () => void): NormalizedFeed | undefined {
-  if (byteLength(output) <= NORMALIZED_MAX_BYTES) return output;
-  if (output.presence) {
-    const presence = withoutUnmatchedFixes(output.presence);
-    if (!presence) return;
-    const trimmed = { ...output, presence };
-    if (byteLength(trimmed) > NORMALIZED_MAX_BYTES) return;
+  // Account for each array member once, including its comma. Only the small envelope is re-encoded.
+  const { presence, observations, updates, ...fields } = output;
+  const base = { ...fields, observations: [], updates: [], ...(presence && { presence: [] }) };
+  const rowsSize = (rows: readonly unknown[]) => rows.reduce<number>((size, row) => size + byteLength(row) + 1, 0)
+    - Number(rows.length > 0);
+  const observationBytes = rowsSize(observations);
+  const fixed = byteLength(base) + observationBytes;
+  const sizes = updates.map(u => byteLength(u) + 1);
+  const updateBytes = sizes.reduce((sum, size) => sum + size, 0) - Number(updates.length > 0);
+  if (fixed + updateBytes + (presence ? rowsSize(presence) : 0) <= NORMALIZED_MAX_BYTES) return output;
+  if (presence) {
+    const compact = withoutUnmatchedFixes(presence);
+    if (!compact || fixed + updateBytes + rowsSize(compact) > NORMALIZED_MAX_BYTES) return;
     noteGhostOmission?.();
-    return trimmed;
+    return { ...output, presence: compact };
   }
-  if (!output.updates.length) return;
+  if (!updates.length) return;
   const nearest = (u: NormalizedUpdate) => u.cancelled ? -1 : u.predictions.reduce((best, p) => Math.min(best, Math.abs(p.at - now)), Number.POSITIVE_INFINITY);
-  // A trip is kept or left out whole: two reports for one trip stay two (ambiguous), never one that looks certain (Codex #378).
-  const groups = new Map<string, NormalizedUpdate[]>();
-  for (const u of output.updates) groups.set(u.tripInstanceId, [...groups.get(u.tripInstanceId) ?? [], u]);
-  const ranked = [...groups.values()].map(us => ({ us, rank: Math.min(...us.map(nearest)), bytes: us.reduce((n, u) => n + byteLength(u) + 1, 0) })).sort((a, b) => a.rank - b.rank);
-  const keep = new Set<NormalizedUpdate>();
-  let budget = NORMALIZED_MAX_BYTES - byteLength({ ...output, updates: [], diagnostics: { ...output.diagnostics, trimmedUpdates: output.updates.length } });
-  for (const item of ranked) if (item.bytes <= budget) { item.us.forEach(u => keep.add(u)); budget -= item.bytes; }
-  const kept = output.updates.filter(u => keep.has(u));
-  const trimmed: NormalizedFeed = { ...output, updates: kept, diagnostics: { ...output.diagnostics!, trimmedUpdates: output.updates.length - kept.length } };
-  return byteLength(trimmed) <= NORMALIZED_MAX_BYTES ? trimmed : undefined;
+  // Keep duplicate reports together, so an ambiguous trip cannot become a certain prediction.
+  const groups = new Map<string, { rank: number; bytes: number; indices: number[] }>();
+  updates.forEach((u, index) => {
+    let group = groups.get(u.tripInstanceId);
+    if (!group) { group = { rank: Infinity, bytes: 0, indices: [] }; groups.set(u.tripInstanceId, group); }
+    group.rank = Math.min(group.rank, nearest(u));
+    group.bytes += sizes[index]!;
+    group.indices.push(index);
+  });
+  const keep = new Set<number>();
+  const emptyTrimmed = { ...base, diagnostics: { ...fields.diagnostics, trimmedUpdates: updates.length } };
+  let budget = NORMALIZED_MAX_BYTES - byteLength(emptyTrimmed) - observationBytes;
+  for (const item of [...groups.values()].sort((a, b) => a.rank - b.rank)) {
+    if (item.bytes > budget) continue;
+    item.indices.forEach(i => keep.add(i));
+    budget -= item.bytes;
+  }
+  const kept = updates.filter((_, index) => keep.has(index));
+  if (budget < 0) return;
+  return { ...output, updates: kept, diagnostics: { ...output.diagnostics!, trimmedUpdates: updates.length - kept.length } };
 }
 
 export function createNormalizer(ds: Dataset) {
@@ -86,6 +104,7 @@ export function createNormalizer(ds: Dataset) {
       const diagnostics: FeedDiagnostics = { entities: data.entity.length, knownTrips: 0, corridorRoutes: 0, missingServiceDates: 0, missingObservationTimes: 0 };
       const feedRoutes = new Set(ds.routes.map((r) => r.feedRouteId ?? r.id));
       const output: NormalizedFeed = { ...(kind === 'vehicles' ? { presence: [] } : {}), unresolvedDateTrips: [], diagnostics, feed: { state: now - at > LIVE_MAX_AGE_MS ? 'stale' : 'ok', timestamp: at }, observations: [], updates: [] };
+      const unresolvedDateTrips = new Set<string>();
       for (const entity of data.entity) {
         if (entity.isDeleted) continue;
         const report = kind === 'vehicles' ? entity.vehicle : entity.tripUpdate;
@@ -97,7 +116,7 @@ export function createNormalizer(ds: Dataset) {
             // A timestamped report too old to count as live, or too far ahead to be read as clock skew, says nothing about
             // today's trip, so it never hides fresh GPS as date-unknown (CodeRabbit and Neon Nov28 f, #323).
             const unusable = reportedAt !== undefined && (reportedAt > now || now - reportedAt > LIVE_MAX_AGE_MS);
-            if (!report.trip.startDate && !unusable && !resolveOmittedDate(ds, trips.get(report.trip.tripId!)!, reportedAt) && !output.unresolvedDateTrips!.includes(report.trip.tripId!)) output.unresolvedDateTrips!.push(report.trip.tripId!);
+            if (!report.trip.startDate && !unusable && !resolveOmittedDate(ds, trips.get(report.trip.tripId!)!, reportedAt)) unresolvedDateTrips.add(report.trip.tripId!);
             if (!report.trip.startDate) diagnostics.missingServiceDates++;
             if (!seconds(report.timestamp)) diagnostics.missingObservationTimes++;
           }
@@ -144,7 +163,7 @@ export function createNormalizer(ds: Dataset) {
           // A cancellation can be posted long before its trip, so its timestamp does not prove the day: only NJ Transit's own date counts.
           // An undated cancellation too old to count as live says nothing about today, so it never hides fresh GPS (Greptile, #323).
           if (update.trip.scheduleRelationship === 3 && !match.dated) {
-            if (now - observedAt <= LIVE_MAX_AGE_MS && !output.unresolvedDateTrips!.includes(update.trip.tripId!)) output.unresolvedDateTrips!.push(update.trip.tripId!);
+            if (now - observedAt <= LIVE_MAX_AGE_MS) unresolvedDateTrips.add(update.trip.tripId!);
             continue;
           }
           const normalized: NormalizedUpdate = { tripInstanceId: match.id, observedAt, ...(sourceAt !== observedAt ? { sourceAt } : {}), cancelled: update.trip.scheduleRelationship === 3, predictions: [], skippedStops: [] };
@@ -163,6 +182,7 @@ export function createNormalizer(ds: Dataset) {
           output.updates.push(normalized);
         }
       }
+      output.unresolvedDateTrips = [...unresolvedDateTrips];
       return fitSaved(output, now, noteGhostOmission) ?? empty;
     } catch { return empty; }
   };

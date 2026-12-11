@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { fitSaved, NORMALIZED_MAX_BYTES, type NormalizedFeed, type NormalizedUpdate } from '../../worker/normalize';
 
 const NOW = Date.parse('2026-12-03T16:20:00Z');
@@ -39,4 +39,18 @@ describe('a prediction feed over the saved-state limit', () => {
     expect(size(big)).toBeGreaterThan(NORMALIZED_MAX_BYTES);
     expect(fitSaved(big, NOW)).toBeUndefined();
   });
+});
+
+it('accounts for UTF-8 and separators at the exact cap without serializing the whole feed', () => {
+  const payload = feed([]), prefix = 'ñ'.repeat(1000);
+  payload.unresolvedDateTrips = [prefix];
+  payload.unresolvedDateTrips[0] += 'x'.repeat(NORMALIZED_MAX_BYTES - size(payload));
+  expect(size(payload)).toBe(NORMALIZED_MAX_BYTES);
+  const stringify = vi.spyOn(JSON, 'stringify');
+  try {
+    expect(fitSaved(payload, NOW)).toBe(payload);
+    expect(stringify.mock.calls.some(([value]) => value === payload)).toBe(false);
+    payload.unresolvedDateTrips[0] += 'x';
+    expect(fitSaved(payload, NOW)).toBeUndefined();
+  } finally { stringify.mockRestore(); }
 });

@@ -919,3 +919,42 @@ describe('Port Authority gate page (Jeff, Nov 28, 2026: "Dale served the gate hi
     expect(h.pabt).toEqual(first);
   });
 });
+
+it('parses BUS and the PABT board once and keeps their original text and derived evidence', async () => {
+  const h = harness(0);
+  const vehicle = '[{"VehicleID":"7777","VehicleRoute":"165","VehicleLat":40.5,"VehicleLong":-74.1}]';
+  const board = '{"DVTrip":[{"public_route":"165","sched_dep_time":"11/26/2026 12:01:00 PM","timing_point_id":"NWYKPABT","internal_trip_number":"701","lanegate":"222","vehicle_id":"7777"}]}';
+  h.answers.getVehicleLocations = call => new Response(call.fields.mode === 'BUS' ? '\ufeff' + vehicle : '[]');
+  h.answers.getBusDV = () => new Response('\ufeff' + board);
+  const stats = vi.fn(), collector = new BusDvArchive(h.state, h.credentials, h.fetchImpl, () => NOW, undefined, true, stats);
+  const plan = collector.prepare(NOW) as BusDvPlan;
+  const parse = vi.spyOn(JSON, 'parse');
+  const captured = await collector.collect(plan);
+  const inputs = parse.mock.calls.map(([text]) => text);
+  parse.mockRestore();
+
+  expect(inputs.filter(text => text === vehicle)).toHaveLength(1);
+  expect(inputs.filter(text => text === board)).toHaveLength(1);
+  expect(entries(captured)).toEqual(expect.arrayContaining([
+    expect.objectContaining({ method: 'getVehicleLocations', mode: 'BUS', text: '\ufeff' + vehicle }),
+    expect.objectContaining({ method: 'getBusDV', stop: 'PABT', text: '\ufeff' + board }),
+  ]));
+  expect(stats).toHaveBeenCalledWith(JSON.parse(vehicle), NOW);
+  expect(collector.pabtBoard?.rows).toMatchObject([{ route: '165', gate: '222' }]);
+  expect(captured.responses.find(response => response.feed === 'busdv-poll')?.boardSightings).toMatchObject([{ route: '165', bus: '7777' }]);
+});
+
+it('paces a small backward clock correction from the new wall time without resetting request debits', async () => {
+  const h = harness();
+  await h.run();
+  const before = { ...h.state.budget.hours };
+  const corrected = NOW - 6000;
+  h.time(corrected);
+  expect(await h.run()).toBeUndefined();
+  expect(h.state.budget.hours).toEqual(before);
+  h.time(corrected + HISTORY_INTERVAL_MS - 1);
+  expect(await h.run()).toBeUndefined();
+  h.time(corrected + HISTORY_INTERVAL_MS);
+  expect(result(await h.run()).failures).toEqual([]);
+  expect(Object.values(h.state.budget.hours).reduce((a, b) => a + b, 0)).toBeGreaterThan(Object.values(before).reduce((a, b) => a + b, 0));
+});

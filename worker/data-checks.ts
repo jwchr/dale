@@ -229,7 +229,11 @@ export function checkFeeds(previous: FeedChecks = {}, answers: FeedAnswers, enab
 }
 
 export interface DataCheckState { at?: number; coverage?: CoverageChecks; pair?: PairChecks; river?: RiverChecks; feeds?: FeedChecks }
-export function dataChecksStatus(state: DataCheckState = {}) {
+export function riverLineTableExpired(lastDate: string | undefined, now: number) {
+  return lastDate !== undefined && localYmd(now, 'America/New_York') > lastDate;
+}
+
+export function dataChecksStatus(state: DataCheckState = {}, riverTableExpired = false) {
   const flags: string[] = [];
   const busDvRepeats: Partial<Record<Mode, { rows: number; vehicles: number }>> = {};
   let repeats = false;
@@ -242,7 +246,7 @@ export function dataChecksStatus(state: DataCheckState = {}) {
   if (repeats) flags.push('busdv-repeats');
   for (const mode of MODES) if ((state.coverage?.[mode]?.same ?? 0) >= HOLD) flags.push(`lightrail-same-as-bus:${mode}`);
   if ((state.pair?.run ?? 0) >= HOLD) flags.push('bus-feeds-disagree');
-  if (state.river?.low) flags.push('river-line-low');
+  if (state.river?.low && !riverTableExpired) flags.push('river-line-low');
   const feeds: Partial<Record<FeedKey, FeedHealth>> = {};
   for (const feed of feedKeys) {
     const health = state.feeds?.[feed]?.health;
@@ -251,7 +255,8 @@ export function dataChecksStatus(state: DataCheckState = {}) {
     if (health !== 'ok') flags.push(`feed-${health}:${feed}`);
   }
   const pair = state.pair?.latest, river = state.river?.latest;
-  return { at: state.at ?? null, flags, busDvRepeats,
+  // This machine-readable health field stays outside the UI's displayed warning strings.
+  return { at: state.at ?? null, flags, busDvRepeats, ...(riverTableExpired ? { riverLineTable: 'expired' as const } : {}),
     busDvVsGtfsRt: pair ? { busDv: pair.busDv, gtfsRt: pair.gtfsRt, gapPercent: pair.gapPercent, minutesApart: pair.minutesApart } : null,
-    riverLine: river ? { cars: river.cars, trips: river.trips, lowSince: river.lowSince } : null, feeds };
+    riverLine: river && !riverTableExpired ? { cars: river.cars, trips: river.trips, lowSince: river.lowSince } : null, feeds };
 }

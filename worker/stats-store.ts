@@ -6,12 +6,13 @@ import type { HistoryBucket } from './history-archive';
 import type { HistoryJournal, HistoryStorage } from './history-journal';
 import { OwnerHistory } from './owner-history';
 import { readGhostRollup } from './owner-routes';
+import { vehicleLocationRows } from './busdv-archive';
 import { createStatsTally, STATS_CLOCK_SKEW_MS } from './stats-tally';
 import { NJ_COUNTIES } from './nj-counties';
 import { readGhostRuns, readGhostSkippedDays } from './transit-trouble';
 import { METHOD_VERSION, parseTroubleDay, parseTroubleSummary } from './transit-trouble-summary';
 
-const KEY = 'stats-v1', CACHE_MS = 60_000, GHOST_CACHE_MS = 900_000, KEEP_WRITES = 2500;
+const KEY = 'stats-v1', CACHE_MS = 60_000, GHOST_CACHE_MS = 900_000, CHECKPOINT_MS = 300_000, KEEP_WRITES = 2500;
 export const STATS_OFF = { statsVersion: 1, state: 'off' } as const;
 type Storage = HistoryStorage & { get<T>(key: string): Promise<T | undefined>; put(key: string, value: unknown): Promise<void> };
 type Budget = Pick<HistoryJournal, 'reserveSpareWrites' | 'reserveReadWrites'>;
@@ -84,6 +85,7 @@ function ghostCounts(days: GhostRollup[]) {
 export class StatsStore {
   private tally: ReturnType<typeof createStatsTally>;
   private saving?: Promise<void>;
+  private lastCheckpointAttempt?: number;
   private dayTable = false;
   private cached?: { until: number; body: Promise<string> };
   private ghostCache?: { day: string; until: number; value: GhostStats | null };
@@ -107,19 +109,28 @@ export class StatsStore {
     const saved = await this.storage.get<{ at: number; tally: string }>(KEY);
     // Allow some clock skew: after a backward clock correction the saved tally is still the newest counted history.
     // A checkpoint that does not parse is left to be replaced; otherwise stats could never resume.
-    if (saved && Number.isSafeInteger(saved.at) && saved.at <= now + STATS_CLOCK_SKEW_MS) this.tally.restore(saved.tally, now);
+    if (saved && Number.isSafeInteger(saved.at) && saved.at <= now + STATS_CLOCK_SKEW_MS
+      && this.tally.restore(saved.tally, now)) this.lastCheckpointAttempt = Math.min(now, saved.at);
     this.ready = true;
   }
 
-  async addVehicleAnswer(bytes: Uint8Array, at: number, now = at) {
-    while (this.saving) await this.saving;
+  addVehicleAnswer(bytes: Uint8Array, at: number, now = at) {
+    return this.addVehicleRows(vehicleLocationRows(bytes), at, now);
+  }
+
+  async addVehicleRows(rows: unknown[] | undefined, at: number, now = at) {
     if (!this.ready) {
       // Retry the startup read first; while it keeps failing, skip counting rather than replace saved history.
       try { await this.restore(now); } catch { return; }
     }
-    const next = this.tally.fork();
-    if (!next.addVehicleAnswer(bytes, at)) return;
-    this.saving = this.persist(next, now);
+    while (this.saving) await this.saving;
+    const day = this.tally.serviceDay();
+    if (!this.tally.addVehicleRows(rows, at)) return;
+    const rolled = this.tally.serviceDay() !== day;
+    if (!rolled && this.lastCheckpointAttempt !== undefined && now - this.lastCheckpointAttempt < CHECKPOINT_MS) return;
+    const days = this.tally.finishedDays().filter(finished => !rolled || finished.date < day);
+    this.lastCheckpointAttempt = now;
+    this.saving = this.persist(now, days);
     try { await this.saving; } finally { this.saving = undefined; }
   }
 
@@ -129,9 +140,8 @@ export class StatsStore {
       && this.budget.reserveSpareWrites(1, now, KEEP_WRITES);
   }
 
-  private async persist(next: ReturnType<typeof createStatsTally>, now: number) {
-    // Retry previously saved rows. A new rollover row stays in this answer's checkpoint until the put succeeds.
-    const days = this.tally.finishedDays();
+  private async persist(now: number, days: ReturnType<typeof this.tally.finishedDays>) {
+    // A newly finished day enters the checkpoint before an ensuing save publishes it as an immutable row.
     if (days.length) {
       try {
         this.dayTable ||= this.storage.sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='dale_stats_days'").toArray().length > 0;
@@ -147,17 +157,13 @@ export class StatsStore {
             this.storage.sql.exec('INSERT INTO dale_stats_days(day,body) VALUES(?,?) ON CONFLICT(day) DO NOTHING',
               day.date, JSON.stringify(day));
             this.tally.markFinishedThrough(day.date);
-            next.markFinishedThrough(day.date);
           }
         }
       } catch { /* Pending finished days remain in memory for retry. */ }
     }
     try {
-      if (this.reserveStatsWrite(now)) {
-        await this.storage.put(KEY, { at: now, tally: next.serialize() });
-        this.tally = next;
-      }
-    } catch { /* The next answer uses the last saved totals and fixes. */ }
+      if (this.reserveStatsWrite(now)) await this.storage.put(KEY, { at: now, tally: this.tally.serialize() });
+    } catch { /* Keep counting and retry at the next checkpoint. */ }
   }
 
   /** Null while the saved checkpoint cannot be read, so the caller answers "try again" instead of "not turned on". */
@@ -196,7 +202,7 @@ export class StatsStore {
     const value = await Promise.race([this.readGhost(today, now, () => expired).catch(() => null),
       new Promise<null>(resolve => { timer = setTimeout(() => { expired = true; resolve(null); }, 5_000); })])
       .finally(() => clearTimeout(timer));
-    this.ghostCache = { day: today, until: now + GHOST_CACHE_MS, value };
+    this.ghostCache = { day: today, until: now + (value === null ? CACHE_MS : GHOST_CACHE_MS), value };
     return value;
   }
 

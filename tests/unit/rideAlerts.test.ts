@@ -717,6 +717,8 @@ describe('ride expiry', () => {
     expect(h.alarmAt()).toBeNull();
     h.advance(11 * 60_000);
     expect((await h.latest(id)).status).toBe(404);
+    expect(h.db.prepare('SELECT COUNT(*) AS n FROM dale_ride_alerts').get()!.n).toBe(1);
+    await h.post(`/v1/ride-alerts/${id}/activate`, {});
     expect(h.db.prepare('SELECT COUNT(*) AS n FROM dale_ride_alerts').get()!.n).toBe(0);
   });
   it('forgets the last ride\'s lock, stops and bus history in memory when the cleanup before a check expires it', async () => {
@@ -856,4 +858,27 @@ describe('history collection with rides', () => {
     // The ride rode along on those same polls and alerted at "3 stops".
     expect(plain.pushes).toBe(0); expect(riding.pushes).toBeGreaterThanOrEqual(1);
   });
+});
+
+it('cancels an oversized chunked ride request and parses a valid body once at the actor', async () => {
+  const h = await harness(), encoder = new TextEncoder();
+  let cancelled = false, sent = 0;
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      sent++;
+      if (sent > 3) { controller.close(); return; }
+      controller.enqueue(encoder.encode(' '.repeat(4096)));
+    },
+    cancel() { cancelled = true; },
+  });
+  const headers = { origin: ORIGIN, 'content-type': 'application/json' };
+  const rejected = await h.api('/v1/ride-alerts', { method: 'POST', body: stream, headers, duplex: 'half' } as RequestInit);
+  expect(rejected.status).toBe(413);
+  expect(cancelled).toBe(true);
+  const body = '{"v":1,"code":"synthetic-once"}', parse = vi.spyOn(JSON, 'parse');
+  try {
+    expect((await h.api('/v1/ride-alerts', { method: 'POST', body, headers })).status).toBe(401);
+    expect(parse.mock.calls.filter(([text]) => text === body)).toHaveLength(1);
+  } finally { parse.mockRestore(); }
+  expect(h.rideWrites()).toBe(0);
 });

@@ -1,3 +1,6 @@
+import { sha256BytesHex as sha } from './archive-digest';
+import { archiveUsage, debitArchiveUsage } from './archive-ledger';
+import { gunzipCapped } from './bounded-body';
 // One-time replay of the private R2 archive (#91, collected since November 8, 2026) through the same arrival
 // derivation as the live fold. Written, not run: it does nothing unless an operator sets the plain-text Worker
 // setting ARRIVAL_BACKFILL to "dry-run:<deadline ms>" or "apply:<deadline ms>" (at most 48 hours ahead). See
@@ -36,8 +39,6 @@ export function parseBackfillLease(value: unknown): { mode: Mode; deadline: numb
   const m = typeof value === 'string' ? /^(dry-run|apply):([0-9]{13})$/.exec(value) : null;
   return m ? { mode: m[1] as Mode, deadline: Number(m[2]) } : undefined;
 }
-const hex = (bytes: ArrayBuffer) => [...new Uint8Array(bytes)].map((n) => n.toString(16).padStart(2, '0')).join('');
-const sha = async (bytes: Uint8Array<ArrayBuffer>) => hex(await crypto.subtle.digest('SHA-256', bytes));
 const utcDay = (now: number) => new Date(now).toISOString().slice(0, 10);
 const nextDay = (day: string) => utcDay(Date.parse(day + 'T00:00:00Z') + DAY);
 /** Retryable R2 trouble (a timeout or an R2 error): the cursor stays before the object, and the step backs off. */
@@ -50,6 +51,8 @@ export class ArrivalBackfill {
   private nextStepAt = 0;
   private contexts = new Map<string, Dataset | null>();
   private stepEnd = 0;
+  private deferred?: { key: string; body: { contextKey: string; feedVersion: string } };
+  private stepError = false;
   constructor(private readonly storage: HistoryStorage, private readonly confidence: ArrivalConfidence, private readonly bucket: ArchiveReader,
     private readonly ds: Dataset, private readonly contextKey: string, private readonly setting: string | undefined, private readonly timer: () => number = Date.now) {
     storage.sql.exec('CREATE TABLE IF NOT EXISTS dale_archive_days (day TEXT PRIMARY KEY, class_a INTEGER NOT NULL, class_b INTEGER NOT NULL) WITHOUT ROWID');
@@ -62,17 +65,17 @@ export class ArrivalBackfill {
   /** Shared R2 ledger: the same 34-day buckets as the archive. The backfill's Class B reads may use at most half of that cap. */
   private reserveOperations(a: number, b: number, now: number): boolean {
     return this.storage.transactionSync(() => {
-      const row = this.storage.sql.exec('SELECT COALESCE(SUM(class_a),0) AS a,COALESCE(SUM(class_b),0) AS b FROM dale_archive_days WHERE day>=?', utcDay(now - 33 * DAY)).toArray()[0]!;
+      const row = archiveUsage(this.storage.sql, now);
       // Class A here is one list per step and is checked against the full cap: raw saving alone passes half
       // of it within about a month, which would stop the backfill for good (Neon DEEP Nov 26, B1-4).
-      if (Number(row.a) + a > A_LIMIT || Number(row.b) + b > B_LIMIT / 2) return false;
-      this.storage.sql.exec('INSERT INTO dale_archive_days(day,class_a,class_b) VALUES(?,?,?) ON CONFLICT(day) DO UPDATE SET class_a=class_a+excluded.class_a,class_b=class_b+excluded.class_b', utcDay(now), a, b);
+      if (row.a + a > A_LIMIT || row.b + b > B_LIMIT / 2) return false;
+      debitArchiveUsage(this.storage.sql, now, a, b);
       return true;
     });
   }
   async step(now: number, reserve: SpareWrites): Promise<void> {
     if (this.pending || now < this.nextStepAt) return;
-    this.pending = this.run(now, reserve).catch(() => { this.nextStepAt = now + 3600_000; }).finally(() => { this.pending = undefined; });
+    this.pending = this.run(now, reserve).then(() => { this.stepError = false; }).catch(() => { this.stepError = true; this.nextStepAt = now + 3600_000; }).finally(() => { this.pending = undefined; });
     return this.pending;
   }
   private save(state: BackfillState) { this.storage.transactionSync(() => this.confidence.writeExtra(state)); }
@@ -87,25 +90,15 @@ export class ArrivalBackfill {
     finally { if (timer) clearTimeout(timer); }
   }
   /** Running out of step time is retryable; a corrupt stream or an oversized object is not. */
-  private async gunzip(compressed: ArrayBuffer, limit: number): Promise<Uint8Array<ArrayBuffer>> {
-    const reader = new Blob([compressed]).stream().pipeThrough(new DecompressionStream('gzip')).getReader();
-    const parts: Uint8Array[] = [];
-    let total = 0;
-    try {
-      for (;;) {
-        const left = this.stepEnd - this.timer();
-        if (left <= 0) throw new StepTimeout();
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const part = await Promise.race([reader.read(), new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new StepTimeout()), left); })])
-          .finally(() => { if (timer) clearTimeout(timer); });
-        if (part.done) break;
-        total += part.value.byteLength; if (total > limit) throw new Error('backfill-expanded-size');
-        parts.push(part.value);
-      }
-    } finally { await reader.cancel().catch(() => {}); }
-    const out = new Uint8Array(total); let at = 0;
-    for (const p of parts) { out.set(p, at); at += p.byteLength; }
-    return out;
+  private gunzip(compressed: ArrayBuffer, limit: number) {
+    return gunzipCapped(compressed, limit, async read => {
+      const left = this.stepEnd - this.timer();
+      if (left <= 0) throw new StepTimeout();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        return await Promise.race([read(), new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new StepTimeout()), left); })]);
+      } finally { clearTimeout(timer); }
+    });
   }
   /** Retryable R2 trouble: back off 1 minute, doubling to 1 hour. The lease deadline bounds the retries. */
   private backOff(state: BackfillState, now: number) {
@@ -155,18 +148,27 @@ export class ArrivalBackfill {
     for (const key of keys) {
       if (this.timer() >= this.stepEnd) break;
       try {
-        next.objectsRead++;
-        const body = await this.readBatch(key, next);
+        let body;
+        if (this.deferred?.key === key) body = this.deferred.body;
+        else {
+          next.objectsRead++;
+          body = await this.readBatch(key, next);
+        }
         if (body) {
           // A schedule not yet in memory loads only as the first object of a step, so it has the step's time.
-          if (processed > 0 && body.contextKey !== this.contextKey && !this.contexts.has(body.contextKey)) break;
+          if (processed > 0 && body.contextKey !== this.contextKey && !this.contexts.has(body.contextKey)) {
+            this.deferred = { key, body };
+            break;
+          }
           const ds = await this.context(body.contextKey, next);
           if (!ds) next.contextUnavailable++;
           else {
-            const samples = batchSamples(body), derived = deriveArrivals(ds, samples, next.continuity, next.gps ?? {});
-            next.batchesReplayed++; next.samples += samples.length;
-            next.continuity = derived.continuity; next.gps = derived.gps; events.push(...derived.events);
-            for (const [reason, n] of Object.entries(derived.skipped)) next.skipped[reason] = (next.skipped[reason] ?? 0) + n;
+            try {
+              const samples = batchSamples(body), derived = deriveArrivals(ds, samples, next.continuity, next.gps ?? {});
+              next.batchesReplayed++; next.samples += samples.length;
+              next.continuity = derived.continuity; next.gps = derived.gps; events.push(...derived.events);
+              for (const [reason, n] of Object.entries(derived.skipped)) next.skipped[reason] = (next.skipped[reason] ?? 0) + n;
+            } catch { next.unreadable++; }
           }
         }
       } catch (error) {
@@ -175,6 +177,7 @@ export class ArrivalBackfill {
         // (the next step reads it again with no back-off); an R2 error, or no progress at all, backs off.
         failed = !(processed > 0 && error instanceof StepTimeout); break;
       }
+      if (this.deferred?.key === key) this.deferred = undefined;
       next.startAfter = key; processed++;
     }
     next.arrivalsDerived += events.length;
@@ -183,14 +186,15 @@ export class ArrivalBackfill {
     if (next.mode === 'dry-run') {
       const { fresh, counted } = this.confidence.countNew(events);
       next.newArrivals += fresh; next.alreadyCounted += counted;
-      this.save(next); return;
+      this.save(next);
+      return;
     }
     // Rows, aggregate meta and this cursor commit in one transaction, so a crash can only repeat a step, and a
     // repeated step adds nothing because each cell already counted those service dates.
     const applied = this.confidence.apply(events, now, reserve, { keep: BACKFILL_KEEP_WRITES, commit: (counters) => {
       next.newArrivals += counters.arrivals; next.alreadyCounted += counters.duplicates; this.confidence.writeExtra(next);
     } });
-    if (!applied) { this.nextStepAt = now + 3600_000; this.save(state); }
+    if (!applied) { this.deferred = undefined; this.nextStepAt = now + 3600_000; this.save(state); }
   }
   /** One archived batch: undefined when missing, corrupt or altered (counted). R2 trouble throws Transient. */
   private async readBatch(key: string, next: BackfillState): Promise<{ contextKey: string; feedVersion: string } | undefined> {
@@ -203,7 +207,7 @@ export class ArrivalBackfill {
     if (await sha(raw) !== BATCH_KEY.exec(key)![2]) { next.checksumFailures++; return; }
     let body: { contextKey?: unknown; feedVersion?: unknown };
     try { body = JSON.parse(new TextDecoder().decode(raw)); } catch { next.unreadable++; return; }
-    if (typeof body.contextKey !== 'string' || typeof body.feedVersion !== 'string') { next.unreadable++; return; }
+    if (!body || typeof body.contextKey !== 'string' || typeof body.feedVersion !== 'string') { next.unreadable++; return; }
     return body as { contextKey: string; feedVersion: string };
   }
   /**
@@ -236,8 +240,9 @@ export class ArrivalBackfill {
   /** Health: mode, progress day and counts only. No object keys, cursor, trips or samples. */
   status() {
     const state = this.read();
-    if (!state) return { configured: parseBackfillLease(this.setting) !== undefined, state: 'not-started' };
+    const diagnostic = this.stepError ? { error: 'step-failed', retryAt: this.nextStepAt } : {};
+    if (!state) return { configured: parseBackfillLease(this.setting) !== undefined, state: 'not-started', ...diagnostic };
     const { continuity: _c, gps: _g, startAfter: _s, lease: _l, ...counts } = state;
-    return { configured: parseBackfillLease(this.setting) !== undefined, ...counts };
+    return { configured: parseBackfillLease(this.setting) !== undefined, ...counts, ...diagnostic };
   }
 }

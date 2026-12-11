@@ -194,3 +194,17 @@ describe('collection data checks', () => {
     expect(FEED_RULES['rail-getTripUpdates'].digest).toBe(true);
   });
 });
+
+it('flags the real River Line table expiration on collection health at Eastern midnight without a poll', async () => {
+  const { createFeedClass } = await import('../../worker/service');
+  const { liveDataset } = await import('../helpers/liveBus');
+  let now = Date.parse('2027-05-25T03:59:59Z'), requests = 0;
+  const Feed = createFeedClass(liveDataset, async () => { requests++; throw new Error('unexpected poll'); }, () => now);
+  const storage = { get: async () => undefined, put: async () => {} };
+  const actor = new Feed({ storage, blockConcurrencyWhile: callback => callback() }, { BUSDV_RAW: 'enabled', NJT_API_USERNAME: '', NJT_API_PASSWORD: '', FEED: null as never });
+  const request = () => actor.fetch(new Request('https://worker.invalid/v1/collection'));
+  expect((await (await request()).json()).collection.dataChecks).not.toHaveProperty('riverLineTable');
+  now += 1000;
+  expect((await (await request()).json()).collection.dataChecks).toMatchObject({ riverLine: null, riverLineTable: 'expired', flags: [] });
+  expect(requests).toBe(0);
+});

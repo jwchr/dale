@@ -1,3 +1,4 @@
+import { BodyTooLarge, readCapped } from './bounded-body';
 // Stop alerts while the phone is locked (#176 step C). Design: docs/LOCKED_STOP_ALERTS.md.
 // The server watches only the exact trip instance and vehicle the rider locked, and decides the stage with
 // the app's own rules (busLock/lock, rideGuide, stopAlertStep): it never switches buses, never alerts from a
@@ -348,11 +349,14 @@ export class RideAlerts {
 
   async handle(request: Request, env: RideEnv): Promise<Response> {
     const url = new URL(request.url), now = this.clock();
+    const body = request.method === 'POST' ? await readBody(request) : undefined;
+    if (body === 'size') return json({ v: 1, error: 'size' }, 413);
+    if (body === 'invalid') return json({ v: 1, error: 'invalid' }, 400);
     const vapid = await loadVapid(env.VAPID_PRIVATE_KEY), available = !!vapid && validCodeHash(env.HOUSEHOLD_CODE_HASH);
     if (url.pathname === '/v1/ride-alerts/config' && request.method === 'GET') return json(available ? { v: 1, available: true, publicKey: vapid!.publicKey } : { v: 1, available: false });
     if (!available) return json({ v: 1, available: false }, 503);
-    this.purge(now);
-    if (url.pathname === '/v1/ride-alerts' && request.method === 'POST') return this.create(request, env.HOUSEHOLD_CODE_HASH!, now);
+    if (request.method !== 'GET') this.purge(now);
+    if (url.pathname === '/v1/ride-alerts' && request.method === 'POST') return this.create(request, body, env.HOUSEHOLD_CODE_HASH!, now);
     const match = RIDE_PATH.exec(url.pathname);
     if (!match) return json({ v: 1, error: 'unknown' }, 404);
     const [, id, action] = match as unknown as [string, string, string | undefined];
@@ -365,11 +369,12 @@ export class RideAlerts {
       }
       return new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } });
     }
-    if (!row) return json({ v: 1, error: 'unknown' }, 404);
+    if (!row || (row.state === 'ended' && row.expiresAt <= now)) return json({ v: 1, error: 'unknown' }, 404);
+    if ((row.state === 'pending' && row.createdAt <= now - PENDING_MS) || (row.state === 'active' && row.expiresAt <= now))
+      return json({ v: 1, kind: 'ended', reason: 'expired' }, 410);
     if (row.state === 'ended') return json({ v: 1, kind: 'ended', reason: row.reason ?? 'expired' }, 410);
     if (action === 'latest' && request.method === 'GET') return this.latest(row, now);
     if (request.method !== 'POST') return json({ v: 1, error: 'method' }, 405);
-    const body = await readBody(request);
     if (!body) return json({ v: 1, error: 'invalid' }, 400);
     if (action === 'activate') {
       this.store.activate(id);
@@ -385,8 +390,7 @@ export class RideAlerts {
     return json({ v: 1, error: 'unknown' }, 404);
   }
 
-  private async create(request: Request, hash: string, now: number): Promise<Response> {
-    const body = await readBody(request);
+  private async create(request: Request, body: Record<string, unknown> | undefined, hash: string, now: number): Promise<Response> {
     if (!body || body.v !== 1) return json({ v: 1, error: 'invalid' }, 400);
     const address = request.headers.get('cf-connecting-ip') ?? 'unknown';
     if (!await codeMatches(body.code, hash)) {
@@ -483,11 +487,12 @@ export class RideAlerts {
   }
 }
 
-async function readBody(request: Request): Promise<Record<string, unknown> | undefined> {
+async function readBody(request: Request): Promise<Record<string, unknown> | 'size' | 'invalid' | undefined> {
+  if (Number(request.headers.get('content-length') ?? 0) > MAX_BODY_BYTES) return 'size';
+  if (!request.body) return 'invalid';
   try {
-    const text = await request.text();
-    if (new TextEncoder().encode(text).byteLength > MAX_BODY_BYTES) return;
-    const value: unknown = JSON.parse(text);
+    const bytes = await readCapped(request.body, MAX_BODY_BYTES);
+    const value: unknown = JSON.parse(new TextDecoder().decode(bytes));
     return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
-  } catch { return; }
+  } catch (error) { return error instanceof BodyTooLarge ? 'size' : 'invalid'; }
 }

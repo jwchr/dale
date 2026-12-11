@@ -1,3 +1,5 @@
+import { digestHex as hex, sha256 as sha } from './archive-digest';
+import { archiveUsage, debitArchiveUsage } from './archive-ledger';
 import { HistoryJournal, type ArchiveReceipt, type HistoryStorage } from './history-journal';
 
 interface ArchiveObject { size: number; arrayBuffer(): Promise<ArrayBuffer> }
@@ -22,8 +24,6 @@ interface ArchiveState { v: 1; reservedBytes: number; verifiedObjects: number; f
 const initial = (): ArchiveState => ({ v: 1, reservedBytes: 0, verifiedObjects: 0, failures: 0, reason: 'waiting' });
 const date = (now: number) => new Date(now).toISOString().slice(0, 10);
 const encode = (text: string) => new TextEncoder().encode(text);
-const sha = async (bytes: Uint8Array<ArrayBuffer>) => crypto.subtle.digest('SHA-256', bytes);
-const hex = (bytes: ArrayBuffer) => [...new Uint8Array(bytes)].map(n => n.toString(16).padStart(2, '0')).join('');
 async function deadline<T>(promise: Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout>;
   try { return await Promise.race([promise, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('archive-timeout')), 12_000); })]); }
@@ -63,22 +63,17 @@ export class HistoryArchive {
   private write(state: ArchiveState) {
     this.storage.sql.exec('INSERT INTO dale_archive_meta(id,body) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body', JSON.stringify(state));
   }
-  private totals(now: number) {
-    //34 UTC date buckets include boundary/in-flight margin beyond32days.
-    const row = this.storage.sql.exec('SELECT COALESCE(SUM(class_a),0) AS a,COALESCE(SUM(class_b),0) AS b FROM dale_archive_days WHERE day>=?', date(now - 33 * DAY)).toArray()[0]!;
-    return { a: Number(row.a), b: Number(row.b) };
-  }
   private reserve(bytes: number, now: number) {
     if (!this.journal.reserveStorageWrites(8, now)) return false;
     return this.storage.transactionSync(() => {
-      const state = this.read(), totals = this.totals(now);
+      const state = this.read(), totals = archiveUsage(this.storage.sql, now);
       if (state.reservedBytes + bytes > BYTE_LIMIT || totals.a + 2 > A_LIMIT || totals.b + 2 > B_LIMIT) {
         state.reason = state.reservedBytes + bytes > BYTE_LIMIT ? 'free-storage-budget' : 'free-operation-budget';
         // The 33-day window drops a day only at UTC midnight, so retry then rather than a full day later (Neon DEEP Nov 26, B1-5).
         state.nextAt = Date.parse(date(now) + 'T00:00:00Z') + DAY; this.write(state); return false;
       }
       state.reservedBytes += bytes; state.lastAttemptAt = now; state.reason = 'archiving';
-      this.storage.sql.exec('INSERT INTO dale_archive_days(day,class_a,class_b) VALUES(?,2,2) ON CONFLICT(day) DO UPDATE SET class_a=class_a+2,class_b=class_b+2', date(now));
+      debitArchiveUsage(this.storage.sql, now, 2, 2);
       this.write(state); return true;
     });
   }
@@ -95,7 +90,7 @@ export class HistoryArchive {
    * The caller checkpoints consumption before I/O. Lost blocks are never refunded.
    * Spare-write accounting preserves the corridor collector's remaining normal day. */
   reserveRaw(bytes: number, a: number, b: number, writes: number, now: number): string | undefined {
-    const before = this.read(), usage = this.totals(now);
+    const before = this.read(), usage = archiveUsage(this.storage.sql, now);
     // A grant for no new bytes (recovery, ledger closes from kept bytes) never meets the byte stop: corridor
     // history may push the shared total past the raw limit, and receipts already in R2 must still be
     // acknowledged (CodeRabbit, #278). Operation and SQL write limits still apply.
@@ -103,11 +98,11 @@ export class HistoryArchive {
     if (usage.a + a > RAW_A_LIMIT || usage.b + b > RAW_B_LIMIT) return 'free-operation-budget';
     if (!this.journal.reserveRawWrites(writes + 4, now)) return 'sql-write-budget';
     return this.storage.transactionSync(() => {
-      const state = this.read(), totals = this.totals(now);
+      const state = this.read(), totals = archiveUsage(this.storage.sql, now);
       if (bytes > 0 && state.reservedBytes + bytes >= RAW_BYTE_LIMIT) return 'free-storage-budget';
       if (totals.a + a > RAW_A_LIMIT || totals.b + b > RAW_B_LIMIT) return 'free-operation-budget';
       state.reservedBytes += bytes;
-      this.storage.sql.exec('INSERT INTO dale_archive_days(day,class_a,class_b) VALUES(?,?,?) ON CONFLICT(day) DO UPDATE SET class_a=class_a+excluded.class_a,class_b=class_b+excluded.class_b', date(now), a, b);
+      debitArchiveUsage(this.storage.sql, now, a, b);
       this.write(state);
       return undefined;
     });
@@ -176,7 +171,7 @@ export class HistoryArchive {
     } catch { this.failure(now); }
   }
   status(now: number) {
-    const state = this.read(), totals = this.totals(now);
+    const state = this.read(), totals = archiveUsage(this.storage.sql, now);
     const sqlWriteBudgetRemaining = this.journal.storageWritesRemaining(now);
     const oldestUnarchivedAt = this.journal.oldestUnarchivedAt();
     return { configured: true, ...state, ...(sqlWriteBudgetRemaining < 8 ? { reason: 'sql-write-budget' } : {}), sqlWriteBudgetRemaining,

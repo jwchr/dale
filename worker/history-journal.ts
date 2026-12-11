@@ -50,6 +50,7 @@ const interruptionEvidence = (p: PendingInterruptions) => ({ kind: 'interrupted-
   ...(p.windowAttribution?{windowAttribution:{expiresAt:p.windowAttribution.expiresAt,count:p.windowAttribution.count,unknownDetails:p.windowAttribution.unknownDetails}}:{}),
   omittedAttemptDetails:p.omittedAttemptDetails,...(p.firstOmittedAttemptAt!==undefined?{firstOmittedAttemptAt:p.firstOmittedAttemptAt,lastOmittedAttemptAt:p.lastOmittedAttemptAt}:{}),
 });
+type WriteBudget = { enabled: boolean; budgetDay: string; reservedWrites: number };
 interface JournalState {
   v: 1; enabled: boolean; reason: Reason; startedAt?: number; lastAttemptAt?: number; completedAttempt?: number;
   cadenceTest?: { expiresAt: number; attempts: number; summary?: CadenceSummary };
@@ -73,6 +74,7 @@ export class HistoryJournal {
     this.select = createHistorySelector(ds);
     this.feedVersion = ds.meta.feedVersion;
     storage.sql.exec('CREATE TABLE IF NOT EXISTS dale_history_meta (id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL)');
+    storage.sql.exec('CREATE TABLE IF NOT EXISTS dale_history_budget (id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL, day TEXT NOT NULL, reserved INTEGER NOT NULL)');
     storage.sql.exec('CREATE TABLE IF NOT EXISTS dale_history_batches (attempt INTEGER PRIMARY KEY, received_at INTEGER NOT NULL, feed_version TEXT NOT NULL, context_key TEXT, bytes INTEGER NOT NULL, body TEXT NOT NULL, archive_receipt TEXT)');
     if (!storage.sql.exec('PRAGMA table_info(dale_history_batches)').toArray().some(row => row.name === 'archive_receipt'))
       storage.sql.exec('ALTER TABLE dale_history_batches ADD COLUMN archive_receipt TEXT');
@@ -83,7 +85,7 @@ export class HistoryJournal {
     storage.sql.exec('CREATE TABLE IF NOT EXISTS dale_history_schedules (feed_version TEXT NOT NULL, part INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY(feed_version,part)) WITHOUT ROWID');
     storage.sql.exec("CREATE INDEX IF NOT EXISTS dale_history_cold_contexts ON dale_history_schedules(feed_version) WHERE part=-1 AND json_extract(body,'$.archiveReceipt.manifestKey') IS NOT NULL AND json_extract(body,'$.localRemoved') IS NULL");
   }
-  private read(now: number): JournalState {
+  private readMeta(now: number): JournalState {
     const row = this.storage.sql.exec('SELECT body FROM dale_history_meta WHERE id=1').toArray()[0];
     if (!row) return initial(now);
     const state = JSON.parse(String(row.body)) as JournalState;
@@ -92,7 +94,35 @@ export class HistoryJournal {
     if (state.cadenceTest?.summary) upgradeCadenceSummary(state.cadenceTest.summary);
     return state;
   }
+  private readBudgetRow(): WriteBudget | undefined {
+    const row = this.storage.sql.exec('SELECT enabled,day,reserved FROM dale_history_budget WHERE id=1').toArray()[0];
+    if (!row) return;
+    if ((row.enabled !== 0 && row.enabled !== 1) || typeof row.day !== 'string'
+      || typeof row.reserved !== 'number' || !Number.isSafeInteger(row.reserved) || row.reserved < 0)
+      throw new Error('history-budget-invalid');
+    return { enabled: row.enabled === 1, budgetDay: row.day, reservedWrites: row.reserved };
+  }
+  private readBudget(now: number): WriteBudget {
+    // The first write after upgrading carries forward the existing UTC day's reservation.
+    return this.readBudgetRow() ?? this.readMeta(now);
+  }
+  private read(now: number): JournalState {
+    const state = this.readMeta(now), budget = this.readBudgetRow();
+    if (budget) {
+      state.budgetDay = budget.budgetDay;
+      state.reservedWrites = budget.reservedWrites;
+    }
+    return state;
+  }
+  private writeBudget(state: WriteBudget) {
+    this.storage.sql.exec('INSERT INTO dale_history_budget(id,enabled,day,reserved) VALUES(1,?,?,?) ON CONFLICT(id) DO UPDATE SET enabled=excluded.enabled,day=excluded.day,reserved=excluded.reserved',
+      state.enabled ? 1 : 0, state.budgetDay, state.reservedWrites);
+  }
   private write(state: JournalState) {
+    // Every caller writes inside the relevant journal transaction. Completion does not rewrite an unchanged budget.
+    const budget = this.readBudgetRow();
+    if (!budget || state.enabled !== budget.enabled || state.budgetDay !== budget.budgetDay
+      || state.reservedWrites !== budget.reservedWrites) this.writeBudget(state);
     this.storage.sql.exec('INSERT INTO dale_history_meta(id,body) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body', JSON.stringify(state));
   }
   private databaseFull() {
@@ -151,14 +181,18 @@ export class HistoryJournal {
     });
   }
   intervalMs(now: number): number {
-    const state = this.read(now), test = state.cadenceTest;
+    return this.effectiveInterval(this.read(now), now);
+  }
+  private effectiveInterval(state: Pick<JournalState, 'enabled' | 'cadenceTest'>, now: number): number {
+    const test = state.cadenceTest;
     return state.enabled && test && Number.isSafeInteger(test.expiresAt) && Number.isSafeInteger(test.attempts)
       && test.attempts >= 0 && test.attempts < 36 && now < test.expiresAt && test.expiresAt - now <= 180_000 ? 5000 : HISTORY_INTERVAL_MS;
   }
   beginAttempt(now: number): number | undefined {
     return this.storage.transactionSync(() => {
       const state = this.read(now);
-      if (!state.enabled || (state.lastAttemptAt !== undefined && now - state.lastAttemptAt < this.intervalMs(now))) return;
+      const interval = this.effectiveInterval(state, now);
+      if (!state.enabled || (state.lastAttemptAt !== undefined && now - state.lastAttemptAt < interval)) return;
       let capturedInterruption = false;
       if (state.lastAttemptAt !== undefined && state.completedAttempt !== state.lastAttemptAt && state.lastRecordedInterruptionAt !== state.lastAttemptAt) {
         const pending = state.pendingCollectorInterruptions ??= {details:[],omittedAttemptDetails:0};
@@ -188,7 +222,7 @@ export class HistoryJournal {
         return;
       }
       if (state.lastAttemptAt !== undefined && state.completedAttempt !== state.lastAttemptAt) state.gapSince ??= state.lastAttemptAt;
-      if (this.intervalMs(now) === 5000) state.cadenceTest!.attempts++;
+      if (interval === 5000) state.cadenceTest!.attempts++;
       state.lastAttemptAt = now; state.lastAttemptContextKey = this.contextKey; state.reservedWrites += WRITE_RESERVATION;
       this.write(state); return now;
     });
@@ -317,11 +351,11 @@ export class HistoryJournal {
   }
   reserveStorageWrites(units: number, now: number): boolean {
     return this.storage.transactionSync(() => {
-      const state = this.read(now);
+      const state = this.readBudget(now);
       if (!state.enabled || !Number.isSafeInteger(units) || units < 1) return false;
       if (state.budgetDay !== day(now)) { state.budgetDay = day(now); state.reservedWrites = 0; }
       if (state.reservedWrites + units > DAILY_WRITE_BUDGET) return false;
-      state.reservedWrites += units; this.write(state); return true;
+      state.reservedWrites += units; this.writeBudget(state); return true;
     });
   }
   /** Optional derived work (arrival confidence, #91) may use only the spare margin: the rest of today's normal
@@ -340,18 +374,18 @@ export class HistoryJournal {
   }
   private reserveOptionalWrites(units: number, now: number, keep: number, requireEnabled: boolean, raw: boolean): boolean {
     return this.storage.transactionSync(() => {
-      const state = this.read(now);
+      const state = this.readBudget(now);
       if ((requireEnabled && !state.enabled) || !Number.isSafeInteger(units) || units < 1 || !Number.isSafeInteger(keep) || keep < 0) return false;
       if (state.budgetDay !== day(now)) { state.budgetDay = day(now); state.reservedWrites = 0; }
       const untilMidnight = Date.parse(day(now) + 'T00:00:00Z') + 86400_000 - now;
       const intervals = Math.ceil(untilMidnight / HISTORY_INTERVAL_MS);
       const normal = intervals * (raw ? 24 : 24 + RAW_LANE) + 16;
       if (DAILY_WRITE_BUDGET - state.reservedWrites - units < normal + keep) return false;
-      state.reservedWrites += units; this.write(state); return true;
+      state.reservedWrites += units; this.writeBudget(state); return true;
     });
   }
   canCatchUpArchive(now: number, passWrites = ARCHIVE_PASS_WRITES) {
-    const state = this.read(now), used = state.budgetDay === day(now) ? state.reservedWrites : 0;
+    const state = this.readBudget(now), used = state.budgetDay === day(now) ? state.reservedWrites : 0;
     const untilMidnight = Date.parse(day(now) + 'T00:00:00Z') + 86400_000 - now;
     // Keep the rest of today's normal collection/archive/prune reservations, and raw saving's own lane,
     // ahead of optional backlog catch-up work (CodeRabbit, #324: the same reserve the catch-up step itself uses).
@@ -360,7 +394,7 @@ export class HistoryJournal {
     return DAILY_WRITE_BUDGET - used - passWrites >= Math.ceil(untilMidnight / HISTORY_INTERVAL_MS) * (24 + RAW_LANE) + 16;
   }
   storageWritesRemaining(now: number) {
-    const state = this.read(now);
+    const state = this.readBudget(now);
     return DAILY_WRITE_BUDGET - (state.budgetDay === day(now) ? state.reservedWrites : 0);
   }
   nextUnarchived(): { attempt: number; feedVersion: string; contextKey: string; body: string } | undefined {
@@ -451,9 +485,10 @@ export class HistoryJournal {
   }
   status(now: number) {
     const { watermarks: _privateCheckpoint, cadenceClocks: _privateCadenceClocks, pendingCollectorInterruptions: _privateInterruptions, lastRecordedInterruptionAt: _privateInterruptionCheckpoint, lastAttemptContextKey: _privateAttemptContext, ...state } = this.read(now);
+    const interval = this.effectiveInterval(state, now);
     const oldest = this.storage.sql.exec('SELECT attempt FROM dale_history_batches ORDER BY attempt LIMIT 1').toArray()[0];
     return { ...state, pendingInterruptionCount: interruptionCount(_privateInterruptions), ...(state.cadenceTest ? { cadenceTest: { expiresAt: state.cadenceTest.expiresAt, attempts: state.cadenceTest.attempts,
-      ...(state.cadenceTest.summary ? { summary: publicCadenceSummary(state.cadenceTest.summary) } : {}) } } : {}), effectiveIntervalMs: this.intervalMs(now), retention: 'indefinite-archive-before-hot-prune', hotHours: 6, scheduleVersion: this.feedVersion, scheduleContextStored: this.contextStored(),
+      ...(state.cadenceTest.summary ? { summary: publicCadenceSummary(state.cadenceTest.summary) } : {}) } } : {}), effectiveIntervalMs: interval, retention: 'indefinite-archive-before-hot-prune', hotHours: 6, scheduleVersion: this.feedVersion, scheduleContextStored: this.contextStored(),
       oldestRetainedAt: oldest ? Number(oldest.attempt) : null,
       incompleteAttempt: state.lastAttemptAt !== state.completedAttempt,
       stale: state.enabled && now - (state.lastSuccessAt ?? state.startedAt ?? now) > 120_000,
@@ -461,6 +496,6 @@ export class HistoryJournal {
       dailyWriteReservationLimit: DAILY_WRITE_BUDGET,
       nextAttemptAt: !state.enabled ? null : state.reason === 'quota-paused' && state.budgetDay === day(now)
         ? Date.parse(day(now) + 'T00:00:00Z') + 86400_000 : ['storage-limit', 'schedule-context-unavailable'].includes(state.reason)
-          ? now + 3600_000 : Math.max(now, (state.lastAttemptAt ?? 0) + this.intervalMs(now)) };
+          ? now + 3600_000 : Math.max(now, (state.lastAttemptAt ?? 0) + interval) };
   }
 }

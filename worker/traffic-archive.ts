@@ -1,3 +1,4 @@
+import { BodyTooLarge, readCapped } from './bounded-body';
 import { NjtError, safeNjtFailure } from './njt-client';
 import { ARCHIVE_TURN_MS } from './pool';
 import type { RawFeed, RawResponse } from './raw-archive';
@@ -66,20 +67,11 @@ export async function boundedGet(url: string, fetchImpl: typeof fetch, timeoutMs
         : response.status === 401 || response.status === 403 ? 'access-denied' : response.status === 429 ? 'rate-limited' : 'http-error');
     }
     if (!response.body) throw new NjtError('empty-response');
-    const reader = response.body.getReader(), chunks: Uint8Array[] = [];
-    let size = 0;
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        size += value.byteLength;
-        if (size > MAX_BYTES) { void reader.cancel().catch(() => {}); throw new NjtError('response-too-large'); }
-        chunks.push(value);
-      }
-    } finally { reader.releaseLock(); }
-    if (!size) throw new NjtError('empty-response');
-    const bytes = new Uint8Array(size); let at = 0;
-    for (const chunk of chunks) { bytes.set(chunk, at); at += chunk.byteLength; }
+    const bytes = await readCapped(response.body, MAX_BYTES).catch(error => {
+      if (error instanceof BodyTooLarge) throw new NjtError('response-too-large');
+      throw error;
+    });
+    if (!bytes.byteLength) throw new NjtError('empty-response');
     return bytes;
   };
   try {

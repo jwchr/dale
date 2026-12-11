@@ -88,7 +88,7 @@ function harness(start = STATS_NOW) {
     alarm: async () => { await actor.alarm(); }, restart: (paused = false) => {
       actor = new Feed(ctx, { ...env, HISTORY_COLLECTION: paused ? 'disabled' : 'enabled' });
     },
-    failGhost: () => { failGhostRead = true; }, failTrouble: () => { failTroubleRead = true; },
+    failGhost: (fail = true) => { failGhostRead = fail; }, failTrouble: () => { failTroubleRead = true; },
     failPut: (fail = true) => { failStatsPut = fail; }, failGet: (fail = true) => { failStatsGet = fail; },
     beforeStatsPut: (fn: () => Promise<void>) => { onStatsPut = fn; },
   };
@@ -141,13 +141,15 @@ it('serves off without polling before the first answer and while collection is d
   expect(await h.json()).toEqual({ statsVersion: 1, state: 'off' });
 });
 
-it('collects only from the BUS answer, shares status headers, caches and projects aggregate data only', async () => {
+it('collects only from the BUS answer, caches and projects aggregate data only', async () => {
   const h = harness();
   seedHistory(h);
   const status = await h.request('/v1/status');
   const stats = await h.request();
   expect(stats.status).toBe(200);
-  expect(Object.fromEntries(stats.headers)).toEqual(Object.fromEntries(status.headers));
+  expect(stats.headers.get('cache-control')).toBe('public, max-age=60');
+  expect(status.headers.get('cache-control')).toBe('no-store');
+  expect(stats.headers.get('vary')).toBe('Origin');
   const json = await stats.json();
   expect(json).toMatchObject({
     regions: { nj: { now: 1 }, north: { now: 0 }, bergen: { now: 0 }, lines: { now: 1 } },
@@ -226,62 +228,55 @@ function refuseStatsWrites(shouldRefuse: (units: number) => boolean) {
   });
 }
 
-it.each(['reservation refusal', 'put failure'])('drops an answer on %s and counts the next one with a gap', async failure => {
+it.each(['reservation refusal', 'put failure'])('keeps counting through %s and checkpoints at most once per five minutes', async failure => {
   const start = Date.parse('2026-12-07T03:00:00-05:00'), h = harness(start);
   let refuse = false;
   const reserve = refuseStatsWrites(() => refuse);
   await h.alarm();
-  const saved = await h.checkpoint(), before = await h.json();
-  const droppedAt = start + 60_000;
+  const saved = await h.checkpoint();
+  for (let at = start + 60_000; at < start + 300_000; at += 60_000) {
+    h.time(at); h.count(2); await h.alarm();
+  }
+  expect(await h.checkpoint()).toEqual(saved);
+  expect((await h.json()).sourceAt).toBe(start + 240_000);
+  const refusedAt = start + 300_000;
   refuse = failure === 'reservation refusal';
   h.failPut(failure === 'put failure');
-  h.time(droppedAt); h.count(2); h.fix(0.11); await h.alarm();
-  const unchanged = await h.json();
-  expect(unchanged).toEqual({ ...before, generatedAt: droppedAt });
+  h.time(refusedAt); h.count(3); await h.alarm();
+  expect(await h.json()).toMatchObject({ sourceAt: refusedAt, gaps: [], regions: { nj: { now: 3 } } });
   expect(await h.checkpoint()).toEqual(saved);
-  expect(reserve).toHaveBeenCalledWith(1, droppedAt, 2500);
-  expect(h.put.mock.calls.filter(([key]) => key === 'stats-v1')).toHaveLength(refuse ? 1 : 2);
+  expect(reserve).toHaveBeenCalledWith(1, refusedAt, 2500);
 
-  refuse = false;
-  h.failPut(false);
-  const resumedAt = start + 181_000;
-  h.time(resumedAt); h.count(1); h.fix(0.126); await h.alarm();
-  const resumed = await h.json();
-  expect(resumed).toMatchObject({ sourceAt: resumedAt, gaps: [{ from: start, to: resumedAt }],
-    regions: { nj: { now: 1, miles: 0, peak: { count: 1, at: start } } } });
-  expect(resumed.regions.nj.hourly[0]).toBe(1);
-  expect((await h.checkpoint()).private.nj.dayIds).toEqual(saved.private.nj.dayIds);
-  // The rejected fix would have been close enough in time and distance to add a mile here.
-  // The last saved fix was 181 seconds ago and cannot start a mileage segment.
-  const nextAt = resumedAt + 60_000;
-  h.time(nextAt); h.count(2); h.fix(0.136); await h.alarm();
-  expect((await h.json()).regions.nj).toMatchObject({ now: 2, miles: 1 });
-  expect((await h.checkpoint()).public.sourceAt).toBe(nextAt);
+  refuse = false; h.failPut(false);
+  for (let at = refusedAt + 60_000; at <= refusedAt + 300_000; at += 60_000) {
+    h.time(at); h.count(1); await h.alarm();
+  }
+  const resumedAt = refusedAt + 300_000;
+  expect(await h.json()).toMatchObject({ sourceAt: resumedAt, gaps: [], regions: { nj: { now: 1, peak: { count: 3 } } } });
+  expect((await h.checkpoint()).private.nj.dayIds).toHaveLength(3);
   h.restart();
-  expect((await h.json()).sourceAt).toBe(nextAt);
+  expect((await h.json()).sourceAt).toBe(resumedAt);
 });
 
-it.each([DATABASE_HEADROOM_BYTES, NaN])('drops the checkpoint at database size %s without reserving writes', async bytes => {
+it.each([DATABASE_HEADROOM_BYTES, NaN])('keeps counting at database size %s without reserving writes', async bytes => {
   const start = Date.parse('2026-12-07T03:00:00-05:00'), h = harness(start);
   const size = vi.spyOn(h.storage.sql, 'databaseSize', 'get');
   const reserveSpareWrites = vi.fn(() => true);
   const store = new StatsStore(h.storage, { reserveReadWrites: () => true, reserveSpareWrites }, start);
   await store.addVehicleAnswer(giveAnswer([bus('1')]), start);
-  const saved = await h.checkpoint(), before = JSON.parse((await store.body(start))!);
-  const droppedAt = start + 60_000;
+  const saved = await h.checkpoint(), refusedAt = start + 300_000;
   size.mockReturnValue(bytes);
-  await store.addVehicleAnswer(giveAnswer([bus('1'), bus('2')]), droppedAt);
-  expect(JSON.parse((await store.body(droppedAt))!)).toEqual({ ...before, generatedAt: droppedAt });
+  await store.addVehicleAnswer(giveAnswer([bus('1'), bus('2')]), refusedAt);
+  expect(JSON.parse((await store.body(refusedAt))!)).toMatchObject({ sourceAt: refusedAt, regions: { nj: { now: 2 } } });
   expect(await h.checkpoint()).toEqual(saved);
   expect(reserveSpareWrites).toHaveBeenCalledTimes(1);
   expect(h.put).toHaveBeenCalledTimes(1);
 
-  const resumedAt = start + 150_000;
+  const resumedAt = refusedAt + 300_000;
   size.mockReturnValue(DATABASE_HEADROOM_BYTES - 1);
   await store.addVehicleAnswer(giveAnswer([bus('1'), bus('3')]), resumedAt);
-  expect(JSON.parse((await store.body(resumedAt))!)).toMatchObject({ sourceAt: resumedAt,
-    gaps: [{ from: start, to: resumedAt }], regions: { nj: { now: 2, hourly: [2, ...Array(23).fill(null)] } } });
   expect((await h.checkpoint()).public.sourceAt).toBe(resumedAt);
+  expect((await h.checkpoint()).private.nj.dayIds).toHaveLength(3);
   expect(reserveSpareWrites).toHaveBeenCalledTimes(2);
 });
 
@@ -300,21 +295,21 @@ it('checks database size again after a refused stats table create and after a su
   // The create is refused, but space is available by the time the checkpoint is considered.
   reserveSpareWrites.mockClear();
   size.mockReturnValueOnce(DATABASE_HEADROOM_BYTES).mockReturnValue(DATABASE_HEADROOM_BYTES - 1);
-  await store.addVehicleAnswer(answer, start + 120_000);
+  await store.addVehicleAnswer(answer, start + 360_000);
   expect(tableExists()).toBe(false);
-  expect(reserveSpareWrites.mock.calls).toEqual([[1, start + 120_000, 2500]]);
+  expect(reserveSpareWrites.mock.calls).toEqual([[1, start + 360_000, 2500]]);
   expect((await h.checkpoint()).pending).toEqual([pending]);
 
   // The create fits but the insert does not. The checkpoint still carries the pending day.
   reserveSpareWrites.mockClear();
   size.mockReturnValueOnce(DATABASE_HEADROOM_BYTES - 1).mockReturnValueOnce(DATABASE_HEADROOM_BYTES);
-  await store.addVehicleAnswer(answer, start + 180_000);
+  await store.addVehicleAnswer(answer, start + 660_000);
   expect(tableExists()).toBe(true);
   expect(h.dayInserts).toEqual([]);
-  expect(reserveSpareWrites.mock.calls).toEqual([[1, start + 180_000, 2500], [1, start + 180_000, 2500]]);
+  expect(reserveSpareWrites.mock.calls).toEqual([[1, start + 660_000, 2500], [1, start + 660_000, 2500]]);
   expect((await h.checkpoint()).pending).toEqual([pending]);
 
-  await store.addVehicleAnswer(answer, start + 240_000);
+  await store.addVehicleAnswer(answer, start + 960_000);
   expect(h.dayInserts).toEqual([pending.date]);
   const row = h.db.prepare('SELECT body FROM dale_stats_days').get();
   expect(JSON.parse(String(row?.body))).toEqual(pending);
@@ -341,7 +336,7 @@ it('checks each finished day separately and retries only the day blocked by data
     return result;
   });
   reserveSpareWrites.mockClear();
-  const blockedAt = rollover + 60_000;
+  const blockedAt = rollover + 300_000;
   await store.addVehicleAnswer(answer, blockedAt);
   expect(h.dayInserts).toEqual(['2026-12-06']);
   expect(reserveSpareWrites.mock.calls).toEqual([[1, blockedAt, 2500], [1, blockedAt, 2500]]);
@@ -349,15 +344,14 @@ it('checks each finished day separately and retries only the day blocked by data
 
   growOnInsert.mockRestore();
   size.mockReturnValue(DATABASE_HEADROOM_BYTES - 1);
-  await store.addVehicleAnswer(answer, rollover + 120_000);
+  await store.addVehicleAnswer(answer, rollover + 600_000);
   expect(h.dayInserts).toEqual(['2026-12-06', '2026-12-07']);
   expect((await h.checkpoint()).pending).toEqual([]);
 });
 
-it('keeps /v1/stats at the previous answer until the checkpoint put resolves', async () => {
+it('serves in-memory counts while the checkpoint put is pending', async () => {
   const h = harness();
   await h.alarm();
-  // Move past even the old save throttle, so the old code reaches the deliberately held put.
   const nextAt = STATS_NOW + 300_000;
   let entered!: () => void, release!: () => void;
   const putStarted = new Promise<void>(resolve => { entered = resolve; });
@@ -367,7 +361,7 @@ it('keeps /v1/stats at the previous answer until the checkpoint put resolves', a
   const alarm = h.alarm();
   await Promise.race([putStarted, alarm]);
   try {
-    expect((await h.json())).toMatchObject({ sourceAt: STATS_NOW, regions: { nj: { now: 1 } } });
+    expect((await h.json())).toMatchObject({ sourceAt: nextAt, regions: { nj: { now: 2 } } });
     expect((await h.checkpoint()).public.sourceAt).toBe(STATS_NOW);
   } finally {
     release();
@@ -392,30 +386,33 @@ it('ignores duplicate and older answers without reserving or saving another chec
   expect(JSON.parse((await store.body(later))!)).toEqual({ ...body, generatedAt: later });
 });
 
-it.each(['reservation refusal', 'put failure'])('keeps the restart mark after first-answer %s', async failure => {
+it.each(['reservation refusal', 'put failure'])('keeps the restart mark through %s', async failure => {
   const start = Date.parse('2026-12-07T03:00:00-05:00'), h = harness(start);
   let refuse = false;
   refuseStatsWrites(() => refuse);
   await h.alarm();
   h.restart();
-  h.time(start + 60_000); h.count(2);
+  const restartAt = start + 60_000;
+  h.time(restartAt); h.count(2);
   refuse = failure === 'reservation refusal';
   h.failPut(failure === 'put failure');
   await h.alarm();
-  expect((await h.json()).sourceAt).toBe(start);
+  expect((await h.json()).milesRestartAt).toBe(restartAt);
+  h.time(start + 300_000); await h.alarm();
+  expect((await h.checkpoint()).public.sourceAt).toBe(start);
   refuse = false; h.failPut(false);
-  const nextAt = start + 120_000;
+  const nextAt = start + 600_000;
   h.time(nextAt); h.fix(0.11); h.count(1); await h.alarm();
-  expect(await h.json()).toMatchObject({ sourceAt: nextAt, milesRestartAt: nextAt, gaps: [],
+  expect(await h.json()).toMatchObject({ sourceAt: nextAt, milesRestartAt: restartAt,
     regions: { nj: { now: 1, miles: 0 } } });
-  expect((await h.checkpoint()).public.milesRestartAt).toBe(nextAt);
+  expect((await h.checkpoint()).public.milesRestartAt).toBe(restartAt);
 });
 
 it('keeps the finished day with its successful rollover when the earlier rollover put failed', async () => {
   const start = Date.parse('2026-12-07T02:59:30-05:00'), h = harness(start);
   h.count(2); await h.alarm();
   h.time(start + 60_000); h.count(1); h.failPut(); await h.alarm();
-  expect((await h.json()).serviceDay).toBe('2026-12-06');
+  expect((await h.json()).serviceDay).toBe('2026-12-07');
   expect((await h.checkpoint()).pending).toEqual([]);
   expect(h.dayInserts).toEqual([]);
   h.restart();
@@ -424,8 +421,7 @@ it('keeps the finished day with its successful rollover when the earlier rollove
   expect(row).toMatchObject({ date: '2026-12-06', milesPartial: false, regions: { nj: { distinct: 2 } } });
   expect((await h.checkpoint()).public.serviceDay).toBe('2026-12-07');
   expect(h.dayInserts).toEqual([]);
-  h.time(start + 180_000); await h.alarm();
-  h.time(start + 240_000); await h.alarm();
+  h.time(start + 420_000); await h.alarm();
   expect(h.dayInserts).toEqual(['2026-12-06']);
   const saved = h.db.prepare('SELECT body FROM dale_stats_days').get();
   expect(JSON.parse(String(saved?.body))).toEqual(row);
@@ -438,11 +434,11 @@ it('removes a committed day from memory even when the next checkpoint put fails'
   h.time(start + 60_000); h.count(1); await h.alarm();
   expect(h.dayInserts).toEqual([]);
   expect((await h.checkpoint()).pending).toHaveLength(1);
-  h.time(start + 120_000); h.failPut(); await h.alarm();
+  h.time(start + 360_000); h.failPut(); await h.alarm();
   expect(h.dayInserts).toEqual(['2026-12-06']);
   const row = h.db.prepare('SELECT body FROM dale_stats_days').get();
   expect((await h.checkpoint()).pending).toHaveLength(1); // Still in the previous durable checkpoint.
-  h.time(start + 180_000); h.failPut(false); await h.alarm();
+  h.time(start + 660_000); h.failPut(false); await h.alarm();
   expect(h.dayInserts).toEqual(['2026-12-06']);
   expect((await h.checkpoint()).pending).toEqual([]);
   expect(h.db.prepare('SELECT body FROM dale_stats_days').all()).toEqual([row]);
@@ -454,15 +450,15 @@ it('retries a refused day insert after restart without replacing an already fini
   const reserve = refuseStatsWrites(() => ++attempts === 4);
   h.count(2); await h.alarm();
   h.time(start + 60_000); h.count(1); await h.alarm();
-  h.time(start + 120_000); await h.alarm(); // Creates the table but refuses the day reservation.
+  h.time(start + 360_000); await h.alarm(); // Creates the table but refuses the day reservation.
   expect(h.dayInserts).toEqual([]);
   expect((await h.checkpoint()).pending).toHaveLength(1);
   expect(reserve.mock.calls.filter(([, , keep]) => keep === 2500).map(([units]) => units)).toEqual([1, 1, 1, 1, 1]);
   expect(h.db.prepare('SELECT day FROM dale_stats_days').all()).toHaveLength(0);
-  h.time(start + 180_000); h.restart(); h.failPut(); await h.alarm();
+  h.time(start + 660_000); h.restart(); h.failPut(); await h.alarm();
   const row = h.db.prepare('SELECT body FROM dale_stats_days').get();
   expect(JSON.parse(String(row?.body)).regions.nj.distinct).toBe(2);
-  h.time(start + 240_000); h.restart(); h.failPut(false); await h.alarm();
+  h.time(start + 960_000); h.restart(); h.failPut(false); await h.alarm();
   expect(h.dayInserts).toEqual(['2026-12-06', '2026-12-06']);
   expect(reserve.mock.calls.filter(([, , keep]) => keep === 2500)).toHaveLength(9); // Existing table needs no new reservation.
   expect(h.db.prepare('SELECT body FROM dale_stats_days').all()).toEqual([row]);
@@ -477,7 +473,7 @@ it('saves whole no-GPS days as partial SQLite rows with no totals, and records s
   h.count(2); await h.alarm();
   const resumed = Date.parse('2026-12-07T03:00:30-05:00');
   h.time(resumed); await h.alarm(); // Rolls over: Dec 4 plus the GPS-less Dec 5 and Dec 6.
-  h.time(resumed + 60_000); await h.alarm(); // Saves the finished days.
+  h.time(resumed + 300_000); await h.alarm(); // Saves the finished days.
   const rows = h.db.prepare("SELECT day, body FROM dale_stats_days WHERE day > '2026-12-01' ORDER BY day").all()
     .map(row => ({ day: row.day, body: JSON.parse(String(row.body)) }));
   expect(rows.map(row => row.day)).toEqual(['2026-12-04', '2026-12-05', '2026-12-06']);
@@ -538,7 +534,7 @@ it('never replaces the saved checkpoint while it cannot be read, and resumes fro
   h.time(STATS_NOW + 60_000); h.count(1); await h.alarm();
   h.failGet(false);
   expect(await h.checkpoint()).toEqual(saved);
-  h.time(STATS_NOW + 120_000); await h.alarm();
+  h.time(STATS_NOW + 300_000); await h.alarm();
   const resumed = await h.checkpoint();
   expect(resumed.public).toMatchObject({ since: saved.public.since, regions: { nj: { now: 1, peak: { count: 3 } } } });
 });
@@ -591,4 +587,23 @@ it('searches ghost rollups from the Eastern calendar date, not the 3 AM stats da
   expect(body.serviceDay).toBe('2026-12-07');
   // Yesterday (Dec 7) and the day before (Dec 6) have no rollup, so there is no ghost section.
   expect(body.ghost).toBeNull();
+});
+
+it('retries an unavailable ghost section after one minute while keeping the good result cached', async () => {
+  const h = harness();
+  seedHistory(h);
+  h.failGhost();
+  await h.alarm();
+  expect((await h.json()).ghost).toBeNull();
+  const calls = h.get.mock.calls.length;
+  h.failGhost(false);
+  h.time(STATS_NOW + 59_999);
+  expect((await h.json()).ghost).toBeNull();
+  expect(h.get.mock.calls).toHaveLength(calls);
+  h.time(STATS_NOW + 60_000);
+  expect((await h.json()).ghost).toMatchObject({ latest: 2 });
+  const refreshed = h.get.mock.calls.length;
+  h.time(STATS_NOW + 120_000);
+  expect((await h.json()).ghost).toMatchObject({ latest: 2 });
+  expect(h.get.mock.calls).toHaveLength(refreshed);
 });

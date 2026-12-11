@@ -14,16 +14,15 @@ import type { DvRow } from './gates';
 import { TrafficArchive, type TrafficState } from './traffic-archive';
 import { WeatherArchive, type WeatherState } from './weather-archive';
 import { createNormalizer, type NormalizedFeed } from './normalize';
-import { readDepartureRequests } from '../src/domain/liveDepartures';
-import { summarizeDepartures } from './departures';
+import { departureIndex, readWorkerDepartures, summarizeDepartures } from './departures';
 import { HistoryJournal, historyContextKey, HISTORY_INTERVAL_MS, type HistoryStorage } from './history-journal';
 import { HistoryArchive, type HistoryBucket } from './history-archive';
 import { RawArchive, newRawArchiveState, noteRawCheckFailure, rawBudgetPausesRail, startRailBudgetRetry, type RawArchiveState, type RawCheckPoll, type RawFeed, type RawResponse } from './raw-archive';
 import { RawHeldStore, type RawHeldStorage } from './raw-held';
-import { busDvInService, checkBusPair, checkCoverage, checkFeeds, checkRiverLine, dataChecksStatus, scheduledRiverTrips, type DataCheckState, type FeedGroup } from './data-checks';
+import { busDvInService, checkBusPair, checkCoverage, checkFeeds, checkRiverLine, dataChecksStatus, riverLineTableExpired, scheduledRiverTrips, type DataCheckState, type FeedGroup } from './data-checks';
 import { riverLineTrips } from './generated/river-line-trips';
 import { filterRegionRaw, readRegionRoutes } from './region-raw';
-import { RideAlerts, RIDE_PATH, MAX_BODY_BYTES, type RideEnv } from './ride-alerts';
+import { RideAlerts, RIDE_PATH, type RideEnv } from './ride-alerts';
 import { RailBoards, RAIL_STATIONS } from './rail';
 import { ArrivalConfidence } from './arrival-confidence';
 import { EarlierBuses } from './earlier-buses';
@@ -39,6 +38,7 @@ import { parseConfidenceQuery } from '../src/domain/arrivalConfidence';
 import { createRoadTimesHandler, ROAD_PATH, type RoutingEnv } from './road-times';
 import { STATS_PATH } from '../src/domain/stats';
 import { StatsStore, STATS_OFF } from './stats-store';
+const riverTableLastDate = Object.keys(riverLineTrips).sort().at(-1);
 interface Storage extends Partial<HistoryStorage> {
   get<T>(key: string): Promise<T | undefined>; put(key: string, value: unknown): Promise<void>;
   getAlarm?(): Promise<number | null>; setAlarm?(at: number): Promise<void>; deleteAlarm?(): Promise<void>;
@@ -113,8 +113,9 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       return { ...status, saving: this.rawSaving, busRegion: regionRoutes ? 'ready' as const : 'statewide' as const };
     }
     private wrongDataStatus() {
-      try { return dataChecksStatus(this.saved.dataChecks); }
-      catch { return { at: null, flags: [], busDvRepeats: {}, busDvVsGtfsRt: null, riverLine: null, feeds: {} }; }
+      const expired = this.env.BUSDV_RAW === 'enabled' && riverLineTableExpired(riverTableLastDate, clock());
+      try { return dataChecksStatus(this.saved.dataChecks, expired); }
+      catch { return dataChecksStatus(undefined, expired); }
     }
     private updateDataChecks(pollAt: number, at: number, checks: RawCheckPoll, coverage: ReturnType<typeof busDvCoverageStatus>, riverAsked: boolean) {
       const state = this.saved.dataChecks ??= {};
@@ -266,6 +267,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
               // run history 15 seconds early (Neon Nov27 b), even when the alarm was set late or moved by a clamp (Neon Nov27 c).
               // With gates on, the alarm may be a gate alarm, so the history time comes from the journal (arm below sets it).
               const alarm = this.rideWake() === null && env.LIVE_GATES !== 'enabled' ? await ctx.storage.getAlarm() : null;
+              this.alarmArmedAt = alarm ?? undefined;
               this.historyAt = this.rideWake() !== null ? this.saved.historyAt ?? null : this.halfwayAlarm(alarm, clock()) ? null : alarm;
             }
             // With collection off, an alarm runs only while a ride or live gates need checking; arm() keeps a gate alarm already set (Neon Nov28 f, #296).
@@ -297,12 +299,14 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       }
       return history;
     }
+    private alarmArmedAt?: number;
     private async arm(ridesChanged = false) {
       const collecting = !!this.journal && this.env.HISTORY_COLLECTION === 'enabled', rideAt = this.rideWake();
       if (!this.ctx.storage.getAlarm || !this.ctx.storage.setAlarm) return;
       // Collection off and no ride: no alarm, so nothing polls NJ Transit in the background.
       if (!collecting && rideAt === null && this.env.LIVE_GATES !== 'enabled') {
         if (ridesChanged && this.ctx.storage.deleteAlarm && await this.ctx.storage.getAlarm() !== null) await this.ctx.storage.deleteAlarm();
+        this.alarmArmedAt = undefined;
         return;
       }
       const history = await this.planHistory(rideAt);
@@ -317,10 +321,14 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       if (next !== null) {
         const desired = Math.max(clock() + 1000, next), existing = await this.ctx.storage.getAlarm();
         // Moved later only when rides changed, so an ended ride leaves no early alarm behind.
-        if (existing === null || existing > desired || (ridesChanged && existing < desired)) await this.ctx.storage.setAlarm(desired);
+        if (existing === null || existing > desired || (ridesChanged && existing < desired)) {
+          await this.ctx.storage.setAlarm(desired);
+          this.alarmArmedAt = desired;
+        } else this.alarmArmedAt = existing;
       }
     }
     private async poll(background = false, forRides = false) {
+      let started = false;
       if (!this.pending && clock() - this.saved.pollAt >= (this.journal?.intervalMs(clock()) ?? POLL_MS)) {
         let attempt: number | undefined;
         // A ride's poll never starts a history attempt: collection runs only on its own schedule.
@@ -328,6 +336,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         // A paused/disabled collector must not start upstream work on its own. An active ride
         // may, at the same global pace (pollAt above) as a demand read from an open app.
         if (background && attempt === undefined && !forRides) return;
+        started = true;
         this.pending = (async () => {
           const beforeVehicleAttempts = this.upstreamVehicleAttempts;
           const polled = await this.refresh();
@@ -342,8 +351,10 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         })().finally(() => { this.pending = undefined; });
       }
       await this.pending;
+      return started;
     }
     async alarm(): Promise<void> {
+      this.alarmArmedAt = undefined;
       await this.ready;
       const collecting = this.env.HISTORY_COLLECTION === 'enabled', rideAt = this.rideWake();
       if (!collecting && rideAt === null && this.env.LIVE_GATES !== 'enabled') return;
@@ -603,10 +614,10 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       // D84: BUSDV2 (every bus stop's departure board, bus and light rail vehicle locations) is its own
       // NJ Transit API with its own 40,000 a day; it shares only the raw archive's guards.
       const busDvDue = rawOpen && this.env.BUSDV_RAW === 'enabled';
-      let statsAnswer: { bytes: Uint8Array; at: number } | undefined;
+      let statsAnswer: { rows: unknown[]; at: number } | undefined;
       const busDvState = busDvDue ? this.saved.busDv ??= newBusDvState() : undefined;
       const busDv = busDvState && new BusDvArchive(busDvState, this.env, fetchImpl, clock, undefined, !!this.ghostBoard,
-        (bytes, at) => { statsAnswer = { bytes, at }; });
+        (rows, at) => { statsAnswer = { rows, at }; });
       if (busDvState) {
         // Position polls and the extra PABT board can continue while the rotation is stalled.
         const sweepStart = busDvState.boardSweepAt ?? busDvState.boardRotationAt ?? busDvState.lastPollAt;
@@ -792,7 +803,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       // when this save also carries the raw capture and coverage outcome.
       if (this.saved.busDv?.boardPendingAt === now) delete this.saved.busDv.boardPendingAt;
       await this.ctx.storage.put('state-v1', this.saved);
-      if (statsAnswer) await this.stats?.addVehicleAnswer(statsAnswer.bytes, statsAnswer.at, clock())
+      if (statsAnswer) await this.stats?.addVehicleRows(statsAnswer.rows, statsAnswer.at, clock())
         .catch(() => { /* Derived stats cannot interrupt raw collection. */ });
       return polled;
     }
@@ -805,7 +816,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         const body = this.stats ? await this.stats.body(clock()) : JSON.stringify(STATS_OFF);
         // The saved counter could not be read: say "try again", never "not turned on", so the page keeps its last numbers.
         if (body === null) return new Response(null, { status: 503, headers: { 'cache-control': 'no-store', 'retry-after': '60' } });
-        return new Response(body, { headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
+        return new Response(body, { headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=60' } });
       }
       if (url.pathname === TROUBLE_PATH) {
         if (request.method !== 'GET') return new Response(null, { status: 405, headers: { allow: 'GET' } });
@@ -900,13 +911,16 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       if (url.pathname === '/v1/rail') {
         return Response.json(await this.rail.board(url.searchParams.get('station')!), { headers: { 'cache-control': 'no-store' } });
       }
-      await this.poll();
-      try { await this.arm(); } catch { this.collectionError = true; }
+      const polled = await this.poll();
+      // A paced read cannot change the schedule. Alarm dispatch invalidates this hint before any await.
+      if (polled || this.alarmArmedAt === undefined || this.alarmArmedAt <= clock()) {
+        try { await this.arm(); } catch { this.alarmArmedAt = undefined; this.collectionError = true; }
+      }
       const trip = url.searchParams.get('trip')!, date = url.searchParams.get('date')!, vehicle = url.searchParams.get('vehicle');
       const now = clock(), vehicles = liveFeed(this.saved.vehicles, now), updates = liveFeed(this.saved.updates, now);
       const age = (feed: NormalizedFeed) => aged(feed, now);
       if (url.pathname === '/v1/departures') {
-        const queries = readDepartureRequests(ds, url.searchParams.get('q'));
+        const queries = readWorkerDepartures(ds, url.searchParams.get('q'));
         return Response.json({ v: 1, source: LIVE_SOURCE, feedVersion: ds.meta.feedVersion, receivedAt: now,
           vehicles: age(vehicles), updates: age(updates), items: summarizeDepartures(ds, queries, vehicles, updates, now),
         }, { headers: { 'cache-control': 'no-store' } });
@@ -970,7 +984,7 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
     } catch { /* A malformed or mismatched wider schedule is not served; the corridor schedule is unaffected. */ }
   }
   const roadTimes = createRoadTimesHandler();
-  const schedule = JSON.stringify(ds), trips = new Map(ds.trips.map((t) => [t.id, t]));
+  const schedule = JSON.stringify(ds), { trips } = departureIndex(ds);
   let scheduleVersion: Promise<string> | undefined;
   return {
     async fetch(request: Request, env: Env): Promise<Response> {
@@ -1010,20 +1024,10 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
         const method = rideMethod(url.pathname);
         if (!method) return fail('unknown', 404);
         if (request.method !== method) return fail('method', 405);
-        let forward = request;
         if (method !== 'GET' && !origin) return fail('origin', 403);
-        if (method === 'POST') {
-          if (!/^application\/json(\s*;|$)/i.test(request.headers.get('content-type') ?? '')) return fail('invalid', 400);
-          if (Number(request.headers.get('content-length') ?? 0) > MAX_BODY_BYTES) return fail('size', 413);
-          let text: string;
-          try { text = await request.text(); } catch { return fail('invalid', 400); }
-          if (new TextEncoder().encode(text).byteLength > MAX_BODY_BYTES) return fail('size', 413);
-          try { JSON.parse(text); } catch { return fail('invalid', 400); }
-          const address = request.headers.get('cf-connecting-ip');
-          forward = new Request(request.url, { method: 'POST', body: text, headers: { 'content-type': 'application/json', ...(address ? { 'cf-connecting-ip': address } : {}) } });
-        }
+        if (method === 'POST' && !/^application\/json(\s*;|$)/i.test(request.headers.get('content-type') ?? '')) return fail('invalid', 400);
         try {
-          const response = await env.FEED.get(env.FEED.idFromName('corridor-v1')).fetch(forward);
+          const response = await env.FEED.get(env.FEED.idFromName('corridor-v1')).fetch(request);
           if (response.status === 204) { headers.delete('content-type'); return reply(null, 204); }
           return reply(await response.text(), response.status);
         } catch { return reply(JSON.stringify({ v: 1, available: false }), 503); }
@@ -1052,14 +1056,22 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
         headers.set('cache-control', 'public, max-age=300');
         return reply(rescue);
       }
-      if (url.pathname === '/v1/schedule') { headers.set('content-type', 'application/json'); return reply(schedule); }
-      if (url.pathname === '/v1/schedule-version') {
-        if (url.search) return reply('Invalid schedule version query', 400);
+      if (url.pathname === '/v1/schedule' || url.pathname === '/v1/schedule-version') {
+        if (url.pathname === '/v1/schedule-version' && url.search) return reply('Invalid schedule version query', 400);
         // A failed hash must not stay cached for the life of the isolate; the next request retries.
         scheduleVersion ??= sha256Hex(schedule).catch(error => { scheduleVersion = undefined; throw error; });
         // A failed hash answers 503 with the usual headers instead of an uncaught error the phone would read as offline.
         let version: string;
         try { version = await scheduleVersion; } catch { return reply('Schedule version unavailable', 503); }
+        if (url.pathname === '/v1/schedule') {
+          const tag = '"' + version + '"';
+          headers.set('etag', tag);
+          headers.set('cache-control', 'public, no-cache');
+          const tags = request.headers.get('if-none-match')?.split(',') ?? [];
+          if (tags.some(value => value.trim() === '*' || value.trim().replace(/^W\//, '') === tag)) return reply(null, 304);
+          headers.set('content-type', 'application/json');
+          return reply(schedule);
+        }
         headers.set('content-type', 'application/json');
         return reply(JSON.stringify({ v: 1, version }));
       }
@@ -1105,7 +1117,7 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
         if (!station || !Object.hasOwn(RAIL_STATIONS, station) || [...url.searchParams.keys()].length !== 1) return reply('Invalid station', 400);
       }
       if (url.pathname === '/v1/departures') {
-        try { if (request.url.length > 16_384) return reply('Invalid departures', 400); readDepartureRequests(ds, url.searchParams.get('q')); } catch { return reply('Invalid departures', 400); }
+        try { if (request.url.length > 16_384) return reply('Invalid departures', 400); readWorkerDepartures(ds, url.searchParams.get('q')); } catch { return reply('Invalid departures', 400); }
       }
       const trip = url.searchParams.get('trip'), date = url.searchParams.get('date'), vehicle = url.searchParams.get('vehicle');
       if (url.pathname === '/v1/live' && (!trip || !trips.has(trip) || !date || !validServiceDate(date) || !isServiceActive(ds.calendars[trips.get(trip)!.serviceId], date) || (vehicle !== null && !validVehicleId(vehicle)))) return reply('Invalid trip', 400);
@@ -1113,7 +1125,15 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
         const id = env.FEED.idFromName('corridor-v1');
         const response = await env.FEED.get(id).fetch(request);
         headers.set('content-type', 'application/json');
-        return reply(await response.text(), response.status);
+        const body = await response.text();
+        if (url.pathname === STATS_PATH && response.status === 200) {
+          const cache = response.headers.get('cache-control');
+          if (cache === 'public, max-age=60') headers.set('cache-control', cache);
+        } else if (url.pathname === STATS_PATH && response.status === 503) {
+          const retry = response.headers.get('retry-after');
+          if (retry === '60') headers.set('retry-after', retry);
+        }
+        return reply(body, response.status);
       } catch { return reply('Live feed unavailable', 503); }
     },
   };

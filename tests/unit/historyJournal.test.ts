@@ -90,8 +90,7 @@ describe('private SQLite history journal', () => {
   });
   it('pauses before the daily write reservation budget and resumes only after the UTC reset', () => {
     const h = harness(); h.journal.setEnabled(true, NOW);
-    const state = JSON.parse(String(h.db.prepare('SELECT body FROM dale_history_meta').get()!.body));
-    state.reservedWrites = 1_000_000; h.db.prepare('UPDATE dale_history_meta SET body=?').run(JSON.stringify(state));
+    h.db.prepare('UPDATE dale_history_budget SET reserved=?').run(1_000_000);
     expect(h.journal.beginAttempt(NOW)).toBeUndefined(); expect(h.journal.status(NOW).reason).toBe('quota-paused');
     const tomorrow = Date.parse('2026-11-05T00:00:00Z');
     expect(h.journal.beginAttempt(tomorrow)).toBe(tomorrow); expect(h.journal.status(tomorrow).reservedWrites).toBe(12);
@@ -100,9 +99,7 @@ describe('private SQLite history journal', () => {
     const h = harness(); h.journal.setEnabled(true, NOW);
     const intervals = Math.ceil((Date.parse(new Date(NOW).toISOString().slice(0, 10) + 'T00:00:00Z') + 86400_000 - NOW) / 30_000);
     const set = (left: number) => {
-      const state = JSON.parse(String(h.db.prepare('SELECT body FROM dale_history_meta').get()!.body));
-      state.budgetDay = new Date(NOW).toISOString().slice(0, 10); state.reservedWrites = 1_000_000 - left;
-      h.db.prepare('UPDATE dale_history_meta SET body=?').run(JSON.stringify(state));
+      h.db.prepare('UPDATE dale_history_budget SET day=?, reserved=?').run(new Date(NOW).toISOString().slice(0, 10), 1_000_000 - left);
     };
     // The whole pass (schedule context 8 + batch 8 + failure record 2) must fit above the reserve (CodeRabbit, #323).
     set(intervals * 30 + 16 + 18); expect(h.journal.canCatchUpArchive(NOW)).toBe(true);
@@ -321,4 +318,26 @@ it('still applies the payload fallback when GPS cannot fit without optional pred
   expect(JSON.parse(String(row.body))).toMatchObject({ records: [], omissionReason: 'payload-limit' });
   expect(row.bytes).toBeLessThanOrEqual(MAX_BATCH_BYTES);
   expect(journal.status(NOW)).toMatchObject({ observations: 0, reason: 'payload-limit' });
+});
+
+it('carries the legacy reservation into the small budget row without rewriting journal metadata for optional reservations', () => {
+  const h = harness();
+  h.journal.setEnabled(true, NOW);
+  h.db.exec('DELETE FROM dale_history_budget');
+  const meta = JSON.parse(String(h.db.prepare('SELECT body FROM dale_history_meta').get()!.body));
+  meta.reservedWrites = 41_000;
+  const original = JSON.stringify(meta);
+  h.db.prepare('UPDATE dale_history_meta SET body=?').run(original);
+  const sql: string[] = [], exec = h.storage.sql.exec;
+  h.storage.sql.exec = (query, ...args) => { sql.push(query); return exec(query, ...args); };
+  expect(h.journal.reserveRawWrites(3, NOW)).toBe(true);
+  expect(h.journal.reserveSpareWrites(2, NOW)).toBe(true);
+  expect(h.journal.reserveStorageWrites(8, NOW)).toBe(true);
+  expect(sql.filter(query => query.includes('dale_history_meta'))).toEqual(['SELECT body FROM dale_history_meta WHERE id=1']);
+  expect(h.db.prepare('SELECT body FROM dale_history_meta').get()!.body).toBe(original);
+  const replacement = new HistoryJournal(h.storage, ds, ds.meta.feedVersion);
+  expect(replacement.status(NOW).reservedWrites).toBe(41_013);
+  const attempt = replacement.beginAttempt(NOW)!;
+  replacement.complete(attempt, feed(), NOW);
+  expect(replacement.status(NOW)).toMatchObject({ reservedWrites: 41_025, observations: 1, batches: 1 });
 });

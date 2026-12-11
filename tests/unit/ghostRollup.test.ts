@@ -264,7 +264,9 @@ it('indexes 30 verified bundles as one sighting per route and prunes only older 
   const archive = new RawArchive(rawState, { reserveRaw: () => undefined }, bucket, async () => {}, index);
   const first = AT - MINUTE;
   expect(bundle(first, null).boardSightings.map(row => [row.route, row.bus, row.direction])).toEqual([['166', '', null], ['165T', '', null]]);
+  const exec = vi.spyOn(storage.sql, 'exec');
   for (let i = 0; i < 30; i++) await archive.capture([bundle(first + i)], first + i, []);
+  expect(exec.mock.calls.filter(([sql]) => /(?:JOIN dale_ghost_board AS old|FROM dale_ghost_board WHERE scheduled_at=)/.test(sql))).toHaveLength(30);
   expect(db.prepare('SELECT route, bus, first_seen FROM dale_ghost_board ORDER BY route').all()).toEqual([
     { route: '165T', bus: VEHICLE, first_seen: first }, { route: '166', bus: VEHICLE, first_seen: first },
   ]);

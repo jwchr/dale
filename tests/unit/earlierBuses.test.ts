@@ -225,8 +225,9 @@ for (const [before, after] of [
   const h = harness(), a = Date.parse(before!), b = Date.parse(after!);
   h.insert(a, []); h.projection.fold(a, () => true);
   h.insert(b, []);
-  new EarlierBuses(h.storage, ds, 'ctx').fold(b, () => true);
-  expect(h.projection.answer(query, b)).toMatchObject({ coverageStart: a, through: b, gap: false });
+  const restarted = new EarlierBuses(h.storage, ds, 'ctx');
+  restarted.fold(b, () => true);
+  expect(restarted.answer(query, b)).toMatchObject({ coverageStart: a, through: b, gap: false });
 });
 
 it('router is off by default and refuses malformed input without forwarding', async () => {
@@ -307,8 +308,9 @@ it('refuses unsafe storage but advances an oversized trip page with an explicit 
   expect(saved.checkpoint).toBe(at('07:03') + EARLIER_MAX_TRIPS);
   expect(Object.keys(saved.trips).length).toBeLessThanOrEqual(EARLIER_MAX_TRIPS);
   full.insert(at('07:43'), [], 'ctx');
-  new EarlierBuses(full.storage, data, 'ctx').fold(now + 300000, () => true);
-  expect(full.projection.answer(query, now + 300000)).toMatchObject({ gap: true, through: at('07:43') });
+  const restarted = new EarlierBuses(full.storage, data, 'ctx');
+  restarted.fold(now + 300000, () => true);
+  expect(restarted.answer(query, now + 300000)).toMatchObject({ gap: true, through: at('07:43') });
 });
 
 
@@ -332,8 +334,9 @@ it('omits an oversized byte page atomically, retains prior evidence, then contin
   expect(saved.trips).toEqual(JSON.parse(before).trips);
   expect(Buffer.byteLength(row)).toBeLessThanOrEqual(1000000);
   h.insert(at('07:43'), [sample(2, '07:43')]);
-  new EarlierBuses(h.storage, data, 'ctx').fold(now + 600000, () => true);
-  expect(h.projection.answer(query, now + 600000)).toMatchObject({ gap: true, through: at('07:43'),
+  const restarted = new EarlierBuses(h.storage, data, 'ctx');
+  restarted.fold(now + 600000, () => true);
+  expect(restarted.answer(query, now + 600000)).toMatchObject({ gap: true, through: at('07:43'),
     items: [{ stop: { evidence: { at: at('07:03') } } }] });
 });
 
@@ -487,4 +490,20 @@ it('a delayed replay keeps earlier evidence for a trip a later batch reports aga
   const saved = JSON.parse(String((h.db.prepare('SELECT body FROM dale_earlier_buses').get() as { body: string }).body));
   expect(saved.through).toBe(nov5('00:10'));
   expect(saved.trips['T1@20261104']).toMatchObject({ gps: { 0: at('07:03') }, updatedAt: nov5('00:10') });
+});
+
+it('reads the saved projection once and queries oldest history only when initializing', () => {
+  const h = harness(), queries: string[] = [], exec = h.storage.sql.exec;
+  h.storage.sql.exec = (sql, ...args) => { queries.push(sql); return exec(sql, ...args); };
+  h.insert(at('07:03'), []);
+  h.projection.fold(now, () => true);
+  expect(h.projection.answer(query, now)?.through).toBe(at('07:03'));
+  expect(h.projection.answer(query, now)?.through).toBe(at('07:03'));
+  h.insert(now + 30_000, []);
+  h.projection.fold(now + 300_000, () => false);
+  expect(h.projection.answer(query, now + 300_000)?.through).toBe(at('07:03'));
+  h.projection.fold(now + 600_000, () => true);
+  expect(h.projection.answer(query, now + 600_000)?.through).toBe(now + 30_000);
+  expect(queries.filter(sql => sql.includes('SELECT MIN(attempt)'))).toHaveLength(1);
+  expect(queries.filter(sql => sql.includes('SELECT body FROM dale_earlier_buses'))).toHaveLength(1);
 });
