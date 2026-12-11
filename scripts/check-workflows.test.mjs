@@ -73,6 +73,21 @@ test('Pages serializes publishing and only deploys the latest run at the current
   }
 });
 
+test('a newer failed or cancelled run on the same commit does not stop an older successful build from publishing', () => {
+  const guard = workflow('ci.yml').jobs.pages.steps.find(step => step.id === 'main-tip');
+  const filter = guard.run.match(/--jq '([^']+)'/)[1];
+  const runs = { workflow_runs: [
+    { run_number: 100, event: 'push', conclusion: null },
+    { run_number: 101, event: 'workflow_dispatch', conclusion: 'failure' },
+    { run_number: 102, event: 'workflow_dispatch', conclusion: 'cancelled' },
+    { run_number: 103, event: 'pull_request', conclusion: null },
+    { run_number: 99, event: 'push', conclusion: 'success' },
+    { run_number: 104, event: 'workflow_dispatch', conclusion: null },
+  ] };
+  const out = execFileSync('jq', ['-r', filter], { input: JSON.stringify(runs), encoding: 'utf8' });
+  assert.deepEqual(out.trim().split('\n').map(Number), [100, 99, 104]);
+});
+
 test('an omitted Worker dispatch mode selects read-only qualification', () => {
   const worker = workflow('live-worker.yml');
   // Psych uses YAML 1.1 and interprets the unquoted "on" key as true.
