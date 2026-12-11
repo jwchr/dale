@@ -53,7 +53,7 @@ test('Pages serializes publishing and only deploys the newest app code on main',
   for (const [tip, status, expected, compare = '', built = '1', attempt = '1'] of [
     [sha, 0, 'current=true\n'],
     // "Re-run failed jobs" keeps attempt 1's build; its site settings may be stale, so it never publishes (CodeRabbit, #434).
-    [sha, 0, '', '', '1', '2'],
+    [sha, 1, '', '', '1', '2'],
     [newer, 0, '', 'src/ui/App.tsx'],
     // A docs-only push after this build starts no CI run, so this build still publishes (CodeRabbit, #434).
     [newer, 0, 'current=true\n', 'docs/HANDOFF.md\nREADME.md'],

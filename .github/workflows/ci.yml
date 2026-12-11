@@ -94,8 +94,9 @@ jobs:
         run: |
           # "Re-run failed jobs" reuses an earlier attempt's build, whose site settings (vars) may be out of date (CodeRabbit).
           if [[ "$BUILD_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ]]; then
-            echo "::notice::Pages deploy skipped because this build is from an earlier attempt; use Re-run all jobs to rebuild."
-            exit 0
+            # Fail visibly: no other run will publish this commit, so a green skip would hide that the site did not update (Neon).
+            echo "::error::Pages not deployed because this build is from an earlier attempt; use Re-run all jobs to rebuild."
+            exit 1
           fi
           # Publishes only the newest app code on main. Waiting publish jobs queue (queue: max never drops one) and run
           # one at a time, not always in order, so each checks main's tip itself; run-number checks were dropped (#434 reviews).
