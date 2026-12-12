@@ -70,8 +70,10 @@ for (const lang of ['en', 'es'] as const) test(`route distance is compact, sourc
   await page.clock.fastForward(31000); await expect(ride).not.toContainText(before!);
   state.failed = true; await page.clock.fastForward(31000);
   const frozen = await ride.locator('span').first().textContent();
-  await expect(ride).toHaveAttribute('data-stale', 'true');
+  // Lost connection to Dale: the last GPS fix is still fresh, so the distance is not stale yet.
+  await expect(ride).toHaveAttribute('data-stale', 'false');
   await page.clock.fastForward(120000); await expect(ride.locator('span').first()).toHaveText(frozen!);
+  await expect(ride).toHaveAttribute('data-stale', 'true');
   await expect(page.getByRole('dialog')).toHaveAttribute('data-stage', 'uncertain');
   // Rotated labels can extend past the strip panel; check the actual scrolled/large
   // light-surface view after fresh GPS becomes stale, including its destination label.

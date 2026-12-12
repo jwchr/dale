@@ -58,7 +58,7 @@ test('an open lookup and focused control survive missing → fresh → missing G
   await expect(panel).toHaveAttribute('open', ''); await expect(copy).toBeFocused();
   await page.route(API + '/v1/live?**', route => route.abort('failed'));
   await page.clock.fastForward(31_000);
-  await expect(page.getByTestId('live-bus-status')).toContainText('GPS data unavailable');
+  await expect(page.getByTestId('live-bus-status')).toContainText("Can't reach Dale right now.");
   await expect(panel).toHaveAttribute('open', ''); await expect(copy).toBeFocused();
   expect(await copies(page)).toEqual([]);
 });
