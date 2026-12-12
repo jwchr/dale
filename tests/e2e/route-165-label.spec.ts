@@ -5,7 +5,7 @@ import { strings } from '../../src/ui/i18n';
 
 test.use({ serviceWorkers: 'block' });
 
-for (const lang of ['en', 'es'] as const) for (const split of [true, false]) test(`mixed gate rows distinguish local and Turnpike at 320px and 200% text (${lang}, split=${split})`, async ({ page }) => {
+for (const lang of ['en', 'es'] as const) for (const split of [true, false]) test(`mixed departure rows distinguish local and Turnpike at 320px and 200% text (${lang}, split=${split})`, async ({ page }) => {
   const t = strings[lang];
   if (!split) {
     // Model the unsplit agency schedule: express identity is in each trip's headsign.
@@ -21,31 +21,31 @@ for (const lang of ['en', 'es'] as const) for (const split of [true, false]) tes
   }, lang);
   await page.setViewportSize({ width: 320, height: 900 });
   await page.goto('/?printed=1&now=2026-11-04T17:00');
-  await page.getByRole('navigation', { name: t.dash.tabs.label }).getByRole('button', { name: t.dash.tabs.gates, exact: true }).click();
-  await expect(page.locator('.gate-trip')).toHaveCount(1);
-  const rows = page.locator('.gate-row');
+  const commute = page.locator('article[data-favorite-id="mixed"]');
+  const rows = commute.locator('.dep-board');
   await expect(rows).toHaveCount(5);
   await expect(rows.locator('.route-badge')).toHaveText(['165', '165', '165', '165', '165']);
-  const express = rows.filter({ has: page.locator('.gate-service', { hasText: t.gateTurnpikeExpress }) });
-  const local = rows.filter({ has: page.locator('.gate-service', { hasText: /^165 / }) });
+  const turnpikeDestination = page.locator('.dep-dest', { hasText: /turnpike/i });
+  const express = rows.filter({ has: turnpikeDestination });
+  const local = rows.filter({ hasNot: turnpikeDestination });
   expect(await express.count()).toBeGreaterThan(0);
   expect(await local.count()).toBeGreaterThan(0);
-  // textContent joins the separate badge and service label into "165Turnpike Express".
-  await expect(page.locator('.gate-trip')).not.toContainText('165T', { useInnerText: true });
+  await expect(commute).not.toContainText('165T', { useInnerText: true });
   for (const size of [100, 200]) {
     await page.addStyleTag({ content: `html { font-size: ${size}% !important; } body { font-size: 1rem !important; }` });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    // The complete service label stays inside its button and clear of the badge and arrow.
+    // The complete service label stays inside its button and clear of the route badge.
     for (const row of await rows.all()) {
       const button = (await row.boundingBox())!, badge = (await row.locator('.route-badge').boundingBox())!;
-      const label = (await row.locator('.gate-service').boundingBox())!, arrow = (await row.locator('svg').boundingBox())!;
-      expect(label.x).toBeGreaterThanOrEqual(badge.x + badge.width);
-      expect(label.x + label.width).toBeLessThanOrEqual(arrow.x);
+      const label = (await row.locator('.dep-dest').boundingBox())!;
+      // The label never overlaps the route badge (beside it, or below it on the narrow LED sign).
+      expect(label.x >= badge.x + badge.width || label.y >= badge.y + badge.height).toBe(true);
+      expect(label.x + label.width).toBeLessThanOrEqual(button.x + button.width);
       expect(label.y).toBeGreaterThanOrEqual(button.y);
       expect(label.y + label.height).toBeLessThanOrEqual(button.y + button.height);
       expect(await row.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     }
-    await page.screenshot({ path: `test-results/route-165-gates-${lang}-${split ? "split" : "unsplit"}-${size}.png`, fullPage: true });
+    await page.screenshot({ path: `test-results/route-165-mixed-${lang}-${split ? "split" : "unsplit"}-${size}.png`, fullPage: true });
   }
   await express.first().click();
   await openMoreDetails(page);

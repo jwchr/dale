@@ -81,8 +81,8 @@ test('every tab opens its screen, in English and Spanish', async ({ page }) => {
   await tab('Routes & stops').click();
   await expect(page.locator('#stop-search')).toBeVisible();
   await tab('PABT gates').click();
-  await expect(page.getByRole('heading', { name: 'Port Authority, made simpler.', level: 1 })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Port Authority gates', level: 2 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Port Authority departures', level: 1 })).toBeVisible();
+  await expect(page.locator('.pabt-guide > summary')).toHaveText('First time at Port Authority?');
   await tab('Household').click();
   await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible();
   await page.getByRole('button', { name: 'Español', exact: true }).click();
@@ -95,8 +95,8 @@ test('every tab opens its screen, in English and Spanish', async ({ page }) => {
   await tabEs('Rutas y paradas').click();
   await expect(page.locator('#stop-search')).toBeVisible();
   await tabEs('Puertas PABT').click();
-  await expect(page.getByRole('heading', { name: 'Port Authority, más fácil.', level: 1 })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Puertas en Port Authority', level: 2 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Salidas de Port Authority', level: 1 })).toBeVisible();
+  await expect(page.locator('.pabt-guide > summary')).toHaveText('¿Primera vez en Port Authority?');
 });
 
 test('every older home feature is still one tap away', async ({ page }) => {
@@ -204,7 +204,7 @@ test('a cancelled next bus stays on the board but is not drawn as the rider’s 
   await expect(connection).not.toHaveAttribute('data-trip', 'T1@20261104');
 });
 
-for (const lang of ['en', 'es'] as const) test(`PABT gates keep trips with different buses apart and date tomorrow’s buses (${lang})`, async ({ page }) => {
+for (const lang of ['en', 'es'] as const) test(`the dashboard keeps separate saved trips and dates tomorrow’s PABT buses (${lang})`, async ({ page }) => {
   await page.addInitScript((lang) => {
     localStorage.setItem('arriba.favorites.v1', JSON.stringify([
       { id: 'a', label: 'Local', fromStopId: 'PABT', toStopId: 'W10', routeIds: ['R165'] },
@@ -212,13 +212,10 @@ for (const lang of ['en', 'es'] as const) test(`PABT gates keep trips with diffe
     localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang, skin: 'household', count: 3, tourSeen: true }));
   }, lang);
   await page.goto('/?printed=1&now=2026-11-04T23:58');
-  await page.getByRole('navigation', { name: lang === 'en' ? 'Main' : 'Principal' }).getByRole('button', { name: lang === 'en' ? 'PABT gates' : 'Puertas PABT', exact: true }).click();
-  const trips = page.locator('.gate-trip');
-  await expect(trips).toHaveCount(2);
-  await expect(trips.nth(0).locator('h3')).toHaveText(/\(165\)$/);
-  await expect(trips.nth(1).locator('h3')).toHaveText(new RegExp(`\\(165 · ${strings[lang].gateTurnpikeExpress}\\)$`));
-  // After tonight's last bus, the next ones are tomorrow's, and each says so.
-  const date = trips.nth(0).locator('.gate-row .dep-date').first();
+  const local = page.locator('[data-favorite-id="a"]'), turnpike = page.locator('[data-favorite-id="b"]');
+  await expect(local.locator('.dep .route-badge').first()).toHaveText('165');
+  await expect(turnpike.locator('.dep .route-badge').first()).toHaveAttribute('data-express', 'true');
+  const date = local.locator('.dep .boarding-clock .dep-date').first();
   await expect(date).toBeVisible();
   await expect(date).toHaveText(lang === 'en' ? '11/5/2026' : '5/11/2026');
 });
@@ -228,9 +225,14 @@ for (const lang of ['en', 'es'] as const) test(`PABT gate guide: three steps, ho
     localStorage.setItem('arriba.favorites.v1', JSON.stringify([{ id: 'a', label: 'Local', fromStopId: 'PABT', toStopId: 'W10', routeIds: ['R165'] }]));
     localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang, skin: 'household', count: 3, tourSeen: true }));
   }, lang);
+  await page.route(API + '/v1/pabt-gates', route => route.abort('failed'));
   await page.goto('/?printed=1&now=2026-11-04T17:00');
   await page.getByRole('navigation', { name: lang === 'en' ? 'Main' : 'Principal' }).getByRole('button', { name: lang === 'en' ? 'PABT gates' : 'Puertas PABT', exact: true }).click();
-  await expect(page.getByRole('heading', { level: 1, name: lang === 'en' ? 'Port Authority, made simpler.' : 'Port Authority, más fácil.' })).toBeVisible();
+  const t = strings[lang];
+  const guide = page.locator('details.pabt-guide');
+  await expect(guide).not.toHaveAttribute('open', '');
+  await page.getByText(t.pabtBoard.guide, { exact: true }).click();
+  await expect(page.getByRole('heading', { level: 2, name: t.dash.gateGuide.title })).toBeVisible();
   const steps = page.locator('.gg-steps > li');
   await expect(steps).toHaveCount(3);
   // The gate sign in the third picture is translated and never carries a gate number.
@@ -239,9 +241,7 @@ for (const lang of ['en', 'es'] as const) test(`PABT gate guide: three steps, ho
   await expect(page.locator('.gg-num')).toHaveText(['01', '02', '03']);
   // The gate icon never shows a number.
   await expect(page.locator('.gg-icon').nth(2)).not.toContainText(/\d/);
-  // The notice shows exactly when none of the listed buses has a sourced gate.
-  const known = await page.locator('.gate-row .dep-gate:not([data-status="unknown"])').count();
-  await expect(page.locator('.gg-notice')).toHaveCount(known ? 0 : 1);
+  await expect(page.locator('.gg-notice')).toHaveText(t.dash.gateGuide.unavailable);
   await expect(page.getByRole('link', { name: lang === 'en' ? 'Open official terminal information' : 'Abrir la información oficial de la terminal' }))
     .toHaveAttribute('href', 'https://www.panynj.gov/bus-terminals/en/port-authority.html');
   await expect(page.getByRole('link', { name: lang === 'en' ? 'NJ Transit app & tickets' : 'App y boletos de NJ Transit' })).toHaveAttribute('href', 'https://www.njtransit.com/app');

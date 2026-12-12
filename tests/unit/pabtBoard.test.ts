@@ -1,0 +1,83 @@
+import { describe, expect, it } from 'vitest';
+import { parsePabtBoard } from '../../src/domain/pabtBoard';
+
+const row = (patch: Record<string, unknown> = {}) => ({
+  route: '107', header: '107 IRVINGTON', sched: '12/12/2026 05:26:00 PM', gate: '307', status: '05:40 PM', ...patch,
+});
+const board = (rows: unknown[], patch: Record<string, unknown> = {}) => ({
+  v: 1, stop: 'PABT', source: 'NJ Transit DepartureVision (BUSDV2), Port Authority board', ageSeconds: 60,
+  truncated: false, rows, ...patch,
+});
+
+describe('Port Authority board', () => {
+  it('parses, sorts and preserves only published destinations, statuses and gates', () => {
+    const parsed = parsePabtBoard(board([
+      row({ sched: '12/12/2026 05:28:00 PM', header: 'SOUTH ORANGE', gate: 'EMPTY', status: 'All Aboard' }),
+      row({ sched: '12/12/2026 05:24:00 PM', header: '1070 TRANSIT CENTER', gate: ' ', status: 'in 13 mins' }),
+      row({ vehicle_id: 'synthetic-vehicle-id' }),
+      row({ sched: '12/12/2026 05:30:09 PM', status: '05:30 PM' }),
+      row({ sched: '12/12/2026 05:32:00 PM', status: '05:31 PM' }),
+      row({ sched: '12/12/2026 05:33:00 PM', status: 'Awaiting update' }),
+    ]));
+    expect(parsed).toEqual({
+      ageSeconds: 60, truncated: false, rows: [
+        { route: '107', scheduledAt: Date.UTC(2026, 11, 12, 22, 24), destination: '1070 TRANSIT CENTER', gate: null, status: { kind: 'in', minutes: 13 } },
+        { route: '107', scheduledAt: Date.UTC(2026, 11, 12, 22, 26), destination: 'IRVINGTON', gate: '307', status: { kind: 'at', at: Date.UTC(2026, 11, 12, 22, 40) } },
+        { route: '107', scheduledAt: Date.UTC(2026, 11, 12, 22, 28), destination: 'SOUTH ORANGE', gate: null, status: { kind: 'boarding' } },
+        { route: '107', scheduledAt: Date.UTC(2026, 11, 12, 22, 30, 9), destination: 'IRVINGTON', gate: '307', status: { kind: 'at', at: Date.UTC(2026, 11, 12, 22, 30) } },
+        { route: '107', scheduledAt: Date.UTC(2026, 11, 12, 22, 32), destination: 'IRVINGTON', gate: '307', status: { kind: 'other', text: '05:31 PM' } },
+        { route: '107', scheduledAt: Date.UTC(2026, 11, 12, 22, 33), destination: 'IRVINGTON', gate: '307', status: { kind: 'other', text: 'Awaiting update' } },
+      ],
+    });
+  });
+
+  it('places a delayed midnight status on the next day, including at year-end', () => {
+    const parsed = parsePabtBoard(board([
+      row({ sched: '12/31/2026 11:55:00 PM', status: '12:05 AM' }),
+      row({ sched: '01/01/2027 12:02:00 AM', status: '11:58 PM' }),
+    ]));
+    expect(parsed?.rows.map(r => [r.scheduledAt, r.status])).toEqual([
+      [Date.UTC(2027, 0, 1, 4, 55), { kind: 'at', at: Date.UTC(2027, 0, 1, 5, 5) }],
+      [Date.UTC(2027, 0, 1, 5, 2), { kind: 'other', text: '11:58 PM' }],
+    ]);
+  });
+
+  it('uses Eastern offsets across DST and drops nonexistent spring times', () => {
+    const parsed = parsePabtBoard(board([
+      row({ sched: '03/08/2026 01:55:00 AM', status: '03:05 AM' }),
+      row({ sched: '03/08/2026 02:10:00 AM' }),
+      row({ sched: '03/08/2026 03:10:00 AM', status: '' }),
+      row({ sched: '11/01/2026 01:30:00 AM', status: '02:10 AM' }),
+    ]));
+    expect(parsed?.rows.map(r => [r.scheduledAt, r.status])).toEqual([
+      [Date.UTC(2026, 2, 8, 6, 55), { kind: 'at', at: Date.UTC(2026, 2, 8, 7, 5) }],
+      [Date.UTC(2026, 2, 8, 7, 10), { kind: 'other', text: '' }],
+      [Date.UTC(2026, 10, 1, 5, 30), { kind: 'at', at: Date.UTC(2026, 10, 1, 7, 10) }],
+    ]);
+  });
+
+  it('ignores malformed rows while preserving the rest of the response', () => {
+    const invalid = [
+      null, [], 'test', row({ route: ' ' }), row({ header: {} }), row({ gate: 307 }), row({ status: null }),
+      row({ sched: '02/29/2026 07:00 AM' }), row({ sched: '12/12/2026 00:00 PM' }), row({ sched: '12/12/2026 01:30:60 PM' }),
+    ];
+    expect(parsePabtBoard(board(invalid))).toBeNull();
+    expect(parsePabtBoard(board([...invalid, row()]))?.rows).toHaveLength(1);
+  });
+
+  it('rejects invalid board envelopes and empty results', () => {
+    for (const value of [
+      null, [], 'board', {}, board([]), board([row()], { v: 2 }), board([row()], { stop: 'GWB' }),
+      board([row()], { source: '' }), board([row()], { rows: {} }), board([row()], { ageSeconds: -1 }),
+      board([row()], { ageSeconds: null }), board([row()], { ageSeconds: Infinity }),
+    ]) expect(parsePabtBoard(value)).toBeNull();
+  });
+
+  it('caps parsing at 3,000 rows and retains the partial-data flag', () => {
+    const parsed = parsePabtBoard(board([...Array.from({ length: 3000 }, () => row()), row({ route: '999' })]));
+    expect(parsed?.rows).toHaveLength(3000);
+    expect(parsed?.rows.some(r => r.route === '999')).toBe(false);
+    expect(parsed?.truncated).toBe(true);
+    expect(parsePabtBoard(board([row()], { truncated: true }))?.truncated).toBe(true);
+  });
+});

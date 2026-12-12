@@ -21,7 +21,7 @@ export function GateGuide({ t, anyGate, onGuide }: { t: Strings; anyGate: boolea
   return <>
     <section className="card gg-card dash-panel" aria-labelledby="gg-title">
       <div className="gg-head">
-        <h1 id="gg-title" className="dash-title">{g.title}</h1>
+        <h2 id="gg-title" className="dash-title">{g.title}</h2>
         <span className="gg-pill">{g.pill}</span>
       </div>
       <p className="gg-sub">{g.subtitle}</p>

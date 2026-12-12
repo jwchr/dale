@@ -32,10 +32,6 @@ export const dashboardStrings = {
     schedulesIntro: 'Full-day bus schedules for your saved trips, both ways. Train times are under Train.',
     schedulesNone: 'Save a trip first, then its full-day schedule is here.',
     fullDayFor: (trip: string) => `${trip} · full day`,
-    gatesTitle: 'Port Authority gates',
-    gatesIntro: 'Gates for your next buses leaving Port Authority. Dale shows a gate only when it has one, and says where it comes from.',
-    gatesNone: 'None of your saved trips leaves from Port Authority. Save a trip from Port Authority to see its gates here.',
-    gatesNoBuses: 'No more buses from Port Authority today on this trip.',
     gateGuide: { gateSign: 'GATE',
       title: 'Port Authority, made simpler.', pill: 'Gate guide', subtitle: 'A few clear steps for the trip back to New Jersey.',
       steps: [
@@ -89,10 +85,6 @@ export const dashboardStrings = {
     schedulesIntro: 'Horarios de autobús de todo el día para tus viajes guardados, en ambos sentidos. Los horarios de tren están en Tren.',
     schedulesNone: 'Primero guarda un viaje; luego su horario de todo el día aparece aquí.',
     fullDayFor: (trip: string) => `${trip} · todo el día`,
-    gatesTitle: 'Puertas en Port Authority',
-    gatesIntro: 'Puertas de tus próximos autobuses que salen de Port Authority. Dale muestra una puerta solo cuando la tiene, y dice de dónde viene.',
-    gatesNone: 'Ninguno de tus viajes guardados sale de Port Authority. Guarda un viaje desde Port Authority para ver sus puertas aquí.',
-    gatesNoBuses: 'No hay más autobuses desde Port Authority hoy en este viaje.',
     gateGuide: { gateSign: 'PUERTA',
       title: 'Port Authority, más fácil.', pill: 'Guía de puertas', subtitle: 'Unos pasos claros para el viaje de vuelta a Nueva Jersey.',
       steps: [

@@ -34,10 +34,10 @@ test('the gate source counts seconds without a one-second app interval', async (
     const original = window.setInterval;
     let intervals = 0;
     Object.defineProperty(window, 'gateSecondIntervals', { get: () => intervals });
-    window.setInterval = (...args: Parameters<typeof window.setInterval>) => {
+    Reflect.set(window, 'setInterval', (...args: Parameters<typeof window.setInterval>) => {
       if (args[1] === 1000) intervals++;
       return original(...args);
-    };
+    });
   });
   await setup(page, 'en');
   const age = page.locator('.gate-row-source .nowrap').nth(1);
@@ -47,7 +47,7 @@ test('the gate source counts seconds without a one-second app interval', async (
   expect(await page.evaluate(() => Reflect.get(window, 'gateSecondIntervals'))).toBe(0);
 });
 
-for (const lang of ['en', 'es'] as const) test(`source and receipt age on home, Gates and trip (${lang})`, async ({ page }, info) => {
+for (const lang of ['en', 'es'] as const) test(`source and receipt age on home and trip (${lang})`, async ({ page }, info) => {
   const state = await setup(page, lang), t = strings[lang];
   const row = page.locator('.dep-gate[data-status="posted"]').first();
   await expect(row.locator('.gate-posted')).toHaveText(t.gatePosted('222', '3'));
@@ -55,10 +55,7 @@ for (const lang of ['en', 'es'] as const) test(`source and receipt age on home, 
   // "NJ Transit" never splits across lines, even at 200% text.
   await expect(row.locator('.gate-row-source .nowrap').first()).toHaveCSS('white-space', 'nowrap');
   await page.screenshot({ path: info.outputPath(`home-${lang}.png`), fullPage: true });
-  await page.locator('[data-tab="gates"]').click();
-  await expect(page.locator('.gate-row .dep-gate[data-status="posted"]').first()).toContainText('NJ Transit');
-  await page.screenshot({ path: info.outputPath(`gates-${lang}.png`), fullPage: true });
-  await page.locator('.gate-row').first().click();
+  await page.locator('.dep').filter({ has: page.locator('.dep-gate[data-status="posted"]') }).first().click();
   await openMoreDetails(page);
   await expect(page.locator('.gate-big')).toHaveText(t.gatePosted('222', '3'));
   await expect(page.locator('.gate-source')).toHaveText(sourceAge(t));

@@ -128,13 +128,33 @@ html { scroll-padding-block-end: calc(var(--tab-bar-height, 72px) + 8px); }
   background: var(--surface); color: var(--text); border: 1px solid var(--line); }
 .beta-dot { inline-size: .55rem; block-size: .55rem; border-radius: 50%; background: #43a047; flex: none; }
 
-/* Schedules and gates tabs. */
+/* Schedules tab. */
 .tab-list { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 8px; }
 .tab-row { display: flex; align-items: center; gap: 10px; inline-size: 100%; text-align: start; font-weight: 650; }
 .tab-row > span { min-inline-size: 0; flex: 1; overflow-wrap: anywhere; }
-.gate-row .route-badge { flex: none; height: auto; min-block-size: 36px; }
-.gate-service { display: block; font-size: .9rem; line-height: 1.35; }
-.gate-row .dep-gate { display: block; font-weight: 500; font-size: .88rem; }
+
+/* Port Authority departure board. */
+.pabt-board, .pabt-guide { overflow-wrap: anywhere; }
+.pabt-source, .pabt-time, .pabt-status { font-size: .875rem; }
+.pabt-source { margin-block: .35rem; }
+.pabt-warning { font-size: .875rem; }
+.pabt-filters { display: flex; flex-wrap: wrap; gap: .4rem; margin-block: .85rem .6rem; }
+.pabt-filters button, .pabt-more { font-size: .95rem; max-inline-size: 100%; }
+.pabt-board .search { min-inline-size: 0; font-size: 1rem; }
+.pabt-rows { margin: .65rem 0 0; padding: 0; list-style: none; }
+.pabt-rows > li { display: flex; flex-wrap: wrap; gap: .35rem .65rem;
+  align-items: center; padding-block: .65rem; border-block-end: 1px solid var(--line); }
+.pabt-rows > li:last-child { border-block-end: 0; }
+.pabt-trip { flex: 1 1 58%; display: grid; justify-items: start; gap: .15rem; min-inline-size: min(100%, 11rem); }
+.pabt-destination { font-size: .95rem; line-height: 1.25; }
+.pabt-route { display: inline-block; margin-inline-end: .15rem; padding: .07rem .35rem; border-radius: 6px;
+  background: var(--brand); color: var(--brand-ink); max-inline-size: 100%; font-variant-numeric: tabular-nums; }
+.pabt-time { font-variant-numeric: tabular-nums; }
+.pabt-gate, .pabt-gate-unknown { inline-size: 35%; min-inline-size: min(100%, 6.5rem); margin-inline-start: auto; text-align: end; }
+.pabt-gate { font-size: 1.2rem; font-weight: 800; line-height: 1.15; }
+.pabt-gate-unknown { font-size: .8rem; line-height: 1.25; }
+.pabt-more { inline-size: 100%; margin-block-start: .45rem; }
+.pabt-guide summary { cursor: pointer; min-block-size: 44px; font-size: 1rem; font-weight: 700; }
 
 /* The bottom tab bar: fixed, above the phone's home bar. */
 .tab-bar { position: fixed; inset-inline: 0; inset-block-end: 0; z-index: 30; padding: 4px max(6px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left));
