@@ -867,16 +867,88 @@ describe('raw collection through the bus Worker', () => {
       if (!isRail && busFailure && endpoint === 'getVehiclePositions') return new Response('', { status: 503 });
       return new Response(new Uint8Array(binaryFeed([{ id: 'synthetic', ...(endpoint === 'getVehiclePositions' ? { vehicle: vehicle() } : { tripUpdate: update() }) }])));
     }) as typeof fetch;
-    const Feed = createFeedClass(ds, fetchImpl, () => now, dependency), ctx = { storage, blockConcurrencyWhile: async <T,>(fn: () => Promise<T>) => fn() };
+    let demandWork: Promise<unknown> | undefined;
+    const Feed = createFeedClass(ds, fetchImpl, () => now, dependency), ctx = {
+      storage, blockConcurrencyWhile: async <T,>(fn: () => Promise<T>) => fn(),
+      waitUntil: (work: Promise<unknown>) => { demandWork = work; },
+    };
     const env = { NJT_API_USERNAME: 'synthetic-user', NJT_API_PASSWORD: 'synthetic-password', HISTORY_COLLECTION: enabled ? 'enabled' : 'disabled', HISTORY_ARCHIVE: h.bucket, RAW_ARCHIVE: rawEnabled ? 'enabled' : undefined, RAIL_GTFSRT_RAW: railEnabled ? 'enabled' : undefined, RAILDATA_RAW: railData ? 'enabled' : undefined, BUSDV_RAW: busDv ? 'enabled' : undefined, TRAFFIC_RAW: traffic ? 'enabled' : undefined, WEATHER_RAW: weather ? 'enabled' : undefined,
       FEED: { idFromName: () => 'one', get: () => object } };
     let object = new Feed(ctx, env);
-    const poll = async () => { await object.fetch(new Request('https://test/v1/status')); };
-    return { ...h, poll, saved, urls, env, malformed: (feed: string) => { malformed = feed; }, oversized: (feed: string) => { oversized = feed; }, large: (feed: string) => { large = feed; }, failAuth: () => { authFailure = true; }, get railCalls() { return railCalls; }, time: (at: number) => { now = at; }, failBus: () => { busFailure = true; }, failRail: () => { railFailure = true; }, echoSecret: () => { echo = true; },
+    const read = (path: string) => object.fetch(new Request('https://test' + path));
+    const finishDemand = async () => { await demandWork; };
+    const poll = async () => { await read('/v1/status'); await finishDemand(); };
+    return { ...h, read, poll, finishDemand, saved, urls, env, malformed: (feed: string) => { malformed = feed; }, oversized: (feed: string) => { oversized = feed; }, large: (feed: string) => { large = feed; }, failAuth: () => { authFailure = true; }, get railCalls() { return railCalls; }, time: (at: number) => { now = at; }, failBus: () => { busFailure = true; }, failRail: () => { railFailure = true; }, echoSecret: () => { echo = true; },
       emptyBody: (feed: string) => { emptyBody = feed; }, reject: (feed: string) => { rejected = feed; }, changeHeader: () => { tickHeader = true; },
       busDvPositions: (positions: NonNullable<typeof busDvPositions>) => { busDvPositions = positions; },
       restart: () => { object = new Feed(ctx, env); }, feed: () => object as unknown as { journal: { pruneVerified(now: number): void }; rawArchive: { capture(...a: unknown[]): Promise<void> } }, hang: () => { hang = true; }, holdNextPut: (gate: Promise<void>) => { heldPut = gate; }, alarm: async () => { await (object as unknown as { ready: Promise<void> }).ready; alarmAt = null; return object.alarm(); }, get alarmAt() { return alarmAt; }, moveAlarm: (at: number) => { alarmAt = at; }, health: async () => (await (await object.fetch(new Request('https://test/v1/collection'))).json()).collection };
   }
+
+  const readLive = '/v1/live?trip=T1&date=20261104';
+  const nextTurn = () => new Promise<undefined>(resolve => setImmediate(() => resolve(undefined)));
+
+  it.each([
+    'bus success', 'vehicle fetch failure', 'authentication failure',
+  ] as const)('serves the bus snapshot while the archive is still blocked after %s', async result => {
+    const h = await service(); await h.health();
+    if (result === 'vehicle fetch failure') h.failBus();
+    if (result === 'authentication failure') h.failAuth();
+    let releasePaceWrite!: () => void, releaseArchive!: () => void, markArchiveStarted!: () => void;
+    h.holdNextPut(new Promise<void>(resolve => { releasePaceWrite = resolve; }));
+    const blockedArchive = new Promise<void>(resolve => { releaseArchive = resolve; });
+    const archiveStarted = new Promise<void>(resolve => { markArchiveStarted = resolve; });
+    const archive = h.feed().rawArchive;
+    const capture = archive.capture.bind(archive);
+    vi.spyOn(archive, 'capture').mockImplementation(async (...args) => {
+      markArchiveStarted();
+      await blockedArchive;
+      await capture(...args);
+    });
+    const demand = h.read(readLive).then(response => response.json());
+    const joinedBeforeSave = h.read(readLive).then(response => response.json());
+    try {
+      expect(await Promise.race([joinedBeforeSave, nextTurn()])).toBeUndefined();
+      releasePaceWrite();
+      await archiveStarted;
+      const expected = {
+        vehicles: { state: result === 'bus success' ? 'ok' : 'unavailable' },
+        updates: { state: result === 'authentication failure' ? 'unavailable' : 'ok' },
+        observations: result === 'bus success' ? [expect.objectContaining({ observedAt: NOW - 15_000 })] : [],
+      };
+      expect(await Promise.race([demand, nextTurn()])).toMatchObject(expected);
+      expect(await Promise.race([joinedBeforeSave, nextTurn()])).toMatchObject(expected);
+      expect(await h.health()).toMatchObject({ incompleteAttempt: true, batches: 0 });
+
+      // Even after the pacing interval expires, the in-flight pass still owns the upstream poll.
+      h.time(NOW + 30_000);
+      const calls = h.urls.length;
+      const status = h.read('/v1/status').then(response => response.json());
+      expect(await Promise.race([status, nextTurn()])).toMatchObject({ vehicles: expected.vehicles });
+      expect(h.urls).toHaveLength(calls);
+    } finally {
+      h.time(NOW);
+      releasePaceWrite();
+      releaseArchive();
+      await Promise.allSettled([demand, joinedBeforeSave]);
+      await h.finishDemand();
+    }
+    expect(await h.health()).toMatchObject({ incompleteAttempt: false, completedAttempt: NOW, batches: 1 });
+  });
+
+  it('settles a rider read when the poll throws before saving the bus snapshot', async () => {
+    const h = await service(); await h.health();
+    let rejectPaceWrite!: (reason: Error) => void;
+    h.holdNextPut(new Promise<void>((_, reject) => { rejectPaceWrite = reject; }));
+    const demand = h.read(readLive).then(response => response.json());
+    await nextTurn();
+    rejectPaceWrite(new Error('synthetic pace write failure'));
+    await expect(demand).resolves.toMatchObject({ vehicles: { state: 'unavailable' }, observations: [] });
+    await h.finishDemand();
+    expect(h.urls).toHaveLength(0);
+    h.time(NOW + 30_000);
+    expect(await (await h.read(readLive)).json()).toMatchObject({ vehicles: { state: 'ok' } });
+    await h.finishDemand();
+  });
 
   it('detects unchanged entries across a restart and exposes no vehicle, trip, block or digest', async () => {
     const markers = ['synthetic-private-vehicle', 'synthetic-private-trip', 'synthetic-private-block'];

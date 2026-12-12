@@ -68,7 +68,11 @@ function harness(start = STATS_NOW) {
     return Response.json([]);
   };
   const Feed = createFeedClass(ds, fetch, () => now), router = createRouter(ds);
-  const ctx = { storage, blockConcurrencyWhile: async <T,>(fn: () => Promise<T>) => fn() };
+  let demandWork: Promise<unknown> | undefined;
+  const ctx = {
+    storage, blockConcurrencyWhile: async <T,>(fn: () => Promise<T>) => fn(),
+    waitUntil: (work: Promise<unknown>) => { demandWork = work; },
+  };
   const env = {
     HISTORY_COLLECTION: 'enabled', RAW_ARCHIVE: 'enabled', BUSDV_RAW: 'enabled', TRANSIT_TROUBLE: 'on',
     NJT_API_USERNAME: 'synthetic', NJT_API_PASSWORD: 'synthetic', HISTORY_ARCHIVE: bucket,
@@ -82,6 +86,7 @@ function harness(start = STATS_NOW) {
     return response.json();
   };
   return { db, storage, bucket, upstream, get, put, objects, request, json, dayInserts,
+    finishDemand: async () => { await demandWork; },
     checkpoint: async () => JSON.parse((await storage.get<{ tally: string }>('stats-v1'))!.tally),
     time: (at: number) => { now = at; }, count: (n: number) => { count = n; },
     fix: (longitude: number) => { lon = longitude; },
@@ -145,6 +150,7 @@ it('collects only from the BUS answer, caches and projects aggregate data only',
   const h = harness();
   seedHistory(h);
   const status = await h.request('/v1/status');
+  await h.finishDemand();
   const stats = await h.request();
   expect(stats.status).toBe(200);
   expect(stats.headers.get('cache-control')).toBe('public, max-age=60');

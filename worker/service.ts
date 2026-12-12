@@ -43,7 +43,7 @@ interface Storage extends Partial<HistoryStorage> {
   get<T>(key: string): Promise<T | undefined>; put(key: string, value: unknown): Promise<void>;
   getAlarm?(): Promise<number | null>; setAlarm?(at: number): Promise<void>; deleteAlarm?(): Promise<void>;
 }
-interface State { storage: Storage; blockConcurrencyWhile<T>(fn: () => Promise<T>): Promise<T> }
+interface State { storage: Storage; blockConcurrencyWhile<T>(fn: () => Promise<T>): Promise<T>; waitUntil?(work: Promise<unknown>): void }
 interface Env extends Credentials, RideEnv, RoutingEnv { LIVE_GATES?: string; RAW_ARCHIVE?: string; RAIL_GTFSRT_RAW?: string; RAILDATA_RAW?: string; BUSDV_RAW?: string; TRAFFIC_RAW?: string; WEATHER_RAW?: string; HISTORY_COLLECTION?: string; HISTORY_CADENCE_TEST_UNTIL?: string; ARRIVAL_BACKFILL?: string; ARRIVAL_CONFIDENCE?: string; EARLIER_BUSES?: string; TRANSIT_TROUBLE?: string; OWNER_HISTORY_SECRET?: string; HISTORY_ARCHIVE?: HistoryBucket; FEED: { idFromName(name: string): unknown; get(id: unknown): { fetch(request: Request): Promise<Response> } } }
 interface ConnectionFailures { authentication?: { code: string; at: number }; vehicles?: { code: string; at: number }; updates?: { code: string; at: number } }
 interface SavedFeed extends NormalizedFeed { fetchedAt?: number; retainUntil?: number }
@@ -95,6 +95,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
   return class Feed {
     private saved: Saved = { transportVersion: 2, feedVersion: ds.meta.feedVersion, authAt: 0, pollAt: 0 };
     private pending?: Promise<void>;
+    private liveReady?: Promise<void>;
     private gates!: GateCollector;
     private budgetPending: Promise<unknown> = Promise.resolve();
     /** The halfway positions work in flight; a regular poll's archive capture waits for it (Codex and CodeRabbit on #327). */
@@ -327,19 +328,19 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         } else this.alarmArmedAt = existing;
       }
     }
-    private async poll(background = false, forRides = false) {
-      let started = false;
+    private poll(background = false, forRides = false) {
       if (!this.pending && clock() - this.saved.pollAt >= (this.journal?.intervalMs(clock()) ?? POLL_MS)) {
         let attempt: number | undefined;
         // A ride's poll never starts a history attempt: collection runs only on its own schedule.
         try { attempt = forRides ? undefined : this.journal?.beginAttempt(clock()); } catch { this.collectionError = true; }
         // A paused/disabled collector must not start upstream work on its own. An active ride
         // may, at the same global pace (pollAt above) as a demand read from an open app.
-        if (background && attempt === undefined && !forRides) return;
-        started = true;
+        if (background && attempt === undefined && !forRides) return false;
+        let markLiveReady!: () => void;
+        this.liveReady = new Promise<void>(resolve => { markLiveReady = resolve; });
         this.pending = (async () => {
           const beforeVehicleAttempts = this.upstreamVehicleAttempts;
-          const polled = await this.refresh();
+          const polled = await this.refresh(markLiveReady);
           if (attempt !== undefined) {
             try {
               this.journal!.complete(attempt, polled.vehicles, clock(), polled.updates,
@@ -348,10 +349,15 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
             }
             catch { this.collectionError = true; }
           }
-        })().finally(() => { this.pending = undefined; });
+        })().finally(() => {
+          // A failure before the snapshot must still release readers.
+          markLiveReady();
+          this.liveReady = undefined;
+          this.pending = undefined;
+        });
+        return true;
       }
-      await this.pending;
-      return started;
+      return false;
     }
     async alarm(): Promise<void> {
       this.alarmArmedAt = undefined;
@@ -382,7 +388,8 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         }
         else if (collect) {
           this.historyAt = null;
-          await this.poll(true);
+          this.poll(true);
+          await this.pending;
           if (this.archive) await this.archive.flush(clock());
           // Cleanup never stops the derived work below (Neon DEEP Nov 26); it retries at the next run.
           try { this.journal?.pruneVerified(clock()); } catch { /* rows stay until proven saved */ }
@@ -429,7 +436,10 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         if (rides.activeCount() === 0) return;
         // Within one poll of the history run, the ride waits for that run's poll (see arm) and checks the latest data.
         const now = clock(), history = this.env.HISTORY_COLLECTION === 'enabled' ? this.historyAt : null;
-        if (history === null || history <= now || history - now >= POLL_MS) await this.poll(true, true);
+        if (history === null || history <= now || history - now >= POLL_MS) {
+          this.poll(true, true);
+          await this.pending;
+        }
         await rides.watch(this.env, deadline);
       } catch { /* A failed ride check is retried on the next alarm; it never reveals a ride. */ }
     }
@@ -594,7 +604,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       delete state.pending;
       delete state.boardPendingAt;
     }
-    private async refresh(): Promise<BusFeeds> {
+    private async refresh(markLiveReady: () => void): Promise<BusFeeds> {
       this.recoverBusDvPoll();
       const now = clock(); this.saved.pollAt = now;
       // Only a switched-on archive saves or counts new responses; a draining one just finishes old work.
@@ -716,6 +726,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         // Live buses are set before the alerts answer is awaited, so alerts never delay them.
         polled = { vehicles, updates, ghostFixesOmitted };
         this.saveLive(polled, clock());
+        markLiveReady();
         await alerts;
       } catch (error) {
         for (const feed of busAlerts ? ['getVehiclePositions', 'getTripUpdates', 'getAlerts'] as const : ['getVehiclePositions', 'getTripUpdates'] as const) recordFailure(feed, safeNjtFailure(error), now);
@@ -724,6 +735,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
           this.saved.failures.authentication = { code: safeNjtFailure(error), at: now };
         polled = { vehicles: unavailable(), updates: unavailable() };
         this.saveLive(polled, clock());
+        markLiveReady();
       }
       // Starts only after live buses are set: a Worker has 6 connections at a time, so archive calls
       // started earlier could queue the live bus fetches behind them. Runs beside the rail GTFS-RT fetch.
@@ -911,11 +923,19 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       if (url.pathname === '/v1/rail') {
         return Response.json(await this.rail.board(url.searchParams.get('station')!), { headers: { 'cache-control': 'no-store' } });
       }
-      const polled = await this.poll();
-      // A paced read cannot change the schedule. Alarm dispatch invalidates this hint before any await.
-      if (polled || this.alarmArmedAt === undefined || this.alarmArmedAt <= clock()) {
-        try { await this.arm(); } catch { this.alarmArmedAt = undefined; this.collectionError = true; }
-      }
+      const started = this.poll();
+      const armAfterPoll = async () => {
+        // A paced read cannot change the schedule. Alarm dispatch invalidates this hint before any await.
+        if (started || this.alarmArmedAt === undefined || this.alarmArmedAt <= clock()) {
+          try { await this.arm(); } catch { this.alarmArmedAt = undefined; this.collectionError = true; }
+        }
+      };
+      if (this.pending) {
+        // Keep the original alarm timing and let a demand-started pass finish after the response.
+        const finishing = this.pending.then(armAfterPoll, () => { this.collectionError = true; });
+        if (started) this.ctx.waitUntil?.(finishing);
+        await this.liveReady;
+      } else await armAfterPoll();
       const trip = url.searchParams.get('trip')!, date = url.searchParams.get('date')!, vehicle = url.searchParams.get('vehicle');
       const now = clock(), vehicles = liveFeed(this.saved.vehicles, now), updates = liveFeed(this.saved.updates, now);
       const age = (feed: NormalizedFeed) => aged(feed, now);
