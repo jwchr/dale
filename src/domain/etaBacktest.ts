@@ -1,3 +1,4 @@
+import { validServiceDate } from './time';
 // True ETA research (#102): reconstruct observed stop arrivals from official history samples and
 // compare simple delay baselines on held-out days. Research only: nothing here reaches riders.
 // Each prediction uses only service days strictly before the day it predicts, so no future data leaks.
@@ -80,10 +81,7 @@ export function quantile(sorted: readonly number[], q: number): number {
 
 /** A real calendar date in YYYY-MM-DD form; rejects shapes like 2026-02-30 that Date.UTC would roll over. */
 function realDate(value: string): boolean {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-  if (!m) return false;
-  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
-  return d.toISOString().slice(0, 10) === value;
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) && validServiceDate(value.replaceAll('-', ''));
 }
 
 /** Score each baseline on every sample, chronologically: only strictly earlier service days inform a prediction. */

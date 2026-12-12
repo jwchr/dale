@@ -4,9 +4,11 @@ import { liveDataset, NOW } from '../helpers/liveBus';
 import { LIVE_SOURCE } from '../../src/domain/liveBus';
 import { distanceM } from '../../src/domain/direction';
 import type { DepartureRequest } from '../../src/domain/liveDepartures';
+import { strings } from '../../src/ui/i18n';
 import type { RouteGeometry } from '../../src/domain/routeDistance';
 // Bus check (mock-up v2): alive heart, road distance and speed from official GPS, and the quiet state.
 // Synthetic fixture only; no recorded feed responses.
+test.use({ serviceWorkers: 'block' });
 const API = 'https://dale-live.test.workers.dev', SHA = 'c'.repeat(64), VERSION = SHA.slice(0, 12);
 const ds = structuredClone(liveDataset); ds.meta.feedVersion = VERSION;
 const a = ds.stops.find(s => s.id === '1')!, b = ds.stops.find(s => s.id === '2')!, c = ds.stops.find(s => s.id === '3')!;
@@ -19,21 +21,24 @@ const favorite = { id: 'bus-check-test', label: 'My commute', fromStopId: '2', t
 const at = (f: number) => ({ lat: a.lat! + (b.lat! - a.lat!) * f, lon: a.lon! + (b.lon! - a.lon!) * f });
 
 async function setup(page: Page, lang: 'en' | 'es', opts: { noGeometry?: boolean; fromStopId?: string; now?: number; onConfidence?: (url: string) => void } = {}) {
-  const state = { now: opts.now ?? NOW, observedAt: NOW - 12000, departIn: 4 * 60_000 + 20_000, vehicleId: 'bus-A', gps: true, timeOnly: false, conflict: false, destinationSkipped: false, ...at(0.4) };
+  let lockReads = 0, departureReads = 0;
+  const state = { lockReads: () => lockReads, departureReads: () => departureReads, lockVehicleId: 'bus-A', now: opts.now ?? NOW, observedAt: NOW - 12000, departIn: 4 * 60_000 + 20_000, vehicleId: 'bus-A', gps: true, timeOnly: false, conflict: false, destinationSkipped: false, ...at(0.4) };
   await page.clock.install({ time: state.now });
   await page.addInitScript(({ favorite, lang }) => {
     localStorage.setItem('arriba.favorites.v1.g2', JSON.stringify([favorite]));
     localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang, skin: 'clean', theme: 'light', count: 3 }));
   }, { favorite: opts.fromStopId ? { ...favorite, fromStopId: opts.fromStopId } : favorite, lang });
+  await page.route('**/*', route => new URL(route.request().url()).hostname === 'localhost' ? route.continue() : route.abort());
   await page.route(API + '/v1/schedule', r => r.fulfill({ json: ds }));
   await page.route(API + '/v1/geometry?**', r => opts.noGeometry ? r.abort('failed') : r.fulfill({ json: geometry }));
   // The lock panel's own feed: the locked bus is bus-A.
-  await page.route(API + '/v1/live?**', r => r.fulfill({ json: { v: 1, source: LIVE_SOURCE, feedVersion: VERSION, tripInstanceId: 'T1@20261104', receivedAt: state.now,
+  await page.route(API + '/v1/live?**', r => { lockReads++; return r.fulfill({ json: { v: 1, source: LIVE_SOURCE, feedVersion: VERSION, tripInstanceId: 'T1@20261104', receivedAt: state.now,
     vehicles: { state: 'ok', timestamp: state.now - 10000 }, updates: { state: 'ok', timestamp: state.now - 10000 },
-    observations: [{ tripInstanceId: 'T1@20261104', vehicleId: 'bus-A', observedAt: state.now - 15000, ...at(0.4) }],
-    updatedAt: state.now - 20000, predictions: [], skippedStops: [] } }));
+    observations: [{ tripInstanceId: 'T1@20261104', vehicleId: state.lockVehicleId, observedAt: state.now - 15000, ...at(0.4) }],
+    updatedAt: state.now - 20000, predictions: [], skippedStops: [] } }); });
   await page.route(API + '/v1/arrival-confidence?**', r => { opts.onConfidence?.(r.request().url()); return r.abort('failed'); });
   await page.route(API + '/v1/departures?**', r => {
+    departureReads++;
     const queries = JSON.parse(new URL(r.request().url()).searchParams.get('q')!) as DepartureRequest[];
     const updatedAt = state.now - 10000;
     const items = queries.map(query => query.tripId === 'T1' && query.serviceDate === '20261104' ? { query, updatedAt,
@@ -72,6 +77,7 @@ for (const lang of ['en', 'es'] as const) test(`bus check shows a live bus, its 
   await expect(check.locator('.bus-check-speed .bus-check-num').first()).toHaveText(/^\d+ mph/);
   await expect(check.locator('.bus-check-speed .bus-check-num').nth(1)).toHaveText(en ? 'Measuring…' : 'Midiendo…'); // average needs 2 min
   await expect(page.getByRole('button', { name: en ? 'Lock onto this bus' : 'Seguir este autobús', exact: true })).toBeVisible();
+  await check.getByRole('button', { name: strings[lang].progress.showMap }).click();
   await expect(check.locator('.bus-check-map')).toContainText(en ? 'Your bus' : 'Tu autobús');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect((await new AxeBuilder({ page }).include('.bus-check').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations).toEqual([]);
@@ -106,6 +112,25 @@ for (const lang of ['en', 'es'] as const) test(`bus check shows a live bus, its 
   await page.getByRole('button', { name: en ? 'Lock onto this bus' : 'Seguir este autobús', exact: true }).click();
   await expect(check.locator('.bus-check-map')).toHaveCount(0);
   await expect(check.locator('.bus-check-hist')).toHaveCount(0);
+});
+
+test('defers map code until opening and keeps the live summary stable as ages change', async ({ page }) => {
+  const mapChunks: string[] = [];
+  page.on('request', request => {
+    if (/\/assets\/(RouteMap|maplibre-gl-worker)-/.test(request.url())) mapChunks.push(request.url());
+  });
+  await setup(page, 'en');
+  const hero = page.locator('.bus-check-hero');
+  const summary = hero.getByRole('status');
+  await expect(summary).toContainText(/NJ Transit predicts/);
+  const before = await summary.textContent();
+  const age = await hero.locator('.bus-check-gps').textContent();
+  await page.clock.runFor(10_000);
+  await expect(hero.locator('.bus-check-gps')).not.toHaveText(age!);
+  await expect(summary).toHaveText(before!);
+  expect(mapChunks).toEqual([]);
+  await page.getByRole('button', { name: strings.en.progress.showMap }).click();
+  await expect.poll(() => mapChunks.some(url => url.includes('/RouteMap-') && url.endsWith('.js'))).toBe(true);
 });
 
 test('a bus NJ Transit says already passed the stop never shows as alive, even with fresh GPS', async ({ page }) => {
@@ -147,7 +172,8 @@ test('Greptile #363: once locked, GPS from a different bus is not shown as the r
   await expect(hero).toHaveAttribute('data-alive', 'true');
   await page.getByRole('button', { name: 'Lock onto this bus', exact: true }).click();
   await expect(hero).toHaveAttribute('data-alive', 'true');
-  state.vehicleId = 'bus-B';
+  state.lockVehicleId = 'bus-B';
+  const departureReads = state.departureReads(), lockReads = state.lockReads();
   // Locking restarts the poll timer, so under a loaded test run one 30 s jump can land just before
   // the next poll. Keep stepping the clock (with fresh GPS each step) until a poll sees bus-B.
   await expect(async () => {
@@ -156,6 +182,8 @@ test('Greptile #363: once locked, GPS from a different bus is not shown as the r
     await expect(hero).toHaveAttribute('data-alive', 'false', { timeout: 1_500 });
   }).toPass({ timeout: 15_000 });
   await expect(hero.locator('.bus-check-miles')).toHaveCount(0);
+  expect(state.lockReads()).toBeGreaterThan(lockReads);
+  expect(state.departureReads()).toBe(departureReads);
   // Only the locked bus's own earlier speed may show, marked as not current; bus-B's never does.
   await expect(check.locator('.bus-check-speed:not([data-stale])')).toHaveCount(0);
 });
@@ -191,6 +219,7 @@ for (const width of [320, 390]) for (const scale of [150, 200]) test(`map key st
   await page.clock.fastForward(4 * 60_000);
   await expect(check.locator('.bus-check-hero')).toHaveAttribute('data-alive', 'false');
   await page.evaluate(s => { document.documentElement.style.fontSize = `${s}%`; }, scale);
+  await check.getByRole('button', { name: strings.es.progress.showMap }).click();
   const key = check.locator('.bus-check-mapkey');
   await expect(key).toContainText('Visto aquí por última vez');
   const items = await key.locator('.bus-check-keyitem').evaluateAll(els => els.map(el => {

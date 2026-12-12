@@ -76,7 +76,15 @@ export function njtNamedHolidaysIn(y: number): ReadonlyMap<string, string> {
   return names;
 }
 
+const datesByYear = new Map<number, Set<string>>();
+
 /** Is this service date on NJ Transit's printed holiday list? */
 export function isNjtHoliday(date: string): boolean {
-  return njtHolidaysIn(parseYmd(date)[0]).includes(date);
+  const year = parseYmd(date)[0];
+  let dates = datesByYear.get(year);
+  if (!dates) {
+    dates = new Set(njtHolidaysIn(year));
+    datesByYear.set(year, dates);
+  }
+  return dates.has(date);
 }

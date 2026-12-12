@@ -7,7 +7,7 @@ import { currentGatePostings, loadLiveGates, type LiveGateReceipt } from '../dat
 export function useLiveGates(ds: Dataset, api: string | undefined, demand: boolean) {
   const enabled = !!api && demand && !ds.meta.demo && ds.meta.realtime?.provider === 'njt-bus-g2';
   const [snapshot, setSnapshot] = useState<{ ds: Dataset; receipt: LiveGateReceipt }>();
-  const [, tick] = useState(0);
+  const [expiry, tick] = useState(0);
   useEffect(() => {
     setSnapshot(undefined);
     if (!enabled || !api) return;
@@ -31,9 +31,8 @@ export function useLiveGates(ds: Dataset, api: string | undefined, demand: boole
     // starts with no postings and always fetches before showing evidence, including on Safari.
     document.addEventListener('visibilitychange', resume);
     window.addEventListener('pagehide', suspend); window.addEventListener('pageshow', resume);
-    const timer = setInterval(() => { if (visible()) tick(n => n + 1); }, 1000);
     void poll();
-    return () => { stopped = true; epoch++; clearInterval(timer); clearTimeout(next); ctl?.abort(); document.removeEventListener('visibilitychange', resume); window.removeEventListener('pagehide', suspend); window.removeEventListener('pageshow', resume); };
+    return () => { stopped = true; epoch++; clearTimeout(next); ctl?.abort(); document.removeEventListener('visibilitychange', resume); window.removeEventListener('pagehide', suspend); window.removeEventListener('pageshow', resume); };
   }, [enabled, api, ds]);
   useEffect(() => {
     if (!snapshot) return;
@@ -41,6 +40,6 @@ export function useLiveGates(ds: Dataset, api: string | undefined, demand: boole
     if (!remaining.length) return;
     const timeout = setTimeout(() => tick(n => n + 1), Math.min(...remaining));
     return () => clearTimeout(timeout);
-  });
+  }, [snapshot, expiry]);
   return enabled && snapshot?.ds === ds && document.visibilityState !== 'hidden' ? currentGatePostings(snapshot.receipt, performance.now()) : [];
 }

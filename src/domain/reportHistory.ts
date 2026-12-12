@@ -1,3 +1,4 @@
+import { byId } from './datasetIndex.ts';
 // Personal arrival and crowding history (issue #57): the rider's own Bus Lock reports, kept on this
 // phone across trips, summarised for the same scheduled bus (stop, route, scheduled time, kind of day).
 // Past personal observations only: never shared, never official, never about today's bus, and never
@@ -5,10 +6,10 @@
 import type { BusSession, CapacityLevel, RiderReportKind } from './busLock';
 import type { Dataset, Departure, LockableDeparture } from './types';
 import { isNjtHoliday } from './holidays';
-import { weekdayIndex } from './time';
+import { weekdayType, type WeekdayType } from './time';
 import { tripTimeAt } from './schedule';
 
-export type DayType = 'weekday' | 'saturday' | 'sunday';
+export type DayType = WeekdayType | 'holiday';
 
 export interface PastReport {
   /** The Bus Lock session it came from (a local, ephemeral id), so one ride counts once. */
@@ -34,12 +35,12 @@ export const KEEP_DAYS = 180;
 const KINDS = new Set(['no_bus', 'arrived', 'passed_without_stopping', 'capacity']);
 const LEVELS = new Set(['seats', 'standing', 'full']);
 
-const dayTypeOf = (date: string): DayType => { const w = weekdayIndex(date); return w === 5 ? 'saturday' : w === 6 ? 'sunday' : 'weekday'; };
+export const historyDayType = (date: string): DayType => isNjtHoliday(date) ? 'holiday' : weekdayType(date);
 
 /** The scheduled slot of a departure: its stop time in the trip, in minutes of the service day. */
 export function slotOf(ds: Dataset, dep: LockableDeparture): number | undefined {
   if (dep.stopIndex === null) return;
-  const seconds = ds.trips.find((t) => t.id === dep.tripId)?.times[dep.stopIndex];
+  const seconds = byId(ds).trips.get(dep.tripId)?.times[dep.stopIndex];
   return typeof seconds === 'number' ? Math.round(seconds / 60) : undefined;
 }
 
@@ -48,7 +49,7 @@ const valid = (x: unknown): x is PastReport => {
   const p = x as Record<string, unknown>;
   const str = (v: unknown) => typeof v === 'string' && v.length > 0 && v.length <= 80;
   const int = (v: unknown) => typeof v === 'number' && Number.isInteger(v);
-  return str(p.session) && str(p.routeId) && str(p.stopId) && int(p.slot) && ['weekday', 'saturday', 'sunday'].includes(p.dayType as string)
+  return str(p.session) && str(p.routeId) && str(p.stopId) && int(p.slot) && ['weekday', 'saturday', 'sunday', 'holiday'].includes(p.dayType as string)
     && typeof p.date === 'string' && /^\d{8}$/.test(p.date) && KINDS.has(p.kind as string) && int(p.atMin)
     && typeof p.reportedAt === 'number' && Number.isFinite(p.reportedAt)
     && (p.capacity === undefined || LEVELS.has(p.capacity as string)) && (p.kind !== 'capacity' || p.capacity !== undefined);
@@ -85,14 +86,14 @@ export function toPastReports(ds: Dataset, session: BusSession): PastReport[] {
   const dep = session.departure;
   // A printed timetable has no holiday schedules: a holiday's bus is not the usual weekday bus.
   if (ds.meta.transcribed && isNjtHoliday(dep.serviceDate)) return [];
-  const trip = ds.trips.find(t => t.id === dep.tripId);
+  const trip = byId(ds).trips.get(dep.tripId);
   if (!trip) return [];
   return session.reports.filter(r => KINDS.has(r.kind)).flatMap(r => {
     // An explicit later-stop choice does not move older reports to the new stop's time slot.
     const slot = slotOf(ds, { ...dep, stopIndex: r.stopIndex });
     if (slot === undefined) return [];
     return [{
-      session: session.id.slice(0, 80), routeId: dep.route.id, stopId: r.stopId, slot, dayType: dayTypeOf(dep.serviceDate), date: dep.serviceDate,
+      session: session.id.slice(0, 80), routeId: dep.route.id, stopId: r.stopId, slot, dayType: historyDayType(dep.serviceDate), date: dep.serviceDate,
       kind: r.kind as PastReport['kind'], atMin: Math.floor((r.reportedAt - tripTimeAt(ds, trip, dep.serviceDate, r.stopIndex)) / 60_000),
       ...(r.capacity ? { capacity: r.capacity } : {}), reportedAt: r.reportedAt,
     }];
@@ -155,8 +156,8 @@ export function summarize(ds: Dataset, history: readonly PastReport[], dep: Depa
   const slot = slotOf(ds, dep);
   if (slot === undefined) return undefined;
   const stopId = dep.pattern.stopIds[dep.stopIndex];
-  const dayType = dayTypeOf(dep.serviceDate);
-  const same = history.filter((p) => p.session !== excludeSession && p.date !== dep.serviceDate && p.stopId === stopId && p.routeId === dep.route.id && p.slot === slot && p.dayType === dayType);
+  const dayType = historyDayType(dep.serviceDate);
+  const same = history.filter((p) => p.session !== excludeSession && p.date !== dep.serviceDate && p.stopId === stopId && p.routeId === dep.route.id && p.slot === slot && (isNjtHoliday(p.date) ? 'holiday' : p.dayType) === dayType);
   if (!same.length) return undefined;
   const sessions = (kind: PastReport['kind']) => new Set(same.filter((p) => p.kind === kind).map((p) => p.session));
   // One arrival per ride: the first one the rider reported.

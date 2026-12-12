@@ -15,6 +15,14 @@ const retime = (ds: Dataset, tripId = 'T1', delta = 180) => {
 };
 const compare = (ds: Dataset, f = favorite) => compareCommute(old(), ds, f, '20261104');
 
+function dismissalStorage() {
+  let saved: string[];
+  return {
+    readDismissals: vi.fn(async () => saved && structuredClone(saved)),
+    writeDismissals: vi.fn(async (ids: string[]) => { saved = structuredClone(ids); }),
+  };
+}
+
 describe('saved-commute schedule comparison', () => {
   it('finds retiming, explicit arrival changes, additions and removals on the first affected date', () => {
     const ds = newer(); retime(ds);
@@ -155,7 +163,7 @@ describe('notice lifetime and atomic persistence', () => {
   });
   it('saves notices and baseline together, survives reload, and never regenerates a dismissed same-version notice', async () => {
     let raw: unknown;
-    const persistence = { read: async () => structuredClone(raw), write: async (state: unknown) => { raw = structuredClone(state); } };
+    const persistence = { ...dismissalStorage(), read: async () => structuredClone(raw), write: async (state: unknown) => { raw = structuredClone(state); } };
     const store = createCommuteChangeStore(persistence);
     await store.advance(old(), [favorite], NOW);
     const ds = newer(); retime(ds);
@@ -167,9 +175,75 @@ describe('notice lifetime and atomic persistence', () => {
     const again = createCommuteChangeStore(persistence);
     expect((await again.advance(ds, [favorite], NOW))!.state.notices).toEqual([]);
   });
+  it('keeps a dismissed notice hidden when the next dismissal read fails', async () => {
+    let raw: unknown;
+    const persistence = { ...dismissalStorage(), read: async () => structuredClone(raw), write: async (state: unknown) => { raw = structuredClone(state); } };
+    const store = createCommuteChangeStore(persistence);
+    await store.advance(old(), [favorite], NOW);
+    const ds = newer(); retime(ds);
+    const id = (await store.advance(ds, [favorite], NOW))!.state.notices[0]!.id;
+    await store.dismiss(id);
+    persistence.readDismissals.mockRejectedValueOnce(new Error('storage unavailable'));
+    const after = (await store.advance(ds, [favorite], NOW))!;
+    expect(after.durable).toBe(false);
+    expect(after.state.notices).toEqual([]);
+  });
+  it('dismisses in two tabs without reading or rewriting the saved baseline', async () => {
+    let raw: unknown;
+    const persistence = {
+      ...dismissalStorage(),
+      read: vi.fn(async () => structuredClone(raw)),
+      write: vi.fn(async (state: unknown) => { raw = structuredClone(state); }),
+    };
+    const first = createCommuteChangeStore(persistence), second = createCommuteChangeStore(persistence);
+    const favorites = [favorite, { ...favorite, id: 'second' }];
+    await first.advance(old(), favorites, NOW);
+    const ds = newer(); retime(ds);
+    const updated = (await first.advance(ds, favorites, NOW))!.state;
+    await second.advance(ds, favorites, NOW);
+    persistence.read.mockClear();
+    persistence.write.mockClear();
+    const [one, two] = updated.notices;
+    await first.dismiss(one!.id);
+    expect((await second.dismiss(two!.id))?.state.notices).toEqual([]);
+    expect(persistence.read).not.toHaveBeenCalled();
+    expect(persistence.write).not.toHaveBeenCalled();
+    expect(persistence.writeDismissals).toHaveBeenLastCalledWith([one!.id, two!.id]);
+    expect((await createCommuteChangeStore(persistence).advance(ds, favorites, NOW))?.state.notices).toEqual([]);
+  });
+
+  it('does not re-show a notice another tab dismissed before a schedule advance', async () => {
+    const ds = newer(); retime(ds);
+    const favorites = [favorite, { ...favorite, id: 'second' }];
+    let raw = advanceCommuteChanges(advanceCommuteChanges(undefined, old(), favorites, NOW), ds, favorites, NOW);
+    const persistence = { ...dismissalStorage(), read: async () => structuredClone(raw),
+      write: async (state: typeof raw) => { raw = structuredClone(state); } };
+    const first = createCommuteChangeStore(persistence), second = createCommuteChangeStore(persistence);
+    const [one, two] = raw.notices;
+    await second.advance(ds, favorites, NOW);
+    await first.dismiss(one!.id);
+    expect((await first.advance(ds, favorites, NOW))?.state.notices.map(n => n.id)).toEqual([two!.id]);
+    expect((await second.dismiss(two!.id))?.state.notices).toEqual([]);
+  });
+
+  it('keeps a failed dismissal in memory without replacing the saved baseline', async () => {
+    const ds = newer(); retime(ds);
+    let raw = advanceCommuteChanges(advanceCommuteChanges(undefined, old(), [favorite], NOW), ds, [favorite], NOW);
+    const write = vi.fn(async (state: typeof raw) => { raw = structuredClone(state); });
+    const persistence = { ...dismissalStorage(), read: async () => structuredClone(raw), write,
+      writeDismissals: async () => { throw Error('blocked'); } };
+    const store = createCommuteChangeStore(persistence);
+    await store.advance(ds, [favorite], NOW);
+    write.mockClear();
+    expect(await store.dismiss(raw.notices[0]!.id)).toMatchObject({ durable: false, state: { notices: [] } });
+    expect((await store.advance(ds, [favorite], NOW))?.state.notices).toEqual([]);
+    expect(raw.notices).toHaveLength(1);
+    expect(write).not.toHaveBeenCalled();
+  });
+
   it('keeps a newer baseline when an offline or already-open older tab updates its favorites', async () => {
     let raw: unknown;
-    const persistence = { read: async () => structuredClone(raw), write: async (state: unknown) => { raw = structuredClone(state); } };
+    const persistence = { ...dismissalStorage(), read: async () => structuredClone(raw), write: async (state: unknown) => { raw = structuredClone(state); } };
     const tabA = createCommuteChangeStore(persistence), tabB = createCommuteChangeStore(persistence);
     await tabA.advance(old(), [favorite], NOW);
     const ds = newer(); ds.meta.builtAt = '2026-11-04T11:00:00Z'; retime(ds);
@@ -183,7 +257,7 @@ describe('notice lifetime and atomic persistence', () => {
   it('uses the saved favorites under the lock rather than pruning another tab from a stale snapshot', async () => {
     let raw: unknown;
     let current = [favorite];
-    const persistence = { read: async () => structuredClone(raw), write: async (state: unknown) => { raw = structuredClone(state); } };
+    const persistence = { ...dismissalStorage(), read: async () => structuredClone(raw), write: async (state: unknown) => { raw = structuredClone(state); } };
     const make = () => createCommuteChangeStore(persistence, job => job(), () => current);
     const tabA = make(), tabB = make();
     await tabA.advance(old(), [favorite], NOW);
@@ -201,8 +275,9 @@ describe('notice lifetime and atomic persistence', () => {
 
   for (const failure of ['read', 'write'] as const) it(`stays session-only after a ${failure} failure instead of overwriting another tab on recovery`, async () => {
     let raw: unknown, blocked = false, writes = 0;
-    const persistence = { read: async () => structuredClone(raw), write: async (state: unknown) => { raw = structuredClone(state); } };
+    const persistence = { ...dismissalStorage(), read: async () => structuredClone(raw), write: async (state: unknown) => { raw = structuredClone(state); } };
     const tabA = createCommuteChangeStore({
+      ...persistence,
       read: async () => { if (blocked && failure === 'read') throw Error('temporary read failure'); return persistence.read(); },
       write: async state => { writes++; if (blocked && failure === 'write') throw Error('temporary write failure'); await persistence.write(state); },
     });
@@ -219,15 +294,18 @@ describe('notice lifetime and atomic persistence', () => {
     expect(writes).toBe(attempts);
     expect(raw).toEqual(before);
     expect(parseCommuteChangeState(raw)?.baseline.meta.feedVersion).toBe('fixture-v2');
+    expect(parseCommuteChangeState(raw)?.notices).toHaveLength(1);
+    const reloaded = await createCommuteChangeStore(persistence).advance(ds, [favorite], NOW);
+    expect(reloaded?.durable).toBe(true);
+    expect(reloaded?.state.notices).toEqual([]);
     expect(parseCommuteChangeState(raw)?.notices).toEqual([]);
-    expect((await createCommuteChangeStore(persistence).advance(ds, [favorite], NOW))?.durable).toBe(true);
   });
 
   it('never prunes durable notices if the saved favorites cannot be read', async () => {
     const ds = newer(); retime(ds);
     let raw: unknown = advanceCommuteChanges(advanceCommuteChanges(undefined, old(), [favorite], NOW), ds, [favorite], NOW);
     const before = structuredClone(raw);
-    const store = createCommuteChangeStore({ read: async () => structuredClone(raw), write: async state => { raw = structuredClone(state); } }, job => job(), () => undefined);
+    const store = createCommuteChangeStore({ ...dismissalStorage(), read: async () => structuredClone(raw), write: async state => { raw = structuredClone(state); } }, job => job(), () => undefined);
     expect((await store.advance(ds, [], NOW))?.durable).toBe(false);
     expect(raw).toEqual(before);
   });
@@ -236,7 +314,7 @@ describe('notice lifetime and atomic persistence', () => {
     const ds = newer(); retime(ds);
     let raw = advanceCommuteChanges(advanceCommuteChanges(undefined, old(), [favorite], NOW), ds, [favorite], NOW);
     const before = structuredClone(raw);
-    vi.stubGlobal('caches', { open: async () => ({ match: async () => new Response(JSON.stringify(raw)), put: async (_key: string, response: Response) => { raw = await response.json(); } }) });
+    vi.stubGlobal('caches', { open: async () => ({ match: async (key: string) => key.endsWith('/dismissed') ? undefined : new Response(JSON.stringify(raw)), put: async (_key: string, response: Response) => { raw = await response.json(); } }) });
     vi.stubGlobal('navigator', { locks: { request: (_key: string, job: () => Promise<unknown>) => job() } });
     try {
       const store = commuteChangeStore('https://fixture.test/corrupt/' + encodeURIComponent(payload), { getItem: () => payload });
@@ -251,7 +329,7 @@ describe('notice lifetime and atomic persistence', () => {
     let raw = advanceCommuteChanges(advanceCommuteChanges(undefined, old(), [favorite], NOW), ds, [favorite], NOW);
     const before = structuredClone(raw);
     let writes = 0;
-    vi.stubGlobal('caches', { open: async () => ({ match: async () => new Response(JSON.stringify(raw)), put: async (_key: string, response: Response) => { writes++; raw = await response.json(); } }) });
+    vi.stubGlobal('caches', { open: async () => ({ match: async (key: string) => key.endsWith('/dismissed') ? undefined : new Response(JSON.stringify(raw)), put: async (_key: string, response: Response) => { writes++; raw = await response.json(); } }) });
     vi.stubGlobal('navigator', { locks: mode === 'missing' ? undefined : { request: async () => { throw Error('lock refused'); } } });
     try {
       const store = commuteChangeStore('https://fixture.test/locks/' + mode, { getItem: () => JSON.stringify([favorite]) });
@@ -263,7 +341,7 @@ describe('notice lifetime and atomic persistence', () => {
   });
 
   it('recovers if Web Lock acquisition rejects before entry, without replaying an entered callback', async () => {
-    const denied = createCommuteChangeStore({ read: async () => { throw Error('storage blocked'); }, write: async () => { throw Error('storage blocked'); } }, async () => { throw Error('lock denied'); });
+    const denied = createCommuteChangeStore({ ...dismissalStorage(), read: async () => { throw Error('storage blocked'); }, write: async () => { throw Error('storage blocked'); } }, async () => { throw Error('lock denied'); });
     expect((await denied.advance(old(), [favorite], NOW))?.durable).toBe(false);
     const ds = newer(); retime(ds);
     const result = (await denied.advance(ds, [favorite], NOW))!;
@@ -271,13 +349,13 @@ describe('notice lifetime and atomic persistence', () => {
     await denied.dismiss(result.state.notices[0]!.id);
     expect((await denied.advance(ds, [favorite], NOW))?.state.notices).toEqual([]);
     let writes = 0;
-    const entered = createCommuteChangeStore({ read: async () => undefined, write: async () => { writes++; } }, async job => { await job(); throw Error('failed after entry'); });
+    const entered = createCommuteChangeStore({ ...dismissalStorage(), read: async () => undefined, write: async () => { writes++; } }, async job => { await job(); throw Error('failed after entry'); });
     await expect(entered.advance(old(), [favorite], NOW)).rejects.toThrow('failed after entry');
     expect(writes).toBe(1);
   });
 
   it('serializes updates and dismissal, rejects corrupt cached state, and degrades truthfully to session memory', async () => {
-    const unavailable = createCommuteChangeStore({ read: async () => { throw Error('blocked'); }, write: async () => { throw Error('blocked'); } });
+    const unavailable = createCommuteChangeStore({ ...dismissalStorage(), read: async () => { throw Error('blocked'); }, write: async () => { throw Error('blocked'); } });
     await unavailable.advance(old(), [favorite], NOW);
     const ds = newer(); retime(ds);
     const b = await unavailable.advance(ds, [favorite], NOW);
@@ -286,7 +364,7 @@ describe('notice lifetime and atomic persistence', () => {
     expect((await unavailable.advance(ds, [favorite], NOW))?.state.notices).toEqual([]);
     expect(parseCommuteChangeState({ version: 1, baseline: old(), favoriteKeys: [], notices: [{ kind: 'bad' }] })).toBeUndefined();
     expect(parseCommuteChangeState({ version: 1, baseline: {}, favoriteKeys: [], notices: [] })).toBeUndefined();
-    const same = createCommuteChangeStore({ read: async () => undefined, write: async () => undefined });
+    const same = createCommuteChangeStore({ ...dismissalStorage(), read: async () => undefined, write: async () => undefined });
     const calls = [same.advance(old(), [favorite], NOW), same.advance(ds, [favorite], NOW)];
     await Promise.all(calls); expect((await same.advance(ds, [favorite], NOW))?.state.notices).toHaveLength(1);
   });

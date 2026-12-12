@@ -1,3 +1,4 @@
+import { byId } from './datasetIndex.ts';
 // Destination evidence is separate from seeing the bus at the boarding stop or ending a ride.
 import type { BusSession } from './busLock';
 import type { Dataset } from './types';
@@ -21,8 +22,8 @@ export function validDestinationArrival(v: unknown): v is DestinationArrival {
     && (a.source !== 'njt_stopped_at' || text(a.vehicleId));
 }
 function base(ds: Dataset, s: BusSession, index: number, now: number) {
-  const dep = s.departure, stop = ds.stops.find(x => x.id === dep.pattern.stopIds[index]);
-  const trip = ds.trips.find(t => t.id === dep.tripId);
+  const dep = s.departure, stop = byId(ds).stops.get(dep.pattern.stopIds[index] ?? '');
+  const trip = byId(ds).trips.get(dep.tripId);
   if (!stop || !trip || index <= (dep.stopIndex ?? -1) || dep.pattern.noDropOff?.includes(index) || !time(now) || now < s.lastActionAt) return;
   const scheduledAt = tripArrivalAt(ds, trip, dep.serviceDate, index);
   return { tripInstanceId: dep.tripInstanceId, stopId: stop.id, stopIndex: index, destination: stop.name, route: dep.route.shortName,
@@ -43,7 +44,7 @@ export function observedDestinationArrival(ds: Dataset, s: BusSession, index: nu
   if (!value || !record || record.observedAt < s.lock.lockedAt || record.observedAt > now || now - record.observedAt > LIVE_MAX_AGE_MS
     || record.receivedAt > now || now - record.receivedAt > LIVE_MAX_AGE_MS || s.officialFeed.checkedAt > now || now - s.officialFeed.checkedAt > LIVE_MAX_AGE_MS
     || record.stopCall?.stopIndex !== index || record.stopCall.stopId !== value.stopId || record.stopCall.status !== 'stopped_at') return;
-  const stop = ds.stops.find(x => x.id === value.stopId)!;
+  const stop = byId(ds).stops.get(value.stopId)!;
   // Use the final terminal call for automatic arrival evidence, after any staging calls.
   if (isNyTerminal(stop.terminal) && index !== s.departure.pattern.stopIds.length - 1) return;
   if (stop.lat === undefined || stop.lon === undefined || distanceM(record, { lat: stop.lat, lon: stop.lon }) > 60) return;

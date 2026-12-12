@@ -35,6 +35,18 @@ function observe(s: BusSession, index: number, at = NOW, source: 'official' | 'd
 }
 
 describe('anywhere and passed locks', () => {
+  it('does not offer other ways at a newly chosen later stop after an earlier pass-up', () => {
+    const dep = departure();
+    let session = createBusSession(dep, NOW);
+    session = reduceBusSession(session, { type: 'start_waiting', now: NOW });
+    session = reduceBusSession(session, { type: 'passed_without_stopping', now: NOW });
+    expect(offerAlternatives(session, NOW)).toBe(true);
+    const later = { ...dep, stopIndex: 2, departs: NOW + 12 * 60_000 };
+    session = reduceBusSession(session, { type: 'choose_stop', departure: later, now: NOW });
+    expect(session.phase).toBe('waiting');
+    expect(session.reports).toEqual([expect.objectContaining({ stopIndex: dep.stopIndex, kind: 'passed_without_stopping' })]);
+    expect(offerAlternatives(session, NOW)).toBe(false);
+  });
   it('still knows the bus passed a stop after the GPS history fills up (Greptile, #348)', () => {
     const ds = dataset(), dep = departure(ds);
     let s = observe(createBusSession({ ...dep, stopIndex: null }, NOW), 2, NOW + 1000);

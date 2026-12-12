@@ -54,6 +54,12 @@ export function HowSure({ ds, dep: boarding, lang, api, toStopId, place }: Props
   const tz = ds.meta.timezone, clock = (at: number) => formatTime12(at, tz, lang);
   const demo = view.state === 'demo';
   const answer = view.state === 'demo' ? view.answer : view.state === 'answer' ? view.answer : undefined;
+  const ready = answer?.state === 'ready' ? readyContent({ a: answer, s, lang, dep, clock, demo, size, setSize }) : undefined;
+  const lead = view.state === 'none' ? { title: s.notMeasured, help: s.notMeasuredHelp }
+    : view.state === 'off' ? { title: s.off, help: s.offHelp }
+    : view.state === 'unavailable' ? { title: s.unavailable, help: s.unavailableHelp }
+    : answer?.state === 'insufficient' ? { title: s.building, help: s.buildingCount(answer.samples, answer.minimumSamples) }
+    : undefined;
 
   return (
     <section className="card how-sure" aria-labelledby="how-sure-heading">
@@ -62,27 +68,21 @@ export function HowSure({ ds, dep: boarding, lang, api, toStopId, place }: Props
         <span className="how-sure-badge">{demo ? s.demoBadge : s.badge}</span>
       </div>
       {dep !== boarding && place && view.state !== 'none' && <p className="how-sure-help">{s.at(place)}</p>}
-      <div aria-live="polite">
-        {view.state === 'loading' && <p className="muted">{s.loading}</p>}
-        {view.state === 'none' && <Lead title={s.notMeasured} help={s.notMeasuredHelp} />}
-        {view.state === 'off' && <Lead title={s.off} help={s.offHelp} />}
-        {view.state === 'unavailable' && <Lead title={s.unavailable} help={s.unavailableHelp} />}
-        {answer?.state === 'insufficient' && <Lead title={s.building} help={s.buildingCount(answer.samples, answer.minimumSamples)} />}
-        {answer?.state === 'ready' && <ReadyView a={answer} s={s} lang={lang} dep={dep} clock={clock} demo={demo} size={size} setSize={setSize} />}
+      <div>
+        <p className={view.state === 'loading' ? 'muted' : 'how-sure-lead'} role="status">
+          {view.state === 'loading' ? s.loading : ready?.title ?? lead?.title}
+        </p>
+        {lead && <p className="how-sure-help">{lead.help}</p>}
+        {ready?.body}
       </div>
       <p className="how-sure-explain small"><span aria-hidden="true">ⓘ</span> <span><strong>{s.explainTitle}</strong> {answer?.state === 'ready' && answer.measurement === CONFIDENCE_MEASUREMENT ? s.explainGps : s.explain}</span></p>
     </section>
   );
 }
 
-const Lead = ({ title, help }: { title: string; help: string }) => <>
-  <p className="how-sure-lead">{title}</p>
-  <p className="how-sure-help">{help}</p>
-</>;
-
 interface ReadyProps { a: Ready; s: HowSureStrings; lang: Lang; dep: Departure; clock: (at: number) => string; demo: boolean; size: 1 | 5; setSize: (n: 1 | 5) => void }
 
-function ReadyView({ a, s, lang, dep, clock, demo, size, setSize }: ReadyProps) {
+function readyContent({ a, s, lang, dep, clock, demo, size, setSize }: ReadyProps) {
   const at = (minute: number) => dep.departs + minute * 60_000;
   // GPS-derived history is estimated, never labelled as an exact arrival (Codex review on #383).
   const arrivalLabel = a.scope === 'hour' ? s.expected : a.measurement === CONFIDENCE_MEASUREMENT ? s.actualGps : s.actual;
@@ -110,8 +110,7 @@ function ReadyView({ a, s, lang, dep, clock, demo, size, setSize }: ReadyProps) 
   const buses = s.buses[a.query.dayType];
   const record = (r: ConfidenceRecord) => r.minutes > 0 ? s.late(r.minutes) : r.minutes < 0 ? s.early(-r.minutes) : s.onTime;
   const fictional = demo ? ` · ${s.fictional}` : '';
-  return <>
-    <p className="how-sure-lead">{s.mostOften(full(top))}</p>
+  return { title: s.mostOften(full(top)), body: <>
     {a.scope === 'hour' && <p className="how-sure-help">{s.pooled(a.samples, buses, howSureHourRange(a.hour, lang))}</p>}
     <p className="how-sure-help">{s.share(pct(top.count), a.samples, a.scope === 'hour' ? buses : days)}</p>
     <div className="how-sure-when">
@@ -144,5 +143,5 @@ function ReadyView({ a, s, lang, dep, clock, demo, size, setSize }: ReadyProps) 
       </div>
     </div>}
     <p className="muted small how-sure-source">{demo ? s.demoNote : s.source} · {s.measured(fmtDate(a.firstServiceDate, lang), fmtDate(a.lastServiceDate, lang), days)}</p>
-  </>;
+  </> };
 }

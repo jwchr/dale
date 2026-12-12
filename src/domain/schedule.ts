@@ -1,3 +1,4 @@
+import { byId } from './datasetIndex.ts';
 import { addDays, localYmd, serviceTimeToInstant, type TimeBase, weekdayIndex } from './time';
 import { boardIndex, dropIndex } from './place';
 import { type Dataset, type Departure, type LockableDeparture, type Pattern, type Route, type ServiceCalendar, type Trip, tripInstanceId } from './types';
@@ -59,9 +60,35 @@ interface ExactDepartureQuery {
  * The last stop of a pattern is not a departure.
  */
 export function departuresOn(ds: Dataset, q: DepartureQuery | ExactDepartureQuery): Departure[] {
+  const days = departureLists.get(ds);
+  if (!days) return buildDepartures(ds, q);
+  let lists = days.get(q.date);
+  if (!lists) {
+    lists = new Map();
+    days.set(q.date, lists);
+    if (days.size > 8) days.delete(days.keys().next().value!);
+  }
+  const key = 'stopIds' in q ? 'exact:' + JSON.stringify([...q.stopIds].sort())
+    : JSON.stringify([q.stopId, q.directionId, q.toStopId || null, [...new Set(q.routeIds)].sort()]);
+  let list = lists.get(key);
+  if (!list) {
+    list = buildDepartures(ds, q);
+    lists.set(key, list);
+    if (lists.size > 128) lists.delete(lists.keys().next().value!);
+  }
+  return list.slice();
+}
+
+const departureLists = new WeakMap<Dataset, Map<string, Map<string, Departure[]>>>();
+
+/** Enable caching for a published schedule snapshot that will be replaced, never edited in place. */
+export function cacheDepartureLists(ds: Dataset): void {
+  if (!departureLists.has(ds)) departureLists.set(ds, new Map());
+}
+
+function buildDepartures(ds: Dataset, q: DepartureQuery | ExactDepartureQuery): Departure[] {
   const tz = ds.meta.timezone;
-  const patterns = new Map(ds.patterns.map((p) => [p.id, p]));
-  const routes = new Map(ds.routes.map((r) => [r.id, r]));
+  const { patterns, routes } = byId(ds);
   const out: Departure[] = [];
   const boardings = new Map<string, number[]>();
   for (const pattern of ds.patterns) {
@@ -78,9 +105,10 @@ export function departuresOn(ds: Dataset, q: DepartureQuery | ExactDepartureQuer
   // Previous service day: trips past 24:00. Next service day: on a spring-forward date, GTFS times
   // before 01:00 fall on the evening before (noon-minus-12h rule), so they belong to q.date.
   for (const serviceDate of [addDays(q.date, -1), q.date, addDays(q.date, 1)]) {
+    const active = new Set(Object.keys(ds.calendars).filter(id => isServiceActive(ds.calendars[id], serviceDate)));
     for (const trip of ds.trips) {
       const indices = boardings.get(trip.patternId);
-      if (!indices || !isServiceActive(ds.calendars[trip.serviceId], serviceDate)) continue;
+      if (!indices || !active.has(trip.serviceId)) continue;
       const pattern = patterns.get(trip.patternId)!;
       const route = routes.get(pattern.routeId);
       if (!route) continue;
@@ -123,7 +151,7 @@ export function nextDepartures(ds: Dataset, q: Omit<DepartureQuery, 'date'>, now
 
 /** Scheduled time (epoch ms) at every stop of a departure's trip, for the stop list. `estimated` marks Dale's filled-in times. */
 export function tripStopTimes(ds: Dataset, d: Pick<Departure, 'tripId' | 'serviceDate' | 'pattern'>): { stopId: string; at: number; estimated: boolean }[] {
-  const trip = ds.trips.find((t) => t.id === d.tripId);
+  const trip = byId(ds).trips.get(d.tripId);
   if (!trip) return [];
   const first = trip.times[0] ?? 0;
   const start = tripTimeAt(ds, trip, d.serviceDate, 0);
@@ -141,7 +169,7 @@ export function lockableTrips(ds: Dataset, q: { stopId?: string; routeIds?: stri
   const today = localYmd(now, ds.meta.timezone), yesterday = addDays(today, -1);
   const inPool = (d: LockableDeparture) => d.serviceDate === today
     || (d.serviceDate === yesterday && localYmd(d.arrivesEnd, ds.meta.timezone) >= today);
-  const patterns = new Map(ds.patterns.map(p => [p.id, p])), routes = new Map(ds.routes.map(r => [r.id, r]));
+  const { patterns, routes } = byId(ds);
   const rows: LockableDeparture[] = [];
   for (const serviceDate of [yesterday, today]) for (const trip of ds.trips) {
     if (!isServiceActive(ds.calendars[trip.serviceId], serviceDate)) continue;

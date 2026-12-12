@@ -204,7 +204,9 @@ describe('existing notice store metadata compatibility', () => {
   });
   it('dismissal/reload and another tab preserve metadata without touching locks or favorite order', async () => {
     let raw: unknown = noticeState(); const initial = structuredClone(raw);
-    const persistence = { read: async () => structuredClone(raw), write: async (value: unknown) => { raw = structuredClone(value); } };
+    let dismissed: string[] = [];
+    const persistence = { read: async () => structuredClone(raw), write: async (value: unknown) => { raw = structuredClone(value); },
+      readDismissals: async () => structuredClone(dismissed), writeDismissals: async (ids: string[]) => { dismissed = structuredClone(ids); } };
     const first = createCommuteChangeStore(persistence), second = createCommuteChangeStore(persistence);
     const favorites = [favorite, { ...favorite, id: 'second' }], snapshot = JSON.stringify(favorites);
     const lock = { tripId: 'locked-fictional', serviceDate: '20261121', stopId: '1' }, savedLock = JSON.stringify(lock);
@@ -213,7 +215,7 @@ describe('existing notice store metadata compatibility', () => {
     expect((await first.advance(fixture(), favorites, now))!.state.notices).toEqual([]);
     expect((await createCommuteChangeStore(persistence).advance(updated(), favorites, now))!.state.notices).toEqual([]);
     expect(JSON.stringify(favorites)).toBe(snapshot); expect(JSON.stringify(lock)).toBe(savedLock);
-    const blocked = createCommuteChangeStore({ read: async () => initial, write: async () => { throw Error('blocked'); } });
+    const blocked = createCommuteChangeStore({ ...persistence, read: async () => initial, write: async () => { throw Error('blocked'); } });
     expect((await blocked.advance(updated(), [favorite], now))!.durable).toBe(false);
     expect((await blocked.dismiss(state.notices[0]!.id))!.state.notices).toEqual([]);
     expect(parseCommuteChangeState(raw)?.baseline.meta.feedVersion).toBe('fictional-v2');

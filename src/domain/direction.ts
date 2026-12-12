@@ -11,11 +11,15 @@ export function distanceM(a: { lat: number; lon: number }, b: { lat: number; lon
   return 2 * R * Math.asin(Math.sqrt(h));
 }
 
-type Located = Stop & { lat: number; lon: number };
-const located = (s: Stop): s is Located => typeof s.lat === 'number' && typeof s.lon === 'number';
+type Coordinates = { lat: number; lon: number };
+export type Located = Stop & Coordinates;
+
+export function hasCoordinates<T extends { lat?: number; lon?: number }>(point: T | undefined): point is T & Coordinates {
+  return typeof point?.lat === 'number' && typeof point.lon === 'number';
+}
 /** Meters between two stops, or undefined when either has no coordinates (datasets from printed timetables). */
 function metersBetween(a: Stop, b: Stop): number | undefined {
-  return located(a) && located(b) ? Math.round(distanceM(a, b)) : undefined;
+  return hasCoordinates(a) && hasCoordinates(b) ? Math.round(distanceM(a, b)) : undefined;
 }
 /** The opposite-direction stop at the same place, when the dataset says which it is (either stop may carry the link). */
 export function twinOf(ds: Dataset, stop: Stop): Stop | undefined {
@@ -54,9 +58,9 @@ export function checkDirection(
   // A twin the dataset names is the stop across the street; trust it before guessing from distance.
   const twin = twinOf(ds, here);
   if (twin && reaches(ds, twin.id, toStopId, routeIds)) return { ok: false, reason: 'wrong-side', useStop: twin, distanceM: metersBetween(here, twin) };
-  if (!located(here)) return { ok: false, reason: 'not-served' };
+  if (!hasCoordinates(here)) return { ok: false, reason: 'not-served' };
   const candidates = ds.stops
-    .filter((s) => s.id !== stopId && located(s))
+    .filter((s) => s.id !== stopId && hasCoordinates(s))
     .map((s) => ({ s, d: distanceM(here, s as Located) }))
     .filter(({ s, d }) => d <= radiusM && reaches(ds, s.id, toStopId, routeIds))
     .sort((a, b) => a.d - b.d);
@@ -76,10 +80,10 @@ export function alightingStopFor(ds: Dataset, fromStopId: string, toStopId: stri
   if (reachable.has(toStopId)) return target;
   const twin = twinOf(ds, target);
   if (twin && reachable.has(twin.id)) return twin;
-  if (!located(target) || !reachable.size) return undefined;
+  if (!hasCoordinates(target) || !reachable.size) return undefined;
   // Distance first (cheap), then the reach check, so a big live dataset stays fast (Nov 20, 2026: taps took seconds).
   return ds.stops
-    .filter((s) => s.id !== toStopId && located(s) && reachable.has(s.id))
+    .filter((s) => s.id !== toStopId && hasCoordinates(s) && reachable.has(s.id))
     .map((s) => ({ s, d: distanceM(target, s as Located) }))
     .filter(({ d }) => d <= radiusM)
     .sort((a, b) => a.d - b.d)[0]?.s;
@@ -124,9 +128,9 @@ const returnLegCache = new WeakMap<Dataset, Map<string, { fromStopId: string; to
 function computeReturnLeg(ds: Dataset, fromStopId: string, toStopId: string, routeIds: string[] | undefined, radiusM: number): { fromStopId: string; toStopId: string } | undefined {
   const work = ds.stops.find((s) => s.id === toStopId);
   if (!work) return undefined;
-  const near = located(work)
+  const near = hasCoordinates(work)
     ? ds.stops
-        .filter((s) => s.id !== work.id && located(s))
+        .filter((s) => s.id !== work.id && hasCoordinates(s))
         .map((s) => ({ s, d: distanceM(work, s as Located) }))
         .filter(({ d }) => d <= radiusM)
         .sort((a, b) => a.d - b.d)
@@ -175,7 +179,7 @@ export function destinationsFrom(ds: Dataset, stopId: string): Stop[] {
   const nearby = new Set<string>();
   if (here) {
     const twin = twinOf(ds, here); if (twin) nearby.add(twin.id);
-    if (located(here)) for (const s of ds.stops) if (s.id !== stopId && located(s) && distanceM(here, s) <= 250) nearby.add(s.id);
+    if (hasCoordinates(here)) for (const s of ds.stops) if (s.id !== stopId && hasCoordinates(s) && distanceM(here, s) <= 250) nearby.add(s.id);
   }
   const direct = new Set<string>(), across = new Set<string>();
   // Compute downstream reachability once per boarding stop, instead of rescanning every pattern
@@ -208,7 +212,7 @@ export function nearbyStops(ds: Dataset, pos: { lat: number; lon: number }, radi
   const served = new Set(ds.patterns.flatMap((p) => p.stopIds.filter((_, i) => canBoardAt(ds, p, i))));
   // Show one entry per New York terminal. Its platform IDs stay together for route and direction filtering.
   const groups = new Map<string, { stop: Stop; distanceM: number; stopIds: string[] }>();
-  ds.stops.filter((s): s is Located => served.has(s.id) && located(s))
+  ds.stops.filter((s): s is Located => served.has(s.id) && hasCoordinates(s))
     .map((s) => ({ stop: s as Stop, d: distanceM(pos, s) }))
     .filter(({ d }) => Number.isFinite(d))
     .sort((a, b) => a.d - b.d || a.stop.name.localeCompare(b.stop.name))
@@ -223,5 +227,5 @@ export function nearbyStops(ds: Dataset, pos: { lat: number; lon: number }, radi
 }
 
 /** True when the dataset has stop coordinates, so a location-based suggestion can work at all. */
-export const hasStopLocations = (ds: Dataset): boolean => ds.stops.some(located);
+export const hasStopLocations = (ds: Dataset): boolean => ds.stops.some(hasCoordinates);
 

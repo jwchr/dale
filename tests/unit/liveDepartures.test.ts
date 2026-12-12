@@ -1,13 +1,32 @@
 import { describe, expect, it } from 'vitest';
-import { departureEvidence, departureKey, parseDepartureBatch, readDepartureRequests, requestFor, type DepartureBatch } from '../../src/domain/liveDepartures';
+import { departureBatchFromLock, departureEvidence, departureKey, parseDepartureBatch, readDepartureRequests, requestFor, type DepartureBatch } from '../../src/domain/liveDepartures';
 import { summarizeDepartures } from '../../worker/departures';
 import { createNormalizer } from '../../worker/normalize';
 import { createFeedClass, createRouter } from '../../worker/service';
 import { upcomingCandidates, selectUpcoming } from '../../src/domain/upcoming';
 import { departuresOn } from '../../src/domain/schedule';
-import { LIVE_SOURCE } from '../../src/domain/liveBus';
+import { LIVE_SOURCE, type LiveBusSnapshot } from '../../src/domain/liveBus';
 import { liveDataset as ds, NOW, binaryFeed, vehicle, update, descriptor } from '../helpers/liveBus';
 const q = { tripId: 'T1', serviceDate: '20261104', stopIndex: 1, toStopIndex: 2 };
+it('reuses lock evidence for the exact trip and never takes GPS from a replacement vehicle', () => {
+  const prediction = { stopIndex: 1, at: NOW + 60_000, observedAt: NOW - 10_000, kind: 'departure' as const };
+  const fix = { tripInstanceId: 'T1@20261104', vehicleId: 'locked-fixture-bus', lat: 40.9, lon: -74, observedAt: NOW - 12_000 };
+  const feed = { state: 'ok' as const, timestamp: NOW - 10_000 };
+  const snapshot: LiveBusSnapshot = { v: 1, source: LIVE_SOURCE, feedVersion: ds.meta.feedVersion, tripInstanceId: fix.tripInstanceId,
+    receivedAt: NOW, updatedAt: prediction.observedAt, updates: feed, vehicles: feed, observations: [fix], predictions: [prediction], skippedStops: [] };
+  const exact = departureBatchFromLock(ds, q, snapshot, fix.vehicleId)!;
+  expect(departureEvidence(exact, exact.items[0], NOW)).toMatchObject({ kind: 'live', boarding: prediction, gpsObservedAt: fix.observedAt });
+  const replacement = departureBatchFromLock(ds, q, { ...snapshot, observations: [{ ...fix, vehicleId: 'replacement' }] }, fix.vehicleId)!;
+  expect(departureEvidence(replacement, replacement.items[0], NOW).gpsObservedAt).toBeUndefined();
+  expect(departureBatchFromLock(ds, { ...q, serviceDate: '20261105' }, snapshot)).toBeUndefined();
+  expect(departureBatchFromLock(ds, q, { ...snapshot, feedVersion: 'old-version' })).toBeUndefined();
+  const conflict = departureBatchFromLock(ds, q, { ...snapshot, predictions: [prediction, { ...prediction, at: prediction.at + 300_000 }] }, fix.vehicleId)!;
+  expect(departureEvidence(conflict, conflict.items[0], NOW)).toMatchObject({ kind: 'ambiguous', gpsObservedAt: fix.observedAt });
+  expect(departureEvidence(conflict, conflict.items[0], NOW).boarding).toBeUndefined();
+  const skipped = departureBatchFromLock(ds, q, { ...snapshot, skippedStops: [q.toStopIndex] }, fix.vehicleId)!;
+  expect(departureEvidence(skipped, skipped.items[0], NOW).kind).toBe('destination-skipped');
+});
+
 const normalize = createNormalizer(ds);
 const positions = () => normalize(binaryFeed([{ id: 'v', vehicle: vehicle() }]), 'vehicles', NOW);
 const updates = (patch = {}) => normalize(binaryFeed([{ id: 'u', tripUpdate: update(patch) }]), 'updates', NOW);

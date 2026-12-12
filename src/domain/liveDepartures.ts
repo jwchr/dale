@@ -1,7 +1,8 @@
+import { byId } from './datasetIndex.ts';
 import type { VehicleObservation } from './lock';
 import { dropIndex } from './place';
 import { isServiceActive } from './schedule';
-import { LIVE_MAX_AGE_MS, LIVE_SOURCE, parseLiveSnapshot, validServiceDate, type LiveFeed, type LivePrediction } from './liveBus';
+import { LIVE_MAX_AGE_MS, LIVE_SOURCE, parseLiveSnapshot, validServiceDate, type LiveFeed, type LivePrediction, type LiveBusSnapshot } from './liveBus';
 import type { Dataset, Departure } from './types';
 export const MAX_DEPARTURE_QUERIES = 50;
 export interface DepartureRequest { tripId: string; serviceDate: string; stopIndex: number; toStopIndex: number }
@@ -16,7 +17,8 @@ export const requestFor = (ds: Dataset, d: Departure, toStopId: string): Departu
 /** Reject malformed/oversized selectors before any upstream work. */
 export function readDepartureRequests(ds: Dataset, raw: string | null): DepartureRequest[] {
   if (!raw || raw.length > 16_000) throw new Error('Invalid departure request');
-  const values: unknown = JSON.parse(raw), trips = new Map(ds.trips.map(t => [t.id, t])), patterns = new Map(ds.patterns.map(p => [p.id, p]));
+  const values: unknown = JSON.parse(raw);
+  const { trips, patterns } = byId(ds);
   if (!Array.isArray(values) || !values.length || values.length > MAX_DEPARTURE_QUERIES) throw new Error('Invalid departure request');
   const seen = new Set<string>();
   return values.map(q => {
@@ -50,13 +52,48 @@ export function parseDepartureBatch(raw: unknown, ds: Dataset, queries: Departur
     if (item.gps && (item.gps.tripInstanceId !== q.tripId + '@' + q.serviceDate || item.gps.observedAt !== item.gpsObservedAt || item.problem || item.gpsProblem)) return fail();
     if (item.departure && (item.departure.stopIndex !== q.stopIndex || item.departure.kind !== 'departure')) return fail();
     if (item.boardingArrival) {
-      const trip = ds.trips.find(t => t.id === q.tripId)!, pattern = ds.patterns.find(p => p.id === trip.patternId)!;
-      if (item.boardingArrival.stopIndex !== q.stopIndex || item.boardingArrival.kind !== 'arrival' || ds.stops.find(s => s.id === pattern.stopIds[q.stopIndex])?.terminal === 'PABT') return fail();
+      const { trips, patterns, stops } = byId(ds);
+      const trip = trips.get(q.tripId), pattern = trip && patterns.get(trip.patternId);
+      if (!pattern || item.boardingArrival.stopIndex !== q.stopIndex || item.boardingArrival.kind !== 'arrival' || stops.get(pattern.stopIds[q.stopIndex] ?? '')?.terminal === 'PABT') return fail();
     }
     if (item.arrival && (item.arrival.stopIndex !== q.toStopIndex || item.arrival.kind !== 'arrival')) return fail();
     parseLiveSnapshot({ ...batch, tripInstanceId: q.tripId + '@' + q.serviceDate, observations: item.gps ? [item.gps] : [], predictions: [item.departure, item.boardingArrival, item.arrival].filter(Boolean), skippedStops: [], updatedAt: item.updatedAt, cancelledAt: item.cancelledAt }, ds, q.tripId, q.serviceDate, now);
   }
   return batch;
+}
+/** Use the exact lock's validated response for the trip card without requesting the same trip again. */
+export function departureBatchFromLock(ds: Dataset, query: DepartureRequest, snapshot: LiveBusSnapshot, vehicleId?: string): DepartureBatch | undefined {
+  if (snapshot.feedVersion !== ds.meta.feedVersion || snapshot.tripInstanceId !== query.tripId + '@' + query.serviceDate) return;
+  const { trips, patterns, stops } = byId(ds);
+  const trip = trips.get(query.tripId), pattern = trip && patterns.get(trip.patternId);
+  if (!pattern) return;
+  const exact = snapshot.observations.filter(fix => fix.tripInstanceId === snapshot.tripInstanceId);
+  const ambiguous = new Set(exact.map(fix => fix.vehicleId)).size > 1;
+  const gps = ambiguous || snapshot.vehicles.state === 'invalid' ? undefined : exact.filter(fix => !vehicleId || fix.vehicleId === vehicleId)
+    .reduce<VehicleObservation | undefined>((latest, fix) => !latest || fix.observedAt > latest.observedAt ? fix : latest, undefined);
+  const predictionsAt = (stopIndex: number, kind: LivePrediction['kind']) =>
+    snapshot.predictions.filter(p => p.stopIndex === stopIndex && p.kind === kind);
+  const atPabt = stops.get(pattern.stopIds[query.stopIndex] ?? '')?.terminal === 'PABT';
+  const departures = predictionsAt(query.stopIndex, 'departure');
+  const boardingArrivals = atPabt ? [] : predictionsAt(query.stopIndex, 'arrival');
+  const arrivals = predictionsAt(query.toStopIndex, 'arrival');
+  const departure = departures[0], boardingArrival = boardingArrivals[0], arrival = arrivals[0];
+  const boarding = departure ?? boardingArrival;
+  const contradictory = [departures, boardingArrivals, arrivals].some(points => points.length > 1)
+    || (departure && boardingArrival && boardingArrival.at > departure.at)
+    || (boarding && arrival && arrival.at < boarding.at);
+  return {
+    v: 1, source: snapshot.source, feedVersion: snapshot.feedVersion, receivedAt: snapshot.receivedAt,
+    vehicles: snapshot.vehicles, updates: snapshot.updates,
+    items: [{
+      query, updatedAt: snapshot.updatedAt, cancelledAt: snapshot.cancelledAt, gps, gpsObservedAt: gps?.observedAt,
+      ...(ambiguous || snapshot.vehicles.state === 'invalid' ? { gpsProblem: 'ambiguous' } : {}),
+      ...(contradictory && !snapshot.cancelledAt && !snapshot.skippedStops.includes(query.stopIndex)
+        && !snapshot.skippedStops.includes(query.toStopIndex) ? { problem: 'ambiguous' } : {}),
+      ...(contradictory ? {} : { departure, boardingArrival, arrival }),
+      boardingSkipped: snapshot.skippedStops.includes(query.stopIndex), destinationSkipped: snapshot.skippedStops.includes(query.toStopIndex),
+    }],
+  };
 }
 export type DepartureEvidenceKind = 'live' | 'checking' | 'unavailable' | 'stale' | 'ambiguous' | 'date-unknown' | 'no-prediction' | 'passed' | 'cancelled' | 'boarding-skipped' | 'destination-skipped' | 'limited';
 /** `reportedAt`: when NJ Transit posted a cancellation or skipped stop, so the row can show its age. */

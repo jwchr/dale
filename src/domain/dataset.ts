@@ -1,3 +1,4 @@
+import { validServiceDate as date } from './time.ts';
 // Validate JSON once at the loading boundary, before any screen trusts it as transit data.
 // Invalid schedules go to the existing Retry flow; never repair times or substitute demo trips.
 import { STOP_CITY_SOURCE } from './stopInfo.ts';
@@ -23,12 +24,6 @@ function ids(items: Record<string, unknown>[]): Set<string> {
     found.add(item.id);
   }
   return found;
-}
-function date(v: unknown): v is string {
-  if (!text(v) || !/^\d{8}$/.test(v)) return false;
-  const y = Number(v.slice(0, 4)), m = Number(v.slice(4, 6)), d = Number(v.slice(6, 8));
-  const parsed = new Date(Date.UTC(y, m - 1, d));
-  return parsed.getUTCFullYear() === y && parsed.getUTCMonth() === m - 1 && parsed.getUTCDate() === d;
 }
 const dates = (v: unknown) => Array.isArray(v) && v.every(date);
 

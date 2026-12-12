@@ -12,5 +12,5 @@ export function offerAlternatives(session: BusSession, now: number): boolean {
   if (!['viewing', 'waiting'].includes(session.phase)) return false;
   return gpsLost(session, now) || session.lock.status === 'cancelled'
     || (session.phase === 'waiting' && (now >= session.departure.departs
-      || session.reports.some((r) => r.kind === 'passed_without_stopping')));
+      || session.reports.some((r) => r.kind === 'passed_without_stopping' && r.stopIndex === session.departure.stopIndex)));
 }

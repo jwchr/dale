@@ -1,9 +1,11 @@
+import { hasCoordinates, type Located } from './direction';
+import { byId } from './datasetIndex.ts';
 // Ride mode (UX-10, issue #34): where the rider is on the trip relative to the stop they get off at.
 // A stop countdown ("3 stops") needs two things: a dataset that lists every stop of the trip, and a
 // fresh, unambiguous GPS position of the matched bus. Without both, the guide says what it cannot know
 // instead of counting: a printed timetable lists main timepoints only, and a schedule is not a position.
 import { DEFAULT_TIMING, type TripLock, type VehicleObservation } from './lock';
-import type { Dataset, Stop } from './types';
+import type { Dataset } from './types';
 
 /**
  * riding / three / two: that many stops to go. one: the stop before the rider's is the bus's current or
@@ -35,8 +37,6 @@ export const MAX_SPEED_MPS = 35;
 /** GPS noise allowed for when judging speed between two fixes. */
 export const GPS_NOISE_M = 50;
 
-type Located = Stop & { lat: number; lon: number };
-const located = (s: Stop | undefined): s is Located => typeof s?.lat === 'number' && typeof s?.lon === 'number';
 
 function flat(lat0: number) {
   const kx = Math.cos((lat0 * Math.PI) / 180) * 111_320;
@@ -85,8 +85,8 @@ export function rideGuide(
   const last = lock.last;
   if (!last || lock.status === 'scheduled_only') return { basis: 'uncertain', reason: 'no_gps' };
   if (lock.status !== 'tracked' || now - last.observedAt > DEFAULT_TIMING.staleAfterMs) return { basis: 'uncertain', reason: 'stale_gps' };
-  const stops = stopIds.map((id) => ds.stops.find((s) => s.id === id));
-  if (!(alightIndex > boardIndex) || alightIndex >= stopIds.length || !stops.every(located)) return { basis: 'uncertain', reason: 'no_gps' };
+  const stops = stopIds.map((id) => byId(ds).stops.get(id));
+  if (!(alightIndex > boardIndex) || alightIndex >= stopIds.length || !stops.every(hasCoordinates)) return { basis: 'uncertain', reason: 'no_gps' };
   const line = stops as Located[];
   // Search one segment either side: behind the boarding stop, and past the rider's stop.
   const from = Math.max(0, boardIndex - 1);

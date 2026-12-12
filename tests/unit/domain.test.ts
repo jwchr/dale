@@ -250,6 +250,10 @@ describe('gates', () => {
     ];
     expect(gateFor('A@1', 'L1', 600, 'weekday', postings, demoUsualGates)).toMatchObject({ status: 'posted', gate: '215', door: '1' });
     expect(gateFor('C@1', 'L1', 600, 'weekday', postings, demoUsualGates)).toMatchObject({ status: 'usual', gate: '212' });
+    expect(gateFor('C@1', 'L1', 24 * 60 + 15, 'weekday', [], demoUsualGates)).toMatchObject({ status: 'usual', gate: '212' });
+    expect(gateFor('C@1', 'L1', 24 * 60 + 15, 'saturday', [], [
+      { patternId: 'L1', dayType: 'saturday', fromMin: 23 * 60, toMin: 30, gate: '221', samples: 6 },
+    ])).toMatchObject({ status: 'usual', gate: '221' });
     expect(gateFor('C@1', 'L1', 23 * 60, 'weekday', [], demoUsualGates)).toMatchObject({ status: 'usual', gate: '312' });
     expect(gateFor('C@1', 'L1', 600, 'sunday', [], demoUsualGates)).toEqual({ status: 'unknown' }); // only 3 samples
     expect(gateFor('C@1', 'L0', 600, 'weekday', [], demoUsualGates)).toEqual({ status: 'unknown' });

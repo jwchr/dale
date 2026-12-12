@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { gateCandidates, matchGateRows, newGateDiagnostics, parseDvResponse, parseSchedDepTime } from '../../worker/gates';
 import { gateFor, parseLaneGate } from '../../src/domain/gate';
 import { currentGatePostings, parseLiveGates } from '../../src/data/liveGates';
@@ -100,6 +100,18 @@ describe('exact trip and boarding-call match', () => {
 
 describe('phone monotonic gate freshness', () => {
   const packet = (ageMs: number) => ({ v: 1, schemaVersion: 1, feedVersion: dataset.meta.feedVersion, postings: [{ tripInstanceId: 't@20261126', boardingIndex: 0, gate: '311', source: 'njt-departurevision', ageMs }] });
+  it('indexes a trip once even when its ID contains @ and snapshots are polled again', () => {
+    const ds = structuredClone(dataset);
+    ds.trips[0]!.id = 'agency@trip';
+    const find = vi.spyOn(ds.trips, 'find');
+    const v = packet(0);
+    v.postings[0]!.tripInstanceId = 'agency@trip@20261126';
+    expect(parseLiveGates(v, ds, 0, 0).postings).toHaveLength(1);
+    expect(parseLiveGates(v, ds, 0, 0).postings).toHaveLength(1);
+    expect(find).not.toHaveBeenCalled();
+    v.postings[0]!.tripInstanceId = 'agency@20261126';
+    expect(() => parseLiveGates(v, ds, 0, 0)).toThrow('Invalid gate posting');
+  });
   it.each([-120_000, 120_000])('expires at precisely 180 seconds despite a %i ms wall-clock skew', skew => {
     const receipt = parseLiveGates(packet(170_000), dataset, 1000, 500);
     expect(currentGatePostings(receipt, 9499)[0]?.ageMs).toBe(179_999);

@@ -45,6 +45,20 @@ describe('personal report history (issue #57)', () => {
     expect(summarize(ds, h, sat)).toBeUndefined();
   });
 
+  it('files an official overnight holiday ride under its service date and keeps legacy holiday rides out of weekdays', () => {
+    const official = structuredClone(ds);
+    delete official.meta.transcribed;
+    official.meta.realtime = { provider: 'njt-bus-g2' };
+    const holiday = { ...sameBus('20261126'), departs: Date.parse('2026-11-27T05:05:00Z') };
+    const store = memory();
+    const saved = recordSession(store, official, ride(holiday, 'holiday', arrived(1)), holiday.departs + 2 * MIN);
+    expect(saved).toMatchObject([{ dayType: 'holiday', date: '20261126' }]);
+    expect(loadHistory(store, holiday.departs + 2 * MIN)).toEqual(saved);
+    const legacy = saved.map(report => ({ ...report, dayType: 'weekday' as const }));
+    expect(summarize(official, legacy, sameBus('20261202'))).toBeUndefined();
+    expect(summarize(official, legacy, sameBus('20261225'))?.rides).toBe(1);
+  });
+
   it('never keeps the demo, drops damaged and old entries, and can be cleared', () => {
     const store = memory();
     const demoDep = departuresOn(demoDataset, { stopId: demoDataset.stops[0]!.id, date: '20261104' })[0];

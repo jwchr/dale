@@ -85,8 +85,24 @@ export function parseRescueSchedule(raw: unknown, corridor: Dataset): RescueSche
  * as they are (so a corridor departure is the same one the rest of the app uses); wider routes, stops,
  * patterns, trips and calendars are added. `widerRouteIds` says which routes came from the wider file.
  */
-export function withRescueSchedule(ds: Dataset, extra: RescueSchedule | undefined): { ds: Dataset; widerRouteIds: Set<string> } {
-  if (!extra) return { ds, widerRouteIds: new Set() };
+export function withRescueSchedule(ds: Dataset, extra: RescueSchedule | undefined) {
+  if (!extra) return { ds, widerRouteIds: new Set<string>() };
+  let byWider = mergedSchedules.get(ds);
+  if (!byWider) {
+    byWider = new WeakMap();
+    mergedSchedules.set(ds, byWider);
+  }
+  let merged = byWider.get(extra);
+  if (!merged) {
+    merged = mergeSchedules(ds, extra);
+    byWider.set(extra, merged);
+  }
+  return merged;
+}
+
+const mergedSchedules = new WeakMap<Dataset, WeakMap<RescueSchedule, ReturnType<typeof mergeSchedules>>>();
+
+function mergeSchedules(ds: Dataset, extra: RescueSchedule) {
   const stopIds = new Set(ds.stops.map((s) => s.id));
   const calendars = { ...extra.calendars, ...ds.calendars };
   return {

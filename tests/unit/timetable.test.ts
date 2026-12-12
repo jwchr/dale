@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 // @ts-expect-error plain ESM script without type declarations
 import { buildTimetableDataset } from '../../scripts/timetable-lib.mjs';
 import { demoDataset } from '../../src/data/demo';
@@ -9,7 +9,7 @@ import { fareBetween } from '../../src/domain/fare';
 import { gateFor, publishedGateFor } from '../../src/domain/gate';
 import { isNjtHoliday, njtHolidaysIn } from '../../src/domain/holidays';
 import { departuresOn, timeBaseOf, tripTimeAt } from '../../src/domain/schedule';
-import { formatTime12 } from '../../src/domain/time';
+import { formatTime12, validServiceDate, weekdayType } from '../../src/domain/time';
 import type { Dataset } from '../../src/domain/types';
 import { strings } from '../../src/ui/i18n';
 
@@ -429,4 +429,21 @@ describe('Spanish times use "la 1" and "las 2"', () => {
     expect(es.busLock.coverage('1:05 a.m.', '1:20 a.m.')).toContain('desde la 1:05 a.m.');
     expect(es.ride.fromGps('1:10 a.m.', 5)).toContain('a la 1:10 a.m.');
   });
+});
+
+it('reuses the holiday lookup across dates within a year', () => {
+  const utc = vi.spyOn(Date, 'UTC');
+  try {
+    expect(isNjtHoliday('20290704')).toBe(true);
+    utc.mockClear();
+    expect(isNjtHoliday('20290706')).toBe(false);
+    expect(utc).not.toHaveBeenCalled();
+    expect(isNjtHoliday('20300704')).toBe(true);
+  } finally { utc.mockRestore(); }
+});
+
+it('validates schedule dates without accepting rollover or changing weekday groups', () => {
+  expect(validServiceDate('20280229')).toBe(true);
+  for (const date of ['20270229', '20261232', '2026-12-10', '00991231', 20261210]) expect(validServiceDate(date)).toBe(false);
+  expect(['20261211', '20261212', '20261213'].map(weekdayType)).toEqual(['weekday', 'saturday', 'sunday']);
 });

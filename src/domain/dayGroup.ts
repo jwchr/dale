@@ -1,7 +1,7 @@
 import { njtNamedHolidaysIn } from './holidays';
-import { localYmd, parseYmd, weekdayIndex } from './time';
+import { localYmd, parseYmd, weekdayType, type WeekdayType } from './time';
 
-export type DayKind = 'weekday' | 'saturday' | 'sunday';
+export type DayKind = WeekdayType;
 
 export type DayGroup =
   | { kind: 'ordinary'; day: DayKind }
@@ -20,8 +20,7 @@ export function dayGroup(serviceDate: string): DayGroup {
   const name = njtNamedHolidaysIn(year).get(serviceDate);
   if (name) return { kind: 'named', name, season };
 
-  const weekday = weekdayIndex(serviceDate);
-  const day = weekday === 5 ? 'saturday' : weekday === 6 ? 'sunday' : 'weekday';
+  const day = weekdayType(serviceDate);
   if (earlyJanuary || (month === 12 && date >= 24)) return { kind: 'christmas-week', day, season };
   return { kind: 'ordinary', day };
 }

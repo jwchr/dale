@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { addToCell, summarize, type ArrivalEvent, type ConfidenceCell, type ConfidenceKey } from '../../src/domain/arrivalConfidence';
 import { addRoadSample, lastKnownSpeeds, sampleKeyFor, lateBands, minutesLate, nearestStop, roadSpeeds, usualBand, type RoadSample } from '../../src/domain/busCheck';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { LIVE_SOURCE, type LiveBusSnapshot } from '../../src/domain/liveBus';
+import { departuresOn } from '../../src/domain/schedule';
+import { BusCheck } from '../../src/ui/BusCheck';
+import { strings } from '../../src/ui/i18n';
+import { liveDataset, NOW } from '../helpers/liveBus';
 import { busCheckStrings } from '../../src/ui/busCheckStrings';
 
 // Synthetic only. 1609.344 m is one mile; a bus covering it in 3 minutes moves at 20 mph.
@@ -144,4 +151,42 @@ describe('last known spot and speed once GPS goes quiet', () => {
     expect(es.lastSeenNear('Main St', '1:12 PM')).toBe('Visto por última vez cerca de Main St · 1:12 PM');
     expect([en.lastSpeed, es.lastSpeed, en.mapLastSeen, es.mapLastSeen].every(Boolean)).toBe(true);
   });
+});
+
+it('announces the prediction and GPS state once while the visible GPS age keeps changing', () => {
+  const dep = departuresOn(liveDataset, { stopId: '2', date: '20261104' }).find(d => d.tripId === 'T1')!;
+  const observedAt = NOW - 12_000;
+  const feed = { state: 'ok' as const, timestamp: observedAt };
+  const snapshot: LiveBusSnapshot = {
+    v: 1, source: LIVE_SOURCE, feedVersion: liveDataset.meta.feedVersion, receivedAt: NOW, tripInstanceId: dep.tripInstanceId,
+    vehicles: feed, updates: feed, updatedAt: observedAt, skippedStops: [],
+    observations: [{ tripInstanceId: dep.tripInstanceId, vehicleId: 'fixture-bus', observedAt, lat: 40.9, lon: -74 }],
+    predictions: [{ stopIndex: dep.stopIndex, observedAt, at: NOW + 5 * 60_000, kind: 'departure' }],
+  };
+  for (const lang of ['en', 'es'] as const) {
+    const render = (now: number, evidence: LiveBusSnapshot) => renderToStaticMarkup(createElement(BusCheck, {
+      ds: liveDataset, dep, toStopId: '3', lang, t: strings[lang], now, api: 'https://dale-live.test.workers.dev',
+      routeBadge: null, place: 'Destination', stopName: 'Boarding Stop', locked: true, lockedVehicleId: 'fixture-bus',
+      lockedLive: { state: 'available', snapshot: evidence },
+    }));
+    const readStatus = (markup: string) => /role="status"[^>]*>([^<]*)<\/p>/.exec(markup)?.[1];
+    const first = render(NOW, snapshot), later = render(NOW + 31_000, snapshot);
+    expect(readStatus(first)).toContain(busCheckStrings[lang].heartLive);
+    expect(readStatus(later)).toBe(readStatus(first));
+    expect(first).toContain(busCheckStrings[lang].gpsLive(12));
+    expect(later).toContain(busCheckStrings[lang].gpsLive(43));
+    expect(readStatus(render(NOW + 31_000, { ...snapshot, observations: [] }))).toContain(busCheckStrings[lang].heartQuiet);
+  }
+});
+
+it('renders a bilingual map toggle in the closed state before mounting the map', () => {
+  const dep = departuresOn(liveDataset, { stopId: '2', date: '20261104' }).find(d => d.tripId === 'T1')!;
+  for (const lang of ['en', 'es'] as const) {
+    const t = strings[lang];
+    const html = renderToStaticMarkup(createElement(BusCheck, { ds: liveDataset, dep, toStopId: '3', lang, t, now: NOW, api: undefined,
+      routeBadge: null, place: 'Destination', stopName: 'Boarding Stop' }));
+    expect(html).toMatch(/aria-expanded="false" aria-controls=/);
+    expect(html).toContain(t.progress.showMap);
+    expect(html).not.toContain('class="map-views"');
+  }
 });

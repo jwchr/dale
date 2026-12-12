@@ -5,6 +5,7 @@
 //   unknown - nothing reliable; the UI says "Gate not confirmed" and links to the official board
 // A gate is never inferred from the route number alone.
 
+import type { WeekdayType } from './time';
 import type { PublishedGates, TripInstanceId } from './types';
 
 /** How long a posted gate is shown. The Worker reads gates from the Port Authority board it saves every 2 minutes,
@@ -15,6 +16,7 @@ export interface GatePosting {
   tripInstanceId: TripInstanceId;
   boardingIndex: number;
   ageMs: number;
+  ageMeasuredAt?: number;
   gate: string;
   door?: string;
   observedAt: number;
@@ -26,7 +28,7 @@ export interface UsualGate {
   /** Inclusive local minutes after midnight. */
   fromMin: number;
   toMin: number;
-  dayType: 'weekday' | 'saturday' | 'sunday';
+  dayType: WeekdayType;
   gate: string;
   door?: string;
   /** How many observed departures support this, for honesty in the UI. */
@@ -34,7 +36,7 @@ export interface UsualGate {
 }
 
 export type GateAnswer =
-  | { status: 'posted'; gate: string; door?: string; observedAt: number; ageMs?: number; source: GatePosting['source'] }
+  | { status: 'posted'; gate: string; door?: string; observedAt: number; ageMs?: number; ageMeasuredAt?: number; source: GatePosting['source'] }
   | { status: 'usual'; gate: string; door?: string; samples: number }
   | { status: 'published'; gate: string; door?: string; source: string; effective: string }
   | { status: 'unknown' };
@@ -48,6 +50,9 @@ export function parseLaneGate(raw: string | undefined | null): { gate: string; d
   if (!m) return null;
   return m[2] ? { gate: m[1]!, door: m[2] } : { gate: m[1]! };
 }
+
+const wallMinutes = (serviceMinutes: number) => ((Math.round(serviceMinutes) % 1440) + 1440) % 1440;
+const inWindow = (wall: number, from: number, to: number) => from <= to ? wall >= from && wall <= to : wall >= from || wall <= to;
 
 export function gateFor(
   tripId: TripInstanceId,
@@ -64,9 +69,10 @@ export function gateFor(
   const posted = postings
     .filter((p) => p.tripInstanceId === tripId && p.boardingIndex === boardingIndex && Number.isFinite(p.ageMs) && p.ageMs >= 0 && p.ageMs < GATE_MAX_AGE_MS)
     .sort((a, b) => a.ageMs - b.ageMs || (b.observedAt ?? 0) - (a.observedAt ?? 0))[0];
-  if (posted) return { status: 'posted', gate: posted.gate, door: posted.door, observedAt: posted.observedAt, ageMs: posted.ageMs, source: posted.source };
+  if (posted) return { status: 'posted', gate: posted.gate, door: posted.door, observedAt: posted.observedAt, ageMs: posted.ageMs, ...(posted.ageMeasuredAt === undefined ? {} : { ageMeasuredAt: posted.ageMeasuredAt }), source: posted.source };
+  const wall = wallMinutes(localMinutes);
   const u = usual
-    .filter((x) => x.patternId === patternId && x.dayType === dayType && localMinutes >= x.fromMin && localMinutes <= x.toMin)
+    .filter((x) => x.patternId === patternId && x.dayType === dayType && inWindow(wall, x.fromMin, x.toMin))
     .sort((a, b) => b.samples - a.samples)[0];
   if (u && u.samples >= 5) return { status: 'usual', gate: u.gate, door: u.door, samples: u.samples };
   const rule = publishedGateFor(published, variant ?? 'local', localMinutes, dayType);
@@ -86,11 +92,11 @@ export function publishedGateFor(
   dayType: UsualGate['dayType'],
 ): Extract<GateAnswer, { status: 'published' }> | undefined {
   if (!published) return undefined;
-  const wall = ((Math.round(serviceMinutes) % 1440) + 1440) % 1440;
+  const wall = wallMinutes(serviceMinutes);
   const rule = published.rules.find((r) => {
     if (r.service !== service || !r.dayTypes.includes(dayType)) return false;
     if (r.fromMin === undefined || r.toMin === undefined) return true;
-    return r.fromMin <= r.toMin ? wall >= r.fromMin && wall <= r.toMin : wall >= r.fromMin || wall <= r.toMin;
+    return inWindow(wall, r.fromMin, r.toMin);
   });
   return rule ? { status: 'published', gate: rule.gate, door: rule.door, source: published.source, effective: published.effective } : undefined;
 }

@@ -27,6 +27,13 @@ const built = buildRescueSchedule(plain, corridor, { builtAt: '2026-11-19T10:00:
 const wider = parseRescueSchedule(built.schedule, corridor);
 const bytes = (v: unknown) => Buffer.byteLength(JSON.stringify(v));
 
+it('reuses the merged Rescue schedule for the same pair and refreshes for a different wider schedule', () => {
+  const first = withRescueSchedule(corridor, wider);
+  expect(withRescueSchedule(corridor, wider).ds).toBe(first.ds);
+  expect(withRescueSchedule(corridor, structuredClone(wider)).ds).not.toBe(first.ds);
+  expect(first.ds.trips).toEqual([...corridor.trips, ...wider.trips]);
+});
+
 describe('route selection by shared stops', () => {
   const corridorRouteIds = corridor.routes.map((r) => r.feedRouteId ?? r.id);
   it('picks the routes that share a non-terminal stop with the corridor, most shared stops first', () => {

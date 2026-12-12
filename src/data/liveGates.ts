@@ -1,3 +1,4 @@
+import { byId } from '../domain/datasetIndex';
 import { GATE_MAX_AGE_MS, parseLaneGate, type GatePosting } from '../domain/gate';
 import { validServiceDate } from '../domain/liveBus';
 import { isServiceActive } from '../domain/schedule';
@@ -10,27 +11,31 @@ export function parseLiveGates(value: unknown, ds: Dataset, requestMs: number, a
   const v = value as Record<string, unknown>;
   if (v.v === 1 && v.available === false) return { postings: [], arrivedAt };
   if (v.v !== 1 || v.schemaVersion !== 1 || v.feedVersion !== ds.meta.feedVersion || !Array.isArray(v.postings) || v.postings.length > 2000) throw new Error('Invalid gate snapshot');
+  const { trips, patterns, stops } = byId(ds);
   const seen = new Set<string>();
   const postings = v.postings.map((raw: unknown): GatePosting => {
     if (!raw || typeof raw !== 'object') throw new Error('Invalid gate posting');
     const p = raw as Record<string, unknown>;
-    const date = typeof p.tripInstanceId === 'string' ? p.tripInstanceId.slice(p.tripInstanceId.lastIndexOf('@') + 1) : '';
-    const trip = typeof p.tripInstanceId === 'string' && ds.trips.find(t => p.tripInstanceId === `${t.id}@${String(p.tripInstanceId).split('@').at(-1)}`);
-    const pattern = trip && ds.patterns.find(pattern => pattern.id === trip.patternId);
+    const id = p.tripInstanceId;
+    if (typeof id !== 'string') throw new Error('Invalid gate posting');
+    const separator = id.lastIndexOf('@');
+    const date = id.slice(separator + 1);
+    const trip = separator > 0 ? trips.get(id.slice(0, separator)) : undefined;
+    const pattern = trip && patterns.get(trip.patternId);
     const i = p.boardingIndex;
     const validGate = typeof p.gate === 'string' && /^\d{1,3}$/.test(p.gate);
     const validDoor = p.door === undefined || typeof p.door === 'string' && /^\d{1,2}$/.test(p.door);
     const parsed = validGate && validDoor && parseLaneGate(`${p.gate}${p.door ? '-' + p.door : ''}`);
     const key = JSON.stringify([p.tripInstanceId, i]);
-    if (!pattern || !trip || !validServiceDate(date) || !isServiceActive(ds.calendars[trip.serviceId], date) || trip.estimated?.includes(i as number) || typeof p.tripInstanceId !== 'string' || !/@\d{8}$/.test(p.tripInstanceId) || !Number.isSafeInteger(i) || (i as number) < 0 || (i as number) >= pattern.stopIds.length - 1 || pattern.noPickup?.includes(i as number) || !ds.stops.some(s => s.id === pattern.stopIds[i as number] && s.terminal === 'PABT') || !parsed || p.source !== 'njt-departurevision' || typeof p.ageMs !== 'number' || !Number.isFinite(p.ageMs) || p.ageMs < 0 || seen.has(key)) throw new Error('Invalid gate posting');
+    if (!pattern || !trip || !validServiceDate(date) || !isServiceActive(ds.calendars[trip.serviceId], date) || trip.estimated?.includes(i as number) || !Number.isSafeInteger(i) || (i as number) < 0 || (i as number) >= pattern.stopIds.length - 1 || pattern.noPickup?.includes(i as number) || stops.get(pattern.stopIds[i as number] ?? '')?.terminal !== 'PABT' || !parsed || p.source !== 'njt-departurevision' || typeof p.ageMs !== 'number' || !Number.isFinite(p.ageMs) || p.ageMs < 0 || seen.has(key)) throw new Error('Invalid gate posting');
     seen.add(key);
-    return { tripInstanceId: p.tripInstanceId, boardingIndex: i as number, ...parsed, source: 'njt-departurevision', observedAt: 0, ageMs: p.ageMs + requestMs };
+    return { tripInstanceId: id, boardingIndex: i as number, ...parsed, source: 'njt-departurevision', observedAt: 0, ageMs: p.ageMs + requestMs };
   });
   return { postings, arrivedAt };
 }
 export function currentGatePostings(receipt: LiveGateReceipt | undefined, monoNow: number): GatePosting[] {
   if (!receipt || !Number.isFinite(monoNow) || monoNow < receipt.arrivedAt) return [];
-  return receipt.postings.map(p => ({ ...p, ageMs: p.ageMs + monoNow - receipt.arrivedAt })).filter(p => p.ageMs < GATE_MAX_AGE_MS);
+  return receipt.postings.map(p => ({ ...p, ageMs: p.ageMs + monoNow - receipt.arrivedAt, ageMeasuredAt: monoNow })).filter(p => p.ageMs < GATE_MAX_AGE_MS);
 }
 export async function loadLiveGates(api: string, ds: Dataset, signal: AbortSignal): Promise<LiveGateReceipt> {
   const start = performance.now();
