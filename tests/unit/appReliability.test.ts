@@ -126,6 +126,18 @@ it.each(['network error', 'timeout'])('reports a Dale connection failure for a l
   expect(read()?.state).toBe('unreachable');
 });
 
+it('an answer from Dale that cannot be used is an NJ Transit data gap, not a lost connection', async () => {
+  const dep = departuresOn(liveDataset, { stopId: '2', date: '20261104' })[0]!;
+  const session = createBusSession(dep, NOW - 1000);
+  const onEvent = vi.fn();
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({ v: 99 }), { status: 200 })));
+  const read = () => render(() => useLiveBus(liveDataset, session, api, NOW, onEvent));
+  read();
+  await completed();
+  expect(onEvent).toHaveBeenCalledWith({ type: 'feed_status', state: 'missing', tripInstanceId: dep.tripInstanceId, now: NOW });
+  expect(read()?.state).toBe('missing');
+});
+
 const boardNow = Date.UTC(2026, 11, 12, 22, 20);
 const savedRoutes = new Set(['165', '166']);
 const boardResponse = () => Response.json({ v: 1, stop: 'PABT', source: 'NJ Transit', ageSeconds: 120, rows: [

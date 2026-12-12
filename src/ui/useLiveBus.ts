@@ -19,7 +19,7 @@ export function useLiveBus(ds: Dataset, session: BusSession | undefined, api: st
       if (stopped || running || !isVisible()) return;
       running = true;
       const request = ctl = new AbortController();
-      let timedOut = false;
+      let timedOut = false, reached = false;
       const timeout = setTimeout(() => { timedOut = true; request.abort(); }, 12_000);
       try {
         const url = new URL('/v1/live', api);
@@ -28,6 +28,8 @@ export function useLiveBus(ds: Dataset, session: BusSession | undefined, api: st
         const response = await fetch(url, { signal: request.signal, cache: 'no-store', credentials: 'omit', redirect: 'error' });
         if (!response.ok) throw new Error('Live feed unavailable');
         const payload: unknown = await response.json(), renderedAt = clock.current;
+        // Dale answered: from here a bad or unusable answer is a data gap, not a lost connection.
+        reached = true;
         request.signal.throwIfAborted();
         const snapshot = parseLiveSnapshot(payload, ds, trip, date, renderedAt);
         // The response can arrive between displayed clock ticks. After protocol validation,
@@ -56,8 +58,9 @@ export function useLiveBus(ds: Dataset, session: BusSession | undefined, api: st
         setResult({ id, state, snapshot });
       } catch {
         if (!stopped && current.current?.id === id && isVisible() && (!request.signal.aborted || timedOut)) {
-          callback.current({ type: 'feed_status', tripInstanceId: instance, state: 'unreachable', now: clock.current });
-          setResult({ id, state: 'unreachable' });
+          const state = reached ? 'missing' : 'unreachable';
+          callback.current({ type: 'feed_status', tripInstanceId: instance, state, now: clock.current });
+          setResult({ id, state });
         }
       } finally {
         clearTimeout(timeout); running = false;
