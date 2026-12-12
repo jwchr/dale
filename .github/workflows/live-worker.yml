@@ -7,7 +7,7 @@ on:
         description: 'Private bus history: enable only after independent review and current Free-plan capacity verification; disabled stops an existing collector; inspect compares original stop versions; restore-disabled redeploys reviewed code without collecting; schedule-check only compares NJ Transit''s current file with the deployed schedule; backfill-dry-run/backfill-apply set the arrival-count backfill lease and backfill-clear removes it (docs/ARRIVAL_CONFIDENCE.md); rollover-enabled switches the enabled collector to NJ Transit''s new schedule file while history keeps collecting'
         type: choice
         required: true
-        default: disabled
+        default: qualify-enabled
         options: [disabled, enabled, inspect, restore-disabled, cadence-test, cadence-cleanup, preserve-enabled, rollover-enabled, rollback-enabled, qualify-enabled, schedule-check, backfill-dry-run, backfill-apply, backfill-clear]
       canonical_context_key:
         description: 'preserve-enabled/rollover-enabled/rollback-enabled: operator-verified current feedVersion:SHA256 canonical context (rollover-enabled: the schedule being replaced)'
