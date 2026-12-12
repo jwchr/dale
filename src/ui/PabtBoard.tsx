@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { loadPabtBoard } from '../data/pabtBoard';
-import { PABT_TIME_ZONE, type PabtBoardData, type PabtBoardRow } from '../domain/pabtBoard';
+import { PABT_TIME_ZONE, stillUpcoming, type PabtBoardData, type PabtBoardRow } from '../domain/pabtBoard';
 import { routeNumber } from '../domain/routeDisplay';
 import { formatTime12, localYmd } from '../domain/time';
 import { GateGuide } from './GateGuide';
@@ -12,7 +12,8 @@ const REQUEST_TIMEOUT_MS = 12_000;
 const STALE_SECONDS = 180;
 const isVisible = () => document.visibilityState !== 'hidden';
 
-type ReceivedBoard = PabtBoardData & { receivedAt: number };
+// receivedAt (performance clock) pauses while a phone sleeps; receivedWall (Date) keeps counting, so the age uses the larger.
+type ReceivedBoard = PabtBoardData & { receivedAt: number; receivedWall: number };
 
 function usePabtBoard(api: string | undefined) {
   const [result, setResult] = useState<{ api: string; board: ReceivedBoard | null }>();
@@ -35,7 +36,7 @@ function usePabtBoard(api: string | undefined) {
       timeout = deadline;
       try {
         const board = await loadPabtBoard(source, request.signal);
-        if (active === request && isVisible()) setResult({ api: source, board: board && { ...board, receivedAt: performance.now() } });
+        if (active === request && isVisible()) setResult({ api: source, board: board && { ...board, receivedAt: performance.now(), receivedWall: Date.now() } });
       } catch {
         if (active === request && isVisible()) setResult({ api: source, board: null });
       } finally {
@@ -65,7 +66,8 @@ function usePabtBoard(api: string | undefined) {
 
 function BoardSource({ board, t }: { board: ReceivedBoard; t: Strings }) {
   const [tick, setTick] = useState(() => performance.now());
-  const { ageSeconds, receivedAt } = board;
+  const { ageSeconds, receivedAt, receivedWall } = board;
+  const elapsed = (now: number) => Math.max(0, now - receivedAt, Date.now() - receivedWall);
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
     function update() {
@@ -73,7 +75,7 @@ function BoardSource({ board, t }: { board: ReceivedBoard; t: Strings }) {
       if (!isVisible()) return;
       const now = performance.now();
       setTick(now);
-      const ageMs = ageSeconds * 1000 + Math.max(0, now - receivedAt);
+      const ageMs = ageSeconds * 1000 + elapsed(now);
       // Match the displayed age's precision and wake at 181 seconds even between minute labels.
       const step = ageMs < 60_000 ? 1000 : 60_000;
       const untilStale = (STALE_SECONDS + 1) * 1000 - ageMs;
@@ -83,11 +85,11 @@ function BoardSource({ board, t }: { board: ReceivedBoard; t: Strings }) {
     document.addEventListener('visibilitychange', update);
     update();
     return () => { clearTimeout(timer); document.removeEventListener('visibilitychange', update); };
-  }, [ageSeconds, receivedAt]);
-  const age = ageSeconds + Math.floor(Math.max(0, tick - receivedAt) / 1000);
+  }, [ageSeconds, receivedAt, receivedWall]);
+  const age = ageSeconds + Math.floor(elapsed(tick) / 1000);
   const label = t.gateReceiptAge(age * 1000);
   return <>
-    <p className="muted pabt-source">{t.pabtBoard.source(label)}</p>
+    <p className="muted pabt-source">{t.pabtBoard.source(label)}{age >= 60 && <> · {t.gateLatencyNotice}</>}</p>
     {age > STALE_SECONDS && <p className="warn pabt-warning">{t.pabtBoard.stale(label)}</p>}
     {board.truncated && <p className="muted pabt-source">{t.pabtBoard.partial}</p>}
   </>;
@@ -124,7 +126,7 @@ export function PabtBoard({ api, myRoutes, now, t, lang, onGuide }: {
   const [limit, setLimit] = useState(PAGE_SIZE);
   const nextRow = useRef<number | undefined>(undefined);
   const query = search.trim().toLowerCase();
-  const upcoming = board?.rows.filter(row => row.scheduledAt >= now - 5 * 60_000) ?? [];
+  const upcoming = board?.rows.filter(row => stillUpcoming(row, now)) ?? [];
   const matches = upcoming.filter(row => (!myBuses || myRoutes.has(routeNumber(row.route.toUpperCase())))
     && (!query || `${row.route} ${row.destination}`.toLowerCase().includes(query)));
   const today = localYmd(now, PABT_TIME_ZONE);

@@ -55,7 +55,7 @@ function statusFor(raw: string, date: string, scheduledMinutes: number, schedule
     const at = easternMinute(day, clock);
     if (at !== undefined && at >= scheduledMinuteAt) return { kind: 'at', at };
   }
-  return { kind: 'other', text: raw };
+  return { kind: 'other', text };
 }
 
 function parseRow(value: unknown): PabtBoardRow | undefined {
@@ -95,4 +95,11 @@ export function parsePabtBoard(value: unknown): PabtBoardData | null {
   if (!rows.length) return null;
   rows.sort((a, b) => a.scheduledAt - b.scheduledAt);
   return { ageSeconds: board.ageSeconds, rows, truncated: board.truncated === true || board.rows.length > MAX_ROWS };
+}
+
+/** A row stays on the board from 5 minutes before now while it has not left: a late bus that is boarding, counting
+ * down, or expected later stays even when its scheduled time is long past (Neon Dec12 c, P1). */
+export function stillUpcoming(row: PabtBoardRow, now: number): boolean {
+  const cutoff = now - 5 * 60_000, s = row.status;
+  return row.scheduledAt >= cutoff || s.kind === 'boarding' || s.kind === 'in' || (s.kind === 'at' && s.at >= cutoff);
 }

@@ -69,8 +69,8 @@ test('Port Authority departures in English and Spanish', async ({ page }) => {
   for (const lang of ['en', 'es'] as const) await test.step(lang, async () => {
     const t = strings[lang], b = t.pabtBoard;
     const expected = lang === 'en'
-      ? { source: 'NJ Transit board · 1 min ago', delayed: 'Expected 5:40 PM', time: '5:15 PM', gate: 'Gate 307', boarding: 'Boarding now', in: 'Leaves in 13 min', onTime: 'On time', unknown: 'Gate not posted yet' }
-      : { source: 'Tablero de NJ Transit · hace 1 min', delayed: 'Se espera 5:40 p. m.', time: '5:15 p. m.', gate: 'Puerta 307', boarding: 'Abordando ahora', in: 'Sale en 13 min', onTime: 'A tiempo', unknown: 'Puerta aún no publicada' };
+      ? { source: 'NJ Transit board · 1 min ago · may not be real time', delayed: 'Expected 5:40 PM', time: '5:15 PM', gate: 'Gate 307', boarding: 'Boarding now', in: 'Leaves in 13 min', onTime: 'On time', unknown: 'Gate not posted yet' }
+      : { source: 'Tablero de NJ Transit · hace 1 min · puede no ser en tiempo real', delayed: 'Se espera 5:40 p. m.', time: '5:15 p. m.', gate: 'Puerta 307', boarding: 'Abordando ahora', in: 'Sale en 13 min', onTime: 'A tiempo', unknown: 'Puerta aún no publicada' };
     state.mode = 'fresh';
     const before = state.calls;
     await page.goto(`/?live=1&now=2026-12-12T17:20&boardLang=${lang}`);
@@ -148,7 +148,7 @@ test('Port Authority departures in English and Spanish', async ({ page }) => {
 
     state.mode = 'stale';
     await page.clock.runFor(28_900);
-    await expect(board.locator('.pabt-source')).toHaveText(b.source(t.gateReceiptAge(180_000)));
+    await expect(board.locator('.pabt-source')).toHaveText(`${b.source(t.gateReceiptAge(180_000))} · ${t.gateLatencyNotice}`);
     await expect(board.locator('.pabt-warning')).toHaveCount(0);
     await page.clock.runFor(1000);
     await expect(board.locator('.pabt-warning')).toHaveText(b.stale(t.gateReceiptAge(181_000)));
@@ -157,6 +157,9 @@ test('Port Authority departures in English and Spanish', async ({ page }) => {
     state.mode = 'pending';
     await page.clock.runFor(29_000);
     await expect.poll(() => !!state.release).toBe(true);
+    // The 12-second request deadline gives up on a hung board and says so (Neon Dec12 c P3).
+    await page.clock.runFor(12_000);
+    await expect(board.getByRole('status')).toHaveText(b.unavailable);
     await visibility(page, 'hidden');
     const hidden = state.calls;
     await page.clock.runFor(60_000);

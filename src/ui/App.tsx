@@ -1282,7 +1282,7 @@ function GatesScreen({ ctx, favorites, onGuide }: { ctx: Ctx; favorites: Favorit
     return new Set(favorites.flatMap(favorite => [false, true].flatMap(reversed => {
       const leg = legFor(ds, favorite, reversed);
       if (!leg || !pabt.has(leg.fromStopId)) return [];
-      return stopSignRoutes(ds, leg.fromStopId, leg.toStopId, leg.routeIds).map(route => route.toUpperCase());
+      return stopSignRoutes(ds, leg.fromStopId, leg.toStopId, leg.routeIds).map(route => routeNumber(route.toUpperCase()));
     })));
   }, [ds, favorites]);
   return <PabtBoard api={ds.meta.demo ? undefined : LIVE_API} myRoutes={myRoutes} now={now} t={t} lang={lang} onGuide={onGuide} />;
