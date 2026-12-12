@@ -102,9 +102,12 @@ export function countdownTime(minutes: number, savedAt: number): number | undefi
   return Math.abs(at) <= 8.64e15 ? at : undefined;
 }
 
-/** Relative statuses describe the board when it was saved. An explicit clock still keeps a late bus visible. */
+/** Relative statuses describe the board when it was saved. An explicit clock still keeps a late bus visible.
+ * A bus scheduled within the last 5 minutes or later always stays. "Boarding" and "in N" rows stay while the board
+ * is under 10 minutes old (NJ Transit's countdowns round and lag), then only until their implied time is 5 minutes past. */
 export function stillUpcoming(row: PabtBoardRow, now: number, savedAt: number): boolean {
   const cutoff = now - 5 * MINUTE_MS, status = row.status;
+  if (row.scheduledAt >= cutoff) return true;
   if (status.kind === 'boarding' || status.kind === 'in') {
     const at = status.kind === 'boarding' ? savedAt : countdownTime(status.minutes, savedAt);
     return now - savedAt <= 10 * MINUTE_MS || (at !== undefined && at >= cutoff);
