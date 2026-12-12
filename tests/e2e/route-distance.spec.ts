@@ -48,7 +48,7 @@ for (const lang of ['en', 'es'] as const) test(`route distance is compact, sourc
   const state = await setup(page, lang), row = page.locator('.deps li[data-trip-instance="T1@20261104"]');
   const label = row.locator('.route-distance');
   await expect(label).toContainText('≈ 0.4 mi'); await expect(label).toContainText('15s');
-  await expect(row.locator('.badge-live')).toHaveCount(0); // GPS is not an arrival prediction.
+  await expect(row.locator('.ontime')).toHaveCount(0); // GPS is not an arrival prediction.
   expect(state.geometryCalls).toBe(1); expect(state.departuresCalls).toBe(1); expect(state.trackerCalls).toBe(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.evaluate(() => { document.documentElement.style.fontSize = '130%'; });

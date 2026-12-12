@@ -154,4 +154,19 @@ describe('How sure are we? fetch', () => {
       `${api}/v1/arrival-confidence?${confidenceQueryString(key)}`, `${api}/v1/arrival-confidence?${confidenceQueryString(key)}&pool=hour`,
     ]);
   });
+
+  it('shares concurrent exact-key calls, retries failure, and refreshes after ten minutes', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockImplementation(async () => Response.json(ready()));
+    vi.stubGlobal('fetch', fetchMock);
+    const first = loadArrivalConfidence(api, key, 1000), second = loadArrivalConfidence(api, key, 1000);
+    expect(await Promise.all([first, second])).toEqual([{ state: 'unavailable' }, { state: 'unavailable' }]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const retriedAt = 2000;
+    expect(await loadArrivalConfidence(api, key, retriedAt)).toMatchObject({ state: 'answer', fetchedAt: retriedAt });
+    expect(await loadArrivalConfidence(api, key, retriedAt + 599_999)).toMatchObject({ fetchedAt: retriedAt });
+    expect(await loadArrivalConfidence(api, key, retriedAt + 600_000)).toMatchObject({ fetchedAt: retriedAt + 600_000 });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
 });

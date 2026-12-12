@@ -110,16 +110,32 @@ export function weekdayIndex(ymd: string): number {
   return (new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7;
 }
 
-/** "7:05 AM" in the agency timezone; 12-hour clock in both languages per owner decision D05. */
-export function formatTime12(instant: number, timeZone: string, lang: 'en' | 'es' = 'en'): string {
+function time12Formatter(timeZone: string, lang: 'en' | 'es') {
   return formatter(`time|${timeZone}|${lang}`, lang === 'es' ? 'es-US' : 'en-US', {
     timeZone,
     hour: 'numeric',
     minute: '2-digit',
     hour12: true,
-  })
-    .format(new Date(instant))
-    .replace(/ | /g, ' ');
+  });
+}
+
+const normalizeClockSpaces = (text: string) => text.replace(/[\u202f\u00a0]/g, ' ');
+
+/** "7:05 AM" in the agency timezone; 12-hour clock in both languages per owner decision D05. */
+export function formatTime12(instant: number, timeZone: string, lang: 'en' | 'es' = 'en'): string {
+  return normalizeClockSpaces(time12Formatter(timeZone, lang).format(instant));
+}
+
+export function formatTime12Range(fromMs: number, toMs: number, timeZone: string, lang: 'en' | 'es'): { from: string; to: string } {
+  const clock = time12Formatter(timeZone, lang);
+  const dayPeriod = (at: number) => clock.formatToParts(at).find(part => part.type === 'dayPeriod')?.value;
+  const firstPeriod = dayPeriod(fromMs);
+  const from = formatTime12(fromMs, timeZone, lang), to = formatTime12(toMs, timeZone, lang);
+  if (firstPeriod && firstPeriod === dayPeriod(toMs)) {
+    const suffix = normalizeClockSpaces(firstPeriod);
+    if (from.endsWith(suffix)) return { from: from.slice(0, -suffix.length).trimEnd(), to };
+  }
+  return { from, to };
 }
 
 /** "HH:MM:SS" (possibly >= 24) to seconds. */

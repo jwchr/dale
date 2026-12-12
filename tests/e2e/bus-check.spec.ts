@@ -276,8 +276,10 @@ test('Codex #368: a saved spot is dropped when NJ Transit reports conflict for i
 for (const lang of ['en', 'es'] as const) test(`past trips for a bus boarded where its trip starts use the stop to get off (${lang})`, async ({ page }) => {
   const asked: URLSearchParams[] = [];
   await setup(page, lang, { fromStopId: '1', now: Date.parse('2026-11-04T06:50:00-05:00'), onConfidence: url => asked.push(new URL(url).searchParams) });
-  await expect.poll(() => asked.length).toBeGreaterThan(0);
-  expect(asked.every(q => q.get('stop') === '3' && q.get('sched') === '07:40')).toBe(true);
+  const isDestination = (q: URLSearchParams) => q.get('stop') === '3' && q.get('sched') === '07:40';
+  await expect.poll(() => asked.some(isDestination)).toBe(true);
+  // The Dashboard asks for boarding-stop ranges before Bus Check opens.
+  expect(asked.every(q => isDestination(q) || (q.get('stop') === '1' && ['07:00', '24:10'].includes(q.get('sched') ?? '')))).toBe(true);
   const note = lang === 'en' ? `At ${c.name}, where you get off.` : `En ${c.name}, donde se baja.`;
   await expect(page.locator('.bus-check-hist').getByText(note)).toBeVisible();
 });

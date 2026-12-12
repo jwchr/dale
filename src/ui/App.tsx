@@ -14,6 +14,7 @@ import { FavoriteCommutePicker, type CommutePickEnd } from './CommutePicker';
 import { SignText } from './SignText';
 import { useFitWords } from './useFitWords';
 import { DepartureTimes } from './DepartureTimes';
+import { UsualRange } from './UsualRange';
 import { versionPill } from './versionPill';
 import { ARRIVAL_KEY, observedDestinationArrival, readLastArrival, saveLastArrival } from '../domain/destinationArrival';
 import { ArrivalResult } from './DestinationArrival';
@@ -985,6 +986,12 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, evidence, distance,
     );
   }
   const arrivalPlace = isNyTerminal(to?.terminal) ? nyTerminalName(to.terminal, t) : to?.name ?? t.unknownStop;
+  const historyApi = ds.meta.realtime?.provider === 'njt-bus-g2' && !ds.meta.demo ? LIVE_API : undefined;
+  const departureTimes = ({ d, arr, live }: typeof rows[number]) => (
+    <DepartureTimes evidence={live ?? { kind: 'unavailable' }} boarding={d.departs} boardingEstimated={d.estimated} arrival={arr} destination={arrivalPlace} t={t}
+      usual={historyApi && <UsualRange ds={ds} dep={d} api={historyApi} lang={ctx.lang} />}
+      time={(at, estimated) => <><TimeText ctx={ctx} at={at} estimated={estimated} />{localYmd(at, ctx.tz) !== localYmd(now, ctx.tz) && <span className="dep-date">{fmtYmd(localYmd(at, ctx.tz), ctx.lang)}</span>}</>} />
+  );
   const arrivesFirst = to?.terminal === 'GWB' ? t.leave.arrivesFirstGwb
     : t.leave.arrivesFirst(isNyTerminal(to?.terminal) ? t.leave.newYork : to?.city ?? '');
   const rowItem = ({ d, arr, live }: typeof rows[number], i: number) => {
@@ -999,9 +1006,9 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, evidence, distance,
           <span className="dep-right"><span className="dep-min">{live?.kind === 'cancelled' ? t.live.rows.cancelledShort : shown < now && live ? t.live.rows.timePassed : t.busCountdown(minutesUntil(now, shown))}</span></span>
         </span>
         <span className="dep-main">
+          {live?.boarding && <span className="sr-only">{t.dash.live}.</span>}
           {isTurnpikeExpress(d.route.shortName, d.pattern.headsign) && <span className="dep-sub">{routeHeadsign(d.pattern.headsign, d.route.shortName, t.gateTurnpikeExpress)}</span>}
-          <DepartureTimes evidence={live ?? { kind: 'unavailable' }} boarding={d.departs} boardingEstimated={d.estimated} arrival={arr} destination={arrivalPlace} t={t}
-            time={(at, estimated) => <><TimeText ctx={ctx} at={at} estimated={estimated} />{localYmd(at, ctx.tz) !== localYmd(now, ctx.tz) && <span className="dep-date">{fmtYmd(localYmd(at, ctx.tz), ctx.lang)}</span>}</>} />
+          {departureTimes({ d, arr, live })}
           <RouteDistance value={distance(d)} lang={ctx.lang} now={now} />
           {!live && soonest?.index === i && <span className="tag tag-first">{arrivesFirst}</span>}
           {plan && !canWalkTo({ dep: { ...d, departs: shown } }, now, plan) && <span className="dep-toosoon">{t.leave.tooSoon}</span>}
@@ -1033,8 +1040,7 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, evidence, distance,
         <MinutesTile t={t} {...(gone ? {} : { minutes })} text={minText} />
         <span className="sr-only">. {live?.kind === 'live' ? t.dash.live : t.dash.scheduled}.</span>
         <span className="dep-main">
-          <DepartureTimes evidence={live ?? { kind: 'unavailable' }} boarding={d.departs} boardingEstimated={d.estimated} arrival={arr} destination={arrivalPlace} t={t}
-            time={(at, estimated) => <><TimeText ctx={ctx} at={at} estimated={estimated} />{localYmd(at, ctx.tz) !== localYmd(now, ctx.tz) && <span className="dep-date">{fmtYmd(localYmd(at, ctx.tz), ctx.lang)}</span>}</>} />
+          {departureTimes({ d, arr, live })}
           <RouteDistance value={distance(d)} lang={ctx.lang} now={now} />
           {!live && soonest?.index === i && <span className="tag tag-first">{arrivesFirst}</span>}
           {plan && !canWalkTo({ dep: { ...d, departs: shown } }, now, plan) && <span className="dep-toosoon">{t.leave.tooSoon}</span>}
