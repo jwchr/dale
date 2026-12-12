@@ -41,6 +41,7 @@ async function setup(page: Page, options: { mode?: Mode; lang?: 'en' | 'es'; now
     localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang, skin, theme: 'light', count: 3 }));
   }, { favorite, lang: options.lang ?? 'en', skin: options.skin ?? 'clean' });
   await page.route(API + '/v1/geometry?**', r => r.abort('failed'));
+  await page.route(API + '/v1/arrival-confidence?**', r => r.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' } }));
   await page.route(API + '/v1/schedule', r => r.fulfill({ json: liveDataset, headers: { 'access-control-allow-origin': '*' } }));
   await page.route(API + '/v1/departures?**', r => {
     state.calls++;
@@ -51,7 +52,7 @@ async function setup(page: Page, options: { mode?: Mode; lang?: 'en' | 'es'; now
   await page.route(API + '/v1/live?**', r => { state.trackerCalls++; return r.abort('failed'); });
   await page.goto('/?live=1' + (options.pinned ? '&now=2026-11-04T07:20' : ''));
   // Finish loading the schedule before advancing its timeout clock.
-  await expect(page.locator('.deps .badge-live').first()).toBeVisible();
+  await expect(page.locator('.deps .ontime').first()).toBeVisible();
   return state;
 }
 const current = (page: Page) => page.locator('.deps li[data-trip-instance="T1@20261104"]');
@@ -81,7 +82,7 @@ const countdownBounds = (button: Element) => {
 
 test('normal upcoming home shows official estimates automatically, retaining schedule and exact departure on open', async ({ page }) => {
   const state = await setup(page), row = current(page);
-  await expect(row.locator('.badge-live')).toHaveText('LIVE ESTIMATE');
+  await expect(row.locator('.ontime-late')).toHaveText('5 min late');
   await expect(row.locator('.dep-time')).toHaveText('7:25 AM');
   await expect(row.locator('.dep-original')).toContainText('7:20 AM');
   await expect(row.locator('.destination-clock .dep-place')).toHaveText('Port Authority');
@@ -105,10 +106,10 @@ test('an officially delayed bus remains upcoming after its scheduled time, with 
 
 for (const mode of ['stale', 'failed'] as const) test(`${mode} feed returns the ordinary list to the schedule with the specific reason`, async ({ page }) => {
   const state = await setup(page);
-  await expect(current(page).locator('.badge-live')).toBeVisible();
+  await expect(current(page).locator('.ontime')).toBeVisible();
   state.mode = mode; state.now += 31_000;
   await page.clock.fastForward(31_000);
-  await expect(current(page).locator('.badge-live')).toHaveCount(0);
+  await expect(current(page).locator('.ontime')).toHaveCount(0);
   await expect(current(page).locator('.dep-time')).toContainText('7:20 AM');
   await expect(current(page).locator('.dep-evidence')).toContainText(mode === 'stale' ? 'too old' : 'unavailable');
 });
@@ -123,40 +124,40 @@ for (const [mode, text] of [
 ] as const) test(`normal home explains ${mode} without inventing a live arrival`, async ({ page }) => {
   const state = await setup(page); state.mode = mode;
   await page.clock.fastForward(31_000);
-  await expect(current(page).locator('.badge-live')).toHaveCount(0);
+  await expect(current(page).locator('.ontime')).toHaveCount(0);
   await expect(current(page).locator('.dep-evidence')).toContainText(text);
   expect(state.trackerCalls).toBe(0);
 });
 
 test('Spanish normal arrivals fit320px and pass accessibility without selecting a bus', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 900 }); await setup(page, { lang: 'es' });
-  await expect(current(page).locator('.badge-live')).toHaveText('ESTIMACIÓN EN VIVO');
+  await expect(current(page).locator('.ontime-late')).toHaveText('5 min tarde');
   await expect(current(page).locator('.dep-evidence')).toHaveText('Predicción de NJ Transit hace 20s');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations).toEqual([]);
 });
 
 test('normal-home refresh stops in the background and resumes with bounded batches', async ({ page }) => {
-  const state = await setup(page); await expect(current(page).locator('.badge-live')).toBeVisible();
+  const state = await setup(page); await expect(current(page).locator('.ontime')).toBeVisible();
   const calls = state.calls, beforeHidden = await current(page).locator('.dep-evidence').textContent();
   await page.evaluate(() => { Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' }); document.dispatchEvent(new Event('visibilitychange')); });
   state.now += 90_000; await page.clock.fastForward(90_000); expect(state.calls).toBe(calls);
   expect(await current(page).locator('.dep-evidence').textContent()).toBe(beforeHidden);
   await page.evaluate(() => { Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' }); document.dispatchEvent(new Event('visibilitychange')); });
-  await expect(current(page).locator('.badge-live')).toBeVisible(); expect(state.calls).toBeGreaterThan(calls);
+  await expect(current(page).locator('.ontime')).toBeVisible(); expect(state.calls).toBeGreaterThan(calls);
   // A foreground event can precede React committing the newly changed departure selectors;
   // that obsolete request is aborted, then exactly one request serves the new selectors.
   expect(state.calls).toBeLessThanOrEqual(calls + 2);
 });
 for (const offset of [-86400_000, 86400_000]) test(`normal-home reports respect the app’s pinned date despite a wall-clock offset${offset}`, async ({ page }) => {
   await setup(page, { pinned: true, wallTime: NOW + offset });
-  await expect(current(page).locator('.badge-live')).toBeVisible(); await expect(current(page).locator('.dep-time')).toHaveText('7:25 AM');
+  await expect(current(page).locator('.ontime')).toBeVisible(); await expect(current(page).locator('.dep-time')).toHaveText('7:25 AM');
 });
 
 test('a street-stop arrival is visible when NJ Transit has no departure estimate', async ({ page }) => {
   const state = await setup(page); state.mode = 'boarding-arrival';
   await page.clock.fastForward(31_000);
-  await expect(current(page).locator('.badge-live')).toHaveText('LIVE ARRIVAL');
+  await expect(current(page).locator('.ontime-late')).toHaveText('5 min late');
   await expect(current(page).locator('.dep-time')).toHaveText('7:25 AM');
   await expect(current(page).locator('.destination-clock .badge-sched')).toHaveText('Scheduled only');
   await expect(current(page).locator('.dep-arrival-time')).toHaveCount(0);
@@ -228,7 +229,7 @@ for (const lang of ['en', 'es'] as const) test(`paused live motion survives sche
     // Locator assertions reacquire the current SVG if React replaces it during
     // the read. A one-shot evaluate can instead read empty styles off the old SVG.
     await expect(icon).toHaveCSS('animation-name', 'none');
-    await expect(current(page).locator('.boarding-clock .badge-live')).toHaveText(t.live.rows.live);
+    await expect(current(page).locator('.boarding-clock .ontime')).toHaveText(lang === 'en' ? '5 min late' : '5 min tarde');
     await page.getByRole('button', { name: t.dash.tabs.household, exact: true }).click();
     await expect(page.getByRole('checkbox', { name: t.live.motion })).not.toBeChecked();
     await page.getByRole('checkbox', { name: t.live.motion }).check();
@@ -292,7 +293,7 @@ for (const skin of ['household', 'turnpike', 'parkway', 'nyc', 'garden', 'clean'
       expect(numeric.rects.length, JSON.stringify(numeric)).toBe(1);
     }
     await page.evaluate(() => { document.body.style.fontFamily = ''; });
-    const badgeLines = await row.locator('.badge-live, .badge-destination-live').evaluateAll(nodes => nodes.map(node => {
+    const badgeLines = await row.locator('.ontime, .badge-destination-live').evaluateAll(nodes => nodes.map(node => {
       const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT), lines = new Map<number, string>();
       let text: Node | null;
       while ((text = walker.nextNode())) for (let index = 0; index < (text.textContent?.length ?? 0); index++) {
@@ -303,7 +304,7 @@ for (const skin of ['household', 'turnpike', 'parkway', 'nyc', 'garden', 'clean'
       return [...lines.values()].map(line => line.trim()).filter(Boolean);
     }));
     expect(badgeLines.flat().filter(line => /^\p{L}$/u.test(line)), JSON.stringify(badgeLines)).toEqual([]);
-    await expect(row.locator('.boarding-clock .badge-live')).toMatchAriaSnapshot(`- strong: ${lang === 'en' ? 'LIVE ESTIMATE' : 'ESTIMACIÓN EN VIVO'}`);
+    await expect(row.locator('.boarding-clock .ontime')).toMatchAriaSnapshot(`- strong: ${lang === 'en' ? '305 min late' : '305 min tarde'}`);
     if (captureCards) await row.screenshot({ path: `test-results/departure-${skin}-${lang}-long-clock.png` });
     await button.focus(); await page.keyboard.press('Enter');
     await expect(page.getByRole('button', { name: lang === 'en' ? 'Lock onto this bus' : 'Seguir este autobús', exact: true })).toBeVisible();
@@ -324,7 +325,7 @@ for (const lang of ['en', 'es'] as const) test(`source age follows the destinati
   state.mode = 'gps-only'; state.now += 31000;
   await page.clock.fastForward(31000);
   await expect(row.locator('.dep-source')).toHaveCount(0);
-  await expect(row.locator('.badge-live, .badge-destination-live')).toHaveCount(0);
+  await expect(row.locator('.ontime, .badge-destination-live')).toHaveCount(0);
   await expect(row.locator('.scheduled-warning')).toHaveCount(2);
   await expect(row.locator('.dep-evidence')).not.toContainText(lang === 'en' ? 'Tap this bus' : 'Toca este autobús');
 });
@@ -337,7 +338,7 @@ for (const lang of ['en', 'es'] as const) for (const mode of ['arrival-only-gps'
   const row = current(page);
   await expect(row).toHaveAttribute('data-arrival-kind', mode === 'passed-arrival-gps' ? 'passed' : 'no-prediction');
   await expect(row.locator('.boarding-clock .badge-sched')).toHaveText(strings[lang].scheduledOnly);
-  await expect(row.locator('.boarding-clock .badge-live')).toHaveCount(0);
+  await expect(row.locator('.boarding-clock .ontime')).toHaveCount(0);
   await expect(row.locator('.destination-clock .badge-destination-live')).toHaveText(strings[lang].live.rows.live);
   await expect(row.locator('.destination-clock .dep-arrival-time')).toHaveText(lang === 'en' ? '7:55 AM' : '7:55 a.m.');
   await expect(row.locator('.dep-source')).toHaveText(lang === 'en' ? 'Prediction by NJ Transit 20s ago' : 'Predicción de NJ Transit hace 20s');
@@ -354,7 +355,7 @@ for (const lang of ['en', 'es'] as const) for (const mode of ['arrival-only-gps'
 for (const lang of ['en', 'es'] as const) test(`Garden live indicator remains distinct on forest-green panels with a light preference (${lang})`, async ({ page }) => {
   await setup(page, { skin: 'garden', lang });
   const row = current(page);
-  await expect(row.locator('.badge-live')).toHaveText(strings[lang].live.rows.live);
+  await expect(row.locator('.ontime-late')).toHaveText(lang === 'en' ? '5 min late' : '5 min tarde');
   await expect(row.locator('.badge-destination-live')).toHaveText(strings[lang].live.rows.live);
   await expect(row.locator('.dep-source')).toHaveText(strings[lang].live.rows.sourceAge(20));
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');

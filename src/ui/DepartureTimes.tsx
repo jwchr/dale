@@ -2,14 +2,18 @@ import { SignText } from './SignText';
 import { LiveIndicator } from './LiveIndicator';
 import type { ReactNode } from 'react';
 import type { DepartureEvidence } from '../domain/liveDepartures';
+import { onTimeState } from '../domain/onTime';
 import type { Strings } from './i18n';
 /** The two clocks name their locations and qualify their sources independently. */
-export function DepartureTimes({ evidence, boarding, boardingEstimated, arrival, destination, t, time }: {
+export function DepartureTimes({ evidence, boarding, boardingEstimated, arrival, destination, t, time, usual }: {
   evidence: DepartureEvidence; boarding: number; boardingEstimated: boolean;
   arrival?: { at: number; estimated: boolean }; destination: string; t: Strings;
-  time: (at: number, estimated: boolean) => ReactNode;
+  time: (at: number, estimated: boolean) => ReactNode; usual?: ReactNode;
 }) {
   const r = t.live.rows, liveBoard = evidence.boarding, liveArrival = evidence.arrival;
+  const status = liveBoard && onTimeState(boarding, liveBoard.at);
+  const badgeText = status && (status.state === 'on-time' ? t.onTime.label
+    : status.state === 'early' ? t.onTime.early(status.minutes) : t.onTime.late(status.minutes));
   const signal = (live: boolean) => live ? <LiveIndicator live /> : <svg className="live-symbol scheduled-warning" data-live="false" viewBox="0 0 24 24" role="img" aria-label={r.estimateUnavailable} focusable="false" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
     <path d="M12 4v10" /><circle cx="12" cy="19" r="1" fill="currentColor" />
   </svg>;
@@ -17,8 +21,10 @@ export function DepartureTimes({ evidence, boarding, boardingEstimated, arrival,
     <span className="dep-clock boarding-clock">
       <span className="dep-place">{r.atYourStop}</span>
       <span className="dep-clock-line">{signal(!!liveBoard)}<span className="dep-time">{time(liveBoard?.at ?? boarding, liveBoard ? false : boardingEstimated)}</span></span>
-      <strong className={liveBoard ? 'badge-live' : 'badge-sched'} title={liveBoard ? undefined : t.scheduledOnlyWhy}><SignText text={liveBoard ? liveBoard.kind === 'arrival' ? r.boardingArrival : r.live : t.scheduledOnly} /></strong>
+      {status ? <strong className={`ontime ontime-${status.state}`}>{badgeText}</strong>
+        : <strong className="badge-sched" title={t.scheduledOnlyWhy}><SignText text={t.scheduledOnly} /></strong>}
       {liveBoard && <span className="dep-original">{r.scheduleShort} {time(boarding, boardingEstimated)}</span>}
+      {usual}
     </span>
     <span className="dep-clock destination-clock">
       <span className="dep-place">{destination}</span>

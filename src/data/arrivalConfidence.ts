@@ -5,12 +5,27 @@ export type ConfidenceResult = { state: 'answer'; answer: ConfidenceAnswer; fetc
 
 const TIMEOUT_MS = 8000, KEEP_MS = 10 * 60 * 1000;
 const kept = new Map<string, { at: number; result: ConfidenceResult }>();
+const pending = new Map<string, Promise<ConfidenceResult>>();
 
 /** Read-only and aggregate-only: one GET, no credentials, kept in memory for the Worker's own 10-minute cache time. */
 export async function loadArrivalConfidence(api: string, key: ConfidenceKey, now = Date.now(), pool = false): Promise<ConfidenceResult> {
   const url = `${api}/v1/arrival-confidence?${confidenceQueryString(key, pool)}`;
   const hit = kept.get(url);
   if (hit && now - hit.at < KEEP_MS) return hit.result;
+  const inFlight = pending.get(url);
+  if (inFlight) return inFlight;
+  const request = fetchConfidence(url, key, now).then(result => {
+    if (pending.get(url) === request) {
+      pending.delete(url);
+      if (result.state !== 'unavailable') kept.set(url, { at: now, result });
+    }
+    return result;
+  });
+  pending.set(url, request);
+  return request;
+}
+
+async function fetchConfidence(url: string, key: ConfidenceKey, now: number): Promise<ConfidenceResult> {
   const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
   let result: ConfidenceResult = { state: 'unavailable' };
   try {
@@ -22,8 +37,10 @@ export async function loadArrivalConfidence(api: string, key: ConfidenceKey, now
     }
   } catch { /* Timeouts and network errors stay "unavailable"; nothing is guessed. */ }
   finally { clearTimeout(timer); }
-  if (result.state !== 'unavailable') kept.set(url, { at: now, result });
   return result;
 }
 
-export const clearArrivalConfidenceCache = () => kept.clear();
+export function clearArrivalConfidenceCache() {
+  kept.clear();
+  pending.clear();
+}
