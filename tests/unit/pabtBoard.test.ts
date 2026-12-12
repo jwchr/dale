@@ -88,11 +88,15 @@ describe('stillUpcoming (Neon Dec12 c P1, CodeRabbit major)', () => {
     ({ route: '165', destination: 'WESTWOOD', scheduledAt: now - minsAgo * 60_000, gate: '307', status });
   it('keeps late buses that have not left and drops old rows with nothing live', async () => {
     const { stillUpcoming } = await import('../../src/domain/pabtBoard');
-    expect(stillUpcoming(row(4, { kind: 'other', text: '' }), now)).toBe(true);
-    expect(stillUpcoming(row(6, { kind: 'other', text: '' }), now)).toBe(false);
-    expect(stillUpcoming(row(12, { kind: 'at', at: now + 15 * 60_000 }), now)).toBe(true);
-    expect(stillUpcoming(row(12, { kind: 'at', at: now - 6 * 60_000 }), now)).toBe(false);
-    expect(stillUpcoming(row(20, { kind: 'boarding' }), now)).toBe(true);
-    expect(stillUpcoming(row(20, { kind: 'in', minutes: 3 }), now)).toBe(true);
+    const recent = now - 60_000, old = now - 11 * 60_000;
+    expect(stillUpcoming(row(4, { kind: 'other', text: '' }), now, recent)).toBe(true);
+    expect(stillUpcoming(row(6, { kind: 'other', text: '' }), now, recent)).toBe(false);
+    expect(stillUpcoming(row(12, { kind: 'at', at: now + 15 * 60_000 }), now, old)).toBe(true);
+    expect(stillUpcoming(row(12, { kind: 'at', at: now - 6 * 60_000 }), now, old)).toBe(false);
+    expect(stillUpcoming(row(20, { kind: 'boarding' }), now, recent)).toBe(true);
+    expect(stillUpcoming(row(20, { kind: 'boarding' }), now, now - 10 * 60_000)).toBe(true);
+    expect(stillUpcoming(row(20, { kind: 'boarding' }), now, old)).toBe(false);
+    expect(stillUpcoming(row(20, { kind: 'in', minutes: 3 }), now, old)).toBe(false);
+    expect(stillUpcoming(row(20, { kind: 'in', minutes: 6 }), now, old)).toBe(true);
   });
 });

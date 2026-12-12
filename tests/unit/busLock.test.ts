@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { activeDownstreamReports, createBusSession, getScheduleProjection, MAX_POSITION_HISTORY, reduceBusSession, REPORT_TTL_MS, type BusSession, type RiderReport } from '../../src/domain/busLock';
 import type { VehicleObservation } from '../../src/domain/lock';
 import type { Departure } from '../../src/domain/types';
+import { gpsLost } from '../../src/domain/alternatives';
 
 // Invented trip, times and coordinates; never a recorded NJ Transit or rider location.
 const START = Date.UTC(2026, 10, 4, 12);
@@ -23,6 +24,19 @@ const position = (s: BusSession, o: VehicleObservation, receivedAt = o.observedA
 const report = (overrides: Partial<RiderReport> = {}): RiderReport => ({
   sessionId: 'reporter-A', tripInstanceId: dep.tripInstanceId, stopId: 'B', stopIndex: 1,
   kind: 'no_bus', reportedAt: dep.departs, waitingSince: START, ...overrides,
+});
+
+it('keeps the exact last fix through a Dale outage until the ordinary age limit', () => {
+  const tracked = position(make(), obs());
+  const unreachable = reduceBusSession(tracked, { type: 'feed_status', state: 'unreachable', tripInstanceId: dep.tripInstanceId, now: START + 5_000 });
+  expect(unreachable.lock).toBe(tracked.lock);
+  expect(unreachable.history).toBe(tracked.history);
+  const boundary = reduceBusSession(unreachable, { type: 'tick', now: START + 2 * MIN });
+  expect(boundary.lock).toBe(tracked.lock);
+  expect(gpsLost(boundary, START + 2 * MIN)).toBe(false);
+  const expired = reduceBusSession(boundary, { type: 'tick', now: START + 2 * MIN + 1 });
+  expect(expired.lock).toMatchObject({ status: 'stale', vehicleId: tracked.lock.vehicleId, last: tracked.lock.last });
+  expect(expired.departure).toBe(tracked.departure);
 });
 
 describe('Bus Lock waiting evidence', () => {

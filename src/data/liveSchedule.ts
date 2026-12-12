@@ -3,6 +3,7 @@ import type { Dataset } from '../domain/types';
 import { sha256Hex } from './sha256';
 
 const VERSION_HEADER = 'x-dale-schedule-version';
+const VERSION_TIMEOUT_MS = 3_000;
 
 /** Keep only a validated static schedule offline. Live packets are never cached by this loader. */
 export async function loadLiveSchedule(api: string | undefined, signal: AbortSignal): Promise<{ ds: Dataset; fromCache?: boolean; savedAt?: number; checkedAt?: number }> {
@@ -33,11 +34,20 @@ export async function loadLiveSchedule(api: string | undefined, signal: AbortSig
     if (saved && savedVersion) {
       // A network failure means offline: use the saved copy. A server that answers without a usable
       // version (older Worker, error page, bad JSON) is reachable, so fall through to a full download.
-      const check = await fetch(api + '/v1/schedule-version', options);
-      const info: unknown = check.status === 200 ? await check.json().catch(() => undefined) : undefined;
-      signal.throwIfAborted();
-      const version = info && typeof info === 'object' && (info as { v?: unknown }).v === 1 ? (info as { version?: unknown }).version : undefined;
-      if (typeof version === 'string' && /^[0-9a-f]{64}$/.test(version) && version === savedVersion) return { ...saved, checkedAt: Date.now() };
+      const deadline = new AbortController();
+      const versionSignal = AbortSignal.any([signal, deadline.signal]);
+      const timer = setTimeout(() => deadline.abort(), VERSION_TIMEOUT_MS);
+      try {
+        const check = await fetch(api + '/v1/schedule-version', { ...options, signal: versionSignal });
+        const info: unknown = check.status === 200 ? await check.json().catch((error: unknown) => {
+          if (!(error instanceof SyntaxError)) throw error;
+        }) : undefined;
+        versionSignal.throwIfAborted();
+        const version = info && typeof info === 'object' && (info as { v?: unknown }).v === 1 ? (info as { version?: unknown }).version : undefined;
+        if (typeof version === 'string' && /^[0-9a-f]{64}$/.test(version) && version === savedVersion) return { ...saved, checkedAt: Date.now() };
+      } finally {
+        clearTimeout(timer);
+      }
     }
 
     const response = await fetch(url, options);

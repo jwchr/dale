@@ -20,6 +20,17 @@ type Fix = { state: 'asking' | 'denied' } | { state: 'found'; point: Coordinates
 const modes: NyNowMode[] = ['now', 'leave', 'arrive'];
 const stripeColors = ['#4c8dff', '#2ecc71', '#b07cff', '#ff9f1c', '#1fc7c7', '#ff5c8a'];
 const nearbyNone = { stops: [], lines: [], limited: false };
+let townsPromise: Promise<ReturnType<typeof parseTowns>> | undefined;
+
+function loadTowns() {
+  return townsPromise ??= fetch(`${import.meta.env.BASE_URL}data/towns.json`)
+    .then(response => {
+      if (!response.ok) throw new Error('Towns unavailable');
+      return response.json();
+    })
+    .then(parseTowns)
+    .catch(error => { townsPromise = undefined; throw error; });
+}
 
 function ClockTiles({ at, text }: { at: number; text: string }) {
   const [clock, period] = text.split(' ');
@@ -127,12 +138,11 @@ export function NyNow(props: Props) {
 
   useEffect(() => {
     if (ds.stops.every(stop => stop.city || stop.lat === undefined || stop.lon === undefined)) return;
-    const controller = new AbortController();
-    void fetch(`${import.meta.env.BASE_URL}data/towns.json`, { signal: controller.signal })
-      .then(response => response.ok ? response.json() : undefined)
-      .then(data => { if (!controller.signal.aborted) setTowns(parseTowns(data)); })
+    let mounted = true;
+    void loadTowns()
+      .then(towns => { if (mounted) setTowns(towns); })
       .catch(() => undefined);
-    return () => controller.abort();
+    return () => { mounted = false; };
   }, [ds]);
 
   const point = fix.state === 'found' ? fix.point : undefined;
@@ -181,9 +191,14 @@ export function NyNow(props: Props) {
       void liveRuns.run(signal => loadNyLive(ds, latest.current, api, () => nowRef.current, signal),
         live => setLiveResult({ search: liveSearch, live }));
     };
-    const visible = () => { if (document.visibilityState === 'hidden') liveRuns.cancel(); else poll(); };
-    poll();
-    const timer = setInterval(poll, 30_000);
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const visible = () => {
+      clearInterval(timer);
+      if (document.visibilityState === 'hidden') { liveRuns.cancel(); return; }
+      poll();
+      timer = setInterval(poll, 30_000);
+    };
+    visible();
     document.addEventListener('visibilitychange', visible);
     return () => {
       clearInterval(timer);
