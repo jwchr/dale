@@ -12,21 +12,33 @@
 //   rider has already looked at work offline. Map fonts and icons use the saved copy first.
 //   The opening-scene mascots are hashed /assets/ files, saved only once a scene has shown them.
 // tests/unit/sw.test.ts runs this file against stand-in fetch and caches.
-// Cache and header names keep the app's first name (Arriba) so saved copies survive the rename to Dale.
-const CACHE = 'arriba-v1';
+const BASE = new URL('./', self.location.href);
+const CACHE_PREFIX = `arriba-build:${BASE.pathname}:`;
+const CACHE = CACHE_PREFIX + '__DALE_SW_BUILD__'; // Replaced by Vite on each production build.
+const MAP_CACHE = `arriba-map:${BASE.pathname}`;
+const LEGACY_CACHE = 'arriba-v1';
 const NETWORK_TIMEOUT_MS = 4000;
 
 self.addEventListener('install', (e) => {
-  self.skipWaiting();
-  e.waitUntil(precache().catch(() => { /* the first online load saves them instead */ }));
+  // Let open pages finish using the old worker and its lazy assets before retiring its cache.
+  e.waitUntil(precache().catch(async (error) => {
+    await caches.delete(CACHE);
+    throw error;
+  }));
 });
-self.addEventListener('activate', (e) => { e.waitUntil(self.clients.claim()); });
+self.addEventListener('activate', (e) => {
+  e.waitUntil((async () => {
+    await retireOldCaches().catch(() => { /* Keep the legacy copy if migration fails. */ });
+    await self.clients.claim();
+  })());
+});
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   const url = new URL(req.url);
   if (req.method !== 'GET' || url.origin !== self.location.origin) return;
   const { response, done } = url.pathname.endsWith('.pmtiles') ? rangeSaved(req, url)
-    : /\/(assets|map)\//.test(url.pathname) ? savedFirst(req) : networkFirst(req, url);
+    : isMap(url) ? savedFirst(req, MAP_CACHE)
+    : /\/assets\//.test(url.pathname) ? savedFirst(req, CACHE) : networkFirst(req, url);
   e.respondWith(response);
   e.waitUntil(done);
 });
@@ -36,37 +48,80 @@ function keyFor(req, url) {
   return req.mode === 'navigate' ? url.origin + url.pathname : req.url;
 }
 
-async function save(key, res) {
+async function save(cache, key, res) {
   const headers = new Headers(res.headers);
   headers.set('x-arriba-saved-at', String(Date.now()));
   const copy = new Response(await res.blob(), { status: res.status, statusText: res.statusText, headers });
-  await (await caches.open(CACHE)).put(key, copy);
+  await cache.put(key, copy);
 }
 
 /** The network answer, and a promise that settles once a good answer is saved. */
-function fetchAndSave(req, key, init) {
+function fetchAndSave(req, key, init, cacheName = CACHE) {
   const response = fetch(req, init);
-  const done = response.then((res) => (res.ok ? save(key, res.clone()) : undefined)).catch(() => {});
+  const done = response.then(async (res) => {
+    if (res.ok) {
+      const copy = res.clone();
+      await save(await caches.open(cacheName), key, copy);
+    }
+  }).catch(() => {});
   return { response, done };
 }
 
 async function precache() {
-  const page = new URL('./', self.location.href).href;
+  const page = BASE.href;
   const res = await fetch(page, { cache: 'no-cache' });
-  if (!res.ok) return;
+  if (!res.ok) throw new Error('Offline page could not be saved');
   const html = await res.clone().text();
-  await save(page, res);
   const assets = [...new Set(html.match(/[^"'\s()]*assets\/[^"'\s()]+/g) || [])].map((p) => new URL(p, page).href);
+  if (!assets.length) throw new Error('Offline page assets were missing');
+  const cache = await caches.open(CACHE);
   await Promise.all([new URL('data/corridor.json', page).href, ...assets].map(async (u) => {
     const r = await fetch(u, { cache: 'no-cache' });
-    if (r.ok) await save(u, r);
+    if (!r.ok) throw new Error('Offline file could not be saved');
+    await save(cache, u, r);
   }));
+  await save(cache, page, res);
 }
 
-function savedFirst(req) {
-  const result = caches.match(req).then((hit) => {
+const isMap = url => url.origin === BASE.origin && url.pathname.startsWith(BASE.pathname + 'map/');
+/** True for this copy's own files: its page, top-level files and its assets, data and map folders, never a nested copy. */
+const isOwn = (url) => {
+  if (url.origin !== BASE.origin || !url.pathname.startsWith(BASE.pathname)) return false;
+  const rest = url.pathname.slice(BASE.pathname.length);
+  return !rest.includes('/') || /^(assets|data|map)\//.test(rest);
+};
+
+async function retireOldCaches() {
+  const names = await caches.keys();
+  if (names.includes(LEGACY_CACHE)) {
+    // The old shared cache also holds the other Dale copy on this site (/dale/ and /dale/ny-now-test/), which
+    // may still be running an older worker: move and remove only this copy's entries, and drop the cache once empty.
+    // Map pieces the rider already opened should still work after the first cache migration.
+    const legacy = await caches.open(LEGACY_CACHE), map = await caches.open(MAP_CACHE);
+    for (const key of await legacy.keys()) {
+      const url = new URL(typeof key === 'string' ? key : key.url);
+      if (!isOwn(url)) continue;
+      if (isMap(url) && !(await map.match(key))) {
+        const hit = await legacy.match(key);
+        if (hit) await map.put(key, hit);
+      }
+      await legacy.delete(key);
+    }
+    if (!(await legacy.keys()).length) await caches.delete(LEGACY_CACHE);
+  }
+  await Promise.all(names.filter(name => name.startsWith(CACHE_PREFIX) && name !== CACHE).map(name => caches.delete(name)));
+}
+
+async function savedMap(key) {
+  return (await caches.match(key, { cacheName: MAP_CACHE }))
+    ?? caches.match(key, { cacheName: LEGACY_CACHE });
+}
+
+function savedFirst(req, cacheName) {
+  const cached = cacheName === MAP_CACHE ? savedMap(req) : caches.match(req, { cacheName });
+  const result = cached.then((hit) => {
     if (hit) return { res: hit, done: undefined };
-    const net = fetchAndSave(req, req.url);
+    const net = fetchAndSave(req, req.url, undefined, cacheName);
     return net.response.then((res) => ({ res, done: net.done }));
   });
   return { response: result.then((r) => r.res), done: result.then((r) => r.done, () => {}) };
@@ -77,7 +132,7 @@ function rangeSaved(req, url) {
   const range = (req.headers && req.headers.get && req.headers.get('range')) || '';
   // A query parameter, not a #fragment: the Cache API ignores fragments when matching.
   const key = `${url.origin}${url.pathname}?dale-range=${encodeURIComponent(range)}`;
-  const result = caches.match(key).then(async (hit) => {
+  const result = savedMap(key).then(async (hit) => {
     if (hit) return { res: await asPartial(hit), done: undefined };
     const res = await fetch(req);
     // The Cache API cannot hold a 206; keep the bytes as a 200 with the range it covered. A whole-file
@@ -87,7 +142,7 @@ function rangeSaved(req, url) {
       const headers = new Headers({ 'content-type': res.headers.get('content-type') || 'application/octet-stream' });
       const cr = res.headers.get('content-range');
       if (cr) headers.set('x-dale-content-range', cr);
-      const cache = await caches.open(CACHE);
+      const cache = await caches.open(MAP_CACHE);
       await cache.put(key, new Response(await res.clone().blob(), { status: 200, headers }));
       await dropOtherMapFiles(cache, url.pathname);
     })().catch(() => {}) : undefined;
@@ -126,7 +181,8 @@ function networkFirst(req, url) {
   const key = keyFor(req, url);
   const net = fetchAndSave(req, key, fresh ? { cache: 'no-cache' } : undefined);
   net.response.catch(() => {}); // a failure after the saved copy was used is not an error
-  const saved = async () => (await caches.match(key)) || (req.mode === 'navigate' ? caches.match(req, { ignoreSearch: true }) : undefined);
+  const saved = async () => (await caches.match(key, { cacheName: CACHE }))
+    || (req.mode === 'navigate' ? caches.match(req, { cacheName: CACHE, ignoreSearch: true }) : undefined);
   const response = (async () => {
     let timer;
     const timedOut = new Promise((resolve) => { timer = setTimeout(resolve, NETWORK_TIMEOUT_MS, 'timeout'); });

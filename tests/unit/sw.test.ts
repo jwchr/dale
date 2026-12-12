@@ -11,38 +11,75 @@ type Key = FakeRequest | string;
 type Net = (url: string, init?: RequestInit) => Promise<Response>;
 interface FakeEvent { request?: FakeRequest; respondWith: (p: Promise<Response>) => void; waitUntil: (p: Promise<unknown>) => void }
 
+const CACHE_PREFIX = 'arriba-build:/dale/:';
+const MAP_CACHE = 'arriba-map:/dale/';
 let saved: Map<string, Response>;
+let mapCache: Map<string, Response>;
+let cacheStorage: Map<string, Map<string, Response>>;
 let calls: { url: string; init?: RequestInit | undefined }[];
 let net: Net;
 let handlers: Record<string, (e: FakeEvent) => void>;
+let claimed: boolean;
 
 const urlOf = (k: Key) => (typeof k === 'string' ? k : k.url);
 beforeEach(() => {
+  cacheStorage = new Map();
   saved = new Map();
+  mapCache = source.includes(`const CACHE = 'arriba-v1';`) ? saved : new Map();
+  cacheStorage.set(source.includes(`const CACHE = 'arriba-v1';`) ? 'arriba-v1' : CACHE_PREFIX + 'test-build', saved);
+  cacheStorage.set(MAP_CACHE, mapCache);
   calls = [];
-  handlers = {};
   net = () => Promise.reject(new TypeError('offline'));
+  registerWorker('test-build');
+});
+
+function registerWorker(build: string, scope = '/dale/') {
+  handlers = {};
+  claimed = false;
+  const match = (cache: Map<string, Response>, k: Key, opts?: { ignoreSearch?: boolean }) => {
+    const base = (u: string) => u.split('?')[0];
+    const key = opts?.ignoreSearch ? [...cache.keys()].find((s) => base(s) === base(urlOf(k))) : urlOf(k);
+    return key ? cache.get(key)?.clone() : undefined;
+  };
   const caches = {
-    open: async () => ({
-      put: async (k: Key, res: Response) => { saved.set(urlOf(k), res); },
-      keys: async () => [...saved.keys()],
-      delete: async (k: Key) => saved.delete(urlOf(k)),
-    }),
-    match: async (k: Key, opts?: { ignoreSearch?: boolean }) => {
-      const base = (u: string) => u.split('?')[0];
-      const key = opts?.ignoreSearch ? [...saved.keys()].find((s) => base(s) === base(urlOf(k))) : urlOf(k);
-      return key ? saved.get(key)?.clone() : undefined;
+    open: async (name: string) => {
+      let cache = cacheStorage.get(name);
+      if (!cache) cacheStorage.set(name, cache = new Map());
+      const entries = cache;
+      return {
+        put: async (k: Key, res: Response) => { entries.set(urlOf(k), res); },
+        keys: async () => [...entries.keys()],
+        delete: async (k: Key) => entries.delete(urlOf(k)),
+        match: async (k: Key, opts?: { ignoreSearch?: boolean }) => match(entries, k, opts),
+      };
+    },
+    keys: async () => [...cacheStorage.keys()],
+    delete: async (name: string) => cacheStorage.delete(name),
+    match: async (k: Key, opts?: { cacheName?: string; ignoreSearch?: boolean }) => {
+      const named = opts?.cacheName ? cacheStorage.get(opts.cacheName) : undefined;
+      const matches = opts?.cacheName ? (named ? [named] : []) : cacheStorage.values();
+      for (const cache of matches) {
+        const hit = match(cache, k, opts);
+        if (hit) return hit;
+      }
+      return undefined;
     },
   };
   const self = {
-    location: { origin: ORIGIN, href: `${ORIGIN}/dale/sw.js` },
+    location: { origin: ORIGIN, href: `${ORIGIN}${scope}sw.js` },
     skipWaiting: () => {},
-    clients: { claim: async () => {} },
+    clients: { claim: async () => { claimed = true; } },
     addEventListener: (type: string, fn: (e: FakeEvent) => void) => { handlers[type] = fn; },
   };
   const fetch = (k: Key, init?: RequestInit) => { calls.push({ url: urlOf(k), init }); return net(urlOf(k), init); };
-  new Function('self', 'caches', 'fetch', source)(self, caches, fetch);
-});
+  new Function('self', 'caches', 'fetch', source.replace('__DALE_SW_BUILD__', build))(self, caches, fetch);
+}
+
+async function lifecycle(phase: 'install' | 'activate') {
+  const kept: Promise<unknown>[] = [];
+  handlers[phase]!({ respondWith: () => {}, waitUntil: (p) => { kept.push(p); } });
+  await Promise.all(kept);
+}
 
 const get = (path: string, mode = 'cors'): FakeRequest => ({ url: `${ORIGIN}${path}`, method: 'GET', mode });
 /** Dispatches a fetch event; returns the answer and the promise the worker keeps itself alive for. */
@@ -149,11 +186,77 @@ describe('service worker', () => {
       [`${ORIGIN}${DATA}`]: '{}',
     };
     net = async (url) => (url in files ? new Response(files[url]) : new Response('no', { status: 404 }));
-    const kept: Promise<unknown>[] = [];
-    handlers.install!({ respondWith: () => {}, waitUntil: (p) => { kept.push(p); } });
-    await Promise.all(kept);
+    await lifecycle('install');
     expect([...saved.keys()].sort()).toEqual(Object.keys(files).sort());
     expect(calls.map(({ url }) => url).sort()).toEqual(Object.keys(files).sort());
+  });
+
+  it('changes the shell cache per build, removes older builds and preserves saved map and separate app caches', async () => {
+    const old = CACHE_PREFIX + 'test-build', current = CACHE_PREFIX + 'next-build';
+    const map = '/dale/map/nj-nyc-20261104.pmtiles';
+    const mapKey = `${ORIGIN}${map}?dale-range=${encodeURIComponent('bytes=0-3')}`;
+    cacheStorage.set('arriba-v1', new Map([
+      [mapKey, new Response('abcd', { headers: { 'x-dale-content-range': 'bytes 0-3/100' } })],
+      [`${ORIGIN}/dale/assets/legacy.js`, new Response('legacy js')],
+    ]));
+    cacheStorage.set('dale-live-schedule-v1', new Map());
+    cacheStorage.set('dale-commute-changes-v1', new Map());
+    cacheStorage.set('arriba-build:/other/:test-build', new Map());
+    registerWorker('next-build');
+    net = async url => new Response(url.endsWith('/dale/') ? '<script src="/dale/assets/fresh.js"></script>' : 'new');
+    await lifecycle('install');
+    expect(cacheStorage.get(current)?.has(`${ORIGIN}/dale/assets/fresh.js`)).toBe(true);
+    expect(cacheStorage.has(old)).toBe(true);
+    await lifecycle('activate');
+    expect(claimed).toBe(true);
+    expect(cacheStorage.has(old)).toBe(false);
+    expect(cacheStorage.has('arriba-v1')).toBe(false);
+    expect(cacheStorage.has('dale-live-schedule-v1')).toBe(true);
+    expect(cacheStorage.has('dale-commute-changes-v1')).toBe(true);
+    expect(cacheStorage.has('arriba-build:/other/:test-build')).toBe(true);
+
+    net = () => Promise.reject(new TypeError('offline'));
+    expect(await (await answer(get('/dale/?demo', 'navigate'))).text()).toContain('fresh.js');
+    expect(await (await answer(get('/dale/assets/fresh.js'))).text()).toBe('new');
+    expect((await answer(get(DATA))).headers.get('x-arriba-from-cache')).toBe('1');
+    const tile = await answer({ ...get(map), headers: new Headers({ range: 'bytes=0-3' }) });
+    expect(tile.status).toBe(206);
+    expect(await tile.text()).toBe('abcd');
+    await expect(answer(get('/dale/assets/legacy.js'))).rejects.toThrow('offline');
+  });
+
+  it('leaves the other Dale copy\'s files in the old shared cache, and drops that cache once it is empty', async () => {
+    const legacyEntry = (path: string): [string, Response] => [`${ORIGIN}${path}`, new Response(path)];
+    const sharedPaths = ['/dale/', '/dale/assets/a.js', '/dale/data/corridor.json', '/dale/map/m.pmtiles?dale-range=x',
+      '/dale/ny-now-test/', '/dale/ny-now-test/assets/b.js', '/dale/ny-now-test/map/m.pmtiles?dale-range=y'];
+    cacheStorage.set('arriba-v1', new Map(sharedPaths.map(legacyEntry)));
+    const page = (scope: string) => async (url: string) => new Response(url.endsWith(scope) ? `<script src="${scope}assets/fresh.js"></script>` : 'new');
+
+    registerWorker('ny-build', '/dale/ny-now-test/');
+    net = page('/dale/ny-now-test/');
+    await lifecycle('install');
+    await lifecycle('activate');
+    const left = () => [...(cacheStorage.get('arriba-v1')?.keys() ?? [])].map(u => u.slice(ORIGIN.length)).sort();
+    expect(left()).toEqual(['/dale/', '/dale/assets/a.js', '/dale/data/corridor.json', '/dale/map/m.pmtiles?dale-range=x']);
+    expect(cacheStorage.get('arriba-map:/dale/ny-now-test/')?.has(`${ORIGIN}/dale/ny-now-test/map/m.pmtiles?dale-range=y`)).toBe(true);
+
+    registerWorker('main-build');
+    net = page('/dale/');
+    await lifecycle('install');
+    await lifecycle('activate');
+    expect(cacheStorage.has('arriba-v1')).toBe(false);
+    expect(cacheStorage.get(MAP_CACHE)?.has(`${ORIGIN}/dale/map/m.pmtiles?dale-range=x`)).toBe(true);
+  });
+
+  it('does not activate an update whose shell download is incomplete', async () => {
+    registerWorker('failed-build');
+    const old = CACHE_PREFIX + 'test-build';
+    cacheStorage.set(old, new Map([[`${ORIGIN}/dale/`, new Response('old page')]]));
+    net = async url => url.endsWith('/dale/') ? new Response('<script src="/dale/assets/missing.js"></script>') : new Response('', { status: 503 });
+    await expect(lifecycle('install')).rejects.toThrow();
+    expect(cacheStorage.has(CACHE_PREFIX + 'failed-build')).toBe(false);
+    expect(await cacheStorage.get(old)?.get(`${ORIGIN}/dale/`)?.text()).toBe('old page');
+    expect(claimed).toBe(false);
   });
 
   it('leaves other sites and non-GET requests alone', () => {
@@ -181,19 +284,19 @@ describe('service worker', () => {
   it('does not keep a whole map file, and drops pieces of an older map file once a new one is in use', async () => {
     const OLD = '/dale/map/nj-nyc-20261001.pmtiles';
     const NEW = '/dale/map/nj-nyc-20261104.pmtiles';
-    saved.set(`${ORIGIN}${OLD}?dale-range=${encodeURIComponent('bytes=0-3')}`, new Response('old'));
+    mapCache.set(`${ORIGIN}${OLD}?dale-range=${encodeURIComponent('bytes=0-3')}`, new Response('old'));
     // A server that ignores the range and sends 19 MB: passed through, not saved.
     net = async () => new Response('x', { status: 200, headers: { 'content-length': '19212137' } });
     const whole = handle({ ...get(NEW), headers: new Headers() });
     expect((await whole.res!).status).toBe(200);
     await Promise.all(whole.kept);
-    expect([...saved.keys()].some((k) => k.includes('20261104'))).toBe(false);
+    expect([...mapCache.keys()].some((k) => k.includes('20261104'))).toBe(false);
     // A real range from the new file is saved, and the old file's pieces go.
     net = async () => new Response('abcd', { status: 206, headers: { 'content-range': 'bytes 0-3/100' } });
     const part = handle({ ...get(NEW), headers: new Headers({ range: 'bytes=0-3' }) });
     await part.res;
     await Promise.all(part.kept);
-    expect([...saved.keys()].some((k) => k.includes('20261104'))).toBe(true);
-    expect([...saved.keys()].some((k) => k.includes('20261001'))).toBe(false);
+    expect([...mapCache.keys()].some((k) => k.includes('20261104'))).toBe(true);
+    expect([...mapCache.keys()].some((k) => k.includes('20261001'))).toBe(false);
   });
 });

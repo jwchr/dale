@@ -13,26 +13,46 @@ export function Stats({ api, lang, now }: { api: string; lang: Lang; now: number
   const [response, setResponse] = useState<StatsResponse | null>();
   const s = strings[lang].stats;
   useEffect(() => {
-    let stop = false, refresh: ReturnType<typeof setTimeout>, deadline: ReturnType<typeof setTimeout>, ctrl: AbortController;
+    let refresh: ReturnType<typeof setTimeout> | undefined;
+    let active: AbortController | undefined;
     async function load() {
-      ctrl = new AbortController();
-      deadline = setTimeout(() => ctrl.abort(), 10_000);
+      if (document.visibilityState === 'hidden') return;
+      const ctrl = new AbortController();
+      active = ctrl;
+      const deadline = setTimeout(() => ctrl.abort(), 10_000);
       try {
         const result = await fetch(api + STATS_PATH, { signal: ctrl.signal });
         const body = result.ok ? parseStats(await result.json()) : null;
+        if (active !== ctrl) return;
         // A failed refresh keeps the last good numbers; the source-age warning shows once they are old.
-        if (!stop) setResponse(prev => result.status === 404 ? { statsVersion: 1, state: 'off' } : body ?? prev ?? null);
+        setResponse(prev => result.status === 404 ? { statsVersion: 1, state: 'off' } : body ?? prev ?? null);
         // When 165T drops out, the chosen chip falls back to 165 for good, so it does not jump back if 165T returns.
-        if (!stop && body && !('state' in body) && !body.yesterday?.routes['165T']) setRoute(r => r === '165T' ? '165' : r);
+        if (body && !('state' in body) && !body.yesterday?.routes['165T']) setRoute(r => r === '165T' ? '165' : r);
       } catch {
-        if (!stop) setResponse(prev => prev ?? null);
+        if (active === ctrl) setResponse(prev => prev ?? null);
       } finally {
         clearTimeout(deadline);
-        if (!stop) refresh = setTimeout(load, REFRESH_MS);
+        if (active === ctrl) {
+          active = undefined;
+          refresh = setTimeout(load, REFRESH_MS);
+        }
       }
     }
-    void load();
-    return () => { stop = true; ctrl.abort(); clearTimeout(refresh); clearTimeout(deadline); };
+    const stopPolling = () => {
+      clearTimeout(refresh);
+      active?.abort();
+      active = undefined;
+    };
+    const onVisibility = () => {
+      stopPolling();
+      void load();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    onVisibility();
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      stopPolling();
+    };
   }, [api]);
   // Start the hour chart at its right end, so the latest hour shows first on a narrow phone.
   const chartScroll = useRef<HTMLDivElement>(null);
