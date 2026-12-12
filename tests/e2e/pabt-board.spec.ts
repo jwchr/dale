@@ -69,7 +69,7 @@ test('Port Authority departures in English and Spanish', async ({ page }) => {
   for (const lang of ['en', 'es'] as const) await test.step(lang, async () => {
     const t = strings[lang], b = t.pabtBoard;
     const expected = lang === 'en'
-      ? { source: 'NJ Transit board · 1 min ago · may not be real time', delayed: 'Expected 5:40 PM', time: '5:15 PM', gate: 'Gate 307', boarding: 'Boarding now', in: 'Leaves in 13 min', onTime: 'On time', unknown: 'Gate not posted yet' }
+      ? { source: 'NJ Transit board · 1 min ago · may not be real time', delayed: 'Expected 5:40 PM', time: '5:15 PM', gate: 'Gate 307', boarding: 'Boarding now', in: 'Leaves in 13 min', onTime: 'On time', unknown: 'Gate not posted' }
       : { source: 'Tablero de NJ Transit · hace 1 min · puede no ser en tiempo real', delayed: 'Se espera 5:40 p. m.', time: '5:15 p. m.', gate: 'Puerta 307', boarding: 'Abordando ahora', in: 'Sale en 13 min', onTime: 'A tiempo', unknown: 'Puerta aún no publicada' };
     state.mode = 'fresh';
     const before = state.calls;
@@ -160,6 +160,11 @@ test('Port Authority departures in English and Spanish', async ({ page }) => {
     // The 12-second request deadline gives up on a hung board and says so (Neon Dec12 c P3).
     await page.clock.runFor(12_000);
     await expect(board.getByRole('status')).toHaveText(b.unavailable);
+    state.release?.();
+    delete state.release;
+    // A fresh hung request, then hiding the tab cancels it in flight (Neon Dec12 d P3: test both paths).
+    await page.clock.runFor(18_000);
+    await expect.poll(() => !!state.release).toBe(true);
     await visibility(page, 'hidden');
     const hidden = state.calls;
     await page.clock.runFor(60_000);

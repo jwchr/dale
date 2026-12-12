@@ -485,8 +485,8 @@ test('report history: last week’s own reports show for the same bus, labeled a
   await expect(card).toContainText("not today's bus, not NJ Transit data, and not shared");
   expect(await page.evaluate(() => localStorage.getItem('arriba.history.v1'))).not.toMatch(/lat|lon/);
 
-  // Settings: how many are kept, and clearing asks first.
-  await page.getByRole('button', { name: 'Household', exact: true }).click();
+  // About & sources shows how many are kept, and clearing asks first.
+  await page.locator('footer').getByRole('button', { name: 'About & sources', exact: true }).click();
   await expect(page.getByText(/^2 reports from your past rides kept on this phone/)).toBeVisible();
   await page.getByRole('button', { name: 'Clear my report history' }).click();
   await page.getByRole('button', { name: 'Keep them' }).click();
@@ -651,6 +651,7 @@ for (const [why, setup] of [
 test('Settings links the open-source and map data licences', async ({ page }) => {
   await page.goto('/?printed=1&now=2026-11-04T07:50');
   await page.getByRole('button', { name: 'Household', exact: true }).click();
+  await page.locator('button.tab-row', { hasText: 'About & sources' }).click();
   const link = page.getByRole('link', { name: 'Open-source software and map data licences' });
   const href = await link.getAttribute('href');
   const res = await page.request.get(href!);

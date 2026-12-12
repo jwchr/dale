@@ -33,6 +33,8 @@ for (const lang of ['en', 'es'] as const) {
     await page.getByRole('button', { name: j.trainMode }).click();
     await expect(page.getByText(j.step(2, 5), { exact: true })).toBeVisible();
     await page.getByRole('button', { name: t.dash.tabs.household, exact: true }).click();
+    // Printed-source attribution lives on About & sources (D105 cleanup; D50 kept it out of the top banner).
+    await page.locator('button.tab-row', { hasText: t.aboutSources }).click();
     await expect(page.getByText(t.transcribedBanner(lang === 'en' ? '7/1/2026' : '1/7/2026'), { exact: true })).toBeVisible();
     await expect(page.locator('.data-banner')).toHaveCount(0);
   });

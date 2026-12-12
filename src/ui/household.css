@@ -259,5 +259,4 @@
 /* Routes & stops card (#101 part 2), drawn to docs/design/mockups/01-routes-and-stops.jpg. */
 :root[data-look='household'] .routes-stop-facts { color: #26352d; border-color: rgba(38, 53, 45, .15); }
 :root[data-look='household'] .routes-filter select { background: #fffdf8; border: 1.5px solid #d9d1bc; color: var(--heading); }
-:root[data-look='household'] .routes-row-foot > span { color: #26352d; }
 :root[data-look='household'] .routes-lock { background: #e3ecf3; color: #1e4f6e; border: 0; }

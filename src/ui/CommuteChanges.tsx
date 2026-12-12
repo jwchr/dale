@@ -40,7 +40,7 @@ export function CommuteChanges({ notices, favorites, durable, dismiss, t, lang, 
         {Array.from({ length: 7 }, (_, i) => addDays(today, i)).map(day => <option key={day} value={day}>{dateLabel(day)}</option>)}
       </select></label>
       <aside className="card briefing-alerts" role="note">
-        <strong>{b.alerts}</strong><p className="small">{b.alertsWhy} {b.alertAge}</p>
+        <p>{b.alerts}</p>
         <a className="link" href="https://www.njtransit.com/travel-alerts-to" target="_blank" rel="noreferrer">{b.checkOfficial}</a>
       </aside>
       {favorites.map(favorite => {

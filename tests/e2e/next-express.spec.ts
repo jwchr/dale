@@ -16,7 +16,7 @@ for (const lang of ['en', 'es'] as const) test(`compact next165T cue preserves t
   const card = page.locator('article[data-favorite-id="express-preview"]'), cue = card.getByTestId('next-express');
   await expect(card.locator('.dep .route-badge')).toHaveText(['165', '165', '165']);
   await expect(cue).toContainText(lang === 'en' ? 'Next' : 'Próximo');
-  await expect(cue).toContainText(strings[lang].gateTurnpikeExpress); await expect(cue).toContainText(lang === 'en' ? '7:40 AM' : '7:40 a.m.');
+  await expect(cue).toContainText(strings[lang].gateTurnpikeExpress); await expect(cue).toContainText(lang === 'en' ? '7:40 AM' : '7:40 a. m.');
   await expect(cue).toContainText(lang === 'en' ? 'in 40 min' : 'en 40 min');
   await expect(cue).toContainText(lang === 'en' ? 'Scheduled only' : 'Solo horario');
   expect(await cue.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeLessThan(await card.locator('.dep-time').first().evaluate((el) => parseFloat(getComputedStyle(el).fontSize)));

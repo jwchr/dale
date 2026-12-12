@@ -5,7 +5,7 @@ import { strings, type Lang } from '../../src/ui/i18n';
 const API = 'https://dale-live.test.workers.dev';
 test.use({ serviceWorkers: 'block' });
 
-async function settings(page: Page, lang: Lang, body: unknown, pinned = '2026-12-07T14:16') {
+async function openAbout(page: Page, lang: Lang, body: unknown, pinned = '2026-12-07T14:16') {
   const t = strings[lang];
   await page.addInitScript(lang => localStorage.setItem('arriba.settings.v1', JSON.stringify({ skin: 'household', lang, theme: 'light' })), lang);
   let statsReads = 0;
@@ -16,6 +16,7 @@ async function settings(page: Page, lang: Lang, body: unknown, pinned = '2026-12
   // Lay out with a wide font (Verdana on a Mac, DejaVu Sans on Linux CI), so a layout that only fits the narrow Mac font fails here too.
   await page.addStyleTag({ content: "body { font-family: Verdana, 'DejaVu Sans', sans-serif !important; }" });
   await page.getByRole('button', { name: t.dash.tabs.household, exact: true }).click();
+  await page.locator('main').getByRole('button', { name: t.aboutSources, exact: true }).click();
   const toggle = page.getByRole('button', { name: t.stats.open, exact: true });
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   expect(statsReads).toBe(0);
@@ -25,7 +26,7 @@ async function settings(page: Page, lang: Lang, body: unknown, pinned = '2026-12
 for (const lang of ['en', 'es'] as const) test(`shows live-shaped stats and source dates in ${lang} at 390 px`, async ({ page }, testInfo) => {
   const sample = statsSample();
   await page.setViewportSize({ width: 390, height: 820 });
-  const { toggle, stats } = await settings(page, lang, sample);
+  const { toggle, stats } = await openAbout(page, lang, sample);
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   const es = lang === 'es';
@@ -87,7 +88,7 @@ for (const lang of ['en', 'es'] as const) test(`shows live-shaped stats and sour
 
 for (const lang of ['en', 'es'] as const) test(`shows the Miles restart note only in Miles in ${lang} at 390 px`, async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 820 });
-  const { toggle, stats } = await settings(page, lang, { ...statsSample(), milesRestartAt: SAMPLE_AT });
+  const { toggle, stats } = await openAbout(page, lang, { ...statsSample(), milesRestartAt: SAMPLE_AT });
   await toggle.click();
   const text = lang === 'en' ? 'Miles leave out a restart at 2:14 PM' : 'Las millas no incluyen un reinicio a las 2:14 p.m.';
   const miles = stats.locator('section').filter({ has: page.getByRole('heading', { name: strings[lang].stats.milesTitle }) });
@@ -103,7 +104,7 @@ for (const lang of ['en', 'es'] as const) test(`shows the Miles restart note onl
 });
 
 test('opens and closes from the keyboard, including the off state', async ({ page }) => {
-  const { toggle, stats, reads } = await settings(page, 'en', { statsVersion: 1, state: 'off' });
+  const { toggle, stats, reads } = await openAbout(page, 'en', { statsVersion: 1, state: 'off' });
   await toggle.focus();
   await page.keyboard.press('Enter');
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
@@ -116,13 +117,13 @@ test('opens and closes from the keyboard, including the off state', async ({ pag
 });
 
 test('shows Spanish off copy', async ({ page }) => {
-  const { toggle, stats } = await settings(page, 'es', { statsVersion: 1, state: 'off' });
+  const { toggle, stats } = await openAbout(page, 'es', { statsVersion: 1, state: 'off' });
   await toggle.click();
   await expect(stats.getByRole('status')).toHaveText('Las estadísticas aún no están activadas. Empiezan cuando se instale la actualización del servidor de Dale.');
 });
 
 test('rejects an invalid response rather than showing a bad number', async ({ page }) => {
-  const { toggle, stats } = await settings(page, 'es', { ...statsSample(), statsVersion: 2 });
+  const { toggle, stats } = await openAbout(page, 'es', { ...statsSample(), statsVersion: 2 });
   await toggle.click();
   await expect(stats.getByRole('status')).toHaveText('Aún no disponible');
   await expect(stats.locator('.sm-tile')).toHaveCount(0);
@@ -130,7 +131,7 @@ test('rejects an invalid response rather than showing a bad number', async ({ pa
 
 test('a failed refresh keeps the last good numbers on screen', async ({ page }) => {
   await page.clock.install();
-  const { toggle, stats, reads } = await settings(page, 'en', statsSample());
+  const { toggle, stats, reads } = await openAbout(page, 'en', statsSample());
   await page.unroute(API + '/v1/stats');
   let served = 0;
   await page.route(API + '/v1/stats', route => served++ === 0 ? route.fulfill({ json: statsSample() }) : route.abort('failed'));
@@ -148,7 +149,7 @@ test('marks a stale source and leaves missing county totals unavailable', async 
   const body = statsSample();
   body.regions.north = null;
   body.regions.bergen = null;
-  const { toggle, stats } = await settings(page, 'en', body, '2026-12-07T14:20');
+  const { toggle, stats } = await openAbout(page, 'en', body, '2026-12-07T14:20');
   await toggle.click();
   await expect(stats.getByRole('status')).toHaveText('Bus GPS data is more than 5 minutes old');
   await expect(stats).toContainText('Updated 6 min ago');
@@ -162,7 +163,7 @@ test('names a partial day and shows the 165T chip only when it has data', async 
   body.gaps = [{ from: dayStart, to: dayStart + 5 * 60_000 }];
   body.yesterday!.routes['165T'] = body.yesterday!.routes['165'];
   body.yesterday!.partial = true;
-  const { toggle, stats } = await settings(page, 'en', body);
+  const { toggle, stats } = await openAbout(page, 'en', body);
   await toggle.click();
   await expect(stats).toContainText(/Partial day: missing 3:00\s?am to 3:05\s?am/i);
   await expect(stats).toContainText('Partial day: some GPS readings are missing.');
@@ -174,7 +175,7 @@ test('falls back to 165 for good when a refresh removes the chosen 165T chip, ev
   await page.clock.install();
   const first = statsSample();
   first.yesterday!.routes['165T'] = first.yesterday!.routes['165'];
-  const { toggle, stats } = await settings(page, 'en', first);
+  const { toggle, stats } = await openAbout(page, 'en', first);
   await page.unroute(API + '/v1/stats');
   let served = 0;
   await page.route(API + '/v1/stats', route => route.fulfill({ json: served++ === 1 ? statsSample() : first }));
@@ -191,18 +192,18 @@ test('falls back to 165 for good when a refresh removes the chosen 165T chip, ev
 });
 
 for (const lang of ['en', 'es'] as const) test(`names the date instead of yesterday from midnight to 3 AM in ${lang}`, async ({ page }) => {
-  const { toggle, stats } = await settings(page, lang, statsSample(), '2026-12-08T01:30');
+  const { toggle, stats } = await openAbout(page, lang, statsSample(), '2026-12-08T01:30');
   await toggle.click();
   await expect(stats.getByRole('heading', { name: lang === 'es' ? 'Sus líneas del dom, 6 de dic' : 'Your lines on Sun, Dec 6' })).toBeVisible();
 });
 
-test('downloads settings sections only on opening and leaves Settings usable if a chunk fails', async ({ page }) => {
+test('downloads About sections only on opening and leaves About usable if a chunk fails', async ({ page }) => {
   const requested: string[] = [];
   page.on('request', request => {
     const path = new URL(request.url()).pathname;
     if (/\/assets\/(Stats|DataUsage)-.*\.js$/.test(path)) requested.push(path);
   });
-  const { toggle, stats } = await settings(page, 'en', statsSample());
+  const { toggle, stats } = await openAbout(page, 'en', statsSample());
   expect(requested).toEqual([]);
   await page.route('**/assets/Stats-*.js', route => route.abort());
   await toggle.click();

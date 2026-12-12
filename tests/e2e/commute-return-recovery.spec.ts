@@ -48,10 +48,12 @@ for (const lang of ['en', 'es'] as const) test(`${lang}: missing-return briefing
   const saved = { ...favorite, returnStops: { fromStopId: '3', toStopId: '1' } };
   await expect.poll(stored).toEqual([saved]);
   await expect(home.getByRole('button', { name: t.reverse, exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await expect(briefing.getByRole('button', { name: t.commuteChanges.briefing.timetable, exact: true })).toBeVisible();
+  // D105: once the return stops are known the Dashboard fix prompt goes away (the full list lives on Schedules).
+  await expect(briefing).toHaveCount(0);
   await page.reload();
   expect(await stored()).toEqual([saved]);
   await home.getByRole('button', { name: t.reverse, exact: true }).click();
-  await expect(briefing.getByRole('button', { name: t.commuteChanges.briefing.timetable, exact: true })).toBeVisible();
+  // D105: once the return stops are known the Dashboard fix prompt goes away (the full list lives on Schedules).
+  await expect(briefing).toHaveCount(0);
   await expect(home.locator('[data-end="to"] .highway-name')).toHaveText('Fort Lee');
 });

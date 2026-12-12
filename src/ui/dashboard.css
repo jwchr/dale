@@ -75,6 +75,7 @@ html { scroll-padding-block-end: calc(var(--tab-bar-height, 72px) + 8px); }
 .dep-board .live-symbol { inline-size: 1em; block-size: 1em; }
 .dep-board :is(.badge-live, .badge-sched, .badge-destination-live) { font-size: .72rem; }
 .dep-boards .dep-evidence { margin: 4px 4px 0; font-size: .78rem; color: var(--muted); }
+.dash-arrival-source { margin-block: 0 8px; }
 /* The next-express cue stays smaller than the clock times on the boards (secondary information). */
 .fav-dashboard .next-express { font-size: .76rem; }
 /* Large text or a narrow phone: the tile goes under the board, full width. */
@@ -110,6 +111,7 @@ html { scroll-padding-block-end: calc(var(--tab-bar-height, 72px) + 8px); }
 .map-key-you { background: #1a73e8; box-shadow: 0 0 0 2px #fff, 0 0 0 3px #1a73e8; }
 .map-bus-status .live-symbol { inline-size: 1em; block-size: 1em; margin-inline-end: 4px; vertical-align: -.12em; }
 .map-actions { margin: 0; }
+.home-map-view:not([hidden]) { display: grid; gap: 6px; min-inline-size: 0; }
 
 /* The first-ride guide banner. */
 .guidance-banner { display: flex; align-items: center; gap: 14px; inline-size: 100%; margin: 0; padding: 14px 16px; text-align: start; border-radius: var(--radius);
@@ -121,6 +123,7 @@ html { scroll-padding-block-end: calc(var(--tab-bar-height, 72px) + 8px); }
 .guidance-banner .icon-chevron { margin-inline-start: auto; }
 
 .dash-trip { display: grid; gap: 6px; }
+.dash-trip .dash-section-head { align-items: center; margin-block-end: 0; }
 .dash-other-title { margin: 18px 4px 0; font-size: .78rem; font-weight: 800; letter-spacing: .16em; text-transform: uppercase; }
 
 /* Beta pill in the header. */
