@@ -99,8 +99,10 @@ test('Dashboard shows punctuality and exact-stop arrival ranges in English and S
     await expect.poll(() => [...confidenceCalls].sort()).toEqual(['2/17:07', '2/17:15', '2/17:25', '2/17:40', '2/17:55']);
     await expect(firstRange).toHaveCount(0);
     releaseHistory();
-    await expect(firstRange).toHaveText('Usually 5:07 to 5:26 PM');
-    await expect(firstRange).toHaveAttribute('title', 'From 10 days of arrivals');
+    const enBasis = 'Source: NJ Transit GPS, measured by Dale. From 10 days of arrivals, Oct 21, 2026 to Nov 3, 2026.';
+    await expect(firstRange).toHaveText(`Usually 5:07 to 5:26 PM ${enBasis}`);
+    await expect(firstRange).toHaveAttribute('title', enBasis);
+    await expect(firstRange.locator('.sr-only')).toHaveText(enBasis);
     await expect(failedRange).toHaveCount(0);
     await checkBadges('en');
     await page.locator('.dep-boards').screenshot({ path: test.info().outputPath('dashboard-en.png') });
@@ -108,8 +110,8 @@ test('Dashboard shows punctuality and exact-stop arrival ranges in English and S
     await page.getByRole('button', { name: 'Household', exact: true }).click();
     await page.getByRole('button', { name: 'Español', exact: true }).click();
     await page.getByRole('button', { name: 'Inicio', exact: true }).click();
-    await expect(firstRange).toHaveText(/^Normalmente 5:07 a 5:26\sp\.\s?m\.$/);
-    await expect(firstRange).toHaveAttribute('title', 'Según 10 días de llegadas');
+    await expect(firstRange).toHaveText(/^Normalmente 5:07 a 5:26\sp\.\s?m\. Fuente: GPS de NJ Transit, medido por Dale\. Según 10 días de llegadas, del 21 oct\.? 2026 al 3 nov\.? 2026\.$/);
+    await expect(firstRange).toHaveAttribute('title', /^Fuente: GPS de NJ Transit, medido por Dale\. Según 10 días de llegadas, del 21 oct\.? 2026 al 3 nov\.? 2026\.$/);
     await expect(failedRange).toHaveCount(0);
     await checkBadges('es');
     expect(confidenceCalls.filter(key => key === '2/17:07')).toHaveLength(1);

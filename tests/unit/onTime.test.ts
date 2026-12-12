@@ -20,6 +20,14 @@ describe('on-time tags', () => {
     expect(onTimeState(scheduled + 59_000, scheduled + 600_000)).toEqual({ state: 'very-late', minutes: 10 });
     expect(onTimeState(scheduled + 59_000, scheduled - 540_000)).toEqual({ state: 'early', minutes: 9 });
   });
+
+  it('counts real minutes across midnight and both daylight saving changes', () => {
+    expect(onTimeState(Date.parse('2026-11-04T23:57:00-05:00'), Date.parse('2026-11-05T00:02:00-05:00'))).toEqual({ state: 'late', minutes: 5 });
+    // Fall back, Nov 1 2026: 1:55 AM EDT to 1:05 AM EST is 10 real minutes.
+    expect(onTimeState(Date.parse('2026-11-01T01:55:00-04:00'), Date.parse('2026-11-01T01:05:00-05:00'))).toEqual({ state: 'very-late', minutes: 10 });
+    // Spring forward, Mar 8 2026: 1:55 AM EST to 3:05 AM EDT is 10 real minutes.
+    expect(onTimeState(Date.parse('2026-03-08T01:55:00-05:00'), Date.parse('2026-03-08T03:05:00-04:00'))).toEqual({ state: 'very-late', minutes: 10 });
+  });
 });
 
 const key: ConfidenceKey = { route: '165', direction: 0, stopId: '2', schedMinute: 17 * 60 + 1, dayType: 'weekday' };
@@ -30,9 +38,9 @@ const answer = (delays: number[]) => summarize(delays.reduce<ConfidenceCell | un
 describe('usual range', () => {
   it('uses the 10th bucket start and 90th bucket end, from measured days', () => {
     const history = answer([-12, 2, 2, 2, 5, 5, 5, 5, 8, 8, 28]);
-    expect(usualRange(history)).toEqual({ fromMinute: 2, toMinute: 9, days: 11 });
-    expect(usualRange(answer([-3, -3, -3, -3, -3]))).toEqual({ fromMinute: -3, toMinute: -2, days: 5 });
-    expect(usualRange(answer([1, 2, 3, 4, 5, 6, 7, 8, 9, 11]))).toEqual({ fromMinute: 1, toMinute: 10, days: 10 });
+    expect(usualRange(history)).toEqual({ fromMinute: 2, toMinute: 9, days: 11, first: '2026-11-01', last: '2026-11-11' });
+    expect(usualRange(answer([-3, -3, -3, -3, -3]))).toMatchObject({ fromMinute: -3, toMinute: -2, days: 5 });
+    expect(usualRange(answer([1, 2, 3, 4, 5, 6, 7, 8, 9, 11]))).toMatchObject({ fromMinute: 1, toMinute: 10, days: 10 });
   });
 
   it('hides insufficient, empty and zero-count histories', () => {
@@ -41,6 +49,8 @@ describe('usual range', () => {
     if (ready.state !== 'ready') throw new Error('Expected ready test history');
     expect(usualRange({ ...ready, oneMinute: [] })).toBeUndefined();
     expect(usualRange({ ...ready, oneMinute: ready.oneMinute.map(bucket => ({ ...bucket, count: 0 })) })).toBeUndefined();
+    // A pooled same-hour answer is not this trip's history, so no range.
+    expect(usualRange({ ...ready, scope: 'hour', days: 'weekday', hour: 17 } as unknown as typeof ready)).toBeUndefined();
   });
 
   it('hides open-ended percentile buckets without inventing a clock time', () => {
