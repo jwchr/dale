@@ -164,13 +164,17 @@ html { scroll-padding-block-end: calc(var(--tab-bar-height, 72px) + 8px); }
   .dash-dir[aria-pressed='true'] { background: Highlight; color: HighlightText; forced-color-adjust: none; }
 }
 /* "Now": the bus is due at the stop. A glowing green tile so it stands out from the minute tiles. */
-:root[data-look] .dep-board .dep-tile[data-now], .dep-board .dep-tile[data-now] { background: #1f9d55; color: #fff; border-color: #6ee7a0; box-shadow: 0 0 0 2px rgba(110,231,160,.55), 0 0 18px 4px rgba(46,204,113,.65); }
+:root[data-look] .dep-board .dep-tile[data-now], .dep-board .dep-tile[data-now] { position: relative; background: #1f9d55; color: #fff; border-color: #6ee7a0; box-shadow: 0 0 0 2px rgba(110,231,160,.55), 0 0 18px 4px rgba(46,204,113,.65); }
 :root[data-look] .dep-board .dep-tile[data-now] .dep-tile-text, .dep-board .dep-tile[data-now] .dep-tile-text { font-size: 1.25rem; letter-spacing: .02em; }
 @media (prefers-reduced-motion: no-preference) {
-  :root:not([data-live-motion='off']) .dep-board .dep-tile[data-now] { animation: dep-now-glow 1.6s ease-in-out infinite; }
+  :root:not([data-live-motion='off']) .dep-board .dep-tile[data-now]::after { animation: dep-now-glow 1.6s ease-in-out infinite; content: ''; pointer-events: none; position: absolute; inset: 0; border-radius: inherit; box-shadow: 0 0 0 2px rgba(110,231,160,.65), 0 0 22px 6px rgba(46,204,113,.7); }
 }
-@keyframes dep-now-glow { 50% { box-shadow: 0 0 0 3px rgba(110,231,160,.8), 0 0 28px 8px rgba(46,204,113,.85); } }
-@media (forced-colors: active) { :root[data-look] .dep-board .dep-tile[data-now] { animation: none; box-shadow: none; border: 2px solid CanvasText; } }
+@keyframes dep-now-glow { 0%, 100% { opacity: 0; } 50% { opacity: .85; } }
+:root[data-page-visible='false'] .dep-board .dep-tile[data-now]::after { animation-play-state: paused; }
+@media (forced-colors: active) {
+  :root[data-look] .dep-board .dep-tile[data-now] { box-shadow: none; border: 2px solid CanvasText; }
+  .dep-board .dep-tile[data-now]::after { display: none; }
+}
 /* Live GPS on a board: a glowing green signal mark at the right end of the sign. */
 .dep-board .dep-led .dep-gps { margin-inline-start: auto; flex: none; display: inline-flex; align-items: center; gap: 5px; font-size: .72rem; font-weight: 800; letter-spacing: .06em; color: #7cffb2; text-shadow: 0 0 6px #2ecc71; }
 .dep-gps svg { filter: drop-shadow(0 0 4px #2ecc71) drop-shadow(0 0 8px #2ecc71); }

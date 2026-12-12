@@ -23,6 +23,7 @@ export function CommuteChanges({ notices, favorites, durable, dismiss, t, lang, 
   const messages = t.commuteChanges;
   const b = messages.briefing, today = localYmd(now, tz);
   const [chosen, setChosen] = useState<string>();
+  const [dismissal, setDismissal] = useState<Record<string, 'pending' | 'failed'>>({});
   const date = chosen && chosen >= today && chosen <= addDays(today, 6) ? chosen : today;
   if (!favorites.length && !notices.length && durable) return null;
   const dateLabel = (date: string) => briefingDate(date, lang, tz);
@@ -81,15 +82,25 @@ export function CommuteChanges({ notices, favorites, durable, dismiss, t, lang, 
           </button>;
         })}
         {favorite && (notice.kind === 'selection' || notice.kind === 'uncomparable') && <button type="button" onClick={() => onReselect(favorite, returnBroken(ds, favorite))}>{b.reselect}</button>}
-        <button type="button" aria-label={messages.dismissNamed(name)} onClick={async event => {
+        <button type="button" aria-label={messages.dismissNamed(name)} disabled={dismissal[notice.id] === 'pending'} onClick={async event => {
           const button = event.currentTarget;
-          button.disabled = true;
+          setDismissal(current => ({ ...current, [notice.id]: 'pending' }));
           // Keep keyboard focus nearby after the selected card disappears. Incoming notices never take focus.
-          const buttons = [...region.current!.querySelectorAll<HTMLButtonElement>('button')];
+          const buttons = [...(region.current?.querySelectorAll<HTMLButtonElement>('button') ?? [])];
           const index = buttons.indexOf(button), card = button.closest('article');
           const next = buttons.slice(index + 1).find(candidate => !card?.contains(candidate))
             ?? buttons.slice(0, index).reverse().find(candidate => !card?.contains(candidate));
-          await dismiss(notice.id);
+          try {
+            await dismiss(notice.id);
+          } catch {
+            setDismissal(current => ({ ...current, [notice.id]: 'failed' }));
+            return;
+          }
+          setDismissal(current => {
+            const updated = { ...current };
+            delete updated[notice.id];
+            return updated;
+          });
           // Move focus only once the dismissed card is really gone: on a slow phone React can commit after
           // the next frame, and focusing the soon-removed heading would drop focus to the page body.
           // A control the rider moved to meanwhile keeps focus.
@@ -103,6 +114,7 @@ export function CommuteChanges({ notices, favorites, durable, dismiss, t, lang, 
           });
           settle();
         }}>{messages.dismiss}</button>
+        {durable && dismissal[notice.id] === 'failed' && <p className="warn small" role="status">{messages.storage}</p>}
       </article>;
     })}
   </section>;

@@ -1,5 +1,7 @@
 import { execSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 
@@ -27,7 +29,18 @@ export default defineConfig(({ command, isPreview }) => ({
     proxy: { '/v1': { target: proxyTarget, changeOrigin: true,
       configure: (proxy) => proxy.on('proxyReq', (req) => { req.removeHeader('origin'); req.removeHeader('referer'); req.removeHeader('cookie'); }) } },
   } : undefined,
-  plugins: [react()],
+  plugins: [react(), {
+    name: 'dale-service-worker-build',
+    apply: 'build',
+    writeBundle({ dir }) {
+      if (!dir) return;
+      const path = join(dir, 'sw.js');
+      const source = readFileSync(path, 'utf8');
+      // Without the stamp every build would share one cache name and updates would mix old and new files.
+      if (!source.includes('__DALE_SW_BUILD__')) throw new Error('public/sw.js lost its __DALE_SW_BUILD__ cache stamp');
+      writeFileSync(path, source.replace('__DALE_SW_BUILD__', randomUUID()));
+    },
+  }],
   // The map's worker is an ES module (maplibre-gl 6).
   worker: { format: 'es' },
   define: {
