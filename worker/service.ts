@@ -932,7 +932,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       };
       if (this.pending) {
         // Keep the original alarm timing and let a demand-started pass finish after the response.
-        const finishing = this.pending.then(armAfterPoll, () => { this.collectionError = true; });
+        const finishing = this.pending.then(armAfterPoll, () => { this.collectionError = true; return armAfterPoll(); });
         if (started) this.ctx.waitUntil?.(finishing);
         await this.liveReady;
       } else await armAfterPoll();
