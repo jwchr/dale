@@ -14,6 +14,14 @@ const lockedAt = dep.departs - 10 * 60_000;
 const waiting = () => reduceBusSession(createBusSession(dep, lockedAt), { type: 'start_waiting', now: lockedAt + 60_000 });
 
 describe('Bus Lock kept on this phone (issue #53)', () => {
+  it('restores a saved lock after a temporary connection failure', () => {
+    const store = memory(), now = lockedAt + 65_000;
+    const session = reduceBusSession(waiting(), {
+      type: 'feed_status', tripInstanceId: dep.tripInstanceId, state: 'unreachable', now,
+    });
+    saveLock(store, ds, { dep, leg, session }, now);
+    expect(loadLock(store, ds, now)?.session.officialFeed).toEqual({ state: 'unreachable', checkedAt: now });
+  });
   it('round-trips the exact departure, leg and reports with their original times', () => {
     const store = memory();
     const session = reduceBusSession(waiting(), { type: 'no_bus', now: dep.departs + 2 * 60_000 });

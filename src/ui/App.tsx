@@ -71,7 +71,7 @@ import { MyBusFallback } from './MyBusFallback';
 import { useLiveGates } from './useLiveGates';
 import { useLiveDepartures } from './useLiveDepartures';
 import { departureEvidence, departureKey, requestFor, type DepartureEvidence } from '../domain/liveDepartures';
-import { upcomingCandidates, selectUpcoming, type UpcomingSet } from '../domain/upcoming';
+import { upcomingCandidates, upcomingRequests, selectUpcoming, type UpcomingSet } from '../domain/upcoming';
 import { LastReturnCard } from './LastReturnCard';
 import { GateSource } from './GateSource';
 import { LazyScreen } from './LazyScreen';
@@ -606,7 +606,7 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
             {following ? t.earlierBuses.viewBus : `${t.busLock.resume} · ${routeLabel(activeLock.dep.route.shortName, t.gateTurnpikeExpress)} · ${formatTime12(activeLock.dep.departs, tz, settings.lang)}`}
           </button>
         </aside>}
-        {liveBus && activeLock && lockOnScreen && <LiveBusStatus ds={ds} state={liveBus.state} hasStopChanges={!!activeLock.session.stopChanges?.indices.length} skippedKnown={activeLock.session.stopChanges?.indices.includes(activeLock.dep.stopIndex)} lockStatus={activeLock.session.lock.status} lockVehicleId={activeLock.session.lock.vehicleId} snapshot={liveBus.snapshot} dep={activeLock.dep} now={lockNow} t={t} lang={settings.lang} tz={tz} />}
+        {liveBus && activeLock && lockOnScreen && <LiveBusStatus ds={ds} state={liveBus.state} hasStopChanges={!!activeLock.session.stopChanges?.indices.length} skippedKnown={activeLock.session.stopChanges?.indices.includes(activeLock.dep.stopIndex)} lockStatus={activeLock.session.lock.status} lockVehicleId={activeLock.session.lock.vehicleId} lastObservedAt={activeLock.session.lock.last?.observedAt} snapshot={liveBus.snapshot} dep={activeLock.dep} now={lockNow} t={t} lang={settings.lang} tz={tz} />}
         {screen.name === 'penn' && <PennGuide t={t} demo={ds.meta.demo} model={journey} railOnly={screen.railOnly} api={LIVE_API} lang={settings.lang} now={now} />}
         {screen.name === 'home' && (
           <Home ctx={ctx} favorites={favorites} count={settings.count} setFavorites={setFavorites} reversedIds={reversedIds} toggleReversed={toggleReversed}
@@ -812,7 +812,7 @@ function dataNotice(ds: Dataset, t: Strings): string {
 
 function arrivalAt(ds: Dataset, d: Departure, stopId: string): { at: number; estimated: boolean } | undefined {
   const i = dropIndex(ds, d.pattern, stopId, d.stopIndex + 1);
-  const trip = ds.trips.find(x => x.id === d.tripId), at = trip && i > d.stopIndex ? tripArrivalAt(ds, trip, d.serviceDate, i) : undefined;
+  const trip = byId(ds).trips.get(d.tripId), at = trip && i > d.stopIndex ? tripArrivalAt(ds, trip, d.serviceDate, i) : undefined;
   return at === undefined ? undefined : { at, estimated: ds.meta.demo || ds.meta.transcribed ? !!trip?.estimated?.includes(i) : false };
 }
 
@@ -847,7 +847,7 @@ function Home({ ctx, favorites, count, setFavorites, reversedIds, toggleReversed
     return { leg, set: leg ? upcomingCandidates(ds, { stopId: leg.fromStopId, toStopId: leg.toStopId, routeIds: leg.routeIds }, now, count) : { ahead: [], candidates: [] } };
   }), [favorites, reversedIds, ds, now, count]);
   // One browser batch/poll for all cards; the private relay still fetches NJ Transit globally once.
-  const requests = models.flatMap(m => m.leg ? m.set.candidates.map(d => requestFor(ds, d, m.leg!.toStopId)) : []);
+  const requests = upcomingRequests(ds, models, now);
   const { live, reports, evidence } = useLiveDepartureLookup(ds, requests, now);
   const distanceFor = useDepartureDistances(ds, LIVE_API, requests, live?.batch, now);
   // The next bus's own GPS for the home map: only the position the live check validated for this exact trip, and only while fresh.
@@ -1369,9 +1369,8 @@ function EvidenceLine({ t, now, observedAt, live, reason, gateUnknown, id, quiet
 function homeArrivalReason(ctx: Ctx, dep: Departure, evidence: DepartureEvidence): string {
   const l = ctx.t.live.rows;
   if (evidence.kind === 'no-prediction') {
-    const trip = ctx.ds.trips.find(t => t.id === dep.tripId)!;
     const starts = tripStopTimes(ctx.ds, dep)[0]?.at;
-    if (trip && starts && starts > ctx.now) return l.notStarted(formatTime12(starts, ctx.tz, ctx.lang) + (localYmd(starts, ctx.tz) !== localYmd(ctx.now, ctx.tz) ? ' · ' + fmtYmd(localYmd(starts, ctx.tz), ctx.lang) : ''));
+    if (starts && starts > ctx.now) return l.notStarted(formatTime12(starts, ctx.tz, ctx.lang) + (localYmd(starts, ctx.tz) !== localYmd(ctx.now, ctx.tz) ? ' · ' + fmtYmd(localYmd(starts, ctx.tz), ctx.lang) : ''));
   }
   return l.reasons[evidence.kind];
 }

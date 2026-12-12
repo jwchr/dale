@@ -1,4 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { DestinationArrival } from '../../src/ui/DestinationArrival';
+import { strings } from '../../src/ui/i18n';
 import { createBusSession, reduceBusSession } from '../../src/domain/busLock';
 import { observedDestinationArrival, reportedDestinationArrival, saveLastArrival, readLastArrival, ARRIVAL_KEY, ARRIVAL_RETENTION_MS } from '../../src/domain/destinationArrival';
 import { departuresOn } from '../../src/domain/schedule';
@@ -12,6 +16,16 @@ function session(patch = {}) {
   s = reduceBusSession(s, { type: 'feed_status', state: 'ok', tripInstanceId: dep.tripInstanceId, now: NOW - 1000 });
   return reduceBusSession(s, { type: 'observation', source: 'official', receivedAt: NOW, obs: { tripInstanceId: dep.tripInstanceId, vehicleId: 'bus-A', lat: stop.lat!, lon: stop.lon!, observedAt: NOW - 15000, stopCall: { stopId: '3', stopIndex: 2, status: 'stopped_at' }, ...patch } });
 }
+it('renders the destination schedule without scanning trips on repeated clock ticks', () => {
+  const schedule = structuredClone(ds);
+  const render = (now: number) => renderToStaticMarkup(createElement(DestinationArrival, {
+    ds: schedule, session: session(), index: 2, now, t: strings.en, lang: 'en', onEvent: () => {},
+  }));
+  const scan = vi.spyOn(schedule.trips, 'find');
+  expect(render(NOW)).toContain(strings.en.arrival.scheduled);
+  expect(render(NOW + 1000)).toContain(strings.en.arrival.scheduled);
+  expect(scan).not.toHaveBeenCalled();
+});
 describe('destination evidence is distinct and stable', () => {
   it('freezes first explicit stopped-at observation, keeping schedule and source, through ride completion', () => {
     let s = session(); const arrival = observedDestinationArrival(ds, s, 2, NOW)!;

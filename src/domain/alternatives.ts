@@ -1,10 +1,10 @@
-import type { BusSession } from './busLock';
+import { isOfficialFeedGap, type BusSession } from './busLock';
 import { DEFAULT_TIMING } from './lock';
 
 /** Loss means an actual previously received fix aged out; never infer a whole-agency outage. */
 export function gpsLost(session: BusSession, now: number): boolean {
   const last = session.lock.last;
-  return !!last && (now - last.observedAt > DEFAULT_TIMING.staleAfterMs || (!!session.officialFeed && session.officialFeed.state !== 'ok'))
+  return !!last && (now - last.observedAt > DEFAULT_TIMING.staleAfterMs || isOfficialFeedGap(session.officialFeed?.state))
     && !['cancelled', 'ended', 'needs_confirmation'].includes(session.lock.status);
 }
 export function offerAlternatives(session: BusSession, now: number): boolean {

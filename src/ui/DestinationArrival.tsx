@@ -1,4 +1,5 @@
 import { routeLabel } from '../domain/routeDisplay';
+import { byId } from '../domain/datasetIndex';
 import { reportedDestinationArrival, type DestinationArrival as Arrival } from '../domain/destinationArrival';
 import type { Dataset } from '../domain/types';
 import type { BusSession, BusSessionEvent } from '../domain/busLock';
@@ -19,7 +20,8 @@ export function ArrivalResult({ value, ds, t, lang, tz }: { value: Arrival; ds: 
   </>;
 }
 export function DestinationArrival({ ds, session, index, now, t, lang, onEvent }: { ds: Dataset; session: BusSession; index: number; now: number; t: Strings; lang: Lang; onEvent: (event: BusSessionEvent) => void }) {
-  const dep = session.departure, stop = ds.stops.find(x => x.id === dep.pattern.stopIds[index]), trip = ds.trips.find(x => x.id === dep.tripId);
+  const { stops, trips } = byId(ds);
+  const dep = session.departure, stop = stops.get(dep.pattern.stopIds[index] ?? ''), trip = trips.get(dep.tripId);
   if (dep.stopIndex === null || !stop || !trip || index <= dep.stopIndex) return null;
   const value = session.destinationArrival, scheduled = tripArrivalAt(ds, trip, dep.serviceDate, index), a = t.arrival;
   const report = reportedDestinationArrival(ds, session, index, now), destination = displayStopName(stop, t);

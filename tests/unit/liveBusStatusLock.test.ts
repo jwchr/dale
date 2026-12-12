@@ -15,6 +15,16 @@ const render = (lockVehicleId: string | undefined, observations: ReturnType<type
 }));
 
 describe('LiveBusStatus with a locked bus', () => {
+  it.each(['en', 'es'] as const)('names the Dale outage and gives the real fix age in %s', lang => {
+    const html = renderToStaticMarkup(createElement(LiveBusStatus, {
+      state: 'unreachable', dep: dep as never, now, t: strings[lang], lang, tz: 'America/New_York',
+      lockStatus: 'tracked', lockVehicleId: 'A', lastObservedAt: now - 5000,
+    }));
+    expect(html).toContain(strings[lang].live.unreachable.replace("'", '&#x27;'));
+    expect(html).toContain(strings[lang].live.lastGps(5));
+    expect(html).not.toContain(strings[lang].live.missing);
+    expect(html).not.toContain('live-glow');
+  });
   it('never shows a declined bus as live', () => {
     // Locked on A; the rider just declined B, which is the only fresh report on the trip.
     const html = render('A', [report('B', 10_000), report('A', 600_000)]);
