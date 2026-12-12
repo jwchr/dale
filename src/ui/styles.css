@@ -713,7 +713,7 @@ main { flex: 1; padding-bottom: 24px; }
 
 /* PABT gate guide (#101 part 3): base look for every skin; household.css draws the mock-up. */
 .gg-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px 12px; }
-.gg-head h1 { margin: 0; flex: 1 1 12rem; }
+.gg-head h2 { margin: 0; flex: 1 1 12rem; min-inline-size: 0; }
 .gg-pill { border: 1px solid var(--muted); border-radius: 8px; padding: 4px 10px; font-size: .72rem; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; white-space: nowrap; }
 .gg-sub { margin: 6px 0 12px; }
 .gg-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
@@ -729,7 +729,6 @@ main { flex: 1; padding-bottom: 24px; }
 .gg-out { inline-size: .9em; block-size: .9em; }
 .gg-walk-button { display: flex; inline-size: 100%; align-items: center; justify-content: space-between; gap: 12px; min-block-size: 52px; padding: 10px 16px; border-radius: 10px; font-weight: 800; font-size: 1.05rem; background: var(--brand); color: #fff; border: 0; cursor: pointer; }
 .gg-walk-button .icon-next { inline-size: 1.3em; block-size: 1.3em; }
-.gates-heading { margin-block-start: 0; }
 @media (max-width: 360px) { .gg-steps li { grid-template-columns: 1.8em 2.8rem 1fr; } .gg-icon { inline-size: 2.8rem; block-size: 2.8rem; } .gg-icon svg { inline-size: 1.8rem; block-size: 1.8rem; } }
 /* Routes & stops card (#101 part 2). */
 .routes-stop { margin-block-end: 14px; }

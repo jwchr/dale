@@ -37,7 +37,12 @@ for (const skin of ['nyc', 'parkway', 'turnpike'] as const) for (const lang of [
     for (const [name, ready] of [
       [t.dash.tabs.schedules, () => expect(page.getByRole('heading', { name: t.dash.tabs.schedules, level: 1 })).toBeVisible()],
       [t.dash.tabs.routes, () => expect(page.locator('#stop-search')).toBeVisible()],
-      [t.dash.tabs.gates, () => expect(page.locator('.gg-card').first()).toBeVisible()],
+      [t.dash.tabs.gates, async () => {
+        await expect(page.getByRole('heading', { name: t.pabtBoard.title, level: 1 })).toBeVisible();
+        await expect(page.locator('.gg-card').first()).toBeHidden();
+        await page.getByText(t.pabtBoard.guide, { exact: true }).click();
+        await expect(page.locator('.gg-card').first()).toBeVisible();
+      }],
       [t.dash.tabs.household, () => expect(page.getByRole('heading', { level: 1 })).toBeVisible()],
     ] as const) {
       await nav.getByRole('button', { name, exact: true }).click();

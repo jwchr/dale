@@ -1,0 +1,105 @@
+import { addDays, parseYmd, tzOffsetMinutes, validServiceDate, zonedWallTime } from './time';
+
+export const PABT_TIME_ZONE = 'America/New_York';
+const MAX_ROWS = 3000;
+// The public board limits each field to 80 characters before saving it.
+const MAX_FIELD_LENGTH = 80;
+const MINUTE_MS = 60_000;
+
+export type PabtStatus = { kind: 'boarding' } | { kind: 'in'; minutes: number }
+  | { kind: 'at'; at: number } | { kind: 'other'; text: string };
+
+export interface PabtBoardRow {
+  route: string;
+  destination: string;
+  scheduledAt: number;
+  gate: string | null;
+  status: PabtStatus;
+}
+
+export interface PabtBoardData {
+  ageSeconds: number;
+  rows: PabtBoardRow[];
+  truncated: boolean;
+}
+
+const record = (value: unknown): Record<string, unknown> | undefined =>
+  value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+const field = (value: unknown): value is string => typeof value === 'string' && value.length <= MAX_FIELD_LENGTH;
+
+function clockMinutes(text: string): number | undefined {
+  const match = /^(0?[1-9]|1[0-2]):([0-5]\d)\s+(AM|PM)$/i.exec(text);
+  if (!match) return undefined;
+  return (Number(match[1]) % 12 + (match[3]!.toUpperCase() === 'PM' ? 12 : 0)) * 60 + Number(match[2]);
+}
+
+function easternMinute(date: string, minutes: number): number | undefined {
+  const [year, month, day] = parseYmd(date);
+  const hour = Math.floor(minutes / 60), minute = minutes % 60;
+  const at = zonedWallTime(year, month, day, hour, minute, PABT_TIME_ZONE);
+  // A skipped time has no matching wall clock. A repeated time uses the first occurrence.
+  return at + tzOffsetMinutes(at, PABT_TIME_ZONE) * MINUTE_MS === Date.UTC(year, month - 1, day, hour, minute) ? at : undefined;
+}
+
+function statusFor(raw: string, date: string, scheduledMinutes: number, scheduledMinuteAt: number): PabtStatus {
+  const text = raw.trim();
+  if (/^all aboard$/i.test(text)) return { kind: 'boarding' };
+  const countdown = /^in (\d+) mins?$/i.exec(text);
+  const minutes = Number(countdown?.[1]);
+  if (Number.isSafeInteger(minutes)) return { kind: 'in', minutes };
+  const clock = clockMinutes(text);
+  if (clock !== undefined) {
+    // The status clock has no date. Place it on the nearest wall-clock day around the scheduled time.
+    const delta = clock - scheduledMinutes;
+    const day = delta < -720 ? addDays(date, 1) : delta > 720 ? addDays(date, -1) : date;
+    const at = easternMinute(day, clock);
+    if (at !== undefined && at >= scheduledMinuteAt) return { kind: 'at', at };
+  }
+  return { kind: 'other', text };
+}
+
+function parseRow(value: unknown): PabtBoardRow | undefined {
+  const row = record(value);
+  if (!row || !field(row.route) || !field(row.header) || !field(row.sched) || !field(row.gate) || !field(row.status)) return undefined;
+  const route = row.route.trim();
+  if (!route) return undefined;
+  const match = /^(\d{1,2})\/(\d{1,2})\/(\d{4})\s+(\d{1,2}:[0-5]\d)(?::([0-5]\d))?\s+(AM|PM)$/i.exec(row.sched.trim());
+  if (!match) return undefined;
+  const date = match[3]! + match[1]!.padStart(2, '0') + match[2]!.padStart(2, '0');
+  const minutes = clockMinutes(`${match[4]} ${match[6]}`);
+  if (!validServiceDate(date) || minutes === undefined) return undefined;
+  const scheduledMinuteAt = easternMinute(date, minutes);
+  if (scheduledMinuteAt === undefined) return undefined;
+  const header = row.header.trim(), firstWord = header.split(/\s/, 1)[0];
+  const destination = firstWord?.toUpperCase() === route.toUpperCase() ? header.slice(route.length).trimStart() : header;
+  const gate = row.gate.trim();
+  return {
+    route, destination,
+    scheduledAt: scheduledMinuteAt + Number(match[5] ?? 0) * 1000,
+    gate: gate && gate.toUpperCase() !== 'EMPTY' ? gate : null,
+    status: statusFor(row.status, date, minutes, scheduledMinuteAt),
+  };
+}
+
+/** Decode the public board without retaining fields outside the rider-facing contract. */
+export function parsePabtBoard(value: unknown): PabtBoardData | null {
+  const board = record(value);
+  if (!board || board.v !== 1 || board.stop !== 'PABT' || typeof board.source !== 'string' || !board.source.trim()
+    || !Array.isArray(board.rows) || typeof board.ageSeconds !== 'number'
+    || !Number.isSafeInteger(board.ageSeconds) || board.ageSeconds < 0) return null;
+  const rows: PabtBoardRow[] = [];
+  for (const value of board.rows.slice(0, MAX_ROWS)) {
+    const row = parseRow(value);
+    if (row) rows.push(row);
+  }
+  if (!rows.length) return null;
+  rows.sort((a, b) => a.scheduledAt - b.scheduledAt);
+  return { ageSeconds: board.ageSeconds, rows, truncated: board.truncated === true || board.rows.length > MAX_ROWS };
+}
+
+/** A row stays on the board from 5 minutes before now while it has not left: a late bus that is boarding, counting
+ * down, or expected later stays even when its scheduled time is long past (Neon Dec12 c, P1). */
+export function stillUpcoming(row: PabtBoardRow, now: number): boolean {
+  const cutoff = now - 5 * 60_000, s = row.status;
+  return row.scheduledAt >= cutoff || s.kind === 'boarding' || s.kind === 'in' || (s.kind === 'at' && s.at >= cutoff);
+}

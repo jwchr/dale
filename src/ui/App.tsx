@@ -74,7 +74,8 @@ import { GateSource } from './GateSource';
 import { LazyScreen } from './LazyScreen';
 // Get me to New York stays in the main bundle: the offline cache saves only files the page names, and it must open offline.
 import { NyNow } from './NyNow';
-import { GateGuide } from './GateGuide';
+import { PabtBoard } from './PabtBoard';
+import { stopSignRoutes } from '../domain/stopSign';
 import { PastReports } from './PastReports';
 import { LockedAlertsSetting } from './LockedAlertsSetting';
 import { useLockedRideAlerts } from './lockedRideAlerts';
@@ -493,9 +494,8 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
   const hasPabt = (id: string) => ds.stops.some(s => s.id === id && s.terminal === 'PABT');
   const hasGateDepartures = (leg: Leg | undefined) => !!leg && hasPabt(leg.fromStopId) && nextDepartures(ds, { stopId: leg.fromStopId, toStopId: leg.toStopId, routeIds: leg.routeIds }, now, 1).length > 0;
   const gateDemand = useMemo(() => screen.name === 'home' ? favorites.some(f => hasGateDepartures(legFor(ds, f, reversedIds.has(f.id))))
-    : screen.name === 'gates' ? favorites.some(f => [false, true].some(rev => hasGateDepartures(legFor(ds, f, rev))))
-      : screen.name === 'departure' || screen.name === 'boarding' ? hasPabt(screen.dep.pattern.stopIds[screen.dep.stopIndex]!)
-        : screen.name === 'rescue' ? hasPabt(screen.fromStopId) : false, [screen, favorites, reversedIds, ds, now]);
+    : screen.name === 'departure' || screen.name === 'boarding' ? hasPabt(screen.dep.pattern.stopIds[screen.dep.stopIndex]!)
+      : screen.name === 'rescue' ? hasPabt(screen.fromStopId) : false, [screen, favorites, reversedIds, ds, now]);
   const liveGatePostings = useLiveGates(ds, LIVE_API, gateDemand);
   const openEarlier: Ctx['openEarlier'] = (selection, button) => {
     justLeftFocus.current = { screen, index: Array.from(document.querySelectorAll('.just-left')).indexOf(button) };
@@ -630,7 +630,7 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
         </>}
         {screen.name === 'schedules' && <SchedulesScreen ctx={ctx} favorites={favorites} onAllDay={(leg, title) => setScreen({ name: 'timetable', leg, title })}
           onTrain={() => { journey.selectMode('train'); setScreen({ name: 'penn', railOnly: true }); }} onFind={() => setScreen({ name: 'search' })} />}
-        {screen.name === 'gates' && <GatesScreen ctx={ctx} favorites={favorites} count={settings.count} onGuide={() => setScreen({ name: 'guide' })} onDeparture={(dep, leg) => setScreen({ name: 'departure', dep, leg })} />}
+        {screen.name === 'gates' && <GatesScreen ctx={ctx} favorites={favorites} onGuide={() => setScreen({ name: 'guide' })} />}
         {screen.name === 'commute' && (() => {
           const favorite = favorites.find(f => f.id === screen.favoriteId);
           return favorite ? <FavoriteCommutePicker ds={ds} t={t} lang={settings.lang} favorite={favorite} reversed={screen.reversed} end={screen.end} level={screen.level} onCancel={back}
@@ -1275,37 +1275,17 @@ function RoutesStop({ ctx, fav, reversed, count, onReverse, onChangeStop, onDepa
   </>;
 }
 
-/** PABT gates tab (#101): the gate line Dale already shows for each next bus from Port Authority. Never inferred from a route. */
-function GatesScreen({ ctx, favorites, count, onGuide, onDeparture }: { ctx: Ctx; favorites: Favorite[]; count: number; onGuide: () => void; onDeparture: (d: Departure, leg: Leg) => void }) {
-  const { ds, t, now, stopName } = ctx, d = t.dash;
-  const seen = new Set<string>();
-  const legs = favorites.flatMap(f => [false, true].flatMap(rev => {
-    const leg = legFor(ds, f, rev), key = leg && `${leg.fromStopId}>${leg.toStopId}>${[...leg.routeIds].sort().join(',')}`;
-    if (!leg || !key || seen.has(key) || ds.stops.find(s => s.id === leg.fromStopId)?.terminal !== 'PABT') return [];
-    seen.add(key);
-    // Two saved trips between the same stops with different buses get their own lists, named by their routes.
-    const routes = leg.routeIds.map(id => routeLabel(ds.routes.find(r => r.id === id)?.shortName ?? id, t.gateTurnpikeExpress)).join(', ');
-    return [{ key, leg, title: `${stopName(leg.fromStopId)} → ${stopName(leg.toStopId)}${routes ? ` (${routes})` : ''}`, deps: upcomingCandidates(ds, { stopId: leg.fromStopId, toStopId: leg.toStopId, routeIds: leg.routeIds }, now, count).ahead.slice(0, count) }];
-  }));
-  const anyGate = legs.some(l => l.deps.some(dep => { const g = departureGate(ds, dep, ctx.gates); return !!g && g.status !== 'unknown'; }));
-  return <>
-  <GateGuide t={t} anyGate={anyGate} onGuide={onGuide} />
-  <section className="card tab-screen" aria-labelledby="gates-title">
-    <h2 id="gates-title" className="gates-heading">{d.gatesTitle}</h2>
-    <p>{d.gatesIntro}</p>
-    {!legs.length && <p className="muted">{d.gatesNone}</p>}
-    {legs.map(l => <section key={l.key} className="gate-trip">
-      <h3>{l.title}</h3>
-      {l.deps.length ? <ul className="tab-list">{l.deps.map(dep => { const g = departureGate(ds, dep, ctx.gates); return <li key={dep.tripInstanceId}>
-        <button type="button" className="tab-row gate-row" onClick={() => onDeparture(dep, l.leg)}>
-          <RouteBadge ds={ds} routeId={dep.route.id} />
-          <span><span className="gate-service">{isTurnpikeExpress(dep.route.shortName, dep.pattern.headsign) ? t.gateTurnpikeExpress : routeHeadsign(dep.pattern.headsign, dep.route.shortName, t.gateTurnpikeExpress)}</span><TimeText ctx={ctx} at={dep.departs} estimated={dep.estimated} />{localYmd(dep.departs, ctx.tz) !== localYmd(now, ctx.tz) && <span className="dep-date">{fmtYmd(localYmd(dep.departs, ctx.tz), ctx.lang)}</span>}{g && <span className="dep-gate" data-status={g.status}><GateText t={t} g={g} /></span>}</span>
-          <ArrowRight />
-        </button>
-      </li>; })}</ul> : <p className="muted">{d.gatesNoBuses}</p>}
-    </section>)}
-  </section>
-  </>;
+function GatesScreen({ ctx, favorites, onGuide }: { ctx: Ctx; favorites: Favorite[]; onGuide: () => void }) {
+  const { ds, t, lang, now } = ctx;
+  const myRoutes = useMemo(() => {
+    const pabt = new Set(ds.stops.filter(s => s.terminal === 'PABT').map(s => s.id));
+    return new Set(favorites.flatMap(favorite => [false, true].flatMap(reversed => {
+      const leg = legFor(ds, favorite, reversed);
+      if (!leg || !pabt.has(leg.fromStopId)) return [];
+      return stopSignRoutes(ds, leg.fromStopId, leg.toStopId, leg.routeIds).map(route => routeNumber(route.toUpperCase()));
+    })));
+  }, [ds, favorites]);
+  return <PabtBoard api={ds.meta.demo ? undefined : LIVE_API} myRoutes={myRoutes} now={now} t={t} lang={lang} onGuide={onGuide} />;
 }
 
 /** The row's live line. An unconfirmed gate joins its first line, so the two never stack. */

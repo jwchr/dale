@@ -245,10 +245,10 @@
 
 /* PABT gate guide (#101 part 3), drawn to docs/design/mockups/02-pabt-gates.jpg. */
 :root[data-look='household'] .gg-card { padding: 20px 18px; margin-block-end: 14px; }
-:root[data-look='household'] .gg-head h1 { font-size: 1.62rem; line-height: 1.12; }
+:root[data-look='household'] .gg-head h2 { font-size: 1.62rem; line-height: 1.12; }
 :root[data-look='household'] .gg-pill { background: #f3ead0; border-color: #d8c58d; color: #6b5a22; }
 :root[data-look='household'] .gg-sub { color: #3b4a41; }
-:root[data-look='household'] .gg-num { color: #b8862b; }
+:root[data-look='household'] .gg-num { color: #8a5f05; }
 :root[data-look='household'] .gg-icon { background: #e8eadf; color: #1f4a33; }
 :root[data-look='household'] .gg-text strong { color: var(--heading); }
 :root[data-look='household'] .gg-text > span { color: #3b4a41; }
