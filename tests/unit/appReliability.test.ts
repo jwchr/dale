@@ -132,6 +132,30 @@ it('keeps only overlapping exact departures on an expanded board and uses the or
   expect(board([second], NOW, api + '/other')?.batch).toBeUndefined();
 });
 
+it('keeps live arrivals and asks again at once when the app is hidden and shown before the aborted request ends', async () => {
+  const query: DepartureRequest = { tripId: 'T1', serviceDate: '20261104', stopIndex: 1, toStopIndex: 2 };
+  const feed = { state: 'ok', timestamp: NOW };
+  const batch = {
+    v: 1, source: 'NJ Transit GTFS-RT G2', feedVersion: liveDataset.meta.feedVersion, receivedAt: NOW, vehicles: feed, updates: feed,
+    items: [{ query, updatedAt: NOW, departure: { stopIndex: 1, at: NOW + 240_000, observedAt: NOW, kind: 'departure' } }],
+  };
+  const abortable = (_url: URL, init: RequestInit) => new Promise<Response>((_, reject) =>
+    init.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError'))));
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json(batch)).mockImplementation(abortable);
+  vi.stubGlobal('fetch', fetch);
+  const board = () => render(() => useLiveDepartures(liveDataset, [query], api, NOW));
+  board();
+  await completed();
+  expect(board()?.state).toBe('available');
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  doc.change('hidden');
+  doc.change('visible');
+  expect(fetch).toHaveBeenCalledTimes(3);
+  await completed();
+  expect(board()?.state).toBe('available');
+});
+
 it('stops Stats while hidden, aborts an in-flight request and refreshes immediately each time it returns', async () => {
   let lateAnswer: (response: Response) => void = () => {};
   const fetch = vi.fn()

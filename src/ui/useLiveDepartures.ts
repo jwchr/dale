@@ -16,23 +16,30 @@ export function useLiveDepartures(ds: Dataset, requests: DepartureRequest[], api
       return;
     }
     const source = api;
-    let stopped = false, running = false, ctl: AbortController | undefined, next: ReturnType<typeof setTimeout> | undefined;
+    // Only the newest request may set the result or schedule the next one, so a request aborted when the app was
+    // hidden cannot show "unavailable" after a quick return, or block the fresh request on return (Neon).
+    let stopped = false, active: AbortController | undefined, next: ReturnType<typeof setTimeout> | undefined;
     const visible = () => document.visibilityState !== 'hidden';
     async function poll() {
-      if (stopped || running || !visible()) return;
-      running = true; ctl = new AbortController(); const timeout = setTimeout(() => ctl?.abort(), 12_000);
+      if (stopped || active || !visible()) return;
+      const ctl = new AbortController(); active = ctl;
+      const timeout = setTimeout(() => ctl.abort(), 12_000);
       try {
         const url = new URL('/v1/departures', source); url.searchParams.set('q', key);
         const response = await fetch(url, { signal: ctl.signal, cache: 'no-store', credentials: 'omit', redirect: 'error' });
         if (!response.ok) throw new Error('Live arrivals unavailable');
         const batch = parseDepartureBatch(await response.json(), ds, queries, clock.current);
-        if (!stopped && visible()) setResult({ api: source, ds, key, state: 'available', batch });
-      } catch { if (!stopped && visible()) setResult({ api: source, ds, key, state: 'unavailable' }); }
-      finally { clearTimeout(timeout); running = false; if (!stopped && visible()) next = setTimeout(() => void poll(), 30_000); }
+        if (active === ctl) setResult({ api: source, ds, key, state: 'available', batch });
+      } catch { if (active === ctl) setResult({ api: source, ds, key, state: 'unavailable' }); }
+      finally {
+        clearTimeout(timeout);
+        if (active === ctl) { active = undefined; next = setTimeout(() => void poll(), 30_000); }
+      }
     }
-    const onVisibility = () => { clearTimeout(next); if (!visible()) ctl?.abort(); else void poll(); };
+    const halt = () => { clearTimeout(next); active?.abort(); active = undefined; };
+    const onVisibility = () => { halt(); void poll(); };
     document.addEventListener('visibilitychange', onVisibility); void poll();
-    return () => { stopped = true; clearTimeout(next); ctl?.abort(); document.removeEventListener('visibilitychange', onVisibility); };
+    return () => { stopped = true; halt(); document.removeEventListener('visibilitychange', onVisibility); };
   }, [enabled, api, ds, key]);
   if (!enabled) return undefined;
   if (!api) return { key, state: 'unavailable' } satisfies Result;

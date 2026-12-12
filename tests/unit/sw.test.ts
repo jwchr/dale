@@ -33,7 +33,7 @@ beforeEach(() => {
   registerWorker('test-build');
 });
 
-function registerWorker(build: string) {
+function registerWorker(build: string, scope = '/dale/') {
   handlers = {};
   claimed = false;
   const match = (cache: Map<string, Response>, k: Key, opts?: { ignoreSearch?: boolean }) => {
@@ -66,7 +66,7 @@ function registerWorker(build: string) {
     },
   };
   const self = {
-    location: { origin: ORIGIN, href: `${ORIGIN}/dale/sw.js` },
+    location: { origin: ORIGIN, href: `${ORIGIN}${scope}sw.js` },
     skipWaiting: () => {},
     clients: { claim: async () => { claimed = true; } },
     addEventListener: (type: string, fn: (e: FakeEvent) => void) => { handlers[type] = fn; },
@@ -223,6 +223,29 @@ describe('service worker', () => {
     expect(tile.status).toBe(206);
     expect(await tile.text()).toBe('abcd');
     await expect(answer(get('/dale/assets/legacy.js'))).rejects.toThrow('offline');
+  });
+
+  it('leaves the other Dale copy\'s files in the old shared cache, and drops that cache once it is empty', async () => {
+    const legacyEntry = (path: string): [string, Response] => [`${ORIGIN}${path}`, new Response(path)];
+    const sharedPaths = ['/dale/', '/dale/assets/a.js', '/dale/data/corridor.json', '/dale/map/m.pmtiles?dale-range=x',
+      '/dale/ny-now-test/', '/dale/ny-now-test/assets/b.js', '/dale/ny-now-test/map/m.pmtiles?dale-range=y'];
+    cacheStorage.set('arriba-v1', new Map(sharedPaths.map(legacyEntry)));
+    const page = (scope: string) => async (url: string) => new Response(url.endsWith(scope) ? `<script src="${scope}assets/fresh.js"></script>` : 'new');
+
+    registerWorker('ny-build', '/dale/ny-now-test/');
+    net = page('/dale/ny-now-test/');
+    await lifecycle('install');
+    await lifecycle('activate');
+    const left = () => [...(cacheStorage.get('arriba-v1')?.keys() ?? [])].map(u => u.slice(ORIGIN.length)).sort();
+    expect(left()).toEqual(['/dale/', '/dale/assets/a.js', '/dale/data/corridor.json', '/dale/map/m.pmtiles?dale-range=x']);
+    expect(cacheStorage.get('arriba-map:/dale/ny-now-test/')?.has(`${ORIGIN}/dale/ny-now-test/map/m.pmtiles?dale-range=y`)).toBe(true);
+
+    registerWorker('main-build');
+    net = page('/dale/');
+    await lifecycle('install');
+    await lifecycle('activate');
+    expect(cacheStorage.has('arriba-v1')).toBe(false);
+    expect(cacheStorage.get(MAP_CACHE)?.has(`${ORIGIN}/dale/map/m.pmtiles?dale-range=x`)).toBe(true);
   });
 
   it('does not activate an update whose shell download is incomplete', async () => {

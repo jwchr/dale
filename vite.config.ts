@@ -36,6 +36,8 @@ export default defineConfig(({ command, isPreview }) => ({
       if (!dir) return;
       const path = join(dir, 'sw.js');
       const source = readFileSync(path, 'utf8');
+      // Without the stamp every build would share one cache name and updates would mix old and new files.
+      if (!source.includes('__DALE_SW_BUILD__')) throw new Error('public/sw.js lost its __DALE_SW_BUILD__ cache stamp');
       writeFileSync(path, source.replace('__DALE_SW_BUILD__', randomUUID()));
     },
   }],

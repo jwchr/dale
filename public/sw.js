@@ -84,18 +84,30 @@ async function precache() {
 }
 
 const isMap = url => url.origin === BASE.origin && url.pathname.startsWith(BASE.pathname + 'map/');
+/** True for this copy's own files: its page, top-level files and its assets, data and map folders, never a nested copy. */
+const isOwn = (url) => {
+  if (url.origin !== BASE.origin || !url.pathname.startsWith(BASE.pathname)) return false;
+  const rest = url.pathname.slice(BASE.pathname.length);
+  return !rest.includes('/') || /^(assets|data|map)\//.test(rest);
+};
 
 async function retireOldCaches() {
   const names = await caches.keys();
   if (names.includes(LEGACY_CACHE)) {
+    // The old shared cache also holds the other Dale copy on this site (/dale/ and /dale/ny-now-test/), which
+    // may still be running an older worker: move and remove only this copy's entries, and drop the cache once empty.
     // Map pieces the rider already opened should still work after the first cache migration.
     const legacy = await caches.open(LEGACY_CACHE), map = await caches.open(MAP_CACHE);
     for (const key of await legacy.keys()) {
-      if (!isMap(new URL(typeof key === 'string' ? key : key.url)) || await map.match(key)) continue;
-      const hit = await legacy.match(key);
-      if (hit) await map.put(key, hit);
+      const url = new URL(typeof key === 'string' ? key : key.url);
+      if (!isOwn(url)) continue;
+      if (isMap(url) && !(await map.match(key))) {
+        const hit = await legacy.match(key);
+        if (hit) await map.put(key, hit);
+      }
+      await legacy.delete(key);
     }
-    await caches.delete(LEGACY_CACHE);
+    if (!(await legacy.keys()).length) await caches.delete(LEGACY_CACHE);
   }
   await Promise.all(names.filter(name => name.startsWith(CACHE_PREFIX) && name !== CACHE).map(name => caches.delete(name)));
 }
