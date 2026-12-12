@@ -87,7 +87,6 @@
 :root[data-skin='turnpike'] .gg-num { color: #f2c230; }
 /* Cream inserts keep dark green ink. */
 :root[data-skin='turnpike'] .routes-filter select { color: #0f4d2f; }
-:root[data-skin='turnpike'] :is(main > .guidance-banner, .guidance-banner) { background: linear-gradient(100deg, #fbf3dc, #f5e7c2); color: #26352d; }
 :root[data-skin='turnpike'] :is(.link, .gg-link) { color: #cfe6ff; }
 :root[data-skin='turnpike'] .tab-bar { background: rgba(12, 66, 40, 0.97); border-block-start-color: rgba(255, 255, 255, 0.3); }
 :root[data-skin='turnpike'] .tab { color: #d6e8dc; }

@@ -648,11 +648,11 @@ for (const [why, setup] of [
   });
 }
 
-test('Settings links the open-source and map data licences', async ({ page }) => {
+test('Settings links the open-source and map data licenses', async ({ page }) => {
   await page.goto('/?printed=1&now=2026-11-04T07:50');
   await page.getByRole('button', { name: 'Household', exact: true }).click();
   await page.locator('button.tab-row', { hasText: 'About & sources' }).click();
-  const link = page.getByRole('link', { name: 'Open-source software and map data licences' });
+  const link = page.getByRole('link', { name: 'Open-source software and map data licenses' });
   const href = await link.getAttribute('href');
   const res = await page.request.get(href!);
   expect(res.status()).toBe(200);

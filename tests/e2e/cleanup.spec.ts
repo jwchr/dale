@@ -120,7 +120,7 @@ for (const lang of ['en', 'es'] as const) {
     await map.getByRole('button', { name: t.progress.hideMap, exact: true }).click();
     await screenshot(page, lang, 'after', 'dashboard');
 
-    await expect(footer).toHaveText(`${t.footerData} · ${t.aboutSources} ›`);
+    await expect(footer).toHaveText(`${t.footerData} ${t.aboutSources} ›`);
     await openAbout.click();
     const about = page.locator('.about-sources');
     await expect(about.getByRole('heading', { level: 1 })).toHaveText(t.aboutSources);
@@ -145,12 +145,15 @@ for (const lang of ['en', 'es'] as const) {
     await expect(late.locator('.dep-tile')).not.toHaveAttribute('data-now', 'true');
     await expect(routes.locator('[data-trip-instance="T6@20261104"] .destination-clock')).toContainText(t.dash.scheduled);
     await expect(page.locator('.dash-connection, .guidance-banner')).toHaveCount(0);
+    // One source line for the list, none repeated under each bus (design check, D105).
+    await expect(page.locator('.routes-stop .dash-arrival-source')).toHaveCount(1);
+    await expect(page.locator('.routes-stop .dep-source:not(.sr-only)')).toHaveCount(0);
     await screenshot(page, lang, 'after', 'routes');
 
     await tab(page, tabs.household).click();
     const firstRide = page.getByRole('region', { name: t.dash.firstRide, exact: true });
     await expect(firstRide.getByRole('button', { name: t.guideOpen, exact: true })).toBeVisible();
-    await expect(firstRide.locator('.guidance-banner')).toContainText(t.dash.guidanceTitle);
+    await expect(page.locator('.guidance-banner')).toHaveCount(0);
     await expect(firstRide.locator('.tour-guide')).toBeVisible();
     await expect(page.getByRole('heading', { name: t.dataSource, exact: true })).toHaveCount(0);
     await screenshot(page, lang, 'after', 'household');

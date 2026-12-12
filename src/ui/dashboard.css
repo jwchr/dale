@@ -114,13 +114,6 @@ html { scroll-padding-block-end: calc(var(--tab-bar-height, 72px) + 8px); }
 .home-map-view:not([hidden]) { display: grid; gap: 6px; min-inline-size: 0; }
 
 /* The first-ride guide banner. */
-.guidance-banner { display: flex; align-items: center; gap: 14px; inline-size: 100%; margin: 0; padding: 14px 16px; text-align: start; border-radius: var(--radius);
-  background: var(--warn-bg); color: var(--warn-ink); border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); box-shadow: var(--glass-shadow); }
-.guidance-banner .icon-signpost { inline-size: 2.1em; block-size: 2.1em; color: var(--express); }
-.guidance-text { display: grid; gap: 2px; min-inline-size: 0; flex: 1; }
-.guidance-text strong { font-size: 1.05rem; }
-.guidance-text span { font-size: .9rem; }
-.guidance-banner .icon-chevron { margin-inline-start: auto; }
 
 .dash-trip { display: grid; gap: 6px; }
 .dash-trip .dash-section-head { align-items: center; margin-block-end: 0; }
@@ -181,7 +174,7 @@ html { scroll-padding-block-end: calc(var(--tab-bar-height, 72px) + 8px); }
   .dash-panel, .tab-bar { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
 @media (forced-colors: active) {
-  .dash-panel, .dep-board > .dep-led, .dep-tile, .status-pill, .beta-pill, .guidance-banner, .tab-bar { background: Canvas; color: CanvasText; border: 1px solid CanvasText; }
+  .dash-panel, .dep-board > .dep-led, .dep-tile, .status-pill, .beta-pill, .tab-bar { background: Canvas; color: CanvasText; border: 1px solid CanvasText; }
   .dep-board > .dep-led { -webkit-mask: none; mask: none; }
   .tab[aria-current='page'] { color: Highlight; }
   .dash-dir[aria-pressed='true'] { background: Highlight; color: HighlightText; forced-color-adjust: none; }

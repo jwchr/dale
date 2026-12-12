@@ -48,7 +48,7 @@ html, body { margin: 0; background: var(--bg); color: var(--text); }
 /* Keep a focused control from scrolling under the sticky header. */
 html { scroll-padding-top: calc(var(--sticky-header-height, 72px) + 8px); }
 body { background: var(--backdrop); background-attachment: fixed; background-color: var(--bg); min-height: 100dvh; }
-body { font: 16px/1.4 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; -webkit-text-size-adjust: 100%; }
+body { font: 1rem/1.4 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; -webkit-text-size-adjust: 100%; }
 button { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; min-height: 44px; cursor: pointer; }
 button:disabled { opacity: 0.4; cursor: default; }
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
@@ -68,7 +68,9 @@ main { flex: 1; padding-bottom: 24px; }
 .demo-banner { background: var(--warn-bg); color: var(--warn-ink); border-radius: 10px; padding: 8px 12px; font-size: 0.9rem; font-weight: 600; margin-bottom: 8px; }
 .ny-day { display: block; color: #bfc9d6; font-size: .8rem; }
 .foot { color: var(--muted); font-size: 0.75rem; text-align: center; padding: 16px 0 24px; }
-.foot .link { display: inline; max-inline-size: 100%; padding: 0; overflow-wrap: anywhere; text-decoration: underline; }
+.foot > span { display: block; }
+.foot .link { display: inline-flex; align-items: center; min-block-size: 44px; max-inline-size: 100%; padding: 0 8px; overflow-wrap: anywhere; text-decoration: underline; }
+.chip { min-inline-size: 44px; }
 .about-sources { overflow-wrap: anywhere; }
 
 .card { background: var(--glass); border: 1px solid var(--glass-border); border-radius: var(--radius); padding: 12px; margin: 10px 0;
@@ -124,7 +126,7 @@ main { flex: 1; padding-bottom: 24px; }
 .commute-controls .chip { min-height: 38px; padding: 6px 12px; font-size: 0.9rem; background: var(--glass-strong); border-color: var(--glass-edge); }
 .commute-controls .chip[aria-pressed='true'] { background: var(--brand); color: var(--brand-ink); border-color: var(--brand); }
 .card-foot { margin-top: 2px; flex-wrap: wrap; }
-.tap-hint { text-align: right; }
+.tap-hint { text-align: center; text-wrap: balance; }
 .commute-reverse { flex-shrink: 0; }
 .commute-edit, .commute-edit .rename, .commute-edit input { min-width: 0; max-width: 100%; }
 /* Real, selectable text with a fine LED texture; solid amber is the baseline fallback. */

@@ -26,7 +26,7 @@ import { briefingSelectionKnown } from '../domain/commuteBriefing';
 import { addFavorite, favoriteLeg, isGeneratedFavoriteLabel, loadFavorites, moveFavorite, removeFavorite, renameFavorite, saveFavorites, setLeavePlan, type Favorite } from '../domain/favorites';
 import { ARRIVE_BY_WINDOW_MS, arriveByDeadline, arriveByPick, canWalkTo, earliestArrival, leaveAdvice, MAX_CUSHION_MIN, MAX_WALK_MIN, type LeaveOption, type LeavePlan } from '../domain/leaveBy';
 import { nextExpress } from '../domain/nextExpress';
-import { nextExpressTime } from './nextExpressTime';
+import { farDayLabel, nextExpressTime } from './nextExpressTime';
 import { onTimeState } from '../domain/onTime';
 import { fareBetween } from '../domain/fare';
 import { alightableIndex, dropIndex, isNyTerminal, samePlace } from '../domain/place';
@@ -46,7 +46,7 @@ import { StopChoice } from './StopChoice';
 import { StopSign } from './StopSign';
 import { TourGuide } from './TourGuide';
 import { NearMe } from './NearMe';
-import { ArrowRight, BetaPill, GpsSign, BusIcon, RescueIcon, DirectionPanel, FilterIcon, Pin, GuidanceBanner, MinutesTile, StatusPill, TabBar, type DirectionChoice, type Tab } from './Dashboard';
+import { ArrowRight, BetaPill, GpsSign, BusIcon, RescueIcon, DirectionPanel, FilterIcon, Pin, MinutesTile, StatusPill, TabBar, type DirectionChoice, type Tab } from './Dashboard';
 import { HomeConnection } from './HomeConnection';
 import { stopLabel } from './StripMap';
 import type { VehicleObservation } from '../domain/lock';
@@ -440,8 +440,9 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
   const toggleReversed = (id: string) => setReversedIds((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const t = strings[settings.lang];
   const today = localYmd(now, tz), through = addDays(today, 6);
-  const hasUpcomingChange = screen.name === 'home' && commuteChanges.notices.some(notice =>
+  const upcomingChange = commuteChanges.notices.some(notice =>
     (notice.kind === 'timetable' || notice.kind === 'stops') && notice.date && notice.date >= today && notice.date <= through);
+  const hasUpcomingChange = screen.name === 'home' && upcomingChange;
 
   // Offer a lock saved before the app was closed; keep the current lock saved on this phone as it changes.
   useEffect(() => { setResumable(loadLock<Leg>(store, ds, now)); }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -643,14 +644,16 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
             onDeparture={(dep, leg) => setScreen({ name: 'departure', dep, leg })} onAllDay={(leg, title) => setScreen({ name: 'timetable', leg, title })} />}
           <Search ctx={ctx} nearMe={screen.nearMe} onSave={(f) => { setFavorites((l) => addFavorite(l, f)); setScreen({ name: 'home' }); }} />
         </>}
-        {screen.name === 'schedules' && <>
-          <CommuteChanges {...commuteChanges} favorites={favorites} t={t} lang={settings.lang} tz={tz}
+        {screen.name === 'schedules' && (() => {
+          const changes = <CommuteChanges {...commuteChanges} favorites={favorites} t={t} lang={settings.lang} tz={tz}
             ds={ds} now={now} reversedIds={reversedIds} checkedAt={checkedAt} fromCache={fromCache} savedAt={savedAt}
             onTimetable={selection => setScreen({ name: 'timetable', leg: selection, title: `${stopName(selection.fromStopId)} → ${stopName(selection.toStopId)}`, date: selection.date })}
-            onReselect={(favorite, reversed) => setScreen({ name: 'commute', favoriteId: favorite.id, reversed, end: 'from', level: 'stop' })} />
-          <SchedulesScreen ctx={ctx} favorites={favorites} onAllDay={(leg, title) => setScreen({ name: 'timetable', leg, title })}
-            onTrain={() => { journey.selectMode('train'); setScreen({ name: 'penn', railOnly: true }); }} onFind={() => setScreen({ name: 'search' })} />
-        </>}
+            onReselect={(favorite, reversed) => setScreen({ name: 'commute', favoriteId: favorite.id, reversed, end: 'from', level: 'stop' })} />;
+          // D105: the schedules come first; a coming change (the Dashboard links here for it) goes on top.
+          const schedules = <SchedulesScreen ctx={ctx} favorites={favorites} onAllDay={(leg, title) => setScreen({ name: 'timetable', leg, title })}
+            onTrain={() => { journey.selectMode('train'); setScreen({ name: 'penn', railOnly: true }); }} onFind={() => setScreen({ name: 'search' })} />;
+          return upcomingChange ? <>{changes}{schedules}</> : <>{schedules}{changes}</>;
+        })()}
         {screen.name === 'gates' && <GatesScreen ctx={ctx} favorites={favorites} onGuide={() => setScreen({ name: 'guide' })} />}
         {screen.name === 'commute' && (() => {
           const favorite = favorites.find(f => f.id === screen.favoriteId);
@@ -708,7 +711,7 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
             onOpen={(o) => setScreen({ name: 'departure', dep: o.dep, leg: { fromStopId: o.boardStopId, toStopId: o.alightStopId, routeIds: [] } })} />
         )}
       </main>
-      <SourceFooter t={t} demo={ds.meta.demo} onAbout={() => setScreen({ name: 'about' })} />
+      {screen.name !== 'about' && activeTab !== 'household' && <SourceFooter t={t} demo={ds.meta.demo} onAbout={() => setScreen({ name: 'about' })} />}
       <TabBar t={t} active={activeTab} onTab={openTab} />
     </div></BilingualButtons>
   );
@@ -941,6 +944,8 @@ function boardCountdown(ctx: Ctx, dep: Departure, live: DepartureEvidence | unde
     const status = onTimeState(dep.departs, at);
     if (status.state === 'late' || status.state === 'very-late') return { text: t.onTime.late(status.minutes) };
   }
+  const day = farDayLabel(at, now, ctx.tz, ctx.lang);
+  if (day) return { text: day };
   return { minutes, text: t.busCountdown(minutes) };
 }
 
@@ -1273,6 +1278,8 @@ function RoutesStop({ ctx, fav, reversed, count, onReverse, onChangeStop, onDepa
   const leg: Leg = { fromStopId: saved.fromStopId, toStopId: saved.toStopId, routeIds: shownRoutes };
   const deps = live ? selectUpcoming(model, dep => evidence(dep, leg.toStopId), now, count) : model.ahead.slice(0, count);
   const routeName = (id: string) => routeLabel(ds.routes.find(x => x.id === id)?.shortName ?? id, t.gateTurnpikeExpress);
+  const oldestPrediction = Math.min(...deps.flatMap(dep => { const row = evidence(dep, leg.toStopId);
+    return [row?.boarding?.observedAt, row?.arrival?.observedAt].filter((at): at is number => at !== undefined); }));
   return <>
     {directions}
     <section className="dash-panel routes-stop" aria-labelledby="routes-stop-title">
@@ -1292,6 +1299,7 @@ function RoutesStop({ ctx, fav, reversed, count, onReverse, onChangeStop, onDepa
             {routeIds.map(id => <option key={id} value={id}>{routeName(id)}</option>)}
           </select></label>}
       </div>
+      {Number.isFinite(oldestPrediction) && <p className="dash-arrival-source small muted">{d.liveUpdated(Math.max(0, Math.floor((now - oldestPrediction) / 1000)))}</p>}
       {deps.length === 0 ? <p className="muted">{t.noMoreToday}</p> : <ul className="deps dep-boards routes-boards">{deps.map(dep => {
         const row = evidence(dep, leg.toStopId);
         const dest = boardDestination(ds, dep, t), tile = boardCountdown(ctx, dep, row);
@@ -1313,7 +1321,7 @@ function RoutesStop({ ctx, fav, reversed, count, onReverse, onChangeStop, onDepa
             </span>
           </button>
           {row && <EvidenceLine t={t} now={now} observedAt={row.boarding?.observedAt ?? row.arrival?.observedAt}
-            live={row} reason={homeArrivalReason(ctx, dep, row)} gateUnknown={false} id={reasonId} />}
+            live={row} reason={homeArrivalReason(ctx, dep, row)} gateUnknown={false} id={reasonId} quietPrediction />}
           <div className="routes-row-foot">
             <button type="button" className="routes-lock" onClick={() => onDeparture(dep, leg)}>{t.lockBus}<ArrowRight /></button>
           </div>
@@ -1769,7 +1777,6 @@ function SettingsScreen({ t, settings, setSettings, onGuide, onAbout }: {
       <section aria-labelledby="first-ride-title">
         <h2 id="first-ride-title">{t.dash.firstRide}</h2>
         <p><button className="ghost" onClick={onGuide}>{t.guideOpen}</button></p>
-        <GuidanceBanner t={t} onOpen={onGuide} />
         <TourGuide t={t} lang={settings.lang} />
       </section>
       <button type="button" className="tab-row" onClick={onAbout}><span>{t.aboutSources}</span><ArrowRight /></button>
@@ -1779,7 +1786,7 @@ function SettingsScreen({ t, settings, setSettings, onGuide, onAbout }: {
 
 function SourceFooter({ t, demo, onAbout }: { t: Strings; demo?: boolean; onAbout: () => void }) {
   return <footer className="foot">
-    {demo ? t.footerDemo : t.footerData}{' · '}
+    <span>{demo ? t.footerDemo : t.footerData}</span>{' '}
     <button type="button" className="link" onClick={onAbout}>{t.aboutSources} <span aria-hidden="true">›</span></button>
   </footer>;
 }

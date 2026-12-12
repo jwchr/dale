@@ -21,3 +21,13 @@ export function nextExpressTime(at: number, now: number, tz: string, lang: Lang)
   }).format(at);
   return `${day}, ${time}`;
 }
+
+/** Countdown tile for a bus on another day: "Tomorrow" or a short weekday instead of "2880 min".
+ * Buses under two hours away keep their minutes, so an overnight bus at 12:30 AM still counts down. */
+export function farDayLabel(at: number, now: number, tz: string, lang: Lang): string | undefined {
+  if (at - now < 120 * 60_000) return undefined;
+  const today = localYmd(now, tz), date = localYmd(at, tz);
+  if (date === today) return undefined;
+  if (date === addDays(today, 1)) return strings[lang].tomorrow;
+  return new Intl.DateTimeFormat(lang === 'es' ? 'es' : 'en-US', { timeZone: tz, weekday: 'short' }).format(at);
+}

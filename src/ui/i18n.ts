@@ -209,7 +209,7 @@ const en = {
   version: (v: string, commit: string, when: string) => `Dale ${v} (${commit}) · app updated ${when}`,
   about: 'About this version',
   versionLabel: 'Version and when this app was updated:',
-  licenses: 'Open-source software and map data licences',
+  licenses: 'Open-source software and map data licenses',
   // NJ Transit developer data terms: say the data was obtained from NJ Transit and is redistributed
   // from Dale's own server, and that it may not be real time. Shown with every dataset that is not the demo.
   dataObtained: "Schedule data obtained from NJ Transit and redistributed from Dale's own server, not an NJ Transit server.",

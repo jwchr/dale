@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { nextExpressTime } from '../../src/ui/nextExpressTime';
+import { farDayLabel, nextExpressTime } from '../../src/ui/nextExpressTime';
 
 const tz = 'America/New_York';
 const now = Date.parse('2026-12-12T08:00:00-05:00');
@@ -27,5 +27,18 @@ describe('next express time', () => {
     const late = Date.parse('2026-12-31T23:50:00-05:00');
     const next = Date.parse('2027-01-01T00:10:00-05:00');
     expect(nextExpressTime(next, late, tz, 'es')).toBe('Mañana 12:10 a. m.');
+  });
+});
+
+describe('far-day countdown tile', () => {
+  const late = Date.parse('2026-12-12T23:00:00-05:00');
+  it.each([
+    ['overnight bus within two hours keeps minutes', late, '2026-12-13T00:30:00-05:00', undefined, undefined],
+    ['same-day bus keeps minutes', now, '2026-12-12T20:00:00-05:00', undefined, undefined],
+    ['next-day bus says tomorrow', now, '2026-12-13T06:00:00-05:00', 'Tomorrow', 'Mañana'],
+    ['two days away shows the weekday', now, '2026-12-14T04:50:00-05:00', 'Mon', 'lun'],
+  ])('%s', (_name, from, at, en, es) => {
+    expect(farDayLabel(Date.parse(at), from, tz, 'en')).toBe(en);
+    expect(farDayLabel(Date.parse(at), from, tz, 'es')).toBe(es);
   });
 });

@@ -104,7 +104,7 @@ test('home actions and the Household walkthrough remain available', async ({ pag
   const card = page.getByRole('article').first();
   for (const name of ['Leave by', 'Other buses there', 'See bus stop sign']) await expect(card.getByRole('button', { name: new RegExp(name) })).toBeVisible();
   await page.getByRole('navigation').getByRole('button', { name: 'Household', exact: true }).click();
-  await page.getByRole('button', { name: /A little guidance/ }).click();
+  await page.getByRole('button', { name: 'First time riding? How it works', exact: true }).click();
   await expect(page.locator('.guide h1')).toHaveText('Your first ride');
   await page.getByRole('navigation').getByRole('button', { name: 'Dashboard', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Train' })).toBeVisible();
