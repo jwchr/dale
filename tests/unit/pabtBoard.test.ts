@@ -98,5 +98,8 @@ describe('stillUpcoming (Neon Dec12 c P1, CodeRabbit major)', () => {
     expect(stillUpcoming(row(20, { kind: 'boarding' }), now, old)).toBe(false);
     expect(stillUpcoming(row(20, { kind: 'in', minutes: 3 }), now, old)).toBe(false);
     expect(stillUpcoming(row(20, { kind: 'in', minutes: 6 }), now, old)).toBe(true);
+    // A bus scheduled in the future always stays, whatever an old board's relative status says (Neon Dec12 g).
+    expect(stillUpcoming(row(-10, { kind: 'in', minutes: 1 }), now, now - 30 * 60_000)).toBe(true);
+    expect(stillUpcoming(row(-10, { kind: 'boarding' }), now, now - 30 * 60_000)).toBe(true);
   });
 });

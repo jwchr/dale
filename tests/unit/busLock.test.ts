@@ -39,6 +39,17 @@ it('keeps the exact last fix through a Dale outage until the ordinary age limit'
   expect(expired.departure).toBe(tracked.departure);
 });
 
+it('a confirmed NJ Transit gap stays lost when a later check cannot reach Dale (Neon Dec12 g)', () => {
+  const tracked = position(make(), obs());
+  const missing = reduceBusSession(tracked, { type: 'feed_status', state: 'missing', tripInstanceId: dep.tripInstanceId, now: START + 30_000 });
+  expect(missing.lock.status).toBe('stale');
+  expect(gpsLost(missing, START + 30_000)).toBe(true);
+  const unreachable = reduceBusSession(missing, { type: 'feed_status', state: 'unreachable', tripInstanceId: dep.tripInstanceId, now: START + 60_000 });
+  expect(unreachable.lock.status).toBe('stale');
+  expect(unreachable.lock.vehicleId).toBe(tracked.lock.vehicleId);
+  expect(gpsLost(unreachable, START + 60_000)).toBe(true);
+});
+
 describe('Bus Lock waiting evidence', () => {
   it('keeps the exact scheduled instance and boarding stop, distinct from the next day', () => {
     const s = make();
