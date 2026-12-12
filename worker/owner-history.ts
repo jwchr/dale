@@ -1,3 +1,6 @@
+import { sha256BytesHex } from './archive-digest';
+import { archiveUsage, debitArchiveUsage } from './archive-ledger';
+import { gunzipCapped } from './bounded-body';
 import type { HistoryStorage } from './history-journal';
 import { onCorridorLine } from '../src/domain/corridor';
 import { MAX_BATCH_BYTES } from './history-journal';
@@ -58,13 +61,13 @@ export class OwnerHistory {
   reserve(a: number, b: number, now: number, spare: (units: number, now: number) => boolean) {
     // Check the shared R2 cap before charging writes; an absent ledger fails closed in read().
     // This synchronous check and reservation cannot interleave with another request. No R2 I/O before reservation.
-    const row = this.storage.sql.exec('SELECT COALESCE(SUM(class_a),0) AS a,COALESCE(SUM(class_b),0) AS b FROM dale_archive_days WHERE day>=?', day(now - 33 * 86400_000)).toArray()[0]!;
+    const row = archiveUsage(this.storage.sql, now);
     // Only the class this read charges is checked, against the shared full cap: raw saving alone passes half
     // the 33-day Class A cap in about a month, which would otherwise lock the owner out (Neon DEEP Nov 26, B1-4).
-    if ((a > 0 && Number(row.a) + a > A_LIMIT) || (b > 0 && Number(row.b) + b > B_LIMIT)) return false;
+    if ((a > 0 && row.a + a > A_LIMIT) || (b > 0 && row.b + b > B_LIMIT)) return false;
     if (!spare(2, now)) return false;
     return this.storage.transactionSync(() => {
-      this.storage.sql.exec('INSERT INTO dale_archive_days(day,class_a,class_b) VALUES(?,?,?) ON CONFLICT(day) DO UPDATE SET class_a=class_a+excluded.class_a,class_b=class_b+excluded.class_b', day(now), a, b);
+      debitArchiveUsage(this.storage.sql, now, a, b);
       return true;
     });
   }
@@ -95,13 +98,8 @@ export class OwnerHistory {
           if (obj.size > MAX_BATCH_BYTES) throw Error('size');
           const bytes = await obj.arrayBuffer();
           if (bytes.byteLength !== obj.size) throw Error('size');
-          const reader = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')).getReader();
-          const chunks: Uint8Array[] = []; let size = 0;
-          try {
-            for (;;) { const part = await reader.read(); if (part.done) break; size += part.value.byteLength; if (size > MAX_BATCH_BYTES) throw Error('size'); chunks.push(part.value); }
-          } finally { await reader.cancel().catch(() => {}); }
-          const raw = new Uint8Array(size); let offset = 0; for (const chunk of chunks) { raw.set(chunk, offset); offset += chunk.byteLength; }
-          const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', raw))].map(n => n.toString(16).padStart(2, '0')).join('');
+          const raw = await gunzipCapped(bytes, MAX_BATCH_BYTES);
+          const digest = await sha256BytesHex(raw);
           if (digest !== KEY.exec(query.key)![3]) throw Error('checksum');
           return json({ v: 1, batch: corridorHistory(JSON.parse(new TextDecoder().decode(raw))) });
         })(), new Promise<never>((_, reject) => { timer = setTimeout(() => reject(Error('timeout')), 5000); })]);

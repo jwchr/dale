@@ -28,14 +28,17 @@ it('returns the exact schedule body SHA-256 and hashes it once for concurrent an
   expect(schedule.status).toBe(200);
   const bytes = Buffer.from(await schedule.arrayBuffer());
   expect(bytes.toString('utf8')).toBe(JSON.stringify(dataset));
-  expect(digest).not.toHaveBeenCalled();
+  // The schedule's ETag is that same hash (worker speed #9), so the first schedule answer hashes once and later checks reuse it.
+  expect(schedule.headers.get('etag')).toBe(`"${createHash('sha256').update(bytes).digest('hex')}"`);
+  expect(schedule.headers.get('cache-control')).toBe('public, no-cache');
+  expect(digest).toHaveBeenCalledTimes(1);
 
   const checked = await Promise.all([get('schedule-version'), get('schedule-version')]);
   checked.push(await get('schedule-version'));
   for (const response of checked) {
     expect(response.status).toBe(200);
     expect(response.headers.get('content-type')).toBe('application/json');
-    for (const header of ['access-control-allow-origin', 'vary', 'cache-control']) {
+    for (const header of ['access-control-allow-origin', 'vary']) {
       expect(response.headers.get(header)).toBe(schedule.headers.get(header));
     }
     expect(response.headers.get('cache-control')).toBe('no-store');

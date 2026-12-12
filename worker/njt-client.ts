@@ -1,3 +1,4 @@
+import { BodyTooLarge, readCapped } from './bounded-body.ts';
 // Used by the private Worker and its deployment-time static-feed builder. Fixed official host only.
 export type NjtEndpoint = 'authenticateUser' | 'getToken' | 'getGTFS' | 'getVehiclePositions' | 'getTripUpdates' | 'getAlerts' | 'getBusDV';
 export const RAW_RESPONSE_MAX_BYTES = 32 * 1024 * 1024;
@@ -24,18 +25,10 @@ export async function njtRequest(endpoint: NjtEndpoint, fields: Record<string, s
     if (response.status >= 300 && response.status < 400) throw new NjtError('redirect-refused');
     if (!response.ok) throw new NjtError(response.status === 401 || response.status === 403 ? 'access-denied' : response.status === 429 ? 'rate-limited' : 'http-error');
     if (!response.body) throw new NjtError('empty-response');
-    const reader = response.body.getReader(), chunks: Uint8Array[] = [];
-    let size = 0;
-    try {
-      while (true) {
-        const { done, value } = await reader.read(); if (done) break;
-        size += value.byteLength;
-        if (size > maxBytes) { void reader.cancel().catch(() => {}); throw new NjtError('response-too-large'); }
-        chunks.push(value);
-      }
-    } finally { reader.releaseLock(); }
-    const bytes = new Uint8Array(size); let at = 0;
-    for (const chunk of chunks) { bytes.set(chunk, at); at += chunk.byteLength; }
+    const bytes = await readCapped(response.body, maxBytes).catch(error => {
+      if (error instanceof BodyTooLarge) throw new NjtError('response-too-large');
+      throw error;
+    });
     return bytes;
   } catch (error) {
     if (error instanceof NjtError) throw error;

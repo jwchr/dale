@@ -222,3 +222,36 @@ describe('BUSDV2 transport', () => {
     await expect(njtRequest('getBusDV', {}, 1000_000, (async () => new Response(new Uint8Array(256 * 1024 + 1))) as typeof fetch, 100, 'bus-dv')).rejects.toMatchObject({ code: 'response-too-large' });
   });
 });
+
+it('reuses the PABT route index when answering and reporting gate health', async () => {
+  const ds = fourRoutes();
+  let reads = 0;
+  const count = (array: Dataset['patterns']) => new Proxy(array, {
+    get(target, property, receiver) { if (property === 'filter') reads++; return Reflect.get(target, property, receiver); },
+  });
+  ds.patterns = count(ds.patterns);
+  const h = harness({ ds });
+  expect((await h.read()).routes.map((route: { route: string }) => route.route)).toEqual(['163', '164', '165', '165T']);
+  const before = reads;
+  await h.read();
+  await h.object.fetch(h.request('/v1/collection'));
+  expect(reads).toBe(before);
+});
+
+it('does not recheck a future alarm on a paced request and rearms after dispatch', async () => {
+  const h = harness();
+  const req = h.request('/v1/live?trip=synthetic&date=20261104');
+  await h.object.fetch(req);
+  let checks = 0;
+  const getAlarm = h.ctx.storage.getAlarm;
+  h.ctx.storage.getAlarm = () => { checks++; return getAlarm(); };
+  await h.object.fetch(req);
+  await h.object.fetch(req);
+  expect(checks).toBe(0);
+  const due = (await getAlarm())!;
+  h.setTime(due);
+  await h.ctx.storage.deleteAlarm();
+  await h.object.alarm();
+  expect(checks).toBeGreaterThan(0);
+  expect(await getAlarm()).toBeGreaterThan(due);
+});

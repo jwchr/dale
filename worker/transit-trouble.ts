@@ -1,3 +1,4 @@
+import { archiveUsage, debitArchiveUsage } from './archive-ledger';
 import { CLOCK_SKEW_MS } from './normalize';
 import type { Dataset } from '../src/domain/types';
 import { GHOST_AFTER_MS, GHOST_BEFORE_MS, appendGhostRuns, ghostFixRecorder, ghostSchedule, makeGhostRollup, matchGhostBoards, reconcileGhostBoardGps,
@@ -19,6 +20,7 @@ export const TROUBLE_LIMITS = { steps: 128, writes: 2048, a: 256, b: 10_000, dat
 const MINUTE = 60_000, PREROLL = 5 * MINUTE, COLD_PREROLL = 45 * MINUTE, DAILY_START = 15 * MINUTE, KEEP_WRITES = 2500;
 // Up to eight private steps per UTC day, counted separately from public replay.
 const GHOST_ARCHIVE_STEPS = 8;
+const DAY_REPAIR_LIMIT = 2;
 // 250,001 UTF-16 code units encode to at most 750,003 bytes.
 const PART = 250_000;
 const READS = 2 * BATCHES_PER_STEP + 2;
@@ -28,8 +30,11 @@ const boardDigest = async (rows: ReturnType<GhostBoardStore['sightings']>) =>
 const nextUtcDay = (utc: string) => utcDate(Date.parse(utc + 'T00:00:00Z') + DAY_MS);
 const max = (a: number | null, b: number | null) => a === null ? b : b === null ? a : Math.max(a, b);
 const REASONS = ['waiting', 'paused', 'archive-pending', 'archive-retry', 'context-limit', 'step-limit', 'sql-budget',
-  'r2-budget', 'storage-limit', 'storage-unavailable', 'rollup-archive-retry', 'ready'] as const;
+  'r2-budget', 'storage-limit', 'storage-unavailable', 'step-failed', 'reducer-error', 'scratch-invalid', 'control-invalid', 'summary-invalid', 'rollup-archive-retry', 'ready'] as const;
 type Reason = typeof REASONS[number];
+class StepFailure extends Error {
+  constructor(readonly reason: Reason) { super(reason); }
+}
 interface Job {
   date: string; repairing: boolean; partition: string; after?: string; finished?: boolean;
   backlog: boolean; failures: number; retryAt?: number; awaitingArchive?: boolean;
@@ -145,7 +150,9 @@ export function readTrouble(storage: HistoryStorage | undefined): Response {
 
 function readScratch<T>(storage: HistoryStorage, kind: string): T | undefined {
   const rows = storage.sql.exec('SELECT body FROM dale_trouble_scratch WHERE method=? AND kind=? ORDER BY part', METHOD_VERSION, kind).toArray();
-  return rows.length ? JSON.parse(rows.map(row => String(row.body)).join('')) as T : undefined;
+  if (!rows.length) return;
+  try { return JSON.parse(rows.map(row => String(row.body)).join('')) as T; }
+  catch { throw new StepFailure('scratch-invalid'); }
 }
 
 function ghostRunsCheckpoint(storage: HistoryStorage): GhostRunsCheckpoint | undefined {
@@ -169,7 +176,9 @@ export function readGhostRuns(storage: HistoryStorage) {
 
 function readControl(storage: HistoryStorage): Control | undefined {
   const row = storage.sql.exec('SELECT body FROM dale_trouble_control WHERE method=?', METHOD_VERSION).toArray()[0];
-  return row ? JSON.parse(String(row.body)) as Control : undefined;
+  if (!row) return;
+  try { return JSON.parse(String(row.body)) as Control; }
+  catch { throw new StepFailure('control-invalid'); }
 }
 
 export function readGhostSkippedDays(storage: HistoryStorage) {
@@ -189,6 +198,9 @@ export class TransitTrouble {
   private ghostRetryReason?: Reason;
   private reason?: Reason;
   private initialized = false;
+  private stepFailures = 0;
+  // Health sees only committed control state, and a write invalidates it even if its transaction rolls back.
+  private healthControl?: { state: Control | undefined };
 
   constructor(private readonly storage: HistoryStorage, private readonly journal: HistoryJournal, reader: ArchiveReader, private readonly ghost?: GhostJobInputs) {
     this.archive = new TroubleArchive(reader);
@@ -197,10 +209,13 @@ export class TransitTrouble {
   async step(now: number, timeLeft: number) {
     if (this.pending || now < this.retryAt || timeLeft < 250) return;
     this.pending = true;
-    try { await this.run(now, Math.min(STEP_MS, timeLeft)); }
-    catch {
-      this.reason = 'storage-unavailable';
-      this.retryAt = now + MINUTE;
+    if (this.stepFailures) { this.reason = undefined; this.healthControl = undefined; }
+    try {
+      await this.run(now, Math.min(STEP_MS, timeLeft));
+      this.stepFailures = 0;
+    } catch (error) {
+      this.reason = error instanceof StepFailure || error instanceof ArchiveFailure ? error.reason : 'step-failed';
+      this.retryAt = now + Math.min(60 * MINUTE, MINUTE * 2 ** Math.min(this.stepFailures++, 6));
     } finally { this.pending = false; }
   }
 
@@ -209,6 +224,7 @@ export class TransitTrouble {
   }
 
   private save(state: Control) {
+    this.healthControl = undefined;
     this.storage.sql.exec('INSERT INTO dale_trouble_control(method,body) VALUES(?,?) ON CONFLICT(method) DO UPDATE SET body=excluded.body',
       METHOD_VERSION, JSON.stringify(state));
   }
@@ -228,11 +244,14 @@ export class TransitTrouble {
       this.storage.transactionSync(() => {
         this.storage.sql.exec('CREATE TABLE IF NOT EXISTS dale_trouble_control (method INTEGER PRIMARY KEY, body TEXT NOT NULL)');
         this.storage.sql.exec('CREATE TABLE IF NOT EXISTS dale_trouble_scratch (method INTEGER, kind TEXT, part INTEGER, body TEXT NOT NULL, PRIMARY KEY(method,kind,part)) WITHOUT ROWID');
-        this.storage.sql.exec('CREATE TABLE IF NOT EXISTS dale_trouble_days (method INTEGER, day TEXT, body TEXT NOT NULL, bytes INTEGER NOT NULL, peak INTEGER, worst INTEGER, repair_at INTEGER, PRIMARY KEY(method,day)) WITHOUT ROWID');
+        this.storage.sql.exec('CREATE TABLE IF NOT EXISTS dale_trouble_days (method INTEGER, day TEXT, body TEXT NOT NULL, bytes INTEGER NOT NULL, peak INTEGER, worst INTEGER, repair_at INTEGER, repairs INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(method,day)) WITHOUT ROWID');
         this.storage.sql.exec('CREATE INDEX IF NOT EXISTS dale_trouble_repairs ON dale_trouble_days(method,repair_at,day) WHERE repair_at IS NOT NULL');
         this.storage.sql.exec('CREATE TABLE IF NOT EXISTS dale_trouble_summary (method INTEGER PRIMARY KEY, body TEXT NOT NULL)');
         this.save({ ...newControl(utc, firstDate), writes: schemaWrites });
       });
+    } else if (!this.storage.sql.exec('PRAGMA table_info(dale_trouble_days)').toArray().some(row => row.name === 'repairs')) {
+      if (!this.journal.reserveSpareWrites(4, now, KEEP_WRITES)) return this.pause('sql-budget', now);
+      this.storage.sql.exec('ALTER TABLE dale_trouble_days ADD COLUMN repairs INTEGER NOT NULL DEFAULT 0');
     }
     this.initialized = true;
     return true;
@@ -251,17 +270,15 @@ export class TransitTrouble {
       return this.pause('sql-budget', now, nextUtc(now));
     if (state.a + a + ha > TROUBLE_LIMITS.a || state.b + b + hb > TROUBLE_LIMITS.b) return this.pause('r2-budget', now, nextUtc(now));
     if (a || b) {
-      const row = this.storage.sql.exec('SELECT COALESCE(SUM(class_a),0) AS a,COALESCE(SUM(class_b),0) AS b FROM dale_archive_days WHERE day>=?',
-        utcDate(now - 33 * DAY_MS)).toArray()[0]!;
+      const row = archiveUsage(this.storage.sql, now);
       // Optional replay leaves the entire corridor reserve available for preserving originals.
-      if (Number(row.a) + a + ha > A_LIMIT - CORRIDOR_RESERVE.a || Number(row.b) + b + hb > B_LIMIT - CORRIDOR_RESERVE.b)
+      if (row.a + a + ha > A_LIMIT - CORRIDOR_RESERVE.a || row.b + b + hb > B_LIMIT - CORRIDOR_RESERVE.b)
         return this.pause('r2-budget', now, nextUtc(now));
     }
     if (!this.journal.reserveSpareWrites(writes, now, KEEP_WRITES)) return this.pause('sql-budget', now);
     return this.storage.transactionSync(() => {
       if (archiveBytes && !this.ghost?.archive.reserveDerivedBytes(archiveBytes)) return this.pause('r2-budget', now, nextUtc(now));
-      if (a || b) this.storage.sql.exec('INSERT INTO dale_archive_days(day,class_a,class_b) VALUES(?,?,?) ON CONFLICT(day) DO UPDATE SET class_a=class_a+excluded.class_a,class_b=class_b+excluded.class_b',
-        utc, a, b);
+      if (a || b) debitArchiveUsage(this.storage.sql, now, a, b);
       state.writes += writes; state.a += a; state.b += b;
       if (ghostStep) state.ghostSteps = (state.ghostSteps ?? 0) + steps;
       else state.steps += steps;
@@ -340,7 +357,8 @@ export class TransitTrouble {
       const current = await probe(window);
       if (current === null) return skip();
       const nextDate = addDays(date, 1), previousDate = addDays(date, -1);
-      const next = await probe(dayWindow(nextDate)), previous = await probe(dayWindow(previousDate));
+      // Each call has its own page counters. The reservation above already covers all three dates.
+      const [next, previous] = await Promise.all([probe(dayWindow(nextDate)), probe(dayWindow(previousDate))]);
       // An overnight batch that explicitly names this service date can pin a day without daytime receipts.
       let dated = current ?? (next && referencesServiceDate(next.batch, date) ? next : undefined);
       let overnightIncomplete = false;
@@ -438,8 +456,8 @@ export class TransitTrouble {
         if (this.ghostRetryReason === 'rollup-archive-retry') return;
       }
       const repair = state.nextDate > due && state.lastRepairOn !== today
-        ? this.storage.sql.exec('SELECT day FROM dale_trouble_days WHERE method=? AND repair_at<=? ORDER BY repair_at,day LIMIT 1',
-          METHOD_VERSION, now).toArray()[0]?.day : undefined;
+        ? this.storage.sql.exec('SELECT day FROM dale_trouble_days WHERE method=? AND repair_at<=? AND repairs<? ORDER BY repair_at,day LIMIT 1',
+          METHOD_VERSION, now, DAY_REPAIR_LIMIT).toArray()[0]?.day : undefined;
       const date = state.nextDate <= due ? state.nextDate : typeof repair === 'string' ? repair.replaceAll('-', '') : undefined;
       if (!date) { this.retryAt = now + MINUTE; return; }
       const repairing = typeof repair === 'string', preroll = replayPreroll(repairing || state.carryDate !== addDays(date, -1));
@@ -561,7 +579,8 @@ export class TransitTrouble {
         const value = await page.read(row);
         if (work.ghost && !next.ghostSkip && wrongGhostContext(job, value?.batch, row.attempt, window, !!value?.context))
           next.ghostSkip = 'schedule-context-unavailable';
-        foldPoll(work, window, row.attempt, value?.batch, value?.context, ghost);
+        try { foldPoll(work, window, row.attempt, value?.batch, value?.context, ghost); }
+        catch { throw new StepFailure('reducer-error'); }
         next.after = row.after;
         processed++;
       }
@@ -882,8 +901,8 @@ export class TransitTrouble {
     const body = JSON.stringify(report), size = bytes(body);
     const previousRow = this.storage.sql.exec('SELECT body FROM dale_trouble_summary WHERE method=?', METHOD_VERSION).toArray()[0];
     const previous = parseTroubleSummary(previousRow?.body);
-    if (previousRow && !previous) throw new Error('trouble-summary-invalid');
-    const old = this.storage.sql.exec('SELECT body,bytes FROM dale_trouble_days WHERE method=? AND day=?', METHOD_VERSION, report.date).toArray()[0];
+    if (previousRow && !previous) throw new StepFailure('summary-invalid');
+    const old = this.storage.sql.exec('SELECT body,bytes,repairs FROM dale_trouble_days WHERE method=? AND day=?', METHOD_VERSION, report.date).toArray()[0];
     const replaced = old && JSON.parse(String(old.body)) as DayReport;
     let carry = job.repairing ? '' : JSON.stringify(Object.fromEntries(Object.entries(work.stops)
       .filter(([, stop]) => stop.at >= window.end - 2 * DAY_MS)));
@@ -926,15 +945,16 @@ export class TransitTrouble {
     try {
       this.storage.transactionSync(() => {
         // Retry incomplete input in later jobs. At most one repair starts per Eastern date, behind new dates.
-        const repairAt = job.backlog || report.coverage.status !== 'complete' ? now + DAY_MS : null;
-        this.storage.sql.exec('INSERT INTO dale_trouble_days(method,day,body,bytes,peak,worst,repair_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(method,day) DO UPDATE SET body=excluded.body,bytes=excluded.bytes,peak=excluded.peak,worst=excluded.worst,repair_at=excluded.repair_at',
-          METHOD_VERSION, report.date, body, size, report.peak, report.worstDelayMs, repairAt);
+        const repairs = Number(old?.repairs ?? 0) + (job.repairing ? 1 : 0);
+        const repairAt = repairs < DAY_REPAIR_LIMIT && (job.backlog || report.coverage.status !== 'complete') ? now + DAY_MS : null;
+        this.storage.sql.exec('INSERT INTO dale_trouble_days(method,day,body,bytes,peak,worst,repair_at,repairs) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(method,day) DO UPDATE SET body=excluded.body,bytes=excluded.bytes,peak=excluded.peak,worst=excluded.worst,repair_at=excluded.repair_at,repairs=excluded.repairs',
+          METHOD_VERSION, report.date, body, size, report.peak, report.worstDelayMs, repairAt, repairs);
         // A repair that changed this day can move a stop's first sighting across midnight, so the
         // following day is replayed too, even if it looked complete (Codex review on #380). The chain
         // stops at the first repair that changes nothing.
         if (job.repairing && old && String(old.body) !== body) {
-          this.storage.sql.exec('UPDATE dale_trouble_days SET repair_at=COALESCE(repair_at,?) WHERE method=? AND day=?',
-            now + DAY_MS, METHOD_VERSION, isoDate(addDays(job.date, 1)));
+          this.storage.sql.exec('UPDATE dale_trouble_days SET repair_at=COALESCE(repair_at,?) WHERE method=? AND day=? AND repairs<?',
+            now + DAY_MS, METHOD_VERSION, isoDate(addDays(job.date, 1)), DAY_REPAIR_LIMIT);
         }
         let peak = max(previous?.running.peak ?? null, report.peak);
         let worstDelayMs = max(previous?.running.worstDelayMs ?? null, report.worstDelayMs);
@@ -983,7 +1003,7 @@ export class TransitTrouble {
 
   health(now: number) {
     try {
-      const state = this.initialized || this.schemaExists() ? this.read() : undefined;
+      const { state } = this.healthControl ??= { state: this.initialized || this.schemaExists() ? this.read() : undefined };
       const fallback = state?.reason ?? 'waiting';
       const reason = this.reason ?? (REASONS.includes(fallback) ? fallback : 'storage-unavailable');
       const sameDay = state?.day === utcDate(now);
@@ -1001,6 +1021,9 @@ export class TransitTrouble {
         } : null,
         budget: { steps: sameDay ? count(state?.steps) : 0, sqlWritesReserved: sameDay ? count(state?.writes) : 0,
           classAReserved: sameDay ? count(state?.a) : 0, classBReserved: sameDay ? count(state?.b) : 0 } };
-    } catch { return emptyHealth('storage-unavailable'); }
+    } catch (error) {
+      return { ...emptyHealth(this.reason ?? (error instanceof StepFailure ? error.reason : 'storage-unavailable')),
+        ...(this.retryAt ? { retryAt: this.retryAt } : {}) };
+    }
   }
 }

@@ -1,3 +1,4 @@
+import { BodyTooLarge, readCapped } from './bounded-body';
 // Live train departures from NJ Transit RailData (#80). Fixed official host, five fixed stations, one shared token.
 // Field names and types follow the production schema (raildata.njtransit.com/swagger/RailData/swagger.json):
 // the scalar fields Dale reads are nullable strings; ITEMS, STATIONMSGS, CAPACITY and STOPS are nullable arrays. The date layout and the New York time zone are not stated there; they follow
@@ -146,18 +147,11 @@ async function railFetch(method: string, fields: Record<string, string>, fetchIm
     if (response.status === 429) { void response.body?.cancel().catch(() => {}); throw new RailError('rate-limited'); }
     const statusFailure: RailFailure | undefined = response.ok ? undefined : 'http-error';
     if (!response.body) throw new RailError(statusFailure ?? 'unexpected-response', raw && !statusFailure);
-    const reader = response.body.getReader(), chunks: Uint8Array[] = [];
-    let size = 0;
-    try {
-      while (true) {
-        const { done, value } = await reader.read(); if (done) break;
-        size += value.byteLength;
-        if (size > maxBytes) { void reader.cancel().catch(() => {}); throw new RailError('response-too-large'); }
-        chunks.push(value);
-      }
-    } finally { reader.releaseLock(); }
-    const bytes = new Uint8Array(size); let at = 0;
-    for (const chunk of chunks) { bytes.set(chunk, at); at += chunk.byteLength; }
+    const bytes = await readCapped(response.body, maxBytes).catch(error => {
+      if (error instanceof BodyTooLarge) throw new RailError('response-too-large');
+      throw error;
+    });
+    const size = bytes.byteLength;
     let value: unknown;
     if (raw) {
       // Archive mode keeps the exact bytes and only reads small bodies, where NJ Transit's error answers fit:

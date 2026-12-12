@@ -221,3 +221,43 @@ describe('Port Authority gate page', () => {
     expect(await answer.json()).toMatchObject({ savedAt: null, ageSeconds: null, boardRows: null, rows: [] });
   });
 });
+
+it('reuses Worker schedule indexes and preserves the shared validator rules', async () => {
+  const { departureIndex, readWorkerDepartures } = await import('../../worker/departures');
+  const schedule = structuredClone(ds);
+  let mapCalls = 0;
+  const original = schedule.trips.map;
+  schedule.trips.map = function (handler, thisArg) {
+    mapCalls++;
+    return original.call(this, handler, thisArg) as never;
+  };
+  const variants = [[q], [], [q, q], [{ ...q, toStopIndex: 1 }], [{ ...q, serviceDate: '20261107' }], [{ ...q, tripId: 'bad' }]];
+  const raw = variants.map(value => JSON.stringify(value));
+  const result = (check: typeof readDepartureRequests, input: string) => {
+    try { return check(schedule, input); } catch { return 'invalid'; }
+  };
+  const expected = raw.map(value => result(readDepartureRequests, value));
+  mapCalls = 0;
+  expect(raw.map(value => result(readWorkerDepartures, value))).toEqual(expected);
+  expect(departureIndex(schedule)).toBe(departureIndex(schedule));
+  expect(mapCalls).toBe(1);
+});
+
+it('revalidates the public main schedule by representation ETag, including weak requests', async () => {
+  const request = (tag?: string) => new Request('https://worker.invalid/v1/schedule', {
+    headers: { origin: 'https://jwchr.github.io', ...(tag && { 'if-none-match': tag }) },
+  });
+  const router = createRouter(ds), env = { NJT_API_USERNAME: '', NJT_API_PASSWORD: '', FEED: null as never };
+  const first = await router.fetch(request(), env);
+  const tag = first.headers.get('etag');
+  expect(first.status).toBe(200);
+  expect(first.headers.get('cache-control')).toBe('public, no-cache');
+  expect(tag).toMatch(/^"[a-f\d]{64}"$/);
+  expect(await first.json()).toEqual(ds);
+  const unchanged = await router.fetch(request('"unrelated", W/' + tag), env);
+  expect(unchanged.status).toBe(304);
+  expect(unchanged.headers.get('etag')).toBe(tag);
+  expect(unchanged.headers.get('vary')).toBe('Origin');
+  expect(await unchanged.text()).toBe('');
+  expect((await router.fetch(request('"other"'), env)).status).toBe(200);
+});

@@ -39,6 +39,9 @@ export const rowRoute = (row: DvRow): unknown => row.variant ?? row.public_route
 export function boardDvRows(bytes: Uint8Array): DvRow[] | undefined {
   let value: unknown;
   try { value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^\ufeff/, '')); } catch { return undefined; }
+  return parsedBoardDvRows(value);
+}
+export function parsedBoardDvRows(value: unknown): DvRow[] | undefined {
   const rows: DvRow[] = [];
   let found = false;
   for (const board of Array.isArray(value) ? value : [value]) {

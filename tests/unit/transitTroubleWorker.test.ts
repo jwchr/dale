@@ -2,12 +2,14 @@ import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { gzipSync } from 'node:zlib';
 import bindings from 'gtfs-realtime-bindings';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Dataset } from '../../src/domain/types';
 import { A_LIMIT, CORRIDOR_RESERVE, HistoryArchive } from '../../worker/history-archive';
 import { HistoryJournal, historyContextKey, type HistoryStorage } from '../../worker/history-journal';
 import { createFeedClass, createRouter } from '../../worker/service';
 import { readTrouble, TransitTrouble, TROUBLE_LIMITS } from '../../worker/transit-trouble';
+import { TroubleArchive } from '../../worker/transit-trouble-archive';
+import { GhostBoardStore } from '../../worker/ghost-board-store';
 import { dayWindow, utcDate, type TroubleBatch } from '../../worker/transit-trouble-reducer';
 import { parseTroubleSummary, TROUBLE_PATH } from '../../worker/transit-trouble-summary';
 import { batch, date, east, fixture, LOCATION, point, SECRET, service, STOP, TRIP, VEHICLE } from '../helpers/transitTrouble';
@@ -489,4 +491,71 @@ describe('Transit Trouble measured on the existing alarm', () => {
     expect(r2.usage.a).toBe(0);
     expect(h.usage.featureWrites).toBe(0);
   });
+});
+
+it('caps repairs of a permanently incomplete day, including after a cold start', async () => {
+  const h = jobHarness();
+  await finish(h, nextMorning, '2026-12-01');
+  const day = () => h.db.prepare("SELECT repair_at, repairs FROM dale_trouble_days WHERE day='2026-12-01'").get()!;
+  expect(day()).toMatchObject({ repairs: 0, repair_at: expect.any(Number) });
+  const readControl = () => JSON.parse(String(h.db.prepare('SELECT body FROM dale_trouble_control').get()!.body));
+  const writeControl = (state: unknown) => h.db.prepare('UPDATE dale_trouble_control SET body=?').run(JSON.stringify(state));
+  writeControl({ ...readControl(), nextDate: '20261220' });
+  for (const repairs of [1, 2]) {
+    const due = Number(day().repair_at), job = h.startJob();
+    for (let i = 0; i < 10 && day().repairs !== repairs; i++) await job.step(due + i * 60_000, 5000);
+    expect(day().repairs).toBe(repairs);
+  }
+  expect(day().repair_at).toBeNull();
+  const lists = h.r2.usage.a;
+  await h.startJob().step(east('00:30:00', '2026-12-06'), 5000);
+  expect(h.r2.usage.a).toBe(lists);
+});
+
+it('caches health reads until a write and reports an invalid control row with exponential retry', async () => {
+  const h = jobHarness();
+  await finish(h, nextMorning, '2026-12-01');
+  const checks: string[] = [], exec = h.storage.sql.exec;
+  h.storage.sql.exec = (sql, ...args) => { checks.push(sql); return exec(sql, ...args); };
+  const job = h.startJob();
+  expect(job.health(nextMorning).reason).toBe('ready');
+  expect(job.health(nextMorning + 1).reason).toBe('ready');
+  expect(checks.filter(sql => sql.startsWith('SELECT body FROM dale_trouble_control'))).toHaveLength(1);
+  const original = String(h.db.prepare('SELECT body FROM dale_trouble_control').get()!.body);
+  h.db.prepare('UPDATE dale_trouble_control SET body=?').run('{ malformed');
+  const time = nextMorning + 60_000;
+  await job.step(time, 5000);
+  expect(job.health(time)).toMatchObject({ reason: 'control-invalid', retryAt: time + 60_000 });
+  await job.step(time + 60_000, 5000);
+  expect(job.health(time + 60_000)).toMatchObject({ reason: 'control-invalid', retryAt: time + 180_000 });
+  h.db.prepare('UPDATE dale_trouble_control SET body=?').run(original);
+  await job.step(time + 180_000, 5000);
+  expect(job.health(time + 180_000).reason).toBe('ready');
+});
+
+it('starts both neighboring-date archive probes under one existing reservation', async () => {
+  const h = jobHarness(), at = east('12:00:00', '2026-12-02');
+  const archive = new HistoryArchive(h.storage, h.journal, h.r2.bucket);
+  const board = new GhostBoardStore(h.storage, () => true, { since: at, failures: [] });
+  const job = new TransitTrouble(h.storage, h.journal, h.r2.bucket, { ds: h.ds, board, archive, bucket: h.r2.bucket });
+  const queried: number[] = [];
+  let release!: () => void;
+  const hold = new Promise<void>(resolve => { release = resolve; });
+  const probe = vi.spyOn(TroubleArchive.prototype, 'firstContext').mockImplementation(async start => {
+    queried.push(start);
+    if (queried.length > 1) await hold;
+    return undefined;
+  });
+  const run = job.step(at, 5000);
+  try {
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(queried).toEqual(['20261201', '20261202', '20261130'].map(day => dayWindow(day).start));
+    expect(job.health(at)).toMatchObject({ budget: { classAReserved: 12, classBReserved: 12 } });
+  } finally {
+    release();
+    await run;
+    probe.mockRestore();
+  }
 });

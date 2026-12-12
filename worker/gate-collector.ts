@@ -24,9 +24,15 @@ export class GateCollector {
   /** When the unspent credit was reserved. The rolling ceiling forgets a reservation after 24 hours, so old credit is dropped. */
   private creditAt = 0;
   private pending?: Promise<void>;
+  private readonly pabtRoutes: string[];
   constructor(private ds: Dataset, private storage: GateStorage, private env: Credentials & { LIVE_GATES?: string },
     private reserve: (count: number, now: number) => Promise<boolean>, private fetchImpl: typeof fetch, private clock: () => number,
-    private spare: () => boolean = () => true) {}
+    private spare: () => boolean = () => true) {
+    const terminals = new Set(ds.stops.filter(stop => stop.terminal === 'PABT').map(stop => stop.id));
+    const routes = new Map(ds.routes.map(route => [route.id, route.shortName]));
+    this.pabtRoutes = [...new Set(ds.patterns.filter(pattern => pattern.stopIds.some(id => terminals.has(id)))
+      .map(pattern => routes.get(pattern.routeId)).filter((route): route is string => !!route))].sort();
+  }
   async load() {
     const saved = await this.storage.get<GateAuthState>('gates-v1');
     if (saved) this.auth = { token: saved.token, authAt: saved.authAt };
@@ -126,7 +132,7 @@ export class GateCollector {
   answer() {
     if (this.env.LIVE_GATES !== 'enabled') return { v: 1, available: false };
     const now = this.clock(), day = localYmd(now, 'America/New_York');
-    const routes = [...new Set(this.ds.patterns.filter(p => p.stopIds.some(id => this.ds.stops.some(s => s.id === id && s.terminal === 'PABT'))).map(p => this.ds.routes.find(r => r.id === p.routeId)?.shortName).filter((r): r is string => !!r))].sort();
+    const routes = this.pabtRoutes;
     return { v: 1, schemaVersion: 1, feedVersion: this.ds.meta.feedVersion, generatedAt: now,
       routes: routes.map(route => {
         const r = this.routes[route];

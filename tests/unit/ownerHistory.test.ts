@@ -248,9 +248,7 @@ it.each(['list', 'object'] as const)('serves owner archive %s reads while paused
   expect(journal.beginAttempt(NOW)).toBeUndefined();
   expect(journal.reserveSpareWrites(1, NOW)).toBe(false);
   expect([network, alarms]).toEqual([0, 0]);
-  const state = JSON.parse(String(db.prepare('SELECT body FROM dale_history_meta').get()!.body));
-  state.reservedWrites = 1_000_000;
-  db.prepare('UPDATE dale_history_meta SET body=?').run(JSON.stringify(state));
+  db.prepare('UPDATE dale_history_budget SET reserved=?').run(1_000_000);
   expect((await object.fetch(request(secret, q))).status).toBe(503);
   expect(archiveReads).toBe(1);
   expect(db.prepare('SELECT class_a,class_b FROM dale_archive_days').get()).toEqual({ class_a: kind === 'list' ? 1 : 0, class_b: kind === 'object' ? 1 : 0 });

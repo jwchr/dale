@@ -3,7 +3,7 @@ import { isTroubleRoute, type BoardSighting } from './ghost-rollup';
 import { validVehicleId } from '../src/domain/liveBus';
 import { HISTORY_INTERVAL_MS } from './history-journal';
 import { NjtError, type Credentials } from './njt-client';
-import { BOARD_ROWS_MAX, boardDvRows, parseSchedDepTime, rowVariant, type DvRow } from './gates';
+import { BOARD_ROWS_MAX, parsedBoardDvRows, parseSchedDepTime, rowVariant, type DvRow } from './gates';
 import { reserveRequests, type RequestBudget } from './request-budget';
 import type { RawResponse } from './raw-archive';
 import { ARCHIVE_CONNECTIONS, ARCHIVE_START_MS, ARCHIVE_TURN_MS, inPool, looksLikeJson } from './pool';
@@ -99,8 +99,9 @@ const PABT_FIELD_MAX = 80;
 /** Gate rows from a getBusDV board. Odd or missing text becomes "", never a guess; vehicle_id is never kept.
  * A board whose rows all fail to read is undefined, so it never replaces the last good board with nothing. */
 export function pabtGateRows(bytes: Uint8Array): Omit<PabtBoard, 'at'> | undefined {
-  let value: unknown;
-  try { value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^\ufeff/, '')); } catch { return undefined; }
+  return parsedPabtGateRows(parseBytes(bytes));
+}
+function parsedPabtGateRows(value: unknown): Omit<PabtBoard, 'at'> | undefined {
   const boards = Array.isArray(value) ? value : [value], out: PabtGateRow[] = [];
   // Line breaks, tabs and other control characters become one space; accented letters and dashes stay.
   const text = (v: unknown) => {
@@ -169,10 +170,16 @@ const coord = (v: unknown, lo: number, hi: number) => {
   const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : NaN;
   return Number.isFinite(n) && n >= lo && n <= hi ? n : undefined;
 };
-export function vehicleLocationRows(bytes: Uint8Array) {
-  let value: unknown;
-  try { value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^\ufeff/, '')); } catch { return; }
-  if (Array.isArray(value)) return value as unknown[];
+function parseText(text: string | undefined): unknown {
+  if (text === undefined) return;
+  try { return JSON.parse(text.replace(/^\ufeff/, '')); } catch { return; }
+}
+function parseBytes(bytes: Uint8Array): unknown {
+  try { return parseText(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)); } catch { return; }
+}
+export function vehicleLocationRows(bytes: Uint8Array): unknown[] | undefined {
+  const value = parseBytes(bytes);
+  if (Array.isArray(value)) return value;
 }
 export const isVehicleLocationRow = (r: unknown): r is Record<string, unknown> =>
   !!r && typeof r === 'object' && !Array.isArray(r) && ('VehicleLat' in r || 'VehicleLong' in r || 'VehicleDistanceMiles' in r);
@@ -188,8 +195,10 @@ export function locationFix(r: Record<string, unknown>) {
 }
 /** Counts and outward-rounded extents of a getVehicleLocations answer; undefined unless it is a JSON array. */
 export function busDvCoverage(bytes: Uint8Array): Omit<BusDvCoverage, 'at'> | undefined {
-  const value = vehicleLocationRows(bytes);
-  if (!value) return;
+  return parsedCoverage(vehicleLocationRows(bytes));
+}
+function parsedCoverage(value: unknown): Omit<BusDvCoverage, 'at'> | undefined {
+  if (!Array.isArray(value)) return;
   const ids = new Set<string>(), rail = new Set<string>();
   let rows = 0, maxMiles: number | null = null, lat: [number, number] | null = null, lon: [number, number] | null = null;
   for (const r of value) {
@@ -214,8 +223,9 @@ export function busDvCoverage(bytes: Uint8Array): Omit<BusDvCoverage, 'at'> | un
 }
 /** Each record of a getVehicleLocations answer as exact JSON text; undefined unless the answer is a JSON array. */
 export function vehicleRecords(text: string): string[] | undefined {
-  let value: unknown;
-  try { value = JSON.parse(text.replace(/^\ufeff/, '')); } catch { return; }
+  return parsedVehicleRecords(parseText(text));
+}
+function parsedVehicleRecords(value: unknown): string[] | undefined {
   return Array.isArray(value) ? value.map(row => JSON.stringify(row)) : undefined;
 }
 /** Totals for the public status page: counts and reach only, never the private state (it holds the token)
@@ -255,8 +265,9 @@ export function busDvLocationCodes(bytes: Uint8Array): string[] | undefined {
 
 /** Route 165 trips on a getBusDV board. A row missing a field, or with an odd one, is skipped, never guessed. */
 export function busDvTripRefs(bytes: Uint8Array, route = TRIP_STOPS_ROUTE): TripRef[] {
-  let value: unknown;
-  try { value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes).replace(/^\ufeff/, '')); } catch { return []; }
+  return parsedTripRefs(parseBytes(bytes), route);
+}
+function parsedTripRefs(value: unknown, route = TRIP_STOPS_ROUTE): TripRef[] {
   // The swagger answer is one object with a DVTrip list; an array of such objects is read the same way.
   const boards = Array.isArray(value) ? value : [value], refs: TripRef[] = [];
   const field = (v: unknown) => typeof v === 'string' && v.trim() && v.length <= TRIP_FIELD_MAX && /^[\x20-\x7e]+$/.test(v) ? v : undefined;
@@ -275,14 +286,19 @@ export function busDvTripRefs(bytes: Uint8Array, route = TRIP_STOPS_ROUTE): Trip
 }
 
 /** Read only successful getBusDV members of the bundle that is about to be archived. */
-export function busDvBoardSightings(entries: Pick<Entry, 'method' | 'status' | 'stop' | 'receivedAt' | 'text'>[],
+const sightingKey = (row: BoardSighting) => JSON.stringify([row.stop, row.route, row.scheduledAt, row.bus]);
+type BoardEntry = Pick<Entry, 'method' | 'status' | 'stop' | 'receivedAt' | 'text'>;
+export function busDvBoardSightings(entries: BoardEntry[], noteGap?: () => void, sampled?: (stop: string, at: number) => void): BoardSighting[] {
+  return parsedBoardSightings(entries, entry => parseText(entry.text), noteGap, sampled);
+}
+function parsedBoardSightings<T extends BoardEntry>(entries: T[], parsedFor: (entry: T) => unknown,
   noteGap?: () => void, sampled?: (stop: string, at: number) => void): BoardSighting[] {
   const sightings = new Map<string, BoardSighting>();
   for (const entry of entries) {
     if (entry.method !== 'getBusDV' || entry.status !== 'ok') continue;
     if (!entry.stop || entry.stop.length > 128 || !entry.text) { noteGap?.(); continue; }
-    let parsed: unknown;
-    try { parsed = JSON.parse(entry.text.replace(/^\ufeff/, '')); } catch { noteGap?.(); continue; }
+    const parsed = parsedFor(entry);
+    if (parsed === undefined) { noteGap?.(); continue; }
     let count = 0, complete = true;
     const gap = () => { complete = false; noteGap?.(); };
     const boards = Array.isArray(parsed) ? parsed : [parsed];
@@ -308,7 +324,7 @@ export function busDvBoardSightings(entries: Pick<Entry, 'method' | 'status' | '
           const bus = validVehicleId(rawBus) && rawBus !== 'EMPTY' ? rawBus : '';
           // getBusDV supplies the queried terminal code. No dependable GTFS direction is carried by a DVTrip row.
           const sighting: BoardSighting = { stop: entry.stop, route, direction: null, scheduledAt, bus, seenAt: entry.receivedAt };
-          sightings.set(JSON.stringify([entry.stop, route, scheduledAt, bus]), sighting);
+          sightings.set(sightingKey(sighting), sighting);
           if (sightings.size > BOARD_SIGHTINGS_PER_BUNDLE) throw new Error('ghost-board-bundle-limit');
         }
       }
@@ -329,22 +345,32 @@ function preserve(bytes: Uint8Array): Pick<Entry, 'text' | 'base64'> {
   }
 }
 
+function secretPatterns(secrets: Iterable<string>) {
+  const patterns = new Set<string>();
+  for (const secret of secrets) {
+    if (!secret) continue;
+    patterns.add(secret);
+    patterns.add(encodeURIComponent(secret));
+    patterns.add(JSON.stringify(secret).slice(1, -1));
+  }
+  return [...patterns].map(encode);
+}
+function containsPattern(bytes: Uint8Array, patterns: Uint8Array[]) {
+  return patterns.some(needle => {
+    for (let at = bytes.indexOf(needle[0]!); at >= 0 && at + needle.length <= bytes.length; at = bytes.indexOf(needle[0]!, at + 1)) {
+      let i = 1;
+      while (i < needle.length && bytes[at + i] === needle[i]) i++;
+      if (i === needle.length) return true;
+    }
+    return false;
+  });
+}
 export function containsSecret(bytes: Uint8Array, secrets: string[]): boolean {
-  return secrets.filter(Boolean).some(secret => [secret, encodeURIComponent(secret), JSON.stringify(secret).slice(1, -1)]
-    .some(value => {
-      const needle = encode(value);
-      for (let at = bytes.indexOf(needle[0]!); at >= 0 && at + needle.length <= bytes.length; at = bytes.indexOf(needle[0]!, at + 1)) {
-        if (needle.every((n, i) => bytes[at + i] === n)) return true;
-      }
-      return false;
-    }));
+  return containsPattern(bytes, secretPatterns(secrets));
 }
 
 /** Error envelopes are small JSON objects/strings, not legitimate board message objects or arrays. */
-function errorBody(bytes: Uint8Array): BusDvFailureCode | undefined {
-  if (bytes.length > ERROR_MAX_BYTES) return;
-  let value: unknown;
-  try { value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); } catch { return; }
+function errorBody(value: unknown): BusDvFailureCode | undefined {
   if (Array.isArray(value) || value === null) return;
   const row = typeof value === 'object' ? value as Record<string, unknown> : undefined;
   const message = typeof value === 'string' ? value : row
@@ -359,7 +385,7 @@ function errorBody(bytes: Uint8Array): BusDvFailureCode | undefined {
 
 /** Only the official BUSDV2 host and statically enumerated methods can be reached. */
 async function request(method: Method, fields: Record<string, string>, maxBytes: number,
-  fetchImpl: typeof fetch, timeoutMs: number): Promise<Uint8Array<ArrayBuffer>> {
+  fetchImpl: typeof fetch, timeoutMs: number) {
   const ctl = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const operation = async () => {
@@ -396,10 +422,15 @@ async function request(method: Method, fields: Record<string, string>, maxBytes:
     if (!size) throw new BusDvEmptyBody();
     const bytes = new Uint8Array(size); let at = 0;
     for (const chunk of chunks) { bytes.set(chunk, at); at += chunk.byteLength; }
-    const code = errorBody(bytes);
+    const json = looksLikeJson(bytes);
+    if (!json && size > ERROR_MAX_BYTES) throw new NjtError('invalid-response');
+    const preserveEntry = json && (method === 'getVehicleLocations' || method === 'getBusDV');
+    const original = preserveEntry ? preserve(bytes) : undefined;
+    const parsed = original && parseText(original.text);
+    const code = size <= ERROR_MAX_BYTES ? errorBody(original ? parsed : parseBytes(bytes)) : undefined;
     if (code) throw new NjtError(code);
-    if (!looksLikeJson(bytes)) throw new NjtError('invalid-response');
-    return bytes;
+    if (!json) throw new NjtError('invalid-response');
+    return { bytes, original, parsed };
   };
   try {
     // The race also bounds injected fetches/readers that ignore AbortSignal.
@@ -421,13 +452,19 @@ export class BusDvArchive {
   pabtDvRows?: { at: number; rows: DvRow[] };
   constructor(private state: BusDvState, private credentials: Credentials,
     private fetchImpl: typeof fetch = fetch, private clock = Date.now, private timeoutMs = 20_000, private indexBoards = false,
-    private onBusLocations?: (bytes: Uint8Array, at: number) => void) {}
+    private onBusLocations?: (rows: unknown[], at: number) => void) {}
 
   /** No I/O here. Persist the private state after prepare and before collect. Requests, token
    * attempts, daily retries and cursor movement are spent even if the process dies before I/O. */
   prepare(now: number): BusDvPlan | 'request-ceiling' | undefined {
     const s = this.state;
-    if (!Number.isFinite(now) || now < 0 || now < (s.lastPollAt ?? -Infinity) || this.collecting) return;
+    if (!Number.isFinite(now) || now < 0 || this.collecting) return;
+    if (s.lastPollAt !== undefined && now < s.lastPollAt) {
+      // Re-anchor a small clock correction and wait a full interval from the corrected time.
+      if (s.lastPollAt - now >= HISTORY_INTERVAL_MS) return;
+      s.lastPollAt = now;
+      return;
+    }
     const refusal = (code: BusDvFailureCode): BusDvPlan => {
       s.reason = code;
       const id = ++s.sequence;
@@ -557,6 +594,7 @@ export class BusDvArchive {
 
   async collect(plan: BusDvPlan): Promise<{ responses: BusDvResponse[]; failures: BusDvFailure[]; secrets: string[] }> {
     const s = this.state, responses: LocalResponse[] = [], failures: BusDvFailure[] = [], entries: Entry[] = [];
+    const parsedEntries = new Map<Entry, unknown>();
     const secrets = new Set([this.credentials.NJT_API_USERNAME, this.credentials.NJT_API_PASSWORD, s.token?.value ?? ''].filter(Boolean));
     const finish = () => ({ responses: responses as unknown as BusDvResponse[], failures, secrets: [...secrets] });
     const fail = (r: Request | undefined, code: BusDvFailureCode, updateState = true, emptyBody = false) => {
@@ -580,7 +618,7 @@ export class BusDvArchive {
       if (plan.mint) {
         delete s.token;
         try {
-          const bytes = await request('authenticateUser', { username: this.credentials.NJT_API_USERNAME,
+          const { bytes } = await request('authenticateUser', { username: this.credentials.NJT_API_USERNAME,
             password: this.credentials.NJT_API_PASSWORD }, ERROR_MAX_BYTES, this.fetchImpl, this.timeoutMs);
           let value: { Authenticated?: unknown; UserToken?: unknown };
           try { value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); }
@@ -592,6 +630,9 @@ export class BusDvArchive {
         } catch (error) { authFailure = failureCode(error); fail(undefined, authFailure); }
       }
       const token = s.token?.value;
+      // Credentials are fixed for this turn, including the prior token if a mint replaced it.
+      let patterns: Uint8Array[] | undefined;
+      const containsEcho = (bytes: Uint8Array) => containsPattern(bytes, patterns ??= secretPatterns(secrets));
       if (!token && !authFailure) authFailure = 'access-denied';
       // All data calls use the same captured token. In-flight siblings still finish on a refusal;
       // only a failed BUS vehicle call is asked again inside this poll (below), and a rate limit blocks every
@@ -623,9 +664,9 @@ export class BusDvArchive {
           if (r.method === 'getBusDV') Object.assign(fields, { stop: r.stop!, direction: '', route: '', IP: '', minutesRequested: '', maxVariants: '', sortMode: '' });
           if (r.method === 'getTripStops') Object.assign(fields, r.trip!);
           try {
-            const bytes = await request(r.method, fields, r.method === 'getBusDV' || r.method === 'getTripStops' ? BOARD_MAX_BYTES : OTHER_MAX_BYTES,
+            const { bytes, original, parsed } = await request(r.method, fields, r.method === 'getBusDV' || r.method === 'getTripStops' ? BOARD_MAX_BYTES : OTHER_MAX_BYTES,
               this.fetchImpl, Math.min(this.timeoutMs, ARCHIVE_TURN_MS - elapsed));
-            if (containsSecret(bytes, [...secrets])) throw new NjtError('invalid-response');
+            if (containsEcho(bytes)) throw new NjtError('invalid-response');
             const receivedAt = this.clock();
             if (r.method === 'getLocations' || r.method === 'getBusRoutes') {
               const response: LocalResponse = { feed: `busdv-${r.method}`, label: r.mode!, bytes, receivedAt };
@@ -644,16 +685,18 @@ export class BusDvArchive {
               const step = `${r.method}:${r.mode!}` as const;
               if (valid) response.onAccepted = () => { s.ok[step] = receivedAt; };
             } else {
-              entries.push({ ...r, receivedAt, status: 'ok', ...preserve(bytes) });
-              if (r.method === 'getBusDV') this.queueTrips(busDvTripRefs(bytes), receivedAt);
+              const entry: Entry = { ...r, receivedAt, status: 'ok', ...(original ?? preserve(bytes)) };
+              entries.push(entry);
+              if (r.method === 'getVehicleLocations' || (this.indexBoards && r.method === 'getBusDV')) parsedEntries.set(entry, parsed);
+              if (r.method === 'getBusDV') this.queueTrips(parsedTripRefs(parsed), receivedAt);
               if (r.method === 'getBusDV' && r.stop === 'PABT') {
-                const board = pabtGateRows(bytes); if (board) this.pabtBoard = { at: receivedAt, ...board };
-                const rows = boardDvRows(bytes); if (rows) this.pabtDvRows = { at: receivedAt, rows };
+                const board = parsedPabtGateRows(parsed); if (board) this.pabtBoard = { at: receivedAt, ...board };
+                const rows = parsedBoardDvRows(parsed); if (rows) this.pabtDvRows = { at: receivedAt, rows };
               }
-              const coverage = r.method === 'getVehicleLocations' ? busDvCoverage(bytes) : undefined;
+              const coverage = r.method === 'getVehicleLocations' ? parsedCoverage(parsed) : undefined;
               if (coverage) (s.coverage ??= {})[r.mode!] = { at: receivedAt, ...coverage };
-              if (coverage && r.mode === 'BUS') {
-                try { this.onBusLocations?.(bytes, receivedAt); } catch { /* Derived stats cannot interrupt raw collection. */ }
+              if (coverage && r.mode === 'BUS' && Array.isArray(parsed)) {
+                try { this.onBusLocations?.(parsed, receivedAt); } catch { /* Derived stats cannot interrupt raw collection. */ }
               }
             }
             return;
@@ -675,16 +718,24 @@ export class BusDvArchive {
       // A light rail mode is marked same-as-bus (for the status only) when its answer holds exactly the same vehicle
       // records, field for field, as the same poll's BUS answer.
       // Rough coverage numbers are not enough: different answers can share them (Codex, #341).
-      const busEntry = entries.find(e => e.method === 'getVehicleLocations' && e.mode === 'BUS' && e.status === 'ok');
-      const busRows = busEntry?.text === undefined ? undefined : vehicleRecords(busEntry.text);
-      const busSet = busRows?.length ? new Set(busRows) : undefined;
-      for (const e of entries) if (e.method === 'getVehicleLocations' && e.mode !== 'BUS' && e.status === 'ok') {
-        const rows = e.text === undefined ? undefined : vehicleRecords(e.text);
-        // The whole list must match, not just fit inside BUS: a rail mode that recovers and returns its own
-        // smaller list goes back to every poll (Greptile, #341).
-        const same = !!busSet && !!rows?.length && new Set(rows).size === busSet.size && rows.every(row => busSet.has(row));
-        if (same) (s.railSame ??= {})[e.mode!] = e.receivedAt; else if (s.railSame) delete s.railSame[e.mode!];
-      }
+      // This comparison is diagnostic only. An unusual record that cannot be stringified still archives as received.
+      try {
+        for (const entry of entries) {
+          if (entry.method === 'getVehicleLocations' && entry.mode !== 'BUS' && entry.status === 'ok' && s.railSame) {
+            delete s.railSame[entry.mode!];
+          }
+        }
+        const busEntry = entries.find(e => e.method === 'getVehicleLocations' && e.mode === 'BUS' && e.status === 'ok');
+        const busRows = busEntry && parsedVehicleRecords(parsedEntries.get(busEntry));
+        const busSet = busRows?.length ? new Set(busRows) : undefined;
+        for (const e of entries) if (e.method === 'getVehicleLocations' && e.mode !== 'BUS' && e.status === 'ok') {
+          const rows = parsedVehicleRecords(parsedEntries.get(e));
+          // The whole list must match, not just fit inside BUS: a rail mode that recovers and returns its own
+          // smaller list goes back to every poll (Greptile, #341).
+          const same = !!busSet && !!rows?.length && new Set(rows).size === busSet.size && rows.every(row => busSet.has(row));
+          if (same) (s.railSame ??= {})[e.mode!] = e.receivedAt;
+        }
+      } catch { /* Leave coverage without an exact comparison. */ }
       if (unstarted !== undefined) {
         // Same combined bus + light rail list as prepare(), so a skipped rail board goes first next poll (Codex, Greptile on #329).
         const at = boardLocations(s).indexOf(unstarted);
@@ -699,15 +750,14 @@ export class BusDvArchive {
         const order = (e: Entry) => e.mode ?? e.stop ?? (e.trip ? tripKey(e.trip) : '');
         entries.sort((a, b) => a.method.localeCompare(b.method) || order(a).localeCompare(order(b)));
         const bytes = encode(JSON.stringify({ v: 1, source: 'NJ Transit BUSDV2', responses: entries }));
-        if (containsSecret(bytes, [...secrets])) fail(undefined, 'invalid-response');
+        if (containsEcho(bytes)) fail(undefined, 'invalid-response');
         else {
           const response: LocalResponse = { feed: 'busdv-poll', receivedAt: Math.max(...entries.map(e => e.receivedAt)), bytes };
           if (this.indexBoards) {
             try {
-              response.boardSightings = busDvBoardSightings(entries, () => { response.boardIndexDropped = true; },
-                (stop, at) => this.boardSamples.set(stop, at));
-            }
-            catch { response.boardIndexDropped = true; }
+              response.boardSightings = parsedBoardSightings(entries, entry => parsedEntries.get(entry),
+                () => { response.boardIndexDropped = true; }, (stop, at) => this.boardSamples.set(stop, at));
+            } catch { response.boardIndexDropped = true; }
           }
           responses.push(response);
         }

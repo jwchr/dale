@@ -1,3 +1,5 @@
+import { sha256BytesHex as digest } from './archive-digest';
+import { gunzipCapped } from './bounded-body';
 // Same prefix/startAfter and bounded gzip replay pattern as ArrivalBackfill.
 // Here both archive manifests are mandatory and only exact recorded contexts qualify.
 import { parseDataset } from '../src/domain/dataset';
@@ -17,10 +19,6 @@ const PREFIX_END = '~';
 export class ArchiveFailure extends Error {
   constructor(readonly reason: 'archive-retry' | 'step-limit' | 'context-limit') { super(reason); }
 }
-const digest = async (bytes: ArrayBuffer | Uint8Array<ArrayBuffer>) => {
-  const hash = await crypto.subtle.digest('SHA-256', bytes);
-  return [...new Uint8Array(hash)].map((n) => n.toString(16).padStart(2, '0')).join('');
-};
 const decode = (bytes: ArrayBuffer | Uint8Array<ArrayBuffer>): unknown => JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
 type Receipt = { key: string; attempt: number; hash: string; conflict: boolean; after: string };
 type Context = ReturnType<typeof matchContext>;
@@ -90,21 +88,18 @@ export class TroubleArchive {
       }
       const gzip = await get(key, maxBytes + 65_536, context);
       if (!gzip || manifest.gzipBytes !== gzip.byteLength || await io(() => digest(gzip)) !== manifest.gzipSHA256) return;
-      const reader = new Blob([gzip]).stream().pipeThrough(new DecompressionStream('gzip')).getReader();
-      const raw = new Uint8Array(size);
-      let offset = 0;
+      let raw;
       try {
-        for (;;) {
-          // io also covers a stalled stream, while read errors mean corrupt compressed bytes.
-          const chunk = await io(() => reader.read().catch(() => null));
-          if (!chunk) return;
-          if (chunk.done) break;
-          if (offset + chunk.value.byteLength > raw.byteLength) return;
-          raw.set(chunk.value, offset);
-          offset += chunk.value.byteLength;
-        }
-      } finally { void reader.cancel().catch(() => {}); }
-      if (offset !== size || await io(() => digest(raw)) !== hash) return;
+        raw = await gunzipCapped(gzip, size, async read => {
+          const part = await io(() => read().catch(() => null));
+          if (!part) throw new Error('unreadable-gzip');
+          return part;
+        }, true);
+      } catch (error) {
+        if (error instanceof ArchiveFailure) throw error;
+        return;
+      }
+      if (raw.byteLength !== size || await io(() => digest(raw)) !== hash) return;
       try { return decode(raw); } catch { return; }
     };
     const manifestFor = async (key: string) => {

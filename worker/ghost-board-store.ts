@@ -112,11 +112,14 @@ export class GhostBoardStore {
     if (!current.length) return true;
     if (current.length > BOARD_SIGHTINGS_PER_BUNDLE || this.storage.sql.databaseSize >= DATABASE_CAP || !this.prepare(now)) return false;
     // A board repeats the same rows every poll. Only a new row (or a first known direction) costs a write.
-    const fresh = current.filter(row => {
-      const old = this.storage.sql.exec('SELECT direction FROM dale_ghost_board WHERE scheduled_at=? AND stop=? AND route=? AND bus=?',
-        row.scheduledAt, row.stop, row.route, row.bus).toArray()[0];
-      return !old || (old.direction === null && row.direction !== null);
-    });
+    // One SQL call, with exact primary-key lookups for the requested keys only.
+    const candidates = JSON.stringify(current.map(row => [row.scheduledAt, row.stop, row.route, row.bus, row.direction]));
+    const fresh = this.storage.sql.exec(`SELECT input.key AS i FROM json_each(?) AS input
+      LEFT JOIN dale_ghost_board AS old ON old.scheduled_at=json_extract(input.value,'$[0]')
+        AND old.stop=json_extract(input.value,'$[1]') AND old.route=json_extract(input.value,'$[2]')
+        AND old.bus=json_extract(input.value,'$[3]')
+      WHERE old.scheduled_at IS NULL OR (old.direction IS NULL AND json_extract(input.value,'$[4]') IS NOT NULL) ORDER BY input.key`, candidates)
+      .toArray().map(row => current[Number(row.i)]!);
     if (!fresh.length) return true;
     if (!this.reserve(1 + fresh.length, now, KEEP_WRITES)) return false;
     this.storage.transactionSync(() => {

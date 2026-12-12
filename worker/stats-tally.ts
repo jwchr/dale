@@ -47,6 +47,8 @@ type TallyState = {
 type StatsTally = {
   snapshot(now: number): StatsSnapshot;
   addVehicleAnswer(bytes: Uint8Array, at: number): boolean;
+  addVehicleRows(rows: unknown[] | undefined, at: number): boolean;
+  serviceDay(): string;
   serialize(): string;
   /** `at` is the current time for the clock-skew check (defaults to the time the tally was made). */
   restore(json: unknown, at?: number): boolean;
@@ -81,9 +83,10 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
       lines: byKey(STATS_ROUTES, key => ({ ...lines[key] })) };
   }
 
-  function addVehicleAnswer(bytes: Uint8Array, at: number) {
-    if (!Number.isSafeInteger(at) || at < 0 || at > 8.64e15 || (sourceAt !== null && at <= sourceAt)) return false;
-    const rows = vehicleLocationRows(bytes);
+  const newTime = (at: number) => Number.isSafeInteger(at) && at >= 0 && at <= 8.64e15 && (sourceAt === null || at > sourceAt);
+
+  function addVehicleRows(rows: unknown[] | undefined, at: number) {
+    if (!newTime(at)) return false;
     if (!rows || (rows.length > 0 && !rows.some(isVehicleLocationRow))) return false;
     const time = statsClock(at);
     const missing = sourceAt !== null && at - sourceAt > STATS_GAP_MS;
@@ -192,7 +195,8 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
     } catch { return false; }
   }
 
-  return { addVehicleAnswer, snapshot, serialize, restore, finishedDays: () => structuredClone(pending),
+  return { serviceDay: () => day,
+    addVehicleRows, addVehicleAnswer: (bytes, at) => addVehicleRows(vehicleLocationRows(bytes), at), snapshot, serialize, restore, finishedDays: () => structuredClone(pending),
     fork: () => createTally(now, countyAt, structuredClone({
       day, bucket, since, sourceAt, milesRestartAt, restartPending, regions, lines, pending, gaps, fixes,
     })),
