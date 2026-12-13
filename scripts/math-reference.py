@@ -33,9 +33,14 @@ for start in (dt.datetime(2026, 11, 1, 4, tzinfo=UTC), dt.datetime(2027, 3, 14, 
   for k in range(0, 4 * 8):
     t = start + dt.timedelta(minutes=15 * k); loc = t.astimezone(NY)
     instants.append({'ms': ms(t), 'ymd': loc.strftime('%Y%m%d'), 'hour': loc.hour, 'offset': int(loc.utcoffset().total_seconds() // 60)})
-try:
-  tzv = open('/usr/share/zoneinfo/+VERSION').read().strip()
-except OSError:  # some systems (Debian tzdata) ship zone files without +VERSION
+import os, zoneinfo
+zdir = next((d for d in zoneinfo.TZPATH if os.path.isfile(os.path.join(d, 'America', 'New_York'))), None)
+if zdir:  # zoneinfo reads system files first; credit those, never the tzdata package
+  try:
+    tzv = open(os.path.join(zdir, '+VERSION')).read().strip()
+  except OSError:  # some systems (Debian tzdata) ship zone files without +VERSION
+    tzv = 'unknown (system zone files)'
+else:  # no system files: zoneinfo falls back to the tzdata package
   try:
     from importlib import metadata; tzv = metadata.version('tzdata')
   except Exception:
