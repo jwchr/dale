@@ -288,7 +288,9 @@ describe('bounded private NJ Transit client', () => {
     // A real feed whose header is 123 or 91 bytes long starts 0x0a then '{' or '[', so it looks like JSON. It decodes
     // as GTFS-Realtime, so it still passes on every feed, the bus alerts archive included (Codex review of #454).
     for (const length of [0x7b, 0x5b]) {
-      const feed = new Uint8Array(bindings.transit_realtime.FeedMessage.encode({ header: { gtfsRealtimeVersion: 'v'.repeat(length - 2) }, entity: [] }).finish());
+      // A version "2.0" header padded by an extension field the bindings do not know, as an agency may add.
+      const feed = new Uint8Array([0x0a, length, ...bindings.transit_realtime.FeedHeader.encode({ gtfsRealtimeVersion: '2.0' }).finish(), 0x7a, length - 7, ...new Array(length - 7).fill(0x61)]);
+      expect(bindings.transit_realtime.FeedMessage.decode(feed).header.gtfsRealtimeVersion).toBe('2.0');
       expect([feed[0], feed[1]]).toEqual([0x0a, length]);
       for (const api of ['bus', 'rail-gtfsrt'] as const) {
         for (const endpoint of ['getVehiclePositions', 'getTripUpdates', 'getAlerts'] as const) {
@@ -320,10 +322,24 @@ describe('bounded private NJ Transit client', () => {
     expect(limit.length).toBeGreaterThan(64 * 1024);
     await expect(njtRequest('getTripUpdates', { token: 't' }, 1024 * 1024, answer(limit), 15_000, 'rail-gtfsrt')).rejects.toThrow('rate-limited');
   });
+  it('reads only the start of NJ Transit\'s error message, escapes decoded, and never takes whitespace for a feed header (Codex review of #454)', async () => {
+    const answer = (body: BodyInit) => (async () => new Response(body)) as typeof fetch;
+    const token = JSON.stringify({ errorMessage: 'Invalid token.' });
+    await expect(njtRequest('getVehiclePositions', { token: 't' }, 1024, answer('\n \n\n' + ' '.repeat(30) + token))).rejects.toThrow('access-denied');
+    await expect(njtRequest('getVehiclePositions', { token: 't' }, 1024, answer('{"errorMessage":"Invalid\\u0020token."}'), 15_000, 'rail-gtfsrt')).rejects.toThrow('access-denied');
+    await expect(njtRequest('getTripUpdates', { token: 't' }, 1024, answer(JSON.stringify({ errorMessage: 'Daily usage limit:40000.' })))).rejects.toThrow('rate-limited');
+    for (const body of [{ errorMessage: 'Maintenance', detail: 'This is not a daily usage limit error' }, { errorMessage: 'Service paused; invalid token checks are off' }, { status: 'Invalid token.' }]) {
+      await expect(njtRequest('getTripUpdates', { token: 't' }, 1024, answer(JSON.stringify(body)), 15_000, 'rail-gtfsrt')).rejects.toThrow('invalid-response');
+    }
+  });
   it('passes a real large feed whose header length looks like JSON (Codex review of #454)', async () => {
     const entity = Array.from({ length: 4000 }, (_, i) => ({ id: `e${i}`, vehicle: { trip: { tripId: `synthetic-trip-${i}` }, position: { latitude: 40.7, longitude: -74 } } }));
+    const plain = bindings.transit_realtime.FeedMessage.encode({ header: { gtfsRealtimeVersion: '2.0' }, entity }).finish();
     for (const length of [0x7b, 0x5b, 0x22, 0x31]) {
-      const feed = new Uint8Array(bindings.transit_realtime.FeedMessage.encode({ header: { gtfsRealtimeVersion: 'v'.repeat(length - 2) }, entity }).finish());
+      // A version "2.0" header made longer by an extension field the bindings do not know, as an agency may add.
+      const header = [...bindings.transit_realtime.FeedHeader.encode({ gtfsRealtimeVersion: '2.0' }).finish(), 0x7a, length - 7, ...new Array(length - 7).fill(0x61)];
+      const feed = new Uint8Array([0x0a, length, ...header, ...plain.subarray(7)]);
+      expect(bindings.transit_realtime.FeedMessage.decode(feed).entity).toHaveLength(4000);
       expect([feed[0], feed[1]]).toEqual([0x0a, length]);
       expect(feed.byteLength).toBeGreaterThan(64 * 1024);
       const out = await njtRequest('getVehiclePositions', { token: 't' }, 4 * 1024 * 1024, (async () => new Response(feed)) as typeof fetch);
