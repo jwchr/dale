@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { gzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import bindings from 'gtfs-realtime-bindings';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Dataset } from '../../src/domain/types';
@@ -391,8 +391,23 @@ function runningCollector(ds: Dataset, r2: ReturnType<typeof fakeR2>, start: num
   return { ...h, calls, health, alarm, alarmTimes, slow: (ms: number) => { duration = ms; } };
 }
 
+// Node runs DecompressionStream on a helper thread, so this thread's CPU clock would leave archive
+// decompression out; Cloudflare runs it inside the request and counts it. Decompress on this thread
+// here so the CPU budget below includes it (Codex review of #456).
+let inlineGunzips = 0;
+class InlineGunzip extends TransformStream<Uint8Array, Uint8Array> {
+  constructor() {
+    const parts: Uint8Array[] = [];
+    super({ transform: (chunk) => { parts.push(chunk); },
+      flush: (out) => { inlineGunzips++; out.enqueue(new Uint8Array(gunzipSync(Buffer.concat(parts)))); } });
+  }
+}
+
 describe('Transit Trouble measured on the existing alarm', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
   it('7: replays a full 25-hour day alongside collection within measured limits and with unchanged alarm/request traces', async () => {
+    vi.stubGlobal('DecompressionStream', InlineGunzip);
+    inlineGunzips = 0;
     const date = '20271107', { start, end } = dayWindow(date);
     const ds = fixture(), r2 = fakeR2(), ctx = r2.context(ds);
     // Distinct 01:30 instants, a valid stopped observation, and duplicate census entities.
@@ -471,6 +486,7 @@ describe('Transit Trouble measured on the existing alarm', () => {
     expect(cpuMs).toBeLessThan(TROUBLE_LIMITS.cpuMs);
     expect(stepWall).toBeLessThan(TROUBLE_LIMITS.wallMs);
     expect(stepCpu).toBeLessThan(TROUBLE_LIMITS.cpuMs);
+    expect(inlineGunzips).toBeGreaterThan(0);
     expect(stepHeap).toBeLessThan(TROUBLE_LIMITS.scratch);
     // Local SQL calls and rows returned are measured. Physical scans and allocator behavior on Cloudflare need live qualification.
     const addedCalls = enabled.usage.sqlCalls - before.usage.sqlCalls;
