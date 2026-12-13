@@ -417,3 +417,18 @@ it('re-enables a failed dismiss, shows the storage warning and allows retrying i
   await click(restored);
   expect(dismiss.mock.calls).toEqual([['notice'], ['notice']]);
 });
+
+it('a timeout while the reply body is still arriving is a lost connection (Neon Dec12 h)', async () => {
+  const dep = departuresOn(liveDataset, { stopId: '2', date: '20261104' })[0]!;
+  const session = createBusSession(dep, NOW - 1000);
+  const onEvent = vi.fn();
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockImplementation(async (_url, init) => ({
+    ok: true, status: 200,
+    json: () => new Promise((_, reject) => init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true })),
+  }) as unknown as Response));
+  const read = () => render(() => useLiveBus(liveDataset, session, api, NOW, onEvent));
+  read();
+  await vi.advanceTimersByTimeAsync(12_000);
+  expect(onEvent).toHaveBeenCalledWith({ type: 'feed_status', state: 'unreachable', tripInstanceId: dep.tripInstanceId, now: NOW });
+  expect(read()?.state).toBe('unreachable');
+});

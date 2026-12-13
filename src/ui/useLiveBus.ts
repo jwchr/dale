@@ -59,7 +59,8 @@ export function useLiveBus(ds: Dataset, session: BusSession | undefined, api: st
         setResult({ id, state, snapshot });
       } catch {
         if (!stopped && current.current?.id === id && isVisible() && (!request.signal.aborted || timedOut)) {
-          const state = reached ? 'missing' : 'unreachable';
+          // A timeout while the body is still arriving is a lost connection too (Neon Dec12 h).
+          const state = reached && !timedOut ? 'missing' : 'unreachable';
           callback.current({ type: 'feed_status', tripInstanceId: instance, state, now: clock.current });
           setResult({ id, state });
         }

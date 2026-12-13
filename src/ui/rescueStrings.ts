@@ -28,7 +28,7 @@ export const rescueStrings = {
   es: {
     loading: 'Cargando otras rutas del horario de NJ Transit…',
     widerIncluded: (routes: string) => `También se buscaron rutas que comparten una parada con tu línea (${routes}). Solo horarios programados; Dale no sigue en vivo estas rutas.`,
-    savedCopy: (when: string) => `Las otras rutas son de una copia guardada a las ${when}.`,
+    savedCopy: (when: string) => end(`Las otras rutas son de una copia guardada a las ${when}`),
     missing: {
       not_official: 'No se buscaron otras rutas: solo vienen con el horario oficial de NJ Transit, no con el horario impreso ni con la demostración.',
       not_configured: 'No se buscaron otras rutas: el servidor de Dale no está configurado en esta copia de la app.',

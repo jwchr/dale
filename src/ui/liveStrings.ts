@@ -42,7 +42,7 @@ export const liveStrings = {
     rows: {
       live: 'ESTIMACIÓN EN VIVO', boardingArrival: 'LLEGADA EN VIVO', atYourStop: 'Tu parada', scheduleShort: 'Horario',
       sourceAge: (s: number) => `Predicción de NJ Transit hace ${s}s`, reportAge: (s: number) => `Reporte de NJ Transit hace ${s}s`, estimateUnavailable: 'Estimación en vivo no disponible',
-      notStarted: (time: string) => `Aún no hay estimación en vivo. Su ruta está programada para empezar a las ${time}.`,
+      notStarted: (time: string) => `Aún no hay estimación en vivo. Su ruta está programada para empezar a las ${time}${time.endsWith('.') ? '' : '.'}`,
       cancelledShort: 'Cancelado', timePassed: 'Hora pasada',
       reasons: {
         live: 'Predicción oficial para tu parada de salida.', checking: 'Consultando NJ Transit para esta parada…', unavailable: 'Llegadas en vivo no disponibles. Se muestra el horario.',
