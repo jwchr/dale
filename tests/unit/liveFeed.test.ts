@@ -60,6 +60,14 @@ describe('official GTFS-RT normalization', () => {
     expect(normalize(binaryFeed([{ id: 'v', isDeleted: true, vehicle: vehicle() }]), 'vehicles', NOW).observations).toEqual([]);
     expect(normalize(binaryFeed([{ id: 'u', tripUpdate: update({ trip: { ...descriptor, scheduleRelationship: 3 } }) }]), 'updates', NOW).updates[0]?.cancelled).toBe(true);
   });
+  it('keeps a dated cancellation with no TripUpdate time at the feed header time, but no prediction without one (Codex review #454)', () => {
+    for (const scheduleRelationship of [3, 7]) {
+      const feed = normalize(binaryFeed([{ id: 'u', tripUpdate: update({ trip: { ...descriptor, scheduleRelationship }, timestamp: undefined }) }], { timestamp: NOW / 1000 - 10 }), 'updates', NOW);
+      expect(feed.updates).toHaveLength(1);
+      expect(feed.updates[0]).toMatchObject({ cancelled: true, observedAt: NOW - 10_000 });
+    }
+    expect(normalize(binaryFeed([{ id: 'u', tripUpdate: update({ timestamp: undefined }) }], { timestamp: NOW / 1000 - 10 }), 'updates', NOW).updates).toEqual([]);
+  });
   it('requires both stop selectors to agree and does not infer predictions from skipped/no-data stops or delays', () => {
     const stops = [
       { stopSequence: 2, stopId: '3', departure: { time: NOW / 1000 + 2 } },
@@ -257,6 +265,16 @@ describe('bounded private NJ Transit client', () => {
     await expect(njtRequest('getVehiclePositions', { token: 'synthetic-private-token' }, 100, fetchImpl)).rejects.toThrow('redirect-refused');
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     expect(String(vi.mocked(fetchImpl).mock.calls[0]![0])).toBe('https://pcsdata.njtransit.com/api/GTFSG2/getVehiclePositions');
+  });
+  it('classifies HTTP-200 JSON errors after long leading whitespace or past 16 KiB (Codex review #454)', async () => {
+    const answer = (body: string) => (async () => new Response(body)) as typeof fetch;
+    const padded = ' '.repeat(32) + JSON.stringify({ errorMessage: 'Invalid token.' });
+    await expect(njtRequest('getVehiclePositions', { token: 't' }, 1024 * 1024, answer(padded))).rejects.toThrow('access-denied');
+    const large = JSON.stringify({ errorMessage: 'Daily usage limit reached', detail: 'x'.repeat(20_000) });
+    await expect(njtRequest('getTripUpdates', { token: 't' }, 1024 * 1024, answer(large))).rejects.toThrow('rate-limited');
+    // A protobuf feed (first byte 0x0a, the header tag) still passes through untouched.
+    const feed = new Uint8Array([0x0a, 0x05, 0x0a, 0x03, 0x32, 0x2e, 0x30]);
+    await expect(njtRequest('getVehiclePositions', { token: 't' }, 1024, (async () => new Response(feed)) as typeof fetch)).resolves.toEqual(feed);
   });
   it('enforces a deadline through a stalled body read without returning raw errors', async () => {
     vi.useFakeTimers();

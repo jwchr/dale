@@ -14,10 +14,15 @@ export function safeNjtFailure(error: unknown): string {
 }
 
 /** NJ Transit can send a small JSON error with HTTP 200 instead of GTFS-Realtime protobuf. */
+const JSON_ERROR_MAX_BYTES = 1024 * 1024, JSON_LEAD_SCAN_BYTES = 1024;
 function rejectGtfsRtJsonError(bytes: Uint8Array, rejectOtherJson: boolean): void {
-  if (bytes.byteLength > 16_384) return;
+  // A GTFS-Realtime feed never starts with '{', so any JSON-looking reply up to 1 MiB, after any
+  // amount of leading JSON whitespace in its first KiB, is checked (Codex review #454).
+  if (bytes.byteLength > JSON_ERROR_MAX_BYTES) return;
+  let first = 0;
+  while (first < bytes.byteLength && first < JSON_LEAD_SCAN_BYTES && (bytes[first] === 0x20 || bytes[first] === 0x09 || bytes[first] === 0x0a || bytes[first] === 0x0d)) first++;
+  if (bytes[first] !== 0x7b) return;
   const decoder = new TextDecoder();
-  if (!decoder.decode(bytes.subarray(0, 32)).trimStart().startsWith('{')) return;
   let message: unknown;
   try { message = JSON.parse(decoder.decode(bytes))?.errorMessage; } catch { /* No documented error to classify. */ }
   if (typeof message === 'string') {

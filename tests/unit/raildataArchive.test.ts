@@ -55,14 +55,25 @@ describe('RailData station schedule daily limit', () => {
     expect(scheduleCalls(h)).toBe(1);
   });
 
-  it('stops after a successful 1:35 AM Eastern answer even if the archive could not take it', async () => {
+  it('tries again an hour later when the archive could not take a good answer, and stops once it does (Codex review #454)', async () => {
     const h = harness();
-    h.time(Date.parse('2026-11-04T06:35:00Z'));
+    const start = Date.parse('2026-11-04T06:35:00Z'), hour = 3_600_000;
+    h.time(start);
     const result = await h.run(false);
     expect(result).toMatchObject({ responses: expect.arrayContaining([expect.objectContaining({ feed: 'raildata-getStationSchedule' })]) });
-    h.restart(); h.time(Date.parse('2026-11-04T08:35:00Z')); await h.run();
+    h.restart(); h.time(start + hour - 1); await h.run();
     expect(scheduleCalls(h)).toBe(1);
-    expect(h.calls.filter(c => c.method === 'getStationList')).toHaveLength(2);
+    h.restart(); h.time(start + hour); await h.run();
+    expect(scheduleCalls(h)).toBe(2);
+    h.restart(); h.time(start + 3 * hour); await h.run();
+    expect(scheduleCalls(h)).toBe(2);
+  });
+
+  it('never passes four schedule calls a day even when the archive refuses every answer', async () => {
+    const h = harness();
+    const start = Date.parse('2026-11-04T06:35:00Z'), hour = 3_600_000;
+    for (let n = 0; n < 8; n++) { h.restart(); h.time(start + n * hour); await h.run(false); }
+    expect(scheduleCalls(h)).toBe(4);
   });
 
   it('spaces failures an hour apart, stops at four across restarts, and starts over the next Eastern day', async () => {
@@ -96,6 +107,14 @@ describe('RailData station schedule daily limit', () => {
     h.time(Date.parse('2026-11-05T04:59:59Z'));
     await h.run(true, () => h.time(Date.parse('2026-11-05T05:00:00Z')));
     expect(scheduleCalls(h)).toBe(2);
+  });
+
+  it('keeps the window open at the repeated 1:05 AM on fall-back Sunday, after the first 1:30 AM (Codex review #454)', async () => {
+    const h = harness();
+    h.time(Date.parse('2026-11-01T05:29:59Z')); await h.run(); // 1:29:59 AM EDT
+    expect(scheduleCalls(h)).toBe(0);
+    h.time(Date.parse('2026-11-01T06:05:00Z')); await h.run(); // 1:05 AM EST, 125 minutes after midnight
+    expect(scheduleCalls(h)).toBe(1);
   });
 
   it('uses one Eastern day across both November 1:35 AM readings and waits until 1:30 AM the next day', async () => {
@@ -380,5 +399,22 @@ describe('RailData raw archive (D84)', () => {
     if (typeof paused !== 'object') throw new Error('refused');
     expect(paused.failures.length).toBeGreaterThan(0);
     expect(paused.failures.every(f => f.code === 'rate-limited')).toBe(true);
+  });
+});
+
+describe('RailData archive call deadline', () => {
+  it('counts a slow stored-state read against the timeout, so a call cannot start past its deadline (Codex review #454)', async () => {
+    let now = NOW;
+    const calls: string[] = [];
+    const store = new Map<string, unknown>([['rail-v1', { mints: [], token: { value: SECRET, at: NOW } }]]);
+    const storage: RailStorage = {
+      // The read takes 70 seconds of a 60-second budget.
+      get: async <T,>(key: string) => { now += 70_000; return structuredClone(store.get(key)) as T | undefined; },
+      put: async (key, value) => { store.set(key, structuredClone(value)); },
+    };
+    const fetchImpl = (async (url: RequestInfo | URL) => { calls.push(String(url)); return Response.json({}); }) as typeof fetch;
+    const rail = new RailBoards(storage, { NJT_API_USERNAME: 'synthetic-user', NJT_API_PASSWORD: 'synthetic-password' }, fetchImpl, () => now);
+    await expect(rail.archiveRequest('getStationSchedule', {}, 1024, 60_000)).rejects.toMatchObject({ code: 'timed-out' });
+    expect(calls).toHaveLength(0);
   });
 });

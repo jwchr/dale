@@ -159,9 +159,12 @@ export function createNormalizer(ds: Dataset) {
           output.observations.push({ tripInstanceId: match.id, vehicleId: vehicle.vehicle.id, observedAt, ...(sourceAt !== observedAt ? { sourceAt } : {}), lat: pos.latitude, lon: pos.longitude, ...(stopCall ? { stopCall } : {}) });
         }
         if (kind === 'updates' && entity.tripUpdate) {
-          const update = entity.tripUpdate, sourceAt = seconds(update.timestamp), observedAt = skewed(sourceAt, now), match = identify(update.trip, observedAt);
+          const update = entity.tripUpdate, sourceAt = seconds(update.timestamp);
           const relationship = update.trip.scheduleRelationship ?? SCHEDULED;
           const cancelled = relationship === CANCELED || relationship === DELETED;
+          // TripUpdate.timestamp is optional in GTFS-Realtime. A cancellation without one is still what this
+          // feed says now, so it takes the feed header's time; predictions still need their own (Codex review #454).
+          const observedAt = sourceAt === undefined && cancelled ? at : skewed(sourceAt, now), match = identify(update.trip, observedAt);
           if (!match || !observedAt || observedAt > now || (relationship !== SCHEDULED && !cancelled)) continue;
           // A cancellation can be posted long before its trip, so its timestamp does not prove the day: only NJ Transit's own date counts.
           // An undated cancellation too old to count as live says nothing about today, so it never hides fresh GPS (Greptile, #323).

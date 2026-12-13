@@ -4,7 +4,7 @@ import { containsSecret } from './busdv-archive';
 import { RAIL_STATIONS, RailError, railArchiveFailure, type RailArchiveMethod } from './rail';
 import type { RawFeed, RawResponse } from './raw-archive';
 import { ARCHIVE_CONNECTIONS, ARCHIVE_START_MS, ARCHIVE_TURN_MS, inPool } from './pool';
-import { localYmd, serviceTimeToInstant, tzOffsetMinutes } from '../src/domain/time';
+import { localYmd, serviceTimeToInstant } from '../src/domain/time';
 
 /** D84 ("save all the data"): every RailData answer NJ Transit serves statewide, saved raw and private.
  *  Cadence follows the approved statewide plan: train positions every poll, every station's departure
@@ -35,7 +35,8 @@ export interface RailDataSource {
 interface BundleEntry { method: RailArchiveMethod; station?: string; receivedAt: number; status: 'ok' | string; text?: string; base64?: string }
 
 const count = (plan: RailDataPlan) => (plan.vehicles ? 1 : 0) + plan.boards.length + (plan.messages ? 1 : 0) + (plan.list ? 1 : 0) + (plan.schedule ? 1 : 0);
-const scheduleWindowOpen = (at: number) => (Math.floor(at / MINUTE) + tzOffsetMinutes(at, EASTERN)) % (DAY / MINUTE) >= SCHEDULE_OPEN_MINUTE;
+// Real time since Eastern midnight, so the window stays open when fall-back Sunday repeats 1:00 to 2:00 AM (Codex review #454).
+const scheduleWindowOpen = (at: number) => at - serviceTimeToInstant(localYmd(at, EASTERN), 0, EASTERN, 'wall') >= SCHEDULE_OPEN_MINUTE * MINUTE;
 
 function scheduleDue(s: RailDataState, day: string, now: number): boolean {
   if (!scheduleWindowOpen(now) || (s.ok.schedule !== undefined && localYmd(s.ok.schedule, EASTERN) === day)) return false;
@@ -153,9 +154,10 @@ export class RailDataArchive {
       if (!bytes) return;
       const receivedAt = this.clock();
       if (method === 'getStationSchedule') {
-        // A good answer spends the day's successful call even if saving fails later in the poll.
-        this.state.ok.schedule = this.state.tried.schedule;
-        responses.push({ feed: `raildata-${method}`, bytes, receivedAt });
+        // Done only once the archive has it (Codex review #454): a full queue or spent write budget leaves
+        // the day's later tries, and the try count above still keeps the day under NJ Transit's limit.
+        const reservedAt = this.state.tried.schedule;
+        responses.push({ feed: `raildata-${method}`, bytes, receivedAt, onAccepted: () => { this.state.ok.schedule = reservedAt; } });
         return;
       }
       // An empty or unreadable station list is still saved exactly, but is not the day's list: it is
