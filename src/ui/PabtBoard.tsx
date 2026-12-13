@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { loadPabtBoard } from '../data/pabtBoard';
+import { parseLaneGate } from '../domain/gate';
 import { PABT_TIME_ZONE, countdownTime, stillUpcoming, type PabtBoardData, type PabtBoardRow } from '../domain/pabtBoard';
 import { routeNumber } from '../domain/routeDisplay';
 import { formatTime12, localYmd } from '../domain/time';
@@ -179,7 +180,11 @@ export function PabtBoard({ api, myRoutes, now, t, lang, onGuide }: {
             </div>
             <div className="pabt-status"><RowStatus row={row} savedAt={savedAt} t={t} lang={lang} /></div>
           </div>
-          <span className={row.gate ? 'pabt-gate' : 'pabt-gate-unknown muted'}>{row.gate ? b.gate(row.gate) : b.gateUnknown}</span>
+          {/* NJ Transit writes gate and door as "212_1": show "Gate 212" with "Door 1" under it, never the raw code. */}
+          <span className={row.gate ? 'pabt-gate' : 'pabt-gate-unknown muted'}>{row.gate ? (() => {
+            const lane = parseLaneGate(row.gate);
+            return lane?.door ? <>{b.gate(lane.gate)} <span className="pabt-door">{b.door(lane.door)}</span></> : b.gate(lane?.gate ?? row.gate);
+          })() : b.gateUnknown}</span>
         </li>)}
       </ul>}
       {matches.length > limit && <button type="button" className="pabt-more" onClick={() => {

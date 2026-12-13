@@ -33,7 +33,7 @@ test('stop descriptions precede selection; final Port Authority first; city grou
   const full = page.viewportSize()!;
   await page.setViewportSize({ width: full.width, height: 360 });
   await page.evaluate(() => scrollTo(0, 0));
-  const natural = await saves.evaluate(button => (button.parentElement!.getBoundingClientRect().bottom));
+  const natural = await saves.evaluate(button => (button.closest('form')!.getBoundingClientRect().bottom));
   expect(natural).toBeGreaterThan(360);
   const pinned = (await saves.boundingBox())!;
   expect(pinned.y + pinned.height).toBeLessThanOrEqual(360 + 1);

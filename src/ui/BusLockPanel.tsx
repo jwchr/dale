@@ -174,9 +174,12 @@ export function BusLockPanel({ ds, session, alightIndex, now, t, lang, keepAwake
           {capacityReport?.capacity && <p className="small" role="status">{b.capacityYou(b.capacity[capacityReport.capacity], clock(capacityReport.reportedAt))}</p>}
           <p className="muted small">{b.capacityLimits}</p>
         </div>}
-        <p className="muted small">{b.noBusMeaning}</p>
-        <p className="lock-local small" role="note">{b.localOnly}</p>
-        {!ds.meta.demo && <p className="muted small">{b.keptOnPhone}</p>}
+        <details className="lock-about">
+          <summary>{b.aboutReports}</summary>
+          <p className="muted small">{b.noBusMeaning}</p>
+          <p className="lock-local small" role="note">{b.localOnly}</p>
+          {!ds.meta.demo && <p className="muted small">{b.keptOnPhone}</p>}
+        </details>
       </div>
 
       <LockConflict session={session} now={now} t={t} onEvent={onEvent} />
@@ -188,9 +191,12 @@ export function BusLockPanel({ ds, session, alightIndex, now, t, lang, keepAwake
       {last && <div className="lock-location">
         <h3>{b.position}</h3>
         <p className="small">{lastRecord ? b.source[lastRecord.source] : b.sourceUnknown} · {clock(last.observedAt)}</p>
-        <p className="coordinates">{last.lat.toFixed(5)}, {last.lon.toFixed(5)}</p>
         {nearestStop && <p className="small">{b.near(nearestStop.name)}</p>}
-        {lastRecord && <p className="muted small">{b.received}: {clock(lastRecord.receivedAt)}</p>}
+        <details className="lock-about">
+          <summary>{b.exactPosition}</summary>
+          <p className="coordinates">{last.lat.toFixed(5)}, {last.lon.toFixed(5)}</p>
+          {lastRecord && <p className="muted small">{b.received}: {clock(lastRecord.receivedAt)}</p>}
+        </details>
       </div>}
 
       {!terminal && !passed && session.phase !== 'passed' && !['tracked', 'cancelled', 'needs_confirmation'].includes(lock.status) && <div className="lock-estimate" data-testid="schedule-projection">

@@ -75,6 +75,9 @@
 :root[data-look='household'] main > section:not(.card) { background: var(--glass); border: 1px solid var(--glass-border); border-radius: var(--radius); padding: 4px 14px 14px; box-shadow: var(--glass-shadow); }
 :root[data-look='household'] :is(main > .row-between, main > button, main > aside, main > .home-toolbar, .foot) {
   background: var(--glass-strong); border: 1px solid var(--glass-border); border-radius: 16px; box-shadow: var(--glass-shadow); }
+/* The "Resume watching…" question is text in that glass card, so it needs room; a lone Return button fills its card. */
+:root[data-look='household'] main > aside.lock-return:has(> p) { padding: 12px 14px; }
+:root[data-look='household'] main > aside.lock-return > p { margin-block: 0 10px; }
 :root[data-look='household'] main > .row-between { padding: 2px 8px; }
 :root[data-look='household'] main > .home-toolbar { padding: 6px; margin-block-start: 12px; }
 :root[data-look='household'] .foot { padding: 10px 12px; margin: 0 0 16px; }

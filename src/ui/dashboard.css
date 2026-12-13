@@ -4,7 +4,7 @@
 /* Room for the fixed tab bar: content, sticky buttons and keyboard focus never sit behind it. */
 html { scroll-padding-block-end: calc(var(--tab-bar-height, 72px) + 8px); }
 .app { padding-block-end: calc(var(--tab-bar-height, 72px) + 12px); }
-.trip-selection .save-trip { inset-block-end: calc(var(--tab-bar-height, 72px) + 12px); }
+.trip-selection .save-bar { inset-block-end: calc(var(--tab-bar-height, 72px) + 12px); }
 
 .dash-icon { inline-size: 1.25em; block-size: 1.25em; flex: none; }
 
@@ -149,6 +149,7 @@ html { scroll-padding-block-end: calc(var(--tab-bar-height, 72px) + 8px); }
 .pabt-gate, .pabt-gate-unknown { inline-size: 35%; min-inline-size: min(100%, 6.5rem); margin-inline-start: auto; text-align: end; }
 .pabt-gate { font-size: 1.2rem; font-weight: 800; line-height: 1.15; }
 .pabt-gate-unknown { font-size: .8rem; line-height: 1.25; }
+.pabt-door { display: block; font-size: .85rem; font-weight: 600; }
 .pabt-more { inline-size: 100%; margin-block-start: .45rem; }
 .pabt-guide summary { cursor: pointer; min-block-size: 44px; font-size: 1rem; font-weight: 700; }
 
@@ -192,7 +193,13 @@ html { scroll-padding-block-end: calc(var(--tab-bar-height, 72px) + 8px); }
   .dep-board .dep-tile[data-now]::after { display: none; }
 }
 /* Live GPS on a board: a glowing green signal mark at the right end of the sign. */
-.dep-board .dep-led .dep-gps { margin-inline-start: auto; flex: none; display: inline-flex; align-items: center; gap: 5px; font-size: .72rem; font-weight: 800; letter-spacing: .06em; color: #7cffb2; text-shadow: 0 0 6px #2ecc71; }
+/* The GPS sign sits under the route number, so the destination keeps the board's width. Beside the destination it
+   took a column of its own and squeezed "NEW YORK LOCAL VIA BLVD EAST" to one word per line, six lines tall. */
+.dep-board > .dep-led:has(> .dep-gps) { display: grid; grid-template-columns: auto minmax(0, 1fr); align-content: center; row-gap: 2px; }
+.dep-board > .dep-led:has(> .dep-gps) > .route-badge { grid-area: 1 / 1; }
+.dep-board > .dep-led:has(> .dep-gps) > .dep-dest { grid-area: 1 / 2 / span 2; align-self: center; }
+.dep-board > .dep-led:has(> .dep-gps) > .dep-gps { grid-area: 2 / 1; justify-self: center; }
+.dep-board .dep-led .dep-gps { margin-inline-start: 0; flex: none; display: inline-flex; align-items: center; gap: 5px; font-size: .72rem; font-weight: 800; letter-spacing: .06em; color: #7cffb2; text-shadow: 0 0 6px #2ecc71; }
 .dep-gps svg { filter: drop-shadow(0 0 4px #2ecc71) drop-shadow(0 0 8px #2ecc71); }
 @media (prefers-reduced-motion: no-preference) { :root:not([data-live-motion='off']) .dep-gps svg { animation: dep-gps-pulse 2s ease-in-out infinite; } }
 @keyframes dep-gps-pulse { 50% { opacity: .55; } }
