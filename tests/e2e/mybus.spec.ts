@@ -80,7 +80,7 @@ for (const lang of ['en', 'es'] as Lang[]) {
     let officialRequests = 0;
     await page.context().route('https://www.njtransit.com/**', r => { officialRequests++; return r.fulfill({ body: '<title>Synthetic official form</title>' }); });
     const panel = await setup(page, { lang });
-    await expect(panel).toContainText('MAIN ST, AT ELM');
+    await expect(panel).toContainText('Main St, at Elm');
     await expect(panel).toContainText('165 NEW YORK');
     await expect(panel.locator('.mybus-code')).toHaveText('00302');
     await expect(panel.getByRole('link', { name: t.draft })).toHaveAttribute('href', 'sms:69287?body=00302');

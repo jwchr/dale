@@ -7,8 +7,7 @@ import { dropIndex } from '../domain/place';
 import { tripStopTimes } from '../domain/schedule';
 import { formatTime12 } from '../domain/time';
 import type { Dataset, Departure } from '../domain/types';
-import type { Lang, Strings } from './i18n';
-import { strings } from './i18n';
+import { displayStopName, strings, type Lang, type Strings } from './i18n';
 
 interface Props {
   ds: Dataset;
@@ -31,7 +30,7 @@ export function BoardingCheck({ ds, dep, toStopId, t, lang, gate }: Props) {
   const showButton = useRef<HTMLButtonElement>(null);
   const switched = useRef(false);
   useEffect(() => { if (switched.current) (card ? cardHeading.current : showButton.current)?.focus(); switched.current = true; }, [card]);
-  const name = (id: string) => ds.stops.find((s) => s.id === id)?.name ?? id;
+  const name = (id: string) => displayStopName(ds.stops.find((s) => s.id === id), t, id);
   const clock = (at: number) => formatTime12(at, ds.meta.timezone, lang);
   const alightIndex = dropIndex(ds, dep.pattern, toStopId, dep.stopIndex + 1);
   const at = alightIndex > dep.stopIndex ? tripStopTimes(ds, dep)[alightIndex] : undefined;
@@ -48,8 +47,8 @@ export function BoardingCheck({ ds, dep, toStopId, t, lang, gate }: Props) {
     // Both languages at once, whatever the app language: the driver may read either.
     return (
       <section className="driver-card" aria-label={c.cardLabel}>
-        <h1 className="driver-q" lang="en" tabIndex={-1} ref={cardHeading}>{strings.en.boarding.ask(place(dest))}</h1>
-        <p className="driver-q" lang="es">{strings.es.boarding.ask(place(dest))}</p>
+        <h1 className="driver-q" lang="en" tabIndex={-1} ref={cardHeading}>{strings.en.boarding.ask(place(displayStopName(alight, strings.en, toStopId)))}</h1>
+        <p className="driver-q" lang="es">{strings.es.boarding.ask(place(displayStopName(alight, strings.es, toStopId)))}</p>
         <p className="driver-route">{routeLabel(dep.route.shortName, t.gateTurnpikeExpress)} · {routeHeadsign(dep.pattern.headsign, dep.route.shortName, t.gateTurnpikeExpress)}</p>
         <button className="primary wide" onClick={() => setCard(false)}>{c.closeCard}</button>
       </section>

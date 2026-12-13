@@ -1,4 +1,5 @@
 import { Fragment } from 'react';
+import { stopNameCase } from '../domain/stopNameCase';
 import type { MapStop } from './RouteMap';
 import type { MapStrings } from './mapStrings';
 import { progressAlong, OFF_ROUTE_M } from '../domain/rideGuide';
@@ -9,7 +10,7 @@ export function TransitLineMap({ stops, bus, text }: { stops: MapStop[]; bus?: {
   const near = position === undefined ? Math.max(0, stops.findIndex(s => s.state === 'next')) : Math.floor(position);
   const selected = stops.map((_, i) => i).filter(i => stops.length <= 12 || i === 0 || stops[i]?.state === 'alight' || i >= near - 2 && i <= near + 5);
   const item = (i: number, marker = false) => <li key={i} data-state={stops[i]!.state} data-current={stops[i]!.current || undefined}>
-    <span className="line-node" aria-hidden="true" /><span><strong>{stops[i]!.name}</strong>{stops[i]!.city && <small>{stops[i]!.city}</small>}
+    <span className="line-node" aria-hidden="true" /><span><strong>{stopNameCase(stops[i]!.name)}</strong>{stops[i]!.city && <small>{stops[i]!.city}</small>}
       {stops[i]!.state === 'alight' && <small>{text.yours}</small>}{stops[i]!.state === 'next' && <small>{text.next}</small>}
       {stops[i]!.current && <small>{text.here}</small>}
       {marker && <small className="line-bus">● {bus?.stale ? text.lastMarker : text.marker}</small>}</span>

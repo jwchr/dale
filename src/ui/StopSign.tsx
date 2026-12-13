@@ -46,9 +46,9 @@ export function StopSign({ ds, from, to, routeIds, now, t, actions }: {
   // Always New Jersey's current season; no picture-style control (owner, #155).
   const gwb = to.terminal === 'GWB' || from.terminal === 'GWB';
   const scene = open && !gwb ? resolveStopScene('auto', now) : undefined;
-  const destination = isNyTerminal(to.terminal) ? `${t.commuteNewYork} · ${nyTerminalName(to.terminal, t)}` : to.name;
-  // Physical sign wording stays as printed; the plain GWB sign uses its station label.
-  const signDestination = to.terminal === 'PABT' ? 'New York · Port Authority' : to.terminal === 'GWB' ? t.commuteGwbShort : to.name;
+  const destination = isNyTerminal(to.terminal) ? `${t.commuteNewYork} · ${nyTerminalName(to.terminal, t)}` : displayStopName(to, t);
+  // The drawn terminal signs use the wording that fits on the sign.
+  const signDestination = to.terminal === 'PABT' ? 'New York · Port Authority' : to.terminal === 'GWB' ? t.commuteGwbShort : destination;
   const lines = open ? stopSignLines(ds, from.id, to.id, routeIds) : [];
   const yourRow = lines.findIndex(line => line.yours);
   const number = from.code ? t.selection.stopNumber(from.code) : t.selection.numberUnknown;

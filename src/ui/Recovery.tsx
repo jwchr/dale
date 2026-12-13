@@ -6,7 +6,7 @@ import { recoveryOptions, recoveryStops, type RecoveryKind } from '../domain/rec
 import type { RescueOption } from '../domain/rescue';
 import { formatTime12, localYmd } from '../domain/time';
 import type { Dataset, Departure } from '../domain/types';
-import type { Lang, Strings } from './i18n';
+import { displayStopName, type Lang, type Strings } from './i18n';
 
 /** Recovery steps per Bus Lock session, so leaving or entering full screen keeps the rider's place. */
 const steps = new Map<string, { open: boolean; kind?: RecoveryKind; at?: string; notListed?: boolean }>();
@@ -39,7 +39,7 @@ export function Recovery({ sessionId, ds, dep, alightIndex, now, t, lang, gateTe
   const opener = useRef<HTMLButtonElement>(null);
   const wasOpen = useRef(false);
   useEffect(() => { if (!open && wasOpen.current) opener.current?.focus(); wasOpen.current = open; }, [open]);
-  const name = (id: string) => ds.stops.find((s) => s.id === id)?.name ?? id;
+  const name = (id: string) => displayStopName(ds.stops.find((s) => s.id === id), t, id);
   const clock = (ms: number, estimated: boolean) => `${estimated ? '~' : ''}${formatTime12(ms, ds.meta.timezone, lang)}`;
   const dest = dep.pattern.stopIds[alightIndex]!;
   const today = localYmd(now, ds.meta.timezone);

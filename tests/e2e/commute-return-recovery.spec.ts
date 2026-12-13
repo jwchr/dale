@@ -31,7 +31,7 @@ for (const lang of ['en', 'es'] as const) test(`${lang}: missing-return briefing
   await briefing.getByRole('button', { name: t.commuteChanges.briefing.reselect, exact: true }).click();
   const picker = page.locator('.commute-picker');
   await expect(picker).toBeVisible();
-  await expect(picker.locator('.stop-choice')).toContainText(['PORT AUTHORITY BUS TERMINAL']);
+  await expect(picker.locator('.stop-choice')).toContainText(['Port Authority Bus Terminal']);
   await picker.getByRole('button', { name: t.cityPicker.cancel, exact: true }).click();
   expect(await stored()).toEqual([favorite]);
   await briefing.getByRole('button', { name: t.commuteChanges.briefing.reselect, exact: true }).click();

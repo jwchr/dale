@@ -238,7 +238,7 @@ describe('bilingual briefing rendering without a network source', () => {
           const scope = html.match(/<p class="briefing-scope">(.*?)<\/p>/)![1]!;
           expect(scope).toContain(b.missingStop);
           expect(scope).not.toContain(b.missing);
-          expect(scope).toContain(ds.stops.find(s => s.id === (missing === 'fromStopId' ? saved.toStopId : saved.fromStopId))!.name);
+          expect(scope).toContain(missing === 'fromStopId' ? 'Port Authority Bus Terminal' : 'Fixture Terminal');
         }
         const notice: CommuteChange = { id: 'fictional-selection', favoriteId: saved.id, favoriteKey: 'fictional-key', kind: 'selection',
           fromVersion: 'fictional-before', toVersion: 'fictional-after', before: [], after: [] };

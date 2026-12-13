@@ -7,7 +7,7 @@ import type { BusSession } from '../domain/busLock';
 import type { RescueOption } from '../domain/rescue';
 import { formatTime12 } from '../domain/time';
 import type { Dataset } from '../domain/types';
-import type { Lang, Strings } from './i18n';
+import { displayStopName, type Lang, type Strings } from './i18n';
 
 // A per-viewer convenience; works the same without storage.
 const KEY = 'arriba.backupAfter.v1';
@@ -34,7 +34,7 @@ export function BackupDeadlines({ ds, session, alightIndex, now, t, lang, gateTe
   const state = listed.show
     ? { ...listed, backups: listed.backups.filter((x) => x.option.dep.departs >= now).map((x) => ({ ...x, minutesLeft: Math.floor((x.option.dep.departs - now) / 60_000) })) }
     : listed;
-  const name = (id: string) => ds.stops.find((s) => s.id === id)?.name ?? id;
+  const name = (id: string) => displayStopName(ds.stops.find((s) => s.id === id), t, id);
   const clock = (at: number, estimated: boolean) => `${estimated ? '~' : ''}${formatTime12(at, ds.meta.timezone, lang)}`;
   return (
     <div className="backup-buses">

@@ -943,7 +943,7 @@ function commutePlace(stop: Stop | undefined, name: string, printed: boolean, t:
   return { name: landmark?.[1] ?? town, detail: `${landmark ? `${landmark[2]} · ` : ''}${place.slice(split + 3)}` };
 }
 
-/** City and stop retain separate sign faces and the original visible/source text. */
+/** City and stop retain separate sign faces. */
 function HighwayPlace({ place, label, end, t, onCity, onStop }: { place: { name: string; detail: string }; label: string; end: 'from' | 'to'; t: Strings; onCity?: () => void; onStop?: () => void }) {
   const city = <><span className="highway-label">{label}</span><strong className="highway-name"><SignText text={place.name} /></strong></>;
   const stop = <span className="commute-stop-name"><SignText text={place.detail} /></span>;
@@ -979,7 +979,7 @@ function boardDestination(ds: Dataset, d: Departure, t: Strings): { main: string
   const sign = routeHeadsign(d.pattern.headsign, d.route.shortName, t.gateTurnpikeExpress);
   const prefix = routeNumber(d.route.shortName).toLowerCase() + ' ';
   const head = (sign.toLowerCase().startsWith(prefix) ? sign.slice(prefix.length) : sign).trim();
-  const main = head || (isNyTerminal(terminal) ? t.commuteNewYork : stopLabel(last?.name ?? '').town);
+  const main = head || (isNyTerminal(terminal) ? t.commuteNewYork : stopLabel(displayStopName(last, t, '')).town);
   const sub = [isNyTerminal(terminal) ? nyTerminalName(terminal, t, true) : undefined, /turnpike/i.test(d.route.longName) ? t.dash.turnpike : undefined].filter(Boolean).join(' / ');
   return sub ? { main, sub } : { main };
 }
@@ -1052,7 +1052,7 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, evidence, distance,
       </article>
     );
   }
-  const arrivalPlace = isNyTerminal(to?.terminal) ? nyTerminalName(to.terminal, t) : to?.name ?? t.unknownStop;
+  const arrivalPlace = isNyTerminal(to?.terminal) ? nyTerminalName(to.terminal, t) : displayStopName(to, t);
   const historyApi = ds.meta.realtime?.provider === 'njt-bus-g2' && !ds.meta.demo ? LIVE_API : undefined;
   const departureTimes = ({ d, arr, live }: typeof rows[number]) => (
     <DepartureTimes evidence={live ?? { kind: 'unavailable' }} boarding={d.departs} boardingEstimated={d.estimated} arrival={arr} destination={arrivalPlace} t={t}
@@ -1175,7 +1175,7 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, evidence, distance,
     const choice = (reversedView: boolean): DirectionChoice => {
       const end = reversedView ? backEnd : outEnd, ny = isNyTerminal(end?.terminal);
       const other = reversedView ? outEnd : backEnd;
-      const label = ny ? d.toNewYork : isNyTerminal(other?.terminal) ? d.toNewJersey : d.toPlace(commutePlace(end, end?.name ?? t.unknownStop, !!ds.meta.transcribed, t, verifiedCities).name);
+      const label = ny ? d.toNewYork : isNyTerminal(other?.terminal) ? d.toNewJersey : d.toPlace(commutePlace(end, displayStopName(end, t), !!ds.meta.transcribed, t, verifiedCities).name);
       return { key: reversedView ? 'back' : 'out', label, icon: ny ? 'ny' : 'nj', pressed: rev === reversedView, onPress: reverseTrip };
     };
     const choices = nyIsBack ? [choice(true), choice(false)] : [choice(false), choice(true)];
@@ -1288,7 +1288,7 @@ function RoutesStop({ ctx, fav, reversed, count, onReverse, onChangeStop, onDepa
   const outEnd = endOf(false), backEnd = endOf(true);
   const choice = (rv: boolean): DirectionChoice => {
     const end = rv ? backEnd : outEnd, other = rv ? outEnd : backEnd, ny = isNyTerminal(end?.terminal);
-    const label = ny ? d.toNewYork : isNyTerminal(other?.terminal) ? d.toNewJersey : d.toPlace(commutePlace(end, end?.name ?? t.unknownStop, !!ds.meta.transcribed, t, verified).name);
+    const label = ny ? d.toNewYork : isNyTerminal(other?.terminal) ? d.toNewJersey : d.toPlace(commutePlace(end, displayStopName(end, t), !!ds.meta.transcribed, t, verified).name);
     return { key: rv ? 'back' : 'out', label, icon: ny ? 'ny' : 'nj', pressed: reversed === rv, onPress: onReverse };
   };
   const nyIsBack = !isNyTerminal(outEnd?.terminal) && isNyTerminal(backEnd?.terminal);
@@ -1297,8 +1297,8 @@ function RoutesStop({ ctx, fav, reversed, count, onReverse, onChangeStop, onDepa
   if (!saved) return reversed ? <>{directions}<p className="warn" role="alert">{t.noReturnStop}</p></> : null;
   if (!model) return reversed || legFor(ds, fav, true) ? directions : null;
   const from = ds.stops.find(s => s.id === saved.fromStopId), to = ds.stops.find(s => s.id === saved.toStopId);
-  const town = isNyTerminal(from?.terminal) ? nyTerminalName(from.terminal, t, true) : verified && from?.city ? from.city : stopLabel(from?.name ?? '').town;
-  const place = to?.terminal === 'GWB' ? t.commuteGwb : isNyTerminal(to?.terminal) ? t.commuteNewYork : commutePlace(to, to?.name ?? t.unknownStop, !!ds.meta.transcribed, t, verified).name;
+  const town = isNyTerminal(from?.terminal) ? nyTerminalName(from.terminal, t, true) : verified && from?.city ? from.city : stopLabel(displayStopName(from, t, '')).town;
+  const place = to?.terminal === 'GWB' ? t.commuteGwb : isNyTerminal(to?.terminal) ? t.commuteNewYork : commutePlace(to, displayStopName(to, t), !!ds.meta.transcribed, t, verified).name;
   const leg: Leg = { fromStopId: saved.fromStopId, toStopId: saved.toStopId, routeIds: shownRoutes };
   const deps = live ? selectUpcoming(model, dep => evidence(dep, leg.toStopId), now, count) : model.ahead.slice(0, count);
   const routeName = (id: string) => routeLabel(ds.routes.find(x => x.id === id)?.shortName ?? id, t.gateTurnpikeExpress);

@@ -6,6 +6,7 @@ import { advanceCommuteChanges } from '../../src/domain/commuteChanges';
 import type { Dataset } from '../../src/domain/types';
 import { parseDataset } from '../../src/domain/dataset';
 import type { Favorite } from '../../src/domain/favorites';
+import { stopNameCase } from '../../src/domain/stopNameCase';
 const sha256 = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex');
 
 const API = 'https://dale-live.test.workers.dev';
@@ -95,7 +96,7 @@ for (const lang of ['en','es']) {
       const allRoutes = lang === 'en' ? 'All matching routes' : 'Todas las rutas que coinciden';
       const otherStop = ds.stops.find(s => s.id === favorite[missing === 'fromStopId' ? 'toStopId' : 'fromStopId'])!;
       await expect(card.locator('.briefing-scope')).toHaveText(missing === 'fromStopId'
-        ? `${allRoutes} · ${missingLabel} → ${otherStop.name}` : `${allRoutes} · ${otherStop.name} → ${missingLabel}`);
+        ? `${allRoutes} · ${missingLabel} → ${stopNameCase(otherStop.name)}` : `${allRoutes} · ${stopNameCase(otherStop.name)} → ${missingLabel}`);
       await expect(notice).toHaveCount(1);
       await expect(briefing.getByRole('button', { name: /Open full timetable|Abrir horario completo/ })).toHaveCount(0);
       expect(await card.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
