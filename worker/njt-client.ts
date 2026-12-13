@@ -13,14 +13,13 @@ export function safeNjtFailure(error: unknown): string {
   return error instanceof NjtError && SAFE_FAILURES.has(error.code) ? error.code : 'unknown-error';
 }
 
-/** NJ Transit can send a small JSON error with HTTP 200 instead of GTFS-Realtime protobuf. */
-const JSON_ERROR_MAX_BYTES = 1024 * 1024, JSON_LEAD_SCAN_BYTES = 1024;
+/** NJ Transit can send a JSON error with HTTP 200 instead of GTFS-Realtime protobuf. */
 function rejectGtfsRtJsonError(bytes: Uint8Array, rejectOtherJson: boolean): void {
-  // A GTFS-Realtime feed never starts with '{', so any JSON-looking reply up to 1 MiB, after any
-  // amount of leading JSON whitespace in its first KiB, is checked (Codex review #454).
-  if (bytes.byteLength > JSON_ERROR_MAX_BYTES) return;
-  let first = 0;
-  while (first < bytes.byteLength && first < JSON_LEAD_SCAN_BYTES && (bytes[first] === 0x20 || bytes[first] === 0x09 || bytes[first] === 0x0a || bytes[first] === 0x0d)) first++;
+  // A GTFS-Realtime feed starts with 0x0a (its header field), never '{' or '[', so any reply that looks like JSON
+  // after an optional UTF-8 BOM and any amount of JSON whitespace is checked, whatever its size (Codex and CodeRabbit
+  // reviews of #454). Only JSON-looking replies are parsed, so a real feed costs one short scan.
+  let first = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0;
+  while (first < bytes.byteLength && (bytes[first] === 0x20 || bytes[first] === 0x09 || bytes[first] === 0x0a || bytes[first] === 0x0d)) first++;
   const lead = bytes[first];
   if (lead !== 0x7b && lead !== 0x5b) return;
   const decoder = new TextDecoder();
@@ -35,7 +34,7 @@ function rejectGtfsRtJsonError(bytes: Uint8Array, rejectOtherJson: boolean): voi
   // Any reply that really is a JSON object or list is not a feed, whatever it says (Neon review of #454): never save
   // it as bus or train data. A real protobuf never parses as JSON, so this cannot refuse a good feed.
   if (parsed !== null && typeof parsed === 'object') throw new NjtError('invalid-response');
-  // The bus alerts archive also refuses any small reply that merely starts like a JSON object.
+  // The bus alerts archive also refuses any reply that merely starts like a JSON object.
   if (rejectOtherJson && lead === 0x7b) throw new NjtError('invalid-response');
 }
 

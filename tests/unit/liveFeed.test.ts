@@ -290,6 +290,18 @@ describe('bounded private NJ Transit client', () => {
       await expect(njtRequest('getVehiclePositions', { token: 't' }, 1024, (async () => new Response(feed)) as typeof fetch)).resolves.toEqual(feed);
     }
   });
+  it('classifies JSON after a BOM, past 1 KiB of whitespace and above 1 MiB (CodeRabbit review of #454)', async () => {
+    const answer = (body: BodyInit) => (async () => new Response(body)) as typeof fetch;
+    const token = JSON.stringify({ errorMessage: 'Invalid token.' });
+    const bom = new Uint8Array([0xef, 0xbb, 0xbf, ...new TextEncoder().encode(token)]);
+    await expect(njtRequest('getAlerts', { token: 't' }, 1024 * 1024, answer(bom))).rejects.toThrow('access-denied');
+    await expect(njtRequest('getVehiclePositions', { token: 't' }, 1024 * 1024, answer(' '.repeat(1025) + JSON.stringify({ status: 'maintenance' })))).rejects.toThrow('invalid-response');
+    const big = JSON.stringify({ status: 'maintenance', detail: 'x'.repeat(1024 * 1024 + 10) });
+    await expect(njtRequest('getTripUpdates', { token: 't' }, 4 * 1024 * 1024, answer(big))).rejects.toThrow('invalid-response');
+    // A large protobuf feed still passes through untouched.
+    const feed = new Uint8Array(2 * 1024 * 1024); feed.set([0x0a, 0x05, 0x0a, 0x03, 0x32, 0x2e, 0x30]);
+    await expect(njtRequest('getVehiclePositions', { token: 't' }, 4 * 1024 * 1024, answer(feed))).resolves.toEqual(feed);
+  });
   it('enforces a deadline through a stalled body read without returning raw errors', async () => {
     vi.useFakeTimers();
     const fetchImpl = (async (_url: RequestInfo | URL, init?: RequestInit) => new Response(new ReadableStream({ start(controller) {
