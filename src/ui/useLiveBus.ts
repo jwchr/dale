@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { parseLiveSnapshot, LIVE_MAX_AGE_MS, type LiveBusSnapshot } from '../domain/liveBus';
+import { LIVE_ANSWERED_AT_HEADER, shiftLiveTimes } from '../domain/phoneClock';
+import { appClockNow } from '../data/appClock';
 import type { Dataset } from '../domain/types';
 import type { BusSession, BusSessionEvent } from '../domain/busLock';
 export type LiveRequestState = 'checking' | 'available' | 'missing' | 'ambiguous' | 'unreachable';
@@ -26,17 +28,18 @@ export function useLiveBus(ds: Dataset, session: BusSession | undefined, api: st
         url.searchParams.set('trip', trip); url.searchParams.set('date', date);
         if (current.current?.lock.vehicleId) url.searchParams.set('vehicle', current.current.lock.vehicleId);
         const response = await fetch(url, { signal: request.signal, cache: 'no-store', credentials: 'omit', redirect: 'error' });
+        const arrivedAt = appClockNow(ds.meta.timezone);
         // Dale answered: from here an error reply (such as the Worker's 503 "Live feed unavailable") or an unusable
         // body is a data gap, not a lost connection (Codex review on #445).
         reached = true;
         if (!response.ok) throw new Error('Live feed unavailable');
         const payload: unknown = await response.json(), renderedAt = clock.current;
         request.signal.throwIfAborted();
-        const snapshot = parseLiveSnapshot(payload, ds, trip, date, renderedAt);
+        const snapshot = parseLiveSnapshot(shiftLiveTimes(payload, 'bus', arrivedAt, response.headers.get(LIVE_ANSWERED_AT_HEADER)),
+          ds, trip, date, Math.max(arrivedAt, renderedAt));
         // The response can arrive between displayed clock ticks. After protocol validation,
         // use its receipt as the same conservative age bound as home departure evidence.
-        // Keep the original source timestamps and the validator's future-time limit intact.
-        const now = Math.max(renderedAt, snapshot.receivedAt);
+        const now = Math.max(arrivedAt, renderedAt, snapshot.receivedAt);
         if (stopped || current.current?.id !== id) return;
         const fresh = snapshot.vehicles.state === 'ok' && now - snapshot.receivedAt <= LIVE_MAX_AGE_MS;
         const points = fresh ? snapshot.observations.filter((p) => now - p.observedAt <= LIVE_MAX_AGE_MS && p.observedAt <= now) : [];

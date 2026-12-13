@@ -1,7 +1,7 @@
 // Bus Lock keeps three kinds of evidence separate: the published trip, actual vehicle
 // observations, and a rider's explicit reports. A timer or phone location never creates a report.
 import { validDestinationArrival, type DestinationArrival } from './destinationArrival';
-import { createLock, reduceLock, type TripLock, type VehicleObservation } from './lock';
+import { createLock, observedServerTime, reduceLock, type TripLock, type VehicleObservation } from './lock';
 import { nyTerminalAt } from './place';
 import type { Dataset, Departure, LockableDeparture, TripInstanceId } from './types';
 
@@ -124,8 +124,9 @@ function validObservation(o: VehicleObservation, receivedAt: number): boolean {
 }
 
 function historyWith(history: PositionRecord[], record: PositionRecord): PositionRecord[] {
-  if (history.some((p) => p.vehicleId === record.vehicleId && p.tripInstanceId === record.tripInstanceId && p.observedAt === record.observedAt)) return history;
-  return [...history, record].sort((a, b) => a.observedAt - b.observedAt).slice(-MAX_POSITION_HISTORY);
+  if (history.some((p) => p.vehicleId === record.vehicleId && p.tripInstanceId === record.tripInstanceId
+    && observedServerTime(p) === observedServerTime(record))) return history;
+  return [...history, record].sort((a, b) => observedServerTime(a) - observedServerTime(b)).slice(-MAX_POSITION_HISTORY);
 }
 
 /** Keeps one accepted official stop call per bus and stop on this trip, the newest. Bounded by the trip's stop count. */
@@ -135,7 +136,7 @@ function stopCallsWith(s: BusSession, record: PositionRecord): PositionRecord[] 
     || !Number.isInteger(call.stopIndex) || call.stopIndex < 0 || call.stopIndex >= ids.length || ids[call.stopIndex] !== call.stopId) return s.stopCalls;
   const old = s.stopCalls ?? [];
   const same = old.find((p) => p.vehicleId === record.vehicleId && p.stopCall!.stopIndex === call.stopIndex);
-  if (same && same.observedAt >= record.observedAt) return old;
+  if (same && observedServerTime(same) >= observedServerTime(record)) return old;
   return [...old.filter((p) => p !== same), record];
 }
 
@@ -213,15 +214,16 @@ export function reduceBusSession(session: BusSession, event: BusSessionEvent): B
       const o: VehicleObservation = {
         tripInstanceId: event.obs.tripInstanceId, vehicleId: event.obs.vehicleId,
         observedAt: event.obs.observedAt, lat: event.obs.lat, lon: event.obs.lon,
+        ...(Number.isSafeInteger(event.obs.clockOffsetMs) ? { clockOffsetMs: event.obs.clockOffsetMs } : {}),
         ...(event.obs.stopCall ? { stopCall: { ...event.obs.stopCall } } : {}),
       };
       if (o.tripInstanceId !== session.departure.tripInstanceId && o.vehicleId !== session.lock.vehicleId) return session;
       // An old vehicle reassignment must not displace a more recent pending match or observation.
       if (o.tripInstanceId === session.departure.tripInstanceId && o.vehicleId !== session.lock.vehicleId
-        && session.lock.last && o.observedAt <= session.lock.last.observedAt) return session;
+        && session.lock.last && observedServerTime(o) <= observedServerTime(session.lock.last)) return session;
       const conflicts = (o.tripInstanceId === session.departure.tripInstanceId && o.vehicleId !== session.lock.vehicleId)
         || (o.tripInstanceId !== session.departure.tripInstanceId && o.vehicleId === session.lock.vehicleId);
-      if (conflicts && session.pendingPosition && o.observedAt <= session.pendingPosition.observedAt) return session;
+      if (conflicts && session.pendingPosition && observedServerTime(o) <= observedServerTime(session.pendingPosition)) return session;
 
       const record: PositionRecord = { ...o, source: event.source, receivedAt: now };
       // Age the observation immediately. Fetching a ten-minute-old position now does not make it live.

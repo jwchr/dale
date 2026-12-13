@@ -341,6 +341,20 @@ it.each(['cancelled', 'destination-skipped', 'passed', 'live'] as const)('merges
   }
 });
 
+it('keeps NY Now live estimates fresh on a five-minute-slow phone', async () => {
+  const ds = withTrips(nyTrip('test', [40, 50, 100]));
+  const rows = departures(ds), offset = -300_000, phoneNow = NY_NOW + offset;
+  const run = await loadNyLive(ds, rows, NY_API, () => phoneNow, signal(), async url => Response.json(
+    nyPacket(ds, jsonQueries(url), q => ({ updatedAt: nyAt(-2/3), departure: prediction(nyAt(55), q.stopIndex) })),
+    { headers: { 'x-dale-answered-at': String(NY_NOW) } },
+  ));
+  const evidence = nyLiveEvidence(run, rows[0]!, phoneNow);
+  expect(evidence).toMatchObject({
+    kind: 'live', boarding: { at: nyAt(55) + offset, observedAt: nyAt(-2/3) + offset },
+  });
+  expect(run.failedTrips.size).toBe(0);
+});
+
 it('a failed batch keeps only its own trips scheduled', async () => {
   const ds = withTrips(...Array.from({ length: 55 }, (_, i) => nyTrip('t' + i, [40, 100], 'express')));
   const rows = departures(ds);

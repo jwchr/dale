@@ -16,6 +16,14 @@ const at = (sec: number, milesLeft: number): RoadSample => ({ observedAt: T0 + s
 const build = (samples: RoadSample[]) => samples.reduce<RoadSample[]>((list, s) => addRoadSample(list, s), []);
 
 describe('road speed from official GPS', () => {
+  it('uses the original time between fixes when clock estimates vary across polls', () => {
+    const shift = (sample: RoadSample, offset: number) =>
+      ({ ...sample, observedAt: sample.observedAt + offset, clockOffsetMs: offset });
+    const list = build([shift(at(0, 2), 180_000), shift(at(60, 1.8), 180_000), shift(at(60, 1.8), 194_000)]);
+    expect(list).toHaveLength(2);
+    expect(roadSpeeds(list, T0 + 254_000).nowMph).toBe(12);
+  });
+
   it('measures speed now from the two newest fixes and the average over the last five minutes', () => {
     const list = build([at(0, 3), at(60, 2.75), at(120, 2.5), at(180, 2.25), at(240, 2), at(270, 1.95)]);
     const speeds = roadSpeeds(list, T0 + 280_000);

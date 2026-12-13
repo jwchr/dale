@@ -2,6 +2,7 @@ import { departuresOn, nextDepartures, type DepartureQuery } from './schedule';
 import { addDays, localYmd } from './time';
 import type { Dataset, Departure } from './types';
 import { requestFor, type DepartureEvidence, type DepartureRequest } from './liveDepartures';
+import { serverClockTime } from './phoneClock.ts';
 const isUpcoming = (d: Departure, now: number) => d.departs >= now - 60_000;
 export interface UpcomingSet { ahead: Departure[]; candidates: Departure[] }
 /** Bounded two-hour lookback lets an officially delayed bus stay after its scheduled minute. */
@@ -27,7 +28,11 @@ export function upcomingRequests(ds: Dataset, commutes: readonly { set: Upcoming
 }
 
 export function selectUpcoming(set: UpcomingSet, evidence: (d: Departure) => DepartureEvidence | undefined, now: number, count: number): Departure[] {
+  const departureTime = (d: Departure) => {
+    const live = evidence(d)?.boarding;
+    return live ? serverClockTime(live.at, live.clockOffsetMs) : d.departs;
+  };
   return set.candidates.filter(d => isUpcoming(d, now) || evidence(d)?.kind === 'live')
-    .sort((a, b) => (evidence(a)?.boarding?.at ?? a.departs) - (evidence(b)?.boarding?.at ?? b.departs) || a.tripInstanceId.localeCompare(b.tripInstanceId))
+    .sort((a, b) => departureTime(a) - departureTime(b) || a.tripInstanceId.localeCompare(b.tripInstanceId))
     .slice(0, count);
 }

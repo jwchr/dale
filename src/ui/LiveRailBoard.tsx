@@ -1,10 +1,13 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { FlapText } from './FlapText';
-import { minutesLate, type LiveRailBoard as Board } from '../domain/railLive';
+import { minutesLate, type LiveRailBoard as Board, type LiveRailDeparture } from '../domain/railLive';
+import { serverClockTime } from '../domain/phoneClock';
 import { formatTime12 } from '../domain/time';
 import type { Strings } from './i18n';
 
 const ROWS = 6;
+const postedTime = (d: LiveRailDeparture) => serverClockTime(d.scheduledAt, d.clockOffsetMs);
+const departureKey = (d: LiveRailDeparture) => `${d.trainId}-${postedTime(d)}`;
 
 /** One station's live departures, exactly as NJ Transit sent them, with the answer's age. */
 export function LiveRailBoard({ board, t, lang, now }: { board: Board & { state: 'ok' }; t: Strings; lang: 'en' | 'es'; now: number }) {
@@ -17,9 +20,9 @@ export function LiveRailBoard({ board, t, lang, now }: { board: Board & { state:
   useEffect(() => {
     // Remember every departure on the board, so a train that scrolls into view between answers still has a baseline.
     const prev = seen.current, next = new Map<string, string>(), changes: string[] = [];
-    const visible = new Set(rows.map((d) => `${d.trainId}-${d.scheduledAt}`));
+    const visible = new Set(rows.map(departureKey));
     for (const d of board.departures) {
-      const k = `${d.trainId}-${d.scheduledAt}`, cur = `${d.track ?? ''}|${d.status ?? ''}`;
+      const k = departureKey(d), cur = `${d.track ?? ''}|${d.status ?? ''}`;
       next.set(k, cur);
       const was = prev?.get(k);
       if (!visible.has(k) || was === undefined || was === cur) continue;
@@ -40,8 +43,8 @@ export function LiveRailBoard({ board, t, lang, now }: { board: Board & { state:
     {rows.length ? <ul className="rail-live-rows" role="list">
       {rows.map((d) => {
         const late = minutesLate(d);
-        return <li key={`${d.trainId}-${d.scheduledAt}`} className="rail-live-row">
-          <strong className="rail-live-time"><FlapText text={formatTime12(d.scheduledAt, 'America/New_York', lang)} /></strong>
+        return <li key={departureKey(d)} className="rail-live-row">
+          <strong className="rail-live-time"><FlapText text={formatTime12(postedTime(d), 'America/New_York', lang)} /></strong>
           <span className="rail-live-dest"><FlapText text={d.destination ?? '—'} /></span>
           <span className="rail-live-meta">
             <span>{l.trainNo(d.trainId)}{d.lineCode ? ` · ${d.lineCode}` : ''}</span>

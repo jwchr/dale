@@ -3,6 +3,7 @@ import type { VehicleObservation } from './lock';
 import { dropIndex } from './place';
 import { isServiceActive } from './schedule';
 import { LIVE_MAX_AGE_MS, LIVE_SOURCE, parseLiveSnapshot, validServiceDate, type LiveFeed, type LivePrediction, type LiveBusSnapshot } from './liveBus';
+import { isLiveTimestamp } from './phoneClock.ts';
 import type { Dataset, Departure } from './types';
 export const MAX_DEPARTURE_QUERIES = 50;
 export interface DepartureRequest { tripId: string; serviceDate: string; stopIndex: number; toStopIndex: number }
@@ -38,7 +39,7 @@ export function parseDepartureBatch(raw: unknown, ds: Dataset, queries: Departur
   const batch = raw as DepartureBatch;
   if (!Array.isArray(batch.items) || batch.items.length !== queries.length || batch.items.length > MAX_DEPARTURE_QUERIES) return fail();
   const expected = new Map(queries.map(q => [departureKey(q), q])), seen = new Set<string>();
-  const time = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n > 0 && Number.isFinite(new Date(n).getTime()) && n <= batch.receivedAt;
+  const time = (n: unknown): n is number => isLiveTimestamp(n) && n <= batch.receivedAt;
   for (const item of batch.items) {
     if (!item || !item.query) return fail();
     const key = departureKey(item.query), q = expected.get(key); if (!q || seen.has(key)) return fail(); seen.add(key);

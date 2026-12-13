@@ -2,6 +2,7 @@ import { departureEvidence, departureKey, parseDepartureBatch, type DepartureBat
 import { nyNowDepartureKey, nyNowLiveBatches, ROAD_BATCH_SIZE, ROAD_PHONE_TIMEOUT, type Coordinates, type NyNowDeparture, type RoadAnswer, type RoadStop } from '../domain/nyNow';
 import type { Dataset } from '../domain/types';
 import { localYmd } from '../domain/time';
+import { LIVE_ANSWERED_AT_HEADER, shiftLiveTimes } from '../domain/phoneClock';
 
 export const NY_HOME_KEY = 'dale.nynow.home';
 export const NY_ROADS_KEY = 'dale.nynow.roads';
@@ -111,8 +112,10 @@ export async function loadNyLive(ds: Dataset, candidates: readonly NyNowDepartur
       url.searchParams.set('q', JSON.stringify(queries));
       const batchSignal = AbortSignal.any([signal, AbortSignal.timeout(12_000)]);
       const response = await fetchImpl(url, { signal: batchSignal, cache: 'no-store', credentials: 'omit', redirect: 'error' });
+      const arrivedAt = now();
       if (!response.ok) throw new Error('live_departures_failed');
-      const batch = parseDepartureBatch(await response.json(), ds, queries, now());
+      const payload = shiftLiveTimes(await response.json(), 'departures', arrivedAt, response.headers.get(LIVE_ANSWERED_AT_HEADER));
+      const batch = parseDepartureBatch(payload, ds, queries, Math.max(arrivedAt, now()));
       batchSignal.throwIfAborted();
       for (const item of batch.items) answers.set(departureKey(item.query), { batch, item });
     } catch {

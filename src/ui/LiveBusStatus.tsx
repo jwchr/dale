@@ -1,5 +1,6 @@
 import { LiveIndicator } from './LiveIndicator';
 import { LIVE_MAX_AGE_MS, type LiveBusSnapshot } from '../domain/liveBus';
+import { serverClockTime } from '../domain/phoneClock';
 import { MyBusFallback } from './MyBusFallback';
 import type { Dataset, Departure } from '../domain/types';
 import type { Strings, Lang } from './i18n';
@@ -16,7 +17,10 @@ export function LiveBusStatus({ state, snapshot, dep, now, t, lang, tz, lockStat
     ? `${l.unreachable} ${l.lastGps(Math.max(0, Math.floor((now - lastObservedAt) / 1000)))}` : l[shown];
   const updateFresh = snapshot?.updates.state === 'ok' && now - snapshot.receivedAt <= LIVE_MAX_AGE_MS;
   const prediction = updateFresh && !['cancelled', 'confirmation', 'ambiguous'].includes(shown) ? snapshot.predictions.find((p) => p.stopIndex === dep.stopIndex && p.kind === 'departure' && p.observedAt <= now && now - p.observedAt <= LIVE_MAX_AGE_MS) : undefined;
-  const predictionTime = prediction ? formatTime12(prediction.at, tz, lang) + (localYmd(prediction.at, tz) !== localYmd(now, tz) ? ' · ' + new Intl.DateTimeFormat(lang, { timeZone: tz, dateStyle: 'medium' }).format(prediction.at) : '') : '';
+  const postedAt = prediction && serverClockTime(prediction.at, prediction.clockOffsetMs);
+  const predictionTime = postedAt !== undefined && prediction ? formatTime12(postedAt, tz, lang)
+    + (localYmd(postedAt, tz) !== localYmd(serverClockTime(now, prediction.clockOffsetMs), tz)
+      ? ' · ' + new Intl.DateTimeFormat(lang, { timeZone: tz, dateStyle: 'medium' }).format(postedAt) : '') : '';
   const skipped = skippedKnown || (updateFresh && snapshot.updatedAt && now - snapshot.updatedAt <= LIVE_MAX_AGE_MS && snapshot.skippedStops.includes(dep.stopIndex));
   const compactPrediction = !snapshot?.cancelledAt && prediction;
   if (shown === 'missing' && !skipped && !hasStopChanges) return <aside className="card live-bus-status warn" data-testid="live-bus-status">

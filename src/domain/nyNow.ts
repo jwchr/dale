@@ -2,6 +2,7 @@ import { corridorLine } from './corridor';
 import { distanceM } from './direction';
 import { departureKey, MAX_DEPARTURE_QUERIES, type DepartureEvidence, type DepartureRequest } from './liveDepartures';
 import { isNyTerminal } from './place';
+import { serverClockTime } from './phoneClock.ts';
 import { departuresOn, isServiceActive, tripArrivalAt } from './schedule';
 import { addDays, localYmd, parseYmd, zonedWallTime } from './time';
 import type { Dataset, Departure } from './types';
@@ -181,7 +182,10 @@ export function nyNowOptions(candidates: readonly NyNowDeparture[], window: NyNo
     if ((leaveBy ?? boarding) < window.start || boarding > window.end) continue;
 
     let arrival = liveArrival?.at ?? candidate.scheduledArrival;
-    if (arrival !== undefined && arrival <= boarding) {
+    const postedBoarding = serverClockTime(boarding, liveBoarding?.clockOffsetMs);
+    const postedArrival = arrival === undefined ? undefined : serverClockTime(arrival, liveArrival?.clockOffsetMs);
+    const byBus = postedArrival === undefined ? undefined : postedArrival - postedBoarding;
+    if (byBus !== undefined && byBus <= 0) {
       if (liveArrival && !liveBoarding) continue;
       arrival = undefined;
     }
@@ -192,8 +196,8 @@ export function nyNowOptions(candidates: readonly NyNowDeparture[], window: NyNo
     const option: NyNowOption = { ...candidate, boarding, arrival, leaveBy, road, evidence: e,
       liveBoarding: Boolean(liveBoarding), liveArrival: Boolean(liveArrival && arrival !== undefined),
       predictionAt: arrival === undefined ? liveBoarding?.observedAt : predictionAt,
-      total: arrival !== undefined && leaveBy !== undefined ? arrival - leaveBy : undefined,
-      byBus: arrival !== undefined ? arrival - boarding : undefined };
+      total: arrival !== undefined && byBus !== undefined && leaveBy !== undefined ? byBus + boarding - leaveBy : undefined,
+      byBus: arrival !== undefined ? byBus : undefined };
     const previous = byTrip.get(id);
     if (!previous || leaveTime(option) > leaveTime(previous) || (leaveTime(option) === leaveTime(previous)
       && (option.stopId.localeCompare(previous.stopId) || option.dep.stopIndex - previous.dep.stopIndex) < 0)) byTrip.set(id, option);

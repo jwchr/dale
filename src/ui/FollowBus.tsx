@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import type { BusSession, BusSessionEvent } from '../domain/busLock';
 import type { EarlierBus } from '../domain/earlierBuses';
 import { LIVE_MAX_AGE_MS } from '../domain/liveBus';
+import { serverClockTime } from '../domain/phoneClock';
 import { alightableIndex, canBoardAt, samePlace } from '../domain/place';
 import { tripStopTimes } from '../domain/schedule';
 import type { Dataset, Departure } from '../domain/types';
@@ -112,7 +113,7 @@ export function FollowStops({ ds, dep, session, lang, now, live, origin, toStopI
           && (!toStopId || alightableIndex(ds, dep.pattern, toStopId, index + 1) > index);
         return <li className="follow-stop" key={index}>
           <div><strong>{stopName(stopId)}</strong>
-            <div>{!prediction && estimated ? '~' : ''}{clock(prediction?.at ?? at)}</div>
+            <div>{!prediction && estimated ? '~' : ''}{clock(prediction ? serverClockTime(prediction.at, prediction.clockOffsetMs) : at)}</div>
             <div className="small muted">{prediction ? `${s.prediction} · ${age(prediction.observedAt)}` : ds.meta.demo ? s.demoSchedule : s.scheduleSource}</div>
           </div>
           {canWait && <button type="button" onClick={() => onChooseStop({ ...dep, stopIndex: index, departs: at, estimated })}>

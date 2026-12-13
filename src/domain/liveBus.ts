@@ -1,5 +1,6 @@
 import { validServiceDate } from './time.ts';
 import { byId } from './datasetIndex.ts';
+import { isLiveTimestamp as time } from './phoneClock.ts';
 // Public, normalized corridor protocol. Raw NJ Transit responses and tokens stay on the server.
 import type { Dataset } from './types';
 import type { VehicleObservation } from './lock';
@@ -8,7 +9,7 @@ export const LIVE_SOURCE = 'NJ Transit GTFS-RT G2';
 export const LIVE_MAX_AGE_MS = 120_000;
 export type FeedState = 'ok' | 'stale' | 'unavailable' | 'invalid';
 export interface LiveFeed { state: FeedState; timestamp?: number }
-export interface LivePrediction { stopIndex: number; at: number; observedAt: number; kind: 'arrival' | 'departure' }
+export interface LivePrediction { stopIndex: number; at: number; observedAt: number; kind: 'arrival' | 'departure'; clockOffsetMs?: number }
 export interface LiveBusSnapshot {
   v: 1; source: typeof LIVE_SOURCE; feedVersion: string; tripInstanceId: string; receivedAt: number;
   vehicles: LiveFeed; updates: LiveFeed; observations: VehicleObservation[];
@@ -16,7 +17,6 @@ export interface LiveBusSnapshot {
 }
 export const validVehicleId = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0 && value.length <= 128 && !/[\u0000-\u001f\u007f]/.test(value);
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
-const time = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0 && Number.isFinite(new Date(v).getTime());
 
 /** Reject incompatible, future or malformed packets rather than repairing them into live evidence. */
 export function parseLiveSnapshot(value: unknown, ds: Dataset, tripId: string, serviceDate: string, now: number): LiveBusSnapshot {

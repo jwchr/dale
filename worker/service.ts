@@ -4,6 +4,7 @@ import { parseRescueSchedule, RESCUE_SCHEDULE_MAX_BYTES } from '../src/domain/re
 import type { Dataset } from '../src/domain/types';
 import { isServiceActive } from '../src/domain/schedule';
 import { validServiceDate, validVehicleId, LIVE_MAX_AGE_MS, LIVE_SOURCE, type LiveBusSnapshot } from '../src/domain/liveBus';
+import { LIVE_ANSWERED_AT_HEADER } from '../src/domain/phoneClock.ts';
 import { authenticate, njtRequest, NjtError, RAW_RESPONSE_MAX_BYTES, safeNjtFailure, type Credentials } from './njt-client';
 import { GateCollector } from './gate-collector';
 import { NJT_REQUEST_LIMIT, reserveRequests, type RequestBudget } from './request-budget';
@@ -1146,6 +1147,10 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
         const response = await env.FEED.get(id).fetch(request);
         headers.set('content-type', 'application/json');
         const body = await response.text();
+        if (response.ok && ['/v1/live', '/v1/departures', '/v1/rail'].includes(url.pathname)) {
+          headers.set(LIVE_ANSWERED_AT_HEADER, String(Date.now()));
+          headers.set('access-control-expose-headers', LIVE_ANSWERED_AT_HEADER);
+        }
         if (url.pathname === STATS_PATH && response.status === 200) {
           const cache = response.headers.get('cache-control');
           if (cache === 'public, max-age=60') headers.set('cache-control', cache);

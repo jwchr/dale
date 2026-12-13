@@ -6,13 +6,15 @@ import { DataUsage } from '../../src/ui/DataUsage';
 import { CommuteChanges } from '../../src/ui/CommuteChanges';
 import { PabtBoard } from '../../src/ui/PabtBoard';
 import { useLiveBus } from '../../src/ui/useLiveBus';
-import { createBusSession } from '../../src/domain/busLock';
+import { useLiveRail } from '../../src/ui/useLiveRail';
+import { createBusSession, reduceBusSession, type BusSessionEvent } from '../../src/domain/busLock';
 import { departuresOn } from '../../src/domain/schedule';
 import { NyNow } from '../../src/ui/NyNow';
 import { loadNyLive, loadNyRoads } from '../../src/data/nyNow';
 import { NY_NOW, NY_ORIGIN, nyDataset, nyTrip, roadTime } from '../helpers/nyNow';
 import { strings } from '../../src/ui/i18n';
 import { departureEvidence, type DepartureRequest } from '../../src/domain/liveDepartures';
+import { LIVE_SOURCE, type LiveBusSnapshot } from '../../src/domain/liveBus';
 import type { CommuteChange } from '../../src/domain/commuteChanges';
 import { liveDataset, NOW } from '../helpers/liveBus';
 
@@ -111,6 +113,109 @@ afterEach(() => {
 });
 
 const completed = () => vi.advanceTimersByTimeAsync(0);
+
+const skewFeed = { state: 'ok' as const, timestamp: NOW - 20_000 };
+const busPacket: LiveBusSnapshot = {
+  v: 1, source: LIVE_SOURCE, feedVersion: liveDataset.meta.feedVersion, tripInstanceId: 'T1@20261104',
+  receivedAt: NOW, vehicles: skewFeed, updates: skewFeed, predictions: [], skippedStops: [],
+  observations: [{ tripInstanceId: 'T1@20261104', vehicleId: 'test-bus', observedAt: NOW - 20_000, lat: 40, lon: -74 }],
+};
+
+it.each([180_000, -300_000])('keeps the exact bus available with a phone clock offset of %i ms', async offset => {
+  const phoneNow = NOW + offset;
+  vi.setSystemTime(phoneNow);
+  const dep = departuresOn(liveDataset, { stopId: '2', date: '20261104' }).find(dep => dep.tripInstanceId === busPacket.tripInstanceId)!;
+  const session = createBusSession(dep, phoneNow - 60_000);
+  const onEvent = vi.fn();
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json(busPacket, { headers: { 'x-dale-answered-at': String(NOW) } })));
+  const read = () => render(() => useLiveBus(liveDataset, session, api, phoneNow, onEvent));
+  read();
+  await completed();
+  expect(read()?.state).toBe('available');
+  expect(onEvent).toHaveBeenCalledWith({ type: 'feed_status', state: 'ok', tripInstanceId: dep.tripInstanceId, now: phoneNow });
+  expect(onEvent).toHaveBeenCalledWith(expect.objectContaining({
+    type: 'observation', source: 'official', receivedAt: phoneNow,
+    obs: expect.objectContaining({ vehicleId: 'test-bus', observedAt: phoneNow - 20_000 }),
+  }));
+});
+
+it('keeps one GPS fix in the lock history when a later poll has a different network delay', async () => {
+  const offset = -300_000;
+  const phoneNow = NOW + offset;
+  vi.setSystemTime(phoneNow);
+  const dep = departuresOn(liveDataset, { stopId: '2', date: '20261104' }).find(dep => dep.tripInstanceId === busPacket.tripInstanceId)!;
+  let session = createBusSession(dep, phoneNow - 60_000);
+  const onEvent = (event: BusSessionEvent) => { session = reduceBusSession(session, event); };
+  vi.stubGlobal('fetch', vi.fn()
+    .mockResolvedValueOnce(Response.json(busPacket, { headers: { 'x-dale-answered-at': String(NOW) } }))
+    .mockResolvedValueOnce(Response.json({ ...busPacket, receivedAt: NOW + 29_000 }, { headers: { 'x-dale-answered-at': String(NOW + 29_000) } })));
+  const read = () => render(() => useLiveBus(liveDataset, session, api, Date.now(), onEvent));
+  read();
+  await completed();
+  expect(session.lock.status).toBe('tracked');
+  read();
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(read()?.state).toBe('available');
+  expect(session.history.map(point => point.observedAt)).toEqual([phoneNow - 20_000]);
+});
+
+const skewQuery: DepartureRequest = { tripId: 'T1', serviceDate: '20261104', stopIndex: 1, toStopIndex: 2 };
+const skewBatch = {
+  v: 1, source: LIVE_SOURCE, feedVersion: liveDataset.meta.feedVersion, receivedAt: NOW, vehicles: skewFeed, updates: skewFeed,
+  items: [{ query: skewQuery, updatedAt: skewFeed.timestamp, gpsObservedAt: skewFeed.timestamp, gps: busPacket.observations[0],
+    departure: { stopIndex: 1, at: NOW + 60_000, observedAt: skewFeed.timestamp, kind: 'departure' } }],
+};
+
+it.each([180_000, -300_000])('uses the right prediction and GPS ages on the departure board at %i ms skew', async offset => {
+  const phoneNow = NOW + offset;
+  vi.setSystemTime(phoneNow);
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json(skewBatch, { headers: { 'x-dale-answered-at': String(NOW) } })));
+  const read = () => render(() => useLiveDepartures(liveDataset, [skewQuery], api, phoneNow));
+  read();
+  await completed();
+  const batch = read()?.batch;
+  expect(departureEvidence(batch, batch?.items[0], phoneNow)).toMatchObject({
+    kind: 'live', gpsObservedAt: phoneNow - 20_000,
+    boarding: { at: phoneNow + 60_000, observedAt: phoneNow - 20_000 },
+  });
+});
+
+it.each([180_000, -300_000])('keeps a five-minute-old departure answer stale at %i ms skew', async offset => {
+  const phoneNow = NOW + offset;
+  vi.setSystemTime(phoneNow);
+  const old = structuredClone(skewBatch);
+  old.receivedAt -= 300_000;
+  old.vehicles = old.updates = { state: 'ok', timestamp: old.receivedAt - 20_000 };
+  const item = old.items[0]!;
+  item.updatedAt = item.gpsObservedAt = item.departure.observedAt = old.updates.timestamp;
+  if (item.gps) item.gps.observedAt = item.gpsObservedAt;
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json(old, { headers: { 'x-dale-answered-at': String(NOW) } })));
+  const read = () => render(() => useLiveDepartures(liveDataset, [skewQuery], api, phoneNow));
+  read();
+  await completed();
+  const batch = read()?.batch;
+  expect(batch?.receivedAt).toBe(phoneNow - 300_000);
+  expect(departureEvidence(batch, batch?.items[0], phoneNow).kind).toBe('stale');
+});
+
+it.each([180_000, -300_000])('keeps the rail board and preserves its cached age at %i ms skew', async offset => {
+  const phoneNow = NOW + offset;
+  vi.setSystemTime(phoneNow);
+  const reply = (receivedAt: number, answeredAt: number) => Response.json({
+    v: 1, station: 'EX', state: 'ok', receivedAt,
+    departures: [{ trainId: '10', line: null, lineCode: null, destination: null, track: null, status: null,
+      scheduledAt: NOW + 60_000, updatedAt: receivedAt, secondsLate: 0 }],
+  }, { headers: { 'x-dale-answered-at': String(answeredAt) } });
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(reply(NOW - 20_000, NOW))
+    .mockResolvedValueOnce(reply(NOW - 240_000, NOW + 60_000)));
+  const read = () => render(() => useLiveRail(api, ['EX'], Date.now(), true));
+  read();
+  await completed();
+  expect(read()?.[0]).toMatchObject({ state: 'ok', receivedAt: phoneNow - 20_000, stale: false,
+    departures: [{ scheduledAt: phoneNow + 60_000, updatedAt: phoneNow - 20_000 }] });
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(read()?.[0]).toMatchObject({ state: 'ok', receivedAt: phoneNow - 240_000, stale: true });
+});
 
 it.each(['network error', 'timeout'])('reports a Dale connection failure for a locked bus on %s', async failure => {
   const dep = departuresOn(liveDataset, { stopId: '2', date: '20261104' })[0]!;
@@ -264,6 +369,7 @@ it('restarts the NY Now live polling interval on return to the page', async () =
 });
 
 it('keeps only overlapping exact departures on an expanded board and uses the original evidence age', async () => {
+  vi.setSystemTime(NOW);
   const first: DepartureRequest = { tripId: 'T1', serviceDate: '20261104', stopIndex: 1, toStopIndex: 2 };
   const second = { ...first, serviceDate: '20261105' };
   const next = { ...first, serviceDate: '20261106' };

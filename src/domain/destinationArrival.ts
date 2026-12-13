@@ -8,7 +8,7 @@ import { isNyTerminal } from './place';
 import { LIVE_MAX_AGE_MS, validServiceDate } from './liveBus';
 export interface DestinationArrival {
   tripInstanceId: string; stopId: string; stopIndex: number; destination: string; route: string;
-  source: 'njt_stopped_at' | 'rider'; at: number; recordedAt: number; scheduledAt?: number; vehicleId?: string;
+  source: 'njt_stopped_at' | 'rider'; at: number; recordedAt: number; scheduledAt?: number; vehicleId?: string; clockOffsetMs?: number;
 }
 const time = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0 && Number.isFinite(new Date(v).getTime());
 const text = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0 && v.length <= 300 && !/[\u0000-\u001f\u007f]/.test(v);
@@ -19,6 +19,7 @@ export function validDestinationArrival(v: unknown): v is DestinationArrival {
     && Number.isInteger(a.stopIndex) && a.stopIndex > 0 && a.stopIndex < 5000
     && ['njt_stopped_at', 'rider'].includes(a.source) && time(a.at) && time(a.recordedAt) && a.at <= a.recordedAt
     && (a.scheduledAt === undefined || time(a.scheduledAt)) && (a.vehicleId === undefined || text(a.vehicleId))
+    && (a.clockOffsetMs === undefined || Number.isSafeInteger(a.clockOffsetMs))
     && (a.source !== 'njt_stopped_at' || text(a.vehicleId));
 }
 function base(ds: Dataset, s: BusSession, index: number, now: number) {
@@ -48,7 +49,8 @@ export function observedDestinationArrival(ds: Dataset, s: BusSession, index: nu
   // Use the final terminal call for automatic arrival evidence, after any staging calls.
   if (isNyTerminal(stop.terminal) && index !== s.departure.pattern.stopIds.length - 1) return;
   if (stop.lat === undefined || stop.lon === undefined || distanceM(record, { lat: stop.lat, lon: stop.lon }) > 60) return;
-  return { ...value, source: 'njt_stopped_at', vehicleId: record.vehicleId, at: record.observedAt };
+  return { ...value, source: 'njt_stopped_at', vehicleId: record.vehicleId, at: record.observedAt,
+    ...(record.clockOffsetMs === undefined ? {} : { clockOffsetMs: record.clockOffsetMs }) };
 }
 export const ARRIVAL_KEY = 'arriba.arrival.v1';
 export const ARRIVAL_RETENTION_MS = 7 * 86400_000;
@@ -68,8 +70,8 @@ export function saveLastArrival(store: Store, arrival: DestinationArrival | unde
     let previous: { clearedAt?: unknown } | undefined;
     try { previous = JSON.parse(store?.getItem(ARRIVAL_KEY) ?? 'null'); } catch { /* A malformed old result is replaced. */ }
     if (previous && time(previous.clearedAt) && previous.clearedAt <= now && arrival.recordedAt <= previous.clearedAt) return false;
-    const { tripInstanceId, stopId, stopIndex, destination, route, source, at, recordedAt, scheduledAt, vehicleId } = arrival;
-    store?.setItem(ARRIVAL_KEY, JSON.stringify({ tripInstanceId, stopId, stopIndex, destination, route, source, at, recordedAt, scheduledAt, vehicleId }));
+    const { tripInstanceId, stopId, stopIndex, destination, route, source, at, recordedAt, scheduledAt, vehicleId, clockOffsetMs } = arrival;
+    store?.setItem(ARRIVAL_KEY, JSON.stringify({ tripInstanceId, stopId, stopIndex, destination, route, source, at, recordedAt, scheduledAt, vehicleId, clockOffsetMs }));
   } catch { /* Device-local convenience only. */ }
   return true;
 }

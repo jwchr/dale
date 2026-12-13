@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { departureKey, type DepartureBatch, type DepartureRequest } from '../domain/liveDepartures';
 import { LIVE_MAX_AGE_MS } from '../domain/liveBus';
-import type { VehicleObservation } from '../domain/lock';
+import { observedServerTime, type VehicleObservation } from '../domain/lock';
 import { reportedRouteDistance } from '../domain/routeDistance';
 import type { Dataset } from '../domain/types';
 import { useRouteGeometry } from './useRouteGeometry';
@@ -25,8 +25,11 @@ export function useDepartureDistances(ds: Dataset, api: string | undefined, quer
           || batch.receivedAt - batch.vehicles.timestamp > LIVE_MAX_AGE_MS
           || batch.receivedAt - item.gps.observedAt > LIVE_MAX_AGE_MS) continue;
         const old = fixes.get(key);
-        if (!old || item.gps.observedAt > old.gps.observedAt) fixes.set(key, { gps: item.gps, receivedAt: batch.receivedAt });
-        else if (item.gps.observedAt === old.gps.observedAt && JSON.stringify(item.gps) !== JSON.stringify(old.gps)) fixes.delete(key);
+        if (!old || observedServerTime(item.gps) > observedServerTime(old.gps)) {
+          fixes.set(key, { gps: item.gps, receivedAt: batch.receivedAt });
+        } else if (observedServerTime(item.gps) === observedServerTime(old.gps)
+          && (item.gps.vehicleId !== old.gps.vehicleId || item.gps.lat !== old.gps.lat || item.gps.lon !== old.gps.lon
+            || JSON.stringify(item.gps.stopCall) !== JSON.stringify(old.gps.stopCall))) fixes.delete(key);
       }
       return { identity, fixes };
     });

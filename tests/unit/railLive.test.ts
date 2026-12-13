@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { normalizeRailBoard, parseRailTime, railText, RailBoards, RAIL_BOARD_MS, RAIL_MINTS_PER_DAY, RAIL_PAUSE_MS } from '../../worker/rail';
 import { createRouter } from '../../worker/service';
 import { parseDataset } from '../../src/domain/dataset';
@@ -249,5 +249,22 @@ describe('/v1/rail route', () => {
     expect((await get('?station=EX')).status).toBe(200);
     for (const q of ['', '?station=XX', '?station=toString', '?station=EX&x=1', '?station=EX&station=AS']) expect((await get(q)).status).toBe(400);
     expect(forwarded).toEqual(['https://w.example/v1/rail?station=EX']);
+  });
+
+  it('exposes when the response was sent independently of when the cached board was received', async () => {
+    const answeredAt = Date.parse('2026-11-19T02:11:00Z');
+    const board = { v: 1, state: 'ok', receivedAt: answeredAt - 20_000, departures: [] };
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(answeredAt);
+    try {
+      const env = { FEED: { idFromName: () => 'id', get: () => ({ fetch: async () => Response.json(board) }) } };
+      const response = await router.fetch(new Request('https://w.example/v1/rail?station=EX', {
+        headers: { origin: 'https://jwchr.github.io' },
+      }), env as never);
+      expect(await response.json()).toEqual(board);
+      expect(response.headers.get('x-dale-answered-at')).toBe(String(answeredAt));
+      expect(response.headers.get('access-control-expose-headers')).toBe('x-dale-answered-at');
+    } finally {
+      clock.mockRestore();
+    }
   });
 });

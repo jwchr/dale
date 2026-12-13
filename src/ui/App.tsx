@@ -36,7 +36,9 @@ import { createBusSession, reduceBusSession, terminalIndicesFor, type BusSession
 import { forgetLock, loadLock, saveLock, type SavedLock } from '../domain/lockStore';
 import { clearHistory, historyDayType, loadHistory, pruneHistory, recordSession, summarize, type PastReport } from '../domain/reportHistory';
 import { cacheDepartureLists, departuresOn, nextDepartures, tripArrivalAt, tripStopTimes } from '../domain/schedule';
-import { addDays, clockChangeBetween, formatTime12, localYmd, weekdayIndex, weekdayType, zonedWallTime } from '../domain/time';
+import { addDays, clockChangeBetween, formatTime12, localYmd, weekdayIndex, weekdayType } from '../domain/time';
+import { pinnedAppTime } from '../data/appClock';
+import { serverClockTime } from '../domain/phoneClock';
 import type { Dataset, Departure, Stop } from '../domain/types';
 import type { RescueOption } from '../domain/rescue';
 import { displayStopName, nyTerminalName, strings, type Lang, type Strings } from './i18n';
@@ -149,14 +151,8 @@ const readSettings = (): Settings => {
 const openingSettings = readSettings();
 const openingSloganIndex = openingSettings.rotateSlogans ? chooseOpeningSlogan(store, strings.en.slogans.candidates.length + 1) : 0;
 
-/** `?now=2026-11-04T07:50` pins the clock (New York wall time) for demos and tests. */
 function useNow(tz: string, intervalMs = 30_000): number {
-  const pinned = useMemo(() => {
-    const value = new URLSearchParams(location.search).get('now') ?? '';
-    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(Z|[+-]\d{2}:\d{2})$/.test(value) && Number.isFinite(Date.parse(value))) return Date.parse(value);
-    const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(value);
-    return m ? zonedWallTime(+m[1]!, +m[2]!, +m[3]!, +m[4]!, +m[5]!, tz) : undefined;
-  }, [tz]);
+  const pinned = useMemo(() => pinnedAppTime(location.search, tz), [tz]);
   const [now, setNow] = useState(() => pinned ?? Date.now());
   useEffect(() => {
     if (pinned !== undefined) return;
@@ -941,7 +937,7 @@ function boardCountdown(ctx: Ctx, dep: Departure, live: DepartureEvidence | unde
   if (live && (at < now || live.kind === 'passed')) return { text: t.live.rows.timePassed };
   const minutes = minutesUntil(now, at);
   if (live?.boarding && minutes <= 0) {
-    const status = onTimeState(dep.departs, at);
+    const status = onTimeState(dep.departs, serverClockTime(at, live.boarding.clockOffsetMs));
     if (status.state === 'late' || status.state === 'very-late') return { text: t.onTime.late(status.minutes) };
   }
   const day = farDayLabel(at, now, ctx.tz, ctx.lang);
