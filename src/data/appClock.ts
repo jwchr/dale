@@ -97,13 +97,27 @@ let lastDrift: number | undefined;
  * Called on every clock tick. When the phone's own clock was set back by more than the ignore band, the listeners hear it
  * at once, so stamps Dale wrote on the old time are pulled back without waiting for the next Worker answer (Codex review
  * of #455). Only backward jumps count: a sleeping phone's steady clock may pause, which looks like a forward jump.
+ * The part of the jump the correction already knew about is taken out of it first: a phone known to be 5 minutes fast that
+ * fixes itself leaves Dale's clock where it was, so ride times are not pulled back by a correction that no longer applies
+ * (Greptile review of #455). A phone known to be slow that goes further back is now that much slower, and one set back past
+ * the right time is now that much slow.
  */
 export function noteWallClock(): void {
   if (pinned() || typeof performance === 'undefined') return;
   const drift = Date.now() - performance.now();
-  const back = lastDrift !== undefined && lastDrift - drift > CLOCK_SKEW_IGNORE_MS;
+  const jump = lastDrift === undefined ? 0 : lastDrift - drift;
   lastDrift = drift;
-  if (back) for (const listener of listeners) listener();
+  if (jump <= CLOCK_SKEW_IGNORE_MS) return;
+  const known = liveOffset();
+  if (known !== 0) {
+    const next = known + jump;
+    offsetMs = Math.abs(next) <= CLOCK_SKEW_IGNORE_MS || Math.abs(next) > CLOCK_SKEW_MAX_MS ? 0 : next;
+    try {
+      if (offsetMs === 0) storage()?.removeItem(OFFSET_KEY);
+      else storage()?.setItem(OFFSET_KEY, JSON.stringify({ offsetMs, learnedAt }));
+    } catch { /* Storage is optional. */ }
+  }
+  for (const listener of listeners) listener();
 }
 
 export function onServerClockChange(listener: () => void): () => void {

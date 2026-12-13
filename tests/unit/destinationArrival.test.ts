@@ -111,6 +111,17 @@ describe('one minimal local arrival result', () => {
     expect(saveLastArrival(store, next, NOW + 7 * 60_000)).toBe(true);
     expect(readLastArrival(store, NOW + 7 * 60_000)).toEqual(next);
   });
+  it('a dismissal stamped while the clock ran fast hides only that arrival, and an old dismissal without one still uses its time (Codex review of #455)', () => {
+    const map = new Map<string, string>(), store = { getItem: (k: string) => map.get(k) ?? null, setItem: (k: string, v: string) => map.set(k, v), removeItem: (k: string) => { map.delete(k); } };
+    const base = observedDestinationArrival(ds, session(), 2, NOW)!;
+    saveLastArrival(store, base, NOW);
+    saveLastArrival(store, undefined, NOW + 5 * 60_000); // dismissed with the phone 5 minutes fast
+    const other = { ...base, at: NOW + 2 * 60_000, recordedAt: NOW + 2 * 60_000 };
+    expect(saveLastArrival(store, other, NOW + 2 * 60_000)).toBe(true);
+    expect(readLastArrival(store, NOW + 2 * 60_000)).toEqual(other);
+    map.set(ARRIVAL_KEY, JSON.stringify({ clearedAt: NOW + 60_000 })); // an old dismissal saved before arrivals had keys
+    expect(saveLastArrival(store, base, NOW + 2 * 60_000)).toBe(false);
+  });
   it('shows an arrival saved ahead of the app clock, and never deletes it for that (Codex reviews of #455)', () => {
     const map = new Map<string, string>(), store = { getItem: (k: string) => map.get(k) ?? null, setItem: (k: string, v: string) => map.set(k, v), removeItem: (k: string) => { map.delete(k); } };
     const arrival = observedDestinationArrival(ds, session(), 2, NOW)!;

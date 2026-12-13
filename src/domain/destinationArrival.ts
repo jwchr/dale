@@ -75,8 +75,10 @@ export function saveLastArrival(store: Store, arrival: DestinationArrival | unde
       store?.setItem(ARRIVAL_KEY, JSON.stringify({ clearedAt: now, dismissed })); return true;
     }
     if (!validDestinationArrival(arrival)) return false;
-    if (previous && typeof previous.dismissed === 'string' && previous.dismissed === arrivalKey(arrival)) return false;
-    if (previous && time(previous.clearedAt) && previous.clearedAt <= now && arrival.recordedAt <= previous.clearedAt) return false;
+    // A dismissal that knows its arrival hides only that one; the time test is only for older dismissals without it
+    // (Codex review of #455: a fast clock must not hide a different, later arrival).
+    if (previous && typeof previous.dismissed === 'string') { if (previous.dismissed === arrivalKey(arrival)) return false; }
+    else if (previous && time(previous.clearedAt) && previous.clearedAt <= now && arrival.recordedAt <= previous.clearedAt) return false;
     const { tripInstanceId, stopId, stopIndex, destination, route, source, at, recordedAt, scheduledAt, vehicleId } = arrival;
     store?.setItem(ARRIVAL_KEY, JSON.stringify({ tripInstanceId, stopId, stopIndex, destination, route, source, at, recordedAt, scheduledAt, vehicleId }));
   } catch { /* Device-local convenience only. */ }

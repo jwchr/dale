@@ -33,7 +33,7 @@ import { alightableIndex, dropIndex, isNyTerminal, samePlace } from '../domain/p
 import { gateFor, type GateAnswer, type GatePosting } from '../domain/gate';
 import { isNjtHoliday } from '../domain/holidays';
 import { clampFutureStamps, createBusSession, reduceBusSession, terminalIndicesFor, type BusSession, type BusSessionEvent } from '../domain/busLock';
-import { forgetLock, loadLock, saveLock, savedReportTimes, type SavedLock } from '../domain/lockStore';
+import { forgetLock, loadLock, saveLock, savedSessions, type SavedLock } from '../domain/lockStore';
 import { clearHistory, historyDayType, loadHistory, pruneHistory, recordSession, summarize, type PastReport } from '../domain/reportHistory';
 import { cacheDepartureLists, departuresOn, nextDepartures, tripArrivalAt, tripStopTimes } from '../domain/schedule';
 import { addDays, clockChangeBetween, formatTime12, localYmd, weekdayIndex, weekdayType } from '../domain/time';
@@ -501,7 +501,7 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
     if (!value || ds.meta.demo) return;
     const key = `${value.tripInstanceId}/${value.stopId}/${value.at}`;
     if (savedArrival.current === key) return;
-    savedArrival.current = key; if (saveLastArrival(store, value)) setLastArrival(value);
+    savedArrival.current = key; if (saveLastArrival(store, value, Date.now() + serverOffset())) setLastArrival(value);
   }, [activeLock?.session.destinationArrival, ds.meta.demo]);
   const liveBus = useLiveBus(ds, activeLock?.session, LIVE_API, lockNow, lockEvent);
   // Locked-phone stop alerts (#176 step C): the server ride follows this lock and ends with it.
@@ -663,7 +663,7 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
         {screen.name === 'home' && favorites.length > 0 && toolbar}
         {screen.name === 'home' && lastArrival && <details className="card last-arrival">
           <summary>{t.arrival.last}</summary><ArrivalResult value={lastArrival} ds={ds} t={t} lang={settings.lang} tz={tz} />
-          <button type="button" onClick={() => { saveLastArrival(store, undefined); setLastArrival(undefined); }}>{t.arrival.dismiss}</button>
+          <button type="button" onClick={() => { saveLastArrival(store, undefined, Date.now() + serverOffset()); setLastArrival(undefined); }}>{t.arrival.dismiss}</button>
         </details>}
         {screen.name === 'search' && <>
           {!screen.nearMe && favorites[0] && <RoutesStop ctx={ctx} fav={favorites[0]} reversed={reversedIds.has(favorites[0].id)} count={settings.count} onReverse={() => toggleReversed(favorites[0]!.id)}
@@ -722,7 +722,7 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
         {screen.name === 'settings' && <SettingsScreen t={t} settings={settings} setSettings={setSettings} onGuide={() => setScreen({ name: 'guide' })}
           onAbout={() => setScreen({ name: 'about' })} />}
         {screen.name === 'about' && <AboutSources ds={ds} t={t} lang={settings.lang} tz={tz} now={now}
-          historyCount={pastReports.length} onClearHistory={() => { const real = Date.now() + serverOffset(), ok = clearHistory(store, Math.min(lockNow, real), real, [...savedReportTimes(store), ...(activeLock?.session.reports.map(r => r.reportedAt) ?? [])]); if (ok) setPastReports([]); return ok; }} />}
+          historyCount={pastReports.length} onClearHistory={() => { const real = Date.now() + serverOffset(), ok = clearHistory(store, Math.min(lockNow, real), real, [...savedSessions(rawStore), ...(activeLock ? [activeLock.session] : [])]); if (ok) setPastReports([]); return ok; }} />}
         {screen.name === 'guide' && <RiderGuide t={t} />}
         {screen.name === 'boarding' && (
           <BoardingCheck ds={ds} dep={screen.dep} toStopId={screen.leg.toStopId} t={t} lang={settings.lang}
@@ -1823,7 +1823,7 @@ function UnavailableScheduleAbout({ t, lang }: { t: Strings; lang: Lang }) {
   const tz = 'America/New_York', now = useNow(tz);
   const [historyCount, setHistoryCount] = useState(() => loadHistory(store, Date.now()).length);
   return <AboutSources t={t} lang={lang} tz={tz} now={now} historyCount={historyCount}
-    onClearHistory={() => { const real = Date.now() + serverOffset(), ok = clearHistory(store, Math.min(now, real), real, savedReportTimes(store)); if (ok) setHistoryCount(0); return ok; }} />;
+    onClearHistory={() => { const real = Date.now() + serverOffset(), ok = clearHistory(store, Math.min(now, real), real, savedSessions(rawStore)); if (ok) setHistoryCount(0); return ok; }} />;
 }
 
 function AboutSources({ ds, t, lang, tz, now, historyCount, onClearHistory }: {

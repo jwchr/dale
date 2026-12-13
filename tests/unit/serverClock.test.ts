@@ -222,3 +222,31 @@ it('a phone clock set back before Dale hears from its Worker still tells listene
     expect(heard).toBe(1);
   } finally { off(); vi.restoreAllMocks(); }
 });
+
+it('when the phone fixes its own clock, Dale drops the part of its correction the fix already covers (Greptile review of #455)', () => {
+  let wall = 1_765_600_000_000, mono = 1_000;
+  const saved = new Map<string, string>();
+  vi.stubGlobal('localStorage', { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => { saved.set(k, v); }, removeItem: (k: string) => { saved.delete(k); } });
+  vi.spyOn(Date, 'now').mockImplementation(() => wall);
+  vi.spyOn(performance, 'now').mockImplementation(() => mono);
+  try {
+    noteWallClock();
+    noteServerClock(String(wall - 5 * MIN)); // the phone runs 5 minutes fast
+    expect(serverOffset()).toBe(-5 * MIN);
+    const before = serverNow(Date.now());
+    wall += 1_000 - 5 * MIN; mono += 1_000; noteWallClock(); // a second later the phone sets itself right
+    expect(serverOffset()).toBe(0);
+    expect(serverNow(Date.now())).toBe(before + 1_000); // the app clock keeps going, no jump back
+    expect(localStorage.getItem('arriba.serverClock.v1')).toBeNull();
+
+    noteServerClock(String(wall + 3 * MIN)); // later: the phone runs 3 minutes slow
+    expect(serverOffset()).toBe(3 * MIN);
+    wall += 1_000 - 2 * MIN; mono += 1_000; noteWallClock(); // and the rider sets it back 2 more
+    expect(serverOffset()).toBe(5 * MIN);
+    expect(JSON.parse(localStorage.getItem('arriba.serverClock.v1') ?? '{}').offsetMs).toBe(5 * MIN);
+
+    noteServerClock(String(wall - 5 * MIN)); // later still: 5 minutes fast again
+    wall += 1_000 - 7 * MIN; mono += 1_000; noteWallClock(); // set back too far, now 2 minutes slow
+    expect(serverOffset()).toBe(2 * MIN);
+  } finally { vi.restoreAllMocks(); }
+});

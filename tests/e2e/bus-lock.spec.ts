@@ -544,6 +544,16 @@ test('ride progress: LED bar and strip map, from the timetable, a tap, then the 
   expect((await new AxeBuilder({ page }).include('.ride-full').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations.map((v) => v.id)).toEqual([]);
   // Nothing about the position is kept on the phone.
   expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toMatch(/40\.82|74\.02/);
+  // A hidden page (the phone may sleep) drops the held fix, so an old one never comes back looking fresh; the next
+  // fresh fix from the phone brings it back (Codex review of #455).
+  // (A stop the fix already marked as passed stays: that is a saved event with its own time, not a live position.)
+  await expect(dialog).toContainText("Following with your phone's location (±20 m).");
+  await page.evaluate(() => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }); document.dispatchEvent(new Event('visibilitychange')); });
+  await expect(dialog).not.toContainText('±20 m');
+  await expect(dialog).toContainText('Following with your phone’s location.');
+  await page.evaluate(() => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' }); document.dispatchEvent(new Event('visibilitychange')); });
+  await context.setGeolocation({ latitude: 40.8201, longitude: -74.0201, accuracy: 20 });
+  await expect(dialog).toContainText("Following with your phone's location (±20 m).");
 });
 
 test('ride progress: a late bus shows each stop ahead at its expected time, with the timetable time under it', async ({ page }) => {

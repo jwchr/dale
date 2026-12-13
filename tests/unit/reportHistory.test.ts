@@ -118,7 +118,7 @@ it('a future demo clock cannot suppress subsequent real reports, and malformed b
   const clock = vi.spyOn(Date, 'now').mockReturnValue(realNow);
   try {
     expect(clearHistory(store, realNow + 86_400_000)).toBe(true);
-    expect(Number(store.getItem(HISTORY_CLEAR_KEY))).toBe(realNow);
+    expect(JSON.parse(store.getItem(HISTORY_CLEAR_KEY)!).at).toBe(realNow);
     const session = ride(dep, 'after-clear', arrived(5));
     expect(recordSession(store, ds, session, realNow + 2 * MIN)).toHaveLength(1);
     store.setItem(HISTORY_CLEAR_KEY, 'damaged');
@@ -166,11 +166,47 @@ it('clearing covers reports still held in the ride, so Resume after a clock corr
   const session = ride(dep, 'fast-clock', arrived(10)); // saved while the clock ran 6 minutes ahead
   recordSession(store, ds, session, dep.departs + 11 * MIN);
   const now = dep.departs + 4 * MIN; // the corrected clock
-  expect(clearHistory(store, now, now, session.reports.map((r) => r.reportedAt))).toBe(true);
+  expect(clearHistory(store, now, now, [session])).toBe(true);
   const resumed = clampFutureStamps(JSON.parse(JSON.stringify(session)) as BusSession, now + 2 * MIN);
   expect(recordSession(store, ds, resumed, now + 2 * MIN)).toEqual([]);
-  // A damaged time far in the future cannot hide all later reports.
-  const other = memory();
-  expect(clearHistory(other, now, now, [now + 2 * 86_400_000])).toBe(true);
-  expect(Number(other.getItem(HISTORY_CLEAR_KEY))).toBe(now);
+  expect(recordSession(store, ds, session, dep.departs + 12 * MIN)).toEqual([]); // nor once the clock passes its old time
+  // A ride's future-stamped reports never move the clear time past the real time (Neon review of #455).
+  expect(JSON.parse(store.getItem(HISTORY_CLEAR_KEY)!).at).toBe(now);
+});
+
+it('a report made a minute after clearing is kept, even while the ride holds a report stamped later (Neon review of #455)', () => {
+  const store = memory(), dep = sameBus('20261104');
+  const session = ride(dep, 'fast-then-clear', arrived(15)); // stamped 15 min after departure by a clock 14 min fast
+  const now = dep.departs + MIN;
+  expect(clearHistory(store, now, now, [clampFutureStamps(session, now)])).toBe(true);
+  const later = reduceBusSession(clampFutureStamps(session, now), { type: 'capacity', level: 'seats', now: now + MIN });
+  expect(recordSession(store, ds, later, now + MIN).map((r) => r.kind)).toEqual(['capacity']);
+});
+
+it('clearing also covers a ride saved in the other schedule mode, and old number-only boundaries still load', () => {
+  const store = memory(), dep = sameBus('20261104');
+  const session = ride(dep, 'printed-mode', arrived(3));
+  recordSession(store, ds, session, dep.departs + 4 * MIN);
+  store.setItem(HISTORY_CLEAR_KEY, String(dep.departs + 5 * MIN)); // a phone cleared before #455
+  expect(loadHistory(store, dep.departs + 6 * MIN)).toEqual([]);
+  expect(recordSession(store, ds, ride(dep, 'after-old-clear', arrived(7)), dep.departs + 8 * MIN)).toHaveLength(1);
+});
+
+it('a clock rollback never hides a newer crowding answer or drops a repeated one (Codex review of #455)', () => {
+  const store = memory(), dep = sameBus('20261104'), next = sameBus('20261028');
+  let session = ride(dep, 'rollback', arrived(5), seats); // Seats at departs + 6 min, with the clock ahead
+  recordSession(store, ds, session, dep.departs + 7 * MIN);
+  const back = dep.departs + 2 * MIN;
+  session = reduceBusSession(clampFutureStamps(session, back), { type: 'capacity', level: 'standing', now: back + MIN });
+  const kept = recordSession(store, ds, session, back + MIN);
+  // The first answer keeps its fast stamp in history, after the newer one: the later answer still wins.
+  const answers = kept.filter((r) => r.capacity);
+  expect(answers.map((r) => r.capacity)).toEqual(['seats', 'standing']);
+  expect(answers[0]!.reportedAt).toBeGreaterThan(answers[1]!.reportedAt);
+  expect(summarize(ds, kept, next)!.capacity).toEqual({ seats: 0, standing: 1, full: 0 });
+  expect(summarize(ds, loadHistory(store, back + MIN), next)!.capacity).toEqual({ seats: 0, standing: 1, full: 0 });
+  session = reduceBusSession(session, { type: 'capacity', level: 'seats', now: back + 2 * MIN });
+  const h = recordSession(store, ds, session, back + 2 * MIN);
+  expect(h.map((r) => r.capacity).filter(Boolean)).toEqual(['seats', 'standing', 'seats']);
+  expect(summarize(ds, h, next)!.capacity).toEqual({ seats: 1, standing: 0, full: 0 });
 });

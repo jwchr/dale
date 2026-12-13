@@ -65,12 +65,14 @@ export function loadLock<L>(store: Store, ds: Dataset, now: number): SavedLock<L
  * `loadLock` it needs no schedule and never forgets anything; it only says whether that lock still exists.
  */
 /** The report times held in the lock saved on this phone, read as saved (no clock correction applied). */
-export function savedReportTimes(store: Store): number[] {
-  try {
-    const saved = JSON.parse(store?.getItem(LOCK_KEY) ?? 'null') as { session?: { reports?: unknown } } | null;
-    const reports = saved?.session?.reports;
-    return Array.isArray(reports) ? reports.map((r) => Number((r as { reportedAt?: unknown } | null)?.reportedAt)).filter(Number.isFinite) : [];
-  } catch { return []; }
+/** The rides saved on this phone in both schedule modes (printed and live), read from unmapped storage; [] if none. */
+export function savedSessions(rawStore: Store): BusSession[] {
+  return [LOCK_KEY, LIVE_LOCK_KEY].flatMap((key) => {
+    try {
+      const session = (JSON.parse(rawStore?.getItem(key) ?? 'null') as { session?: Partial<BusSession> } | null)?.session;
+      return session && typeof session.id === 'string' && Array.isArray(session.reports) ? [session as BusSession] : [];
+    } catch { return []; }
+  });
 }
 
 export function savedLockSessionId(store: Store, now: number, key = LOCK_KEY): string | undefined {
