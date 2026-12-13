@@ -23,12 +23,11 @@ const mono = () => (typeof performance !== 'undefined' ? performance.now() : Dat
  * so a fix is never held across a hidden page: usePhoneFix drops it and waits for a fresh one.
  */
 export function fixOnAppClock(r: ReceivedFix, now: number, monoNow: number, offsetMs?: number): Fix {
-  // With the current correction, a fix that arrived before the first Worker answer is aged with what Dale knows now, so a
-  // 2-second-old fix on a phone 5 minutes fast never reads 5 minutes old once the clock is learned (CodeRabbit review of #455).
-  // A fix whose age was already read with a correction keeps that age: if the phone later fixes its own clock, the
-  // correction drops to zero and re-reading would make a fresh fix look minutes old (Greptile review of #455).
-  const learnedLater = !r.offsetMs && offsetMs !== undefined && r.wallAgeMs !== undefined;
-  const ageMs = learnedLater ? fixAge(r.wallAgeMs!, offsetMs!) : r.ageMs;
+  // The age is read with both the correction known when the fix arrived and the one known now, keeping the smallest
+  // plausible reading. A fix that arrived before the right correction was known (none yet, or a stale one saved on an
+  // earlier visit) gets the right age once the Worker answers, and a fix read with the right correction keeps it when the
+  // phone later fixes its own clock and the correction drops to zero (CodeRabbit and Greptile reviews of #455).
+  const ageMs = r.wallAgeMs === undefined ? r.ageMs : fixAge(r.wallAgeMs, r.offsetMs ?? 0, offsetMs ?? r.offsetMs ?? 0);
   return { lat: r.lat, lon: r.lon, accuracyM: r.accuracyM, at: now - ageMs - Math.max(0, monoNow - r.receivedMono) };
 }
 
@@ -38,8 +37,8 @@ export function fixOnAppClock(r: ReceivedFix, now: number, monoNow: number, offs
  * future count: on a fast phone a fix on its own clock reads far below zero on the corrected clock, and taking that would
  * make a 9-second-old fix look brand new (Codex review of #455).
  */
-function fixAge(wallAgeMs: number, offsetMs: number): number {
-  const ages = [wallAgeMs, wallAgeMs + offsetMs].filter((a) => a >= -CLOCK_SKEW_IGNORE_MS);
+function fixAge(wallAgeMs: number, ...offsetsMs: number[]): number {
+  const ages = [wallAgeMs, ...offsetsMs.map((o) => wallAgeMs + o)].filter((a) => a >= -CLOCK_SKEW_IGNORE_MS);
   return ages.length ? Math.max(0, Math.min(...ages)) : 0;
 }
 
