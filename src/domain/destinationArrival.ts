@@ -66,30 +66,35 @@ export function readLastArrival(store: Store, now: number): DestinationArrival |
 const kept = ({ tripInstanceId, stopId, stopIndex, destination, route, source, at, recordedAt, scheduledAt, vehicleId }: DestinationArrival) =>
   ({ tripInstanceId, stopId, stopIndex, destination, route, source, at, recordedAt, scheduledAt, vehicleId });
 const arrivalKey = (a: DestinationArrival) => `${a.tripInstanceId}/${a.stopId}/${a.at}`;
+const MAX_DISMISSED = 10;
+// Saved dismissals: a short list of arrival keys (one string before round 12 of #455).
+const dismissedOf = (p: { dismissed?: unknown } | null | undefined): string[] =>
+  Array.isArray(p?.dismissed) ? p.dismissed.filter((d): d is string => typeof d === 'string')
+    : typeof p?.dismissed === 'string' ? [p.dismissed] : [];
 /**
  * Saves the ride's arrival, or with none dismisses one. `shown` is the arrival the rider dismissed: when another tab has
  * since saved a different one, that one is kept, so a dismissal hides only what the rider saw (Codex review of #455).
+ * Dismissed arrivals are remembered by key in a short list, so a ride resumed in any tab, even after a clock change, never
+ * brings one back, and two tabs dismissing different arrivals both stay dismissed (Codex reviews of #455).
  */
 export function saveLastArrival(store: Store, arrival: DestinationArrival | undefined, now = Date.now(), shown?: DestinationArrival): boolean {
   try {
     let previous: { clearedAt?: unknown; dismissed?: unknown } | undefined;
     try { previous = JSON.parse(store?.getItem(ARRIVAL_KEY) ?? 'null'); } catch { /* A malformed old result is replaced. */ }
-    // A dismissal also keeps which arrival it hid, so the same one coming back from a resumed ride stays hidden even
-    // when a clock change left its time after the dismissal (Codex review of #455).
+    const dismissed = dismissedOf(previous);
     if (!arrival) {
-      const dismissed = shown ? arrivalKey(shown) : validDestinationArrival(previous) ? arrivalKey(previous) : typeof previous?.dismissed === 'string' ? previous.dismissed : undefined;
-      // Another tab saved a different arrival since: it stays, and still remembers the one dismissed here, so a resumed
-      // ride cannot bring that one back over it (Codex review of #455).
-      if (shown && validDestinationArrival(previous) && arrivalKey(previous) !== arrivalKey(shown)) { store?.setItem(ARRIVAL_KEY, JSON.stringify({ ...kept(previous), dismissed })); return true; }
-      store?.setItem(ARRIVAL_KEY, JSON.stringify({ clearedAt: now, dismissed })); return true;
+      const hid = shown ?? (validDestinationArrival(previous) ? previous : undefined);
+      const list = [...new Set([...dismissed, ...(hid ? [arrivalKey(hid)] : [])])].slice(-MAX_DISMISSED);
+      // Another tab saved a different arrival since: it stays, with this dismissal remembered.
+      if (shown && validDestinationArrival(previous) && arrivalKey(previous) !== arrivalKey(shown)) { store?.setItem(ARRIVAL_KEY, JSON.stringify({ ...kept(previous), dismissed: list })); return true; }
+      store?.setItem(ARRIVAL_KEY, JSON.stringify({ clearedAt: now, ...(list.length ? { dismissed: list } : {}) })); return true;
     }
     if (!validDestinationArrival(arrival)) return false;
-    // A dismissal that knows its arrival hides only that one; the time test is only for older dismissals without it
+    // A dismissal that names its arrivals hides only those; the time test is only for older dismissals without names
     // (Codex review of #455: a fast clock must not hide a different, later arrival).
-    if (previous && typeof previous.dismissed === 'string') { if (previous.dismissed === arrivalKey(arrival)) return false; }
+    if (previous && previous.dismissed !== undefined) { if (dismissed.includes(arrivalKey(arrival))) return false; }
     else if (previous && time(previous.clearedAt) && previous.clearedAt <= now && arrival.recordedAt <= previous.clearedAt) return false;
-    // The last dismissal is carried along, so a newer arrival does not make Dale forget it.
-    store?.setItem(ARRIVAL_KEY, JSON.stringify({ ...kept(arrival), ...(typeof previous?.dismissed === 'string' ? { dismissed: previous.dismissed } : {}) }));
+    store?.setItem(ARRIVAL_KEY, JSON.stringify({ ...kept(arrival), ...(dismissed.length ? { dismissed } : {}) }));
   } catch { /* Device-local convenience only. */ }
   return true;
 }

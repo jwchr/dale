@@ -149,10 +149,18 @@ export function recordSession(storage: Pick<Storage, 'getItem' | 'setItem'> | un
  * (those in rides still held, made at or before it, on the same uncorrected clock), so a correction learned later can
  * never hide new reports made after the Clear (Codex review of #455). History itself was emptied by that Clear.
  */
+/** Ids of the held rides' reports made at or before `upTo`. A damaged saved ride or report is skipped, never thrown on, so
+ *  opening the app or clearing history never fails on it (Codex review of #455). */
+function heldReportIds(heldRides: readonly BusSession[], upTo = Infinity): string[] {
+  return heldRides.flatMap((r) => (Array.isArray(r?.reports) ? r.reports : [])
+    .filter((x) => x && typeof x === 'object' && typeof x.sessionId === 'string' && typeof x.kind === 'string' && Number.isFinite(x.reportedAt) && x.reportedAt <= upTo)
+    .map(reportId));
+}
+
 function namePreviousClear(storage: Pick<Storage, 'getItem' | 'setItem'> | undefined, heldRides: readonly BusSession[], now: number): void {
   const c = cleared(storage);
   if (!Number.isFinite(c.at)) return;
-  const ids = [...c.ids, ...heldRides.flatMap(r => r.reports.filter(x => x.reportedAt <= c.at).map(reportId))];
+  const ids = [...c.ids, ...heldReportIds(heldRides, c.at)];
   try { storage?.setItem(HISTORY_CLEAR_KEY, JSON.stringify({ ids: freshIds(ids, now) })); } catch { /* the time keeps working as before */ }
 }
 
@@ -185,7 +193,7 @@ export function clearHistory(storage: Pick<Storage, 'getItem' | 'setItem' | 'rem
     let stored: unknown = [];
     try { stored = JSON.parse(storage?.getItem(HISTORY_KEY) ?? '[]'); } catch { /* damaged history has nothing to name */ }
     // A Clear from before #455 is named by its reports too (see namePreviousClear); its time is not kept.
-    const ids = [...before.ids, ...(Array.isArray(stored) ? stored.filter(valid).map(keyOf) : []), ...heldRides.flatMap(r => r.reports.map(reportId))];
+    const ids = [...before.ids, ...(Array.isArray(stored) ? stored.filter(valid).map(keyOf) : []), ...heldReportIds(heldRides)];
     // A report older than history keeps is never added back anyway, so its id need not be kept.
     // Save the boundary before removing history so a failure never claims success.
     storage?.setItem(HISTORY_CLEAR_KEY, JSON.stringify({ ids: freshIds(ids, now) }));

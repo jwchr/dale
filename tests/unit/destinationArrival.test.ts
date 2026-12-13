@@ -132,6 +132,7 @@ describe('one minimal local arrival result', () => {
     expect(saveLastArrival(store, undefined, NOW + 11 * 60_000, newer)).toBe(true);
     expect(readLastArrival(store, NOW + 11 * 60_000)).toBeUndefined();
     expect(saveLastArrival(store, newer, NOW + 12 * 60_000)).toBe(false); // the dismissed one stays hidden
+    expect(saveLastArrival(store, shown, NOW + 12 * 60_000)).toBe(false); // and so does the one dismissed first, in the other tab
   });
   it('an arrival dismissed in a stale tab cannot come back over the newer one (Codex review of #455)', () => {
     const map = new Map<string, string>(), store = { getItem: (k: string) => map.get(k) ?? null, setItem: (k: string, v: string) => map.set(k, v), removeItem: (k: string) => { map.delete(k); } };

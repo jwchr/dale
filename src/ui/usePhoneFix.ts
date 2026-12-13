@@ -4,6 +4,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { Fix } from '../domain/tripProgress';
 import { serverOffset } from '../data/appClock';
+import { CLOCK_SKEW_IGNORE_MS } from '../domain/serverClock';
 
 export type GpsState = 'off' | 'asking' | 'on' | 'denied' | 'unsupported' | 'failed';
 
@@ -30,7 +31,10 @@ export function fixOnAppClock(r: ReceivedFix, now: number, monoNow: number): Fix
  */
 export function receiveFix(pos: Pick<GeolocationPosition, 'coords' | 'timestamp'>, wallNow: number, monoNow: number, offsetMs = 0): ReceivedFix {
   const stamped = pos.timestamp || wallNow;
-  const ageMs = Math.max(0, Math.min(wallNow - stamped, wallNow + offsetMs - stamped));
+  // Only readings that are not well in the future count: on a fast phone a fix on its own clock reads far below zero on the
+  // corrected clock, and taking that would make a 9-second-old fix look brand new (Codex review of #455).
+  const ages = [wallNow - stamped, wallNow + offsetMs - stamped].filter((a) => a >= -CLOCK_SKEW_IGNORE_MS);
+  const ageMs = ages.length ? Math.max(0, Math.min(...ages)) : 0;
   return { lat: pos.coords.latitude, lon: pos.coords.longitude, accuracyM: pos.coords.accuracy, ageMs, receivedMono: monoNow };
 }
 

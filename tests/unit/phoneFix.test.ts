@@ -33,6 +33,7 @@ describe('phone fixes after the phone clock is set back (Codex review of #455)',
     const wall = 1_800_000_000_000, fast = -5 * 60_000; // the phone runs 5 minutes fast
     expect(receiveFix(pos(wall + fast + 1_000), wall, 1, fast).ageMs).toBe(0); // stamped on the right time
     expect(receiveFix(pos(wall - 2_000), wall, 1, 3 * 60_000).ageMs).toBe(2_000); // stamped on a slow phone's own clock
+    expect(receiveFix(pos(wall - 9_000), wall, 1, fast).ageMs).toBe(9_000); // a cached fix on a fast phone's own clock keeps its age
   });
 
   it('starts a new watch with no cached fix when the page comes back, and ignores the old watch', () => {

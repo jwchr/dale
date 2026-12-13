@@ -277,7 +277,7 @@ it('screens hear it when a week-old correction is dropped while the page stays o
   expect(heard).toHaveBeenCalledTimes(1);
 });
 
-it('a slow phone that sets itself right drops the correction at once, but sleep is not taken for a fix (Codex review of #455)', () => {
+it('a forward jump never touches the correction, since sleep looks the same; the next answer relearns it (Codex review of #455)', () => {
   let wall = 1_765_600_000_000, mono = 1_000, heard = 0;
   vi.spyOn(Date, 'now').mockImplementation(() => wall);
   vi.spyOn(performance, 'now').mockImplementation(() => mono);
@@ -287,14 +287,15 @@ it('a slow phone that sets itself right drops the correction at once, but sleep 
     noteServerClock(String(wall + 5 * MIN)); // the phone runs 5 minutes slow
     expect(serverOffset()).toBe(5 * MIN);
     heard = 0;
-    wall += 40 * MIN; mono += 1_000; noteWallClock(); // the steady clock paused in sleep: not a fix
+    wall += 5 * MIN; mono += 1_000; noteWallClock(); // slept exactly as long as the offset: not a fix
     expect(serverOffset()).toBe(5 * MIN);
     expect(heard).toBe(0);
-    const right = serverNow(wall) + 1_000;
-    wall += 1_000 + 5 * MIN; mono += 1_000; noteWallClock(); // a second later the phone moves forward to the right time
+    noteServerClock(String(wall + 5 * MIN)); // still slow, and the answer agrees
+    expect(serverOffset()).toBe(5 * MIN);
+    wall += 5 * MIN; mono += 1_000; noteWallClock(); // this time the phone really set itself right
+    expect(serverOffset()).toBe(5 * MIN);
+    noteServerClock(String(wall)); // the next answer relearns it
     expect(serverOffset()).toBe(0);
-    expect(serverNow(Date.now())).toBe(right);
-    expect(heard).toBe(1);
   } finally { off(); vi.restoreAllMocks(); }
 });
 

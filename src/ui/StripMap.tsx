@@ -10,7 +10,7 @@ import type { BusSession } from '../domain/busLock';
 import { DEFAULT_TIMING } from '../domain/lock';
 import { tripStopTimes } from '../domain/schedule';
 import { formatTime12 } from '../domain/time';
-import { fixPosition, hasLocations, stopReached, tripProgress, type Fix, type Milestone } from '../domain/tripProgress';
+import { clampMilestones, fixPosition, hasLocations, stopReached, tripProgress, type Fix, type Milestone } from '../domain/tripProgress';
 import type { Dataset } from '../domain/types';
 import type { Lang, Strings } from './i18n';
 import { SignalWarning } from './SignalWarning';
@@ -53,8 +53,12 @@ export function StripMap({ ds, session, alightIndex, now, t, lang }: { ds: Datas
   const clock = (at: number, estimated = false) => `${estimated ? '~' : ''}${formatTime12(at, ds.meta.timezone, lang)}`;
   const name = (i: number) => stops[i]?.name ?? ids[i] ?? '';
 
-  const [state, setState] = useState(() => kept.get(session.id) ?? { milestones: [], follow: false });
-  const update = (next: typeof state) => { kept.set(session.id, next); setState(next); };
+  const [stored, setState] = useState(() => kept.get(session.id) ?? { milestones: [], follow: false });
+  const update = (next: typeof stored) => { kept.set(session.id, next); setState(next); };
+  // Marks a clock correction left ahead of now are pulled back to now and saved, so they keep that time (Codex, #455).
+  const milestones = clampMilestones(stored.milestones, now);
+  const state = milestones === stored.milestones ? stored : { ...stored, milestones };
+  if (state !== stored) update(state);
   const [undo, setUndo] = useState<Milestone[] | undefined>();
   // The rider's phone position, only while they ask for it and ride mode is open (see usePhoneFix).
   const { phone, gps } = usePhoneFix(state.follow && located, now);
