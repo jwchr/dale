@@ -814,6 +814,7 @@ describe('raw collection through the bus Worker', () => {
     const dependency = arguments.length >= 4 ? region : regionAsset;
     const h = await harness(); let now = NOW, railCalls = 0, busFailure = false, railFailure = false, authFailure = false;
     let oversized = '', large = '', malformed = '', emptyBody = '', rejected = '', echo = false, hang = false, tickHeader = false;
+    const jsonErrors = new Map<string, string>();
     let busDvPositions: ((mode: string) => unknown[] | null) | undefined;
     const urls: string[] = [];
     const saved = new Map<string, unknown>(); let alarmAt: number | null = null, heldPut: Promise<void> | undefined;
@@ -852,6 +853,8 @@ describe('raw collection through the bus Worker', () => {
       if (isRail) { railCalls++; if (railFailure) return new Response('', { status: 503 }); }
       if (isRail && echo) return new Response(new Uint8Array(binaryFeed([{ id: 'synthetic-token', vehicle: vehicle() }])));
       const feed = (isRail ? 'rail-' : '') + endpoint;
+      const message = jsonErrors.get(feed);
+      if (message !== undefined) return Response.json({ errorMessage: message });
       if (feed === emptyBody) return new Response(new Uint8Array());
       if (feed === rejected) return Response.json({ errorMessage: 'synthetic invalid data' });
       if (feed === malformed) return new Response(new Uint8Array([0]));
@@ -880,6 +883,7 @@ describe('raw collection through the bus Worker', () => {
     const poll = async () => { await read('/v1/status'); await finishDemand(); };
     return { ...h, read, poll, finishDemand, saved, urls, env, malformed: (feed: string) => { malformed = feed; }, oversized: (feed: string) => { oversized = feed; }, large: (feed: string) => { large = feed; }, failAuth: () => { authFailure = true; }, get railCalls() { return railCalls; }, time: (at: number) => { now = at; }, failBus: () => { busFailure = true; }, failRail: () => { railFailure = true; }, echoSecret: () => { echo = true; },
       emptyBody: (feed: string) => { emptyBody = feed; }, reject: (feed: string) => { rejected = feed; }, changeHeader: () => { tickHeader = true; },
+      jsonErrors,
       busDvPositions: (positions: NonNullable<typeof busDvPositions>) => { busDvPositions = positions; },
       restart: () => { object = new Feed(ctx, env); }, feed: () => object as unknown as { journal: { pruneVerified(now: number): void }; rawArchive: { capture(...a: unknown[]): Promise<void> } }, hang: () => { hang = true; }, holdNextPut: (gate: Promise<void>) => { heldPut = gate; }, alarm: async () => { await (object as unknown as { ready: Promise<void> }).ready; alarmAt = null; return object.alarm(); }, get alarmAt() { return alarmAt; }, moveAlarm: (at: number) => { alarmAt = at; }, health: async () => (await (await object.fetch(new Request('https://test/v1/collection'))).json()).collection };
   }
@@ -1273,6 +1277,44 @@ describe('raw collection through the bus Worker', () => {
     const feeds = (await h.health()).rawArchive.hoursUTC[0].feeds;
     expect(feeds.getVehiclePositions).toBeUndefined(); expect(feeds.getTripUpdates.count).toBe(1); expect(feeds['rail-getVehiclePositions'].count).toBe(1);
   });
+  it.each([
+    ['Invalid token.', 'access-denied'],
+    ['Daily usage limit:40000.', 'rate-limited'],
+    ['Synthetic upstream error.', 'invalid-response'],
+  ])('handles bus HTTP-200 JSON error %s without saving it or replacing live data', async (message, code) => {
+    const h = await service(true, false, true, null);
+    const feeds = ['getVehiclePositions', 'getTripUpdates'] as const;
+    await h.poll();
+    const state = () => h.saved.get('state-v1') as { token?: unknown; vehicles: unknown; updates: unknown; failures: Record<string, { code: string }> };
+    const before = state();
+    const busObjects = () => [...h.objects.keys()].filter(key => feeds.some(feed => key.includes(`/${feed}/`)));
+    const keys = busObjects();
+    expect(keys.length).toBeGreaterThan(0);
+    for (const feed of feeds) h.jsonErrors.set(feed, message);
+    h.time(NOW + 30_000); await h.poll();
+    expect(busObjects()).toEqual(keys);
+    const ledger = (await h.health()).rawArchive.hoursUTC[0];
+    for (const feed of feeds) {
+      expect(ledger.events[feed]).toEqual({ [code]: 1 });
+      expect(ledger.feeds[feed].count).toBe(1);
+    }
+    const after = state();
+    expect(after.failures.vehicles?.code).toBe(code);
+    expect(after.failures.updates?.code).toBe(code);
+    expect(after.vehicles).toMatchObject(before.vehicles as object);
+    expect(after.updates).toMatchObject(before.updates as object);
+    expect(after.token).toEqual(code === 'access-denied' ? undefined : before.token);
+  });
+  it('classifies a bus alerts HTTP-200 token denial without touching live buses or the shared token', async () => {
+    const h = await service(true, false, true, null);
+    h.jsonErrors.set('getAlerts', 'Invalid token.');
+    await h.poll();
+    const ledger = (await h.health()).rawArchive.hoursUTC[0];
+    expect(ledger.events.getAlerts).toEqual({ 'access-denied': 1 });
+    expect(ledger.feeds.getAlerts).toBeUndefined();
+    expect((h.saved.get('state-v1') as { token?: unknown }).token).toBeDefined();
+    expect(await (await h.read(readLive)).json()).toMatchObject({ vehicles: { state: 'ok' }, updates: { state: 'ok' } });
+  });
   it('a failed statewide bus alerts call is counted and never touches live buses or the shared token (D84)', async () => {
     const h = await service(true, true, true, null); h.oversized('getAlerts'); await h.poll();
     const raw = (await h.health()).rawArchive;
@@ -1415,6 +1457,16 @@ describe('raw collection through the bus Worker', () => {
   });
   describe('bus positions every 15 seconds (Jeff, Nov 27, 2026: "Yes, every 15 s")', () => {
     const bus = (h: { urls: string[] }, feed: string) => h.urls.filter(url => url.includes('/GTFSG2/') && url.endsWith(`/${feed}`)).length;
+    it('counts a halfway HTTP-200 JSON denial without saving it or dropping the live token', async () => {
+      const h = await service(true, false, true, null); await h.alarm();
+      h.jsonErrors.set('getVehiclePositions', 'Invalid token.');
+      h.time(NOW + 15_000); await h.alarm();
+      expect(bus(h, 'getVehiclePositions')).toBe(2);
+      const ledger = (await h.health()).rawArchive.hoursUTC[0];
+      expect(ledger.feeds.getVehiclePositions.count).toBe(1);
+      expect(ledger.events.getVehiclePositions).toEqual({ 'access-denied': 1 });
+      expect((h.saved.get('state-v1') as { token?: unknown }).token).toBeDefined();
+    });
     it.each([['statewide', null], ['region file', regionAsset]])('saves one extra positions answer halfway between polls (%s)', async (_label, region) => {
       const h = await service(true, false, true, region);
       await h.alarm();

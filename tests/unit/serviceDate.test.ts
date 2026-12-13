@@ -128,12 +128,21 @@ describe('omitted service date from the report timestamp', () => {
       expect(createNormalizer(ds)(report(), 'vehicles', NOW).observations).toEqual([]);
     }
   });
-  it('keeps undated cancellations unknown (date-unknown), even inside the trip window, and accepts an explicit official cancellation date', () => {
-    const bytes = (trip: Record<string, unknown>) => binaryFeed([{ id: 'u', tripUpdate: update({ trip: { ...trip, scheduleRelationship: 3 } }) }]);
-    const undatedCancel = createNormalizer(liveDataset)(bytes(undated), 'updates', NOW);
+  it.each([3, 7])('keeps undated cancellations (%d) unknown even inside the trip window', scheduleRelationship => {
+    const bytes = binaryFeed([{ id: 'u', tripUpdate: update({ trip: { ...undated, scheduleRelationship } }) }]);
+    const undatedCancel = createNormalizer(liveDataset)(bytes, 'updates', NOW);
     expect(undatedCancel.updates).toEqual([]);
     expect(undatedCancel.unresolvedDateTrips).toEqual(['T1']);
-    expect(createNormalizer(liveDataset)(bytes(descriptor), 'updates', NOW).updates[0]?.cancelled).toBe(true);
+  });
+  it.each([3, 7])('accepts an explicit official cancellation date for relationship %d', scheduleRelationship => {
+    const bytes = binaryFeed([{ id: 'u', tripUpdate: update({ trip: { ...descriptor, scheduleRelationship } }) }]);
+    expect(createNormalizer(liveDataset)(bytes, 'updates', NOW).updates).toEqual([
+      { tripInstanceId: 'T1@20261104', observedAt: NOW - 20_000, cancelled: true, predictions: [], skippedStops: [] },
+    ]);
+  });
+  it.each([1, 2, 6])('ignores updates for unsupported trip relationship %d', scheduleRelationship => {
+    const bytes = binaryFeed([{ id: 'u', tripUpdate: update({ trip: { ...descriptor, scheduleRelationship } }) }]);
+    expect(createNormalizer(liveDataset)(bytes, 'updates', NOW).updates).toEqual([]);
   });
   it('discards unusable timestamps without poisoning otherwise valid GPS in the browser packet', () => {
     const ds = oneDate(), normalize = createNormalizer(ds), positions = normalize(report(), 'vehicles', NOW);

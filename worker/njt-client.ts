@@ -12,6 +12,23 @@ const SAFE_FAILURES = new Set(['configuration-missing', 'authentication-cooldown
 export function safeNjtFailure(error: unknown): string {
   return error instanceof NjtError && SAFE_FAILURES.has(error.code) ? error.code : 'unknown-error';
 }
+
+/** NJ Transit can send a small JSON error with HTTP 200 instead of GTFS-Realtime protobuf. */
+function rejectGtfsRtJsonError(bytes: Uint8Array, rejectOtherJson: boolean): void {
+  if (bytes.byteLength > 16_384) return;
+  const decoder = new TextDecoder();
+  if (!decoder.decode(bytes.subarray(0, 32)).trimStart().startsWith('{')) return;
+  let message: unknown;
+  try { message = JSON.parse(decoder.decode(bytes))?.errorMessage; } catch { /* No documented error to classify. */ }
+  if (typeof message === 'string') {
+    if (/invalid token/i.test(message)) throw new NjtError('access-denied');
+    if (/daily usage limit/i.test(message)) throw new NjtError('rate-limited');
+    throw new NjtError('invalid-response');
+  }
+  // The bus alerts archive already refuses any small JSON-shaped answer.
+  if (rejectOtherJson) throw new NjtError('invalid-response');
+}
+
 export async function njtRequest(endpoint: NjtEndpoint, fields: Record<string, string>, maxBytes: number, fetchImpl: typeof fetch = fetch, timeoutMs = 15_000, api: 'bus' | 'bus-dv' | 'rail-gtfsrt' = 'bus'): Promise<Uint8Array<ArrayBuffer>> {
   if (endpoint === 'getBusDV') maxBytes = Math.min(maxBytes, 256 * 1024);
   const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), timeoutMs);
@@ -29,6 +46,9 @@ export async function njtRequest(endpoint: NjtEndpoint, fields: Record<string, s
       if (error instanceof BodyTooLarge) throw new NjtError('response-too-large');
       throw error;
     });
+    if (endpoint === 'getVehiclePositions' || endpoint === 'getTripUpdates' || endpoint === 'getAlerts') {
+      rejectGtfsRtJsonError(bytes, api === 'bus' && endpoint === 'getAlerts');
+    }
     return bytes;
   } catch (error) {
     if (error instanceof NjtError) throw error;
