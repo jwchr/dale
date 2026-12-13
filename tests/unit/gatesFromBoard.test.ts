@@ -1,16 +1,23 @@
 import { describe, expect, it } from 'vitest';
-import { GateCollector } from '../../worker/gate-collector';
+import { BOARD_COVERS_MS, GateCollector } from '../../worker/gate-collector';
 import { boardDvRows, BOARD_ROWS_MAX, GATE_MAX_AGE_MS } from '../../worker/gates';
 import { NOW, dataset, row } from '../helpers/gates';
 
 const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
-function collector(enabled = true) {
+function collector(enabled = true, answers = false) {
   let now = NOW;
   const reserved: number[] = [], fetched: string[] = [];
-  const fetchImpl = (async (url: RequestInfo | URL) => { fetched.push(String(url)); return new Response('unexpected', { status: 500 }); }) as typeof fetch;
+  // With answers on, NJ Transit signs in and answers the route's own request with gate 400, so a fallback is visible.
+  const fetchImpl = (async (url: RequestInfo | URL) => {
+    fetched.push(String(url));
+    if (!answers) return new Response('unexpected', { status: 500 });
+    const method = String(url).split('/').at(-1);
+    if (method === 'authenticateUser') return Response.json({ Authenticated: true, UserToken: 'synthetic-token' });
+    return Response.json({ DVTrip: [row({ lanegate: '400' })] });
+  }) as typeof fetch;
   const storage = { get: async () => undefined, put: async () => undefined };
   const env = { NJT_API_USERNAME: 'synthetic-user', NJT_API_PASSWORD: 'synthetic-password', LIVE_GATES: enabled ? 'enabled' : 'off' };
-  const gates = new GateCollector(dataset, storage, env, async (count) => { reserved.push(count); return false; }, fetchImpl, () => now);
+  const gates = new GateCollector(dataset, storage, env, async (count) => { reserved.push(count); return answers; }, fetchImpl, () => now);
   return { gates, reserved, fetched, setTime: (at: number) => { now = at; } };
 }
 const at = Date.UTC(2026, 10, 26, 12, 10); // 7:10 AM Eastern, five minutes before the 7:15 trip
@@ -45,10 +52,41 @@ describe('live gates from the saved Port Authority board (no request of their ow
     expect(answer.postings).toEqual([{ tripInstanceId: 't@20261126', boardingIndex: 0, gate: '222', door: '3', source: 'njt-departurevision', ageMs: 0 }]);
     expect(answer.routes).toEqual([{ route: '165', state: 'ready', lastSuccessAt: at, lastAttemptAt: at }]);
     expect(answer.diagnostics!['165']!.failure).toBeUndefined();
-    // The route just answered waits its usual minute, so the per-route poll spends nothing.
+    // The route the board just answered waits, so the per-route poll spends nothing.
     c.setTime(at + 30_000); await c.gates.poll();
     expect(c.reserved).toEqual([]); expect(c.fetched).toEqual([]);
     expect(c.gates.answer().postings?.[0]?.ageMs).toBe(30_000);
+  });
+
+  it('asks for a route by itself only when the next board is late, and before the posted gate expires', async () => {
+    const c = collector(true, true); c.setTime(at);
+    c.gates.ingestBoard([row()], at);
+    // Between two boards the board's gate still covers the route, so nothing is asked or spent.
+    c.setTime(at + 61_000); await c.gates.poll();
+    c.setTime(at + BOARD_COVERS_MS - 1); await c.gates.poll();
+    expect(c.reserved).toEqual([]); expect(c.fetched).toEqual([]);
+    // The next board is late: the route asks for itself and its own answer replaces the board's gate.
+    c.setTime(at + BOARD_COVERS_MS); await c.gates.poll();
+    expect(c.fetched.some(url => url.endsWith('getBusDV'))).toBe(true);
+    expect(c.gates.answer().postings?.[0]?.gate).toBe('400');
+    // The wait ends at least one alarm minute before the board's gate expires, so a late board never leaves a gap.
+    expect(BOARD_COVERS_MS + 60_000).toBeLessThan(GATE_MAX_AGE_MS);
+    expect(BOARD_COVERS_MS).toBeGreaterThan(60_000);
+  });
+
+  it('does not wait on the board when a newer board drops the route or posts no gate for it', async () => {
+    // A newer board without the route ends the wait.
+    const dropped = collector(true, true); dropped.setTime(at);
+    dropped.gates.ingestBoard([row()], at);
+    dropped.setTime(at + 30_000); dropped.gates.ingestBoard([row({ public_route: '999' })], at + 30_000);
+    dropped.setTime(at + 61_000); await dropped.gates.poll();
+    expect(dropped.fetched.some(url => url.endsWith('getBusDV'))).toBe(true);
+    // A row for the route that names another terminal posts no gate, so it never starts a wait.
+    const rejected = collector(true, true); rejected.setTime(at);
+    rejected.gates.ingestBoard([row({ timing_point_id: 'ELSEWHERE' })], at);
+    expect(rejected.gates.answer().postings).toEqual([]);
+    rejected.setTime(at + 61_000); await rejected.gates.poll();
+    expect(rejected.fetched.some(url => url.endsWith('getBusDV'))).toBe(true);
   });
 
   it('keeps a board gate shown until the next 2-minute board, then lets it expire', () => {
