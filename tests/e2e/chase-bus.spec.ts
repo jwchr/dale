@@ -43,7 +43,7 @@ for (const lang of ['en', 'es'] as const) {
     if (process.env.CHASE_SHOTS) await page.screenshot({ path: `${process.env.CHASE_SHOTS}/earlier-${lang}.png` });
     await rows.first().focus();
     await page.keyboard.press('Enter');
-    await expect(page.getByRole('heading', { name: es ? '165 hacia NEW YORK' : '165 to NEW YORK' })).toBeFocused();
+    await expect(page.getByRole('heading', { name: es ? '165 hacia New York' : '165 to New York' })).toBeFocused();
     const follow = page.locator('.follow-bus');
     await expect(follow).toContainText(/Demo Terminal.*7:00/);
     await expect(follow.getByRole('heading', { name: es ? 'Próximas paradas' : 'Next stops' })).toBeVisible();
@@ -98,7 +98,7 @@ test('exact locked trip uses the existing live poll and an official passed repor
   });
   await setup(page, 'en', true);
   await page.locator('.just-left').click();
-  await page.getByRole('button', { name: /165 to NEW YORK.*7:00/ }).click();
+  await page.getByRole('button', { name: /165 to New York.*7:00/ }).click();
   await expect(page.locator('.follow-bus')).toContainText('NJ Transit prediction');
   expect(await savedLock(page)).toBeNull();
   await page.getByRole('button', { name: /Wait here.*Maple/ }).click();

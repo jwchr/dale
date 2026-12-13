@@ -1,7 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { searchStops } from '../../src/domain/direction';
-import { stopNameCase } from '../../src/domain/stopNameCase';
+import { placeNameCase, stopNameCase } from '../../src/domain/stopNameCase';
+import { routeHeadsign } from '../../src/domain/routeDisplay';
+import { parseDataset } from '../../src/domain/dataset';
 import type { Dataset, Stop } from '../../src/domain/types';
 import { displayStopName, strings } from '../../src/ui/i18n';
 import { liveDataset } from '../helpers/liveBus';
@@ -65,5 +67,23 @@ describe('stopNameCase', () => {
     }
     expect(displayStopName({ ...stop, terminal: 'GWB' }, t)).toBe(t.commuteGwb);
     expect(displayStopName(undefined, t)).toBe(t.unknownStop);
+  });
+
+  it('reads real NJ Transit headsigns and town names in normal case, keeping route codes', () => {
+    expect(routeHeadsign('109D LYNDHURST N ARLINGTON BELLEVILLE N NEWARK', '109', 'Turnpike Express')).toBe('109D Lyndhurst N Arlington Belleville N Newark');
+    expect(routeHeadsign('127L RIDGEFIELD  VIA SHALER BLVD', '127', 'Turnpike Express')).toBe('127L Ridgefield via Shaler Blvd');
+    expect(routeHeadsign('153T FORT LEE TURNPIKE EXP CLIFFSIDE PARK', '153', 'Turnpike Express')).toBe('153T Fort Lee Turnpike Exp Cliffside Park');
+    expect(routeHeadsign('175 NEW YORK GW BRIDGE BUS STATION', '175', 'Turnpike Express')).toBe('175 New York GW Bridge Bus Station');
+    expect(routeHeadsign('163 PARAMUS GS PLAZA/IKEA', '163', 'Turnpike Express')).toBe('163 Paramus GS Plaza/IKEA');
+    expect(placeNameCase('TEANECK TWP')).toBe('Teaneck Twp');
+    expect(placeNameCase(' NORTH  BERGEN TWP ')).toBe('North Bergen Twp');
+    expect(stopNameCase('RT 4 AT 17A')).toBe('Rt 4 at 17A');
+    expect(stopNameCase('5TH AVE AT 42ND ST')).toBe('5th Ave at 42nd St');
+  });
+
+  it('shows town names in normal case once the schedule is loaded', () => {
+    const raw = JSON.parse(JSON.stringify(liveDataset));
+    raw.stops[0].city = 'TEANECK TWP';
+    expect(parseDataset(raw).stops[0]!.city).toBe('Teaneck Twp');
   });
 });

@@ -1,8 +1,8 @@
 const acronyms = new Set([
   'NJ', 'NY', 'NYC', 'US', 'USA', 'PABT', 'GWB', 'NJT', 'NJTP', 'JFK', 'MSG', 'PATH', 'II', 'III', 'IV',
-  'VA', 'NE', 'NW', 'SE', 'SW', 'YMCA', 'CVS', 'HS', 'PO', 'TV', 'RR', 'ABC',
+  'VA', 'NE', 'NW', 'SE', 'SW', 'YMCA', 'CVS', 'HS', 'PO', 'TV', 'RR', 'ABC', 'GW', 'GS', 'IKEA',
 ]);
-const smallWords = new Set(['AT', 'OF', 'THE', 'AND', 'TO', 'ON', 'IN', 'BY', 'FOR']);
+const smallWords = new Set(['AT', 'OF', 'THE', 'AND', 'TO', 'ON', 'IN', 'BY', 'FOR', 'VIA']);
 
 export function stopNameCase(name: string): string {
   if (/\p{Ll}/u.test(name)) return name;
@@ -13,11 +13,17 @@ export function stopNameCase(name: string): string {
     const possessive = word === 'S' && /\p{L}{2}['\u2019]$/u.test(whole.slice(0, offset));
     const lowercaseWholeWord = possessive || (!firstWord && smallWords.has(word)) || /^\d+(?:ST|ND|RD|TH)$/.test(word);
     firstWord = false;
-    if (acronyms.has(word)) return word;
+    // Route numbers and route-like codes (109D, 127L, 17A) keep their letters; only ordinals (5TH) are lowercased.
+    if (acronyms.has(word) || (/^\d/.test(word) && !lowercaseWholeWord)) return word;
     return word.replace(/\p{Uppercase}/gu, (letter, index: number) => {
       if (index === 0 && !lowercaseWholeWord) return letter;
       const lower = letter.toLowerCase();
       return lower.length === letter.length && lower.toUpperCase() === letter.toUpperCase() ? lower : letter;
     });
   });
+}
+
+/** NJ Transit place text (headsigns, town names) in normal case, with runs of spaces collapsed. */
+export function placeNameCase(text: string): string {
+  return stopNameCase(text.replace(/\s+/g, ' ').trim());
 }

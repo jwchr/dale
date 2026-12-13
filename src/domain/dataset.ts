@@ -2,6 +2,7 @@ import { validServiceDate as date } from './time.ts';
 // Validate JSON once at the loading boundary, before any screen trusts it as transit data.
 // Invalid schedules go to the existing Retry flow; never repair times or substitute demo trips.
 import { STOP_CITY_SOURCE } from './stopInfo.ts';
+import { placeNameCase } from './stopNameCase.ts';
 import type { Dataset } from './types';
 
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -27,7 +28,7 @@ function ids(items: Record<string, unknown>[]): Set<string> {
 }
 const dates = (v: unknown) => Array.isArray(v) && v.every(date);
 
-/** Throws on malformed data; preserves valid values, provenance and unknown extra fields unchanged. */
+/** Throws on malformed data; preserves valid values, provenance and unknown extra fields unchanged, except town names in normal case. */
 export function parseDataset(value: unknown): Dataset {
   requireValid(record(value) && record(value.meta));
   const meta = value.meta;
@@ -88,6 +89,8 @@ export function parseDataset(value: unknown): Dataset {
   }
   if (value.publishedGates !== undefined) validateGates(value.publishedGates);
   if (value.publishedFares !== undefined) validateFares(value.publishedFares, stopIds);
+  // NJ Transit GIS town names arrive in capitals ("TEANECK TWP"); riders read them in normal case everywhere.
+  for (const stop of stops) if (typeof stop.city === 'string') stop.city = placeNameCase(stop.city);
   return value as unknown as Dataset;
 }
 

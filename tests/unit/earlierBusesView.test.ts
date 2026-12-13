@@ -67,7 +67,7 @@ for (const lang of ['en', 'es'] as const) {
   });
 
   it(`uses the route label once and preserves the agency destination (${lang})`, () => {
-    expect(followTitle(ds, strings[lang], local)).toBe(strings[lang].earlierBuses.to('165', 'NEW YORK'));
+    expect(followTitle(ds, strings[lang], local)).toBe(strings[lang].earlierBuses.to('165', 'New York'));
     expect(followTitle(ds, strings[lang], { ...local, pattern: { ...local.pattern, headsign: 'New York via Boulevard' } }))
       .toBe(strings[lang].earlierBuses.to('165', 'New York via Boulevard'));
     expect(followTitle(ds, strings[lang], { ...local, pattern: { ...local.pattern, headsign: '' } }))

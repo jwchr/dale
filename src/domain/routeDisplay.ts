@@ -1,3 +1,4 @@
+import { placeNameCase } from './stopNameCase.ts';
 /** Rider labels only. Keep schedule, fare, history and saved route identities unchanged. */
 export function routeNumber(shortName: string): string {
   return shortName === '165T' ? '165' : shortName;
@@ -16,7 +17,7 @@ export function routeLabel(shortName: string, expressLabel: string): string {
 /** NJ Transit's destination name stays recognizable in either app language. */
 export function routeHeadsign(headsign: string, shortName: string | undefined, expressLabel: string): string {
   const express = isTurnpikeExpress(shortName, headsign);
-  const text = headsign.replace(/^165T\b/i, '165');
+  const text = placeNameCase(headsign).replace(/^165T\b/i, '165');
   return express && !/turnpike/i.test(text) ? `${text} · ${expressLabel}` : text;
 }
 

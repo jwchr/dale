@@ -21,7 +21,7 @@ it.each([
   const before = JSON.stringify(dep);
   const html = renderToStaticMarkup(createElement(MyBusFallback, { ds, dep, lang }));
   expect(strings[lang].gateTurnpikeExpress).toBe(expected);
-  expect(html).toContain(`${myBusStrings[lang].direction}: 165 NEW YORK · ${expected}`);
+  expect(html).toContain(`${myBusStrings[lang].direction}: 165 New York · ${expected}`);
   expect(html).not.toContain('165T');
   expect(html).toContain('00302');
   expect(JSON.stringify(dep)).toBe(before);
