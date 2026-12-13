@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { CLOCK_SKEW_IGNORE_MS, LIVE_ANSWERED_AT_HEADER, serverClockOffset } from '../../src/domain/serverClock';
-import { noteServerClock, onServerClockChange, reloadServerClock, renderedServerNow, resetServerClock, serverOffset } from '../../src/data/appClock';
+import { headersMark, noteServerClock, onServerClockChange, reloadServerClock, renderedServerNow, resetServerClock, serverOffset, sinceHeaders } from '../../src/data/appClock';
 import { loadNyLive, nyLiveEvidence } from '../../src/data/nyNow';
 import type { DepartureRequest } from '../../src/domain/liveDepartures';
 import { nyNowCandidates, nyNowDepartures, nyNowWindow } from '../../src/domain/nyNow';
@@ -88,4 +88,28 @@ it('keeps the correction across a reload, but not for a pinned clock or after a 
   vi.stubGlobal('location', { search: '?now=2026-11-04T07:50' });
   reloadServerClock();
   expect(serverOffset()).toBe(0);
+});
+
+it('drops a week-old correction while the page stays open, not only on reload (Codex review of #455)', () => {
+  const saved = new Map<string, string>();
+  vi.stubGlobal('localStorage', { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => { saved.set(k, v); }, removeItem: (k: string) => { saved.delete(k); } });
+  vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(NY_NOW + 5 * MIN); // phone 5 minutes fast
+  noteServerClock(String(NY_NOW), renderedServerNow(Date.now()));
+  vi.setSystemTime(NY_NOW + 5 * MIN + 6 * 86_400_000); // six days, no new answer: still the phone's correction
+  expect(renderedServerNow(Date.now())).toBe(NY_NOW + 6 * 86_400_000);
+  vi.setSystemTime(NY_NOW + 8 * 86_400_000); // eight days later the phone was fixed, and no answer confirmed the old one
+  expect(renderedServerNow(Date.now())).toBe(NY_NOW + 8 * 86_400_000); // not 5 minutes early
+  expect(serverOffset()).toBe(0);
+  expect(saved.size).toBe(0);
+});
+
+it('judges a live answer when its body finished arriving, but never moves a pinned clock (Codex review of #455)', () => {
+  let mono = 1_000;
+  vi.stubGlobal('performance', { now: () => mono });
+  const shown = NY_NOW;
+  const headersAt = noteServerClock(null, shown), mark = headersMark();
+  mono += 8_000; // the body took 8 seconds
+  expect(sinceHeaders(headersAt, mark)).toBe(shown + 8_000);
+  vi.stubGlobal('location', { search: '?now=2026-11-04T07:50' });
+  expect(sinceHeaders(shown, headersMark() - 8_000)).toBe(shown);
 });
