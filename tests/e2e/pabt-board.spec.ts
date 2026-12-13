@@ -119,7 +119,7 @@ test('Port Authority departures in English and Spanish', async ({ page }) => {
     await expect(all).toHaveAttribute('aria-pressed', 'true');
     await expect(items).toHaveCount(40);
     const other = items.filter({ hasText: 'IRVINGTON S ORANGE VIA IVY HILL' });
-    await expect(other).toContainText('Awaiting update');
+    await expect(other).toContainText(lang === 'en' ? 'Awaiting update' : 'Esperando actualización');
     await expect(other).toContainText(expected.unknown);
     await page.keyboard.press('Tab');
     await expect(search).toBeFocused();

@@ -4,8 +4,8 @@
 /* Room for the fixed tab bar: content, sticky buttons and keyboard focus never sit behind it. */
 html { scroll-padding-block-end: calc(var(--tab-bar-height, 72px) + 8px); }
 .app { padding-block-end: calc(var(--tab-bar-height, 72px) + 12px); }
-.trip-selection .save-bar { inset-block-end: calc(var(--tab-bar-height, 72px) + 12px); }
-/* While the Save bar is pinned above the tab bar, keyboard focus also stays clear of it (rem grows with large text). */
+.trip-selection .save-bar { inset-block-end: var(--tab-bar-height, 72px); padding-block-end: 12px; }
+/* While the Save bar is pinned on the tab bar, keyboard focus also stays clear of it (rem grows with large text). */
 html:has(.trip-selection .save-bar) { scroll-padding-block-end: calc(var(--tab-bar-height, 72px) + 12px + 4.5rem); }
 
 .dash-icon { inline-size: 1.25em; block-size: 1.25em; flex: none; }

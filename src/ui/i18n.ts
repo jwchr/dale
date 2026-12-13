@@ -131,6 +131,7 @@ const en = {
     gate: (gate: string) => `Gate ${gate}`,
     door: (door: string) => `Door ${door}`,
     gateUnknown: 'Gate not posted',
+    awaitingUpdate: 'Awaiting update',
     guide: 'First time at Port Authority?',
   },
   onTime: {
@@ -477,7 +478,7 @@ const en = {
     resumePrompt: (time: string, route: string, stop: string) => `Resume watching your ${time} ${route} from ${stop}? Your reports keep their original times.`,
     resumeYes: 'Resume',
     resumeNo: 'Forget it',
-    keptOnPhone: 'This lock is kept on this phone until you unlock or end the ride, so closing Dale does not lose it; otherwise Dale clears it the next time it opens after the trip. Your reports are also kept in your report history on this phone for up to 180 days; you can clear it in Settings. Your reports and phone location are not sent.',
+    keptOnPhone: 'This lock is kept on this phone until you unlock or end the ride, so closing Dale does not lose it; otherwise Dale clears it the next time it opens after the trip. Your reports are also kept in your report history on this phone for up to 180 days; you can clear it in Settings.',
     ridePrivacy: 'Boarding does not turn on phone tracking. Sharing a bus’s location will require a separate opt-in when that service is available.',
     conflict: 'The vehicle match changed. The selected departure stays locked until you decide.',
     acceptVehicle: 'Accept this replacement vehicle',
@@ -929,6 +930,7 @@ const es: Strings = {
     gate: (gate: string) => `Puerta ${gate}`,
     door: (door: string) => `Acceso ${door}`,
     gateUnknown: 'Puerta aún no publicada',
+    awaitingUpdate: 'Esperando actualización',
     guide: '¿Primera vez en Port Authority?',
   },
   onTime: {
@@ -1271,7 +1273,7 @@ const es: Strings = {
     resumePrompt: (time: string, route: string, stop: string) => `¿Retomar tu ${route} de ${laLas(time)} desde ${stop}? Tus reportes conservan su hora original.`,
     resumeYes: 'Retomar',
     resumeNo: 'Olvidarlo',
-    keptOnPhone: 'Este seguimiento se guarda en este teléfono hasta que dejes de seguirlo o termines el viaje, así que cerrar Dale no lo borra; si no, Dale lo borra la próxima vez que se abra después del viaje. Tus reportes también se guardan en tu historial de reportes en este teléfono hasta 180 días; puedes borrarlo en Ajustes. No se envía nada.',
+    keptOnPhone: 'Este seguimiento se guarda en este teléfono hasta que dejes de seguirlo o termines el viaje, así que cerrar Dale no lo borra; si no, Dale lo borra la próxima vez que se abra después del viaje. Tus reportes también se guardan en tu historial de reportes en este teléfono hasta 180 días; puedes borrarlo en Ajustes.',
     ridePrivacy: 'Subir no activa el seguimiento del teléfono. Compartir la ubicación del autobús requerirá tu permiso por separado cuando el servicio esté disponible.',
     conflict: 'Cambió la coincidencia del vehículo. El viaje seleccionado sigue fijo hasta que decidas.',
     acceptVehicle: 'Aceptar este vehículo de reemplazo',

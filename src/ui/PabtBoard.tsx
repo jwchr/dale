@@ -118,7 +118,9 @@ function RowStatus({ row, savedAt, t, lang }: { row: PabtBoardRow; savedAt: numb
     case 'at': return status.at === Math.floor(row.scheduledAt / 60_000) * 60_000
       ? <span>{t.onTime.label}</span>
       : <span className="ontime ontime-late">{b.expected(boardTime(status.at, lang))}</span>;
-    case 'other': return status.text ? <span>{status.text}</span> : null;
+    // NJ Transit's own words, in English: the common one is translated, any other is marked as English for screen readers.
+    case 'other': return !status.text ? null : /^awaiting update$/i.test(status.text.trim())
+      ? <span>{b.awaitingUpdate}</span> : <span lang="en">{status.text}</span>;
   }
 }
 
