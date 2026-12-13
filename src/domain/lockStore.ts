@@ -39,11 +39,15 @@ export function saveLock<L>(store: Store, ds: Dataset, lock: { dep: Departure; l
 }
 
 /** The saved lock, if it is still valid for this dataset and time; otherwise undefined (and forgotten). */
-export function loadLock<L>(store: Store, ds: Dataset, now: number): SavedLock<L> | undefined {
+/**
+ * `stampNow` (default `now`) is the latest the time could be, used only to refuse stamps from the future: after a phone
+ * clock is fixed, an old correction can briefly run the app clock behind stamps that were honest (Codex review of #455).
+ */
+export function loadLock<L>(store: Store, ds: Dataset, now: number, stampNow = now): SavedLock<L> | undefined {
   if (ds.meta.demo) return undefined;
   try {
     const saved = JSON.parse(store?.getItem(LOCK_KEY) ?? 'null') as SavedLock<L> | null;
-    if (saved && saved.v === 1 && saved.feedVersion === ds.meta.feedVersion && validFor(ds, saved, now)) {
+    if (saved && saved.v === 1 && saved.feedVersion === ds.meta.feedVersion && validFor(ds, saved, now, Math.max(now, stampNow))) {
       // Rebuilt from the schedule every time, so a lock saved before this field existed still treats
       // back-to-back Port Authority stops as one place on Resume (Greptile on #332).
       const { terminalIndices: _old, ...session } = saved.session;
@@ -74,7 +78,7 @@ export function forgetLock(store: Store): void {
   try { store?.removeItem(LOCK_KEY); } catch { /* nothing to forget */ }
 }
 
-function validFor<L>(ds: Dataset, s: SavedLock<L>, now: number): boolean {
+function validFor<L>(ds: Dataset, s: SavedLock<L>, now: number, stampNow: number): boolean {
   const dep = s.dep;
   const session = s.session;
   if (!dep || !session || typeof session.id !== 'string' || typeof dep.tripId !== 'string' || !Number.isFinite(dep.departs) || !Number.isFinite(dep.arrivesEnd)) return false;
@@ -114,7 +118,7 @@ function validFor<L>(ds: Dataset, s: SavedLock<L>, now: number): boolean {
     && Number.isInteger(r.stopIndex) && r.stopId === dep.pattern.stopIds[r.stopIndex] && r.tripInstanceId === dep.tripInstanceId
     && (r.kind !== 'capacity' || ['seats', 'standing', 'full'].includes(r.capacity ?? '')))) return false;
   const leg = s.leg as { fromStopId?: unknown; toStopId?: unknown; routeIds?: unknown } | null;
-  if (session.destinationArrival && (!validDestinationArrival(session.destinationArrival) || session.destinationArrival.tripInstanceId !== dep.tripInstanceId || typeof leg?.toStopId !== 'string' || !samePlace(ds, session.destinationArrival.stopId, leg.toStopId) || dep.pattern.stopIds[session.destinationArrival.stopIndex] !== session.destinationArrival.stopId || session.destinationArrival.at < session.lock.lockedAt || session.destinationArrival.recordedAt > now)) return false;
+  if (session.destinationArrival && (!validDestinationArrival(session.destinationArrival) || session.destinationArrival.tripInstanceId !== dep.tripInstanceId || typeof leg?.toStopId !== 'string' || !samePlace(ds, session.destinationArrival.stopId, leg.toStopId) || dep.pattern.stopIds[session.destinationArrival.stopIndex] !== session.destinationArrival.stopId || session.destinationArrival.at < session.lock.lockedAt || session.destinationArrival.recordedAt > stampNow)) return false;
   if (!leg || typeof leg.fromStopId !== 'string' || typeof leg.toStopId !== 'string' || !Array.isArray(leg.routeIds)
     || !leg.routeIds.every((id) => typeof id === 'string') || !samePlace(ds, leg.fromStopId, String(dep.pattern.stopIds[dep.stopIndex]))) return false;
   // Any Port Authority stop ID is the same place: a saved Port Authority commute can lock a late bus that leaves
@@ -130,6 +134,6 @@ function validFor<L>(ds: Dataset, s: SavedLock<L>, now: number): boolean {
   if (pattern.stopIds[dep.stopIndex] === undefined || session.departure?.tripInstanceId !== dep.tripInstanceId) return false;
   if (session.phase === 'left' || session.phase === 'ended') return false;
   // Not before it was made (a clock set back), and not long after the trip's scheduled end.
-  if (!(now >= session.lock.lockedAt) || !(now >= session.lastActionAt) || now > dep.arrivesEnd + RESUME_AFTER_END_MS) return false;
+  if (!(stampNow >= session.lock.lockedAt) || !(stampNow >= session.lastActionAt) || now > dep.arrivesEnd + RESUME_AFTER_END_MS) return false;
   return true;
 }

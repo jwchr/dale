@@ -18,6 +18,9 @@ it('reuses lock evidence for the exact trip and never takes GPS from a replaceme
   expect(departureEvidence(exact, exact.items[0], NOW)).toMatchObject({ kind: 'live', boarding: prediction, gpsObservedAt: fix.observedAt });
   const replacement = departureBatchFromLock(ds, q, { ...snapshot, observations: [{ ...fix, vehicleId: 'replacement' }] }, fix.vehicleId)!;
   expect(departureEvidence(replacement, replacement.items[0], NOW).gpsObservedAt).toBeUndefined();
+  // The trip card keeps the time the lock judged this answer at, like any other live batch (Codex review of #455).
+  expect(departureBatchFromLock(ds, q, snapshot, fix.vehicleId, NOW + 30_000)?.judgedAt).toBe(NOW + 30_000);
+  expect(exact.judgedAt).toBeUndefined();
   expect(departureBatchFromLock(ds, { ...q, serviceDate: '20261105' }, snapshot)).toBeUndefined();
   expect(departureBatchFromLock(ds, q, { ...snapshot, feedVersion: 'old-version' })).toBeUndefined();
   const conflict = departureBatchFromLock(ds, q, { ...snapshot, predictions: [prediction, { ...prediction, at: prediction.at + 300_000 }] }, fix.vehicleId)!;

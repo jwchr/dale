@@ -28,10 +28,11 @@ export function useLiveDepartures(ds: Dataset, requests: DepartureRequest[], api
       const timeout = setTimeout(() => ctl.abort(), 12_000);
       try {
         const url = new URL('/v1/departures', source); url.searchParams.set('q', key);
+        const sentAt = Date.now();
         const response = await fetch(url, { signal: ctl.signal, cache: 'no-store', credentials: 'omit', redirect: 'error' });
         if (!response.ok) throw new Error('Live arrivals unavailable');
         // Calibrate when the headers arrive, before the body, so a slow body is not taken for a slow phone clock (CodeRabbit).
-        noteServerClock(response.headers.get(LIVE_ANSWERED_AT_HEADER));
+        noteServerClock(response.headers.get(LIVE_ANSWERED_AT_HEADER), sentAt);
         const payload: unknown = await response.json();
         // Judge the answer at the moment its body finished arriving, not when the headers came (Codex review of #455).
         const renderedAt = liveNow(clock.current);

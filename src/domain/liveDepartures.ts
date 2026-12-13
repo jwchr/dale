@@ -64,7 +64,7 @@ export function parseDepartureBatch(raw: unknown, ds: Dataset, queries: Departur
   return { ...batch, judgedAt: now };
 }
 /** Use the exact lock's validated response for the trip card without requesting the same trip again. */
-export function departureBatchFromLock(ds: Dataset, query: DepartureRequest, snapshot: LiveBusSnapshot, vehicleId?: string): DepartureBatch | undefined {
+export function departureBatchFromLock(ds: Dataset, query: DepartureRequest, snapshot: LiveBusSnapshot, vehicleId?: string, judgedAt?: number): DepartureBatch | undefined {
   if (snapshot.feedVersion !== ds.meta.feedVersion || snapshot.tripInstanceId !== query.tripId + '@' + query.serviceDate) return;
   const { trips, patterns, stops } = byId(ds);
   const trip = trips.get(query.tripId), pattern = trip && patterns.get(trip.patternId);
@@ -86,6 +86,8 @@ export function departureBatchFromLock(ds: Dataset, query: DepartureRequest, sna
     || (boarding && arrival && arrival.at < boarding.at);
   return {
     v: 1, source: snapshot.source, feedVersion: snapshot.feedVersion, receivedAt: snapshot.receivedAt,
+    // When the lock judged this answer, so the trip card never shows it fresher than the lock did (Codex review of #455).
+    ...(judgedAt === undefined ? {} : { judgedAt }),
     vehicles: snapshot.vehicles, updates: snapshot.updates,
     items: [{
       query, updatedAt: snapshot.updatedAt, cancelledAt: snapshot.cancelledAt, gps, gpsObservedAt: gps?.observedAt,

@@ -38,7 +38,7 @@ import { clearHistory, historyDayType, loadHistory, pruneHistory, recordSession,
 import { cacheDepartureLists, departuresOn, nextDepartures, tripArrivalAt, tripStopTimes } from '../domain/schedule';
 import { addDays, clockChangeBetween, formatTime12, localYmd, weekdayIndex, weekdayType } from '../domain/time';
 import { useNow } from './useNow';
-import { onServerClockChange, serverOffset } from '../data/appClock';
+import { latestNow, onServerClockChange, serverOffset } from '../data/appClock';
 import type { Dataset, Departure, Stop } from '../domain/types';
 import type { RescueOption } from '../domain/rescue';
 import { displayStopName, nyTerminalName, strings, type Lang, type Strings } from './i18n';
@@ -344,7 +344,7 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
   const lockNow = now + (ds.meta.demo ? demoAdvanceMs : 0);
   /** A lock saved on this phone before a refresh or close, offered back (never resumed silently). */
   // Read at once (not after the first render), so a locked-phone ride saved with it is kept until the rider decides.
-  const [resumable, setResumable] = useState<SavedLock<Leg> | undefined>(() => loadLock<Leg>(store, ds, now));
+  const [resumable, setResumable] = useState<SavedLock<Leg> | undefined>(() => loadLock<Leg>(store, ds, now, latestNow(now)));
   const [settings, setSettings] = useSettings();
   const [favorites, setFavorites] = useState<Favorite[]>(() => loadFavorites(store));
   const commuteChanges = useCommuteChanges(LIVE_API, ds, favorites, now, fromCache, store);
@@ -455,9 +455,9 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
   const hasUpcomingChange = screen.name === 'home' && upcomingChange;
 
   // Offer a lock saved before the app was closed; keep the current lock saved on this phone as it changes.
-  useEffect(() => { setResumable(loadLock<Leg>(store, ds, now)); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setResumable(loadLock<Leg>(store, ds, now, latestNow(now))); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // An offer left on screen expires like a saved lock does (and is cleared from the phone then).
-  useEffect(() => { if (resumable && !loadLock<Leg>(store, ds, now)) setResumable(undefined); }, [now]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (resumable && !loadLock<Leg>(store, ds, now, latestNow(now))) setResumable(undefined); }, [now]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (activeLock) saveLock(store, ds, activeLock.session.phase === 'following' ? undefined : activeLock, now);
   }, [activeLock]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1651,7 +1651,7 @@ export function DepartureGateCard({ ds, dep, postings, t, lang }: {
 }
 
 function DepartureDetail({ ctx, dep, leg, pastReports, busSession, lockedLive, anotherLock, lockNow, keepAwake, onKeepAwake, onLockEvent, onAdvanceDemo, onLock, onUnlock, onReturn, onRescue, onBoarding, onOpenBackup, onPenn, followControls }: {
-  ctx: Ctx; dep: Departure; leg: Leg; pastReports: PastReport[]; busSession?: BusSession; lockedLive?: { state: LiveRequestState; snapshot?: LiveBusSnapshot }; anotherLock: boolean; lockNow: number;
+  ctx: Ctx; dep: Departure; leg: Leg; pastReports: PastReport[]; busSession?: BusSession; lockedLive?: { state: LiveRequestState; snapshot?: LiveBusSnapshot; judgedAt?: number }; anotherLock: boolean; lockNow: number;
   keepAwake: boolean; onKeepAwake: (value: boolean) => void; onLockEvent: (event: BusSessionEvent) => void;
   onAdvanceDemo: (minutes: number) => void; onLock: () => void; onUnlock: () => void;
   onReturn: (dep: Departure, leg: Leg) => void;

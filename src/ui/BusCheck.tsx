@@ -29,7 +29,7 @@ interface Props {
   lock?: { another: boolean; onLock: () => void; onUnlockOther?: () => void };
   /** A bus is locked: its panel already shows the live map and past trips, so this card leaves them out. */
   locked?: boolean;
-  lockedLive?: { state: LiveRequestState; snapshot?: LiveBusSnapshot };
+  lockedLive?: { state: LiveRequestState; snapshot?: LiveBusSnapshot; judgedAt?: number };
   /** The locked bus's vehicle number: GPS from any other bus is left out until the rider confirms it in the lock panel. */
   lockedVehicleId?: string;
 }
@@ -41,9 +41,9 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
   const request = useMemo(() => requestFor(ds, dep, toStopId), [ds, dep, toStopId]);
   const requests = useMemo(() => [request], [request]);
   const unlockedLive = useLiveDepartures(ds, requests, locked ? undefined : api, now);
-  const snapshot = lockedLive?.snapshot;
-  const lockBatch = useMemo(() => snapshot && departureBatchFromLock(ds, request, snapshot, lockedVehicleId),
-    [ds, request, snapshot, lockedVehicleId]);
+  const snapshot = lockedLive?.snapshot, lockJudgedAt = lockedLive?.judgedAt;
+  const lockBatch = useMemo(() => snapshot && departureBatchFromLock(ds, request, snapshot, lockedVehicleId, lockJudgedAt),
+    [ds, request, snapshot, lockedVehicleId, lockJudgedAt]);
   const lockState = lockBatch ? 'available' : lockedLive?.state === 'unreachable' ? 'unreachable'
     : api && lockedLive?.state === 'checking' ? 'checking' : 'unavailable';
   const live = locked && unlockedLive ? { state: lockState, batch: lockBatch } : unlockedLive;

@@ -9,7 +9,7 @@ export type LiveRequestState = 'checking' | 'available' | 'missing' | 'ambiguous
 export function useLiveBus(ds: Dataset, session: BusSession | undefined, api: string | undefined, now: number, onEvent: (event: BusSessionEvent) => void) {
   const callback = useRef(onEvent), current = useRef(session), clock = useRef(now);
   callback.current = onEvent; current.current = session; clock.current = now;
-  const [result, setResult] = useState<{ id: string; state: LiveRequestState; snapshot?: LiveBusSnapshot }>();
+  const [result, setResult] = useState<{ id: string; state: LiveRequestState; snapshot?: LiveBusSnapshot; judgedAt?: number }>();
   const isVisible = () => document.visibilityState !== 'hidden';
   const enabled = !!session && !ds.meta.demo && ds.meta.realtime?.provider === 'njt-bus-g2' && !!api && !['left', 'ended'].includes(session.phase);
   useEffect(() => {
@@ -27,6 +27,7 @@ export function useLiveBus(ds: Dataset, session: BusSession | undefined, api: st
         const url = new URL('/v1/live', api);
         url.searchParams.set('trip', trip); url.searchParams.set('date', date);
         if (current.current?.lock.vehicleId) url.searchParams.set('vehicle', current.current.lock.vehicleId);
+        const sentAt = Date.now();
         const response = await fetch(url, { signal: request.signal, cache: 'no-store', credentials: 'omit', redirect: 'error' });
         // Dale answered: from here an error reply (such as the Worker's 503 "Live feed unavailable") or an unusable
         // body is a data gap, not a lost connection (Codex review on #445).
@@ -34,7 +35,7 @@ export function useLiveBus(ds: Dataset, session: BusSession | undefined, api: st
         if (!response.ok) throw new Error('Live feed unavailable');
         // Learn the Worker's clock first, so a phone set minutes off still judges this answer's age correctly. This runs
         // when the headers arrive, before the body, so a slow body is not taken for a slow phone clock (CodeRabbit).
-        noteServerClock(response.headers.get(LIVE_ANSWERED_AT_HEADER));
+        noteServerClock(response.headers.get(LIVE_ANSWERED_AT_HEADER), sentAt);
         const payload: unknown = await response.json();
         request.signal.throwIfAborted();
         // Judge the answer at the moment its body finished arriving, not when the headers came (Codex review of #455).
@@ -63,7 +64,7 @@ export function useLiveBus(ds: Dataset, session: BusSession | undefined, api: st
         if (snapshot.updates.state === 'ok' && snapshot.cancelledAt && snapshot.cancelledAt <= now && now - snapshot.cancelledAt <= LIVE_MAX_AGE_MS && now - snapshot.receivedAt <= LIVE_MAX_AGE_MS) {
           callback.current({ type: 'official_cancellation', tripInstanceId: instance, now });
         }
-        setResult({ id, state, snapshot });
+        setResult({ id, state, snapshot, judgedAt: now });
       } catch {
         if (!stopped && current.current?.id === id && isVisible() && (!request.signal.aborted || timedOut)) {
           // A timeout while the body is still arriving is a lost connection too (Neon Dec12 h).

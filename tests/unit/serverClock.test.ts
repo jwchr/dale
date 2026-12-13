@@ -162,3 +162,41 @@ it('keeps the time an answer was judged at, so rows do not show a report that ex
   expect(departureEvidence(batch, item, at - 30_000).kind).not.toBe('cancelled');
   expect(departureEvidence({ ...batch, judgedAt: undefined }, item, at - 30_000).kind).toBe('cancelled');
 });
+
+it('learns nothing from an answer that took longer than the ignore band, so a slow network is not a wrong clock (Codex review of #455)', () => {
+  fakeStorage();
+  vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(NY_NOW + 12_000); // a correct phone; the header took 12 seconds
+  noteServerClock(String(NY_NOW), NY_NOW - 1_000);
+  expect(serverOffset()).toBe(0);
+  noteServerClock(String(NY_NOW + 12_000 - 3 * MIN), NY_NOW + 9_000); // a quick answer still teaches a real 3-minute error
+  expect(serverOffset()).toBe(-3 * MIN);
+});
+
+it('takes the later of app and phone time for refusing future stamps, but never moves a pinned clock (Codex review of #455)', async () => {
+  const { latestNow } = await import('../../src/data/appClock');
+  vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(NY_NOW + 5 * MIN);
+  noteServerClock(String(NY_NOW)); // phone 5 minutes fast: the app clock runs behind the phone
+  expect(latestNow(NY_NOW)).toBe(NY_NOW + 5 * MIN);
+  vi.stubGlobal('location', { search: '?now=2026-11-04T07:00' });
+  expect(latestNow(NY_NOW - MIN)).toBe(NY_NOW - MIN);
+});
+
+it('picks up a correction another tab learned or cleared, and redraws (Codex review of #455)', async () => {
+  const saved = fakeStorage();
+  const handlers: ((event: { key: string | null }) => void)[] = [];
+  vi.stubGlobal('addEventListener', (type: string, fn: (event: { key: string | null }) => void) => { if (type === 'storage') handlers.push(fn); });
+  vi.resetModules();
+  const clock = await import('../../src/data/appClock');
+  vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(NY_NOW);
+  const changes = vi.fn(); clock.onServerClockChange(changes);
+  expect(handlers).toHaveLength(1);
+  saved.set('arriba.serverClock.v1', JSON.stringify({ offsetMs: 4 * MIN, learnedAt: NY_NOW + 4 * MIN }));
+  handlers[0]!({ key: 'arriba.serverClock.v1' });
+  expect(clock.serverOffset()).toBe(4 * MIN);
+  expect(changes).toHaveBeenCalledTimes(1);
+  handlers[0]!({ key: 'something.else' }); // other keys change nothing
+  saved.clear(); handlers[0]!({ key: 'arriba.serverClock.v1' }); // the other tab's phone was fixed
+  expect(clock.serverOffset()).toBe(0);
+  expect(changes).toHaveBeenCalledTimes(2);
+  clock.resetServerClock();
+});

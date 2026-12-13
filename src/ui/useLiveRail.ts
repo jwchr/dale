@@ -16,9 +16,10 @@ export function useLiveRail(api: string | undefined, codes: RailBoardCode[], now
     async function one(code: RailBoardCode, signal: AbortSignal): Promise<LiveRailBoard> {
       try {
         const url = new URL('/v1/rail', api); url.searchParams.set('station', code);
+        const sentAt = Date.now();
         const response = await fetch(url, { signal, cache: 'no-store', credentials: 'omit', redirect: 'error' });
         if (!response.ok) return { state: 'unavailable', station: code };
-        noteServerClock(response.headers.get(LIVE_ANSWERED_AT_HEADER)); // before the body (CodeRabbit)
+        noteServerClock(response.headers.get(LIVE_ANSWERED_AT_HEADER), sentAt); // before the body (CodeRabbit)
         const payload: unknown = await response.json();
         return parseLiveRailBoard(payload, code, liveNow(clock.current)); // judged when the body arrived (Codex)
       } catch { return { state: 'unavailable', station: code }; }

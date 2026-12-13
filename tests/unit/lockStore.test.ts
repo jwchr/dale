@@ -89,6 +89,14 @@ describe('Bus Lock kept on this phone (issue #53)', () => {
     expect(loadLock(store, ds, lockedAt + 2 * 60_000)).toBeUndefined(); // an unknown shape is dropped
   });
 
+  it('keeps an honest lock while an old clock correction still runs the app clock behind it (Codex review of #455)', () => {
+    const store = memory(), savedAt = lockedAt + 65_000;
+    saveLock(store, ds, { dep, leg, session: waiting() }, savedAt);
+    // The phone was fixed; until the next live answer the old correction puts the app clock 40 seconds behind the stamps.
+    const behind = lockedAt + 25_000;
+    expect(loadLock(store, ds, behind, savedAt)?.session.id).toBe(waiting().id);
+    expect(loadLock(store, ds, behind)).toBeUndefined(); // with no later phone time it is still refused, as before
+  });
   it('tells every tab which lock is saved, without a schedule and without forgetting it (locked-phone alerts)', () => {
     const store = memory();
     const session = waiting();

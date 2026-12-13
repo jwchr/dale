@@ -51,8 +51,11 @@ export const serverNow = (phoneNow: number): number => phoneNow + liveOffset();
  * week, even when it matches what was already known. A phone that fixed its own time simply reads close to the Worker
  * now, so the correction goes back to 0.
  */
-export function noteServerClock(answeredAt: string | null): void {
+export function noteServerClock(answeredAt: string | null, sentAt?: number): void {
   if (pinned()) return;
+  // An answer that took longer than the ignore band to come back cannot tell a slow network from a wrong clock, so a
+  // correct phone on a slow connection is not taught a false correction (Codex review of #455).
+  if (sentAt !== undefined && !(Date.now() - sentAt <= CLOCK_SKEW_IGNORE_MS)) return;
   const next = serverClockOffset(answeredAt, Date.now());
   if (next === undefined) return;
   const changed = next !== liveOffset();
@@ -65,11 +68,27 @@ export function noteServerClock(answeredAt: string | null): void {
 }
 
 /**
+ * The latest the time could be: the later of the app clock and the raw phone clock. Used only to refuse saved stamps
+ * from the future, so a lock saved honestly is not thrown away while an old correction is still being replaced after
+ * the phone's own clock was fixed (Codex review of #455). A pinned clock never moves.
+ */
+export const latestNow = (shown: number): number => pinned() ? shown : Math.max(shown, serverNow(Date.now()), Date.now());
+
+/**
  * The time to judge a live answer by, once its body has arrived: the actual corrected time at that moment, not the
  * last time drawn on screen, so neither a slow download nor the wait since the last clock tick can let a report cross
  * its freshness limit unnoticed (Codex review of #455). A pinned demo or test clock (`shown`) never moves.
  */
 export const liveNow = (shown: number): number => pinned() ? shown : serverNow(Date.now());
+
+// Another tab learned or cleared the correction: use its answer here too, so two tabs never judge by different clocks
+// (Codex review of #455). The storage event fires only in the other tabs, never in the one that wrote.
+globalThis.addEventListener?.('storage', (event: StorageEvent) => {
+  if (event.key !== OFFSET_KEY && event.key !== null) return;
+  const before = offsetMs;
+  ({ offsetMs, learnedAt } = savedOffset());
+  if (offsetMs !== before) for (const listener of listeners) listener();
+});
 
 export function onServerClockChange(listener: () => void): () => void {
   listeners.add(listener);

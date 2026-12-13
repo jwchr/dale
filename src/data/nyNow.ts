@@ -112,9 +112,10 @@ export async function loadNyLive(ds: Dataset, candidates: readonly NyNowDepartur
       const url = new URL('/v1/departures', api);
       url.searchParams.set('q', JSON.stringify(queries));
       const batchSignal = AbortSignal.any([signal, AbortSignal.timeout(12_000)]);
+      const sentAt = Date.now();
       const response = await fetchImpl(url, { signal: batchSignal, cache: 'no-store', credentials: 'omit', redirect: 'error' });
       if (!response.ok) throw new Error('live_departures_failed');
-      noteServerClock(response.headers.get(LIVE_ANSWERED_AT_HEADER)); // before the body, so a slow body is not a slow phone clock
+      noteServerClock(response.headers.get(LIVE_ANSWERED_AT_HEADER), sentAt); // before the body, so a slow body is not a slow phone clock
       const payload: unknown = await response.json();
       const batch = parseDepartureBatch(payload, ds, queries, now()); // the corrected time once the body has arrived
       batchSignal.throwIfAborted();
