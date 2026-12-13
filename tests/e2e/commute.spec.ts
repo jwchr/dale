@@ -21,7 +21,7 @@ async function saveCommute(page: Page, query: string, pick: RegExp, dest: RegExp
 test('first run: wrong-side guard, save, zero-tap home on return', async ({ page }) => {
   await page.goto(URL);
   await expect(page.getByRole('note').first()).toContainText('Demo data');
-  await expect(page.locator('footer.foot')).toContainText('may not be real time'); // NJ Transit data terms
+  await expect(page.locator('footer.foot')).toContainText('Demo data');
   await saveCommute(page, 'maple', /Maple Ave & Main St \(to Demo Terminal\)/, /Port Authority Bus Terminal/, 'nj');
 
   // Buses on this side go the other way: the app points across the street.
@@ -226,8 +226,10 @@ test.describe('real data', () => {
   test('NJ Transit source line, no demo banner, filled-in times read as estimates', async ({ page }) => {
     await page.route('**/data/corridor.json', (route) => route.fulfill({ json: realStyle }));
     await page.goto('/?printed=1&now=2026-11-04T07:50');
-    await expect(page.locator('footer.foot')).toContainText('obtained from NJ Transit and redistributed from Dale');
     await expect(page.locator('footer.foot')).toContainText('may not be real time');
+    await page.locator('footer').getByRole('button', { name: 'About & sources', exact: true }).click();
+    await expect(page.locator('.about-sources')).toContainText('obtained from NJ Transit and redistributed from Dale');
+    await page.getByRole('button', { name: 'Back', exact: true }).click();
     await expect(page.locator('.demo-banner')).toHaveCount(0);
 
     await saveCommute(page, '30002', /MAIN ST AT ELM/, /PORT AUTHORITY BUS TERMINAL/);
@@ -255,7 +257,9 @@ test.describe('real data', () => {
     await expect(page.locator('.demo-banner')).toHaveCount(0);
     fail = false;
     await page.getByRole('button', { name: 'Try again' }).click();
-    await expect(page.locator('footer.foot')).toContainText('obtained from NJ Transit');
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    await page.locator('footer').getByRole('button', { name: 'About & sources', exact: true }).click();
+    await expect(page.locator('.about-sources')).toContainText('obtained from NJ Transit');
   });
 
   test("a saved copy from the service worker says when it was saved", async ({ page }) => {
@@ -751,7 +755,7 @@ test.describe('saved backup plans (issue #62)', () => {
 });
 test.describe('home card actions and version (owner request 2026-11-04)', () => {
   test.use({ serviceWorkers: 'block' });
-  test('the commute card opens Get me home directly, and the footer and Settings show the version and build time', async ({ page }) => {
+  test('the commute card opens Get me home directly, and About and the header show the version and build time', async ({ page }) => {
     await page.goto('/?printed=1&now=2026-11-04T18:00');
     await saveCommute(page, 'irvington', /Irvington St\. \(to New York\)/, /Port Authority Bus Terminal/);
     await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
@@ -761,12 +765,14 @@ test.describe('home card actions and version (owner request 2026-11-04)', () => 
     await card.getByRole('button', { name: 'Get me the fuck home' }).click();
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Get me the fuck home');
     await expect(page.locator('.rescue-list li').first()).toBeVisible();
+    await page.locator('footer').getByRole('button', { name: 'About & sources', exact: true }).click();
     await expect(page.locator('.version-line')).toHaveText(/^Dale \d+\.\d+\.(\d+|local) \([0-9a-z]+\) · app updated \d{1,2}\/\d{1,2}\/\d{4}, \d{1,2}:\d\d [AP]M$/);
     // Always in view in the top bar, on every screen (owner request 2026-11-05).
     // Owner request 2026-11-11: lower-case am/pm kept with its time, and the slogan beside the wordmark.
     await expect(page.locator('.top .top-stamp')).toHaveText(/^Version and when this app was updated: v\d+\.\d+\.(\d+|local) · \d{1,2}\/\d{1,2} \d{1,2}:\d\d\u00a0[ap]m$/);
     await expect(page.locator('.top .top-slogan')).toHaveText('When you ride NJ Transit, you need all the help you can get!');
     await page.getByRole('button', { name: 'Household', exact: true }).click();
+    await page.locator('main').getByRole('button', { name: 'About & sources', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'About this version' })).toBeVisible();
   });
 });

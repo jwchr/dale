@@ -48,7 +48,7 @@ html, body { margin: 0; background: var(--bg); color: var(--text); }
 /* Keep a focused control from scrolling under the sticky header. */
 html { scroll-padding-top: calc(var(--sticky-header-height, 72px) + 8px); }
 body { background: var(--backdrop); background-attachment: fixed; background-color: var(--bg); min-height: 100dvh; }
-body { font: 16px/1.4 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; -webkit-text-size-adjust: 100%; }
+body { font: 1rem/1.4 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; -webkit-text-size-adjust: 100%; }
 button { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; min-height: 44px; cursor: pointer; }
 button:disabled { opacity: 0.4; cursor: default; }
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
@@ -68,6 +68,10 @@ main { flex: 1; padding-bottom: 24px; }
 .demo-banner { background: var(--warn-bg); color: var(--warn-ink); border-radius: 10px; padding: 8px 12px; font-size: 0.9rem; font-weight: 600; margin-bottom: 8px; }
 .ny-day { display: block; color: #bfc9d6; font-size: .8rem; }
 .foot { color: var(--muted); font-size: 0.75rem; text-align: center; padding: 16px 0 24px; }
+.foot > span { display: block; }
+.foot .link { display: inline-flex; align-items: center; min-block-size: 44px; max-inline-size: 100%; padding: 0 8px; overflow-wrap: anywhere; text-decoration: underline; }
+.chip { min-inline-size: 44px; }
+.about-sources { overflow-wrap: anywhere; }
 
 .card { background: var(--glass); border: 1px solid var(--glass-border); border-radius: var(--radius); padding: 12px; margin: 10px 0;
   box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-border); }
@@ -122,7 +126,7 @@ main { flex: 1; padding-bottom: 24px; }
 .commute-controls .chip { min-height: 38px; padding: 6px 12px; font-size: 0.9rem; background: var(--glass-strong); border-color: var(--glass-edge); }
 .commute-controls .chip[aria-pressed='true'] { background: var(--brand); color: var(--brand-ink); border-color: var(--brand); }
 .card-foot { margin-top: 2px; flex-wrap: wrap; }
-.tap-hint { text-align: right; }
+.tap-hint { text-align: center; text-wrap: balance; }
 .commute-reverse { flex-shrink: 0; }
 .commute-edit, .commute-edit .rename, .commute-edit input { min-width: 0; max-width: 100%; }
 /* Real, selectable text with a fine LED texture; solid amber is the baseline fallback. */
@@ -432,7 +436,6 @@ main { flex: 1; padding-bottom: 24px; }
 .home-toolbar .travel-mode button { flex: 1 1 0; min-width: max-content; gap: 4px; padding: 6px 4px; font-size: .875rem; }
 .home-toolbar .travel-mode svg { width: 25px; height: 20px; }
 .home-toolbar .find-stop { min-width: min(100%, 4.5rem); padding: 6px 8px; font-size: .875rem; }
-.favorites-tools { justify-content: flex-end; }
 .travel-mode svg { width: 40px; height: 26px; flex: none; }
 @media (forced-colors: active) { .travel-mode button[aria-pressed="true"] { border-color: Highlight; color: Highlight; } }
 .penn-guide h1 { font-size: 1.15rem; margin-block: 10px; }
@@ -531,7 +534,7 @@ main { flex: 1; padding-bottom: 24px; }
 .dep-evidence { margin: .3rem .5rem .7rem; overflow-wrap: anywhere; }
 .dep-original { display: block; }
 
-.live-mode summary, .destination-cities summary { cursor: pointer; font-weight: 700; padding-block: .65rem; }
+.destination-cities summary { cursor: pointer; font-weight: 700; padding-block: .65rem; }
 .stop-choice { display: flex; flex-direction: column; align-items: flex-start; gap: .25rem; text-align: start; }
 .stop-number { font-weight: 750; }
 .stop-direction { display: block; font-size: .9rem; }
@@ -691,7 +694,7 @@ main { flex: 1; padding-bottom: 24px; }
 .mybus-actions > * { max-inline-size: 100%; }
 .mybus-feedback:empty { margin: 0; }
 
-/* Schedule notices stay below the commute controls and use native disclosure/buttons. */
+/* Schedule notices use native disclosure/buttons. */
 .commute-changes { min-width: 0; }
 .briefing-date { display: grid; gap: .4rem; margin-block: .75rem; }
 .briefing-date select { min-width: 0; max-width: 100%; min-height: 44px; font: inherit; }
@@ -741,11 +744,7 @@ main { flex: 1; padding-bottom: 24px; }
 .routes-filter .icon-filter { position: absolute; inset-inline-start: 10px; inline-size: 1.1em; block-size: 1.1em; pointer-events: none; }
 .routes-filter select { min-block-size: 44px; border-radius: 10px; padding: 6px 10px 6px 2.1em; font: inherit; font-weight: 600; max-inline-size: 100%; }
 .routes-boards > li { margin-block-end: 10px; }
-.routes-row-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; padding: 4px 4px 0; }
-.routes-row-foot > span { flex: 1 1 7.5rem; display: inline-flex; align-items: center; gap: 6px; min-inline-size: 0; overflow-wrap: anywhere; }
-.routes-when-text { display: flex; flex-direction: column; line-height: 1.25; }
-.routes-when-text > span:first-child { font-weight: 600; }
-.routes-row-foot .icon-bus { inline-size: 1.1em; block-size: 1.1em; flex: none; }
+.routes-row-foot { display: flex; justify-content: end; padding: 4px 4px 0; }
 .routes-lock { display: inline-flex; align-items: center; gap: 6px; min-block-size: 44px; padding: 6px 12px; font-size: .92rem; margin-inline-start: auto; border-radius: 10px; font-weight: 600; max-inline-size: 100%; min-inline-size: 0; text-align: start; overflow-wrap: anywhere; }
 .routes-stop .dash-fullday > span { flex: 1 1 auto; min-inline-size: 0; overflow-wrap: anywhere; }
 .routes-lock .icon-next { inline-size: 1em; block-size: 1em; }

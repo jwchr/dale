@@ -88,7 +88,7 @@ test('normal upcoming home shows official estimates automatically, retaining sch
   await expect(row.locator('.destination-clock .dep-place')).toHaveText('Port Authority');
   await expect(row.locator('.dep-arrival-time')).toHaveText('8:00 AM');
   await expect(row.locator('.destination-clock .badge-destination-live')).toHaveText('LIVE ESTIMATE');
-  await expect(row.locator('.dep-evidence')).toHaveText('Prediction by NJ Transit 20s ago');
+  await expect(row.locator('.dep-source.sr-only')).toHaveText('Prediction by NJ Transit 20s ago');
   expect(state.trackerCalls).toBe(0); expect(state.calls).toBe(1);
   expect(await page.evaluate(() => localStorage.getItem('arriba.lock.v1.g2'))).toBeNull();
   await row.getByRole('button').click();
@@ -132,17 +132,17 @@ for (const [mode, text] of [
 test('Spanish normal arrivals fit320px and pass accessibility without selecting a bus', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 900 }); await setup(page, { lang: 'es' });
   await expect(current(page).locator('.ontime-late')).toHaveText('5 min tarde');
-  await expect(current(page).locator('.dep-evidence')).toHaveText('Predicción de NJ Transit hace 20s');
+  await expect(current(page).locator('.dep-source.sr-only')).toHaveText('Predicción de NJ Transit hace 20s');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations).toEqual([]);
 });
 
 test('normal-home refresh stops in the background and resumes with bounded batches', async ({ page }) => {
   const state = await setup(page); await expect(current(page).locator('.ontime')).toBeVisible();
-  const calls = state.calls, beforeHidden = await current(page).locator('.dep-evidence').textContent();
+  const calls = state.calls, beforeHidden = await current(page).locator('.dep-source.sr-only').textContent();
   await page.evaluate(() => { Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' }); document.dispatchEvent(new Event('visibilitychange')); });
   state.now += 90_000; await page.clock.fastForward(90_000); expect(state.calls).toBe(calls);
-  expect(await current(page).locator('.dep-evidence').textContent()).toBe(beforeHidden);
+  expect(await current(page).locator('.dep-source.sr-only').textContent()).toBe(beforeHidden);
   await page.evaluate(() => { Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' }); document.dispatchEvent(new Event('visibilitychange')); });
   await expect(current(page).locator('.ontime')).toBeVisible(); expect(state.calls).toBeGreaterThan(calls);
   // A foreground event can precede React committing the newly changed departure selectors;
@@ -250,7 +250,7 @@ for (const skin of ['household', 'turnpike', 'parkway', 'nyc', 'garden', 'clean'
     const gaps = await page.locator('.dep-boards > li').evaluateAll(items => items.slice(1).map((item, i) => item.getBoundingClientRect().top - items[i]!.getBoundingClientRect().bottom));
     expect(gaps.every(gap => gap >= 6), JSON.stringify(gaps)).toBe(true);
     const source = lang === 'en' ? 'Prediction by NJ Transit 20s ago' : 'Predicción de NJ Transit hace 20s';
-    await expect(row.locator('.dep-evidence')).toHaveText(source);
+    await expect(row.locator('.dep-source.sr-only')).toHaveText(source);
     await expect(row.locator('.dep-route .dep-min')).toHaveText(lang === 'en' ? 'In 5 minutes' : 'En 5 minutos');
     for (const [width, scale] of [[390, 100], [305, 100], [320, 130], [320, 200]] as const) {
       await page.setViewportSize({ width, height: 900 });
@@ -321,7 +321,7 @@ for (const lang of ['en', 'es'] as const) test(`source age follows the destinati
   await expect(row.locator('.boarding-clock .badge-sched')).toHaveText(lang === 'en' ? 'Scheduled only' : 'Solo horario');
   await expect(row.locator('.boarding-clock .scheduled-warning')).toHaveAccessibleName(lang === 'en' ? 'Live estimate unavailable' : 'Estimación en vivo no disponible');
   await expect(row.locator('.destination-clock .badge-destination-live')).toBeVisible();
-  await expect(row.locator('.dep-source')).toHaveText(lang === 'en' ? 'Prediction by NJ Transit 20s ago' : 'Predicción de NJ Transit hace 20s');
+  await expect(row.locator('.dep-source.sr-only')).toHaveText(lang === 'en' ? 'Prediction by NJ Transit 20s ago' : 'Predicción de NJ Transit hace 20s');
   state.mode = 'gps-only'; state.now += 31000;
   await page.clock.fastForward(31000);
   await expect(row.locator('.dep-source')).toHaveCount(0);
@@ -341,7 +341,7 @@ for (const lang of ['en', 'es'] as const) for (const mode of ['arrival-only-gps'
   await expect(row.locator('.boarding-clock .ontime')).toHaveCount(0);
   await expect(row.locator('.destination-clock .badge-destination-live')).toHaveText(strings[lang].live.rows.live);
   await expect(row.locator('.destination-clock .dep-arrival-time')).toHaveText(lang === 'en' ? '7:55 AM' : '7:55 a.m.');
-  await expect(row.locator('.dep-source')).toHaveText(lang === 'en' ? 'Prediction by NJ Transit 20s ago' : 'Predicción de NJ Transit hace 20s');
+  await expect(row.locator('.dep-source.sr-only')).toHaveText(lang === 'en' ? 'Prediction by NJ Transit 20s ago' : 'Predicción de NJ Transit hace 20s');
   await expect(row.locator('.dep-evidence')).not.toContainText(lang === 'en' ? 'GPS location only—no NJ Transit arrival prediction' : 'Solo ubicación GPS; NJ Transit no ha dado una predicción de llegada');
   await expect(row.locator('.dep-evidence')).not.toContainText(lang === 'en' ? 'Tap this bus' : 'Toca este autobús');
   await row.getByRole('button').click();
@@ -357,7 +357,7 @@ for (const lang of ['en', 'es'] as const) test(`Garden live indicator remains di
   const row = current(page);
   await expect(row.locator('.ontime-late')).toHaveText(lang === 'en' ? '5 min late' : '5 min tarde');
   await expect(row.locator('.badge-destination-live')).toHaveText(strings[lang].live.rows.live);
-  await expect(row.locator('.dep-source')).toHaveText(strings[lang].live.rows.sourceAge(20));
+  await expect(row.locator('.dep-source.sr-only')).toHaveText(strings[lang].live.rows.sourceAge(20));
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   const colors = await row.evaluate(row => ({
     icon: getComputedStyle(row.querySelector('.live-symbol[data-live="true"]')!).color,

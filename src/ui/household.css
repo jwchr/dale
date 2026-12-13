@@ -76,7 +76,7 @@
 :root[data-look='household'] :is(main > .row-between, main > button, main > aside, main > .home-toolbar, .foot) {
   background: var(--glass-strong); border: 1px solid var(--glass-border); border-radius: 16px; box-shadow: var(--glass-shadow); }
 :root[data-look='household'] main > .row-between { padding: 2px 8px; }
-:root[data-look='household'] main > .home-toolbar { padding: 6px; }
+:root[data-look='household'] main > .home-toolbar { padding: 6px; margin-block-start: 12px; }
 :root[data-look='household'] .foot { padding: 10px 12px; margin: 0 0 16px; }
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   :root[data-look='household'] :is(main > .home-toolbar, main > aside, main > button) { -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
@@ -212,12 +212,6 @@
 :root[data-look='household'] .connection-map { border-radius: 14px; box-shadow: inset 0 0 0 1px rgba(23, 61, 43, 0.08); }
 :root[data-look='household'] .map-status { color: #26352d; font-size: .84rem; }
 
-:root[data-look='household'] .guidance-banner { background: linear-gradient(100deg, #fbf3dc, #f5e7c2); color: #26352d; border: 1px solid #eadbb2; border-radius: 16px;
-  box-shadow: 0 8px 22px rgba(18, 34, 25, 0.2); padding: 14px 14px 14px 16px; gap: 12px; }
-:root[data-look='household'] .guidance-banner .icon-signpost { color: #a06a08; }
-:root[data-look='household'] .guidance-text strong { color: #142a1e; font-size: .84rem; letter-spacing: -0.01em; }
-:root[data-look='household'] .guidance-text span { font-size: .78rem; color: #3b4a41; }
-:root[data-look='household'] .guidance-banner .icon-chevron { color: #8c6106; }
 :root[data-look='household'] .dash-other-title { color: #fff; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8); }
 :root[data-look='household'] .dash-trip { padding-block: 12px; }
 
@@ -239,7 +233,7 @@
   :root[data-look='household'] :is(.top, .dep, .dep-right, .highway-sign, .commute-stop, .commute-sign) { background: Canvas; color: CanvasText; border-color: CanvasText; text-shadow: none; }
   :root[data-look='household'] .fav:not(.fav-dashboard) .deps .dep::before, :root[data-look='household'] .wordmark::before { background: Canvas; color: CanvasText; border: 1px solid CanvasText; }
   :root[data-look='household'] .dep-board .dep-led :is(.route-badge, .dep-dest-main) { -webkit-mask: none; mask: none; text-shadow: none; }
-  :root[data-look='household'] :is(.dep-board > .dep-led, .dep-board .dep-tile, .status-pill, .beta-pill, .guidance-banner, .tab-bar, .dash-dir) { background: Canvas; color: CanvasText; box-shadow: none; border: 1px solid CanvasText; }
+  :root[data-look='household'] :is(.dep-board > .dep-led, .dep-board .dep-tile, .status-pill, .beta-pill, .tab-bar, .dash-dir) { background: Canvas; color: CanvasText; box-shadow: none; border: 1px solid CanvasText; }
   :root[data-look='household'] .dash-dir[aria-pressed='true'] { background: Highlight; color: HighlightText; }
 }
 
@@ -259,5 +253,4 @@
 /* Routes & stops card (#101 part 2), drawn to docs/design/mockups/01-routes-and-stops.jpg. */
 :root[data-look='household'] .routes-stop-facts { color: #26352d; border-color: rgba(38, 53, 45, .15); }
 :root[data-look='household'] .routes-filter select { background: #fffdf8; border: 1.5px solid #d9d1bc; color: var(--heading); }
-:root[data-look='household'] .routes-row-foot > span { color: #26352d; }
 :root[data-look='household'] .routes-lock { background: #e3ecf3; color: #1e4f6e; border: 0; }

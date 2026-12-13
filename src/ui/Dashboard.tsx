@@ -170,13 +170,6 @@ export function ConnectionMap({ t, nj, ny, eastbound, county, bus, you }: { t: S
   </svg>;
 }
 
-/** The cream-gold banner that opens the first-ride guide. */
-export function GuidanceBanner({ t, onOpen }: { t: Strings; onOpen: () => void }) {
-  return <button type="button" className="guidance-banner" onClick={onOpen}>
-    <Signpost /><span className="guidance-text"><strong>{t.dash.guidanceTitle}</strong><span>{t.dash.guidanceBody}</span></span><ChevronRight />
-  </button>;
-}
-
 export type Tab = 'dashboard' | 'schedules' | 'routes' | 'gates' | 'household';
 const TAB_ICONS: Record<Tab, (active: boolean) => ReactNode> = {
   dashboard: active => <Icon className="icon-home"><path d="M4 10.4 12 3.8l8 6.6V20a1 1 0 0 1-1 1h-4.6v-6.2H9.6V21H5a1 1 0 0 1-1-1z" fill={active ? 'currentColor' : 'none'} /></Icon>,

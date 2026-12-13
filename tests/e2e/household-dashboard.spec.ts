@@ -99,11 +99,14 @@ test('every tab opens its screen, in English and Spanish', async ({ page }) => {
   await expect(page.locator('.pabt-guide > summary')).toHaveText('¿Primera vez en Port Authority?');
 });
 
-test('every older home feature is still one tap away', async ({ page }) => {
+test('home actions and the Household walkthrough remain available', async ({ page }) => {
   await setup(page, 'failed');
   const card = page.getByRole('article').first();
   for (const name of ['Leave by', 'Other buses there', 'See bus stop sign']) await expect(card.getByRole('button', { name: new RegExp(name) })).toBeVisible();
-  await expect(page.getByRole('button', { name: /A little guidance/ })).toBeVisible();
+  await page.getByRole('navigation').getByRole('button', { name: 'Household', exact: true }).click();
+  await page.getByRole('button', { name: 'First time riding? How it works', exact: true }).click();
+  await expect(page.locator('.guide h1')).toHaveText('Your first ride');
+  await page.getByRole('navigation').getByRole('button', { name: 'Dashboard', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Train' })).toBeVisible();
   await page.getByRole('button', { name: /See full-day schedules/ }).click();
   await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible();
@@ -141,6 +144,8 @@ test.describe('the home map', () => {
     // Only the kind of dot is announced (GPS or estimate), never each new position or age.
     await expect(page.locator('.map-status > [role="status"]').first()).toHaveText(/^Bus .+: The dot is where GPS last saw the bus\.$/);
     await expect(page.getByTestId('map-you')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Open the map', exact: true }).click();
+    await expect(page.getByTestId('map-you')).toHaveCount(0);
     const showMe = page.getByRole('button', { name: 'Show me on the map' });
     await expect(showMe).toHaveAttribute('aria-pressed', 'false');
     await showMe.click();
@@ -177,6 +182,7 @@ test.describe('the home map', () => {
     test(`an expired phone fix leaves the map until a new one arrives (${lang})`, async ({ page }) => {
       await phoneFix(page, { accuracy: 20, ageMs: 10 * 60_000 });
       await setup(page, 'gps', lang);
+      await page.getByRole('button', { name: strings[lang].dash.openMap, exact: true }).click();
       await page.getByRole('button', { name: s.showMe }).click();
       await expect(page.locator('.map-you-status')).toHaveText(s.waiting);
       await expect(page.locator('.map-you-status + [role="status"], .map-you-status ~ [role="status"]').first()).toHaveText(s.waiting);
@@ -187,6 +193,7 @@ test.describe('the home map', () => {
     test(`an imprecise phone fix is not called off-route (${lang})`, async ({ page }) => {
       await phoneFix(page, { accuracy: 500, ageMs: 0 });
       await setup(page, 'gps', lang);
+      await page.getByRole('button', { name: strings[lang].dash.openMap, exact: true }).click();
       await page.getByRole('button', { name: s.showMe }).click();
       await expect(page.locator('.map-you-status')).toContainText(s.cannot);
       await expect(page.locator('.map-you-status')).not.toContainText(s.offRoute);
@@ -270,7 +277,7 @@ for (const lang of ['en', 'es'] as const) test(`Routes & stops: the saved stop, 
   await expect(filter.locator('option')).toHaveText([r.allRoutes(2), '165', `165 · ${t.gateTurnpikeExpress}`]);
   const rows = card.locator('.routes-boards > li');
   await expect(rows).toHaveCount(3);
-  await expect(rows.first()).toContainText(r.scheduled);
+  await expect(rows.first()).toContainText(t.dash.scheduled);
   await filter.selectOption({ label: '165' });
   await expect(rows.first().locator('.dep-board')).toContainText('165');
   await expect(rows.locator('.route-badge')).toHaveText(['165', '165', '165']);

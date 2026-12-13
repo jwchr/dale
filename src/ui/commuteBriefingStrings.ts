@@ -1,8 +1,8 @@
 export const commuteBriefingStrings = {
   en: {
     heading: 'What changed for my commute', date: 'Travel date', allDay: 'All day · Eastern time',
-    alerts: "Couldn't check current alerts", alertsWhy: 'Current alert source unverified. No successful alert check.',
-    checkOfficial: 'Check NJ Transit alerts', alertAge: 'Alert source age unknown.',
+    alerts: "Dale doesn't check NJ Transit alerts yet.",
+    checkOfficial: 'Check NJ Transit alerts',
     scheduled: (n: number) => `${n} matching scheduled departures. This is calendar service, not a live service check.`,
     'no-service': 'The covered calendar has no matching scheduled departures. This is not a cancellation notice.',
     unknown: 'Schedule coverage or this selection is unavailable for this date. Service is unknown.',
@@ -21,8 +21,8 @@ export const commuteBriefingStrings = {
   },
   es: {
     heading: 'Qué cambió para mi viaje', date: 'Fecha del viaje', allDay: 'Todo el día · hora del Este',
-    alerts: 'No se pudieron consultar las alertas actuales', alertsWhy: 'Fuente de alertas actuales sin verificar. Ninguna consulta de alertas exitosa.',
-    checkOfficial: 'Consultar alertas de NJ Transit', alertAge: 'Antigüedad de la fuente de alertas desconocida.',
+    alerts: 'Dale aún no consulta las alertas de NJ Transit.',
+    checkOfficial: 'Consultar alertas de NJ Transit',
     scheduled: (n: number) => `${n} salidas programadas que coinciden. Es servicio del calendario, no una consulta del servicio en vivo.`,
     'no-service': 'El calendario cubierto no tiene salidas programadas que coincidan. No es un aviso de cancelación.',
     unknown: 'La cobertura del horario o esta selección no está disponible para esta fecha. Servicio desconocido.',

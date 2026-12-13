@@ -22,7 +22,7 @@ const collection = {
 // /v1/status: bus GPS fine, arrival predictions stale.
 const status = { v: 1, vehicles: { state: 'ok' }, updates: { state: 'stale' } };
 
-for (const lang of ['en', 'es'] as const) test(`Settings shows everything we record from the Worker's own numbers (${lang})`, async ({ page }) => {
+for (const lang of ['en', 'es'] as const) test(`About & sources shows everything we record from the Worker's own numbers (${lang})`, async ({ page }) => {
   await page.addInitScript(lang => localStorage.setItem('arriba.settings.v1', JSON.stringify({ skin: 'household', lang, theme: 'light' })), lang);
   await page.clock.install({ time: NOW });
   await page.route(API + '/v1/schedule', route => route.fulfill({ json: liveDataset }));
@@ -34,6 +34,7 @@ for (const lang of ['en', 'es'] as const) test(`Settings shows everything we rec
   await page.goto('/?live=1');
   const es = lang === 'es';
   await page.getByRole('navigation', { name: es ? 'Principal' : 'Main' }).getByRole('button', { name: es ? 'Hogar' : 'Household', exact: true }).click();
+  await page.locator('main').getByRole('button', { name: es ? 'Acerca de Dale y sus fuentes' : 'About & sources', exact: true }).click();
   const open = page.getByRole('button', { name: es ? 'Ver todo lo que grabamos' : 'See everything we record' });
   await expect(open).toHaveAttribute('aria-expanded', 'false');
   expect(calls).toBe(0); // nothing is fetched until the rider asks
@@ -69,7 +70,7 @@ for (const lang of ['en', 'es'] as const) test(`Settings shows everything we rec
   await expect(page_).not.toContainText(es ? 'cancelado' : 'cancel');
 });
 
-test('Settings says it could not read the status when the Worker answer is broken', async ({ page }) => {
+test('About & sources says it could not read the status when the Worker answer is broken', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('arriba.settings.v1', JSON.stringify({ skin: 'household', lang: 'en', theme: 'light' })));
   await page.clock.install({ time: NOW });
   await page.route(API + '/v1/schedule', route => route.fulfill({ json: liveDataset }));
@@ -79,6 +80,7 @@ test('Settings says it could not read the status when the Worker answer is broke
   await page.route(API + '/v1/status', route => route.abort('failed'));
   await page.goto('/?live=1');
   await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Household', exact: true }).click();
+  await page.locator('main').getByRole('button', { name: 'About & sources', exact: true }).click();
   await page.getByRole('button', { name: 'See everything we record' }).click();
   await expect(page.getByText('Could not read the status.')).toBeVisible();
   // The five checks stay on screen and say they could not check, never a guess (CodeRabbit on #391).

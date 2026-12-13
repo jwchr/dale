@@ -3,7 +3,7 @@ import { routeLabel } from '../domain/routeDisplay';
 // and, when the rider taps for it, their own phone moving along it. No new location sources: the bus dot is the
 // official GPS from the home live check (only when fresh and on this trip's route) or the timetable's estimate,
 // labeled with the same words as the waiting map; the phone dot is the opt-in watch ride mode uses (usePhoneFix).
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import type { Dataset, Departure } from '../domain/types';
 import type { VehicleObservation } from '../domain/lock';
 import { isNyTerminal } from '../domain/place';
@@ -52,9 +52,11 @@ export function HomeConnection({ ds, t, lang, now, dep, toStopId, gps, onDetails
   const located = hasLocations(stops);
   const [showMe, setShowMe] = useState(false);
   const [street, setStreet] = useState(false);
-  const { phone, gps: phoneState } = usePhoneFix(showMe && located, now);
+  const mapId = useId(), privacyId = useId();
+  const locating = street && showMe && located;
+  const { phone, gps: phoneState } = usePhoneFix(locating, now);
   // The same freshness limits as fixPosition: an old fix leaves both maps until the phone sends a new one.
-  const fresh = phone && now - phone.at <= FIX_MAX_AGE_MS && phone.at <= now + 60_000 ? phone : undefined;
+  const fresh = locating && phone && now - phone.at <= FIX_MAX_AGE_MS && phone.at <= now + 60_000 ? phone : undefined;
   const you = fresh ? fixPosition(stops, 0, fresh, now) : undefined;
   const route = routeLabel(dep.route.shortName, t.gateTurnpikeExpress);
 
@@ -95,16 +97,21 @@ export function HomeConnection({ ds, t, lang, now, dep, toStopId, gps, onDetails
         : bus.kind === 'not-started' ? t.live.rows.notStarted(formatTime12(bus.startsAt, ds.meta.timezone, lang)) : t.live.positionUnknown}</span>
       {located && <>
         <div className="choice-list map-actions">
-          <button type="button" className="chip" aria-pressed={showMe} onClick={() => setShowMe(v => !v)}>{d.showMe}</button>
-          <button type="button" className="chip" aria-expanded={street} onClick={() => setStreet(v => !v)}>{street ? t.progress.hideMap : t.progress.showMap}</button>
+          <button type="button" className="chip" aria-expanded={street} aria-controls={mapId}
+            onClick={() => { if (street) setShowMe(false); setStreet(!street); }}>{street ? t.progress.hideMap : d.openMap}</button>
         </div>
-        {!showMe && <p className="muted small">{d.showMePrivacy}</p>}
-        {showMe && <p className="small map-you-status">
-          {you !== undefined && <span className="map-key map-key-you" aria-hidden="true" />}
-          {phoneState === 'on' && phone ? fresh ? <>{d.gpsOn(Math.round(fresh.accuracyM))}{you === undefined && <> {d.youOffMap}</>}</> : d.youWaiting : d.gps[phoneState]}
-        </p>}
-        <span className="sr-only" role="status">{showMe ? (phoneState === 'on' && phone && !fresh ? d.youWaiting : d.gps[phoneState]) : ''}</span>
-        {street && <StreetMap text={t.maps} key={dep.tripInstanceId} stops={mapStops} bus={busPoint} you={fresh && { lat: fresh.lat, lon: fresh.lon }} dark={!!mapIsDark()} label={t.live.mapLabel} loadingText={t.progress.mapLoading} failedText={t.progress.mapFailed} />}
+        <div id={mapId} className="home-map-view" hidden={!street}>{street && <>
+          <div className="choice-list map-actions">
+            <button type="button" className="chip" aria-pressed={showMe} aria-describedby={privacyId} onClick={() => setShowMe(v => !v)}>{d.showMe}</button>
+          </div>
+          <p className="muted small" id={privacyId}>{d.showMePrivacy}</p>
+          {showMe && <p className="small map-you-status">
+            {you !== undefined && <span className="map-key map-key-you" aria-hidden="true" />}
+            {phoneState === 'on' && phone ? fresh ? <>{d.gpsOn(Math.round(fresh.accuracyM))}{you === undefined && <> {d.youOffMap}</>}</> : d.youWaiting : d.gps[phoneState]}
+          </p>}
+          <span className="sr-only" role="status">{showMe ? (phoneState === 'on' && phone && !fresh ? d.youWaiting : d.gps[phoneState]) : ''}</span>
+          <StreetMap text={t.maps} key={dep.tripInstanceId} stops={mapStops} bus={busPoint} you={fresh && { lat: fresh.lat, lon: fresh.lon }} dark={!!mapIsDark()} label={t.live.mapLabel} loadingText={t.progress.mapLoading} failedText={t.progress.mapFailed} />
+        </>}</div>
       </>}
     </div>
   </section>;

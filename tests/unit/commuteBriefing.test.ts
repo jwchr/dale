@@ -153,8 +153,8 @@ describe('briefing clocks and unavailable alerts', () => {
   for (const state of ['disabled','unverified','timeout','denied','429','malformed','offline','failed'] as const) {
     it(`${state}: exact bilingual unavailable message, even after an attempted check`, () => {
       expect(alertsStatus({ state, attemptedAt: now }, now)).toBe('unavailable');
-      expect(commuteBriefingStrings.en.alerts).toBe("Couldn't check current alerts");
-      expect(commuteBriefingStrings.es.alerts).toBe('No se pudieron consultar las alertas actuales');
+      expect(commuteBriefingStrings.en.alerts).toBe("Dale doesn't check NJ Transit alerts yet.");
+      expect(commuteBriefingStrings.es.alerts).toBe('Dale aún no consulta las alertas de NJ Transit.');
     });
   }
   it('only fresh verified known coverage allows empty; stale, expired and invalid timestamps stay unavailable', () => {

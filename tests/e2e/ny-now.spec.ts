@@ -235,6 +235,7 @@ for (const lang of ['en', 'es'] as const) {
     await capture(page, `ny-${lang}-leave-home`);
     expect(requests.roads).toBe(0);
     await page.locator('[data-tab=household]').click();
+    await page.locator('button.tab-row', { hasText: lang === 'en' ? 'About & sources' : 'Acerca de Dale y sus fuentes' }).click();
     await expect(page.getByText(s.privacy)).toBeVisible();
   });
 

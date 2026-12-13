@@ -12,7 +12,10 @@ test('stop descriptions precede selection; final Port Authority first; city grou
   await page.route(API + '/v1/schedule', r => r.fulfill({ json: ds }));
   await page.route(API + '/v1/departures?**', r => r.abort('failed'));
   await page.goto('/?live=1');
-  const about = page.locator('details.live-mode'); await expect(about).not.toHaveAttribute('open');
+  await expect(page.getByRole('heading', { name: 'About live data' })).toHaveCount(0);
+  await page.locator('footer').getByRole('button', { name: 'About & sources' }).click();
+  await expect(page.getByRole('heading', { name: 'About live data' })).toBeVisible();
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
   await page.getByRole('button', { name: /Find a stop/ }).first().click();
   await page.getByRole('searchbox').fill('Lawrence');
   const choice = page.getByRole('button', { name: /^STATE ST AT LAWRENCE ST/ });

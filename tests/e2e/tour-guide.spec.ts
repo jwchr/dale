@@ -24,6 +24,7 @@ for (const lang of ['en', 'es'] as const) test(`manual Tour guide has sourced lo
   await expect.poll(() => page.evaluate(() => localStorage.getItem('arriba.lock.v1.g2'))).not.toBeNull();
   const before = await page.evaluate(() => ({ favorites: JSON.parse(localStorage.getItem('arriba.favorites.v1.g2')!), lock: JSON.parse(localStorage.getItem('arriba.lock.v1.g2')!) }));
   await page.getByRole('button', { name: t.back, exact: true }).click();
+  await page.getByRole('navigation').getByRole('button', { name: t.dash.tabs.household, exact: true }).click();
   const guide = page.locator('.tour-guide');
   await guide.locator('summary').focus(); await page.keyboard.press('Enter');
   await expect(guide).toHaveAttribute('open', '');
@@ -76,6 +77,7 @@ test('manual history is available before saving a favorite', async ({ page }) =>
   await page.route(API + '/v1/geometry?**', r => r.abort('failed'));
   await page.route(API + '/v1/schedule', route => route.fulfill({ json: liveDataset }));
   await page.goto('/?live=1');
+  await page.getByRole('navigation').getByRole('button', { name: 'Household', exact: true }).click();
   await page.locator('.tour-guide summary').click();
   await expect(page.getByRole('heading', { name: strings.en.tour.title, exact: true })).toBeVisible();
   await expect(page.locator('.tour-card')).toHaveCount(5);

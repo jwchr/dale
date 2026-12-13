@@ -50,9 +50,12 @@ async function setup(page: Page, dataset: Dataset, lang = 'en', pin = PIN, notic
   }, { dataset, favorite: savedFavorite, API, notices: notices ? advanceCommuteChanges(advanceCommuteChanges(undefined, fixture(), [savedFavorite], Date.parse(pin)), dataset, [savedFavorite], Date.parse(pin)) : undefined, lang, pin, printed });
   if (printed) await page.route('**/data/corridor.json', route => route.fulfill({ json: dataset }));
   await page.goto(`/?${printed ? 'printed=1' : 'live=1'}&now=${encodeURIComponent(pin)}`);
+  await openSchedules(page);
   await expect(page.locator('.briefing-commute')).toHaveCount(1);
   return unexpected;
 }
+const openSchedules = (page: Page) => page.getByRole('navigation').getByRole('button', { name: /^(Schedules|Horarios)$/ }).click();
+const openDashboard = (page: Page) => page.getByRole('navigation').getByRole('button', { name: /^(Dashboard|Inicio)$/ }).click();
 const region = (page: Page) => page.locator('.commute-changes');
 
 for (const lang of ['en','es']) {
@@ -110,10 +113,12 @@ for (const lang of ['en','es']) {
     await page.setViewportSize({ width: 320, height: 900 });
     const notice = region(page).locator('.commute-change');
     await expect(notice).toHaveCount(1);
+    await openDashboard(page);
     await page.getByRole('button', { name: lang === 'en' ? 'Reverse' : 'Invertir', exact: true }).first().click();
     const card = page.locator('.fav[data-favorite-id="briefing-fixture"]');
     await expect(card).toContainText(lang === 'en' ? 'A stop on your saved return trip is no longer in this schedule' : 'Una parada de tu viaje de regreso guardado ya no está en este horario');
     await expect(card).not.toContainText(lang === 'en' ? 'No more buses today' : 'No hay más autobuses hoy');
+    await openSchedules(page);
     await notice.getByRole('button', { name: lang === 'en' ? 'Check saved stops and routes' : 'Revisar paradas y rutas guardadas' }).click();
     const picker = page.locator('.commute-picker');
     await expect(picker).toBeVisible();
@@ -129,6 +134,9 @@ for (const lang of ['en','es']) {
     await setup(page, ds, lang, PIN, true);
     const notice = region(page).locator('.commute-change');
     await expect(notice).toHaveCount(1);
+    await openDashboard(page);
+    await expect(page.getByRole('button', { name: lang === 'en' ? 'What changed for my commute' : 'Qué cambió para mi viaje', exact: true })).toHaveCount(0);
+    await openSchedules(page);
     await notice.getByRole('button', { name: new RegExp(lang === 'en' ? 'Open full timetable' : 'Abrir horario completo') }).first().click();
     const selected = page.locator('.choice-list [role="tab"][aria-selected="true"]');
     await expect(selected).toHaveCount(1);
@@ -160,7 +168,7 @@ for (const lang of ['en','es']) {
     await page.setViewportSize({ width: 320, height: 900 });
     await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
     const briefing = region(page), notice = briefing.locator('.commute-change');
-    await expect(briefing).toContainText(lang === 'en' ? "Couldn't check current alerts" : 'No se pudieron consultar las alertas actuales');
+    await expect(briefing).toContainText(lang === 'en' ? "Dale doesn't check NJ Transit alerts yet." : 'Dale aún no consulta las alertas de NJ Transit.');
     await expect(notice).toContainText('fictional-v2');
     await expect(notice).toContainText(lang === 'en' ? 'Build age: 1 hr' : 'Antigüedad del archivo: hace 1 h');
     await notice.locator('summary').focus(); await page.keyboard.press('Enter');
@@ -174,8 +182,10 @@ for (const lang of ['en','es']) {
     const saved = await page.evaluate(() => localStorage.getItem('arriba.favorites.v1.g2'));
     await notice.getByRole('button', { name: /Dismiss schedule update|Descartar actualización/ }).focus();
     await page.keyboard.press('Enter'); await expect(notice).toHaveCount(0);
-    await page.reload(); await expect(notice).toHaveCount(0);
+    await page.reload(); await openSchedules(page); await expect(notice).toHaveCount(0);
+    await openDashboard(page);
     await page.getByRole('button', { name: lang === 'en' ? 'Reverse' : 'Invertir', exact: true }).first().click();
+    await openSchedules(page);
     await expect(briefing.locator('.briefing-commute h3')).toContainText(lang === 'en' ? 'Return' : 'Regreso');
     await expect(briefing).toContainText('Fictional return stop');
     const action = briefing.getByRole('button', { name: lang === 'en' ? 'Open full timetable' : 'Abrir horario completo', exact: true });
@@ -198,7 +208,7 @@ for (const lang of ['en','es']) {
     await page.setViewportSize({ width: 320, height: 900 });
     await expect(region(page)).toContainText(lang === 'en' ? 'covered calendar has no matching scheduled departures' : 'calendario cubierto no tiene salidas programadas');
     await expect(region(page)).toContainText(lang === 'en' ? 'not a cancellation notice' : 'No es un aviso de cancelación');
-    await expect(region(page)).toContainText(lang === 'en' ? "Couldn't check current alerts" : 'No se pudieron consultar las alertas actuales');
+    await expect(region(page)).toContainText(lang === 'en' ? "Dale doesn't check NJ Transit alerts yet." : 'Dale aún no consulta las alertas de NJ Transit.');
   });
   test(`${lang}: printed holiday warns without creating holiday times`, async ({ page }) => {
     const ds = fixture(); ds.meta.transcribed = { issued: '20260701', documentId: 'fictional-test' };
@@ -216,13 +226,14 @@ for (const lang of ['en','es']) {
     const ds = replacement(); await setup(page, ds, lang, PIN, true);
     await page.route(API + '/v1/schedule', route => route.abort());
     await page.route(API + '/v1/schedule-version', route => route.abort());
-    await page.reload(); await expect(region(page).locator('.commute-change')).toHaveCount(1);
+    await page.reload(); await openSchedules(page); await expect(region(page).locator('.commute-change')).toHaveCount(1);
     await region(page).locator('.briefing-commute summary').click();
     await expect(region(page)).toContainText(lang === 'en' ? 'Offline saved schedule' : 'Horario guardado sin conexión');
-    await expect(region(page)).toContainText(lang === 'en' ? 'No successful alert check' : 'Ninguna consulta de alertas exitosa');
+    await expect(region(page)).toContainText(lang === 'en' ? "Dale doesn't check NJ Transit alerts yet." : 'Dale aún no consulta las alertas de NJ Transit.');
     await expect(region(page)).toContainText(lang === 'en' ? 'Offline copy saved:' : 'Copia sin conexión guardada:');
     await expect(region(page)).toContainText(lang === 'en' ? 'Last successful schedule check unknown' : 'Última consulta exitosa del horario desconocida');
     await page.goto(`/?live=1&now=${encodeURIComponent('2026-11-21T10:00:00-05:00')}`);
+    await openSchedules(page);
     await expect(region(page).locator('.commute-change')).toContainText(lang === 'en' ? '3 hr ago' : 'hace 3 h');
   });
 }
@@ -233,7 +244,7 @@ test('uncovered date cannot claim no service; blocked storage keeps notices sess
   await expect(region(page)).toContainText('Service is unknown');
   await expect(region(page).getByRole('button', { name: 'Check saved stops and routes' })).toBeVisible();
   await page.addInitScript(() => Object.defineProperty(navigator, 'locks', { value: undefined, configurable: true }));
-  await page.reload();
+  await page.reload(); await openSchedules(page);
   await expect(region(page)).toContainText('cannot safely save');
 });
 
