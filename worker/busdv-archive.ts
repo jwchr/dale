@@ -222,9 +222,6 @@ function parsedCoverage(value: unknown): Omit<BusDvCoverage, 'at'> | undefined {
   return { vehicles: ids.size, rows, railVehicles: rail.size, maxMiles, lat, lon };
 }
 /** Each record of a getVehicleLocations answer as exact JSON text; undefined unless the answer is a JSON array. */
-export function vehicleRecords(text: string): string[] | undefined {
-  return parsedVehicleRecords(parseText(text));
-}
 function parsedVehicleRecords(value: unknown): string[] | undefined {
   return Array.isArray(value) ? value.map(row => JSON.stringify(row)) : undefined;
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { GateCollector } from '../../worker/gate-collector';
+import { BOARD_COVERS_MS, GateCollector } from '../../worker/gate-collector';
+import { PABT_GATE_MS } from '../../worker/busdv-archive';
 import { boardDvRows, BOARD_ROWS_MAX, GATE_MAX_AGE_MS } from '../../worker/gates';
 import { NOW, dataset, row } from '../helpers/gates';
 
@@ -49,6 +50,24 @@ describe('live gates from the saved Port Authority board (no request of their ow
     c.setTime(at + 30_000); await c.gates.poll();
     expect(c.reserved).toEqual([]); expect(c.fetched).toEqual([]);
     expect(c.gates.answer().postings?.[0]?.ageMs).toBe(30_000);
+  });
+
+  it('asks for a route by itself only when the next board is late, and before the posted gate expires', async () => {
+    const c = collector(); c.setTime(at);
+    c.gates.ingestBoard([row()], at);
+    // One minute on, between two boards: the board's answer still covers the route, so nothing is asked or spent.
+    c.setTime(at + 61_000); await c.gates.poll();
+    expect(c.reserved).toEqual([]); expect(c.fetched).toEqual([]);
+    expect(c.gates.answer().routes).toEqual([{ route: '165', state: 'ready', lastSuccessAt: at, lastAttemptAt: at }]);
+    // The next board arrived on time: still nothing a minute after it.
+    c.setTime(at + PABT_GATE_MS); c.gates.ingestBoard([row()], at + PABT_GATE_MS);
+    c.setTime(at + PABT_GATE_MS + 61_000); await c.gates.poll();
+    expect(c.reserved).toEqual([]);
+    // The board after that is late: the route asks for itself before its gate expires.
+    c.setTime(at + PABT_GATE_MS + BOARD_COVERS_MS); await c.gates.poll();
+    expect(c.reserved.length).toBeGreaterThan(0);
+    expect(BOARD_COVERS_MS).toBeGreaterThan(PABT_GATE_MS);
+    expect(BOARD_COVERS_MS).toBeLessThan(GATE_MAX_AGE_MS);
   });
 
   it('keeps a board gate shown until the next 2-minute board, then lets it expire', () => {
