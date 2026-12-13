@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import bindings from 'gtfs-realtime-bindings';
 import { createNormalizer } from '../../worker/normalize';
 import { createFeedClass, createRouter } from '../../worker/service';
 import { njtRequest, authenticate } from '../../worker/njt-client';
@@ -284,11 +285,32 @@ describe('bounded private NJ Transit client', () => {
         await expect(njtRequest(endpoint, { token: 't' }, 1024 * 1024, answer(body), 15_000, 'rail-gtfsrt')).rejects.toThrow('invalid-response');
       }
     }
-    // A protobuf whose header length byte is '{' or '[' (123 or 91 bytes) is not JSON, so it still passes.
+    // A real feed whose header is 123 or 91 bytes long starts 0x0a then '{' or '[', so it looks like JSON. It decodes
+    // as GTFS-Realtime, so it still passes on every feed, the bus alerts archive included (Codex review of #454).
     for (const length of [0x7b, 0x5b]) {
-      const feed = new Uint8Array([0x0a, length, 0x0a, 0x03, 0x32, 0x2e, 0x30]);
-      await expect(njtRequest('getVehiclePositions', { token: 't' }, 1024, (async () => new Response(feed)) as typeof fetch)).resolves.toEqual(feed);
+      const feed = new Uint8Array(bindings.transit_realtime.FeedMessage.encode({ header: { gtfsRealtimeVersion: 'v'.repeat(length - 2) }, entity: [] }).finish());
+      expect([feed[0], feed[1]]).toEqual([0x0a, length]);
+      for (const api of ['bus', 'rail-gtfsrt'] as const) {
+        for (const endpoint of ['getVehiclePositions', 'getTripUpdates', 'getAlerts'] as const) {
+          await expect(njtRequest(endpoint, { token: 't' }, 1024, (async () => new Response(feed)) as typeof fetch, 15_000, api)).resolves.toEqual(feed);
+        }
+      }
     }
+    // A cut-off protobuf that only starts like that is refused, not saved.
+    const cut = new Uint8Array([0x0a, 0x7b, 0x0a, 0x03, 0x32, 0x2e, 0x30]);
+    await expect(njtRequest('getVehiclePositions', { token: 't' }, 1024, (async () => new Response(cut)) as typeof fetch)).rejects.toThrow('invalid-response');
+  });
+  it('refuses cut-off and oversized JSON without a full parse (Codex review of #454)', async () => {
+    const answer = (body: BodyInit) => (async () => new Response(body)) as typeof fetch;
+    const bom = new Uint8Array([0xef, 0xbb, 0xbf, ...new TextEncoder().encode(' '.repeat(1025) + '{"status":')]);
+    await expect(njtRequest('getVehiclePositions', { token: 't' }, 1024 * 1024, answer(bom))).rejects.toThrow('invalid-response');
+    const list = JSON.stringify(Array.from({ length: 20_000 }, (_, i) => ({ note: `synthetic ${i}` })));
+    expect(list.length).toBeGreaterThan(64 * 1024);
+    const parse = vi.spyOn(JSON, 'parse');
+    try {
+      await expect(njtRequest('getTripUpdates', { token: 't' }, 4 * 1024 * 1024, answer(list))).rejects.toThrow('invalid-response');
+      expect(parse).not.toHaveBeenCalled();
+    } finally { parse.mockRestore(); }
   });
   it('classifies JSON after a BOM, past 1 KiB of whitespace and above 1 MiB (CodeRabbit review of #454)', async () => {
     const answer = (body: BodyInit) => (async () => new Response(body)) as typeof fetch;
@@ -300,7 +322,9 @@ describe('bounded private NJ Transit client', () => {
     await expect(njtRequest('getTripUpdates', { token: 't' }, 4 * 1024 * 1024, answer(big))).rejects.toThrow('invalid-response');
     // A large protobuf feed still passes through untouched.
     const feed = new Uint8Array(2 * 1024 * 1024); feed.set([0x0a, 0x05, 0x0a, 0x03, 0x32, 0x2e, 0x30]);
-    await expect(njtRequest('getVehiclePositions', { token: 't' }, 4 * 1024 * 1024, answer(feed))).resolves.toEqual(feed);
+    // Byte compare, not toEqual: a deep compare of 2 MiB takes seconds and can hit the test timeout.
+    const out = await njtRequest('getVehiclePositions', { token: 't' }, 4 * 1024 * 1024, answer(feed));
+    expect(Buffer.from(out).equals(Buffer.from(feed))).toBe(true);
   });
   it('enforces a deadline through a stalled body read without returning raw errors', async () => {
     vi.useFakeTimers();

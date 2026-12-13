@@ -1,3 +1,4 @@
+import bindings from 'gtfs-realtime-bindings';
 import { BodyTooLarge, readCapped } from './bounded-body.ts';
 // Used by the private Worker and its deployment-time static-feed builder. Fixed official host only.
 export type NjtEndpoint = 'authenticateUser' | 'getToken' | 'getGTFS' | 'getVehiclePositions' | 'getTripUpdates' | 'getAlerts' | 'getBusDV';
@@ -14,28 +15,28 @@ export function safeNjtFailure(error: unknown): string {
 }
 
 /** NJ Transit can send a JSON error with HTTP 200 instead of GTFS-Realtime protobuf. */
-function rejectGtfsRtJsonError(bytes: Uint8Array, rejectOtherJson: boolean): void {
-  // A GTFS-Realtime feed starts with 0x0a (its header field), never '{' or '[', so any reply that looks like JSON
-  // after an optional UTF-8 BOM and any amount of JSON whitespace is checked, whatever its size (Codex and CodeRabbit
-  // reviews of #454). Only JSON-looking replies are parsed, so a real feed costs one short scan.
+const JSON_PARSE_MAX_BYTES = 64 * 1024;
+function rejectGtfsRtJsonError(bytes: Uint8Array): void {
+  // A feed's first byte is 0x0a (its header field), which is also a JSON newline, so a reply is "JSON-looking" when
+  // '{' or '[' follows an optional UTF-8 BOM and any JSON whitespace. Only those replies are checked, so a normal feed
+  // costs one short scan (Codex, CodeRabbit and Neon reviews of #454).
   let first = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0;
   while (first < bytes.byteLength && (bytes[first] === 0x20 || bytes[first] === 0x09 || bytes[first] === 0x0a || bytes[first] === 0x0d)) first++;
-  const lead = bytes[first];
-  if (lead !== 0x7b && lead !== 0x5b) return;
-  const decoder = new TextDecoder();
-  let parsed: unknown;
-  try { parsed = JSON.parse(decoder.decode(bytes)); } catch { /* Not JSON: let the GTFS-Realtime decoder judge it. */ }
-  const message = parsed && typeof parsed === 'object' ? (parsed as { errorMessage?: unknown }).errorMessage : undefined;
-  if (typeof message === 'string') {
-    if (/invalid token/i.test(message)) throw new NjtError('access-denied');
-    if (/daily usage limit/i.test(message)) throw new NjtError('rate-limited');
-    throw new NjtError('invalid-response');
+  if (bytes[first] !== 0x7b && bytes[first] !== 0x5b) return;
+  // Small replies are read as JSON so a known NJ Transit error gets its own code. Larger ones skip the parse.
+  if (bytes.byteLength <= JSON_PARSE_MAX_BYTES) {
+    let parsed: unknown;
+    try { parsed = JSON.parse(new TextDecoder().decode(bytes)); } catch { /* Not JSON: the feed check below decides. */ }
+    const message = parsed && typeof parsed === 'object' ? (parsed as { errorMessage?: unknown }).errorMessage : undefined;
+    if (typeof message === 'string') {
+      if (/invalid token/i.test(message)) throw new NjtError('access-denied');
+      if (/daily usage limit/i.test(message)) throw new NjtError('rate-limited');
+    }
+    if (parsed !== null && typeof parsed === 'object') throw new NjtError('invalid-response');
   }
-  // Any reply that really is a JSON object or list is not a feed, whatever it says (Neon review of #454): never save
-  // it as bus or train data. A real protobuf never parses as JSON, so this cannot refuse a good feed.
-  if (parsed !== null && typeof parsed === 'object') throw new NjtError('invalid-response');
-  // The bus alerts archive also refuses any reply that merely starts like a JSON object.
-  if (rejectOtherJson && lead === 0x7b) throw new NjtError('invalid-response');
+  // Keep a JSON-looking reply only if it really is a GTFS-Realtime feed (a header length of 123 or 91 bytes starts
+  // like this); anything else, cut-off JSON included, is never saved as bus or train data (Codex review of #454).
+  try { bindings.transit_realtime.FeedMessage.decode(bytes); } catch { throw new NjtError('invalid-response'); }
 }
 
 export async function njtRequest(endpoint: NjtEndpoint, fields: Record<string, string>, maxBytes: number, fetchImpl: typeof fetch = fetch, timeoutMs = 15_000, api: 'bus' | 'bus-dv' | 'rail-gtfsrt' = 'bus'): Promise<Uint8Array<ArrayBuffer>> {
@@ -56,7 +57,7 @@ export async function njtRequest(endpoint: NjtEndpoint, fields: Record<string, s
       throw error;
     });
     if (endpoint === 'getVehiclePositions' || endpoint === 'getTripUpdates' || endpoint === 'getAlerts') {
-      rejectGtfsRtJsonError(bytes, api === 'bus' && endpoint === 'getAlerts');
+      rejectGtfsRtJsonError(bytes);
     }
     return bytes;
   } catch (error) {
