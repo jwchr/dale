@@ -259,6 +259,8 @@ test('a lock survives a reload: offered back, never resumed silently, original t
   await page.getByRole('button', { name: 'Lock onto this bus' }).click();
   await page.getByRole('button', { name: 'I’m waiting at this stop' }).click();
   await expect(page.locator('.bus-lock')).toContainText('kept on this phone until you unlock or end the ride');
+  // What a "No bus yet" report means sits in view next to the button, not folded away.
+  await expect(page.getByText('A “No bus yet” report is an observation, not a cancellation.')).toBeVisible();
 
   await page.reload();
   const offer = page.locator('.lock-return[role="note"]');

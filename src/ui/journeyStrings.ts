@@ -1,6 +1,6 @@
 // Rider-facing copy is composed into i18n.ts; public sources are listed in docs/PENN_GUIDE.md.
 const en = {
-  busMode: 'Bus', trainMode: 'Train', railUnavailable: 'Train guidance only · Live train predictions and current train departures are not connected.', title: 'Hackensack ↔ New York', intro: 'One journey, one step at a time. Preview the trip before you leave, or use the checklist while travelling.',
+  busMode: 'Bus', trainMode: 'Train', title: 'Hackensack ↔ New York', intro: 'One journey, one step at a time. Preview the trip before you leave, or use the checklist while travelling.',
   scope: '165 (Turnpike Exp) · 163/164 at Summit & Essex · 165 local · Anderson Street / Essex Street trains',
   compare: 'Choose how to travel', train: 'Train via Secaucus', bus: 'BUS',
   trainSummary: 'Change trains once at Secaucus Junction to reach New York Penn. Anderson Street and Essex Street serve the same Pascack Valley Line.',
@@ -52,7 +52,7 @@ const en = {
   ],
 };
 const es: typeof en = {
-  busMode: 'Autobús', trainMode: 'Tren', railUnavailable: 'Solo guía de tren · No hay conexión a predicciones en vivo ni a salidas actuales de trenes.', title: 'Hackensack ↔ Nueva York', intro: 'Un viaje, paso a paso. Practica antes de salir o usa la lista durante el viaje.',
+  busMode: 'Autobús', trainMode: 'Tren', title: 'Hackensack ↔ Nueva York', intro: 'Un viaje, paso a paso. Practica antes de salir o usa la lista durante el viaje.',
   scope: '165 (Turnpike Exp) · 163/164 en Summit y Essex · 165 local · Trenes de Anderson Street / Essex Street',
   compare: 'Elige cómo viajar', train: 'Tren vía Secaucus', bus: 'AUTOBÚS',
   trainSummary: 'Cambia de tren una vez en Secaucus Junction para llegar a New York Penn. Anderson Street y Essex Street pertenecen a la misma línea Pascack Valley.',
@@ -105,10 +105,10 @@ const es: typeof en = {
 };
 export const journeyStrings = { en, es };
 export const confidenceStrings = {
-  en: { gpsLost: 'WARNING: NJ TRANSIT GPS FEED LOST FOR THIS BUS', demoLost: 'DEMO: BUS GPS SIGNAL LOST', estimated: 'ESTIMATED POSITION ONLY', estimateHelp: 'The marker follows expected times. It does not confirm where the bus is, that it passed a stop, or when to get off.', lostHelp: 'Live GPS for this bus is unavailable to Dale. The cause is unknown; this does not mean it was cancelled.',
+  en: { gpsLost: 'WARNING: NJ TRANSIT GPS FEED LOST FOR THIS BUS', demoLost: 'DEMO: BUS GPS SIGNAL LOST', estimated: 'ESTIMATED POSITION ONLY', estimateHelp: 'The marker follows expected times. It does not confirm where the bus is, that it passed a stop, or when to get off.',
     alternatives: 'Show alternatives', alternativesTitle: 'Other ways to continue', preserve: 'Your selected bus stays locked while you compare. Choose a new trip explicitly if you decide to switch.', otherBuses: 'Check other scheduled buses', backups: 'If 165 (Turnpike Exp) is unavailable, investigate 163/164: from Hackensack, check Summit & Essex; from New York, check Port Authority and the stop where you will get off. Confirm the actual trip, direction and time to reach its boarding point before leaving. Dale has not confirmed these backup departures.',
     train: 'See the Penn Station bus/train guide', rideshare: 'Check pickup options', uber: 'Open Uber', lyft: 'Open Lyft', rideHelp: 'Choose pickup and destination in the provider’s app or site. It supplies availability, price and pickup time. Nothing is booked here; Dale sends no location.', clearFailed: 'History could not be cleared. Allow storage access and try again.' },
-  es: { gpsLost: 'AVISO: SE PERDIÓ LA SEÑAL GPS DE NJ TRANSIT PARA ESTE AUTOBÚS', demoLost: 'DEMO: SE PERDIÓ LA SEÑAL GPS DEL AUTOBÚS', estimated: 'SOLO POSICIÓN ESTIMADA', estimateHelp: 'El marcador sigue los tiempos previstos. No confirma dónde está el autobús, que haya pasado una parada ni cuándo bajar.', lostHelp: 'Dale no tiene GPS en vivo para este autobús. Se desconoce la causa; no significa que esté cancelado.',
+  es: { gpsLost: 'AVISO: SE PERDIÓ LA SEÑAL GPS DE NJ TRANSIT PARA ESTE AUTOBÚS', demoLost: 'DEMO: SE PERDIÓ LA SEÑAL GPS DEL AUTOBÚS', estimated: 'SOLO POSICIÓN ESTIMADA', estimateHelp: 'El marcador sigue los tiempos previstos. No confirma dónde está el autobús, que haya pasado una parada ni cuándo bajar.',
     alternatives: 'Mostrar alternativas', alternativesTitle: 'Otras formas de continuar', preserve: 'Tu autobús sigue fijado mientras comparas. Elige otro viaje expresamente si decides cambiar.', otherBuses: 'Consultar otros autobuses programados', backups: 'Si no hay 165 (Turnpike Exp), consulta el 163/164: desde Hackensack, Summit y Essex; desde Nueva York, Port Authority y la parada donde bajarás. Confirma el viaje concreto, la dirección y el tiempo para llegar al lugar de salida antes de ir. Dale no ha confirmado esas salidas.',
     train: 'Ver la guía de autobús/tren a Penn Station', rideshare: 'Consultar recogida en auto', uber: 'Abrir Uber', lyft: 'Abrir Lyft', rideHelp: 'Elige recogida y destino en la aplicación o web del proveedor. Allí se indican disponibilidad, precio y tiempo de recogida. Aquí no se reserva nada; Dale no envía tu ubicación.', clearFailed: 'No se pudo borrar el historial. Permite el almacenamiento e inténtalo de nuevo.' },
 };
