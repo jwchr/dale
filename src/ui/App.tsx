@@ -517,10 +517,10 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
   }, [lockNow]);
 
   // The rider's own reports, kept on this phone across rides (issue #57); never for the demo.
-  const [pastReports, setPastReports] = useState<PastReport[]>(() => pruneHistory(store, Date.now()));
+  const [pastReports, setPastReports] = useState<PastReport[]>(() => pruneHistory(store, Date.now(), savedSessions(rawStore)));
   useEffect(() => {
     if (!activeLock || ds.meta.demo) return;
-    setPastReports((h) => { const next = recordSession(store, ds, activeLock.session, lockNow); return next.length === h.length ? h : next; });
+    setPastReports((h) => { const next = recordSession(store, ds, activeLock.session, lockNow); return next.length === h.length && next.every((p, i) => p.id === h[i]?.id && p.capacity === h[i]?.capacity) ? h : next; });
   }, [activeLock?.session.reports]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => saveFavorites(store, favorites), [favorites]);
 

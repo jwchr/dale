@@ -65,6 +65,8 @@ export const clockSample = (): ClockSample => ({ mono: performance.now(), wall: 
  */
 export function noteServerClock(answeredAt: string | null, sent?: ClockSample): void {
   if (pinned()) return;
+  // A jump the tick has not seen yet is heard first, so learning below never swallows it (Codex review of #455).
+  noteWallClock();
   // An answer that took longer than the ignore band to come back cannot tell a slow network from a wrong clock, so a
   // correct phone on a slow connection is not taught a false correction. Both clocks must agree the wait was short:
   // the phone's wall clock jumps when the phone sets its own time mid-request, and Safari's performance.now() can skip
@@ -97,6 +99,7 @@ export const liveNow = (shown: number): number => pinned() ? shown : serverNow(D
 // (Codex review of #455). The storage event fires only in the other tabs, never in the one that wrote.
 globalThis.addEventListener?.('storage', (event: StorageEvent) => {
   if (event.key !== OFFSET_KEY && event.key !== null) return;
+  noteWallClock(); // a jump on this phone not yet seen here is heard before the other tab's answer replaces it
   const before = offsetMs;
   ({ offsetMs, learnedAt } = savedOffset());
   markWallClock(); // the other tab learned it on this same phone clock
@@ -110,12 +113,23 @@ globalThis.addEventListener?.('storage', (event: StorageEvent) => {
  * fixes itself leaves Dale's clock where it was, so ride times are not pulled back by a correction that no longer applies
  * (Greptile review of #455). A phone known to be slow that goes further back is now that much slower, and one set back past
  * the right time is now that much slow.
+ * One forward jump counts too: a phone known to be slow that moves forward to within the ignore band of the right time
+ * fixed itself, so the correction goes to 0 at once instead of running Dale fast until the next answer (Codex review of
+ * #455). Any other forward jump is left alone, since it may be sleep.
  */
 export function noteWallClock(): void {
   if (pinned() || typeof performance === 'undefined') return;
   const drift = Date.now() - performance.now();
   const jump = lastDrift === undefined ? 0 : lastDrift - drift;
   lastDrift = drift;
+  if (jump < -CLOCK_SKEW_IGNORE_MS) {
+    const known = liveOffset();
+    if (known <= 0 || Math.abs(known + jump) > CLOCK_SKEW_IGNORE_MS) return;
+    offsetMs = 0;
+    try { storage()?.removeItem(OFFSET_KEY); } catch { /* Storage is optional. */ }
+    for (const listener of listeners) listener();
+    return;
+  }
   if (jump <= CLOCK_SKEW_IGNORE_MS) return;
   const known = liveOffset();
   if (known !== 0) {

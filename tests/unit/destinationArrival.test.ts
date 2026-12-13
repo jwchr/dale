@@ -133,6 +133,15 @@ describe('one minimal local arrival result', () => {
     expect(readLastArrival(store, NOW + 11 * 60_000)).toBeUndefined();
     expect(saveLastArrival(store, newer, NOW + 12 * 60_000)).toBe(false); // the dismissed one stays hidden
   });
+  it('an arrival dismissed in a stale tab cannot come back over the newer one (Codex review of #455)', () => {
+    const map = new Map<string, string>(), store = { getItem: (k: string) => map.get(k) ?? null, setItem: (k: string, v: string) => map.set(k, v), removeItem: (k: string) => { map.delete(k); } };
+    const shown = observedDestinationArrival(ds, session(), 2, NOW)!;
+    const newer = { ...shown, at: NOW + 9 * 60_000, recordedAt: NOW + 9 * 60_000 };
+    saveLastArrival(store, newer, NOW + 9 * 60_000); // another tab saved a later arrival
+    saveLastArrival(store, undefined, NOW + 10 * 60_000, shown); // this tab dismisses the one it still shows
+    expect(saveLastArrival(store, shown, NOW + 11 * 60_000)).toBe(false); // a resumed ride holding it cannot bring it back
+    expect(readLastArrival(store, NOW + 11 * 60_000)).toEqual(newer);
+  });
   it('shows an arrival saved ahead of the app clock, and never deletes it for that (Codex reviews of #455)', () => {
     const map = new Map<string, string>(), store = { getItem: (k: string) => map.get(k) ?? null, setItem: (k: string, v: string) => map.set(k, v), removeItem: (k: string) => { map.delete(k); } };
     const arrival = observedDestinationArrival(ds, session(), 2, NOW)!;

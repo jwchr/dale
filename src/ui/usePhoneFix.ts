@@ -3,6 +3,7 @@
 // memory on this phone; nothing is stored, logged or sent.
 import { useEffect, useMemo, useState } from 'react';
 import type { Fix } from '../domain/tripProgress';
+import { serverOffset } from '../data/appClock';
 
 export type GpsState = 'off' | 'asking' | 'on' | 'denied' | 'unsupported' | 'failed';
 
@@ -22,14 +23,15 @@ export function fixOnAppClock(r: ReceivedFix, now: number, monoNow: number): Fix
 }
 
 /**
- * A position as received. Its age comes from its own time, never below zero: Android can stamp a fix with satellite time,
- * which runs ahead of a slow phone clock, so a fix stamped ahead is still a fresh one, not dropped (verify run of #455
- * round 10). A fix queued before the phone was set back cannot slip in as new: watchPhoneFix drops fixes while the page is
- * hidden and ignores anything from an earlier watch (Codex review of #455).
+ * A position as received. Its time may be on the phone clock or, on Android, on satellite time (the right time), so its age
+ * is the smaller of the two readings, never below zero: a fresh fix never looks old on a fast or slow phone (verify run and
+ * Codex review of #455). `offsetMs` is Dale's clock correction. A fix queued before the phone was set back cannot slip in
+ * as new: watchPhoneFix drops fixes while the page is hidden and ignores anything from an earlier watch (Codex review of #455).
  */
-export function receiveFix(pos: Pick<GeolocationPosition, 'coords' | 'timestamp'>, wallNow: number, monoNow: number): ReceivedFix {
+export function receiveFix(pos: Pick<GeolocationPosition, 'coords' | 'timestamp'>, wallNow: number, monoNow: number, offsetMs = 0): ReceivedFix {
   const stamped = pos.timestamp || wallNow;
-  return { lat: pos.coords.latitude, lon: pos.coords.longitude, accuracyM: pos.coords.accuracy, ageMs: Math.max(0, wallNow - stamped), receivedMono: monoNow };
+  const ageMs = Math.max(0, Math.min(wallNow - stamped, wallNow + offsetMs - stamped));
+  return { lat: pos.coords.latitude, lon: pos.coords.longitude, accuracyM: pos.coords.accuracy, ageMs, receivedMono: monoNow };
 }
 
 type Geo = Pick<Geolocation, 'watchPosition' | 'clearWatch'>;
@@ -47,7 +49,7 @@ export function watchPhoneFix(geo: Geo, doc: Doc, onFix: (fix: ReceivedFix | und
     const mine = geo.watchPosition(
       (pos) => {
         if (mine !== id || doc.visibilityState === 'hidden') return;
-        onFix(receiveFix(pos, Date.now(), mono()));
+        onFix(receiveFix(pos, Date.now(), mono(), serverOffset()));
       },
       (e) => { if (mine === id) onError(e); },
       { enableHighAccuracy: true, maximumAge, timeout: 30_000 },

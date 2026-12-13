@@ -98,20 +98,23 @@ export function metres(a: { lat: number; lon: number }, b: { lat: number; lon: n
 export function tripProgress(input: ProgressInput): TripProgress {
   const { stops, times, boardIndex, alightIndex, now, milestones } = input;
   const reachedIndex = Math.max(boardIndex, ...milestones.map((m) => m.index));
-  const evidence: { position: number; at: number; source: EvidenceSource }[] = [];
+  const evidence: { position: number; at: number; order: number; source: EvidenceSource }[] = [];
+  // A mark made before a clock correction can sit ahead of now. It counts as now for the delay, but as older than any
+  // evidence on the current clock, so it never beats a fresh GPS fix (Codex review of #455).
+  const order = (at: number) => (at > now ? -Infinity : at);
   // Newest of the milestones still fresh for their own source, so an expired GPS stop never hides a
   // rider's tap that is still good (Neon DEEP Nov 26, C1-5).
   const last = milestones.filter((m) => now - m.at <= (m.source === 'tap' ? TAP_MAX_AGE_MS : FIX_MAX_AGE_MS))
-    .sort((a, b) => a.at - b.at || a.index - b.index).at(-1);
-  if (last) evidence.push({ position: last.index, at: last.at, source: last.source });
+    .sort((a, b) => order(a.at) - order(b.at) || a.index - b.index).at(-1);
+  if (last) evidence.push({ position: last.index, at: Math.min(last.at, now), order: order(last.at), source: last.source });
   for (const [fix, source] of [[input.bus, 'bus_gps'], [input.phone, 'phone_gps']] as const) {
     if (!fix) continue;
     const p = fixPosition(stops, boardIndex, fix, now);
     // Never behind a stop already confirmed: GPS jitter does not move the bus backwards.
-    if (p !== undefined) evidence.push({ position: Math.max(p, reachedIndex), at: fix.at, source });
+    if (p !== undefined) evidence.push({ position: Math.max(p, reachedIndex), at: fix.at, order: order(fix.at), source });
   }
   const rank: Record<EvidenceSource, number> = { bus_gps: 0, phone_gps: 1, tap: 2 };
-  const best = evidence.sort((a, b) => b.at - a.at || rank[a.source] - rank[b.source])[0];
+  const best = evidence.sort((a, b) => b.order - a.order || rank[a.source] - rank[b.source])[0];
   const scheduledAlight = times[alightIndex]!;
   if (!best) {
     // The timetable's position (labeled as such), never behind a stop already confirmed. It confirms

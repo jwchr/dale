@@ -276,3 +276,41 @@ it('screens hear it when a week-old correction is dropped while the page stays o
   await Promise.resolve();
   expect(heard).toHaveBeenCalledTimes(1);
 });
+
+it('a slow phone that sets itself right drops the correction at once, but sleep is not taken for a fix (Codex review of #455)', () => {
+  let wall = 1_765_600_000_000, mono = 1_000, heard = 0;
+  vi.spyOn(Date, 'now').mockImplementation(() => wall);
+  vi.spyOn(performance, 'now').mockImplementation(() => mono);
+  const off = onServerClockChange(() => { heard += 1; });
+  try {
+    noteWallClock();
+    noteServerClock(String(wall + 5 * MIN)); // the phone runs 5 minutes slow
+    expect(serverOffset()).toBe(5 * MIN);
+    heard = 0;
+    wall += 40 * MIN; mono += 1_000; noteWallClock(); // the steady clock paused in sleep: not a fix
+    expect(serverOffset()).toBe(5 * MIN);
+    expect(heard).toBe(0);
+    const right = serverNow(wall) + 1_000;
+    wall += 1_000 + 5 * MIN; mono += 1_000; noteWallClock(); // a second later the phone moves forward to the right time
+    expect(serverOffset()).toBe(0);
+    expect(serverNow(Date.now())).toBe(right);
+    expect(heard).toBe(1);
+  } finally { off(); vi.restoreAllMocks(); }
+});
+
+it('a clock set back within the ignore band is still heard when an answer lands before the tick (Codex review of #455)', () => {
+  let wall = 1_765_600_000_000, mono = 1_000, heard = 0;
+  vi.spyOn(Date, 'now').mockImplementation(() => wall);
+  vi.spyOn(performance, 'now').mockImplementation(() => mono);
+  const off = onServerClockChange(() => { heard += 1; });
+  try {
+    noteWallClock();
+    noteServerClock(String(wall - 9_000)); // 9 seconds fast: inside the band, no correction
+    expect(serverOffset()).toBe(0);
+    const right = wall - 9_000 + 1_000; // the right time a second later
+    wall = right - 9_000; mono += 1_000; // the phone jumps to 9 seconds slow, 18 seconds back
+    noteServerClock(String(right)); // still inside the band, so the correction stays 0
+    expect(serverOffset()).toBe(0);
+    expect(heard).toBe(1); // but the rollback was heard
+  } finally { off(); vi.restoreAllMocks(); }
+});

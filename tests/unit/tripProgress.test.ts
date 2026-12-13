@@ -70,6 +70,15 @@ describe('trip progress while riding (owner request 2026-11-04)', () => {
     expect(p.delayMin).toBe(0); // at stop 2 at 12:20:58, scheduled 12:20: under a minute is on time
   });
 
+  it('a stop marked before a clock correction, now stamped ahead of the clock, never beats a fresh fix (Codex review of #455)', () => {
+    const now = T0 + 21 * MIN;
+    const p = tripProgress({ ...base, now, milestones: [{ index: 2, at: now + 5 * MIN, source: 'phone_gps' }], phone: at(2, now - 1_000) });
+    expect(p.basis).toBe('phone_gps');
+    expect(p.observedAt).toBe(now - 1_000);
+    const alone = tripProgress({ ...base, now, milestones: [{ index: 2, at: now + 5 * MIN, source: 'tap' }] });
+    expect(alone.observedAt).toBe(now); // counted as now, never as a time still to come
+  });
+
   it('marks a stop reached only at the fix’s own place on the route, within 80 m, from a precise fix', () => {
     expect(stopReached(stops, 0, at(1), 1)).toBe(1);
     expect(stopReached(stops, 1, at(1), 1)).toBeUndefined();

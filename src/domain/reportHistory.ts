@@ -125,19 +125,46 @@ export function toPastReports(ds: Dataset, session: BusSession): PastReport[] {
 /** Adds the session's new reports to the phone's history (each once). Returns the stored list. */
 export function recordSession(storage: Pick<Storage, 'getItem' | 'setItem'> | undefined, ds: Dataset, session: BusSession, now: number): PastReport[] {
   const c = cleared(storage), cutoff = now - KEEP_DAYS * 86_400_000;
-  const fresh = toPastReports(ds, session).filter((p) => !wasCleared(p, c) && p.reportedAt > cutoff && p.reportedAt <= now);
+  // Two answers with one id (two crowding taps in the same clock tick) are one report: the later answer wins, in the ride
+  // and in history alike (Codex review of #455).
+  const fresh = new Map(toPastReports(ds, session).filter((p) => !wasCleared(p, c) && p.reportedAt > cutoff && p.reportedAt <= now).map(p => [keyOf(p), p]));
   const list = loadHistory(storage, now);
-  if (!fresh.length) return list;
-  const seen = new Set(list.map(keyOf));
-  const added = fresh.filter((p) => !seen.has(keyOf(p)));
-  if (!added.length) return list;
-  const next = [...list, ...added];
+  if (!fresh.size) return list;
+  let changed = false;
+  const next = list.map((p) => {
+    const f = fresh.get(keyOf(p));
+    if (!f) return p;
+    fresh.delete(keyOf(p));
+    if (JSON.stringify(f) === JSON.stringify(p)) return p;
+    changed = true; return f;
+  });
+  if (!fresh.size && !changed) return list;
+  next.push(...fresh.values());
   save(storage, next);
   return next;
 }
 
-/** Rewrites the stored history without entries past the 180-day limit (or damaged ones). */
-export function pruneHistory(storage: Pick<Storage, 'getItem' | 'setItem'> | undefined, now: number): PastReport[] {
+/**
+ * A Clear saved before #455 kept only the phone's time then. That time is turned into the ids of the reports it removed
+ * (those in rides still held, made at or before it, on the same uncorrected clock), so a correction learned later can
+ * never hide new reports made after the Clear (Codex review of #455). History itself was emptied by that Clear.
+ */
+function namePreviousClear(storage: Pick<Storage, 'getItem' | 'setItem'> | undefined, heldRides: readonly BusSession[], now: number): void {
+  const c = cleared(storage);
+  if (!Number.isFinite(c.at)) return;
+  const ids = [...c.ids, ...heldRides.flatMap(r => r.reports.filter(x => x.reportedAt <= c.at).map(reportId))];
+  try { storage?.setItem(HISTORY_CLEAR_KEY, JSON.stringify({ ids: freshIds(ids, now) })); } catch { /* the time keeps working as before */ }
+}
+
+/** Distinct cleared ids still inside history's 180 days (ids end in their report's first time; ones that do not parse are kept). */
+function freshIds(ids: readonly string[], now: number): string[] {
+  const cutoff = now - KEEP_DAYS * 86_400_000;
+  return [...new Set(ids)].filter(id => { const t = Number(id.slice(id.lastIndexOf('|') + 1)); return !Number.isFinite(t) || t >= cutoff; }).slice(-MAX_CLEARED_IDS);
+}
+
+/** Rewrites the stored history without entries past the 180-day limit (or damaged ones). `heldRides` are the saved rides. */
+export function pruneHistory(storage: Pick<Storage, 'getItem' | 'setItem'> | undefined, now: number, heldRides: readonly BusSession[] = []): PastReport[] {
+  namePreviousClear(storage, heldRides, now);
   const list = loadHistory(storage, now);
   try {
     const stored: unknown = JSON.parse(storage?.getItem(HISTORY_KEY) ?? '[]');
@@ -157,13 +184,11 @@ export function clearHistory(storage: Pick<Storage, 'getItem' | 'setItem' | 'rem
     const before = cleared(storage);
     let stored: unknown = [];
     try { stored = JSON.parse(storage?.getItem(HISTORY_KEY) ?? '[]'); } catch { /* damaged history has nothing to name */ }
+    // A Clear from before #455 is named by its reports too (see namePreviousClear); its time is not kept.
     const ids = [...before.ids, ...(Array.isArray(stored) ? stored.filter(valid).map(keyOf) : []), ...heldRides.flatMap(r => r.reports.map(reportId))];
-    // A report older than history keeps is never added back anyway, so its id need not be kept. Ids end in their report's
-    // first time; ones that do not parse are kept.
-    const cutoff = now - KEEP_DAYS * 86_400_000;
-    const fresh = [...new Set(ids)].filter(id => { const t = Number(id.slice(id.lastIndexOf('|') + 1)); return !Number.isFinite(t) || t >= cutoff; });
+    // A report older than history keeps is never added back anyway, so its id need not be kept.
     // Save the boundary before removing history so a failure never claims success.
-    storage?.setItem(HISTORY_CLEAR_KEY, JSON.stringify({ ...(Number.isFinite(before.at) ? { at: before.at } : {}), ids: fresh.slice(-MAX_CLEARED_IDS) }));
+    storage?.setItem(HISTORY_CLEAR_KEY, JSON.stringify({ ids: freshIds(ids, now) }));
     storage?.removeItem(HISTORY_KEY);
     return true;
   } catch { return false; }
