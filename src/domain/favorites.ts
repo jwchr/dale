@@ -82,11 +82,6 @@ export function moveFavorite(list: Favorite[], id: string, delta: -1 | 1): Favor
   return next;
 }
 
-/** The same commute in the other direction; the return boarding stop is chosen by the caller (see direction.ts). */
-export function reversed(f: Favorite): Pick<Favorite, 'fromStopId' | 'toStopId' | 'routeIds'> {
-  return { fromStopId: f.toStopId, toStopId: f.fromStopId, routeIds: f.routeIds };
-}
-
 // Storage keys keep the app's first name (Arriba) so saved commutes survive the rename to Dale.
 const KEY = 'arriba.favorites.v1';
 

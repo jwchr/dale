@@ -33,8 +33,14 @@ export interface TripLock {
   last?: VehicleObservation;
   /** The conflicting evidence awaiting the rider's decision. */
   pending?: VehicleObservation;
+  /** Buses the rider chose to keep their own bus over ("Keep my bus"): the same bus on the same trip is not asked
+   * about again. At most KEPT_MAX, newest last. */
+  kept?: { tripInstanceId: TripInstanceId; vehicleId: string }[];
   lockedAt: number;
 }
+
+export const KEPT_MAX = 8;
+const wasKept = (lock: TripLock, o: VehicleObservation) => !!lock.kept?.some((k) => k.tripInstanceId === o.tripInstanceId && k.vehicleId === o.vehicleId);
 
 export interface LockTiming {
   staleAfterMs: number;
@@ -69,6 +75,8 @@ export function reduceLock(lock: TripLock, ev: LockEvent, timing: LockTiming = D
       if (ours && o.vehicleId === lock.vehicleId) {
         return { ...lock, last: o, status: lock.status === 'needs_confirmation' ? lock.status : 'tracked' };
       }
+      // The rider already answered for this bus on this trip (Dec 13, 2026 review: every poll asked again).
+      if (wasKept(lock, o)) return lock;
       if (ours && o.vehicleId !== lock.vehicleId) return { ...lock, pending: o, status: 'needs_confirmation' };
       if (!ours && o.vehicleId === lock.vehicleId) return { ...lock, pending: o, status: 'needs_confirmation' };
       return lock;
@@ -87,8 +95,11 @@ export function reduceLock(lock: TripLock, ev: LockEvent, timing: LockTiming = D
       // Following the bus onto another trip means the rider chose that trip; the lock moves with it, visibly.
       return { ...lock, tripInstanceId: p.tripInstanceId, vehicleId: p.vehicleId, last: p, pending: undefined, status: 'tracked' };
     }
-    case 'reject_pending':
-      return { ...lock, pending: undefined, status: lock.last ? 'stale' : 'scheduled_only' };
+    case 'reject_pending': {
+      const p = lock.pending;
+      const kept = p && !wasKept(lock, p) ? [...lock.kept ?? [], { tripInstanceId: p.tripInstanceId, vehicleId: p.vehicleId }].slice(-KEPT_MAX) : lock.kept;
+      return { ...lock, pending: undefined, status: lock.last ? 'stale' : 'scheduled_only', ...(kept ? { kept } : {}) };
+    }
     case 'end':
       return { ...lock, status: 'ended' };
   }
