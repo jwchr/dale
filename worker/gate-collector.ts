@@ -133,6 +133,9 @@ export class GateCollector {
       if (r.lastSuccessAt !== undefined && receivedAt < r.lastSuccessAt) continue;
       if (r.diagnostics.day !== localYmd(receivedAt, 'America/New_York')) r.diagnostics = newGateDiagnostics(receivedAt);
       const postings = matchGateRows(routeRows, routeCandidates, receivedAt, r.diagnostics);
+      // Board rows that match no trip never blank a gate already posted; it still expires by age, and the
+      // route asks for itself next minute because the board did not cover it (Neon review #451).
+      if (!postings.length && r.postings.length) continue;
       r.postings = postings; r.lastSuccessAt = receivedAt; r.lastAttemptAt = Math.max(r.lastAttemptAt ?? -Infinity, receivedAt);
       r.state = postings.length ? 'ready' : 'empty'; delete r.reason;
       // Only a posted gate covers the route; rows that matched no trip (another terminal, no gate yet) leave it to its own request.

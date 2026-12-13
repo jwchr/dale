@@ -1,3 +1,4 @@
+import bindings from 'gtfs-realtime-bindings';
 import { BodyTooLarge, readCapped } from './bounded-body.ts';
 // Used by the private Worker and its deployment-time static-feed builder. Fixed official host only.
 export type NjtEndpoint = 'authenticateUser' | 'getToken' | 'getGTFS' | 'getVehiclePositions' | 'getTripUpdates' | 'getAlerts' | 'getBusDV';
@@ -12,6 +13,50 @@ const SAFE_FAILURES = new Set(['configuration-missing', 'authentication-cooldown
 export function safeNjtFailure(error: unknown): string {
   return error instanceof NjtError && SAFE_FAILURES.has(error.code) ? error.code : 'unknown-error';
 }
+
+/** NJ Transit can send a JSON error with HTTP 200 instead of GTFS-Realtime protobuf. */
+const ERROR_SCAN_BYTES = 64 * 1024;
+const JSON_START = new Set([0x7b, 0x5b, 0x22, 0x6e, 0x74, 0x66, 0x2d, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39]);
+/**
+ * A feed starts with its header (field 1, byte 0x0a): decoding just that header is a cheap check for every reply. Its
+ * version must be a version number such as "2.0", so whitespace before a JSON error is never read as a header (Codex
+ * review of #454).
+ */
+function startsWithFeedHeader(bytes: Uint8Array): boolean {
+  if (bytes[0] !== 0x0a) return false;
+  let length = 0, at = 1;
+  for (let shift = 0; shift < 35; shift += 7, at++) {
+    if (at >= bytes.byteLength) return false;
+    length += (bytes[at]! & 0x7f) * 2 ** shift;
+    if (bytes[at]! < 0x80) { at++; break; }
+  }
+  if (at + length > bytes.byteLength) return false;
+  try { return /^\d+(\.\d+)*$/.test(bindings.transit_realtime.FeedHeader.decode(bytes.subarray(at, at + length)).gtfsRealtimeVersion); } catch { return false; }
+}
+/** NJ Transit's error text: the `errorMessage` field, or a reply that is one JSON string. Escapes are decoded. */
+const ERROR_MESSAGE = /"errorMessage"\s*:\s*("(?:[^"\\]|\\.)*")/;
+const LONE_STRING = /^\s*("(?:[^"\\]|\\.)*")\s*$/;
+function njtErrorMessage(text: string): string {
+  const literal = ERROR_MESSAGE.exec(text)?.[1] ?? LONE_STRING.exec(text)?.[1];
+  try { return literal ? String(JSON.parse(literal)) : ''; } catch { return ''; }
+}
+function rejectGtfsRtJsonError(bytes: Uint8Array): void {
+  // Empty bodies are counted by the archive as their own case; a reply that starts with a real feed header passes.
+  if (!bytes.byteLength || startsWithFeedHeader(bytes)) return;
+  // Only JSON-looking replies are checked further (after an optional UTF-8 BOM and JSON whitespace): an object, list,
+  // string, number, true, false or null. Other replies pass through to the archive as before.
+  let first = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0;
+  while (first < bytes.byteLength && (bytes[first] === 0x20 || bytes[first] === 0x09 || bytes[first] === 0x0a || bytes[first] === 0x0d)) first++;
+  if (!JSON_START.has(bytes[first]!)) return;
+  // Not a whole feed (cut-off ones included), so never saved as bus or train data. NJ Transit's known errors start with
+  // their own words ("Invalid token.", "Daily usage limit:40000."), so only a message that starts that way gets its own
+  // code, at any size and with no full JSON parse (Codex reviews of #454).
+  const message = njtErrorMessage(new TextDecoder().decode(bytes.subarray(0, ERROR_SCAN_BYTES)));
+  if (/^invalid token\b/i.test(message)) throw new NjtError('access-denied');
+  if (/^daily usage limit\b/i.test(message)) throw new NjtError('rate-limited');
+  throw new NjtError('invalid-response');
+}
+
 export async function njtRequest(endpoint: NjtEndpoint, fields: Record<string, string>, maxBytes: number, fetchImpl: typeof fetch = fetch, timeoutMs = 15_000, api: 'bus' | 'bus-dv' | 'rail-gtfsrt' = 'bus'): Promise<Uint8Array<ArrayBuffer>> {
   if (endpoint === 'getBusDV') maxBytes = Math.min(maxBytes, 256 * 1024);
   const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), timeoutMs);
@@ -29,6 +74,9 @@ export async function njtRequest(endpoint: NjtEndpoint, fields: Record<string, s
       if (error instanceof BodyTooLarge) throw new NjtError('response-too-large');
       throw error;
     });
+    if (endpoint === 'getVehiclePositions' || endpoint === 'getTripUpdates' || endpoint === 'getAlerts') {
+      rejectGtfsRtJsonError(bytes);
+    }
     return bytes;
   } catch (error) {
     if (error instanceof NjtError) throw error;

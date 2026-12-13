@@ -5,6 +5,7 @@ import { tripInstanceId, type Dataset, type Pattern } from '../src/domain/types'
 import type { VehicleObservation } from '../src/domain/lock';
 import { resolveOmittedDate } from './service-date';
 type Descriptor = bindings.transit_realtime.ITripDescriptor;
+const { SCHEDULED, CANCELED, DELETED } = bindings.transit_realtime.TripDescriptor.ScheduleRelationship;
 export interface NormalizedUpdate { tripInstanceId: string; observedAt: number; sourceAt?: number; cancelled: boolean; predictions: LivePrediction[]; skippedStops: number[] }
 export interface FeedDiagnostics { entities: number; knownTrips: number; corridorRoutes: number; missingServiceDates: number; missingObservationTimes: number; trimmedUpdates?: number }
 export interface VehiclePresence { vehicleId: string; tripId?: string; tripInstanceId?: string; routeId?: string; observedAt?: number; lat?: number; lon?: number; qualification: 'unmatched' | 'invalid-position-or-time' | 'unsupported-service' | 'stale' | 'matched' }
@@ -158,15 +159,20 @@ export function createNormalizer(ds: Dataset) {
           output.observations.push({ tripInstanceId: match.id, vehicleId: vehicle.vehicle.id, observedAt, ...(sourceAt !== observedAt ? { sourceAt } : {}), lat: pos.latitude, lon: pos.longitude, ...(stopCall ? { stopCall } : {}) });
         }
         if (kind === 'updates' && entity.tripUpdate) {
-          const update = entity.tripUpdate, sourceAt = seconds(update.timestamp), observedAt = skewed(sourceAt, now), match = identify(update.trip, observedAt);
-          if (!match || !observedAt || observedAt > now || ![0, 3].includes(update.trip.scheduleRelationship ?? 0)) continue;
+          const update = entity.tripUpdate, sourceAt = seconds(update.timestamp);
+          const relationship = update.trip.scheduleRelationship ?? SCHEDULED;
+          const cancelled = relationship === CANCELED || relationship === DELETED;
+          // TripUpdate.timestamp is optional in GTFS-Realtime. A cancellation without one is still what this
+          // feed says now, so it takes the feed header's time; predictions still need their own (Codex review #454).
+          const observedAt = sourceAt === undefined && cancelled ? at : skewed(sourceAt, now), match = identify(update.trip, observedAt);
+          if (!match || !observedAt || observedAt > now || (relationship !== SCHEDULED && !cancelled)) continue;
           // A cancellation can be posted long before its trip, so its timestamp does not prove the day: only NJ Transit's own date counts.
           // An undated cancellation too old to count as live says nothing about today, so it never hides fresh GPS (Greptile, #323).
-          if (update.trip.scheduleRelationship === 3 && !match.dated) {
+          if (cancelled && !match.dated) {
             if (now - observedAt <= LIVE_MAX_AGE_MS) unresolvedDateTrips.add(update.trip.tripId!);
             continue;
           }
-          const normalized: NormalizedUpdate = { tripInstanceId: match.id, observedAt, ...(sourceAt !== observedAt ? { sourceAt } : {}), cancelled: update.trip.scheduleRelationship === 3, predictions: [], skippedStops: [] };
+          const normalized: NormalizedUpdate = { tripInstanceId: match.id, observedAt, ...(sourceAt !== observedAt ? { sourceAt } : {}), cancelled, predictions: [], skippedStops: [] };
           for (const stop of update.stopTimeUpdate ?? []) {
             const candidates = match.pattern.stopIds.flatMap((id, i) => (!stop.stopId || stop.stopId === id)
               && (!Object.hasOwn(stop, 'stopSequence') || stop.stopSequence === match.pattern.stopSequences?.[i]) ? [i] : []);

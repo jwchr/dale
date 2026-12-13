@@ -11,12 +11,9 @@ import { ARCHIVE_CONNECTIONS, ARCHIVE_START_MS, ARCHIVE_TURN_MS, inPool, looksLi
 const HOUR = 3_600_000, DAY = 24 * HOUR;
 export const BUSDV_REQUEST_LIMIT = 30_000;
 export const VEHICLE_MODES = ['BUS', 'NLR', 'HBLR', 'RL'] as const;
-// NJ Transit does not say what unit the radius is in. Live on Nov 26, 2026 (6:43 pm Eastern) a radius of 200
-// returned 0 vehicles in every mode while service was running, so it is likely feet. The answer's VehicleDistanceMiles
-// is feet despite its name: in every saved record it is 5,280 times the miles from the request center (Control Center
-// and Dale checks, Nov 30, 2026), which supports feet for the radius too. 528,000 is 100 miles in
-// feet and reaches Cape May (about 89 miles) and High Point (about 77 miles) from the center; read as meters,
-// miles or km it reaches even farther. /v1/collection busDvCoverage shows whether it really covers the state.
+// NJ Transit's BusData guide gives the getVehicleLocations / getBusLocationsData radius in feet.
+// 528,000 feet is 100 miles and reaches Cape May (about 89 miles) and High Point (about 77 miles)
+// from the center. /v1/collection busDvCoverage shows whether the replies actually cover the state.
 export const STATEWIDE_RADIUS = '528000';
 const FEET_PER_MILE = 5280;
 /** Where each vehicle call looks. BUS stays statewide. Each light rail mode is asked only around its own line, because

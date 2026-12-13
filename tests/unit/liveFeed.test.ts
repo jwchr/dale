@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import bindings from 'gtfs-realtime-bindings';
 import { createNormalizer } from '../../worker/normalize';
 import { createFeedClass, createRouter } from '../../worker/service';
 import { njtRequest, authenticate } from '../../worker/njt-client';
@@ -59,6 +60,14 @@ describe('official GTFS-RT normalization', () => {
   it('distinguishes a deleted vehicle from an official trip cancellation', () => {
     expect(normalize(binaryFeed([{ id: 'v', isDeleted: true, vehicle: vehicle() }]), 'vehicles', NOW).observations).toEqual([]);
     expect(normalize(binaryFeed([{ id: 'u', tripUpdate: update({ trip: { ...descriptor, scheduleRelationship: 3 } }) }]), 'updates', NOW).updates[0]?.cancelled).toBe(true);
+  });
+  it('keeps a dated cancellation with no TripUpdate time at the feed header time, but no prediction without one (Codex review #454)', () => {
+    for (const scheduleRelationship of [3, 7]) {
+      const feed = normalize(binaryFeed([{ id: 'u', tripUpdate: update({ trip: { ...descriptor, scheduleRelationship }, timestamp: undefined }) }], { timestamp: NOW / 1000 - 10 }), 'updates', NOW);
+      expect(feed.updates).toHaveLength(1);
+      expect(feed.updates[0]).toMatchObject({ cancelled: true, observedAt: NOW - 10_000 });
+    }
+    expect(normalize(binaryFeed([{ id: 'u', tripUpdate: update({ timestamp: undefined }) }], { timestamp: NOW / 1000 - 10 }), 'updates', NOW).updates).toEqual([]);
   });
   it('requires both stop selectors to agree and does not infer predictions from skipped/no-data stops or delays', () => {
     const stops = [
@@ -257,6 +266,104 @@ describe('bounded private NJ Transit client', () => {
     await expect(njtRequest('getVehiclePositions', { token: 'synthetic-private-token' }, 100, fetchImpl)).rejects.toThrow('redirect-refused');
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     expect(String(vi.mocked(fetchImpl).mock.calls[0]![0])).toBe('https://pcsdata.njtransit.com/api/GTFSG2/getVehiclePositions');
+  });
+  it('classifies HTTP-200 JSON errors after long leading whitespace or past 16 KiB (Codex review #454)', async () => {
+    const answer = (body: string) => (async () => new Response(body)) as typeof fetch;
+    const padded = ' '.repeat(32) + JSON.stringify({ errorMessage: 'Invalid token.' });
+    await expect(njtRequest('getVehiclePositions', { token: 't' }, 1024 * 1024, answer(padded))).rejects.toThrow('access-denied');
+    const large = JSON.stringify({ errorMessage: 'Daily usage limit reached', detail: 'x'.repeat(20_000) });
+    await expect(njtRequest('getTripUpdates', { token: 't' }, 1024 * 1024, answer(large))).rejects.toThrow('rate-limited');
+    // A protobuf feed (first byte 0x0a, the header tag) still passes through untouched.
+    const feed = new Uint8Array([0x0a, 0x05, 0x0a, 0x03, 0x32, 0x2e, 0x30]);
+    await expect(njtRequest('getVehiclePositions', { token: 't' }, 1024, (async () => new Response(feed)) as typeof fetch)).resolves.toEqual(feed);
+  });
+  it('never passes a JSON object or list from any GTFS-Realtime feed as feed bytes (Neon review of #454)', async () => {
+    const answer = (body: string) => (async () => new Response(body)) as typeof fetch;
+    for (const endpoint of ['getVehiclePositions', 'getTripUpdates', 'getAlerts'] as const) {
+      for (const body of [JSON.stringify({ status: 'maintenance' }), '\n  ' + JSON.stringify([{ note: 'synthetic' }]), JSON.stringify({ errorMessage: null })]) {
+        await expect(njtRequest(endpoint, { token: 't' }, 1024 * 1024, answer(body))).rejects.toThrow('invalid-response');
+        await expect(njtRequest(endpoint, { token: 't' }, 1024 * 1024, answer(body), 15_000, 'rail-gtfsrt')).rejects.toThrow('invalid-response');
+      }
+    }
+    // A real feed whose header is 123 or 91 bytes long starts 0x0a then '{' or '[', so it looks like JSON. It decodes
+    // as GTFS-Realtime, so it still passes on every feed, the bus alerts archive included (Codex review of #454).
+    for (const length of [0x7b, 0x5b]) {
+      // A version "2.0" header padded by an extension field the bindings do not know, as an agency may add.
+      const feed = new Uint8Array([0x0a, length, ...bindings.transit_realtime.FeedHeader.encode({ gtfsRealtimeVersion: '2.0' }).finish(), 0x7a, length - 7, ...new Array(length - 7).fill(0x61)]);
+      expect(bindings.transit_realtime.FeedMessage.decode(feed).header.gtfsRealtimeVersion).toBe('2.0');
+      expect([feed[0], feed[1]]).toEqual([0x0a, length]);
+      for (const api of ['bus', 'rail-gtfsrt'] as const) {
+        for (const endpoint of ['getVehiclePositions', 'getTripUpdates', 'getAlerts'] as const) {
+          await expect(njtRequest(endpoint, { token: 't' }, 1024, (async () => new Response(feed)) as typeof fetch, 15_000, api)).resolves.toEqual(feed);
+        }
+      }
+    }
+    // A cut-off protobuf that only starts like that is refused, not saved.
+    const cut = new Uint8Array([0x0a, 0x7b, 0x0a, 0x03, 0x32, 0x2e, 0x30]);
+    await expect(njtRequest('getVehiclePositions', { token: 't' }, 1024, (async () => new Response(cut)) as typeof fetch)).rejects.toThrow('invalid-response');
+  });
+  it('refuses cut-off and oversized JSON (Codex review of #454)', async () => {
+    const answer = (body: BodyInit) => (async () => new Response(body)) as typeof fetch;
+    const bom = new Uint8Array([0xef, 0xbb, 0xbf, ...new TextEncoder().encode(' '.repeat(1025) + '{"status":')]);
+    await expect(njtRequest('getVehiclePositions', { token: 't' }, 1024 * 1024, answer(bom))).rejects.toThrow('invalid-response');
+    const list = JSON.stringify(Array.from({ length: 20_000 }, (_, i) => ({ note: `synthetic ${i}` })));
+    expect(list.length).toBeGreaterThan(64 * 1024);
+    await expect(njtRequest('getTripUpdates', { token: 't' }, 4 * 1024 * 1024, answer(list))).rejects.toThrow('invalid-response');
+  });
+  it('refuses JSON strings, numbers, true, false and null, and classifies a large rate-limit reply (Codex review of #454)', async () => {
+    const answer = (body: BodyInit) => (async () => new Response(body)) as typeof fetch;
+    for (const api of ['bus', 'rail-gtfsrt'] as const) {
+      await expect(njtRequest('getVehiclePositions', { token: 't' }, 1024, answer('"Invalid token."'), 15_000, api)).rejects.toThrow('access-denied');
+      for (const body of ['null', 'true', 'false', '42', '-1', '"synthetic"', '\n  null']) {
+        await expect(njtRequest('getTripUpdates', { token: 't' }, 1024, answer(body), 15_000, api)).rejects.toThrow('invalid-response');
+      }
+    }
+    const limit = JSON.stringify({ errorMessage: 'Daily usage limit reached', detail: 'x'.repeat(100_000) });
+    expect(limit.length).toBeGreaterThan(64 * 1024);
+    await expect(njtRequest('getTripUpdates', { token: 't' }, 1024 * 1024, answer(limit), 15_000, 'rail-gtfsrt')).rejects.toThrow('rate-limited');
+  });
+  it('reads only the start of NJ Transit\'s error message, escapes decoded, and never takes whitespace for a feed header (Codex review of #454)', async () => {
+    const answer = (body: BodyInit) => (async () => new Response(body)) as typeof fetch;
+    const token = JSON.stringify({ errorMessage: 'Invalid token.' });
+    await expect(njtRequest('getVehiclePositions', { token: 't' }, 1024, answer('\n \n\n' + ' '.repeat(30) + token))).rejects.toThrow('access-denied');
+    await expect(njtRequest('getVehiclePositions', { token: 't' }, 1024, answer('{"errorMessage":"Invalid\\u0020token."}'), 15_000, 'rail-gtfsrt')).rejects.toThrow('access-denied');
+    await expect(njtRequest('getTripUpdates', { token: 't' }, 1024, answer(JSON.stringify({ errorMessage: 'Daily usage limit:40000.' })))).rejects.toThrow('rate-limited');
+    for (const body of [{ errorMessage: ' Invalid token.' }, { errorMessage: 'Maintenance', detail: 'This is not a daily usage limit error' }, { errorMessage: 'Service paused; invalid token checks are off' }, { status: 'Invalid token.' }]) {
+      await expect(njtRequest('getTripUpdates', { token: 't' }, 1024, answer(JSON.stringify(body)), 15_000, 'rail-gtfsrt')).rejects.toThrow('invalid-response');
+    }
+  });
+  it('passes a real large feed whose header length looks like JSON (Codex review of #454)', async () => {
+    const entity = Array.from({ length: 4000 }, (_, i) => ({ id: `e${i}`, vehicle: { trip: { tripId: `synthetic-trip-${i}` }, position: { latitude: 40.7, longitude: -74 } } }));
+    const plain = bindings.transit_realtime.FeedMessage.encode({ header: { gtfsRealtimeVersion: '2.0' }, entity }).finish();
+    for (const length of [0x7b, 0x5b, 0x22, 0x31]) {
+      // A version "2.0" header made longer by an extension field the bindings do not know, as an agency may add.
+      const header = [...bindings.transit_realtime.FeedHeader.encode({ gtfsRealtimeVersion: '2.0' }).finish(), 0x7a, length - 7, ...new Array(length - 7).fill(0x61)];
+      const feed = new Uint8Array([0x0a, length, ...header, ...plain.subarray(7)]);
+      expect(bindings.transit_realtime.FeedMessage.decode(feed).entity).toHaveLength(4000);
+      expect([feed[0], feed[1]]).toEqual([0x0a, length]);
+      expect(feed.byteLength).toBeGreaterThan(64 * 1024);
+      const out = await njtRequest('getVehiclePositions', { token: 't' }, 4 * 1024 * 1024, (async () => new Response(feed)) as typeof fetch);
+      expect(Buffer.from(out).equals(Buffer.from(feed))).toBe(true);
+    }
+    // A feed written entities first does not look like JSON, so it passes untouched.
+    const entityFirst = bindings.transit_realtime.FeedMessage.encode({ header: { gtfsRealtimeVersion: '2.0' }, entity: [] }).finish();
+    const entityBytes = bindings.transit_realtime.FeedEntity.encode({ id: 'e1' }).finish();
+    const reordered = new Uint8Array([0x12, entityBytes.length, ...entityBytes, ...entityFirst]);
+    await expect(njtRequest('getAlerts', { token: 't' }, 1024, (async () => new Response(reordered)) as typeof fetch)).resolves.toEqual(reordered);
+  });
+  it('classifies JSON after a BOM, past 1 KiB of whitespace and above 1 MiB (CodeRabbit review of #454)', async () => {
+    const answer = (body: BodyInit) => (async () => new Response(body)) as typeof fetch;
+    const token = JSON.stringify({ errorMessage: 'Invalid token.' });
+    const bom = new Uint8Array([0xef, 0xbb, 0xbf, ...new TextEncoder().encode(token)]);
+    await expect(njtRequest('getAlerts', { token: 't' }, 1024 * 1024, answer(bom))).rejects.toThrow('access-denied');
+    await expect(njtRequest('getVehiclePositions', { token: 't' }, 1024 * 1024, answer(' '.repeat(1025) + JSON.stringify({ status: 'maintenance' })))).rejects.toThrow('invalid-response');
+    const big = JSON.stringify({ status: 'maintenance', detail: 'x'.repeat(1024 * 1024 + 10) });
+    await expect(njtRequest('getTripUpdates', { token: 't' }, 4 * 1024 * 1024, answer(big))).rejects.toThrow('invalid-response');
+    // A large protobuf feed still passes through untouched.
+    const feed = new Uint8Array(2 * 1024 * 1024); feed.set([0x0a, 0x05, 0x0a, 0x03, 0x32, 0x2e, 0x30]);
+    // Byte compare, not toEqual: a deep compare of 2 MiB takes seconds and can hit the test timeout.
+    const out = await njtRequest('getVehiclePositions', { token: 't' }, 4 * 1024 * 1024, answer(feed));
+    expect(Buffer.from(out).equals(Buffer.from(feed))).toBe(true);
   });
   it('enforces a deadline through a stalled body read without returning raw errors', async () => {
     vi.useFakeTimers();

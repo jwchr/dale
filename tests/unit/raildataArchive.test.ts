@@ -1,14 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
 import { RailBoards, RAIL_STATIONS, type RailStorage } from '../../worker/rail';
-import { RailDataArchive, RAILDATA_REQUEST_LIMIT, newRailDataState, stationCodes } from '../../worker/raildata-archive';
+import { RailDataArchive, RAILDATA_REQUEST_LIMIT, newRailDataState, stationCodes, type RailDataState } from '../../worker/raildata-archive';
 import { NJT_REQUEST_LIMIT } from '../../worker/request-budget';
 import { NOW } from '../helpers/liveBus';
 
 const STATIONS = Array.from({ length: 160 }, (_, n) => String.fromCharCode(65 + Math.floor(n / 26), 65 + (n % 26)));
 const SECRET = 'synthetic-rail-token';
 
-function harness() {
-  let now = NOW, state = newRailDataState(), saved = structuredClone(state);
+function harness(initial: RailDataState = newRailDataState()) {
+  let now = NOW, state = structuredClone(initial), saved = structuredClone(state);
   const store = new Map<string, unknown>(), calls: { method: string; fields: Record<string, string> }[] = [];
   const answers: Record<string, () => Response | Promise<Response>> = {};
   const storage: RailStorage = { get: async <T,>(key: string) => structuredClone(store.get(key)) as T | undefined, put: async (key, value) => { store.set(key, structuredClone(value)); } };
@@ -31,20 +31,126 @@ function harness() {
   const rail = new RailBoards(storage, { NJT_API_USERNAME: 'synthetic-user', NJT_API_PASSWORD: 'synthetic-password' }, fetchImpl, () => now);
   return { calls, answers, get state() { return state; }, time: (at: number) => { now = at; }, restart: () => { state = structuredClone(saved); },
     /** accept: whether the raw archive takes this poll's answers (service.ts calls onAccepted from capture). */
-    async run(accept = true) {
+    async run(accept = true, beforeCollect?: () => void) {
       const archive = new RailDataArchive(state, rail, () => now);
       const plan = archive.prepare(now);
       saved = structuredClone(state); // Same pre-I/O checkpoint as service.ts.
       if (typeof plan !== 'object') return plan;
+      beforeCollect?.();
       const result = await archive.collect(plan);
       if (accept) for (const response of result.responses) response.onAccepted?.();
       saved = structuredClone(state); return result;
     } };
 }
 const bundle = (bytes: Uint8Array) => JSON.parse(new TextDecoder().decode(bytes));
+const scheduleCalls = (h: ReturnType<typeof harness>) => h.calls.filter(c => c.method === 'getStationSchedule').length;
+
+describe('RailData station schedule daily limit', () => {
+  it('waits until 1:30 AM Eastern while the station list remains due', async () => {
+    const h = harness();
+    h.time(Date.parse('2026-11-04T06:29:59Z')); await h.run();
+    expect(scheduleCalls(h)).toBe(0);
+    expect(h.calls.filter(c => c.method === 'getStationList')).toHaveLength(1);
+    h.time(Date.parse('2026-11-04T06:30:00Z')); await h.run();
+    expect(scheduleCalls(h)).toBe(1);
+  });
+
+  it('tries again an hour later when the archive could not take a good answer, and stops once it does (Codex review #454)', async () => {
+    const h = harness();
+    const start = Date.parse('2026-11-04T06:35:00Z'), hour = 3_600_000;
+    h.time(start);
+    const result = await h.run(false);
+    expect(result).toMatchObject({ responses: expect.arrayContaining([expect.objectContaining({ feed: 'raildata-getStationSchedule' })]) });
+    h.restart(); h.time(start + hour - 1); await h.run();
+    expect(scheduleCalls(h)).toBe(1);
+    h.restart(); h.time(start + hour); await h.run();
+    expect(scheduleCalls(h)).toBe(2);
+    h.restart(); h.time(start + 3 * hour); await h.run();
+    expect(scheduleCalls(h)).toBe(2);
+  });
+
+  it('never passes four schedule calls a day even when the archive refuses every answer', async () => {
+    const h = harness();
+    const start = Date.parse('2026-11-04T06:35:00Z'), hour = 3_600_000;
+    for (let n = 0; n < 8; n++) { h.restart(); h.time(start + n * hour); await h.run(false); }
+    expect(scheduleCalls(h)).toBe(4);
+  });
+
+  it('spaces failures an hour apart, stops at four across restarts, and starts over the next Eastern day', async () => {
+    const h = harness();
+    const start = Date.parse('2026-11-04T06:35:00Z'), hour = 3_600_000;
+    h.answers.getStationSchedule = () => new Response('', { status: 503 });
+    h.time(start); await h.run();
+    h.time(start + hour - 1); await h.run();
+    expect(scheduleCalls(h)).toBe(1);
+    for (const n of [1, 2, 3]) {
+      h.restart(); h.time(start + n * hour);
+      expect(await h.run()).toMatchObject({ failures: expect.arrayContaining([expect.objectContaining({ feed: 'raildata-getStationSchedule', code: 'http-error' })]) });
+    }
+    h.restart(); h.time(start + 4 * hour); await h.run();
+    expect(scheduleCalls(h)).toBe(4);
+    h.time(Date.parse('2026-11-05T04:30:00Z')); await h.run(); // Still November 4 in Eastern time.
+    expect(scheduleCalls(h)).toBe(4);
+    h.time(Date.parse('2026-11-05T06:30:00Z')); await h.run();
+    expect(scheduleCalls(h)).toBe(5);
+  });
+
+  it('waits an hour after a delayed schedule attempt and never starts an old reservation after midnight', async () => {
+    const h = harness();
+    const start = Date.parse('2026-11-04T06:35:00Z'), hour = 3_600_000;
+    h.answers.getStationSchedule = () => new Response('', { status: 503 });
+    h.time(start); await h.run(true, () => h.time(start + 15_000));
+    h.restart(); h.time(start + hour); await h.run();
+    expect(scheduleCalls(h)).toBe(1);
+    h.time(start + hour + 15_000); await h.run();
+    expect(scheduleCalls(h)).toBe(2);
+    h.time(Date.parse('2026-11-05T04:59:59Z'));
+    await h.run(true, () => h.time(Date.parse('2026-11-05T05:00:00Z')));
+    expect(scheduleCalls(h)).toBe(2);
+  });
+
+  it('keeps the window open at the repeated 1:05 AM on fall-back Sunday, after the first 1:30 AM (Codex review #454)', async () => {
+    const h = harness();
+    h.time(Date.parse('2026-11-01T05:29:59Z')); await h.run(); // 1:29:59 AM EDT
+    expect(scheduleCalls(h)).toBe(0);
+    h.time(Date.parse('2026-11-01T06:05:00Z')); await h.run(); // 1:05 AM EST, 125 minutes after midnight
+    expect(scheduleCalls(h)).toBe(1);
+  });
+
+  it('uses one Eastern day across both November 1:35 AM readings and waits until 1:30 AM the next day', async () => {
+    const h = harness();
+    for (const at of ['2026-11-01T05:35:00Z', '2026-11-01T06:35:00Z', '2026-11-02T06:29:59Z']) {
+      h.time(Date.parse(at)); await h.run();
+      expect(scheduleCalls(h)).toBe(1);
+    }
+    h.time(Date.parse('2026-11-02T06:30:00Z')); await h.run();
+    expect(scheduleCalls(h)).toBe(2);
+  });
+
+  it('allows a new schedule after the March clock change even though the last success was less than 24 hours ago', async () => {
+    const h = harness();
+    h.time(Date.parse('2026-03-08T06:35:00Z')); await h.run(); // 1:35 AM EST, before the jump.
+    h.time(Date.parse('2026-03-09T05:30:00Z')); await h.run(); // 1:30 AM EDT the next day.
+    expect(scheduleCalls(h)).toBe(2);
+    expect(h.calls.filter(c => c.method === 'getStationList')).toHaveLength(1);
+  });
+
+  it('loads old state and preserves other steps when the number of earlier schedule attempts today is unknown', async () => {
+    const legacy: RailDataState = { budget: { hours: {} }, cursor: 3, stations: STATIONS,
+      tried: { list: NOW - 60_000, schedule: NOW - 2 * 3_600_000 }, ok: { list: NOW - 60_000 } };
+    const h = harness(legacy);
+    h.restart(); await h.run();
+    expect(scheduleCalls(h)).toBe(0);
+    expect(h.calls.filter(c => c.method === 'getStationList')).toHaveLength(0);
+    expect(h.calls.find(c => c.method === 'getTrainSchedule')?.fields.station).toBe(STATIONS[3]);
+    expect(h.state.ok.list).toBe(legacy.ok.list);
+    h.time(Date.parse('2026-11-05T06:30:00Z')); await h.run();
+    expect(scheduleCalls(h)).toBe(1);
+  });
+});
 
 describe('RailData raw archive (D84)', () => {
-  it('over a day of 42-second polls saves positions every poll, every station board within 15 minutes, messages hourly and the daily answers once, inside its request share', async () => {
+  it('over 24 hours of 42-second polls saves positions, boards, messages and daily answers on their own cadences', async () => {
     const h = harness(), boardAt = new Map<string, number[]>();
     let bundles = 0, list = 0, schedule = 0;
     for (let i = 0; i * 42_000 < 86_400_000; i++) {
@@ -65,7 +171,8 @@ describe('RailData raw archive (D84)', () => {
     expect(count('getToken')).toBe(2); // Renewed once, after 23 hours.
     expect(count('getVehicleData')).toBe(bundles);
     expect(count('getStationMSG')).toBe(24);
-    expect([list, schedule, count('getStationList'), count('getStationSchedule')]).toEqual([1, 1, 1, 1]);
+    // This rolling 24-hour window touches two eligible Eastern days for the full station schedule.
+    expect([list, schedule, count('getStationList'), count('getStationSchedule')]).toEqual([1, 2, 1, 2]);
     expect(h.calls.length).toBeLessThanOrEqual(RAILDATA_REQUEST_LIMIT);
     expect(RAILDATA_REQUEST_LIMIT).toBeLessThan(NJT_REQUEST_LIMIT);
     expect([...boardAt.keys()].sort()).toEqual(STATIONS);
@@ -228,14 +335,14 @@ describe('RailData raw archive (D84)', () => {
     expect(result.failures.every(f => f.code === 'timed-out')).toBe(true);
     expect(result.responses.some(r => r.feed === 'raildata-poll')).toBe(true);
   });
-  it('asks a daily answer again in an hour when the raw archive could not take it (CodeRabbit, #324)', async () => {
+  it('asks for the station list again in an hour when the raw archive could not take it (CodeRabbit, #324)', async () => {
     const h = harness();
     await h.run(false);
     h.time(NOW + 42_000); await h.run();
     expect(h.calls.filter(c => c.method === 'getStationList')).toHaveLength(1);
     h.time(NOW + 3_600_000); const again = await h.run();
     if (typeof again !== 'object') throw new Error('refused');
-    expect(again.responses.map(r => r.feed)).toEqual(expect.arrayContaining(['raildata-getStationList', 'raildata-getStationSchedule']));
+    expect(again.responses.map(r => r.feed)).toContain('raildata-getStationList');
     // Taken this time, so it is not asked again for a day.
     h.time(NOW + 2 * 3_600_000); await h.run();
     h.time(NOW + 25 * 3_600_000 - 1); await h.run();
@@ -292,5 +399,22 @@ describe('RailData raw archive (D84)', () => {
     if (typeof paused !== 'object') throw new Error('refused');
     expect(paused.failures.length).toBeGreaterThan(0);
     expect(paused.failures.every(f => f.code === 'rate-limited')).toBe(true);
+  });
+});
+
+describe('RailData archive call deadline', () => {
+  it('counts a slow stored-state read against the timeout, so a call cannot start past its deadline (Codex review #454)', async () => {
+    let now = NOW;
+    const calls: string[] = [];
+    const store = new Map<string, unknown>([['rail-v1', { mints: [], token: { value: SECRET, at: NOW } }]]);
+    const storage: RailStorage = {
+      // The read takes 70 seconds of a 60-second budget.
+      get: async <T,>(key: string) => { now += 70_000; return structuredClone(store.get(key)) as T | undefined; },
+      put: async (key, value) => { store.set(key, structuredClone(value)); },
+    };
+    const fetchImpl = (async (url: RequestInfo | URL) => { calls.push(String(url)); return Response.json({}); }) as typeof fetch;
+    const rail = new RailBoards(storage, { NJT_API_USERNAME: 'synthetic-user', NJT_API_PASSWORD: 'synthetic-password' }, fetchImpl, () => now);
+    await expect(rail.archiveRequest('getStationSchedule', {}, 1024, 60_000)).rejects.toMatchObject({ code: 'timed-out' });
+    expect(calls).toHaveLength(0);
   });
 });

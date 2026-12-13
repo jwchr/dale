@@ -242,16 +242,19 @@ export class RailBoards {
   /** One raw RailData answer for the private archive (D84), sharing this object's token, mint limit and
    *  rate-limit pause with the Train screen. Returns the token too, so the archive can refuse any body containing it. */
   async archiveRequest(method: RailArchiveMethod, fields: Record<string, string>, maxBytes: number, timeoutMs = 30_000): Promise<{ bytes: Uint8Array<ArrayBuffer>; token: string }> {
+    // The deadline is fixed before reading stored state, so a slow read cannot carry a call past it
+    // (the schedule's midnight cutoff, Codex review #454).
+    const deadline = this.clock() + timeoutMs;
     const saved = await this.state();
     if (this.clock() < (saved.pausedUntil ?? 0)) throw new RailError('rate-limited');
-    // A token mint counts against the same limit, so mint and call together end by `timeoutMs` (Neon Nov26 g, #311).
+    if (deadline - this.clock() <= 0) throw new RailError('timed-out');
+    // A token mint counts against the same limit, so mint and call together end by the deadline (Neon Nov26 g, #311).
     // A mint still running at the limit finishes on its own and is kept for the next call.
-    const began = this.clock();
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const token = saved.token && began - saved.token.at < TOKEN_REFRESH_MS ? saved.token.value
-      : await Promise.race([this.newToken(saved), new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new RailError('timed-out')), timeoutMs); })])
+    const token = saved.token && this.clock() - saved.token.at < TOKEN_REFRESH_MS ? saved.token.value
+      : await Promise.race([this.newToken(saved), new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new RailError('timed-out')), deadline - this.clock()); })])
         .finally(() => clearTimeout(timer));
-    const left = timeoutMs - (this.clock() - began);
+    const left = deadline - this.clock();
     if (left <= 0) throw new RailError('timed-out');
     try { return { bytes: (await railFetch(method, { token, ...fields }, this.fetchImpl, maxBytes, left, true)).bytes, token }; }
     catch (error) { await this.refused(error, token, saved); throw error; }
