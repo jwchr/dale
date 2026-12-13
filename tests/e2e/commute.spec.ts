@@ -48,7 +48,7 @@ test('first run: wrong-side guard, save, zero-tap home on return', async ({ page
 
 test('reverse, gate card, exact-bus lock, all-day timetable, Spanish', async ({ page }) => {
   await page.goto(URL);
-  await saveCommute(page, '90002', /Maple Ave & Main St \(to NYC\)/, /Port Authority Bus Terminal/);
+  await saveCommute(page, '90002', /Maple Ave & Main St \((?:to NYC|hacia Nueva York)\)/, /Port Authority Bus Terminal/);
   await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
 
   // Toward New York the buses arrive at the rider's stop; leaving Port Authority they depart from it (Jeff, Dec 5).
@@ -98,7 +98,7 @@ test('reverse, gate card, exact-bus lock, all-day timetable, Spanish', async ({ 
 // Jeff, Dec 5: "I should be able to click anywhere on that whole line" in the all-day timetable.
 test('all-day timetable: tapping anywhere on a row opens that bus, in English and Spanish', async ({ page }) => {
   await page.goto(URL);
-  await saveCommute(page, '90002', /Maple Ave & Main St \(to NYC\)/, /Port Authority Bus Terminal/);
+  await saveCommute(page, '90002', /Maple Ave & Main St \((?:to NYC|hacia Nueva York)\)/, /Port Authority Bus Terminal/);
   await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
   await page.getByRole('button', { name: /All day|full-day/ }).click();
   const rows = page.locator('table.timetable tbody tr');
@@ -123,9 +123,9 @@ test('all-day timetable: tapping anywhere on a row opens that bus, in English an
 
 test('favorites keep the rider order', async ({ page }) => {
   await page.goto(URL);
-  await saveCommute(page, '90002', /Maple Ave & Main St \(to NYC\)/, /Port Authority Bus Terminal/);
+  await saveCommute(page, '90002', /Maple Ave & Main St \((?:to NYC|hacia Nueva York)\)/, /Port Authority Bus Terminal/);
   await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
-  await saveCommute(page, '90003', /Oak St & River Rd \(to NYC\)/, /Port Authority Bus Terminal/);
+  await saveCommute(page, '90003', /Oak St & River Rd \((?:to NYC|hacia Nueva York)\)/, /Port Authority Bus Terminal/);
   await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
   // Each saved trip is an article named by its trip (the dashboard card's h2 is "Next arrivals").
   const order = () => expect.poll(() => page.locator('article.fav').evaluateAll(nodes => nodes.map(n => n.getAttribute('aria-label') ?? '')));
@@ -169,7 +169,7 @@ test('first-ride guide from home and Settings, in English and Spanish', async ({
 
 test('ticket guide: labeled drawings of paper and app tickets, never a usable ticket', async ({ page }) => {
   await page.goto(URL);
-  await saveCommute(page, '90002', /Maple Ave & Main St \(to NYC\)/, /Port Authority Bus Terminal/);
+  await saveCommute(page, '90002', /Maple Ave & Main St \((?:to NYC|hacia Nueva York)\)/, /Port Authority Bus Terminal/);
   await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
   await page.getByRole('button', { name: /Reverse/ }).click();
   await page.locator('article[data-favorite-id]').locator('.dep').first().click();
@@ -283,7 +283,7 @@ test.describe('printed timetable data (route 165)', () => {
 
   test('a commute to an in-between stop reverses from across the street', async ({ page }) => {
     await page.goto('/?printed=1&now=2026-11-04T07:50');
-    await saveCommute(page, 'irvington', /Irvington St\. \(to New York\)/, /^Hackensack \(Sears\) .*\(to New York\)$/);
+    await saveCommute(page, 'irvington', /Irvington St\. \((?:to New York|hacia Nueva York)\)/, /^Hackensack \(Sears\) .*\((?:to New York|hacia Nueva York)\)$/);
     await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
     const card = page.locator('article[data-favorite-id]');
     await expect(card.locator('.dep-time')).toHaveCount(3);
@@ -301,7 +301,7 @@ test.describe('printed timetable data (route 165)', () => {
   test('commute sign and departure rows fit a 320 px phone with large text, in English and Spanish', async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 800 });
     await page.goto('/?printed=1&now=2026-11-04T17:10');
-    await saveCommute(page, 'irvington', /Irvington St\. \(to New York\)/, /Port Authority Bus Terminal/);
+    await saveCommute(page, 'irvington', /Irvington St\. \((?:to New York|hacia Nueva York)\)/, /Port Authority Bus Terminal/);
     await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
     await page.getByRole('button', { name: /Reverse/ }).click(); // Port Authority rows carry a gate line
     await page.addStyleTag({ content: 'html { font-size: 130%; } body { font-size: 20.8px; }' }); // the phone's text size set to 130%
@@ -347,7 +347,7 @@ test.describe('printed timetable data (route 165)', () => {
     await expect(page.getByRole('note').filter({ hasText: 'Clocks go' })).toHaveCount(0);
     // Fall-back night again: a ride on the same bus that ends before 2 AM (Port Authority to Hackensack) gets no note.
     await page.goto('/?printed=1&now=2026-11-01T01:00');
-    await saveCommute(page, 'port authority', /^New York - Port Authority Bus Terminal$/, /^Hackensack \(Sears\) .*\(to Westwood\)$/, 'nj');
+    await saveCommute(page, 'port authority', /^New York - Port Authority Bus Terminal$/, /^Hackensack \(Sears\) .*\((?:to|hacia) Westwood\)$/, 'nj');
     await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
     await page.locator('article[data-favorite-id]').nth(1).locator('.dep').first().click();
     await openMoreDetails(page);
@@ -356,7 +356,7 @@ test.describe('printed timetable data (route 165)', () => {
     await expect(page.getByRole('note').filter({ hasText: 'Clocks go' })).toHaveCount(0);
     // ...but boarding the same bus after the change (River Edge to Oradell, 1:03 AM) does get the note.
     await page.getByRole('button', { name: 'Back', exact: true }).click();
-    await saveCommute(page, 'river edge', /^River Edge .*\(to Westwood\)$/, /^Oradell - Kinderkamack Rd\. at New Milford Ave\./, 'nj');
+    await saveCommute(page, 'river edge', /^River Edge .*\((?:to|hacia) Westwood\)$/, /^Oradell - Kinderkamack Rd\. at New Milford Ave\./, 'nj');
     await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
     // In real time the 1:14 AM bus (old clock) leaves before the 1:03 AM bus (new clock), so 1:14 is listed first.
     const card = page.locator('article[data-favorite-id]').nth(2);
@@ -380,7 +380,7 @@ test.describe('printed timetable data (route 165)', () => {
   test('the all-day timetable explains the clock change only where a listed bus runs through it', async ({ page }) => {
     // Spring-forward day: at Oradell the 1:10 AM bus's printed 2:08 arrival shows 3:08 AM, so the note shows.
     await page.goto('/?printed=1&now=2027-03-14T00:30');
-    await saveCommute(page, 'river edge', /^River Edge .*\(to Westwood\)$/, /^Oradell - Kinderkamack Rd\. at New Milford Ave\./, 'nj');
+    await saveCommute(page, 'river edge', /^River Edge .*\((?:to|hacia) Westwood\)$/, /^Oradell - Kinderkamack Rd\. at New Milford Ave\./, 'nj');
     await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
     await page.getByRole('button', { name: /All day|full-day/ }).click();
     await expect(page.locator('table.timetable .link-cell').first()).toBeVisible();
@@ -388,7 +388,7 @@ test.describe('printed timetable data (route 165)', () => {
     await expect(page.getByRole('note').filter({ hasText: 'Clocks go ahead an hour at 2 AM on this day' })).toBeVisible();
     // Same day, Weehawken to West New York: no bus runs through 2 AM there, every time reads as printed, no note.
     await page.getByRole('button', { name: 'Back', exact: true }).click();
-    await saveCommute(page, '47/48th', /^Weehawken - Blvd\. East at 47\/48th St\. \(to Westwood\)$/, /^West New York .*\(to Westwood\)$/, 'nj');
+    await saveCommute(page, '47/48th', /^Weehawken - Blvd\. East at 47\/48th St\. \((?:to|hacia) Westwood\)$/, /^West New York .*\((?:to|hacia) Westwood\)$/, 'nj');
     await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
     await page.locator('article[data-favorite-id]').nth(1).getByRole('button', { name: /All day|full-day/ }).click();
     await expect(page.locator('table.timetable .link-cell').first()).toBeVisible();
@@ -409,14 +409,14 @@ test.describe('printed timetable data (route 165)', () => {
     await expect(page.getByText("on NJ Transit's holiday list")).toHaveCount(0);
 
     // A stop on the Westwood-bound side: buses here never reach Port Authority, and the twin is named without a distance.
-    await saveCommute(page, 'irvington', /Irvington St\. \(to Westwood\)/, /Port Authority Bus Terminal/, 'nj');
+    await saveCommute(page, 'irvington', /Irvington St\. \((?:to|hacia) Westwood\)/, /Port Authority Bus Terminal/, 'nj');
     await expect(page.getByRole('alert')).toContainText('Wrong side of the street');
     await expect(page.getByRole('alert')).not.toContainText(' m away');
     await page.getByRole('button', { name: 'Use that stop' }).click();
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Westwood - Broadway at Irvington St. (to New York)');
     // Every stop toward New York is offered; the Westwood-bound short-trip ends (River Edge, Oradell) are not.
-    await expect(page.getByRole('button', { name: /^River Edge .*\(to New York\)/, includeHidden: true })).toHaveCount(1);
-    await expect(page.getByRole('button', { name: /(River Edge|Oradell).*\(to Westwood\)/, includeHidden: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /^River Edge .*\((?:to New York|hacia Nueva York)\)/, includeHidden: true })).toHaveCount(1);
+    await expect(page.getByRole('button', { name: /(River Edge|Oradell).*\((?:to|hacia) Westwood\)/, includeHidden: true })).toHaveCount(0);
     await page.getByRole('button', { name: /Port Authority Bus Terminal/ }).click();
     await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
 
@@ -460,7 +460,7 @@ test.describe('printed timetable data (route 165)', () => {
   test("Thanksgiving: holiday warning at the top, in the timetable and on the trip", async ({ page }) => {
     await page.goto('/?printed=1&now=2026-11-26T07:50');
     await expect(page.locator('.status-line')).toContainText("Today is on NJ Transit's holiday list");
-    await saveCommute(page, 'irvington', /Irvington St\. \(to New York\)/, /Port Authority Bus Terminal/);
+    await saveCommute(page, 'irvington', /Irvington St\. \((?:to New York|hacia Nueva York)\)/, /Port Authority Bus Terminal/);
     await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
     await page.getByRole('button', { name: /All day|full-day/ }).click();
     const holidayNote = page.getByRole('note').filter({ hasText: "This day is on NJ Transit's holiday list" });
@@ -476,7 +476,7 @@ test.describe('printed timetable data (route 165)', () => {
     await page.getByRole('button', { name: /find a stop/i }).first().click();
     await page.getByRole('group', { name: 'Which way?' }).getByRole('button', { name: 'To New Jersey', exact: true }).click();
     await page.getByRole('searchbox').fill('emerson');
-    await page.getByRole('button', { name: /Emerson .*\(to Westwood\)/ }).click();
+    await page.getByRole('button', { name: /Emerson .*\((?:to|hacia) Westwood\)/ }).click();
     await expect(page.getByRole('note').filter({ hasText: 'No bus from this stop goes to New York' })).toBeVisible();
     await expect(page.getByRole('button', { name: /Port Authority/ })).toHaveCount(0);
   });
@@ -486,7 +486,7 @@ test.describe('Get me home (issue #32)', () => {
   test.use({ serviceWorkers: 'block' });
   test('lists every scheduled way home in the data and says what it did not search', async ({ page }) => {
     await page.goto('/?printed=1&now=2026-11-04T18:00');
-    await saveCommute(page, 'irvington', /Irvington St\. \(to New York\)/, /Port Authority Bus Terminal/);
+    await saveCommute(page, 'irvington', /Irvington St\. \((?:to New York|hacia Nueva York)\)/, /Port Authority Bus Terminal/);
     await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
     await page.locator('.dep').first().click();
     await openMoreDetails(page);
@@ -531,7 +531,7 @@ test.describe('history (issue #48)', () => {
 
   test('more than 20 screens deep, Back still reaches home', async ({ page }) => {
     await page.goto('/?printed=1&now=2026-11-04T18:00');
-    await saveCommute(page, 'irvington', /Irvington St\. \(to New York\)/, /Port Authority Bus Terminal/);
+    await saveCommute(page, 'irvington', /Irvington St\. \((?:to New York|hacia Nueva York)\)/, /Port Authority Bus Terminal/);
     await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
     await page.getByRole('button', { name: /Reverse/ }).click();
     await page.locator('.dep').first().click();
@@ -547,7 +547,7 @@ test.describe('history (issue #48)', () => {
 
   test('the timetable keeps its chosen day when the rider comes back from a trip', async ({ page }) => {
     await page.goto('/?printed=1&now=2026-11-04T07:50');
-    await saveCommute(page, 'irvington', /Irvington St\. \(to New York\)/, /Port Authority Bus Terminal/);
+    await saveCommute(page, 'irvington', /Irvington St\. \((?:to New York|hacia Nueva York)\)/, /Port Authority Bus Terminal/);
     await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
     await page.getByRole('button', { name: /All day|full-day/ }).click();
     await page.getByRole('tab', { name: 'Tomorrow' }).click();
@@ -558,7 +558,7 @@ test.describe('history (issue #48)', () => {
 
   test('the phone’s or browser’s own Back steps back inside Dale', async ({ page }) => {
     await page.goto('/?printed=1&now=2026-11-04T07:50');
-    await saveCommute(page, 'irvington', /Irvington St\. \(to New York\)/, /Port Authority Bus Terminal/);
+    await saveCommute(page, 'irvington', /Irvington St\. \((?:to New York|hacia Nueva York)\)/, /Port Authority Bus Terminal/);
     await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
     const url = page.url();
     await page.locator('.dep').first().click();
@@ -573,7 +573,7 @@ test.describe('last-bus reminder (issue #58)', () => {
   test.use({ serviceWorkers: 'block' });
   test('counts down to the last listed return and saves a calendar reminder', async ({ page }) => {
     await page.goto('/?printed=1&now=2026-11-04T18:00');
-    await saveCommute(page, 'irvington', /Irvington St\. \(to New York\)/, /Port Authority Bus Terminal/);
+    await saveCommute(page, 'irvington', /Irvington St\. \((?:to New York|hacia Nueva York)\)/, /Port Authority Bus Terminal/);
     await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
     await page.locator('.dep').first().click();
     await openMoreDetails(page);
@@ -595,7 +595,7 @@ test.describe('boarding check (issue #55)', () => {
   test.use({ serviceWorkers: 'block' });
   test('confirms the scheduled trip serves your stop and shows the driver a bilingual card', async ({ page }) => {
     await page.goto('/?printed=1&now=2026-11-04T18:00');
-    await saveCommute(page, 'irvington', /Irvington St\. \(to New York\)/, /Port Authority Bus Terminal/);
+    await saveCommute(page, 'irvington', /Irvington St\. \((?:to New York|hacia Nueva York)\)/, /Port Authority Bus Terminal/);
     await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
     await page.getByRole('button', { name: /Reverse/ }).click();
     await page.locator('.dep').first().click();
@@ -638,7 +638,7 @@ test.describe('leave-by countdown (issue #54)', () => {
   test.use({ serviceWorkers: 'block' });
   test('flags the bus that arrives first on the demo', async ({ page }) => {
     await page.goto(URL);
-    await saveCommute(page, 'maple', /Maple Ave & Main St \(to NYC\)/, /Port Authority Bus Terminal/);
+    await saveCommute(page, 'maple', /Maple Ave & Main St \((?:to NYC|hacia Nueva York)\)/, /Port Authority Bus Terminal/);
     await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
     const card = page.locator('article[data-favorite-id]');
     // Two 8:06 buses: the 165T express gets in first, and the card says why.
@@ -649,7 +649,7 @@ test.describe('leave-by countdown (issue #54)', () => {
 
   test('counts down to leaving, plans an arrive-by time, and keeps the plan on this phone', async ({ page }) => {
     await page.goto('/?printed=1&now=2026-11-04T06:49');
-    await saveCommute(page, 'irvington', /Irvington St\. \(to New York\)/, /Port Authority Bus Terminal/);
+    await saveCommute(page, 'irvington', /Irvington St\. \((?:to New York|hacia Nueva York)\)/, /Port Authority Bus Terminal/);
     await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
     const card = page.locator('article[data-favorite-id]');
     await card.getByRole('button', { name: 'Leave by', exact: true }).click();
@@ -701,7 +701,7 @@ test.describe('saved backup plans (issue #62)', () => {
   test.use({ serviceWorkers: 'block' });
   test('the rider keeps their own plans on the rescue screen, labeled as their notes', async ({ page }) => {
     await page.goto('/?printed=1&now=2026-11-04T18:00');
-    await saveCommute(page, 'irvington', /Irvington St\. \(to New York\)/, /Port Authority Bus Terminal/);
+    await saveCommute(page, 'irvington', /Irvington St\. \((?:to New York|hacia Nueva York)\)/, /Port Authority Bus Terminal/);
     await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
     await page.getByRole('button', { name: /Reverse/ }).click();
     await page.locator('.dep').first().click();
@@ -757,7 +757,7 @@ test.describe('home card actions and version (owner request 2026-11-04)', () => 
   test.use({ serviceWorkers: 'block' });
   test('the commute card opens Get me home directly, and About and the header show the version and build time', async ({ page }) => {
     await page.goto('/?printed=1&now=2026-11-04T18:00');
-    await saveCommute(page, 'irvington', /Irvington St\. \(to New York\)/, /Port Authority Bus Terminal/);
+    await saveCommute(page, 'irvington', /Irvington St\. \((?:to New York|hacia Nueva York)\)/, /Port Authority Bus Terminal/);
     await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
     const card = page.locator('article[data-favorite-id]');
     await expect(card).toContainText('Tap a bus to lock onto it, ride, check it or share');

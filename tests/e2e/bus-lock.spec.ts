@@ -14,7 +14,7 @@ async function selectDemoTrip(page: Page, estimatedBoarding = false) {
   await page.goto(`/?${estimatedBoarding ? "printed=1&" : ""}now=2026-11-04T07:50${estimatedBoarding ? '' : '&demo'}`);
   await page.getByRole('button', { name: 'Find a stop' }).first().click();
   await page.getByRole('searchbox').fill('90002');
-  await page.getByRole('button', { name: /Maple Ave & Main St \(to NYC\)/ }).click();
+  await page.getByRole('button', { name: /Maple Ave & Main St \((?:to NYC|hacia Nueva York)\)/ }).click();
   await page.getByRole('button', { name: /Port Authority Bus Terminal/ }).click();
   await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
   await page.locator('.dep').first().click();
@@ -97,7 +97,7 @@ test('printed timetable never exposes invented GPS controls or claims community 
   await page.goto('/?printed=1&now=2026-11-04T17:10');
   await page.getByRole('button', { name: 'Find a stop' }).first().click();
   await page.getByRole('searchbox').fill('irvington');
-  await page.getByRole('button', { name: /Irvington St\. \(to New York\)/ }).click();
+  await page.getByRole('button', { name: /Irvington St\. \((?:to New York|hacia Nueva York)\)/ }).click();
   await page.getByRole('button', { name: /Port Authority Bus Terminal/ }).click();
   await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
   await page.locator('.dep').first().click();
@@ -111,7 +111,7 @@ test('printed last return includes its next-day date, earlier option, following 
   await page.goto('/?printed=1&now=2026-11-04T03:00');
   await page.getByRole('button', { name: 'Find a stop' }).first().click();
   await page.getByRole('searchbox').fill('irvington');
-  await page.getByRole('button', { name: /Irvington St\. \(to New York\)/ }).click();
+  await page.getByRole('button', { name: /Irvington St\. \((?:to New York|hacia Nueva York)\)/ }).click();
   await page.getByRole('button', { name: /Port Authority Bus Terminal/ }).click();
   await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
   await page.locator('.dep').filter({ has: page.locator('.route-badge', { hasText: /^165$/ }) }).first().click();
@@ -190,7 +190,7 @@ test('ride mode on the printed timetable gives scheduled times only, never a sto
   await page.goto('/?printed=1&now=2026-11-04T07:50');
   await page.getByRole('button', { name: 'Find a stop' }).first().click();
   await page.getByRole('searchbox').fill('irvington');
-  await page.getByRole('button', { name: /Irvington St\. \(to New York\)/ }).click();
+  await page.getByRole('button', { name: /Irvington St\. \((?:to New York|hacia Nueva York)\)/ }).click();
   await page.getByRole('button', { name: /Port Authority Bus Terminal/ }).click();
   await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
   await page.locator('.dep').first().click();
@@ -252,7 +252,7 @@ test('a lock survives a reload: offered back, never resumed silently, original t
   await page.goto('/?printed=1&now=2026-11-04T07:50');
   await page.getByRole('button', { name: 'Find a stop' }).first().click();
   await page.getByRole('searchbox').fill('irvington');
-  await page.getByRole('button', { name: /Irvington St\. \(to New York\)/ }).click();
+  await page.getByRole('button', { name: /Irvington St\. \((?:to New York|hacia Nueva York)\)/ }).click();
   await page.getByRole('button', { name: /Port Authority Bus Terminal/ }).click();
   await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
   await page.locator('.dep').first().click();
@@ -264,7 +264,7 @@ test('a lock survives a reload: offered back, never resumed silently, original t
 
   await page.reload();
   const offer = page.locator('.lock-return[role="note"]');
-  await expect(offer).toContainText(/Resume watching your 7:52 AM 165 from Westwood - Broadway at Irvington St\. \(to New York\)\?/);
+  await expect(offer).toContainText(/Resume watching your 7:52 AM 165 from Westwood - Broadway at Irvington St\. \((?:to New York|hacia Nueva York)\)\?/);
   await expect(page.locator('.bus-lock')).toHaveCount(0); // not resumed until asked
   await offer.getByRole('button', { name: 'Resume' }).click();
   await expect(page.locator('.bus-lock .lock-phase')).toHaveText('Waiting at this stop');
@@ -308,7 +308,7 @@ test('full screen on the printed timetable omits the retired top notice', async 
   await page.goto('/?printed=1&now=2026-11-04T07:50');
   await page.getByRole('button', { name: 'Find a stop' }).first().click();
   await page.getByRole('searchbox').fill('irvington');
-  await page.getByRole('button', { name: /Irvington St\. \(to New York\)/ }).click();
+  await page.getByRole('button', { name: /Irvington St\. \((?:to New York|hacia Nueva York)\)/ }).click();
   await page.getByRole('button', { name: /Port Authority Bus Terminal/ }).click();
   await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
   await page.locator('.dep').first().click();
@@ -367,7 +367,7 @@ test('trip update on the printed timetable has no DEMO mark, and reads in Spanis
   await page.getByRole('button', { name: 'Atrás' }).click();
   await page.getByRole('button', { name: /Buscar parada/i }).first().click();
   await page.getByRole('searchbox').fill('irvington');
-  await page.getByRole('button', { name: /Irvington St\. \(to New York\)/ }).click();
+  await page.getByRole('button', { name: /Irvington St\. \((?:to New York|hacia Nueva York)\)/ }).click();
   await page.getByRole('button', { name: /Port Authority Bus Terminal/ }).click();
   await page.getByRole('button', { name: 'Guardar viaje', exact: true }).first().click();
   await page.locator('.dep').first().click();
@@ -460,7 +460,7 @@ test('report history: last week’s own reports show for the same bus, labeled a
   await page.goto('/?printed=1&now=2026-10-28T06:10');
   await page.getByRole('button', { name: 'Find a stop' }).first().click();
   await page.getByRole('searchbox').fill('irvington');
-  await page.getByRole('button', { name: /Irvington St\. \(to New York\)/ }).click();
+  await page.getByRole('button', { name: /Irvington St\. \((?:to New York|hacia Nueva York)\)/ }).click();
   await page.getByRole('button', { name: /Port Authority Bus Terminal/ }).click();
   await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
   await page.locator('.dep').first().click();
@@ -580,7 +580,7 @@ test('ride progress on the printed timetable: no stop locations, so taps only, s
   await page.goto('/?printed=1&now=2026-11-04T07:50');
   await page.getByRole('button', { name: 'Find a stop' }).first().click();
   await page.getByRole('searchbox').fill('irvington');
-  await page.getByRole('button', { name: /Irvington St\. \(to New York\)/ }).click();
+  await page.getByRole('button', { name: /Irvington St\. \((?:to New York|hacia Nueva York)\)/ }).click();
   await page.getByRole('button', { name: /Port Authority Bus Terminal/ }).click();
   await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
   await page.locator('.dep').first().click();

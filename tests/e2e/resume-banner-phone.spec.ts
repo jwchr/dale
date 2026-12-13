@@ -11,7 +11,7 @@ for (const lang of ['en', 'es'] as const) for (const skin of ['household', 'gard
   await page.goto('/?printed=1&now=2026-11-04T07:50');
   await page.getByRole('button', { name: t.findStop, exact: true }).click();
   await page.getByRole('searchbox').fill('irvington');
-  await page.getByRole('button', { name: /Irvington St\. \(to New York\)/ }).click();
+  await page.getByRole('button', { name: /Irvington St\. \((?:to New York|hacia Nueva York)\)/ }).click();
   await page.getByRole('button', { name: /Port Authority Bus Terminal/ }).click();
   await page.getByRole('button', { name: t.selection.save, exact: true }).first().click();
   await page.locator('.dep').first().click();

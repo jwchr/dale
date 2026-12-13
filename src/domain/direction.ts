@@ -1,5 +1,6 @@
 import type { Dataset, Stop } from './types';
 import { boardIndex, canBoardAt, dropIndex, isNyTerminal } from './place.ts';
+import { stripStopDirection } from './stopDirection.ts';
 
 /** Great-circle distance in meters. */
 export function distanceM(a: { lat: number; lon: number }, b: { lat: number; lon: number }): number {
@@ -146,7 +147,7 @@ function computeReturnLeg(ds: Dataset, fromStopId: string, toStopId: string, rou
 
 /**
  * Case- and accent-insensitive stop search by name or exact stop code. An exact code ranks first, then
- * names that match without their direction label ("Westwood - ..." before "... (to Westwood)").
+ * names that match without their direction label ("Westwood - ..." before "... (to Westwood)" or "(hacia Westwood)").
  * `label` is the name the rider sees (GWB Bus Station in their language, CodeRabbit #424); the feed name still matches.
  */
 export function searchStops(ds: Dataset, query: string, limit = 20, label: (s: Stop) => string = (s) => s.name): Stop[] {
@@ -156,7 +157,7 @@ export function searchStops(ds: Dataset, query: string, limit = 20, label: (s: S
   const words = q.split(/\s+/);
   const rank = (s: Stop) => {
     if (s.code === query.trim()) return 0;
-    const shown = label(s), place = norm(shown.replace(/\s*\(to [^)]*\)$/i, ''));
+    const shown = label(s), place = norm(stripStopDirection(shown));
     if (words.every((w) => place.includes(w))) return 1;
     return words.every((w) => norm(`${shown} ${s.name}`).includes(w)) ? 2 : 3;
   };

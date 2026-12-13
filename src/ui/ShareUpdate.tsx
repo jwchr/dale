@@ -7,9 +7,10 @@ import { tripUpdate } from '../domain/tripUpdate';
 import { formatTime12 } from '../domain/time';
 import type { Dataset } from '../domain/types';
 import { displayStopName, type Lang, type Strings } from './i18n';
+import { stripStopDirection } from '../domain/stopDirection';
 
 /** The place without the dataset's "(to …)" direction hint, which means nothing to the person reading. */
-const place = (name: string) => name.replace(/\s+\(to [^)]+\)$/i, '');
+const place = stripStopDirection;
 
 export function ShareUpdate({ ds, session, alightIndex, now, t, lang }: { ds: Dataset; session: BusSession; alightIndex: number; now: number; t: Strings; lang: Lang }) {
   const s = t.share;

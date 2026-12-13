@@ -46,19 +46,19 @@ for (const lang of ['en', 'es'] as const) {
     const nearby = page.locator('.near-me'), toNy = nearby.getByRole('button', { name: t.bound.ny, exact: true }), toNj = nearby.getByRole('button', { name: t.bound.nj, exact: true });
     await expect(toNy).toHaveAttribute('aria-pressed', 'true');
     await expect(nearby.locator('.results li')).toHaveCount(1);
-    await expect(nearby.locator('.results')).toContainText('Maple Ave & Main St (to NYC)');
+    await expect(nearby.locator('.results')).toContainText(`Maple Ave & Main St ${strings[lang].stopToward('NYC')}`);
     await toNj.click();
     await expect(toNj).toHaveAttribute('aria-pressed', 'true');
     await expect(toNy).toHaveAttribute('aria-pressed', 'false');
     await expect(nearby.locator('.results li')).toHaveCount(1);
-    await expect(nearby.locator('.results')).toContainText('Maple Ave & Main St (to Demo Terminal)');
+    await expect(nearby.locator('.results')).toContainText(`Maple Ave & Main St ${strings[lang].stopToward('Demo Terminal')}`);
     const input = page.locator('#stop-search'), found = page.locator('search').getByRole('button', { name: /Maple Ave/ });
     await input.fill('Maple');
     await expect(found).toHaveCount(1);
-    await expect(found).toContainText('(to Demo Terminal)');
+    await expect(found).toContainText(strings[lang].stopToward('Demo Terminal'));
     await toNy.click();
     await expect(found).toHaveCount(1);
-    await expect(found).toContainText('(to NYC)');
+    await expect(found).toContainText(strings[lang].stopToward('NYC'));
   });
 
   test(`a map that cannot draw says so and the list still works (${lang})`, async ({ page }) => {
@@ -79,7 +79,7 @@ for (const lang of ['en', 'es'] as const) {
     await expect(nearby.locator('.near-map canvas')).toBeVisible({ timeout: 15_000 });
     await expect(nearby.locator('.results li').first()).toHaveAttribute('data-n', '1');
     await nearby.locator('.results .stop-choice').first().click();
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Maple Ave & Main St (to NYC)');
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(`Maple Ave & Main St ${strings[lang].stopToward('NYC')}`);
   });
 
   test(`a name that only matches stops going the other way says to try the other direction (${lang})`, async ({ page, context }) => {

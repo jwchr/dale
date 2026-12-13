@@ -17,14 +17,15 @@ import { SignalWarning } from './SignalWarning';
 import { StreetMap } from './StreetMap';
 import { mapIsDark } from './SkinBackdrop';
 import type { MapStop } from './RouteMap';
+import { stripStopDirection } from '../domain/stopDirection';
 
 /** Per ride session, so leaving or entering full screen keeps the taps and the GPS choice. */
 const kept = new Map<string, { milestones: Milestone[]; follow: boolean; hideMap?: boolean }>();
 
-/** "Hackensack - Main St. at Anderson St. (to New York)" → town and detail, without the direction hint. */
+/** "Hackensack - Main St. at Anderson St. (to New York)" (or "(hacia Nueva York)") → town and detail, without the direction hint. */
 export function stopLabel(name: string): { town: string; detail: string } {
   // The strip is narrow: the terminal goes by the name riders use, as on the commute signs.
-  const plain = name.replace(/\s+\(to [^)]+\)$/i, '').replace(/Port Authority Bus Terminal/g, 'Port Authority');
+  const plain = stripStopDirection(name).replace(/Port Authority Bus Terminal/g, 'Port Authority');
   const i = plain.indexOf(' - ');
   return i > 0 ? { town: plain.slice(0, i), detail: plain.slice(i + 3) } : { town: plain, detail: '' };
 }

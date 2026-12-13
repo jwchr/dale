@@ -30,7 +30,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await page.getByRole('button', { name: t.find }).first().click();
       await page.getByRole('searchbox').fill('irvington');
       await audit(page, 'search');
-      await page.getByRole('button', { name: /Irvington St\. \(to New York\)/ }).click();
+      await page.getByRole('button', { name: /Irvington St\. \((?:to New York|hacia Nueva York)\)/ }).click();
       await audit(page, 'destinations');
       await page.getByRole('button', { name: /Port Authority Bus Terminal/ }).click();
       await page.getByRole('button', { name: t.save }).first().click();
@@ -87,7 +87,7 @@ for (const [skin, colorScheme] of [['household', 'light'], ['household', 'dark']
     await expect(page.locator('.skin-backdrop')).toHaveCount(1);
     await page.getByRole('button', { name: /Find a stop/i }).first().click();
     await page.getByRole('searchbox').fill('irvington');
-    await page.getByRole('button', { name: /Irvington St\. \(to New York\)/ }).click();
+    await page.getByRole('button', { name: /Irvington St\. \((?:to New York|hacia Nueva York)\)/ }).click();
     await page.getByRole('button', { name: /Port Authority Bus Terminal/ }).click();
     await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
     await audit(page, `${skin} home`);
