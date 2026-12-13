@@ -15,28 +15,34 @@ export function safeNjtFailure(error: unknown): string {
 }
 
 /** NJ Transit can send a JSON error with HTTP 200 instead of GTFS-Realtime protobuf. */
-const JSON_PARSE_MAX_BYTES = 64 * 1024;
+const ERROR_SCAN_BYTES = 64 * 1024;
+const JSON_START = new Set([0x7b, 0x5b, 0x22, 0x6e, 0x74, 0x66, 0x2d, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39]);
+/** A feed starts with its header (field 1, byte 0x0a): decoding just that header is a cheap check for every reply. */
+function startsWithFeedHeader(bytes: Uint8Array): boolean {
+  if (bytes[0] !== 0x0a) return false;
+  let length = 0, at = 1;
+  for (let shift = 0; shift < 35; shift += 7, at++) {
+    if (at >= bytes.byteLength) return false;
+    length += (bytes[at]! & 0x7f) * 2 ** shift;
+    if (bytes[at]! < 0x80) { at++; break; }
+  }
+  if (at + length > bytes.byteLength) return false;
+  try { return !!bindings.transit_realtime.FeedHeader.decode(bytes.subarray(at, at + length)).gtfsRealtimeVersion; } catch { return false; }
+}
 function rejectGtfsRtJsonError(bytes: Uint8Array): void {
-  // A feed's first byte is 0x0a (its header field), which is also a JSON newline, so a reply is "JSON-looking" when
-  // '{' or '[' follows an optional UTF-8 BOM and any JSON whitespace. Only those replies are checked, so a normal feed
-  // costs one short scan (Codex, CodeRabbit and Neon reviews of #454).
+  // Empty bodies are counted by the archive as their own case; a reply that starts with a real feed header passes.
+  if (!bytes.byteLength || startsWithFeedHeader(bytes)) return;
+  // Only JSON-looking replies are checked further (after an optional UTF-8 BOM and JSON whitespace): an object, list,
+  // string, number, true, false or null. Other replies pass through to the archive as before.
   let first = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0;
   while (first < bytes.byteLength && (bytes[first] === 0x20 || bytes[first] === 0x09 || bytes[first] === 0x0a || bytes[first] === 0x0d)) first++;
-  if (bytes[first] !== 0x7b && bytes[first] !== 0x5b) return;
-  // Small replies are read as JSON so a known NJ Transit error gets its own code. Larger ones skip the parse.
-  if (bytes.byteLength <= JSON_PARSE_MAX_BYTES) {
-    let parsed: unknown;
-    try { parsed = JSON.parse(new TextDecoder().decode(bytes)); } catch { /* Not JSON: the feed check below decides. */ }
-    const message = parsed && typeof parsed === 'object' ? (parsed as { errorMessage?: unknown }).errorMessage : undefined;
-    if (typeof message === 'string') {
-      if (/invalid token/i.test(message)) throw new NjtError('access-denied');
-      if (/daily usage limit/i.test(message)) throw new NjtError('rate-limited');
-    }
-    if (parsed !== null && typeof parsed === 'object') throw new NjtError('invalid-response');
-  }
-  // Keep a JSON-looking reply only if it really is a GTFS-Realtime feed (a header length of 123 or 91 bytes starts
-  // like this); anything else, cut-off JSON included, is never saved as bus or train data (Codex review of #454).
-  try { bindings.transit_realtime.FeedMessage.decode(bytes); } catch { throw new NjtError('invalid-response'); }
+  if (!JSON_START.has(bytes[first]!)) return;
+  // Not a whole feed (cut-off ones included), so never saved as bus or train data. Known NJ Transit errors get their
+  // own code at any size, with no JSON parse (Codex reviews of #454).
+  const text = new TextDecoder().decode(bytes.subarray(0, ERROR_SCAN_BYTES));
+  if (/invalid token/i.test(text)) throw new NjtError('access-denied');
+  if (/daily usage limit/i.test(text)) throw new NjtError('rate-limited');
+  throw new NjtError('invalid-response');
 }
 
 export async function njtRequest(endpoint: NjtEndpoint, fields: Record<string, string>, maxBytes: number, fetchImpl: typeof fetch = fetch, timeoutMs = 15_000, api: 'bus' | 'bus-dv' | 'rail-gtfsrt' = 'bus'): Promise<Uint8Array<ArrayBuffer>> {

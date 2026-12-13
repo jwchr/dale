@@ -300,17 +300,40 @@ describe('bounded private NJ Transit client', () => {
     const cut = new Uint8Array([0x0a, 0x7b, 0x0a, 0x03, 0x32, 0x2e, 0x30]);
     await expect(njtRequest('getVehiclePositions', { token: 't' }, 1024, (async () => new Response(cut)) as typeof fetch)).rejects.toThrow('invalid-response');
   });
-  it('refuses cut-off and oversized JSON without a full parse (Codex review of #454)', async () => {
+  it('refuses cut-off and oversized JSON (Codex review of #454)', async () => {
     const answer = (body: BodyInit) => (async () => new Response(body)) as typeof fetch;
     const bom = new Uint8Array([0xef, 0xbb, 0xbf, ...new TextEncoder().encode(' '.repeat(1025) + '{"status":')]);
     await expect(njtRequest('getVehiclePositions', { token: 't' }, 1024 * 1024, answer(bom))).rejects.toThrow('invalid-response');
     const list = JSON.stringify(Array.from({ length: 20_000 }, (_, i) => ({ note: `synthetic ${i}` })));
     expect(list.length).toBeGreaterThan(64 * 1024);
-    const parse = vi.spyOn(JSON, 'parse');
-    try {
-      await expect(njtRequest('getTripUpdates', { token: 't' }, 4 * 1024 * 1024, answer(list))).rejects.toThrow('invalid-response');
-      expect(parse).not.toHaveBeenCalled();
-    } finally { parse.mockRestore(); }
+    await expect(njtRequest('getTripUpdates', { token: 't' }, 4 * 1024 * 1024, answer(list))).rejects.toThrow('invalid-response');
+  });
+  it('refuses JSON strings, numbers, true, false and null, and classifies a large rate-limit reply (Codex review of #454)', async () => {
+    const answer = (body: BodyInit) => (async () => new Response(body)) as typeof fetch;
+    for (const api of ['bus', 'rail-gtfsrt'] as const) {
+      await expect(njtRequest('getVehiclePositions', { token: 't' }, 1024, answer('"Invalid token."'), 15_000, api)).rejects.toThrow('access-denied');
+      for (const body of ['null', 'true', 'false', '42', '-1', '"synthetic"', '\n  null']) {
+        await expect(njtRequest('getTripUpdates', { token: 't' }, 1024, answer(body), 15_000, api)).rejects.toThrow('invalid-response');
+      }
+    }
+    const limit = JSON.stringify({ errorMessage: 'Daily usage limit reached', detail: 'x'.repeat(100_000) });
+    expect(limit.length).toBeGreaterThan(64 * 1024);
+    await expect(njtRequest('getTripUpdates', { token: 't' }, 1024 * 1024, answer(limit), 15_000, 'rail-gtfsrt')).rejects.toThrow('rate-limited');
+  });
+  it('passes a real large feed whose header length looks like JSON (Codex review of #454)', async () => {
+    const entity = Array.from({ length: 4000 }, (_, i) => ({ id: `e${i}`, vehicle: { trip: { tripId: `synthetic-trip-${i}` }, position: { latitude: 40.7, longitude: -74 } } }));
+    for (const length of [0x7b, 0x5b, 0x22, 0x31]) {
+      const feed = new Uint8Array(bindings.transit_realtime.FeedMessage.encode({ header: { gtfsRealtimeVersion: 'v'.repeat(length - 2) }, entity }).finish());
+      expect([feed[0], feed[1]]).toEqual([0x0a, length]);
+      expect(feed.byteLength).toBeGreaterThan(64 * 1024);
+      const out = await njtRequest('getVehiclePositions', { token: 't' }, 4 * 1024 * 1024, (async () => new Response(feed)) as typeof fetch);
+      expect(Buffer.from(out).equals(Buffer.from(feed))).toBe(true);
+    }
+    // A feed written entities first does not look like JSON, so it passes untouched.
+    const entityFirst = bindings.transit_realtime.FeedMessage.encode({ header: { gtfsRealtimeVersion: '2.0' }, entity: [] }).finish();
+    const entityBytes = bindings.transit_realtime.FeedEntity.encode({ id: 'e1' }).finish();
+    const reordered = new Uint8Array([0x12, entityBytes.length, ...entityBytes, ...entityFirst]);
+    await expect(njtRequest('getAlerts', { token: 't' }, 1024, (async () => new Response(reordered)) as typeof fetch)).resolves.toEqual(reordered);
   });
   it('classifies JSON after a BOM, past 1 KiB of whitespace and above 1 MiB (CodeRabbit review of #454)', async () => {
     const answer = (body: BodyInit) => (async () => new Response(body)) as typeof fetch;
