@@ -1,5 +1,6 @@
 import { GHOST_AFTER_MS, type BoardSighting, type GhostBoardWindow, type GhostRollup, type GhostTrips } from './ghost-rollup';
 import type { HistoryStorage } from './history-journal';
+import { DATABASE_HEADROOM_BYTES } from './arrival-confidence';
 
 export const BOARD_KEEP_MS = 9 * 86_400_000;
 export const BOARD_SIGHTINGS_PER_BUNDLE = 512;
@@ -7,7 +8,7 @@ const PRUNE_PAGE = 256;
 const QUERY_CAP = 20_000;
 const MINUTE = 60_000;
 const KEEP_WRITES = 2500;
-const DATABASE_CAP = 450_000_000;
+const DATABASE_CAP = DATABASE_HEADROOM_BYTES;
 
 /** Failures within 10 minutes of each other share one span; spans live as long as board rows do, at most 50. */
 const FAILURE_MERGE_MS = 10 * MINUTE;

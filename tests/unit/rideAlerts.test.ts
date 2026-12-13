@@ -51,7 +51,7 @@ async function harness(options: { collection?: boolean; archive?: boolean; gates
   const feed: FeedState = { stop: 0, lonShift: 0, age: 1, vehicleId: 'bus-A', skipped: [] };
   const storage = {
     ...(options.sql === false ? {} : {
-      sql: { get databaseSize() { return full ? 500_000_000 : Number(db.prepare('PRAGMA page_count').get()!.page_count) * Number(db.prepare('PRAGMA page_size').get()!.page_size); }, exec(query: string, ...bindings: (string | number | null)[]) {
+      sql: { get databaseSize() { return full ? 2_000_000_000 : Number(db.prepare('PRAGMA page_count').get()!.page_count) * Number(db.prepare('PRAGMA page_size').get()!.page_size); }, exec(query: string, ...bindings: (string | number | null)[]) {
         const rows = db.prepare(query).all(...bindings) as Record<string, unknown>[];
         if (/^\s*(INSERT|UPDATE|DELETE)\b[^]*\bdale_ride_alerts\b/i.test(query)) rideWrites += Number(db.prepare('SELECT changes() AS n').get()!.n);
         return { toArray: () => rows };

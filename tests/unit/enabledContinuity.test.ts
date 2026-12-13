@@ -55,6 +55,13 @@ describe('enabled collector preservation without migration or mutation', () => {
     expect(preservesEnabled({ ...before, dailyWriteReservationLimit: 90_000 }, { ...after, dailyWriteReservationLimit: 1_000_000 }, NOW)).toBe(true);
     expect(() => preservesEnabled({ ...before, dailyWriteReservationLimit: 90_000 }, { ...after, dailyWriteReservationLimit: 999_999 })).toThrow();
     expect(() => preservesEnabled({ ...before, dailyWriteReservationLimit: 1_000_000 }, { ...after, dailyWriteReservationLimit: 90_000 })).toThrow();
+    // D106: the shared database guard may rise from 500 MB to exactly 2 GB once; never elsewhere, never down, and the journal cap stays fixed.
+    expect(preservesEnabled(before, { ...after, databaseByteLimit: 2_000_000_000 }, NOW)).toBe(true);
+    expect(preservesEnabled({ ...before, databaseByteLimit: 2_000_000_000 }, { ...after, databaseByteLimit: 2_000_000_000 }, NOW)).toBe(true);
+    expect(() => preservesEnabled(before, { ...after, databaseByteLimit: 1_000_000_000 })).toThrow();
+    expect(() => preservesEnabled(before, { ...after, databaseByteLimit: 2_000_000_001 })).toThrow();
+    expect(() => preservesEnabled({ ...before, databaseByteLimit: 2_000_000_000 }, { ...after, databaseByteLimit: 500_000_000 })).toThrow();
+    expect(() => preservesEnabled(before, { ...after, byteLimit: 1_000_000_000 })).toThrow();
     expect(() => preservesEnabled(before, { ...after, archive: { ...after.archive, reservedBytes: 0 } })).toThrow();
     // D86: the archive ceiling may rise to the approved 500 GB guard, never above it and never down.
     expect(preservesEnabled(before, { ...after, archive: { ...after.archive, byteLimit: 500_000_000_000 } }, NOW)).toBe(true);

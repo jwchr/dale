@@ -13,7 +13,7 @@ import type { HistoryStorage } from './history-journal';
 
 export const CONFIDENCE_SOURCE = `${LIVE_SOURCE}, measured by Dale`;
 export const FOLD_MS = 3600_000, CATCH_UP_MS = 300_000, MAX_FOLD_BATCHES = 240, FIRST_CONTEXT_MS = 15 * 60_000;
-export const MAX_ROW_BYTES = 1_000_000, MAX_CONFIDENCE_BYTES = 100_000_000, DATABASE_HEADROOM_BYTES = 450_000_000;
+export const MAX_ROW_BYTES = 1_000_000, MAX_CONFIDENCE_BYTES = 400_000_000, DATABASE_HEADROOM_BYTES = 1_800_000_000;
 /** Reserve units from the collector's spare daily write margin; false = not now. `keep` leaves margin for others. */
 export type SpareWrites = (units: number, now: number, keep?: number) => boolean;
 export interface FoldCounters { arrivals: number; duplicates: number; refusedRowLimit: number; skipped: Record<string, number> }
@@ -130,7 +130,7 @@ export class ArrivalConfidence {
       if (entry.isNew) newRows++;
     }
     const size = this.storage.sql.databaseSize;
-    // Leave the collector's own 500 MB database guard well clear, and keep these aggregates within their own cap.
+    // Leave the collector's own 2 GB database guard well clear, and keep these aggregates within their own cap.
     if (writes.length && (!Number.isSafeInteger(size) || size >= DATABASE_HEADROOM_BYTES || meta.bytes + delta > MAX_CONFIDENCE_BYTES)) { this.refusal = 'storage-limit'; return undefined; }
     if (!reserve(writes.length + 2 + (options.extraUnits ?? 0), now, options.keep)) { this.refusal = 'write-budget'; return undefined; }
     this.storage.transactionSync(() => {
