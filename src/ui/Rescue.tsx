@@ -7,7 +7,7 @@ import { rescueOptions, type RescueOption, type RescueTransfer, type RescueWider
 import { formatTime12, localHour, localYmd } from '../domain/time';
 import type { Dataset } from '../domain/types';
 import { BackupPlans } from './BackupPlans';
-import type { Lang, Strings } from './i18n';
+import { displayStopName, type Lang, type Strings } from './i18n';
 import { rescueStrings } from './rescueStrings';
 import { useRescueSchedule } from './useRescueSchedule';
 
@@ -40,7 +40,7 @@ export function Rescue({ ds, t, lang, now, fromStopId, homeStopId, usualRouteId,
   }, [ds, fromStopId, homeStopId, minute, usualRouteId, widerKey]);
   const widerSchedule = loaded.state === 'ready' ? loaded.schedule : undefined;
   const stops = useMemo(() => new Map([...ds.stops, ...(widerSchedule?.stops ?? [])].map(s => [s.id, s])), [ds, widerSchedule]);
-  const name = (id: string) => stops.get(id)?.name ?? id;
+  const name = (id: string) => displayStopName(stops.get(id), t, id);
   const clock = (at: number) => formatTime12(at, ds.meta.timezone, lang);
   const soon = result.options.filter((o) => !o.lastOnLine || o.dep.departs <= result.searchedUntil);
   const today = localYmd(now, ds.meta.timezone);

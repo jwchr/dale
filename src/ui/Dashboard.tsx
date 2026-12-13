@@ -1,7 +1,7 @@
 // Home dashboard pieces and the bottom tab bar (#101 part 2). Layout: docs/design/mockups/04-dashboard.jpg.
 // Original artwork only, drawn as inline SVG: no NJ Transit or Port Authority marks. The New Jersey outline
 // is hand-drawn from the state's real border points (simplified); the route map is schematic, not to scale.
-import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import { Fragment, useLayoutEffect, useRef, type ReactNode } from 'react';
 import type { Strings } from './i18n';
 
 const stroke = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.75, strokeLinecap: 'round', strokeLinejoin: 'round' } as const;
@@ -30,10 +30,12 @@ export const RescueIcon = () => <Icon className="icon-rescue"><path d="M3 11.5 1
 const Signpost = () => <Icon className="icon-signpost"><path d="M12 2.5v19M8.5 21.5h7M4.5 6.5h12.2l2.8 2.6-2.8 2.6H4.5zM19.5 13.5H7.3l-2.8 2.4 2.8 2.4h12.2z" /></Icon>;
 
 /** The version and when it was last updated (owner request 2026-12-02, replacing "Household Beta"); the full stamp stays in its title. */
-export function BetaPill({ label, title }: { label: string; title?: string }) {
-  // Version and date are two pieces, so a narrow top bar can stack them in a pill no wider than its text.
-  const cut = label.lastIndexOf(' (');
-  const text = cut > 0 ? <span className="beta-label"><span>{label.slice(0, cut)}</span> <span>{label.slice(cut + 1)}</span></span> : label;
+export function BetaPill({ parts, title }: { parts: string[]; title?: string }) {
+  // Version over day and time: two short lines leave the slogan room beside the pill (Dec 5 stamp rule). The hidden
+  // separator keeps the pill's text reading "version · day · time"; the day may wrap on the narrowest phones; the time never splits and keeps its dot.
+  const [version, ...when] = parts;
+  const text = when.length ? <span className="beta-label"><span>{version}</span><span className="beta-sep"> · </span>
+    <span>{when.map((part, i) => <Fragment key={i}>{i > 0 && ' '}{i === when.length - 1 ? <span className="nowrap">{i > 0 && '· '}{part}</span> : <>{i > 0 && '· '}{part}</>}</Fragment>)}</span></span> : version;
   return <span className="beta-pill" title={title}><span className="beta-dot" aria-hidden="true" />{text}</span>;
 }
 

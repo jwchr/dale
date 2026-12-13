@@ -62,13 +62,13 @@ test('the direction buttons switch the saved trip between New York and New Jerse
   const ny = page.getByRole('button', { name: 'To New York', exact: true }), nj = page.getByRole('button', { name: 'To New Jersey', exact: true });
   await expect(ny).toHaveAttribute('aria-pressed', 'true');
   await expect(nj).toHaveAttribute('aria-pressed', 'false');
-  await expect(page.locator('.dash-from')).toContainText('MAIN ST');
+  await expect(page.locator('.dash-from')).toContainText('Main St');
   await nj.click();
   await expect(nj).toHaveAttribute('aria-pressed', 'true');
   await expect(ny).toHaveAttribute('aria-pressed', 'false');
-  await expect(page.locator('.dash-from')).not.toContainText('MAIN ST');
+  await expect(page.locator('.dash-from')).not.toContainText(/main st/i);
   await ny.click();
-  await expect(page.locator('.dash-from')).toContainText('MAIN ST');
+  await expect(page.locator('.dash-from')).toContainText('Main St');
 });
 
 test('every tab opens its screen, in English and Spanish', async ({ page }) => {
@@ -301,19 +301,22 @@ for (const lang of ['en', 'es'] as const) test(`Routes & stops: the saved stop, 
   await expect(page.getByRole('button', { name: t.lockBus, exact: true })).toBeVisible();
 });
 
-test('the top pill shows the version and its 24-hour update time, never "Beta", in English and Spanish', async ({ page }) => {
-  const dates: Record<string, string[]> = {};
+const versionPillText = {
+  en: /^v\d+\.\d+\.(?:\d+|local) · [A-Z][a-z]+, [A-Z][a-z]+ ([1-9]\d?) · (?:[1-9]|1[0-2]):[0-5]\d[ap]m$/,
+  es: /^v\d+\.\d+\.(?:\d+|local) · \p{Ll}+, ([1-9]\d?) de \p{Ll}+ · (?:[1-9]|1[0-2]):[0-5]\d [ap]\. m\.$/u,
+};
+
+test('the top pill shows the version, full date and 12-hour build time in English and Spanish', async ({ page }) => {
+  const days: string[] = [];
   for (const lang of ['en', 'es'] as const) {
     await setup(page, 'failed', lang);
     const top = page.locator('.beta-pill');
     await expect(top).toBeVisible();
-    // "v0.3.512 (12/2 17:42)": version, then month/day (day/month in Spanish) and a 24-hour clock.
-    await expect(top).toHaveText(/^v\d+\.\d+\.(\d+|local) \(\d{1,2}\/\d{1,2} ([01]\d|2[0-3]):[0-5]\d\)$/);
+    await expect(top).toHaveText(versionPillText[lang]);
     await expect(top).not.toContainText(/beta/i);
-    dates[lang] = (await top.textContent())!.match(/\((\d{1,2})\/(\d{1,2})/)!.slice(1, 3);
+    days.push((await top.textContent())!.match(versionPillText[lang])![1]!);
   }
-  // Neon #364: the app passes the rider's language through, so Spanish swaps month and day.
-  expect(dates.es).toEqual([...dates.en!].reverse());
+  expect(days[0]).toBe(days[1]);
 });
 
 // One test per language, so each page has only one settings initializer (CodeRabbit, Dec 5).
@@ -328,12 +331,14 @@ for (const lang of ['en', 'es'] as const) test(`the version pill stays at the to
       else await page.locator(`.tab-bar .tab[data-tab="${tab}"]`).click();
       const pill = page.locator('.beta-pill');
       await expect(pill, `${lang} ${tab}`).toBeVisible();
-      await expect(pill).toHaveText(/^v\d+\.\d+\.(\d+|local) \(\d{1,2}\/\d{1,2}\s([01]\d|2[0-3]):[0-5]\d\)$/);
+      await expect(pill).toHaveText(versionPillText[lang]);
       const box = (await pill.boundingBox())!;
-      expect(box.x + box.width, `${lang} ${tab} pill inside the screen`).toBeLessThanOrEqual(390);
-      expect(box.x, `${lang} ${tab} pill on the right half`).toBeGreaterThan(195);
+      const right = box.x + box.width;
+      expect(right, `${lang} ${tab} pill inside the screen`).toBeLessThanOrEqual(390);
+      expect(right, `${lang} ${tab} pill near the right edge`).toBeGreaterThanOrEqual(390 - 24);
       // Same top row as the wordmark: a pill pushed onto a second header row would start below the wordmark.
       const mark = (await page.locator('.top .wordmark').boundingBox())!;
+      expect(box.x, `${lang} ${tab} pill clear of the wordmark`).toBeGreaterThanOrEqual(mark.x + mark.width);
       expect(box.y, `${lang} ${tab} pill in the top row`).toBeLessThan(mark.y + mark.height);
       expect(box.y + box.height, `${lang} ${tab} pill in the top row`).toBeGreaterThan(mark.y);
     }

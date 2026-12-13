@@ -9,7 +9,7 @@ import { formatTime12 } from '../domain/time';
 import { parseTowns, townAt } from '../domain/townEntry';
 import type { Dataset } from '../domain/types';
 import { BusCheck } from './BusCheck';
-import type { Lang, Strings } from './i18n';
+import { displayStopName, type Lang, type Strings } from './i18n';
 import { LiveIndicator } from './LiveIndicator';
 import './nyNow.css';
 
@@ -100,7 +100,7 @@ export function NyNowCard({ option, fastest, home, town, stop, color, open, onTo
       {byBus !== undefined && <p className="ny-total">{total === undefined ? s.byBus(duration(byBus)) : s.total(duration(total), duration(byBus))}</p>}
     </article>
     {open && gpsAt !== undefined && <BusCheck ds={ds} dep={dep} toStopId={option.terminalStopId} lang={lang} t={t} now={now} api={api}
-      routeBadge={badge(dep.route.id)} place={gwb ? t.commuteGwb : terminalStop?.name ?? t.unknownStop} stopName={stop} />}
+      routeBadge={badge(dep.route.id)} place={displayStopName(terminalStop, t)} stopName={stop} />}
   </li>;
 }
 
@@ -274,7 +274,7 @@ export function NyNow(props: Props) {
         const stop = stopsById.get(option.stopId);
         const town = stop?.city ?? (stop?.lat !== undefined && stop.lon !== undefined ? townAt(stop.lat, stop.lon, towns)?.name : undefined);
         const lineIndex = nearby.lines.indexOf(corridorLine(option.dep.route.shortName) ?? '');
-        return <NyNowCard key={id} {...props} option={option} town={town} stop={stop?.name ?? t.unknownStop}
+        return <NyNowCard key={id} {...props} option={option} town={town} stop={displayStopName(stop, t)}
           color={stripeColors[Math.max(0, lineIndex) % stripeColors.length]!}
           home={from === 'home'} fastest={id === fastest} open={openTrip === id} isTomorrow={isTomorrow}
           onToggle={() => setOpenTrip(openTrip === id ? undefined : id)} />;

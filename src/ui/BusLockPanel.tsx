@@ -17,7 +17,7 @@ import { tripStopTimes } from '../domain/schedule';
 import { distanceM } from '../domain/direction';
 import { formatTime12 } from '../domain/time';
 import type { Dataset } from '../domain/types';
-import type { Lang, Strings } from './i18n';
+import { displayStopName, type Lang, type Strings } from './i18n';
 import { BackupDeadlines } from './BackupDeadlines';
 import type { RescueOption } from '../domain/rescue';
 import { RideMode } from './RideMode';
@@ -57,7 +57,7 @@ export function BusLockPanel({ ds, session, alightIndex, now, t, lang, keepAwake
   const waiting = session.phase === 'waiting' && !['cancelled', 'ended'].includes(lock.status);
   const wake = useScreenWakeLock(waiting && keepAwake);
   const clock = (at: number) => formatTime12(at, ds.meta.timezone, lang);
-  const stopName = (id: string) => ds.stops.find((s) => s.id === id)?.name ?? id;
+  const stopName = (id: string) => displayStopName(ds.stops.find((s) => s.id === id), t, id);
   const stopTimes = tripStopTimes(ds, dep);
   const projection = getScheduleProjection(session, stopTimes, now);
   // Only a previously reporting bus gets the owner's moving estimate after a lost signal.
@@ -192,7 +192,7 @@ export function BusLockPanel({ ds, session, alightIndex, now, t, lang, keepAwake
       {last && <div className="lock-location">
         <h3>{b.position}</h3>
         <p className="small">{lastRecord ? b.source[lastRecord.source] : b.sourceUnknown} · {clock(last.observedAt)}</p>
-        {nearestStop && <p className="small">{b.near(nearestStop.name)}</p>}
+        {nearestStop && <p className="small">{b.near(displayStopName(nearestStop, t))}</p>}
         <details className="lock-about">
           <summary>{b.exactPosition}</summary>
           <p className="coordinates">{last.lat.toFixed(5)}, {last.lon.toFixed(5)}</p>

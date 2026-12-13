@@ -7,7 +7,7 @@ import { isTurnpikeExpress, routeLabel } from '../domain/routeDisplay';
 import { lockableTrips } from '../domain/schedule';
 import { alightableIndex, boardIndex, samePlace } from '../domain/place';
 import type { Dataset, Departure } from '../domain/types';
-import { strings, type Lang, type Strings } from './i18n';
+import { displayStopName, strings, type Lang, type Strings } from './i18n';
 
 export interface EarlierSelection {
   stop: string;
@@ -173,7 +173,7 @@ export function followTitle(ds: Dataset, t: Strings, dep: Departure) {
   const [prefix, ...rest] = sign.split(/\s+/);
   const destination = prefix?.toUpperCase() === dep.route.shortName.toUpperCase() ? rest.join(' ') : sign;
   const finalStop = dep.pattern.stopIds.at(-1);
-  const headsign = destination || ds.stops.find(s => s.id === finalStop)?.name || t.unknownStop;
+  const headsign = destination || displayStopName(ds.stops.find(s => s.id === finalStop), t);
   return t.earlierBuses.to(routeLabel(dep.route.shortName, t.gateTurnpikeExpress), headsign);
 }
 

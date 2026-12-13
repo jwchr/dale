@@ -3,7 +3,7 @@ import type { Dataset } from '../domain/types';
 import type { ScheduleSource } from '../domain/commuteChanges';
 import { routeNumber } from '../domain/routeDisplay';
 import { formatTime12, localYmd, parseYmd, zonedWallTime } from '../domain/time';
-import type { Lang, Strings } from './i18n';
+import { displayStopName, type Lang, type Strings } from './i18n';
 
 export function briefingDate(date: string, lang: Lang, tz: string) {
   const [y, m, d] = parseYmd(date);
@@ -38,8 +38,8 @@ export function CommuteBriefing({ ds, selection, now, t, lang, onTimetable, onRe
       <p className="briefing-scope">{routeNames
         .filter((name, i, names) => name === undefined || names.indexOf(name) === i)
         .map(name => name ?? b.missingRoute).join(' / ') || b.allRoutes}
-        {' · '}{ds.stops.find(s => s.id === selection.fromStopId)?.name ?? b.missingStop}
-        {' → '}{ds.stops.find(s => s.id === selection.toStopId)?.name ?? b.missingStop}</p>
+        {' · '}{displayStopName(ds.stops.find(s => s.id === selection.fromStopId), t, b.missingStop)}
+        {' → '}{displayStopName(ds.stops.find(s => s.id === selection.toStopId), t, b.missingStop)}</p>
       <p>{briefingDate(selection.date, lang, tz)} · {b.allDay}</p>
       <p>{model.state === 'scheduled' ? b.scheduled(model.departures.length) : b[model.state]}</p>
       <details><summary>{b.source}</summary>

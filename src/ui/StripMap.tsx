@@ -12,7 +12,7 @@ import { tripStopTimes } from '../domain/schedule';
 import { formatTime12 } from '../domain/time';
 import { clampMilestones, fixPosition, hasLocations, stopReached, tripProgress, type Fix, type Milestone } from '../domain/tripProgress';
 import type { Dataset } from '../domain/types';
-import type { Lang, Strings } from './i18n';
+import { displayStopName, type Lang, type Strings } from './i18n';
 import { SignalWarning } from './SignalWarning';
 import { StreetMap } from './StreetMap';
 import { mapIsDark } from './SkinBackdrop';
@@ -51,7 +51,7 @@ export function StripMap({ ds, session, alightIndex, now, t, lang }: { ds: Datas
   const times = stopTimes.map((x) => x.at);
   const located = hasLocations(stops);
   const clock = (at: number, estimated = false) => `${estimated ? '~' : ''}${formatTime12(at, ds.meta.timezone, lang)}`;
-  const name = (i: number) => stops[i]?.name ?? ids[i] ?? '';
+  const labelAt = (i: number) => stopLabel(displayStopName(stops[i], t, ids[i] ?? ''));
 
   const [stored, setState] = useState(() => kept.get(session.id) ?? { milestones: [], follow: false });
   const update = (next: typeof stored) => { kept.set(session.id, next); setState(next); };
@@ -123,13 +123,13 @@ export function StripMap({ ds, session, alightIndex, now, t, lang }: { ds: Datas
   const delay = progress.delayMin;
   const pace = delay === undefined ? p.byTimetable : delay === 0 ? p.onTime : delay > 0 ? p.behind(delay) : p.ahead(-delay);
   const source = progress.basis === 'timetable' ? p.noEvidence
-    : progress.basis === 'tap' ? p.fromTap(((l) => (l.detail ? `${l.town}, ${l.detail}` : l.town))(stopLabel(name(tapIndex))), clock(progress.observedAt!))
+    : progress.basis === 'tap' ? p.fromTap(((l) => (l.detail ? `${l.town}, ${l.detail}` : l.town))(labelAt(tapIndex)), clock(progress.observedAt!))
       : progress.basis === 'bus_gps' ? (busIsDemo ? p.fromDemoBus : p.fromBus(Math.max(0, Math.round((now - progress.observedAt!) / 1000))))
         : p.fromPhone(Math.max(0, Math.round((now - progress.observedAt!) / 1000)));
   const first = dep.stopIndex;
   const span = Math.max(1, ids.length - 1 - first);
   const fill = Math.max(0, Math.min(1, (progress.position - first) / span));
-  const nextLabel = stopLabel(name(nextIndex));
+  const nextLabel = labelAt(nextIndex);
 
   return (
     <div className="progress" data-basis={progress.basis}>
@@ -148,7 +148,7 @@ export function StripMap({ ds, session, alightIndex, now, t, lang }: { ds: Datas
         <ol className="strip" ref={strip} aria-label={p.stripLabel} style={{ ['--fill-n' as string]: fill.toFixed(4) }}>
           {ids.slice(first).map((id, k) => {
             const i = first + k;
-            const label = stopLabel(name(i));
+            const label = labelAt(i);
             // Dimmed only when reached by a tap or GPS, or passed by a live GPS position; never by the
             // timetable or an estimate.
             const live = (progress.basis === 'phone_gps' || progress.basis === 'bus_gps') && !progress.projected;
@@ -191,7 +191,7 @@ export function StripMap({ ds, session, alightIndex, now, t, lang }: { ds: Datas
             const i = first + k;
             const s = stops[i] as { lat: number; lon: number };
             const passed = i <= progress.reachedIndex;
-            return { id: ids[i]!, city: stops[i]?.city, lat: s.lat, lon: s.lon, name: stopLabel(name(i)).town, current: i === currentIndex, state: i === alightIndex ? 'alight' : i === nextIndex && !atEnd ? 'next' : passed ? 'passed' : 'ahead' };
+            return { id: ids[i]!, city: stops[i]?.city, lat: s.lat, lon: s.lon, name: labelAt(i).town, current: i === currentIndex, state: i === alightIndex ? 'alight' : i === nextIndex && !atEnd ? 'next' : passed ? 'passed' : 'ahead' };
           });
           // The bus dot: the GPS fix itself when that is the evidence, otherwise a point on the line.
           const fix = progress.basis === 'bus_gps' ? bus : progress.basis === 'phone_gps' ? phone : undefined;
@@ -204,7 +204,7 @@ export function StripMap({ ds, session, alightIndex, now, t, lang }: { ds: Datas
           const dot = fix && !progress.projected ? { lat: fix.lat, lon: fix.lon } : at(progress.position);
           const dark = mapIsDark();
           return <>
-            <StreetMap text={t.maps} stops={mapStops} bus={dot} dark={!!dark} label={p.mapLabel(nextLabel.town, stopLabel(name(alightIndex)).town)} failedText={p.mapFailed} loadingText={p.mapLoading} />
+            <StreetMap text={t.maps} stops={mapStops} bus={dot} dark={!!dark} label={p.mapLabel(nextLabel.town, labelAt(alightIndex).town)} failedText={p.mapFailed} loadingText={p.mapLoading} />
             <p className="muted small">{progress.basis === 'timetable' || progress.projected ? p.mapDotEstimate : p.mapDotSeen}</p>
             <p className="muted small">{p.mapNote}</p>
           </>;

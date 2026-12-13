@@ -232,7 +232,7 @@ test.describe('real data', () => {
     await page.getByRole('button', { name: 'Back', exact: true }).click();
     await expect(page.locator('.demo-banner')).toHaveCount(0);
 
-    await saveCommute(page, '30002', /MAIN ST AT ELM/, /PORT AUTHORITY BUS TERMINAL/);
+    await saveCommute(page, '30002', /Main St at Elm/, /Port Authority Bus Terminal/);
     await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
     const card = page.locator('article[data-favorite-id]');
     // 8:20 AM at this stop is the filled-in time; the third entry is tomorrow's 8:20 AM.
@@ -768,8 +768,8 @@ test.describe('home card actions and version (owner request 2026-11-04)', () => 
     await page.locator('footer').getByRole('button', { name: 'About & sources', exact: true }).click();
     await expect(page.locator('.version-line')).toHaveText(/^Dale \d+\.\d+\.(\d+|local) \([0-9a-z]+\) · app updated \d{1,2}\/\d{1,2}\/\d{4}, \d{1,2}:\d\d [AP]M$/);
     // Always in view in the top bar, on every screen (owner request 2026-11-05).
-    // Owner request 2026-11-11: lower-case am/pm kept with its time, and the slogan beside the wordmark.
-    await expect(page.locator('.top .top-stamp')).toHaveText(/^Version and when this app was updated: v\d+\.\d+\.(\d+|local) · \d{1,2}\/\d{1,2} \d{1,2}:\d\d\u00a0[ap]m$/);
+    // Dec 5, 2026 version stamp rule: version, weekday and date, and 12-hour time, the same stamp in every style.
+    await expect(page.locator('.top .top-stamp')).toHaveText(/^Version and when this app was updated: v\d+\.\d+\.(\d+|local) · [A-Z][a-z]+day, [A-Z][a-z]+ \d{1,2} · \d{1,2}:\d\d[ap]m$/);
     await expect(page.locator('.top .top-slogan')).toHaveText('When you ride NJ Transit, you need all the help you can get!');
     await page.getByRole('button', { name: 'Household', exact: true }).click();
     await page.locator('main').getByRole('button', { name: 'About & sources', exact: true }).click();

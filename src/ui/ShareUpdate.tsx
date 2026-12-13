@@ -6,7 +6,7 @@ import type { BusSession } from '../domain/busLock';
 import { tripUpdate } from '../domain/tripUpdate';
 import { formatTime12 } from '../domain/time';
 import type { Dataset } from '../domain/types';
-import type { Lang, Strings } from './i18n';
+import { displayStopName, type Lang, type Strings } from './i18n';
 
 /** The place without the dataset's "(to …)" direction hint, which means nothing to the person reading. */
 const place = (name: string) => name.replace(/\s+\(to [^)]+\)$/i, '');
@@ -17,7 +17,7 @@ export function ShareUpdate({ ds, session, alightIndex, now, t, lang }: { ds: Da
   const [status, setStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
   const u = tripUpdate(ds, session, alightIndex, now);
   const clock = (at: number, estimated: boolean) => `${estimated ? '~' : ''}${formatTime12(at, ds.meta.timezone, lang)}`;
-  const stopName = (id: string) => place(ds.stops.find((x) => x.id === id)?.name ?? id);
+  const stopName = (id: string) => place(displayStopName(ds.stops.find((x) => x.id === id), t, id));
   const to = u.update.kind === 'onboard' && u.update.to ? { stop: stopName(u.update.to.stopId), time: clock(u.update.to.at, u.update.to.estimated) } : undefined;
   const text = `${u.demo ? s.demo : ''}${s.text(u.update, routeLabel(u.route, t.gateTurnpikeExpress), clock(u.departs, u.estimated), stopName(u.stopId), to)}`;
   const canShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';

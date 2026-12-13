@@ -14,6 +14,7 @@ import { loadArrivalConfidence, type ConfidenceResult } from '../data/arrivalCon
 import { ButtonLabel } from './BilingualButtons';
 import { busCheckStrings, type BusCheckStrings } from './busCheckStrings';
 import { demoAnswer } from './HowSure';
+import { stopNameCase } from '../domain/stopNameCase';
 import type { Lang, Strings } from './i18n';
 import type { MapStop } from './RouteMap';
 import { mapIsDark } from './SkinBackdrop';
@@ -143,7 +144,7 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
   const quiet = !!live && live.state === 'available' && !over && !alive;
   const lastSpot = quiet && seen?.lat !== undefined && seen.lon !== undefined && seen.spotAt !== undefined ? { lat: seen.lat, lon: seen.lon, at: seen.spotAt } : undefined;
   const lastPlace = lastSpot ? nearestStop(mapStops, lastSpot) : undefined;
-  const lastLine = lastSpot ? (lastPlace ? s.lastSeenNear(lastPlace.name, clock(lastSpot.at)) : s.lastSeenAt(clock(lastSpot.at))) : undefined;
+  const lastLine = lastSpot ? (lastPlace ? s.lastSeenNear(stopNameCase(lastPlace.name), clock(lastSpot.at)) : s.lastSeenAt(clock(lastSpot.at))) : undefined;
   const lastSpeeds = quiet && lastSpot ? lastKnownSpeeds(list, lastSpot.at) : undefined;
   // Speeds come from the last fix that had a road distance; when that is older than the spot shown, name its own time.
   const speedAt = list.at(-1)?.observedAt;

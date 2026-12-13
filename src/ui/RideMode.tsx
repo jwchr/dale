@@ -15,7 +15,7 @@ import { stageMessage, stopAlertStep } from '../domain/stopAlert';
 import { tripStopTimes } from '../domain/schedule';
 import { formatTime12 } from '../domain/time';
 import type { Dataset } from '../domain/types';
-import type { Lang, Strings } from './i18n';
+import { displayStopName, type Lang, type Strings } from './i18n';
 import type { RescueOption } from '../domain/rescue';
 import { Recovery } from './Recovery';
 import { ShareUpdate } from './ShareUpdate';
@@ -62,7 +62,7 @@ export function RideMode({ routeDistance, ds, session, alightIndex, now, t, lang
   const lockedAlerts = useLockedAlertsView().enabled;
   const r = t.ride;
   const dep = { ...session.departure, stopIndex: session.departure.stopIndex ?? 0 };
-  const stopName = (id: string) => ds.stops.find((s) => s.id === id)?.name ?? id;
+  const stopName = (id: string) => displayStopName(ds.stops.find((s) => s.id === id), t, id);
   const clock = (at: number) => formatTime12(at, ds.meta.timezone, lang);
   const [prefs, setPrefs] = useState(readPrefs);
   const setPref = (p: Partial<typeof prefs>) => setPrefs((old) => {

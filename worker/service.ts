@@ -716,7 +716,6 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
           try {
             // Its own shorter limit, so a slow alerts answer never holds a poll for the bus feeds' 15 seconds.
             const bytes = await njtRequest('getAlerts', { token }, RAW_RESPONSE_MAX_BYTES, fetchImpl, ALERTS_TIMEOUT_MS), receivedAt = clock();
-            if (bytes.byteLength <= 16_384 && new TextDecoder().decode(bytes.subarray(0, 32)).trimStart().startsWith('{')) throw new NjtError('invalid-response');
             raw.push({ feed: 'getAlerts', bytes, receivedAt });
           } catch (error) { recordFailure('getAlerts', safeNjtFailure(error), clock()); }
         };

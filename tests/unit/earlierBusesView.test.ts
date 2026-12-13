@@ -71,7 +71,7 @@ for (const lang of ['en', 'es'] as const) {
     expect(followTitle(ds, strings[lang], { ...local, pattern: { ...local.pattern, headsign: 'New York via Boulevard' } }))
       .toBe(strings[lang].earlierBuses.to('165', 'New York via Boulevard'));
     expect(followTitle(ds, strings[lang], { ...local, pattern: { ...local.pattern, headsign: '' } }))
-      .toBe(strings[lang].earlierBuses.to('165', ds.stops.find(s => s.id === local.pattern.stopIds.at(-1))!.name));
+      .toBe(strings[lang].earlierBuses.to('165', 'Port Authority Bus Terminal'));
   });
 }
 

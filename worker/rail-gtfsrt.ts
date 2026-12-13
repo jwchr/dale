@@ -70,12 +70,6 @@ export class RailGtfsrt {
     await inPool(methods, ARCHIVE_CONNECTIONS, async method => {
       try {
         const bytes = await request(method, { token }, RAW_RESPONSE_MAX_BYTES);
-        // The guide also documents HTTP-200 JSON error bodies. Never archive those as protobuf.
-        if (bytes.byteLength <= 16_384 && new TextDecoder().decode(bytes.subarray(0, 32)).trimStart().startsWith('{')) {
-          let errorMessage: unknown;
-          try { errorMessage = JSON.parse(new TextDecoder().decode(bytes))?.errorMessage; } catch { /* Preserve malformed data as received. */ }
-          if (typeof errorMessage === 'string') throw new NjtError(/invalid token/i.test(errorMessage) ? 'access-denied' : /daily usage limit/i.test(errorMessage) ? 'rate-limited' : 'invalid-response');
-        }
         result.responses.push({ feed: `rail-${method}`, bytes, receivedAt: this.clock() });
       } catch (error) {
         const code = safeNjtFailure(error);
