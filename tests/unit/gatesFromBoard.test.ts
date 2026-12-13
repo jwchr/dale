@@ -89,6 +89,19 @@ describe('live gates from the saved Port Authority board (no request of their ow
     expect(rejected.fetched.some(url => url.endsWith('getBusDV'))).toBe(true);
   });
 
+  it('keeps a posted gate when a newer board lists the route but matches none of its trips', async () => {
+    const c = collector(true, true); c.setTime(at);
+    c.gates.ingestBoard([row()], at);
+    c.setTime(at + 30_000); c.gates.ingestBoard([row({ timing_point_id: 'ELSEWHERE' })], at + 30_000);
+    const answer = c.gates.answer();
+    expect(answer.postings).toEqual([{ tripInstanceId: 't@20261126', boardingIndex: 0, gate: '222', door: '3', source: 'njt-departurevision', ageMs: 30_000 }]);
+    expect(answer.routes).toEqual([{ route: '165', state: 'ready', lastSuccessAt: at, lastAttemptAt: at }]);
+    // That board did not cover the route, so the route asks for itself instead of waiting.
+    c.setTime(at + 61_000); await c.gates.poll();
+    expect(c.fetched.some(url => url.endsWith('getBusDV'))).toBe(true);
+    expect(c.gates.answer().postings?.[0]?.gate).toBe('400');
+  });
+
   it('keeps a board gate shown until the next 2-minute board, then lets it expire', () => {
     const c = collector(); c.setTime(at);
     c.gates.ingestBoard([row()], at);
