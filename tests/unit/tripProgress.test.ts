@@ -76,6 +76,11 @@ describe('trip progress while riding (owner request 2026-11-04)', () => {
     const pulled = clampMilestones(saved, now);
     expect(pulled.map((m) => m.at)).toEqual([now - MIN, now]);
     expect(clampMilestones(pulled, now + 10_000)).toBe(pulled); // saved, it stays put on later ticks
+    // Its real time is unknown: an NJ Transit fix from before the pull-back still places and times the bus, and the stop stays reached.
+    const older = tripProgress({ ...base, now: now + 10_000, milestones: pulled, bus: at(2, now - 1_000) });
+    expect(older.basis).toBe('bus_gps');
+    expect(older.observedAt).toBe(now - 1_000);
+    expect(older.reachedIndex).toBe(2);
     const p = tripProgress({ ...base, now: now + 10_000, milestones: pulled, phone: at(2, now + 9_000) });
     expect(p.basis).toBe('phone_gps');
     expect(p.observedAt).toBe(now + 9_000);

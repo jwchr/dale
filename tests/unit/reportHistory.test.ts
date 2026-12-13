@@ -252,7 +252,7 @@ it('a Clear made before #455 on a fast phone never hides reports made after a cl
 it('a damaged saved ride never stops the old Clear from being named, or a new Clear (Codex review of #455)', () => {
   const store = memory(), dep = sameBus('20261104');
   const old = ride(dep, 'before-clear', arrived(3));
-  const damaged = { ...old, id: 'damaged', reports: [null, { kind: 'arrived' }, ...old.reports] } as unknown as BusSession;
+  const damaged = { ...old, id: 'damaged', reports: [null, { kind: 'arrived' }, { ...old.reports[0], id: 42 }, ...old.reports] } as unknown as BusSession; // id 42: a damaged id
   store.setItem(HISTORY_CLEAR_KEY, String(dep.departs + 10 * MIN));
   expect(() => pruneHistory(store, dep.departs + 5 * MIN, [damaged, { reports: null } as unknown as BusSession])).not.toThrow();
   expect(JSON.parse(store.getItem(HISTORY_CLEAR_KEY)!).ids).toHaveLength(1); // the good report is still named

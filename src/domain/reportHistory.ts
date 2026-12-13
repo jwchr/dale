@@ -153,7 +153,8 @@ export function recordSession(storage: Pick<Storage, 'getItem' | 'setItem'> | un
  *  opening the app or clearing history never fails on it (Codex review of #455). */
 function heldReportIds(heldRides: readonly BusSession[], upTo = Infinity): string[] {
   return heldRides.flatMap((r) => (Array.isArray(r?.reports) ? r.reports : [])
-    .filter((x) => x && typeof x === 'object' && typeof x.sessionId === 'string' && typeof x.kind === 'string' && Number.isFinite(x.reportedAt) && x.reportedAt <= upTo)
+    .filter((x) => x && typeof x === 'object' && typeof x.sessionId === 'string' && typeof x.kind === 'string' && Number.isFinite(x.reportedAt) && x.reportedAt <= upTo
+      && (x.id === undefined || (typeof x.id === 'string' && x.id.length > 0)))
     .map(reportId));
 }
 

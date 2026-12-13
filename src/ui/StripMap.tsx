@@ -30,14 +30,14 @@ export function stopLabel(name: string): { town: string; detail: string } {
 }
 
 /**
- * The times one strip stop shows: a reached stop its reach time; a stop ahead of a bus running off
+ * The times one strip stop shows: a reached stop its reach time (an estimate when a clock correction left it unknown); a stop ahead of a bus running off
  * schedule (shift != 0) the time at that pace, always an estimate, with the timetable time under it;
  * otherwise the timetable time. A timetable time Dale estimated keeps its estimate mark in both places.
  */
-export function stripTimes(stop: { at: number; estimated: boolean }, shift: number, reachedAt?: number): {
+export function stripTimes(stop: { at: number; estimated: boolean }, shift: number, reachedAt?: number, reachedEstimated = false): {
   time: { at: number; estimated: boolean }; sched?: { at: number; estimated: boolean };
 } {
-  if (reachedAt !== undefined) return { time: { at: reachedAt, estimated: false } };
+  if (reachedAt !== undefined) return { time: { at: reachedAt, estimated: reachedEstimated } };
   if (shift) return { time: { at: stop.at + shift, estimated: true }, sched: { at: stop.at, estimated: stop.estimated } };
   return { time: { at: stop.at, estimated: stop.estimated } };
 }
@@ -165,7 +165,7 @@ export function StripMap({ ds, session, alightIndex, now, t, lang }: { ds: Datas
                   <span className="sr-only">{reached ? p.srReached : shift ? p.srExpected : p.srScheduled}</span>
                   <span className="strip-dot" aria-hidden="true" />
                   {(() => {
-                    const shown = stripTimes(stopTimes[i]!, shift, reached?.at);
+                    const shown = stripTimes(stopTimes[i]!, shift, reached?.at, reached?.clamped);
                     return <>
                       <span className="strip-time">{clock(shown.time.at, shown.time.estimated)}</span>
                       {shown.sched && <>

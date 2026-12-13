@@ -10,16 +10,21 @@ import type { Stop } from './types';
 
 export interface Fix { lat: number; lon: number; at: number; accuracyM: number }
 export type EvidenceSource = 'tap' | 'phone_gps' | 'bus_gps';
-export interface Milestone { index: number; at: number; source: EvidenceSource }
+export interface Milestone {
+  index: number; at: number; source: EvidenceSource;
+  /** Pulled back to now by clampMilestones: its real time is unknown, so it marks the stop reached but never times the bus. */
+  clamped?: true;
+}
 
 /**
- * Marks a clock correction left stamped after `now` are pulled back to it, the same rule as Bus Lock's clampFutureStamps,
- * so a mark never counts as newer than a fresh fix. The caller saves the result, so a pulled-back mark keeps that time on
- * later ticks instead of moving forward with the clock (Codex review of #455). Returns the same array when nothing moved.
+ * Marks a clock correction left stamped after `now` are pulled back to it, the same rule as Bus Lock's clampFutureStamps.
+ * Their real time is unknown, so they keep the stop reached but are never used to place or time the bus, and their time
+ * shows as an estimate (Codex reviews of #455). The caller saves the result, so a pulled-back mark keeps that time on later
+ * ticks instead of moving forward with the clock. Returns the same array when nothing moved.
  */
 export function clampMilestones(milestones: Milestone[], now: number): Milestone[] {
   if (!milestones.some((m) => m.at > now)) return milestones;
-  return milestones.map((m) => (m.at > now ? { ...m, at: now } : m));
+  return milestones.map((m) => (m.at > now ? { ...m, at: now, clamped: true as const } : m));
 }
 
 export interface ProgressInput {
@@ -111,7 +116,7 @@ export function tripProgress(input: ProgressInput): TripProgress {
   const evidence: { position: number; at: number; source: EvidenceSource }[] = [];
   // Newest of the milestones still fresh for their own source, so an expired GPS stop never hides a
   // rider's tap that is still good (Neon DEEP Nov 26, C1-5).
-  const last = milestones.filter((m) => now - m.at <= (m.source === 'tap' ? TAP_MAX_AGE_MS : FIX_MAX_AGE_MS))
+  const last = milestones.filter((m) => !m.clamped && now - m.at <= (m.source === 'tap' ? TAP_MAX_AGE_MS : FIX_MAX_AGE_MS))
     .sort((a, b) => a.at - b.at || a.index - b.index).at(-1);
   if (last) evidence.push({ position: last.index, at: last.at, source: last.source });
   for (const [fix, source] of [[input.bus, 'bus_gps'], [input.phone, 'phone_gps']] as const) {
