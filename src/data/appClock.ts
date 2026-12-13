@@ -54,8 +54,9 @@ export const serverNow = (phoneNow: number): number => phoneNow + liveOffset();
 export function noteServerClock(answeredAt: string | null, sentAt?: number): void {
   if (pinned()) return;
   // An answer that took longer than the ignore band to come back cannot tell a slow network from a wrong clock, so a
-  // correct phone on a slow connection is not taught a false correction (Codex review of #455).
-  if (sentAt !== undefined && !(Date.now() - sentAt <= CLOCK_SKEW_IGNORE_MS)) return;
+  // correct phone on a slow connection is not taught a false correction. `sentAt` is a performance.now() reading, which
+  // a phone setting its own time mid-request does not move (Codex reviews of #455).
+  if (sentAt !== undefined && !(performance.now() - sentAt <= CLOCK_SKEW_IGNORE_MS)) return;
   const next = serverClockOffset(answeredAt, Date.now());
   if (next === undefined) return;
   const changed = next !== liveOffset();

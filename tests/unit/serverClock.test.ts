@@ -166,10 +166,18 @@ it('keeps the time an answer was judged at, so rows do not show a report that ex
 it('learns nothing from an answer that took longer than the ignore band, so a slow network is not a wrong clock (Codex review of #455)', () => {
   fakeStorage();
   vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(NY_NOW + 12_000); // a correct phone; the header took 12 seconds
-  noteServerClock(String(NY_NOW), NY_NOW - 1_000);
+  const elapsed = vi.spyOn(performance, 'now').mockReturnValue(50_000 + 12_000);
+  noteServerClock(String(NY_NOW), 50_000);
   expect(serverOffset()).toBe(0);
-  noteServerClock(String(NY_NOW + 12_000 - 3 * MIN), NY_NOW + 9_000); // a quick answer still teaches a real 3-minute error
+  // The phone was a minute fast when it asked and set its own time while waiting: the wall clock shows the 11-second
+  // wait as -49 seconds, but the request's own timer still sees 11 seconds, so nothing is learned.
+  vi.setSystemTime(NY_NOW - 1_000); elapsed.mockReturnValue(50_000 + 11_000);
+  noteServerClock(String(NY_NOW + 10_000), 50_000);
+  expect(serverOffset()).toBe(0);
+  elapsed.mockReturnValue(50_000 + 3_000); // a quick answer still teaches a real 3-minute error
+  noteServerClock(String(NY_NOW - 1_000 - 3 * MIN), 50_000);
   expect(serverOffset()).toBe(-3 * MIN);
+  elapsed.mockRestore();
 });
 
 it('takes the later of app and phone time for refusing future stamps, but never moves a pinned clock (Codex review of #455)', async () => {

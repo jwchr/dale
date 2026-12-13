@@ -94,7 +94,11 @@ describe('Bus Lock kept on this phone (issue #53)', () => {
     saveLock(store, ds, { dep, leg, session: waiting() }, savedAt);
     // The phone was fixed; until the next live answer the old correction puts the app clock 40 seconds behind the stamps.
     const behind = lockedAt + 25_000;
-    expect(loadLock(store, ds, behind, savedAt)?.session.id).toBe(waiting().id);
+    const resumed = loadLock(store, ds, behind, savedAt)!.session;
+    expect(resumed.id).toBe(waiting().id);
+    // Its stamps are pulled back to the app clock, so the rider's next tap still counts.
+    expect(Math.max(resumed.lastActionAt, resumed.lock.lockedAt)).toBeLessThanOrEqual(behind);
+    expect(reduceBusSession(resumed, { type: 'boarded', now: behind }).phase).toBe('onboard');
     expect(loadLock(store, ds, behind)).toBeUndefined(); // with no later phone time it is still refused, as before
   });
   it('tells every tab which lock is saved, without a schedule and without forgetting it (locked-phone alerts)', () => {

@@ -27,7 +27,7 @@ export function useLiveBus(ds: Dataset, session: BusSession | undefined, api: st
         const url = new URL('/v1/live', api);
         url.searchParams.set('trip', trip); url.searchParams.set('date', date);
         if (current.current?.lock.vehicleId) url.searchParams.set('vehicle', current.current.lock.vehicleId);
-        const sentAt = Date.now();
+        const sentAt = performance.now();
         const response = await fetch(url, { signal: request.signal, cache: 'no-store', credentials: 'omit', redirect: 'error' });
         // Dale answered: from here an error reply (such as the Worker's 503 "Live feed unavailable") or an unusable
         // body is a data gap, not a lost connection (Codex review on #445).

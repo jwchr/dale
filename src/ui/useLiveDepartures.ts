@@ -28,7 +28,7 @@ export function useLiveDepartures(ds: Dataset, requests: DepartureRequest[], api
       const timeout = setTimeout(() => ctl.abort(), 12_000);
       try {
         const url = new URL('/v1/departures', source); url.searchParams.set('q', key);
-        const sentAt = Date.now();
+        const sentAt = performance.now();
         const response = await fetch(url, { signal: ctl.signal, cache: 'no-store', credentials: 'omit', redirect: 'error' });
         if (!response.ok) throw new Error('Live arrivals unavailable');
         // Calibrate when the headers arrive, before the body, so a slow body is not taken for a slow phone clock (CodeRabbit).

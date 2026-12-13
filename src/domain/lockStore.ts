@@ -5,7 +5,7 @@ import { validDestinationArrival } from './destinationArrival';
 // A saved lock is only offered back (never resumed silently) and only while it still matches the
 // loaded schedule, its trip, and its day. The invented demo is never saved.
 import type { BusSession } from './busLock';
-import { terminalIndicesFor } from './busLock';
+import { clampFutureStamps, terminalIndicesFor } from './busLock';
 import { KEPT_MAX } from './lock';
 import type { Dataset, Departure } from './types';
 import { tripTimeAt } from './schedule';
@@ -52,7 +52,10 @@ export function loadLock<L>(store: Store, ds: Dataset, now: number, stampNow = n
       // back-to-back Port Authority stops as one place on Resume (Greptile on #332).
       const { terminalIndices: _old, ...session } = saved.session;
       const terminalIndices = terminalIndicesFor(ds, saved.dep.pattern.stopIds, saved.dep.stopIndex);
-      return { ...saved, session: terminalIndices.length ? { ...session, terminalIndices } : session };
+      // Stamps a little ahead of the app clock (kept by `stampNow`) are pulled back to it, so the rider's next tap is
+      // not ignored as earlier than the lock (Codex review of #455).
+      const usable = clampFutureStamps(session, now);
+      return { ...saved, session: terminalIndices.length ? { ...usable, terminalIndices } : usable };
     }
   } catch { /* Corrupt nested state must not prevent the app from opening. */ }
   forgetLock(store);
