@@ -65,18 +65,25 @@ export const clockSample = (): ClockSample => ({ mono: performance.now(), wall: 
  */
 export function noteServerClock(answeredAt: string | null, sent?: ClockSample): void {
   if (pinned()) return;
-  // A jump the tick has not seen yet is heard first, so learning below never swallows it (Codex review of #455).
-  noteWallClock();
+  // A jump the tick has not seen yet is heard first, so learning below never swallows it (Codex review of #455). Screens
+  // hear it only once this answer is learned, so none pulls a stamp back to a time the answer is about to correct
+  // (CodeRabbit review of #455).
+  let notify = noteWallClock(false);
+  try { notify = learnServerClock(answeredAt, sent) || notify; } finally { if (notify) for (const listener of listeners) listener(); }
+}
+
+/** The learning half of noteServerClock. Returns whether the correction changed. */
+function learnServerClock(answeredAt: string | null, sent?: ClockSample): boolean {
   // An answer that took longer than the ignore band to come back cannot tell a slow network from a wrong clock, so a
   // correct phone on a slow connection is not taught a false correction. Both clocks must agree the wait was short:
   // the phone's wall clock jumps when the phone sets its own time mid-request, and Safari's performance.now() can skip
   // the time a sleeping phone spent asleep (Codex reviews of #455).
   if (sent !== undefined) {
     const mono = performance.now() - sent.mono, wall = Date.now() - sent.wall;
-    if (!(mono >= 0 && mono <= CLOCK_SKEW_IGNORE_MS && wall >= 0 && wall <= CLOCK_SKEW_IGNORE_MS)) return;
+    if (!(mono >= 0 && mono <= CLOCK_SKEW_IGNORE_MS && wall >= 0 && wall <= CLOCK_SKEW_IGNORE_MS)) return false;
   }
   const next = serverClockOffset(answeredAt, Date.now());
-  if (next === undefined) return;
+  if (next === undefined) return false;
   const changed = next !== liveOffset();
   offsetMs = next; learnedAt = Date.now() + next;
   // The correction now matches the phone clock as it reads now, so a jump the tick has not seen yet is already in it.
@@ -85,7 +92,7 @@ export function noteServerClock(answeredAt: string | null, sent?: ClockSample): 
     if (next === 0) storage()?.removeItem(OFFSET_KEY);
     else storage()?.setItem(OFFSET_KEY, JSON.stringify({ offsetMs, learnedAt }));
   } catch { /* Storage is optional. */ }
-  if (changed) for (const listener of listeners) listener();
+  return changed;
 }
 
 /**
@@ -117,12 +124,12 @@ globalThis.addEventListener?.('storage', (event: StorageEvent) => {
  * of #455): a slow phone that fixes itself runs Dale fast until the next Worker answer relearns the correction, which is
  * at most one live check away while a ride is open.
  */
-export function noteWallClock(): void {
-  if (pinned() || typeof performance === 'undefined') return;
+export function noteWallClock(notify = true): boolean {
+  if (pinned() || typeof performance === 'undefined') return false;
   const drift = Date.now() - performance.now();
   const jump = lastDrift === undefined ? 0 : lastDrift - drift;
   lastDrift = drift;
-  if (jump <= CLOCK_SKEW_IGNORE_MS) return;
+  if (jump <= CLOCK_SKEW_IGNORE_MS) return false;
   const known = liveOffset();
   if (known !== 0) {
     const next = known + jump;
@@ -132,7 +139,8 @@ export function noteWallClock(): void {
       else storage()?.setItem(OFFSET_KEY, JSON.stringify({ offsetMs, learnedAt }));
     } catch { /* Storage is optional. */ }
   }
-  for (const listener of listeners) listener();
+  if (notify) for (const listener of listeners) listener();
+  return true;
 }
 
 export function onServerClockChange(listener: () => void): () => void {

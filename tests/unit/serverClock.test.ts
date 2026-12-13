@@ -267,6 +267,25 @@ it('a clock set back is counted once when a Worker answer arrives before the nex
   } finally { vi.restoreAllMocks(); }
 });
 
+it('screens hear a clock set back only once the Worker answer that arrives with it is learned (CodeRabbit review of #455)', () => {
+  let wall = 1_765_600_000_000, mono = 1_000;
+  const seen: number[] = [];
+  vi.spyOn(Date, 'now').mockImplementation(() => wall);
+  vi.spyOn(performance, 'now').mockImplementation(() => mono);
+  const off = onServerClockChange(() => { seen.push(serverNow(Date.now())); });
+  try {
+    noteWallClock();
+    const right = wall + 1_000;
+    wall -= 5 * MIN - 1_000; mono += 1_000; // the rider sets a correct phone back 5 minutes
+    noteServerClock(String(right)); // an answer lands before the tick
+    expect(seen).toEqual([right]); // heard once, already on the right time, never on the 5-minute-early one
+    seen.length = 0;
+    wall -= 5 * MIN; mono += 1_000; // set back again, but this answer took too long to teach anything
+    noteServerClock(String(wall + 10 * MIN), { mono: mono - 20_000, wall: wall - 20_000 });
+    expect(seen).toHaveLength(1); // the jump is still heard
+  } finally { off(); vi.restoreAllMocks(); }
+});
+
 it('screens hear it when a week-old correction is dropped while the page stays open (Codex review of #455)', async () => {
   vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(NY_NOW + 5 * MIN);
   noteServerClock(String(NY_NOW));

@@ -36,6 +36,15 @@ describe('phone fixes after the phone clock is set back (Codex review of #455)',
     expect(receiveFix(pos(wall - 9_000), wall, 1, fast).ageMs).toBe(9_000); // a cached fix on a fast phone's own clock keeps its age
   });
 
+  it('ages a fix that arrived before the clock was learned with the correction learned later (CodeRabbit review of #455)', () => {
+    const wall = 1_800_000_000_000, fast = -5 * 60_000; // the phone runs 5 minutes fast; Dale has not heard the Worker yet
+    const fix = receiveFix(pos(wall + fast - 2_000), wall, 1_000); // a 2-second-old fix on satellite time
+    expect(fix.ageMs).toBe(302_000); // all Dale can tell before the correction
+    const now = wall + 1_000 + fast; // one second later, on the corrected clock
+    expect(now - fixOnAppClock(fix, now, 2_000, fast).at).toBe(3_000);
+    expect(now - fixOnAppClock(fix, now, 2_000, 0).at).toBe(303_000); // still the old reading while no correction is known
+  });
+
   it('starts a new watch with no cached fix when the page comes back, and ignores the old watch', () => {
     const watches: { ok: PositionCallback; opts?: PositionOptions }[] = [];
     const geo = { watchPosition: vi.fn((ok: PositionCallback, _e?: PositionErrorCallback | null, opts?: PositionOptions) => watches.push({ ok, opts }) - 1), clearWatch: vi.fn() };

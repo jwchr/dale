@@ -3,7 +3,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { DestinationArrival } from '../../src/ui/DestinationArrival';
 import { strings } from '../../src/ui/i18n';
-import { createBusSession, reduceBusSession } from '../../src/domain/busLock';
+import { createBusSession, reduceBusSession, clampFutureStamps } from '../../src/domain/busLock';
 import { observedDestinationArrival, reportedDestinationArrival, saveLastArrival, readLastArrival, ARRIVAL_KEY, ARRIVAL_RETENTION_MS } from '../../src/domain/destinationArrival';
 import { departuresOn } from '../../src/domain/schedule';
 import { createNormalizer } from '../../worker/normalize';
@@ -142,6 +142,14 @@ describe('one minimal local arrival result', () => {
     saveLastArrival(store, undefined, NOW + 10 * 60_000, shown); // this tab dismisses the one it still shows
     expect(saveLastArrival(store, shown, NOW + 11 * 60_000)).toBe(false); // a resumed ride holding it cannot bring it back
     expect(readLastArrival(store, NOW + 11 * 60_000)).toEqual(newer);
+  });
+  it('an arrival is not held back by receipt times saved ahead of the clock once they are pulled back (CodeRabbit review of #455)', () => {
+    const ahead = NOW + 5 * 60_000, base = session();
+    const s = { ...base, history: base.history.map(p => ({ ...p, receivedAt: ahead })), officialFeed: { ...base.officialFeed!, checkedAt: ahead } };
+    expect(observedDestinationArrival(ds, s, 2, NOW)).toBeUndefined();
+    const fixed = clampFutureStamps(s, NOW);
+    expect(fixed.history.every(p => p.receivedAt <= NOW) && fixed.officialFeed!.checkedAt <= NOW).toBe(true);
+    expect(observedDestinationArrival(ds, fixed, 2, NOW)).toMatchObject({ source: 'njt_stopped_at', vehicleId: 'bus-A' });
   });
   it('shows an arrival saved ahead of the app clock, and never deletes it for that (Codex reviews of #455)', () => {
     const map = new Map<string, string>(), store = { getItem: (k: string) => map.get(k) ?? null, setItem: (k: string, v: string) => map.set(k, v), removeItem: (k: string) => { map.delete(k); } };

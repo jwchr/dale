@@ -187,19 +187,28 @@ function passedPhase(s: BusSession): BusSession {
  * clock correction can leave them in the future, and the reducer ignores every event (taps, GPS) earlier than them.
  * One rule everywhere: pulled back, never held or hidden (Codex reviews of #455). Agency times (GPS fixes) are left as
  * NJ Transit sent them. Reports are pulled back too, so a cleared history cannot get them back later (Greptile, #455),
- * and a "No bus yet" report never starts waiting after it was sent.
+ * and a "No bus yet" report never starts waiting after it was sent. When a position or feed check arrived (receivedAt,
+ * checkedAt) is Dale's own stamp too, so an arrival at the drop-off is never held back by a receipt time in the future
+ * (CodeRabbit review of #455).
  */
 export function clampFutureStamps(session: BusSession, now: number): BusSession {
   const ahead = (t: number | undefined) => t !== undefined && t > now;
   if (!finiteTime(now) || !(ahead(session.lock.lockedAt) || ahead(session.lastActionAt) || ahead(session.waitingSince)
-    || ahead(session.lastReceivedAt) || session.reports.some(r => ahead(r.reportedAt) || ahead(r.waitingSince)))) return session;
+    || ahead(session.lastReceivedAt) || ahead(session.officialFeed?.checkedAt) || ahead(session.pendingPosition?.receivedAt)
+    || session.history.some(p => ahead(p.receivedAt)) || (session.stopCalls ?? []).some(p => ahead(p.receivedAt))
+    || session.reports.some(r => ahead(r.reportedAt) || ahead(r.waitingSince)))) return session;
   const pull = (t: number) => Math.min(t, now);
+  const received = (p: PositionRecord) => (ahead(p.receivedAt) ? { ...p, receivedAt: now } : p);
   return {
     ...session,
     lock: { ...session.lock, lockedAt: pull(session.lock.lockedAt) },
     lastActionAt: pull(session.lastActionAt),
     ...(session.waitingSince !== undefined ? { waitingSince: pull(session.waitingSince) } : {}),
     ...(session.lastReceivedAt !== undefined ? { lastReceivedAt: pull(session.lastReceivedAt) } : {}),
+    ...(session.officialFeed ? { officialFeed: { ...session.officialFeed, checkedAt: pull(session.officialFeed.checkedAt) } } : {}),
+    ...(session.pendingPosition ? { pendingPosition: received(session.pendingPosition) } : {}),
+    history: session.history.map(received),
+    ...(session.stopCalls ? { stopCalls: session.stopCalls.map(received) } : {}),
     reports: session.reports.map(r => {
       if (!ahead(r.reportedAt) && !ahead(r.waitingSince)) return r;
       // The id keeps the report's original identity, so history never counts it twice (Codex review of #455).
