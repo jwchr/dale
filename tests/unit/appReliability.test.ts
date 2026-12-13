@@ -126,11 +126,15 @@ it.each(['network error', 'timeout'])('reports a Dale connection failure for a l
   expect(read()?.state).toBe('unreachable');
 });
 
-it('an answer from Dale that cannot be used is an NJ Transit data gap, not a lost connection', async () => {
+it.each([
+  ['an unusable body', () => new Response(JSON.stringify({ v: 99 }), { status: 200 })],
+  ['invalid JSON', () => new Response('not json', { status: 200 })],
+  ['the Worker 503 feed-unavailable reply', () => new Response('Live feed unavailable', { status: 503 })],
+])('an answer from Dale with %s is an NJ Transit data gap, not a lost connection', async (_name, reply) => {
   const dep = departuresOn(liveDataset, { stopId: '2', date: '20261104' })[0]!;
   const session = createBusSession(dep, NOW - 1000);
   const onEvent = vi.fn();
-  vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({ v: 99 }), { status: 200 })));
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockImplementation(async () => reply()));
   const read = () => render(() => useLiveBus(liveDataset, session, api, NOW, onEvent));
   read();
   await completed();

@@ -26,10 +26,11 @@ export function useLiveBus(ds: Dataset, session: BusSession | undefined, api: st
         url.searchParams.set('trip', trip); url.searchParams.set('date', date);
         if (current.current?.lock.vehicleId) url.searchParams.set('vehicle', current.current.lock.vehicleId);
         const response = await fetch(url, { signal: request.signal, cache: 'no-store', credentials: 'omit', redirect: 'error' });
+        // Dale answered: from here an error reply (such as the Worker's 503 "Live feed unavailable") or an unusable
+        // body is a data gap, not a lost connection (Codex review on #445).
+        reached = true;
         if (!response.ok) throw new Error('Live feed unavailable');
         const payload: unknown = await response.json(), renderedAt = clock.current;
-        // Dale answered: from here a bad or unusable answer is a data gap, not a lost connection.
-        reached = true;
         request.signal.throwIfAborted();
         const snapshot = parseLiveSnapshot(payload, ds, trip, date, renderedAt);
         // The response can arrive between displayed clock ticks. After protocol validation,
