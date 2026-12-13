@@ -1,6 +1,7 @@
 import { routeLabel } from '../domain/routeDisplay';
 import { byId } from '../domain/datasetIndex';
 import { reportedDestinationArrival, type DestinationArrival as Arrival } from '../domain/destinationArrival';
+import { stopNameCase } from '../domain/stopNameCase';
 import type { Dataset } from '../domain/types';
 import type { BusSession, BusSessionEvent } from '../domain/busLock';
 import { tripArrivalAt } from '../domain/schedule';
@@ -8,7 +9,7 @@ import { formatTime12 } from '../domain/time';
 import { displayStopName, type Strings, type Lang } from './i18n';
 export function ArrivalResult({ value, ds, t, lang, tz }: { value: Arrival; ds: Dataset; t: Strings; lang: Lang; tz: string }) {
   const a = t.arrival, clock = (at: number) => formatTime12(at, tz, lang);
-  const destination = ds.stops.find(s => s.id === value.stopId)?.terminal === 'GWB' ? t.commuteGwb : value.destination;
+  const destination = ds.stops.find(s => s.id === value.stopId)?.terminal === 'GWB' ? t.commuteGwb : stopNameCase(value.destination);
   return <>
     <p><strong>{routeLabel(value.route, t.gateTurnpikeExpress)} · {destination}</strong></p>
     <p className="small">{new Intl.DateTimeFormat(lang, { timeZone: tz, dateStyle: 'medium' }).format(value.at)}</p>

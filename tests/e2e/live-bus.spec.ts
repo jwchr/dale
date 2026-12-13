@@ -3,6 +3,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { openMoreDetails } from '../helpers/moreDetails';
 import { liveDataset, NOW } from '../helpers/liveBus';
 import { LIVE_SOURCE, type LiveBusSnapshot } from '../../src/domain/liveBus';
+import { stopNameCase } from '../../src/domain/stopNameCase';
 
 const API = 'https://dale-live.test.workers.dev';
 const oldFavorite = { id: 'old', label: 'My printed commute', fromStopId: 'N10', toStopId: 'N20', routeIds: ['165T'] };
@@ -212,7 +213,7 @@ test('manual destination confirmation has its own source and is distinct from en
   await page.getByRole('button', { name: 'I’m waiting at this stop', exact: true }).click();
   await page.getByRole('button', { name: 'Bus arrived', exact: true }).click(); await page.getByRole('button', { name: 'I boarded', exact: true }).click();
   const dialog = page.getByRole('dialog'); await expect(dialog.locator('.destination-arrival')).toContainText('Arrival not confirmed');
-  await dialog.getByRole('button', { name: 'I’ve reached PORT AUTHORITY BUS TERMINAL', exact: true }).click();
+  await dialog.getByRole('button', { name: 'I’ve reached Port Authority Bus Terminal', exact: true }).click();
   await expect(dialog.locator('.destination-arrival')).toContainText('Arrival you reported');
   await expect(dialog.locator('.destination-arrival')).toContainText('not an NJ Transit observation');
   await dialog.getByRole('button', { name: 'I got off', exact: true }).click();
@@ -284,7 +285,7 @@ test('onboard fresh GPS stays observed, highlights current not upcoming stop, an
  await page.getByRole('button',{name:'I boarded',exact:true}).click();
  const ride=page.getByRole('dialog');const strip=ride.locator('.strip');
  await expect(strip.locator('[data-current="true"]')).toHaveCount(1);
- await expect(strip.locator('[data-current="true"]')).toContainText(boarding.name);
+ await expect(strip.locator('[data-current="true"]')).toContainText(stopNameCase(boarding.name));
  await expect(strip.locator('[data-state="next"][data-current="true"]')).toHaveCount(0);
  await strip.screenshot({path:'test-results/observed-gps-at-stop.png'});
  await page.clock.fastForward(20000);

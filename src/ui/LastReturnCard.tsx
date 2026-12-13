@@ -4,7 +4,7 @@ import { icsEvent, untilParts } from '../domain/calendar';
 import { lastReturn } from '../domain/lastReturn';
 import { formatTime12, localYmd } from '../domain/time';
 import type { Dataset, Departure } from '../domain/types';
-import type { Lang, Strings } from './i18n';
+import { displayStopName, type Lang, type Strings } from './i18n';
 
 interface ReturnLeg { fromStopId: string; toStopId: string; routeIds: string[] }
 interface Props {
@@ -33,7 +33,7 @@ export function LastReturnCard({ ds, outbound, toStopId, t, lang, now, onOpen }:
     <section className="card last-return" aria-labelledby="last-return-heading">
       <h2 id="last-return-heading">{l.title}</h2>
       <p className="small">{l.operatingDay(routeLabel(outbound.route.shortName, t.gateTurnpikeExpress), fmtDate(result.serviceDate))}</p>
-      {stop && <p className="small">{l.destination(stop.name)}</p>}
+      {stop && <p className="small">{l.destination(displayStopName(stop, t))}</p>}
       {result.status === 'unconfirmed' && <p className="warn small">{l.unconfirmed}</p>}
       {result.status === 'no_return_listed' && <p className="warn small">{l.noReturn}</p>}
       {result.status === 'continues_overnight' && <p className="small">{l.ongoing}</p>}

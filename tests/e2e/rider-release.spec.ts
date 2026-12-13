@@ -18,7 +18,7 @@ test('stop descriptions precede selection; final Port Authority first; city grou
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await page.getByRole('button', { name: /Find a stop/ }).first().click();
   await page.getByRole('searchbox').fill('Lawrence');
-  const choice = page.getByRole('button', { name: /^STATE ST AT LAWRENCE ST/ });
+  const choice = page.getByRole('button', { name: /^State St at Lawrence St/ });
   await expect(choice).toContainText('Stop #32728'); await expect(choice).toContainText('Toward: New York · Port Authority');
   await choice.click();
   // The change link shares the stop-number line (owner, #155).
@@ -44,7 +44,7 @@ test('stop descriptions precede selection; final Port Authority first; city grou
   await page.setViewportSize(full);
   await saves.first().click(); await expect(page.getByRole('alert')).toContainText('Choose a destination');
   await expect(page.getByRole('heading', { name: 'Where are you going?' })).toBeFocused();
-  await page.getByRole('button', { name: 'PORT AUTHORITY BUS TERMINAL', exact: true }).click();
+  await page.getByRole('button', { name: 'Port Authority Bus Terminal', exact: true }).click();
   await saves.last().click();
   await expect(page.locator('article[data-favorite-id]')).toHaveCount(1);
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('arriba.favorites.v1.g2')!))).toMatchObject([{ fromStopId: '2', toStopId: '3' }]);

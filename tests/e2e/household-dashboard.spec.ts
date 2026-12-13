@@ -62,13 +62,13 @@ test('the direction buttons switch the saved trip between New York and New Jerse
   const ny = page.getByRole('button', { name: 'To New York', exact: true }), nj = page.getByRole('button', { name: 'To New Jersey', exact: true });
   await expect(ny).toHaveAttribute('aria-pressed', 'true');
   await expect(nj).toHaveAttribute('aria-pressed', 'false');
-  await expect(page.locator('.dash-from')).toContainText('MAIN ST');
+  await expect(page.locator('.dash-from')).toContainText('Main St');
   await nj.click();
   await expect(nj).toHaveAttribute('aria-pressed', 'true');
   await expect(ny).toHaveAttribute('aria-pressed', 'false');
-  await expect(page.locator('.dash-from')).not.toContainText('MAIN ST');
+  await expect(page.locator('.dash-from')).not.toContainText('Main St');
   await ny.click();
-  await expect(page.locator('.dash-from')).toContainText('MAIN ST');
+  await expect(page.locator('.dash-from')).toContainText('Main St');
 });
 
 test('every tab opens its screen, in English and Spanish', async ({ page }) => {

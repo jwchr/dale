@@ -18,7 +18,7 @@ import { mapIsDark } from './SkinBackdrop';
 import { stopLabel } from './StripMap';
 import { usePhoneFix } from './usePhoneFix';
 import type { MapStop } from './RouteMap';
-import { nyTerminalName, type Lang, type Strings } from './i18n';
+import { displayStopName, nyTerminalName, type Lang, type Strings } from './i18n';
 
 export function HomeConnection({ ds, t, lang, now, dep, toStopId, gps, onDetails }: {
   ds: Dataset; t: Strings; lang: Lang; now: number; dep: Departure; toStopId: string;
@@ -37,7 +37,7 @@ export function HomeConnection({ ds, t, lang, now, dep, toStopId, gps, onDetails
   const town = (i: number) => {
     const s = stops[i];
     if (isNyTerminal(s?.terminal)) return nyTerminalName(s.terminal, t, true);
-    return verified && s?.city ? s.city : stopLabel(s?.name ?? ids[i] ?? '').town;
+    return verified && s?.city ? s.city : stopLabel(displayStopName(s, t, ids[i] ?? '')).town;
   };
   const point = (i: number, isBoard = false): MapPoint => ({ name: town(i), index: i, ...(isBoard ? { board: true } : {}) });
   const toNy = isNyTerminal(stops[alight]?.terminal), fromNy = isNyTerminal(stops[board]?.terminal);

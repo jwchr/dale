@@ -46,7 +46,7 @@ describe('reversed favorite recovery', () => {
     expect([props.initialFrom, props.initialTo]).toEqual(['3', '2']);
     const html = renderToStaticMarkup(picker);
     expect(html).toContain('commute-picker');
-    expect(html).toContain('PORT AUTHORITY BUS TERMINAL');
+    expect(html).toContain('Port Authority Bus Terminal');
     expect(html).toContain(strings[lang].cityPicker.cancel);
     expect(onSaved).not.toHaveBeenCalled();
     expect(props.onSave('3', '1')).toBe(true);

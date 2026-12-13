@@ -232,7 +232,7 @@ test.describe('real data', () => {
     await page.getByRole('button', { name: 'Back', exact: true }).click();
     await expect(page.locator('.demo-banner')).toHaveCount(0);
 
-    await saveCommute(page, '30002', /MAIN ST AT ELM/, /PORT AUTHORITY BUS TERMINAL/);
+    await saveCommute(page, '30002', /Main St at Elm/, /Port Authority Bus Terminal/);
     await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
     const card = page.locator('article[data-favorite-id]');
     // 8:20 AM at this stop is the filled-in time; the third entry is tomorrow's 8:20 AM.

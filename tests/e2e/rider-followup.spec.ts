@@ -23,7 +23,7 @@ for (const lang of ['en', 'es'] as const) test(`compact home, legacy label and t
   await page.goto('/?live=1');
   await expect(page.locator('.dep').first()).toBeVisible();
   await expect(page.locator('[data-end="from"] .highway-name')).toHaveText('Hackensack');
-  await expect(page.locator('[data-end="from"] .commute-stop')).toHaveText('STATE ST AT LAWRENCE ST');
+  await expect(page.locator('[data-end="from"] .commute-stop')).toHaveText('State St at Lawrence St');
   await expect(page.locator('.commute-sign')).toHaveCount(0);
   // A 320px desktop viewport with a classic scrollbar leaves 305px for the page.
   // Exercise that available width too; the Spanish label used to wrap its whole control.
