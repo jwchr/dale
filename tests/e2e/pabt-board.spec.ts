@@ -18,7 +18,7 @@ const rows = [
   row('165 HACKENSACK', '05:20:00', 'in 13 mins', 'EMPTY'),
   // NJ Transit writes gate and door as "311_2".
   row('165 RIDGEWOOD', '05:28:00', '05:28 PM', '311_2'),
-  row('IRVINGTON S ORANGE VIA IVY HILL', '05:30:00', 'Awaiting update', '', '107'),
+  row('IRVINGTON S ORANGE VIA IVY HILL', '05:30:00', 'Awaiting update', '..', '107'),
   ...Array.from({ length: 41 }, (_, i) => row(
     i === 40 ? '107 NEWARK EXTRA' : '107 NEWARK', `${i < 30 ? '05' : '06'}:${String((30 + i) % 60).padStart(2, '0')}:00`, '', '306', '107',
   )),

@@ -37,6 +37,9 @@ test('stop descriptions precede selection; final Port Authority first; city grou
   expect(natural).toBeGreaterThan(360);
   const pinned = (await saves.boundingBox())!;
   expect(pinned.y + pinned.height).toBeLessThanOrEqual(360 + 1);
+  // Above the tab bar, not hidden behind it.
+  const tabTop = (await page.locator('.tab-bar').boundingBox())!.y;
+  expect(pinned.y + pinned.height).toBeLessThanOrEqual(tabTop + 1);
   expect(pinned.y + pinned.height).toBeGreaterThan(360 - 96);
   await page.setViewportSize(full);
   await saves.first().click(); await expect(page.getByRole('alert')).toContainText('Choose a destination');

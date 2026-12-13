@@ -181,10 +181,12 @@ export function PabtBoard({ api, myRoutes, now, t, lang, onGuide }: {
             <div className="pabt-status"><RowStatus row={row} savedAt={savedAt} t={t} lang={lang} /></div>
           </div>
           {/* NJ Transit writes gate and door as "212_1": show "Gate 212" with "Door 1" under it, never the raw code. */}
-          <span className={row.gate ? 'pabt-gate' : 'pabt-gate-unknown muted'}>{row.gate ? (() => {
+          {/* A value that is not a gate number (the board sometimes sends ".."), is shown as no gate yet. */}
+          {(() => {
             const lane = parseLaneGate(row.gate);
-            return lane?.door ? <>{b.gate(lane.gate)} <span className="pabt-door">{b.door(lane.door)}</span></> : b.gate(lane?.gate ?? row.gate);
-          })() : b.gateUnknown}</span>
+            return <span className={lane ? 'pabt-gate' : 'pabt-gate-unknown muted'}>{!lane ? b.gateUnknown
+              : lane.door ? <>{b.gate(lane.gate)} <span className="pabt-door">{b.door(lane.door)}</span></> : b.gate(lane.gate)}</span>;
+          })()}
         </li>)}
       </ul>}
       {matches.length > limit && <button type="button" className="pabt-more" onClick={() => {

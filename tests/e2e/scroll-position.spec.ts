@@ -21,12 +21,12 @@ test('a new screen opens at the top and Back restores the place in the list', as
   await far.scrollIntoViewIfNeeded();
   const left = await page.evaluate(() => window.scrollY);
   expect(left).toBeGreaterThan(100);
-  // Let the page note where it is before leaving.
-  await page.evaluate(() => new Promise(requestAnimationFrame));
+  // No wait here: a quick tap right after scrolling must still be remembered.
   await far.click();
   await expect(page.locator('.app header [data-back]')).toBeFocused();
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
 
   await page.locator('.app header [data-back]').click();
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(left - 40);
+  expect(await page.evaluate(() => window.scrollY)).toBeLessThan(left + 40);
 });

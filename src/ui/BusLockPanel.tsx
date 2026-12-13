@@ -148,6 +148,8 @@ export function BusLockPanel({ ds, session, alightIndex, now, t, lang, keepAwake
             <button onClick={() => record('passed_without_stopping')}><ButtonLabel translate={other => other.busLock.passed}>{b.passed}</ButtonLabel></button>
             <button onClick={() => record('left')}><ButtonLabel translate={other => other.busLock.left}>{b.left}</ButtonLabel></button>
           </div>
+          {/* What "No bus yet" records stays in view next to the button, not folded away. */}
+          <p className="muted small">{b.noBusMeaning}</p>
           {followControls}
           {passed && <p className="warn small">{b.passedHelp}</p>}
           <BackupDeadlines ds={ds} session={session} alightIndex={alightIndex} now={now} t={t} lang={lang} gateText={gateText} badge={badge} onOpen={onOpenBackup} />
@@ -176,7 +178,6 @@ export function BusLockPanel({ ds, session, alightIndex, now, t, lang, keepAwake
         </div>}
         <details className="lock-about">
           <summary>{b.aboutReports}</summary>
-          <p className="muted small">{b.noBusMeaning}</p>
           <p className="lock-local small" role="note">{b.localOnly}</p>
           {!ds.meta.demo && <p className="muted small">{b.keptOnPhone}</p>}
         </details>
