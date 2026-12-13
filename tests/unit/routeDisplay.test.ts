@@ -50,6 +50,7 @@ describe('NJ Transit route 165 presentation', () => {
     expect(routeLabel('165', label)).toBe('165');
     expect(routeHeadsign('165T NEW YORK TURNPIKE EXP', undefined, label)).toBe('165 New York Turnpike Exp');
     expect(routeHeadsign('165T WESTWOOD', undefined, label)).toBe('165 Westwood · Turnpike Express');
+    expect(routeHeadsign('  165T WESTWOOD ', undefined, label)).toBe('165 Westwood · Turnpike Express');
     expect(routeHeadsign('165 NEW YORK', '165T', label)).toBe('165 New York · Turnpike Express');
     expect(routeHeadsign('165 NEW YORK', undefined, label)).toBe('165 New York');
     expect(routeHeadsign('165P NEW YORK PARKWAY EXP', undefined, label)).toBe('165P New York Parkway Exp');

@@ -6,7 +6,7 @@ export function routeNumber(shortName: string): string {
 
 /** Both split schedules and unsplit agency headsigns identify Turnpike service. */
 export function isTurnpikeExpress(routeShortName: string | undefined, headsign = ''): boolean {
-  return routeShortName === '165T' || /^165T\b/i.test(headsign);
+  return routeShortName === '165T' || /^165T\b/i.test(headsign.trim());
 }
 
 /** Keep local and Turnpike choices distinct, using the caller's existing i18n label. */
