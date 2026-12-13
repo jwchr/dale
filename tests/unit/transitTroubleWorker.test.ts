@@ -413,11 +413,14 @@ describe('Transit Trouble measured on the existing alarm', () => {
     // Peak memory during a replay step, sampled at every archive read: JavaScript heap plus external
     // (ArrayBuffer) memory, so decompressed archive bodies count (CodeRabbit on #380).
     const memory = () => { const m = process.memoryUsage(); return m.heapUsed + m.external; };
+    // CPU of this JavaScript thread only, like the Worker's own CPU limit. process.cpuUsage() also counts
+    // Node's garbage-collector and I/O helper threads, which tipped a busy CI runner to 100.04 ms (Dec 13).
+    const threadCpu = (since?: NodeJS.CpuUsage) => process.threadCpuUsage(since);
     r2.onGet(() => { if (stepStart !== undefined) stepHeap = Math.max(stepHeap, memory() - startHeap); });
     r2.onList(() => {
       expect(enabled.alarmAt()).not.toBeNull();
       stepStart = performance.now();
-      startCpu = process.cpuUsage();
+      startCpu = threadCpu();
       startHeap = memory();
       stepBaseline = { ...enabled.usage };
       pendingVisible = true;
@@ -425,14 +428,14 @@ describe('Transit Trouble measured on the existing alarm', () => {
     for (let alarms = 0; alarms < 240 && !summary(enabled); alarms++) {
       await before.alarm();
       stepStart = undefined;
-      const wall = performance.now(), cpu = process.cpuUsage(), heap = process.memoryUsage().heapUsed;
+      const wall = performance.now(), cpu = threadCpu(), heap = process.memoryUsage().heapUsed;
       await enabled.alarm();
       workerMs = Math.max(workerMs, performance.now() - wall);
-      const elapsed = process.cpuUsage(cpu);
+      const elapsed = threadCpu(cpu);
       cpuMs = Math.max(cpuMs, (elapsed.user + elapsed.system) / 1000);
       heapGrowth = Math.max(heapGrowth, process.memoryUsage().heapUsed - heap);
       if (stepStart !== undefined && stepBaseline && startCpu) {
-        const used = process.cpuUsage(startCpu);
+        const used = threadCpu(startCpu);
         stepCpu = Math.max(stepCpu, (used.user + used.system) / 1000);
         stepWall = Math.max(stepWall, performance.now() - stepStart);
         stepHeap = Math.max(stepHeap, memory() - startHeap);
