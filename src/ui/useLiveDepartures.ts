@@ -30,8 +30,10 @@ export function useLiveDepartures(ds: Dataset, requests: DepartureRequest[], api
         const url = new URL('/v1/departures', source); url.searchParams.set('q', key);
         const response = await fetch(url, { signal: ctl.signal, cache: 'no-store', credentials: 'omit', redirect: 'error' });
         if (!response.ok) throw new Error('Live arrivals unavailable');
+        // Calibrate when the headers arrive, before the body, so a slow body is not taken for a slow phone clock (CodeRabbit).
+        const renderedAt = noteServerClock(response.headers.get(LIVE_ANSWERED_AT_HEADER), clock.current);
         const payload: unknown = await response.json();
-        const batch = parseDepartureBatch(payload, ds, queries, noteServerClock(response.headers.get(LIVE_ANSWERED_AT_HEADER), clock.current));
+        const batch = parseDepartureBatch(payload, ds, queries, renderedAt);
         if (active === ctl) setResult({ api: source, ds, key, state: 'available', batch });
       } catch { if (active === ctl) setResult({ api: source, ds, key, state: 'unavailable' }); }
       finally {

@@ -18,8 +18,9 @@ export function useLiveRail(api: string | undefined, codes: RailBoardCode[], now
         const url = new URL('/v1/rail', api); url.searchParams.set('station', code);
         const response = await fetch(url, { signal, cache: 'no-store', credentials: 'omit', redirect: 'error' });
         if (!response.ok) return { state: 'unavailable', station: code };
+        const renderedAt = noteServerClock(response.headers.get(LIVE_ANSWERED_AT_HEADER), clock.current); // before the body (CodeRabbit)
         const payload: unknown = await response.json();
-        return parseLiveRailBoard(payload, code, noteServerClock(response.headers.get(LIVE_ANSWERED_AT_HEADER), clock.current));
+        return parseLiveRailBoard(payload, code, renderedAt);
       } catch { return { state: 'unavailable', station: code }; }
     }
     async function poll() {

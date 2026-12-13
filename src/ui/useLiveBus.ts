@@ -32,9 +32,10 @@ export function useLiveBus(ds: Dataset, session: BusSession | undefined, api: st
         // body is a data gap, not a lost connection (Codex review on #445).
         reached = true;
         if (!response.ok) throw new Error('Live feed unavailable');
-        const payload: unknown = await response.json();
-        // Learn the Worker's clock first, so a phone set minutes off still judges this answer's age correctly.
+        // Learn the Worker's clock first, so a phone set minutes off still judges this answer's age correctly. This runs
+        // when the headers arrive, before the body, so a slow body is not taken for a slow phone clock (CodeRabbit).
         const renderedAt = noteServerClock(response.headers.get(LIVE_ANSWERED_AT_HEADER), clock.current);
+        const payload: unknown = await response.json();
         request.signal.throwIfAborted();
         const snapshot = parseLiveSnapshot(payload, ds, trip, date, renderedAt);
         // The response can arrive between displayed clock ticks. After protocol validation,
