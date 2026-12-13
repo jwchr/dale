@@ -321,6 +321,18 @@ describe('clampFutureStamps (Codex review of #455)', () => {
     expect(fixed.reports[0]?.reportedAt).toBe(dep.departs - 60_000);
     expect(fixed.reports[0]?.kind).toBe('no_bus');
   });
+  it('pulls the last receipt time back, so newer GPS updates are not rejected', () => {
+    const session = { ...waiting(), lastReceivedAt: dep.departs + 5 * 60_000 };
+    expect(clampFutureStamps(session, dep.departs).lastReceivedAt).toBe(dep.departs);
+  });
+  it('a pulled-back "No bus yet" report never starts waiting after it was sent', () => {
+    const reported = reduceBusSession(waiting(), { type: 'no_bus', now: dep.departs });
+    const r = reported.reports[0]!;
+    const late = { ...reported, reports: [{ ...r, waitingSince: dep.departs - 1000 }] };
+    const fixed = clampFutureStamps(late, dep.departs - 60_000).reports[0]!;
+    expect(fixed.reportedAt).toBe(dep.departs - 60_000);
+    expect(fixed.waitingSince).toBe(dep.departs - 60_000);
+  });
   it('leaves a lock with no future stamps untouched', () => {
     const session = make();
     expect(clampFutureStamps(session, START + 60_000)).toBe(session);

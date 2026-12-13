@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { demoDataset } from '../../src/data/demo';
 import { createBusSession, reduceBusSession } from '../../src/domain/busLock';
-import { forgetLock, LIVE_LOCK_KEY, loadLock, LOCK_KEY, readSavedLock, saveLock, savedLockSessionId } from '../../src/domain/lockStore';
+import { forgetLock, LIVE_LOCK_KEY, loadLock, LOCK_KEY, saveLock, savedLockSessionId } from '../../src/domain/lockStore';
 import { departuresOn } from '../../src/domain/schedule';
 import type { Dataset } from '../../src/domain/types';
 
@@ -71,40 +71,40 @@ describe('Bus Lock kept on this phone (issue #53)', () => {
     save();
     expect(loadLock(store, ds, dep.arrivesEnd + 3 * 3600_000)).toBeUndefined();
     save();
-    expect(loadLock(store, ds, lockedAt - 60_000)).toBeUndefined(); // clock set back before the lock
+    // A clock set back before the lock still offers it, its stamps pulled back (Codex reviews of #455).
+    expect(loadLock(store, ds, lockedAt - 60_000)?.session.lock.lockedAt).toBe(lockedAt - 60_000);
     const ended = reduceBusSession(waiting(), { type: 'end', now: lockedAt + 2 * 60_000 });
     saveLock(store, ds, { dep, leg, session: ended }, lockedAt + 2 * 60_000);
     expect(store.m.has(LOCK_KEY)).toBe(false);
   });
 
-  it('never touches a real saved lock from the demo, and catches a clock set back past the last action', () => {
+  it('never touches a real saved lock from the demo, and drops an unknown shape', () => {
     const store = memory();
     saveLock(store, ds, { dep, leg, session: waiting() }, lockedAt + 60_000);
     expect(loadLock(store, demoDataset, lockedAt + 2 * 60_000)).toBeUndefined();
     saveLock(store, demoDataset, undefined, lockedAt + 2 * 60_000);
     expect(store.m.has(LOCK_KEY)).toBe(true); // still there for the real schedule
-    expect(loadLock(store, ds, lockedAt + 30_000)).toBeUndefined(); // after the lock was made, before its last action
     saveLock(store, ds, { dep, leg, session: waiting() }, lockedAt + 60_000);
     store.setItem(LOCK_KEY, JSON.stringify({ ...JSON.parse(store.getItem(LOCK_KEY)!), session: { ...waiting(), reports: 'x' } }));
     expect(loadLock(store, ds, lockedAt + 2 * 60_000)).toBeUndefined(); // an unknown shape is dropped
   });
 
-  it('holds an honest lock stamped after the app clock: not offered, not forgotten, offered once the clock passes it (Codex reviews of #455)', () => {
+  it('offers a lock stamped after the app clock at once, its own stamps pulled back to now (Codex reviews of #455)', () => {
     const store = memory(), savedAt = lockedAt + 65_000;
     const fix = { vehicleId: 'V1', tripInstanceId: dep.tripInstanceId, lat: 40.8, lon: -74.1, observedAt: lockedAt + 75_000 };
-    saveLock(store, ds, { dep, leg, session: { ...waiting(), lock: { ...waiting().lock, last: fix } } }, savedAt);
+    const session = { ...waiting(), lastReceivedAt: lockedAt + 76_000, lock: { ...waiting().lock, last: fix } };
+    saveLock(store, ds, { dep, leg, session }, savedAt);
     // The phone was fixed; until the next live answer the old correction puts the app clock 40 seconds behind the stamps.
     const behind = lockedAt + 25_000;
-    expect(readSavedLock(store, ds, behind)).toEqual({ held: true });
+    const resumed = loadLock(store, ds, behind)!.session;
+    expect(resumed.lock.lockedAt).toBe(lockedAt); // already before now: unchanged
+    expect(resumed.lastActionAt).toBe(behind);
+    expect(resumed.waitingSince).toBe(behind);
+    expect(resumed.lastReceivedAt).toBe(behind); // newer GPS updates are not rejected as older than this
+    expect(resumed.lock.last?.observedAt).toBe(fix.observedAt); // NJ Transit's own time is kept as sent
+    // The rider's next tap counts, and a GPS update received now is not ignored.
+    expect(reduceBusSession(resumed, { type: 'boarded', now: behind + 1000 }).phase).toBe('onboard');
     expect(store.m.has(LOCK_KEY)).toBe(true);
-    expect(readSavedLock(store, ds, lockedAt + 59_999)).toEqual({ held: true }); // its last tap is still ahead
-    // Its own stamps have passed, but the GPS fix is still more than 10 seconds in the future: still held, so a fix
-    // from the future is never shown as current.
-    expect(readSavedLock(store, ds, lockedAt + 61_000)).toEqual({ held: true });
-    // Within the 10 seconds Dale leaves uncorrected it is offered as saved, and the rider's next tap counts.
-    const resumed = loadLock(store, ds, lockedAt + 66_000)!.session;
-    expect(resumed.lock.last?.observedAt).toBe(fix.observedAt);
-    expect(reduceBusSession(resumed, { type: 'boarded', now: lockedAt + 66_000 }).phase).toBe('onboard');
   });
   it('tells every tab which lock is saved, without a schedule and without forgetting it (locked-phone alerts)', () => {
     const store = memory();

@@ -33,7 +33,7 @@ import { alightableIndex, dropIndex, isNyTerminal, samePlace } from '../domain/p
 import { gateFor, type GateAnswer, type GatePosting } from '../domain/gate';
 import { isNjtHoliday } from '../domain/holidays';
 import { clampFutureStamps, createBusSession, reduceBusSession, terminalIndicesFor, type BusSession, type BusSessionEvent } from '../domain/busLock';
-import { forgetLock, readSavedLock, saveLock, type SavedLock } from '../domain/lockStore';
+import { forgetLock, loadLock, saveLock, type SavedLock } from '../domain/lockStore';
 import { clearHistory, historyDayType, loadHistory, pruneHistory, recordSession, summarize, type PastReport } from '../domain/reportHistory';
 import { cacheDepartureLists, departuresOn, nextDepartures, tripArrivalAt, tripStopTimes } from '../domain/schedule';
 import { addDays, clockChangeBetween, formatTime12, localYmd, weekdayIndex, weekdayType } from '../domain/time';
@@ -344,10 +344,7 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
   const lockNow = now + (ds.meta.demo ? demoAdvanceMs : 0);
   /** A lock saved on this phone before a refresh or close, offered back (never resumed silently). */
   // Read at once (not after the first render), so a locked-phone ride saved with it is kept until the rider decides.
-  const opening = useMemo(() => readSavedLock<Leg>(store, ds, now), []); // eslint-disable-line react-hooks/exhaustive-deps
-  const [resumable, setResumable] = useState<SavedLock<Leg> | undefined>(opening.lock);
-  /** The saved lock is valid but stamped later than the app clock: offer it once the clock passes it (lockStore.ts). */
-  const lockHeld = useRef(!!opening.held);
+  const [resumable, setResumable] = useState<SavedLock<Leg> | undefined>(() => loadLock<Leg>(store, ds, now));
   const [settings, setSettings] = useSettings();
   const [favorites, setFavorites] = useState<Favorite[]>(() => loadFavorites(store));
   const commuteChanges = useCommuteChanges(LIVE_API, ds, favorites, now, fromCache, store);
@@ -458,19 +455,14 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
   const hasUpcomingChange = screen.name === 'home' && upcomingChange;
 
   // Offer a lock saved before the app was closed; keep the current lock saved on this phone as it changes.
-  // An offer left on screen expires like a saved lock does (and is cleared from the phone then), and steps aside while a
-  // clock correction puts its stamps in the future. A held lock is checked again on every tick and clock change (`now`
-  // follows both) until it can be offered or is gone. A lock the rider made since replaces the held one.
+  // An offer left on screen expires like a saved lock does (and is cleared from the phone then); `now` follows both the
+  // clock and its corrections.
   const recheckSaved = () => {
-    const saved = readSavedLock<Leg>(store, ds, now);
-    lockHeld.current = !!saved.held;
-    setResumable(saved.lock);
-    return saved.lock;
+    const saved = loadLock<Leg>(store, ds, now);
+    setResumable(saved);
+    return saved;
   };
-  useEffect(() => {
-    if (activeLock) lockHeld.current = false;
-    else if (resumable || lockHeld.current) recheckSaved();
-  }, [now]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (resumable && !activeLock) recheckSaved(); }, [now]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (activeLock) saveLock(store, ds, activeLock.session.phase === 'following' ? undefined : activeLock, now);
   }, [activeLock]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -494,8 +486,6 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
     const session = clampFutureStamps(current.session, Date.now() + serverOffset());
     return session === current.session ? current : { ...current, session };
   })), [ds]);
-  // An arrival saved ahead of the app clock waits until the clock reaches it (readLastArrival keeps it).
-  useEffect(() => { if (!lastArrival && !ds.meta.demo) { const saved = readLastArrival(store, now); if (saved) setLastArrival(saved); } }, [now]);
   const savedArrival = useRef('');
   // Runs after the complete feed packet (including cancellations/skips) has updated the session.
   useEffect(() => {

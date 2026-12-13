@@ -107,7 +107,11 @@ export function recordSession(storage: Pick<Storage, 'getItem' | 'setItem'> | un
   const list = loadHistory(storage, now);
   if (!fresh.length) return list;
   const seen = new Set(list.map(keyOf));
-  const added = fresh.filter((p) => !seen.has(keyOf(p)));
+  // A report stored while Dale's clock ran ahead comes back pulled to `now` (clampFutureStamps), with a new time: the
+  // stored one stands for it (Codex review of #455).
+  const placeOf = (p: PastReport) => `${p.session}|${p.kind}|${p.stopId}`;
+  const ahead = new Set(list.filter((p) => p.reportedAt > now).map(placeOf));
+  const added = fresh.filter((p) => !seen.has(keyOf(p)) && !ahead.has(placeOf(p)));
   if (!added.length) return list;
   const next = [...list, ...added];
   save(storage, next);

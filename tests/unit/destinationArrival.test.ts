@@ -98,12 +98,12 @@ describe('one minimal local arrival result', () => {
     map.set(ARRIVAL_KEY, JSON.stringify({ clearedAt: NOW + 86400000 })); saveLastArrival(store, arrival, NOW);
     expect(readLastArrival(store, NOW)).toEqual(arrival);
   });
-  it('keeps an arrival saved ahead of the app clock until the clock reaches it (Greptile, #455)', () => {
+  it('shows an arrival saved ahead of the app clock, and never deletes it for that (Codex reviews of #455)', () => {
     const map = new Map<string, string>(), store = { getItem: (k: string) => map.get(k) ?? null, setItem: (k: string, v: string) => map.set(k, v), removeItem: (k: string) => { map.delete(k); } };
     const arrival = observedDestinationArrival(ds, session(), 2, NOW)!;
     saveLastArrival(store, arrival, NOW);
-    // A stale 5-minute correction on reload makes the arrival look 4 minutes ahead: hidden, not deleted.
-    expect(readLastArrival(store, arrival.recordedAt - 4 * 60_000)).toBeUndefined();
+    // A stale 5-minute correction on reload makes the arrival look 4 minutes ahead: it is still a past ride.
+    expect(readLastArrival(store, arrival.recordedAt - 4 * 60_000)).toEqual(arrival);
     expect(map.has(ARRIVAL_KEY)).toBe(true);
     expect(readLastArrival(store, arrival.recordedAt + 60_000)).toEqual(arrival);
   });

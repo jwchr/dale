@@ -56,9 +56,9 @@ type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | undefined;
 export function readLastArrival(store: Store, now: number): DestinationArrival | undefined {
   try {
     const value: unknown = JSON.parse(store?.getItem(ARRIVAL_KEY) ?? 'null');
-    if (validDestinationArrival(value) && value.recordedAt <= now && now - value.recordedAt <= ARRIVAL_RETENTION_MS) return value;
-    // Saved after the app clock: wait (a stale clock correction can be undone by the next live answer), never delete.
-    if (validDestinationArrival(value) && value.recordedAt > now) return;
+    // An arrival saved after the app clock (a clock correction changed since) is still a past ride: shown, never hidden or
+    // deleted for it (Codex reviews of #455).
+    if (validDestinationArrival(value) && now - value.recordedAt <= ARRIVAL_RETENTION_MS) return value;
     if (!(value && typeof value === 'object' && time((value as { clearedAt?: unknown }).clearedAt))) store?.removeItem(ARRIVAL_KEY);
   } catch { /* Corrupt or blocked storage never prevents riding. */ }
 }

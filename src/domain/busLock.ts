@@ -176,19 +176,28 @@ function passedPhase(s: BusSession): BusSession {
 }
 
 /**
- * Pull local stamps that lie after `now` back to `now`. A lock tapped before Dale learned the phone clock was fast
- * carries a future time, and the reducer would ignore every event until the phone caught up (Codex review of #455).
+ * Pull Dale's own stamps that lie after `now` back to `now`. They are written on the app clock, so a change in Dale's
+ * clock correction can leave them in the future, and the reducer ignores every event (taps, GPS) earlier than them.
+ * One rule everywhere: pulled back, never held or hidden (Codex reviews of #455). Agency times (GPS fixes) are left as
+ * NJ Transit sent them. Reports are pulled back too, so a cleared history cannot get them back later (Greptile, #455),
+ * and a "No bus yet" report never starts waiting after it was sent.
  */
 export function clampFutureStamps(session: BusSession, now: number): BusSession {
-  // Reports too: a cleared history's boundary is real time, so a report left in the future would come back (Greptile, #455).
-  if (!finiteTime(now) || (session.lock.lockedAt <= now && session.lastActionAt <= now && !(session.waitingSince! > now)
-    && session.reports.every(r => r.reportedAt <= now))) return session;
+  const ahead = (t: number | undefined) => t !== undefined && t > now;
+  if (!finiteTime(now) || !(ahead(session.lock.lockedAt) || ahead(session.lastActionAt) || ahead(session.waitingSince)
+    || ahead(session.lastReceivedAt) || session.reports.some(r => ahead(r.reportedAt) || ahead(r.waitingSince)))) return session;
+  const pull = (t: number) => Math.min(t, now);
   return {
     ...session,
-    lock: { ...session.lock, lockedAt: Math.min(session.lock.lockedAt, now) },
-    lastActionAt: Math.min(session.lastActionAt, now),
-    ...(session.waitingSince !== undefined ? { waitingSince: Math.min(session.waitingSince, now) } : {}),
-    reports: session.reports.map(r => r.reportedAt > now ? { ...r, reportedAt: now } : r),
+    lock: { ...session.lock, lockedAt: pull(session.lock.lockedAt) },
+    lastActionAt: pull(session.lastActionAt),
+    ...(session.waitingSince !== undefined ? { waitingSince: pull(session.waitingSince) } : {}),
+    ...(session.lastReceivedAt !== undefined ? { lastReceivedAt: pull(session.lastReceivedAt) } : {}),
+    reports: session.reports.map(r => {
+      if (!ahead(r.reportedAt) && !ahead(r.waitingSince)) return r;
+      const reportedAt = pull(r.reportedAt);
+      return { ...r, reportedAt, ...(r.waitingSince !== undefined ? { waitingSince: Math.min(r.waitingSince, reportedAt) } : {}) };
+    }),
   };
 }
 

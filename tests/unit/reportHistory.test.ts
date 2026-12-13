@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { demoDataset } from '../../src/data/demo';
-import { createBusSession, reduceBusSession, type BusSession, type BusSessionEvent } from '../../src/domain/busLock';
+import { clampFutureStamps, createBusSession, reduceBusSession, type BusSession, type BusSessionEvent } from '../../src/domain/busLock';
 import { clearHistory, HISTORY_CLEAR_KEY, HISTORY_KEY, KEEP_DAYS, loadHistory, pruneHistory, recordSession, summarize } from '../../src/domain/reportHistory';
 import { departuresOn } from '../../src/domain/schedule';
 import type { Dataset, Departure } from '../../src/domain/types';
@@ -137,4 +137,15 @@ it('on a slow phone, clearing uses the corrected clock, so earlier reports from 
     session = reduceBusSession(session, { type: 'capacity', level: 'standing', now: corrected + MIN });
     expect(recordSession(store, ds, session, corrected + MIN).map((r) => r.kind)).toEqual(['capacity']);
   } finally { clock.mockRestore(); }
+});
+
+it('a report pulled back to now after a clock correction is not stored twice (Codex review of #455)', () => {
+  const store = memory(), dep = sameBus('20261104');
+  const session = ride(dep, 'fast-then-fixed', arrived(3));
+  recordSession(store, ds, session, dep.departs + 4 * MIN);
+  // The correction changes: the app clock is now 2 minutes before the stored report, which the session pulls back.
+  const back = dep.departs + MIN;
+  const pulled = clampFutureStamps(session, back);
+  expect(pulled.reports[0]!.reportedAt).toBe(back);
+  expect(recordSession(store, ds, pulled, back)).toHaveLength(1);
 });
