@@ -6,6 +6,7 @@ import { validDestinationArrival } from './destinationArrival';
 // loaded schedule, its trip, and its day. The invented demo is never saved.
 import type { BusSession } from './busLock';
 import { terminalIndicesFor } from './busLock';
+import { KEPT_MAX } from './lock';
 import type { Dataset, Departure } from './types';
 import { tripTimeAt } from './schedule';
 import { samePlace } from './place';
@@ -97,8 +98,14 @@ function validFor<L>(ds: Dataset, s: SavedLock<L>, now: number): boolean {
     && (p.stopCall === undefined || (p.stopCall.status === 'stopped_at' && Number.isInteger(p.stopCall.stopIndex) && p.stopCall.stopIndex >= 0 && typeof p.stopCall.stopId === 'string'))
     && Number.isFinite(p.observedAt) && Number.isFinite(p.lat) && Math.abs(p.lat) <= 90 && Number.isFinite(p.lon) && Math.abs(p.lon) <= 180;
   if (session.lock.last && !position(session.lock.last) || session.lock.pending && !position(session.lock.pending)) return false;
+  const kept = session.lock.kept as unknown;
+  if (kept !== undefined && (!Array.isArray(kept) || kept.length > KEPT_MAX
+    || !kept.every((k) => k && typeof k.tripInstanceId === 'string' && typeof k.vehicleId === 'string'))) return false;
   const record = (p: NonNullable<BusSession['pendingPosition']>) => position(p) && ['demo', 'official'].includes(p.source) && Number.isFinite(p.receivedAt);
   if (!session.history.every(record) || (session.pendingPosition !== undefined && !record(session.pendingPosition))) return false;
+  // Stop calls are read back as stop reports (busLock.ts), so each must be a whole record with its stop call.
+  const calls = session.stopCalls as unknown;
+  if (calls !== undefined && (!Array.isArray(calls) || !calls.every((p) => p && record(p) && p.stopCall !== undefined))) return false;
   if (!session.reports.every((r) => r && ['no_bus', 'arrived', 'boarded', 'left', 'passed_without_stopping', 'capacity'].includes(r.kind)
     && Number.isFinite(r.reportedAt) && optionalTime(r.waitingSince) && typeof r.sessionId === 'string'
     && Number.isInteger(r.stopIndex) && r.stopId === dep.pattern.stopIds[r.stopIndex] && r.tripInstanceId === dep.tripInstanceId

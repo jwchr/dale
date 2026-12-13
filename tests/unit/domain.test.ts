@@ -223,6 +223,27 @@ describe('exact-bus lock', () => {
     expect(reduceLock(l, { type: 'confirm_pending' })).toMatchObject({ status: 'tracked', vehicleId: 'V2' });
     expect(reduceLock(l, { type: 'reject_pending' })).toMatchObject({ status: 'stale', vehicleId: 'V1' });
   });
+  it('remembers "Keep my bus": the same other bus does not ask again, a new one still does (Dec 13 review)', () => {
+    let l = reduceLock(createLock('T1@20261104', 0), { type: 'observation', obs: obs({}) });
+    l = reduceLock(l, { type: 'observation', obs: obs({ vehicleId: 'V2', observedAt: 2000 }) });
+    l = reduceLock(l, { type: 'reject_pending' });
+    // The next 30-second poll reports V2 on our trip again: the rider already answered for V2.
+    l = reduceLock(l, { type: 'observation', obs: obs({ vehicleId: 'V2', observedAt: 32_000 }) });
+    expect(l).toMatchObject({ status: 'stale', vehicleId: 'V1' });
+    expect(l.pending).toBeUndefined();
+    // Our own bus still counts as ours.
+    l = reduceLock(l, { type: 'observation', obs: obs({ observedAt: 40_000 }) });
+    expect(l).toMatchObject({ status: 'tracked', vehicleId: 'V1' });
+    // A different bus on our trip is a new question.
+    l = reduceLock(l, { type: 'observation', obs: obs({ vehicleId: 'V3', observedAt: 50_000 }) });
+    expect(l).toMatchObject({ status: 'needs_confirmation', vehicleId: 'V1' });
+    // Our bus on another trip, once kept, is not asked again either.
+    let m = reduceLock(createLock('T1@20261104', 0), { type: 'observation', obs: obs({}) });
+    m = reduceLock(m, { type: 'observation', obs: obs({ tripInstanceId: 'T7@20261104', observedAt: 5000 }) });
+    m = reduceLock(m, { type: 'reject_pending' });
+    m = reduceLock(m, { type: 'observation', obs: obs({ tripInstanceId: 'T7@20261104', observedAt: 35_000 }) });
+    expect(m.status).not.toBe('needs_confirmation');
+  });
   it('holds when our bus reappears on a different trip', () => {
     let l = reduceLock(createLock('T1@20261104', 0), { type: 'observation', obs: obs({}) });
     l = reduceLock(l, { type: 'observation', obs: obs({ tripInstanceId: 'T7@20261104', observedAt: 5000 }) });
