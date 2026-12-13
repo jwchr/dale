@@ -32,10 +32,10 @@ const Signpost = () => <Icon className="icon-signpost"><path d="M12 2.5v19M8.5 2
 /** The version and when it was last updated (owner request 2026-12-02, replacing "Household Beta"); the full stamp stays in its title. */
 export function BetaPill({ parts, title }: { parts: string[]; title?: string }) {
   // Version over day and time: two short lines leave the slogan room beside the pill (Dec 5 stamp rule). The hidden
-  // separator keeps the pill's text reading "version · day · time"; the day may wrap on the narrowest phones, the time never splits.
+  // separator keeps the pill's text reading "version · day · time"; the day may wrap on the narrowest phones; the time never splits and keeps its dot.
   const [version, ...when] = parts;
   const text = when.length ? <span className="beta-label"><span>{version}</span><span className="beta-sep"> · </span>
-    <span>{when.map((part, i) => <Fragment key={i}>{i > 0 && ' · '}{i === when.length - 1 ? <span className="nowrap">{part}</span> : part}</Fragment>)}</span></span> : version;
+    <span>{when.map((part, i) => <Fragment key={i}>{i > 0 && ' '}{i === when.length - 1 ? <span className="nowrap">{i > 0 && '· '}{part}</span> : <>{i > 0 && '· '}{part}</>}</Fragment>)}</span></span> : version;
   return <span className="beta-pill" title={title}><span className="beta-dot" aria-hidden="true" />{text}</span>;
 }
 
