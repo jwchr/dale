@@ -7,7 +7,6 @@ import { addRoadSample, LATE_BANDS, sampleKeyFor, lastKnownSpeeds, lateBands, mi
 import { departureBatchFromLock, departureEvidence, departureKey, requestFor } from '../domain/liveDepartures';
 import { byId } from '../domain/datasetIndex';
 import type { LiveBusSnapshot } from '../domain/liveBus';
-import { serverClockTime } from '../domain/phoneClock';
 import type { LiveRequestState } from './useLiveBus';
 import { formatTime12, localYmd } from '../domain/time';
 import type { Dataset, Departure } from '../domain/types';
@@ -67,14 +66,12 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
   const sampleKey = sampleKeyFor(tripKey, seenId, lockedVehicleId);
   const [samples, setSamples] = useState<{ trip: string; list: RoadSample[] }>({ trip: sampleKey, list: [] });
   const sampleAt = distance && !distance.stale ? distance.observedAt : undefined, sampleMeters = distance?.meters;
-  const sampleOffset = distance?.clockOffsetMs;
   useEffect(() => {
     setSamples(prev => {
       const list = prev.trip === sampleKey ? prev.list : [];
-      return { trip: sampleKey, list: sampleAt !== undefined && sampleMeters !== undefined
-        ? addRoadSample(list, { meters: sampleMeters, observedAt: sampleAt, clockOffsetMs: sampleOffset }) : list };
+      return { trip: sampleKey, list: sampleAt !== undefined && sampleMeters !== undefined ? addRoadSample(list, { meters: sampleMeters, observedAt: sampleAt }) : list };
     });
-  }, [sampleKey, sampleAt, sampleMeters, sampleOffset]);
+  }, [sampleKey, sampleAt, sampleMeters]);
   const list = samples.trip === sampleKey ? samples.list : [];
   const speeds = roadSpeeds(list, now);
 
@@ -121,7 +118,7 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
   else if (evidence?.kind === 'passed') { big = scheduled; sub = s.passed; }
   else {
     big = boarding ? s.away(Math.max(0, Math.round((boarding.at - now) / 60_000))) : scheduled;
-    sub = boarding ? s.late(minutesLate(serverClockTime(boarding.at, boarding.clockOffsetMs), dep.departs)) : alive ? s.coming : undefined;
+    sub = boarding ? s.late(minutesLate(boarding.at, dep.departs)) : alive ? s.coming : undefined;
   }
   if (live && live.state === 'available' && !over) {
     gpsLine = alive ? s.gpsLive(Math.max(0, Math.round((now - gpsAt) / 1000)))
@@ -129,7 +126,7 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
   }
   const showsPrediction = !!boarding && big !== scheduled;
   const announcement = [
-    showsPrediction ? t.busCheckPredictedAt(clock(serverClockTime(boarding.at, boarding.clockOffsetMs))) : scheduled,
+    showsPrediction ? t.busCheckPredictedAt(clock(boarding.at)) : scheduled,
     sub,
     live?.state === 'available' && !over ? alive ? s.heartLive : s.heartQuiet : undefined,
   ].filter(Boolean).join('. ');

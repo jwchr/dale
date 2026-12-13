@@ -1,11 +1,35 @@
-import { zonedWallTime } from '../domain/time';
+import { pinnedAppTime } from './pinnedTime';
+import { serverClockOffset } from '../domain/serverClock';
 
-/** `?now=2026-11-04T07:50` pins the clock (New York wall time) for demos and tests. */
-export function pinnedAppTime(search: string, tz: string): number | undefined {
-  const value = new URLSearchParams(search).get('now') ?? '';
-  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(Z|[+-]\d{2}:\d{2})$/.test(value) && Number.isFinite(Date.parse(value))) return Date.parse(value);
-  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(value);
-  return m ? zonedWallTime(+m[1]!, +m[2]!, +m[3]!, +m[4]!, +m[5]!, tz) : undefined;
+// One correction for the whole app: live data stays in NJ Transit's clock, and only Dale's idea of "now" moves to match
+// the Worker. Ages, countdowns, timetable comparisons and printed times then all use the same clock.
+let offsetMs = 0, renderedOffsetMs = 0;
+const listeners = new Set<() => void>();
+
+const pinned = () => pinnedAppTime(globalThis.location?.search ?? '', 'America/New_York') !== undefined;
+
+/** Current correction in milliseconds (0 when the phone clock is close enough or the clock is pinned). */
+export const serverOffset = (): number => offsetMs;
+
+/** The app clock calls this as it renders, so live answers can tell which correction the shown time used. */
+export function renderedServerNow(phoneNow: number): number { renderedOffsetMs = offsetMs; return phoneNow + offsetMs; }
+
+/**
+ * Learn from one live answer the moment it arrives, then return the time to judge that answer by: the shown time
+ * (`rendered`), moved by any correction learned since it was drawn. A missing or bad header changes nothing.
+ */
+export function noteServerClock(answeredAt: string | null, rendered: number): number {
+  if (!pinned()) {
+    const next = serverClockOffset(answeredAt, Date.now());
+    if (next !== undefined && next !== offsetMs) { offsetMs = next; for (const listener of listeners) listener(); }
+  }
+  return rendered + offsetMs - renderedOffsetMs;
 }
 
-export const appClockNow = (tz: string): number => pinnedAppTime(globalThis.location?.search ?? '', tz) ?? Date.now();
+export function onServerClockChange(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+/** Tests only. */
+export function resetServerClock(): void { offsetMs = 0; renderedOffsetMs = 0; listeners.clear(); }

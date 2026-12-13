@@ -4,7 +4,7 @@ import { byId } from './datasetIndex.ts';
 // A stop countdown ("3 stops") needs two things: a dataset that lists every stop of the trip, and a
 // fresh, unambiguous GPS position of the matched bus. Without both, the guide says what it cannot know
 // instead of counting: a printed timetable lists main timepoints only, and a schedule is not a position.
-import { DEFAULT_TIMING, observedServerTime, type TripLock, type VehicleObservation } from './lock';
+import { DEFAULT_TIMING, type TripLock, type VehicleObservation } from './lock';
 import type { Dataset } from './types';
 
 /**
@@ -102,24 +102,21 @@ export function rideGuide(
   // Small backward jitter in the newest fix is absorbed by a slightly further recent fix; a recent fix
   // much further ahead means the readings disagree, and neither is trusted for a count.
   let reach = { progress: here.progress, pos: last as { lat: number; lon: number } };
-  const newestAt = observedServerTime(last);
   let previous: { progress: number; observedAt: number } | undefined;
   for (const o of history) {
-    if (o.vehicleId !== last.vehicleId || o.tripInstanceId !== last.tripInstanceId) continue;
-    const observedAt = observedServerTime(o);
-    if (observedAt >= newestAt) continue;
+    if (o.vehicleId !== last.vehicleId || o.tripInstanceId !== last.tripInstanceId || o.observedAt >= last.observedAt) continue;
     if (now - o.observedAt > DEFAULT_TIMING.staleAfterMs) continue;
     const h = progressAlong(line, from, to, o);
     if (!h || h.offM > OFF_ROUTE_M) continue;
     const ahead = metres(h.progress) - metres(here.progress);
     if (ahead > JITTER_M) return { basis: 'uncertain', reason: 'inconsistent' };
     if (h.progress > reach.progress) reach = { progress: h.progress, pos: o };
-    if (!previous || observedAt > previous.observedAt) previous = { progress: h.progress, observedAt };
+    if (!previous || o.observedAt > previous.observedAt) previous = { progress: h.progress, observedAt: o.observedAt };
   }
   // One impossible jump forward since the previous fix is a bad reading, not a fast bus.
   // GPS noise of a few tens of metres between close fixes is allowed for; small jumps are never judged.
   if (previous) {
-    const seconds = (newestAt - previous.observedAt) / 1000;
+    const seconds = (last.observedAt - previous.observedAt) / 1000;
     const moved = metres(here.progress) - metres(previous.progress);
     if (seconds > 0 && moved > JITTER_M && (moved - GPS_NOISE_M) / seconds > MAX_SPEED_MPS) return { basis: 'uncertain', reason: 'inconsistent' };
   }

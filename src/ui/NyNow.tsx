@@ -1,7 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { loadNyLive, loadNyRoads, nyLiveEvidence, nyNowRuns, readNyHome, saveNyHome, type LiveRun, type RoadResult } from '../data/nyNow';
-import { appClockNow } from '../data/appClock';
-import { serverClockTime } from '../domain/phoneClock';
 import { corridorLine } from '../domain/corridor';
 import { fastestNyNow, nyNowCandidates, nyNowDepartures, nyNowOptions, nyNowWallTime, nyNowWindow, withinRoadMiles,
   type Coordinates, type NyNowMode, type NyNowOption } from '../domain/nyNow';
@@ -50,10 +48,6 @@ export function NyNowCard({ option, fastest, home, town, stop, color, open, onTo
 }) {
   const { ds, lang, t, now, api, badge } = props;
   const { dep, evidence, road, leaveBy, boarding, arrival, predictionAt, liveBoarding, liveArrival, total, byBus } = option;
-  const boardOffset = liveBoarding ? evidence?.boarding?.clockOffsetMs : undefined;
-  const postedBoarding = serverClockTime(boarding, boardOffset);
-  const postedLeave = leaveBy === undefined ? undefined : serverClockTime(leaveBy, boardOffset);
-  const postedArrival = arrival === undefined ? undefined : serverClockTime(arrival, liveArrival ? evidence?.arrival?.clockOffsetMs : undefined);
   const s = t.nyNow;
   const terminalStop = ds.stops.find(stop => stop.id === option.terminalStopId);
   const gwb = terminalStop?.terminal === 'GWB';
@@ -88,18 +82,18 @@ export function NyNowCard({ option, fastest, home, town, stop, color, open, onTo
       {predictionAt !== undefined
         ? <p className="ny-source">{t.live.rows.sourceAge(age(predictionAt))}</p>
         : feedIssue && <p className="ny-feed-status">{feedIssue}</p>}
-      {road && leaveBy !== undefined && postedLeave !== undefined && <div className="ny-step">
-        <ClockTiles at={postedLeave} text={clock(postedLeave)} />
-        <span>{home ? s.leaveHome : Math.abs(leaveBy - now) <= 60_000 ? s.leaveNow : s.leaveHere}{dayTag(postedLeave)}<span className="ny-drive">
+      {road && leaveBy !== undefined && <div className="ny-step">
+        <ClockTiles at={leaveBy} text={clock(leaveBy)} />
+        <span>{home ? s.leaveHome : Math.abs(leaveBy - now) <= 60_000 ? s.leaveNow : s.leaveHere}{dayTag(leaveBy)}<span className="ny-drive">
           <span>{s.miles(road.driveMiles.toFixed(1))}</span>{' · '}<span>🚗{s.minutes(road.driveMin)}</span>
           {road.walkMin !== null && <>{' · '}<span>🚶{s.minutes(road.walkMin)}</span></>}
         </span></span>
       </div>}
-      <div className="ny-step"><ClockTiles at={postedBoarding} text={clock(postedBoarding)} /><span>{s.bus(shownStop)}{dayTag(postedBoarding)}
+      <div className="ny-step"><ClockTiles at={boarding} text={clock(boarding)} /><span>{s.bus(shownStop)}{dayTag(boarding)}
         {!liveBoarding && dep.estimated ? <small className="ny-clock-source">{t.estimatedWord}</small>
           : mixed && !liveBoarding && <small className="ny-clock-source">{s.scheduledTime}</small>}</span></div>
-      {postedArrival === undefined ? <p className="ny-unknown">{s.arrivalUnknown}</p>
-        : <div className="ny-step"><ClockTiles at={postedArrival} text={clock(postedArrival)} /><span>{s.arrives(gwb ? t.commuteGwb : t.commutePabt)}{dayTag(postedArrival)}
+      {arrival === undefined ? <p className="ny-unknown">{s.arrivalUnknown}</p>
+        : <div className="ny-step"><ClockTiles at={arrival} text={clock(arrival)} /><span>{s.arrives(gwb ? t.commuteGwb : t.commutePabt)}{dayTag(arrival)}
           {mixed && !liveArrival && <small className="ny-clock-source">{s.scheduledTime}</small>}</span></div>}
       {road === undefined && <p className="ny-unknown">{s.travelUnknown}</p>}
       {byBus !== undefined && <p className="ny-total">{total === undefined ? s.byBus(duration(byBus)) : s.total(duration(total), duration(byBus))}</p>}
@@ -194,7 +188,7 @@ export function NyNow(props: Props) {
     if (!api || !road || ds.meta.demo || ds.meta.transcribed || ds.meta.realtime?.provider !== 'njt-bus-g2') return;
     const poll = () => {
       if (document.visibilityState === 'hidden' || !latest.current.length) return;
-      void liveRuns.run(signal => loadNyLive(ds, latest.current, api, () => appClockNow(ds.meta.timezone), signal),
+      void liveRuns.run(signal => loadNyLive(ds, latest.current, api, () => nowRef.current, signal),
         live => setLiveResult({ search: liveSearch, live }));
     };
     let timer: ReturnType<typeof setInterval> | undefined;

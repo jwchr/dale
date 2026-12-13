@@ -1,7 +1,6 @@
 // Live train boards from Dale's Worker (`/v1/rail`, docs/RAIL_LIVE.md). Only what NJ Transit sent; nothing guessed.
 import type { StationChoice } from './journeyGuide';
 import type { RailDirection } from './railTimetable';
-import { isRailTimestamp as time } from './phoneClock.ts';
 
 export type RailBoardCode = 'AS' | 'EX' | 'TS' | 'SE' | 'NY';
 export const RAIL_HOME_CODES: Record<StationChoice, RailBoardCode> = { anderson: 'AS', essex: 'EX' };
@@ -17,13 +16,13 @@ const GONE_MS = 60_000;
 export interface LiveRailDeparture {
   trainId: string; line: string | null; lineCode: string | null; destination: string | null; scheduledAt: number;
   track: string | null; status: string | null; secondsLate: number | null; updatedAt: number | null;
-  clockOffsetMs?: number;
 }
 export type LiveRailBoard =
   | { state: 'ok'; station: RailBoardCode; receivedAt: number; departures: LiveRailDeparture[]; stale: boolean }
   | { state: 'unavailable'; station: RailBoardCode };
 
 const text = (v: unknown, max: number) => v === null || (typeof v === 'string' && v.length > 0 && v.length <= max) ? v as string | null : undefined;
+const time = (v: unknown) => typeof v === 'number' && Number.isSafeInteger(v) && v > 946_684_800_000 && v < 4_102_444_800_000;
 
 /** Validate one Worker answer. Anything malformed is unavailable, never partly shown. */
 export function parseLiveRailBoard(raw: unknown, station: RailBoardCode, now: number): LiveRailBoard {
@@ -46,8 +45,7 @@ export function parseLiveRailBoard(raw: unknown, station: RailBoardCode, now: nu
       || !(x.secondsLate === null || (Number.isSafeInteger(x.secondsLate) && Math.abs(x.secondsLate as number) < 1_000_000))
       || !(x.updatedAt === null || time(x.updatedAt))) return off;
     departures.push({ trainId: x.trainId, ...fields as { [K in keyof typeof fields]: string | null }, scheduledAt: x.scheduledAt as number,
-      secondsLate: x.secondsLate as number | null, updatedAt: x.updatedAt as number | null,
-      ...(typeof x.clockOffsetMs === 'number' && Number.isSafeInteger(x.clockOffsetMs) ? { clockOffsetMs: x.clockOffsetMs } : {}) });
+      secondsLate: x.secondsLate as number | null, updatedAt: x.updatedAt as number | null });
   }
   return railBoardAt({ state: 'ok', station, receivedAt, stale: false, departures: departures.sort((a, b) => a.scheduledAt - b.scheduledAt) }, now);
 }
@@ -56,7 +54,7 @@ export function parseLiveRailBoard(raw: unknown, station: RailBoardCode, now: nu
 export function railBoardAt(board: LiveRailBoard, now: number): LiveRailBoard {
   if (board.state !== 'ok') return board;
   const departures = board.departures.filter((d) => d.scheduledAt + Math.max(0, d.secondsLate ?? 0) * 1000 + GONE_MS > now);
-  const stale = board.stale || now - board.receivedAt > RAIL_STALE_MS;
+  const stale = now - board.receivedAt > RAIL_STALE_MS;
   return stale === board.stale && departures.length === board.departures.length ? board : { ...board, stale, departures };
 }
 

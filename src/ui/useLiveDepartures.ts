@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
+import { noteServerClock } from '../data/appClock';
+import { LIVE_ANSWERED_AT_HEADER } from '../domain/serverClock';
 import { departureKey, MAX_DEPARTURE_QUERIES, parseDepartureBatch, type DepartureBatch, type DepartureRequest } from '../domain/liveDepartures';
-import { LIVE_ANSWERED_AT_HEADER, shiftLiveTimes } from '../domain/phoneClock';
-import { appClockNow } from '../data/appClock';
 import type { Dataset } from '../domain/types';
 
 type Result = { key: string; state: 'checking' | 'available' | 'unavailable'; batch?: DepartureBatch };
@@ -29,10 +29,9 @@ export function useLiveDepartures(ds: Dataset, requests: DepartureRequest[], api
       try {
         const url = new URL('/v1/departures', source); url.searchParams.set('q', key);
         const response = await fetch(url, { signal: ctl.signal, cache: 'no-store', credentials: 'omit', redirect: 'error' });
-        const arrivedAt = appClockNow(ds.meta.timezone);
         if (!response.ok) throw new Error('Live arrivals unavailable');
-        const payload = shiftLiveTimes(await response.json(), 'departures', arrivedAt, response.headers.get(LIVE_ANSWERED_AT_HEADER));
-        const batch = parseDepartureBatch(payload, ds, queries, Math.max(arrivedAt, clock.current));
+        const payload: unknown = await response.json();
+        const batch = parseDepartureBatch(payload, ds, queries, noteServerClock(response.headers.get(LIVE_ANSWERED_AT_HEADER), clock.current));
         if (active === ctl) setResult({ api: source, ds, key, state: 'available', batch });
       } catch { if (active === ctl) setResult({ api: source, ds, key, state: 'unavailable' }); }
       finally {

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { noteServerClock } from '../data/appClock';
+import { LIVE_ANSWERED_AT_HEADER } from '../domain/serverClock';
 import { parseLiveRailBoard, railBoardAt, type LiveRailBoard, type RailBoardCode } from '../domain/railLive';
-import { LIVE_ANSWERED_AT_HEADER, shiftLiveTimes } from '../domain/phoneClock';
-import { appClockNow } from '../data/appClock';
 
 /** Live train boards from Dale's Worker, once a minute while the page is visible. Undefined while checking or off. */
 export function useLiveRail(api: string | undefined, codes: RailBoardCode[], now: number, enabled: boolean) {
@@ -17,10 +17,9 @@ export function useLiveRail(api: string | undefined, codes: RailBoardCode[], now
       try {
         const url = new URL('/v1/rail', api); url.searchParams.set('station', code);
         const response = await fetch(url, { signal, cache: 'no-store', credentials: 'omit', redirect: 'error' });
-        const arrivedAt = appClockNow('America/New_York');
         if (!response.ok) return { state: 'unavailable', station: code };
-        const payload = shiftLiveTimes(await response.json(), 'rail', arrivedAt, response.headers.get(LIVE_ANSWERED_AT_HEADER));
-        return parseLiveRailBoard(payload, code, Math.max(arrivedAt, clock.current));
+        const payload: unknown = await response.json();
+        return parseLiveRailBoard(payload, code, noteServerClock(response.headers.get(LIVE_ANSWERED_AT_HEADER), clock.current));
       } catch { return { state: 'unavailable', station: code }; }
     }
     async function poll() {

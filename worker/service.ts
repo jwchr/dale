@@ -4,7 +4,7 @@ import { parseRescueSchedule, RESCUE_SCHEDULE_MAX_BYTES } from '../src/domain/re
 import type { Dataset } from '../src/domain/types';
 import { isServiceActive } from '../src/domain/schedule';
 import { validServiceDate, validVehicleId, LIVE_MAX_AGE_MS, LIVE_SOURCE, type LiveBusSnapshot } from '../src/domain/liveBus';
-import { LIVE_ANSWERED_AT_HEADER } from '../src/domain/phoneClock.ts';
+import { LIVE_ANSWERED_AT_HEADER } from '../src/domain/serverClock.ts';
 import { authenticate, njtRequest, NjtError, RAW_RESPONSE_MAX_BYTES, safeNjtFailure, type Credentials } from './njt-client';
 import { GateCollector } from './gate-collector';
 import { NJT_REQUEST_LIMIT, reserveRequests, type RequestBudget } from './request-budget';

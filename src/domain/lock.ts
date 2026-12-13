@@ -3,7 +3,6 @@
 // trip, is held for the rider to confirm. Missing data is shown as missing, never as a cancellation.
 
 import type { TripInstanceId } from './types';
-import { serverClockTime } from './phoneClock.ts';
 
 export interface VehicleObservation {
   tripInstanceId: TripInstanceId;
@@ -12,15 +11,11 @@ export interface VehicleObservation {
   observedAt: number;
   /** NJ Transit's own time, only when it was up to 30 s ahead of the Worker's clock and observedAt reads it as now. */
   sourceAt?: number;
-  clockOffsetMs?: number;
   lat: number;
   lon: number;
   /** Explicit official stop status, only when the stop selector is unambiguous. */
   stopCall?: { stopId: string; stopIndex: number; status: 'stopped_at' };
 }
-
-export const observedServerTime = (observation: VehicleObservation): number =>
-  serverClockTime(observation.observedAt, observation.clockOffsetMs);
 
 export type LockStatus =
   | 'scheduled_only' // no live vehicle has ever been linked to this trip
@@ -67,7 +62,7 @@ export function reduceLock(lock: TripLock, ev: LockEvent, timing: LockTiming = D
       const o = ev.obs;
       const ours = o.tripInstanceId === lock.tripInstanceId;
       // Ignore out-of-order or duplicate reports.
-      if (lock.last && o.vehicleId === lock.vehicleId && observedServerTime(o) <= observedServerTime(lock.last)) return lock;
+      if (lock.last && o.vehicleId === lock.vehicleId && o.observedAt <= lock.last.observedAt) return lock;
       if (!lock.vehicleId) {
         return ours ? { ...lock, vehicleId: o.vehicleId, last: o, status: 'tracked', pending: undefined } : lock;
       }
