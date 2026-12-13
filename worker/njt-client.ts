@@ -38,7 +38,7 @@ const ERROR_MESSAGE = /"errorMessage"\s*:\s*("(?:[^"\\]|\\.)*")/;
 const LONE_STRING = /^\s*("(?:[^"\\]|\\.)*")\s*$/;
 function njtErrorMessage(text: string): string {
   const literal = ERROR_MESSAGE.exec(text)?.[1] ?? LONE_STRING.exec(text)?.[1];
-  try { return literal ? String(JSON.parse(literal)).trim() : ''; } catch { return ''; }
+  try { return literal ? String(JSON.parse(literal)) : ''; } catch { return ''; }
 }
 function rejectGtfsRtJsonError(bytes: Uint8Array): void {
   // Empty bodies are counted by the archive as their own case; a reply that starts with a real feed header passes.

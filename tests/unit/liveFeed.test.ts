@@ -328,7 +328,7 @@ describe('bounded private NJ Transit client', () => {
     await expect(njtRequest('getVehiclePositions', { token: 't' }, 1024, answer('\n \n\n' + ' '.repeat(30) + token))).rejects.toThrow('access-denied');
     await expect(njtRequest('getVehiclePositions', { token: 't' }, 1024, answer('{"errorMessage":"Invalid\\u0020token."}'), 15_000, 'rail-gtfsrt')).rejects.toThrow('access-denied');
     await expect(njtRequest('getTripUpdates', { token: 't' }, 1024, answer(JSON.stringify({ errorMessage: 'Daily usage limit:40000.' })))).rejects.toThrow('rate-limited');
-    for (const body of [{ errorMessage: 'Maintenance', detail: 'This is not a daily usage limit error' }, { errorMessage: 'Service paused; invalid token checks are off' }, { status: 'Invalid token.' }]) {
+    for (const body of [{ errorMessage: ' Invalid token.' }, { errorMessage: 'Maintenance', detail: 'This is not a daily usage limit error' }, { errorMessage: 'Service paused; invalid token checks are off' }, { status: 'Invalid token.' }]) {
       await expect(njtRequest('getTripUpdates', { token: 't' }, 1024, answer(JSON.stringify(body)), 15_000, 'rail-gtfsrt')).rejects.toThrow('invalid-response');
     }
   });
