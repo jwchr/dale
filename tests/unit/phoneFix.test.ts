@@ -41,16 +41,16 @@ describe('phone fixes after the phone clock is set back (Codex review of #455)',
     const fix = receiveFix(pos(wall + fast - 2_000), wall, 1_000); // a 2-second-old fix on satellite time
     expect(fix.ageMs).toBe(302_000); // all Dale can tell before the correction
     const now = wall + 1_000 + fast; // one second later, on the corrected clock
-    expect(now - fixOnAppClock(fix, now, 2_000, fast).at).toBe(3_000);
+    expect(now - fixOnAppClock(fix, now, 2_000, fast, true).at).toBe(3_000);
     expect(now - fixOnAppClock(fix, now, 2_000, 0).at).toBe(303_000); // still the old reading while no correction is known
   });
 
   it('keeps a fix age read with a correction when the phone later fixes its own clock (Greptile review of #455)', () => {
     const wall = 1_800_000_000_000, fast = -5 * 60_000; // the phone runs 5 minutes fast and Dale already knows it
-    const fix = receiveFix(pos(wall + fast - 2_000), wall, 1_000, fast); // a 2-second-old fix on satellite time
+    const fix = receiveFix(pos(wall + fast - 2_000), wall, 1_000, fast, true); // a 2-second-old fix on satellite time
     expect(fix.ageMs).toBe(2_000);
     const now = wall + fast + 1_000; // one second later the phone sets itself right, so the correction is zero
-    expect(now - fixOnAppClock(fix, now, 2_000, 0).at).toBe(3_000);
+    expect(now - fixOnAppClock(fix, now, 2_000, 0, true).at).toBe(3_000);
   });
 
   it('re-ages a fix read with a stale saved correction once the Worker sends the right one (Greptile review of #455)', () => {
@@ -58,7 +58,22 @@ describe('phone fixes after the phone clock is set back (Codex review of #455)',
     const fix = receiveFix(pos(wall + fast - 2_000), wall, 1_000, saved); // a 2-second-old fix on satellite time
     expect(fix.ageMs).toBe(242_000); // all Dale can tell with the stale correction
     const now = wall + 1_000 + fast; // one second later the Worker answer sets the right correction
-    expect(now - fixOnAppClock(fix, now, 2_000, fast).at).toBe(3_000);
+    expect(now - fixOnAppClock(fix, now, 2_000, fast, true).at).toBe(3_000);
+  });
+
+  it('never makes an old fix look new when a stale saved correction is replaced (Neon review of #455)', () => {
+    const wall = 1_800_000_000_000, saved = -5 * 60_000; // saved from an earlier visit; the phone clock is right now
+    const fix = receiveFix(pos(wall - 5 * 60_000), wall, 1_000, saved); // a cached fix 5 minutes old on the phone's own clock
+    const now = wall + 1_000; // one second later the Worker says the phone is right (correction 0)
+    expect(now - fixOnAppClock(fix, now, 2_000, 0, true).at).toBe(301_000);
+  });
+
+  it('keeps a confirmed fix age when the phone clock later jumps fast (Neon review of #455)', () => {
+    const wall = 1_800_000_000_000, fast = -5 * 60_000;
+    const fix = receiveFix(pos(wall - 5 * 60_000), wall, 1_000, 0, true); // 5 minutes old, read with a confirmed zero correction
+    expect(fix.ageMs).toBe(300_000);
+    const now = wall + 1_000; // the phone then runs 5 minutes fast and the Worker says so
+    expect(now - fixOnAppClock(fix, now, 2_000, fast, true).at).toBe(301_000);
   });
 
   it('starts a new watch with no cached fix when the page comes back, and ignores the old watch', () => {

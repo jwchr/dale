@@ -3,16 +3,16 @@
 // memory on this phone; nothing is stored, logged or sent.
 import { useEffect, useMemo, useState } from 'react';
 import type { Fix } from '../domain/tripProgress';
-import { serverOffset } from '../data/appClock';
+import { serverOffset, serverOffsetConfirmed } from '../data/appClock';
 import { CLOCK_SKEW_IGNORE_MS } from '../domain/serverClock';
 
 export type GpsState = 'off' | 'asking' | 'on' | 'denied' | 'unsupported' | 'failed';
 
 /**
- * A fix as received: its age then, its age on the phone's own clock (wallAgeMs, so a clock correction learned later can
- * still be applied), and when it arrived on the phone's steady clock.
+ * A fix as received: its age then, its age on the phone's own clock (wallAgeMs), when it arrived on the phone's steady
+ * clock, and whether the clock correction used then had been confirmed by a live Worker answer on this page.
  */
-export interface ReceivedFix { lat: number; lon: number; accuracyM: number; ageMs: number; wallAgeMs?: number; receivedMono: number; offsetMs?: number }
+export interface ReceivedFix { lat: number; lon: number; accuracyM: number; ageMs: number; wallAgeMs?: number; receivedMono: number; offsetConfirmed?: boolean }
 
 const mono = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
@@ -22,12 +22,11 @@ const mono = () => (typeof performance !== 'undefined' ? performance.now() : Dat
  * than it is (Codex and Greptile reviews of #455). The steady clock can pause while the phone sleeps (WebKit bug 225610),
  * so a fix is never held across a hidden page: usePhoneFix drops it and waits for a fresh one.
  */
-export function fixOnAppClock(r: ReceivedFix, now: number, monoNow: number, offsetMs?: number): Fix {
-  // The age is read with both the correction known when the fix arrived and the one known now, keeping the smallest
-  // plausible reading. A fix that arrived before the right correction was known (none yet, or a stale one saved on an
-  // earlier visit) gets the right age once the Worker answers, and a fix read with the right correction keeps it when the
-  // phone later fixes its own clock and the correction drops to zero (CodeRabbit and Greptile reviews of #455).
-  const ageMs = r.wallAgeMs === undefined ? r.ageMs : fixAge(r.wallAgeMs, r.offsetMs ?? 0, offsetMs ?? r.offsetMs ?? 0);
+export function fixOnAppClock(r: ReceivedFix, now: number, monoNow: number, offsetMs = 0, offsetConfirmed = false): Fix {
+  // A fix read with a correction no live Worker answer had confirmed (none yet, or one saved on an earlier visit) is read
+  // again, once, with the confirmed correction. Any other fix keeps the age it was given on arrival, so a later clock
+  // change never makes an old fix look new (CodeRabbit, Greptile and Neon reviews of #455).
+  const ageMs = !r.offsetConfirmed && offsetConfirmed && r.wallAgeMs !== undefined ? fixAge(r.wallAgeMs, offsetMs) : r.ageMs;
   return { lat: r.lat, lon: r.lon, accuracyM: r.accuracyM, at: now - ageMs - Math.max(0, monoNow - r.receivedMono) };
 }
 
@@ -37,20 +36,21 @@ export function fixOnAppClock(r: ReceivedFix, now: number, monoNow: number, offs
  * future count: on a fast phone a fix on its own clock reads far below zero on the corrected clock, and taking that would
  * make a 9-second-old fix look brand new (Codex review of #455).
  */
-function fixAge(wallAgeMs: number, ...offsetsMs: number[]): number {
-  const ages = [wallAgeMs, ...offsetsMs.map((o) => wallAgeMs + o)].filter((a) => a >= -CLOCK_SKEW_IGNORE_MS);
+function fixAge(wallAgeMs: number, offsetMs: number): number {
+  const ages = [wallAgeMs, wallAgeMs + offsetMs].filter((a) => a >= -CLOCK_SKEW_IGNORE_MS);
   return ages.length ? Math.max(0, Math.min(...ages)) : 0;
 }
 
 /**
  * A position as received. Its time may be on the phone clock or, on Android, on satellite time (the right time), so its age
  * is the smaller of the two readings, never below zero: a fresh fix never looks old on a fast or slow phone (verify run and
- * Codex review of #455). `offsetMs` is Dale's clock correction. A fix queued before the phone was set back cannot slip in
+ * Codex review of #455). `offsetMs` is Dale's clock correction and `offsetConfirmed` whether a live Worker answer on this
+ * page confirmed it. A fix queued before the phone was set back cannot slip in
  * as new: watchPhoneFix drops fixes while the page is hidden and ignores anything from an earlier watch (Codex review of #455).
  */
-export function receiveFix(pos: Pick<GeolocationPosition, 'coords' | 'timestamp'>, wallNow: number, monoNow: number, offsetMs = 0): ReceivedFix {
+export function receiveFix(pos: Pick<GeolocationPosition, 'coords' | 'timestamp'>, wallNow: number, monoNow: number, offsetMs = 0, offsetConfirmed = false): ReceivedFix {
   const wallAgeMs = wallNow - (pos.timestamp || wallNow);
-  return { lat: pos.coords.latitude, lon: pos.coords.longitude, accuracyM: pos.coords.accuracy, ageMs: fixAge(wallAgeMs, offsetMs), wallAgeMs, receivedMono: monoNow, offsetMs };
+  return { lat: pos.coords.latitude, lon: pos.coords.longitude, accuracyM: pos.coords.accuracy, ageMs: fixAge(wallAgeMs, offsetMs), wallAgeMs, receivedMono: monoNow, offsetConfirmed };
 }
 
 type Geo = Pick<Geolocation, 'watchPosition' | 'clearWatch'>;
@@ -68,7 +68,7 @@ export function watchPhoneFix(geo: Geo, doc: Doc, onFix: (fix: ReceivedFix | und
     const mine = geo.watchPosition(
       (pos) => {
         if (mine !== id || doc.visibilityState === 'hidden') return;
-        onFix(receiveFix(pos, Date.now(), mono(), serverOffset()));
+        onFix(receiveFix(pos, Date.now(), mono(), serverOffset(), serverOffsetConfirmed()));
       },
       (e) => { if (mine === id) onError(e); },
       { enableHighAccuracy: true, maximumAge, timeout: 30_000 },
@@ -97,6 +97,6 @@ export function usePhoneFix(enabled: boolean, now: number): { phone?: Fix; gps: 
       (e) => setGps(e.code === e.PERMISSION_DENIED ? 'denied' : 'failed'));
     return () => { stop(); setReceived(undefined); };
   }, [enabled]);
-  const phone = useMemo(() => received && fixOnAppClock(received, now, mono(), serverOffset()), [received, now]);
+  const phone = useMemo(() => received && fixOnAppClock(received, now, mono(), serverOffset(), serverOffsetConfirmed()), [received, now]);
   return { phone, gps };
 }

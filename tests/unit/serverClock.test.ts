@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { CLOCK_SKEW_IGNORE_MS, LIVE_ANSWERED_AT_HEADER, serverClockOffset } from '../../src/domain/serverClock';
-import { clockSample, liveNow, noteServerClock, noteWallClock, onServerClockChange, reloadServerClock, resetServerClock, serverNow, serverOffset } from '../../src/data/appClock';
+import { clockSample, liveNow, noteServerClock, noteWallClock, onServerClockChange, reloadServerClock, resetServerClock, serverNow, serverOffset, serverOffsetConfirmed } from '../../src/data/appClock';
 import { departureEvidence, type DepartureBatch } from '../../src/domain/liveDepartures';
 import { loadNyLive, nyLiveEvidence } from '../../src/data/nyNow';
 import type { DepartureRequest } from '../../src/domain/liveDepartures';
@@ -79,9 +79,12 @@ it('keeps the correction across a reload, but not for a pinned clock or after a 
   const saved = new Map<string, string>();
   vi.stubGlobal('localStorage', { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => { saved.set(k, v); }, removeItem: (k: string) => { saved.delete(k); } });
   vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(NY_NOW + 5 * MIN); // phone 5 minutes fast
+  expect(serverOffsetConfirmed()).toBe(false);
   noteServerClock(String(NY_NOW));
+  expect(serverOffsetConfirmed()).toBe(true); // a live answer on this page
   reloadServerClock();
   expect(serverOffset()).toBe(-5 * MIN);
+  expect(serverOffsetConfirmed()).toBe(false); // saved from an earlier visit: a guess until the Worker answers (Neon review of #455)
   expect(serverNow(Date.now())).toBe(NY_NOW);
   vi.setSystemTime(NY_NOW + 5 * MIN + 8 * 86_400_000);
   reloadServerClock();
