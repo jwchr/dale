@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { CLOCK_SKEW_IGNORE_MS, LIVE_ANSWERED_AT_HEADER, serverClockOffset } from '../../src/domain/serverClock';
-import { clockSample, liveNow, noteServerClock, onServerClockChange, reloadServerClock, resetServerClock, serverNow, serverOffset } from '../../src/data/appClock';
+import { clockSample, liveNow, noteServerClock, noteWallClock, onServerClockChange, reloadServerClock, resetServerClock, serverNow, serverOffset } from '../../src/data/appClock';
 import { departureEvidence, type DepartureBatch } from '../../src/domain/liveDepartures';
 import { loadNyLive, nyLiveEvidence } from '../../src/data/nyNow';
 import type { DepartureRequest } from '../../src/domain/liveDepartures';
@@ -205,4 +205,20 @@ it('picks up a correction another tab learned or cleared, and redraws (Codex rev
   expect(clock.serverOffset()).toBe(0);
   expect(changes).toHaveBeenCalledTimes(2);
   clock.resetServerClock();
+});
+
+it('a phone clock set back before Dale hears from its Worker still tells listeners (Codex review of #455)', () => {
+  let wall = 1_765_600_000_000, mono = 1_000, heard = 0;
+  vi.spyOn(Date, 'now').mockImplementation(() => wall);
+  vi.spyOn(performance, 'now').mockImplementation(() => mono);
+  const off = onServerClockChange(() => { heard += 1; });
+  try {
+    noteWallClock();
+    wall += 60_000; mono += 60_000; noteWallClock(); // time passes normally
+    expect(heard).toBe(0);
+    wall += 5_000; mono += 10_000; noteWallClock(); // a small network-time nudge
+    expect(heard).toBe(0);
+    wall -= 5 * MIN; mono += 1_000; noteWallClock(); // the rider sets the clock back 5 minutes
+    expect(heard).toBe(1);
+  } finally { off(); vi.restoreAllMocks(); }
 });

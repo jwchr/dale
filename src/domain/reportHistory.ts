@@ -107,11 +107,13 @@ export function recordSession(storage: Pick<Storage, 'getItem' | 'setItem'> | un
   const list = loadHistory(storage, now);
   if (!fresh.length) return list;
   const seen = new Set(list.map(keyOf));
-  // A report stored while Dale's clock ran ahead comes back pulled to `now` (clampFutureStamps), with a new time: the
-  // stored one stands for it (Codex review of #455).
-  const placeOf = (p: PastReport) => `${p.session}|${p.kind}|${p.stopId}`;
-  const ahead = new Set(list.filter((p) => p.reportedAt > now).map(placeOf));
-  const added = fresh.filter((p) => !seen.has(keyOf(p)) && !ahead.has(placeOf(p)));
+  // A report stored while Dale's clock ran ahead can come back pulled earlier (clampFutureStamps only moves times back).
+  // The same answer, at the same stop of the same ride, stored at the same time or later stands for it, now or after the
+  // clock catches up; a different crowding answer is a new report (Neon and Codex reviews of #455).
+  const placeOf = (p: PastReport) => `${p.session}|${p.kind}|${p.stopId}|${p.capacity ?? ''}`;
+  const latest = new Map<string, number>();
+  for (const p of list) latest.set(placeOf(p), Math.max(latest.get(placeOf(p)) ?? -Infinity, p.reportedAt));
+  const added = fresh.filter((p) => !seen.has(keyOf(p)) && !((latest.get(placeOf(p)) ?? -Infinity) >= p.reportedAt));
   if (!added.length) return list;
   const next = [...list, ...added];
   save(storage, next);
@@ -128,14 +130,20 @@ export function pruneHistory(storage: Pick<Storage, 'getItem' | 'setItem'> | und
   return list;
 }
 
-/** `realNow` is the real time in the same clock the reports were saved in (the phone clock moved to match Dale's Worker). */
-export function clearHistory(storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | undefined, now = Date.now(), realNow = Date.now()): boolean {
+/**
+ * `realNow` is the real time in the same clock the reports were saved in (the phone clock moved to match Dale's Worker).
+ * `lockReports` are the times of reports still held in the current or saved ride: they were made before this clear even
+ * when a clock change left them later than now, so the boundary covers them and Resume cannot bring them back (Codex
+ * review of #455). Times more than a day ahead are ignored, like corrupt history.
+ */
+export function clearHistory(storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | undefined, now = Date.now(), realNow = Date.now(), lockReports: number[] = []): boolean {
   try {
     // Keep a deletion boundary across reloads: an active/resumed lock still contains its old reports.
     // Save it before removing history; if storage fails, do not claim success to the rider.
     // Demo/pinned clocks must never suppress real reports made after the actual clear time.
     const previous = clearedAt(storage);
-    storage?.setItem(HISTORY_CLEAR_KEY, String(Math.min(Math.max(Number.isFinite(previous) ? previous : now, now), realNow)));
+    const held = lockReports.filter((t) => Number.isFinite(t) && t <= realNow + 86_400_000);
+    storage?.setItem(HISTORY_CLEAR_KEY, String(Math.max(Math.min(Math.max(Number.isFinite(previous) ? previous : now, now), realNow), ...held)));
     storage?.removeItem(HISTORY_KEY);
     return true;
   } catch { return false; }

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { demoDataset } from '../../src/data/demo';
 import { createBusSession, reduceBusSession } from '../../src/domain/busLock';
-import { forgetLock, LIVE_LOCK_KEY, loadLock, LOCK_KEY, saveLock, savedLockSessionId } from '../../src/domain/lockStore';
+import { forgetLock, LIVE_LOCK_KEY, loadLock, LOCK_KEY, saveLock, savedLockSessionId, savedReportTimes } from '../../src/domain/lockStore';
 import { departuresOn } from '../../src/domain/schedule';
 import type { Dataset } from '../../src/domain/types';
 
@@ -161,4 +161,14 @@ it('forgets malformed nested saved state without crashing startup', () => {
     expect(loadLock(store, ds, dep.departs)).toBeUndefined();
     expect(store.getItem(LOCK_KEY)).toBeNull();
   }
+});
+
+it('reads the report times of the saved ride as saved, for clearing history (Codex review of #455)', () => {
+  const store = memory(), now = dep.departs + 2 * 60_000;
+  let session = reduceBusSession(createBusSession(dep, dep.departs - 5 * 60_000, 'times'), { type: 'start_waiting', now: dep.departs - 5 * 60_000 });
+  session = reduceBusSession(session, { type: 'arrived', now: dep.departs + 60_000 });
+  saveLock(store, ds, { dep, leg, session }, now);
+  expect(savedReportTimes(store)).toEqual([dep.departs + 60_000]);
+  store.setItem(LOCK_KEY, '{broken'); expect(savedReportTimes(store)).toEqual([]);
+  expect(savedReportTimes(undefined)).toEqual([]);
 });

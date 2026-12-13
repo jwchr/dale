@@ -98,6 +98,19 @@ describe('one minimal local arrival result', () => {
     map.set(ARRIVAL_KEY, JSON.stringify({ clearedAt: NOW + 86400000 })); saveLastArrival(store, arrival, NOW);
     expect(readLastArrival(store, NOW)).toEqual(arrival);
   });
+  it('a dismissed arrival saved while the clock ran ahead stays dismissed when the ride resumes (Codex review of #455)', () => {
+    const map = new Map<string, string>(), store = { getItem: (k: string) => map.get(k) ?? null, setItem: (k: string, v: string) => map.set(k, v), removeItem: (k: string) => { map.delete(k); } };
+    const base = observedDestinationArrival(ds, session(), 2, NOW)!;
+    const ahead = { ...base, recordedAt: NOW + 5 * 60_000 };
+    saveLastArrival(store, ahead, NOW + 5 * 60_000);
+    saveLastArrival(store, undefined, NOW); // the rider dismisses it after the clock was corrected
+    saveLastArrival(store, undefined, NOW + 1000); // a second dismissal keeps the first one's arrival
+    expect(saveLastArrival(store, ahead, NOW + 6 * 60_000)).toBe(false);
+    expect(readLastArrival(store, NOW + 6 * 60_000)).toBeUndefined();
+    const next = { ...base, at: NOW + 7 * 60_000, recordedAt: NOW + 7 * 60_000 };
+    expect(saveLastArrival(store, next, NOW + 7 * 60_000)).toBe(true);
+    expect(readLastArrival(store, NOW + 7 * 60_000)).toEqual(next);
+  });
   it('shows an arrival saved ahead of the app clock, and never deletes it for that (Codex reviews of #455)', () => {
     const map = new Map<string, string>(), store = { getItem: (k: string) => map.get(k) ?? null, setItem: (k: string, v: string) => map.set(k, v), removeItem: (k: string) => { map.delete(k); } };
     const arrival = observedDestinationArrival(ds, session(), 2, NOW)!;

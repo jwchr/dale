@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { onServerClockChange, serverNow, serverOffset } from '../data/appClock';
+import { noteWallClock, onServerClockChange, serverNow, serverOffset } from '../data/appClock';
 import { pinnedAppTime } from '../data/pinnedTime';
 
 /** `?now=2026-11-04T07:50` pins the clock (New York wall time) for demos and tests. Otherwise the phone clock, moved
@@ -17,8 +17,9 @@ export function useNow(tz: string, intervalMs = 30_000): number {
       clearInterval(id);
       document.documentElement.dataset.pageVisible = document.visibilityState === 'hidden' ? 'false' : 'true';
       if (document.visibilityState === 'hidden') return;
-      setNow(Date.now());
-      id = setInterval(() => setNow(Date.now()), intervalMs);
+      const tick = () => { noteWallClock(); setNow(Date.now()); };
+      tick();
+      id = setInterval(tick, intervalMs);
     };
     document.addEventListener('visibilitychange', visible); visible();
     return () => { clearInterval(id); document.removeEventListener('visibilitychange', visible); };

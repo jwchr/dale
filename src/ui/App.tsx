@@ -33,7 +33,7 @@ import { alightableIndex, dropIndex, isNyTerminal, samePlace } from '../domain/p
 import { gateFor, type GateAnswer, type GatePosting } from '../domain/gate';
 import { isNjtHoliday } from '../domain/holidays';
 import { clampFutureStamps, createBusSession, reduceBusSession, terminalIndicesFor, type BusSession, type BusSessionEvent } from '../domain/busLock';
-import { forgetLock, loadLock, saveLock, type SavedLock } from '../domain/lockStore';
+import { forgetLock, loadLock, saveLock, savedReportTimes, type SavedLock } from '../domain/lockStore';
 import { clearHistory, historyDayType, loadHistory, pruneHistory, recordSession, summarize, type PastReport } from '../domain/reportHistory';
 import { cacheDepartureLists, departuresOn, nextDepartures, tripArrivalAt, tripStopTimes } from '../domain/schedule';
 import { addDays, clockChangeBetween, formatTime12, localYmd, weekdayIndex, weekdayType } from '../domain/time';
@@ -722,7 +722,7 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
         {screen.name === 'settings' && <SettingsScreen t={t} settings={settings} setSettings={setSettings} onGuide={() => setScreen({ name: 'guide' })}
           onAbout={() => setScreen({ name: 'about' })} />}
         {screen.name === 'about' && <AboutSources ds={ds} t={t} lang={settings.lang} tz={tz} now={now}
-          historyCount={pastReports.length} onClearHistory={() => { const real = Date.now() + serverOffset(), ok = clearHistory(store, Math.min(lockNow, real), real); if (ok) setPastReports([]); return ok; }} />}
+          historyCount={pastReports.length} onClearHistory={() => { const real = Date.now() + serverOffset(), ok = clearHistory(store, Math.min(lockNow, real), real, [...savedReportTimes(store), ...(activeLock?.session.reports.map(r => r.reportedAt) ?? [])]); if (ok) setPastReports([]); return ok; }} />}
         {screen.name === 'guide' && <RiderGuide t={t} />}
         {screen.name === 'boarding' && (
           <BoardingCheck ds={ds} dep={screen.dep} toStopId={screen.leg.toStopId} t={t} lang={settings.lang}
@@ -1823,7 +1823,7 @@ function UnavailableScheduleAbout({ t, lang }: { t: Strings; lang: Lang }) {
   const tz = 'America/New_York', now = useNow(tz);
   const [historyCount, setHistoryCount] = useState(() => loadHistory(store, Date.now()).length);
   return <AboutSources t={t} lang={lang} tz={tz} now={now} historyCount={historyCount}
-    onClearHistory={() => { const real = Date.now() + serverOffset(), ok = clearHistory(store, Math.min(now, real), real); if (ok) setHistoryCount(0); return ok; }} />;
+    onClearHistory={() => { const real = Date.now() + serverOffset(), ok = clearHistory(store, Math.min(now, real), real, savedReportTimes(store)); if (ok) setHistoryCount(0); return ok; }} />;
 }
 
 function AboutSources({ ds, t, lang, tz, now, historyCount, onClearHistory }: {

@@ -92,6 +92,20 @@ globalThis.addEventListener?.('storage', (event: StorageEvent) => {
   if (offsetMs !== before) for (const listener of listeners) listener();
 });
 
+let lastDrift: number | undefined;
+/**
+ * Called on every clock tick. When the phone's own clock was set back by more than the ignore band, the listeners hear it
+ * at once, so stamps Dale wrote on the old time are pulled back without waiting for the next Worker answer (Codex review
+ * of #455). Only backward jumps count: a sleeping phone's steady clock may pause, which looks like a forward jump.
+ */
+export function noteWallClock(): void {
+  if (pinned() || typeof performance === 'undefined') return;
+  const drift = Date.now() - performance.now();
+  const back = lastDrift !== undefined && lastDrift - drift > CLOCK_SKEW_IGNORE_MS;
+  lastDrift = drift;
+  if (back) for (const listener of listeners) listener();
+}
+
 export function onServerClockChange(listener: () => void): () => void {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
@@ -99,7 +113,7 @@ export function onServerClockChange(listener: () => void): () => void {
 
 /** Tests only. */
 export function resetServerClock(): void {
-  offsetMs = 0; learnedAt = 0; listeners.clear();
+  offsetMs = 0; learnedAt = 0; lastDrift = undefined; listeners.clear();
   try { storage()?.removeItem(OFFSET_KEY); } catch { /* Storage is optional. */ }
 }
 

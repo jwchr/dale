@@ -62,13 +62,20 @@ export function readLastArrival(store: Store, now: number): DestinationArrival |
     if (!(value && typeof value === 'object' && time((value as { clearedAt?: unknown }).clearedAt))) store?.removeItem(ARRIVAL_KEY);
   } catch { /* Corrupt or blocked storage never prevents riding. */ }
 }
+const arrivalKey = (a: DestinationArrival) => `${a.tripInstanceId}/${a.stopId}/${a.at}`;
 export function saveLastArrival(store: Store, arrival: DestinationArrival | undefined, now = Date.now()): boolean {
   try {
     // Explicit scalar allowlist: no GPS history or additional packet fields are archived here.
-    if (!arrival) { store?.setItem(ARRIVAL_KEY, JSON.stringify({ clearedAt: now })); return true; }
-    if (!validDestinationArrival(arrival)) return false;
-    let previous: { clearedAt?: unknown } | undefined;
+    let previous: { clearedAt?: unknown; dismissed?: unknown } | undefined;
     try { previous = JSON.parse(store?.getItem(ARRIVAL_KEY) ?? 'null'); } catch { /* A malformed old result is replaced. */ }
+    // A dismissal also keeps which arrival it hid, so the same one coming back from a resumed ride stays hidden even
+    // when a clock change left its time after the dismissal (Codex review of #455).
+    if (!arrival) {
+      const dismissed = validDestinationArrival(previous) ? arrivalKey(previous) : typeof previous?.dismissed === 'string' ? previous.dismissed : undefined;
+      store?.setItem(ARRIVAL_KEY, JSON.stringify({ clearedAt: now, dismissed })); return true;
+    }
+    if (!validDestinationArrival(arrival)) return false;
+    if (previous && typeof previous.dismissed === 'string' && previous.dismissed === arrivalKey(arrival)) return false;
     if (previous && time(previous.clearedAt) && previous.clearedAt <= now && arrival.recordedAt <= previous.clearedAt) return false;
     const { tripInstanceId, stopId, stopIndex, destination, route, source, at, recordedAt, scheduledAt, vehicleId } = arrival;
     store?.setItem(ARRIVAL_KEY, JSON.stringify({ tripInstanceId, stopId, stopIndex, destination, route, source, at, recordedAt, scheduledAt, vehicleId }));

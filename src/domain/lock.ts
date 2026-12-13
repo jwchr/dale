@@ -47,6 +47,7 @@ export interface LockTiming {
   vanishAfterMs: number;
 }
 
+const FUTURE_FIX_MS = 60_000;
 export const DEFAULT_TIMING: LockTiming = { staleAfterMs: 2 * 60_000, vanishAfterMs: 10 * 60_000 };
 
 export function createLock(id: TripInstanceId, now: number): TripLock {
@@ -84,7 +85,9 @@ export function reduceLock(lock: TripLock, ev: LockEvent, timing: LockTiming = D
     case 'tick': {
       if (!lock.last || lock.status === 'needs_confirmation') return lock;
       const age = ev.now - lock.last.observedAt;
-      const status: LockStatus = age > timing.vanishAfterMs ? 'vanished' : age > timing.staleAfterMs ? 'stale' : 'tracked';
+      // A fix more than a minute after Dale's clock (a saved fix read after a clock change) cannot be vouched for as live
+      // (Codex review of #455): it shows as seen before, not as "tracked, 0 seconds old".
+      const status: LockStatus = age > timing.vanishAfterMs ? 'vanished' : age > timing.staleAfterMs || age < -FUTURE_FIX_MS ? 'stale' : 'tracked';
       return status === lock.status ? lock : { ...lock, status };
     }
     case 'official_cancellation':

@@ -64,6 +64,15 @@ export function loadLock<L>(store: Store, ds: Dataset, now: number): SavedLock<L
  * answer: undefined once it was unlocked, ended, left, corrupt, or kept long past its trip's end. Unlike
  * `loadLock` it needs no schedule and never forgets anything; it only says whether that lock still exists.
  */
+/** The report times held in the lock saved on this phone, read as saved (no clock correction applied). */
+export function savedReportTimes(store: Store): number[] {
+  try {
+    const saved = JSON.parse(store?.getItem(LOCK_KEY) ?? 'null') as { session?: { reports?: unknown } } | null;
+    const reports = saved?.session?.reports;
+    return Array.isArray(reports) ? reports.map((r) => Number((r as { reportedAt?: unknown } | null)?.reportedAt)).filter(Number.isFinite) : [];
+  } catch { return []; }
+}
+
 export function savedLockSessionId(store: Store, now: number, key = LOCK_KEY): string | undefined {
   try {
     const saved = JSON.parse(store?.getItem(key) ?? 'null') as Partial<SavedLock<unknown>> | null;
