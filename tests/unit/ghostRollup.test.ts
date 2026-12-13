@@ -889,9 +889,11 @@ describe('CodeRabbit round three on #428', () => {
     const Feed = createFeedClass(ds, fetchImpl, () => AT);
     const env = { NJT_API_USERNAME: '', NJT_API_PASSWORD: '', HISTORY_COLLECTION: 'enabled', HISTORY_ARCHIVE: bucket,
       TRANSIT_TROUBLE: 'on', BUSDV_RAW: 'enabled', RAW_ARCHIVE: 'enabled', FEED: { idFromName: () => 'synthetic', get: () => feed } };
-    const feed = new Feed({ storage, blockConcurrencyWhile: fn => fn() }, env);
+    let demandWork: Promise<unknown> | undefined;
+    const feed = new Feed({ storage, blockConcurrencyWhile: fn => fn(), waitUntil: work => { demandWork = work; } }, env);
     const response = await feed.fetch(new Request('https://worker.invalid/v1/status'));
     expect(await response.json()).toMatchObject({ vehicles: { state: 'ok' }, reportingBuses: 1, exampleTrip: instance });
+    await demandWork;
     const saved = await storage.get<{ vehicles: Record<string, unknown> }>('state-v1');
     expect(saved?.vehicles).not.toHaveProperty('ghostFixesOmitted');
     const archived = JSON.parse(String(db.prepare('SELECT body FROM dale_history_batches').get()?.body));
