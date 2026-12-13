@@ -14,11 +14,13 @@ const LEASE = 40;
 /** Gate work shares the corridor alarm, so one alarm spends at most this long on boards. It ends well before the
  * 15-second halfway position save and the 30-second history poll; routes left over go first next minute (Codex, Greptile #296). */
 export const GATE_BUDGET_MS = 10_000;
-/** After the whole Port Authority board answers a route, the per-route request waits this long. The board comes
- * every 2 minutes (PABT_GATE_MS) and a gate may be shown for 3 (GATE_MAX_AGE_MS), so the route asks for itself
- * only when the next board is late, and still before the posted gate expires (Dec 13, 2026 review: the old
- * 1-minute wait asked NJ Transit again between every two boards for routes the board had just answered). */
-export const BOARD_COVERS_MS = 150_000;
+/** After the whole Port Authority board posts a gate for a route, the per-route request waits this long. The alarm
+ * checks gates at least once a minute and a gate may be shown for 3 minutes (GATE_MAX_AGE_MS), so the wait ends one
+ * alarm minute plus a 5-second request margin before the board's gate expires: a late board never leaves a gap.
+ * With the board every 2 minutes, the check between two boards is skipped most of the time (Dec 13, 2026 review:
+ * the old 1-minute wait asked NJ Transit again between every two boards; Codex review #451: 150 seconds let a gate
+ * expire before the route asked for itself). */
+export const BOARD_COVERS_MS = GATE_MAX_AGE_MS - 60_000 - 5_000;
 /** A request needs at least this much of the budget left to start. */
 const MIN_REQUEST_MS = 2_000;
 /** A helper of the corridor alarm, never a collector/alarm of its own. */
@@ -114,13 +116,13 @@ export class GateCollector {
     }
   }
   /** Gates from a whole Port Authority board fetched elsewhere. Routes on the board count as answered, so the
-   * per-route poll waits for the next board (BOARD_COVERS_MS) and spends nothing; a route missing from the board is left to that poll. */
+   * per-route poll waits (BOARD_COVERS_MS) and spends nothing; a route the board does not post a gate for is left to that poll. */
   ingestBoard(rows: DvRow[], receivedAt: number) {
     if (this.env.LIVE_GATES !== 'enabled' || !Number.isFinite(receivedAt)) return;
     const now = this.clock();
     // A board from the future (clock moved back) or older than a gate may be shown is not used.
     if (receivedAt > now || now - receivedAt >= GATE_MAX_AGE_MS) return;
-    const candidates = gateCandidates(this.ds, receivedAt), byRoute = new Map<string, DvRow[]>();
+    const candidates = gateCandidates(this.ds, receivedAt), byRoute = new Map<string, DvRow[]>(), covered = new Set<string>();
     // Grouped by variant (165T, 165P), which the board posts under the base number "165".
     for (const row of rows) { const route = rowRoute(row); if (typeof route === 'string') byRoute.set(route, [...byRoute.get(route) ?? [], row]); }
     for (const [route, routeRows] of byRoute) {
@@ -131,9 +133,13 @@ export class GateCollector {
       if (r.lastSuccessAt !== undefined && receivedAt < r.lastSuccessAt) continue;
       if (r.diagnostics.day !== localYmd(receivedAt, 'America/New_York')) r.diagnostics = newGateDiagnostics(receivedAt);
       const postings = matchGateRows(routeRows, routeCandidates, receivedAt, r.diagnostics);
-      r.postings = postings; r.lastSuccessAt = receivedAt; r.lastAttemptAt = Math.max(r.lastAttemptAt ?? -Infinity, receivedAt); r.boardAt = receivedAt;
+      r.postings = postings; r.lastSuccessAt = receivedAt; r.lastAttemptAt = Math.max(r.lastAttemptAt ?? -Infinity, receivedAt);
       r.state = postings.length ? 'ready' : 'empty'; delete r.reason;
+      // Only a posted gate covers the route; rows that matched no trip (another terminal, no gate yet) leave it to its own request.
+      if (postings.length) { r.boardAt = receivedAt; covered.add(route); }
     }
+    // A newer board that no longer posts a gate for a route ends that route's wait (Codex review #451).
+    for (const [route, r] of Object.entries(this.routes)) if (!covered.has(route) && r.boardAt !== undefined && receivedAt >= r.boardAt) delete r.boardAt;
   }
   answer() {
     if (this.env.LIVE_GATES !== 'enabled') return { v: 1, available: false };
