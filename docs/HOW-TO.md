@@ -1,5 +1,7 @@
 # How to use Dale (one page)
 
+En español: [HOW-TO.es.md](HOW-TO.es.md).
+
 Dale shows when your NJ Transit bus is coming, from North Jersey to Manhattan and back. It is a free, independent household app, not an NJ Transit app.
 
 ## Open it
@@ -17,23 +19,23 @@ Dale shows when your NJ Transit bus is coming, from North Jersey to Manhattan an
 | Household | Hogar | Settings, language, look, first-ride help, About & sources |
 
 ## Save your trip
-1. Tap **Find a stop** (or **Use my location**) and pick your stop.
+1. Tap **Find a stop** (or **Use my location**). The search starts on **To New York**; if you are going to New Jersey, tap **To New Jersey** first. Then pick your stop.
 2. Under **Where are you going?** pick where you are headed, then tap **Save trip**. The trip is saved on this phone and shows on the Dashboard.
-3. On the Dashboard, switch **To New York** / **To New Jersey** to flip the trip.
+3. On the Dashboard, **To New York** / **To New Jersey** flips your first saved trip. Other saved trips have their own **Reverse** arrow on their card.
 
 ## Check your bus
 - **Next arrivals** lists the next buses at your stop with minutes to go. At a terminal such as Port Authority it says **Next departures**.
-- **Live** means NJ Transit sent an estimate for that bus. **Scheduled only** means it is the timetable time; no live estimate has come in yet.
+- **Live** means NJ Transit sent a fresh estimate for that bus. **Scheduled** (or **Scheduled only**) means Dale has no fresh live estimate for it, either none came in yet or the last one is too old, so the time is from the timetable.
 - The live list shows its source and age, like "Live from NJ Transit · updated 38s ago". Scheduled rows can appear under live ones.
 - **Bus not reporting. Not confirmed cancelled.** means the bus stopped sending its position. Dale never calls a bus cancelled unless NJ Transit says so.
 
 ## Follow one bus
-- Tap a bus to open its details, then tap **Lock onto this bus**. Tap **I boarded** when you get on. Dale never switches you to a different bus on its own.
-- Stop alerts (chime, voice, vibration) are set on the ride screen.
-- **Alerts when my phone is locked** is under Household and needs the household code. Those alerts start after you tap **I boarded** on a locked bus and Dale has live GPS for it.
+- Tap a bus to open its details, then tap **Lock onto this bus**. At the stop, tap **I'm waiting at this stop**; when the bus pulls up, tap **Bus arrived**, then **I boarded** when you get on. Dale never switches you to a different bus on its own.
+- Stop alerts (chime, voice, vibration, phone notification) are set on the ride screen. For a phone notification, allow notifications when Chrome or Safari asks.
+- **Alerts when my phone is locked** is under Household and needs the household code. Turn it on and allow notifications when asked, and check it shows as on before you lock the phone. Those alerts start after you tap **I boarded** on a locked bus and Dale has live GPS for it.
 
 ## Port Authority
-- **PABT gates** shows the Port Authority departure board, from NJ Transit, for your buses or all buses, with its source and age. A gate shows only when it is posted; "Gate not posted" means it is not posted yet.
+- **PABT gates** shows the Port Authority departure board, from NJ Transit, for your buses or all buses, with its source and age. A gate shows only when it is posted; "Gate not posted" means it was not posted on the board copy Dale has. If the board's age is old, the gate may have changed since.
 - First time there? Open **First time at Port Authority?** on that tab.
 
 ## Spanish / Español
