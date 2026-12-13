@@ -207,6 +207,33 @@ it('picks up a correction another tab learned or cleared, and redraws (Codex rev
   clock.resetServerClock();
 });
 
+it('a clock set back that this tab has not seen yet never overwrites the correction another tab just saved (CodeRabbit review of #455)', async () => {
+  const saved = fakeStorage();
+  const handlers: ((event: { key: string | null }) => void)[] = [];
+  vi.stubGlobal('addEventListener', (type: string, fn: (event: { key: string | null }) => void) => { if (type === 'storage') handlers.push(fn); });
+  vi.resetModules();
+  const clock = await import('../../src/data/appClock');
+  let wall = 1_765_600_000_000, mono = 1_000;
+  vi.spyOn(Date, 'now').mockImplementation(() => wall);
+  vi.spyOn(performance, 'now').mockImplementation(() => mono);
+  try {
+    clock.noteWallClock();
+    clock.noteServerClock(String(wall - 5 * MIN)); // this tab learned the phone runs 5 minutes fast
+    expect(clock.serverOffset()).toBe(-5 * MIN);
+    const changes = vi.fn(); clock.onServerClockChange(changes);
+    wall += 1_000 - 4 * MIN; mono += 1_000; // the rider sets the clock back 4 minutes; this tab has not ticked yet
+    const right = JSON.stringify({ offsetMs: -2 * MIN, learnedAt: wall - 2 * MIN });
+    saved.set('arriba.serverClock.v1', right); // the other tab already asked the Worker: now 2 minutes fast
+    handlers[0]!({ key: 'arriba.serverClock.v1' });
+    expect(saved.get('arriba.serverClock.v1')).toBe(right); // kept, not replaced by this tab's guess of 1 minute fast
+    expect(clock.serverOffset()).toBe(-2 * MIN);
+    expect(changes).toHaveBeenCalledTimes(1); // screens still hear it once
+    clock.noteWallClock(); // the next tick does not count the same jump again
+    expect(clock.serverOffset()).toBe(-2 * MIN);
+    expect(changes).toHaveBeenCalledTimes(1);
+  } finally { vi.restoreAllMocks(); clock.resetServerClock(); }
+});
+
 it('a phone clock set back before Dale hears from its Worker still tells listeners (Codex review of #455)', () => {
   let wall = 1_765_600_000_000, mono = 1_000, heard = 0;
   vi.spyOn(Date, 'now').mockImplementation(() => wall);

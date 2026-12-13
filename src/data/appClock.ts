@@ -106,11 +106,13 @@ export const liveNow = (shown: number): number => pinned() ? shown : serverNow(D
 // (Codex review of #455). The storage event fires only in the other tabs, never in the one that wrote.
 globalThis.addEventListener?.('storage', (event: StorageEvent) => {
   if (event.key !== OFFSET_KEY && event.key !== null) return;
-  noteWallClock(); // a jump on this phone not yet seen here is heard before the other tab's answer replaces it
+  // A jump on this phone not yet seen here is still heard, but nothing is written: the other tab's saved answer is kept,
+  // not replaced by a guess from this tab's older correction (CodeRabbit review of #455).
+  const setBack = wallClockSetBack() !== 0;
   const before = offsetMs;
   ({ offsetMs, learnedAt } = savedOffset());
   markWallClock(); // the other tab learned it on this same phone clock
-  if (offsetMs !== before) for (const listener of listeners) listener();
+  if (setBack || offsetMs !== before) for (const listener of listeners) listener();
 });
 /**
  * Called on every clock tick. When the phone's own clock was set back by more than the ignore band, the listeners hear it
@@ -125,11 +127,8 @@ globalThis.addEventListener?.('storage', (event: StorageEvent) => {
  * at most one live check away while a ride is open.
  */
 export function noteWallClock(notify = true): boolean {
-  if (pinned() || typeof performance === 'undefined') return false;
-  const drift = Date.now() - performance.now();
-  const jump = lastDrift === undefined ? 0 : lastDrift - drift;
-  lastDrift = drift;
-  if (jump <= CLOCK_SKEW_IGNORE_MS) return false;
+  const jump = wallClockSetBack();
+  if (jump === 0) return false;
   const known = liveOffset();
   if (known !== 0) {
     const next = known + jump;
@@ -141,6 +140,15 @@ export function noteWallClock(notify = true): boolean {
   }
   if (notify) for (const listener of listeners) listener();
   return true;
+}
+
+/** How far the phone's own clock was set back since the last look, or 0 if not past the ignore band. Moves the baseline. */
+function wallClockSetBack(): number {
+  if (pinned() || typeof performance === 'undefined') return 0;
+  const drift = Date.now() - performance.now();
+  const jump = lastDrift === undefined ? 0 : lastDrift - drift;
+  lastDrift = drift;
+  return jump > CLOCK_SKEW_IGNORE_MS ? jump : 0;
 }
 
 export function onServerClockChange(listener: () => void): () => void {
