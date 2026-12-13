@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { headersMark, noteServerClock, sinceHeaders } from '../data/appClock';
+import { liveNow, noteServerClock } from '../data/appClock';
 import { LIVE_ANSWERED_AT_HEADER } from '../domain/serverClock';
 import { departureKey, MAX_DEPARTURE_QUERIES, parseDepartureBatch, type DepartureBatch, type DepartureRequest } from '../domain/liveDepartures';
 import type { Dataset } from '../domain/types';
@@ -31,10 +31,10 @@ export function useLiveDepartures(ds: Dataset, requests: DepartureRequest[], api
         const response = await fetch(url, { signal: ctl.signal, cache: 'no-store', credentials: 'omit', redirect: 'error' });
         if (!response.ok) throw new Error('Live arrivals unavailable');
         // Calibrate when the headers arrive, before the body, so a slow body is not taken for a slow phone clock (CodeRabbit).
-        const headersAt = noteServerClock(response.headers.get(LIVE_ANSWERED_AT_HEADER), clock.current), mark = headersMark();
+        noteServerClock(response.headers.get(LIVE_ANSWERED_AT_HEADER));
         const payload: unknown = await response.json();
         // Judge the answer at the moment its body finished arriving, not when the headers came (Codex review of #455).
-        const renderedAt = sinceHeaders(headersAt, mark);
+        const renderedAt = liveNow(clock.current);
         const batch = parseDepartureBatch(payload, ds, queries, renderedAt);
         if (active === ctl) setResult({ api: source, ds, key, state: 'available', batch });
       } catch { if (active === ctl) setResult({ api: source, ds, key, state: 'unavailable' }); }

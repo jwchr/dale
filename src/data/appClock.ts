@@ -10,7 +10,6 @@ const listeners = new Set<() => void>();
 
 const pinned = () => pinnedAppTime(globalThis.location?.search ?? '', 'America/New_York') !== undefined;
 const storage = (): Storage | undefined => { try { return globalThis.localStorage; } catch { return undefined; } };
-const monotonic = () => globalThis.performance?.now() ?? Date.now();
 
 // Start with the correction learned on an earlier visit, so a reload on a wrong phone clock does not judge saved
 // locks and arrivals by the raw clock before the first live answer (Codex review of #455).
@@ -27,14 +26,15 @@ function savedOffset(): { offsetMs: number; learnedAt: number } {
   } catch { return none; }
 }
 
-let { offsetMs, learnedAt } = savedOffset(), renderedOffsetMs = offsetMs, renderedPhone = Date.now(), renderedMonotonic = monotonic();
+let { offsetMs, learnedAt } = savedOffset();
 
 // A correction no live answer has confirmed for a week is dropped while the page stays open too, not only on reload:
-// the phone may have been fixed since (Codex review of #455). Clock ticks and the page becoming visible both read it.
+// the phone may have been fixed since (Codex review of #455). Another tab may have saved a newer correction, so read
+// storage again first and keep that one if it is still good; only a correction that is old everywhere is removed.
 function liveOffset(): number {
   if (offsetMs !== 0 && Math.abs(Date.now() + offsetMs - learnedAt) > OFFSET_KEEP_MS) {
-    offsetMs = 0; learnedAt = 0;
-    try { storage()?.removeItem(OFFSET_KEY); } catch { /* Storage is optional. */ }
+    ({ offsetMs, learnedAt } = savedOffset());
+    if (offsetMs === 0) try { storage()?.removeItem(OFFSET_KEY); } catch { /* Storage is optional. */ }
   }
   return offsetMs;
 }
@@ -42,42 +42,34 @@ function liveOffset(): number {
 /** Current correction in milliseconds (0 when the phone clock is close enough or the clock is pinned). */
 export const serverOffset = (): number => liveOffset();
 
-/** The app clock calls this as it renders, so live answers can tell which correction the shown time used. */
-export function renderedServerNow(phoneNow: number): number {
-  renderedOffsetMs = liveOffset(); renderedPhone = Date.now(); renderedMonotonic = monotonic();
-  return phoneNow + renderedOffsetMs;
-}
+/** The app's time for a phone reading: the phone clock moved by the current correction. */
+export const serverNow = (phoneNow: number): number => phoneNow + liveOffset();
 
 /**
- * Learn from one live answer the moment it arrives, then return the time to judge that answer by: the shown time
- * (`rendered`), moved by any correction learned since it was drawn. A missing or bad header changes nothing. If the
- * phone clock itself jumped since the render (the phone fixed its own time), that jump is not a new correction.
+ * Learn from one live answer's Worker clock the moment its headers arrive, before the body, so a slow body is not
+ * taken for a slow phone clock. A missing or bad header changes nothing. Every fresh header renews the correction's
+ * week, even when it matches what was already known. A phone that fixed its own time simply reads close to the Worker
+ * now, so the correction goes back to 0.
  */
-export function noteServerClock(answeredAt: string | null, rendered: number): number {
-  if (pinned()) return rendered;
-  liveOffset();
+export function noteServerClock(answeredAt: string | null): void {
+  if (pinned()) return;
   const next = serverClockOffset(answeredAt, Date.now());
-  // Only a fresh header can tell a phone that fixed its own time from a new correction.
-  const phoneJump = next === undefined ? 0 : Math.round((Date.now() - renderedPhone) - (monotonic() - renderedMonotonic));
-  if (next !== undefined && next !== offsetMs) {
-    offsetMs = next; learnedAt = Date.now() + offsetMs;
-    try { storage()?.setItem(OFFSET_KEY, JSON.stringify({ offsetMs, learnedAt })); } catch { /* Storage is optional. */ }
-    for (const listener of listeners) listener();
-  }
-  return rendered + offsetMs - renderedOffsetMs + (Math.abs(phoneJump) > CLOCK_SKEW_IGNORE_MS ? phoneJump : 0);
+  if (next === undefined) return;
+  const changed = next !== liveOffset();
+  offsetMs = next; learnedAt = Date.now() + next;
+  try {
+    if (next === 0) storage()?.removeItem(OFFSET_KEY);
+    else storage()?.setItem(OFFSET_KEY, JSON.stringify({ offsetMs, learnedAt }));
+  } catch { /* Storage is optional. */ }
+  if (changed) for (const listener of listeners) listener();
 }
-
-/** A mark taken when a live answer's headers arrive, for `sinceHeaders` once its body is read. */
-export const headersMark = (): number => monotonic();
 
 /**
- * The time to judge a live answer by once its body has arrived: the time from `noteServerClock`, moved on by however
- * long the body took, so a slow download cannot let a report cross its freshness limit unnoticed (Codex review of
- * #455). A pinned clock never moves.
+ * The time to judge a live answer by, once its body has arrived: the actual corrected time at that moment, not the
+ * last time drawn on screen, so neither a slow download nor the wait since the last clock tick can let a report cross
+ * its freshness limit unnoticed (Codex review of #455). A pinned demo or test clock (`shown`) never moves.
  */
-export function sinceHeaders(judgedAt: number, mark: number): number {
-  return pinned() ? judgedAt : judgedAt + Math.max(0, Math.round(monotonic() - mark));
-}
+export const liveNow = (shown: number): number => pinned() ? shown : serverNow(Date.now());
 
 export function onServerClockChange(listener: () => void): () => void {
   listeners.add(listener);
@@ -86,9 +78,9 @@ export function onServerClockChange(listener: () => void): () => void {
 
 /** Tests only. */
 export function resetServerClock(): void {
-  offsetMs = 0; learnedAt = 0; renderedOffsetMs = 0; renderedPhone = Date.now(); renderedMonotonic = monotonic(); listeners.clear();
+  offsetMs = 0; learnedAt = 0; listeners.clear();
   try { storage()?.removeItem(OFFSET_KEY); } catch { /* Storage is optional. */ }
 }
 
 /** Tests only: read the saved correction again, as a reload would. */
-export function reloadServerClock(): void { ({ offsetMs, learnedAt } = savedOffset()); renderedOffsetMs = offsetMs; }
+export function reloadServerClock(): void { ({ offsetMs, learnedAt } = savedOffset()); }

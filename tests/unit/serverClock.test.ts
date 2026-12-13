@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { CLOCK_SKEW_IGNORE_MS, LIVE_ANSWERED_AT_HEADER, serverClockOffset } from '../../src/domain/serverClock';
-import { headersMark, noteServerClock, onServerClockChange, reloadServerClock, renderedServerNow, resetServerClock, serverOffset, sinceHeaders } from '../../src/data/appClock';
+import { liveNow, noteServerClock, onServerClockChange, reloadServerClock, resetServerClock, serverNow, serverOffset } from '../../src/data/appClock';
+import { departureEvidence, type DepartureBatch } from '../../src/domain/liveDepartures';
 import { loadNyLive, nyLiveEvidence } from '../../src/data/nyNow';
 import type { DepartureRequest } from '../../src/domain/liveDepartures';
 import { nyNowCandidates, nyNowDepartures, nyNowWindow } from '../../src/domain/nyNow';
@@ -26,13 +27,14 @@ it('measures how far the phone clock is off from the Worker, ignoring network-si
 it('moves the app clock once the Worker shows the phone is off, and judges the first answer by the corrected time', () => {
   vi.useFakeTimers(); vi.setSystemTime(NY_NOW - 3 * MIN); // the phone clock runs 3 minutes slow
   const changes = vi.fn(); onServerClockChange(changes);
-  const shown = renderedServerNow(Date.now());
+  const shown = serverNow(Date.now());
   expect(shown).toBe(NY_NOW - 3 * MIN);
-  expect(noteServerClock(String(NY_NOW), shown)).toBe(NY_NOW);
+  noteServerClock(String(NY_NOW));
+  expect(liveNow(shown)).toBe(NY_NOW);
   expect(serverOffset()).toBe(3 * MIN);
   expect(changes).toHaveBeenCalledTimes(1);
-  expect(renderedServerNow(Date.now())).toBe(NY_NOW);
-  expect(noteServerClock(null, NY_NOW)).toBe(NY_NOW); // no header: keep what was learned
+  expect(serverNow(Date.now())).toBe(NY_NOW);
+  noteServerClock(null); // no header: keep what was learned
   expect(serverOffset()).toBe(3 * MIN);
   expect(changes).toHaveBeenCalledTimes(1);
 });
@@ -40,7 +42,8 @@ it('moves the app clock once the Worker shows the phone is off, and judges the f
 it('never moves a pinned demo or test clock', () => {
   vi.useFakeTimers(); vi.setSystemTime(NY_NOW - 3 * MIN);
   vi.stubGlobal('location', { search: '?now=2026-11-04T07:50' });
-  expect(noteServerClock(String(NY_NOW), NY_NOW - 3 * MIN)).toBe(NY_NOW - 3 * MIN);
+  noteServerClock(String(NY_NOW));
+  expect(liveNow(NY_NOW - 3 * MIN)).toBe(NY_NOW - 3 * MIN);
   expect(serverOffset()).toBe(0);
 });
 
@@ -56,18 +59,19 @@ it.each([['3 minutes slow', -3 * MIN], ['5 minutes fast', 5 * MIN]])('keeps a li
     const body = nyPacket(ds, queriesOf(url), q => ({ updatedAt: nyAt(-2 / 3), departure: prediction(nyAt(44), q.stopIndex) }));
     return Response.json(body, { headers: { [LIVE_ANSWERED_AT_HEADER]: String(NY_NOW) } });
   };
-  const live = await loadNyLive(ds, rows, NY_API, () => renderedServerNow(Date.now()), new AbortController().signal, async url => answer(url));
+  const live = await loadNyLive(ds, rows, NY_API, () => serverNow(Date.now()), new AbortController().signal, async url => answer(url));
   expect(live.failedTrips.size).toBe(0);
-  expect(nyLiveEvidence(live, rows[0]!, renderedServerNow(Date.now()))).toMatchObject({ kind: 'live', boarding: { at: nyAt(44) } });
+  expect(nyLiveEvidence(live, rows[0]!, serverNow(Date.now()))).toMatchObject({ kind: 'live', boarding: { at: nyAt(44) } });
 });
 
 it('does not count the phone fixing its own clock as a new correction (Codex review of #455)', () => {
   vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(NY_NOW - 3 * MIN); // phone 3 minutes slow
-  noteServerClock(String(NY_NOW), renderedServerNow(Date.now()));
-  const shown = renderedServerNow(Date.now());
+  noteServerClock(String(NY_NOW));
+  const shown = serverNow(Date.now());
   expect(shown).toBe(NY_NOW);
   vi.setSystemTime(NY_NOW); // the phone sets its own time right before the next answer arrives
-  expect(noteServerClock(String(NY_NOW), shown)).toBe(NY_NOW); // not 3 minutes early
+  noteServerClock(String(NY_NOW));
+  expect(liveNow(shown)).toBe(NY_NOW); // not 3 minutes late
   expect(serverOffset()).toBe(0);
 });
 
@@ -75,10 +79,10 @@ it('keeps the correction across a reload, but not for a pinned clock or after a 
   const saved = new Map<string, string>();
   vi.stubGlobal('localStorage', { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => { saved.set(k, v); }, removeItem: (k: string) => { saved.delete(k); } });
   vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(NY_NOW + 5 * MIN); // phone 5 minutes fast
-  noteServerClock(String(NY_NOW), renderedServerNow(Date.now()));
+  noteServerClock(String(NY_NOW));
   reloadServerClock();
   expect(serverOffset()).toBe(-5 * MIN);
-  expect(renderedServerNow(Date.now())).toBe(NY_NOW);
+  expect(serverNow(Date.now())).toBe(NY_NOW);
   vi.setSystemTime(NY_NOW + 5 * MIN + 8 * 86_400_000);
   reloadServerClock();
   expect(serverOffset()).toBe(0);
@@ -94,22 +98,67 @@ it('drops a week-old correction while the page stays open, not only on reload (C
   const saved = new Map<string, string>();
   vi.stubGlobal('localStorage', { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => { saved.set(k, v); }, removeItem: (k: string) => { saved.delete(k); } });
   vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(NY_NOW + 5 * MIN); // phone 5 minutes fast
-  noteServerClock(String(NY_NOW), renderedServerNow(Date.now()));
+  noteServerClock(String(NY_NOW));
   vi.setSystemTime(NY_NOW + 5 * MIN + 6 * 86_400_000); // six days, no new answer: still the phone's correction
-  expect(renderedServerNow(Date.now())).toBe(NY_NOW + 6 * 86_400_000);
+  expect(serverNow(Date.now())).toBe(NY_NOW + 6 * 86_400_000);
   vi.setSystemTime(NY_NOW + 8 * 86_400_000); // eight days later the phone was fixed, and no answer confirmed the old one
-  expect(renderedServerNow(Date.now())).toBe(NY_NOW + 8 * 86_400_000); // not 5 minutes early
+  expect(serverNow(Date.now())).toBe(NY_NOW + 8 * 86_400_000); // not 5 minutes early
   expect(serverOffset()).toBe(0);
   expect(saved.size).toBe(0);
 });
 
-it('judges a live answer when its body finished arriving, but never moves a pinned clock (Codex review of #455)', () => {
-  let mono = 1_000;
-  vi.stubGlobal('performance', { now: () => mono });
-  const shown = NY_NOW;
-  const headersAt = noteServerClock(null, shown), mark = headersMark();
-  mono += 8_000; // the body took 8 seconds
-  expect(sinceHeaders(headersAt, mark)).toBe(shown + 8_000);
+const fakeStorage = () => {
+  const saved = new Map<string, string>();
+  vi.stubGlobal('localStorage', { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => { saved.set(k, v); }, removeItem: (k: string) => { saved.delete(k); } });
+  return saved;
+};
+
+it('judges a live answer by the actual time its body arrived, not the last clock tick, but never moves a pinned clock (Codex review of #455)', () => {
+  vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(NY_NOW - 3 * MIN); // phone 3 minutes slow
+  noteServerClock(String(NY_NOW));
+  const shown = serverNow(Date.now()); // the last tick drew NY_NOW
+  vi.setSystemTime(NY_NOW - 3 * MIN + 20_000); // the next answer's headers come 20 seconds after that tick
+  noteServerClock(String(NY_NOW + 20_000));
+  vi.setSystemTime(NY_NOW - 3 * MIN + 25_000); // and its body 5 seconds later
+  expect(liveNow(shown)).toBe(NY_NOW + 25_000);
   vi.stubGlobal('location', { search: '?now=2026-11-04T07:50' });
-  expect(sinceHeaders(shown, headersMark() - 8_000)).toBe(shown);
+  expect(liveNow(shown)).toBe(shown);
+});
+
+it('keeps a newer correction another tab saved when this tab\'s copy expires (Codex review of #455)', () => {
+  const saved = fakeStorage();
+  vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(NY_NOW + 5 * MIN); // phone 5 minutes fast
+  noteServerClock(String(NY_NOW));
+  const week = 7 * 86_400_000;
+  // Six days later another tab learns the same correction and saves it; this tab has heard nothing new.
+  saved.set('arriba.serverClock.v1', JSON.stringify({ offsetMs: -5 * MIN, learnedAt: NY_NOW + 6 * 86_400_000 }));
+  vi.setSystemTime(NY_NOW + 5 * MIN + week + 60_000); // this tab's copy is now over a week old
+  expect(serverOffset()).toBe(-5 * MIN);
+  expect(saved.size).toBe(1);
+  vi.setSystemTime(NY_NOW + 5 * MIN + 6 * 86_400_000 + week + 60_000); // now the other tab's copy is old too
+  expect(serverOffset()).toBe(0);
+  expect(saved.size).toBe(0);
+});
+
+it('renews the week each time an answer confirms the same correction (Codex review of #455)', () => {
+  fakeStorage();
+  vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(NY_NOW + 5 * MIN);
+  const changes = vi.fn(); onServerClockChange(changes);
+  noteServerClock(String(NY_NOW));
+  vi.setSystemTime(NY_NOW + 5 * MIN + 6 * 86_400_000);
+  noteServerClock(String(NY_NOW + 6 * 86_400_000)); // same 5 minutes, confirmed on day six
+  expect(changes).toHaveBeenCalledTimes(1); // nothing new to redraw
+  vi.setSystemTime(NY_NOW + 5 * MIN + 10 * 86_400_000); // day ten: four days after the last answer
+  expect(serverOffset()).toBe(-5 * MIN);
+  reloadServerClock();
+  expect(serverOffset()).toBe(-5 * MIN);
+});
+
+it('keeps the time an answer was judged at, so rows do not show a report that expired before it arrived (Codex review of #455)', () => {
+  const at = NY_NOW, feed = { state: 'ok' as const, timestamp: at - 60_000 };
+  const batch = { v: 1, source: 'njt', feedVersion: 'f', receivedAt: at - 60_000, vehicles: feed, updates: feed, judgedAt: at, items: [] } as unknown as DepartureBatch;
+  const item = { query: { tripId: 'T', serviceDate: '20261104', stopIndex: 0, toStopIndex: 1 }, cancelledAt: at - 120_500 } as never;
+  // The last tick was 30 seconds before the answer arrived; the cancellation was still under two minutes old then.
+  expect(departureEvidence(batch, item, at - 30_000).kind).not.toBe('cancelled');
+  expect(departureEvidence({ ...batch, judgedAt: undefined }, item, at - 30_000).kind).toBe('cancelled');
 });

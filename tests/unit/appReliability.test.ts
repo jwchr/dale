@@ -266,6 +266,7 @@ it('restarts the NY Now live polling interval on return to the page', async () =
 });
 
 it('keeps only overlapping exact departures on an expanded board and uses the original evidence age', async () => {
+  vi.setSystemTime(NOW); // the phone clock agrees with the shown time, as it does outside pinned demos
   const first: DepartureRequest = { tripId: 'T1', serviceDate: '20261104', stopIndex: 1, toStopIndex: 2 };
   const second = { ...first, serviceDate: '20261105' };
   const next = { ...first, serviceDate: '20261106' };
@@ -340,11 +341,11 @@ it('shows the right time at once when a phone fixes its own clock after Dale cor
   // The phone is 5 minutes fast; Dale learns that from a live answer and shows the real time.
   vi.setSystemTime(real + 300_000);
   const clock = () => render(() => useNow('America/New_York'));
-  noteServerClock(String(real), clock());
+  noteServerClock(String(real));
   expect(clock()).toBe(real);
   // Five seconds later the phone fixes its own clock, and the next live answer says no correction is needed.
   vi.setSystemTime(real + 5_000);
-  noteServerClock(String(real + 5_000), clock());
+  noteServerClock(String(real + 5_000));
   expect(serverOffset()).toBe(0);
   // Without a fresh phone reading the screen would jump 5 minutes ahead until the next 30-second tick.
   expect(clock()).toBe(real + 5_000);
