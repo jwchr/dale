@@ -45,6 +45,14 @@ describe('phone fixes after the phone clock is set back (Codex review of #455)',
     expect(now - fixOnAppClock(fix, now, 2_000, 0).at).toBe(303_000); // still the old reading while no correction is known
   });
 
+  it('keeps a fix age read with a correction when the phone later fixes its own clock (Greptile review of #455)', () => {
+    const wall = 1_800_000_000_000, fast = -5 * 60_000; // the phone runs 5 minutes fast and Dale already knows it
+    const fix = receiveFix(pos(wall + fast - 2_000), wall, 1_000, fast); // a 2-second-old fix on satellite time
+    expect(fix.ageMs).toBe(2_000);
+    const now = wall + fast + 1_000; // one second later the phone sets itself right, so the correction is zero
+    expect(now - fixOnAppClock(fix, now, 2_000, 0).at).toBe(3_000);
+  });
+
   it('starts a new watch with no cached fix when the page comes back, and ignores the old watch', () => {
     const watches: { ok: PositionCallback; opts?: PositionOptions }[] = [];
     const geo = { watchPosition: vi.fn((ok: PositionCallback, _e?: PositionErrorCallback | null, opts?: PositionOptions) => watches.push({ ok, opts }) - 1), clearWatch: vi.fn() };

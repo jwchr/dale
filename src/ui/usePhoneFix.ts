@@ -12,7 +12,7 @@ export type GpsState = 'off' | 'asking' | 'on' | 'denied' | 'unsupported' | 'fai
  * A fix as received: its age then, its age on the phone's own clock (wallAgeMs, so a clock correction learned later can
  * still be applied), and when it arrived on the phone's steady clock.
  */
-export interface ReceivedFix { lat: number; lon: number; accuracyM: number; ageMs: number; wallAgeMs?: number; receivedMono: number }
+export interface ReceivedFix { lat: number; lon: number; accuracyM: number; ageMs: number; wallAgeMs?: number; receivedMono: number; offsetMs?: number }
 
 const mono = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 
@@ -25,7 +25,10 @@ const mono = () => (typeof performance !== 'undefined' ? performance.now() : Dat
 export function fixOnAppClock(r: ReceivedFix, now: number, monoNow: number, offsetMs?: number): Fix {
   // With the current correction, a fix that arrived before the first Worker answer is aged with what Dale knows now, so a
   // 2-second-old fix on a phone 5 minutes fast never reads 5 minutes old once the clock is learned (CodeRabbit review of #455).
-  const ageMs = offsetMs === undefined || r.wallAgeMs === undefined ? r.ageMs : fixAge(r.wallAgeMs, offsetMs);
+  // A fix whose age was already read with a correction keeps that age: if the phone later fixes its own clock, the
+  // correction drops to zero and re-reading would make a fresh fix look minutes old (Greptile review of #455).
+  const learnedLater = !r.offsetMs && offsetMs !== undefined && r.wallAgeMs !== undefined;
+  const ageMs = learnedLater ? fixAge(r.wallAgeMs!, offsetMs!) : r.ageMs;
   return { lat: r.lat, lon: r.lon, accuracyM: r.accuracyM, at: now - ageMs - Math.max(0, monoNow - r.receivedMono) };
 }
 
@@ -48,7 +51,7 @@ function fixAge(wallAgeMs: number, offsetMs: number): number {
  */
 export function receiveFix(pos: Pick<GeolocationPosition, 'coords' | 'timestamp'>, wallNow: number, monoNow: number, offsetMs = 0): ReceivedFix {
   const wallAgeMs = wallNow - (pos.timestamp || wallNow);
-  return { lat: pos.coords.latitude, lon: pos.coords.longitude, accuracyM: pos.coords.accuracy, ageMs: fixAge(wallAgeMs, offsetMs), wallAgeMs, receivedMono: monoNow };
+  return { lat: pos.coords.latitude, lon: pos.coords.longitude, accuracyM: pos.coords.accuracy, ageMs: fixAge(wallAgeMs, offsetMs), wallAgeMs, receivedMono: monoNow, offsetMs };
 }
 
 type Geo = Pick<Geolocation, 'watchPosition' | 'clearWatch'>;
