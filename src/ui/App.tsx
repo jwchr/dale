@@ -32,7 +32,7 @@ import { fareBetween } from '../domain/fare';
 import { alightableIndex, dropIndex, isNyTerminal, samePlace } from '../domain/place';
 import { gateFor, type GateAnswer, type GatePosting } from '../domain/gate';
 import { isNjtHoliday } from '../domain/holidays';
-import { createBusSession, reduceBusSession, terminalIndicesFor, type BusSession, type BusSessionEvent } from '../domain/busLock';
+import { clampFutureStamps, createBusSession, reduceBusSession, terminalIndicesFor, type BusSession, type BusSessionEvent } from '../domain/busLock';
 import { forgetLock, loadLock, saveLock, type SavedLock } from '../domain/lockStore';
 import { clearHistory, historyDayType, loadHistory, pruneHistory, recordSession, summarize, type PastReport } from '../domain/reportHistory';
 import { cacheDepartureLists, departuresOn, nextDepartures, tripArrivalAt, tripStopTimes } from '../domain/schedule';
@@ -463,7 +463,14 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
     const session = reduceBusSession(current.session, event);
     return session === current.session ? current : { ...current, session };
   });
-  const [lastArrival, setLastArrival] = useState(() => ds.meta.demo ? undefined : readLastArrival(store, Date.now()));
+  // Saved in the corrected clock, so read in it too (0 correction when the clock is pinned).
+  const [lastArrival, setLastArrival] = useState(() => ds.meta.demo ? undefined : readLastArrival(store, Date.now() + serverOffset()));
+  // A lock tapped before the first live answer showed the phone was fast must not wait for the phone to catch up.
+  useEffect(() => ds.meta.demo ? undefined : onServerClockChange(() => setActiveLock(current => {
+    if (!current) return current;
+    const session = clampFutureStamps(current.session, Date.now() + serverOffset());
+    return session === current.session ? current : { ...current, session };
+  })), [ds]);
   const savedArrival = useRef('');
   // Runs after the complete feed packet (including cancellations/skips) has updated the session.
   useEffect(() => {
@@ -695,7 +702,7 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
         {screen.name === 'settings' && <SettingsScreen t={t} settings={settings} setSettings={setSettings} onGuide={() => setScreen({ name: 'guide' })}
           onAbout={() => setScreen({ name: 'about' })} />}
         {screen.name === 'about' && <AboutSources ds={ds} t={t} lang={settings.lang} tz={tz} now={now}
-          historyCount={pastReports.length} onClearHistory={() => { const ok = clearHistory(store, Math.min(lockNow, Date.now())); if (ok) setPastReports([]); return ok; }} />}
+          historyCount={pastReports.length} onClearHistory={() => { const real = Date.now() + serverOffset(), ok = clearHistory(store, Math.min(lockNow, real), real); if (ok) setPastReports([]); return ok; }} />}
         {screen.name === 'guide' && <RiderGuide t={t} />}
         {screen.name === 'boarding' && (
           <BoardingCheck ds={ds} dep={screen.dep} toStopId={screen.leg.toStopId} t={t} lang={settings.lang}
@@ -1794,7 +1801,7 @@ function UnavailableScheduleAbout({ t, lang }: { t: Strings; lang: Lang }) {
   const tz = 'America/New_York', now = useNow(tz);
   const [historyCount, setHistoryCount] = useState(() => loadHistory(store, Date.now()).length);
   return <AboutSources t={t} lang={lang} tz={tz} now={now} historyCount={historyCount}
-    onClearHistory={() => { const ok = clearHistory(store, Math.min(now, Date.now())); if (ok) setHistoryCount(0); return ok; }} />;
+    onClearHistory={() => { const real = Date.now() + serverOffset(), ok = clearHistory(store, Math.min(now, real), real); if (ok) setHistoryCount(0); return ok; }} />;
 }
 
 function AboutSources({ ds, t, lang, tz, now, historyCount, onClearHistory }: {

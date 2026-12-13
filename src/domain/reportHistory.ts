@@ -124,13 +124,14 @@ export function pruneHistory(storage: Pick<Storage, 'getItem' | 'setItem'> | und
   return list;
 }
 
-export function clearHistory(storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | undefined, now = Date.now()): boolean {
+/** `realNow` is the real time in the same clock the reports were saved in (the phone clock moved to match Dale's Worker). */
+export function clearHistory(storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | undefined, now = Date.now(), realNow = Date.now()): boolean {
   try {
     // Keep a deletion boundary across reloads: an active/resumed lock still contains its old reports.
     // Save it before removing history; if storage fails, do not claim success to the rider.
     // Demo/pinned clocks must never suppress real reports made after the actual clear time.
     const previous = clearedAt(storage);
-    storage?.setItem(HISTORY_CLEAR_KEY, String(Math.min(Math.max(Number.isFinite(previous) ? previous : now, now), Date.now())));
+    storage?.setItem(HISTORY_CLEAR_KEY, String(Math.min(Math.max(Number.isFinite(previous) ? previous : now, now), realNow)));
     storage?.removeItem(HISTORY_KEY);
     return true;
   } catch { return false; }

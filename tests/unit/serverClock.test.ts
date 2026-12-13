@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { CLOCK_SKEW_IGNORE_MS, LIVE_ANSWERED_AT_HEADER, serverClockOffset } from '../../src/domain/serverClock';
-import { noteServerClock, onServerClockChange, renderedServerNow, resetServerClock, serverOffset } from '../../src/data/appClock';
+import { noteServerClock, onServerClockChange, reloadServerClock, renderedServerNow, resetServerClock, serverOffset } from '../../src/data/appClock';
 import { loadNyLive, nyLiveEvidence } from '../../src/data/nyNow';
 import type { DepartureRequest } from '../../src/domain/liveDepartures';
 import { nyNowCandidates, nyNowDepartures, nyNowWindow } from '../../src/domain/nyNow';
@@ -59,4 +59,33 @@ it.each([['3 minutes slow', -3 * MIN], ['5 minutes fast', 5 * MIN]])('keeps a li
   const live = await loadNyLive(ds, rows, NY_API, () => renderedServerNow(Date.now()), new AbortController().signal, async url => answer(url));
   expect(live.failedTrips.size).toBe(0);
   expect(nyLiveEvidence(live, rows[0]!, renderedServerNow(Date.now()))).toMatchObject({ kind: 'live', boarding: { at: nyAt(44) } });
+});
+
+it('does not count the phone fixing its own clock as a new correction (Codex review of #455)', () => {
+  vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(NY_NOW - 3 * MIN); // phone 3 minutes slow
+  noteServerClock(String(NY_NOW), renderedServerNow(Date.now()));
+  const shown = renderedServerNow(Date.now());
+  expect(shown).toBe(NY_NOW);
+  vi.setSystemTime(NY_NOW); // the phone sets its own time right before the next answer arrives
+  expect(noteServerClock(String(NY_NOW), shown)).toBe(NY_NOW); // not 3 minutes early
+  expect(serverOffset()).toBe(0);
+});
+
+it('keeps the correction across a reload, but not for a pinned clock or after a week (Codex review of #455)', () => {
+  const saved = new Map<string, string>();
+  vi.stubGlobal('localStorage', { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => { saved.set(k, v); }, removeItem: (k: string) => { saved.delete(k); } });
+  vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(NY_NOW + 5 * MIN); // phone 5 minutes fast
+  noteServerClock(String(NY_NOW), renderedServerNow(Date.now()));
+  reloadServerClock();
+  expect(serverOffset()).toBe(-5 * MIN);
+  expect(renderedServerNow(Date.now())).toBe(NY_NOW);
+  vi.setSystemTime(NY_NOW + 5 * MIN + 8 * 86_400_000);
+  reloadServerClock();
+  expect(serverOffset()).toBe(0);
+  vi.setSystemTime(NY_NOW + 5 * MIN);
+  reloadServerClock();
+  expect(serverOffset()).toBe(-5 * MIN);
+  vi.stubGlobal('location', { search: '?now=2026-11-04T07:50' });
+  reloadServerClock();
+  expect(serverOffset()).toBe(0);
 });

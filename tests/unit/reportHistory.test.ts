@@ -125,3 +125,16 @@ it('a future demo clock cannot suppress subsequent real reports, and malformed b
     expect(recordSession(store, ds, ride(dep, 'after-damage', arrived(6)), realNow + 3 * MIN)).toHaveLength(2);
   } finally { clock.mockRestore(); }
 });
+
+it('on a slow phone, clearing uses the corrected clock, so earlier reports from the ride stay deleted (Codex review of #455)', () => {
+  const store = memory(), dep = sameBus('20261104');
+  const corrected = dep.departs + 4 * MIN; // Dale's corrected time; the phone itself reads 3 minutes slow
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(corrected - 3 * MIN);
+  try {
+    let session = ride(dep, 'slow-phone', arrived(3)); // reported at departs + 3 min in the corrected clock
+    recordSession(store, ds, session, dep.departs + 3.5 * MIN);
+    expect(clearHistory(store, corrected, corrected)).toBe(true);
+    session = reduceBusSession(session, { type: 'capacity', level: 'standing', now: corrected + MIN });
+    expect(recordSession(store, ds, session, corrected + MIN).map((r) => r.kind)).toEqual(['capacity']);
+  } finally { clock.mockRestore(); }
+});

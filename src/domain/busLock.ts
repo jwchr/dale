@@ -175,6 +175,20 @@ function passedPhase(s: BusSession): BusSession {
   return beyond ? { ...s, phase: 'passed' } : s;
 }
 
+/**
+ * Pull local stamps that lie after `now` back to `now`. A lock tapped before Dale learned the phone clock was fast
+ * carries a future time, and the reducer would ignore every event until the phone caught up (Codex review of #455).
+ */
+export function clampFutureStamps(session: BusSession, now: number): BusSession {
+  if (!finiteTime(now) || (session.lock.lockedAt <= now && session.lastActionAt <= now && !(session.waitingSince! > now))) return session;
+  return {
+    ...session,
+    lock: { ...session.lock, lockedAt: Math.min(session.lock.lockedAt, now) },
+    lastActionAt: Math.min(session.lastActionAt, now),
+    ...(session.waitingSince !== undefined ? { waitingSince: Math.min(session.waitingSince, now) } : {}),
+  };
+}
+
 export function reduceBusSession(session: BusSession, event: BusSessionEvent): BusSession {
   if (isClosed(session)) return session;
   const now = event.type === 'observation' ? event.receivedAt : event.now;
