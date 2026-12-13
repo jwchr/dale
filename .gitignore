@@ -14,3 +14,7 @@ recordings/
 worker/generated/*
 !worker/generated/.gitkeep
 !worker/generated/river-line-trips.ts
+
+# Local review notes and macOS files (never publish)
+.DS_Store
+.audit/
