@@ -66,7 +66,7 @@ test('the direction buttons switch the saved trip between New York and New Jerse
   await nj.click();
   await expect(nj).toHaveAttribute('aria-pressed', 'true');
   await expect(ny).toHaveAttribute('aria-pressed', 'false');
-  await expect(page.locator('.dash-from')).not.toContainText('Main St');
+  await expect(page.locator('.dash-from')).not.toContainText(/main st/i);
   await ny.click();
   await expect(page.locator('.dash-from')).toContainText('Main St');
 });

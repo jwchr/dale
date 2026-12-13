@@ -11,6 +11,7 @@ Updated 2026-12-13. Repository `jwchr/dale`; public app https://jwchr.github.io/
 - **Schedules:** full-day times for 7 days with holidays, and "What changed for my commute".
 - **PABT gates:** NJ Transit's whole Port Authority departure board with live gates (D91, D105) and the gate guide.
 - **Train:** live NJ Transit departure board and the New York Penn guide.
+- **Version stamp** top right on every screen: version plus the Eastern day and time of the build (#457). Stop names show in normal case instead of ALL CAPS on lists, maps and the stop sign (#458); city names and "Toward" lines are next.
 - **Also:** Stats page (D100, D101), Data and health page, first-ride guide, tour guide, route 165 fares, six styles, English and Spanish, home photo, opening video (D95), offline copy, crash recovery screen.
 - **Worker:** live bus feed with schedule fallback, weekly schedule rollover (D68), private statewide raw history in R2 for bus, rail, board, traffic and weather feeds (D84), nightly ghost-bus count, Transit Trouble, buses that just left (D92), arrival history for "How sure are we?", road times (D93), rail board.
 - **Built, not turned on:** "Get me to New York" (`VITE_NY_NOW`) and same-hour history (`VITE_HOUR_POOL`), both waiting on Jeff; stop alerts with the phone locked (needs Jeff's two Cloudflare secrets); unusual-days day groups (#419, nothing on screen yet); town borders for Welcome cards (#208).

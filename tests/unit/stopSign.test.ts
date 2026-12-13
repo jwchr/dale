@@ -79,7 +79,7 @@ describe('photographed stop sign (D69)', () => {
   it('lists every route that picks up here, the way the sign prints it, and marks the rider\'s bus', () => {
     const ds = {
       routes: [{ id: 'r165', shortName: '165' }, { id: 'r163', shortName: '163' }, { id: 'r164', shortName: '164' }],
-      stops: [{ id: 'A', name: 'Main St' }, { id: 'B', name: 'Elm St' }, { id: 'P', name: 'Port Authority', terminal: 'PABT' }, { id: 'H', name: 'Hackensack Terminal' }],
+      stops: [{ id: 'A', name: 'Main St' }, { id: 'B', name: 'Elm St' }, { id: 'P', name: 'Port Authority', terminal: 'PABT' }, { id: 'H', name: 'HACKENSACK TERMINAL' }],
       patterns: [
         { id: 'p1', routeId: 'r165', stopIds: ['A', 'B', 'P'] },
         { id: 'p2', routeId: 'r163', stopIds: ['A', 'P'] },

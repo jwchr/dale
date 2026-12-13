@@ -187,7 +187,7 @@ export function StripMap({ ds, session, alightIndex, now, t, lang }: { ds: Datas
             const i = first + k;
             const s = stops[i] as { lat: number; lon: number };
             const passed = i <= progress.reachedIndex;
-            return { id: ids[i]!, city: stops[i]?.city, lat: s.lat, lon: s.lon, name: stopLabel(stops[i]?.name ?? ids[i] ?? '').town, current: i === currentIndex, state: i === alightIndex ? 'alight' : i === nextIndex && !atEnd ? 'next' : passed ? 'passed' : 'ahead' };
+            return { id: ids[i]!, city: stops[i]?.city, lat: s.lat, lon: s.lon, name: labelAt(i).town, current: i === currentIndex, state: i === alightIndex ? 'alight' : i === nextIndex && !atEnd ? 'next' : passed ? 'passed' : 'ahead' };
           });
           // The bus dot: the GPS fix itself when that is the evidence, otherwise a point on the line.
           const fix = progress.basis === 'bus_gps' ? bus : progress.basis === 'phone_gps' ? phone : undefined;

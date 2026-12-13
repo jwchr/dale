@@ -62,7 +62,7 @@ export function HomeConnection({ ds, t, lang, now, dep, toStopId, gps, onDetails
 
   // The street map reuses the waiting map's pieces: official GPS, or the same straight-line timetable estimate.
   const mapStops: MapStop[] = useMemo(() => stops.flatMap((s, i) => s?.lat !== undefined && s.lon !== undefined
-    ? [{ id: s.id, city: s.city, lat: s.lat, lon: s.lon, name: s.name, state: i === alight ? 'alight' as const : i === board ? 'next' as const : 'ahead' as const }] : []), [stops, alight, board]);
+    ? [{ id: s.id, city: s.city, lat: s.lat, lon: s.lon, name: displayStopName(s, t, s.id), state: i === alight ? 'alight' as const : i === board ? 'next' as const : 'ahead' as const }] : []), [stops, alight, board, t]);
   const busPoint = (() => {
     if (!located) return undefined;
     if (bus.kind === 'gps') return { lat: gps!.lat, lon: gps!.lon };
