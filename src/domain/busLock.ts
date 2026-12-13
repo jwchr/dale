@@ -45,10 +45,10 @@ export interface BusSession {
   /** Actual accepted GPS observations only. Unreported intervals remain gaps. */
   history: PositionRecord[];
   lastReceivedAt?: number;
-  /** A checked feed gap is separate from the age of the last actual vehicle report. */
   /** Known skipped stops remain a warning for this trip until it ends; never assume a detour was undone. */
   stopChanges?: { indices: number[]; observedAt: number };
-  officialFeed?: { state: 'ok' | 'missing' | 'ambiguous'; checkedAt: number };
+  /** A checked feed gap or a lost connection to Dale is separate from the last vehicle report. */
+  officialFeed?: { state: OfficialFeedState; checkedAt: number };
   /** Source and receipt time for the pending identity change, which is not accepted history. */
   pendingPosition?: PositionRecord;
   /** First supported destination event, retained through ride completion. */
@@ -59,6 +59,16 @@ export interface BusSession {
   /** Accepted official "stopped at" reports, one per bus and stop, kept apart from the 120-entry history so a long
    *  ride never forgets that the bus already passed a stop (Greptile review of #348). */
   stopCalls?: PositionRecord[];
+}
+
+type OfficialFeedState = 'ok' | 'missing' | 'ambiguous' | 'unreachable';
+export const isOfficialFeedGap = (state?: OfficialFeedState): boolean => state === 'missing' || state === 'ambiguous';
+
+function ageLock(lock: TripLock, now: number, state?: OfficialFeedState): TripLock {
+  const aged = reduceLock(lock, { type: 'tick', now });
+  if (aged.status !== 'tracked') return aged;
+  if (state === 'unreachable' && (lock.status === 'stale' || lock.status === 'vanished')) return lock;
+  return aged.last && isOfficialFeedGap(state) ? { ...aged, status: 'stale' } : aged;
 }
 
 /** A bounded in-memory history, not an archive or a promise of pre-lock coverage. */
@@ -99,7 +109,7 @@ export type BusSessionEvent =
   | { type: 'capacity'; level: CapacityLevel; now: number }
   | { type: 'observation'; obs: VehicleObservation; source: PositionSource; receivedAt: number }
   | { type: 'official_skips'; tripInstanceId: TripInstanceId; indices: number[]; observedAt: number; now: number }
-  | { type: 'feed_status'; tripInstanceId: TripInstanceId; state: 'ok' | 'missing' | 'ambiguous'; now: number }
+  | { type: 'feed_status'; tripInstanceId: TripInstanceId; state: OfficialFeedState; now: number }
   | { type: 'official_cancellation'; tripInstanceId: TripInstanceId; now: number };
 
 const finiteTime = (n: number): boolean => Number.isFinite(n) && n >= 0;
@@ -215,9 +225,7 @@ export function reduceBusSession(session: BusSession, event: BusSessionEvent): B
 
       const record: PositionRecord = { ...o, source: event.source, receivedAt: now };
       // Age the observation immediately. Fetching a ten-minute-old position now does not make it live.
-      let lock = reduceLock(session.lock, { type: 'observation', obs: o });
-      lock = reduceLock(lock, { type: 'tick', now });
-      if (session.officialFeed && session.officialFeed.state !== 'ok' && lock.last && lock.status === 'tracked') lock = { ...lock, status: 'stale' };
+      const lock = ageLock(reduceLock(session.lock, { type: 'observation', obs: o }), now, session.officialFeed?.state);
       const accepted = lock.last === o;
       const pending = lock.pending === o;
       return passedPhase({
@@ -235,14 +243,10 @@ export function reduceBusSession(session: BusSession, event: BusSessionEvent): B
     }
     case 'feed_status': {
       if (event.tripInstanceId !== session.departure.tripInstanceId) return session;
-      const next = { ...session, officialFeed: { state: event.state, checkedAt: now } };
-      const lock = reduceLock(session.lock, { type: 'tick', now });
-      next.lock = next.officialFeed.state !== 'ok' && lock.last && lock.status === 'tracked' ? { ...lock, status: 'stale' } : lock;
-      return next;
+      return { ...session, officialFeed: { state: event.state, checkedAt: now }, lock: ageLock(session.lock, now, event.state) };
     }
     case 'tick': {
-      let lock = reduceLock(session.lock, { type: 'tick', now });
-      if (session.officialFeed && session.officialFeed.state !== 'ok' && lock.last && lock.status === 'tracked') lock = { ...lock, status: 'stale' };
+      const lock = ageLock(session.lock, now, session.officialFeed?.state);
       return lock === session.lock ? session : { ...session, lock };
     }
     case 'official_cancellation': {
@@ -254,9 +258,7 @@ export function reduceBusSession(session: BusSession, event: BusSessionEvent): B
       // A replacement vehicle may be accepted on this trip. A different trip/date must be
       // selected explicitly as a NEW departure so its schedule and boarding stop cannot drift.
       if (session.lock.status !== 'needs_confirmation' || !pending || pending.tripInstanceId !== session.departure.tripInstanceId) return session;
-      let lock = reduceLock(session.lock, { type: 'confirm_pending' });
-      lock = reduceLock(lock, { type: 'tick', now });
-      if (session.officialFeed && session.officialFeed.state !== 'ok' && lock.last && lock.status === 'tracked') lock = { ...lock, status: 'stale' };
+      const lock = ageLock(reduceLock(session.lock, { type: 'confirm_pending' }), now, session.officialFeed?.state);
       const record = session.pendingPosition;
       return passedPhase({
         ...session, lock, pendingPosition: undefined,
@@ -265,9 +267,7 @@ export function reduceBusSession(session: BusSession, event: BusSessionEvent): B
       });
     }
     case 'reject_pending': {
-      let lock = reduceLock(session.lock, { type: 'reject_pending' });
-      lock = reduceLock(lock, { type: 'tick', now });
-      if (session.officialFeed && session.officialFeed.state !== 'ok' && lock.last && lock.status === 'tracked') lock = { ...lock, status: 'stale' };
+      const lock = ageLock(reduceLock(session.lock, { type: 'reject_pending' }), now, session.officialFeed?.state);
       // Keeping the original bus re-checks its accepted stop reports, as confirming does (Codex, #332).
       return passedPhase({ ...session, lock, pendingPosition: undefined });
     }

@@ -40,8 +40,37 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+it.each(['headers', 'body'])('uses the saved timetable after 3 seconds waiting for version %s', async phase => {
+  seed();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  let started!: (signal: AbortSignal) => void;
+  const waiting = new Promise<AbortSignal>(resolve => { started = resolve; });
+  fetchMock.mockImplementationOnce(async (_url, init) => {
+    const signal = init!.signal!;
+    const read = () => new Promise<never>((_, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      started(signal);
+    });
+    if (phase === 'headers') return read();
+    const response = new Response();
+    response.json = read;
+    return response;
+  });
+  const parent = new AbortController();
+  const result = loadLiveSchedule(api, parent.signal);
+  const versionSignal = await waiting;
+  await vi.advanceTimersByTimeAsync(2999);
+  expect(versionSignal.aborted).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(versionSignal.aborted).toBe(true);
+  expect(parent.signal.aborted).toBe(false);
+  expect(await result).toEqual({ ds: dataset, fromCache: true, savedAt });
+  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([versionUrl]);
 });
 
 it('downloads and saves the exact response text and its SHA-256 on first open', async () => {
@@ -63,7 +92,7 @@ it('reuses an equal version as freshly checked without fetching the schedule or 
   const { signal } = new AbortController();
 
   expect(await loadLiveSchedule(api, signal)).toEqual({ ds: dataset, checkedAt: now, savedAt });
-  expect(fetchMock.mock.calls).toEqual([[versionUrl, { signal, cache: 'no-store', credentials: 'omit', redirect: 'error' }]]);
+  expect(fetchMock.mock.calls).toEqual([[versionUrl, { signal: expect.any(AbortSignal), cache: 'no-store', credentials: 'omit', redirect: 'error' }]]);
   expect(cache.put).not.toHaveBeenCalled();
 });
 
@@ -149,9 +178,9 @@ it('uses the saved time and offline copy when the caller aborts the version chec
   seed();
   const controller = new AbortController();
   fetchMock.mockImplementationOnce(async (_url, init) => {
-    expect(init?.signal).toBe(controller.signal);
     controller.abort(new DOMException('Deadline', 'TimeoutError'));
-    throw controller.signal.reason;
+    init?.signal?.throwIfAborted();
+    return Response.json({ v: 1, version });
   });
 
   expect(await loadLiveSchedule(api, controller.signal)).toEqual({ ds: dataset, fromCache: true, savedAt });

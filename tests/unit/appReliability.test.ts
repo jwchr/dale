@@ -4,6 +4,13 @@ import { useLiveDepartures } from '../../src/ui/useLiveDepartures';
 import { Stats } from '../../src/ui/Stats';
 import { DataUsage } from '../../src/ui/DataUsage';
 import { CommuteChanges } from '../../src/ui/CommuteChanges';
+import { PabtBoard } from '../../src/ui/PabtBoard';
+import { useLiveBus } from '../../src/ui/useLiveBus';
+import { createBusSession } from '../../src/domain/busLock';
+import { departuresOn } from '../../src/domain/schedule';
+import { NyNow } from '../../src/ui/NyNow';
+import { loadNyLive, loadNyRoads } from '../../src/data/nyNow';
+import { NY_NOW, NY_ORIGIN, nyDataset, nyTrip, roadTime } from '../helpers/nyNow';
 import { strings } from '../../src/ui/i18n';
 import { departureEvidence, type DepartureRequest } from '../../src/domain/liveDepartures';
 import type { CommuteChange } from '../../src/domain/commuteChanges';
@@ -15,6 +22,11 @@ const hooks = vi.hoisted(() => ({
   effects: [] as (() => void)[],
   cleanups: new Map<number, () => void>(),
 }));
+vi.mock('../../src/data/nyNow', async importOriginal => ({
+  ...await importOriginal<typeof import('../../src/data/nyNow')>(),
+  loadNyLive: vi.fn(),
+  loadNyRoads: vi.fn(),
+}));
 vi.mock('react', async importOriginal => ({
   ...await importOriginal<typeof import('react')>(),
   useId: () => 'test-id',
@@ -24,15 +36,24 @@ vi.mock('react', async importOriginal => ({
   },
   useState: (initial: unknown) => {
     const i = hooks.index++;
-    if (!(i in hooks.slots)) hooks.slots[i] = initial;
+    if (!(i in hooks.slots)) hooks.slots[i] = typeof initial === 'function' ? initial() : initial;
     return [hooks.slots[i], (next: unknown) => {
       hooks.slots[i] = typeof next === 'function' ? next(hooks.slots[i]) : next;
     }];
   },
-  useEffect: (effect: () => (() => void) | undefined, deps: unknown[]) => {
+  useMemo: (factory: () => unknown, deps: unknown[]) => {
+    const i = hooks.index++;
+    const prev = hooks.slots[i] as { deps: unknown[]; value: unknown } | undefined;
+    if (prev && deps.every((dep, j) => Object.is(dep, prev.deps[j]))) return prev.value;
+    const value = factory();
+    hooks.slots[i] = { deps, value };
+    return value;
+  },
+  useLayoutEffect: (effect: () => void) => effect(),
+  useEffect: (effect: () => (() => void) | undefined, deps?: unknown[]) => {
     const i = hooks.index++;
     const prev = hooks.slots[i] as unknown[] | undefined;
-    if (prev && deps.every((dep, j) => Object.is(dep, prev[j]))) return;
+    if (prev && deps?.every((dep, j) => Object.is(dep, prev[j]))) return;
     hooks.slots[i] = deps;
     hooks.effects.push(() => {
       hooks.cleanups.get(i)?.();
@@ -78,14 +99,169 @@ beforeEach(() => {
   vi.stubGlobal('document', doc);
   vi.useFakeTimers();
 });
-afterEach(() => {
+function unmount() {
   for (const cleanup of hooks.cleanups.values()) cleanup();
   hooks.cleanups.clear();
+  hooks.slots = [];
+}
+afterEach(() => {
+  unmount();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
 const completed = () => vi.advanceTimersByTimeAsync(0);
+
+it.each(['network error', 'timeout'])('reports a Dale connection failure for a locked bus on %s', async failure => {
+  const dep = departuresOn(liveDataset, { stopId: '2', date: '20261104' })[0]!;
+  const session = createBusSession(dep, NOW - 1000);
+  const onEvent = vi.fn();
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockImplementation((_url, init) => failure === 'timeout'
+    ? new Promise((_, reject) => init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true }))
+    : Promise.reject(new TypeError('Network failure'))));
+  const read = () => render(() => useLiveBus(liveDataset, session, api, NOW, onEvent));
+  read();
+  await vi.advanceTimersByTimeAsync(failure === 'timeout' ? 12_000 : 0);
+  expect(onEvent).toHaveBeenCalledWith({ type: 'feed_status', state: 'unreachable', tripInstanceId: dep.tripInstanceId, now: NOW });
+  expect(read()?.state).toBe('unreachable');
+});
+
+it.each([
+  ['an unusable body', () => new Response(JSON.stringify({ v: 99 }), { status: 200 })],
+  ['invalid JSON', () => new Response('not json', { status: 200 })],
+  ['the Worker 503 feed-unavailable reply', () => new Response('Live feed unavailable', { status: 503 })],
+])('an answer from Dale with %s is an NJ Transit data gap, not a lost connection', async (_name, reply) => {
+  const dep = departuresOn(liveDataset, { stopId: '2', date: '20261104' })[0]!;
+  const session = createBusSession(dep, NOW - 1000);
+  const onEvent = vi.fn();
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockImplementation(async () => reply()));
+  const read = () => render(() => useLiveBus(liveDataset, session, api, NOW, onEvent));
+  read();
+  await completed();
+  expect(onEvent).toHaveBeenCalledWith({ type: 'feed_status', state: 'missing', tripInstanceId: dep.tripInstanceId, now: NOW });
+  expect(read()?.state).toBe('missing');
+});
+
+const boardNow = Date.UTC(2026, 11, 12, 22, 20);
+const savedRoutes = new Set(['165', '166']);
+const boardResponse = () => Response.json({ v: 1, stop: 'PABT', source: 'NJ Transit', ageSeconds: 120, rows: [
+  { route: '165T', header: '165T EXAMPLE WEST', sched: '12/12/2026 05:22 PM', gate: '301', status: 'in 5 mins' },
+  { route: '166', header: '166 EXAMPLE EAST', sched: '12/12/2026 05:23 PM', gate: '302', status: 'All Aboard' },
+  { route: '107', header: '107 EXAMPLE SOUTH', sched: '12/12/2026 05:24 PM', gate: '303', status: '' },
+] });
+function renderBoard(lang: 'en' | 'es' = 'en') {
+  return render(() => {
+    const view = PabtBoard({ api, myRoutes: savedRoutes, now: Date.now(), t: strings[lang], lang, onGuide: () => {} });
+    const children = elements(view);
+    const source = children.find(node => typeof node.type === 'function' && node.type.name === 'BoardSource');
+    const statuses = children.filter(node => typeof node.type === 'function' && node.type.name === 'RowStatus');
+    const show = (node: ReactElement<Record<string, unknown>>) =>
+      text((node.type as (props: Record<string, unknown>) => ReactNode)(node.props));
+    return { view: text(view), source: source ? show(source) : '', statuses: statuses.map(show) };
+  });
+}
+
+it.each(['network error', 'timeout', 'empty response'])('keeps the last board and its original timestamp through %s', async failure => {
+  vi.setSystemTime(boardNow);
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(boardResponse())
+    .mockImplementationOnce(() => failure === 'timeout' ? new Promise(() => {})
+      : failure === 'empty response' ? Promise.resolve(Response.json({})) : Promise.reject(new Error('Offline')))
+    .mockImplementation(async () => boardResponse());
+  vi.stubGlobal('fetch', fetch);
+  renderBoard();
+  await completed();
+  expect(renderBoard().view).toContain('EXAMPLE WEST');
+  await vi.advanceTimersByTimeAsync(30_000 + (failure === 'timeout' ? 12_000 : 0));
+  const retained = renderBoard();
+  expect(retained.view).toContain('EXAMPLE WEST');
+  expect(retained.view).not.toContain(strings.en.pabtBoard.unavailable);
+  expect(retained.source).toContain('2 min ago');
+  expect(retained.source).toContain(strings.en.gateLatencyNotice);
+  expect(retained.source).toContain("Couldn't refresh.");
+  expect(renderBoard('es').source).toContain('No se pudo actualizar.');
+  await vi.advanceTimersByTimeAsync(failure === 'timeout' ? 18_000 : 30_000);
+  expect(renderBoard().source).not.toContain("Couldn't refresh.");
+});
+
+it('shows unavailable on an initial board failure and recovers at the next refresh', async () => {
+  vi.setSystemTime(boardNow);
+  vi.stubGlobal('fetch', vi.fn().mockRejectedValueOnce(new Error('Offline')).mockResolvedValueOnce(boardResponse()));
+  renderBoard();
+  await completed();
+  expect(renderBoard().view).toContain(strings.en.pabtBoard.unavailable);
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(renderBoard().view).toContain('EXAMPLE WEST');
+});
+
+it('uses the unfiltered Worker endpoint to show all saved route families and their variants', async () => {
+  vi.setSystemTime(boardNow);
+  const fetch = vi.fn().mockResolvedValueOnce(boardResponse()).mockRejectedValue(new Error('Offline'));
+  vi.stubGlobal('fetch', fetch);
+  renderBoard();
+  await completed();
+  expect(String(fetch.mock.calls[0]![0])).toBe(api + '/v1/pabt-gates');
+  const initial = renderBoard();
+  expect(initial.view).toContain('EXAMPLE WEST');
+  expect(initial.view).toContain('EXAMPLE EAST');
+  expect(initial.view).not.toContain('EXAMPLE SOUTH');
+});
+
+it('converts the board countdown to a fixed Eastern time in both languages', async () => {
+  vi.setSystemTime(boardNow);
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(boardResponse()).mockRejectedValue(new Error('Offline')));
+  renderBoard();
+  await completed();
+  expect(renderBoard().statuses).toContain('Expected 5:23 PM');
+  expect(renderBoard('es').statuses).toContain('Se espera 5:23 p. m.');
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(renderBoard().statuses).toContain('Expected 5:23 PM');
+});
+
+it('shares a town download across NY Now openings and retries a failed first load', async () => {
+  const schedule = nyDataset();
+  delete schedule.stops[0]!.city;
+  vi.stubGlobal('navigator', {});
+  const json = vi.fn(async () => ({ towns: [{
+    geoid: '0000000001', name: 'Example Town', polygons: [[[[0, 0], [1, 0], [1, 1], [0, 0]]]],
+  }] }));
+  const fetch = vi.fn().mockRejectedValueOnce(new Error('Offline')).mockResolvedValue({ ok: true, json });
+  vi.stubGlobal('fetch', fetch);
+  const open = () => render(() => NyNow({ ds: schedule, t: strings.en, lang: 'en', now: NY_NOW, badge: () => null }));
+  open();
+  await completed();
+  unmount();
+  open();
+  unmount();
+  open();
+  await completed();
+  expect(fetch).toHaveBeenCalledTimes(2);
+  unmount();
+  open();
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(json).toHaveBeenCalledTimes(1);
+});
+
+it('restarts the NY Now live polling interval on return to the page', async () => {
+  const ds = nyDataset(2, [nyTrip('next', [5, 8, 50])]);
+  vi.stubGlobal('navigator', { geolocation: { getCurrentPosition: (found: (value: unknown) => void) =>
+    found({ coords: { latitude: NY_ORIGIN.lat, longitude: NY_ORIGIN.lon } }) } });
+  vi.mocked(loadNyRoads).mockResolvedValue({ state: 'complete', answer: { stops: [roadTime('stop-0')], askedAt: NY_NOW, source: 'FOSSGIS OSRM' } });
+  vi.mocked(loadNyLive).mockReset().mockResolvedValue({ answers: new Map(), failedTrips: new Set() });
+  const open = () => render(() => NyNow({ ds, t: strings.en, lang: 'en', api, now: NY_NOW, badge: () => null }));
+  open();
+  open();
+  await completed();
+  open();
+  expect(loadNyLive).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(29_000);
+  doc.change('hidden');
+  doc.change('visible');
+  expect(loadNyLive).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(29_999);
+  expect(loadNyLive).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(loadNyLive).toHaveBeenCalledTimes(3);
+});
 
 it('keeps only overlapping exact departures on an expanded board and uses the original evidence age', async () => {
   const first: DepartureRequest = { tripId: 'T1', serviceDate: '20261104', stopIndex: 1, toStopIndex: 2 };

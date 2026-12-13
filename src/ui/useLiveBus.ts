@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { parseLiveSnapshot, LIVE_MAX_AGE_MS, type LiveBusSnapshot } from '../domain/liveBus';
 import type { Dataset } from '../domain/types';
 import type { BusSession, BusSessionEvent } from '../domain/busLock';
-export type LiveRequestState = 'checking' | 'available' | 'missing' | 'ambiguous';
+export type LiveRequestState = 'checking' | 'available' | 'missing' | 'ambiguous' | 'unreachable';
 
 export function useLiveBus(ds: Dataset, session: BusSession | undefined, api: string | undefined, now: number, onEvent: (event: BusSessionEvent) => void) {
   const callback = useRef(onEvent), current = useRef(session), clock = useRef(now);
@@ -17,15 +17,21 @@ export function useLiveBus(ds: Dataset, session: BusSession | undefined, api: st
     setResult({ id, state: 'checking' });
     async function poll() {
       if (stopped || running || !isVisible()) return;
-      running = true; ctl = new AbortController();
-      const timeout = setTimeout(() => ctl?.abort(), 12_000);
+      running = true;
+      const request = ctl = new AbortController();
+      let timedOut = false, reached = false;
+      const timeout = setTimeout(() => { timedOut = true; request.abort(); }, 12_000);
       try {
         const url = new URL('/v1/live', api);
         url.searchParams.set('trip', trip); url.searchParams.set('date', date);
         if (current.current?.lock.vehicleId) url.searchParams.set('vehicle', current.current.lock.vehicleId);
-        const response = await fetch(url, { signal: ctl.signal, cache: 'no-store', credentials: 'omit', redirect: 'error' });
+        const response = await fetch(url, { signal: request.signal, cache: 'no-store', credentials: 'omit', redirect: 'error' });
+        // Dale answered: from here an error reply (such as the Worker's 503 "Live feed unavailable") or an unusable
+        // body is a data gap, not a lost connection (Codex review on #445).
+        reached = true;
         if (!response.ok) throw new Error('Live feed unavailable');
         const payload: unknown = await response.json(), renderedAt = clock.current;
+        request.signal.throwIfAborted();
         const snapshot = parseLiveSnapshot(payload, ds, trip, date, renderedAt);
         // The response can arrive between displayed clock ticks. After protocol validation,
         // use its receipt as the same conservative age bound as home departure evidence.
@@ -52,9 +58,10 @@ export function useLiveBus(ds: Dataset, session: BusSession | undefined, api: st
         }
         setResult({ id, state, snapshot });
       } catch {
-        if (!stopped && current.current?.id === id && isVisible()) {
-          callback.current({ type: 'feed_status', tripInstanceId: instance, state: 'missing', now: clock.current });
-          setResult({ id, state: 'missing' });
+        if (!stopped && current.current?.id === id && isVisible() && (!request.signal.aborted || timedOut)) {
+          const state = reached ? 'missing' : 'unreachable';
+          callback.current({ type: 'feed_status', tripInstanceId: instance, state, now: clock.current });
+          setResult({ id, state });
         }
       } finally {
         clearTimeout(timeout); running = false;

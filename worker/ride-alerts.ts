@@ -247,8 +247,10 @@ export function createRideRules(ds: Dataset) {
   }
   /** Stored form: positions older than the guide ever uses are dropped; check times are not stored, so an unchanged check writes nothing. */
   function saveSession(s: BusSession, now: number): string {
+    const feed = s.officialFeed?.state;
     const saved: SavedSession = { lock: s.lock, history: s.history.filter((h) => now - h.observedAt <= DEFAULT_TIMING.staleAfterMs),
-      ...(s.stopChanges ? { stopChanges: s.stopChanges } : {}), ...(s.pendingPosition ? { pendingPosition: s.pendingPosition } : {}), ...(s.officialFeed ? { feed: s.officialFeed.state } : {}) };
+      ...(s.stopChanges ? { stopChanges: s.stopChanges } : {}), ...(s.pendingPosition ? { pendingPosition: s.pendingPosition } : {}),
+      ...(feed && feed !== 'unreachable' ? { feed } : {}) };
     return JSON.stringify(saved);
   }
   /** The same snapshot-to-lock steps the app takes for each /v1/live answer (src/ui/useLiveBus.ts). */

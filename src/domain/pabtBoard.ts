@@ -97,9 +97,20 @@ export function parsePabtBoard(value: unknown): PabtBoardData | null {
   return { ageSeconds: board.ageSeconds, rows, truncated: board.truncated === true || board.rows.length > MAX_ROWS };
 }
 
-/** A row stays on the board from 5 minutes before now while it has not left: a late bus that is boarding, counting
- * down, or expected later stays even when its scheduled time is long past (Neon Dec12 c, P1). */
-export function stillUpcoming(row: PabtBoardRow, now: number): boolean {
-  const cutoff = now - 5 * 60_000, s = row.status;
-  return row.scheduledAt >= cutoff || s.kind === 'boarding' || s.kind === 'in' || (s.kind === 'at' && s.at >= cutoff);
+export function countdownTime(minutes: number, savedAt: number): number | undefined {
+  const at = savedAt + minutes * MINUTE_MS;
+  return Math.abs(at) <= 8.64e15 ? at : undefined;
+}
+
+/** Relative statuses describe the board when it was saved. An explicit clock still keeps a late bus visible.
+ * A bus scheduled within the last 5 minutes or later always stays. "Boarding" and "in N" rows stay while the board
+ * is under 10 minutes old (NJ Transit's countdowns round and lag), then only until their implied time is 5 minutes past. */
+export function stillUpcoming(row: PabtBoardRow, now: number, savedAt: number): boolean {
+  const cutoff = now - 5 * MINUTE_MS, status = row.status;
+  if (row.scheduledAt >= cutoff) return true;
+  if (status.kind === 'boarding' || status.kind === 'in') {
+    const at = status.kind === 'boarding' ? savedAt : countdownTime(status.minutes, savedAt);
+    return now - savedAt <= 10 * MINUTE_MS || (at !== undefined && at >= cutoff);
+  }
+  return row.scheduledAt >= cutoff || (status.kind === 'at' && status.at >= cutoff);
 }

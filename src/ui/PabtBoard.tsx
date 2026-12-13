@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { loadPabtBoard } from '../data/pabtBoard';
-import { PABT_TIME_ZONE, stillUpcoming, type PabtBoardData, type PabtBoardRow } from '../domain/pabtBoard';
+import { PABT_TIME_ZONE, countdownTime, stillUpcoming, type PabtBoardData, type PabtBoardRow } from '../domain/pabtBoard';
 import { routeNumber } from '../domain/routeDisplay';
 import { formatTime12, localYmd } from '../domain/time';
 import { GateGuide } from './GateGuide';
@@ -16,13 +16,16 @@ const isVisible = () => document.visibilityState !== 'hidden';
 type ReceivedBoard = PabtBoardData & { receivedAt: number; receivedWall: number };
 
 function usePabtBoard(api: string | undefined) {
-  const [result, setResult] = useState<{ api: string; board: ReceivedBoard | null }>();
+  const [result, setResult] = useState<{ api: string; board: ReceivedBoard | null; refreshFailed: boolean }>();
   useEffect(() => {
     if (!api) return;
     const source = api;
     let active: AbortController | undefined;
     let interval: ReturnType<typeof setInterval>;
     let timeout: ReturnType<typeof setTimeout>;
+    const failed = () => setResult(previous => ({
+      api: source, board: previous?.api === source ? previous.board : null, refreshFailed: true,
+    }));
     async function poll() {
       if (active || !isVisible()) return;
       const request = new AbortController();
@@ -31,14 +34,16 @@ function usePabtBoard(api: string | undefined) {
         if (active !== request || !isVisible()) return;
         active = undefined;
         request.abort();
-        setResult({ api: source, board: null });
+        failed();
       }, REQUEST_TIMEOUT_MS);
       timeout = deadline;
       try {
         const board = await loadPabtBoard(source, request.signal);
-        if (active === request && isVisible()) setResult({ api: source, board: board && { ...board, receivedAt: performance.now(), receivedWall: Date.now() } });
+        if (active !== request || !isVisible()) return;
+        if (board) setResult({ api: source, board: { ...board, receivedAt: performance.now(), receivedWall: Date.now() }, refreshFailed: false });
+        else failed();
       } catch {
-        if (active === request && isVisible()) setResult({ api: source, board: null });
+        if (active === request && isVisible()) failed();
       } finally {
         clearTimeout(deadline);
         if (active === request) active = undefined;
@@ -60,11 +65,11 @@ function usePabtBoard(api: string | undefined) {
     syncVisibility();
     return () => { halt(); document.removeEventListener('visibilitychange', syncVisibility); };
   }, [api]);
-  if (!api) return null;
-  return result?.api === api ? result.board : undefined;
+  if (!api) return { board: null, refreshFailed: false };
+  return result?.api === api ? result : { board: undefined, refreshFailed: false };
 }
 
-function BoardSource({ board, t }: { board: ReceivedBoard; t: Strings }) {
+function BoardSource({ board, refreshFailed, t }: { board: ReceivedBoard; refreshFailed: boolean; t: Strings }) {
   const [tick, setTick] = useState(() => performance.now());
   const { ageSeconds, receivedAt, receivedWall } = board;
   const elapsed = (now: number) => Math.max(0, now - receivedAt, Date.now() - receivedWall);
@@ -90,6 +95,7 @@ function BoardSource({ board, t }: { board: ReceivedBoard; t: Strings }) {
   const label = t.gateReceiptAge(age * 1000);
   return <>
     <p className="muted pabt-source">{t.pabtBoard.source(label)}{age >= 60 && <> · {t.gateLatencyNotice}</>}</p>
+    {refreshFailed && <p className="muted pabt-source">{t.pabtBoard.refreshFailed(label)}</p>}
     {age > STALE_SECONDS && <p className="warn pabt-warning">{t.pabtBoard.stale(label)}</p>}
     {board.truncated && <p className="muted pabt-source">{t.pabtBoard.partial}</p>}
   </>;
@@ -100,11 +106,14 @@ function boardTime(at: number, lang: Lang): string {
   return lang === 'es' ? time.replace(/([ap])\.\s*m\./, '$1. m.') : time;
 }
 
-function RowStatus({ row, t, lang }: { row: PabtBoardRow; t: Strings; lang: Lang }) {
+function RowStatus({ row, savedAt, t, lang }: { row: PabtBoardRow; savedAt: number; t: Strings; lang: Lang }) {
   const b = t.pabtBoard, status = row.status;
   switch (status.kind) {
     case 'boarding': return <span className="ontime ontime-on-time">{b.boarding}</span>;
-    case 'in': return <span>{b.leavesIn(status.minutes)}</span>;
+    case 'in': {
+      const at = countdownTime(status.minutes, savedAt);
+      return at === undefined ? null : <span>{b.expected(boardTime(at, lang))}</span>;
+    }
     case 'at': return status.at === Math.floor(row.scheduledAt / 60_000) * 60_000
       ? <span>{t.onTime.label}</span>
       : <span className="ontime ontime-late">{b.expected(boardTime(status.at, lang))}</span>;
@@ -119,14 +128,15 @@ export function PabtBoard({ api, myRoutes, now, t, lang, onGuide }: {
   const titleId = useId();
   const title = useRef<HTMLHeadingElement>(null);
   useEffect(() => { title.current?.focus(); }, []);
-  const board = usePabtBoard(api);
+  const { board, refreshFailed } = usePabtBoard(api);
   const [scope, setScope] = useState<'mine' | 'all'>();
   const myBuses = scope === undefined ? myRoutes.size > 0 : scope === 'mine';
   const [search, setSearch] = useState('');
   const [limit, setLimit] = useState(PAGE_SIZE);
   const nextRow = useRef<number | undefined>(undefined);
   const query = search.trim().toLowerCase();
-  const upcoming = board?.rows.filter(row => stillUpcoming(row, now)) ?? [];
+  const savedAt = board ? board.receivedWall - board.ageSeconds * 1000 : 0;
+  const upcoming = board?.rows.filter(row => stillUpcoming(row, now, savedAt)) ?? [];
   const matches = upcoming.filter(row => (!myBuses || myRoutes.has(routeNumber(row.route.toUpperCase())))
     && (!query || `${row.route} ${row.destination}`.toLowerCase().includes(query)));
   const today = localYmd(now, PABT_TIME_ZONE);
@@ -137,7 +147,7 @@ export function PabtBoard({ api, myRoutes, now, t, lang, onGuide }: {
   return <>
     <section className="card dash-panel pabt-board" aria-labelledby={titleId}>
       <h1 ref={title} id={titleId} tabIndex={-1} className="dash-title">{b.title}</h1>
-      {board && <BoardSource board={board} t={t} />}
+      {board && <BoardSource board={board} refreshFailed={refreshFailed} t={t} />}
       <div className="pabt-filters" role="group" aria-label={b.filter}>
         <button type="button" className="chip" aria-pressed={myBuses}
           onClick={() => { setScope('mine'); setLimit(PAGE_SIZE); }}>{b.mine}</button>
@@ -167,7 +177,7 @@ export function PabtBoard({ api, myRoutes, now, t, lang, onGuide }: {
               <time dateTime={new Date(row.scheduledAt).toISOString()}>{boardTime(row.scheduledAt, lang)}</time>
               {localYmd(row.scheduledAt, PABT_TIME_ZONE) !== today && <> · {date.format(row.scheduledAt)}</>}
             </div>
-            <div className="pabt-status"><RowStatus row={row} t={t} lang={lang} /></div>
+            <div className="pabt-status"><RowStatus row={row} savedAt={savedAt} t={t} lang={lang} /></div>
           </div>
           <span className={row.gate ? 'pabt-gate' : 'pabt-gate-unknown muted'}>{row.gate ? b.gate(row.gate) : b.gateUnknown}</span>
         </li>)}

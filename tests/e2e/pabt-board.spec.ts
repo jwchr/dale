@@ -69,9 +69,10 @@ test('Port Authority departures in English and Spanish', async ({ page }) => {
   for (const lang of ['en', 'es'] as const) await test.step(lang, async () => {
     const t = strings[lang], b = t.pabtBoard;
     const expected = lang === 'en'
-      ? { source: 'NJ Transit board · 1 min ago · may not be real time', delayed: 'Expected 5:40 PM', time: '5:15 PM', gate: 'Gate 307', boarding: 'Boarding now', in: 'Leaves in 13 min', onTime: 'On time', unknown: 'Gate not posted' }
-      : { source: 'Tablero de NJ Transit · hace 1 min · puede no ser en tiempo real', delayed: 'Se espera 5:40 p. m.', time: '5:15 p. m.', gate: 'Puerta 307', boarding: 'Abordando ahora', in: 'Sale en 13 min', onTime: 'A tiempo', unknown: 'Puerta aún no publicada' };
+      ? { source: 'NJ Transit board · 1 min ago · may not be real time', delayed: 'Expected 5:40 PM', time: '5:15 PM', gate: 'Gate 307', boarding: 'Boarding now', in: 'Expected 5:32 PM', onTime: 'On time', unknown: 'Gate not posted' }
+      : { source: 'Tablero de NJ Transit · hace 1 min · puede no ser en tiempo real', delayed: 'Se espera 5:40 p. m.', time: '5:15 p. m.', gate: 'Puerta 307', boarding: 'Abordando ahora', in: 'Se espera 5:32 p. m.', onTime: 'A tiempo', unknown: 'Puerta aún no publicada' };
     state.mode = 'fresh';
+    await page.clock.setSystemTime(NOW);
     const before = state.calls;
     await page.goto(`/?live=1&now=2026-12-12T17:20&boardLang=${lang}`);
     const gatesTab = page.getByRole('button', { name: t.dash.tabs.gates, exact: true });
@@ -157,9 +158,9 @@ test('Port Authority departures in English and Spanish', async ({ page }) => {
     state.mode = 'pending';
     await page.clock.runFor(29_000);
     await expect.poll(() => !!state.release).toBe(true);
-    // The 12-second request deadline gives up on a hung board and says so (Neon Dec12 c P3).
+    // The 12-second deadline gives up on the request and keeps the prior board.
     await page.clock.runFor(12_000);
-    await expect(board.getByRole('status')).toHaveText(b.unavailable);
+    await expect(board.getByText(b.refreshFailed(t.gateReceiptAge(222_000)), { exact: true })).toBeVisible();
     state.release?.();
     delete state.release;
     // A fresh hung request, then hiding the tab cancels it in flight (Neon Dec12 d P3: test both paths).
@@ -171,18 +172,17 @@ test('Port Authority departures in English and Spanish', async ({ page }) => {
     expect(state.calls).toBe(hidden);
     state.mode = 'failed';
     await visibility(page, 'visible');
-    await expect(board.getByRole('status')).toHaveText(b.unavailable);
+    await expect(board.getByText(b.refreshFailed(t.gateReceiptAge(300_000)), { exact: true })).toBeVisible();
     expect(state.calls).toBe(hidden + 1);
     state.release?.();
     delete state.release;
-    await expect(items).toHaveCount(0);
-    await expect(board.locator('.pabt-source')).toHaveCount(0);
+    await expect(items).toHaveCount(4);
 
     state.mode = 'empty';
     await page.clock.runFor(30_000);
     await expect.poll(() => state.calls).toBe(hidden + 2);
-    await expect(board.getByRole('status')).toHaveText(b.unavailable);
-    await expect(items).toHaveCount(0);
+    await expect(board.getByText(b.refreshFailed(t.gateReceiptAge(330_000)), { exact: true })).toBeVisible();
+    await expect(items).toHaveCount(4);
     await page.getByRole('button', { name: t.dash.tabs.household, exact: true }).click();
     const away = state.calls;
     await page.clock.runFor(31_000);

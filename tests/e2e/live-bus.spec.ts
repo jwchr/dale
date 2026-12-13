@@ -6,7 +6,8 @@ import { LIVE_SOURCE, type LiveBusSnapshot } from '../../src/domain/liveBus';
 
 const API = 'https://dale-live.test.workers.dev';
 const oldFavorite = { id: 'old', label: 'My printed commute', fromStopId: 'N10', toStopId: 'N20', routeIds: ['165T'] };
-async function setup(page: Page, response: () => LiveBusSnapshot | null | Promise<LiveBusSnapshot | null>, lang = 'en', wallTime = NOW, pinned = false) {
+/** `null`: NJ Transit has no report for this bus (Dale answers, no GPS). `'offline'`: Dale cannot be reached. */
+async function setup(page: Page, response: () => LiveBusSnapshot | null | 'offline' | Promise<LiveBusSnapshot | null | 'offline'>, lang = 'en', wallTime = NOW, pinned = false) {
   await page.clock.install({ time: wallTime });
   await page.addInitScript(({ favorite, lang }) => {
     localStorage.setItem('arriba.favorites.v1', JSON.stringify([favorite]));
@@ -27,8 +28,9 @@ async function setup(page: Page, response: () => LiveBusSnapshot | null | Promis
   });
   await page.route(API + '/v1/live?**', async (route) => {
     const body = await response();
-    if (body) await route.fulfill({ json: body, headers: { 'access-control-allow-origin': '*' } });
-    else await route.abort('failed');
+    if (body === 'offline') return route.abort('failed');
+    const json = body ?? packet(await page.evaluate(() => Date.now()), { observations: [], predictions: [] });
+    await route.fulfill({ json, headers: { 'access-control-allow-origin': '*' } });
   });
   await page.goto(pinned ? '/?live=1&now=2026-11-04T07:20' : '/?live=1');
   await page.getByRole('button', { name: /7:20/ }).first().click();
@@ -143,7 +145,8 @@ test('live schedule is available offline without turning a saved position into l
   await page.reload();
   await expect(page.getByText(/Showing the schedule saved/)).toBeVisible();
   await page.getByRole('button', { name: 'Resume', exact: true }).click();
-  await expect(page.getByTestId('live-bus-status')).toContainText('NJ Transit GPS data unavailable — schedule estimates only.');
+  // Offline: Dale cannot be reached, which is not blamed on NJ Transit.
+  await expect(page.getByTestId('live-bus-status')).toContainText("Can't reach Dale right now.");
   expect((await saved(page)).session.lock.vehicleId).toBe('bus-A');
 });
 

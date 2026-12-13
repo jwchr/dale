@@ -44,7 +44,8 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
   const snapshot = lockedLive?.snapshot;
   const lockBatch = useMemo(() => snapshot && departureBatchFromLock(ds, request, snapshot, lockedVehicleId),
     [ds, request, snapshot, lockedVehicleId]);
-  const lockState = lockBatch ? 'available' : api && lockedLive?.state === 'checking' ? 'checking' : 'unavailable';
+  const lockState = lockBatch ? 'available' : lockedLive?.state === 'unreachable' ? 'unreachable'
+    : api && lockedLive?.state === 'checking' ? 'checking' : 'unavailable';
   const live = locked && unlockedLive ? { state: lockState, batch: lockBatch } : unlockedLive;
   const batch = live?.batch;
   const item = batch?.items.find(i => departureKey(i.query) === departureKey(request));
@@ -109,6 +110,7 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
   const scheduled = s.scheduledAt(`${day}${dep.estimated ? '~' : ''}${clock(dep.departs)}`);
   if (!live) { big = scheduled; sub = s.noLive; gpsLine = s.noLiveHelp; }
   else if (live.state === 'checking') { big = scheduled; sub = s.checking; }
+  else if (live.state === 'unreachable') { big = scheduled; }
   else if (live.state === 'unavailable') { big = scheduled; sub = s.unavailable; }
   else if (evidence?.kind === 'cancelled') { big = scheduled; sub = s.cancelled; }
   else if (evidence?.kind === 'boarding-skipped') { big = scheduled; sub = s.skipped; }
