@@ -4,8 +4,8 @@ import { pathToFileURL } from 'node:url';
 const severities = ['ERROR', 'WARNING', 'INFO'];
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 
-// v8.0.1 serializes notices as code, severity, totalNotices, sampleNotices:
-// https://github.com/MobilityData/gtfs-validator/blob/v8.0.1/core/src/main/java/org/mobilitydata/gtfsvalidator/model/NoticeReport.java
+// v9.0.1 serializes notices as code, severity, totalNotices, sampleNotices:
+// https://github.com/MobilityData/gtfs-validator/blob/v9.0.1/core/src/main/java/org/mobilitydata/gtfsvalidator/model/NoticeReport.java
 // Version and feed identity come from the workflow's pinned jar and downloaded ZIP.
 export function renderSummary(report, { validatorVersion, feedSha256, feedBytes }) {
   if (!isObject(report) || !Array.isArray(report.notices)) {

@@ -208,3 +208,11 @@ Known Worker behavior if the new context is refused (capacity or write budget): 
 ## Daily schedule ZIPs
 
 `.github/workflows/static-archive.yml` runs `scripts/archive-static-gtfs.mjs` once a day (09:17 UTC) and saves each schedule ZIP privately in `dale-history` whenever its bytes change: `raw/v1/<UTC date>/<feed>/<epochMs>-<SHA256>.zip` with a `.manifest.json`, and the last version in `raw/v1/static-index/<feed>.json`. An unchanged ZIP only refreshes `lastCheckedAt`. Two come from NJ Transit's API with its account (`static-bus-gtfs`, `static-rail-gtfs`). D84 adds the 18 free public ZIPs NJ Transit's developer portal lists, fetched with a plain GET and no account (read from the portal Nov 26, 2026): 14 partner and county carriers (`static-partner-<name>`), NJ Transit's public bus and rail ZIPs (`static-njt-public-bus-gtfs`, `static-njt-public-rail-gtfs`), Coach USA and Seastreak. Redirects are followed by hand, at most 3, only over HTTPS to NJ Transit, Coach USA or Seastreak hosts. Each ZIP has a byte cap and a 2-minute limit, an error page is never saved, and one failing source never stops the others; the run's log lists each feed's fixed result code.
+
+## Feed quirks
+
+What NJ Transit's feeds were seen to do (small samples from Nov 26 to Dec 1, 2026, including 19 saved rail files on Nov 30; recheck before relying on any of it):
+
+- BUSDV2's HBLR and NLR vehicle modes answer with the bus list, so no Hudson-Bergen or Newark light rail car location has been saved from it. River Line cars came in the bus list, except one evening (Nov 30) when BUSDV2 had none while GTFS-RT still showed one car. NJ Transit's rail GTFS-RT carries no Hudson-Bergen or Newark car. No primary source of those light rail car locations is known. `/v1/collection` `busDvCoverage` marks each light rail mode `same-as-bus`, `none`, or `ok` if it ever returns light rail cars.
+- BUSDV2 has sent some vehicles more than once in one answer (about five times each since Nov 30), and lists 8 to 13% fewer vehicles than bus GTFS-RT at the same moment. No repeats were seen in bus GTFS-RT in those samples. `busDvCoverage` counts each vehicle once.
+- BUSDV2's `VehicleDistanceMiles` is in feet, not miles; `busDvCoverage.maxMiles` converts it.

@@ -18,7 +18,7 @@ import { UsualRange } from './UsualRange';
 import { versionPill } from './versionPill';
 import { ARRIVAL_KEY, observedDestinationArrival, readLastArrival, saveLastArrival } from '../domain/destinationArrival';
 import { ArrivalResult } from './DestinationArrival';
-import { lazy, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import { lazy, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { demoDataset, demoUsualGates } from '../data/demo';
 import { parseDataset } from '../domain/dataset';
 import { checkDirection, destinationsFrom, hasStopLocations, searchStops } from '../domain/direction';
@@ -356,6 +356,34 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
   // A short history: Back returns to the screen the rider came from; going home starts over.
   const [stack, setStack] = useState<Screen[]>([{ name: 'home' }]);
   const screen = stack[stack.length - 1]!;
+  // A newly opened screen starts at its top, and Back returns to where the rider was on the earlier screen.
+  // Until Dec 13, 2026 a new screen kept the old screen's scroll position, so it could open halfway down.
+  const scrollMemory = useRef(new WeakMap<Screen, number>());
+  const shownStack = useRef(stack);
+  useEffect(() => {
+    const remember = () => { const top = shownStack.current[shownStack.current.length - 1]; if (top) scrollMemory.current.set(top, window.scrollY); };
+    window.addEventListener('scroll', remember, { passive: true });
+    // Dale's screens share one address, so the browser's own scroll restoring on Back would fight this.
+    // When the rider leaves Dale for another site the browser takes over again, so its Back still lands where they were.
+    const manual = () => { if ('scrollRestoration' in history) history.scrollRestoration = 'manual'; };
+    const auto = () => { if ('scrollRestoration' in history) history.scrollRestoration = 'auto'; };
+    manual();
+    window.addEventListener('pagehide', auto);
+    window.addEventListener('pageshow', manual);
+    return () => { window.removeEventListener('scroll', remember); window.removeEventListener('pagehide', auto); window.removeEventListener('pageshow', manual); };
+  }, []);
+  useLayoutEffect(() => {
+    const before = shownStack.current;
+    shownStack.current = stack;
+    if (before[before.length - 1] === screen) return;
+    // The same screen with a new choice (the timetable's day) keeps its place; a different screen in its place
+    // (unlocking turns the lock back into the departure) starts at the top like any new screen.
+    const was = before[before.length - 1];
+    if (was?.name === screen.name && before.length === stack.length && before.length > 1 && before.slice(0, -1).every((s, i) => s === stack[i])) { scrollMemory.current.set(screen, window.scrollY); return; }
+    window.scrollTo(0, before.includes(screen) ? scrollMemory.current.get(screen) ?? 0 : 0);
+    // The button that opened the screen is gone; without this, keyboard and screen reader focus would restart at the page top.
+    if (!before.includes(screen) && document.activeElement === document.body) document.querySelector<HTMLElement>('.app header [data-back]')?.focus({ preventScroll: true });
+  }, [stack, screen]);
   const justLeftFocus = useRef<{ screen: Screen; index: number } | undefined>(undefined);
   useEffect(() => {
     const target = justLeftFocus.current;
@@ -373,14 +401,19 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
       ?? endpoint?.querySelector<HTMLButtonElement>('.city-control'))?.focus();
     pickerFocus.current = undefined;
   }, [screen.name]);
-  const setScreen = (s: Screen) => setStack((st) => {
+  const setScreen = (s: Screen) => {
+    // Note the place now: the last scroll event may not have arrived before a quick tap.
+    scrollMemory.current.set(screen, window.scrollY);
+    setStack((st) => pushScreen(st, s));
+  };
+  const pushScreen = (st: Screen[], s: Screen): Screen[] => {
     if (s.name === 'home') return [s];
     const top = st[st.length - 1]!;
     // Tapping Settings (or search, or the guide) again while already there does not stack copies.
     if (top.name === s.name && ['settings', 'about', 'search', 'guide', 'penn', 'schedules', 'gates'].includes(s.name)) return st;
     // Keep the history short, but never drop home at the bottom: Back must always lead home.
     return st.length >= 20 ? [st[0]!, ...st.slice(2), s] : [...st, s];
-  });
+  };
   const back = () => setStack((st) => (st.length > 1 ? st.slice(0, -1) : st));
   // The bottom tab bar (#101): one navigation for every style. A tab opens its screen like the old buttons did,
   // so Back still returns to the screen the rider came from (Dashboard always starts over at home).
@@ -557,7 +590,7 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
     <BilingualButtons enabled={settings.bilingualButtons} lang={settings.lang}><div className={`app${settings.bilingualButtons ? ' bilingual-buttons' : ''}`}>
       <SkinBackdrop skin={settings.skin} />
       <AppHeader rail={screen.name === 'penn'}>
-        {screen.name !== 'home' && screen.name !== 'penn' && <button className="icon-btn" onClick={back} aria-label={t.back}>‹</button>}
+        {screen.name !== 'home' && screen.name !== 'penn' && <button className="icon-btn" data-back onClick={back} aria-label={t.back}>‹</button>}
         {/* #113: the Dale wordmark stays visible on every screen, beside Back where there is one. */}
         <span className="wordmark" role="img" aria-label="Dale!">DALE<span className="bang" aria-hidden="true">!</span></span>
         {/* Owner request 2026-11-11: the slogan fills the space beside the wordmark; the build stamp stays up top, small. */}
@@ -1242,7 +1275,8 @@ function RoutesStop({ ctx, fav, reversed, count, onReverse, onChangeStop, onDepa
   const evidencePrefix = useId();
   // The saved stop's card takes focus when the tab opens, so a phone does not scroll past it to the stop search.
   const title = useRef<HTMLHeadingElement>(null);
-  useEffect(() => { title.current?.focus(); }, []);
+  // Coming back to this tab with Back keeps the rider's place instead of jumping to the card.
+  useEffect(() => { title.current?.focus({ preventScroll: window.scrollY > 0 }); }, []);
   // Same two buttons as the Dashboard: which way the saved trip runs (#101 mock-up 01).
   const endOf = (rv: boolean) => ds.stops.find(s => s.id === (legFor(ds, fav, rv)?.toStopId ?? (rv ? fav.fromStopId : fav.toStopId)));
   const outEnd = endOf(false), backEnd = endOf(true);
@@ -1489,7 +1523,8 @@ function Search({ ctx, onSave, nearMe }: { ctx: Ctx; onSave: (f: Favorite) => vo
   const terminal = groups.terminal[0]?.terminal;
   const terminalHeading = isNyTerminal(terminal) && groups.terminal.every(s => s.terminal === terminal)
     ? nyTerminalName(terminal, t) : t.commuteNewYork;
-  const saveButton = () => <button type="submit" className="primary save-trip">{t.selection.save}</button>;
+  // The bar behind the pinned button covers the list scrolling under it, so no row shows half-hidden beside the button.
+  const saveButton = () => <div className="save-bar"><button type="submit" className="primary save-trip">{t.selection.save}</button></div>;
   return <>{search}<form className="trip-selection" onSubmit={e => {
     e.preventDefault();
     if (!dest || !check?.ok) { setSaveError(true); destinationHeading.current?.focus(); return; }

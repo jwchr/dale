@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { gzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import bindings from 'gtfs-realtime-bindings';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Dataset } from '../../src/domain/types';
@@ -391,8 +391,23 @@ function runningCollector(ds: Dataset, r2: ReturnType<typeof fakeR2>, start: num
   return { ...h, calls, health, alarm, alarmTimes, slow: (ms: number) => { duration = ms; } };
 }
 
+// Node runs DecompressionStream on a helper thread, so this thread's CPU clock would leave archive
+// decompression out; Cloudflare runs it inside the request and counts it. Decompress on this thread
+// here so the CPU budget below includes it (Codex review of #456).
+let inlineGunzips = 0;
+class InlineGunzip extends TransformStream<Uint8Array, Uint8Array> {
+  constructor() {
+    const parts: Uint8Array[] = [];
+    super({ transform: (chunk) => { parts.push(chunk); },
+      flush: (out) => { inlineGunzips++; out.enqueue(new Uint8Array(gunzipSync(Buffer.concat(parts)))); } });
+  }
+}
+
 describe('Transit Trouble measured on the existing alarm', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
   it('7: replays a full 25-hour day alongside collection within measured limits and with unchanged alarm/request traces', async () => {
+    vi.stubGlobal('DecompressionStream', InlineGunzip);
+    inlineGunzips = 0;
     const date = '20271107', { start, end } = dayWindow(date);
     const ds = fixture(), r2 = fakeR2(), ctx = r2.context(ds);
     // Distinct 01:30 instants, a valid stopped observation, and duplicate census entities.
@@ -413,11 +428,14 @@ describe('Transit Trouble measured on the existing alarm', () => {
     // Peak memory during a replay step, sampled at every archive read: JavaScript heap plus external
     // (ArrayBuffer) memory, so decompressed archive bodies count (CodeRabbit on #380).
     const memory = () => { const m = process.memoryUsage(); return m.heapUsed + m.external; };
+    // CPU of this JavaScript thread only, like the Worker's own CPU limit. process.cpuUsage() also counts
+    // Node's garbage-collector and I/O helper threads, which tipped a busy CI runner to 100.04 ms (Dec 13).
+    const threadCpu = (since?: NodeJS.CpuUsage) => process.threadCpuUsage(since);
     r2.onGet(() => { if (stepStart !== undefined) stepHeap = Math.max(stepHeap, memory() - startHeap); });
     r2.onList(() => {
       expect(enabled.alarmAt()).not.toBeNull();
       stepStart = performance.now();
-      startCpu = process.cpuUsage();
+      startCpu = threadCpu();
       startHeap = memory();
       stepBaseline = { ...enabled.usage };
       pendingVisible = true;
@@ -425,14 +443,14 @@ describe('Transit Trouble measured on the existing alarm', () => {
     for (let alarms = 0; alarms < 240 && !summary(enabled); alarms++) {
       await before.alarm();
       stepStart = undefined;
-      const wall = performance.now(), cpu = process.cpuUsage(), heap = process.memoryUsage().heapUsed;
+      const wall = performance.now(), cpu = threadCpu(), heap = process.memoryUsage().heapUsed;
       await enabled.alarm();
       workerMs = Math.max(workerMs, performance.now() - wall);
-      const elapsed = process.cpuUsage(cpu);
+      const elapsed = threadCpu(cpu);
       cpuMs = Math.max(cpuMs, (elapsed.user + elapsed.system) / 1000);
       heapGrowth = Math.max(heapGrowth, process.memoryUsage().heapUsed - heap);
       if (stepStart !== undefined && stepBaseline && startCpu) {
-        const used = process.cpuUsage(startCpu);
+        const used = threadCpu(startCpu);
         stepCpu = Math.max(stepCpu, (used.user + used.system) / 1000);
         stepWall = Math.max(stepWall, performance.now() - stepStart);
         stepHeap = Math.max(stepHeap, memory() - startHeap);
@@ -468,6 +486,7 @@ describe('Transit Trouble measured on the existing alarm', () => {
     expect(cpuMs).toBeLessThan(TROUBLE_LIMITS.cpuMs);
     expect(stepWall).toBeLessThan(TROUBLE_LIMITS.wallMs);
     expect(stepCpu).toBeLessThan(TROUBLE_LIMITS.cpuMs);
+    expect(inlineGunzips).toBeGreaterThan(0);
     expect(stepHeap).toBeLessThan(TROUBLE_LIMITS.scratch);
     // Local SQL calls and rows returned are measured. Physical scans and allocator behavior on Cloudflare need live qualification.
     const addedCalls = enabled.usage.sqlCalls - before.usage.sqlCalls;

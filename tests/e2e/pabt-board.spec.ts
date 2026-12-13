@@ -16,8 +16,9 @@ const rows = [
   row('165 NOT IN WINDOW', '05:14:59', '', '101'),
   row('165 WESTWOOD', '05:15:00', 'All Aboard', '307'),
   row('165 HACKENSACK', '05:20:00', 'in 13 mins', 'EMPTY'),
-  row('165 RIDGEWOOD', '05:28:00', '05:28 PM', '311'),
-  row('IRVINGTON S ORANGE VIA IVY HILL', '05:30:00', 'Awaiting update', '', '107'),
+  // NJ Transit writes gate and door as "311_2".
+  row('165 RIDGEWOOD', '05:28:00', '05:28 PM', '311_2'),
+  row('IRVINGTON S ORANGE VIA IVY HILL', '05:30:00', 'Awaiting update', '..', '107'),
   ...Array.from({ length: 41 }, (_, i) => row(
     i === 40 ? '107 NEWARK EXTRA' : '107 NEWARK', `${i < 30 ? '05' : '06'}:${String((30 + i) % 60).padStart(2, '0')}:00`, '', '306', '107',
   )),
@@ -93,6 +94,8 @@ test('Port Authority departures in English and Spanish', async ({ page }) => {
     await expect(items.locator('.pabt-destination > strong:last-child')).toHaveText(['WESTWOOD', 'HACKENSACK', 'MONTCLAIR', 'RIDGEWOOD']);
     await expect(items.first().locator('time')).toHaveText(expected.time);
     await expect(items.first()).toContainText(expected.gate);
+    await expect(items.nth(3).locator('.pabt-gate')).toHaveText(lang === 'en' ? 'Gate 311 Door 2' : 'Puerta 311 Acceso 2');
+    await expect(board).not.toContainText('311_2');
     await expect(items.first().locator('.ontime-on-time')).toHaveText(expected.boarding);
     await expect(items.nth(1)).toContainText(expected.in);
     await expect(items.nth(1)).toContainText(expected.unknown);
@@ -116,7 +119,7 @@ test('Port Authority departures in English and Spanish', async ({ page }) => {
     await expect(all).toHaveAttribute('aria-pressed', 'true');
     await expect(items).toHaveCount(40);
     const other = items.filter({ hasText: 'IRVINGTON S ORANGE VIA IVY HILL' });
-    await expect(other).toContainText('Awaiting update');
+    await expect(other).toContainText(lang === 'en' ? 'Awaiting update' : 'Esperando actualización');
     await expect(other).toContainText(expected.unknown);
     await page.keyboard.press('Tab');
     await expect(search).toBeFocused();

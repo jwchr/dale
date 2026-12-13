@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { loadPabtBoard } from '../data/pabtBoard';
+import { parseLaneGate } from '../domain/gate';
 import { PABT_TIME_ZONE, countdownTime, stillUpcoming, type PabtBoardData, type PabtBoardRow } from '../domain/pabtBoard';
 import { routeNumber } from '../domain/routeDisplay';
 import { formatTime12, localYmd } from '../domain/time';
@@ -117,7 +118,9 @@ function RowStatus({ row, savedAt, t, lang }: { row: PabtBoardRow; savedAt: numb
     case 'at': return status.at === Math.floor(row.scheduledAt / 60_000) * 60_000
       ? <span>{t.onTime.label}</span>
       : <span className="ontime ontime-late">{b.expected(boardTime(status.at, lang))}</span>;
-    case 'other': return status.text ? <span>{status.text}</span> : null;
+    // NJ Transit's own words, in English: the common one is translated, any other is marked as English for screen readers.
+    case 'other': return !status.text ? null : /^awaiting update$/i.test(status.text.trim())
+      ? <span>{b.awaitingUpdate}</span> : <span lang="en">{status.text}</span>;
   }
 }
 
@@ -179,7 +182,13 @@ export function PabtBoard({ api, myRoutes, now, t, lang, onGuide }: {
             </div>
             <div className="pabt-status"><RowStatus row={row} savedAt={savedAt} t={t} lang={lang} /></div>
           </div>
-          <span className={row.gate ? 'pabt-gate' : 'pabt-gate-unknown muted'}>{row.gate ? b.gate(row.gate) : b.gateUnknown}</span>
+          {/* NJ Transit writes gate and door as "212_1": show "Gate 212" with "Door 1" under it, never the raw code. */}
+          {/* A value that is not a gate number (the board sometimes sends ".."), is shown as no gate yet. */}
+          {(() => {
+            const lane = parseLaneGate(row.gate);
+            return <span className={lane ? 'pabt-gate' : 'pabt-gate-unknown muted'}>{!lane ? b.gateUnknown
+              : lane.door ? <>{b.gate(lane.gate)} <span className="pabt-door">{b.door(lane.door)}</span></> : b.gate(lane.gate)}</span>;
+          })()}
         </li>)}
       </ul>}
       {matches.length > limit && <button type="button" className="pabt-more" onClick={() => {

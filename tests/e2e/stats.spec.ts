@@ -208,7 +208,9 @@ test('downloads About sections only on opening and leaves About usable if a chun
   await page.route('**/assets/Stats-*.js', route => route.abort());
   await toggle.click();
   await expect(stats.getByRole('status')).toHaveText(strings.en.loadingSectionFailed);
-  expect(requested.map(path => path.split('/').at(-1))).toEqual([expect.stringMatching(/^Stats-/)]);
+  // Only the Stats chunk is asked for. Vite 8.4 preloads the chunk and then imports it, so a failed chunk can be asked for twice.
+  expect(requested.length).toBeGreaterThan(0);
+  expect(requested.filter(path => !/\/Stats-[^/]*\.js$/.test(path))).toEqual([]);
   const data = page.getByRole('button', { name: strings.en.seeRecorded, exact: true });
   await data.click();
   await expect.poll(() => requested.some(path => path.includes('/DataUsage-'))).toBe(true);
