@@ -15,10 +15,10 @@ import { SignText } from './SignText';
 import { useFitWords } from './useFitWords';
 import { DepartureTimes } from './DepartureTimes';
 import { UsualRange } from './UsualRange';
-import { versionPill } from './versionPill';
+import { versionParts } from './versionPill';
 import { ARRIVAL_KEY, observedDestinationArrival, readLastArrival, saveLastArrival } from '../domain/destinationArrival';
 import { ArrivalResult } from './DestinationArrival';
-import { lazy, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import { Fragment, lazy, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { demoDataset, demoUsualGates } from '../data/demo';
 import { parseDataset } from '../domain/dataset';
 import { checkDirection, destinationsFrom, hasStopLocations, searchStops } from '../domain/direction';
@@ -610,14 +610,14 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
         {/* #113: the Dale wordmark stays visible on every screen, beside Back where there is one. */}
         <span className="wordmark" role="img" aria-label="Dale!">DALE<span className="bang" aria-hidden="true">!</span></span>
         {/* Owner request 2026-11-11: the slogan fills the space beside the wordmark; the build stamp stays up top, small. */}
-        <span className="top-version" title={versionLine(t, settings.lang, tz)}><span className="top-slogan">{openingSloganIndex === 0 ? t.appTagline : t.slogans.candidates[openingSloganIndex - 1] ?? t.appTagline}</span><span className="top-stamp"><span className="sr-only">{t.versionLabel} </span>{(() => { const [v, when] = versionShort(settings.lang, tz); return <><span className="nowrap">{v}</span>{when && <> <span className="nowrap">· {when}</span></>}</>; })()}</span></span>
+        <span className="top-version" title={versionLine(t, settings.lang, tz)}><span className="top-slogan">{openingSloganIndex === 0 ? t.appTagline : t.slogans.candidates[openingSloganIndex - 1] ?? t.appTagline}</span><span className="top-stamp"><span className="sr-only">{t.versionLabel} </span>{versionParts(settings.lang, tz).map((part, i) => <Fragment key={i}>{i > 0 && ' '}<span className="nowrap">{i ? `· ${i === 2 ? part.replace(/ /g, '\u00a0') : part}` : part}</span></Fragment>)}</span></span>
         {/* Trailing controls wrap as one group, so settings never ends up alone on a row. */}
         <span className="top-actions">
           {screen.name === 'penn' ? (
             <button className="icon-btn" onClick={back} aria-label={t.back}>‹</button>
           ) : null}
           {/* The Household version pill, on every screen (Jeff, Dec 5, 2026: version, day and time top right of every app); the other styles show the build stamp. */}
-          {settings.skin === 'household' && <BetaPill label={versionPill(settings.lang, tz)} title={versionLine(t, settings.lang, tz)} />}
+          {settings.skin === 'household' && <BetaPill parts={versionParts(settings.lang, tz)} title={versionLine(t, settings.lang, tz)} />}
         </span>
       </AppHeader>
       {SIM_GPS && <div className="sim-gps" role="note" aria-label={t.gpsSimulated}><GpsSign /> <span aria-hidden="true">{t.gpsSimulated.split(" ")[1]}</span></div>}
@@ -822,16 +822,6 @@ function leaveDemoHref(): string {
 
 /** "Dale 0.2.0 (abc1234) · updated 11/4/2026, 3:42 PM": which build this is and when it was made, in New York time. */
 /** "v0.3.157 · 11/5 7:42 AM": the short form for the top bar, so the rider always sees which Dale they have. */
-function versionShort(lang: Lang, tz: string): [string, string] {
-  const built = Date.parse(__DALE_BUILT_AT__);
-  if (!Number.isFinite(built)) return [`v${__DALE_VERSION__}`, ''];
-  const d = localYmd(built, tz);
-  const day = lang === 'es' ? `${+d.slice(6, 8)}/${+d.slice(4, 6)}` : `${+d.slice(4, 6)}/${+d.slice(6, 8)}`;
-  // Owner request 2026-11-11: "7:57 am" in lower case, and the time never splits from its am/pm.
-  const time = formatTime12(built, tz, lang).replace(/ (AM|PM)$/, (_, half: string) => ` ${half.toLowerCase()}`).replace(/ /g, '\u00a0');
-  return [`v${__DALE_VERSION__}`, `${day} ${time}`];
-}
-
 function versionLine(t: Strings, lang: Lang, tz: string): string {
   const built = Date.parse(__DALE_BUILT_AT__);
   const when = Number.isFinite(built) ? `${fmtYmd(localYmd(built, tz), lang)}, ${formatTime12(built, tz, lang)}` : '?';
