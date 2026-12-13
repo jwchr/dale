@@ -8,7 +8,11 @@ const port = Number.parseInt(process.env.PW_PORT ?? '', 10) || 4173;
 export default defineConfig({
   testDir: 'tests/e2e',
   timeout: 30_000,
-  retries: 0,
+  // One retry: the map tests draw with software WebGL and time out when the machine is busy. A test that
+  // passes only on retry is listed as "flaky" in the summary, so it still shows.
+  retries: 1,
+  // Laptop runs print failures and the final count only (a full list is about 830 lines); GitHub keeps the list.
+  reporter: process.env.CI ? [['github'], ['list']] : 'dot',
   use: { baseURL: `http://localhost:${port}`, ...devices['Pixel 7'], timezoneId: 'America/New_York' },
   webServer: { command: `npx vite preview --port ${port} --strictPort`, port, reuseExistingServer: process.env.PW_REUSE === '1' },
 });

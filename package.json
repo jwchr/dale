@@ -11,7 +11,7 @@
     "preview": "vite preview --port 4173 --strictPort",
     "check": "tsc --noEmit -p tsconfig.json",
     "typecheck": "npm run check",
-    "test": "vitest run",
+    "test": "vitest run --reporter=dot",
     "test:e2e": "playwright test",
     "gtfs": "node scripts/build-gtfs.mjs",
     "build:river-line": "node scripts/build-river-line-table.mjs",
@@ -24,22 +24,22 @@
   "dependencies": {
     "@protomaps/basemaps": "5.7.2",
     "gtfs-realtime-bindings": "2.2.0",
-    "maplibre-gl": "6.15.0",
+    "maplibre-gl": "6.22.0",
     "pmtiles": "4.5.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@axe-core/playwright": "4.14.0",
-    "@playwright/test": "1.63.0",
-    "@types/node": "22.20.5",
-    "@types/react": "19.3.0",
+    "@axe-core/playwright": "4.14.1",
+    "@playwright/test": "1.66.0",
+    "@types/node": "22.20.8",
+    "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
-    "@vitejs/plugin-react": "6.1.2",
-    "fflate": "0.8.3",
+    "@vitejs/plugin-react": "6.3.1",
+    "fflate": "0.8.4",
     "typescript": "7.0.2",
-    "vite": "8.3.5",
-    "vitest": "5.0.5",
-    "wrangler": "4.158.0"
+    "vite": "8.4.2",
+    "vitest": "5.1.2",
+    "wrangler": "4.173.1"
   }
 }
