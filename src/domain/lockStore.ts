@@ -103,9 +103,12 @@ function validFor<L>(ds: Dataset, s: SavedLock<L>, now: number): boolean {
     || !kept.every((k) => k && typeof k.tripInstanceId === 'string' && typeof k.vehicleId === 'string'))) return false;
   const record = (p: NonNullable<BusSession['pendingPosition']>) => position(p) && ['demo', 'official'].includes(p.source) && Number.isFinite(p.receivedAt);
   if (!session.history.every(record) || (session.pendingPosition !== undefined && !record(session.pendingPosition))) return false;
-  // Stop calls are read back as stop reports (busLock.ts), so each must be a whole record with its stop call.
-  const calls = session.stopCalls as unknown;
-  if (calls !== undefined && (!Array.isArray(calls) || !calls.every((p) => p && record(p) && p.stopCall !== undefined))) return false;
+  // Stop calls are read back as stop reports (busLock.ts), so each must pass the same checks stopCallsWith uses
+  // when it records one: official source, this exact trip, and a stop index that names this stop on the pattern.
+  const calls = session.stopCalls as unknown, ids = dep.pattern.stopIds;
+  if (calls !== undefined && (!Array.isArray(calls) || !calls.every((p) => p && record(p) && p.source === 'official'
+    && p.tripInstanceId === dep.tripInstanceId && p.stopCall !== undefined && p.stopCall.stopIndex < ids.length
+    && ids[p.stopCall.stopIndex] === p.stopCall.stopId))) return false;
   if (!session.reports.every((r) => r && ['no_bus', 'arrived', 'boarded', 'left', 'passed_without_stopping', 'capacity'].includes(r.kind)
     && Number.isFinite(r.reportedAt) && optionalTime(r.waitingSince) && typeof r.sessionId === 'string'
     && Number.isInteger(r.stopIndex) && r.stopId === dep.pattern.stopIds[r.stopIndex] && r.tripInstanceId === dep.tripInstanceId

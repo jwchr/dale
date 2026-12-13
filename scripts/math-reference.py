@@ -33,5 +33,11 @@ for start in (dt.datetime(2026, 11, 1, 4, tzinfo=UTC), dt.datetime(2027, 3, 14, 
   for k in range(0, 4 * 8):
     t = start + dt.timedelta(minutes=15 * k); loc = t.astimezone(NY)
     instants.append({'ms': ms(t), 'ymd': loc.strftime('%Y%m%d'), 'hour': loc.hour, 'offset': int(loc.utcoffset().total_seconds() // 60)})
-tzv = open('/usr/share/zoneinfo/+VERSION').read().strip()
+try:
+  tzv = open('/usr/share/zoneinfo/+VERSION').read().strip()
+except OSError:  # some systems (Debian tzdata) ship zone files without +VERSION
+  try:
+    from importlib import metadata; tzv = metadata.version('tzdata')
+  except Exception:
+    tzv = 'unknown'
 json.dump({'source': f'geographiclib {__import__("geographiclib").__version__} WGS84 inverse/direct; Python {sys.version.split()[0]} zoneinfo, IANA tzdata {tzv}', 'pairs': pairs, 'gtfs': gtfs, 'wall': wall, 'instants': instants}, open(sys.argv[1], 'w'), separators=(',', ':'))

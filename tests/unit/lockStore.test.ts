@@ -28,6 +28,18 @@ describe('Bus Lock kept on this phone (issue #53)', () => {
       saveLock(store, ds, { dep, leg, session: { ...waiting(), ...damage } as never }, now);
       expect(loadLock(store, ds, now)).toBeUndefined();
     }
+    // A stop call is only kept if it is official, for this trip, and names this stop (CodeRabbit, #452).
+    const stopIndex = dep.stopIndex! + 1, call = { vehicleId: 'V1', tripInstanceId: dep.tripInstanceId, observedAt: lockedAt, receivedAt: lockedAt,
+      lat: 40.9, lon: -74, source: 'official', stopCall: { status: 'stopped_at', stopIndex, stopId: dep.pattern.stopIds[stopIndex] } };
+    for (const bad of [{ source: 'demo' }, { tripInstanceId: 'other@20261104' }, { stopCall: { ...call.stopCall, stopId: 'NOT-THIS-STOP' } },
+      { stopCall: { ...call.stopCall, stopIndex: dep.pattern.stopIds.length } }]) {
+      const store = memory(), now = lockedAt + 65_000;
+      saveLock(store, ds, { dep, leg, session: { ...waiting(), stopCalls: [{ ...call, ...bad }] } as never }, now);
+      expect(loadLock(store, ds, now)).toBeUndefined();
+    }
+    { const store = memory(), now = lockedAt + 65_000;
+      saveLock(store, ds, { dep, leg, session: { ...waiting(), stopCalls: [call] } as never }, now);
+      expect(loadLock(store, ds, now)?.session.stopCalls).toHaveLength(1); }
     for (const kept of [{}, [{ vehicleId: 5 }], Array.from({ length: 50 }, () => ({ tripInstanceId: 'a', vehicleId: 'b' }))]) {
       const store = memory(), now = lockedAt + 65_000, session = waiting();
       saveLock(store, ds, { dep, leg, session: { ...session, lock: { ...session.lock, kept } } as never }, now);
