@@ -21,17 +21,22 @@ function rejectGtfsRtJsonError(bytes: Uint8Array, rejectOtherJson: boolean): voi
   if (bytes.byteLength > JSON_ERROR_MAX_BYTES) return;
   let first = 0;
   while (first < bytes.byteLength && first < JSON_LEAD_SCAN_BYTES && (bytes[first] === 0x20 || bytes[first] === 0x09 || bytes[first] === 0x0a || bytes[first] === 0x0d)) first++;
-  if (bytes[first] !== 0x7b) return;
+  const lead = bytes[first];
+  if (lead !== 0x7b && lead !== 0x5b) return;
   const decoder = new TextDecoder();
-  let message: unknown;
-  try { message = JSON.parse(decoder.decode(bytes))?.errorMessage; } catch { /* No documented error to classify. */ }
+  let parsed: unknown;
+  try { parsed = JSON.parse(decoder.decode(bytes)); } catch { /* Not JSON: let the GTFS-Realtime decoder judge it. */ }
+  const message = parsed && typeof parsed === 'object' ? (parsed as { errorMessage?: unknown }).errorMessage : undefined;
   if (typeof message === 'string') {
     if (/invalid token/i.test(message)) throw new NjtError('access-denied');
     if (/daily usage limit/i.test(message)) throw new NjtError('rate-limited');
     throw new NjtError('invalid-response');
   }
-  // The bus alerts archive already refuses any small JSON-shaped answer.
-  if (rejectOtherJson) throw new NjtError('invalid-response');
+  // Any reply that really is a JSON object or list is not a feed, whatever it says (Neon review of #454): never save
+  // it as bus or train data. A real protobuf never parses as JSON, so this cannot refuse a good feed.
+  if (parsed !== null && typeof parsed === 'object') throw new NjtError('invalid-response');
+  // The bus alerts archive also refuses any small reply that merely starts like a JSON object.
+  if (rejectOtherJson && lead === 0x7b) throw new NjtError('invalid-response');
 }
 
 export async function njtRequest(endpoint: NjtEndpoint, fields: Record<string, string>, maxBytes: number, fetchImpl: typeof fetch = fetch, timeoutMs = 15_000, api: 'bus' | 'bus-dv' | 'rail-gtfsrt' = 'bus'): Promise<Uint8Array<ArrayBuffer>> {

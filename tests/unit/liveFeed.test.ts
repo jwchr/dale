@@ -276,6 +276,20 @@ describe('bounded private NJ Transit client', () => {
     const feed = new Uint8Array([0x0a, 0x05, 0x0a, 0x03, 0x32, 0x2e, 0x30]);
     await expect(njtRequest('getVehiclePositions', { token: 't' }, 1024, (async () => new Response(feed)) as typeof fetch)).resolves.toEqual(feed);
   });
+  it('never passes a JSON object or list from any GTFS-Realtime feed as feed bytes (Neon review of #454)', async () => {
+    const answer = (body: string) => (async () => new Response(body)) as typeof fetch;
+    for (const endpoint of ['getVehiclePositions', 'getTripUpdates', 'getAlerts'] as const) {
+      for (const body of [JSON.stringify({ status: 'maintenance' }), '\n  ' + JSON.stringify([{ note: 'synthetic' }]), JSON.stringify({ errorMessage: null })]) {
+        await expect(njtRequest(endpoint, { token: 't' }, 1024 * 1024, answer(body))).rejects.toThrow('invalid-response');
+        await expect(njtRequest(endpoint, { token: 't' }, 1024 * 1024, answer(body), 15_000, 'rail-gtfsrt')).rejects.toThrow('invalid-response');
+      }
+    }
+    // A protobuf whose header length byte is '{' or '[' (123 or 91 bytes) is not JSON, so it still passes.
+    for (const length of [0x7b, 0x5b]) {
+      const feed = new Uint8Array([0x0a, length, 0x0a, 0x03, 0x32, 0x2e, 0x30]);
+      await expect(njtRequest('getVehiclePositions', { token: 't' }, 1024, (async () => new Response(feed)) as typeof fetch)).resolves.toEqual(feed);
+    }
+  });
   it('enforces a deadline through a stalled body read without returning raw errors', async () => {
     vi.useFakeTimers();
     const fetchImpl = (async (_url: RequestInfo | URL, init?: RequestInit) => new Response(new ReadableStream({ start(controller) {
