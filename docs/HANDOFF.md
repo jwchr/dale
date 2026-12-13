@@ -6,7 +6,7 @@ Updated 2026-12-13. Repository `jwchr/dale`; public app https://jwchr.github.io/
 - **Site:** CI publishes main after every merge that changes the app; docs-only merges do not start a new build (version stamp top right). **Worker:** version 57445d9e (Dec 12, 7:21 PM ET), NJ Transit schedule `7c948eeb46d9`, service through 2027-01-09.
 - **Next rollover** about Dec 19: `qualify-enabled` (read-only) gives fresh pins; `rollover-enabled` changes the live Worker and the private collector, so it is a risky step that follows `docs/HISTORY_COLLECTION.md` and D68 and needs Jeff's OK for that deploy. Last pins: `expected_worker_version=57445d9e-93cd-4df2-ba50-5d8369ba4247`, `canonical_context_key=7c948eeb46d9:98d1b77dca1ff22062b6180c68a35fce593e7a057433d597d9e0236b8656cd2f`.
 - **Dashboard:** saved trips in the rider's order, next 3 or 5 buses with NJ Transit's live prediction and GPS or the schedule, source and age on each, on-time colors and usual range, one-tap reverse, "Just left" with Chase that bus, leave-by, stop sign photo, connection map.
-- **Bus check and Bus Lock:** exact-bus lock (trip and date), road distance and speed, three maps, "How sure are we?", stop alerts at 3, 2 and 1 stops while Dale is open, trip updates, MyBus text, backups, last bus home, Get me home (#32 steps 1 to 3).
+- **Bus check and Bus Lock:** exact-bus lock (trip and date), road distance and speed, three maps, "How sure are we?", stop alerts at 3, 2 and 1 stops while Dale is open, "Keep my bus" remembered after a reload (#452), trip updates, MyBus text, backups, last bus home, Get me home (#32 steps 1 to 3).
 - **Find a stop:** To New York or To New Jersey, by town, by name or stop number, or near me; corridor lines plus 22 Bergen to New York lines (D99 step 1).
 - **Schedules:** full-day times for 7 days with holidays, and "What changed for my commute".
 - **PABT gates:** NJ Transit's whole Port Authority departure board with live gates (D91, D105) and the gate guide.
@@ -14,7 +14,7 @@ Updated 2026-12-13. Repository `jwchr/dale`; public app https://jwchr.github.io/
 - **Also:** Stats page (D100, D101), Data and health page, first-ride guide, tour guide, route 165 fares, six styles, English and Spanish, home photo, opening video (D95), offline copy, crash recovery screen.
 - **Worker:** live bus feed with schedule fallback, weekly schedule rollover (D68), private statewide raw history in R2 for bus, rail, board, traffic and weather feeds (D84), nightly ghost-bus count, Transit Trouble, buses that just left (D92), arrival history for "How sure are we?", road times (D93), rail board.
 - **Built, not turned on:** "Get me to New York" (`VITE_NY_NOW`) and same-hour history (`VITE_HOUR_POOL`), both waiting on Jeff; stop alerts with the phone locked (needs Jeff's two Cloudflare secrets); unusual-days day groups (#419, nothing on screen yet); town borders for Welcome cards (#208).
-- **Merged, waiting for the next Worker deploy:** the `worker/ride-alerts.ts` part of #446.
+- **Merged, waiting for the next Worker deploy:** the `worker/ride-alerts.ts` part of #446; fewer repeat gate checks while the Port Authority board is fresh (#451); the `worker/busdv-archive.ts` cleanup in #452.
 
 ## Waiting on the owner
 - Mock-ups on Drive "Dale mock-ups": Chase page, gate countdown with no GPS, New York direction buttons hidden (D96 to D98); Stats "Data and limits".
