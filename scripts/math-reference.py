@@ -38,7 +38,7 @@ zdir = next((d for d in zoneinfo.TZPATH if os.path.isfile(os.path.join(d, 'Ameri
 if zdir:  # zoneinfo reads system files first; credit those, never the tzdata package
   try:
     tzv = open(os.path.join(zdir, '+VERSION')).read().strip()
-  except OSError:  # some systems (Debian tzdata) ship zone files without +VERSION
+  except (OSError, ValueError):  # missing (Debian tzdata ships none) or unreadable +VERSION
     tzv = 'unknown (system zone files)'
 else:  # no system files: zoneinfo falls back to the tzdata package
   try:
