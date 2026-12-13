@@ -30,9 +30,13 @@ export interface RiderReport {
   waitingSince?: number;
   /** Only on a capacity report: what this rider saw. */
   capacity?: CapacityLevel;
-  /** This report's place in its ride (1, 2, 3...), so a clock change never makes it look new or old (#455). */
-  n?: number;
+  /** Fixed when the report is made and never changed, so a clock change never makes it look like a new report (#455).
+   *  Reports saved before #455 have none: reportId derives the same value from their original time. */
+  id?: string;
 }
+
+/** A report's identity: its saved id, or for older reports the ride, kind and original time it was made with. */
+export const reportId = (r: Pick<RiderReport, 'id' | 'sessionId' | 'kind' | 'reportedAt'>): string => r.id ?? `${r.sessionId.slice(0, 80)}|${r.kind}|${r.reportedAt}`;
 
 export interface BusSession {
   id: string;
@@ -44,8 +48,6 @@ export interface BusSession {
   /** Last explicit rider action; ticks and fetched GPS do not imply an active observer. */
   lastActionAt: number;
   reports: RiderReport[];
-  /** How many reports this ride has made, replaced ones included: the next report's `n`. */
-  reportCount?: number;
   /** Actual accepted GPS observations only. Unreported intervals remain gaps. */
   history: PositionRecord[];
   lastReceivedAt?: number;
@@ -147,7 +149,6 @@ function riderReport(s: BusSession, kind: RiderReportKind, now: number, phase: R
   if (s.departure.stopIndex === null) return s;
   const stopId = s.departure.pattern.stopIds[s.departure.stopIndex];
   if (!stopId) return s;
-  const n = (s.reportCount ?? 0) + 1;
   const report: RiderReport = {
     sessionId: s.id,
     tripInstanceId: s.departure.tripInstanceId,
@@ -158,11 +159,11 @@ function riderReport(s: BusSession, kind: RiderReportKind, now: number, phase: R
     // A crowding answer does not need to say when this rider started waiting.
     ...(s.waitingSince === undefined || kind === 'capacity' ? {} : { waitingSince: s.waitingSince }),
     ...(capacity === undefined ? {} : { capacity }),
-    n,
   };
+  report.id = reportId(report);
   // Repeated "still no bus" taps refresh one observation, never create extra votes.
   const reports = s.reports.filter((r) => !(r.sessionId === report.sessionId && r.stopId === report.stopId && r.kind === report.kind));
-  return { ...s, phase, lastActionAt: now, reportCount: n, reports: [...reports, report] };
+  return { ...s, phase, lastActionAt: now, reports: [...reports, report] };
 }
 
 /** Only accepted official stop-sequence evidence says a chosen stop is behind the bus. Any accepted official
@@ -201,8 +202,9 @@ export function clampFutureStamps(session: BusSession, now: number): BusSession 
     ...(session.lastReceivedAt !== undefined ? { lastReceivedAt: pull(session.lastReceivedAt) } : {}),
     reports: session.reports.map(r => {
       if (!ahead(r.reportedAt) && !ahead(r.waitingSince)) return r;
+      // The id keeps the report's original identity, so history never counts it twice (Codex review of #455).
       const reportedAt = pull(r.reportedAt);
-      return { ...r, reportedAt, ...(r.waitingSince !== undefined ? { waitingSince: Math.min(r.waitingSince, reportedAt) } : {}) };
+      return { ...r, id: reportId(r), reportedAt, ...(r.waitingSince !== undefined ? { waitingSince: Math.min(r.waitingSince, reportedAt) } : {}) };
     }),
   };
 }

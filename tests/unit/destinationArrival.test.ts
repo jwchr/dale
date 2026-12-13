@@ -122,6 +122,17 @@ describe('one minimal local arrival result', () => {
     map.set(ARRIVAL_KEY, JSON.stringify({ clearedAt: NOW + 60_000 })); // an old dismissal saved before arrivals had keys
     expect(saveLastArrival(store, base, NOW + 2 * 60_000)).toBe(false);
   });
+  it('dismissing in one tab keeps a different arrival another tab saved since, and still hides the one shown (Codex review of #455)', () => {
+    const map = new Map<string, string>(), store = { getItem: (k: string) => map.get(k) ?? null, setItem: (k: string, v: string) => map.set(k, v), removeItem: (k: string) => { map.delete(k); } };
+    const shown = observedDestinationArrival(ds, session(), 2, NOW)!;
+    const newer = { ...shown, at: NOW + 9 * 60_000, recordedAt: NOW + 9 * 60_000 };
+    saveLastArrival(store, newer, NOW + 9 * 60_000); // another tab saved a later arrival
+    expect(saveLastArrival(store, undefined, NOW + 10 * 60_000, shown)).toBe(true); // this tab dismisses the older one it shows
+    expect(readLastArrival(store, NOW + 10 * 60_000)).toEqual(newer);
+    expect(saveLastArrival(store, undefined, NOW + 11 * 60_000, newer)).toBe(true);
+    expect(readLastArrival(store, NOW + 11 * 60_000)).toBeUndefined();
+    expect(saveLastArrival(store, newer, NOW + 12 * 60_000)).toBe(false); // the dismissed one stays hidden
+  });
   it('shows an arrival saved ahead of the app clock, and never deletes it for that (Codex reviews of #455)', () => {
     const map = new Map<string, string>(), store = { getItem: (k: string) => map.get(k) ?? null, setItem: (k: string, v: string) => map.set(k, v), removeItem: (k: string) => { map.delete(k); } };
     const arrival = observedDestinationArrival(ds, session(), 2, NOW)!;

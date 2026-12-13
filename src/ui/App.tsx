@@ -663,7 +663,7 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
         {screen.name === 'home' && favorites.length > 0 && toolbar}
         {screen.name === 'home' && lastArrival && <details className="card last-arrival">
           <summary>{t.arrival.last}</summary><ArrivalResult value={lastArrival} ds={ds} t={t} lang={settings.lang} tz={tz} />
-          <button type="button" onClick={() => { saveLastArrival(store, undefined, Date.now() + serverOffset()); setLastArrival(undefined); }}>{t.arrival.dismiss}</button>
+          <button type="button" onClick={() => { saveLastArrival(store, undefined, Date.now() + serverOffset(), lastArrival); setLastArrival(undefined); }}>{t.arrival.dismiss}</button>
         </details>}
         {screen.name === 'search' && <>
           {!screen.nearMe && favorites[0] && <RoutesStop ctx={ctx} fav={favorites[0]} reversed={reversedIds.has(favorites[0].id)} count={settings.count} onReverse={() => toggleReversed(favorites[0]!.id)}
@@ -722,7 +722,7 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
         {screen.name === 'settings' && <SettingsScreen t={t} settings={settings} setSettings={setSettings} onGuide={() => setScreen({ name: 'guide' })}
           onAbout={() => setScreen({ name: 'about' })} />}
         {screen.name === 'about' && <AboutSources ds={ds} t={t} lang={settings.lang} tz={tz} now={now}
-          historyCount={pastReports.length} onClearHistory={() => { const real = Date.now() + serverOffset(), ok = clearHistory(store, Math.min(lockNow, real), real, [...savedSessions(rawStore), ...(activeLock ? [activeLock.session] : [])]); if (ok) setPastReports([]); return ok; }} />}
+          historyCount={pastReports.length} onClearHistory={() => { const ok = clearHistory(store, [...savedSessions(rawStore), ...(activeLock ? [activeLock.session] : [])], Date.now() + serverOffset()); if (ok) setPastReports([]); return ok; }} />}
         {screen.name === 'guide' && <RiderGuide t={t} />}
         {screen.name === 'boarding' && (
           <BoardingCheck ds={ds} dep={screen.dep} toStopId={screen.leg.toStopId} t={t} lang={settings.lang}
@@ -1823,7 +1823,7 @@ function UnavailableScheduleAbout({ t, lang }: { t: Strings; lang: Lang }) {
   const tz = 'America/New_York', now = useNow(tz);
   const [historyCount, setHistoryCount] = useState(() => loadHistory(store, Date.now()).length);
   return <AboutSources t={t} lang={lang} tz={tz} now={now} historyCount={historyCount}
-    onClearHistory={() => { const real = Date.now() + serverOffset(), ok = clearHistory(store, Math.min(now, real), real, savedSessions(rawStore)); if (ok) setHistoryCount(0); return ok; }} />;
+    onClearHistory={() => { const ok = clearHistory(store, savedSessions(rawStore), Date.now() + serverOffset()); if (ok) setHistoryCount(0); return ok; }} />;
 }
 
 function AboutSources({ ds, t, lang, tz, now, historyCount, onClearHistory }: {

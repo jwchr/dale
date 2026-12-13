@@ -21,6 +21,49 @@ export function fixOnAppClock(r: ReceivedFix, now: number, monoNow: number): Fix
   return { lat: r.lat, lon: r.lon, accuracyM: r.accuracyM, at: now - r.ageMs - Math.max(0, monoNow - r.receivedMono) };
 }
 
+/**
+ * A position as received. Its age comes from its own time, never below zero: Android can stamp a fix with satellite time,
+ * which runs ahead of a slow phone clock, so a fix stamped ahead is still a fresh one, not dropped (verify run of #455
+ * round 10). A fix queued before the phone was set back cannot slip in as new: watchPhoneFix drops fixes while the page is
+ * hidden and ignores anything from an earlier watch (Codex review of #455).
+ */
+export function receiveFix(pos: Pick<GeolocationPosition, 'coords' | 'timestamp'>, wallNow: number, monoNow: number): ReceivedFix {
+  const stamped = pos.timestamp || wallNow;
+  return { lat: pos.coords.latitude, lon: pos.coords.longitude, accuracyM: pos.coords.accuracy, ageMs: Math.max(0, wallNow - stamped), receivedMono: monoNow };
+}
+
+type Geo = Pick<Geolocation, 'watchPosition' | 'clearWatch'>;
+type Doc = Pick<Document, 'visibilityState' | 'addEventListener' | 'removeEventListener'>;
+
+/**
+ * Watches the phone's position while the page is shown. While it is hidden the phone may sleep, and then neither clock can
+ * say how old a held fix is (the steady clock pauses, and the wall clock can be set back on waking), so a hidden page drops
+ * the fix. On return the watch starts again asking for a new position only (no cached one), and anything still queued by
+ * the old watch is ignored (Codex reviews of #455). Returns the stop function.
+ */
+export function watchPhoneFix(geo: Geo, doc: Doc, onFix: (fix: ReceivedFix | undefined) => void, onError: (e: GeolocationPositionError) => void): () => void {
+  let id: number | undefined;
+  const start = (maximumAge: number) => {
+    const mine = geo.watchPosition(
+      (pos) => {
+        if (mine !== id || doc.visibilityState === 'hidden') return;
+        onFix(receiveFix(pos, Date.now(), mono()));
+      },
+      (e) => { if (mine === id) onError(e); },
+      { enableHighAccuracy: true, maximumAge, timeout: 30_000 },
+    );
+    id = mine;
+  };
+  const onVisibility = () => {
+    if (doc.visibilityState === 'hidden') { onFix(undefined); return; }
+    if (id !== undefined) geo.clearWatch(id);
+    start(0);
+  };
+  start(10_000);
+  doc.addEventListener('visibilitychange', onVisibility);
+  return () => { if (id !== undefined) geo.clearWatch(id); id = undefined; doc.removeEventListener('visibilitychange', onVisibility); };
+}
+
 export function usePhoneFix(enabled: boolean, now: number): { phone?: Fix; gps: GpsState } {
   const [received, setReceived] = useState<ReceivedFix | undefined>();
   const [gps, setGps] = useState<GpsState>(enabled ? 'asking' : 'off');
@@ -28,19 +71,10 @@ export function usePhoneFix(enabled: boolean, now: number): { phone?: Fix; gps: 
     if (!enabled) { setGps('off'); return; }
     if (typeof navigator === 'undefined' || !navigator.geolocation) { setGps('unsupported'); return; }
     setGps('asking');
-    const id = navigator.geolocation.watchPosition(
-      // The fix's own age is kept (a cached or delayed fix is not "now").
-      // A fix that lands while the page is hidden is not kept either (see below); the next one after the rider returns is.
-      (pos) => { if (document.visibilityState === 'hidden') return; setGps('on'); setReceived({ lat: pos.coords.latitude, lon: pos.coords.longitude, accuracyM: pos.coords.accuracy, ageMs: Math.max(0, Date.now() - (pos.timestamp || Date.now())), receivedMono: mono() }); },
-      (e) => setGps(e.code === e.PERMISSION_DENIED ? 'denied' : 'failed'),
-      { enableHighAccuracy: true, maximumAge: 10_000, timeout: 30_000 },
-    );
-    // While the page is hidden the phone may sleep, and then neither clock can say how old the held fix is (the steady
-    // clock pauses, and the wall clock can be set back on waking). So a hidden page drops it, and the next fresh fix from
-    // the watch replaces it (Codex review of #455).
-    const onHidden = () => { if (document.visibilityState === 'hidden') setReceived(undefined); };
-    document.addEventListener('visibilitychange', onHidden);
-    return () => { navigator.geolocation.clearWatch(id); document.removeEventListener('visibilitychange', onHidden); setReceived(undefined); };
+    // The fix's own age is kept (a cached or delayed fix is not "now").
+    const stop = watchPhoneFix(navigator.geolocation, document, (fix) => { if (fix) setGps('on'); setReceived(fix); },
+      (e) => setGps(e.code === e.PERMISSION_DENIED ? 'denied' : 'failed'));
+    return () => { stop(); setReceived(undefined); };
   }, [enabled]);
   const phone = useMemo(() => received && fixOnAppClock(received, now, mono()), [received, now]);
   return { phone, gps };

@@ -169,7 +169,7 @@ it('reads the rides saved in both schedule modes, for clearing history (Codex re
   session = reduceBusSession(session, { type: 'arrived', now: dep.departs + 60_000 });
   saveLock(store, ds, { dep, leg, session }, now);
   store.setItem(LIVE_LOCK_KEY, store.getItem(LOCK_KEY)!.replace('"id":"printed"', '"id":"live"'));
-  expect(savedSessions(store).map((s) => [s.id, s.reports.map((r) => r.n)])).toEqual([['printed', [1]], ['live', [1]]]);
+  expect(savedSessions(store).map((s) => [s.id, s.reports.length])).toEqual([['printed', 1], ['live', 1]]);
   store.setItem(LOCK_KEY, '{broken'); expect(savedSessions(store).map((s) => s.id)).toEqual(['live']);
   expect(savedSessions(undefined)).toEqual([]);
 });

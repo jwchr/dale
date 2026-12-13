@@ -28,6 +28,12 @@ function savedOffset(): { offsetMs: number; learnedAt: number } {
 
 let { offsetMs, learnedAt } = savedOffset();
 
+// The phone clock minus the steady clock when last read. A backward jump in it is the phone being set back. Reset
+// whenever a correction is learned from the current phone clock, so one rollback is never counted twice: once in the
+// correction and again as a jump (Codex review of #455).
+let lastDrift: number | undefined;
+const markWallClock = () => { if (typeof performance !== 'undefined') lastDrift = Date.now() - performance.now(); };
+
 // A correction no live answer has confirmed for a week is dropped while the page stays open too, not only on reload:
 // the phone may have been fixed since (Codex review of #455). Another tab may have saved a newer correction, so read
 // storage again first and keep that one if it is still good; only a correction that is old everywhere is removed.
@@ -35,6 +41,8 @@ function liveOffset(): number {
   if (offsetMs !== 0 && Math.abs(Date.now() + offsetMs - learnedAt) > OFFSET_KEEP_MS) {
     ({ offsetMs, learnedAt } = savedOffset());
     if (offsetMs === 0) try { storage()?.removeItem(OFFSET_KEY); } catch { /* Storage is optional. */ }
+    // Screens already drawn with the old correction hear it too; later, so a reader in mid-render is not interrupted.
+    queueMicrotask(() => { for (const listener of listeners) listener(); });
   }
   return offsetMs;
 }
@@ -69,6 +77,8 @@ export function noteServerClock(answeredAt: string | null, sent?: ClockSample): 
   if (next === undefined) return;
   const changed = next !== liveOffset();
   offsetMs = next; learnedAt = Date.now() + next;
+  // The correction now matches the phone clock as it reads now, so a jump the tick has not seen yet is already in it.
+  markWallClock();
   try {
     if (next === 0) storage()?.removeItem(OFFSET_KEY);
     else storage()?.setItem(OFFSET_KEY, JSON.stringify({ offsetMs, learnedAt }));
@@ -89,10 +99,9 @@ globalThis.addEventListener?.('storage', (event: StorageEvent) => {
   if (event.key !== OFFSET_KEY && event.key !== null) return;
   const before = offsetMs;
   ({ offsetMs, learnedAt } = savedOffset());
+  markWallClock(); // the other tab learned it on this same phone clock
   if (offsetMs !== before) for (const listener of listeners) listener();
 });
-
-let lastDrift: number | undefined;
 /**
  * Called on every clock tick. When the phone's own clock was set back by more than the ignore band, the listeners hear it
  * at once, so stamps Dale wrote on the old time are pulled back without waiting for the next Worker answer (Codex review
@@ -132,4 +141,4 @@ export function resetServerClock(): void {
 }
 
 /** Tests only: read the saved correction again, as a reload would. */
-export function reloadServerClock(): void { ({ offsetMs, learnedAt } = savedOffset()); }
+export function reloadServerClock(): void { ({ offsetMs, learnedAt } = savedOffset()); lastDrift = undefined; }

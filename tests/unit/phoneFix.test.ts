@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { fixOnAppClock } from '../../src/ui/usePhoneFix';
+import { describe, expect, it, vi } from 'vitest';
+import { fixOnAppClock, receiveFix, watchPhoneFix, type ReceivedFix } from '../../src/ui/usePhoneFix';
 
 describe('phone fix age on the app clock (Codex and Greptile reviews of #455)', () => {
   const fix = { lat: 40.8, lon: -74.1, accuracyM: 12, ageMs: 2000, receivedMono: 50_000 };
@@ -16,5 +16,37 @@ describe('phone fix age on the app clock (Codex and Greptile reviews of #455)', 
   it('a fix from before a steady-clock reset never looks newer than its age on arrival', () => {
     const now = 1_800_000_000_000;
     expect(now - fixOnAppClock(fix, now, 10_000).at).toBe(2000);
+  });
+});
+
+const pos = (timestamp: number) => ({ timestamp, coords: { latitude: 40.8, longitude: -74.1, accuracy: 12 } as GeolocationCoordinates });
+
+describe('phone fixes after the phone clock is set back (Codex review of #455)', () => {
+  it('keeps a fix stamped ahead of a slow phone clock (satellite time) as a fresh one', () => {
+    const wall = 1_800_000_000_000;
+    expect(receiveFix(pos(wall + 5 * 60_000), wall, 1).ageMs).toBe(0); // satellite time on a phone 5 minutes slow
+    expect(receiveFix(pos(wall + 1_000), wall, 1).ageMs).toBe(0); // a small skew between clocks is fine
+    expect(receiveFix(pos(wall - 3_000), wall, 1).ageMs).toBe(3_000);
+  });
+
+  it('starts a new watch with no cached fix when the page comes back, and ignores the old watch', () => {
+    const watches: { ok: PositionCallback; opts?: PositionOptions }[] = [];
+    const geo = { watchPosition: vi.fn((ok: PositionCallback, _e?: PositionErrorCallback | null, opts?: PositionOptions) => watches.push({ ok, opts }) - 1), clearWatch: vi.fn() };
+    let handler: () => void = () => {};
+    const doc = { visibilityState: 'visible' as DocumentVisibilityState, addEventListener: (_: string, h: () => void) => { handler = h; }, removeEventListener: vi.fn() };
+    const got: (ReceivedFix | undefined)[] = [];
+    const stop = watchPhoneFix(geo, doc as unknown as Document, (f) => got.push(f), () => {});
+    expect(watches[0]!.opts?.maximumAge).toBe(10_000);
+    doc.visibilityState = 'hidden'; handler();
+    expect(got).toEqual([undefined]);
+    doc.visibilityState = 'visible'; handler();
+    expect(geo.clearWatch).toHaveBeenCalledWith(0);
+    expect(watches[1]!.opts?.maximumAge).toBe(0);
+    watches[0]!.ok(pos(Date.now()) as GeolocationPosition); // queued by the old watch
+    expect(got).toHaveLength(1);
+    watches[1]!.ok(pos(Date.now()) as GeolocationPosition);
+    expect(got).toHaveLength(2);
+    stop();
+    expect(geo.clearWatch).toHaveBeenLastCalledWith(1);
   });
 });

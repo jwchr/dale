@@ -103,40 +103,57 @@ it('does not resurrect cleared reports from an active or resumed ride', () => {
   const store = memory(), dep = sameBus('20261104');
   let session = ride(dep, 'active', arrived(2));
   recordSession(store, ds, session, dep.departs + 3 * MIN);
-  expect(clearHistory(store, dep.departs + 4 * MIN)).toBe(true);
+  expect(clearHistory(store, [session])).toBe(true);
   session = reduceBusSession(session, { type: 'capacity', level: 'standing', now: dep.departs + 5 * MIN });
   expect(recordSession(store, ds, session, dep.departs + 5 * MIN).map((r) => r.kind)).toEqual(['capacity']);
   const resumed = JSON.parse(JSON.stringify(session));
   expect(recordSession(store, ds, resumed, dep.departs + 6 * MIN).map((r) => r.kind)).toEqual(['capacity']);
   expect(session.reports.map((r) => r.kind)).toEqual(['arrived', 'capacity']); // keep current ride evidence
-  expect(clearHistory({ ...store, setItem: () => { throw new Error('blocked'); } }, dep.departs + 7 * MIN)).toBe(false);
+  expect(clearHistory({ ...store, setItem: () => { throw new Error('blocked'); } }, [session])).toBe(false);
+  expect(loadHistory(store, dep.departs + 7 * MIN)).toHaveLength(1); // a failed Clear removes nothing
 });
 
-it('a future demo clock cannot suppress subsequent real reports, and malformed boundaries recover', () => {
+it('clearing names reports, never a time, so a wrong clock cannot hide later reports (Codex review of #455)', () => {
   const store = memory(), dep = sameBus('20261104');
-  const realNow = dep.departs + 4 * MIN;
-  const clock = vi.spyOn(Date, 'now').mockReturnValue(realNow);
-  try {
-    expect(clearHistory(store, realNow + 86_400_000)).toBe(true);
-    expect(JSON.parse(store.getItem(HISTORY_CLEAR_KEY)!).at).toBe(realNow);
-    const session = ride(dep, 'after-clear', arrived(5));
-    expect(recordSession(store, ds, session, realNow + 2 * MIN)).toHaveLength(1);
-    store.setItem(HISTORY_CLEAR_KEY, 'damaged');
-    expect(recordSession(store, ds, ride(dep, 'after-damage', arrived(6)), realNow + 3 * MIN)).toHaveLength(2);
-  } finally { clock.mockRestore(); }
+  const session = ride(dep, 'fast-clock', arrived(30)); // stamped by a clock 25 minutes fast
+  recordSession(store, ds, session, dep.departs + 31 * MIN);
+  expect(clearHistory(store, [session])).toBe(true);
+  expect(JSON.parse(store.getItem(HISTORY_CLEAR_KEY)!)).not.toHaveProperty('at');
+  // After the clock is fixed, a new ride's report made "before" the old stamp is kept.
+  expect(recordSession(store, ds, ride(dep, 'after-fix', arrived(6)), dep.departs + 7 * MIN)).toHaveLength(1);
+  store.setItem(HISTORY_CLEAR_KEY, 'damaged');
+  expect(recordSession(store, ds, ride(dep, 'after-damage', arrived(8)), dep.departs + 9 * MIN)).toHaveLength(2);
 });
 
-it('on a slow phone, clearing uses the corrected clock, so earlier reports from the ride stay deleted (Codex review of #455)', () => {
+it('cleared reports stay cleared after a clock correction pulls them back or Resume brings the ride back (Codex review of #455)', () => {
   const store = memory(), dep = sameBus('20261104');
-  const corrected = dep.departs + 4 * MIN; // Dale's corrected time; the phone itself reads 3 minutes slow
-  const clock = vi.spyOn(Date, 'now').mockReturnValue(corrected - 3 * MIN);
-  try {
-    let session = ride(dep, 'slow-phone', arrived(3)); // reported at departs + 3 min in the corrected clock
-    recordSession(store, ds, session, dep.departs + 3.5 * MIN);
-    expect(clearHistory(store, corrected, corrected)).toBe(true);
-    session = reduceBusSession(session, { type: 'capacity', level: 'standing', now: corrected + MIN });
-    expect(recordSession(store, ds, session, corrected + MIN).map((r) => r.kind)).toEqual(['capacity']);
-  } finally { clock.mockRestore(); }
+  const session = ride(dep, 'fast-clock', arrived(10)); // saved while the clock ran 6 minutes ahead
+  recordSession(store, ds, session, dep.departs + 11 * MIN);
+  expect(clearHistory(store, [session])).toBe(true);
+  const now = dep.departs + 4 * MIN; // the corrected clock
+  const resumed = clampFutureStamps(JSON.parse(JSON.stringify(session)) as BusSession, now + 2 * MIN);
+  expect(recordSession(store, ds, resumed, now + 2 * MIN)).toEqual([]);
+  expect(recordSession(store, ds, session, dep.departs + 12 * MIN)).toEqual([]); // nor once the clock passes its old time
+  const later = reduceBusSession(resumed, { type: 'capacity', level: 'seats', now: now + 3 * MIN });
+  expect(recordSession(store, ds, later, now + 3 * MIN).map((r) => r.kind)).toEqual(['capacity']); // the ride's new report is kept
+});
+
+it('a second Clear keeps what the first Clear removed (Codex review of #455)', () => {
+  const store = memory(), dep = sameBus('20261104');
+  const held = ride(dep, 'held-in-other-tab', arrived(3)); // another tab still holds this ride
+  recordSession(store, ds, held, dep.departs + 4 * MIN);
+  expect(clearHistory(store, [held])).toBe(true);
+  expect(clearHistory(store, [])).toBe(true); // this tab no longer holds the ride
+  expect(recordSession(store, ds, held, dep.departs + 5 * MIN)).toEqual([]);
+});
+
+it('two tabs on the same ride keep both of their different reports (Codex review of #455)', () => {
+  const store = memory(), dep = sameBus('20261104');
+  const base = ride(dep, 'shared', arrived(3));
+  const tabA = reduceBusSession(base, { type: 'capacity', level: 'seats', now: dep.departs + 4 * MIN });
+  const tabB = reduceBusSession(JSON.parse(JSON.stringify(base)) as BusSession, { type: 'capacity', level: 'full', now: dep.departs + 5 * MIN });
+  recordSession(store, ds, tabA, dep.departs + 4 * MIN);
+  expect(recordSession(store, ds, tabB, dep.departs + 5 * MIN).map((r) => r.capacity).filter(Boolean)).toEqual(['seats', 'full']);
 });
 
 it('a report pulled back to now after a clock correction is not stored twice (Codex review of #455)', () => {
@@ -152,6 +169,19 @@ it('a report pulled back to now after a clock correction is not stored twice (Co
   expect(recordSession(store, ds, pulled, dep.departs + 5 * MIN)).toHaveLength(1);
 });
 
+it('a report saved before #455 keeps its identity when a clock correction pulls it back (Codex review of #455)', () => {
+  const store = memory(), dep = sameBus('20261104');
+  const session = ride(dep, 'legacy', arrived(3));
+  const legacy = { ...session, reports: session.reports.map(({ id: _id, ...r }) => r) } as BusSession; // no id, as before #455
+  recordSession(store, ds, legacy, dep.departs + 4 * MIN);
+  const stored = JSON.parse(store.getItem(HISTORY_KEY)!) as Record<string, unknown>[];
+  store.setItem(HISTORY_KEY, JSON.stringify(stored.map(({ id: _id, ...p }) => p))); // history saved before #455 too
+  const back = dep.departs + MIN;
+  expect(recordSession(store, ds, clampFutureStamps(legacy, back), back)).toHaveLength(1);
+  expect(clearHistory(store, [])).toBe(true);
+  expect(recordSession(store, ds, clampFutureStamps(legacy, back), back + MIN)).toEqual([]);
+});
+
 it('a new, different crowding answer made after a clock correction is kept (Codex review of #455)', () => {
   const store = memory(), dep = sameBus('20261104');
   const session = ride(dep, 'seats-then-standing', arrived(5), seats); // seats reported at departs + 6 min
@@ -161,35 +191,19 @@ it('a new, different crowding answer made after a clock correction is kept (Code
   expect(recordSession(store, ds, later, back + MIN).map((r) => r.capacity).filter(Boolean)).toEqual(['seats', 'standing']);
 });
 
-it('clearing covers reports still held in the ride, so Resume after a clock correction cannot bring them back (Codex review of #455)', () => {
-  const store = memory(), dep = sameBus('20261104');
-  const session = ride(dep, 'fast-clock', arrived(10)); // saved while the clock ran 6 minutes ahead
-  recordSession(store, ds, session, dep.departs + 11 * MIN);
-  const now = dep.departs + 4 * MIN; // the corrected clock
-  expect(clearHistory(store, now, now, [session])).toBe(true);
-  const resumed = clampFutureStamps(JSON.parse(JSON.stringify(session)) as BusSession, now + 2 * MIN);
-  expect(recordSession(store, ds, resumed, now + 2 * MIN)).toEqual([]);
-  expect(recordSession(store, ds, session, dep.departs + 12 * MIN)).toEqual([]); // nor once the clock passes its old time
-  // A ride's future-stamped reports never move the clear time past the real time (Neon review of #455).
-  expect(JSON.parse(store.getItem(HISTORY_CLEAR_KEY)!).at).toBe(now);
-});
-
-it('a report made a minute after clearing is kept, even while the ride holds a report stamped later (Neon review of #455)', () => {
-  const store = memory(), dep = sameBus('20261104');
-  const session = ride(dep, 'fast-then-clear', arrived(15)); // stamped 15 min after departure by a clock 14 min fast
-  const now = dep.departs + MIN;
-  expect(clearHistory(store, now, now, [clampFutureStamps(session, now)])).toBe(true);
-  const later = reduceBusSession(clampFutureStamps(session, now), { type: 'capacity', level: 'seats', now: now + MIN });
-  expect(recordSession(store, ds, later, now + MIN).map((r) => r.kind)).toEqual(['capacity']);
-});
-
-it('clearing also covers a ride saved in the other schedule mode, and old number-only boundaries still load', () => {
+it('old number-only clear times still load, and the cleared list stays small', () => {
   const store = memory(), dep = sameBus('20261104');
   const session = ride(dep, 'printed-mode', arrived(3));
   recordSession(store, ds, session, dep.departs + 4 * MIN);
   store.setItem(HISTORY_CLEAR_KEY, String(dep.departs + 5 * MIN)); // a phone cleared before #455
   expect(loadHistory(store, dep.departs + 6 * MIN)).toEqual([]);
   expect(recordSession(store, ds, ride(dep, 'after-old-clear', arrived(7)), dep.departs + 8 * MIN)).toHaveLength(1);
+  expect(clearHistory(store, [], dep.departs + 9 * MIN)).toBe(true);
+  expect(JSON.parse(store.getItem(HISTORY_CLEAR_KEY)!).at).toBe(dep.departs + 5 * MIN); // the old time is kept
+  const old = Array.from({ length: 2500 }, (_, i) => `s${i}|arrived|${dep.departs - (i < 100 ? 200 : 1) * 86_400_000}`);
+  store.setItem(HISTORY_CLEAR_KEY, JSON.stringify({ ids: old }));
+  expect(clearHistory(store, [], dep.departs)).toBe(true);
+  expect(JSON.parse(store.getItem(HISTORY_CLEAR_KEY)!).ids).toHaveLength(2000); // older than 180 days dropped, then capped
 });
 
 it('a clock rollback never hides a newer crowding answer or drops a repeated one (Codex review of #455)', () => {

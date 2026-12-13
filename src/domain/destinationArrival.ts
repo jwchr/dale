@@ -63,7 +63,11 @@ export function readLastArrival(store: Store, now: number): DestinationArrival |
   } catch { /* Corrupt or blocked storage never prevents riding. */ }
 }
 const arrivalKey = (a: DestinationArrival) => `${a.tripInstanceId}/${a.stopId}/${a.at}`;
-export function saveLastArrival(store: Store, arrival: DestinationArrival | undefined, now = Date.now()): boolean {
+/**
+ * Saves the ride's arrival, or with none dismisses one. `shown` is the arrival the rider dismissed: when another tab has
+ * since saved a different one, that one is kept, so a dismissal hides only what the rider saw (Codex review of #455).
+ */
+export function saveLastArrival(store: Store, arrival: DestinationArrival | undefined, now = Date.now(), shown?: DestinationArrival): boolean {
   try {
     // Explicit scalar allowlist: no GPS history or additional packet fields are archived here.
     let previous: { clearedAt?: unknown; dismissed?: unknown } | undefined;
@@ -71,7 +75,8 @@ export function saveLastArrival(store: Store, arrival: DestinationArrival | unde
     // A dismissal also keeps which arrival it hid, so the same one coming back from a resumed ride stays hidden even
     // when a clock change left its time after the dismissal (Codex review of #455).
     if (!arrival) {
-      const dismissed = validDestinationArrival(previous) ? arrivalKey(previous) : typeof previous?.dismissed === 'string' ? previous.dismissed : undefined;
+      if (shown && validDestinationArrival(previous) && arrivalKey(previous) !== arrivalKey(shown)) return true;
+      const dismissed = shown ? arrivalKey(shown) : validDestinationArrival(previous) ? arrivalKey(previous) : typeof previous?.dismissed === 'string' ? previous.dismissed : undefined;
       store?.setItem(ARRIVAL_KEY, JSON.stringify({ clearedAt: now, dismissed })); return true;
     }
     if (!validDestinationArrival(arrival)) return false;

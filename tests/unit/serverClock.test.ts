@@ -250,3 +250,29 @@ it('when the phone fixes its own clock, Dale drops the part of its correction th
     expect(serverOffset()).toBe(2 * MIN);
   } finally { vi.restoreAllMocks(); }
 });
+
+it('a clock set back is counted once when a Worker answer arrives before the next tick (Codex review of #455)', () => {
+  let wall = 1_765_600_000_000, mono = 1_000;
+  vi.spyOn(Date, 'now').mockImplementation(() => wall);
+  vi.spyOn(performance, 'now').mockImplementation(() => mono);
+  try {
+    noteWallClock();
+    const right = wall + 1_000;
+    wall -= 5 * MIN - 1_000; mono += 1_000; // the rider sets a correct phone back 5 minutes
+    noteServerClock(String(right)); // an answer lands before the tick and learns the phone is 5 minutes slow
+    expect(serverOffset()).toBe(5 * MIN);
+    noteWallClock(); // the tick sees the jump the correction already holds
+    expect(serverOffset()).toBe(5 * MIN);
+    expect(serverNow(Date.now())).toBe(right);
+  } finally { vi.restoreAllMocks(); }
+});
+
+it('screens hear it when a week-old correction is dropped while the page stays open (Codex review of #455)', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(NY_NOW + 5 * MIN);
+  noteServerClock(String(NY_NOW));
+  const heard = vi.fn(); onServerClockChange(heard);
+  vi.setSystemTime(NY_NOW + 8 * 86_400_000);
+  expect(serverOffset()).toBe(0);
+  await Promise.resolve();
+  expect(heard).toHaveBeenCalledTimes(1);
+});

@@ -3,7 +3,7 @@ import { byId } from './datasetIndex.ts';
 // phone across trips, summarised for the same scheduled bus (stop, route, scheduled time, kind of day).
 // Past personal observations only: never shared, never official, never about today's bus, and never
 // from the invented demo. No position is stored, only the stop and times the rider already chose.
-import type { BusSession, CapacityLevel, RiderReportKind } from './busLock';
+import { reportId, type BusSession, type CapacityLevel, type RiderReportKind } from './busLock';
 import type { Dataset, Departure, LockableDeparture } from './types';
 import { isNjtHoliday } from './holidays';
 import { weekdayType, type WeekdayType } from './time';
@@ -26,14 +26,16 @@ export interface PastReport {
   atMin: number;
   capacity?: CapacityLevel;
   reportedAt: number;
-  /** The report's place in its ride (absent on reports made before #455), its identity across clock changes. */
-  n?: number;
+  /** The report's fixed id (absent on reports saved before #455, whose identity is ride, kind and time). */
+  id?: string;
 }
 
 export const HISTORY_KEY = 'arriba.history.v1';
 export const HISTORY_CLEAR_KEY = 'arriba.history.clearedAt.v1';
 export const MAX_HISTORY = 1000;
 export const KEEP_DAYS = 180;
+/** Most cleared report ids kept: far more than one history (MAX_HISTORY) plus the rides held at Clear. */
+export const MAX_CLEARED_IDS = 2000;
 const KINDS = new Set(['no_bus', 'arrived', 'passed_without_stopping', 'capacity']);
 const LEVELS = new Set(['seats', 'standing', 'full']);
 
@@ -55,34 +57,36 @@ const valid = (x: unknown): x is PastReport => {
     && typeof p.date === 'string' && /^\d{8}$/.test(p.date) && KINDS.has(p.kind as string) && int(p.atMin)
     && typeof p.reportedAt === 'number' && Number.isFinite(p.reportedAt)
     && (p.capacity === undefined || LEVELS.has(p.capacity as string)) && (p.kind !== 'capacity' || p.capacity !== undefined)
-    && (p.n === undefined || (int(p.n) && (p.n as number) > 0));
+    && (p.id === undefined || (typeof p.id === 'string' && p.id.length > 0 && p.id.length <= 200));
 };
 
-// A report is one entry: by its place in the ride when it has one (a clock change never alters it), else by its time.
-const keyOf = (p: PastReport) => p.n === undefined ? `${p.session}|${p.kind}|${p.reportedAt}` : `${p.session}#${p.n}`;
+// A report is one entry, by its fixed id; reports saved before #455 have the same identity from their ride, kind and time.
+const keyOf = (p: PastReport) => p.id ?? `${p.session}|${p.kind}|${p.reportedAt}`;
 
-/** What Clear removed: everything reported up to `at`, and each ride still held then up to its report number `held`. */
-interface Cleared { at: number; held: Record<string, number> }
+/**
+ * What Clear removed: the ids of the reports in history and in every ride still held then. Only reports are named, never a
+ * time, so a clock change can neither bring cleared reports back nor hide reports made after Clear (Codex reviews of
+ * #455). `at` is only the time a phone cleared at before #455.
+ */
+interface Cleared { at: number; ids: Set<string> }
 
 function cleared(storage: Pick<Storage, 'getItem'> | undefined): Cleared {
   let raw: string | null | undefined;
-  try { raw = storage?.getItem(HISTORY_CLEAR_KEY); } catch { return { at: Infinity, held: {} }; }
-  if (!raw) return { at: -Infinity, held: {} };
+  try { raw = storage?.getItem(HISTORY_CLEAR_KEY); } catch { return { at: Infinity, ids: new Set() }; }
+  if (!raw) return { at: -Infinity, ids: new Set() };
   try {
     const v: unknown = JSON.parse(raw);
     // Phones cleared before #455 saved only the time.
-    if (typeof v === 'number' && Number.isFinite(v)) return { at: v, held: {} };
-    const c = v as { at?: unknown; held?: unknown } | null;
-    if (c && typeof c.at === 'number' && Number.isFinite(c.at)) {
-      const held = c.held && typeof c.held === 'object' ? Object.fromEntries(Object.entries(c.held).filter(([, n]) => typeof n === 'number' && Number.isFinite(n))) as Record<string, number> : {};
-      return { at: c.at, held };
+    if (typeof v === 'number' && Number.isFinite(v)) return { at: v, ids: new Set() };
+    const c = v as { at?: unknown; ids?: unknown } | null;
+    if (c && typeof c === 'object' && Array.isArray(c.ids)) {
+      return { at: typeof c.at === 'number' && Number.isFinite(c.at) ? c.at : -Infinity, ids: new Set(c.ids.filter((x): x is string => typeof x === 'string')) };
     }
   } catch { /* damaged: treated as never cleared, like damaged history */ }
-  return { at: -Infinity, held: {} };
+  return { at: -Infinity, ids: new Set() };
 }
 
-// A ride held at Clear keeps its old reports; the ones it had then (all of them, if made before report numbers) stay cleared.
-const wasCleared = (p: PastReport, c: Cleared) => p.reportedAt <= c.at || (p.session in c.held && (p.n === undefined || p.n <= c.held[p.session]!));
+const wasCleared = (p: PastReport, c: Cleared) => p.reportedAt <= c.at || c.ids.has(keyOf(p));
 
 export function loadHistory(storage: Pick<Storage, 'getItem'> | undefined, now: number): PastReport[] {
   try {
@@ -113,7 +117,7 @@ export function toPastReports(ds: Dataset, session: BusSession): PastReport[] {
     return [{
       session: session.id.slice(0, 80), routeId: dep.route.id, stopId: r.stopId, slot, dayType: historyDayType(dep.serviceDate), date: dep.serviceDate,
       kind: r.kind as PastReport['kind'], atMin: Math.floor((r.reportedAt - tripTimeAt(ds, trip, dep.serviceDate, r.stopIndex)) / 60_000),
-      ...(r.capacity ? { capacity: r.capacity } : {}), reportedAt: r.reportedAt, ...(r.n ? { n: r.n } : {}),
+      ...(r.capacity ? { capacity: r.capacity } : {}), reportedAt: r.reportedAt, id: reportId(r),
     }];
   });
 }
@@ -143,21 +147,23 @@ export function pruneHistory(storage: Pick<Storage, 'getItem' | 'setItem'> | und
 }
 
 /**
- * Clears the history. `realNow` is the real time in the clock reports are saved in (the phone clock moved to match Dale's
- * Worker), so a fast or pinned clock never removes reports made after the clear. `heldRides` are the current and saved
- * rides: their reports so far stay cleared by report number, whatever their times say after a clock change, while their
- * later reports are kept (Neon and Codex reviews of #455). Returns false if storage failed.
+ * Clears the history. `heldRides` are the current and saved rides: their reports so far stay cleared by id, whatever
+ * their times say after a clock change, while their later reports are kept. Earlier clears are kept too, so a ride another
+ * tab still holds cannot bring back what an earlier Clear removed (Neon and Codex reviews of #455). Returns false if
+ * storage failed.
  */
-export function clearHistory(storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | undefined, now = Date.now(), realNow = Date.now(), heldRides: readonly BusSession[] = []): boolean {
+export function clearHistory(storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | undefined, heldRides: readonly BusSession[] = [], now = Date.now()): boolean {
   try {
-    // Keep the boundary across reloads; save it before removing history so a failure never claims success.
-    const previous = cleared(storage).at;
-    const held: Record<string, number> = {};
-    for (const r of heldRides) {
-      const id = r.id.slice(0, 80);
-      held[id] = Math.max(held[id] ?? 0, r.reportCount ?? 0, ...r.reports.map((x) => x.n ?? 0));
-    }
-    storage?.setItem(HISTORY_CLEAR_KEY, JSON.stringify({ at: Math.min(Math.max(Number.isFinite(previous) ? previous : now, now), realNow), held }));
+    const before = cleared(storage);
+    let stored: unknown = [];
+    try { stored = JSON.parse(storage?.getItem(HISTORY_KEY) ?? '[]'); } catch { /* damaged history has nothing to name */ }
+    const ids = [...before.ids, ...(Array.isArray(stored) ? stored.filter(valid).map(keyOf) : []), ...heldRides.flatMap(r => r.reports.map(reportId))];
+    // A report older than history keeps is never added back anyway, so its id need not be kept. Ids end in their report's
+    // first time; ones that do not parse are kept.
+    const cutoff = now - KEEP_DAYS * 86_400_000;
+    const fresh = [...new Set(ids)].filter(id => { const t = Number(id.slice(id.lastIndexOf('|') + 1)); return !Number.isFinite(t) || t >= cutoff; });
+    // Save the boundary before removing history so a failure never claims success.
+    storage?.setItem(HISTORY_CLEAR_KEY, JSON.stringify({ ...(Number.isFinite(before.at) ? { at: before.at } : {}), ids: fresh.slice(-MAX_CLEARED_IDS) }));
     storage?.removeItem(HISTORY_KEY);
     return true;
   } catch { return false; }
