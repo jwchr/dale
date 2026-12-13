@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { liveNow, noteServerClock } from '../data/appClock';
+import { clockSample, liveNow, noteServerClock } from '../data/appClock';
 import { LIVE_ANSWERED_AT_HEADER } from '../domain/serverClock';
 import { parseLiveSnapshot, LIVE_MAX_AGE_MS, type LiveBusSnapshot } from '../domain/liveBus';
 import type { Dataset } from '../domain/types';
@@ -27,7 +27,7 @@ export function useLiveBus(ds: Dataset, session: BusSession | undefined, api: st
         const url = new URL('/v1/live', api);
         url.searchParams.set('trip', trip); url.searchParams.set('date', date);
         if (current.current?.lock.vehicleId) url.searchParams.set('vehicle', current.current.lock.vehicleId);
-        const sentAt = performance.now();
+        const sentAt = clockSample();
         const response = await fetch(url, { signal: request.signal, cache: 'no-store', credentials: 'omit', redirect: 'error' });
         // Dale answered: from here an error reply (such as the Worker's 503 "Live feed unavailable") or an unusable
         // body is a data gap, not a lost connection (Codex review on #445).

@@ -45,18 +45,26 @@ export const serverOffset = (): number => liveOffset();
 /** The app's time for a phone reading: the phone clock moved by the current correction. */
 export const serverNow = (phoneNow: number): number => phoneNow + liveOffset();
 
+/** When a live request was sent, read on both clocks; pass it back to `noteServerClock` with the answer. */
+export interface ClockSample { mono: number; wall: number }
+export const clockSample = (): ClockSample => ({ mono: performance.now(), wall: Date.now() });
+
 /**
  * Learn from one live answer's Worker clock the moment its headers arrive, before the body, so a slow body is not
  * taken for a slow phone clock. A missing or bad header changes nothing. Every fresh header renews the correction's
  * week, even when it matches what was already known. A phone that fixed its own time simply reads close to the Worker
  * now, so the correction goes back to 0.
  */
-export function noteServerClock(answeredAt: string | null, sentAt?: number): void {
+export function noteServerClock(answeredAt: string | null, sent?: ClockSample): void {
   if (pinned()) return;
   // An answer that took longer than the ignore band to come back cannot tell a slow network from a wrong clock, so a
-  // correct phone on a slow connection is not taught a false correction. `sentAt` is a performance.now() reading, which
-  // a phone setting its own time mid-request does not move (Codex reviews of #455).
-  if (sentAt !== undefined && !(performance.now() - sentAt <= CLOCK_SKEW_IGNORE_MS)) return;
+  // correct phone on a slow connection is not taught a false correction. Both clocks must agree the wait was short:
+  // the phone's wall clock jumps when the phone sets its own time mid-request, and Safari's performance.now() can skip
+  // the time a sleeping phone spent asleep (Codex reviews of #455).
+  if (sent !== undefined) {
+    const mono = performance.now() - sent.mono, wall = Date.now() - sent.wall;
+    if (!(mono >= 0 && mono <= CLOCK_SKEW_IGNORE_MS && wall >= 0 && wall <= CLOCK_SKEW_IGNORE_MS)) return;
+  }
   const next = serverClockOffset(answeredAt, Date.now());
   if (next === undefined) return;
   const changed = next !== liveOffset();
@@ -67,13 +75,6 @@ export function noteServerClock(answeredAt: string | null, sentAt?: number): voi
   } catch { /* Storage is optional. */ }
   if (changed) for (const listener of listeners) listener();
 }
-
-/**
- * The latest the time could be: the later of the app clock and the raw phone clock. Used only to refuse saved stamps
- * from the future, so a lock saved honestly is not thrown away while an old correction is still being replaced after
- * the phone's own clock was fixed (Codex review of #455). A pinned clock never moves.
- */
-export const latestNow = (shown: number): number => pinned() ? shown : Math.max(shown, serverNow(Date.now()), Date.now());
 
 /**
  * The time to judge a live answer by, once its body has arrived: the actual corrected time at that moment, not the

@@ -180,12 +180,15 @@ function passedPhase(s: BusSession): BusSession {
  * carries a future time, and the reducer would ignore every event until the phone caught up (Codex review of #455).
  */
 export function clampFutureStamps(session: BusSession, now: number): BusSession {
-  if (!finiteTime(now) || (session.lock.lockedAt <= now && session.lastActionAt <= now && !(session.waitingSince! > now))) return session;
+  // Reports too: a cleared history's boundary is real time, so a report left in the future would come back (Greptile, #455).
+  if (!finiteTime(now) || (session.lock.lockedAt <= now && session.lastActionAt <= now && !(session.waitingSince! > now)
+    && session.reports.every(r => r.reportedAt <= now))) return session;
   return {
     ...session,
     lock: { ...session.lock, lockedAt: Math.min(session.lock.lockedAt, now) },
     lastActionAt: Math.min(session.lastActionAt, now),
     ...(session.waitingSince !== undefined ? { waitingSince: Math.min(session.waitingSince, now) } : {}),
+    reports: session.reports.map(r => r.reportedAt > now ? { ...r, reportedAt: now } : r),
   };
 }
 

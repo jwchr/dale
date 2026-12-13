@@ -5,7 +5,8 @@ import { validDestinationArrival } from './destinationArrival';
 // A saved lock is only offered back (never resumed silently) and only while it still matches the
 // loaded schedule, its trip, and its day. The invented demo is never saved.
 import type { BusSession } from './busLock';
-import { clampFutureStamps, terminalIndicesFor } from './busLock';
+import { terminalIndicesFor } from './busLock';
+import { CLOCK_SKEW_IGNORE_MS } from './serverClock';
 import { KEPT_MAX } from './lock';
 import type { Dataset, Departure } from './types';
 import { tripTimeAt } from './schedule';
@@ -38,28 +39,42 @@ export function saveLock<L>(store: Store, ds: Dataset, lock: { dep: Departure; l
   } catch { /* storage full or blocked: the lock simply is not kept */ }
 }
 
-/** The saved lock, if it is still valid for this dataset and time; otherwise undefined (and forgotten). */
 /**
- * `stampNow` (default `now`) is the latest the time could be, used only to refuse stamps from the future: after a phone
- * clock is fixed, an old correction can briefly run the app clock behind stamps that were honest (Codex review of #455).
+ * The saved lock for this dataset and time. `lock` is set when it can be offered back. `held` is set when it is valid
+ * but carries a time later than the app clock, which happens when Dale's clock correction changed after the lock was
+ * saved (a phone that was fast, or fixed its own time while an old correction still applied). A held lock is neither
+ * offered nor forgotten: offering it would show a GPS fix from the future as current and ignore the rider's taps as
+ * earlier than the lock, so it waits until the app clock passes its stamps (Codex reviews of #455). Anything else
+ * invalid is forgotten.
  */
-export function loadLock<L>(store: Store, ds: Dataset, now: number, stampNow = now): SavedLock<L> | undefined {
-  if (ds.meta.demo) return undefined;
+export function readSavedLock<L>(store: Store, ds: Dataset, now: number): { lock?: SavedLock<L>; held?: true } {
+  if (ds.meta.demo) return {};
   try {
     const saved = JSON.parse(store?.getItem(LOCK_KEY) ?? 'null') as SavedLock<L> | null;
-    if (saved && saved.v === 1 && saved.feedVersion === ds.meta.feedVersion && validFor(ds, saved, now, Math.max(now, stampNow))) {
+    if (saved && saved.v === 1 && saved.feedVersion === ds.meta.feedVersion && validFor(ds, saved, now)) {
+      if (aheadOf(saved.session, now)) return { held: true };
       // Rebuilt from the schedule every time, so a lock saved before this field existed still treats
       // back-to-back Port Authority stops as one place on Resume (Greptile on #332).
       const { terminalIndices: _old, ...session } = saved.session;
       const terminalIndices = terminalIndicesFor(ds, saved.dep.pattern.stopIds, saved.dep.stopIndex);
-      // Stamps a little ahead of the app clock (kept by `stampNow`) are pulled back to it, so the rider's next tap is
-      // not ignored as earlier than the lock (Codex review of #455).
-      const usable = clampFutureStamps(session, now);
-      return { ...saved, session: terminalIndices.length ? { ...usable, terminalIndices } : usable };
+      return { lock: { ...saved, session: terminalIndices.length ? { ...session, terminalIndices } : session } };
     }
   } catch { /* Corrupt nested state must not prevent the app from opening. */ }
   forgetLock(store);
-  return undefined;
+  return {};
+}
+
+/** The saved lock, if it can be offered back now; otherwise undefined (and forgotten unless it is held). */
+export const loadLock = <L>(store: Store, ds: Dataset, now: number): SavedLock<L> | undefined => readSavedLock<L>(store, ds, now).lock;
+
+/**
+ * Whether a saved lock holds a time after `now`. Dale's own stamps must not be after it at all. Times from NJ Transit's
+ * clock (GPS fixes) get the 10-second band Dale leaves uncorrected, so a phone a few seconds slow can still resume.
+ */
+function aheadOf(session: BusSession, now: number): boolean {
+  const own = [session.lock.lockedAt, session.lastActionAt, session.waitingSince, session.lastReceivedAt, session.destinationArrival?.recordedAt];
+  const agency = [session.lock.last?.observedAt, session.lock.pending?.observedAt];
+  return own.some((t) => t !== undefined && t > now) || agency.some((t) => t !== undefined && t > now + CLOCK_SKEW_IGNORE_MS);
 }
 
 /**
@@ -81,7 +96,7 @@ export function forgetLock(store: Store): void {
   try { store?.removeItem(LOCK_KEY); } catch { /* nothing to forget */ }
 }
 
-function validFor<L>(ds: Dataset, s: SavedLock<L>, now: number, stampNow: number): boolean {
+function validFor<L>(ds: Dataset, s: SavedLock<L>, now: number): boolean {
   const dep = s.dep;
   const session = s.session;
   if (!dep || !session || typeof session.id !== 'string' || typeof dep.tripId !== 'string' || !Number.isFinite(dep.departs) || !Number.isFinite(dep.arrivesEnd)) return false;
@@ -121,7 +136,7 @@ function validFor<L>(ds: Dataset, s: SavedLock<L>, now: number, stampNow: number
     && Number.isInteger(r.stopIndex) && r.stopId === dep.pattern.stopIds[r.stopIndex] && r.tripInstanceId === dep.tripInstanceId
     && (r.kind !== 'capacity' || ['seats', 'standing', 'full'].includes(r.capacity ?? '')))) return false;
   const leg = s.leg as { fromStopId?: unknown; toStopId?: unknown; routeIds?: unknown } | null;
-  if (session.destinationArrival && (!validDestinationArrival(session.destinationArrival) || session.destinationArrival.tripInstanceId !== dep.tripInstanceId || typeof leg?.toStopId !== 'string' || !samePlace(ds, session.destinationArrival.stopId, leg.toStopId) || dep.pattern.stopIds[session.destinationArrival.stopIndex] !== session.destinationArrival.stopId || session.destinationArrival.at < session.lock.lockedAt || session.destinationArrival.recordedAt > stampNow)) return false;
+  if (session.destinationArrival && (!validDestinationArrival(session.destinationArrival) || session.destinationArrival.tripInstanceId !== dep.tripInstanceId || typeof leg?.toStopId !== 'string' || !samePlace(ds, session.destinationArrival.stopId, leg.toStopId) || dep.pattern.stopIds[session.destinationArrival.stopIndex] !== session.destinationArrival.stopId || session.destinationArrival.at < session.lock.lockedAt)) return false;
   if (!leg || typeof leg.fromStopId !== 'string' || typeof leg.toStopId !== 'string' || !Array.isArray(leg.routeIds)
     || !leg.routeIds.every((id) => typeof id === 'string') || !samePlace(ds, leg.fromStopId, String(dep.pattern.stopIds[dep.stopIndex]))) return false;
   // Any Port Authority stop ID is the same place: a saved Port Authority commute can lock a late bus that leaves
@@ -136,7 +151,7 @@ function validFor<L>(ds: Dataset, s: SavedLock<L>, now: number, stampNow: number
   if (JSON.stringify(session.departure) !== JSON.stringify(dep)) return false;
   if (pattern.stopIds[dep.stopIndex] === undefined || session.departure?.tripInstanceId !== dep.tripInstanceId) return false;
   if (session.phase === 'left' || session.phase === 'ended') return false;
-  // Not before it was made (a clock set back), and not long after the trip's scheduled end.
-  if (!(stampNow >= session.lock.lockedAt) || !(stampNow >= session.lastActionAt) || now > dep.arrivesEnd + RESUME_AFTER_END_MS) return false;
+  // Not long after the trip's scheduled end. Stamps later than now (a clock set back) hold the lock instead: aheadOf.
+  if (now > dep.arrivesEnd + RESUME_AFTER_END_MS) return false;
   return true;
 }

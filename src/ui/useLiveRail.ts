@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { liveNow, noteServerClock } from '../data/appClock';
+import { clockSample, liveNow, noteServerClock } from '../data/appClock';
 import { LIVE_ANSWERED_AT_HEADER } from '../domain/serverClock';
 import { parseLiveRailBoard, railBoardAt, type LiveRailBoard, type RailBoardCode } from '../domain/railLive';
 
@@ -16,7 +16,7 @@ export function useLiveRail(api: string | undefined, codes: RailBoardCode[], now
     async function one(code: RailBoardCode, signal: AbortSignal): Promise<LiveRailBoard> {
       try {
         const url = new URL('/v1/rail', api); url.searchParams.set('station', code);
-        const sentAt = performance.now();
+        const sentAt = clockSample();
         const response = await fetch(url, { signal, cache: 'no-store', credentials: 'omit', redirect: 'error' });
         if (!response.ok) return { state: 'unavailable', station: code };
         noteServerClock(response.headers.get(LIVE_ANSWERED_AT_HEADER), sentAt); // before the body (CodeRabbit)

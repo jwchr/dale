@@ -57,6 +57,8 @@ export function readLastArrival(store: Store, now: number): DestinationArrival |
   try {
     const value: unknown = JSON.parse(store?.getItem(ARRIVAL_KEY) ?? 'null');
     if (validDestinationArrival(value) && value.recordedAt <= now && now - value.recordedAt <= ARRIVAL_RETENTION_MS) return value;
+    // Saved after the app clock: wait (a stale clock correction can be undone by the next live answer), never delete.
+    if (validDestinationArrival(value) && value.recordedAt > now) return;
     if (!(value && typeof value === 'object' && time((value as { clearedAt?: unknown }).clearedAt))) store?.removeItem(ARRIVAL_KEY);
   } catch { /* Corrupt or blocked storage never prevents riding. */ }
 }

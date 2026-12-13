@@ -33,12 +33,12 @@ import { alightableIndex, dropIndex, isNyTerminal, samePlace } from '../domain/p
 import { gateFor, type GateAnswer, type GatePosting } from '../domain/gate';
 import { isNjtHoliday } from '../domain/holidays';
 import { clampFutureStamps, createBusSession, reduceBusSession, terminalIndicesFor, type BusSession, type BusSessionEvent } from '../domain/busLock';
-import { forgetLock, loadLock, saveLock, type SavedLock } from '../domain/lockStore';
+import { forgetLock, readSavedLock, saveLock, type SavedLock } from '../domain/lockStore';
 import { clearHistory, historyDayType, loadHistory, pruneHistory, recordSession, summarize, type PastReport } from '../domain/reportHistory';
 import { cacheDepartureLists, departuresOn, nextDepartures, tripArrivalAt, tripStopTimes } from '../domain/schedule';
 import { addDays, clockChangeBetween, formatTime12, localYmd, weekdayIndex, weekdayType } from '../domain/time';
 import { useNow } from './useNow';
-import { latestNow, onServerClockChange, serverOffset } from '../data/appClock';
+import { onServerClockChange, serverOffset } from '../data/appClock';
 import type { Dataset, Departure, Stop } from '../domain/types';
 import type { RescueOption } from '../domain/rescue';
 import { displayStopName, nyTerminalName, strings, type Lang, type Strings } from './i18n';
@@ -344,7 +344,10 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
   const lockNow = now + (ds.meta.demo ? demoAdvanceMs : 0);
   /** A lock saved on this phone before a refresh or close, offered back (never resumed silently). */
   // Read at once (not after the first render), so a locked-phone ride saved with it is kept until the rider decides.
-  const [resumable, setResumable] = useState<SavedLock<Leg> | undefined>(() => loadLock<Leg>(store, ds, now, latestNow(now)));
+  const opening = useMemo(() => readSavedLock<Leg>(store, ds, now), []); // eslint-disable-line react-hooks/exhaustive-deps
+  const [resumable, setResumable] = useState<SavedLock<Leg> | undefined>(opening.lock);
+  /** The saved lock is valid but stamped later than the app clock: offer it once the clock passes it (lockStore.ts). */
+  const lockHeld = useRef(!!opening.held);
   const [settings, setSettings] = useSettings();
   const [favorites, setFavorites] = useState<Favorite[]>(() => loadFavorites(store));
   const commuteChanges = useCommuteChanges(LIVE_API, ds, favorites, now, fromCache, store);
@@ -455,9 +458,19 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
   const hasUpcomingChange = screen.name === 'home' && upcomingChange;
 
   // Offer a lock saved before the app was closed; keep the current lock saved on this phone as it changes.
-  useEffect(() => { setResumable(loadLock<Leg>(store, ds, now, latestNow(now))); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  // An offer left on screen expires like a saved lock does (and is cleared from the phone then).
-  useEffect(() => { if (resumable && !loadLock<Leg>(store, ds, now, latestNow(now))) setResumable(undefined); }, [now]); // eslint-disable-line react-hooks/exhaustive-deps
+  // An offer left on screen expires like a saved lock does (and is cleared from the phone then), and steps aside while a
+  // clock correction puts its stamps in the future. A held lock is checked again on every tick and clock change (`now`
+  // follows both) until it can be offered or is gone. A lock the rider made since replaces the held one.
+  const recheckSaved = () => {
+    const saved = readSavedLock<Leg>(store, ds, now);
+    lockHeld.current = !!saved.held;
+    setResumable(saved.lock);
+    return saved.lock;
+  };
+  useEffect(() => {
+    if (activeLock) lockHeld.current = false;
+    else if (resumable || lockHeld.current) recheckSaved();
+  }, [now]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (activeLock) saveLock(store, ds, activeLock.session.phase === 'following' ? undefined : activeLock, now);
   }, [activeLock]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -481,6 +494,8 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
     const session = clampFutureStamps(current.session, Date.now() + serverOffset());
     return session === current.session ? current : { ...current, session };
   })), [ds]);
+  // An arrival saved ahead of the app clock waits until the clock reaches it (readLastArrival keeps it).
+  useEffect(() => { if (!lastArrival && !ds.meta.demo) { const saved = readLastArrival(store, now); if (saved) setLastArrival(saved); } }, [now]);
   const savedArrival = useRef('');
   // Runs after the complete feed packet (including cancellations/skips) has updated the session.
   useEffect(() => {
@@ -613,7 +628,12 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
         {resumable && !activeLock && <aside className="lock-return" role="note">
           <p>{t.busLock.resumePrompt(formatTime12(resumable.dep.departs, tz, settings.lang), routeLabel(resumable.dep.route.shortName, t.gateTurnpikeExpress), stopName(resumable.dep.pattern.stopIds[resumable.dep.stopIndex]!))}</p>
           <div className="row-between">
-            <button className="primary" onClick={() => { setActiveLock({ dep: resumable.dep, leg: resumable.leg, session: resumable.session }); setScreen({ name: 'departure', dep: resumable.dep, leg: resumable.leg }); setResumable(undefined); }}>{t.busLock.resumeYes}</button>
+            <button className="primary" onClick={() => {
+              // Read again at the tap: the clock may have been corrected since the offer appeared (Codex review of #455).
+              const saved = recheckSaved();
+              if (saved?.session.id !== resumable.session.id) return;
+              setActiveLock({ dep: saved.dep, leg: saved.leg, session: saved.session }); setScreen({ name: 'departure', dep: saved.dep, leg: saved.leg }); setResumable(undefined);
+            }}>{t.busLock.resumeYes}</button>
             <button onClick={() => { forgetLock(store); setResumable(undefined); }}>{t.busLock.resumeNo}</button>
           </div>
         </aside>}

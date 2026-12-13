@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { CLOCK_SKEW_IGNORE_MS, LIVE_ANSWERED_AT_HEADER, serverClockOffset } from '../../src/domain/serverClock';
-import { liveNow, noteServerClock, onServerClockChange, reloadServerClock, resetServerClock, serverNow, serverOffset } from '../../src/data/appClock';
+import { clockSample, liveNow, noteServerClock, onServerClockChange, reloadServerClock, resetServerClock, serverNow, serverOffset } from '../../src/data/appClock';
 import { departureEvidence, type DepartureBatch } from '../../src/domain/liveDepartures';
 import { loadNyLive, nyLiveEvidence } from '../../src/data/nyNow';
 import type { DepartureRequest } from '../../src/domain/liveDepartures';
@@ -163,30 +163,28 @@ it('keeps the time an answer was judged at, so rows do not show a report that ex
   expect(departureEvidence({ ...batch, judgedAt: undefined }, item, at - 30_000).kind).toBe('cancelled');
 });
 
-it('learns nothing from an answer that took longer than the ignore band, so a slow network is not a wrong clock (Codex review of #455)', () => {
+it('learns only from an answer both clocks saw come back within the ignore band (Codex reviews of #455)', () => {
   fakeStorage();
-  vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(NY_NOW + 12_000); // a correct phone; the header took 12 seconds
-  const elapsed = vi.spyOn(performance, 'now').mockReturnValue(50_000 + 12_000);
-  noteServerClock(String(NY_NOW), 50_000);
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const mono = vi.spyOn(performance, 'now');
+  const ask = (wall: number) => { mono.mockReturnValue(50_000); vi.setSystemTime(wall); return clockSample(); };
+  // A correct phone whose header took 12 seconds: a slow network, not a wrong clock.
+  const slow = ask(NY_NOW); vi.setSystemTime(NY_NOW + 12_000); mono.mockReturnValue(62_000);
+  noteServerClock(String(NY_NOW), slow);
   expect(serverOffset()).toBe(0);
-  // The phone was a minute fast when it asked and set its own time while waiting: the wall clock shows the 11-second
-  // wait as -49 seconds, but the request's own timer still sees 11 seconds, so nothing is learned.
-  vi.setSystemTime(NY_NOW - 1_000); elapsed.mockReturnValue(50_000 + 11_000);
-  noteServerClock(String(NY_NOW + 10_000), 50_000);
+  // The phone was a minute fast and set its own time while waiting: the wall clock shows the wait as -49 seconds.
+  const fixedMidway = ask(NY_NOW + 60_000); vi.setSystemTime(NY_NOW + 11_000); mono.mockReturnValue(61_000);
+  noteServerClock(String(NY_NOW + 10_000), fixedMidway);
   expect(serverOffset()).toBe(0);
-  elapsed.mockReturnValue(50_000 + 3_000); // a quick answer still teaches a real 3-minute error
-  noteServerClock(String(NY_NOW - 1_000 - 3 * MIN), 50_000);
-  expect(serverOffset()).toBe(-3 * MIN);
-  elapsed.mockRestore();
-});
-
-it('takes the later of app and phone time for refusing future stamps, but never moves a pinned clock (Codex review of #455)', async () => {
-  const { latestNow } = await import('../../src/data/appClock');
-  vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(NY_NOW + 5 * MIN);
-  noteServerClock(String(NY_NOW)); // phone 5 minutes fast: the app clock runs behind the phone
-  expect(latestNow(NY_NOW)).toBe(NY_NOW + 5 * MIN);
-  vi.stubGlobal('location', { search: '?now=2026-11-04T07:00' });
-  expect(latestNow(NY_NOW - MIN)).toBe(NY_NOW - MIN);
+  // Safari slept 30 seconds mid-request: performance.now() counts 3 seconds, the wall clock 30, so nothing is learned.
+  const slept = ask(NY_NOW); vi.setSystemTime(NY_NOW + 30_000); mono.mockReturnValue(53_000);
+  noteServerClock(String(NY_NOW), slept);
+  expect(serverOffset()).toBe(0);
+  // A quick answer on both clocks still teaches a real 3-minute error.
+  const quick = ask(NY_NOW); vi.setSystemTime(NY_NOW + 3_000); mono.mockReturnValue(53_000);
+  noteServerClock(String(NY_NOW + 2_000 - 3 * MIN), quick);
+  expect(serverOffset()).toBe(-3 * MIN - 1_000);
+  mono.mockRestore();
 });
 
 it('picks up a correction another tab learned or cleared, and redraws (Codex review of #455)', async () => {

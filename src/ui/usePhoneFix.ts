@@ -3,6 +3,7 @@
 // memory on this phone; nothing is stored, logged or sent.
 import { useEffect, useRef, useState } from 'react';
 import type { Fix } from '../domain/tripProgress';
+import { onServerClockChange, serverOffset } from '../data/appClock';
 
 export type GpsState = 'off' | 'asking' | 'on' | 'denied' | 'unsupported' | 'failed';
 
@@ -24,5 +25,14 @@ export function usePhoneFix(enabled: boolean, now: number): { phone?: Fix; gps: 
     );
     return () => { navigator.geolocation.clearWatch(id); setPhone(undefined); };
   }, [enabled]);
+  // A clock correction moves Dale's clock, so a held fix moves with it and keeps its real age (Greptile, #455).
+  useEffect(() => {
+    let offset = serverOffset();
+    return onServerClockChange(() => {
+      const delta = serverOffset() - offset;
+      offset += delta;
+      if (delta) setPhone(p => p && { ...p, at: p.at + delta });
+    });
+  }, []);
   return { phone, gps };
 }

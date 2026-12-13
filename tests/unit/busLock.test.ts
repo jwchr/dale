@@ -315,6 +315,12 @@ describe('clampFutureStamps (Codex review of #455)', () => {
     expect(fixed.lastActionAt).toBe(START + 60_000);
     expect(reduceBusSession(fixed, { type: 'follow', now: START + 61_000 }).phase).toBe('following');
   });
+  it('pulls future reports back too, so a cleared history cannot get them back later (Greptile, #455)', () => {
+    const reported = reduceBusSession(waiting(), { type: 'no_bus', now: dep.departs });
+    const fixed = clampFutureStamps(reported, dep.departs - 60_000);
+    expect(fixed.reports[0]?.reportedAt).toBe(dep.departs - 60_000);
+    expect(fixed.reports[0]?.kind).toBe('no_bus');
+  });
   it('leaves a lock with no future stamps untouched', () => {
     const session = make();
     expect(clampFutureStamps(session, START + 60_000)).toBe(session);
