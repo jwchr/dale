@@ -211,8 +211,8 @@ Known Worker behavior if the new context is refused (capacity or write budget): 
 
 ## Feed quirks
 
-What NJ Transit's feeds were seen to do (checked Nov 26 to Dec 1, 2026 in the saved answers; recheck before relying on any of it):
+What NJ Transit's feeds were seen to do (small samples from Nov 26 to Dec 1, 2026, including 19 saved rail files on Nov 30; recheck before relying on any of it):
 
-- BUSDV2's HBLR and NLR vehicle modes answer with the bus list, so no Hudson-Bergen or Newark light rail car location has been saved from it. River Line cars come in the bus list. NJ Transit's rail GTFS-RT carries none of these cars either. No primary source of those light rail car locations is known. `/v1/collection` `busDvCoverage` marks each light rail mode `same-as-bus` or `none`.
-- BUSDV2 has sent some vehicles more than once in one answer (about five times each since Nov 30), and lists 8 to 13% fewer vehicles than bus GTFS-RT at the same moment. Bus GTFS-RT never repeats. `busDvCoverage` counts each vehicle once.
+- BUSDV2's HBLR and NLR vehicle modes answer with the bus list, so no Hudson-Bergen or Newark light rail car location has been saved from it. River Line cars came in the bus list, except one evening (Nov 30) when BUSDV2 had none while GTFS-RT still showed one car. NJ Transit's rail GTFS-RT carries no Hudson-Bergen or Newark car. No primary source of those light rail car locations is known. `/v1/collection` `busDvCoverage` marks each light rail mode `same-as-bus`, `none`, or `ok` if it ever returns light rail cars.
+- BUSDV2 has sent some vehicles more than once in one answer (about five times each since Nov 30), and lists 8 to 13% fewer vehicles than bus GTFS-RT at the same moment. No repeats were seen in bus GTFS-RT in those samples. `busDvCoverage` counts each vehicle once.
 - BUSDV2's `VehicleDistanceMiles` is in feet, not miles; `busDvCoverage.maxMiles` converts it.
