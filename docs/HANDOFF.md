@@ -24,7 +24,6 @@ Updated 2026-12-13. Repository `jwchr/dale`; public app https://jwchr.github.io/
 - Rider-shared GPS (#105): roadmap only. Jeff's Nov 21 answers (on the issue) set a report lifetime of about two minutes, no bot check for now, and opt-in sharing between official updates; sharing stays off by default and asks consent before sending any location. Building it still needs an independent privacy review and its own release OK.
 - Email NJ Transit developer support for stop fare zone data (D74); a draft is ready.
 - Phone test on both household phones (Android Chrome and iPhone Safari): install, save a trip, reverse it, open a trip from Port Authority, go offline; also the optional settings (slogans, bilingual buttons, home photo) and a MyBus text draft without sending it.
-- Route distance (#234): check one real ride's road distance on the public site.
 - Printed Pascack Valley timetable and Secaucus to New York Penn trains for the train backup, when he has them.
 - Should the app stay publicly reachable or be household only.
 - Any new live rail access check needs his yes, at most one per 24 hours (`docs/RAIL_API_CHECK.md`).
