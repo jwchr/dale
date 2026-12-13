@@ -44,6 +44,10 @@
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.75), 0 0 10px rgba(0, 0, 0, 0.45); }
 :root[data-look='household'] .top-version { align-items: flex-start; text-align: start; padding-inline-start: 10px; margin-inline-start: 2px; border-inline-start: 1px solid rgba(255, 255, 255, 0.6); }
 :root[data-look='household'] .top .top-version { flex: 1 1 0; min-width: 0; }
+/* The version pill stacks version over day and time, right after its dot, and is only as wide as its text. */
+:root[data-look='household'] .top .beta-pill { white-space: normal; text-align: start; line-height: 1.15; }
+:root[data-look='household'] .top .beta-label > span { display: block; }
+:root[data-look='household'] .top .beta-label > .beta-sep { display: none; }
 /* The build stamp moves into the Beta pill's tooltip and Settings; screen readers still hear it here. */
 :root[data-look='household'] .top-stamp { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 :root[data-look='household'] .beta-pill { background: rgba(28, 44, 36, 0.74); color: #fff; border: 1px solid rgba(255, 255, 255, 0.3); font-size: min(.66rem, 3.6cqi); font-weight: 550; padding: 4px 9px; gap: 5px;
@@ -60,9 +64,6 @@
 
 /* The wider "d" mark and the version pill leave less room, so on phone-width bars the slogan takes its own row, as in Turnpike. */
 @container top-bar (max-width: 24rem) {
-  /* Narrow bars: the version pill stacks version over date, right after its dot, and is only as wide as its text. */
-  :root[data-look='household'] .top .beta-pill { white-space: normal; text-align: start; line-height: 1.15; }
-  :root[data-look='household'] .top .beta-label > span { display: block; }
   /* The pill now shows on every screen, Back included: its group starts from zero width so it wraps inside the pill
      (two short lines) instead of dropping onto a row of its own. */
   :root[data-look='household'] .top .top-actions { flex: 1 1 0; justify-content: flex-end; }
