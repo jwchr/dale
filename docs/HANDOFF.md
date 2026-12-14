@@ -11,11 +11,11 @@ Updated 2026-12-13. Repository `jwchr/dale`; public app https://jwchr.github.io/
 - **Schedules:** full-day times for 7 days with holidays, and "What changed for my commute".
 - **PABT gates:** NJ Transit's whole Port Authority departure board with live gates (D91, D105) and the gate guide.
 - **Train:** live NJ Transit departure board and the New York Penn guide.
-- **Version stamp** top right on every screen: version plus the Eastern day and time of the build (#457). Stop names show in normal case instead of ALL CAPS on lists, maps and the stop sign (#458), and bus destinations and town names do too (#459); the LED bus sign stays in caps.
+- **Version stamp** top right on every screen: version plus the Eastern day and time of the build (#457). Stop names, bus destinations and town names show in normal case instead of ALL CAPS (#458, #459); Spanish printed stop names say "hacia Nueva York" (#460). Live times correct for a phone clock that is off by more than 10 seconds once the Worker sends its answer time (#455).
 - **Also:** Stats page (D100, D101), Data and health page, first-ride guide, tour guide, route 165 fares, six styles, English and Spanish, home photo, opening video (D95), offline copy, crash recovery screen.
 - **Worker:** live bus feed with schedule fallback, weekly schedule rollover (D68), private statewide raw history in R2 for bus, rail, board, traffic and weather feeds (D84), nightly ghost-bus count, Transit Trouble, buses that just left (D92), arrival history for "How sure are we?", road times (D93), rail board.
 - **Built, not turned on:** "Get me to New York" (`VITE_NY_NOW`) and same-hour history (`VITE_HOUR_POOL`), both waiting on Jeff; stop alerts with the phone locked (needs Jeff's two Cloudflare secrets); unusual-days day groups (#419, nothing on screen yet); town borders for Welcome cards (#208).
-- **Merged, waiting for the next Worker deploy:** the `worker/ride-alerts.ts` part of #446; fewer repeat gate checks while the Port Authority board is fresh (#451); the `worker/busdv-archive.ts` cleanup in #452; NJ Transit pull fixes (#454: a bad bus token is refused, DELETED trips count as cancelled, station schedule retries capped).
+- **Merged, waiting for the next Worker deploy:** the `worker/ride-alerts.ts` part of #446; fewer repeat gate checks while the Port Authority board is fresh (#451); the `worker/busdv-archive.ts` cleanup in #452; NJ Transit pull fixes (#454: a bad bus token is refused, DELETED trips count as cancelled, station schedule retries capped). The answer-time header for the phone clock fix (#455).
 
 ## Waiting on the owner
 - Worker deploy for the larger storage caps (D106, merged, not deployed): waits for Jeff's one-line chat confirmation. The arrival-confidence learning store fills its old 100 MB cap about Dec 16 without it.
@@ -45,6 +45,7 @@ Updated 2026-12-13. Repository `jwchr/dale`; public app https://jwchr.github.io/
 
 ## Known problems
 - R2 archive grows about 2.6 GB a day (Dec 2026); raw saving stops itself at 498 GB of reserved bytes, before the shared 500 GB guard, around June 2027 at that rate, and may meet the operation or write limits first (`docs/HISTORY_COLLECTION.md`).
+- Nightly timetable archive missed Dec 14 (00:55 UTC): #454 added a package the archive step did not install; fixed by the archive dependency PR, then one catch-up run.
 - Flaky under load, pass alone: `map-errors.spec.ts` (software WebGL), `live-bus.spec.ts:268`, `locked-alerts.spec.ts:299` and `:399`, `header-wrap`. Run one `npm run verify` at a time.
 - Safari on iPhone is not qualified: needs a real iPhone or Simulator check.
 - Cancellation age: a schedule row shows a cancellation only while NJ Transit's own timestamp is under 2 minutes old, then falls back to "no prediction"; a locked ride that got the cancellation stays cancelled (the lock reducer never clears it), so the two screens can differ. Unverified against saved history; check before changing.
