@@ -60,3 +60,25 @@ for (const skin of ['household', 'turnpike', 'parkway', 'nyc', 'garden', 'clean'
     }
   });
 }
+
+// Dec 14 Simulator check: on a 440pt iPhone the household slogan beside Back and the version pill wrapped to ten
+// one-word lines. At every phone width it now takes its own row, so it stays short.
+for (const lang of ['en', 'es'] as const) for (const screen of ['home', 'trip'] as const) {
+  test(`household slogan stays on a few lines at phone widths (${lang}, ${screen})`, async ({ page }) => {
+    await page.addInitScript(({ lang, favorites }) => {
+      localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang, theme: 'light', skin: 'household' }));
+      localStorage.setItem('arriba.favorites.v1', JSON.stringify(favorites));
+    }, { lang, favorites });
+    for (const width of [390, 412, 440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto('/?printed=1&now=2026-11-04T07:50');
+      await expect(page.locator('.dep').first()).toBeVisible();
+      if (screen === 'trip') { await page.locator('.dep').first().click(); await expect(page.locator('header.top .icon-btn').first()).toBeVisible(); }
+      const lines = await page.locator('header.top .top-slogan').evaluate(node => {
+        const range = document.createRange(); range.selectNodeContents(node);
+        return new Set([...range.getClientRects()].filter(r => r.width > 0).map(r => Math.round(r.top))).size;
+      });
+      expect(lines, `${width}px`).toBeLessThanOrEqual(3);
+    }
+  });
+}

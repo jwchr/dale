@@ -1,7 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { loadPabtBoard } from '../data/pabtBoard';
+import { serverOffset } from '../data/appClock';
 import { parseLaneGate } from '../domain/gate';
-import { PABT_TIME_ZONE, countdownTime, stillUpcoming, type PabtBoardData, type PabtBoardRow } from '../domain/pabtBoard';
+import { PABT_TIME_ZONE, boardSavedAt, countdownTime, stillUpcoming, type PabtBoardData, type PabtBoardRow } from '../domain/pabtBoard';
 import { routeNumber } from '../domain/routeDisplay';
 import { formatTime12, localYmd } from '../domain/time';
 import { GateGuide } from './GateGuide';
@@ -138,7 +139,7 @@ export function PabtBoard({ api, myRoutes, now, t, lang, onGuide }: {
   const [limit, setLimit] = useState(PAGE_SIZE);
   const nextRow = useRef<number | undefined>(undefined);
   const query = search.trim().toLowerCase();
-  const savedAt = board ? board.receivedWall - board.ageSeconds * 1000 : 0;
+  const savedAt = board ? boardSavedAt(board.receivedWall, board.ageSeconds, serverOffset()) : 0;
   const upcoming = board?.rows.filter(row => stillUpcoming(row, now, savedAt)) ?? [];
   const matches = upcoming.filter(row => (!myBuses || myRoutes.has(routeNumber(row.route.toUpperCase())))
     && (!query || `${row.route} ${row.destination}`.toLowerCase().includes(query)));

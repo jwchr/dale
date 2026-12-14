@@ -843,7 +843,7 @@ function useLiveDepartureLookup(ds: Dataset, requests: ReturnType<typeof request
   const reports = new Map(live?.batch?.items.map(item => [departureKey(item.query), item]));
   const evidence = (d: Departure, toStopId: string): DepartureEvidence | undefined => !live ? undefined
     : live.state !== 'available' ? { kind: live.state === 'checking' ? 'checking' : 'unavailable' }
-    : departureEvidence(live.batch, reports.get(departureKey(requestFor(ds, d, toStopId))), now);
+    : departureEvidence(live.batch, reports.get(departureKey(requestFor(ds, d, toStopId))), now, live.carried);
   return { live, reports, evidence };
 }
 

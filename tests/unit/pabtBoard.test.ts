@@ -103,3 +103,16 @@ describe('stillUpcoming (Neon Dec12 c P1, CodeRabbit major)', () => {
     expect(stillUpcoming(row(-10, { kind: 'boarding' }), now, now - 30 * 60_000)).toBe(true);
   });
 });
+
+describe('boardSavedAt (Dec 14 bug hunt: board times use the corrected clock)', () => {
+  it('moves the save time by the phone-clock correction, like the on-screen now', async () => {
+    const { boardSavedAt, countdownTime } = await import('../../src/domain/pabtBoard');
+    const real = Date.UTC(2026, 11, 14, 22, 0, 0);
+    const fastPhone = real + 4 * 60_000, offset = -4 * 60_000;
+    // The board arrived 60 s after it was saved; "in 6 mins" means 6 minutes after the save, real time.
+    const savedAt = boardSavedAt(fastPhone, 60, offset);
+    expect(savedAt).toBe(real - 60_000);
+    expect(countdownTime(6, savedAt)).toBe(real + 5 * 60_000);
+    expect(boardSavedAt(real, 60, 0)).toBe(real - 60_000);
+  });
+});

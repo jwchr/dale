@@ -264,3 +264,16 @@ it('revalidates the public main schedule by representation ETag, including weak 
   expect(await unchanged.text()).toBe('');
   expect((await router.fetch(request('"other"'), env)).status).toBe(200);
 });
+
+it('says "checking", not "not checked", for a row an older carried-forward answer never covered (Dec 14 bug hunt)', () => {
+  const prediction = { stopIndex: 1, at: NOW + 60_000, observedAt: NOW - 10_000, kind: 'departure' as const };
+  const feed = { state: 'ok' as const, timestamp: NOW - 10_000 };
+  const snapshot: LiveBusSnapshot = { v: 1, source: LIVE_SOURCE, feedVersion: ds.meta.feedVersion, tripInstanceId: 'T1@20261104',
+    receivedAt: NOW, updatedAt: prediction.observedAt, updates: feed, vehicles: feed, observations: [], predictions: [prediction], skippedStops: [] };
+  const batch = departureBatchFromLock(ds, q, snapshot)!;
+  expect(departureEvidence(batch, undefined, NOW, true).kind).toBe('checking');
+  // A complete answer that left the row out still says so.
+  expect(departureEvidence(batch, undefined, NOW).kind).toBe('limited');
+  // A covered row keeps its live estimate while the new request runs.
+  expect(departureEvidence(batch, batch.items[0], NOW, true).kind).toBe('live');
+});

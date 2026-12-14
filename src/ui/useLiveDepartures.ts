@@ -4,7 +4,8 @@ import { LIVE_ANSWERED_AT_HEADER } from '../domain/serverClock';
 import { departureKey, MAX_DEPARTURE_QUERIES, parseDepartureBatch, type DepartureBatch, type DepartureRequest } from '../domain/liveDepartures';
 import type { Dataset } from '../domain/types';
 
-type Result = { key: string; state: 'checking' | 'available' | 'unavailable'; batch?: DepartureBatch };
+/** `carried`: an older answer kept for the rows it covers while the new request is on its way. */
+type Result = { key: string; state: 'checking' | 'available' | 'unavailable'; batch?: DepartureBatch; carried?: boolean };
 
 export function useLiveDepartures(ds: Dataset, requests: DepartureRequest[], api: string | undefined, now: number) {
   const enabled = !ds.meta.demo && !ds.meta.transcribed && ds.meta.realtime?.provider === 'njt-bus-g2';
@@ -57,7 +58,7 @@ export function useLiveDepartures(ds: Dataset, requests: DepartureRequest[], api
       // Carry forward only exact trip/date/stop matches. Consumers still apply the original source age.
       const current = new Set(queries.map(departureKey));
       const items = result.batch.items.filter(item => current.has(departureKey(item.query)));
-      if (items.length) return { key, state: 'available', batch: { ...result.batch, items } } satisfies Result;
+      if (items.length) return { key, state: 'available', batch: { ...result.batch, items }, carried: true } satisfies Result;
     }
   }
   return { key, state: 'checking' } satisfies Result;
