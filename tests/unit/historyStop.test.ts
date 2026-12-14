@@ -184,4 +184,4 @@ it('actual stop reports filename-only mismatch as booleans and still refuses it'
   expect(r.stderr).not.toMatch(/transport-name|synthetic-token|index\.js|original-code-hash/);
 });
 
-it('native active-to-off propagation may take30seconds, then requires35seconds of stable OFF',()=>{const r=run('delayed-off');expect(r.error).toBeUndefined();expect(r.status).toBe(0);expect(r.stderr).toBe('');expect(r.stdout).toContain('counters unchanged across 35 seconds');});
+it('native active-to-off propagation may take 30 seconds, then requires 35 seconds of stable OFF',()=>{const r=run('delayed-off');expect(r.error).toBeUndefined();expect(r.status).toBe(0);expect(r.stderr).toBe('');expect(r.stdout).toContain('counters unchanged across 35 seconds');});
