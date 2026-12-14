@@ -6,8 +6,10 @@ import type { Dataset } from '../domain/types';
 
 /** `carried`: an older answer kept for the rows it covers while the new request is on its way. */
 type Result = { key: string; state: 'checking' | 'available' | 'unavailable'; batch?: DepartureBatch; carried?: boolean };
+/** `requested`: the rows this request asks about. A row past the request cap is never "checking" (Greptile review of #463). */
+export type LiveDepartures = Result & { requested: ReadonlySet<string> };
 
-export function useLiveDepartures(ds: Dataset, requests: DepartureRequest[], api: string | undefined, now: number) {
+export function useLiveDepartures(ds: Dataset, requests: DepartureRequest[], api: string | undefined, now: number): LiveDepartures | undefined {
   const enabled = !ds.meta.demo && !ds.meta.transcribed && ds.meta.realtime?.provider === 'njt-bus-g2';
   const clock = useRef(now); clock.current = now;
   const queries = [...new Map(requests.map(q => [departureKey(q), q])).values()].slice(0, MAX_DEPARTURE_QUERIES);
@@ -51,15 +53,15 @@ export function useLiveDepartures(ds: Dataset, requests: DepartureRequest[], api
     return () => { stopped = true; halt(); document.removeEventListener('visibilitychange', onVisibility); };
   }, [enabled, api, ds, key]);
   if (!enabled) return undefined;
-  if (!api) return { key, state: 'unavailable' } satisfies Result;
+  const requested = new Set(queries.map(departureKey));
+  if (!api) return { key, state: 'unavailable', requested };
   if (queries.length && result?.api === api && result.ds === ds) {
-    if (result.key === key) return result;
+    if (result.key === key) return { key, state: result.state, batch: result.batch, requested };
     if (result.batch) {
       // Carry forward only exact trip/date/stop matches. Consumers still apply the original source age.
-      const current = new Set(queries.map(departureKey));
-      const items = result.batch.items.filter(item => current.has(departureKey(item.query)));
-      if (items.length) return { key, state: 'available', batch: { ...result.batch, items }, carried: true } satisfies Result;
+      const items = result.batch.items.filter(item => requested.has(departureKey(item.query)));
+      if (items.length) return { key, state: 'available', batch: { ...result.batch, items }, carried: true, requested };
     }
   }
-  return { key, state: 'checking' } satisfies Result;
+  return { key, state: 'checking', requested };
 }

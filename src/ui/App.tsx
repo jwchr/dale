@@ -841,9 +841,13 @@ function legFor(ds: Dataset, f: Favorite, reversedView: boolean): Leg | undefine
 function useLiveDepartureLookup(ds: Dataset, requests: ReturnType<typeof requestFor>[], now: number) {
   const live = useLiveDepartures(ds, requests, LIVE_API, now);
   const reports = new Map(live?.batch?.items.map(item => [departureKey(item.query), item]));
-  const evidence = (d: Departure, toStopId: string): DepartureEvidence | undefined => !live ? undefined
-    : live.state !== 'available' ? { kind: live.state === 'checking' ? 'checking' : 'unavailable' }
-    : departureEvidence(live.batch, reports.get(departureKey(requestFor(ds, d, toStopId))), now, live.carried);
+  const evidence = (d: Departure, toStopId: string): DepartureEvidence | undefined => {
+    if (!live) return undefined;
+    // A row past the request cap is never asked about, so it says "not checked", not "checking" (Greptile review of #463).
+    const key = departureKey(requestFor(ds, d, toStopId)), asked = live.requested.has(key);
+    if (live.state !== 'available') return { kind: live.state === 'unavailable' ? 'unavailable' : asked ? 'checking' : 'limited' };
+    return departureEvidence(live.batch, reports.get(key), now, live.carried === true && asked);
+  };
   return { live, reports, evidence };
 }
 
