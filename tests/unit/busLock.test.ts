@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { activeDownstreamReports, createBusSession, getScheduleProjection, MAX_POSITION_HISTORY, reduceBusSession, REPORT_TTL_MS, type BusSession, type RiderReport } from '../../src/domain/busLock';
+import { activeDownstreamReports, clampFutureStamps, createBusSession, getScheduleProjection, MAX_POSITION_HISTORY, reduceBusSession, REPORT_TTL_MS, type BusSession, type RiderReport } from '../../src/domain/busLock';
 import type { VehicleObservation } from '../../src/domain/lock';
 import type { Departure } from '../../src/domain/types';
 import { gpsLost } from '../../src/domain/alternatives';
@@ -303,5 +303,39 @@ describe('capacity observations (issue #33)', () => {
     const crowd = report({ sessionId: 'reporter-B', kind: 'capacity', capacity: 'full', reportedAt: dep.departs + 2 * MIN });
     expect(activeDownstreamReports([noBus, crowd], dep.tripInstanceId, 3, dep.departs + 3 * MIN)).toEqual([noBus]);
     expect(activeDownstreamReports([crowd], dep.tripInstanceId, 3, dep.departs + 3 * MIN)).toEqual([]);
+  });
+});
+
+describe('clampFutureStamps (Codex review of #455)', () => {
+  it('pulls a lock tapped before the phone clock was corrected back to now, so live events count again', () => {
+    const fast = make(START + 3 * 60_000); // locked on a phone 3 minutes fast
+    expect(reduceBusSession(fast, { type: 'follow', now: START + 60_000 })).toBe(fast); // ignored: before lockedAt
+    const fixed = clampFutureStamps(fast, START + 60_000);
+    expect(fixed.lock.lockedAt).toBe(START + 60_000);
+    expect(fixed.lastActionAt).toBe(START + 60_000);
+    expect(reduceBusSession(fixed, { type: 'follow', now: START + 61_000 }).phase).toBe('following');
+  });
+  it('pulls future reports back too, so a cleared history cannot get them back later (Greptile, #455)', () => {
+    const reported = reduceBusSession(waiting(), { type: 'no_bus', now: dep.departs });
+    const fixed = clampFutureStamps(reported, dep.departs - 60_000);
+    expect(fixed.reports[0]?.reportedAt).toBe(dep.departs - 60_000);
+    expect(fixed.reports[0]?.kind).toBe('no_bus');
+  });
+  it('pulls the last receipt time back, so newer GPS updates are not rejected', () => {
+    const session = { ...waiting(), lastReceivedAt: dep.departs + 5 * 60_000 };
+    expect(clampFutureStamps(session, dep.departs).lastReceivedAt).toBe(dep.departs);
+  });
+  it('a pulled-back "No bus yet" report never starts waiting after it was sent', () => {
+    const reported = reduceBusSession(waiting(), { type: 'no_bus', now: dep.departs });
+    const r = reported.reports[0]!;
+    const late = { ...reported, reports: [{ ...r, waitingSince: dep.departs - 1000 }] };
+    const fixed = clampFutureStamps(late, dep.departs - 60_000).reports[0]!;
+    expect(fixed.reportedAt).toBe(dep.departs - 60_000);
+    expect(fixed.waitingSince).toBe(dep.departs - 60_000);
+  });
+  it('leaves a lock with no future stamps untouched', () => {
+    const session = make();
+    expect(clampFutureStamps(session, START + 60_000)).toBe(session);
+    expect(clampFutureStamps(session, Number.NaN)).toBe(session);
   });
 });

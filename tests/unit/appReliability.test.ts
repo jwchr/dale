@@ -6,6 +6,7 @@ import { DataUsage } from '../../src/ui/DataUsage';
 import { CommuteChanges } from '../../src/ui/CommuteChanges';
 import { PabtBoard } from '../../src/ui/PabtBoard';
 import { useLiveBus } from '../../src/ui/useLiveBus';
+import { useNow } from '../../src/ui/useNow';
 import { createBusSession } from '../../src/domain/busLock';
 import { departuresOn } from '../../src/domain/schedule';
 import { NyNow } from '../../src/ui/NyNow';
@@ -15,6 +16,7 @@ import { strings } from '../../src/ui/i18n';
 import { departureEvidence, type DepartureRequest } from '../../src/domain/liveDepartures';
 import type { CommuteChange } from '../../src/domain/commuteChanges';
 import { liveDataset, NOW } from '../helpers/liveBus';
+import { noteServerClock, resetServerClock, serverOffset } from '../../src/data/appClock';
 
 const hooks = vi.hoisted(() => ({
   index: 0,
@@ -264,6 +266,7 @@ it('restarts the NY Now live polling interval on return to the page', async () =
 });
 
 it('keeps only overlapping exact departures on an expanded board and uses the original evidence age', async () => {
+  vi.setSystemTime(NOW); // the phone clock agrees with the shown time, as it does outside pinned demos
   const first: DepartureRequest = { tripId: 'T1', serviceDate: '20261104', stopIndex: 1, toStopIndex: 2 };
   const second = { ...first, serviceDate: '20261105' };
   const next = { ...first, serviceDate: '20261106' };
@@ -306,6 +309,47 @@ it('keeps only overlapping exact departures on an expanded board and uses the or
   expect(board([second], NOW, api, structuredClone(liveDataset))?.batch).toBeUndefined();
   expect(abandoned.aborted).toBe(true);
   expect(board([second], NOW, api + '/other')?.batch).toBeUndefined();
+});
+
+it('learns the phone clock when the headers arrive, so a slow body never looks like a slow phone (CodeRabbit review of #455)', async () => {
+  resetServerClock();
+  const query: DepartureRequest = { tripId: 'T1', serviceDate: '20261104', stopIndex: 1, toStopIndex: 2 };
+  const feed = { state: 'ok', timestamp: NOW };
+  const batch = {
+    v: 1, source: 'NJ Transit GTFS-RT G2', feedVersion: liveDataset.meta.feedVersion, receivedAt: NOW, vehicles: feed, updates: feed,
+    items: [{ query, updatedAt: NOW, departure: { stopIndex: 1, at: NOW + 240_000, observedAt: NOW, kind: 'departure' } }],
+  };
+  // The phone clock is right. Dale answers at once, but the body takes 11 seconds to arrive.
+  const slowBody = () => ({
+    ok: true, headers: new Headers({ 'x-dale-answered-at': String(Date.now()) }),
+    json: () => new Promise(resolve => setTimeout(() => resolve(batch), 11_000)),
+  });
+  vi.stubGlobal('fetch', vi.fn().mockImplementationOnce(async () => slowBody()).mockImplementation(() => new Promise(() => {})));
+  const board = () => render(() => useLiveDepartures(liveDataset, [query], api, NOW));
+  board();
+  await vi.advanceTimersByTimeAsync(11_000);
+  expect(board()?.state).toBe('available');
+  expect(serverOffset()).toBe(0);
+  resetServerClock();
+});
+
+it('shows the right time at once when a phone fixes its own clock after Dale corrected it (Neon Dec13d, #455)', () => {
+  resetServerClock();
+  vi.stubGlobal('location', { search: '' });
+  Object.assign(doc, { documentElement: { dataset: {} } });
+  const real = Date.UTC(2026, 10, 4, 15, 0, 0);
+  // The phone is 5 minutes fast; Dale learns that from a live answer and shows the real time.
+  vi.setSystemTime(real + 300_000);
+  const clock = () => render(() => useNow('America/New_York'));
+  noteServerClock(String(real));
+  expect(clock()).toBe(real);
+  // Five seconds later the phone fixes its own clock, and the next live answer says no correction is needed.
+  vi.setSystemTime(real + 5_000);
+  noteServerClock(String(real + 5_000));
+  expect(serverOffset()).toBe(0);
+  // Without a fresh phone reading the screen would jump 5 minutes ahead until the next 30-second tick.
+  expect(clock()).toBe(real + 5_000);
+  resetServerClock();
 });
 
 it('keeps live arrivals and asks again at once when the app is hidden and shown before the aborted request ends', async () => {
@@ -423,7 +467,7 @@ it('a timeout while the reply body is still arriving is a lost connection (Neon 
   const session = createBusSession(dep, NOW - 1000);
   const onEvent = vi.fn();
   vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockImplementation(async (_url, init) => ({
-    ok: true, status: 200,
+    ok: true, status: 200, headers: new Headers(),
     json: () => new Promise((_, reject) => init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true })),
   }) as unknown as Response));
   const read = () => render(() => useLiveBus(liveDataset, session, api, NOW, onEvent));

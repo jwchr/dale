@@ -56,20 +56,45 @@ type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | undefined;
 export function readLastArrival(store: Store, now: number): DestinationArrival | undefined {
   try {
     const value: unknown = JSON.parse(store?.getItem(ARRIVAL_KEY) ?? 'null');
-    if (validDestinationArrival(value) && value.recordedAt <= now && now - value.recordedAt <= ARRIVAL_RETENTION_MS) return value;
+    // An arrival saved after the app clock (a clock correction changed since) is still a past ride: shown, never hidden or
+    // deleted for it (Codex reviews of #455).
+    if (validDestinationArrival(value) && now - value.recordedAt <= ARRIVAL_RETENTION_MS) return kept(value);
     if (!(value && typeof value === 'object' && time((value as { clearedAt?: unknown }).clearedAt))) store?.removeItem(ARRIVAL_KEY);
   } catch { /* Corrupt or blocked storage never prevents riding. */ }
 }
-export function saveLastArrival(store: Store, arrival: DestinationArrival | undefined, now = Date.now()): boolean {
+// Explicit scalar allowlist: no GPS history or additional packet fields are archived here.
+const kept = ({ tripInstanceId, stopId, stopIndex, destination, route, source, at, recordedAt, scheduledAt, vehicleId }: DestinationArrival) =>
+  ({ tripInstanceId, stopId, stopIndex, destination, route, source, at, recordedAt, scheduledAt, vehicleId });
+const arrivalKey = (a: DestinationArrival) => `${a.tripInstanceId}/${a.stopId}/${a.at}`;
+const MAX_DISMISSED = 10;
+// Saved dismissals: a short list of arrival keys (one string before round 12 of #455).
+const dismissedOf = (p: { dismissed?: unknown } | null | undefined): string[] =>
+  Array.isArray(p?.dismissed) ? p.dismissed.filter((d): d is string => typeof d === 'string')
+    : typeof p?.dismissed === 'string' ? [p.dismissed] : [];
+/**
+ * Saves the ride's arrival, or with none dismisses one. `shown` is the arrival the rider dismissed: when another tab has
+ * since saved a different one, that one is kept, so a dismissal hides only what the rider saw (Codex review of #455).
+ * Dismissed arrivals are remembered by key in a short list, so a ride resumed in any tab, even after a clock change, never
+ * brings one back, and two tabs dismissing different arrivals both stay dismissed (Codex reviews of #455).
+ */
+export function saveLastArrival(store: Store, arrival: DestinationArrival | undefined, now = Date.now(), shown?: DestinationArrival): boolean {
   try {
-    // Explicit scalar allowlist: no GPS history or additional packet fields are archived here.
-    if (!arrival) { store?.setItem(ARRIVAL_KEY, JSON.stringify({ clearedAt: now })); return true; }
-    if (!validDestinationArrival(arrival)) return false;
-    let previous: { clearedAt?: unknown } | undefined;
+    let previous: { clearedAt?: unknown; dismissed?: unknown } | undefined;
     try { previous = JSON.parse(store?.getItem(ARRIVAL_KEY) ?? 'null'); } catch { /* A malformed old result is replaced. */ }
-    if (previous && time(previous.clearedAt) && previous.clearedAt <= now && arrival.recordedAt <= previous.clearedAt) return false;
-    const { tripInstanceId, stopId, stopIndex, destination, route, source, at, recordedAt, scheduledAt, vehicleId } = arrival;
-    store?.setItem(ARRIVAL_KEY, JSON.stringify({ tripInstanceId, stopId, stopIndex, destination, route, source, at, recordedAt, scheduledAt, vehicleId }));
+    const dismissed = dismissedOf(previous);
+    if (!arrival) {
+      const hid = shown ?? (validDestinationArrival(previous) ? previous : undefined);
+      const list = [...new Set([...dismissed, ...(hid ? [arrivalKey(hid)] : [])])].slice(-MAX_DISMISSED);
+      // Another tab saved a different arrival since: it stays, with this dismissal remembered.
+      if (shown && validDestinationArrival(previous) && arrivalKey(previous) !== arrivalKey(shown)) { store?.setItem(ARRIVAL_KEY, JSON.stringify({ ...kept(previous), dismissed: list })); return true; }
+      store?.setItem(ARRIVAL_KEY, JSON.stringify({ clearedAt: now, ...(list.length ? { dismissed: list } : {}) })); return true;
+    }
+    if (!validDestinationArrival(arrival)) return false;
+    // A dismissal that names its arrivals hides only those; the time test is only for older dismissals without names
+    // (Codex review of #455: a fast clock must not hide a different, later arrival).
+    if (previous && previous.dismissed !== undefined) { if (dismissed.includes(arrivalKey(arrival))) return false; }
+    else if (previous && time(previous.clearedAt) && previous.clearedAt <= now && arrival.recordedAt <= previous.clearedAt) return false;
+    store?.setItem(ARRIVAL_KEY, JSON.stringify({ ...kept(arrival), ...(dismissed.length ? { dismissed } : {}) }));
   } catch { /* Device-local convenience only. */ }
   return true;
 }

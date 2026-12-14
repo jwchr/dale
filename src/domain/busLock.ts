@@ -30,7 +30,13 @@ export interface RiderReport {
   waitingSince?: number;
   /** Only on a capacity report: what this rider saw. */
   capacity?: CapacityLevel;
+  /** Fixed when the report is made and never changed, so a clock change never makes it look like a new report (#455).
+   *  Reports saved before #455 have none: reportId derives the same value from their original time. */
+  id?: string;
 }
+
+/** A report's identity: its saved id, or for older reports the ride, kind and original time it was made with. */
+export const reportId = (r: Pick<RiderReport, 'id' | 'sessionId' | 'kind' | 'reportedAt'>): string => r.id ?? `${r.sessionId.slice(0, 80)}|${r.kind}|${r.reportedAt}`;
 
 export interface BusSession {
   id: string;
@@ -154,6 +160,7 @@ function riderReport(s: BusSession, kind: RiderReportKind, now: number, phase: R
     ...(s.waitingSince === undefined || kind === 'capacity' ? {} : { waitingSince: s.waitingSince }),
     ...(capacity === undefined ? {} : { capacity }),
   };
+  report.id = reportId(report);
   // Repeated "still no bus" taps refresh one observation, never create extra votes.
   const reports = s.reports.filter((r) => !(r.sessionId === report.sessionId && r.stopId === report.stopId && r.kind === report.kind));
   return { ...s, phase, lastActionAt: now, reports: [...reports, report] };
@@ -173,6 +180,42 @@ function passedPhase(s: BusSession): BusSession {
   while (end + 1 < ids.length && (ids[end + 1] === ids[stopIndex] || (term.has(stopIndex) && term.has(end + 1)))) end++;
   const beyond = (s.stopCalls ?? []).some((p) => p.vehicleId === s.lock.vehicleId && p.stopCall!.stopIndex > end);
   return beyond ? { ...s, phase: 'passed' } : s;
+}
+
+/**
+ * Pull Dale's own stamps that lie after `now` back to `now`. They are written on the app clock, so a change in Dale's
+ * clock correction can leave them in the future, and the reducer ignores every event (taps, GPS) earlier than them.
+ * One rule everywhere: pulled back, never held or hidden (Codex reviews of #455). Agency times (GPS fixes) are left as
+ * NJ Transit sent them. Reports are pulled back too, so a cleared history cannot get them back later (Greptile, #455),
+ * and a "No bus yet" report never starts waiting after it was sent. When a position or feed check arrived (receivedAt,
+ * checkedAt) is Dale's own stamp too, so an arrival at the drop-off is never held back by a receipt time in the future
+ * (CodeRabbit review of #455).
+ */
+export function clampFutureStamps(session: BusSession, now: number): BusSession {
+  const ahead = (t: number | undefined) => t !== undefined && t > now;
+  if (!finiteTime(now) || !(ahead(session.lock.lockedAt) || ahead(session.lastActionAt) || ahead(session.waitingSince)
+    || ahead(session.lastReceivedAt) || ahead(session.officialFeed?.checkedAt) || ahead(session.pendingPosition?.receivedAt)
+    || session.history.some(p => ahead(p.receivedAt)) || (session.stopCalls ?? []).some(p => ahead(p.receivedAt))
+    || session.reports.some(r => ahead(r.reportedAt) || ahead(r.waitingSince)))) return session;
+  const pull = (t: number) => Math.min(t, now);
+  const received = (p: PositionRecord) => (ahead(p.receivedAt) ? { ...p, receivedAt: now } : p);
+  return {
+    ...session,
+    lock: { ...session.lock, lockedAt: pull(session.lock.lockedAt) },
+    lastActionAt: pull(session.lastActionAt),
+    ...(session.waitingSince !== undefined ? { waitingSince: pull(session.waitingSince) } : {}),
+    ...(session.lastReceivedAt !== undefined ? { lastReceivedAt: pull(session.lastReceivedAt) } : {}),
+    ...(session.officialFeed ? { officialFeed: { ...session.officialFeed, checkedAt: pull(session.officialFeed.checkedAt) } } : {}),
+    ...(session.pendingPosition ? { pendingPosition: received(session.pendingPosition) } : {}),
+    history: session.history.map(received),
+    ...(session.stopCalls ? { stopCalls: session.stopCalls.map(received) } : {}),
+    reports: session.reports.map(r => {
+      if (!ahead(r.reportedAt) && !ahead(r.waitingSince)) return r;
+      // The id keeps the report's original identity, so history never counts it twice (Codex review of #455).
+      const reportedAt = pull(r.reportedAt);
+      return { ...r, id: reportId(r), reportedAt, ...(r.waitingSince !== undefined ? { waitingSince: Math.min(r.waitingSince, reportedAt) } : {}) };
+    }),
+  };
 }
 
 export function reduceBusSession(session: BusSession, event: BusSessionEvent): BusSession {

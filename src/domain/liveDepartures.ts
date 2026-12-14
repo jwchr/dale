@@ -11,7 +11,9 @@ export interface DepartureReport {
   departure?: LivePrediction; boardingArrival?: LivePrediction; arrival?: LivePrediction; gpsObservedAt?: number; gps?: VehicleObservation; gpsProblem?: 'ambiguous';
   boardingSkipped?: boolean; destinationSkipped?: boolean; problem?: 'ambiguous' | 'date-unknown';
 }
-export interface DepartureBatch { v: 1; source: typeof LIVE_SOURCE; feedVersion: string; receivedAt: number; vehicles: LiveFeed; updates: LiveFeed; items: DepartureReport[] }
+export interface DepartureBatch { v: 1; source: typeof LIVE_SOURCE; feedVersion: string; receivedAt: number; vehicles: LiveFeed; updates: LiveFeed; items: DepartureReport[];
+  /** Set on the phone, never by the Worker: the app time this answer was judged at when its body arrived. */
+  judgedAt?: number }
 export const departureKey = (q: DepartureRequest) => JSON.stringify([q.tripId, q.serviceDate, q.stopIndex, q.toStopIndex]);
 export const requestFor = (ds: Dataset, d: Departure, toStopId: string): DepartureRequest => ({ tripId: d.tripId, serviceDate: d.serviceDate, stopIndex: d.stopIndex, toStopIndex: dropIndex(ds, d.pattern, toStopId, d.stopIndex + 1) });
 /** Reject malformed/oversized selectors before any upstream work. */
@@ -59,10 +61,10 @@ export function parseDepartureBatch(raw: unknown, ds: Dataset, queries: Departur
     if (item.arrival && (item.arrival.stopIndex !== q.toStopIndex || item.arrival.kind !== 'arrival')) return fail();
     parseLiveSnapshot({ ...batch, tripInstanceId: q.tripId + '@' + q.serviceDate, observations: item.gps ? [item.gps] : [], predictions: [item.departure, item.boardingArrival, item.arrival].filter(Boolean), skippedStops: [], updatedAt: item.updatedAt, cancelledAt: item.cancelledAt }, ds, q.tripId, q.serviceDate, now);
   }
-  return batch;
+  return { ...batch, judgedAt: now };
 }
 /** Use the exact lock's validated response for the trip card without requesting the same trip again. */
-export function departureBatchFromLock(ds: Dataset, query: DepartureRequest, snapshot: LiveBusSnapshot, vehicleId?: string): DepartureBatch | undefined {
+export function departureBatchFromLock(ds: Dataset, query: DepartureRequest, snapshot: LiveBusSnapshot, vehicleId?: string, judgedAt?: number): DepartureBatch | undefined {
   if (snapshot.feedVersion !== ds.meta.feedVersion || snapshot.tripInstanceId !== query.tripId + '@' + query.serviceDate) return;
   const { trips, patterns, stops } = byId(ds);
   const trip = trips.get(query.tripId), pattern = trip && patterns.get(trip.patternId);
@@ -84,6 +86,8 @@ export function departureBatchFromLock(ds: Dataset, query: DepartureRequest, sna
     || (boarding && arrival && arrival.at < boarding.at);
   return {
     v: 1, source: snapshot.source, feedVersion: snapshot.feedVersion, receivedAt: snapshot.receivedAt,
+    // When the lock judged this answer, so the trip card never shows it fresher than the lock did (Codex review of #455).
+    ...(judgedAt === undefined ? {} : { judgedAt }),
     vehicles: snapshot.vehicles, updates: snapshot.updates,
     items: [{
       query, updatedAt: snapshot.updatedAt, cancelledAt: snapshot.cancelledAt, gps, gpsObservedAt: gps?.observedAt,
@@ -103,7 +107,9 @@ export function departureEvidence(batch: DepartureBatch | undefined, item: Depar
   if (!batch || batch.receivedAt > now + 30_000) return { kind: 'unavailable' };
   // The rendered app clock can precede this response by a tick; use the already-validated receipt
   // as a conservative lower bound for age, without changing any source timestamp.
-  const checkedAt = Math.max(now, batch.receivedAt);
+  // The answer may also have been judged after the last clock tick: rows keep that later time, so a report that had
+  // already expired when the answer arrived does not show until the next tick (Codex review of #455).
+  const checkedAt = Math.max(now, batch.receivedAt, batch.judgedAt ?? 0);
   const fresh = (at: number | undefined) => at !== undefined && at <= checkedAt && checkedAt - at <= LIVE_MAX_AGE_MS;
   if (!fresh(batch.receivedAt)) return { kind: 'stale' };
   if (!item) return { kind: 'limited' };

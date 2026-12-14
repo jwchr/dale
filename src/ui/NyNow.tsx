@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { liveNow } from '../data/appClock';
 import { loadNyLive, loadNyRoads, nyLiveEvidence, nyNowRuns, readNyHome, saveNyHome, type LiveRun, type RoadResult } from '../data/nyNow';
 import { corridorLine } from '../domain/corridor';
 import { fastestNyNow, nyNowCandidates, nyNowDepartures, nyNowOptions, nyNowWallTime, nyNowWindow, withinRoadMiles,
@@ -188,7 +189,7 @@ export function NyNow(props: Props) {
     if (!api || !road || ds.meta.demo || ds.meta.transcribed || ds.meta.realtime?.provider !== 'njt-bus-g2') return;
     const poll = () => {
       if (document.visibilityState === 'hidden' || !latest.current.length) return;
-      void liveRuns.run(signal => loadNyLive(ds, latest.current, api, () => nowRef.current, signal),
+      void liveRuns.run(signal => loadNyLive(ds, latest.current, api, () => liveNow(nowRef.current), signal),
         live => setLiveResult({ search: liveSearch, live }));
     };
     let timer: ReturnType<typeof setInterval> | undefined;

@@ -32,11 +32,13 @@ import { fareBetween } from '../domain/fare';
 import { alightableIndex, dropIndex, isNyTerminal, samePlace } from '../domain/place';
 import { gateFor, type GateAnswer, type GatePosting } from '../domain/gate';
 import { isNjtHoliday } from '../domain/holidays';
-import { createBusSession, reduceBusSession, terminalIndicesFor, type BusSession, type BusSessionEvent } from '../domain/busLock';
-import { forgetLock, loadLock, saveLock, type SavedLock } from '../domain/lockStore';
-import { clearHistory, historyDayType, loadHistory, pruneHistory, recordSession, summarize, type PastReport } from '../domain/reportHistory';
+import { clampFutureStamps, createBusSession, reduceBusSession, terminalIndicesFor, type BusSession, type BusSessionEvent } from '../domain/busLock';
+import { forgetLock, loadLock, saveLock, savedSessions, type SavedLock } from '../domain/lockStore';
+import { clearHistory, historyDayType, loadHistory, pruneHistory, recordSession, sameHistory, summarize, type PastReport } from '../domain/reportHistory';
 import { cacheDepartureLists, departuresOn, nextDepartures, tripArrivalAt, tripStopTimes } from '../domain/schedule';
-import { addDays, clockChangeBetween, formatTime12, localYmd, weekdayIndex, weekdayType, zonedWallTime } from '../domain/time';
+import { addDays, clockChangeBetween, formatTime12, localYmd, weekdayIndex, weekdayType } from '../domain/time';
+import { useNow } from './useNow';
+import { onServerClockChange, serverOffset } from '../data/appClock';
 import type { Dataset, Departure, Stop } from '../domain/types';
 import type { RescueOption } from '../domain/rescue';
 import { displayStopName, nyTerminalName, strings, type Lang, type Strings } from './i18n';
@@ -149,31 +151,6 @@ const readSettings = (): Settings => {
 // One choice per page lifetime, shared by loading/retry/navigation mounts. No timers or visibility handlers.
 const openingSettings = readSettings();
 const openingSloganIndex = openingSettings.rotateSlogans ? chooseOpeningSlogan(store, strings.en.slogans.candidates.length + 1) : 0;
-
-/** `?now=2026-11-04T07:50` pins the clock (New York wall time) for demos and tests. */
-function useNow(tz: string, intervalMs = 30_000): number {
-  const pinned = useMemo(() => {
-    const value = new URLSearchParams(location.search).get('now') ?? '';
-    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(Z|[+-]\d{2}:\d{2})$/.test(value) && Number.isFinite(Date.parse(value))) return Date.parse(value);
-    const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(value);
-    return m ? zonedWallTime(+m[1]!, +m[2]!, +m[3]!, +m[4]!, +m[5]!, tz) : undefined;
-  }, [tz]);
-  const [now, setNow] = useState(() => pinned ?? Date.now());
-  useEffect(() => {
-    if (pinned !== undefined) return;
-    let id: ReturnType<typeof setInterval> | undefined;
-    const visible = () => {
-      clearInterval(id);
-      document.documentElement.dataset.pageVisible = document.visibilityState === 'hidden' ? 'false' : 'true';
-      if (document.visibilityState === 'hidden') return;
-      setNow(Date.now());
-      id = setInterval(() => setNow(Date.now()), intervalMs);
-    };
-    document.addEventListener('visibilitychange', visible); visible();
-    return () => { clearInterval(id); document.removeEventListener('visibilitychange', visible); };
-  }, [pinned, intervalMs]);
-  return pinned ?? now;
-}
 
 type DatasetState =
   | { status: 'loading' }
@@ -479,9 +456,14 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
   const hasUpcomingChange = screen.name === 'home' && upcomingChange;
 
   // Offer a lock saved before the app was closed; keep the current lock saved on this phone as it changes.
-  useEffect(() => { setResumable(loadLock<Leg>(store, ds, now)); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  // An offer left on screen expires like a saved lock does (and is cleared from the phone then).
-  useEffect(() => { if (resumable && !loadLock<Leg>(store, ds, now)) setResumable(undefined); }, [now]); // eslint-disable-line react-hooks/exhaustive-deps
+  // An offer left on screen expires like a saved lock does (and is cleared from the phone then); `now` follows both the
+  // clock and its corrections.
+  const recheckSaved = () => {
+    const saved = loadLock<Leg>(store, ds, now);
+    setResumable(saved);
+    return saved;
+  };
+  useEffect(() => { if (resumable && !activeLock) recheckSaved(); }, [now]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (activeLock) saveLock(store, ds, activeLock.session.phase === 'following' ? undefined : activeLock, now);
   }, [activeLock]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -497,7 +479,14 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
     const session = reduceBusSession(current.session, event);
     return session === current.session ? current : { ...current, session };
   });
-  const [lastArrival, setLastArrival] = useState(() => ds.meta.demo ? undefined : readLastArrival(store, Date.now()));
+  // Saved in the corrected clock, so read in it too (0 correction when the clock is pinned).
+  const [lastArrival, setLastArrival] = useState(() => ds.meta.demo ? undefined : readLastArrival(store, Date.now() + serverOffset()));
+  // A lock tapped before the first live answer showed the phone was fast must not wait for the phone to catch up.
+  useEffect(() => ds.meta.demo ? undefined : onServerClockChange(() => setActiveLock(current => {
+    if (!current) return current;
+    const session = clampFutureStamps(current.session, Date.now() + serverOffset());
+    return session === current.session ? current : { ...current, session };
+  })), [ds]);
   const savedArrival = useRef('');
   // Runs after the complete feed packet (including cancellations/skips) has updated the session.
   useEffect(() => {
@@ -513,7 +502,7 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
     if (!value || ds.meta.demo) return;
     const key = `${value.tripInstanceId}/${value.stopId}/${value.at}`;
     if (savedArrival.current === key) return;
-    savedArrival.current = key; if (saveLastArrival(store, value)) setLastArrival(value);
+    savedArrival.current = key; if (saveLastArrival(store, value, Date.now() + serverOffset())) setLastArrival(value);
   }, [activeLock?.session.destinationArrival, ds.meta.demo]);
   const liveBus = useLiveBus(ds, activeLock?.session, LIVE_API, lockNow, lockEvent);
   // Locked-phone stop alerts (#176 step C): the server ride follows this lock and ends with it.
@@ -529,10 +518,10 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
   }, [lockNow]);
 
   // The rider's own reports, kept on this phone across rides (issue #57); never for the demo.
-  const [pastReports, setPastReports] = useState<PastReport[]>(() => pruneHistory(store, Date.now()));
+  const [pastReports, setPastReports] = useState<PastReport[]>(() => pruneHistory(store, Date.now(), savedSessions(rawStore)));
   useEffect(() => {
     if (!activeLock || ds.meta.demo) return;
-    setPastReports((h) => { const next = recordSession(store, ds, activeLock.session, lockNow); return next.length === h.length ? h : next; });
+    setPastReports((h) => { const next = recordSession(store, ds, activeLock.session, lockNow); return sameHistory(next, h) ? h : next; });
   }, [activeLock?.session.reports]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => saveFavorites(store, favorites), [favorites]);
 
@@ -630,7 +619,12 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
         {resumable && !activeLock && <aside className="lock-return" role="note">
           <p>{t.busLock.resumePrompt(formatTime12(resumable.dep.departs, tz, settings.lang), routeLabel(resumable.dep.route.shortName, t.gateTurnpikeExpress), stopName(resumable.dep.pattern.stopIds[resumable.dep.stopIndex]!))}</p>
           <div className="row-between">
-            <button className="primary" onClick={() => { setActiveLock({ dep: resumable.dep, leg: resumable.leg, session: resumable.session }); setScreen({ name: 'departure', dep: resumable.dep, leg: resumable.leg }); setResumable(undefined); }}>{t.busLock.resumeYes}</button>
+            <button className="primary" onClick={() => {
+              // Read again at the tap: the clock may have been corrected since the offer appeared (Codex review of #455).
+              const saved = recheckSaved();
+              if (saved?.session.id !== resumable.session.id) return;
+              setActiveLock({ dep: saved.dep, leg: saved.leg, session: saved.session }); setScreen({ name: 'departure', dep: saved.dep, leg: saved.leg }); setResumable(undefined);
+            }}>{t.busLock.resumeYes}</button>
             <button onClick={() => { forgetLock(store); setResumable(undefined); }}>{t.busLock.resumeNo}</button>
           </div>
         </aside>}
@@ -670,7 +664,7 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
         {screen.name === 'home' && favorites.length > 0 && toolbar}
         {screen.name === 'home' && lastArrival && <details className="card last-arrival">
           <summary>{t.arrival.last}</summary><ArrivalResult value={lastArrival} ds={ds} t={t} lang={settings.lang} tz={tz} />
-          <button type="button" onClick={() => { saveLastArrival(store, undefined); setLastArrival(undefined); }}>{t.arrival.dismiss}</button>
+          <button type="button" onClick={() => { saveLastArrival(store, undefined, Date.now() + serverOffset(), lastArrival); setLastArrival(undefined); }}>{t.arrival.dismiss}</button>
         </details>}
         {screen.name === 'search' && <>
           {!screen.nearMe && favorites[0] && <RoutesStop ctx={ctx} fav={favorites[0]} reversed={reversedIds.has(favorites[0].id)} count={settings.count} onReverse={() => toggleReversed(favorites[0]!.id)}
@@ -729,7 +723,7 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
         {screen.name === 'settings' && <SettingsScreen t={t} settings={settings} setSettings={setSettings} onGuide={() => setScreen({ name: 'guide' })}
           onAbout={() => setScreen({ name: 'about' })} />}
         {screen.name === 'about' && <AboutSources ds={ds} t={t} lang={settings.lang} tz={tz} now={now}
-          historyCount={pastReports.length} onClearHistory={() => { const ok = clearHistory(store, Math.min(lockNow, Date.now())); if (ok) setPastReports([]); return ok; }} />}
+          historyCount={pastReports.length} onClearHistory={() => { const ok = clearHistory(store, [...savedSessions(rawStore), ...(activeLock ? [activeLock.session] : [])], Date.now() + serverOffset()); if (ok) setPastReports([]); return ok; }} />}
         {screen.name === 'guide' && <RiderGuide t={t} />}
         {screen.name === 'boarding' && (
           <BoardingCheck ds={ds} dep={screen.dep} toStopId={screen.leg.toStopId} t={t} lang={settings.lang}
@@ -1658,7 +1652,7 @@ export function DepartureGateCard({ ds, dep, postings, t, lang }: {
 }
 
 function DepartureDetail({ ctx, dep, leg, pastReports, busSession, lockedLive, anotherLock, lockNow, keepAwake, onKeepAwake, onLockEvent, onAdvanceDemo, onLock, onUnlock, onReturn, onRescue, onBoarding, onOpenBackup, onPenn, followControls }: {
-  ctx: Ctx; dep: Departure; leg: Leg; pastReports: PastReport[]; busSession?: BusSession; lockedLive?: { state: LiveRequestState; snapshot?: LiveBusSnapshot }; anotherLock: boolean; lockNow: number;
+  ctx: Ctx; dep: Departure; leg: Leg; pastReports: PastReport[]; busSession?: BusSession; lockedLive?: { state: LiveRequestState; snapshot?: LiveBusSnapshot; judgedAt?: number }; anotherLock: boolean; lockNow: number;
   keepAwake: boolean; onKeepAwake: (value: boolean) => void; onLockEvent: (event: BusSessionEvent) => void;
   onAdvanceDemo: (minutes: number) => void; onLock: () => void; onUnlock: () => void;
   onReturn: (dep: Departure, leg: Leg) => void;
@@ -1820,7 +1814,7 @@ function UnavailableScheduleAbout({ t, lang }: { t: Strings; lang: Lang }) {
   const tz = 'America/New_York', now = useNow(tz);
   const [historyCount, setHistoryCount] = useState(() => loadHistory(store, Date.now()).length);
   return <AboutSources t={t} lang={lang} tz={tz} now={now} historyCount={historyCount}
-    onClearHistory={() => { const ok = clearHistory(store, Math.min(now, Date.now())); if (ok) setHistoryCount(0); return ok; }} />;
+    onClearHistory={() => { const ok = clearHistory(store, savedSessions(rawStore), Date.now() + serverOffset()); if (ok) setHistoryCount(0); return ok; }} />;
 }
 
 function AboutSources({ ds, t, lang, tz, now, historyCount, onClearHistory }: {

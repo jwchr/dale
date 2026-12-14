@@ -178,3 +178,26 @@ it('names the tapped stop, not a newer expired GPS stop, beside the tap time (Co
   expect(view).toContain('From your tap at Stop B,');
   expect(view).not.toContain('From your tap at Stop C,');
 });
+
+it('a tap a clock correction left ahead of now is pulled back once: its stop stays reached, but its unknown time never times the bus (Codex reviews of #455)', () => {
+  const ds = structuredClone(liveDataset);
+  ds.stops = ['A', 'B', 'C', 'D'].map((id, i) => ({ id, name: `Stop ${id}`, lat: 40.8 + i * .01, lon: -74 }));
+  ds.patterns = [{ ...ds.patterns[0]!, stopIds: ['A', 'B', 'C', 'D'] }];
+  ds.trips = [{ ...ds.trips[0]!, patternId: ds.patterns[0]!.id, times: [30000, 30600, 31200, 31800] }];
+  const dep = departuresOn(ds, { stopId: 'A', date: '20261104' })[0]!;
+  const now = dep.departs + 1200_000;
+  const session = createBusSession(dep, now, 'tap-ahead-of-clock');
+  hooks.states[0] = { milestones: [{ index: 2, at: now + 300_000, source: 'tap' }], follow: false };
+  hooks.stateIndex = 0;
+  const first = text(StripMap({ ds, session, alightIndex: 3, now, t: strings.en, lang: 'en' }));
+  expect(first).toContain('Next Stop D'); // Stop C stays reached
+  expect(first).toContain('By the timetable');
+  expect(first).not.toContain('From your tap');
+  for (const run of hooks.pending.splice(0)) run();
+  expect((hooks.states[0] as { milestones: Milestone[] }).milestones[0]!.at).toBe(now);
+  hooks.stateIndex = 0; hooks.effects = [];
+  const later = text(StripMap({ ds, session, alightIndex: 3, now: now + 60_000, t: strings.en, lang: 'en' }));
+  expect(later).toContain('Next Stop D');
+  expect(later).not.toContain('From your tap');
+  expect((hooks.states[0] as { milestones: Milestone[] }).milestones[0]!.at).toBe(now); // kept, not moved with the clock
+});

@@ -202,6 +202,11 @@ describe('exact-bus lock', () => {
     l = reduceLock(l, { type: 'observation', obs: obs({}) });
     expect(l).toMatchObject({ status: 'tracked', vehicleId: 'V1' });
   });
+  it('a saved fix more than a minute after the clock is not shown as tracked (Codex review of #455)', () => {
+    const l = reduceLock(createLock('T1@20261104', 0), { type: 'observation', obs: obs({ observedAt: 5 * 60_000 }) });
+    expect(reduceLock(l, { type: 'tick', now: 0 }).status).toBe('stale');
+    expect(reduceLock(l, { type: 'tick', now: 4.5 * 60_000 }).status).toBe('tracked');
+  });
   it('goes stale, then vanished, and never calls a missing bus cancelled', () => {
     let l = reduceLock(createLock('T1@20261104', 0), { type: 'observation', obs: obs({ observedAt: 0 }) });
     l = reduceLock(l, { type: 'tick', now: 3 * 60_000 });

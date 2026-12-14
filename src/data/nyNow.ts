@@ -1,4 +1,6 @@
 import { departureEvidence, departureKey, parseDepartureBatch, type DepartureBatch, type DepartureReport } from '../domain/liveDepartures';
+import { clockSample, noteServerClock } from './appClock';
+import { LIVE_ANSWERED_AT_HEADER } from '../domain/serverClock';
 import { nyNowDepartureKey, nyNowLiveBatches, ROAD_BATCH_SIZE, ROAD_PHONE_TIMEOUT, type Coordinates, type NyNowDeparture, type RoadAnswer, type RoadStop } from '../domain/nyNow';
 import type { Dataset } from '../domain/types';
 import { localYmd } from '../domain/time';
@@ -110,9 +112,12 @@ export async function loadNyLive(ds: Dataset, candidates: readonly NyNowDepartur
       const url = new URL('/v1/departures', api);
       url.searchParams.set('q', JSON.stringify(queries));
       const batchSignal = AbortSignal.any([signal, AbortSignal.timeout(12_000)]);
+      const sentAt = clockSample();
       const response = await fetchImpl(url, { signal: batchSignal, cache: 'no-store', credentials: 'omit', redirect: 'error' });
       if (!response.ok) throw new Error('live_departures_failed');
-      const batch = parseDepartureBatch(await response.json(), ds, queries, now());
+      noteServerClock(response.headers.get(LIVE_ANSWERED_AT_HEADER), sentAt); // before the body, so a slow body is not a slow phone clock
+      const payload: unknown = await response.json();
+      const batch = parseDepartureBatch(payload, ds, queries, now()); // the corrected time once the body has arrived
       batchSignal.throwIfAborted();
       for (const item of batch.items) answers.set(departureKey(item.query), { batch, item });
     } catch {

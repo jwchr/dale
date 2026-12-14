@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { busOnTrip, fixPosition, scheduledAt, stopReached, TAP_MAX_AGE_MS, timetablePosition, tripProgress, type Fix } from '../../src/domain/tripProgress';
+import { busOnTrip, clampMilestones, fixPosition, scheduledAt, stopReached, TAP_MAX_AGE_MS, timetablePosition, tripProgress, type Fix } from '../../src/domain/tripProgress';
 import type { Stop } from '../../src/domain/types';
 
 const MIN = 60_000;
@@ -68,6 +68,24 @@ describe('trip progress while riding (owner request 2026-11-04)', () => {
     const p = tripProgress({ ...base, now, milestones: [{ index: 1, at: T0 + 12 * MIN, source: 'tap' }], bus: at(2, now - 2_000), phone: at(2, now - 2_000) });
     expect(p.basis).toBe('bus_gps');
     expect(p.delayMin).toBe(0); // at stop 2 at 12:20:58, scheduled 12:20: under a minute is on time
+  });
+
+  it('a stop marked before a clock correction is pulled back to now once and keeps that time, so a fresh fix wins (Codex review of #455)', () => {
+    const now = T0 + 21 * MIN;
+    const saved = [{ index: 1, at: now - MIN, source: 'tap' as const }, { index: 2, at: now + 5 * MIN, source: 'tap' as const }];
+    const pulled = clampMilestones(saved, now);
+    expect(pulled.map((m) => m.at)).toEqual([now - MIN, now]);
+    expect(clampMilestones(pulled, now + 10_000)).toBe(pulled); // saved, it stays put on later ticks
+    // Its real time is unknown: an NJ Transit fix from before the pull-back still places and times the bus, and the stop stays reached.
+    const older = tripProgress({ ...base, now: now + 10_000, milestones: pulled, bus: at(2, now - 1_000) });
+    expect(older.basis).toBe('bus_gps');
+    expect(older.observedAt).toBe(now - 1_000);
+    expect(older.reachedIndex).toBe(2);
+    const p = tripProgress({ ...base, now: now + 10_000, milestones: pulled, phone: at(2, now + 9_000) });
+    expect(p.basis).toBe('phone_gps');
+    expect(p.observedAt).toBe(now + 9_000);
+    const past = saved.slice(0, 1);
+    expect(clampMilestones(past, now)).toBe(past); // nothing ahead: the same array, so nothing is saved again
   });
 
   it('marks a stop reached only at the fix’s own place on the route, within 80 m, from a precise fix', () => {

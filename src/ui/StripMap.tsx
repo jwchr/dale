@@ -10,7 +10,7 @@ import type { BusSession } from '../domain/busLock';
 import { DEFAULT_TIMING } from '../domain/lock';
 import { tripStopTimes } from '../domain/schedule';
 import { formatTime12 } from '../domain/time';
-import { fixPosition, hasLocations, stopReached, tripProgress, type Fix, type Milestone } from '../domain/tripProgress';
+import { clampMilestones, fixPosition, hasLocations, stopReached, tripProgress, type Fix, type Milestone } from '../domain/tripProgress';
 import type { Dataset } from '../domain/types';
 import { displayStopName, type Lang, type Strings } from './i18n';
 import { SignalWarning } from './SignalWarning';
@@ -31,14 +31,14 @@ export function stopLabel(name: string): { town: string; detail: string } {
 }
 
 /**
- * The times one strip stop shows: a reached stop its reach time; a stop ahead of a bus running off
+ * The times one strip stop shows: a reached stop its reach time (an estimate when a clock correction left it unknown); a stop ahead of a bus running off
  * schedule (shift != 0) the time at that pace, always an estimate, with the timetable time under it;
  * otherwise the timetable time. A timetable time Dale estimated keeps its estimate mark in both places.
  */
-export function stripTimes(stop: { at: number; estimated: boolean }, shift: number, reachedAt?: number): {
+export function stripTimes(stop: { at: number; estimated: boolean }, shift: number, reachedAt?: number, reachedEstimated = false): {
   time: { at: number; estimated: boolean }; sched?: { at: number; estimated: boolean };
 } {
-  if (reachedAt !== undefined) return { time: { at: reachedAt, estimated: false } };
+  if (reachedAt !== undefined) return { time: { at: reachedAt, estimated: reachedEstimated } };
   if (shift) return { time: { at: stop.at + shift, estimated: true }, sched: { at: stop.at, estimated: stop.estimated } };
   return { time: { at: stop.at, estimated: stop.estimated } };
 }
@@ -54,8 +54,12 @@ export function StripMap({ ds, session, alightIndex, now, t, lang }: { ds: Datas
   const clock = (at: number, estimated = false) => `${estimated ? '~' : ''}${formatTime12(at, ds.meta.timezone, lang)}`;
   const labelAt = (i: number) => stopLabel(displayStopName(stops[i], t, ids[i] ?? ''));
 
-  const [state, setState] = useState(() => kept.get(session.id) ?? { milestones: [], follow: false });
-  const update = (next: typeof state) => { kept.set(session.id, next); setState(next); };
+  const [stored, setState] = useState(() => kept.get(session.id) ?? { milestones: [], follow: false });
+  const update = (next: typeof stored) => { kept.set(session.id, next); setState(next); };
+  // Marks a clock correction left ahead of now are pulled back to now and saved, so they keep that time (Codex, #455).
+  const milestones = clampMilestones(stored.milestones, now);
+  const state = milestones === stored.milestones ? stored : { ...stored, milestones };
+  if (state !== stored) update(state);
   const [undo, setUndo] = useState<Milestone[] | undefined>();
   // The rider's phone position, only while they ask for it and ride mode is open (see usePhoneFix).
   const { phone, gps } = usePhoneFix(state.follow && located, now);
@@ -162,7 +166,7 @@ export function StripMap({ ds, session, alightIndex, now, t, lang }: { ds: Datas
                   <span className="sr-only">{reached ? p.srReached : shift ? p.srExpected : p.srScheduled}</span>
                   <span className="strip-dot" aria-hidden="true" />
                   {(() => {
-                    const shown = stripTimes(stopTimes[i]!, shift, reached?.at);
+                    const shown = stripTimes(stopTimes[i]!, shift, reached?.at, reached?.clamped);
                     return <>
                       <span className="strip-time">{clock(shown.time.at, shown.time.estimated)}</span>
                       {shown.sched && <>
