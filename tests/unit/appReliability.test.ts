@@ -13,7 +13,7 @@ import { NyNow } from '../../src/ui/NyNow';
 import { loadNyLive, loadNyRoads } from '../../src/data/nyNow';
 import { NY_NOW, NY_ORIGIN, nyDataset, nyTrip, roadTime } from '../helpers/nyNow';
 import { strings } from '../../src/ui/i18n';
-import { departureEvidence, type DepartureRequest } from '../../src/domain/liveDepartures';
+import { departureEvidence, departureKey, MAX_DEPARTURE_QUERIES, type DepartureRequest } from '../../src/domain/liveDepartures';
 import type { CommuteChange } from '../../src/domain/commuteChanges';
 import { liveDataset, NOW } from '../helpers/liveBus';
 import { noteServerClock, resetServerClock, serverOffset } from '../../src/data/appClock';
@@ -293,6 +293,8 @@ it('keeps only overlapping exact departures on an expanded board and uses the or
   const pending = board([second, next]);
   expect(pending?.state).toBe('available');
   expect(pending?.batch?.items.map(it => it.query)).toEqual([second]);
+  expect(pending?.carried).toBe(true);
+  expect(pending?.requested.has(departureKey(next))).toBe(true);
   expect(pending?.batch?.receivedAt).toBe(NOW);
   expect(departureEvidence(pending?.batch, pending?.batch?.items[0], NOW)).toMatchObject({
     kind: 'live', boarding: { at: NOW + 240_000, observedAt: NOW },
@@ -309,6 +311,17 @@ it('keeps only overlapping exact departures on an expanded board and uses the or
   expect(board([second], NOW, api, structuredClone(liveDataset))?.batch).toBeUndefined();
   expect(abandoned.aborted).toBe(true);
   expect(board([second], NOW, api + '/other')?.batch).toBeUndefined();
+});
+
+it('a saved bus past the request cap is never counted as asked about, so it never says "checking" (Greptile review of #463)', () => {
+  vi.stubGlobal('fetch', vi.fn().mockImplementation(() => new Promise(() => {})));
+  const requests: DepartureRequest[] = Array.from({ length: MAX_DEPARTURE_QUERIES + 1 }, (_, i) =>
+    ({ tripId: `T${i}`, serviceDate: '20261104', stopIndex: 1, toStopIndex: 2 }));
+  const live = render(() => useLiveDepartures(liveDataset, requests, api, NOW));
+  expect(live?.state).toBe('checking');
+  expect(live?.requested.size).toBe(MAX_DEPARTURE_QUERIES);
+  expect(live?.requested.has(departureKey(requests[0]!))).toBe(true);
+  expect(live?.requested.has(departureKey(requests[MAX_DEPARTURE_QUERIES]!))).toBe(false);
 });
 
 it('learns the phone clock when the headers arrive, so a slow body never looks like a slow phone (CodeRabbit review of #455)', async () => {

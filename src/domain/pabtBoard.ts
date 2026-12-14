@@ -97,6 +97,22 @@ export function parsePabtBoard(value: unknown): PabtBoardData | null {
   return { ageSeconds: board.ageSeconds, rows, truncated: board.truncated === true || board.rows.length > MAX_ROWS };
 }
 
+/** Pins a held board's correction to the first one a live answer confirmed after it arrived (`firstConfirmed`, from the
+ * app clock), so a later correction (a phone clock set mid-visit) never moves its saved time; a board that already has
+ * one, or none confirmed yet, is returned unchanged (CodeRabbit and Neon reviews of #463). */
+export function pinBoardOffset<T extends { receivedOffset: number | undefined }>(board: T, firstConfirmed: number | undefined): T {
+  return board.receivedOffset === undefined && firstConfirmed !== undefined ? { ...board, receivedOffset: firstConfirmed } : board;
+}
+
+/** When the board was saved, on the app's corrected clock: the phone time it arrived, moved by the phone-clock
+ * correction, minus the age the Worker reported. `now` on screen is corrected too, so both sides use one clock.
+ * `receivedOffset` is the correction a live answer had confirmed when the board arrived; with none confirmed yet it is
+ * undefined and the current correction is used until pinBoardOffset pins the first one learned after it (Neon review
+ * of #463). */
+export function boardSavedAt(receivedWall: number, ageSeconds: number, receivedOffset: number | undefined, currentOffset: number): number {
+  return receivedWall + (receivedOffset ?? currentOffset) - ageSeconds * 1000;
+}
+
 export function countdownTime(minutes: number, savedAt: number): number | undefined {
   const at = savedAt + minutes * MINUTE_MS;
   return Math.abs(at) <= 8.64e15 ? at : undefined;

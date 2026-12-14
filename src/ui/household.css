@@ -62,8 +62,9 @@
 :root[data-look='household'] .wordmark::after { content: 'dale.'; font-size: min(1.6rem, 7.2cqi); font-weight: 800; letter-spacing: -0.04em; line-height: 1;
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55), 0 0 12px rgba(0, 0, 0, 0.3); }
 
-/* The wider "d" mark and the version pill leave less room, so on phone-width bars the slogan takes its own row, as in Turnpike. */
-@container top-bar (max-width: 24rem) {
+/* The wider "d" mark and the version pill leave less room, so on phone-width bars the slogan takes its own row, as in Turnpike.
+   30rem covers the widest phones (440pt iPhone Pro Max): beside a Back arrow and the pill the slogan wrapped to ten short lines. */
+@container top-bar (max-width: 30rem) {
   /* The pill now shows on every screen, Back included: its group starts from zero width so it wraps inside the pill
      (two short lines) instead of dropping onto a row of its own. */
   :root[data-look='household'] .top .top-actions { flex: 1 1 0; justify-content: flex-end; }

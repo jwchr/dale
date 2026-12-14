@@ -30,6 +30,10 @@ let { offsetMs, learnedAt } = savedOffset();
 // Whether a live Worker answer on this page has confirmed the correction. A saved one from an earlier visit is a guess
 // until then (Neon review of #455).
 let confirmed = false;
+// The correction as it stood when a live answer last turned `confirmed` on, kept apart from later changes (a phone clock
+// set back mid-visit moves offsetMs before listeners hear it), so a screen that held data from before the confirmation
+// can still take the first confirmed correction later (Neon review of #463).
+let firstConfirmed: number | undefined;
 
 // The phone clock minus the steady clock when last read. A backward jump in it is the phone being set back. Reset
 // whenever a correction is learned from the current phone clock, so one rollback is never counted twice: once in the
@@ -50,6 +54,9 @@ function liveOffset(): number {
   }
   return offsetMs;
 }
+
+/** The correction when a live answer first confirmed it on this page (since it was last dropped); undefined until then. */
+export const firstConfirmedOffset = (): number | undefined => { liveOffset(); return confirmed ? firstConfirmed : undefined; };
 
 /** Current correction in milliseconds (0 when the phone clock is close enough or the clock is pinned). */
 export const serverOffset = (): number => liveOffset();
@@ -92,6 +99,7 @@ function learnServerClock(answeredAt: string | null, sent?: ClockSample): boolea
   const next = serverClockOffset(answeredAt, Date.now());
   if (next === undefined) return false;
   const changed = next !== liveOffset();
+  if (!confirmed) firstConfirmed = next;
   offsetMs = next; learnedAt = Date.now() + next; confirmed = true;
   // The correction now matches the phone clock as it reads now, so a jump the tick has not seen yet is already in it.
   markWallClock();
@@ -165,9 +173,9 @@ export function onServerClockChange(listener: () => void): () => void {
 
 /** Tests only. */
 export function resetServerClock(): void {
-  offsetMs = 0; learnedAt = 0; confirmed = false; lastDrift = undefined; listeners.clear();
+  offsetMs = 0; learnedAt = 0; confirmed = false; firstConfirmed = undefined; lastDrift = undefined; listeners.clear();
   try { storage()?.removeItem(OFFSET_KEY); } catch { /* Storage is optional. */ }
 }
 
 /** Tests only: read the saved correction again, as a reload would. */
-export function reloadServerClock(): void { ({ offsetMs, learnedAt } = savedOffset()); confirmed = false; lastDrift = undefined; }
+export function reloadServerClock(): void { ({ offsetMs, learnedAt } = savedOffset()); confirmed = false; firstConfirmed = undefined; lastDrift = undefined; }

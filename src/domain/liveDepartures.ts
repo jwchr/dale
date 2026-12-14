@@ -103,7 +103,8 @@ export type DepartureEvidenceKind = 'live' | 'checking' | 'unavailable' | 'stale
 /** `reportedAt`: when NJ Transit posted a cancellation or skipped stop, so the row can show its age. */
 export interface DepartureEvidence { kind: DepartureEvidenceKind; boarding?: LivePrediction; arrival?: LivePrediction; gpsObservedAt?: number; reportedAt?: number }
 /** Freshness is evaluated at render time too, so a suspended/failed poll cannot prolong Live. */
-export function departureEvidence(batch: DepartureBatch | undefined, item: DepartureReport | undefined, now: number): DepartureEvidence {
+/** `carried`: the batch is an older answer kept while a new request (with rows it never covered) is on its way. */
+export function departureEvidence(batch: DepartureBatch | undefined, item: DepartureReport | undefined, now: number, carried = false): DepartureEvidence {
   if (!batch || batch.receivedAt > now + 30_000) return { kind: 'unavailable' };
   // The rendered app clock can precede this response by a tick; use the already-validated receipt
   // as a conservative lower bound for age, without changing any source timestamp.
@@ -112,7 +113,7 @@ export function departureEvidence(batch: DepartureBatch | undefined, item: Depar
   const checkedAt = Math.max(now, batch.receivedAt, batch.judgedAt ?? 0);
   const fresh = (at: number | undefined) => at !== undefined && at <= checkedAt && checkedAt - at <= LIVE_MAX_AGE_MS;
   if (!fresh(batch.receivedAt)) return { kind: 'stale' };
-  if (!item) return { kind: 'limited' };
+  if (!item) return { kind: carried ? 'checking' : 'limited' };
   const gpsObservedAt = batch.vehicles.state === 'ok' && fresh(batch.vehicles.timestamp) && fresh(item.gpsObservedAt) ? item.gpsObservedAt : undefined;
   if (item.problem === 'ambiguous') return { kind: 'ambiguous', gpsObservedAt };
   if (batch.updates.state !== 'ok') return { kind: batch.updates.state === 'stale' ? 'stale' : 'unavailable', gpsObservedAt };

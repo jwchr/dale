@@ -18,7 +18,7 @@ Updated 2026-12-13. Repository `jwchr/dale`; public app https://jwchr.github.io/
 - **Merged, waiting for the next Worker deploy:** the `worker/ride-alerts.ts` part of #446; fewer repeat gate checks while the Port Authority board is fresh (#451); the `worker/busdv-archive.ts` cleanup in #452; NJ Transit pull fixes (#454: a bad bus token is refused, DELETED trips count as cancelled, station schedule retries capped). The answer-time header for the phone clock fix (#455).
 
 ## Waiting on the owner
-- Worker deploy for the larger storage caps (D106, merged, not deployed): waits for Jeff's one-line chat confirmation. The arrival-confidence learning store fills its old 100 MB cap about Dec 16 without it.
+- Worker deploy for the larger storage caps (D106, merged, not deployed): waits for Jeff's one-line chat confirmation. The arrival-confidence learning store fills its old 100 MB cap about Dec 15 or 16 without it.
 - Mock-ups on Drive "Dale mock-ups": Chase page, gate countdown with no GPS, New York direction buttons hidden (D96 to D98); Stats "Data and limits".
 - Turn on "Get me to New York" and same-hour "How sure are we?" (two site settings).
 - Locked-phone stop alerts: make the keys on the owner key page and set two Cloudflare secrets, then a real ride test (`docs/LOCKED_STOP_ALERTS.md`). Order matters: do it after a weekly rollover, because saving the secrets deploys a new Worker version and the next rollover then needs fresh `qualify-enabled` pins.
@@ -45,9 +45,10 @@ Updated 2026-12-13. Repository `jwchr/dale`; public app https://jwchr.github.io/
 
 ## Known problems
 - R2 archive grows about 2.6 GB a day (Dec 2026); raw saving stops itself at 498 GB of reserved bytes, before the shared 500 GB guard, around June 2027 at that rate, and may meet the operation or write limits first (`docs/HISTORY_COLLECTION.md`).
-- Nightly timetable archive missed Dec 14 (00:55 UTC): #454 added a package the archive step did not install; fixed by the archive dependency PR, then one catch-up run.
+- Learning store (arrival confidence) was 92 of 100 MB on Dec 14 and grows about 6.4 MB a day; it fills about Dec 15 or 16 unless the #461 caps deploy.
+- Transit Trouble summaries run about 6 days behind (on Dec 8 as of Dec 14). Its 128 daily steps (about 28 saved polls each) all run in the first hour after 7 PM ET and cover about 1.25 days, so it gains roughly a quarter day per day; a second reading is needed to confirm. Raising the step cap is a Worker change and needs a deploy.
 - Flaky under load, pass alone: `map-errors.spec.ts` (software WebGL), `live-bus.spec.ts:268`, `locked-alerts.spec.ts:299` and `:399`, `header-wrap`. Run one `npm run verify` at a time.
-- Safari on iPhone is not qualified: needs a real iPhone or Simulator check.
+- Safari on iPhone: walked in the iPhone Simulator Dec 14 (dashboard, Find a stop, stop page); a real iPhone check is still open.
 - Cancellation age: a schedule row shows a cancellation only while NJ Transit's own timestamp is under 2 minutes old, then falls back to "no prediction"; a locked ride that got the cancellation stays cancelled (the lock reducer never clears it), so the two screens can differ. Unverified against saved history; check before changing.
 - DST: check how NJ Transit's schedule encodes 00:00 to 02:59 on clock-change dates before March 14, 2027.
 - The Port Authority gate card shows NJ Transit construction advisory 2176177; remove it when the advisory ends.
