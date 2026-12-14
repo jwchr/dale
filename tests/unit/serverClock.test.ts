@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { CLOCK_SKEW_IGNORE_MS, LIVE_ANSWERED_AT_HEADER, serverClockOffset } from '../../src/domain/serverClock';
-import { clockSample, liveNow, noteServerClock, noteWallClock, onServerClockChange, reloadServerClock, resetServerClock, serverNow, serverOffset, serverOffsetConfirmed } from '../../src/data/appClock';
+import { clockSample, firstConfirmedOffset, liveNow, noteServerClock, noteWallClock, onServerClockChange, reloadServerClock, resetServerClock, serverNow, serverOffset, serverOffsetConfirmed } from '../../src/data/appClock';
 import { departureEvidence, type DepartureBatch } from '../../src/domain/liveDepartures';
 import { loadNyLive, nyLiveEvidence } from '../../src/data/nyNow';
 import type { DepartureRequest } from '../../src/domain/liveDepartures';
@@ -251,6 +251,23 @@ it('a phone clock set back before Dale hears from its Worker still tells listene
     wall -= 5 * MIN; mono += 1_000; noteWallClock(); // the rider sets the clock back 5 minutes
     expect(heard).toBe(1);
   } finally { off(); vi.restoreAllMocks(); }
+});
+
+it('keeps the first confirmed correction when the phone clock is set back before any listener hears it (Neon review of #463)', () => {
+  let wall = 1_765_600_000_000, mono = 1_000;
+  vi.spyOn(Date, 'now').mockImplementation(() => wall);
+  vi.spyOn(performance, 'now').mockImplementation(() => mono);
+  const seen: (number | undefined)[] = [];
+  const off = onServerClockChange(() => { seen.push(firstConfirmedOffset()); });
+  try {
+    expect(firstConfirmedOffset()).toBeUndefined(); // nothing confirmed yet
+    noteWallClock();
+    noteServerClock(String(wall - 5 * MIN)); // a live answer: the phone is 5 minutes fast
+    expect(firstConfirmedOffset()).toBe(-5 * MIN);
+    wall -= 5 * MIN; mono += 1_000; noteWallClock(); // the rider sets the clock right
+    expect(serverOffset()).toBe(0); // the correction moved before the listener ran
+    expect(seen.at(-1)).toBe(-5 * MIN); // but the listener still reads the first confirmed one
+  } finally { off(); vi.restoreAllMocks(); resetServerClock(); }
 });
 
 it('when the phone fixes its own clock, Dale drops the part of its correction the fix already covers (Greptile review of #455)', () => {

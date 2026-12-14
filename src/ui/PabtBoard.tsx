@@ -1,7 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { loadPabtBoard } from '../data/pabtBoard';
+import { firstConfirmedOffset, onServerClockChange, serverOffset, serverOffsetConfirmed } from '../data/appClock';
 import { parseLaneGate } from '../domain/gate';
-import { PABT_TIME_ZONE, countdownTime, stillUpcoming, type PabtBoardData, type PabtBoardRow } from '../domain/pabtBoard';
+import { PABT_TIME_ZONE, boardSavedAt, countdownTime, pinBoardOffset, stillUpcoming, type PabtBoardData, type PabtBoardRow } from '../domain/pabtBoard';
 import { routeNumber } from '../domain/routeDisplay';
 import { formatTime12, localYmd } from '../domain/time';
 import { GateGuide } from './GateGuide';
@@ -14,7 +15,10 @@ const STALE_SECONDS = 180;
 const isVisible = () => document.visibilityState !== 'hidden';
 
 // receivedAt (performance clock) pauses while a phone sleeps; receivedWall (Date) keeps counting, so the age uses the larger.
-type ReceivedBoard = PabtBoardData & { receivedAt: number; receivedWall: number };
+// receivedOffset is the app clock's confirmed correction when the board arrived, so its saved time stays put if the
+// correction changes later; undefined when none was confirmed yet, until the first one learned is pinned to it (Neon and
+// CodeRabbit reviews of #463).
+type ReceivedBoard = PabtBoardData & { receivedAt: number; receivedWall: number; receivedOffset: number | undefined };
 
 function usePabtBoard(api: string | undefined) {
   const [result, setResult] = useState<{ api: string; board: ReceivedBoard | null; refreshFailed: boolean }>();
@@ -24,8 +28,15 @@ function usePabtBoard(api: string | undefined) {
     let active: AbortController | undefined;
     let interval: ReturnType<typeof setInterval>;
     let timeout: ReturnType<typeof setTimeout>;
+    const pin = (board: ReceivedBoard | null) => board && pinBoardOffset(board, firstConfirmedOffset());
     const failed = () => setResult(previous => ({
-      api: source, board: previous?.api === source ? previous.board : null, refreshFailed: true,
+      api: source, board: previous?.api === source ? pin(previous.board) : null, refreshFailed: true,
+    }));
+    // A board that arrived before the app clock was confirmed takes the first correction confirmed after it, pinned on the
+    // next clock notice or failed refresh; until then the current correction is that same one unless a notice follows.
+    const stopClock = onServerClockChange(() => setResult(previous => {
+      const board = previous?.api === source ? pin(previous.board) : undefined;
+      return previous && board && board !== previous.board ? { ...previous, board } : previous;
     }));
     async function poll() {
       if (active || !isVisible()) return;
@@ -41,7 +52,7 @@ function usePabtBoard(api: string | undefined) {
       try {
         const board = await loadPabtBoard(source, request.signal);
         if (active !== request || !isVisible()) return;
-        if (board) setResult({ api: source, board: { ...board, receivedAt: performance.now(), receivedWall: Date.now() }, refreshFailed: false });
+        if (board) setResult({ api: source, board: { ...board, receivedAt: performance.now(), receivedWall: Date.now(), receivedOffset: serverOffsetConfirmed() ? serverOffset() : undefined }, refreshFailed: false });
         else failed();
       } catch {
         if (active === request && isVisible()) failed();
@@ -64,7 +75,7 @@ function usePabtBoard(api: string | undefined) {
     }
     document.addEventListener('visibilitychange', syncVisibility);
     syncVisibility();
-    return () => { halt(); document.removeEventListener('visibilitychange', syncVisibility); };
+    return () => { halt(); stopClock(); document.removeEventListener('visibilitychange', syncVisibility); };
   }, [api]);
   if (!api) return { board: null, refreshFailed: false };
   return result?.api === api ? result : { board: undefined, refreshFailed: false };
@@ -138,7 +149,7 @@ export function PabtBoard({ api, myRoutes, now, t, lang, onGuide }: {
   const [limit, setLimit] = useState(PAGE_SIZE);
   const nextRow = useRef<number | undefined>(undefined);
   const query = search.trim().toLowerCase();
-  const savedAt = board ? board.receivedWall - board.ageSeconds * 1000 : 0;
+  const savedAt = board ? boardSavedAt(board.receivedWall, board.ageSeconds, board.receivedOffset, serverOffset()) : 0;
   const upcoming = board?.rows.filter(row => stillUpcoming(row, now, savedAt)) ?? [];
   const matches = upcoming.filter(row => (!myBuses || myRoutes.has(routeNumber(row.route.toUpperCase())))
     && (!query || `${row.route} ${row.destination}`.toLowerCase().includes(query)));

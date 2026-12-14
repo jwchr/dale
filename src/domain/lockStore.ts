@@ -59,12 +59,6 @@ export function loadLock<L>(store: Store, ds: Dataset, now: number): SavedLock<L
   return undefined;
 }
 
-/**
- * The session id of the lock saved on this phone, read straight from storage so every tab sees the same
- * answer: undefined once it was unlocked, ended, left, corrupt, or kept long past its trip's end. Unlike
- * `loadLock` it needs no schedule and never forgets anything; it only says whether that lock still exists.
- */
-/** The report times held in the lock saved on this phone, read as saved (no clock correction applied). */
 /** The rides saved on this phone in both schedule modes (printed and live), read from unmapped storage; [] if none. */
 export function savedSessions(rawStore: Store): BusSession[] {
   return [LOCK_KEY, LIVE_LOCK_KEY].flatMap((key) => {
@@ -75,6 +69,11 @@ export function savedSessions(rawStore: Store): BusSession[] {
   });
 }
 
+/**
+ * The session id of the lock saved on this phone, read straight from storage so every tab sees the same
+ * answer: undefined once it was unlocked, ended, left, corrupt, or kept long past its trip's end. Unlike
+ * `loadLock` it needs no schedule and never forgets anything; it only says whether that lock still exists.
+ */
 export function savedLockSessionId(store: Store, now: number, key = LOCK_KEY): string | undefined {
   try {
     const saved = JSON.parse(store?.getItem(key) ?? 'null') as Partial<SavedLock<unknown>> | null;

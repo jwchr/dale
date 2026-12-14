@@ -103,3 +103,38 @@ describe('stillUpcoming (Neon Dec12 c P1, CodeRabbit major)', () => {
     expect(stillUpcoming(row(-10, { kind: 'boarding' }), now, now - 30 * 60_000)).toBe(true);
   });
 });
+
+describe('boardSavedAt (Dec 14 bug hunt: board times use the corrected clock)', () => {
+  it('moves the save time by the phone-clock correction, like the on-screen now', async () => {
+    const { boardSavedAt, countdownTime } = await import('../../src/domain/pabtBoard');
+    const real = Date.UTC(2026, 11, 14, 22, 0, 0);
+    const fastPhone = real + 4 * 60_000, offset = -4 * 60_000;
+    // The board arrived 60 s after it was saved; "in 6 mins" means 6 minutes after the save, real time.
+    const savedAt = boardSavedAt(fastPhone, 60, offset, 0);
+    expect(savedAt).toBe(real - 60_000);
+    expect(countdownTime(6, savedAt)).toBe(real + 5 * 60_000);
+    expect(boardSavedAt(real, 60, 0, offset)).toBe(real - 60_000);
+  });
+
+  it('a board that arrived before the clock was learned follows the first correction learned later', async () => {
+    const { boardSavedAt } = await import('../../src/domain/pabtBoard');
+    const real = Date.UTC(2026, 11, 14, 22, 0, 0);
+    const fastPhone = real + 4 * 60_000, offset = -4 * 60_000;
+    // Cold start: nothing confirmed when the board arrived, the correction is learned afterwards.
+    expect(boardSavedAt(fastPhone, 60, undefined, 0)).toBe(fastPhone - 60_000);
+    expect(boardSavedAt(fastPhone, 60, undefined, offset)).toBe(real - 60_000);
+  });
+
+  it('pins the first correction learned after arrival, so a later one never moves the saved time (CodeRabbit review of #463)', async () => {
+    const { boardSavedAt, pinBoardOffset } = await import('../../src/domain/pabtBoard');
+    const real = Date.UTC(2026, 11, 14, 22, 0, 0);
+    const fastPhone = real + 4 * 60_000, first = -4 * 60_000;
+    const held = { receivedWall: fastPhone, receivedOffset: undefined as number | undefined };
+    expect(pinBoardOffset(held, undefined)).toBe(held); // nothing confirmed yet: unchanged
+    const pinned = pinBoardOffset(held, first);
+    expect(pinned.receivedOffset).toBe(first);
+    expect(pinBoardOffset(pinned, 0)).toBe(pinned); // already pinned: a later correction is ignored
+    // The phone clock is later set right (correction 0); the held board's saved time stays put.
+    expect(boardSavedAt(pinned.receivedWall, 60, pinned.receivedOffset, 0)).toBe(real - 60_000);
+  });
+});
