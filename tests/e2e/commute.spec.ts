@@ -64,7 +64,7 @@ test('reverse, gate card, exact-bus lock, all-day timetable, Spanish', async ({ 
   await expect(card.locator('.dep-gate').first()).toHaveText('Usually gate 212, door 2'); // same answer as the trip screen
   await card.locator('.dep').first().click();
   await openMoreDetails(page);
-  await expect(page.locator('.sign-led')).toHaveText('165 DEMO TERMINAL');
+  await expect(page.locator('.sign-led')).toHaveText('165 Demo Terminal');
   await expect(page.locator('.gate-card')).toContainText('Usually gate 212, door 2');
   await expect(page.locator('.gate-card')).toContainText('Ticket required before boarding');
   await page.getByRole('button', { name: 'Lock onto this bus' }).click();

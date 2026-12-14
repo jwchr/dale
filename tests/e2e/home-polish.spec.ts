@@ -61,14 +61,13 @@ test('city names stay whole after Edit, then Done', async ({ page }) => {
   await page.getByRole('button', { name: 'Done' }).click();
   await expect(page.locator('.highway-name')).toHaveCount(2);
   for (const name of await page.locator('.highway-name').all()) await expect(name).toBeVisible();
-  // At 390px the paired signs are narrow, so HACKENSACK fits whole only if the new signs were fitted.
+  // At 390px the paired signs are narrow; the signs rebuilt after Done must still show each town whole on one line.
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const names = await page.locator('.highway-name').evaluateAll(nodes => nodes.map(node => ({
     text: node.textContent, fit: (node as HTMLElement).style.getPropertyValue('--sign-fit'),
     lines: [new Set([...node.querySelectorAll('.sign-word-part')].map(part => Math.round(part.getBoundingClientRect().top))).size],
   })));
   expect(names.map(name => name.text), JSON.stringify(names)).toEqual(['Hackensack', 'New York']);
-  expect(names.some(name => name.fit !== ''), JSON.stringify(names)).toBe(true);
   expect(names.every(name => name.lines.every(lines => lines === 1)), JSON.stringify(names)).toBe(true);
 });
 

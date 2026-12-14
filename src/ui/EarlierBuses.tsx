@@ -4,6 +4,7 @@ import { loadEarlierBuses } from '../data/earlierBuses';
 import { earlierBusTrip, parseEarlierQuery, type EarlierAnswer, type EarlierBus, type EarlierTime } from '../domain/earlierBuses';
 import { formatTime12, localYmd } from '../domain/time';
 import { isTurnpikeExpress, routeLabel } from '../domain/routeDisplay';
+import { placeNameCase } from '../domain/stopNameCase';
 import { lockableTrips } from '../domain/schedule';
 import { alightableIndex, boardIndex, samePlace } from '../domain/place';
 import type { Dataset, Departure } from '../domain/types';
@@ -173,7 +174,7 @@ export function followTitle(ds: Dataset, t: Strings, dep: Departure) {
   const [prefix, ...rest] = sign.split(/\s+/);
   const destination = prefix?.toUpperCase() === dep.route.shortName.toUpperCase() ? rest.join(' ') : sign;
   const finalStop = dep.pattern.stopIds.at(-1);
-  const headsign = destination || displayStopName(ds.stops.find(s => s.id === finalStop), t);
+  const headsign = (destination && placeNameCase(destination)) || displayStopName(ds.stops.find(s => s.id === finalStop), t);
   return t.earlierBuses.to(routeLabel(dep.route.shortName, t.gateTurnpikeExpress), headsign);
 }
 

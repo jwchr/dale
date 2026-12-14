@@ -39,20 +39,21 @@ describe('NJ Transit route 165 presentation', () => {
     expect(localized).toBe(expected);
     expect(routeLabel('165T', localized)).toBe(`165 · ${expected}`);
     expect(routeList(['165T', '165', '165T'], localized)).toBe(`165 · ${expected}, 165`);
-    expect(routeHeadsign('165 NEW YORK', '165T', localized)).toBe(`165 NEW YORK · ${expected}`);
-    expect(routeHeadsign('165T NEW YORK', '165', localized)).toBe(`165 NEW YORK · ${expected}`);
-    expect(routeHeadsign('165 NEW YORK', '165', localized)).toBe('165 NEW YORK');
+    expect(routeHeadsign('165 NEW YORK', '165T', localized)).toBe(`165 New York · ${expected}`);
+    expect(routeHeadsign('165T NEW YORK', '165', localized)).toBe(`165 New York · ${expected}`);
+    expect(routeHeadsign('165 NEW YORK', '165', localized)).toBe('165 New York');
   });
 
   it('shows the agency number while keeping express choices and other variants distinct', () => {
     expect(['163', '164', '165', '165T', '165P', '165R'].map(routeNumber)).toEqual(['163', '164', '165', '165', '165P', '165R']);
     expect(routeList(['165', '165T', '165T'], label)).toBe('165, 165 · Turnpike Express');
     expect(routeLabel('165', label)).toBe('165');
-    expect(routeHeadsign('165T NEW YORK TURNPIKE EXP', undefined, label)).toBe('165 NEW YORK TURNPIKE EXP');
-    expect(routeHeadsign('165T WESTWOOD', undefined, label)).toBe('165 WESTWOOD · Turnpike Express');
-    expect(routeHeadsign('165 NEW YORK', '165T', label)).toBe('165 NEW YORK · Turnpike Express');
-    expect(routeHeadsign('165 NEW YORK', undefined, label)).toBe('165 NEW YORK');
-    expect(routeHeadsign('165P NEW YORK PARKWAY EXP', undefined, label)).toBe('165P NEW YORK PARKWAY EXP');
+    expect(routeHeadsign('165T NEW YORK TURNPIKE EXP', undefined, label)).toBe('165 New York Turnpike Exp');
+    expect(routeHeadsign('165T WESTWOOD', undefined, label)).toBe('165 Westwood · Turnpike Express');
+    expect(routeHeadsign('  165T WESTWOOD ', undefined, label)).toBe('165 Westwood · Turnpike Express');
+    expect(routeHeadsign('165 NEW YORK', '165T', label)).toBe('165 New York · Turnpike Express');
+    expect(routeHeadsign('165 NEW YORK', undefined, label)).toBe('165 New York');
+    expect(routeHeadsign('165P NEW YORK PARKWAY EXP', undefined, label)).toBe('165P New York Parkway Exp');
   });
 
   it('keeps a saved Turnpike commute, exact lock, history key and printed fare intact after display', () => {
@@ -94,8 +95,8 @@ describe('NJ Transit route 165 presentation', () => {
       patterns: [{ id: 'express', routeId: 'R165T', directionId: 1, headsign, stopIds: ['start', 'end'] }],
     };
     const info = boardingInfo(ds, 'start', strings[lang].gateTurnpikeExpress);
-    expect(info.destinations).toEqual([`165 WESTWOOD · ${expected}`]);
-    expect(info.headsigns).toEqual([`165 WESTWOOD · ${expected}`]);
+    expect(info.destinations).toEqual([`165 Westwood · ${expected}`]);
+    expect(info.headsigns).toEqual([`165 Westwood · ${expected}`]);
   });
 
   it('uses 165 on stop signs and stop details without exposing or duplicating the internal suffix', () => {

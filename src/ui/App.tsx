@@ -20,7 +20,7 @@ import { ARRIVAL_KEY, observedDestinationArrival, readLastArrival, saveLastArriv
 import { ArrivalResult } from './DestinationArrival';
 import { Fragment, lazy, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { demoDataset, demoUsualGates } from '../data/demo';
-import { parseDataset } from '../domain/dataset';
+import { parseDataset, withTownNames } from '../domain/dataset';
 import { checkDirection, destinationsFrom, hasStopLocations, searchStops } from '../domain/direction';
 import { briefingSelectionKnown } from '../domain/commuteBriefing';
 import { addFavorite, favoriteLeg, isGeneratedFavoriteLabel, loadFavorites, moveFavorite, removeFavorite, renameFavorite, saveFavorites, setLeavePlan, type Favorite } from '../domain/favorites';
@@ -176,7 +176,7 @@ function useDataset(): [DatasetState, () => void] {
     const timer = setTimeout(() => ctl.abort(), LOAD_TIMEOUT_MS);
     setState({ status: 'loading' });
     if (liveMode) {
-      loadLiveSchedule(LIVE_API, ctl.signal).then((s) => { if (live) setState({ status: 'ready', ...s }); })
+      loadLiveSchedule(LIVE_API, ctl.signal).then((s) => { if (live) setState({ status: 'ready', ...s, ds: withTownNames(s.ds) }); })
         .catch(() => { if (live) setState({ status: 'error' }); }).finally(() => clearTimeout(timer));
       return () => { live = false; ctl.abort(); clearTimeout(timer); };
     }
@@ -184,7 +184,7 @@ function useDataset(): [DatasetState, () => void] {
       .then(async (r): Promise<DatasetState> => {
         if (r.status === 404) return { status: 'ready', ds: demoDataset };
         if (!r.ok) throw new Error(String(r.status));
-        const d = parseDataset(await r.json());
+        const d = withTownNames(parseDataset(await r.json()));
         const fromCache = r.headers.get('x-arriba-from-cache') === '1';
         // Copies saved by older service workers have no x-arriba-saved-at; the server's Date header is the next best.
         const raw = r.headers.get('x-arriba-saved-at');

@@ -119,7 +119,7 @@ main { flex: 1; padding-bottom: 24px; }
 .commute-place { flex: 1 1 8rem; min-width: 0; }
 .highway-sign { padding: 7px 10px 8px; background: #006b47; color: #fff; border: 2px solid #fff; border-radius: 10px; box-shadow: 0 2px 3px #0003; }
 .highway-label { display: block; margin-bottom: 2px; font-size: 0.65rem; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; }
-.highway-name { display: block; font-family: 'Arial Narrow', 'Roboto Condensed', 'Liberation Sans Narrow', sans-serif-condensed, sans-serif; font-stretch: condensed; font-size: 1.1rem; font-weight: 700; line-height: 1.15; letter-spacing: 0.025em; text-transform: uppercase; overflow-wrap: anywhere; }
+.highway-name { display: block; font-family: 'Arial Narrow', 'Roboto Condensed', 'Liberation Sans Narrow', sans-serif-condensed, sans-serif; font-stretch: condensed; font-size: 1.1rem; font-weight: 700; line-height: 1.15; letter-spacing: 0.025em; overflow-wrap: anywhere; }
 .commute-stop { margin: 5px 0 0; padding: 6px 9px; border: 1px solid #34445b; border-radius: 6px; background: #090e15; color: #ffc45a; font-family: ui-monospace, monospace; font-size: 0.85rem; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
 .commute-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
 .commute-controls .chip { min-height: 38px; padding: 6px 12px; font-size: 0.9rem; background: var(--glass-strong); border-color: var(--glass-edge); }

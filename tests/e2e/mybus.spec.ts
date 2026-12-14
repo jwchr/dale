@@ -66,7 +66,7 @@ test('an open lookup and focused control survive missing → fresh → missing G
 for (const lang of ['en', 'es'] as Lang[]) {
   test(`MyBus identifies a Turnpike trip without a headsign prefix (${lang})`, async ({ page }) => {
     const panel = await setup(page, { lang, express: true });
-    await expect(panel).toContainText(`${myBusStrings[lang].direction}: 165 NEW YORK · ${strings[lang].gateTurnpikeExpress}`);
+    await expect(panel).toContainText(`${myBusStrings[lang].direction}: 165 New York · ${strings[lang].gateTurnpikeExpress}`);
     await expect(panel).not.toContainText('165T');
     await expect(panel.locator('.mybus-code')).toHaveText('00302');
     const saved = JSON.parse((await lock(page))!);
@@ -81,7 +81,7 @@ for (const lang of ['en', 'es'] as Lang[]) {
     await page.context().route('https://www.njtransit.com/**', r => { officialRequests++; return r.fulfill({ body: '<title>Synthetic official form</title>' }); });
     const panel = await setup(page, { lang });
     await expect(panel).toContainText('Main St, at Elm');
-    await expect(panel).toContainText('165 NEW YORK');
+    await expect(panel).toContainText('165 New York');
     await expect(panel.locator('.mybus-code')).toHaveText('00302');
     await expect(panel.getByRole('link', { name: t.draft })).toHaveAttribute('href', 'sms:69287?body=00302');
     await expect(panel).toContainText(t.send); await expect(panel).toContainText(t.rates);

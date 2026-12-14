@@ -1,4 +1,5 @@
 import { parseRescueSchedule, type RescueSchedule } from '../domain/rescueSchedule';
+import { withTownNames } from '../domain/dataset';
 import type { Dataset } from '../domain/types';
 
 /** Why the wider routes are not in this search. Each one is said to the rider; none means "no other bus". */
@@ -43,7 +44,7 @@ export async function loadRescueSchedule(api: string | undefined, ds: Dataset, s
     for (const old of await cache.keys()) if (old.url !== url) await cache.delete(old);
     await cache.put(url, new Response(JSON.stringify(schedule), { headers: { 'content-type': 'application/json', 'x-arriba-saved-at': String(Date.now()) } }));
   } catch { /* Offline storage is optional. */ }
-  return { state: 'ready', schedule };
+  return { state: 'ready', schedule: withTownNames(schedule) };
 }
 
 async function saved(url: string, ds: Dataset): Promise<WiderState> {
@@ -51,7 +52,7 @@ async function saved(url: string, ds: Dataset): Promise<WiderState> {
     const cache = await caches.open(CACHE), copy = await cache.match(url);
     if (copy) {
       const schedule = parseRescueSchedule(await copy.json(), ds), at = Number(copy.headers.get('x-arriba-saved-at'));
-      return { state: 'ready', schedule, ...(Number.isFinite(at) && at > 0 ? { savedAt: at } : {}) };
+      return { state: 'ready', schedule: withTownNames(schedule), ...(Number.isFinite(at) && at > 0 ? { savedAt: at } : {}) };
     }
   } catch { /* An unreadable saved copy is the same as none. */ }
   return { state: 'missing', reason: 'offline' };
