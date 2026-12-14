@@ -84,3 +84,15 @@ for (const lang of ['en', 'es'] as const) {
     await expect(page.locator('.rail-option')).toHaveCount(3);
   });
 }
+
+test('the train guide on the "schedule did not load" screen uses Spanish clock times', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang: 'es' })));
+  await page.route('**/data/corridor.json', (route) => route.abort('internetdisconnected'));
+  await page.goto('/?printed=1&now=2026-11-04T07:50');
+  await expect(page.getByRole('alert')).toBeVisible();
+  await page.getByRole('button', { name: strings.es.journey.trainMode, exact: true }).click();
+  const sample = page.locator('.rail-options');
+  await expect(sample.first()).toBeVisible();
+  await expect(sample.first()).toContainText(/\d{1,2}:\d{2}\s?[ap]\. m\./);
+  await expect(sample.first()).not.toContainText(/\d{1,2}:\d{2}\s?[AP]M/);
+});
