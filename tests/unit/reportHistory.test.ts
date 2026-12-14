@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { demoDataset } from '../../src/data/demo';
 import { clampFutureStamps, createBusSession, reduceBusSession, type BusSession, type BusSessionEvent } from '../../src/domain/busLock';
-import { clearHistory, HISTORY_CLEAR_KEY, HISTORY_KEY, KEEP_DAYS, loadHistory, pruneHistory, recordSession, summarize } from '../../src/domain/reportHistory';
+import { clearHistory, HISTORY_CLEAR_KEY, HISTORY_KEY, KEEP_DAYS, loadHistory, pruneHistory, recordSession, sameHistory, summarize, type PastReport } from '../../src/domain/reportHistory';
 import { departuresOn } from '../../src/domain/schedule';
 import type { Dataset, Departure } from '../../src/domain/types';
 import { strings } from '../../src/ui/i18n';
@@ -257,4 +257,12 @@ it('a damaged saved ride never stops the old Clear from being named, or a new Cl
   expect(() => pruneHistory(store, dep.departs + 5 * MIN, [damaged, { reports: null } as unknown as BusSession])).not.toThrow();
   expect(JSON.parse(store.getItem(HISTORY_CLEAR_KEY)!).ids).toHaveLength(1); // the good report is still named
   expect(clearHistory(store, [damaged], dep.departs + 6 * MIN)).toBe(true);
+});
+
+it('treats a report whose time a clock correction moved as a change, so the screen shows the corrected delay (Greptile review of #455)', () => {
+  const before: PastReport = { session: 's1', routeId: '165', stopId: 'x', slot: 480, dayType: 'weekday', date: '20261214', kind: 'arrived', atMin: 6, reportedAt: 1_000_000, id: 'r1' };
+  const corrected: PastReport = { ...before, atMin: 4, reportedAt: 880_000 };
+  expect(sameHistory([before], [{ ...before }])).toBe(true);
+  expect(sameHistory([corrected], [before])).toBe(false);
+  expect(sameHistory([before, corrected], [before])).toBe(false);
 });

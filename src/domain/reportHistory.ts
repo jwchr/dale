@@ -123,6 +123,12 @@ export function toPastReports(ds: Dataset, session: BusSession): PastReport[] {
 }
 
 /** Adds the session's new reports to the phone's history (each once). Returns the stored list. */
+/** True when two history lists hold the same reports with the same fields, so the screen can keep its current list. A
+ *  clock correction changes a report's time without changing its id, so ids alone are not enough (Greptile review of #455). */
+export function sameHistory(a: readonly PastReport[], b: readonly PastReport[]): boolean {
+  return a.length === b.length && a.every((p, i) => JSON.stringify(p) === JSON.stringify(b[i]));
+}
+
 export function recordSession(storage: Pick<Storage, 'getItem' | 'setItem'> | undefined, ds: Dataset, session: BusSession, now: number): PastReport[] {
   const c = cleared(storage), cutoff = now - KEEP_DAYS * 86_400_000;
   // Two answers with one id (two crowding taps in the same clock tick) are one report: the later answer wins, in the ride

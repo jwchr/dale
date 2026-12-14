@@ -34,7 +34,7 @@ import { gateFor, type GateAnswer, type GatePosting } from '../domain/gate';
 import { isNjtHoliday } from '../domain/holidays';
 import { clampFutureStamps, createBusSession, reduceBusSession, terminalIndicesFor, type BusSession, type BusSessionEvent } from '../domain/busLock';
 import { forgetLock, loadLock, saveLock, savedSessions, type SavedLock } from '../domain/lockStore';
-import { clearHistory, historyDayType, loadHistory, pruneHistory, recordSession, summarize, type PastReport } from '../domain/reportHistory';
+import { clearHistory, historyDayType, loadHistory, pruneHistory, recordSession, sameHistory, summarize, type PastReport } from '../domain/reportHistory';
 import { cacheDepartureLists, departuresOn, nextDepartures, tripArrivalAt, tripStopTimes } from '../domain/schedule';
 import { addDays, clockChangeBetween, formatTime12, localYmd, weekdayIndex, weekdayType } from '../domain/time';
 import { useNow } from './useNow';
@@ -520,7 +520,7 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
   const [pastReports, setPastReports] = useState<PastReport[]>(() => pruneHistory(store, Date.now(), savedSessions(rawStore)));
   useEffect(() => {
     if (!activeLock || ds.meta.demo) return;
-    setPastReports((h) => { const next = recordSession(store, ds, activeLock.session, lockNow); return next.length === h.length && next.every((p, i) => p.id === h[i]?.id && p.capacity === h[i]?.capacity) ? h : next; });
+    setPastReports((h) => { const next = recordSession(store, ds, activeLock.session, lockNow); return sameHistory(next, h) ? h : next; });
   }, [activeLock?.session.reports]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => saveFavorites(store, favorites), [favorites]);
 
