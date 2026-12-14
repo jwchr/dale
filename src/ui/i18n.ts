@@ -19,6 +19,7 @@ import { stopNameCase } from '../domain/stopNameCase';
 import type { UncertainReason } from '../domain/rideGuide';
 import type { Stop } from '../domain/types';
 import type { TripUpdate } from '../domain/tripUpdate';
+import { localizeStopDirection } from '../domain/stopDirection';
 export type Lang = 'en' | 'es';
 
 /** Spanish article for a clock time: "la 1:10" for one o'clock (and "~1:10" estimates), "las 2:05" otherwise. */
@@ -268,6 +269,7 @@ const en = {
   commuteFrom: 'From',
   commuteToLabel: 'To',
   commuteNewYork: 'New York',
+  stopToward: (place: string) => `(to ${place})`,
   commutePabt: 'Port Authority',
   commuteGwb: 'George Washington Bridge Bus Station',
   commuteGwbShort: 'GWB Bus Station',
@@ -1065,6 +1067,7 @@ const es: Strings = {
   commuteFrom: 'Desde',
   commuteToLabel: 'A',
   commuteNewYork: 'Nueva York',
+  stopToward: (place: string) => `(hacia ${/^(new york|nyc)$/i.test(place) ? 'Nueva York' : place})`,
   commutePabt: 'Port Authority',
   commuteGwb: 'Terminal de Autobuses del Puente George Washington',
   commuteGwbShort: 'Terminal GWB',
@@ -1622,8 +1625,8 @@ export function nyTerminalName(terminal: 'PABT' | 'GWB', t: Strings, short = fal
   return terminal === 'PABT' ? t.commutePabt : short ? t.commuteGwbShort : t.commuteGwb;
 }
 
-/** Use the localized station name for GWB and format other stop names for display. */
+/** Use the localized station name for GWB and format other stop names, with their direction ending, for display. */
 export function displayStopName(stop: Stop | undefined, t: Strings, fallback = t.unknownStop): string {
   if (stop?.terminal === 'GWB') return t.commuteGwb;
-  return stop ? stopNameCase(stop.name) : fallback;
+  return stop ? localizeStopDirection(stopNameCase(stop.name), t.stopToward) : fallback;
 }

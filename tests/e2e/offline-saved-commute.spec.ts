@@ -24,7 +24,7 @@ for (const lang of ['en', 'es'] as const) test(`saved commute and last schedule 
   await page.goto(origin + '?printed=1&now=2026-11-04T07:50');
   await page.getByRole('button', { name: t.findStop, exact: true }).first().click();
   await page.getByRole('searchbox').fill('irvington');
-  await page.getByRole('button', { name: /Irvington St\. \(to New York\)/ }).click();
+  await page.getByRole('button', { name: /Irvington St\. \((?:to New York|hacia Nueva York)\)/ }).click();
   await page.getByRole('button', { name: /Port Authority Bus Terminal/ }).click();
   await page.getByRole('button', { name: t.selection.save, exact: true }).first().click();
   await expect(page.locator('.fav')).toHaveCount(1);

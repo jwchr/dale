@@ -8,6 +8,7 @@ import { tripStopTimes } from '../domain/schedule';
 import { formatTime12 } from '../domain/time';
 import type { Dataset, Departure } from '../domain/types';
 import { displayStopName, strings, type Lang, type Strings } from './i18n';
+import { stripStopDirection } from '../domain/stopDirection';
 
 interface Props {
   ds: Dataset;
@@ -20,7 +21,7 @@ interface Props {
 }
 
 /** The place without the dataset's "(to …)" direction hint, which is noise to a driver. */
-const place = (name: string) => name.replace(/\s+\(to [^)]+\)$/i, '');
+const place = stripStopDirection;
 
 export function BoardingCheck({ ds, dep, toStopId, t, lang, gate }: Props) {
   const c = t.boarding;

@@ -82,6 +82,7 @@ import { stopSignRoutes } from '../domain/stopSign';
 import { PastReports } from './PastReports';
 import { LockedAlertsSetting } from './LockedAlertsSetting';
 import { useLockedRideAlerts } from './lockedRideAlerts';
+import { stripStopDirection } from '../domain/stopDirection';
 
 const DataUsage = lazy(() => import('./DataUsage').then(({ DataUsage }) => ({ default: DataUsage })));
 const Stats = lazy(() => import('./Stats').then(({ Stats }) => ({ default: Stats })));
@@ -929,7 +930,7 @@ function Home({ ctx, favorites, count, setFavorites, reversedIds, toggleReversed
 }
 
 // Only remove the dataset's trailing direction hint, never place names or other parentheses.
-const stopPlace = (name: string): string => name.replace(/\s+\(to [^)]+\)$/i, '');
+const stopPlace = stripStopDirection;
 
 // The printed dataset explicitly uses "Town (landmark) - stop"; other sources keep their full place name.
 function commutePlace(stop: Stop | undefined, name: string, printed: boolean, t: Strings, verifiedCities: boolean): { name: string; detail: string } {

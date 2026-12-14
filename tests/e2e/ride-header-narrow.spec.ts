@@ -9,7 +9,7 @@ for (const lang of ['en', 'es'] as const) test(`full-screen ride view fits narro
   await page.goto('/?now=2026-11-04T07:50&demo');
   await page.getByRole('button', { name: t.findStop, exact: true }).first().click();
   await page.getByRole('searchbox').fill('90002');
-  await page.getByRole('button', { name: /Maple Ave & Main St \(to NYC\)/ }).click();
+  await page.getByRole('button', { name: /Maple Ave & Main St \((?:to NYC|hacia Nueva York)\)/ }).click();
   await page.getByRole('button', { name: /Port Authority Bus Terminal/ }).click();
   await page.getByRole('button', { name: t.selection.save, exact: true }).first().click();
   await page.locator('.dep').first().click();

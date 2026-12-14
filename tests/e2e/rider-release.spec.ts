@@ -54,7 +54,7 @@ test('stop descriptions precede selection; final Port Authority first; city grou
 test('city destinations use native keyboard disclosures and keep Port Authority above them', async ({ page }) => {
   await page.goto('/?printed=1&now=2026-11-04T07:50');
   await page.getByRole('button', { name: /Find a stop/ }).first().click(); await page.getByRole('searchbox').fill('irvington');
-  await page.getByRole('button', { name: /Irvington St. \(to New York\)/ }).click();
+  await page.getByRole('button', { name: /Irvington St. \((?:to New York|hacia Nueva York)\)/ }).click();
   const city = page.locator('.destination-cities details').filter({ has: page.locator('summary', { hasText: /^Hackensack/ }) });
   await expect(city).not.toHaveAttribute('open'); await city.locator('summary').focus(); await page.keyboard.press('Enter');
   await expect(city).toHaveAttribute('open', '');

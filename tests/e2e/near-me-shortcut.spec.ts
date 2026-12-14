@@ -93,7 +93,7 @@ for (const lang of ['en', 'es'] as const) {
     await expect(nearby.locator('.results li')).toHaveCount(1);
     expect(await calls()).toBe(1);
     await nearby.locator('.stop-choice').first().click();
-    await expect(title).toHaveText('Maple Ave & Main St (to NYC)');
+    await expect(title).toHaveText(`Maple Ave & Main St ${strings[lang].stopToward('NYC')}`);
     await expect(nearby).toBeHidden();
     await page.getByRole('button', { name: t.selection.change, exact: true }).click();
     await expect(title).toHaveText(t.findStop);
@@ -132,7 +132,7 @@ for (const lang of ['en', 'es'] as const) {
     expect(await page.evaluate(() => scrollY)).toBe(scroll);
     await page.screenshot({ path: `test-results/near-me-shortcut-${lang}.png` });
     await page.keyboard.press('Enter');
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Maple Ave & Main St (to NYC)');
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(`Maple Ave & Main St ${strings[lang].stopToward('NYC')}`);
   });
 
   test(`nearby stops reflow at 320px and 200% text and remain keyboard reachable (${lang})`, async ({ page }) => {
