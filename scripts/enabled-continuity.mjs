@@ -87,6 +87,9 @@ export const APPROVED_ARCHIVE_CLASS_A_LIMIT = 3_000_000;
 const archiveClassALimitOk = (before, after) => after === before || (after > before && after === APPROVED_ARCHIVE_CLASS_A_LIMIT);
 export const APPROVED_ARCHIVE_CLASS_B_LIMIT = 9_000_000;
 const archiveClassBLimitOk = (before, after) => after === before || (after > before && after === APPROVED_ARCHIVE_CLASS_B_LIMIT);
+// D106 (Jeff, Dec 13, 2026): the collector's shared database guard may rise once, only to exactly 2 GB, never fall.
+export const APPROVED_DATABASE_BYTE_LIMIT = 2_000_000_000;
+const databaseByteLimitOk = (before, after) => after === before || (after > before && after === APPROVED_DATABASE_BYTE_LIMIT);
 // D85: the daily SQL write counter may rise only to this fixed value; 31 days of it stay inside Workers Paid's 50 million included rows a month.
 export const APPROVED_DAILY_WRITE_LIMIT = 1_000_000;
 const dailyWriteLimitOk = (before, after) => after === before || (after > before && after === APPROVED_DAILY_WRITE_LIMIT);
@@ -103,7 +106,8 @@ export function continuesEnabled(before, after, progressSince) {
   // `batches` counts retained hot rows: HistoryJournal.pruneVerified decrements it after verified
   // archiving, so it is not cumulative evidence. `observations` only ever grows.
   if (!['observations', 'lastSuccessAt', 'lastAttemptAt', 'completedAttempt'].every(k => after[k] >= before[k])
-    || !['byteLimit', 'databaseByteLimit', 'effectiveIntervalMs'].every(k => after[k] === before[k])
+    || !['byteLimit', 'effectiveIntervalMs'].every(k => after[k] === before[k])
+    || !databaseByteLimitOk(before.databaseByteLimit, after.databaseByteLimit)
     || !dailyWriteLimitOk(before.dailyWriteReservationLimit, after.dailyWriteReservationLimit)
     || (before.budgetDay === after.budgetDay && after.reservedWrites < before.reservedWrites)
     || !['verifiedObjects', 'reservedBytes', 'lastSuccessAt'].every(k => after.archive[k] >= before.archive[k])

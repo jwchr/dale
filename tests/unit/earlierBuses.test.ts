@@ -287,10 +287,11 @@ it('returns only the latest five exact scheduled trips', () => {
 it('refuses unsafe storage but advances an oversized trip page with an explicit gap', () => {
   const h = harness(); let reserves = 0;
   h.insert(at('07:03'), [sample(0, '07:03')]); h.insert(at('07:43'), [sample(2, '07:43')]);
-  h.databaseSize(450_000_000);
+  h.databaseSize(1_800_000_000);
   h.projection.fold(now, () => { reserves++; return true; });
   expect(reserves).toBe(0); expect(h.projection.answer(query, now)).toBeUndefined();
-  h.databaseSize(4096); h.projection.fold(now + 300_000, () => { reserves++; return true; });
+  // D106: the old 450 MB room no longer stops it; the shared headroom is 1.8 GB.
+  h.databaseSize(450_000_000); h.projection.fold(now + 300_000, () => { reserves++; return true; });
   expect(reserves).toBe(1); expect(h.projection.answer(query, now + 300_000)!.items).toHaveLength(1);
   const data = structuredClone(ds), t = data.trips.find(t => t.id === 'T1')!;
   data.trips = Array.from({ length: EARLIER_MAX_TRIPS + 1 }, (_, i) => ({ ...t, id: `CAP${i}` }));
@@ -427,7 +428,7 @@ it.each(['trips', 'bytes'] as const)('prunes restored trips at advanced Eastern 
   }
 });
 
-it.each([NaN, -1, 450000000])('refuses unsafe database size %s without checkpoint or reservation', size => {
+it.each([NaN, -1, 1800000000])('refuses unsafe database size %s without checkpoint or reservation', size => {
   const h = harness(); h.insert(at('07:03'), []); h.databaseSize(size);
   let reserves = 0; h.projection.fold(now, () => { reserves++; return true; });
   expect(reserves).toBe(0);

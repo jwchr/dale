@@ -2,7 +2,7 @@ import { createEarlierDomain, type EarlierQuery, type EarlierState } from '../sr
 import { localYmd } from '../src/domain/time';
 import type { Dataset } from '../src/domain/types';
 import type { HistoryStorage } from './history-journal';
-import type { SpareWrites } from './arrival-confidence';
+import { DATABASE_HEADROOM_BYTES, type SpareWrites } from './arrival-confidence';
 
 // Keep the corridor's private row for yesterday and today under SQLite's 2 MB row limit.
 export const EARLIER_MAX_BYTES = 1_800_000, EARLIER_MAX_TRIPS = 6000, EARLIER_BATCHES = 24;
@@ -75,7 +75,7 @@ export class EarlierBuses {
       }
       const size = this.storage.sql.databaseSize;
       if (new TextEncoder().encode(body).byteLength > EARLIER_MAX_BYTES || Object.keys(next.trips).length > EARLIER_MAX_TRIPS
-        || !Number.isSafeInteger(size) || size < 0 || size >= 450_000_000 || !reserve(2, now)) return;
+        || !Number.isSafeInteger(size) || size < 0 || size >= DATABASE_HEADROOM_BYTES || !reserve(2, now)) return;
       this.storage.transactionSync(() => this.storage.sql.exec('INSERT INTO dale_earlier_buses(id,body) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body', body));
       this.state = next;
       // At most one bounded fold per existing 30-second alarm while catching up.

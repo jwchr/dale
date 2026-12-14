@@ -14,7 +14,8 @@ export const MAX_BATCH_BYTES = 512_000;
 export const HISTORY_BATCH_VERSION = 2;
 /** Compact form of censusAvailable:true plus ghostFixesOmitted:true at the batch cap. */
 export const CENSUS_WITH_GHOST_OMISSION = 1;
-const MAX_JOURNAL_BYTES = 250_000_000, MAX_DATABASE_BYTES = 500_000_000;
+// D106 (Jeff, Dec 13, 2026): the shared Durable Object database may grow to 2 GB (Workers Paid allows 10 GB).
+const MAX_JOURNAL_BYTES = 250_000_000, MAX_DATABASE_BYTES = 2_000_000_000;
 // Conservative per-attempt reservation covers journal insert/metadata,
 // existing relay cache writes, authentication rollover and one alarm reschedule.
 // 1,000,000 SQL rows written a day on Workers Paid (D85; 31 days is 31 million, inside the 50 million included

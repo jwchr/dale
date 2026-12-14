@@ -18,6 +18,7 @@ Updated 2026-12-13. Repository `jwchr/dale`; public app https://jwchr.github.io/
 - **Merged, waiting for the next Worker deploy:** the `worker/ride-alerts.ts` part of #446; fewer repeat gate checks while the Port Authority board is fresh (#451); the `worker/busdv-archive.ts` cleanup in #452; NJ Transit pull fixes (#454: a bad bus token is refused, DELETED trips count as cancelled, station schedule retries capped).
 
 ## Waiting on the owner
+- Worker deploy for the larger storage caps (D106, merged, not deployed): waits for Jeff's one-line chat confirmation. The arrival-confidence learning store fills its old 100 MB cap about Dec 16 without it.
 - Mock-ups on Drive "Dale mock-ups": Chase page, gate countdown with no GPS, New York direction buttons hidden (D96 to D98); Stats "Data and limits".
 - Turn on "Get me to New York" and same-hour "How sure are we?" (two site settings).
 - Locked-phone stop alerts: make the keys on the owner key page and set two Cloudflare secrets, then a real ride test (`docs/LOCKED_STOP_ALERTS.md`). Order matters: do it after a weekly rollover, because saving the secrets deploys a new Worker version and the next rollover then needs fresh `qualify-enabled` pins.

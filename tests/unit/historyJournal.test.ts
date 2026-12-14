@@ -125,7 +125,7 @@ describe('private SQLite history journal', () => {
   it('halts background work below the platform database limit and uses a slow capacity retry', () => {
     const h = harness(); h.journal.setEnabled(true, NOW);
     const before = h.journal.status(NOW).reservedWrites;
-    Object.defineProperty(h.storage.sql, 'databaseSize', { get: () => 500_000_000 });
+    Object.defineProperty(h.storage.sql, 'databaseSize', { get: () => 2_000_000_000 });
     expect(h.journal.beginAttempt(NOW)).toBeUndefined();
     expect(h.journal.status(NOW)).toMatchObject({ reason: 'storage-limit', nextAttemptAt: NOW + 3600_000, reservedWrites: before });
   });
@@ -205,7 +205,7 @@ it('persists interrupted-attempt quality through capacity refusal and failed ack
  const original=h.db.prepare('SELECT body FROM dale_history_batches WHERE attempt=?').get(NOW)!.body;
  h.journal.beginAttempt(NOW+30000);
  const size=Object.getOwnPropertyDescriptor(h.storage.sql,'databaseSize')!;
- Object.defineProperty(h.storage.sql,'databaseSize',{configurable:true,get:()=>500000000});
+ Object.defineProperty(h.storage.sql,'databaseSize',{configurable:true,get:()=>2000000000});
  const restarted=new HistoryJournal(h.storage,ds,ds.meta.feedVersion);
  expect(restarted.beginAttempt(NOW+60000)).toBeUndefined();
  expect(restarted.status(NOW+60000)).toMatchObject({pendingInterruptionCount:1,incompleteAttempt:true});
@@ -378,5 +378,21 @@ describe('budget row after a rollback to an older Worker and a redeploy (Neon, #
     olderWorkerWrites(h, { budgetDay: '2000-01-01', reservedWrites: 999_999 });
     new HistoryJournal(h.storage, ds, ds.meta.feedVersion);
     expect(row(h)).toMatchObject({ day: '2099-01-01', reserved: 7 });
+  });
+});
+
+describe('D106 shared database room', () => {
+  it('keeps every side store under one 1.8 GB headroom below the 2 GB journal guard', async () => {
+    const { DATABASE_HEADROOM_BYTES, MAX_CONFIDENCE_BYTES } = await import('../../worker/arrival-confidence');
+    const { TROUBLE_LIMITS } = await import('../../worker/transit-trouble');
+    expect(MAX_CONFIDENCE_BYTES).toBe(400_000_000);
+    expect(DATABASE_HEADROOM_BYTES).toBe(1_800_000_000);
+    expect(TROUBLE_LIMITS.database).toBe(DATABASE_HEADROOM_BYTES);
+  });
+  it('still collects above the old 500 MB guard and reports the 2 GB limit', () => {
+    const h = harness(); h.journal.setEnabled(true, NOW);
+    Object.defineProperty(h.storage.sql, 'databaseSize', { configurable: true, get: () => 600_000_000 });
+    expect(h.journal.beginAttempt(NOW)).toBeDefined();
+    expect(h.journal.status(NOW)).toMatchObject({ databaseByteLimit: 2_000_000_000, databaseBytes: 600_000_000 });
   });
 });
