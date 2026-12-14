@@ -17,7 +17,6 @@ export function versionParts(lang: Lang, tz: string, builtAt: string = __DALE_BU
     day: 'numeric',
   }).format(built);
   const clock = formatTime12(built, tz, lang);
-  // Some browsers join the Spanish initials as "p.m."; use normal spaces in the stamp.
-  const time = lang === 'es' ? clock.replace(/([ap]\.)m\.$/, '$1 m.') : clock.replace(' ', '').toLowerCase();
+  const time = lang === 'es' ? clock : clock.replace(' ', '').toLowerCase();
   return [`v${version}`, date, time];
 }

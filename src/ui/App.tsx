@@ -326,7 +326,7 @@ function LoadScreen({ status, onRetry, guide, onGuide, onBack, journey, about, o
               </div>
             </section>}
             {guide === 'guide' && <RiderGuide t={t} />}
-            {guide === 'penn' && <PennGuide t={t} model={journey} railOnly />}
+            {guide === 'penn' && <PennGuide t={t} model={journey} railOnly lang={settings.lang} />}
         </>}
       </main>
       <SourceFooter t={t} onAbout={() => onAbout(true)} />

@@ -13,6 +13,6 @@ it.each(['en','es'] as const)('compact missing-GPS branch suppresses cancelled s
   vehicles:{state:'unavailable'},updates:{state:'ok',timestamp:now},observations:[],updatedAt:now,
   predictions:[{stopIndex:1,kind:'departure',at:now+300000,observedAt:now}],skippedStops:[]};
  const render=(cancelled:boolean)=>renderToStaticMarkup(createElement(LiveBusStatus,{state:'available',snapshot:{...snapshot,...(cancelled?{cancelledAt:now}: {})},dep,now,t:strings[lang],lang,tz:'America/New_York',lockStatus:'scheduled_only'}));
- const prediction=strings[lang].live.prediction(lang==='es'?'7:25 a.m.':'7:25 AM');
+ const prediction=strings[lang].live.prediction(lang==='es'?'7:25 a. m.':'7:25 AM');
  expect(render(false)).toContain(prediction);expect(render(true)).not.toContain(prediction);
 });

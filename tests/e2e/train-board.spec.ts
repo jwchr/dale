@@ -6,6 +6,7 @@ test.use({ serviceWorkers: 'block', viewport: { width: 320, height: 780 } });
 for (const lang of ['en', 'es'] as const) for (const theme of ['light', 'dark'] as const) {
   test(`train board is first, source-qualified, keyboard usable and fits enlarged phones (${lang}, ${theme})`, async ({ page }) => {
     const t = strings[lang], j = t.journey, r = t.rail;
+    const clock = (time: string) => lang === 'es' ? time.replace(' AM', ' a. m.') : time;
     await page.addInitScript(({ lang, theme }) => localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang, theme, skin: 'garden' })), { lang, theme });
     await page.goto('/?printed=1&now=2026-11-04T07:50');
     await expect(page.getByRole('img', { name: 'Dale!', exact: true })).toBeVisible();
@@ -31,7 +32,7 @@ for (const lang of ['en', 'es'] as const) for (const theme of ['light', 'dark'] 
     expect(await page.locator('.rail-clocks .flap-char').count()).toBeGreaterThan(0);
     await expect(page.locator('.rail-option')).toHaveCount(3);
     await expect(page.locator('.rail-option').first().locator('summary')).toContainText('PVL 1602');
-    await expect(page.locator('.rail-option').first().locator('.rail-clocks strong')).toHaveText(['5:49 AM', '6:29 AM']);
+    await expect(page.locator('.rail-option').first().locator('.rail-clocks strong')).toHaveText([clock('5:49 AM'), clock('6:29 AM')]);
     await expect(page.locator('.rail-option').first()).not.toHaveAttribute('open');
     const first = page.locator('.rail-option').first();
     await first.locator('summary').focus(); await page.keyboard.press('Enter');
@@ -88,6 +89,7 @@ for (const lang of ['en', 'es'] as const) for (const theme of ['light', 'dark'] 
 for (const lang of ['en', 'es'] as const) for (const station of ['anderson', 'essex'] as const) {
   test(`collapsed train number names its actual boarding station in both directions (${lang}, ${station})`, async ({ page }) => {
     const t = strings[lang], j = t.journey;
+    const clock = (time: string) => lang === 'es' ? time.replace(' AM', ' a. m.') : time;
     await page.addInitScript(lang => localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang })), lang);
     await page.goto('/?printed=1&now=2026-11-04T07:50');
     await page.getByRole('button', { name: j.trainMode, exact: true }).click();
@@ -97,12 +99,12 @@ for (const lang of ['en', 'es'] as const) for (const station of ['anderson', 'es
     const first = page.locator('.rail-option').first();
     await expect(first).not.toHaveAttribute('open');
     await expect(first.locator('.rail-number')).toHaveText(`PVL 1602 ${from} ${home}`);
-    await expect(first.locator('.rail-clocks strong')).toHaveText([station === 'anderson' ? '5:49 AM' : '5:52 AM', '6:29 AM']);
+    await expect(first.locator('.rail-clocks strong')).toHaveText([station === 'anderson' ? clock('5:49 AM') : clock('5:52 AM'), clock('6:29 AM')]);
     await page.getByRole('button', { name: t.reverse, exact: true }).click();
     await expect(first).not.toHaveAttribute('open');
     await expect(first.locator('.rail-number')).toHaveText(`PVL 1605 ${from} Secaucus Junction`);
     await expect(first.locator('.rail-clocks small').first()).toContainText('New York Penn');
-    await expect(first.locator('.rail-clocks strong')).toHaveText(['8:46 AM', station === 'anderson' ? '9:24 AM' : '9:21 AM']);
+    await expect(first.locator('.rail-clocks strong')).toHaveText([clock('8:46 AM'), station === 'anderson' ? clock('9:24 AM') : clock('9:21 AM')]);
     await expect(first.locator('summary')).not.toContainText(`PVL 1605 ${from} New York Penn`);
     await expect(page.getByText(t.rail.notice, { exact: true })).toBeVisible();
     await expect(page.locator('.rail-source')).not.toHaveAttribute('open');

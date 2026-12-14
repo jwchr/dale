@@ -114,8 +114,7 @@ function BoardSource({ board, refreshFailed, t }: { board: ReceivedBoard; refres
 }
 
 function boardTime(at: number, lang: Lang): string {
-  const time = formatTime12(at, PABT_TIME_ZONE, lang);
-  return lang === 'es' ? time.replace(/([ap])\.\s*m\./, '$1. m.') : time;
+  return formatTime12(at, PABT_TIME_ZONE, lang);
 }
 
 function RowStatus({ row, savedAt, t, lang }: { row: PabtBoardRow; savedAt: number; t: Strings; lang: Lang }) {
@@ -154,7 +153,7 @@ export function PabtBoard({ api, myRoutes, now, t, lang, onGuide }: {
   const matches = upcoming.filter(row => (!myBuses || myRoutes.has(routeNumber(row.route.toUpperCase())))
     && (!query || `${row.route} ${row.destination}`.toLowerCase().includes(query)));
   const today = localYmd(now, PABT_TIME_ZONE);
-  const date = useMemo(() => new Intl.DateTimeFormat(lang === 'es' ? 'es' : 'en-US', {
+  const date = useMemo(() => new Intl.DateTimeFormat(lang === 'es' ? 'es-US' : 'en-US', {
     timeZone: PABT_TIME_ZONE, month: 'numeric', day: 'numeric',
   }), [lang]);
 

@@ -168,9 +168,9 @@ for (const lang of ['en', 'es'] as const) test(`paired clocks qualify both locat
   const row = current(page), board = row.locator('.dep-time'), arrival = row.locator('.dep-arrival-time');
   await expect(row.locator('.boarding-clock .dep-place')).toHaveText(lang === 'en' ? 'Your stop' : 'Tu parada');
   await expect(row.locator('.destination-clock .dep-place')).toHaveText('Port Authority');
-  await expect(board).toHaveText(lang === 'en' ? '7:25 AM' : '7:25 a.m.'); await expect(arrival).toHaveText(lang === 'en' ? '8:00 AM' : '8:00 a.m.');
-  await expect(row.locator('.dep-original')).toContainText(lang === 'en' ? '7:20 AM' : '7:20 a.m.');
-  await expect(row.locator('.dep-destination-original')).toContainText(lang === 'en' ? '7:40 AM' : '7:40 a.m.');
+  await expect(board).toHaveText(lang === 'en' ? '7:25 AM' : '7:25 a. m.'); await expect(arrival).toHaveText(lang === 'en' ? '8:00 AM' : '8:00 a. m.');
+  await expect(row.locator('.dep-original')).toContainText(lang === 'en' ? '7:20 AM' : '7:20 a. m.');
+  await expect(row.locator('.dep-destination-original')).toContainText(lang === 'en' ? '7:40 AM' : '7:40 a. m.');
   const a = (await board.boundingBox())!, b = (await arrival.boundingBox())!;
   expect(Math.abs(a.y - b.y)).toBeLessThan(2); expect(b.x).toBeGreaterThan(a.x);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -280,7 +280,7 @@ for (const skin of ['household', 'turnpike', 'parkway', 'nyc', 'garden', 'clean'
     await page.clock.fastForward(31000);
     await page.setViewportSize({ width: 305, height: 900 });
     await page.evaluate(() => { document.documentElement.style.fontSize = '130%'; });
-    await expect(row.locator('.dep-time')).toHaveText(lang === 'en' ? '12:25 PM' : '12:25 p.m.');
+    await expect(row.locator('.dep-time')).toHaveText(lang === 'en' ? '12:25 PM' : '12:25 p. m.');
     for (const family of ['', 'Verdana']) {
       await page.evaluate(family => { document.body.style.fontFamily = family; }, family);
       const numeric = await row.locator('.dep-time').evaluate(clock => {
@@ -340,7 +340,7 @@ for (const lang of ['en', 'es'] as const) for (const mode of ['arrival-only-gps'
   await expect(row.locator('.boarding-clock .badge-sched')).toHaveText(strings[lang].scheduledOnly);
   await expect(row.locator('.boarding-clock .ontime')).toHaveCount(0);
   await expect(row.locator('.destination-clock .badge-destination-live')).toHaveText(strings[lang].live.rows.live);
-  await expect(row.locator('.destination-clock .dep-arrival-time')).toHaveText(lang === 'en' ? '7:55 AM' : '7:55 a.m.');
+  await expect(row.locator('.destination-clock .dep-arrival-time')).toHaveText(lang === 'en' ? '7:55 AM' : '7:55 a. m.');
   await expect(row.locator('.dep-source.sr-only')).toHaveText(lang === 'en' ? 'Prediction by NJ Transit 20s ago' : 'Predicción de NJ Transit hace 20s');
   await expect(row.locator('.dep-evidence')).not.toContainText(lang === 'en' ? 'GPS location only—no NJ Transit arrival prediction' : 'Solo ubicación GPS; NJ Transit no ha dado una predicción de llegada');
   await expect(row.locator('.dep-evidence')).not.toContainText(lang === 'en' ? 'Tap this bus' : 'Toca este autobús');

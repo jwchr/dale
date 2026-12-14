@@ -48,7 +48,7 @@ export const railEs: typeof railEn = {
   outBoard: train => `Toma el tren ${train} de Pascack Valley hacia Hoboken. Baja en Secaucus Junction para cambiar de tren.`,
   returnBoard: 'Toma un tren que pare en Secaucus Junction. Revisa el tablero y confirma la parada antes de subir; no todos los trenes paran allí.',
   transfer: 'Cambia de tren en Secaucus Junction',
-  connection: (at, departs, gap) => `Hora de parada en el horario: ${at}; el tren de conexión sale a las ${departs}. ${gap} min entre las horas indicadas.`,
+  connection: (at, departs, gap) => `Hora de parada en el horario: ${at}; el tren de conexión sale a las ${departs.endsWith('.') ? departs : `${departs}.`} ${gap} min entre las horas indicadas.`,
   outTransfer: 'Sigue los letreros hacia New York Penn Station. Busca en el tablero el próximo tren a New York Penn y su vía. Ten tu boleto listo para las puertas de acceso.',
   returnTransfer: (train, station) => `Sigue los letreros de la línea Pascack Valley. Busca el tren ${train} hacia Spring Valley y confirma que pare en ${station}. Ten tu boleto listo para las puertas de acceso.`,
   early: 'El horario de PVL marca esta parada en Secaucus con “L”: el tren puede salir antes.',

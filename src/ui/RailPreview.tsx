@@ -19,7 +19,7 @@ export function RailPreview({ station, direction, t, live, lang = 'en', now = Da
   const journeys = railExamples(sampleRailTimetable, station, direction, day);
   const name = (s: RailStation) => s === 'secaucus' ? 'Secaucus Junction' : s === 'penn' ? 'New York Penn' : t.journey.stations[s];
   // These clocks intentionally have no connection to today's date or the live bus clock.
-  const time = (minute: number) => formatTime12(Date.UTC(2000, 0, 1, 0, minute), 'UTC', 'en');
+  const time = (minute: number) => formatTime12(Date.UTC(2000, 0, 1, 0, minute), 'UTC', lang);
   const l = r.live, ok = live?.filter((b): b is Board & { state: 'ok' } => b.state === 'ok') ?? [];
   const missing = live?.filter((b) => b.state !== 'ok') ?? [];
   const sample = <>

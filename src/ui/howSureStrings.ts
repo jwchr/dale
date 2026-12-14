@@ -3,7 +3,8 @@ import type { Lang } from './i18n';
 
 export function howSureHourRange(hour: number, lang: Lang): string {
   const start = hour % 24, end = (hour + 1) % 24;
-  const period = (h: number) => h < 12 ? 'AM' : 'PM';
+  // Spanish uses the same "a. m." / "p. m." as every other clock in the app (formatTime12).
+  const period = (h: number) => lang === 'es' ? (h < 12 ? 'a. m.' : 'p. m.') : h < 12 ? 'AM' : 'PM';
   const label = (h: number) => {
     const n = h % 12 || 12;
     return lang === 'es' ? `${n === 1 ? 'la' : 'las'} ${n}` : String(n);
@@ -66,7 +67,7 @@ const es: typeof en = {
   notMeasuredHelp: 'Solo se miden los horarios propios de NJ Transit en las rutas 163, 164 y 165 (local y Turnpike Exp).',
   mostOften: (range) => `Casi siempre ${range.replace(/\.$/, '')}.`,
   share: (pct, n, days) => `${pct}% de ${n} ${days}.`,
-  pooled: (n, buses, range) => `Según ${n} ${buses} programados en esta parada entre ${range}.`,
+  pooled: (n, buses, range) => `Según ${n} ${buses} programados en esta parada entre ${range}${range.endsWith('.') ? '' : '.'}`,
   when: '¿Cuándo llega de verdad?',
   scheduledFor: 'Programado para las',
   oneMin: '1 min', fiveMin: '5 min', bucketSize: 'Agrupar llegadas por',

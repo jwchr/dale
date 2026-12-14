@@ -8,6 +8,7 @@ test.use({ serviceWorkers: 'block', viewport: { width: 320, height: 780 } });
 const API = 'https://dale-live.test.workers.dev';
 for (const lang of ['en', 'es'] as const) test(`compact home, legacy label and train preview preserve rider choices (${lang})`, async ({ page }) => {
   const t = strings[lang], j = t.journey;
+  const clock = (time: string) => lang === 'es' ? time.replace(' AM', ' a. m.') : time;
   const ds = structuredClone(liveDataset);
   Object.assign(ds.stops.find(s => s.id === '2')!, { city: 'Hackensack', name: 'STATE ST AT LAWRENCE ST', sourceName: 'STATE ST AT LAWERENCE ST' });
   ds.meta.stopCities = { state: 'verified', source: 'NJ Transit GIS Department', url: STOP_CITY_SOURCE, retrievedAt: new Date(NOW).toISOString() };
@@ -48,8 +49,8 @@ for (const lang of ['en', 'es'] as const) test(`compact home, legacy label and t
   const first = rail.locator('.rail-option').first();
   await first.locator('summary').focus(); await page.keyboard.press('Enter');
   await expect(first).toHaveAttribute('open', '');
-  await expect(first).toContainText('5:49 AM');
-  await expect(first).toContainText('6:29 AM');
+  await expect(first).toContainText(clock('5:49 AM'));
+  await expect(first).toContainText(clock('6:29 AM'));
   await expect(first.getByText(t.rail.outTransfer, { exact: true })).toBeVisible();
   await page.getByRole('button', { name: t.reverse, exact: true }).click();
   await expect(rail).toContainText('PVL 1651');
@@ -58,8 +59,8 @@ for (const lang of ['en', 'es'] as const) test(`compact home, legacy label and t
   await expect(rail.locator('.rail-option')).toHaveCount(2);
   await page.getByRole('combobox', { name: t.rail.day, exact: true }).selectOption('weekend');
   await expect(rail.locator('.rail-option')).toHaveCount(3);
-  await expect(rail).toContainText('8:07 AM');
-  await expect(rail).toContainText('8:39 AM');
+  await expect(rail).toContainText(clock('8:07 AM'));
+  await expect(rail).toContainText(clock('8:39 AM'));
   await rail.locator('.rail-option summary').first().click();
   await expect(rail.getByText(t.rail.returnTransfer('2103', j.stations.essex), { exact: true })).toBeVisible();
   expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations).toEqual([]);
