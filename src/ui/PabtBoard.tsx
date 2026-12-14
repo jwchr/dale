@@ -15,7 +15,8 @@ const STALE_SECONDS = 180;
 const isVisible = () => document.visibilityState !== 'hidden';
 
 // receivedAt (performance clock) pauses while a phone sleeps; receivedWall (Date) keeps counting, so the age uses the larger.
-type ReceivedBoard = PabtBoardData & { receivedAt: number; receivedWall: number };
+// receivedOffset is the app clock's correction when the board arrived, so its saved time stays put if the correction changes later.
+type ReceivedBoard = PabtBoardData & { receivedAt: number; receivedWall: number; receivedOffset: number };
 
 function usePabtBoard(api: string | undefined) {
   const [result, setResult] = useState<{ api: string; board: ReceivedBoard | null; refreshFailed: boolean }>();
@@ -42,7 +43,7 @@ function usePabtBoard(api: string | undefined) {
       try {
         const board = await loadPabtBoard(source, request.signal);
         if (active !== request || !isVisible()) return;
-        if (board) setResult({ api: source, board: { ...board, receivedAt: performance.now(), receivedWall: Date.now() }, refreshFailed: false });
+        if (board) setResult({ api: source, board: { ...board, receivedAt: performance.now(), receivedWall: Date.now(), receivedOffset: serverOffset() }, refreshFailed: false });
         else failed();
       } catch {
         if (active === request && isVisible()) failed();
@@ -139,7 +140,7 @@ export function PabtBoard({ api, myRoutes, now, t, lang, onGuide }: {
   const [limit, setLimit] = useState(PAGE_SIZE);
   const nextRow = useRef<number | undefined>(undefined);
   const query = search.trim().toLowerCase();
-  const savedAt = board ? boardSavedAt(board.receivedWall, board.ageSeconds, serverOffset()) : 0;
+  const savedAt = board ? boardSavedAt(board.receivedWall, board.ageSeconds, board.receivedOffset) : 0;
   const upcoming = board?.rows.filter(row => stillUpcoming(row, now, savedAt)) ?? [];
   const matches = upcoming.filter(row => (!myBuses || myRoutes.has(routeNumber(row.route.toUpperCase())))
     && (!query || `${row.route} ${row.destination}`.toLowerCase().includes(query)));

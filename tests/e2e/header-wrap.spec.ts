@@ -74,10 +74,12 @@ for (const lang of ['en', 'es'] as const) for (const screen of ['home', 'trip'] 
       await page.goto('/?printed=1&now=2026-11-04T07:50');
       await expect(page.locator('.dep').first()).toBeVisible();
       if (screen === 'trip') { await page.locator('.dep').first().click(); await expect(page.locator('header.top .icon-btn').first()).toBeVisible(); }
+      await expect(page.locator('header.top .top-slogan')).toBeVisible();
       const lines = await page.locator('header.top .top-slogan').evaluate(node => {
         const range = document.createRange(); range.selectNodeContents(node);
         return new Set([...range.getClientRects()].filter(r => r.width > 0).map(r => Math.round(r.top))).size;
       });
+      expect(lines, `${width}px`).toBeGreaterThanOrEqual(1);
       expect(lines, `${width}px`).toBeLessThanOrEqual(3);
     }
   });
