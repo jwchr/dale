@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 
 function workflow(name) {
@@ -104,10 +104,46 @@ test('CI installs the headless Chromium shell and keeps every test command', () 
   assert.ok(browser >= 0 && browser < commands.indexOf('npm run test:e2e'));
 });
 
-test('the archive installs only locked Wrangler dependencies before running the archive', t => {
+// Module specifiers a source file loads at run time: static, re-export, side-effect and dynamic imports.
+// Type-only imports are skipped because Node strips them before running.
+function importSpecifiers(source) {
+  const pattern = /(?:^|\n)\s*(?:import|export)\s+(?!type\s)[^'"]*?\sfrom\s*['"]([^'"]+)['"]|(?:^|\n)\s*import\s*['"]([^'"]+)['"]|\bimport\(\s*['"]([^'"]+)['"]\s*\)/g;
+  return [...source.matchAll(pattern)].map(match => match[1] ?? match[2] ?? match[3]);
+}
+
+// Bare packages the archive script loads, following its relative imports.
+function archivePackages() {
+  const seen = new Set(), packages = new Set(), queue = ['scripts/archive-static-gtfs.mjs'];
+  while (queue.length) {
+    const file = queue.pop();
+    if (seen.has(file)) continue;
+    seen.add(file);
+    for (const specifier of importSpecifiers(readFileSync(file, 'utf8'))) {
+      if (specifier.startsWith('.')) queue.push(join(dirname(file), specifier));
+      else if (!specifier.startsWith('node:')) packages.add(specifier.startsWith('@') ? specifier.split('/').slice(0, 2).join('/') : specifier.split('/')[0]);
+    }
+  }
+  return packages;
+}
+
+test('the archive import check sees every way a file can load a package', () => {
+  assert.deepEqual(importSpecifiers([
+    "import a from 'static-default';",
+    "import { b,\n  c } from \"static-named\";",
+    "import * as d from '@scope/pkg/sub';",
+    "export { e } from 'reexport';",
+    "export * from './local.ts';",
+    "import 'side-effect';",
+    "const f = await import('dynamic');",
+    "import type { G } from 'types-only';",
+    "// a comment that says from 'nothing' is not an import",
+  ].join('\n')), ['static-default', 'static-named', '@scope/pkg/sub', 'reexport', './local.ts', 'side-effect', 'dynamic']);
+});
+
+test('the archive installs only locked archive dependencies before running the archive', t => {
   const steps = workflow('static-archive.yml').jobs.archive.steps;
-  const prepare = steps.find(step => step.name === 'Prepare the Wrangler-only dependency manifest');
-  const install = steps.find(step => step.name === 'Install locked Wrangler dependencies');
+  const prepare = steps.find(step => step.name === 'Prepare the archive-only dependency manifest');
+  const install = steps.find(step => step.name === 'Install locked archive dependencies');
   assert.ok(prepare && install);
   assert.equal(install['working-directory'], '${{ runner.temp }}/dale-static-archive');
   assert.equal(install.run, 'npm ci --no-audit --no-fund');
@@ -122,7 +158,13 @@ test('the archive installs only locked Wrangler dependencies before running the 
   const modules = readlinkSync(join(directory, 'node_modules'));
   assert.equal(modules, join(directory, 'dale-static-archive', 'node_modules'));
   const spec = JSON.parse(readFileSync(join(modules, '..', 'package.json'), 'utf8'));
-  assert.deepEqual(spec.dependencies, { wrangler: JSON.parse(lock).packages[''].devDependencies.wrangler });
+  const root = JSON.parse(lock).packages[''];
+  assert.deepEqual(spec.dependencies, {
+    wrangler: root.devDependencies.wrangler,
+    'gtfs-realtime-bindings': root.dependencies['gtfs-realtime-bindings'],
+  });
+  // Every package the archive script imports must be installed, or the nightly run dies at start.
+  for (const name of archivePackages()) assert.ok(spec.dependencies[name], `archive manifest is missing ${name}`);
   assert.equal(spec.devDependencies, undefined);
   assert.equal(readFileSync(join(modules, '..', 'package-lock.json'), 'utf8'), lock);
 });
