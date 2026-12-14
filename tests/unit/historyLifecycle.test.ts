@@ -99,7 +99,7 @@ describe('collector and existing relay lifecycle', () => {
 });
 
 describe('owner-bounded three-minute five-second cadence test',()=>{
- it('uses the same native poll owner, survives restart without renewal, and returns to30seconds while ON',async()=>{
+ it('uses the same native poll owner, survives restart without renewal, and returns to 30 seconds while ON',async()=>{
   const h=harness();await h.health();
   const env={...h.env,HISTORY_CADENCE_TEST_UNTIL:String(NOW+180000)};
   let active=new h.Feed(h.ctx,env);

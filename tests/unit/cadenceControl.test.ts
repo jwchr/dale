@@ -49,5 +49,5 @@ function run(scenario:string){return spawnSync(process.execPath,['--input-type=m
 `],{encoding:'utf8',timeout:10000});}
 it.each(['ok','consumed','code-change','delayed-health','delayed-identity','never-ready','adoption-denied','already-active','busy-actor'])('native protected cadence control %s never polls upstream or stops recording',scenario=>{
  const r=run(scenario);expect(r.error).toBeUndefined();expect(r.status,r.stderr).toBe(0);expect(r.stdout+r.stderr).not.toContain('private-test');
- if(['ok','delayed-health','delayed-identity','already-active','busy-actor'].includes(scenario))expect(r.stdout).toContain('Test expired automatically; recording remains ON at30seconds');
+ if(['ok','delayed-health','delayed-identity','already-active','busy-actor'].includes(scenario))expect(r.stdout).toContain('Test expired automatically; recording remains ON at 30 seconds');
 });
