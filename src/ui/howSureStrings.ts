@@ -67,7 +67,7 @@ const es: typeof en = {
   notMeasuredHelp: 'Solo se miden los horarios propios de NJ Transit en las rutas 163, 164 y 165 (local y Turnpike Exp).',
   mostOften: (range) => `Casi siempre ${range.replace(/\.$/, '')}.`,
   share: (pct, n, days) => `${pct}% de ${n} ${days}.`,
-  pooled: (n, buses, range) => `Según ${n} ${buses} programados en esta parada entre ${range}.`,
+  pooled: (n, buses, range) => `Según ${n} ${buses} programados en esta parada entre ${range}${range.endsWith('.') ? '' : '.'}`,
   when: '¿Cuándo llega de verdad?',
   scheduledFor: 'Programado para las',
   oneMin: '1 min', fiveMin: '5 min', bucketSize: 'Agrupar llegadas por',

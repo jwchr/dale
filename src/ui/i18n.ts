@@ -1323,7 +1323,7 @@ const es: Strings = {
     arrivePick: (by: string, leave: string, dep: string, arr: string) =>
       `Para llegar a más tardar a ${laLas(by)}: sal a más tardar a ${laLas(leave)} para el autobús de ${laLas(dep)} (llegada prevista a ${laLas(arr)}).`,
     arrivePickNow: (by: string, dep: string, arr: string) => `Para llegar a más tardar a ${laLas(by)}: sal ahora para el autobús de ${laLas(dep)} (llegada prevista a ${laLas(arr)}).`,
-    arriveNone: (by: string) => `Ningún autobús del horario al que puedas llegar tiene llegada prevista a más tardar a ${laLas(by)}.`,
+    arriveNone: (by: string) => tidy(`Ningún autobús del horario al que puedas llegar tiene llegada prevista a más tardar a ${laLas(by)}.`),
     arriveUnknown: (by: string) => `Dale no sabe qué autobús llega a más tardar a ${laLas(by)}: un viaje no indica hora de llegada allí.`,
     arrivesFirst: (place: string) => place ? `Llega primero a ${place}` : 'Llega primero',
     arrivesFirstGwb: 'Llega primero a la Terminal GWB',
@@ -1449,7 +1449,7 @@ const es: Strings = {
     fromBus: (age: number) => `Según el GPS del autobús, hace ${age} s.`,
     fromDemoBus: 'Según GPS inventado de la demostración.',
     yourStop: (projected: string, scheduled: string) => `Tu parada: hacia ${laLas(projected)} a este ritmo (prevista a ${laLas(scheduled)}).`,
-    yourStopScheduled: (scheduled: string) => `Tu parada: prevista a ${laLas(scheduled)}.`,
+    yourStopScheduled: (scheduled: string) => tidy(`Tu parada: prevista a ${laLas(scheduled)}.`),
     srScheduled: ', prevista: ',
     srExpected: ', estimada: ',
     srReached: ', alcanzada: ',

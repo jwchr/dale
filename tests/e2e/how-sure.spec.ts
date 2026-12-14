@@ -100,7 +100,7 @@ for (const lang of ['en', 'es'] as const) for (const scope of ['hour', 'trip'] a
     });
     await lockMapleTrip(page, lang, '/?printed=1&now=2026-11-07T13:55');
     const card = page.locator('.how-sure');
-    const line = card.getByText(es ? 'Según 14 autobuses de sábado programados en esta parada entre las 2 y las 3 p. m..'
+    const line = card.getByText(es ? 'Según 14 autobuses de sábado programados en esta parada entre las 2 y las 3 p. m.'
       : 'Based on 14 Saturday buses scheduled at this stop between 2 and 3 PM.', { exact: true });
     const arrival = pooled ? (es ? 'Llegada esperada' : 'Expected arrival') : (es ? 'Llegada real' : 'Actual arrival');
     await expect(card.locator('.how-sure-cols')).toContainText(arrival);
