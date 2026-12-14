@@ -102,11 +102,11 @@ export function parsePabtBoard(value: unknown): PabtBoardData | null {
  * `receivedOffset` is the correction a live answer had confirmed when the board arrived; with none confirmed yet it is
  * undefined and the current correction is used until pinBoardOffset pins the first one learned after it (Neon review
  * of #463). */
-/** Pins a held board's correction to the first one a live answer confirms after it arrived, so a later correction
- * (a phone clock set mid-visit) never moves its saved time; a board that already has one is returned unchanged
- * (CodeRabbit review of #463). */
-export function pinBoardOffset<T extends { receivedOffset: number | undefined }>(board: T, confirmed: boolean, offset: number): T {
-  return board.receivedOffset === undefined && confirmed ? { ...board, receivedOffset: offset } : board;
+/** Pins a held board's correction to the first one a live answer confirmed after it arrived (`firstConfirmed`, from the
+ * app clock), so a later correction (a phone clock set mid-visit) never moves its saved time; a board that already has
+ * one, or none confirmed yet, is returned unchanged (CodeRabbit and Neon reviews of #463). */
+export function pinBoardOffset<T extends { receivedOffset: number | undefined }>(board: T, firstConfirmed: number | undefined): T {
+  return board.receivedOffset === undefined && firstConfirmed !== undefined ? { ...board, receivedOffset: firstConfirmed } : board;
 }
 
 export function boardSavedAt(receivedWall: number, ageSeconds: number, receivedOffset: number | undefined, currentOffset: number): number {

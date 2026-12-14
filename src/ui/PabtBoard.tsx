@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { loadPabtBoard } from '../data/pabtBoard';
-import { onServerClockChange, serverOffset, serverOffsetConfirmed } from '../data/appClock';
+import { firstConfirmedOffset, onServerClockChange, serverOffset, serverOffsetConfirmed } from '../data/appClock';
 import { parseLaneGate } from '../domain/gate';
 import { PABT_TIME_ZONE, boardSavedAt, countdownTime, pinBoardOffset, stillUpcoming, type PabtBoardData, type PabtBoardRow } from '../domain/pabtBoard';
 import { routeNumber } from '../domain/routeDisplay';
@@ -28,12 +28,12 @@ function usePabtBoard(api: string | undefined) {
     let active: AbortController | undefined;
     let interval: ReturnType<typeof setInterval>;
     let timeout: ReturnType<typeof setTimeout>;
-    const pin = (board: ReceivedBoard | null) => board && pinBoardOffset(board, serverOffsetConfirmed(), serverOffset());
+    const pin = (board: ReceivedBoard | null) => board && pinBoardOffset(board, firstConfirmedOffset());
     const failed = () => setResult(previous => ({
       api: source, board: previous?.api === source ? pin(previous.board) : null, refreshFailed: true,
     }));
-    // A board that arrived before the app clock was confirmed takes the first correction learned after it: a change
-    // pins it here, and a confirmation that changed nothing is pinned at the next failed refresh above.
+    // A board that arrived before the app clock was confirmed takes the first correction confirmed after it, pinned on the
+    // next clock notice or failed refresh; until then the current correction is that same one unless a notice follows.
     const stopClock = onServerClockChange(() => setResult(previous => {
       const board = previous?.api === source ? pin(previous.board) : undefined;
       return previous && board && board !== previous.board ? { ...previous, board } : previous;
