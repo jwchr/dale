@@ -85,7 +85,7 @@ export async function testHistoryCadence(env, { fetchImpl = fetch, clock = Date.
   }, { clock, sleep, timeoutMs: Math.max(1, expiresAt - clock()) });
   if (!activated) throw failure('test-activation-unverified');
   const active = activated;
-  console.log('One-shot test active: five-second pacing; absolute expiry within three minutes; at most36 attempts. Regular pacing remains30seconds.');
+  console.log('One-shot test active: five-second pacing; absolute expiry within three minutes; at most 36 attempts. Regular pacing remains 30 seconds.');
   await sleep(Math.max(0, expiresAt + 1000 - clock()));
   const ended = await waitForReadiness(async timeoutMs => {
     const state = await health(timeoutMs);
@@ -107,7 +107,7 @@ export async function testHistoryCadence(env, { fetchImpl = fetch, clock = Date.
   const final = await health();
   if (!healthy(final) || final.effectiveIntervalMs !== 30000 || final.cadenceTest?.expiresAt !== expiresAt) throw failure('test-final-unverified');
   console.log('Bounded sample aggregate: ' + JSON.stringify(summary));
-  console.log(`Test expired automatically; recording remains ON at30seconds. Accelerated attempts: ${ended.cadenceTest.attempts}. No lasting rate adjustment authorized. Analyze private archived source clocks separately.`);
+  console.log(`Test expired automatically; recording remains ON at 30 seconds. Accelerated attempts: ${ended.cadenceTest.attempts}. No lasting rate adjustment authorized. Analyze private archived source clocks separately.`);
 }
 export async function cleanupExpiredCadenceFlag(env, { fetchImpl = fetch, clock = Date.now, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)) } = {}) {
   if (env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || env.GITHUB_REF !== 'refs/heads/main' || env.GITHUB_REPOSITORY !== 'jwchr/dale') throw failure('manual-main-required');
@@ -145,7 +145,7 @@ export async function cleanupExpiredCadenceFlag(env, { fetchImpl = fetch, clock 
     || final.scheduleContextStored !== true || !isDeepStrictEqual(final.cadenceTest,first.cadenceTest)
     || !Number.isSafeInteger(final.observations) || final.observations < first.observations
     || !Number.isSafeInteger(final.batches) || final.batches < first.batches) throw failure('cleanup-evidence-unverified');
-  console.log('Only the expired cadence binding removed; complete code/runtime/other bindings preserved. Recording remains ON at30seconds; consumed journal state unchanged. No activation attempted.');
+  console.log('Only the expired cadence binding removed; complete code/runtime/other bindings preserved. Recording remains ON at 30 seconds; consumed journal state unchanged. No activation attempted.');
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
