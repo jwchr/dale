@@ -8,10 +8,10 @@ import type { Strings } from './i18n';
 import { LiveRailBoard } from './LiveRailBoard';
 import type { LiveRailBoard as Board } from '../domain/railLive';
 
-export function RailPreview({ station, direction, t, live, lang = 'en', now = Date.now() }: {
+export function RailPreview({ station, direction, t, live, lang, now = Date.now() }: {
   station: StationChoice; direction: RailDirection; t: Strings;
   /** Live boards from the Worker; undefined while checking or when live trains are off. */
-  live?: Board[]; lang?: 'en' | 'es'; now?: number;
+  live?: Board[]; lang: 'en' | 'es'; now?: number;
 }) {
   const [day, setDay] = useState<RailDay>('weekday');
   const id = useId();
