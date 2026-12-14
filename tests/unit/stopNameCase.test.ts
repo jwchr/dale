@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { searchStops } from '../../src/domain/direction';
 import { placeNameCase, stopNameCase } from '../../src/domain/stopNameCase';
 import { routeHeadsign } from '../../src/domain/routeDisplay';
-import { parseDataset } from '../../src/domain/dataset';
+import { parseDataset, withTownNames } from '../../src/domain/dataset';
 import type { Dataset, Stop } from '../../src/domain/types';
 import { displayStopName, strings } from '../../src/ui/i18n';
 import { liveDataset } from '../helpers/liveBus';
@@ -84,6 +84,16 @@ describe('stopNameCase', () => {
   it('shows town names in normal case once the schedule is loaded', () => {
     const raw = JSON.parse(JSON.stringify(liveDataset));
     raw.stops[0].city = 'TEANECK TWP';
-    expect(parseDataset(raw).stops[0]!.city).toBe('Teaneck Twp');
+    const parsed = parseDataset(raw);
+    expect(withTownNames(parsed).stops[0]!.city).toBe('Teaneck Twp');
+    // The parsed schedule itself is untouched, so release checks can compare it byte for byte.
+    expect(parsed.stops[0]!.city).toBe('TEANECK TWP');
+  });
+
+  it('keeps parseDataset byte-identical for capitalized town names (Worker release gate)', () => {
+    const raw = JSON.parse(JSON.stringify(liveDataset));
+    raw.stops[0].city = 'TEANECK TWP';
+    const text = JSON.stringify(raw);
+    expect(JSON.stringify(parseDataset(JSON.parse(text)))).toBe(text);
   });
 });

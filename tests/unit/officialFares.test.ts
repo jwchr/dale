@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 // @ts-expect-error deployment script is ESM
 import { addOfficialFares, addZoneChecks, crossStreets, MIN_ANCHORS, town } from '../../scripts/official-fares.mjs';
 import { parseDataset } from '../../src/domain/dataset';
-import { placeNameCase } from '../../src/domain/stopNameCase';
 import { fareBetween } from '../../src/domain/fare';
 import { strings } from '../../src/ui/i18n';
 import type { Dataset } from '../../src/domain/types';
@@ -157,8 +156,7 @@ describe('hand-checked trip planner zones', () => {
     expect(zonesOf(before).A3).toEqual([2, 3]);
     expect(fareBetween(ds, 'R165', 'P1', 'A3')).toMatchObject({ zones: { min: 3, max: 3 }, adult: { min: 545, max: 545 } });
     expect(ds.publishedFares?.checked).toEqual({ source: checks.source, date: checks.checked });
-    // Validation keeps everything but town names, which riders read in normal case.
-    expect(parseDataset(JSON.parse(JSON.stringify(ds)))).toEqual({ ...ds, stops: ds.stops.map(s => s.city ? { ...s, city: placeNameCase(s.city) } : s) });
+    expect(parseDataset(JSON.parse(JSON.stringify(ds)))).toEqual(ds);
     expect(report).toEqual({ entries: 1, applied: 1, narrowed: 1, filled: 0, same: 0, conflicts: 0, disagree: 0, unmatched: 0, stale: false });
     expect(Object.entries(report).filter(([key]) => key !== 'stale').every(([, n]) => Number.isInteger(n))).toBe(true);
     expect(JSON.stringify(report)).not.toMatch(/A\d|M\d|P1|ELM|TOWN/);

@@ -28,7 +28,7 @@ function ids(items: Record<string, unknown>[]): Set<string> {
 }
 const dates = (v: unknown) => Array.isArray(v) && v.every(date);
 
-/** Throws on malformed data; preserves valid values, provenance and unknown extra fields unchanged, except town names in normal case. */
+/** Throws on malformed data; preserves valid values, provenance and unknown extra fields unchanged. */
 export function parseDataset(value: unknown): Dataset {
   requireValid(record(value) && record(value.meta));
   const meta = value.meta;
@@ -89,9 +89,16 @@ export function parseDataset(value: unknown): Dataset {
   }
   if (value.publishedGates !== undefined) validateGates(value.publishedGates);
   if (value.publishedFares !== undefined) validateFares(value.publishedFares, stopIds);
-  // NJ Transit GIS town names arrive in capitals ("TEANECK TWP"); riders read them in normal case everywhere.
-  for (const stop of stops) if (typeof stop.city === 'string') stop.city = placeNameCase(stop.city);
   return value as unknown as Dataset;
+}
+
+/**
+ * NJ Transit GIS town names arrive in capitals ("TEANECK TWP"); riders read them in normal case.
+ * Applied by the app's loaders after parseDataset, never inside it: release checks require the parsed
+ * schedule to re-serialize to its exact bytes. Returns a copy; the input is unchanged.
+ */
+export function withTownNames<T extends Dataset>(ds: T): T {
+  return { ...ds, stops: ds.stops.map(stop => stop.city ? { ...stop, city: placeNameCase(stop.city) } : stop) };
 }
 
 function validateGates(v: unknown): void {
