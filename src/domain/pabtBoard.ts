@@ -97,10 +97,13 @@ export function parsePabtBoard(value: unknown): PabtBoardData | null {
   return { ageSeconds: board.ageSeconds, rows, truncated: board.truncated === true || board.rows.length > MAX_ROWS };
 }
 
-/** When the board was saved, on the app's corrected clock: the phone time it arrived, moved by the current phone-clock
- * correction, minus the age the Worker reported. `now` on screen is corrected too, so both sides use one clock. */
-export function boardSavedAt(receivedWall: number, ageSeconds: number, offsetMs: number): number {
-  return receivedWall + offsetMs - ageSeconds * 1000;
+/** When the board was saved, on the app's corrected clock: the phone time it arrived, moved by the phone-clock
+ * correction, minus the age the Worker reported. `now` on screen is corrected too, so both sides use one clock.
+ * `receivedOffset` is the correction a live answer had confirmed when the board arrived; with none confirmed yet it is
+ * undefined and the current correction is used, so a board that arrives before the app clock is learned follows the
+ * first correction learned after it (Neon review of #463). */
+export function boardSavedAt(receivedWall: number, ageSeconds: number, receivedOffset: number | undefined, currentOffset: number): number {
+  return receivedWall + (receivedOffset ?? currentOffset) - ageSeconds * 1000;
 }
 
 export function countdownTime(minutes: number, savedAt: number): number | undefined {

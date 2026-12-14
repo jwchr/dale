@@ -110,9 +110,18 @@ describe('boardSavedAt (Dec 14 bug hunt: board times use the corrected clock)', 
     const real = Date.UTC(2026, 11, 14, 22, 0, 0);
     const fastPhone = real + 4 * 60_000, offset = -4 * 60_000;
     // The board arrived 60 s after it was saved; "in 6 mins" means 6 minutes after the save, real time.
-    const savedAt = boardSavedAt(fastPhone, 60, offset);
+    const savedAt = boardSavedAt(fastPhone, 60, offset, 0);
     expect(savedAt).toBe(real - 60_000);
     expect(countdownTime(6, savedAt)).toBe(real + 5 * 60_000);
-    expect(boardSavedAt(real, 60, 0)).toBe(real - 60_000);
+    expect(boardSavedAt(real, 60, 0, offset)).toBe(real - 60_000);
+  });
+
+  it('a board that arrived before the clock was learned follows the first correction learned later', async () => {
+    const { boardSavedAt } = await import('../../src/domain/pabtBoard');
+    const real = Date.UTC(2026, 11, 14, 22, 0, 0);
+    const fastPhone = real + 4 * 60_000, offset = -4 * 60_000;
+    // Cold start: nothing confirmed when the board arrived, the correction is learned afterwards.
+    expect(boardSavedAt(fastPhone, 60, undefined, 0)).toBe(fastPhone - 60_000);
+    expect(boardSavedAt(fastPhone, 60, undefined, offset)).toBe(real - 60_000);
   });
 });
