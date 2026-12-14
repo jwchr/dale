@@ -1,8 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { loadPabtBoard } from '../data/pabtBoard';
-import { serverOffset, serverOffsetConfirmed } from '../data/appClock';
+import { onServerClockChange, serverOffset, serverOffsetConfirmed } from '../data/appClock';
 import { parseLaneGate } from '../domain/gate';
-import { PABT_TIME_ZONE, boardSavedAt, countdownTime, stillUpcoming, type PabtBoardData, type PabtBoardRow } from '../domain/pabtBoard';
+import { PABT_TIME_ZONE, boardSavedAt, countdownTime, pinBoardOffset, stillUpcoming, type PabtBoardData, type PabtBoardRow } from '../domain/pabtBoard';
 import { routeNumber } from '../domain/routeDisplay';
 import { formatTime12, localYmd } from '../domain/time';
 import { GateGuide } from './GateGuide';
@@ -16,7 +16,8 @@ const isVisible = () => document.visibilityState !== 'hidden';
 
 // receivedAt (performance clock) pauses while a phone sleeps; receivedWall (Date) keeps counting, so the age uses the larger.
 // receivedOffset is the app clock's confirmed correction when the board arrived, so its saved time stays put if the
-// correction changes later; undefined when none was confirmed yet, so the first one learned is used (Neon review of #463).
+// correction changes later; undefined when none was confirmed yet, until the first one learned is pinned to it (Neon and
+// CodeRabbit reviews of #463).
 type ReceivedBoard = PabtBoardData & { receivedAt: number; receivedWall: number; receivedOffset: number | undefined };
 
 function usePabtBoard(api: string | undefined) {
@@ -27,8 +28,15 @@ function usePabtBoard(api: string | undefined) {
     let active: AbortController | undefined;
     let interval: ReturnType<typeof setInterval>;
     let timeout: ReturnType<typeof setTimeout>;
+    const pin = (board: ReceivedBoard | null) => board && pinBoardOffset(board, serverOffsetConfirmed(), serverOffset());
     const failed = () => setResult(previous => ({
-      api: source, board: previous?.api === source ? previous.board : null, refreshFailed: true,
+      api: source, board: previous?.api === source ? pin(previous.board) : null, refreshFailed: true,
+    }));
+    // A board that arrived before the app clock was confirmed takes the first correction learned after it: a change
+    // pins it here, and a confirmation that changed nothing is pinned at the next failed refresh above.
+    const stopClock = onServerClockChange(() => setResult(previous => {
+      const board = previous?.api === source ? pin(previous.board) : undefined;
+      return previous && board && board !== previous.board ? { ...previous, board } : previous;
     }));
     async function poll() {
       if (active || !isVisible()) return;
@@ -67,7 +75,7 @@ function usePabtBoard(api: string | undefined) {
     }
     document.addEventListener('visibilitychange', syncVisibility);
     syncVisibility();
-    return () => { halt(); document.removeEventListener('visibilitychange', syncVisibility); };
+    return () => { halt(); stopClock(); document.removeEventListener('visibilitychange', syncVisibility); };
   }, [api]);
   if (!api) return { board: null, refreshFailed: false };
   return result?.api === api ? result : { board: undefined, refreshFailed: false };

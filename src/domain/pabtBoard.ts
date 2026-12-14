@@ -100,8 +100,15 @@ export function parsePabtBoard(value: unknown): PabtBoardData | null {
 /** When the board was saved, on the app's corrected clock: the phone time it arrived, moved by the phone-clock
  * correction, minus the age the Worker reported. `now` on screen is corrected too, so both sides use one clock.
  * `receivedOffset` is the correction a live answer had confirmed when the board arrived; with none confirmed yet it is
- * undefined and the current correction is used, so a board that arrives before the app clock is learned follows the
- * first correction learned after it (Neon review of #463). */
+ * undefined and the current correction is used until pinBoardOffset pins the first one learned after it (Neon review
+ * of #463). */
+/** Pins a held board's correction to the first one a live answer confirms after it arrived, so a later correction
+ * (a phone clock set mid-visit) never moves its saved time; a board that already has one is returned unchanged
+ * (CodeRabbit review of #463). */
+export function pinBoardOffset<T extends { receivedOffset: number | undefined }>(board: T, confirmed: boolean, offset: number): T {
+  return board.receivedOffset === undefined && confirmed ? { ...board, receivedOffset: offset } : board;
+}
+
 export function boardSavedAt(receivedWall: number, ageSeconds: number, receivedOffset: number | undefined, currentOffset: number): number {
   return receivedWall + (receivedOffset ?? currentOffset) - ageSeconds * 1000;
 }

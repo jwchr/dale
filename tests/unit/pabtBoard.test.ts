@@ -124,4 +124,17 @@ describe('boardSavedAt (Dec 14 bug hunt: board times use the corrected clock)', 
     expect(boardSavedAt(fastPhone, 60, undefined, 0)).toBe(fastPhone - 60_000);
     expect(boardSavedAt(fastPhone, 60, undefined, offset)).toBe(real - 60_000);
   });
+
+  it('pins the first correction learned after arrival, so a later one never moves the saved time (CodeRabbit review of #463)', async () => {
+    const { boardSavedAt, pinBoardOffset } = await import('../../src/domain/pabtBoard');
+    const real = Date.UTC(2026, 11, 14, 22, 0, 0);
+    const fastPhone = real + 4 * 60_000, first = -4 * 60_000;
+    const held = { receivedWall: fastPhone, receivedOffset: undefined as number | undefined };
+    expect(pinBoardOffset(held, false, 0)).toBe(held); // nothing confirmed yet: unchanged
+    const pinned = pinBoardOffset(held, true, first);
+    expect(pinned.receivedOffset).toBe(first);
+    expect(pinBoardOffset(pinned, true, 0)).toBe(pinned); // already pinned: a later correction is ignored
+    // The phone clock is later set right (correction 0); the held board's saved time stays put.
+    expect(boardSavedAt(pinned.receivedWall, 60, pinned.receivedOffset, 0)).toBe(real - 60_000);
+  });
 });
