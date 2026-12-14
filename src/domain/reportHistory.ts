@@ -122,13 +122,13 @@ export function toPastReports(ds: Dataset, session: BusSession): PastReport[] {
   });
 }
 
-/** Adds the session's new reports to the phone's history (each once). Returns the stored list. */
 /** True when two history lists hold the same reports with the same fields, so the screen can keep its current list. A
  *  clock correction changes a report's time without changing its id, so ids alone are not enough (Greptile review of #455). */
 export function sameHistory(a: readonly PastReport[], b: readonly PastReport[]): boolean {
   return a.length === b.length && a.every((p, i) => JSON.stringify(p) === JSON.stringify(b[i]));
 }
 
+/** Adds the session's new reports to the phone's history (each once). Returns the stored list. */
 export function recordSession(storage: Pick<Storage, 'getItem' | 'setItem'> | undefined, ds: Dataset, session: BusSession, now: number): PastReport[] {
   const c = cleared(storage), cutoff = now - KEEP_DAYS * 86_400_000;
   // Two answers with one id (two crowding taps in the same clock tick) are one report: the later answer wins, in the ride
@@ -150,11 +150,6 @@ export function recordSession(storage: Pick<Storage, 'getItem' | 'setItem'> | un
   return next;
 }
 
-/**
- * A Clear saved before #455 kept only the phone's time then. That time is turned into the ids of the reports it removed
- * (those in rides still held, made at or before it, on the same uncorrected clock), so a correction learned later can
- * never hide new reports made after the Clear (Codex review of #455). History itself was emptied by that Clear.
- */
 /** Ids of the held rides' reports made at or before `upTo`. A damaged saved ride or report is skipped, never thrown on, so
  *  opening the app or clearing history never fails on it (Codex review of #455). */
 function heldReportIds(heldRides: readonly BusSession[], upTo = Infinity): string[] {
@@ -164,6 +159,11 @@ function heldReportIds(heldRides: readonly BusSession[], upTo = Infinity): strin
     .map(reportId));
 }
 
+/**
+ * A Clear saved before #455 kept only the phone's time then. That time is turned into the ids of the reports it removed
+ * (those in rides still held, made at or before it, on the same uncorrected clock), so a correction learned later can
+ * never hide new reports made after the Clear (Codex review of #455). History itself was emptied by that Clear.
+ */
 function namePreviousClear(storage: Pick<Storage, 'getItem' | 'setItem'> | undefined, heldRides: readonly BusSession[], now: number): void {
   const c = cleared(storage);
   if (!Number.isFinite(c.at)) return;
