@@ -1,13 +1,11 @@
-import { addDays, localYmd } from '../domain/time';
+import { addDays, formatTime12, localYmd } from '../domain/time';
 import { strings, type Lang } from './i18n';
 
 /** Dates follow the agency's calendar, including overnight service and clock changes. */
 export function nextExpressTime(at: number, now: number, tz: string, lang: Lang) {
   const today = localYmd(now, tz), date = localYmd(at, tz);
   const locale = lang === 'es' ? 'es' : 'en-US';
-  const time = new Intl.DateTimeFormat(locale, {
-    timeZone: tz, hour: 'numeric', minute: '2-digit', hour12: true,
-  }).format(at).replace(/[\u202f\u00a0]/g, ' ');
+  const time = formatTime12(at, tz, lang);
   const t = strings[lang];
   if (date === today) {
     const remaining = at - now;

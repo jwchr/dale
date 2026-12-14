@@ -119,11 +119,15 @@ function time12Formatter(timeZone: string, lang: 'en' | 'es') {
   });
 }
 
-const normalizeClockSpaces = (text: string) => text.replace(/[\u202f\u00a0]/g, ' ');
+/** Plain spaces, and one Spanish style ("p. m.") whichever form the browser's Intl data gives ("p.m." or "p. m."). */
+const normalizeClock = (text: string, lang: 'en' | 'es') => {
+  const plain = text.replace(/[\u202f\u00a0]/g, ' ');
+  return lang === 'es' ? plain.replace(/\b([ap])\.\s?m\./g, '$1. m.') : plain;
+};
 
-/** "7:05 AM" in the agency timezone; 12-hour clock in both languages per owner decision D05. */
+/** "7:05 AM" / "7:05 p. m." in the agency timezone; 12-hour clock in both languages per owner decision D05. */
 export function formatTime12(instant: number, timeZone: string, lang: 'en' | 'es' = 'en'): string {
-  return normalizeClockSpaces(time12Formatter(timeZone, lang).format(instant));
+  return normalizeClock(time12Formatter(timeZone, lang).format(instant), lang);
 }
 
 export function formatTime12Range(fromMs: number, toMs: number, timeZone: string, lang: 'en' | 'es'): { from: string; to: string } {
@@ -132,7 +136,7 @@ export function formatTime12Range(fromMs: number, toMs: number, timeZone: string
   const firstPeriod = dayPeriod(fromMs);
   const from = formatTime12(fromMs, timeZone, lang), to = formatTime12(toMs, timeZone, lang);
   if (firstPeriod && firstPeriod === dayPeriod(toMs)) {
-    const suffix = normalizeClockSpaces(firstPeriod);
+    const suffix = normalizeClock(firstPeriod, lang);
     if (from.endsWith(suffix)) return { from: from.slice(0, -suffix.length).trimEnd(), to };
   }
   return { from, to };

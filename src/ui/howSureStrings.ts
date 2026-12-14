@@ -3,7 +3,8 @@ import type { Lang } from './i18n';
 
 export function howSureHourRange(hour: number, lang: Lang): string {
   const start = hour % 24, end = (hour + 1) % 24;
-  const period = (h: number) => h < 12 ? 'AM' : 'PM';
+  // Spanish uses the same "a. m." / "p. m." as every other clock in the app (formatTime12).
+  const period = (h: number) => lang === 'es' ? (h < 12 ? 'a. m.' : 'p. m.') : h < 12 ? 'AM' : 'PM';
   const label = (h: number) => {
     const n = h % 12 || 12;
     return lang === 'es' ? `${n === 1 ? 'la' : 'las'} ${n}` : String(n);

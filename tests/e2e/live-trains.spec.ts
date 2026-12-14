@@ -37,7 +37,7 @@ for (const lang of ['en', 'es'] as const) {
     await expect(live.locator('.rail-live-age')).toHaveText(l.age(0));
     const rows = live.locator('.rail-live-row');
     await expect(rows).toHaveCount(2);
-    await expect(rows.nth(0).locator('.rail-live-time')).toHaveText(lang === 'es' ? '7:58 a.m.' : '7:58 AM');
+    await expect(rows.nth(0).locator('.rail-live-time')).toHaveText(lang === 'es' ? '7:58 a. m.' : '7:58 AM');
     await expect(rows.nth(0)).toContainText(l.trackNo('1'));
     await expect(rows.nth(0)).toContainText('BOARDING');
     await expect(rows.nth(0).locator('.rail-live-late')).toHaveCount(0);

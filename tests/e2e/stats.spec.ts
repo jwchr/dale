@@ -90,7 +90,7 @@ for (const lang of ['en', 'es'] as const) test(`shows the Miles restart note onl
   await page.setViewportSize({ width: 390, height: 820 });
   const { toggle, stats } = await openAbout(page, lang, { ...statsSample(), milesRestartAt: SAMPLE_AT });
   await toggle.click();
-  const text = lang === 'en' ? 'Miles leave out a restart at 2:14 PM' : 'Las millas no incluyen un reinicio a las 2:14 p.m.';
+  const text = lang === 'en' ? 'Miles leave out a restart at 2:14 PM' : 'Las millas no incluyen un reinicio a las 2:14 p. m.';
   const miles = stats.locator('section').filter({ has: page.getByRole('heading', { name: strings[lang].stats.milesTitle }) });
   await expect(miles.getByText(text, { exact: true })).toBeVisible();
   await expect(stats.getByText(text, { exact: true })).toHaveCount(1);
