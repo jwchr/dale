@@ -28,10 +28,10 @@ export function useJourneyChecklist(demo: boolean) {
   return { state, setState, saved, selectMode };
 }
 export type JourneyModel = ReturnType<typeof useJourneyChecklist>;
-export function PennGuide({ t, demo = false, model, railOnly = false, api, lang = 'en', now }: {
+export function PennGuide({ t, demo = false, model, railOnly = false, api, lang, now }: {
   t: Strings; demo?: boolean; model: JourneyModel; railOnly?: boolean;
   /** Dale's Worker, for live trains; absent on screens that have no live connection. */
-  api?: string; lang?: 'en' | 'es'; now?: number;
+  api?: string; lang: 'en' | 'es'; now?: number;
 }) {
   const j = t.journey;
   const { state, setState, saved, selectMode } = model;
