@@ -39,7 +39,7 @@ for (const lang of ['en', 'es'] as const) {
     await expect(rows).toHaveCount(2);
     await expect(rows.nth(0).locator('.rail-live-time')).toHaveText(lang === 'es' ? '7:58 a. m.' : '7:58 AM');
     await expect(rows.nth(0)).toContainText(l.trackNo('1'));
-    await expect(rows.nth(0)).toContainText('BOARDING');
+    await expect(rows.nth(0)).toContainText(l.status('BOARDING'));
     await expect(rows.nth(0).locator('.rail-live-late')).toHaveCount(0);
     await expect(rows.nth(1)).toContainText(l.noTrack);
     await expect(rows.nth(1).locator('.rail-live-late')).toHaveText(l.late(3));

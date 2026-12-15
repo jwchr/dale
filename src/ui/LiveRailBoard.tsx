@@ -6,7 +6,7 @@ import type { Strings } from './i18n';
 
 const ROWS = 6;
 
-/** One station's live departures, exactly as NJ Transit sent them, with the answer's age. */
+/** One station's live departures, as NJ Transit sent them (known status words translated), with the answer's age. */
 export function LiveRailBoard({ board, t, lang, now }: { board: Board & { state: 'ok' }; t: Strings; lang: 'en' | 'es'; now: number }) {
   const id = useId(), l = t.rail.live;
   const ageMin = Math.max(0, Math.floor((now - board.receivedAt) / 60_000));
@@ -24,7 +24,7 @@ export function LiveRailBoard({ board, t, lang, now }: { board: Board & { state:
       const was = prev?.get(k);
       if (!visible.has(k) || was === undefined || was === cur) continue;
       const [track, status] = was.split('|');
-      const parts = [d.track && d.track !== track ? l.trackNo(d.track) : '', d.status && d.status !== status ? d.status : ''].filter(Boolean);
+      const parts = [d.track && d.track !== track ? l.trackNo(d.track) : '', d.status && d.status !== status ? l.status(d.status) : ''].filter(Boolean);
       if (parts.length) changes.push(`${l.trainNo(d.trainId)}: ${parts.join(', ')}`);
     }
     seen.current = next;
@@ -46,7 +46,7 @@ export function LiveRailBoard({ board, t, lang, now }: { board: Board & { state:
           <span className="rail-live-meta">
             <span>{l.trainNo(d.trainId)}{d.lineCode ? ` · ${d.lineCode}` : ''}</span>
             <span className={d.track ? 'rail-live-track' : undefined}>{d.track ? l.trackNo(d.track) : l.noTrack}</span>
-            {d.status && <span className="rail-live-status">{d.status}</span>}
+            {d.status && <span className="rail-live-status">{l.status(d.status)}</span>}
             {late !== null && <span className="rail-live-late">{l.late(late)}</span>}
           </span>
         </li>;
