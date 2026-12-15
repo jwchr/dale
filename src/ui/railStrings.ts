@@ -1,7 +1,22 @@
+/** Spanish for the status words NJ Transit RailData posts (seen live: BOARDING, All Aboard, CANCELLED, "in 6 Min").
+ * A word not listed here is shown exactly as NJ Transit sent it, never guessed. */
+const RAIL_STATUS_ES: Record<string, string> = {
+  'BOARDING': 'Abordando', 'ALL ABOARD': 'Última llamada', 'CANCELLED': 'Cancelado', 'CANCELED': 'Cancelado',
+  'DELAYED': 'Con retraso', 'ON TIME': 'A tiempo', 'STAND BY': 'En espera', 'STANDBY': 'En espera',
+};
+export function railStatusEs(raw: string): string {
+  const key = raw.trim().replace(/\s+/g, ' ').toUpperCase();
+  const known = RAIL_STATUS_ES[key];
+  if (known) return known;
+  const soon = /^IN (\d{1,3}) MIN$/.exec(key);
+  return soon ? `En ${soon[1]} min` : raw;
+}
+
 export const railEn = {
   live: {
     badge: 'LIVE · NJ TRANSIT', board: (station: string) => `${station} · Departures`, time: 'Time', train: 'Train', to: 'To', track: 'Track',
     trainNo: (id: string) => `Train ${id}`, trackNo: (track: string) => `Track ${track}`, noTrack: 'Track not posted',
+    status: (raw: string) => raw,
     late: (min: number) => `${min} min late`, age: (min: number) => min < 1 ? 'Updated less than a minute ago' : `Updated ${min} min ago`,
     stale: (min: number) => `Not updated for ${min} min. These times may be out of date.`,
     empty: 'NJ Transit lists no departures here right now.', unavailableOne: (station: string) => `${station}: live times unavailable right now.`, unavailable: 'Live train times unavailable right now.',
@@ -32,6 +47,7 @@ export const railEs: typeof railEn = {
   live: {
     badge: 'EN VIVO · NJ TRANSIT', board: (station) => `${station} · Salidas`, time: 'Hora', train: 'Tren', to: 'Hacia', track: 'Vía',
     trainNo: (id) => `Tren ${id}`, trackNo: (track) => `Vía ${track}`, noTrack: 'Vía sin anunciar',
+    status: railStatusEs,
     late: (min) => `${min} min de retraso`, age: (min) => min < 1 ? 'Actualizado hace menos de un minuto' : `Actualizado hace ${min} min`,
     stale: (min) => `Sin actualizar desde hace ${min} min. Estas horas pueden no estar al día.`,
     empty: 'NJ Transit no indica salidas aquí en este momento.', unavailableOne: (station) => `${station}: horarios en vivo no disponibles ahora.`, unavailable: 'Horarios de tren en vivo no disponibles ahora.',
