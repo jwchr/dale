@@ -1159,7 +1159,8 @@ describe('Ghost rollup round four', () => {
     expect(await h.latest()).toBe(rollupDate);
     const afterReset = east('19:05:00', '2026-12-02');
     h.bucket.get.mockClear();
-    for (let step = 0; step < TROUBLE_LIMITS.steps + 2; step++) {
+    // 130 one-minute steps from 7:05 PM stay before the next Eastern day's 12:15 AM replay start.
+    for (let step = 0; step < 130; step++) {
       if (step === 4 || step === 100) trouble = h.start();
       await trouble.step(afterReset + step * MINUTE, 5000);
     }

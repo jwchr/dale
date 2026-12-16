@@ -578,3 +578,32 @@ it('starts both neighboring-date archive probes under one existing reservation',
     probe.mockRestore();
   }
 });
+
+it('7: a statewide-size day of polls finishes inside one UTC day of step budget, with room to catch up', async () => {
+  // Live hot batches averaged about 168 KB raw on Dec 15, 2026 (119,354,647 bytes over 710 batches),
+  // so one replay page stops near 11 polls at its 2 MB raw cap. readBatch ignores the padding field.
+  const h = jobHarness(), pad = 'x'.repeat(168_000), { start, end } = dayWindow(date);
+  for (let at = start - 30_000; at <= end + 120_000; at += 30_000) {
+    const p = point(at, date);
+    h.r2.poll(at, batch(h.ds, at, [p], [p], { pad } as Partial<TroubleBatch>), h.ctx);
+  }
+  const polls = Math.floor((end + 120_000 - start) / 30_000) + 2;
+  expect(polls).toBeGreaterThan(2_799); // Dec 7, 2026 had 2,799 live polls.
+  // One step a minute from 12:15 AM ET until just before the next UTC midnight.
+  const lastStep = Date.parse(utcDate(nextMorning) + 'T23:59:00Z');
+  let now = nextMorning;
+  for (; now < lastStep && summary(h)?.latestDay.date !== '2026-12-01'; now += 60_000) await h.job.step(now, 5000);
+  expect(summary(h)?.latestDay).toMatchObject({ date: '2026-12-01', coverage: { status: 'complete' } });
+  const health = h.job.health(now);
+  if (!('budget' in health)) throw new Error('Transit Trouble health has no budget');
+  const { budget } = health;
+  expect(budget.steps).toBeLessThanOrEqual(TROUBLE_LIMITS.steps);
+  expect(budget.classAReserved).toBeLessThanOrEqual(TROUBLE_LIMITS.a);
+  expect(budget.classBReserved).toBeLessThanOrEqual(TROUBLE_LIMITS.b);
+  expect(budget.sqlWritesReserved).toBeLessThanOrEqual(TROUBLE_LIMITS.writes);
+  // The daily budget covers at least 1.8 such days, so a backlog shrinks by most of a day each day.
+  expect(budget.steps * 1.8).toBeLessThanOrEqual(TROUBLE_LIMITS.steps);
+  expect(budget.classAReserved * 1.8).toBeLessThanOrEqual(TROUBLE_LIMITS.a);
+  expect(budget.classBReserved * 1.8).toBeLessThanOrEqual(TROUBLE_LIMITS.b);
+  expect(budget.sqlWritesReserved * 1.8).toBeLessThanOrEqual(TROUBLE_LIMITS.writes);
+}, 120_000);
