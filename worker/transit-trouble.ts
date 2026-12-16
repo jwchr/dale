@@ -16,7 +16,11 @@ import { DAY_MS, EASTERN, MAX_POLL_GAP, dayWindow, finishDay, flushGhostFixes, f
   type DayReport, type GhostFixRow, type TroubleBatch, type TroubleWork } from './transit-trouble-reducer';
 import { DAY_ROW_LIMIT, METHOD_VERSION, parseTroubleSummary, SUMMARY_LIMIT, updateSummary } from './transit-trouble-summary';
 
-export const TROUBLE_LIMITS = { steps: 128, writes: 2048, a: 256, b: 10_000, database: DATABASE_HEADROOM_BYTES,
+// Daily caps (Dec 15, 2026): live batches average about 168 KB raw, so one replay step's 2 MB page holds about 11 polls,
+// and a statewide day has about 2,800 polls. The old 128 steps (256 Class A, 10,000 Class B) replayed about half a day
+// per UTC day, so finished days fell about a week behind. These caps replay about two days per UTC day; per-step CPU,
+// wall time and page size are unchanged. Worst case adds about 23,000 Class A and 900,000 Class B a month, inside D86.
+export const TROUBLE_LIMITS = { steps: 512, writes: 4096, a: 1024, b: 40_000, database: DATABASE_HEADROOM_BYTES,
   aggregates: 32_000_000, scratch: 16_000_000, wallMs: STEP_MS, cpuMs: 100 } as const;
 const MINUTE = 60_000, PREROLL = 5 * MINUTE, COLD_PREROLL = 45 * MINUTE, DAILY_START = 15 * MINUTE, KEEP_WRITES = 2500;
 // Up to eight private steps per UTC day, counted separately from public replay.
