@@ -228,6 +228,17 @@ describe('raw overflow hold', () => {
     expect(h.state.records?.getVehiclePositions).toMatchObject({ records: 0 });
   });
 
+  it('reports an answer saved in the overflow to feed health, so the feed does not look silent', async () => {
+    const h = await harness({ overflow: true });
+    h.fail('.pb.gz');
+    await h.raw.capture(Array.from({ length: 32 }, (_, i) => input(NOW - 32 + i)), NOW - 1, []);
+    const checks: RawCheckPoll = { answers: {}, positions: [] };
+    await h.raw.capture([input(NOW)], NOW, [], checks);
+    expect(h.raw.status()).toMatchObject({ overflowNow: 1, missing: 0 });
+    expect(checks.answers.getVehiclePositions).toMatchObject({ at: NOW });
+    expect(checks.positions).toEqual([expect.objectContaining({ at: NOW })]);
+  });
+
   it.each(['256 receipts', '192 KiB'])('spools when pending already fills %s', async cap => {
     const h = await harness({ overflow: true });
     if (cap === '256 receipts') for (const feed of feeds) fill(h, feed === feeds[8] ? 8 : 31, feed);

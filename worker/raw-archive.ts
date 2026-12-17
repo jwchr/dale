@@ -448,6 +448,16 @@ export class RawArchive {
     // Stage receipt comparisons until credit and recovery allow the new intents to commit.
     const last = { ...this.state.last }, lastAt = { ...this.state.lastAt }, records = { ...this.state.records };
     const observed: RawCheckPoll = { answers: {}, positions: [] };
+    const publishObserved = (poll: RawCheckPoll) => {
+      if (checks) try {
+        for (const [key, answer] of Object.entries(poll.answers)) if (isCheckFeed(key)) {
+          // A malformed saved answer can also have an invalid-response event. Count the poll once.
+          const event = checks.answers[key];
+          checks.answers[key] = event?.invalid && !answer!.tooLarge ? { ...answer!, invalid: true } : answer;
+        }
+        checks.positions.push(...poll.positions);
+      } catch { /* Diagnostics never prevent the archive checkpoint. */ }
+    };
     // Prepare bounded originals independently; a bad/failed feed never prevents the other.
     const prepared: { item: Pending; original: { gzip: Uint8Array<ArrayBuffer>; sum: ArrayBuffer };
       manifestBytes: Uint8Array<ArrayBuffer>; response: RawResponse }[] = [];
@@ -504,6 +514,30 @@ export class RawArchive {
         const counted: Record<string, RecordCount> = feedInfo
           ? { [stream]: { at: response.receivedAt, records: feedInfo.entities?.length ?? null, ...(!response.bytes.byteLength ? { emptyBody: true } : {}) } }
           : countJson(stream, response.bytes, response.receivedAt, observe);
+        // Feed health sees every saved answer, kept in the overflow or queued (Codex, #473).
+        const noteObserved = async (observed: RawCheckPoll) => {
+          if (checks) try {
+            const at = response.receivedAt;
+            if (response.feed === 'getVehiclePositions' && feedInfo?.entities) observed.positions.push({ at,
+              count: response.filtered?.entities ?? feedInfo.entities.length });
+            if (!(stream in counted) && isCheckFeed(stream) && Object.values(counted).some(c => c.answers !== c.failed)) {
+              observed.answers[stream] = { at, records: 1 };
+            }
+            for (const [key, count] of Object.entries(counted)) {
+              if (isCheckFeed(key) && (invalid.has(key) || count.answers === undefined || count.answers !== count.failed)) {
+                observed.answers[key] = { at, records: response.filtered?.entities ?? count.records, emptyBody: invalid.has(key) ? undefined : count.emptyBody, tooLarge: count.tooLarge,
+                  invalid: invalid.has(key) ? true : undefined };
+                const entries = jsonEntries.get(key);
+                if (entries !== undefined) observed.answers[key]!.digest = (await hash(encode(entries))).slice(0, 16);
+              }
+            }
+            if (isCheckFeed(stream) && 'digest' in FEED_RULES[stream] && feedInfo?.entities) {
+              const answer = observed.answers[stream];
+              if (answer) answer.digest = await entriesDigest(response.filtered && response.sourceBytes
+                ? decodeFeed(response.sourceBytes).entities ?? [] : feedInfo.entities);
+            }
+          } catch { /* Diagnostics never reject an original. */ }
+        };
         if (spill || probe) {
           let result: 'saved' | 'limit' | 'budget' | undefined;
           try {
@@ -520,6 +554,10 @@ export class RawArchive {
             updateRecords(this.state.records ??= {}, stream, counted);
             updateRecords(records, stream, counted);
             this.boardLost(response.receivedAt, response);
+            // Already saved, so its health observation is published now, not only when new originals are admitted.
+            const own: RawCheckPoll = { answers: {}, positions: [] };
+            await noteObserved(own);
+            publishObserved(own);
             response.onAccepted?.();
             continue;
           }
@@ -540,27 +578,7 @@ export class RawArchive {
         countsByFeed.set(response.feed, feedCount + 1);
         receiptCheckpointBytes += incoming;
         last[stream] = sha256; lastAt[stream] = response.receivedAt;
-        if (checks) try {
-          const at = response.receivedAt;
-          if (response.feed === 'getVehiclePositions' && feedInfo?.entities) observed.positions.push({ at,
-            count: response.filtered?.entities ?? feedInfo.entities.length });
-          if (!(stream in counted) && isCheckFeed(stream) && Object.values(counted).some(c => c.answers !== c.failed)) {
-            observed.answers[stream] = { at, records: 1 };
-          }
-          for (const [key, count] of Object.entries(counted)) {
-            if (isCheckFeed(key) && (invalid.has(key) || count.answers === undefined || count.answers !== count.failed)) {
-              observed.answers[key] = { at, records: response.filtered?.entities ?? count.records, emptyBody: invalid.has(key) ? undefined : count.emptyBody, tooLarge: count.tooLarge,
-                invalid: invalid.has(key) ? true : undefined };
-              const entries = jsonEntries.get(key);
-              if (entries !== undefined) observed.answers[key]!.digest = (await hash(encode(entries))).slice(0, 16);
-            }
-          }
-          if (isCheckFeed(stream) && 'digest' in FEED_RULES[stream] && feedInfo?.entities) {
-            const answer = observed.answers[stream];
-            if (answer) answer.digest = await entriesDigest(response.filtered && response.sourceBytes
-              ? decodeFeed(response.sourceBytes).entities ?? [] : feedInfo.entities);
-          }
-        } catch { /* Diagnostics never reject an original. */ }
+        await noteObserved(observed);
       } catch (error) { this.state.failures++; this.noteError('prepare', error, now); this.boardLost(response.receivedAt, response); }
     }
     // Recovery runs first and buys no new bytes: each original's manifest was reserved when it
@@ -650,14 +668,7 @@ export class RawArchive {
     if (admitted) {
       this.state.last = last; this.state.lastAt = lastAt; this.state.records = records;
       this.state.pending.push(...prepared.map(p => p.item));
-      if (checks) try {
-        for (const [key, answer] of Object.entries(observed.answers)) if (isCheckFeed(key)) {
-          // A malformed saved answer can also have an invalid-response event. Count the poll once.
-          const event = checks.answers[key];
-          checks.answers[key] = event?.invalid && !answer!.tooLarge ? { ...answer!, invalid: true } : answer;
-        }
-        checks.positions.push(...observed.positions);
-      } catch { /* Diagnostics never prevent the archive checkpoint. */ }
+      publishObserved(observed);
     }
     if (moved.length) {
       this.state.pending.push(...moved);
