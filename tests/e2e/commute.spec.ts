@@ -768,8 +768,8 @@ test.describe('home card actions and version (owner request 2026-11-04)', () => 
     await page.locator('footer').getByRole('button', { name: 'About & sources', exact: true }).click();
     await expect(page.locator('.version-line')).toHaveText(/^Dale \d+\.\d+\.(\d+|local) \([0-9a-z]+\) · app updated \d{1,2}\/\d{1,2}\/\d{4}, \d{1,2}:\d\d [AP]M$/);
     // Always in view in the top bar, on every screen (owner request 2026-11-05).
-    // Dec 5, 2026 version stamp rule: version, weekday and date, and 12-hour time, the same stamp in every style.
-    await expect(page.locator('.top .top-stamp')).toHaveText(/^Version and when this app was updated: v\d+\.\d+\.(\d+|local) · [A-Z][a-z]+day, [A-Z][a-z]+ \d{1,2} · \d{1,2}:\d\d[ap]m$/);
+    // Version stamp rule (Dec 5 and Dec 17, 2026): version, then YYMMDD HHMM build time, the same stamp in every style.
+    await expect(page.locator('.top .top-stamp')).toHaveText(/^Version and when this app was updated: v\d+\.\d+\.(\d+|local) · \d{6} (?:[01]\d|2[0-3])[0-5]\d$/);
     await expect(page.locator('.top .top-slogan')).toHaveText('When you ride NJ Transit, you need all the help you can get!');
     await page.getByRole('button', { name: 'Household', exact: true }).click();
     await page.locator('main').getByRole('button', { name: 'About & sources', exact: true }).click();
