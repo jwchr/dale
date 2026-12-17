@@ -600,14 +600,14 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
         {/* #113: the Dale wordmark stays visible on every screen, beside Back where there is one. */}
         <span className="wordmark" role="img" aria-label="Dale!">DALE<span className="bang" aria-hidden="true">!</span></span>
         {/* Owner request 2026-11-11: the slogan fills the space beside the wordmark; the build stamp stays up top, small. */}
-        <span className="top-version" title={versionLine(t, settings.lang, tz)}><span className="top-slogan">{openingSloganIndex === 0 ? t.appTagline : t.slogans.candidates[openingSloganIndex - 1] ?? t.appTagline}</span><span className="top-stamp"><span className="sr-only">{t.versionLabel} </span>{versionParts(settings.lang, tz).map((part, i) => <Fragment key={i}>{i > 0 && ' '}<span className="nowrap">{i ? `· ${i === 2 ? part.replace(/ /g, '\u00a0') : part}` : part}</span></Fragment>)}</span></span>
+        <span className="top-version" title={versionLine(t, settings.lang, tz)}><span className="top-slogan">{openingSloganIndex === 0 ? t.appTagline : t.slogans.candidates[openingSloganIndex - 1] ?? t.appTagline}</span><span className="top-stamp"><span className="sr-only">{t.versionLabel} </span>{versionParts(tz).map((part, i) => <Fragment key={i}>{i > 0 && ' '}<span className="nowrap">{i ? `· ${part}` : part}</span></Fragment>)}</span></span>
         {/* Trailing controls wrap as one group, so settings never ends up alone on a row. */}
         <span className="top-actions">
           {screen.name === 'penn' ? (
             <button className="icon-btn" onClick={back} aria-label={t.back}>‹</button>
           ) : null}
-          {/* The Household version pill, on every screen (Jeff, Dec 5, 2026: version, day and time top right of every app); the other styles show the build stamp. */}
-          {settings.skin === 'household' && <BetaPill parts={versionParts(settings.lang, tz)} title={versionLine(t, settings.lang, tz)} />}
+          {/* The Household version pill, on every screen (Jeff, Dec 5 and Dec 17, 2026: version plus YYMMDD HHMM build time top right of every app); the other styles show the build stamp. */}
+          {settings.skin === 'household' && <BetaPill parts={versionParts(tz)} title={versionLine(t, settings.lang, tz)} />}
         </span>
       </AppHeader>
       {SIM_GPS && <div className="sim-gps" role="note" aria-label={t.gpsSimulated}><GpsSign /> <span aria-hidden="true">{t.gpsSimulated.split(" ")[1]}</span></div>}

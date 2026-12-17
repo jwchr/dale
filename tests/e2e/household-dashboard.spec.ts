@@ -301,12 +301,11 @@ for (const lang of ['en', 'es'] as const) test(`Routes & stops: the saved stop, 
   await expect(page.getByRole('button', { name: t.lockBus, exact: true })).toBeVisible();
 });
 
-const versionPillText = {
-  en: /^v\d+\.\d+\.(?:\d+|local) · [A-Z][a-z]+, [A-Z][a-z]+ ([1-9]\d?) · (?:[1-9]|1[0-2]):[0-5]\d[ap]m$/,
-  es: /^v\d+\.\d+\.(?:\d+|local) · \p{Ll}+, ([1-9]\d?) de \p{Ll}+ · (?:[1-9]|1[0-2]):[0-5]\d [ap]\. m\.$/u,
-};
+// Version stamp rule (Jeff, Dec 17, 2026): version, then the Eastern build date and 24-hour time as YYMMDD HHMM, same in both languages.
+const versionPillPattern = /^v\d+\.\d+\.(?:\d+|local) · (\d{6} (?:[01]\d|2[0-3])[0-5]\d)$/;
+const versionPillText = { en: versionPillPattern, es: versionPillPattern };
 
-test('the top pill shows the version, full date and 12-hour build time in English and Spanish', async ({ page }) => {
+test('the top pill shows the version and YYMMDD HHMM build time, the same in English and Spanish', async ({ page }) => {
   const days: string[] = [];
   for (const lang of ['en', 'es'] as const) {
     await setup(page, 'failed', lang);
