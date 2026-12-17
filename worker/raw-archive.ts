@@ -448,9 +448,13 @@ export class RawArchive {
     // Stage receipt comparisons until credit and recovery allow the new intents to commit.
     const last = { ...this.state.last }, lastAt = { ...this.state.lastAt }, records = { ...this.state.records };
     const observed: RawCheckPoll = { answers: {}, positions: [] };
+    // An answer saved in the overflow publishes at once and queued ones at the end, so the newest answer per feed wins (CodeRabbit, #473).
+    const publishedAt: Record<string, number> = {};
     const publishObserved = (poll: RawCheckPoll) => {
       if (checks) try {
         for (const [key, answer] of Object.entries(poll.answers)) if (isCheckFeed(key)) {
+          if ((publishedAt[key] ?? -Infinity) > answer!.at) continue;
+          publishedAt[key] = answer!.at;
           // A malformed saved answer can also have an invalid-response event. Count the poll once.
           const event = checks.answers[key];
           checks.answers[key] = event?.invalid && !answer!.tooLarge ? { ...answer!, invalid: true } : answer;

@@ -239,6 +239,16 @@ describe('raw overflow hold', () => {
     expect(checks.positions).toEqual([expect.objectContaining({ at: NOW })]);
   });
 
+  it('keeps the newest feed health answer when one capture queues an older answer and spills a newer one', async () => {
+    const h = await harness({ overflow: true });
+    h.fail('.pb.gz');
+    await h.raw.capture(Array.from({ length: 31 }, (_, i) => input(NOW - 40 + i)), NOW - 2, []);
+    const checks: RawCheckPoll = { answers: {}, positions: [] };
+    await h.raw.capture([input(NOW - 1), input(NOW)], NOW, [], checks);
+    expect(h.raw.status()).toMatchObject({ pending: 32, overflowNow: 1, missing: 0 });
+    expect(checks.answers.getVehiclePositions).toMatchObject({ at: NOW });
+  });
+
   it.each(['256 receipts', '192 KiB'])('spools when pending already fills %s', async cap => {
     const h = await harness({ overflow: true });
     if (cap === '256 receipts') for (const feed of feeds) fill(h, feed === feeds[8] ? 8 : 31, feed);

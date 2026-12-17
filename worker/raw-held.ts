@@ -93,6 +93,8 @@ export class RawHeldStore {
     const manifestUsed = this.overflowReady ? Number(sql.exec('SELECT COALESCE(SUM(length(CAST(manifest AS BLOB))),0) AS bytes FROM dale_raw_overflow').toArray()[0]!.bytes) : 0;
     const bytes = gzip.byteLength + (overflow ? new TextEncoder().encode(overflow.manifest).byteLength : 0);
     const overflowWrites = overflow ? (this.overflowReady ? 3 : 6) : 0;
+    // Normal holds and the overflow share one cap (plan item 6, D107). Nothing already held is ever pushed out; once the cap is
+    // full a normal hold still falls back to the memory hold, while an overflow answer is counted missing (CodeRabbit, #473).
     // Leave room for B-tree pages, keys and the daily reservation. Check actual size again before commit.
     if (!Number.isSafeInteger(size) || size < 0 || size + bytes + (chunks + 2 + overflowWrites) * 16_384 > DATABASE_HEADROOM_BYTES
       || used + manifestUsed + bytes > DURABLE_HELD_MAX_BYTES) return 'limit';
