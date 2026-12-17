@@ -326,6 +326,16 @@ describe('raw overflow hold', () => {
     expect(entries(h.db).map(row => row.received_at)).not.toContain(NOW + 1);
   });
 
+  it('disarms an owner probe the overflow refuses, so it is not retried every poll', async () => {
+    const h = await harness({ overflow: true });
+    expect(await h.raw.armOverflowProbe(() => true)).toBe('armed');
+    vi.spyOn(h.storage.sql, 'databaseSize', 'get').mockReturnValue(DATABASE_HEADROOM_BYTES + 1);
+    await h.raw.capture([input(NOW)], NOW, []);
+    await h.raw.capture([input(NOW + 1)], NOW + 1, []);
+    expect(h.state.overflowProbeArmed).toBeUndefined();
+    expect(h.raw.status()).toMatchObject({ missing: 0, overflowNow: 0, errors: { 'overflow:limit': { n: 1 } } });
+  });
+
   it('counts a moved receipt that cannot reconcile missing once', async () => {
     const h = await harness({ overflow: true });
     await makeSpool(h);
@@ -1258,8 +1268,10 @@ describe('raw collection through the bus Worker', () => {
     h.env.RAW_OVERFLOW = 'enabled'; h.restart();
     expect((await probe()).status).toBe(401);
     expect((await probe('synthetic-owner', 'https://jwchr.github.io')).status).toBe(403);
-    expect((await probe('synthetic-owner')).status).toBe(202);
-    expect((await probe('synthetic-owner')).status).toBe(409);
+    const armed = await probe('synthetic-owner'), busy = await probe('synthetic-owner');
+    expect([armed.status, busy.status]).toEqual([202, 409]);
+    // Empty replies carry no JSON content type.
+    expect([armed.headers.get('content-type'), busy.headers.get('content-type')]).toEqual([null, null]);
     h.restart();
     await h.poll();
     expect((await h.health()).rawArchive).toMatchObject({ overflowNow: 1, overflowSaved: 0, missing: 0, pending: 0,

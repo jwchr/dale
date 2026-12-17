@@ -74,6 +74,8 @@ async function run() {
     || Object.keys(config.vars ?? {}).some(name => !['HISTORY_COLLECTION', 'ARRIVAL_CONFIDENCE', 'LIVE_GATES', 'EARLIER_BUSES', 'TRANSIT_TROUBLE', ...RAW_SWITCHES].includes(name)) || !arrivalConfidenceOk(before.bindings)
     || ![undefined, 'public'].includes(config.vars?.EARLIER_BUSES) || !earlierBusesOk(before.bindings)
     || ![undefined, 'on'].includes(config.vars?.TRANSIT_TROUBLE) || !transitTroubleOk(before.bindings)
+    // A raw switch that is on in the live Worker must be named in the file, so a routine deploy never turns it off unseen (CodeRabbit, #473).
+    || RAW_SWITCHES.some(name => config.vars?.[name] === undefined && before.bindings.some(b => b.name === name && b.text === 'enabled'))
     || !rawSwitchesOk(before.bindings) || !RAW_SWITCHES.every(name => config.vars?.[name] === undefined || rawSwitchValueOk(name, config.vars[name]))
     || config.compatibility_date !== before.runtime.compatibility_date
     || !isDeepStrictEqual(config.compatibility_flags, ['nodejs_compat', 'enable_request_signal'])

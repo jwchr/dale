@@ -562,6 +562,8 @@ export class RawArchive {
             continue;
           }
           if (result) this.noteErrorKind('overflow:' + result, now);
+          // A failed probe disarms so it is not retried (and counted again) on every poll; the owner can arm it again (Neon, #473).
+          if (probe) { delete this.state.overflowProbeArmed; overflowChanged = true; }
           // Spilled only to keep arrival order behind a backlog: the queue has room, so saving out of order beats losing it.
           if (spill && (full || receiptFull)) {
             this.state.missing++;

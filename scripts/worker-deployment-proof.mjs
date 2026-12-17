@@ -2,7 +2,7 @@ import { readdirSync, readFileSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { readActiveWorkerIdentity, workerContentIdentity, workerProofError, workerContentComparison } from './worker-content-identity.mjs';
-// The uploaded Worker must carry exactly the reviewed raw switches. Overflow starts off (D107).
+// The uploaded Worker must carry exactly the reviewed raw switches. Overflow ships absent, which means off (D107).
 export const RAW_SWITCHES = ['RAW_ARCHIVE', 'RAW_OVERFLOW', 'RAIL_GTFSRT_RAW', 'RAILDATA_RAW', 'BUSDV_RAW', 'TRAFFIC_RAW', 'WEATHER_RAW'];
 export const rawSwitchValueOk = (name, value) => value === 'enabled' || (name === 'RAW_OVERFLOW' && value === 'off');
 export const rawSwitchesOk = (bindings, vars) => RAW_SWITCHES.every(name => {

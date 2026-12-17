@@ -1039,8 +1039,10 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
           const response = await env.FEED.get(env.FEED.idFromName('corridor-v1')).fetch(new Request(request.url, {
             method: 'POST', headers: { authorization: request.headers.get('authorization')! },
           }));
+          // The 202 and 409 replies have no body, so they get no content type (Neon, #473).
+          const type = response.headers.get('content-type');
           return new Response(response.body, { status: response.status, headers: {
-            ...privateOwnerHeaders, 'content-type': 'application/json',
+            ...privateOwnerHeaders, ...(type ? { 'content-type': type } : {}),
           } });
         } catch { return ownerRoutesError('archive-unavailable', 503); }
       }
