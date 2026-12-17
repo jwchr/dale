@@ -45,7 +45,16 @@ interface Storage extends Partial<HistoryStorage> {
   getAlarm?(): Promise<number | null>; setAlarm?(at: number): Promise<void>; deleteAlarm?(): Promise<void>;
 }
 interface State { storage: Storage; blockConcurrencyWhile<T>(fn: () => Promise<T>): Promise<T>; waitUntil?(work: Promise<unknown>): void }
-interface Env extends Credentials, RideEnv, RoutingEnv { LIVE_GATES?: string; RAW_ARCHIVE?: string; RAIL_GTFSRT_RAW?: string; RAILDATA_RAW?: string; BUSDV_RAW?: string; TRAFFIC_RAW?: string; WEATHER_RAW?: string; HISTORY_COLLECTION?: string; HISTORY_CADENCE_TEST_UNTIL?: string; ARRIVAL_BACKFILL?: string; ARRIVAL_CONFIDENCE?: string; EARLIER_BUSES?: string; TRANSIT_TROUBLE?: string; OWNER_HISTORY_SECRET?: string; HISTORY_ARCHIVE?: HistoryBucket; FEED: { idFromName(name: string): unknown; get(id: unknown): { fetch(request: Request): Promise<Response> } } }
+interface Env extends Credentials, RideEnv, RoutingEnv { LIVE_GATES?: string; RAW_ARCHIVE?: string; RAW_OVERFLOW?: string; RAIL_GTFSRT_RAW?: string; RAILDATA_RAW?: string; BUSDV_RAW?: string; TRAFFIC_RAW?: string; WEATHER_RAW?: string; HISTORY_COLLECTION?: string; HISTORY_CADENCE_TEST_UNTIL?: string; ARRIVAL_BACKFILL?: string; ARRIVAL_CONFIDENCE?: string; EARLIER_BUSES?: string; TRANSIT_TROUBLE?: string; OWNER_HISTORY_SECRET?: string; HISTORY_ARCHIVE?: HistoryBucket; FEED: { idFromName(name: string): unknown; get(id: unknown): { fetch(request: Request): Promise<Response> } } }
+const OWNER_OVERFLOW_PROBE_PATH = '/v1/owner/raw-overflow-probe';
+async function overflowProbeDenied(request: Request, env: Env) {
+  if (env.RAW_OVERFLOW !== 'enabled') return new Response(null, { status: 404, headers: privateOwnerHeaders });
+  const denied = await ownerAuthorization(request, env.OWNER_HISTORY_SECRET);
+  if (denied) return denied;
+  if (request.headers.has('origin')) return ownerRoutesError('Origin not allowed', 403);
+  if (request.method !== 'POST') return new Response(null, { status: 405, headers: { ...privateOwnerHeaders, allow: 'POST' } });
+  if (new URL(request.url).search) return ownerRoutesError('Invalid query', 400);
+}
 interface ConnectionFailures { authentication?: { code: string; at: number }; vehicles?: { code: string; at: number }; updates?: { code: string; at: number } }
 interface SavedFeed extends NormalizedFeed { fetchedAt?: number; retainUntil?: number }
 interface BusFeeds { vehicles: SavedFeed; updates: SavedFeed; ghostFixesOmitted?: true }
@@ -255,14 +264,16 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
             // no bus or rail original is saved. Turned off, it still drains: interrupted saves get their
             // manifests and open hourly ledgers close, without saving anything new.
             const rawState = this.saved.rawArchive;
-            const draining = !this.rawSaving && !!rawState && (rawState.pending.length > 0 || !!rawState.stuck?.length || Object.keys(rawState.ledgers).length > 0);
+            const held = this.archive && env.HISTORY_ARCHIVE
+              ? new RawHeldStore(ctx.storage as RawHeldStorage, (units, now) => this.journal!.reserveRawWrites(units, now)) : undefined;
+            const draining = held?.hasOverflowEntries() || (rawState && (rawState.pending.length || rawState.stuck?.length || Object.keys(rawState.ledgers).length));
             if (this.archive && env.HISTORY_ARCHIVE && (this.rawSaving || draining)) {
               this.saved.rawArchive ??= newRawArchiveState();
               this.rawArchive = new RawArchive(this.saved.rawArchive, this.archive, env.HISTORY_ARCHIVE,
                 () => ctx.storage.put('state-v1', this.saved), this.ghostBoard && {
                   save: (rows, now) => this.ghostBoard!.save(rows, now),
                   failed: receivedAt => { this.ghostBoard!.failed(receivedAt); },
-                }, new RawHeldStore(ctx.storage as RawHeldStorage, (units, now) => this.journal!.reserveRawWrites(units, now)));
+                }, held, env.RAW_OVERFLOW === 'enabled');
             }
             if (env.HISTORY_COLLECTION === 'enabled') {
               // A halfway bus positions alarm is not the history time, so a ride starting after a restart cannot
@@ -821,6 +832,16 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
     }
     async fetch(request: Request): Promise<Response> {
       const url = new URL(request.url);
+      if (url.pathname === OWNER_OVERFLOW_PROBE_PATH) {
+        const denied = await overflowProbeDenied(request, this.env);
+        if (denied) return denied;
+        await this.ready;
+        const { journal, rawArchive } = this;
+        if (!this.rawSaving || !rawArchive || !journal) return ownerRoutesError('archive-unavailable', 503);
+        const result = await rawArchive.armOverflowProbe(() => journal.reserveRawWrites(1, clock()));
+        if (result === 'unavailable') return ownerRoutesError('archive-budget', 503);
+        return new Response(null, { status: result === 'armed' ? 202 : 409, headers: privateOwnerHeaders });
+      }
       if (url.pathname === STATS_PATH) {
         if (request.method !== 'GET') return new Response(null, { status: 405, headers: { allow: 'GET' } });
         if (url.search) return new Response(null, { status: 400 });
@@ -1011,6 +1032,18 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
       const origin = request.headers.get('origin'), url = new URL(request.url);
       const headers = new Headers({ 'access-control-allow-origin': 'https://jwchr.github.io', 'vary': 'Origin', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
       const reply = (body: string | null, status = 200) => new Response(body, { status, headers });
+      if (url.pathname === OWNER_OVERFLOW_PROBE_PATH) {
+        const denied = await overflowProbeDenied(request, env);
+        if (denied) return denied;
+        try {
+          const response = await env.FEED.get(env.FEED.idFromName('corridor-v1')).fetch(new Request(request.url, {
+            method: 'POST', headers: { authorization: request.headers.get('authorization')! },
+          }));
+          return new Response(response.body, { status: response.status, headers: {
+            ...privateOwnerHeaders, 'content-type': 'application/json',
+          } });
+        } catch { return ownerRoutesError('archive-unavailable', 503); }
+      }
       if (url.pathname === OWNER_HISTORY_PATH || url.pathname === OWNER_ROUTES_PATH) {
         // Owner scripts only: no browser CORS grant, token URL, demand poll or public caching.
         const isRoutes = url.pathname === OWNER_ROUTES_PATH;

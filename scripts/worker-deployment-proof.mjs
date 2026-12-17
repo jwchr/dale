@@ -2,13 +2,13 @@ import { readdirSync, readFileSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { readActiveWorkerIdentity, workerContentIdentity, workerProofError, workerContentComparison } from './worker-content-identity.mjs';
-// Statewide raw saving switches (D78; Jeff, Nov 24, 2026: "turn it on"). Each is either absent or the plain variable 'enabled';
-// the uploaded Worker must carry exactly what worker/wrangler.jsonc declares, so a deploy can turn one on or off but never change it silently.
-export const RAW_SWITCHES = ['RAW_ARCHIVE', 'RAIL_GTFSRT_RAW', 'RAILDATA_RAW', 'BUSDV_RAW', 'TRAFFIC_RAW', 'WEATHER_RAW'];
+// The uploaded Worker must carry exactly the reviewed raw switches. Overflow starts off (D107).
+export const RAW_SWITCHES = ['RAW_ARCHIVE', 'RAW_OVERFLOW', 'RAIL_GTFSRT_RAW', 'RAILDATA_RAW', 'BUSDV_RAW', 'TRAFFIC_RAW', 'WEATHER_RAW'];
+export const rawSwitchValueOk = (name, value) => value === 'enabled' || (name === 'RAW_OVERFLOW' && value === 'off');
 export const rawSwitchesOk = (bindings, vars) => RAW_SWITCHES.every(name => {
   const found = bindings.filter(b => b.name === name);
-  if (vars === undefined) return found.every(b => b.type === 'plain_text' && b.text === 'enabled') && found.length <= 1;
-  return vars[name] === undefined ? found.length === 0 : vars[name] === 'enabled' && found.length === 1 && found[0].type === 'plain_text' && found[0].text === 'enabled';
+  if (vars === undefined) return found.every(b => b.type === 'plain_text' && rawSwitchValueOk(name, b.text)) && found.length <= 1;
+  return vars[name] === undefined ? found.length === 0 : rawSwitchValueOk(name, vars[name]) && found.length === 1 && found[0].type === 'plain_text' && found[0].text === vars[name];
 });
 // LIVE_GATES is a plain variable, 'off' or 'enabled' (Jeff, Nov 26, 2026: "let's get the gate data into the app asap").
 // With `expected`, the binding must be exactly that reviewed config value.

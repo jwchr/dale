@@ -11,7 +11,7 @@ import { RawArchive, PENDING_PER_FEED, RECOVER_PER_POLL, RECOVER_WAIT_MAX_MS, RE
 import { DURABLE_HELD_MAX_BYTES, HELD_CHUNK_BYTES, RawHeldStore, type RawHeldStorage } from '../../worker/raw-held';
 import { DATABASE_HEADROOM_BYTES } from '../../worker/arrival-confidence';
 import { REGION_COUNTIES } from '../../worker/region-raw';
-import { createFeedClass } from '../../worker/service';
+import { createFeedClass, createRouter } from '../../worker/service';
 import * as dataChecks from '../../worker/data-checks';
 import { VEHICLE_MODES } from '../../worker/busdv-archive';
 import { ALERTS, ROTATION, ROTATION_PER_MINUTE } from '../../worker/weather-archive';
@@ -37,7 +37,7 @@ function sqlite() {
   };
   return { db, storage };
 }
-async function harness() {
+async function harness({ overflow = false, boardFailed }: { overflow?: boolean; boardFailed?: (at: number) => void } = {}) {
   const { db, storage } = sqlite();
   const journal = new HistoryJournal(storage, ds, await historyContextKey(ds)); journal.setEnabled(true, NOW);
   const objects = new Map<string, Uint8Array<ArrayBuffer>>(), calls: string[] = [];
@@ -65,14 +65,15 @@ async function harness() {
   const archive = new HistoryArchive(storage, journal, bucket);
   let state = newRawArchiveState(), saved = structuredClone(state), checkpoints = 0, failCheckpoint = false, onCheckpoint: (() => void) | undefined;
   const make = () => new RawArchive(state, archive, bucket, async () => { checkpoints++; onCheckpoint?.(); if (failCheckpoint) { failCheckpoint = false; throw new Error('synthetic checkpoint failure'); } saved = structuredClone(state); },
-    undefined, new RawHeldStore(storage, (units, now) => journal.reserveRawWrites(units, now)));
+    boardFailed && { save: () => true, failed: boardFailed },
+    new RawHeldStore(storage, (units, now) => journal.reserveRawWrites(units, now)), overflow);
   let raw = make();
   return { db, storage, journal, archive, objects, calls, bucket,
     get raw() { return raw; }, get state() { return state; }, get checkpoints() { return checkpoints; },
     failNextCheckpoint: () => { failCheckpoint = true; },
     onCheckpoint: (hook?: () => void) => { onCheckpoint = hook; },
     finish: () => { saved = structuredClone(state); },
-    restart: () => { state = structuredClone(saved); raw = make(); },
+    restart: (enabled = overflow) => { overflow = enabled; state = structuredClone(saved); raw = make(); },
     fail: (value: string) => { fail = value; }, failOnce: (value: string) => { failOnce = value; }, ambiguous: (times = 2) => { ambiguous = times; } };
 }
 
@@ -182,6 +183,351 @@ describe('raw archive durability', () => {
     expect(rows(h.db)).toHaveLength(32);
   });
 
+});
+describe('raw overflow hold', () => {
+  type Receipt = RawArchiveState['pending'][number];
+  const minute = 60_000;
+  const nextHour = (Math.floor(NOW / 3_600_000) + 1) * 3_600_000;
+  const feeds = ['getVehiclePositions', 'getTripUpdates', 'getAlerts', 'rail-getVehiclePositions',
+    'rail-getTripUpdates', 'rail-getAlerts', 'raildata-poll', 'busdv-poll', 'traffic-poll'] as const;
+  const entries = (db: DatabaseSync) => db.prepare('SELECT key, feed, received_at, manifest FROM dale_raw_overflow ORDER BY feed, received_at').all();
+  const receipt = (index: number, feed: RawResponse['feed'] = feeds[0], label?: string): Receipt => ({
+    key: 'synthetic-pending-' + feed + '-' + index,
+    manifest: { v: 1, feed, receivedAt: NOW - 2 * minute - index, count: 1, rawBytes: 0, gzipBytes: 0,
+      sha256: '0'.repeat(64), gzipSHA256: '0'.repeat(64), identical: 0, upstreamHeaderTimestamp: null, label },
+  });
+  const fill = (h: Awaited<ReturnType<typeof harness>>, count = PENDING_PER_FEED, feed = feeds[0] as RawResponse['feed'], label?: string) => {
+    h.state.pending.push(...Array.from({ length: count }, (_, i) => receipt(i, feed, label)));
+  };
+  const outage = (h: Awaited<ReturnType<typeof harness>>) => {
+    const get = h.bucket.get.bind(h.bucket);
+    return vi.spyOn(h.bucket, 'get').mockImplementation(key => {
+      if (key.startsWith('synthetic-pending-')) return Promise.reject(new Error('synthetic outage'));
+      return get(key);
+    });
+  };
+  const makeSpool = async (h: Awaited<ReturnType<typeof harness>>, responses = [input()]) => {
+    const down = outage(h);
+    for (const feed of new Set(responses.map(r => r.feed))) fill(h, PENDING_PER_FEED, feed);
+    await h.raw.capture(responses, NOW, []);
+    down.mockRestore();
+    h.state.pending = [];
+    h.finish();
+    h.restart();
+  };
+
+  it('saves the 33rd answer in SQLite and acknowledges it once', async () => {
+    const h = await harness({ overflow: true }), onAccepted = vi.fn();
+    h.fail('.pb.gz');
+    await h.raw.capture(Array.from({ length: 32 }, (_, i) => input(NOW - 32 + i)), NOW - 1, []);
+    const answer = new Uint8Array(binaryFeed([]));
+    await h.raw.capture([{ ...input(NOW, answer), onAccepted }], NOW, []);
+    expect(h.raw.status()).toMatchObject({ pending: 32, heldNow: 33, missing: 0, overflowNow: 1, overflowSaved: 0 });
+    expect(onAccepted).toHaveBeenCalledTimes(1);
+    expect(h.state.last.getVehiclePositions).toBe(sha(answer));
+    expect(h.state.records?.getVehiclePositions).toMatchObject({ records: 0 });
+  });
+
+  it.each(['256 receipts', '192 KiB'])('spools when pending already fills %s', async cap => {
+    const h = await harness({ overflow: true });
+    if (cap === '256 receipts') for (const feed of feeds) fill(h, feed === feeds[8] ? 8 : 31, feed);
+    else fill(h, 20, feeds[0], 'x'.repeat(10_000));
+    outage(h);
+    await h.raw.capture([{ ...input(), feed: feeds[8] }], NOW, []);
+    expect(h.raw.status()).toMatchObject({ missing: 0, overflowNow: 1 });
+  });
+
+  it('drains more than eight from held bytes in feed order with verified manifests and one ledger count each', async () => {
+    const h = await harness({ overflow: true });
+    h.fail('.pb.gz');
+    const responses = Array.from({ length: 44 }, (_, i) => input(NOW + i));
+    await h.raw.capture(responses, NOW + 44, []);
+    expect(h.raw.status()).toMatchObject({ overflowNow: 12, pending: 32 });
+    const keys = entries(h.db).map(row => String(row.key));
+    h.finish(); h.restart(); h.fail(''); h.calls.length = 0;
+    for (let i = 1; i <= 7; i++) await h.raw.capture([], NOW + i * minute, []);
+    expect(h.calls.filter(call => keys.includes(call.slice(4)) && call.startsWith('put:'))).toEqual(keys.map(key => 'put:' + key));
+    for (const key of keys) {
+      const gzip = h.objects.get(key)!;
+      const manifest = JSON.parse(Buffer.from(h.objects.get(key + '.manifest.json')!).toString());
+      expect(sha(gzip)).toBe(manifest.gzipSHA256);
+      expect(sha(gunzipSync(gzip))).toBe(manifest.sha256);
+      expect(h.calls).toContain('get:' + key + '.manifest.json');
+    }
+    expect(h.raw.status()).toMatchObject({ pending: 0, overflowNow: 0, overflowSaved: 12, heldNow: 0, heldSaved: 44, missing: 0 });
+    expect(h.raw.status().hoursUTC[0]?.feeds.getVehiclePositions?.count).toBe(44);
+  });
+
+  it('makes no overflow moves during backoff', async () => {
+    const h = await harness({ overflow: true });
+    fill(h); const down = outage(h);
+    await h.raw.capture([input()], NOW, []);
+    down.mockRestore(); h.state.pending = [];
+    await h.raw.capture([], NOW + 1, []);
+    expect(h.raw.status()).toMatchObject({ pending: 0, overflowNow: 1, overflowSaved: 0 });
+  });
+
+  it.each(['256 receipts', '192 KiB'])('stops moving at the %s checkpoint limit', async cap => {
+    const h = await harness({ overflow: true });
+    await makeSpool(h, Array.from({ length: 12 }, (_, i) => ({ ...input(NOW + i), feed: feeds[8] })));
+    if (cap === '256 receipts') for (const feed of feeds.slice(0, 8)) fill(h, 32, feed);
+    else {
+      fill(h, 8);
+      fill(h, 19, feeds[1], 'x'.repeat(9_000));
+      const size = (p: Receipt) => Buffer.byteLength(JSON.stringify(p)) + 1;
+      const used = h.state.pending.slice(8).reduce((total, p) => total + size(p), 0);
+      fill(h, 1, feeds[2], 'x'.repeat(192 * 1024 - used - size(receipt(0, feeds[2], '')) - 1_200));
+    }
+    await h.raw.capture([], NOW + minute, []);
+    const moved = h.state.pending.filter(p => p.manifest.feed === feeds[8]).length;
+    expect(moved).toBeGreaterThan(0);
+    expect(moved).toBeLessThan(12);
+    expect(h.state.pending).toHaveLength(cap === '256 receipts' ? 256 : 20 + moved);
+    expect(Buffer.byteLength(JSON.stringify(h.state.pending))).toBeLessThanOrEqual(192 * 1024);
+    expect(h.raw.status()).toMatchObject({ overflowNow: 12 - moved, overflowSaved: moved });
+  });
+
+  it('moves another feed when the first overflow feed still has 32 pending', async () => {
+    const h = await harness({ overflow: true });
+    await makeSpool(h, [input(), { ...input(), feed: feeds[1] }]);
+    fill(h, 8, feeds[2]); fill(h);
+    await h.raw.capture([], NOW + minute, []);
+    expect(h.state.pending.at(-1)?.manifest.feed).toBe(feeds[1]);
+    expect(entries(h.db).map(row => row.feed)).toEqual([feeds[0]]);
+  });
+
+  it('keeps older overflow receipts ahead of newer answers from the same feed', async () => {
+    const h = await harness({ overflow: true });
+    await makeSpool(h, [input(NOW - 2), input(NOW - 1)]);
+    await h.raw.capture([input(NOW + 1)], NOW + 1, []);
+    expect(h.state.pending.map(p => p.manifest.receivedAt)).toEqual([NOW - 2, NOW - 1]);
+    expect(entries(h.db).map(row => row.received_at)).toEqual([NOW + 1]);
+  });
+
+  it('queues an answer out of order instead of losing it when the overflow refuses a backlog-only spill', async () => {
+    const h = await harness({ overflow: true });
+    await makeSpool(h, [input(NOW - 2)]);
+    vi.spyOn(h.storage.sql, 'databaseSize', 'get').mockReturnValue(DATABASE_HEADROOM_BYTES + 1);
+    const accepted = vi.fn();
+    await h.raw.capture([{ ...input(NOW + 1), onAccepted: accepted }], NOW + 1, []);
+    expect(accepted).toHaveBeenCalledTimes(1);
+    expect(h.raw.status()).toMatchObject({ missing: 0, errors: { 'overflow:limit': { n: 1 } } });
+    expect(entries(h.db).map(row => row.received_at)).not.toContain(NOW + 1);
+  });
+
+  it('counts a moved receipt that cannot reconcile missing once', async () => {
+    const h = await harness({ overflow: true });
+    await makeSpool(h);
+    await h.raw.capture([], NOW + minute, []);
+    const key = h.state.pending[0]!.key;
+    h.db.prepare('DELETE FROM dale_raw_held WHERE key=?').run(key);
+    await h.raw.capture([], NOW + 2 * minute, []);
+    h.restart(); await h.raw.capture([], NOW + 3 * minute, []);
+    expect(h.raw.status()).toMatchObject({ pending: 0, overflowNow: 0, overflowSaved: 1, heldSaved: 0, missing: 1 });
+  });
+
+  it('restarts after R2 fails partway through a drain without counting an answer twice', async () => {
+    const h = await harness({ overflow: true });
+    await makeSpool(h, [input(), input(NOW + 1), input(NOW + 2)]);
+    const [first, second] = entries(h.db).map(row => String(row.key));
+    await h.raw.capture([], NOW + minute, []);
+    h.fail(second!);
+    await h.raw.capture([], NOW + 2 * minute, []);
+    expect(h.objects.has(first! + '.manifest.json')).toBe(true);
+    expect(h.objects.has(second!)).toBe(false);
+    h.restart(); h.fail('');
+    await h.raw.capture([], NOW + 3 * minute, []);
+    expect(h.raw.status()).toMatchObject({ pending: 0, overflowNow: 0, overflowSaved: 3, heldNow: 0, missing: 0 });
+    expect(h.raw.status().hoursUTC[0]?.feeds.getVehiclePositions?.count).toBe(3);
+  });
+
+  it.each([false, true])('cleans a checkpointed leftover before acknowledging it, with cleanup refused initially: %s', async refused => {
+    const h = await harness({ overflow: true });
+    await makeSpool(h);
+    const key = String(entries(h.db)[0]!.key);
+    const exec = h.storage.sql.exec.bind(h.storage.sql);
+    const crash = vi.spyOn(h.storage.sql, 'exec').mockImplementation((query, ...bindings) => {
+      if (query.startsWith('DELETE FROM dale_raw_overflow')) throw new Error('synthetic crash before delete');
+      return exec(query, ...bindings);
+    });
+    await h.raw.capture([], NOW + minute, []).catch(() => undefined);
+    expect(entries(h.db)).toHaveLength(1);
+    crash.mockRestore(); h.restart();
+    expect(h.state.pending.map(p => p.key)).toEqual([key]);
+    const reserve = vi.spyOn(h.journal, 'reserveRawWrites');
+    if (refused) reserve.mockReturnValue(false);
+    h.calls.length = 0;
+    await h.raw.capture([], NOW + 2 * minute, []);
+    if (refused) {
+      expect(h.calls).not.toContain('get:' + key);
+      expect(h.raw.status()).toMatchObject({ pending: 1, overflowNow: 1, overflowSaved: 1 });
+      reserve.mockRestore();
+      await h.raw.capture([], NOW + 3 * minute, []);
+    }
+    h.restart(); await h.raw.capture([], NOW + 4 * minute, []);
+    expect(h.calls.filter(call => call === 'put:' + key + '.manifest.json')).toHaveLength(1);
+    expect(h.raw.status()).toMatchObject({ pending: 0, overflowNow: 0, overflowSaved: 1, missing: 0 });
+    expect(h.raw.status().hoursUTC[0]?.feeds.getVehiclePositions?.count).toBe(1);
+  });
+
+  it('keeps the spool and R2 credit when the move checkpoint fails', async () => {
+    const h = await harness({ overflow: true });
+    await makeSpool(h);
+    const rows = entries(h.db), before = h.state.credit.bytes;
+    const reserve = vi.spyOn(h.archive, 'reserveRaw');
+    h.failNextCheckpoint();
+    await expect(h.raw.capture([], NOW + minute, [])).rejects.toThrow('synthetic checkpoint failure');
+    const bought = reserve.mock.calls.reduce((sum, call) => sum + call[0], 0);
+    expect(h.state.credit.bytes).toBe(before + bought);
+    expect(entries(h.db)).toEqual(rows);
+    expect(h.raw.status()).toMatchObject({ pending: 0, overflowNow: 1, overflowSaved: 0, heldNow: 1 });
+    await h.raw.capture([], NOW + 2 * minute, []);
+    await h.raw.capture([], NOW + 3 * minute, []);
+    expect(h.raw.status()).toMatchObject({ pending: 0, overflowNow: 0, overflowSaved: 1, heldNow: 0, missing: 0 });
+  });
+
+  it('finds the overflow after restart and charges bytes only on the move', async () => {
+    const h = await harness({ overflow: true });
+    await makeSpool(h);
+    const before = { ...h.state.credit };
+    const reserve = vi.spyOn(h.archive, 'reserveRaw');
+    const gzipBytes = JSON.parse(String(entries(h.db)[0]!.manifest)).gzipBytes as number;
+    await h.raw.capture([], NOW + minute, []);
+    const bought = reserve.mock.calls.reduce((sum, call) => sum + call[0], 0);
+    expect(before.bytes + bought - h.state.credit.bytes).toBe(gzipBytes + 4096);
+    expect([h.state.credit.a, h.state.credit.b]).toEqual([before.a, before.b]);
+    await h.raw.capture([], NOW + 2 * minute, []);
+    expect(h.raw.status()).toMatchObject({ overflowNow: 0, overflowSaved: 1, pending: 0, heldSaved: 1 });
+  });
+
+  it('checkpoints moves when every new answer of the poll goes into overflow', async () => {
+    const h = await harness({ overflow: true });
+    await makeSpool(h, [input(), { ...input(), feed: feeds[1] }]);
+    await h.raw.capture([input(NOW + 1), { ...input(NOW + 1), feed: feeds[1] }], NOW + 1, []);
+    h.restart();
+    expect(h.state.pending.map(p => p.manifest.receivedAt)).toEqual([NOW, NOW]);
+    expect(h.raw.status()).toMatchObject({ overflowNow: 2, overflowSaved: 2, missing: 0 });
+  });
+
+  it('checkpoints the latest overflowed hash, time and record counts during the outage', async () => {
+    const h = await harness({ overflow: true });
+    fill(h); outage(h);
+    await h.raw.capture([input()], NOW, []);
+    h.restart();
+    expect(h.state.last.getVehiclePositions).toBe(sha(original()));
+    expect(h.state.lastAt.getVehiclePositions).toBe(NOW);
+    expect(h.raw.status().records.getVehiclePositions).toEqual({ at: NOW, records: 1 });
+    // Simulate an already drained row to exercise the checkpointed same-answer check.
+    h.db.exec('DELETE FROM dale_raw_overflow');
+    const onAccepted = vi.fn();
+    await h.raw.capture([{ ...input(), onAccepted }], NOW + 1, []);
+    expect(onAccepted).toHaveBeenCalledTimes(1);
+    expect(entries(h.db)).toHaveLength(0);
+  });
+
+  it('leaves an answer that first spills this poll in overflow even if R2 recovers', async () => {
+    const h = await harness({ overflow: true }); fill(h);
+    await h.raw.capture([input()], NOW, []);
+    expect(entries(h.db)).toHaveLength(1);
+    expect(h.state.pending.some(p => p.manifest.receivedAt === NOW)).toBe(false);
+    expect(h.raw.status()).toMatchObject({ overflowSaved: 0, overflowNow: 1 });
+  });
+
+  it('keeps both streams in a mixed checkpoint and compares the second overflow answer with the first', async () => {
+    const h = await harness({ overflow: true }); fill(h); outage(h);
+    const accepted = vi.fn();
+    await h.raw.capture([input(), { ...input(), feed: feeds[1] }, { ...input(NOW + 1), onAccepted: accepted }], NOW + 1, []);
+    h.restart();
+    expect(h.state.last.getVehiclePositions).toBe(sha(original()));
+    expect(h.state.last.getTripUpdates).toBe(sha(original()));
+    expect(h.state.lastAt).toMatchObject({ getVehiclePositions: NOW + 1, getTripUpdates: NOW });
+    expect(h.raw.status().records).toMatchObject({ getVehiclePositions: { at: NOW + 1, records: 1 }, getTripUpdates: { at: NOW, records: 1 } });
+    expect(entries(h.db).map(row => JSON.parse(String(row.manifest)).identical)).toEqual([0, 1]);
+    expect(accepted).toHaveBeenCalledTimes(1);
+  });
+
+  it('acknowledges a redelivered overflow answer without writing it again', async () => {
+    const h = await harness({ overflow: true }); fill(h); outage(h);
+    await h.raw.capture([input()], NOW, []);
+    const rows = entries(h.db);
+    const accepted = vi.fn();
+    await h.raw.capture([{ ...input(NOW, new Uint8Array(binaryFeed([]))), onAccepted: accepted }], NOW + 1, []);
+    expect(accepted).toHaveBeenCalledTimes(1);
+    expect(entries(h.db)).toEqual(rows);
+    expect(h.raw.status()).toMatchObject({ missing: 0, overflowNow: 1 });
+  });
+
+  it.each(['cap including manifest', 'write share', 'headroom', 'headroom at commit'])('refuses %s with no half-written answer', async failure => {
+    const h = await harness({ overflow: true }); fill(h); outage(h);
+    if (failure === 'cap including manifest') {
+      await h.raw.capture([input()], NOW, []);
+      const { gzipBytes } = JSON.parse(String(entries(h.db)[0]!.manifest));
+      const exec = h.storage.sql.exec.bind(h.storage.sql);
+      vi.spyOn(h.storage.sql, 'exec').mockImplementation((query, ...bindings) => query.includes('SUM(length(gzip))')
+        ? { toArray: () => [{ bytes: DURABLE_HELD_MAX_BYTES - gzipBytes - 1 }] } : exec(query, ...bindings));
+    } else if (failure === 'write share') vi.spyOn(h.journal, 'reserveRawWrites').mockReturnValue(false);
+    else {
+      const size = vi.spyOn(h.storage.sql, 'databaseSize', 'get').mockReturnValue(DATABASE_HEADROOM_BYTES + 1);
+      if (failure === 'headroom at commit') size.mockReturnValueOnce(0);
+    }
+    const accepted = vi.fn(), kept = failure === 'cap including manifest' ? 1 : 0;
+    h.state.errors = Object.fromEntries(Array.from({ length: 40 }, (_, i) =>
+      ['synthetic:' + i, { n: 1, first: new Date(NOW).toISOString(), last: new Date(NOW).toISOString() }]));
+    await h.raw.capture([{ ...input(NOW + 1), onAccepted: accepted }], NOW + 1, []);
+    expect(accepted).not.toHaveBeenCalled();
+    expect(h.raw.status()).toMatchObject({ missing: 1, heldNow: kept, overflowNow: kept,
+      errors: { [failure === 'write share' ? 'overflow:budget' : 'overflow:limit']: { n: 1 } } });
+    if (kept) expect(entries(h.db)).toHaveLength(1);
+    else expect(h.db.prepare("SELECT name FROM sqlite_master WHERE name IN ('dale_raw_held','dale_raw_overflow')").all()).toEqual([]);
+  });
+
+  it('holds the UTC hour ledger open until its overflow answer is recovered', async () => {
+    const h = await harness({ overflow: true });
+    const at = nextHour - 1;
+    await makeSpool(h, [input(at)]);
+    h.raw.recordFailure(feeds[0], 'timed-out', at);
+    const ledgerKey = 'raw/v1/' + new Date(at).toISOString().slice(0, 10) + '/ledgers/' + new Date(at).toISOString().slice(11, 13) + '.json';
+    await h.raw.capture([], nextHour, []);
+    expect(h.objects.has(ledgerKey)).toBe(false);
+    await h.raw.capture([], nextHour + minute, []);
+    const ledger = JSON.parse(Buffer.from(h.objects.get(ledgerKey)!).toString());
+    expect(ledger.feeds.getVehiclePositions.count).toBe(1);
+    expect(ledger.events.getVehiclePositions['timed-out']).toBe(1);
+  });
+
+  it('refuses a secret before saving an answer that would overflow', async () => {
+    const h = await harness({ overflow: true }); fill(h); outage(h);
+    const secret = 'synthetic-do-not-save';
+    await h.raw.capture([input(NOW, new TextEncoder().encode(secret))], NOW, [secret]);
+    expect(h.raw.status()).toMatchObject({ blockedSecrets: 1, heldNow: 0, overflowNow: 0, missing: 0 });
+    expect(h.objects.size).toBe(0);
+  });
+
+  it('keeps the old drop and counter behavior with overflow disabled', async () => {
+    const h = await harness(); fill(h); outage(h);
+    await h.raw.capture([input()], NOW, []);
+    expect(h.raw.status()).toMatchObject({ pending: 32, heldNow: 0, missing: 1, blockedSecrets: 0 });
+    expect(h.state.last.getVehiclePositions).toBeUndefined();
+    expect(h.db.prepare("SELECT name FROM sqlite_master WHERE name='dale_raw_overflow'").get()).toBeUndefined();
+  });
+
+  it('drains the existing spool after the overflow setting is turned off', async () => {
+    const h = await harness({ overflow: true });
+    await makeSpool(h); h.restart(false);
+    await h.raw.capture([], NOW + minute, []);
+    await h.raw.capture([], NOW + 2 * minute, []);
+    expect(h.raw.status()).toMatchObject({ overflowSaved: 1, heldSaved: 1, overflowNow: 0, pending: 0, missing: 0 });
+  });
+
+  it('marks the board interval partial when a board answer goes to overflow', async () => {
+    const boardFailed = vi.fn(), h = await harness({ overflow: true, boardFailed });
+    fill(h, 32, 'busdv-poll'); outage(h);
+    await h.raw.capture([{ ...input(), feed: 'busdv-poll', boardSightings: [
+      { stop: 'synthetic-stop', route: '165', direction: 0, scheduledAt: NOW, bus: 'synthetic-bus', seenAt: NOW },
+    ] }], NOW, []);
+    expect(boardFailed).toHaveBeenCalledExactlyOnceWith(NOW);
+    expect(h.raw.status()).toMatchObject({ overflowNow: 1, missing: 0 });
+  });
 });
 describe('private as-received raw archives', () => {
   it('preserves the original bytes, both hashes and header time, with no normalization or filtering', async () => {
@@ -875,7 +1221,7 @@ describe('raw collection through the bus Worker', () => {
       storage, blockConcurrencyWhile: async <T,>(fn: () => Promise<T>) => fn(),
       waitUntil: (work: Promise<unknown>) => { demandWork = work; },
     };
-    const env = { NJT_API_USERNAME: 'synthetic-user', NJT_API_PASSWORD: 'synthetic-password', HISTORY_COLLECTION: enabled ? 'enabled' : 'disabled', HISTORY_ARCHIVE: h.bucket, RAW_ARCHIVE: rawEnabled ? 'enabled' : undefined, RAIL_GTFSRT_RAW: railEnabled ? 'enabled' : undefined, RAILDATA_RAW: railData ? 'enabled' : undefined, BUSDV_RAW: busDv ? 'enabled' : undefined, TRAFFIC_RAW: traffic ? 'enabled' : undefined, WEATHER_RAW: weather ? 'enabled' : undefined,
+    const env = { NJT_API_USERNAME: 'synthetic-user', NJT_API_PASSWORD: 'synthetic-password', HISTORY_COLLECTION: enabled ? 'enabled' : 'disabled', HISTORY_ARCHIVE: h.bucket, RAW_ARCHIVE: rawEnabled ? 'enabled' : undefined, RAW_OVERFLOW: undefined as string | undefined, OWNER_HISTORY_SECRET: undefined as string | undefined, RAIL_GTFSRT_RAW: railEnabled ? 'enabled' : undefined, RAILDATA_RAW: railData ? 'enabled' : undefined, BUSDV_RAW: busDv ? 'enabled' : undefined, TRAFFIC_RAW: traffic ? 'enabled' : undefined, WEATHER_RAW: weather ? 'enabled' : undefined,
       FEED: { idFromName: () => 'one', get: () => object } };
     let object = new Feed(ctx, env);
     const read = (path: string) => object.fetch(new Request('https://test' + path));
@@ -890,6 +1236,38 @@ describe('raw collection through the bus Worker', () => {
 
   const readLive = '/v1/live?trip=T1&date=20261104';
   const nextTurn = () => new Promise<undefined>(resolve => setImmediate(() => resolve(undefined)));
+
+  it('arms one owner-only overflow probe and archives the other answers on schedule', async () => {
+    const h = await service(true, false, true, null), router = createRouter(ds);
+    const probe = (token?: string, origin?: string) => router.fetch(new Request('https://test/v1/owner/raw-overflow-probe', {
+      method: 'POST', headers: { ...(token ? { authorization: 'Bearer ' + token } : {}), ...(origin ? { origin } : {}) },
+    }), h.env);
+    h.env.OWNER_HISTORY_SECRET = 'synthetic-owner';
+    expect((await probe(h.env.OWNER_HISTORY_SECRET)).status).toBe(404);
+    h.env.RAW_OVERFLOW = 'enabled'; h.restart();
+    expect((await probe()).status).toBe(401);
+    expect((await probe('synthetic-owner', 'https://jwchr.github.io')).status).toBe(403);
+    expect((await probe('synthetic-owner')).status).toBe(202);
+    expect((await probe('synthetic-owner')).status).toBe(409);
+    h.restart();
+    await h.poll();
+    expect((await h.health()).rawArchive).toMatchObject({ overflowNow: 1, overflowSaved: 0, missing: 0, pending: 0,
+      records: { getVehiclePositions: { at: NOW, records: 1 }, getTripUpdates: { at: NOW, records: 1 } } });
+    const row = h.db.prepare('SELECT key FROM dale_raw_overflow').get()!;
+    const key = String(row.key);
+    expect(h.objects.has(key)).toBe(false);
+    expect([...h.objects.keys()].some(k => k.includes('/getTripUpdates/'))).toBe(true);
+    // SQLite saved the probe, but the checkpoint still says it was armed.
+    (h.saved.get('state-v1') as { rawArchive: RawArchiveState }).rawArchive.overflowProbeArmed = true;
+    h.restart(); h.time(NOW + 30_000); await h.poll();
+    expect((await h.health()).rawArchive).toMatchObject({ overflowNow: 0, overflowSaved: 1, missing: 0 });
+    expect([...h.objects.keys()].some(k => k.includes('/getVehiclePositions/' + (NOW + 30_000)))).toBe(true);
+    h.time(NOW + 60_000); await h.poll();
+    const receipt = JSON.parse(Buffer.from(h.objects.get(key + '.manifest.json')!).toString());
+    expect(sha(h.objects.get(key)!)).toBe(receipt.gzipSHA256);
+    expect(sha(gunzipSync(h.objects.get(key)!))).toBe(receipt.sha256);
+    expect((await h.health()).rawArchive).toMatchObject({ overflowNow: 0, overflowSaved: 1, heldSaved: 1, missing: 0 });
+  });
 
   it.each([
     'bus success', 'vehicle fetch failure', 'authentication failure',
