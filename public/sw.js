@@ -47,6 +47,9 @@ self.addEventListener('fetch', (e) => {
   const req = e.request;
   const url = new URL(req.url);
   if (req.method !== 'GET' || url.origin !== self.location.origin) return;
+  // A page fetched by the app itself (the update check compares it) goes straight to the network and is never
+  // saved: saving it under the page's address without its files is how a deploy left a blank app offline.
+  if (req.mode !== 'navigate' && /(\/|\.html)$/.test(url.pathname)) return;
   const { response, done } = url.pathname.endsWith('.pmtiles') ? rangeSaved(req, url)
     : isMap(url) ? savedFirst(req, MAP_CACHE)
     : /\/assets\//.test(url.pathname) ? savedFirst(req, CACHE)
@@ -142,7 +145,7 @@ async function carryOver(old) {
     const from = await caches.open(name);
     for (const key of await from.keys()) {
       const url = typeof key === 'string' ? key : key.url;
-      if (!wanted.has(url) || await cache.match(url)) continue;
+      if (!wanted.has(url) || await cache.match(url, { ignoreVary: true })) continue;
       const hit = await from.match(key);
       if (hit) await cache.put(url, hit);
     }
@@ -229,7 +232,10 @@ function pageFirst(req, url) {
     const copy = res.clone();
     const cache = await caches.open(CACHE);
     const missing = [];
-    for (const u of assetsOf(await res.clone().text(), req.url)) if (!(await cache.match(u))) missing.push(u);
+    const assets = assetsOf(await res.clone().text(), req.url);
+    // A page naming none of the app's files is not Dale (a Wi-Fi sign-in page, say): never save it over Dale.
+    if (!assets.length) throw new Error('Page names no app files');
+    for (const u of assets) if (!(await cache.match(u, { ignoreVary: true }))) missing.push(u);
     await Promise.all(missing.map((u) => saveFile(cache, u)));
     await save(cache, key, copy);
     return res;
@@ -275,7 +281,7 @@ function networkFirst(req, url) {
     }
     // 404 passes through (the app treats a missing dataset as "no data published"); server errors fall back.
     if (first instanceof Response && first.status < 500) return first;
-    const hit = await caches.match(key, { cacheName: CACHE });
+    const hit = await caches.match(key, { cacheName: CACHE, ignoreVary: true });
     if (hit) return markSaved(hit);
     return first instanceof Response ? first : net.response;
   })();

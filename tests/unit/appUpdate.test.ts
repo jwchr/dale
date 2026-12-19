@@ -169,6 +169,38 @@ describe('app update watcher', () => {
     expect(reloads).toBe(1);
   });
 
+  it('does not reload for a new schedule when the rider started following a bus while the page was compared', async () => {
+    const hold = await start();
+    let answer!: (changed: boolean) => void;
+    pageCheck = () => new Promise((resolve) => { answer = resolve; });
+    await tick(61_000);
+    mod.reloadWhenSafe();
+    await fire('controller'); // a build another tab brought in: compare at the next safe moment
+    await tick(61_000);
+    const release = hold();
+    answer(false); await flush(); // this page already runs that build, but a bus is now followed
+    expect(reloads).toBe(0);
+    release();
+    pageCheck = undefined; pageChanged = false;
+    await tick(61_000);
+    expect(reloads).toBe(1);
+  });
+
+  it('a later takeover from another tab is not rushed by an earlier request of this page', async () => {
+    waiting = true; pageChanged = false;
+    await start();
+    expect(posted).toEqual([{ type: 'dale-activate' }]);
+    waiting = false; // the worker it asked for took over
+    await fire('controller'); // this page runs that build already
+    expect(reloads).toBe(0);
+    pageChanged = true;
+    await fire('input'); // the rider is using the app
+    await fire('controller'); // days later another tab brought in a newer build
+    expect(reloads).toBe(0);
+    await tick(61_000);
+    expect(reloads).toBe(1);
+  });
+
   it('looks for a new build when the app is seen again, at most every ten minutes', async () => {
     await start();
     visible = false; await fire('visibility');

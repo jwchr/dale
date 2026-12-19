@@ -98,12 +98,11 @@ export function watchForUpdates(reg?: { readonly waiting: { postMessage(message:
       if (!(await env.free())) return;
       if (stale) {
         const touched = inputs;
-        if (await env.pageChanged()) {
-          // The comparison can take seconds. A rider who touched the app or began following a bus meanwhile
-          // is no longer at a safe moment: stay stale and try again at the next one (Codex, #481).
-          if (inputs !== touched || !(await env.free())) return;
-          reloaded = true; env.reload(); return;
-        }
+        const changed = await env.pageChanged();
+        // The comparison can take seconds. A rider who touched the app or began following a bus meanwhile
+        // is no longer at a safe moment, whatever it found: stay stale and try again at the next one (#481).
+        if (inputs !== touched || !(await env.free())) return;
+        if (changed) { reloaded = true; env.reload(); return; }
         stale = false;
       }
       if (reloadWanted) { reloaded = true; env.reload(); return; }
@@ -131,7 +130,10 @@ export function watchForUpdates(reg?: { readonly waiting: { postMessage(message:
   env.on('controller', () => {
     if (!hadController) { hadController = true; return; }
     stale = true;
-    if (asked) void run(); else settle?.();
+    // Only the takeover this page asked for skips the wait; a later one waits for its own safe moment.
+    const mine = asked;
+    asked = false;
+    if (mine) void run(); else settle?.();
   });
   env.every(TICK_MS, () => {
     if (!env.visible()) return;

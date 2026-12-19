@@ -146,12 +146,13 @@ describe('service worker', () => {
   });
 
   it('saves pages under one address without the query, so every ?now= or ?demo load gets the newest page', async () => {
-    net = async () => new Response('<html v2>');
+    const v2 = '<script type="module" src="/dale/assets/index-v2.js"></script>';
+    net = async (url) => new Response(url.endsWith('.js') ? 'js' : v2);
     const { kept } = handle(get('/dale/?now=2026-11-04T07:50', 'navigate'));
     await Promise.all(kept);
-    expect([...saved.keys()]).toEqual([`${ORIGIN}/dale/`]);
+    expect([...saved.keys()].sort()).toEqual([`${ORIGIN}/dale/`, `${ORIGIN}/dale/assets/index-v2.js`]);
     net = () => Promise.reject(new TypeError('offline'));
-    expect(await (await answer(get('/dale/?demo', 'navigate'))).text()).toBe('<html v2>');
+    expect(await (await answer(get('/dale/?demo', 'navigate'))).text()).toBe(v2);
     // A data request with a different query is not the same file, so it does not fall back.
     saved.set(`${ORIGIN}${DATA}?x=1`, new Response('{}'));
     await expect(answer(get(DATA))).rejects.toThrow();
@@ -327,6 +328,23 @@ describe('service worker', () => {
       await Promise.all(kept);
       expect(await saved.get(PAGE)!.clone().text()).toBe(html('OLD'));
       expect(saved.has(NEW_JS)).toBe(false);
+    });
+
+    it('never saves a page that names none of the app files (a Wi-Fi sign-in page) over the saved one', async () => {
+      await deployed(async () => new Response('NEW APP'));
+      net = async () => new Response('<html>Sign in to Wi-Fi</html>');
+      const { res, kept } = handle(get('/dale/', 'navigate'));
+      expect(await (await res!).text()).toBe(html('OLD'));
+      await Promise.all(kept);
+      expect(await saved.get(PAGE)!.clone().text()).toBe(html('OLD'));
+    });
+
+    it('leaves the app\'s own check of the page to the network and never saves it', async () => {
+      await deployed(async () => new Response('NEW APP'));
+      const { res, kept } = handle(get('/dale/', 'cors')); // the update check's fetch, not a navigation
+      expect(res).toBeUndefined();
+      await Promise.all(kept);
+      expect(await saved.get(PAGE)!.clone().text()).toBe(html('OLD'));
     });
 
     it('with nothing saved yet, uses the page from the network even if its script is slow', async () => {
