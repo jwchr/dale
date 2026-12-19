@@ -104,6 +104,17 @@ describe('gates in the existing corridor alarm', () => {
     await poll(10);
     expect(logins()).toBe(5);
   });
+  it('stops failed gate logins at 10 a rolling day, across restarts (Neon, #486)', async () => {
+    const h = harness({ ds: fourRoutes(), authFail: true });
+    const logins = () => h.calls.filter(call => call.url.endsWith('authenticateUser')).length;
+    const poll = async (minute: number) => { h.setTime(NOW + minute * 60_000); await h.cold().alarm(); };
+    for (const at of [0, 2, 7, 22, 52, 112, 172, 232, 292, 352]) await poll(at);
+    expect(logins()).toBe(10);
+    await poll(412); await poll(1439);
+    expect(logins()).toBe(10);
+    await poll(1440);
+    expect(logins()).toBe(11);
+  });
   it('uses the first retry delay for a legacy failed login', async () => {
     const h = harness({ authFail: true });
     h.saved.set('gates-v1', { authAt: NOW });

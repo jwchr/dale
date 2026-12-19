@@ -457,6 +457,18 @@ describe('bus login retry timing', () => {
     expect(h.logins()).toBe(11);
   });
 
+  it('treats a legacy login cut off mid-call as a failure: two minutes, not an instant retry (Neon, #486)', async () => {
+    const h = retryHarness();
+    await h.poll(0);
+    const saved = h.saved.get('state-v1') as { authFailures?: number; failures?: { authentication?: unknown } };
+    delete saved.authFailures; delete saved.failures?.authentication;
+    h.restart();
+    await h.poll(1);
+    expect(h.logins()).toBe(1);
+    await h.poll(2);
+    expect(h.logins()).toBe(2);
+  });
+
   it('uses two minutes for a legacy failure and no delay after a legacy success', async () => {
     for (const failed of [true, false]) {
       const h = retryHarness();

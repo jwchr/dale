@@ -8,6 +8,19 @@ export const REFUSED_TOKEN_RETRY_MS = 60 * 60_000;
 export function authRetryDelayMs(failures: number): number {
   return AUTH_RETRY_MINUTES[Math.min(failures, AUTH_RETRY_MINUTES.length - 1)]! * 60_000;
 }
+/** At most this many NJ Transit logins per rolling day, for each login (bus feeds, gates). */
+export const AUTH_DAILY_LIMIT = 10, AUTH_DAY_MS = 86_400_000;
+/** Login times still inside the rolling day; times from a clock that moved back are dropped. */
+export function recentLogins(logins: readonly number[] | undefined, now: number): number[] {
+  return (logins ?? []).filter(at => Number.isFinite(at) && at <= now && now - at < AUTH_DAY_MS);
+}
+/** One login rule for the bus feeds and the gates, so the two cannot drift (Neon, #486): the daily cap wins;
+ *  then failed logins wait 2, 5, 15, 30, 60 minutes; after a refused token with no failed login, an hour. */
+export function loginBlocked(now: number, authAt: number | undefined, failures: number, refusedToken: boolean, logins: readonly number[]): boolean {
+  if (logins.length >= AUTH_DAILY_LIMIT) return true;
+  const wait = failures ? authRetryDelayMs(failures) : refusedToken ? REFUSED_TOKEN_RETRY_MS : 0;
+  return authAt !== undefined && now - authAt < wait;
+}
 
 export interface Credentials { NJT_API_USERNAME: string; NJT_API_PASSWORD: string }
 export class NjtError extends Error {

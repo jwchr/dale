@@ -5,7 +5,7 @@ import type { Dataset } from '../src/domain/types';
 import { isServiceActive } from '../src/domain/schedule';
 import { validServiceDate, validVehicleId, LIVE_MAX_AGE_MS, LIVE_SOURCE, type LiveBusSnapshot } from '../src/domain/liveBus';
 import { LIVE_ANSWERED_AT_HEADER } from '../src/domain/serverClock.ts';
-import { authenticate, authRetryDelayMs, njtRequest, NjtError, RAW_RESPONSE_MAX_BYTES, REFUSED_TOKEN_RETRY_MS, safeNjtFailure, type Credentials } from './njt-client';
+import { authenticate, loginBlocked, njtRequest, NjtError, RAW_RESPONSE_MAX_BYTES, recentLogins, safeNjtFailure, type Credentials } from './njt-client';
 import { GateCollector } from './gate-collector';
 import { NJT_REQUEST_LIMIT, reserveRequests, type RequestBudget } from './request-budget';
 import { RailGtfsrt, newRailGtfsrtState, type RailGtfsrtState } from './rail-gtfsrt';
@@ -79,7 +79,6 @@ const POLL_MS = HISTORY_INTERVAL_MS;
 const MID_POSITIONS_MS = 15_000, MID_POSITIONS_LATEST_MS = POLL_MS - 2_000;
 /** Bus logins per rolling day. NJ Transit's RailData guide allows ten token calls a day; the bus guide's own
  * figure is not checked, so bus uses the same ten (Neon DEEP Nov 26: hourly retries alone allowed 24). */
-const AUTH_DAILY_LIMIT = 10, AUTH_DAY_MS = 86_400_000;
 // A successful fetch never refreshes the agency timestamps. Old retained data remains old.
 const aged = (feed: NormalizedFeed, now: number) => ({ ...feed.feed, ...(feed.feed.timestamp && now - feed.feed.timestamp > LIVE_MAX_AGE_MS ? { state: 'stale' as const } : {}) });
 
@@ -186,7 +185,9 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         this.pabt = await ctx.storage.get<SavedPabtBoard>(PABT_KEY);
         if (stored && Number.isFinite(stored.authAt) && Number.isFinite(stored.pollAt)) {
           const failure = stored.failures?.authentication;
-          const failedLastLogin = failure?.at === stored.authAt && failure.code !== 'authentication-cooldown' && failure.code !== 'request-ceiling';
+          // A login cut off mid-call left its time but neither a token nor a failure record (Neon, #486).
+          const failedLastLogin = (failure?.at === stored.authAt && failure.code !== 'authentication-cooldown' && failure.code !== 'request-ceiling')
+            || (stored.authAt > 0 && (!stored.token || stored.authAt >= stored.token.expiresAt));
           this.saved = {
             ...stored, transportVersion: 2, feedVersion: ds.meta.feedVersion,
             authFailures: stored.authFailures ?? (failedLastLogin ? 1 : 0),
@@ -676,11 +677,10 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       const needsAuth = !this.saved.token || this.saved.token.expiresAt <= now;
       // Bus alerts are saved whole, raw only, while statewide saving is on (no region file).
       const busAlerts = !!saving && !regionRoutes;
-      const authMints = this.saved.authMints = (this.saved.authMints ?? []).filter(at => at <= now && now - at < AUTH_DAY_MS);
+      const authMints = this.saved.authMints = recentLogins(this.saved.authMints, now);
       const authFailures = this.saved.authFailures ?? 0;
       const refusedToken = !this.saved.token && (this.saved.failures?.vehicles?.code === 'access-denied' || this.saved.failures?.updates?.code === 'access-denied');
-      const authWait = authFailures ? authRetryDelayMs(authFailures) : refusedToken ? REFUSED_TOKEN_RETRY_MS : 0;
-      const authCooldown = needsAuth && (authMints.length >= AUTH_DAILY_LIMIT || now - this.saved.authAt < authWait);
+      const authCooldown = needsAuth && loginBlocked(now, this.saved.authAt, authFailures, refusedToken, authMints);
       // Live buses reserve first; alerts take one more request only if it still fits (Neon Nov26 e, #301 P2).
       const busBudget = this.saved.busBudget ??= { hours: {} };
       const busAllowed = !authCooldown && reserveRequests(busBudget, needsAuth ? 3 : 2, now);

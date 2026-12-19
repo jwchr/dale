@@ -222,6 +222,19 @@ describe('RailBoards', () => {
     expect(await rail.board('EX')).toMatchObject({ state: 'unavailable', reason: 'service-message', departures: [] });
   });
 
+  it('does not bring back the board from before a station message after a later failed call (Neon, #486)', async () => {
+    let answer: 'board' | 'message' | 'down' = 'board';
+    const h = harness((method, fields) => method === 'getToken' ? tokenOk() : answer === 'down' ? json({}, 503) : json(answer === 'message'
+      ? { ...board([], String(fields.get('station'))), STATIONMSGS: [{ MSG_TYPE: 'fullscreen', MSG_TEXT: 'synthetic' }] }
+      : board([row()], String(fields.get('station')))));
+    const rail = h.make();
+    await rail.board('EX');
+    h.advance(61_000); answer = 'message';
+    await rail.board('EX');
+    h.advance(61_000); answer = 'down';
+    expect(await rail.board('EX')).toMatchObject({ state: 'unavailable', reason: 'http-error', departures: [] });
+  });
+
   it('replaces the retained board and clears the error after recovery', async () => {
     const h = outage(), good = await h.rail.board('EX');
     h.advance(61_000); h.setDown(true);

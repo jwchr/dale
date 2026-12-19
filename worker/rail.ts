@@ -234,9 +234,10 @@ export class RailBoards {
       this.lastGood.set(station, board);
     } catch (error) {
       const reason = error instanceof RailError ? error.code : 'unexpected-response';
+      // The board from before a station message is never shown again, even after a later failed call (Neon, #486).
+      if (reason === 'service-message') this.lastGood.delete(station);
       const good = this.lastGood.get(station);
-      // A fullscreen station message replaces NJ Transit's own board, so the old departures are not shown under it.
-      board = good && reason !== 'service-message' && good.receivedAt !== null && this.clock() - good.receivedAt < RAIL_LAST_GOOD_MS
+      board = good && good.receivedAt !== null && this.clock() - good.receivedAt < RAIL_LAST_GOOD_MS
         ? { ...good, lastError: reason }
         : this.unavailable(station, reason);
     }
