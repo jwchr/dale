@@ -30,7 +30,6 @@ table in the pull request that finishes an item, and delete the file when every 
 | A11 | Fall-back hour in leave-by; saved-lock and live-answer hardening | `src/domain/leaveBy.ts`, `lockStore.ts` | in progress, #480 |
 | A12 | Opening shows the saved copy first and checks in the background (today it can wait 7 seconds) | `public/sw.js`, `src/data/liveSchedule.ts` | open |
 | A13 | Phone Back on a quick second press (Android): test on a phone first, fix if real | `src/ui/App.tsx` | open |
-| A14 | Road distances, never straight-line, in feet and miles, in Near me and Get me home (needs a walking-distance source through the "Checked before building" step) | `src/ui/rescueStrings.ts`, `i18n.ts` | open |
 | A15 | "Scheduled only" explanation opens on tap, not only on hover | `src/ui/App.tsx` | open |
 
 ## B. Worker fixes (each deploy needs Jeff's yes and two outside reviews)
@@ -46,6 +45,7 @@ table in the pull request that finishes an item, and delete the file when every 
 | B7 | Rate limit on public reads; minimum length for the owner secret; stop recording wrong codes past the cap | `worker/service.ts`, `owner-history.ts`, `ride-alerts.ts` | open |
 | B8 | Transit Trouble reads the fresh local copy like the other stats jobs (short plan first); weather and miles filled in | `worker/transit-trouble-summary.ts` | open |
 | B9 | Cheaper proof than a full read-back after every save (plan first); a read-back drill script that opens a raw file from the archive | `worker/raw-archive.ts`, `scripts/` | open |
+| B10 | Road distances, never straight-line, in feet and miles, in Near me and Get me home (was A14; the walking-distance source goes through the "Checked before building" step and is fetched by a Worker route, so it follows the B rules) | `worker/`, `src/ui/rescueStrings.ts`, `i18n.ts` | open |
 
 ## C. Saved data that no screen shows (D108: "make a page for each ... a link on the main page")
 
@@ -73,36 +73,37 @@ terms do not allow it gets an owner-key page instead.
 
 ## E. Approved features never built
 
-| # | Item | Decision | Status |
-| --- | --- | --- | --- |
-| E1 | Count of scheduled trips that showed up; per-route score of NJ Transit's estimates | D102 | open |
-| E2 | Smooth chase map dot | D102 | open |
-| E3 | Bus crowding; per-car train crowding | D102 | open |
-| E4 | Lincoln Tunnel helix traffic, refreshed by tapping the time (its outside data source goes through the Control Center's API list first) | D102 | open |
-| E5 | Trains and PATH in Get me home (`docs/plans/2026-12-10-trains-and-path-home.md`) | D103 | open |
-| E6 | Gate countdown without GPS; hide direction buttons while in New York; Chase page redesign | D96, D97, D98 | open |
-| E7 | "Get me close" and "To my doorstep" | D88 | open |
-| E8 | Chase by car: which stop the car can reach; send to the car | chat, Nov-Dec | open |
-| E9 | Alert when a gate is assigned; gate-change notice (`gateChanged` in `src/domain/gate.ts` has no caller) | chat | open |
-| E10 | Top speed and Dale's own arrival estimate on the bus check page | chat | open |
-| E11 | Desktop layout (the app is phone width on a big screen) | chat, Dec 2 | open |
-| E12 | Rider toggle, top right | chat, Dec 4 | open |
-| E13 | Data page totals for the past day, 7 days and month (today "N/A"); Stats link easier to reach | chat | open |
-| E14 | Fare zones on the main page | chat, Dec 5 | open |
-| E15 | Detour watching, storm center, train lateness stats | chat | open |
+| # | Item | Decision | Done when | Status |
+| --- | --- | --- | --- | --- |
+| E1 | Count of scheduled trips that showed up; per-route score of NJ Transit's estimates | D102 | Stats shows, per route and day, scheduled trips vs trips seen live, and how far NJ Transit's estimates were off, with the sample size | open |
+| E2 | Smooth chase map dot | D102 | The bus dot glides between reports instead of jumping, and never moves past the last reported position | open |
+| E3 | Bus crowding; per-car train crowding | D102 | Where the feed carries crowding, the bus or train shows it with source and age; where it does not, nothing is shown | open |
+| E4 | Lincoln Tunnel helix traffic, refreshed by tapping the time (its outside data source goes through the Control Center's API list first) | D102 | See the item | open |
+| E5 | Trains and PATH in Get me home (`docs/plans/2026-12-10-trains-and-path-home.md`) | D103 | See the plan | open |
+| E6 | Gate countdown without GPS; hide direction buttons while in New York; Chase page redesign | D96, D97, D98 | See the decisions | open |
+| E7 | "Get me close" and "To my doorstep" | D88 | See the decision | open |
+| E8 | Chase by car: which stop the car can still reach first; open that stop in Google Maps (a map link or the phone's share sheet, which Android Auto picks up) | chat, Nov-Dec | Chase by car names the stop to drive to with routed drive minutes, and one tap opens it in Google Maps | open |
+| E9 | Alert when a gate is assigned; gate-change notice (`gateChanged` in `src/domain/gate.ts` has no caller) | chat | See the item | open |
+| E10 | Top speed, current speed and Dale's own arrival estimate on the bus check page | chat, Nov 28 | The bus check page shows the bus's current and top speed and Dale's estimate next to NJ Transit's, each labeled with its source | open |
+| E11 | Desktop layout (the app is phone width on a big screen) | chat, Dec 2 | A wide screen matches the Dec 2 desktop mock-up Jeff liked, and the 390 px phone layout is unchanged | open |
+| E12 | Rider toggle, top right, between the two household riders, with each one's top places first | chat, Dec 4 | What each side shows is settled with Jeff first (his Dec 4 question is still open); then the toggle switches riders and puts that rider's places first | open |
+| E13 | Data page totals for the past day, 7 days and month (today "N/A"); Stats link easier to reach | chat | No "N/A" for a period that has saved data; Stats is one tap from the main page | open |
+| E14 | Fare zones on the main page | chat, Dec 5 | The main page shows the fare zone of the saved trip's start and end stops | open |
+| E15 | Detour watching | chat | A saved trip shows a line when NJ Transit posts a detour for its route | open |
+| E16 | Storm center | chat | One page collects active weather alerts and road conditions for the commute, each with source and age | open |
+| E17 | Train lateness stats | chat | Stats shows train lateness by line like it does for buses, with the sample size | open |
 
 ## F. Housekeeping
 
-| # | Item | Status |
-| --- | --- | --- |
-| F1 | Mac traffic recorder: the "is this excessive?" review, and write it down in `docs/HANDOFF.md` | open |
-| F2 | Hudson County counts on Stats from a better source; a lasting fix for the learning store cap (fills about Jan 31, 2027) | open |
-| F3 | CI: split the browser tests in two; Node 24 before Apr 30, 2027; replace one helper library to clear the 3 moderate warnings | open |
-| F4 | Simpler: one "what else can I take" place, fewer appearance controls, one sentence set for "no live estimate", one Stats entry | open |
-| F5 | Repository settings the builder may change without a secret: auto-delete merged branches, description | open |
+| # | Item | Done when | Status |
+| --- | --- | --- | --- |
+| F1 | Mac traffic recorder: the "is this excessive?" review, and write it down in `docs/HANDOFF.md` | HANDOFF says whether the recorder runs, how much it pulls a day, and why that is or is not too much | open |
+| F2 | Hudson County counts on Stats from a better source; a lasting fix for the learning store cap (fills about Jan 31, 2027) | Hudson counts come from a source with real data, and the learning store has room past Jan 31, 2027 | open |
+| F3 | CI: split the browser tests in two; Node 24 before Apr 30, 2027; replace one helper library to clear the 3 moderate warnings | See the item | open |
+| F4 | Simpler: one "what else can I take" place, fewer appearance controls, one sentence set for "no live estimate", one Stats entry | Each of the four exists in one place only | open |
+| F5 | Repository settings the builder may change without a secret: auto-delete merged branches, description | See the item | open |
 
 ## Waiting on Jeff (one ask, through the Control Center)
 
-Each Worker deploy when its pull request is reviewed; the security and privacy decisions in the private report
-(history cleanup, branch protection with a production environment, outdated-library alerts, the stop-sign
-photo question); moving hosting to Cloudflare; the TRANSCOM sign-in.
+Each Worker deploy when its pull request is reviewed; the security and privacy decisions in the private report;
+the stop-sign photo question; moving hosting to Cloudflare; the TRANSCOM sign-in.
