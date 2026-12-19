@@ -87,7 +87,7 @@ const browserEnv = (): UpdateEnv => ({
 
 /** `reg` is the offline worker's registration; without one (no support, or it failed) only `reloadWhenSafe` acts. */
 export function watchForUpdates(reg?: { readonly waiting: { postMessage(message: unknown): void } | null; update(): Promise<unknown> }, env: UpdateEnv = browserEnv()): void {
-  const hadController = env.controlled();
+  let hadController = env.controlled();
   let lastInput = env.now(), hiddenAt: number | undefined, checkedAt = env.now();
   let stale = false, asked = false, busy = false, again = false, reloaded = false;
   const run = async () => {
@@ -120,10 +120,10 @@ export function watchForUpdates(reg?: { readonly waiting: { postMessage(message:
     lookForNewBuild();
     if (hiddenAt !== undefined && env.now() - hiddenAt >= AWAY_MS) void run();
   });
-  // A new worker took over. The first visit's own worker is not an update. When another page asked for it,
-  // this page waits for its own safe moment.
+  // A new worker took over. The first visit's own worker is not an update, but any takeover after it is.
+  // When another page asked for it, this page waits for its own safe moment.
   env.on('controller', () => {
-    if (!hadController) return;
+    if (!hadController) { hadController = true; return; }
     stale = true;
     if (asked) void run(); else settle?.();
   });

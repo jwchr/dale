@@ -38,10 +38,14 @@ function registerWorker(build: string, scope = '/dale/', files: { all?: string[]
   handlers = {};
   claimed = false;
   skipped = 0;
-  const match = (cache: Map<string, Response>, k: Key, opts?: { ignoreSearch?: boolean }) => {
+  const match = (cache: Map<string, Response>, k: Key, opts?: { ignoreSearch?: boolean; ignoreVary?: boolean }) => {
     const base = (u: string) => u.split('?')[0];
     const key = opts?.ignoreSearch ? [...cache.keys()].find((s) => base(s) === base(urlOf(k))) : urlOf(k);
-    return key ? cache.get(key)?.clone() : undefined;
+    const hit = key ? cache.get(key) : undefined;
+    // Like a browser: a copy saved from a plain fetch does not match a page request that carries Origin
+    // (a `crossorigin` script or stylesheet) when the server answered `Vary: Origin`.
+    const varies = /origin/i.test(hit?.headers.get('vary') ?? '') && typeof k !== 'string' && (k as FakeRequest).mode === 'cors';
+    return hit && (!varies || opts?.ignoreVary) ? hit.clone() : undefined;
   };
   const caches = {
     open: async (name: string) => {
@@ -52,12 +56,12 @@ function registerWorker(build: string, scope = '/dale/', files: { all?: string[]
         put: async (k: Key, res: Response) => { entries.set(urlOf(k), res); },
         keys: async () => [...entries.keys()],
         delete: async (k: Key) => entries.delete(urlOf(k)),
-        match: async (k: Key, opts?: { ignoreSearch?: boolean }) => match(entries, k, opts),
+        match: async (k: Key, opts?: { ignoreSearch?: boolean; ignoreVary?: boolean }) => match(entries, k, opts),
       };
     },
     keys: async () => [...cacheStorage.keys()],
     delete: async (name: string) => cacheStorage.delete(name),
-    match: async (k: Key, opts?: { cacheName?: string; ignoreSearch?: boolean }) => {
+    match: async (k: Key, opts?: { cacheName?: string; ignoreSearch?: boolean; ignoreVary?: boolean }) => {
       const named = opts?.cacheName ? cacheStorage.get(opts.cacheName) : undefined;
       const matches = opts?.cacheName ? (named ? [named] : []) : cacheStorage.values();
       for (const cache of matches) {
@@ -194,6 +198,11 @@ describe('service worker', () => {
     await lifecycle('install');
     expect([...saved.keys()].sort()).toEqual(Object.keys(files).sort());
     expect(calls.map(({ url }) => url).sort()).toEqual(Object.keys(files).sort());
+  });
+
+  it('opens the saved script offline even when the host answers Vary: Origin and the page asks with crossorigin', async () => {
+    saved.set(`${ORIGIN}/dale/assets/index-abc.js`, new Response('js', { headers: { vary: 'Origin' } }));
+    expect(await (await answer(get('/dale/assets/index-abc.js', 'cors'))).text()).toBe('js');
   });
 
   it('changes the shell cache per build, removes older builds and preserves saved map and separate app caches', async () => {

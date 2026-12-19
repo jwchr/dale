@@ -95,6 +95,18 @@ describe('app update watcher', () => {
     expect(reloads).toBe(0);
   });
 
+  it('a page that began on its first visit still picks up a later build', async () => {
+    controlled = false;
+    await start();
+    controlled = true;
+    await fire('controller'); // its own first worker
+    waiting = true;
+    await tick(mod.AWAY_MS);
+    expect(posted).toEqual([{ type: 'dale-activate' }]);
+    await fire('controller'); // the new build took over
+    expect(reloads).toBe(1);
+  });
+
   it('when another tab brought the new build in, waits until this page is untouched for a minute', async () => {
     await start();
     await fire('input');

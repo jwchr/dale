@@ -155,7 +155,9 @@ async function savedMap(key) {
 }
 
 function savedFirst(req, cacheName) {
-  const cached = cacheName === MAP_CACHE ? savedMap(req) : caches.match(req, { cacheName });
+  // A file is saved by URL alone. ignoreVary: the page asks for its script with `crossorigin`, and on a host
+  // that answers `Vary: Origin` that request would otherwise never match the saved copy (blank app offline).
+  const cached = cacheName === MAP_CACHE ? savedMap(req) : caches.match(req, { cacheName, ignoreVary: true });
   const result = cached.then((hit) => {
     if (hit) return { res: hit, done: undefined };
     const net = fetchAndSave(req, req.url, undefined, cacheName);
@@ -247,7 +249,7 @@ function pageFirst(req, url) {
     }
     // 404 passes through (never saved); server errors fall back.
     if (first instanceof Response && first.status < 500) return first;
-    const hit = (await caches.match(key, { cacheName: CACHE })) || (await caches.match(req, { cacheName: CACHE, ignoreSearch: true }));
+    const hit = (await caches.match(key, { cacheName: CACHE })) || (await caches.match(req, { cacheName: CACHE, ignoreSearch: true, ignoreVary: true }));
     if (hit) return markSaved(hit);
     // Nothing saved yet (first visit): the network's page is the only one there is.
     return first instanceof Response ? first : page;
