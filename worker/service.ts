@@ -5,7 +5,7 @@ import type { Dataset } from '../src/domain/types';
 import { isServiceActive } from '../src/domain/schedule';
 import { validServiceDate, validVehicleId, LIVE_MAX_AGE_MS, LIVE_SOURCE, type LiveBusSnapshot } from '../src/domain/liveBus';
 import { LIVE_ANSWERED_AT_HEADER } from '../src/domain/serverClock.ts';
-import { authenticate, njtRequest, NjtError, RAW_RESPONSE_MAX_BYTES, safeNjtFailure, type Credentials } from './njt-client';
+import { authenticate, loginBlocked, njtRequest, NjtError, RAW_RESPONSE_MAX_BYTES, recentLogins, safeNjtFailure, type Credentials } from './njt-client';
 import { GateCollector } from './gate-collector';
 import { NJT_REQUEST_LIMIT, reserveRequests, type RequestBudget } from './request-budget';
 import { RailGtfsrt, newRailGtfsrtState, type RailGtfsrtState } from './rail-gtfsrt';
@@ -14,6 +14,8 @@ import { BOARD_TARGET_MS, BusDvArchive, busDvCoverageStatus, newBusDvState, type
 import type { DvRow } from './gates';
 import { TrafficArchive, type TrafficState } from './traffic-archive';
 import { WeatherArchive, type WeatherState } from './weather-archive';
+import { LatestReadings } from './latest-readings';
+import { LATEST_PATH } from '../src/domain/latestReadings';
 import { createNormalizer, type NormalizedFeed } from './normalize';
 import { departureIndex, readWorkerDepartures, summarizeDepartures } from './departures';
 import { HistoryJournal, historyContextKey, HISTORY_INTERVAL_MS, type HistoryStorage } from './history-journal';
@@ -47,6 +49,8 @@ interface Storage extends Partial<HistoryStorage> {
 interface State { storage: Storage; blockConcurrencyWhile<T>(fn: () => Promise<T>): Promise<T>; waitUntil?(work: Promise<unknown>): void }
 interface Env extends Credentials, RideEnv, RoutingEnv { LIVE_GATES?: string; RAW_ARCHIVE?: string; RAW_OVERFLOW?: string; RAIL_GTFSRT_RAW?: string; RAILDATA_RAW?: string; BUSDV_RAW?: string; TRAFFIC_RAW?: string; WEATHER_RAW?: string; HISTORY_COLLECTION?: string; HISTORY_CADENCE_TEST_UNTIL?: string; ARRIVAL_BACKFILL?: string; ARRIVAL_CONFIDENCE?: string; EARLIER_BUSES?: string; TRANSIT_TROUBLE?: string; OWNER_HISTORY_SECRET?: string; HISTORY_ARCHIVE?: HistoryBucket; FEED: { idFromName(name: string): unknown; get(id: unknown): { fetch(request: Request): Promise<Response> } } }
 const OWNER_OVERFLOW_PROBE_PATH = '/v1/owner/raw-overflow-probe';
+// URL.search is also empty for a bare question mark.
+const latestHasQuery = (url: URL) => url.href.startsWith(url.origin + LATEST_PATH + '?');
 async function overflowProbeDenied(request: Request, env: Env) {
   if (env.RAW_OVERFLOW !== 'enabled') return new Response(null, { status: 404, headers: privateOwnerHeaders });
   const denied = await ownerAuthorization(request, env.OWNER_HISTORY_SECRET);
@@ -61,7 +65,7 @@ interface BusFeeds { vehicles: SavedFeed; updates: SavedFeed; ghostFixesOmitted?
 type SavedPabtBoard = PabtBoard & { dvRows?: { at: number; rows: DvRow[] } };
 interface Saved { gateBudget?: RequestBudget; busBudget?: RequestBudget; railGtfsrt?: RailGtfsrtState; railData?: RailDataState;
   /** Private: holds BUSDV2's own token. Never exposed by any endpoint. */
-  busDv?: BusDvState; traffic?: TrafficState; weather?: WeatherState; rawArchive?: RawArchiveState; transportVersion?: number; failures?: ConnectionFailures; feedVersion?: string; token?: { value: string; expiresAt: number }; authAt: number; authMints?: number[]; pollAt: number; historyAt?: number;
+  busDv?: BusDvState; traffic?: TrafficState; weather?: WeatherState; rawArchive?: RawArchiveState; transportVersion?: number; failures?: ConnectionFailures; feedVersion?: string; token?: { value: string; expiresAt: number }; authAt: number; authFailures?: number; authMints?: number[]; pollAt: number; historyAt?: number;
   dataChecks?: DataCheckState;
   /** Private ghost-bus board index health (timing only, no board rows or vehicle IDs). */
   ghostBoardHealth?: BoardIndexHealth & { rawCollector?: true; resetId?: string };
@@ -72,14 +76,13 @@ const PABT_KEY = 'pabt-v1';
 const GHOST_BOARD_HEALTH_RESET = 'ghost-board-health-reset-v1';
 const ALERTS_TIMEOUT_MS = 8_000;
 const unavailable = (): NormalizedFeed => ({ feed: { state: 'unavailable' }, observations: [], updates: [] });
-const POLL_MS = HISTORY_INTERVAL_MS, AUTH_RETRY_MS = 3600_000;
+const POLL_MS = HISTORY_INTERVAL_MS;
 /** Bus positions change about every 15 seconds (Mac backup, Nov 27, 2026: report age p50 7 s, p90 13 s), so
  * saving them every 30 seconds lost about half the reports. One extra raw-only answer halfway between polls
  * (Jeff, Nov 27, 2026: "Yes, every 15 s"). Trip updates and everything else keep the 30-second pace. */
 const MID_POSITIONS_MS = 15_000, MID_POSITIONS_LATEST_MS = POLL_MS - 2_000;
 /** Bus logins per rolling day. NJ Transit's RailData guide allows ten token calls a day; the bus guide's own
  * figure is not checked, so bus uses the same ten (Neon DEEP Nov 26: hourly retries alone allowed 24). */
-const AUTH_DAILY_LIMIT = 10, AUTH_DAY_MS = 86_400_000;
 // A successful fetch never refreshes the agency timestamps. Old retained data remains old.
 const aged = (feed: NormalizedFeed, now: number) => ({ ...feed.feed, ...(feed.feed.timestamp && now - feed.feed.timestamp > LIVE_MAX_AGE_MS ? { state: 'stale' as const } : {}) });
 
@@ -177,6 +180,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
     private historyAt: number | null = null;
     /** When this Durable Object instance started, in memory only: /v1/status shows it so restarts can be counted (Dec 5 gate gaps). */
     private readonly bootedAt = clock();
+    private readonly latest = new LatestReadings();
     constructor(ctx: State, env: Env) {
       this.ctx = ctx; this.env = env;
       // Live trains (#80) keep their own token and pace; they never trigger a bus refresh.
@@ -185,14 +189,24 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         const stored = await ctx.storage.get<Saved>('state-v1');
         this.pabt = await ctx.storage.get<SavedPabtBoard>(PABT_KEY);
         if (stored && Number.isFinite(stored.authAt) && Number.isFinite(stored.pollAt)) {
+          const failure = stored.failures?.authentication;
+          // A login cut off mid-call left its time but neither a token nor a failure record (Neon, #486).
+          // A token the feeds refused was dropped on purpose; it keeps the one-hour wait, not the failed-login ladder (Neon, #486).
+          const legacyRefused = !stored.token && (stored.failures?.vehicles?.code === 'access-denied' || stored.failures?.updates?.code === 'access-denied');
+          const failedLastLogin = (failure?.at === stored.authAt && failure.code !== 'authentication-cooldown' && failure.code !== 'request-ceiling')
+            || (stored.authAt > 0 && !legacyRefused && (!stored.token || stored.authAt >= stored.token.expiresAt));
           this.saved = {
             ...stored, transportVersion: 2, feedVersion: ds.meta.feedVersion,
+            authFailures: stored.authFailures ?? (failedLastLogin ? 1 : 0),
             ...(stored.feedVersion === ds.meta.feedVersion ? {} : { vehicles: undefined, updates: undefined }),
           };
           // Legacy redirect:'error' failed during workerd Request construction, before any
           // NJ Transit request. Release only that known failure once; preserve real denials,
           // valid tokens, the global poll pace and every failure from the fixed transport.
-          if (stored.transportVersion === undefined && !stored.token && stored.failures?.authentication?.code === 'network-error') this.saved.authAt = 0;
+          if (stored.transportVersion === undefined && !stored.token && failure?.code === 'network-error') {
+            this.saved.authAt = 0;
+            this.saved.authFailures = 0;
+          }
           if (stored.transportVersion !== 2) await ctx.storage.put('state-v1', this.saved);
         }
         this.gates = new GateCollector(ds, ctx.storage, env, (count) => this.reserveGate(count), fetchImpl, clock, () => this.gateWrites(3, clock()));
@@ -670,8 +684,10 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       const needsAuth = !this.saved.token || this.saved.token.expiresAt <= now;
       // Bus alerts are saved whole, raw only, while statewide saving is on (no region file).
       const busAlerts = !!saving && !regionRoutes;
-      const authMints = this.saved.authMints = (this.saved.authMints ?? []).filter(at => at <= now && now - at < AUTH_DAY_MS);
-      const authCooldown = needsAuth && (now - this.saved.authAt < AUTH_RETRY_MS || authMints.length >= AUTH_DAILY_LIMIT);
+      const authMints = this.saved.authMints = recentLogins(this.saved.authMints, now);
+      const authFailures = this.saved.authFailures ?? 0;
+      const refusedToken = !this.saved.token && (this.saved.failures?.vehicles?.code === 'access-denied' || this.saved.failures?.updates?.code === 'access-denied');
+      const authCooldown = needsAuth && loginBlocked(now, this.saved.authAt, authFailures, refusedToken, authMints);
       // Live buses reserve first; alerts take one more request only if it still fits (Neon Nov26 e, #301 P2).
       const busBudget = this.saved.busBudget ??= { hours: {} };
       const busAllowed = !authCooldown && reserveRequests(busBudget, needsAuth ? 3 : 2, now);
@@ -686,16 +702,17 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         if (authCooldown) throw new NjtError('authentication-cooldown');
         if (!busAllowed) throw new NjtError('request-ceiling');
         if (!this.saved.token || this.saved.token.expiresAt <= now) {
-          this.saved.authAt = now; authMints.push(now);
+          // Count an attempt before I/O so an interrupted login still has a durable retry delay.
+          this.saved.authAt = now; this.saved.authFailures = authFailures + 1; authMints.push(now);
           await this.ctx.storage.put('state-v1', this.saved);
           this.saved.token = { value: await authenticate(this.env, fetchImpl), expiresAt: now + 20 * 3600_000 };
+          this.saved.authFailures = 0;
           delete this.saved.failures.authentication;
           await this.ctx.storage.put('state-v1', this.saved);
         }
         const token = this.saved.token.value;
         // One endpoint refusing the token must not cut off the other: keep the shared token while a
-        // feed still works with it. A refusal with no working feed drops it, so login is retried
-        // (within the existing one-hour cooldown) instead of reusing a dead token until it expires.
+        // feed still works with it. A refusal with no working feed drops it and paces re-login.
         let denials = 0, successes = 0;
         rawSecrets.push(token);
         const fetchFeed = async (endpoint: 'getVehiclePositions' | 'getTripUpdates', kind: 'vehicles' | 'updates') => {
@@ -768,9 +785,13 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       // their time budget from this one start, so the pair ends as RailData and BUSDV2 do (Neon on #307).
       // The crossings stop starting calls 8 seconds in, so weather always gets its turn (Neon Nov26 g, #314).
       const laneStart = clock();
-      const observeFailure = (stream: string, code: string, at: number) => noteRawCheckFailure(checks, stream, code, at);
-      const trafficWork = traffic && trafficSlot !== undefined ? traffic.collect(trafficSlot, laneStart, observeFailure).catch(() => undefined) : undefined;
-      const weatherWork = weather && weatherPlan ? (trafficWork ?? Promise.resolve()).then(() => weather.collect(weatherPlan, laneStart, observeFailure)).catch(() => undefined) : undefined;
+      const observeFailure = (stream: string, code: string, at: number, sourceName: string) => {
+        noteRawCheckFailure(checks, stream, code, at);
+        this.latest.fail(sourceName, code, at);
+      };
+      const observeReading = (sourceName: string, at: number, text: string) => this.latest.accept(sourceName, at, text);
+      const trafficWork = traffic && trafficSlot !== undefined ? traffic.collect(trafficSlot, laneStart, observeFailure, observeReading).catch(() => undefined) : undefined;
+      const weatherWork = weather && weatherPlan ? (trafficWork ?? Promise.resolve()).then(() => weather.collect(weatherPlan, laneStart, observeFailure, observeReading)).catch(() => undefined) : undefined;
       for (const work of [railDataWork, busDvWork, trafficWork, weatherWork]) {
         if (!work) continue;
         const result = await work;
@@ -832,6 +853,13 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
     }
     async fetch(request: Request): Promise<Response> {
       const url = new URL(request.url);
+      if (url.pathname === LATEST_PATH) {
+        if (request.method !== 'GET') return new Response('Method not allowed', { status: 405, headers: { allow: 'GET' } });
+        if (latestHasQuery(url)) return new Response('Invalid latest query', { status: 400 });
+        return new Response(this.latest.body(clock()), {
+          headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=30' },
+        });
+      }
       if (url.pathname === OWNER_OVERFLOW_PROBE_PATH) {
         const denied = await overflowProbeDenied(request, this.env);
         if (denied) return denied;
@@ -1160,7 +1188,8 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
           return reply(body, response.status);
         } catch { return reply('Arrival confidence unavailable', 503); }
       }
-      if (!['/v1/live', '/v1/status', '/v1/departures', '/v1/collection', '/v1/rail', '/v1/gates', '/v1/pabt-gates', STATS_PATH].includes(url.pathname)) return reply('Not found', 404);
+      if (!['/v1/live', '/v1/status', '/v1/departures', '/v1/collection', '/v1/rail', '/v1/gates', '/v1/pabt-gates', STATS_PATH, LATEST_PATH].includes(url.pathname)) return reply('Not found', 404);
+      if (url.pathname === LATEST_PATH && latestHasQuery(url)) return reply('Invalid latest query', 400);
       if (url.pathname === STATS_PATH && url.search) return reply('Invalid stats query', 400);
       if (url.pathname === '/v1/gates' && url.search) return reply('Invalid gates query', 400);
       if (url.pathname === '/v1/pabt-gates') {
@@ -1181,6 +1210,7 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
         const response = await env.FEED.get(id).fetch(request);
         headers.set('content-type', 'application/json');
         const body = await response.text();
+        if (url.pathname === LATEST_PATH && response.ok) headers.set('cache-control', 'public, max-age=30');
         if (response.ok && ['/v1/live', '/v1/departures', '/v1/rail'].includes(url.pathname)) {
           headers.set(LIVE_ANSWERED_AT_HEADER, String(Date.now()));
           headers.set('access-control-expose-headers', LIVE_ANSWERED_AT_HEADER);

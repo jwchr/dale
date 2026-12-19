@@ -18,8 +18,14 @@ it.each([
 it.each(['en', 'es'] as const)('shows hours and minutes on the visible countdown tile (%s)', lang => {
   const t = strings[lang];
   const html = renderToStaticMarkup(createElement(MinutesTile, { t, minutes: 300, text: t.busCountdown(300) }));
-  expect(html).toContain(lang === 'en' ? '>In 5 h 0 min<' : '>En 5 h 0 min<');
+  // Hours over minutes, like the minutes tile, so a long wait does not squeeze the destination (live check, #480).
+  expect(html).toContain('<span class="dep-tile-num">5 h</span>');
+  expect(html).toContain('<span class="dep-tile-unit">0 min</span>');
+  expect(html).not.toContain('dep-tile-text');
   expect(html).not.toContain('data-now');
+  const longer = renderToStaticMarkup(createElement(MinutesTile, { t, minutes: 349, text: t.busCountdown(349) }));
+  expect(longer).toContain('>5 h</span>');
+  expect(longer).toContain('>49 min</span>');
 });
 
 it('rounds the bus tile down like Leave in', () => {

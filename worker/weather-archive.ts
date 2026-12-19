@@ -1,7 +1,7 @@
 import { NjtError, safeNjtFailure } from './njt-client';
 import type { RawFeed, RawResponse } from './raw-archive';
 import { ARCHIVE_TURN_MS } from './pool';
-import { boundedGet, withoutBom } from './traffic-archive';
+import { boundedGet, withoutBom, type ObserveFailure, type ObserveReading } from './traffic-archive';
 
 /** D84 and Jeff, Nov 26, 2026 ("P0 recording all data sources!! ... weather.. everything!!"):
  *  National Weather Service data for New Jersey and New York City, saved privately whether or not
@@ -32,6 +32,11 @@ export const GRIDPOINTS: Record<string, string> = {
   atlanticCity: 'PHI/79,56', camden: 'PHI/51,78', newton: 'PHI/56,131',
 };
 type Kind = 'alerts' | 'observation' | 'forecastHourly' | 'gridData';
+export function weatherSourceName(kind: Kind, id: string): string {
+  if (kind === 'alerts') return 'nws-alerts';
+  const prefix = kind === 'observation' ? 'nws-observation' : kind === 'forecastHourly' ? 'nws-forecast' : 'nws-grid';
+  return `${prefix}/${id}`;
+}
 interface Item { kind: Kind; id: string; feed: RawFeed; url: string }
 export const ALERTS: Item = { kind: 'alerts', id: 'NJ,NY', feed: 'nws-alerts', url: `${NWS}/alerts/active?area=NJ,NY` };
 export const ROTATION: Item[] = [
@@ -74,7 +79,7 @@ export class WeatherArchive {
   /** One request at a time, after the crossings, so it never adds a connection beside them. `started` is
    *  the crossings' own start, so both together keep the shared turn budget (Neon on #307). After a time-out
    *  or a rate limit the rest of the minute's calls are not sent (Neon Nov26 g, #308 and #314). */
-  async collect(plan: { slot: number; items: Item[] }, started = this.clock(), observeFailure?: (stream: string, code: string, at: number) => void): Promise<{ responses: RawResponse[]; failures: { feed: RawFeed; code: string; at: number }[]; secrets: string[] }> {
+  async collect(plan: { slot: number; items: Item[] }, started = this.clock(), observeFailure?: ObserveFailure, observeReading?: ObserveReading): Promise<{ responses: RawResponse[]; failures: { feed: RawFeed; code: string; at: number }[]; secrets: string[] }> {
     const entries: Entry[] = [], failures: { feed: RawFeed; code: string; at: number }[] = [];
     let stop: string | undefined, limited = false;
     for (const { kind, id, feed, url } of plan.items) {
@@ -92,12 +97,15 @@ export class WeatherArchive {
           this.state.pauseUntil = at + Math.min(MAX_BACKOFF_MS, BACKOFF_MS * 2 ** (this.state.limits - 1));
         }
         failures.push({ feed, code, at });
-        try { observeFailure?.(`weather-poll/${kind}`, code, at); } catch { /* Diagnostics only. */ }
+        try { observeFailure?.(`weather-poll/${kind}`, code, at, weatherSourceName(kind, id)); } catch { /* Diagnostics only. */ }
         entries.push({ kind, id, url, receivedAt: at, status: code });
       }
     }
     if (!limited && entries.some(e => e.status === 'ok')) { delete this.state.limits; delete this.state.pauseUntil; }
     if (!entries.some(e => e.status === 'ok')) return { responses: [], failures, secrets: [] };
+    for (const { kind, id, receivedAt, status, text } of entries) if (status === 'ok' && text !== undefined) {
+      try { observeReading?.(weatherSourceName(kind, id), receivedAt, text); } catch { /* Display parsing cannot interrupt collection. */ }
+    }
     const bundle = { v: 1, source: 'api.weather.gov', slot: new Date(plan.slot).toISOString().slice(0, 16) + 'Z', responses: entries };
     const receivedAt = Math.max(...entries.map(e => e.receivedAt));
     return { responses: [{ feed: 'weather-poll', receivedAt, bytes: new TextEncoder().encode(JSON.stringify(bundle)) as Uint8Array<ArrayBuffer> }], failures, secrets: [] };
