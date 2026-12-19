@@ -1,6 +1,6 @@
 # Handoff: current state
 
-Updated 2026-12-17. Repository `jwchr/dale`; public app https://jwchr.github.io/dale/. Rules: `CLAUDE.md`. Decisions: `docs/DECISIONS.md`. This file is a short status page: no diary. What each pull request did is in `git log` and on GitHub; the long version of this file ended at commit b5f045e.
+Updated 2026-12-18. Repository `jwchr/dale`; public app https://jwchr.github.io/dale/. Rules: `CLAUDE.md`. Decisions: `docs/DECISIONS.md`. This file is a short status page: no diary. What each pull request did is in `git log` and on GitHub; the long version of this file ended at commit b5f045e.
 
 ## Built and live
 - **Site:** CI publishes main after every merge that changes the app; docs-only merges do not start a new build (version stamp top right, `v<version> · YYMMDD HHMM` in Eastern 24-hour time since #477). **Worker:** version 91783dc9 (Dec 17, 6:06 PM ET, Jeff's chat OK; preserve-enabled run 50179625782), NJ Transit schedule `ac6e9f64c098`, service through 2027-01-14. It carries #476 (`RAW_OVERFLOW` turned on) and #473 (storage-outage backup, D107) and #470 (Transit Trouble daily caps) on top of #446 (ride alerts part), #451, #452 (archive cleanup), #454, #455 and #461.
@@ -11,8 +11,9 @@ Updated 2026-12-17. Repository `jwchr/dale`; public app https://jwchr.github.io/
 - **Schedules:** full-day times for 7 days with holidays, and "What changed for my commute".
 - **PABT gates:** NJ Transit's whole Port Authority departure board with live gates (D91, D105) and the gate guide.
 - **Train:** live NJ Transit departure board and the New York Penn guide.
-- **Version stamp** top right on every screen: version plus the Eastern day and time of the build (#457). Stop names, bus destinations and town names show in normal case instead of ALL CAPS (#458, #459); Spanish printed stop names say "hacia Nueva York" (#460). Live times correct for a phone clock that is off by more than 10 seconds once the Worker sends its answer time (#455). Bug hunt fixes (#463): the PABT board age stays right when the phone clock is off, a live check still running says "checking", and the Household slogan fits on big phones. Spanish clocks use one "a. m." / "p. m." style everywhere, and the train guide shows Spanish sample times (#466). Train board status words show in Spanish (#468).
+- **Text and times:** Stop names, bus destinations and town names show in normal case instead of ALL CAPS (#458, #459); Spanish printed stop names say "hacia Nueva York" (#460). Live times correct for a phone clock that is off by more than 10 seconds once the Worker sends its answer time (#455). Bug hunt fixes (#463): the PABT board age stays right when the phone clock is off, a live check still running says "checking", and the Household slogan fits on big phones. Spanish clocks use one "a. m." / "p. m." style everywhere, and the train guide shows Spanish sample times (#466). Train board status words show in Spanish (#468).
 - **Also:** Stats page (D100, D101), Data and health page, first-ride guide, tour guide, route 165 fares, six styles, English and Spanish, home photo, opening video (D95), offline copy, crash recovery screen.
+- **On Jeff's Mac, not in this repository:** a traffic recorder (launchd job `com.jeff.dale.traffic-recorder`) has saved drive times for the holiday address set since Nov 28; its "is this too much?" review is roadmap item F1.
 - **Worker:** live bus feed with schedule fallback, weekly schedule rollover (D68), private statewide raw history in R2 for bus, rail, board, traffic and weather feeds (D84), nightly ghost-bus count, Transit Trouble, buses that just left (D92), arrival history for "How sure are we?", road times (D93), rail board.
 - **Built, not turned on:** "Get me to New York" (`VITE_NY_NOW`) and same-hour history (`VITE_HOUR_POOL`), both waiting on Jeff; stop alerts with the phone locked (needs Jeff's two Cloudflare secrets); unusual-days day groups (#419, nothing on screen yet); town borders for Welcome cards (#208).
 
@@ -30,13 +31,14 @@ Updated 2026-12-17. Repository `jwchr/dale`; public app https://jwchr.github.io/
 - Optional: protect `main`. Do not require the `test` check as it stands: docs-only pull requests never start it (D70).
 
 ## Next
-1. Approved, not built (D102, each visible one after a mock-up and Jeff's yes): count of scheduled trips that showed up, smooth chase map dot, bus crowding, per-car train crowding, a per-route score of how good NJ Transit's arrival estimates are, and Lincoln Tunnel helix traffic with refresh by tapping the time (its outside data source goes through the Control Center's API list first). D103: trains and PATH in Get me home and Get me to New York (plan #433).
+0. **D108 (Dec 18): fix every review finding and build every dropped feature.** The order of work and the status of each item are in `docs/plans/2026-12-18-review-roadmap.md`; start there.
+1. Approved, not built (D102; under D108 each visible one is built first and its real screenshots go to Jeff, no mock-up wait): count of scheduled trips that showed up, smooth chase map dot, bus crowding, per-car train crowding, a per-route score of how good NJ Transit's arrival estimates are, and Lincoln Tunnel helix traffic with refresh by tapping the time (its outside data source goes through the Control Center's API list first). D103: trains and PATH in Get me home and Get me to New York (plan #433).
 2. After each rollover: compare saved bus answers a day (baseline: 11,131 on Dec 5 ET from the hourly R2 ledgers; that count leaves out logins and failed calls, so true requests are a little higher, still far under 40,000) and history writes a day, and watch for `quota-paused` (the history database allows 1,000,000 writes a UTC day; `/v1/status` shows `sqlWriteBudgetRemaining`).
 3. More lines (D99): the four-county step, at a weekly rollover after Jeff's OK (`docs/plans/2026-12-06-more-lines.md`).
 4. Unusual days (#395): part 1 is merged (#419). Each later part needs its own OK: saving NWS warnings in the Worker, the daily step, the history rebuild (clear the active backfill lease first, per `docs/plans/2026-12-05-unusual-days.md`), and the card line (mock-up first).
-5. From D81: crossing delay from earlier buses (#251), NJ Transit performance CSVs, iPhone Safari check in the iOS Simulator, gtfs-diff-engine for #151.
+5. From D81: crossing delay from earlier buses (#251), NJ Transit performance CSVs, gtfs-diff-engine for #151.
 6. True ETA backtest on the private history (#102 step 2) after an independent review.
-7. Later (#153): simpler travel screens (#113), rider stop photos (#106), tour content and Welcome cards (#99).
+7. Later: simpler travel screens (#113), rider stop photos (#106), tour content and Welcome cards (#99).
 8. Check a route 165 fare on the live site in English and Spanish (#246, #248).
 9. Recheck the three answered CodeRabbit items in #431.
 10. Weekly: a read-only server health check (`/v1/status`, `/v1/collection`).
@@ -47,7 +49,7 @@ Updated 2026-12-17. Repository `jwchr/dale`; public app https://jwchr.github.io/
 - Transit Trouble summaries are catching up after running about a week behind (still on Dec 8 on Dec 16). Cause: each step reads about 11 saved polls and the old 128-step daily cap ran out about 2 hours after 7 PM ET. The fix (512 steps a day, #470) went live Dec 16 2:28 AM ET with the weekly schedule rollover (Worker da380f3e, schedule ac6e9f64c098); it passed 128 steps the same night.
 - Raw history saves: 110 polls were lost (save failed, no copy) before the saved-storage backup (#435) went live Dec 12 3:28 PM ET; none since (checked Dec 17 6:12 PM ET; that backup has saved 14). The storage-outage backup for outages longer than about 16 minutes (#473, D107) is on since Dec 17 6:06 PM ET (#476); it has not been needed yet (`overflowNow` and `overflowSaved` 0, missing still 110). To turn it off, set `RAW_OVERFLOW` to `off`, never delete the line.
 - Flaky under load, pass alone: `map-errors.spec.ts` (software WebGL), `live-bus.spec.ts:268`, `locked-alerts.spec.ts:299` and `:399`, `header-wrap`. Run one `npm run verify` at a time.
-- Safari on iPhone: walked in the iPhone Simulator Dec 14 (dashboard, Find a stop, stop page); a real iPhone check is still open.
+- Safari on iPhone: walked in the iPhone Simulator Dec 14 and Dec 18 (dashboard, Schedules, Find a stop, PABT gates, Household; English and Spanish); a real iPhone check is still open.
 - Cancellation age: a schedule row shows a cancellation only while NJ Transit's own timestamp is under 2 minutes old, then falls back to "no prediction"; a locked ride that got the cancellation stays cancelled (the lock reducer never clears it), so the two screens can differ. Unverified against saved history; check before changing.
 - DST: check how NJ Transit's schedule encodes 00:00 to 02:59 on clock-change dates before March 14, 2027.
 - The Port Authority gate card shows NJ Transit construction advisory 2176177; remove it when the advisory ends.
