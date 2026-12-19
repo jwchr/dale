@@ -18,7 +18,7 @@ import { ALERTS, ROTATION, ROTATION_PER_MINUTE } from '../../worker/weather-arch
 import { COUNT_MAX_BYTES, countJson } from '../../worker/record-count';
 import { liveDataset as ds, NOW, binaryFeed, vehicle, update } from '../helpers/liveBus';
 const databases: DatabaseSync[] = [];
-afterEach(() => { vi.restoreAllMocks(); for (const db of databases.splice(0)) db.close(); });
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); for (const db of databases.splice(0)) db.close(); });
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 const original = () => new Uint8Array(binaryFeed([{ id: 'synthetic', vehicle: vehicle() }]));
 const input = (receivedAt = NOW, bytes = original()): RawResponse => ({ feed: 'getVehiclePositions', receivedAt, bytes });
@@ -267,7 +267,8 @@ describe('raw overflow hold', () => {
     const keys = entries(h.db).map(row => String(row.key));
     h.finish(); h.restart(); h.fail(''); h.calls.length = 0;
     for (let i = 1; i <= 7; i++) await h.raw.capture([], NOW + i * minute, []);
-    expect(h.calls.filter(call => keys.includes(call.slice(4)) && call.startsWith('put:'))).toEqual(keys.map(key => 'put:' + key));
+    expect(h.calls.filter(call => keys.includes(call.slice(4)) && call.startsWith('get:')).filter((call, i, calls) => calls.indexOf(call) === i))
+      .toEqual(keys.map(key => 'get:' + key));
     for (const key of keys) {
       const gzip = h.objects.get(key)!;
       const manifest = JSON.parse(Buffer.from(h.objects.get(key + '.manifest.json')!).toString());
@@ -319,16 +320,19 @@ describe('raw overflow hold', () => {
 
   it('keeps older overflow receipts ahead of newer answers from the same feed', async () => {
     const h = await harness({ overflow: true });
-    await makeSpool(h, [input(NOW - 2), input(NOW - 1)]);
+    const older = Array.from({ length: 33 }, (_, i) => input(NOW - 33 + i));
+    await makeSpool(h, older);
     await h.raw.capture([input(NOW + 1)], NOW + 1, []);
-    expect(h.state.pending.map(p => p.manifest.receivedAt)).toEqual([NOW - 2, NOW - 1]);
-    expect(entries(h.db).map(row => row.received_at)).toEqual([NOW + 1]);
+    expect(h.state.pending.map(p => p.manifest.receivedAt)).toEqual(older.slice(0, 32).map(r => r.receivedAt));
+    expect(entries(h.db).map(row => row.received_at)).toEqual([NOW - 1, NOW + 1]);
   });
 
   it('queues an answer out of order instead of losing it when the overflow refuses a backlog-only spill', async () => {
     const h = await harness({ overflow: true });
     await makeSpool(h, [input(NOW - 2)]);
     vi.spyOn(h.storage.sql, 'databaseSize', 'get').mockReturnValue(DATABASE_HEADROOM_BYTES + 1);
+    const reserve = h.journal.reserveRawWrites.bind(h.journal);
+    vi.spyOn(h.journal, 'reserveRawWrites').mockImplementation((units, now) => units !== 3 && reserve(units, now));
     const accepted = vi.fn();
     await h.raw.capture([{ ...input(NOW + 1), onAccepted: accepted }], NOW + 1, []);
     expect(accepted).toHaveBeenCalledTimes(1);
@@ -433,11 +437,13 @@ describe('raw overflow hold', () => {
 
   it('checkpoints moves when every new answer of the poll goes into overflow', async () => {
     const h = await harness({ overflow: true });
-    await makeSpool(h, [input(), { ...input(), feed: feeds[1] }]);
+    const older = Array.from({ length: 33 }, (_, i) => input(NOW - i));
+    await makeSpool(h, older.flatMap(answer => [answer, { ...answer, feed: feeds[1] }]));
     await h.raw.capture([input(NOW + 1), { ...input(NOW + 1), feed: feeds[1] }], NOW + 1, []);
     h.restart();
-    expect(h.state.pending.map(p => p.manifest.receivedAt)).toEqual([NOW, NOW]);
-    expect(h.raw.status()).toMatchObject({ overflowNow: 2, overflowSaved: 2, missing: 0 });
+    expect(h.state.pending).toHaveLength(64);
+    expect(h.state.pending.every(p => p.manifest.receivedAt < NOW)).toBe(true);
+    expect(h.raw.status()).toMatchObject({ overflowNow: 4, overflowSaved: 64, missing: 0 });
   });
 
   it('checkpoints the latest overflowed hash, time and record counts during the outage', async () => {
@@ -559,7 +565,129 @@ describe('raw overflow hold', () => {
     expect(boardFailed).toHaveBeenCalledExactlyOnceWith(NOW);
     expect(h.raw.status()).toMatchObject({ overflowNow: 1, missing: 0 });
   });
+
+  it('S3 clears overflow and returns to ready with positions in every capture', async () => {
+    const h = await harness({ overflow: true });
+    await makeSpool(h);
+    const readings = [];
+    for (let n = 1; n <= 5; n++) {
+      const at = NOW + n * 30_000;
+      await h.raw.capture([input(at)], at, []);
+      const { reason, pending, overflowNow } = h.raw.status();
+      readings.push({ reason, pending, overflowNow });
+    }
+    console.info('S3 reason/pending/overflow:', readings.map(r => [r.reason, r.pending, r.overflowNow].join('/')).join(', '));
+    expect(readings[0]).toEqual({ reason: 'ready', pending: 1, overflowNow: 0 });
+    for (const reading of readings.slice(1)) expect(reading).toEqual({ reason: 'ready', pending: 0, overflowNow: 0 });
+    expect(h.raw.status()).toMatchObject({ overflowSaved: 1, missing: 0 });
+    expect(h.raw.status().hoursUTC[0]?.feeds.getVehiclePositions?.count).toBe(6);
+  });
 });
+
+describe('raw archive outage recovery', () => {
+  const poll = (at: number): RawResponse[] => {
+    const binaryFeeds = ['getVehiclePositions', 'getTripUpdates', 'getAlerts', 'rail-getVehiclePositions', 'rail-getTripUpdates', 'rail-getAlerts'] as const;
+    const jsonFeeds = ['busdv-poll', 'raildata-poll', 'traffic-poll', 'weather-poll'] as const;
+    return [...binaryFeeds.map(feed => ({ ...input(at), feed })),
+      ...jsonFeeds.map(feed => ({ feed, receivedAt: at, bytes: new TextEncoder().encode(JSON.stringify({ v: 1, at, responses: [] })) }))];
+  };
+  const never = () => new Promise<never>(() => {});
+  const originals = (h: Awaited<ReturnType<typeof harness>>) => [...h.objects.keys()].filter(key => key.endsWith('.gz'));
+
+  it('S1 finishes hanging captures within the R2 budget and saves every held answer on recovery', { timeout: 20_000 }, async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], now: NOW });
+    const h = await harness({ overflow: true });
+    const put = vi.spyOn(h.bucket, 'put').mockImplementation(never);
+    const get = vi.spyOn(h.bucket, 'get').mockImplementation(never);
+    const durations = [], answers = [];
+    for (let n = 0; n < 6; n++) {
+      const at = Date.now(), batch = poll(at);
+      answers.push(...batch);
+      let done = false;
+      const capture = h.raw.capture(batch, at, []).finally(() => { done = true; });
+      while (!done) {
+        await vi.advanceTimersByTimeAsync(250);
+        await new Promise<void>(resolve => setImmediate(resolve));
+      }
+      await capture;
+      const elapsed = Date.now() - at;
+      durations.push(elapsed);
+      if (elapsed < 30_000) await vi.advanceTimersByTimeAsync(30_000 - elapsed);
+    }
+    const hangingPuts = put.mock.calls.length;
+    put.mockRestore(); get.mockRestore();
+    const held = h.raw.status();
+    for (let n = 0; n < 30 && h.raw.status().pending; n++) {
+      await h.raw.capture([], Date.now(), []);
+      await vi.advanceTimersByTimeAsync(30_000);
+    }
+    console.info('S1 capture ms:', durations.join(', '), 'hanging puts:', hangingPuts, 'held:', held.heldNow, 'saved:', originals(h).length);
+    expect(Math.max(...durations)).toBeLessThan(20_000);
+    expect(hangingPuts).toBeLessThanOrEqual(4);
+    expect(held).toMatchObject({ heldNow: answers.length, missing: 0 });
+    expect(h.raw.status()).toMatchObject({ pending: 0, heldNow: 0, missing: 0 });
+    const keys = originals(h);
+    expect(keys).toHaveLength(answers.length);
+    for (const answer of answers) {
+      const key = keys.find(key => key.includes('/' + answer.feed + '/' + answer.receivedAt + '-'))!;
+      expect(gunzipSync(h.objects.get(key)!)).toEqual(Buffer.from(answer.bytes));
+      expect(h.objects.has(key + '.manifest.json')).toBe(true);
+    }
+  });
+
+  it('S2 shrinks the backlog on each recovery capture at the 30 second poll pace', { timeout: 20_000 }, async () => {
+    // Poll timestamps advance below. CPU scheduling in Vitest is not simulated R2 latency.
+    vi.spyOn(Date, 'now').mockReturnValue(NOW);
+    const h = await harness({ overflow: true });
+    let at = NOW;
+    const down = vi.spyOn(h.bucket, 'get').mockRejectedValue(new Error('synthetic outage'));
+    h.fail('.gz');
+    for (let n = 0; n < 60; n++, at += 30_000) await h.raw.capture(poll(at), at, []);
+    const backlog = () => h.raw.status().pending + h.raw.status().overflowNow;
+    const readings = [backlog()];
+    down.mockRestore(); h.fail('');
+    let firstRecovery = -1;
+    for (let n = 1; n <= 60; n++, at += 30_000) {
+      await h.raw.capture(poll(at), at, []);
+      readings.push(backlog());
+      if (firstRecovery === -1 && h.raw.status().heldSaved > 0) firstRecovery = n;
+      if (!backlog()) break;
+    }
+    console.info('S2 backlog by poll:', readings.join(', '), 'first recovery poll:', firstRecovery);
+    expect(readings[0]).toBe(600);
+    expect(firstRecovery).toBeGreaterThan(0);
+    expect(firstRecovery).toBeLessThanOrEqual(RECOVER_WAIT_MAX_MS / 30_000 + 1);
+    for (let n = firstRecovery; n < readings.length; n++) expect(readings[n]).toBeLessThan(readings[n - 1]!);
+    expect(readings.at(-1)).toBe(0);
+    expect(readings.length - 1).toBeLessThanOrEqual(40); // At most 20 minutes, including remaining backoff.
+    expect(h.raw.status()).toMatchObject({ missing: 0, heldNow: 0 });
+    expect(originals(h)).toHaveLength(10 * (60 + readings.length - 1));
+  });
+
+  it('F5 leaves a daily answer unaccepted if the relay restarts before the original is saved or held', async () => {
+    const h = await harness();
+    let started!: () => void;
+    const uploading = new Promise<void>(resolve => { started = resolve; });
+    const put = vi.spyOn(h.bucket, 'put').mockImplementationOnce(() => { started(); return never(); });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], now: NOW });
+    const accepted = vi.fn();
+    const daily: RawResponse = { feed: 'raildata-getStationList', bytes: new TextEncoder().encode('[1]'), receivedAt: NOW, onAccepted: accepted };
+    void h.raw.capture([daily], NOW, []);
+    await uploading;
+    h.restart();
+    expect(h.raw.status()).toMatchObject({ pending: 1, heldNow: 0 });
+    expect(accepted).not.toHaveBeenCalled();
+    expect(originals(h)).toHaveLength(0);
+    put.mockRestore();
+    await h.raw.capture([daily], NOW + 30_000, []);
+    expect(accepted).not.toHaveBeenCalled();
+    await h.raw.capture([{ ...daily, receivedAt: NOW + 60_000 }], NOW + 60_000, []);
+    expect(accepted).toHaveBeenCalledTimes(1);
+    expect(h.raw.status()).toMatchObject({ pending: 0, missing: 1 });
+    expect(originals(h)).toHaveLength(1);
+  });
+});
+
 describe('private as-received raw archives', () => {
   it('preserves the original bytes, both hashes and header time, with no normalization or filtering', async () => {
     const h = await harness(), bytes = original(); await h.raw.capture([input(NOW, bytes)], NOW, []);
@@ -655,7 +783,7 @@ describe('private as-received raw archives', () => {
     await h.raw.capture([{ feed: 'busdv-poll', receivedAt: NOW + 3, bytes: enc({ v: 1, responses: [] }) }], NOW + 3, []);
     expect(h.raw.status().records).toEqual({ 'busdv-poll': { at: NOW + 3, records: 0 } });
   });
-  it('tells a daily answer it was taken only once capture has it: saved, waiting for upload, or seen before (CodeRabbit, #324)', async () => {
+  it('accepts saved daily originals even if their manifests are still pending', async () => {
     const h = await harness(), taken: string[] = [];
     const answer = (receivedAt: number, text: string, tag: string) => ({ feed: 'raildata-getStationList' as const, receivedAt,
       bytes: new TextEncoder().encode(text) as Uint8Array<ArrayBuffer>, onAccepted: () => { taken.push(tag); } });
@@ -888,16 +1016,21 @@ describe('private as-received raw archives', () => {
     expect(h.calls).toEqual([]); expect(h.raw.status().reason).toBe(guard === 'bytes' ? 'free-storage-budget' : 'free-operation-budget');
     expect(h.archive.status(NOW)).toMatchObject({ rawByteLimit: 498_000_000_000, rawClassALimit32Days: 2_850_000, rawClassBLimit32Days: 8_850_000 });
   });
-  it.each(['getVehiclePositions', 'rail-getVehiclePositions'] as const)('does not let failing %s archive writes block the other feeds on either poll', async failed => {
+  it.each(['getVehiclePositions', 'rail-getVehiclePositions'] as const)('saves other feeds after %s errors and holds them during recovery backoff', async failed => {
     const h = await harness(); h.fail(`/${failed}/`);
     const batch = (at: number): RawResponse[] => (['getVehiclePositions', 'getTripUpdates', 'rail-getVehiclePositions', 'rail-getTripUpdates'] as const)
       .map(feed => ({ ...input(at), feed }));
     await h.raw.capture(batch(NOW), NOW, []); h.finish();
+    expect(h.raw.status()).toMatchObject({ missing: 0, pending: 1, heldNow: 1 });
+    expect(h.raw.status().hoursUTC[0]!.feeds.getTripUpdates!.count).toBe(1);
     await h.raw.capture(batch(NOW + 30_000), NOW + 30_000, []);
+    expect(h.raw.status()).toMatchObject({ missing: 0, pending: 5, heldNow: 5 });
+    expect(h.raw.status().hoursUTC[0]!.feeds.getTripUpdates!.count).toBe(1);
+    h.fail('');
+    await h.raw.capture([], NOW + 60_000, []);
     expect(h.raw.status().hoursUTC[0]!.feeds.getTripUpdates!.count).toBe(2);
     expect(h.raw.status().hoursUTC[0]!.feeds['rail-getTripUpdates']!.count).toBe(2);
-    // The failing feed's originals are kept and tried again, not counted missing.
-    expect(h.raw.status()).toMatchObject({ missing: 0, pending: 2, heldNow: 2 });
+    expect(h.raw.status()).toMatchObject({ missing: 0, pending: 0, heldNow: 0 });
   });
   it('uploads a twice-failed original again on a later poll from its kept bytes, so nothing is counted missing', async () => {
     const h = await harness(); h.fail('.pb.gz');
@@ -916,20 +1049,23 @@ describe('private as-received raw archives', () => {
   });
   it('during an R2 outage tries at most RECOVER_PER_POLL originals a poll and stops at the first failure (Neon on #390)', async () => {
     const h = await harness(); h.fail('.pb.gz');
-    await h.raw.capture(Array.from({ length: 12 }, (_, i) => input(NOW + i)), NOW, []);
-    expect(h.raw.status()).toMatchObject({ pending: 12, missing: 0 });
+    const count = RECOVER_PER_POLL + 4;
+    await h.raw.capture(Array.from({ length: count }, (_, i) => ({
+      ...input(NOW + i), feed: i % 2 ? 'getTripUpdates' : 'getVehiclePositions',
+    })), NOW, []);
+    expect(h.raw.status()).toMatchObject({ pending: count, missing: 0 });
     const puts = () => h.calls.filter(c => c.startsWith('put:') && c.endsWith('.pb.gz')).length;
     let before = puts();
     await h.raw.capture([], NOW + 30_000, []);
     expect(puts() - before).toBe(1); // one failed restore, then the rest wait
-    expect(h.raw.status()).toMatchObject({ pending: 12, missing: 0 });
+    expect(h.raw.status()).toMatchObject({ pending: count, missing: 0 });
     h.fail('');
     before = puts();
     await h.raw.capture([], NOW + 60_000, []);
     expect(puts() - before).toBe(RECOVER_PER_POLL);
-    expect(h.raw.status().pending).toBe(12 - RECOVER_PER_POLL);
+    expect(h.raw.status().pending).toBe(count - RECOVER_PER_POLL);
     await h.raw.capture([], NOW + 90_000, []);
-    expect(h.raw.status()).toMatchObject({ pending: 0, missing: 0, heldNow: 0, heldSaved: 12 });
+    expect(h.raw.status()).toMatchObject({ pending: 0, missing: 0, heldNow: 0, heldSaved: count });
   });
   it('a failed recovery poll charges operation credit for the one original it tried, not the whole batch (Neon Dec03 c on #392)', async () => {
     const h = await harness(); h.fail('.pb.gz');
@@ -943,7 +1079,7 @@ describe('private as-received raw archives', () => {
     expect(before.a + grantedA - h.state.credit.a).toBe(2);
     expect(before.b + grantedB - h.state.credit.b).toBe(3);
   });
-  it('waits longer after each failed recovery, up to 8 minutes, and starts again once anything saves (Neon Dec03 c on #392)', async () => {
+  it('waits longer after each failed recovery and holds new answers during the wait (Neon Dec03 c on #392)', async () => {
     expect([RECOVER_WAIT_MIN_MS, RECOVER_WAIT_MAX_MS]).toEqual([30_000, 480_000]);
     const h = await harness(); h.fail('.pb.gz');
     await h.raw.capture(Array.from({ length: 4 }, (_, i) => input(NOW + i)), NOW, []);
@@ -959,12 +1095,13 @@ describe('private as-received raw archives', () => {
     before = tries();
     await h.raw.capture([], NOW + 90_000, []);
     expect(tries() - before).toBe(0);
-    // A new original that saves ends the wait, so the next poll (still inside the 60 s wait) sends the kept ones.
     h.fail('');
     await h.raw.capture([input(NOW + 95_000)], NOW + 95_000, []);
-    expect(h.raw.status().pending).toBe(4);
     await h.raw.capture([], NOW + 100_000, []);
-    expect(h.raw.status()).toMatchObject({ pending: 0, missing: 0, heldNow: 0, heldSaved: 4 });
+    expect(tries() - before).toBe(0);
+    expect(h.raw.status()).toMatchObject({ pending: 5, heldNow: 5, missing: 0 });
+    await h.raw.capture([], NOW + 120_000, []);
+    expect(h.raw.status()).toMatchObject({ pending: 0, missing: 0, heldNow: 0, heldSaved: 5 });
   });
   it('restarts at the shortest wait when a restored original saves but its manifest fails (CodeRabbit, #393)', async () => {
     const h = await harness(); h.fail('.pb.gz');
@@ -997,23 +1134,20 @@ describe('private as-received raw archives', () => {
       expect(tries() - before).toBeGreaterThan(0);
     } finally { spy.mockRestore(); }
   });
-  it('counts a slow checkpoint before recovery as part of the wait (CodeRabbit, #393)', async () => {
+  it('starts the capture budget before its recovery checkpoint (CodeRabbit, #393)', async () => {
     const h = await harness(); h.fail('.pb.gz');
     await h.raw.capture([input(NOW)], NOW, []);
     let clock = 1_000_000;
     const spy = vi.spyOn(Date, 'now').mockImplementation(() => clock);
     try {
-      const tries = () => h.calls.filter(c => c.startsWith('put:') && c.endsWith('.pb.gz')).length;
       h.onCheckpoint(() => { clock += 35_000; });
-      await h.raw.capture([], NOW + 30_000, []); // 35 s pass before the quick failure, so the 30 s wait runs to +95 s
-      h.onCheckpoint();
-      let before = tries();
+      h.calls.length = 0;
+      await h.raw.capture([], NOW + 30_000, []);
+      expect(h.calls).toEqual([]);
+      expect(h.raw.status()).toMatchObject({ pending: 1, heldNow: 1, missing: 0 });
+      h.onCheckpoint(); h.fail('');
       await h.raw.capture([], NOW + 60_000, []);
-      await h.raw.capture([], NOW + 90_000, []);
-      expect(tries() - before).toBe(0);
-      before = tries();
-      await h.raw.capture([], NOW + 120_000, []);
-      expect(tries() - before).toBe(1);
+      expect(h.raw.status()).toMatchObject({ pending: 0, heldNow: 0, heldSaved: 1 });
     } finally { spy.mockRestore(); }
   });
   it('restarts at the shortest wait when the hourly retry saves a stuck manifest (CodeRabbit, #393)', async () => {
@@ -1026,16 +1160,21 @@ describe('private as-received raw archives', () => {
     expect(h.raw.status()).toMatchObject({ pending: 1, stuck: 1 });
     h.fail(`/${S}-`);
     for (let t = S + 30_000; t < S + 3_600_000; t += 30_000) await h.raw.capture([], t, []);
-    const tries = () => h.calls.filter(c => c.startsWith('put:') && c.includes(`/${S}-`) && c.endsWith('.manifest.json')).length;
-    const originals = () => h.calls.filter(c => c.startsWith('put:') && c.endsWith('.pb.gz')).length;
-    let before = tries(); const uploaded = originals();
-    await h.raw.capture([], S + 3_600_000, []); // the new original is still waiting; the stuck manifest saves
+    const tries = () => h.calls.filter(c => c.startsWith('put:') && c.includes('/' + S + '-') && c.endsWith('.pb.gz')).length;
+    const before = tries();
+    let retryAt = S + 3_600_000;
+    await h.raw.capture([], retryAt, []);
+    expect(tries() - before).toBe(0);
+    expect(h.raw.status()).toMatchObject({ pending: 1, stuck: 1 });
+    for (let n = 0; n < 16 && h.raw.status().stuck; n++) {
+      retryAt += 30_000;
+      await h.raw.capture([], retryAt, []);
+    }
     expect(h.raw.status()).toMatchObject({ pending: 1, stuck: 0, stuckRecovered: 1 });
-    expect([tries() - before, originals() - uploaded]).toEqual([0, 0]);
-    h.fail('');
-    before = tries();
-    await h.raw.capture([], S + 3_630_000, []); // 30 s later, not up to 8 minutes
     expect(tries() - before).toBe(1);
+    h.fail('');
+    await h.raw.capture([], retryAt + 30_000, []); // the stuck save reset the wait to 30 s
+    expect(tries() - before).toBe(2);
     expect(h.raw.status().pending).toBe(0);
   });
   it('caps the wait between failed recoveries at 8 minutes', async () => {
