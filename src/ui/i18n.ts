@@ -18,6 +18,8 @@ import { dashboardStrings } from './dashboardStrings';
 import { stopNameCase } from '../domain/stopNameCase';
 import type { UncertainReason } from '../domain/rideGuide';
 import type { Stop } from '../domain/types';
+
+const hoursAndMinutes = (n: number) => `${Math.floor(n / 60)} h ${n % 60} min`;
 import type { TripUpdate } from '../domain/tripUpdate';
 import { localizeStopDirection } from '../domain/stopDirection';
 export type Lang = 'en' | 'es';
@@ -68,7 +70,7 @@ const en = {
     problems: (n: number) => `${n} problem${n > 1 ? 's' : ''}`,
     receiving: (receiving: number, items: number) => `${receiving} of ${items} kinds of data coming in`,
     unchecked: (n: number) => ` (${n} not checked yet)`,
-    days: (n: number) => `in ${n} days`,
+    days: (n: number) => `in ${n} ${n === 1 ? 'day' : 'days'}`,
     wholeDownload: (source: string) => `${source}: whole download`,
     latest: {
       getVehiclePositions: 'Buses reporting',
@@ -276,14 +278,14 @@ const en = {
   stopSignDrawing: 'Illustrated stop sign',
   allDay: 'All day',
   tapHint: 'Tap a bus to lock onto it, ride, check it or share',
-  busCountdown: (n: number) => n <= 0 ? 'Now' : `In ${n} ${n === 1 ? 'minute' : 'minutes'}`,
+  busCountdown: (n: number) => n <= 0 ? 'Now' : `In ${n < 60 ? `${n} ${n === 1 ? 'minute' : 'minutes'}` : hoursAndMinutes(n)}`,
   inMin: (n: number) => (n <= 0 ? 'now' : n === 1 ? 'in 1 min' : `in ${n} min`),
   nextExpress: 'Next',
   arrives: 'arrives',
   arrivesLabel: 'Arrives',
   scheduledOnly: 'Scheduled only',
   scheduledOnlyWhy: "Scheduled only: this is the timetable time. NJ Transit hasn't sent a live time for this bus yet, which is normal before it starts its route. If its GPS shows up, you'll see a GPS tag; the time switches to Live once NJ Transit sends one.",
-  scheduledOnlyHelp: 'No live bus is linked yet. Live tracking arrives with NJ Transit data (milestone M3).',
+  scheduledOnlyHelp: 'Live tracking for this trip needs live data from NJ Transit.',
   estimatedNote: '~ Estimated by Dale. NJ Transit publishes no time for this stop; it is worked out from the stops before and after it.',
   /** Read by screen readers after an estimated time, in place of the "~". */
   estimatedWord: 'estimated',
@@ -517,7 +519,7 @@ const en = {
     cancel: 'Cancel',
     invalid: 'Enter whole minutes: walking 0 to 60, spare 0 to 30.',
     help: 'For this direction only. Kept on this phone.',
-    leaveIn: (n: number) => (n <= 0 ? 'Leave now' : n === 1 ? 'Leave in 1 min' : n < 60 ? `Leave in ${n} min` : `Leave in ${Math.floor(n / 60)} h ${n % 60} min`),
+    leaveIn: (n: number) => (n <= 0 ? 'Leave now' : `Leave in ${n < 60 ? `${n} min` : hoursAndMinutes(n)}`),
     forBus: (time: string, walk: number, cushion: number) => `for the ${time} bus · ${walk} min walk + ${cushion} min spare`,
     leaveNow: 'Leave now',
     spareLeft: (time: string, spare: number, cushion: number) =>
@@ -862,7 +864,7 @@ const es: Strings = {
     problems: (n: number) => `${n} problema${n > 1 ? 's' : ''}`,
     receiving: (receiving: number, items: number) => `Llegan ${receiving} de ${items} tipos de datos`,
     unchecked: (n: number) => ` (${n} aún sin revisar)`,
-    days: (n: number) => `en ${n} días`,
+    days: (n: number) => `en ${n} ${n === 1 ? 'día' : 'días'}`,
     wholeDownload: (source: string) => `${source}: descarga completa`,
     latest: {
       getVehiclePositions: 'Autobuses reportando',
@@ -1049,7 +1051,7 @@ const es: Strings = {
   noFavoritesTitle: 'Guarda tu parada una vez',
   noFavoritesBody: 'Elige la parada que usas y a dónde vas. La próxima vez, tus autobuses aparecen aquí.',
   findStop: 'Buscar parada',
-  searchPlaceholder: 'Nombre de parada o código de 5 dígitos',
+  searchPlaceholder: 'Parada o código de 5 dígitos',
   noResults: 'Ninguna parada coincide.',
   whereTo: '¿A dónde vas?',
   busesHereGoTo: 'Los autobuses de esta parada van a',
@@ -1074,14 +1076,14 @@ const es: Strings = {
   stopSignDrawing: 'Letrero ilustrado de la parada',
   allDay: 'Todo el día',
   tapHint: 'Toca un autobús para seguirlo, viajar, revisarlo o compartir',
-  busCountdown: (n: number) => n <= 0 ? 'Ahora' : `En ${n} ${n === 1 ? 'minuto' : 'minutos'}`,
+  busCountdown: (n: number) => n <= 0 ? 'Ahora' : `En ${n < 60 ? `${n} ${n === 1 ? 'minuto' : 'minutos'}` : hoursAndMinutes(n)}`,
   inMin: (n: number) => (n <= 0 ? 'ahora' : n === 1 ? 'en 1 min' : `en ${n} min`),
   nextExpress: 'Próximo',
   arrives: 'llega',
   arrivesLabel: 'Llega',
   scheduledOnly: 'Solo horario',
   scheduledOnlyWhy: 'Solo horario: es la hora del horario. NJ Transit todavía no ha enviado una hora en vivo para este autobús, algo normal antes de que empiece su ruta. Si aparece su GPS, verás una etiqueta GPS; la hora cambia a En vivo cuando NJ Transit la envíe.',
-  scheduledOnlyHelp: 'Aún no hay un autobús en vivo vinculado. El seguimiento en vivo llega con los datos de NJ Transit (etapa M3).',
+  scheduledOnlyHelp: 'Para seguir este viaje en vivo, se necesitan datos en vivo de NJ Transit.',
   estimatedNote: '~ Hora estimada por Dale. NJ Transit no publica una hora para esta parada; se calcula con las horas de la parada anterior y la siguiente.',
   estimatedWord: 'estimada',
   noMoreToday: 'No hay más autobuses hoy.',
@@ -1313,7 +1315,7 @@ const es: Strings = {
     cancel: 'Cancelar',
     invalid: 'Escribe minutos enteros: a pie de 0 a 60, margen de 0 a 30.',
     help: 'Solo para esta dirección. Se guarda en este teléfono.',
-    leaveIn: (n: number) => (n <= 0 ? 'Sal ahora' : n === 1 ? 'Sal en 1 min' : n < 60 ? `Sal en ${n} min` : `Sal en ${Math.floor(n / 60)} h ${n % 60} min`),
+    leaveIn: (n: number) => (n <= 0 ? 'Sal ahora' : `Sal en ${n < 60 ? `${n} min` : hoursAndMinutes(n)}`),
     forBus: (time: string, walk: number, cushion: number) => `para el autobús de ${laLas(time)} · ${walk} min a pie + ${cushion} min de margen`,
     leaveNow: 'Sal ahora',
     spareLeft: (time: string, spare: number, cushion: number) =>

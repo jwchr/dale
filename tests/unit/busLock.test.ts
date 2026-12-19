@@ -339,3 +339,12 @@ describe('clampFutureStamps (Codex review of #455)', () => {
     expect(clampFutureStamps(session, Number.NaN)).toBe(session);
   });
 });
+
+it.each(['missing', 'ambiguous', 'ok', 'unreachable'] as const)('reuses the lock and session on ticks with feed state %s', state => {
+  const tracked = position(make(), obs());
+  const session = reduceBusSession(tracked, { type: 'feed_status', state, tripInstanceId: dep.tripInstanceId, now: START + 1_000 });
+  const tick = reduceBusSession(session, { type: 'tick', now: START + 2_000 });
+  const nextTick = reduceBusSession(tick, { type: 'tick', now: START + 3_000 });
+  expect(nextTick.lock).toBe(session.lock);
+  expect(nextTick).toBe(session);
+});

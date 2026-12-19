@@ -480,3 +480,16 @@ describe('known legacy pre-network transport failure migration', () => {
     }
   });
 });
+
+it('rejects non-string live states and prediction kinds without coercion', () => {
+  const packet = {
+    v: 1, source: LIVE_SOURCE, feedVersion: ds.meta.feedVersion, receivedAt: NOW, tripInstanceId: 'T1@20261104',
+    vehicles: { state: 'ok' }, updates: { state: 'ok' }, observations: [], predictions: [], skippedStops: [],
+  };
+  expect(parseLiveSnapshot(packet, ds, 'T1', '20261104', NOW)).toEqual(packet);
+  for (const malformed of [
+    { vehicles: { state: ['ok'] } },
+    { updates: { state: { toString: null } } },
+    { predictions: [{ stopIndex: 0, at: NOW, observedAt: NOW, kind: ['arrival'] }] },
+  ]) expect(() => parseLiveSnapshot({ ...packet, ...malformed }, ds, 'T1', '20261104', NOW)).toThrow('Invalid live bus response');
+});

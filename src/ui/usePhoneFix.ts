@@ -64,25 +64,34 @@ type Doc = Pick<Document, 'visibilityState' | 'addEventListener' | 'removeEventL
  */
 export function watchPhoneFix(geo: Geo, doc: Doc, onFix: (fix: ReceivedFix | undefined) => void, onError: (e: GeolocationPositionError) => void): () => void {
   let id: number | undefined;
+  let generation = 0;
   const start = (maximumAge: number) => {
-    const mine = geo.watchPosition(
+    const mine = ++generation;
+    id = geo.watchPosition(
       (pos) => {
-        if (mine !== id || doc.visibilityState === 'hidden') return;
+        if (mine !== generation || doc.visibilityState === 'hidden') return;
         onFix(receiveFix(pos, Date.now(), mono(), serverOffset(), serverOffsetConfirmed()));
       },
-      (e) => { if (mine === id) onError(e); },
+      (e) => { if (mine === generation && doc.visibilityState !== 'hidden') onError(e); },
       { enableHighAccuracy: true, maximumAge, timeout: 30_000 },
     );
-    id = mine;
+  };
+  const stop = () => {
+    generation++;
+    if (id !== undefined) geo.clearWatch(id);
+    id = undefined;
   };
   const onVisibility = () => {
-    if (doc.visibilityState === 'hidden') { onFix(undefined); return; }
-    if (id !== undefined) geo.clearWatch(id);
-    start(0);
+    if (doc.visibilityState === 'hidden') {
+      stop();
+      onFix(undefined);
+    } else if (id === undefined) {
+      start(0);
+    }
   };
-  start(10_000);
+  if (doc.visibilityState !== 'hidden') start(10_000);
   doc.addEventListener('visibilitychange', onVisibility);
-  return () => { if (id !== undefined) geo.clearWatch(id); id = undefined; doc.removeEventListener('visibilitychange', onVisibility); };
+  return () => { stop(); doc.removeEventListener('visibilitychange', onVisibility); };
 }
 
 export function usePhoneFix(enabled: boolean, now: number): { phone?: Fix; gps: GpsState } {

@@ -144,3 +144,15 @@ describe('last same-line return', () => {
     expect(lastReturn(demoDataset, back, 'D1').status).toBe('not_applicable');
   });
 });
+
+it('recognizes a covered Friday when the weekday line uses calendar_dates only', () => {
+  const ds = copyDemo();
+  ds.trips = ds.trips.filter(t => t.serviceId === 'WKDY');
+  ds.calendars = {
+    WKDY: { days: [false, false, false, false, false, false, false], start: '99999999', end: '00000000',
+      added: ['20270513', '20270514', '20270517'], removed: [] },
+  };
+  const plan = lastReturn(ds, inbound(ds, 'R165', '20270514'), 'PABT');
+  expect(plan).toMatchObject({ status: 'available', lastForServiceDay: { serviceDate: '20270514' }, nextAfterLast: { serviceDate: '20270517' } });
+  expect(plan.limitations).not.toContain('schedule_coverage_missing');
+});

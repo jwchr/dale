@@ -41,3 +41,23 @@ describe('Spanish sentences that end with a clock time', () => {
     expect(howSureStrings.en.pooled(14, 'Saturday buses', howSureHourRange(14, 'en'))).toMatch(/PM\.$/);
   });
 });
+
+it.each(['en', 'es'] as const)('only shows the preview-only disclosure when live trains are off (%s)', lang => {
+  const t = strings[lang];
+  const props = { station: 'anderson', direction: 'outbound', lang, t } as const;
+  const preview = renderToStaticMarkup(createElement(RailPreview, props));
+  expect(preview).toContain(t.rail.availability);
+  const checking = renderToStaticMarkup(createElement(RailPreview, { ...props, liveEnabled: true }));
+  expect(checking).not.toContain(t.rail.availability);
+  const unavailable = renderToStaticMarkup(createElement(RailPreview, {
+    ...props, liveEnabled: true, live: [{ state: 'unavailable', station: 'AS' }],
+  }));
+  expect(unavailable).toContain(t.rail.live.unavailable);
+  expect(unavailable).not.toContain(t.rail.availability);
+  const now = Date.parse('2027-05-14T22:00:00Z');
+  const live = renderToStaticMarkup(createElement(RailPreview, {
+    ...props, now, live: [{ state: 'ok', station: 'AS', receivedAt: now, stale: false, departures: [] }],
+  }));
+  expect(live).toContain(t.rail.live.badge);
+  expect(live).not.toContain(t.rail.availability);
+});
