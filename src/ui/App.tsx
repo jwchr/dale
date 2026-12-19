@@ -194,11 +194,9 @@ function useDataset(): [DatasetState, () => void] {
 
         const result = await refresh;
         if (!live) return;
+        // The saved copy stays marked as saved unless the server confirms it; a newer schedule waits for a safe reload.
         if (typeof result === 'object') reloadForSchedule(result.version);
-        else {
-          const update = result === 'same' ? { checkedAt: Date.now() } : { fromCache: true };
-          setState((prev) => prev.status === 'ready' ? { ...prev, ...update } : prev);
-        }
+        else if (result === 'same') setState((prev) => prev.status === 'ready' ? { ...prev, fromCache: false, checkedAt: Date.now() } : prev);
       })
         .catch(() => { if (live) setState({ status: 'error' }); }).finally(() => clearTimeout(timer));
       return () => { live = false; ctl.abort(); refreshCtl.abort(); clearTimeout(timer); };

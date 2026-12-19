@@ -54,7 +54,7 @@ async function openAtGrace(result: Promise<Opening>, started: Promise<unknown>) 
   await vi.advanceTimersByTimeAsync(799);
   expect(opened).toBeUndefined();
   await vi.advanceTimersByTimeAsync(1);
-  expect(opened).toEqual({ ds: dataset, savedAt, refresh: expect.any(Promise) });
+  expect(opened).toEqual({ ds: dataset, savedAt, fromCache: true, refresh: expect.any(Promise) });
   return { refresh: opened!.refresh! };
 }
 
@@ -126,6 +126,23 @@ it('saves a valid background download under the downloaded version after the ope
   const saved = entries.get(scheduleUrl)!;
   expect(saved.headers.get(versionHeader)).toBe(updatedVersion);
   expect(await saved.clone().json()).toEqual(updated);
+});
+
+it('gives a stalled background download 15 seconds, then reports offline and keeps the old copy (Neon, A12)', async () => {
+  seed();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const waiting = delayedVersion(updatedVersion, 2_000);
+  let downloadSignal: AbortSignal | undefined;
+  fetchMock.mockImplementationOnce((_url, init) => { downloadSignal = init!.signal!; return new Promise<never>(() => {}); });
+  const { refresh } = await openAtGrace(loadLiveSchedule(api, new AbortController().signal), waiting);
+  let result: unknown;
+  void refresh.then(value => { result = value; });
+  await vi.advanceTimersByTimeAsync(1_200 + 14_999);
+  expect(result).toBeUndefined();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(downloadSignal?.aborted).toBe(true);
+  await expect(refresh).resolves.toBe('offline');
+  expect(cache.put).not.toHaveBeenCalled();
 });
 
 it('reports offline for an invalid background download and keeps the old copy', async () => {

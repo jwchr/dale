@@ -5,6 +5,8 @@ import { sha256Hex } from './sha256';
 const VERSION_HEADER = 'x-dale-schedule-version';
 const VERSION_TIMEOUT_MS = 3_000;
 const SCHEDULE_GRACE_MS = 800;
+/** A background download after the saved copy opened has its own limit: the opening timer no longer covers it (Neon, A12). */
+const REFRESH_DOWNLOAD_MS = 15_000;
 
 type ScheduleRefresh = 'same' | 'offline' | { result: 'updated'; version: string };
 type ScheduleLoad = { ds: Dataset; fromCache?: boolean; savedAt?: number; checkedAt?: number; refresh?: Promise<ScheduleRefresh> };
@@ -137,14 +139,18 @@ export async function loadLiveSchedule(api: string | undefined, signal: AbortSig
         const refreshWork = check.then(async (version): Promise<ScheduleRefresh> => {
           refreshSignal.throwIfAborted();
           if (version === savedVersion) return 'same';
-          const fresh = await download(refreshSignal);
+          const limit = new AbortController();
+          const limitTimer = setTimeout(() => limit.abort(), REFRESH_DOWNLOAD_MS);
+          const downloadSignal = AbortSignal.any([refreshSignal, limit.signal]);
+          const fresh = await untilAbort(download(downloadSignal), downloadSignal).finally(() => clearTimeout(limitTimer));
           if (!fresh.version) return 'offline';
           refreshSignal.throwIfAborted();
           await save(fresh.text, fresh.version);
           return fresh.version === savedVersion ? 'same' : { result: 'updated', version: fresh.version };
         });
         const refresh = untilAbort(refreshWork, refreshSignal).catch((): ScheduleRefresh => 'offline');
-        return { ...saved, refresh };
+        // Not checked yet: marked as the saved copy until the server confirms it (Neon, A12).
+        return { ...saved, fromCache: true, refresh };
       }
     }
 
