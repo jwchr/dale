@@ -156,3 +156,13 @@ it('recognizes a covered Friday when the weekday line uses calendar_dates only',
   expect(plan).toMatchObject({ status: 'available', lastForServiceDay: { serviceDate: '20270514' }, nextAfterLast: { serviceDate: '20270517' } });
   expect(plan.limitations).not.toContain('schedule_coverage_missing');
 });
+
+it('judges coverage from the return line’s own calendars, not a longer outbound-only calendar (CodeRabbit, #480)', () => {
+  const ds = copyDemo();
+  for (const cal of Object.values(ds.calendars)) { cal.end = '20261104'; cal.added = []; }
+  ds.calendars.OUTONLY = { days: [true, true, true, true, true, true, true], start: '20261101', end: '20261231', added: [], removed: [] };
+  ds.trips.push({ id: 'outbound-only', patternId: 'X0', serviceId: 'OUTONLY', times: [6 * 3600, 6 * 3600 + 360, 6 * 3600 + 2400] });
+  const plan = lastReturn(ds, inbound(ds), 'PABT');
+  expect(plan.status).toBe('unconfirmed');
+  expect(plan.limitations).toContain('schedule_coverage_missing');
+});

@@ -103,9 +103,10 @@ export function lastReturn(ds: Dataset, outbound: Departure, toStopId: string): 
     .filter((day): day is string => !!day).sort().at(-1)!;
   const checkedDates: string[] = [];
   for (let day = date; day <= checkThrough; day = addDays(day, 1)) checkedDates.push(day);
-  // Gaps between service dates within the feed's span can be genuine days without service.
+  // Gaps between service dates within the return line's own calendar span can be genuine days
+  // without service. Other routes' calendars say nothing about whether this return line is covered.
   let first = '99999999', last = '00000000';
-  for (const cal of Object.values(ds.calendars)) {
+  for (const cal of serviceIds.map((id) => ds.calendars[id]).filter((c) => !!c)) {
     const bounds = cal.start <= cal.end ? [cal.start, cal.end] : [];
     for (const day of [...bounds, ...cal.added]) {
       if (day < first) first = day;
