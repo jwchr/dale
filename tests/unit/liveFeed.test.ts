@@ -539,6 +539,31 @@ describe('fixed secret-safe connection diagnostics', () => {
     expect(retry.connectionFailures.updates).toEqual({ code: 'rate-limited', at: now });
     expect(text).not.toContain('private-token'); expect(text).not.toContain('private-error-body');
   });
+  it('keeps the one-hour wait for a legacy refused token after restart (Neon, #486 delta 1)', async () => {
+    let now = NOW, logins = 0;
+    const saved = new Map<string, unknown>();
+    const ctx = { storage: { get: async <T,>(k: string) => structuredClone(saved.get(k)) as T | undefined, put: async (k: string, v: unknown) => { saved.set(k, structuredClone(v)); } }, blockConcurrencyWhile: async <T,>(f: () => Promise<T>) => f() };
+    const Feed = createFeedClass(ds, (async (url: RequestInfo | URL) => {
+      if (String(url).endsWith('authenticateUser')) { logins++; return Response.json({ Authenticated: true, UserToken: 'private-token' }); }
+      return new Response('private-error-body', { status: 403 });
+    }) as typeof fetch, () => now);
+    const env = { ...creds, FEED: { idFromName: () => '', get: () => object } };
+    const object = new Feed(ctx, env);
+    expect((await (await object.fetch(request('/v1/status'))).json()).connectionFailures.vehicles).toEqual({ code: 'access-denied', at: NOW });
+    expect(logins).toBe(1);
+    const state = saved.get('state-v1') as { authFailures?: number; token?: unknown };
+    expect(state.token).toBeUndefined();
+    delete state.authFailures;
+    for (const minute of [2, 59]) {
+      now = NOW + minute * 60_000;
+      await new Feed(ctx, env).fetch(request('/v1/status'));
+      expect(logins).toBe(1);
+    }
+    now = NOW + 60 * 60_000;
+    await new Feed(ctx, env).fetch(request('/v1/status'));
+    expect(logins).toBe(2);
+  });
+
   it('logs in at most ten times a rolling day while every token is refused (Neon DEEP Nov 26)', async () => {
     let now = NOW, logins = 0;
     const saved = new Map<string, unknown>();

@@ -186,8 +186,10 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         if (stored && Number.isFinite(stored.authAt) && Number.isFinite(stored.pollAt)) {
           const failure = stored.failures?.authentication;
           // A login cut off mid-call left its time but neither a token nor a failure record (Neon, #486).
+          // A token the feeds refused was dropped on purpose; it keeps the one-hour wait, not the failed-login ladder (Neon, #486).
+          const legacyRefused = !stored.token && (stored.failures?.vehicles?.code === 'access-denied' || stored.failures?.updates?.code === 'access-denied');
           const failedLastLogin = (failure?.at === stored.authAt && failure.code !== 'authentication-cooldown' && failure.code !== 'request-ceiling')
-            || (stored.authAt > 0 && (!stored.token || stored.authAt >= stored.token.expiresAt));
+            || (stored.authAt > 0 && !legacyRefused && (!stored.token || stored.authAt >= stored.token.expiresAt));
           this.saved = {
             ...stored, transportVersion: 2, feedVersion: ds.meta.feedVersion,
             authFailures: stored.authFailures ?? (failedLastLogin ? 1 : 0),
