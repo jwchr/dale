@@ -1,6 +1,6 @@
 # Handoff: current state
 
-Updated 2026-12-18. Repository `jwchr/dale`; public app https://jwchr.github.io/dale/. Rules: `CLAUDE.md`. Decisions: `docs/DECISIONS.md`. This file is a short status page: no diary. What each pull request did is in `git log` and on GitHub; the long version of this file ended at commit b5f045e.
+Updated 2026-12-19. Repository `jwchr/dale`; public app https://jwchr.github.io/dale/. Rules: `CLAUDE.md`. Decisions: `docs/DECISIONS.md`. This file is a short status page: no diary. What each pull request did is in `git log` and on GitHub; the long version of this file ended at commit b5f045e.
 
 ## Built and live
 - **Site:** CI publishes main after every merge that changes the app; docs-only merges do not start a new build (version stamp top right, `v<version> · YYMMDD HHMM` in Eastern 24-hour time since #477). **Worker:** version 91783dc9 (Dec 17, 6:06 PM ET, Jeff's chat OK; preserve-enabled run 50179625782), NJ Transit schedule `ac6e9f64c098`, service through 2027-01-14. It carries #476 (`RAW_OVERFLOW` turned on) and #473 (storage-outage backup, D107) and #470 (Transit Trouble daily caps) on top of #446 (ride alerts part), #451, #452 (archive cleanup), #454, #455 and #461.
