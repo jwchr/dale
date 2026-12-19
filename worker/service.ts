@@ -14,6 +14,8 @@ import { BOARD_TARGET_MS, BusDvArchive, busDvCoverageStatus, newBusDvState, type
 import type { DvRow } from './gates';
 import { TrafficArchive, type TrafficState } from './traffic-archive';
 import { WeatherArchive, type WeatherState } from './weather-archive';
+import { LatestReadings } from './latest-readings';
+import { LATEST_PATH } from '../src/domain/latestReadings';
 import { createNormalizer, type NormalizedFeed } from './normalize';
 import { departureIndex, readWorkerDepartures, summarizeDepartures } from './departures';
 import { HistoryJournal, historyContextKey, HISTORY_INTERVAL_MS, type HistoryStorage } from './history-journal';
@@ -47,6 +49,8 @@ interface Storage extends Partial<HistoryStorage> {
 interface State { storage: Storage; blockConcurrencyWhile<T>(fn: () => Promise<T>): Promise<T>; waitUntil?(work: Promise<unknown>): void }
 interface Env extends Credentials, RideEnv, RoutingEnv { LIVE_GATES?: string; RAW_ARCHIVE?: string; RAW_OVERFLOW?: string; RAIL_GTFSRT_RAW?: string; RAILDATA_RAW?: string; BUSDV_RAW?: string; TRAFFIC_RAW?: string; WEATHER_RAW?: string; HISTORY_COLLECTION?: string; HISTORY_CADENCE_TEST_UNTIL?: string; ARRIVAL_BACKFILL?: string; ARRIVAL_CONFIDENCE?: string; EARLIER_BUSES?: string; TRANSIT_TROUBLE?: string; OWNER_HISTORY_SECRET?: string; HISTORY_ARCHIVE?: HistoryBucket; FEED: { idFromName(name: string): unknown; get(id: unknown): { fetch(request: Request): Promise<Response> } } }
 const OWNER_OVERFLOW_PROBE_PATH = '/v1/owner/raw-overflow-probe';
+// URL.search is also empty for a bare question mark.
+const latestHasQuery = (url: URL) => url.href.startsWith(url.origin + LATEST_PATH + '?');
 async function overflowProbeDenied(request: Request, env: Env) {
   if (env.RAW_OVERFLOW !== 'enabled') return new Response(null, { status: 404, headers: privateOwnerHeaders });
   const denied = await ownerAuthorization(request, env.OWNER_HISTORY_SECRET);
@@ -176,6 +180,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
     private historyAt: number | null = null;
     /** When this Durable Object instance started, in memory only: /v1/status shows it so restarts can be counted (Dec 5 gate gaps). */
     private readonly bootedAt = clock();
+    private readonly latest = new LatestReadings();
     constructor(ctx: State, env: Env) {
       this.ctx = ctx; this.env = env;
       // Live trains (#80) keep their own token and pace; they never trigger a bus refresh.
@@ -780,9 +785,13 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       // their time budget from this one start, so the pair ends as RailData and BUSDV2 do (Neon on #307).
       // The crossings stop starting calls 8 seconds in, so weather always gets its turn (Neon Nov26 g, #314).
       const laneStart = clock();
-      const observeFailure = (stream: string, code: string, at: number) => noteRawCheckFailure(checks, stream, code, at);
-      const trafficWork = traffic && trafficSlot !== undefined ? traffic.collect(trafficSlot, laneStart, observeFailure).catch(() => undefined) : undefined;
-      const weatherWork = weather && weatherPlan ? (trafficWork ?? Promise.resolve()).then(() => weather.collect(weatherPlan, laneStart, observeFailure)).catch(() => undefined) : undefined;
+      const observeFailure = (stream: string, code: string, at: number, sourceName: string) => {
+        noteRawCheckFailure(checks, stream, code, at);
+        this.latest.fail(sourceName, code, at);
+      };
+      const observeReading = (sourceName: string, at: number, text: string) => this.latest.accept(sourceName, at, text);
+      const trafficWork = traffic && trafficSlot !== undefined ? traffic.collect(trafficSlot, laneStart, observeFailure, observeReading).catch(() => undefined) : undefined;
+      const weatherWork = weather && weatherPlan ? (trafficWork ?? Promise.resolve()).then(() => weather.collect(weatherPlan, laneStart, observeFailure, observeReading)).catch(() => undefined) : undefined;
       for (const work of [railDataWork, busDvWork, trafficWork, weatherWork]) {
         if (!work) continue;
         const result = await work;
@@ -844,6 +853,13 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
     }
     async fetch(request: Request): Promise<Response> {
       const url = new URL(request.url);
+      if (url.pathname === LATEST_PATH) {
+        if (request.method !== 'GET') return new Response('Method not allowed', { status: 405, headers: { allow: 'GET' } });
+        if (latestHasQuery(url)) return new Response('Invalid latest query', { status: 400 });
+        return new Response(this.latest.body(clock()), {
+          headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=30' },
+        });
+      }
       if (url.pathname === OWNER_OVERFLOW_PROBE_PATH) {
         const denied = await overflowProbeDenied(request, this.env);
         if (denied) return denied;
@@ -1172,7 +1188,8 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
           return reply(body, response.status);
         } catch { return reply('Arrival confidence unavailable', 503); }
       }
-      if (!['/v1/live', '/v1/status', '/v1/departures', '/v1/collection', '/v1/rail', '/v1/gates', '/v1/pabt-gates', STATS_PATH].includes(url.pathname)) return reply('Not found', 404);
+      if (!['/v1/live', '/v1/status', '/v1/departures', '/v1/collection', '/v1/rail', '/v1/gates', '/v1/pabt-gates', STATS_PATH, LATEST_PATH].includes(url.pathname)) return reply('Not found', 404);
+      if (url.pathname === LATEST_PATH && latestHasQuery(url)) return reply('Invalid latest query', 400);
       if (url.pathname === STATS_PATH && url.search) return reply('Invalid stats query', 400);
       if (url.pathname === '/v1/gates' && url.search) return reply('Invalid gates query', 400);
       if (url.pathname === '/v1/pabt-gates') {
@@ -1193,6 +1210,7 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
         const response = await env.FEED.get(id).fetch(request);
         headers.set('content-type', 'application/json');
         const body = await response.text();
+        if (url.pathname === LATEST_PATH && response.ok) headers.set('cache-control', 'public, max-age=30');
         if (response.ok && ['/v1/live', '/v1/departures', '/v1/rail'].includes(url.pathname)) {
           headers.set(LIVE_ANSWERED_AT_HEADER, String(Date.now()));
           headers.set('access-control-expose-headers', LIVE_ANSWERED_AT_HEADER);

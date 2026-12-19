@@ -655,12 +655,12 @@ test.describe('leave-by countdown (issue #54)', () => {
     await card.getByRole('button', { name: 'Leave by', exact: true }).click();
     await expect(card.getByRole('heading', { name: 'Leave-by countdown' })).toBeFocused();
     await card.getByLabel('Minutes to walk to the stop').fill('75');
-    await card.getByRole('button', { name: 'Save' }).click();
+    await card.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(card.getByRole('alert')).toHaveText('Enter whole minutes: walking 0 to 60, spare 0 to 30.');
     await card.getByLabel('Minutes to walk to the stop').fill('5');
     await card.getByLabel('Spare minutes').fill('3');
     await card.getByLabel('Arrive by (optional)').fill('09:00');
-    await card.getByRole('button', { name: 'Save' }).click();
+    await card.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(card.getByRole('button', { name: 'Walking time' })).toBeFocused();
 
     const leave = card.locator('.leave-by');
@@ -683,7 +683,7 @@ test.describe('leave-by countdown (issue #54)', () => {
     // A long walk: the next buses are marked as out of reach, and the countdown is for one you can make.
     await page.locator('article[data-favorite-id]').getByRole('button', { name: 'Walking time' }).click();
     await page.getByLabel('Minutes to walk to the stop').fill('60');
-    await page.getByRole('button', { name: 'Save' }).click();
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(page.locator('article[data-favorite-id]').locator('.dep-toosoon').first()).toHaveText("Can't walk there in time");
 
     await page.getByRole('button', { name: 'Household', exact: true }).click();
@@ -713,12 +713,12 @@ test.describe('saved backup plans (issue #62)', () => {
 
     await box.getByRole('button', { name: 'Add a backup plan' }).click();
     await expect(box.getByLabel('Plan', { exact: true })).toBeFocused();
-    await box.getByRole('button', { name: 'Save' }).click();
+    await box.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(box.getByRole('alert')).toHaveText('Write the plan first.');
     await box.getByLabel('Plan', { exact: true }).fill('  Take the 167 to Hackensack  ');
     await box.getByLabel('Drop-off or pickup place (optional)').fill('Hackensack Bus Terminal');
     await box.getByLabel('Notes (optional)').fill('Text Sam first.\nWait inside.');
-    await box.getByRole('button', { name: 'Save' }).click();
+    await box.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(box.locator('.backup-plan')).toHaveText('Take the 167 to Hackensack');
     await expect(box).toContainText('Drop-off or pickup: Hackensack Bus Terminal');
     await expect(box.getByRole('button', { name: 'Add a backup plan' })).toBeFocused();
@@ -735,7 +735,7 @@ test.describe('saved backup plans (issue #62)', () => {
     await expect(box.locator('.backup-plan')).toHaveText('Take the 167 to Hackensack');
     await box.getByRole('button', { name: 'Edit' }).click();
     await box.getByLabel('Plan', { exact: true }).fill('Take the 167 to Hackensack, Sam picks me up');
-    await box.getByRole('button', { name: 'Save' }).click();
+    await box.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(box.locator('.backup-plan')).toHaveText('Take the 167 to Hackensack, Sam picks me up');
     await expect(box.getByRole('button', { name: 'Edit' })).toBeFocused();
     await expect(box.locator('.backup-note')).toHaveText('Text Sam first.\nWait inside.');

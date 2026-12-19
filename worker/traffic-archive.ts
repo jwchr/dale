@@ -55,6 +55,8 @@ export const dueSources = (slot: number): SourceName[] => (Object.keys(TRAFFIC_S
 
 export interface TrafficState { slot?: number }
 interface Entry { source: SourceName; url: string; receivedAt: number; status: 'ok' | string; text?: string }
+export type ObserveFailure = (stream: string, code: string, at: number, sourceName: string) => void;
+export type ObserveReading = (sourceName: string, receivedAt: number, text: string) => void;
 
 export async function boundedGet(url: string, fetchImpl: typeof fetch, timeoutMs: number, headers?: Record<string, string>): Promise<Uint8Array<ArrayBuffer>> {
   const ctl = new AbortController();
@@ -125,7 +127,7 @@ export class TrafficArchive {
    *  ARCHIVE_TURN_MS after `started`. Weather follows with the same `started`, so none starts after
    *  TRAFFIC_START_MS, and once a server times out the rest of its feeds wait for the next minute: one hung
    *  server can never use up the turn for the other servers and the weather (Neon Nov26 g, #314). */
-  async collect(slot: number, started = this.clock(), observeFailure?: (stream: string, code: string, at: number) => void): Promise<{ responses: RawResponse[]; failures: { feed: RawFeed; code: string; at: number }[]; secrets: string[] }> {
+  async collect(slot: number, started = this.clock(), observeFailure?: ObserveFailure, observeReading?: ObserveReading): Promise<{ responses: RawResponse[]; failures: { feed: RawFeed; code: string; at: number }[]; secrets: string[] }> {
     const entries: Entry[] = [], failures: { feed: RawFeed; code: string; at: number }[] = [], hung = new Set<string>();
     for (const source of dueSources(slot)) {
       const { feed, url: build, shape } = TRAFFIC_SOURCES[source] as Source, url = build(slot), host = new URL(url).host;
@@ -138,12 +140,15 @@ export class TrafficArchive {
         const code = safeNjtFailure(error), at = this.clock();
         if (code === 'timed-out') hung.add(host);
         failures.push({ feed, code, at });
-        try { observeFailure?.(`traffic-poll/${source}`, code, at); } catch { /* Diagnostics only. */ }
+        try { observeFailure?.(`traffic-poll/${source}`, code, at, source); } catch { /* Diagnostics only. */ }
         entries.push({ source, url, receivedAt: at, status: code });
       }
     }
     // One saved object per minute for all of them keeps R2 operations low; failures stay inside as fixed codes.
     if (!entries.some(e => e.status === 'ok')) return { responses: [], failures, secrets: [] };
+    for (const { source, receivedAt, status, text } of entries) if (status === 'ok' && text !== undefined) {
+      try { observeReading?.(source, receivedAt, text); } catch { /* Display parsing cannot interrupt collection. */ }
+    }
     const bundle = { v: 1, slot: new Date(slot).toISOString().slice(0, 16) + 'Z', responses: entries };
     const receivedAt = Math.max(...entries.map(e => e.receivedAt));
     return { responses: [{ feed: 'traffic-poll', receivedAt, bytes: new TextEncoder().encode(JSON.stringify(bundle)) as Uint8Array<ArrayBuffer> }], failures, secrets: [] };
