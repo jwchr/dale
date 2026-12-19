@@ -41,6 +41,15 @@ describe('Saved data parser', () => {
     }] })).toEqual([{ TITLE: 'Road blocked', LastUpdated: 123, facility: 'Sample Bridge', Location: 'Test Avenue' }]);
   });
 
+  it('reads Port Authority incident text from incidentMessage, keeping the allowlist (CodeRabbit, #482)', () => {
+    expect(parse('crossingIncidents', { status: 'Success', data: [{
+      incidentMessage: { subject: 'Bridge & Tunnel Alert', preMessage: 'The Sample Crossing has the right lane closed.',
+        formVariableItems: [{ variableName: 'Base Message', val: ['x'] }], CreatedBy: 'Synthetic Staff', 'Updated-By': 'Synthetic Staff',
+        sysVarTodayDateFormat: 'mm-dd-yyyy' },
+      CreatedDate: '1797655535250', ModifiedDate: '1797655535250',
+    }] })).toEqual([{ subject: 'Bridge & Tunnel Alert', message: 'The Sample Crossing has the right lane closed.', updateddate: 1797655535250 }]);
+  });
+
   it('flattens PATH trains from destinations without identifiers or extra feed fields', () => {
     expect(parse('pathArrivals', { results: [{ consideredStation: 'SAMPLE', destinations: [{
       label: 'ToNY', messages: [{

@@ -77,10 +77,17 @@ function select(row: Row, fields: readonly string[], allowBoolean = false): Late
   }
   return result;
 }
+/** Port Authority's Everbridge names for the shown fields: its text and time (checked on a live answer, Dec 19, 2026). */
+const INCIDENT_ALIASES: Readonly<Record<string, string>> = { premessage: 'message', modifieddate: 'updateddate' };
 function incidents(row: Row): LatestItem {
   const result: LatestItem = {};
-  for (const [key, value] of Object.entries(row)) {
-    if (INCIDENT_FIELDS.includes(key.toLowerCase())) Object.assign(result, select({ [key]: value }, [key]));
+  // Everbridge rows keep their text inside incidentMessage; the same allowlist applies there (CodeRabbit, #482).
+  for (const [key, value] of [...Object.entries(row), ...Object.entries(object(row.incidentMessage) ?? {})]) {
+    const alias = INCIDENT_ALIASES[key.toLowerCase()], field = alias ?? key;
+    if (!INCIDENT_FIELDS.includes(field.toLowerCase())) continue;
+    // Its times are epoch milliseconds written as text; as numbers the page shows them as Eastern dates.
+    const reading = alias === 'updateddate' && typeof value === 'string' && /^\d{12,13}$/.test(value) ? Number(value) : value;
+    Object.assign(result, select({ [field]: reading }, [field]));
   }
   return result;
 }
