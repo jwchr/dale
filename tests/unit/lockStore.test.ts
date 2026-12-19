@@ -173,3 +173,13 @@ it('reads the rides saved in both schedule modes, for clearing history (Codex re
   store.setItem(LOCK_KEY, '{broken'); expect(savedSessions(store).map((s) => s.id)).toEqual(['live']);
   expect(savedSessions(undefined)).toEqual([]);
 });
+
+it.each(['', 0, false, null])('discards a saved lock with malformed stop changes (%j)', stopChanges => {
+  const store = memory();
+  saveLock(store, ds, { dep, leg, session: waiting() }, lockedAt + 60_000);
+  const value = JSON.parse(store.getItem(LOCK_KEY)!);
+  value.session.stopChanges = stopChanges;
+  store.setItem(LOCK_KEY, JSON.stringify(value));
+  expect(loadLock(store, ds, dep.departs)).toBeUndefined();
+  expect(store.getItem(LOCK_KEY)).toBeNull();
+});

@@ -75,11 +75,11 @@ export function GpsSign() {
     </svg>GPS</span>;
 }
 
-/** The light tile beside each board: the big number and "min" under it (or "Now", "Cancelled"...). */
+/** The light tile beside each board: a number for short waits, or a label for longer waits and status. */
 export function MinutesTile({ t, minutes, text }: { t: Strings; minutes?: number; text: string }) {
-  return minutes !== undefined && minutes > 0
+  return minutes !== undefined && minutes > 0 && minutes < 60
     ? <span className="dep-tile" aria-hidden="true"><span className="dep-tile-num">{minutes}</span><span className="dep-tile-unit">{t.dash.minShort}</span></span>
-    : <span className="dep-tile" data-now={minutes !== undefined || undefined} aria-hidden="true"><span className="dep-tile-text">{text}</span></span>;
+    : <span className="dep-tile" data-now={minutes !== undefined && minutes <= 0 || undefined} aria-hidden="true"><span className="dep-tile-text">{text}</span></span>;
 }
 
 /** A stop drawn on the home map; `index` is its place in the bus's stop list, used to place the moving dots. */

@@ -831,7 +831,7 @@ function RouteBadge({ ds, routeId }: { ds: Dataset; routeId: string }) {
   return <span className="route-badge" data-express={r?.shortName.endsWith('T') ? 'true' : undefined}>{r ? routeNumber(r.shortName) : '?'}</span>;
 }
 
-function minutesUntil(now: number, at: number) { return Math.round((at - now) / 60_000); }
+function minutesUntil(now: number, at: number) { return Math.floor((at - now) / 60_000); }
 
 /** "7:20 AM", or "~7:20 AM" when the time is Dale's estimate rather than one NJ Transit published; screen readers hear "estimated" instead of the "~". */
 function TimeText({ ctx, at, estimated }: { ctx: Ctx; at: number; estimated: boolean }) {
