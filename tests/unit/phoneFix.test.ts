@@ -86,8 +86,9 @@ describe('phone fixes after the phone clock is set back (Codex review of #455)',
     expect(watches[0]!.opts?.maximumAge).toBe(10_000);
     doc.visibilityState = 'hidden'; handler();
     expect(got).toEqual([undefined]);
+    expect(geo.clearWatch).toHaveBeenCalledExactlyOnceWith(0);
+    expect(watches).toHaveLength(1);
     doc.visibilityState = 'visible'; handler();
-    expect(geo.clearWatch).toHaveBeenCalledWith(0);
     expect(watches[1]!.opts?.maximumAge).toBe(0);
     watches[0]!.ok(pos(Date.now()) as GeolocationPosition); // queued by the old watch
     expect(got).toHaveLength(1);

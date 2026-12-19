@@ -118,10 +118,13 @@ export function loadFavorites(storage: Pick<Storage, 'getItem'> | undefined): Fa
   }
 }
 
-export function saveFavorites(storage: Pick<Storage, 'setItem'> | undefined, list: Favorite[]): void {
+/** False when the list could not be saved (private browsing, full or blocked storage): it then lives in memory only. */
+export function saveFavorites(storage: Pick<Storage, 'setItem'> | undefined, list: Favorite[]): boolean {
+  if (!storage) return false;
   try {
-    storage?.setItem(KEY, JSON.stringify(list));
+    storage.setItem(KEY, JSON.stringify(list));
+    return true;
   } catch {
-    /* storage unavailable: keep in memory only */
+    return false;
   }
 }

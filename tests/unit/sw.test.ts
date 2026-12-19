@@ -20,6 +20,7 @@ let calls: { url: string; init?: RequestInit | undefined }[];
 let net: Net;
 let handlers: Record<string, (e: FakeEvent) => void>;
 let claimed: boolean;
+let skipped: number;
 
 const urlOf = (k: Key) => (typeof k === 'string' ? k : k.url);
 beforeEach(() => {
@@ -33,13 +34,18 @@ beforeEach(() => {
   registerWorker('test-build');
 });
 
-function registerWorker(build: string, scope = '/dale/') {
+function registerWorker(build: string, scope = '/dale/', files: { all?: string[]; small?: string[] } = {}) {
   handlers = {};
   claimed = false;
-  const match = (cache: Map<string, Response>, k: Key, opts?: { ignoreSearch?: boolean }) => {
+  skipped = 0;
+  const match = (cache: Map<string, Response>, k: Key, opts?: { ignoreSearch?: boolean; ignoreVary?: boolean }) => {
     const base = (u: string) => u.split('?')[0];
     const key = opts?.ignoreSearch ? [...cache.keys()].find((s) => base(s) === base(urlOf(k))) : urlOf(k);
-    return key ? cache.get(key)?.clone() : undefined;
+    const hit = key ? cache.get(key) : undefined;
+    // Like a browser: a copy saved from a plain fetch does not match a page request that carries Origin
+    // (a `crossorigin` script or stylesheet) when the server answered `Vary: Origin`.
+    const varies = /origin/i.test(hit?.headers.get('vary') ?? '') && typeof k !== 'string' && (k as FakeRequest).mode === 'cors';
+    return hit && (!varies || opts?.ignoreVary) ? hit.clone() : undefined;
   };
   const caches = {
     open: async (name: string) => {
@@ -50,12 +56,12 @@ function registerWorker(build: string, scope = '/dale/') {
         put: async (k: Key, res: Response) => { entries.set(urlOf(k), res); },
         keys: async () => [...entries.keys()],
         delete: async (k: Key) => entries.delete(urlOf(k)),
-        match: async (k: Key, opts?: { ignoreSearch?: boolean }) => match(entries, k, opts),
+        match: async (k: Key, opts?: { ignoreSearch?: boolean; ignoreVary?: boolean }) => match(entries, k, opts),
       };
     },
     keys: async () => [...cacheStorage.keys()],
     delete: async (name: string) => cacheStorage.delete(name),
-    match: async (k: Key, opts?: { cacheName?: string; ignoreSearch?: boolean }) => {
+    match: async (k: Key, opts?: { cacheName?: string; ignoreSearch?: boolean; ignoreVary?: boolean }) => {
       const named = opts?.cacheName ? cacheStorage.get(opts.cacheName) : undefined;
       const matches = opts?.cacheName ? (named ? [named] : []) : cacheStorage.values();
       for (const cache of matches) {
@@ -67,12 +73,15 @@ function registerWorker(build: string, scope = '/dale/') {
   };
   const self = {
     location: { origin: ORIGIN, href: `${ORIGIN}${scope}sw.js` },
-    skipWaiting: () => {},
+    skipWaiting: async () => { skipped++; },
     clients: { claim: async () => { claimed = true; } },
     addEventListener: (type: string, fn: (e: FakeEvent) => void) => { handlers[type] = fn; },
   };
   const fetch = (k: Key, init?: RequestInit) => { calls.push({ url: urlOf(k), init }); return net(urlOf(k), init); };
-  new Function('self', 'caches', 'fetch', source.replace('__DALE_SW_BUILD__', build))(self, caches, fetch);
+  const list = (names: string[] = []) => names.map((n) => JSON.stringify(n)).join(',');
+  const built = source.replace('__DALE_SW_BUILD__', build)
+    .replace('/*__DALE_SW_FILES__*/', list(files.all)).replace('/*__DALE_SW_SMALL__*/', list(files.small));
+  new Function('self', 'caches', 'fetch', built)(self, caches, fetch);
 }
 
 async function lifecycle(phase: 'install' | 'activate') {
@@ -137,12 +146,13 @@ describe('service worker', () => {
   });
 
   it('saves pages under one address without the query, so every ?now= or ?demo load gets the newest page', async () => {
-    net = async () => new Response('<html v2>');
+    const v2 = '<script type="module" src="/dale/assets/index-v2.js"></script>';
+    net = async (url) => new Response(url.endsWith('.js') ? 'js' : v2);
     const { kept } = handle(get('/dale/?now=2026-11-04T07:50', 'navigate'));
     await Promise.all(kept);
-    expect([...saved.keys()]).toEqual([`${ORIGIN}/dale/`]);
+    expect([...saved.keys()].sort()).toEqual([`${ORIGIN}/dale/`, `${ORIGIN}/dale/assets/index-v2.js`]);
     net = () => Promise.reject(new TypeError('offline'));
-    expect(await (await answer(get('/dale/?demo', 'navigate'))).text()).toBe('<html v2>');
+    expect(await (await answer(get('/dale/?demo', 'navigate'))).text()).toBe(v2);
     // A data request with a different query is not the same file, so it does not fall back.
     saved.set(`${ORIGIN}${DATA}?x=1`, new Response('{}'));
     await expect(answer(get(DATA))).rejects.toThrow();
@@ -189,6 +199,11 @@ describe('service worker', () => {
     await lifecycle('install');
     expect([...saved.keys()].sort()).toEqual(Object.keys(files).sort());
     expect(calls.map(({ url }) => url).sort()).toEqual(Object.keys(files).sort());
+  });
+
+  it('opens the saved script offline even when the host answers Vary: Origin and the page asks with crossorigin', async () => {
+    saved.set(`${ORIGIN}/dale/assets/index-abc.js`, new Response('js', { headers: { vary: 'Origin' } }));
+    expect(await (await answer(get('/dale/assets/index-abc.js', 'cors'))).text()).toBe('js');
   });
 
   it('changes the shell cache per build, removes older builds and preserves saved map and separate app caches', async () => {
@@ -257,6 +272,124 @@ describe('service worker', () => {
     expect(cacheStorage.has(CACHE_PREFIX + 'failed-build')).toBe(false);
     expect(await cacheStorage.get(old)?.get(`${ORIGIN}/dale/`)?.text()).toBe('old page');
     expect(claimed).toBe(false);
+  });
+
+  describe('a deploy while the rider has the old build saved', () => {
+    const PAGE = `${ORIGIN}/dale/`;
+    const OLD_JS = `${ORIGIN}/dale/assets/index-OLD.js`, NEW_JS = `${ORIGIN}/dale/assets/index-NEW.js`;
+    const html = (name: string) => `<script type="module" src="/dale/assets/index-${name}.js"></script>`;
+    const never = () => new Promise<Response>(() => {});
+    /** The old build is installed and controls the page; the server now has the new build. */
+    async function deployed(newScript: () => Promise<Response>) {
+      net = async (url) => new Response(url === PAGE ? html('OLD') : url === OLD_JS ? 'OLD APP' : '{}');
+      await lifecycle('install');
+      net = (url) => url === PAGE ? Promise.resolve(new Response(html('NEW')))
+        : url === NEW_JS ? newScript() : Promise.resolve(new Response('gone', { status: 404 }));
+    }
+    const offline = () => { net = () => Promise.reject(new TypeError('offline')); };
+    const open = async () => (await answer(get('/dale/', 'navigate'))).text();
+
+    it('on weak signal keeps the saved page, whose script is saved, and still opens offline later', async () => {
+      await deployed(never); // the 1 kB page gets through, its script does not
+      expect(await open()).toBe(html('OLD'));
+      expect(await saved.get(PAGE)!.clone().text()).toBe(html('OLD'));
+      offline();
+      expect(await open()).toBe(html('OLD'));
+      expect(await (await answer(get('/dale/assets/index-OLD.js'))).text()).toBe('OLD APP');
+    });
+
+    it('on good signal opens the new page at once and saves it with its script', async () => {
+      await deployed(async () => new Response('NEW APP'));
+      const { res, kept } = handle(get('/dale/', 'navigate'));
+      expect(await (await res!).text()).toBe(html('NEW'));
+      expect((await res!).headers.get('x-arriba-from-cache')).toBeNull();
+      await Promise.all(kept);
+      offline();
+      expect(await open()).toBe(html('NEW'));
+      expect(await (await answer(get('/dale/assets/index-NEW.js'))).text()).toBe('NEW APP');
+    });
+
+    it('swaps in the new page once a slow script has arrived, never before', async () => {
+      let arrive!: (r: Response) => void;
+      await deployed(() => new Promise((r) => { arrive = r; }));
+      const { res, kept } = handle(get('/dale/', 'navigate'));
+      expect(await (await res!).text()).toBe(html('OLD'));
+      expect(await saved.get(PAGE)!.clone().text()).toBe(html('OLD'));
+      arrive(new Response('NEW APP'));
+      await Promise.all(kept); // the worker stays alive until the page and its script are saved
+      expect(await saved.get(PAGE)!.clone().text()).toBe(html('NEW'));
+      expect(saved.has(NEW_JS)).toBe(true);
+    });
+
+    it('keeps the saved page when the new script fails', async () => {
+      await deployed(async () => new Response('busy', { status: 503 }));
+      const { res, kept } = handle(get('/dale/', 'navigate'));
+      expect(await (await res!).text()).toBe(html('OLD'));
+      await Promise.all(kept);
+      expect(await saved.get(PAGE)!.clone().text()).toBe(html('OLD'));
+      expect(saved.has(NEW_JS)).toBe(false);
+    });
+
+    it('never saves a page that names none of the app files (a Wi-Fi sign-in page) over the saved one', async () => {
+      await deployed(async () => new Response('NEW APP'));
+      net = async () => new Response('<html>Sign in to Wi-Fi</html>');
+      const { res, kept } = handle(get('/dale/', 'navigate'));
+      expect(await (await res!).text()).toBe(html('OLD'));
+      await Promise.all(kept);
+      expect(await saved.get(PAGE)!.clone().text()).toBe(html('OLD'));
+    });
+
+    it('leaves the app\'s own check of the page to the network and never saves it', async () => {
+      await deployed(async () => new Response('NEW APP'));
+      const { res, kept } = handle(get('/dale/', 'cors')); // the update check's fetch, not a navigation
+      expect(res).toBeUndefined();
+      await Promise.all(kept);
+      expect(await saved.get(PAGE)!.clone().text()).toBe(html('OLD'));
+    });
+
+    it('with nothing saved yet, uses the page from the network even if its script is slow', async () => {
+      net = (url) => url === PAGE ? Promise.resolve(new Response(html('NEW'))) : never();
+      expect(await open()).toBe(html('NEW'));
+      expect(saved.has(PAGE)).toBe(false);
+    });
+  });
+
+  it('lets a waiting update take over only when a page asks', () => {
+    const kept: Promise<unknown>[] = [];
+    const message = (data: unknown) => (handlers.message as unknown as (e: { data: unknown; waitUntil: (p: Promise<unknown>) => void }) => void)({ data, waitUntil: (p) => { kept.push(p); } });
+    message({ type: 'something-else' });
+    message(undefined);
+    expect(skipped).toBe(0);
+    message({ type: 'dale-activate' });
+    expect(skipped).toBe(1);
+    expect(kept).toHaveLength(1);
+  });
+
+  it('saves the small lazy files at install and carries unchanged files over from the old build', async () => {
+    const at = (p: string) => `${ORIGIN}/dale/${p}`;
+    cacheStorage.set(CACHE_PREFIX + 'test-build', new Map([
+      [at('assets/RouteMap-same.js'), new Response('map code')],
+      [at('assets/photo-same.webp'), new Response('photo')],
+      [at('assets/index-OLD.js'), new Response('old app')],
+      [at(''), new Response('old page')],
+    ]));
+    registerWorker('next-build', '/dale/', {
+      all: ['assets/index-NEW.js', 'assets/Stats-new.js', 'assets/RouteMap-same.js', 'assets/photo-same.webp', 'assets/photo-unseen.webp'],
+      small: ['assets/Stats-new.js'],
+    });
+    net = async (url) => new Response(url === at('') ? '<script src="/dale/assets/index-NEW.js"></script>' : 'new');
+    await lifecycle('install');
+    const current = cacheStorage.get(CACHE_PREFIX + 'next-build')!;
+    expect([...current.keys()].sort()).toEqual([at(''), at('assets/Stats-new.js'), at('assets/index-NEW.js'), at('data/corridor.json')].sort());
+    const fetched = calls.length;
+    await lifecycle('activate');
+    expect(calls).toHaveLength(fetched); // carried over, not downloaded again
+    expect(await current.get(at('assets/RouteMap-same.js'))!.clone().text()).toBe('map code');
+    expect(current.has(at('assets/photo-same.webp'))).toBe(true);
+    expect(current.has(at('assets/index-OLD.js'))).toBe(false);
+    expect(current.has(at('assets/photo-unseen.webp'))).toBe(false);
+    expect(await current.get(at(''))!.clone().text()).toContain('index-NEW.js');
+    expect(cacheStorage.has(CACHE_PREFIX + 'test-build')).toBe(false);
   });
 
   it('leaves other sites and non-GET requests alone', () => {

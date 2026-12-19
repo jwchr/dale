@@ -61,10 +61,13 @@ export function createEarlierDomain(ds: Dataset) {
     return { trip, pattern, date, route: route.shortName };
   }
   function keepAt(now: number) {
-    const today = localYmd(now, ds.meta.timezone), yesterday = addDays(today, -1);
+    const tz = ds.meta.timezone;
+    const today = localYmd(now, tz), yesterday = addDays(today, -1), tomorrow = addDays(today, 1);
     return (id: string) => {
       const m = match(id);
-      if (!m || m.date < yesterday || m.date > today) return;
+      if (!m || m.date < yesterday || m.date > tomorrow) return;
+      // On spring-forward eve, tomorrow's GTFS service can start before local midnight.
+      if (m.date === tomorrow && localYmd(tripTimeAt(ds, m.trip, m.date, 0), tz) !== today) return;
       return m;
     };
   }
@@ -85,7 +88,7 @@ export function createEarlierDomain(ds: Dataset) {
       .some(at => typeof at === 'number' && Number.isFinite(at) && localYmd(at, tz) === today);
     return Object.fromEntries(Object.entries(rows).filter(([id, row]) => {
       const m = keep(id);
-      return m && (m.date === today || grace || reportedToday(row) || runsToday(m));
+      return m && (m.date >= today || grace || reportedToday(row) || runsToday(m));
     }));
   }
   /** `pruneAfter` false lets a replay of stored batches prune once at the end (CodeRabbit #424): pruning after each
@@ -158,7 +161,8 @@ export function createEarlierDomain(ds: Dataset) {
       const scheduled = tripTimeAt(ds, m.trip, m.date, index);
       // Live progress already shows the bus left; a bus that left early is listed before its scheduled time,
       // and one that left just before midnight counts for today (Neon BONUS Nov24).
-      if (localYmd(scheduled, ds.meta.timezone) !== today && localYmd(row.progress[0], ds.meta.timezone) !== today) continue;
+      if (localYmd(scheduled, ds.meta.timezone) !== today
+        && (m.date > today || localYmd(row.progress[0], ds.meta.timezone) !== today)) continue;
       function time(i: number, arrival: boolean): EarlierTime {
         const scheduledAt = m!.trip.estimated?.includes(i) ? null : arrival ? tripArrivalAt(ds, m!.trip, m!.date, i) ?? null : tripTimeAt(ds, m!.trip, m!.date, i);
         const gps = row.gps[i], est = row.est?.[i], p = row.predictions[`${i}:${arrival ? 'arrival' : 'departure'}`];

@@ -74,7 +74,8 @@ function ageLock(lock: TripLock, now: number, state?: OfficialFeedState): TripLo
   const aged = reduceLock(lock, { type: 'tick', now });
   if (aged.status !== 'tracked') return aged;
   if (state === 'unreachable' && (lock.status === 'stale' || lock.status === 'vanished')) return lock;
-  return aged.last && isOfficialFeedGap(state) ? { ...aged, status: 'stale' } : aged;
+  if (aged.last && isOfficialFeedGap(state)) return lock.status === 'stale' ? lock : { ...aged, status: 'stale' };
+  return aged;
 }
 
 /** A bounded in-memory history, not an archive or a promise of pre-lock coverage. */

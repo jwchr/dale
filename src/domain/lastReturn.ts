@@ -94,18 +94,26 @@ export function lastReturn(ds: Dataset, outbound: Departure, toStopId: string): 
   const nextAfterLast = lastForServiceDay ? all.find((dep) => dep.departs > lastForServiceDay.departs) : undefined;
   const firstReturn = all.find((dep) => dep.departs >= arrival.at);
 
-  // Validate availability for the line/stop pair, not a different route's far-future calendar.
+  // Check that the return line's trips reference real calendars.
   const patterns = new Set(ds.patterns.filter((p) => p.routeId === outbound.route.id
     && boardIndex(ds, p, leg.fromStopId) >= 0 && dropIndex(ds, p, leg.toStopId, boardIndex(ds, p, leg.fromStopId) + 1) >= 0).map((p) => p.id));
   const serviceIds = [...new Set(ds.trips.filter((t) => patterns.has(t.patternId)).map((t) => t.serviceId))];
-  const calendars = serviceIds.map((id) => ds.calendars[id]);
-  if (!serviceIds.length || calendars.some((c) => !c)) limitations.push('calendar_missing');
+  if (!serviceIds.length || serviceIds.some((id) => !ds.calendars[id])) limitations.push('calendar_missing');
   const checkThrough = [tomorrow, nextAfterLast?.serviceDate, nextAfterLast && localYmd(nextAfterLast.departs, ds.meta.timezone)]
     .filter((day): day is string => !!day).sort().at(-1)!;
   const checkedDates: string[] = [];
   for (let day = date; day <= checkThrough; day = addDays(day, 1)) checkedDates.push(day);
-  const covered = checkedDates.every((day) => calendars.some((c) => c && ((day >= c.start && day <= c.end) || c.added.includes(day))));
-  if (!covered) limitations.push('schedule_coverage_missing');
+  // Gaps between service dates within the return line's own calendar span can be genuine days
+  // without service. Other routes' calendars say nothing about whether this return line is covered.
+  let first = '99999999', last = '00000000';
+  for (const cal of serviceIds.map((id) => ds.calendars[id]).filter((c) => !!c)) {
+    const bounds = cal.start <= cal.end ? [cal.start, cal.end] : [];
+    for (const day of [...bounds, ...cal.added]) {
+      if (day < first) first = day;
+      if (day > last) last = day;
+    }
+  }
+  if (date < first || checkThrough > last) limitations.push('schedule_coverage_missing');
   if (ds.meta.transcribed && checkedDates.some(isNjtHoliday)) limitations.push('holiday_schedule_missing');
   if (lastForServiceDay && !nextAfterLast) limitations.push('following_departure_unknown');
   if (lastForServiceDay?.estimated || nextAfterLast?.estimated) limitations.push('estimated_departure');

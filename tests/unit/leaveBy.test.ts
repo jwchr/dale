@@ -116,3 +116,13 @@ describe('stored leave plans', () => {
     expect(loadFavorites({ getItem: () => raw })).toEqual([{ id: 'x', label: 'Work', fromStopId: 'a', toStopId: 'b', routeIds: [], leave: { out: { walkMin: 4, cushionMin: 1 } } }]);
   });
 });
+
+it.each([
+  ['2027-11-07T05:19:00Z', '2027-11-07T05:36:00Z', 17], // 1:19 AM daylight time: the first 1:36 AM is next
+  ['2027-11-07T05:50:00Z', '2027-11-07T06:36:00Z', 46], // 1:50 AM daylight time: the first one passed, the second is next
+] as const)('on fall-back night picks the next 1:36 AM still ahead when now is %s', (instant, expected, minutes) => {
+  const now = Date.parse(instant);
+  const deadline = arriveByDeadline(now, '01:36', TZ);
+  expect(deadline).toBe(Date.parse(expected));
+  expect(deadline! - now).toBe(minutes * MIN);
+});

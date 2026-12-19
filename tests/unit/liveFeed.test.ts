@@ -16,14 +16,17 @@ const updates = () => binaryFeed([{ id: 'u', tripUpdate: update() }]);
 const dep = () => departuresOn(ds, { stopId: '2', date: '20261104' }).find((d) => d.tripId === 'T1')!;
 const request = (path = '/v1/live?trip=T1&date=20261104') => new Request('https://dale-live.test.workers.dev' + path);
 const creds = { NJT_API_USERNAME: 'synthetic-user', NJT_API_PASSWORD: 'synthetic-password' };
-function harness(positions = gps) {
+function harness(positions = gps, beforeLogin = () => {}) {
   let now = NOW;
   const saved = new Map<string, unknown>(), calls: string[] = [];
   const storage = { get: async <T,>(key: string) => structuredClone(saved.get(key)) as T | undefined, put: async (key: string, v: unknown) => { saved.set(key, structuredClone(v)); } };
   const ctx = { storage, blockConcurrencyWhile: async <T,>(fn: () => Promise<T>) => fn() };
   const net = (async (url: RequestInfo | URL) => {
     calls.push(String(url));
-    if (String(url).endsWith('authenticateUser')) return Response.json({ Authenticated: 'True', UserToken: 'private-synthetic-token' });
+    if (String(url).endsWith('authenticateUser')) {
+      beforeLogin();
+      return Response.json({ Authenticated: 'True', UserToken: 'private-synthetic-token' });
+    }
     return new Response(new Uint8Array(String(url).endsWith('getVehiclePositions') ? positions() : updates()).buffer);
   }) as typeof fetch;
   const Feed = createFeedClass(ds, net, () => now);
@@ -375,6 +378,116 @@ describe('bounded private NJ Transit client', () => {
   });
 });
 
+describe('bus login retry timing', () => {
+  function retryHarness() {
+    let down = true;
+    const h = harness(gps, () => { if (down) throw new Error('synthetic network failure'); });
+    let object = h.object;
+    return {
+      ...h,
+      poll: async (minutes: number) => {
+        h.clock(NOW + minutes * 60_000);
+        return (await object.fetch(request('/v1/status'))).json();
+      },
+      logins: () => h.calls.filter(call => call.endsWith('authenticateUser')).length,
+      restart: () => { object = new h.Feed(h.ctx, h.env); },
+      setDown: (value: boolean) => { down = value; },
+    };
+  }
+
+  it('waits past one minute and retries a failed login at two minutes', async () => {
+    const h = retryHarness();
+    const first = await h.poll(0);
+    expect((await h.poll(1)).connectionFailures.authentication).toEqual(first.connectionFailures.authentication);
+    expect(h.logins()).toBe(1);
+    await h.poll(2);
+    expect(h.logins()).toBe(2);
+  });
+
+  it('waits 2, 5, 15, 30, 60 and 60 minutes after consecutive failures', async () => {
+    const h = retryHarness();
+    await h.poll(0);
+    let at = 0, attempts = 1;
+    for (const wait of [2, 5, 15, 30, 60, 60]) {
+      at += wait;
+      await h.poll(at - 1);
+      expect(h.logins()).toBe(attempts);
+      await h.poll(at);
+      expect(h.logins()).toBe(++attempts);
+    }
+  });
+
+  it('keeps the five-minute delay after the second failure across restart', async () => {
+    const h = retryHarness();
+    await h.poll(0);
+    await h.poll(2);
+    h.restart();
+    await h.poll(6);
+    expect(h.logins()).toBe(2);
+    await h.poll(7);
+    expect(h.logins()).toBe(3);
+  });
+
+  it('resets the delay on success and retries immediately at expiry', async () => {
+    const h = retryHarness();
+    await h.poll(0);
+    await h.poll(2);
+    h.setDown(false);
+    expect((await h.poll(7)).connectionFailures.authentication).toBeUndefined();
+    const saved = h.saved.get('state-v1') as { token: { expiresAt: number } };
+    saved.token.expiresAt = NOW + 8 * 60_000;
+    h.restart();
+    h.setDown(true);
+    await h.poll(8);
+    expect(h.logins()).toBe(4);
+    await h.poll(9);
+    expect(h.logins()).toBe(4);
+    await h.poll(10);
+    expect(h.logins()).toBe(5);
+  });
+
+  it('stops retrying failed logins at the rolling cap and resumes when a slot frees up', async () => {
+    const h = retryHarness();
+    for (const at of [0, 2, 7, 22, 52, 112, 172, 232, 292, 352]) await h.poll(at);
+    expect(h.logins()).toBe(10);
+    await h.poll(412);
+    await h.poll(1439);
+    expect(h.logins()).toBe(10);
+    await h.poll(1440);
+    expect(h.logins()).toBe(11);
+  });
+
+  it('treats a legacy login cut off mid-call as a failure: two minutes, not an instant retry (Neon, #486)', async () => {
+    const h = retryHarness();
+    await h.poll(0);
+    const saved = h.saved.get('state-v1') as { authFailures?: number; failures?: { authentication?: unknown } };
+    delete saved.authFailures; delete saved.failures?.authentication;
+    h.restart();
+    await h.poll(1);
+    expect(h.logins()).toBe(1);
+    await h.poll(2);
+    expect(h.logins()).toBe(2);
+  });
+
+  it('uses two minutes for a legacy failure and no delay after a legacy success', async () => {
+    for (const failed of [true, false]) {
+      const h = retryHarness();
+      h.setDown(failed);
+      await h.poll(0);
+      const saved = h.saved.get('state-v1') as { authFailures?: number; token?: { expiresAt: number } };
+      delete saved.authFailures;
+      if (saved.token) saved.token.expiresAt = NOW + 60_000;
+      h.restart();
+      await h.poll(1);
+      expect(h.logins()).toBe(failed ? 1 : 2);
+      if (failed) {
+        await h.poll(2);
+        expect(h.logins()).toBe(2);
+      }
+    }
+  });
+});
+
 describe('fixed secret-safe connection diagnostics', () => {
   it('keeps configuration failure distinct and preserves its cause during cooldown', async () => {
     let now = NOW;
@@ -426,6 +539,31 @@ describe('fixed secret-safe connection diagnostics', () => {
     expect(retry.connectionFailures.updates).toEqual({ code: 'rate-limited', at: now });
     expect(text).not.toContain('private-token'); expect(text).not.toContain('private-error-body');
   });
+  it('keeps the one-hour wait for a legacy refused token after restart (Neon, #486 delta 1)', async () => {
+    let now = NOW, logins = 0;
+    const saved = new Map<string, unknown>();
+    const ctx = { storage: { get: async <T,>(k: string) => structuredClone(saved.get(k)) as T | undefined, put: async (k: string, v: unknown) => { saved.set(k, structuredClone(v)); } }, blockConcurrencyWhile: async <T,>(f: () => Promise<T>) => f() };
+    const Feed = createFeedClass(ds, (async (url: RequestInfo | URL) => {
+      if (String(url).endsWith('authenticateUser')) { logins++; return Response.json({ Authenticated: true, UserToken: 'private-token' }); }
+      return new Response('private-error-body', { status: 403 });
+    }) as typeof fetch, () => now);
+    const env = { ...creds, FEED: { idFromName: () => '', get: () => object } };
+    const object = new Feed(ctx, env);
+    expect((await (await object.fetch(request('/v1/status'))).json()).connectionFailures.vehicles).toEqual({ code: 'access-denied', at: NOW });
+    expect(logins).toBe(1);
+    const state = saved.get('state-v1') as { authFailures?: number; token?: unknown };
+    expect(state.token).toBeUndefined();
+    delete state.authFailures;
+    for (const minute of [2, 59]) {
+      now = NOW + minute * 60_000;
+      await new Feed(ctx, env).fetch(request('/v1/status'));
+      expect(logins).toBe(1);
+    }
+    now = NOW + 60 * 60_000;
+    await new Feed(ctx, env).fetch(request('/v1/status'));
+    expect(logins).toBe(2);
+  });
+
   it('logs in at most ten times a rolling day while every token is refused (Neon DEEP Nov 26)', async () => {
     let now = NOW, logins = 0;
     const saved = new Map<string, unknown>();
@@ -479,4 +617,17 @@ describe('known legacy pre-network transport failure migration', () => {
       now += 31_000; await new Feed(ctx, env).fetch(request('/v1/status')); expect(calls).toHaveLength(1);
     }
   });
+});
+
+it('rejects non-string live states and prediction kinds without coercion', () => {
+  const packet = {
+    v: 1, source: LIVE_SOURCE, feedVersion: ds.meta.feedVersion, receivedAt: NOW, tripInstanceId: 'T1@20261104',
+    vehicles: { state: 'ok' }, updates: { state: 'ok' }, observations: [], predictions: [], skippedStops: [],
+  };
+  expect(parseLiveSnapshot(packet, ds, 'T1', '20261104', NOW)).toEqual(packet);
+  for (const malformed of [
+    { vehicles: { state: ['ok'] } },
+    { updates: { state: { toString: null } } },
+    { predictions: [{ stopIndex: 0, at: NOW, observedAt: NOW, kind: ['arrival'] }] },
+  ]) expect(() => parseLiveSnapshot({ ...packet, ...malformed }, ds, 'T1', '20261104', NOW)).toThrow('Invalid live bus response');
 });

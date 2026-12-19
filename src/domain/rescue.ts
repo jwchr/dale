@@ -89,6 +89,7 @@ export const RESCUE_HORIZON_MS = 4 * 3600_000;
 export const OVERNIGHT_GAP_MS = 2 * 3600_000;
 /** How far ahead to look for that break (it must start within this window, and be followed by a known trip). */
 const LAST_SEARCH_MS = 20 * 3600_000;
+const LAST_FOLLOWER_DAYS = 7;
 
 /**
  * Scheduled options from `fromStopId` to `homeStopId` departing between `now` and the horizon, nearest
@@ -167,7 +168,7 @@ export function rescueOptions(corridor: Dataset, fromStopId: string, homeStopId:
           sameLine: dep.route.id === usualRouteId, lastOnLine: false,
           ...(widerRouteIds.has(dep.route.id) ? { wider: true } : {}),
         };
-        if (option.sameLine && dep.departs >= now - 60_000 && dep.departs <= now + LAST_SEARCH_MS + OVERNIGHT_GAP_MS) {
+        if (option.sameLine && dep.departs >= now - 60_000) {
           const prevLine = line.get(dep.tripInstanceId);
           if (!prevLine || (prevLine.acrossFromBoard && !option.acrossFromBoard)) line.set(dep.tripInstanceId, option);
         }
@@ -193,12 +194,25 @@ export function rescueOptions(corridor: Dataset, fromStopId: string, homeStopId:
     const [y2, m2, d2] = parseYmd(addDays(date, 1));
     return zonedWallTime(y2, m2, d2, 3, 0, tz);
   };
-  const breakAt = onLine.findIndex((o, i) => {
-    const next = onLine[i + 1];
-    return !!next && o.dep.departs <= now + LAST_SEARCH_MS && next.dep.departs - o.dep.departs >= OVERNIGHT_GAP_MS
-      && next.dep.departs > threeAmAfter(o.dep.departs);
+  const overnight = threeAmAfter(now);
+  const isCandidate = (o: RescueOption) => o.dep.departs <= now + LAST_SEARCH_MS && o.dep.departs < overnight;
+  // Only extend the search if a candidate has no known follower in the ordinary departure lists.
+  let laterDeparture: number | undefined;
+  const final = onLine.at(-1);
+  if (usualRouteId && final && isCandidate(final)) {
+    for (let offset = 3; offset <= LAST_FOLLOWER_DAYS && laterDeparture === undefined; offset++) {
+      const date = addDays(today, offset);
+      for (const board of boards) {
+        const next = departuresOn(ds, { stopId: board.id, date, routeIds: [usualRouteId] })
+          .find(dep => homeDropIndex(ds, dep.pattern, homes, dep.stopIndex + 1) >= 0);
+        if (next && (laterDeparture === undefined || next.departs < laterDeparture)) laterDeparture = next.departs;
+      }
+    }
+  }
+  const lastOnLine = onLine.find((o, i) => {
+    const next = onLine[i + 1]?.dep.departs ?? laterDeparture;
+    return isCandidate(o) && next !== undefined && next > overnight && next - o.dep.departs >= OVERNIGHT_GAP_MS;
   });
-  const lastOnLine = breakAt >= 0 ? onLine[breakAt] : undefined;
 
   let options = [...found.values()].sort((a, b) => a.arrives - b.arrives || a.dep.departs - b.dep.departs).slice(0, limit);
   if (lastOnLine) {

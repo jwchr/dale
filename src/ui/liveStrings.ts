@@ -16,7 +16,7 @@ export const liveStrings = {
     },
     motion: 'Animate live indicators', motionNote: 'Gentle broadcast pulse for fresh live data. Turn it off here; reduced-motion preferences also keep it still.',
     mapLabel: 'Selected bus and its scheduled stops', positionUnknown: 'ACTUAL BUS LOCATION UNKNOWN', scheduleHelp: 'These are scheduled times. Any current NJ Transit departure estimate is shown separately above. Lock this departure to check its GPS.', privacy: 'Live checks send trip and stop identifiers to Dale’s server. Your phone location, waiting reports and commute labels are not sent.',
-    open: 'Live buses · 163 / 164 / 165', backup: 'Open the printed 165 schedule', mode: 'Live bus pilot',
+    open: 'Live buses', backup: 'Open the printed 165 schedule', mode: 'Live bus pilot',
     moveTitle: 'Your saved commute needs one quick update',
     moveBody: (count: number) => `Dale now uses NJ Transit’s official schedule. ${count === 1 ? 'This commute was' : 'These commutes were'} saved with the printed timetable, so find your stop once more:`,
     moveFind: 'Find my stop',
@@ -36,7 +36,7 @@ export const liveStrings = {
     predictionPast: 'That estimate is in the past. It does not confirm that the bus arrived; check alternatives if it is not here.',
     predictionMissing: 'No current departure prediction for this stop. Use the scheduled time as a backup.',
     skipped: 'NJ Transit reports that this trip skips your boarding stop. Check an alternative; the selected bus has not been changed.',
-    limits: 'Pilot: only exact matches to the current bus feed are tracked. Unknown service dates, ambiguous matches and old feeds stay scheduled-only. Gates and train live data are not connected.',
+    limits: 'Pilot: only exact matches to the current bus feed are tracked. Unknown service dates, ambiguous matches and old feeds stay scheduled-only.',
   },
   es: {
     rows: {
@@ -55,7 +55,7 @@ export const liveStrings = {
     },
     motion: 'Animar indicadores en vivo', motionNote: 'Pulso suave para datos recientes en vivo. Puedes desactivarlo aquí; también se respeta la preferencia de movimiento reducido.',
     mapLabel: 'Autobús elegido y sus paradas programadas', positionUnknown: 'UBICACIÓN REAL DEL AUTOBÚS DESCONOCIDA', scheduleHelp: 'Estos son horarios programados. Cualquier estimación actual de NJ Transit se muestra por separado arriba. Fija esta salida para consultar su GPS.', privacy: 'Las consultas envían identificadores de viajes y paradas al servidor de Dale. No se envían tu ubicación, reportes de espera ni nombres de viajes.',
-    open: 'Autobuses en vivo · 163 / 164 / 165', backup: 'Abrir el horario impreso del 165', mode: 'Prueba de autobuses en vivo',
+    open: 'Autobuses en vivo', backup: 'Abrir el horario impreso del 165', mode: 'Prueba de autobuses en vivo',
     moveTitle: 'Tu viaje guardado necesita una actualización rápida',
     moveBody: (count: number) => `Dale ahora usa el horario oficial de NJ Transit. ${count === 1 ? 'Este viaje se guardó' : 'Estos viajes se guardaron'} con el horario impreso, así que busca tu parada una vez más:`,
     moveFind: 'Buscar mi parada',
@@ -75,6 +75,6 @@ export const liveStrings = {
     predictionPast: 'Esa estimación ya pasó. No confirma que el autobús haya llegado; consulta alternativas si no está.',
     predictionMissing: 'No hay una predicción actual de salida para esta parada. Usa el horario programado como respaldo.',
     skipped: 'NJ Transit indica que este viaje no para en tu parada de subida. Consulta otra opción; el autobús elegido no cambió.',
-    limits: 'Prueba: solo se siguen coincidencias exactas con los datos actuales. Fechas desconocidas, coincidencias ambiguas y datos antiguos muestran solo el horario. Las puertas y los datos de trenes en vivo no están conectados.',
+    limits: 'Prueba: solo se siguen coincidencias exactas con los datos actuales. Fechas desconocidas, coincidencias ambiguas y datos antiguos muestran solo el horario.',
   },
 };
