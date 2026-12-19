@@ -1,0 +1,101 @@
+# Roadmap from the Dec 18, 2026 full review (D108)
+
+Jeff ordered every review finding fixed and every dropped feature built (D108). This is the order of work
+for whichever chat builds it. The full report with file and line for every item is private (Drive,
+"Dale full review - 2026-12-18", plus the reviewer files beside the Control Center's records); security and
+privacy items are named there, not here, because this repository is public.
+
+Rules that still apply to every item: `CLAUDE.md` (source and age on live data, English and Spanish, no silent
+bus switch), one pull request per bug family, CodeRabbit plus Neon on every pull request, two outside reviews
+and Jeff's yes for each Worker deploy. D108 lifts the wait for a mock-up before building; each new visible
+piece is still shown to Jeff as a real screenshot once it is built, and he can change or pull it.
+
+Status words: **open**, **in progress** (pull request number), **done** (pull request number). Update this
+table in the pull request that finishes an item, and delete the file when every row is done.
+
+## A. App bugs (no Worker deploy)
+
+| # | Item | Where | Status |
+| --- | --- | --- | --- |
+| A1 | Blank app after a deploy on weak signal: a newer page replaces the saved one only once its files are saved too | `public/sw.js` | in progress |
+| A2 | An open app learns about a new build and takes it at a safe moment (never while a bus is followed) | `src/data/appUpdate.ts`, `public/sw.js` | in progress |
+| A3 | An open app reloads itself after the server's schedule changes, so live buses do not silently stop | `src/data/liveSchedule.ts`, `src/ui/App.tsx` | in progress |
+| A4 | Ask the browser to keep saved trips; one line when a save fails | `src/ui/App.tsx`, `src/domain/favorites.ts` | in progress |
+| A5 | Small lazy files saved at install; unchanged files carried over between builds | `public/sw.js`, `vite.config.ts` | in progress |
+| A6 | "Last bus tonight" mark when the next bus is more than 22 hours away (Friday, Saturday, holiday eves) | `src/domain/rescue.ts` | in progress |
+| A7 | Earlier buses and lockable trips that belong to tomorrow's service date; last-return coverage by feed span | `src/domain/schedule.ts`, `earlierBuses.ts`, `lastReturn.ts` | in progress |
+| A8 | Wording: hours in long countdowns, singular forms, one rounding rule for "in N min" | `src/ui/i18n.ts` and string files | in progress |
+| A9 | iPhone zoom on the rename field and the station picker; location watch stops while Dale is hidden | `src/ui/styles.css`, `usePhoneFix.ts` | in progress |
+| A10 | Stale text (measured lines, "Preview only", "milestone M3"); two Spanish fits | string files, `styles.css` | in progress |
+| A11 | Fall-back hour in leave-by; saved-lock and live-answer hardening | `src/domain/leaveBy.ts`, `lockStore.ts` | in progress |
+| A12 | Opening shows the saved copy first and checks in the background (today it can wait 7 seconds) | `public/sw.js`, `src/data/liveSchedule.ts` | open |
+| A13 | Phone Back on a quick second press (Android): test on a phone first, fix if real | `src/ui/App.tsx` | open |
+| A14 | Road distances, never straight-line, in feet and miles, in Near me and Get me home (needs a walking-distance source through the "Checked before building" step) | `src/ui/rescueStrings.ts`, `i18n.ts` | open |
+| A15 | "Scheduled only" explanation opens on tap, not only on hover | `src/ui/App.tsx` | open |
+
+## B. Worker fixes (each deploy needs Jeff's yes and two outside reviews)
+
+| # | Item | Where | Status |
+| --- | --- | --- | --- |
+| B1 | Slow storage must not stall the next NJ Transit requests: a save that times out goes to the hold, and the poll moves on | `worker/raw-archive.ts` | open |
+| B2 | A rider's request waits at most 2 to 3 seconds for an in-progress NJ Transit fetch, then gets the saved answer with its age | `worker/service.ts` | open |
+| B3 | "Saving raw data" light reads the age of the newest save, not only the reason code | `worker/` health | open |
+| B4 | No false red light after a backup episode; backlog drains at least as fast as answers arrive | `worker/raw-archive.ts` | open |
+| B5 | Train board keeps the last good board through one failed call | `worker/` rail board | open |
+| B6 | One failed NJ Transit login retries sooner than an hour | `worker/` bus login | open |
+| B7 | Rate limit on public reads; minimum length for the owner secret; stop recording wrong codes past the cap | `worker/service.ts`, `owner-history.ts`, `ride-alerts.ts` | open |
+| B8 | Transit Trouble reads the fresh local copy like the other stats jobs (short plan first); weather and miles filled in | `worker/transit-trouble-summary.ts` | open |
+| B9 | Cheaper proof than a full read-back after every save (plan first); a read-back drill script that opens a raw file from the archive | `worker/raw-archive.ts`, `scripts/` | open |
+
+## C. Saved data that no screen shows (D108: "make a page for each ... a link on the main page")
+
+One Worker route serves the newest saved answer of each source with its source name and age; the app gets a
+"Saved data" page per feed, reached from one link at the bottom of the main page. Looks come later (D108).
+
+| # | Item | Status |
+| --- | --- | --- |
+| C1 | Worker route for the newest saved answer per source (Port Authority crossing times and crossing alerts, 511NJ incidents, Port Authority crossing and terminal incidents, PATH arrivals and alerts, NJ Transit bus, rail and light rail advisories and customer notices, weather) | open |
+| C2 | App pages, one per feed, plus the link at the bottom of the main page; English and Spanish; source and age on every page | open |
+| C3 | Then: an alert line on the saved trip and a tunnel line on the dashboard, replacing "Dale doesn't check NJ Transit alerts yet." | open |
+
+## D. Finished features to turn on
+
+| # | Item | Status |
+| --- | --- | --- |
+| D1 | "Get me to New York" (`VITE_NY_NOW`) and same-hour history (`VITE_HOUR_POOL`): two site settings, then a live check | open |
+
+## E. Approved features never built
+
+| # | Item | Decision | Status |
+| --- | --- | --- | --- |
+| E1 | Count of scheduled trips that showed up; per-route score of NJ Transit's estimates | D102 | open |
+| E2 | Smooth chase map dot; tap the time to refresh | D102 | open |
+| E3 | Bus crowding; per-car train crowding | D102 | open |
+| E4 | Lincoln Tunnel helix traffic | D102 | open |
+| E5 | Trains and PATH in Get me home (`docs/plans/2026-12-10-trains-and-path-home.md`) | D103 | open |
+| E6 | Gate countdown without GPS; hide direction buttons while in New York; Chase page redesign | D96, D97, D98 | open |
+| E7 | "Get me close" and "To my doorstep" | D88 | open |
+| E8 | Chase by car: which stop the car can reach; send to the car | chat, Nov-Dec | open |
+| E9 | Alert when a gate is assigned; gate-change notice (`gateChanged` in `src/domain/gate.ts` has no caller) | chat | open |
+| E10 | Top speed and Dale's own arrival estimate on the bus check page | chat | open |
+| E11 | Desktop layout (the app is phone width on a big screen) | chat, Dec 2 | open |
+| E12 | Rider toggle, top right | chat, Dec 4 | open |
+| E13 | Data page totals for the past day, 7 days and month (today "N/A"); Stats link easier to reach | chat | open |
+| E14 | Fare zones on the main page | chat, Dec 5 | open |
+| E15 | Detour watching, storm center, train lateness stats | chat | open |
+
+## F. Housekeeping
+
+| # | Item | Status |
+| --- | --- | --- |
+| F1 | Mac traffic recorder: the "is this excessive?" review, and write it down in `docs/HANDOFF.md` | open |
+| F2 | Hudson County counts on Stats from a better source; a lasting fix for the learning store cap (fills about Jan 31, 2027) | open |
+| F3 | CI: split the browser tests in two; Node 24 before Apr 30, 2027; replace one helper library to clear the 3 moderate warnings | open |
+| F4 | Simpler: one "what else can I take" place, fewer appearance controls, one sentence set for "no live estimate", one Stats entry | open |
+| F5 | Repository settings the builder may change without a secret: auto-delete merged branches, description | open |
+
+## Waiting on Jeff (one ask, through the Control Center)
+
+Each Worker deploy when its pull request is reviewed; the security and privacy decisions in the private report
+(history cleanup, branch protection with a production environment, outdated-library alerts, the stop-sign
+photo question); moving hosting to Cloudflare; the TRANSCOM sign-in.
