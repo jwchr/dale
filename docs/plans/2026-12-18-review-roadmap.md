@@ -103,6 +103,25 @@ terms do not allow it gets an owner-key page instead.
 | F4 | Simpler: one "what else can I take" place, fewer appearance controls, one sentence set for "no live estimate", one Stats entry | Each of the four exists in one place only | open |
 | F5 | Repository settings the builder may change without a secret: auto-delete merged branches, description | See the item | open |
 
+## G. Methods audit (Jeff, Dec 18: "is there a better way ... are we taking the best approach?")
+
+The audit (Drive, Gemini Reviews: "Dale methods audit - 2026-12-18.md") keeps the overall setup and the live bus
+math. Rows in its order of value; Worker rows follow the B rules.
+
+| # | Item | Done when | Status |
+| --- | --- | --- | --- |
+| G1 | Daily copy of closed archive days to the Mac | Each closed day is copied and its file count and hashes checked against the archive | open |
+| G2 | Stats lateness rebuilt on GPS arrivals, one count per trip at one fixed stop (today it reads "stopped at" reports NJ Transit does not send) | Stats shows trips checked, 5+ and 10+ late and the worst trip from GPS arrivals, with a new method version | open |
+| G3 | Accuracy check: NJ Transit's predictions and the "Usually" range scored against GPS arrivals (offline script, private archive) | A dated result file gives error by how far ahead the prediction was, and the range's real coverage | open |
+| G4 | Raw archive packed per feed every 15 minutes, each answer kept byte for byte with its own hash (plan first) | Plan reviewed; then packs restore every answer exactly and writes drop by about 95% | open |
+| G5 | "Measured on N of the last M scheduled days" on the history card and the dashboard range | The card names measured and scheduled days; no-show days are never folded into the histogram | open |
+| G6 | Bus check headline from the band holding the middle trip; "It varies" when no band holds most | The headline can no longer contradict the bars | open |
+| G7 | Holidays, Christmas week and storm days kept out of ordinary weekdays (`docs/plans/2026-12-04-unusual-days.md`) | See the plan | open |
+| G8 | Polls on a fixed 30-second grid | Polls per feed per day within 1% of 2,880, and each API still under 40,000 a day | open |
+| G9 | Learning store keeps one small row per measured arrival, with a method version | Cells are rebuilt from rows by query, and the store has room past Jan 31, 2027 | open |
+| G10 | Daily trend numbers from the 6-hour fresh copy; method changes and backtests on the Mac copy | Stats are never more than a day behind | open |
+| G11 | Small: ghost buses judged by stops passed in order; "miles driven" ignores GPS steps under 25 m | Each with a test | open |
+
 ## Waiting on Jeff (one ask, through the Control Center)
 
 Each Worker deploy when its pull request is reviewed; the security and privacy decisions in the private report;
