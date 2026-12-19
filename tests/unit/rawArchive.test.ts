@@ -19,6 +19,17 @@ import { COUNT_MAX_BYTES, countJson } from '../../worker/record-count';
 import { liveDataset as ds, NOW, binaryFeed, vehicle, update } from '../helpers/liveBus';
 const databases: DatabaseSync[] = [];
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); for (const db of databases.splice(0)) db.close(); });
+/** Runs a capture under fake timers, moving the clock only to the next timer that is set. Real work (hashing,
+ *  gzip, SQLite) then takes no fake time, so a slow machine does not make a capture look longer (CI, #483). */
+async function drive<T>(run: Promise<T>) {
+  let done = false;
+  const settled = run.finally(() => { done = true; });
+  while (!done) {
+    await new Promise<void>(resolve => setImmediate(resolve));
+    if (!done && vi.getTimerCount() > 0) await vi.advanceTimersToNextTimerAsync();
+  }
+  return settled;
+}
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 const original = () => new Uint8Array(binaryFeed([{ id: 'synthetic', vehicle: vehicle() }]));
 const input = (receivedAt = NOW, bytes = original()): RawResponse => ({ feed: 'getVehiclePositions', receivedAt, bytes });
@@ -603,13 +614,7 @@ describe('raw archive outage recovery', () => {
     for (let n = 0; n < 6; n++) {
       const at = Date.now(), batch = poll(at);
       answers.push(...batch);
-      let done = false;
-      const capture = h.raw.capture(batch, at, []).finally(() => { done = true; });
-      while (!done) {
-        await vi.advanceTimersByTimeAsync(250);
-        await new Promise<void>(resolve => setImmediate(resolve));
-      }
-      await capture;
+      await drive(h.raw.capture(batch, at, []));
       const elapsed = Date.now() - at;
       durations.push(elapsed);
       if (elapsed < 30_000) await vi.advanceTimersByTimeAsync(30_000 - elapsed);
@@ -671,10 +676,7 @@ describe('raw archive outage recovery', () => {
     // Each put is healthy but slow: 5 seconds, well under R2's own 12 second limit.
     vi.spyOn(h.bucket, 'put').mockImplementation((...args: Parameters<typeof realPut>) =>
       new Promise(resolve => setTimeout(resolve, 5_000)).then(() => realPut(...args)));
-    let done = false;
-    const capture = h.raw.capture(poll(NOW), NOW, []).finally(() => { done = true; });
-    while (!done) { await vi.advanceTimersByTimeAsync(250); await new Promise<void>(resolve => setImmediate(resolve)); }
-    await capture;
+    await drive(h.raw.capture(poll(NOW), NOW, []));
     expect(Date.now() - NOW).toBeLessThan(16_000);
     const status = h.raw.status();
     expect(status.failures).toBe(0);
