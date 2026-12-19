@@ -1148,7 +1148,7 @@ const es: Strings = {
   },
   bound: { label: '¿Hacia dónde?', ny: 'A Nueva York', nj: 'A Nueva Jersey', townNone: 'Ninguna parada de este pueblo va en esta dirección. Prueba la otra.', searchNone: 'Ninguna parada con ese nombre va en esta dirección. Prueba la otra.' },
   nearMe: {
-    button: 'Paradas cerca de mí',
+    button: 'Cerca de mí',
     mapLabel: 'Mapa de las paradas más cercanas y dónde estás. Los números coinciden con la lista.',
     mapFailed: 'El mapa no puede cargarse ahora. La lista de abajo sigue funcionando.',
     mapTitle: 'Mapa', mapCredits: 'Mostrar u ocultar los créditos del mapa',
