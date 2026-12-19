@@ -76,9 +76,9 @@ async function harness(options: { collection?: boolean; archive?: boolean; gates
       return new Response(null, { status: pushStatus });
     }
     const endpoint = url.split('/').pop()!; calls.push({ endpoint, at: now });
-    if (endpoint === 'authenticateUser') return Response.json({ Authenticated: 'True', UserToken: 'private-synthetic-token' });
     const failure = feedFailures.get(endpoint);
     if (failure !== undefined) return new Response(null, { status: failure });
+    if (endpoint === 'authenticateUser') return Response.json({ Authenticated: 'True', UserToken: 'private-synthetic-token' });
     const seconds = Math.floor(now / 1000);
     if (endpoint === 'getVehiclePositions') {
       const entity = [];
@@ -197,17 +197,22 @@ describe('live feed retention after a failed poll (#282)', () => {
   it('keeps both feeds when login is in cooldown', async () => {
     const h = await harness({ keys: null });
     const good = await live(h);
-    // Simulate a lost token while the persisted login cooldown is still active.
+    // Force a fresh login and fail it while the previous feed data is still usable.
     const state = await h.ctx.storage.get<Record<string, unknown>>('state-v1');
     await h.ctx.storage.put('state-v1', { ...state, token: undefined });
     h.restart();
-    const calls = h.calls.length;
+    h.feedFailures.set('authenticateUser', 503);
     h.clock(NOW + 30_000);
     expect(await h.health()).toMatchObject({
-      connectionFailures: { authentication: { code: 'authentication-cooldown', at: NOW + 30_000 } },
+      connectionFailures: { authentication: { code: 'http-error', at: NOW + 30_000 } },
+    });
+    const calls = h.calls.length;
+    h.clock(NOW + 60_000);
+    expect(await h.health()).toMatchObject({
+      connectionFailures: { authentication: { code: 'http-error', at: NOW + 30_000 } },
     });
     expect(h.calls).toHaveLength(calls);
-    expect(await live(h)).toEqual({ ...good, receivedAt: NOW + 30_000 });
+    expect(await live(h)).toEqual({ ...good, receivedAt: NOW + 60_000 });
   });
 
   it('writes the actual failure and no carried-over records to the history journal', async () => {

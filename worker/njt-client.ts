@@ -3,6 +3,12 @@ import { BodyTooLarge, readCapped } from './bounded-body.ts';
 // Used by the private Worker and its deployment-time static-feed builder. Fixed official host only.
 export type NjtEndpoint = 'authenticateUser' | 'getToken' | 'getGTFS' | 'getVehiclePositions' | 'getTripUpdates' | 'getAlerts' | 'getBusDV';
 export const RAW_RESPONSE_MAX_BYTES = 32 * 1024 * 1024;
+const AUTH_RETRY_MINUTES = [0, 2, 5, 15, 30, 60] as const;
+export const REFUSED_TOKEN_RETRY_MS = 60 * 60_000;
+export function authRetryDelayMs(failures: number): number {
+  return AUTH_RETRY_MINUTES[Math.min(failures, AUTH_RETRY_MINUTES.length - 1)]! * 60_000;
+}
+
 export interface Credentials { NJT_API_USERNAME: string; NJT_API_PASSWORD: string }
 export class NjtError extends Error {
   code: string;

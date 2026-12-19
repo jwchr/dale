@@ -5,7 +5,7 @@ import type { Dataset } from '../src/domain/types';
 import { isServiceActive } from '../src/domain/schedule';
 import { validServiceDate, validVehicleId, LIVE_MAX_AGE_MS, LIVE_SOURCE, type LiveBusSnapshot } from '../src/domain/liveBus';
 import { LIVE_ANSWERED_AT_HEADER } from '../src/domain/serverClock.ts';
-import { authenticate, njtRequest, NjtError, RAW_RESPONSE_MAX_BYTES, safeNjtFailure, type Credentials } from './njt-client';
+import { authenticate, authRetryDelayMs, njtRequest, NjtError, RAW_RESPONSE_MAX_BYTES, REFUSED_TOKEN_RETRY_MS, safeNjtFailure, type Credentials } from './njt-client';
 import { GateCollector } from './gate-collector';
 import { NJT_REQUEST_LIMIT, reserveRequests, type RequestBudget } from './request-budget';
 import { RailGtfsrt, newRailGtfsrtState, type RailGtfsrtState } from './rail-gtfsrt';
@@ -61,7 +61,7 @@ interface BusFeeds { vehicles: SavedFeed; updates: SavedFeed; ghostFixesOmitted?
 type SavedPabtBoard = PabtBoard & { dvRows?: { at: number; rows: DvRow[] } };
 interface Saved { gateBudget?: RequestBudget; busBudget?: RequestBudget; railGtfsrt?: RailGtfsrtState; railData?: RailDataState;
   /** Private: holds BUSDV2's own token. Never exposed by any endpoint. */
-  busDv?: BusDvState; traffic?: TrafficState; weather?: WeatherState; rawArchive?: RawArchiveState; transportVersion?: number; failures?: ConnectionFailures; feedVersion?: string; token?: { value: string; expiresAt: number }; authAt: number; authMints?: number[]; pollAt: number; historyAt?: number;
+  busDv?: BusDvState; traffic?: TrafficState; weather?: WeatherState; rawArchive?: RawArchiveState; transportVersion?: number; failures?: ConnectionFailures; feedVersion?: string; token?: { value: string; expiresAt: number }; authAt: number; authFailures?: number; authMints?: number[]; pollAt: number; historyAt?: number;
   dataChecks?: DataCheckState;
   /** Private ghost-bus board index health (timing only, no board rows or vehicle IDs). */
   ghostBoardHealth?: BoardIndexHealth & { rawCollector?: true; resetId?: string };
@@ -72,7 +72,7 @@ const PABT_KEY = 'pabt-v1';
 const GHOST_BOARD_HEALTH_RESET = 'ghost-board-health-reset-v1';
 const ALERTS_TIMEOUT_MS = 8_000;
 const unavailable = (): NormalizedFeed => ({ feed: { state: 'unavailable' }, observations: [], updates: [] });
-const POLL_MS = HISTORY_INTERVAL_MS, AUTH_RETRY_MS = 3600_000;
+const POLL_MS = HISTORY_INTERVAL_MS;
 /** Bus positions change about every 15 seconds (Mac backup, Nov 27, 2026: report age p50 7 s, p90 13 s), so
  * saving them every 30 seconds lost about half the reports. One extra raw-only answer halfway between polls
  * (Jeff, Nov 27, 2026: "Yes, every 15 s"). Trip updates and everything else keep the 30-second pace. */
@@ -185,14 +185,20 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         const stored = await ctx.storage.get<Saved>('state-v1');
         this.pabt = await ctx.storage.get<SavedPabtBoard>(PABT_KEY);
         if (stored && Number.isFinite(stored.authAt) && Number.isFinite(stored.pollAt)) {
+          const failure = stored.failures?.authentication;
+          const failedLastLogin = failure?.at === stored.authAt && failure.code !== 'authentication-cooldown' && failure.code !== 'request-ceiling';
           this.saved = {
             ...stored, transportVersion: 2, feedVersion: ds.meta.feedVersion,
+            authFailures: stored.authFailures ?? (failedLastLogin ? 1 : 0),
             ...(stored.feedVersion === ds.meta.feedVersion ? {} : { vehicles: undefined, updates: undefined }),
           };
           // Legacy redirect:'error' failed during workerd Request construction, before any
           // NJ Transit request. Release only that known failure once; preserve real denials,
           // valid tokens, the global poll pace and every failure from the fixed transport.
-          if (stored.transportVersion === undefined && !stored.token && stored.failures?.authentication?.code === 'network-error') this.saved.authAt = 0;
+          if (stored.transportVersion === undefined && !stored.token && failure?.code === 'network-error') {
+            this.saved.authAt = 0;
+            this.saved.authFailures = 0;
+          }
           if (stored.transportVersion !== 2) await ctx.storage.put('state-v1', this.saved);
         }
         this.gates = new GateCollector(ds, ctx.storage, env, (count) => this.reserveGate(count), fetchImpl, clock, () => this.gateWrites(3, clock()));
@@ -671,7 +677,10 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       // Bus alerts are saved whole, raw only, while statewide saving is on (no region file).
       const busAlerts = !!saving && !regionRoutes;
       const authMints = this.saved.authMints = (this.saved.authMints ?? []).filter(at => at <= now && now - at < AUTH_DAY_MS);
-      const authCooldown = needsAuth && (now - this.saved.authAt < AUTH_RETRY_MS || authMints.length >= AUTH_DAILY_LIMIT);
+      const authFailures = this.saved.authFailures ?? 0;
+      const refusedToken = !this.saved.token && (this.saved.failures?.vehicles?.code === 'access-denied' || this.saved.failures?.updates?.code === 'access-denied');
+      const authWait = authFailures ? authRetryDelayMs(authFailures) : refusedToken ? REFUSED_TOKEN_RETRY_MS : 0;
+      const authCooldown = needsAuth && (authMints.length >= AUTH_DAILY_LIMIT || now - this.saved.authAt < authWait);
       // Live buses reserve first; alerts take one more request only if it still fits (Neon Nov26 e, #301 P2).
       const busBudget = this.saved.busBudget ??= { hours: {} };
       const busAllowed = !authCooldown && reserveRequests(busBudget, needsAuth ? 3 : 2, now);
@@ -686,16 +695,17 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         if (authCooldown) throw new NjtError('authentication-cooldown');
         if (!busAllowed) throw new NjtError('request-ceiling');
         if (!this.saved.token || this.saved.token.expiresAt <= now) {
-          this.saved.authAt = now; authMints.push(now);
+          // Count an attempt before I/O so an interrupted login still has a durable retry delay.
+          this.saved.authAt = now; this.saved.authFailures = authFailures + 1; authMints.push(now);
           await this.ctx.storage.put('state-v1', this.saved);
           this.saved.token = { value: await authenticate(this.env, fetchImpl), expiresAt: now + 20 * 3600_000 };
+          this.saved.authFailures = 0;
           delete this.saved.failures.authentication;
           await this.ctx.storage.put('state-v1', this.saved);
         }
         const token = this.saved.token.value;
         // One endpoint refusing the token must not cut off the other: keep the shared token while a
-        // feed still works with it. A refusal with no working feed drops it, so login is retried
-        // (within the existing one-hour cooldown) instead of reusing a dead token until it expires.
+        // feed still works with it. A refusal with no working feed drops it and paces re-login.
         let denials = 0, successes = 0;
         rawSecrets.push(token);
         const fetchFeed = async (endpoint: 'getVehiclePositions' | 'getTripUpdates', kind: 'vehicles' | 'updates') => {

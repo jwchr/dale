@@ -14,6 +14,7 @@ export const RAIL_SOURCE = 'NJ Transit RailData';
 export const RAIL_STATIONS: Readonly<Record<string, string>> = { AS: 'PV', EX: 'PV', TS: 'PV', SE: '', NY: '' };
 /** One agency request per station per minute at most: five stations stay under 7,200 a day, below the 40,000 limit. */
 export const RAIL_BOARD_MS = 60_000;
+const RAIL_LAST_GOOD_MS = 10 * 60_000;
 /** After NJ Transit says the limit is reached, every station waits this long before asking again. */
 export const RAIL_PAUSE_MS = 15 * 60_000;
 /** NJ Transit allows 10 token requests a day and recommends one. Dale uses at most 3, an hour apart, so the manual
@@ -45,6 +46,8 @@ export type RailFailure = 'service-message' | 'configuration-missing' | 'token-l
 export interface RailBoard {
   v: 1; source: typeof RAIL_SOURCE; station: string;
   state: 'ok' | 'unavailable'; reason?: RailFailure;
+  /** Why the latest refresh failed while this board was retained. */
+  lastError?: RailFailure;
   /** When Dale received this answer from NJ Transit; null when there is none. Receipt is not NJ Transit's own time. */
   receivedAt: number | null;
   departures: RailDeparture[];
@@ -182,14 +185,21 @@ const RAIL_KEY = 'rail-v1';
 export class RailBoards {
   private saved?: Promise<RailSaved>;
   private boards = new Map<string, { at: number; board: RailBoard }>();
+  private lastGood = new Map<string, RailBoard>();
   private loading = new Map<string, Promise<RailBoard>>();
   private minting?: Promise<string>;
   constructor(private storage: RailStorage, private env: Credentials, private fetchImpl: typeof fetch = fetch, private clock = Date.now) {}
 
   async board(station: string): Promise<RailBoard> {
     if (!Object.hasOwn(RAIL_STATIONS, station)) throw new Error('unknown station');
-    const cached = this.boards.get(station);
-    if (cached && this.clock() - cached.at < RAIL_BOARD_MS) return cached.board;
+    const cached = this.boards.get(station), now = this.clock();
+    if (cached && now - cached.at < RAIL_BOARD_MS) {
+      const { board } = cached;
+      if (board.lastError && board.receivedAt !== null && now - board.receivedAt >= RAIL_LAST_GOOD_MS) {
+        cached.board = this.unavailable(station, board.lastError);
+      }
+      return cached.board;
+    }
     let task = this.loading.get(station);
     if (!task) {
       task = this.load(station).finally(() => this.loading.delete(station));
@@ -221,13 +231,22 @@ export class RailBoards {
       // While paused after a rate limit, no station asks NJ Transit at all.
       if (this.clock() < (saved.pausedUntil ?? 0)) throw new RailError('rate-limited');
       board = await this.fetchBoard(station);
+      this.lastGood.set(station, board);
     } catch (error) {
       const reason = error instanceof RailError ? error.code : 'unexpected-response';
-      board = { v: 1, source: RAIL_SOURCE, station, state: 'unavailable', reason, receivedAt: null, departures: [], skippedRows: 0 };
+      const good = this.lastGood.get(station);
+      // A fullscreen station message replaces NJ Transit's own board, so the old departures are not shown under it.
+      board = good && reason !== 'service-message' && good.receivedAt !== null && this.clock() - good.receivedAt < RAIL_LAST_GOOD_MS
+        ? { ...good, lastError: reason }
+        : this.unavailable(station, reason);
     }
     // Failures are cached for the same minute, so a broken feed is never hammered.
     this.boards.set(station, { at: this.clock(), board });
     return board;
+  }
+
+  private unavailable(station: string, reason: RailFailure): RailBoard {
+    return { v: 1, source: RAIL_SOURCE, station, state: 'unavailable', reason, receivedAt: null, departures: [], skippedRows: 0 };
   }
 
   /** Exactly one schedule request per call. A refused token is dropped; the next minute may mint a new one. */

@@ -176,10 +176,70 @@ describe('RailBoards', () => {
     expect((await rail.board('EX')).state).toBe('ok');
     expect(tokens).toBe(2);
     h.advance(RAIL_BOARD_MS); down = true;
-    expect(await rail.board('EX')).toMatchObject({ state: 'unavailable', reason: 'http-error' });
+    const retained = await rail.board('EX');
+    expect(retained).toMatchObject({ state: 'ok', lastError: 'http-error' });
     const cached = h.calls.length; down = false;
-    expect((await rail.board('EX')).state).toBe('unavailable');
+    expect(await rail.board('EX')).toBe(retained);
     expect(h.calls.length).toBe(cached);
+  });
+
+  function outage() {
+    let down = false;
+    const h = harness((method, fields) => method === 'getToken' ? tokenOk() : down
+      ? json({}, 503) : json(board([row()], String(fields.get('station')))));
+    const rail = h.make();
+    return { ...h, rail, setDown: (value: boolean) => { down = value; } };
+  }
+
+  it('keeps the same departures and receipt time for the affected station after a failed refresh', async () => {
+    const h = outage(), good = await h.rail.board('EX');
+    h.advance(61_000); h.setDown(true);
+    expect(await h.rail.board('EX')).toEqual({ ...good, lastError: 'http-error' });
+    expect(await h.rail.board('AS')).toMatchObject({ state: 'unavailable', reason: 'http-error', departures: [] });
+  });
+
+  it('stops serving the last good board at ten minutes, even inside the failure cache window', async () => {
+    const h = outage(), good = await h.rail.board('EX');
+    h.advance(599_000); h.setDown(true);
+    expect(await h.rail.board('EX')).toEqual({ ...good, lastError: 'http-error' });
+    const calls = h.calls.length;
+    h.advance(2_000);
+    expect(await h.rail.board('EX')).toMatchObject({ state: 'unavailable', reason: 'http-error', receivedAt: null, departures: [] });
+    expect(h.calls).toHaveLength(calls);
+    h.advance(60_000);
+    expect(await h.rail.board('EX')).toMatchObject({ state: 'unavailable', reason: 'http-error', receivedAt: null, departures: [] });
+    expect(h.calls).toHaveLength(calls + 1);
+  });
+
+  it('does not keep the old board under a fullscreen station message', async () => {
+    let message = false;
+    const h = harness((method, fields) => method === 'getToken' ? tokenOk() : json(message
+      ? { ...board([], String(fields.get('station'))), STATIONMSGS: [{ MSG_TYPE: 'fullscreen', MSG_TEXT: 'synthetic' }] }
+      : board([row()], String(fields.get('station')))));
+    const rail = h.make();
+    await rail.board('EX');
+    h.advance(61_000); message = true;
+    expect(await rail.board('EX')).toMatchObject({ state: 'unavailable', reason: 'service-message', departures: [] });
+  });
+
+  it('replaces the retained board and clears the error after recovery', async () => {
+    const h = outage(), good = await h.rail.board('EX');
+    h.advance(61_000); h.setDown(true);
+    expect(await h.rail.board('EX')).toHaveProperty('lastError', 'http-error');
+    h.advance(60_000); h.setDown(false);
+    const recovered = await h.rail.board('EX');
+    expect(recovered).toEqual({ ...good, receivedAt: good.receivedAt! + 121_000 });
+  });
+
+  it('makes one refresh request across two reads within a minute of a failure', async () => {
+    const h = outage();
+    await h.rail.board('EX');
+    h.advance(61_000); h.setDown(true);
+    const before = h.calls.length, retained = await h.rail.board('EX');
+    expect(retained).toHaveProperty('lastError', 'http-error');
+    h.advance(59_000);
+    expect(await h.rail.board('EX')).toBe(retained);
+    expect(h.calls.slice(before)).toEqual(['getTrainSchedule19Rec']);
   });
 
   it('reports agency errors by safe code only', async () => {
@@ -205,12 +265,16 @@ describe('RailBoards', () => {
   });
 
   it('pauses every station after a rate limit, keeps the token, and survives a restart', async () => {
-    let limited = true;
+    let limited = false;
     const h = harness((m, f) => m === 'getToken' ? tokenOk() : limited ? json({ errorMessage: 'Daily usage limit reached' }) : json(board([row()], String(f.get('station')))));
     const rail = h.make();
+    const good = await rail.board('AS');
+    limited = true;
     expect(await rail.board('EX')).toMatchObject({ state: 'unavailable', reason: 'rate-limited' });
     const after = h.calls.length;
-    await rail.board('AS'); h.advance(RAIL_BOARD_MS); await rail.board('EX'); await rail.board('NY');
+    h.advance(RAIL_BOARD_MS);
+    expect(await rail.board('AS')).toEqual({ ...good, lastError: 'rate-limited' });
+    await rail.board('EX'); await rail.board('NY');
     await h.make().board('SE');
     expect(h.calls.length).toBe(after);
     expect((h.store.get('rail-v1') as { token?: unknown }).token).toBeDefined();

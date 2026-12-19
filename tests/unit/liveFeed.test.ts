@@ -16,14 +16,17 @@ const updates = () => binaryFeed([{ id: 'u', tripUpdate: update() }]);
 const dep = () => departuresOn(ds, { stopId: '2', date: '20261104' }).find((d) => d.tripId === 'T1')!;
 const request = (path = '/v1/live?trip=T1&date=20261104') => new Request('https://dale-live.test.workers.dev' + path);
 const creds = { NJT_API_USERNAME: 'synthetic-user', NJT_API_PASSWORD: 'synthetic-password' };
-function harness(positions = gps) {
+function harness(positions = gps, beforeLogin = () => {}) {
   let now = NOW;
   const saved = new Map<string, unknown>(), calls: string[] = [];
   const storage = { get: async <T,>(key: string) => structuredClone(saved.get(key)) as T | undefined, put: async (key: string, v: unknown) => { saved.set(key, structuredClone(v)); } };
   const ctx = { storage, blockConcurrencyWhile: async <T,>(fn: () => Promise<T>) => fn() };
   const net = (async (url: RequestInfo | URL) => {
     calls.push(String(url));
-    if (String(url).endsWith('authenticateUser')) return Response.json({ Authenticated: 'True', UserToken: 'private-synthetic-token' });
+    if (String(url).endsWith('authenticateUser')) {
+      beforeLogin();
+      return Response.json({ Authenticated: 'True', UserToken: 'private-synthetic-token' });
+    }
     return new Response(new Uint8Array(String(url).endsWith('getVehiclePositions') ? positions() : updates()).buffer);
   }) as typeof fetch;
   const Feed = createFeedClass(ds, net, () => now);
@@ -372,6 +375,104 @@ describe('bounded private NJ Transit client', () => {
     } }))) as typeof fetch;
     const checked = expect(njtRequest('getTripUpdates', { token: 'private-token' }, 100, fetchImpl, 30)).rejects.toThrow('timed-out');
     await vi.advanceTimersByTimeAsync(31); await checked; expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe('bus login retry timing', () => {
+  function retryHarness() {
+    let down = true;
+    const h = harness(gps, () => { if (down) throw new Error('synthetic network failure'); });
+    let object = h.object;
+    return {
+      ...h,
+      poll: async (minutes: number) => {
+        h.clock(NOW + minutes * 60_000);
+        return (await object.fetch(request('/v1/status'))).json();
+      },
+      logins: () => h.calls.filter(call => call.endsWith('authenticateUser')).length,
+      restart: () => { object = new h.Feed(h.ctx, h.env); },
+      setDown: (value: boolean) => { down = value; },
+    };
+  }
+
+  it('waits past one minute and retries a failed login at two minutes', async () => {
+    const h = retryHarness();
+    const first = await h.poll(0);
+    expect((await h.poll(1)).connectionFailures.authentication).toEqual(first.connectionFailures.authentication);
+    expect(h.logins()).toBe(1);
+    await h.poll(2);
+    expect(h.logins()).toBe(2);
+  });
+
+  it('waits 2, 5, 15, 30, 60 and 60 minutes after consecutive failures', async () => {
+    const h = retryHarness();
+    await h.poll(0);
+    let at = 0, attempts = 1;
+    for (const wait of [2, 5, 15, 30, 60, 60]) {
+      at += wait;
+      await h.poll(at - 1);
+      expect(h.logins()).toBe(attempts);
+      await h.poll(at);
+      expect(h.logins()).toBe(++attempts);
+    }
+  });
+
+  it('keeps the five-minute delay after the second failure across restart', async () => {
+    const h = retryHarness();
+    await h.poll(0);
+    await h.poll(2);
+    h.restart();
+    await h.poll(6);
+    expect(h.logins()).toBe(2);
+    await h.poll(7);
+    expect(h.logins()).toBe(3);
+  });
+
+  it('resets the delay on success and retries immediately at expiry', async () => {
+    const h = retryHarness();
+    await h.poll(0);
+    await h.poll(2);
+    h.setDown(false);
+    expect((await h.poll(7)).connectionFailures.authentication).toBeUndefined();
+    const saved = h.saved.get('state-v1') as { token: { expiresAt: number } };
+    saved.token.expiresAt = NOW + 8 * 60_000;
+    h.restart();
+    h.setDown(true);
+    await h.poll(8);
+    expect(h.logins()).toBe(4);
+    await h.poll(9);
+    expect(h.logins()).toBe(4);
+    await h.poll(10);
+    expect(h.logins()).toBe(5);
+  });
+
+  it('stops retrying failed logins at the rolling cap and resumes when a slot frees up', async () => {
+    const h = retryHarness();
+    for (const at of [0, 2, 7, 22, 52, 112, 172, 232, 292, 352]) await h.poll(at);
+    expect(h.logins()).toBe(10);
+    await h.poll(412);
+    await h.poll(1439);
+    expect(h.logins()).toBe(10);
+    await h.poll(1440);
+    expect(h.logins()).toBe(11);
+  });
+
+  it('uses two minutes for a legacy failure and no delay after a legacy success', async () => {
+    for (const failed of [true, false]) {
+      const h = retryHarness();
+      h.setDown(failed);
+      await h.poll(0);
+      const saved = h.saved.get('state-v1') as { authFailures?: number; token?: { expiresAt: number } };
+      delete saved.authFailures;
+      if (saved.token) saved.token.expiresAt = NOW + 60_000;
+      h.restart();
+      await h.poll(1);
+      expect(h.logins()).toBe(failed ? 1 : 2);
+      if (failed) {
+        await h.poll(2);
+        expect(h.logins()).toBe(2);
+      }
+    }
   });
 });
 
