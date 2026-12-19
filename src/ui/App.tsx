@@ -164,6 +164,12 @@ const LOAD_TIMEOUT_MS = 15_000;
 const SCHEDULE_CHECK_MS = 10 * 60_000;
 const RELOADED_FOR_KEY = 'dale.scheduleReload.v1';
 
+function reloadForSchedule(version: string) {
+  let store: Storage;
+  try { store = sessionStorage; } catch { return; } // without a way to remember, never risk reloading over and over
+  if (mayReloadForSchedule(store, RELOADED_FOR_KEY, version)) reloadWhenSafe();
+}
+
 /**
  * Loads the published schedule. The invented demo is used only with `?demo` or when no real dataset is
  * published (404); a slow or failed load is an error with a retry, never silently the demo.
@@ -179,9 +185,23 @@ function useDataset(): [DatasetState, () => void] {
     const timer = setTimeout(() => ctl.abort(), LOAD_TIMEOUT_MS);
     setState({ status: 'loading' });
     if (liveMode) {
-      loadLiveSchedule(LIVE_API, ctl.signal).then((s) => { if (live) setState({ status: 'ready', ...s, ds: withTownNames(s.ds) }); })
+      const refreshCtl = new AbortController();
+      loadLiveSchedule(LIVE_API, ctl.signal, refreshCtl.signal).then(async ({ refresh, ...s }) => {
+        clearTimeout(timer);
+        if (!live) return;
+        setState({ status: 'ready', ...s, ds: withTownNames(s.ds) });
+        if (!refresh) return;
+
+        const result = await refresh;
+        if (!live) return;
+        if (typeof result === 'object') reloadForSchedule(result.version);
+        else {
+          const update = result === 'same' ? { checkedAt: Date.now() } : { fromCache: true };
+          setState((prev) => prev.status === 'ready' ? { ...prev, ...update } : prev);
+        }
+      })
         .catch(() => { if (live) setState({ status: 'error' }); }).finally(() => clearTimeout(timer));
-      return () => { live = false; ctl.abort(); clearTimeout(timer); };
+      return () => { live = false; ctl.abort(); refreshCtl.abort(); clearTimeout(timer); };
     }
     fetch(`${import.meta.env.BASE_URL}data/corridor.json`, { signal: ctl.signal })
       .then(async (r): Promise<DatasetState> => {
@@ -204,19 +224,18 @@ function useDataset(): [DatasetState, () => void] {
   const watching = liveMode && !demo && state.status === 'ready';
   useEffect(() => {
     if (!watching) return;
+    let live = true;
     let last = Date.now();
     const check = () => {
       if (document.visibilityState !== 'visible' || Date.now() - last < SCHEDULE_CHECK_MS) return;
       last = Date.now();
       void newerScheduleVersion(LIVE_API).then((version) => {
-        let store: Storage;
-        try { store = sessionStorage; } catch { return; } // without a way to remember, never risk reloading over and over
-        if (version && mayReloadForSchedule(store, RELOADED_FOR_KEY, version)) reloadWhenSafe();
+        if (live && version) reloadForSchedule(version);
       });
     };
     document.addEventListener('visibilitychange', check);
     const timer = setInterval(check, 60_000);
-    return () => { document.removeEventListener('visibilitychange', check); clearInterval(timer); };
+    return () => { live = false; document.removeEventListener('visibilitychange', check); clearInterval(timer); };
   }, [watching]);
   return [state, () => setAttempt((n) => n + 1)];
 }
