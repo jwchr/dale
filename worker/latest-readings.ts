@@ -83,7 +83,8 @@ function incidents(row: Row): LatestItem {
   const result: LatestItem = {};
   // Everbridge rows keep their text inside incidentMessage; the same allowlist applies there (CodeRabbit, #482).
   for (const [key, value] of [...Object.entries(row), ...Object.entries(object(row.incidentMessage) ?? {})]) {
-    const alias = INCIDENT_ALIASES[key.toLowerCase()], field = alias ?? key;
+    // Own keys only: a row key like "constructor" must not pick up Object's prototype (Neon, #482 delta 1).
+    const lower = key.toLowerCase(), alias = Object.hasOwn(INCIDENT_ALIASES, lower) ? INCIDENT_ALIASES[lower] : undefined, field = alias ?? key;
     if (!INCIDENT_FIELDS.includes(field.toLowerCase())) continue;
     // Its times are epoch milliseconds written as text; as numbers the page shows them as Eastern dates.
     const reading = alias === 'updateddate' && typeof value === 'string' && /^\d{12,13}$/.test(value) ? Number(value) : value;

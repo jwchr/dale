@@ -50,6 +50,11 @@ describe('Saved data parser', () => {
     }] })).toEqual([{ subject: 'Bridge & Tunnel Alert', message: 'The Sample Crossing has the right lane closed.', updateddate: 1797655535250 }]);
   });
 
+  it('keeps an incident whose row has a key named like an Object built-in (Neon, #482 delta 1)', () => {
+    expect(parse('crossingIncidents', { data: [{ constructor: 'x', toString: 'y', incidentMessage: { subject: 'Sample Alert' } }] }))
+      .toEqual([{ subject: 'Sample Alert' }]);
+  });
+
   it('flattens PATH trains from destinations without identifiers or extra feed fields', () => {
     expect(parse('pathArrivals', { results: [{ consideredStation: 'SAMPLE', destinations: [{
       label: 'ToNY', messages: [{
