@@ -186,6 +186,8 @@ export function parseLatestReading(name: string, text: string): LatestItem[] | u
     const items = source.parser === 'rss' ? parseRss(clean) : parseJson(source, JSON.parse(clean));
     if (!items) return;
     const display = items.filter(item => Object.keys(item).length);
+    // A nonempty answer with nothing to show (an error record, say) keeps the last good items (CodeRabbit, #482).
+    if (items.length && !display.length) return;
     if (display.length <= MAX_ITEMS) return display;
     return display.map(item => ({ item, at: itemTime(item) })).sort((a, b) => (b.at ?? 0) - (a.at ?? 0))
       .slice(0, MAX_ITEMS).map(({ item }) => item);

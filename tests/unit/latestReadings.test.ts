@@ -173,6 +173,16 @@ describe('Newest readings in memory', () => {
     });
   });
 
+  it('keeps the last good items when a nonempty answer has nothing to show, but a real empty answer clears them (CodeRabbit, #482)', () => {
+    const latest = new LatestReadings();
+    const items = () => packet(latest).sources.find(source => source.name === 'crossingTimes')?.items;
+    latest.accept('crossingTimes', now - 120_000, JSON.stringify([{ routeTravelTime: 12 }]));
+    latest.accept('crossingTimes', now - 60_000, JSON.stringify([{ error: 'maintenance' }]));
+    expect(items()).toEqual([{ routeTravelTime: 12 }]);
+    latest.accept('crossingTimes', now, JSON.stringify([]));
+    expect(items()).toEqual([]);
+  });
+
   it('caps the serialized response by UTF-8 bytes, drops old items first and keeps every source', () => {
     const latest = new LatestReadings();
     const initialSources = packet(latest).sources.map(source => source.name);
