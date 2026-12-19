@@ -813,6 +813,22 @@ describe('private as-received raw archives', () => {
     await h.raw.capture([], at + 60_000, []);
     expect(h.raw.status()).toMatchObject({ stuck: 0, stuckRecovered: 1 });
   });
+  it('a receipt cut short by the capture deadline goes behind the others, so it cannot block them (Greptile, #483)', async () => {
+    let clock = NOW;
+    vi.spyOn(Date, 'now').mockImplementation(() => clock);
+    const h = await harness();
+    h.fail('.manifest.json'); await h.raw.capture([input(NOW), input(NOW + 1)], NOW, []);
+    expect(h.raw.status().pending).toBe(2);
+    h.fail('');
+    const slow = h.state.pending[0]!.key, other = h.state.pending[1]!.key, failed = h.raw.status().failures;
+    // The first receipt's lookup always uses up the rest of the capture time, so its next call is deferred.
+    const get = h.bucket.get.bind(h.bucket);
+    vi.spyOn(h.bucket, 'get').mockImplementation(async key => { if (key === slow) clock += 14_500; return get(key); });
+    for (let n = 1; n <= 3; n++) { clock = NOW + n * 60_000; await h.raw.capture([], clock, []); }
+    expect(h.objects.has(other + '.manifest.json')).toBe(true);
+    expect(h.state.pending.map(p => p.key)).toEqual([slow]);
+    expect(h.raw.status().failures).toBe(failed);
+  });
   it('never drops a stuck manifest: with the list full, the next one stays pending (CodeRabbit, #321)', async () => {
     const h = await harness();
     h.fail('.manifest.json'); await h.raw.capture([input()], NOW, []);

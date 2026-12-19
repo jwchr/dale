@@ -468,6 +468,7 @@ export class RawArchive {
     const costs = new Map(recovering.map(item => [item, this.recoveryCost(item)]));
     await this.checkpoint();
     let failed: Pending | undefined;
+    const deferred: Pending[] = [];
     const recover = async (item: Pending) => {
       if (failed || !r2.available) return false;
       costs.delete(item);
@@ -484,7 +485,7 @@ export class RawArchive {
         if (error !== R2_DEFERRED) {
           failed ??= item;
           this.state.failures++; this.noteError('recover', error, now); this.boardLost(item.manifest.receivedAt, item);
-        }
+        } else deferred.push(item);
         return false;
       }
     };
@@ -499,6 +500,13 @@ export class RawArchive {
     // Unstarted items refund only their unused operations. A restart before this is checkpointed
     // keeps the conservative debit. In-flight lanes may finish, but a failure starts only one wait.
     for (const { a, b } of costs.values()) { this.state.credit.a += a; this.state.credit.b += b; }
+    // A receipt started but cut short by the capture deadline goes behind the others: it is not an R2
+    // failure, but one slow receipt must not take the front of the queue every poll (Greptile, #483).
+    if (deferred.length) {
+      const moved = new Set(deferred);
+      this.state.pending = [...this.state.pending.filter(p => !moved.has(p)),
+        ...this.state.pending.filter(p => moved.has(p))];
+    }
     if (failed) {
       this.recoverWait = Math.min(RECOVER_WAIT_MAX_MS, Math.max(RECOVER_WAIT_MIN_MS, this.recoverWait * 2));
       const slow = Math.floor(Math.max(0, Date.now() - entered) / 1000) * 1000;
