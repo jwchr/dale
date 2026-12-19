@@ -1,12 +1,14 @@
 import type { Dataset } from '../src/domain/types';
 import { localYmd } from '../src/domain/time';
-import { authenticateBusDv, njtRequest, NjtError, safeNjtFailure, type Credentials } from './njt-client';
+import { authenticateBusDv, loginBlocked, njtRequest, NjtError, recentLogins, safeNjtFailure, type Credentials } from './njt-client';
 import { gateCandidates, GATE_MAX_AGE_MS, matchGateRows, rowRoute, newGateDiagnostics, parseDvResponse, type DvRow, type GateDiagnostics, type Posting } from './gates';
 
 interface RouteState { lastAttemptAt?: number; lastSuccessAt?: number; /** When the whole Port Authority board last answered this route. */ boardAt?: number; state: 'ready' | 'empty' | 'unavailable' | 'quota-paused'; reason?: string; postings: Posting[]; diagnostics: GateDiagnostics }
 /** Gate auth storage keeps the BUSDV2 token and failed-auth cooldown. Postings expire in 180 s and stay in memory.
  * On restart, the Worker rebuilds postings from the saved Port Authority board while it is fresh. */
-export interface GateAuthState { token?: { value: string; expiresAt: number }; authAt?: number }
+export interface GateAuthState { token?: { value: string; expiresAt: number }; authAt?: number; authFailures?: number;
+  /** Login times in the rolling day, for the same 10-a-day cap as the bus feeds (Neon, #486). */
+  authMints?: number[] }
 interface GateStorage { get<T>(key: string): Promise<T | undefined>; put(key: string, value: unknown): Promise<void> }
 /** Requests reserved durably in one write and spent from memory, so a gate poll costs no storage write per request.
  * Unspent credit is lost on restart, which only makes the rolling ceiling more conservative. */
@@ -42,7 +44,14 @@ export class GateCollector {
   }
   async load() {
     const saved = await this.storage.get<GateAuthState>('gates-v1');
-    if (saved) this.auth = { token: saved.token, authAt: saved.authAt };
+    if (saved) {
+      // Legacy saves kept the attempt time even when renewal failed with an older token still stored.
+      // A legacy save with no token may be a refused token, not a failed login, so it keeps the old
+      // one-hour wait (CodeRabbit, #486).
+      const failedLastLogin = saved.authAt !== undefined && !!saved.token && saved.authAt >= saved.token.expiresAt;
+      this.auth = { token: saved.token, authAt: saved.authAt, authFailures: saved.authFailures ?? (failedLastLogin ? 1 : 0),
+        authMints: Array.isArray(saved.authMints) ? saved.authMints : [] };
+    }
   }
   private async saveAuth(state: GateAuthState = this.auth) {
     if (!this.spare()) throw new NjtError('sql-write-budget');
@@ -86,13 +95,15 @@ export class GateCollector {
       if (r.diagnostics.day !== localYmd(now, 'America/New_York')) r.diagnostics = newGateDiagnostics(now);
       const needsAuth = !this.auth.token || this.auth.token.expiresAt <= now;
       try {
-        if (needsAuth && this.auth.authAt !== undefined && now - this.auth.authAt < 3600_000) throw new NjtError('authentication-cooldown');
+        const authFailures = this.auth.authFailures ?? 0, authMints = recentLogins(this.auth.authMints, now);
+        if (needsAuth && loginBlocked(now, this.auth.authAt, authFailures, !this.auth.token, authMints)) throw new NjtError('authentication-cooldown');
         if (!await this.take(needsAuth ? 2 : 1, now)) throw new NjtError('request-ceiling');
         if (needsAuth) {
-          // The cooldown is durable before the attempt, so a restart cannot retry authentication sooner.
-          // Memory takes the cooldown only after it is saved, so a failed write never blocks for an hour (Neon review #296).
-          await this.saveAuth({ ...this.auth, authAt: now }); this.auth.authAt = now;
+          // Save the attempt first, and take the delay in memory only after that write succeeds.
+          const attempt = { ...this.auth, authAt: now, authFailures: authFailures + 1, authMints: [...authMints, now] };
+          await this.saveAuth(attempt); this.auth = attempt;
           this.auth.token = { value: await authenticateBusDv(this.env, this.fetchImpl, Math.max(1_000, Math.min(15_000, deadline - now))), expiresAt: now + 20 * 3600_000 };
+          this.auth.authFailures = 0;
           // Slow authentication must not shorten this route's next board-request interval.
           r.lastAttemptAt = this.clock();
           try { await this.saveAuth(); } catch { /* the token still works from memory; a restart waits out the cooldown */ }

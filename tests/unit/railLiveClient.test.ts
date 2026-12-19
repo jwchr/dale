@@ -15,6 +15,11 @@ describe('railBoardsFor', () => {
 });
 
 describe('parseLiveRailBoard', () => {
+  it('accepts a retained board and marks it stale using its original receipt time', () => {
+    const receivedAt = NOW - RAIL_STALE_MS - 1;
+    expect(parseLiveRailBoard(answer({ receivedAt, lastError: 'http-error' }), 'AS', NOW))
+      .toMatchObject({ state: 'ok', receivedAt, stale: true, departures: [dep()] });
+  });
   it('keeps a valid answer and its age', () => {
     expect(parseLiveRailBoard(answer(), 'AS', NOW)).toEqual({ state: 'ok', station: 'AS', receivedAt: NOW - 20_000, stale: false, departures: [dep()] });
     expect(parseLiveRailBoard(answer({ receivedAt: NOW - RAIL_STALE_MS - 1 }), 'AS', NOW)).toMatchObject({ stale: true });
