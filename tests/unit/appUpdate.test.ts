@@ -9,6 +9,8 @@ let reloads: number, posted: unknown[], updates: number;
 let listeners: Record<string, (() => void)[]>;
 let ticks: (() => void)[];
 let waiting: boolean;
+/** When set, stands in for the page comparison so a test can keep it waiting. */
+let pageCheck: (() => Promise<boolean>) | undefined;
 
 const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
 const fire = async (type: 'visibility' | 'input' | 'controller') => { for (const fn of listeners[type] ?? []) fn(); await flush(); };
@@ -23,7 +25,7 @@ function env(): UpdateEnv {
     visible: () => visible,
     controlled: () => controlled,
     free: async () => !otherTabHolds,
-    pageChanged: async () => pageChanged,
+    pageChanged: () => pageCheck ? pageCheck() : Promise.resolve(pageChanged),
     reload: () => { reloads++; },
     on: (type, fn) => { (listeners[type] ??= []).push(fn); },
     every: (_ms, fn) => { ticks.push(fn); },
@@ -44,7 +46,7 @@ beforeEach(async () => {
   vi.resetModules();
   mod = await import('../../src/data/appUpdate');
   now = 1_000_000; visible = true; controlled = true; pageChanged = true; otherTabHolds = false;
-  reloads = 0; posted = []; updates = 0; listeners = {}; ticks = []; waiting = false;
+  reloads = 0; posted = []; updates = 0; listeners = {}; ticks = []; waiting = false; pageCheck = undefined;
 });
 
 describe('app update watcher', () => {
@@ -146,6 +148,25 @@ describe('app update watcher', () => {
     now += 61_000;
     visible = true; await fire('visibility');
     expect(posted).toEqual([{ type: 'dale-activate' }]);
+  });
+
+  it('holds the reload when the rider touches the app or follows a bus while the page is compared, then catches up', async () => {
+    waiting = true;
+    const hold = await start();
+    let answer!: (changed: boolean) => void;
+    pageCheck = () => new Promise((resolve) => { answer = resolve; });
+    await fire('controller'); // the comparison begins and has not answered yet
+    await fire('input');
+    answer(true); await flush();
+    expect(reloads).toBe(0);
+    await tick(61_000); // untouched for a minute: compares again
+    const release = hold();
+    answer(true); await flush();
+    expect(reloads).toBe(0);
+    release();
+    pageCheck = undefined;
+    await tick(61_000);
+    expect(reloads).toBe(1);
   });
 
   it('looks for a new build when the app is seen again, at most every ten minutes', async () => {

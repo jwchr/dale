@@ -67,7 +67,7 @@ import { EarlierBuses, EarlierBusList, type EarlierSelection } from './EarlierBu
 import { FollowBus, FollowStops, type FollowOrigin } from './FollowBus';
 import type { EarlierBus } from '../domain/earlierBuses';
 import { liveApiUrl, type LiveBusSnapshot } from '../domain/liveBus';
-import { loadLiveSchedule, newerScheduleVersion } from '../data/liveSchedule';
+import { loadLiveSchedule, mayReloadForSchedule, newerScheduleVersion } from '../data/liveSchedule';
 import { useLiveBus, type LiveRequestState } from './useLiveBus';
 import { LiveBusStatus } from './LiveBusStatus';
 import { MyBusFallback } from './MyBusFallback';
@@ -200,7 +200,7 @@ function useDataset(): [DatasetState, () => void] {
     return () => { live = false; ctl.abort(); clearTimeout(timer); };
   }, [demo, attempt]);
   // The server's schedule can change while Dale stays open (a home-screen app is rarely closed). Live buses are
-  // matched to one schedule, so an old one silently loses them: reload at the next safe moment, once per version.
+  // matched to one schedule, so an old one silently loses them: reload at the next safe moment, a few tries per version.
   const watching = liveMode && !demo && state.status === 'ready';
   useEffect(() => {
     if (!watching) return;
@@ -209,12 +209,9 @@ function useDataset(): [DatasetState, () => void] {
       if (document.visibilityState !== 'visible' || Date.now() - last < SCHEDULE_CHECK_MS) return;
       last = Date.now();
       void newerScheduleVersion(LIVE_API).then((version) => {
-        if (!version) return;
-        try {
-          if (sessionStorage.getItem(RELOADED_FOR_KEY) === version) return;
-          sessionStorage.setItem(RELOADED_FOR_KEY, version);
-        } catch { return; } // without a way to remember, never risk reloading over and over
-        reloadWhenSafe();
+        let store: Storage;
+        try { store = sessionStorage; } catch { return; } // without a way to remember, never risk reloading over and over
+        if (version && mayReloadForSchedule(store, RELOADED_FOR_KEY, version)) reloadWhenSafe();
       });
     };
     document.addEventListener('visibilitychange', check);

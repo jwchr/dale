@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { loadLiveSchedule, newerScheduleVersion } from '../../src/data/liveSchedule';
+import { loadLiveSchedule, mayReloadForSchedule, newerScheduleVersion, SCHEDULE_RELOAD_TRIES } from '../../src/data/liveSchedule';
 import { nyDataset, nyTrip } from '../helpers/nyNow';
 
 const api = 'https://worker.example.test';
@@ -266,4 +266,18 @@ it('notices when the server moved to another schedule after this page loaded one
   fetchMock.mockResolvedValueOnce(versionReply(updatedVersion));
   expect(await newerScheduleVersion(api)).toBeUndefined();
   expect(await newerScheduleVersion(undefined)).toBeUndefined();
+});
+
+it('reloads for a new schedule version a few times at most, so a failed download can recover without a reload loop', () => {
+  const saved = new Map<string, string>();
+  const store = { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => { saved.set(k, v); } };
+  const tries = (version: string) => Array.from({ length: SCHEDULE_RELOAD_TRIES + 2 }, () => mayReloadForSchedule(store, 'k', version));
+  expect(tries('a'.repeat(64))).toEqual([true, true, true, false, false]);
+  expect(tries('b'.repeat(64))).toEqual([true, true, true, false, false]); // a newer version starts over
+  // A marker left by the earlier one-try build counts as one try already made.
+  saved.set('k', 'c'.repeat(64));
+  expect(tries('c'.repeat(64))).toEqual([true, true, false, false, false]);
+  // Storage that cannot remember never allows a reload.
+  expect(mayReloadForSchedule({ getItem: () => { throw new Error('blocked'); }, setItem: () => {} }, 'k', 'a'.repeat(64))).toBe(false);
+  expect(mayReloadForSchedule({ getItem: () => null, setItem: () => { throw new Error('full'); } }, 'k', 'a'.repeat(64))).toBe(false);
 });

@@ -88,7 +88,7 @@ const browserEnv = (): UpdateEnv => ({
 /** `reg` is the offline worker's registration; without one (no support, or it failed) only `reloadWhenSafe` acts. */
 export function watchForUpdates(reg?: { readonly waiting: { postMessage(message: unknown): void } | null; update(): Promise<unknown> }, env: UpdateEnv = browserEnv()): void {
   let hadController = env.controlled();
-  let lastInput = env.now(), hiddenAt: number | undefined, checkedAt = env.now();
+  let lastInput = env.now(), inputs = 0, hiddenAt: number | undefined, checkedAt = env.now();
   let stale = false, asked = false, busy = false, again = false, reloaded = false;
   const run = async () => {
     if (reloaded) return;
@@ -97,7 +97,13 @@ export function watchForUpdates(reg?: { readonly waiting: { postMessage(message:
     try {
       if (!(await env.free())) return;
       if (stale) {
-        if (await env.pageChanged()) { reloaded = true; env.reload(); return; }
+        const touched = inputs;
+        if (await env.pageChanged()) {
+          // The comparison can take seconds. A rider who touched the app or began following a bus meanwhile
+          // is no longer at a safe moment: stay stale and try again at the next one (Codex, #481).
+          if (inputs !== touched || !(await env.free())) return;
+          reloaded = true; env.reload(); return;
+        }
         stale = false;
       }
       if (reloadWanted) { reloaded = true; env.reload(); return; }
@@ -114,7 +120,7 @@ export function watchForUpdates(reg?: { readonly waiting: { postMessage(message:
     checkedAt = env.now();
     reg?.update().catch(() => { /* offline: the next check tries again */ });
   };
-  env.on('input', () => { lastInput = env.now(); });
+  env.on('input', () => { lastInput = env.now(); inputs++; });
   env.on('visibility', () => {
     if (!env.visible()) { hiddenAt = env.now(); return; }
     lookForNewBuild();

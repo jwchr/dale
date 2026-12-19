@@ -31,6 +31,23 @@ export async function newerScheduleVersion(api: string | undefined): Promise<str
   } catch { return undefined; }
 }
 
+export const SCHEDULE_RELOAD_TRIES = 3;
+/**
+ * Whether to reload for this server schedule version, counting the try in `store` (the tab's session storage).
+ * A reload that could not download the new schedule falls back to the saved one, so one try per version would
+ * leave the tab without live buses until it is closed; a few tries, each a check apart, recover from a weak
+ * connection without ever reloading over and over (Codex, #481). Without a working store: never.
+ */
+export function mayReloadForSchedule(store: Pick<Storage, 'getItem' | 'setItem'>, key: string, version: string): boolean {
+  try {
+    const [seen, count] = (store.getItem(key) ?? '').split(' ');
+    const tries = seen === version ? Number(count) || 1 : 0;
+    if (tries >= SCHEDULE_RELOAD_TRIES) return false;
+    store.setItem(key, `${version} ${tries + 1}`);
+    return true;
+  } catch { return false; }
+}
+
 /** Keep only a validated static schedule offline. Live packets are never cached by this loader. */
 export async function loadLiveSchedule(api: string | undefined, signal: AbortSignal): Promise<{ ds: Dataset; fromCache?: boolean; savedAt?: number; checkedAt?: number }> {
   if (!api) throw new Error('Live service not configured');
