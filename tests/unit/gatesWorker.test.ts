@@ -115,13 +115,27 @@ describe('gates in the existing corridor alarm', () => {
     await poll(1440);
     expect(logins()).toBe(11);
   });
-  it('uses the first retry delay for a legacy failed login', async () => {
+  it('uses the first retry delay for a legacy failed renewal', async () => {
     const h = harness({ authFail: true });
-    h.saved.set('gates-v1', { authAt: NOW });
+    h.saved.set('gates-v1', { authAt: NOW, token: { value: 'old', expiresAt: NOW } });
     h.setTime(NOW + 60_000); await h.object.alarm();
     expect(h.calls).toHaveLength(0);
     h.setTime(NOW + 120_000); await h.object.alarm();
-    expect(h.calls).toHaveLength(1);
+    expect(h.calls.filter(call => call.url.endsWith('authenticateUser'))).toHaveLength(1);
+  });
+  it('keeps the one-hour wait for a legacy save with no token, which may be a refused token (CodeRabbit, #486)', async () => {
+    const h = harness({ ds: fourRoutes() });
+    await h.object.alarm();
+    // A board denial clears the token; then strip the new fields to make the older save shape.
+    h.deniedRoutes.add('165'); h.setTime(NOW + 60_000); await h.object.alarm();
+    const saved = h.saved.get('gates-v1') as { token?: unknown; authAt?: number; authFailures?: number; authMints?: number[] };
+    expect(saved.token).toBeUndefined();
+    delete saved.authFailures; delete saved.authMints;
+    const logins = () => h.calls.filter(call => call.url.endsWith('authenticateUser')).length, before = logins();
+    h.setTime(NOW + 3 * 60_000); await h.cold().alarm();
+    expect(logins()).toBe(before);
+    h.setTime(NOW + 3_600_000); await h.cold().alarm();
+    expect(logins()).toBe(before + 1);
   });
   it('renews a legacy successful login immediately when it expires', async () => {
     const h = harness();

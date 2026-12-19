@@ -46,7 +46,9 @@ export class GateCollector {
     const saved = await this.storage.get<GateAuthState>('gates-v1');
     if (saved) {
       // Legacy saves kept the attempt time even when renewal failed with an older token still stored.
-      const failedLastLogin = saved.authAt !== undefined && (!saved.token || saved.authAt >= saved.token.expiresAt);
+      // A legacy save with no token may be a refused token, not a failed login, so it keeps the old
+      // one-hour wait (CodeRabbit, #486).
+      const failedLastLogin = saved.authAt !== undefined && !!saved.token && saved.authAt >= saved.token.expiresAt;
       this.auth = { token: saved.token, authAt: saved.authAt, authFailures: saved.authFailures ?? (failedLastLogin ? 1 : 0),
         authMints: Array.isArray(saved.authMints) ? saved.authMints : [] };
     }
