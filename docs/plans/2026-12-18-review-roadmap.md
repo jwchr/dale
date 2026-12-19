@@ -17,17 +17,17 @@ table in the pull request that finishes an item, and delete the file when every 
 
 | # | Item | Where | Status |
 | --- | --- | --- | --- |
-| A1 | Blank app after a deploy on weak signal: a newer page replaces the saved one only once its files are saved too | `public/sw.js` | in progress, #481 |
-| A2 | An open app learns about a new build and takes it at a safe moment (never while a bus is followed) | `src/data/appUpdate.ts`, `public/sw.js` | in progress, #481 |
-| A3 | An open app reloads itself after the server's schedule changes, so live buses do not silently stop | `src/data/liveSchedule.ts`, `src/ui/App.tsx` | in progress, #481 |
-| A4 | Ask the browser to keep saved trips; one line when a save fails | `src/ui/App.tsx`, `src/domain/favorites.ts` | in progress, #481 |
-| A5 | Small lazy files saved at install; unchanged files carried over between builds | `public/sw.js`, `vite.config.ts` | in progress, #481 |
-| A6 | "Last bus tonight" mark when the next bus is more than 22 hours away (Friday, Saturday, holiday eves) | `src/domain/rescue.ts` | in progress, #480 |
-| A7 | Earlier buses and lockable trips that belong to tomorrow's service date; last-return coverage by feed span | `src/domain/schedule.ts`, `earlierBuses.ts`, `lastReturn.ts` | in progress, #480 |
-| A8 | Wording: hours in long countdowns, singular forms, one rounding rule for "in N min" | `src/ui/i18n.ts` and string files | in progress, #480 |
-| A9 | iPhone zoom on the rename field and the station picker; location watch stops while Dale is hidden | `src/ui/styles.css`, `usePhoneFix.ts` | in progress, #480 |
-| A10 | Stale text (measured lines, "Preview only", "milestone M3"); two Spanish fits | string files, `styles.css` | in progress, #480 |
-| A11 | Fall-back hour in leave-by; saved-lock and live-answer hardening | `src/domain/leaveBy.ts`, `lockStore.ts` | in progress, #480 |
+| A1 | Blank app after a deploy on weak signal: a newer page replaces the saved one only once its files are saved too | `public/sw.js` | done, #481 |
+| A2 | An open app learns about a new build and takes it at a safe moment (never while a bus is followed) | `src/data/appUpdate.ts`, `public/sw.js` | done, #481 |
+| A3 | An open app reloads itself after the server's schedule changes, so live buses do not silently stop | `src/data/liveSchedule.ts`, `src/ui/App.tsx` | done, #481 |
+| A4 | Ask the browser to keep saved trips; one line when a save fails | `src/ui/App.tsx`, `src/domain/favorites.ts` | done, #481 |
+| A5 | Small lazy files saved at install; unchanged files carried over between builds | `public/sw.js`, `vite.config.ts` | done, #481 |
+| A6 | "Last bus tonight" mark when the next bus is more than 22 hours away (Friday, Saturday, holiday eves) | `src/domain/rescue.ts` | done, #480 |
+| A7 | Earlier buses and lockable trips that belong to tomorrow's service date; last-return coverage from the return line's own calendars | `src/domain/schedule.ts`, `earlierBuses.ts`, `lastReturn.ts` | done, #480 |
+| A8 | Wording: hours in long countdowns, singular forms, one rounding rule for "in N min" | `src/ui/i18n.ts` and string files | done, #480 |
+| A9 | iPhone zoom on the rename field and the station picker; location watch stops while Dale is hidden | `src/ui/styles.css`, `usePhoneFix.ts` | done, #480 |
+| A10 | Stale text (measured lines, "Preview only", "milestone M3"); two Spanish fits | string files, `styles.css` | done, #480 |
+| A11 | Fall-back hour in leave-by; saved-lock and live-answer hardening | `src/domain/leaveBy.ts`, `lockStore.ts` | done, #480 |
 | A12 | Opening shows the saved copy first and checks in the background (today it can wait 7 seconds) | `public/sw.js`, `src/data/liveSchedule.ts` | open |
 | A13 | Phone Back on a quick second press (Android): test on a phone first, fix if real | `src/ui/App.tsx` | open |
 | A15 | "Scheduled only" explanation opens on tap, not only on hover | `src/ui/App.tsx` | open |
@@ -36,15 +36,15 @@ table in the pull request that finishes an item, and delete the file when every 
 
 | # | Item | Where | Status |
 | --- | --- | --- | --- |
-| B1 | Slow storage must not stall the next NJ Transit requests: a save that times out goes to the hold, and the poll moves on | `worker/raw-archive.ts` | open |
+| B1 | Slow storage must not stall the next NJ Transit requests: a save that times out goes to the hold, and the poll moves on | `worker/raw-archive.ts` | in progress, #483 |
 | B2 | A rider's request waits at most 2 to 3 seconds for an in-progress NJ Transit fetch, then gets the saved answer with its age | `worker/service.ts` | open |
 | B3 | "Saving raw data" light reads the age of the newest save, not only the reason code | `worker/` health | open |
-| B4 | No false red light after a backup episode; backlog drains at least as fast as answers arrive | `worker/raw-archive.ts` | open |
+| B4 | No false red light after a backup episode; backlog drains at least as fast as answers arrive | `worker/raw-archive.ts` | in progress, #483 |
 | B5 | Train board keeps the last good board through one failed call | `worker/` rail board | open |
 | B6 | One failed NJ Transit login retries sooner than an hour | `worker/` bus login | open |
 | B7 | Rate limit on public reads; minimum length for the owner secret; stop recording wrong codes past the cap | `worker/service.ts`, `owner-history.ts`, `ride-alerts.ts` | open |
 | B8 | Transit Trouble reads the fresh local copy like the other stats jobs (short plan first); weather and miles filled in | `worker/transit-trouble-summary.ts` | open |
-| B9 | Cheaper proof than a full read-back after every save (plan first); a read-back drill script that opens a raw file from the archive | `worker/raw-archive.ts`, `scripts/` | open |
+| B9 | Cheaper proof than a full read-back after every save (plan first); a read-back drill script that opens a raw file from the archive (G4 changes how saves are proved; plan them together) | `worker/raw-archive.ts`, `scripts/` | open |
 | B10 | Road distances, never straight-line, in feet and miles, in Near me and Get me home (was A14; the walking-distance source goes through the "Checked before building" step and is fetched by a Worker route, so it follows the B rules) | `worker/`, `src/ui/rescueStrings.ts`, `i18n.ts` | open |
 
 ## C. Saved data that no screen shows (D108: "make a page for each ... a link on the main page")
@@ -61,8 +61,8 @@ terms do not allow it gets an owner-key page instead.
 
 | # | Item | Status |
 | --- | --- | --- |
-| C1 | Worker route for the newest saved answer per source (Port Authority crossing times and crossing alerts, 511NJ incidents, Port Authority crossing and terminal incidents, PATH arrivals and alerts, NJ Transit bus, rail and light rail advisories and customer notices, weather) | open |
-| C2 | App pages, one per feed, plus the link at the bottom of the main page; English and Spanish; source and age on every page | open |
+| C1 | Worker route for the newest saved answer per source (Port Authority crossing times and crossing alerts, 511NJ incidents, Port Authority crossing and terminal incidents, PATH arrivals and alerts, NJ Transit bus, rail and light rail advisories and customer notices, weather) | in progress, #482 |
+| C2 | App pages, one per feed, plus the link at the bottom of the main page; English and Spanish; source and age on every page | in progress, #482 |
 | C3 | Then: an alert line on the saved trip and a tunnel line on the dashboard, replacing "Dale doesn't check NJ Transit alerts yet." | open |
 
 ## D. Finished features to turn on
@@ -98,7 +98,7 @@ terms do not allow it gets an owner-key page instead.
 | # | Item | Done when | Status |
 | --- | --- | --- | --- |
 | F1 | Mac traffic recorder: the "is this excessive?" review, and write it down in `docs/HANDOFF.md` | HANDOFF says whether the recorder runs, how much it pulls a day, and why that is or is not too much | open |
-| F2 | Hudson County counts on Stats from a better source; a lasting fix for the learning store cap (fills about Jan 31, 2027) | Hudson counts come from a source with real data, and the learning store has room past Jan 31, 2027 | open |
+| F2 | Hudson County counts on Stats from a better source; a lasting fix for the learning store cap (fills about Jan 31, 2027) (lasting fix: see G9) | Hudson counts come from a source with real data, and the learning store has room past Jan 31, 2027 | open |
 | F3 | CI: split the browser tests in two; Node 24 before Apr 30, 2027; replace one helper library to clear the 3 moderate warnings | See the item | open |
 | F4 | Simpler: one "what else can I take" place, fewer appearance controls, one sentence set for "no live estimate", one Stats entry | Each of the four exists in one place only | open |
 | F5 | Repository settings the builder may change without a secret: auto-delete merged branches, description | See the item | open |
@@ -113,12 +113,12 @@ math. Rows in its order of value; Worker rows follow the B rules.
 | G1 | Daily copy of closed archive days to the Mac | Each closed day is copied and its file count and hashes checked against the archive | open |
 | G2 | Stats lateness rebuilt on GPS arrivals, one count per trip at one fixed stop (today it reads "stopped at" reports NJ Transit does not send) | Stats shows trips checked, 5+ and 10+ late and the worst trip from GPS arrivals, with a new method version | open |
 | G3 | Accuracy check: NJ Transit's predictions and the "Usually" range scored against GPS arrivals (offline script, private archive) | A dated result file gives error by how far ahead the prediction was, and the range's real coverage | open |
-| G4 | Raw archive packed per feed every 15 minutes, each answer kept byte for byte with its own hash (plan first) | Plan reviewed; then packs restore every answer exactly and writes drop by about 95% | open |
+| G4 | Raw archive packed per feed every 15 minutes, each answer kept byte for byte with its own hash (plan first) (plan together with B9) | Plan reviewed; then packs restore every answer exactly and writes drop by about 95% | open |
 | G5 | "Measured on N of the last M scheduled days" on the history card and the dashboard range | The card names measured and scheduled days; no-show days are never folded into the histogram | open |
 | G6 | Bus check headline from the band holding the middle trip; "It varies" when no band holds most | The headline can no longer contradict the bars | open |
 | G7 | Holidays, Christmas week and storm days kept out of ordinary weekdays (`docs/plans/2026-12-04-unusual-days.md`) | See the plan | open |
 | G8 | Polls on a fixed 30-second grid | Polls per feed per day within 1% of 2,880, and each API still under 40,000 a day | open |
-| G9 | Learning store keeps one small row per measured arrival, with a method version | Cells are rebuilt from rows by query, and the store has room past Jan 31, 2027 | open |
+| G9 | Learning store keeps one small row per measured arrival, with a method version (this is the lasting fix for F2) | Cells are rebuilt from rows by query, and the store has room past Jan 31, 2027 | open |
 | G10 | Daily trend numbers from the 6-hour fresh copy; method changes and backtests on the Mac copy | Stats are never more than a day behind | open |
 | G11 | Small: ghost buses judged by stops passed in order; "miles driven" ignores GPS steps under 25 m | Each with a test | open |
 

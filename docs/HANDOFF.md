@@ -12,6 +12,8 @@ Updated 2026-12-18. Repository `jwchr/dale`; public app https://jwchr.github.io/
 - **PABT gates:** NJ Transit's whole Port Authority departure board with live gates (D91, D105) and the gate guide.
 - **Train:** live NJ Transit departure board and the New York Penn guide.
 - **Text and times:** Stop names, bus destinations and town names show in normal case instead of ALL CAPS (#458, #459); Spanish printed stop names say "hacia Nueva York" (#460). Live times correct for a phone clock that is off by more than 10 seconds once the Worker sends its answer time (#455). Bug hunt fixes (#463): the PABT board age stays right when the phone clock is off, a live check still running says "checking", and the Household slogan fits on big phones. Spanish clocks use one "a. m." / "p. m." style everywhere, and the train guide shows Spanish sample times (#466). Train board status words show in Spanish (#468).
+- **Small fixes (#480, Dec 19):** "Last bus tonight" mark when the next bus is a day away; tomorrow's early buses show and lock on the right date; countdowns say hours, singular forms and one rounding rule; no iPhone zoom on the rename field or station picker; location watch stops while Dale is hidden; stale wording removed; fall-back hour handled in leave-by.
+- **Opening and updates (#481, Dec 18):** no blank app after a deploy on weak signal; an open app takes a new build quietly at a safe moment, never while a bus is followed; it reloads when the server's schedule changes; a failed save of trips shows one line.
 - **Also:** Stats page (D100, D101), Data and health page, first-ride guide, tour guide, route 165 fares, six styles, English and Spanish, home photo, opening video (D95), offline copy, crash recovery screen.
 - **On Jeff's Mac, not in this repository:** a traffic recorder (launchd job `com.jeff.dale.traffic-recorder`) has saved drive times for the holiday address set since Nov 28; its "is this too much?" review is roadmap item F1.
 - **Worker:** live bus feed with schedule fallback, weekly schedule rollover (D68), private statewide raw history in R2 for bus, rail, board, traffic and weather feeds (D84), nightly ghost-bus count, Transit Trouble, buses that just left (D92), arrival history for "How sure are we?", road times (D93), rail board.
@@ -28,10 +30,11 @@ Updated 2026-12-18. Repository `jwchr/dale`; public app https://jwchr.github.io/
 - Printed Pascack Valley timetable and Secaucus to New York Penn trains for the train backup, when he has them.
 - Should the app stay publicly reachable or be household only.
 - Any new live rail access check needs his yes, at most one per 24 hours (`docs/RAIL_API_CHECK.md`).
+- Worker deploys, each after its reviews: saved-data pages route `/v1/latest` (#482) and the raw-save stall fix (#483).
 - Optional: protect `main`. Do not require the `test` check as it stands: docs-only pull requests never start it (D70).
 
 ## Next
-0. **D108 (Dec 18): fix every review finding and build every dropped feature.** The order of work and the status of each item are in `docs/plans/2026-12-18-review-roadmap.md`; start there.
+0. **D108 (Dec 18): fix every review finding and build every dropped feature.** The order of work and the status of each item are in `docs/plans/2026-12-18-review-roadmap.md`; start there. In review: #482 (saved-data pages, D108), #483 (raw-save stall).
 1. Approved, not built (D102; under D108 each visible one is built first and its real screenshots go to Jeff, no mock-up wait): count of scheduled trips that showed up, smooth chase map dot, bus crowding, per-car train crowding, a per-route score of how good NJ Transit's arrival estimates are, and Lincoln Tunnel helix traffic with refresh by tapping the time (its outside data source goes through the Control Center's API list first). D103: trains and PATH in Get me home and Get me to New York (plan #433).
 2. After each rollover: compare saved bus answers a day (baseline: 11,131 on Dec 5 ET from the hourly R2 ledgers; that count leaves out logins and failed calls, so true requests are a little higher, still far under 40,000) and history writes a day, and watch for `quota-paused` (the history database allows 1,000,000 writes a UTC day; `/v1/status` shows `sqlWriteBudgetRemaining`).
 3. More lines (D99): the four-county step, at a weekly rollover after Jeff's OK (`docs/plans/2026-12-06-more-lines.md`).
