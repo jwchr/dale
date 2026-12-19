@@ -61,15 +61,18 @@ export function leaveAdvice(options: readonly LeaveOption[], now: number, plan: 
   return { kind: 'leave_now', dep: target.dep, spareMin: Math.floor((latestWalk - now) / 60_000) };
 }
 
-/** The arrive-by deadline today, or tomorrow if it has passed. Use the second occurrence of a repeated time. */
+/** The next time the clock reads `arriveBy`: today, or tomorrow if it has passed. On fall-back night a time in the
+ * repeated hour comes twice; the first one still ahead is used (Neon, #480). */
 export function arriveByDeadline(now: number, arriveBy: string, timeZone: string): number | undefined {
   const hm = parseHhMm(arriveBy);
   if (!hm) return undefined;
   const today = localYmd(now, timeZone);
   for (const date of [today, addDays(today, 1)]) {
     const [y, m, d] = parseYmd(date);
-    const at = zonedWallTime(y, m, d, hm[0], hm[1], timeZone, 'second');
-    if (at > now) return at;
+    for (const repeated of ['first', 'second'] as const) {
+      const at = zonedWallTime(y, m, d, hm[0], hm[1], timeZone, repeated);
+      if (at > now) return at;
+    }
   }
   return undefined;
 }

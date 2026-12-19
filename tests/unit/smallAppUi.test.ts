@@ -71,3 +71,8 @@ it.each([
   expect(t.scheduledOnlyHelp).not.toMatch(milestone);
   expect(t.live.limits).not.toMatch(/train|trenes/i);
 });
+
+it('short countdowns of an hour or more read in hours and minutes, in English and Spanish (Neon, #480)', () => {
+  expect([0, 1, 59, 60, 180, 421].map(strings.en.inMin)).toEqual(['now', 'in 1 min', 'in 59 min', 'in 1 h 0 min', 'in 3 h 0 min', 'in 7 h 1 min']);
+  expect([0, 1, 59, 60, 180, 421].map(strings.es.inMin)).toEqual(['ahora', 'en 1 min', 'en 59 min', 'en 1 h 0 min', 'en 3 h 0 min', 'en 7 h 1 min']);
+});
