@@ -273,7 +273,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
                 () => ctx.storage.put('state-v1', this.saved), this.ghostBoard && {
                   save: (rows, now) => this.ghostBoard!.save(rows, now),
                   failed: receivedAt => { this.ghostBoard!.failed(receivedAt); },
-                }, held, env.RAW_OVERFLOW === 'enabled');
+                }, held, env.RAW_OVERFLOW === 'enabled', work => ctx.waitUntil?.(work));
             }
             if (env.HISTORY_COLLECTION === 'enabled') {
               // A halfway bus positions alarm is not the history time, so a ride starting after a restart cannot

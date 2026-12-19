@@ -23,7 +23,7 @@ export interface RawResponse { feed: RawFeed; bytes: Uint8Array<ArrayBuffer>; re
   sourceBytes?: Uint8Array<ArrayBuffer>; filtered?: RegionFilter;
   /** Which variant of a daily answer this is (BUSDV2 mode: BUS, NLR, HBLR, RL). */
   label?: string;
-  /** Called once the original is saved to R2 or held for recovery. A daily answer that could not
+  /** Called once the original passes R2 readback or is held in SQLite. A daily answer that could not
    *  be saved can be requested again in an hour instead of waiting a day. */
   onAccepted?: () => void;
   /** Private metadata for verified busdv-poll receipts. This is outside the archived bytes and manifest. */
@@ -45,7 +45,7 @@ interface Manifest extends Counts {
   upstreamHeaderTimestamp: number | null;
   filtered?: RegionFilter; label?: string;
 }
-interface Pending { key: string; manifest: Manifest; boardSightings?: BoardSighting[] }
+interface Pending { key: string; manifest: Manifest; boardSightings?: BoardSighting[]; originalVerified?: true }
 const streamOf = ({ feed, label }: { feed: RawFeed; label?: string }) => label ? `${feed}:${label}` : feed;
 /** save() returns false when the rows were not indexed. failed() takes the bundle's receipt time. */
 interface BoardIndex { save(rows: BoardSighting[], now: number): boolean; failed(receivedAt: number): void }
@@ -88,6 +88,7 @@ export interface RawArchiveState {
   /** Save errors by step and fixed code, so a Cloudflare R2 failure can be named (Jeff, Dec 2, 2026). */
   errors?: Record<string, { n: number; first: string; last: string }>;
   stuck?: Pending[]; stuckCount?: number; stuckRecovered?: number; retrySaved?: number; stuckTriedAt?: number;
+  pendingFirst?: true;
   /** Originals saved on a later poll from bytes kept after their first upload failed (absent in older checkpoints). */
   heldSaved?: number;
   overflowSaved?: number;
@@ -96,7 +97,8 @@ export interface RawArchiveState {
 export const newRawArchiveState = (): RawArchiveState => ({ v: 1, credit: { bytes: 0, a: 0, b: 0, writes: 0, day: '' },
   last: {}, lastAt: {}, ledgers: {}, pending: [], reason: 'waiting', failures: 0, missing: 0, blockedSecrets: 0 });
 const encode = (text: string) => new TextEncoder().encode(text);
-const receiptBytes = ({ key, manifest }: Pending) => encode(JSON.stringify({ key, manifest })).byteLength + 1;
+// Leave room for the verification marker even when a receipt has not needed it yet.
+const receiptBytes = ({ key, manifest }: Pending) => encode(JSON.stringify({ key, manifest, originalVerified: true })).byteLength + 1;
 function updateRecords(records: Record<string, RecordCount>, stream: string, counted: Record<string, RecordCount>) {
   // A readable bundle replaces its whole-bundle count; an empty one also clears old per-answer counts.
   if (!(stream in counted)) delete records[stream];
@@ -140,7 +142,7 @@ class CaptureR2 {
   private timedOut = false;
   constructor(private deadline: number) {}
   get available() { return !this.timedOut && this.deadline - Date.now() >= R2_MIN_CALL_MS; }
-  async run<T>(call: () => Promise<T>): Promise<T> {
+  async run<T>(call: () => Promise<T>, onDeferred?: (work: Promise<T>) => void): Promise<T> {
     const left = this.deadline - Date.now();
     if (this.timedOut || left < R2_MIN_CALL_MS) throw R2_DEFERRED;
     // A healthy call cut short by this capture's own deadline is deferred, not an R2 failure:
@@ -151,10 +153,20 @@ class CaptureR2 {
       timer = setTimeout(() => { this.timedOut = true; reject(byDeadline ? R2_DEFERRED : new Error('raw-timeout')); },
         byDeadline ? left : R2_CALL_MS);
     });
+    let work: Promise<T> | undefined;
     try {
-      return await Promise.race([call(), timeout]);
+      work = call();
+      if (byDeadline && onDeferred) {
+        let callTimer: ReturnType<typeof setTimeout> | undefined;
+        const callLimit = new Promise<never>((_, reject) => {
+          callTimer = setTimeout(() => reject(new Error('raw-timeout')), R2_CALL_MS);
+        });
+        work = Promise.race([work, callLimit]).finally(() => clearTimeout(callTimer));
+      }
+      return await Promise.race([work, timeout]);
     } catch (error) {
       if (errorCode(error) === 'raw-timeout') this.timedOut = true;
+      if (error === R2_DEFERRED && work) onDeferred?.(work);
       throw error;
     } finally { clearTimeout(timer); }
   }
@@ -213,7 +225,9 @@ export class RawArchive {
   private recoverWait = 0;
   private recoverAfter = -Infinity;
   private recovered() { this.recoverWait = 0; this.recoverAfter = -Infinity; }
+  private verifying = new Set<string>();
   private hasHeld(key: string) { return this.held.has(key) || !!this.durable?.has(key); }
+  /** The return value says whether SQLite holds the bytes. */
   private hold(item: Pending, gzip: Uint8Array<ArrayBuffer>, now: number) {
     const { key, manifest } = item;
     try {
@@ -223,10 +237,10 @@ export class RawArchive {
       if (result === 'limit') this.noteError('hold', new Error('raw-heldlimit'), now);
       if (result === 'budget') this.noteError('hold', new Error('raw-heldbudget'), now);
     } catch (error) { this.noteError('hold', error, now); }
-    if (this.held.has(key)) return true;
-    if (this.heldBytes + gzip.byteLength > HELD_MAX_BYTES) return false;
-    this.held.set(key, gzip); this.heldBytes += gzip.byteLength;
-    return true;
+    if (!this.held.has(key) && this.heldBytes + gzip.byteLength <= HELD_MAX_BYTES) {
+      this.held.set(key, gzip); this.heldBytes += gzip.byteLength;
+    }
+    return false;
   }
   private release(key: string, now: number) {
     this.durable?.remove(key, now);
@@ -252,7 +266,8 @@ export class RawArchive {
   }
   constructor(private state: RawArchiveState, private archive: Pick<HistoryArchive, 'reserveRaw'>,
     private bucket: HistoryBucket, private checkpoint: () => Promise<void>, private boardIndex?: BoardIndex,
-    private durable?: RawHeldStore, private overflowEnabled = false) {
+    private durable?: RawHeldStore, private overflowEnabled = false,
+    private keepAlive?: (work: Promise<void>) => void) {
     if (!overflowEnabled) delete state.overflowProbeArmed;
     // After a restart, a saved original with board rows may wait many polls for recovery, maybe past that night's
     // count, so its receipt time is marked now; saving it later still indexes its rows (CodeRabbit, #428).
@@ -268,7 +283,8 @@ export class RawArchive {
     if (c.day !== day) { c.writes = 0; c.a = 0; c.b = 0; c.day = day; }
     const need = bytes + keepBytes;
     let addBytes = c.bytes < need ? Math.ceil((need - c.bytes) / 8_388_608) * 8_388_608 : 0;
-    const addA = c.a < a ? Math.max(64, a - c.a) : 0, addB = c.b < b ? Math.max(64, b - c.b) : 0;
+    const shortA = Math.max(0, a - c.a), shortB = Math.max(0, b - c.b);
+    let addA = shortA ? Math.max(64, shortA) : 0, addB = shortB ? Math.max(64, shortB) : 0;
     const addWrites = c.writes < 1 ? 128 : 0;
     if (addBytes || addA || addB || addWrites) {
       let reason = this.archive.reserveRaw(addBytes, addA, addB, addWrites, now);
@@ -276,6 +292,10 @@ export class RawArchive {
       // whose first close failed can still close (Neon Nov24 c, #278). The byte check fails before any write.
       if (reason === 'free-storage-budget' && addBytes > need - c.bytes) {
         addBytes = need - c.bytes; reason = this.archive.reserveRaw(addBytes, addA, addB, addWrites, now);
+      }
+      if (reason === 'free-operation-budget' && need === 0 && (addA > shortA || addB > shortB)) {
+        addA = shortA; addB = shortB;
+        reason = this.archive.reserveRaw(0, addA, addB, addWrites, now);
       }
       if (reason) {
         // A refusal during a budget stop keeps the stop's start, so bus refusals every poll never push back
@@ -337,17 +357,36 @@ export class RawArchive {
     this.state.pending = this.state.pending.filter(p => p !== item);
   }
   private recoveryCost(item: Pending) {
+    if (item.originalVerified) return { a: 1, b: 1 };
     const kept = this.hasHeld(item.key) ? 1 : 0;
     return { a: 1 + kept, b: 2 + kept };
   }
   /** Resolve a raw receipt to its verified original, uploading it again from held bytes if R2 lacks it. */
   private async reconcile(item: Pending, now: number, r2: CaptureR2) {
     const { key, manifest } = item;
-    const object = await r2.run(() => this.bucket.get(key));
-    if (object) await this.verifyObject(r2, object, manifest.gzipBytes, manifest.gzipSHA256);
-    else if (!await this.restore(item, now, r2)) return false;
-    await this.put(r2, key + '.manifest.json', encode(JSON.stringify(manifest)), 'application/json');
-    this.release(key, now);
+    if (!item.originalVerified) {
+      if (this.verifying.has(key)) throw R2_DEFERRED;
+      const object = await r2.run(() => this.bucket.get(key));
+      if (object) {
+        await this.verifyObject(r2, object, manifest.gzipBytes, manifest.gzipSHA256, work => {
+          // Let the already-started read finish in its original request context and within its
+          // per-call limit. Only verified readback of the immutable original carries forward.
+          this.verifying.add(key);
+          const finishing = work.then(() => { item.originalVerified = true; }, () => {
+            // A failed late read leaves the receipt unchanged for another attempt.
+          }).finally(() => this.verifying.delete(key));
+          this.keepAlive?.(finishing);
+        });
+      } else if (!await this.restore(item, now, r2)) return false;
+      item.originalVerified = true;
+    }
+    try {
+      await this.put(r2, key + '.manifest.json', encode(JSON.stringify(manifest)), 'application/json');
+      this.release(key, now);
+    } catch (error) {
+      if (error !== R2_DEFERRED) delete item.originalVerified;
+      throw error;
+    }
     return true;
   }
   /** One stuck original an hour gets its manifest written. Its hour already closed, so its ledger is not
@@ -371,7 +410,10 @@ export class RawArchive {
     } catch (error) {
       if (error !== R2_DEFERRED) { this.state.failures++; this.noteError('stuck', error, now); stuck.push(stuck.shift()!); }
       // Cut short by the capture deadline, not by R2: try again next poll instead of in an hour (Greptile, #483).
-      else this.state.stuckTriedAt = triedBefore;
+      else {
+        this.state.stuckTriedAt = triedBefore;
+        this.state.pendingFirst = true;
+      }
     }
     await this.checkpoint();
   }
@@ -561,7 +603,11 @@ export class RawArchive {
         });
       }
     }
-    // Give a due hourly retry its turn before a failing pending receipt can start another backoff.
+    // A stuck retry that used the last capture's window yields once, then gets its turn again.
+    const earlyRecovery = this.state.pendingFirst
+      ? await this.recoverPending(now, entered, r2, blocked, spool.length > 0, () => {})
+      : undefined;
+    delete this.state.pendingFirst;
     if (!blocked.has(this.state.stuck?.[0]?.key ?? '')) await this.retryStuck(now, r2);
     const probeArmed = this.state.overflowProbeArmed;
     let overflowChanged = false;
@@ -593,7 +639,7 @@ export class RawArchive {
       // A label (BUSDV2 mode) makes answers received in the same millisecond distinct responses.
       const duplicate = unresolved.find(p => p.manifest.feed === response.feed && p.manifest.receivedAt === response.receivedAt && p.manifest.label === response.label);
       if (duplicate) {
-        if (response.onAccepted && this.hasHeld(duplicate.key)) response.onAccepted();
+        if (response.onAccepted && (duplicate.originalVerified || durable?.has(duplicate.key))) response.onAccepted();
         continue;
       }
       if (durable?.hasOverflowAnswer(response.feed, response.receivedAt, response.label)) { response.onAccepted?.(); continue; }
@@ -733,7 +779,7 @@ export class RawArchive {
       } catch (error) { this.state.failures++; this.noteError('prepare', error, now); this.boardLost(response.receivedAt, response); }
     }
     // Recovery buys no new bytes: each pending receipt already has room for its manifest.
-    const recovery = await this.recoverPending(now, entered, r2, blocked, spool.length > 0, item => {
+    const recovery = earlyRecovery ?? await this.recoverPending(now, entered, r2, blocked, spool.length > 0, item => {
       const stream = streamOf(item.manifest);
       if (lastAt[stream] === item.manifest.receivedAt) { delete lastAt[stream]; delete last[stream]; }
     }).catch(error => { this.dropBoards(prepared); throw error; });
@@ -870,9 +916,13 @@ export class RawArchive {
     });
     updateReason();
   }
-  private async verifyObject(r2: CaptureR2, object: { size: number; arrayBuffer(): Promise<ArrayBuffer> }, size: number, sha256: string) {
+  private async verifyObject(r2: CaptureR2, object: { size: number; arrayBuffer(): Promise<ArrayBuffer> }, size: number, sha256: string,
+    onDeferred?: (work: Promise<void>) => void) {
     if (object.size !== size) throw new Error('raw-size');
-    const bytes = new Uint8Array(await r2.run(() => object.arrayBuffer()));
-    if (bytes.byteLength !== size || await hash(bytes) !== sha256) throw new Error('raw-checksum');
+    const verify = async (buffer: ArrayBuffer) => {
+      const bytes = new Uint8Array(buffer);
+      if (bytes.byteLength !== size || await hash(bytes) !== sha256) throw new Error('raw-checksum');
+    };
+    await verify(await r2.run(() => object.arrayBuffer(), onDeferred && (work => onDeferred(work.then(verify)))));
   }
 }
