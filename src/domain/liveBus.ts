@@ -24,7 +24,7 @@ export function parseLiveSnapshot(value: unknown, ds: Dataset, tripId: string, s
   if (!object(value) || value.v !== 1 || value.source !== LIVE_SOURCE || value.feedVersion !== ds.meta.feedVersion
     || value.tripInstanceId !== `${tripId}@${serviceDate}` || !time(value.receivedAt) || value.receivedAt > now + 30_000) return fail();
   const receivedAt = value.receivedAt;
-  const feed = (v: unknown) => object(v) && ['ok', 'stale', 'unavailable', 'invalid'].includes(String(v.state))
+  const feed = (v: unknown) => object(v) && typeof v.state === 'string' && ['ok', 'stale', 'unavailable', 'invalid'].includes(v.state)
     && (v.timestamp === undefined || (time(v.timestamp) && v.timestamp <= receivedAt));
   const { trips, patterns } = byId(ds);
   const trip = trips.get(tripId), pattern = trip && patterns.get(trip.patternId);
@@ -42,7 +42,8 @@ export function parseLiveSnapshot(value: unknown, ds: Dataset, tripId: string, s
     && typeof p.lon === 'number' && Number.isFinite(p.lon) && Math.abs(p.lon) <= 180 && stopCall(p))) return fail();
   const index = (i: unknown): i is number => typeof i === 'number' && Number.isInteger(i) && i >= 0 && i < pattern.stopIds.length;
   if (!Array.isArray(value.predictions) || value.predictions.length > pattern.stopIds.length * 2 || !value.predictions.every((p) => object(p)
-    && index(p.stopIndex) && time(p.at) && time(p.observedAt) && p.observedAt <= receivedAt && ['arrival', 'departure'].includes(String(p.kind)))) return fail();
+    && index(p.stopIndex) && time(p.at) && time(p.observedAt) && p.observedAt <= receivedAt
+    && typeof p.kind === 'string' && ['arrival', 'departure'].includes(p.kind))) return fail();
   if (value.updatedAt !== undefined && (!time(value.updatedAt) || value.updatedAt > receivedAt)) return fail();
   if (!Array.isArray(value.skippedStops) || !value.skippedStops.every(index) || (value.cancelledAt !== undefined && (!time(value.cancelledAt) || value.cancelledAt > value.receivedAt))) return fail();
   return value as unknown as LiveBusSnapshot;

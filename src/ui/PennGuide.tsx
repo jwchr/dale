@@ -36,7 +36,8 @@ export function PennGuide({ t, demo = false, model, railOnly = false, api, lang,
   const j = t.journey;
   const { state, setState, saved, selectMode } = model;
   const clock = now ?? Date.now();
-  const live = useLiveRail(api, railBoardsFor(state.station, state.direction), clock, !demo && state.mode === 'train');
+  const liveEnabled = !!api && !demo && state.mode === 'train';
+  const live = useLiveRail(api, railBoardsFor(state.station, state.direction), clock, liveEnabled);
   const stepHeading = useRef<HTMLHeadingElement>(null);
   const [focusStep, setFocusStep] = useState(false);
   useEffect(() => { if (focusStep) { stepHeading.current?.focus(); setFocusStep(false); } }, [focusStep]);
@@ -109,7 +110,7 @@ export function PennGuide({ t, demo = false, model, railOnly = false, api, lang,
         <span className="sr-only" role="status">{`${t.commuteFrom} ${state.direction === 'outbound' ? j.returning : j.outbound}, ${t.commuteToLabel} ${state.direction === 'outbound' ? j.outbound : j.returning}`}</span>
       </div>
     </div>
-    {state.mode === 'train' && <RailPreview station={state.station} direction={state.direction} t={t} live={live} lang={lang} now={clock} />}
+    {state.mode === 'train' && <RailPreview station={state.station} direction={state.direction} t={t} live={live} liveEnabled={liveEnabled} lang={lang} now={clock} />}
     {state.mode === 'train' ? <>
       <details className="card journey-checklist"><summary>{t.rail.checklist} · <span>{j.step(state.step + 1, steps.length)}</span></summary>{checklist}</details>
       <details className="card journey-help"><summary>{t.rail.help}</summary><p>{j.intro}</p><p className="small">{j.scope}</p><p>{j.trainSummary}</p>{help}</details>

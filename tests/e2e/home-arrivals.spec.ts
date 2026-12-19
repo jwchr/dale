@@ -244,7 +244,8 @@ for (const lang of ['en', 'es'] as const) test(`paused live motion survives sche
 
 for (const skin of ['household', 'turnpike', 'parkway', 'nyc', 'garden', 'clean']) {
   for (const lang of ['en', 'es'] as const) test(`compact departure cards retain clocks and controls (${skin}, ${lang})`, async ({ page }) => {
-    const state = await setup(page, { lang, skin });
+    // Paused clock: the countdown rounds down, so a running clock could turn "5 minutes" into 4 mid-test.
+    const state = await setup(page, { lang, skin, pauseClock: true });
     const row = current(page), button = row.getByRole('button');
     // Each arrival is its own framed LED board with a gap between boards (#101), so boards never blend together (owner, #155).
     const gaps = await page.locator('.dep-boards > li').evaluateAll(items => items.slice(1).map((item, i) => item.getBoundingClientRect().top - items[i]!.getBoundingClientRect().bottom));

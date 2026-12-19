@@ -8,10 +8,10 @@ import type { Strings } from './i18n';
 import { LiveRailBoard } from './LiveRailBoard';
 import type { LiveRailBoard as Board } from '../domain/railLive';
 
-export function RailPreview({ station, direction, t, live, lang, now = Date.now() }: {
+export function RailPreview({ station, direction, t, live, liveEnabled = false, lang, now = Date.now() }: {
   station: StationChoice; direction: RailDirection; t: Strings;
   /** Live boards from the Worker; undefined while checking or when live trains are off. */
-  live?: Board[]; lang: 'en' | 'es'; now?: number;
+  live?: Board[]; liveEnabled?: boolean; lang: 'en' | 'es'; now?: number;
 }) {
   const [day, setDay] = useState<RailDay>('weekday');
   const id = useId();
@@ -61,6 +61,6 @@ export function RailPreview({ station, direction, t, live, lang, now = Date.now(
       {live && <p className="small rail-notice rail-live-off">{l.unavailable}</p>}
       {sample}
     </>}
-    <details className="small rail-source"><summary>{r.source}</summary>{ok.length > 0 ? <p>{l.source}</p> : <p>{r.availability}</p>}<p>{r.sourceText}</p><p>{r.transferNote}</p></details>
+    <details className="small rail-source"><summary>{r.source}</summary>{ok.length > 0 ? <p>{l.source}</p> : !liveEnabled && <p>{r.availability}</p>}<p>{r.sourceText}</p><p>{r.transferNote}</p></details>
   </section>;
 }

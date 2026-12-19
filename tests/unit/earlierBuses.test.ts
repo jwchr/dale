@@ -508,3 +508,21 @@ it('reads the saved projection once and queries oldest history only when initial
   expect(queries.filter(sql => sql.includes('SELECT MIN(attempt)'))).toHaveLength(1);
   expect(queries.filter(sql => sql.includes('SELECT body FROM dale_earlier_buses'))).toHaveLength(1);
 });
+
+it('retains tomorrow’s spring-forward service evidence for departures scheduled today', () => {
+  const data = structuredClone(ds);
+  for (const c of Object.values(data.calendars)) c.days = [true, true, true, true, true, true, true];
+  const trip = data.trips.find(t => t.id === 'T1')!;
+  trip.times = [600, 3600, 4200]; trip.arrivals = [...trip.times];
+  const domain = createEarlierDomain(data);
+  const testNow = Date.parse('2027-03-14T04:58:00Z');
+  const state = { ...fresh(), coverageStart: testNow - 3600_000, through: testNow };
+  const a = sample(0, '07:03', 'T1@20270314'), b = sample(2, '07:43', 'T1@20270314');
+  a.observation.observedAt = Date.parse('2027-03-14T04:13:00Z');
+  b.observation.observedAt = Date.parse('2027-03-14T04:55:00Z');
+  domain.fold(state, { records: [a, b] }, testNow);
+  expect(domain.answer(state, query, testNow).items).toMatchObject([
+    { stop: { scheduledAt: Date.parse('2027-03-14T04:10:00Z'), evidence: { minutesLate: 3 } } },
+  ]);
+  expect(domain.answer(state, { ...query, stop: '2' }, testNow).items).toEqual([]);
+});

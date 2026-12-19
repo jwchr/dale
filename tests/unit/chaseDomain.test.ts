@@ -352,3 +352,14 @@ describe('schedule-only trip pool and Earlier links', () => {
   });
 
 });
+
+it('can lock a GTFS trip leaving today on tomorrow’s spring-forward service date', () => {
+  const ds = dataset();
+  ds.calendars.daily!.start = ds.calendars.daily!.end = '20270314';
+  ds.trips[0]!.times = [600, 1200, 3600, 4200];
+  const night = Date.parse('2027-03-14T03:36:00Z'); // Saturday 10:36 PM Eastern
+  const early = { tripInstanceId: 'overnight@20270314', departs: Date.parse('2027-03-14T04:10:00Z') };
+  expect(lockableTrips(ds, { stopId: 'A' }, night)).toMatchObject([early]);
+  expect(lockableTrips(ds, {}, night)).toMatchObject([{ ...early, stopIndex: null }]);
+  expect(lockableTrips(ds, { stopId: 'C' }, night)).toEqual([]); // this stop departs Sunday
+});

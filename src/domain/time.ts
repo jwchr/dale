@@ -46,16 +46,18 @@ function offsetAt(instant: number, timeZone: string): number {
 /**
  * Epoch ms of local wall-clock time y-m-d h:m in `timeZone`. Around a clock change it follows the
  * usual "compatible" rule: a repeated time (fall back) is the first one; a skipped time (spring
- * forward) moves forward by the gap, so 2:10 AM becomes 3:10 AM.
+ * forward) moves forward by the gap, so 2:10 AM becomes 3:10 AM. A caller can opt into the second
+ * occurrence of a repeated time.
  */
-export function zonedWallTime(y: number, m: number, d: number, h: number, min: number, timeZone: string): number {
+export function zonedWallTime(y: number, m: number, d: number, h: number, min: number, timeZone: string, repeated: 'first' | 'second' = 'first'): number {
   const guess = Date.UTC(y, m - 1, d, h, min);
   // Offsets a day either side: far enough to straddle the instant even in zones up to UTC±14.
   const before = guess - tzOffsetMinutes(guess - 24 * 3600_000, timeZone) * 60000;
   const after = guess - tzOffsetMinutes(guess + 24 * 3600_000, timeZone) * 60000;
   const shows = (t: number) => t + tzOffsetMinutes(t, timeZone) * 60000 === guess;
   const valid = [before, after].filter(shows);
-  return valid.length ? Math.min(...valid) : before;
+  if (!valid.length) return before;
+  return repeated === 'second' ? Math.max(...valid) : Math.min(...valid);
 }
 
 export function parseYmd(ymd: string): [number, number, number] {

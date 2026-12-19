@@ -162,16 +162,18 @@ export function tripStopTimes(ds: Dataset, d: Pick<Departure, 'tripId' | 'servic
   }));
 }
 
-/** Today's service and yesterday's trips whose scheduled end reaches today, including already-left rows.
+/** Today's service, yesterday's trips that reach today, and tomorrow's trips that depart today on a clock-change night.
  * Each row retains its own service date. No live/history evidence or current-location guess is used. */
 export function lockableTrips(ds: Dataset, q: { stopId?: string; routeIds?: string[]; directionId?: 0 | 1 }, now: number): LockableDeparture[] {
   if (!Number.isFinite(now)) return [];
-  const today = localYmd(now, ds.meta.timezone), yesterday = addDays(today, -1);
+  const tz = ds.meta.timezone;
+  const today = localYmd(now, tz), yesterday = addDays(today, -1), tomorrow = addDays(today, 1);
   const inPool = (d: LockableDeparture) => d.serviceDate === today
-    || (d.serviceDate === yesterday && localYmd(d.arrivesEnd, ds.meta.timezone) >= today);
+    || (d.serviceDate === yesterday && localYmd(d.arrivesEnd, tz) >= today)
+    || (d.serviceDate === tomorrow && localYmd(d.departs, tz) === today);
   const { patterns, routes } = byId(ds);
   const rows: LockableDeparture[] = [];
-  for (const serviceDate of [yesterday, today]) for (const trip of ds.trips) {
+  for (const serviceDate of [yesterday, today, tomorrow]) for (const trip of ds.trips) {
     if (!isServiceActive(ds.calendars[trip.serviceId], serviceDate)) continue;
     const pattern = patterns.get(trip.patternId), route = pattern && routes.get(pattern.routeId);
     if (!pattern || !route || !trip.times.length || trip.times.length !== pattern.stopIds.length

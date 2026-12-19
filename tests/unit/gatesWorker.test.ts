@@ -69,11 +69,82 @@ describe('gates in the existing corridor alarm', () => {
     expect(h.calls).toHaveLength(18); expect(puts).toBeLessThanOrEqual(1);
     const state = h.saved.get('state-v1') as Record<string, unknown>; expect(state.token).toBeUndefined(); expect(Object.values((state.busBudget as { hours: Record<string, number> } | undefined)?.hours ?? {})).toEqual([]);
   });
-  it('counts auth failure then enters a one-hour cooldown without a retry loop', async () => {
-    const h = harness({ ds: fourRoutes(), authFail: true }); await h.object.alarm(); expect(h.calls).toHaveLength(1);
-    for (let i = 1; i < 60; i++) { h.setTime(NOW + i * 60_000); await h.object.alarm(); }
-    expect(h.calls).toHaveLength(1); expect((await h.read()).routes.every((r: { state: string }) => r.state === 'unavailable')).toBe(true);
-    h.setTime(NOW + 3600_000); await h.object.alarm(); expect(h.calls).toHaveLength(2);
+  it('paces consecutive failed logins across routes and restart', async () => {
+    const h = harness({ ds: fourRoutes(), authFail: true });
+    await h.object.alarm();
+    expect(h.calls).toHaveLength(1);
+    let at = 0, attempts = 1;
+    for (const wait of [2, 5, 15, 30, 60, 60]) {
+      at += wait;
+      h.cold();
+      h.setTime(NOW + (at - 1) * 60_000); await h.object.alarm();
+      expect(h.calls).toHaveLength(attempts);
+      h.setTime(NOW + at * 60_000); await h.object.alarm();
+      expect(h.calls).toHaveLength(++attempts);
+    }
+    expect((await h.read()).routes.every((r: { state: string }) => r.state === 'unavailable')).toBe(true);
+  });
+  it('clears the failed login streak on success and skips cooldown at expiry', async () => {
+    const options = { ds: fourRoutes(), authFail: true }, h = harness(options);
+    const poll = async (minute: number) => { h.setTime(NOW + minute * 60_000); await h.object.alarm(); };
+    const logins = () => h.calls.filter(call => call.url.endsWith('authenticateUser')).length;
+    await poll(0);
+    await poll(2);
+    options.authFail = false;
+    await poll(7);
+    expect(logins()).toBe(3);
+    const saved = h.saved.get('gates-v1') as { token: { expiresAt: number } };
+    saved.token.expiresAt = NOW + 8 * 60_000;
+    h.cold();
+    options.authFail = true;
+    await poll(8);
+    expect(logins()).toBe(4);
+    await poll(9);
+    expect(logins()).toBe(4);
+    await poll(10);
+    expect(logins()).toBe(5);
+  });
+  it('stops failed gate logins at 10 a rolling day, across restarts (Neon, #486)', async () => {
+    const h = harness({ ds: fourRoutes(), authFail: true });
+    const logins = () => h.calls.filter(call => call.url.endsWith('authenticateUser')).length;
+    const poll = async (minute: number) => { h.setTime(NOW + minute * 60_000); await h.cold().alarm(); };
+    for (const at of [0, 2, 7, 22, 52, 112, 172, 232, 292, 352]) await poll(at);
+    expect(logins()).toBe(10);
+    await poll(412); await poll(1439);
+    expect(logins()).toBe(10);
+    await poll(1440);
+    expect(logins()).toBe(11);
+  });
+  it('uses the first retry delay for a legacy failed renewal', async () => {
+    const h = harness({ authFail: true });
+    h.saved.set('gates-v1', { authAt: NOW, token: { value: 'old', expiresAt: NOW } });
+    h.setTime(NOW + 60_000); await h.object.alarm();
+    expect(h.calls).toHaveLength(0);
+    h.setTime(NOW + 120_000); await h.object.alarm();
+    expect(h.calls.filter(call => call.url.endsWith('authenticateUser'))).toHaveLength(1);
+  });
+  it('keeps the one-hour wait for a legacy save with no token, which may be a refused token (CodeRabbit, #486)', async () => {
+    const h = harness({ ds: fourRoutes() });
+    await h.object.alarm();
+    // A board denial clears the token; then strip the new fields to make the older save shape.
+    h.deniedRoutes.add('165'); h.setTime(NOW + 60_000); await h.object.alarm();
+    const saved = h.saved.get('gates-v1') as { token?: unknown; authAt?: number; authFailures?: number; authMints?: number[] };
+    expect(saved.token).toBeUndefined();
+    delete saved.authFailures; delete saved.authMints;
+    const logins = () => h.calls.filter(call => call.url.endsWith('authenticateUser')).length, before = logins();
+    h.setTime(NOW + 3 * 60_000); await h.cold().alarm();
+    expect(logins()).toBe(before);
+    h.setTime(NOW + 3_600_000); await h.cold().alarm();
+    expect(logins()).toBe(before + 1);
+  });
+  it('renews a legacy successful login immediately when it expires', async () => {
+    const h = harness();
+    await h.object.alarm();
+    const saved = h.saved.get('gates-v1') as { token: { expiresAt: number }; authFailures?: number };
+    saved.token.expiresAt = NOW + 60_000;
+    delete saved.authFailures;
+    h.setTime(NOW + 60_000); await h.cold().alarm();
+    expect(h.calls.filter(call => call.url.endsWith('authenticateUser'))).toHaveLength(2);
   });
   it('isolates per-route error and empty board; neither renews another route or G2 state', async () => {
     const ds = fourRoutes(); const h = harness({ ds });
@@ -172,7 +243,7 @@ describe('gates in the existing corridor alarm', () => {
     const budget = { hours: {} }; for (let i = 0; i < 6500; i++) expect(reserveRequests(budget, 1, NOW, 6500)).toBe(true); expect(reserveRequests(budget, 1, NOW, 6500)).toBe(false);
   });
   const gateTotal = (h: ReturnType<typeof harness>) => Object.values((h.saved.get('state-v1') as { gateBudget?: { hours: Record<string, number> } } | undefined)?.gateBudget?.hours ?? {}).reduce((a, b) => a + b, 0);
-  it('a failed token save starts no one-hour cooldown; the next minute authenticates (Neon review #296)', async () => {
+  it('a failed save before login leaves the next minute free to authenticate (Neon review #296)', async () => {
     const h = harness(); await h.read(); const put = h.ctx.storage.put; let fail = true;
     h.ctx.storage.put = async (k, v) => { if (k === 'gates-v1' && fail) throw new Error('synthetic storage failure'); return put(k, v); };
     await h.object.alarm(); expect(h.calls).toEqual([]);
