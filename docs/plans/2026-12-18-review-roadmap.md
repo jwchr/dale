@@ -17,17 +17,17 @@ table in the pull request that finishes an item, and delete the file when every 
 
 | # | Item | Where | Status |
 | --- | --- | --- | --- |
-| A1 | Blank app after a deploy on weak signal: a newer page replaces the saved one only once its files are saved too | `public/sw.js` | in progress |
-| A2 | An open app learns about a new build and takes it at a safe moment (never while a bus is followed) | `src/data/appUpdate.ts`, `public/sw.js` | in progress |
-| A3 | An open app reloads itself after the server's schedule changes, so live buses do not silently stop | `src/data/liveSchedule.ts`, `src/ui/App.tsx` | in progress |
-| A4 | Ask the browser to keep saved trips; one line when a save fails | `src/ui/App.tsx`, `src/domain/favorites.ts` | in progress |
-| A5 | Small lazy files saved at install; unchanged files carried over between builds | `public/sw.js`, `vite.config.ts` | in progress |
-| A6 | "Last bus tonight" mark when the next bus is more than 22 hours away (Friday, Saturday, holiday eves) | `src/domain/rescue.ts` | in progress |
-| A7 | Earlier buses and lockable trips that belong to tomorrow's service date; last-return coverage by feed span | `src/domain/schedule.ts`, `earlierBuses.ts`, `lastReturn.ts` | in progress |
-| A8 | Wording: hours in long countdowns, singular forms, one rounding rule for "in N min" | `src/ui/i18n.ts` and string files | in progress |
-| A9 | iPhone zoom on the rename field and the station picker; location watch stops while Dale is hidden | `src/ui/styles.css`, `usePhoneFix.ts` | in progress |
-| A10 | Stale text (measured lines, "Preview only", "milestone M3"); two Spanish fits | string files, `styles.css` | in progress |
-| A11 | Fall-back hour in leave-by; saved-lock and live-answer hardening | `src/domain/leaveBy.ts`, `lockStore.ts` | in progress |
+| A1 | Blank app after a deploy on weak signal: a newer page replaces the saved one only once its files are saved too | `public/sw.js` | in progress, #481 |
+| A2 | An open app learns about a new build and takes it at a safe moment (never while a bus is followed) | `src/data/appUpdate.ts`, `public/sw.js` | in progress, #481 |
+| A3 | An open app reloads itself after the server's schedule changes, so live buses do not silently stop | `src/data/liveSchedule.ts`, `src/ui/App.tsx` | in progress, #481 |
+| A4 | Ask the browser to keep saved trips; one line when a save fails | `src/ui/App.tsx`, `src/domain/favorites.ts` | in progress, #481 |
+| A5 | Small lazy files saved at install; unchanged files carried over between builds | `public/sw.js`, `vite.config.ts` | in progress, #481 |
+| A6 | "Last bus tonight" mark when the next bus is more than 22 hours away (Friday, Saturday, holiday eves) | `src/domain/rescue.ts` | in progress, #480 |
+| A7 | Earlier buses and lockable trips that belong to tomorrow's service date; last-return coverage by feed span | `src/domain/schedule.ts`, `earlierBuses.ts`, `lastReturn.ts` | in progress, #480 |
+| A8 | Wording: hours in long countdowns, singular forms, one rounding rule for "in N min" | `src/ui/i18n.ts` and string files | in progress, #480 |
+| A9 | iPhone zoom on the rename field and the station picker; location watch stops while Dale is hidden | `src/ui/styles.css`, `usePhoneFix.ts` | in progress, #480 |
+| A10 | Stale text (measured lines, "Preview only", "milestone M3"); two Spanish fits | string files, `styles.css` | in progress, #480 |
+| A11 | Fall-back hour in leave-by; saved-lock and live-answer hardening | `src/domain/leaveBy.ts`, `lockStore.ts` | in progress, #480 |
 | A12 | Opening shows the saved copy first and checks in the background (today it can wait 7 seconds) | `public/sw.js`, `src/data/liveSchedule.ts` | open |
 | A13 | Phone Back on a quick second press (Android): test on a phone first, fix if real | `src/ui/App.tsx` | open |
 | A14 | Road distances, never straight-line, in feet and miles, in Near me and Get me home (needs a walking-distance source through the "Checked before building" step) | `src/ui/rescueStrings.ts`, `i18n.ts` | open |
@@ -52,6 +52,13 @@ table in the pull request that finishes an item, and delete the file when every 
 One Worker route serves the newest saved answer of each source with its source name and age; the app gets a
 "Saved data" page per feed, reached from one link at the bottom of the main page. Looks come later (D108).
 
+Limit (D77: "Only aggregate history totals may be public"; the app and its Worker reads are public): these
+pages show only the newest reading of each feed, the same kind of current data the app already shows for buses,
+each with its source and age. They never list or open the private archive. Looking back through saved history
+stays behind the owner key (`docs/OWNER_HISTORY.md`) until Jeff says otherwise in a new decision. Each source's
+terms for showing its data are checked and listed in the pull request before its page ships; a source whose
+terms do not allow it gets an owner-key page instead.
+
 | # | Item | Status |
 | --- | --- | --- |
 | C1 | Worker route for the newest saved answer per source (Port Authority crossing times and crossing alerts, 511NJ incidents, Port Authority crossing and terminal incidents, PATH arrivals and alerts, NJ Transit bus, rail and light rail advisories and customer notices, weather) | open |
@@ -69,9 +76,9 @@ One Worker route serves the newest saved answer of each source with its source n
 | # | Item | Decision | Status |
 | --- | --- | --- | --- |
 | E1 | Count of scheduled trips that showed up; per-route score of NJ Transit's estimates | D102 | open |
-| E2 | Smooth chase map dot; tap the time to refresh | D102 | open |
+| E2 | Smooth chase map dot | D102 | open |
 | E3 | Bus crowding; per-car train crowding | D102 | open |
-| E4 | Lincoln Tunnel helix traffic | D102 | open |
+| E4 | Lincoln Tunnel helix traffic, refreshed by tapping the time (its outside data source goes through the Control Center's API list first) | D102 | open |
 | E5 | Trains and PATH in Get me home (`docs/plans/2026-12-10-trains-and-path-home.md`) | D103 | open |
 | E6 | Gate countdown without GPS; hide direction buttons while in New York; Chase page redesign | D96, D97, D98 | open |
 | E7 | "Get me close" and "To my doorstep" | D88 | open |
