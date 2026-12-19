@@ -232,11 +232,15 @@ export class LatestReadings {
     }))).sort((a, b) => a.at - b.at || b.index - a.index);
     const omitted = new Set<LatestItem>();
     const counts = new Map(packet.sources.map(source => [source.name, source.items.length]));
+    // The ,"omitted":N field each truncated source gains counts against the cap too (Neon, #482).
+    const omittedField = (count: number) => count ? ',"omitted":'.length + String(count).length : 0;
     for (const { source, item } of oldestFirst) {
       const remaining = counts.get(source.name)! - 1;
+      const dropped = source.items.length - remaining;
       counts.set(source.name, remaining);
       omitted.add(item);
       bytes -= encoder.encode(JSON.stringify(item)).byteLength + (remaining > 0 ? 1 : 0);
+      bytes += omittedField(dropped) - omittedField(dropped - 1);
       if (bytes <= LATEST_MAX_BYTES) break;
     }
     for (const source of packet.sources) {

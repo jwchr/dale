@@ -206,4 +206,28 @@ describe('Newest readings in memory', () => {
     expect(sources.find(source => source.name === 'activeIncidents')?.items[0]?.title).toBe('activeIncidents 0');
     expect(Buffer.byteLength(body)).toBeGreaterThan(LATEST_MAX_BYTES - 2_000);
   });
+
+  it('counts the omitted field against the cap when the answer is just over it', () => {
+    // Small old items drop first; the newest feed's filler moves the full size one byte at a time.
+    const build = (filler: number) => {
+      const latest = new LatestReadings();
+      latest.accept('incidents', now - 100_000, rss(Array.from({ length: 100 }, (_, n) => `<item><title>a${n}</title></item>`).join('')));
+      for (const [i, name] of ['activeIncidents', 'activeCongestion'].entries()) {
+        latest.accept(name, now - 90_000 + 10_000 * i, rss(Array.from({ length: 100 }, (_, n) =>
+          `<item><title>${name} ${n}</title><description>${'雪'.repeat(600)}</description></item>`).join('')));
+      }
+      latest.accept('njtBusAdvisories', now - 10_000, rss(Array.from({ length: 100 }, (_, n) => {
+        const extra = Math.floor(filler / 100) + (n < filler % 100 ? 1 : 0);
+        return `<item><title>advisory ${n}</title><description>${'雪'.repeat(450)}${'x'.repeat(1 + extra)}</description></item>`;
+      }).join('')));
+      return latest.body(now);
+    };
+    const base = build(0);
+    expect(base).not.toContain('"omitted"');
+    for (let over = 1; over <= 30; over++) {
+      const body = build(LATEST_MAX_BYTES - Buffer.byteLength(base) + over);
+      expect(body).toContain('"omitted"');
+      expect(Buffer.byteLength(body), `${over} bytes over`).toBeLessThanOrEqual(LATEST_MAX_BYTES);
+    }
+  });
 });
