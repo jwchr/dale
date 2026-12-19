@@ -17,6 +17,7 @@ import { VEHICLE_MODES } from '../../worker/busdv-archive';
 import { ALERTS, ROTATION, ROTATION_PER_MINUTE } from '../../worker/weather-archive';
 import { COUNT_MAX_BYTES, countJson } from '../../worker/record-count';
 import { liveDataset as ds, NOW, binaryFeed, vehicle, update } from '../helpers/liveBus';
+import { LATEST_GROUPS, type LatestResponse } from '../../src/domain/latestReadings';
 const databases: DatabaseSync[] = [];
 afterEach(() => { vi.restoreAllMocks(); for (const db of databases.splice(0)) db.close(); });
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
@@ -1193,6 +1194,7 @@ describe('raw collection through the bus Worker', () => {
     let oversized = '', large = '', malformed = '', emptyBody = '', rejected = '', echo = false, hang = false, tickHeader = false;
     const jsonErrors = new Map<string, string>();
     let busDvPositions: ((mode: string) => unknown[] | null) | undefined;
+    let crossingResponse: (() => Response) | undefined;
     const urls: string[] = [];
     const saved = new Map<string, unknown>(); let alarmAt: number | null = null, heldPut: Promise<void> | undefined;
     const storage = { ...h.storage, get: async <T,>(key: string) => structuredClone(saved.get(key)) as T | undefined,
@@ -1213,6 +1215,7 @@ describe('raw collection through the bus Worker', () => {
       }
       if (String(url).includes('panynj.gov') || String(url).includes('511nj.org') || String(url).includes('njtransit.com/rss')) {
         if (!traffic) throw new Error('No background traffic calls');
+        if (crossingResponse && endpoint === 'crossingtimesapi.json') return crossingResponse();
         return String(url).includes('511nj.org') || String(url).includes('njtransit.com/rss') ? new Response('<?xml version="1.0"?><rss version="2.0"><channel><title>synthetic</title></channel></rss>')
           : String(url).includes('everbridge') ? Response.json({ data: [] }) : String(url).includes('ridepath') ? Response.json({ results: [] })
           : Response.json([{ synthetic: 'crossing', SentBy: 'Synthetic Staff' }]);
@@ -1262,6 +1265,7 @@ describe('raw collection through the bus Worker', () => {
       emptyBody: (feed: string) => { emptyBody = feed; }, reject: (feed: string) => { rejected = feed; }, changeHeader: () => { tickHeader = true; },
       jsonErrors,
       busDvPositions: (positions: NonNullable<typeof busDvPositions>) => { busDvPositions = positions; },
+      crossings: (respond: () => Response) => { crossingResponse = respond; },
       restart: () => { object = new Feed(ctx, env); }, feed: () => object as unknown as { journal: { pruneVerified(now: number): void }; rawArchive: { capture(...a: unknown[]): Promise<void> } }, hang: () => { hang = true; }, holdNextPut: (gate: Promise<void>) => { heldPut = gate; }, alarm: async () => { await (object as unknown as { ready: Promise<void> }).ready; alarmAt = null; return object.alarm(); }, get alarmAt() { return alarmAt; }, moveAlarm: (at: number) => { alarmAt = at; }, health: async () => (await (await object.fetch(new Request('https://test/v1/collection'))).json()).collection };
   }
 
@@ -1588,6 +1592,49 @@ describe('raw collection through the bus Worker', () => {
   it('makes no crossings or incidents calls while raw saving itself is off, even with TRAFFIC_RAW on', async () => {
     const h = await service(true, true, false, null, undefined, false, false, true); await h.poll();
     expect(h.urls.some(u => u.includes('panynj.gov') || u.includes('511nj.org') || u.includes('njtransit.com/rss'))).toBe(false);
+  });
+  it('serves /v1/latest through the normal router from memory, without fetching or reading the archive', async () => {
+    const h = await service(true, false, true, null, undefined, false, false, true, true);
+    const router = createRouter(ds);
+    const read = (query = '', method = 'GET', origin = 'https://jwchr.github.io') =>
+      router.fetch(new Request('https://test/v1/latest' + query, { method, headers: { origin } }), h.env);
+    const packet = async () => (await read()).json() as Promise<LatestResponse>;
+    const initial = await packet();
+    const source = (body: LatestResponse) => body.sources.find(feed => feed.name === 'crossingTimes');
+    expect(h.urls).toEqual([]);
+    expect(initial).toMatchObject({ v: 1, at: NOW });
+    expect(new Set(initial.sources.map(feed => feed.group))).toEqual(new Set(LATEST_GROUPS));
+    expect(initial.sources).toHaveLength(Object.keys(TRAFFIC_SOURCES).length + 1 + ROTATION.filter(feed => feed.kind !== 'gridData').length);
+    expect(initial.sources.every(feed => feed.agency && feed.receivedAt === undefined && feed.items.length === 0)).toBe(true);
+
+    h.crossings(() => Response.json([{ crossingDisplayName: 'Sample Tunnel', routeTravelTime: 12, SentBy: 'Synthetic Staff' }]));
+    await h.poll();
+    expect(source(await packet())).toEqual({ name: 'crossingTimes', group: 'crossings', agency: 'Port Authority', receivedAt: NOW,
+      items: [{ crossingDisplayName: 'Sample Tunnel', routeTravelTime: 12 }] });
+    expect((await packet()).sources.find(feed => feed.name === 'nws-alerts')).toMatchObject({ receivedAt: NOW, items: [] });
+    h.crossings(() => new Response(null, { status: 503 }));
+    h.time(NOW + 60_000);
+    await h.poll();
+    const fetchCount = h.urls.length, bucketCalls = h.calls.length;
+    const saved = structuredClone(h.saved);
+    const response = await read();
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('public, max-age=30');
+    expect(response.headers.get('access-control-allow-origin')).toBe('https://jwchr.github.io');
+    expect(source(await response.json() as LatestResponse)).toMatchObject({ receivedAt: NOW, failedAt: NOW + 60_000,
+      lastFailure: 'http-error', items: [{ crossingDisplayName: 'Sample Tunnel', routeTravelTime: 12 }] });
+    for (const query of ['?too=many', '?', '?x=']) {
+      const rejected = await read(query);
+      expect(rejected.status).toBe(400);
+      expect(rejected.headers.get('cache-control')).toBe('no-store');
+    }
+    expect((await read('', 'POST')).status).toBe(405);
+    expect((await read('', 'GET', 'https://example.invalid')).status).toBe(403);
+    expect(h.urls).toHaveLength(fetchCount);
+    expect(h.calls).toHaveLength(bucketCalls);
+    expect(h.saved).toEqual(saved);
+    h.restart();
+    expect(source(await packet())).toEqual(source(initial));
   });
   it('saves one National Weather Service bundle per minute when WEATHER_RAW is on, after the crossings', async () => {
     const h = await service(true, true, true, null, undefined, false, false, true, true); await h.poll();

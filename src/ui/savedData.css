@@ -1,0 +1,14 @@
+.saved-data { min-inline-size: 0; overflow-wrap: anywhere; }
+.saved-data-items { list-style: none; margin: 0; padding: 0; }
+.saved-data-group h2 { margin-block: 0 8px; }
+.saved-data-row { margin-block: 6px; justify-content: space-between; min-block-size: 44px; }
+.saved-data-row > span > span { display: block; font-weight: 400; }
+/* A failed last try reads as a problem, not as a quiet feed (design check). */
+.saved-data-failed { font-weight: 700; }
+.saved-data-items h2 { font-size: 1rem; margin-block: 0 6px; }
+.saved-data-items p { margin-block: 4px; white-space: pre-line; }
+.saved-data-items dl { margin-block: 6px 0; }
+.saved-data-items dl > div { display: flex; flex-wrap: wrap; column-gap: 8px; }
+.saved-data-items dt { font-weight: 650; }
+.saved-data-items dd { margin: 0; min-inline-size: 0; }
+.saved-data-items a { display: inline-flex; align-items: center; min-block-size: 44px; }

@@ -19,6 +19,7 @@ import { versionParts } from './versionPill';
 import { ARRIVAL_KEY, observedDestinationArrival, readLastArrival, saveLastArrival } from '../domain/destinationArrival';
 import { ArrivalResult } from './DestinationArrival';
 import { Fragment, lazy, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import { dataStrings } from './dataStrings';
 import { demoDataset, demoUsualGates } from '../data/demo';
 import { parseDataset, withTownNames } from '../domain/dataset';
 import { checkDirection, destinationsFrom, hasStopLocations, searchStops } from '../domain/direction';
@@ -88,6 +89,7 @@ import { stripStopDirection } from '../domain/stopDirection';
 
 const DataUsage = lazy(() => import('./DataUsage').then(({ DataUsage }) => ({ default: DataUsage })));
 const Stats = lazy(() => import('./Stats').then(({ Stats }) => ({ default: Stats })));
+const SavedData = lazy(() => import('./SavedData').then(({ SavedData }) => ({ default: SavedData })));
 
 type Theme = 'system' | 'light' | 'dark';
 interface Settings { lang: Lang; theme: Theme; count: 3 | 5; skin: Skin; liveMotion: boolean; bilingualButtons: boolean; rotateSlogans: boolean }
@@ -106,6 +108,8 @@ type Screen =
   | { name: 'locked-trip'; sessionId: string; dep: Departure; leg: Leg }
   | { name: 'settings' }
   | { name: 'about' }
+  | { name: 'data' }
+  | { name: 'data-feed'; source: string }
   | { name: 'guide' }
   | { name: 'penn'; railOnly?: boolean }
   | { name: 'boarding'; dep: Departure; leg: Leg }
@@ -411,7 +415,7 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
     if (s.name === 'home') return [s];
     const top = st[st.length - 1]!;
     // Tapping Settings (or search, or the guide) again while already there does not stack copies.
-    if (top.name === s.name && ['settings', 'about', 'search', 'guide', 'penn', 'schedules', 'gates'].includes(s.name)) return st;
+    if (top.name === s.name && ['settings', 'about', 'data', 'search', 'guide', 'penn', 'schedules', 'gates'].includes(s.name)) return st;
     // Keep the history short, but never drop home at the bottom: Back must always lead home.
     return st.length >= 20 ? [st[0]!, ...st.slice(2), s] : [...st, s];
   };
@@ -724,6 +728,10 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
           onAbout={() => setScreen({ name: 'about' })} />}
         {screen.name === 'about' && <AboutSources ds={ds} t={t} lang={settings.lang} tz={tz} now={now}
           historyCount={pastReports.length} onClearHistory={() => { const ok = clearHistory(store, [...savedSessions(rawStore), ...(activeLock ? [activeLock.session] : [])], Date.now() + serverOffset()); if (ok) setPastReports([]); return ok; }} />}
+        {(screen.name === 'data' || screen.name === 'data-feed') && <LazyScreen t={t}>
+          <SavedData api={LIVE_API} lang={settings.lang} name={screen.name === 'data-feed' ? screen.source : undefined}
+            now={now} onOpen={source => setScreen({ name: 'data-feed', source })} />
+        </LazyScreen>}
         {screen.name === 'guide' && <RiderGuide t={t} />}
         {screen.name === 'boarding' && (
           <BoardingCheck ds={ds} dep={screen.dep} toStopId={screen.leg.toStopId} t={t} lang={settings.lang}
@@ -739,7 +747,8 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
             onOpen={(o) => setScreen({ name: 'departure', dep: o.dep, leg: { fromStopId: o.boardStopId, toStopId: o.alightStopId, routeIds: [] } })} />
         )}
       </main>
-      {screen.name !== 'about' && activeTab !== 'household' && <SourceFooter t={t} demo={ds.meta.demo} onAbout={() => setScreen({ name: 'about' })} />}
+      {screen.name !== 'about' && activeTab !== 'household' && <SourceFooter t={t} demo={ds.meta.demo} onAbout={() => setScreen({ name: 'about' })}
+        dataLabel={screen.name === 'home' ? dataStrings[settings.lang].title : undefined} onData={() => setScreen({ name: 'data' })} />}
       <TabBar t={t} active={activeTab} onTab={openTab} />
     </div></BilingualButtons>
   );
@@ -1807,10 +1816,12 @@ function SettingsScreen({ t, settings, setSettings, onGuide, onAbout }: {
   );
 }
 
-function SourceFooter({ t, demo, onAbout }: { t: Strings; demo?: boolean; onAbout: () => void }) {
+function SourceFooter({ t, demo, onAbout, dataLabel, onData }: { t: Strings; demo?: boolean; onAbout: () => void; dataLabel?: string; onData?: () => void }) {
+  // The saved-data link sits in the footer so it shares the footer's readable background on every style (D108).
   return <footer className="foot">
     <span>{demo ? t.footerDemo : t.footerData}</span>{' '}
     <button type="button" className="link" onClick={onAbout}>{t.aboutSources} <span aria-hidden="true">›</span></button>
+    {dataLabel && onData && <>{' '}<button type="button" className="link" onClick={onData}>{dataLabel} <span aria-hidden="true">›</span></button></>}
   </footer>;
 }
 
