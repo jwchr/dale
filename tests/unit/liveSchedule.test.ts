@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { loadLiveSchedule } from '../../src/data/liveSchedule';
+import { loadLiveSchedule, newerScheduleVersion } from '../../src/data/liveSchedule';
 import { nyDataset, nyTrip } from '../helpers/nyNow';
 
 const api = 'https://worker.example.test';
@@ -242,4 +242,28 @@ it('does not hash a download that fails validation', async () => {
   expect(await loadLiveSchedule(api, signal)).toEqual({ ds: dataset, savedAt, fromCache: true });
   expect(digest).not.toHaveBeenCalled();
   expect(entries.get(scheduleUrl)!.headers.get(versionHeader)).toBe(version);
+});
+
+it('notices when the server moved to another schedule after this page loaded one, and only then', async () => {
+  const versionReply = (v: string) => new Response(JSON.stringify({ v: 1, version: v }));
+  seed();
+  fetchMock.mockResolvedValueOnce(versionReply(version));
+  await loadLiveSchedule(api, new AbortController().signal);
+
+  fetchMock.mockResolvedValueOnce(versionReply(version));
+  expect(await newerScheduleVersion(api)).toBeUndefined(); // same schedule
+  fetchMock.mockRejectedValueOnce(new TypeError('offline'));
+  expect(await newerScheduleVersion(api)).toBeUndefined(); // cannot tell: never a reason to reload
+  fetchMock.mockResolvedValueOnce(new Response('busy', { status: 503 }));
+  expect(await newerScheduleVersion(api)).toBeUndefined();
+  fetchMock.mockResolvedValueOnce(versionReply(updatedVersion));
+  expect(await newerScheduleVersion(api)).toBe(updatedVersion); // the weekly switch
+  expect(fetchMock.mock.calls.at(-1)![0]).toBe(versionUrl);
+
+  // After loading the new schedule the page is current again.
+  fetchMock.mockResolvedValueOnce(versionReply(updatedVersion)).mockResolvedValueOnce(new Response(updatedBody));
+  await loadLiveSchedule(api, new AbortController().signal);
+  fetchMock.mockResolvedValueOnce(versionReply(updatedVersion));
+  expect(await newerScheduleVersion(api)).toBeUndefined();
+  expect(await newerScheduleVersion(undefined)).toBeUndefined();
 });

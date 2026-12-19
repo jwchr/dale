@@ -8,6 +8,11 @@
 // - Vite's hashed /assets/ files never change, so their saved copy is used first.
 // - Pages are saved under one address without the query string, so `?now=` and `?demo` share the newest page.
 // - Install saves the page, its assets and the schedule, so the app works offline after the first visit.
+// - A newer page (after a deploy) replaces the saved one only once every file it names is saved too, so the
+//   saved page can always start. If those files do not arrive in time, the saved page is used.
+// - Small lazy files (rarely opened screens, the sign font) are saved at install; on activate, files the new
+//   build still uses are carried over from the old build's cache (the map code, photos already seen).
+// - A waiting new worker takes over when a page sends `dale-activate` (src/data/appUpdate.ts picks the moment).
 // - The map file (/map/*.pmtiles) is read in byte ranges: each range is saved on its own, so map areas the
 //   rider has already looked at work offline. Map fonts and icons use the saved copy first.
 //   The opening-scene mascots are hashed /assets/ files, saved only once a scene has shown them.
@@ -18,6 +23,9 @@ const CACHE = CACHE_PREFIX + '__DALE_SW_BUILD__'; // Replaced by Vite on each pr
 const MAP_CACHE = `arriba-map:${BASE.pathname}`;
 const LEGACY_CACHE = 'arriba-v1';
 const NETWORK_TIMEOUT_MS = 4000;
+// Written by the build (vite.config.ts): every file in assets/, and the small ones worth saving at install.
+const BUILD_FILES = [/*__DALE_SW_FILES__*/];
+const BUILD_SMALL = [/*__DALE_SW_SMALL__*/];
 
 self.addEventListener('install', (e) => {
   // Let open pages finish using the old worker and its lazy assets before retiring its cache.
@@ -32,13 +40,17 @@ self.addEventListener('activate', (e) => {
     await self.clients.claim();
   })());
 });
+self.addEventListener('message', (e) => {
+  if (e.data && e.data.type === 'dale-activate') e.waitUntil(self.skipWaiting());
+});
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   const url = new URL(req.url);
   if (req.method !== 'GET' || url.origin !== self.location.origin) return;
   const { response, done } = url.pathname.endsWith('.pmtiles') ? rangeSaved(req, url)
     : isMap(url) ? savedFirst(req, MAP_CACHE)
-    : /\/assets\//.test(url.pathname) ? savedFirst(req, CACHE) : networkFirst(req, url);
+    : /\/assets\//.test(url.pathname) ? savedFirst(req, CACHE)
+    : req.mode === 'navigate' ? pageFirst(req, url) : networkFirst(req, url);
   e.respondWith(response);
   e.waitUntil(done);
 });
@@ -67,19 +79,26 @@ function fetchAndSave(req, key, init, cacheName = CACHE) {
   return { response, done };
 }
 
+/** The files under assets/ that a page names. */
+function assetsOf(html, page) {
+  return [...new Set(html.match(/[^"'\s()]*assets\/[^"'\s()]+/g) || [])].map((p) => new URL(p, page).href);
+}
+
+async function saveFile(cache, u) {
+  const r = await fetch(u, { cache: 'no-cache' });
+  if (!r.ok) throw new Error('Offline file could not be saved');
+  await save(cache, u, r);
+}
+
 async function precache() {
   const page = BASE.href;
   const res = await fetch(page, { cache: 'no-cache' });
   if (!res.ok) throw new Error('Offline page could not be saved');
-  const html = await res.clone().text();
-  const assets = [...new Set(html.match(/[^"'\s()]*assets\/[^"'\s()]+/g) || [])].map((p) => new URL(p, page).href);
+  const assets = assetsOf(await res.clone().text(), page);
   if (!assets.length) throw new Error('Offline page assets were missing');
   const cache = await caches.open(CACHE);
-  await Promise.all([new URL('data/corridor.json', page).href, ...assets].map(async (u) => {
-    const r = await fetch(u, { cache: 'no-cache' });
-    if (!r.ok) throw new Error('Offline file could not be saved');
-    await save(cache, u, r);
-  }));
+  const small = BUILD_SMALL.map((p) => new URL(p, page).href);
+  await Promise.all([...new Set([new URL('data/corridor.json', page).href, ...assets, ...small])].map((u) => saveFile(cache, u)));
   await save(cache, page, res);
 }
 
@@ -109,7 +128,25 @@ async function retireOldCaches() {
     }
     if (!(await legacy.keys()).length) await caches.delete(LEGACY_CACHE);
   }
-  await Promise.all(names.filter(name => name.startsWith(CACHE_PREFIX) && name !== CACHE).map(name => caches.delete(name)));
+  const old = names.filter(name => name.startsWith(CACHE_PREFIX) && name !== CACHE);
+  await carryOver(old).catch(() => { /* Carried files are a saving, not a need: they load again when used. */ });
+  await Promise.all(old.map(name => caches.delete(name)));
+}
+
+/** Hashed files never change, so one this build still uses is moved from the old build's cache, not fetched again. */
+async function carryOver(old) {
+  const wanted = new Set(BUILD_FILES.map((p) => new URL(p, BASE).href));
+  if (!wanted.size) return;
+  const cache = await caches.open(CACHE);
+  for (const name of old) {
+    const from = await caches.open(name);
+    for (const key of await from.keys()) {
+      const url = typeof key === 'string' ? key : key.url;
+      if (!wanted.has(url) || await cache.match(url)) continue;
+      const hit = await from.match(key);
+      if (hit) await cache.put(url, hit);
+    }
+  }
 }
 
 async function savedMap(key) {
@@ -176,13 +213,53 @@ async function markSaved(hit) {
   return new Response(await hit.blob(), { status: hit.status, statusText: hit.statusText, headers });
 }
 
+/**
+ * The page. The network's copy is used, and replaces the saved one, only when every file it names is saved
+ * too (fetched here if missing), all within NETWORK_TIMEOUT_MS. Otherwise the saved page is used, whose files
+ * are all saved, and the newer page takes its place once its files have arrived. Without this, a deploy
+ * followed by an open on weak signal saved a page whose script was never saved: a blank app, online or off.
+ */
+function pageFirst(req, url) {
+  const key = keyFor(req, url);
+  const page = fetch(req, { cache: 'no-cache' });
+  const complete = page.then(async (res) => {
+    if (!res.ok) return res;
+    const copy = res.clone();
+    const cache = await caches.open(CACHE);
+    const missing = [];
+    for (const u of assetsOf(await res.clone().text(), req.url)) if (!(await cache.match(u))) missing.push(u);
+    await Promise.all(missing.map((u) => saveFile(cache, u)));
+    await save(cache, key, copy);
+    return res;
+  });
+  complete.catch(() => {}); // a failure after the saved copy was used is not an error
+  page.catch(() => {});
+  const response = (async () => {
+    let timer;
+    const timedOut = new Promise((resolve) => { timer = setTimeout(resolve, NETWORK_TIMEOUT_MS, 'timeout'); });
+    let first;
+    try {
+      first = await Promise.race([complete, timedOut]);
+    } catch {
+      first = 'failed';
+    } finally {
+      clearTimeout(timer);
+    }
+    // 404 passes through (never saved); server errors fall back.
+    if (first instanceof Response && first.status < 500) return first;
+    const hit = (await caches.match(key, { cacheName: CACHE })) || (await caches.match(req, { cacheName: CACHE, ignoreSearch: true }));
+    if (hit) return markSaved(hit);
+    // Nothing saved yet (first visit): the network's page is the only one there is.
+    return first instanceof Response ? first : page;
+  })();
+  return { response, done: complete.then(() => {}, () => {}) };
+}
+
 function networkFirst(req, url) {
-  const fresh = req.mode === 'navigate' || /\.(json|html)$/.test(url.pathname);
+  const fresh = /\.(json|html)$/.test(url.pathname);
   const key = keyFor(req, url);
   const net = fetchAndSave(req, key, fresh ? { cache: 'no-cache' } : undefined);
   net.response.catch(() => {}); // a failure after the saved copy was used is not an error
-  const saved = async () => (await caches.match(key, { cacheName: CACHE }))
-    || (req.mode === 'navigate' ? caches.match(req, { cacheName: CACHE, ignoreSearch: true }) : undefined);
   const response = (async () => {
     let timer;
     const timedOut = new Promise((resolve) => { timer = setTimeout(resolve, NETWORK_TIMEOUT_MS, 'timeout'); });
@@ -196,7 +273,7 @@ function networkFirst(req, url) {
     }
     // 404 passes through (the app treats a missing dataset as "no data published"); server errors fall back.
     if (first instanceof Response && first.status < 500) return first;
-    const hit = await saved();
+    const hit = await caches.match(key, { cacheName: CACHE });
     if (hit) return markSaved(hit);
     return first instanceof Response ? first : net.response;
   })();

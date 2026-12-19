@@ -23,6 +23,7 @@ import { demoDataset, demoUsualGates } from '../data/demo';
 import { parseDataset, withTownNames } from '../domain/dataset';
 import { checkDirection, destinationsFrom, hasStopLocations, searchStops } from '../domain/direction';
 import { briefingSelectionKnown } from '../domain/commuteBriefing';
+import { holdUpdates, reloadWhenSafe } from '../data/appUpdate';
 import { addFavorite, favoriteLeg, isGeneratedFavoriteLabel, loadFavorites, moveFavorite, removeFavorite, renameFavorite, saveFavorites, setLeavePlan, type Favorite } from '../domain/favorites';
 import { ARRIVE_BY_WINDOW_MS, arriveByDeadline, arriveByPick, canWalkTo, earliestArrival, leaveAdvice, MAX_CUSHION_MIN, MAX_WALK_MIN, type LeaveOption, type LeavePlan } from '../domain/leaveBy';
 import { nextExpress } from '../domain/nextExpress';
@@ -66,7 +67,7 @@ import { EarlierBuses, EarlierBusList, type EarlierSelection } from './EarlierBu
 import { FollowBus, FollowStops, type FollowOrigin } from './FollowBus';
 import type { EarlierBus } from '../domain/earlierBuses';
 import { liveApiUrl, type LiveBusSnapshot } from '../domain/liveBus';
-import { loadLiveSchedule } from '../data/liveSchedule';
+import { loadLiveSchedule, newerScheduleVersion } from '../data/liveSchedule';
 import { useLiveBus, type LiveRequestState } from './useLiveBus';
 import { LiveBusStatus } from './LiveBusStatus';
 import { MyBusFallback } from './MyBusFallback';
@@ -160,6 +161,8 @@ type DatasetState =
 
 /** The app gives up on a load after this long even without a service worker (first visit, slow tunnel). */
 const LOAD_TIMEOUT_MS = 15_000;
+const SCHEDULE_CHECK_MS = 10 * 60_000;
+const RELOADED_FOR_KEY = 'dale.scheduleReload.v1';
 
 /**
  * Loads the published schedule. The invented demo is used only with `?demo` or when no real dataset is
@@ -196,7 +199,39 @@ function useDataset(): [DatasetState, () => void] {
       .finally(() => clearTimeout(timer));
     return () => { live = false; ctl.abort(); clearTimeout(timer); };
   }, [demo, attempt]);
+  // The server's schedule can change while Dale stays open (a home-screen app is rarely closed). Live buses are
+  // matched to one schedule, so an old one silently loses them: reload at the next safe moment, once per version.
+  const watching = liveMode && !demo && state.status === 'ready';
+  useEffect(() => {
+    if (!watching) return;
+    let last = Date.now();
+    const check = () => {
+      if (document.visibilityState !== 'visible' || Date.now() - last < SCHEDULE_CHECK_MS) return;
+      last = Date.now();
+      void newerScheduleVersion(LIVE_API).then((version) => {
+        if (!version) return;
+        try {
+          if (sessionStorage.getItem(RELOADED_FOR_KEY) === version) return;
+          sessionStorage.setItem(RELOADED_FOR_KEY, version);
+        } catch { return; } // without a way to remember, never risk reloading over and over
+        reloadWhenSafe();
+      });
+    };
+    document.addEventListener('visibilitychange', check);
+    const timer = setInterval(check, 60_000);
+    return () => { document.removeEventListener('visibilitychange', check); clearInterval(timer); };
+  }, [watching]);
   return [state, () => setAttempt((n) => n + 1)];
+}
+
+let askedToKeep = false;
+/** Once per page: ask the browser to keep Dale's saved trips and schedule when the phone runs low on space. */
+function keepSavedData() {
+  if (askedToKeep) return;
+  askedToKeep = true;
+  void (async () => {
+    try { if (navigator.storage?.persist && !(await navigator.storage.persisted())) await navigator.storage.persist(); } catch { /* best effort */ }
+  })();
 }
 
 /** Shared appearance/language preferences also apply before schedule data is available. */
@@ -523,7 +558,17 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
     if (!activeLock || ds.meta.demo) return;
     setPastReports((h) => { const next = recordSession(store, ds, activeLock.session, lockNow); return sameHistory(next, h) ? h : next; });
   }, [activeLock?.session.reports]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => saveFavorites(store, favorites), [favorites]);
+  // A trip the phone could not save looks saved until the next open, so say so; and ask the browser not to
+  // clear Dale's saved trips when the phone runs low on space.
+  const [saveFailed, setSaveFailed] = useState(false);
+  useEffect(() => {
+    const ok = saveFavorites(store, favorites);
+    setSaveFailed(!ok && favorites.length > 0);
+    if (ok && favorites.length) keepSavedData();
+  }, [favorites]);
+  // A followed bus is never interrupted by an app update or a schedule reload.
+  const locked = !!activeLock;
+  useEffect(() => (locked ? holdUpdates() : undefined), [locked]);
 
 
   // Never show a stop's internal code: a stop this dataset doesn't have reads as "a stop not in this schedule".
@@ -636,6 +681,7 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
         </aside>}
         {liveBus && activeLock && lockOnScreen && <LiveBusStatus ds={ds} state={liveBus.state} hasStopChanges={!!activeLock.session.stopChanges?.indices.length} skippedKnown={activeLock.session.stopChanges?.indices.includes(activeLock.dep.stopIndex)} lockStatus={activeLock.session.lock.status} lockVehicleId={activeLock.session.lock.vehicleId} lastObservedAt={activeLock.session.lock.last?.observedAt} snapshot={liveBus.snapshot} dep={activeLock.dep} now={lockNow} t={t} lang={settings.lang} tz={tz} />}
         {screen.name === 'penn' && <PennGuide t={t} demo={ds.meta.demo} model={journey} railOnly={screen.railOnly} api={LIVE_API} lang={settings.lang} now={now} />}
+        {screen.name === 'home' && saveFailed && <p className="status-line" data-level="warn" role="status">{t.saveFailed}</p>}
         {screen.name === 'home' && (
           <Home ctx={ctx} favorites={favorites} count={settings.count} setFavorites={setFavorites} reversedIds={reversedIds} toggleReversed={toggleReversed}
             printedCommutes={moveDone ? [] : printedCommutes} onFind={() => setScreen({ name: 'search' })} onMoveDone={finishMove}

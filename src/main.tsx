@@ -1,5 +1,6 @@
 import { Component, StrictMode, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { watchForUpdates } from './data/appUpdate';
 import { parseSplashFlags } from './domain/splash';
 import { App } from './ui/App';
 import { strings } from './ui/i18n';
@@ -44,6 +45,11 @@ createRoot(document.getElementById('root')!, {
   <StrictMode><AppErrorBoundary><App />{show && <Splash />}</AppErrorBoundary></StrictMode>,
 );
 
-if ('serviceWorker' in navigator && import.meta.env.PROD) {
-  navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(() => { /* offline cache is optional */ });
+if (import.meta.env.PROD) {
+  // The offline cache is optional: without it the app still reloads itself when the schedule changes.
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).then((reg) => watchForUpdates(reg), () => watchForUpdates());
+  } else {
+    watchForUpdates();
+  }
 }

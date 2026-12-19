@@ -1,6 +1,6 @@
 import { execSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
@@ -16,6 +16,7 @@ const commit = (() => {
   try { return execSync('git rev-parse --short HEAD', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim(); } catch { return 'local'; }
 })();
 
+const SW_SMALL_BYTES = 100_000;
 // BASE is set by the GitHub Pages workflow ("/dale/"); local dev and tests use "/".
 // Laptop only: `npm run dev` with DALE_LIVE_PROXY_TARGET (the Worker address) and
 // VITE_LIVE_API_URL set to the address `npm run dev` prints (for example http://localhost:5173)
@@ -38,7 +39,17 @@ export default defineConfig(({ command, isPreview }) => ({
       const source = readFileSync(path, 'utf8');
       // Without the stamp every build would share one cache name and updates would mix old and new files.
       if (!source.includes('__DALE_SW_BUILD__')) throw new Error('public/sw.js lost its __DALE_SW_BUILD__ cache stamp');
-      writeFileSync(path, source.replace('__DALE_SW_BUILD__', randomUUID()));
+      // The worker carries hashed files it still uses over from the old build's cache, and saves the small
+      // lazy ones (rarely opened screens, the sign font) at install. The map code and photos stay on demand.
+      for (const mark of ['/*__DALE_SW_FILES__*/', '/*__DALE_SW_SMALL__*/']) {
+        if (!source.includes(mark)) throw new Error(`public/sw.js lost its ${mark} file list`);
+      }
+      const assets = join(dir, 'assets');
+      const files = existsSync(assets) ? readdirSync(assets).sort() : [];
+      const small = files.filter((name) => /\.(js|css|woff2)$/.test(name) && statSync(join(assets, name)).size <= SW_SMALL_BYTES);
+      const list = (names: string[]) => names.map((name) => JSON.stringify(`assets/${name}`)).join(',');
+      writeFileSync(path, source.replace('__DALE_SW_BUILD__', randomUUID())
+        .replace('/*__DALE_SW_FILES__*/', list(files)).replace('/*__DALE_SW_SMALL__*/', list(small)));
     },
   }],
   // The map's worker is an ES module (maplibre-gl 6).
