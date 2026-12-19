@@ -75,9 +75,13 @@ export function GpsSign() {
     </svg>GPS</span>;
 }
 
-/** The light tile beside each board: a number for short waits, or a label for longer waits and status. */
+/** The light tile beside each board: a number for short waits, hours over minutes for long ones (so the tile
+ *  stays narrow and the destination keeps its room), or a label for far days and status. */
 export function MinutesTile({ t, minutes, text }: { t: Strings; minutes?: number; text: string }) {
-  return minutes !== undefined && minutes > 0 && minutes < 60
+  if (minutes !== undefined && minutes >= 60) return <span className="dep-tile" aria-hidden="true">
+    <span className="dep-tile-num">{Math.floor(minutes / 60)} {t.dash.hourShort}</span>
+    <span className="dep-tile-unit">{minutes % 60} {t.dash.minShort}</span></span>;
+  return minutes !== undefined && minutes > 0
     ? <span className="dep-tile" aria-hidden="true"><span className="dep-tile-num">{minutes}</span><span className="dep-tile-unit">{t.dash.minShort}</span></span>
     : <span className="dep-tile" data-now={minutes !== undefined && minutes <= 0 || undefined} aria-hidden="true"><span className="dep-tile-text">{text}</span></span>;
 }
