@@ -664,6 +664,49 @@ describe('raw archive outage recovery', () => {
     expect(originals(h)).toHaveLength(10 * (60 + readings.length - 1));
   });
 
+  it('N1 a healthy call cut short by the 15 second capture deadline is deferred, not counted as an R2 failure (Neon, #483)', { timeout: 20_000 }, async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], now: NOW });
+    const h = await harness({ overflow: true });
+    const realPut = h.bucket.put.bind(h.bucket);
+    // Each put is healthy but slow: 5 seconds, well under R2's own 12 second limit.
+    vi.spyOn(h.bucket, 'put').mockImplementation((...args: Parameters<typeof realPut>) =>
+      new Promise(resolve => setTimeout(resolve, 5_000)).then(() => realPut(...args)));
+    let done = false;
+    const capture = h.raw.capture(poll(NOW), NOW, []).finally(() => { done = true; });
+    while (!done) { await vi.advanceTimersByTimeAsync(250); await new Promise<void>(resolve => setImmediate(resolve)); }
+    await capture;
+    expect(Date.now() - NOW).toBeLessThan(16_000);
+    const status = h.raw.status();
+    expect(status.failures).toBe(0);
+    expect(status.errors).not.toHaveProperty('original:raw-timeout');
+    expect(status.missing).toBe(0);
+    expect(status.pending + status.heldNow).toBeGreaterThan(0);
+  });
+
+  it('N2 near a budget stop, recovery saves the largest batch that fits instead of nothing (Neon, #483)', { timeout: 20_000 }, async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(NOW);
+    const h = await harness({ overflow: true });
+    let at = NOW;
+    const down = vi.spyOn(h.bucket, 'get').mockRejectedValue(new Error('synthetic outage'));
+    h.fail('.gz');
+    for (let n = 0; n < 5; n++, at += 30_000) await h.raw.capture(poll(at), at, []);
+    down.mockRestore(); h.fail('');
+    expect(h.raw.status().pending).toBeGreaterThanOrEqual(32);
+    // Start a fresh UTC day so no leftover operation credit covers the batch. The archive then grants at most
+    // 64 B operations at a time: a full held batch (32 receipts, 3 each) is refused, half of it fits.
+    at += 86_400_000;
+    const reserve = h.archive.reserveRaw.bind(h.archive);
+    vi.spyOn(h.archive, 'reserveRaw').mockImplementation((bytes, a, b, writes, now) =>
+      b > 64 ? 'free-operation-budget' : reserve(bytes, a, b, writes, now));
+    let saved = -1;
+    for (let n = 1; n <= 30 && saved === -1; n++, at += 30_000) {
+      await h.raw.capture([], at, []);
+      if (h.raw.status().heldSaved > 0) saved = n;
+    }
+    expect(saved).toBeGreaterThan(0);
+    expect(h.raw.status().missing).toBe(0);
+  });
+
   it('F5 leaves a daily answer unaccepted if the relay restarts before the original is saved or held', async () => {
     const h = await harness();
     let started!: () => void;
@@ -743,6 +786,30 @@ describe('private as-received raw archives', () => {
     await h.raw.capture([], NOW + 86_400_001 + 3600_000, []);
     expect(h.raw.status()).toMatchObject({ pending: 0, stuck: 0, stuckRecovered: 1 });
     expect([...h.objects.keys()].some(k => k.endsWith('.pb.gz.manifest.json'))).toBe(true);
+  });
+  it('a stuck retry skipped by the capture deadline does not use up its hourly slot (Greptile, #483)', async () => {
+    let clock = NOW;
+    vi.spyOn(Date, 'now').mockImplementation(() => clock);
+    const h = await harness();
+    h.fail('.manifest.json'); await h.raw.capture([input()], NOW, []);
+    await h.raw.capture([], NOW + 3600_000, []);
+    await h.raw.capture([], NOW + 86_400_001, []);
+    expect(h.raw.status()).toMatchObject({ pending: 0, stuck: 1 });
+    h.fail('');
+    // The retry's own checkpoint takes the rest of the capture time, so no storage call starts.
+    const raw = h.raw as unknown as { checkpoint: () => Promise<void> };
+    const checkpoint = raw.checkpoint.bind(h.raw);
+    let stall = true;
+    vi.spyOn(raw, 'checkpoint').mockImplementation(async () => { if (stall) { stall = false; clock += 15_000; } await checkpoint(); });
+    const at = NOW + 86_400_001 + 3600_000, failed = h.raw.status().failures;
+    clock = at;
+    await h.raw.capture([], at, []);
+    expect(h.raw.status()).toMatchObject({ stuck: 1, stuckRecovered: 0 });
+    expect(h.raw.status().failures).toBe(failed);
+    // The next poll tries again instead of waiting another hour.
+    clock = at + 60_000;
+    await h.raw.capture([], at + 60_000, []);
+    expect(h.raw.status()).toMatchObject({ stuck: 0, stuckRecovered: 1 });
   });
   it('never drops a stuck manifest: with the list full, the next one stays pending (CodeRabbit, #321)', async () => {
     const h = await harness();

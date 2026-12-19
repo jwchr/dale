@@ -60,7 +60,8 @@ const PENDING_TOTAL = 256;
 const PROBE_FEED: RawFeed = 'getVehiclePositions';
 /** Volatile fallback for the daily SQLite write-budget stop. */
 const HELD_MAX_BYTES = 24 * 1_048_576;
-const R2_CAPTURE_MS = 15_000, R2_CALL_MS = 12_000, RECOVER_RECEIPTS_PER_POLL = 8;
+// A call is not started with under R2_MIN_CALL_MS left in the capture: it could not finish (Neon, #483).
+const R2_CAPTURE_MS = 15_000, R2_CALL_MS = 12_000, R2_MIN_CALL_MS = 1_000, RECOVER_RECEIPTS_PER_POLL = 8;
 // Held and overflow answers can drain at up to 32 per capture (3,840 an hour at a 30 s pace).
 // Start serially until recovery succeeds and stop starting new items after the first failure.
 export const RECOVER_PER_POLL = 32;
@@ -138,13 +139,17 @@ const R2_DEFERRED = new Error('raw-deferred');
 class CaptureR2 {
   private timedOut = false;
   constructor(private deadline: number) {}
-  get available() { return !this.timedOut && Date.now() < this.deadline; }
+  get available() { return !this.timedOut && this.deadline - Date.now() >= R2_MIN_CALL_MS; }
   async run<T>(call: () => Promise<T>): Promise<T> {
-    const delay = Math.min(R2_CALL_MS, this.deadline - Date.now());
-    if (this.timedOut || delay <= 0) throw R2_DEFERRED;
+    const left = this.deadline - Date.now();
+    if (this.timedOut || left < R2_MIN_CALL_MS) throw R2_DEFERRED;
+    // A healthy call cut short by this capture's own deadline is deferred, not an R2 failure:
+    // only R2's own 12 second limit counts against R2 and starts a backoff (Neon, #483).
+    const byDeadline = left < R2_CALL_MS;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => { this.timedOut = true; reject(new Error('raw-timeout')); }, delay);
+      timer = setTimeout(() => { this.timedOut = true; reject(byDeadline ? R2_DEFERRED : new Error('raw-timeout')); },
+        byDeadline ? left : R2_CALL_MS);
     });
     try {
       return await Promise.race([call(), timeout]);
@@ -352,6 +357,7 @@ export class RawArchive {
     if (!stuck || !item || !r2.available || now < this.recoverAfter || now - (this.state.stuckTriedAt ?? -Infinity) < STUCK_RETRY_MS) return;
     const { a, b } = this.recoveryCost(item);
     if (!this.credit(0, a, b, now)) return;
+    const triedBefore = this.state.stuckTriedAt;
     this.state.stuckTriedAt = now;
     await this.checkpoint();
     try {
@@ -364,6 +370,8 @@ export class RawArchive {
       stuck.shift();
     } catch (error) {
       if (error !== R2_DEFERRED) { this.state.failures++; this.noteError('stuck', error, now); stuck.push(stuck.shift()!); }
+      // Cut short by the capture deadline, not by R2: try again next poll instead of in an hour (Greptile, #483).
+      else this.state.stuckTriedAt = triedBefore;
     }
     await this.checkpoint();
   }
@@ -444,12 +452,20 @@ export class RawArchive {
     if (!r2.available || now < this.recoverAfter || !this.state.pending.length) return 'idle';
     const catchUp = hasOverflow || this.state.pending.some(p => this.hasHeld(p.key));
     const limit = catchUp ? RECOVER_PER_POLL : RECOVER_RECEIPTS_PER_POLL;
-    const recovering = this.state.pending.filter(p => !blocked.has(p.key)).slice(0, limit);
+    let recovering = this.state.pending.filter(p => !blocked.has(p.key)).slice(0, limit);
     if (!recovering.length) return 'idle';
     // Reserve the original lookup, the manifest and its readback, plus any restore from held bytes.
+    // Near a budget stop, recover the largest batch that still fits before giving up (Neon, #483).
+    const cost = (items: Pending[]) => items.map(item => this.recoveryCost(item))
+      .reduce((t, c) => ({ a: t.a + c.a, b: t.b + c.b }), { a: 0, b: 0 });
+    const before = { reason: this.state.reason, budgetAt: this.state.budgetAt };
+    for (let total = cost(recovering); !this.credit(0, total.a, total.b, now); total = cost(recovering)) {
+      if (recovering.length === 1) return 'budget';
+      recovering = recovering.slice(0, Math.ceil(recovering.length / 2));
+      // A smaller batch that fits is not a budget stop, so the refusal above must not show as one.
+      this.state.reason = before.reason; this.state.budgetAt = before.budgetAt;
+    }
     const costs = new Map(recovering.map(item => [item, this.recoveryCost(item)]));
-    const total = [...costs.values()].reduce((t, c) => ({ a: t.a + c.a, b: t.b + c.b }), { a: 0, b: 0 });
-    if (!this.credit(0, total.a, total.b, now)) return 'budget';
     await this.checkpoint();
     let failed: Pending | undefined;
     const recover = async (item: Pending) => {
