@@ -9,7 +9,7 @@ const body: LatestResponse = {
     { name: 'crossingTimes', group: 'crossings', agency: 'Port Authority', receivedAt: now - 120_000, items: [
       { crossingDisplayName: 'Lincoln Tunnel', travelDirection: 'ToNY', routeTravelTime: 12, routeTravelTimeHist: 9, timeStamp: '11:59 AM' },
     ] },
-    { name: 'incidents', group: 'incidents', agency: '511NJ', items: [] },
+    { name: 'incidents', group: 'incidents', agency: '511NJ', receivedAt: now - 60_000, omitted: 3, items: [] },
     { name: 'njtBusAdvisories', group: 'transit-notices', agency: 'NJ Transit', items: [], failedAt: now, lastFailure: 'http-error' },
     { name: 'pathArrivals', group: 'path', agency: 'Port Authority', items: [] },
     { name: 'nws-alerts', group: 'weather', agency: 'National Weather Service', items: [] },
@@ -80,5 +80,23 @@ for (const lang of ['en', 'es'] as const) {
     await backButton.click();
     await backButton.click();
     await expect(entry).toBeVisible();
+  });
+
+  test(`says items were left out instead of showing a quiet feed in ${lang} (Greptile, #482)`, async ({ page }) => {
+    const es = lang === 'es';
+    await page.addInitScript(lang => {
+      localStorage.setItem('arriba.settings.v1', JSON.stringify({ skin: 'household', lang, theme: 'light' }));
+    }, lang);
+    await page.route('**/*', route => new URL(route.request().url()).hostname === 'localhost' ? route.continue() : route.abort());
+    await page.route(api + '/v1/latest', route => route.fulfill({ headers: { 'access-control-allow-origin': '*' }, json: body }));
+    await page.goto('/?printed=1&now=2026-12-18T12:02');
+    await page.getByRole('button', { name: es ? 'Datos guardados' : 'Saved data', exact: true }).click();
+    const row = page.getByRole('button', { name: es ? /Todos los eventos viales de NJ/ : /All NJ road events/ });
+    await expect(row).toContainText(es ? '3 elementos' : '3 items');
+    await row.click();
+    await expect(page.getByText(es ? 'Se omitieron 3 elementos anteriores para que la página no sea muy grande.'
+      : '3 older items were left out to keep this page small.')).toBeVisible();
+    await expect(page.getByText(es ? 'Nada en la última lectura.' : 'Nothing in the latest reading.')).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   });
 }

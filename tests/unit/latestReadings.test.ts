@@ -165,7 +165,7 @@ describe('Newest readings in memory', () => {
     latest.accept('crossingTimes', now - 10_000, '{');
     expect(find()).toEqual({
       name: 'crossingTimes', group: 'crossings', agency: 'Port Authority',
-      receivedAt: now - 120_000, failedAt: now - 60_000, lastFailure: 'http-error', items: [{ routeTravelTime: 12 }],
+      receivedAt: now - 120_000, failedAt: now - 10_000, lastFailure: 'unreadable', items: [{ routeTravelTime: 12 }],
     });
     latest.accept('crossingTimes', now, JSON.stringify([{ routeTravelTime: 9 }]));
     expect(find()).toEqual({
@@ -179,6 +179,9 @@ describe('Newest readings in memory', () => {
     latest.accept('crossingTimes', now - 120_000, JSON.stringify([{ routeTravelTime: 12 }]));
     latest.accept('crossingTimes', now - 60_000, JSON.stringify([{ error: 'maintenance' }]));
     expect(items()).toEqual([{ routeTravelTime: 12 }]);
+    // The old items stay, marked as a failed last try (Greptile, #482).
+    const failed = packet(latest).sources.find(source => source.name === 'crossingTimes');
+    expect(failed).toMatchObject({ receivedAt: now - 120_000, failedAt: now - 60_000, lastFailure: 'unreadable' });
     latest.accept('crossingTimes', now, JSON.stringify([]));
     expect(items()).toEqual([]);
   });
@@ -196,6 +199,9 @@ describe('Newest readings in memory', () => {
     const sources = (JSON.parse(body) as LatestResponse).sources;
     expect(sources.map(source => source.name)).toEqual(initialSources);
     expect(sources.find(source => source.name === 'incidents')?.items).toEqual([]);
+    // The page says items were left out instead of showing a quiet feed (Greptile, #482).
+    expect(sources.find(source => source.name === 'incidents')?.omitted).toBe(100);
+    expect(sources.find(source => source.name === 'njtBusAdvisories')?.omitted).toBeUndefined();
     expect(sources.find(source => source.name === 'njtBusAdvisories')?.items).toHaveLength(100);
     expect(sources.find(source => source.name === 'activeIncidents')?.items[0]?.title).toBe('activeIncidents 0');
     expect(Buffer.byteLength(body)).toBeGreaterThan(LATEST_MAX_BYTES - 2_000);

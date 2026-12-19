@@ -33,6 +33,7 @@ function isLatestResponse(data: LatestResponse | null): data is LatestResponse {
   return data?.v === 1 && Number.isFinite(data.at) && Array.isArray(data.sources)
     && data.sources.every(source => source && typeof source.name === 'string' && typeof source.agency === 'string'
       && LATEST_GROUPS.includes(source.group) && Array.isArray(source.items)
+      && (source.omitted === undefined || (Number.isInteger(source.omitted) && source.omitted >= 0))
       && source.items.every(item => item && !Array.isArray(item) && typeof item === 'object'
         && Object.values(item).every(value => ['string', 'boolean', 'number'].includes(typeof value))));
 }
@@ -101,7 +102,8 @@ export function SavedData({ api, lang, name, now, onOpen }: {
             {typeof item.infomationalText === 'string' && <p lang="en">{item.infomationalText}</p>}
           </> : <DataItem item={item} lang={lang} forecast={source.name.startsWith('nws-forecast/')} />}
         </li>)}
-      </ul> : source.receivedAt !== undefined && <p className="muted">{s.empty}</p>}
+      </ul> : source.receivedAt !== undefined && !source.omitted && <p className="muted">{s.empty}</p>}
+      {!!source.omitted && <p className="small muted">{s.omitted(source.omitted)}</p>}
     </> : LATEST_GROUPS.map(group => <section className="card saved-data-group" key={group}>
       <h2>{s.groups[group]}</h2>
       <ul className="saved-data-items" role="list">
@@ -111,7 +113,7 @@ export function SavedData({ api, lang, name, now, onOpen }: {
               <strong>{sourceName(entry.name, lang)}</strong>
               <span className="small muted">{agencyName(entry, lang)} · <SourceAge source={entry} now={now} lang={lang} />
                 {/* A feed that has never answered has no reading to count; "0 items" would look like a quiet feed. */}
-                {entry.receivedAt !== undefined && <> · <span className="nowrap">{s.count(entry.items.length)}</span></>}</span>
+                {entry.receivedAt !== undefined && <> · <span className="nowrap">{s.count(entry.items.length + (entry.omitted ?? 0))}</span></>}</span>
             </span>
           </button>
         </li>)}

@@ -204,7 +204,8 @@ export class LatestReadings {
     const prior = this.readings.get(name);
     if (prior?.receivedAt !== undefined && prior.receivedAt > receivedAt) return;
     const items = parseLatestReading(name, text);
-    if (!items) return;
+    // An answer with nothing readable keeps the last good items but shows that the last try failed (Greptile, #482).
+    if (!items) { this.fail(name, 'unreadable', receivedAt); return; }
     const failure = prior?.failedAt !== undefined && prior.failedAt > receivedAt
       ? { failedAt: prior.failedAt, lastFailure: prior.lastFailure } : {};
     this.readings.set(name, { receivedAt, items, ...failure });
@@ -238,7 +239,11 @@ export class LatestReadings {
       bytes -= encoder.encode(JSON.stringify(item)).byteLength + (remaining > 0 ? 1 : 0);
       if (bytes <= LATEST_MAX_BYTES) break;
     }
-    for (const source of packet.sources) source.items = source.items.filter(item => !omitted.has(item));
+    for (const source of packet.sources) {
+      const kept = source.items.filter(item => !omitted.has(item));
+      if (kept.length < source.items.length) source.omitted = source.items.length - kept.length;
+      source.items = kept;
+    }
     return JSON.stringify(packet);
   }
 }

@@ -11,6 +11,8 @@ export interface LatestSource {
   failedAt?: number;
   lastFailure?: string;
   items: LatestItem[];
+  /** Items left out to keep the response small; the page says so instead of looking empty. */
+  omitted?: number;
 }
 
 export interface LatestResponse {
