@@ -1,10 +1,11 @@
 // Dale service worker, built for the Lincoln Tunnel and terminal basements.
 // - The page and the schedule JSON are fetched fresh (cache: 'no-cache'), so the browser's copy of an old page
 //   (GitHub Pages sends max-age=600) is not run against newer data after a deploy.
-// - If the network has not answered within NETWORK_TIMEOUT_MS, fails, or answers with a server error, the saved
-//   copy is used and marked `x-arriba-from-cache: 1`. `x-arriba-saved-at` (ms since epoch) says when it was saved;
-//   copies saved by older versions carry only the server's `Date` header. The network request is kept alive with
-//   waitUntil so it can still refresh the saved copy, unless the page cancels it.
+// - When a page is saved, navigation gives the complete network page PAGE_GRACE_MS before using the saved
+//   copy. First visits and other network-first requests still use NETWORK_TIMEOUT_MS. Failures and server
+//   errors fall back to a saved copy. `x-arriba-from-cache: 1` marks that answer, and `x-arriba-saved-at`
+//   (ms since epoch) says when it was saved. Older copies carry only the server's `Date` header. The network
+//   request is kept alive with waitUntil to refresh the saved copy, unless the page cancels it.
 // - Vite's hashed /assets/ files never change, so their saved copy is used first.
 // - Pages are saved under one address without the query string, so `?now=` and `?demo` share the newest page.
 // - Install saves the page, its assets and the schedule, so the app works offline after the first visit.
@@ -23,6 +24,7 @@ const CACHE = CACHE_PREFIX + '__DALE_SW_BUILD__'; // Replaced by Vite on each pr
 const MAP_CACHE = `arriba-map:${BASE.pathname}`;
 const LEGACY_CACHE = 'arriba-v1';
 const NETWORK_TIMEOUT_MS = 4000;
+const PAGE_GRACE_MS = 800;
 // Written by the build (vite.config.ts): every file in assets/, and the small ones worth saving at install.
 const BUILD_FILES = [/*__DALE_SW_FILES__*/];
 const BUILD_SMALL = [/*__DALE_SW_SMALL__*/];
@@ -220,8 +222,8 @@ async function markSaved(hit) {
 
 /**
  * The page. The network's copy is used, and replaces the saved one, only when every file it names is saved
- * too (fetched here if missing), all within NETWORK_TIMEOUT_MS. Otherwise the saved page is used, whose files
- * are all saved, and the newer page takes its place once its files have arrived. Without this, a deploy
+ * too (fetched here if missing). Give it PAGE_GRACE_MS when a saved page can already start, then let the
+ * newer page take its place in the cache once all its files have arrived. Without this, a deploy
  * followed by an open on weak signal saved a page whose script was never saved: a blank app, online or off.
  */
 function pageFirst(req, url) {
@@ -242,20 +244,29 @@ function pageFirst(req, url) {
   });
   complete.catch(() => {}); // a failure after the saved copy was used is not an error
   page.catch(() => {});
+  const savedPage = async () => (await caches.match(key, { cacheName: CACHE }))
+    || caches.match(req, { cacheName: CACHE, ignoreSearch: true, ignoreVary: true });
   const response = (async () => {
-    let timer;
+    let timer, graceTimer;
     const timedOut = new Promise((resolve) => { timer = setTimeout(resolve, NETWORK_TIMEOUT_MS, 'timeout'); });
+    const saved = savedPage().catch(() => undefined);
+    const grace = new Promise((resolve) => { graceTimer = setTimeout(resolve, PAGE_GRACE_MS); }).then(async () => {
+      const hit = await saved;
+      return hit ? { hit } : timedOut;
+    });
     let first;
     try {
-      first = await Promise.race([complete, timedOut]);
+      first = await Promise.race([complete, grace, timedOut]);
     } catch {
       first = 'failed';
     } finally {
       clearTimeout(timer);
+      clearTimeout(graceTimer);
     }
+    if (typeof first === 'object' && 'hit' in first) return markSaved(first.hit);
     // 404 passes through (never saved); server errors fall back.
     if (first instanceof Response && first.status < 500) return first;
-    const hit = (await caches.match(key, { cacheName: CACHE })) || (await caches.match(req, { cacheName: CACHE, ignoreSearch: true, ignoreVary: true }));
+    const hit = await savedPage();
     if (hit) return markSaved(hit);
     // Nothing saved yet (first visit): the network's page is the only one there is.
     return first instanceof Response ? first : page;

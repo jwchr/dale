@@ -1,10 +1,12 @@
-// Runs public/sw.js against a stand-in network and cache. The network timeout is shortened for the test.
+// Runs public/sw.js against a stand-in network and cache. Tests of real deadlines use fake timers.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const ORIGIN = 'https://jwchr.github.io';
-const source = readFileSync(join(__dirname, '../../public/sw.js'), 'utf8').replace('const NETWORK_TIMEOUT_MS = 4000;', 'const NETWORK_TIMEOUT_MS = 30;');
+const originalSource = readFileSync(join(__dirname, '../../public/sw.js'), 'utf8');
+const source = originalSource.replace('const NETWORK_TIMEOUT_MS = 4000;', 'const NETWORK_TIMEOUT_MS = 30;')
+  .replace('const PAGE_GRACE_MS = 800;', 'const PAGE_GRACE_MS = 30;');
 
 interface FakeRequest { url: string; method: string; mode: string; headers?: Headers }
 type Key = FakeRequest | string;
@@ -34,7 +36,7 @@ beforeEach(() => {
   registerWorker('test-build');
 });
 
-function registerWorker(build: string, scope = '/dale/', files: { all?: string[]; small?: string[] } = {}) {
+function registerWorker(build: string, scope = '/dale/', files: { all?: string[]; small?: string[] } = {}, workerSource = source) {
   handlers = {};
   claimed = false;
   skipped = 0;
@@ -79,7 +81,7 @@ function registerWorker(build: string, scope = '/dale/', files: { all?: string[]
   };
   const fetch = (k: Key, init?: RequestInit) => { calls.push({ url: urlOf(k), init }); return net(urlOf(k), init); };
   const list = (names: string[] = []) => names.map((n) => JSON.stringify(n)).join(',');
-  const built = source.replace('__DALE_SW_BUILD__', build)
+  const built = workerSource.replace('__DALE_SW_BUILD__', build)
     .replace('/*__DALE_SW_FILES__*/', list(files.all)).replace('/*__DALE_SW_SMALL__*/', list(files.small));
   new Function('self', 'caches', 'fetch', built)(self, caches, fetch);
 }
@@ -288,6 +290,92 @@ describe('service worker', () => {
     }
     const offline = () => { net = () => Promise.reject(new TypeError('offline')); };
     const open = async () => (await answer(get('/dale/', 'navigate'))).text();
+
+    describe('navigation grace period', () => {
+      beforeEach(() => {
+        registerWorker('test-build', '/dale/', {}, originalSource);
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        saved.set(PAGE, new Response(html('OLD')));
+        saved.set(OLD_JS, new Response('OLD APP'));
+      });
+      afterEach(() => { vi.useRealTimers(); });
+
+      const delayed = (body: string, ms: number) => new Promise<Response>(resolve => {
+        setTimeout(() => resolve(new Response(body)), ms);
+      });
+
+      it('answers a hanging navigation with the marked saved page at 800 ms', async () => {
+        net = never;
+        let opened: Response | undefined;
+        void answer(get('/dale/', 'navigate')).then((res) => { opened = res; });
+        await vi.advanceTimersByTimeAsync(799);
+        expect(opened).toBeUndefined();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(opened?.headers.get('x-arriba-from-cache')).toBe('1');
+        expect(await opened?.text()).toBe(html('OLD'));
+      });
+
+      it('serves a complete page within 800 ms and saves a page that arrives at 2 seconds in the background', async () => {
+        const nextPage = `${ORIGIN}/dale/next.html`;
+        saved.set(nextPage, new Response(html('OLD')));
+        net = (url) => url === PAGE ? delayed(html('NEW'), 700)
+          : url === nextPage ? delayed(html('LATER'), 2_000) : Promise.resolve(new Response('APP'));
+
+        const fast = handle(get('/dale/', 'navigate'));
+        const slow = handle(get('/dale/next.html', 'navigate'));
+        let fastPage: Response | undefined, slowPage: Response | undefined;
+        let slowSaved = false;
+        void fast.res!.then((res) => { fastPage = res; });
+        void slow.res!.then((res) => { slowPage = res; });
+        void Promise.all(slow.kept).then(() => { slowSaved = true; });
+        await vi.advanceTimersByTimeAsync(799);
+        expect(fastPage?.headers.get('x-arriba-from-cache')).toBeNull();
+        expect(await fastPage?.text()).toBe(html('NEW'));
+        await Promise.all(fast.kept);
+        expect(saved.has(NEW_JS)).toBe(true);
+        expect(await saved.get(PAGE)!.clone().text()).toBe(html('NEW'));
+        expect(slowPage).toBeUndefined();
+
+        await vi.advanceTimersByTimeAsync(1);
+        expect(slowPage?.headers.get('x-arriba-from-cache')).toBe('1');
+        expect(await slowPage?.text()).toBe(html('OLD'));
+        expect(slowSaved).toBe(false);
+        expect(await saved.get(nextPage)!.clone().text()).toBe(html('OLD'));
+        await vi.advanceTimersByTimeAsync(1_200);
+        await Promise.all(slow.kept);
+        expect(saved.has(`${ORIGIN}/dale/assets/index-LATER.js`)).toBe(true);
+        expect(await saved.get(nextPage)!.clone().text()).toBe(html('LATER'));
+      });
+
+      it('keeps a first visit waiting past 800 ms while a saved address opens', async () => {
+        net = (url) => url === NEW_JS ? Promise.resolve(new Response('NEW APP')) : delayed(html('NEW'), 2_000);
+        const first = handle(get('/dale/first.html', 'navigate'));
+        const repeat = handle(get('/dale/', 'navigate'));
+        let firstPage: Response | undefined, repeatPage: Response | undefined;
+        void first.res!.then((res) => { firstPage = res; });
+        void repeat.res!.then((res) => { repeatPage = res; });
+        await vi.advanceTimersByTimeAsync(800);
+        expect(firstPage).toBeUndefined();
+        expect(repeatPage?.headers.get('x-arriba-from-cache')).toBe('1');
+        await vi.advanceTimersByTimeAsync(1_200);
+        expect(firstPage?.headers.get('x-arriba-from-cache')).toBeNull();
+        expect(await firstPage?.text()).toBe(html('NEW'));
+        await Promise.all([...first.kept, ...repeat.kept]);
+      });
+
+      it('does not replace the page served at 800 ms with a late page naming no app files', async () => {
+        net = () => delayed('<html>Sign in to Wi-Fi</html>', 2_000);
+        const { res, kept } = handle(get('/dale/', 'navigate'));
+        let opened: Response | undefined;
+        void res!.then((page) => { opened = page; });
+        await vi.advanceTimersByTimeAsync(800);
+        expect(opened?.headers.get('x-arriba-from-cache')).toBe('1');
+        expect(await opened?.text()).toBe(html('OLD'));
+        await vi.advanceTimersByTimeAsync(1_200);
+        await Promise.all(kept);
+        expect(await saved.get(PAGE)!.clone().text()).toBe(html('OLD'));
+      });
+    });
 
     it('on weak signal keeps the saved page, whose script is saved, and still opens offline later', async () => {
       await deployed(never); // the 1 kB page gets through, its script does not
