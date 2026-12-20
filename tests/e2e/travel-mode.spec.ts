@@ -22,6 +22,9 @@ for (const lang of ['en', 'es'] as const) test(`phone Bus/Train switch retains f
   const modes = page.getByRole('navigation', { name: j.compare });
   await expect(modes.getByRole('button', { name: j.busMode, exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('.penn-open')).toHaveCount(0);
+  // With saved trips the Bus/Train switch sits at the top of the page, above the saved trips.
+  const switchY = (await modes.boundingBox())!.y, firstTripY = (await page.locator('.dep').first().boundingBox())!.y;
+  expect(switchY).toBeLessThan(firstTripY);
   const favorites = await page.evaluate(() => JSON.parse(localStorage.getItem('arriba.favorites.v1.g2')!));
   await page.locator('.dep').first().click();
   await page.getByRole('button', { name: t.lockBus, exact: true }).click();
