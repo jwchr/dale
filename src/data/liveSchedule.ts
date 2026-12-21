@@ -124,34 +124,51 @@ export async function loadLiveSchedule(api: string | undefined, signal: AbortSig
       const check = untilAbort(serverVersion(api, versionSignal), versionSignal).finally(() => clearTimeout(timer));
       const graceElapsed = Symbol();
       let graceTimer: ReturnType<typeof setTimeout> | undefined;
+      // One timer for the version check and the download that may follow it.
+      const grace = new Promise<typeof graceElapsed>(resolve => { graceTimer = setTimeout(() => resolve(graceElapsed), SCHEDULE_GRACE_MS); });
       let version;
       try {
-        version = await Promise.race([check, new Promise<typeof graceElapsed>(resolve => {
-          graceTimer = setTimeout(() => resolve(graceElapsed), SCHEDULE_GRACE_MS);
-        })]);
-      } finally {
+        version = await Promise.race([check, grace]);
+      } catch (error) {
         clearTimeout(graceTimer);
+        throw error;
+      } finally {
         signal.removeEventListener('abort', abortOpening);
       }
-      if (version === savedVersion) { loadedVersion = version; return { ...saved, checkedAt: Date.now() }; }
-      if (version === graceElapsed) {
+      if (version === savedVersion) { clearTimeout(graceTimer); loadedVersion = version; return { ...saved, checkedAt: Date.now() }; }
+      // A newer version, an unusable one or no answer in time: one 800 ms allowance covers the version
+      // check and the download together, then the saved schedule opens while the download goes on (Greptile, #487).
+      const startDownload = () => {
+        const limit = new AbortController();
+        const limitTimer = setTimeout(() => limit.abort(), REFRESH_DOWNLOAD_MS);
+        const downloadSignal = AbortSignal.any([refreshSignal, limit.signal]);
+        return { work: untilAbort(download(downloadSignal), downloadSignal).finally(() => clearTimeout(limitTimer)) };
+      };
+      const finishRefresh = async (fresh: Awaited<ReturnType<typeof download>>): Promise<ScheduleRefresh> => {
+        refreshSignal.throwIfAborted();
+        // A schedule that passed the checks is kept even when no version could be worked out for it.
+        await save(fresh.text, fresh.version);
+        if (!fresh.version) return 'offline';
+        return fresh.version === savedVersion ? 'same' : { result: 'updated', version: fresh.version };
+      };
+      const backgroundRefresh = (pending: Promise<ScheduleRefresh>): ScheduleLoad => {
         loadedVersion = savedVersion; // Keep tracking the schedule actually on screen until Dale reloads.
-        const refreshWork = check.then(async (version): Promise<ScheduleRefresh> => {
+        // Not checked yet: marked as the saved copy until the server confirms it (Neon, A12).
+        return { ...saved!, fromCache: true, refresh: untilAbort(pending, refreshSignal).catch((): ScheduleRefresh => 'offline') };
+      };
+      if (version === graceElapsed) {
+        return backgroundRefresh(check.then(async (version): Promise<ScheduleRefresh> => {
           refreshSignal.throwIfAborted();
           if (version === savedVersion) return 'same';
-          const limit = new AbortController();
-          const limitTimer = setTimeout(() => limit.abort(), REFRESH_DOWNLOAD_MS);
-          const downloadSignal = AbortSignal.any([refreshSignal, limit.signal]);
-          const fresh = await untilAbort(download(downloadSignal), downloadSignal).finally(() => clearTimeout(limitTimer));
-          if (!fresh.version) return 'offline';
-          refreshSignal.throwIfAborted();
-          await save(fresh.text, fresh.version);
-          return fresh.version === savedVersion ? 'same' : { result: 'updated', version: fresh.version };
-        });
-        const refresh = untilAbort(refreshWork, refreshSignal).catch((): ScheduleRefresh => 'offline');
-        // Not checked yet: marked as the saved copy until the server confirms it (Neon, A12).
-        return { ...saved, fromCache: true, refresh };
+          return finishRefresh(await startDownload().work);
+        }));
       }
+      const { work } = startDownload();
+      const early = await Promise.race([work, grace]).finally(() => clearTimeout(graceTimer));
+      if (early === graceElapsed) return backgroundRefresh(work.then(finishRefresh));
+      loadedVersion = early.version;
+      try { await save(early.text, early.version); } catch { /* Offline storage is optional; the current verified data remains usable. */ }
+      return { ds: early.ds, checkedAt: early.checkedAt };
     }
 
     const { ds, checkedAt, text, version } = await download(signal);

@@ -128,6 +128,42 @@ it('saves a valid background download under the downloaded version after the ope
   expect(await saved.clone().json()).toEqual(updated);
 });
 
+it('opens the saved timetable at 800 ms when a newer version answers fast but its download stalls (Greptile, #487)', async () => {
+  seed();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  fetchMock.mockImplementationOnce(() => new Promise(resolve => setTimeout(() => resolve(Response.json({ v: 1, version: updatedVersion })), 100)));
+  fetchMock.mockImplementationOnce(() => new Promise(resolve => setTimeout(() => resolve(new Response(updatedBody)), 5_000)));
+  let opened: Opening | undefined;
+  void loadLiveSchedule(api, new AbortController().signal).then(value => { opened = value; });
+  await vi.advanceTimersByTimeAsync(799);
+  expect(opened).toBeUndefined();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(opened).toEqual({ ds: dataset, savedAt, fromCache: true, refresh: expect.any(Promise) });
+  await vi.advanceTimersByTimeAsync(5_000);
+  await expect(opened!.refresh).resolves.toEqual({ result: 'updated', version: updatedVersion });
+  expect(await entries.get(scheduleUrl)!.clone().json()).toEqual(updated);
+});
+
+it('uses a newer version that answers fast and downloads within 800 ms', async () => {
+  seed();
+  fetchMock.mockResolvedValueOnce(Response.json({ v: 1, version: updatedVersion })).mockResolvedValueOnce(new Response(updatedBody));
+  expect(await loadLiveSchedule(api, new AbortController().signal)).toEqual({ ds: updated, checkedAt: now });
+});
+
+it('keeps a valid background download even when it cannot be hashed (Greptile, #487)', async () => {
+  seed();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  vi.spyOn(crypto.subtle, 'digest').mockRejectedValue(new Error('No subtle crypto'));
+  const waiting = delayedVersion('0'.repeat(64), 2_000);
+  fetchMock.mockResolvedValueOnce(new Response(updatedBody));
+  const { refresh } = await openAtGrace(loadLiveSchedule(api, new AbortController().signal), waiting);
+  await vi.advanceTimersByTimeAsync(1_200);
+  await expect(refresh).resolves.toBe('offline');
+  const saved = entries.get(scheduleUrl)!;
+  expect(saved.headers.get(versionHeader)).toBeNull();
+  expect(await saved.clone().text()).toBe(updatedBody);
+});
+
 it('gives a stalled background download 15 seconds, then reports offline and keeps the old copy (Neon, A12)', async () => {
   seed();
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
