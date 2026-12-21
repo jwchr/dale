@@ -60,7 +60,7 @@ const PENDING_TOTAL = 256;
 const PROBE_FEED: RawFeed = 'getVehiclePositions';
 /** Volatile fallback for the daily SQLite write-budget stop. */
 const HELD_MAX_BYTES = 24 * 1_048_576;
-// A call is not started with under R2_MIN_CALL_MS left in the capture: it could not finish (Neon, #483).
+// The capture window gates new calls. An issued call gets its full per-call limit.
 const R2_CAPTURE_MS = 15_000, R2_CALL_MS = 12_000, R2_MIN_CALL_MS = 1_000, RECOVER_RECEIPTS_PER_POLL = 8;
 // Held and overflow answers can drain at up to 32 per capture (3,840 an hour at a 30 s pace).
 // Start serially until recovery succeeds and stop starting new items after the first failure.
@@ -88,7 +88,7 @@ export interface RawArchiveState {
   /** Save errors by step and fixed code, so a Cloudflare R2 failure can be named (Jeff, Dec 2, 2026). */
   errors?: Record<string, { n: number; first: string; last: string }>;
   stuck?: Pending[]; stuckCount?: number; stuckRecovered?: number; retrySaved?: number; stuckTriedAt?: number;
-  pendingFirst?: true;
+  pendingFirst?: true; // Give pending receipts one turn after a stuck retry runs out of starts.
   /** Originals saved on a later poll from bytes kept after their first upload failed (absent in older checkpoints). */
   heldSaved?: number;
   overflowSaved?: number;
@@ -97,8 +97,22 @@ export interface RawArchiveState {
 export const newRawArchiveState = (): RawArchiveState => ({ v: 1, credit: { bytes: 0, a: 0, b: 0, writes: 0, day: '' },
   last: {}, lastAt: {}, ledgers: {}, pending: [], reason: 'waiting', failures: 0, missing: 0, blockedSecrets: 0 });
 const encode = (text: string) => new TextEncoder().encode(text);
-// Leave room for the verification marker even when a receipt has not needed it yet.
+// Leave room to remember a verified original while its manifest is still pending.
 const receiptBytes = ({ key, manifest }: Pending) => encode(JSON.stringify({ key, manifest, originalVerified: true })).byteLength + 1;
+function receiptRoom(pending: Pending[], stuck: Pending[]) {
+  const counts = new Map<RawFeed, number>();
+  let count = stuck.length, bytes = stuck.reduce((sum, item) => sum + receiptBytes(item), 0);
+  const add = (item: Pending) => {
+    const { feed } = item.manifest;
+    counts.set(feed, (counts.get(feed) ?? 0) + 1);
+    count++;
+    bytes += receiptBytes(item);
+  };
+  for (const item of pending) add(item);
+  const full = (feed: RawFeed) => count >= PENDING_TOTAL || (counts.get(feed) ?? 0) >= PENDING_PER_FEED;
+  const fullBytes = (item: Pending) => bytes + receiptBytes(item) > RECEIPT_CHECKPOINT_MAX_BYTES;
+  return { add, full, fullBytes };
+}
 function updateRecords(records: Record<string, RecordCount>, stream: string, counted: Record<string, RecordCount>) {
   // A readable bundle replaces its whole-bundle count; an empty one also clears old per-answer counts.
   if (!(stream in counted)) delete records[stream];
@@ -137,36 +151,22 @@ export function errorCode(error: unknown): string {
   const name = error instanceof Error ? error.name : '';
   return /^[A-Za-z]{1,24}$/.test(name) ? 'other-' + name : 'other';
 }
-const R2_DEFERRED = new Error('raw-deferred');
+type R2Ops = { a: number; b: number };
+const R2_NOT_STARTED = new Error('raw-notstarted');
 class CaptureR2 {
   private timedOut = false;
   constructor(private deadline: number) {}
   get available() { return !this.timedOut && this.deadline - Date.now() >= R2_MIN_CALL_MS; }
-  async run<T>(call: () => Promise<T>, onDeferred?: (work: Promise<T>) => void): Promise<T> {
-    const left = this.deadline - Date.now();
-    if (this.timedOut || left < R2_MIN_CALL_MS) throw R2_DEFERRED;
-    // A healthy call cut short by this capture's own deadline is deferred, not an R2 failure:
-    // only R2's own 12 second limit counts against R2 and starts a backoff (Neon, #483).
-    const byDeadline = left < R2_CALL_MS;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => { this.timedOut = true; reject(byDeadline ? R2_DEFERRED : new Error('raw-timeout')); },
-        byDeadline ? left : R2_CALL_MS);
-    });
-    let work: Promise<T> | undefined;
+  async run<T>(ops: R2Ops, kind: keyof R2Ops, call: () => Promise<T>): Promise<T> {
+    if (!this.available) throw R2_NOT_STARTED;
+    ops[kind]--;
+    let timer!: ReturnType<typeof setTimeout>;
     try {
-      work = call();
-      if (byDeadline && onDeferred) {
-        let callTimer: ReturnType<typeof setTimeout> | undefined;
-        const callLimit = new Promise<never>((_, reject) => {
-          callTimer = setTimeout(() => reject(new Error('raw-timeout')), R2_CALL_MS);
-        });
-        work = Promise.race([work, callLimit]).finally(() => clearTimeout(callTimer));
-      }
-      return await Promise.race([work, timeout]);
+      return await Promise.race([new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('raw-timeout')), R2_CALL_MS);
+      }), call()]);
     } catch (error) {
       if (errorCode(error) === 'raw-timeout') this.timedOut = true;
-      if (error === R2_DEFERRED && work) onDeferred?.(work);
       throw error;
     } finally { clearTimeout(timer); }
   }
@@ -225,7 +225,6 @@ export class RawArchive {
   private recoverWait = 0;
   private recoverAfter = -Infinity;
   private recovered() { this.recoverWait = 0; this.recoverAfter = -Infinity; }
-  private verifying = new Set<string>();
   private hasHeld(key: string) { return this.held.has(key) || !!this.durable?.has(key); }
   /** The return value says whether SQLite holds the bytes. */
   private hold(item: Pending, gzip: Uint8Array<ArrayBuffer>, now: number) {
@@ -248,7 +247,7 @@ export class RawArchive {
     if (entry) { this.heldBytes -= entry.byteLength; this.held.delete(key); }
   }
   /** Uploads a missing original again from its verified held bytes. The caller booked its R2 credit. */
-  private async restore(item: Pending, now: number, r2: CaptureR2) {
+  private async restore(item: Pending, now: number, r2: CaptureR2, ops: R2Ops) {
     const { key, manifest } = item;
     const gzip = this.held.get(key) ?? this.durable?.read(key, manifest.gzipBytes, manifest.gzipSHA256);
     if (gzip === undefined) return false;
@@ -258,7 +257,7 @@ export class RawArchive {
       this.noteError('hold', new Error('raw-checksum'), now);
       return false;
     }
-    await this.put(r2, key, gzip, 'application/gzip', sum);
+    await this.put(r2, ops, key, gzip, 'application/gzip', sum);
     // A saved original shows R2 is taking writes, so a later manifest failure waits the shortest time (CodeRabbit, #393).
     this.recovered();
     this.state.heldSaved = (this.state.heldSaved ?? 0) + 1;
@@ -266,8 +265,7 @@ export class RawArchive {
   }
   constructor(private state: RawArchiveState, private archive: Pick<HistoryArchive, 'reserveRaw'>,
     private bucket: HistoryBucket, private checkpoint: () => Promise<void>, private boardIndex?: BoardIndex,
-    private durable?: RawHeldStore, private overflowEnabled = false,
-    private keepAlive?: (work: Promise<void>) => void) {
+    private durable?: RawHeldStore, private overflowEnabled = false) {
     if (!overflowEnabled) delete state.overflowProbeArmed;
     // After a restart, a saved original with board rows may wait many polls for recovery, maybe past that night's
     // count, so its receipt time is marked now; saving it later still indexes its rows (CodeRabbit, #428).
@@ -308,29 +306,45 @@ export class RawArchive {
     c.bytes -= bytes; c.a -= a; c.b -= b; c.writes--;
     return true;
   }
+  private refundOps({ a, b }: R2Ops) { this.state.credit.a += a; this.state.credit.b += b; }
   /** `known` is the SHA-256 the caller already took of these exact bytes, so each body is hashed once (Neon DEEP Nov 26). */
-  private async put(r2: CaptureR2, key: string, bytes: Uint8Array<ArrayBuffer>, contentType: string, known?: ArrayBuffer) {
+  private async put(r2: CaptureR2, ops: R2Ops, key: string, bytes: Uint8Array<ArrayBuffer>, contentType: string, known?: ArrayBuffer) {
     const sum = known ?? await digest(bytes);
-    await r2.run(() => this.bucket.put(key, bytes.buffer, { onlyIf: { etagDoesNotMatch: '*' }, sha256: sum, storageClass: 'Standard',
+    // A conditional-create collision proceeds to the same mandatory readback as a new write.
+    await r2.run(ops, 'a', () => this.bucket.put(key, bytes.buffer, { onlyIf: { etagDoesNotMatch: '*' }, sha256: sum, storageClass: 'Standard',
       httpMetadata: { contentType, cacheControl: 'private, no-store' } }));
-    const object = await r2.run(() => this.bucket.get(key));
-    if (!object) throw new Error('raw-size');
-    await this.verifyObject(r2, object, bytes.byteLength, hex(sum));
+    if (!await this.verifiedRead(r2, ops, key, bytes.byteLength, hex(sum))) throw new Error('raw-size');
+  }
+  private async verifiedRead(r2: CaptureR2, ops: R2Ops, key: string, size: number, sha256: string) {
+    const bytes = await r2.run(ops, 'b', async () => {
+      const object = await this.bucket.get(key);
+      if (!object) return null;
+      if (object.size !== size) throw new Error('raw-size');
+      return new Uint8Array(await object.arrayBuffer());
+    });
+    if (!bytes) return false;
+    if (bytes.byteLength !== size || await hash(bytes) !== sha256) throw new Error('raw-checksum');
+    return true;
   }
   /** A pending item keeps just its key and manifest in the checkpoint. One immediate retry, on its own
    *  operation credit, saves it while the bytes are still here (Dec 1, 2026: 15 captures lost in 50 rush-hour
    *  minutes). The conditional create makes a retry safe when the first put landed but answered late. */
-  private async putOriginal(r2: CaptureR2, key: string, gzip: Uint8Array<ArrayBuffer>, gzipSum: ArrayBuffer, now: number) {
-    // A failure counts once, in the caller's catch, whether or not the retry runs.
-    try { await this.put(r2, key, gzip, 'application/gzip', gzipSum); this.recovered(); return; } catch (error) {
-      if (error === R2_DEFERRED) throw error;
+  private async putOriginal(r2: CaptureR2, ops: R2Ops, key: string, gzip: Uint8Array<ArrayBuffer>, gzipSum: ArrayBuffer, now: number) {
+    // Record the first error here. The caller accounts for the outcome after any retry.
+    try { await this.put(r2, ops, key, gzip, 'application/gzip', gzipSum); this.recovered(); return; } catch (error) {
+      if (error === R2_NOT_STARTED) throw error;
       this.noteError('first-try', error, now);
       if (!r2.available || !this.credit(0, 1, 1, now)) throw error;
     }
     // The retry's debit is saved before its R2 calls, so a restart cannot spend the same credit twice
     // (Codex and CodeRabbit, #357). A failed save stops the retry and counts as this item's failure.
     await this.checkpoint();
-    await this.put(r2, key, gzip, 'application/gzip', gzipSum);
+    const retry = { a: 1, b: 1 };
+    try { await this.put(r2, retry, key, gzip, 'application/gzip', gzipSum); }
+    catch (error) {
+      if (error === R2_NOT_STARTED) this.refundOps(retry);
+      throw error;
+    }
     this.recovered();
     this.state.retrySaved = (this.state.retrySaved ?? 0) + 1;
   }
@@ -362,29 +376,18 @@ export class RawArchive {
     return { a: 1 + kept, b: 2 + kept };
   }
   /** Resolve a raw receipt to its verified original, uploading it again from held bytes if R2 lacks it. */
-  private async reconcile(item: Pending, now: number, r2: CaptureR2) {
+  private async reconcile(item: Pending, now: number, r2: CaptureR2, ops: R2Ops) {
     const { key, manifest } = item;
     if (!item.originalVerified) {
-      if (this.verifying.has(key)) throw R2_DEFERRED;
-      const object = await r2.run(() => this.bucket.get(key));
-      if (object) {
-        await this.verifyObject(r2, object, manifest.gzipBytes, manifest.gzipSHA256, work => {
-          // Let the already-started read finish in its original request context and within its
-          // per-call limit. Only verified readback of the immutable original carries forward.
-          this.verifying.add(key);
-          const finishing = work.then(() => { item.originalVerified = true; }, () => {
-            // A failed late read leaves the receipt unchanged for another attempt.
-          }).finally(() => this.verifying.delete(key));
-          this.keepAlive?.(finishing);
-        });
-      } else if (!await this.restore(item, now, r2)) return false;
+      if (!await this.verifiedRead(r2, ops, key, manifest.gzipBytes, manifest.gzipSHA256)
+        && !await this.restore(item, now, r2, ops)) return false;
       item.originalVerified = true;
     }
     try {
-      await this.put(r2, key + '.manifest.json', encode(JSON.stringify(manifest)), 'application/json');
+      await this.put(r2, ops, key + '.manifest.json', encode(JSON.stringify(manifest)), 'application/json');
       this.release(key, now);
     } catch (error) {
-      if (error !== R2_DEFERRED) delete item.originalVerified;
+      if (error !== R2_NOT_STARTED) delete item.originalVerified;
       throw error;
     }
     return true;
@@ -394,13 +397,13 @@ export class RawArchive {
   private async retryStuck(now: number, r2: CaptureR2) {
     const stuck = this.state.stuck, item = stuck?.[0];
     if (!stuck || !item || !r2.available || now < this.recoverAfter || now - (this.state.stuckTriedAt ?? -Infinity) < STUCK_RETRY_MS) return;
-    const { a, b } = this.recoveryCost(item);
-    if (!this.credit(0, a, b, now)) return;
+    const ops = this.recoveryCost(item);
+    if (!this.credit(0, ops.a, ops.b, now)) return;
     const triedBefore = this.state.stuckTriedAt;
     this.state.stuckTriedAt = now;
     await this.checkpoint();
     try {
-      if (!await this.reconcile(item, now, r2)) this.markMissing(item);
+      if (!await this.reconcile(item, now, r2, ops)) this.markMissing(item);
       else {
         this.indexBoard(item, now);
         this.state.stuckRecovered = (this.state.stuckRecovered ?? 0) + 1;
@@ -408,9 +411,10 @@ export class RawArchive {
       }
       stuck.shift();
     } catch (error) {
-      if (error !== R2_DEFERRED) { this.state.failures++; this.noteError('stuck', error, now); stuck.push(stuck.shift()!); }
-      // Cut short by the capture deadline, not by R2: try again next poll instead of in an hour (Greptile, #483).
+      if (error !== R2_NOT_STARTED) { this.state.failures++; this.noteError('stuck', error, now); stuck.push(stuck.shift()!); }
+      // An unstarted step leaves the hourly retry available, but pending receipts get the next turn.
       else {
+        this.refundOps(ops);
         this.state.stuckTriedAt = triedBefore;
         this.state.pendingFirst = true;
       }
@@ -456,24 +460,17 @@ export class RawArchive {
     if (safe === 'response-too-large') this.state.missing++;
     if (checks) noteRawCheckFailure(checks, stream, emptyBody ? 'empty-response' : safe, at);
   }
-  private reserveOverflowMoves(durable: RawHeldStore, spool: Pending[], prepared: Pending[], now: number) {
-    const pending = [...this.state.pending, ...prepared];
-    const remaining = [...pending, ...this.state.stuck ?? []];
-    const queued = new Set(remaining.map(p => p.key));
-    const counts = new Map<RawFeed, number>();
-    for (const { manifest: { feed } } of pending) counts.set(feed, (counts.get(feed) ?? 0) + 1);
+  private reserveOverflowMoves(durable: RawHeldStore, spool: Pending[], room: ReturnType<typeof receiptRoom>, now: number) {
+    const queued = new Set([...this.state.pending, ...this.state.stuck ?? []].map(p => p.key));
     const hours = new Set([...Object.keys(this.state.ledgers), ...this.state.pending.map(p => hour(p.manifest.receivedAt))]);
     const fullFeeds = new Set<RawFeed>(), moved: Pending[] = [];
-    let receiptSize = remaining.reduce((sum, item) => sum + receiptBytes(item), 0);
     for (const item of spool) {
-      if (remaining.length + moved.length >= PENDING_TOTAL) break;
       const { feed, receivedAt, gzipBytes } = item.manifest;
-      const count = counts.get(feed) ?? 0;
-      if (queued.has(item.key) || fullFeeds.has(feed) || count >= PENDING_PER_FEED) continue;
-      const size = receiptBytes(item), ledgerHour = hour(receivedAt), bytes = gzipBytes + 4096;
+      if (queued.has(item.key) || fullFeeds.has(feed) || room.full(feed)) continue;
+      const ledgerHour = hour(receivedAt), bytes = gzipBytes + 4096;
       const keep = (hours.size + (hours.has(ledgerHour) ? 0 : 1)) * 4096;
       // Recovery pays for the R2 operations. The move pays for bytes and the later SQLite delete.
-      if (receiptSize + size > RECEIPT_CHECKPOINT_MAX_BYTES || !this.credit(bytes, 0, 0, now, keep)) {
+      if (room.fullBytes(item) || !this.credit(bytes, 0, 0, now, keep)) {
         fullFeeds.add(feed);
         continue;
       }
@@ -483,14 +480,12 @@ export class RawArchive {
         break;
       }
       moved.push(item);
-      receiptSize += size;
-      counts.set(feed, count + 1);
+      room.add(item);
       hours.add(ledgerHour);
     }
     return moved;
   }
-  private async recoverPending(now: number, entered: number, r2: CaptureR2, blocked: Set<string>,
-    hasOverflow: boolean, onMissing: (item: Pending) => void) {
+  private async recoverPending(now: number, entered: number, r2: CaptureR2, blocked: Set<string>, hasOverflow: boolean) {
     if (!r2.available || now < this.recoverAfter || !this.state.pending.length) return 'idle';
     const catchUp = hasOverflow || this.state.pending.some(p => this.hasHeld(p.key));
     const limit = catchUp ? RECOVER_PER_POLL : RECOVER_RECEIPTS_PER_POLL;
@@ -510,24 +505,26 @@ export class RawArchive {
     const costs = new Map(recovering.map(item => [item, this.recoveryCost(item)]));
     await this.checkpoint();
     let failed: Pending | undefined;
-    const deferred: Pending[] = [];
+    const unfinished: Pending[] = [];
     const recover = async (item: Pending) => {
       if (failed || !r2.available) return false;
-      costs.delete(item);
+      const ops = costs.get(item)!;
       try {
-        if (!await this.reconcile(item, now, r2)) {
+        const reconciled = await this.reconcile(item, now, r2, ops);
+        costs.delete(item);
+        if (!reconciled) {
           this.markMissing(item);
-          onMissing(item);
           this.state.pending = this.state.pending.filter(p => p !== item);
           return false;
         }
         this.acknowledge(item, now); this.recovered();
         return true;
       } catch (error) {
-        if (error !== R2_DEFERRED) {
+        if (error !== R2_NOT_STARTED) {
+          costs.delete(item);
           failed ??= item;
           this.state.failures++; this.noteError('recover', error, now); this.boardLost(item.manifest.receivedAt, item);
-        } else deferred.push(item);
+        } else unfinished.push(item);
         return false;
       }
     };
@@ -539,13 +536,10 @@ export class RawArchive {
         break;
       }
     }
-    // Unstarted items refund only their unused operations. A restart before this is checkpointed
-    // keeps the conservative debit. In-flight lanes may finish, but a failure starts only one wait.
-    for (const { a, b } of costs.values()) { this.state.credit.a += a; this.state.credit.b += b; }
-    // A receipt started but cut short by the capture deadline goes behind the others: it is not an R2
-    // failure, but one slow receipt must not take the front of the queue every poll (Greptile, #483).
-    if (deferred.length) {
-      const moved = new Set(deferred);
+    // Only operations never issued can be refunded. A crash before checkpoint keeps the debit.
+    for (const ops of costs.values()) this.refundOps(ops);
+    if (unfinished.length) {
+      const moved = new Set(unfinished);
       this.state.pending = [...this.state.pending.filter(p => !moved.has(p)),
         ...this.state.pending.filter(p => moved.has(p))];
     }
@@ -605,14 +599,22 @@ export class RawArchive {
     }
     // A stuck retry that used the last capture's window yields once, then gets its turn again.
     const earlyRecovery = this.state.pendingFirst
-      ? await this.recoverPending(now, entered, r2, blocked, spool.length > 0, () => {})
+      ? await this.recoverPending(now, entered, r2, blocked, spool.length > 0)
       : undefined;
     delete this.state.pendingFirst;
     if (!blocked.has(this.state.stuck?.[0]?.key ?? '')) await this.retryStuck(now, r2);
     const probeArmed = this.state.overflowProbeArmed;
     let overflowChanged = false;
     // Stage receipt comparisons until credit and recovery allow the new intents to commit.
-    const last = { ...this.state.last }, lastAt = { ...this.state.lastAt }, records = { ...this.state.records };
+    const last = { ...this.state.last }, lastAt = { ...this.state.lastAt };
+    const remember = ({ manifest }: Pending, counted: Record<string, RecordCount>) => {
+      const stream = streamOf(manifest);
+      if ((this.state.lastAt[stream] ?? -Infinity) <= manifest.receivedAt) {
+        this.state.last[stream] = manifest.sha256;
+        this.state.lastAt[stream] = manifest.receivedAt;
+        updateRecords(this.state.records ??= {}, stream, counted);
+      }
+    };
     const observed: RawCheckPoll = { answers: {}, positions: [] };
     // An answer saved in the overflow publishes at once and queued ones at the end, so the newest answer per feed wins (CodeRabbit, #473).
     const publishedAt: Record<string, number> = {};
@@ -630,11 +632,10 @@ export class RawArchive {
     };
     // Prepare bounded originals independently; a bad/failed feed never prevents the other.
     let prepared: { item: Pending; original: { gzip: Uint8Array<ArrayBuffer>; sum: ArrayBuffer };
-      manifestBytes: Uint8Array<ArrayBuffer>; observation: RawCheckPoll; accepted: (() => void)[]; spillForOrder?: () => Promise<boolean> }[] = [];
-    const countsByFeed = new Map<RawFeed, number>();
-    for (const { manifest: { feed } } of this.state.pending) countsByFeed.set(feed, (countsByFeed.get(feed) ?? 0) + 1);
+      observation: RawCheckPoll; accepted: (() => void)[];
+      counted: Record<string, RecordCount>; spill: () => boolean; spillForOrder: boolean }[] = [];
     const unresolved = [...this.state.pending, ...this.state.stuck ?? []];
-    let receiptCheckpointBytes = unresolved.reduce((sum, item) => sum + receiptBytes(item), 0);
+    const initialRoom = receiptRoom(this.state.pending, this.state.stuck ?? []);
     for (const response of responses) {
       // A label (BUSDV2 mode) makes answers received in the same millisecond distinct responses.
       const duplicate = unresolved.find(p => p.manifest.feed === response.feed && p.manifest.receivedAt === response.receivedAt && p.manifest.label === response.label);
@@ -643,8 +644,7 @@ export class RawArchive {
         continue;
       }
       if (durable?.hasOverflowAnswer(response.feed, response.receivedAt, response.label)) { response.onAccepted?.(); continue; }
-      const feedCount = countsByFeed.get(response.feed) ?? 0;
-      const full = feedCount >= PENDING_PER_FEED || unresolved.length + prepared.length >= PENDING_TOTAL;
+      const full = initialRoom.full(response.feed);
       if (full && !this.overflowEnabled) {
         this.state.missing++; this.boardLost(response.receivedAt, response); continue;
       }
@@ -672,13 +672,12 @@ export class RawArchive {
           ...(response.label ? { label: response.label } : {}) };
         const key = `raw/v1/${new Date(response.receivedAt).toISOString().slice(0, 10)}/${response.feed}/${response.receivedAt}-${response.label ? `${response.label}-` : ''}${sha256}.${isJson(response.feed) ? 'json' : 'pb'}.gz`;
         const item: Pending = { key, manifest };
-        const incoming = receiptBytes(item);
-        const receiptFull = receiptCheckpointBytes + incoming > RECEIPT_CHECKPOINT_MAX_BYTES;
+        const receiptFull = initialRoom.fullBytes(item);
         if (receiptFull && !this.overflowEnabled) {
           this.state.missing++; this.boardLost(response.receivedAt, response); continue;
         }
         // A probe tests the spool without changing the path for other answers.
-        const hasBacklog = this.overflowEnabled && durable?.hasOverflowBacklog(response.feed);
+        const hasBacklog = this.overflowEnabled && (durable?.hasOverflowBacklog(response.feed) ?? false);
         const spoolCount = spoolCounts.get(response.feed) ?? 0;
         const checkMovesFirst = hasBacklog && spoolCount > 0 && spoolCount <= PENDING_PER_FEED && !spilledFeeds.has(response.feed);
         const spill = this.overflowEnabled && (full || receiptFull || (hasBacklog && !checkMovesFirst));
@@ -725,7 +724,7 @@ export class RawArchive {
         const accepted = response.onAccepted ? [response.onAccepted] : [];
         const observation: RawCheckPoll = { answers: {}, positions: [] };
         await noteObserved(observation);
-        const saveOverflow = async (probe: boolean) => {
+        const saveOverflow = (probe: boolean) => {
           let result: 'saved' | 'limit' | 'budget' | undefined;
           try {
             result = durable?.saveOverflow(key, gzip, manifest.gzipSHA256, now, { feed: response.feed, at: response.receivedAt,
@@ -737,11 +736,7 @@ export class RawArchive {
             if (probe) delete this.state.overflowProbeArmed;
             else spilledFeeds.add(response.feed);
             overflowChanged = true;
-            if ((this.state.lastAt[stream] ?? -Infinity) <= response.receivedAt) {
-              this.state.last[stream] = sha256;
-              this.state.lastAt[stream] = response.receivedAt;
-              updateRecords(this.state.records ??= {}, stream, counted);
-            }
+            remember(item, counted);
             this.boardLost(response.receivedAt, response);
             // Already saved, so its health observation is published now, not only when new originals are admitted.
             publishObserved(observation);
@@ -753,9 +748,8 @@ export class RawArchive {
           return false;
         };
         if (spill || probe) {
-          if (await saveOverflow(!!probe)) {
+          if (saveOverflow(!!probe)) {
             last[stream] = sha256; lastAt[stream] = response.receivedAt;
-            updateRecords(records, stream, counted);
             for (const accept of accepted) accept();
             continue;
           }
@@ -766,36 +760,41 @@ export class RawArchive {
             continue;
           }
         }
-        updateRecords(records, stream, counted);
         // The checkpoint cap is applied after recovery, once recovered receipts have left pending.
         const boardSightings = this.boardIndex && response.boardSightings?.length ? response.boardSightings : undefined;
         if (response.boardIndexDropped) this.boardLost(response.receivedAt);
         if (boardSightings) item.boardSightings = boardSightings;
-        prepared.push({ item, original, manifestBytes: encode(JSON.stringify(manifest)), observation, accepted,
-          ...(checkMovesFirst ? { spillForOrder: () => saveOverflow(false) } : {}) });
-        countsByFeed.set(response.feed, feedCount + 1);
-        receiptCheckpointBytes += incoming;
+        prepared.push({ item, original, observation, accepted, counted,
+          spill: () => saveOverflow(false), spillForOrder: checkMovesFirst });
+        initialRoom.add(item);
         last[stream] = sha256; lastAt[stream] = response.receivedAt;
       } catch (error) { this.state.failures++; this.noteError('prepare', error, now); this.boardLost(response.receivedAt, response); }
     }
     // Recovery buys no new bytes: each pending receipt already has room for its manifest.
-    const recovery = earlyRecovery ?? await this.recoverPending(now, entered, r2, blocked, spool.length > 0, item => {
-      const stream = streamOf(item.manifest);
-      if (lastAt[stream] === item.manifest.receivedAt) { delete lastAt[stream]; delete last[stream]; }
-    }).catch(error => { this.dropBoards(prepared); throw error; });
+    const recovery = earlyRecovery ?? await this.recoverPending(now, entered, r2, blocked, spool.length > 0)
+      .catch(error => { this.dropBoards(prepared); throw error; });
+    const room = receiptRoom(this.state.pending, this.state.stuck ?? []);
+    // With overflow switched off, reserve space for new answers before draining existing rows:
+    // there is no spill fallback for the new answers in this mode.
+    if (!this.overflowEnabled) for (const { item } of prepared) room.add(item);
     const moved = durable && spool.length && recovery !== 'budget' && now >= this.recoverAfter
-      ? this.reserveOverflowMoves(durable, spool, prepared.map(p => p.item), now) : [];
+      ? this.reserveOverflowMoves(durable, spool, room, now) : [];
     const movedSet = new Set(moved);
     const admittedCandidates: typeof prepared = [];
     for (const p of prepared) {
       const feed = p.item.manifest.feed;
       const backlogRemains = spilledFeeds.has(feed) || backlog.get(feed)?.some(item => !movedSet.has(item));
-      if (p.spillForOrder && backlogRemains && await p.spillForOrder()) {
+      const fits = !this.overflowEnabled || !(room.full(feed) || room.fullBytes(p.item));
+      if ((!fits || (p.spillForOrder && backlogRemains)) && p.spill()) {
         for (const accept of p.accepted) accept();
-      } else {
+      } else if (fits) {
+        if (this.overflowEnabled) room.add(p.item);
         admittedCandidates.push(p);
         Object.assign(observed.answers, p.observation.answers);
         observed.positions.push(...p.observation.positions);
+      } else {
+        this.state.missing++;
+        this.boardLost(p.item.manifest.receivedAt, p.item);
       }
     }
     prepared = admittedCandidates;
@@ -850,14 +849,16 @@ export class RawArchive {
       if ((recovery === 'attempted' || overflowChanged) && this.credit(0, 0, 0, now)) await this.checkpoint();
       return;
     }
-    if (admitted) {
-      this.state.last = last; this.state.lastAt = lastAt; this.state.records = records;
-      this.state.pending.push(...prepared.map(p => p.item));
-      publishObserved(observed);
-    }
     if (moved.length) {
       this.state.pending.push(...moved);
       this.state.overflowSaved = (this.state.overflowSaved ?? 0) + moved.length;
+    }
+    if (admitted) {
+      for (const { item, counted } of prepared) {
+        remember(item, counted);
+        this.state.pending.push(item);
+      }
+      publishObserved(observed);
     }
     try { await this.checkpoint(); }
     catch (error) {
@@ -875,16 +876,16 @@ export class RawArchive {
     // Pending originals from an older hour must be reconciled before closing it. Ledgers
     // remain in the checkpoint until readback, so a crash retries the exact same body.
     if (closing) for (const h of closingHours) {
-      if (!r2.available || now < this.recoverAfter) {
-        this.state.credit.bytes += 4096; this.state.credit.a++; this.state.credit.b++;
-        continue;
-      }
+      const ops = { a: 1, b: 1 };
       const ledger = this.state.ledgers[h]!;
       try {
-        await this.put(r2, ledgerKey(ledger), encode(JSON.stringify(ledger)), 'application/json');
+        await this.put(r2, ops, ledgerKey(ledger), encode(JSON.stringify(ledger)), 'application/json');
         delete this.state.ledgers[h];
       } catch (error) {
-        if (error !== R2_DEFERRED) { this.state.failures++; this.noteError('ledger', error, now); }
+        if (error === R2_NOT_STARTED) {
+          this.refundOps(ops);
+          if (ops.a) this.state.credit.bytes += 4096;
+        } else { this.state.failures++; this.noteError('ledger', error, now); }
       }
     }
     if (prepared.length && !admitted) {
@@ -893,7 +894,7 @@ export class RawArchive {
     }
     // A few at a time: Cloudflare queues calls past six open connections, and a queued put could time out
     // before it starts (Neon DEEP Nov 26, B1-1). Each original still goes before its manifest.
-    await inPool(prepared, UPLOAD_CONNECTIONS, async ({ item, original, manifestBytes, accepted }) => {
+    await inPool(prepared, UPLOAD_CONNECTIONS, async ({ item, original, accepted }) => {
       if (!r2.available || now < this.recoverAfter) {
         this.state.credit.a += 2; this.state.credit.b += 2;
         if (this.hold(item, original.gzip, now)) for (const accept of accepted) accept();
@@ -901,28 +902,22 @@ export class RawArchive {
         return;
       }
       let step = 'original';
+      const ops = { a: 2, b: 2 };
       try {
-        await this.putOriginal(r2, item.key, original.gzip, original.sum, now);
+        await this.putOriginal(r2, ops, item.key, original.gzip, original.sum, now);
+        item.originalVerified = true;
         step = 'manifest';
         for (const accept of accepted) accept();
-        await this.put(r2, item.key + '.manifest.json', manifestBytes, 'application/json');
+        await this.put(r2, ops, item.key + '.manifest.json', encode(JSON.stringify(item.manifest)), 'application/json');
         this.acknowledge(item, now);
       } catch (error) {
         if (step === 'original' && this.hold(item, original.gzip, now)) for (const accept of accepted) accept();
         // Recovery saves it later, maybe after that night's count, so the count is marked partial now (Neon, #428).
-        if (error !== R2_DEFERRED) { this.state.failures++; this.noteError(step, error, now); }
+        if (error === R2_NOT_STARTED) this.refundOps(ops);
+        else { delete item.originalVerified; this.state.failures++; this.noteError(step, error, now); }
         this.boardLost(item.manifest.receivedAt, item);
       }
     });
     updateReason();
-  }
-  private async verifyObject(r2: CaptureR2, object: { size: number; arrayBuffer(): Promise<ArrayBuffer> }, size: number, sha256: string,
-    onDeferred?: (work: Promise<void>) => void) {
-    if (object.size !== size) throw new Error('raw-size');
-    const verify = async (buffer: ArrayBuffer) => {
-      const bytes = new Uint8Array(buffer);
-      if (bytes.byteLength !== size || await hash(bytes) !== sha256) throw new Error('raw-checksum');
-    };
-    await verify(await r2.run(() => object.arrayBuffer(), onDeferred && (work => onDeferred(work.then(verify)))));
   }
 }

@@ -24,12 +24,17 @@ afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); for (const db of dat
  *  gzip, SQLite) then takes no fake time, so a slow machine does not make a capture look longer (CI, #483). */
 async function drive<T>(run: Promise<T>) {
   let done = false;
-  const settled = run.finally(() => { done = true; });
+  const settled = run.then(
+    value => ({ ok: true as const, value }),
+    error => ({ ok: false as const, error }),
+  ).finally(() => { done = true; });
   while (!done) {
     await new Promise<void>(resolve => setImmediate(resolve));
     if (!done && vi.getTimerCount() > 0) await vi.advanceTimersToNextTimerAsync();
   }
-  return settled;
+  const result = await settled;
+  if (!result.ok) throw result.error;
+  return result.value;
 }
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 const original = () => new Uint8Array(binaryFeed([{ id: 'synthetic', vehicle: vehicle() }]));
@@ -49,8 +54,8 @@ function sqlite() {
   };
   return { db, storage };
 }
-async function harness({ overflow = false, boardFailed, keepAlive }: {
-  overflow?: boolean; boardFailed?: (at: number) => void; keepAlive?: (work: Promise<void>) => void;
+async function harness({ overflow = false, boardFailed }: {
+  overflow?: boolean; boardFailed?: (at: number) => void;
 } = {}) {
   const { db, storage } = sqlite();
   const journal = new HistoryJournal(storage, ds, await historyContextKey(ds)); journal.setEnabled(true, NOW);
@@ -80,7 +85,7 @@ async function harness({ overflow = false, boardFailed, keepAlive }: {
   let state = newRawArchiveState(), saved = structuredClone(state), checkpoints = 0, failCheckpoint = false, onCheckpoint: (() => void) | undefined;
   const make = () => new RawArchive(state, archive, bucket, async () => { checkpoints++; onCheckpoint?.(); if (failCheckpoint) { failCheckpoint = false; throw new Error('synthetic checkpoint failure'); } saved = structuredClone(state); },
     boardFailed && { save: () => true, failed: boardFailed },
-    new RawHeldStore(storage, (units, now) => journal.reserveRawWrites(units, now)), overflow, keepAlive);
+    new RawHeldStore(storage, (units, now) => journal.reserveRawWrites(units, now)), overflow);
   let raw = make();
   return { db, storage, journal, archive, objects, calls, bucket,
     get raw() { return raw; }, get state() { return state; }, get checkpoints() { return checkpoints; },
@@ -339,6 +344,19 @@ describe('raw overflow hold', () => {
     await h.raw.capture([input(NOW + 1)], NOW + 1, []);
     expect(h.state.pending.map(p => p.manifest.receivedAt)).toEqual(older.slice(0, 32).map(r => r.receivedAt));
     expect(entries(h.db).map(row => row.received_at)).toEqual([NOW - 1, NOW + 1]);
+  });
+
+  it('moves 31 older overflow rows before admitting one new answer and spilling the second', async () => {
+    const h = await harness({ overflow: true });
+    const older = Array.from({ length: 31 }, (_, i) => input(NOW - 31 + i));
+    await makeSpool(h, older);
+    await h.raw.capture([input(NOW), input(NOW + 1)], NOW + 1, []);
+    h.finish();
+    h.restart();
+    expect(h.state.pending.map(p => p.manifest.receivedAt)).toEqual(older.map(answer => answer.receivedAt));
+    expect(entries(h.db).map(row => row.received_at)).toEqual([NOW + 1]);
+    expect(h.raw.status()).toMatchObject({ overflowSaved: 31, overflowNow: 1, missing: 0 });
+    expect(h.raw.status().hoursUTC[0]?.feeds.getVehiclePositions?.count).toBe(1);
   });
 
   it('queues an answer out of order instead of losing it when the overflow refuses a backlog-only spill', async () => {
@@ -630,7 +648,7 @@ describe('raw archive outage recovery', () => {
       await vi.advanceTimersByTimeAsync(30_000);
     }
     console.info('S1 capture ms:', durations.join(', '), 'hanging puts:', hangingPuts, 'held:', held.heldNow, 'saved:', originals(h).length);
-    expect(Math.max(...durations)).toBeLessThan(20_000);
+    expect(Math.max(...durations)).toBeLessThanOrEqual(15_000);
     expect(hangingPuts).toBeLessThanOrEqual(4);
     expect(held).toMatchObject({ heldNow: answers.length, missing: 0 });
     expect(h.raw.status()).toMatchObject({ pending: 0, heldNow: 0, missing: 0 });
@@ -672,70 +690,136 @@ describe('raw archive outage recovery', () => {
     expect(originals(h)).toHaveLength(10 * (60 + readings.length - 1));
   });
 
-  it('N1 a healthy call cut short by the 15 second capture deadline is deferred, not counted as an R2 failure (Neon, #483)', { timeout: 20_000 }, async () => {
+  it('waits for a slow original PUT before recovery can remove its receipt', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], now: NOW });
-    const h = await harness({ overflow: true });
-    const realPut = h.bucket.put.bind(h.bucket);
-    let startedAt: number | undefined, manifestSettled = false;
-    vi.spyOn(h.bucket, 'put').mockImplementation(async (...args) => {
-      if (!args[0].endsWith('.manifest.json')) {
-        await new Promise(resolve => setTimeout(resolve, 10_000));
-        return realPut(...args);
-      }
-      startedAt = Date.now();
-      await new Promise(resolve => setTimeout(resolve, 8_000));
-      const result = await realPut(...args);
-      manifestSettled = true;
-      return result;
+    const h = await harness();
+    vi.spyOn(RawHeldStore.prototype, 'save').mockReturnValue('limit');
+    h.onCheckpoint(() => vi.setSystemTime(NOW + 10_000));
+    const put = h.bucket.put.bind(h.bucket);
+    vi.spyOn(h.bucket, 'put').mockImplementationOnce(async (...args) => {
+      await new Promise(resolve => setTimeout(resolve, 10_000));
+      return put(...args);
     });
     await drive(h.raw.capture([input()], NOW, []));
-    expect(startedAt).toBe(NOW + 10_000);
-    expect(Date.now()).toBe(NOW + 15_000);
-    expect(manifestSettled).toBe(false);
-    const status = h.raw.status();
-    expect(status).toMatchObject({ failures: 0, missing: 0, pending: 1 });
-    await vi.advanceTimersByTimeAsync(3_000);
-    expect(manifestSettled).toBe(true);
+    const finishedAt = Date.now(), { key } = h.state.pending[0]!;
+    h.onCheckpoint();
+    h.finish(); h.restart(); // The memory hold is gone. Only the receipt and any R2 object remain.
+    await drive(h.raw.capture([], Date.now(), []));
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(h.raw.status()).toMatchObject({ pending: 0, failures: 0, missing: 0 });
+    expect(h.objects.has(key + '.manifest.json')).toBe(true);
+    expect(gunzipSync(h.objects.get(key)!)).toEqual(Buffer.from(original()));
+    expect(finishedAt).toBe(NOW + 20_000);
   });
 
-  it.each(['valid', 'corrupt'] as const)('checks a %s body after a slow original lookup and read span two captures', async quality => {
+  it.each(['manifest', 'ledger'] as const)('finishes the %s after an 8 s PUT and an 8 s GET in one capture', async kind => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], now: NOW });
-    let finishing: Promise<void> | undefined;
-    const h = await harness({ keepAlive: work => { finishing = work; } });
+    const h = await harness();
+    let key: string;
+    if (kind === 'manifest') {
+      h.fail('.manifest.json');
+      await h.raw.capture([input()], NOW, []);
+      h.fail('');
+      key = h.state.pending[0]!.key + '.manifest.json';
+    } else {
+      const priorHour = NOW - 3_600_000, stamp = new Date(priorHour).toISOString();
+      h.raw.recordFailure('getVehiclePositions', 'timed-out', priorHour);
+      key = 'raw/v1/' + stamp.slice(0, 10) + '/ledgers/' + stamp.slice(11, 13) + '.json';
+    }
+    const failures = h.raw.status().failures, put = h.bucket.put.bind(h.bucket), get = h.bucket.get.bind(h.bucket);
+    const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+    vi.spyOn(h.bucket, 'put').mockImplementation(async (...args) => {
+      if (args[0] === key) await delay(8_000);
+      return put(...args);
+    });
+    vi.spyOn(h.bucket, 'get').mockImplementation(async lookup => {
+      if (lookup === key) await delay(8_000);
+      return get(lookup);
+    });
+    h.calls.length = 0;
+    await drive(h.raw.capture([], NOW, []));
+    expect(h.raw.status()).toMatchObject({ pending: 0, failures, missing: 0 });
+    if (kind === 'ledger') expect(h.raw.status().hoursUTC).toEqual([]);
+    else expect(h.raw.status().hoursUTC[0]?.feeds.getVehiclePositions?.count).toBe(1);
+    expect(h.calls.filter(call => call.slice(4) === key)).toEqual(['put:' + key, 'get:' + key]);
+    expect(Date.now()).toBe(NOW + 16_000);
+  });
+
+  it('counts a corrupt body returned after 15 s as a recovery failure and backs off', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], now: NOW });
+    const h = await harness();
     h.fail('.manifest.json'); await h.raw.capture([input()], NOW, []);
     h.fail('');
     const { key } = h.state.pending[0]!, failures = h.raw.status().failures;
     const get = h.bucket.get.bind(h.bucket);
-    let lookups = 0;
-    vi.spyOn(h.bucket, 'get').mockImplementation(async lookup => {
+    const slow = vi.spyOn(h.bucket, 'get').mockImplementation(async lookup => {
       const object = await get(lookup);
       if (lookup !== key || !object) return object;
-      lookups++;
-      await new Promise(resolve => setTimeout(resolve, 8_000));
+      await new Promise(resolve => setTimeout(resolve, 3_000));
       return { size: object.size, arrayBuffer: async () => {
-        await new Promise(resolve => setTimeout(resolve, 8_000));
-        return quality === 'valid' ? object.arrayBuffer() : new ArrayBuffer(object.size);
+        await new Promise(resolve => setTimeout(resolve, 5_000));
+        return new ArrayBuffer(object.size);
       } };
     });
+    h.onCheckpoint(() => { h.onCheckpoint(); vi.setSystemTime(NOW + 8_000); });
     await drive(h.raw.capture([], NOW, []));
-    expect(Date.now()).toBe(NOW + 15_000);
+    expect(h.raw.status()).toMatchObject({ pending: 1, failures: failures + 1, missing: 0,
+      errors: { 'recover:raw-checksum': { n: 1 } } });
+    expect(Date.now()).toBe(NOW + 16_000);
     expect(h.objects.has(key + '.manifest.json')).toBe(false);
-    expect(h.raw.status()).toMatchObject({ pending: 1, failures });
-    await vi.advanceTimersByTimeAsync(15_000);
-    await finishing;
-    await drive(h.raw.capture([], Date.now(), []));
-    if (quality === 'corrupt') {
-      expect(h.raw.status()).toMatchObject({ pending: 1, failures, missing: 0 });
-      expect(lookups).toBe(2);
-      expect(h.objects.has(key + '.manifest.json')).toBe(false);
-      await vi.advanceTimersByTimeAsync(15_000);
-      await finishing;
-      return;
-    }
-    expect(h.raw.status()).toMatchObject({ pending: 0, failures, missing: 0 });
-    expect(lookups).toBe(1);
+    slow.mockRestore();
+    h.calls.length = 0;
+    vi.setSystemTime(NOW + 30_000);
+    await h.raw.capture([], Date.now(), []);
+    expect(h.calls).toEqual([]);
+    vi.setSystemTime(NOW + 46_000);
+    await h.raw.capture([], Date.now(), []);
     expect(h.objects.has(key + '.manifest.json')).toBe(true);
-    expect(h.raw.status().hoursUTC[0]?.feeds.getVehiclePositions?.count).toBe(1);
+    expect(h.raw.status()).toMatchObject({ pending: 0, failures: failures + 1, missing: 0 });
+  });
+
+  it.each(['pending', 'stuck', 'retry', 'ledger', 'original'] as const)('refunds only unissued operation credits when %s runs out of starts', async kind => {
+    let clock = NOW;
+    vi.spyOn(Date, 'now').mockImplementation(() => clock);
+    const h = await harness();
+    const get = h.bucket.get.bind(h.bucket), put = h.bucket.put.bind(h.bucket);
+    let firstCall: string;
+    if (kind === 'pending' || kind === 'stuck') {
+      h.fail('.manifest.json'); await h.raw.capture([input()], NOW, []); h.fail('');
+      firstCall = 'get:' + h.state.pending[0]!.key;
+      if (kind === 'stuck') h.state.stuck = h.state.pending.splice(0);
+      vi.spyOn(h.bucket, 'get').mockImplementationOnce(key => { clock += 14_500; return get(key); });
+    } else if (kind === 'ledger') {
+      const priorHour = NOW - 3_600_000, stamp = new Date(priorHour).toISOString();
+      h.raw.recordFailure('getVehiclePositions', 'timed-out', priorHour);
+      firstCall = 'put:raw/v1/' + stamp.slice(0, 10) + '/ledgers/' + stamp.slice(11, 13) + '.json';
+      vi.spyOn(h.bucket, 'put').mockImplementationOnce((...args) => { clock += 14_500; return put(...args); });
+    } else {
+      firstCall = 'put:raw/v1/' + new Date(NOW).toISOString().slice(0, 10) + '/getVehiclePositions/' + NOW + '-' + sha(original()) + '.pb.gz';
+      if (kind === 'retry') {
+        h.failOnce('.pb.gz');
+        h.onCheckpoint(() => { if (h.calls.length) clock = NOW + 14_500; });
+      } else vi.spyOn(h.bucket, 'put').mockImplementationOnce((...args) => { clock += 14_500; return put(...args); });
+    }
+    h.calls.length = 0;
+    const before = { ...h.state.credit }, failures = h.raw.status().failures;
+    const reserve = vi.spyOn(h.archive, 'reserveRaw');
+    await h.raw.capture(kind === 'retry' || kind === 'original' ? [input()] : [], NOW, []);
+    const bought = reserve.mock.calls.reduce((sum, [, a, b]) => ({ a: sum.a + a, b: sum.b + b }), { a: 0, b: 0 });
+    expect(h.calls).toEqual([firstCall]);
+    expect([before.a + bought.a - h.state.credit.a, before.b + bought.b - h.state.credit.b])
+      .toEqual(firstCall.startsWith('get:') ? [0, 1] : [1, 0]);
+    expect(h.raw.status()).toMatchObject({ failures, missing: 0 });
+    expect(Object.keys(h.raw.status().errors)).not.toContainEqual(expect.stringMatching(/notstarted|deferred/));
+    if (kind === 'ledger') {
+      const key = firstCall.slice(4), written = h.objects.get(key);
+      expect(written).toBeDefined();
+      expect(h.raw.status().hoursUTC).toHaveLength(1);
+      await h.raw.capture([], clock, []);
+      expect(h.calls).toEqual([firstCall, firstCall, 'get:' + key]);
+      expect(h.objects.get(key)).toBe(written);
+      expect(h.raw.status().hoursUTC).toEqual([]);
+    }
   });
 
   it('N2 near a budget stop, recovery saves the largest batch that fits instead of nothing (Neon, #483)', { timeout: 20_000 }, async () => {
@@ -773,7 +857,7 @@ describe('raw archive outage recovery', () => {
     void h.raw.capture([daily], NOW, []);
     await uploading;
     h.restart();
-    expect(h.raw.status()).toMatchObject({ pending: 1, heldNow: 0 });
+    expect(h.raw.status()).toMatchObject({ pending: 1, heldNow: 0, missing: 0 });
     expect(accepted).not.toHaveBeenCalled();
     expect(originals(h)).toHaveLength(0);
     put.mockRestore();
@@ -901,7 +985,7 @@ describe('private as-received raw archives', () => {
     const failures = h.raw.status().failures;
     const get = h.bucket.get.bind(h.bucket);
     const lookups: string[] = [];
-    const slow = vi.spyOn(h.bucket, 'get').mockImplementation(async key => {
+    vi.spyOn(h.bucket, 'get').mockImplementation(async key => {
       lookups.push(key);
       if (key === stuck.key) clock += 14_500;
       return get(key);
@@ -915,15 +999,10 @@ describe('private as-received raw archives', () => {
     clock = NOW + 60_000;
     await h.raw.capture([], clock, []);
     expect(h.objects.has(pending + '.manifest.json')).toBe(true);
-    expect(lookups).toEqual([pending, pending + '.manifest.json', stuck.key]);
-    expect(h.state.stuckTriedAt).toBe(slot);
-    expect(h.raw.status()).toMatchObject({ pending: 0, stuck: 1, failures });
-    slow.mockRestore();
-    clock = NOW + 90_000;
-    await h.raw.capture([], clock, []);
-    expect(h.raw.status()).toMatchObject({ stuck: 0, stuckRecovered: 1, failures });
+    expect(lookups).toEqual([pending, pending + '.manifest.json', stuck.key + '.manifest.json']);
+    expect(h.raw.status()).toMatchObject({ pending: 0, stuck: 0, stuckRecovered: 1, failures });
   });
-  it('a receipt cut short by the capture deadline goes behind the others, so it cannot block them (Greptile, #483)', async () => {
+  it('a receipt with an unstarted manifest yields to the others on the next poll (Greptile, #483)', async () => {
     let clock = NOW;
     vi.spyOn(Date, 'now').mockImplementation(() => clock);
     const h = await harness();
@@ -931,13 +1010,15 @@ describe('private as-received raw archives', () => {
     expect(h.raw.status().pending).toBe(2);
     h.fail('');
     const slow = h.state.pending[0]!.key, other = h.state.pending[1]!.key, failed = h.raw.status().failures;
-    // The first receipt's lookup always uses up the rest of the capture time, so its next call is deferred.
+    // The first receipt's lookup uses up the capture window, leaving its manifest for the next poll.
     const get = h.bucket.get.bind(h.bucket);
     vi.spyOn(h.bucket, 'get').mockImplementation(async key => { if (key === slow) clock += 14_500; return get(key); });
-    for (let n = 1; n <= 3; n++) { clock = NOW + n * 60_000; await h.raw.capture([], clock, []); }
-    expect(h.objects.has(other + '.manifest.json')).toBe(true);
-    expect(h.state.pending.map(p => p.key)).toEqual([slow]);
-    expect(h.raw.status().failures).toBe(failed);
+    clock = NOW + 60_000; await h.raw.capture([], clock, []);
+    expect(h.state.pending.map(p => p.key)).toEqual([other, slow]);
+    h.calls.length = 0;
+    clock = NOW + 120_000; await h.raw.capture([], clock, []);
+    expect(h.calls.filter(call => call.startsWith('put:'))).toEqual(['put:' + other + '.manifest.json', 'put:' + slow + '.manifest.json']);
+    expect(h.raw.status()).toMatchObject({ pending: 0, failures: failed, missing: 0 });
   });
   it('never drops a stuck manifest: with the list full, the next one stays pending (CodeRabbit, #321)', async () => {
     const h = await harness();
