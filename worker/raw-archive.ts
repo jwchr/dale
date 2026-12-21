@@ -781,11 +781,14 @@ export class RawArchive {
       ? this.reserveOverflowMoves(durable, spool, room, now) : [];
     const movedSet = new Set(moved);
     const admittedCandidates: typeof prepared = [];
+    // Feeds that spilled an older answer in this loop: a newer answer must not be admitted ahead of it.
+    const spilledNow = new Set<RawFeed>();
     for (const p of prepared) {
       const feed = p.item.manifest.feed;
       const backlogRemains = spilledFeeds.has(feed) || backlog.get(feed)?.some(item => !movedSet.has(item));
       const fits = !this.overflowEnabled || !(room.full(feed) || room.fullBytes(p.item));
-      if ((!fits || (p.spillForOrder && backlogRemains)) && p.spill()) {
+      if ((!fits || spilledNow.has(feed) || (p.spillForOrder && backlogRemains)) && p.spill()) {
+        spilledNow.add(feed);
         for (const accept of p.accepted) accept();
       } else if (fits) {
         if (this.overflowEnabled) room.add(p.item);
