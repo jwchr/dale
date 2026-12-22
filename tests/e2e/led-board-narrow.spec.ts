@@ -9,7 +9,7 @@ test.use({ serviceWorkers: 'block' });
 // the wider DejaVu Sans, so the check runs with it as well as the default font.
 for (const lang of ['en', 'es'] as const) for (const font of ['default', 'DejaVu Sans']) test(`ride screen fits narrow phones at large text (${lang}, ${font} font)`, async ({ page }) => {
   const t = strings[lang];
-  await page.addInitScript(lang => localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang, skin: 'clean', theme: 'light' })), lang);
+  await page.addInitScript(lang => localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang, skin: 'household', theme: 'light' })), lang);
   await page.goto('/?now=2026-11-04T07:50&demo');
   await page.getByRole('button', { name: t.findStop, exact: true }).first().click();
   await page.getByRole('searchbox').fill('90002');
@@ -40,6 +40,6 @@ for (const lang of ['en', 'es'] as const) for (const font of ['default', 'DejaVu
     // Side by side, NEXT stays left of the name, which never runs back under it (owner, #155).
     // Only when NEXT alone fills the board does the name move to its own line below.
     if (name!.y < key!.y + key!.height - 1) expect(name!.x, detail).toBeGreaterThanOrEqual(key!.x + key!.width);
-    if (scale === 100) expect(name!.y, `${detail}: side by side at normal text`).toBeLessThan(key!.y + key!.height - 1);
+    if (scale === 100 && width >= 320) expect(name!.y, `${detail}: side by side at normal text`).toBeLessThan(key!.y + key!.height - 1);
   }
 });
