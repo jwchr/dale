@@ -64,9 +64,16 @@ export function lateBands(answer: Extract<ConfidenceAnswer, { state: 'ready' }>)
   }
   return out;
 }
-/** The largest group, for the one-line note. Ties go to the earlier (better) group. */
-export function usualBand(bands: Record<LateBand, number>): LateBand {
-  return LATE_BANDS.reduce((best, b) => (bands[b] > bands[best] ? b : best), 'onTime' as LateBand);
+/** The group holding the middle trip, for the one-line note, so the note can never contradict the bars.
+ *  'varies' when that group holds half the trips or fewer: no group is the usual one. */
+export function usualBand(bands: Record<LateBand, number>): LateBand | 'varies' {
+  const total = LATE_BANDS.reduce((n, b) => n + bands[b], 0);
+  let seen = 0;
+  for (const b of LATE_BANDS) {
+    seen += bands[b];
+    if (total > 0 && seen * 2 >= total) return bands[b] * 2 > total ? b : 'varies';
+  }
+  return 'varies';
 }
 
 /** Speeds as they were at the newest fix, for a bus whose GPS has gone quiet. Labelled as "when last seen", never as now. */

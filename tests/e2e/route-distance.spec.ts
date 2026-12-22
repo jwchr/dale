@@ -100,6 +100,15 @@ test('missing exact-feed geometry never displays a straight-line or scheduled su
   expect(state.geometryCalls).toBe(1);
 });
 
+// Owner J1, Dec 21 2026: a bus sitting at the rider's stop read "0.0 mi away".
+for (const lang of ['en', 'es'] as const) test(`a bus at the rider's stop says so instead of 0.0 mi (${lang})`, async ({ page }) => {
+  const state = await setup(page, lang), distance = page.locator('.deps li[data-trip-instance="T1@20261104"] .route-distance');
+  await expect(distance).toContainText('≈ 0.4 mi');
+  state.lat = b.lat!; state.lon = b.lon!; state.now += 31000; state.observedAt = state.now - 15000; await page.clock.fastForward(31000);
+  await expect(distance).toContainText(lang === 'en' ? 'At your stop' : 'En tu parada');
+  await expect(distance).not.toContainText('0.0');
+});
+
 test('home keeps original distance and source time on missing feed, then rejects new off-route evidence', async ({ page }) => {
   const state = await setup(page), row = page.locator('.deps li[data-trip-instance="T1@20261104"]'), distance = row.locator('.route-distance');
   await expect(distance).toContainText('≈ 0.4 mi');

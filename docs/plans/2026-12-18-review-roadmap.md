@@ -28,9 +28,9 @@ table in the pull request that finishes an item, and delete the file when every 
 | A9 | iPhone zoom on the rename field and the station picker; location watch stops while Dale is hidden | `src/ui/styles.css`, `usePhoneFix.ts` | done, #480 |
 | A10 | Stale text (measured lines, "Preview only", "milestone M3"); two Spanish fits | string files, `styles.css` | done, #480 |
 | A11 | Fall-back hour in leave-by; saved-lock and live-answer hardening | `src/domain/leaveBy.ts`, `lockStore.ts` | done, #480 |
-| A12 | Opening shows the saved copy first and checks in the background (today it can wait 7 seconds) | `public/sw.js`, `src/data/liveSchedule.ts` | open |
+| A12 | Opening shows the saved copy first and checks in the background (today it can wait 7 seconds) | `public/sw.js`, `src/data/liveSchedule.ts` | done, #487 |
 | A13 | Phone Back on a quick second press (Android): test on a phone first, fix if real | `src/ui/App.tsx` | open |
-| A15 | "Scheduled only" explanation opens on tap, not only on hover | `src/ui/App.tsx` | open |
+| A15 | "Scheduled only" explanation opens on tap, not only on hover | `src/ui/App.tsx` | done, this PR |
 
 ## B. Worker fixes (each deploy needs Jeff's yes and two outside reviews)
 
@@ -76,7 +76,7 @@ terms do not allow it gets an owner-key page instead.
 | # | Item | Decision | Done when | Status |
 | --- | --- | --- | --- | --- |
 | E1 | Count of scheduled trips that showed up; per-route score of NJ Transit's estimates | D102 | Stats shows, per route and day, scheduled trips vs trips seen live, and how far NJ Transit's estimates were off, with the sample size | open |
-| E2 | Smooth chase map dot | D102 | The bus dot glides between reports instead of jumping, and never moves past the last reported position | open |
+| E2 | Smooth chase map dot | D102 | The bus dot glides between reports instead of jumping, and never moves past the last reported position | done, this PR |
 | E3 | Bus crowding; per-car train crowding | D102 | Where the feed carries crowding, the bus or train shows it with source and age; where it does not, nothing is shown | open |
 | E4 | Lincoln Tunnel helix traffic, refreshed by tapping the time (its outside data source goes through the Control Center's API list first) | D102 | See the item | open |
 | E5 | Trains and PATH in Get me home (`docs/plans/2026-12-10-trains-and-path-home.md`) | D103 | See the plan | open |
@@ -101,7 +101,7 @@ terms do not allow it gets an owner-key page instead.
 | F2 | Hudson County counts on Stats from a better source; a lasting fix for the learning store cap (fills about Jan 31, 2027) (lasting fix: see G9) | Hudson counts come from a source with real data, and the learning store has room past Jan 31, 2027 | open |
 | F3 | CI: split the browser tests in two; Node 24 before Apr 30, 2027; replace one helper library to clear the 3 moderate warnings | See the item | open |
 | F4 | Simpler: one "what else can I take" place, fewer appearance controls, one sentence set for "no live estimate", one Stats entry | Each of the four exists in one place only | open |
-| F5 | Repository settings the builder may change without a secret: auto-delete merged branches, description | See the item | open |
+| F5 | Repository settings the builder may change without a secret: auto-delete merged branches, description | See the item | done Dec 22 (settings changed) |
 
 ## G. Methods audit (Jeff, Dec 18: "is there a better way ... are we taking the best approach?")
 
@@ -115,7 +115,7 @@ math. Rows in its order of value; Worker rows follow the B rules.
 | G3 | Accuracy check: NJ Transit's predictions and the "Usually" range scored against GPS arrivals (offline script, private archive) | A dated result file gives error by how far ahead the prediction was, and the range's real coverage | open |
 | G4 | Raw archive packed per feed every 15 minutes, each answer kept byte for byte with its own hash (plan first) (plan together with B9) | Plan reviewed; then packs restore every answer exactly and writes drop by about 95% | open |
 | G5 | "Measured on N of the last M scheduled days" on the history card and the dashboard range | The card names measured and scheduled days; no-show days are never folded into the histogram | open |
-| G6 | Bus check headline from the band holding the middle trip; "It varies" when no band holds most | The headline can no longer contradict the bars | open |
+| G6 | Bus check headline from the band holding the middle trip; "It varies" when no band holds most | The headline can no longer contradict the bars | done, this PR |
 | G7 | Holidays, Christmas week and storm days kept out of ordinary weekdays (`docs/plans/2026-12-04-unusual-days.md`) | See the plan | open |
 | G8 | Polls on a fixed 30-second grid | Polls per feed per day within 1% of 2,880, and each API still under 40,000 a day | open |
 | G9 | Learning store keeps one small row per measured arrival, with a method version (this is the lasting fix for F2) | Cells are rebuilt from rows by query, and the store has room past Jan 31, 2027 | open |

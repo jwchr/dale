@@ -14,6 +14,7 @@ import { Map as MapLibreMap, NavigationControl, type GeoJSONSource } from 'mapli
 import type { Feature, FeatureCollection } from 'geojson';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { useEffect, useRef, useState } from 'react';
+import { glideAt, glideTime } from '../domain/busGlide';
 
 /** The map file: its name carries the OpenStreetMap build date, so a new build is a new file. */
 export const MAP_FILE = 'map/nj-nyc-20261104.pmtiles';
@@ -43,6 +44,11 @@ export default function RouteMap({ stops, bus, you, dark, label, failedText, tex
   /** Bus check: frame the bus and the rider's stop once, when GPS first arrives, unless the rider has moved the map. */
   const framedBus = useRef(!!bus);
   const drawn = useRef({ stops: '', bus: '', you: '' });
+  /** Where the bus dot is drawn right now, and the running glide between two reports. */
+  const shown = useRef<RouteMapProps['bus']>(undefined);
+  const glide = useRef(0);
+  const stopGlide = () => { if (glide.current && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(glide.current); glide.current = 0; };
+  useEffect(() => stopGlide, []); // eslint-disable-line react-hooks/exhaustive-deps
   const camera = useRef<{ center: [number, number]; zoom: number } | undefined>(undefined);
   const el = useRef<HTMLElement>(null);
   const map = useRef<MapLibreMap | undefined>(undefined);
@@ -126,6 +132,7 @@ export default function RouteMap({ stops, bus, you, dark, label, failedText, tex
       m.addSource('route', { type: 'geojson', data: routeData(latest.current.stops) });
       m.addSource('stops', { type: 'geojson', data: stopData(latest.current.stops) });
       m.addSource('bus', { type: 'geojson', data: busData(latest.current.bus) });
+      shown.current = latest.current.bus; noteBus(latest.current.bus);
       m.addSource('you', { type: 'geojson', data: busData(latest.current.you) });
       drawn.current = { stops: JSON.stringify(latest.current.stops), bus: JSON.stringify(latest.current.bus) ?? '', you: JSON.stringify(latest.current.you) ?? '' };
       m.addLayer({ id: 'route-casing', type: 'line', source: 'route', paint: { 'line-color': '#000000', 'line-width': 9, 'line-opacity': 0.55 }, layout: { 'line-cap': 'round', 'line-join': 'round' } });
@@ -178,11 +185,37 @@ export default function RouteMap({ stops, bus, you, dark, label, failedText, tex
       (m.getSource('route') as GeoJSONSource | undefined)?.setData(routeData(stops));
       drawn.current.stops = stopKey;
     }
-    if (busChanged) { (m.getSource('bus') as GeoJSONSource | undefined)?.setData(busData(bus)); drawn.current.bus = busKey; }
+    if (busChanged) {
+      const from = shown.current, total = bus ? glideTime(from, bus, motionOn()) : 0;
+      stopGlide();
+      drawn.current.bus = busKey;
+      if (bus && from && total) {
+        // The dot glides in a straight line from the last report to this one and stops there (src/domain/busGlide.ts).
+        // The camera follows the dot while the rider is following the bus.
+        const start = performance.now(), to = bus;
+        const step = (t: number) => {
+          if (map.current !== m) return;
+          const at = { ...glideAt(from, to, t - start, total), stale: to.stale }, done = t - start >= total;
+          drawBus(m, at);
+          if (following.current) followBus(m, at, latest.current.stops, Math.max(13.5, m.getZoom()));
+          if (!done) glide.current = requestAnimationFrame(step);
+        };
+        glide.current = requestAnimationFrame(step);
+      } else drawBus(m, bus);
+    }
     // Passing a stop changes which stops lie ahead, so re-aim the lead even if the bus has not moved.
-    if ((stopsChanged || busChanged) && following.current && bus) { followBus(m, bus, stops, Math.max(13.5, m.getZoom())); setView('bus'); }
+    if ((stopsChanged || busChanged) && following.current && bus) { followBus(m, shown.current ?? bus, stops, Math.max(13.5, m.getZoom())); setView('bus'); }
     if (simple && busChanged) frameBusAndStop(m);
   }, [stops, bus, you]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** Draws the bus dot and records where it is, for the next glide and for tests (a bus position, nothing personal). */
+  function drawBus(m: MapLibreMap, at: RouteMapProps['bus']) {
+    (m.getSource('bus') as GeoJSONSource | undefined)?.setData(busData(at)); shown.current = at; noteBus(at);
+  }
+  function noteBus(at: RouteMapProps['bus']) {
+    if (!el.current) return;
+    if (at) el.current.dataset.busAt = `${at.lat.toFixed(6)},${at.lon.toFixed(6)}`; else delete el.current.dataset.busAt;
+  }
 
   function frameBusAndStop(m: MapLibreMap) {
     const { bus: b, stops: list } = latest.current, mine = list.find(s => s.state === 'next');
@@ -204,6 +237,11 @@ function routeData(stops: MapStop[]): Feature {
 }
 function stopData(stops: MapStop[]): FeatureCollection {
   return { type: 'FeatureCollection', features: stops.map((s) => ({ type: 'Feature', properties: { name: bundledStopLabel(s.name, s.city), state: s.state, current: !!s.current }, geometry: { type: 'Point', coordinates: [s.lon, s.lat] } })) };
+}
+/** The rider's own motion choices: the Settings switch and the phone's reduce-motion setting. */
+function motionOn(): boolean {
+  if (typeof requestAnimationFrame !== 'function' || typeof matchMedia !== 'function') return false;
+  return document.documentElement?.dataset?.liveMotion !== 'off' && !matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 function busData(bus?: { lat: number; lon: number; stale?: boolean }): FeatureCollection {
   return { type: 'FeatureCollection', features: bus ? [{ type: 'Feature', properties: { stale: !!bus.stale }, geometry: { type: 'Point', coordinates: [bus.lon, bus.lat] } }] : [] };
