@@ -604,7 +604,7 @@ main { flex: 1; padding-bottom: 24px; }
 .live-symbol { width: 1.1em; height: 1.1em; display: inline-block; vertical-align: -.15em; flex: 0 0 auto; margin-inline-end: .3em; }
 .live-symbol[data-live='true'] { color: #087443; filter: drop-shadow(0 0 3px rgba(50, 215, 120, .5)); }
 .live-symbol[data-live='false'] { color: var(--alert); }
-:root[data-theme='dark'] .live-symbol[data-live='true'], :root[data-skin='turnpike'] .live-symbol[data-live='true'], :root:is([data-skin='parkway'], [data-skin='garden']) .live-symbol[data-live='true'], :root[data-skin='nyc'] .live-symbol[data-live='true'] { color: #89f3ac; }
+:root[data-theme='dark'] .live-symbol[data-live='true'] { color: #89f3ac; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme='light']) .live-symbol[data-live='true'] { color: #89f3ac; } }
 .live-glow { text-shadow: 0 0 9px rgba(60, 215, 125, .35); }
 @keyframes live-broadcast { 0%, 100% { opacity: .65; transform: scale(.94); } 50% { opacity: 1; transform: scale(1.06); } }
@@ -679,8 +679,6 @@ main { flex: 1; padding-bottom: 24px; }
 @container top-bar (max-width: 17.5rem) { .top.rail-header .top-version { order: 3; flex-basis: 100%; } }
 .top-actions { display: flex; align-items: center; gap: 6px; margin-inline-start: auto; }
 /* Turnpike's boxed wordmark is the widest, so its stamp needs its own row sooner. */
-@container top-bar (max-width: 18.5rem) { :root[data-skin='turnpike'] .top .top-version { order: 3; flex-basis: 100%; } }
-@container top-bar (max-width: 21rem) { :root[data-skin='turnpike'] .top.rail-header .top-version { order: 3; flex-basis: 100%; } }
 .top.rail-header .top-version { min-width: 4.5em; }
 
 .route-distance { display: block; font-size: .78rem; line-height: 1.4; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; margin-block: .2rem; }

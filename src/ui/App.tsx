@@ -59,7 +59,7 @@ import { PennGuide, useJourneyChecklist, type JourneyModel } from './PennGuide';
 import { TravelModeSelector } from './TravelModeSelector';
 import { RiderGuide } from './RiderGuide';
 import { TicketGuide } from './TicketGuide';
-import { DEFAULT_SKIN, HOUSEHOLD_LOOK, SKINS, SkinBackdrop, type Skin } from './SkinBackdrop';
+import { DEFAULT_SKIN, SkinBackdrop, type Skin } from './SkinBackdrop';
 import { BusLockPanel } from './BusLockPanel';
 import { HowSure } from './HowSure';
 import { BusCheck } from './BusCheck';
@@ -303,8 +303,7 @@ function useSettings() {
     if (settings.theme === 'system') delete document.documentElement.dataset.theme;
     else document.documentElement.dataset.theme = settings.theme;
     document.documentElement.dataset.skin = settings.skin;
-    // Household, NYC, Parkway and Turnpike share one layout (#101 part 6); each skin then sets its own colors and mark.
-    document.documentElement.dataset.look = HOUSEHOLD_LOOK.includes(settings.skin) ? 'household' : settings.skin;
+    document.documentElement.dataset.look = settings.skin;
     document.documentElement.dataset.liveMotion = settings.liveMotion ? 'on' : 'off';
   }, [settings]);
   return [settings, change] as const;
@@ -672,7 +671,7 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
             <button className="icon-btn" onClick={back} aria-label={t.back}>‹</button>
           ) : null}
           {/* The Household version pill, on every screen (Jeff, Dec 5 and Dec 17, 2026: version plus YYMMDD HHMM build time top right of every app); the other styles show the build stamp. */}
-          {settings.skin === 'household' && <BetaPill parts={versionParts(tz)} title={versionLine(t, settings.lang, tz)} />}
+          <BetaPill parts={versionParts(tz)} title={versionLine(t, settings.lang, tz)} />
         </span>
       </AppHeader>
       {SIM_GPS && <div className="sim-gps" role="note" aria-label={t.gpsSimulated}><GpsSign /> <span aria-hidden="true">{t.gpsSimulated.split(" ")[1]}</span></div>}

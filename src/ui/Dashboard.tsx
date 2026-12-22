@@ -182,7 +182,8 @@ const TAB_ICONS: Record<Tab, (active: boolean) => ReactNode> = {
   schedules: () => <Icon><circle cx="12" cy="12" r="8.8" /><path d="M12 7v5.2l3.4 2.1" /></Icon>,
   routes: () => <Icon><circle cx="6" cy="6" r="2.6" /><circle cx="18" cy="18" r="2.6" /><path d="M8.6 6h7.9a3 3 0 0 1 0 6h-9a3 3 0 0 0 0 6h7.9" /></Icon>,
   gates: () => <Icon><path d="M3 6.2h18v3.6a2.2 2.2 0 0 0 0 4.4v3.6H3v-3.6a2.2 2.2 0 0 0 0-4.4z" /><path d="m9.4 9.6-2.4 2.4 2.4 2.4M14.6 9.6l2.4 2.4-2.4 2.4" /></Icon>,
-  household: () => <Icon><circle cx="12" cy="7.4" r="3.1" /><circle cx="5.4" cy="9.2" r="2.2" /><circle cx="18.6" cy="9.2" r="2.2" /><path d="M6.6 20.5v-1.7a5.4 5.4 0 0 1 10.8 0v1.7M1.6 19.4v-.9a3.9 3.9 0 0 1 5.2-3.7M22.4 19.4v-.9a3.9 3.9 0 0 0-5.2-3.7" /></Icon>,
+  // The tab is Settings, so it wears sliders, not the old people icon (owner, Dec 22).
+  household: () => <Icon><path d="M3.5 6.5h9M17.5 6.5h3M3.5 12h3M11.5 12h9M3.5 17.5h9M17.5 17.5h3" /><circle cx="15" cy="6.5" r="2.4" /><circle cx="9" cy="12" r="2.4" /><circle cx="15" cy="17.5" r="2.4" /></Icon>,
 };
 /** One navigation for every style (owner, #101): fixed at the bottom, above the phone's home bar. */
 export function TabBar({ t, active, onTab }: { t: Strings; active: Tab | undefined; onTab: (tab: Tab) => void }) {
