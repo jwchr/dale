@@ -435,7 +435,7 @@ main { flex: 1; padding-bottom: 24px; }
 .home-toolbar > .find-stop { flex: 1 1 0; }
 /* Buttons never shrink below their label; if Spanish or large text needs more room, the toggle takes it. */
 .home-toolbar .travel-mode button { flex: 1 1 0; min-width: max-content; gap: 4px; padding: 6px 4px; font-size: .875rem; }
-.home-toolbar .travel-mode svg { width: 25px; height: 20px; }
+.home-toolbar .travel-mode svg { width: 20px; height: 18px; }
 .home-toolbar .find-stop { min-width: min(100%, 4.5rem); padding: 6px 8px; font-size: .875rem; }
 .travel-mode svg { width: 40px; height: 26px; flex: none; }
 @media (forced-colors: active) { .travel-mode button[aria-pressed="true"] { border-color: Highlight; color: Highlight; } }
@@ -890,3 +890,12 @@ main { flex: 1; padding-bottom: 24px; }
 .dep-usual { display: block; font-size: .8rem; color: var(--muted); }
 .dep-board .dep-usual { flex-basis: 100%; }
 @media (forced-colors: active) { .ontime { border: 1px solid CanvasText; background: Canvas; color: CanvasText; } }
+.travel-mode button:disabled { opacity: .45; cursor: not-allowed; }
+.follow-map { margin: 12px 0; }
+.follow-map h2 { margin: 0 0 6px; font-size: 1rem; }
+.follow-map-me { margin: 8px 0 0; }
+/* Car is only a preview: in the home row it is an icon alone so Find a stop keeps its place beside the switch. */
+.home-toolbar .travel-mode .travel-mode-soon { flex: 0 0 auto; min-width: 0; inline-size: 24px; padding: 6px 0; }
+.home-toolbar .travel-mode .travel-mode-soon svg { width: 20px; }
+.home-toolbar .travel-mode .travel-mode-soon span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (max-width: 359px) { .home-toolbar .travel-mode .travel-mode-soon { display: none; } }

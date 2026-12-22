@@ -8,6 +8,7 @@ import type { Dataset, Departure } from '../domain/types';
 import { ButtonLabel } from './BilingualButtons';
 import { earlierClock, EarlierSource, followTitle } from './EarlierBuses';
 import { displayStopName, strings, type Lang, type Strings } from './i18n';
+import { FollowMap } from './FollowMap';
 import type { useLiveBus } from './useLiveBus';
 
 export interface FollowOrigin { index: number; bus: EarlierBus }
@@ -99,6 +100,7 @@ export function FollowStops({ ds, dep, session, lang, now, live, origin, toStopI
       <strong>{s.alreadyPassed(stopName(dep.pattern.stopIds[dep.stopIndex]!))}</strong>
       <span className="small earlier-source">{s.report}{passedReport && <> · {age(passedReport.observedAt)}</>}</span>
     </p>}
+    <FollowMap ds={ds} dep={dep} session={session} lang={lang} now={now} from={from} />
     <h2>{s.nextStops}</h2>
     {furthest?.stopCall?.stopIndex === times.length - 1 ? <p>
       {s.lastStop(stopName(furthest.stopCall.stopId), clock(furthest.observedAt))}
