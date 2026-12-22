@@ -48,6 +48,9 @@ for (const lang of ['en', 'es'] as const) {
     await expect(follow).toContainText(/Demo Terminal.*7:00/);
     await expect(follow.getByRole('heading', { name: es ? 'Próximas paradas' : 'Next stops' })).toBeVisible();
     await expect(follow.getByRole('listitem')).toHaveCount(4);
+    // The map is always open on the follow screen, and the phone location stays opt-in (Jeff, Dec 21).
+    await expect(follow.getByRole('heading', { name: es ? 'Dónde está el autobús' : 'Where the bus is' })).toBeVisible();
+    await expect(follow.getByRole('button', { name: es ? 'Mostrarme y cuándo llega a mí' : 'Show me and how soon it reaches me' })).toBeVisible();
     const wait = follow.getByRole('button', { name: es ? /^Esperar aquí.*Maple/ : /^Wait here.*Maple/ });
     expect((await wait.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     if (process.env.CHASE_SHOTS) await page.screenshot({ path: `${process.env.CHASE_SHOTS}/follow-${lang}.png` });

@@ -1,0 +1,69 @@
+import { useMemo, useState } from 'react';
+import type { BusSession } from '../domain/busLock';
+import { LIVE_MAX_AGE_MS, liveApiUrl } from '../domain/liveBus';
+import { distanceM } from '../domain/direction';
+import { reportedRouteDistance } from '../domain/routeDistance';
+import { tripStopTimes } from '../domain/schedule';
+import type { Dataset, Departure } from '../domain/types';
+import { earlierClock } from './EarlierBuses';
+import { displayStopName, strings, type Lang } from './i18n';
+import { mapIsDark } from './SkinBackdrop';
+import type { MapStop } from './RouteMap';
+import { RouteDistance } from './RouteDistance';
+import { StreetMap } from './StreetMap';
+import { useRouteGeometry } from './useRouteGeometry';
+import { usePhoneFix } from './usePhoneFix';
+
+/**
+ * Chase / follow screen: the map is always open (Jeff, Dec 21), showing the bus where GPS last saw it. The rider's own phone
+ * location is opt-in and stays on the phone: with it, the screen names the closest stop ahead of the bus and when the bus reaches it.
+ * Distances are road distances from the bus (route geometry), never straight lines; straight lines only pick the closest stop.
+ */
+export function FollowMap({ ds, dep, session, lang, now, from, predictionFor }: {
+  ds: Dataset; dep: Departure; session: BusSession; lang: Lang; now: number; from: number; predictionFor: (index: number) => { at: number; observedAt: number } | undefined;
+}) {
+  const t = strings[lang], s = t.earlierBuses;
+  const [findMe, setFindMe] = useState(false);
+  const { phone, gps } = usePhoneFix(findMe, now);
+  const geometry = useRouteGeometry(ds, liveApiUrl(import.meta.env.VITE_LIVE_API_URL, import.meta.env.DEV));
+  const { lock } = session, last = lock.last;
+  const stopById = (id: string) => ds.stops.find(z => z.id === id);
+  const live = !!last && lock.status === 'tracked' && now - last.observedAt <= LIVE_MAX_AGE_MS;
+  const times = useMemo(() => tripStopTimes(ds, dep), [ds, dep]);
+  const mapStops: MapStop[] = useMemo(() => dep.pattern.stopIds.flatMap((id, i) => {
+    const stop = stopById(id);
+    return stop?.lat !== undefined && stop.lon !== undefined
+      ? [{ id, city: stop.city, lat: stop.lat, lon: stop.lon, name: stop.name, state: i <= from ? 'passed' as const : i === from + 1 ? 'next' as const : 'ahead' as const }] : [];
+  }), [ds, dep.pattern, from]);
+  const bus = last ? { lat: last.lat, lon: last.lon, ...(live ? {} : { stale: true }) } : undefined;
+  const ahead = dep.pattern.stopIds.map((id, index) => ({ index, stop: stopById(id) }))
+    .filter((x): x is { index: number; stop: NonNullable<typeof x.stop> } => x.index > from && !session.stopChanges?.indices.includes(x.index) && x.stop?.lat !== undefined && x.stop.lon !== undefined);
+  const nearest = phone && ahead.length ? ahead.reduce((best, x) =>
+    distanceM(phone, { lat: x.stop.lat!, lon: x.stop.lon! }) < distanceM(phone, { lat: best.stop.lat!, lon: best.stop.lon! }) ? x : best) : undefined;
+  const prediction = nearest ? predictionFor(nearest.index) : undefined;
+  const timetable = nearest ? times[nearest.index] : undefined;
+  // A cancelled bus is not arriving: no time to the rider.
+  const reachAt = lock.status === 'cancelled' ? undefined : prediction?.at ?? timetable?.at;
+  // Stops later in the trip that have no map coordinates, or that the trip skips, are not proof the bus passed the rider.
+  const laterStops = dep.pattern.stopIds.some((_, i) => i > from);
+  const record = last ? session.history.slice().reverse().find(p => p.vehicleId === last.vehicleId && p.observedAt === last.observedAt) : undefined;
+  const road = nearest && live && record?.source === 'official' ? reportedRouteDistance(ds, geometry, dep.tripId, dep.serviceDate, nearest.index, last, now, record.receivedAt, lock.vehicleId) : undefined;
+  if (mapStops.length < 2) return null;
+  const meText = gps === 'asking' ? s.meAsking : gps === 'denied' ? s.meDenied : gps === 'failed' || gps === 'unsupported' ? s.meFailed : undefined;
+  return <section className="follow-map" aria-labelledby="follow-map-heading">
+    <h2 id="follow-map-heading">{s.mapTitle}</h2>
+    {!bus && <p className="small muted">{s.mapNoBus}</p>}
+    <StreetMap simple text={t.maps} stops={mapStops} bus={bus} {...(phone ? { you: { lat: phone.lat, lon: phone.lon } } : {})} dark={typeof document !== 'undefined' && !!mapIsDark()}
+      label={t.live.mapLabel} loadingText={t.progress.mapLoading} failedText={t.progress.mapFailed} />
+    {bus && last && <p className="small muted">{live ? s.mapBus : s.mapBusOld} · {t.gateReceiptAge(Math.max(0, now - last.observedAt))}</p>}
+    <div className="follow-map-me">
+      <button type="button" onClick={() => setFindMe(on => !on)}>{findMe ? s.hideMe : s.showMe}</button>
+      {meText && <p className="small warn" role="status">{meText}</p>}
+      {phone && (nearest
+        ? <p role="status">{s.nearest(displayStopName(nearest.stop, t))}
+          {reachAt !== undefined && <><br />{s.reaches(`${!prediction && timetable?.estimated ? '~' : ''}${earlierClock(ds, lang, now, reachAt)}`, Math.round((reachAt - now) / 60_000))}<span className="small muted"> · {prediction ? s.prediction : s.scheduleSource}</span></>}
+          {road && <><br /><RouteDistance value={road} lang={lang} now={now} /></>}</p>
+        : !laterStops ? <p role="status">{s.passedYou}</p> : null)}
+    </div>
+  </section>;
+}

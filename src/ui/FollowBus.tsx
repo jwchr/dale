@@ -8,6 +8,7 @@ import type { Dataset, Departure } from '../domain/types';
 import { ButtonLabel } from './BilingualButtons';
 import { earlierClock, EarlierSource, followTitle } from './EarlierBuses';
 import { displayStopName, strings, type Lang, type Strings } from './i18n';
+import { FollowMap } from './FollowMap';
 import type { useLiveBus } from './useLiveBus';
 
 export interface FollowOrigin { index: number; bus: EarlierBus }
@@ -87,6 +88,10 @@ export function FollowStops({ ds, dep, session, lang, now, live, origin, toStopI
   const snapshot = live?.snapshot;
   const predictions = snapshot?.updates.state === 'ok' && !snapshot.cancelledAt && now - snapshot.receivedAt <= LIVE_MAX_AGE_MS
     && !['cancelled', 'needs_confirmation'].includes(lock.status) && live?.state !== 'ambiguous' ? snapshot.predictions : [];
+  // One rule for a stop's accepted live prediction, shared by the map note and the list below.
+  const predictionFor = (index: number) => predictions.filter(p => p.stopIndex === index && p.observedAt <= now
+    && now - p.observedAt <= LIVE_MAX_AGE_MS && p.at >= now && !snapshot?.skippedStops.includes(index))
+    .sort((a, b) => b.observedAt - a.observedAt || Number(b.kind === 'departure') - Number(a.kind === 'departure'))[0];
   const next = times.map((time, index) => ({ ...time, index })).filter(({ index }) =>
     index > from && !session.stopChanges?.indices.includes(index));
   return <section className="follow-stops">
@@ -99,15 +104,14 @@ export function FollowStops({ ds, dep, session, lang, now, live, origin, toStopI
       <strong>{s.alreadyPassed(stopName(dep.pattern.stopIds[dep.stopIndex]!))}</strong>
       <span className="small earlier-source">{s.report}{passedReport && <> · {age(passedReport.observedAt)}</>}</span>
     </p>}
+    <FollowMap ds={ds} dep={dep} session={session} lang={lang} now={now} from={from} predictionFor={predictionFor} />
     <h2>{s.nextStops}</h2>
     {furthest?.stopCall?.stopIndex === times.length - 1 ? <p>
       {s.lastStop(stopName(furthest.stopCall.stopId), clock(furthest.observedAt))}
       <span className="small muted earlier-source">{s.report} · {age(furthest.observedAt)}</span>
     </p> : !next.length ? <p className="muted">{s.noLaterStops}</p> : <ol className="earlier-list">
       {next.map(({ index, stopId, at, estimated }) => {
-        const prediction = predictions.filter(p => p.stopIndex === index && p.observedAt <= now
-          && now - p.observedAt <= LIVE_MAX_AGE_MS && p.at >= now && !snapshot?.skippedStops.includes(index))
-          .sort((a, b) => b.observedAt - a.observedAt || Number(b.kind === 'departure') - Number(a.kind === 'departure'))[0];
+        const prediction = predictionFor(index);
         const canWait = canBoardAt(ds, dep.pattern, index) && lock.status !== 'cancelled'
           && (!toStopId || alightableIndex(ds, dep.pattern, toStopId, index + 1) > index);
         return <li className="follow-stop" key={index}>

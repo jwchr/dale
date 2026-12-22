@@ -22,6 +22,9 @@ for (const lang of ['en', 'es'] as const) test(`phone Bus/Train switch retains f
   const modes = page.getByRole('navigation', { name: j.compare });
   await expect(modes.getByRole('button', { name: j.busMode, exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('.penn-open')).toHaveCount(0);
+  // Car is a grayed-out preview of what comes later (the home row hides it below 360 px to keep Find a stop beside the switch).
+  await page.setViewportSize({ width: 390, height: 780 });
+  await expect(modes.getByRole('button', { name: new RegExp(`^${j.carMode}:`) })).toBeDisabled();
   // With saved trips the Bus/Train switch sits at the top of the page, above the saved trips.
   await expect(page.locator('.dep').first()).toBeVisible();
   const switchY = (await modes.boundingBox())!.y, firstTripY = (await page.locator('.dep').first().boundingBox())!.y;
