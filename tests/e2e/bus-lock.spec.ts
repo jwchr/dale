@@ -133,7 +133,7 @@ test('Spanish Bus Lock fits a narrow screen and passes accessibility checks', as
   await page.setViewportSize({ width: 320, height: 740 });
   await page.emulateMedia({ colorScheme: 'dark' });
   await selectDemoTrip(page);
-  await page.getByRole('button', { name: 'Household', exact: true }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('button', { name: 'Español', exact: true }).click();
   await page.getByRole('button', { name: /Volver a Bus Lock/ }).click();
   await page.getByRole('button', { name: 'Estoy esperando en esta parada' }).click();
@@ -178,7 +178,7 @@ test('ride mode counts down 3, 2, 1 stops from fresh demo GPS and says when it c
   await expect(ride).toContainText('Your ticket stays in the NJ Transit app');
   const { violations } = await new AxeBuilder({ page }).include('.ride-mode').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
   expect(violations.map((v) => `${v.id}: ${v.nodes.map((x) => x.target.join(' ')).join(' | ')}`)).toEqual([]);
-  await page.getByRole('button', { name: 'Household', exact: true }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('button', { name: 'Español' }).click();
   await page.getByRole('button', { name: 'Atrás' }).click(); // back to the trip it came from, still riding
   await expect(page.locator('.ride-mode h3')).toHaveText('Vas a Port Authority Bus Terminal');
@@ -362,7 +362,7 @@ test('trip update: the rider shares or copies a plain message; Dale sends nothin
 
 test('trip update on the printed timetable has no DEMO mark, and reads in Spanish', async ({ page }) => {
   await page.goto('/?printed=1&now=2026-11-04T07:50');
-  await page.getByRole('button', { name: 'Household', exact: true }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('button', { name: 'Español' }).click();
   await page.getByRole('button', { name: 'Atrás' }).click();
   await page.getByRole('button', { name: /Buscar parada/i }).first().click();
@@ -662,7 +662,7 @@ for (const [why, setup] of [
 
 test('Settings links the open-source and map data licenses', async ({ page }) => {
   await page.goto('/?printed=1&now=2026-11-04T07:50');
-  await page.getByRole('button', { name: 'Household', exact: true }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.locator('button.tab-row', { hasText: 'About & sources' }).click();
   const link = page.getByRole('link', { name: 'Open-source software and map data licenses' });
   const href = await link.getAttribute('href');

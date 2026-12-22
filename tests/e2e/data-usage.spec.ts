@@ -33,7 +33,7 @@ for (const lang of ['en', 'es'] as const) test(`About & sources shows everything
   await page.route(API + '/v1/status', route => route.fulfill({ json: status }));
   await page.goto('/?live=1');
   const es = lang === 'es';
-  await page.getByRole('navigation', { name: es ? 'Principal' : 'Main' }).getByRole('button', { name: es ? 'Hogar' : 'Household', exact: true }).click();
+  await page.getByRole('navigation', { name: es ? 'Principal' : 'Main' }).getByRole('button', { name: es ? 'Ajustes' : 'Settings', exact: true }).click();
   await page.locator('main').getByRole('button', { name: es ? 'Acerca de Dale y sus fuentes' : 'About & sources', exact: true }).click();
   const open = page.getByRole('button', { name: es ? 'Ver todo lo que grabamos' : 'See everything we record' });
   await expect(open).toHaveAttribute('aria-expanded', 'false');
@@ -79,7 +79,7 @@ test('About & sources says it could not read the status when the Worker answer i
   await page.route(API + '/v1/collection', route => route.fulfill({ json: { collection: { rawArchive: { hoursUTC: [] } } } }));
   await page.route(API + '/v1/status', route => route.abort('failed'));
   await page.goto('/?live=1');
-  await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Household', exact: true }).click();
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Settings', exact: true }).click();
   await page.locator('main').getByRole('button', { name: 'About & sources', exact: true }).click();
   await page.getByRole('button', { name: 'See everything we record' }).click();
   await expect(page.getByText('Could not read the status.')).toBeVisible();

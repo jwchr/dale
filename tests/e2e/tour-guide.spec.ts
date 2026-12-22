@@ -77,7 +77,7 @@ test('manual history is available before saving a favorite', async ({ page }) =>
   await page.route(API + '/v1/geometry?**', r => r.abort('failed'));
   await page.route(API + '/v1/schedule', route => route.fulfill({ json: liveDataset }));
   await page.goto('/?live=1');
-  await page.getByRole('navigation').getByRole('button', { name: 'Household', exact: true }).click();
+  await page.getByRole('navigation').getByRole('button', { name: 'Settings', exact: true }).click();
   await page.locator('.tour-guide summary').click();
   await expect(page.getByRole('heading', { name: strings.en.tour.title, exact: true })).toBeVisible();
   await expect(page.locator('.tour-card')).toHaveCount(5);

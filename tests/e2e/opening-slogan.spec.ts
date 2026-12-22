@@ -83,7 +83,7 @@ for (const lang of ['en', 'es'] as const) {
 test('blocked storage keeps the canonical slogan and usable settings', async ({ page }) => {
   await page.addInitScript(() => { Storage.prototype.getItem = () => { throw Error('Synthetic refusal'); }; Storage.prototype.setItem = () => { throw Error('Synthetic refusal'); }; });
   await page.goto(URL); await expect(page.locator('.top-slogan')).toHaveText(strings.en.appTagline);
-  await page.getByRole('button', { name: 'Household', exact: true }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('button', { name: strings.en.slogans.rotate }).click();
   await expect(page.locator('.top-slogan')).toHaveText(strings.en.appTagline);
 });

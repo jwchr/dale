@@ -107,7 +107,7 @@ test('Dashboard shows punctuality and exact-stop arrival ranges in English and S
     await checkBadges('en');
     await page.locator('.dep-boards').screenshot({ path: test.info().outputPath('dashboard-en.png') });
 
-    await page.getByRole('button', { name: 'Household', exact: true }).click();
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByRole('button', { name: 'Español', exact: true }).click();
     await page.getByRole('button', { name: 'Inicio', exact: true }).click();
     await expect(firstRange).toHaveText(/^Normalmente 5:07 a 5:26\sp\.\s?m\. Fuente: GPS de NJ Transit, medido por Dale\. Según 10 días de llegadas, del 21 oct\.? 2026 al 3 nov\.? 2026\.$/);
