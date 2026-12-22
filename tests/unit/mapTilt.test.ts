@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { aheadOf, bearingBetween, TILT_LEAD_METERS, TILT_PITCH, TILT_ZOOM, tiltStart, tripBearing } from '../../src/domain/mapTilt';
+import { aheadOf, bearingBetween, onMap, TILT_LEAD_METERS, TILT_PITCH, TILT_ZOOM, tiltStart, tripBearing } from '../../src/domain/mapTilt';
 
 const stop = (lat: number, lon: number, state: 'passed' | 'next' | 'alight' | 'ahead' = 'ahead') => ({ lat, lon, state });
 
@@ -48,5 +48,13 @@ describe('tilted map camera', () => {
     expect(metres(tiltStart([stop(41, -74.2, 'passed'), stop(40.8, -74, 'ahead')])!.center, { lat: 40.8, lon: -74 })).toBeCloseTo(TILT_LEAD_METERS, 0);
     expect(tiltStart([stop(41, -74.2, 'passed')])?.center).toEqual([-74.2, 41]);
     expect(tiltStart([])).toBeUndefined();
+  });
+  it('says whether a screen point is on the map, a margin in from the edges', () => {
+    expect(onMap({ x: 195, y: 240 }, 390, 480)).toBe(true);
+    expect(onMap({ x: 24, y: 456 }, 390, 480)).toBe(true);
+    expect(onMap({ x: 10, y: 240 }, 390, 480)).toBe(false);
+    expect(onMap({ x: 380, y: 240 }, 390, 480)).toBe(false);
+    expect(onMap({ x: 195, y: -40 }, 390, 480)).toBe(false);
+    expect(onMap({ x: 195, y: 470 }, 390, 480)).toBe(false);
   });
 });

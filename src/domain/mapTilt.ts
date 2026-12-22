@@ -45,3 +45,8 @@ export function tiltStart(stops: TiltStop[], bus?: Point): { center: [number, nu
   const bearing = tripBearing(stops), centre = stops.length > 1 ? aheadOf(at, bearing, TILT_LEAD_METERS) : at;
   return { center: [centre.lon, centre.lat], zoom: TILT_ZOOM, pitch: TILT_PITCH, bearing };
 }
+
+/** Whether a screen point sits on a map of this size, a margin in from each edge (so a dot is whole, not cut off). */
+export function onMap(at: { x: number; y: number }, width: number, height: number, margin = 24): boolean {
+  return at.x >= margin && at.x <= width - margin && at.y >= margin && at.y <= height - margin;
+}

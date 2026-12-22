@@ -15,7 +15,7 @@ import type { Feature, FeatureCollection } from 'geojson';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { useEffect, useRef, useState } from 'react';
 import { glideAt, glideTime } from '../domain/busGlide';
-import { TILT_MAX_PITCH, TILT_PITCH, TILT_ZOOM, tiltStart, tripBearing } from '../domain/mapTilt';
+import { TILT_MAX_PITCH, TILT_PITCH, TILT_ZOOM, onMap, tiltStart, tripBearing } from '../domain/mapTilt';
 
 /** The map file: its name carries the OpenStreetMap build date, so a new build is a new file. */
 export const MAP_FILE = 'map/nj-nyc-20261104.pmtiles';
@@ -147,6 +147,7 @@ export default function RouteMap({ stops, bus, you, dark, label, failedText, tex
     m.on('style.load', () => {
       styleLoaded = true;
       if (following.current && latest.current.bus) { followBus(m, latest.current.bus, latest.current.stops, Math.max(13.5, m.getZoom())); setView('bus'); }
+      if (simple && tilted && !start && bus && mine) keepInView(m, [bus, mine]);
       if (simple) frameBusAndStop(m);
       m.addSource('route', { type: 'geojson', data: routeData(latest.current.stops) });
       m.addSource('stops', { type: 'geojson', data: stopData(latest.current.stops) });
@@ -241,6 +242,7 @@ export default function RouteMap({ stops, bus, you, dark, label, failedText, tex
     if (framedBus.current || !b || !mine) return;
     framedBus.current = true;
     m.fitBounds([[Math.min(b.lon, mine.lon), Math.min(b.lat, mine.lat)], [Math.max(b.lon, mine.lon), Math.max(b.lat, mine.lat)]], { padding: tilted ? TILT_FRAME : 36, maxZoom: tilted ? TILT_ZOOM : 14, duration: 0, bearing: m.getBearing() });
+    if (tilted) keepInView(m, [b, mine]);
   }
 
   // A labelled region, not an image: it holds the zoom buttons and the attribution link.
@@ -253,6 +255,14 @@ export default function RouteMap({ stops, bus, you, dark, label, failedText, tex
 
 /** Room around the bus and the stop on the tilted map; more at the bottom, where the map credit sits. */
 const TILT_FRAME = { top: 44, bottom: 64, left: 44, right: 44 };
+/** fitBounds sizes the view as if the map were flat, so on a tilted map a point near a close corner can land off the side: zoom out until all are on it. */
+function keepInView(m: MapLibreMap, points: { lat: number; lon: number }[]) {
+  const box = m.getContainer();
+  for (let i = 0; i < 12; i += 1) {
+    if (points.every(p => onMap(m.project([p.lon, p.lat]), box.clientWidth, box.clientHeight))) return;
+    m.setZoom(m.getZoom() - 0.4);
+  }
+}
 /** Buildings drawn standing up, taller ones a deeper blue. Heights come from the map file (OpenStreetMap);
  *  a building with no height on record gets one low storey. */
 const BUILDINGS_3D: LayerSpecification = {
