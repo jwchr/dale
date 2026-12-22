@@ -234,18 +234,17 @@ function refuseStatsWrites(shouldRefuse: (units: number) => boolean) {
   });
 }
 
-it.each(['reservation refusal', 'put failure'])('keeps counting through %s and checkpoints at most once per five minutes', async failure => {
+it.each(['reservation refusal', 'put failure'])('keeps counting through %s and saves at most once per 20 seconds', async failure => {
   const start = Date.parse('2026-12-07T03:00:00-05:00'), h = harness(start);
   let refuse = false;
   const reserve = refuseStatsWrites(() => refuse);
   await h.alarm();
   const saved = await h.checkpoint();
-  for (let at = start + 60_000; at < start + 300_000; at += 60_000) {
+  for (let at = start + 5_000; at < start + 20_000; at += 5_000) {
     h.time(at); h.count(2); await h.alarm();
   }
   expect(await h.checkpoint()).toEqual(saved);
-  expect((await h.json()).sourceAt).toBe(start + 240_000);
-  const refusedAt = start + 300_000;
+  const refusedAt = start + 60_000;
   refuse = failure === 'reservation refusal';
   h.failPut(failure === 'put failure');
   h.time(refusedAt); h.count(3); await h.alarm();
@@ -254,14 +253,23 @@ it.each(['reservation refusal', 'put failure'])('keeps counting through %s and c
   expect(reserve).toHaveBeenCalledWith(1, refusedAt, 2500);
 
   refuse = false; h.failPut(false);
-  for (let at = refusedAt + 60_000; at <= refusedAt + 300_000; at += 60_000) {
+  for (let at = refusedAt + 60_000; at <= refusedAt + 120_000; at += 60_000) {
     h.time(at); h.count(1); await h.alarm();
   }
-  const resumedAt = refusedAt + 300_000;
+  const resumedAt = refusedAt + 120_000;
   expect(await h.json()).toMatchObject({ sourceAt: resumedAt, gaps: [], regions: { nj: { now: 1, peak: { count: 3 } } } });
   expect((await h.checkpoint()).private.nj.dayIds).toHaveLength(3);
   h.restart();
   expect((await h.json()).sourceAt).toBe(resumedAt);
+});
+
+it('leaves no hole when the Worker restarts after every answer', async () => {
+  const start = Date.parse('2026-12-07T03:00:00-05:00'), h = harness(start);
+  await h.alarm();
+  for (let at = start + 30_000; at <= start + 300_000; at += 30_000) {
+    h.time(at); h.count(2); await h.alarm(); h.restart();
+  }
+  expect(await h.json()).toMatchObject({ sourceAt: start + 300_000, gaps: [], regions: { nj: { now: 2 } } });
 });
 
 it.each([DATABASE_HEADROOM_BYTES, NaN])('keeps counting at database size %s without reserving writes', async bytes => {
@@ -392,11 +400,14 @@ it('ignores duplicate and older answers without reserving or saving another chec
   expect(JSON.parse((await store.body(later))!)).toEqual({ ...body, generatedAt: later });
 });
 
-it.each(['reservation refusal', 'put failure'])('keeps the restart mark through %s', async failure => {
+it.each(['reservation refusal', 'put failure'])('keeps the restart mark from a save without bus places through %s', async failure => {
   const start = Date.parse('2026-12-07T03:00:00-05:00'), h = harness(start);
   let refuse = false;
   refuseStatsWrites(() => refuse);
   await h.alarm();
+  const old = (await h.storage.get<{ at: number; tally: string }>('stats-v1'))!, tally = JSON.parse(old.tally);
+  delete tally.fixes;
+  await h.storage.put('stats-v1', { ...old, tally: JSON.stringify(tally) });
   h.restart();
   const restartAt = start + 60_000;
   h.time(restartAt); h.count(2);

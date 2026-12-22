@@ -12,7 +12,9 @@ import { NJ_COUNTIES } from './nj-counties';
 import { readGhostRuns, readGhostSkippedDays } from './transit-trouble';
 import { METHOD_VERSION, parseTroubleDay, parseTroubleSummary } from './transit-trouble-summary';
 
-const KEY = 'stats-v1', CACHE_MS = 60_000, GHOST_CACHE_MS = 900_000, CHECKPOINT_MS = 300_000, KEEP_WRITES = 2500;
+// Save after every answer (they come about 30 s apart): Cloudflare drops an idle Durable Object from memory after
+// about 10 seconds, so nearly every wake starts from the saved copy. A 5-minute save lost most of Dec 21 and 22, 2026.
+const KEY = 'stats-v1', CACHE_MS = 60_000, GHOST_CACHE_MS = 900_000, CHECKPOINT_MS = 20_000, KEEP_WRITES = 2500;
 export const STATS_OFF = { statsVersion: 1, state: 'off' } as const;
 type Storage = HistoryStorage & { get<T>(key: string): Promise<T | undefined>; put(key: string, value: unknown): Promise<void> };
 type Budget = Pick<HistoryJournal, 'reserveSpareWrites' | 'reserveReadWrites'>;

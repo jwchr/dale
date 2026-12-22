@@ -121,6 +121,11 @@ says "Not available yet", never a guess. English and Spanish, 12-hour times, Eas
   totals share one `sourceAt`, and an answer that was not counted shows nowhere on the page.
 - Restarts: the Worker loads `stats-v1`, which holds every answer counted so far, and keeps counting from there. There
   is no replay from R2 and no catch-up.
+- Changed Dec 22, 2026: Cloudflare drops an idle Durable Object from memory after about 10 seconds (hibernation), so
+  the Worker starts from the saved copy at nearly every 30-second wake. The copy is therefore saved after every counted
+  answer (it had been every 5 minutes, which lost most of Dec 21 and 22), and it now also holds each bus's last fix
+  (place and time), in the private part only, so miles carry across. The same private storage already holds the raw
+  positions (D84). The rest of this bullet describes a copy saved before that change, which has no fixes.
 - Miles across a restart: the last fix of each bus is kept only in memory, never saved, so no locations are stored.
   After a restart the first fix of each bus starts a new segment, so the miles between the last answer before the
   restart and the first after it are not counted. Counts and distinct sets are restored exactly, so only miles are
