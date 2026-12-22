@@ -92,18 +92,22 @@ export function EarlierBuses({ onOpen, onChase, ...data }: EarlierData & {
   const gps = fromGps(newest.stop) ? newest.stop.evidence! : undefined;
   const at = gps ? gps.at : newest.stop.scheduledAt;
   const shown = (when: number) => `${gps?.kind === 'gps-estimate' ? '~' : ''}${earlierClock(ds, lang, now, when)}`;
-  return <div className="just-left-card">
-    <button type="button" className="just-left" onClick={e => onOpen(selection, e.currentTarget)}>
-      <span className="just-left-line"><strong>{s.justLeft}</strong>{' '}
-        <span className="just-left-route">{isTurnpikeExpress(newest.route) ? '165' : newest.route}</span>
-        {isTurnpikeExpress(newest.route) && <> {t.gateTurnpikeExpress}</>}
-        {' '}<span>{'·\u00a0'}{at === null ? s.unknown : gps ? s.leftStopAt(shown(at)) : shown(at)}</span>
-        {!gps && at !== null && <>{' '}<span className="just-left-sched">{'·\u00a0'}{s.noGps}</span></>}
-      </span>
-      <span className="small"><EarlierSource bus={newest} ds={ds} lang={lang} now={now} brief /></span>
-      <span className="just-left-more">{s.seeAll} <span aria-hidden="true">›</span></span>
-    </button>
-    {dep && onChase && <button type="button" className="just-left-chase" onClick={() => onChase(dep, newest, selection)}>{s.chase}</button>}
+  // Jeff, Dec 22, 2026: the red card says only "Just left 165 · 9:20 AM" with the Chase button; where the time
+  // comes from stays in the button's accessible text and on the list it opens.
+  return <div className="just-left-block">
+    <div className="just-left-card">
+      <button type="button" className="just-left" onClick={e => onOpen(selection, e.currentTarget)}>
+        <span className="just-left-line"><strong>{s.justLeft}</strong>{' '}
+          <span className="just-left-route">{isTurnpikeExpress(newest.route) ? '165' : newest.route}</span>
+          {isTurnpikeExpress(newest.route) && <> {t.gateTurnpikeExpress}</>}
+          {' '}<span>{'·\u00a0'}{at === null ? s.unknown : shown(at)}</span>
+          <span className="sr-only">{gps && at !== null && <>{' · '}{s.leftStopAt(shown(at))}</>}{!gps && at !== null && <>{' · '}{s.noGps}</>}{' · '}<EarlierSource bus={newest} ds={ds} lang={lang} now={now} brief /></span>
+        </span>
+      </button>
+      {dep && onChase && <button type="button" className="just-left-chase" onClick={() => onChase(dep, newest, selection)}>{s.chase}</button>}
+    </div>
+    <button type="button" className="dash-fullday just-left-all" onClick={e => onOpen(selection, e.currentTarget)}>
+      <span>{s.seeAll}</span><span aria-hidden="true">›</span></button>
   </div>;
 }
 

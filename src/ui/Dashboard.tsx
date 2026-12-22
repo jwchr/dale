@@ -168,7 +168,7 @@ export function ConnectionMap({ t, nj, ny, eastbound, county, bus, you }: { t: S
     {youAt && <g className="cm-you" data-testid="map-you" transform={`translate(${youAt[0].toFixed(1)} ${youAt[1].toFixed(1)})`}>
       <circle r="17" fill="#1a73e8" opacity=".18" /><circle r="8.5" fill="#1a73e8" stroke="#fff" strokeWidth="3.5" />
     </g>}
-    {busAt && <g className="cm-bus" data-testid="map-bus" data-live={bus!.live} transform={`translate(${busAt[0].toFixed(1)} ${busAt[1].toFixed(1)})`}>
+    {busAt && <g className="cm-bus" data-testid="map-bus" data-live={bus!.live} style={{ transform: `translate(${busAt[0].toFixed(1)}px, ${busAt[1].toFixed(1)}px)` }}>
       {bus!.live ? <circle className="cm-bus-pulse" r="20" fill="#1a6fc4" opacity=".22" /> : <circle r="19" fill="none" stroke="#0f2f5c" strokeWidth="2" strokeDasharray="4 4" />}
       <circle r="14" fill="#0f2f5c" stroke="#fff" strokeWidth="2.5" />
       <path d="M-5.5-6.5h11a1.6 1.6 0 0 1 1.6 1.6V5h-14.2V-4.9a1.6 1.6 0 0 1 1.6-1.6zM-7.1-.6h14.2M-4.2 5v2M4.2 5v2" fill="none" stroke="#fff" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
