@@ -42,7 +42,7 @@ for (const lang of ['en', 'es'] as const) test(`home top polish (${lang})`, asyn
     expect(layout.signSizes.length, detail).toBe(2);
     expect(layout.words.every(lines => lines === 1), detail).toBe(true);
     expect(Math.max(...layout.signSizes) - Math.min(...layout.signSizes), detail).toBeLessThan(0.1);
-    expect(layout.photo, detail).toBe('80% 22%');
+    expect(layout.photo, detail).toBe('50% 50%');
   }
 });
 

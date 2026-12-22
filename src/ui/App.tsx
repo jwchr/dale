@@ -369,7 +369,7 @@ function LoadScreen({ status, onRetry, guide, onGuide, onBack, journey, about, o
         {about ? <UnavailableScheduleAbout t={t} lang={settings.lang} /> : <>
             <TravelModeSelector mode={guide === 'penn' ? 'train' : 'bus'} t={t} trainRef={pennButton}
               onChange={(mode) => { if (mode === 'train') onGuide('penn'); else onBack(); }} />
-            {liveMode && <p><a className="link" href={sourceHref(false)}>{t.live.backup}</a></p>}
+            {liveMode && <p className="backup-link"><a className="link" href={sourceHref(false)}>{t.live.backup}</a></p>}
             <div className="warn">
               <p role={status === 'error' ? 'alert' : 'status'}>{status === 'error' ? t.loadFailed : status === 'ready' ? t.scheduleReady : t.loading}</p>
               {status === 'error' && <><button className="primary" onClick={onRetry}><ButtonLabel translate={other => other.retry}>{t.retry}</ButtonLabel></button><MyBusFallback lang={settings.lang} /></>}
