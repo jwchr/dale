@@ -19,8 +19,8 @@ import { usePhoneFix } from './usePhoneFix';
  * location is opt-in and stays on the phone: with it, the screen names the closest stop ahead of the bus and when the bus reaches it.
  * Distances are road distances from the bus (route geometry), never straight lines; straight lines only pick the closest stop.
  */
-export function FollowMap({ ds, dep, session, lang, now, from }: {
-  ds: Dataset; dep: Departure; session: BusSession; lang: Lang; now: number; from: number;
+export function FollowMap({ ds, dep, session, lang, now, from, predictionFor }: {
+  ds: Dataset; dep: Departure; session: BusSession; lang: Lang; now: number; from: number; predictionFor: (index: number) => { at: number; observedAt: number } | undefined;
 }) {
   const t = strings[lang], s = t.earlierBuses;
   const [findMe, setFindMe] = useState(false);
@@ -37,10 +37,14 @@ export function FollowMap({ ds, dep, session, lang, now, from }: {
   }), [ds, dep.pattern, from]);
   const bus = last ? { lat: last.lat, lon: last.lon, ...(live ? {} : { stale: true }) } : undefined;
   const ahead = dep.pattern.stopIds.map((id, index) => ({ index, stop: stopById(id) }))
-    .filter((x): x is { index: number; stop: NonNullable<typeof x.stop> } => x.index > from && x.stop?.lat !== undefined && x.stop.lon !== undefined);
+    .filter((x): x is { index: number; stop: NonNullable<typeof x.stop> } => x.index > from && !session.stopChanges?.indices.includes(x.index) && x.stop?.lat !== undefined && x.stop.lon !== undefined);
   const nearest = phone && ahead.length ? ahead.reduce((best, x) =>
     distanceM(phone, { lat: x.stop.lat!, lon: x.stop.lon! }) < distanceM(phone, { lat: best.stop.lat!, lon: best.stop.lon! }) ? x : best) : undefined;
-  const reachAt = nearest ? times[nearest.index]?.at : undefined;
+  const prediction = nearest ? predictionFor(nearest.index) : undefined;
+  const timetable = nearest ? times[nearest.index] : undefined;
+  const reachAt = prediction?.at ?? timetable?.at;
+  // Stops later in the trip that have no map coordinates are not proof the bus passed the rider.
+  const laterStops = dep.pattern.stopIds.some((_, i) => i > from && !session.stopChanges?.indices.includes(i));
   const record = last ? session.history.slice().reverse().find(p => p.vehicleId === last.vehicleId && p.observedAt === last.observedAt) : undefined;
   const road = nearest && live && record?.source === 'official' ? reportedRouteDistance(ds, geometry, dep.tripId, dep.serviceDate, nearest.index, last, now, record.receivedAt, lock.vehicleId) : undefined;
   if (mapStops.length < 2) return null;
@@ -56,9 +60,9 @@ export function FollowMap({ ds, dep, session, lang, now, from }: {
       {meText && <p className="small warn" role="status">{meText}</p>}
       {phone && (nearest
         ? <p role="status">{s.nearest(displayStopName(nearest.stop, t))}
-          {reachAt !== undefined && <><br />{s.reaches(earlierClock(ds, lang, now, reachAt), Math.round((reachAt - now) / 60_000))}</>}
+          {reachAt !== undefined && <><br />{s.reaches(`${!prediction && timetable?.estimated ? '~' : ''}${earlierClock(ds, lang, now, reachAt)}`, Math.round((reachAt - now) / 60_000))}<span className="small muted"> · {prediction ? s.prediction : s.scheduleSource}</span></>}
           {road && <><br /><RouteDistance value={road} lang={lang} now={now} /></>}</p>
-        : <p role="status">{s.passedYou}</p>)}
+        : !laterStops ? <p role="status">{s.passedYou}</p> : null)}
     </div>
   </section>;
 }
