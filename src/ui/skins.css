@@ -1,5 +1,4 @@
-/* Dale styles (owner request 2026-11-04, D46): Garden State and Clean here; Household, NYC, Parkway and Turnpike
-   share the Household layout (household.css, themes.css; #101 part 6).
+/* Shared sign, backdrop and comfort styles. Dale has one look now (D109); its layout and colors are in household.css.
    Original artwork inspired by the road and the city: no official shields, logos or sign designs.
    Loaded after styles.css, so a style's tokens win over the light/dark ones (same specificity). */
 
@@ -42,54 +41,13 @@
 .skin-backdrop { position: fixed; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; } /* clip the blurred photo's 6px bleed: one Nov 17 run saw a 305 px page 310 px wide */
 .skin-backdrop svg { display: block; }
 
-/* ---------- Scene palettes; Garden State restores the owner-confirmed green/gold reference ---------- */
-:root[data-skin='garden'] {
-  --text: #eef3f8; --muted: #b9c6d3; --line: #3a4756; --brand-ink: #ffffff;
-  --warn-bg: #3a2f0b; --warn-ink: #ffe08a; --alert: #ff7b72; --alert-fill: #c62828; --focus: #ffd23f;
-  --glass-border: rgba(255, 255, 255, 0.10); --glass-edge: rgba(255, 255, 255, 0.14);
-  --glass-shadow: 0 12px 34px rgba(0, 0, 0, 0.45), 0 1px 2px rgba(0, 0, 0, 0.3);
-  color-scheme: dark;
-}
-:root[data-skin='garden'] {
-  --bg: #0c2219; --surface: #15281f; --brand: #0d5c3a; --brand-text: #f3d27a; --accent: #f3c642; --express: #f3c642;
-  --muted: #c3d3c6; --glass: rgba(10, 26, 18, 0.55); --glass-strong: rgba(18, 36, 27, 0.84);
-  --dep-alt: #284a38; --dep-alt-muted: #dbe7dd;
-  --sign-bg: #0d5c3a; --sign-ink: #fffbea; --sign-rim: #f3c642; --plate-bg: #2a2418; --plate-ink: #f8e3a0;
-}
 /* The scene sits behind the page: the page itself must not paint over it (only the root does). */
-:root[data-skin='garden'] { background: var(--bg); }
 
 /* Screens other than home, and home's loose controls, sit on a frosted panel so no text is drawn
    straight over the scene's bright horizon or lane lines. */
-:root[data-skin='garden'] main > section:not(.card) {
-  background: var(--glass); border: 1px solid var(--glass-border); border-radius: 16px; padding: 4px 12px 12px; box-shadow: var(--glass-shadow); }
-:root[data-skin='garden'] :is(main > .row-between, main > button, main > aside) { background: var(--glass-strong); border: 1px solid var(--glass-border); border-radius: 14px; }
-:root[data-skin='garden'] main > .row-between { padding: 2px 6px; }
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   :root[data-skin] main > section:not(.card), :root[data-skin] main > .row-between, :root[data-skin] .foot { -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
 }
-
-/* The footer sits on the scene: give it its own panel so the small print stays legible. */
-:root[data-skin='garden'] .foot { background: var(--glass-strong); border: 1px solid var(--glass-border); border-radius: 14px; padding: 10px 12px; margin: 0 0 16px; }
-:root[data-skin='garden'] .sign-change { background: var(--sign-rim); color: #10261b; }
-
-/* ---------- Approved Garden State / Parkway appearance: forest green, gold rim, timber plates ----------
-   Reference: in-Dale75fd141 Parkway, explicitly confirmed by owner on2026-11-08.
-   Share the complete treatment while preserving both saved skin identities and compact layout. */
-:root[data-skin='garden'] .highway-sign { background: linear-gradient(180deg, #116b45, var(--sign-bg)); color: var(--sign-ink); border: 3px solid var(--sign-rim);
-  box-shadow: 0 0 0 3px var(--sign-bg), 0 10px 18px rgba(0, 0, 0, 0.45); margin: 3px; border-radius: 16px; }
-:root[data-skin='garden'] .highway-label { background: var(--sign-rim); color: #10261b; letter-spacing: 0.14em; }
-:root[data-skin='garden'] .commute-stop { background: repeating-linear-gradient(90deg, #2a2418 0 22px, #302819 22px 24px); color: var(--plate-ink); border-color: #4a3d25; margin-left: 3px; margin-right: 3px; }
-:root[data-skin='garden'] .route-badge { background: var(--sign-bg); color: #fffbea; border: 2px solid var(--sign-rim); box-shadow: none; border-radius: 12px 12px 18px 18px; }
-:root[data-skin='garden'] .route-badge[data-express='true'] { background: var(--sign-rim); color: #10261b; border-color: #10261b; }
-:root[data-skin='garden'] .dep { background: var(--glass-strong); border: 1px solid var(--glass-edge); }
-:root[data-skin='garden'] .dep-next { border: 2px solid var(--sign-rim); box-shadow: 0 0 0 1px #000, 0 10px 20px rgba(0, 0, 0, 0.4); }
-:root[data-skin='garden'] .dep-min { color: var(--sign-rim); }
-:root[data-skin='garden'] .wordmark { color: #fffbea; text-shadow: 0 2px 0 #0d5c3a; }
-:root[data-skin='garden'] .wordmark .bang { color: var(--sign-rim); -webkit-text-stroke: 0; }
-
-/* The rows are mostly opaque; skipping their blur keeps scrolling smooth on phones. */
-:root[data-skin='garden'] .dep { -webkit-backdrop-filter: none; backdrop-filter: none; }
 
 /* ---------- Comfort and contrast fallbacks ---------- */
 @media (prefers-reduced-transparency: reduce) {
@@ -106,22 +64,10 @@
 /* Owner request 2026-11-11: keep the sky but show the skyline, homes and the yellow building at the bottom,
    without the window frame. At least twice the screen height, and always wide enough to cover the width. */
 .photo-backdrop[data-photo='new-jersey-september-sunset'] { background-size: auto max(200%, 216.5vw); background-position: 50% 45%; }
-:root[data-skin='clean'] { background: var(--bg); }
-:root[data-skin='clean'] body { background: transparent; }
 :root[data-skin] main > .trip-selection { background: var(--surface); border-radius: 16px; padding: 12px; }
-:root[data-skin='clean'] .foot { background: var(--surface); border-radius: 12px; padding: 10px; }
-
-/* Clean's plain controls also need solid contrast when the owner photo is visible. */
-:root[data-skin='clean'] { --glass: var(--surface); --glass-strong: var(--surface); }
-:root[data-skin='clean'] main > section:not(.card), :root[data-skin='clean'] main > .row-between,
-:root[data-skin='clean'] main > button, :root[data-skin='clean'] main > aside {
-  background: var(--surface); border-radius: 14px; padding: 8px 12px;
-}
 
 @media (forced-colors: active) {
   .highway-label, .sign-change { background: Canvas; color: CanvasText; border: 1px solid CanvasText; }
 }
-/* Alternate departure rows on every style (owner, #155): a lighter shade of each style's own card, light blue in Clean.
-   */
-/* (the Household look sets its own rows) */
+/* Alternate departure rows (owner, #155). */
 :root .dep.dep-alt { background: var(--dep-alt); --muted: var(--dep-alt-muted); }
