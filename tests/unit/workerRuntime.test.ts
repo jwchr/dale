@@ -48,6 +48,13 @@ it('serves real Worker requests through a SQLite object without exposing secrets
   expect(upcoming.items[0].departure.stopIndex).toBe(1);
   expect(upcoming.items[0].departure.at).toBe(Date.parse('2026-11-04T12:25:00Z'));
   expect((await fetch(base + '/v1/live?trip=unknown&date=20261104')).status).toBe(400);
+  const all = await fetch(base + '/v1/buses', { headers: { origin: 'https://jwchr.github.io' } });
+  const allText = await all.text(); expect(all.status).toBe(200);
+  expect(allText).not.toContain('local-test-bus'); expect(allText).not.toContain('local-test-token');
+  const list = JSON.parse(allText);
+  expect(list.buses).toHaveLength(1); expect(list.buses[0].trip).toBe('T1@20261104');
+  expect(Object.keys(list.buses[0]).sort()).toEqual(['headsign', 'lat', 'lon', 'observedAt', 'route', 'trip']);
+  expect((await fetch(base + '/v1/buses?route=165')).status).toBe(400);
 });
 
 it('forwards a browser road request through the real RoutingGate binding with mock upstream data', async () => {

@@ -18,6 +18,7 @@ import { LatestReadings } from './latest-readings';
 import { LATEST_PATH } from '../src/domain/latestReadings';
 import { createNormalizer, type NormalizedFeed } from './normalize';
 import { departureIndex, readWorkerDepartures, summarizeDepartures } from './departures';
+import { BUSES_PATH, describeTrips, summarizeCorridorBuses } from '../src/domain/corridorBuses';
 import { HistoryJournal, historyContextKey, HISTORY_INTERVAL_MS, type HistoryStorage } from './history-journal';
 import { HistoryArchive, type HistoryBucket } from './history-archive';
 import { RawArchive, newRawArchiveState, noteRawCheckFailure, rawBudgetPausesRail, startRailBudgetRetry, type RawArchiveState, type RawCheckPoll, type RawFeed, type RawResponse } from './raw-archive';
@@ -104,6 +105,7 @@ function liveFeed(saved: SavedFeed | undefined, now: number): NormalizedFeed {
 export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, clock = Date.now, region: unknown = null) {
   const normalize = createNormalizer(ds);
   const regionRoutes = readRegionRoutes(region, ds.meta.feedVersion);
+  const describeTrip = describeTrips(ds);
   let ghostTerminals: ReadonlySet<string> | undefined;
   return class Feed {
     private saved: Saved = { transportVersion: 2, feedVersion: ds.meta.feedVersion, authAt: 0, pollAt: 0 };
@@ -972,6 +974,13 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       if (url.pathname === '/v1/rail') {
         return Response.json(await this.rail.board(url.searchParams.get('station')!), { headers: { 'cache-control': 'no-store' } });
       }
+      // Saved positions only: never a demand refresh or an extra NJ Transit request. One per reporting bus, no vehicle numbers.
+      if (url.pathname === BUSES_PATH) {
+        const now = clock(), vehicles = liveFeed(this.saved.vehicles, now);
+        return Response.json({ v: 1, source: LIVE_SOURCE, feedVersion: ds.meta.feedVersion, receivedAt: now,
+          vehicles: aged(vehicles, now), buses: summarizeCorridorBuses(vehicles.observations, describeTrip, now),
+        }, { headers: { 'cache-control': 'no-store' } });
+      }
       const started = this.poll();
       const armAfterPoll = async () => {
         // A paced read cannot change the schedule. Alarm dispatch invalidates this hint before any await.
@@ -1188,7 +1197,8 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
           return reply(body, response.status);
         } catch { return reply('Arrival confidence unavailable', 503); }
       }
-      if (!['/v1/live', '/v1/status', '/v1/departures', '/v1/collection', '/v1/rail', '/v1/gates', '/v1/pabt-gates', STATS_PATH, LATEST_PATH].includes(url.pathname)) return reply('Not found', 404);
+      if (!['/v1/live', '/v1/status', '/v1/departures', '/v1/collection', '/v1/rail', '/v1/gates', '/v1/pabt-gates', BUSES_PATH, STATS_PATH, LATEST_PATH].includes(url.pathname)) return reply('Not found', 404);
+      if (url.pathname === BUSES_PATH && url.search) return reply('Invalid buses query', 400);
       if (url.pathname === LATEST_PATH && latestHasQuery(url)) return reply('Invalid latest query', 400);
       if (url.pathname === STATS_PATH && url.search) return reply('Invalid stats query', 400);
       if (url.pathname === '/v1/gates' && url.search) return reply('Invalid gates query', 400);
@@ -1211,7 +1221,7 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
         headers.set('content-type', 'application/json');
         const body = await response.text();
         if (url.pathname === LATEST_PATH && response.ok) headers.set('cache-control', 'public, max-age=30');
-        if (response.ok && ['/v1/live', '/v1/departures', '/v1/rail'].includes(url.pathname)) {
+        if (response.ok && ['/v1/live', '/v1/departures', '/v1/rail', BUSES_PATH].includes(url.pathname)) {
           headers.set(LIVE_ANSWERED_AT_HEADER, String(Date.now()));
           headers.set('access-control-expose-headers', LIVE_ANSWERED_AT_HEADER);
         }
