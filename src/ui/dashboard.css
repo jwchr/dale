@@ -109,7 +109,7 @@ html:has(.trip-selection .save-bar) { scroll-padding-block-end: calc(var(--tab-b
 .map-status { display: grid; gap: 6px; margin-block-start: 8px; }
 .map-status p { margin: 0; }
 .map-key { display: inline-block; inline-size: .8em; block-size: .8em; border-radius: 50%; margin-inline-end: 6px; vertical-align: -.05em; }
-.map-key-bus { background: #173d2b; box-shadow: 0 0 0 2px #fff, 0 0 0 3px #173d2b; }
+.map-key-bus { background: #0f2f5c; box-shadow: 0 0 0 2px #fff, 0 0 0 3px #0f2f5c; }
 .map-key-you { background: #1a73e8; box-shadow: 0 0 0 2px #fff, 0 0 0 3px #1a73e8; }
 .map-bus-status .live-symbol { inline-size: 1em; block-size: 1em; margin-inline-end: 4px; vertical-align: -.12em; }
 .map-actions { margin: 0; }
