@@ -1,5 +1,5 @@
 /* Household style (#101), the default for new installs. Owner design reference: docs/design/mockups/01-04.
-   Cool blue frosted cards on the Hackensack Hills twilight picture, navy ink, gold accents, LED departure rows with
+   Cool blue frosted cards on the Palisades October photo, navy ink, gold accents, LED departure rows with
    the minutes in their own light tile. Always the light scheme, whatever the light/dark setting (that setting is
    for Clean): every token the dark theme sets is set again here, so a dark preference never leaks in.
    Loaded after skins.css. Original artwork only: no NJ Transit, Port Authority, Parkway or Turnpike logos. */
@@ -24,9 +24,9 @@
    back only to wait for it to load). Bright and unblurred, as in the mock-up; text never sits on it without a
    panel or a soft shadow. */
 .skin-backdrop[data-skin='household'] {
-  --household-photo: url('/backgrounds/hackensack-hills.webp');
-  --household-photo-position: 50% 50%;
-  --household-photo-size: cover;
+  --household-photo: url('/backgrounds/palisades-october.webp');
+  --household-photo-position: 80% 22%;
+  --household-photo-size: auto max(135%, 106vw * 1.25);
 }
 .skin-backdrop[data-skin='household'] .photo-backdrop { inset: 0; background-image: var(--household-photo); background-position: var(--household-photo-position);
   background-size: var(--household-photo-size); filter: none; }
@@ -259,9 +259,6 @@
 :root[data-look='household'] .routes-stop-facts { color: #14243a; border-color: rgba(20, 36, 58, .15); }
 :root[data-look='household'] .routes-filter select { background: #f3f7fd; border: 1.5px solid #b7c9e2; color: var(--heading); }
 :root[data-look='household'] .routes-lock { background: #e3ecf3; color: #1e4f6e; border: 0; }
-
-/* The Hackensack Hills searchlights sit on the picture, under every panel and never take a touch. */
-.skin-backdrop .searchlights { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; mix-blend-mode: screen; opacity: .92; }
 
 /* A link sitting straight on the night photo needs a light panel to stay readable. */
 :root[data-look='household'] .backup-link { display: inline-block; padding: 8px 14px; border-radius: 12px; background: #f3f7fd; }
