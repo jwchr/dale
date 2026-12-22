@@ -24,8 +24,8 @@
    back only to wait for it to load). Bright and unblurred, as in the mock-up; text never sits on it without a
    panel or a soft shadow. */
 .skin-backdrop[data-skin='household'] {
-  --household-photo: url('/backgrounds/palisades-october.webp');
-  --household-photo-position: 80% 22%;
+  --household-photo: url('/backgrounds/lincoln-tunnel-helix-1991.webp');
+  --household-photo-position: 50% 60%;
   --household-photo-size: auto max(135%, 106vw * 1.25);
 }
 .skin-backdrop[data-skin='household'] .photo-backdrop { inset: 0; background-image: var(--household-photo); background-position: var(--household-photo-position);
