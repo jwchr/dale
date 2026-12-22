@@ -974,6 +974,13 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       if (url.pathname === '/v1/rail') {
         return Response.json(await this.rail.board(url.searchParams.get('station')!), { headers: { 'cache-control': 'no-store' } });
       }
+      // Saved positions only: never a demand refresh or an extra NJ Transit request. One per reporting bus, no vehicle numbers.
+      if (url.pathname === BUSES_PATH) {
+        const now = clock(), vehicles = liveFeed(this.saved.vehicles, now);
+        return Response.json({ v: 1, source: LIVE_SOURCE, feedVersion: ds.meta.feedVersion, receivedAt: now,
+          vehicles: aged(vehicles, now), buses: summarizeCorridorBuses(vehicles.observations, describeTrip, now),
+        }, { headers: { 'cache-control': 'no-store' } });
+      }
       const started = this.poll();
       const armAfterPoll = async () => {
         // A paced read cannot change the schedule. Alarm dispatch invalidates this hint before any await.
@@ -994,12 +1001,6 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         const queries = readWorkerDepartures(ds, url.searchParams.get('q'));
         return Response.json({ v: 1, source: LIVE_SOURCE, feedVersion: ds.meta.feedVersion, receivedAt: now,
           vehicles: age(vehicles), updates: age(updates), items: summarizeDepartures(ds, queries, vehicles, updates, now),
-        }, { headers: { 'cache-control': 'no-store' } });
-      }
-      if (url.pathname === BUSES_PATH) {
-        // Read-only: the fresh positions the paced poll already holds, one per reporting bus, with no vehicle numbers.
-        return Response.json({ v: 1, source: LIVE_SOURCE, feedVersion: ds.meta.feedVersion, receivedAt: now,
-          vehicles: age(vehicles), buses: summarizeCorridorBuses(vehicles.observations, describeTrip, now),
         }, { headers: { 'cache-control': 'no-store' } });
       }
       if (url.pathname === '/v1/status') {

@@ -43,6 +43,14 @@ describe('every reporting bus for the map', () => {
     expect(buses).toEqual([]);
   });
 
+  it('leaves out a bus whose newest reports share a time but disagree, in either order', () => {
+    const a = seen('7001', 'T1', 5_000), moved = seen('7001', 'T1', 5_000, 40.8), otherTrip = seen('7001', 'T2', 5_000);
+    expect(summarizeCorridorBuses([a, moved], describeTrip, now)).toEqual([]);
+    expect(summarizeCorridorBuses([moved, a], describeTrip, now)).toEqual([]);
+    expect(summarizeCorridorBuses([a, otherTrip], describeTrip, now)).toEqual([]);
+    expect(summarizeCorridorBuses([a, { ...a }], describeTrip, now)).toHaveLength(1);
+    expect(summarizeCorridorBuses([a, moved, seen('7001', 'T1', 1_000)], describeTrip, now)).toHaveLength(1);
+  });
   it('counts a report exactly at the age limit and caps a huge list', () => {
     expect(summarizeCorridorBuses([seen('7001', 'T1', LIVE_MAX_AGE_MS)], describeTrip, now)).toHaveLength(1);
     const many = Array.from({ length: CORRIDOR_BUSES_MAX + 50 }, (_, i) => ({ ...seen(`v${i}`, 'T1', 1_000), tripInstanceId: `T1@2026${String(1000 + i)}` }));

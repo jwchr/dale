@@ -65,6 +65,14 @@ describe('Port Authority gates across a Worker restart', () => {
     expect(h.net).not.toHaveBeenCalled();
   });
 
+  it('answers the all-buses list from saved data without an NJ Transit request, even when a poll is due', async () => {
+    const h = harness(); await h.collect();
+    h.net.mockClear(); h.restart(10 * 60_000);
+    const list = await h.read('/v1/buses');
+    expect(list.v).toBe(1); expect(Array.isArray(list.buses)).toBe(true);
+    expect(h.net).not.toHaveBeenCalled();
+  });
+
   it('does not restore postings at the exclusive expiry boundary', async () => {
     const h = harness(); await h.collect();
     expect((await h.read()).postings).toHaveLength(1);
