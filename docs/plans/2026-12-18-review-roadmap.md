@@ -97,7 +97,7 @@ terms do not allow it gets an owner-key page instead.
 
 | # | Item | Done when | Status |
 | --- | --- | --- | --- |
-| F1 | Mac traffic recorder: the "is this excessive?" review, and write it down in `docs/HANDOFF.md` | HANDOFF says whether the recorder runs, how much it pulls a day, and why that is or is not too much | open |
+| F1 | Mac traffic recorder: the "is this excessive?" review, and write it down in `docs/HANDOFF.md` | HANDOFF says whether the recorder runs, how much it pulls a day, and why that is or is not too much | done Dec 22 (HANDOFF) |
 | F2 | Hudson County counts on Stats from a better source; a lasting fix for the learning store cap (fills about Jan 31, 2027) (lasting fix: see G9) | Hudson counts come from a source with real data, and the learning store has room past Jan 31, 2027 | open |
 | F3 | CI: split the browser tests in two; Node 24 before Apr 30, 2027; replace one helper library to clear the 3 moderate warnings | See the item | open |
 | F4 | Simpler: one "what else can I take" place, fewer appearance controls, one sentence set for "no live estimate", one Stats entry | Each of the four exists in one place only | open |
