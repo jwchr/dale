@@ -1,22 +1,21 @@
 // Find a stop (Jeff, Dec 4): a small map of the nearest stops and the rider's GPS dot, numbered to match the list.
 // Same self-hosted map file, fonts and icons as RouteMap; the position stays in screen memory, never stored or sent.
 import { layers, namedFlavor } from '@protomaps/basemaps';
-import { addProtocol, Map as MapLibreMap, setWorkerUrl } from 'maplibre-gl';
-import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
+import { Map as MapLibreMap } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import { Protocol } from 'pmtiles';
 import { useEffect, useRef, useState } from 'react';
 import { bundledLabelLayers } from './mapStyle';
 import { isFatalMapError } from './mapErrors';
 import { mapGlyphs } from './mapGlyphs';
+import { ensureMapProtocol, resetMapProtocol } from './mapProtocol';
 import { MAP_FILE } from './RouteMap';
 
-let protocolAdded = false;
 
 export interface NearMapProps { you: { lat: number; lon: number }; stops: { id: string; lat: number; lon: number }[]; dark: boolean; label: string; controls: { title: string; credits: string; feedback: string }; failedText: string; onPin: (index: number) => void; onFail?: () => void }
 
 export default function NearMap({ you, stops, dark, label, controls, failedText, onPin, onFail }: NearMapProps) {
   const [failed, setFailed] = useState(false);
+  useEffect(() => { if (failed) resetMapProtocol(); }, [failed]);
   const fail = useRef(onFail);
   fail.current = onFail;
   // The list drops its map numbers once the map is gone (they would point at nothing).
@@ -26,7 +25,7 @@ export default function NearMap({ you, stops, dark, label, controls, failedText,
   pin.current = onPin;
   useEffect(() => {
     if (failed || !el.current) return;
-    if (!protocolAdded) { setWorkerUrl(workerUrl); addProtocol('pmtiles', new Protocol().tile); protocolAdded = true; }
+    ensureMapProtocol();
     const base = new URL(import.meta.env.BASE_URL, location.href).href;
     const flavor = dark ? 'dark' : 'light';
     const glyphs = mapGlyphs(base, () => {});

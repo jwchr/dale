@@ -1,6 +1,7 @@
 import { bundledLabelLayers, bundledStopLabel, transitContextLayers } from './mapStyle';
 import { isFatalMapError } from './mapErrors';
 import { mapGlyphs } from './mapGlyphs';
+import { ensureMapProtocol, resetMapProtocol } from './mapProtocol';
 import type { MapStrings } from './mapStrings';
 import { leadPadding } from './leadPadding';
 // The ride on a street map (owner decision 2026-11-04: self-hosted OpenStreetMap). Everything is served
@@ -8,12 +9,10 @@ import { leadPadding } from './leadPadding';
 // ODbL), the fonts (Noto, OFL) and icons (MIT); no tile company sees what the rider looks at.
 // Loaded on demand (it is large), and only where stops have coordinates.
 import { layers, namedFlavor } from '@protomaps/basemaps';
-import { addProtocol, Map as MapLibreMap, NavigationControl, setWorkerUrl, type GeoJSONSource } from 'maplibre-gl';
+import { Map as MapLibreMap, NavigationControl, type GeoJSONSource } from 'maplibre-gl';
 // The map draws in a background worker; Vite builds it as its own module file next to the app.
-import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import type { Feature, FeatureCollection } from 'geojson';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import { Protocol } from 'pmtiles';
 import { useEffect, useRef, useState } from 'react';
 
 /** The map file: its name carries the OpenStreetMap build date, so a new build is a new file. */
@@ -26,7 +25,6 @@ const COVERS: [number, number, number, number] = [-74.25, 40.7, -73.9, 41.1];
 export interface MapStop { id: string; city?: string; lat: number; lon: number; name: string; current?: boolean; state: 'passed' | 'next' | 'alight' | 'ahead' }
 export interface RouteMapProps { stops: MapStop[]; /** stale: GPS went quiet; drawn gray, without the glow, at its last reported spot. */ bus?: { lat: number; lon: number; stale?: boolean }; /** The rider's own phone position, opt-in, never sent. */ you?: { lat: number; lon: number }; dark: boolean; label: string; failedText: string; text: MapStrings; presentation?: 'street' | 'transit'; /** Bus check: no view or camera buttons, just the map. */ simple?: boolean }
 
-let protocolAdded = false;
 
 /** Following the bus (owner, #155): the dot sits off-centre, away from where the route goes next, so more of the
  *  route ahead stays on screen. Screen padding only; the bus position itself is drawn exactly where it was reported. */
@@ -39,6 +37,7 @@ function followBus(m: MapLibreMap, bus: { lat: number; lon: number }, stops: Map
 
 export default function RouteMap({ stops, bus, you, dark, label, failedText, text, presentation = 'street', simple = false }: RouteMapProps) {
   const [failed, setFailed] = useState(false);
+  useEffect(() => { if (failed) resetMapProtocol(); }, [failed]);
   const [view, setView] = useState<'bus' | 'route' | 'manual'>(bus && !simple ? 'bus' : 'route');
   const following = useRef(!simple);
   /** Bus check: frame the bus and the rider's stop once, when GPS first arrives, unless the rider has moved the map. */
@@ -52,7 +51,7 @@ export default function RouteMap({ stops, bus, you, dark, label, failedText, tex
 
   useEffect(() => {
     if (failed || !el.current) return;
-    if (!protocolAdded) { setWorkerUrl(workerUrl); addProtocol('pmtiles', new Protocol().tile); protocolAdded = true; }
+    ensureMapProtocol();
     const base = new URL(import.meta.env.BASE_URL, location.href).href;
     const flavor = presentation === 'transit' ? 'light' : dark ? 'dark' : 'light';
     const inkDark = flavor === 'dark';

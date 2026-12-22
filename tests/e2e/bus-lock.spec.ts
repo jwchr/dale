@@ -606,6 +606,25 @@ test('ride progress on the printed timetable: no stop locations, so taps only, s
   await expect(dialog.locator('.led-pace')).toHaveText(/^(On time|\d+ min (ahead of|behind) schedule)$/);
 });
 
+test('street map: after the map file fails once, Try the map again really tries again', async ({ page }) => {
+  let broken = true;
+  await page.route('**/map/*.pmtiles', (route) => (broken ? route.fulfill({ status: 200, contentType: 'application/octet-stream', body: Buffer.alloc(20_000) }) : route.continue()));
+  await selectDemoTrip(page);
+  await page.getByRole('button', { name: 'I’m waiting at this stop' }).click();
+  await page.getByRole('button', { name: 'Bus arrived', exact: true }).click();
+  await page.getByRole('button', { name: 'I boarded', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: /Riding to/ });
+  const retry = dialog.getByRole('button', { name: 'Try the map again' });
+  await expect(retry).toBeVisible({ timeout: 15_000 });
+  broken = false;
+  // The map draws its empty canvas before it reads the file, so the proof is a real read of the file after the tap.
+  const read = page.waitForResponse((r) => r.url().endsWith('.pmtiles') && r.status() === 206, { timeout: 15_000 });
+  await retry.click();
+  await read;
+  await expect(dialog.getByRole('region', { name: /^Street map of the trip/ }).locator('canvas')).toBeVisible({ timeout: 15_000 });
+  await expect(retry).toHaveCount(0);
+});
+
 test('street map of the ride: self-hosted OpenStreetMap, read in pieces from Dale’s own site', async ({ page }) => {
   const errors: string[] = [];
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
