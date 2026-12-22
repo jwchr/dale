@@ -53,9 +53,11 @@ for (const lang of ['en', 'es'] as const) {
     await open(page, lang);
     await expect(page.locator('.dep').first()).toBeVisible();
     await expect(page.locator('.badge-sched')).toHaveCount(0);
+    await expect(page.locator('main')).not.toContainText(/Scheduled only|Solo horario/i);
     await page.locator('.dep').first().click();
     await page.getByRole('button', { name: MORE[lang], exact: true }).click();
     await expect(page.locator('.sched-why, .badge-sched')).toHaveCount(0);
+    await expect(page.locator('main')).not.toContainText(/Scheduled only|Solo horario/i);
   });
 
   // Neon Dec04 zi: the same unlock button on the earlier-buses list.
