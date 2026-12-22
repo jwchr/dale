@@ -77,7 +77,6 @@ import { useLiveDepartures } from './useLiveDepartures';
 import { departureEvidence, departureKey, requestFor, type DepartureEvidence } from '../domain/liveDepartures';
 import { upcomingCandidates, upcomingRequests, selectUpcoming, type UpcomingSet } from '../domain/upcoming';
 import { LastReturnCard } from './LastReturnCard';
-import { GateSource } from './GateSource';
 import { LazyScreen } from './LazyScreen';
 // Get me to New York stays in the main bundle: the offline cache saves only files the page names, and it must open offline.
 import { NyNow } from './NyNow';
@@ -1231,7 +1230,7 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, evidence, distance,
   {express && <p className="next-express" data-testid="next-express">
     <span>{t.nextExpress}</span><span className="express-mini">165</span><span>{t.gateTurnpikeExpress}</span>
     <span>{express.estimated && <><span aria-hidden="true">~</span><span className="sr-only">{t.estimatedWord} </span></>}
-      {nextExpressTime(express.departs, now, ctx.tz, ctx.lang)}{' · '}{t.scheduledOnly}
+      {nextExpressTime(express.departs, now, ctx.tz, ctx.lang)}
     </span>
   </p>}
   {soonest && rows[soonest.index] && <p className="small leave-why">{t.leave.arrivesFirstWhy(
@@ -1700,18 +1699,15 @@ function departureGate(ds: Dataset, dep: Departure, postings: GatePosting[]): Ga
   return gateFor(dep.tripInstanceId, dep.pattern.id, serviceMinute, weekdayType(dep.serviceDate), ds.meta.demo ? [] : postings, ds.meta.demo ? demoUsualGates : [], ds.publishedGates, dep.pattern.variant, dep.stopIndex);
 }
 
-/** Source and receipt age of a posted gate, with the latency notice past one minute. */
-const gateSource = (t: Strings, ageMs = 0) => `NJ Transit · ${t.gateReceiptAge(ageMs)}${ageMs >= 60_000 ? ` · ${t.gateLatencyNotice}` : ''}`;
-/** Departure-row gate: a posted gate stands out, with its source and age on a quieter line under it. */
-const GateText = ({ t, g }: { t: Strings; g: GateAnswer }) => g.status === 'posted'
-  ? <><span className="gate-posted">{t.gatePosted(g.gate, g.door)}</span><span className="gate-row-source"><GateSource t={t} ageMs={g.ageMs} measuredAt={g.ageMeasuredAt} /></span></>
-  : <>{gateLine(t, g)}</>;
 /**
- * Every gate surface uses the same source-qualified receipt age and latency notice.
- * Published and unknown fallback lines retain their existing wording.
+ * Departure-row gate: a posted gate stands out. No source or age line (D113, Jeff, Dec 22, 2026); a posted gate older
+ * than GATE_MAX_AGE_MS is already dropped in gateFor, and the source is named once on About & sources.
  */
+const GateText = ({ t, g }: { t: Strings; g: GateAnswer }) => g.status === 'posted'
+  ? <span className="gate-posted">{t.gatePosted(g.gate, g.door)}</span>
+  : <>{gateLine(t, g)}</>;
 const gateLine = (t: Strings, g: GateAnswer) =>
-  g.status === 'posted' ? `${t.gatePosted(g.gate, g.door)} · ${gateSource(t, g.ageMs)}`
+  g.status === 'posted' ? t.gatePosted(g.gate, g.door)
     : g.status === 'usual' ? t.gateUsual(g.gate, g.door)
       : g.status === 'published' ? `${t.gatePublished(g.gate, g.door)} · ${t.gateRuleTag}`
         : t.gateUnknown;
@@ -1724,7 +1720,7 @@ export function DepartureGateCard({ ds, dep, postings, t, lang }: {
   return (
     <div className="card gate-card" data-status={gate.status}>
       <h2>{t.gateTitle}</h2>
-      {gate.status === 'posted' && <><p className="gate-big">{t.gatePosted(gate.gate, gate.door)}</p><p className="muted small gate-source"><GateSource t={t} ageMs={gate.ageMs} measuredAt={gate.ageMeasuredAt} /></p></>}
+      {gate.status === 'posted' && <><p className="gate-big">{t.gatePosted(gate.gate, gate.door)}</p></>}
       {gate.status === 'usual' && <><p className="gate-big">{t.gateUsual(gate.gate, gate.door)}</p><p className="muted small">{t.gateUsualNote(gate.samples)}</p></>}
       {gate.status === 'published' && <><p className="gate-big">{t.gatePublished(gate.gate, gate.door)}</p><p className="muted small">{t.gatePublishedNote(fmtYmd(gate.effective, lang))}</p></>}
       {gate.status === 'unknown' && <p className="gate-big">{t.gateUnknown}</p>}
@@ -1804,9 +1800,6 @@ function DepartureDetail({ ctx, dep, leg, pastReports, busSession, lockedLive, a
               : <span className="muted">{t.arrival.scheduleUnknown}</span>}</div>
           )}
         </div>
-        {/* The reason opens on a tap; a hover title never shows on a phone (roadmap A15). */}
-        <details className="sched-why"><summary><span className="badge-sched">{t.scheduledOnly}</span></summary><p className="muted small">{t.scheduledOnlyWhy}</p></details>
-        <p className="muted small">{ds.meta.realtime ? t.live.scheduleHelp : t.scheduledOnlyHelp}</p>
         {(dep.estimated || (alightIndex > dep.stopIndex && times[alightIndex]?.estimated)) && <p className="muted small">{t.estimatedNote}</p>}
       </div>
 

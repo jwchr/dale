@@ -74,7 +74,6 @@ it.each([
   const t = strings[lang];
   expect(howSureStrings[lang].notMeasuredHelp).toContain(coverage);
   expect(t.live.open).toBe(buses);
-  expect(t.scheduledOnlyHelp).not.toMatch(milestone);
   expect(t.live.limits).not.toMatch(/train|trenes/i);
 });
 

@@ -68,7 +68,7 @@ export function Rescue({ ds, t, lang, now, fromStopId, homeStopId, usualRouteId,
           {o.lastOnLine && <span className="tag">{o.lastUnconfirmed ? r.lastUnconfirmed
             : localHour(o.dep.departs, ds.meta.timezone) >= 4 && localHour(o.dep.departs, ds.meta.timezone) < 18 ? r.lastToday : r.lastOnLine}</span>}
           {o.sameLine && !o.lastOnLine && <span className="muted small">{r.sameLine}</span>}
-          <span className="badge-sched">{o.wider ? w.widerTag : t.scheduledOnly}</span>
+          {o.wider && <span className="badge-sched">{w.widerTag}</span>}
         </span>
       </>
     );
@@ -94,7 +94,7 @@ export function Rescue({ ds, t, lang, now, fromStopId, homeStopId, usualRouteId,
           {first.acrossFromBoard && <span className="dep-sub">{r.acrossBoard(name(first.boardStopId))}</span>}
           {second.acrossFromHome && <span className="dep-sub">{r.acrossHome}</span>}
         </span>
-        <span className="dep-right"><span className="badge-sched">{first.wider || second.wider ? w.widerTag : t.scheduledOnly}</span></span>
+        {(first.wider || second.wider) && <span className="dep-right"><span className="badge-sched">{w.widerTag}</span></span>}
       </>
     );
     return (

@@ -41,7 +41,7 @@ test('first run: wrong-side guard, save, zero-tap home on return', async ({ page
   await expect(card.locator('.dep-time')).toHaveText(['8:06 AM', '8:06 AM', '8:26 AM']);
   await expect(card.locator('.route-badge')).toHaveText(['165', '165', '165']);
   await expect(card.locator('.destination-clock .dep-arrival-scheduled').first()).toHaveText('8:55 AM');
-  await expect(card.getByText('Scheduled only').first()).toBeVisible();
+  await expect(card.getByText('Scheduled only')).toHaveCount(0);
 
   // Reload = a returning rider: the next buses are there with no taps.
   await page.reload();
@@ -71,7 +71,7 @@ test('reverse, gate card, exact-bus lock, all-day timetable, Spanish', async ({ 
   await expect(page.locator('.gate-card')).toContainText('Usually gate 212, door 2');
   await expect(page.locator('.gate-card')).toContainText('Ticket required before boarding');
   await page.getByRole('button', { name: 'Lock onto this bus' }).click();
-  await expect(page.locator('.lock-status')).toHaveText('Scheduled only: no live bus linked yet');
+  await expect(page.locator('.lock-status')).toHaveText('No live bus linked yet');
   await expect(page.locator('.stop-list li[data-role="alight"]')).toContainText('Maple Ave & Main St (to Demo Terminal)');
   await page.screenshot({ path: 'test-results/departure.png', fullPage: true });
 
@@ -501,8 +501,8 @@ test.describe('Get me home (issue #32)', () => {
     await page.getByRole('button', { name: /Reverse/ }).click();
     await page.locator('.dep').first().click();
     await openMoreDetails(page);
-    await page.getByRole('button', { name: 'Get me the fuck home' }).click();
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Get me the fuck home');
+    await page.getByRole('button', { name: 'Get me the fuck home now!' }).click();
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Get me the fuck home now!');
     const items = page.locator('.rescue-list li');
     expect(await items.count()).toBeGreaterThan(2);
     await expect(items.first()).toContainText('Gate');
@@ -540,7 +540,7 @@ test.describe('history (issue #48)', () => {
     await page.locator('.dep').first().click();
     for (let i = 0; i < 12; i++) {
       await openMoreDetails(page);
-      await page.getByRole('button', { name: 'Get me the fuck home' }).click();
+      await page.getByRole('button', { name: 'Get me the fuck home now!' }).click();
       await page.locator('.rescue-list li').first().click();
     }
     for (let i = 0; i < 30 && (await page.getByRole('button', { name: 'Back', exact: true }).count()); i++) await page.getByRole('button', { name: 'Back', exact: true }).click();
@@ -709,7 +709,7 @@ test.describe('saved backup plans (issue #62)', () => {
     await page.getByRole('button', { name: /Reverse/ }).click();
     await page.locator('.dep').first().click();
     await openMoreDetails(page);
-    await page.getByRole('button', { name: 'Get me the fuck home' }).click();
+    await page.getByRole('button', { name: 'Get me the fuck home now!' }).click();
     const box = page.locator('.backups');
     await expect(box.getByRole('heading', { name: 'Your backup plans' })).toBeVisible();
     await expect(box).toContainText('Your own notes, not Dale schedule data');
@@ -734,7 +734,7 @@ test.describe('saved backup plans (issue #62)', () => {
     await page.getByRole('button', { name: /Reverse/ }).click();
     await page.locator('.dep').first().click();
     await openMoreDetails(page);
-    await page.getByRole('button', { name: 'Get me the fuck home' }).click();
+    await page.getByRole('button', { name: 'Get me the fuck home now!' }).click();
     await expect(box.locator('.backup-plan')).toHaveText('Take the 167 to Hackensack');
     await box.getByRole('button', { name: 'Edit' }).click();
     await box.getByLabel('Plan', { exact: true }).fill('Take the 167 to Hackensack, Sam picks me up');
@@ -765,8 +765,8 @@ test.describe('home card actions and version (owner request 2026-11-04)', () => 
     const card = page.locator('article[data-favorite-id]');
     await expect(card).toContainText('Tap a bus to lock onto it, ride, check it or share');
     await card.getByRole('button', { name: /Reverse/ }).click();
-    await card.getByRole('button', { name: 'Get me the fuck home' }).click();
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Get me the fuck home');
+    await card.getByRole('button', { name: 'Get me the fuck home now!' }).click();
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Get me the fuck home now!');
     await expect(page.locator('.rescue-list li').first()).toBeVisible();
     await page.locator('footer').getByRole('button', { name: 'About & sources', exact: true }).click();
     await expect(page.locator('.version-line')).toHaveText(/^Dale \d+\.\d+\.(\d+|local) \([0-9a-z]+\) · app updated \d{1,2}\/\d{1,2}\/\d{4}, \d{1,2}:\d\d [AP]M$/);

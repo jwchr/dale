@@ -159,7 +159,7 @@ test('a street-stop arrival is visible when NJ Transit has no departure estimate
   await page.clock.fastForward(31_000);
   await expect(current(page).locator('.ontime-late')).toHaveText('5 min late');
   await expect(current(page).locator('.dep-time')).toHaveText('7:25 AM');
-  await expect(current(page).locator('.destination-clock .badge-sched')).toHaveText('Scheduled only');
+  await expect(current(page).locator('.destination-clock .badge-sched')).toHaveCount(0);
   await expect(current(page).locator('.dep-arrival-time')).toHaveCount(0);
 });
 
@@ -189,7 +189,7 @@ test('live icons reflect each source, respect reduced motion, and can be paused 
   await expect(icon).toHaveCSS('animation-name', 'none');
   state.mode = 'failed'; state.now += 31000; await page.clock.fastForward(31000);
   await expect(row.locator('.boarding-clock .live-symbol')).toHaveAttribute('data-live', 'false');
-  await expect(row.locator('.boarding-clock .badge-sched')).toHaveText('Scheduled only');
+  await expect(row.locator('.boarding-clock .badge-sched')).toHaveCount(0);
   await expect(row.locator('.boarding-clock .live-symbol')).toHaveCSS('animation-name', 'none');
 });
 
@@ -319,7 +319,7 @@ for (const lang of ['en', 'es'] as const) test(`source age follows the destinati
   state.mode = 'arrival-only'; state.now += 31000;
   await page.clock.fastForward(31000);
   const row = current(page);
-  await expect(row.locator('.boarding-clock .badge-sched')).toHaveText(lang === 'en' ? 'Scheduled only' : 'Solo horario');
+  await expect(row.locator('.boarding-clock .badge-sched')).toHaveCount(0);
   await expect(row.locator('.boarding-clock .scheduled-warning')).toHaveAccessibleName(lang === 'en' ? 'Live estimate unavailable' : 'Estimación en vivo no disponible');
   await expect(row.locator('.destination-clock .badge-destination-live')).toBeVisible();
   await expect(row.locator('.dep-source.sr-only')).toHaveText(lang === 'en' ? 'Prediction by NJ Transit 20s ago' : 'Predicción de NJ Transit hace 20s');
@@ -338,7 +338,7 @@ for (const lang of ['en', 'es'] as const) for (const mode of ['arrival-only-gps'
   await page.clock.fastForward(31_000);
   const row = current(page);
   await expect(row).toHaveAttribute('data-arrival-kind', mode === 'passed-arrival-gps' ? 'passed' : 'no-prediction');
-  await expect(row.locator('.boarding-clock .badge-sched')).toHaveText(strings[lang].scheduledOnly);
+  await expect(row.locator('.boarding-clock .badge-sched')).toHaveCount(0);
   await expect(row.locator('.boarding-clock .ontime')).toHaveCount(0);
   await expect(row.locator('.destination-clock .badge-destination-live')).toHaveText(strings[lang].live.rows.live);
   await expect(row.locator('.destination-clock .dep-arrival-time')).toHaveText(lang === 'en' ? '7:55 AM' : '7:55 a. m.');

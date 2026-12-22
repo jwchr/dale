@@ -7,7 +7,7 @@ import { NY_HOME_KEY, NY_ROADS_KEY, nyRoadKey } from '../../src/data/nyNow';
 test.use({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
 
 const words = {
-  en: { title: 'Get me the fuck to New York', entry: 'Get me to New York', gps: 'Live GPS', source: 'Prediction by NJ Transit 40s ago',
+  en: { title: 'Get me the fuck to the city now!', entry: 'Get me the fuck to the city now!', gps: 'Live GPS', source: 'Prediction by NJ Transit 40s ago',
     scheduled: 'Scheduled', qualifier: 'scheduled', fastest: 'Fastest', leave: 'Leave at', arrive: 'Arrive by', time: 'Time',
     home: 'Home', denied: "Can't get your location. Turn on location for this site or use Home.", deniedNoHome: "Can't get your location. Turn on location for this site.",
     leaveHome: 'Leave home', leaveHere: 'Leave from here', leaveNow: 'Leave now', tomorrow: 'tomorrow',
@@ -16,7 +16,7 @@ const words = {
     privacy: "Get me to New York sends your exact location through Dale's server to FOSSGIS (routing.openstreetmap.de) to get road times. Dale keeps none of it; FOSSGIS keeps it in its server log.",
     osm: 'OpenStreetMap contributors',
     foot: 'Road times: estimated from road speeds, no traffic. Data © OpenStreetMap contributors (ODbL), routing by FOSSGIS.' },
-  es: { title: 'Llévame a Nueva York ya', entry: 'Llévame a Nueva York', gps: 'GPS en vivo', source: 'Predicción de NJ Transit hace 40s',
+  es: { title: '¡Llévame a la ciudad ya!', entry: '¡Llévame a la ciudad ya!', gps: 'GPS en vivo', source: 'Predicción de NJ Transit hace 40s',
     scheduled: 'Programado', qualifier: 'programado', fastest: 'Más rápido', leave: 'Salir a las', arrive: 'Llegar antes de', time: 'Hora',
     home: 'Casa', denied: 'No podemos obtener tu ubicación. Activa la ubicación para este sitio o usa Casa.', deniedNoHome: 'No podemos obtener tu ubicación. Activa la ubicación para este sitio.',
     leaveHome: 'Sal de casa', leaveHere: 'Sal de aquí', leaveNow: 'Sal ahora', tomorrow: 'mañana',

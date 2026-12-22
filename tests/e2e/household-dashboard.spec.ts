@@ -280,7 +280,7 @@ for (const lang of ['en', 'es'] as const) test(`Routes & stops: the saved stop, 
   await expect(filter.locator('option')).toHaveText([r.allRoutes(2), '165', `165 · ${t.gateTurnpikeExpress}`]);
   const rows = card.locator('.routes-boards > li');
   await expect(rows).toHaveCount(3);
-  await expect(rows.first()).toContainText(t.dash.scheduled);
+  await expect(rows.first()).not.toContainText(t.dash.scheduled);
   await filter.selectOption({ label: '165' });
   await expect(rows.first().locator('.dep-board')).toContainText('165');
   await expect(rows.locator('.route-badge')).toHaveText(['165', '165', '165']);
