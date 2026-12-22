@@ -38,6 +38,8 @@ vi.mock('maplibre-gl', () => ({
     isStyleLoaded = harness.isStyleLoaded;
     project([x, y]: number[]) { return { x, y }; }
     getZoom() { return 13.5; }
+    getPitch() { return 62; }
+    getBearing() { return 0; }
     jumpTo = harness.jumpTo;
   },
 }));

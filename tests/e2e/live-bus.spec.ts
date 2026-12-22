@@ -251,11 +251,19 @@ test('tracker opens close to bus, keeps manual overview, and offers transit geog
   await expect(page.locator('.just-left')).not.toContainText('left your stop');
   const wrapper = page.locator('.waiting-map .map-views'), map = wrapper.locator('.route-map');
   await expect(map.locator('canvas')).toBeVisible({ timeout: 15000 }).catch(error => { throw new Error(String(error) + '\nMap diagnostics: ' + errors.join(' | ')); }); await expect(map).toHaveAttribute('data-camera', 'bus');
+  // The street map is tilted with standing buildings (D110) and has a compass; the whole-route view lies flat.
+  await expect(map).toHaveAttribute('data-tilt', '3d'); await expect(map).toHaveAttribute('data-pitch', '62');
+  await expect(map.getByRole('button', { name: /reset north/i })).toBeVisible();
   await wrapper.getByRole('button', { name: 'Whole route', exact: true }).click(); await expect(map).toHaveAttribute('data-camera', 'route');
-  await page.clock.fastForward(31000); await expect(map).toHaveAttribute('data-camera', 'route');
+  await expect(map).toHaveAttribute('data-pitch', '0');
+  await page.clock.fastForward(31000); await expect(map).toHaveAttribute('data-camera', 'route'); await expect(map).toHaveAttribute('data-pitch', '0');
   await wrapper.getByRole('button', { name: 'Zoom to bus', exact: true }).click(); await expect(map).toHaveAttribute('data-camera', 'bus');
+  await expect(map).toHaveAttribute('data-pitch', '62');
   await wrapper.getByRole('button', { name: 'Transit map', exact: true }).click();
   await expect(map).toHaveAttribute('data-presentation', 'transit'); await expect(map.locator('canvas')).toBeVisible({ timeout: 15000 });
+  // The plain transit map stays flat, with no compass.
+  await expect(map).toHaveAttribute('data-tilt', 'flat'); await expect(map).toHaveAttribute('data-pitch', '0');
+  await expect(map.getByRole('button', { name: /reset north/i })).toHaveCount(0);
   await expect(map).toContainText('OpenStreetMap');
   await page.waitForLoadState('networkidle'); await wrapper.screenshot({ path: 'test-results/transit-map-preview.png' });
   await wrapper.getByRole('button', { name: 'Line diagram', exact: true }).click();
