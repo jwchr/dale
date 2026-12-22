@@ -45,17 +45,37 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it.each(['headers', 'body'])('uses the saved timetable after 3 seconds waiting for version %s', async phase => {
+type Opening = Awaited<ReturnType<typeof loadLiveSchedule>>;
+
+async function openAtGrace(result: Promise<Opening>, started: Promise<unknown>) {
+  let opened: Opening | undefined;
+  void result.then((value) => { opened = value; });
+  await started;
+  await vi.advanceTimersByTimeAsync(799);
+  expect(opened).toBeUndefined();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(opened).toEqual({ ds: dataset, savedAt, fromCache: true, refresh: expect.any(Promise) });
+  return { refresh: opened!.refresh! };
+}
+
+function delayedVersion(serverVersion: string, ms: number) {
+  let started!: () => void;
+  const waiting = new Promise<void>(resolve => { started = resolve; });
+  fetchMock.mockImplementationOnce(() => new Promise(resolve => {
+    setTimeout(() => resolve(Response.json({ v: 1, version: serverVersion })), ms);
+    started();
+  }));
+  return waiting;
+}
+
+it.each(['headers', 'body'])('opens the saved timetable at 800 ms and times out stalled version %s at 3 seconds', async phase => {
   seed();
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   let started!: (signal: AbortSignal) => void;
   const waiting = new Promise<AbortSignal>(resolve => { started = resolve; });
   fetchMock.mockImplementationOnce(async (_url, init) => {
     const signal = init!.signal!;
-    const read = () => new Promise<never>((_, reject) => {
-      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
-      started(signal);
-    });
+    const read = () => new Promise<never>(() => { started(signal); });
     if (phase === 'headers') return read();
     const response = new Response();
     response.json = read;
@@ -63,14 +83,138 @@ it.each(['headers', 'body'])('uses the saved timetable after 3 seconds waiting f
   });
   const parent = new AbortController();
   const result = loadLiveSchedule(api, parent.signal);
+  const { refresh } = await openAtGrace(result, waiting);
   const versionSignal = await waiting;
-  await vi.advanceTimersByTimeAsync(2999);
+  await vi.advanceTimersByTimeAsync(2_199);
   expect(versionSignal.aborted).toBe(false);
   await vi.advanceTimersByTimeAsync(1);
   expect(versionSignal.aborted).toBe(true);
   expect(parent.signal.aborted).toBe(false);
-  expect(await result).toEqual({ ds: dataset, fromCache: true, savedAt });
+  await expect(refresh).resolves.toBe('offline');
   expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([versionUrl]);
+});
+
+it('confirms a matching version in the background at 2 seconds and returns checkedAt for a match within 800 ms', async () => {
+  seed();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const signal = new AbortController().signal;
+  const slow = delayedVersion(version, 2_000);
+  const { refresh } = await openAtGrace(loadLiveSchedule(api, signal), slow);
+  await vi.advanceTimersByTimeAsync(1_200);
+  await expect(refresh).resolves.toBe('same');
+
+  const fast = delayedVersion(version, 799);
+  const next = loadLiveSchedule(api, signal);
+  await fast;
+  await vi.advanceTimersByTimeAsync(799);
+  expect(await next).toEqual({ ds: dataset, savedAt, checkedAt: now });
+  expect(cache.put).not.toHaveBeenCalled();
+});
+
+it('saves a valid background download under the downloaded version after the opening signal is aborted', async () => {
+  seed();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const waiting = delayedVersion('0'.repeat(64), 2_000);
+  fetchMock.mockResolvedValueOnce(new Response(updatedBody));
+  const opening = new AbortController();
+  const background = new AbortController();
+  const { refresh } = await openAtGrace(loadLiveSchedule(api, opening.signal, background.signal), waiting);
+  opening.abort();
+  await vi.advanceTimersByTimeAsync(1_200);
+  await expect(refresh).resolves.toEqual({ result: 'updated', version: updatedVersion });
+  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([versionUrl, scheduleUrl]);
+  const saved = entries.get(scheduleUrl)!;
+  expect(saved.headers.get(versionHeader)).toBe(updatedVersion);
+  expect(await saved.clone().json()).toEqual(updated);
+});
+
+it('opens the saved timetable at 800 ms when a newer version answers fast but its download stalls (Greptile, #487)', async () => {
+  seed();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  fetchMock.mockImplementationOnce(() => new Promise(resolve => setTimeout(() => resolve(Response.json({ v: 1, version: updatedVersion })), 100)));
+  fetchMock.mockImplementationOnce(() => new Promise(resolve => setTimeout(() => resolve(new Response(updatedBody)), 5_000)));
+  let opened: Opening | undefined;
+  void loadLiveSchedule(api, new AbortController().signal).then(value => { opened = value; });
+  await vi.advanceTimersByTimeAsync(799);
+  expect(opened).toBeUndefined();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(opened).toEqual({ ds: dataset, savedAt, fromCache: true, refresh: expect.any(Promise) });
+  await vi.advanceTimersByTimeAsync(5_000);
+  await expect(opened!.refresh).resolves.toEqual({ result: 'updated', version: updatedVersion });
+  expect(await entries.get(scheduleUrl)!.clone().json()).toEqual(updated);
+});
+
+it('uses a newer version that answers fast and downloads within 800 ms', async () => {
+  seed();
+  fetchMock.mockResolvedValueOnce(Response.json({ v: 1, version: updatedVersion })).mockResolvedValueOnce(new Response(updatedBody));
+  expect(await loadLiveSchedule(api, new AbortController().signal)).toEqual({ ds: updated, checkedAt: now });
+});
+
+it('keeps a valid background download even when it cannot be hashed (Greptile, #487)', async () => {
+  seed();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  vi.spyOn(crypto.subtle, 'digest').mockRejectedValue(new Error('No subtle crypto'));
+  const waiting = delayedVersion('0'.repeat(64), 2_000);
+  fetchMock.mockResolvedValueOnce(new Response(updatedBody));
+  const { refresh } = await openAtGrace(loadLiveSchedule(api, new AbortController().signal), waiting);
+  await vi.advanceTimersByTimeAsync(1_200);
+  await expect(refresh).resolves.toBe('offline');
+  const saved = entries.get(scheduleUrl)!;
+  expect(saved.headers.get(versionHeader)).toBeNull();
+  expect(await saved.clone().text()).toBe(updatedBody);
+});
+
+it('gives a stalled background download 15 seconds, then reports offline and keeps the old copy (Neon, A12)', async () => {
+  seed();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const waiting = delayedVersion(updatedVersion, 2_000);
+  let downloadSignal: AbortSignal | undefined;
+  fetchMock.mockImplementationOnce((_url, init) => { downloadSignal = init!.signal!; return new Promise<never>(() => {}); });
+  const { refresh } = await openAtGrace(loadLiveSchedule(api, new AbortController().signal), waiting);
+  let result: unknown;
+  void refresh.then(value => { result = value; });
+  await vi.advanceTimersByTimeAsync(1_200 + 14_999);
+  expect(result).toBeUndefined();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(downloadSignal?.aborted).toBe(true);
+  await expect(refresh).resolves.toBe('offline');
+  expect(cache.put).not.toHaveBeenCalled();
+});
+
+it('reports offline for an invalid background download and keeps the old copy', async () => {
+  seed();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const waiting = delayedVersion(updatedVersion, 2_000);
+  fetchMock.mockResolvedValueOnce(new Response('{}'));
+  const { refresh } = await openAtGrace(loadLiveSchedule(api, new AbortController().signal), waiting);
+  await vi.advanceTimersByTimeAsync(1_200);
+  await expect(refresh).resolves.toBe('offline');
+  expect(cache.put).not.toHaveBeenCalled();
+  expect(entries.get(scheduleUrl)?.headers.get(versionHeader)).toBe(version);
+});
+
+it('reports offline and skips the write when the caller aborts during background validation', async () => {
+  seed();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const waiting = delayedVersion(updatedVersion, 2_000);
+  fetchMock.mockResolvedValueOnce(new Response(updatedBody));
+  let started!: () => void;
+  let finish!: (value: ArrayBuffer) => void;
+  const hashing = new Promise<void>(resolve => { started = resolve; });
+  vi.spyOn(crypto.subtle, 'digest').mockImplementationOnce(() => new Promise(resolve => {
+    finish = resolve;
+    started();
+  }));
+  const caller = new AbortController();
+  const { refresh } = await openAtGrace(loadLiveSchedule(api, caller.signal), waiting);
+  await vi.advanceTimersByTimeAsync(1_200);
+  await hashing;
+  caller.abort();
+  await expect(refresh).resolves.toBe('offline');
+  finish(new ArrayBuffer(32));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(cache.put).not.toHaveBeenCalled();
+  expect(entries.get(scheduleUrl)?.headers.get(versionHeader)).toBe(version);
 });
 
 it('downloads and saves the exact response text and its SHA-256 on first open', async () => {

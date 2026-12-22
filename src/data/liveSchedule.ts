@@ -4,6 +4,12 @@ import { sha256Hex } from './sha256';
 
 const VERSION_HEADER = 'x-dale-schedule-version';
 const VERSION_TIMEOUT_MS = 3_000;
+const SCHEDULE_GRACE_MS = 800;
+/** A background download after the saved copy opened has its own limit: the opening timer no longer covers it (Neon, A12). */
+const REFRESH_DOWNLOAD_MS = 15_000;
+
+type ScheduleRefresh = 'same' | 'offline' | { result: 'updated'; version: string };
+type ScheduleLoad = { ds: Dataset; fromCache?: boolean; savedAt?: number; checkedAt?: number; refresh?: Promise<ScheduleRefresh> };
 
 /** The version of the schedule this page last loaded, when known. */
 let loadedVersion: string | undefined;
@@ -16,6 +22,21 @@ async function serverVersion(api: string, signal: AbortSignal): Promise<string |
   signal.throwIfAborted();
   const version = info && typeof info === 'object' && (info as { v?: unknown }).v === 1 ? (info as { version?: unknown }).version : undefined;
   return typeof version === 'string' && /^[0-9a-f]{64}$/.test(version) ? version : undefined;
+}
+
+/** Stop waiting on abort, including when the operation has an outstanding non-abortable step. */
+async function untilAbort<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  let abort!: () => void;
+  const aborted = new Promise<never>((_, reject) => {
+    abort = () => reject(signal.reason);
+    if (signal.aborted) abort();
+    else signal.addEventListener('abort', abort, { once: true });
+  });
+  try {
+    return await Promise.race([work, aborted]);
+  } finally {
+    signal.removeEventListener('abort', abort);
+  }
 }
 
 /**
@@ -49,7 +70,7 @@ export function mayReloadForSchedule(store: Pick<Storage, 'getItem' | 'setItem'>
 }
 
 /** Keep only a validated static schedule offline. Live packets are never cached by this loader. */
-export async function loadLiveSchedule(api: string | undefined, signal: AbortSignal): Promise<{ ds: Dataset; fromCache?: boolean; savedAt?: number; checkedAt?: number }> {
+export async function loadLiveSchedule(api: string | undefined, signal: AbortSignal, refreshSignal = signal): Promise<ScheduleLoad> {
   if (!api) throw new Error('Live service not configured');
   const url = api + '/v1/schedule';
   const validate = (raw: unknown) => {
@@ -72,37 +93,88 @@ export async function loadLiveSchedule(api: string | undefined, signal: AbortSig
     if (copy) { saved = copy.saved; savedVersion = copy.version; }
   } catch { /* Invalid or inaccessible saved data needs a full download. */ }
 
-  const options = { signal, cache: 'no-store', credentials: 'omit', redirect: 'error' } as const;
-  try {
-    if (saved && savedVersion) {
-      // A network failure means offline: use the saved copy. A server that answers without a usable
-      // version (older Worker, error page, bad JSON) is reachable, so fall through to a full download.
-      const deadline = new AbortController();
-      const versionSignal = AbortSignal.any([signal, deadline.signal]);
-      const timer = setTimeout(() => deadline.abort(), VERSION_TIMEOUT_MS);
-      try {
-        const version = await serverVersion(api, versionSignal);
-        if (version === savedVersion) { loadedVersion = version; return { ...saved, checkedAt: Date.now() }; }
-      } finally {
-        clearTimeout(timer);
-      }
-    }
-
-    const response = await fetch(url, options);
+  const download = async (signal: AbortSignal) => {
+    signal.throwIfAborted();
+    const response = await fetch(url, { signal, cache: 'no-store', credentials: 'omit', redirect: 'error' });
     if (!response.ok) throw new Error('Schedule unavailable');
     const text = await response.text();
     signal.throwIfAborted();
     const ds = validate(JSON.parse(text));
     const checkedAt = Date.now();
+    // Hash only a schedule that passed checks. A foreground load can use and save it even without crypto.subtle.
+    const version = await sha256Hex(text).catch(() => undefined);
+    signal.throwIfAborted();
+    return { ds, checkedAt, text, version };
+  };
+  const save = (text: string, version: string | undefined) => cache?.put(url, new Response(text, { headers: {
+    'content-type': 'application/json', 'x-arriba-saved-at': String(Date.now()), ...(version ? { [VERSION_HEADER]: version } : {}),
+  } }));
+
+  try {
+    if (saved && savedVersion) {
+      // A network failure means offline: use the saved copy. A server that answers without a usable
+      // version (older Worker, error page, bad JSON) is reachable, so fall through to a full download.
+      const deadline = new AbortController();
+      const versionSignal = AbortSignal.any([refreshSignal, deadline.signal]);
+      // The opening deadline only owns the version request until the saved copy is handed back.
+      const abortOpening = () => deadline.abort(signal.reason);
+      if (signal.aborted) abortOpening();
+      else signal.addEventListener('abort', abortOpening, { once: true });
+      const timer = setTimeout(() => deadline.abort(), VERSION_TIMEOUT_MS);
+      const check = untilAbort(serverVersion(api, versionSignal), versionSignal).finally(() => clearTimeout(timer));
+      const graceElapsed = Symbol();
+      let graceTimer: ReturnType<typeof setTimeout> | undefined;
+      // One timer for the version check and the download that may follow it.
+      const grace = new Promise<typeof graceElapsed>(resolve => { graceTimer = setTimeout(() => resolve(graceElapsed), SCHEDULE_GRACE_MS); });
+      let version;
+      try {
+        version = await Promise.race([check, grace]);
+      } catch (error) {
+        clearTimeout(graceTimer);
+        throw error;
+      } finally {
+        signal.removeEventListener('abort', abortOpening);
+      }
+      if (version === savedVersion) { clearTimeout(graceTimer); loadedVersion = version; return { ...saved, checkedAt: Date.now() }; }
+      // A newer version, an unusable one or no answer in time: one 800 ms allowance covers the version
+      // check and the download together, then the saved schedule opens while the download goes on (Greptile, #487).
+      const startDownload = () => {
+        const limit = new AbortController();
+        const limitTimer = setTimeout(() => limit.abort(), REFRESH_DOWNLOAD_MS);
+        const downloadSignal = AbortSignal.any([refreshSignal, limit.signal]);
+        return { work: untilAbort(download(downloadSignal), downloadSignal).finally(() => clearTimeout(limitTimer)) };
+      };
+      const finishRefresh = async (fresh: Awaited<ReturnType<typeof download>>): Promise<ScheduleRefresh> => {
+        refreshSignal.throwIfAborted();
+        // A schedule that passed the checks is kept even when no version could be worked out for it.
+        await save(fresh.text, fresh.version);
+        if (!fresh.version) return 'offline';
+        return fresh.version === savedVersion ? 'same' : { result: 'updated', version: fresh.version };
+      };
+      const backgroundRefresh = (pending: Promise<ScheduleRefresh>): ScheduleLoad => {
+        loadedVersion = savedVersion; // Keep tracking the schedule actually on screen until Dale reloads.
+        // Not checked yet: marked as the saved copy until the server confirms it (Neon, A12).
+        return { ...saved!, fromCache: true, refresh: untilAbort(pending, refreshSignal).catch((): ScheduleRefresh => 'offline') };
+      };
+      if (version === graceElapsed) {
+        return backgroundRefresh(check.then(async (version): Promise<ScheduleRefresh> => {
+          refreshSignal.throwIfAborted();
+          if (version === savedVersion) return 'same';
+          return finishRefresh(await startDownload().work);
+        }));
+      }
+      const { work } = startDownload();
+      const early = await Promise.race([work, grace]).finally(() => clearTimeout(graceTimer));
+      if (early === graceElapsed) return backgroundRefresh(work.then(finishRefresh));
+      loadedVersion = early.version;
+      try { await save(early.text, early.version); } catch { /* Offline storage is optional; the current verified data remains usable. */ }
+      return { ds: early.ds, checkedAt: early.checkedAt };
+    }
+
+    const { ds, checkedAt, text, version } = await download(signal);
+    loadedVersion = version;
     try {
-      // Hash only a schedule that passed checks. Without crypto.subtle the copy is saved with no version,
-      // so offline use gets this newer copy and the next online open downloads it again.
-      let version: string | undefined;
-      try { version = await sha256Hex(text); } catch { /* Save without a version. */ }
-      loadedVersion = version;
-      await cache?.put(url, new Response(text, { headers: {
-        'content-type': 'application/json', 'x-arriba-saved-at': String(Date.now()), ...(version ? { [VERSION_HEADER]: version } : {}),
-      } }));
+      await save(text, version);
     } catch { /* Offline storage is optional; the current verified data remains usable. */ }
     return { ds, checkedAt };
   } catch {
