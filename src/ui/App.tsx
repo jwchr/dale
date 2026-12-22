@@ -360,10 +360,10 @@ function LoadScreen({ status, onRetry, guide, onGuide, onBack, journey, about, o
         {(about || guide === 'guide') && <button className="icon-btn" aria-label={t.back} onClick={about ? () => onAbout(false) : onBack}>‹</button>}
         <span className="wordmark" role="img" aria-label="Dale!">DALE<span className="bang" aria-hidden="true">!</span></span>
         {!about && guide === 'penn' && <button className="icon-btn" aria-label={t.back} onClick={onBack}>‹</button>}
-        <div className="choice-list">
+        {SPANISH_ON && <div className="choice-list">
           <button className="chip" lang="en" aria-pressed={settings.lang === 'en'} onClick={() => setSettings({ ...settings, lang: 'en' })}>English</button>
           <button className="chip" lang="es" aria-pressed={settings.lang === 'es'} onClick={() => setSettings({ ...settings, lang: 'es' })}>Español</button>
-        </div>
+        </div>}
       </AppHeader>
       <main ref={content}>
         {about ? <UnavailableScheduleAbout t={t} lang={settings.lang} /> : <>
