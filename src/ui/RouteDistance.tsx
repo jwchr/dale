@@ -6,7 +6,8 @@ export function RouteDistance({ value, lang, now, onboard = false }: { value?: R
   const t = strings[lang].distance, miles = (value.meters / 1609.344).toFixed(1);
   const age = Math.max(0, Math.floor((now - value.observedAt) / 1000));
   return <span className="route-distance" data-stale={value.stale} data-observed-at={value.observedAt}>
-    <span>≈ {miles} <span aria-hidden="true">mi</span><span className="sr-only">{t.units}</span> {onboard ? t.remaining : t.away}</span>
+    {/* Under 0.05 mi would read "0.0 mi away": say where the bus is instead. */}
+    {miles === '0.0' ? <span>{t.here}</span> : <span>≈ {miles} <span aria-hidden="true">mi</span><span className="sr-only">{t.units}</span> {onboard ? t.remaining : t.away}</span>}
     {' · '}<span>{value.stale ? t.stale : t.gps} {age}s</span>
   </span>;
 }

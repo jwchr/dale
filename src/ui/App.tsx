@@ -1804,7 +1804,8 @@ function DepartureDetail({ ctx, dep, leg, pastReports, busSession, lockedLive, a
               : <span className="muted">{t.arrival.scheduleUnknown}</span>}</div>
           )}
         </div>
-        <p className="badge-sched block" title={t.scheduledOnlyWhy}>{t.scheduledOnly}</p>
+        {/* The reason opens on a tap; a hover title never shows on a phone (roadmap A15). */}
+        <details className="sched-why"><summary><span className="badge-sched">{t.scheduledOnly}</span></summary><p className="muted small">{t.scheduledOnlyWhy}</p></details>
         <p className="muted small">{ds.meta.realtime ? t.live.scheduleHelp : t.scheduledOnlyHelp}</p>
         {(dep.estimated || (alightIndex > dep.stopIndex && times[alightIndex]?.estimated)) && <p className="muted small">{t.estimatedNote}</p>}
       </div>

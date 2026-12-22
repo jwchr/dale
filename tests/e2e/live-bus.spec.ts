@@ -343,3 +343,40 @@ test('waiting can begin before GPS arrives and survives the first feed response'
   await page.getByRole('button', { name: 'Bus arrived', exact: true }).click();
   await expect(page.locator('.lock-phase')).toHaveText('You reported: bus arrived');
 });
+
+// Roadmap E2 (D102): the dot glides between two NJ Transit reports and never runs past the newest one.
+for (const still of [false, true]) {
+  test(`bus dot ${still ? 'jumps when the phone asks for less motion' : 'glides from one GPS report to the next and stops on it'}`, async ({ page }) => {
+    if (still) await page.emulateMedia({ reducedMotion: 'reduce' });
+    const stop = liveDataset.stops.find(s => s.id === '2')!;
+    const first = { lat: stop.lat!, lon: stop.lon! }, second = { lat: stop.lat! + 0.002, lon: stop.lon! + 0.001 };
+    let at = first, age = 15_000;
+    await page.route('**/v1/arrival-confidence?**', r => r.abort('failed'));
+    await setup(page, async () => {
+      const now = await page.evaluate(() => Date.now()), body = packet(now);
+      body.observations[0] = { ...body.observations[0]!, observedAt: now - age, ...at };
+      return body;
+    });
+    const map = page.locator('.waiting-map .map-views .route-map');
+    await expect(map.locator('canvas')).toBeVisible({ timeout: 15000 });
+    const key = (p: { lat: number; lon: number }) => `${p.lat.toFixed(6)},${p.lon.toFixed(6)}`;
+    await expect(map).toHaveAttribute('data-bus-at', key(first), { timeout: 15000 });
+    await map.evaluate(node => {
+      const seen: string[] = []; (window as unknown as { busSeen: string[] }).busSeen = seen;
+      new MutationObserver(() => { const v = (node as HTMLElement).dataset.busAt; if (v && seen.at(-1) !== v) seen.push(v); })
+        .observe(node, { attributes: true, attributeFilter: ['data-bus-at'] });
+    });
+    at = second; age = 5_000;
+    await page.clock.fastForward(31_000);
+    await expect(map).toHaveAttribute('data-bus-at', key(second), { timeout: 15000 });
+    const seen = await page.evaluate(() => (window as unknown as { busSeen: string[] }).busSeen);
+    expect(seen.at(-1)).toBe(key(second));
+    const lats = seen.map(v => Number(v.split(',')[0])), lons = seen.map(v => Number(v.split(',')[1]));
+    // Every drawn position lies between the two reports, and the dot only moves forward.
+    for (const lat of lats) { expect(lat).toBeGreaterThanOrEqual(first.lat - 1e-6); expect(lat).toBeLessThanOrEqual(second.lat + 1e-6); }
+    for (const lon of lons) { expect(lon).toBeGreaterThanOrEqual(first.lon - 1e-6); expect(lon).toBeLessThanOrEqual(second.lon + 1e-6); }
+    expect([...lats].sort((a, b) => a - b)).toEqual(lats);
+    if (still) expect(seen).toEqual([key(second)]);
+    else expect(seen.length).toBeGreaterThan(3);
+  });
+}

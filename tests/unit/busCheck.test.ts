@@ -86,10 +86,16 @@ describe('lateness', () => {
     expect(lateBands(answer)).toEqual({ onTime: 4, five: 2, ten: 2, fifteen: 2 });
   });
 
-  it('names the largest group, and a tie goes to the better one', () => {
+  it('names the group holding the middle trip, or says it varies', () => {
+    // The group holding the middle trip, and only when it holds more than half (roadmap G6).
     expect(usualBand({ onTime: 3, five: 5, ten: 1, fifteen: 0 })).toBe('five');
-    expect(usualBand({ onTime: 2, five: 2, ten: 2, fifteen: 2 })).toBe('onTime');
     expect(usualBand({ onTime: 0, five: 0, ten: 1, fifteen: 4 })).toBe('fifteen');
+    expect(usualBand({ onTime: 6, five: 1, ten: 1, fifteen: 2 })).toBe('onTime');
+    expect(usualBand({ onTime: 2, five: 2, ten: 2, fifteen: 2 })).toBe('varies');
+    // The largest group alone is not "usual": 4 of 10 on time while 6 run late.
+    expect(usualBand({ onTime: 4, five: 3, ten: 0, fifteen: 3 })).toBe('varies');
+    expect(usualBand({ onTime: 5, five: 0, ten: 0, fifteen: 5 })).toBe('varies');
+    expect(usualBand({ onTime: 0, five: 0, ten: 0, fifteen: 0 })).toBe('varies');
   });
 
   it('says not enough days yet below the minimum', () => {

@@ -6,6 +6,8 @@ import { strings, type Lang } from '../../src/ui/i18n';
 // Two explicit taps (Unlock that bus, then Lock onto this bus): the lock never switches by itself.
 test.use({ serviceWorkers: 'block', viewport: { width: 390, height: 844 } });
 
+const MORE = { en: 'More details', es: 'Más detalles' } as const;
+
 async function open(page: Page, lang: Lang) {
   await page.addInitScript(lang => {
     localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang, skin: 'clean', theme: 'light', count: 3 }));
@@ -52,6 +54,20 @@ for (const lang of ['en', 'es'] as const) {
     const badge = page.getByText(t.scheduledOnly, { exact: true }).first();
     await expect(badge).toBeVisible();
     await expect(badge).toHaveAttribute('title', t.scheduledOnlyWhy);
+  });
+
+  // Roadmap A15: a hover title never shows on a phone, so on the bus page the reason opens on a tap.
+  test(`"Scheduled only" on the bus page opens its reason on a tap (${lang})`, async ({ page }) => {
+    const t = strings[lang];
+    await open(page, lang);
+    await page.locator('.dep').first().click();
+    await page.getByRole('button', { name: MORE[lang], exact: true }).click();
+    const why = page.locator('.sched-why');
+    await expect(why.locator('summary')).toHaveText(t.scheduledOnly);
+    await expect(why.getByText(t.scheduledOnlyWhy, { exact: true })).toBeHidden();
+    await why.locator('summary').click();
+    await expect(why.getByText(t.scheduledOnlyWhy, { exact: true })).toBeVisible();
+    expect((await why.locator('summary').boundingBox())!.height).toBeGreaterThanOrEqual(44);
   });
 
   // Neon Dec04 zi: the same unlock button on the earlier-buses list.
