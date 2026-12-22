@@ -119,6 +119,8 @@ type Screen =
 
 const rawStore = (() => { try { return window.localStorage; } catch { return undefined; } })();
 const NY_NOW = import.meta.env.VITE_NY_NOW === '1';
+/** Spanish is paused (Jeff, Dec 21, 2026): hidden and ignored in the real app; the test build turns it on so the strings stay tested. */
+const SPANISH_ON = import.meta.env.VITE_SPANISH === '1';
 const CONTACT_EMAIL = import.meta.env.VITE_CONTACT_EMAIL?.trim();
 const LIVE_API = liveApiUrl(import.meta.env.VITE_LIVE_API_URL, import.meta.env.DEV);
 const sourceParams = new URLSearchParams(location.search);
@@ -149,7 +151,7 @@ function sourceHref(live: boolean): string {
 const readSettings = (): Settings => {
   try {
     const s = JSON.parse(store?.getItem('arriba.settings.v1') ?? '{}') as Partial<Settings>;
-    return { bilingualButtons: s.bilingualButtons === true, rotateSlogans: s.rotateSlogans === true, lang: s.lang === 'es' ? 'es' : 'en', theme: s.theme ?? 'system', count: s.count === 5 ? 5 : 3, liveMotion: s.liveMotion !== false, skin: SKINS.includes(s.skin as Skin) ? s.skin as Skin : DEFAULT_SKIN };
+    return { bilingualButtons: SPANISH_ON && s.bilingualButtons === true, rotateSlogans: s.rotateSlogans === true, lang: SPANISH_ON && s.lang === 'es' ? 'es' : 'en', theme: s.theme ?? 'system', count: s.count === 5 ? 5 : 3, liveMotion: s.liveMotion !== false, skin: DEFAULT_SKIN };
   } catch { return { lang: 'en', theme: 'system', count: 3, skin: DEFAULT_SKIN, liveMotion: true, bilingualButtons: false, rotateSlogans: false }; }
 };
 
@@ -1846,21 +1848,17 @@ function SettingsScreen({ t, settings, setSettings, onGuide, onAbout }: {
       <h2>{t.lockedAlerts.settingsHeading}</h2>
       <p className="small muted">{t.lockedAlerts.settingsNote}</p>
       <LockedAlertsSetting t={t} />
-      <h2>{t.language}</h2>
-      <div className="choice-list">{opt('lang', 'en', 'English')}{opt('lang', 'es', 'Español')}</div>
-      <h2>{t.bilingualButtons.title}</h2>
-      <div className="choice-list" role="group" aria-label={t.bilingualButtons.title}>{opt('bilingualButtons', false, t.bilingualButtons.off)}{opt('bilingualButtons', true, t.bilingualButtons.on)}</div>
-      <p className="small muted">{t.bilingualButtons.note}</p>
+      {SPANISH_ON && <>
+        <h2>{t.language}</h2>
+        <div className="choice-list">{opt('lang', 'en', 'English')}{opt('lang', 'es', 'Español')}</div>
+        <h2>{t.bilingualButtons.title}</h2>
+        <div className="choice-list" role="group" aria-label={t.bilingualButtons.title}>{opt('bilingualButtons', false, t.bilingualButtons.off)}{opt('bilingualButtons', true, t.bilingualButtons.on)}</div>
+        <p className="small muted">{t.bilingualButtons.note}</p>
+      </>}
       <h2>{t.slogans.title}</h2>
       <div className="choice-list" role="group" aria-label={t.slogans.title}>{opt('rotateSlogans', false, t.slogans.fixed)}{opt('rotateSlogans', true, t.slogans.rotate)}</div>
       <p className="small muted">{t.slogans.note}</p>
-      <h2>{t.skin}</h2>
-      <div className="choice-list">{SKINS.map((k) => <span key={k}>{opt('skin', k, t.skins[k])}</span>)}</div>
-      <p className="muted small">{t.skinNote}</p>
       <HomePhotoSettings t={t} />
-      <h2>{t.theme}</h2>
-      <div className="choice-list">{opt('theme', 'system', t.themeSystem)}{opt('theme', 'light', t.themeLight)}{opt('theme', 'dark', t.themeDark)}</div>
-      {settings.skin !== 'clean' && <p className="muted small">{t.themeCleanOnly}</p>}
       <label className="lock-toggle"><input type="checkbox" checked={settings.liveMotion} onChange={e => setSettings({ ...settings, liveMotion: e.currentTarget.checked })} />{t.live.motion}</label>
       <p className="small muted">{t.live.motionNote}</p>
       <h2>{t.departuresShown}</h2>

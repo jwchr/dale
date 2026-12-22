@@ -242,7 +242,7 @@ for (const lang of ['en', 'es'] as const) test(`paused live motion survives sche
 });
 
 
-for (const skin of ['household', 'turnpike', 'parkway', 'nyc', 'garden', 'clean']) {
+for (const skin of ['household']) {
   for (const lang of ['en', 'es'] as const) test(`compact departure cards retain clocks and controls (${skin}, ${lang})`, async ({ page }) => {
     // Paused clock: the countdown rounds down, so a running clock could turn "5 minutes" into 4 mid-test.
     const state = await setup(page, { lang, skin, pauseClock: true });
@@ -353,29 +353,7 @@ for (const lang of ['en', 'es'] as const) for (const mode of ['arrival-only-gps'
 });
 
 
-for (const lang of ['en', 'es'] as const) test(`Garden live indicator remains distinct on forest-green panels with a light preference (${lang})`, async ({ page }) => {
-  await setup(page, { skin: 'garden', lang });
-  const row = current(page);
-  await expect(row.locator('.ontime-late')).toHaveText(lang === 'en' ? '5 min late' : '5 min tarde');
-  await expect(row.locator('.badge-destination-live')).toHaveText(strings[lang].live.rows.live);
-  await expect(row.locator('.dep-source.sr-only')).toHaveText(strings[lang].live.rows.sourceAge(20));
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
-  const colors = await row.evaluate(row => ({
-    icon: getComputedStyle(row.querySelector('.live-symbol[data-live="true"]')!).color,
-    panel: getComputedStyle(row.querySelector('button.dep')!).backgroundColor,
-  }));
-  const icon = colors.icon.match(/[\d.]+/g)!.map(Number), panel = colors.panel.match(/[\d.]+/g)!.map(Number);
-  // Conservative brightest possible underlay, including the pulse's minimum .65 opacity.
-  const alpha = panel[3] ?? 1;
-  const background = panel.slice(0, 3).map(channel => channel * alpha + 255 * (1 - alpha));
-  const stroke = icon.slice(0, 3).map((channel, i) => channel * .65 + background[i]! * .35);
-  const luminance = (rgb: number[]) => rgb.map(channel => channel / 255).map(channel => channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4).reduce((sum, channel, i) => sum + channel * [.2126, .7152, .0722][i]!, 0);
-  const contrast = (luminance(stroke) + .05) / (luminance(background) + .05);
-  expect(contrast, JSON.stringify({ ...colors, minimumPulseContrast: contrast })).toBeGreaterThanOrEqual(3);
-  expect(colors.icon).toBe('rgb(137, 243, 172)');
-});
-
-for (const skin of ['household', 'turnpike', 'parkway', 'nyc', 'garden', 'clean']) for (const lang of ['en', 'es'] as const) {
+for (const skin of ['household']) for (const lang of ['en', 'es'] as const) {
   test(`short Now/Ahora countdown is centered in its minutes tile (${skin}, ${lang})`, async ({ page }) => {
     await setup(page, { lang, skin, mode: 'due-now' });
     const row = current(page), button = row.getByRole('button');

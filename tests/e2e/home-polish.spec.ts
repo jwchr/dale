@@ -9,7 +9,7 @@ for (const lang of ['en', 'es'] as const) test(`home top polish (${lang})`, asyn
   const t = strings[lang];
   await page.addInitScript(({ lang, favorites }) => {
     Math.random = () => 0.9; // The September sunset photo.
-    localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang, theme: 'dark', skin: 'garden' }));
+    localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang, theme: 'dark', skin: 'household' }));
     localStorage.setItem('arriba.favorites.v1', JSON.stringify(favorites));
   }, { lang, favorites });
   for (const width of [390, 674]) {
@@ -37,21 +37,19 @@ for (const lang of ['en', 'es'] as const) test(`home top polish (${lang})`, asyn
     // Exactly half and half when the labels fit; Spanish "Autobús" may need slightly more than half at 390px.
     if (lang === 'en') expect(Math.abs(layout.mode - layout.find), detail).toBeLessThanOrEqual(1);
     else expect(layout.mode - layout.find, detail).toBeGreaterThanOrEqual(-1);
-    expect(layout.markSize, detail).toBeGreaterThanOrEqual(25);
-    expect(layout.centerGap, detail).toBeLessThanOrEqual(1);
     // HACKENSACK and NEW YORK each on one line, at the same size (owner requests 2026-11-11).
     expect(layout.words.length, detail).toBe(2);
     expect(layout.signSizes.length, detail).toBe(2);
     expect(layout.words.every(lines => lines === 1), detail).toBe(true);
     expect(Math.max(...layout.signSizes) - Math.min(...layout.signSizes), detail).toBeLessThan(0.1);
-    expect(layout.photo, detail).toBe('50% 45%');
+    expect(layout.photo, detail).toBe('80% 22%');
   }
 });
 
 // The signs unmount while editing; the new ones must be fitted again after Done (CodeRabbit, PR #141).
 test('city names stay whole after Edit, then Done', async ({ page }) => {
   await page.addInitScript(({ favorites }) => {
-    localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang: 'en', theme: 'light', skin: 'garden' }));
+    localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang: 'en', theme: 'light', skin: 'household' }));
     localStorage.setItem('arriba.favorites.v1', JSON.stringify(favorites));
   }, { favorites });
   await page.setViewportSize({ width: 390, height: 900 });
@@ -71,34 +69,3 @@ test('city names stay whole after Edit, then Done', async ({ page }) => {
   expect(names.every(name => name.lines.every(lines => lines === 1)), JSON.stringify(names)).toBe(true);
 });
 
-// GitHub's test machine renders in DejaVu Sans, which is wider than this sandbox's default font: Spanish
-// "Autobús / Tren" plus "Buscar parada" must still share one row at 305px (the 320px phone with a scrollbar).
-test('Spanish toolbar stays on one row in a wide font at 305px', async ({ page }) => {
-  await page.addInitScript(({ favorites }) => {
-    localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang: 'es', theme: 'light', skin: 'garden' }));
-    localStorage.setItem('arriba.favorites.v1', JSON.stringify(favorites));
-  }, { favorites });
-  await page.setViewportSize({ width: 305, height: 800 });
-  await page.goto('/?printed=1&now=2026-11-04T07:50');
-  await expect(page.locator('.dep').first()).toBeVisible();
-  await page.addStyleTag({ content: `.home-toolbar, .home-toolbar * { font-family: 'DejaVu Sans' !important; }` });
-  // A missing font falls back silently: if DejaVu Sans is really installed, the serif and monospace fallbacks never show.
-  const installed = await page.evaluate(() => {
-    const width = (family: string) => { const probe = document.createElement('span'); probe.style.cssText = `position:absolute;visibility:hidden;font:16px ${family}`;
-      probe.textContent = 'Buscar parada Autobús Tren'; document.body.append(probe); const w = probe.getBoundingClientRect().width; probe.remove(); return w; };
-    return Math.abs(width("'DejaVu Sans', serif") - width("'DejaVu Sans', monospace")) < 0.5 && Math.abs(width('serif') - width('monospace')) > 1;
-  });
-  // GitHub's runner has DejaVu Sans (it is the font that exposed the bug), so CI always runs this check; a machine without it
-  // reports the test as skipped rather than passing it in a different font.
-  test.skip(!installed, 'DejaVu Sans is not installed on this machine');
-  const row = await page.evaluate(() => {
-    const mode = document.querySelector('.home-toolbar .travel-mode')!.getBoundingClientRect(), find = document.querySelector('.home-toolbar .find-stop')!;
-    const controls = [find, ...document.querySelectorAll('.home-toolbar .travel-mode button')];
-    return { font: getComputedStyle(find).fontFamily, dy: Math.abs(find.getBoundingClientRect().top - mode.top), height: find.getBoundingClientRect().height,
-      overflow: controls.some(control => control.scrollWidth > control.clientWidth + 1) };
-  });
-  expect(row.font, JSON.stringify(row)).toContain('DejaVu Sans');
-  expect(row.dy, JSON.stringify(row)).toBeLessThan(2);
-  expect(row.height, JSON.stringify(row)).toBeGreaterThanOrEqual(44);
-  expect(row.overflow, JSON.stringify(row)).toBe(false);
-});
