@@ -1076,6 +1076,11 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, evidence, distance,
   const plan = fav.leave?.[rev ? 'back' : 'out'];
   const express = leg ? nextExpress(ds, { stopId: leg.fromStopId, toStopId: leg.toStopId, routeIds: leg.routeIds }, deps, now, plan?.walkMin) : undefined;
   const [planning, setPlanning] = useState(false);
+  // Your trip repeats what the top of the Dashboard already says, so it stays folded to one link until asked for
+  // (Jeff, Dec 22, 2026). A set Leave-by plan keeps it open, since that advice is not shown anywhere else.
+  const [tripOpen, setTripOpen] = useState(false);
+  // Keyboard focus follows the fold: opening lands on Close, closing lands back on the link.
+  const tripToggled = useRef(false);
   // After the form closes, focus returns to the control that opened it.
   const planButton = useRef<HTMLButtonElement>(null);
   const closedForm = useRef(false);
@@ -1277,15 +1282,18 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, evidence, distance,
           </section>
           {leg && next && <HomeConnection ds={ds} t={t} lang={ctx.lang} now={now} dep={next.d} toStopId={leg.toStopId} gps={dash.gps(next.d, leg.toStopId)} onDetails={() => onDeparture(next.d, leg)} />}
         </>}
-        <section className="dash-panel dash-trip" aria-label={d.yourTrip}>
-          <div className="dash-section-head"><p className="dash-eyebrow">{d.yourTrip}</p>{editToggle}</div>
+        {!(tripOpen || editing || planning || plan)
+          ? <button type="button" className="dash-panel dash-trip-open" aria-expanded={false} autoFocus={tripToggled.current} onClick={() => { tripToggled.current = true; setTripOpen(true); }}><span>{d.editTrip}</span><ArrowRight /></button>
+          : <section className="dash-panel dash-trip" aria-label={d.yourTrip}>
+          <div className="dash-section-head"><p className="dash-eyebrow">{d.yourTrip}</p>
+            <span className="dash-trip-actions">{editToggle}{tripOpen && !editing && <button className="ghost" aria-expanded autoFocus={tripToggled.current} onClick={() => { tripToggled.current = true; setTripOpen(false); }}>{d.closeTrip}</button>}</span></div>
           {header}
           {editing ? editActions : <>
             {planBlock}
             {extras}
             {leg && deps.length > 0 && <p className="muted small tap-hint">{t.tapHint}</p>}
           </>}
-        </section>
+        </section>}
       </article>
     );
   }

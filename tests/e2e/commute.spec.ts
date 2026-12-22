@@ -2,6 +2,9 @@ import AxeBuilder from '@axe-core/playwright';
 import { liveDataset } from '../helpers/liveBus';
 import { expect, test, type Page } from '@playwright/test';
 import { openMoreDetails } from '../helpers/moreDetails';
+import { useOpenTrip } from './trip-open';
+
+useOpenTrip();
 
 // Wednesday Nov 4 2026, 7:50 AM New York time, on the invented demo dataset.
 const URL = '/?now=2026-11-04T07:50&demo';

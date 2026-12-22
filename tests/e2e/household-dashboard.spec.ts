@@ -5,6 +5,9 @@ import { liveDataset, NOW } from '../helpers/liveBus';
 import { LIVE_SOURCE } from '../../src/domain/liveBus';
 import { strings } from '../../src/ui/i18n';
 import type { DepartureBatch, DepartureReport, DepartureRequest } from '../../src/domain/liveDepartures';
+import { useOpenTrip } from './trip-open';
+
+useOpenTrip();
 
 const API = 'https://dale-live.test.workers.dev';
 const favorite = { id: 'dash', label: 'My commute', fromStopId: '2', toStopId: '3', routeIds: ['10'] };

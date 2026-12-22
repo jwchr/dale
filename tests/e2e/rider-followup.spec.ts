@@ -3,6 +3,9 @@ import AxeBuilder from '@axe-core/playwright';
 import { strings } from '../../src/ui/i18n';
 import { liveDataset, NOW } from '../helpers/liveBus';
 import { STOP_CITY_SOURCE } from '../../src/domain/stopInfo';
+import { useOpenTrip } from './trip-open';
+
+useOpenTrip();
 
 test.use({ serviceWorkers: 'block', viewport: { width: 320, height: 780 } });
 const API = 'https://dale-live.test.workers.dev';

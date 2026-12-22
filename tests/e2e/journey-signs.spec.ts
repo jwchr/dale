@@ -4,6 +4,9 @@ import AxeBuilder from '@axe-core/playwright';
 import { liveDataset, NOW } from '../helpers/liveBus';
 import { STOP_CITY_SOURCE } from '../../src/domain/stopInfo';
 import { strings } from '../../src/ui/i18n';
+import { useOpenTrip } from './trip-open';
+
+useOpenTrip();
 const sha256 = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex');
 
 /** Resolves once every sign name's fit and box are unchanged for three consecutive frames (bounded). */

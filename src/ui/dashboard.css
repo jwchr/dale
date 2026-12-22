@@ -211,3 +211,7 @@ html:has(.trip-selection .save-bar) { scroll-padding-block-end: calc(var(--tab-b
 .sim-gps .dep-gps { color: inherit; font-size: inherit; }
 /* Leave room so the test-only pill never covers the page. */
 body:has(.sim-gps) { padding-block-start: 2rem; }
+/* Your trip folded to one link under the connection panel. */
+.dash-trip-open { display: flex; align-items: center; justify-content: center; gap: 8px; inline-size: 100%; min-block-size: 48px; margin: 0; padding: 12px 14px;
+  color: inherit; font: inherit; font-weight: 650; cursor: pointer; }
+.dash-trip-actions { display: inline-flex; align-items: center; gap: 6px; }

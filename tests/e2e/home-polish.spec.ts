@@ -1,5 +1,8 @@
 import { expect, test } from '@playwright/test';
 import { strings } from '../../src/ui/i18n';
+import { useOpenTrip } from './trip-open';
+
+useOpenTrip();
 
 // Owner requests 2026-11-11 from his phone: half-and-half toolbar, bigger centered wordmark, slogan beside it,
 // whole city names on one line at one size, and the September sunset photo showing the skyline at the bottom.

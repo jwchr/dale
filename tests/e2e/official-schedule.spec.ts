@@ -1,6 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
 import { liveDataset, NOW } from '../helpers/liveBus';
 import { strings } from '../../src/ui/i18n';
+import { useOpenTrip } from './trip-open';
+
+useOpenTrip();
 
 // Owner decision 2026-11-12: NJ Transit's official schedule from Dale's server is the default; the printed
 // timetable stays one tap away. Commutes saved with the printed timetable are never mapped silently.
