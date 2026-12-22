@@ -43,8 +43,8 @@ export function FollowMap({ ds, dep, session, lang, now, from, predictionFor }: 
   const prediction = nearest ? predictionFor(nearest.index) : undefined;
   const timetable = nearest ? times[nearest.index] : undefined;
   const reachAt = prediction?.at ?? timetable?.at;
-  // Stops later in the trip that have no map coordinates are not proof the bus passed the rider.
-  const laterStops = dep.pattern.stopIds.some((_, i) => i > from && !session.stopChanges?.indices.includes(i));
+  // Stops later in the trip that have no map coordinates, or that the trip skips, are not proof the bus passed the rider.
+  const laterStops = dep.pattern.stopIds.some((_, i) => i > from);
   const record = last ? session.history.slice().reverse().find(p => p.vehicleId === last.vehicleId && p.observedAt === last.observedAt) : undefined;
   const road = nearest && live && record?.source === 'official' ? reportedRouteDistance(ds, geometry, dep.tripId, dep.serviceDate, nearest.index, last, now, record.receivedAt, lock.vehicleId) : undefined;
   if (mapStops.length < 2) return null;
