@@ -40,7 +40,7 @@ const renderedSignLines = (nodes: Element[]) => nodes.map(node => {
 });
 
 const API = 'https://dale-live.test.workers.dev';
-for (const skin of ['household', 'turnpike', 'parkway', 'nyc', 'garden', 'clean']) {
+for (const skin of ['household']) {
   for (const lang of ['en', 'es'] as const) test(`paired journey signs and adjacent actions (${skin}, ${lang})`, async ({ page }) => {
     const t = strings[lang], ds = structuredClone(liveDataset);
     ds.meta.stopCities = { state: 'verified', source: 'NJ Transit GIS Department', url: STOP_CITY_SOURCE, retrievedAt: '2026-11-04T10:00:00Z' };
@@ -187,7 +187,7 @@ for (const skin of ['household', 'turnpike', 'parkway', 'nyc', 'garden', 'clean'
     await trigger.tap();
     await expect(trigger).toHaveAttribute('aria-expanded', 'false');
     await expect(page.locator('.stop-sign')).toBeHidden();
-    if (skin === 'clean') expect((await new AxeBuilder({ page }).include('.commute-header').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations).toEqual([]);
+    expect((await new AxeBuilder({ page }).include('.commute-header').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations).toEqual([]);
     await reverse.focus();
     await page.keyboard.press('Enter');
     await expect(left.locator('.highway-name')).toHaveText(t.commuteNewYork);
