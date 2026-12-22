@@ -106,7 +106,7 @@ export function EarlierBuses({ onOpen, onChase, ...data }: EarlierData & {
       </button>
       {dep && onChase && <button type="button" className="just-left-chase" onClick={() => onChase(dep, newest, selection)}>{s.chase}</button>}
     </div>
-    <button type="button" className="dash-fullday just-left-all" onClick={e => onOpen(selection, e.currentTarget.parentElement!.querySelector<HTMLButtonElement>('.just-left')!)}>
+    <button type="button" className="dash-fullday just-left-all" onClick={e => onOpen(selection, e.currentTarget)}>
       <span>{s.seeAll}</span><span aria-hidden="true">›</span></button>
   </div>;
 }
