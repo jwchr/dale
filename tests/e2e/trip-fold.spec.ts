@@ -21,3 +21,16 @@ test('Your trip is one Edit my trip link until tapped, and Close folds it again'
   await expect(page.locator('.dash-trip')).toHaveCount(0);
   await expect(link).toBeVisible();  await expect(link).toBeFocused();
 });
+
+// Greptile on #498: names must be fitted when the signs first appear after the tap, and Close must not show while a
+// saved Leave-by plan keeps the block open.
+test('signs opened from the link are fitted to one line, and a Leave-by plan keeps the block open without Close', async ({ page }) => {
+  await page.addInitScript(favorites => {
+    localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang: 'en', skin: 'household' }));
+    localStorage.setItem('arriba.favorites.v1', JSON.stringify(favorites));
+  }, [{ ...favorites[0], leave: { out: { walkMin: 5, cushionMin: 5 } } }]);
+  await page.goto('/?printed=1&now=2026-11-04T07:50');
+  await expect(page.locator('.dash-trip .highway-name')).toHaveCount(2);
+  await expect(page.getByRole('button', { name: 'Edit my trip', exact: true })).toHaveCount(0);
+  await expect(page.locator('.dash-trip').getByRole('button', { name: 'Close', exact: true })).toHaveCount(0);
+});
