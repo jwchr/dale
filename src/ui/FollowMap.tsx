@@ -42,7 +42,8 @@ export function FollowMap({ ds, dep, session, lang, now, from, predictionFor }: 
     distanceM(phone, { lat: x.stop.lat!, lon: x.stop.lon! }) < distanceM(phone, { lat: best.stop.lat!, lon: best.stop.lon! }) ? x : best) : undefined;
   const prediction = nearest ? predictionFor(nearest.index) : undefined;
   const timetable = nearest ? times[nearest.index] : undefined;
-  const reachAt = prediction?.at ?? timetable?.at;
+  // A cancelled bus is not arriving: no time to the rider.
+  const reachAt = lock.status === 'cancelled' ? undefined : prediction?.at ?? timetable?.at;
   // Stops later in the trip that have no map coordinates, or that the trip skips, are not proof the bus passed the rider.
   const laterStops = dep.pattern.stopIds.some((_, i) => i > from);
   const record = last ? session.history.slice().reverse().find(p => p.vehicleId === last.vehicleId && p.observedAt === last.observedAt) : undefined;
