@@ -45,20 +45,22 @@ const round5 = (n: number) => Math.round(n * 1e5) / 1e5;
  * newest reports carry the same time but disagree on place or trip.
  */
 export function summarizeCorridorBuses(observations: readonly VehicleObservation[], describe: Describe, now: number): CorridorBus[] {
-  const newest = new Map<string, VehicleObservation>(), unsure = new Set<string>();
+  // unsure: buses whose newest reports disagree, with every trip those reports name (they still count as claims).
+  const newest = new Map<string, VehicleObservation>(), unsure = new Map<string, Set<string>>();
   for (const o of observations) {
     if (!Number.isFinite(o.lat) || !Number.isFinite(o.lon) || !Number.isFinite(o.observedAt)) continue;
     if (now - o.observedAt > LIVE_MAX_AGE_MS || o.observedAt - now > AHEAD_MS) continue;
     const seen = newest.get(o.vehicleId);
     if (!seen || o.observedAt > seen.observedAt) { newest.set(o.vehicleId, o); unsure.delete(o.vehicleId); }
-    else if (o.observedAt === seen.observedAt && (o.lat !== seen.lat || o.lon !== seen.lon || o.tripInstanceId !== seen.tripInstanceId)) unsure.add(o.vehicleId);
+    else if (o.observedAt === seen.observedAt && (o.lat !== seen.lat || o.lon !== seen.lon || o.tripInstanceId !== seen.tripInstanceId)) {
+      unsure.set(o.vehicleId, (unsure.get(o.vehicleId) ?? new Set([seen.tripInstanceId])).add(o.tripInstanceId));
+    }
   }
-  for (const id of unsure) newest.delete(id);
-  const claims = new Map<string, number>();
-  for (const o of newest.values()) claims.set(o.tripInstanceId, (claims.get(o.tripInstanceId) ?? 0) + 1);
+  const claims = new Map<string, number>(), claim = (trip: string) => claims.set(trip, (claims.get(trip) ?? 0) + 1);
+  for (const o of newest.values()) { const trips = unsure.get(o.vehicleId); if (trips) trips.forEach(claim); else claim(o.tripInstanceId); }
   const buses: CorridorBus[] = [];
   for (const o of newest.values()) {
-    if (claims.get(o.tripInstanceId) !== 1) continue;
+    if (unsure.has(o.vehicleId) || claims.get(o.tripInstanceId) !== 1) continue;
     const at = o.tripInstanceId.lastIndexOf('@'), known = at > 0 ? describe(o.tripInstanceId.slice(0, at)) : undefined;
     if (!known) continue;
     buses.push({ trip: o.tripInstanceId, route: known.route, headsign: known.headsign, lat: round5(o.lat), lon: round5(o.lon), observedAt: o.observedAt });

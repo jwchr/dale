@@ -51,6 +51,12 @@ describe('every reporting bus for the map', () => {
     expect(summarizeCorridorBuses([a, { ...a }], describeTrip, now)).toHaveLength(1);
     expect(summarizeCorridorBuses([a, moved, seen('7001', 'T1', 1_000)], describeTrip, now)).toHaveLength(1);
   });
+  it('still counts the trips an unsure bus names, so another bus on that trip is not shown as certain', () => {
+    const a = seen('7001', 'T1', 5_000), moved = seen('7001', 'T1', 5_000, 40.8), other = seen('7002', 'T1', 9_000);
+    expect(summarizeCorridorBuses([a, moved, other], describeTrip, now)).toEqual([]);
+    const twoTrips = [seen('7001', 'T1', 5_000), seen('7001', 'T2', 5_000), seen('7002', 'T2', 9_000), seen('7003', 'T3', 9_000)];
+    expect(summarizeCorridorBuses(twoTrips, describeTrip, now).map(b => b.trip)).toEqual(['T3@20261222']);
+  });
   it('counts a report exactly at the age limit and caps a huge list', () => {
     expect(summarizeCorridorBuses([seen('7001', 'T1', LIVE_MAX_AGE_MS)], describeTrip, now)).toHaveLength(1);
     const many = Array.from({ length: CORRIDOR_BUSES_MAX + 50 }, (_, i) => ({ ...seen(`v${i}`, 'T1', 1_000), tripInstanceId: `T1@2026${String(1000 + i)}` }));
