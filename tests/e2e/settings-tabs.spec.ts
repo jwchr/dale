@@ -45,10 +45,8 @@ test('settings adopted from another tab are not written back over a newer save',
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 100))));
   expect(await saved(page)).toMatchObject({ count: 5, rotateSlogans: true });
   // This tab's own next change still saves, on top of the newest stored values it has seen.
-  await expect(async () => {
-    await page.getByRole('button', { name: t.slogans.fixed, exact: true }).click();
-    expect(await saved(page)).toMatchObject({ count: 5, rotateSlogans: false });
-  }).toPass({ timeout: 10_000 });
+  await page.getByRole('button', { name: '3', exact: true }).click();
+  await expect.poll(() => saved(page)).toMatchObject({ count: 3, rotateSlogans: true });
 });
 
 // #171 review r4593163990: another tab's save can land before this tab hears about it (or the
