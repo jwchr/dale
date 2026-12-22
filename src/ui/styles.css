@@ -778,8 +778,14 @@ main { flex: 1; padding-bottom: 24px; }
 .strip-sched { display: block; font-size: 0.75em; color: #9aa3b2; white-space: nowrap; font-variant-numeric: tabular-nums; }
 /* A wider column while a schedule line shows, so neighbouring times never touch. */
 .strip:has(.strip-sched) { --stop-w: 7em; }
-/* Just left: an orange card with the bus on one line and a Chase that bus button. */
+/* Just left: an orange card with the bus on the left and a Chase that bus button on the right. */
 .just-left-card { display: grid; gap: .5rem; margin-block: .5rem; padding: .75rem .9rem; border-radius: 12px; background: #f39a2b; color: #2a1600; }
+/* Chase that bus sits to the right of the Just left line (Jeff, Dec 22, 2026). */
+/* Sized so "Just left 165 · 4:00 PM" and the button fit on one line on a phone; longer text or bigger type wraps the left side only. */
+.just-left-card:has(.just-left-chase) { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .4rem; padding-inline: .6rem; }
+.just-left-card:has(.just-left-chase) .just-left-line strong { margin-inline-end: .15rem; }
+.just-left-card:has(.just-left-chase) .just-left-route { padding-inline: .4em; }
+.just-left-card .just-left-chase { justify-self: end; white-space: nowrap; }
 .just-left-card .just-left { margin: 0; padding: 0; background: none; border: 0; color: inherit; }
 .just-left-card .just-left-more { color: #2a1600; text-decoration: underline; }
 .just-left-line strong { margin-inline-end: .35rem; }
