@@ -154,7 +154,9 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
   }
 
   function serialize() {
-    return JSON.stringify({ public: snapshot(sourceAt ?? now), pending,
+    // Each bus's last place is saved too: Cloudflare drops an idle object from memory after about 10 seconds, so
+    // every wake restores from here, and miles need the place from the answer before (a top-level `fixes` list in this private checkpoint, never inside `public`).
+    return JSON.stringify({ public: snapshot(sourceAt ?? now), pending, fixes: [...fixes].map(([id, f]) => [id, f.lat, f.lon, f.at]),
       private: byKey(STATS_REGIONS, key => {
         const r = regions[key];
         return r && { miles: r.miles, hourIds: [...r.hourIds], dayIds: [...r.dayIds] };
@@ -189,8 +191,16 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
         days.push({ date: row.date, partial: row.partial, milesPartial: row.milesPartial ?? false, regions: totals });
       }
       regions = restored; lines = data.lines; pending = days; gaps = data.gaps; fixes.clear();
+      // A checkpoint from before places were saved has none, so its first answer still marks a miles restart.
+      const places: unknown = saved.fixes;
+      if (Array.isArray(places)) for (const row of places) {
+        if (!Array.isArray(row)) continue;
+        const [id, lat, lon, seen] = row;
+        if (typeof id === 'string' && id && Number.isFinite(lat) && Math.abs(lat) <= 90 && Number.isFinite(lon) && Math.abs(lon) <= 180
+          && Number.isSafeInteger(seen) && seen <= data.sourceAt) fixes.set(id, { lat, lon, at: seen });
+      }
       day = data.serviceDay; bucket = statsClock(data.sourceAt).bucket; sourceAt = data.sourceAt; since = data.since;
-      milesRestartAt = data.milesRestartAt; restartPending = true;
+      milesRestartAt = data.milesRestartAt; restartPending = !Array.isArray(places);
       return true;
     } catch { return false; }
   }
