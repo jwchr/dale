@@ -444,7 +444,7 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
   useEffect(() => {
     const target = justLeftFocus.current;
     if (target?.screen === screen) {
-      document.querySelectorAll<HTMLButtonElement>('.just-left')[target.index]?.focus({ preventScroll: true });
+      document.querySelectorAll<HTMLButtonElement>('.just-left, .just-left-all')[target.index]?.focus({ preventScroll: true });
       justLeftFocus.current = undefined;
     }
   }, [screen]);
@@ -600,7 +600,7 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
       : screen.name === 'rescue' ? hasPabt(screen.fromStopId) : false, [screen, favorites, reversedIds, ds, now]);
   const liveGatePostings = useLiveGates(ds, LIVE_API, gateDemand);
   const openEarlier: Ctx['openEarlier'] = (selection, button) => {
-    justLeftFocus.current = { screen, index: Array.from(document.querySelectorAll('.just-left')).indexOf(button) };
+    justLeftFocus.current = { screen, index: Array.from(document.querySelectorAll('.just-left, .just-left-all')).indexOf(button) };
     setScreen({ name: 'earlier', selection });
   };
   // startFollowing is declared below; the arrow only runs on a click, after it exists.

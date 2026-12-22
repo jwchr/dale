@@ -184,7 +184,7 @@ test('live icons reflect each source, respect reduced motion, and can be paused 
   await expect(icon).toHaveCSS('animation-name', 'live-broadcast');
   await page.emulateMedia({ reducedMotion: 'reduce' }); await expect(icon).toHaveCSS('animation-name', 'none');
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await page.getByRole('button', { name: 'Household', exact: true }).click(); await page.getByRole('checkbox', { name: 'Animate live indicators' }).uncheck();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click(); await page.getByRole('checkbox', { name: 'Animate live indicators' }).uncheck();
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(icon).toHaveCSS('animation-name', 'none');
   state.mode = 'failed'; state.now += 31000; await page.clock.fastForward(31000);

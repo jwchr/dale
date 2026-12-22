@@ -77,7 +77,6 @@ for (const lang of ['en', 'es'] as const) test(`bus check shows a live bus, its 
   await expect(check.locator('.bus-check-speed .bus-check-num').first()).toHaveText(/^\d+ mph/);
   await expect(check.locator('.bus-check-speed .bus-check-num').nth(1)).toHaveText(en ? 'Measuring…' : 'Midiendo…'); // average needs 2 min
   await expect(page.getByRole('button', { name: en ? 'Lock onto this bus' : 'Seguir este autobús', exact: true })).toBeVisible();
-  await check.getByRole('button', { name: strings[lang].progress.showMap }).click();
   await expect(check.locator('.bus-check-map')).toContainText(en ? 'Your bus' : 'Tu autobús');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect((await new AxeBuilder({ page }).include('.bus-check').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations).toEqual([]);
@@ -114,7 +113,7 @@ for (const lang of ['en', 'es'] as const) test(`bus check shows a live bus, its 
   await expect(check.locator('.bus-check-hist')).toHaveCount(0);
 });
 
-test('defers map code until opening and keeps the live summary stable as ages change', async ({ page }) => {
+test('loads the map without a tap and keeps the live summary stable as ages change', async ({ page }) => {
   const mapChunks: string[] = [];
   page.on('request', request => {
     if (/\/assets\/(RouteMap|maplibre-gl-worker)-/.test(request.url())) mapChunks.push(request.url());
@@ -128,8 +127,6 @@ test('defers map code until opening and keeps the live summary stable as ages ch
   await page.clock.runFor(10_000);
   await expect(hero.locator('.bus-check-gps')).not.toHaveText(age!);
   await expect(summary).toHaveText(before!);
-  expect(mapChunks).toEqual([]);
-  await page.getByRole('button', { name: strings.en.progress.showMap }).click();
   await expect.poll(() => mapChunks.some(url => url.includes('/RouteMap-') && url.endsWith('.js'))).toBe(true);
 });
 
@@ -219,7 +216,6 @@ for (const width of [320, 390]) for (const scale of [150, 200]) test(`map key st
   await page.clock.fastForward(4 * 60_000);
   await expect(check.locator('.bus-check-hero')).toHaveAttribute('data-alive', 'false');
   await page.evaluate(s => { document.documentElement.style.fontSize = `${s}%`; }, scale);
-  await check.getByRole('button', { name: strings.es.progress.showMap }).click();
   const key = check.locator('.bus-check-mapkey');
   await expect(key).toContainText('Visto aquí por última vez');
   const items = await key.locator('.bus-check-keyitem').evaluateAll(els => els.map(el => {

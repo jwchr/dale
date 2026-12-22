@@ -262,3 +262,22 @@
 
 /* A link sitting straight on the night photo needs a light panel to stay readable. */
 :root[data-look='household'] .backup-link { display: inline-block; padding: 8px 14px; border-radius: 12px; background: #f3f7fd; }
+
+/* Each bus in the departure list sits on its own band, and the bands alternate, so one bus's
+   board, gate, source and status lines read as one block (Jeff, Dec 22, 2026). The band is drawn
+   behind the row, so the row keeps its width and its layout. */
+:root[data-look='household'] .dep-boards { gap: 20px; padding-block: 7px; }
+:root[data-look='household'] .dep-boards > li { position: relative; isolation: isolate; }
+:root[data-look='household'] .dep-boards > li::before { content: ''; position: absolute; inset: -8px -7px; z-index: -1; border-radius: 14px; background: #fff; border: 1px solid #c9d8ee; }
+:root[data-look='household'] .dep-boards > li:nth-child(even)::before { background: #cfe0f7; border-color: #a9c1e3; }
+
+/* Just left: a red card with only the bus, its time and the Chase button; the "all buses that left" link sits
+   under it on the normal panel. Get me home is a big red button (Jeff, Dec 22, 2026). */
+:root[data-look='household'] .just-left-card { margin-block: 14px 0; background: #c8102e; color: #fff; }
+:root[data-look='household'] .just-left-card .just-left-line { font-size: 1.1rem; }
+:root[data-look='household'] .just-left-chase { background: #fff; color: #7a0014; font-size: 1.1rem; padding: .6rem 1.3rem; }
+:root[data-look='household'] .just-left-card .just-left:focus-visible, :root[data-look='household'] .just-left-chase:focus-visible { box-shadow: 0 0 0 6px #5c000f; }
+:root[data-look='household'] .just-left-all { margin-block-start: 6px; border-block-start: 0; }
+:root[data-look='household'] .dash-rescue, :root[data-look='household'] .dash-rescue .dash-icon { color: #fff; font-weight: 800; }
+:root[data-look='household'] .dash-rescue { margin-block-start: 12px; padding: 16px 14px; border: 0; border-radius: 14px; background: #c8102e; font-size: 1.15rem; box-shadow: 0 2px 6px rgba(92, 0, 15, 0.35); }
+@media (prefers-reduced-motion: no-preference) { .connection-map .cm-bus { transition: transform 1s linear; } }

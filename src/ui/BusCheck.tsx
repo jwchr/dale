@@ -153,8 +153,6 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
   const bus = alive && !otherBus && item?.gps ? { lat: item.gps.lat, lon: item.gps.lon }
     : lastSpot ? { lat: lastSpot.lat, lon: lastSpot.lon, stale: true } : undefined;
 
-  const [showMap, setShowMap] = useState(false);
-  const mapId = useId();
   return (
     <section className="bus-check" aria-labelledby="bus-check-heading">
       <h2 id="bus-check-heading" className="sr-only">{s.heading}</h2>
@@ -187,14 +185,10 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
           {/* Jeff, Dec 4: unlock from the bus he is looking at. Two taps (unlock, then lock), so the lock never switches silently. */}
           {lock.onUnlockOther && <button type="button" className="wide" onClick={lock.onUnlockOther}><ButtonLabel translate={other => other.busLock.unlockOther}>{t.busLock.unlockOther}</ButtonLabel></button>}</div>
         : <button className="primary wide bus-check-lock" onClick={lock.onLock}><ButtonLabel translate={other => other.lockBus}>{t.lockBus}</ButtonLabel></button>)}
+      {/* Jeff, Dec 19, 2026: the map is always up, with no Show the map button. */}
       {!locked && mapStops.length >= 2 && <div className="bus-check-map">
-        <button type="button" className="ghost" aria-expanded={showMap} aria-controls={mapId} onClick={() => setShowMap(open => !open)}>
-          {showMap ? t.progress.hideMap : t.progress.showMap}
-        </button>
-        <div id={mapId} hidden={!showMap}>{showMap && <>
             <StreetMap simple text={t.maps} key={dep.tripInstanceId} stops={mapStops} bus={bus} dark={!!mapIsDark()} label={t.live.mapLabel} loadingText={t.progress.mapLoading} failedText={s.mapFailed} />
             <p className="bus-check-note bus-check-mapkey">{bus && <span className="bus-check-keyitem"><span className={`bus-check-key bus${lastSpot && !alive ? ' stale' : ''}`} aria-hidden="true" /> {alive ? s.mapYourBus : s.mapLastSeen}</span>}<span className="bus-check-keyitem"><span className="bus-check-key stop" aria-hidden="true" /> {s.mapYourStop}</span></p>
-        </>}</div>
       </div>}
       {!locked && <History ds={ds} dep={dep} toStopId={toStopId} place={place} api={api} s={s} />}
     </section>

@@ -83,11 +83,11 @@ test('every tab opens its screen, in English and Spanish', async ({ page }) => {
   await tab('PABT gates').click();
   await expect(page.getByRole('heading', { name: 'Port Authority departures', level: 1 })).toBeVisible();
   await expect(page.locator('.pabt-guide > summary')).toHaveText('First time at Port Authority?');
-  await tab('Household').click();
+  await tab('Settings').click();
   await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible();
   await page.getByRole('button', { name: 'Español', exact: true }).click();
   const tabEs = (name: string) => page.getByRole('navigation', { name: 'Principal' }).getByRole('button', { name, exact: true });
-  await expect(tabEs('Hogar')).toHaveAttribute('aria-current', 'page');
+  await expect(tabEs('Ajustes')).toHaveAttribute('aria-current', 'page');
   await tabEs('Inicio').click();
   await expect(page.getByRole('heading', { name: 'Próximas llegadas' })).toBeVisible();
   await tabEs('Horarios').click();
@@ -103,7 +103,7 @@ test('home actions and the Household walkthrough remain available', async ({ pag
   await setup(page, 'failed');
   const card = page.getByRole('article').first();
   for (const name of ['Leave by', 'Other buses there', 'See bus stop sign']) await expect(card.getByRole('button', { name: new RegExp(name) })).toBeVisible();
-  await page.getByRole('navigation').getByRole('button', { name: 'Household', exact: true }).click();
+  await page.getByRole('navigation').getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('button', { name: 'First time riding? How it works', exact: true }).click();
   await expect(page.locator('.guide h1')).toHaveText('Your first ride');
   await page.getByRole('navigation').getByRole('button', { name: 'Dashboard', exact: true }).click();

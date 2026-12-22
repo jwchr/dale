@@ -151,7 +151,7 @@ test('remembered helper also works on the schedule-error controls', async ({ pag
 test('blocked preference storage keeps the helper usable for this page only', async ({ page }) => {
   await page.addInitScript(() => { Storage.prototype.getItem = () => { throw Error('Synthetic refusal'); }; Storage.prototype.setItem = () => { throw Error('Synthetic refusal'); }; });
   await page.goto('/?printed=1&now=2026-11-04T07:50');
-  await page.getByRole('button', { name: 'Household', exact: true }).click();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('button', { name: strings.en.bilingualButtons.on, exact: true }).click();
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(page.getByRole('button', { name: `${strings.en.findStop} ${strings.es.findStop}`, exact: true })).toBeVisible();

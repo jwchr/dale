@@ -19,13 +19,13 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme });
       await page.goto('/?printed=1&now=2026-11-04T17:10');
       if (lang === 'es') {
-        await page.getByRole('button', { name: 'Household', exact: true }).click();
+        await page.getByRole('button', { name: 'Settings', exact: true }).click();
         await page.getByRole('button', { name: 'Español' }).click();
         await page.getByRole('button', { name: 'Atrás' }).click();
       }
       const t = lang === 'es'
-        ? { find: /Buscar parada/i, save: /Guardar/, reverse: /Invertir/, allDay: /todo el día/i, settings: 'Hogar', back: 'Atrás', guide: '¿Primera vez? Cómo funciona' }
-        : { find: /Find a stop/i, save: 'Save trip', reverse: /Reverse/, allDay: /All day|full-day/, settings: 'Household', back: 'Back', guide: 'First time riding? How it works' };
+        ? { find: /Buscar parada/i, save: /Guardar/, reverse: /Invertir/, allDay: /todo el día/i, settings: 'Ajustes', back: 'Atrás', guide: '¿Primera vez? Cómo funciona' }
+        : { find: /Find a stop/i, save: 'Save trip', reverse: /Reverse/, allDay: /All day|full-day/, settings: 'Settings', back: 'Back', guide: 'First time riding? How it works' };
       await audit(page, 'home (empty)');
       await page.getByRole('button', { name: t.find }).first().click();
       await page.getByRole('searchbox').fill('irvington');
@@ -96,7 +96,7 @@ for (const [skin, colorScheme] of [['household', 'light'], ['household', 'dark']
     await page.getByRole('button', { name: 'Back', exact: true }).click();
     await page.getByRole('button', { name: /All day|full-day/ }).click();
     await audit(page, `${skin} timetable`);
-    await page.getByRole('button', { name: 'Household', exact: true }).click();
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await audit(page, `${skin} settings`);
   });
 }

@@ -179,14 +179,14 @@ it('announces the prediction and GPS state once while the visible GPS age keeps 
   }
 });
 
-it('renders a bilingual map toggle in the closed state before mounting the map', () => {
+it('shows the map straight away, with no Show the map button', () => {
   const dep = departuresOn(liveDataset, { stopId: '2', date: '20261104' }).find(d => d.tripId === 'T1')!;
   for (const lang of ['en', 'es'] as const) {
     const t = strings[lang];
     const html = renderToStaticMarkup(createElement(BusCheck, { ds: liveDataset, dep, toStopId: '3', lang, t, now: NOW, api: undefined,
       routeBadge: null, place: 'Destination', stopName: 'Boarding Stop' }));
-    expect(html).toMatch(/aria-expanded="false" aria-controls=/);
-    expect(html).toContain(t.progress.showMap);
-    expect(html).not.toContain('class="map-views"');
+    expect(html).toContain('class="bus-check-map"');
+    expect(html).not.toContain(t.progress.showMap);
+    expect(html).not.toContain('aria-expanded');
   }
 });

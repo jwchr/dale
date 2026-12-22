@@ -13,6 +13,7 @@ export const DEFAULT_SKIN: Skin = 'household';
 export const HOUSEHOLD_LOOK: readonly Skin[] = ['household', 'nyc', 'parkway', 'turnpike'];
 /** Street maps follow the page: dark under the night styles, light under Household and light Clean. */
 export function mapIsDark(): boolean {
+  if (typeof document === 'undefined') return false;
   const { skin, theme } = document.documentElement.dataset;
   if (skin === 'household') return false;
   return skin !== 'clean' || theme === 'dark' || (theme !== 'light' && !!matchMedia?.('(prefers-color-scheme: dark)').matches);
