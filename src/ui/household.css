@@ -276,6 +276,9 @@
 :root[data-look='household'] .just-left-card { margin-block: 14px 0; background: #c8102e; color: #fff; }
 :root[data-look='household'] .just-left-card .just-left-line { font-size: 1.1rem; }
 :root[data-look='household'] .just-left-chase { background: #fff; color: #7a0014; font-size: 1.1rem; padding: .6rem 1.3rem; }
+/* Sized so "Just left 165 · 4:00 PM" and Chase that bus share one line on a phone (Jeff, Dec 22, 2026); when they can't fit, the button drops below. */
+:root[data-look='household'] .just-left-card:has(.just-left-chase) .just-left-line { font-size: .9rem; }
+:root[data-look='household'] .just-left-card .just-left-chase { font-size: .88rem; padding-inline: .6rem; }
 :root[data-look='household'] .just-left-card .just-left:focus-visible, :root[data-look='household'] .just-left-chase:focus-visible { box-shadow: 0 0 0 6px #5c000f; }
 :root[data-look='household'] .just-left-all { margin-block-start: 6px; border-block-start: 0; }
 :root[data-look='household'] .dash-rescue, :root[data-look='household'] .dash-rescue .dash-icon { color: #fff; font-weight: 800; }
