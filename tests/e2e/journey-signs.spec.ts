@@ -187,7 +187,7 @@ for (const skin of ['household']) {
     await trigger.tap();
     await expect(trigger).toHaveAttribute('aria-expanded', 'false');
     await expect(page.locator('.stop-sign')).toBeHidden();
-    if (skin === 'clean') expect((await new AxeBuilder({ page }).include('.commute-header').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations).toEqual([]);
+    expect((await new AxeBuilder({ page }).include('.commute-header').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations).toEqual([]);
     await reverse.focus();
     await page.keyboard.press('Enter');
     await expect(left.locator('.highway-name')).toHaveText(t.commuteNewYork);

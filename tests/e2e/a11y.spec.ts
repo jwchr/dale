@@ -96,6 +96,7 @@ for (const [skin, colorScheme] of [['household', 'light'], ['household', 'dark']
     await page.getByRole('button', { name: 'Back', exact: true }).click();
     await page.getByRole('button', { name: /All day|full-day/ }).click();
     await audit(page, `${skin} timetable`);
+    await page.getByRole('button', { name: 'Household', exact: true }).click();
     await audit(page, `${skin} settings`);
   });
 }
