@@ -139,7 +139,8 @@ export default function RouteMap({ stops, bus, you, dark, label, failedText, tex
     m.addControl(new NavigationControl({ showCompass: tilted, visualizePitch: tilted }), 'top-right');
     const noteTilt = () => { container.dataset.pitch = String(Math.round(m.getPitch())); };
     m.on('moveend', noteTilt); noteTilt();
-    const userMoved = () => { following.current = false; framedBus.current = true; setView('manual'); };
+    let touched = false; // the rider moved the map: never reframe over their gesture, even one made before the style loaded
+    const userMoved = () => { touched = true; following.current = false; framedBus.current = true; setView('manual'); };
     m.on('dragstart', userMoved);
     m.on('zoomstart', e => { if (e.originalEvent) userMoved(); });
     m.on('rotatestart', e => { if (e.originalEvent) userMoved(); });
@@ -147,7 +148,7 @@ export default function RouteMap({ stops, bus, you, dark, label, failedText, tex
     m.on('style.load', () => {
       styleLoaded = true;
       if (following.current && latest.current.bus) { followBus(m, latest.current.bus, latest.current.stops, Math.max(13.5, m.getZoom())); setView('bus'); }
-      if (simple && tilted && !start && bus && mine) keepInView(m, [bus, mine]);
+      if (simple && tilted && !start && bus && mine && !touched) keepInView(m, [bus, mine]);
       if (simple) frameBusAndStop(m);
       m.addSource('route', { type: 'geojson', data: routeData(latest.current.stops) });
       m.addSource('stops', { type: 'geojson', data: stopData(latest.current.stops) });
