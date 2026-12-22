@@ -6,7 +6,6 @@ import { useHomePhoto } from './HomePhoto';
 // official shields, logos or sign designs of the NJ Turnpike Authority, the Garden State Parkway,
 // the MTA, NJ Transit or the Port Authority (the NYC style avoids the MTA's sign system on purpose). Decorative, so hidden from assistive technology.
 // Household (#101) is the default for new installs; a saved choice is kept as it is.
-import { Searchlights } from './Searchlights';
 export type Skin = 'household' | 'garden' | 'turnpike' | 'parkway' | 'nyc' | 'clean';
 export const SKINS: readonly Skin[] = ['household', 'garden', 'turnpike', 'parkway', 'nyc', 'clean'];
 export const DEFAULT_SKIN: Skin = 'household';
@@ -50,7 +49,6 @@ export function SkinBackdrop({ skin }: { skin: Skin }) {
   return (
     <div className="skin-backdrop" aria-hidden="true" data-skin={skin} ref={box}>
       {ready && <div className="photo-backdrop" data-photo={photo} style={household ? undefined : { backgroundImage: `url("${url}")` }} />}
-      {ready && household && <Searchlights />}
       {!ready && skin !== 'clean' && <svg viewBox="0 0 400 800" preserveAspectRatio="xMidYMax slice" width="100%" height="100%" focusable="false">
         {skin === 'turnpike' && <Turnpike />}
         {(skin === 'parkway' || skin === 'garden') && <Parkway />}
