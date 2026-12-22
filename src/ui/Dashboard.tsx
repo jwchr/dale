@@ -1,7 +1,7 @@
 // Home dashboard pieces and the bottom tab bar (#101 part 2). Layout: docs/design/mockups/04-dashboard.jpg.
 // Original artwork only, drawn as inline SVG: no NJ Transit or Port Authority marks. The New Jersey outline
 // is hand-drawn from the state's real border points (simplified); the route map is schematic, not to scale.
-import { Fragment, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { Strings } from './i18n';
 
 const stroke = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.75, strokeLinecap: 'round', strokeLinejoin: 'round' } as const;
@@ -58,12 +58,24 @@ export function DirectionPanel({ t, choices, fromLabel, onFrom, onLocation }: {
   </div>;
 }
 
-/** LIVE only when a shown row has a fresh NJ Transit prediction; otherwise the same pill says Scheduled.
- * A polite status region, so a switch between the two is announced without reading out the whole board. */
-export function StatusPill({ t, live }: { t: Strings; live: boolean }) {
-  return <p className="status-pill" data-live={live} role="status">
-    <span className="status-dot" aria-hidden="true" /><span className="status-word">{live ? t.dash.live : t.dash.scheduled}</span>
-    <span className="sr-only">. {live ? t.dash.liveNote : t.dash.scheduledNote}</span>
+/** LIVE when a shown row has a fresh NJ Transit prediction. Otherwise the pill counts the time since Dale last heard
+ * from NJ Transit (D113: no "Scheduled" label), or is left out when it never has. Only LIVE is a status region, so a
+ * screen reader is not read a counter every second. */
+export function StatusPill({ t, live, updatedS }: { t: Strings; live: boolean; updatedS?: number }) {
+  // The app clock ticks every 10 seconds; the counter fills in the seconds between, and only under a minute.
+  const [since, setSince] = useState({ base: updatedS, extra: 0 });
+  const extra = since.base === updatedS ? since.extra : 0;
+  const counting = !live && updatedS !== undefined && updatedS + extra < 60;
+  useEffect(() => {
+    if (!counting) return;
+    const started = performance.now();
+    const timer = setInterval(() => setSince({ base: updatedS, extra: Math.floor((performance.now() - started) / 1000) }), 1000);
+    return () => clearInterval(timer);
+  }, [counting, updatedS]);
+  if (!live && updatedS === undefined) return null;
+  return <p className="status-pill" data-live={live} role={live ? 'status' : undefined}>
+    <span className="status-dot" aria-hidden="true" /><span className="status-word">{live ? t.dash.live : t.dash.lastUpdate(updatedS! + extra)}</span>
+    {live && <span className="sr-only">. {t.dash.liveNote}</span>}
   </p>;
 }
 

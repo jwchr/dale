@@ -104,14 +104,14 @@ test('an officially delayed bus remains upcoming after its scheduled time, with 
   await expect(page.locator('.deps li').first()).toHaveAttribute('data-trip-instance', 'T1@20261104');
 });
 
-for (const mode of ['stale', 'failed'] as const) test(`${mode} feed returns the ordinary list to the schedule with the specific reason`, async ({ page }) => {
+for (const mode of ['stale', 'failed'] as const) test(`${mode} feed returns the ordinary list to the schedule with no note under the time (D113)`, async ({ page }) => {
   const state = await setup(page);
   await expect(current(page).locator('.ontime')).toBeVisible();
   state.mode = mode; state.now += 31_000;
   await page.clock.fastForward(31_000);
   await expect(current(page).locator('.ontime')).toHaveCount(0);
   await expect(current(page).locator('.dep-time')).toContainText('7:20 AM');
-  await expect(current(page).locator('.dep-evidence')).toContainText(mode === 'stale' ? 'too old' : 'unavailable');
+  await expect(current(page).locator('.dep-evidence')).toHaveCount(0);
 });
 
 for (const [mode, text] of [
@@ -120,12 +120,13 @@ for (const [mode, text] of [
   ['destination-skipped', 'skip your destination stop'],
   ['gps-only', 'NJ Transit has no live estimate for this stop yet'],
   ['date-unknown', 'NJ Transit omitted the trip date'],
-  ['wrong-query', 'Live arrival feed unavailable'],
+  ['wrong-query', ''],
 ] as const) test(`normal home explains ${mode} without inventing a live arrival`, async ({ page }) => {
   const state = await setup(page); state.mode = mode;
   await page.clock.fastForward(31_000);
   await expect(current(page).locator('.ontime')).toHaveCount(0);
-  await expect(current(page).locator('.dep-evidence')).toContainText(text);
+  if (text) await expect(current(page).locator('.dep-evidence')).toContainText(text);
+  else await expect(current(page).locator('.dep-evidence')).toHaveCount(0);
   expect(state.trackerCalls).toBe(0);
 });
 

@@ -967,7 +967,7 @@ function Home({ ctx, favorites, count, setFavorites, reversedIds, toggleReversed
     );
   }
   // Keyed by favorite, so a half-typed rename never carries over to a different trip after a reorder.
-  const card = (f: Favorite, i: number, dash?: DashboardParts) => <FavoriteCard key={f.id} ctx={ctx} fav={f} count={count} model={models[i]!.set} liveEnabled={!!live} evidence={evidence} distance={d => distanceFor(requestFor(ds, d, models[i]!.leg!.toStopId))} editing={editing} rev={reversedIds.has(f.id)} onReverse={() => toggleReversed(f.id)} first={i === 0} last={i === favorites.length - 1}
+  const card = (f: Favorite, i: number, dash?: DashboardParts) => <FavoriteCard key={f.id} ctx={ctx} fav={f} count={count} model={models[i]!.set} liveEnabled={!!live} updatedAt={live?.batch?.receivedAt} evidence={evidence} distance={d => distanceFor(requestFor(ds, d, models[i]!.leg!.toStopId))} editing={editing} rev={reversedIds.has(f.id)} onReverse={() => toggleReversed(f.id)} first={i === 0} last={i === favorites.length - 1}
     onMove={(dlt) => setFavorites((l) => moveFavorite(l, f.id, dlt))}
     onRemove={() => setFavorites((l) => removeFavorite(l, f.id))}
     onRename={(name) => setFavorites((l) => renameFavorite(l, f.id, name))}
@@ -1055,8 +1055,8 @@ function boardDestination(ds: Dataset, d: Departure, t: Strings): { main: string
 const nyNowLabel = (terminal: string | undefined, t: Strings, located: boolean) =>
   NY_NOW && located && isNyTerminal(terminal) ? t.nyNow.entry : terminal ? t.rescue.otherWays : t.rescue.title;
 
-function FavoriteCard({ ctx, fav, count, model, liveEnabled, evidence, distance, editing, rev, onReverse, first, last, onMove, onRemove, onRename, onLeavePlan, onAllDay, onDeparture, onRescue, onChoose, dash }: {
-  ctx: Ctx; fav: Favorite; count: number; model: UpcomingSet; distance: (d: Departure) => ReportedRouteDistance | undefined; liveEnabled: boolean; evidence: (d: Departure, toStopId: string) => DepartureEvidence | undefined; editing: boolean; rev: boolean; onReverse: () => void; first: boolean; last: boolean;
+function FavoriteCard({ ctx, fav, count, model, liveEnabled, updatedAt, evidence, distance, editing, rev, onReverse, first, last, onMove, onRemove, onRename, onLeavePlan, onAllDay, onDeparture, onRescue, onChoose, dash }: {
+  ctx: Ctx; fav: Favorite; count: number; model: UpcomingSet; distance: (d: Departure) => ReportedRouteDistance | undefined; liveEnabled: boolean; updatedAt?: number; evidence: (d: Departure, toStopId: string) => DepartureEvidence | undefined; editing: boolean; rev: boolean; onReverse: () => void; first: boolean; last: boolean;
   onMove: (d: -1 | 1) => void; onRemove: () => void; onRename: (s: string) => void; onLeavePlan: (p: LeavePlan | undefined) => void;
   onAllDay: (leg: Leg, title: string) => void; onDeparture: (d: Departure, leg: Leg) => void;
   onRescue: (leg: Leg, label: 'home' | 'other', usualRouteId?: string) => void;
@@ -1269,7 +1269,7 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, evidence, distance,
           <section className="dash-panel dash-arrivals" aria-labelledby={`${evidencePrefix}-arrivals`}>
             <div className="dash-section-head">
               <div><p className="dash-eyebrow">{d.atYourStop}</p><h2 className="dash-title" id={`${evidencePrefix}-arrivals`}>{from?.terminal ? d.nextDepartures : d.nextArrivals}</h2></div>
-              <StatusPill t={t} live={anyLive} />
+              <StatusPill t={t} live={anyLive} updatedS={updatedAt === undefined || updatedAt > now ? undefined : Math.floor((now - updatedAt) / 1000)} />
             </div>
             {anyLive && <p className="dash-arrival-source small muted">
               {d.liveUpdated(Math.max(0, Math.floor((now - oldestPrediction) / 1000)))}
@@ -1462,6 +1462,7 @@ function EvidenceLine({ t, now, observedAt, live, reason, gateUnknown, id, quiet
     {why && <span className="dep-reason">{gateUnknown && ' · '}{why}</span>}
   </p>;
   const lead = gateUnknown ? <><span className="dep-gate" data-status="unknown">{t.gateUnknown}</span> · </> : null;
+  if (source === undefined && why === undefined && !lead) return null;
   return <p id={id} className="dep-evidence">
     {source !== undefined && <span className="dep-source">{lead}{source}</span>}
     {why !== undefined && <span className="dep-reason">{source === undefined && lead}{why}</span>}
@@ -1469,13 +1470,14 @@ function EvidenceLine({ t, now, observedAt, live, reason, gateUnknown, id, quiet
   </p>;
 }
 
-function homeArrivalReason(ctx: Ctx, dep: Departure, evidence: DepartureEvidence): string {
+function homeArrivalReason(ctx: Ctx, dep: Departure, evidence: DepartureEvidence): string | undefined {
   const l = ctx.t.live.rows;
   if (evidence.kind === 'no-prediction') {
     const starts = tripStopTimes(ctx.ds, dep)[0]?.at;
     if (starts && starts > ctx.now) return l.notStarted(formatTime12(starts, ctx.tz, ctx.lang) + (localYmd(starts, ctx.tz) !== localYmd(ctx.now, ctx.tz) ? ' · ' + fmtYmd(localYmd(starts, ctx.tz), ctx.lang) : ''));
   }
-  return l.reasons[evidence.kind];
+  // D113: a plain "no live data, showing the schedule" line is left out; only a real problem gets words.
+  return evidence.kind === 'unavailable' || evidence.kind === 'stale' ? undefined : l.reasons[evidence.kind];
 }
 
 /** Leave-by countdown and arrive-by line for one direction of a saved commute (issue #54). Scheduled times only. */
@@ -1724,7 +1726,6 @@ export function DepartureGateCard({ ds, dep, postings, t, lang }: {
       {gate.status === 'usual' && <><p className="gate-big">{t.gateUsual(gate.gate, gate.door)}</p><p className="muted small">{t.gateUsualNote(gate.samples)}</p></>}
       {gate.status === 'published' && <><p className="gate-big">{t.gatePublished(gate.gate, gate.door)}</p><p className="muted small">{t.gatePublishedNote(fmtYmd(gate.effective, lang))}</p></>}
       {gate.status === 'unknown' && <p className="gate-big">{t.gateUnknown}</p>}
-      <p className="small">{t.gateConfirm}</p>
       {!ds.meta.demo && <p className="muted small" role="note">{t.gateConstruction}</p>}
       <p className="warn small" role="note">{t.ticketWarning}</p>
       <a className="link" href="https://www.njtransit.com/app" target="_blank" rel="noreferrer">{t.buyTicket} ↗</a>

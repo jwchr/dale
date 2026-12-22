@@ -440,7 +440,7 @@ test.describe('printed timetable data (route 165)', () => {
     await expect(page.locator('.sign-label')).toHaveText('Route and destination');
     await expect(page.locator('.gate-card')).toContainText(/Gate (212|311|312|310)/);
     await expect(page.locator('.gate-card')).toContainText("NJ Transit's printed timetable lists this gate");
-    await expect(page.locator('.gate-card')).toContainText('Always confirm on the terminal departure screens');
+    await expect(page.locator('.gate-card')).not.toContainText('Always confirm on the terminal departure screens');
     await expect(page.locator('.gate-card')).toContainText('construction at Port Authority may change gate assignments');
     await expect(page.locator('.stop-list li[data-role="alight"]')).toContainText('Westwood - Broadway at Irvington St. (to Westwood)');
     // Printed cash fare: Port Authority to Westwood crosses four zone lines.
