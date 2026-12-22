@@ -155,7 +155,7 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
 
   function serialize() {
     // Each bus's last place is saved too: Cloudflare drops an idle object from memory after about 10 seconds, so
-    // every wake restores from here, and miles need the place from the answer before (private, never in `public`).
+    // every wake restores from here, and miles need the place from the answer before (a top-level `fixes` list in this private checkpoint, never inside `public`).
     return JSON.stringify({ public: snapshot(sourceAt ?? now), pending, fixes: [...fixes].map(([id, f]) => [id, f.lat, f.lon, f.at]),
       private: byKey(STATS_REGIONS, key => {
         const r = regions[key];

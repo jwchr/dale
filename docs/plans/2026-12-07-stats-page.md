@@ -124,7 +124,7 @@ says "Not available yet", never a guess. English and Spanish, 12-hour times, Eas
 - Changed Dec 22, 2026: Cloudflare drops an idle Durable Object from memory after about 10 seconds (hibernation), so
   the Worker starts from the saved copy at nearly every 30-second wake. The copy is therefore saved after every counted
   answer (it had been every 5 minutes, which lost most of Dec 21 and 22), and it now also holds each bus's last fix
-  (place and time), in the private part only, so miles carry across. The same private storage already holds the raw
+  (place and time), as a top-level `fixes` list in the saved checkpoint, never inside its `public` part, so miles carry across. The same private storage already holds the raw
   positions (D84). The rest of this bullet describes a copy saved before that change, which has no fixes.
 - Miles across a restart: the last fix of each bus is kept only in memory, never saved, so no locations are stored.
   After a restart the first fix of each bus starts a new segment, so the miles between the last answer before the
