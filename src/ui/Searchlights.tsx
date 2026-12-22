@@ -25,16 +25,21 @@ export function Searchlights() {
       const angle = light.center + Math.sin(seconds * 2 * Math.PI / light.periods + light.phase) * light.swing;
       const length = height * 1.18, endX = x + Math.sin(angle) * length, endY = y - Math.cos(angle) * length;
       const nx = Math.cos(angle), ny = Math.sin(angle), base = height * .0015, spread = length * light.width;
-      for (let i = 0; i < 13; i++) {
-        const factor = 1 - i * .053, a = light.brightness * (i < 5 ? .045 : .056);
+      // Two gradients per beam (the first five slices are a little fainter), shared by all 13 slices.
+      const makeGrad = (a: number) => {
         const grad = ctx!.createLinearGradient(x, y, endX, endY);
         grad.addColorStop(0, `rgba(229,235,255,${a * .85})`); grad.addColorStop(.16, `rgba(213,226,255,${a})`);
         grad.addColorStop(.48, `rgba(198,219,255,${a * .71})`); grad.addColorStop(.82, `rgba(193,212,255,${a * .18})`);
         grad.addColorStop(1, 'rgba(185,209,255,0)');
+        return grad;
+      };
+      const faint = makeGrad(light.brightness * .045), strong = makeGrad(light.brightness * .056);
+      for (let i = 0; i < 13; i++) {
+        const factor = 1 - i * .053;
         ctx!.beginPath();
         ctx!.moveTo(x - nx * base, y - ny * base); ctx!.lineTo(endX - nx * spread * factor, endY - ny * spread * factor);
         ctx!.lineTo(endX + nx * spread * factor, endY + ny * spread * factor); ctx!.lineTo(x + nx * base, y + ny * base);
-        ctx!.closePath(); ctx!.fillStyle = grad; ctx!.fill();
+        ctx!.closePath(); ctx!.fillStyle = i < 5 ? faint : strong; ctx!.fill();
       }
     }
     function draw(seconds: number) {
