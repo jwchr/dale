@@ -1,5 +1,8 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { useOpenTrip } from './trip-open';
+
+useOpenTrip();
 
 // Automated accessibility check (axe-core, WCAG 2.1 A and AA rules) on each screen, light and dark, English and Spanish.
 // It cannot judge everything (reading order, plain language); it catches contrast, names, roles and labels.

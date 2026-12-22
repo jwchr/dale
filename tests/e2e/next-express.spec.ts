@@ -2,6 +2,9 @@ import AxeBuilder from '@axe-core/playwright';
 import { test, expect } from '@playwright/test';
 import { strings } from '../../src/ui/i18n';
 import { expressDataset } from '../helpers/express';
+import { useOpenTrip } from './trip-open';
+
+useOpenTrip();
 // Keep this intercepted synthetic schedule independent of the production service-worker cache.
 test.use({ serviceWorkers: 'block' });
 for (const lang of ['en', 'es'] as const) test(`compact next165T cue preserves the three local rows, ${lang}`, async ({ page }) => {

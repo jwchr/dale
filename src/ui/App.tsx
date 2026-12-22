@@ -1076,6 +1076,15 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, evidence, distance,
   const plan = fav.leave?.[rev ? 'back' : 'out'];
   const express = leg ? nextExpress(ds, { stopId: leg.fromStopId, toStopId: leg.toStopId, routeIds: leg.routeIds }, deps, now, plan?.walkMin) : undefined;
   const [planning, setPlanning] = useState(false);
+  // Your trip repeats what the top of the Dashboard already says, so it stays folded to one link until asked for
+  // (Jeff, Dec 22, 2026). A set Leave-by plan keeps it open, since that advice is not shown anywhere else.
+  const [tripOpen, setTripOpen] = useState(false);
+  // Keyboard focus follows the fold: opening lands on Close, closing lands back on the link.
+  const tripToggled = useRef(false);
+  // A Leave-by plan or an open form keeps the block open, and it stays open after the plan is removed, so the
+  // keyboard never loses its place; Close shows only when Close can actually fold it.
+  useEffect(() => { if (plan || planning || editing) setTripOpen(true); }, [plan, planning, editing]);
+  const tripShown = !dash || tripOpen || editing || planning || !!plan;
   // After the form closes, focus returns to the control that opened it.
   const planButton = useRef<HTMLButtonElement>(null);
   const closedForm = useRef(false);
@@ -1110,7 +1119,7 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, evidence, distance,
   // A saved return pair is kept even when the feed drops one of its stops; say so instead of "no more today".
   const legGone = !!leg && (!ds.stops.some((s) => s.id === leg.fromStopId) || !ds.stops.some((s) => s.id === leg.toStopId));
   // The signs unmount while editing; re-fit the new ones after Done.
-  useFitWords(places, `${origin.name}|${destination ? destination.name : ''}`, !editing && !missing);
+  useFitWords(places, `${origin.name}|${destination ? destination.name : ''}`, !editing && !missing && tripShown);
   if (missing && !editing) {
     return (
       <article className="card fav fav-missing" data-favorite-id={fav.id} aria-label={t.savedCommute}>
@@ -1277,15 +1286,18 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, evidence, distance,
           </section>
           {leg && next && <HomeConnection ds={ds} t={t} lang={ctx.lang} now={now} dep={next.d} toStopId={leg.toStopId} gps={dash.gps(next.d, leg.toStopId)} onDetails={() => onDeparture(next.d, leg)} />}
         </>}
-        <section className="dash-panel dash-trip" aria-label={d.yourTrip}>
-          <div className="dash-section-head"><p className="dash-eyebrow">{d.yourTrip}</p>{editToggle}</div>
+        {!tripShown
+          ? <button type="button" className="dash-panel dash-trip-open" aria-expanded={false} autoFocus={tripToggled.current} onClick={() => { tripToggled.current = true; setTripOpen(true); }}><span>{d.editTrip}</span><ArrowRight /></button>
+          : <section className="dash-panel dash-trip" aria-label={d.yourTrip}>
+          <div className="dash-section-head"><p className="dash-eyebrow">{d.yourTrip}</p>
+            <span className="dash-trip-actions">{editToggle}{tripOpen && !editing && !planning && !plan && <button className="ghost" aria-expanded autoFocus={tripToggled.current} onClick={() => { tripToggled.current = true; setTripOpen(false); }}>{d.closeTrip}</button>}</span></div>
           {header}
           {editing ? editActions : <>
             {planBlock}
             {extras}
             {leg && deps.length > 0 && <p className="muted small tap-hint">{t.tapHint}</p>}
           </>}
-        </section>
+        </section>}
       </article>
     );
   }

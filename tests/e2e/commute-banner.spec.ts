@@ -1,5 +1,8 @@
 import { expect, test } from '@playwright/test';
 import { liveDataset, NOW } from '../helpers/liveBus';
+import { useOpenTrip } from './trip-open';
+
+useOpenTrip();
 
 const API = 'https://dale-live.test.workers.dev';
 

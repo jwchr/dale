@@ -3,6 +3,9 @@ import AxeBuilder from '@axe-core/playwright';
 import { liveDataset, NOW } from '../helpers/liveBus';
 import { strings } from '../../src/ui/i18n';
 import type { Skin } from '../../src/ui/SkinBackdrop';
+import { useOpenTrip } from './trip-open';
+
+useOpenTrip();
 
 test.use({ serviceWorkers: 'block' });
 const API = 'https://dale-live.test.workers.dev';

@@ -7,6 +7,9 @@ import type { Dataset } from '../../src/domain/types';
 import { parseDataset } from '../../src/domain/dataset';
 import type { Favorite } from '../../src/domain/favorites';
 import { stopNameCase } from '../../src/domain/stopNameCase';
+import { useOpenTrip } from './trip-open';
+
+useOpenTrip();
 const sha256 = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex');
 
 const API = 'https://dale-live.test.workers.dev';

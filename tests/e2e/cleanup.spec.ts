@@ -7,6 +7,9 @@ import { strings, type Lang } from '../../src/ui/i18n';
 import { dataStrings } from '../../src/ui/dataStrings';
 import { expressDataset } from '../helpers/express';
 import { liveDataset } from '../helpers/liveBus';
+import { useOpenTrip } from './trip-open';
+
+useOpenTrip();
 
 // The Playwright config supplies Pixel 7 touch and UA. Use the requested 390 CSS-pixel width.
 test.use({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce', serviceWorkers: 'block' });
