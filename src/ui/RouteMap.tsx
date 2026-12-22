@@ -9,12 +9,13 @@ import { leadPadding } from './leadPadding';
 // ODbL), the fonts (Noto, OFL) and icons (MIT); no tile company sees what the rider looks at.
 // Loaded on demand (it is large), and only where stops have coordinates.
 import { layers, namedFlavor } from '@protomaps/basemaps';
-import { Map as MapLibreMap, NavigationControl, type GeoJSONSource } from 'maplibre-gl';
+import { Map as MapLibreMap, NavigationControl, type GeoJSONSource, type LayerSpecification } from 'maplibre-gl';
 // The map draws in a background worker; Vite builds it as its own module file next to the app.
 import type { Feature, FeatureCollection } from 'geojson';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { useEffect, useRef, useState } from 'react';
 import { glideAt, glideTime } from '../domain/busGlide';
+import { TILT_MAX_PITCH, TILT_PITCH, TILT_ZOOM, onMap, tiltStart, tripBearing } from '../domain/mapTilt';
 
 /** The map file: its name carries the OpenStreetMap build date, so a new build is a new file. */
 export const MAP_FILE = 'map/nj-nyc-20261104.pmtiles';
@@ -29,7 +30,9 @@ export interface RouteMapProps { stops: MapStop[]; /** stale: GPS went quiet; dr
 
 /** Following the bus (owner, #155): the dot sits off-centre, away from where the route goes next, so more of the
  *  route ahead stays on screen. Screen padding only; the bus position itself is drawn exactly where it was reported. */
-function followBus(m: MapLibreMap, bus: { lat: number; lon: number }, stops: MapStop[], zoom: number) {
+function followBus(m: MapLibreMap, bus: { lat: number; lon: number }, stops: MapStop[], zoom: number, tilt?: { pitch: number; bearing: number }) {
+  // Turn the camera first, so the lead below is measured on the view the rider will see.
+  if (tilt) m.jumpTo(tilt);
   const target = stops.filter(s => s.state !== 'passed').slice(0, 4).at(-1);
   const { clientWidth: w, clientHeight: h } = m.getContainer();
   const padding = target ? leadPadding(m.project([bus.lon, bus.lat]), m.project([target.lon, target.lat]), w, h) : leadPadding({ x: 0, y: 0 }, { x: 0, y: 0 }, w, h);
@@ -39,7 +42,9 @@ function followBus(m: MapLibreMap, bus: { lat: number; lon: number }, stops: Map
 export default function RouteMap({ stops, bus, you, dark, label, failedText, text, presentation = 'street', simple = false }: RouteMapProps) {
   const [failed, setFailed] = useState(false);
   useEffect(() => { if (failed) resetMapProtocol(); }, [failed]);
-  const [view, setView] = useState<'bus' | 'route' | 'manual'>(bus && !simple ? 'bus' : 'route');
+  /** The tilted view with standing buildings (D110): the street map. The plain transit map stays flat. */
+  const tilted = presentation === 'street';
+  const [view, setView] = useState<'bus' | 'route' | 'manual'>(bus && !simple ? 'bus' : tilted && !simple ? 'manual' : 'route');
   const following = useRef(!simple);
   /** Bus check: frame the bus and the rider's stop once, when GPS first arrives, unless the rider has moved the map. */
   const framedBus = useRef(!!bus);
@@ -49,7 +54,7 @@ export default function RouteMap({ stops, bus, you, dark, label, failedText, tex
   const glide = useRef(0);
   const stopGlide = () => { if (glide.current && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(glide.current); glide.current = 0; };
   useEffect(() => stopGlide, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const camera = useRef<{ center: [number, number]; zoom: number } | undefined>(undefined);
+  const camera = useRef<{ center: [number, number]; zoom: number; tilt?: { pitch: number; bearing: number } } | undefined>(undefined);
   const el = useRef<HTMLElement>(null);
   const map = useRef<MapLibreMap | undefined>(undefined);
   const latest = useRef({ stops, bus, you });
@@ -62,9 +67,16 @@ export default function RouteMap({ stops, bus, you, dark, label, failedText, tex
     const flavor = presentation === 'transit' ? 'light' : dark ? 'dark' : 'light';
     const inkDark = flavor === 'dark';
     const baseLayers = bundledLabelLayers(layers('protomaps', namedFlavor(flavor), { lang: 'en' }));
-    const contextLayers = presentation === 'street' ? baseLayers : transitContextLayers(baseLayers);
     // Bus check frames just the bus and the rider's stop; elsewhere the whole route.
     const mine = stops.find(s => s.state === 'next');
+    const flatLayers = presentation === 'street' ? baseLayers : transitContextLayers(baseLayers);
+    // Buildings stand up from the street, in blues (owner's pick), under every label.
+    const firstLabel = flatLayers.findIndex(l => l.type === 'symbol');
+    const contextLayers = !tilted ? flatLayers : [...flatLayers.slice(0, firstLabel < 0 ? flatLayers.length : firstLabel), BUILDINGS_3D, ...flatLayers.slice(firstLabel < 0 ? flatLayers.length : firstLabel)];
+    const saved = camera.current;
+    const start = saved ? { center: saved.center, zoom: saved.zoom, ...(tilted ? saved.tilt ?? { pitch: TILT_PITCH, bearing: tripBearing(stops) } : {}) }
+      // Tilted: start close on the bus, or on the rider's stop while no bus reports. Bus check frames bus and stop instead.
+      : tilted && !(simple && bus && mine) ? tiltStart(stops, bus) : undefined;
     const framed = simple && bus && mine ? [bus, mine] : stops;
     const lons = framed.map((s) => s.lon), lats = framed.map((s) => s.lat);
     const container = el.current;
@@ -88,13 +100,15 @@ export default function RouteMap({ stops, bus, you, dark, label, failedText, tex
         },
         layers: contextLayers,
       },
-      ...(camera.current ? camera.current : bus && !simple ? { center: [bus.lon, bus.lat] as [number, number], zoom: 13.5 }
-        : { bounds: [[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]] as [[number, number], [number, number]], fitBoundsOptions: { padding: 36, maxZoom: 14 } }),
+      ...(start ? start : bus && !simple ? { center: [bus.lon, bus.lat] as [number, number], zoom: 13.5 }
+        : { bounds: [[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]] as [[number, number], [number, number]], fitBoundsOptions: { padding: tilted ? TILT_FRAME : 36, maxZoom: tilted ? TILT_ZOOM : 14, ...(tilted ? { bearing: tripBearing(stops) } : {}) }, ...(tilted ? { pitch: TILT_PITCH } : {}) }),
       maxBounds: [[COVERS[0] - 0.08, COVERS[1] - 0.06], [COVERS[2] + 0.08, COVERS[3] + 0.06]],
       maxZoom: 17,
       attributionControl: { compact: true },
-      dragRotate: false,
-      pitchWithRotate: false,
+      dragRotate: tilted,
+      pitchWithRotate: tilted,
+      touchPitch: tilted,
+      maxPitch: tilted ? TILT_MAX_PITCH : 60,
       });
     } catch {
       glyphs.dispose();
@@ -120,14 +134,21 @@ export default function RouteMap({ stops, bus, you, dark, label, failedText, tex
     document.addEventListener('visibilitychange', armDeadline);
     m.on('webglcontextlost', () => { contextLost = true; armDeadline(); });
     m.on('webglcontextrestored', () => { contextLost = false; armDeadline(); });
-    m.touchZoomRotate.disableRotation();
-    m.addControl(new NavigationControl({ showCompass: false }), 'top-right');
-    const userMoved = () => { following.current = false; framedBus.current = true; setView('manual'); };
+    if (!tilted) m.touchZoomRotate.disableRotation();
+    // The compass shows which way the tilted map faces; a tap lays it flat with north up.
+    m.addControl(new NavigationControl({ showCompass: tilted, visualizePitch: tilted }), 'top-right');
+    const noteTilt = () => { container.dataset.pitch = String(Math.round(m.getPitch())); };
+    m.on('moveend', noteTilt); noteTilt();
+    let touched = false; // the rider moved the map: never reframe over their gesture, even one made before the style loaded
+    const userMoved = () => { touched = true; following.current = false; framedBus.current = true; setView('manual'); };
     m.on('dragstart', userMoved);
     m.on('zoomstart', e => { if (e.originalEvent) userMoved(); });
+    m.on('rotatestart', e => { if (e.originalEvent) userMoved(); });
+    m.on('pitchstart', e => { if (e.originalEvent) userMoved(); });
     m.on('style.load', () => {
       styleLoaded = true;
       if (following.current && latest.current.bus) { followBus(m, latest.current.bus, latest.current.stops, Math.max(13.5, m.getZoom())); setView('bus'); }
+      if (simple && tilted && !start && bus && mine && !touched) keepInView(m, [bus, mine]);
       if (simple) frameBusAndStop(m);
       m.addSource('route', { type: 'geojson', data: routeData(latest.current.stops) });
       m.addSource('stops', { type: 'geojson', data: stopData(latest.current.stops) });
@@ -161,7 +182,7 @@ export default function RouteMap({ stops, bus, you, dark, label, failedText, tex
       m.addLayer({ id: 'bus', type: 'circle', source: 'bus', paint: { 'circle-radius': 7, 'circle-color': ['case', ['==', ['get', 'stale'], true], '#9ca3af', '#ffd36e'], 'circle-stroke-color': '#111111', 'circle-stroke-width': 3 } });
     });
     map.current = m;
-    return () => { window.clearTimeout(lostTimer); document.removeEventListener('visibilitychange', armDeadline); const c = m.getCenter(); camera.current = { center: [c.lng, c.lat], zoom: m.getZoom() }; glyphs.dispose(); m.remove(); map.current = undefined; };
+    return () => { window.clearTimeout(lostTimer); document.removeEventListener('visibilitychange', armDeadline); const c = m.getCenter(); camera.current = { center: [c.lng, c.lat], zoom: m.getZoom(), tilt: tilted ? { pitch: m.getPitch(), bearing: m.getBearing() } : camera.current?.tilt }; glyphs.dispose(); m.remove(); map.current = undefined; };
   }, [dark, failed, presentation]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A failed map tries again by itself when the rider comes back to Dale (a phone often frees graphics then).
@@ -221,16 +242,39 @@ export default function RouteMap({ stops, bus, you, dark, label, failedText, tex
     const { bus: b, stops: list } = latest.current, mine = list.find(s => s.state === 'next');
     if (framedBus.current || !b || !mine) return;
     framedBus.current = true;
-    m.fitBounds([[Math.min(b.lon, mine.lon), Math.min(b.lat, mine.lat)], [Math.max(b.lon, mine.lon), Math.max(b.lat, mine.lat)]], { padding: 36, maxZoom: 14, duration: 0 });
+    m.fitBounds([[Math.min(b.lon, mine.lon), Math.min(b.lat, mine.lat)], [Math.max(b.lon, mine.lon), Math.max(b.lat, mine.lat)]], { padding: tilted ? TILT_FRAME : 36, maxZoom: tilted ? TILT_ZOOM : 14, duration: 0, bearing: m.getBearing() });
+    if (tilted) keepInView(m, [b, mine]);
   }
 
   // A labelled region, not an image: it holds the zoom buttons and the attribution link.
   if (failed) return <div className="map-failed"><p className="warn small" role="note">{failedText}</p><button type="button" className="ghost" onClick={() => setFailed(false)}>{text.retry}</button></div>;
   return <>{!simple && <div className="choice-list map-camera-controls">
-    <button type="button" className="chip" disabled={!bus} aria-pressed={view === 'bus'} onClick={() => { if (!map.current || !bus) return; following.current = true; setView('bus'); followBus(map.current, bus, stops, 13.5); }}>{text.close}</button>
-    <button type="button" className="chip" aria-pressed={view === 'route'} onClick={() => { if (!map.current || !stops.length) return; following.current = false; setView('route'); map.current.fitBounds([[Math.min(...stops.map(s => s.lon)), Math.min(...stops.map(s => s.lat))], [Math.max(...stops.map(s => s.lon)), Math.max(...stops.map(s => s.lat))]], { padding: 36, maxZoom: 14, duration: 0, absolutePadding: true }); }}>{text.route}</button>
-  </div>}<section className="route-map" ref={el} aria-label={label} data-camera={view} data-presentation={presentation} data-map-errors="0" /></>;
+    <button type="button" className="chip" disabled={!bus} aria-pressed={view === 'bus'} onClick={() => { if (!map.current || !bus) return; following.current = true; setView('bus'); followBus(map.current, bus, stops, tilted ? TILT_ZOOM : 13.5, tilted ? { pitch: TILT_PITCH, bearing: tripBearing(stops) } : undefined); }}>{text.close}</button>
+    <button type="button" className="chip" aria-pressed={view === 'route'} onClick={() => { if (!map.current || !stops.length) return; following.current = false; setView('route'); map.current.fitBounds([[Math.min(...stops.map(s => s.lon)), Math.min(...stops.map(s => s.lat))], [Math.max(...stops.map(s => s.lon)), Math.max(...stops.map(s => s.lat))]], { padding: 36, maxZoom: 14, duration: 0, absolutePadding: true, pitch: 0, bearing: 0 }); }}>{text.route}</button>
+  </div>}<section className="route-map" ref={el} aria-label={label} data-camera={view} data-presentation={presentation} data-tilt={tilted ? '3d' : 'flat'} data-map-errors="0" /></>;
 }
+
+/** Room around the bus and the stop on the tilted map; more at the bottom, where the map credit sits. */
+const TILT_FRAME = { top: 44, bottom: 64, left: 44, right: 44 };
+/** fitBounds sizes the view as if the map were flat, so on a tilted map a point near a close corner can land off the side: zoom out until all are on it. */
+function keepInView(m: MapLibreMap, points: { lat: number; lon: number }[]) {
+  const box = m.getContainer();
+  for (let i = 0; i < 12; i += 1) {
+    if (points.every(p => onMap(m.project([p.lon, p.lat]), box.clientWidth, box.clientHeight))) return;
+    m.setZoom(m.getZoom() - 0.4);
+  }
+}
+/** Buildings drawn standing up, taller ones a deeper blue. Heights come from the map file (OpenStreetMap);
+ *  a building with no height on record gets one low storey. */
+const BUILDINGS_3D: LayerSpecification = {
+  id: 'buildings-3d', type: 'fill-extrusion', source: 'protomaps', 'source-layer': 'buildings', minzoom: 12,
+  paint: {
+    'fill-extrusion-color': ['interpolate', ['linear'], ['coalesce', ['get', 'height'], 8], 0, '#dce8fa', 60, '#aec6ee', 250, '#7ea3e0'],
+    'fill-extrusion-height': ['coalesce', ['get', 'height'], 8],
+    'fill-extrusion-base': ['coalesce', ['get', 'min_height'], 0],
+    'fill-extrusion-opacity': 0.92,
+  },
+};
 
 function routeData(stops: MapStop[]): Feature {
   return { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: stops.map((s) => [s.lon, s.lat]) } };
