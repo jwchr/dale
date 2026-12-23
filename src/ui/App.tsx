@@ -32,7 +32,8 @@ import { farDayLabel, nextExpressTime } from './nextExpressTime';
 import { onTimeState } from '../domain/onTime';
 import { fareBetween } from '../domain/fare';
 import { alightableIndex, dropIndex, isNyTerminal, samePlace } from '../domain/place';
-import { gateFor, type GateAnswer, type GatePosting } from '../domain/gate';
+import { gateFor, withPrintedCheck, type GateAnswer, type GatePosting } from '../domain/gate';
+import { PRINTED_165_GATES, is165 } from '../data/printed165Gates';
 import { isNjtHoliday } from '../domain/holidays';
 import { clampFutureStamps, createBusSession, reduceBusSession, terminalIndicesFor, type BusSession, type BusSessionEvent } from '../domain/busLock';
 import { forgetLock, loadLock, saveLock, savedSessions, type SavedLock } from '../domain/lockStore';
@@ -1697,21 +1698,25 @@ function departureGate(ds: Dataset, dep: Departure, postings: GatePosting[]): Ga
   const boardStop = stops.get(dep.pattern.stopIds[dep.stopIndex] ?? '');
   if (boardStop?.terminal !== 'PABT') return undefined;
   const serviceMinute = Math.round((trips.get(dep.tripId)?.times[dep.stopIndex] ?? 0) / 60);
-  return gateFor(dep.tripInstanceId, dep.pattern.id, serviceMinute, weekdayType(dep.serviceDate), ds.meta.demo ? [] : postings, ds.meta.demo ? demoUsualGates : [], ds.publishedGates, dep.pattern.variant, dep.stopIndex);
+  const dayType = weekdayType(dep.serviceDate);
+  const answer = gateFor(dep.tripInstanceId, dep.pattern.id, serviceMinute, dayType, ds.meta.demo ? [] : postings, ds.meta.demo ? demoUsualGates : [], ds.publishedGates, dep.pattern.variant, dep.stopIndex);
+  // The live schedule has no printed gates; the 165's printed rules ride along only to flag a disagreement (D112).
+  const printed = ds.publishedGates ?? (is165(ds.routes.find(r => r.id === dep.pattern.routeId)?.shortName) ? PRINTED_165_GATES : undefined);
+  return withPrintedCheck(answer, printed, dep.pattern.variant ?? 'local', serviceMinute, dayType);
 }
 
 /** Source and receipt age of a posted gate, with the latency notice past one minute. */
 const gateSource = (t: Strings, ageMs = 0) => `NJ Transit · ${t.gateReceiptAge(ageMs)}${ageMs >= 60_000 ? ` · ${t.gateLatencyNotice}` : ''}`;
 /** Departure-row gate: a posted gate stands out, with its source and age on a quieter line under it. */
 const GateText = ({ t, g }: { t: Strings; g: GateAnswer }) => g.status === 'posted'
-  ? <><span className="gate-posted">{t.gatePosted(g.gate, g.door)}</span><span className="gate-row-source"><GateSource t={t} ageMs={g.ageMs} measuredAt={g.ageMeasuredAt} /></span></>
+  ? <><span className="gate-posted">{t.gatePosted(g.gate, g.door)}</span><span className="gate-row-source"><GateSource t={t} ageMs={g.ageMs} measuredAt={g.ageMeasuredAt} /></span>{g.printed && <span className="gate-disagree">{t.gateDisagreeRow(g.printed.gate)}</span>}</>
   : <>{gateLine(t, g)}</>;
 /**
  * Every gate surface uses the same source-qualified receipt age and latency notice.
  * Published and unknown fallback lines retain their existing wording.
  */
 const gateLine = (t: Strings, g: GateAnswer) =>
-  g.status === 'posted' ? `${t.gatePosted(g.gate, g.door)} · ${gateSource(t, g.ageMs)}`
+  g.status === 'posted' ? `${t.gatePosted(g.gate, g.door)} · ${gateSource(t, g.ageMs)}${g.printed ? ` · ${t.gateDisagreeRow(g.printed.gate)}` : ''}`
     : g.status === 'usual' ? t.gateUsual(g.gate, g.door)
       : g.status === 'published' ? `${t.gatePublished(g.gate, g.door)} · ${t.gateRuleTag}`
         : t.gateUnknown;
@@ -1724,7 +1729,8 @@ export function DepartureGateCard({ ds, dep, postings, t, lang }: {
   return (
     <div className="card gate-card" data-status={gate.status}>
       <h2>{t.gateTitle}</h2>
-      {gate.status === 'posted' && <><p className="gate-big">{t.gatePosted(gate.gate, gate.door)}</p><p className="muted small gate-source"><GateSource t={t} ageMs={gate.ageMs} measuredAt={gate.ageMeasuredAt} /></p></>}
+      {gate.status === 'posted' && <><p className="gate-big">{t.gatePosted(gate.gate, gate.door)}</p><p className="muted small gate-source"><GateSource t={t} ageMs={gate.ageMs} measuredAt={gate.ageMeasuredAt} /></p>
+        {gate.printed && <p className="gate-disagree-card" role="note">{t.gateDisagree(t.gatePosted(gate.gate, gate.door), t.gatePosted(gate.printed.gate, gate.printed.door))}</p>}</>}
       {gate.status === 'usual' && <><p className="gate-big">{t.gateUsual(gate.gate, gate.door)}</p><p className="muted small">{t.gateUsualNote(gate.samples)}</p></>}
       {gate.status === 'published' && <><p className="gate-big">{t.gatePublished(gate.gate, gate.door)}</p><p className="muted small">{t.gatePublishedNote(fmtYmd(gate.effective, lang))}</p></>}
       {gate.status === 'unknown' && <p className="gate-big">{t.gateUnknown}</p>}
