@@ -1,5 +1,8 @@
 import type { ExpressionSpecification, LayerSpecification } from 'maplibre-gl';
 
+/** The file name carries the OpenStreetMap build date. */
+export const MAP_FILE = 'map/nj-nyc-20261104.pmtiles';
+
 const IDENTIFIER_LAYERS = new Set(['roads_shields', 'address_label']);
 
 /** The basemap's default English style also adds local-script lines and font overrides.

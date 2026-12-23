@@ -89,6 +89,7 @@ import { stripStopDirection } from '../domain/stopDirection';
 
 const DataUsage = lazy(() => import('./DataUsage').then(({ DataUsage }) => ({ default: DataUsage })));
 const Stats = lazy(() => import('./Stats').then(({ Stats }) => ({ default: Stats })));
+const LiveMap = lazy(() => import('./LiveMap'));
 const SavedData = lazy(() => import('./SavedData').then(({ SavedData }) => ({ default: SavedData })));
 
 type Theme = 'system' | 'light' | 'dark';
@@ -107,7 +108,8 @@ type Screen =
   | { name: 'earlier'; selection: EarlierSelection }
   | { name: 'locked-trip'; sessionId: string; dep: Departure; leg: Leg }
   | { name: 'settings' }
-  | { name: 'about' }
+  | { name: 'about'; statsOpen?: boolean }
+  | { name: 'live-map' }
   | { name: 'data' }
   | { name: 'data-feed'; source: string }
   | { name: 'guide' }
@@ -339,6 +341,10 @@ function LoadScreen({ status, onRetry, guide, onGuide, onBack, journey, about, o
 }) {
   const [settings, setSettings] = useSettings();
   const t = strings[settings.lang];
+  const [showStats, setShowStats] = useState(false);
+  const [showLiveMap, setShowLiveMap] = useState(false);
+  const liveMap = about && showLiveMap && !!LIVE_API;
+  const now = useNow('America/New_York', 10_000);
   const content = useRef<HTMLElement>(null);
   const lastGuide = useRef<AvailableGuide | undefined>(undefined);
   const busButton = useRef<HTMLButtonElement>(null), pennButton = useRef<HTMLButtonElement>(null);
@@ -352,19 +358,22 @@ function LoadScreen({ status, onRetry, guide, onGuide, onBack, journey, about, o
     lastGuide.current = guide;
   }, [guide]);
   return (
-    <BilingualButtons enabled={settings.bilingualButtons} lang={settings.lang}><div className={`app${settings.bilingualButtons ? ' bilingual-buttons' : ''}`}>
+    <BilingualButtons enabled={settings.bilingualButtons} lang={settings.lang}><div className={`app${settings.bilingualButtons ? ' bilingual-buttons' : ''}${liveMap ? ' app-live-map' : ''}`}>
       <SkinBackdrop skin={settings.skin} />
       <AppHeader rail={!about && guide === 'penn'}>
-        {(about || guide === 'guide') && <button className="icon-btn" aria-label={t.back} onClick={about ? () => onAbout(false) : onBack}>‹</button>}
+        {(about || guide === 'guide') && <button className="icon-btn" aria-label={t.back} onClick={liveMap ? () => setShowLiveMap(false) : about ? () => { setShowStats(false); onAbout(false); } : onBack}>‹</button>}
         <span className="wordmark" role="img" aria-label="Dale!">DALE<span className="bang" aria-hidden="true">!</span></span>
         {!about && guide === 'penn' && <button className="icon-btn" aria-label={t.back} onClick={onBack}>‹</button>}
         {SPANISH_ON && <div className="choice-list">
           <button className="chip" lang="en" aria-pressed={settings.lang === 'en'} onClick={() => setSettings({ ...settings, lang: 'en' })}>English</button>
           <button className="chip" lang="es" aria-pressed={settings.lang === 'es'} onClick={() => setSettings({ ...settings, lang: 'es' })}>Español</button>
         </div>}
+        {liveMap && <BetaPill parts={versionParts('America/New_York')} title={versionLine(t, settings.lang, 'America/New_York')} />}
       </AppHeader>
-      <main ref={content}>
-        {about ? <UnavailableScheduleAbout t={t} lang={settings.lang} /> : <>
+      <main ref={content} className={liveMap ? 'live-map-main' : undefined}>
+        {liveMap && LIVE_API ? <LazyScreen t={t}><LiveMap api={LIVE_API} lang={settings.lang} now={now} /></LazyScreen>
+          : about ? <UnavailableScheduleAbout t={t} lang={settings.lang} now={now} showStats={showStats}
+            onStatsToggle={() => setShowStats(value => !value)} onLiveMap={() => { setShowLiveMap(true); window.scrollTo(0, 0); }} /> : <>
             <TravelModeSelector mode={guide === 'penn' ? 'train' : 'bus'} t={t} trainRef={pennButton}
               onChange={(mode) => { if (mode === 'train') onGuide('penn'); else onBack(); }} />
             {liveMode && <p className="backup-link"><a className="link" href={sourceHref(false)}>{t.live.backup}</a></p>}
@@ -382,7 +391,7 @@ function LoadScreen({ status, onRetry, guide, onGuide, onBack, journey, about, o
             {guide === 'penn' && <PennGuide t={t} model={journey} railOnly lang={settings.lang} />}
         </>}
       </main>
-      <SourceFooter t={t} onAbout={() => onAbout(true)} />
+      {!liveMap && <SourceFooter t={t} onAbout={() => onAbout(true)} />}
     </div></BilingualButtons>
   );
 }
@@ -656,7 +665,7 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
     }} /><button className="find-stop" onClick={() => setScreen({ name: 'search' })}><ButtonLabel translate={other => other.findStop}>{t.findStop}</ButtonLabel></button></div>;
 
   return (
-    <BilingualButtons enabled={settings.bilingualButtons} lang={settings.lang}><div className={`app${settings.bilingualButtons ? ' bilingual-buttons' : ''}`}>
+    <BilingualButtons enabled={settings.bilingualButtons} lang={settings.lang}><div className={`app${settings.bilingualButtons ? ' bilingual-buttons' : ''}${screen.name === 'live-map' ? ' app-live-map' : ''}`}>
       <SkinBackdrop skin={settings.skin} />
       <AppHeader rail={screen.name === 'penn'}>
         {screen.name !== 'home' && screen.name !== 'penn' && <button className="icon-btn" data-back onClick={back} aria-label={t.back}>‹</button>}
@@ -677,7 +686,7 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
       {ds.meta.demo && <div className="demo-banner" role="note">{t.demoBanner}{demoInAddress() && <> <a className="link demo-leave" href={leaveDemoHref()}>{t.leaveDemo}</a></>}</div>}
       <FeedStatus ctx={ctx} />
       {ds.meta.transcribed && isNjtHoliday(localYmd(now, tz)) && <p className="status-line" data-level="warn" role="note">{t.holidayToday}</p>}
-      <main>
+      <main className={screen.name === 'live-map' ? 'live-map-main' : undefined}>
         {(screen.name === 'home' || (screen.name === 'penn' && screen.railOnly)) && toolbar}
         {resumable && !activeLock && <aside className="lock-return" role="note">
           <p>{t.busLock.resumePrompt(formatTime12(resumable.dep.departs, tz, settings.lang), routeLabel(resumable.dep.route.shortName, t.gateTurnpikeExpress), stopName(resumable.dep.pattern.stopIds[resumable.dep.stopIndex]!))}</p>
@@ -786,7 +795,10 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
         {screen.name === 'settings' && <SettingsScreen t={t} settings={settings} setSettings={setSettings} onGuide={() => setScreen({ name: 'guide' })}
           onAbout={() => setScreen({ name: 'about' })} />}
         {screen.name === 'about' && <AboutSources ds={ds} t={t} lang={settings.lang} tz={tz} now={now}
+          showStats={!!screen.statsOpen} onStatsToggle={() => updateTop({ ...screen, statsOpen: !screen.statsOpen })}
+          onLiveMap={() => setScreen({ name: 'live-map' })}
           historyCount={pastReports.length} onClearHistory={() => { const ok = clearHistory(store, [...savedSessions(rawStore), ...(activeLock ? [activeLock.session] : [])], Date.now() + serverOffset()); if (ok) setPastReports([]); return ok; }} />}
+        {screen.name === 'live-map' && LIVE_API && <LazyScreen t={t}><LiveMap api={LIVE_API} lang={settings.lang} now={now} /></LazyScreen>}
         {(screen.name === 'data' || screen.name === 'data-feed') && <LazyScreen t={t}>
           <SavedData api={LIVE_API} lang={settings.lang} name={screen.name === 'data-feed' ? screen.source : undefined}
             now={now} onOpen={source => setScreen({ name: 'data-feed', source })} />
@@ -806,7 +818,7 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
             onOpen={(o) => setScreen({ name: 'departure', dep: o.dep, leg: { fromStopId: o.boardStopId, toStopId: o.alightStopId, routeIds: [] } })} />
         )}
       </main>
-      {screen.name !== 'about' && activeTab !== 'household' && <SourceFooter t={t} demo={ds.meta.demo} onAbout={() => setScreen({ name: 'about' })}
+      {screen.name !== 'about' && screen.name !== 'live-map' && activeTab !== 'household' && <SourceFooter t={t} demo={ds.meta.demo} onAbout={() => setScreen({ name: 'about' })}
         dataLabel={screen.name === 'home' ? dataStrings[settings.lang].title : undefined} onData={() => setScreen({ name: 'data' })} />}
       <TabBar t={t} active={activeTab} onTab={openTab} />
     </div></BilingualButtons>
@@ -1893,18 +1905,21 @@ function SourceFooter({ t, demo, onAbout, dataLabel, onData }: { t: Strings; dem
   </footer>;
 }
 
-function UnavailableScheduleAbout({ t, lang }: { t: Strings; lang: Lang }) {
-  const tz = 'America/New_York', now = useNow(tz);
+interface AboutStatsNavigation { showStats: boolean; onStatsToggle: () => void; onLiveMap: () => void }
+
+function UnavailableScheduleAbout({ t, lang, now, ...stats }: { t: Strings; lang: Lang; now: number } & AboutStatsNavigation) {
+  const tz = 'America/New_York';
   const [historyCount, setHistoryCount] = useState(() => loadHistory(store, Date.now()).length);
-  return <AboutSources t={t} lang={lang} tz={tz} now={now} historyCount={historyCount}
+  return <AboutSources t={t} lang={lang} tz={tz} now={now} historyCount={historyCount} {...stats}
     onClearHistory={() => { const ok = clearHistory(store, savedSessions(rawStore), Date.now() + serverOffset()); if (ok) setHistoryCount(0); return ok; }} />;
 }
 
-function AboutSources({ ds, t, lang, tz, now, historyCount, onClearHistory }: {
+function AboutSources({ ds, t, lang, tz, now, historyCount, onClearHistory, showStats, onStatsToggle, onLiveMap }: {
   ds?: Dataset; t: Strings; lang: Lang; tz: string; now: number; historyCount: number; onClearHistory: () => boolean;
-}) {
+} & AboutStatsNavigation) {
   const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => { heading.current?.focus(); }, []);
+  const restoreStats = useRef(showStats);
+  useEffect(() => { if (!restoreStats.current) heading.current?.focus(); }, []);
   const [confirmClear, setConfirmClear] = useState(false);
   const [cleared, setCleared] = useState(false);
   const [clearFailed, setClearFailed] = useState(false);
@@ -1917,7 +1932,6 @@ function AboutSources({ ds, t, lang, tz, now, historyCount, onClearHistory }: {
     if (focusAfter) setFocusAfter(undefined);
   }, [focusAfter]);
   const [showData, setShowData] = useState(false);
-  const [showStats, setShowStats] = useState(false);
   return (
     <section className="card about-sources">
       <h1 ref={heading} tabIndex={-1}>{t.aboutSources}</h1>
@@ -1949,9 +1963,10 @@ function AboutSources({ ds, t, lang, tz, now, historyCount, onClearHistory }: {
       <p className="small"><a className="link" href={`${import.meta.env.BASE_URL}licenses.txt`}>{t.licenses}</a></p>
       {LIVE_API && <div className="stats-toggles">
         <button className="ghost data-toggle" aria-expanded={showData} onClick={() => setShowData(v => !v)}>{t.seeRecorded}</button>
-        <button className="ghost data-toggle" aria-expanded={showStats} aria-controls="dale-stats" onClick={() => setShowStats(v => !v)}>{t.stats.open}</button>
+        <button className="ghost data-toggle" aria-expanded={showStats} aria-controls="dale-stats" onClick={() => { restoreStats.current = false; onStatsToggle(); }}>{t.stats.open}</button>
       </div>}
-      {LIVE_API && <div id="dale-stats" hidden={!showStats}>{showStats && <LazyScreen t={t}><Stats api={LIVE_API} lang={lang} now={now} /></LazyScreen>}</div>}
+      {LIVE_API && <div id="dale-stats" hidden={!showStats}>{showStats && <LazyScreen t={t}><Stats api={LIVE_API} lang={lang} now={now}
+        onLiveMap={onLiveMap} fromLiveMap={restoreStats.current} /></LazyScreen>}</div>}
       {showData && LIVE_API && <LazyScreen t={t}><DataUsage api={LIVE_API} lang={lang} tz={tz} /></LazyScreen>}
     </section>
   );

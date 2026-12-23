@@ -1,4 +1,4 @@
-import { bundledLabelLayers, bundledStopLabel, transitContextLayers } from './mapStyle';
+import { bundledLabelLayers, bundledStopLabel, MAP_FILE, transitContextLayers } from './mapStyle';
 import { isFatalMapError } from './mapErrors';
 import { mapGlyphs } from './mapGlyphs';
 import { ensureMapProtocol, resetMapProtocol } from './mapProtocol';
@@ -17,8 +17,6 @@ import { useEffect, useRef, useState } from 'react';
 import { glideAt, glideTime } from '../domain/busGlide';
 import { TILT_MAX_PITCH, TILT_PITCH, TILT_ZOOM, onMap, tiltStart, tripBearing } from '../domain/mapTilt';
 
-/** The map file: its name carries the OpenStreetMap build date, so a new build is a new file. */
-export const MAP_FILE = 'map/nj-nyc-20261104.pmtiles';
 /** What the file covers; the map cannot be panned far outside it. */
 /** How long Android gets to give the map's graphics back before the map says it cannot load. */
 const CONTEXT_RESTORE_MS = 5000;

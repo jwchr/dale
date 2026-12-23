@@ -8,7 +8,7 @@ import { bundledLabelLayers } from './mapStyle';
 import { isFatalMapError } from './mapErrors';
 import { mapGlyphs } from './mapGlyphs';
 import { ensureMapProtocol, resetMapProtocol } from './mapProtocol';
-import { MAP_FILE } from './RouteMap';
+import { MAP_FILE } from './mapStyle';
 
 
 export interface NearMapProps { you: { lat: number; lon: number }; stops: { id: string; lat: number; lon: number }[]; dark: boolean; label: string; controls: { title: string; credits: string; feedback: string }; failedText: string; onPin: (index: number) => void; onFail?: () => void }
