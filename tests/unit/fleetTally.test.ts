@@ -118,3 +118,13 @@ it('says "try again" (null), not "nothing yet", while the saved answer is ahead 
   expect(tally.fleet(start - 30_000)).toBeNull();
   expect(tally.fleet(start)).toMatchObject({ source: FLEET_SOURCE, vehicles: [] });
 });
+
+it('does not carry a position from before 3 AM into the new day under a new key', () => {
+  const before = Date.parse('2026-12-08T02:59:30-05:00'), after = before + 60_000;
+  const tally = createStatsTally({ now: before });
+  tally.addVehicleRows(rows(0.1), before);
+  expect(tally.fleet(before)?.vehicles).toHaveLength(2);
+  // The first answer after 3 AM leaves the light rail car out; its 2:59 position is still under two minutes old.
+  tally.addVehicleRows([bus(busId, 0.11, 0.234567, ' 165 ')], after);
+  expect(tally.fleet(after)?.vehicles.map(v => [v.route, v.at])).toEqual([['165', after]]);
+});
