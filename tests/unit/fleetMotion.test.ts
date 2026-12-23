@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import type { FleetPacket, FleetVehicle } from '../../src/domain/fleet';
-import { fleetMotion, startFleetMotion } from '../../src/domain/fleetMotion';
+import { fleetFreshness, fleetMotion, startFleetMotion } from '../../src/domain/fleetMotion';
 
 const AT = Date.parse('2026-12-22T23:58:00Z');
 const FIRST: FleetVehicle = { key: 'mock-a', kind: 'bus', route: '165', lat: 40.9, lon: -74.07, at: AT };
@@ -159,4 +159,37 @@ it('draws a report that arrives already minutes old where it was reported, never
   expect(mid!.lat).toBeCloseTo((older.lat + old.lat) / 2, 8);
   expect(fleetMotion(glided, now + 2000)).toEqual([old]);
   expect(fleetMotion(glided, now + 60_000)).toEqual([old]);
+});
+
+it('never brings an estimate back when the same place is repeated with a newer time', () => {
+  const v2 = (vehicles: unknown[], at: number) => ({ v: 2, receivedAt: at, sources: { train: { source: 'NJ Transit', sourceAt: at } }, vehicles });
+  const start = { key: 'mock-t', kind: 'train' as const, route: 'NEC', lat: 40.9, lon: -74.07, at: AT };
+  const next = { ...start, lat: start.lat + 0.004, at: AT + 20_000 };
+  const first = v2([start], AT), second = v2([next], next.at);
+  const motion = startFleetMotion(first, second, next.at, undefined, [start]);
+  const settled = next.at + 130_000;
+  expect(fleetMotion(motion, settled)).toEqual([next]);
+  // A stopped train keeps reporting the same place with a newer time.
+  const repeat = { ...next, at: next.at + 100_000 };
+  const repeated = startFleetMotion(second, v2([repeat], settled), settled, motion, [next]);
+  expect(fleetMotion(repeated, settled)).toEqual([repeat]);
+  expect(fleetMotion(repeated, settled + 30_000)).toEqual([repeat]);
+});
+
+it('drops a kind once its own answer is over two minutes old, even while another kind is current (D118)', () => {
+  const now = AT + 130_000;
+  const bus = { ...FIRST, at: now - 20_000 };
+  const train = { ...FIRST, key: 'mock-train', kind: 'train' as const, route: 'PASC', at: AT - 100_000 };
+  const kept = { v: 2 as const, receivedAt: AT + 100_000, vehicles: [bus, train],
+    sources: { bus: { source: 'NJ Transit', sourceAt: now - 10_000 }, train: { source: 'NJ Transit rail', sourceAt: AT } } };
+  // The train answer is 110 seconds old: still shown, and the next change is that answer passing two minutes.
+  expect(fleetFreshness(kept, AT + 110_000)).toEqual({ stale: [], expires: AT + 120_001 });
+  expect(fleetFreshness(kept, AT + 120_000)?.stale).toEqual([]);
+  // Past two minutes the train kind goes though its report is inside five minutes; the bus stays until its own limit.
+  expect(fleetFreshness(kept, now)).toEqual({ stale: ['train'], expires: bus.at + 120_001 });
+  // The whole answer goes once its newest source is over two minutes old.
+  expect(fleetFreshness(kept, now - 10_000 + 120_001)).toBeUndefined();
+  // A train-only answer with a four-minute-old report: one timer, at the answer's own two-minute mark.
+  const only = { v: 2 as const, receivedAt: now, sources: { train: { source: 'NJ Transit rail', sourceAt: now } }, vehicles: [{ ...train, at: now - 240_000 }] };
+  expect(fleetFreshness(only, now)).toEqual({ stale: [], expires: now - 240_000 + 300_001 });
 });

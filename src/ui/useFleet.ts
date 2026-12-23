@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { clockSample, liveNow, noteServerClock } from '../data/appClock';
 import { pinnedAppTime } from '../data/pinnedTime';
-import { FLEET2_PATH, FLEET3_PATH, FLEET_LIMIT_MS, FLEET_PATH, fleetLimitMs, readAnyFleet, type FleetPacket2 } from '../domain/fleet';
-import { isFreshFleetFix } from '../domain/fleetMotion';
+import { FLEET2_PATH, FLEET3_PATH, FLEET_PATH, readAnyFleet, type FleetPacket2 } from '../domain/fleet';
+import { fleetFreshness, isFreshFleetFix } from '../domain/fleetMotion';
 import { LIVE_ANSWERED_AT_HEADER } from '../domain/serverClock';
 
 const EVERY_MS = 15_000;
@@ -58,18 +58,20 @@ export function useFleet(api: string | undefined, now: number): {
   // liveNow uses the same serverNow correction as the corridor map and also honors the pinned app clock.
   const time = liveNow(now);
   const candidate = answer?.api === api ? answer?.packet : undefined;
-  const newest = Math.max(-Infinity, ...Object.values(candidate?.sources ?? {}).map(source => source.sourceAt));
-  const packet = candidate && isFreshFleetFix(newest, time) ? candidate : undefined;
+  const freshness = candidate && fleetFreshness(candidate, time);
+  const shown = Boolean(freshness), stale = freshness?.stale.join() ?? '';
+  // The same object while nothing has aged out, so the map prepares motion only on a real change.
+  const packet = useMemo(() => !candidate || !shown ? undefined
+    : stale ? { ...candidate, vehicles: candidate.vehicles.filter(vehicle => !stale.split(',').includes(vehicle.kind)) } : candidate,
+  [candidate, shown, stale]);
   useEffect(() => {
-    if (!packet || document.hidden || pinnedAppTime(location.search, 'America/New_York') !== undefined) return;
+    if (!candidate || document.hidden || pinnedAppTime(location.search, 'America/New_York') !== undefined) return;
     const time = liveNow(now);
-    let expires = newest + FLEET_LIMIT_MS + 1;
-    for (const vehicle of packet.vehicles) {
-      if (isFreshFleetFix(vehicle.at, time, vehicle.kind)) expires = Math.min(expires, vehicle.at + fleetLimitMs(vehicle.kind) + 1);
-    }
+    const expires = fleetFreshness(candidate, time)?.expires;
+    if (expires === undefined) return;
     const timer = setTimeout(() => refreshAge(n => n + 1), Math.max(0, expires - time));
     return () => clearTimeout(timer);
-  }, [packet, newest, now, tick]);
+  }, [candidate, now, tick]);
 
   const state = packet?.vehicles.some(vehicle => isFreshFleetFix(vehicle.at, time, vehicle.kind)) ? 'live'
     : api && answer?.api !== api ? 'loading' : 'none';
