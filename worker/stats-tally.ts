@@ -107,7 +107,8 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
         if (fix.at > (newest.get(id)?.at ?? -1)) newest.set(id, fix);
       }
       for (const [id, fix] of newest) {
-        if (!fix.route || now - fix.at > FLEET_MAX_AGE_MS) continue;
+        // A position last seen on the day before the answer's day keeps yesterday's key out of today's list.
+        if (!fix.route || now - fix.at > FLEET_MAX_AGE_MS || statsClock(fix.at).day !== keyDay) continue;
         vehicles.push({ key: fleetKey(fleetSeed, keyDay, id), kind: fix === railFixes.get(id) ? 'lightrail' : 'bus',
           route: fix.route, lat: round5(fix.lat), lon: round5(fix.lon), at: fix.at });
       }
