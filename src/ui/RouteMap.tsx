@@ -25,7 +25,7 @@ const CONTEXT_RESTORE_MS = 5000;
 const COVERS: [number, number, number, number] = [-74.25, 40.7, -73.9, 41.1];
 
 export interface MapStop { id: string; city?: string; lat: number; lon: number; name: string; current?: boolean; state: 'passed' | 'next' | 'alight' | 'ahead' }
-export interface RouteMapProps { stops: MapStop[]; /** stale: GPS went quiet; drawn gray, without the glow, at its last reported spot. */ bus?: { lat: number; lon: number; stale?: boolean }; /** The rider's own phone position, opt-in, never sent. */ you?: { lat: number; lon: number }; dark: boolean; label: string; failedText: string; text: MapStrings; presentation?: 'street' | 'transit'; /** Bus check: no view or camera buttons, just the map. */ simple?: boolean }
+export interface RouteMapProps { stops: MapStop[]; /** stale: GPS went quiet; drawn gray, without the glow, at its last reported spot. */ bus?: { lat: number; lon: number; stale?: boolean }; /** Other reporting buses on Dale's routes, each with its route number. */ others?: { lat: number; lon: number; route: string }[]; /** The rider's own phone position, opt-in, never sent. */ you?: { lat: number; lon: number }; dark: boolean; label: string; failedText: string; text: MapStrings; presentation?: 'street' | 'transit'; /** Bus check: no view or camera buttons, just the map. */ simple?: boolean }
 
 
 /** Following the bus (owner, #155): the dot sits off-centre, away from where the route goes next, so more of the
@@ -39,7 +39,7 @@ function followBus(m: MapLibreMap, bus: { lat: number; lon: number }, stops: Map
   m.jumpTo({ center: [bus.lon, bus.lat], zoom, padding });
 }
 
-export default function RouteMap({ stops, bus, you, dark, label, failedText, text, presentation = 'street', simple = false }: RouteMapProps) {
+export default function RouteMap({ stops, bus, others, you, dark, label, failedText, text, presentation = 'street', simple = false }: RouteMapProps) {
   const [failed, setFailed] = useState(false);
   useEffect(() => { if (failed) resetMapProtocol(); }, [failed]);
   /** The tilted view with standing buildings (D110): the street map. The plain transit map stays flat. */
@@ -57,8 +57,8 @@ export default function RouteMap({ stops, bus, you, dark, label, failedText, tex
   const camera = useRef<{ center: [number, number]; zoom: number; tilt?: { pitch: number; bearing: number } } | undefined>(undefined);
   const el = useRef<HTMLElement>(null);
   const map = useRef<MapLibreMap | undefined>(undefined);
-  const latest = useRef({ stops, bus, you });
-  latest.current = { stops, bus, you };
+  const latest = useRef({ stops, bus, you, others });
+  latest.current = { stops, bus, you, others };
 
   useEffect(() => {
     if (failed || !el.current) return;
@@ -155,6 +155,7 @@ export default function RouteMap({ stops, bus, you, dark, label, failedText, tex
       m.addSource('bus', { type: 'geojson', data: busData(latest.current.bus) });
       shown.current = latest.current.bus; noteBus(latest.current.bus);
       m.addSource('you', { type: 'geojson', data: busData(latest.current.you) });
+      m.addSource('others', { type: 'geojson', data: othersData(latest.current.others) });
       drawn.current = { stops: JSON.stringify(latest.current.stops), bus: JSON.stringify(latest.current.bus) ?? '', you: JSON.stringify(latest.current.you) ?? '' };
       m.addLayer({ id: 'route-casing', type: 'line', source: 'route', paint: { 'line-color': '#000000', 'line-width': 9, 'line-opacity': 0.55 }, layout: { 'line-cap': 'round', 'line-join': 'round' } });
       m.addLayer({ id: 'route', type: 'line', source: 'route', paint: { 'line-color': presentation === 'transit' ? '#007e93' : '#ffb02e', 'line-width': 5 }, layout: { 'line-cap': 'round', 'line-join': 'round' } });
@@ -176,6 +177,11 @@ export default function RouteMap({ stops, bus, you, dark, label, failedText, tex
         filter: ['!', ['in', ['get', 'state'], ['literal', ['next', 'alight']]]],
         layout: { 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Medium'], 'text-size': 11, 'text-offset': [0, 1.2], 'text-anchor': 'top', 'text-optional': true, 'text-padding': 8 },
         paint: { 'text-color': inkDark ? '#f2f4f7' : '#111827', 'text-halo-color': inkDark ? '#000000' : '#ffffff', 'text-halo-width': 1.6 } });
+      // Other buses: small white dots with their route number, under the rider's own bus and phone.
+      m.addLayer({ id: 'others', type: 'circle', source: 'others', paint: { 'circle-radius': 5, 'circle-color': '#ffffff', 'circle-stroke-color': '#0b2545', 'circle-stroke-width': 2.5 } });
+      m.addLayer({ id: 'others-route', type: 'symbol', source: 'others', minzoom: 11,
+        layout: { 'text-field': ['get', 'route'], 'text-font': ['Noto Sans Medium'], 'text-size': 11, 'text-offset': [0, -1.1], 'text-anchor': 'bottom', 'text-optional': true },
+        paint: { 'text-color': inkDark ? '#f2f4f7' : '#111827', 'text-halo-color': inkDark ? '#000000' : '#ffffff', 'text-halo-width': 2.2 } });
       // The rider's phone: a blue dot with a white ring, the usual "you are here" mark, under the bus.
       m.addLayer({ id: 'you', type: 'circle', source: 'you', paint: { 'circle-radius': 7, 'circle-color': '#1a73e8', 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 3 } });
       m.addLayer({ id: 'bus-glow', type: 'circle', source: 'bus', paint: { 'circle-radius': 16, 'circle-color': '#ffb02e', 'circle-opacity': ['case', ['==', ['get', 'stale'], true], 0, 0.3], 'circle-blur': 0.6 } });
@@ -228,6 +234,8 @@ export default function RouteMap({ stops, bus, you, dark, label, failedText, tex
     if ((stopsChanged || busChanged) && following.current && bus) { followBus(m, shown.current ?? bus, stops, Math.max(13.5, m.getZoom())); setView('bus'); }
     if (simple && busChanged) frameBusAndStop(m);
   }, [stops, bus, you]); // eslint-disable-line react-hooks/exhaustive-deps
+  const othersKey = JSON.stringify(others) ?? '';
+  useEffect(() => { (map.current?.getSource('others') as GeoJSONSource | undefined)?.setData(othersData(others)); if (el.current) el.current.dataset.others = String(others?.length ?? 0); }, [othersKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Draws the bus dot and records where it is, for the next glide and for tests (a bus position, nothing personal). */
   function drawBus(m: MapLibreMap, at: RouteMapProps['bus']) {
@@ -286,6 +294,9 @@ function stopData(stops: MapStop[]): FeatureCollection {
 function motionOn(): boolean {
   if (typeof requestAnimationFrame !== 'function' || typeof matchMedia !== 'function') return false;
   return document.documentElement?.dataset?.liveMotion !== 'off' && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+function othersData(others?: { lat: number; lon: number; route: string }[]): FeatureCollection {
+  return { type: 'FeatureCollection', features: (others ?? []).map(b => ({ type: 'Feature', properties: { route: b.route }, geometry: { type: 'Point', coordinates: [b.lon, b.lat] } })) };
 }
 function busData(bus?: { lat: number; lon: number; stale?: boolean }): FeatureCollection {
   return { type: 'FeatureCollection', features: bus ? [{ type: 'Feature', properties: { stale: !!bus.stale }, geometry: { type: 'Point', coordinates: [bus.lon, bus.lat] } }] : [] };

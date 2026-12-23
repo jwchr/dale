@@ -620,6 +620,7 @@ main { flex: 1; padding-bottom: 24px; }
 .map-views .choice-list { gap: 6px; }
 .map-views .chip { flex: 1 1 0; min-inline-size: min-content; padding: 6px 8px; font-size: .9rem; line-height: 1.15; border-radius: 14px; }
 .map-camera-controls { margin-top: .5rem; }
+.map-others { margin: .5rem 0 0; color: var(--muted, #4a5568); }
 .transit-line-map { background: var(--surface); color: var(--text); border-radius: 12px; padding: 12px; }
 .line-stations { list-style: none; padding: 0; margin: 1rem 0; }
 .line-stations > li { position: relative; display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 10px; padding-block: .7rem; }
