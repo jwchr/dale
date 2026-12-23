@@ -205,7 +205,7 @@ export function StripMap({ ds, session, alightIndex, now, t, lang }: { ds: Datas
           const dot = fix && !progress.projected ? { lat: fix.lat, lon: fix.lon } : at(progress.position);
           const dark = mapIsDark();
           return <>
-            <StreetMap text={t.maps} stops={mapStops} bus={dot} dark={!!dark} label={p.mapLabel(nextLabel.town, labelAt(alightIndex).town)} failedText={p.mapFailed} loadingText={p.mapLoading} />
+            <StreetMap fleet={{ ds, ownTrip: session.departure.tripInstanceId }} text={t.maps} stops={mapStops} bus={dot} dark={!!dark} label={p.mapLabel(nextLabel.town, labelAt(alightIndex).town)} failedText={p.mapFailed} loadingText={p.mapLoading} />
             <p className="muted small">{progress.basis === 'timetable' || progress.projected ? p.mapDotEstimate : p.mapDotSeen}</p>
             <p className="muted small">{p.mapNote}</p>
           </>;

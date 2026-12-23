@@ -110,7 +110,7 @@ export function HomeConnection({ ds, t, lang, now, dep, toStopId, gps, onDetails
             {phoneState === 'on' && phone ? fresh ? <>{d.gpsOn(Math.round(fresh.accuracyM))}{you === undefined && <> {d.youOffMap}</>}</> : d.youWaiting : d.gps[phoneState]}
           </p>}
           <span className="sr-only" role="status">{showMe ? (phoneState === 'on' && phone && !fresh ? d.youWaiting : d.gps[phoneState]) : ''}</span>
-          <StreetMap text={t.maps} key={dep.tripInstanceId} stops={mapStops} bus={busPoint} you={fresh && { lat: fresh.lat, lon: fresh.lon }} dark={!!mapIsDark()} label={t.live.mapLabel} loadingText={t.progress.mapLoading} failedText={t.progress.mapFailed} />
+          <StreetMap fleet={{ ds, ownTrip: dep.tripInstanceId }} text={t.maps} key={dep.tripInstanceId} stops={mapStops} bus={busPoint} you={fresh && { lat: fresh.lat, lon: fresh.lon }} dark={!!mapIsDark()} label={t.live.mapLabel} loadingText={t.progress.mapLoading} failedText={t.progress.mapFailed} />
         </>}</div>
       </>}
     </div>

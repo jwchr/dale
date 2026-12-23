@@ -28,7 +28,7 @@ export function WaitingMap({ ds, session, alightIndex, now, t, estimate }: { ds:
     <button className="ghost" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? t.progress.hideMap : t.progress.showMap}</button>
     {open && <>
       <p><strong><LiveIndicator live={!!actual} />{actual ? t.progress.mapDotSeen : dot ? t.confidence.estimated : t.live.positionUnknown}</strong></p>
-      <StreetMap text={t.maps} key={session.id} stops={mapStops} bus={dot} dark={!!dark} label={t.live.mapLabel} loadingText={t.progress.mapLoading} failedText={t.progress.mapFailed} />
+      <StreetMap fleet={{ ds, ownTrip: session.departure.tripInstanceId }} text={t.maps} key={session.id} stops={mapStops} bus={dot} dark={!!dark} label={t.live.mapLabel} loadingText={t.progress.mapLoading} failedText={t.progress.mapFailed} />
       <p className="small">{t.progress.mapNote}</p>
     </>}
   </div>;
