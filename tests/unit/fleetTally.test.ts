@@ -35,7 +35,7 @@ it('lists reporting buses and light rail without changing any public Stats field
   });
 });
 
-it('expires old positions and entire answers at their separate two-minute cutoffs', () => {
+it('never serves a position more than two minutes old, however fresh the answer', () => {
   const tally = createStatsTally({ now: start });
   tally.addVehicleRows(rows(0.123456), start);
   const boundary = start + FLEET_MAX_AGE_MS;
@@ -44,7 +44,9 @@ it('expires old positions and entire answers at their separate two-minute cutoff
   tally.addVehicleRows([], boundary + 1);
   const sourceAt = boundary + 1;
   expect(tally.fleet(sourceAt)?.vehicles.map(v => v.route)).toEqual(['163']);
-  expect(tally.fleet(sourceAt + FLEET_MAX_AGE_MS)?.vehicles).toHaveLength(1);
+  expect(tally.fleet(sourceAt + FLEET_MAX_AGE_MS - 1)?.vehicles).toHaveLength(1);
+  // The 163 was last seen one millisecond before this answer, so it ages out while the answer is still current.
+  expect(tally.fleet(sourceAt + FLEET_MAX_AGE_MS)).toMatchObject({ sourceAt, vehicles: [] });
   expect(tally.fleet(sourceAt + FLEET_MAX_AGE_MS + 1)).toMatchObject({ sourceAt, vehicles: [] });
 });
 
@@ -63,11 +65,12 @@ it('keeps keys opaque and stable after a vehicle disappears, and rotates them at
   tally.addVehicleRows(rows(0.11), last);
   expect(tally.fleet(last)?.vehicles.map(v => v.key)).toEqual(original);
   const next = last + 60_000;
+  // The 2:59 answer keeps its own day's keys when read after 3 AM; only a new answer gets the new day's keys.
+  expect(tally.fleet(next)?.vehicles.map(v => v.key)).toEqual(original);
+  tally.addVehicleRows(rows(0.12), next);
   const rotated = tally.fleet(next)!.vehicles.map(v => v.key);
   expect(rotated).toHaveLength(2);
   for (const key of rotated) expect(original).not.toContain(key);
-  tally.addVehicleRows(rows(0.12), next);
-  expect(tally.fleet(next)?.vehicles.map(v => v.key)).toEqual(rotated);
 });
 
 it('restores legacy fixes for Stats mileage and waits for a new answer for fleet routes', () => {

@@ -20,6 +20,7 @@ it.each([
   ['missing key', { ...packet, vehicles: [{ ...vehicle, key: undefined }] }],
   ['duplicate key', { ...packet, vehicles: [vehicle, vehicle] }],
   ['old position', { ...packet, vehicles: [{ ...vehicle, at: STATS_NOW - FLEET_MAX_AGE_MS - 1 }] }],
+  ['position too old by the time it was served', { ...packet, receivedAt: STATS_NOW + 2, vehicles: [{ ...vehicle, at: STATS_NOW - FLEET_MAX_AGE_MS + 1 }] }],
   ['future source time', { ...packet, sourceAt: STATS_NOW + 1 }],
   ['stale nonempty packet', { ...packet, receivedAt: STATS_NOW + FLEET_MAX_AGE_MS + 1 }],
 ])('rejects an entire fleet packet with %s', (_label, bad) => {

@@ -124,6 +124,7 @@ it('serves fleet from the checkpoint on a cold wake without any NJ Transit reque
   expect(fleet?.vehicles.map(v => [v.route, v.kind]).sort()).toEqual([['165', 'bus'], ['HBLR', 'lightrail']]);
   expect(JSON.stringify(json)).not.toMatch(/98132300|fixture-rail-17/);
   expect((await h.request(FLEET_PATH, 'POST')).status).toBe(405);
+  expect((await h.request(FLEET_PATH, 'OPTIONS')).status).toBe(204);
   expect((await h.request(`${FLEET_PATH}?route=165`)).status).toBe(400);
   expect((await h.request(`${FLEET_PATH}?`)).status).toBe(400);
 

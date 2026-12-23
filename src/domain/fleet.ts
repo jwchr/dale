@@ -40,7 +40,7 @@ export function readFleet(value: unknown): FleetPacket | undefined {
     const { key, kind, route, lat, lon, at } = raw as Record<string, unknown>;
     if (!text(key, 120) || keys.has(key) || (kind !== 'bus' && kind !== 'lightrail') || !isFleetRoute(route)
       || !inRange(lat, -90, 90) || !inRange(lon, -180, 180) || !instant(at)
-      || at > p.sourceAt || p.sourceAt - at > FLEET_MAX_AGE_MS) return;
+      || at > p.sourceAt || p.receivedAt - at > FLEET_MAX_AGE_MS) return;
     keys.add(key);
     vehicles.push({ key, kind, route, lat, lon, at });
   }
