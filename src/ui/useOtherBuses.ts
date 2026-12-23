@@ -3,6 +3,7 @@ import type { Dataset } from '../domain/types';
 import { BUSES_PATH, readCorridorBuses, type CorridorBus } from '../domain/corridorBuses';
 import { liveApiUrl } from '../domain/liveBus';
 import { DEFAULT_TIMING } from '../domain/lock';
+import { serverNow } from '../data/appClock';
 
 const API = liveApiUrl(import.meta.env.VITE_LIVE_API_URL, import.meta.env.DEV);
 const EVERY_MS = 30_000;
@@ -38,6 +39,7 @@ export function useOtherBuses(ds: Dataset | undefined, ownTrip: string | undefin
     return () => { stopped = true; clearTimeout(next); ctl?.abort(); document.removeEventListener('visibilitychange', wake); };
   }, [enabled]);
   if (!enabled || !answer) return undefined;
-  const now = Date.now(), buses = answer.buses.filter(b => b.trip !== ownTrip && now - b.observedAt <= DEFAULT_TIMING.staleAfterMs);
+  // Dale's corrected clock, so a phone that runs fast or slow does not hide fresh reports.
+  const now = serverNow(Date.now()), buses = answer.buses.filter(b => b.trip !== ownTrip && now - b.observedAt <= DEFAULT_TIMING.staleAfterMs);
   return buses.length ? { buses, source: answer.source, newestAt: Math.max(...buses.map(b => b.observedAt)) } : undefined;
 }

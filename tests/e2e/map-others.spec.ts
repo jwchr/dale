@@ -28,7 +28,7 @@ const bus = (trip: string, route: string, observedAt: number) => ({ trip, route,
 test('other reporting buses are counted under the map; an old report is left out', async ({ page }) => {
   const dialog = await ride(page, now => ({ v: 1, source: 'NJ Transit', receivedAt: now, buses: [
     bus('other-1@20261104', '165', now - 5_000), bus('other-2@20261104', '163', now - 20_000), bus('old@20261104', '144', now - 3_600_000)] }));
-  await expect(dialog.locator('.map-others')).toHaveText(/^2 other buses live · newest\s\d{1,2}:\d{2}\s[AP]M$/);
+  await expect(dialog.locator('.map-others')).toHaveText(/^2 other buses live · NJ Transit · newest\s\d{1,2}:\d{2}\s[AP]M$/);
   await expect(dialog.locator('[data-others]')).toHaveAttribute('data-others', '2');
 });
 
