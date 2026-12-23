@@ -1,5 +1,5 @@
 import { layers, namedFlavor } from '@protomaps/basemaps';
-import type { FeatureCollection, LineString, Point } from 'geojson';
+import type { Feature, FeatureCollection, Point, Polygon } from 'geojson';
 import { LngLat, Map as MapLibreMap, NavigationControl, type GeoJSONSource, type LngLatBoundsLike } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -19,30 +19,52 @@ import './liveMap.css';
 
 const PITCH = 58;
 const BERGEN = { center: [-74.05, 40.89] as [number, number], zoom: 10.6, pitch: PITCH };
-/** How much of the measured path behind a moving vehicle is drawn as its tail. */
-const TAIL_MS = 25_000;
 const NORTH_NJ: LngLatBoundsLike = [[-75.22, 40.48], [-73.89, 41.38]];
 const ALL_NJ: LngLatBoundsLike = [[-75.57, 38.92], [-73.89, 41.37]];
+/** Standing buses are drawn larger than life so they read on a phone: 19 m long, 4.4 m wide, 5.4 m tall. */
+const BUS = { half: 13, halfWide: 3, lower: 3, band: 5.4, top: 7.4 };
+const BOX_ZOOM = 14;
+const FOLLOW_ZOOM = 17.6;
+/** One steady color per route, so the same route is the same color all day. */
+const ROUTE_COLORS = ['#b933ad', '#0039a6', '#ee352e', '#ff6319', '#00933c', '#996633', '#6cbe45', '#a7a9ac', '#00a1de', '#c60c30'];
+const RAIL_COLOR = '#f2a900';
+function routeColor(route: string) {
+  let hash = 0;
+  for (const c of route) hash = (hash * 31 + c.charCodeAt(0)) >>> 0;
+  return ROUTE_COLORS[hash % ROUTE_COLORS.length];
+}
 const AREAS = ['bergen', 'north', 'nj'] as const;
 type Area = typeof AREAS[number];
 const MOTION_QUERY = '(prefers-reduced-motion: reduce)';
-const DRAW_INTERVAL_MS = 100;
+const DRAW_INTERVAL_MS = 50;
 const ATTRIBUTION = '<a href="https://protomaps.com">Protomaps</a> © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
 
 function vehicleData(vehicles: readonly FleetVehicle[]): FeatureCollection<Point> {
   return { type: 'FeatureCollection', features: vehicles.map(({ key, kind, route, lat, lon }) => ({
-    type: 'Feature', properties: { key, kind, route: bundledMapLabel(route) }, geometry: { type: 'Point', coordinates: [lon, lat] },
+    type: 'Feature', properties: { key, kind, route: bundledMapLabel(route), color: kind === 'lightrail' ? RAIL_COLOR : routeColor(route) },
+    geometry: { type: 'Point', coordinates: [lon, lat] },
   })) };
 }
 
-/** A fading tail behind each moving vehicle, along the direction it was last measured traveling. */
-function tailData(vehicles: readonly FleetVehicle[], tracks: FleetMotion): FeatureCollection<LineString> {
-  return { type: 'FeatureCollection', features: vehicles.flatMap(({ key, kind, lat, lon }) => {
-    const velocity = tracks.get(key)?.velocity;
-    if (!velocity || (!velocity.lat && !velocity.lon)) return [];
-    return [{ type: 'Feature' as const, properties: { kind },
-      geometry: { type: 'LineString' as const, coordinates: [[lon - velocity.lon * TAIL_MS, lat - velocity.lat * TAIL_MS], [lon, lat]] } }];
-  }) };
+/** A standing bus for each vehicle, turned to its measured direction of travel. */
+function boxData(vehicles: readonly FleetVehicle[], bearings: ReadonlyMap<string, number>): FeatureCollection<Polygon> {
+  const features: Feature<Polygon>[] = [];
+  for (const { key, kind, route, lat, lon } of vehicles) {
+    // A bus that has not moved since the screen opened has no measured direction yet; it stands facing north until it does.
+    const bearing = bearings.get(key) ?? 0;
+    const rad = bearing * Math.PI / 180, perLat = 1 / 111_320, perLon = 1 / (111_320 * Math.cos(lat * Math.PI / 180));
+    const corner = (along: number, across: number): [number, number] => [
+      lon + (along * Math.sin(rad) + across * Math.cos(rad)) * perLon,
+      lat + (along * Math.cos(rad) - across * Math.sin(rad)) * perLat,
+    ];
+    const first = corner(BUS.half, BUS.halfWide);
+    const ring = [first, corner(BUS.half, -BUS.halfWide), corner(-BUS.half, -BUS.halfWide), corner(-BUS.half, BUS.halfWide), first];
+    const color = kind === 'lightrail' ? RAIL_COLOR : routeColor(route);
+    for (const [base, height, paint] of [[0.5, BUS.lower, color], [BUS.lower, BUS.band, '#2b3340'], [BUS.band, BUS.top, '#f4f6f8']] as const) {
+      features.push({ type: 'Feature', properties: { key, base, height, color: paint }, geometry: { type: 'Polygon', coordinates: [ring] } });
+    }
+  }
+  return { type: 'FeatureCollection', features };
 }
 
 export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; now: number }) {
@@ -62,6 +84,7 @@ export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; n
   const tracks = useRef<FleetMotion>(new Map());
   const drawn = useRef<FleetVehicle[]>([]);
   const refreshDraw = useRef<() => void>(undefined);
+  const follow = useRef<string | undefined>(undefined);
   const priorPacket = useRef(packet);
   useLayoutEffect(() => {
     clock.current = now;
@@ -79,7 +102,7 @@ export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; n
     const tiles = `pmtiles://${base}${MAP_FILE}`;
     const glyphs = mapGlyphs(base, () => {});
     const detailZoom = 10;
-    const flavor = namedFlavor('dark');
+    const flavor = namedFlavor('light');
     const overview = layers('overview', flavor, { lang })
       .filter(layer => ['background', 'earth', 'water'].includes(layer.id))
       .map(layer => ({ ...layer, id: `overview-${layer.id}` }));
@@ -92,14 +115,14 @@ export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; n
       m = new MapLibreMap({
         container: mapElement.current,
         ...BERGEN,
-        minZoom: 5, maxZoom: 17, maxPitch: 60, dragRotate: false, touchPitch: false, renderWorldCopies: false,
+        minZoom: 5, maxZoom: 18.5, maxPitch: 66, dragRotate: false, touchPitch: false, renderWorldCopies: false,
         // Clamp the center, so even a wide, short window can show the whole state.
         transformConstrain: (center, zoom) => ({ center: new LngLat(
           Math.max(-75.8, Math.min(-73.6, center.lng)), Math.max(38.7, Math.min(41.6, center.lat)),
-        ), zoom: Math.max(5, Math.min(17, zoom)) }),
+        ), zoom: Math.max(5, Math.min(18.5, zoom)) }),
         attributionControl: { compact: true }, locale: s.locale,
         style: {
-          version: 8, glyphs: glyphs.url, sprite: `${base}map/sprites/dark`,
+          version: 8, glyphs: glyphs.url, sprite: `${base}map/sprites/light`,
           sources: {
             // The coarser tiles fill the margins of wide views beyond the zoom-7 tiles.
             overview: { type: 'vector', tiles: [`${tiles}/{z}/{x}/{y}`], maxzoom: 4, attribution: ATTRIBUTION },
@@ -107,34 +130,32 @@ export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; n
             statewide: { type: 'vector', tiles: [`${tiles}/{z}/{x}/{y}`], maxzoom: 7, attribution: ATTRIBUTION },
             protomaps: { type: 'vector', url: tiles, attribution: ATTRIBUTION },
             fleet: { type: 'geojson', data: vehicleData([]), maxzoom: 12 },
-            tails: { type: 'geojson', data: tailData([], new Map()), lineMetrics: true },
+            boxes: { type: 'geojson', data: boxData([], new Map()) },
           },
           layers: [...overview, ...statewide, ...detail, {
-            // Standing buildings, taller ones a brighter blue (heights from the map file; none on record = one low storey).
+            // Standing buildings in the map's own stone color (heights from the map file; none on record = one low storey).
             id: 'buildings-3d', type: 'fill-extrusion', source: 'protomaps', 'source-layer': 'buildings', minzoom: 12,
             paint: {
-              'fill-extrusion-color': ['interpolate', ['linear'], ['coalesce', ['get', 'height'], 8], 0, '#1b3358', 60, '#2c5596', 250, '#4f8be0'],
+              'fill-extrusion-color': ['interpolate', ['linear'], ['coalesce', ['get', 'height'], 8], 0, '#ece8e0', 60, '#d9d3c7', 250, '#c4bcae'],
               'fill-extrusion-height': ['coalesce', ['get', 'height'], 8],
               'fill-extrusion-base': ['coalesce', ['get', 'min_height'], 0],
-              'fill-extrusion-opacity': 0.85,
+              'fill-extrusion-opacity': 0.9,
             },
           }, {
-            id: 'fleet-tails', type: 'line', source: 'tails', layout: { 'line-cap': 'round' },
-            paint: { 'line-width': ['interpolate', ['linear'], ['zoom'], 6, 1.5, 12, 4, 16, 7],
-              'line-gradient': ['interpolate', ['linear'], ['line-progress'], 0, 'rgba(90,200,255,0)', 1, 'rgba(90,200,255,0.85)'] },
+            id: 'fleet-boxes', type: 'fill-extrusion', source: 'boxes', minzoom: BOX_ZOOM,
+            paint: { 'fill-extrusion-color': ['get', 'color'], 'fill-extrusion-base': ['get', 'base'], 'fill-extrusion-height': ['get', 'height'] },
           }, {
-            id: 'fleet-glow', type: 'circle', source: 'fleet',
-            paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 6, 6, 12, 14, 16, 22], 'circle-blur': 1,
-              'circle-color': ['match', ['get', 'kind'], 'lightrail', '#ffc43a', '#5ac8ff'], 'circle-opacity': 0.55 },
-          }, {
+            // The route badge: a plain colored dot from far away, a numbered badge from the county view in.
             id: 'fleet-dots', type: 'circle', source: 'fleet',
-            paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 6, 2, 12, 4, 16, 6],
-              'circle-color': ['match', ['get', 'kind'], 'lightrail', '#ffe19a', '#eaf8ff'],
-              'circle-stroke-color': ['match', ['get', 'kind'], 'lightrail', '#ffc43a', '#5ac8ff'], 'circle-stroke-width': 1.3 },
+            paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 6, 2.5, 9.5, 4, 10.4, 10, 16, 13],
+              'circle-color': ['get', 'color'], 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 1.5,
+              'circle-translate': ['interpolate', ['linear'], ['zoom'], BOX_ZOOM, ['literal', [0, 0]], BOX_ZOOM + 1.5, ['literal', [0, -46]]] },
           }, {
-            id: 'fleet-routes', type: 'symbol', source: 'fleet', minzoom: 12,
-            layout: { 'text-field': ['get', 'route'], 'text-font': ['Noto Sans Medium'], 'text-size': 12, 'text-offset': [0, 1.15], 'text-anchor': 'top' },
-            paint: { 'text-color': '#ffffff', 'text-halo-color': '#06101f', 'text-halo-width': 1.6 },
+            id: 'fleet-routes', type: 'symbol', source: 'fleet', minzoom: 10.4,
+            layout: { 'text-field': ['get', 'route'], 'text-font': ['Noto Sans Medium'], 'text-allow-overlap': true, 'text-ignore-placement': true,
+              'text-size': ['interpolate', ['linear'], ['zoom'], 10.4, 9, 16, 12] },
+            paint: { 'text-color': '#ffffff',
+              'text-translate': ['interpolate', ['linear'], ['zoom'], BOX_ZOOM, ['literal', [0, 0]], BOX_ZOOM + 1.5, ['literal', [0, -46]]] },
           }],
         },
       });
@@ -147,7 +168,8 @@ export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; n
     setArea('bergen');
     m.touchZoomRotate.disableRotation();
     m.addControl(new NavigationControl({ showCompass: false }), 'top-right');
-    m.on('movestart', event => { if (event.originalEvent) setArea(undefined); });
+    m.on('movestart', event => { if (event.originalEvent) { setArea(undefined); follow.current = undefined; } });
+    m.on('zoomend', () => { lastDraw = -Infinity; drawn.current = []; refreshDraw.current?.(); });
     // A fingertip is wider than a dot: take the nearest dot within 14 px of the tap.
     m.on('click', ({ point }) => {
       const near = m.queryRenderedFeatures([[point.x - 14, point.y - 14], [point.x + 14, point.y + 14]], { layers: ['fleet-dots'] });
@@ -159,11 +181,17 @@ export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; n
         if (d < bestD) { bestD = d; best = feature.properties.key; }
       }
       setPickedKey(best);
+      follow.current = best;
+      const at = best && drawn.current.find(v => v.key === best);
+      if (at) m.easeTo({ center: [at.lon, at.lat], zoom: Math.max(m.getZoom(), FOLLOW_ZOOM), pitch: 62, duration: preference.matches ? 0 : 1400 });
+      followFrom = performance.now() + (preference.matches ? 0 : 1450);
     });
     const preference = window.matchMedia(MOTION_QUERY);
     let styleLoaded = false, frame = 0, lastDraw = -Infinity, lostTimer: ReturnType<typeof setTimeout> | undefined;
     let contextLost = false;
     const cancelFrame = () => { cancelAnimationFrame(frame); frame = 0; };
+    const bearings = new Map<string, number>();
+    let followFrom = 0;
     const draw = () => {
       if (!styleLoaded || document.hidden || contextLost) return;
       const source = m.getSource<GeoJSONSource>('fleet');
@@ -175,7 +203,17 @@ export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; n
       });
       if (!unchanged) {
         source.setData(vehicleData(vehicles));
-        m.getSource<GeoJSONSource>('tails')?.setData(tailData(vehicles, tracks.current));
+        // A stopped bus keeps the direction it was last measured traveling.
+        for (const { key } of vehicles) {
+          const velocity = tracks.current.get(key)?.velocity;
+          if (velocity && (velocity.lat || velocity.lon)) {
+            bearings.set(key, Math.atan2(velocity.lon * Math.cos(tracks.current.get(key)!.fix.lat * Math.PI / 180), velocity.lat) * 180 / Math.PI);
+          }
+        }
+        if (bearings.size > vehicles.length + 500) { const live = new Set(vehicles.map(v => v.key)); for (const key of bearings.keys()) if (!live.has(key)) bearings.delete(key); }
+        m.getSource<GeoJSONSource>('boxes')?.setData(boxData(m.getZoom() >= BOX_ZOOM - 0.5 ? vehicles : [], bearings));
+        const followed = follow.current && vehicles.find(v => v.key === follow.current);
+        if (followed && performance.now() > followFrom) m.jumpTo({ center: [followed.lon, followed.lat] });
         lastDraw = performance.now();
       }
       drawn.current = vehicles;
@@ -217,7 +255,7 @@ export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; n
   useEffect(() => {
     const m = map.current;
     if (!m || failed) return;
-    const paint = () => m.setPaintProperty('fleet-dots', 'circle-stroke-width', ['case', ['==', ['get', 'key'], picked?.key ?? ''], 4, 1.3]);
+    const paint = () => m.setPaintProperty('fleet-dots', 'circle-stroke-width', ['case', ['==', ['get', 'key'], picked?.key ?? ''], 4, 1.5]);
     if (m.isStyleLoaded()) paint(); else void m.once('style.load', paint);
   }, [picked?.key, failed]);
 
@@ -225,6 +263,7 @@ export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; n
     const m = map.current;
     if (!m) return;
     setArea(next);
+    follow.current = undefined;
     const duration = reduced ? 0 : 650;
     if (next === 'bergen') m.flyTo({ ...BERGEN, duration });
     else m.fitBounds(next === 'north' ? NORTH_NJ : ALL_NJ, { padding: 22, duration, pitch: next === 'north' ? 45 : 30 });

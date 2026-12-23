@@ -68,7 +68,7 @@ test('shows no live vehicles on a 404 and a usable message without WebGL', async
   await expect(entry).toBeVisible();
 });
 
-test('tapping a dot shows that vehicle\'s route, report age and source', async ({ page }) => {
+test('tapping a bus shows its route, the source and how old NJ Transit\'s update is', async ({ page }) => {
   // The map opens centered on this point, so the dot sits at the middle of the canvas.
   const one: FleetPacket = { ...fleet, vehicles: [{ key: 'mock-mid', kind: 'bus', route: '165', lat: 40.89, lon: -74.05, at: AT }] };
   await openStats(page, 'en', 200, one);
@@ -77,7 +77,7 @@ test('tapping a dot shows that vehicle\'s route, report age and source', async (
   await expect(picked).toHaveCount(0);
   await expect(async () => {
     await canvas.click({ position: { x: (await canvas.boundingBox())!.width / 2 + 6, y: (await canvas.boundingBox())!.height / 2 + 6 } });
-    await expect(picked).toHaveText(/^Bus 165 · reported \d+ seconds ago · NJ Transit$/, { timeout: 1000 });
+    await expect(picked).toHaveText(/^Bus 165 · NJ Transit update \d+ seconds ago$/, { timeout: 1000 });
   }).toPass({ timeout: 15_000 });
   await canvas.click({ position: { x: 12, y: (await canvas.boundingBox())!.height - 60 } });
   await expect(picked).toHaveCount(0);
