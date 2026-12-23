@@ -53,10 +53,20 @@ test('the LIVE pill appears only when a shown bus has live NJ Transit data', asy
   await expect(page.locator('.dep-boards > li[data-arrival-kind="live"]').first()).toBeVisible();
 });
 
-test('without live data the pill says SCHEDULED, never LIVE', async ({ page }) => {
+// D113: no "Scheduled" label. With no word from NJ Transit at all there is no pill; never LIVE.
+test('without any NJ Transit answer there is no pill', async ({ page }) => {
   await setup(page, 'failed');
+  await expect(pill(page)).toHaveCount(0);
+});
+
+test('with an answer but no live prediction the pill counts the time since the last update', async ({ page }) => {
+  await setup(page, 'cancelled');
   await expect(pill(page)).toHaveAttribute('data-live', 'false');
-  await expect(pill(page)).toContainText('Scheduled');
+  await expect(pill(page)).toHaveText(/^Last update: \d+s ago$/);
+  await expect(pill(page)).not.toHaveAttribute('role', 'status');
+  const first = await pill(page).textContent();
+  await page.clock.runFor(5_000);
+  await expect(pill(page)).not.toHaveText(first!);
   await expect(pill(page)).not.toContainText('Live');
 });
 
@@ -280,7 +290,7 @@ for (const lang of ['en', 'es'] as const) test(`Routes & stops: the saved stop, 
   await expect(filter.locator('option')).toHaveText([r.allRoutes(2), '165', `165 · ${t.gateTurnpikeExpress}`]);
   const rows = card.locator('.routes-boards > li');
   await expect(rows).toHaveCount(3);
-  await expect(rows.first()).toContainText(t.dash.scheduled);
+  await expect(rows.first()).not.toContainText(t.dash.scheduled);
   await filter.selectOption({ label: '165' });
   await expect(rows.first().locator('.dep-board')).toContainText('165');
   await expect(rows.locator('.route-badge')).toHaveText(['165', '165', '165']);

@@ -78,7 +78,6 @@ import { useLiveDepartures } from './useLiveDepartures';
 import { departureEvidence, departureKey, requestFor, type DepartureEvidence } from '../domain/liveDepartures';
 import { upcomingCandidates, upcomingRequests, selectUpcoming, type UpcomingSet } from '../domain/upcoming';
 import { LastReturnCard } from './LastReturnCard';
-import { GateSource } from './GateSource';
 import { LazyScreen } from './LazyScreen';
 // Get me to New York stays in the main bundle: the offline cache saves only files the page names, and it must open offline.
 import { NyNow } from './NyNow';
@@ -908,8 +907,13 @@ function legFor(ds: Dataset, f: Favorite, reversedView: boolean): Leg | undefine
   return favoriteLeg(ds, f, reversedView);
 }
 
+// When Dale last heard from NJ Transit. Kept outside the screen, so leaving Home and coming back while checks fail
+// still counts from the last answer; a failed check clears the live answer but not this time.
+let lastHeardAt: number | undefined;
+
 function useLiveDepartureLookup(ds: Dataset, requests: ReturnType<typeof requestFor>[], now: number) {
   const live = useLiveDepartures(ds, requests, LIVE_API, now);
+  if (live?.batch?.receivedAt !== undefined) lastHeardAt = live.batch.receivedAt;
   const reports = new Map(live?.batch?.items.map(item => [departureKey(item.query), item]));
   const evidence = (d: Departure, toStopId: string): DepartureEvidence | undefined => {
     if (!live) return undefined;
@@ -918,7 +922,7 @@ function useLiveDepartureLookup(ds: Dataset, requests: ReturnType<typeof request
     if (live.state !== 'available') return { kind: live.state === 'unavailable' ? 'unavailable' : asked ? 'checking' : 'limited' };
     return departureEvidence(live.batch, reports.get(key), now, live.carried === true && asked);
   };
-  return { live, reports, evidence };
+  return { live, reports, evidence, heardAt: lastHeardAt };
 }
 
 function Home({ ctx, favorites, count, setFavorites, reversedIds, toggleReversed, onGuide, onChoose, onAllDay, onDeparture, onRescue, printedCommutes = [], onFind, onMoveDone, onLocation }: {
@@ -940,7 +944,7 @@ function Home({ ctx, favorites, count, setFavorites, reversedIds, toggleReversed
   }), [favorites, reversedIds, ds, now, count]);
   // One browser batch/poll for all cards; the private relay still fetches NJ Transit globally once.
   const requests = upcomingRequests(ds, models, now);
-  const { live, reports, evidence } = useLiveDepartureLookup(ds, requests, now);
+  const { live, reports, evidence, heardAt } = useLiveDepartureLookup(ds, requests, now);
   const distanceFor = useDepartureDistances(ds, LIVE_API, requests, live?.batch, now);
   // The next bus's own GPS for the home map: only the position the live check validated for this exact trip, and only while fresh.
   const gpsFor = (d: Departure, toStopId: string): VehicleObservation | undefined => {
@@ -969,7 +973,7 @@ function Home({ ctx, favorites, count, setFavorites, reversedIds, toggleReversed
     );
   }
   // Keyed by favorite, so a half-typed rename never carries over to a different trip after a reorder.
-  const card = (f: Favorite, i: number, dash?: DashboardParts) => <FavoriteCard key={f.id} ctx={ctx} fav={f} count={count} model={models[i]!.set} liveEnabled={!!live} evidence={evidence} distance={d => distanceFor(requestFor(ds, d, models[i]!.leg!.toStopId))} editing={editing} rev={reversedIds.has(f.id)} onReverse={() => toggleReversed(f.id)} first={i === 0} last={i === favorites.length - 1}
+  const card = (f: Favorite, i: number, dash?: DashboardParts) => <FavoriteCard key={f.id} ctx={ctx} fav={f} count={count} model={models[i]!.set} liveEnabled={!!live} updatedAt={heardAt} evidence={evidence} distance={d => distanceFor(requestFor(ds, d, models[i]!.leg!.toStopId))} editing={editing} rev={reversedIds.has(f.id)} onReverse={() => toggleReversed(f.id)} first={i === 0} last={i === favorites.length - 1}
     onMove={(dlt) => setFavorites((l) => moveFavorite(l, f.id, dlt))}
     onRemove={() => setFavorites((l) => removeFavorite(l, f.id))}
     onRename={(name) => setFavorites((l) => renameFavorite(l, f.id, name))}
@@ -1057,8 +1061,8 @@ function boardDestination(ds: Dataset, d: Departure, t: Strings): { main: string
 const nyNowLabel = (terminal: string | undefined, t: Strings, located: boolean) =>
   NY_NOW && located && isNyTerminal(terminal) ? t.nyNow.entry : terminal ? t.rescue.otherWays : t.rescue.title;
 
-function FavoriteCard({ ctx, fav, count, model, liveEnabled, evidence, distance, editing, rev, onReverse, first, last, onMove, onRemove, onRename, onLeavePlan, onAllDay, onDeparture, onRescue, onChoose, dash }: {
-  ctx: Ctx; fav: Favorite; count: number; model: UpcomingSet; distance: (d: Departure) => ReportedRouteDistance | undefined; liveEnabled: boolean; evidence: (d: Departure, toStopId: string) => DepartureEvidence | undefined; editing: boolean; rev: boolean; onReverse: () => void; first: boolean; last: boolean;
+function FavoriteCard({ ctx, fav, count, model, liveEnabled, updatedAt, evidence, distance, editing, rev, onReverse, first, last, onMove, onRemove, onRename, onLeavePlan, onAllDay, onDeparture, onRescue, onChoose, dash }: {
+  ctx: Ctx; fav: Favorite; count: number; model: UpcomingSet; distance: (d: Departure) => ReportedRouteDistance | undefined; liveEnabled: boolean; updatedAt?: number; evidence: (d: Departure, toStopId: string) => DepartureEvidence | undefined; editing: boolean; rev: boolean; onReverse: () => void; first: boolean; last: boolean;
   onMove: (d: -1 | 1) => void; onRemove: () => void; onRename: (s: string) => void; onLeavePlan: (p: LeavePlan | undefined) => void;
   onAllDay: (leg: Leg, title: string) => void; onDeparture: (d: Departure, leg: Leg) => void;
   onRescue: (leg: Leg, label: 'home' | 'other', usualRouteId?: string) => void;
@@ -1232,7 +1236,7 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, evidence, distance,
   {express && <p className="next-express" data-testid="next-express">
     <span>{t.nextExpress}</span><span className="express-mini">165</span><span>{t.gateTurnpikeExpress}</span>
     <span>{express.estimated && <><span aria-hidden="true">~</span><span className="sr-only">{t.estimatedWord} </span></>}
-      {nextExpressTime(express.departs, now, ctx.tz, ctx.lang)}{' · '}{t.scheduledOnly}
+      {nextExpressTime(express.departs, now, ctx.tz, ctx.lang)}
     </span>
   </p>}
   {soonest && rows[soonest.index] && <p className="small leave-why">{t.leave.arrivesFirstWhy(
@@ -1271,7 +1275,7 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, evidence, distance,
           <section className="dash-panel dash-arrivals" aria-labelledby={`${evidencePrefix}-arrivals`}>
             <div className="dash-section-head">
               <div><p className="dash-eyebrow">{d.atYourStop}</p><h2 className="dash-title" id={`${evidencePrefix}-arrivals`}>{from?.terminal ? d.nextDepartures : d.nextArrivals}</h2></div>
-              <StatusPill t={t} live={anyLive} />
+              <StatusPill t={t} live={anyLive} updatedAt={updatedAt} now={now} />
             </div>
             {anyLive && <p className="dash-arrival-source small muted">
               {d.liveUpdated(Math.max(0, Math.floor((now - oldestPrediction) / 1000)))}
@@ -1464,6 +1468,7 @@ function EvidenceLine({ t, now, observedAt, live, reason, gateUnknown, id, quiet
     {why && <span className="dep-reason">{gateUnknown && ' · '}{why}</span>}
   </p>;
   const lead = gateUnknown ? <><span className="dep-gate" data-status="unknown">{t.gateUnknown}</span> · </> : null;
+  if (source === undefined && why === undefined && !lead) return null;
   return <p id={id} className="dep-evidence">
     {source !== undefined && <span className="dep-source">{lead}{source}</span>}
     {why !== undefined && <span className="dep-reason">{source === undefined && lead}{why}</span>}
@@ -1471,13 +1476,14 @@ function EvidenceLine({ t, now, observedAt, live, reason, gateUnknown, id, quiet
   </p>;
 }
 
-function homeArrivalReason(ctx: Ctx, dep: Departure, evidence: DepartureEvidence): string {
+function homeArrivalReason(ctx: Ctx, dep: Departure, evidence: DepartureEvidence): string | undefined {
   const l = ctx.t.live.rows;
   if (evidence.kind === 'no-prediction') {
     const starts = tripStopTimes(ctx.ds, dep)[0]?.at;
     if (starts && starts > ctx.now) return l.notStarted(formatTime12(starts, ctx.tz, ctx.lang) + (localYmd(starts, ctx.tz) !== localYmd(ctx.now, ctx.tz) ? ' · ' + fmtYmd(localYmd(starts, ctx.tz), ctx.lang) : ''));
   }
-  return l.reasons[evidence.kind];
+  // D113: a plain "no live data, showing the schedule" line is left out; only a real problem gets words.
+  return evidence.kind === 'unavailable' || evidence.kind === 'stale' ? undefined : l.reasons[evidence.kind];
 }
 
 /** Leave-by countdown and arrive-by line for one direction of a saved commute (issue #54). Scheduled times only. */
@@ -1705,18 +1711,15 @@ function departureGate(ds: Dataset, dep: Departure, postings: GatePosting[]): Ga
   return withPrintedCheck(answer, printed, dep.pattern.variant ?? 'local', serviceMinute, dayType);
 }
 
-/** Source and receipt age of a posted gate, with the latency notice past one minute. */
-const gateSource = (t: Strings, ageMs = 0) => `NJ Transit · ${t.gateReceiptAge(ageMs)}${ageMs >= 60_000 ? ` · ${t.gateLatencyNotice}` : ''}`;
-/** Departure-row gate: a posted gate stands out, with its source and age on a quieter line under it. */
-const GateText = ({ t, g }: { t: Strings; g: GateAnswer }) => g.status === 'posted'
-  ? <><span className="gate-posted">{t.gatePosted(g.gate, g.door)}</span><span className="gate-row-source"><GateSource t={t} ageMs={g.ageMs} measuredAt={g.ageMeasuredAt} /></span>{g.printed && <span className="gate-disagree">{t.gateDisagreeRow(g.printed.gate)}</span>}</>
-  : <>{gateLine(t, g)}</>;
 /**
- * Every gate surface uses the same source-qualified receipt age and latency notice.
- * Published and unknown fallback lines retain their existing wording.
+ * Departure-row gate: a posted gate stands out. No source or age line (D113, Jeff, Dec 22, 2026); a posted gate older
+ * than GATE_MAX_AGE_MS is already dropped in gateFor, and the source is named once on About & sources.
  */
+const GateText = ({ t, g }: { t: Strings; g: GateAnswer }) => g.status === 'posted'
+  ? <><span className="gate-posted">{t.gatePosted(g.gate, g.door)}</span>{g.printed && <span className="gate-disagree">{t.gateDisagreeRow(g.printed.gate)}</span>}</>
+  : <>{gateLine(t, g)}</>;
 const gateLine = (t: Strings, g: GateAnswer) =>
-  g.status === 'posted' ? `${t.gatePosted(g.gate, g.door)} · ${gateSource(t, g.ageMs)}${g.printed ? ` · ${t.gateDisagreeRow(g.printed.gate)}` : ''}`
+  g.status === 'posted' ? `${t.gatePosted(g.gate, g.door)}${g.printed ? ` · ${t.gateDisagreeRow(g.printed.gate)}` : ''}`
     : g.status === 'usual' ? t.gateUsual(g.gate, g.door)
       : g.status === 'published' ? `${t.gatePublished(g.gate, g.door)} · ${t.gateRuleTag}`
         : t.gateUnknown;
@@ -1729,12 +1732,11 @@ export function DepartureGateCard({ ds, dep, postings, t, lang }: {
   return (
     <div className="card gate-card" data-status={gate.status}>
       <h2>{t.gateTitle}</h2>
-      {gate.status === 'posted' && <><p className="gate-big">{t.gatePosted(gate.gate, gate.door)}</p><p className="muted small gate-source"><GateSource t={t} ageMs={gate.ageMs} measuredAt={gate.ageMeasuredAt} /></p>
+      {gate.status === 'posted' && <><p className="gate-big">{t.gatePosted(gate.gate, gate.door)}</p>
         {gate.printed && <p className="gate-disagree-card" role="note">{t.gateDisagree(t.gatePosted(gate.gate, gate.door), t.gatePosted(gate.printed.gate, gate.printed.door))}</p>}</>}
       {gate.status === 'usual' && <><p className="gate-big">{t.gateUsual(gate.gate, gate.door)}</p><p className="muted small">{t.gateUsualNote(gate.samples)}</p></>}
       {gate.status === 'published' && <><p className="gate-big">{t.gatePublished(gate.gate, gate.door)}</p><p className="muted small">{t.gatePublishedNote(fmtYmd(gate.effective, lang))}</p></>}
       {gate.status === 'unknown' && <p className="gate-big">{t.gateUnknown}</p>}
-      <p className="small">{t.gateConfirm}</p>
       {!ds.meta.demo && <p className="muted small" role="note">{t.gateConstruction}</p>}
       <p className="warn small" role="note">{t.ticketWarning}</p>
       <a className="link" href="https://www.njtransit.com/app" target="_blank" rel="noreferrer">{t.buyTicket} ↗</a>
@@ -1810,9 +1812,6 @@ function DepartureDetail({ ctx, dep, leg, pastReports, busSession, lockedLive, a
               : <span className="muted">{t.arrival.scheduleUnknown}</span>}</div>
           )}
         </div>
-        {/* The reason opens on a tap; a hover title never shows on a phone (roadmap A15). */}
-        <details className="sched-why"><summary><span className="badge-sched">{t.scheduledOnly}</span></summary><p className="muted small">{t.scheduledOnlyWhy}</p></details>
-        <p className="muted small">{ds.meta.realtime ? t.live.scheduleHelp : t.scheduledOnlyHelp}</p>
         {(dep.estimated || (alightIndex > dep.stopIndex && times[alightIndex]?.estimated)) && <p className="muted small">{t.estimatedNote}</p>}
       </div>
 

@@ -48,26 +48,16 @@ for (const lang of ['en', 'es'] as const) {
     await expect(page.getByRole('button', { name: t.busLock.begin, exact: true })).toBeVisible();
   });
 
-  test(`"Scheduled only" explains itself on hover (${lang})`, async ({ page }) => {
-    const t = strings[lang];
+  // D113: a time with no live report carries no "Scheduled only" label, on the home card or the bus page.
+  test(`no "Scheduled only" label on the home card or the bus page (${lang})`, async ({ page }) => {
     await open(page, lang);
-    const badge = page.getByText(t.scheduledOnly, { exact: true }).first();
-    await expect(badge).toBeVisible();
-    await expect(badge).toHaveAttribute('title', t.scheduledOnlyWhy);
-  });
-
-  // Roadmap A15: a hover title never shows on a phone, so on the bus page the reason opens on a tap.
-  test(`"Scheduled only" on the bus page opens its reason on a tap (${lang})`, async ({ page }) => {
-    const t = strings[lang];
-    await open(page, lang);
+    await expect(page.locator('.dep').first()).toBeVisible();
+    await expect(page.locator('.badge-sched')).toHaveCount(0);
+    await expect(page.locator('main')).not.toContainText(/Scheduled only|Solo horario/i);
     await page.locator('.dep').first().click();
     await page.getByRole('button', { name: MORE[lang], exact: true }).click();
-    const why = page.locator('.sched-why');
-    await expect(why.locator('summary')).toHaveText(t.scheduledOnly);
-    await expect(why.getByText(t.scheduledOnlyWhy, { exact: true })).toBeHidden();
-    await why.locator('summary').click();
-    await expect(why.getByText(t.scheduledOnlyWhy, { exact: true })).toBeVisible();
-    expect((await why.locator('summary').boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await expect(page.locator('.sched-why, .badge-sched')).toHaveCount(0);
+    await expect(page.locator('main')).not.toContainText(/Scheduled only|Solo horario/i);
   });
 
   // Neon Dec04 zi: the same unlock button on the earlier-buses list.

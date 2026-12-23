@@ -11,7 +11,6 @@ export function DepartureTimes({ evidence, boarding, boardingEstimated, arrival,
   time: (at: number, estimated: boolean) => ReactNode; usual?: ReactNode; showBoardingSource?: boolean;
 }) {
   const r = t.live.rows, liveBoard = evidence.boarding, liveArrival = evidence.arrival;
-  const scheduled = showBoardingSource ? t.dash.scheduled : t.scheduledOnly;
   const status = liveBoard && onTimeState(boarding, liveBoard.at);
   const badgeText = status && (status.state === 'on-time' ? t.onTime.label
     : status.state === 'early' ? t.onTime.early(status.minutes) : t.onTime.late(status.minutes));
@@ -23,8 +22,7 @@ export function DepartureTimes({ evidence, boarding, boardingEstimated, arrival,
       <span className="dep-place">{r.atYourStop}</span>
       <span className="dep-clock-line">{signal(!!liveBoard)}<span className="dep-time">{time(liveBoard?.at ?? boarding, liveBoard ? false : boardingEstimated)}</span></span>
       {liveBoard && showBoardingSource && <strong className="badge-live">{t.dash.live}</strong>}
-      {status ? <strong className={`ontime ontime-${status.state}`}>{badgeText}</strong>
-        : <strong className="badge-sched" title={t.scheduledOnlyWhy}><SignText text={scheduled} /></strong>}
+      {status && <strong className={`ontime ontime-${status.state}`}>{badgeText}</strong>}
       {liveBoard && <span className="dep-original">{r.scheduleShort} {time(boarding, boardingEstimated)}</span>}
       {usual}
     </span>
@@ -32,7 +30,7 @@ export function DepartureTimes({ evidence, boarding, boardingEstimated, arrival,
       <span className="dep-place">{destination}</span>
       <span className="dep-clock-line">{signal(!!liveArrival)}{liveArrival ? <span className="dep-arrival-time">{time(liveArrival.at, false)}</span>
         : arrival ? <span className="dep-arrival-scheduled">{time(arrival.at, arrival.estimated)}</span> : <span className="dep-arrival-scheduled"><SignText text={t.arrival.scheduleUnknown} /></span>}</span>
-      <strong className={liveArrival ? 'badge-destination-live' : 'badge-sched'} title={liveArrival ? undefined : t.scheduledOnlyWhy}><SignText text={liveArrival ? r.live : scheduled} /></strong>
+      {liveArrival && <strong className="badge-destination-live"><SignText text={r.live} /></strong>}
       {liveArrival && arrival && <span className="dep-destination-original">{r.scheduleShort} {time(arrival.at, arrival.estimated)}</span>}
     </span>
   </span>;
