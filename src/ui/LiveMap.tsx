@@ -41,6 +41,11 @@ function vehicleColor(kind: FleetVehicle2['kind'], route: string) {
   if (kind === 'train') return railLineByCode(route)?.color ?? '#59616d';
   return kind === 'lightrail' ? RAIL_COLOR : routeColor(route);
 }
+/** Dark lettering on a light line color (yellow, tan), white on the rest, so a badge reads without an outline. */
+function inkOn(color: string) {
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16) / 255) as [number, number, number];
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.55 ? '#14213d' : '#ffffff';
+}
 const AREAS = ['bergen', 'north', 'nj'] as const;
 type Area = typeof AREAS[number];
 const MOTION_QUERY = '(prefers-reduced-motion: reduce)';
@@ -49,7 +54,7 @@ const ATTRIBUTION = '<a href="https://protomaps.com">Protomaps</a> © <a href="h
 
 function vehicleData(vehicles: readonly FleetVehicle2[]): FeatureCollection<Point> {
   return { type: 'FeatureCollection', features: vehicles.map(({ key, kind, route, lat, lon }) => ({
-    type: 'Feature', properties: { key, kind, route: bundledMapLabel(route), color: vehicleColor(kind, route) },
+    type: 'Feature', properties: { key, kind, route: bundledMapLabel(route), color: vehicleColor(kind, route), ink: kind === 'train' ? inkOn(vehicleColor(kind, route)) : '#ffffff' },
     geometry: { type: 'Point', coordinates: [lon, lat] },
   })) };
 }
@@ -187,14 +192,15 @@ export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; n
             // The route badge: a plain colored dot from far away, a numbered badge from the county view in.
             id: 'fleet-dots', type: 'circle', source: 'fleet',
             paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 6, 2.5, 9.5, 4,
-              10.4, ['case', trainBadge, 17, 10], 16, ['case', trainBadge, 22, 13]],
+              10.4, ['case', trainBadge, 19, 10], 16, ['case', trainBadge, 24, 13]],
               'circle-color': ['get', 'color'], 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 1.5,
               'circle-translate': ['interpolate', ['linear'], ['zoom'], BOX_ZOOM, ['literal', [0, 0]], BOX_ZOOM + 1.5, ['literal', [0, -46]]] },
           }, {
             id: 'fleet-routes', type: 'symbol', source: 'fleet', minzoom: 10.4,
             layout: { 'text-field': ['get', 'route'], 'text-font': ['Noto Sans Medium'], 'text-allow-overlap': true, 'text-ignore-placement': true,
-              'text-size': ['interpolate', ['linear'], ['zoom'], 10.4, 9, 16, 12] },
-            paint: { 'text-color': '#ffffff', 'text-halo-color': '#14213d', 'text-halo-width': ['case', trainBadge, 1, 0],
+              // A five-letter line code (MNBNP) is set smaller so it stays inside its badge.
+              'text-size': ['interpolate', ['linear'], ['zoom'], 10.4, ['case', ['>=', ['length', ['get', 'route']], 5], 8, 9], 16, ['case', ['>=', ['length', ['get', 'route']], 5], 10.5, 12]] },
+            paint: { 'text-color': ['get', 'ink'],
               'text-translate': ['interpolate', ['linear'], ['zoom'], BOX_ZOOM, ['literal', [0, 0]], BOX_ZOOM + 1.5, ['literal', [0, -46]]] },
           }],
         },
@@ -371,7 +377,7 @@ export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; n
           </div>}
           {picked && pickedSource && <div className="live-map-follow">
             <span className="live-map-badge" aria-hidden="true" style={{ background: vehicleColor(picked.kind, picked.route),
-              textShadow: picked.kind === 'train' ? '0 0 2px #14213d, 0 0 3px #14213d' : undefined }}>{bundledMapLabel(picked.route)}</span>
+              color: picked.kind === 'train' ? inkOn(vehicleColor(picked.kind, picked.route)) : undefined }}>{bundledMapLabel(picked.route)}</span>
             <div>
               <p className="live-map-picked" role="status">
                 {s.picked(picked.kind, (picked.kind === 'train' && railLineByCode(picked.route)?.name) || bundledMapLabel(picked.route),
