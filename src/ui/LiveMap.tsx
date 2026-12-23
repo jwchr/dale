@@ -297,7 +297,8 @@ export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; n
       m.setPaintProperty('fleet-dots', 'circle-stroke-width', ['case', mine, 4, 1.5]);
       m.setPaintProperty('fleet-dots', 'circle-opacity', shown);
       m.setPaintProperty('fleet-dots', 'circle-stroke-opacity', shown);
-      m.setPaintProperty('fleet-routes', 'text-opacity', shown);
+      // While a bus is followed, the far-off route numbers pile up unreadably along the horizon, so they step aside too.
+      m.setPaintProperty('fleet-routes', 'text-opacity', picked ? ['step', ['zoom'], 1, BOX_ZOOM + 1.5, 0] : 1);
     };
     // isStyleLoaded() is false whenever tiles are still arriving (always, right after the camera moves to a bus),
     // and 'style.load' fires only once, so ask for the layer itself.

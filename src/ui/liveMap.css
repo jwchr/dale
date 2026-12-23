@@ -5,10 +5,13 @@
 .live-map-count { margin-block: .4rem 0; color: var(--muted); }
 .live-map-stage { position: relative; flex: 1; display: flex; flex-direction: column; margin-inline: -.6rem; }
 .live-map .route-map { flex: 1; height: auto; margin: 0; background: #e8e4dc; min-height: max(340px, calc(100dvh - 24rem)); }
-.live-map-follow { position: absolute; inset: auto .6rem 2.4rem .6rem; display: flex; align-items: center; gap: .6rem; padding: .45rem .6rem; border-radius: 14px; font-size: .9rem; line-height: 1.25; background: rgb(255 255 255 / .94); box-shadow: 0 4px 16px rgb(0 0 0 / .22); color: #14213d; }
-.live-map-follow > div { flex: 1; min-width: 0; }
+.live-map-follow { position: absolute; inset: auto .6rem 2.4rem .6rem; display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; padding: .45rem .6rem; border-radius: 14px; font-size: .9rem; line-height: 1.25; background: rgb(255 255 255 / .94); box-shadow: 0 4px 16px rgb(0 0 0 / .22); color: #14213d; }
+.live-map-follow > div { flex: 1 1 9rem; min-width: 0; }
 .live-map-follow p { margin: 0; }
 .live-map-follow button { flex: none; min-height: 44px; padding-inline: .3rem; font-size: .85rem; }
 .live-map-badge { flex: none; display: grid; place-items: center; min-width: 2.3rem; height: 2.3rem; padding-inline: .3rem; border-radius: 999px; background: #0a3d91; color: #fff; font-weight: 700; }
 .live-map-speed { color: #4a5568; }
 .live-map-picked { font-weight: 600; font-size: .85rem; text-wrap: balance; }
+/* Enlarged text: the button drops under the words instead of squeezing them to one word a line. */
+.live-map-follow button { margin-inline-start: auto; }
+.live-map .maplibregl-ctrl-group button { width: 44px; height: 44px; }
