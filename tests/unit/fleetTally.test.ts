@@ -135,7 +135,8 @@ it('publishes rounded train fixes with opaque daily keys and drops expired repor
   const id = 'synthetic-nec-id', fix = { id, route: 'NEC', lat: 0.234567, lon: 0.123456, at: before - 1_000 };
   const trains = { sourceAt: before, fixes: [fix, { ...fix, id: 'synthetic-stale', at: before - FLEET_MAX_AGE_MS - 1 }] };
   expect(tally.fleet2(before)).toBeUndefined();
-  expect(tally.fleet2(before, trains)).toMatchObject({ sources: { train: { source: FLEET_TRAIN_SOURCE, sourceAt: before } }, vehicles: [] });
+  // Trains show even before the first bus answer of the day.
+  expect(tally.fleet2(before, trains)).toMatchObject({ sources: { train: { source: FLEET_TRAIN_SOURCE, sourceAt: before } }, vehicles: [{ kind: 'train', route: 'NEC', at: fix.at }] });
 
   tally.addVehicleRows(rows(0.123456), before);
   const packet = tally.fleet2(before, trains)!;

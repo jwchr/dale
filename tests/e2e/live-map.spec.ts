@@ -108,6 +108,17 @@ test('asks the newer list again after both lists were missing, as while the Work
   await expect(page.locator('.live-map-count')).toHaveText(/^1 train live · NJ Transit · newest/);
 });
 
+test('a map showing the older list picks up trains once the newer list answers, as after a Worker update', async ({ page }) => {
+  await openMap(page, 'en', 200);
+  await expect(page.locator('.live-map-count')).toHaveText(/ live · NJ Transit · newest/);
+  await expect(page.locator('.live-map-count')).not.toHaveText(/train/);
+  const v2: FleetPacket2 = { v: 2, receivedAt: AT, sources: { train: { source: FLEET_TRAIN_SOURCE, sourceAt: AT } },
+    vehicles: [{ key: 'mock-train', kind: 'train', route: 'PASC', lat: 40.89, lon: -74.05, at: AT - 40_000 }] };
+  await page.route(url => url.pathname === FLEET2_PATH, route => route.fulfill({ json: v2 }));
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(page.locator('.live-map-count')).toHaveText(/^1 train live · NJ Transit · newest/);
+});
+
 // Each check opens the map fresh and taps once: after a tap the camera swings in behind the bus, so the dot is no
 // longer at the middle of the canvas for a second tap.
 async function followMiddleBus(page: Page) {

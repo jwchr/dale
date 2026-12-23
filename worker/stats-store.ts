@@ -167,7 +167,10 @@ export class StatsStore {
 
   /** Saves a train answer that no bus answer carried into a checkpoint, as when the bus feed fails on this wake. */
   async saveTrains(now: number) {
-    if (!this.ready || !this.trainsUnsaved) return;
+    if (!this.trainsUnsaved) return;
+    // After a restart nothing else may have read the checkpoint yet; never save over one that was not read.
+    if (!this.ready) await this.restore(now);
+    if (!this.ready) return;
     while (this.saving) await this.saving;
     if (!this.trainsUnsaved) return;
     this.lastCheckpointAttempt = now;

@@ -204,6 +204,8 @@ it('still lists trains after the Worker restarts between answers, without any NJ
 it('saves a new train answer even when the bus feed fails on that wake', async () => {
   const h = harness(STATS_NOW, true);
   await h.alarm();
+  // The Worker left memory in between, so this wake starts without the checkpoint read.
+  h.restart();
   h.busFails();
   h.time(STATS_NOW + 30_000);
   await h.alarm();

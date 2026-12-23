@@ -22,3 +22,19 @@ const byCode = new Map<string, RailLine>(Array.from(RAIL_LINES.values(), line =>
 
 export const railLineById = (id: string) => RAIL_LINES.get(id);
 export const railLineByCode = (code: string) => byCode.get(code);
+export const railLines = (): readonly RailLine[] => Array.from(RAIL_LINES.values());
+
+const luminance = (color: string) => {
+  const [r, g, b] = [1, 3, 5].map(i => {
+    const c = parseInt(color.slice(i, i + 2), 16) / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  }) as [number, number, number];
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+/** WCAG contrast ratio between two #rrggbb colors. */
+export const contrast = (a: string, b: string) => {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x) as [number, number];
+  return (hi + 0.05) / (lo + 0.05);
+};
+/** Navy or white lettering, whichever reads better on this badge color. */
+export const inkOn = (color: string) => contrast('#14213d', color) >= contrast('#ffffff', color) ? '#14213d' : '#ffffff';

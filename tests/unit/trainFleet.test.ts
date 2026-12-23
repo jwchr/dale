@@ -47,3 +47,11 @@ it('keeps only the newest reports when an answer is far larger than the real tra
   expect(readSavedTrains({ sourceAt: STATS_NOW, fixes })?.fixes).toHaveLength(MAX_TRAINS);
   expect(readSavedTrains({ sourceAt: STATS_NOW, fixes: [...fixes, fixes[0]] })).toBeUndefined();
 });
+
+it('drops a train whose id is too long to be real, when decoded and when read back', () => {
+  const long = 'x'.repeat(121);
+  expect(readTrainPositions(binaryFeed([row(long), row('synthetic-ok')]), STATS_NOW)!.map(fix => fix.id)).toEqual(['synthetic-ok']);
+  const fix = { id: long, route: 'NEC', lat: 0.25, lon: 0.5, at: STATS_NOW - 1000 };
+  expect(readSavedTrains({ sourceAt: STATS_NOW, fixes: [fix] })).toBeUndefined();
+  expect(readSavedTrains({ sourceAt: STATS_NOW, fixes: [{ ...fix, id: 'x'.repeat(120) }] })?.fixes).toHaveLength(1);
+});

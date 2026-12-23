@@ -16,29 +16,28 @@ export function useFleet(api: string | undefined, now: number): {
     setAnswer(undefined);
     if (!api) return;
     let stopped = false, ctl: AbortController | undefined, next: ReturnType<typeof setTimeout> | undefined;
-    let path = FLEET2_PATH;
     const visible = () => !document.hidden;
     async function poll() {
       if (!api || stopped || !visible()) return;
       const controller = new AbortController(); ctl = controller;
       const timeout = setTimeout(() => controller.abort(), 8000);
       const sentAt = clockSample();
-      const read = (from = path) => fetch(new URL(from, api), { signal: controller.signal, cache: 'no-store', credentials: 'omit', redirect: 'error' });
+      const read = (from: string) => fetch(new URL(from, api), { signal: controller.signal, cache: 'no-store', credentials: 'omit', redirect: 'error' });
       let answerSentAt = sentAt;
       let packet: FleetPacket2 | undefined;
       try {
-        let response = await read();
-        if (path === FLEET2_PATH && response.status === 404) {
+        // The newer list is asked first every time, so a map left open across a Worker update picks up trains.
+        let response = await read(FLEET2_PATH);
+        const legacy = response.status === 404;
+        if (legacy) {
           controller.signal.throwIfAborted();
-          // Keep the older list only once it answers: a Worker that is still starting returns 404 for both.
           answerSentAt = clockSample();
           response = await read(FLEET_PATH);
-          if (response.ok) path = FLEET_PATH;
         }
         if (response.ok) {
           noteServerClock(response.headers.get(LIVE_ANSWERED_AT_HEADER), answerSentAt);
           const value: unknown = await response.json();
-          packet = path === FLEET2_PATH ? readFleet2(value) : readAnyFleet(value);
+          packet = legacy ? readAnyFleet(value) : readFleet2(value);
           controller.signal.throwIfAborted();
         }
       } catch { packet = undefined; }

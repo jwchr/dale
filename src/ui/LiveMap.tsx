@@ -7,7 +7,7 @@ import { liveNow } from '../data/appClock';
 import { holdUpdates } from '../data/appUpdate';
 import type { FleetVehicle2 } from '../domain/fleet';
 import { fleetMotion, isFreshFleetFix, startFleetMotion, type FleetMotion } from '../domain/fleetMotion';
-import { railLineByCode } from '../domain/railLines';
+import { inkOn, railLineByCode } from '../domain/railLines';
 import { formatTime12 } from '../domain/time';
 import type { Lang } from './i18n';
 import { liveMapStrings } from './liveMapStrings';
@@ -40,11 +40,6 @@ function routeColor(route: string) {
 function vehicleColor(kind: FleetVehicle2['kind'], route: string) {
   if (kind === 'train') return railLineByCode(route)?.color ?? '#59616d';
   return kind === 'lightrail' ? RAIL_COLOR : routeColor(route);
-}
-/** Dark lettering on a light line color (yellow, tan), white on the rest, so a badge reads without an outline. */
-function inkOn(color: string) {
-  const [r, g, b] = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16) / 255) as [number, number, number];
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.55 ? '#14213d' : '#ffffff';
 }
 const AREAS = ['bergen', 'north', 'nj'] as const;
 type Area = typeof AREAS[number];
