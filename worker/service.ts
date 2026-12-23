@@ -41,7 +41,7 @@ import { METHOD_VERSION, TROUBLE_PATH } from './transit-trouble-summary';
 import { parseConfidenceQuery } from '../src/domain/arrivalConfidence';
 import { createRoadTimesHandler, ROAD_PATH, type RoutingEnv } from './road-times';
 import { STATS_PATH } from '../src/domain/stats';
-import { FLEET_PATH } from '../src/domain/fleet';
+import { FLEET_CACHE_S, FLEET_PATH } from '../src/domain/fleet';
 import { StatsStore, STATS_OFF } from './stats-store';
 const riverTableLastDate = Object.keys(riverLineTrips).sort().at(-1);
 interface Storage extends Partial<HistoryStorage> {
@@ -53,7 +53,7 @@ interface Env extends Credentials, RideEnv, RoutingEnv { LIVE_GATES?: string; RA
 const OWNER_OVERFLOW_PROBE_PATH = '/v1/owner/raw-overflow-probe';
 // URL.search is also empty for a bare question mark.
 const hasQuery = (url: URL) => url.href.startsWith(url.origin + url.pathname + '?');
-const FLEET_CACHE = 'public, max-age=10';
+const FLEET_CACHE = `public, max-age=${FLEET_CACHE_S}, must-revalidate`;
 async function overflowProbeDenied(request: Request, env: Env) {
   if (env.RAW_OVERFLOW !== 'enabled') return new Response(null, { status: 404, headers: privateOwnerHeaders });
   const denied = await ownerAuthorization(request, env.OWNER_HISTORY_SECRET);

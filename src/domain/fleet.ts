@@ -2,7 +2,12 @@ export const FLEET_PATH = '/v1/fleet';
 export const FLEET_MAX = 3_000;
 /** The feed these positions come from (BUSDV2 getVehicleLocations), not the GTFS-RT trip feed. */
 export const FLEET_SOURCE = 'NJ Transit BUSDV2';
-export const FLEET_MAX_AGE_MS = 120_000;
+/** No position older than this may reach a rider (D115). */
+export const FLEET_LIMIT_MS = 120_000;
+/** How long a browser or shared cache may keep one answer. */
+export const FLEET_CACHE_S = 10;
+/** Age limit when the answer is built: a cached copy served at its last second is still inside the limit. */
+export const FLEET_MAX_AGE_MS = FLEET_LIMIT_MS - FLEET_CACHE_S * 1000;
 
 export interface FleetVehicle {
   key: string;

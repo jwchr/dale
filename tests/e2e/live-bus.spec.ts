@@ -387,6 +387,8 @@ for (const still of [false, true]) {
     for (const lon of lons) { expect(lon).toBeGreaterThanOrEqual(first.lon - 1e-6); expect(lon).toBeLessThanOrEqual(second.lon + 1e-6); }
     expect([...lats].sort((a, b) => a - b)).toEqual(lats);
     if (still) expect(seen).toEqual([key(second)]);
-    else expect(seen.length).toBeGreaterThan(3);
+    // A jump draws the new report alone; a glide draws at least one place before it. A slow machine draws few
+    // frames (GitHub's runner drew exactly 3 twice on Dec 23), so the count asked for is only "more than a jump".
+    else expect(seen.length).toBeGreaterThan(1);
   });
 }
