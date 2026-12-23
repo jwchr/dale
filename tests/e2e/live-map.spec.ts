@@ -97,3 +97,12 @@ test('"Stop following" lets the bus go and the panel leaves with it', async ({ p
   await page.getByRole('button', { name: liveMapStrings.en.stop, exact: true }).click();
   await expect(picked).toHaveCount(0);
 });
+
+test('a followed bus that drops out of NJ Transit\'s list is named "not reporting", with "Stop following" still there', async ({ page }) => {
+  const { picked } = await followMiddleBus(page);
+  const other: FleetPacket = { ...fleet, vehicles: [{ key: 'mock-other', kind: 'bus', route: '163', lat: 40.88, lon: -74.14, at: AT }] };
+  await page.route(url => url.pathname === FLEET_PATH, route => route.fulfill({ json: other }));
+  await expect(picked).toHaveText('Bus 165 · not reporting', { timeout: 60_000 });
+  await page.getByRole('button', { name: liveMapStrings.en.stop, exact: true }).click();
+  await expect(picked).toHaveCount(0);
+});

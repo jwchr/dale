@@ -4,6 +4,7 @@ import { LngLat, Map as MapLibreMap, NavigationControl, type ExpressionSpecifica
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { liveNow } from '../data/appClock';
+import { holdUpdates } from '../data/appUpdate';
 import type { FleetVehicle } from '../domain/fleet';
 import { fleetMotion, isFreshFleetFix, startFleetMotion, type FleetMotion } from '../domain/fleetMotion';
 import { formatTime12 } from '../domain/time';
@@ -98,8 +99,12 @@ export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; n
   const [reduced, setReduced] = useState(() => window.matchMedia(MOTION_QUERY).matches);
   const [area, setArea] = useState<Area>();
   const [failed, setFailed] = useState(false);
-  const [pickedKey, setPickedKey] = useState<string>();
-  const picked = fresh.find(vehicle => vehicle.key === pickedKey);
+  // The tapped vehicle's route is kept, so the panel can still name it if it stops reporting.
+  const [pick, setPick] = useState<Pick<FleetVehicle, 'key' | 'kind' | 'route'>>();
+  const picked = fresh.find(vehicle => vehicle.key === pick?.key);
+  const [, setMeasured] = useState(0);
+  // A waiting app update must not reload the page out from under a followed bus.
+  useEffect(() => (pick ? holdUpdates() : undefined), [pick]);
   const mapElement = useRef<HTMLDivElement>(null);
   const map = useRef<MapLibreMap | undefined>(undefined);
   const clock = useRef(now);
@@ -113,6 +118,8 @@ export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; n
     if (priorPacket.current !== packet) {
       tracks.current = startFleetMotion(previous, packet, liveNow(now), tracks.current, drawn.current);
       priorPacket.current = packet;
+      // Speeds live in the tracks; draw again so the panel shows the newly measured one.
+      setMeasured(count => count + 1);
     }
     refreshDraw.current?.();
   }, [packet, previous, now, fresh.length]);
@@ -190,24 +197,25 @@ export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; n
     setArea('bergen');
     m.touchZoomRotate.disableRotation();
     m.addControl(new NavigationControl({ showCompass: false }), 'top-right');
-    m.on('movestart', event => { if (event.originalEvent) { setArea(undefined); follow.current = undefined; } });
+    // Moving the map by hand lets the bus go, panel and all, so "Stop following" never lingers over a free camera.
+    m.on('movestart', event => { if (event.originalEvent) { setArea(undefined); follow.current = undefined; setPick(undefined); } });
     const redraw = () => { lastDraw = -Infinity; drawn.current = []; refreshDraw.current?.(); };
     m.on('zoomend', redraw);
     // Standing buses are built only for the part of the map in view, so a finger drag must rebuild them.
     m.on('moveend', event => { if (event.originalEvent) redraw(); });
-    // A fingertip is wider than a dot: take the nearest dot within 14 px of the tap.
+    // A fingertip is wider than a dot: take the nearest vehicle within 14 px of the tap, by its badge or its 3D body.
     m.on('click', ({ point }) => {
-      const near = m.queryRenderedFeatures([[point.x - 14, point.y - 14], [point.x + 14, point.y + 14]], { layers: ['fleet-dots'] });
-      let best: string | undefined, bestD = Infinity;
+      const near = m.queryRenderedFeatures([[point.x - 14, point.y - 14], [point.x + 14, point.y + 14]], { layers: ['fleet-dots', 'fleet-boxes'] });
+      let at: FleetVehicle | undefined, bestD = Infinity;
       for (const feature of near) {
-        if (feature.geometry.type !== 'Point' || typeof feature.properties.key !== 'string') continue;
-        const at = m.project(feature.geometry.coordinates as [number, number]);
-        const d = (at.x - point.x) ** 2 + (at.y - point.y) ** 2;
-        if (d < bestD) { bestD = d; best = feature.properties.key; }
+        const vehicle = typeof feature.properties.key === 'string' ? drawn.current.find(v => v.key === feature.properties.key) : undefined;
+        if (!vehicle) continue;
+        const spot = m.project([vehicle.lon, vehicle.lat]);
+        const d = (spot.x - point.x) ** 2 + (spot.y - point.y) ** 2;
+        if (d < bestD) { bestD = d; at = vehicle; }
       }
-      setPickedKey(best);
-      follow.current = best;
-      const at = best && drawn.current.find(v => v.key === best);
+      setPick(at && { key: at.key, kind: at.kind, route: at.route });
+      follow.current = at?.key;
       // The camera drops in behind the bus and looks the way it is heading.
       if (at) m.easeTo({ center: [at.lon, at.lat], zoom: Math.max(m.getZoom(), FOLLOW_ZOOM), pitch: FOLLOW_PITCH, bearing: bearings.get(at.key) ?? m.getBearing(), duration: preference.matches ? 0 : 1400 });
       followFrom = performance.now() + (preference.matches ? 0 : 1450);
@@ -311,14 +319,14 @@ export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; n
     setArea(next);
     follow.current = undefined;
     const duration = reduced ? 0 : 650;
-    setPickedKey(undefined);
+    setPick(undefined);
     if (next === 'bergen') m.flyTo({ ...BERGEN, bearing: 0, duration });
     else m.fitBounds(next === 'north' ? NORTH_NJ : ALL_NJ, { padding: 22, duration, bearing: 0, pitch: next === 'north' ? 45 : 30 });
   }
 
   function stopFollowing() {
     follow.current = undefined;
-    setPickedKey(undefined);
+    setPick(undefined);
     map.current?.easeTo({ bearing: 0, pitch: PITCH, zoom: Math.min(map.current.getZoom(), 15.5), duration: reduced ? 0 : 900 });
   }
   // Speed is what the bus covered between its last two different reported positions.
@@ -339,6 +347,10 @@ export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; n
         </div>
         <div className="live-map-stage">
           <div ref={mapElement} className="route-map live-map-canvas" role="region" aria-label={s.title} />
+          {!picked && pick && fresh.length > 0 && <div className="live-map-follow">
+            <div><p className="live-map-picked" role="status">{s.gone(pick.kind, bundledMapLabel(pick.route))}</p></div>
+            <button type="button" className="ghost" onClick={stopFollowing}>{s.stop}</button>
+          </div>}
           {picked && packet && <div className="live-map-follow">
             <span className="live-map-badge" aria-hidden="true" style={{ background: picked.kind === 'lightrail' ? RAIL_COLOR : routeColor(picked.route) }}>{bundledMapLabel(picked.route)}</span>
             <div>

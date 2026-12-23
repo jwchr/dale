@@ -7,6 +7,7 @@ export const liveMapStrings = {
     estimate: 'Dots keep moving between reports; that part is an estimate.',
     picked: (kind: 'bus' | 'lightrail', route: string, seconds: number, source: string) =>
       `${kind === 'bus' ? 'Bus' : 'Light rail'} ${route} · ${source} update ${seconds} ${seconds === 1 ? 'second' : 'seconds'} ago`,
+    gone: (kind: 'bus' | 'lightrail', route: string) => `${kind === 'bus' ? 'Bus' : 'Light rail'} ${route} · not reporting`,
     moving: (mph: number) => `Moving · about ${mph} mph`, stopped: 'Stopped', unmeasured: 'Speed not measured yet', stop: 'Stop following',
     failed: "The map can't load right now (no connection yet, or this device can't draw it).",
     locale: {},
@@ -19,6 +20,7 @@ export const liveMapStrings = {
     estimate: 'Los puntos se siguen moviendo entre reportes; ese movimiento es una estimación.',
     picked: (kind: 'bus' | 'lightrail', route: string, seconds: number, source: string) =>
       `${kind === 'bus' ? 'Autobús' : 'Tren ligero'} ${route} · actualización de ${source} hace ${seconds} ${seconds === 1 ? 'segundo' : 'segundos'}`,
+    gone: (kind: 'bus' | 'lightrail', route: string) => `${kind === 'bus' ? 'Autobús' : 'Tren ligero'} ${route} · sin reportar`,
     moving: (mph: number) => `En movimiento · unas ${mph} mph`, stopped: 'Detenido', unmeasured: 'Velocidad aún sin medir', stop: 'Dejar de seguir',
     failed: 'El mapa no puede cargarse ahora (sin conexión o este dispositivo no puede dibujarlo).',
     locale: {
