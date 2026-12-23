@@ -100,13 +100,14 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
     if (sourceAt > now) return null;
     const vehicles: FleetVehicle[] = [];
     if (fleetSeed && now - sourceAt <= FLEET_MAX_AGE_MS) {
-      const keyDay = statsClock(now).day;
+      // Keys follow the saved answer's day, so one answer is never served under two days' keys.
+      const keyDay = statsClock(sourceAt).day;
       const newest = new Map(fixes);
       for (const [id, fix] of railFixes) {
         if (fix.at > (newest.get(id)?.at ?? -1)) newest.set(id, fix);
       }
       for (const [id, fix] of newest) {
-        if (!fix.route || sourceAt - fix.at > FLEET_MAX_AGE_MS) continue;
+        if (!fix.route || now - fix.at > FLEET_MAX_AGE_MS) continue;
         vehicles.push({ key: fleetKey(fleetSeed, keyDay, id), kind: fix === railFixes.get(id) ? 'lightrail' : 'bus',
           route: fix.route, lat: round5(fix.lat), lon: round5(fix.lon), at: fix.at });
       }

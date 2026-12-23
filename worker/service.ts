@@ -1112,7 +1112,7 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
         if (url.pathname === ROAD_PATH) return Response.json({ error: 'routing_origin' }, { status: 403, headers });
         return reply('Origin not allowed', 403);
       }
-      if (url.pathname === FLEET_PATH && request.method !== 'GET') {
+      if (url.pathname === FLEET_PATH && request.method !== 'GET' && request.method !== 'OPTIONS') {
         headers.set('allow', 'GET');
         return reply('Method not allowed', 405);
       }
