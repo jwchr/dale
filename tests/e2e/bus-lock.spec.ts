@@ -391,7 +391,7 @@ test('backup buses appear once the bus is late past the rider’s threshold, and
   const rows = backups.locator('.rescue-list li');
   expect(await rows.count()).toBeGreaterThan(0);
   await expect(rows.first()).toContainText(/(\d+ min left to catch it|1 min left to catch it|Due to leave now)/);
-  await expect(rows.first()).toContainText('Scheduled only');
+  await expect(rows.first()).not.toContainText('Scheduled only');
   await expect(backups).toContainText('Your Bus Lock stays on the bus you chose');
   expect((await new AxeBuilder({ page }).include('.backup-buses').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()).violations).toEqual([]);
 

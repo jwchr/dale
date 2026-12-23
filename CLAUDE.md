@@ -5,7 +5,7 @@ Read `docs/V1_CONTRACT.md` (what V1 is) and `docs/HANDOFF.md` (where things stan
 
 ## Product rules (owner decisions; see docs/DECISIONS.md)
 - Household tool first (Jeff and one other household rider), built so it could go public later. No accounts in V1.
-- Never invent live data. Every live bus, gate, zone or estimate carries its source and age; unknown is a valid answer. A bus that stops reporting is "not reporting", never "cancelled", unless NJ Transit says so.
+- Never invent live data. Every live bus, zone or estimate carries its source and age; unknown is a valid answer. D113 (Jeff, Dec 22, 2026; reason: the lines wasted space): a posted gate shows no source or age line and scheduled times carry no "Scheduled only" label; an old posted gate is dropped instead, and the NJ Transit credit and latency notice stay on About & sources. A bus that stops reporting is "not reporting", never "cancelled", unless NJ Transit says so.
 - Exact-bus lock never switches buses silently (`src/domain/lock.ts`). Favorites keep the rider's order. A gate is never inferred from a route number.
 - English only for now (D109, Jeff Dec 21, 2026): Spanish is paused, hidden in the app. Keep the Spanish strings in `src/ui/i18n.ts` and keep adding them when cheap; no Spanish check is required to merge. 12-hour times.
 - Demo data must show the DEMO banner (`meta.demo`). Real data comes only from NJ Transit feeds via `scripts/build-gtfs.mjs` and the Worker; until M2 the printed-data exceptions are the owner-supplied route 165 timetable (D42, `scripts/build-timetable.mjs`) and the bounded supplied bus/rail documents authorized in D49 (#80; not yet published), which must keep printed-source attribution (D50 moves the persistent top notice into Settings → Data source).

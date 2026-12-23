@@ -147,7 +147,7 @@ for (const lang of ['en', 'es'] as const) {
     await expect(late.locator('.ontime-late')).toHaveText(t.onTime.late(5));
     await expect(late.locator('.dep-tile-text')).toHaveText(t.onTime.late(5));
     await expect(late.locator('.dep-tile')).not.toHaveAttribute('data-now', 'true');
-    await expect(routes.locator('[data-trip-instance="T6@20261104"] .destination-clock')).toContainText(t.dash.scheduled);
+    await expect(routes.locator('[data-trip-instance="T6@20261104"] .destination-clock')).not.toContainText(t.dash.scheduled);
     await expect(page.locator('.dash-connection, .guidance-banner')).toHaveCount(0);
     // One source line for the list, none repeated under each bus (design check, D105).
     await expect(page.locator('.routes-stop .dash-arrival-source')).toHaveCount(1);

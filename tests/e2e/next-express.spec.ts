@@ -21,7 +21,7 @@ for (const lang of ['en', 'es'] as const) test(`compact next165T cue preserves t
   await expect(cue).toContainText(lang === 'en' ? 'Next' : 'Próximo');
   await expect(cue).toContainText(strings[lang].gateTurnpikeExpress); await expect(cue).toContainText(lang === 'en' ? '7:40 AM' : '7:40 a. m.');
   await expect(cue).toContainText(lang === 'en' ? 'in 40 min' : 'en 40 min');
-  await expect(cue).toContainText(lang === 'en' ? 'Scheduled only' : 'Solo horario');
+  await expect(cue).not.toContainText(lang === 'en' ? 'Scheduled only' : 'Solo horario');
   expect(await cue.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeLessThan(await card.locator('.dep-time').first().evaluate((el) => parseFloat(getComputedStyle(el).fontSize)));
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   expect((await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations).toEqual([]);
