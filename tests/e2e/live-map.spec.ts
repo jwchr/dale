@@ -19,20 +19,19 @@ const copy = {
 
 test.use({ serviceWorkers: 'block' });
 
-async function openStats(page: Page, lang: Lang, status: number, packet = fleet) {
-  const t = strings[lang];
-  await page.addInitScript(lang => localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang, skin: 'household' })), lang);
+async function openMap(page: Page, lang: Lang, status: number, packet = fleet) {
+  await page.addInitScript(lang => {
+    // The Live map row sits on the saved trip's Dashboard card (D117).
+    localStorage.setItem('arriba.favorites.v1', JSON.stringify([{ id: 'map', label: 'Home', fromStopId: 'PABT', toStopId: 'W10', routeIds: ['R165', 'R165T'] }]));
+    localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang, skin: 'household', tourSeen: true }));
+  }, lang);
   await page.route('**/*', route => new URL(route.request().url()).hostname === 'localhost' ? route.fallback() : route.abort());
-  await page.route(url => url.pathname === '/v1/stats', route => route.fulfill({ json: { statsVersion: 1, state: 'off' } }));
   let requests = 0;
   await page.route(url => url.pathname === FLEET_PATH, route => {
     requests++;
     return status === 200 ? route.fulfill({ json: packet }) : route.fulfill({ status });
   });
   await page.goto('/?printed=1&now=2026-12-22T18:59');
-  await page.getByRole('button', { name: t.dash.tabs.household, exact: true }).click();
-  await page.locator('main').getByRole('button', { name: t.aboutSources, exact: true }).click();
-  await page.getByRole('button', { name: t.stats.open, exact: true }).click();
   const entry = page.getByRole('button', { name: copy[lang].open, exact: true });
   await expect(entry).toBeVisible();
   expect(requests).toBe(0);
@@ -41,8 +40,8 @@ async function openStats(page: Page, lang: Lang, status: number, packet = fleet)
   return entry;
 }
 
-for (const lang of ['en', 'es'] as const) test(`opens from Stats and shows the live fleet count in ${lang}`, async ({ page }) => {
-  const entry = await openStats(page, lang, 200);
+for (const lang of ['en', 'es'] as const) test(`opens from the Dashboard and shows the live fleet count in ${lang}`, async ({ page }) => {
+  const entry = await openMap(page, lang, 200);
   await expect(page.locator('.live-map').getByRole('status')).toHaveText(copy[lang].count);
   await expect(page.getByRole('region', { name: copy[lang].title }).locator('canvas')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Bergen', exact: true })).toHaveAttribute('aria-pressed', 'true');
@@ -50,8 +49,8 @@ for (const lang of ['en', 'es'] as const) test(`opens from Stats and shows the l
   await all.click();
   await expect(all).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('button', { name: strings[lang].back, exact: true }).click();
-  await expect(entry).toBeFocused();
-  await expect(page.locator('#dale-stats').getByRole('heading', { name: strings[lang].stats.title, exact: true })).toBeVisible();
+  await expect(entry).toBeVisible();
+  await expect(page.getByRole('button', { name: strings[lang].dash.tabs.dashboard, exact: true })).toHaveAttribute('aria-current', 'page');
 });
 
 test('shows no live vehicles on a 404 and a usable message without WebGL', async ({ page }) => {
@@ -61,7 +60,7 @@ test('shows no live vehicles on a 404 and a usable message without WebGL', async
       return type.startsWith('webgl') || type === 'experimental-webgl' ? null : Reflect.apply(context, this, [type, ...options]);
     } as typeof context;
   });
-  const entry = await openStats(page, 'en', 404);
+  const entry = await openMap(page, 'en', 404);
   await expect(page.locator('.live-map').getByRole('status')).toHaveText('No live vehicles right now.');
   await expect(page.locator('.live-map').getByRole('note')).toContainText("The map can't load right now");
   await expect(page.getByRole('button', { name: 'Try the map again', exact: true })).toBeVisible();
@@ -72,7 +71,7 @@ test('shows no live vehicles on a 404 and a usable message without WebGL', async
 test('tapping a bus shows its route, the source and how old NJ Transit\'s update is', async ({ page }) => {
   // The map opens centered on this point, so the dot sits at the middle of the canvas.
   const one: FleetPacket = { ...fleet, vehicles: [{ key: 'mock-mid', kind: 'bus', route: '165', lat: 40.89, lon: -74.05, at: AT }] };
-  await openStats(page, 'en', 200, one);
+  await openMap(page, 'en', 200, one);
   const canvas = page.getByRole('region', { name: 'Live map' }).locator('canvas');
   const picked = page.locator('.live-map-picked');
   await expect(picked).toHaveCount(0);

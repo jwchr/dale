@@ -31,8 +31,8 @@ points in the absence of GPS."
    remembered in a separate short list for this endpoint only and served as `kind: lightrail`. A light rail car the
    feed does not carry is simply not shown. A row is served as `kind: bus` only when it is a bus by the same rule every
    Stats number already uses (not `isRailLocation`) and it carries a route; a row with no route is not published
-   (owner to confirm before the app PR opens: Stats counts those rows as buses, so the map can show fewer buses than
-   Stats counts; the alternative is to show them as buses with no route label).
+   (owner confirmed Dec 23, D117: they stay off the map; Stats counts those rows as buses, so the map can show fewer
+   buses than Stats counts).
    The feed gives no other field that tells a bus from a rail car, so the Stats rule is the one rule for both. Shape:
    `{ v: 1, source, receivedAt, sourceAt, vehicles: [{ key, kind, route, lat, lon, at }] }`; `source` names the
    BUSDV2 feed. Only saved positions, no extra NJ Transit request, nothing older than the live limit, a size cap,

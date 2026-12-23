@@ -2,22 +2,16 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { STATS_PATH, STATS_REGIONS, STATS_ROUTES, STATS_ZONE, YESTERDAY_ROUTES, isCalendarYesterday, parseStats, statsClock, type StatsResponse, type YesterdayRouteId } from '../domain/stats';
 import { formatTime12 } from '../domain/time';
 import { strings, type Lang } from './i18n';
-import { liveMapStrings } from './liveMapStrings';
 import './stats.css';
 
 const CHART_REGIONS = ['nj', 'north', 'bergen'] as const;
 const REFRESH_MS = 60_000;
 
-export function Stats({ api, lang, now, onLiveMap, fromLiveMap }: {
-  api: string; lang: Lang; now: number; onLiveMap?: () => void; fromLiveMap?: boolean;
-}) {
+export function Stats({ api, lang, now }: { api: string; lang: Lang; now: number }) {
   const [region, setRegion] = useState<typeof CHART_REGIONS[number]>('nj');
   const [route, setRoute] = useState<YesterdayRouteId>('165');
   const [response, setResponse] = useState<StatsResponse | null>();
   const s = strings[lang].stats;
-  const liveMapButton = useRef<HTMLButtonElement>(null);
-  useEffect(() => { if (fromLiveMap) liveMapButton.current?.focus(); }, [fromLiveMap]);
-  const liveMapLink = onLiveMap && <button type="button" className="chip" ref={liveMapButton} onClick={onLiveMap}>{liveMapStrings[lang].open}</button>;
   useEffect(() => {
     let refresh: ReturnType<typeof setTimeout> | undefined;
     let active: AbortController | undefined;
@@ -69,7 +63,6 @@ export function Stats({ api, lang, now, onLiveMap, fromLiveMap }: {
 
   if (!response || 'state' in response) return <div className="stats">
     <h2>{s.title}</h2>
-    {liveMapLink}
     <p role="status">{response === undefined ? s.loading : response ? s.off : s.unavailable}</p>
   </div>;
 
@@ -112,7 +105,6 @@ export function Stats({ api, lang, now, onLiveMap, fromLiveMap }: {
 
   return <div className="stats">
     <h2>{s.title}</h2>
-    {liveMapLink}
     <p className="muted">{s.intro}</p>
     {old && <p className="status-line" data-level="warn" role="status">{s.stale}</p>}
     {data.gaps.length > 0 && <p className="status-line" data-level="warn">{s.partialDay(gapText)}</p>}
