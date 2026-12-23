@@ -50,9 +50,19 @@ points in the absence of GPS."
    how long ago NJ Transit's answer that carried it arrived (`at` is that answer's time; the bus feed rows the Worker
    reads carry no time of their own, so the screen says "NJ Transit update N seconds ago", never "reported"). Order: a rough version made in the app is shown to the
    owner first; the pull request opens only after his yes or his change.
+   Numbers: the live limit is 120 seconds (the same as `/v1/fleet`). A vehicle seen for the first time stands still.
+   Speed is measured only between two different positions, over the time from when the first was first seen to when
+   the second was first seen, so an answer that repeats a position never inflates it. A measured speed over 80 mph, or
+   positions more than 3 minutes apart, give no speed (the dot stands still). A dot keeps moving for at most 60 seconds
+   past its last new position. The count line is the top line of the screen: how many buses and how many light rail
+   cars are in the current answer statewide (vehicles with a route only), with the source and the newest report time.
 3. **Commuter trains.** Check a real saved `rail-getVehiclePositions` answer first and list its fields (the last answer
    held 58 records; fields not opened yet). Then add them to `/v1/fleet` as `kind: train`. Trains come from a different feed, so before this step is built the
-   packet names the source for each kind (not one top-level `source` for all) and the app's reader is updated with it.
+   packet names the source for each kind (not one top-level `source` for all). That is a new packet shape, so it is
+   served as `v: 2` at a new path; `/v1/fleet` keeps answering in today's shape, without trains, so a phone still
+   running the older cached app keeps its map. The same check of the saved answer also says whether the rail feed
+   carries light rail cars; if it does, the rail feed is the one source for them and the BUSDV2 light rail rows are
+   left out, so no car is drawn twice.
 
 ## Ways this can fail, and the answer
 
@@ -64,7 +74,9 @@ points in the absence of GPS."
 
 ## Tests
 
-Unit tests for the trains summary (old, future-dated, malformed and duplicate reports left out), Worker tests that the
+Unit tests for `/v1/fleet` (position age, size cap, key change at 3 AM, no vehicle number in the answer) and for the
+glide math (first sighting stands still, repeated position, speed cap, 60-second and 120-second limits). Unit tests
+for the trains summary (old, future-dated, malformed and duplicate reports left out), Worker tests that the
 endpoint never triggers an NJ Transit request, and Playwright tests for dots, count line and the no-answer case. Each
 new test is shown to fail on a planted wrong result.
 
