@@ -50,6 +50,12 @@ points in the absence of GPS."
    how long ago NJ Transit's answer that carried it arrived (`at` is that answer's time; the bus feed rows the Worker
    reads carry no time of their own, so the screen says "NJ Transit update N seconds ago", never "reported"). Order: a rough version made in the app is shown to the
    owner first; the pull request opens only after his yes or his change.
+   **Look (owner, Dec 22 and 23, D116):** not flat dots. Zoomed out, each vehicle is a round badge with its route
+   number. Zoomed in, the map is a light 3D city and each bus is a small 3D bus in NJ Transit's colors (no logo or
+   lettering); a light rail car keeps its own color. Tapping a vehicle puts the camera close behind it, turning as
+   it turns, with a panel that shows the route, the source and age line above, its speed measured between its last
+   two different reported positions ("Speed not measured yet" until there are two), and a "Stop following" button.
+   Only vehicles on screen get a 3D body. The reference is the subway map at subwaze.io that the owner showed.
    Numbers: the live limit is 120 seconds (the same as `/v1/fleet`). A vehicle seen for the first time stands still.
    Speed is measured only between two different positions, over the time from when the first was first seen to when
    the second was first seen, so an answer that repeats a position never inflates it. A measured speed over 80 mph, or
