@@ -91,3 +91,22 @@ it('does not restart or lose velocity when a poll repeats the same fix', () => {
   expect(fleetMotion(next, at)).toEqual(fleetMotion(motion, at));
   expect(fleetMotion(next, at + 20_000)).toEqual(fleetMotion(motion, at + 20_000));
 });
+
+it('measures speed from when a position was first seen, not from the answer that repeated it', () => {
+  const held: FleetVehicle = { ...FIRST, at: AT + 20_000 };
+  const moved: FleetVehicle = { ...FIRST, lat: 40.904, at: AT + 40_000 };
+  const first = startFleetMotion(undefined, packet([FIRST]), FIRST.at);
+  const waiting = startFleetMotion(packet([FIRST]), packet([held]), held.at, first, fleetMotion(first, held.at));
+  expect(fleetMotion(waiting, held.at + 10_000)).toEqual([held]);
+  const going = startFleetMotion(packet([held]), packet([moved]), moved.at, waiting);
+  // 0.004 degrees in 40 seconds, so 10 seconds on is 0.001 further, not the 0.002 a 20-second gap would give.
+  expect(fleetMotion(going, moved.at + 10_000)[0]!.lat).toBeCloseTo(40.905, 8);
+});
+
+it('keeps a repeated position on its first one-minute window', () => {
+  const motion = startFleetMotion(previous, newest, SECOND.at);
+  const again: FleetVehicle = { ...SECOND, at: SECOND.at + 50_000 };
+  const next = startFleetMotion(newest, packet([again]), again.at, motion);
+  const end = fleetMotion(motion, SECOND.at + 60_000)[0]!;
+  expect(fleetMotion(next, again.at + 40_000)[0]).toMatchObject({ lat: end.lat, lon: end.lon });
+});

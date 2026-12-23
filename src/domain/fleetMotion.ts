@@ -9,6 +9,8 @@ const MAX_SPEED_M_PER_MS = 80 * 1609.344 / 3_600_000;
 type Point = Pick<FleetVehicle, 'lat' | 'lon'>;
 interface Track {
   fix: FleetVehicle;
+  /** When this position was first seen. Answers repeat a position until the bus reports a new one. */
+  movedAt: number;
   velocity?: Point;
   glide?: { from: Point; startedAt: number };
 }
@@ -28,20 +30,27 @@ export function startFleetMotion(
   for (const fix of packet.vehicles) {
     const track = current?.get(fix.key);
     const prior = previousByKey.get(fix.key);
-    if (track && track.fix.at === fix.at && track.fix.lat === fix.lat && track.fix.lon === fix.lon) {
-      // A poll may repeat a report. Keep its original path and deadline.
+    if (track && track.fix.lat === fix.lat && track.fix.lon === fix.lon) {
+      // An answer may repeat a position. Keep its original path and deadline; only its freshness is renewed.
       tracks.set(fix.key, { ...track, fix });
       continue;
     }
-    const gap = prior ? fix.at - prior.at : 0;
-    if (!prior || gap <= 0 || gap > MAX_FIX_GAP_MS || !(distanceM(prior, fix) / gap <= MAX_SPEED_M_PER_MS)) {
-      tracks.set(fix.key, { fix });
+    // Speed is the distance between two different positions over the time between their first sightings,
+    // so a repeated position never makes a bus look faster than it is.
+    const last = track ? { lat: track.fix.lat, lon: track.fix.lon, at: track.movedAt } : prior;
+    if (last && last.lat === fix.lat && last.lon === fix.lon) {
+      tracks.set(fix.key, { fix, movedAt: last.at });
+      continue;
+    }
+    const gap = last ? fix.at - last.at : 0;
+    if (!last || gap <= 0 || gap > MAX_FIX_GAP_MS || !(distanceM(last, fix) / gap <= MAX_SPEED_M_PER_MS)) {
+      tracks.set(fix.key, { fix, movedAt: fix.at });
       continue;
     }
     const from = drawnByKey.get(fix.key);
     tracks.set(fix.key, {
-      fix,
-      velocity: { lat: (fix.lat - prior.lat) / gap, lon: (fix.lon - prior.lon) / gap },
+      fix, movedAt: fix.at,
+      velocity: { lat: (fix.lat - last.lat) / gap, lon: (fix.lon - last.lon) / gap },
       glide: from && isFreshFleetFix(from.at, now) ? { from, startedAt: now } : undefined,
     });
   }
@@ -50,13 +59,13 @@ export function startFleetMotion(
 
 export function fleetMotion(tracks: FleetMotion, now: number, reducedMotion = false): FleetVehicle[] {
   const vehicles: FleetVehicle[] = [];
-  for (const { fix, velocity, glide } of tracks.values()) {
+  for (const { fix, movedAt, velocity, glide } of tracks.values()) {
     if (!isFreshFleetFix(fix.at, now)) continue;
     if (reducedMotion || !velocity) {
       vehicles.push(fix);
       continue;
     }
-    const glideEnd = glide ? glide.startedAt + GLIDE_MS : fix.at;
+    const glideEnd = glide ? glide.startedAt + GLIDE_MS : movedAt;
     if (glide && now < glideEnd) {
       const progress = Math.max(0, (now - glide.startedAt) / GLIDE_MS);
       const eased = progress * progress * (3 - 2 * progress);
@@ -64,8 +73,8 @@ export function fleetMotion(tracks: FleetMotion, now: number, reducedMotion = fa
         lon: glide.from.lon + (fix.lon - glide.from.lon) * eased });
       continue;
     }
-    // The glide uses some of the fix's one-minute prediction window. A late poll never starts a new window.
-    const travel = Math.max(0, Math.min(now, fix.at + MAX_TRAVEL_MS) - Math.max(fix.at, glideEnd));
+    // The glide uses some of the position's one-minute prediction window. A repeated position never starts a new window.
+    const travel = Math.max(0, Math.min(now, movedAt + MAX_TRAVEL_MS) - Math.max(movedAt, glideEnd));
     vehicles.push({ ...fix, lat: fix.lat + velocity.lat * travel, lon: fix.lon + velocity.lon * travel });
   }
   return vehicles;
