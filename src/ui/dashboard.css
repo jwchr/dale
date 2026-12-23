@@ -148,6 +148,8 @@ html:has(.trip-selection .save-bar) { scroll-padding-block-end: calc(var(--tab-b
 .pabt-route { display: inline-block; margin-inline-end: .15rem; padding: .07rem .35rem; border-radius: 6px;
   background: var(--brand); color: var(--brand-ink); max-inline-size: 100%; font-variant-numeric: tabular-nums; }
 .pabt-time { font-variant-numeric: tabular-nums; }
+.pabt-when { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .35rem; }
+.pabt-status:not(:empty)::before { content: '·'; margin-inline-end: .35rem; color: var(--muted); }
 .pabt-gate, .pabt-gate-unknown { inline-size: 35%; min-inline-size: min(100%, 6.5rem); margin-inline-start: auto; text-align: end; }
 .pabt-gate { font-size: 1.2rem; font-weight: 800; line-height: 1.15; }
 .pabt-gate-unknown { font-size: .8rem; line-height: 1.25; }

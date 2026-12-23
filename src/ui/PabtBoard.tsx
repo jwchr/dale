@@ -185,12 +185,15 @@ export function PabtBoard({ api, myRoutes, now, t, lang, onGuide }: {
           }}>
           <div className="pabt-trip">
             <div className="pabt-destination"><strong className="pabt-route">{row.route}</strong> <strong>{row.destination || b.destinationUnknown}</strong></div>
+            {/* The scheduled time and what NJ Transit expects share one line (owner, Dec 23, 2026: no wasted space). */}
+            <div className="pabt-when">
             <div className="pabt-time muted">
               <span className="sr-only">{b.scheduled} </span>
               <time dateTime={new Date(row.scheduledAt).toISOString()}>{boardTime(row.scheduledAt, lang)}</time>
               {localYmd(row.scheduledAt, PABT_TIME_ZONE) !== today && <> · {date.format(row.scheduledAt)}</>}
             </div>
             <div className="pabt-status"><RowStatus row={row} savedAt={savedAt} t={t} lang={lang} /></div>
+            </div>
           </div>
           {/* NJ Transit writes gate and door as "212_1": show "Gate 212" with "Door 1" under it, never the raw code. */}
           {/* A value that is not a gate number (the board sometimes sends ".."), is shown as no gate yet. */}
