@@ -22,6 +22,7 @@ Updated 2026-12-22. Repository `jwchr/dale`; public app https://jwchr.github.io/
 - **Built, not turned on:** same-hour history (`VITE_HOUR_POOL`, waiting on Jeff); stop alerts with the phone locked (needs Jeff's two Cloudflare secrets); unusual-days day groups (#419, nothing on screen yet); town borders for Welcome cards (#208).
 
 ## Waiting on the owner
+- Statewide position feed `/v1/fleet` (D115, #510): merged Dec 23, NOT deployed; the Worker deploy waits for the owner's own "deploy". The live map screen (D114, D116; plan `docs/plans/2026-12-22-live-map-trains.md`) shows nothing until then.
 - Mock-ups on Drive "Dale mock-ups": Chase page, gate countdown with no GPS, New York direction buttons hidden (D96 to D98); Stats "Data and limits".
 - Same-hour "How sure are we?" (one site setting).
 - Locked-phone stop alerts: make the keys on the owner key page and set two Cloudflare secrets, then a real ride test (`docs/LOCKED_STOP_ALERTS.md`). Order matters: do it after a weekly rollover, because saving the secrets deploys a new Worker version and the next rollover then needs fresh `qualify-enabled` pins.
