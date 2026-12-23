@@ -53,7 +53,8 @@ export function startFleetMotion(
     const from = drawnByKey.get(fix.key);
     tracks.set(fix.key, {
       fix, movedAt: fix.at,
-      velocity: { lat: (fix.lat - last.lat) / gap, lon: (fix.lon - last.lon) / gap },
+      // A report already past its prediction window is drawn where it was reported, never ahead of it.
+      velocity: now - fix.at > MAX_TRAVEL_MS ? undefined : { lat: (fix.lat - last.lat) / gap, lon: (fix.lon - last.lon) / gap },
       glide: from && isFreshFleetFix(from.at, now, from.kind) ? { from, startedAt: now } : undefined,
     });
   }
@@ -64,7 +65,7 @@ export function fleetMotion(tracks: FleetMotion, now: number, reducedMotion = fa
   const vehicles: FleetVehicle2[] = [];
   for (const { fix, movedAt, velocity, glide } of tracks.values()) {
     if (!isFreshFleetFix(fix.at, now, fix.kind)) continue;
-    if (reducedMotion || !velocity) {
+    if (reducedMotion || (!velocity && !glide)) {
       vehicles.push(fix);
       continue;
     }
@@ -74,6 +75,10 @@ export function fleetMotion(tracks: FleetMotion, now: number, reducedMotion = fa
       const eased = progress * progress * (3 - 2 * progress);
       vehicles.push({ ...fix, lat: glide.from.lat + (fix.lat - glide.from.lat) * eased,
         lon: glide.from.lon + (fix.lon - glide.from.lon) * eased });
+      continue;
+    }
+    if (!velocity) {
+      vehicles.push(fix);
       continue;
     }
     // The glide uses some of the position's one-minute prediction window. A repeated position never starts a new window.

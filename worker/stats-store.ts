@@ -133,9 +133,9 @@ export class StatsStore {
     return this.ready ? this.tally.fleet(now) : null;
   }
 
-  async fleet2(now: number) {
+  async fleet2(now: number, trainMaxAgeMs?: number) {
     await this.restore(now).catch(() => { /* Reported as null below. */ });
-    return this.ready ? this.tally.fleet2(now, this.trains) : null;
+    return this.ready ? this.tally.fleet2(now, this.trains, trainMaxAgeMs) : null;
   }
 
   /** Saved with the next checkpoint, which a new train answer does not let wait. */

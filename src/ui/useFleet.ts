@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { clockSample, liveNow, noteServerClock } from '../data/appClock';
 import { pinnedAppTime } from '../data/pinnedTime';
-import { FLEET2_PATH, FLEET_LIMIT_MS, FLEET_PATH, fleetLimitMs, readFleet2, readAnyFleet, type FleetPacket2 } from '../domain/fleet';
+import { FLEET2_PATH, FLEET3_PATH, FLEET_LIMIT_MS, FLEET_PATH, fleetLimitMs, readAnyFleet, type FleetPacket2 } from '../domain/fleet';
 import { isFreshFleetFix } from '../domain/fleetMotion';
 import { LIVE_ANSWERED_AT_HEADER } from '../domain/serverClock';
 
@@ -27,17 +27,17 @@ export function useFleet(api: string | undefined, now: number): {
       let packet: FleetPacket2 | undefined;
       try {
         // The newer list is asked first every time, so a map left open across a Worker update picks up trains.
-        let response = await read(FLEET2_PATH);
-        const legacy = response.status === 404;
-        if (legacy) {
+        let response = await read(FLEET3_PATH);
+        for (const older of [FLEET2_PATH, FLEET_PATH]) {
+          if (response.status !== 404) break;
           controller.signal.throwIfAborted();
           answerSentAt = clockSample();
-          response = await read(FLEET_PATH);
+          response = await read(older);
         }
         if (response.ok) {
           noteServerClock(response.headers.get(LIVE_ANSWERED_AT_HEADER), answerSentAt);
           const value: unknown = await response.json();
-          packet = legacy ? readAnyFleet(value) : readFleet2(value);
+          packet = readAnyFleet(value);
           controller.signal.throwIfAborted();
         }
       } catch { packet = undefined; }

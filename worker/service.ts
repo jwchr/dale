@@ -41,11 +41,11 @@ import { METHOD_VERSION, TROUBLE_PATH } from './transit-trouble-summary';
 import { parseConfidenceQuery } from '../src/domain/arrivalConfidence';
 import { createRoadTimesHandler, ROAD_PATH, type RoutingEnv } from './road-times';
 import { STATS_PATH } from '../src/domain/stats';
-import { FLEET2_PATH, FLEET_CACHE_S, FLEET_PATH } from '../src/domain/fleet';
+import { FLEET2_PATH, FLEET3_PATH, FLEET_CACHE_S, FLEET_PATH, fleetMaxAgeMs } from '../src/domain/fleet';
 import { StatsStore, STATS_OFF } from './stats-store';
 import { readTrainPositions } from './train-fleet';
 
-const isFleetPath = (path: string) => path === FLEET_PATH || path === FLEET2_PATH;
+const isFleetPath = (path: string) => path === FLEET_PATH || path === FLEET2_PATH || path === FLEET3_PATH;
 const riverTableLastDate = Object.keys(riverLineTrips).sort().at(-1);
 interface Storage extends Partial<HistoryStorage> {
   get<T>(key: string): Promise<T | undefined>; put(key: string, value: unknown): Promise<void>;
@@ -888,8 +888,9 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         if (hasQuery(url)) return new Response(null, { status: 400 });
         await this.ready;
         // Read-only: the same wake as a Stats read, never an NJ Transit request or a demand refresh.
-        const fleet = url.pathname === FLEET2_PATH
-          ? await this.stats?.fleet2(clock()) : await this.stats?.fleet(clock());
+        // /v2/fleet keeps its two-minute trains: an app copy from before D118 rejects a whole answer holding an older one.
+        const fleet = url.pathname === FLEET_PATH ? await this.stats?.fleet(clock())
+          : await this.stats?.fleet2(clock(), url.pathname === FLEET3_PATH ? fleetMaxAgeMs('train') : undefined);
         if (fleet === undefined) return new Response(null, { status: 404 });
         if (fleet === null) return new Response(null, { status: 503, headers: { 'cache-control': 'no-store', 'retry-after': '60' } });
         return Response.json(fleet, { headers: { 'cache-control': FLEET_CACHE } });
@@ -1223,7 +1224,7 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
           return reply(body, response.status);
         } catch { return reply('Arrival confidence unavailable', 503); }
       }
-      if (!['/v1/live', '/v1/status', '/v1/departures', '/v1/collection', '/v1/rail', '/v1/gates', '/v1/pabt-gates', BUSES_PATH, STATS_PATH, FLEET_PATH, FLEET2_PATH, LATEST_PATH].includes(url.pathname)) return reply('Not found', 404);
+      if (!['/v1/live', '/v1/status', '/v1/departures', '/v1/collection', '/v1/rail', '/v1/gates', '/v1/pabt-gates', BUSES_PATH, STATS_PATH, FLEET_PATH, FLEET2_PATH, FLEET3_PATH, LATEST_PATH].includes(url.pathname)) return reply('Not found', 404);
       if (url.pathname === BUSES_PATH && url.search) return reply('Invalid buses query', 400);
       if (isFleetPath(url.pathname) && hasQuery(url)) return reply('Invalid fleet query', 400);
       if (url.pathname === LATEST_PATH && hasQuery(url)) return reply('Invalid latest query', 400);

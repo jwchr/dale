@@ -2,6 +2,8 @@ import { railLineByCode } from './railLines';
 
 export const FLEET_PATH = '/v1/fleet';
 export const FLEET2_PATH = '/v2/fleet';
+/** The same packet as /v2/fleet, with trains up to 5 minutes old (D118). A separate path, so an app copy from before D118 never gets a train it would reject. */
+export const FLEET3_PATH = '/v3/fleet';
 export const FLEET_MAX = 3_000;
 /** The feed these positions come from (BUSDV2 getVehicleLocations), not the GTFS-RT trip feed. */
 export const FLEET_SOURCE = 'NJ Transit BUSDV2';
@@ -96,7 +98,8 @@ export function readFleet2(value: unknown): FleetPacket2 | undefined {
     if (!text(key, 120) || keys.has(key) || !isFleetKind(kind) || !isFleetRoute(route)
       || (kind === 'train' && !railLineByCode(route)) || !inRange(lat, -90, 90) || !inRange(lon, -180, 180) || !instant(at)) return;
     const source = sources[kind];
-    if (!source || at > source.sourceAt || p.receivedAt - at > fleetMaxAgeMs(kind)) return;
+    // Only a train's own report may be older than two minutes (D118); the answer it came in may not.
+    if (!source || p.receivedAt - source.sourceAt > FLEET_MAX_AGE_MS || at > source.sourceAt || p.receivedAt - at > fleetMaxAgeMs(kind)) return;
     keys.add(key);
     vehicles.push({ key, kind, route, lat, lon, at });
   }

@@ -139,3 +139,20 @@ it('keeps a repeated position on its first one-minute window', () => {
   const end = fleetMotion(motion, SECOND.at + 60_000)[0]!;
   expect(fleetMotion(next, again.at + 40_000)[0]).toMatchObject({ lat: end.lat, lon: end.lon });
 });
+
+it('draws a report that arrives already minutes old where it was reported, never ahead of it (D118)', () => {
+  const now = AT + 240_000;
+  const train = { ...FIRST, key: 'mock-train', kind: 'train' as const, route: 'PASC' };
+  const older = { ...train, at: now - 240_000 }, old = { ...train, lat: 40.91, lon: -74.06, at: now - 180_000 };
+  const sources = { train: { source: 'NJ Transit', sourceAt: now } };
+  const first = { v: 2, receivedAt: now, sources, vehicles: [older] }, second = { v: 2, receivedAt: now, sources, vehicles: [old] };
+  const motion = startFleetMotion(first, second, now);
+  expect(fleetMotion(motion, now)).toEqual([old]);
+  expect(fleetMotion(motion, now + 30_000)).toEqual([old]);
+  // Already on the map: it still glides to the reported place, then stays there.
+  const glided = startFleetMotion(first, second, now, startFleetMotion(undefined, first, now), [older]);
+  const [mid] = fleetMotion(glided, now + 1000);
+  expect(mid!.lat).toBeCloseTo((older.lat + old.lat) / 2, 8);
+  expect(fleetMotion(glided, now + 2000)).toEqual([old]);
+  expect(fleetMotion(glided, now + 60_000)).toEqual([old]);
+});

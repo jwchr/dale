@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { FLEET2_PATH, FLEET_PATH, FLEET_TRAIN_SOURCE, type FleetPacket, type FleetPacket2 } from '../../src/domain/fleet';
+import { FLEET2_PATH, FLEET3_PATH, FLEET_PATH, FLEET_TRAIN_SOURCE, type FleetPacket, type FleetPacket2 } from '../../src/domain/fleet';
 import { strings, type Lang } from '../../src/ui/i18n';
 import { liveMapStrings } from '../../src/ui/liveMapStrings';
 
@@ -27,6 +27,11 @@ async function openMap(page: Page, lang: Lang, status: number, packet = fleet, v
   }, lang);
   await page.route('**/*', route => new URL(route.request().url()).hostname === 'localhost' ? route.fallback() : route.abort());
   let requests = 0;
+  // The newest list is missing unless a check supplies it, as on a Worker from before D118.
+  await page.route(url => url.pathname === FLEET3_PATH, route => {
+    requests++;
+    return route.fulfill({ status: 404 });
+  });
   await page.route(url => url.pathname === FLEET2_PATH, route => {
     requests++;
     return v2 ? route.fulfill({ json: v2 }) : route.fulfill({ status: 404 });
@@ -115,6 +120,16 @@ test('a map showing the older list picks up trains once the newer list answers, 
   const v2: FleetPacket2 = { v: 2, receivedAt: AT, sources: { train: { source: FLEET_TRAIN_SOURCE, sourceAt: AT } },
     vehicles: [{ key: 'mock-train', kind: 'train', route: 'PASC', lat: 40.89, lon: -74.05, at: AT - 40_000 }] };
   await page.route(url => url.pathname === FLEET2_PATH, route => route.fulfill({ json: v2 }));
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(page.locator('.live-map-count')).toHaveText(/^1 train live · NJ Transit · newest/);
+});
+
+test('shows a train whose report is four minutes old once the newest list answers (D118)', async ({ page }) => {
+  await openMap(page, 'en', 200);
+  await expect(page.locator('.live-map-count')).not.toHaveText(/train/);
+  const v3: FleetPacket2 = { v: 2, receivedAt: AT, sources: { train: { source: FLEET_TRAIN_SOURCE, sourceAt: AT } },
+    vehicles: [{ key: 'mock-train', kind: 'train', route: 'PASC', lat: 40.89, lon: -74.05, at: AT - 240_000 }] };
+  await page.route(url => url.pathname === FLEET3_PATH, route => route.fulfill({ json: v3 }));
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await expect(page.locator('.live-map-count')).toHaveText(/^1 train live · NJ Transit · newest/);
 });

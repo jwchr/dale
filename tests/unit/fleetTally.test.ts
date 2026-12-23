@@ -151,9 +151,9 @@ it('publishes rounded train fixes with opaque daily keys and drops expired repor
   const rotated = tally.fleet2(after, nextAnswer)?.vehicles.find(vehicle => vehicle.kind === 'train');
   expect(rotated?.key).toEqual(expect.any(String));
   expect(rotated?.key).not.toBe(train!.key);
-  const atLimit = tally.fleet2(before + FLEET_MAX_AGE_MS, trains);
+  const atLimit = tally.fleet2(before + FLEET_MAX_AGE_MS, trains, fleetMaxAgeMs('train'));
   expect(atLimit?.sources.train?.sourceAt).toBe(before);
-  // The answer is still inside the two-minute rule, and a train's own report may be up to five minutes old (D118).
+  // The answer is still inside the two-minute rule, and on the newest list a train's own report may be up to five minutes old (D118).
   expect(atLimit?.vehicles.filter(vehicle => vehicle.kind === 'train')).toHaveLength(1);
   expect(tally.fleet2(before + FLEET_MAX_AGE_MS + 1, trains)?.sources).not.toHaveProperty('train');
 });
@@ -161,12 +161,15 @@ it('publishes rounded train fixes with opaque daily keys and drops expired repor
 it('serves a train whose report is minutes old while the answer is fresh, and drops it at five minutes (D118)', () => {
   const tally = createStatsTally({ now: start });
   const fix = { id: 'synthetic-late', route: 'PASC', lat: 0.2, lon: 0.1, at: start - 200_000 };
-  const served = tally.fleet2(start, { sourceAt: start, fixes: [fix] });
+  const five = fleetMaxAgeMs('train');
+  // The list older app copies read keeps the two-minute rule for trains too.
+  expect(tally.fleet2(start, { sourceAt: start, fixes: [fix] })?.vehicles).toEqual([]);
+  const served = tally.fleet2(start, { sourceAt: start, fixes: [fix] }, five);
   expect(served?.vehicles).toEqual([expect.objectContaining({ kind: 'train', route: 'PASC', at: fix.at })]);
   expect(readFleet2(served)).toEqual(served);
   const limit = start - fleetMaxAgeMs('train');
-  expect(tally.fleet2(start, { sourceAt: start, fixes: [{ ...fix, at: limit }] })?.vehicles).toHaveLength(1);
-  expect(tally.fleet2(start, { sourceAt: start, fixes: [{ ...fix, at: limit - 1 }] })?.vehicles).toEqual([]);
+  expect(tally.fleet2(start, { sourceAt: start, fixes: [{ ...fix, at: limit }] }, five)?.vehicles).toHaveLength(1);
+  expect(tally.fleet2(start, { sourceAt: start, fixes: [{ ...fix, at: limit - 1 }] }, five)?.vehicles).toEqual([]);
 });
 
 it('keeps the combined fleet within the cap and still names an empty rail answer', () => {
