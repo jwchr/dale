@@ -70,7 +70,7 @@ test('shows no live vehicles on a 404 and a usable message without WebGL', async
 
 test('tapping a dot shows that vehicle\'s route, report age and source', async ({ page }) => {
   // The map opens centered on this point, so the dot sits at the middle of the canvas.
-  const one: FleetPacket = { ...fleet, vehicles: [{ key: 'mock-mid', kind: 'bus', route: '165', lat: 40.90, lon: -74.07, at: AT }] };
+  const one: FleetPacket = { ...fleet, vehicles: [{ key: 'mock-mid', kind: 'bus', route: '165', lat: 40.89, lon: -74.05, at: AT }] };
   await openStats(page, 'en', 200, one);
   const canvas = page.getByRole('region', { name: 'Live map' }).locator('canvas');
   const picked = page.locator('.live-map-picked');

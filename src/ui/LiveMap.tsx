@@ -1,5 +1,5 @@
 import { layers, namedFlavor } from '@protomaps/basemaps';
-import type { FeatureCollection, Point } from 'geojson';
+import type { FeatureCollection, LineString, Point } from 'geojson';
 import { LngLat, Map as MapLibreMap, NavigationControl, type GeoJSONSource, type LngLatBoundsLike } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -17,7 +17,10 @@ import { mapStrings } from './mapStrings';
 import { useFleet } from './useFleet';
 import './liveMap.css';
 
-const BERGEN = { center: [-74.07, 40.90] as [number, number], zoom: 9.6 };
+const PITCH = 58;
+const BERGEN = { center: [-74.05, 40.89] as [number, number], zoom: 10.6, pitch: PITCH };
+/** How much of the measured path behind a moving vehicle is drawn as its tail. */
+const TAIL_MS = 25_000;
 const NORTH_NJ: LngLatBoundsLike = [[-75.22, 40.48], [-73.89, 41.38]];
 const ALL_NJ: LngLatBoundsLike = [[-75.57, 38.92], [-73.89, 41.37]];
 const AREAS = ['bergen', 'north', 'nj'] as const;
@@ -30,6 +33,16 @@ function vehicleData(vehicles: readonly FleetVehicle[]): FeatureCollection<Point
   return { type: 'FeatureCollection', features: vehicles.map(({ key, kind, route, lat, lon }) => ({
     type: 'Feature', properties: { key, kind, route: bundledMapLabel(route) }, geometry: { type: 'Point', coordinates: [lon, lat] },
   })) };
+}
+
+/** A fading tail behind each moving vehicle, along the direction it was last measured traveling. */
+function tailData(vehicles: readonly FleetVehicle[], tracks: FleetMotion): FeatureCollection<LineString> {
+  return { type: 'FeatureCollection', features: vehicles.flatMap(({ key, kind, lat, lon }) => {
+    const velocity = tracks.get(key)?.velocity;
+    if (!velocity || (!velocity.lat && !velocity.lon)) return [];
+    return [{ type: 'Feature' as const, properties: { kind },
+      geometry: { type: 'LineString' as const, coordinates: [[lon - velocity.lon * TAIL_MS, lat - velocity.lat * TAIL_MS], [lon, lat]] } }];
+  }) };
 }
 
 export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; now: number }) {
@@ -66,7 +79,7 @@ export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; n
     const tiles = `pmtiles://${base}${MAP_FILE}`;
     const glyphs = mapGlyphs(base, () => {});
     const detailZoom = 10;
-    const flavor = namedFlavor('light');
+    const flavor = namedFlavor('dark');
     const overview = layers('overview', flavor, { lang })
       .filter(layer => ['background', 'earth', 'water'].includes(layer.id))
       .map(layer => ({ ...layer, id: `overview-${layer.id}` }));
@@ -79,14 +92,14 @@ export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; n
       m = new MapLibreMap({
         container: mapElement.current,
         ...BERGEN,
-        minZoom: 5, maxZoom: 17, maxPitch: 0, dragRotate: false, touchPitch: false, renderWorldCopies: false,
+        minZoom: 5, maxZoom: 17, maxPitch: 60, dragRotate: false, touchPitch: false, renderWorldCopies: false,
         // Clamp the center, so even a wide, short window can show the whole state.
         transformConstrain: (center, zoom) => ({ center: new LngLat(
           Math.max(-75.8, Math.min(-73.6, center.lng)), Math.max(38.7, Math.min(41.6, center.lat)),
         ), zoom: Math.max(5, Math.min(17, zoom)) }),
         attributionControl: { compact: true }, locale: s.locale,
         style: {
-          version: 8, glyphs: glyphs.url, sprite: `${base}map/sprites/light`,
+          version: 8, glyphs: glyphs.url, sprite: `${base}map/sprites/dark`,
           sources: {
             // The coarser tiles fill the margins of wide views beyond the zoom-7 tiles.
             overview: { type: 'vector', tiles: [`${tiles}/{z}/{x}/{y}`], maxzoom: 4, attribution: ATTRIBUTION },
@@ -94,16 +107,34 @@ export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; n
             statewide: { type: 'vector', tiles: [`${tiles}/{z}/{x}/{y}`], maxzoom: 7, attribution: ATTRIBUTION },
             protomaps: { type: 'vector', url: tiles, attribution: ATTRIBUTION },
             fleet: { type: 'geojson', data: vehicleData([]), maxzoom: 12 },
+            tails: { type: 'geojson', data: tailData([], new Map()), lineMetrics: true },
           },
           layers: [...overview, ...statewide, ...detail, {
+            // Standing buildings, taller ones a brighter blue (heights from the map file; none on record = one low storey).
+            id: 'buildings-3d', type: 'fill-extrusion', source: 'protomaps', 'source-layer': 'buildings', minzoom: 12,
+            paint: {
+              'fill-extrusion-color': ['interpolate', ['linear'], ['coalesce', ['get', 'height'], 8], 0, '#1b3358', 60, '#2c5596', 250, '#4f8be0'],
+              'fill-extrusion-height': ['coalesce', ['get', 'height'], 8],
+              'fill-extrusion-base': ['coalesce', ['get', 'min_height'], 0],
+              'fill-extrusion-opacity': 0.85,
+            },
+          }, {
+            id: 'fleet-tails', type: 'line', source: 'tails', layout: { 'line-cap': 'round' },
+            paint: { 'line-width': ['interpolate', ['linear'], ['zoom'], 6, 1.5, 12, 4, 16, 7],
+              'line-gradient': ['interpolate', ['linear'], ['line-progress'], 0, 'rgba(90,200,255,0)', 1, 'rgba(90,200,255,0.85)'] },
+          }, {
+            id: 'fleet-glow', type: 'circle', source: 'fleet',
+            paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 6, 6, 12, 14, 16, 22], 'circle-blur': 1,
+              'circle-color': ['match', ['get', 'kind'], 'lightrail', '#ffc43a', '#5ac8ff'], 'circle-opacity': 0.55 },
+          }, {
             id: 'fleet-dots', type: 'circle', source: 'fleet',
-            paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 6, 2.5, 12, 5],
-              'circle-color': ['match', ['get', 'kind'], 'lightrail', '#e8a91b', '#ffffff'],
-              'circle-stroke-color': '#14243a', 'circle-stroke-width': 1.3 },
+            paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 6, 2, 12, 4, 16, 6],
+              'circle-color': ['match', ['get', 'kind'], 'lightrail', '#ffe19a', '#eaf8ff'],
+              'circle-stroke-color': ['match', ['get', 'kind'], 'lightrail', '#ffc43a', '#5ac8ff'], 'circle-stroke-width': 1.3 },
           }, {
             id: 'fleet-routes', type: 'symbol', source: 'fleet', minzoom: 12,
-            layout: { 'text-field': ['get', 'route'], 'text-font': ['Noto Sans Medium'], 'text-size': 11, 'text-offset': [0, 1.15], 'text-anchor': 'top' },
-            paint: { 'text-color': '#14243a', 'text-halo-color': '#ffffff', 'text-halo-width': 1.5 },
+            layout: { 'text-field': ['get', 'route'], 'text-font': ['Noto Sans Medium'], 'text-size': 12, 'text-offset': [0, 1.15], 'text-anchor': 'top' },
+            paint: { 'text-color': '#ffffff', 'text-halo-color': '#06101f', 'text-halo-width': 1.6 },
           }],
         },
       });
@@ -142,7 +173,11 @@ export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; n
         const old = drawn.current[i];
         return old?.key === key && old.kind === kind && old.route === route && old.lat === lat && old.lon === lon;
       });
-      if (!unchanged) { source.setData(vehicleData(vehicles)); lastDraw = performance.now(); }
+      if (!unchanged) {
+        source.setData(vehicleData(vehicles));
+        m.getSource<GeoJSONSource>('tails')?.setData(tailData(vehicles, tracks.current));
+        lastDraw = performance.now();
+      }
       drawn.current = vehicles;
     };
     const animate = (time: number) => {
@@ -192,7 +227,7 @@ export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; n
     setArea(next);
     const duration = reduced ? 0 : 650;
     if (next === 'bergen') m.flyTo({ ...BERGEN, duration });
-    else m.fitBounds(next === 'north' ? NORTH_NJ : ALL_NJ, { padding: 22, duration });
+    else m.fitBounds(next === 'north' ? NORTH_NJ : ALL_NJ, { padding: 22, duration, pitch: next === 'north' ? 45 : 30 });
   }
 
   return <section className="card live-map">
