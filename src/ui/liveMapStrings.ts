@@ -17,7 +17,7 @@ export const liveMapStrings = {
       `${listed([[bus, 'bus', 'buses'], [lightrail, 'light rail car', 'light rail cars'], [train, 'train', 'trains']], 'en-US', 'and')} live · ${source} · newest\u00a0${time}.`,
     estimate: 'Dots keep moving between reports; that part is an estimate.',
     picked: (kind: FleetKind, route: string, seconds: number, source: string) =>
-      `${enKind[kind]}${kind === 'train' ? ' · ' : ' '}${route} · ${source} update ${seconds} ${seconds === 1 ? 'second' : 'seconds'} ago`,
+      `${enKind[kind]}${kind === 'train' ? ' · ' : ' '}${route} · ${source} update ${seconds < 120 ? `${seconds} ${seconds === 1 ? 'second' : 'seconds'}` : `${Math.floor(seconds / 60)} minutes`} ago`,
     gone: (kind: FleetKind, route: string, othersLive: boolean) => `${enKind[kind]}${kind === 'train' ? ' · ' : ' '}${route}${othersLive ? ' · not reporting' : ''}`,
     moving: (mph: number) => `Moving · about ${mph} mph`, stopped: 'Stopped', unmeasured: 'Speed not measured yet', stop: 'Stop following',
     failed: "The map can't load right now (no connection yet, or this device can't draw it).",
@@ -30,7 +30,7 @@ export const liveMapStrings = {
       `${listed([[bus, 'autobús', 'autobuses'], [lightrail, 'vagón de tren ligero', 'vagones de tren ligero'], [train, 'tren', 'trenes']], 'es-US', 'y')} en vivo · ${source} · más reciente\u00a0${time}`,
     estimate: 'Los puntos se siguen moviendo entre reportes; ese movimiento es una estimación.',
     picked: (kind: FleetKind, route: string, seconds: number, source: string) =>
-      `${esKind[kind]}${kind === 'train' ? ' · ' : ' '}${route} · actualización de ${source} hace ${seconds} ${seconds === 1 ? 'segundo' : 'segundos'}`,
+      `${esKind[kind]}${kind === 'train' ? ' · ' : ' '}${route} · actualización de ${source} hace ${seconds < 120 ? `${seconds} ${seconds === 1 ? 'segundo' : 'segundos'}` : `${Math.floor(seconds / 60)} minutos`}`,
     gone: (kind: FleetKind, route: string, othersLive: boolean) => `${esKind[kind]}${kind === 'train' ? ' · ' : ' '}${route}${othersLive ? ' · sin reportar' : ''}`,
     moving: (mph: number) => `En movimiento · unas ${mph} mph`, stopped: 'Detenido', unmeasured: 'Velocidad aún sin medir', stop: 'Dejar de seguir',
     failed: 'El mapa no puede cargarse ahora (sin conexión o este dispositivo no puede dibujarlo).',

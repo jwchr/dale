@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { distanceM } from '../src/domain/direction';
-import { FLEET_MAX, FLEET_MAX_AGE_MS, FLEET_SOURCE, FLEET_TRAIN_SOURCE, fleetFromV1, isFleetRoute,
+import { FLEET_MAX, FLEET_MAX_AGE_MS, FLEET_SOURCE, FLEET_TRAIN_SOURCE, fleetFromV1, fleetMaxAgeMs, isFleetRoute,
   type FleetPacket, type FleetPacket2, type FleetVehicle } from '../src/domain/fleet';
 import { addDays } from '../src/domain/time';
 import { STATS_GAP_MS, STATS_MAX_GAPS, STATS_REGIONS, STATS_ROUTES, isStatsDate, parseStats, statsClock, statsDate, statsDayStart, type LineStats, type StatsGap, type StatsRegion, type StatsRoute, type StatsSnapshot } from '../src/domain/stats';
@@ -61,7 +61,7 @@ type StatsTally = {
   snapshot(now: number): StatsSnapshot;
   /** Undefined before any answer; null while the saved answer is ahead of the clock (retry later). */
   fleet(now: number): FleetPacket | undefined | null;
-  fleet2(now: number, trains?: TrainFleet): FleetPacket2 | undefined | null;
+  fleet2(now: number, trains?: TrainFleet, trainMaxAgeMs?: number): FleetPacket2 | undefined | null;
   addVehicleAnswer(bytes: Uint8Array, at: number): boolean;
   addVehicleRows(rows: unknown[] | undefined, at: number): boolean;
   serviceDay(): string;
@@ -120,7 +120,7 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
     return { v: 1, source: FLEET_SOURCE, receivedAt: now, sourceAt, vehicles: vehicles.slice(0, FLEET_MAX) };
   }
 
-  function fleet2(now: number, trains?: TrainFleet): FleetPacket2 | undefined | null {
+  function fleet2(now: number, trains?: TrainFleet, trainMaxAgeMs = FLEET_MAX_AGE_MS): FleetPacket2 | undefined | null {
     const buses = fleet(now);
     if (buses === null) return null;
     const packet: FleetPacket2 = buses ? fleetFromV1(buses) : { v: 2, receivedAt: now, sources: {}, vehicles: [] };
@@ -133,7 +133,8 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
     const keys = new Set(packet.vehicles.map(vehicle => vehicle.key));
     for (const { id, route, lat, lon, at } of trains.fixes) {
       if (packet.vehicles.length >= FLEET_MAX) break;
-      if (at > trains.sourceAt || now - at > FLEET_MAX_AGE_MS) continue;
+      // The answer itself must be fresh (above); on /v3/fleet a train's own report may be older (D118).
+      if (at > trains.sourceAt || now - at > trainMaxAgeMs) continue;
       const key = fleetKey(fleetSeed, keyDay, `train:${id}`);
       if (keys.has(key)) continue;
       keys.add(key);

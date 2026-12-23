@@ -102,7 +102,7 @@ export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; n
   const { packet, previous, state } = useFleet(api, now);
   const s = liveMapStrings[lang];
   const time = liveNow(now);
-  const fresh = packet?.vehicles.filter(vehicle => isFreshFleetFix(vehicle.at, time)) ?? [];
+  const fresh = packet?.vehicles.filter(vehicle => isFreshFleetFix(vehicle.at, time, vehicle.kind)) ?? [];
   const counts = { bus: 0, lightrail: 0, train: 0 };
   for (const vehicle of fresh) counts[vehicle.kind]++;
   const [reduced, setReduced] = useState(() => window.matchMedia(MOTION_QUERY).matches);

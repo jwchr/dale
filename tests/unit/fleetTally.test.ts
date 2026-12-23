@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { FLEET_SOURCE, FLEET_TRAIN_SOURCE, FLEET_MAX, FLEET_MAX_AGE_MS, readFleet, readFleet2 } from '../../src/domain/fleet';
+import { FLEET_SOURCE, FLEET_TRAIN_SOURCE, FLEET_MAX, FLEET_MAX_AGE_MS, fleetMaxAgeMs, readFleet, readFleet2 } from '../../src/domain/fleet';
 import { STATS_ROUTES } from '../../src/domain/stats';
 import { createStatsTally } from '../../worker/stats-tally';
 import type { CountyShapes } from '../../worker/county-shapes';
@@ -133,7 +133,7 @@ it('publishes rounded train fixes with opaque daily keys and drops expired repor
   const before = start - 30_000, after = start + 30_000;
   const tally = createStatsTally({ now: before });
   const id = 'synthetic-nec-id', fix = { id, route: 'NEC', lat: 0.234567, lon: 0.123456, at: before - 1_000 };
-  const trains = { sourceAt: before, fixes: [fix, { ...fix, id: 'synthetic-stale', at: before - FLEET_MAX_AGE_MS - 1 }] };
+  const trains = { sourceAt: before, fixes: [fix, { ...fix, id: 'synthetic-stale', at: before - fleetMaxAgeMs('train') - 1 }] };
   expect(tally.fleet2(before)).toBeUndefined();
   // Trains show even before the first bus answer of the day.
   expect(tally.fleet2(before, trains)).toMatchObject({ sources: { train: { source: FLEET_TRAIN_SOURCE, sourceAt: before } }, vehicles: [{ kind: 'train', route: 'NEC', at: fix.at }] });
@@ -151,10 +151,25 @@ it('publishes rounded train fixes with opaque daily keys and drops expired repor
   const rotated = tally.fleet2(after, nextAnswer)?.vehicles.find(vehicle => vehicle.kind === 'train');
   expect(rotated?.key).toEqual(expect.any(String));
   expect(rotated?.key).not.toBe(train!.key);
-  const atLimit = tally.fleet2(before + FLEET_MAX_AGE_MS, trains);
+  const atLimit = tally.fleet2(before + FLEET_MAX_AGE_MS, trains, fleetMaxAgeMs('train'));
   expect(atLimit?.sources.train?.sourceAt).toBe(before);
-  expect(atLimit?.vehicles.some(vehicle => vehicle.kind === 'train')).toBe(false);
+  // The answer is still inside the two-minute rule, and on the newest list a train's own report may be up to five minutes old (D118).
+  expect(atLimit?.vehicles.filter(vehicle => vehicle.kind === 'train')).toHaveLength(1);
   expect(tally.fleet2(before + FLEET_MAX_AGE_MS + 1, trains)?.sources).not.toHaveProperty('train');
+});
+
+it('serves a train whose report is minutes old while the answer is fresh, and drops it at five minutes (D118)', () => {
+  const tally = createStatsTally({ now: start });
+  const fix = { id: 'synthetic-late', route: 'PASC', lat: 0.2, lon: 0.1, at: start - 200_000 };
+  const five = fleetMaxAgeMs('train');
+  // The list older app copies read keeps the two-minute rule for trains too.
+  expect(tally.fleet2(start, { sourceAt: start, fixes: [fix] })?.vehicles).toEqual([]);
+  const served = tally.fleet2(start, { sourceAt: start, fixes: [fix] }, five);
+  expect(served?.vehicles).toEqual([expect.objectContaining({ kind: 'train', route: 'PASC', at: fix.at })]);
+  expect(readFleet2(served)).toEqual(served);
+  const limit = start - fleetMaxAgeMs('train');
+  expect(tally.fleet2(start, { sourceAt: start, fixes: [{ ...fix, at: limit }] }, five)?.vehicles).toHaveLength(1);
+  expect(tally.fleet2(start, { sourceAt: start, fixes: [{ ...fix, at: limit - 1 }] }, five)?.vehicles).toEqual([]);
 });
 
 it('keeps the combined fleet within the cap and still names an empty rail answer', () => {

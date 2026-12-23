@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it, vi } from 'vitest';
 import { parseStats, YESTERDAY_ROUTES } from '../../src/domain/stats';
-import { FLEET2_PATH, FLEET_CACHE_S, FLEET_SOURCE, FLEET_TRAIN_SOURCE, FLEET_MAX_AGE_MS, FLEET_PATH, readFleet, readFleet2 } from '../../src/domain/fleet';
+import { FLEET2_PATH, FLEET3_PATH, FLEET_CACHE_S, FLEET_SOURCE, FLEET_TRAIN_SOURCE, FLEET_MAX_AGE_MS, FLEET_PATH, readFleet, readFleet2 } from '../../src/domain/fleet';
 import { LIVE_ANSWERED_AT_HEADER } from '../../src/domain/serverClock';
 import { createFeedClass, createRouter } from '../../worker/service';
 import { DATABASE_HEADROOM_BYTES } from '../../worker/arrival-confidence';
@@ -255,6 +255,28 @@ it('serves train and bus positions in v2 with v1 headers and no read-triggered c
   expect((await h.request(`${FLEET2_PATH}?`)).status).toBe(400);
 
   expect(h.upstream).toEqual(calls);
+});
+
+it('serves a train over two minutes old only on the newest list, so an older app copy never gets one it would reject (D118)', async () => {
+  const h = harness(STATS_NOW, true);
+  expect((await h.request(FLEET3_PATH)).status).toBe(404);
+  await h.alarm();
+  const calls = [...h.upstream];
+  // The synthetic train reported 40 seconds before its answer; 80 seconds later the answer is fresh and the report is not.
+  h.time(STATS_NOW + 80_000);
+  const [older, newest] = await Promise.all([h.request(FLEET2_PATH), h.request(FLEET3_PATH)]);
+  const v2 = readFleet2(await older.json()), v3 = readFleet2(await newest.json());
+  expect(v2?.sources.train?.sourceAt).toBe(STATS_NOW);
+  expect(v2?.vehicles.some(vehicle => vehicle.kind === 'train')).toBe(false);
+  expect(v3?.vehicles.filter(vehicle => vehicle.kind === 'train')).toEqual([expect.objectContaining({ route: 'PASC', at: STATS_NOW - 40_000 })]);
+  expect(newest.headers.get('cache-control')).toBe(older.headers.get('cache-control'));
+  expect(h.upstream).toEqual(calls);
+  expect((await h.request(FLEET3_PATH, 'POST')).status).toBe(405);
+  expect((await h.request(FLEET3_PATH, 'OPTIONS')).status).toBe(204);
+  expect((await h.request(`${FLEET3_PATH}?route=165`)).status).toBe(400);
+  // Past the two-minute answer rule neither list carries the train answer.
+  h.time(STATS_NOW + FLEET_MAX_AGE_MS + 1);
+  expect(readFleet2(await (await h.request(FLEET3_PATH)).json())?.sources).not.toHaveProperty('train');
 });
 
 it('keeps the last train answer on decode and fetch failure, ages it out, and recognizes an empty answer', async () => {

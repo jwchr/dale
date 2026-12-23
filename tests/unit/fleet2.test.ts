@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { FLEET_MAX, FLEET_MAX_AGE_MS, FLEET_SOURCE, FLEET_TRAIN_SOURCE, readAnyFleet, readFleet2,
+import { FLEET_MAX, FLEET_MAX_AGE_MS, fleetMaxAgeMs, FLEET_SOURCE, FLEET_TRAIN_SOURCE, readAnyFleet, readFleet2,
   type FleetPacket2, type FleetVehicle2 } from '../../src/domain/fleet';
 import { STATS_NOW } from '../helpers/stats';
 
@@ -17,6 +17,14 @@ it('reads a fleet with different sources and keeps only public fields', () => {
   expect(readFleet2(stale)).toEqual(stale);
 });
 
+it('accepts a train position up to five minutes old, by the time it is served (D118)', () => {
+  expect(fleetMaxAgeMs('train')).toBe(290_000);
+  expect(fleetMaxAgeMs('bus')).toBe(FLEET_MAX_AGE_MS);
+  expect(fleetMaxAgeMs('lightrail')).toBe(FLEET_MAX_AGE_MS);
+  const old = { ...packet, vehicles: [bus, { ...train, at: STATS_NOW - fleetMaxAgeMs('train') }] };
+  expect(readFleet2(old)).toEqual(old);
+});
+
 it.each([
   ['wrong version', { ...packet, v: 1 }],
   ['invalid receipt time', { ...packet, receivedAt: Infinity }],
@@ -28,8 +36,9 @@ it.each([
   ['missing kind source', { ...packet, sources: { bus: busSource } }],
   ['stale kind with a vehicle', { ...packet, sources: { ...packet.sources, train: { ...trainSource, sourceAt: STATS_NOW - FLEET_MAX_AGE_MS - 1 } },
     vehicles: [bus, { ...train, at: STATS_NOW - FLEET_MAX_AGE_MS - 1 }] }],
+  ['bus position older than two minutes', { ...packet, vehicles: [{ ...bus, at: STATS_NOW - FLEET_MAX_AGE_MS - 1 }, train] }],
   ['position later than its own source', { ...packet, vehicles: [bus, { ...train, at: trainSource.sourceAt + 1 }] }],
-  ['stale position with a current source', { ...packet, vehicles: [bus, { ...train, at: STATS_NOW - FLEET_MAX_AGE_MS - 1 }] }],
+  ['stale position with a current source', { ...packet, vehicles: [bus, { ...train, at: STATS_NOW - fleetMaxAgeMs('train') - 1 }] }],
   ['bad position timestamp', { ...packet, vehicles: [bus, { ...train, at: train.at + 0.5 }] }],
   ['unknown line code', { ...packet, vehicles: [bus, { ...train, route: 'HBLR' }] }],
   ['invalid route text', { ...packet, vehicles: [{ ...bus, route: ' 165' }] }],
