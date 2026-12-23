@@ -1,5 +1,5 @@
 import { distanceM } from './direction';
-import { fleetLimitMs, readAnyFleet, type FleetKind, type FleetVehicle2 } from './fleet';
+import { FLEET_LIMIT_MS, fleetLimitMs, readAnyFleet, type FleetKind, type FleetVehicle2 } from './fleet';
 
 const GLIDE_MS = 2_000;
 const MAX_TRAVEL_MS = 60_000;
@@ -83,7 +83,11 @@ export function fleetMotion(tracks: FleetMotion, now: number, reducedMotion = fa
     }
     // The glide uses some of the position's one-minute prediction window. A repeated position never starts a new window.
     const travel = Math.max(0, Math.min(now, movedAt + MAX_TRAVEL_MS) - Math.max(movedAt, glideEnd));
-    vehicles.push({ ...fix, lat: fix.lat + velocity.lat * travel, lon: fix.lon + velocity.lon * travel });
+    // Only a train outlives two minutes (D118). From then on it is shown where NJ Transit reported it, not at an
+    // estimate: it eases back over the glide time instead of jumping.
+    const settle = Math.min(1, Math.max(0, (now - fix.at - FLEET_LIMIT_MS) / GLIDE_MS));
+    const keep = travel * (1 - settle * settle * (3 - 2 * settle));
+    vehicles.push(keep === 0 ? fix : { ...fix, lat: fix.lat + velocity.lat * keep, lon: fix.lon + velocity.lon * keep });
   }
   return vehicles;
 }
