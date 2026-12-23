@@ -156,7 +156,7 @@ main { flex: 1; padding-bottom: 24px; }
 .dep-gate[data-status='posted'] { display: block; }
 .dep-gate .gate-posted { display: block; font-size: 1rem; font-weight: 800; }
 /* The live board and the printed schedule name different gates (D112). */
-.dep-gate .gate-disagree { display: block; margin-block-start: 2px; font-size: 0.85rem; font-weight: 800; color: #8a1c00; }
+.dep-gate .gate-disagree { display: block; margin-block-start: 2px; font-size: 0.78rem; font-weight: 600; color: #8a1c00; text-wrap: balance; }
 .dep-gate .gate-disagree::before, .gate-disagree-card::before { content: '⚠ '; }
 .gate-disagree-card { margin-block: 8px; padding: 8px 10px; border-radius: 10px; border: 2px solid #8a1c00; background: #fff4e5; color: #4a1000; font-weight: 700; }
 .nowrap { white-space: nowrap; }
