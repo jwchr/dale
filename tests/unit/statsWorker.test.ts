@@ -117,7 +117,7 @@ it('serves fleet from the checkpoint on a cold wake without any NJ Transit reque
   const response = await h.request(FLEET_PATH);
   expect(response.status).toBe(200);
   // A copy a cache keeps to its last second must still be inside the two-minute limit (D115).
-  const maxAge = Number(/^public, max-age=(\d+)$/.exec(response.headers.get('cache-control') ?? '')?.[1]);
+  const maxAge = Number(/^public, max-age=(\d+), must-revalidate$/.exec(response.headers.get('cache-control') ?? '')?.[1]);
   expect(maxAge).toBe(FLEET_CACHE_S);
   expect(FLEET_MAX_AGE_MS + maxAge * 1000).toBeLessThanOrEqual(120_000);
   expect(response.headers.get('access-control-allow-origin')).toBe('https://jwchr.github.io');

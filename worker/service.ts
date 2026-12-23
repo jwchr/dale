@@ -53,7 +53,7 @@ interface Env extends Credentials, RideEnv, RoutingEnv { LIVE_GATES?: string; RA
 const OWNER_OVERFLOW_PROBE_PATH = '/v1/owner/raw-overflow-probe';
 // URL.search is also empty for a bare question mark.
 const hasQuery = (url: URL) => url.href.startsWith(url.origin + url.pathname + '?');
-const FLEET_CACHE = `public, max-age=${FLEET_CACHE_S}`;
+const FLEET_CACHE = `public, max-age=${FLEET_CACHE_S}, must-revalidate`;
 async function overflowProbeDenied(request: Request, env: Env) {
   if (env.RAW_OVERFLOW !== 'enabled') return new Response(null, { status: 404, headers: privateOwnerHeaders });
   const denied = await ownerAuthorization(request, env.OWNER_HISTORY_SECRET);
