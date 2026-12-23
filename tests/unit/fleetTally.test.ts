@@ -1,7 +1,6 @@
 import { expect, it } from 'vitest';
-import { FLEET_MAX, FLEET_MAX_AGE_MS, readFleet } from '../../src/domain/fleet';
+import { FLEET_SOURCE, FLEET_MAX, FLEET_MAX_AGE_MS, readFleet } from '../../src/domain/fleet';
 import { STATS_ROUTES } from '../../src/domain/stats';
-import { LIVE_SOURCE } from '../../src/domain/liveBus';
 import { createStatsTally } from '../../worker/stats-tally';
 import type { CountyShapes } from '../../worker/county-shapes';
 import { bus, giveAnswer } from '../helpers/stats';
@@ -17,7 +16,7 @@ it('lists reporting buses and light rail without changing any public Stats field
   const moved = rows(0.133456);
   tally.addVehicleAnswer(giveAnswer([...moved, ...moved]), end);
   const fleet = tally.fleet(end)!;
-  expect(fleet).toMatchObject({ v: 1, source: LIVE_SOURCE, sourceAt: end, receivedAt: end });
+  expect(fleet).toMatchObject({ v: 1, source: FLEET_SOURCE, sourceAt: end, receivedAt: end });
   expect(fleet.vehicles).toHaveLength(2);
   expect(fleet.vehicles).toEqual(expect.arrayContaining([
     { key: expect.any(String), route: '165', kind: 'bus', lat: 0.23457, lon: 0.13346, at: end },
@@ -107,4 +106,12 @@ it('drops empty or oversized routes and caps the key-sorted statewide answer', (
   const keys = packet.vehicles.map(v => v.key);
   expect(keys).toEqual([...new Set(keys)].sort());
   expect(readFleet(packet)).toEqual(packet);
+});
+
+it('says "try again" (null), not "nothing yet", while the saved answer is ahead of the clock', () => {
+  const tally = createStatsTally({ now: start });
+  expect(tally.fleet(start)).toBeUndefined();
+  expect(tally.addVehicleRows([], start)).toBe(true);
+  expect(tally.fleet(start - 30_000)).toBeNull();
+  expect(tally.fleet(start)).toMatchObject({ source: FLEET_SOURCE, vehicles: [] });
 });

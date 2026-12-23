@@ -1,10 +1,9 @@
 import { expect, it } from 'vitest';
-import { FLEET_MAX, FLEET_MAX_AGE_MS, readFleet, type FleetPacket } from '../../src/domain/fleet';
-import { LIVE_SOURCE } from '../../src/domain/liveBus';
+import { FLEET_SOURCE, FLEET_MAX, FLEET_MAX_AGE_MS, readFleet, type FleetPacket } from '../../src/domain/fleet';
 import { STATS_NOW } from '../helpers/stats';
 
 const vehicle = { key: 'mockkey', kind: 'bus', route: '165', lat: 40.01, lon: -74.01, at: STATS_NOW } as const;
-const packet: FleetPacket = { v: 1, source: LIVE_SOURCE, receivedAt: STATS_NOW, sourceAt: STATS_NOW, vehicles: [vehicle] };
+const packet: FleetPacket = { v: 1, source: FLEET_SOURCE, receivedAt: STATS_NOW, sourceAt: STATS_NOW, vehicles: [vehicle] };
 
 it('keeps the fleet packet fields and accepts an empty list for a stale answer', () => {
   expect(readFleet({ ...packet, vehicles: [{ ...vehicle, extra: 'synthetic' }] })).toEqual(packet);

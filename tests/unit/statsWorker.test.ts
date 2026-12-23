@@ -1,8 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it, vi } from 'vitest';
 import { parseStats, YESTERDAY_ROUTES } from '../../src/domain/stats';
-import { FLEET_MAX_AGE_MS, FLEET_PATH, readFleet } from '../../src/domain/fleet';
-import { LIVE_SOURCE } from '../../src/domain/liveBus';
+import { FLEET_SOURCE, FLEET_MAX_AGE_MS, FLEET_PATH, readFleet } from '../../src/domain/fleet';
 import { createFeedClass, createRouter } from '../../worker/service';
 import { DATABASE_HEADROOM_BYTES } from '../../worker/arrival-confidence';
 import { StatsStore } from '../../worker/stats-store';
@@ -121,7 +120,7 @@ it('serves fleet from the checkpoint on a cold wake without any NJ Transit reque
   expect(response.headers.get('access-control-allow-origin')).toBe('https://jwchr.github.io');
   const json = await response.json(), fleet = readFleet(json);
   expect(fleet).toEqual(json);
-  expect(fleet).toMatchObject({ source: LIVE_SOURCE, sourceAt: STATS_NOW, receivedAt: STATS_NOW });
+  expect(fleet).toMatchObject({ source: FLEET_SOURCE, sourceAt: STATS_NOW, receivedAt: STATS_NOW });
   expect(fleet?.vehicles.map(v => [v.route, v.kind]).sort()).toEqual([['165', 'bus'], ['HBLR', 'lightrail']]);
   expect(JSON.stringify(json)).not.toMatch(/98132300|fixture-rail-17/);
   expect((await h.request(FLEET_PATH, 'POST')).status).toBe(405);
