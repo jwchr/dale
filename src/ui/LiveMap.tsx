@@ -24,7 +24,9 @@ const ALL_NJ: LngLatBoundsLike = [[-75.57, 38.92], [-73.89, 41.37]];
 /** Standing buses are drawn larger than life so they read on a phone: 19 m long, 4.4 m wide, 5.4 m tall. */
 const BUS = { half: 13, halfWide: 3, lower: 3, band: 5.4, top: 7.4 };
 const BOX_ZOOM = 14;
-const FOLLOW_ZOOM = 17.6;
+const FOLLOW_ZOOM = 19.1;
+const FOLLOW_PITCH = 72;
+const MAX_ZOOM = 19.5;
 /** One steady color per route, so the same route is the same color all day. */
 const ROUTE_COLORS = ['#b933ad', '#0039a6', '#ee352e', '#ff6319', '#00933c', '#996633', '#6cbe45', '#a7a9ac', '#00a1de', '#c60c30'];
 const RAIL_COLOR = '#f2a900';
@@ -57,20 +59,26 @@ function boxData(vehicles: readonly FleetVehicle[], bearings: ReadonlyMap<string
       lon + (along * Math.sin(rad) + across * Math.cos(rad)) * perLon,
       lat + (along * Math.cos(rad) - across * Math.sin(rad)) * perLat,
     ];
-    const box = (half: number, halfWide: number) => {
-      const first = corner(half, halfWide);
-      return [first, corner(half, -halfWide), corner(-half, -halfWide), corner(-half, halfWide), first];
+    const rect = (from: number, to: number, halfWide: number) => {
+      const first = corner(to, halfWide);
+      return [first, corner(to, -halfWide), corner(from, -halfWide), corner(from, halfWide), first];
     };
-    const ring = box(BUS.half, BUS.halfWide);
+    const ring = rect(-BUS.half, BUS.half, BUS.halfWide);
     // Light rail keeps one color; a bus wears the NJ Transit paint (D116): white body, black windows, blue, purple and orange stripes.
-    const slabs: readonly (readonly [number, number, string, number[][]])[] = kind === 'lightrail'
+    const slabs: (readonly [number, number, string, number[][]])[] = kind === 'lightrail'
       ? [[0.5, BUS.lower, RAIL_COLOR, ring], [BUS.lower, BUS.band, '#2b3340', ring], [BUS.band, BUS.top, '#f4f6f8', ring]]
       : [
         [0.3, 0.8, '#1b1f26', ring], [0.8, 2.4, '#ffffff', ring],
         [2.4, 2.8, '#f47b20', ring], [2.8, 3.2, '#b5338a', ring], [3.2, 3.6, '#0a3d91', ring],
         [3.6, 5.6, '#12161c', ring], [5.6, BUS.top, '#ffffff', ring],
-        [BUS.top, BUS.top + 0.6, '#59616d', box(BUS.half * 0.45, BUS.halfWide * 0.6)],
+        [BUS.top, BUS.top + 0.6, '#59616d', rect(-BUS.half * 0.45, BUS.half * 0.45, BUS.halfWide * 0.6)],
+        // The windshield wraps the front; white posts split the side glass into windows.
+        [2.4, 5.6, '#12161c', rect(BUS.half - 0.6, BUS.half + 0.12, BUS.halfWide + 0.06)],
+        [1, 2, '#fff3c4', rect(BUS.half - 0.2, BUS.half + 0.16, BUS.halfWide * 0.85)],
       ];
+    if (kind !== 'lightrail') for (let post = -BUS.half + 2.2; post < BUS.half - 3; post += 3.4) {
+      slabs.push([3.6, 5.6, '#ffffff', rect(post, post + 0.45, BUS.halfWide + 0.06)]);
+    }
     for (const [base, height, paint, shape] of slabs) {
       features.push({ type: 'Feature', properties: { key, base, height, color: paint }, geometry: { type: 'Polygon', coordinates: [shape] } });
     }
@@ -126,11 +134,11 @@ export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; n
       m = new MapLibreMap({
         container: mapElement.current,
         ...BERGEN,
-        minZoom: 5, maxZoom: 18.5, maxPitch: 66, dragRotate: false, touchPitch: false, renderWorldCopies: false,
+        minZoom: 5, maxZoom: MAX_ZOOM, maxPitch: 78, dragRotate: false, touchPitch: false, renderWorldCopies: false,
         // Clamp the center, so even a wide, short window can show the whole state.
         transformConstrain: (center, zoom) => ({ center: new LngLat(
           Math.max(-75.8, Math.min(-73.6, center.lng)), Math.max(38.7, Math.min(41.6, center.lat)),
-        ), zoom: Math.max(5, Math.min(18.5, zoom)) }),
+        ), zoom: Math.max(5, Math.min(MAX_ZOOM, zoom)) }),
         attributionControl: { compact: true }, locale: s.locale,
         style: {
           version: 8, glyphs: glyphs.url, sprite: `${base}map/sprites/light`,
@@ -180,7 +188,10 @@ export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; n
     m.touchZoomRotate.disableRotation();
     m.addControl(new NavigationControl({ showCompass: false }), 'top-right');
     m.on('movestart', event => { if (event.originalEvent) { setArea(undefined); follow.current = undefined; } });
-    m.on('zoomend', () => { lastDraw = -Infinity; drawn.current = []; refreshDraw.current?.(); });
+    const redraw = () => { lastDraw = -Infinity; drawn.current = []; refreshDraw.current?.(); };
+    m.on('zoomend', redraw);
+    // Standing buses are built only for the part of the map in view, so a finger drag must rebuild them.
+    m.on('moveend', event => { if (event.originalEvent) redraw(); });
     // A fingertip is wider than a dot: take the nearest dot within 14 px of the tap.
     m.on('click', ({ point }) => {
       const near = m.queryRenderedFeatures([[point.x - 14, point.y - 14], [point.x + 14, point.y + 14]], { layers: ['fleet-dots'] });
@@ -194,7 +205,8 @@ export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; n
       setPickedKey(best);
       follow.current = best;
       const at = best && drawn.current.find(v => v.key === best);
-      if (at) m.easeTo({ center: [at.lon, at.lat], zoom: Math.max(m.getZoom(), FOLLOW_ZOOM), pitch: 62, duration: preference.matches ? 0 : 1400 });
+      // The camera drops in behind the bus and looks the way it is heading.
+      if (at) m.easeTo({ center: [at.lon, at.lat], zoom: Math.max(m.getZoom(), FOLLOW_ZOOM), pitch: FOLLOW_PITCH, bearing: bearings.get(at.key) ?? m.getBearing(), duration: preference.matches ? 0 : 1400 });
       followFrom = performance.now() + (preference.matches ? 0 : 1450);
     });
     const preference = window.matchMedia(MOTION_QUERY);
@@ -222,9 +234,17 @@ export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; n
           }
         }
         if (bearings.size > vehicles.length + 500) { const live = new Set(vehicles.map(v => v.key)); for (const key of bearings.keys()) if (!live.has(key)) bearings.delete(key); }
-        m.getSource<GeoJSONSource>('boxes')?.setData(boxData(m.getZoom() >= BOX_ZOOM - 0.5 ? vehicles : [], bearings));
         const followed = follow.current && vehicles.find(v => v.key === follow.current);
-        if (followed && performance.now() > followFrom) m.jumpTo({ center: [followed.lon, followed.lat] });
+        if (followed && performance.now() > followFrom) {
+          // Turn with the bus a little each frame, the short way round, so corners swing instead of snapping.
+          const heading = bearings.get(followed.key), now = m.getBearing();
+          const turn = heading === undefined ? 0 : ((heading - now + 540) % 360) - 180;
+          m.jumpTo({ center: [followed.lon, followed.lat], bearing: now + (preference.matches ? turn : turn * 0.12) });
+        }
+        const view = m.getBounds(), padLat = (view.getNorth() - view.getSouth()) * 0.15, padLon = (view.getEast() - view.getWest()) * 0.15;
+        const inView = m.getZoom() >= BOX_ZOOM - 0.5 ? vehicles.filter(({ lat, lon }) =>
+          lat > view.getSouth() - padLat && lat < view.getNorth() + padLat && lon > view.getWest() - padLon && lon < view.getEast() + padLon) : [];
+        m.getSource<GeoJSONSource>('boxes')?.setData(boxData(inView, bearings));
         lastDraw = performance.now();
       }
       drawn.current = vehicles;
@@ -276,9 +296,19 @@ export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; n
     setArea(next);
     follow.current = undefined;
     const duration = reduced ? 0 : 650;
-    if (next === 'bergen') m.flyTo({ ...BERGEN, duration });
-    else m.fitBounds(next === 'north' ? NORTH_NJ : ALL_NJ, { padding: 22, duration, pitch: next === 'north' ? 45 : 30 });
+    setPickedKey(undefined);
+    if (next === 'bergen') m.flyTo({ ...BERGEN, bearing: 0, duration });
+    else m.fitBounds(next === 'north' ? NORTH_NJ : ALL_NJ, { padding: 22, duration, bearing: 0, pitch: next === 'north' ? 45 : 30 });
   }
+
+  function stopFollowing() {
+    follow.current = undefined;
+    setPickedKey(undefined);
+    map.current?.easeTo({ bearing: 0, pitch: PITCH, zoom: Math.min(map.current.getZoom(), 15.5), duration: reduced ? 0 : 900 });
+  }
+  // Speed is what the bus covered between its last two different reported positions.
+  const speed = picked && tracks.current.get(picked.key)?.velocity;
+  const mph = speed ? Math.hypot(speed.lat, speed.lon * Math.cos(picked.lat * Math.PI / 180)) * 111_320 * 1000 * 2.23694 : undefined;
 
   return <section className="card live-map">
     <h1>{s.title}</h1>
@@ -292,9 +322,18 @@ export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; n
         <div className="choice-list" role="group" aria-label={s.zoom}>
           {AREAS.map(key => <button key={key} type="button" className="chip" aria-pressed={area === key} onClick={() => zoomTo(key)}>{s[key]}</button>)}
         </div>
-        <div ref={mapElement} className="route-map live-map-canvas" role="region" aria-label={s.title} />
-        {picked && packet && <p className="small live-map-picked" role="status">
-          {s.picked(picked.kind, bundledMapLabel(picked.route), Math.max(0, Math.round((time - picked.at) / 1000)), packet.source)}</p>}
+        <div className="live-map-stage">
+          <div ref={mapElement} className="route-map live-map-canvas" role="region" aria-label={s.title} />
+          {picked && packet && <div className="live-map-follow">
+            <span className="live-map-badge" aria-hidden="true">{bundledMapLabel(picked.route)}</span>
+            <div>
+              <p className="live-map-picked" role="status">
+                {s.picked(picked.kind, bundledMapLabel(picked.route), Math.max(0, Math.round((time - picked.at) / 1000)), packet.source)}</p>
+              <p className="small live-map-speed">{mph === undefined ? s.unmeasured : mph < 2 ? s.stopped : s.moving(Math.round(mph))}</p>
+            </div>
+            <button type="button" className="ghost" onClick={stopFollowing}>{s.stop}</button>
+          </div>}
+        </div>
       </>}
   </section>;
 }

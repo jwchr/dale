@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { FLEET_PATH, type FleetPacket } from '../../src/domain/fleet';
 import { strings, type Lang } from '../../src/ui/i18n';
+import { liveMapStrings } from '../../src/ui/liveMapStrings';
 
 const AT = Date.parse('2026-12-22T23:58:00Z');
 const fleet: FleetPacket = {
@@ -79,6 +80,15 @@ test('tapping a bus shows its route, the source and how old NJ Transit\'s update
     await canvas.click({ position: { x: (await canvas.boundingBox())!.width / 2 + 6, y: (await canvas.boundingBox())!.height / 2 + 6 } });
     await expect(picked).toHaveText(/^Bus 165 · NJ Transit update \d+ seconds ago$/, { timeout: 1000 });
   }).toPass({ timeout: 15_000 });
-  await canvas.click({ position: { x: 12, y: (await canvas.boundingBox())!.height - 60 } });
+  // The follow panel covers the bottom of the map, so the empty spot to tap is near the top.
+  await canvas.click({ position: { x: 12, y: 60 } });
+  await expect(picked).toHaveCount(0);
+  // "Stop following" lets the bus go too, and the panel leaves with it.
+  await expect(async () => {
+    await canvas.click({ position: { x: (await canvas.boundingBox())!.width / 2 + 6, y: (await canvas.boundingBox())!.height / 2 + 6 } });
+    await expect(picked).toHaveCount(1, { timeout: 1000 });
+  }).toPass({ timeout: 15_000 });
+  await expect(page.locator('.live-map-speed')).toHaveText(liveMapStrings.en.unmeasured);
+  await page.getByRole('button', { name: liveMapStrings.en.stop, exact: true }).click();
   await expect(picked).toHaveCount(0);
 });
