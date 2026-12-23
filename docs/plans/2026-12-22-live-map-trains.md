@@ -29,7 +29,9 @@ points in the absence of GPS."
    (`worker/stats-tally.ts`). It now also stores each vehicle's route with its last place, saves both in the private
    checkpoint and restores them; rows the tally classes as rail (`isRailLocation`, kept out of every Stats number) are
    remembered in a separate short list for this endpoint only and served as `kind: lightrail`. A light rail car the
-   feed does not carry, or that the rail check does not recognize, is simply not shown. Shape:
+   feed does not carry is simply not shown. A row is served as `kind: bus` only when it is a bus by the same rule every
+   Stats number already uses (not `isRailLocation`) and it carries a route; a row with no route is never published.
+   The feed gives no other field that tells a bus from a rail car, so the Stats rule is the one rule for both. Shape:
    `{ v: 1, source, receivedAt, sourceAt, vehicles: [{ key, kind, route, lat, lon, at }] }`; `source` names the
    BUSDV2 feed. Only saved positions, no extra NJ Transit request, nothing older than the live limit, a size cap,
    short cache so many riders cost one read.
@@ -42,10 +44,12 @@ points in the absence of GPS."
    Bergen County and North Jersey; zooming out shows the state. Between reports each dot glides from its last place
    toward the new one and keeps its last measured speed and direction until the next report (D114), for at most the
    live limit; then it is removed. One line on the screen always shows the source (NJ Transit), the time of the newest
-   report, and that movement between reports is an estimate. Order: a rough version made in the app is shown to the
+   report, and that movement between reports is an estimate. Tapping a dot shows that vehicle's route, its own report
+   age (from `at`) and the source. Order: a rough version made in the app is shown to the
    owner first; the pull request opens only after his yes or his change.
 3. **Commuter trains.** Check a real saved `rail-getVehiclePositions` answer first and list its fields (the last answer
-   held 58 records; fields not opened yet). Then add them to `/v1/fleet` as `kind: train` the same way.
+   held 58 records; fields not opened yet). Then add them to `/v1/fleet` as `kind: train`. Trains come from a different feed, so before this step is built the
+   packet names the source for each kind (not one top-level `source` for all) and the app's reader is updated with it.
 
 ## Ways this can fail, and the answer
 
