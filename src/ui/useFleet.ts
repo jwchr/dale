@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { clockSample, liveNow, noteServerClock } from '../data/appClock';
 import { pinnedAppTime } from '../data/pinnedTime';
-import { FLEET_MAX_AGE_MS, FLEET_PATH, readFleet, type FleetPacket } from '../domain/fleet';
+import { FLEET_LIMIT_MS, FLEET_PATH, readFleet, type FleetPacket } from '../domain/fleet';
 import { isFreshFleetFix } from '../domain/fleetMotion';
 import { LIVE_ANSWERED_AT_HEADER } from '../domain/serverClock';
 
@@ -52,9 +52,9 @@ export function useFleet(api: string | undefined, now: number): {
   useEffect(() => {
     if (!packet || document.hidden || pinnedAppTime(location.search, 'America/New_York') !== undefined) return;
     const time = liveNow(now);
-    let expires = packet.sourceAt + FLEET_MAX_AGE_MS + 1;
+    let expires = packet.sourceAt + FLEET_LIMIT_MS + 1;
     for (const vehicle of packet.vehicles) {
-      if (isFreshFleetFix(vehicle.at, time)) expires = Math.min(expires, vehicle.at + FLEET_MAX_AGE_MS + 1);
+      if (isFreshFleetFix(vehicle.at, time)) expires = Math.min(expires, vehicle.at + FLEET_LIMIT_MS + 1);
     }
     const timer = setTimeout(() => refreshAge(n => n + 1), Math.max(0, expires - time));
     return () => clearTimeout(timer);

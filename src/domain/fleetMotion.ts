@@ -1,5 +1,5 @@
 import { distanceM } from './direction';
-import { FLEET_MAX_AGE_MS, readFleet, type FleetVehicle } from './fleet';
+import { FLEET_LIMIT_MS, readFleet, type FleetVehicle } from './fleet';
 
 const GLIDE_MS = 2_000;
 const MAX_TRAVEL_MS = 60_000;
@@ -16,7 +16,7 @@ interface Track {
 }
 export type FleetMotion = ReadonlyMap<string, Track>;
 
-export const isFreshFleetFix = (at: number, now: number) => now - at <= FLEET_MAX_AGE_MS;
+export const isFreshFleetFix = (at: number, now: number) => now - at <= FLEET_LIMIT_MS;
 
 /** Prepare only on a new packet. Drawn positions are the last ones actually handed to the map. */
 export function startFleetMotion(
