@@ -40,7 +40,7 @@ points in the absence of GPS."
 
 ## Ways this can fail, and the answer
 
-- A train or bus stops reporting: its dot is removed at the live limit; it is never moved by guesswork.
+- A train or bus stops reporting: its dot glides only until the live limit (D114), then it is removed.
 - NJ Transit sends no answer: no dots and no count line, never yesterday's positions.
 - Too many dots on a phone: one map layer for all dots (no per-dot elements), labels only when zoomed in.
 - Request limits: no new NJ Transit requests; riders read the Worker's saved copy, so the 40,000 a day cap is untouched.
