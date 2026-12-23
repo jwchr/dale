@@ -1,0 +1,112 @@
+import { expect, it } from 'vitest';
+import type { FleetPacket, FleetVehicle } from '../../src/domain/fleet';
+import { fleetMotion, startFleetMotion } from '../../src/domain/fleetMotion';
+
+const AT = Date.parse('2026-12-22T23:58:00Z');
+const FIRST: FleetVehicle = { key: 'mock-a', kind: 'bus', route: '165', lat: 40.9, lon: -74.07, at: AT };
+const SECOND: FleetVehicle = { ...FIRST, lat: 40.902, lon: -74.066, at: AT + 20_000 };
+const THIRD: FleetVehicle = { ...FIRST, lat: 40.9, lon: -74.06, at: AT + 40_000 };
+const packet = (vehicles: FleetVehicle[], sourceAt = Math.max(AT, ...vehicles.map(vehicle => vehicle.at))): FleetPacket =>
+  ({ v: 1, source: 'NJ Transit', sourceAt, receivedAt: sourceAt, vehicles });
+const previous = packet([FIRST]), newest = packet([SECOND]);
+
+it('starts a two-second glide at the position already drawn, including when it is an estimate', () => {
+  const current = startFleetMotion(previous, newest, SECOND.at);
+  const drawn = fleetMotion(current, THIRD.at - 50);
+  expect(drawn[0]!.lon).not.toBe(SECOND.lon);
+  const next = startFleetMotion(newest, packet([THIRD]), THIRD.at, current, drawn);
+  const [start] = fleetMotion(next, THIRD.at);
+  expect(start).toEqual({ ...THIRD, lat: drawn[0]!.lat, lon: drawn[0]!.lon });
+  const [mid] = fleetMotion(next, THIRD.at + 1000);
+  expect(mid!.lat).toBeCloseTo((drawn[0]!.lat + THIRD.lat) / 2, 8);
+  expect(mid!.lon).toBeCloseTo((drawn[0]!.lon + THIRD.lon) / 2, 8);
+  expect(fleetMotion(next, THIRD.at + 2000)).toEqual([THIRD]);
+  expect(fleetMotion(next, THIRD.at + 4000)[0]!.lat).toBeCloseTo(40.8998, 8);
+});
+
+it('continues along the measured heading at the measured speed', () => {
+  const motion = startFleetMotion(previous, newest, SECOND.at);
+  const [vehicle] = fleetMotion(motion, SECOND.at + 10_000);
+  expect(vehicle!.lat).toBeCloseTo(40.903, 8);
+  expect(vehicle!.lon).toBeCloseTo(-74.064, 8);
+});
+
+it('holds the one-minute position until its report expires', () => {
+  const motion = startFleetMotion(previous, newest, SECOND.at);
+  const capped = fleetMotion(motion, SECOND.at + 60_000);
+  expect(capped[0]!.lat).toBeCloseTo(40.908, 8);
+  expect(capped[0]!.lon).toBeCloseTo(-74.054, 8);
+  expect(fleetMotion(motion, SECOND.at + 90_000)).toEqual(capped);
+});
+
+it('drops each dot once its report is more than two minutes old', () => {
+  const other = { ...SECOND, key: 'mock-b', at: SECOND.at + 1000 };
+  const newest = packet([SECOND, other]);
+  const motion = startFleetMotion(previous, newest, other.at);
+  expect(fleetMotion(motion, SECOND.at + 120_000).map(vehicle => vehicle.key)).toEqual(['mock-a', 'mock-b']);
+  expect(fleetMotion(motion, SECOND.at + 120_001)).toEqual([other]);
+});
+
+it('immediately drops a missing key and does not reuse motion for a new key on the same route', () => {
+  const replacement = { ...THIRD, key: 'mock-b' };
+  const current = startFleetMotion(previous, newest, SECOND.at);
+  const next = startFleetMotion(newest, packet([replacement]), THIRD.at, current, fleetMotion(current, THIRD.at));
+  expect(fleetMotion(next, THIRD.at)).toEqual([replacement]);
+  expect(fleetMotion(next, THIRD.at + 10_000)).toEqual([replacement]);
+});
+
+it('holds the newest measured place when speed exceeds 80 mph', () => {
+  const fast = { ...SECOND, lat: FIRST.lat + 0.013 };
+  const motion = startFleetMotion(previous, packet([fast]), fast.at, undefined, [FIRST]);
+  expect(fleetMotion(motion, fast.at)).toEqual([fast]);
+  expect(fleetMotion(motion, fast.at + 10_000)).toEqual([fast]);
+});
+
+it('holds the newest measured place when fixes are more than three minutes apart', () => {
+  const late = { ...SECOND, at: AT + 180_001 };
+  const motion = startFleetMotion(previous, packet([late]), late.at);
+  expect(fleetMotion(motion, late.at + 20_000)).toEqual([late]);
+});
+
+it('returns no dots for empty, absent or unreadable packets', () => {
+  const current = startFleetMotion(previous, newest, SECOND.at);
+  for (const answer of [packet([]), undefined, { ...newest, v: 2 }]) {
+    const motion = startFleetMotion(newest, answer, SECOND.at, current, [SECOND]);
+    expect(fleetMotion(motion, SECOND.at)).toEqual([]);
+  }
+});
+
+it('only shows measured places with reduced motion, during glide and after', () => {
+  const motion = startFleetMotion(previous, newest, SECOND.at, undefined, [FIRST]);
+  expect(fleetMotion(motion, SECOND.at + 1000, true)).toEqual([SECOND]);
+  expect(fleetMotion(motion, SECOND.at + 20_000, true)).toEqual([SECOND]);
+  expect(fleetMotion(motion, SECOND.at + 120_001, true)).toEqual([]);
+});
+
+it('does not restart or lose velocity when a poll repeats the same fix', () => {
+  const motion = startFleetMotion(previous, newest, SECOND.at, undefined, [FIRST]);
+  const repeat = { ...newest, receivedAt: SECOND.at + 1000 };
+  const at = repeat.receivedAt;
+  const next = startFleetMotion(newest, repeat, at, motion, fleetMotion(motion, at));
+  expect(fleetMotion(next, at)).toEqual(fleetMotion(motion, at));
+  expect(fleetMotion(next, at + 20_000)).toEqual(fleetMotion(motion, at + 20_000));
+});
+
+it('measures speed from when a position was first seen, not from the answer that repeated it', () => {
+  const held: FleetVehicle = { ...FIRST, at: AT + 20_000 };
+  const moved: FleetVehicle = { ...FIRST, lat: 40.904, at: AT + 40_000 };
+  const first = startFleetMotion(undefined, packet([FIRST]), FIRST.at);
+  const waiting = startFleetMotion(packet([FIRST]), packet([held]), held.at, first, fleetMotion(first, held.at));
+  expect(fleetMotion(waiting, held.at + 10_000)).toEqual([held]);
+  const going = startFleetMotion(packet([held]), packet([moved]), moved.at, waiting);
+  // 0.004 degrees in 40 seconds, so 10 seconds on is 0.001 further, not the 0.002 a 20-second gap would give.
+  expect(fleetMotion(going, moved.at + 10_000)[0]!.lat).toBeCloseTo(40.905, 8);
+});
+
+it('keeps a repeated position on its first one-minute window', () => {
+  const motion = startFleetMotion(previous, newest, SECOND.at);
+  const again: FleetVehicle = { ...SECOND, at: SECOND.at + 50_000 };
+  const next = startFleetMotion(newest, packet([again]), again.at, motion);
+  const end = fleetMotion(motion, SECOND.at + 60_000)[0]!;
+  expect(fleetMotion(next, again.at + 40_000)[0]).toMatchObject({ lat: end.lat, lon: end.lon });
+});

@@ -31,8 +31,8 @@ points in the absence of GPS."
    remembered in a separate short list for this endpoint only and served as `kind: lightrail`. A light rail car the
    feed does not carry is simply not shown. A row is served as `kind: bus` only when it is a bus by the same rule every
    Stats number already uses (not `isRailLocation`) and it carries a route; a row with no route is not published
-   (owner to confirm before the app PR opens: Stats counts those rows as buses, so the map can show fewer buses than
-   Stats counts; the alternative is to show them as buses with no route label).
+   (owner confirmed Dec 23, D117: they stay off the map; Stats counts those rows as buses, so the map can show fewer
+   buses than Stats counts).
    The feed gives no other field that tells a bus from a rail car, so the Stats rule is the one rule for both. Shape:
    `{ v: 1, source, receivedAt, sourceAt, vehicles: [{ key, kind, route, lat, lon, at }] }`; `source` names the
    BUSDV2 feed. Only saved positions, no extra NJ Transit request, nothing older than the live limit, a size cap,
@@ -50,6 +50,12 @@ points in the absence of GPS."
    how long ago NJ Transit's answer that carried it arrived (`at` is that answer's time; the bus feed rows the Worker
    reads carry no time of their own, so the screen says "NJ Transit update N seconds ago", never "reported"). Order: a rough version made in the app is shown to the
    owner first; the pull request opens only after his yes or his change.
+   **Look (owner, Dec 22 and 23, D116):** not flat dots. Zoomed out, each vehicle is a round badge with its route
+   number. Zoomed in, the map is a light 3D city and each bus is a small 3D bus in NJ Transit's colors (no logo or
+   lettering); a light rail car keeps its own color. Tapping a vehicle puts the camera close behind it, turning as
+   it turns, with a panel that shows the route, the source and age line above, its speed measured between its last
+   two different reported positions ("Speed not measured yet" until there are two), and a "Stop following" button.
+   Only vehicles on screen get a 3D body. The reference is the subway map at subwaze.io that the owner showed.
    Numbers: the live limit is 120 seconds (the same as `/v1/fleet`). A vehicle seen for the first time stands still.
    Speed is measured only between two different positions, over the time from when the first was first seen to when
    the second was first seen, so an answer that repeats a position never inflates it. A measured speed over 80 mph, or
