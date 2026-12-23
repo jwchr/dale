@@ -127,7 +127,7 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
     if (!trains || trains.sourceAt > now || now - trains.sourceAt > FLEET_MAX_AGE_MS) return buses && packet;
 
     packet.sources.train = { source: FLEET_TRAIN_SOURCE, sourceAt: trains.sourceAt };
-    // Trains can report before the first bus answer ever arrives; the seed is saved with the next checkpoint.
+    // Trains can report before the first bus answer ever arrives; the seed is saved once a bus answer makes the tally restorable.
     fleetSeed ??= crypto.randomUUID();
     const keyDay = statsClock(trains.sourceAt).day;
     const keys = new Set(packet.vehicles.map(vehicle => vehicle.key));

@@ -120,11 +120,10 @@ export class StatsStore {
     const saved = await this.storage.get<Checkpoint>(KEY);
     // Allow some clock skew: after a backward clock correction the saved tally is still the newest counted history.
     // A checkpoint that does not parse is left to be replaced; otherwise stats could never resume.
-    if (saved && restoreCheckpoint(this.tally, saved, now)) {
-      this.lastCheckpointAttempt = Math.min(now, saved.at);
-      // An answer that arrived while the checkpoint was still being read is newer than the saved one.
-      this.trains ??= readSavedTrains(saved.trains);
-    }
+    if (saved && restoreCheckpoint(this.tally, saved, now)) this.lastCheckpointAttempt = Math.min(now, saved.at);
+    // The train list is checked by itself, so it survives a tally that has no bus answer to restore yet.
+    // An answer that arrived while the checkpoint was still being read is newer than the saved one.
+    if (saved) this.trains ??= readSavedTrains(saved.trains);
     this.ready = true;
   }
 

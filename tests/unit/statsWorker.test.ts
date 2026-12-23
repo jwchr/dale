@@ -214,6 +214,16 @@ it('saves a new train answer even when the bus feed fails on that wake', async (
   expect(fleet?.sources.train?.sourceAt).toBe(STATS_NOW + 30_000);
 });
 
+it('still serves saved trains after a restart when no bus answer has ever arrived', async () => {
+  const h = harness(STATS_NOW, true);
+  h.busFails();
+  await h.alarm();
+  h.restart();
+  const fleet = readFleet2(await (await h.request(FLEET2_PATH)).json());
+  expect(fleet?.sources.train?.sourceAt).toBe(STATS_NOW);
+  expect(fleet?.vehicles.some(vehicle => vehicle.kind === 'train')).toBe(true);
+});
+
 it('serves train and bus positions in v2 with v1 headers and no read-triggered collection', async () => {
   const h = harness(STATS_NOW, true);
   const prerun = await h.request(FLEET2_PATH);
