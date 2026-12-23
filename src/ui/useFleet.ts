@@ -1,33 +1,43 @@
 import { useEffect, useState } from 'react';
 import { clockSample, liveNow, noteServerClock } from '../data/appClock';
 import { pinnedAppTime } from '../data/pinnedTime';
-import { FLEET_LIMIT_MS, FLEET_PATH, readFleet, type FleetPacket } from '../domain/fleet';
+import { FLEET2_PATH, FLEET_LIMIT_MS, FLEET_PATH, readFleet2, readAnyFleet, type FleetPacket2 } from '../domain/fleet';
 import { isFreshFleetFix } from '../domain/fleetMotion';
 import { LIVE_ANSWERED_AT_HEADER } from '../domain/serverClock';
 
 const EVERY_MS = 15_000;
 
 export function useFleet(api: string | undefined, now: number): {
-  packet?: FleetPacket; previous?: FleetPacket; state: 'loading' | 'live' | 'none';
+  packet?: FleetPacket2; previous?: FleetPacket2; state: 'loading' | 'live' | 'none';
 } {
-  const [answer, setAnswer] = useState<{ api: string; packet?: FleetPacket; previous?: FleetPacket }>();
+  const [answer, setAnswer] = useState<{ api: string; packet?: FleetPacket2; previous?: FleetPacket2 }>();
   const [tick, refreshAge] = useState(0);
   useEffect(() => {
     setAnswer(undefined);
     if (!api) return;
     let stopped = false, ctl: AbortController | undefined, next: ReturnType<typeof setTimeout> | undefined;
+    let path = FLEET2_PATH;
     const visible = () => !document.hidden;
     async function poll() {
       if (!api || stopped || !visible()) return;
       const controller = new AbortController(); ctl = controller;
       const timeout = setTimeout(() => controller.abort(), 8000);
       const sentAt = clockSample();
-      let packet: FleetPacket | undefined;
+      const read = () => fetch(new URL(path, api), { signal: controller.signal, cache: 'no-store', credentials: 'omit', redirect: 'error' });
+      let answerSentAt = sentAt;
+      let packet: FleetPacket2 | undefined;
       try {
-        const response = await fetch(new URL(FLEET_PATH, api), { signal: controller.signal, cache: 'no-store', credentials: 'omit', redirect: 'error' });
+        let response = await read();
+        if (path === FLEET2_PATH && response.status === 404) {
+          controller.signal.throwIfAborted();
+          path = FLEET_PATH;
+          answerSentAt = clockSample();
+          response = await read();
+        }
         if (response.ok) {
-          noteServerClock(response.headers.get(LIVE_ANSWERED_AT_HEADER), sentAt);
-          packet = readFleet(await response.json());
+          noteServerClock(response.headers.get(LIVE_ANSWERED_AT_HEADER), answerSentAt);
+          const value: unknown = await response.json();
+          packet = path === FLEET2_PATH ? readFleet2(value) : readAnyFleet(value);
           controller.signal.throwIfAborted();
         }
       } catch { packet = undefined; }
@@ -48,17 +58,18 @@ export function useFleet(api: string | undefined, now: number): {
   // liveNow uses the same serverNow correction as the corridor map and also honors the pinned app clock.
   const time = liveNow(now);
   const candidate = answer?.api === api ? answer?.packet : undefined;
-  const packet = candidate && isFreshFleetFix(candidate.sourceAt, time) ? candidate : undefined;
+  const newest = Math.max(-Infinity, ...Object.values(candidate?.sources ?? {}).map(source => source.sourceAt));
+  const packet = candidate && isFreshFleetFix(newest, time) ? candidate : undefined;
   useEffect(() => {
     if (!packet || document.hidden || pinnedAppTime(location.search, 'America/New_York') !== undefined) return;
     const time = liveNow(now);
-    let expires = packet.sourceAt + FLEET_LIMIT_MS + 1;
+    let expires = newest + FLEET_LIMIT_MS + 1;
     for (const vehicle of packet.vehicles) {
       if (isFreshFleetFix(vehicle.at, time)) expires = Math.min(expires, vehicle.at + FLEET_LIMIT_MS + 1);
     }
     const timer = setTimeout(() => refreshAge(n => n + 1), Math.max(0, expires - time));
     return () => clearTimeout(timer);
-  }, [packet, now, tick]);
+  }, [packet, newest, now, tick]);
 
   const state = packet?.vehicles.some(vehicle => isFreshFleetFix(vehicle.at, time)) ? 'live'
     : api && answer?.api !== api ? 'loading' : 'none';

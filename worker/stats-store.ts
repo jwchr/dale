@@ -11,13 +11,14 @@ import { createStatsTally, STATS_CLOCK_SKEW_MS } from './stats-tally';
 import { NJ_COUNTIES } from './nj-counties';
 import { readGhostRuns, readGhostSkippedDays } from './transit-trouble';
 import { METHOD_VERSION, parseTroubleDay, parseTroubleSummary } from './transit-trouble-summary';
+import { readSavedTrains, type TrainFleet } from './train-fleet';
 
 // Save after every answer (they come about 30 s apart): Cloudflare drops an idle Durable Object from memory after
 // about 10 seconds, so nearly every wake starts from the saved copy. A 5-minute save lost most of Dec 21 and 22, 2026.
 const KEY = 'stats-v1', CACHE_MS = 60_000, GHOST_CACHE_MS = 900_000, CHECKPOINT_MS = 20_000, KEEP_WRITES = 2500;
 export const STATS_OFF = { statsVersion: 1, state: 'off' } as const;
 type Storage = HistoryStorage & { get<T>(key: string): Promise<T | undefined>; put(key: string, value: unknown): Promise<void> };
-type Checkpoint = { at: number; tally: string };
+type Checkpoint = { at: number; tally: string; trains?: unknown };
 type Budget = Pick<HistoryJournal, 'reserveSpareWrites' | 'reserveReadWrites'>;
 const shift = (date: string, days: number) => statsDate(addDays(date.replaceAll('-', ''), days));
 const emptyDelayGroup = () => ({ runsChecked: 0, late5: 0, late10: 0 });
@@ -98,6 +99,9 @@ export class StatsStore {
   private ghostCache?: { day: string; until: number; value: GhostStats | null };
   /** False until the saved checkpoint was read (or found missing), so a failed read never lets a new answer overwrite it. */
   private ready = false;
+  /** The newest train answer. It rides in the checkpoint: this object leaves memory seconds after each wake. */
+  private trains?: TrainFleet;
+  private trainsUnsaved = false;
   constructor(private storage: Storage, private budget: Budget, now: number,
     private bucket?: HistoryBucket, private troubleEnabled = false) {
     this.tally = createStatsTally({ now, counties: NJ_COUNTIES });
@@ -116,7 +120,11 @@ export class StatsStore {
     const saved = await this.storage.get<Checkpoint>(KEY);
     // Allow some clock skew: after a backward clock correction the saved tally is still the newest counted history.
     // A checkpoint that does not parse is left to be replaced; otherwise stats could never resume.
-    if (saved && restoreCheckpoint(this.tally, saved, now)) this.lastCheckpointAttempt = Math.min(now, saved.at);
+    if (saved && restoreCheckpoint(this.tally, saved, now)) {
+      this.lastCheckpointAttempt = Math.min(now, saved.at);
+      // An answer that arrived while the checkpoint was still being read is newer than the saved one.
+      this.trains ??= readSavedTrains(saved.trains);
+    }
     this.ready = true;
   }
 
@@ -124,6 +132,17 @@ export class StatsStore {
   async fleet(now: number) {
     await this.restore(now).catch(() => { /* Reported as null below. */ });
     return this.ready ? this.tally.fleet(now) : null;
+  }
+
+  async fleet2(now: number) {
+    await this.restore(now).catch(() => { /* Reported as null below. */ });
+    return this.ready ? this.tally.fleet2(now, this.trains) : null;
+  }
+
+  /** Saved with the next checkpoint, which a new train answer does not let wait. */
+  setTrains(trains: TrainFleet) {
+    if (this.trains && trains.sourceAt <= this.trains.sourceAt) return;
+    this.trains = trains; this.trainsUnsaved = true;
   }
 
   addVehicleAnswer(bytes: Uint8Array, at: number, now = at) {
@@ -139,7 +158,7 @@ export class StatsStore {
     const day = this.tally.serviceDay();
     if (!this.tally.addVehicleRows(rows, at)) return;
     const rolled = this.tally.serviceDay() !== day;
-    if (!rolled && this.lastCheckpointAttempt !== undefined && now - this.lastCheckpointAttempt < CHECKPOINT_MS) return;
+    if (!rolled && !this.trainsUnsaved && this.lastCheckpointAttempt !== undefined && now - this.lastCheckpointAttempt < CHECKPOINT_MS) return;
     const days = this.tally.finishedDays().filter(finished => !rolled || finished.date < day);
     this.lastCheckpointAttempt = now;
     this.saving = this.persist(now, days);
@@ -174,7 +193,11 @@ export class StatsStore {
       } catch { /* Pending finished days remain in memory for retry. */ }
     }
     try {
-      if (this.reserveStatsWrite(now)) await this.storage.put(KEY, { at: now, tally: this.tally.serialize() });
+      if (this.reserveStatsWrite(now)) {
+        const trains = this.trains;
+        await this.storage.put(KEY, { at: now, tally: this.tally.serialize(), trains });
+        if (trains === this.trains) this.trainsUnsaved = false;
+      }
     } catch { /* Keep counting and retry at the next checkpoint. */ }
   }
 

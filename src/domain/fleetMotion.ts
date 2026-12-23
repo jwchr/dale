@@ -1,14 +1,14 @@
 import { distanceM } from './direction';
-import { FLEET_LIMIT_MS, readFleet, type FleetVehicle } from './fleet';
+import { FLEET_LIMIT_MS, readAnyFleet, type FleetVehicle2 } from './fleet';
 
 const GLIDE_MS = 2_000;
 const MAX_TRAVEL_MS = 60_000;
 const MAX_FIX_GAP_MS = 180_000;
 const MAX_SPEED_M_PER_MS = 80 * 1609.344 / 3_600_000;
 
-type Point = Pick<FleetVehicle, 'lat' | 'lon'>;
+type Point = Pick<FleetVehicle2, 'lat' | 'lon'>;
 interface Track {
-  fix: FleetVehicle;
+  fix: FleetVehicle2;
   /** When this position was first seen. Answers repeat a position until the bus reports a new one. */
   movedAt: number;
   velocity?: Point;
@@ -20,12 +20,12 @@ export const isFreshFleetFix = (at: number, now: number) => now - at <= FLEET_LI
 
 /** Prepare only on a new packet. Drawn positions are the last ones actually handed to the map. */
 export function startFleetMotion(
-  previous: unknown, newest: unknown, now: number, current?: FleetMotion, drawn: readonly FleetVehicle[] = [],
+  previous: unknown, newest: unknown, now: number, current?: FleetMotion, drawn: readonly FleetVehicle2[] = [],
 ): FleetMotion {
   const tracks = new Map<string, Track>();
-  const packet = readFleet(newest);
+  const packet = readAnyFleet(newest);
   if (!packet) return tracks;
-  const previousByKey = new Map(readFleet(previous)?.vehicles.map(fix => [fix.key, fix]));
+  const previousByKey = new Map(readAnyFleet(previous)?.vehicles.map(fix => [fix.key, fix]));
   const drawnByKey = new Map(drawn.map(point => [point.key, point]));
   for (const fix of packet.vehicles) {
     const track = current?.get(fix.key);
@@ -57,8 +57,8 @@ export function startFleetMotion(
   return tracks;
 }
 
-export function fleetMotion(tracks: FleetMotion, now: number, reducedMotion = false): FleetVehicle[] {
-  const vehicles: FleetVehicle[] = [];
+export function fleetMotion(tracks: FleetMotion, now: number, reducedMotion = false): FleetVehicle2[] {
+  const vehicles: FleetVehicle2[] = [];
   for (const { fix, movedAt, velocity, glide } of tracks.values()) {
     if (!isFreshFleetFix(fix.at, now)) continue;
     if (reducedMotion || !velocity) {

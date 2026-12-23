@@ -1,7 +1,8 @@
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it, vi } from 'vitest';
 import { parseStats, YESTERDAY_ROUTES } from '../../src/domain/stats';
-import { FLEET_CACHE_S, FLEET_SOURCE, FLEET_MAX_AGE_MS, FLEET_PATH, readFleet } from '../../src/domain/fleet';
+import { FLEET2_PATH, FLEET_CACHE_S, FLEET_SOURCE, FLEET_TRAIN_SOURCE, FLEET_MAX_AGE_MS, FLEET_PATH, readFleet, readFleet2 } from '../../src/domain/fleet';
+import { LIVE_ANSWERED_AT_HEADER } from '../../src/domain/serverClock';
 import { createFeedClass, createRouter } from '../../worker/service';
 import { DATABASE_HEADROOM_BYTES } from '../../worker/arrival-confidence';
 import { StatsStore } from '../../worker/stats-store';
@@ -16,11 +17,12 @@ import { bus, giveAnswer, STATS_NOW } from '../helpers/stats';
 const databases: DatabaseSync[] = [];
 afterEach(() => { vi.restoreAllMocks(); for (const db of databases.splice(0)) db.close(); });
 
-function harness(start = STATS_NOW) {
+function harness(start = STATS_NOW, railEnabled = false) {
   const db = new DatabaseSync(':memory:'); databases.push(db);
   const values = new Map<string, unknown>(), objects = new Map<string, ArrayBuffer>(), upstream: string[] = [];
   let alarm: number | null = null, now = start, failStatsPut = false, failStatsGet = false, failGhostRead = false, failTroubleRead = false;
   let count = 1, lon = 0.1, railInBus = false;
+  let railAnswer: 'train' | 'garbage' | 'failed' | 'empty' = 'train';
   let onStatsPut: (() => Promise<void>) | undefined;
   const dayInserts: string[] = [];
   const put = vi.fn(async (key: string, data: unknown) => {
@@ -56,9 +58,18 @@ function harness(start = STATS_NOW) {
   };
   const bucket = { get, put: async (key: string, bytes: ArrayBuffer) => { if (!objects.has(key)) objects.set(key, bytes.slice(0)); } };
   const fetch: typeof globalThis.fetch = async (url, init) => {
-    const method = new URL(String(url)).pathname.split('/').pop()!;
+    const target = new URL(String(url)), method = target.pathname.split('/').pop()!;
     upstream.push(method);
     if (method === 'authenticateUser') return Response.json({ Authenticated: 'True', UserToken: 'synthetic-token' });
+    if (railEnabled && target.pathname.startsWith('/api/GTFSRT/')) {
+      if (method === 'getToken') return Response.json({ Authenticated: 'True', UserToken: 'synthetic-rail-token' });
+      if (method === 'getVehiclePositions' && railAnswer === 'failed') return new Response(null, { status: 500 });
+      if (method === 'getVehiclePositions' && railAnswer === 'garbage') return new Response(Uint8Array.of(255));
+      const entity = method === 'getVehiclePositions' && railAnswer === 'train' ? [{ id: 'synthetic-entity', vehicle: {
+        trip: { routeId: '14' }, timestamp: now / 1000 - 40, position: { latitude: 0.25, longitude: -0.5 }, vehicle: { id: 'synthetic-train-id' },
+      } }] : [];
+      return new Response(new Uint8Array(binaryFeed(entity, { timestamp: now / 1000 })).buffer);
+    }
     if (method === 'getVehicleLocations') {
       if (!(init?.body instanceof FormData)) throw new Error('expected a BUS form');
       const isBus = init.body.get('mode') === 'BUS';
@@ -79,6 +90,7 @@ function harness(start = STATS_NOW) {
   };
   const env = {
     HISTORY_COLLECTION: 'enabled', RAW_ARCHIVE: 'enabled', BUSDV_RAW: 'enabled', TRANSIT_TROUBLE: 'on',
+    ...(railEnabled ? { RAIL_GTFSRT_RAW: 'enabled' } : {}),
     NJT_API_USERNAME: 'synthetic', NJT_API_PASSWORD: 'synthetic', HISTORY_ARCHIVE: bucket,
     FEED: { idFromName: () => 'one', get: () => actor },
   };
@@ -96,6 +108,7 @@ function harness(start = STATS_NOW) {
     time: (at: number) => { now = at; }, count: (n: number) => { count = n; },
     fix: (longitude: number) => { lon = longitude; },
     includeRailInBus: () => { railInBus = true; },
+    railAnswer: (answer: typeof railAnswer) => { railAnswer = answer; },
     alarm: async () => { await actor.alarm(); }, restart: (paused = false) => {
       actor = new Feed(ctx, { ...env, HISTORY_COLLECTION: paused ? 'disabled' : 'enabled' });
     },
@@ -158,6 +171,85 @@ it('answers 404 for fleet with Stats disabled and 503 with retry instructions fo
   h.restart();
   expect((await h.request(FLEET_PATH)).status).toBe(404);
   expect(h.upstream).toEqual(calls);
+});
+
+it('still lists trains after the Worker restarts between answers, without any NJ Transit request', async () => {
+  const h = harness(STATS_NOW, true);
+  await h.alarm();
+  const calls = [...h.upstream];
+  h.restart();
+  const fleet = readFleet2(await (await h.request(FLEET2_PATH)).json());
+  expect(fleet?.sources.train).toEqual({ source: FLEET_TRAIN_SOURCE, sourceAt: STATS_NOW });
+  expect(fleet?.vehicles.filter(vehicle => vehicle.kind === 'train').map(vehicle => vehicle.route)).toEqual(['PASC']);
+  expect(h.upstream).toEqual(calls);
+  // A damaged saved train list is dropped whole; buses still answer.
+  const saved = (await h.storage.get<Record<string, unknown>>('stats-v1'))!;
+  await h.storage.put('stats-v1', { ...saved, trains: { sourceAt: STATS_NOW, fixes: [{ id: 'synthetic', route: 'NOPE', lat: 0, lon: 0, at: STATS_NOW }] } });
+  h.restart();
+  const after = readFleet2(await (await h.request(FLEET2_PATH)).json());
+  expect(after?.sources).not.toHaveProperty('train');
+  expect(after?.vehicles.some(vehicle => vehicle.kind === 'bus')).toBe(true);
+});
+
+it('serves train and bus positions in v2 with v1 headers and no read-triggered collection', async () => {
+  const h = harness(STATS_NOW, true);
+  const prerun = await h.request(FLEET2_PATH);
+  expect(prerun.status).toBe(404);
+  expect(prerun.headers.get('cache-control')).toBe('no-store');
+  expect(h.upstream).toEqual([]);
+  h.includeRailInBus();
+  await h.alarm();
+  const calls = [...h.upstream];
+  const [legacy, response] = await Promise.all([h.request(FLEET_PATH), h.request(FLEET2_PATH)]);
+  expect(response.status).toBe(200);
+  const v1 = readFleet(await legacy.json()), json = await response.json(), v2 = readFleet2(json);
+  expect(v2).toEqual(json);
+  expect(v2?.sources).toEqual({
+    bus: { source: FLEET_SOURCE, sourceAt: STATS_NOW }, lightrail: { source: FLEET_SOURCE, sourceAt: STATS_NOW },
+    train: { source: FLEET_TRAIN_SOURCE, sourceAt: STATS_NOW },
+  });
+  expect(v2?.vehicles).toEqual([...v1!.vehicles, { key: expect.any(String), kind: 'train', route: 'PASC', at: STATS_NOW - 40_000, lat: 0.25, lon: -0.5 }]);
+  expect(JSON.stringify(json)).not.toMatch(/synthetic-train-id|synthetic-entity/);
+  for (const header of ['cache-control', 'access-control-allow-origin', 'access-control-expose-headers']) {
+    expect(response.headers.get(header)).toBe(legacy.headers.get(header));
+  }
+  expect(response.headers.get(LIVE_ANSWERED_AT_HEADER)).toMatch(/^\d+$/);
+  const denied = await h.request(FLEET2_PATH, 'POST');
+  expect(denied.status).toBe(405);
+  expect(denied.headers.get('allow')).toBe('GET');
+  expect((await h.request(FLEET2_PATH, 'OPTIONS')).status).toBe(204);
+  expect((await h.request(`${FLEET2_PATH}?route=165`)).status).toBe(400);
+  expect((await h.request(`${FLEET2_PATH}?`)).status).toBe(400);
+
+  expect(h.upstream).toEqual(calls);
+});
+
+it('keeps the last train answer on decode and fetch failure, ages it out, and recognizes an empty answer', async () => {
+  const h = harness(STATS_NOW, true);
+  await h.alarm();
+  for (const [elapsed, failure] of [[30_000, 'garbage'], [60_000, 'failed']] as const) {
+    h.time(STATS_NOW + elapsed);
+    h.railAnswer(failure);
+    await h.alarm();
+    const kept = readFleet2(await (await h.request(FLEET2_PATH)).json());
+    expect(kept?.sources.train?.sourceAt).toBe(STATS_NOW);
+    expect(kept?.vehicles.some(vehicle => vehicle.kind === 'train')).toBe(true);
+  }
+  h.time(STATS_NOW + FLEET_MAX_AGE_MS + 1);
+  expect(readFleet2(await (await h.request(FLEET2_PATH)).json())?.sources).not.toHaveProperty('train');
+  h.time(STATS_NOW + 120_000);
+  h.railAnswer('empty');
+  await h.alarm();
+  const empty = readFleet2(await (await h.request(FLEET2_PATH)).json());
+  expect(empty?.sources.train?.sourceAt).toBe(STATS_NOW + 120_000);
+  expect(empty?.vehicles.some(vehicle => vehicle.kind === 'train')).toBe(false);
+
+  h.restart();
+  h.failGet();
+  const unavailable = await h.request(FLEET2_PATH);
+  expect(unavailable.status).toBe(503);
+  expect(unavailable.headers.get('retry-after')).toBe('60');
+  expect(unavailable.headers.get('cache-control')).toBe('no-store');
 });
 
 function seedHistory(h: ReturnType<typeof harness>, coverage: DayReport['coverage']['status'] = 'complete') {

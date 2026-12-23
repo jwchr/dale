@@ -5,8 +5,9 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { liveNow } from '../data/appClock';
 import { holdUpdates } from '../data/appUpdate';
-import type { FleetVehicle } from '../domain/fleet';
+import type { FleetVehicle2 } from '../domain/fleet';
 import { fleetMotion, isFreshFleetFix, startFleetMotion, type FleetMotion } from '../domain/fleetMotion';
+import { railLineByCode } from '../domain/railLines';
 import { formatTime12 } from '../domain/time';
 import type { Lang } from './i18n';
 import { liveMapStrings } from './liveMapStrings';
@@ -34,7 +35,11 @@ const RAIL_COLOR = '#f2a900';
 function routeColor(route: string) {
   let hash = 0;
   for (const c of route) hash = (hash * 31 + c.charCodeAt(0)) >>> 0;
-  return ROUTE_COLORS[hash % ROUTE_COLORS.length];
+  return ROUTE_COLORS[hash % ROUTE_COLORS.length]!;
+}
+function vehicleColor(kind: FleetVehicle2['kind'], route: string) {
+  if (kind === 'train') return railLineByCode(route)?.color ?? '#59616d';
+  return kind === 'lightrail' ? RAIL_COLOR : routeColor(route);
 }
 const AREAS = ['bergen', 'north', 'nj'] as const;
 type Area = typeof AREAS[number];
@@ -42,17 +47,17 @@ const MOTION_QUERY = '(prefers-reduced-motion: reduce)';
 const DRAW_INTERVAL_MS = 50;
 const ATTRIBUTION = '<a href="https://protomaps.com">Protomaps</a> © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
 
-function vehicleData(vehicles: readonly FleetVehicle[]): FeatureCollection<Point> {
+function vehicleData(vehicles: readonly FleetVehicle2[]): FeatureCollection<Point> {
   return { type: 'FeatureCollection', features: vehicles.map(({ key, kind, route, lat, lon }) => ({
-    type: 'Feature', properties: { key, kind, route: bundledMapLabel(route), color: kind === 'lightrail' ? RAIL_COLOR : routeColor(route) },
+    type: 'Feature', properties: { key, kind, route: bundledMapLabel(route), color: vehicleColor(kind, route) },
     geometry: { type: 'Point', coordinates: [lon, lat] },
   })) };
 }
 
 /** A standing bus for each vehicle, turned to its measured direction of travel. */
-function boxData(vehicles: readonly FleetVehicle[], bearings: ReadonlyMap<string, number>): FeatureCollection<Polygon> {
+function boxData(vehicles: readonly FleetVehicle2[], bearings: ReadonlyMap<string, number>): FeatureCollection<Polygon> {
   const features: Feature<Polygon>[] = [];
-  for (const { key, kind, lat, lon } of vehicles) {
+  for (const { key, kind, route, lat, lon } of vehicles) {
     // A bus that has not moved since the screen opened has no measured direction yet; it stands facing north until it does.
     const bearing = bearings.get(key) ?? 0;
     const rad = bearing * Math.PI / 180, perLat = 1 / 111_320, perLon = 1 / (111_320 * Math.cos(lat * Math.PI / 180));
@@ -66,9 +71,11 @@ function boxData(vehicles: readonly FleetVehicle[], bearings: ReadonlyMap<string
     };
     const ring = rect(-BUS.half, BUS.half, BUS.halfWide);
     // Light rail keeps one color; a bus wears the NJ Transit paint (D116): white body, black windows, blue, purple and orange stripes.
-    const slabs: (readonly [number, number, string, number[][]])[] = kind === 'lightrail'
-      ? [[0.5, BUS.lower, RAIL_COLOR, ring], [BUS.lower, BUS.band, '#2b3340', ring], [BUS.band, BUS.top, '#f4f6f8', ring]]
-      : [
+    const slabs: (readonly [number, number, string, number[][]])[] = kind === 'train'
+      ? [[0.5, BUS.lower, vehicleColor(kind, route), ring], [BUS.lower, BUS.top, '#c9ced6', ring]]
+      : kind === 'lightrail'
+        ? [[0.5, BUS.lower, RAIL_COLOR, ring], [BUS.lower, BUS.band, '#2b3340', ring], [BUS.band, BUS.top, '#f4f6f8', ring]]
+        : [
         [0.3, 0.8, '#1b1f26', ring], [0.8, 2.4, '#ffffff', ring],
         [2.4, 2.8, '#f47b20', ring], [2.8, 3.2, '#b5338a', ring], [3.2, 3.6, '#0a3d91', ring],
         [3.6, 5.6, '#12161c', ring], [5.6, BUS.top, '#ffffff', ring],
@@ -77,7 +84,7 @@ function boxData(vehicles: readonly FleetVehicle[], bearings: ReadonlyMap<string
         [2.4, 5.6, '#12161c', rect(BUS.half - 0.6, BUS.half + 0.12, BUS.halfWide + 0.06)],
         [1, 2, '#fff3c4', rect(BUS.half - 0.2, BUS.half + 0.16, BUS.halfWide * 0.85)],
       ];
-    if (kind !== 'lightrail') for (let post = -BUS.half + 2.2; post < BUS.half - 3; post += 3.4) {
+    if (kind === 'bus') for (let post = -BUS.half + 2.2; post < BUS.half - 3; post += 3.4) {
       slabs.push([3.6, 5.6, '#ffffff', rect(post, post + 0.45, BUS.halfWide + 0.06)]);
     }
     for (const [base, height, paint, shape] of slabs) {
@@ -87,21 +94,24 @@ function boxData(vehicles: readonly FleetVehicle[], bearings: ReadonlyMap<string
   return { type: 'FeatureCollection', features };
 }
 
-/** Riders see the agency; the feed's internal name (BUSDV2) stays out of the screen. */
-const sourceName = (source: string) => source.replace(/\s+BUSDV2$/, '');
+/** Show the agency name without its feed suffix. */
+const sourceName = (source: string) => source.replace(/ (?:BUSDV2|rail GTFS-RT)$/, '');
+const trainBadge: ExpressionSpecification = ['==', ['get', 'kind'], 'train'];
 
 export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; now: number }) {
   const { packet, previous, state } = useFleet(api, now);
   const s = liveMapStrings[lang];
   const time = liveNow(now);
   const fresh = packet?.vehicles.filter(vehicle => isFreshFleetFix(vehicle.at, time)) ?? [];
-  const buses = fresh.filter(vehicle => vehicle.kind === 'bus').length;
+  const counts = { bus: 0, lightrail: 0, train: 0 };
+  for (const vehicle of fresh) counts[vehicle.kind]++;
   const [reduced, setReduced] = useState(() => window.matchMedia(MOTION_QUERY).matches);
   const [area, setArea] = useState<Area>();
   const [failed, setFailed] = useState(false);
   // The tapped vehicle's route is kept, so the panel can still name it if it stops reporting.
-  const [pick, setPick] = useState<Pick<FleetVehicle, 'key' | 'kind' | 'route'>>();
+  const [pick, setPick] = useState<Pick<FleetVehicle2, 'key' | 'kind' | 'route'>>();
   const picked = fresh.find(vehicle => vehicle.key === pick?.key);
+  const pickedSource = picked && packet?.sources[picked.kind];
   const [, setMeasured] = useState(0);
   // A waiting app update must not reload the page out from under a followed bus.
   useEffect(() => (pick ? holdUpdates() : undefined), [pick]);
@@ -109,7 +119,7 @@ export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; n
   const map = useRef<MapLibreMap | undefined>(undefined);
   const clock = useRef(now);
   const tracks = useRef<FleetMotion>(new Map());
-  const drawn = useRef<FleetVehicle[]>([]);
+  const drawn = useRef<FleetVehicle2[]>([]);
   const refreshDraw = useRef<() => void>(undefined);
   const follow = useRef<string | undefined>(undefined);
   const priorPacket = useRef(packet);
@@ -176,14 +186,15 @@ export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; n
           }, {
             // The route badge: a plain colored dot from far away, a numbered badge from the county view in.
             id: 'fleet-dots', type: 'circle', source: 'fleet',
-            paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 6, 2.5, 9.5, 4, 10.4, 10, 16, 13],
+            paint: { 'circle-radius': ['interpolate', ['linear'], ['zoom'], 6, 2.5, 9.5, 4,
+              10.4, ['case', trainBadge, 17, 10], 16, ['case', trainBadge, 22, 13]],
               'circle-color': ['get', 'color'], 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 1.5,
               'circle-translate': ['interpolate', ['linear'], ['zoom'], BOX_ZOOM, ['literal', [0, 0]], BOX_ZOOM + 1.5, ['literal', [0, -46]]] },
           }, {
             id: 'fleet-routes', type: 'symbol', source: 'fleet', minzoom: 10.4,
             layout: { 'text-field': ['get', 'route'], 'text-font': ['Noto Sans Medium'], 'text-allow-overlap': true, 'text-ignore-placement': true,
               'text-size': ['interpolate', ['linear'], ['zoom'], 10.4, 9, 16, 12] },
-            paint: { 'text-color': '#ffffff',
+            paint: { 'text-color': '#ffffff', 'text-halo-color': '#14213d', 'text-halo-width': ['case', trainBadge, 1, 0],
               'text-translate': ['interpolate', ['linear'], ['zoom'], BOX_ZOOM, ['literal', [0, 0]], BOX_ZOOM + 1.5, ['literal', [0, -46]]] },
           }],
         },
@@ -211,7 +222,7 @@ export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; n
       const seen = (feature: { layer: { id: string }; properties: { key?: unknown } }) =>
         feature.layer.id !== 'fleet-dots' || feature.properties.key !== follow.current || m.getZoom() < BOX_ZOOM + 1.5;
       const exact = m.queryRenderedFeatures(point, { layers: ['fleet-dots'] }).filter(seen);
-      let at: FleetVehicle | undefined, bestD = Infinity;
+      let at: FleetVehicle2 | undefined, bestD = Infinity;
       for (const feature of exact.length ? exact : near.filter(seen)) {
         const vehicle = typeof feature.properties.key === 'string' ? drawn.current.find(v => v.key === feature.properties.key) : undefined;
         if (!vehicle) continue;
@@ -341,7 +352,8 @@ export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; n
   return <section className="card live-map">
     <h1>{s.title}</h1>
     <p className="small live-map-count" role="status">{state === 'loading' ? s.loading : fresh.length && packet
-      ? s.counts(buses, fresh.length - buses, sourceName(packet.source), formatTime12(Math.max(...fresh.map(vehicle => vehicle.at)), 'America/New_York', lang))
+      ? s.counts(counts, [...new Set(Object.values(packet.sources).map(({ source }) => sourceName(source)))].join(', '),
+        formatTime12(Math.max(...fresh.map(vehicle => vehicle.at)), 'America/New_York', lang))
         + (reduced ? '' : ` ${s.estimate}`)
       : s.none}</p>
     {failed ? <div className="map-failed"><p className="warn small" role="note">{s.failed}</p>
@@ -354,14 +366,16 @@ export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; n
           <div ref={mapElement} className="route-map live-map-canvas" role="region" aria-label={s.title} />
           {!picked && pick && <div className="live-map-follow">
             {/* With no live vehicle at all the count line already says so; the bus is not singled out as "not reporting". */}
-            <div><p className="live-map-picked" role="status">{s.gone(pick.kind, bundledMapLabel(pick.route), fresh.length > 0)}</p></div>
+            <div><p className="live-map-picked" role="status">{s.gone(pick.kind, (pick.kind === 'train' && railLineByCode(pick.route)?.name) || bundledMapLabel(pick.route), fresh.length > 0)}</p></div>
             <button type="button" className="ghost" onClick={stopFollowing}>{s.stop}</button>
           </div>}
-          {picked && packet && <div className="live-map-follow">
-            <span className="live-map-badge" aria-hidden="true" style={{ background: picked.kind === 'lightrail' ? RAIL_COLOR : routeColor(picked.route) }}>{bundledMapLabel(picked.route)}</span>
+          {picked && pickedSource && <div className="live-map-follow">
+            <span className="live-map-badge" aria-hidden="true" style={{ background: vehicleColor(picked.kind, picked.route),
+              textShadow: picked.kind === 'train' ? '0 0 2px #14213d, 0 0 3px #14213d' : undefined }}>{bundledMapLabel(picked.route)}</span>
             <div>
               <p className="live-map-picked" role="status">
-                {s.picked(picked.kind, bundledMapLabel(picked.route), Math.max(0, Math.round((time - picked.at) / 1000)), sourceName(packet.source))}</p>
+                {s.picked(picked.kind, (picked.kind === 'train' && railLineByCode(picked.route)?.name) || bundledMapLabel(picked.route),
+                  Math.max(0, Math.round((time - picked.at) / 1000)), sourceName(pickedSource.source))}</p>
               <p className="small live-map-speed">{mph === undefined ? s.unmeasured : mph < 2 ? s.stopped : s.moving(Math.round(mph))}</p>
             </div>
             <button type="button" className="ghost" onClick={stopFollowing}>{s.stop}</button>

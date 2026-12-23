@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { FLEET_SOURCE, FLEET_MAX, FLEET_MAX_AGE_MS, readFleet } from '../../src/domain/fleet';
+import { FLEET_SOURCE, FLEET_TRAIN_SOURCE, FLEET_MAX, FLEET_MAX_AGE_MS, readFleet, readFleet2 } from '../../src/domain/fleet';
 import { STATS_ROUTES } from '../../src/domain/stats';
 import { createStatsTally } from '../../worker/stats-tally';
 import type { CountyShapes } from '../../worker/county-shapes';
@@ -127,4 +127,42 @@ it('does not carry a position from before 3 AM into the new day under a new key'
   // The first answer after 3 AM leaves the light rail car out; its 2:59 position is still under two minutes old.
   tally.addVehicleRows([bus(busId, 0.11, 0.234567, ' 165 ')], after);
   expect(tally.fleet(after)?.vehicles.map(v => [v.route, v.at])).toEqual([['165', after]]);
+});
+
+it('publishes rounded train fixes with opaque daily keys and drops expired reports and sources', () => {
+  const before = start - 30_000, after = start + 30_000;
+  const tally = createStatsTally({ now: before });
+  const id = 'synthetic-nec-id', fix = { id, route: 'NEC', lat: 0.234567, lon: 0.123456, at: before - 1_000 };
+  const trains = { sourceAt: before, fixes: [fix, { ...fix, id: 'synthetic-stale', at: before - FLEET_MAX_AGE_MS - 1 }] };
+  expect(tally.fleet2(before)).toBeUndefined();
+  expect(tally.fleet2(before, trains)).toMatchObject({ sources: { train: { source: FLEET_TRAIN_SOURCE, sourceAt: before } }, vehicles: [] });
+
+  tally.addVehicleRows(rows(0.123456), before);
+  const packet = tally.fleet2(before, trains)!;
+  const [train] = packet.vehicles.filter(vehicle => vehicle.kind === 'train');
+  expect(train).toEqual({ key: expect.any(String), kind: 'train', route: 'NEC', lat: 0.23457, lon: 0.12346, at: fix.at });
+  expect(packet.vehicles).toEqual([...tally.fleet(before)!.vehicles, train]);
+  expect(JSON.stringify(packet)).not.toContain(id);
+  expect(readFleet2(packet)).toEqual(packet);
+  expect(tally.fleet2(before - 1, trains)).toBeNull();
+  expect(tally.fleet2(after, trains)?.vehicles.find(vehicle => vehicle.kind === 'train')?.key).toBe(train!.key);
+  const nextAnswer = { sourceAt: after, fixes: [{ ...fix, at: after - 1_000 }] };
+  const rotated = tally.fleet2(after, nextAnswer)?.vehicles.find(vehicle => vehicle.kind === 'train');
+  expect(rotated?.key).toEqual(expect.any(String));
+  expect(rotated?.key).not.toBe(train!.key);
+  const atLimit = tally.fleet2(before + FLEET_MAX_AGE_MS, trains);
+  expect(atLimit?.sources.train?.sourceAt).toBe(before);
+  expect(atLimit?.vehicles.some(vehicle => vehicle.kind === 'train')).toBe(false);
+  expect(tally.fleet2(before + FLEET_MAX_AGE_MS + 1, trains)?.sources).not.toHaveProperty('train');
+});
+
+it('keeps the combined fleet within the cap and still names an empty rail answer', () => {
+  const tally = createStatsTally({ now: start });
+  tally.addVehicleRows(Array.from({ length: FLEET_MAX - 1 }, (_, n) => bus(`synthetic-${n}`, 0.1, 0.2)), start);
+  const packet = tally.fleet2(start, { sourceAt: start, fixes: ['SYNTH_ONE', 'SYNTH_TWO'].map(id => ({
+    id, route: 'PASC', lat: 0.2, lon: 0.1, at: start,
+  })) })!;
+  expect(packet.vehicles).toHaveLength(FLEET_MAX);
+  expect(packet.vehicles.filter(vehicle => vehicle.kind === 'train')).toHaveLength(1);
+  expect(tally.fleet2(start, { sourceAt: start, fixes: [] })?.sources.train).toEqual({ source: FLEET_TRAIN_SOURCE, sourceAt: start });
 });

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { FLEET_PATH, type FleetPacket } from '../../src/domain/fleet';
+import { FLEET2_PATH, FLEET_PATH, FLEET_TRAIN_SOURCE, type FleetPacket, type FleetPacket2 } from '../../src/domain/fleet';
 import { strings, type Lang } from '../../src/ui/i18n';
 import { liveMapStrings } from '../../src/ui/liveMapStrings';
 
@@ -19,7 +19,7 @@ const copy = {
 
 test.use({ serviceWorkers: 'block' });
 
-async function openMap(page: Page, lang: Lang, status: number, packet = fleet) {
+async function openMap(page: Page, lang: Lang, status: number, packet = fleet, v2?: FleetPacket2) {
   await page.addInitScript(lang => {
     // The Live map row sits on the saved trip's Dashboard card (D117).
     localStorage.setItem('arriba.favorites.v1', JSON.stringify([{ id: 'map', label: 'Home', fromStopId: 'PABT', toStopId: 'W10', routeIds: ['R165', 'R165T'] }]));
@@ -27,6 +27,10 @@ async function openMap(page: Page, lang: Lang, status: number, packet = fleet) {
   }, lang);
   await page.route('**/*', route => new URL(route.request().url()).hostname === 'localhost' ? route.fallback() : route.abort());
   let requests = 0;
+  await page.route(url => url.pathname === FLEET2_PATH, route => {
+    requests++;
+    return v2 ? route.fulfill({ json: v2 }) : route.fulfill({ status: 404 });
+  });
   await page.route(url => url.pathname === FLEET_PATH, route => {
     requests++;
     return status === 200 ? route.fulfill({ json: packet }) : route.fulfill({ status });
@@ -40,8 +44,10 @@ async function openMap(page: Page, lang: Lang, status: number, packet = fleet) {
   return entry;
 }
 
-for (const lang of ['en', 'es'] as const) test(`opens from the Dashboard and shows the live fleet count in ${lang}`, async ({ page }) => {
+for (const lang of ['en', 'es'] as const) test(`opens from the Dashboard and shows buses after v2 returns 404 in ${lang}`, async ({ page }) => {
+  const v1 = page.waitForResponse(response => new URL(response.url()).pathname === FLEET_PATH && response.ok());
   const entry = await openMap(page, lang, 200);
+  await v1;
   await expect(page.locator('.live-map').getByRole('status')).toHaveText(copy[lang].count);
   await expect(page.getByRole('region', { name: copy[lang].title }).locator('canvas')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Bergen', exact: true })).toHaveAttribute('aria-pressed', 'true');
@@ -51,6 +57,29 @@ for (const lang of ['en', 'es'] as const) test(`opens from the Dashboard and sho
   await page.getByRole('button', { name: strings[lang].back, exact: true }).click();
   await expect(entry).toBeVisible();
   await expect(page.getByRole('button', { name: strings[lang].dash.tabs.dashboard, exact: true })).toHaveAttribute('aria-current', 'page');
+});
+
+for (const lang of ['en', 'es'] as const) test(`counts and follows a commuter train in ${lang}`, async ({ page }) => {
+  const legacyRequests: string[] = [];
+  page.on('request', request => { if (new URL(request.url()).pathname === FLEET_PATH) legacyRequests.push(request.url()); });
+  const v2: FleetPacket2 = { v: 2, receivedAt: AT, sources: {
+    bus: { source: fleet.source, sourceAt: AT }, train: { source: FLEET_TRAIN_SOURCE, sourceAt: AT },
+  }, vehicles: [fleet.vehicles[0]!, { key: 'mock-train', kind: 'train', route: 'PASC', lat: 40.89, lon: -74.05, at: AT - 40_000 }] };
+  await openMap(page, lang, 404, fleet, v2);
+  await expect(page.locator('.live-map-count')).toHaveText(lang === 'en'
+    ? /^1 bus and 1 train live · NJ Transit · newest/ : /^1 autobús y 1 tren en vivo · NJ Transit · más reciente/);
+  const canvas = page.getByRole('region', { name: copy[lang].title }).locator('canvas');
+  const picked = page.locator('.live-map-picked');
+  await expect(async () => {
+    await canvas.click({ position: { x: (await canvas.boundingBox())!.width / 2 + 6, y: (await canvas.boundingBox())!.height / 2 + 6 } });
+    await expect(picked).toHaveText(lang === 'en'
+      ? 'Train · Pascack Valley Line · NJ Transit update 100 seconds ago'
+      : 'Tren · Pascack Valley Line · actualización de NJ Transit hace 100 segundos', { timeout: 1000 });
+  }).toPass({ timeout: 15_000 });
+  const badge = page.locator('.live-map-badge');
+  await expect(badge).toHaveText('PASC');
+  await expect(badge).toHaveCSS('background-color', 'rgb(148, 33, 154)');
+  expect(legacyRequests).toEqual([]);
 });
 
 test('shows no live vehicles on a 404 and a usable message without WebGL', async ({ page }) => {

@@ -62,13 +62,9 @@ points in the absence of GPS."
    positions more than 3 minutes apart, give no speed (the dot stands still). A dot keeps moving for at most 60 seconds
    past its last new position. The count line is the top line of the screen: how many buses and how many light rail
    cars are in the current answer statewide (vehicles with a route only), with the source and the newest report time.
-3. **Commuter trains.** Check a real saved `rail-getVehiclePositions` answer first and list its fields (the last answer
-   held 58 records; fields not opened yet). Then add them to `/v1/fleet` as `kind: train`. Trains come from a different feed, so before this step is built the
-   packet names the source for each kind (not one top-level `source` for all). That is a new packet shape, so it is
-   served as `v: 2` at a new path; `/v1/fleet` keeps answering in today's shape, without trains, so a phone still
-   running the older cached app keeps its map. The same check of the saved answer also says whether the rail feed
-   carries light rail cars; if it does, the rail feed is the one source for them and the BUSDV2 light rail rows are
-   left out, so no car is drawn twice.
+3. **Commuter trains.** Dec 23 check of `rail-getVehiclePositions`: 14 answers, 416 train rows. The header has a timestamp in seconds. Each row has an entity ID, a trip descriptor (trip ID, start time and date, schedule relationship, route ID and direction), latitude and longitude, its own timestamp in seconds, a vehicle ID and occupancy status.
+   There was no bearing, speed or label. Every row had a position and timestamp, 18 lacked a route ID, about a third were older than 110 seconds, and overnight answers can be empty.
+   The rail feed carries no light rail cars, so BUSDV2 remains the light rail source. `/v2/fleet` adds `kind: train` and names the source and receipt time per kind. `/v1/fleet` keeps its original shape for older app builds.
 
 ## Ways this can fail, and the answer
 
