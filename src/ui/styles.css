@@ -155,16 +155,10 @@ main { flex: 1; padding-bottom: 24px; }
 /* A posted gate reads first; its source and age sit quieter on their own line. */
 .dep-gate[data-status='posted'] { display: block; }
 .dep-gate .gate-posted { display: block; font-size: 1rem; font-weight: 800; }
-.dep-gate .gate-row-source { display: block; font-size: 0.8rem; font-weight: 500; opacity: 0.8; }
 .nowrap { white-space: nowrap; }
 .dep-right { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; margin-left: auto; }
 .dep-min { font-weight: 700; }
 .badge-sched { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.02em; color: var(--muted); border: 1px dashed var(--muted); border-radius: 6px; padding: 1px 6px; }
-/* "Scheduled only" opens its reason on a tap (A15): a full-height tap target, no disclosure triangle. */
-.sched-why > summary { display: flex; align-items: center; min-block-size: 44px; list-style: none; cursor: pointer; inline-size: fit-content; }
-.sched-why > summary::-webkit-details-marker { display: none; }
-.sched-why > summary:focus-visible { outline: 2px solid var(--accent, currentColor); outline-offset: 2px; border-radius: 6px; }
-.sched-why > p { margin-block: 0 8px; }
 .badge-sched.block { display: inline-block; margin-top: 10px; }
 
 /* Turnpike-inspired route badge: original artwork, not an official shield. */

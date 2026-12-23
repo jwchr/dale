@@ -86,7 +86,9 @@ test('Dashboard shows punctuality and exact-stop arrival ranges in English and S
       await expect(tag).toHaveText(item[lang]);
       await expect(tag).toHaveCSS('background-color', item.color);
     }
-    await expect(row('scheduled').locator('.boarding-clock .badge-sched')).toHaveText(lang === 'en' ? 'Scheduled only' : 'Solo horario');
+    await expect(row('scheduled')).toBeVisible();
+    await expect(row('scheduled')).not.toContainText(/Scheduled only|Solo horario/i);
+    await expect(row('scheduled').locator('.boarding-clock .badge-sched')).toHaveCount(0);
     await expect(row('scheduled').locator('.ontime')).toHaveCount(0);
     await expect(row('on-time').getByRole('button')).toHaveAccessibleName(lang === 'en' ? /Live\..*On time/ : /En vivo\..*A tiempo/);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
