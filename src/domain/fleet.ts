@@ -1,5 +1,7 @@
 export const FLEET_PATH = '/v1/fleet';
 export const FLEET_MAX = 3_000;
+/** The feed these positions come from (BUSDV2 getVehicleLocations), not the GTFS-RT trip feed. */
+export const FLEET_SOURCE = 'NJ Transit BUSDV2';
 export const FLEET_MAX_AGE_MS = 120_000;
 
 export interface FleetVehicle {

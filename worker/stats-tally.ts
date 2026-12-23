@@ -1,7 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { distanceM } from '../src/domain/direction';
-import { FLEET_MAX, FLEET_MAX_AGE_MS, isFleetRoute, type FleetPacket, type FleetVehicle } from '../src/domain/fleet';
-import { LIVE_SOURCE } from '../src/domain/liveBus';
+import { FLEET_MAX, FLEET_MAX_AGE_MS, FLEET_SOURCE, isFleetRoute, type FleetPacket, type FleetVehicle } from '../src/domain/fleet';
 import { addDays } from '../src/domain/time';
 import { STATS_GAP_MS, STATS_MAX_GAPS, STATS_REGIONS, STATS_ROUTES, isStatsDate, parseStats, statsClock, statsDate, statsDayStart, type LineStats, type StatsGap, type StatsRegion, type StatsRoute, type StatsSnapshot } from '../src/domain/stats';
 import { isRailLocation, isVehicleLocationRow, locationFix, locationRoute, locationVehicleId, vehicleLocationRows } from './busdv-archive';
@@ -58,7 +57,8 @@ type TallyState = {
 };
 type StatsTally = {
   snapshot(now: number): StatsSnapshot;
-  fleet(now: number): FleetPacket | undefined;
+  /** Undefined before any answer; null while the saved answer is ahead of the clock (retry later). */
+  fleet(now: number): FleetPacket | undefined | null;
   addVehicleAnswer(bytes: Uint8Array, at: number): boolean;
   addVehicleRows(rows: unknown[] | undefined, at: number): boolean;
   serviceDay(): string;
@@ -95,8 +95,9 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
       lines: byKey(STATS_ROUTES, key => ({ ...lines[key] })) };
   }
 
-  function fleet(now: number): FleetPacket | undefined {
-    if (sourceAt === null || sourceAt > now) return;
+  function fleet(now: number): FleetPacket | undefined | null {
+    if (sourceAt === null) return;
+    if (sourceAt > now) return null;
     const vehicles: FleetVehicle[] = [];
     if (fleetSeed && now - sourceAt <= FLEET_MAX_AGE_MS) {
       const keyDay = statsClock(now).day;
@@ -111,7 +112,7 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
       }
       vehicles.sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
     }
-    return { v: 1, source: LIVE_SOURCE, receivedAt: now, sourceAt, vehicles: vehicles.slice(0, FLEET_MAX) };
+    return { v: 1, source: FLEET_SOURCE, receivedAt: now, sourceAt, vehicles: vehicles.slice(0, FLEET_MAX) };
   }
 
   const newTime = (at: number) => Number.isSafeInteger(at) && at >= 0 && at <= 8.64e15 && (sourceAt === null || at > sourceAt);
