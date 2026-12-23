@@ -12,6 +12,11 @@ export const FLEET_LIMIT_MS = 120_000;
 export const FLEET_CACHE_S = 10;
 /** Age limit when the answer is built: a cached copy served at its last second is still inside the limit. */
 export const FLEET_MAX_AGE_MS = FLEET_LIMIT_MS - FLEET_CACHE_S * 1000;
+/** A commuter train's position may be this old (D118): NJ Transit's rail feed reports many trains minutes late. */
+export const FLEET_TRAIN_LIMIT_MS = 300_000;
+export const fleetLimitMs = (kind: FleetKind) => kind === 'train' ? FLEET_TRAIN_LIMIT_MS : FLEET_LIMIT_MS;
+/** Age limit for one kind when the answer is built. */
+export const fleetMaxAgeMs = (kind: FleetKind) => fleetLimitMs(kind) - FLEET_CACHE_S * 1000;
 
 export interface FleetVehicle {
   key: string;
@@ -91,7 +96,7 @@ export function readFleet2(value: unknown): FleetPacket2 | undefined {
     if (!text(key, 120) || keys.has(key) || !isFleetKind(kind) || !isFleetRoute(route)
       || (kind === 'train' && !railLineByCode(route)) || !inRange(lat, -90, 90) || !inRange(lon, -180, 180) || !instant(at)) return;
     const source = sources[kind];
-    if (!source || at > source.sourceAt || p.receivedAt - at > FLEET_MAX_AGE_MS) return;
+    if (!source || at > source.sourceAt || p.receivedAt - at > fleetMaxAgeMs(kind)) return;
     keys.add(key);
     vehicles.push({ key, kind, route, lat, lon, at });
   }

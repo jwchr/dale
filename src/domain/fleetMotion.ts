@@ -1,5 +1,5 @@
 import { distanceM } from './direction';
-import { FLEET_LIMIT_MS, readAnyFleet, type FleetVehicle2 } from './fleet';
+import { fleetLimitMs, readAnyFleet, type FleetKind, type FleetVehicle2 } from './fleet';
 
 const GLIDE_MS = 2_000;
 const MAX_TRAVEL_MS = 60_000;
@@ -18,7 +18,8 @@ interface Track {
 }
 export type FleetMotion = ReadonlyMap<string, Track>;
 
-export const isFreshFleetFix = (at: number, now: number) => now - at <= FLEET_LIMIT_MS;
+/** A bus or light rail car may be 2 minutes old (D115), a train 5 (D118). An answer as a whole is held to the 2-minute rule. */
+export const isFreshFleetFix = (at: number, now: number, kind: FleetKind = 'bus') => now - at <= fleetLimitMs(kind);
 
 /** Prepare only on a new packet. Drawn positions are the last ones actually handed to the map. */
 export function startFleetMotion(
@@ -53,7 +54,7 @@ export function startFleetMotion(
     tracks.set(fix.key, {
       fix, movedAt: fix.at,
       velocity: { lat: (fix.lat - last.lat) / gap, lon: (fix.lon - last.lon) / gap },
-      glide: from && isFreshFleetFix(from.at, now) ? { from, startedAt: now } : undefined,
+      glide: from && isFreshFleetFix(from.at, now, from.kind) ? { from, startedAt: now } : undefined,
     });
   }
   return tracks;
@@ -62,7 +63,7 @@ export function startFleetMotion(
 export function fleetMotion(tracks: FleetMotion, now: number, reducedMotion = false): FleetVehicle2[] {
   const vehicles: FleetVehicle2[] = [];
   for (const { fix, movedAt, velocity, glide } of tracks.values()) {
-    if (!isFreshFleetFix(fix.at, now)) continue;
+    if (!isFreshFleetFix(fix.at, now, fix.kind)) continue;
     if (reducedMotion || !velocity) {
       vehicles.push(fix);
       continue;

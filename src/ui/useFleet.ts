@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { clockSample, liveNow, noteServerClock } from '../data/appClock';
 import { pinnedAppTime } from '../data/pinnedTime';
-import { FLEET2_PATH, FLEET_LIMIT_MS, FLEET_PATH, readFleet2, readAnyFleet, type FleetPacket2 } from '../domain/fleet';
+import { FLEET2_PATH, FLEET_LIMIT_MS, FLEET_PATH, fleetLimitMs, readFleet2, readAnyFleet, type FleetPacket2 } from '../domain/fleet';
 import { isFreshFleetFix } from '../domain/fleetMotion';
 import { LIVE_ANSWERED_AT_HEADER } from '../domain/serverClock';
 
@@ -65,13 +65,13 @@ export function useFleet(api: string | undefined, now: number): {
     const time = liveNow(now);
     let expires = newest + FLEET_LIMIT_MS + 1;
     for (const vehicle of packet.vehicles) {
-      if (isFreshFleetFix(vehicle.at, time)) expires = Math.min(expires, vehicle.at + FLEET_LIMIT_MS + 1);
+      if (isFreshFleetFix(vehicle.at, time, vehicle.kind)) expires = Math.min(expires, vehicle.at + fleetLimitMs(vehicle.kind) + 1);
     }
     const timer = setTimeout(() => refreshAge(n => n + 1), Math.max(0, expires - time));
     return () => clearTimeout(timer);
   }, [packet, newest, now, tick]);
 
-  const state = packet?.vehicles.some(vehicle => isFreshFleetFix(vehicle.at, time)) ? 'live'
+  const state = packet?.vehicles.some(vehicle => isFreshFleetFix(vehicle.at, time, vehicle.kind)) ? 'live'
     : api && answer?.api !== api ? 'loading' : 'none';
   return { packet, previous: packet ? answer?.previous : undefined, state };
 }

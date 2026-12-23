@@ -75,6 +75,22 @@ it('lets a train move at 100 mph but holds it past 130 mph', () => {
   expect(fleetMotion(startFleetMotion(previous, packet([bus]), bus.at, undefined, [FIRST]), bus.at + 10_000)).toEqual([bus]);
 });
 
+it('keeps a train up to five minutes after its report, standing still once its one-minute estimate ends (D118)', () => {
+  const v2 = (vehicles: unknown[], at: number) => ({ v: 2, receivedAt: at, sources: { train: { source: 'NJ Transit rail GTFS-RT', sourceAt: at } }, vehicles });
+  const start = { key: 'mock-t', kind: 'train', route: 'NEC', lat: 40.9, lon: -74.07, at: AT };
+  const next = { ...start, lat: start.lat + 0.004, at: AT + 20_000 };
+  const motion = startFleetMotion(v2([start], AT), v2([next], next.at), next.at, undefined, [start as never]);
+  const held = fleetMotion(motion, next.at + 60_000);
+  expect(held[0]!.lat).toBeGreaterThan(next.lat);
+  // Past two minutes the train is still shown, at the same place: no estimate runs on an old report.
+  expect(fleetMotion(motion, next.at + 121_000)).toEqual(held);
+  expect(fleetMotion(motion, next.at + 300_000)).toEqual(held);
+  expect(fleetMotion(motion, next.at + 300_001)).toEqual([]);
+  // A train first seen with a report already three minutes old is drawn where it was reported.
+  const old = { ...start, key: 'mock-old', at: AT - 180_000 };
+  expect(fleetMotion(startFleetMotion(undefined, v2([old], AT), AT), AT + 30_000)).toEqual([old]);
+});
+
 it('holds the newest measured place when fixes are more than three minutes apart', () => {
   const late = { ...SECOND, at: AT + 180_001 };
   const motion = startFleetMotion(previous, packet([late]), late.at);
