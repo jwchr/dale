@@ -1,6 +1,6 @@
 import { layers, namedFlavor } from '@protomaps/basemaps';
 import type { Feature, FeatureCollection, Point, Polygon } from 'geojson';
-import { LngLat, Map as MapLibreMap, NavigationControl, type GeoJSONSource, type LngLatBoundsLike } from 'maplibre-gl';
+import { LngLat, Map as MapLibreMap, NavigationControl, type ExpressionSpecification, type GeoJSONSource, type LngLatBoundsLike } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { liveNow } from '../data/appClock';
@@ -286,8 +286,19 @@ export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; n
   useEffect(() => {
     const m = map.current;
     if (!m || failed) return;
-    const paint = () => m.setPaintProperty('fleet-dots', 'circle-stroke-width', ['case', ['==', ['get', 'key'], picked?.key ?? ''], 4, 1.5]);
-    if (m.isStyleLoaded()) paint(); else void m.once('style.load', paint);
+    const paint = () => {
+      // Up close the followed bus is its own 3D body and the panel names it, so its round badge steps aside;
+      // zoomed out it keeps the badge, with a thicker ring.
+      const mine: ExpressionSpecification = ['==', ['get', 'key'], picked?.key ?? ''];
+      const shown: ExpressionSpecification = ['step', ['zoom'], 1, BOX_ZOOM + 1.5, ['case', mine, 0, 1]];
+      m.setPaintProperty('fleet-dots', 'circle-stroke-width', ['case', mine, 4, 1.5]);
+      m.setPaintProperty('fleet-dots', 'circle-opacity', shown);
+      m.setPaintProperty('fleet-dots', 'circle-stroke-opacity', shown);
+      m.setPaintProperty('fleet-routes', 'text-opacity', shown);
+    };
+    // isStyleLoaded() is false whenever tiles are still arriving (always, right after the camera moves to a bus),
+    // and 'style.load' fires only once, so ask for the layer itself.
+    if (m.getLayer('fleet-dots')) paint(); else void m.once('load', paint);
   }, [picked?.key, failed]);
 
   function zoomTo(next: Area) {
@@ -325,7 +336,7 @@ export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; n
         <div className="live-map-stage">
           <div ref={mapElement} className="route-map live-map-canvas" role="region" aria-label={s.title} />
           {picked && packet && <div className="live-map-follow">
-            <span className="live-map-badge" aria-hidden="true">{bundledMapLabel(picked.route)}</span>
+            <span className="live-map-badge" aria-hidden="true" style={{ background: picked.kind === 'lightrail' ? RAIL_COLOR : routeColor(picked.route) }}>{bundledMapLabel(picked.route)}</span>
             <div>
               <p className="live-map-picked" role="status">
                 {s.picked(picked.kind, bundledMapLabel(picked.route), Math.max(0, Math.round((time - picked.at) / 1000)), packet.source)}</p>
