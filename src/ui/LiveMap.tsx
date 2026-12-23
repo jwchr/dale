@@ -207,9 +207,12 @@ export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; n
     m.on('click', ({ point }) => {
       const near = m.queryRenderedFeatures([[point.x - 14, point.y - 14], [point.x + 14, point.y + 14]], { layers: ['fleet-dots', 'fleet-boxes'] });
       // A badge right under the tap wins over a nearer neighbor's body: the badge floats above its own bus.
-      const exact = m.queryRenderedFeatures(point, { layers: ['fleet-dots'] });
+      // The followed bus's badge is hidden up close (see paint below) but still answers hit tests; it must not catch taps.
+      const seen = (feature: { layer: { id: string }; properties: { key?: unknown } }) =>
+        feature.layer.id !== 'fleet-dots' || feature.properties.key !== follow.current || m.getZoom() < BOX_ZOOM + 1.5;
+      const exact = m.queryRenderedFeatures(point, { layers: ['fleet-dots'] }).filter(seen);
       let at: FleetVehicle | undefined, bestD = Infinity;
-      for (const feature of exact.length ? exact : near) {
+      for (const feature of exact.length ? exact : near.filter(seen)) {
         const vehicle = typeof feature.properties.key === 'string' ? drawn.current.find(v => v.key === feature.properties.key) : undefined;
         if (!vehicle) continue;
         const spot = m.project([vehicle.lon, vehicle.lat]);
