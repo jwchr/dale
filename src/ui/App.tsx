@@ -906,11 +906,13 @@ function legFor(ds: Dataset, f: Favorite, reversedView: boolean): Leg | undefine
   return favoriteLeg(ds, f, reversedView);
 }
 
+// When Dale last heard from NJ Transit. Kept outside the screen, so leaving Home and coming back while checks fail
+// still counts from the last answer; a failed check clears the live answer but not this time.
+let lastHeardAt: number | undefined;
+
 function useLiveDepartureLookup(ds: Dataset, requests: ReturnType<typeof requestFor>[], now: number) {
   const live = useLiveDepartures(ds, requests, LIVE_API, now);
-  // When Dale last heard from NJ Transit; a failed check clears the live answer but not this time.
-  const lastHeard = useRef<number | undefined>(undefined);
-  if (live?.batch?.receivedAt !== undefined) lastHeard.current = live.batch.receivedAt;
+  if (live?.batch?.receivedAt !== undefined) lastHeardAt = live.batch.receivedAt;
   const reports = new Map(live?.batch?.items.map(item => [departureKey(item.query), item]));
   const evidence = (d: Departure, toStopId: string): DepartureEvidence | undefined => {
     if (!live) return undefined;
@@ -919,7 +921,7 @@ function useLiveDepartureLookup(ds: Dataset, requests: ReturnType<typeof request
     if (live.state !== 'available') return { kind: live.state === 'unavailable' ? 'unavailable' : asked ? 'checking' : 'limited' };
     return departureEvidence(live.batch, reports.get(key), now, live.carried === true && asked);
   };
-  return { live, reports, evidence, heardAt: lastHeard.current };
+  return { live, reports, evidence, heardAt: lastHeardAt };
 }
 
 function Home({ ctx, favorites, count, setFavorites, reversedIds, toggleReversed, onGuide, onChoose, onAllDay, onDeparture, onRescue, printedCommutes = [], onFind, onMoveDone, onLocation }: {
@@ -1272,7 +1274,7 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, updatedAt, evidence
           <section className="dash-panel dash-arrivals" aria-labelledby={`${evidencePrefix}-arrivals`}>
             <div className="dash-section-head">
               <div><p className="dash-eyebrow">{d.atYourStop}</p><h2 className="dash-title" id={`${evidencePrefix}-arrivals`}>{from?.terminal ? d.nextDepartures : d.nextArrivals}</h2></div>
-              <StatusPill t={t} live={anyLive} updatedS={updatedAt === undefined ? undefined : Math.max(0, Math.floor((now - updatedAt) / 1000))} />
+              <StatusPill t={t} live={anyLive} updatedAt={updatedAt} now={now} />
             </div>
             {anyLive && <p className="dash-arrival-source small muted">
               {d.liveUpdated(Math.max(0, Math.floor((now - oldestPrediction) / 1000)))}

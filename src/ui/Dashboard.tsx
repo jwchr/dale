@@ -61,20 +61,22 @@ export function DirectionPanel({ t, choices, fromLabel, onFrom, onLocation }: {
 /** LIVE when a shown row has a fresh NJ Transit prediction. Otherwise the pill counts the time since Dale last heard
  * from NJ Transit (D113: no "Scheduled" label), or is left out when it never has. Only LIVE is a status region, so a
  * screen reader is not read a counter every second. */
-export function StatusPill({ t, live, updatedS }: { t: Strings; live: boolean; updatedS?: number }) {
-  // The app clock ticks every 10 seconds; the counter fills in the seconds between, and only under a minute.
-  const [since, setSince] = useState({ base: updatedS, extra: 0 });
-  const extra = since.base === updatedS ? since.extra : 0;
-  const counting = !live && updatedS !== undefined && updatedS + extra < 60;
+export function StatusPill({ t, live, updatedAt, now }: { t: Strings; live: boolean; updatedAt?: number; now: number }) {
+  // The app clock ticks every 10 seconds; the counter fills in the seconds between, and only under a minute. It starts
+  // again from the clock whenever a newer answer or a clock tick arrives, even when both round to the same second.
+  const [since, setSince] = useState({ at: updatedAt, now, extra: 0 });
+  const extra = since.at === updatedAt && since.now === now ? since.extra : 0;
+  const updatedS = updatedAt === undefined ? undefined : Math.max(0, Math.floor((now - updatedAt) / 1000)) + extra;
+  const counting = !live && updatedS !== undefined && updatedS < 60;
   useEffect(() => {
     if (!counting) return;
     const started = performance.now();
-    const timer = setInterval(() => setSince({ base: updatedS, extra: Math.floor((performance.now() - started) / 1000) }), 1000);
+    const timer = setInterval(() => setSince({ at: updatedAt, now, extra: Math.floor((performance.now() - started) / 1000) }), 1000);
     return () => clearInterval(timer);
-  }, [counting, updatedS]);
+  }, [counting, updatedAt, now]);
   if (!live && updatedS === undefined) return null;
   return <p className="status-pill" data-live={live} role={live ? 'status' : undefined}>
-    <span className="status-dot" aria-hidden="true" /><span className="status-word">{live ? t.dash.live : t.dash.lastUpdate(updatedS! + extra)}</span>
+    <span className="status-dot" aria-hidden="true" /><span className="status-word">{live ? t.dash.live : t.dash.lastUpdate(updatedS!)}</span>
     {live && <span className="sr-only">. {t.dash.liveNote}</span>}
   </p>;
 }
