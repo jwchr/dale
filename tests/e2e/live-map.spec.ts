@@ -99,6 +99,8 @@ test('"Stop following" lets the bus go and the panel leaves with it', async ({ p
 });
 
 test('a followed bus that drops out of NJ Transit\'s list is named "not reporting", with "Stop following" still there', async ({ page }) => {
+  // The list is asked for every 15 seconds, so the replacement can take two rounds to arrive.
+  test.setTimeout(90_000);
   const { picked } = await followMiddleBus(page);
   const other: FleetPacket = { ...fleet, vehicles: [{ key: 'mock-other', kind: 'bus', route: '163', lat: 40.88, lon: -74.14, at: AT }] };
   await page.route(url => url.pathname === FLEET_PATH, route => route.fulfill({ json: other }));

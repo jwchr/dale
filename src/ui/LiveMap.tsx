@@ -206,8 +206,10 @@ export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; n
     // A fingertip is wider than a dot: take the nearest vehicle within 14 px of the tap, by its badge or its 3D body.
     m.on('click', ({ point }) => {
       const near = m.queryRenderedFeatures([[point.x - 14, point.y - 14], [point.x + 14, point.y + 14]], { layers: ['fleet-dots', 'fleet-boxes'] });
+      // A badge right under the tap wins over a nearer neighbor's body: the badge floats above its own bus.
+      const exact = m.queryRenderedFeatures(point, { layers: ['fleet-dots'] });
       let at: FleetVehicle | undefined, bestD = Infinity;
-      for (const feature of near) {
+      for (const feature of exact.length ? exact : near) {
         const vehicle = typeof feature.properties.key === 'string' ? drawn.current.find(v => v.key === feature.properties.key) : undefined;
         if (!vehicle) continue;
         const spot = m.project([vehicle.lon, vehicle.lat]);
@@ -347,8 +349,9 @@ export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; n
         </div>
         <div className="live-map-stage">
           <div ref={mapElement} className="route-map live-map-canvas" role="region" aria-label={s.title} />
-          {!picked && pick && fresh.length > 0 && <div className="live-map-follow">
-            <div><p className="live-map-picked" role="status">{s.gone(pick.kind, bundledMapLabel(pick.route))}</p></div>
+          {!picked && pick && <div className="live-map-follow">
+            {/* With no live vehicle at all the count line already says so; the bus is not singled out as "not reporting". */}
+            <div><p className="live-map-picked" role="status">{s.gone(pick.kind, bundledMapLabel(pick.route), fresh.length > 0)}</p></div>
             <button type="button" className="ghost" onClick={stopFollowing}>{s.stop}</button>
           </div>}
           {picked && packet && <div className="live-map-follow">
