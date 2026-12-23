@@ -1,6 +1,6 @@
 # Live map: every bus and train, moving (plan)
 
-Status: plan only. Nothing here is built. Owner's words (Dec 22, 2026, about 7 PM ET): "I want to see like the live
+Status: plan. The owner approved building it (D114 below); nothing here is built yet. Owner's words (Dec 22, 2026, about 7 PM ET): "I want to see like the live
 view of all the buses and trains, just like that app I showed you."
 
 ## What the rider gets
@@ -16,18 +16,27 @@ whole system at a glance and tap a dot to see what it is.
   `worker/rail-gtfsrt.ts`) and saves the raw answer to the private archive. Nothing reads them back out for riders.
 - No endpoint serves train positions. `/v1/rail` serves station boards only.
 
+## Owner's answer (D114, Dec 22, 2026, about 7:45 PM ET)
+
+"You can make the map. We can just do North Jersey or Bergen County, then like let the zoom out to North Jersey and
+then statewide, and let's just see all the cool moving shit all around." And: "With fluid movement, estimating between
+points in the absence of GPS."
+
 ## Steps, each a small PR
 
-1. **Check a real saved train-positions answer first.** Open one from the archive and list its fields (does every train
-   carry a position, a train number, a line, a time). The plan below changes if a field is missing. Not checked yet.
-2. **Worker: `/v1/trains`** (risky: live-feed change and Worker deploy; two outside reviews; owner's "deploy").
-   Keep the newest decoded train positions in memory beside the bus ones and serve
-   `{ v: 1, source, receivedAt, trains: [{ line, train, lat, lon, observedAt }] }`. Same limits as D111: only saved
-   positions, no extra NJ Transit request, nothing older than the live limit, nothing guessed, a size cap.
-3. **App: trains on the trip map**, drawn apart from buses (shape and color), with source and age in the count line.
-4. **Whole-system view.** Today's bus list covers Dale's routes only. Showing every bus in the state (about 1,000 at
-   rush hour by the Stats page) needs a wider bus list from the Worker and a map that stays fast with that many dots.
-   This is a new screen, so it waits for the owner's yes on a rough picture and on where it opens from.
+1. **Worker: `/v1/fleet`, every reporting bus in the state** (risky: live-feed change and Worker deploy; two outside
+   reviews; owner's "deploy"). The Stats tally already takes every statewide vehicle row on each 30-second poll and
+   keeps each vehicle's last place (`worker/stats-tally.ts`, `fixes`). Serve those:
+   `{ v: 1, source, receivedAt, vehicles: [{ key, kind, route, lat, lon, at }] }`. `key` is an opaque value that stays
+   the same for one vehicle through a service day so the app can glide it, and is never the vehicle number. `kind` is
+   `bus` or `lightrail` (the same rows carry Newark Light Rail, Hudson-Bergen and River Line). Only saved positions, no
+   extra NJ Transit request, nothing older than the live limit, a size cap, short cache so many riders cost one read.
+2. **App: Live map screen.** One MapLibre layer for all dots, colored by kind, route label when zoomed in. Opens on
+   Bergen County and North Jersey; zooming out shows the state. Between reports each dot glides from its last place
+   toward the new one and keeps its last measured speed and direction until the next report (D114), for at most the
+   live limit; then it is removed. A rough picture goes to the owner before the PR is ready.
+3. **Commuter trains.** Check a real saved `rail-getVehiclePositions` answer first and list its fields (the last answer
+   held 58 records; fields not opened yet). Then add them to `/v1/fleet` as `kind: train` the same way.
 
 ## Ways this can fail, and the answer
 
