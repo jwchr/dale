@@ -62,6 +62,19 @@ it('holds the newest measured place when speed exceeds 80 mph', () => {
   expect(fleetMotion(motion, fast.at + 10_000)).toEqual([fast]);
 });
 
+it('lets a train move at 100 mph but holds it past 130 mph', () => {
+  const v2 = (vehicles: unknown[], at: number) => ({ v: 2, receivedAt: at, sources: { train: { source: 'NJ Transit rail GTFS-RT', sourceAt: at } }, vehicles });
+  const start = { key: 'mock-t', kind: 'train', route: 'NEC', lat: 40.9, lon: -74.07, at: AT };
+  for (const [step, moves] of [[0.008, true], [0.013, false]] as const) {
+    const next = { ...start, lat: start.lat + step, at: AT + 20_000 };
+    const motion = startFleetMotion(v2([start], AT), v2([next], next.at), next.at, undefined, [start as never]);
+    expect(fleetMotion(motion, next.at + 10_000)[0]!.lat > next.lat).toBe(moves);
+  }
+  // The same 100 mph step is still a bad report for a bus.
+  const bus = { ...SECOND, lat: FIRST.lat + 0.008, lon: FIRST.lon };
+  expect(fleetMotion(startFleetMotion(previous, packet([bus]), bus.at, undefined, [FIRST]), bus.at + 10_000)).toEqual([bus]);
+});
+
 it('holds the newest measured place when fixes are more than three minutes apart', () => {
   const late = { ...SECOND, at: AT + 180_001 };
   const motion = startFleetMotion(previous, packet([late]), late.at);

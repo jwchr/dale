@@ -1,7 +1,11 @@
+import { railLineByCode } from './railLines';
+
 export const FLEET_PATH = '/v1/fleet';
+export const FLEET2_PATH = '/v2/fleet';
 export const FLEET_MAX = 3_000;
 /** The feed these positions come from (BUSDV2 getVehicleLocations), not the GTFS-RT trip feed. */
 export const FLEET_SOURCE = 'NJ Transit BUSDV2';
+export const FLEET_TRAIN_SOURCE = 'NJ Transit rail GTFS-RT';
 /** No position older than this may reach a rider (D115). */
 export const FLEET_LIMIT_MS = 120_000;
 /** How long a browser or shared cache may keep one answer. */
@@ -27,6 +31,19 @@ export interface FleetPacket {
   vehicles: FleetVehicle[];
 }
 
+export type FleetKind = FleetVehicle['kind'] | 'train';
+export type FleetVehicle2 = Omit<FleetVehicle, 'kind' | 'at'> & {
+  kind: FleetKind;
+  /** Receipt time for bus and light rail, train's own report time for commuter rail. */
+  at: number;
+};
+export interface FleetPacket2 {
+  v: 2;
+  receivedAt: number;
+  sources: Partial<Record<FleetKind, { source: string; sourceAt: number }>>;
+  vehicles: FleetVehicle2[];
+}
+
 const text = (v: unknown, max: number): v is string => typeof v === 'string' && !!v && v.length <= max && v === v.trim();
 export const isFleetRoute = (v: unknown): v is string => text(v, 12);
 const inRange = (v: unknown, min: number, max: number): v is number => typeof v === 'number' && v >= min && v <= max;
@@ -50,4 +67,46 @@ export function readFleet(value: unknown): FleetPacket | undefined {
     vehicles.push({ key, kind, route, lat, lon, at });
   }
   return { v: 1, source: p.source, receivedAt: p.receivedAt, sourceAt: p.sourceAt, vehicles };
+}
+
+const isFleetKind = (kind: unknown): kind is FleetKind => kind === 'bus' || kind === 'lightrail' || kind === 'train';
+
+/** Validate the whole packet before using it, and keep only the public fields. */
+export function readFleet2(value: unknown): FleetPacket2 | undefined {
+  if (!value || typeof value !== 'object') return;
+  const p = value as Record<string, unknown>;
+  if (p.v !== 2 || !instant(p.receivedAt) || !p.sources || typeof p.sources !== 'object' || Array.isArray(p.sources)
+    || !Array.isArray(p.vehicles) || p.vehicles.length > FLEET_MAX) return;
+  const sources: FleetPacket2['sources'] = {};
+  for (const [kind, raw] of Object.entries(p.sources)) {
+    if (!isFleetKind(kind) || !raw || typeof raw !== 'object' || Array.isArray(raw)) return;
+    const { source, sourceAt } = raw as Record<string, unknown>;
+    if (!text(source, 120) || !instant(sourceAt) || sourceAt > p.receivedAt) return;
+    sources[kind] = { source, sourceAt };
+  }
+  const vehicles: FleetVehicle2[] = [], keys = new Set<string>();
+  for (const raw of p.vehicles) {
+    if (!raw || typeof raw !== 'object') return;
+    const { key, kind, route, lat, lon, at } = raw as Record<string, unknown>;
+    if (!text(key, 120) || keys.has(key) || !isFleetKind(kind) || !isFleetRoute(route)
+      || (kind === 'train' && !railLineByCode(route)) || !inRange(lat, -90, 90) || !inRange(lon, -180, 180) || !instant(at)) return;
+    const source = sources[kind];
+    if (!source || at > source.sourceAt || p.receivedAt - at > FLEET_MAX_AGE_MS) return;
+    keys.add(key);
+    vehicles.push({ key, kind, route, lat, lon, at });
+  }
+  return { v: 2, receivedAt: p.receivedAt, sources, vehicles };
+}
+
+/** The original bus and light rail positions came from the same answer. */
+export function fleetFromV1({ receivedAt, source, sourceAt, vehicles }: FleetPacket): FleetPacket2 {
+  const shared = { source, sourceAt };
+  return { v: 2, receivedAt, sources: { bus: shared, lightrail: shared }, vehicles };
+}
+
+export function readAnyFleet(value: unknown): FleetPacket2 | undefined {
+  const packet = readFleet2(value);
+  if (packet) return packet;
+  const legacy = readFleet(value);
+  if (legacy) return fleetFromV1(legacy);
 }

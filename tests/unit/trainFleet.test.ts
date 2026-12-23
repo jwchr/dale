@@ -1,0 +1,57 @@
+import type bindings from 'gtfs-realtime-bindings';
+import { expect, it } from 'vitest';
+import { MAX_TRAINS, readSavedTrains, readTrainPositions } from '../../worker/train-fleet';
+import { binaryFeed } from '../helpers/liveBus';
+import { STATS_NOW } from '../helpers/stats';
+
+type Report = bindings.transit_realtime.IVehiclePosition;
+const stamp = STATS_NOW / 1000;
+const position = { latitude: 0.25, longitude: 0.5 };
+const row = (id: string, patch?: Report): bindings.transit_realtime.IFeedEntity => ({
+  id, vehicle: { vehicle: { id }, trip: { routeId: '10' }, timestamp: stamp - 10, position, ...patch },
+});
+
+it('decodes only identifiable commuter trains and keeps the newest fix for an ID', () => {
+  const rows = [
+    row('synthetic-old', { vehicle: { id: 'synthetic-nec' }, timestamp: stamp - 20 }),
+    row('synthetic-new', { vehicle: { id: 'synthetic-nec' } }),
+    row('synthetic-older', { vehicle: { id: 'synthetic-nec' }, timestamp: stamp - 30 }),
+    row('synthetic-fallback', { vehicle: null, trip: { routeId: '14' } }),
+    row('', { vehicle: null }),
+    row('synthetic-no-route', { trip: {} }),
+    ...['4', '13', '17', '999'].map(routeId => row(`synthetic-${routeId}`, { trip: { routeId } })),
+    row('synthetic-no-position', { position: null }),
+    row('synthetic-invalid-lat', { position: { ...position, latitude: 91 } }),
+    row('synthetic-invalid-lon', { position: { ...position, longitude: -181 } }),
+    row('synthetic-nan', { position: { ...position, latitude: NaN } }),
+    row('synthetic-no-time', { timestamp: null }),
+    row('synthetic-future', { timestamp: stamp + 1 }),
+    { ...row('synthetic-deleted'), isDeleted: true },
+  ];
+  expect(readTrainPositions(binaryFeed(rows, { timestamp: stamp }), STATS_NOW)).toEqual([
+    { id: 'synthetic-nec', route: 'NEC', lat: 0.25, lon: 0.5, at: STATS_NOW - 10_000 },
+    { id: 'synthetic-fallback', route: 'PASC', lat: 0.25, lon: 0.5, at: STATS_NOW - 10_000 },
+  ]);
+});
+
+it('distinguishes a good empty answer from undecodable bytes', () => {
+  expect(readTrainPositions(binaryFeed([]), STATS_NOW)).toEqual([]);
+  expect(readTrainPositions(Uint8Array.of(0xff), STATS_NOW)).toBeUndefined();
+});
+
+it('keeps only the newest reports when an answer is far larger than the real train count', () => {
+  const rows = Array.from({ length: MAX_TRAINS + 50 }, (_, i) => row(`synthetic-${i}`, { timestamp: stamp - 10 - i }));
+  const fixes = readTrainPositions(binaryFeed(rows), STATS_NOW)!;
+  expect(fixes).toHaveLength(MAX_TRAINS);
+  expect(Math.min(...fixes.map(fix => fix.at))).toBe((stamp - 10 - (MAX_TRAINS - 1)) * 1000);
+  expect(readSavedTrains({ sourceAt: STATS_NOW, fixes })?.fixes).toHaveLength(MAX_TRAINS);
+  expect(readSavedTrains({ sourceAt: STATS_NOW, fixes: [...fixes, fixes[0]] })).toBeUndefined();
+});
+
+it('drops a train whose id is too long to be real, when decoded and when read back', () => {
+  const long = 'x'.repeat(121);
+  expect(readTrainPositions(binaryFeed([row(long), row('synthetic-ok')]), STATS_NOW)!.map(fix => fix.id)).toEqual(['synthetic-ok']);
+  const fix = { id: long, route: 'NEC', lat: 0.25, lon: 0.5, at: STATS_NOW - 1000 };
+  expect(readSavedTrains({ sourceAt: STATS_NOW, fixes: [fix] })).toBeUndefined();
+  expect(readSavedTrains({ sourceAt: STATS_NOW, fixes: [{ ...fix, id: 'x'.repeat(120) }] })?.fixes).toHaveLength(1);
+});

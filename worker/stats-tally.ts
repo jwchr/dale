@@ -1,10 +1,12 @@
 import { createHmac } from 'node:crypto';
 import { distanceM } from '../src/domain/direction';
-import { FLEET_MAX, FLEET_MAX_AGE_MS, FLEET_SOURCE, isFleetRoute, type FleetPacket, type FleetVehicle } from '../src/domain/fleet';
+import { FLEET_MAX, FLEET_MAX_AGE_MS, FLEET_SOURCE, FLEET_TRAIN_SOURCE, fleetFromV1, isFleetRoute,
+  type FleetPacket, type FleetPacket2, type FleetVehicle } from '../src/domain/fleet';
 import { addDays } from '../src/domain/time';
 import { STATS_GAP_MS, STATS_MAX_GAPS, STATS_REGIONS, STATS_ROUTES, isStatsDate, parseStats, statsClock, statsDate, statsDayStart, type LineStats, type StatsGap, type StatsRegion, type StatsRoute, type StatsSnapshot } from '../src/domain/stats';
 import { isRailLocation, isVehicleLocationRow, locationFix, locationRoute, locationVehicleId, vehicleLocationRows } from './busdv-archive';
 import { compileCountyShapes, type CountyShapes } from './county-shapes';
+import type { TrainFleet } from './train-fleet';
 
 const NORTH = new Set(['bergen', 'essex', 'hudson', 'morris', 'passaic', 'sussex', 'union', 'warren']);
 const MIN_FIX_GAP = 10_000, MAX_FIX_GAP = 180_000, MAX_MPH = 70;
@@ -59,6 +61,7 @@ type StatsTally = {
   snapshot(now: number): StatsSnapshot;
   /** Undefined before any answer; null while the saved answer is ahead of the clock (retry later). */
   fleet(now: number): FleetPacket | undefined | null;
+  fleet2(now: number, trains?: TrainFleet): FleetPacket2 | undefined | null;
   addVehicleAnswer(bytes: Uint8Array, at: number): boolean;
   addVehicleRows(rows: unknown[] | undefined, at: number): boolean;
   serviceDay(): string;
@@ -115,6 +118,28 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
       vehicles.sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
     }
     return { v: 1, source: FLEET_SOURCE, receivedAt: now, sourceAt, vehicles: vehicles.slice(0, FLEET_MAX) };
+  }
+
+  function fleet2(now: number, trains?: TrainFleet): FleetPacket2 | undefined | null {
+    const buses = fleet(now);
+    if (buses === null) return null;
+    const packet: FleetPacket2 = buses ? fleetFromV1(buses) : { v: 2, receivedAt: now, sources: {}, vehicles: [] };
+    if (!trains || trains.sourceAt > now || now - trains.sourceAt > FLEET_MAX_AGE_MS) return buses && packet;
+
+    packet.sources.train = { source: FLEET_TRAIN_SOURCE, sourceAt: trains.sourceAt };
+    // Trains can report before the first bus answer ever arrives; the seed is saved once a bus answer makes the tally restorable.
+    fleetSeed ??= crypto.randomUUID();
+    const keyDay = statsClock(trains.sourceAt).day;
+    const keys = new Set(packet.vehicles.map(vehicle => vehicle.key));
+    for (const { id, route, lat, lon, at } of trains.fixes) {
+      if (packet.vehicles.length >= FLEET_MAX) break;
+      if (at > trains.sourceAt || now - at > FLEET_MAX_AGE_MS) continue;
+      const key = fleetKey(fleetSeed, keyDay, `train:${id}`);
+      if (keys.has(key)) continue;
+      keys.add(key);
+      packet.vehicles.push({ key, kind: 'train', route, lat: round5(lat), lon: round5(lon), at });
+    }
+    return packet;
   }
 
   const newTime = (at: number) => Number.isSafeInteger(at) && at >= 0 && at <= 8.64e15 && (sourceAt === null || at > sourceAt);
@@ -256,7 +281,7 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
   }
 
   return { serviceDay: () => day,
-    addVehicleRows, addVehicleAnswer: (bytes, at) => addVehicleRows(vehicleLocationRows(bytes), at), snapshot, fleet, serialize, restore, finishedDays: () => structuredClone(pending),
+    addVehicleRows, addVehicleAnswer: (bytes, at) => addVehicleRows(vehicleLocationRows(bytes), at), snapshot, fleet, fleet2, serialize, restore, finishedDays: () => structuredClone(pending),
     fork: () => createTally(now, countyAt, structuredClone({
       day, bucket, since, sourceAt, milesRestartAt, restartPending, regions, lines, pending, gaps, fixes, railFixes, fleetSeed,
     })),
