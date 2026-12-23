@@ -1,4 +1,6 @@
+import { createHmac } from 'node:crypto';
 import { distanceM } from '../src/domain/direction';
+import { FLEET_MAX, FLEET_MAX_AGE_MS, FLEET_SOURCE, isFleetRoute, type FleetPacket, type FleetVehicle } from '../src/domain/fleet';
 import { addDays } from '../src/domain/time';
 import { STATS_GAP_MS, STATS_MAX_GAPS, STATS_REGIONS, STATS_ROUTES, isStatsDate, parseStats, statsClock, statsDate, statsDayStart, type LineStats, type StatsGap, type StatsRegion, type StatsRoute, type StatsSnapshot } from '../src/domain/stats';
 import { isRailLocation, isVehicleLocationRow, locationFix, locationRoute, locationVehicleId, vehicleLocationRows } from './busdv-archive';
@@ -12,7 +14,7 @@ const STATS_MISSED_DAYS_MAX = 31;
 export const STATS_CLOCK_SKEW_MS = 60 * 60_000;
 const byKey = <K extends string, V>(keys: readonly K[], make: (key: K) => V) =>
   Object.fromEntries(keys.map(key => [key, make(key)])) as Record<K, V>;
-type Fix = NonNullable<ReturnType<typeof locationFix>> & { at: number };
+type Fix = NonNullable<ReturnType<typeof locationFix>> & { at: number; route?: string };
 type FinishedRegion = { peak: number; peakAt: number | null; miles: number; distinct: number };
 /** `partial` means some of the day had no bus GPS answer, so its totals are lower bounds. */
 export type StatsDay = { date: string; partial: boolean; milesPartial: boolean; regions: Record<StatsRegion, FinishedRegion | null> };
@@ -38,14 +40,25 @@ const isRoute = (value: string): value is StatsRoute => STATS_ROUTES.some(route 
 const ids = (value: unknown): value is string[] => Array.isArray(value) && value.every(id => typeof id === 'string');
 const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 const newLines = () => byKey<StatsRoute, LineStats>(STATS_ROUTES, () => ({ now: 0, firstSeenAt: null, lastSeenAt: null }));
+const round5 = (value: number) => Math.round(value * 1e5) / 1e5;
+
+function fleetKey(seed: string, day: string, id: string) {
+  // The random seed stays in the private checkpoint. Letters keep numeric vehicle IDs out of keys.
+  const key = createHmac('sha256', seed).update(`${day}:${id}`).digest('hex').slice(0, 24)
+    .replace(/\d/g, digit => 'ghijklmnop'[Number(digit)]!);
+  return key.includes(id) ? key.toUpperCase() : key;
+}
 
 type TallyState = {
   day: string; bucket: number; since: string | null; sourceAt: number | null; milesRestartAt: number | null;
   restartPending: boolean; regions: Record<StatsRegion, ReturnType<typeof newRegion> | null>;
   lines: ReturnType<typeof newLines>; pending: StatsDay[]; gaps: StatsGap[]; fixes: Map<string, Fix>;
+  railFixes: Map<string, Fix>; fleetSeed?: string;
 };
 type StatsTally = {
   snapshot(now: number): StatsSnapshot;
+  /** Undefined before any answer; null while the saved answer is ahead of the clock (retry later). */
+  fleet(now: number): FleetPacket | undefined | null;
   addVehicleAnswer(bytes: Uint8Array, at: number): boolean;
   addVehicleRows(rows: unknown[] | undefined, at: number): boolean;
   serviceDay(): string;
@@ -66,11 +79,10 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
   const newRegions = () => byKey(STATS_REGIONS, key => enabled(key) ? newRegion() : null);
   const state: TallyState = initial ?? {
     ...statsClock(now), since: null, sourceAt: null, milesRestartAt: null, restartPending: false,
-    regions: newRegions(), lines: newLines(), pending: [], gaps: [], fixes: new Map(),
+    regions: newRegions(), lines: newLines(), pending: [], gaps: [], fixes: new Map(), railFixes: new Map(),
   };
-  let { day, bucket, since, sourceAt, milesRestartAt, restartPending, regions, lines, pending, gaps } = state;
-  // Positions are ephemeral. A restart intentionally breaks the mileage segment.
-  const { fixes } = state;
+  let { day, bucket, since, sourceAt, milesRestartAt, restartPending, regions, lines, pending, gaps, fleetSeed } = state;
+  const { fixes, railFixes } = state;
 
   function snapshot(now: number): StatsSnapshot {
     return { statsVersion: 1, generatedAt: now, sourceAt, serviceDay: day, since, milesRestartAt, gaps: gaps.map(gap => ({ ...gap })),
@@ -83,11 +95,34 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
       lines: byKey(STATS_ROUTES, key => ({ ...lines[key] })) };
   }
 
+  function fleet(now: number): FleetPacket | undefined | null {
+    if (sourceAt === null) return;
+    if (sourceAt > now) return null;
+    const vehicles: FleetVehicle[] = [];
+    if (fleetSeed && now - sourceAt <= FLEET_MAX_AGE_MS) {
+      // Keys follow the saved answer's day, so one answer is never served under two days' keys.
+      const keyDay = statsClock(sourceAt).day;
+      const newest = new Map(fixes);
+      for (const [id, fix] of railFixes) {
+        if (fix.at > (newest.get(id)?.at ?? -1)) newest.set(id, fix);
+      }
+      for (const [id, fix] of newest) {
+        // A position last seen on the day before the answer's day keeps yesterday's key out of today's list.
+        if (!fix.route || now - fix.at > FLEET_MAX_AGE_MS || statsClock(fix.at).day !== keyDay) continue;
+        vehicles.push({ key: fleetKey(fleetSeed, keyDay, id), kind: fix === railFixes.get(id) ? 'lightrail' : 'bus',
+          route: fix.route, lat: round5(fix.lat), lon: round5(fix.lon), at: fix.at });
+      }
+      vehicles.sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
+    }
+    return { v: 1, source: FLEET_SOURCE, receivedAt: now, sourceAt, vehicles: vehicles.slice(0, FLEET_MAX) };
+  }
+
   const newTime = (at: number) => Number.isSafeInteger(at) && at >= 0 && at <= 8.64e15 && (sourceAt === null || at > sourceAt);
 
   function addVehicleRows(rows: unknown[] | undefined, at: number) {
     if (!newTime(at)) return false;
     if (!rows || (rows.length > 0 && !rows.some(isVehicleLocationRow))) return false;
+    fleetSeed ??= crypto.randomUUID();
     const time = statsClock(at);
     const missing = sourceAt !== null && at - sourceAt > STATS_GAP_MS;
     if (time.day !== day || sourceAt === null) {
@@ -125,10 +160,16 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
     for (const row of rows) {
       if (!isVehicleLocationRow(row)) continue;
       const id = locationVehicleId(row), route = locationRoute(row), fix = locationFix(row);
-      if (!id || !fix || seen.has(id) || isRailLocation(route, id)) continue;
+      if (!id || !fix) continue;
+      const place = { ...fix, at, route: isFleetRoute(route) ? route : undefined };
+      if (isRailLocation(route, id)) {
+        if (railFixes.get(id)?.at !== at) railFixes.set(id, place);
+        continue;
+      }
+      if (seen.has(id)) continue;
       seen.add(id);
       const previous = fixes.get(id);
-      fixes.set(id, { ...fix, at });
+      fixes.set(id, place);
       const gap = previous ? at - previous.at : 0;
       const miles = previous && gap >= MIN_FIX_GAP && gap <= MAX_FIX_GAP ? distanceM(previous, fix) / 1609.344 : 0;
       const accepted = miles * 3600_000 < MAX_MPH * gap ? miles : 0;
@@ -145,6 +186,7 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
       }
     }
     for (const [id, fix] of fixes) if (at - fix.at > MAX_FIX_GAP) fixes.delete(id);
+    for (const [id, fix] of railFixes) if (at - fix.at > FLEET_MAX_AGE_MS) railFixes.delete(id);
     for (const r of Object.values(regions)) {
       if (!r) continue;
       r.hourly[bucket] = r.hourIds.size;
@@ -154,9 +196,10 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
   }
 
   function serialize() {
-    // Each bus's last place is saved too: Cloudflare drops an idle object from memory after about 10 seconds, so
-    // every wake restores from here, and miles need the place from the answer before (a top-level `fixes` list in this private checkpoint, never inside `public`).
-    return JSON.stringify({ public: snapshot(sourceAt ?? now), pending, fixes: [...fixes].map(([id, f]) => [id, f.lat, f.lon, f.at]),
+    // Coordinates, route metadata and the key seed stay outside the public Stats snapshot.
+    const places = (map: Map<string, Fix>) => [...map].map(([id, f]) => [id, f.lat, f.lon, f.at, ...(f.route ? [f.route] : [])]);
+    return JSON.stringify({ public: snapshot(sourceAt ?? now), pending, fixes: places(fixes), fleetSeed,
+      railFixes: railFixes.size ? places(railFixes) : undefined,
       private: byKey(STATS_REGIONS, key => {
         const r = regions[key];
         return r && { miles: r.miles, hourIds: [...r.hourIds], dayIds: [...r.dayIds] };
@@ -190,15 +233,22 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
         });
         days.push({ date: row.date, partial: row.partial, milesPartial: row.milesPartial ?? false, regions: totals });
       }
-      regions = restored; lines = data.lines; pending = days; gaps = data.gaps; fixes.clear();
+      regions = restored; lines = data.lines; pending = days; gaps = data.gaps;
       // A checkpoint from before places were saved has none, so its first answer still marks a miles restart.
       const places: unknown = saved.fixes;
-      if (Array.isArray(places)) for (const row of places) {
-        if (!Array.isArray(row)) continue;
-        const [id, lat, lon, seen] = row;
-        if (typeof id === 'string' && id && Number.isFinite(lat) && Math.abs(lat) <= 90 && Number.isFinite(lon) && Math.abs(lon) <= 180
-          && Number.isSafeInteger(seen) && seen <= data.sourceAt) fixes.set(id, { lat, lon, at: seen });
-      }
+      const restorePlaces = (map: Map<string, Fix>, rows: unknown) => {
+        map.clear();
+        if (!Array.isArray(rows)) return;
+        for (const row of rows) {
+          if (!Array.isArray(row)) continue;
+          const [id, lat, lon, seen, route] = row;
+          if (typeof id === 'string' && id && Number.isFinite(lat) && Math.abs(lat) <= 90 && Number.isFinite(lon) && Math.abs(lon) <= 180
+            && Number.isSafeInteger(seen) && seen <= data.sourceAt) map.set(id, { lat, lon, at: seen, route: isFleetRoute(route) ? route : undefined });
+        }
+      };
+      restorePlaces(fixes, places);
+      restorePlaces(railFixes, saved.railFixes);
+      fleetSeed = typeof saved.fleetSeed === 'string' && /^[0-9a-f-]{36}$/.test(saved.fleetSeed) ? saved.fleetSeed : undefined;
       day = data.serviceDay; bucket = statsClock(data.sourceAt).bucket; sourceAt = data.sourceAt; since = data.since;
       milesRestartAt = data.milesRestartAt; restartPending = !Array.isArray(places);
       return true;
@@ -206,9 +256,9 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
   }
 
   return { serviceDay: () => day,
-    addVehicleRows, addVehicleAnswer: (bytes, at) => addVehicleRows(vehicleLocationRows(bytes), at), snapshot, serialize, restore, finishedDays: () => structuredClone(pending),
+    addVehicleRows, addVehicleAnswer: (bytes, at) => addVehicleRows(vehicleLocationRows(bytes), at), snapshot, fleet, serialize, restore, finishedDays: () => structuredClone(pending),
     fork: () => createTally(now, countyAt, structuredClone({
-      day, bucket, since, sourceAt, milesRestartAt, restartPending, regions, lines, pending, gaps, fixes,
+      day, bucket, since, sourceAt, milesRestartAt, restartPending, regions, lines, pending, gaps, fixes, railFixes, fleetSeed,
     })),
     markFinishedThrough: (date: string) => { pending = pending.filter(row => row.date > date); } };
 }

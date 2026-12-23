@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it, vi } from 'vitest';
 import { parseStats, YESTERDAY_ROUTES } from '../../src/domain/stats';
+import { FLEET_CACHE_S, FLEET_SOURCE, FLEET_MAX_AGE_MS, FLEET_PATH, readFleet } from '../../src/domain/fleet';
 import { createFeedClass, createRouter } from '../../worker/service';
 import { DATABASE_HEADROOM_BYTES } from '../../worker/arrival-confidence';
 import { StatsStore } from '../../worker/stats-store';
@@ -19,7 +20,7 @@ function harness(start = STATS_NOW) {
   const db = new DatabaseSync(':memory:'); databases.push(db);
   const values = new Map<string, unknown>(), objects = new Map<string, ArrayBuffer>(), upstream: string[] = [];
   let alarm: number | null = null, now = start, failStatsPut = false, failStatsGet = false, failGhostRead = false, failTroubleRead = false;
-  let count = 1, lon = 0.1;
+  let count = 1, lon = 0.1, railInBus = false;
   let onStatsPut: (() => Promise<void>) | undefined;
   const dayInserts: string[] = [];
   const put = vi.fn(async (key: string, data: unknown) => {
@@ -50,7 +51,8 @@ function harness(start = STATS_NOW) {
       if (key === 'stats-v1' && failStatsGet) throw new Error('fixture checkpoint read refused');
       return structuredClone(values.get(key)) as T | undefined;
     }, put,
-    getAlarm: async () => alarm, setAlarm: async (at: number) => { alarm = at; }, deleteAlarm: async () => { alarm = null; },
+    getAlarm: async () => alarm, setAlarm: vi.fn(async (at: number) => { alarm = at; }),
+    deleteAlarm: vi.fn(async () => { alarm = null; }),
   };
   const bucket = { get, put: async (key: string, bytes: ArrayBuffer) => { if (!objects.has(key)) objects.set(key, bytes.slice(0)); } };
   const fetch: typeof globalThis.fetch = async (url, init) => {
@@ -59,8 +61,10 @@ function harness(start = STATS_NOW) {
     if (method === 'authenticateUser') return Response.json({ Authenticated: 'True', UserToken: 'synthetic-token' });
     if (method === 'getVehicleLocations') {
       if (!(init?.body instanceof FormData)) throw new Error('expected a BUS form');
-      const length = init.body.get('mode') === 'BUS' ? count : 10;
-      return Response.json(Array.from({ length }, (_, n) => bus(String(98132300 + n), lon)));
+      const isBus = init.body.get('mode') === 'BUS';
+      const rows = Array.from({ length: isBus ? count : 10 }, (_, n) => bus(String(98132300 + n), lon));
+      if (isBus && railInBus) rows.push(bus('fixture-rail-17', lon, 0, 'HBLR'));
+      return Response.json(rows);
     }
     if (method === 'getVehiclePositions' || method === 'getTripUpdates') {
       return new Response(new Uint8Array(binaryFeed([], { timestamp: now / 1000 })).buffer);
@@ -79,7 +83,8 @@ function harness(start = STATS_NOW) {
     FEED: { idFromName: () => 'one', get: () => actor },
   };
   let actor = new Feed(ctx, env);
-  const request = (path = '/v1/stats') => router.fetch(new Request(`https://worker.invalid${path}`, { headers: { origin: 'https://jwchr.github.io' } }), env);
+  const request = (path = '/v1/stats', method = 'GET') => router.fetch(new Request(`https://worker.invalid${path}`,
+    { method, headers: { origin: 'https://jwchr.github.io' } }), env);
   const json = async () => {
     const response = await request();
     expect(response.status).toBe(200);
@@ -90,6 +95,7 @@ function harness(start = STATS_NOW) {
     checkpoint: async () => JSON.parse((await storage.get<{ tally: string }>('stats-v1'))!.tally),
     time: (at: number) => { now = at; }, count: (n: number) => { count = n; },
     fix: (longitude: number) => { lon = longitude; },
+    includeRailInBus: () => { railInBus = true; },
     alarm: async () => { await actor.alarm(); }, restart: (paused = false) => {
       actor = new Feed(ctx, { ...env, HISTORY_COLLECTION: paused ? 'disabled' : 'enabled' });
     },
@@ -98,6 +104,61 @@ function harness(start = STATS_NOW) {
     beforeStatsPut: (fn: () => Promise<void>) => { onStatsPut = fn; },
   };
 }
+
+it('serves fleet from the checkpoint on a cold wake without any NJ Transit request', async () => {
+  const h = harness();
+  h.includeRailInBus();
+  expect((await h.request(FLEET_PATH)).status).toBe(404);
+  expect(h.upstream).toEqual([]);
+
+  await h.alarm();
+  const calls = [...h.upstream];
+  h.restart();
+  const response = await h.request(FLEET_PATH);
+  expect(response.status).toBe(200);
+  // A copy a cache keeps to its last second must still be inside the two-minute limit (D115).
+  const maxAge = Number(/^public, max-age=(\d+), must-revalidate$/.exec(response.headers.get('cache-control') ?? '')?.[1]);
+  expect(maxAge).toBe(FLEET_CACHE_S);
+  expect(FLEET_MAX_AGE_MS + maxAge * 1000).toBeLessThanOrEqual(120_000);
+  expect(response.headers.get('access-control-allow-origin')).toBe('https://jwchr.github.io');
+  const json = await response.json(), fleet = readFleet(json);
+  expect(fleet).toEqual(json);
+  expect(fleet).toMatchObject({ source: FLEET_SOURCE, sourceAt: STATS_NOW, receivedAt: STATS_NOW });
+  expect(fleet?.vehicles.map(v => [v.route, v.kind]).sort()).toEqual([['165', 'bus'], ['HBLR', 'lightrail']]);
+  expect(JSON.stringify(json)).not.toMatch(/98132300|fixture-rail-17/);
+  expect((await h.request(FLEET_PATH, 'POST')).status).toBe(405);
+  expect((await h.request(FLEET_PATH, 'OPTIONS')).status).toBe(204);
+  expect((await h.request(`${FLEET_PATH}?route=165`)).status).toBe(400);
+  expect((await h.request(`${FLEET_PATH}?`)).status).toBe(400);
+
+  h.time(STATS_NOW + FLEET_MAX_AGE_MS + 1);
+  expect(await (await h.request(FLEET_PATH)).json()).toMatchObject({ sourceAt: STATS_NOW, vehicles: [] });
+  expect(h.upstream).toEqual(calls);
+});
+
+it('answers 404 for fleet with Stats disabled and 503 with retry instructions for unreadable storage', async () => {
+  const h = harness();
+  await h.alarm();
+  const calls = [...h.upstream];
+  h.restart(true);
+  const off = await h.request(FLEET_PATH);
+  expect(off.status).toBe(404);
+  expect(off.headers.get('cache-control')).toBe('no-store');
+  h.restart();
+  h.failGet();
+  const unavailable = await h.request(FLEET_PATH);
+  expect(unavailable.status).toBe(503);
+  expect(unavailable.headers.get('retry-after')).toBe('60');
+  expect(unavailable.headers.get('cache-control')).toBe('no-store');
+  h.failGet(false);
+  expect((await h.request(FLEET_PATH)).status).toBe(200);
+  // A damaged saved copy never replaces the list already in memory; after a restart there is no list until a fresh answer.
+  await h.storage.put('stats-v1', { at: STATS_NOW, tally: 'malformed' });
+  expect((await h.request(FLEET_PATH)).status).toBe(200);
+  h.restart();
+  expect((await h.request(FLEET_PATH)).status).toBe(404);
+  expect(h.upstream).toEqual(calls);
+});
 
 function seedHistory(h: ReturnType<typeof harness>, coverage: DayReport['coverage']['status'] = 'complete') {
   const report: DayReport = {
