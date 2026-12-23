@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it, vi } from 'vitest';
 import { parseStats, YESTERDAY_ROUTES } from '../../src/domain/stats';
-import { FLEET_SOURCE, FLEET_MAX_AGE_MS, FLEET_PATH, readFleet } from '../../src/domain/fleet';
+import { FLEET_CACHE_S, FLEET_SOURCE, FLEET_MAX_AGE_MS, FLEET_PATH, readFleet } from '../../src/domain/fleet';
 import { createFeedClass, createRouter } from '../../worker/service';
 import { DATABASE_HEADROOM_BYTES } from '../../worker/arrival-confidence';
 import { StatsStore } from '../../worker/stats-store';
@@ -116,7 +116,10 @@ it('serves fleet from the checkpoint on a cold wake without any NJ Transit reque
   h.restart();
   const response = await h.request(FLEET_PATH);
   expect(response.status).toBe(200);
-  expect(response.headers.get('cache-control')).toBe('public, max-age=10');
+  // A copy a cache keeps to its last second must still be inside the two-minute limit (D115).
+  const maxAge = Number(/^public, max-age=(\d+)$/.exec(response.headers.get('cache-control') ?? '')?.[1]);
+  expect(maxAge).toBe(FLEET_CACHE_S);
+  expect(FLEET_MAX_AGE_MS + maxAge * 1000).toBeLessThanOrEqual(120_000);
   expect(response.headers.get('access-control-allow-origin')).toBe('https://jwchr.github.io');
   const json = await response.json(), fleet = readFleet(json);
   expect(fleet).toEqual(json);
