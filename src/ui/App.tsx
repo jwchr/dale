@@ -1807,9 +1807,7 @@ function DepartureDetail({ ctx, dep, leg, pastReports, busSession, lockedLive, a
         <div className="row-between">
           <div><span className="muted">{t.departs}</span><div className="big-time"><TimeText ctx={ctx} at={dep.departs} estimated={dep.estimated} /></div></div>
           {alightIndex > dep.stopIndex && (
-            <div className="right">{scheduledArrival
-              ? <><span className="muted">{t.arrivesLabel}</span><div className="big-time"><TimeText ctx={ctx} at={scheduledArrival.at} estimated={scheduledArrival.estimated} /></div></>
-              : <span className="muted">{t.arrival.scheduleUnknown}</span>}</div>
+            scheduledArrival && <div className="right"><span className="muted">{t.arrivesLabel}</span><div className="big-time"><TimeText ctx={ctx} at={scheduledArrival.at} estimated={scheduledArrival.estimated} /></div></div>
           )}
         </div>
         {(dep.estimated || (alightIndex > dep.stopIndex && times[alightIndex]?.estimated)) && <p className="muted small">{t.estimatedNote}</p>}
