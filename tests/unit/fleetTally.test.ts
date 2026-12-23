@@ -1,0 +1,110 @@
+import { expect, it } from 'vitest';
+import { FLEET_MAX, FLEET_MAX_AGE_MS, readFleet } from '../../src/domain/fleet';
+import { STATS_ROUTES } from '../../src/domain/stats';
+import { LIVE_SOURCE } from '../../src/domain/liveBus';
+import { createStatsTally } from '../../worker/stats-tally';
+import type { CountyShapes } from '../../worker/county-shapes';
+import { bus, giveAnswer } from '../helpers/stats';
+
+const start = Date.parse('2026-12-07T03:00:00-05:00');
+const counties: CountyShapes = [{ name: 'Bergen', rings: [[[0, 0], [1, 0], [1, 1], [0, 1]]] }];
+const busId = '61037', railId = 'synth-rail-91';
+const rows = (lon: number) => [bus(busId, lon, 0.234567, ' 165 '), bus(railId, lon, 0.234567, ' HBLR ')];
+
+it('lists reporting buses and light rail without changing any public Stats fields or mileage', () => {
+  const tally = createStatsTally({ now: start, counties }), end = start + 60_000;
+  tally.addVehicleAnswer(giveAnswer(rows(0.123456)), start);
+  const moved = rows(0.133456);
+  tally.addVehicleAnswer(giveAnswer([...moved, ...moved]), end);
+  const fleet = tally.fleet(end)!;
+  expect(fleet).toMatchObject({ v: 1, source: LIVE_SOURCE, sourceAt: end, receivedAt: end });
+  expect(fleet.vehicles).toHaveLength(2);
+  expect(fleet.vehicles).toEqual(expect.arrayContaining([
+    { key: expect.any(String), route: '165', kind: 'bus', lat: 0.23457, lon: 0.13346, at: end },
+    { key: expect.any(String), route: 'HBLR', kind: 'lightrail', lat: 0.23457, lon: 0.13346, at: end },
+  ]));
+  expect(fleet.vehicles.map(v => v.key)).toEqual(fleet.vehicles.map(v => v.key).sort());
+  expect(readFleet(fleet)).toEqual(fleet);
+
+  // A 0.01-degree move this close to the equator is about 0.69 miles in 60 seconds, within the 70 mph limit.
+  const region = { now: 1, hourly: [1, ...Array(23).fill(null)], peak: { count: 1, at: start }, miles: 1 };
+  expect(tally.snapshot(end)).toEqual({
+    statsVersion: 1, sourceAt: end, generatedAt: end, serviceDay: '2026-12-07', since: '2026-12-07',
+    gaps: [], milesRestartAt: null, regions: { nj: region, north: region, bergen: region, lines: region },
+    lines: Object.fromEntries(STATS_ROUTES.map(route => [route, route === '165'
+      ? { now: 1, firstSeenAt: start, lastSeenAt: end } : { now: 0, firstSeenAt: null, lastSeenAt: null }])),
+  });
+});
+
+it('expires old positions and entire answers at their separate two-minute cutoffs', () => {
+  const tally = createStatsTally({ now: start });
+  tally.addVehicleRows(rows(0.123456), start);
+  const boundary = start + FLEET_MAX_AGE_MS;
+  tally.addVehicleRows([bus('61038', 0.12, 0.23, '163')], boundary);
+  expect(tally.fleet(boundary)?.vehicles).toHaveLength(3);
+  tally.addVehicleRows([], boundary + 1);
+  const sourceAt = boundary + 1;
+  expect(tally.fleet(sourceAt)?.vehicles.map(v => v.route)).toEqual(['163']);
+  expect(tally.fleet(sourceAt + FLEET_MAX_AGE_MS)?.vehicles).toHaveLength(1);
+  expect(tally.fleet(sourceAt + FLEET_MAX_AGE_MS + 1)).toMatchObject({ sourceAt, vehicles: [] });
+});
+
+it('keeps keys opaque and stable after a vehicle disappears, and rotates them at 3 AM Eastern', () => {
+  const before = Date.parse('2026-12-08T02:53:00-05:00');
+  const last = before + 6 * 60_000;
+  const tally = createStatsTally({ now: before });
+  tally.addVehicleRows(rows(0.1), before);
+  const original = tally.fleet(before)!.vehicles.map(v => v.key);
+  for (const key of original) {
+    expect(key).not.toContain(busId);
+    expect(key).not.toContain(railId);
+  }
+  tally.addVehicleRows([], last - 30_000);
+  expect(tally.fleet(last - 30_000)?.vehicles).toEqual([]);
+  tally.addVehicleRows(rows(0.11), last);
+  expect(tally.fleet(last)?.vehicles.map(v => v.key)).toEqual(original);
+  const next = last + 60_000;
+  const rotated = tally.fleet(next)!.vehicles.map(v => v.key);
+  expect(rotated).toHaveLength(2);
+  for (const key of rotated) expect(original).not.toContain(key);
+  tally.addVehicleRows(rows(0.12), next);
+  expect(tally.fleet(next)?.vehicles.map(v => v.key)).toEqual(rotated);
+});
+
+it('restores legacy fixes for Stats mileage and waits for a new answer for fleet routes', () => {
+  const first = createStatsTally({ now: start, counties }), end = start + 60_000;
+  first.addVehicleRows([bus(busId, 0.123456, 0.234567)], start);
+  const { public: snapshot, private: totals, pending } = JSON.parse(first.serialize());
+  const oldCheckpoint = JSON.stringify({ public: snapshot, private: totals, pending, fixes: [[busId, 0.234567, 0.123456, start]] });
+  const restored = createStatsTally({ now: end, counties });
+  expect(restored.restore(oldCheckpoint)).toBe(true);
+  expect(restored.snapshot(end)).toEqual(first.snapshot(end));
+  expect(restored.fleet(end)).toMatchObject({ sourceAt: start, vehicles: [] });
+  restored.addVehicleRows(rows(0.133456), end);
+  expect(restored.snapshot(end)).toMatchObject({ milesRestartAt: null, regions: { nj: { now: 1, miles: 1 } } });
+  expect(restored.fleet(end)?.vehicles).toHaveLength(2);
+});
+
+it('restores route, kind and exact same keys from the new private checkpoint', () => {
+  const first = createStatsTally({ now: start });
+  first.addVehicleRows(rows(0.123456), start);
+  const checkpoint = first.serialize(), restored = createStatsTally({ now: start });
+  expect(restored.restore(checkpoint)).toBe(true);
+  expect(restored.fleet(start)).toEqual(first.fleet(start));
+  expect(restored.fleet(start)?.vehicles).toHaveLength(2);
+  expect(JSON.stringify(JSON.parse(checkpoint).public)).not.toMatch(/HBLR|61037|synth-rail-91|0\.123456|fleetSeed/);
+});
+
+it('drops empty or oversized routes and caps the key-sorted statewide answer', () => {
+  const tally = createStatsTally({ now: start });
+  tally.addVehicleRows([
+    bus('61037', 0.1, 0.2, '   '), bus('61038', 0.1, 0.2, '1234567890123'),
+    ...Array.from({ length: FLEET_MAX + 1 }, (_, i) => bus(String(i + 70_000), 0.1, 0.2, '163')),
+  ], start);
+  const packet = tally.fleet(start)!;
+  expect(packet.vehicles).toHaveLength(FLEET_MAX);
+  expect(packet.vehicles.every(v => v.route === '163')).toBe(true);
+  const keys = packet.vehicles.map(v => v.key);
+  expect(keys).toEqual([...new Set(keys)].sort());
+  expect(readFleet(packet)).toEqual(packet);
+});

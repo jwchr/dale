@@ -41,6 +41,7 @@ import { METHOD_VERSION, TROUBLE_PATH } from './transit-trouble-summary';
 import { parseConfidenceQuery } from '../src/domain/arrivalConfidence';
 import { createRoadTimesHandler, ROAD_PATH, type RoutingEnv } from './road-times';
 import { STATS_PATH } from '../src/domain/stats';
+import { FLEET_PATH } from '../src/domain/fleet';
 import { StatsStore, STATS_OFF } from './stats-store';
 const riverTableLastDate = Object.keys(riverLineTrips).sort().at(-1);
 interface Storage extends Partial<HistoryStorage> {
@@ -51,7 +52,8 @@ interface State { storage: Storage; blockConcurrencyWhile<T>(fn: () => Promise<T
 interface Env extends Credentials, RideEnv, RoutingEnv { LIVE_GATES?: string; RAW_ARCHIVE?: string; RAW_OVERFLOW?: string; RAIL_GTFSRT_RAW?: string; RAILDATA_RAW?: string; BUSDV_RAW?: string; TRAFFIC_RAW?: string; WEATHER_RAW?: string; HISTORY_COLLECTION?: string; HISTORY_CADENCE_TEST_UNTIL?: string; ARRIVAL_BACKFILL?: string; ARRIVAL_CONFIDENCE?: string; EARLIER_BUSES?: string; TRANSIT_TROUBLE?: string; OWNER_HISTORY_SECRET?: string; HISTORY_ARCHIVE?: HistoryBucket; FEED: { idFromName(name: string): unknown; get(id: unknown): { fetch(request: Request): Promise<Response> } } }
 const OWNER_OVERFLOW_PROBE_PATH = '/v1/owner/raw-overflow-probe';
 // URL.search is also empty for a bare question mark.
-const latestHasQuery = (url: URL) => url.href.startsWith(url.origin + LATEST_PATH + '?');
+const hasQuery = (url: URL) => url.href.startsWith(url.origin + url.pathname + '?');
+const FLEET_CACHE = 'public, max-age=10';
 async function overflowProbeDenied(request: Request, env: Env) {
   if (env.RAW_OVERFLOW !== 'enabled') return new Response(null, { status: 404, headers: privateOwnerHeaders });
   const denied = await ownerAuthorization(request, env.OWNER_HISTORY_SECRET);
@@ -857,7 +859,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       const url = new URL(request.url);
       if (url.pathname === LATEST_PATH) {
         if (request.method !== 'GET') return new Response('Method not allowed', { status: 405, headers: { allow: 'GET' } });
-        if (latestHasQuery(url)) return new Response('Invalid latest query', { status: 400 });
+        if (hasQuery(url)) return new Response('Invalid latest query', { status: 400 });
         return new Response(this.latest.body(clock()), {
           headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=30' },
         });
@@ -871,6 +873,16 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         const result = await rawArchive.armOverflowProbe(() => journal.reserveRawWrites(1, clock()));
         if (result === 'unavailable') return ownerRoutesError('archive-budget', 503);
         return new Response(null, { status: result === 'armed' ? 202 : 409, headers: privateOwnerHeaders });
+      }
+      if (url.pathname === FLEET_PATH) {
+        if (request.method !== 'GET') return new Response(null, { status: 405, headers: { allow: 'GET' } });
+        if (hasQuery(url)) return new Response(null, { status: 400 });
+        await this.ready;
+        // Read-only: the same wake as a Stats read, never an NJ Transit request or a demand refresh.
+        const fleet = this.stats ? await this.stats.fleet(clock()) : undefined;
+        if (fleet === undefined) return new Response(null, { status: 404 });
+        if (fleet === null) return new Response(null, { status: 503, headers: { 'cache-control': 'no-store', 'retry-after': '60' } });
+        return Response.json(fleet, { headers: { 'cache-control': FLEET_CACHE } });
       }
       if (url.pathname === STATS_PATH) {
         if (request.method !== 'GET') return new Response(null, { status: 405, headers: { allow: 'GET' } });
@@ -1100,6 +1112,10 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
         if (url.pathname === ROAD_PATH) return Response.json({ error: 'routing_origin' }, { status: 403, headers });
         return reply('Origin not allowed', 403);
       }
+      if (url.pathname === FLEET_PATH && request.method !== 'GET') {
+        headers.set('allow', 'GET');
+        return reply('Method not allowed', 405);
+      }
       if (request.method === 'OPTIONS') {
         headers.set('access-control-allow-methods', 'GET, POST, DELETE'); headers.set('access-control-allow-headers', 'content-type'); headers.set('access-control-max-age', '600');
         return reply(null, 204);
@@ -1197,9 +1213,10 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
           return reply(body, response.status);
         } catch { return reply('Arrival confidence unavailable', 503); }
       }
-      if (!['/v1/live', '/v1/status', '/v1/departures', '/v1/collection', '/v1/rail', '/v1/gates', '/v1/pabt-gates', BUSES_PATH, STATS_PATH, LATEST_PATH].includes(url.pathname)) return reply('Not found', 404);
+      if (!['/v1/live', '/v1/status', '/v1/departures', '/v1/collection', '/v1/rail', '/v1/gates', '/v1/pabt-gates', BUSES_PATH, STATS_PATH, FLEET_PATH, LATEST_PATH].includes(url.pathname)) return reply('Not found', 404);
       if (url.pathname === BUSES_PATH && url.search) return reply('Invalid buses query', 400);
-      if (url.pathname === LATEST_PATH && latestHasQuery(url)) return reply('Invalid latest query', 400);
+      if (url.pathname === FLEET_PATH && hasQuery(url)) return reply('Invalid fleet query', 400);
+      if (url.pathname === LATEST_PATH && hasQuery(url)) return reply('Invalid latest query', 400);
       if (url.pathname === STATS_PATH && url.search) return reply('Invalid stats query', 400);
       if (url.pathname === '/v1/gates' && url.search) return reply('Invalid gates query', 400);
       if (url.pathname === '/v1/pabt-gates') {
@@ -1221,7 +1238,7 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
         headers.set('content-type', 'application/json');
         const body = await response.text();
         if (url.pathname === LATEST_PATH && response.ok) headers.set('cache-control', 'public, max-age=30');
-        if (response.ok && ['/v1/live', '/v1/departures', '/v1/rail', BUSES_PATH].includes(url.pathname)) {
+        if (response.ok && ['/v1/live', '/v1/departures', '/v1/rail', BUSES_PATH, FLEET_PATH].includes(url.pathname)) {
           headers.set(LIVE_ANSWERED_AT_HEADER, String(Date.now()));
           headers.set('access-control-expose-headers', LIVE_ANSWERED_AT_HEADER);
         }
@@ -1232,8 +1249,15 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
           const retry = response.headers.get('retry-after');
           if (retry === '60') headers.set('retry-after', retry);
         }
+        if (url.pathname === FLEET_PATH) {
+          if (response.status === 200) headers.set('cache-control', FLEET_CACHE);
+          if (response.status === 503) headers.set('retry-after', '60');
+        }
         return reply(body, response.status);
-      } catch { return reply('Live feed unavailable', 503); }
+      } catch {
+        if (url.pathname === FLEET_PATH) headers.set('retry-after', '60');
+        return reply('Live feed unavailable', 503);
+      }
     },
   };
 }

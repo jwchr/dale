@@ -17,9 +17,14 @@ import { METHOD_VERSION, parseTroubleDay, parseTroubleSummary } from './transit-
 const KEY = 'stats-v1', CACHE_MS = 60_000, GHOST_CACHE_MS = 900_000, CHECKPOINT_MS = 20_000, KEEP_WRITES = 2500;
 export const STATS_OFF = { statsVersion: 1, state: 'off' } as const;
 type Storage = HistoryStorage & { get<T>(key: string): Promise<T | undefined>; put(key: string, value: unknown): Promise<void> };
+type Checkpoint = { at: number; tally: string };
 type Budget = Pick<HistoryJournal, 'reserveSpareWrites' | 'reserveReadWrites'>;
 const shift = (date: string, days: number) => statsDate(addDays(date.replaceAll('-', ''), days));
 const emptyDelayGroup = () => ({ runsChecked: 0, late5: 0, late10: 0 });
+
+function restoreCheckpoint(tally: ReturnType<typeof createStatsTally>, saved: Checkpoint, now: number) {
+  return Number.isSafeInteger(saved.at) && saved.at <= now + STATS_CLOCK_SKEW_MS && tally.restore(saved.tally, now);
+}
 
 function yesterday(storage: HistoryStorage, date: string): YesterdayStats | null {
   const body = storage.sql.exec('SELECT body FROM dale_trouble_days WHERE method=? AND day=?', METHOD_VERSION, date).toArray()[0]?.body;
@@ -108,12 +113,17 @@ export class StatsStore {
   }
 
   private async read(now: number) {
-    const saved = await this.storage.get<{ at: number; tally: string }>(KEY);
+    const saved = await this.storage.get<Checkpoint>(KEY);
     // Allow some clock skew: after a backward clock correction the saved tally is still the newest counted history.
     // A checkpoint that does not parse is left to be replaced; otherwise stats could never resume.
-    if (saved && Number.isSafeInteger(saved.at) && saved.at <= now + STATS_CLOCK_SKEW_MS
-      && this.tally.restore(saved.tally, now)) this.lastCheckpointAttempt = Math.min(now, saved.at);
+    if (saved && restoreCheckpoint(this.tally, saved, now)) this.lastCheckpointAttempt = Math.min(now, saved.at);
     this.ready = true;
+  }
+
+  /** Every vehicle seen in the newest answer. Undefined before any answer; null when the saved checkpoint cannot be read. */
+  async fleet(now: number) {
+    await this.restore(now).catch(() => { /* Reported as null below. */ });
+    return this.ready ? this.tally.fleet(now) : null;
   }
 
   addVehicleAnswer(bytes: Uint8Array, at: number, now = at) {
