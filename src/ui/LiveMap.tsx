@@ -27,8 +27,8 @@ const DRAW_INTERVAL_MS = 100;
 const ATTRIBUTION = '<a href="https://protomaps.com">Protomaps</a> © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
 
 function vehicleData(vehicles: readonly FleetVehicle[]): FeatureCollection<Point> {
-  return { type: 'FeatureCollection', features: vehicles.map(({ kind, route, lat, lon }) => ({
-    type: 'Feature', properties: { kind, route: bundledMapLabel(route) }, geometry: { type: 'Point', coordinates: [lon, lat] },
+  return { type: 'FeatureCollection', features: vehicles.map(({ key, kind, route, lat, lon }) => ({
+    type: 'Feature', properties: { key, kind, route: bundledMapLabel(route) }, geometry: { type: 'Point', coordinates: [lon, lat] },
   })) };
 }
 
@@ -41,6 +41,8 @@ export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; n
   const [reduced, setReduced] = useState(() => window.matchMedia(MOTION_QUERY).matches);
   const [area, setArea] = useState<Area>();
   const [failed, setFailed] = useState(false);
+  const [pickedKey, setPickedKey] = useState<string>();
+  const picked = fresh.find(vehicle => vehicle.key === pickedKey);
   const mapElement = useRef<HTMLDivElement>(null);
   const map = useRef<MapLibreMap | undefined>(undefined);
   const clock = useRef(now);
@@ -115,6 +117,18 @@ export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; n
     m.touchZoomRotate.disableRotation();
     m.addControl(new NavigationControl({ showCompass: false }), 'top-right');
     m.on('movestart', event => { if (event.originalEvent) setArea(undefined); });
+    // A fingertip is wider than a dot: take the nearest dot within 14 px of the tap.
+    m.on('click', ({ point }) => {
+      const near = m.queryRenderedFeatures([[point.x - 14, point.y - 14], [point.x + 14, point.y + 14]], { layers: ['fleet-dots'] });
+      let best: string | undefined, bestD = Infinity;
+      for (const feature of near) {
+        if (feature.geometry.type !== 'Point' || typeof feature.properties.key !== 'string') continue;
+        const at = m.project(feature.geometry.coordinates as [number, number]);
+        const d = (at.x - point.x) ** 2 + (at.y - point.y) ** 2;
+        if (d < bestD) { bestD = d; best = feature.properties.key; }
+      }
+      setPickedKey(best);
+    });
     const preference = window.matchMedia(MOTION_QUERY);
     let styleLoaded = false, frame = 0, lastDraw = -Infinity, lostTimer: ReturnType<typeof setTimeout> | undefined;
     let contextLost = false;
@@ -165,6 +179,13 @@ export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; n
     };
   }, [failed, lang, s.locale]);
 
+  useEffect(() => {
+    const m = map.current;
+    if (!m || failed) return;
+    const paint = () => m.setPaintProperty('fleet-dots', 'circle-stroke-width', ['case', ['==', ['get', 'key'], picked?.key ?? ''], 4, 1.3]);
+    if (m.isStyleLoaded()) paint(); else void m.once('style.load', paint);
+  }, [picked?.key, failed]);
+
   function zoomTo(next: Area) {
     const m = map.current;
     if (!m) return;
@@ -187,6 +208,8 @@ export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; n
           {AREAS.map(key => <button key={key} type="button" className="chip" aria-pressed={area === key} onClick={() => zoomTo(key)}>{s[key]}</button>)}
         </div>
         <div ref={mapElement} className="route-map live-map-canvas" role="region" aria-label={s.title} />
+        {picked && packet && <p className="small live-map-picked" role="status">
+          {s.picked(picked.kind, bundledMapLabel(picked.route), Math.max(0, Math.round((time - picked.at) / 1000)), packet.source)}</p>}
       </>}
   </section>;
 }

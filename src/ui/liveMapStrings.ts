@@ -5,6 +5,8 @@ export const liveMapStrings = {
     counts: (buses: number, rail: number, source: string, time: string) =>
       `${buses.toLocaleString('en-US')} ${buses === 1 ? 'bus' : 'buses'} and ${rail.toLocaleString('en-US')} light rail ${rail === 1 ? 'car' : 'cars'} live · ${source} · newest\u00a0${time}.`,
     estimate: 'Dots keep moving between reports; that part is an estimate.',
+    picked: (kind: 'bus' | 'lightrail', route: string, seconds: number, source: string) =>
+      `${kind === 'bus' ? 'Bus' : 'Light rail'} ${route} · reported ${seconds} ${seconds === 1 ? 'second' : 'seconds'} ago · ${source}`,
     failed: "The map can't load right now (no connection yet, or this device can't draw it).",
     locale: {},
   },
@@ -14,6 +16,8 @@ export const liveMapStrings = {
     counts: (buses: number, rail: number, source: string, time: string) =>
       `${buses.toLocaleString('es-US')} ${buses === 1 ? 'autobús' : 'autobuses'} y ${rail.toLocaleString('es-US')} ${rail === 1 ? 'vagón' : 'vagones'} de tren ligero en vivo · ${source} · más reciente\u00a0${time}`,
     estimate: 'Los puntos se siguen moviendo entre reportes; ese movimiento es una estimación.',
+    picked: (kind: 'bus' | 'lightrail', route: string, seconds: number, source: string) =>
+      `${kind === 'bus' ? 'Autobús' : 'Tren ligero'} ${route} · reportado hace ${seconds} ${seconds === 1 ? 'segundo' : 'segundos'} · ${source}`,
     failed: 'El mapa no puede cargarse ahora (sin conexión o este dispositivo no puede dibujarlo).',
     locale: {
       'Map.Title': 'Mapa',

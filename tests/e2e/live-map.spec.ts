@@ -18,7 +18,7 @@ const copy = {
 
 test.use({ serviceWorkers: 'block' });
 
-async function openStats(page: Page, lang: Lang, status: number) {
+async function openStats(page: Page, lang: Lang, status: number, packet = fleet) {
   const t = strings[lang];
   await page.addInitScript(lang => localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang, skin: 'household' })), lang);
   await page.route('**/*', route => new URL(route.request().url()).hostname === 'localhost' ? route.fallback() : route.abort());
@@ -26,7 +26,7 @@ async function openStats(page: Page, lang: Lang, status: number) {
   let requests = 0;
   await page.route(url => url.pathname === FLEET_PATH, route => {
     requests++;
-    return status === 200 ? route.fulfill({ json: fleet }) : route.fulfill({ status });
+    return status === 200 ? route.fulfill({ json: packet }) : route.fulfill({ status });
   });
   await page.goto('/?printed=1&now=2026-12-22T18:59');
   await page.getByRole('button', { name: t.dash.tabs.household, exact: true }).click();
@@ -66,4 +66,19 @@ test('shows no live vehicles on a 404 and a usable message without WebGL', async
   await expect(page.getByRole('button', { name: 'Try the map again', exact: true })).toBeVisible();
   await page.getByRole('button', { name: strings.en.back, exact: true }).click();
   await expect(entry).toBeVisible();
+});
+
+test('tapping a dot shows that vehicle\'s route, report age and source', async ({ page }) => {
+  // The map opens centered on this point, so the dot sits at the middle of the canvas.
+  const one: FleetPacket = { ...fleet, vehicles: [{ key: 'mock-mid', kind: 'bus', route: '165', lat: 40.90, lon: -74.07, at: AT }] };
+  await openStats(page, 'en', 200, one);
+  const canvas = page.getByRole('region', { name: 'Live map' }).locator('canvas');
+  const picked = page.locator('.live-map-picked');
+  await expect(picked).toHaveCount(0);
+  await expect(async () => {
+    await canvas.click({ position: { x: (await canvas.boundingBox())!.width / 2 + 6, y: (await canvas.boundingBox())!.height / 2 + 6 } });
+    await expect(picked).toHaveText(/^Bus 165 · reported \d+ seconds ago · NJ Transit$/, { timeout: 1000 });
+  }).toPass({ timeout: 15_000 });
+  await canvas.click({ position: { x: 12, y: (await canvas.boundingBox())!.height - 60 } });
+  await expect(picked).toHaveCount(0);
 });
