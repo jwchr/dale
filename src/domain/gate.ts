@@ -36,7 +36,9 @@ export interface UsualGate {
 }
 
 export type GateAnswer =
-  | { status: 'posted'; gate: string; door?: string; observedAt: number; ageMs?: number; ageMeasuredAt?: number; source: GatePosting['source'] }
+  | { status: 'posted'; gate: string; door?: string; observedAt: number; ageMs?: number; ageMeasuredAt?: number; source: GatePosting['source'];
+    /** NJ Transit's printed gate for this hour, only when it names a different gate than the live board (D112). */
+    printed?: { gate: string; door?: string; source: string; effective: string } }
   | { status: 'usual'; gate: string; door?: string; samples: number }
   | { status: 'published'; gate: string; door?: string; source: string; effective: string }
   | { status: 'unknown' };
@@ -99,6 +101,24 @@ export function publishedGateFor(
     return inWindow(wall, r.fromMin, r.toMin);
   });
   return rule ? { status: 'published', gate: rule.gate, door: rule.door, source: published.source, effective: published.effective } : undefined;
+}
+
+/**
+ * Adds NJ Transit's printed gate to a live posting when the two name different gates, so the rider is warned to
+ * check the signs. The live board can keep a route's daytime gate after the printed schedule moves it (seen
+ * Dec 19, 2026: 165 buses after 10 PM posted at 212 while the printed rule says 325). Never changes the gate shown.
+ */
+export function withPrintedCheck(
+  answer: GateAnswer,
+  published: PublishedGates | undefined,
+  service: string,
+  serviceMinutes: number,
+  dayType: UsualGate['dayType'],
+): GateAnswer {
+  if (answer.status !== 'posted') return answer;
+  const rule = publishedGateFor(published, service, serviceMinutes, dayType);
+  if (!rule || rule.gate === answer.gate) return answer;
+  return { ...answer, printed: { gate: rule.gate, ...(rule.door === undefined ? {} : { door: rule.door }), source: rule.source, effective: rule.effective } };
 }
 
 /** A change worth a notification: a new posting for the same trip with a different gate or door. */

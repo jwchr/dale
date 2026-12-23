@@ -13,7 +13,7 @@ export function ArrivalResult({ value, ds, t, lang, tz }: { value: Arrival; ds: 
   return <>
     <p><strong>{routeLabel(value.route, t.gateTurnpikeExpress)} · {destination}</strong></p>
     <p className="small">{new Intl.DateTimeFormat(lang, { timeZone: tz, dateStyle: 'medium' }).format(value.at)}</p>
-    <dl className="arrival-times"><div><dt>{a.scheduled}</dt><dd>{value.scheduledAt === undefined ? a.scheduleUnknown : clock(value.scheduledAt)}</dd></div>
+    <dl className="arrival-times">{value.scheduledAt !== undefined && <div><dt>{a.scheduled}</dt><dd>{clock(value.scheduledAt)}</dd></div>}
       <div><dt>{value.source === 'rider' ? a.rider : a.official}</dt><dd>{clock(value.at)}</dd></div></dl>
     {value.scheduledAt !== undefined && <p className="arrival-difference">{a.difference(Math.trunc((value.at - value.scheduledAt) / 60000))}</p>}
     <p className="small">{value.source === 'rider' ? a.riderNote : a.officialNote}</p>
@@ -29,7 +29,7 @@ export function DestinationArrival({ ds, session, index, now, t, lang, onEvent }
   return <section className="destination-arrival" aria-label={a.title}>
     <h4>{a.title}</h4>
     {value ? <ArrivalResult value={value} ds={ds} t={t} lang={lang} tz={ds.meta.timezone} /> : <>
-      <p>{destination}</p><p>{scheduled === undefined ? a.scheduleUnknown : `${a.scheduled}: ${formatTime12(scheduled, ds.meta.timezone, lang)}`}</p>
+      <p>{destination}</p>{scheduled !== undefined && <p>{a.scheduled}: {formatTime12(scheduled, ds.meta.timezone, lang)}</p>}
       <p><strong>{a.unknown}</strong></p><p className="small">{a.noEvidence}</p>
       {report && <button type="button" onClick={() => onEvent({ type: 'destination_arrival', arrival: report, now })}>{a.confirm(destination)}</button>}
     </>}

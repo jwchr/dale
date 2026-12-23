@@ -187,7 +187,7 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
         : <button className="primary wide bus-check-lock" onClick={lock.onLock}><ButtonLabel translate={other => other.lockBus}>{t.lockBus}</ButtonLabel></button>)}
       {/* Jeff, Dec 19, 2026: the map is always up, with no Show the map button. */}
       {!locked && mapStops.length >= 2 && <div className="bus-check-map">
-            <StreetMap simple text={t.maps} key={dep.tripInstanceId} stops={mapStops} bus={bus} dark={!!mapIsDark()} label={t.live.mapLabel} loadingText={t.progress.mapLoading} failedText={s.mapFailed} />
+            <StreetMap fleet={{ ds, ownTrip: dep.tripInstanceId }} simple text={t.maps} key={dep.tripInstanceId} stops={mapStops} bus={bus} dark={!!mapIsDark()} label={t.live.mapLabel} loadingText={t.progress.mapLoading} failedText={s.mapFailed} />
             <p className="bus-check-note bus-check-mapkey">{bus && <span className="bus-check-keyitem"><span className={`bus-check-key bus${lastSpot && !alive ? ' stale' : ''}`} aria-hidden="true" /> {alive ? s.mapYourBus : s.mapLastSeen}</span>}<span className="bus-check-keyitem"><span className="bus-check-key stop" aria-hidden="true" /> {s.mapYourStop}</span></p>
       </div>}
       {!locked && <History ds={ds} dep={dep} toStopId={toStopId} place={place} api={api} s={s} />}
