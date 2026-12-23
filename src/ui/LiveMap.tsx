@@ -86,6 +86,9 @@ function boxData(vehicles: readonly FleetVehicle[], bearings: ReadonlyMap<string
   return { type: 'FeatureCollection', features };
 }
 
+/** Riders see the agency; the feed's internal name (BUSDV2) stays out of the screen. */
+const sourceName = (source: string) => source.replace(/\s+BUSDV2$/, '');
+
 export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; now: number }) {
   const { packet, previous, state } = useFleet(api, now);
   const s = liveMapStrings[lang];
@@ -324,7 +327,7 @@ export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; n
   return <section className="card live-map">
     <h1>{s.title}</h1>
     <p className="small live-map-count" role="status">{state === 'loading' ? s.loading : fresh.length && packet
-      ? s.counts(buses, fresh.length - buses, packet.source, formatTime12(Math.max(...fresh.map(vehicle => vehicle.at)), 'America/New_York', lang))
+      ? s.counts(buses, fresh.length - buses, sourceName(packet.source), formatTime12(Math.max(...fresh.map(vehicle => vehicle.at)), 'America/New_York', lang))
         + (reduced ? '' : ` ${s.estimate}`)
       : s.none}</p>
     {failed ? <div className="map-failed"><p className="warn small" role="note">{s.failed}</p>
@@ -339,7 +342,7 @@ export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; n
             <span className="live-map-badge" aria-hidden="true" style={{ background: picked.kind === 'lightrail' ? RAIL_COLOR : routeColor(picked.route) }}>{bundledMapLabel(picked.route)}</span>
             <div>
               <p className="live-map-picked" role="status">
-                {s.picked(picked.kind, bundledMapLabel(picked.route), Math.max(0, Math.round((time - picked.at) / 1000)), packet.source)}</p>
+                {s.picked(picked.kind, bundledMapLabel(picked.route), Math.max(0, Math.round((time - picked.at) / 1000)), sourceName(packet.source))}</p>
               <p className="small live-map-speed">{mph === undefined ? s.unmeasured : mph < 2 ? s.stopped : s.moving(Math.round(mph))}</p>
             </div>
             <button type="button" className="ghost" onClick={stopFollowing}>{s.stop}</button>

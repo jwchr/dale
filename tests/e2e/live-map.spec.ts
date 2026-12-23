@@ -5,7 +5,7 @@ import { liveMapStrings } from '../../src/ui/liveMapStrings';
 
 const AT = Date.parse('2026-12-22T23:58:00Z');
 const fleet: FleetPacket = {
-  v: 1, source: 'NJ Transit', receivedAt: AT, sourceAt: AT,
+  v: 1, source: 'NJ Transit BUSDV2', receivedAt: AT, sourceAt: AT,
   vehicles: [
     { key: 'mock-a', kind: 'bus', route: '165', lat: 40.93, lon: -74.03, at: AT },
     { key: 'mock-b', kind: 'bus', route: '163', lat: 40.88, lon: -74.14, at: AT },
