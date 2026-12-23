@@ -49,7 +49,7 @@ function vehicleData(vehicles: readonly FleetVehicle[]): FeatureCollection<Point
 /** A standing bus for each vehicle, turned to its measured direction of travel. */
 function boxData(vehicles: readonly FleetVehicle[], bearings: ReadonlyMap<string, number>): FeatureCollection<Polygon> {
   const features: Feature<Polygon>[] = [];
-  for (const { key, kind, route, lat, lon } of vehicles) {
+  for (const { key, kind, lat, lon } of vehicles) {
     // A bus that has not moved since the screen opened has no measured direction yet; it stands facing north until it does.
     const bearing = bearings.get(key) ?? 0;
     const rad = bearing * Math.PI / 180, perLat = 1 / 111_320, perLon = 1 / (111_320 * Math.cos(lat * Math.PI / 180));
@@ -57,11 +57,22 @@ function boxData(vehicles: readonly FleetVehicle[], bearings: ReadonlyMap<string
       lon + (along * Math.sin(rad) + across * Math.cos(rad)) * perLon,
       lat + (along * Math.cos(rad) - across * Math.sin(rad)) * perLat,
     ];
-    const first = corner(BUS.half, BUS.halfWide);
-    const ring = [first, corner(BUS.half, -BUS.halfWide), corner(-BUS.half, -BUS.halfWide), corner(-BUS.half, BUS.halfWide), first];
-    const color = kind === 'lightrail' ? RAIL_COLOR : routeColor(route);
-    for (const [base, height, paint] of [[0.5, BUS.lower, color], [BUS.lower, BUS.band, '#2b3340'], [BUS.band, BUS.top, '#f4f6f8']] as const) {
-      features.push({ type: 'Feature', properties: { key, base, height, color: paint }, geometry: { type: 'Polygon', coordinates: [ring] } });
+    const box = (half: number, halfWide: number) => {
+      const first = corner(half, halfWide);
+      return [first, corner(half, -halfWide), corner(-half, -halfWide), corner(-half, halfWide), first];
+    };
+    const ring = box(BUS.half, BUS.halfWide);
+    // Light rail keeps one color; a bus wears the NJ Transit paint (D116): white body, black windows, blue, purple and orange stripes.
+    const slabs: readonly (readonly [number, number, string, number[][]])[] = kind === 'lightrail'
+      ? [[0.5, BUS.lower, RAIL_COLOR, ring], [BUS.lower, BUS.band, '#2b3340', ring], [BUS.band, BUS.top, '#f4f6f8', ring]]
+      : [
+        [0.3, 0.8, '#1b1f26', ring], [0.8, 2.4, '#ffffff', ring],
+        [2.4, 2.8, '#f47b20', ring], [2.8, 3.2, '#b5338a', ring], [3.2, 3.6, '#0a3d91', ring],
+        [3.6, 5.6, '#12161c', ring], [5.6, BUS.top, '#ffffff', ring],
+        [BUS.top, BUS.top + 0.6, '#59616d', box(BUS.half * 0.45, BUS.halfWide * 0.6)],
+      ];
+    for (const [base, height, paint, shape] of slabs) {
+      features.push({ type: 'Feature', properties: { key, base, height, color: paint }, geometry: { type: 'Polygon', coordinates: [shape] } });
     }
   }
   return { type: 'FeatureCollection', features };
