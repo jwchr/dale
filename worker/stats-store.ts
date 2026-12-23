@@ -165,6 +165,16 @@ export class StatsStore {
     try { await this.saving; } finally { this.saving = undefined; }
   }
 
+  /** Saves a train answer that no bus answer carried into a checkpoint, as when the bus feed fails on this wake. */
+  async saveTrains(now: number) {
+    if (!this.ready || !this.trainsUnsaved) return;
+    while (this.saving) await this.saving;
+    if (!this.trainsUnsaved) return;
+    this.lastCheckpointAttempt = now;
+    this.saving = this.persist(now, []);
+    try { await this.saving; } finally { this.saving = undefined; }
+  }
+
   private reserveStatsWrite(now: number) {
     const size = this.storage.sql.databaseSize;
     return Number.isSafeInteger(size) && size < DATABASE_HEADROOM_BYTES

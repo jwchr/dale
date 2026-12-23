@@ -23,16 +23,17 @@ export function useFleet(api: string | undefined, now: number): {
       const controller = new AbortController(); ctl = controller;
       const timeout = setTimeout(() => controller.abort(), 8000);
       const sentAt = clockSample();
-      const read = () => fetch(new URL(path, api), { signal: controller.signal, cache: 'no-store', credentials: 'omit', redirect: 'error' });
+      const read = (from = path) => fetch(new URL(from, api), { signal: controller.signal, cache: 'no-store', credentials: 'omit', redirect: 'error' });
       let answerSentAt = sentAt;
       let packet: FleetPacket2 | undefined;
       try {
         let response = await read();
         if (path === FLEET2_PATH && response.status === 404) {
           controller.signal.throwIfAborted();
-          path = FLEET_PATH;
+          // Keep the older list only once it answers: a Worker that is still starting returns 404 for both.
           answerSentAt = clockSample();
-          response = await read();
+          response = await read(FLEET_PATH);
+          if (response.ok) path = FLEET_PATH;
         }
         if (response.ok) {
           noteServerClock(response.headers.get(LIVE_ANSWERED_AT_HEADER), answerSentAt);

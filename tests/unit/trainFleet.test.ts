@@ -1,6 +1,6 @@
 import type bindings from 'gtfs-realtime-bindings';
 import { expect, it } from 'vitest';
-import { readTrainPositions } from '../../worker/train-fleet';
+import { MAX_TRAINS, readSavedTrains, readTrainPositions } from '../../worker/train-fleet';
 import { binaryFeed } from '../helpers/liveBus';
 import { STATS_NOW } from '../helpers/stats';
 
@@ -37,4 +37,13 @@ it('decodes only identifiable commuter trains and keeps the newest fix for an ID
 it('distinguishes a good empty answer from undecodable bytes', () => {
   expect(readTrainPositions(binaryFeed([]), STATS_NOW)).toEqual([]);
   expect(readTrainPositions(Uint8Array.of(0xff), STATS_NOW)).toBeUndefined();
+});
+
+it('keeps only the newest reports when an answer is far larger than the real train count', () => {
+  const rows = Array.from({ length: MAX_TRAINS + 50 }, (_, i) => row(`synthetic-${i}`, { timestamp: stamp - 10 - i }));
+  const fixes = readTrainPositions(binaryFeed(rows), STATS_NOW)!;
+  expect(fixes).toHaveLength(MAX_TRAINS);
+  expect(Math.min(...fixes.map(fix => fix.at))).toBe((stamp - 10 - (MAX_TRAINS - 1)) * 1000);
+  expect(readSavedTrains({ sourceAt: STATS_NOW, fixes })?.fixes).toHaveLength(MAX_TRAINS);
+  expect(readSavedTrains({ sourceAt: STATS_NOW, fixes: [...fixes, fixes[0]] })).toBeUndefined();
 });

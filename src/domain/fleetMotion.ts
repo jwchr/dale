@@ -4,7 +4,9 @@ import { FLEET_LIMIT_MS, readAnyFleet, type FleetVehicle2 } from './fleet';
 const GLIDE_MS = 2_000;
 const MAX_TRAVEL_MS = 60_000;
 const MAX_FIX_GAP_MS = 180_000;
-const MAX_SPEED_M_PER_MS = 80 * 1609.344 / 3_600_000;
+const MPH = 1609.344 / 3_600_000;
+/** Faster than this between two reports is a bad report, not motion. Trains reach 125 mph on the Northeast Corridor. */
+const MAX_SPEED_M_PER_MS = { bus: 80 * MPH, lightrail: 80 * MPH, train: 130 * MPH };
 
 type Point = Pick<FleetVehicle2, 'lat' | 'lon'>;
 interface Track {
@@ -43,7 +45,7 @@ export function startFleetMotion(
       continue;
     }
     const gap = last ? fix.at - last.at : 0;
-    if (!last || gap <= 0 || gap > MAX_FIX_GAP_MS || !(distanceM(last, fix) / gap <= MAX_SPEED_M_PER_MS)) {
+    if (!last || gap <= 0 || gap > MAX_FIX_GAP_MS || !(distanceM(last, fix) / gap <= MAX_SPEED_M_PER_MS[fix.kind])) {
       tracks.set(fix.key, { fix, movedAt: fix.at });
       continue;
     }

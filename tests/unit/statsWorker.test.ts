@@ -22,7 +22,7 @@ function harness(start = STATS_NOW, railEnabled = false) {
   const values = new Map<string, unknown>(), objects = new Map<string, ArrayBuffer>(), upstream: string[] = [];
   let alarm: number | null = null, now = start, failStatsPut = false, failStatsGet = false, failGhostRead = false, failTroubleRead = false;
   let count = 1, lon = 0.1, railInBus = false;
-  let railAnswer: 'train' | 'garbage' | 'failed' | 'empty' = 'train';
+  let railAnswer: 'train' | 'garbage' | 'failed' | 'empty' = 'train', busFails = false;
   let onStatsPut: (() => Promise<void>) | undefined;
   const dayInserts: string[] = [];
   const put = vi.fn(async (key: string, data: unknown) => {
@@ -71,6 +71,7 @@ function harness(start = STATS_NOW, railEnabled = false) {
       return new Response(new Uint8Array(binaryFeed(entity, { timestamp: now / 1000 })).buffer);
     }
     if (method === 'getVehicleLocations') {
+      if (busFails) return new Response(null, { status: 500 });
       if (!(init?.body instanceof FormData)) throw new Error('expected a BUS form');
       const isBus = init.body.get('mode') === 'BUS';
       const rows = Array.from({ length: isBus ? count : 10 }, (_, n) => bus(String(98132300 + n), lon));
@@ -109,6 +110,7 @@ function harness(start = STATS_NOW, railEnabled = false) {
     fix: (longitude: number) => { lon = longitude; },
     includeRailInBus: () => { railInBus = true; },
     railAnswer: (answer: typeof railAnswer) => { railAnswer = answer; },
+    busFails: () => { busFails = true; },
     alarm: async () => { await actor.alarm(); }, restart: (paused = false) => {
       actor = new Feed(ctx, { ...env, HISTORY_COLLECTION: paused ? 'disabled' : 'enabled' });
     },
@@ -189,6 +191,25 @@ it('still lists trains after the Worker restarts between answers, without any NJ
   const after = readFleet2(await (await h.request(FLEET2_PATH)).json());
   expect(after?.sources).not.toHaveProperty('train');
   expect(after?.vehicles.some(vehicle => vehicle.kind === 'bus')).toBe(true);
+  // A saved train with a place or time that is not a real number must not reach the rider's packet, which would then be refused whole.
+  for (const bad of [{ lat: NaN }, { lon: Infinity }, { at: 0 }, { at: NaN }]) {
+    await h.storage.put('stats-v1', { ...saved, trains: { sourceAt: STATS_NOW, fixes: [{ id: 'synthetic', route: 'PASC', lat: 40.9, lon: -74, at: STATS_NOW - 1000, ...bad }] } });
+    h.restart();
+    const answer = readFleet2(await (await h.request(FLEET2_PATH)).json());
+    expect(answer?.sources).not.toHaveProperty('train');
+    expect(answer?.vehicles.some(vehicle => vehicle.kind === 'bus')).toBe(true);
+  }
+});
+
+it('saves a new train answer even when the bus feed fails on that wake', async () => {
+  const h = harness(STATS_NOW, true);
+  await h.alarm();
+  h.busFails();
+  h.time(STATS_NOW + 30_000);
+  await h.alarm();
+  h.restart();
+  const fleet = readFleet2(await (await h.request(FLEET2_PATH)).json());
+  expect(fleet?.sources.train?.sourceAt).toBe(STATS_NOW + 30_000);
 });
 
 it('serves train and bus positions in v2 with v1 headers and no read-triggered collection', async () => {

@@ -861,6 +861,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       await this.ctx.storage.put('state-v1', this.saved);
       if (statsAnswer) await this.stats?.addVehicleRows(statsAnswer.rows, statsAnswer.at, clock())
         .catch(() => { /* Derived stats cannot interrupt raw collection. */ });
+      await this.stats?.saveTrains(clock()).catch(() => { /* The next train answer is saved instead. */ });
       return polled;
     }
     async fetch(request: Request): Promise<Response> {

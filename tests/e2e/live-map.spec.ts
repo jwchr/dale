@@ -97,6 +97,17 @@ test('shows no live vehicles on a 404 and a usable message without WebGL', async
   await expect(entry).toBeVisible();
 });
 
+test('asks the newer list again after both lists were missing, as while the Worker is still starting', async ({ page }) => {
+  await openMap(page, 'en', 404);
+  await expect(page.locator('.live-map').getByRole('status')).toHaveText('No live vehicles right now.');
+  const v2: FleetPacket2 = { v: 2, receivedAt: AT, sources: { train: { source: FLEET_TRAIN_SOURCE, sourceAt: AT } },
+    vehicles: [{ key: 'mock-train', kind: 'train', route: 'PASC', lat: 40.89, lon: -74.05, at: AT - 40_000 }] };
+  await page.route(url => url.pathname === FLEET2_PATH, route => route.fulfill({ json: v2 }));
+  // Coming back to the tab asks again at once.
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(page.locator('.live-map-count')).toHaveText(/^1 train live · NJ Transit · newest/);
+});
+
 // Each check opens the map fresh and taps once: after a tap the camera swings in behind the bus, so the dot is no
 // longer at the middle of the canvas for a second tap.
 async function followMiddleBus(page: Page) {
