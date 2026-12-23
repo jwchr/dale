@@ -155,6 +155,10 @@ main { flex: 1; padding-bottom: 24px; }
 /* A posted gate reads first; its source and age sit quieter on their own line. */
 .dep-gate[data-status='posted'] { display: block; }
 .dep-gate .gate-posted { display: block; font-size: 1rem; font-weight: 800; }
+/* The live board and the printed schedule name different gates (D112). */
+.dep-gate .gate-disagree { display: block; margin-block-start: 2px; font-size: 0.78rem; font-weight: 600; color: #8a1c00; text-wrap: balance; }
+.dep-gate .gate-disagree::before, .gate-disagree-card::before { content: '⚠ '; }
+.gate-disagree-card { margin-block: 8px; padding: 8px 10px; border-radius: 10px; border: 2px solid #8a1c00; background: #fff4e5; color: #4a1000; font-weight: 700; }
 .nowrap { white-space: nowrap; }
 .dep-right { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; margin-left: auto; }
 .dep-min { font-weight: 700; }
@@ -620,6 +624,7 @@ main { flex: 1; padding-bottom: 24px; }
 .map-views .choice-list { gap: 6px; }
 .map-views .chip { flex: 1 1 0; min-inline-size: min-content; padding: 6px 8px; font-size: .9rem; line-height: 1.15; border-radius: 14px; }
 .map-camera-controls { margin-top: .5rem; }
+.map-others { margin: .5rem 0 0; color: var(--muted, #4a5568); }
 .transit-line-map { background: var(--surface); color: var(--text); border-radius: 12px; padding: 12px; }
 .line-stations { list-style: none; padding: 0; margin: 1rem 0; }
 .line-stations > li { position: relative; display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 10px; padding-block: .7rem; }

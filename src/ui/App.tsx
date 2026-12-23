@@ -32,7 +32,8 @@ import { farDayLabel, nextExpressTime } from './nextExpressTime';
 import { onTimeState } from '../domain/onTime';
 import { fareBetween } from '../domain/fare';
 import { alightableIndex, dropIndex, isNyTerminal, samePlace } from '../domain/place';
-import { gateFor, type GateAnswer, type GatePosting } from '../domain/gate';
+import { gateFor, withPrintedCheck, type GateAnswer, type GatePosting } from '../domain/gate';
+import { PRINTED_165_GATES, is165 } from '../data/printed165Gates';
 import { isNjtHoliday } from '../domain/holidays';
 import { clampFutureStamps, createBusSession, reduceBusSession, terminalIndicesFor, type BusSession, type BusSessionEvent } from '../domain/busLock';
 import { forgetLock, loadLock, saveLock, savedSessions, type SavedLock } from '../domain/lockStore';
@@ -1715,7 +1716,11 @@ function departureGate(ds: Dataset, dep: Departure, postings: GatePosting[]): Ga
   const boardStop = stops.get(dep.pattern.stopIds[dep.stopIndex] ?? '');
   if (boardStop?.terminal !== 'PABT') return undefined;
   const serviceMinute = Math.round((trips.get(dep.tripId)?.times[dep.stopIndex] ?? 0) / 60);
-  return gateFor(dep.tripInstanceId, dep.pattern.id, serviceMinute, weekdayType(dep.serviceDate), ds.meta.demo ? [] : postings, ds.meta.demo ? demoUsualGates : [], ds.publishedGates, dep.pattern.variant, dep.stopIndex);
+  const dayType = weekdayType(dep.serviceDate);
+  const answer = gateFor(dep.tripInstanceId, dep.pattern.id, serviceMinute, dayType, ds.meta.demo ? [] : postings, ds.meta.demo ? demoUsualGates : [], ds.publishedGates, dep.pattern.variant, dep.stopIndex);
+  // The live schedule has no printed gates; the 165's printed rules ride along only to flag a disagreement (D112).
+  const printed = ds.publishedGates ?? (is165(ds.routes.find(r => r.id === dep.pattern.routeId)?.shortName) ? PRINTED_165_GATES : undefined);
+  return withPrintedCheck(answer, printed, dep.pattern.variant ?? 'local', serviceMinute, dayType);
 }
 
 /**
@@ -1723,10 +1728,10 @@ function departureGate(ds: Dataset, dep: Departure, postings: GatePosting[]): Ga
  * than GATE_MAX_AGE_MS is already dropped in gateFor, and the source is named once on About & sources.
  */
 const GateText = ({ t, g }: { t: Strings; g: GateAnswer }) => g.status === 'posted'
-  ? <span className="gate-posted">{t.gatePosted(g.gate, g.door)}</span>
+  ? <><span className="gate-posted">{t.gatePosted(g.gate, g.door)}</span>{g.printed && <span className="gate-disagree">{t.gateDisagreeRow(g.printed.gate)}</span>}</>
   : <>{gateLine(t, g)}</>;
 const gateLine = (t: Strings, g: GateAnswer) =>
-  g.status === 'posted' ? t.gatePosted(g.gate, g.door)
+  g.status === 'posted' ? `${t.gatePosted(g.gate, g.door)}${g.printed ? ` · ${t.gateDisagreeRow(g.printed.gate)}` : ''}`
     : g.status === 'usual' ? t.gateUsual(g.gate, g.door)
       : g.status === 'published' ? `${t.gatePublished(g.gate, g.door)} · ${t.gateRuleTag}`
         : t.gateUnknown;
@@ -1739,7 +1744,8 @@ export function DepartureGateCard({ ds, dep, postings, t, lang }: {
   return (
     <div className="card gate-card" data-status={gate.status}>
       <h2>{t.gateTitle}</h2>
-      {gate.status === 'posted' && <><p className="gate-big">{t.gatePosted(gate.gate, gate.door)}</p></>}
+      {gate.status === 'posted' && <><p className="gate-big">{t.gatePosted(gate.gate, gate.door)}</p>
+        {gate.printed && <p className="gate-disagree-card" role="note">{t.gateDisagree(t.gatePosted(gate.gate, gate.door), t.gatePosted(gate.printed.gate, gate.printed.door))}</p>}</>}
       {gate.status === 'usual' && <><p className="gate-big">{t.gateUsual(gate.gate, gate.door)}</p><p className="muted small">{t.gateUsualNote(gate.samples)}</p></>}
       {gate.status === 'published' && <><p className="gate-big">{t.gatePublished(gate.gate, gate.door)}</p><p className="muted small">{t.gatePublishedNote(fmtYmd(gate.effective, lang))}</p></>}
       {gate.status === 'unknown' && <p className="gate-big">{t.gateUnknown}</p>}
@@ -1813,9 +1819,7 @@ function DepartureDetail({ ctx, dep, leg, pastReports, busSession, lockedLive, a
         <div className="row-between">
           <div><span className="muted">{t.departs}</span><div className="big-time"><TimeText ctx={ctx} at={dep.departs} estimated={dep.estimated} /></div></div>
           {alightIndex > dep.stopIndex && (
-            <div className="right">{scheduledArrival
-              ? <><span className="muted">{t.arrivesLabel}</span><div className="big-time"><TimeText ctx={ctx} at={scheduledArrival.at} estimated={scheduledArrival.estimated} /></div></>
-              : <span className="muted">{t.arrival.scheduleUnknown}</span>}</div>
+            scheduledArrival && <div className="right"><span className="muted">{t.arrivesLabel}</span><div className="big-time"><TimeText ctx={ctx} at={scheduledArrival.at} estimated={scheduledArrival.estimated} /></div></div>
           )}
         </div>
         {(dep.estimated || (alightIndex > dep.stopIndex && times[alightIndex]?.estimated)) && <p className="muted small">{t.estimatedNote}</p>}

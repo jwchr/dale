@@ -243,6 +243,8 @@ test('tracker opens close to bus, keeps manual overview, and offers transit geog
   const body = packet(); body.observations[0] = { ...body.observations[0]!, lat: stop.lat!, lon: stop.lon! };
   // The Dashboard's usual-range lookup is not part of this test; it fails quietly as if offline.
   await page.route('**/v1/arrival-confidence?**', r => r.abort('failed'));
+  // The other-buses list is not part of this test either.
+  await page.route('**/v1/buses', r => r.abort('failed'));
   await setup(page, () => body);
   await expect(page.locator('.waiting-map .map-views .route-map canvas')).toBeVisible({ timeout: 15000 });
   // Only timetable rows have left so far: the Just left button shows them, never as live.

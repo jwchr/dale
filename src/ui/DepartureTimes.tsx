@@ -28,8 +28,8 @@ export function DepartureTimes({ evidence, boarding, boardingEstimated, arrival,
     </span>
     <span className="dep-clock destination-clock">
       <span className="dep-place">{destination}</span>
-      <span className="dep-clock-line">{signal(!!liveArrival)}{liveArrival ? <span className="dep-arrival-time">{time(liveArrival.at, false)}</span>
-        : arrival ? <span className="dep-arrival-scheduled">{time(arrival.at, arrival.estimated)}</span> : <span className="dep-arrival-scheduled"><SignText text={t.arrival.scheduleUnknown} /></span>}</span>
+      <span className="dep-clock-line">{(liveArrival || arrival) && signal(!!liveArrival)}{liveArrival ? <span className="dep-arrival-time">{time(liveArrival.at, false)}</span>
+        : arrival ? <span className="dep-arrival-scheduled">{time(arrival.at, arrival.estimated)}</span> : null}</span>
       {liveArrival && <strong className="badge-destination-live"><SignText text={r.live} /></strong>}
       {liveArrival && arrival && <span className="dep-destination-original">{r.scheduleShort} {time(arrival.at, arrival.estimated)}</span>}
     </span>
