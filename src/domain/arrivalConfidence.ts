@@ -382,6 +382,9 @@ export function parseConfidenceAnswer(raw: unknown, key: ConfidenceKey): Confide
       || ['worst', 'best', 'earliest'].some((field) => Object.hasOwn(a, field))) return;
   } else if (!isRecord(a.worst) || !isRecord(a.best) || !isRecord(a.earliest)) return;
   if (typeof a.source !== 'string' || a.source.length > 120 || !isDate(a.firstServiceDate) || !isDate(a.lastServiceDate) || a.firstServiceDate > a.lastServiceDate) return;
+  // Each service day counts once, so the date range must hold at least that many days (Codex mutation tests).
+  const rangeDays = (Date.parse(a.lastServiceDate) - Date.parse(a.firstServiceDate)) / 86_400_000 + 1;
+  if (rangeDays < (a.scope === 'hour' ? a.days : a.samples)) return;
   if (!bucketsMatch(a.oneMinute, BUCKET_SHAPE.one) || !bucketsMatch(a.fiveMinute, BUCKET_SHAPE.five)) return;
   if (a.oneMinute.reduce((s, b) => s + b.count, 0) !== a.samples) return;
   // Five-minute counts must be the sums of the one-minute counts they cover, so both views show the same arrivals.
@@ -389,7 +392,9 @@ export function parseConfidenceAnswer(raw: unknown, key: ConfidenceKey): Confide
   if (!a.fiveMinute.every((b, i) => b.count === (i === 0 ? one[0] : i === a.fiveMinute.length - 1 ? one[last]
     : one.slice((i - 1) * 5 + 1, (i - 1) * 5 + 6).reduce((x, y) => x + y, 0)))) return;
   const u = a.uncertainty;
-  if (!u || !isInt(u.boundedSamples, 0, a.samples) || !(u.meanWindowSeconds === null || isInt(u.meanWindowSeconds, 0, 86400))) return;
+  // A mean window exists exactly when at least one arrival was bounded.
+  if (!u || !isInt(u.boundedSamples, 0, a.samples)
+    || !(u.boundedSamples === 0 ? u.meanWindowSeconds === null : isInt(u.meanWindowSeconds, 0, 86400))) return;
   const bucket = ({ fromMinute, toMinute, count }: ConfidenceBucket): ConfidenceBucket => ({ fromMinute, toMinute, count });
   const copyRecord = ({ minutes, delaySeconds, serviceDate, arrivedAt }: ConfidenceRecord): ConfidenceRecord => ({ minutes, delaySeconds, serviceDate, arrivedAt });
   const ready: ReadyConfidence = { v: 1, state: 'ready', samples: a.samples, minimumSamples: a.minimumSamples, query: want,
