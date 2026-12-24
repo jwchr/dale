@@ -292,7 +292,9 @@ describe('Newest readings in memory', () => {
   });
 
   it.each([['a field its parser never shows', { vehicleId: 'synthetic-bus' }], ['a link off the agency sites', { link: 'https://example.invalid/x' }],
-    ['a field from another parser', { routeTravelTime: 12 }]] as const)('skips a saved source with %s (Codex round 3)', (_label, extra) => {
+    ['a field from another parser', { routeTravelTime: 12 }], ['a mixed-case link field', { Link: 'https://example.invalid/x' }],
+    ['an email address in shown text', { title: 'Write to someone@example.invalid' }], ['markup in shown text', { title: '<b>Detour</b>' }],
+  ] as const)('skips a saved source with %s (Codex rounds 3 and 4)', (_label, extra) => {
     const latest = new LatestReadings();
     latest.accept('njtBusAdvisories', now, '<rss><channel><item><title>Detour</title><link>https://www.njtransit.com/item</link></item></channel></rss>');
     latest.accept('nws-alerts', now, JSON.stringify({ features: [] }));
@@ -310,6 +312,18 @@ describe('Newest readings in memory', () => {
     const [key, value] = Object.entries(extra)[0]!;
     expect(JSON.stringify(body)).not.toContain(JSON.stringify({ [key]: value }).slice(1, -1));
     expect(body.sources.find((s: { name: string }) => s.name === 'nws-alerts').receivedAt).toBe(now);
+  });
+
+  it('skips saved items that have no successful reading time (Codex round 4)', () => {
+    const latest = new LatestReadings();
+    latest.accept('njtBusAdvisories', now, '<rss><channel><item><title>Detour</title><link>https://www.njtransit.com/item</link></item></channel></rss>');
+    const copy = JSON.parse(latest.body(now));
+    const advisories = copy.sources.find((s: { name: string }) => s.name === 'njtBusAdvisories');
+    delete advisories.receivedAt;
+    Object.assign(advisories, { failedAt: now, lastFailure: 'http-error' });
+    const restored = new LatestReadings();
+    restored.restore(JSON.stringify(copy), now);
+    expect(JSON.stringify(JSON.parse(restored.body(now)))).not.toContain('Detour');
   });
 
   it.each([['a future receivedAt', { receivedAt: now + 61_000 }], ['a future failedAt', { failedAt: now + 61_000, lastFailure: 'http-error' }],

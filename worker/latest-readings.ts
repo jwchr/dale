@@ -235,11 +235,14 @@ export class LatestReadings {
       if (!source || !definition || this.readings.has(name as string)) continue;
       const { receivedAt, failedAt, lastFailure, omitted, items } = source;
       if (!Array.isArray(items) || !items.every(savedItem) || items.length > MAX_ITEMS) continue;
-      // Only fields this source's parser shows, and only agency links, so a bad copy cannot publish anything else.
-      const shown = new Set(SHOWN[definition.parser].map(field => field.toLowerCase()));
-      if (!items.every(item => Object.entries(item).every(([key, field]) => shown.has(key.toLowerCase())
-        && (key !== 'link' || (typeof field === 'string' && agencyRssLink(field) === field))))) continue;
+      // Only the exact fields this source's parser shows, text exactly as the live clean-up leaves it (no markup or
+      // email addresses) and only agency links, so a bad copy cannot publish anything the live path would not (Codex round 4).
+      const shown = new Set(SHOWN[definition.parser]);
+      if (!items.every(item => Object.entries(item).every(([key, field]) => shown.has(key)
+        && (typeof field !== 'string' || (key === 'link' ? agencyRssLink(field) === field : cleanText(field) === field))))) continue;
       if (!finite(receivedAt) && !finite(failedAt)) continue;
+      // Items come only from a successful reading, so a copy with items but no success time is not one the page made.
+      if (items.length && !finite(receivedAt)) continue;
       if ((receivedAt !== undefined && !plausible(receivedAt)) || (failedAt !== undefined && !plausible(failedAt))) continue;
       if (omitted !== undefined && !(Number.isSafeInteger(omitted) && (omitted as number) >= 0)) continue;
       if ((failedAt !== undefined || lastFailure !== undefined) && !(finite(failedAt) && failureCode(lastFailure))) continue;
