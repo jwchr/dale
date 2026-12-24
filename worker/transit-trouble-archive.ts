@@ -135,7 +135,7 @@ export class TroubleArchive {
       return context;
     };
     return {
-      /** Raw batch bytes read and schedule loads so far, for the public step counters. */
+      /** Raw batch bytes requested (by manifest size) and schedule loads tried so far, for the public step counters. */
       stats: () => ({ rawBytes: rawRead, contextLoads }),
       list: async (partition: string, after?: string) => {
         const prefix = `v1/${partition}/batches/`;

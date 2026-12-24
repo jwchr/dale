@@ -736,3 +736,22 @@ it('7b: the step counters name a deadline stop and reset at UTC midnight', async
   if (!('replay' in later)) throw new Error('Transit Trouble health has no replay counters');
   expect(later.replay).toMatchObject({ steps: 0, batches: 0, rawBytes: 0, ms: 0, contextLoads: 0 });
 });
+
+it('7c: a damaged saved step counter never stops the next step (Codex on #531)', async () => {
+  const h = jobHarness(), { start, end } = dayWindow(date);
+  for (let at = start - 30_000; at <= end + 120_000; at += 30_000) {
+    const p = point(at, date);
+    h.r2.poll(at, batch(h.ds, at, [p], [p]), h.ctx);
+  }
+  await h.job.step(nextMorning, 5000);
+  const row = h.storage.sql.exec('SELECT body FROM dale_trouble_control').toArray()[0] as { body: string };
+  const control = JSON.parse(row.body);
+  expect(control.replay.steps).toBe(1);
+  control.replay = { steps: 'many', ends: null };
+  h.storage.sql.exec('UPDATE dale_trouble_control SET body=?', JSON.stringify(control));
+  await h.job.step(nextMorning + 60_000, 5000);
+  const health = h.job.health(nextMorning + 60_000);
+  if (!('replay' in health)) throw new Error('Transit Trouble health has no replay counters');
+  expect(health.replay.steps).toBe(1);
+  expect(Object.values(health.replay.ends).reduce((sum, n) => sum + n, 0)).toBe(1);
+});

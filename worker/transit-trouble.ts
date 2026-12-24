@@ -146,7 +146,7 @@ const nextUtc = (now: number) => Date.parse(nextUtcDay(utcDate(now)) + 'T00:00:0
 const emptyHealth = (reason: Reason) => ({ operation: 'transit-trouble', methodVersion: METHOD_VERSION, reason });
 const count = (v: unknown) => integer(v) && v >= 0 ? v : 0;
 /** Today's public replay step counters: totals plus how each step ended, all counts (no keys, times or IDs). */
-const replayHealth = (stats: ReplayStats | undefined) => {
+const replayHealth = (stats: ReplayStats | undefined): ReplayStats & { ends: Record<StepEnd, number> } => {
   const ends = object(stats?.ends) ?? {};
   return { steps: count(stats?.steps), batches: count(stats?.batches), rawBytes: count(stats?.rawBytes), ms: count(stats?.ms),
     contextLoads: count(stats?.contextLoads), ends: Object.fromEntries(STEP_ENDS.map(end => [end, count(ends[end])])) as Record<StepEnd, number> };
@@ -626,7 +626,8 @@ export class TransitTrouble {
         troubleStart, earlyStart: ghostEarlyStart(work.ghost, window.start) } : undefined;
     let processed = 0;
     const tally = (end: StepEnd) => {
-      const stats = state.replay ??= { steps: 0, batches: 0, rawBytes: 0, ms: 0, contextLoads: 0, ends: {} }, read = page.stats();
+      // Rebuilt from clean counts each time, so a damaged saved field can never make a step throw (Codex on #531).
+      const stats: ReplayStats = state.replay = replayHealth(state.replay), read = page.stats();
       stats.steps++; stats.batches += processed; stats.rawBytes += read.rawBytes; stats.contextLoads += read.contextLoads;
       stats.ms += Math.max(0, Math.round(performance.now() - started));
       stats.ends[end] = (stats.ends[end] ?? 0) + 1;
