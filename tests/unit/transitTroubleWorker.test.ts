@@ -127,7 +127,7 @@ function jobHarness(ds = fixture()) {
 }
 type Harness = ReturnType<typeof jobHarness>;
 const nextMorning = east('00:15:00', '2026-12-02');
-const statusKeys = ['operation', 'methodVersion', 'reason', 'pendingDate', 'lastAttemptAt', 'lastSuccessAt', 'retryAt', 'stale', 'coverage', 'budget'].sort();
+const statusKeys = ['operation', 'methodVersion', 'reason', 'pendingDate', 'lastAttemptAt', 'lastSuccessAt', 'retryAt', 'stale', 'coverage', 'budget', 'replay'].sort();
 
 function summary(h: Pick<Harness, 'db'>) {
   const exists = h.db.prepare("SELECT name FROM sqlite_master WHERE name='dale_trouble_summary'").get();
@@ -698,4 +698,41 @@ it('7: a statewide-size day of polls finishes inside one UTC day of step budget,
   expect(budget.classAReserved * 1.8).toBeLessThanOrEqual(TROUBLE_LIMITS.a);
   expect(budget.classBReserved * 1.8).toBeLessThanOrEqual(TROUBLE_LIMITS.b);
   expect(budget.sqlWritesReserved * 1.8).toBeLessThanOrEqual(TROUBLE_LIMITS.writes);
+  // The public step counters account for every replay step and every batch, and name the 2 MB page cap as the usual stop.
+  // The budget also counts the few steps that are not replay pages (such as finishing the day).
+  const { replay } = health;
+  expect(replay.steps).toBeLessThanOrEqual(budget.steps);
+  expect(replay.steps).toBeGreaterThanOrEqual(budget.steps - 3);
+  expect(Object.values(replay.ends).reduce((sum, n) => sum + n, 0)).toBe(replay.steps);
+  expect(replay.batches).toBeGreaterThanOrEqual(polls - 4);
+  expect(replay.batches).toBeLessThanOrEqual(polls + 8);
+  expect(replay.rawBytes).toBeGreaterThan(replay.batches * 168_000);
+  expect(replay.ends['raw-cap']).toBeGreaterThan(replay.steps / 2);
+  expect(replay.ends['archive-retry']).toBe(0);
+  expect(replay.contextLoads).toBeGreaterThanOrEqual(1);
+  expect(replay.ms).toBeGreaterThanOrEqual(0);
+  privacy(replay);
 }, 120_000);
+
+it('7b: the step counters name a deadline stop and reset at UTC midnight', async () => {
+  const h = jobHarness(), { start, end } = dayWindow(date);
+  for (let at = start - 30_000; at <= end + 120_000; at += 30_000) {
+    const p = point(at, date);
+    h.r2.poll(at, batch(h.ds, at, [p], [p]), h.ctx);
+  }
+  const realNow = performance.now.bind(performance);
+  let calls = 0;
+  // Each clock read moves 100 ms, so the 5-second page runs out of time after a few batches.
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => realNow() + 100 * calls++);
+  try { await h.job.step(nextMorning, 5000); } finally { clock.mockRestore(); }
+  const first = h.job.health(nextMorning);
+  if (!('replay' in first)) throw new Error('Transit Trouble health has no replay counters');
+  expect(first.replay.steps).toBe(1);
+  expect(first.replay.ends.deadline + first.replay.ends['io-timeout']).toBe(1);
+  expect(first.replay.batches).toBeGreaterThan(0);
+  expect(first.replay.batches).toBeLessThan(32);
+  const tomorrow = Date.parse(utcDate(nextMorning) + 'T00:00:00Z') + 86_400_000 + 60_000;
+  const later = h.job.health(tomorrow);
+  if (!('replay' in later)) throw new Error('Transit Trouble health has no replay counters');
+  expect(later.replay).toMatchObject({ steps: 0, batches: 0, rawBytes: 0, ms: 0, contextLoads: 0 });
+});

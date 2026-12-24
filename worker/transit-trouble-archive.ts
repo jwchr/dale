@@ -16,8 +16,10 @@ const MANIFEST = '.manifest.json';
 const KEY = /^(\d{13})-([a-f0-9]{64})\.json\.gz(?:\.manifest\.json)?$/;
 const PREFIX_END = '~';
 
+/** Why a page stopped early: out of wall time, an R2 call still running at the deadline, the raw-bytes cap, or a second schedule load. */
+export type StepCause = 'deadline' | 'io-timeout' | 'raw-cap' | 'context-load';
 export class ArchiveFailure extends Error {
-  constructor(readonly reason: 'archive-retry' | 'step-limit' | 'context-limit') { super(reason); }
+  constructor(readonly reason: 'archive-retry' | 'step-limit' | 'context-limit', readonly cause?: StepCause) { super(reason); }
 }
 const decode = (bytes: ArrayBuffer | Uint8Array<ArrayBuffer>): unknown => JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
 type Receipt = { key: string; attempt: number; hash: string; conflict: boolean; after: string };
@@ -59,11 +61,11 @@ export class TroubleArchive {
     let contextLoads = 0, rawRead = 0;
     const io = async <T>(fn: () => Promise<T>): Promise<T> => {
       const left = deadline - performance.now();
-      if (left <= 0) throw new ArchiveFailure('step-limit');
+      if (left <= 0) throw new ArchiveFailure('step-limit', 'deadline');
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         return await Promise.race([fn(), new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new ArchiveFailure('step-limit')), left);
+          timer = setTimeout(() => reject(new ArchiveFailure('step-limit', 'io-timeout')), left);
         })]);
       } catch (error) {
         throw error instanceof ArchiveFailure ? error : new ArchiveFailure('archive-retry');
@@ -83,7 +85,7 @@ export class TroubleArchive {
       if (manifest.v !== 1 || manifest.rawSHA256 !== hash || typeof size !== 'number'
         || !Number.isSafeInteger(size) || size < 1 || size > maxBytes) return;
       if (!context) {
-        if (rawRead + size > MAX_PAGE_RAW) throw new ArchiveFailure('step-limit');
+        if (rawRead + size > MAX_PAGE_RAW) throw new ArchiveFailure('step-limit', 'raw-cap');
         rawRead += size;
       }
       const gzip = await get(key, maxBytes + 65_536, context);
@@ -113,7 +115,7 @@ export class TroubleArchive {
       const key = `v1/schedules/${(await io(() => digest(new TextEncoder().encode(version)))).slice(0, 24)}/${hash}.json.gz`;
       if (pointer !== key + MANIFEST) return;
       if (this.cached?.key === key) return this.cached.context;
-      if (contextLoads >= 1) throw new ArchiveFailure('step-limit');
+      if (contextLoads >= 1) throw new ArchiveFailure('step-limit', 'context-load');
       contextLoads++;
       const manifest = await manifestFor(key);
       const value = manifest?.kind === 'schedule' && manifest.feedVersion === version
@@ -129,10 +131,12 @@ export class TroubleArchive {
       // Cache a validated context before the deadline check, so a late load is reused next run (CodeRabbit on #380).
       // A missing archive object can be reconciled by a later job.
       if (context) this.cached = { key, context };
-      if (performance.now() >= deadline) throw new ArchiveFailure('step-limit');
+      if (performance.now() >= deadline) throw new ArchiveFailure('step-limit', 'deadline');
       return context;
     };
     return {
+      /** Raw batch bytes read and schedule loads so far, for the public step counters. */
+      stats: () => ({ rawBytes: rawRead, contextLoads }),
       list: async (partition: string, after?: string) => {
         const prefix = `v1/${partition}/batches/`;
         const lower = utcDate(start) === partition ? prefix + (start - 1) + '-' + PREFIX_END : undefined;

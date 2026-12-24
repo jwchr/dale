@@ -11,7 +11,7 @@ import { addDays, localYmd } from '../src/domain/time';
 import { type ArchiveReader } from './arrival-backfill';
 import { A_LIMIT, B_LIMIT, CORRIDOR_RESERVE, type HistoryArchive, type HistoryBucket } from './history-archive';
 import { HISTORY_HOT_MS, type HistoryJournal, type HistoryStorage } from './history-journal';
-import { ArchiveFailure, BATCHES_PER_STEP, LISTS_PER_STEP, STEP_MS, TroubleArchive } from './transit-trouble-archive';
+import { ArchiveFailure, BATCHES_PER_STEP, LISTS_PER_STEP, STEP_MS, TroubleArchive, type StepCause } from './transit-trouble-archive';
 import { DAY_MS, EASTERN, MAX_POLL_GAP, dayWindow, finishDay, flushGhostFixes, foldGhostPoll, foldPoll, integer, isoDate, newWork, object, utcDate,
   type DayReport, type GhostFixRow, type TroubleBatch, type TroubleWork } from './transit-trouble-reducer';
 import { DAY_ROW_LIMIT, METHOD_VERSION, parseTroubleSummary, SUMMARY_LIMIT, updateSummary } from './transit-trouble-summary';
@@ -77,8 +77,13 @@ interface Control {
   day: string; steps: number; ghostSteps?: number; writes: number; a: number; b: number;
   aggregateBytes: number; ghostRunRows?: number; ghostRunBytes?: number; workRows: number; carryRows: number; carryBytes: number; carryDate?: string;
   nextDate: string; lastRepairOn?: string; job?: Job; ghostPending?: GhostPending; ghostSkippedDays?: (string | GhostSkippedDay)[];
-  reason: Reason; lastAttemptAt?: number; lastSuccessAt?: number; latest?: DayReport['coverage'];
+  reason: Reason; lastAttemptAt?: number; lastSuccessAt?: number; latest?: DayReport['coverage']; replay?: ReplayStats;
 }
+/** How a public replay step ended: its whole page was read, it stopped early (and why), or it failed and backs off. */
+const STEP_ENDS = ['page-done', 'deadline', 'io-timeout', 'raw-cap', 'context-load', 'archive-retry', 'context-limit'] as const;
+type StepEnd = typeof STEP_ENDS[number];
+/** Today's public replay steps, counted in the control row the step already writes, so they cost no extra writes. */
+interface ReplayStats { steps: number; batches: number; rawBytes: number; ms: number; contextLoads: number; ends: Partial<Record<StepEnd, number>> }
 const newControl = (day: string, nextDate: string): Control =>
   ({ day, steps: 0, writes: 0, a: 0, b: 0, aggregateBytes: 0, workRows: 0, carryRows: 0, carryBytes: 0, nextDate, reason: 'waiting' });
 /** Earliest ghost-window poll a trip needs: 10 minutes before its scheduled time, less clock skew. */
@@ -140,6 +145,12 @@ function noteGhostSkip(state: Control, date: string, reason: GhostSkippedDay['re
 const nextUtc = (now: number) => Date.parse(nextUtcDay(utcDate(now)) + 'T00:00:00Z');
 const emptyHealth = (reason: Reason) => ({ operation: 'transit-trouble', methodVersion: METHOD_VERSION, reason });
 const count = (v: unknown) => integer(v) && v >= 0 ? v : 0;
+/** Today's public replay step counters: totals plus how each step ended, all counts (no keys, times or IDs). */
+const replayHealth = (stats: ReplayStats | undefined) => {
+  const ends = object(stats?.ends) ?? {};
+  return { steps: count(stats?.steps), batches: count(stats?.batches), rawBytes: count(stats?.rawBytes), ms: count(stats?.ms),
+    contextLoads: count(stats?.contextLoads), ends: Object.fromEntries(STEP_ENDS.map(end => [end, count(ends[end])])) as Record<StepEnd, number> };
+};
 
 export function troubleNotReady() {
   return Response.json({ status: 'not-ready' }, { status: 503, headers: { 'cache-control': 'no-store' } });
@@ -268,7 +279,7 @@ export class TransitTrouble {
   private reserve(state: Control, now: number, writes: number, steps = 0, a = 0, b = 0, archiveBytes = 0, ghostStep = false, headroom = false) {
     const ha = headroom ? LISTS_PER_STEP : 0, hb = headroom ? READS : 0;
     const utc = utcDate(now);
-    if (state.day !== utc) Object.assign(state, { day: utc, steps: 0, ghostSteps: 0, writes: 0, a: 0, b: 0 });
+    if (state.day !== utc) Object.assign(state, { day: utc, steps: 0, ghostSteps: 0, writes: 0, a: 0, b: 0, replay: undefined });
     if (ghostStep && (state.ghostSteps ?? 0) + steps > GHOST_ARCHIVE_STEPS) return this.pause('step-limit', now, nextUtc(now));
     if (this.storage.sql.databaseSize >= TROUBLE_LIMITS.database) return this.pause('storage-limit', now);
     if (state.writes + writes > TROUBLE_LIMITS.writes || (!ghostStep && state.steps + steps > TROUBLE_LIMITS.steps))
@@ -608,17 +619,23 @@ export class TransitTrouble {
     state.lastAttemptAt = now;
     state.reason = 'waiting';
     if (!this.reserve(state, now, 3, 1, LISTS_PER_STEP, READS)) return;
-    const page = this.archive.page(start, end, deadline);
+    const page = this.archive.page(start, end, deadline), started = performance.now();
     // An extended job can defer between pages if more unarchived input is found.
     const ghost = work.ghost && !job.ghostSkip && job.ghostReplayFrom !== ghostStart
       ? { record: retainGhostBoardFixes(work.ghost, work),
         troubleStart, earlyStart: ghostEarlyStart(work.ghost, window.start) } : undefined;
     let processed = 0;
+    const tally = (end: StepEnd) => {
+      const stats = state.replay ??= { steps: 0, batches: 0, rawBytes: 0, ms: 0, contextLoads: 0, ends: {} }, read = page.stats();
+      stats.steps++; stats.batches += processed; stats.rawBytes += read.rawBytes; stats.contextLoads += read.contextLoads;
+      stats.ms += Math.max(0, Math.round(performance.now() - started));
+      stats.ends[end] = (stats.ends[end] ?? 0) + 1;
+    };
     try {
       const listing = await page.list(next.partition, next.after);
       if (ghost && !work.ghostFixes && Object.values(work.ghost!).some(trip => trip.gps || trip.boardGps)) work.ghostHasGap = true;
       for (const row of listing.rows) {
-        if (performance.now() >= deadline) throw new ArchiveFailure('step-limit');
+        if (performance.now() >= deadline) throw new ArchiveFailure('step-limit', 'deadline');
         const value = await page.read(row);
         if (work.ghost && !next.ghostSkip && wrongGhostContext(job, value?.batch, row.attempt, window, !!value?.context))
           next.ghostSkip = 'schedule-context-unavailable';
@@ -639,8 +656,10 @@ export class TransitTrouble {
       }
       next.failures = 0;
       delete next.retryAt;
+      tally('page-done');
     } catch (error) {
       if (!(error instanceof ArchiveFailure)) throw error;
+      tally(error.cause ?? (error.reason === 'step-limit' ? 'deadline' : error.reason));
       if (error.reason === 'step-limit' && processed > 0) {
         next.failures = 0;
         delete next.retryAt;
@@ -1063,7 +1082,8 @@ export class TransitTrouble {
           predictionOmissions: count(coverage.predictionOmissions), continuity: coverage.continuity === 'seeded' ? 'seeded' : 'uncertain',
         } : null,
         budget: { steps: sameDay ? count(state?.steps) : 0, sqlWritesReserved: sameDay ? count(state?.writes) : 0,
-          classAReserved: sameDay ? count(state?.a) : 0, classBReserved: sameDay ? count(state?.b) : 0 } };
+          classAReserved: sameDay ? count(state?.a) : 0, classBReserved: sameDay ? count(state?.b) : 0 },
+        replay: replayHealth(sameDay ? state?.replay : undefined) };
     } catch (error) {
       return { ...emptyHealth(this.reason ?? (error instanceof StepFailure ? error.reason : 'storage-unavailable')),
         ...(this.retryAt ? { retryAt: this.retryAt } : {}) };
