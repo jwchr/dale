@@ -693,11 +693,11 @@ it('7: a statewide-size day of polls finishes inside one UTC day of step budget,
   expect(budget.classAReserved).toBeLessThanOrEqual(TROUBLE_LIMITS.a);
   expect(budget.classBReserved).toBeLessThanOrEqual(TROUBLE_LIMITS.b);
   expect(budget.sqlWritesReserved).toBeLessThanOrEqual(TROUBLE_LIMITS.writes);
-  // The daily budget covers at least 1.8 such days, so a backlog shrinks by most of a day each day.
-  expect(budget.steps * 1.8).toBeLessThanOrEqual(TROUBLE_LIMITS.steps);
-  expect(budget.classAReserved * 1.8).toBeLessThanOrEqual(TROUBLE_LIMITS.a);
-  expect(budget.classBReserved * 1.8).toBeLessThanOrEqual(TROUBLE_LIMITS.b);
-  expect(budget.sqlWritesReserved * 1.8).toBeLessThanOrEqual(TROUBLE_LIMITS.writes);
+  // The daily budget covers at least four such days, so a restarted or repaired day never leaves the summary stuck.
+  expect(budget.steps * 4).toBeLessThanOrEqual(TROUBLE_LIMITS.steps);
+  expect(budget.classAReserved * 4).toBeLessThanOrEqual(TROUBLE_LIMITS.a);
+  expect(budget.classBReserved * 4).toBeLessThanOrEqual(TROUBLE_LIMITS.b);
+  expect(budget.sqlWritesReserved * 4).toBeLessThanOrEqual(TROUBLE_LIMITS.writes);
   // The public step counters account for every replay step and every batch, and name the 2 MB page cap as the usual stop.
   // The budget also counts the few steps that are not replay pages (such as finishing the day).
   const { replay } = health;
