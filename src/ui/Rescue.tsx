@@ -6,7 +6,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { loadWalks } from '../data/rescueSchedule';
 import { byId } from '../domain/datasetIndex';
 import { hasCoordinates } from '../domain/direction';
-import { NEAR_HOME_M, rescueOptions, type RescueOption, type RescueTransfer, type RescueWider } from '../domain/rescue';
+import { rescueOptions, type RescueOption, type RescueTransfer, type RescueWider } from '../domain/rescue';
 import { formatTime12, localHour, localYmd } from '../domain/time';
 import type { Dataset } from '../domain/types';
 import type { WalkTable } from '../domain/walks';
@@ -43,8 +43,7 @@ export function Rescue({ ds, t, lang, now, fromStopId, homeStopId, usualRouteId,
     return () => { active = false; };
   }, [needsWalks]);
   // Any schedule version: each stop is checked against where it stood when measured (walkCovers).
-  const walks = needsWalks && walkTable && walkTable.maxM >= NEAR_HOME_M
-    ? walkTable : undefined;
+  const walks = needsWalks ? walkTable : undefined;
   // Searched once a minute, not on every screen update: the one-change search walks many stops (#225).
   // The load state is a new object on most renders, so the search is keyed on what it holds.
   const minute = Math.floor(now / 60_000);

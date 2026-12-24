@@ -88,6 +88,13 @@ it('rejects a mapped walk over 800 m even if the input table covers longer walks
   expect(result.nearHome.map(o => o.alightStopId)).not.toContain('Detour');
 });
 
+it('ignores a table measured to less than the near-home range and keeps the straight-line result', () => {
+  const walks = parseWalks({ ...metadata, maxM: 700, at: atFor({ H: 0, Footpath: 0 }), walks: { H: ['Footpath', 240], Footpath: ['H', 240] } });
+  const result = rescueOptions(ds, 'Board', 'H', now, undefined, undefined, undefined, undefined, walks);
+  expect(result.nearHome).toEqual(rescueOptions(ds, 'Board', 'H', now).nearHome);
+  expect(result.limitations).toContain('walk_straight_line_only');
+});
+
 it('falls back when the home stop is missing from the table', () => {
   const walks = table({ Detour: [] });
   const result = rescueOptions(ds, 'Board', 'H', now, undefined, undefined, undefined, undefined, walks);

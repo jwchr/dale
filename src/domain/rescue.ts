@@ -104,7 +104,9 @@ const LAST_FOLLOWER_DAYS = 7;
  * arrival first. `usualRouteId` marks same-line options, and the line's last listed trip home today is
  * kept even when later than the horizon or the limit, so a "last chance" is never hidden.
  */
-export function rescueOptions(corridor: Dataset, fromStopId: string, homeStopId: string, now: number, usualRouteId?: string, limit = 6, horizonMs = RESCUE_HORIZON_MS, wider?: RescueWider, walks?: WalkTable): RescueResult {
+export function rescueOptions(corridor: Dataset, fromStopId: string, homeStopId: string, now: number, usualRouteId?: string, limit = 6, horizonMs = RESCUE_HORIZON_MS, wider?: RescueWider, walkTable?: WalkTable): RescueResult {
+  // A table measured to a shorter range than the near-home limit would hide reachable stops.
+  const walks = walkTable && walkTable.maxM >= NEAR_HOME_M ? walkTable : undefined;
   const { ds, widerRouteIds } = withRescueSchedule(corridor, wider?.state === 'ready' ? wider.schedule : undefined);
   if (ds !== corridor) cacheDepartureLists(ds);
   const tz = ds.meta.timezone;

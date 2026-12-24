@@ -5,12 +5,13 @@ import { parseWalks, type WalkTable } from '../domain/walks';
 
 let walksPromise: Promise<WalkTable | undefined> | undefined;
 
-/** One on-demand request per page. The service worker saves successful responses for offline use. */
+/** One on-demand request per page; a failed load is tried again next time. The service worker saves successful responses for offline use. */
 export function loadWalks() {
   return walksPromise ??= fetch(`${import.meta.env.BASE_URL}data/walks.json`)
     .then(response => response.ok ? response.json() : undefined)
     .then(value => value === undefined ? undefined : parseWalks(value))
-    .catch(() => undefined);
+    .catch(() => undefined)
+    .then(table => { if (!table) walksPromise = undefined; return table; });
 }
 
 /** Why the wider routes are not in this search. Each one is said to the rider; none means "no other bus". */

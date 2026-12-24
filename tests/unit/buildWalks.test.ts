@@ -1,18 +1,21 @@
 import { expect, it } from 'vitest';
 // @ts-expect-error plain ESM script without type declarations
-import { buildWalks } from '../../scripts/build-walks.mjs';
+import { buildWalks, noWalking } from '../../scripts/build-walks.mjs';
 
 // Independently computed metres per degree at the equator on the 6,371 km reference sphere.
 const degrees = (metres: number) => metres / 111_194.9266;
 const location = (east: number, north: number) => ({ lon: degrees(east), lat: degrees(north) });
 const stop = (id: string, east: number, north: number) => ({ id, ...location(east, north) });
 function ways(...paths: [number, number][][]) {
-  const elements = paths.flatMap((path, i) => {
+  const elements: Record<string, unknown>[] = paths.flatMap((path, i) => {
     const nodes = path.map(([east, north], j) => ({ type: 'node', id: i * 100 + j, ...location(east, north) }));
     return [...nodes, { type: 'way', id: i, nodes: nodes.map(n => n.id) }];
   });
+  // The query's tags-only second part; this one names a way outside the test map.
+  elements.push({ type: 'way', id: 9999, tags: { highway: 'trunk', oneway: 'yes' } });
   return { osm3s: { timestamp_osm_base: '2026-11-19T10:00:00Z' }, elements };
 }
+const tagged = (osm: ReturnType<typeof ways>, id: number, tags: Record<string, string>) => ({ ...osm, elements: [...osm.elements, { type: 'way', id, tags }] });
 const schedule = (stops: ReturnType<typeof stop>[]) => ({ meta: { feedVersion: 'synthetic' }, stops });
 
 it('projects onto the nearest edge, shares and splits its vertices, and counts both walk offsets', () => {
@@ -48,7 +51,43 @@ it('excludes stops 200 m apart with a 1.5 km walk across a river', () => {
 it('finds a shorter path via a shared junction, including when the first path seen is longer', () => {
   const osm = ways([[0, 0], [0, 10], [300, 0]], [[0, 0], [100, 0], [300, 0]]);
   // The two ways share the same OSM endpoints, as ways at an actual junction do.
-  (osm.elements.at(-1) as { nodes: number[] }).nodes = [0, 101, 2];
+  (osm.elements.find(e => e.type === 'way' && e.id === 1) as { nodes: number[] }).nodes = [0, 101, 2];
   const { table } = buildWalks(osm, schedule([stop('A', 0, 0), stop('B', 300, 0)]));
   expect(table.walks).toEqual({ A: ['B', 300], B: ['A', 300] });
+});
+
+it('does not walk along a ramp or a divided highway with no sidewalk, and leaves a stop on one unmeasured', () => {
+  // Way 0 is the highway; way 1 is a street that leaves both of its ends and loops 300 m away.
+  const osm = ways([[0, 0], [500, 0]], [[0, 0], [0, 300], [500, 300], [500, 0]]);
+  (osm.elements.find(e => e.type === 'way' && e.id === 1) as { nodes: number[] }).nodes = [0, 101, 102, 1];
+  const stops = schedule([stop('OnHighway', 250, -5), stop('A', -5, 20), stop('B', 505, 20)]);
+  expect(buildWalks(osm, stops).table.walks).toEqual({ A: ['OnHighway', 280, 'B', 550], B: ['OnHighway', 280, 'A', 550], OnHighway: ['A', 280, 'B', 280] });
+  const blocked = buildWalks(tagged(osm, 0, { highway: 'trunk', oneway: 'yes', ref: 'NJ 3' }), stops);
+  // Around the street loop is 1,070 m, over the limit, so A and B are not a walk.
+  expect(blocked.table.walks).toEqual({ A: [], B: [] });
+  expect(blocked.stats).toMatchObject({ snapped: 2, highwayStops: 1, outsideWalkingRange: 1, unknownWalkingRange: 2 });
+  // A mapped sidewalk keeps the highway walkable.
+  expect(buildWalks(tagged(osm, 0, { highway: 'trunk', oneway: 'yes', sidewalk: 'right' }), stops).table.walks.OnHighway).toEqual(['A', 280, 'B', 280]);
+  // So does a walkable way mapped over the same segment, listed after the highway.
+  const shared = tagged(osm, 0, { highway: 'trunk', oneway: 'yes' });
+  shared.elements.push({ type: 'way', id: 2, nodes: [0, 1] });
+  expect(buildWalks(shared, stops).table.walks.OnHighway).toEqual(['A', 280, 'B', 280]);
+});
+
+it.each([
+  [{ highway: 'trunk_link', oneway: 'yes' }, true],
+  [{ highway: 'trunk_link' }, true],
+  [{ highway: 'trunk_link', foot: 'yes' }, false],
+  [{ highway: 'trunk', oneway: 'yes', foot: 'use_sidepath' }, true],
+  [{ highway: 'trunk', oneway: 'yes', 'sidewalk:left': 'yes' }, false],
+  [{ highway: 'trunk', oneway: 'yes', sidewalk: 'separate' }, true],
+  [{ highway: 'trunk' }, false],
+  [{ highway: 'primary', oneway: 'yes' }, false],
+])('treats %j as no walking: %s', (tags, expected) => {
+  expect(noWalking(tags)).toBe(expected);
+});
+
+it('refuses a response saved from the old query without highway tags', () => {
+  const osm = ways([[0, 0], [100, 0]]);
+  expect(() => buildWalks({ ...osm, elements: osm.elements.filter(e => !('tags' in e)) }, schedule([stop('A', 0, 0)]))).toThrow('no highway tags');
 });

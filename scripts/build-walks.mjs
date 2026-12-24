@@ -2,9 +2,13 @@
 // https://www.openstreetmap.org/copyright
 // Save the response to this Overpass query, then pass it as --osm:
 // [out:json][timeout:900][maxsize:2000000000];
-// way["highway"]["highway"!~"^(motorway|motorway_link|construction|proposed|raceway|bus_guideway|abandoned|platform)$"]["foot"!~"^(no|private)$"]["access"!~"^(no|private)$"]["area"!="yes"](40.74,-74.27,41.01,-73.93);
-// (._;>;);
+// way["highway"]["highway"!~"^(motorway|motorway_link|construction|proposed|raceway|bus_guideway|abandoned|platform)$"]["foot"!~"^(no|private)$"]["access"!~"^(no|private)$"]["area"!="yes"](40.74,-74.27,41.01,-73.93)
+// ->.walk;
+// (.walk;>;);
 // out skel qt;
+// way.walk["highway"~"^(trunk|trunk_link)$"];
+// out tags qt;
+// The last line repeats ramps and divided highways with their tags only, so noWalking() can drop them.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
@@ -20,24 +24,38 @@ const cell = (degrees) => Math.floor(degrees / CELL_DEGREES);
 const cellKey = (x, y) => x + ',' + y;
 const byId = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 
+const WALK_ALLOWED = /^(yes|designated|permissive)$/;
+const SIDEWALK = /^(yes|both|left|right)$/;
+// A ramp or a divided highway is a walk only where the map shows a sidewalk or allows walking on it.
+// Many of them (Route 3 in Clifton, half of Route 17) carry no foot=no tag at all.
+export function noWalking(tags) {
+  if (tags.highway !== 'trunk_link' && !(tags.highway === 'trunk' && tags.oneway === 'yes')) return false;
+  if (WALK_ALLOWED.test(tags.foot ?? '')) return false;
+  return !['sidewalk', 'sidewalk:both', 'sidewalk:left', 'sidewalk:right'].some(key => SIDEWALK.test(tags[key] ?? ''));
+}
+
 // The grid contains segment bounding boxes. Search only cells touching the stop's snap radius.
 function indexWays(elements) {
   const nodes = new Map();
+  const blocked = new Set();
   for (const element of elements) {
     if (element.type === 'node') nodes.set(element.id, element);
+    else if (element.type === 'way' && !element.nodes && element.tags && noWalking(element.tags)) blocked.add(element.id);
   }
   const grid = new Map();
   const edges = new Map();
   for (const way of elements) {
-    if (way.type !== 'way') continue;
+    if (way.type !== 'way' || !way.nodes) continue;
     for (let i = 1; i < way.nodes.length; i++) {
       const a = nodes.get(Math.min(way.nodes[i - 1], way.nodes[i]));
       const b = nodes.get(Math.max(way.nodes[i - 1], way.nodes[i]));
       if (!a || !b) throw new Error('Overpass response is missing a way node. Fetch the full query again.');
       if (a === b) continue;
       const key = a.id + ',' + b.id;
-      if (edges.has(key)) continue;
-      const edge = { a, b };
+      const seen = edges.get(key);
+      // A segment shared with a walkable way stays walkable.
+      if (seen) { if (!blocked.has(way.id)) seen.blocked = false; continue; }
+      const edge = { a, b, blocked: blocked.has(way.id) };
       edges.set(key, edge);
       for (let x = cell(Math.min(a.lon, b.lon)); x <= cell(Math.max(a.lon, b.lon)); x++) {
         for (let y = cell(Math.min(a.lat, b.lat)); y <= cell(Math.max(a.lat, b.lat)); y++) {
@@ -87,9 +105,12 @@ function buildGraph(elements, stops) {
   const { edges, grid } = indexWays(elements);
   const snapped = new Map();
   const onEdge = new Map();
+  let highwayStops = 0;
   for (const stop of stops) {
     const snap = snapStop(stop, grid);
-    if (!snap) continue;
+    // A stop on a highway shoulder has no mapped walk; it keeps the labeled straight line.
+    if (snap?.edge.blocked) highwayStops++;
+    if (!snap || snap.edge.blocked) continue;
     snapped.set(stop.id, snap);
     const list = onEdge.get(snap.edge);
     if (list) list.push(snap);
@@ -105,6 +126,7 @@ function buildGraph(elements, stops) {
     }
   };
   for (const edge of edges.values()) {
+    if (edge.blocked) continue;
     let previous = edge.a;
     let fraction = 0;
     for (const snap of onEdge.get(edge)?.sort((a, b) => a.fraction - b.fraction) ?? []) {
@@ -118,7 +140,7 @@ function buildGraph(elements, stops) {
     }
     if (previous !== edge.b) connect(previous, edge.b);
   }
-  return { graph, snapped };
+  return { graph, snapped, highwayStops };
 }
 
 class MinHeap {
@@ -178,13 +200,16 @@ export function buildWalks(osm, schedule) {
       || !osm.elements.some(element => element.type === 'way')) {
     throw new Error('Invalid or incomplete Overpass response. Fetch the full query again.');
   }
+  if (!osm.elements.some(element => element.type === 'way' && !element.nodes && element.tags)) {
+    throw new Error('Overpass response has no highway tags. Fetch the full query again, including its last two lines.');
+  }
   const stops = schedule.stops.filter(hasCoordinates).sort((a, b) => byId(a.id, b.id));
-  const { graph, snapped } = buildGraph(osm.elements, stops);
+  const { graph, snapped, highwayStops } = buildGraph(osm.elements, stops);
   // An empty row still proves a stop was snapped. An absent pair between two snapped stops
   // is outside walking range. An absent row leaves the distance unknown.
   const neighbours = new Map([...snapped.keys()].map(id => [id, []]));
   const ratios = [];
-  const stats = { stops: schedule.stops.length, snapped: snapped.size, walkingPairs: 0,
+  const stats = { stops: schedule.stops.length, snapped: snapped.size, highwayStops, walkingPairs: 0,
     straightPairs: 0, outsideWalkingRange: 0, unknownWalkingRange: 0 };
   for (const [i, stop] of stops.entries()) {
     const start = snapped.get(stop.id);
