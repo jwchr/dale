@@ -35,7 +35,8 @@ describe('GPS stop passes across schedules (Codex review on #383)', () => {
     expect(between[0]).toMatchObject({ arrivedAt: start + 30_333, windowSeconds: 30, lateSeconds: 61 });
     const stopped = deriveArrivals(copy, [earlier, atStop]).events;
     expect(stopped).toHaveLength(1);
-    expect(stopped[0]).toMatchObject({ arrivedAt: start + 61_000, windowSeconds: 61, lateSeconds: 0 });
+    expect(stopped[0]).toMatchObject({ arrivedAt: start + 61_000, windowSeconds: 61 });
+    expect(stopped[0]).not.toHaveProperty('lateSeconds');
     const unbounded = deriveArrivals(copy, [atStop]).events;
     expect(unbounded).toHaveLength(1);
     expect(unbounded[0]).not.toHaveProperty('windowSeconds');
@@ -139,7 +140,7 @@ describe('scheduled match and day type', () => {
       { tripInstanceId: 'NOPE@20261104', observedAt: 1, ...base },
     ]);
     expect(events).toEqual([
-      { key, serviceDate: '20261104', arrivedAt: at('20261104', '07:02:30'), delaySeconds: 150, windowSeconds: 30, lateSeconds: 0 },
+      { key, serviceDate: '20261104', arrivedAt: at('20261104', '07:02:30'), delaySeconds: 150, windowSeconds: 30 },
       { key: { ...key, schedMinute: 24 * 60 + 10 }, serviceDate: '20261104', arrivedAt: Date.parse('2026-11-05T05:15:00Z'), delaySeconds: 300 },
     ]);
     expect(skipped).toEqual({ 'estimated-time': 1, 'outside-corridor': 1, 'stop-mismatch': 1, 'inactive-date': 1, 'implausible-delay': 1, 'unknown-trip': 1 });
@@ -163,7 +164,7 @@ describe('scheduled match and day type', () => {
     expect(first.events[0]).not.toHaveProperty('windowSeconds');
     // Next fold: still stopped at stop 1 (not new), then first seen stopped at stop 3.
     const second = deriveArrivals(ds, [stopped(trip, at('20261104', '07:01:00'), 0, '1'), moving(trip, at('20261104', '07:30:00')), stopped(trip, at('20261104', '07:41:00'), 2, '3')], first.continuity);
-    expect(second.events).toEqual([{ key: { ...key, stopId: '3', schedMinute: 460 }, serviceDate: '20261104', arrivedAt: at('20261104', '07:41:00'), delaySeconds: 60, windowSeconds: 2400, lateSeconds: 0 }]);
+    expect(second.events).toEqual([{ key: { ...key, stopId: '3', schedMinute: 460 }, serviceDate: '20261104', arrivedAt: at('20261104', '07:41:00'), delaySeconds: 60, windowSeconds: 2400 }]);
     // A position without a stop call never becomes an arrival.
     expect(deriveArrivals(ds, [moving(trip, at('20261104', '07:00:00'))]).events).toEqual([]);
   });

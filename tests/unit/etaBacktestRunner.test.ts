@@ -141,7 +141,7 @@ it('reports GPS window percentiles and keeps a 60 second whole bracket in tight 
   }
 });
 
-it('splits every score set by GPS method and uses the exact 60,000 ms tight cutoff', async () => {
+it('splits every score set by GPS method and uses the exact 60,000 ms tight cutoff (at-stop passes have no upper bound, so never tight)', async () => {
   const archive = fakeArchive(), context = archive.schedule();
   const at = midnight - 300_000, next = at + 86_400_000;
   archive.batch(at + 30_001, context, [
@@ -156,9 +156,9 @@ it('splits every score set by GPS method and uses the exact 60,000 ms tight cuto
     record(next, middleLon, stopCall, 'synthetic-second-trip', '20261110'),
   ]);
   const report = await runEtaBacktest(archive.reader, from, '2026-11-11');
-  expect(report.windows).toMatchObject({ share: 0.75, tightShare: 0.5 });
+  expect(report.windows).toMatchObject({ share: 0.75, tightShare: 0.25 });
   for (const { all, bracketed, tight } of Object.values(report.scores)) {
-    for (const [block, combined, atStop, betweenFixes] of [[all, 4, 1, 2], [bracketed, 3, 1, 2], [tight, 2, 1, 1]] as const) {
+    for (const [block, combined, atStop, betweenFixes] of [[all, 4, 1, 2], [bracketed, 3, 1, 2], [tight, 1, 0, 1]] as const) {
       expect(block.allRoutes.scores[0]?.predicted).toBe(combined);
       expect(block.atStop.allRoutes.scores[0]?.predicted).toBe(atStop);
       expect(block.atStop.byRoute['165T']?.scores[0]?.predicted).toBe(atStop);
@@ -260,6 +260,21 @@ it('applies the GTFS fall-back time origin and excludes an endpoint exactly at t
   const complete = await runEtaBacktest(archive.reader, date, '2026-11-02');
   expect(complete).toMatchObject({ passesHistoryOnly: 0, scoredServiceDates: { first: date, last: date, count: 1 } });
   expect(complete.scores.cell.all.allRoutes.scores[0]?.mae).toBe(0);
+});
+
+it.each([
+  ['3 hours 1 minute', 15 * 3600 + 49 * 60, 1],
+  ['exactly 3 hours', 15 * 3600 + 50 * 60, 0],
+  ['1 hour', 17 * 3600 + 50 * 60, 0],
+])('scores a service date only when the folders read run %s past its last scheduled stop', async (_room, middle, count) => {
+  const archive = fakeArchive(), context = archive.schedule('synthetic-late-room', middle);
+  // Eastern standard time on Nov 9: the last stop is 10 minutes after the middle one, and the Nov 9 folder ends at midnight UTC.
+  const at = Date.parse(from + 'T00:00:00Z') + (middle + 5 * 3600) * 1000;
+  archive.batch(at, context, [record(at, middleLon, stopCall)]);
+  const short = await runEtaBacktest(archive.reader, from, from);
+  expect(short).toMatchObject({ eventsCounted: 1, passesHistoryOnly: 1 - count, scoredServiceDates: { count } });
+  const longer = await runEtaBacktest(archive.reader, from, to);
+  expect(longer).toMatchObject({ passesHistoryOnly: 0, scoredServiceDates: { first: from, last: from, count: 1 } });
 });
 
 it('uses only fully read folders to score service dates after a cap stop', async () => {

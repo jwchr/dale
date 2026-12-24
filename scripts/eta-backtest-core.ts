@@ -23,6 +23,8 @@ const MANIFEST = '.manifest.json';
 const RECEIPT_KEY = /^(\d{13})-([a-f0-9]{64})\.json\.gz(?:\.manifest\.json)?$/;
 const MAX_CONTEXT_RAW = 16_000_000;
 const TIGHT_WINDOW_MS = 60_000;
+// A service date is scored only when the folders read also cover 3 hours after its last scheduled stop, for late buses.
+const LATE_ROOM_MS = 3 * 3600_000;
 const MULTIPLE_VEHICLES = Symbol('multiple-vehicles');
 type ObjectSkip = 'missing' | 'manifest-mismatch' | 'undecodable' | 'unknown-schedule';
 interface Receipt { key: string; attempt: number; hash: string; conflict: boolean }
@@ -243,9 +245,9 @@ export async function runEtaBacktest(reader: EtaBacktestReader, from: string, to
   const bracketed = events.filter((event): event is ArrivalEvent & { windowSeconds: number } => event.windowSeconds !== undefined);
   const tight = bracketed.filter(({ bracketMs }) => bracketMs !== undefined && bracketMs <= TIGHT_WINDOW_MS);
   const windows = bracketed.map(event => event.windowSeconds).sort((a, b) => a - b);
-  const brackets = bracketed.map(event => event.windowSeconds + (event.lateSeconds ?? 0)).sort((a, b) => a - b);
+  const brackets = bracketed.flatMap(event => event.lateSeconds === undefined ? [] : [event.windowSeconds + event.lateSeconds]).sort((a, b) => a - b);
   const routes = [...new Set(events.map(event => event.key.route))].sort();
-  const covered = new Set([...serviceSpans].filter(([, span]) => span.from <= span.to && span.from >= start && span.to < fullThrough)
+  const covered = new Set([...serviceSpans].filter(([, span]) => span.from <= span.to && span.from >= start && span.to + LATE_ROOM_MS < fullThrough)
     .map(([date]) => date));
   const scored = [...covered].sort().map(date => date.replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3'));
   const scoredDates = new Set(scored);

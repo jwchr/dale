@@ -118,12 +118,13 @@ export function arrivalEvents(ds: Dataset, arrivals: readonly ObservedArrival[])
     const delaySeconds = Math.round((a.observedAt - tripTimeAt(ds, trip, serviceDate, a.stopIndex)) / 1000);
     if (!(day >= 0 && day < MAX_DAY_INDEX) || delaySeconds < -MAX_EARLY_SECONDS || delaySeconds > MAX_LATE_SECONDS) { skip('implausible-delay'); continue; }
     const window = a.notBefore !== undefined ? Math.round((a.observedAt - a.notBefore) / 1000) : undefined;
-    const lateSeconds = a.notAfter === undefined ? 0 : Math.max(0, Math.round((a.notAfter - a.observedAt) / 1000));
+    // An at-stop pass has no later fix, so its true time has no upper bound (plan docs/ETA_BACKTEST.md).
+    const lateSeconds = a.notAfter === undefined ? undefined : Math.max(0, Math.round((a.notAfter - a.observedAt) / 1000));
     const event: ArrivalEvent = { key: { route: route.shortName, direction: pattern.directionId, stopId: a.stopId, schedMinute: Math.floor(seconds / 60), dayType: dayTypeOf(calendar, serviceDate) },
-      serviceDate, arrivedAt: a.observedAt, delaySeconds, ...(window !== undefined && window >= 0 ? { windowSeconds: window, lateSeconds } : {}) };
+      serviceDate, arrivedAt: a.observedAt, delaySeconds, ...(window !== undefined && window >= 0 ? { windowSeconds: window, ...(lateSeconds !== undefined ? { lateSeconds } : {}) } : {}) };
     // Backtest metadata is available to direct callers without changing the existing serialized event.
     if (a.how !== undefined) Object.defineProperty(event, 'how', { value: a.how });
-    if (a.notBefore !== undefined) Object.defineProperty(event, 'bracketMs', { value: (a.notAfter ?? a.observedAt) - a.notBefore });
+    if (a.notBefore !== undefined && a.notAfter !== undefined) Object.defineProperty(event, 'bracketMs', { value: a.notAfter - a.notBefore });
     const arrival = trip.arrivals?.[a.stopIndex];
     if (arrival != null && arrival !== seconds) Object.defineProperty(event, 'arrivalDiffSeconds', { value: seconds - arrival });
     events.push(event);
