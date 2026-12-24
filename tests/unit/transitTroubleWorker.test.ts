@@ -740,6 +740,8 @@ it('7b: the step counters name a deadline stop and reset at UTC midnight', async
   const fresh = h.job.health(tomorrow);
   if (!('replay' in fresh)) throw new Error('Transit Trouble health has no replay counters');
   expect(fresh.replay.steps).toBe(1);
+  // Yesterday's end counts are not carried over either (Codex on #531).
+  expect(Object.values(fresh.replay.ends).reduce((sum, n) => sum + n, 0)).toBe(1);
 });
 
 it('7c: a damaged saved step counter never stops the next step (Codex on #531)', async () => {
@@ -787,5 +789,7 @@ it('7d: a page whose save rolls back is not counted, and skipped conflicting pol
   expect(health.replay.batches).toBe(4);
   // The failed page is still counted as a step that ended for its retry (Neon on #531).
   expect(health.replay.ends['archive-retry']).toBe(1);
+  // Every counted step has exactly one end, so the failed page also counts as a step (Codex on #531).
+  expect(health.replay.steps).toBe(Object.values(health.replay.ends).reduce((sum, n) => sum + n, 0));
   expect(health.replay.steps).toBeGreaterThanOrEqual(2);
 });
