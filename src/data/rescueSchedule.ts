@@ -1,6 +1,18 @@
 import { parseRescueSchedule, type RescueSchedule } from '../domain/rescueSchedule';
 import { withTownNames } from '../domain/dataset';
 import type { Dataset } from '../domain/types';
+import { parseWalks, type WalkTable } from '../domain/walks';
+
+let walksPromise: Promise<WalkTable | undefined> | undefined;
+
+/** One on-demand request per page; a failed load is tried again next time. The service worker saves successful responses for offline use. */
+export function loadWalks() {
+  return walksPromise ??= fetch(`${import.meta.env.BASE_URL}data/walks.json`)
+    .then(response => response.ok ? response.json() : undefined)
+    .then(value => value === undefined ? undefined : parseWalks(value))
+    .catch(() => undefined)
+    .then(table => { if (!table) walksPromise = undefined; return table; });
+}
 
 /** Why the wider routes are not in this search. Each one is said to the rider; none means "no other bus". */
 export type WiderMissing = 'not_official' | 'not_configured' | 'not_offered' | 'feed_mismatch' | 'offline' | 'invalid';

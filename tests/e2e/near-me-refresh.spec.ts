@@ -63,7 +63,7 @@ for (const lang of ['en', 'es'] as const) {
     await expect(rows).toHaveCount(2);
     await expect(rows.first().locator('strong')).toHaveText(`Maple Ave & Main St ${strings[lang].stopToward('NYC')}`);
     await expect(rows.first().locator('.muted')).toHaveText('164 · 165');
-    await expect(rows.first().locator('.stop-number')).toContainText(strings[lang].nearMe.distance(10));
+    await expect(rows.first().locator('.stop-number')).not.toContainText(' m');
     await expect(rows.nth(1).locator('strong')).toHaveText(`Maple Ave & Main St ${strings[lang].stopToward('Demo Terminal')}`);
     expect(network).toEqual([]);
     await requests(page, 1);

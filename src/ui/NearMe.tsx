@@ -164,8 +164,8 @@ export function NearMe({ ds, t, onPick, autoAsk, visible, filter, leading, colla
       </>}
       {state.status === 'done' && shown.length > 0 && (
         <ul className={numbered ? 'results numbered' : 'results'}>
-          {shown.map(({ stop, distanceM, stopIds }, i) => (
-            <li key={stop.id} id={`near-${i}`} data-n={numbered ? i + 1 : undefined}><StopChoice ds={ds} stop={stop} stopIds={stopIds} t={t} onPick={onPick} distance={n.distance(distanceM)} /></li>
+          {shown.map(({ stop, stopIds }, i) => (
+            <li key={stop.id} id={`near-${i}`} data-n={numbered ? i + 1 : undefined}><StopChoice ds={ds} stop={stop} stopIds={stopIds} t={t} onPick={onPick} /></li>
           ))}
         </ul>
       )}

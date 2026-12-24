@@ -17,7 +17,8 @@ test.describe('with location allowed', () => {
     await expect(list).toHaveCount(1);
     await expect(list.first()).toContainText('Maple Ave & Main St (to NYC)');
     await expect(page.locator('.near-me')).toContainText('good to about 25 m');
-    await expect(page.locator('.near-me')).toContainText('straight lines, not walking routes');
+    await expect(page.locator('.near-me')).toContainText('Nearest stops, closest first.');
+    await expect(page.locator('.near-me .results .stop-number').first()).not.toContainText(' m');
     const { violations } = await new AxeBuilder({ page }).include('.near-me').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
     expect(violations.map((v) => v.id)).toEqual([]);
     await page.getByRole('button', { name: 'To New Jersey' }).click();

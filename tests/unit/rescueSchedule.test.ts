@@ -302,3 +302,26 @@ it('merging keeps corridor objects as they are', () => {
   expect(merged.routes.slice(0, corridor.routes.length)).toEqual(corridor.routes);
   expect(merged.stops.find((s) => s.id === 'S1')).toBe(corridor.stops.find((s) => s.id === 'S1'));
 });
+
+describe('loading walking distances on the phone', () => {
+  it('tries again after a failed load instead of keeping the failure for the whole visit', async () => {
+    vi.resetModules();
+    const { loadWalks } = await import('../../src/data/rescueSchedule');
+    const good = { v: 1, source: 'OpenStreetMap', osmBase: '2026-12-01T00:00:00Z', feedVersion: 'x', maxM: 800, at: { A: [40.9, -74.1], B: [40.9, -74.1] }, walks: { A: ['B', 100], B: [] } };
+    const net = vi.fn()
+      .mockRejectedValueOnce(new TypeError('network'))
+      .mockResolvedValueOnce(new Response('x', { status: 503 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(good)));
+    vi.stubGlobal('fetch', net);
+    try {
+      expect(await loadWalks()).toBeUndefined();
+      expect(await loadWalks()).toBeUndefined();
+      const table = await loadWalks();
+      expect(table?.maxM).toBe(800);
+      expect(await loadWalks()).toBe(table);
+      expect(net).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
