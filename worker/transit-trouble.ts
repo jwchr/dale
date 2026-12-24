@@ -20,11 +20,15 @@ import { DAY_ROW_LIMIT, METHOD_VERSION, parseTroubleSummary, SUMMARY_LIMIT, upda
 // and a statewide day has about 2,800 polls. The old 128 steps (256 Class A, 10,000 Class B) replayed about half a day
 // per UTC day, so finished days fell about a week behind. These caps replay about two days per UTC day; per-step CPU,
 // wall time and page size are unchanged. Worst case adds about 23,000 Class A and 900,000 Class B a month, inside D86.
-export const TROUBLE_LIMITS = { steps: 512, writes: 4096, a: 1024, b: 40_000, database: DATABASE_HEADROOM_BYTES,
+// Dec 24, 2026: 512 steps finished only about 1.4 days a night live, and a partial day's repair needs a second replay
+// from the same caps, so one restarted day left the summary stuck. Three times the steps clear about four days a UTC day.
+// Private ghost steps get their own cap: the last tracked weekday bus starts near 3:35 AM, so one ghost day reads about
+// 500 polls past midnight (about 45 pages, then its boards and rollup). The old eight a day could never finish one.
+// These are ceilings; a caught-up day stops when its work is done. If every credit were used every day, a 32-day window
+// would add about 98,000 Class A and 2.6 million Class B, inside D86.
+export const TROUBLE_LIMITS = { steps: 1536, ghostSteps: 256, writes: 16_384, a: 4096, b: 120_000, database: DATABASE_HEADROOM_BYTES,
   aggregates: 32_000_000, scratch: 16_000_000, wallMs: STEP_MS, cpuMs: 100 } as const;
 const MINUTE = 60_000, PREROLL = 5 * MINUTE, COLD_PREROLL = 45 * MINUTE, DAILY_START = 15 * MINUTE, KEEP_WRITES = 2500;
-// Up to eight private steps per UTC day, counted separately from public replay.
-const GHOST_ARCHIVE_STEPS = 8;
 const DAY_REPAIR_LIMIT = 2;
 // 250,001 UTF-16 code units encode to at most 750,003 bytes.
 const PART = 250_000;
@@ -280,7 +284,7 @@ export class TransitTrouble {
     const ha = headroom ? LISTS_PER_STEP : 0, hb = headroom ? READS : 0;
     const utc = utcDate(now);
     if (state.day !== utc) Object.assign(state, { day: utc, steps: 0, ghostSteps: 0, writes: 0, a: 0, b: 0, replay: undefined });
-    if (ghostStep && (state.ghostSteps ?? 0) + steps > GHOST_ARCHIVE_STEPS) return this.pause('step-limit', now, nextUtc(now));
+    if (ghostStep && (state.ghostSteps ?? 0) + steps > TROUBLE_LIMITS.ghostSteps) return this.pause('step-limit', now, nextUtc(now));
     if (this.storage.sql.databaseSize >= TROUBLE_LIMITS.database) return this.pause('storage-limit', now);
     if (state.writes + writes > TROUBLE_LIMITS.writes || (!ghostStep && state.steps + steps > TROUBLE_LIMITS.steps))
       return this.pause('sql-budget', now, nextUtc(now));
@@ -461,7 +465,12 @@ export class TransitTrouble {
       if (!this.hasUnarchived(waiting.start - job.preroll!, waiting.end + LIVE_MAX_AGE_MS)) job = undefined;
     }
     if (!job) {
-      if (this.ghost && state.ghostPending && state.nextDate > due) {
+      if (this.ghost && state.ghostPending && state.nextDate <= due) {
+        // Behind: finish this day's private pages before the next day starts, or that day loses its ghost count
+        // ('prior-rollup-pending'). Only while it moves: any failure or limit lets the public day start right away.
+        if (now >= this.ghostRetryAt) await this.retryGhost(state, now, deadline);
+        if (this.ghostRetryReason === undefined) return;
+      } else if (this.ghost && state.ghostPending) {
         if (now >= this.ghostRetryAt) {
           await this.retryGhost(state, now, deadline);
           if (this.ghostRetryReason !== 'storage-limit' && this.ghostRetryReason !== 'r2-budget'

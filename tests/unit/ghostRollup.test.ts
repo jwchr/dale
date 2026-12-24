@@ -19,7 +19,7 @@ import { createFeedClass, createRouter } from '../../worker/service';
 import { readGhostRuns, readTrouble, retainGhostBoardFixes, TransitTrouble, TROUBLE_LIMITS } from '../../worker/transit-trouble';
 import { METHOD_VERSION } from '../../worker/transit-trouble-summary';
 import { TroubleArchive } from '../../worker/transit-trouble-archive';
-import { MAX_POLL_GAP, dayWindow, flushGhostFixes, foldPoll, isoDate, matchContext, newWork, readBatch, utcDate } from '../../worker/transit-trouble-reducer';
+import { MAX_POLL_GAP, dayWindow, flushGhostFixes, foldPoll, isoDate, matchContext, newWork, readBatch, utcDate, type TroubleBatch } from '../../worker/transit-trouble-reducer';
 import { batch, date, east, fixture, point, SECRET, service, STOP, TRIP, VEHICLE } from '../helpers/transitTrouble';
 
 const AT = east('08:10:00');
@@ -1190,14 +1190,14 @@ describe('Ghost rollup round four', () => {
     expect(await h.latest()).toBe(rollupDate);
     const afterReset = east('19:05:00', '2026-12-02');
     h.bucket.get.mockClear();
-    // 130 one-minute steps from 7:05 PM stay before the next Eastern day's 12:15 AM replay start.
-    for (let step = 0; step < 130; step++) {
+    // 280 one-minute steps from 7:05 PM stay before the next Eastern day's 12:15 AM replay start.
+    for (let step = 0; step < 280; step++) {
       if (step === 4 || step === 100) trouble = h.start();
       await trouble.step(afterReset + step * MINUTE, 5000);
     }
-    expect.soft(h.bucket.get.mock.calls.filter(([key]) => key === rollupKey(rollupDate))).toHaveLength(8);
+    expect.soft(h.bucket.get.mock.calls.filter(([key]) => key === rollupKey(rollupDate))).toHaveLength(TROUBLE_LIMITS.ghostSteps);
     expect.soft(h.control().steps).toBe(0);
-    expect.soft(h.control().ghostSteps).toBe(8);
+    expect.soft(h.control().ghostSteps).toBe(TROUBLE_LIMITS.ghostSteps);
     h.bucket.get.mockImplementation(get);
     const following = east('00:15:00', '2026-12-03');
     for (let step = 0; step < 8; step++) await trouble.step(following + step * MINUTE, 5000);
@@ -1244,7 +1244,11 @@ describe('Ghost rollup round four', () => {
     const original = h.available.get(rollupKey(rollupDate))!.slice();
     const following = east('00:15:00', '2026-12-03');
     trouble = h.start();
+    // The pending day gets the first try. This read fails, so Dec 2 starts right away without its private count.
+    const get = h.bucket.get.getMockImplementation()!;
+    h.bucket.get.mockImplementation(async key => { if (key === rollupKey(rollupDate)) throw new Error('synthetic R2 outage'); return get(key); });
     await trouble.step(following, 5000);
+    h.bucket.get.mockImplementation(get);
     expect(h.control().ghostPending?.date).toBe(date);
     for (let step = 1; step < 8; step++) await trouble.step(following + step * MINUTE, 5000);
     expect(await h.latest()).toBe('2026-12-02');
@@ -2709,18 +2713,59 @@ describe('Ghost rollup round fourteen', () => {
     expect(h.control().ghostPending).toBeUndefined();
   });
 
-  it('CR14-budget lets a reserved eighth private step finish its immutable write', async () => {
+  it('finishes a real-size night past 3:30 AM inside one day of private steps', async () => {
+    // Live weekday schedule, Dec 24, 2026: the last tracked bus starts at 3:35 AM, so about 500 polls follow midnight.
+    const ds = schedule(27 * 3600 + 35 * 60), h = replayHarness(ds), pad = 'x'.repeat(168_000);
+    const { end } = dayWindow(date), last = east('04:07:00', '2026-12-02');
+    let polls = 0;
+    for (let at = end - 5 * MINUTE; at <= last; at += 30_000, polls++) h.seal(at, batch(ds, at, [], [], { pad } as Partial<TroubleBatch>));
+    expect(polls).toBeGreaterThan(490);
+    await run(h, nextMorning, 600);
+    expect(archived(h)).toMatchObject({ date: rollupDate });
+    expect(h.control().ghostPending).toBeUndefined();
+    // The old cap of eight could never finish this night; two such nights fit the new one.
+    expect(h.control().ghostSteps).toBeGreaterThan(40);
+    expect(h.control().ghostSteps * 2).toBeLessThanOrEqual(TROUBLE_LIMITS.ghostSteps);
+  });
+
+  it('writes every day of a backlog instead of skipping the days behind a pending one', async () => {
+    const ds = schedule(26 * 3600), h = replayHarness(ds);
+    // A first look before 12:15 AM work fixes the oldest unfinished day; then nothing runs for three days.
+    await h.start().step(nextMorning, 5000);
+    expect(h.control().nextDate).toBe(date);
+    const reasons = await run(h, east('07:00:00', '2026-12-05'), 60);
+    expect(reasons).not.toContain('step-failed');
+    expect(await h.latest()).toBe('2026-12-04');
+    expect(h.control().ghostSkippedDays ?? []).toEqual([]);
+    for (const day of ['2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04'])
+      expect(h.available.has(rollupKey(day)), day).toBe(true);
+    expect(readGhostRuns(h.storage)?.through).toBe('2026-12-04');
+  });
+
+  it('a broken pending ghost day never holds the late-bus summary back during a backlog', async () => {
+    const ds = schedule(26 * 3600), h = replayHarness(ds), get = h.bucket.get.getMockImplementation()!;
+    h.bucket.get.mockImplementation(async key => {
+      if (key === rollupKey(rollupDate)) throw new Error('synthetic private R2 outage');
+      return get(key);
+    });
+    await h.start().step(nextMorning, 5000);
+    await run(h, east('07:00:00', '2026-12-05'), 60);
+    expect(await h.latest()).toBe('2026-12-04');
+    expect(h.control().ghostPending?.date).toBe(date);
+  });
+
+  it('CR14-budget lets the last reserved private step finish its immutable write', async () => {
     const h = replayHarness();
     h.bucket.put.mockImplementationOnce(async () => { throw new Error('synthetic put failure'); });
     await run(h, nextMorning, 4);
     expect(await h.latest()).toBe(rollupDate);
     expect(h.control().ghostPending).toBeDefined();
     const state = h.control();
-    state.ghostSteps = 7;
+    state.ghostSteps = TROUBLE_LIMITS.ghostSteps - 1;
     h.db.prepare('UPDATE dale_trouble_control SET body=? WHERE method=?').run(JSON.stringify(state), METHOD_VERSION);
 
     await run(h, nextMorning + 4 * MINUTE, 1);
-    expect(h.control()).toMatchObject({ steps: state.steps, ghostSteps: 8 });
+    expect(h.control()).toMatchObject({ steps: state.steps, ghostSteps: TROUBLE_LIMITS.ghostSteps });
     expect(readGhostRuns(h.storage)?.through).toBe(rollupDate);
     expect(h.control().ghostPending).toBeUndefined();
   });
