@@ -138,7 +138,8 @@ async function main() {
   };
   let report;
   const lock = ledger + '.lock';
-  let ledgerSaved = false;
+  // The ledger covers this run's reads once it holds them or the whole reserved cap; only then may the lock go.
+  let ledgerCovers = false;
   try { await mkdir(lock, { mode: 0o700 }); }
   catch { throw new CliError('Could not lock the monthly ledger. Check the directory and whether a run is active or needs reconciliation.'); }
   try {
@@ -146,16 +147,18 @@ async function main() {
     const readCap = Math.min(MONTHLY_READ_CAP - previousReads, optionCap);
     if (readCap <= 0) throw new CliError('No reads remain in the backtest cap.');
     if (workerClassB + readCap > 5_000_000) throw new CliError('The backtest cap exceeds the remaining monthly Class B headroom.');
+    // Count the whole cap before the first read, so a run that is killed still counts every read it could have made.
+    try { await saveJson(ledger, { month, reads: previousReads + readCap }); }
+    catch { throw new CliError('Could not reserve reads in the monthly ledger. Check the ledger directory.'); }
+    ledgerCovers = true;
     try { report = await runEtaBacktest(reader, args.from, args.to, { readCap }); }
     catch { throw new CliError('Backtest failed. Check the UTC date range and the local reader responses.'); }
     finally {
-      try {
-        await saveJson(ledger, { month, reads: previousReads + reads });
-        ledgerSaved = true;
-      } catch { throw new CliError('Could not save the monthly ledger. Reconcile the read count before removing the ledger lock.'); }
+      try { await saveJson(ledger, { month, reads: previousReads + reads }); }
+      catch { throw new CliError('Could not save the monthly ledger. It still counts the whole read cap for this run.'); }
     }
   } finally {
-    if (reads === 0 || ledgerSaved) await rmdir(lock);
+    if (reads === 0 || ledgerCovers) await rmdir(lock);
   }
   try { await saveJson(out, report, true); }
   catch { throw new CliError(reportError); }

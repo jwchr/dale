@@ -558,7 +558,7 @@ it('resets the old UTC month and records a failed reader request without leaking
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
-it('renames complete files and keeps the old ledger and lock when publishing the new ledger fails', async () => {
+it('renames complete files and keeps the reserved read cap when publishing the final ledger fails', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'eta-cli-rename-'));
   const base = 'http://127.0.0.1:8787', out = join(dir, 'report.json'), ledger = join(dir, 'test-ledger.json');
   const interceptRename = (failLedger: boolean) => `data:text/javascript,${encodeURIComponent(`
@@ -569,10 +569,11 @@ it('renames complete files and keeps the old ledger and lock when publishing the
     fs.rename = async (temp, path) => {
       if (dirname(temp) !== dirname(path) || temp === path) throw new Error('Expected a separate file in the same directory');
       const ready = JSON.parse(await fs.readFile(temp, 'utf8'));
-      if (path.endsWith('test-ledger.json') && ready.reads !== 12 && ready.reads !== 13) throw new Error('Wrong ledger');
+      const reservation = ready.reads === 500000;
+      if (path.endsWith('test-ledger.json') && !reservation && ready.reads !== 12 && ready.reads !== 13) throw new Error('Wrong ledger');
       if (path.endsWith('report.json') && ready.reads !== 1) throw new Error('Wrong report');
       await fs.writeFile(path + '.renamed', 'verified');
-      if (${failLedger} && path.endsWith('test-ledger.json')) throw new Error('Synthetic rename failure');
+      if (${failLedger} && path.endsWith('test-ledger.json') && !reservation) throw new Error('Synthetic rename failure');
       await rename(temp, path);
     };
     syncBuiltinESMExports();
@@ -587,12 +588,13 @@ it('renames complete files and keeps the old ledger and lock when publishing the
     const next = join(dir, 'next-report.json');
     const failure = runCli(base, next, interceptRename(true));
     expect(failure.status).toBe(1);
-    expect(failure.stderr).toContain('Could not save the monthly ledger.');
-    expect(JSON.parse(await readFile(ledger, 'utf8')).reads).toBe(12);
-    expect(await readdir(dir)).toContain('test-ledger.json.lock');
+    expect(failure.stderr).toContain('Could not save the monthly ledger. It still counts the whole read cap for this run.');
+    // The reservation written before the first read stays, so the failed run can never be undercounted.
+    expect(JSON.parse(await readFile(ledger, 'utf8')).reads).toBe(500_000);
+    expect(await readdir(dir)).not.toContain('test-ledger.json.lock');
     expect(await readdir(dir)).not.toContain('next-report.json');
-    const blocked = runCli(base, next);
-    expect(blocked.status).toBe(1);
-    expect(blocked.stderr).toContain('Could not lock the monthly ledger.');
+    const spent = runCli(base, next);
+    expect(spent.status).toBe(1);
+    expect(spent.stderr).toContain('No reads remain in the backtest cap.');
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
