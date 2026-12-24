@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { LatestResponse } from '../../src/domain/latestReadings';
-import { LatestReadings, LATEST_MAX_BYTES, MAX_TOTAL_SAVED_TEXT, parseLatestReading } from '../../worker/latest-readings';
+import { LatestReadings, LATEST_MAX_BYTES, MAX_TOTAL_SAVED_TEXT, parseLatestReading, savedKeys } from '../../worker/latest-readings';
 
 const now = Date.UTC(2026, 11, 18, 17);
 const parse = (name: string, data: unknown) => parseLatestReading(name, JSON.stringify(data));
@@ -320,17 +320,29 @@ describe('Newest readings in memory', () => {
 
   it('keeps all saved answers together under the memory total, and frees room when an answer shrinks (Codex on #530)', () => {
     const latest = new LatestReadings();
-    const big = (title: string) => rss(`<item><title>${title}</title><description>${'x'.repeat(1_400_000)}</description></item>`);
-    latest.accept('njtBusAdvisories', now, big('One'));
-    latest.accept('incidents', now, big('Two'));
-    latest.accept('njtRailAdvisories', now, big('Three'));
+    const big = (title: string) => rss(`<item><title>${title}</title><description>${'x'.repeat(700_000)}</description></item>`);
+    const names = savedKeys().map(key => key.slice('latest-raw:'.length)).filter(name => parseLatestReading(name, advisory)?.length);
+    const count = Math.ceil(MAX_TOTAL_SAVED_TEXT / 700_000) + 1, used = names.slice(0, count);
+    expect(used).toHaveLength(count);
+    used.forEach((name, index) => latest.accept(name, now, big('Feed ' + index)));
     const entries = latest.unsaved()!.entries;
     const saved = Object.values(entries).reduce((sum, entry) => sum + (entry.text?.length ?? 0), 0);
     expect(saved).toBeLessThanOrEqual(MAX_TOTAL_SAVED_TEXT);
-    expect(entries['latest-raw:njtRailAdvisories']).toEqual({ receivedAt: now });
-    expect(packet(latest).sources.find(s => s.name === 'njtRailAdvisories')?.items[0]?.title).toBe('Three');
-    latest.accept('njtBusAdvisories', now + 1_000, advisory);
-    latest.accept('njtRailAdvisories', now + 2_000, big('Three again'));
-    expect(latest.unsaved()!.entries['latest-raw:njtRailAdvisories']?.text).toContain('Three again');
+    const last = used.at(-1)!;
+    expect(entries['latest-raw:' + last]).toEqual({ receivedAt: now });
+    expect(packet(latest).sources.find(s => s.name === last)?.items[0]?.title).toBe('Feed ' + (count - 1));
+    latest.accept(used[0]!, now + 1_000, advisory);
+    latest.accept(last, now + 2_000, big('Again'));
+    expect(latest.unsaved()!.entries['latest-raw:' + last]?.text).toContain('Again');
+  });
+
+  it('counts the saved-answer limit in characters, so a non-Latin-1 answer stays under 2 MB (CodeRabbit on #530)', () => {
+    const latest = new LatestReadings();
+    latest.accept('njtBusAdvisories', now, rss(`<item><title>Snow</title><description>${'\u96ea'.repeat(760_000)}</description></item>`));
+    expect(latest.unsaved()?.entries['latest-raw:njtBusAdvisories']).toEqual({ receivedAt: now });
+    latest.accept('njtBusAdvisories', now + 1_000, rss(`<item><title>Snow</title><description>${'\u96ea'.repeat(700_000)}</description></item>`));
+    const text = latest.unsaved()?.entries['latest-raw:njtBusAdvisories']?.text;
+    expect(text).toBeDefined();
+    expect(text!.length * 2).toBeLessThanOrEqual(1_500_000);
   });
 });

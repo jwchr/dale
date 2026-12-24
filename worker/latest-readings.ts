@@ -198,8 +198,11 @@ type Reading = Pick<LatestSource, 'items' | 'receivedAt' | 'failedAt' | 'lastFai
 /** One feed's last raw answer and last failure, kept in private Durable Object storage so a restart can rebuild its reading. */
 export interface SavedReading { receivedAt?: number; text?: string; failedAt?: number; lastFailure?: string }
 export const SAVED_PREFIX = 'latest-raw:';
-/** Durable Object storage takes at most 2 MB in one value. */
-const MAX_SAVED_TEXT = 1_500_000;
+/**
+ * Durable Object storage takes at most 2 MB in one value, and stores a string with any non-Latin-1 character at two
+ * bytes per character, so 750,000 characters is at most 1.5 MB whatever the text (CodeRabbit on #530).
+ */
+const MAX_SAVED_TEXT = 750_000;
 /** All saved answers together, in UTF-16 code units (about 8 MB of memory), well inside the 128 MB isolate (Codex on #530). */
 export const MAX_TOTAL_SAVED_TEXT = 4_000_000;
 /** The storage key of every feed's saved answer, read back once at startup. */
@@ -273,7 +276,7 @@ export class LatestReadings {
     const failure = prior?.failedAt !== undefined && prior.failedAt > receivedAt
       ? { failedAt: prior.failedAt, lastFailure: prior.lastFailure } : {};
     this.readings.set(name, { receivedAt, items, ...failure });
-    // A very large answer, or one past the total for all feeds, is not saved; after a restart that feed waits for its
+    // A very large answer (over 750,000 characters), or one past the total for all feeds, is not saved; after a restart that feed waits for its
     // next answer, as before.
     const room = MAX_TOTAL_SAVED_TEXT - this.savedText + (this.saved.get(name)?.text?.length ?? 0);
     this.remember(name, { receivedAt, ...(text.length <= Math.min(MAX_SAVED_TEXT, room) && { text }), ...failure });
