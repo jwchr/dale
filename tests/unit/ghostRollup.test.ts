@@ -2924,8 +2924,9 @@ describe('Often missing restart (Codex #525 round 4)', () => {
     settleGhostPending(checkpoint, '2026-12-11');
     expect(checkpoint.pending).toEqual({});
   });
-  // With 3 misses of 7 needed, k new runs with m misses leave 7 - k places for erased runs.
-  it.each([[4, 0, true], [5, 0, false], [5, 1, true], [6, 1, false], [6, 2, true], [2, 2, true], [3, 3, false], [1, 0, true]] as const)(
+  // With 3 misses of 7 needed, k new runs with m misses leave 7 - k places for erased runs. A trip already flagged by
+  // its new runs stays pending, since erased misses could still add dates to it (Codex #528).
+  it.each([[4, 0, true], [5, 0, false], [5, 1, true], [6, 1, false], [6, 2, true], [2, 2, true], [3, 3, true], [6, 6, true], [7, 3, false], [1, 0, true]] as const)(
     '%i new runs with %i misses: still pending %s', (runs, misses, kept) => {
       const checkpoint: GhostRunsCheckpoint = { through: '2026-12-10', runs: missOn(runsOf(weekday, days('2026-12-10', runs)), weekday, misses), pending: { [weekday]: '2026-12-01' } };
       settleGhostPending(checkpoint, '2026-12-10');

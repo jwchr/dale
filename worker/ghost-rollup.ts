@@ -269,9 +269,9 @@ export function restartGhostRuns(checkpoint: GhostRunsCheckpoint, date: string) 
   Object.assign(checkpoint, { runs: {}, rule: GHOST_MISS_RULE, ruleSince: date, pending });
 }
 
-/** An erased key stops mattering once its new runs decide the Often missing rule on their own (already MISSING_THRESHOLD
- * misses, or too few runs left for erased misses to reach it, which holds once the last MISSING_RUNS runs are all new),
- * or once its erased runs would have been retired before it ran again (or by now, if it has not run again). */
+/** An erased key stops mattering once its last MISSING_RUNS runs are all new, once too few places are left for erased
+ * misses to flag it, or once its erased runs would have been retired before it ran again (or by now, if it has not run
+ * again). A key its new runs already flag stays pending: its erased misses could still change the dates shown (Codex #528). */
 export function settleGhostPending(checkpoint: GhostRunsCheckpoint, date: string) {
   for (const [id, last] of Object.entries(checkpoint.pending ?? {})) {
     const group = Object.hasOwn(checkpoint.runs, id) ? checkpoint.runs[id] : undefined;
@@ -282,7 +282,7 @@ export function settleGhostPending(checkpoint: GhostRunsCheckpoint, date: string
     const firstNew = group?.runs.at(-1)?.[0] ?? date;
     const runs = group?.runs.length ?? 0, missed = group?.runs.filter(([, miss]) => miss).length ?? 0;
     // Erased runs fill at most the MISSING_RUNS - runs older places, so with this few new misses they cannot flag it.
-    const decided = missed >= MISSING_THRESHOLD || missed + Math.max(0, MISSING_RUNS - runs) < MISSING_THRESHOLD;
+    const decided = runs >= MISSING_RUNS || missed + (MISSING_RUNS - runs) < MISSING_THRESHOLD;
     if (decided || daysBetween(last, firstNew) > (holiday ? RETIRED_HOLIDAY_DAYS : RETIRED_DAYS)) delete checkpoint.pending![id];
   }
 }
