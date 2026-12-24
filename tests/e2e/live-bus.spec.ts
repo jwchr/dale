@@ -208,6 +208,48 @@ test('destination arrival requires an exact official stopped-at report and retai
   await page.reload(); await page.locator('.last-arrival summary').click(); await expect(page.locator('.last-arrival')).toContainText('NJ Transit observed the bus stopped');
 });
 
+// NJ Transit's bus feed never sends a stopped-at report, so GPS fixes alone have to carry both facts (review, Dec 23, 2026).
+const gpsOnly = (now: number, lat: number, lon: number) => packet(now, { observations: [{ tripInstanceId: 'T1@20261104', vehicleId: 'bus-A', observedAt: now - 15000, lat, lon }] });
+
+test('GPS alone tells a waiting rider the locked bus is past their stop, as Dale’s estimate', async ({ page }) => {
+  const stop = liveDataset.stops.find(s => s.id === '3')!;
+  let body = gpsOnly(NOW, stop.lat! + 0.0025, stop.lon! - 0.0015); await setup(page, () => body);
+  await page.getByRole('button', { name: 'I’m waiting at this stop', exact: true }).click();
+  // One fix near the far end proves nothing yet.
+  expect((await saved(page)).session.phase).toBe('waiting');
+  const next = NOW + 31000; body = gpsOnly(next, stop.lat!, stop.lon!);
+  await page.clock.fastForward(31000);
+  const notice = page.locator('.bus-lock p.warn').filter({ hasText: 'The bus already passed' });
+  await expect(notice).toContainText('Dale’s estimate from NJ Transit GPS');
+  await expect(page.locator('#backup-buses-heading + p')).toContainText('NJ Transit’s GPS shows your bus past your stop (Dale’s estimate)');
+  await expect(page.locator('.bus-lock')).not.toContainText(/without stopping|already stopped past/);
+  // The countdown card at the top must not keep saying the bus is coming.
+  await expect(page.getByText('NJ Transit’s GPS shows this bus past your stop (Dale’s estimate)').first()).toBeVisible();
+  await expect(page.locator('main')).not.toContainText(/min away|Coming ·/);
+  const session = (await saved(page)).session;
+  expect(session.phase).toBe('passed'); expect(session.stopCalls ?? []).toEqual([]); expect(session.reports).toEqual([]);
+  expect(session.gpsPass).toMatchObject({ reached: 2, at: next - 15000, observedAt: next - 15000, vehicleId: 'bus-A' });
+  // Only a position along the trip is kept, never coordinates.
+  expect(Object.keys(session.gpsPass).sort()).toEqual(['at', 'carry', 'observedAt', 'reached', 'vehicleId']);
+});
+
+test('GPS alone records a boarded rider’s arrival as an estimate', async ({ page }) => {
+  const stop = liveDataset.stops.find(s => s.id === '3')!;
+  let body = gpsOnly(NOW, stop.lat! + 0.0025, stop.lon! - 0.0015); await setup(page, () => body);
+  await page.getByRole('button', { name: 'I’m waiting at this stop', exact: true }).click();
+  await page.getByRole('button', { name: 'Bus arrived', exact: true }).click(); await page.getByRole('button', { name: 'I boarded', exact: true }).click();
+  const result = page.getByRole('dialog').locator('.destination-arrival');
+  await expect(result).toContainText('Arrival not confirmed');
+  const next = NOW + 31000; body = gpsOnly(next, stop.lat!, stop.lon!);
+  await page.clock.fastForward(31000);
+  await expect(result).toContainText('Estimated arrival');
+  await expect(result).toContainText('Dale’s estimate from NJ Transit GPS');
+  await expect(result).not.toContainText('NJ Transit observed the bus stopped');
+  const arrival = await page.evaluate(() => JSON.parse(localStorage.getItem('arriba.arrival.v1.g2')!));
+  expect(arrival.source).toBe('gps_estimate'); expect(arrival.at).toBe(next - 15000); expect(arrival).not.toHaveProperty('lat');
+  expect((await saved(page)).session.phase).toBe('onboard');
+});
+
 test('manual destination confirmation has its own source and is distinct from ending a ride', async ({ page }) => {
   await setup(page, () => null);
   await page.getByRole('button', { name: 'I’m waiting at this stop', exact: true }).click();

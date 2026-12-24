@@ -33,11 +33,13 @@ interface Props {
   lockedLive?: { state: LiveRequestState; snapshot?: LiveBusSnapshot; judgedAt?: number };
   /** The locked bus's vehicle number: GPS from any other bus is left out until the rider confirms it in the lock panel. */
   lockedVehicleId?: string;
+  /** The locked ride already knows the bus is past the rider's stop, so this card stops counting down to it (review, Dec 23, 2026). */
+  lockedPassed?: 'official' | 'gps';
 }
 
 const Heart = () => <svg width="30" height="30" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12 21s-7.5-4.6-9.5-9.2C1 8.3 3.3 5 6.6 5c2 0 3.6 1.1 5.4 3 1.8-1.9 3.4-3 5.4-3C20.7 5 23 8.3 21.5 11.8 19.5 16.4 12 21 12 21z" /></svg>;
 
-export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, place, stopName, lock, locked, lockedLive, lockedVehicleId }: Props) {
+export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, place, stopName, lock, locked, lockedLive, lockedVehicleId, lockedPassed }: Props) {
   const s = busCheckStrings[lang];
   const request = useMemo(() => requestFor(ds, dep, toStopId), [ds, dep, toStopId]);
   const requests = useMemo(() => [request], [request]);
@@ -99,7 +101,7 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
   const seen = lastSeen.key === sampleKey ? lastSeen : undefined;
   const lastGps = gpsAt ?? seen?.at ?? list.at(-1)?.observedAt;
   // A bus that passed the stop, was cancelled or skips it is not coming, so it never shows as alive.
-  const over = evidence?.kind === 'cancelled' || evidence?.kind === 'passed' || evidence?.kind === 'boarding-skipped' || evidence?.kind === 'destination-skipped';
+  const over = !!lockedPassed || evidence?.kind === 'cancelled' || evidence?.kind === 'passed' || evidence?.kind === 'boarding-skipped' || evidence?.kind === 'destination-skipped';
   const alive = gpsAt !== undefined && !over;
   const clock = (at: number) => formatTime12(at, ds.meta.timezone, lang);
   const boarding = evidence?.boarding;
@@ -116,7 +118,8 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
   else if (evidence?.kind === 'cancelled') { big = scheduled; sub = s.cancelled; }
   else if (evidence?.kind === 'boarding-skipped') { big = scheduled; sub = s.skipped; }
   else if (evidence?.kind === 'destination-skipped') { big = scheduled; sub = s.destinationSkipped; }
-  else if (evidence?.kind === 'passed') { big = scheduled; sub = s.passed; }
+  else if (lockedPassed === 'gps') { big = scheduled; sub = s.passedGps; }
+  else if (lockedPassed || evidence?.kind === 'passed') { big = scheduled; sub = s.passed; }
   else {
     big = boarding ? s.away(Math.max(0, Math.round((boarding.at - now) / 60_000))) : scheduled;
     sub = boarding ? s.late(minutesLate(boarding.at, dep.departs)) : alive ? s.coming : undefined;
