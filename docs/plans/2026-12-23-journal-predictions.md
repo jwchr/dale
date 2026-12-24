@@ -58,15 +58,18 @@ scripts and data stay outside the repo (raw feed data is never committed).
    Earlier buses also read the omission reason, which keeps its meaning.
 4. The batch version number stays the same: the new field is optional, and every other reader ignores it.
 5. Room in the Worker's own storage. Each batch also waits in the Worker's journal: 6 hours (`HISTORY_HOT_MS`) when
-   the archive is working, and until it is copied to the archive when it is not. The journal may hold 250,000,000
+   the archive is working, and until it is copied to the archive when it is not. Today the journal may hold 250,000,000
    bytes (`MAX_JOURNAL_BYTES`); past that a save is refused (`storage-limit`) and that batch is lost. Predictions are
    optional and the raw originals keep them all, so they must never shorten how long an archive outage can last
    before a batch is lost. Three rules:
    - A batch keeps predictions only while the archive is keeping up: the oldest batch not yet copied to the archive
-     (`oldestUnarchivedAt()`) is under 15 minutes old. In an outage, new batches are small again within 15 minutes.
+     (`oldestUnarchivedAt()`) is under 15 minutes old. `null` means nothing is waiting, which counts as keeping up.
+     In an outage, new batches are small again within 15 minutes.
    - The journal limit rises from 250,000,000 to 400,000,000 bytes, inside the Worker database's 2 GB (D106; the
      database held 217.7 MB on Dec 23, 2026, journal included).
-   - Backstop: above 80% of the limit a batch is written without predictions (reason `predictions-payload-limit`).
+   - Backstop: above 80% of the limit a batch is written without predictions.
+   - A batch left without predictions by either rule is written with the existing reason `predictions-payload-limit`,
+     which every reader already treats as "predictions left out, everything else kept"; no new reason is added.
    Outage room, estimated from the journal on Dec 23 (152,000 bytes a batch, about two batches a minute):
    today about 8 hours before the first lost batch; with predictions and only the 80% backstop about 4.5 to 5
    hours; with these three rules about 14 hours.
@@ -74,9 +77,9 @@ scripts and data stay outside the repo (raw feed data is never committed).
 ## What does not change
 - The raw originals under `raw/v1/` already keep every prediction NJ Transit sent. Nothing there changes.
 - No extra requests to NJ Transit, no new R2 objects (same one batch and one manifest per save), no public field.
-- No limit is raised. There is no daily byte budget; the limits are the daily write budget (1,000,000, counted
-  per object, so unchanged by larger batches), the journal's 250,000,000 bytes (item 5) and the archive's
-  500,000,000,000 bytes in total (72.4 GB used on Dec 23, 2026, `/v1/collection`).
+- One limit is raised: the journal's, from 250,000,000 to 400,000,000 bytes (item 5). There is no daily byte
+  budget; the other limits stay as they are: the daily write budget (1,000,000, counted per object, so unchanged by
+  larger batches) and the archive's 500,000,000,000 bytes in total (72.4 GB used on Dec 23, 2026, `/v1/collection`).
 
 ## Cost
 About 3.4 compressed bytes per prediction (measured). At several thousand predictions per daytime save that is very
@@ -88,8 +91,8 @@ today's rate (72.4 GB used on Dec 23, 2026). The code change reports the real fi
 Journal room (item 5): on Dec 23, 2026 at 10:05 PM the journal held 698 batches in 105.8 MB over 6 hours (`/v1/collection`),
 about 152,000 bytes each, nearly all without predictions. Rows add about 11.6 bytes a prediction, an estimated
 46,000 to 87,000 bytes a batch, so about 140 to 170 MB for the same 6 hours (estimate); if every batch were as
-large as the largest estimated one (320,000 bytes) it would be about 225 MB. Both are under the 250 MB limit, the
-second only barely, which is why item 5 exists. A day busier than Dec 18 (more trips in service, a storm) makes
+large as the largest estimated one (320,000 bytes) it would be about 225 MB. Both are under today's 250 MB limit,
+the second only barely, which is why item 5 raises it to 400 MB and stops predictions above 80% (320 MB). A day busier than Dec 18 (more trips in service, a storm) makes
 batches larger; then item 5 or the 512,000-byte limit drops predictions for those saves and nothing else.
 
 ## Tests (each rule shown to fail on a planted wrong result; synthetic data only)
@@ -101,6 +104,8 @@ batches larger; then item 5 or the 512,000-byte limit drops predictions for thos
   large: positions go, then records.
 - Journal above 80% of its limit: the batch is saved without predictions and with everything else; at 80% or
   below it keeps them.
+- Every drop of predictions (size, lag or backstop) clears both `predictionRows` and any old-form `predictions`
+  kept for a single trip change, and writes `predictions-payload-limit`.
 - Archive behind by 15 minutes or more: the batch is saved without predictions; under 15 minutes it keeps them.
 - Ghost conflict markers come back when the batch fits once predictions are dropped.
 - A malformed row (wrong length, not whole numbers, kind 2) is skipped and the rest of the trip change folds.
@@ -108,8 +113,9 @@ batches larger; then item 5 or the 512,000-byte limit drops predictions for thos
 
 ## Risk and rollout
 History collection is risky: this plan and the code each get two outside reviews, and the Worker deploy waits for
-the owner's yes. Undo: first ship a Worker with only the new reader and the writer turned off, so rolling back the
-writer never needs an older reader. If the previous Worker version is restored anyway, it cannot read
+the owner's yes. Undo: first ship a Worker with the new reader and the 400 MB journal limit, and the writer turned
+off; a second deploy turns the writer on. Rolling back the writer then never needs an older reader, and never drops
+the journal limit below a backlog that built up during an outage. If the previous Worker version is restored anyway, it cannot read
 `predictionRows` and its Earlier buses checkpoint moves past those batches, so for that day Earlier buses shows no
 NJ Transit prediction for the buses in that window; it never reads them again, and its list starts fresh the next
 day. Nothing wrong is shown, the batches themselves keep the rows, and the raw originals are untouched.
