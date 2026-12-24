@@ -269,14 +269,17 @@ export function restartGhostRuns(checkpoint: GhostRunsCheckpoint, date: string) 
   Object.assign(checkpoint, { runs: {}, rule: GHOST_MISS_RULE, ruleSince: date, pending });
 }
 
-/** An erased key stops mattering once its last MISSING_RUNS runs are all new, or once it would be retired anyway. */
+/** An erased key stops mattering once its last MISSING_RUNS runs are all new, or once its erased runs would have been
+ * retired before it ran again (or by now, if it has not run again). */
 export function settleGhostPending(checkpoint: GhostRunsCheckpoint, date: string) {
   for (const [id, last] of Object.entries(checkpoint.pending ?? {})) {
-    const group = checkpoint.runs[id], newest = group?.runs[0]?.[0];
-    let holiday = false;
-    try { holiday = (JSON.parse(id) as unknown[])[5] === 'holiday'; } catch { holiday = true; } // An unreadable key keeps the longer window.
-    const since = newest && newest > last ? newest : last;
-    if ((group?.runs.length ?? 0) >= MISSING_RUNS || daysBetween(since, date) > (holiday ? RETIRED_HOLIDAY_DAYS : RETIRED_DAYS)) delete checkpoint.pending![id];
+    const group = Object.hasOwn(checkpoint.runs, id) ? checkpoint.runs[id] : undefined;
+    let key: unknown;
+    try { key = JSON.parse(id); } catch { key = undefined; }
+    // Only a well-formed non-holiday key gets the shorter window; anything else keeps the longer one.
+    const holiday = !(Array.isArray(key) && typeof key[5] === 'string' && key[5] !== 'holiday');
+    const firstNew = group?.runs.at(-1)?.[0] ?? date;
+    if ((group?.runs.length ?? 0) >= MISSING_RUNS || daysBetween(last, firstNew) > (holiday ? RETIRED_HOLIDAY_DAYS : RETIRED_DAYS)) delete checkpoint.pending![id];
   }
 }
 

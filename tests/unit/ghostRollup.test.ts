@@ -2921,6 +2921,23 @@ describe('Often missing restart (Codex #525 round 4)', () => {
     settleGhostPending(checkpoint, '2027-12-25');
     expect(checkpoint.pending).toEqual({ [holiday]: '2026-11-26' });
   });
+  it.each([[400, true], [401, false]] as const)('a holiday key that runs again after %i days stays pending: %s', (gap, kept) => {
+    const back = isoDate(addDays('20260101', gap));
+    const checkpoint: GhostRunsCheckpoint = { through: back, runs: runsOf(holiday, [back]), pending: { [holiday]: '2026-01-01' } };
+    settleGhostPending(checkpoint, back);
+    expect(holiday in checkpoint.pending!).toBe(kept);
+  });
+  it('keeps a holiday key that ran again inside its window, even once its erased date is 400 days back', () => {
+    const back = isoDate(addDays('20260101', 300)), today = isoDate(addDays('20260101', 401));
+    const checkpoint: GhostRunsCheckpoint = { through: today, runs: runsOf(holiday, [back]), pending: { [holiday]: '2026-01-01' } };
+    settleGhostPending(checkpoint, today);
+    expect(checkpoint.pending).toEqual({ [holiday]: '2026-01-01' });
+  });
+  it.each(['constructor', '["166"]', 'not json'])('an odd pending key %s never throws and keeps the longer window', id => {
+    const checkpoint: GhostRunsCheckpoint = { through: '2026-12-01', runs: {}, pending: { [id]: '2026-01-01' } };
+    expect(() => settleGhostPending(checkpoint, '2026-12-01')).not.toThrow();
+    expect(checkpoint.pending).toEqual({ [id]: '2026-01-01' });
+  });
   it.each([[weekday, 35, true], [weekday, 36, false], [holiday, 400, true], [holiday, 401, false]] as const)(
     'a key that never ran again stays pending only within its retirement window (%s, %i days)', (id, gap, kept) => {
       const date = isoDate(addDays('20260101', gap));
