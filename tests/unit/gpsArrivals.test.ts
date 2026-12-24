@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { GPS_BRACKET_MS, gpsPasses, validFix, type GpsFix } from '../../src/domain/gpsArrivals';
 import { deriveArrivals, type GpsContinuity } from '../../src/domain/arrivalConfidence';
 import { liveDataset } from '../helpers/liveBus';
+import { metres } from '../../src/domain/tripProgress';
 import type { Stop } from '../../src/domain/types';
+
+type Located = { lat: number; lon: number };
 
 const MIN = 60_000;
 const T0 = Date.UTC(2026, 11, 3, 12, 0);
@@ -210,17 +213,18 @@ describe('GPS pass boundaries', () => {
   });
 
   it('accepts a fix at exactly 35 metres per second after allowing for 50 metres of noise', () => {
-    const firstSegmentM = (stops[1]!.lat! - stops[0]!.lat!) * 110_540;
+    // Distances come from the app's own projection, so a change to it keeps this boundary exact (Neon on #533).
+    const firstSegmentM = metres(stops[0] as Located, stops[1] as Located);
     expect(gpsPasses(stops, [fix(1, T0 + 2_000)], [T0, (firstSegmentM - 120) / firstSegmentM, -1]).passes)
       .toEqual([{ stopIndex: 1, at: T0 + 2_000, notBefore: T0, how: 'at-stop' }]);
   });
 
   it('uses a fix exactly 50 metres back without shifting the estimated stop position backward', () => {
-    const firstSegmentM = (stops[1]!.lat! - stops[0]!.lat!) * 110_540;
-    expect(gpsPasses(stops, [fix(0, T0 + 30_000), fix(1.5, T0 + 90_000)],
-      [T0, 50 / firstSegmentM, -1]).passes).toEqual([
-      { stopIndex: 1, at: T0 + 69_378, notBefore: T0 + 30_000, notAfter: T0 + 90_000, how: 'between-fixes' },
-    ]);
+    const firstSegmentM = metres(stops[0] as Located, stops[1] as Located);
+    const { passes } = gpsPasses(stops, [fix(0, T0 + 30_000), fix(1.5, T0 + 90_000)], [T0, 50 / firstSegmentM, -1]);
+    expect(passes).toMatchObject([{ stopIndex: 1, notBefore: T0 + 30_000, notAfter: T0 + 90_000, how: 'between-fixes' }]);
+    // About 39.4 s after the first fix; a small tolerance keeps the test about behavior, not rounding (Neon on #533).
+    expect(Math.abs(passes[0]!.at - (T0 + 69_378))).toBeLessThanOrEqual(50);
   });
 
   it('recovers after a long impossible jump and infers only the subsequent pass', () => {

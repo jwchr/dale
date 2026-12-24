@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { rescueOptions } from '../../src/domain/rescue';
 import { zonedWallTime } from '../../src/domain/time';
-import type { Dataset } from '../../src/domain/types';
+import type { Dataset, ServiceCalendar } from '../../src/domain/types';
 
 // Work (A) to Home (H): a late direct 165, or route 99 to Change (C) and route 77 from there.
 const build = (opts: { early?: boolean; located?: boolean; noPickupAtChange?: boolean } = {}) => ({
@@ -339,5 +339,23 @@ describe('rescue timing fixes found by mutation tests', () => {
     ds.trips = [{ ...ds.trips[0]!, times: [86370, 87600] }];
     const midnight = zonedWallTime(2026, 11, 19, 0, 0, 'America/New_York');
     expect(rescueOptions(ds, 'A', 'H', midnight + afterMidnight, 'R1').options.map(o => o.dep.tripId)).toEqual(listed ? ['D1'] : []);
+  });
+
+  it('searches the grace-minute list and tomorrow for a change of bus just after midnight (Neon on #533)', () => {
+    const ds = build();
+    ds.trips = [
+      // Leaves work at 11:59:30 PM, reaches the change stop at 12:10 AM; the second bus leaves at 12:15 AM.
+      { ...ds.trips[1]!, id: 'late-feeder', serviceId: 'NOV18', times: [86370, 87000, 87300] },
+      { ...ds.trips[3]!, id: 'after-midnight', serviceId: 'NOV18', times: [87300, 87900] },
+      // Leaves at 1:00 AM the next night (November 20), on tomorrow's list.
+      { ...ds.trips[1]!, id: 'next-night-feeder', serviceId: 'NOV19', times: [90000, 90600, 91000] },
+      { ...ds.trips[3]!, id: 'next-night-second', serviceId: 'NOV19', times: [90900, 91500] },
+    ];
+    const once = (date: string): ServiceCalendar => ({ days: [false, false, false, false, false, false, false], start: '20260101', end: '20271231', added: [date], removed: [] });
+    ds.calendars = { ...ds.calendars, NOV18: once('20261118'), NOV19: once('20261119') };
+    const midnight = zonedWallTime(2026, 11, 19, 0, 0, 'America/New_York');
+    const pairs = rescueOptions(ds, 'A', 'H', midnight + 10_000, undefined, 6, 26 * 3_600_000).transfers
+      .map(t => [t.first.dep.tripId, t.first.dep.serviceDate, t.second.dep.tripId]);
+    expect(pairs).toEqual([['late-feeder', '20261118', 'after-midnight'], ['next-night-feeder', '20261119', 'next-night-second']]);
   });
 });
