@@ -15,9 +15,13 @@ export const HISTORY_BATCH_VERSION = 2;
 /** Compact form of censusAvailable:true plus ghostFixesOmitted:true at the batch cap. */
 export const CENSUS_WITH_GHOST_OMISSION = 1;
 // D106 (Jeff, Dec 13, 2026): the shared Durable Object database may grow to 2 GB (Workers Paid allows 10 GB).
-const MAX_JOURNAL_BYTES = 250_000_000, MAX_DATABASE_BYTES = 2_000_000_000;
-// Predictions are optional and the raw originals keep them, so they must never cause a refused save.
-const PREDICTION_JOURNAL_FRACTION = 0.8;
+// Plan #523 item 5 raises the journal from 250 MB to 400 MB so an archive outage can last longer before a save is refused.
+const MAX_JOURNAL_BYTES = 400_000_000, MAX_DATABASE_BYTES = 2_000_000_000;
+// Predictions are optional and the raw originals keep them, so they must never cause a refused save:
+// above 80% of the journal limit, or while the archive is 15 minutes or more behind, a batch has none.
+const PREDICTION_JOURNAL_FRACTION = 0.8, PREDICTION_ARCHIVE_LAG_MS = 15 * 60_000;
+// Plan #523 rollout: the first deploy ships the reader with the rows writer off; a second deploy turns it on.
+export const PREDICTION_ROWS_WRITER = false;
 // Conservative per-attempt reservation covers journal insert/metadata,
 // existing relay cache writes, authentication rollover and one alarm reschedule.
 // 1,000,000 SQL rows written a day on Workers Paid (D85; 31 days is 31 million, inside the 50 million included
@@ -73,6 +77,7 @@ type HistoryTripChange = Omit<NormalizedUpdate, 'predictions'> & {
   predictionRows?: PredictionRow[];
 };
 
+const copyPredictions = (update: NormalizedUpdate) => update.predictions.map(({ stopIndex, at, observedAt, kind }) => ({ stopIndex, at, observedAt, kind }));
 function encodePredictions(update: NormalizedUpdate) {
   const predictionRows: PredictionRow[] = [];
   for (const p of update.predictions) {
@@ -80,7 +85,7 @@ function encodePredictions(update: NormalizedUpdate) {
     const seconds = delta / 1000;
     if (p.observedAt !== update.observedAt || !Number.isSafeInteger(p.at) || delta % 1000 !== 0 || !Number.isSafeInteger(seconds)
       || (p.kind !== 'arrival' && p.kind !== 'departure')) {
-      return { predictions: update.predictions.map(({ stopIndex, at, observedAt, kind }) => ({ stopIndex, at, observedAt, kind })) };
+      return { predictions: copyPredictions(update) };
     }
     predictionRows.push([p.stopIndex, seconds, p.kind === 'arrival' ? 0 : 1]);
   }
@@ -93,7 +98,8 @@ function encodePredictions(update: NormalizedUpdate) {
 export class HistoryJournal {
   private readonly select;
   private readonly feedVersion: string;
-  constructor(private readonly storage: HistoryStorage, private readonly ds: Dataset, private readonly contextKey: string, private readonly keepPredictions = false) {
+  constructor(private readonly storage: HistoryStorage, private readonly ds: Dataset, private readonly contextKey: string, private readonly keepPredictions = false,
+    private readonly predictionRows = PREDICTION_ROWS_WRITER) {
     this.select = createHistorySelector(ds);
     this.feedVersion = ds.meta.feedVersion;
     storage.sql.exec('CREATE TABLE IF NOT EXISTS dale_history_meta (id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL)');
@@ -287,7 +293,9 @@ export class HistoryJournal {
         censusAvailable: feed.presence !== undefined,
         updateFeedState: updates?.feed.state ?? 'unavailable', updateGeneratedAt: updates?.feed.timestamp,
         duplicates: selected.duplicates, rejected: selected.rejected, conflicts: selected.conflicts, outOfOrder: selected.outOfOrder };
-      const omitForJournal = this.keepPredictions && state.bytes > PREDICTION_JOURNAL_FRACTION * MAX_JOURNAL_BYTES;
+      const oldestWaiting = this.keepPredictions ? this.oldestUnarchivedAt() : null;
+      const omitForJournal = this.keepPredictions && (state.bytes > PREDICTION_JOURNAL_FRACTION * MAX_JOURNAL_BYTES
+        || (oldestWaiting !== null && receivedAt - oldestWaiting >= PREDICTION_ARCHIVE_LAG_MS));
       const savePredictions = this.keepPredictions && !omitForJournal;
       // Preserve known cancellations/skips and their source clock as context,
       // separately from GPS evidence. #250 optionally retains bounded normalized predictions too.
@@ -295,7 +303,7 @@ export class HistoryJournal {
         && updates.feed.timestamp <= receivedAt && receivedAt - updates.feed.timestamp <= LIVE_MAX_AGE_MS
         ? updates.updates.filter(u => u.observedAt <= receivedAt && receivedAt - u.observedAt <= LIVE_MAX_AGE_MS)
           .map(u => ({ tripInstanceId: u.tripInstanceId, observedAt: u.observedAt, ...(u.sourceAt !== undefined ? { sourceAt: u.sourceAt } : {}),
-            cancelled: u.cancelled, skippedStops: [...u.skippedStops], ...(savePredictions ? encodePredictions(u) : {}) })) : [];
+            cancelled: u.cancelled, skippedStops: [...u.skippedStops], ...(savePredictions ? this.predictionRows ? encodePredictions(u) : { predictions: copyPredictions(u) } : {}) })) : [];
       const census: VehiclePresence[] = (feed.presence ?? []).map(p => ({ vehicleId: p.vehicleId, tripId: p.tripId, tripInstanceId: p.tripInstanceId, routeId: p.routeId,
         observedAt: p.observedAt, qualification: p.qualification, lat: p.lat, lon: p.lon }));
       state.reason = selected.feedUsable ? 'collecting' : 'feed-gap';

@@ -211,7 +211,7 @@ it.each([
 });
 
 it('retains normalized predictions only when opted in; original journal transaction is unchanged', () => {
-  const h = harness(), journal = new HistoryJournal(h.storage, ds, 'ctx', true);
+  const h = harness(), journal = new HistoryJournal(h.storage, ds, 'ctx', true, true);
   journal.setEnabled(true, NOW);
   const attempt = journal.beginAttempt(NOW)!;
   const feed: NormalizedFeed = { feed: { state: 'ok', timestamp: NOW }, observations: [], updates: [] };

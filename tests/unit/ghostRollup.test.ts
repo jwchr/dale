@@ -917,7 +917,7 @@ describe('CodeRabbit round three on #428', () => {
 
   function recordCappedBatch(feed: NormalizedFeed, updates?: NormalizedFeed) {
     const ds = fixture(), { db, storage } = sqlite();
-    const journal = new HistoryJournal(storage, ds, ds.meta.feedVersion, true);
+    const journal = new HistoryJournal(storage, ds, ds.meta.feedVersion, true, true);
     journal.setEnabled(true, AT);
     journal.complete(journal.beginAttempt(AT)!, feed, AT, updates);
     return String(db.prepare('SELECT body FROM dale_history_batches').get()?.body);

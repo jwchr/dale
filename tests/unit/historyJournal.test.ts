@@ -3,13 +3,13 @@ import { writeFileSync } from 'node:fs';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createEarlierDomain, type EarlierState } from '../../src/domain/earlierBuses';
-import { HistoryJournal, MAX_BATCH_BYTES, type HistoryStorage } from '../../worker/history-journal';
+import { HistoryJournal, MAX_BATCH_BYTES, PREDICTION_ROWS_WRITER, type HistoryStorage } from '../../worker/history-journal';
 import { createNormalizer, type NormalizedFeed } from '../../worker/normalize';
 import { readBatch } from '../../worker/transit-trouble-reducer';
 import { liveDataset as ds, NOW, binaryFeed, vehicle } from '../helpers/liveBus';
 const databases: DatabaseSync[] = [];
 afterEach(() => { for (const db of databases.splice(0)) db.close(); });
-function harness(keepPredictions = false, data = ds) {
+function harness(keepPredictions = false, data = ds, predictionRows = true) {
   const db = new DatabaseSync(':memory:'); databases.push(db);
   const storage: HistoryStorage = {
     // Like Workers, the cursor executes eagerly even if its rows are ignored.
@@ -22,7 +22,7 @@ function harness(keepPredictions = false, data = ds) {
       catch (error) { db.exec('ROLLBACK'); throw error; }
     },
   };
-  return { db, storage, journal: new HistoryJournal(storage, data, data.meta.feedVersion, keepPredictions) };
+  return { db, storage, journal: new HistoryJournal(storage, data, data.meta.feedVersion, keepPredictions, predictionRows) };
 }
 const feed = () => createNormalizer(ds)(binaryFeed([{ id: 'v', vehicle: vehicle() }]), 'vehicles', NOW);
 const prediction = { stopIndex: 2, at: NOW + 60_000, observedAt: NOW, kind: 'arrival' as const };
@@ -124,9 +124,9 @@ describe('private SQLite history journal', () => {
   it('keeps a storage-limit gap explicit instead of dropping old evidence to make a new sample fit', () => {
     const h = harness(); h.journal.setEnabled(true, NOW);
     const state = JSON.parse(String(h.db.prepare('SELECT body FROM dale_history_meta').get()!.body));
-    state.bytes = 249_999_999; h.db.prepare('UPDATE dale_history_meta SET body=?').run(JSON.stringify(state));
+    state.bytes = 399_999_999; h.db.prepare('UPDATE dale_history_meta SET body=?').run(JSON.stringify(state));
     h.journal.complete(h.journal.beginAttempt(NOW)!, feed(), NOW);
-    expect(h.journal.status(NOW)).toMatchObject({ reason: 'storage-limit', observations: 0, batches: 0, bytes: 249_999_999 });
+    expect(h.journal.status(NOW)).toMatchObject({ reason: 'storage-limit', observations: 0, batches: 0, bytes: 399_999_999 });
   });
   it('halts background work below the platform database limit and uses a slow capacity retry', () => {
     const h = harness(); h.journal.setEnabled(true, NOW);
@@ -181,7 +181,7 @@ describe('private SQLite history journal', () => {
       expect(journal.status(NOW + 600_000).observations).toBe(buses * 20);
       scenarios.push({ buses, polls: 20, pollSeconds: 30, payloadBytes: bytes, sqliteGrowthBytes: h.storage.sql.databaseSize - initial.databaseBytes,
         losslessGzipBytes: gzipBytes, rawBytesPerDayAtContinuousScenarioLoad: bytes / 20 * 2880,
-        daysToPayloadCapAtScenarioLoad: (250_000_000 - initial.bytes) / (bytes / 20 * 2880) });
+        daysToPayloadCapAtScenarioLoad: (400_000_000 - initial.bytes) / (bytes / 20 * 2880) });
     }
     if (process.env.DALE_SIZING_FILE && !process.env.GITHUB_ACTIONS) writeFileSync(process.env.DALE_SIZING_FILE,
       JSON.stringify({ source: 'SYNTHETIC representative sizing using actual journal, SQLite and lossless gzip roundtrip. NOT agency cadence or live traffic.', scenarios }, null, 2) + '\n');
@@ -408,19 +408,49 @@ it.each(['predictions', 'unmatched coordinates', 'GPS records'] as const)('makes
   expect(body).toEqual(expected);
 });
 
-it.each([199_999_999, 200_000_000, 200_000_001])('keeps all other batch evidence with %i journal bytes', bytes => {
+it.each([319_999_999, 320_000_000, 320_000_001])('keeps all other batch evidence with %i journal bytes', bytes => {
   const { db, journal } = harness(true);
   journal.setEnabled(true, NOW);
   db.prepare("UPDATE dale_history_meta SET body=json_set(body, '$.bytes', ?)").run(bytes);
   const poll = feed();
   journal.complete(journal.beginAttempt(NOW)!, poll, NOW, updatesFeed([{ ...update, predictions: [prediction] }]));
   const body = JSON.parse(String(db.prepare('SELECT body FROM dale_history_batches').get()!.body));
-  const aboveGuard = bytes > 200_000_000;
+  const aboveGuard = bytes > 320_000_000;
   expect(body.omissionReason).toBe(aboveGuard ? 'predictions-payload-limit' : undefined);
   expect(body.tripChanges).toEqual([aboveGuard ? update : { ...update, predictionRows: [[2, 60, 0]] }]);
   expect(body.records).toEqual([expect.objectContaining({ observation: poll.observations[0] })]);
   expect(body.census).toEqual(poll.presence);
   expect(journal.status(NOW)).toMatchObject({ reason: 'collecting', batches: 1, observations: 1 });
+});
+
+it.each([[undefined, true], [14 * 60_000 + 59_999, true], [15 * 60_000, false], [60 * 60_000, false]] as const)(
+  'with the oldest unarchived batch %s ms old, keeps predictions: %s', (lag, kept) => {
+    const { db, journal } = harness(true);
+    journal.setEnabled(true, NOW);
+    if (lag !== undefined) db.prepare('INSERT INTO dale_history_batches(attempt,received_at,feed_version,context_key,bytes,body) VALUES(?,?,?,?,?,?)')
+      .run(NOW - lag, NOW - lag, ds.meta.feedVersion, ds.meta.feedVersion, 2, '{}');
+    const legacy = { ...update, tripInstanceId: 'synthetic-legacy@20261104', predictions: [{ ...prediction, at: NOW + 1 }] };
+    const poll = feed();
+    journal.complete(journal.beginAttempt(NOW)!, poll, NOW, updatesFeed([{ ...update, predictions: [prediction] }, legacy]));
+    const body = JSON.parse(String(db.prepare('SELECT body FROM dale_history_batches WHERE attempt=?').get(NOW)!.body));
+    expect(body.omissionReason).toBe(kept ? undefined : 'predictions-payload-limit');
+    expect(body.tripChanges).toEqual(kept
+      ? [{ ...update, predictionRows: [[2, 60, 0]] }, legacy]
+      : [update, { ...update, tripInstanceId: legacy.tripInstanceId }]);
+    expect(body.records).toEqual([expect.objectContaining({ observation: poll.observations[0] })]);
+    expect(body.census).toEqual(poll.presence);
+  });
+
+it('writes the old prediction objects while the rows writer is off (first deploy of plan #523)', () => {
+  expect(PREDICTION_ROWS_WRITER).toBe(false);
+  const h = harness(), journal = new HistoryJournal(h.storage, ds, ds.meta.feedVersion, true);
+  journal.setEnabled(true, NOW);
+  journal.complete(journal.beginAttempt(NOW)!, feed(), NOW, updatesFeed([{ ...update, predictions: [prediction] }]));
+  const body = JSON.parse(String(h.db.prepare('SELECT body FROM dale_history_batches').get()!.body));
+  expect(body.tripChanges).toEqual([{ ...update, predictions: [prediction] }]);
+  const state: EarlierState = { v: 1, context: 'ctx', checkpoint: 0, coverageStart: 0, through: NOW, gap: false, trips: {} };
+  createEarlierDomain(ds).fold(state, body, NOW);
+  expect(state.trips[update.tripInstanceId]?.predictions).toEqual({ '2:arrival': prediction });
 });
 
 it('still applies the payload fallback when GPS cannot fit without optional predictions', () => {
