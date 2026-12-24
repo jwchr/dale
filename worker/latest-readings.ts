@@ -105,7 +105,7 @@ function pathArrivals(value: Row | undefined): LatestItem[] | undefined {
       for (const message of messages) result.push(select({
         consideredStation: station.consideredStation, label: destination.label,
         headSign: message.headSign, arrivalTimeMessage: message.arrivalTimeMessage, lastUpdated: message.lastUpdated,
-      }, PATH_FIELDS));
+      }, ['consideredStation', 'label', 'headSign', 'arrivalTimeMessage', 'lastUpdated']));
     }
   }
   return result;
@@ -128,14 +128,6 @@ function parseRss(text: string): LatestItem[] | undefined {
     return item;
   });
 }
-const PATH_FIELDS = ['consideredStation', 'label', 'headSign', 'arrivalTimeMessage', 'lastUpdated'];
-const OBSERVATION_FIELDS = ['station', 'timestamp', 'textDescription', 'temperature', 'windSpeed', 'visibility'];
-/** The fields each parser can show; a restored copy is held to the same list (Codex round 3). */
-const SHOWN: Record<Parser, readonly string[]> = {
-  rss: [...RSS_FIELDS, 'link'], crossingTimes: CROSSING_FIELDS, alerts: ALERT_FIELDS, incidents: INCIDENT_FIELDS,
-  pathArrivals: PATH_FIELDS, nwsAlerts: WEATHER_ALERT_FIELDS, observation: OBSERVATION_FIELDS,
-  forecastHourly: [...FORECAST_FIELDS, 'probabilityOfPrecipitation'],
-};
 function parseJson(source: SourceDefinition, data: unknown): LatestItem[] | undefined {
   const body = object(data);
   switch (source.parser) {
@@ -156,7 +148,7 @@ function parseJson(source: SourceDefinition, data: unknown): LatestItem[] | unde
         station: source.station, timestamp: row.timestamp, textDescription: row.textDescription,
         temperature: measure(row.temperature, 'degC'), windSpeed: measure(row.windSpeed, 'km_h-1'),
         visibility: measure(row.visibility, 'm'),
-      }, OBSERVATION_FIELDS)];
+      }, ['station', 'timestamp', 'textDescription', 'temperature', 'windSpeed', 'visibility'])];
     }
     case 'forecastHourly': return rows(object(body?.properties)?.periods)?.slice(0, 12).map(row => ({
       ...select(row, FORECAST_FIELDS),
@@ -202,65 +194,70 @@ export function parseLatestReading(name: string, text: string): LatestItem[] | u
   } catch { /* The private collector's acceptance and saved response are independent. */ }
 }
 
-type Reading = Pick<LatestSource, 'items' | 'receivedAt' | 'failedAt' | 'lastFailure' | 'omitted'>;
+type Reading = Pick<LatestSource, 'items' | 'receivedAt' | 'failedAt' | 'lastFailure'>;
+/** One feed's last raw answer and last failure, kept in private Durable Object storage so a restart can rebuild its reading. */
+export interface SavedReading { receivedAt?: number; text?: string; failedAt?: number; lastFailure?: string }
+export const SAVED_PREFIX = 'latest-raw:';
+/** Durable Object storage takes at most 2 MB in one value. */
+const MAX_SAVED_TEXT = 1_500_000;
+/** The storage key of every feed's saved answer, read back once at startup. */
+export const savedKeys = () => definitions.map(({ name }) => SAVED_PREFIX + name);
+/** An unchanged answer still refreshes its saved time this often, so a restored age is at most this much too old. */
+export const SAVED_REFRESH_MS = 10 * 60_000;
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
-// A restored copy is checked as strictly as the page checks /v1/latest, so one bad source never blanks the page.
-const savedItem = (value: unknown): value is LatestItem => !!object(value)
-  && Object.entries(value as Row).every(([key, field]) => /^[A-Za-z][A-Za-z0-9]{0,39}$/.test(key)
-    && ((typeof field === 'string' && field.length <= 4000) || typeof field === 'boolean' || finite(field)));
-const failureCode = (value: unknown) => typeof value === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(value);
 
-/** Only the newest accepted display reading of each source lives here. No history or I/O: the Worker saves body() as one capped copy. */
+/** Only the newest accepted display reading of each source lives here; the Worker saves each feed's last raw answer. */
 export class LatestReadings {
   private readonly readings = new Map<string, Reading>();
-  /** Counts changes, so a failed save keeps them pending (see unsaved). */
+  private readonly saved = new Map<string, SavedReading>();
+  /** Feeds whose saved copy is behind, each with the change count it was last marked at. */
+  private readonly pending = new Map<string, number>();
   private version = 0;
-  private savedVersion = 0;
+  private readonly lastSaved = new Map<string, SavedReading>();
 
   /**
-   * Reads back the copy saved before a restart: the same capped packet /v1/latest serves, so every reading keeps
-   * its own receivedAt and the page shows its true age, never a fresh one. Anything unreadable is skipped.
+   * Rebuilds readings from the raw answers saved before a restart, through the same parser a live answer takes, so a
+   * restored reading can only be one the live path would show. Each keeps its own time, so the page shows its true age.
    */
-  restore(text: string, now: number): void {
+  restore(entries: Map<string, unknown>, now: number): void {
     // A saved time can never be later than now (plus a minute of clock skew): a future time would freeze the source.
     const plausible = (value: unknown): value is number => finite(value) && value > 0 && value <= now + 60_000;
-    let packet: unknown;
-    try { packet = JSON.parse(text); } catch { return; }
-    const sources = object(packet)?.v === 1 ? object(packet)?.sources : undefined;
-    if (!Array.isArray(sources)) return;
-    for (const value of sources) {
-      const source = object(value);
-      const name = source?.name;
-      const definition = typeof name === 'string' ? sourcesByName.get(name) : undefined;
-      if (!source || !definition || this.readings.has(name as string)) continue;
-      const { receivedAt, failedAt, lastFailure, omitted, items } = source;
-      if (!Array.isArray(items) || !items.every(savedItem) || items.length > MAX_ITEMS) continue;
-      // Only the exact fields this source's parser shows, text exactly as the live clean-up leaves it (no markup or
-      // email addresses) and only agency links, so a bad copy cannot publish anything the live path would not (Codex round 4).
-      const shown = new Set(SHOWN[definition.parser]);
-      if (!items.every(item => Object.entries(item).every(([key, field]) => shown.has(key)
-        && (typeof field !== 'string' || (key === 'link' ? agencyRssLink(field) === field : cleanText(field) === field))))) continue;
-      if (!finite(receivedAt) && !finite(failedAt)) continue;
-      // Items come only from a successful reading, so a copy with items but no success time is not one the page made.
-      if (items.length && !finite(receivedAt)) continue;
-      if ((receivedAt !== undefined && !plausible(receivedAt)) || (failedAt !== undefined && !plausible(failedAt))) continue;
-      if (omitted !== undefined && !(Number.isSafeInteger(omitted) && (omitted as number) >= 0)) continue;
-      if ((failedAt !== undefined || lastFailure !== undefined) && !(finite(failedAt) && failureCode(lastFailure))) continue;
-      this.readings.set(name as string, {
-        items, ...(finite(receivedAt) && { receivedAt }),
-        ...(finite(failedAt) && failureCode(lastFailure) && { failedAt, lastFailure: lastFailure as string }),
-        ...(typeof omitted === 'number' && omitted > 0 && { omitted }),
-      });
+    for (const [key, value] of entries) {
+      const name = key.slice(SAVED_PREFIX.length);
+      if (!key.startsWith(SAVED_PREFIX) || !sourcesByName.has(name) || !value || typeof value !== 'object') continue;
+      const { receivedAt, text, failedAt, lastFailure } = value as Record<string, unknown>;
+      if (typeof text === 'string' && plausible(receivedAt)) this.accept(name, receivedAt, text);
+      if (typeof lastFailure === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(lastFailure) && plausible(failedAt)) this.fail(name, lastFailure, failedAt);
+      this.lastSaved.set(name, { ...this.saved.get(name) });
+    }
+    this.pending.clear();
+  }
+
+  /** The saved copies that are behind, keyed for storage, with the change count to pass to stored(). */
+  unsaved(): { version: number; entries: Record<string, SavedReading> } | undefined {
+    if (!this.pending.size) return;
+    const entries: Record<string, SavedReading> = {};
+    for (const name of this.pending.keys()) entries[SAVED_PREFIX + name] = this.saved.get(name)!;
+    return { version: this.version, entries };
+  }
+
+  /** Marks the copies passed in that version as stored; a feed that changed again since stays pending. */
+  stored(version: number, entries: Record<string, SavedReading>): void {
+    for (const key of Object.keys(entries)) {
+      const name = key.slice(SAVED_PREFIX.length);
+      if ((this.pending.get(name) ?? Infinity) <= version) { this.pending.delete(name); this.lastSaved.set(name, entries[key]!); }
     }
   }
 
-  /** The change count to pass to saved() once a copy is stored, or undefined when nothing changed since. */
-  unsaved(): number | undefined {
-    return this.version === this.savedVersion ? undefined : this.version;
-  }
-
-  saved(version: number): void {
-    this.savedVersion = Math.max(this.savedVersion, version);
+  private remember(name: string, next: SavedReading): void {
+    this.saved.set(name, next);
+    const last = this.lastSaved.get(name);
+    // Write when the answer or failure changed, or a saved time is getting old; an identical poll otherwise waits.
+    const near = (a?: number, b?: number) => a === b || (a !== undefined && b !== undefined && a - b < SAVED_REFRESH_MS);
+    const same = last && last.text === next.text && last.lastFailure === next.lastFailure
+      && near(next.receivedAt, last.receivedAt) && near(next.failedAt, last.failedAt);
+    if (same) return;
+    this.pending.set(name, ++this.version);
   }
 
   accept(name: string, receivedAt: number, text: string): void {
@@ -272,7 +269,8 @@ export class LatestReadings {
     const failure = prior?.failedAt !== undefined && prior.failedAt > receivedAt
       ? { failedAt: prior.failedAt, lastFailure: prior.lastFailure } : {};
     this.readings.set(name, { receivedAt, items, ...failure });
-    this.version++;
+    // A very large answer is not saved; after a restart that feed waits for its next answer, as before.
+    this.remember(name, { receivedAt, ...(text.length <= MAX_SAVED_TEXT && { text }), ...failure });
   }
 
   fail(name: string, lastFailure: string, failedAt: number): void {
@@ -280,7 +278,7 @@ export class LatestReadings {
     const prior = this.readings.get(name) ?? { items: [] };
     if (failedAt < Math.max(prior.receivedAt ?? 0, prior.failedAt ?? 0)) return;
     this.readings.set(name, { ...prior, failedAt, lastFailure });
-    this.version++;
+    this.remember(name, { ...this.saved.get(name), failedAt, lastFailure });
   }
 
   body(at: number): string {
@@ -301,8 +299,7 @@ export class LatestReadings {
     const omittedField = (count: number) => count ? ',"omitted":'.length + String(count).length : 0;
     for (const { source, item } of oldestFirst) {
       const remaining = counts.get(source.name)! - 1;
-      // A reading restored after a restart may already carry its own omitted count (see restore).
-      const dropped = (source.omitted ?? 0) + source.items.length - remaining;
+      const dropped = source.items.length - remaining;
       counts.set(source.name, remaining);
       omitted.add(item);
       bytes -= encoder.encode(JSON.stringify(item)).byteLength + (remaining > 0 ? 1 : 0);
@@ -311,7 +308,7 @@ export class LatestReadings {
     }
     for (const source of packet.sources) {
       const kept = source.items.filter(item => !omitted.has(item));
-      if (kept.length < source.items.length) source.omitted = (source.omitted ?? 0) + source.items.length - kept.length;
+      if (kept.length < source.items.length) source.omitted = source.items.length - kept.length;
       source.items = kept;
     }
     return JSON.stringify(packet);

@@ -231,140 +231,78 @@ describe('Newest readings in memory', () => {
     }
   });
 
-  it('reads back a saved copy with each reading\'s own times, and skips what it cannot trust', () => {
+  const saveAll = (latest: LatestReadings, store = new Map<string, unknown>()) => {
+    const unsaved = latest.unsaved();
+    if (unsaved) { for (const [key, value] of Object.entries(unsaved.entries)) store.set(key, structuredClone(value)); latest.stored(unsaved.version, unsaved.entries); }
+    return store;
+  };
+  const advisory = rss('<item><title>Detour</title><link>https://www.njtransit.com/item</link></item>');
+
+  it('rebuilds the same page after a restart, each reading with its own times', () => {
     const latest = new LatestReadings();
-    latest.accept('crossingTimes', now - 120_000, JSON.stringify([{ routeTravelTime: 12 }]));
-    latest.fail('crossingTimes', 'http-error', now - 60_000);
-    latest.accept('nws-alerts', now - 30_000, JSON.stringify({ features: [] }));
+    latest.accept('njtBusAdvisories', now - 120_000, advisory);
+    latest.fail('nws-alerts', 'http-error', now - 60_000);
+    latest.accept('crossingTimes', now - 90_000, JSON.stringify([{ crossingDisplayName: 'Sample Tunnel', routeTravelTime: 12 }]));
+    latest.fail('crossingTimes', 'timeout', now - 30_000);
     const restored = new LatestReadings();
-    restored.restore(latest.body(now), now);
+    restored.restore(saveAll(latest), now);
     expect(packet(restored)).toEqual(packet(latest));
+    expect(packet(restored).sources.find(s => s.name === 'njtBusAdvisories')).toMatchObject({ receivedAt: now - 120_000, items: [{ title: 'Detour' }] });
     expect(restored.unsaved()).toBeUndefined();
-
-    const saved = JSON.parse(latest.body(now)) as LatestResponse;
-    const tamper = (change: (source: Record<string, unknown>) => void) => {
-      const copy = structuredClone(saved);
-      change(copy.sources.find(source => source.name === 'crossingTimes') as unknown as Record<string, unknown>);
-      const fresh = new LatestReadings();
-      fresh.restore(JSON.stringify(copy), now);
-      return packet(fresh).sources.find(source => source.name === 'crossingTimes');
-    };
-    const blank = { name: 'crossingTimes', group: 'crossings', agency: 'Port Authority', items: [] };
-    expect(tamper(source => { source.items = [{ routeTravelTime: { nested: 1 } }]; })).toEqual(blank);
-    expect(tamper(source => { source.items = 'not a list'; })).toEqual(blank);
-    expect(tamper(source => { delete source.receivedAt; delete source.failedAt; })).toEqual(blank);
-    expect(tamper(source => { source.receivedAt = 'yesterday'; delete source.failedAt; })).toEqual(blank);
-    expect(tamper(source => { source.name = 'unknownFeed'; })).toEqual(blank);
-    expect(tamper(source => { source.omitted = 1.5; })).toEqual(blank);
-    expect(tamper(source => { source.lastFailure = 'Bad <b>code</b>'; })).toEqual(blank);
-    expect(tamper(source => { source.items = [{ 'bad key': 1 }]; })).toEqual(blank);
-    // One bad source leaves the others readable (Codex on #530).
-    const copy = structuredClone(saved);
-    (copy.sources.find(source => source.name === 'crossingTimes') as unknown as Record<string, unknown>).omitted = 1.5;
-    const partial = new LatestReadings();
-    partial.restore(JSON.stringify(copy), now);
-    expect(packet(partial).sources.find(source => source.name === 'nws-alerts')?.receivedAt).toBe(now - 30_000);
-    for (const text of ['{', '[]', JSON.stringify({ v: 2, sources: saved.sources })]) {
-      const fresh = new LatestReadings();
-      fresh.restore(text, now);
-      expect(packet(fresh).sources.every(source => source.receivedAt === undefined && source.items.length === 0)).toBe(true);
-    }
   });
 
-  it('keeps a change pending until a saved copy is stored', () => {
+  it('restores only what the live parser shows from the saved raw answer', () => {
+    const raw = JSON.stringify([{ crossingDisplayName: 'Sample Tunnel', infomationalText: '<b>Delays</b> contact&#64;example.invalid',
+      author: 'Synthetic Staff', vehicleId: 'synthetic-bus' }]);
+    const restored = new LatestReadings();
+    restored.restore(new Map([['latest-raw:crossingTimes', { receivedAt: now - 1_000, text: raw }]]), now);
+    const shown = packet(restored).sources.find(s => s.name === 'crossingTimes')!;
+    expect(shown.items).toEqual(parseLatestReading('crossingTimes', raw));
+    expect(JSON.stringify(shown)).not.toMatch(/Synthetic Staff|synthetic-bus|example\.invalid|<b>/);
+  });
+
+  it.each([['an unknown feed', 'latest-raw:noSuchFeed', { receivedAt: now, text: advisory }],
+    ['another key', 'state-v1', { receivedAt: now, text: advisory }],
+    ['a future receivedAt', 'latest-raw:njtBusAdvisories', { receivedAt: now + 61_000, text: advisory }],
+    ['a zero receivedAt', 'latest-raw:njtBusAdvisories', { receivedAt: 0, text: advisory }],
+    ['a text that is not a string', 'latest-raw:njtBusAdvisories', { receivedAt: now, text: 12 }],
+    ['a bad failure code', 'latest-raw:njtBusAdvisories', { failedAt: now, lastFailure: 'Bad Code' }],
+    ['a value that is not an object', 'latest-raw:njtBusAdvisories', 'text'],
+  ] as const)('skips a saved answer with %s and keeps the others', (_label, key, value) => {
+    const restored = new LatestReadings();
+    restored.restore(new Map<string, unknown>([[key, value], ['latest-raw:nws-alerts', { receivedAt: now - 5_000, text: JSON.stringify({ features: [] }) }]]), now);
+    const body = packet(restored);
+    expect(body.sources.find(s => s.name === 'njtBusAdvisories')).toEqual(expect.objectContaining({ items: [] }));
+    expect(body.sources.find(s => s.name === 'njtBusAdvisories')).not.toHaveProperty('receivedAt');
+    expect(body.sources.find(s => s.name === 'njtBusAdvisories')).not.toHaveProperty('failedAt');
+    expect(body.sources.find(s => s.name === 'nws-alerts')?.receivedAt).toBe(now - 5_000);
+  });
+
+  it('saves a feed when its answer or failure changes, or every 10 minutes for the same answer', () => {
     const latest = new LatestReadings();
+    latest.accept('njtBusAdvisories', now, advisory);
+    const first = latest.unsaved()!;
+    expect(Object.keys(first.entries)).toEqual(['latest-raw:njtBusAdvisories']);
+    // A change after the copy was taken stays pending when that copy is stored.
+    latest.accept('njtBusAdvisories', now + 30_000, rss('<item><title>New detour</title></item>'));
+    latest.stored(first.version, first.entries);
+    expect(latest.unsaved()?.entries['latest-raw:njtBusAdvisories']?.text).toContain('New detour');
+    saveAll(latest);
     expect(latest.unsaved()).toBeUndefined();
-    latest.accept('crossingTimes', now, JSON.stringify([{ routeTravelTime: 12 }]));
-    const first = latest.unsaved();
-    expect(first).toBeDefined();
-    // A failed write never calls saved(), so the change stays pending.
-    expect(latest.unsaved()).toBe(first);
-    latest.saved(first!);
+    latest.accept('njtBusAdvisories', now + 60_000, rss('<item><title>New detour</title></item>'));
     expect(latest.unsaved()).toBeUndefined();
-    latest.accept('crossingTimes', now - 60_000, JSON.stringify([{ routeTravelTime: 9 }]));
-    expect(latest.unsaved()).toBeUndefined();
-    latest.fail('crossingTimes', 'http-error', now + 1_000);
-    const second = latest.unsaved();
-    latest.accept('nws-alerts', now + 2_000, JSON.stringify({ features: [] }));
-    // A change made while a copy was being written stays pending after that write.
-    latest.saved(second!);
-    expect(latest.unsaved()).toBeDefined();
+    latest.accept('njtBusAdvisories', now + 30_000 + 10 * 60_000, rss('<item><title>New detour</title></item>'));
+    expect(latest.unsaved()?.entries['latest-raw:njtBusAdvisories']?.receivedAt).toBe(now + 30_000 + 10 * 60_000);
+    saveAll(latest);
+    latest.fail('njtBusAdvisories', 'timeout', now + 11 * 60_000);
+    expect(latest.unsaved()?.entries['latest-raw:njtBusAdvisories']).toMatchObject({ failedAt: now + 11 * 60_000, lastFailure: 'timeout' });
   });
 
-  it.each([['a field its parser never shows', { vehicleId: 'synthetic-bus' }], ['a link off the agency sites', { link: 'https://example.invalid/x' }],
-    ['a field from another parser', { routeTravelTime: 12 }], ['a mixed-case link field', { Link: 'https://example.invalid/x' }],
-    ['an email address in shown text', { title: 'Write to someone@example.invalid' }], ['markup in shown text', { title: '<b>Detour</b>' }],
-  ] as const)('skips a saved source with %s (Codex rounds 3 and 4)', (_label, extra) => {
+  it('does not save a very large answer, so storage limits are never reached', () => {
     const latest = new LatestReadings();
-    latest.accept('njtBusAdvisories', now, '<rss><channel><item><title>Detour</title><link>https://www.njtransit.com/item</link></item></channel></rss>');
-    latest.accept('nws-alerts', now, JSON.stringify({ features: [] }));
-    const copy = JSON.parse(latest.body(now));
-    const advisories = copy.sources.find((s: { name: string }) => s.name === 'njtBusAdvisories');
-    expect(advisories.items).toEqual([{ title: 'Detour', link: 'https://www.njtransit.com/item' }]);
-    const clean = new LatestReadings();
-    clean.restore(JSON.stringify(copy), now);
-    expect(JSON.parse(clean.body(now)).sources.find((s: { name: string }) => s.name === 'njtBusAdvisories').items).toEqual(advisories.items);
-    Object.assign(advisories.items[0], extra);
-    const restored = new LatestReadings();
-    restored.restore(JSON.stringify(copy), now);
-    const body = JSON.parse(restored.body(now));
-    expect(body.sources.find((s: { name: string }) => s.name === 'njtBusAdvisories').items).toEqual([]);
-    const [key, value] = Object.entries(extra)[0]!;
-    expect(JSON.stringify(body)).not.toContain(JSON.stringify({ [key]: value }).slice(1, -1));
-    expect(body.sources.find((s: { name: string }) => s.name === 'nws-alerts').receivedAt).toBe(now);
-  });
-
-  it('skips saved items that have no successful reading time (Codex round 4)', () => {
-    const latest = new LatestReadings();
-    latest.accept('njtBusAdvisories', now, '<rss><channel><item><title>Detour</title><link>https://www.njtransit.com/item</link></item></channel></rss>');
-    const copy = JSON.parse(latest.body(now));
-    const advisories = copy.sources.find((s: { name: string }) => s.name === 'njtBusAdvisories');
-    delete advisories.receivedAt;
-    Object.assign(advisories, { failedAt: now, lastFailure: 'http-error' });
-    const restored = new LatestReadings();
-    restored.restore(JSON.stringify(copy), now);
-    expect(JSON.stringify(JSON.parse(restored.body(now)))).not.toContain('Detour');
-  });
-
-  it.each([['a future receivedAt', { receivedAt: now + 61_000 }], ['a future failedAt', { failedAt: now + 61_000, lastFailure: 'http-error' }],
-    ['a zero receivedAt', { receivedAt: 0 }]] as const)('skips a saved source with %s (Codex round 2)', (_label, times) => {
-    const latest = new LatestReadings();
-    latest.accept('crossingTimes', now, JSON.stringify([{ routeTravelTime: 12 }]));
-    latest.accept('nws-alerts', now, JSON.stringify({ features: [] }));
-    const copy = JSON.parse(latest.body(now));
-    const crossing = copy.sources.find((s: { name: string }) => s.name === 'crossingTimes');
-    delete crossing.receivedAt;
-    Object.assign(crossing, times);
-    const restored = new LatestReadings();
-    restored.restore(JSON.stringify(copy), now);
-    const body = JSON.parse(restored.body(now));
-    expect(body.sources.find((s: { name: string }) => s.name === 'crossingTimes').items).toEqual([]);
-    expect(body.sources.find((s: { name: string }) => s.name === 'nws-alerts').receivedAt).toBe(now);
-    // One minute of clock skew is allowed.
-    Object.assign(crossing, { receivedAt: now + 60_000 }); delete crossing.failedAt; delete crossing.lastFailure;
-    const skewed = new LatestReadings();
-    skewed.restore(JSON.stringify(copy), now);
-    expect(JSON.parse(skewed.body(now)).sources.find((s: { name: string }) => s.name === 'crossingTimes').receivedAt).toBe(now + 60_000);
-  });
-
-  it('keeps a restored omitted count and still stays under the cap when newer feeds grow', () => {
-    const big = (title: string, width: number) => rss(Array.from({ length: 100 }, (_, n) =>
-      `<item><title>${title} ${n}</title><description>${'雪'.repeat(width)}</description></item>`).join(''));
-    const first = new LatestReadings();
-    for (const [i, name] of ['incidents', 'activeIncidents', 'activeCongestion', 'njtBusAdvisories'].entries()) {
-      first.accept(name, now - 100_000 + 10_000 * i, big(name, 600));
-    }
-    const restored = new LatestReadings();
-    restored.restore(first.body(now), now);
-    const before = packet(restored).sources.find(source => source.name === 'incidents');
-    expect(before?.omitted).toBe(100);
-    restored.accept('activeConstruction', now, big('activeConstruction', 600));
-    const body = restored.body(now);
-    expect(Buffer.byteLength(body)).toBeLessThanOrEqual(LATEST_MAX_BYTES);
-    const sources = (JSON.parse(body) as LatestResponse).sources;
-    expect(sources.find(source => source.name === 'incidents')?.omitted).toBe(100);
-    const congestion = sources.find(source => source.name === 'activeIncidents');
-    expect((congestion?.omitted ?? 0) + (congestion?.items.length ?? 0)).toBe(100);
-    expect(congestion?.omitted).toBeGreaterThan(0);
+    latest.accept('njtBusAdvisories', now, rss('<item><title>Detour</title><description>' + 'x'.repeat(1_600_000) + '</description></item>'));
+    const entry = latest.unsaved()?.entries['latest-raw:njtBusAdvisories'];
+    expect(entry).toEqual({ receivedAt: now });
+    expect(packet(latest).sources.find(s => s.name === 'njtBusAdvisories')?.items[0]?.title).toBe('Detour');
   });
 });

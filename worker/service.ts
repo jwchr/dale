@@ -14,7 +14,7 @@ import { BOARD_TARGET_MS, BusDvArchive, busDvCoverageStatus, newBusDvState, type
 import type { DvRow } from './gates';
 import { TrafficArchive, type TrafficState } from './traffic-archive';
 import { WeatherArchive, type WeatherState } from './weather-archive';
-import { LatestReadings } from './latest-readings';
+import { LatestReadings, savedKeys } from './latest-readings';
 import { LATEST_PATH } from '../src/domain/latestReadings';
 import { createNormalizer, type NormalizedFeed } from './normalize';
 import { departureIndex, readWorkerDepartures, summarizeDepartures } from './departures';
@@ -80,7 +80,6 @@ interface Saved { gateBudget?: RequestBudget; busBudget?: RequestBudget; railGtf
 /** Raw-only bus alerts give up sooner than the live feeds' 15 seconds (Neon Nov26 e, #301 P2). */
 const PABT_KEY = 'pabt-v1';
 /** The Data page's newest readings (/v1/latest), saved so a restart does not blank the page. */
-const LATEST_KEY = 'latest-v1';
 const GHOST_BOARD_HEALTH_RESET = 'ghost-board-health-reset-v1';
 const ALERTS_TIMEOUT_MS = 8_000;
 const unavailable = (): NormalizedFeed => ({ feed: { state: 'unavailable' }, observations: [], updates: [] });
@@ -199,9 +198,9 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         this.pabt = await ctx.storage.get<SavedPabtBoard>(PABT_KEY);
         // Readings keep their own receivedAt, so the page shows their true age after a restart.
         try {
-          const latest = await ctx.storage.get<{ savedAt?: unknown; body?: unknown }>(LATEST_KEY);
-          if (typeof latest?.body === 'string') this.latest.restore(latest.body, clock());
-        } catch { /* An unreadable saved copy only means the page fills again as feeds answer. */ }
+          const keys = savedKeys(), values = await Promise.all(keys.map(key => ctx.storage.get(key)));
+          this.latest.restore(new Map(keys.map((key, index) => [key, values[index]])), clock());
+        } catch { /* An unreadable saved answer only means the page fills again as feeds answer. */ }
         if (stored && Number.isFinite(stored.authAt) && Number.isFinite(stored.pollAt)) {
           const failure = stored.failures?.authentication;
           // A login cut off mid-call left its time but neither a token nor a failure record (Neon, #486).
@@ -858,15 +857,14 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
           this.updateDataChecks(now, checkedAt, checks, newCoverage, riverAsked);
         } catch { /* Collection is independent. */ }
       }
-      // The Data page's readings: one capped copy, overwritten in the same flush as this run's state save below, only
-      // when a reading changed (Codex round 3: no pause to get out of step with the rotating feeds). Written after the
-      // raw archive step and not awaited, so it never holds up raw history; a failed write is retried next run.
+      // The Data page's readings: each feed's last raw answer, overwritten in the same flush as this run's state save
+      // below, only when it changed (or every 10 minutes for a repeated answer). Written after the raw archive step and
+      // not awaited, so it never holds up raw history; a failed write stays pending for the next run.
       const unsaved = this.latest.unsaved();
-      if (unsaved !== undefined) {
-        const latestAt = clock();
+      if (unsaved) {
         try {
-          void this.ctx.storage.put(LATEST_KEY, { savedAt: latestAt, body: this.latest.body(latestAt) })
-            .then(() => this.latest.saved(unsaved), () => { /* The page copy is a convenience; collection is unaffected. */ });
+          void Promise.all(Object.entries(unsaved.entries).map(([key, value]) => this.ctx.storage.put(key, value)))
+            .then(() => this.latest.stored(unsaved.version, unsaved.entries), () => { /* The page copy is a convenience. */ });
         } catch { /* Same: a synchronous failure only leaves the change pending. */ }
       }
       if (this.ghostBoard && ghostTerminals && busDvState && busDv) {

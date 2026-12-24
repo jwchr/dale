@@ -2093,16 +2093,20 @@ describe('raw collection through the bus Worker', () => {
     expect(h.calls).toHaveLength(bucketCalls);
     expect(h.saved).toEqual(saved);
     // A restart keeps the last saved copy with its own times, so the page shows its true age, not a blank page.
-    // Every run that changed a reading saves the copy with its state (Codex round 3 on #530), so nothing is lost.
+    // Each feed's last raw answer is saved when it changes, and rebuilt through the live parser after a restart.
     h.restart();
     expect(source(await packet())).toEqual({ name: 'crossingTimes', group: 'crossings', agency: 'Port Authority', receivedAt: NOW,
       failedAt: NOW + 60_000, lastFailure: 'http-error', items: [{ crossingDisplayName: 'Sample Tunnel', routeTravelTime: 12 }] });
     for (const minute of [2, 3, 4]) { h.time(NOW + minute * 60_000); await h.poll(); }
     expect((await packet()).sources.find(feed => feed.name === 'activeIncidents')?.receivedAt).toBe(NOW + 4 * 60_000);
     h.restart();
-    expect(source(await packet())).toMatchObject({ receivedAt: NOW, failedAt: NOW + 4 * 60_000, lastFailure: 'http-error',
+    // The same failure again is only re-saved every 10 minutes, so a restored time is at most 10 minutes too old.
+    expect(source(await packet())).toMatchObject({ receivedAt: NOW, failedAt: NOW + 60_000, lastFailure: 'http-error',
       items: [{ crossingDisplayName: 'Sample Tunnel', routeTravelTime: 12 }] });
     expect((await packet()).sources.find(feed => feed.name === 'activeIncidents')?.receivedAt).toBe(NOW + 4 * 60_000);
+    h.time(NOW + 11 * 60_000); await h.poll();
+    h.restart();
+    expect(source(await packet())).toMatchObject({ receivedAt: NOW, failedAt: NOW + 11 * 60_000, lastFailure: 'http-error' });
   });
   it('saves one National Weather Service bundle per minute when WEATHER_RAW is on, after the crossings', async () => {
     const h = await service(true, true, true, null, undefined, false, false, true, true); await h.poll();
