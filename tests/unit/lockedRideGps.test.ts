@@ -160,6 +160,13 @@ describe('GPS passes on an exact locked ride', () => {
     expect(skip(learn(bracket(waiting())), 2).phase).toBe('waiting');
   });
 
+  it('keeps a passed bus passed when the same fixes also bracket a skipped stop (CodeRabbit, #522)', () => {
+    // C and D are both bracketed; NJ Transit says the trip skips D. The pass at C still counts.
+    const s = learn(checked(skip(bracket(waiting(), 3.5), 3)));
+    expect(s.gpsPass?.reached).toBe(2);
+    expect(s.phase).toBe('passed');
+  });
+
   it('keeps the furthest proven stop when over 120 fixes have trimmed away its evidence', () => {
     let s = learn(bracket(waiting()));
     for (let i = 1; i <= MAX_POSITION_HISTORY + 1; i++) s = learn(observe(s, 2.5, NOW + MIN + i * 1000));
@@ -207,6 +214,35 @@ describe('GPS destination arrival', () => {
     const finalAt = NOW + 2 * MIN;
     const atEnd = learn(checked(observe(nearEnd, 4, finalAt), finalAt));
     expect(gpsDestinationArrival(ds, atEnd, 4, finalAt)).toMatchObject({ source: 'gps_estimate', at: finalAt, stopId: 'E' });
+  });
+
+  it('gives a drop-off its own time, never a later stop’s, when one pair of fixes brackets two stops (CodeRabbit, #522)', () => {
+    // Fixes at 1.5 and 3.5, one minute apart: C is passed 15 seconds in, D 45 seconds in.
+    const wide = checked(bracket(waiting(), 3.5));
+    const forC = lockedRideGpsPass(ds, wide, 2)!;
+    expect(forC).toMatchObject({ reached: 2, at: NOW + MIN / 4, observedAt: NOW + MIN });
+    const s = reduceBusSession(wide, { type: 'gps_pass', value: forC });
+    expect(gpsDestinationArrival(ds, s, 2, NOW + MIN)).toMatchObject({ source: 'gps_estimate', stopId: 'C', at: NOW + MIN / 4 });
+    // Without the drop-off the furthest stop is recorded, and its time is never given to the stop before it.
+    const furthest = learn(wide);
+    expect(furthest.gpsPass).toMatchObject({ reached: 3, at: NOW + 3 * MIN / 4 });
+    expect(gpsDestinationArrival(ds, furthest, 2, NOW + MIN)).toBeUndefined();
+    expect(gpsDestinationArrival(ds, furthest, 3, NOW + MIN)).toMatchObject({ stopId: 'D', at: NOW + 3 * MIN / 4 });
+    // Once a later stop is recorded, the drop-off's arrival is unknown again rather than borrowed.
+    const on = learn(checked(observe(s, 4, NOW + 2 * MIN), NOW + 2 * MIN));
+    expect(on.gpsPass?.reached).toBe(4);
+    expect(gpsDestinationArrival(ds, on, 2, NOW + 2 * MIN)).toBeUndefined();
+  });
+
+  it('does not count a GPS pass at a staging stop inside a New York terminal, only at the final stop (CodeRabbit, #522)', () => {
+    const terminal: Dataset = { ...ds, stops: ds.stops.map(stop => ['D', 'E'].includes(stop.id) ? { ...stop, terminal: 'PABT' } : stop) };
+    const s = learn(checked(observe(observe(waiting(terminal), 2.5, NOW), 3.5, NOW + MIN)), terminal);
+    expect(s.gpsPass?.reached).toBe(3);
+    expect(gpsDestinationArrival(terminal, s, 3, NOW + MIN)).toBeUndefined();
+    expect(gpsDestinationArrival(ds, s, 3, NOW + MIN)).toMatchObject({ source: 'gps_estimate', stopId: 'D' });
+    const finalAt = NOW + 2 * MIN;
+    const atEnd = learn(checked(observe(s, 4, finalAt), finalAt), terminal);
+    expect(gpsDestinationArrival(terminal, atEnd, 4, finalAt)).toMatchObject({ source: 'gps_estimate', stopId: 'E', at: finalAt });
   });
 
   it('does not record a GPS arrival from a stale fix, a stale feed check, demo, or stop-less following', () => {

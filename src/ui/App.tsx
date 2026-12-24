@@ -551,10 +551,10 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
     setActiveLock(current => {
       if (!current || ds.meta.demo) return current;
       let { session } = current;
-      const value = lockedRideGpsPass(ds, session);
+      const index = dropIndex(ds, current.dep.pattern, current.leg.toStopId, current.dep.stopIndex + 1);
+      const value = lockedRideGpsPass(ds, session, index);
       if (value) session = reduceBusSession(session, { type: 'gps_pass', value });
       if (session.phase !== 'following') {
-        const index = dropIndex(ds, current.dep.pattern, current.leg.toStopId, current.dep.stopIndex + 1);
         const arrival = observedDestinationArrival(ds, session, index, lockNow) ?? gpsDestinationArrival(ds, session, index, lockNow);
         if (arrival) session = reduceBusSession(session, { type: 'destination_arrival', arrival, now: lockNow });
       }

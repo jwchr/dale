@@ -43,6 +43,9 @@ function freshOfficialPosition(ds: Dataset, s: BusSession, index: number, now: n
     && p.vehicleId === s.lock.vehicleId && p.observedAt === last?.observedAt);
   return record && record.observedAt >= s.lock.lockedAt && freshAt(record.observedAt, now) && freshAt(record.receivedAt, now) ? record : undefined;
 }
+/** Automatic arrival evidence in a New York terminal counts only at the trip's final stop, after any staging stops. */
+const staging = (ds: Dataset, s: BusSession, index: number) =>
+  isNyTerminal(byId(ds).stops.get(s.departure.pattern.stopIds[index] ?? '')?.terminal) && index !== s.departure.pattern.stopIds.length - 1;
 /** First fresh official STOPPED_AT sample at the exact selected drop-off, not an exact arrival instant. */
 export function observedDestinationArrival(ds: Dataset, s: BusSession, index: number, now: number): DestinationArrival | undefined {
   const record = freshOfficialPosition(ds, s, index, now);
@@ -51,17 +54,20 @@ export function observedDestinationArrival(ds: Dataset, s: BusSession, index: nu
   const value = base(ds, s, index, now);
   if (!value || call.stopId !== value.stopId) return;
   const stop = byId(ds).stops.get(value.stopId)!;
-  // Use the final terminal call for automatic arrival evidence, after any staging calls.
-  if (isNyTerminal(stop.terminal) && index !== s.departure.pattern.stopIds.length - 1) return;
+  if (staging(ds, s, index)) return;
   if (stop.lat === undefined || stop.lon === undefined || distanceM(record, { lat: stop.lat, lon: stop.lon }) > 60) return;
   return { ...value, source: 'njt_stopped_at', vehicleId: record.vehicleId, at: record.observedAt };
 }
 
-/** The final stop can only be counted by gpsPasses at a fix there. Middle stops can also be bracketed. */
+/**
+ * The final stop can only be counted by gpsPasses at a fix there. Middle stops can also be bracketed. The recorded pass
+ * must be at this stop itself: once the bus is recorded further along, its time belongs to that later stop, so the
+ * arrival here stays unknown rather than borrowing it.
+ */
 export function gpsDestinationArrival(ds: Dataset, s: BusSession, index: number, now: number): DestinationArrival | undefined {
   const gps = s.gpsPass, record = freshOfficialPosition(ds, s, index, now);
-  if (!gps || !record || gps.vehicleId !== record.vehicleId || gps.reached < index
-    || s.stopChanges?.indices.includes(gps.reached) || gps.at < s.lock.lockedAt
+  if (!gps || !record || gps.vehicleId !== record.vehicleId || gps.reached !== index || staging(ds, s, index)
+    || gps.at < s.lock.lockedAt
     || gps.observedAt > record.observedAt || !freshAt(gps.observedAt, now)) return;
   const value = base(ds, s, index, now);
   return value && { ...value, source: 'gps_estimate', vehicleId: gps.vehicleId, at: gps.at };

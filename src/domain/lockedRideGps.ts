@@ -28,7 +28,8 @@ const carryTime = (carry: GpsCarry) => carry[3] ?? carry[0];
  *  other way. Fixes from more than this long before the trip leaves its first stop say nothing about this trip. */
 export const GPS_BEFORE_START_MS = 3 * 60_000;
 
-export function lockedRideGpsPass(ds: Dataset, s: BusSession): LockedRideGpsUpdate | undefined {
+/** `want` is the rider's drop-off stop index, when known: its own pass time is kept (see below). */
+export function lockedRideGpsPass(ds: Dataset, s: BusSession, want?: number): LockedRideGpsUpdate | undefined {
   const { lock, departure, history } = s;
   const last = lock.last;
   if (ds.meta.demo || gpsPassBlocked(s) || !lock.vehicleId || lock.tripInstanceId !== departure.tripInstanceId
@@ -53,8 +54,11 @@ export function lockedRideGpsPass(ds: Dataset, s: BusSession): LockedRideGpsUpda
     const result = gpsPasses(stops, [{ at: fix.observedAt, lat: fix.lat, lon: fix.lon }], carry);
     carry = result.carry;
     // One lone fix cannot tell a bus that passed from one seen for the first time somewhere along the line, so a
-    // pass counts only with an earlier accepted fix behind it (the rule Transit Trouble measures by).
-    const pass = result.passes.filter(found => found.notBefore !== undefined).at(-1);
+    // pass counts only with an earlier accepted fix behind it (the rule Transit Trouble measures by). A stop NJ
+    // Transit says this trip skips never counts. When one pair of fixes brackets several stops, the drop-off is
+    // the one recorded, so it keeps its own time instead of a later stop's (CodeRabbit, #522).
+    const proven = result.passes.filter(found => found.notBefore !== undefined && !s.stopChanges?.indices.includes(found.stopIndex));
+    const pass = proven.find(found => found.stopIndex === want) ?? proven.at(-1);
     if (pass) {
       reached = pass.stopIndex;
       at = pass.at;
