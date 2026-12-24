@@ -2,7 +2,7 @@ import { archiveUsage, debitArchiveUsage } from './archive-ledger';
 import { DATABASE_HEADROOM_BYTES } from './arrival-confidence';
 import { CLOCK_SKEW_MS } from './normalize';
 import type { Dataset } from '../src/domain/types';
-import { GHOST_AFTER_MS, GHOST_BEFORE_MS, appendGhostRuns, ghostFixRecorder, ghostSchedule, makeGhostRollup, matchGhostBoards, reconcileGhostBoardGps,
+import { GHOST_AFTER_MS, GHOST_BEFORE_MS, GHOST_MISS_RULE, appendGhostRuns, ghostRunDates, rejudgeGhostRuns, ghostFixRecorder, ghostSchedule, makeGhostRollup, matchGhostBoards, reconcileGhostBoardGps,
   type GhostBoardWindow, type GhostRollup, type GhostRuns, type GhostRunsCheckpoint, type GhostTrips } from './ghost-rollup';
 import type { GhostBoardStore } from './ghost-board-store';
 import { GHOST_ROLLUP_MAX_BYTES, parseGhostRollup, readGhostRollup, rollupKey, type GhostSkippedDay } from './owner-routes';
@@ -906,7 +906,23 @@ export class TransitTrouble {
       if (saved === undefined) return;
       if (!saved) throw new Error('ghost-rollup-readback');
       // The validated immutable object is authoritative, including after a lost put acknowledgement.
-      const checkpoint = ghostRunsCheckpoint(this.storage) ?? { runs: {}, through: undefined };
+      const checkpoint = ghostRunsCheckpoint(this.storage) ?? { runs: {}, through: undefined, rule: GHOST_MISS_RULE };
+      if (checkpoint.rule !== GHOST_MISS_RULE) {
+        // Runs saved under an older rule are judged again from their archived days. A failed read keeps that
+        // day's saved answer and leaves the rule unset, so the next save tries again (judging is repeatable).
+        // The budget takes no zero-write reservation, so the reads carry one write.
+        const dates = ghostRunDates(checkpoint.runs);
+        if (dates.length && !this.reserve(state, now, 1, 0, 0, dates.length, 0, true)) return;
+        let failed = false;
+        clearTimeout(timer);
+        const days = await Promise.race([
+          Promise.all(dates.map(day => readGhostRollup(input.bucket, day).catch(() => { failed = true; return null; }))),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error('ghost-rollup-deadline')), Math.max(0, deadline - performance.now()));
+          })]);
+        rejudgeGhostRuns(checkpoint.runs, days);
+        if (!failed) checkpoint.rule = GHOST_MISS_RULE;
+      }
       if (!checkpoint.through || saved.date > checkpoint.through) {
         const names = new Map(Object.values(work?.ghost ?? {}).flatMap(trip => [
           [trip.key[2], trip.stopNames[0]], [trip.key[3], trip.stopNames[1]],

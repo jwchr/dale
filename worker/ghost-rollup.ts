@@ -244,7 +244,36 @@ export function makeGhostRollup(date: string, schedule: GhostTrips, gpsCoverage:
 }
 
 export type GhostRuns = Record<string, { key: TripKey; scheduledAt: number; stopNames?: [string, string]; runs: [string, boolean][] }>;
-export type GhostRunsCheckpoint = { through: string | undefined; runs: GhostRuns };
+/** The rule that marks a run missed. A checkpoint saved under another rule is judged again from its archived rollups. */
+export const GHOST_MISS_RULE = 2;
+export type GhostRunsCheckpoint = { through: string | undefined; runs: GhostRuns; rule?: number };
+
+// No bus GPS, on the departure board or not: the same rule as the Stats headline (Jeff, Dec 23, 2026). A trip
+// the board never listed has no other evidence, so a day with no GPS record at all is not a miss for it.
+const ghostMissed = (bucket: GhostRollup['trips'][number]['bucket'], day: GhostRollup) =>
+  bucket === 'boardNoGps' || (bucket === 'neither' && day.gpsCoverage !== 'missing');
+
+/** Every date a checkpoint holds a run for, oldest first. */
+export const ghostRunDates = (runs: GhostRuns) =>
+  [...new Set(Object.values(runs).flatMap(group => group.runs.map(([date]) => date)))].sort();
+
+/** Judge saved runs again under the current rule from each date's archived rollup. A date or trip with no rollup keeps its saved answer. */
+export function rejudgeGhostRuns(runs: GhostRuns, days: readonly (GhostRollup | null)[]) {
+  const byDate = new Map<string, Map<string, boolean>>();
+  for (const day of days) {
+    if (!day) continue;
+    const missed = new Map<string, boolean>();
+    for (const trip of day.trips) {
+      const key = JSON.stringify(trip.key);
+      missed.set(key, (missed.get(key) ?? false) || ghostMissed(trip.bucket, day));
+    }
+    byDate.set(day.date, missed);
+  }
+  for (const [key, group] of Object.entries(runs)) for (const run of group.runs) {
+    const missed = byDate.get(run[0])?.get(key);
+    if (missed !== undefined) run[1] = missed;
+  }
+}
 
 /** Add one finished service day. A recurring key contributes at most one run per date. */
 export function appendGhostRuns(recent: GhostRuns, day: GhostRollup, stops?: ReadonlyMap<string, string>) {
@@ -254,9 +283,7 @@ export function appendGhostRuns(recent: GhostRuns, day: GhostRollup, stops?: Rea
     if (prior && retired(prior, day.date)) delete recent[key];
     const group = recent[key] ??= { key: trip.key, scheduledAt: trip.scheduledAt, runs: [] };
     const sameDay = group.runs[0]?.[0] === day.date;
-    // No bus GPS, on the departure board or not: the same rule as the Stats headline (Jeff, Dec 23, 2026). A trip
-    // the board never listed has no other evidence, so a day with no GPS record at all is not a miss for it.
-    const missed = trip.bucket === 'boardNoGps' || (trip.bucket === 'neither' && day.gpsCoverage !== 'missing');
+    const missed = ghostMissed(trip.bucket, day);
     if (sameDay) group.runs[0]![1] ||= missed;
     else {
       group.scheduledAt = trip.scheduledAt;
