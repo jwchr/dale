@@ -375,6 +375,16 @@ it('skips a batch whose context hash disagrees with its manifest pointer even wh
   expect(archive.calls).not.toContain(second.receipt);
 });
 
+it('does not count vehicles from a batch skipped for its schedule (Neon 23o)', async () => {
+  const archive = fakeArchive(), known = archive.schedule(), missing = archive.schedule('unknown-version');
+  archive.missing.add(missing.receipt);
+  archive.batch(midnight, known, [record(midnight, middleLon)]);
+  archive.batch(midnight + 60_000, missing, [record(midnight + 60_000, middleLon, undefined, tripId, serviceDate, 'synthetic-replacement')]);
+  const report = await runEtaBacktest(archive.reader, from, to);
+  expect(report.objectsSkipped['unknown-schedule']).toBe(1);
+  expect(report.multiVehicleTrips).toMatchObject({ trips: 0, ofTrips: 1 });
+});
+
 it('uses each batch’s own verified schedule and counts a missing schedule separately', async () => {
   const archive = fakeArchive();
   const older = archive.schedule('old-version', 18 * 3600 + 56 * 60), newer = archive.schedule('new-version');

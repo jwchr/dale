@@ -189,6 +189,10 @@ export async function runEtaBacktest(reader: EtaBacktestReader, from: string, to
         const batch = readBatch(archive.value, attempt);
         if (!batch) { objectsSkipped.undecodable++; continue; }
         if (batch.feedVersion !== archive.manifest.feedVersion) { objectsSkipped['manifest-mismatch']++; continue; }
+        // Load the schedule first: a batch skipped for its schedule, or stopped by the read cap
+        // while loading it, must not count toward trips with more than one vehicle.
+        const dataset = await schedule(batch.feedVersion, batch.contextKey, archive.manifest.contextManifestKey);
+        if (!dataset) { objectsSkipped['unknown-schedule']++; continue; }
         const serviceDates = new Set<string>();
         // batchSamples deliberately removes vehicle IDs. Inspect the verified observations
         // here and retain only the first ID per trip until a different one is seen.
@@ -212,8 +216,6 @@ export async function runEtaBacktest(reader: EtaBacktestReader, from: string, to
             byTrip.set(id, MULTIPLE_VEHICLES);
           }
         }
-        const dataset = await schedule(batch.feedVersion, batch.contextKey, archive.manifest.contextManifestKey);
-        if (!dataset) { objectsSkipped['unknown-schedule']++; continue; }
         serviceDates.add(localYmd(attempt, dataset.meta.timezone));
         for (const date of serviceDates) {
           const span = serviceSpans.get(date) ?? { from: Infinity, to: -Infinity, contexts: new Set<string>() };
