@@ -170,7 +170,8 @@ describe('gates in the existing corridor alarm', () => {
   it('a slow board ends gate work at its budget; skipped routes go first next minute (Codex, Greptile #296)', async () => {
     const h = harness({ ds: fourRoutes() }); let release!: () => void;
     h.block(new Promise<void>(r => { release = r; })); const pending = h.object.alarm();
-    for (let i = 0; i < 50 && !h.calls.some(c => c.url.endsWith('getBusDV')); i++) await Promise.resolve();
+    // Startup reads each saved Data page answer in turn (#530), so give the first board call enough turns to start.
+    for (let i = 0; i < 1000 && !h.calls.some(c => c.url.endsWith('getBusDV')); i++) await Promise.resolve();
     h.setTime(NOW + 30_000); release(); await pending; h.block();
     expect(h.calls.filter(c => c.url.endsWith('getBusDV')).map(c => c.route)).toEqual(['163']);
     h.setTime(NOW + 60_000); await h.object.alarm();
@@ -182,7 +183,7 @@ describe('gates in the existing corridor alarm', () => {
     globalThis.setTimeout = ((fn: () => void, ms?: number) => { timeouts.push(ms ?? 0); return realSet(fn, ms); }) as typeof setTimeout;
     try {
       h.setTime(NOW); const first = h.object.alarm();
-      for (let i = 0; i < 50 && !h.calls.some(c => c.url.endsWith('getBusDV')); i++) await Promise.resolve();
+      for (let i = 0; i < 1000 && !h.calls.some(c => c.url.endsWith('getBusDV')); i++) await Promise.resolve();
       await first;
     } finally { globalThis.setTimeout = realSet; }
     expect(Math.max(...timeouts.filter(ms => ms >= 1_000 && ms <= 15_000))).toBeLessThanOrEqual(10_000);
