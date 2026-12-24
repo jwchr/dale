@@ -1,6 +1,6 @@
 import { deriveArrivals, type ArrivalEvent, type Continuity, type GpsContinuity, type SkipReason } from '../src/domain/arrivalConfidence';
 import { parseDataset } from '../src/domain/dataset';
-import { backtest, delaySamples, quantile, realDate } from '../src/domain/etaBacktest';
+import { backtest, clearlyBetter, delaySamples, quantile, realDate } from '../src/domain/etaBacktest';
 import type { Dataset } from '../src/domain/types';
 import { sha256BytesHex as digest } from '../worker/archive-digest';
 import { batchSamples } from '../worker/arrival-confidence';
@@ -81,9 +81,13 @@ async function verifiedObject(get: EtaBacktestReader['get'], key: string, hash: 
 function scoreEvents(events: readonly ArrivalEvent[], routes: readonly string[], keyType: 'cell' | 'hour') {
   const byRoute = new Map(routes.map(route => [route, [] as ArrivalEvent[]]));
   for (const event of events) byRoute.get(event.key.route)!.push(event);
+  const score = (group: readonly ArrivalEvent[]) => {
+    const scores = backtest(delaySamples(group, keyType));
+    return { scores, comparisons: clearlyBetter(scores) };
+  };
   return {
-    allRoutes: backtest(delaySamples(events, keyType)),
-    byRoute: Object.fromEntries([...byRoute].map(([route, group]) => [route, backtest(delaySamples(group, keyType))])),
+    allRoutes: score(events),
+    byRoute: Object.fromEntries([...byRoute].map(([route, group]) => [route, score(group)])),
   };
 }
 
@@ -167,6 +171,7 @@ export async function runEtaBacktest(reader: EtaBacktestReader, from: string, to
   const bracketed = events.filter((event): event is ArrivalEvent & { windowSeconds: number } => event.windowSeconds !== undefined);
   const tight = bracketed.filter(event => event.windowSeconds <= TIGHT_WINDOW_SECONDS);
   const windows = bracketed.map(event => event.windowSeconds).sort((a, b) => a - b);
+  const brackets = bracketed.map(event => event.windowSeconds + (event.lateSeconds ?? 0)).sort((a, b) => a - b);
   const routes = [...new Set(events.map(event => event.key.route))].sort();
   const scores = (keyType: 'cell' | 'hour') => ({
     all: scoreEvents(events, routes, keyType),
@@ -180,6 +185,8 @@ export async function runEtaBacktest(reader: EtaBacktestReader, from: string, to
       tightShare: events.length ? tight.length / events.length : null,
       medianSeconds: windows.length ? quantile(windows, 0.5) : null,
       p90Seconds: windows.length ? quantile(windows, 0.9) : null,
+      bracketMedianSeconds: brackets.length ? quantile(brackets, 0.5) : null,
+      bracketP90Seconds: brackets.length ? quantile(brackets, 0.9) : null,
     },
     scores: { cell: scores('cell'), hour: scores('hour') },
     ...(stopped ? { stopped } : {}),

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ArrivalEvent } from '../../src/domain/arrivalConfidence';
-import { backtest, delaySamples, observedArrivals, quantile, MIN_HISTORY, type DelaySample } from '../../src/domain/etaBacktest';
+import { backtest, clearlyBetter, delaySamples, observedArrivals, quantile, MIN_HISTORY, type DelaySample } from '../../src/domain/etaBacktest';
 import type { VehicleObservation } from '../../src/domain/lock';
 
 const obs = (t: number, stopIndex?: number): VehicleObservation => ({
@@ -42,6 +42,19 @@ const lateArrival: ArrivalEvent = {
 };
 
 describe('delaySamples', () => {
+  it('carries both bounds or neither, including a zero-second side', () => {
+    const [bounded, earlyOnly, lateOnly] = delaySamples([
+      { ...lateArrival, windowSeconds: 30, lateSeconds: 0 },
+      { ...lateArrival, windowSeconds: 30 },
+      { ...lateArrival, lateSeconds: 30 },
+    ], 'cell');
+    expect(bounded).toMatchObject({ earlySeconds: 30, lateSeconds: 0 });
+    for (const unbounded of [earlyOnly, lateOnly]) {
+      expect(unbounded).not.toHaveProperty('earlySeconds');
+      expect(unbounded).not.toHaveProperty('lateSeconds');
+    }
+  });
+
   it('uses direction and exact scheduled minute for a cell', () => {
     const next = { ...lateArrival, key: { ...lateArrival.key, direction: 0 as const, schedMinute: 1485 } };
     const [first, second] = delaySamples([lateArrival, next], 'cell');
@@ -79,6 +92,46 @@ describe('delaySamples', () => {
 });
 
 describe('backtest', () => {
+  it.each([
+    { delay: 5, best: 0, worst: 12 }, // [-5, 12] contains the schedule prediction.
+    { delay: 25, best: 15, worst: 32 }, // [15, 32] is later than the prediction.
+    { delay: -25, best: 18, worst: 35 }, // [-35, -18] is earlier than the prediction.
+  ])('bounds the absolute error for a $delay-second point delay', ({ delay, best, worst }) => {
+    const [schedule] = backtest([{ ...sample(1, delay), earlySeconds: 10, lateSeconds: 7 }]);
+    expect(schedule).toMatchObject({ medianAbs: Math.abs(delay), medianAbsBest: best, medianAbsWorst: worst });
+  });
+
+  it('takes medians of the best and worst errors independently and needs both bounds on every prediction', () => {
+    const bounded = [
+      { ...sample(1, 20), earlySeconds: 1, lateSeconds: 100 },
+      { ...sample(2, 10), earlySeconds: 8, lateSeconds: 5 },
+      { ...sample(3, 30), earlySeconds: 25, lateSeconds: 1 },
+    ];
+    expect(backtest(bounded)[0]).toMatchObject({ medianAbs: 20, medianAbsBest: 5, medianAbsWorst: 31 });
+    for (const partial of [{ earlySeconds: 1 }, { lateSeconds: 1 }, {}]) {
+      expect(backtest([...bounded, { ...sample(4, 40), ...partial }])[0])
+        .toMatchObject({ predicted: 4, medianAbs: 25, medianAbsBest: null, medianAbsWorst: null });
+    }
+  });
+
+  it('compares schedule and history on the same targets after five earlier days per key', () => {
+    const samples = [
+      ...[80, 80, 80, 0, 0].map((delay, i) => sample(i + 1, delay)),
+      sample(1, 0, 'sparse'), sample(2, 0, 'sparse'), sample(6, 0, 'sparse'),
+      { ...sample(6, 100), earlySeconds: 5, lateSeconds: 10 },
+    ];
+    const [schedule, recent, all] = backtest(samples);
+    expect(schedule).toMatchObject({ predicted: 9, medianAbs: 0, medianAbsBest: null, medianAbsWorst: null,
+      shared: { predicted: 1, medianAbs: 100, medianAbsBest: 95, medianAbsWorst: 110 } });
+    const history = { predicted: 1, medianAbs: 20, medianAbsBest: 15, medianAbsWorst: 30 };
+    for (const score of [recent, all]) expect(score).toMatchObject({ ...history, shared: history });
+
+    const unboundedTarget = backtest([...samples.slice(0, -1), sample(6, 100)]);
+    for (const score of unboundedTarget) {
+      expect(score.shared).toMatchObject({ predicted: 1, medianAbsBest: null, medianAbsWorst: null });
+    }
+  });
+
   it('needs five earlier service days, not five samples from one day (Neon DEEP Nov 26, C1-10)', () => {
     // Six trips a day under one key: day 2 has six earlier samples but only one earlier day.
     const samples = [1, 2, 3, 4, 5, 6].flatMap(d => Array.from({ length: 6 }, () => sample(d, 60)));
@@ -125,5 +178,27 @@ describe('backtest', () => {
   it('drops malformed samples and returns null metrics when nothing is predicted', () => {
     const scores = backtest([{ key: 'k', serviceDate: 'bad', scheduledAt: 0, observedAt: 0 }, ...Array.from({ length: 6 }, () => ({ key: 'k', serviceDate: '2026-02-30', scheduledAt: 0, observedAt: 0 }))]);
     expect(scores.every(s => s.predicted === 0 && s.mae === null && s.coverage80 === null)).toBe(true);
+    const empty = { predicted: 0, medianAbs: null, medianAbsBest: null, medianAbsWorst: null };
+    for (const score of scores) expect(score).toMatchObject({ ...empty, shared: empty });
+  });
+});
+
+describe('clearlyBetter', () => {
+  it.each([
+    { name: 'the first range ends before the second starts', left: [1, 4], right: [5, 8], better: 'schedule' },
+    { name: 'the second range ends before the first starts', left: [5, 8], right: [1, 4], better: 'recent20' },
+    { name: 'the ranges touch', left: [1, 5], right: [5, 8], better: null },
+    { name: 'the ranges overlap', left: [1, 6], right: [5, 8], better: null },
+    { name: 'a bound is missing', left: [1, null], right: [5, 8], better: null },
+  ])('uses strict separation when $name', ({ left, right, better }) => {
+    const scores = backtest([]);
+    for (const [i, [min, max]] of [left, right].entries()) {
+      scores[i]!.shared = { predicted: 1, medianAbs: min ?? null, medianAbsBest: min ?? null, medianAbsWorst: max ?? null };
+    }
+    expect(clearlyBetter(scores)).toEqual([
+      { a: 'schedule', b: 'recent20', better },
+      { a: 'schedule', b: 'allHistory', better: null },
+      { a: 'recent20', b: 'allHistory', better: null },
+    ]);
   });
 });

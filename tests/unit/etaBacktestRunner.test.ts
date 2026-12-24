@@ -33,8 +33,8 @@ function fixture(version: string, time = 18 * 3600 + 55 * 60): Dataset {
   };
 }
 
-function record(observedAt: number, lon: number, call?: typeof stopCall, trip = tripId) {
-  return { observation: { observedAt, tripInstanceId: `${trip}@${serviceDate}`, vehicleId, lat: commonLat, lon, stopCall: call } };
+function record(observedAt: number, lon: number, call?: typeof stopCall, trip = tripId, date = serviceDate) {
+  return { observation: { observedAt, tripInstanceId: `${trip}@${date}`, vehicleId, lat: commonLat, lon, stopCall: call } };
 }
 
 function fakeArchive() {
@@ -97,18 +97,19 @@ it('orders UTC days and attempts, carries one GPS bracket across batches, and sc
   ]);
   expect(report).toMatchObject({
     daysRead: 2, objectsRead: 8, reads: 10, eventsCounted: 2, eventsSkipped: { 'unknown-trip': 1 },
-    windows: { share: 0.5, tightShare: 0.5, medianSeconds: 60, p90Seconds: 60 },
+    windows: { share: 0.5, tightShare: 0.5, medianSeconds: 60, p90Seconds: 60, bracketMedianSeconds: 120, bracketP90Seconds: 120 },
   });
   for (const { all, bracketed } of Object.values(report.scores)) {
-    expect(all.allRoutes[0]).toMatchObject({ predicted: 2, mae: 210, medianAbs: 210, p90Abs: 282, coverage80: null });
-    expect(all.allRoutes[1]).toMatchObject({ predicted: 0, abstained: 2, mae: null });
-    expect(all.byRoute['165T']?.[0]).toMatchObject({ predicted: 1, mae: 300 });
-    expect(all.byRoute['166']?.[0]).toMatchObject({ predicted: 1, mae: 120 });
-    expect(bracketed.allRoutes[0]).toMatchObject({ predicted: 1, mae: 300 });
-    expect(bracketed.byRoute['166']?.[0]).toMatchObject({ predicted: 0, mae: null });
+    expect(all.allRoutes.scores[0]).toMatchObject({ predicted: 2, mae: 210, medianAbs: 210, p90Abs: 282, coverage80: null });
+    expect(all.allRoutes.scores[1]).toMatchObject({ predicted: 0, abstained: 2, mae: null });
+    expect(all.byRoute['165T']?.scores[0]).toMatchObject({ predicted: 1, mae: 300 });
+    expect(all.byRoute['166']?.scores[0]).toMatchObject({ predicted: 1, mae: 120 });
+    expect(bracketed.allRoutes.scores[0]).toMatchObject({ predicted: 1, mae: 300, medianAbsBest: 240, medianAbsWorst: 360 });
+    expect(bracketed.byRoute['166']?.scores[0]).toMatchObject({ predicted: 0, mae: null });
   }
   const json = JSON.stringify(report);
-  for (const sentinel of [tripId, `${tripId}@${serviceDate}`, 'synthetic-unknown-trip', vehicleId, stopId, first.key, String(commonLat), '23.1314', '23.1354']) {
+  for (const sentinel of [tripId, `${tripId}@${serviceDate}`, 'synthetic-unknown-trip', vehicleId, stopId, first.key,
+    String(commonLat), '23.1314', '23.1354', String(midnight), String(midnight - 60_000), String(midnight + 60_000)]) {
     expect(json).not.toContain(sentinel);
   }
 });
@@ -124,12 +125,38 @@ it('reports GPS window percentiles and includes 60 seconds but excludes 61 from 
     record(midnight + 60_000, 23.1354, undefined, 'synthetic-second-trip'),
   ]);
   const report = await runEtaBacktest(archive.reader, from, to);
-  expect(report.windows).toEqual({ share: 1, tightShare: 0.5, medianSeconds: 60.5, p90Seconds: 60.9 });
+  expect(report.windows).toEqual({ share: 1, tightShare: 0.5, medianSeconds: 60.5, p90Seconds: 60.9, bracketMedianSeconds: 121, bracketP90Seconds: 121.8 });
   for (const { bracketed, tight } of Object.values(report.scores)) {
-    expect(bracketed.allRoutes[0]).toMatchObject({ predicted: 2 });
-    expect(tight.allRoutes[0]).toMatchObject({ predicted: 1, mae: 300 });
-    expect(tight.byRoute['165T']?.[0]).toMatchObject({ predicted: 1, mae: 300 });
-    expect(tight.byRoute['166']?.[0]).toMatchObject({ predicted: 0, mae: null });
+    expect(bracketed.allRoutes.scores[0]).toMatchObject({ predicted: 2 });
+    expect(tight.allRoutes.scores[0]).toMatchObject({ predicted: 1, mae: 300 });
+    expect(tight.byRoute['165T']?.scores[0]).toMatchObject({ predicted: 1, mae: 300 });
+    expect(tight.byRoute['166']?.scores[0]).toMatchObject({ predicted: 0, mae: null });
+  }
+});
+
+it('reports pairwise comparisons for each route and all routes in every score block', async () => {
+  const archive = fakeArchive(), context = archive.schedule();
+  for (const day of ['09', '10', '11', '12', '13', '16']) {
+    const scheduled = Date.parse(`2026-11-${day}T23:55:00Z`);
+    const observed = scheduled + (day === '16' ? 100_000 : 80_000);
+    archive.batch(observed + 10_000, context, [
+      record(observed - 10_000, 23.1314, undefined, tripId, '202611' + day),
+      record(observed + 10_000, 23.1354, undefined, tripId, '202611' + day),
+      ...(day === '09' ? [record(observed, middleLon, stopCall, 'synthetic-second-trip')] : []),
+    ]);
+  }
+  const report = await runEtaBacktest(archive.reader, from, '2026-11-16');
+  const comparisons = [
+    { a: 'schedule', b: 'recent20', better: 'recent20' },
+    { a: 'schedule', b: 'allHistory', better: 'allHistory' },
+    { a: 'recent20', b: 'allHistory', better: null },
+  ];
+  for (const groups of Object.values(report.scores)) {
+    for (const block of Object.values(groups)) {
+      expect(block.allRoutes.comparisons).toEqual(comparisons);
+      expect(block.byRoute['165T']?.comparisons).toEqual(comparisons);
+      expect(block.byRoute['166']?.comparisons).toEqual(comparisons.map(pair => ({ ...pair, better: null })));
+    }
   }
 });
 
@@ -195,8 +222,8 @@ it('uses each batch’s own verified schedule and counts a missing schedule sepa
   const report = await runEtaBacktest(archive.reader, to, to);
   expect(report.objectsSkipped['unknown-schedule']).toBe(1);
   expect(report.eventsCounted).toBe(2);
-  expect(report.scores.cell.all.byRoute['165T']?.[0]?.mae).toBe(240);
-  expect(report.scores.cell.all.byRoute['166']?.[0]?.mae).toBe(360);
+  expect(report.scores.cell.all.byRoute['165T']?.scores[0]?.mae).toBe(240);
+  expect(report.scores.cell.all.byRoute['166']?.scores[0]?.mae).toBe(360);
 });
 
 it('counts both list and get against the read cap and keeps completed batches', async () => {
@@ -212,7 +239,8 @@ it('counts both list and get against the read cap and keeps completed batches', 
   expect(finished.eventsCounted).toBe(2);
   archive.calls.length = 0;
   const zero = await runEtaBacktest(archive.reader, to, to, { readCap: 0 });
-  expect(zero).toMatchObject({ stopped: 'read-cap', reads: 0, eventsCounted: 0, windows: { tightShare: null } });
+  expect(zero).toMatchObject({ stopped: 'read-cap', reads: 0, eventsCounted: 0,
+    windows: { tightShare: null, bracketMedianSeconds: null, bracketP90Seconds: null } });
   expect(archive.calls).toEqual([]);
 });
 

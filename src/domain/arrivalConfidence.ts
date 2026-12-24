@@ -30,7 +30,7 @@ const DATE_EPOCH = Date.UTC(2026, 0, 1), DAY_MS = 86_400_000, MAX_DAY_INDEX = 40
 /** One aggregate: route, direction, stop, the scheduled minute of the service day (may pass 24:00) and day type. */
 export interface ConfidenceKey { route: string; direction: 0 | 1; stopId: string; schedMinute: number; dayType: ServiceDayType }
 /** One measured arrival, already matched to its scheduled time. Internal: never returned by the endpoint. */
-export interface ArrivalEvent { key: ConfidenceKey; serviceDate: string; arrivedAt: number; delaySeconds: number; windowSeconds?: number }
+export interface ArrivalEvent { key: ConfidenceKey; serviceDate: string; arrivedAt: number; delaySeconds: number; windowSeconds?: number; lateSeconds?: number }
 /** [seconds vs schedule, YYYYMMDD service date, arrival epoch ms]. */
 export type RecordTuple = [number, string, number];
 export interface ConfidenceCell {
@@ -115,8 +115,9 @@ export function arrivalEvents(ds: Dataset, arrivals: readonly ObservedArrival[])
     const delaySeconds = Math.round((a.observedAt - tripTimeAt(ds, trip, serviceDate, a.stopIndex)) / 1000);
     if (!(day >= 0 && day < MAX_DAY_INDEX) || delaySeconds < -MAX_EARLY_SECONDS || delaySeconds > MAX_LATE_SECONDS) { skip('implausible-delay'); continue; }
     const window = a.notBefore !== undefined ? Math.round((a.observedAt - a.notBefore) / 1000) : undefined;
+    const lateSeconds = a.notAfter === undefined ? 0 : Math.max(0, Math.round((a.notAfter - a.observedAt) / 1000));
     events.push({ key: { route: route.shortName, direction: pattern.directionId, stopId: a.stopId, schedMinute: Math.floor(seconds / 60), dayType: dayTypeOf(calendar, serviceDate) },
-      serviceDate, arrivedAt: a.observedAt, delaySeconds, ...(window !== undefined && window >= 0 ? { windowSeconds: window } : {}) });
+      serviceDate, arrivedAt: a.observedAt, delaySeconds, ...(window !== undefined && window >= 0 ? { windowSeconds: window, lateSeconds } : {}) });
   }
   return { events, skipped };
 }
@@ -152,7 +153,7 @@ function gpsArrivals(ds: Dataset, samples: readonly VehicleObservation[], gps: G
     const r = gpsPasses(pattern.stopIds.map((id) => stops.get(id)), fixes, gps[key]);
     if (r.carry) next[key] = r.carry;
     for (const p of r.passes) arrivals.push({ tripInstanceId, stopIndex: p.stopIndex, stopId: pattern.stopIds[p.stopIndex]!, observedAt: p.at,
-      ...(p.notBefore !== undefined ? { notBefore: p.notBefore } : {}) });
+      ...(p.notBefore !== undefined ? { notBefore: p.notBefore } : {}), ...(p.notAfter !== undefined ? { notAfter: p.notAfter } : {}) });
   }
   return { arrivals, gps: next };
 }

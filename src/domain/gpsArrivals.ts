@@ -27,6 +27,8 @@ export interface GpsPass {
   at: number;
   /** The earlier fix the estimate lies after, when one within GPS_BRACKET_MS exists. */
   notBefore?: number;
+  /** The later fix the true pass lies at or before, for a between-fixes estimate. */
+  notAfter?: number;
   how: 'at-stop' | 'between-fixes';
 }
 
@@ -93,7 +95,7 @@ export function gpsPasses(stops: readonly (Stop | undefined)[], fixes: readonly 
       for (let k = Math.max(1, reached + 1); k < last && k < (atStop ?? Infinity) && along[k]! <= d; k++) {
         if (along[k]! <= before) continue;
         const at = Math.round(state![0] + ((along[k]! - before) / (d - before)) * (f.at - state![0]));
-        passes.push({ stopIndex: k, at, notBefore: state![0], how: 'between-fixes' });
+        passes.push({ stopIndex: k, at, notBefore: state![0], notAfter: f.at, how: 'between-fixes' });
         reached = k;
       }
     }
