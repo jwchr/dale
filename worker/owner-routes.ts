@@ -1,7 +1,7 @@
 import { validServiceDate } from '../src/domain/liveBus';
 import { addDays, formatTime12, localYmd } from '../src/domain/time';
 import type { Dataset } from '../src/domain/types';
-import { DAY_TYPES, EASTERN, GHOST_BUCKETS, GHOST_MISS_RULE, RETIRED_HOLIDAY_DAYS, TROUBLE_ROUTES, appendGhostRuns, isTroubleRoute, oftenMissingRuns,
+import { DAY_TYPES, EASTERN, GHOST_BUCKETS, RETIRED_HOLIDAY_DAYS, ghostRunsCurrent, TROUBLE_ROUTES, appendGhostRuns, isTroubleRoute, oftenMissingRuns,
   type GhostRunsCheckpoint, type GhostGroup, type GhostRollup, type TroubleRoute } from './ghost-rollup';
 import type { HistoryBucket } from './history-archive';
 import { isoDate, object } from './transit-trouble-reducer';
@@ -90,7 +90,7 @@ export async function readOwnerRoutes(bucket: Pick<HistoryBucket, 'get'>, ds: Da
     });
     const beforeWindow = isoDate(addDays(dates.at(-1)!.replaceAll('-', ''), -1));
     // Runs saved under an older miss rule wait for the next nightly save to be judged again.
-    let oftenMissingHistoryIncomplete = !checkpoint?.through || checkpoint.through < beforeWindow || checkpoint.rule !== GHOST_MISS_RULE;
+    let oftenMissingHistoryIncomplete = !checkpoint?.through || checkpoint.through < beforeWindow || !ghostRunsCurrent(checkpoint);
     const rollups = await Promise.all(dates.map(date => Promise.race([readGhostRollup(bucket, date), timeout])));
     const stops = new Map(ds.stops.map(stop => [stop.id, stop.name]));
     const recent = structuredClone(checkpoint?.runs ?? {});

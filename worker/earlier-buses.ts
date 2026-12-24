@@ -35,12 +35,16 @@ export class EarlierBuses {
   }
   private read(): EarlierState | undefined {
     if (this.state !== undefined) return this.state ?? undefined;
+    // The single-row copy stays for a rolled-back Worker, which may save it after the parts. Keep the newer one.
     const parts = this.storage.sql.exec('SELECT body FROM dale_earlier_buses_parts ORDER BY part').toArray();
-    const body = parts.length ? parts.map(row => row.body).join('')
-      : this.storage.sql.exec('SELECT body FROM dale_earlier_buses WHERE id=1').toArray()[0]?.body;
-    if (!body) { this.state = null; return; }
-    const state = JSON.parse(String(body)) as EarlierState;
-    this.state = state.v === 1 && state.context === this.context ? state : null;
+    const legacy = this.storage.sql.exec('SELECT body FROM dale_earlier_buses WHERE id=1').toArray()[0]?.body;
+    const valid = (body: unknown) => {
+      if (!body) return;
+      const state = JSON.parse(String(body)) as EarlierState;
+      return state.v === 1 && state.context === this.context ? state : undefined;
+    };
+    const split = valid(parts.map(row => row.body).join('')), single = valid(legacy);
+    this.state = (split && single ? (single.checkpoint > split.checkpoint ? single : split) : split ?? single) ?? null;
     return this.state ?? undefined;
   }
   answer(query: EarlierQuery, now: number) {
@@ -106,8 +110,8 @@ export class EarlierBuses {
         || !Number.isSafeInteger(size) || size < 0 || size >= DATABASE_HEADROOM_BYTES) return;
       const parts = splitBody(body);
       const stale = Number(this.storage.sql.exec('SELECT COUNT(*) AS n FROM dale_earlier_buses_parts WHERE part>=?', parts.length).toArray()[0]!.n);
-      // Budget every rewritten part and at least one write for the tail delete.
-      if (!reserve(parts.length + Math.max(1, stale), now)) return;
+      // Budget every rewritten part, each deleted row and the counter's own write.
+      if (!reserve(1 + parts.length + stale, now)) return;
       this.storage.transactionSync(() => {
         for (const [part, text] of parts.entries()) {
           this.storage.sql.exec('INSERT INTO dale_earlier_buses_parts(part,body) VALUES(?,?) ON CONFLICT(part) DO UPDATE SET body=excluded.body', part, text);

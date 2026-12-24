@@ -1,7 +1,7 @@
 import { STATS_OFTEN_MAX, STATS_ZONE, YESTERDAY_ROUTES, isStatsDate, statsClock, statsDate, type AvailableStats, type GhostStats, type StatsRecords, type StatsResponse, type YesterdayRoute, type YesterdayStats } from '../src/domain/stats';
 import { addDays, localYmd } from '../src/domain/time';
 import { DATABASE_HEADROOM_BYTES } from './arrival-confidence';
-import { oftenMissingRuns, TROUBLE_ROUTES, type GhostRollup } from './ghost-rollup';
+import { ghostRunsCurrent, oftenMissingRuns, TROUBLE_ROUTES, type GhostRollup } from './ghost-rollup';
 import type { HistoryBucket } from './history-archive';
 import type { HistoryJournal, HistoryStorage } from './history-journal';
 import { OwnerHistory } from './owner-history';
@@ -275,7 +275,8 @@ export class StatsStore {
     const weekDays = days.slice(start, start + 7).filter((day): day is GhostRollup => day !== null);
     const oftenMissing = attempt(() => {
       const checkpoint = readGhostRuns(this.storage);
-      if (!checkpoint?.through || checkpoint.through !== latest.date) return null;
+      // Runs judged under an older rule wait for the next nightly save to judge them again.
+      if (!checkpoint?.through || checkpoint.through !== latest.date || !ghostRunsCurrent(checkpoint)) return null;
       // A skipped day matters only while some kept run history reaches back to it; older skips no longer change any row.
       const oldest = Object.values(checkpoint.runs).reduce((min, group) => {
         const date = group.runs.at(-1)?.[0];
@@ -294,7 +295,8 @@ export class StatsStore {
         .slice(0, STATS_OFTEN_MAX);
     });
     // Headline counts only trips with no bus GPS (plan 2026-12-07); GPS that never moved stays in the week table.
-    return { through: latest.date, latest: daily.boardNoGps + daily.neither,
+    // A day with no bus GPS record at all says nothing about trips the board never listed (the Often missing rule).
+    return { through: latest.date, latest: daily.boardNoGps + (latest.gpsCoverage === 'missing' ? 0 : daily.neither),
       week: weekDays.length === 7 ? ghostCounts(weekDays) : null,
       partial: weekDays.some(day => day.gpsCoverage !== 'complete' || day.boardCoverage !== 'complete'
         || day.groups.some(g => g.gpsUnknown > 0)), oftenMissing };

@@ -408,7 +408,7 @@ it('removes stale higher parts on a smaller commit and rolls back all parts if t
   const reservations: number[] = [];
   h.projection.fold(tomorrow + 30_000, units => { reservations.push(units); return true; });
   expect(h.parts()).toHaveLength(1);
-  expect(reservations).toEqual([before.length]); // One rewritten part and every deleted row.
+  expect(reservations).toEqual([1 + before.length]); // The counter, one rewritten part and every deleted row.
   expect(h.saved()).toMatchObject({ checkpoint: tomorrow, gap: false });
   expect(h.saved().trips).toEqual({});
   expect(new EarlierBuses(h.storage, data, 'ctx').answer(query, tomorrow)?.items).toEqual([]);
@@ -433,7 +433,20 @@ it('reads and preserves the legacy row, then prefers the new parts with intact s
   expect(new EarlierBuses(h.storage, ds, context).answer(query, now)).toEqual(h.projection.answer(query, now));
 });
 
-it('reserves a write for each part plus the delete and keeps the checkpoint on refusal', () => {
+it('Codex #525 keeps the newer copy when a rolled-back Worker saved the single row after the parts', () => {
+  const h = harness(), first = at('07:03'), next = first + 30_000;
+  h.insert(first, []);
+  h.projection.fold(first, () => true);
+  expect(h.parts()).toHaveLength(1);
+  const older = { ...h.saved(), checkpoint: first - 60_000, through: first - 60_000 };
+  h.db.prepare('INSERT INTO dale_earlier_buses(id,body) VALUES(1,?)').run(JSON.stringify(older));
+  expect(new EarlierBuses(h.storage, ds, 'ctx').answer(query, now)?.through).toBe(first);
+  const newer = { ...h.saved(), checkpoint: next, through: next };
+  h.db.prepare('UPDATE dale_earlier_buses SET body=? WHERE id=1').run(JSON.stringify(newer));
+  expect(new EarlierBuses(h.storage, ds, 'ctx').answer(query, now)?.through).toBe(next);
+});
+
+it('reserves a write for each part plus the deletes and the counter and keeps the checkpoint on refusal', () => {
   const { data, trips, fixes } = longRuns(49, 800), h = harness(data);
   const first = now - 30_000;
   h.insert(first, []);
@@ -447,7 +460,7 @@ it('reserves a write for each part plus the delete and keeps the checkpoint on r
   expect(restarted.answer(query, now)?.through).toBe(first);
   restarted.fold(now, units => { reservations.push(units); return true; });
   expect(h.parts().length).toBeGreaterThan(2);
-  expect(reservations).toEqual([h.parts().length + 1, h.parts().length + 1]);
+  expect(reservations).toEqual([1 + h.parts().length, 1 + h.parts().length]);
   expect(h.saved().checkpoint).toBe(now);
 });
 

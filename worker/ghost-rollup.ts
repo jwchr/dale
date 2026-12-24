@@ -246,7 +246,11 @@ export function makeGhostRollup(date: string, schedule: GhostTrips, gpsCoverage:
 export type GhostRuns = Record<string, { key: TripKey; scheduledAt: number; stopNames?: [string, string]; runs: [string, boolean][] }>;
 /** The rule that marks a run missed. A checkpoint saved under another rule is judged again from its archived rollups. */
 export const GHOST_MISS_RULE = 2;
-export type GhostRunsCheckpoint = { through: string | undefined; runs: GhostRuns; rule?: number };
+/** ruleThrough is the last date this Worker judged under the rule; an older Worker that appended later days leaves it behind. */
+export type GhostRunsCheckpoint = { through: string | undefined; runs: GhostRuns; rule?: number; ruleThrough?: string };
+/** True when every saved run was judged under the current rule. */
+export const ghostRunsCurrent = (checkpoint: GhostRunsCheckpoint) =>
+  checkpoint.rule === GHOST_MISS_RULE && checkpoint.ruleThrough === checkpoint.through;
 
 // No bus GPS, on the departure board or not: the same rule as the Stats headline (Jeff, Dec 23, 2026). A trip
 // the board never listed has no other evidence, so a day with no GPS record at all is not a miss for it.
