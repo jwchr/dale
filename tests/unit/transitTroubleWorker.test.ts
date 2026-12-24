@@ -755,3 +755,25 @@ it('7c: a damaged saved step counter never stops the next step (Codex on #531)',
   expect(health.replay.steps).toBe(1);
   expect(Object.values(health.replay.ends).reduce((sum, n) => sum + n, 0)).toBe(1);
 });
+
+it('7d: a page whose save rolls back is not counted, and skipped conflicting polls are not batches (Codex on #531)', async () => {
+  const h = jobHarness(), { start } = dayWindow(date);
+  for (let k = 1; k <= 5; k++) {
+    const at = start + 3_600_000 + k * 30_000, p = point(at, date);
+    h.r2.poll(at, batch(h.ds, at, [p], [p]), h.ctx);
+    // A second, different poll for the same attempt makes that receipt conflict, so replay skips its body.
+    if (k === 3) { const q = point(at + 1, date); h.r2.poll(at, batch(h.ds, at, [q], [q]), h.ctx); }
+  }
+  const job = h.job as unknown as { writeScratch: (...args: unknown[]) => number };
+  const write = job.writeScratch.bind(h.job);
+  let fail = true;
+  job.writeScratch = (...args: unknown[]) => { if (fail && args[0] === 'work') throw new Error('disk'); return write(...args); };
+  await h.job.step(nextMorning, 5000).catch(() => undefined);
+  const saved = JSON.parse((h.storage.sql.exec('SELECT body FROM dale_trouble_control').toArray()[0] as { body: string }).body);
+  expect(saved.replay?.steps ?? 0).toBe(0);
+  fail = false;
+  for (let i = 1; i <= 10; i++) await h.job.step(nextMorning + i * 60_000, 5000);
+  const health = h.job.health(nextMorning + 11 * 60_000);
+  if (!('replay' in health)) throw new Error('Transit Trouble health has no replay counters');
+  expect(health.replay.batches).toBe(4);
+});

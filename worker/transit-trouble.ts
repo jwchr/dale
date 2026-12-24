@@ -624,11 +624,11 @@ export class TransitTrouble {
     const ghost = work.ghost && !job.ghostSkip && job.ghostReplayFrom !== ghostStart
       ? { record: retainGhostBoardFixes(work.ghost, work),
         troubleStart, earlyStart: ghostEarlyStart(work.ghost, window.start) } : undefined;
-    let processed = 0;
+    let processed = 0, batches = 0, stepEnd: StepEnd = 'page-done';
     const tally = (end: StepEnd) => {
       // Rebuilt from clean counts each time, so a damaged saved field can never make a step throw (Codex on #531).
       const stats: ReplayStats = state.replay = replayHealth(state.replay), read = page.stats();
-      stats.steps++; stats.batches += processed; stats.rawBytes += read.rawBytes; stats.contextLoads += read.contextLoads;
+      stats.steps++; stats.batches += batches; stats.rawBytes += read.rawBytes; stats.contextLoads += read.contextLoads;
       stats.ms += Math.max(0, Math.round(performance.now() - started));
       stats.ends[end] = (stats.ends[end] ?? 0) + 1;
     };
@@ -644,6 +644,8 @@ export class TransitTrouble {
         catch { throw new StepFailure('reducer-error'); }
         next.after = row.after;
         processed++;
+        // Conflicting receipts are skipped without a batch body, so they are not counted as batches read (Codex on #531).
+        if (value?.batch) batches++;
       }
       if (listing.exhausted) {
         if (next.partition === utcDate(end)) {
@@ -657,10 +659,9 @@ export class TransitTrouble {
       }
       next.failures = 0;
       delete next.retryAt;
-      tally('page-done');
     } catch (error) {
       if (!(error instanceof ArchiveFailure)) throw error;
-      tally(error.cause ?? (error.reason === 'step-limit' ? 'deadline' : error.reason));
+      stepEnd = error.cause ?? (error.reason === 'step-limit' ? 'deadline' : error.reason);
       if (error.reason === 'step-limit' && processed > 0) {
         next.failures = 0;
         delete next.retryAt;
@@ -670,6 +671,7 @@ export class TransitTrouble {
         retry.failures++;
         retry.retryAt = now + Math.min(60 * MINUTE, MINUTE * 2 ** Math.min(retry.failures - 1, 6));
         state.reason = error.reason;
+        tally(stepEnd);
         if (this.reserve(state, now, 2)) this.pause(error.reason, now, retry.retryAt);
         return;
       }
@@ -689,6 +691,8 @@ export class TransitTrouble {
       if (legacyPending) this.separateGhostWork(state, legacyPending);
       state.workRows = this.writeScratch('work', body, state.workRows);
       state.job = next;
+      // Counted only with the cursor it describes, so a rolled-back page is not counted as done (Codex on #531).
+      tally(stepEnd);
       this.save(state);
     });
   }
