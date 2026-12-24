@@ -388,10 +388,10 @@ export class HistoryJournal {
       let { body, trimmed, reason } = fit(reserve);
       const evidenceBytes = size(body);
       if (hasPredictions && reason === undefined) {
-        const keptConflicts = payload.ghostConflicts;
         let full: string | undefined;
-        // Kept only beside untrimmed evidence, after dropping the optional counts. The ghost conflict list is
-        // evidence (replay drops provisional GPS fixes without it), so predictions never cost it (Codex round 8).
+        // Added only when fit() trimmed no records, after dropping the optional counts. fit() may still have dropped
+        // the ghost conflict list for size; that happens the same with or without predictions, since the evidence is
+        // sized first, so predictions never cost it (Codex round 8; Neon on #529).
         if (savePredictions && !trimmed) {
           payload.tripChanges = tripChanges;
           for (const batchQuality of [fullQuality, requiredQuality]) {
