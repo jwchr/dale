@@ -269,8 +269,9 @@ export function restartGhostRuns(checkpoint: GhostRunsCheckpoint, date: string) 
   Object.assign(checkpoint, { runs: {}, rule: GHOST_MISS_RULE, ruleSince: date, pending });
 }
 
-/** An erased key stops mattering once its last MISSING_RUNS runs are all new, or once its erased runs would have been
- * retired before it ran again (or by now, if it has not run again). */
+/** An erased key stops mattering once its new runs decide the Often missing rule on their own (already MISSING_THRESHOLD
+ * misses, or too few runs left for erased misses to reach it, which holds once the last MISSING_RUNS runs are all new),
+ * or once its erased runs would have been retired before it ran again (or by now, if it has not run again). */
 export function settleGhostPending(checkpoint: GhostRunsCheckpoint, date: string) {
   for (const [id, last] of Object.entries(checkpoint.pending ?? {})) {
     const group = Object.hasOwn(checkpoint.runs, id) ? checkpoint.runs[id] : undefined;
@@ -279,13 +280,20 @@ export function settleGhostPending(checkpoint: GhostRunsCheckpoint, date: string
     // Only a well-formed non-holiday key gets the shorter window; anything else keeps the longer one.
     const holiday = !(Array.isArray(key) && typeof key[5] === 'string' && key[5] !== 'holiday');
     const firstNew = group?.runs.at(-1)?.[0] ?? date;
-    if ((group?.runs.length ?? 0) >= MISSING_RUNS || daysBetween(last, firstNew) > (holiday ? RETIRED_HOLIDAY_DAYS : RETIRED_DAYS)) delete checkpoint.pending![id];
+    const runs = group?.runs.length ?? 0, missed = group?.runs.filter(([, miss]) => miss).length ?? 0;
+    // Erased runs fill at most the MISSING_RUNS - runs older places, so with this few new misses they cannot flag it.
+    const decided = missed >= MISSING_THRESHOLD || missed + Math.max(0, MISSING_RUNS - runs) < MISSING_THRESHOLD;
+    if (decided || daysBetween(last, firstNew) > (holiday ? RETIRED_HOLIDAY_DAYS : RETIRED_DAYS)) delete checkpoint.pending![id];
   }
 }
 
-/** The run history holds every run the Often missing rule can still look at. */
-export const ghostRunsComplete = (checkpoint: GhostRunsCheckpoint) => ghostRunsCurrent(checkpoint)
-  && Object.keys(checkpoint.pending ?? {}).length === 0;
+/** The run history holds every run the Often missing rule can still look at, for one route or for all of them.
+ * A pending key that cannot be read counts against every route. */
+export const ghostRunsComplete = (checkpoint: GhostRunsCheckpoint, route?: string) => ghostRunsCurrent(checkpoint)
+  && !Object.keys(checkpoint.pending ?? {}).some(id => { const of = pendingRoute(id); return route === undefined || of === undefined || of === route; });
+const pendingRoute = (id: string) => {
+  try { const key: unknown = JSON.parse(id); return Array.isArray(key) && typeof key[0] === 'string' ? key[0] : undefined; } catch { return undefined; }
+};
 
 /** Add one finished service day. A recurring key contributes at most one run per date. */
 export function appendGhostRuns(recent: GhostRuns, day: GhostRollup, stops?: ReadonlyMap<string, string>) {
