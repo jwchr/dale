@@ -1,5 +1,5 @@
 import { emptyCadenceSummary, recordCadencePoll, publicCadenceSummary, upgradeCadenceSummary, type CadenceSummary, type CadenceClocks } from './cadence-summary';
-import { withoutUnmatchedFixes, type NormalizedFeed, type VehiclePresence } from './normalize';
+import { withoutUnmatchedFixes, type NormalizedFeed, type NormalizedUpdate, type VehiclePresence } from './normalize';
 import { createHistorySelector, type HistoryWatermark } from './history-evidence';
 import type { Dataset } from '../src/domain/types';
 import { LIVE_MAX_AGE_MS, LIVE_SOURCE } from '../src/domain/liveBus';
@@ -16,6 +16,8 @@ export const HISTORY_BATCH_VERSION = 2;
 export const CENSUS_WITH_GHOST_OMISSION = 1;
 // D106 (Jeff, Dec 13, 2026): the shared Durable Object database may grow to 2 GB (Workers Paid allows 10 GB).
 const MAX_JOURNAL_BYTES = 250_000_000, MAX_DATABASE_BYTES = 2_000_000_000;
+// Predictions are optional and the raw originals keep them, so they must never cause a refused save.
+const PREDICTION_JOURNAL_FRACTION = 0.8;
 // Conservative per-attempt reservation covers journal insert/metadata,
 // existing relay cache writes, authentication rollover and one alarm reschedule.
 // 1,000,000 SQL rows written a day on Workers Paid (D85; 31 days is 31 million, inside the 50 million included
@@ -64,6 +66,26 @@ interface JournalState {
 const day = (now: number) => new Date(now).toISOString().slice(0, 10);
 const initial = (now: number): JournalState => ({ v: 1, enabled: false, reason: 'disabled', observations: 0, batches: 0, bytes: 0,
   duplicates: 0, rejected: 0, conflicts: 0, outOfOrder: 0, budgetDay: day(now), reservedWrites: 0, watermarks: {} });
+
+type PredictionRow = [stopIndex: number, seconds: number, kind01: 0 | 1];
+type HistoryTripChange = Omit<NormalizedUpdate, 'predictions'> & {
+  predictions?: NormalizedUpdate['predictions'];
+  predictionRows?: PredictionRow[];
+};
+
+function encodePredictions(update: NormalizedUpdate) {
+  const predictionRows: PredictionRow[] = [];
+  for (const p of update.predictions) {
+    const delta = p.at - update.observedAt;
+    const seconds = delta / 1000;
+    if (p.observedAt !== update.observedAt || !Number.isSafeInteger(p.at) || delta % 1000 !== 0 || !Number.isSafeInteger(seconds)
+      || (p.kind !== 'arrival' && p.kind !== 'departure')) {
+      return { predictions: update.predictions.map(({ stopIndex, at, observedAt, kind }) => ({ stopIndex, at, observedAt, kind })) };
+    }
+    predictionRows.push([p.stopIndex, seconds, p.kind === 'arrival' ? 0 : 1]);
+  }
+  return { predictionRows };
+}
 
 /** Private normalized bundles use SQLite rows, not public files or a rider trace.
  * One row per poll avoids a per-bus index/write multiplier on the Free plan.
@@ -265,12 +287,15 @@ export class HistoryJournal {
         censusAvailable: feed.presence !== undefined,
         updateFeedState: updates?.feed.state ?? 'unavailable', updateGeneratedAt: updates?.feed.timestamp,
         duplicates: selected.duplicates, rejected: selected.rejected, conflicts: selected.conflicts, outOfOrder: selected.outOfOrder };
+      const omitForJournal = this.keepPredictions && state.bytes > PREDICTION_JOURNAL_FRACTION * MAX_JOURNAL_BYTES;
+      const savePredictions = this.keepPredictions && !omitForJournal;
       // Preserve known cancellations/skips and their source clock as context,
       // separately from GPS evidence. #250 optionally retains bounded normalized predictions too.
-      const tripChanges = updates?.feed.state === 'ok' && updates.feed.timestamp !== undefined
+      const tripChanges: HistoryTripChange[] = updates?.feed.state === 'ok' && updates.feed.timestamp !== undefined
         && updates.feed.timestamp <= receivedAt && receivedAt - updates.feed.timestamp <= LIVE_MAX_AGE_MS
         ? updates.updates.filter(u => u.observedAt <= receivedAt && receivedAt - u.observedAt <= LIVE_MAX_AGE_MS)
-          .map(u => ({ tripInstanceId: u.tripInstanceId, observedAt: u.observedAt, ...(u.sourceAt !== undefined ? { sourceAt: u.sourceAt } : {}), cancelled: u.cancelled, skippedStops: [...u.skippedStops], ...(this.keepPredictions ? { predictions: u.predictions.map(p => ({ stopIndex: p.stopIndex, at: p.at, observedAt: p.observedAt, kind: p.kind })) } : {}) })) : [];
+          .map(u => ({ tripInstanceId: u.tripInstanceId, observedAt: u.observedAt, ...(u.sourceAt !== undefined ? { sourceAt: u.sourceAt } : {}),
+            cancelled: u.cancelled, skippedStops: [...u.skippedStops], ...(savePredictions ? encodePredictions(u) : {}) })) : [];
       const census: VehiclePresence[] = (feed.presence ?? []).map(p => ({ vehicleId: p.vehicleId, tripId: p.tripId, tripInstanceId: p.tripInstanceId, routeId: p.routeId,
         observedAt: p.observedAt, qualification: p.qualification, lat: p.lat, lon: p.lon }));
       state.reason = selected.feedUsable ? 'collecting' : 'feed-gap';
@@ -285,34 +310,36 @@ export class HistoryJournal {
           ? JSON.stringify({ ...payload, quality: { ...batchQuality, censusAvailable: CENSUS_WITH_GHOST_OMISSION }, omissionReason })
           : body;
       };
-      let body = encode();
+      let omissionReason = omitForJournal ? 'predictions-payload-limit' : undefined;
+      let body = encode(omissionReason);
       const ghostConflicts = payload.ghostConflicts;
       // A missing conflict list tells private replay to discard any still-fresh provisional fix.
       if (payload.ghostConflicts && overLimit(body)) {
         payload.ghostConflicts = undefined;
-        body = encode();
+        body = encode(omissionReason);
+      }
+      if (savePredictions && tripChanges.length && overLimit(body)) {
+        payload.tripChanges = tripChanges.map(({ predictions: _predictions, predictionRows: _predictionRows, ...change }) => change);
+        omissionReason = 'predictions-payload-limit';
+        payload.ghostConflicts = ghostConflicts;
+        body = encode(omissionReason);
+        if (payload.ghostConflicts && overLimit(body)) {
+          payload.ghostConflicts = undefined;
+          body = encode(omissionReason);
+        }
       }
       if (overLimit(body)) {
         const trimmed = withoutUnmatchedFixes(census);
         if (trimmed) {
           omitted = true;
           payload.census = trimmed;
-          body = encode();
+          body = encode(omissionReason);
           if (ghostConflicts) {
             payload.ghostConflicts = ghostConflicts;
-            const withConflicts = encode();
+            const withConflicts = encode(omissionReason);
             if (overLimit(withConflicts)) payload.ghostConflicts = undefined;
             else body = withConflicts;
           }
-        }
-      }
-      if (this.keepPredictions && overLimit(body)) {
-        payload.tripChanges = tripChanges.map(({ predictions: _predictions, ...change }) => change);
-        payload.ghostConflicts = ghostConflicts;
-        body = encode('predictions-payload-limit');
-        if (payload.ghostConflicts && overLimit(body)) {
-          payload.ghostConflicts = undefined;
-          body = encode('predictions-payload-limit');
         }
       }
       if (overLimit(body) || encoder.encode(JSON.stringify(selected.watermarks)).byteLength > 256_000) {

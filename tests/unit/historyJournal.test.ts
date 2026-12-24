@@ -2,13 +2,14 @@ import { DatabaseSync } from 'node:sqlite';
 import { writeFileSync } from 'node:fs';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
+import { createEarlierDomain, type EarlierState } from '../../src/domain/earlierBuses';
 import { HistoryJournal, MAX_BATCH_BYTES, type HistoryStorage } from '../../worker/history-journal';
-import { createNormalizer } from '../../worker/normalize';
+import { createNormalizer, type NormalizedFeed } from '../../worker/normalize';
 import { readBatch } from '../../worker/transit-trouble-reducer';
 import { liveDataset as ds, NOW, binaryFeed, vehicle } from '../helpers/liveBus';
 const databases: DatabaseSync[] = [];
 afterEach(() => { for (const db of databases.splice(0)) db.close(); });
-function harness() {
+function harness(keepPredictions = false, data = ds) {
   const db = new DatabaseSync(':memory:'); databases.push(db);
   const storage: HistoryStorage = {
     // Like Workers, the cursor executes eagerly even if its rows are ignored.
@@ -21,9 +22,14 @@ function harness() {
       catch (error) { db.exec('ROLLBACK'); throw error; }
     },
   };
-  return { db, storage, journal: new HistoryJournal(storage, ds, ds.meta.feedVersion) };
+  return { db, storage, journal: new HistoryJournal(storage, data, data.meta.feedVersion, keepPredictions) };
 }
 const feed = () => createNormalizer(ds)(binaryFeed([{ id: 'v', vehicle: vehicle() }]), 'vehicles', NOW);
+const prediction = { stopIndex: 2, at: NOW + 60_000, observedAt: NOW, kind: 'arrival' as const };
+const update = { tripInstanceId: 'T1@20261104', observedAt: NOW, cancelled: false, skippedStops: [1] };
+const updatesFeed = (updates: NormalizedFeed['updates']): NormalizedFeed => ({
+  feed: { state: 'ok', timestamp: NOW }, observations: [], updates,
+});
 describe('private SQLite history journal', () => {
   it('CR16-1 keeps GPS at the byte cap without a false omission marker', () => {
     const record = (input: ReturnType<typeof feed>) => {
@@ -290,24 +296,131 @@ it('marks legacy overflow attribution unknown instead of claiming a complete zer
  expect(batch.quality.collectorInterruptions.windowAttribution).toMatchObject({count:0,unknownDetails:10});
 });
 
-it('omits oversized optional predictions while preserving GPS, context, watermarks and the payload limit', () => {
-  const h = harness(), journal = new HistoryJournal(h.storage, ds, ds.meta.feedVersion, true);
+it('keeps predictions that only fit as rows and folds them identically to the old format', () => {
+  const template = ds.trips.find(trip => trip.id === 'T1')!;
+  const trips = Array.from({ length: 150 }, (_, i) => ({ ...template, id: `synthetic-trip-${i}` }));
+  const data = { ...ds, trips: [...ds.trips, ...trips] };
+  const { db, journal } = harness(true, data);
+  const updates = trips.map(trip => ({ ...update, tripInstanceId: `${trip.id}@20261104`,
+    predictions: Array.from({ length: 64 }, (_, i) => ({ ...prediction, at: NOW + i * 1000 })) }));
   journal.setEnabled(true, NOW);
-  const updates = { feed: { state: 'ok' as const, timestamp: NOW }, observations: [], updates: [{
-    tripInstanceId: 'T1@20261104', observedAt: NOW, cancelled: false, skippedStops: [1],
-    predictions: Array.from({ length: Math.ceil(MAX_BATCH_BYTES / 50) }, () => ({ stopIndex: 2, at: NOW + 60000, observedAt: NOW, kind: 'arrival' as const })),
-  }] };
-  journal.complete(journal.beginAttempt(NOW)!, feed(), NOW, updates);
-  const row = h.db.prepare('SELECT body,bytes FROM dale_history_batches').get()!;
+  journal.complete(journal.beginAttempt(NOW)!, feed(), NOW, updatesFeed(updates));
+  const row = db.prepare('SELECT body,bytes FROM dale_history_batches').get()!;
   const body = JSON.parse(String(row.body));
-  expect(body.records).toHaveLength(1);
-  expect(body.omissionReason).toBe('predictions-payload-limit');
-  expect(body.tripChanges).toEqual([{ tripInstanceId: 'T1@20261104', observedAt: NOW, cancelled: false, skippedStops: [1] }]);
-  expect(Buffer.byteLength(String(row.body))).toBeLessThanOrEqual(MAX_BATCH_BYTES);
+  const legacy = { ...body, tripChanges: updates };
+  expect(Buffer.byteLength(JSON.stringify(legacy))).toBeGreaterThan(MAX_BATCH_BYTES);
   expect(row.bytes).toBe(Buffer.byteLength(String(row.body)));
+  expect(row.bytes).toBeLessThanOrEqual(MAX_BATCH_BYTES);
+  expect(body.omissionReason).toBeUndefined();
+  expect(body.records).toHaveLength(1);
+  const expectedRows = updates[0]!.predictions.map((_, i) => [2, i, 0]);
+  expect(body.tripChanges).toEqual(updates.map(({ predictions: _predictions, ...change }) => ({ ...change, predictionRows: expectedRows })));
+  const domain = createEarlierDomain(data);
+  const fresh = (): EarlierState => ({ v: 1, context: 'ctx', checkpoint: 0, coverageStart: 0, through: NOW, gap: false, trips: {} });
+  const compactState = fresh(), legacyState = fresh();
+  domain.fold(compactState, body, NOW);
+  domain.fold(legacyState, legacy, NOW);
+  expect(legacyState.trips[updates[0]!.tripInstanceId]?.predictions).toEqual({ '2:arrival': { ...prediction, at: NOW } });
+  expect(compactState.trips).toEqual(legacyState.trips);
   expect(journal.status(NOW)).toMatchObject({ observations: 1, reason: 'collecting' });
   journal.complete(journal.beginAttempt(NOW + 30000)!, feed(), NOW + 30000);
   expect(journal.status(NOW + 30000)).toMatchObject({ observations: 1, duplicates: 1 });
+});
+
+it('uses whole-second rows per trip and preserves all objects for a trip with an incompatible prediction', () => {
+  const { db, journal } = harness(true);
+  const negative = { ...prediction, at: NOW - 30_000, kind: 'departure' as const };
+  const incompatible = [
+    { ...prediction, at: NOW + 1 },
+    { ...prediction, observedAt: NOW - 1000 },
+    { ...prediction, kind: 'unknown' as typeof prediction.kind },
+    { ...prediction, at: 9_007_199_254_750_000 },
+  ];
+  const legacy = incompatible.map((p, i) => ({ ...update, tripInstanceId: `synthetic-legacy-${i}@20261104`, predictions: [prediction, p] }));
+  const empty = { ...update, tripInstanceId: 'synthetic-empty@20261104' };
+  journal.setEnabled(true, NOW);
+  journal.complete(journal.beginAttempt(NOW)!, feed(), NOW, updatesFeed([
+    { ...update, predictions: [negative] }, ...legacy, { ...empty, predictions: [] },
+  ]));
+  const body = JSON.parse(String(db.prepare('SELECT body FROM dale_history_batches').get()!.body));
+  expect(body.tripChanges).toEqual([{ ...update, predictionRows: [[2, -30, 1]] }, ...legacy, { ...empty, predictionRows: [] }]);
+  const state: EarlierState = { v: 1, context: 'ctx', checkpoint: 0, coverageStart: 0, through: NOW, gap: false, trips: {} };
+  createEarlierDomain(ds).fold(state, body, NOW);
+  expect(state.trips[update.tripInstanceId]?.predictions).toEqual({ '2:departure': negative });
+});
+
+it('drops ghost conflicts first if that leaves room for prediction rows', () => {
+  const poll = feed();
+  const point = { ...poll.observations[0]!, vehicleId: 'synthetic-conflict' };
+  poll.observations.push(point, { ...point, lat: 0 });
+  const record = () => {
+    const { db, journal } = harness(true);
+    journal.setEnabled(true, NOW);
+    journal.complete(journal.beginAttempt(NOW)!, poll, NOW, updatesFeed([{ ...update, predictions: [prediction] }]));
+    return String(db.prepare('SELECT body FROM dale_history_batches').get()!.body);
+  };
+  const { ghostConflicts, ...withoutConflicts } = JSON.parse(record());
+  expect(ghostConflicts).toEqual([[point.vehicleId, point.observedAt]]);
+  poll.presence![0]!.tripId += 'p'.repeat(MAX_BATCH_BYTES - Buffer.byteLength(JSON.stringify(withoutConflicts)));
+  const text = record(), body = JSON.parse(text);
+  expect(Buffer.byteLength(text)).toBe(MAX_BATCH_BYTES);
+  expect(body).not.toHaveProperty('ghostConflicts');
+  expect(body).not.toHaveProperty('omissionReason');
+  expect(body.tripChanges).toEqual([{ ...update, predictionRows: [[2, 60, 0]] }]);
+});
+
+it.each(['predictions', 'unmatched coordinates', 'GPS records'] as const)('makes room through %s in order', fallback => {
+  const poll = feed();
+  const point = { ...poll.observations[0]!, vehicleId: 'synthetic-conflict' };
+  poll.observations.push(point, { ...point, lat: 0 });
+  const unmatched = { vehicleId: 'synthetic-unmatched', tripId: 'synthetic', observedAt: NOW, qualification: 'unmatched' as const };
+  const firstUnmatched = poll.presence!.length;
+  const unmatchedBuses = Array.from({ length: 4 }, (_, i) => ({ ...unmatched, vehicleId: `${unmatched.vehicleId}-${i}` }));
+  poll.presence!.push(...unmatchedBuses);
+  const record = (enabled: boolean, updates?: NormalizedFeed) => {
+    const { db, journal } = harness(enabled);
+    journal.setEnabled(true, NOW);
+    journal.complete(journal.beginAttempt(NOW)!, poll, NOW, updates);
+    return String(db.prepare('SELECT body FROM dale_history_batches').get()!.body);
+  };
+  const updates = updatesFeed([{ ...update, predictions: Array.from({ length: Math.ceil(MAX_BATCH_BYTES / 8) }, () => prediction) },
+    { ...update, tripInstanceId: 'synthetic-legacy@20261104', predictions: [{ ...prediction, at: NOW + 1 }] }]);
+  const expectedChanges = updates.updates.map(({ predictions: _predictions, ...change }) => change);
+  const expected = { ...JSON.parse(record(false, updates)), omissionReason: 'predictions-payload-limit' };
+  if (fallback !== 'predictions') {
+    expected.quality.ghostFixesOmitted = true;
+    if (fallback === 'GPS records') {
+      expected.omissionReason = 'payload-limit';
+      expected.records = [];
+    }
+    const padded = unmatchedBuses[0]!;
+    padded.tripId += 'p'.repeat(MAX_BATCH_BYTES - Buffer.byteLength(JSON.stringify(expected)) - 8);
+    expected.census[firstUnmatched].tripId = padded.tripId;
+  }
+  const withFixes = unmatchedBuses.map(bus => ({ ...bus, lat: 12.3456789, lon: -12.3456789 }));
+  poll.presence!.splice(firstUnmatched, withFixes.length, ...withFixes);
+  if (fallback === 'predictions') expected.census.splice(firstUnmatched, withFixes.length, ...withFixes);
+  const text = record(true, updates);
+  const body = JSON.parse(text);
+  expect(Buffer.byteLength(text)).toBeLessThanOrEqual(MAX_BATCH_BYTES);
+  expect(body.tripChanges).toEqual(expectedChanges);
+  expect(body.ghostConflicts).toEqual([[point.vehicleId, point.observedAt]]);
+  expect(body).toEqual(expected);
+});
+
+it.each([199_999_999, 200_000_000, 200_000_001])('keeps all other batch evidence with %i journal bytes', bytes => {
+  const { db, journal } = harness(true);
+  journal.setEnabled(true, NOW);
+  db.prepare("UPDATE dale_history_meta SET body=json_set(body, '$.bytes', ?)").run(bytes);
+  const poll = feed();
+  journal.complete(journal.beginAttempt(NOW)!, poll, NOW, updatesFeed([{ ...update, predictions: [prediction] }]));
+  const body = JSON.parse(String(db.prepare('SELECT body FROM dale_history_batches').get()!.body));
+  const aboveGuard = bytes > 200_000_000;
+  expect(body.omissionReason).toBe(aboveGuard ? 'predictions-payload-limit' : undefined);
+  expect(body.tripChanges).toEqual([aboveGuard ? update : { ...update, predictionRows: [[2, 60, 0]] }]);
+  expect(body.records).toEqual([expect.objectContaining({ observation: poll.observations[0] })]);
+  expect(body.census).toEqual(poll.presence);
+  expect(journal.status(NOW)).toMatchObject({ reason: 'collecting', batches: 1, observations: 1 });
 });
 
 it('still applies the payload fallback when GPS cannot fit without optional predictions', () => {
