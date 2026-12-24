@@ -53,6 +53,30 @@ describe('last same-line return', () => {
     expect(plan.lastForServiceDay?.pattern.stopIds).toContain('D2B');
   });
 
+  it('uses the terminal arrival after boarding when a trip visits the terminal twice', () => {
+    const ds = copyDemo();
+    const pattern = { ...ds.patterns[0]!, stopIds: ['PABT', 'D1', 'PABT'] };
+    ds.patterns[0] = pattern;
+    ds.trips = ds.trips.filter(trip => trip.patternId !== pattern.id);
+    ds.trips.push({ id: 'terminal-loop', patternId: pattern.id, serviceId: 'WKDY', times: [28_800, 30_600, 32_400] });
+    const plan = lastReturn(ds, inbound(ds), 'PABT');
+    expect(plan.status).toBe('available');
+    expect(plan.window?.from).toBe(Date.parse('2026-11-04T09:00:00-05:00'));
+  });
+
+  it.each([
+    ['never boards at the terminal', ['D4', 'D1']],
+    ['never serves home', ['PABT', 'D4B']],
+    ['serves home before boarding at the terminal', ['D1', 'PABT', 'D4B']],
+  ])('keeps the return available when a trip with no calendar %s', (_description, stopIds) => {
+    const ds = copyDemo();
+    ds.patterns.push({ id: 'unrelated', routeId: 'R165', directionId: 1, headsign: 'Unrelated trip', stopIds });
+    ds.trips.push({ id: 'no-calendar', patternId: 'unrelated', serviceId: 'missing', times: stopIds.map((_, i) => 36_000 + i * 600) });
+    const plan = lastReturn(ds, inbound(ds), 'PABT');
+    expect(plan.status).toBe('available');
+    expect(plan.lastForServiceDay?.tripId).toBe('L1-WKDY-1440');
+  });
+
   it('reports missing reverse-stop knowledge instead of guessing a home location', () => {
     const ds = copyDemo();
     ds.stops = ds.stops.map((s) => ({ ...s, lat: undefined, lon: undefined, twin: undefined }));

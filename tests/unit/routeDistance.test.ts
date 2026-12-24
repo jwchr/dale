@@ -37,12 +37,56 @@ function evaluate(f: ReturnType<typeof fixture>, now = NOW, receivedAt = NOW) {
   return reportedRouteDistance(f.ds, f.geometry, 'TripA', '20261108', 2, f.fix, now, receivedAt, 'synthetic-bus');
 }
 
+function straightRoad(start: typeof A, end: typeof A, lengthM: number) {
+  const f = fixture();
+  const midpoint = { lat: (start.lat + end.lat) / 2, lon: (start.lon + end.lon) / 2 };
+  f.ds.stops = [start, midpoint, end].map((point, i) => ({ ...f.ds.stops[i]!, ...point }));
+  f.geometry.shapes.ShapeA!.points = [[start.lat, start.lon, 0], [end.lat, end.lon, lengthM]];
+  f.geometry.trips.TripA!.stopMeters = [0, lengthM / 2, lengthM];
+  return f;
+}
+
 describe('reported route distance — locally drafted negative/edge contract cases', () => {
   it('uses road length, not the straight line, and never returns arrival/progress events', () => {
     const f = fixture(); parseRouteGeometry(f.geometry, f.ds); const result = evaluate(f)!;
     expect(result.meters).toBeCloseTo(AB + BC, 4); expect(result.meters).toBeGreaterThan(distanceM(A, C) * 1.3);
     expect(result).toEqual({ meters: result.meters, observedAt: f.fix.observedAt, stale: false });
   });
+
+  it('projects an off-centre fix onto a diagonal road at Bergen County latitude', () => {
+    const f = straightRoad({ lat: 40.9, lon: -74 }, { lat: 40.91, lon: -73.99 }, 1394);
+    f.fix = { ...f.fix, lat: 40.905, lon: -73.9963 };
+    // At 40.9°, 0.01° spans about 840 m east and 1112 m north. From the start
+    // the fix is (311, 556) m, so the dot product gives 45.3% progress and 763 m left.
+    const result = evaluate(f);
+    expect(result).toBeDefined();
+    expect(Math.abs(result!.meters - 763)).toBeLessThan(7.63);
+  });
+
+  it('clamps fixes beyond both ends and keeps the start at a repeated shape point', () => {
+    const f = straightRoad({ lat: 40.9, lon: -74 }, { lat: 40.902, lon: -74 }, 220);
+    // Two vertices share coordinates, with one metre of recorded road length between them.
+    f.geometry.shapes.ShapeA!.points.splice(1, 0, [40.9, -74, 1]);
+    f.fix = { ...f.fix, lat: 40.8995, lon: -74 };
+    expect(evaluate(f)?.meters).toBe(220);
+    f.fix.lat = 40.9025;
+    expect(evaluate(f)?.meters).toBe(0);
+  });
+
+  it('keeps a fix exactly 100 metres from the road', () => {
+    // A synthetic road at latitude zero makes this northward offset exact in floating point.
+    const f = straightRoad({ lat: 0, lon: -74 }, { lat: 0, lon: -73.998046875 }, 220);
+    f.fix = { ...f.fix, lat: 100 / 111_195, lon: -73.9990234375 };
+    expect(evaluate(f)?.meters).toBe(110);
+  });
+
+  it('keeps a projection exactly 100 road metres from its stopped-at anchor', () => {
+    const f = straightRoad({ lat: 40.9, lon: -74 }, { lat: 40.9, lon: -73.998046875 }, 200);
+    f.fix = { ...f.fix, lat: 40.9, lon: -73.9990234375,
+      stopCall: { status: 'stopped_at', stopId: 'A', stopIndex: 0 } };
+    expect(evaluate(f)?.meters).toBe(100);
+  });
+
   it('rejects FeedB geometry despite identical trip/stop labels; Dataset and existing clocks remain untouched', () => {
     const f = fixture(), before = JSON.stringify(f.ds); f.geometry.feedVersion = 'b'.repeat(12);
     expect(() => parseRouteGeometry(f.geometry, f.ds)).toThrow(); expect(evaluate(f)).toBeUndefined(); expect(JSON.stringify(f.ds)).toBe(before);
