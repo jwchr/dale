@@ -79,6 +79,10 @@ interface Saved { gateBudget?: RequestBudget; busBudget?: RequestBudget; railGtf
   midPollAt?: number; vehicles?: SavedFeed; updates?: SavedFeed }
 /** Raw-only bus alerts give up sooner than the live feeds' 15 seconds (Neon Nov26 e, #301 P2). */
 const PABT_KEY = 'pabt-v1';
+/** The Data page's newest readings (/v1/latest), saved so a restart does not blank the page. */
+const LATEST_KEY = 'latest-v1';
+/** At most one saved copy per 5 minutes: about 288 small writes a day, and a restart loses at most 5 minutes of updates. */
+const LATEST_SAVE_MS = 5 * 60_000;
 const GHOST_BOARD_HEALTH_RESET = 'ghost-board-health-reset-v1';
 const ALERTS_TIMEOUT_MS = 8_000;
 const unavailable = (): NormalizedFeed => ({ feed: { state: 'unavailable' }, observations: [], updates: [] });
@@ -188,6 +192,8 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
     /** When this Durable Object instance started, in memory only: /v1/status shows it so restarts can be counted (Dec 5 gate gaps). */
     private readonly bootedAt = clock();
     private readonly latest = new LatestReadings();
+    /** When the saved copy of the Data page's readings was last written, in memory only. */
+    private latestSavedAt = 0;
     constructor(ctx: State, env: Env) {
       this.ctx = ctx; this.env = env;
       // Live trains (#80) keep their own token and pace; they never trigger a bus refresh.
@@ -195,6 +201,11 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       this.ready = ctx.blockConcurrencyWhile(async () => {
         const stored = await ctx.storage.get<Saved>('state-v1');
         this.pabt = await ctx.storage.get<SavedPabtBoard>(PABT_KEY);
+        // Readings keep their own receivedAt, so the page shows their true age after a restart.
+        try {
+          const latest = await ctx.storage.get<string>(LATEST_KEY);
+          if (typeof latest === 'string') this.latest.restore(latest);
+        } catch { /* An unreadable saved copy only means the page fills again as feeds answer. */ }
         if (stored && Number.isFinite(stored.authAt) && Number.isFinite(stored.pollAt)) {
           const failure = stored.failures?.authentication;
           // A login cut off mid-call left its time but neither a token nor a failure record (Neon, #486).
@@ -832,6 +843,12 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         this.pabt = { ...busDv.pabtBoard, dvRows: busDv.pabtDvRows };
         try { await this.ctx.storage.put(PABT_KEY, this.pabt); } catch { this.saved.rawArchive!.failures++; }
       }
+      // The Data page's readings: one capped copy, written only when something changed, at most every 5 minutes.
+      const latestAt = clock();
+      if (latestAt - this.latestSavedAt >= LATEST_SAVE_MS && this.latest.takeChanged()) {
+        this.latestSavedAt = latestAt;
+        try { await this.ctx.storage.put(LATEST_KEY, this.latest.body(latestAt)); } catch { this.saved.rawArchive!.failures++; }
+      }
       if (this.rawArchive) {
         // One capture at a time: live buses above never wait, only this archive step does, so a receipt
         // the halfway answer is still uploading is never recovered twice (Codex and CodeRabbit on #327).
@@ -869,6 +886,8 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       if (url.pathname === LATEST_PATH) {
         if (request.method !== 'GET') return new Response('Method not allowed', { status: 405, headers: { allow: 'GET' } });
         if (hasQuery(url)) return new Response('Invalid latest query', { status: 400 });
+        // The saved copy is read back while starting; memory alone still answers if that start failed.
+        await this.ready.catch(() => undefined);
         return new Response(this.latest.body(clock()), {
           headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=30' },
         });

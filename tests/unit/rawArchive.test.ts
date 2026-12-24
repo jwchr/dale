@@ -2092,8 +2092,16 @@ describe('raw collection through the bus Worker', () => {
     expect(h.urls).toHaveLength(fetchCount);
     expect(h.calls).toHaveLength(bucketCalls);
     expect(h.saved).toEqual(saved);
+    // A restart keeps the last saved copy with its own times, so the page shows its true age, not a blank page.
+    // The NOW + 60 s failure came within 5 minutes of that save, so the copy still holds only the good reading.
     h.restart();
-    expect(source(await packet())).toEqual(source(initial));
+    expect(source(await packet())).toEqual({ name: 'crossingTimes', group: 'crossings', agency: 'Port Authority', receivedAt: NOW,
+      items: [{ crossingDisplayName: 'Sample Tunnel', routeTravelTime: 12 }] });
+    h.time(NOW + 6 * 60_000);
+    await h.poll();
+    h.restart();
+    expect(source(await packet())).toMatchObject({ receivedAt: NOW, failedAt: NOW + 6 * 60_000, lastFailure: 'http-error',
+      items: [{ crossingDisplayName: 'Sample Tunnel', routeTravelTime: 12 }] });
   });
   it('saves one National Weather Service bundle per minute when WEATHER_RAW is on, after the crossings', async () => {
     const h = await service(true, true, true, null, undefined, false, false, true, true); await h.poll();

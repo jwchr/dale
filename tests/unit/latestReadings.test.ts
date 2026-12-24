@@ -230,4 +230,68 @@ describe('Newest readings in memory', () => {
       expect(Buffer.byteLength(body), `${over} bytes over`).toBeLessThanOrEqual(LATEST_MAX_BYTES);
     }
   });
+
+  it('reads back a saved copy with each reading\'s own times, and skips what it cannot trust', () => {
+    const latest = new LatestReadings();
+    latest.accept('crossingTimes', now - 120_000, JSON.stringify([{ routeTravelTime: 12 }]));
+    latest.fail('crossingTimes', 'http-error', now - 60_000);
+    latest.accept('nws-alerts', now - 30_000, JSON.stringify({ features: [] }));
+    const restored = new LatestReadings();
+    restored.restore(latest.body(now));
+    expect(packet(restored)).toEqual(packet(latest));
+    expect(restored.takeChanged()).toBe(false);
+
+    const saved = JSON.parse(latest.body(now)) as LatestResponse;
+    const tamper = (change: (source: Record<string, unknown>) => void) => {
+      const copy = structuredClone(saved);
+      change(copy.sources.find(source => source.name === 'crossingTimes') as unknown as Record<string, unknown>);
+      const fresh = new LatestReadings();
+      fresh.restore(JSON.stringify(copy));
+      return packet(fresh).sources.find(source => source.name === 'crossingTimes');
+    };
+    const blank = { name: 'crossingTimes', group: 'crossings', agency: 'Port Authority', items: [] };
+    expect(tamper(source => { source.items = [{ routeTravelTime: { nested: 1 } }]; })).toEqual(blank);
+    expect(tamper(source => { source.items = 'not a list'; })).toEqual(blank);
+    expect(tamper(source => { delete source.receivedAt; delete source.failedAt; })).toEqual(blank);
+    expect(tamper(source => { source.receivedAt = 'yesterday'; delete source.failedAt; })).toEqual(blank);
+    expect(tamper(source => { source.name = 'unknownFeed'; })).toEqual(blank);
+    for (const text of ['{', '[]', JSON.stringify({ v: 2, sources: saved.sources })]) {
+      const fresh = new LatestReadings();
+      fresh.restore(text);
+      expect(packet(fresh).sources.every(source => source.receivedAt === undefined && source.items.length === 0)).toBe(true);
+    }
+  });
+
+  it('marks a change for the throttled saved copy only when a reading or failure is taken', () => {
+    const latest = new LatestReadings();
+    expect(latest.takeChanged()).toBe(false);
+    latest.accept('crossingTimes', now, JSON.stringify([{ routeTravelTime: 12 }]));
+    expect(latest.takeChanged()).toBe(true);
+    expect(latest.takeChanged()).toBe(false);
+    latest.accept('crossingTimes', now - 60_000, JSON.stringify([{ routeTravelTime: 9 }]));
+    expect(latest.takeChanged()).toBe(false);
+    latest.fail('crossingTimes', 'http-error', now + 1_000);
+    expect(latest.takeChanged()).toBe(true);
+  });
+
+  it('keeps a restored omitted count and still stays under the cap when newer feeds grow', () => {
+    const big = (title: string, width: number) => rss(Array.from({ length: 100 }, (_, n) =>
+      `<item><title>${title} ${n}</title><description>${'雪'.repeat(width)}</description></item>`).join(''));
+    const first = new LatestReadings();
+    for (const [i, name] of ['incidents', 'activeIncidents', 'activeCongestion', 'njtBusAdvisories'].entries()) {
+      first.accept(name, now - 100_000 + 10_000 * i, big(name, 600));
+    }
+    const restored = new LatestReadings();
+    restored.restore(first.body(now));
+    const before = packet(restored).sources.find(source => source.name === 'incidents');
+    expect(before?.omitted).toBe(100);
+    restored.accept('activeConstruction', now, big('activeConstruction', 600));
+    const body = restored.body(now);
+    expect(Buffer.byteLength(body)).toBeLessThanOrEqual(LATEST_MAX_BYTES);
+    const sources = (JSON.parse(body) as LatestResponse).sources;
+    expect(sources.find(source => source.name === 'incidents')?.omitted).toBe(100);
+    const congestion = sources.find(source => source.name === 'activeIncidents');
+    expect((congestion?.omitted ?? 0) + (congestion?.items.length ?? 0)).toBe(100);
+    expect(congestion?.omitted).toBeGreaterThan(0);
+  });
 });

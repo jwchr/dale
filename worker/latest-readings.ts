@@ -194,11 +194,47 @@ export function parseLatestReading(name: string, text: string): LatestItem[] | u
   } catch { /* The private collector's acceptance and saved response are independent. */ }
 }
 
-type Reading = Pick<LatestSource, 'items' | 'receivedAt' | 'failedAt' | 'lastFailure'>;
+type Reading = Pick<LatestSource, 'items' | 'receivedAt' | 'failedAt' | 'lastFailure' | 'omitted'>;
+const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+const savedItem = (value: unknown): value is LatestItem => !!object(value)
+  && Object.values(value as Row).every(field => typeof field === 'string' || typeof field === 'boolean' || finite(field));
 
-/** Only the newest accepted display reading of each source lives here. No history or I/O. */
+/** Only the newest accepted display reading of each source lives here. No history or I/O: the Worker saves body() as one capped copy. */
 export class LatestReadings {
   private readonly readings = new Map<string, Reading>();
+  /** True when a reading or failure changed since the last saved copy (see takeChanged). */
+  private changed = false;
+
+  /**
+   * Reads back the copy saved before a restart: the same capped packet /v1/latest serves, so every reading keeps
+   * its own receivedAt and the page shows its true age, never a fresh one. Anything unreadable is skipped.
+   */
+  restore(text: string): void {
+    let packet: unknown;
+    try { packet = JSON.parse(text); } catch { return; }
+    const sources = object(packet)?.v === 1 ? object(packet)?.sources : undefined;
+    if (!Array.isArray(sources)) return;
+    for (const value of sources) {
+      const source = object(value);
+      const name = source?.name;
+      if (!source || typeof name !== 'string' || !sourcesByName.has(name) || this.readings.has(name)) continue;
+      const { receivedAt, failedAt, lastFailure, omitted, items } = source;
+      if (!Array.isArray(items) || !items.every(savedItem) || items.length > MAX_ITEMS) continue;
+      if (!finite(receivedAt) && !finite(failedAt)) continue;
+      this.readings.set(name, {
+        items, ...(finite(receivedAt) && { receivedAt }),
+        ...(finite(failedAt) && typeof lastFailure === 'string' && { failedAt, lastFailure }),
+        ...(finite(omitted) && omitted > 0 && { omitted }),
+      });
+    }
+  }
+
+  /** Whether anything changed since the last call, for the Worker's throttled saved copy. */
+  takeChanged(): boolean {
+    const changed = this.changed;
+    this.changed = false;
+    return changed;
+  }
 
   accept(name: string, receivedAt: number, text: string): void {
     const prior = this.readings.get(name);
@@ -209,6 +245,7 @@ export class LatestReadings {
     const failure = prior?.failedAt !== undefined && prior.failedAt > receivedAt
       ? { failedAt: prior.failedAt, lastFailure: prior.lastFailure } : {};
     this.readings.set(name, { receivedAt, items, ...failure });
+    this.changed = true;
   }
 
   fail(name: string, lastFailure: string, failedAt: number): void {
@@ -216,6 +253,7 @@ export class LatestReadings {
     const prior = this.readings.get(name) ?? { items: [] };
     if (failedAt < Math.max(prior.receivedAt ?? 0, prior.failedAt ?? 0)) return;
     this.readings.set(name, { ...prior, failedAt, lastFailure });
+    this.changed = true;
   }
 
   body(at: number): string {
@@ -236,7 +274,8 @@ export class LatestReadings {
     const omittedField = (count: number) => count ? ',"omitted":'.length + String(count).length : 0;
     for (const { source, item } of oldestFirst) {
       const remaining = counts.get(source.name)! - 1;
-      const dropped = source.items.length - remaining;
+      // A reading restored after a restart may already carry its own omitted count (see restore).
+      const dropped = (source.omitted ?? 0) + source.items.length - remaining;
       counts.set(source.name, remaining);
       omitted.add(item);
       bytes -= encoder.encode(JSON.stringify(item)).byteLength + (remaining > 0 ? 1 : 0);
@@ -245,7 +284,7 @@ export class LatestReadings {
     }
     for (const source of packet.sources) {
       const kept = source.items.filter(item => !omitted.has(item));
-      if (kept.length < source.items.length) source.omitted = source.items.length - kept.length;
+      if (kept.length < source.items.length) source.omitted = (source.omitted ?? 0) + source.items.length - kept.length;
       source.items = kept;
     }
     return JSON.stringify(packet);
