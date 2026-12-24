@@ -1,5 +1,5 @@
 import { emptyCadenceSummary, recordCadencePoll, publicCadenceSummary, upgradeCadenceSummary, type CadenceSummary, type CadenceClocks } from './cadence-summary';
-import { withoutUnmatchedFixes, type NormalizedFeed, type VehiclePresence } from './normalize';
+import { withoutUnmatchedFixes, type NormalizedFeed, type NormalizedUpdate, type VehiclePresence } from './normalize';
 import { createHistorySelector, type HistoryWatermark } from './history-evidence';
 import type { Dataset } from '../src/domain/types';
 import { LIVE_MAX_AGE_MS, LIVE_SOURCE } from '../src/domain/liveBus';
@@ -15,7 +15,15 @@ export const HISTORY_BATCH_VERSION = 2;
 /** Compact form of censusAvailable:true plus ghostFixesOmitted:true at the batch cap. */
 export const CENSUS_WITH_GHOST_OMISSION = 1;
 // D106 (Jeff, Dec 13, 2026): the shared Durable Object database may grow to 2 GB (Workers Paid allows 10 GB).
-const MAX_JOURNAL_BYTES = 250_000_000, MAX_DATABASE_BYTES = 2_000_000_000;
+// Plan #523 item 5 raises the journal from 250 MB to 400 MB so an archive outage can last longer before a save is refused.
+const MAX_JOURNAL_BYTES = 400_000_000, MAX_DATABASE_BYTES = 2_000_000_000;
+// Predictions are optional and the raw originals keep them, so they must never cause a refused save:
+// above 80% of the journal limit, or while the archive is 15 minutes or more behind, a batch has none.
+const PREDICTION_JOURNAL_FRACTION = 0.8, PREDICTION_ARCHIVE_LAG_MS = 15 * 60_000;
+// The bytes a batch's prediction omission marker adds to its JSON: `,"omissionReason":"predictions-payload-limit"`.
+const PREDICTION_MARKER_BYTES = JSON.stringify({ omissionReason: 'predictions-payload-limit' }).length - 1;
+// Plan #523 rollout: the first deploy ships the reader with the rows writer off; a second deploy turns it on.
+export const PREDICTION_ROWS_WRITER = false;
 // Conservative per-attempt reservation covers journal insert/metadata,
 // existing relay cache writes, authentication rollover and one alarm reschedule.
 // 1,000,000 SQL rows written a day on Workers Paid (D85; 31 days is 31 million, inside the 50 million included
@@ -65,13 +73,35 @@ const day = (now: number) => new Date(now).toISOString().slice(0, 10);
 const initial = (now: number): JournalState => ({ v: 1, enabled: false, reason: 'disabled', observations: 0, batches: 0, bytes: 0,
   duplicates: 0, rejected: 0, conflicts: 0, outOfOrder: 0, budgetDay: day(now), reservedWrites: 0, watermarks: {} });
 
+type PredictionRow = [stopIndex: number, seconds: number, kind01: 0 | 1];
+type HistoryTripChange = Omit<NormalizedUpdate, 'predictions'> & {
+  predictions?: NormalizedUpdate['predictions'];
+  predictionRows?: PredictionRow[];
+};
+
+const copyPredictions = (update: NormalizedUpdate) => update.predictions.map(({ stopIndex, at, observedAt, kind }) => ({ stopIndex, at, observedAt, kind }));
+function encodePredictions(update: NormalizedUpdate) {
+  const predictionRows: PredictionRow[] = [];
+  for (const p of update.predictions) {
+    const delta = p.at - update.observedAt;
+    const seconds = delta / 1000;
+    if (p.observedAt !== update.observedAt || !Number.isSafeInteger(p.at) || delta % 1000 !== 0 || !Number.isSafeInteger(seconds)
+      || (p.kind !== 'arrival' && p.kind !== 'departure')) {
+      return { predictions: copyPredictions(update) };
+    }
+    predictionRows.push([p.stopIndex, seconds, p.kind === 'arrival' ? 0 : 1]);
+  }
+  return { predictionRows };
+}
+
 /** Private normalized bundles use SQLite rows, not public files or a rider trace.
  * One row per poll avoids a per-bus index/write multiplier on the Free plan.
  * The journal and dedupe checkpoint commit in the same synchronous transaction. */
 export class HistoryJournal {
   private readonly select;
   private readonly feedVersion: string;
-  constructor(private readonly storage: HistoryStorage, private readonly ds: Dataset, private readonly contextKey: string, private readonly keepPredictions = false) {
+  constructor(private readonly storage: HistoryStorage, private readonly ds: Dataset, private readonly contextKey: string, private readonly keepPredictions = false,
+    private readonly predictionRows = PREDICTION_ROWS_WRITER) {
     this.select = createHistorySelector(ds);
     this.feedVersion = ds.meta.feedVersion;
     storage.sql.exec('CREATE TABLE IF NOT EXISTS dale_history_meta (id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL)');
@@ -267,78 +297,116 @@ export class HistoryJournal {
         duplicates: selected.duplicates, rejected: selected.rejected, conflicts: selected.conflicts, outOfOrder: selected.outOfOrder };
       // Preserve known cancellations/skips and their source clock as context,
       // separately from GPS evidence. #250 optionally retains bounded normalized predictions too.
-      const tripChanges = updates?.feed.state === 'ok' && updates.feed.timestamp !== undefined
+      const liveUpdates = updates?.feed.state === 'ok' && updates.feed.timestamp !== undefined
         && updates.feed.timestamp <= receivedAt && receivedAt - updates.feed.timestamp <= LIVE_MAX_AGE_MS
-        ? updates.updates.filter(u => u.observedAt <= receivedAt && receivedAt - u.observedAt <= LIVE_MAX_AGE_MS)
-          .map(u => ({ tripInstanceId: u.tripInstanceId, observedAt: u.observedAt, ...(u.sourceAt !== undefined ? { sourceAt: u.sourceAt } : {}), cancelled: u.cancelled, skippedStops: [...u.skippedStops], ...(this.keepPredictions ? { predictions: u.predictions.map(p => ({ stopIndex: p.stopIndex, at: p.at, observedAt: p.observedAt, kind: p.kind })) } : {}) })) : [];
+        ? updates.updates.filter(u => u.observedAt <= receivedAt && receivedAt - u.observedAt <= LIVE_MAX_AGE_MS) : [];
+      // Only a batch that had predictions to keep is ever marked as leaving them out.
+      const hasPredictions = this.keepPredictions && liveUpdates.some(u => u.predictions.length > 0);
+      const oldestWaiting = hasPredictions ? this.oldestUnarchivedAt() : null;
+      const omitForJournal = hasPredictions && (state.bytes > PREDICTION_JOURNAL_FRACTION * MAX_JOURNAL_BYTES
+        || (oldestWaiting !== null && receivedAt - oldestWaiting >= PREDICTION_ARCHIVE_LAG_MS));
+      const savePredictions = this.keepPredictions && !omitForJournal;
+      const tripChanges: HistoryTripChange[] = liveUpdates.map(u => ({ tripInstanceId: u.tripInstanceId, observedAt: u.observedAt, ...(u.sourceAt !== undefined ? { sourceAt: u.sourceAt } : {}),
+            cancelled: u.cancelled, skippedStops: [...u.skippedStops], ...(savePredictions && u.predictions.length > 0 ? this.predictionRows ? encodePredictions(u) : { predictions: copyPredictions(u) } : {}) }));
       const census: VehiclePresence[] = (feed.presence ?? []).map(p => ({ vehicleId: p.vehicleId, tripId: p.tripId, tripInstanceId: p.tripInstanceId, routeId: p.routeId,
         observedAt: p.observedAt, qualification: p.qualification, lat: p.lat, lon: p.lon }));
       state.reason = selected.feedUsable ? 'collecting' : 'feed-gap';
       const payload = { v: HISTORY_BATCH_VERSION, feedVersion: this.feedVersion, contextKey: this.contextKey, receivedAt, quality, census, tripChanges, records: selected.records,
         ghostConflicts: selected.conflicts || selected.outOfOrder ? selected.ghostConflicts : undefined };
       const encoder = new TextEncoder();
-      const overLimit = (body: string) => encoder.encode(body).byteLength > MAX_BATCH_BYTES;
-      let omitted = ghostFixesOmitted ?? false;
-      const encode = (omissionReason?: string, batchQuality: Partial<typeof quality> = quality) => {
+      const size = (body: string) => encoder.encode(body).byteLength;
+      const { diagnostics: _diagnostics, duplicates: _duplicates, rejected: _rejected, ...requiredQuality } = quality;
+      const withoutPredictions = () => tripChanges.map(({ predictions: _predictions, predictionRows: _predictionRows, ...change }) => change);
+      const ghostConflicts = payload.ghostConflicts;
+      let omitted = ghostFixesOmitted ?? false, fullQuality: Partial<typeof quality> = quality, max = MAX_BATCH_BYTES;
+      const overLimit = (body: string) => size(body) > max;
+      const encode = (omissionReason?: string, batchQuality: Partial<typeof quality> = fullQuality) => {
         const body = JSON.stringify({ ...payload, quality: { ...batchQuality, ghostFixesOmitted: omitted || undefined }, omissionReason });
         return omitted && quality.censusAvailable && overLimit(body)
           ? JSON.stringify({ ...payload, quality: { ...batchQuality, censusAvailable: CENSUS_WITH_GHOST_OMISSION }, omissionReason })
           : body;
       };
-      let body = encode();
-      const ghostConflicts = payload.ghostConflicts;
-      // A missing conflict list tells private replay to discard any still-fresh provisional fix.
-      if (payload.ghostConflicts && overLimit(body)) {
-        payload.ghostConflicts = undefined;
-        body = encode();
-      }
-      if (overLimit(body)) {
-        const trimmed = withoutUnmatchedFixes(census);
-        if (trimmed) {
-          omitted = true;
-          payload.census = trimmed;
+      // Sizes the evidence without predictions, leaving `room` bytes under the cap and the journal's space.
+      const fit = (room: number) => {
+        max = MAX_BATCH_BYTES - room;
+        omitted = ghostFixesOmitted ?? false;
+        fullQuality = quality;
+        Object.assign(payload, { census, tripChanges: withoutPredictions(), records: selected.records, ghostConflicts });
+        let body = encode(), trimmed = false, reason: 'payload-limit' | undefined;
+        // The optional per-batch counts are always the first thing to go, whether the batch is over its own cap
+        // or over the journal's remaining room (Codex review rounds 2 and 3).
+        if (overLimit(body) || state.bytes + size(body) + room > MAX_JOURNAL_BYTES) {
+          fullQuality = requiredQuality;
           body = encode();
-          if (ghostConflicts) {
-            payload.ghostConflicts = ghostConflicts;
-            const withConflicts = encode();
-            if (overLimit(withConflicts)) payload.ghostConflicts = undefined;
-            else body = withConflicts;
+        }
+        // A missing conflict list tells private replay to discard any still-fresh provisional fix.
+        if (payload.ghostConflicts && overLimit(body)) {
+          payload.ghostConflicts = undefined;
+          body = encode();
+        }
+        if (overLimit(body)) {
+          const smaller = withoutUnmatchedFixes(census);
+          if (smaller) {
+            omitted = trimmed = true;
+            payload.census = smaller;
+            body = encode();
+            if (ghostConflicts) {
+              payload.ghostConflicts = ghostConflicts;
+              const withConflicts = encode();
+              if (overLimit(withConflicts)) payload.ghostConflicts = undefined;
+              else body = withConflicts;
+            }
           }
         }
+        if (overLimit(body) || size(JSON.stringify(selected.watermarks)) > 256_000) {
+          reason = 'payload-limit';
+          trimmed = true;
+          // This marker also covers left-out predictions, so the full cap applies from here.
+          max = MAX_BATCH_BYTES;
+          payload.records = [];
+          payload.ghostConflicts = ghostConflicts;
+          body = encode(reason);
+          if (payload.ghostConflicts && overLimit(body)) {
+            payload.ghostConflicts = undefined;
+            body = encode(reason);
+          }
+          if (overLimit(body)) {
+            // Without a census, the conflict markers alone let replay drop the earlier fixes they contradict.
+            const minimal = (conflicts?: [string, number][]) => JSON.stringify({ v: HISTORY_BATCH_VERSION, feedVersion: this.feedVersion, contextKey: this.contextKey, receivedAt,
+              quality: { ...quality, censusAvailable: false, ghostFixesOmitted: omitted || undefined }, omissionReason: 'payload-limit', records: [], ghostConflicts: conflicts });
+            body = minimal(ghostConflicts);
+            if (overLimit(body)) body = minimal();
+          }
+        }
+        max = MAX_BATCH_BYTES;
+        return { body, trimmed, reason };
+      };
+      // Predictions are optional, so the evidence is sized first without them (plan #523: they never cost it).
+      // With prediction saving on, every batch, with or without predictions, keeps room for the omission marker
+      // under both caps, so no batch's evidence depends on its predictions (Codex rounds 4, 6 and 7).
+      const reserve = this.keepPredictions ? PREDICTION_MARKER_BYTES : 0;
+      let { body, trimmed, reason } = fit(reserve);
+      const evidenceBytes = size(body);
+      if (hasPredictions && reason === undefined) {
+        const keptConflicts = payload.ghostConflicts;
+        let full: string | undefined;
+        // Kept only beside untrimmed evidence, after dropping the optional counts. The ghost conflict list is
+        // evidence (replay drops provisional GPS fixes without it), so predictions never cost it (Codex round 8).
+        if (savePredictions && !trimmed) {
+          payload.tripChanges = tripChanges;
+          for (const batchQuality of [fullQuality, requiredQuality]) {
+            const candidate = encode(undefined, batchQuality), bytes = size(candidate);
+            if (bytes <= MAX_BATCH_BYTES && state.bytes + bytes <= MAX_JOURNAL_BYTES) { full = candidate; break; }
+          }
+          payload.tripChanges = withoutPredictions();
+        }
+        // The reserved room always holds the marker.
+        body = full ?? encode('predictions-payload-limit');
       }
-      if (this.keepPredictions && overLimit(body)) {
-        payload.tripChanges = tripChanges.map(({ predictions: _predictions, ...change }) => change);
-        payload.ghostConflicts = ghostConflicts;
-        body = encode('predictions-payload-limit');
-        if (payload.ghostConflicts && overLimit(body)) {
-          payload.ghostConflicts = undefined;
-          body = encode('predictions-payload-limit');
-        }
-      }
-      if (overLimit(body) || encoder.encode(JSON.stringify(selected.watermarks)).byteLength > 256_000) {
-        state.reason = 'payload-limit';
-        payload.records = [];
-        payload.ghostConflicts = ghostConflicts;
-        body = encode('payload-limit');
-        if (payload.ghostConflicts && overLimit(body)) {
-          payload.ghostConflicts = undefined;
-          body = encode('payload-limit');
-        }
-        if (overLimit(body)) {
-          // Make room for the omission reason before dropping a census or a trip change that still fits.
-          const { diagnostics: _diagnostics, duplicates: _duplicates, rejected: _rejected, ...requiredQuality } = quality;
-          body = encode('payload-limit', requiredQuality);
-        }
-        if (overLimit(body)) {
-          // Without a census, the conflict markers alone let replay drop the earlier fixes they contradict.
-          const minimal = (conflicts?: [string, number][]) => JSON.stringify({ v: HISTORY_BATCH_VERSION, feedVersion: this.feedVersion, contextKey: this.contextKey, receivedAt,
-            quality: { ...quality, censusAvailable: false, ghostFixesOmitted: omitted || undefined }, omissionReason: 'payload-limit', records: [], ghostConflicts: conflicts });
-          body = minimal(ghostConflicts);
-          if (overLimit(body)) body = minimal();
-        }
-      }
+      if (reason) state.reason = reason;
       const bytes = encoder.encode(body).byteLength;
-      if (this.databaseFull() || state.bytes + bytes > MAX_JOURNAL_BYTES) state.reason = 'storage-limit';
+      // A poll is kept or refused on its evidence alone, the same with or without predictions.
+      if (this.databaseFull() || state.bytes + evidenceBytes + reserve > MAX_JOURNAL_BYTES || state.bytes + bytes > MAX_JOURNAL_BYTES) state.reason = 'storage-limit';
       else {
         // Empty/error polls retain quality evidence too, so a recovered feed does
         // not erase prior missing-date, stale-feed or rejected-report intervals.

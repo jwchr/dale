@@ -39,6 +39,17 @@ export interface EarlierState {
   v: 1; context: string; checkpoint: number; coverageStart: number; through: number; gap: boolean;
   trips: Record<string, EarlierTrip>;
 }
+
+function* readPredictionRows(rows: unknown, observedAt: number): Iterable<LivePrediction> {
+  if (!Array.isArray(rows)) return;
+  for (const row of rows) {
+    if (!Array.isArray(row) || row.length !== 3) continue;
+    const [stopIndex, seconds, kind01] = row;
+    if (!Number.isSafeInteger(stopIndex) || !Number.isSafeInteger(seconds) || (kind01 !== 0 && kind01 !== 1)) continue;
+    yield { stopIndex, kind: kind01 === 0 ? 'arrival' : 'departure', at: observedAt + seconds * 1000, observedAt };
+  }
+}
+
 export function parseEarlierQuery(params: URLSearchParams, ds: Dataset): EarlierQuery | undefined {
   if ([...params.keys()].length !== 3 || !['route', 'stop', 'direction'].every(k => params.getAll(k).length === 1)) return;
   const route = params.get('route')!, stop = params.get('stop')!, direction = params.get('direction');
@@ -100,7 +111,7 @@ export function createEarlierDomain(ds: Dataset) {
    * batch by the processing clock dropped late-night evidence that a later batch in the same replay reports again. */
   function fold(state: EarlierState, raw: unknown, now: number, pruneAfter = true) {
     const batch = raw as { records?: { observation?: { tripInstanceId?: string; observedAt?: number; lat?: number; lon?: number; stopCall?: { status: string; stopIndex: number; stopId: string } } }[];
-      tripChanges?: { tripInstanceId: string; observedAt: number; cancelled?: boolean; skippedStops?: number[]; predictions?: LivePrediction[] }[] };
+      tripChanges?: { tripInstanceId: string; observedAt: number; cancelled?: boolean; skippedStops?: number[]; predictions?: LivePrediction[]; predictionRows?: unknown }[] };
     const keep = keepAt(now);
     const validAt = (at: unknown): at is number => typeof at === 'number' && Number.isSafeInteger(at) && at > 0 && at <= now;
     const fixes = new Map<string, GpsFix[]>();
@@ -143,7 +154,8 @@ export function createEarlierDomain(ds: Dataset) {
       if (u.cancelled) { row.predictions = {}; row.cancelledAt = u.observedAt; continue; }
       if (u.observedAt === row.cancelledAt) continue;
       for (const index of u.skippedStops ?? []) dropStopPredictions(row, index);
-      for (const p of u.predictions ?? []) {
+      const predictions = 'predictionRows' in u ? readPredictionRows(u.predictionRows, u.observedAt) : u.predictions ?? [];
+      for (const p of predictions) {
         if (!Number.isSafeInteger(p.stopIndex) || !m.pattern.stopIds[p.stopIndex] || !['arrival', 'departure'].includes(p.kind)
           || !validAt(p.observedAt) || p.observedAt !== u.observedAt || !Number.isSafeInteger(p.at) || p.at <= 0 || (u.skippedStops ?? []).includes(p.stopIndex)) continue;
         if (row.gps[p.stopIndex] !== undefined || row.est?.[p.stopIndex] !== undefined) continue;

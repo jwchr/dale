@@ -2,13 +2,14 @@ import { DatabaseSync } from 'node:sqlite';
 import { writeFileSync } from 'node:fs';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
-import { HistoryJournal, MAX_BATCH_BYTES, type HistoryStorage } from '../../worker/history-journal';
-import { createNormalizer } from '../../worker/normalize';
+import { createEarlierDomain, type EarlierState } from '../../src/domain/earlierBuses';
+import { CENSUS_WITH_GHOST_OMISSION, HistoryJournal, MAX_BATCH_BYTES, PREDICTION_ROWS_WRITER, type HistoryStorage } from '../../worker/history-journal';
+import { createNormalizer, type NormalizedFeed } from '../../worker/normalize';
 import { readBatch } from '../../worker/transit-trouble-reducer';
 import { liveDataset as ds, NOW, binaryFeed, vehicle } from '../helpers/liveBus';
 const databases: DatabaseSync[] = [];
 afterEach(() => { for (const db of databases.splice(0)) db.close(); });
-function harness() {
+function harness(keepPredictions = false, data = ds, predictionRows = true) {
   const db = new DatabaseSync(':memory:'); databases.push(db);
   const storage: HistoryStorage = {
     // Like Workers, the cursor executes eagerly even if its rows are ignored.
@@ -21,9 +22,14 @@ function harness() {
       catch (error) { db.exec('ROLLBACK'); throw error; }
     },
   };
-  return { db, storage, journal: new HistoryJournal(storage, ds, ds.meta.feedVersion) };
+  return { db, storage, journal: new HistoryJournal(storage, data, data.meta.feedVersion, keepPredictions, predictionRows) };
 }
 const feed = () => createNormalizer(ds)(binaryFeed([{ id: 'v', vehicle: vehicle() }]), 'vehicles', NOW);
+const prediction = { stopIndex: 2, at: NOW + 60_000, observedAt: NOW, kind: 'arrival' as const };
+const update = { tripInstanceId: 'T1@20261104', observedAt: NOW, cancelled: false, skippedStops: [1] };
+const updatesFeed = (updates: NormalizedFeed['updates']): NormalizedFeed => ({
+  feed: { state: 'ok', timestamp: NOW }, observations: [], updates,
+});
 describe('private SQLite history journal', () => {
   it('CR16-1 keeps GPS at the byte cap without a false omission marker', () => {
     const record = (input: ReturnType<typeof feed>) => {
@@ -118,9 +124,9 @@ describe('private SQLite history journal', () => {
   it('keeps a storage-limit gap explicit instead of dropping old evidence to make a new sample fit', () => {
     const h = harness(); h.journal.setEnabled(true, NOW);
     const state = JSON.parse(String(h.db.prepare('SELECT body FROM dale_history_meta').get()!.body));
-    state.bytes = 249_999_999; h.db.prepare('UPDATE dale_history_meta SET body=?').run(JSON.stringify(state));
+    state.bytes = 399_999_999; h.db.prepare('UPDATE dale_history_meta SET body=?').run(JSON.stringify(state));
     h.journal.complete(h.journal.beginAttempt(NOW)!, feed(), NOW);
-    expect(h.journal.status(NOW)).toMatchObject({ reason: 'storage-limit', observations: 0, batches: 0, bytes: 249_999_999 });
+    expect(h.journal.status(NOW)).toMatchObject({ reason: 'storage-limit', observations: 0, batches: 0, bytes: 399_999_999 });
   });
   it('halts background work below the platform database limit and uses a slow capacity retry', () => {
     const h = harness(); h.journal.setEnabled(true, NOW);
@@ -175,7 +181,7 @@ describe('private SQLite history journal', () => {
       expect(journal.status(NOW + 600_000).observations).toBe(buses * 20);
       scenarios.push({ buses, polls: 20, pollSeconds: 30, payloadBytes: bytes, sqliteGrowthBytes: h.storage.sql.databaseSize - initial.databaseBytes,
         losslessGzipBytes: gzipBytes, rawBytesPerDayAtContinuousScenarioLoad: bytes / 20 * 2880,
-        daysToPayloadCapAtScenarioLoad: (250_000_000 - initial.bytes) / (bytes / 20 * 2880) });
+        daysToPayloadCapAtScenarioLoad: (400_000_000 - initial.bytes) / (bytes / 20 * 2880) });
     }
     if (process.env.DALE_SIZING_FILE && !process.env.GITHUB_ACTIONS) writeFileSync(process.env.DALE_SIZING_FILE,
       JSON.stringify({ source: 'SYNTHETIC representative sizing using actual journal, SQLite and lossless gzip roundtrip. NOT agency cadence or live traffic.', scenarios }, null, 2) + '\n');
@@ -290,24 +296,366 @@ it('marks legacy overflow attribution unknown instead of claiming a complete zer
  expect(batch.quality.collectorInterruptions.windowAttribution).toMatchObject({count:0,unknownDetails:10});
 });
 
-it('omits oversized optional predictions while preserving GPS, context, watermarks and the payload limit', () => {
-  const h = harness(), journal = new HistoryJournal(h.storage, ds, ds.meta.feedVersion, true);
+it('keeps predictions that only fit as rows and folds them identically to the old format', () => {
+  const template = ds.trips.find(trip => trip.id === 'T1')!;
+  const trips = Array.from({ length: 150 }, (_, i) => ({ ...template, id: `synthetic-trip-${i}` }));
+  const data = { ...ds, trips: [...ds.trips, ...trips] };
+  const { db, journal } = harness(true, data);
+  const updates = trips.map(trip => ({ ...update, tripInstanceId: `${trip.id}@20261104`,
+    predictions: Array.from({ length: 64 }, (_, i) => ({ ...prediction, at: NOW + i * 1000 })) }));
   journal.setEnabled(true, NOW);
-  const updates = { feed: { state: 'ok' as const, timestamp: NOW }, observations: [], updates: [{
-    tripInstanceId: 'T1@20261104', observedAt: NOW, cancelled: false, skippedStops: [1],
-    predictions: Array.from({ length: Math.ceil(MAX_BATCH_BYTES / 50) }, () => ({ stopIndex: 2, at: NOW + 60000, observedAt: NOW, kind: 'arrival' as const })),
-  }] };
-  journal.complete(journal.beginAttempt(NOW)!, feed(), NOW, updates);
-  const row = h.db.prepare('SELECT body,bytes FROM dale_history_batches').get()!;
+  journal.complete(journal.beginAttempt(NOW)!, feed(), NOW, updatesFeed(updates));
+  const row = db.prepare('SELECT body,bytes FROM dale_history_batches').get()!;
   const body = JSON.parse(String(row.body));
-  expect(body.records).toHaveLength(1);
-  expect(body.omissionReason).toBe('predictions-payload-limit');
-  expect(body.tripChanges).toEqual([{ tripInstanceId: 'T1@20261104', observedAt: NOW, cancelled: false, skippedStops: [1] }]);
-  expect(Buffer.byteLength(String(row.body))).toBeLessThanOrEqual(MAX_BATCH_BYTES);
+  const legacy = { ...body, tripChanges: updates };
+  expect(Buffer.byteLength(JSON.stringify(legacy))).toBeGreaterThan(MAX_BATCH_BYTES);
   expect(row.bytes).toBe(Buffer.byteLength(String(row.body)));
+  expect(row.bytes).toBeLessThanOrEqual(MAX_BATCH_BYTES);
+  expect(body.omissionReason).toBeUndefined();
+  expect(body.records).toHaveLength(1);
+  const expectedRows = updates[0]!.predictions.map((_, i) => [2, i, 0]);
+  expect(body.tripChanges).toEqual(updates.map(({ predictions: _predictions, ...change }) => ({ ...change, predictionRows: expectedRows })));
+  const domain = createEarlierDomain(data);
+  const fresh = (): EarlierState => ({ v: 1, context: 'ctx', checkpoint: 0, coverageStart: 0, through: NOW, gap: false, trips: {} });
+  const compactState = fresh(), legacyState = fresh();
+  domain.fold(compactState, body, NOW);
+  domain.fold(legacyState, legacy, NOW);
+  expect(legacyState.trips[updates[0]!.tripInstanceId]?.predictions).toEqual({ '2:arrival': { ...prediction, at: NOW } });
+  expect(compactState.trips).toEqual(legacyState.trips);
   expect(journal.status(NOW)).toMatchObject({ observations: 1, reason: 'collecting' });
   journal.complete(journal.beginAttempt(NOW + 30000)!, feed(), NOW + 30000);
   expect(journal.status(NOW + 30000)).toMatchObject({ observations: 1, duplicates: 1 });
+});
+
+it('uses whole-second rows per trip and preserves all objects for a trip with an incompatible prediction', () => {
+  const { db, journal } = harness(true);
+  const negative = { ...prediction, at: NOW - 30_000, kind: 'departure' as const };
+  const incompatible = [
+    { ...prediction, at: NOW + 1 },
+    { ...prediction, observedAt: NOW - 1000 },
+    { ...prediction, kind: 'unknown' as typeof prediction.kind },
+    { ...prediction, at: 9_007_199_254_750_000 },
+  ];
+  const legacy = incompatible.map((p, i) => ({ ...update, tripInstanceId: `synthetic-legacy-${i}@20261104`, predictions: [prediction, p] }));
+  const empty = { ...update, tripInstanceId: 'synthetic-empty@20261104' };
+  journal.setEnabled(true, NOW);
+  journal.complete(journal.beginAttempt(NOW)!, feed(), NOW, updatesFeed([
+    { ...update, predictions: [negative] }, ...legacy, { ...empty, predictions: [] },
+  ]));
+  const body = JSON.parse(String(db.prepare('SELECT body FROM dale_history_batches').get()!.body));
+  // A trip with no predictions carries no empty list (Codex round 2: empty lists must never cost GPS records).
+  expect(body.tripChanges).toEqual([{ ...update, predictionRows: [[2, -30, 1]] }, ...legacy, empty]);
+  const state: EarlierState = { v: 1, context: 'ctx', checkpoint: 0, coverageStart: 0, through: NOW, gap: false, trips: {} };
+  createEarlierDomain(ds).fold(state, body, NOW);
+  expect(state.trips[update.tripInstanceId]?.predictions).toEqual({ '2:departure': negative });
+});
+
+it('never drops ghost conflicts to make room for prediction rows (Codex round 8)', () => {
+  const poll = feed();
+  const point = { ...poll.observations[0]!, vehicleId: 'synthetic-conflict' };
+  poll.observations.push(point, { ...point, lat: 0 });
+  const predictions = Array.from({ length: 40 }, (_, i) => ({ ...prediction, at: NOW + 60_000 + i * 1000 }));
+  const record = () => {
+    const { db, journal } = harness(true);
+    journal.setEnabled(true, NOW);
+    journal.complete(journal.beginAttempt(NOW)!, poll, NOW, updatesFeed([{ ...update, predictions }]));
+    return String(db.prepare('SELECT body FROM dale_history_batches').get()!.body);
+  };
+  const roomy = JSON.parse(record());
+  const { ghostConflicts, ...withoutConflicts } = roomy;
+  expect(ghostConflicts).toEqual([[point.vehicleId, point.observedAt]]);
+  delete withoutConflicts.quality.diagnostics; delete withoutConflicts.quality.duplicates; delete withoutConflicts.quality.rejected;
+  // The rows outweigh the reserved marker room plus the counts and conflicts, so the evidence alone fits with all of them.
+  const rows = Buffer.byteLength(JSON.stringify(roomy)) - Buffer.byteLength(JSON.stringify({ ...roomy, tripChanges: [update] }));
+  const extras = Buffer.byteLength(JSON.stringify(roomy)) - Buffer.byteLength(JSON.stringify(withoutConflicts));
+  expect(rows).toBeGreaterThan(extras + Buffer.byteLength(',"omissionReason":"predictions-payload-limit"'));
+  poll.presence![0]!.tripId += 'p'.repeat(MAX_BATCH_BYTES - Buffer.byteLength(JSON.stringify(withoutConflicts)));
+  const text = record(), body = JSON.parse(text);
+  // Only dropping the conflicts would fit the rows; the conflicts stay and the rows give way to the marker.
+  expect(body.ghostConflicts).toEqual(ghostConflicts);
+  expect(body.omissionReason).toBe('predictions-payload-limit');
+  expect(body.tripChanges).toHaveLength(roomy.tripChanges.length);
+  expect(body.tripChanges).not.toEqual(roomy.tripChanges);
+  expect(body.records).toHaveLength(roomy.records.length);
+});
+
+it.each(['predictions', 'unmatched coordinates', 'GPS records'] as const)('makes room through %s in order', fallback => {
+  const poll = feed();
+  const point = { ...poll.observations[0]!, vehicleId: 'synthetic-conflict' };
+  poll.observations.push(point, { ...point, lat: 0 });
+  const unmatched = { vehicleId: 'synthetic-unmatched', tripId: 'synthetic', observedAt: NOW, qualification: 'unmatched' as const };
+  const firstUnmatched = poll.presence!.length;
+  const unmatchedBuses = Array.from({ length: 4 }, (_, i) => ({ ...unmatched, vehicleId: `${unmatched.vehicleId}-${i}` }));
+  poll.presence!.push(...unmatchedBuses);
+  const record = (enabled: boolean, updates?: NormalizedFeed) => {
+    const { db, journal } = harness(enabled);
+    journal.setEnabled(true, NOW);
+    journal.complete(journal.beginAttempt(NOW)!, poll, NOW, updates);
+    return String(db.prepare('SELECT body FROM dale_history_batches').get()!.body);
+  };
+  const updates = updatesFeed([{ ...update, predictions: Array.from({ length: Math.ceil(MAX_BATCH_BYTES / 8) }, () => prediction) },
+    { ...update, tripInstanceId: 'synthetic-legacy@20261104', predictions: [{ ...prediction, at: NOW + 1 }] }]);
+  const expectedChanges = updates.updates.map(({ predictions: _predictions, ...change }) => change);
+  const expected = { ...JSON.parse(record(false, updates)), omissionReason: 'predictions-payload-limit' };
+  // Predictions that cannot fit cost nothing else; trimming evidence starts with the optional counts (Codex rounds 2, 3 and 6).
+  if (fallback !== 'predictions') {
+    delete expected.quality.diagnostics; delete expected.quality.duplicates; delete expected.quality.rejected;
+    expected.quality.ghostFixesOmitted = true;
+    if (fallback === 'GPS records') {
+      expected.omissionReason = 'payload-limit';
+      expected.records = [];
+    }
+    const padded = unmatchedBuses[0]!;
+    padded.tripId += 'p'.repeat(MAX_BATCH_BYTES - Buffer.byteLength(JSON.stringify(expected)) - 8);
+    expected.census[firstUnmatched].tripId = padded.tripId;
+  }
+  const withFixes = unmatchedBuses.map(bus => ({ ...bus, lat: 12.3456789, lon: -12.3456789 }));
+  poll.presence!.splice(firstUnmatched, withFixes.length, ...withFixes);
+  if (fallback === 'predictions') expected.census.splice(firstUnmatched, withFixes.length, ...withFixes);
+  const text = record(true, updates);
+  const body = JSON.parse(text);
+  expect(Buffer.byteLength(text)).toBeLessThanOrEqual(MAX_BATCH_BYTES);
+  expect(body.tripChanges).toEqual(expectedChanges);
+  expect(body.ghostConflicts).toEqual([[point.vehicleId, point.observedAt]]);
+  expect(body).toEqual(expected);
+});
+
+it.each([319_999_999, 320_000_000, 320_000_001])('keeps all other batch evidence with %i journal bytes', bytes => {
+  const { db, journal } = harness(true);
+  journal.setEnabled(true, NOW);
+  db.prepare("UPDATE dale_history_meta SET body=json_set(body, '$.bytes', ?)").run(bytes);
+  const poll = feed();
+  journal.complete(journal.beginAttempt(NOW)!, poll, NOW, updatesFeed([{ ...update, predictions: [prediction] }]));
+  const body = JSON.parse(String(db.prepare('SELECT body FROM dale_history_batches').get()!.body));
+  const aboveGuard = bytes > 320_000_000;
+  expect(body.omissionReason).toBe(aboveGuard ? 'predictions-payload-limit' : undefined);
+  expect(body.tripChanges).toEqual([aboveGuard ? update : { ...update, predictionRows: [[2, 60, 0]] }]);
+  expect(body.records).toEqual([expect.objectContaining({ observation: poll.observations[0] })]);
+  expect(body.census).toEqual(poll.presence);
+  expect(journal.status(NOW)).toMatchObject({ reason: 'collecting', batches: 1, observations: 1 });
+});
+
+it.each([[undefined, true], [14 * 60_000 + 59_999, true], [15 * 60_000, false], [60 * 60_000, false]] as const)(
+  'with the oldest unarchived batch %s ms old, keeps predictions: %s', (lag, kept) => {
+    const { db, journal } = harness(true);
+    journal.setEnabled(true, NOW);
+    if (lag !== undefined) db.prepare('INSERT INTO dale_history_batches(attempt,received_at,feed_version,context_key,bytes,body) VALUES(?,?,?,?,?,?)')
+      .run(NOW - lag, NOW - lag, ds.meta.feedVersion, ds.meta.feedVersion, 2, '{}');
+    const legacy = { ...update, tripInstanceId: 'synthetic-legacy@20261104', predictions: [{ ...prediction, at: NOW + 1 }] };
+    const poll = feed();
+    journal.complete(journal.beginAttempt(NOW)!, poll, NOW, updatesFeed([{ ...update, predictions: [prediction] }, legacy]));
+    const body = JSON.parse(String(db.prepare('SELECT body FROM dale_history_batches WHERE attempt=?').get(NOW)!.body));
+    expect(body.omissionReason).toBe(kept ? undefined : 'predictions-payload-limit');
+    expect(body.tripChanges).toEqual(kept
+      ? [{ ...update, predictionRows: [[2, 60, 0]] }, legacy]
+      : [update, { ...update, tripInstanceId: legacy.tripInstanceId }]);
+    expect(body.records).toEqual([expect.objectContaining({ observation: poll.observations[0] })]);
+    expect(body.census).toEqual(poll.presence);
+  });
+
+it.each(['no trip updates', 'trip updates without predictions'] as const)('never marks predictions left out with %s', kind => {
+  const { db, journal } = harness(true);
+  journal.setEnabled(true, NOW);
+  db.prepare("UPDATE dale_history_meta SET body=json_set(body, '$.bytes', ?)").run(320_000_001);
+  db.prepare('INSERT INTO dale_history_batches(attempt,received_at,feed_version,context_key,bytes,body) VALUES(?,?,?,?,?,?)')
+    .run(NOW - 3600_000, NOW - 3600_000, ds.meta.feedVersion, ds.meta.feedVersion, 2, '{}');
+  journal.complete(journal.beginAttempt(NOW)!, feed(), NOW, kind === 'no trip updates' ? undefined : updatesFeed([{ ...update, predictions: [] }]));
+  const body = JSON.parse(String(db.prepare('SELECT body FROM dale_history_batches WHERE attempt=?').get(NOW)!.body));
+  expect(body).not.toHaveProperty('omissionReason');
+  expect(body.tripChanges).toEqual(kind === 'no trip updates' ? [] : [update]);
+});
+
+it.each(['predictions fit once counts go', 'only the marker overflows'] as const)('keeps GPS records and coordinates when %s (Codex rounds 2 and 3)', kind => {
+  const predictions = Array.from({ length: 4 }, (_, i) => ({ ...prediction, at: NOW + 60_000 + i * 1000 }));
+  const unmatched = { vehicleId: 'synthetic-unmatched', tripId: 'synthetic', observedAt: NOW, qualification: 'unmatched' as const, lat: 12.3456789, lon: -12.3456789 };
+  const record = (keep: boolean, pad: number) => {
+    const { db, journal } = harness(keep), poll = feed();
+    poll.presence!.push({ ...unmatched });
+    poll.presence![0]!.tripId += 'p'.repeat(pad);
+    journal.setEnabled(true, NOW);
+    journal.complete(journal.beginAttempt(NOW)!, poll, NOW, updatesFeed([{ ...update, predictions }]));
+    return String(db.prepare('SELECT body FROM dale_history_batches').get()!.body);
+  };
+  const marker = Buffer.byteLength(',"omissionReason":"predictions-payload-limit"');
+  const roomy = JSON.parse(record(true, 0)), compact = structuredClone(roomy);
+  delete compact.quality.diagnostics; delete compact.quality.duplicates; delete compact.quality.rejected;
+  const compactBytes = Buffer.byteLength(JSON.stringify(compact)), rows = compactBytes - Buffer.byteLength(JSON.stringify({ ...compact, tripChanges: [update] }));
+  expect(rows).toBeGreaterThan(marker);
+  // Exactly at the cap with rows and compact counts, or one byte over it.
+  const pad = MAX_BATCH_BYTES - compactBytes + (kind === 'only the marker overflows' ? 1 : 0);
+  const text = record(true, pad), body = JSON.parse(text);
+  expect(Buffer.byteLength(text)).toBeLessThanOrEqual(MAX_BATCH_BYTES);
+  expect(body.records).toHaveLength(1);
+  expect(body.quality).not.toHaveProperty('diagnostics');
+  expect(body.quality).not.toHaveProperty('ghostFixesOmitted');
+  expect(body.census.at(-1)).toEqual(unmatched);
+  if (kind === 'predictions fit once counts go') {
+    expect(body).not.toHaveProperty('omissionReason');
+    expect(body.tripChanges).toEqual(compact.tripChanges);
+  } else {
+    expect(body.omissionReason).toBe('predictions-payload-limit');
+    expect(body.tripChanges).toEqual([update]);
+  }
+});
+
+it.each([1, 200])('with prediction saving on, keeps the same evidence with or without %i predictions near both caps (Codex rounds 4, 6 and 7)', count => {
+  const predictions = Array.from({ length: count }, (_, i) => ({ ...prediction, at: NOW + 60_000 + i * 1000 }));
+  const unmatched = { vehicleId: 'synthetic-unmatched', tripId: 'synthetic', observedAt: NOW, qualification: 'unmatched' as const, lat: 12.3456789, lon: -12.3456789 };
+  const record = (withPredictions: boolean, pad: number, journalBytes?: number) => {
+    const { db, journal } = harness(true), poll = feed();
+    poll.presence!.push({ ...unmatched });
+    poll.presence![0]!.tripId += 'p'.repeat(pad);
+    journal.setEnabled(true, NOW);
+    if (journalBytes !== undefined) db.prepare("UPDATE dale_history_meta SET body=json_set(body, '$.bytes', ?)").run(journalBytes);
+    journal.complete(journal.beginAttempt(NOW)!, poll, NOW, updatesFeed([{ ...update, predictions: withPredictions ? predictions : [] }]));
+    const row = db.prepare('SELECT body FROM dale_history_batches').get();
+    return { text: row ? String(row.body) : undefined, reason: journal.status(NOW).reason };
+  };
+  const same = (pad: number, journalBytes?: number) => {
+    const plain = record(false, pad, journalBytes), rich = record(true, pad, journalBytes);
+    expect(rich.reason).toBe(plain.reason);
+    expect(rich.text === undefined).toBe(plain.text === undefined);
+    if (!plain.text || !rich.text) return;
+    const a = JSON.parse(plain.text), b = JSON.parse(rich.text);
+    expect(Buffer.byteLength(rich.text)).toBeLessThanOrEqual(MAX_BATCH_BYTES);
+    expect(b.records).toEqual(a.records);
+    expect(b.census).toEqual(a.census);
+    expect([b.quality.ghostFixesOmitted, b.quality.censusAvailable]).toEqual([a.quality.ghostFixesOmitted, a.quality.censusAvailable]);
+    // Left-out predictions are always marked, unless the whole batch already is.
+    if (a.omissionReason === 'payload-limit') expect(b.omissionReason).toBe('payload-limit');
+    else expect(b.omissionReason === 'predictions-payload-limit' || b.tripChanges.some((c: { predictionRows?: unknown }) => c.predictionRows)).toBe(true);
+  };
+  const base = Buffer.byteLength(record(false, 0).text!);
+  // Batch cap: from 120 bytes under to 10 over, byte by byte across the reserved room.
+  for (let d = -120; d <= 10; d += count === 1 ? 1 : 5) same(MAX_BATCH_BYTES - base + d);
+  // Journal end: Codex round 7's case, the evidence exactly filling what is left, and the bytes around it.
+  const compact = JSON.parse(record(false, 0).text!);
+  delete compact.quality.diagnostics; delete compact.quality.duplicates; delete compact.quality.rejected;
+  for (const size of [base, Buffer.byteLength(JSON.stringify(compact))]) for (let d = -60; d <= 10; d += 5) same(0, 400_000_000 - size + d);
+});
+
+it('leaves a cheap prediction row out before giving up the census and trip changes (Codex round 5)', () => {
+  const record = (pad: number) => {
+    const { db, journal } = harness(true), poll = feed();
+    poll.presence![0]!.tripId += 'p'.repeat(pad);
+    journal.setEnabled(true, NOW);
+    journal.complete(journal.beginAttempt(NOW)!, poll, NOW, updatesFeed([{ ...update, predictions: [prediction] }]));
+    return String(db.prepare('SELECT body FROM dale_history_batches').get()!.body);
+  };
+  const compact = JSON.parse(record(0));
+  delete compact.quality.diagnostics; delete compact.quality.duplicates; delete compact.quality.rejected;
+  expect(compact.records).toHaveLength(1);
+  expect(compact.census.every((p: { qualification: string }) => p.qualification !== 'unmatched')).toBe(true);
+  const rows = Buffer.byteLength(JSON.stringify(compact)) - Buffer.byteLength(JSON.stringify({ ...compact, tripChanges: [update] }));
+  const marker = Buffer.byteLength(',"omissionReason":"predictions-payload-limit"');
+  expect(rows).toBeLessThan(marker);
+  // Codex's case: without GPS records and without the row the batch is 10 bytes under the cap; with the row, over it.
+  const bare = Buffer.byteLength(JSON.stringify({ ...compact, tripChanges: [update], records: [], omissionReason: 'payload-limit' }));
+  const text = record(MAX_BATCH_BYTES - 10 - bare), body = JSON.parse(text);
+  expect(Buffer.byteLength(text)).toBe(MAX_BATCH_BYTES - 10);
+  expect(body.omissionReason).toBe('payload-limit');
+  expect(body.records).toEqual([]);
+  expect(body.tripChanges).toEqual([update]);
+  expect(body.census).toHaveLength(compact.census.length);
+  expect(body.quality.censusAvailable).not.toBe(false);
+});
+
+it('drops counts before GPS to make room for the prediction marker (Codex round 6)', () => {
+  const predictions = Array.from({ length: 200 }, (_, i) => ({ ...prediction, at: NOW + 60_000 + i * 1000 }));
+  const record = (pad: number) => {
+    const { db, journal } = harness(true), poll = feed();
+    poll.presence![0]!.tripId += 'p'.repeat(pad);
+    journal.setEnabled(true, NOW);
+    journal.complete(journal.beginAttempt(NOW)!, poll, NOW, updatesFeed([{ ...update, predictions }]));
+    return String(db.prepare('SELECT body FROM dale_history_batches').get()!.body);
+  };
+  const roomy = JSON.parse(record(0));
+  const evidence = Buffer.byteLength(JSON.stringify({ ...roomy, tripChanges: [update] }));
+  const marker = Buffer.byteLength(',"omissionReason":"predictions-payload-limit"');
+  // With its counts, the evidence fits 10 bytes under the cap, but not with the marker; the rows cost more than the marker.
+  const text = record(MAX_BATCH_BYTES - 10 - evidence), body = JSON.parse(text);
+  const counts = Buffer.byteLength(JSON.stringify(roomy.quality)) - Buffer.byteLength(JSON.stringify({ ...roomy.quality, diagnostics: undefined, duplicates: undefined, rejected: undefined }));
+  expect(marker).toBeGreaterThan(10);
+  expect(Buffer.byteLength(JSON.stringify(roomy)) - Buffer.byteLength(JSON.stringify({ ...roomy, tripChanges: [update] }))).toBeGreaterThan(counts);
+  expect(Buffer.byteLength(text)).toBeLessThanOrEqual(MAX_BATCH_BYTES);
+  expect(body.omissionReason).toBe('predictions-payload-limit');
+  expect(body.tripChanges).toEqual([update]);
+  expect(body.records).toHaveLength(1);
+  expect(body.census).toHaveLength(roomy.census.length);
+  expect(body.quality).not.toHaveProperty('diagnostics');
+});
+
+it('drops optional counts rather than refusing a save the journal has room for without them (Codex round 3)', () => {
+  const record = (journalBytes: number) => {
+    const { db, journal } = harness(true);
+    journal.setEnabled(true, NOW);
+    db.prepare("UPDATE dale_history_meta SET body=json_set(body, '$.bytes', ?)").run(journalBytes);
+    journal.complete(journal.beginAttempt(NOW)!, feed(), NOW, updatesFeed([{ ...update, predictions: [prediction] }]));
+    const row = db.prepare('SELECT body FROM dale_history_batches').get();
+    return { body: row ? String(row.body) : undefined, status: journal.status(NOW) };
+  };
+  const roomy = JSON.parse(record(399_000_000).body!), compact = structuredClone(roomy);
+  expect(roomy.omissionReason).toBe('predictions-payload-limit');
+  delete compact.quality.diagnostics; delete compact.quality.duplicates; delete compact.quality.rejected;
+  const room = Buffer.byteLength(JSON.stringify(compact));
+  expect(Buffer.byteLength(JSON.stringify(roomy))).toBeGreaterThan(room);
+  const tight = record(400_000_000 - room);
+  expect(tight.status.reason).not.toBe('storage-limit');
+  expect(JSON.parse(tight.body!)).toEqual(compact);
+  expect(record(400_000_000 - room + 1).status.reason).toBe('storage-limit');
+});
+
+it.each(['rows', 'objects'] as const)('never lets trips without predictions cost GPS records with the %s writer', mode => {
+  const cancels = updatesFeed(Array.from({ length: 12 }, (_, i) => ({ ...update, tripInstanceId: `synthetic-cancel-${i}@20261104`, cancelled: true, predictions: [] })));
+  const record = (keep: boolean, pad: number) => {
+    const h = harness(), journal = keep ? new HistoryJournal(h.storage, ds, ds.meta.feedVersion, true, mode === 'rows') : h.journal, poll = feed();
+    poll.presence![0]!.tripId += 'p'.repeat(pad);
+    journal.setEnabled(true, NOW);
+    journal.complete(journal.beginAttempt(NOW)!, poll, NOW, cancels);
+    return String(h.db.prepare('SELECT body FROM dale_history_batches').get()!.body);
+  };
+  const pad = MAX_BATCH_BYTES - Buffer.byteLength(record(false, 0));
+  const without = record(false, pad), saved = JSON.parse(record(true, pad));
+  expect(Buffer.byteLength(without)).toBe(MAX_BATCH_BYTES);
+  expect(JSON.parse(without).records).toHaveLength(1);
+  // Prediction saving keeps room for its marker in every batch, so only the optional counts give way here.
+  const { diagnostics: _d, duplicates: _u, rejected: _r, ...required } = JSON.parse(without).quality;
+  expect(saved).toEqual({ ...JSON.parse(without), quality: required });
+});
+
+it('keeps the ghost conflict list when dropping optional counts makes room (Codex round 2)', () => {
+  const record = (pad: number) => {
+    const { db, journal } = harness(), poll = feed();
+    const point = { ...poll.observations[0]!, vehicleId: 'synthetic-conflict' };
+    poll.observations.push(point, { ...point, lat: 0 });
+    poll.diagnostics = { entities: 123_456_789, knownTrips: 123_456_789, corridorRoutes: 123_456_789, missingServiceDates: 123_456_789, missingObservationTimes: 123_456_789 };
+    poll.presence![0]!.tripId += 'p'.repeat(pad);
+    journal.setEnabled(true, NOW);
+    journal.complete(journal.beginAttempt(NOW)!, poll, NOW);
+    return String(db.prepare('SELECT body FROM dale_history_batches').get()!.body);
+  };
+  const roomy = JSON.parse(record(0)), compact = structuredClone(roomy);
+  expect(roomy.ghostConflicts).toHaveLength(1);
+  delete compact.quality.diagnostics; delete compact.quality.duplicates; delete compact.quality.rejected;
+  const freed = Buffer.byteLength(JSON.stringify(roomy)) - Buffer.byteLength(JSON.stringify(compact));
+  expect(freed).toBeGreaterThan(Buffer.byteLength(JSON.stringify({ ghostConflicts: roomy.ghostConflicts })));
+  const pad = MAX_BATCH_BYTES - Buffer.byteLength(JSON.stringify(compact));
+  compact.census[0].tripId += 'p'.repeat(pad);
+  const text = record(pad);
+  expect(Buffer.byteLength(text)).toBe(MAX_BATCH_BYTES);
+  expect(JSON.parse(text)).toEqual(compact);
+});
+
+it('writes the old prediction objects while the rows writer is off (first deploy of plan #523)', () => {
+  expect(PREDICTION_ROWS_WRITER).toBe(false);
+  const h = harness(), journal = new HistoryJournal(h.storage, ds, ds.meta.feedVersion, true);
+  journal.setEnabled(true, NOW);
+  journal.complete(journal.beginAttempt(NOW)!, feed(), NOW, updatesFeed([{ ...update, predictions: [prediction] }]));
+  const body = JSON.parse(String(h.db.prepare('SELECT body FROM dale_history_batches').get()!.body));
+  expect(body.tripChanges).toEqual([{ ...update, predictions: [prediction] }]);
+  const state: EarlierState = { v: 1, context: 'ctx', checkpoint: 0, coverageStart: 0, through: NOW, gap: false, trips: {} };
+  createEarlierDomain(ds).fold(state, body, NOW);
+  expect(state.trips[update.tripInstanceId]?.predictions).toEqual({ '2:arrival': prediction });
 });
 
 it('still applies the payload fallback when GPS cannot fit without optional predictions', () => {
