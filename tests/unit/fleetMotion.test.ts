@@ -189,7 +189,7 @@ it('drops a kind once its own answer is over two minutes old, even while another
   expect(fleetFreshness(kept, now)).toEqual({ stale: ['train'], expires: bus.at + 120_001 });
   // The whole answer goes once its newest source is over two minutes old.
   expect(fleetFreshness(kept, now - 10_000 + 120_001)).toBeUndefined();
-  // A train-only answer with a four-minute-old report: one timer, at the answer's own two-minute mark.
+  // A train-only answer with a four-minute-old report: one timer, at the answer's own five-minute mark.
   const only = { v: 2 as const, receivedAt: now, sources: { train: { source: 'NJ Transit rail', sourceAt: now } }, vehicles: [{ ...train, at: now - 240_000 }] };
   expect(fleetFreshness(only, now)).toEqual({ stale: [], expires: now - 240_000 + 300_001 });
 });

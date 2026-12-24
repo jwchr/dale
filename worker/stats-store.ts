@@ -289,7 +289,7 @@ export class StatsStore {
         .map(trip => JSON.stringify(trip.key)));
       // Route, time, last stop name and the run pattern only: no trip or stop IDs leave the Worker.
       return Object.values(checkpoint.runs).filter(group => flagged.has(JSON.stringify(group.key))).map(group => ({
-        route: group.key[0], scheduledAt: group.scheduledAt, to: group.stopNames?.[1].slice(0, 80) || null,
+        route: group.key[0], scheduledAt: group.scheduledAt, to: group.stopNames?.[1]?.slice(0, 80) || null,
         runs: group.runs.slice(0, 7).reverse().map(([, missed]) => missed) })).sort((a, b) => b.runs.filter(Boolean).length - a.runs.filter(Boolean).length || a.scheduledAt - b.scheduledAt)
         .slice(0, STATS_OFTEN_MAX);
     });
