@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addToCell, alreadyCounted, arrivalEvents, bucketIndex, confidenceQueryString, dayTypeOf, deriveArrivals, parseConfidenceQuery, poolCells, summarize, BUCKET_COUNT, MIN_CONFIDENCE_SAMPLES,
+import { addToCell, alreadyCounted, arrivalEvents, bucketIndex, confidenceKeyFor, confidenceQueryString, dayTypeOf, deriveArrivals, parseConfidenceAnswer, parseConfidenceQuery, poolCells, summarize, BUCKET_COUNT, MIN_CONFIDENCE_SAMPLES,
   type ArrivalEvent, type ConfidenceCell, type ConfidenceKey } from '../../src/domain/arrivalConfidence';
 import { MIN_HISTORY } from '../../src/domain/etaBacktest';
 import type { VehicleObservation } from '../../src/domain/lock';
@@ -16,6 +16,24 @@ const event = (serviceDate: string, delaySeconds: number, arrivedAt = at(service
   ({ key, serviceDate, arrivedAt, delaySeconds });
 const fill = (events: ArrivalEvent[]) => events.reduce<ConfidenceCell | undefined>((cell, e) => addToCell(cell, e), undefined)!;
 const WEEKDAYS = ['20261102', '20261103', '20261104', '20261105', '20261106', '20261109', '20261110'];
+const trip = ds.trips.find(t => t.id === 'T1')!;
+const pattern = ds.patterns.find(p => p.id === trip.patternId)!;
+const route = ds.routes.find(r => r.id === pattern.routeId)!;
+const serviceDate = '20261104';
+const scheduledAt = at(serviceDate, '07:00:00');
+const departure = { tripId: trip.id, serviceDate, route, pattern, stopIndex: 0 };
+const observation = { tripInstanceId: 'T1@20261104', observedAt: scheduledAt, stopId: '1', stopIndex: 0 };
+const withTripTimes = (times: number[]) => ({ ...ds, trips: ds.trips.map(t => t === trip ? { ...t, times } : t) });
+const gpsFixture = () => {
+  const copy = structuredClone(ds);
+  copy.trips.find(t => t.id === trip.id)!.estimated = [];
+  for (const stop of copy.stops) {
+    stop.lat = 40;
+    stop.lon = -74 + Number(stop.id) / 100;
+  }
+  return copy;
+};
+const gpsFix = (time: number, lon: number) => ({ ...moving(observation.tripInstanceId, time), lat: 40, lon });
 
 describe('GPS stop passes across schedules (Codex review on #383)', () => {
   it('carries both sides of a GPS bracket and leaves both absent without an earlier fix', () => {
@@ -281,5 +299,346 @@ describe('arrival confidence query and privacy', () => {
     };
     walk(answer);
     walk(pooled);
+  });
+});
+
+describe('countable arrival boundaries', () => {
+  it('counts the one-hour-early and three-hours-late limits and skips one second beyond either limit', () => {
+    const result = arrivalEvents(ds, [-3601, -3600, 10_800, 10_801].map(delay =>
+      ({ ...observation, observedAt: scheduledAt + delay * 1000 })));
+    expect(result.events.map(e => e.delaySeconds)).toEqual([-3600, 10_800]);
+    expect(result.skipped).toEqual({ 'implausible-delay': 2 });
+  });
+
+  it('keeps on-time arrivals at the date storage limits and excludes dates outside them', () => {
+    const copy = structuredClone(ds);
+    copy.calendars[trip.serviceId] = {
+      days: [true, true, true, true, true, true, true], start: '20250101', end: '21361231', added: [], removed: [],
+    };
+    const result = arrivalEvents(copy, [
+      ['20251231', '2025-12-31T07:00:00-05:00'],
+      ['20260101', '2026-01-01T07:00:00-05:00'],
+      ['21350708', '2135-07-08T07:00:00-04:00'],
+      ['21350709', '2135-07-09T07:00:00-04:00'],
+    ].map(([date, timestamp]) => ({
+      ...observation, tripInstanceId: `T1@${date}`, observedAt: Date.parse(timestamp!),
+    })));
+    expect(result.events.map(({ serviceDate, delaySeconds }) => [serviceDate, delaySeconds]))
+      .toEqual([['20260101', 0], ['21350708', 0]]);
+    expect(result.skipped).toEqual({ 'implausible-delay': 2 });
+  });
+
+  it('distinguishes broken trip references from missing calendars and invalid service dates', () => {
+    const copy = structuredClone(ds);
+    copy.trips.push({ ...trip, id: 'A' }, { ...trip, id: 'NO_PATTERN', patternId: 'missing' },
+      { ...trip, id: 'NO_ROUTE', patternId: 'orphan' }, { ...trip, id: 'NO_CAL', serviceId: 'missing' });
+    copy.patterns.push({ ...pattern, id: 'orphan', routeId: 'missing' });
+    const result = arrivalEvents(copy, [
+      'A@20261104', 'T1', 'T1X', '@20261104', 'NO_PATTERN@20261104', 'NO_ROUTE@20261104', 'NO_CAL@20261104', 'T1@20261131',
+    ].map(tripInstanceId => ({ ...observation, tripInstanceId })));
+    expect(result.events).toEqual([{ ...event(serviceDate, 0), key }]);
+    expect(result.skipped).toEqual({ 'unknown-trip': 5, 'inactive-date': 2 });
+  });
+
+  it.each([
+    { times: [], reason: 'missing time' },
+    { times: [NaN], reason: 'nonfinite time' },
+    { times: [25_200.5], reason: 'fractional seconds' },
+    { times: [-1], reason: 'before service midnight' },
+    { times: [172_800], reason: '48:00' },
+  ])('omits the arrival and the rider query for $reason', ({ times }) => {
+    const copy = withTripTimes(times);
+    expect(arrivalEvents(copy, [observation])).toEqual({ events: [], skipped: { 'estimated-time': 1 } });
+    expect(confidenceKeyFor(copy, departure)).toBeUndefined();
+  });
+
+  it('accepts midnight and 47:59:59 as times on the original service day', () => {
+    for (const { seconds, minute, timestamp } of [
+      { seconds: 0, minute: 0, timestamp: '2026-11-04T00:00:00-05:00' },
+      { seconds: 172_799, minute: 2879, timestamp: '2026-11-05T23:59:59-05:00' },
+    ]) {
+      const copy = withTripTimes([seconds]);
+      const expectedKey = { ...key, schedMinute: minute };
+      const observedAt = Date.parse(timestamp);
+      expect(arrivalEvents(copy, [{ ...observation, observedAt }])).toEqual({
+        events: [{ ...event(serviceDate, 0, observedAt), key: expectedKey }], skipped: {},
+      });
+      expect(confidenceKeyFor(copy, departure)).toEqual(expectedKey);
+    }
+  });
+
+  it('omits history for an unknown trip, calendar or stop', () => {
+    const missingCalendar = { ...ds, calendars: {} };
+    const missingStop = { ...departure, pattern: { ...pattern, stopIds: [] } };
+    expect(confidenceKeyFor(ds, { ...departure, tripId: 'missing' })).toBeUndefined();
+    expect(confidenceKeyFor(missingCalendar, departure)).toBeUndefined();
+    expect(confidenceKeyFor(ds, missingStop)).toBeUndefined();
+  });
+
+  it('keeps the arrival evidence and bracket only when they are known', () => {
+    const priorOnly = { ...observation, notBefore: scheduledAt - 20_000 };
+    const laterOnly = { ...observation, notAfter: scheduledAt + 10_000 };
+    const both = { ...priorOnly, how: 'between-fixes' as const, notAfter: scheduledAt + 10_000 };
+    const { events } = arrivalEvents(ds, [observation, priorOnly, laterOnly, both]);
+    expect(events).toHaveLength(4);
+    expect(events[0]).not.toHaveProperty('how');
+    expect(events[0]).not.toHaveProperty('windowSeconds');
+    expect(events[1]).toHaveProperty('windowSeconds', 20);
+    expect(events[2]).not.toHaveProperty('windowSeconds');
+    for (const oneSided of events.slice(0, 3)) expect(oneSided).not.toHaveProperty('bracketMs');
+    expect(events[3]).toMatchObject({ how: 'between-fixes', bracketMs: 30_000, windowSeconds: 20, lateSeconds: 10 });
+  });
+});
+
+describe('service-day boundaries', () => {
+  it('uses the trip calendar on exceptions and the actual date when there is no majority', () => {
+    const calendar = (days: ServiceCalendar['days'], added: string[] = []): ServiceCalendar =>
+      ({ days, start: '20260101', end: '20261231', added, removed: [] });
+    const noWeeklyService: ServiceCalendar['days'] = [false, false, false, false, false, false, false];
+    const cases: { cal: ServiceCalendar; date: string; expected: ConfidenceKey['dayType'] }[] = [
+      { cal: calendar([true, true, true, true, true, false, false], ['20261107']), date: '20261107', expected: 'weekday' },
+      { cal: calendar([false, false, false, false, false, true, false], ['20261108']), date: '20261108', expected: 'saturday' },
+      { cal: calendar([false, false, false, false, false, false, true], ['20261107']), date: '20261107', expected: 'sunday' },
+      { cal: calendar(noWeeklyService, ['20261126', '20261107', '20261114']), date: '20261126', expected: 'saturday' },
+      { cal: calendar(noWeeklyService, ['20261107', '20261108']), date: '20261107', expected: 'saturday' },
+      { cal: calendar(noWeeklyService, ['20261107', '20261108']), date: '20261108', expected: 'sunday' },
+      { cal: calendar(noWeeklyService), date: '20261106', expected: 'weekday' },
+    ];
+    for (const { cal, date, expected } of cases) expect(dayTypeOf(cal, date), date).toBe(expected);
+  });
+});
+
+describe('continuity through independent batches', () => {
+  it('suppresses a repeated stop after an empty batch and a batch for another trip', () => {
+    const id = observation.tripInstanceId;
+    const first = deriveArrivals(ds, [stopped(id, scheduledAt, 0, '1')]);
+    expect(first.events).toHaveLength(1);
+    const empty = deriveArrivals(ds, [], first.continuity);
+    const middle = deriveArrivals(ds, [stopped('T2@20261104', scheduledAt + 30_000, 0, '1')], empty.continuity);
+    const repeated = deriveArrivals(ds, [stopped(id, scheduledAt + 60_000, 0, '1')], middle.continuity);
+    expect(repeated.events).toEqual([]);
+    expect(repeated.skipped).toEqual({});
+  });
+
+  it('keeps the newer stop when an older stop call arrives out of order', () => {
+    const id = observation.tripInstanceId;
+    const later = at(serviceDate, '07:40:00');
+    const first = deriveArrivals(ds, [stopped(id, later, 2, '3')]);
+    const outOfOrder = deriveArrivals(ds, [stopped(id, later - 60_000, 0, '1')], first.continuity);
+    expect(deriveArrivals(ds, [stopped(id, later + 60_000, 2, '3')], outOfOrder.continuity).events).toEqual([]);
+  });
+
+  it('uses a corrected stop call at the same report time when the next batch arrives', () => {
+    const id = observation.tripInstanceId;
+    const reportedAt = at(serviceDate, '07:40:00');
+    const first = deriveArrivals(ds, [stopped(id, reportedAt, 0, '1')]);
+    const corrected = deriveArrivals(ds, [stopped(id, reportedAt, 2, '3')], first.continuity);
+    expect(corrected.events.map(e => [e.key.stopId, e.delaySeconds])).toEqual([['3', 0]]);
+    expect(deriveArrivals(ds, [stopped(id, reportedAt + 60_000, 2, '3')], corrected.continuity).events).toEqual([]);
+  });
+
+  it('expires old stop evidence before a substantially later observation', () => {
+    const id = observation.tripInstanceId;
+    const first = deriveArrivals(ds, [stopped(id, scheduledAt, 0, '1')]);
+    const unrelated = deriveArrivals(ds, [moving('T2@20261104', scheduledAt + 31 * 60_000)], first.continuity);
+    const arrival = deriveArrivals(ds, [stopped(id, at(serviceDate, '07:40:00'), 2, '3')], unrelated.continuity);
+    expect(arrival.events.map(e => [e.key.stopId, e.delaySeconds, e.windowSeconds])).toEqual([['3', 0, undefined]]);
+  });
+
+  it('can still bracket an arrival after an intervening batch without a GPS fix for that trip', () => {
+    const copy = gpsFixture();
+    const earlier = at(serviceDate, '07:10:00');
+    const first = deriveArrivals(copy, [gpsFix(earlier, -73.982)]);
+    const empty = deriveArrivals(copy, [], first.continuity, first.gps);
+    const last = deriveArrivals(copy, [gpsFix(earlier + 91_000, -73.976)], empty.continuity, empty.gps);
+    expect(last.events).toHaveLength(1);
+    expect(last.events[0]).toMatchObject({ key: { stopId: '2' }, how: 'between-fixes', arrivedAt: earlier + 30_333, bracketMs: 91_000 });
+  });
+
+  it('still estimates a stop pass when an invalid timestamp is mixed with out-of-order fixes', () => {
+    const earlier = at(serviceDate, '07:10:00');
+    const samples = [gpsFix(earlier + 91_000, -73.976), gpsFix(NaN, -73.98), gpsFix(earlier, -73.982)];
+    const { events, skipped } = deriveArrivals(gpsFixture(), samples);
+    expect(skipped).toEqual({});
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ key: { stopId: '2' }, how: 'between-fixes', arrivedAt: earlier + 30_333, bracketMs: 91_000 });
+  });
+
+  it('ignores GPS fixes for trips with missing schedule links or an outside-corridor route', () => {
+    const copy = structuredClone(ds);
+    copy.routes.push({ ...route, id: 'outside', shortName: '999' });
+    copy.patterns.push({ ...pattern, id: 'orphan', routeId: 'missing' }, { ...pattern, id: 'outside', routeId: 'outside' });
+    copy.trips.push({ ...trip, id: 'NO_PATTERN', patternId: 'missing' }, { ...trip, id: 'NO_ROUTE', patternId: 'orphan' },
+      { ...trip, id: 'OUTSIDE', patternId: 'outside' });
+    const atStop = copy.stops.find(s => s.id === '3')!;
+    const samples = ['NO_PATTERN', 'NO_ROUTE', 'OUTSIDE'].map(id => ({
+      ...moving(`${id}@20261104`, at(serviceDate, '07:40:00')), lat: atStop.lat!, lon: atStop.lon!,
+    }));
+    expect(deriveArrivals(copy, samples)).toEqual({ events: [], skipped: {}, continuity: {}, gps: {} });
+  });
+});
+
+describe('distinct days behind a ready answer', () => {
+  it('counts overlapping dates once across bitmap boundaries and keeps the two delays in the histogram', () => {
+    const first = fill(['20260101', '20260104', '20260105'].map(date => event(date, -1)));
+    const later = fill(['20260105', '20260108', '20260109'].map(date => event(date, 60)));
+    const row = { '420|1': first, '435|1': later, '435|11': fill([event('20260112', 300)]) };
+    expect(alreadyCounted(undefined, '20260101')).toBe(false);
+    expect(alreadyCounted(first, '20260102')).toBe(false);
+    expect(alreadyCounted(first, '20260109')).toBe(false);
+    const summary = summarize(first, key, 'synthetic', row);
+    expect(summary).toMatchObject({
+      state: 'ready', scope: 'hour', hour: 7, days: 5, samples: 6, minimumSamples: 5,
+      firstServiceDate: '2026-01-01', lastServiceDate: '2026-01-09',
+      uncertainty: { boundedSamples: 0, meanWindowSeconds: null },
+    });
+    if (summary.state !== 'ready') throw new Error('Expected ready confidence');
+    expect(summary.oneMinute.filter(bucket => bucket.count > 0)).toEqual([
+      { fromMinute: -1, toMinute: 0, count: 3 },
+      { fromMinute: 1, toMinute: 2, count: 3 },
+    ]);
+    const tooFewDays = { ...row, '435|1': fill(['20260104', '20260105', '20260108'].map(date => event(date, 60))) };
+    expect(summarize(first, key, 'synthetic', tooFewDays)).toMatchObject({ state: 'insufficient', samples: 3, minimumSamples: 5 });
+  });
+});
+
+describe('strict confidence query for the scheduled trip', () => {
+  it('round-trips Saturday and inbound overnight service and refuses near-miss times, directions and duplicate keys', () => {
+    const copy = { ...ds, patterns: [...ds.patterns, { ...pattern, id: 'return', directionId: 1 as const, stopIds: ['Stop:1'] }] };
+    const inbound = { route: '165', direction: 1, stopId: 'Stop:1', schedMinute: 2879, dayType: 'saturday' } as const;
+    const encoded = 'route=165&stop=Stop%3A1&dir=1&sched=47%3A59&day=saturday';
+    const parse = (s: string) => parseConfidenceQuery(new URLSearchParams(s), copy);
+    expect(confidenceQueryString(inbound)).toBe(encoded);
+    expect(parse(encoded)).toEqual(inbound);
+    const base = 'route=165&stop=1&dir=0&sched=07:00&day=weekday';
+    for (const invalid of [
+      base.replace('07:00', 'x07:00'), base.replace('07:00', '07:00x'), base.replace('dir=0', 'dir=00'),
+      base.replace('day=weekday', 'stop=1'), base.replace('day=weekday', 'unused=value'),
+    ]) expect(parse(invalid), invalid).toBeUndefined();
+  });
+
+  it('rejects malformed stop IDs even when they appear in the schedule', () => {
+    const invalid = ['?A', 'A?', 'A'.repeat(65)];
+    const maxLength = 'B'.repeat(64);
+    const copy = { ...ds, patterns: [...ds.patterns, { ...pattern, id: 'validation', stopIds: [...invalid, maxLength] }] };
+    const parse = (stop: string) => parseConfidenceQuery(new URLSearchParams({ route: '165', stop, dir: '0', sched: '07:00', day: 'weekday' }), copy);
+    for (const stop of invalid) expect(parse(stop), stop).toBeUndefined();
+    expect(parse(maxLength)).toEqual({ ...key, stopId: maxLength });
+  });
+
+  it('refuses an otherwise valid scheduled stop on a route outside the corridor', () => {
+    const copy = { ...ds, routes: [{ ...route, shortName: '999' }], patterns: [pattern] };
+    const params = new URLSearchParams('route=999&stop=1&dir=0&sched=07:00&day=weekday');
+    expect(parseConfidenceQuery(params, copy)).toBeUndefined();
+  });
+});
+
+describe('saved confidence answers', () => {
+  const readyFixture = () => {
+    const cell = fill([-60, 0, -3600, 300, 10_800].map((delay, i) => event(WEEKDAYS[i]!, delay)));
+    const ready = summarize(cell, key, 'synthetic');
+    if (ready.state !== 'ready' || ready.scope !== 'trip') throw new Error('Expected exact confidence with five service days');
+    return ready;
+  };
+  const check = (ready: ReturnType<typeof readyFixture>, patch: Record<string, unknown>) =>
+    expect(parseConfidenceAnswer({ ...ready, ...patch }, key), Object.keys(patch).join(', ')).toBeUndefined();
+
+  it('accepts five measured days with overflow counts and old and current measurement labels', () => {
+    const ready = readyFixture();
+    expect(ready.samples).toBe(5);
+    expect(ready.fiveMinute.map(b => b.count)).toEqual([1, 0, 1, 1, 1, 0, 0, 1]);
+    expect(ready.earliest).toEqual({
+      minutes: -60, delaySeconds: -3600, serviceDate: '2026-11-04', arrivedAt: at('20261104', '06:00:00'),
+    });
+    expect(parseConfidenceAnswer(JSON.parse(JSON.stringify(ready)), key)).toEqual(ready);
+    const old = { ...ready, measurement: 'first-official-stopped-at-sample' };
+    expect(parseConfidenceAnswer(old, key)).toEqual(old);
+    const maxWindow = { ...ready, source: 's'.repeat(120), uncertainty: { boundedSamples: 5, meanWindowSeconds: 86_400 } };
+    expect(parseConfidenceAnswer(maxWindow, key)).toEqual(maxWindow);
+  });
+
+  it('keeps insufficient history unavailable and refuses invalid version, state, source and sample counts', () => {
+    const insufficient = summarize(undefined, key, 'synthetic');
+    expect(parseConfidenceAnswer({ ...insufficient, samples: 4 }, key)).toEqual({ ...insufficient, samples: 4 });
+    for (const samples of [-1, 1.5, 5, '4']) expect(parseConfidenceAnswer({ ...insufficient, samples }, key)).toBeUndefined();
+    expect(parseConfidenceAnswer(undefined, key)).toBeUndefined();
+    expect(parseConfidenceAnswer(null, key)).toBeUndefined();
+    const ready = readyFixture();
+    const removeOne = (buckets: typeof ready.oneMinute, minute: number) =>
+      buckets.map(b => b.fromMinute === minute ? { ...b, count: b.count - 1 } : b);
+    for (const patch of [
+      { v: 2 }, { state: 'unknown' }, { minimumSamples: 4 }, { measurement: 'unverified' },
+      { samples: 4, oneMinute: removeOne(ready.oneMinute, 5), fiveMinute: removeOne(ready.fiveMinute, 5) },
+      { source: 42 }, { source: 's'.repeat(121) },
+    ]) check(ready, patch);
+  });
+
+  it('refuses an answer from a different route, stop, direction, scheduled time or weekday type', () => {
+    const ready = readyFixture();
+    check(ready, { query: undefined });
+    for (const different of [{ route: '165T' }, { stopId: '3' }, { direction: 1 }, { scheduled: '07:01' }, { dayType: 'saturday' }])
+      check(ready, { query: { ...ready.query, ...different } });
+  });
+
+  it('refuses invalid service dates and missing or out-of-range arrival records', () => {
+    const ready = readyFixture();
+    for (const badDate of ['2026-02-30', '-2026-11-02', '2026-11-02-', '20261102', 20261102, { toString: '2026-11-02' }])
+      check(ready, { firstServiceDate: badDate });
+    check(ready, { firstServiceDate: '2026-11-07' });
+    check(ready, { lastServiceDate: '2026-13-02' });
+    for (const worst of [null, { ...ready.worst, minutes: 181, delaySeconds: 10_860 },
+      { ...ready.worst, minutes: 180, delaySeconds: 10_801 }, { ...ready.worst, minutes: 0.5 },
+      { ...ready.worst, serviceDate: '2026-11-31' }, { ...ready.worst, arrivedAt: -1 }]) check(ready, { worst });
+  });
+
+  it('refuses callable values that copy a valid answer or arrival record', () => {
+    const ready = readyFixture();
+    expect(parseConfidenceAnswer(Object.assign(() => {}, ready), key)).toBeUndefined();
+    check(ready, { worst: Object.assign(() => {}, ready.worst) });
+  });
+
+  it('refuses wrong bucket edges, missing buckets, invalid counts and disagreements between chart views', () => {
+    const ready = readyFixture();
+    check(ready, { oneMinute: null });
+    check(ready, { fiveMinute: [] });
+    check(ready, { fiveMinute: ready.fiveMinute.slice(0, -1) });
+    check(ready, { fiveMinute: ready.fiveMinute.map((b, i) => i === 0 ? { ...b, toMinute: -11 } : b) });
+    check(ready, { oneMinute: ready.oneMinute.map((b, i) => i === 1 ? { ...b, fromMinute: -11 } : b) });
+    check(ready, { oneMinute: ready.oneMinute.map((b, i) => i === 1 ? null : b) });
+    check(ready, { oneMinute: ready.oneMinute.map((b, i) => i === 1 ? { ...b, count: -1 } : i === 2 ? { ...b, count: 1 } : b) });
+    check(ready, { oneMinute: ready.oneMinute.map((b, i) => i === 1 || i === 2 ? { ...b, count: 0.5 } : i === 0 ? { ...b, count: 0 } : b) });
+    check(ready, { fiveMinute: ready.fiveMinute.map((b, i) => i === 0 ? { ...b, count: 0 } : i === 7 ? { ...b, count: 2 } : b) });
+  });
+
+  it('refuses missing and out-of-range arrival windows', () => {
+    const ready = readyFixture();
+    for (const uncertainty of [null, { boundedSamples: 6, meanWindowSeconds: 20 },
+      { boundedSamples: 1, meanWindowSeconds: 86_401 }, { boundedSamples: 1, meanWindowSeconds: -1 }]) check(ready, { uncertainty });
+  });
+
+  it('refuses a mean arrival window without bounded arrivals, and bounded arrivals without a mean (Codex mutation tests)', () => {
+    const ready = readyFixture();
+    check(ready, { uncertainty: { boundedSamples: 0, meanWindowSeconds: 20 } });
+    check(ready, { uncertainty: { boundedSamples: 2, meanWindowSeconds: null } });
+    const none = { ...ready, uncertainty: { boundedSamples: 0, meanWindowSeconds: null } };
+    expect(parseConfidenceAnswer(none, key)).toEqual(none);
+  });
+
+  it('refuses a date range shorter than the days it claims to count (Codex mutation tests)', () => {
+    const ready = readyFixture();
+    expect([ready.firstServiceDate, ready.lastServiceDate]).toEqual(['2026-11-02', '2026-11-06']);
+    check(ready, { lastServiceDate: '2026-11-02' });
+    check(ready, { firstServiceDate: '2026-11-03' });
+    const wider = { ...ready, lastServiceDate: '2026-11-09' };
+    expect(parseConfidenceAnswer(wider, key)).toEqual(wider);
+  });
+
+  it('measures an hour-wide answer by its days, not its arrivals (Neon on #534)', () => {
+    const pooled = summarize(undefined, key, 'synthetic', {
+      '421|1': fill(WEEKDAYS.slice(0, 4).map((d) => event(d, 0))), '422|1': fill(WEEKDAYS.slice(3, 5).map((d) => event(d, 60))) });
+    expect(pooled).toMatchObject({ state: 'ready', scope: 'hour', days: 5, samples: 6,
+      firstServiceDate: '2026-11-02', lastServiceDate: '2026-11-06' });
+    expect(parseConfidenceAnswer(pooled, key)).toEqual(pooled);
+    expect(parseConfidenceAnswer({ ...pooled, lastServiceDate: '2026-11-05' }, key)).toBeUndefined();
   });
 });

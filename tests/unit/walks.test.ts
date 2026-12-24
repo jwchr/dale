@@ -122,3 +122,44 @@ it('falls back for every stop when home moved since it was measured', () => {
   expect(result.nearHome.every(o => o.walkM === undefined)).toBe(true);
   expect(result.limitations).toContain('walk_straight_line_only');
 });
+
+it.each([
+  { name: 'whitespace-only source', patch: { source: '  ' } },
+  { name: 'non-numeric distance limit', patch: { maxM: '800' } },
+  { name: 'fractional distance limit', patch: { maxM: 800.5 } },
+  { name: 'zero distance limit even with no walks', patch: { maxM: 0, walks: { A: [] } } },
+  { name: 'null walks object', patch: { walks: null } },
+  { name: 'blank origin', patch: { walks: { '': [] }, at: { '': [0, 0] } } },
+  { name: 'blank destination', patch: { walks: { A: [' ', 100] } } },
+  { name: 'empty non-array row', patch: { walks: { A: '' } } },
+  { name: 'extra measured stop', patch: { at: { A: [0, 0], B: [0, 0] } } },
+  { name: 'too many coordinates', patch: { at: { A: [0, 0, 1] } } },
+  { name: 'array-like coordinates', patch: { at: { A: { 0: 0, 1: 0, length: 2 } } } },
+  { name: 'string longitude', patch: { at: { A: [0, '0'] } } },
+  { name: 'longitude past the date line', patch: { at: { A: [0, -180.01] } } },
+])('refuses a walking table with $name', ({ patch }) => {
+  expect(() => parseWalks({ ...metadata, at: { A: [0, 0] }, walks: { A: ['B', 100] }, ...patch }))
+    .toThrow('Invalid walking distances');
+});
+
+it('refuses an incomplete walking pair even if the row inherits a numeric distance', () => {
+  const pairs = ['B'];
+  Object.setPrototypeOf(pairs, Object.create(Array.prototype, { 1: { value: 100 } }));
+  expect(() => parseWalks({ ...metadata, at: { A: [0, 0] }, walks: { A: pairs } })).toThrow('Invalid walking distances');
+});
+
+it('keeps measured walks at the latitude and longitude limits', () => {
+  const parsed = table({ A: ['B', 800], B: [] }, { A: [90, 180], B: [-90, -180] });
+  expect(walkCovers(parsed, { id: 'A', lat: 90, lon: 180 })).toBe(true);
+  expect(walkCovers(parsed, { id: 'B', lat: -90, lon: -180 })).toBe(true);
+  expect(walkM(parsed, 'A', 'B')).toBe(800);
+  expect(walkM(parsed, 'B', 'A')).toBeUndefined();
+});
+
+it('keeps a measured stop exactly 25 metres away and drops a farther stop', () => {
+  const parsed = table({ A: ['B', 100] }, { A: [0, 0] });
+  // At the equator even a small longitude step lies along a great circle (mean Earth radius 6,371 km).
+  const longitudeAt25Metres = 0.00022483040147968264;
+  expect(walkCovers(parsed, { id: 'A', lat: 0, lon: longitudeAt25Metres })).toBe(true);
+  expect(walkCovers(parsed, { id: 'A', lat: 0, lon: 0.000225 })).toBe(false);
+});
