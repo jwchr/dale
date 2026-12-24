@@ -4,9 +4,9 @@ import { byId } from './datasetIndex';
 // across from it), ranked by arrival. Coverage is stated, never implied: routes outside Dale's data
 // are unknown, not absent. With the wider official schedule (src/domain/rescueSchedule.ts) the search
 // also covers routes that share a stop with the corridor; when it is missing, the reason is returned
-// so the screen says what was not searched. There is no walking data: a bus that stops near home is
-// listed separately with the straight-line distance, which is never presented as a verified walk. A trip
-// with one change of bus is offered only at the same stop (no walk between stops), with time to make it.
+// so the screen says what was not searched. Buses that stop near home are listed separately using
+// mapped walking distances where available. A trip with one change of bus is offered only at
+// the same stop (no walk between stops), with time to make it.
 import { distanceM, hasCoordinates, twinOf } from './direction';
 import { isNjtHoliday } from './holidays';
 import { isNyTerminal, samePlace } from './place';
@@ -14,6 +14,7 @@ import { cacheDepartureLists, departuresOn, tripStopTimes, tripTimeAt } from './
 import { addDays, localYmd, parseYmd, zonedWallTime } from './time';
 import { withRescueSchedule, type RescueSchedule } from './rescueSchedule';
 import type { Dataset, Departure, Pattern, Stop } from './types';
+import { walkCovers, walkM, type WalkTable } from './walks';
 
 export interface RescueOption {
   dep: Departure;
@@ -35,10 +36,17 @@ export interface RescueOption {
   wider?: boolean;
 }
 
-/** A bus that stops near home but not at it. The distance is a straight line between stops, not a verified walk. */
-export interface RescueNearHome extends RescueOption {
+/** Distances are from the bus's drop-off stop to the rider's home stop. */
+interface NearHomeDistance {
   straightLineM: number;
+  walkM?: number;
+  /** One or both stops were missing from the walking coverage. */
+  straightLineFallback?: true;
 }
+
+export interface RescueNearHome extends RescueOption, NearHomeDistance {}
+
+const nearDistanceM = (distance: NearHomeDistance) => distance.walkM ?? distance.straightLineM;
 
 /** A way home with one change of bus at the same stop. Scheduled times only. */
 export interface RescueTransfer {
@@ -74,7 +82,7 @@ export interface RescueResult {
   limitations: RescueLimitation[];
 }
 
-/** Stops this close to home in a straight line are offered as "near home". Not a walking distance. */
+/** Maximum distance from a drop-off to the home stop, in metres. */
 export const NEAR_HOME_M = 800;
 const NEAR_HOME_LIMIT = 4;
 const byNumber = (a: string, b: string) => a.localeCompare(b, 'en', { numeric: true });
@@ -96,7 +104,7 @@ const LAST_FOLLOWER_DAYS = 7;
  * arrival first. `usualRouteId` marks same-line options, and the line's last listed trip home today is
  * kept even when later than the horizon or the limit, so a "last chance" is never hidden.
  */
-export function rescueOptions(corridor: Dataset, fromStopId: string, homeStopId: string, now: number, usualRouteId?: string, limit = 6, horizonMs = RESCUE_HORIZON_MS, wider?: RescueWider): RescueResult {
+export function rescueOptions(corridor: Dataset, fromStopId: string, homeStopId: string, now: number, usualRouteId?: string, limit = 6, horizonMs = RESCUE_HORIZON_MS, wider?: RescueWider, walks?: WalkTable): RescueResult {
   const { ds, widerRouteIds } = withRescueSchedule(corridor, wider?.state === 'ready' ? wider.schedule : undefined);
   if (ds !== corridor) cacheDepartureLists(ds);
   const tz = ds.meta.timezone;
@@ -105,7 +113,10 @@ export function rescueOptions(corridor: Dataset, fromStopId: string, homeStopId:
   const home = stop(homeStopId);
   const walkable = hasCoordinates(home);
   const limitations: RescueLimitation[] = ['schedule_only', 'routes_in_data_only'];
-  limitations.push(...(walkable ? ['transfers_same_stop_only', 'walk_straight_line_only'] as const : ['no_walking_or_transfers'] as const));
+  limitations.push(walkable ? 'transfers_same_stop_only' : 'no_walking_or_transfers');
+  // A stop that moved since the walks were measured falls back to the labeled straight line.
+  const homeCovered = !!walks && walkCovers(walks, home);
+  if (walkable && !homeCovered) limitations.push('walk_straight_line_only');
   if (ds.meta.transcribed) limitations.push('printed_timepoints_only');
   if (ds.meta.demo) limitations.push('demo_schedule');
   if (wider?.state === 'loading') limitations.push('wider_routes_loading');
@@ -118,13 +129,22 @@ export function rescueOptions(corridor: Dataset, fromStopId: string, homeStopId:
 
   const boards = [from, twinOf(ds, from)].filter((s): s is NonNullable<typeof s> => !!s);
   const homes = [home, twinOf(ds, home)].filter((s): s is NonNullable<typeof s> => !!s);
-  // Stops within a straight line of home. Distances are between stop coordinates only.
-  const nearStops = new Map<string, number>();
+  const nearStops = new Map<string, NearHomeDistance>();
   if (walkable) {
     for (const s of ds.stops) {
       if (homes.some((h) => samePlace(ds, h.id, s.id)) || !hasCoordinates(s)) continue;
-      const m = Math.round(distanceM(home, s));
-      if (m <= NEAR_HOME_M) nearStops.set(s.id, m);
+      const straightLineM = Math.round(distanceM(home, s));
+      const covered = homeCovered && walkCovers(walks!, s);
+      const mappedM = covered ? walkM(walks!, s.id, home.id) : undefined;
+      if (mappedM !== undefined) {
+        if (mappedM <= NEAR_HOME_M) nearStops.set(s.id, { straightLineM, walkM: mappedM });
+        continue;
+      }
+      // Both stops are covered and unmoved. The bounded table omits walks outside its range.
+      if (covered) continue;
+      if (straightLineM <= NEAR_HOME_M) {
+        nearStops.set(s.id, { straightLineM, ...(walks ? { straightLineFallback: true } : {}) });
+      }
     }
   }
   const today = localYmd(now, tz);
@@ -142,18 +162,19 @@ export function rescueOptions(corridor: Dataset, fromStopId: string, homeStopId:
         const alightIndex = homeDropIndex(ds, dep.pattern, homes, dep.stopIndex + 1);
         if (alightIndex < 0) {
           if (!nearStops.size || dep.departs < now - 60_000 || dep.departs > until) continue;
-          // No stop at home: the stop nearest home (straight line) that lets riders off, if any.
+          // Find the closest drop-off that the bus allows.
           let best = -1;
           ids.forEach((id, i) => {
-            const m = nearStops.get(id);
-            if (m !== undefined && i > dep.stopIndex && !dep.pattern.noDropOff?.includes(i) && (best < 0 || m < nearStops.get(ids[best]!)!)) best = i;
+            const distance = nearStops.get(id);
+            if (distance && i > dep.stopIndex && !dep.pattern.noDropOff?.includes(i)
+                && (best < 0 || nearDistanceM(distance) < nearDistanceM(nearStops.get(ids[best]!)!))) best = i;
           });
           const at = best < 0 ? undefined : tripStopTimes(ds, dep)[best];
           if (!at) continue;
           const option: RescueNearHome = {
             dep, boardStopId: board.id, acrossFromBoard: board.id !== from.id, alightStopId: ids[best]!, acrossFromHome: false,
             arrives: at.at, arrivesEstimated: at.estimated, sameLine: dep.route.id === usualRouteId, lastOnLine: false,
-            straightLineM: nearStops.get(ids[best]!)!, ...(widerRouteIds.has(dep.route.id) ? { wider: true } : {}),
+            ...nearStops.get(ids[best]!)!, ...(widerRouteIds.has(dep.route.id) ? { wider: true } : {}),
           };
           const prev = near.get(dep.tripInstanceId);
           if (!prev || (prev.acrossFromBoard && !option.acrossFromBoard)) near.set(dep.tripInstanceId, option);
@@ -224,7 +245,7 @@ export function rescueOptions(corridor: Dataset, fromStopId: string, homeStopId:
       : [...options, last];
   }
   const nearHome = [...near.values()].filter((o) => !found.has(o.dep.tripInstanceId))
-    .sort((a, b) => a.arrives - b.arrives || a.straightLineM - b.straightLineM).slice(0, NEAR_HOME_LIMIT);
+    .sort((a, b) => a.arrives - b.arrives || nearDistanceM(a) - nearDistanceM(b)).slice(0, NEAR_HOME_LIMIT);
   // One change of bus, only where stop locations are known (the official schedule), and only when it
   // gets home before every direct bus found.
   const firstDirect = Math.min(...[...found.values()].map((o) => o.arrives));

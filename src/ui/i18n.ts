@@ -220,7 +220,7 @@ const en = {
   version: (v: string, commit: string, when: string) => `Dale ${v} (${commit}) · app updated ${when}`,
   about: 'About this version',
   versionLabel: 'Version and when this app was updated:',
-  licenses: 'Open-source software and map data licenses',
+  licenses: 'Open-source software and map data licenses · Walking distances © OpenStreetMap contributors (ODbL 1.0)',
   // NJ Transit developer data terms: say the data was obtained from NJ Transit and is redistributed
   // from Dale's own server, and that it may not be real time. Shown with every dataset that is not the demo.
   dataObtained: "Schedule data obtained from NJ Transit and redistributed from Dale's own server, not an NJ Transit server.",
@@ -362,7 +362,7 @@ const en = {
     explain: 'Uses your location on this device to list nearby stops. Dale does not save it or send it anywhere.',
     asking: 'Asking your device for your location…',
     fallback: 'Trying an approximate location…',
-    results: (accuracy: number) => `Nearest stops. Your device says your location is good to about ${accuracy} m. Distances are straight lines, not walking routes.`,
+    results: (accuracy: number) => `Nearest stops, closest first. Your device says your location is good to about ${accuracy} m.`,
     rough: 'Your location is rough, so the first stop listed may not be the closest. Check the stop name and side of the street.',
     none: (radius: number) => `No stops within ${radius} m. Search by name instead.`,
     noneThisWay: (radius: number) => `No stops within ${radius} m go this way. Try the other direction.`,
@@ -373,7 +373,6 @@ const en = {
     helpText: 'Check this site’s location permission in your browser and Location Services in your device settings. On a Mac: System Settings → Privacy & Security → Location Services; allow your browser. Keep Wi-Fi on so the Mac can estimate its location. Browser permission alone does not guarantee a location.',
     unsupported: 'This browser cannot share a location with web pages. Search by name instead.',
     unavailable: 'Stops near me needs stop locations, which the printed timetable does not have. Search by name instead.',
-    distance: (m: number) => `about ${m} m`,
   },
   ride: {
     title: (stop: string) => `Riding to ${stop}`,
@@ -1025,7 +1024,7 @@ const es: Strings = {
   version: (v: string, commit: string, when: string) => `Dale ${v} (${commit}) · app actualizada el ${when}`,
   about: 'Sobre esta versión',
   versionLabel: 'Versión y cuándo se actualizó esta app:',
-  licenses: 'Licencias del software libre y de los datos del mapa',
+  licenses: 'Licencias del software libre y de los datos del mapa · Distancias a pie © colaboradores de OpenStreetMap (ODbL 1.0)',
   dataObtained: 'Datos de horarios obtenidos de NJ Transit y redistribuidos desde el servidor propio de Dale, no desde un servidor de NJ Transit.',
   notRealTime: 'Es posible que esta información no sea en tiempo real.',
   transcribedBanner: (issued: string) =>
@@ -1164,7 +1163,7 @@ const es: Strings = {
     explain: 'Usa tu ubicación en este dispositivo para mostrar paradas cercanas. Dale no la guarda ni la envía a ningún lado.',
     asking: 'Pidiéndole tu ubicación al dispositivo…',
     fallback: 'Intentando obtener una ubicación aproximada…',
-    results: (accuracy: number) => `Paradas más cercanas. Tu dispositivo dice que tu ubicación tiene un margen de unos ${accuracy} m. Las distancias son en línea recta, no rutas a pie.`,
+    results: (accuracy: number) => `Paradas más cercanas, la más cercana primero. Tu dispositivo dice que tu ubicación tiene un margen de unos ${accuracy} m.`,
     rough: 'Tu ubicación es aproximada, así que la primera parada puede no ser la más cercana. Revisa el nombre de la parada y el lado de la calle.',
     none: (radius: number) => `No hay paradas a menos de ${radius} m. Busca por nombre.`,
     noneThisWay: (radius: number) => `Ninguna parada a menos de ${radius} m va en esta dirección. Prueba la otra.`,
@@ -1175,7 +1174,6 @@ const es: Strings = {
     helpText: 'Revisa el permiso de ubicación de este sitio en el navegador y los servicios de ubicación del dispositivo. En un Mac: Ajustes del Sistema → Privacidad y seguridad → Localización; permite tu navegador. Mantén el wifi activado para que el Mac pueda estimar tu ubicación. El permiso del navegador por sí solo no garantiza una ubicación.',
     unsupported: 'Este navegador no puede compartir la ubicación con páginas web. Busca por nombre.',
     unavailable: 'Para buscar paradas cerca de ti se necesitan las ubicaciones de las paradas, y el horario impreso no las tiene. Busca por nombre.',
-    distance: (m: number) => `a unos ${m} m`,
   },
   ride: {
     title: (stop: string) => `Vas a ${stop}`,

@@ -2,10 +2,14 @@ import { routeNumber, routeLabel, routeList, routeHeadsign } from '../domain/rou
 // "Get me the fuck home" (issue #32): every scheduled way home in Dale's data, ranked by arrival,
 // with what was searched and what was not. Schedule only: it never claims a bus is running or that
 // no other way exists. Routes from the wider official schedule load only when this screen opens.
-import { useMemo, type ReactNode } from 'react';
-import { rescueOptions, type RescueOption, type RescueTransfer, type RescueWider } from '../domain/rescue';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { loadWalks } from '../data/rescueSchedule';
+import { byId } from '../domain/datasetIndex';
+import { hasCoordinates } from '../domain/direction';
+import { NEAR_HOME_M, rescueOptions, type RescueOption, type RescueTransfer, type RescueWider } from '../domain/rescue';
 import { formatTime12, localHour, localYmd } from '../domain/time';
 import type { Dataset } from '../domain/types';
+import type { WalkTable } from '../domain/walks';
 import { BackupPlans } from './BackupPlans';
 import { displayStopName, type Lang, type Strings } from './i18n';
 import { rescueStrings } from './rescueStrings';
@@ -30,14 +34,25 @@ interface Props {
 export function Rescue({ ds, t, lang, now, fromStopId, homeStopId, usualRouteId, label, gateText, onOpen, badge }: Props) {
   const r = t.rescue, w = rescueStrings[lang];
   const loaded = useRescueSchedule(ds);
+  const [walkTable, setWalkTable] = useState<WalkTable>();
+  const needsWalks = !ds.meta.demo && !ds.meta.transcribed && hasCoordinates(byId(ds).stops.get(homeStopId));
+  useEffect(() => {
+    if (!needsWalks) return;
+    let active = true;
+    void loadWalks().then(table => { if (active) setWalkTable(table); });
+    return () => { active = false; };
+  }, [needsWalks]);
+  // Any schedule version: each stop is checked against where it stood when measured (walkCovers).
+  const walks = needsWalks && walkTable && walkTable.maxM >= NEAR_HOME_M
+    ? walkTable : undefined;
   // Searched once a minute, not on every screen update: the one-change search walks many stops (#225).
   // The load state is a new object on most renders, so the search is keyed on what it holds.
   const minute = Math.floor(now / 60_000);
   const widerKey = loaded.state === 'ready' ? loaded.schedule : loaded.state === 'missing' ? loaded.reason : 'loading';
   const result = useMemo(() => {
     const wider: RescueWider = loaded.state === 'ready' ? { state: 'ready', schedule: loaded.schedule } : loaded;
-    return rescueOptions(ds, fromStopId, homeStopId, minute * 60_000, usualRouteId, undefined, undefined, wider);
-  }, [ds, fromStopId, homeStopId, minute, usualRouteId, widerKey]);
+    return rescueOptions(ds, fromStopId, homeStopId, minute * 60_000, usualRouteId, undefined, undefined, wider, walks);
+  }, [ds, fromStopId, homeStopId, minute, usualRouteId, widerKey, walks]);
   const widerSchedule = loaded.state === 'ready' ? loaded.schedule : undefined;
   const stops = useMemo(() => new Map([...ds.stops, ...(widerSchedule?.stops ?? [])].map(s => [s.id, s])), [ds, widerSchedule]);
   const name = (id: string) => displayStopName(stops.get(id), t, id);
@@ -115,7 +130,11 @@ export function Rescue({ ds, t, lang, now, fromStopId, homeStopId, usualRouteId,
       {result.nearHome.length > 0 && (
         <>
           <h2 className="small">{w.nearTitle}</h2>
-          <ol className="rescue-list">{result.nearHome.map((o) => row(o, <span className="dep-sub">{w.near(name(o.alightStopId), Math.round(o.straightLineM / 10) * 10)}</span>))}</ol>
+          <ol className="rescue-list">{result.nearHome.map((o) => row(o, (
+            <span className="dep-sub">{o.walkM === undefined
+              ? w.near(name(o.alightStopId), Math.round(o.straightLineM / 10) * 10)
+              : w.nearWalk(name(o.alightStopId), Math.ceil(o.walkM / 80), o.walkM)}</span>
+          )))}</ol>
         </>
       )}
       {result.transfers.length > 0 && (
@@ -129,7 +148,7 @@ export function Rescue({ ds, t, lang, now, fromStopId, homeStopId, usualRouteId,
       {result.widerRoutes.length > 0 && <p className="muted small">{w.widerIncluded(routeList(result.widerRoutes, t.gateTurnpikeExpress))}</p>}
       {loaded.state === 'ready' && loaded.savedAt !== undefined && <p className="muted small">{w.savedCopy(clock(loaded.savedAt))}</p>}
       {missing && (soon.length > 0 || result.nearHome.length > 0 || result.transfers.length > 0) && <p className="muted small">{missing}</p>}
-      <p className="muted small">{result.limitations.includes('no_walking_or_transfers') ? r.noWalking : w.walkNote}</p>
+      <p className="muted small">{result.limitations.includes('no_walking_or_transfers') ? r.noWalking : result.limitations.includes('walk_straight_line_only') ? w.walkNote : w.mappedWalkNote}</p>
       {result.limitations.includes('printed_timepoints_only') && <p className="muted small">{r.printed}</p>}
     </section>
   );
