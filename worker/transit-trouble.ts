@@ -536,6 +536,50 @@ export class TransitTrouble {
       job.ghostSkip = 'archive-timeout';
     }
 
+    const seeded = !job.repairing && state.carryDate === addDays(job.date, -1);
+    // Older checkpoints left pending private work in the public scratch slot.
+    const legacyPending = state.ghostPending?.rows === undefined ? state.ghostPending : undefined;
+    const savedWork = !legacyPending ? this.scratch<TroubleWork>('work') : undefined;
+    const work = savedWork?.gps !== undefined ? savedWork
+      : newWork(seeded ? this.scratch<TroubleWork['stops']>('carry') : undefined, seeded);
+    const fits = (body: string) => {
+      const size = bytes(body);
+      return size + state.carryBytes + (state.ghostRunBytes ?? 0) + this.ghostPendingBytes(state) <= TROUBLE_LIMITS.scratch
+        && this.storage.sql.databaseSize + size < TROUBLE_LIMITS.database;
+    };
+    const dropGhost = () => {
+      delete work.ghost; delete work.ghostAdjacent; delete work.ghostNeighbors; delete work.ghostFixes; delete work.ghostAssignments; delete work.deferredBoardFixes;
+    };
+    if (savedWork && savedWork.gps === undefined) {
+      // Replay this day with GPS from the start. The reset cursor and its empty GPS work commit together in a step
+      // of their own, as a new job does, so a slow prefix read or a short budget can never repeat this branch
+      // without progress (Neon, #519). The old cursor stays durable until that commit.
+      // An old deferral is recomputed below from what is archived now (Neon, #519).
+      job = { ...job, partition: utcDate(troubleStart), after: undefined, finished: undefined, backlog: false, ghostBacklog: undefined, ghostReplayFrom: undefined };
+      if (this.ghost && savedWork.ghost && !job.ghostSkip) {
+        // Reuse the pinned roster and board join. Rebuild only this job's uncommitted GPS evidence.
+        work.ghost = savedWork.ghost;
+        work.ghostAdjacent = savedWork.ghostAdjacent;
+        work.ghostNeighbors = savedWork.ghostNeighbors;
+        for (const trip of Object.values(work.ghost)) { delete trip.gps; delete trip.boardGps; }
+        work.ghostFixes = {};
+        const retryAt = this.retryAt;
+        await this.readGhostPrefix(state, job, work, now, deadline);
+        this.retryAt = retryAt;
+      }
+      let body = JSON.stringify(work);
+      if (work.ghost && !fits(body)) { job.ghostSkip = 'storage-limit'; dropGhost(); body = JSON.stringify(work); }
+      if (!fits(body)) { this.pause('storage-limit', now); return; }
+      if (!this.reserve(state, now, 3 + Math.max(state.workRows, Math.ceil(body.length / PART)))) return;
+      const reset = job;
+      this.storage.transactionSync(() => {
+        state.workRows = this.writeScratch('work', body, state.workRows);
+        state.job = reset;
+        this.save(state);
+      });
+      return;
+    }
+
     const ghostStart = job.ghostStart ?? troubleStart, ghostEnd = job.ghostEnd ?? troubleEnd;
     const unarchived = job.ghostStart !== undefined && this.hasUnarchived(ghostStart, ghostEnd);
     const earlyUnarchived = unarchived && ghostStart < troubleStart && this.hasUnarchived(ghostStart, troubleStart - 1);
@@ -547,12 +591,6 @@ export class TransitTrouble {
     }
     const deferred = job.ghostReplayFrom !== undefined;
     const start = troubleStart, end = troubleEnd;
-    const priorDate = addDays(job.date, -1);
-    const seeded = !job.repairing && state.carryDate === priorDate;
-    // Older checkpoints left pending private work in the public scratch slot.
-    const legacyPending = state.ghostPending?.rows === undefined ? state.ghostPending : undefined;
-    const work = (!legacyPending ? this.scratch<TroubleWork>('work') : undefined)
-      ?? newWork(seeded ? this.scratch<TroubleWork['stops']>('carry') : undefined, seeded);
     if (job.finished || job.partition > utcDate(end)) {
       const finished = { ...job, backlog: job.backlog || troubleUnarchived };
       const replay = deferred ? { start: job.ghostReplayFrom!, partition: utcDate(job.ghostReplayFrom!) } : undefined;
@@ -608,23 +646,19 @@ export class TransitTrouble {
         delete next.retryAt;
       } else {
         // An incomplete page is replayed after backoff. Its private mutations stay in this invocation.
-        job.failures++;
-        job.retryAt = now + Math.min(60 * MINUTE, MINUTE * 2 ** Math.min(job.failures - 1, 6));
+        const retry = state.job!;
+        retry.failures++;
+        retry.retryAt = now + Math.min(60 * MINUTE, MINUTE * 2 ** Math.min(retry.failures - 1, 6));
         state.reason = error.reason;
-        if (this.reserve(state, now, 2)) this.pause(error.reason, now, job.retryAt);
+        if (this.reserve(state, now, 2)) this.pause(error.reason, now, retry.retryAt);
         return;
       }
     }
 
-    const fits = (body: string) => {
-      const size = bytes(body);
-      return size + state.carryBytes + (state.ghostRunBytes ?? 0) + this.ghostPendingBytes(state) <= TROUBLE_LIMITS.scratch
-        && this.storage.sql.databaseSize + size < TROUBLE_LIMITS.database;
-    };
     let body = JSON.stringify(work);
     if (work.ghost && (next.ghostSkip || !fits(body))) {
       next.ghostSkip ??= 'storage-limit';
-      delete work.ghost; delete work.ghostAdjacent; delete work.ghostNeighbors; delete work.ghostFixes; delete work.ghostAssignments; delete work.deferredBoardFixes;
+      dropGhost();
       body = JSON.stringify(work);
     }
     if (!fits(body)) { this.pause('storage-limit', now); return; }

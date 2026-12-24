@@ -44,3 +44,23 @@ export function batch(ds: Dataset, receivedAt: number, points: ReturnType<typeof
     ...options,
   };
 }
+
+export function gpsFixture(stopCount = 5) {
+  const times = Array.from({ length: stopCount }, (_, i) => 8 * 3600 + i * 60);
+  const ds = fixture(undefined, [{ ...service(times[0]!), times, arrivals: [...times] }]);
+  const line = times.map((_, i) => ({ id: i === 0 ? STOP : `synthetic-stop-${i}`, name: LOCATION, lat: 0.3 + i * 0.01, lon: 0.3 }));
+  ds.stops.splice(0, 1, ...line);
+  ds.patterns[0]!.stopIds = line.map(stop => stop.id);
+  return ds;
+}
+
+export function gpsBatch(ds: Dataset, receivedAt: number, position: number, sourceAt = receivedAt, officialStop?: number, bus = VEHICLE) {
+  const presence = point(sourceAt, date, TRIP, bus), stopId = officialStop === undefined ? undefined : ds.patterns[0]!.stopIds[officialStop];
+  return batch(ds, receivedAt, [presence], [], {
+    records: [{
+      source: LIVE_SOURCE, feedVersion: ds.meta.feedVersion, generatedAt: receivedAt, receivedAt, serviceDate: date, route: '165', direction: 0,
+      observation: { ...presence, observedAt: Math.min(sourceAt, receivedAt), sourceAt, lat: 0.3 + position * 0.01, lon: 0.3,
+        ...(stopId === undefined ? {} : { stopCall: { status: 'stopped_at', stopId, stopIndex: officialStop } }) },
+    }],
+  });
+}
