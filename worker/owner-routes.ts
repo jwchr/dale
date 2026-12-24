@@ -90,7 +90,7 @@ export async function readOwnerRoutes(bucket: Pick<HistoryBucket, 'get'>, ds: Da
     });
     const beforeWindow = isoDate(addDays(dates.at(-1)!.replaceAll('-', ''), -1));
     // Run history restarts when the miss rule changes; until every erased key settles it may lack misses.
-    let oftenMissingHistoryIncomplete = !checkpoint?.through || checkpoint.through < beforeWindow || !ghostRunsComplete(checkpoint);
+    let oftenMissingHistoryIncomplete = !checkpoint?.through || checkpoint.through < beforeWindow || !ghostRunsComplete(checkpoint, query.route);
     const rollups = await Promise.all(dates.map(date => Promise.race([readGhostRollup(bucket, date), timeout])));
     const stops = new Map(ds.stops.map(stop => [stop.id, stop.name]));
     // Runs judged under an older rule, or behind an older Worker's days, are never mixed with this rule's (Neon #525 round 3).
