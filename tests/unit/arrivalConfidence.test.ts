@@ -18,6 +18,31 @@ const fill = (events: ArrivalEvent[]) => events.reduce<ConfidenceCell | undefine
 const WEEKDAYS = ['20261102', '20261103', '20261104', '20261105', '20261106', '20261109', '20261110'];
 
 describe('GPS stop passes across schedules (Codex review on #383)', () => {
+  it('carries both sides of a GPS bracket and leaves both absent without an earlier fix', () => {
+    const copy = structuredClone(ds);
+    copy.trips.find(trip => trip.id === 'T1')!.estimated = [];
+    for (const stop of copy.stops) {
+      stop.lat = 40;
+      stop.lon = -74 + Number(stop.id) / 100;
+    }
+    const start = at('20261104', '07:10:00');
+    const fix = (offsetMs: number, lon: number): VehicleObservation =>
+      ({ ...moving('T1@20261104', start + offsetMs), lat: 40, lon });
+    const earlier = fix(0, -73.982), atStop = fix(61_000, -73.98), later = fix(91_000, -73.976);
+
+    const between = deriveArrivals(copy, [earlier, later]).events;
+    expect(between).toHaveLength(1);
+    expect(between[0]).toMatchObject({ arrivedAt: start + 30_333, windowSeconds: 30, lateSeconds: 61 });
+    const stopped = deriveArrivals(copy, [earlier, atStop]).events;
+    expect(stopped).toHaveLength(1);
+    expect(stopped[0]).toMatchObject({ arrivedAt: start + 61_000, windowSeconds: 61 });
+    expect(stopped[0]).not.toHaveProperty('lateSeconds');
+    const unbounded = deriveArrivals(copy, [atStop]).events;
+    expect(unbounded).toHaveLength(1);
+    expect(unbounded[0]).not.toHaveProperty('windowSeconds');
+    expect(unbounded[0]).not.toHaveProperty('lateSeconds');
+  });
+
   it('a carried GPS position is never read against a schedule with a different stop sequence', () => {
     // A stationary bus between stops 1 and 2. The next schedule inserts stop 0 before stop 1, so the old
     // position (about 0.5) would land before stop 1 on the new line and the same spot two minutes later
@@ -119,6 +144,17 @@ describe('scheduled match and day type', () => {
       { key: { ...key, schedMinute: 24 * 60 + 10 }, serviceDate: '20261104', arrivedAt: Date.parse('2026-11-05T05:15:00Z'), delaySeconds: 300 },
     ]);
     expect(skipped).toEqual({ 'estimated-time': 1, 'outside-corridor': 1, 'stop-mismatch': 1, 'inactive-date': 1, 'implausible-delay': 1, 'unknown-trip': 1 });
+  });
+  it('clamps a negative late window to zero and keeps the earlier-window eligibility rule', () => {
+    const observedAt = at('20261104', '07:02:30');
+    const arrival = { tripInstanceId: 'T1@20261104', stopIndex: 0, stopId: '1', observedAt, notAfter: observedAt - 2000 };
+    const { events } = arrivalEvents(ds, [
+      { ...arrival, notBefore: observedAt },
+      { ...arrival, notBefore: observedAt + 2000 },
+    ]);
+    expect(events[0]).toMatchObject({ windowSeconds: 0, lateSeconds: 0 });
+    expect(events[1]).not.toHaveProperty('windowSeconds');
+    expect(events[1]).not.toHaveProperty('lateSeconds');
   });
   it('reuses the backtest arrival rule: the first stopped sample counts, and a bus still stopped across folds counts once', () => {
     const trip = 'T1@20261104';

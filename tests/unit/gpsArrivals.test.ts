@@ -13,12 +13,13 @@ describe('stop passes from bus GPS (docs/plans/2026-12-03-gps-arrivals.md)', () 
   it('counts a stop when a fix is at it, at that fix time', () => {
     const r = gpsPasses(stops, [fix(0.5, T0), fix(1, T0 + MIN)]);
     expect(r.passes).toEqual([{ stopIndex: 1, at: T0 + MIN, notBefore: T0, how: 'at-stop' }]);
+    expect(r.passes[0]).not.toHaveProperty('notAfter');
   });
 
   it('interpolates a stop between two fixes at most 3 minutes apart', () => {
     const r = gpsPasses(stops, [fix(0.5, T0), fix(1.5, T0 + 2 * MIN)]);
     expect(r.passes).toHaveLength(1);
-    expect(r.passes[0]).toMatchObject({ stopIndex: 1, notBefore: T0, how: 'between-fixes' });
+    expect(r.passes[0]).toMatchObject({ stopIndex: 1, notBefore: T0, notAfter: T0 + 2 * MIN, how: 'between-fixes' });
     expect(r.passes[0]!.at).toBeGreaterThan(T0 + MIN - 2000);
     expect(r.passes[0]!.at).toBeLessThan(T0 + MIN + 2000);
   });
