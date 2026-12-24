@@ -1,4 +1,5 @@
 import { validServiceDate } from './time';
+import type { ArrivalEvent } from './arrivalConfidence';
 // True ETA research (#102): reconstruct observed stop arrivals from official history samples and
 // compare simple delay baselines on held-out days. Research only: nothing here reaches riders.
 // Each prediction uses only service days strictly before the day it predicts, so no future data leaks.
@@ -43,7 +44,7 @@ export function observedArrivals(samples: readonly VehicleObservation[]): Observ
   return out;
 }
 
-/** A scheduled-vs-observed pair, grouped by a caller-chosen key such as "165|stop|weekday|17". */
+/** A scheduled-vs-observed pair, grouped by a caller-chosen key. */
 export interface DelaySample {
   key: string;
   /** YYYY-MM-DD service date in the agency timezone. */
@@ -52,10 +53,23 @@ export interface DelaySample {
   observedAt: number;
 }
 
-export type Baseline = 'schedule' | 'rolling28' | 'allHistory';
-export const BASELINES: readonly Baseline[] = ['schedule', 'rolling28', 'allHistory'];
+export function delaySamples(events: readonly ArrivalEvent[], keyType: 'cell' | 'hour'): DelaySample[] {
+  return events.map(({ key, serviceDate, arrivedAt, delaySeconds }) => ({
+    key: JSON.stringify(keyType === 'cell'
+      ? [key.route, key.direction, key.stopId, key.schedMinute, key.dayType]
+      : [key.route, key.direction, key.stopId, key.dayType, Math.floor(key.schedMinute / 60)]),
+    serviceDate: serviceDate.replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3'),
+    scheduledAt: arrivedAt - delaySeconds * 1000,
+    observedAt: arrivedAt,
+  }));
+}
+
+export type Baseline = 'schedule' | 'recent20' | 'allHistory';
+export const BASELINES: readonly Baseline[] = ['schedule', 'recent20', 'allHistory'];
 /** Fewer earlier days than this and a history baseline abstains instead of guessing. */
 export const MIN_HISTORY = 5;
+/** The recent baseline uses every sample from the latest 20 distinct earlier service days for its key. */
+export const RECENT_HISTORY_DAYS = 20;
 
 export interface BaselineScore {
   baseline: Baseline;
@@ -69,9 +83,6 @@ export interface BaselineScore {
   coverage80: number | null;
 }
 
-const DAY_MS = 86_400_000;
-const dayNumber = (ymd: string) => Date.UTC(+ymd.slice(0, 4), +ymd.slice(5, 7) - 1, +ymd.slice(8, 10)) / DAY_MS;
-
 /** Linear-interpolated quantile of an already sorted list. */
 export function quantile(sorted: readonly number[], q: number): number {
   if (!sorted.length) throw new Error('empty');
@@ -80,32 +91,40 @@ export function quantile(sorted: readonly number[], q: number): number {
 }
 
 /** A real calendar date in YYYY-MM-DD form; rejects shapes like 2026-02-30 that Date.UTC would roll over. */
-function realDate(value: string): boolean {
+export function realDate(value: string): boolean {
   return /^\d{4}-\d{2}-\d{2}$/.test(value) && validServiceDate(value.replaceAll('-', ''));
 }
 
 /** Score each baseline on every sample, chronologically: only strictly earlier service days inform a prediction. */
 export function backtest(samples: readonly DelaySample[]): BaselineScore[] {
   const valid = samples.filter(s => realDate(s.serviceDate) && Number.isFinite(s.scheduledAt) && Number.isFinite(s.observedAt));
-  const byKey = new Map<string, { day: number; delay: number }[]>();
+  const byKey = new Map<string, Map<string, number[]>>();
   for (const s of valid) {
-    const list = byKey.get(s.key) ?? [];
-    list.push({ day: dayNumber(s.serviceDate), delay: (s.observedAt - s.scheduledAt) / 1000 });
-    byKey.set(s.key, list);
+    const days = byKey.get(s.key) ?? new Map<string, number[]>();
+    const delays = days.get(s.serviceDate) ?? [];
+    delays.push((s.observedAt - s.scheduledAt) / 1000);
+    days.set(s.serviceDate, delays);
+    byKey.set(s.key, days);
   }
+  const daysByKey = [...byKey.values()].map(days => [...days.keys()].sort().map(date => days.get(date)!));
   return BASELINES.map(baseline => {
     const errors: number[] = [];
     let abstained = 0, inside = 0, intervals = 0;
-    for (const list of byKey.values()) {
-      for (const target of list) {
-        if (baseline === 'schedule') { errors.push(Math.abs(target.delay)); continue; }
-        const history = list.filter(h => h.day < target.day && (baseline === 'allHistory' || target.day - h.day <= 28))
-          .map(h => h.delay).sort((a, b) => a - b);
-        // MIN_HISTORY counts earlier service days, not samples: five trips from one day are one day (Neon DEEP Nov 26, C1-10).
-        if (new Set(list.filter(h => h.day < target.day && (baseline === 'allHistory' || target.day - h.day <= 28)).map(h => h.day)).size < MIN_HISTORY) { abstained++; continue; }
-        errors.push(Math.abs(target.delay - quantile(history, 0.5)));
-        intervals++;
-        if (target.delay >= quantile(history, 0.1) && target.delay <= quantile(history, 0.9)) inside++;
+    for (const days of daysByKey) {
+      for (const [index, targets] of days.entries()) {
+        if (baseline === 'schedule') {
+          for (const target of targets) errors.push(Math.abs(target));
+          continue;
+        }
+        if (index < MIN_HISTORY) { abstained += targets.length; continue; }
+        const start = baseline === 'recent20' ? Math.max(0, index - RECENT_HISTORY_DAYS) : 0;
+        const history = days.slice(start, index).flat().sort((a, b) => a - b);
+        const median = quantile(history, 0.5), low = quantile(history, 0.1), high = quantile(history, 0.9);
+        intervals += targets.length;
+        for (const target of targets) {
+          errors.push(Math.abs(target - median));
+          if (target >= low && target <= high) inside++;
+        }
       }
     }
     errors.sort((a, b) => a - b);
