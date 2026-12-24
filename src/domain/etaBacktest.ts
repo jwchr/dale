@@ -16,6 +16,7 @@ export interface ObservedArrival {
   notBefore?: number;
   /** Later bounding fix for an interpolated GPS arrival. */
   notAfter?: number;
+  how?: 'at-stop' | 'between-fixes' | 'stop-call';
 }
 
 /** Reconstruct arrivals from explicit official stop calls only. Positions without a stop call never become arrivals. */
@@ -40,7 +41,11 @@ export function observedArrivals(samples: readonly VehicleObservation[]): Observ
         // without one is unknown, so it is skipped rather than used as a lower bound.
         if (earlier.stopCall && earlier.observedAt < list[i]!.observedAt) { notBefore = earlier.observedAt; break; }
       }
-      out.push({ tripInstanceId: trip, stopIndex: call.stopIndex, stopId: call.stopId, observedAt: list[i]!.observedAt, ...(notBefore !== undefined ? { notBefore } : {}) });
+      const arrival: ObservedArrival = { tripInstanceId: trip, stopIndex: call.stopIndex, stopId: call.stopId,
+        observedAt: list[i]!.observedAt, ...(notBefore !== undefined ? { notBefore } : {}) };
+      // Keep the evidence label out of the existing serialized arrival.
+      Object.defineProperty(arrival, 'how', { value: 'stop-call' });
+      out.push(arrival);
     }
   }
   return out;
@@ -58,13 +63,13 @@ export interface DelaySample {
   lateSeconds?: number;
 }
 
-export function delaySamples(events: readonly ArrivalEvent[], keyType: 'cell' | 'hour'): DelaySample[] {
-  return events.map(({ key, serviceDate, arrivedAt, delaySeconds, windowSeconds, lateSeconds }) => ({
+export function delaySamples(events: readonly ArrivalEvent[], keyType: 'cell' | 'hour', againstArrival = false): DelaySample[] {
+  return events.map(({ key, serviceDate, arrivedAt, delaySeconds, windowSeconds, lateSeconds, arrivalDiffSeconds }) => ({
     key: JSON.stringify(keyType === 'cell'
       ? [key.route, key.direction, key.stopId, key.schedMinute, key.dayType]
       : [key.route, key.direction, key.stopId, key.dayType, Math.floor(key.schedMinute / 60)]),
     serviceDate: serviceDate.replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3'),
-    scheduledAt: arrivedAt - delaySeconds * 1000,
+    scheduledAt: arrivedAt - (delaySeconds + (againstArrival ? arrivalDiffSeconds ?? 0 : 0)) * 1000,
     observedAt: arrivedAt,
     ...(windowSeconds !== undefined && lateSeconds !== undefined ? { earlySeconds: windowSeconds, lateSeconds } : {}),
   }));
@@ -139,8 +144,8 @@ function summarizeErrors(errors: readonly PredictionError[]): { absolute: number
   } };
 }
 
-/** Score each baseline on every sample, chronologically: only strictly earlier service days inform a prediction. */
-export function backtest(samples: readonly DelaySample[]): BaselineScore[] {
+/** Only strictly earlier days inform predictions. Dates outside scoredDates still supply history. */
+export function backtest(samples: readonly DelaySample[], scoredDates?: ReadonlySet<string>): BaselineScore[] {
   const valid = samples.filter(s => realDate(s.serviceDate) && Number.isFinite(s.scheduledAt) && Number.isFinite(s.observedAt));
   const byKey = new Map<string, Map<string, Target[]>>();
   for (const s of valid) {
@@ -150,18 +155,19 @@ export function backtest(samples: readonly DelaySample[]): BaselineScore[] {
     days.set(s.serviceDate, targets);
     byKey.set(s.key, days);
   }
-  const daysByKey = [...byKey.values()].map(days => [...days.keys()].sort().map(date => days.get(date)!));
+  const daysByKey = [...byKey.values()].map(days => [...days].sort(([a], [b]) => a.localeCompare(b)));
   return BASELINES.map(baseline => {
     const errors: PredictionError[] = [], scheduleShared: PredictionError[] = [];
     let abstained = 0, inside = 0, intervals = 0;
     for (const days of daysByKey) {
-      for (const [index, targets] of days.entries()) {
+      for (const [index, [date, targets]] of days.entries()) {
+        if (scoredDates && !scoredDates.has(date)) continue;
         let prediction = 0;
         let interval: [low: number, high: number] | undefined;
         if (baseline !== 'schedule') {
           if (index < MIN_HISTORY) { abstained += targets.length; continue; }
           const start = baseline === 'recent20' ? Math.max(0, index - RECENT_HISTORY_DAYS) : 0;
-          const history = days.slice(start, index).flatMap(day => day.map(target => target.delay)).sort((a, b) => a - b);
+          const history = days.slice(start, index).flatMap(([, day]) => day.map(target => target.delay)).sort((a, b) => a - b);
           prediction = quantile(history, 0.5);
           interval = [quantile(history, 0.1), quantile(history, 0.9)];
           intervals += targets.length;

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import type { ArrivalEvent } from '../../src/domain/arrivalConfidence';
+import { dayTypeOf, type ArrivalEvent } from '../../src/domain/arrivalConfidence';
 import { backtest, clearlyBetter, delaySamples, observedArrivals, quantile, MIN_HISTORY, type DelaySample } from '../../src/domain/etaBacktest';
 import type { VehicleObservation } from '../../src/domain/lock';
+import type { ServiceCalendar } from '../../src/domain/types';
 
 const obs = (t: number, stopIndex?: number): VehicleObservation => ({
   tripInstanceId: 'T1@2026-11-02', vehicleId: '5001', observedAt: t, lat: 40.9, lon: -74.0,
@@ -22,6 +23,9 @@ describe('observedArrivals', () => {
   });
   it('leaves the lower bound unknown when the first sample is already at the stop', () => {
     expect(observedArrivals([obs(1000, 4)])[0]).not.toHaveProperty('notBefore');
+  });
+  it('labels an explicit stop call', () => {
+    expect(observedArrivals([obs(1000, 4)])[0]?.how).toBe('stop-call');
   });
 });
 
@@ -169,6 +173,35 @@ describe('backtest', () => {
     // Days 10–24 miss by 840 s, day 25 by 420 s, and days 26–30 match.
     expect(recent).toMatchObject({ predicted: 33, abstained: 15, mae: (15 * 840 + 420) / 33 });
     expect(all).toMatchObject({ predicted: 33, abstained: 15, mae: 21 * 840 / 33 });
+  });
+  it('uses unscored dates for history without scoring or abstaining on them', () => {
+    const scored = new Set([day(6)]);
+    const samples = [...Array.from({ length: 5 }, (_, i) => sample(i + 1, 120)), sample(6, 120), sample(7, 900)];
+    const [schedule, recent, all] = backtest(samples, scored);
+    expect(schedule).toMatchObject({ predicted: 1, abstained: 0, mae: 120, shared: { predicted: 1 } });
+    for (const score of [recent, all]) expect(score).toMatchObject({ predicted: 1, abstained: 0, mae: 0 });
+  });
+  it('counts a Sunday-service holiday as one Sunday despite several passes that date', () => {
+    const holiday = '20261126';
+    const calendar: ServiceCalendar = { start: '20261101', end: '20261206', days: [false, false, false, false, false, false, true],
+      added: [holiday], removed: [] };
+    const dates = ['20261108', '20261115', '20261122', holiday, holiday, holiday, '20261129', '20261206'];
+    const samples = delaySamples(dates.map(serviceDate => ({
+      ...lateArrival, serviceDate, key: { ...lateArrival.key, dayType: dayTypeOf(calendar, serviceDate) },
+    })), 'cell');
+    const [, recent] = backtest(samples);
+    expect(recent).toMatchObject({ predicted: 1, abstained: 7, mae: 0 });
+  });
+  it('uses exactly the last 20 qualifying dates regardless of an older 21st date', () => {
+    const samples = Array.from({ length: 20 }, (_, index) => sample(index + 2, (index + 1) * 10));
+    const target = sample(22, 105);
+    const input = [...samples, target, sample(22, 1000, 'other')];
+    const scored = new Set([day(22)]);
+    const [, recent] = backtest(input, scored);
+    const [, recentWithOlder, allWithOlder] = backtest([sample(1, 10_000), ...input], scored);
+    expect(recent).toMatchObject({ predicted: 1, abstained: 1, mae: 0 });
+    expect(recentWithOlder).toEqual(recent);
+    expect(allWithOlder).toMatchObject({ predicted: 1, mae: 5 });
   });
   it('keeps history and the minimum day count separate for each key', () => {
     const samples = [1, 2, 3, 4, 5, 6].flatMap(d => [sample(d, 60), sample(d, 3000, 'other')]);

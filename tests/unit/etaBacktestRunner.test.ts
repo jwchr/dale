@@ -1,8 +1,8 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, rm, symlink } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { expect, it } from 'vitest';
@@ -33,8 +33,8 @@ function fixture(version: string, time = 18 * 3600 + 55 * 60): Dataset {
   };
 }
 
-function record(observedAt: number, lon: number, call?: typeof stopCall, trip = tripId, date = serviceDate) {
-  return { observation: { observedAt, tripInstanceId: `${trip}@${date}`, vehicleId, lat: commonLat, lon, stopCall: call } };
+function record(observedAt: number, lon: number, call?: typeof stopCall, trip = tripId, date = serviceDate, vehicle = vehicleId) {
+  return { observation: { observedAt, tripInstanceId: `${trip}@${date}`, vehicleId: vehicle, lat: commonLat, lon, stopCall: call } };
 }
 
 function fakeArchive() {
@@ -65,8 +65,10 @@ function fakeArchive() {
     objects.set(receipt, encode(manifest));
     return { key, receipt, rawSHA256, manifest, raw };
   }
-  function schedule(version = 'synthetic-v1', time?: number) {
-    const saved = seal(encode(fixture(version, time)), `v1/schedules/${hash(version).slice(0, 24)}/`, 'schedule', version);
+  function schedule(version = 'synthetic-v1', time?: number, adjust?: (dataset: Dataset) => void) {
+    const dataset = fixture(version, time);
+    adjust?.(dataset);
+    const saved = seal(encode(dataset), `v1/schedules/${hash(version).slice(0, 24)}/`, 'schedule', version);
     return { ...saved, contextKey: `${version}:${saved.rawSHA256}`, version };
   }
   function batch(attempt: number, context: ReturnType<typeof schedule>, records = [record(attempt, middleLon, stopCall)], raw?: Uint8Array) {
@@ -139,6 +141,139 @@ it('reports GPS window percentiles and keeps a 60 second whole bracket in tight 
   }
 });
 
+it('splits every score set by GPS method and uses the exact 60,000 ms tight cutoff', async () => {
+  const archive = fakeArchive(), context = archive.schedule();
+  const at = midnight - 300_000, next = at + 86_400_000;
+  archive.batch(at + 30_001, context, [
+    record(at - 30_000, 23.1314),
+    record(at + 30_000, 23.1354),
+    record(at - 30_000, 23.1314, undefined, 'synthetic-second-trip'),
+    record(at + 30_001, 23.1354, undefined, 'synthetic-second-trip'),
+  ]);
+  archive.batch(next, context, [
+    record(next - 60_000, 23.1314, undefined, tripId, '20261110'),
+    record(next, middleLon, undefined, tripId, '20261110'),
+    record(next, middleLon, stopCall, 'synthetic-second-trip', '20261110'),
+  ]);
+  const report = await runEtaBacktest(archive.reader, from, '2026-11-11');
+  expect(report.windows).toMatchObject({ share: 0.75, tightShare: 0.5 });
+  for (const { all, bracketed, tight } of Object.values(report.scores)) {
+    for (const [block, combined, atStop, betweenFixes] of [[all, 4, 1, 2], [bracketed, 3, 1, 2], [tight, 2, 1, 1]] as const) {
+      expect(block.allRoutes.scores[0]?.predicted).toBe(combined);
+      expect(block.atStop.allRoutes.scores[0]?.predicted).toBe(atStop);
+      expect(block.atStop.byRoute['165T']?.scores[0]?.predicted).toBe(atStop);
+      expect(block.betweenFixes.allRoutes.scores[0]?.predicted).toBe(betweenFixes);
+    }
+    expect(tight.betweenFixes.byRoute['166']?.scores[0]?.predicted).toBe(0);
+  }
+});
+
+it('checks distinct nonempty vehicles per service-date trip and blocks claims only above one percent', async () => {
+  const archive = fakeArchive(), context = archive.schedule();
+  archive.batch(midnight - 60_000, context, [
+    record(midnight - 60_000, middleLon, undefined, tripId, serviceDate, ''),
+    record(midnight - 60_000, middleLon),
+    record(midnight - 60_000, middleLon, undefined, 'synthetic-second-trip', serviceDate, ''),
+    ...Array.from({ length: 97 }, (_, index) => record(midnight - 60_000, middleLon, undefined, `test-trip-${index}`)),
+  ]);
+  archive.batch(midnight, context, [record(midnight, middleLon, undefined, 'synthetic-second-trip')]);
+  const later = midnight + 86_400_000;
+  archive.batch(later, context, [
+    record(later, middleLon, undefined, tripId, serviceDate, 'synthetic-replacement'),
+    record(later, middleLon, undefined, tripId, serviceDate, 'synthetic-third-vehicle'),
+    record(later, middleLon, undefined, tripId, '20261111', 'synthetic-third-vehicle'),
+  ]);
+  const boundary = await runEtaBacktest(archive.reader, from, '2026-11-11');
+  expect(boundary.multiVehicleTrips).toEqual({ trips: 1, ofTrips: 100, share: 0.01 });
+  expect(boundary).not.toHaveProperty('claimBlocked');
+  archive.batch(later + 1000, context, [
+    record(later, middleLon, undefined, 'synthetic-second-trip', serviceDate, 'synthetic-replacement'),
+  ]);
+  const blocked = await runEtaBacktest(archive.reader, from, '2026-11-11');
+  expect(blocked).toMatchObject({ multiVehicleTrips: { trips: 2, ofTrips: 100, share: 0.02 }, claimBlocked: 'multi-vehicle' });
+  expect(JSON.stringify(blocked)).not.toContain('synthetic-replacement');
+});
+
+it('reports explicit arrival differences and scores every target against arrival when the share exceeds one percent', async () => {
+  const archive = fakeArchive(), at = midnight - 300_000;
+  const context = archive.schedule('synthetic-dwell', undefined, dataset => {
+    dataset.trips[0]!.arrivals = [null, dataset.trips[0]!.times[1]! - 90, null];
+    dataset.trips[1]!.arrivals = [null, dataset.trips[1]!.times[1]!, null];
+  });
+  archive.batch(at + 60_000, context, [
+    record(at + 60_000, middleLon, stopCall),
+    record(at + 60_000, middleLon, stopCall, 'synthetic-second-trip'),
+  ]);
+  const report = await runEtaBacktest(archive.reader, from, to);
+  expect(report.arrivalTarget).toEqual({ differing: 1, share: 0.5, medianDiffSeconds: 90 });
+  for (const { all, againstArrival } of Object.values(report.scores)) {
+    expect(all.allRoutes.scores[0]).toMatchObject({ predicted: 2, mae: 60 });
+    expect(againstArrival?.allRoutes.scores[0]).toMatchObject({ predicted: 2, mae: 105 });
+    expect(againstArrival?.byRoute['165T']?.scores[0]?.mae).toBe(150);
+    expect(againstArrival?.byRoute['166']?.scores[0]?.mae).toBe(60);
+  }
+});
+
+it('omits the arrival sensitivity scores when exactly one percent of counted arrivals differ', async () => {
+  const archive = fakeArchive(), at = midnight - 300_000;
+  const ids = Array.from({ length: 99 }, (_, index) => `synthetic-on-time-${index}`);
+  const context = archive.schedule('synthetic-one-percent-dwell', undefined, dataset => {
+    const trip = dataset.trips[0]!;
+    dataset.trips.push(...ids.map(id => ({ ...trip, id })));
+    trip.arrivals = [null, trip.times[1]! - 30, null];
+  });
+  archive.batch(at, context, [record(at, middleLon, stopCall), ...ids.map(id => record(at, middleLon, stopCall, id))]);
+  const report = await runEtaBacktest(archive.reader, from, to);
+  expect(report.arrivalTarget).toEqual({ differing: 1, share: 0.01, medianDiffSeconds: 30 });
+  for (const score of Object.values(report.scores)) expect(score).not.toHaveProperty('againstArrival');
+});
+
+it('checks the whole service span across schedule versions, including unobserved overnight trips', async () => {
+  const archive = fakeArchive(), at = midnight - 900_000, middle = 18 * 3600 + 45 * 60;
+  const old = archive.schedule('synthetic-before-rollover', middle), rollover = archive.schedule('synthetic-rollover', middle, dataset => {
+    // The second trip has no observations but ends at 01:00 Eastern on the next day.
+    dataset.trips[1]!.times[2] = 25 * 3600;
+  });
+  archive.batch(at, old, [record(at, middleLon, stopCall)]);
+  archive.batch(at + 60_000, rollover, [record(at + 60_000, middleLon)]);
+  const short = await runEtaBacktest(archive.reader, from, from);
+  expect(short).toMatchObject({ eventsCounted: 1, passesHistoryOnly: 1, scoredServiceDates: { first: null, last: null, count: 0 } });
+  expect(short.scores.cell.all.allRoutes.scores[1]).toMatchObject({ predicted: 0, abstained: 0 });
+  const complete = await runEtaBacktest(archive.reader, from, to);
+  expect(complete).toMatchObject({ passesHistoryOnly: 0, scoredServiceDates: { first: from, last: from, count: 1 } });
+  expect(complete.scores.hour.all.allRoutes.scores[0]?.predicted).toBe(1);
+  // Still seeing a late observation is insufficient when the run missed the start of that service date.
+  const late = midnight + 60_000;
+  archive.batch(late, rollover, [record(late, middleLon, stopCall)]);
+  const missedStart = await runEtaBacktest(archive.reader, to, to);
+  expect(missedStart).toMatchObject({ eventsCounted: 1, passesHistoryOnly: 1, scoredServiceDates: { count: 0 } });
+});
+
+it('applies the GTFS fall-back time origin and excludes an endpoint exactly at the UTC cutoff', async () => {
+  const archive = fakeArchive(), date = '2026-11-01', at = Date.parse(date + 'T23:50:00Z');
+  const context = archive.schedule('synthetic-fallback', 18 * 3600 + 50 * 60, dataset => {
+    dataset.calendars.weekdays!.added.push('20261101');
+  });
+  archive.batch(at, context, [record(at, middleLon, stopCall, tripId, '20261101')]);
+  const short = await runEtaBacktest(archive.reader, date, date);
+  expect(short).toMatchObject({ eventsCounted: 1, passesHistoryOnly: 1, scoredServiceDates: { count: 0 } });
+  const complete = await runEtaBacktest(archive.reader, date, '2026-11-02');
+  expect(complete).toMatchObject({ passesHistoryOnly: 0, scoredServiceDates: { first: date, last: date, count: 1 } });
+  expect(complete.scores.cell.all.allRoutes.scores[0]?.mae).toBe(0);
+});
+
+it('uses only fully read folders to score service dates after a cap stop', async () => {
+  const archive = fakeArchive(), context = archive.schedule('synthetic-midday', 12 * 3600);
+  const first = Date.parse(from + 'T17:00:00Z'), second = Date.parse(to + 'T17:00:00Z');
+  archive.batch(first, context, [record(first, middleLon, stopCall)]);
+  archive.batch(second, context, [record(second, middleLon, stopCall, tripId, '20261110')]);
+  archive.batch(second + 60_000, context, [record(second + 60_000, middleLon, stopCall, 'synthetic-second-trip', '20261110')]);
+  const report = await runEtaBacktest(archive.reader, from, to, { readCap: 8 });
+  expect(report).toMatchObject({ stopped: 'read-cap', lastFullFolder: from, daysRead: 2, eventsCounted: 2,
+    passesHistoryOnly: 1, scoredServiceDates: { first: from, last: from, count: 1 } });
+  expect(report.scores.cell.all.allRoutes.scores[0]?.predicted).toBe(1);
+});
+
 it('reports pairwise comparisons for each route and all routes in every score block', async () => {
   const archive = fakeArchive(), context = archive.schedule();
   for (const day of ['09', '10', '11', '12', '13', '16']) {
@@ -150,7 +285,7 @@ it('reports pairwise comparisons for each route and all routes in every score bl
       ...(day === '09' ? [record(observed, middleLon, stopCall, 'synthetic-second-trip')] : []),
     ]);
   }
-  const report = await runEtaBacktest(archive.reader, from, '2026-11-16');
+  const report = await runEtaBacktest(archive.reader, from, '2026-11-17');
   const comparisons = [
     { a: 'schedule', b: 'recent20', better: 'recent20' },
     { a: 'schedule', b: 'allHistory', better: 'allHistory' },
@@ -216,6 +351,30 @@ it('skips an attempt with two different original batch keys', async () => {
   expect(report).toMatchObject({ objectsRead: 0, eventsCounted: 0, objectsSkipped: { 'manifest-mismatch': 1 } });
 });
 
+it('skips different objects for the same attempt when split across list pages', async () => {
+  const archive = fakeArchive(), context = archive.schedule();
+  const first = archive.batch(midnight, context);
+  const second = archive.batch(midnight, context, [record(midnight, middleLon, stopCall, 'synthetic-second-trip')]);
+  // The newest inserted object is listed first. Each batch key and receipt form a separate page.
+  archive.paging.size = 2;
+  expect(first.key).not.toBe(second.key);
+  const report = await runEtaBacktest(archive.reader, to, to);
+  expect(report).toMatchObject({ reads: 2, objectsRead: 0, eventsCounted: 0, objectsSkipped: { 'manifest-mismatch': 1 } });
+});
+
+it('skips a batch whose context hash disagrees with its manifest pointer even when both schedules exist', async () => {
+  const archive = fakeArchive(), first = archive.schedule(), second = archive.schedule(first.version, 19 * 3600);
+  archive.batch(midnight, first);
+  const invalid = archive.batch(midnight + 60_000, first, [], encode({
+    v: 2, receivedAt: midnight + 60_000, quality: {}, feedVersion: first.version, contextKey: second.contextKey,
+    records: [record(midnight + 60_000, middleLon, stopCall, 'synthetic-second-trip')],
+  }));
+  const report = await runEtaBacktest(archive.reader, from, to);
+  expect(report).toMatchObject({ objectsRead: 6, eventsCounted: 1, objectsSkipped: { 'unknown-schedule': 1 } });
+  expect(archive.calls).toContain(invalid.receipt);
+  expect(archive.calls).not.toContain(second.receipt);
+});
+
 it('uses each batch’s own verified schedule and counts a missing schedule separately', async () => {
   const archive = fakeArchive();
   const older = archive.schedule('old-version', 18 * 3600 + 56 * 60), newer = archive.schedule('new-version');
@@ -224,7 +383,7 @@ it('uses each batch’s own verified schedule and counts a missing schedule sepa
   archive.batch(midnight, older);
   archive.batch(midnight + 60_000, newer, [record(midnight + 60_000, middleLon, stopCall, 'synthetic-second-trip')]);
   archive.batch(midnight + 120_000, missing);
-  const report = await runEtaBacktest(archive.reader, to, to);
+  const report = await runEtaBacktest(archive.reader, from, to);
   expect(report.objectsSkipped['unknown-schedule']).toBe(1);
   expect(report.eventsCounted).toBe(2);
   expect(report.scores.cell.all.byRoute['165T']?.scores[0]?.mae).toBe(240);
@@ -236,7 +395,7 @@ it('counts both list and get against the read cap and keeps completed batches', 
   archive.batch(midnight, context);
   const second = archive.batch(midnight + 60_000, context, [record(midnight + 60_000, middleLon, stopCall, 'synthetic-second-trip')]);
   const report = await runEtaBacktest(archive.reader, to, to, { readCap: 6 });
-  expect(report).toMatchObject({ stopped: 'read-cap', reads: 6, daysRead: 1, objectsRead: 5, eventsCounted: 1 });
+  expect(report).toMatchObject({ stopped: 'read-cap', lastFullFolder: null, reads: 6, daysRead: 1, objectsRead: 5, eventsCounted: 1 });
   expect(archive.calls).toHaveLength(6);
   expect(archive.calls.at(-1)).toBe(second.receipt);
   const finished = await runEtaBacktest(archive.reader, to, to, { readCap: 7 });
@@ -273,15 +432,30 @@ const repo = fileURLToPath(new URL('../../', import.meta.url));
 const cli = join(repo, 'scripts/eta-backtest.mjs');
 const mockedFetch = (body: string) => `data:text/javascript,${encodeURIComponent('globalThis.fetch = async (url, options) => {' + body + '}')}`;
 const forbiddenFetch = mockedFetch('throw new Error("Unexpected request in guard test");');
-function runCli(base: string, out: string, preload = forbiddenFetch) {
-  return spawnSync(process.execPath, ['--import', preload, cli, '--from', to, '--to', to, '--out', out],
-    { cwd: repo, env: { ...process.env, ETA_BACKTEST_READER: base }, encoding: 'utf8', timeout: 10_000 });
+const syntheticToken = 'aB0123456789cDef'.repeat(2);
+const currentMonth = new Date().toISOString().slice(0, 7);
+function runCli(base: string, out: string, preload = forbiddenFetch, {
+  token = syntheticToken, ledger = join(dirname(out), 'test-ledger.json'), worker = '0',
+  readCap, first = to,
+}: { token?: string; ledger?: string; worker?: string; readCap?: string; first?: string } = {}) {
+  return spawnSync(process.execPath, ['--import', preload, cli, '--from', first, '--to', to, '--out', out,
+    '--ledger', ledger, `--worker-class-b=${worker}`, ...(readCap === undefined ? [] : ['--read-cap', readCap])],
+  { cwd: repo, env: { ...process.env, ETA_BACKTEST_READER: base, ETA_READER_TOKEN: token }, encoding: 'utf8', timeout: 10_000 });
 }
 
-it('refuses a non-local reader before trying to fetch', () => {
-  const run = runCli('http://localhost.example.test:8787', join(tmpdir(), 'unused-backtest-output.json'));
+it.each(['http://localhost.example.test:8787', 'http://localhost:8787', 'https://127.0.0.1:8787',
+  'http://127.0.0.1', 'http://127.1:8787', 'http://127.0.0.1:0', 'http://127.0.0.1:8787/path',
+  'http://127.0.0.1:8787?query', 'http://user@127.0.0.1:8787'])('refuses reader URL %s before trying to fetch', base => {
+  const run = runCli(base, join(tmpdir(), 'unused-backtest-output.json'));
   expect(run.status).toBe(1);
-  expect(run.stderr).toContain('Set ETA_BACKTEST_READER to an HTTP(S) URL on 127.0.0.1 or localhost.');
+  expect(run.stderr.trim()).toBe('Set ETA_BACKTEST_READER to http://127.0.0.1:<port>.');
+  expect(run.stdout).toBe('');
+});
+
+it.each(['', 'b'.repeat(31), 'G'.repeat(32), syntheticToken + '\n'])('refuses an absent or invalid reader token', token => {
+  const run = runCli('http://127.0.0.1:8787', join(tmpdir(), 'unused-backtest-output.json'), forbiddenFetch, { token });
+  expect(run.status).toBe(1);
+  expect(run.stderr.trim()).toBe('Set ETA_READER_TOKEN to at least 32 hexadecimal characters.');
   expect(run.stdout).toBe('');
 });
 
@@ -291,10 +465,13 @@ it('refuses output inside the repository through both direct and symlinked paths
     const alias = join(dir, 'alias');
     await symlink(repo, alias, 'dir');
     for (const root of [repo, join(repo, 'nonexistent-output-dir'), alias]) {
-      const run = runCli('http://localhost:8787', join(root, 'unused-backtest-output.json'));
+      const run = runCli('http://127.0.0.1:8787', join(root, 'unused-backtest-output.json'));
       expect(run.status).toBe(1);
       expect(run.stderr).toContain('Choose an --out file outside this git repository.');
       expect(run.stdout).toBe('');
+      const ledgerRun = runCli('http://127.0.0.1:8787', join(dir, 'report.json'), forbiddenFetch, { ledger: join(root, 'ledger.json') });
+      expect(ledgerRun.status).toBe(1);
+      expect(ledgerRun.stderr).toContain('Choose an --ledger file outside this git repository.');
     }
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
@@ -304,7 +481,8 @@ it('runs via the installed TypeScript loader and writes a count-only report usin
   try {
     const key = `v1/${to}/batches/${midnight}-${'a'.repeat(64)}.json.gz`;
     const preload = mockedFetch(`
-      if (url.hostname !== '127.0.0.1' || options.redirect !== 'error') throw new Error('Unexpected reader request');
+      if (url.hostname !== '127.0.0.1' || options.redirect !== 'error' || new Headers(options.headers).get('x-reader-token') !== '${syntheticToken}')
+        throw new Error('Unexpected reader request');
       if (url.pathname === '/list' && url.searchParams.get('prefix') === 'v1/${to}/batches/') return Response.json({ objects: [['${key}', 123]] });
       if (url.pathname === '/get' && url.searchParams.get('key') === '${key}.manifest.json') return new Response(null, { status: 404 });
       throw new Error('Unexpected reader request');
@@ -317,5 +495,104 @@ it('runs via the installed TypeScript loader and writes a count-only report usin
     const text = await readFile(out, 'utf8');
     expect(JSON.parse(text)).toMatchObject({ daysRead: 1, objectsRead: 1, objectsSkipped: { missing: 1 } });
     expect(text).not.toContain(key);
+    expect(text + run.stderr + run.stdout).not.toContain(syntheticToken);
+    expect(JSON.parse(await readFile(join(dir, 'test-ledger.json'), 'utf8'))).toEqual({ month: currentMonth, reads: 2 });
+    expect((await readdir(dir)).sort()).toEqual(['report.json', 'test-ledger.json']);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+it('refuses exhausted budgets and allows the exact headroom limit using the lesser cap', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'eta-cli-budget-'));
+  const base = 'http://127.0.0.1:8787', out = join(dir, 'report.json'), ledger = join(dir, 'test-ledger.json');
+  try {
+    await writeFile(ledger, JSON.stringify({ month: currentMonth, reads: 500_000 }));
+    const exhausted = runCli(base, out);
+    expect(exhausted.status).toBe(1);
+    expect(exhausted.stderr.trim()).toBe('No reads remain in the backtest cap.');
+    await writeFile(ledger, JSON.stringify({ month: currentMonth, reads: 499_998 }));
+    const headroom = runCli(base, out, forbiddenFetch, { worker: '4999999' });
+    expect(headroom.status).toBe(1);
+    expect(headroom.stderr.trim()).toBe('The backtest cap exceeds the remaining monthly Class B headroom.');
+    const zero = runCli(base, out, forbiddenFetch, { readCap: '0' });
+    expect(zero.status).toBe(1);
+    expect(zero.stderr.trim()).toBe('No reads remain in the backtest cap.');
+    const invalid = runCli(base, out, forbiddenFetch, { worker: '-1' });
+    expect(invalid.status).toBe(1);
+    expect(invalid.stderr.trim()).toBe('Set --worker-class-b to a nonnegative integer.');
+    expect(JSON.parse(await readFile(ledger, 'utf8')).reads).toBe(499_998);
+
+    const run = runCli(base, out, mockedFetch(`
+      if (url.searchParams.get('prefix') !== 'v1/${from}/batches/') throw new Error('Read cap bypassed');
+      return Response.json({ objects: [] });
+    `), { worker: '4999999', readCap: '1', first: from });
+    expect(run.status).toBe(0);
+    expect(JSON.parse(await readFile(out, 'utf8'))).toMatchObject({ reads: 1, stopped: 'read-cap', lastFullFolder: from });
+    expect(JSON.parse(await readFile(ledger, 'utf8'))).toEqual({ month: currentMonth, reads: 499_999 });
+    const fromLedger = runCli(base, join(dir, 'second-report.json'), mockedFetch('return Response.json({ objects: [] });'),
+      { readCap: '5', first: from });
+    expect(fromLedger.status).toBe(0);
+    expect(JSON.parse(await readFile(ledger, 'utf8'))).toEqual({ month: currentMonth, reads: 500_000 });
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+it('resets the old UTC month and records a failed reader request without leaking its error or replacing a report', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'eta-cli-ledger-'));
+  const base = 'http://127.0.0.1:8787', out = join(dir, 'report.json'), ledger = join(dir, 'test-ledger.json');
+  try {
+    await writeFile(ledger, JSON.stringify({ month: '2000-01', reads: 500_000 }));
+    const fail = runCli(base, out, mockedFetch(`
+      if (url.searchParams.get('prefix') === 'v1/${from}/batches/') return Response.json({ objects: [] });
+      throw new Error('${syntheticToken}');
+    `), { first: from });
+    expect(fail.status).toBe(1);
+    expect(fail.stderr.trim()).toBe('Backtest failed. Check the UTC date range and the local reader responses.');
+    expect(fail.stdout).toBe('');
+    expect(JSON.parse(await readFile(ledger, 'utf8'))).toEqual({ month: currentMonth, reads: 2 });
+    expect(await readdir(dir)).toEqual(['test-ledger.json']);
+    await writeFile(out, 'original');
+    const overwrite = runCli(base, out);
+    expect(overwrite.status).toBe(1);
+    expect(overwrite.stderr).toContain('Use a new file in a writable directory.');
+    expect(await readFile(out, 'utf8')).toBe('original');
+    expect(JSON.parse(await readFile(ledger, 'utf8')).reads).toBe(2);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+it('renames complete files and keeps the old ledger and lock when publishing the new ledger fails', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'eta-cli-rename-'));
+  const base = 'http://127.0.0.1:8787', out = join(dir, 'report.json'), ledger = join(dir, 'test-ledger.json');
+  const interceptRename = (failLedger: boolean) => `data:text/javascript,${encodeURIComponent(`
+    import fs from 'node:fs/promises';
+    import { syncBuiltinESMExports } from 'node:module';
+    import { dirname } from 'node:path';
+    const rename = fs.rename;
+    fs.rename = async (temp, path) => {
+      if (dirname(temp) !== dirname(path) || temp === path) throw new Error('Expected a separate file in the same directory');
+      const ready = JSON.parse(await fs.readFile(temp, 'utf8'));
+      if (path.endsWith('test-ledger.json') && ready.reads !== 12 && ready.reads !== 13) throw new Error('Wrong ledger');
+      if (path.endsWith('report.json') && ready.reads !== 1) throw new Error('Wrong report');
+      await fs.writeFile(path + '.renamed', 'verified');
+      if (${failLedger} && path.endsWith('test-ledger.json')) throw new Error('Synthetic rename failure');
+      await rename(temp, path);
+    };
+    syncBuiltinESMExports();
+    globalThis.fetch = async () => Response.json({ objects: [] });
+  `)}`;
+  try {
+    await writeFile(ledger, JSON.stringify({ month: currentMonth, reads: 11 }));
+    const good = runCli(base, out, interceptRename(false));
+    expect(good.status).toBe(0);
+    await expect(readFile(ledger + '.renamed', 'utf8')).resolves.toBe('verified');
+    await expect(readFile(out + '.renamed', 'utf8')).resolves.toBe('verified');
+    const next = join(dir, 'next-report.json');
+    const failure = runCli(base, next, interceptRename(true));
+    expect(failure.status).toBe(1);
+    expect(failure.stderr).toContain('Could not save the monthly ledger.');
+    expect(JSON.parse(await readFile(ledger, 'utf8')).reads).toBe(12);
+    expect(await readdir(dir)).toContain('test-ledger.json.lock');
+    expect(await readdir(dir)).not.toContain('next-report.json');
+    const blocked = runCli(base, next);
+    expect(blocked.status).toBe(1);
+    expect(blocked.stderr).toContain('Could not lock the monthly ledger.');
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
