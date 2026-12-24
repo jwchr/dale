@@ -2,6 +2,7 @@
 // observations, and a rider's explicit reports. A timer or phone location never creates a report.
 import { validDestinationArrival, type DestinationArrival } from './destinationArrival';
 import { createLock, reduceLock, type TripLock, type VehicleObservation } from './lock';
+import { gpsPassBlocked, validLockedRideGpsPass, type LockedRideGpsState, type LockedRideGpsUpdate } from './lockedRideGps';
 import { nyTerminalAt } from './place';
 import type { Dataset, Departure, LockableDeparture, TripInstanceId } from './types';
 
@@ -65,6 +66,8 @@ export interface BusSession {
   /** Accepted official "stopped at" reports, one per bus and stop, kept apart from the 120-entry history so a long
    *  ride never forgets that the bus already passed a stop (Greptile review of #348). */
   stopCalls?: PositionRecord[];
+  /** GPS pass estimate and coordinate-free carry, kept even after its fixes leave history. */
+  gpsPass?: LockedRideGpsState;
 }
 
 type OfficialFeedState = 'ok' | 'missing' | 'ambiguous' | 'unreachable';
@@ -112,6 +115,7 @@ export type BusSessionEvent =
   | { type: 'choose_stop'; departure: Departure; now: number; terminalIndices?: number[] }
   | { type: 'follow'; now: number }
   | { type: 'destination_arrival'; arrival: DestinationArrival; now: number }
+  | { type: 'gps_pass'; value: LockedRideGpsUpdate }
   | { type: 'start_waiting' | Exclude<RiderReportKind, 'capacity'> | 'end' | 'tick' | 'confirm_pending' | 'reject_pending'; now: number }
   | { type: 'capacity'; level: CapacityLevel; now: number }
   | { type: 'observation'; obs: VehicleObservation; source: PositionSource; receivedAt: number }
@@ -167,20 +171,35 @@ function riderReport(s: BusSession, kind: RiderReportKind, now: number, phase: R
   return { ...s, phase, lastActionAt: now, reports: [...reports, report] };
 }
 
-/** Only accepted official stop-sequence evidence says a chosen stop is behind the bus. Any accepted official
- *  report from the locked bus on this trip counts, not just the newest: a later position without a stop call
- *  must not hide that the bus already stopped beyond the chosen stop (Codex review of #332). */
-function passedPhase(s: BusSession): BusSession {
-  const dep = s.departure, last = s.lock.last, stopIndex = dep.stopIndex;
-  // A rider who said the bus arrived may already be on it, so a later stop never takes away "I boarded" (Codex, #332).
-  if (!['viewing', 'waiting'].includes(s.phase) || stopIndex === null || !last || last.tripInstanceId !== dep.tripInstanceId
-    || ['needs_confirmation', 'cancelled', 'ended'].includes(s.lock.status)) return s;
-  // The bus has left only once it stops past every back-to-back call at the same place (the same stop, or the same New York station).
+/** Evidence past the last back-to-back call at this stop or New York station. An explicit stop call wins. */
+export function passedEvidence(s: BusSession): { source: 'official' | 'gps'; observedAt: number } | undefined {
+  const dep = s.departure, stopIndex = dep.stopIndex;
+  if (stopIndex === null) return;
   const ids = dep.pattern.stopIds, term = new Set(s.terminalIndices ?? []);
   let end = stopIndex;
   while (end + 1 < ids.length && (ids[end + 1] === ids[stopIndex] || (term.has(stopIndex) && term.has(end + 1)))) end++;
-  const beyond = (s.stopCalls ?? []).some((p) => p.vehicleId === s.lock.vehicleId && p.stopCall!.stopIndex > end);
-  return beyond ? { ...s, phase: 'passed' } : s;
+  const beyond = (index: number) => index > end && !s.stopChanges?.indices.includes(index);
+  let official: PositionRecord | undefined;
+  for (const p of s.stopCalls ?? []) {
+    if (p.vehicleId === s.lock.vehicleId && p.tripInstanceId === dep.tripInstanceId && p.stopCall && beyond(p.stopCall.stopIndex)
+      && (!official || p.observedAt > official.observedAt)) official = p;
+  }
+  if (official) return { source: 'official', observedAt: official.observedAt };
+  const gps = s.gpsPass;
+  if (gps && gps.vehicleId === s.lock.vehicleId && beyond(gps.reached)) return { source: 'gps', observedAt: gps.observedAt };
+}
+
+function passedPhase(s: BusSession): BusSession {
+  // A rider who said the bus arrived may already be on it, so a later stop never takes away "I boarded" (Codex, #332).
+  if (!['viewing', 'waiting'].includes(s.phase) || !s.lock.last || s.lock.last.tripInstanceId !== s.departure.tripInstanceId
+    || gpsPassBlocked(s)) return s;
+  return passedEvidence(s) ? { ...s, phase: 'passed' } : s;
+}
+
+/** A detour, vehicle replacement or discarded saved estimate can remove the supporting evidence. */
+export function clearUnsupportedPassedPhase(s: BusSession): BusSession {
+  return s.phase === 'passed' && !gpsPassBlocked(s) && !passedEvidence(s)
+    ? { ...s, phase: s.waitingSince === undefined ? 'viewing' : 'waiting' } : s;
 }
 
 /**
@@ -221,6 +240,16 @@ export function clampFutureStamps(session: BusSession, now: number): BusSession 
 
 export function reduceBusSession(session: BusSession, event: BusSessionEvent): BusSession {
   if (isClosed(session)) return session;
+  if (event.type === 'gps_pass') {
+    if (gpsPassBlocked(session) || !event.value || typeof event.value !== 'object') return session;
+    const { tripInstanceId, ...gpsPass } = event.value;
+    if (tripInstanceId !== session.departure.tripInstanceId || !validLockedRideGpsPass(gpsPass, session)) return session;
+    const old = session.gpsPass;
+    if (old && old.vehicleId === gpsPass.vehicleId
+      && (gpsPass.reached < old.reached || gpsPass.carry[0] < old.carry[0]
+        || gpsPass.observedAt < old.observedAt || (gpsPass.reached === old.reached && gpsPass.at !== old.at))) return session;
+    return passedPhase(clearUnsupportedPassedPhase({ ...session, gpsPass }));
+  }
   const now = event.type === 'observation' ? event.receivedAt : event.now;
   if (!finiteTime(now) || now < session.lock.lockedAt) return session;
 
@@ -248,7 +277,9 @@ export function reduceBusSession(session: BusSession, event: BusSessionEvent): B
       return session.phase !== 'following' && !session.destinationArrival && validDestinationArrival(a) && a.tripInstanceId === dep.tripInstanceId
         && a.stopIndex > (dep.stopIndex ?? -1) && dep.pattern.stopIds[a.stopIndex] === a.stopId && !dep.pattern.noDropOff?.includes(a.stopIndex)
         && a.recordedAt === now && a.at >= session.lock.lockedAt && a.at <= now && session.lock.status !== 'needs_confirmation'
-        && session.lock.status !== 'cancelled' && (a.source !== 'rider' || session.phase === 'onboard')
+        && session.lock.status !== 'cancelled' && session.lock.status !== 'ended'
+        && (a.source === 'rider' ? session.phase === 'onboard'
+          : !session.stopChanges?.indices.includes(a.stopIndex) && a.vehicleId === session.lock.vehicleId)
         ? { ...session, destinationArrival: { ...a } } : session;
     }
     case 'observation': {
@@ -283,7 +314,7 @@ export function reduceBusSession(session: BusSession, event: BusSessionEvent): B
       if (event.tripInstanceId !== session.departure.tripInstanceId || !finiteTime(event.observedAt) || event.observedAt > now) return session;
       const indices = event.indices.filter((i) => Number.isInteger(i) && i >= 0 && i < session.departure.pattern.stopIds.length);
       if (!indices.length) return session;
-      return { ...session, stopChanges: { indices: [...new Set([...(session.stopChanges?.indices ?? []), ...indices])], observedAt: Math.max(session.stopChanges?.observedAt ?? 0, event.observedAt) } };
+      return clearUnsupportedPassedPhase({ ...session, stopChanges: { indices: [...new Set([...(session.stopChanges?.indices ?? []), ...indices])], observedAt: Math.max(session.stopChanges?.observedAt ?? 0, event.observedAt) } });
     }
     case 'feed_status': {
       if (event.tripInstanceId !== session.departure.tripInstanceId) return session;
@@ -304,16 +335,19 @@ export function reduceBusSession(session: BusSession, event: BusSessionEvent): B
       if (session.lock.status !== 'needs_confirmation' || !pending || pending.tripInstanceId !== session.departure.tripInstanceId) return session;
       const lock = ageLock(reduceLock(session.lock, { type: 'confirm_pending' }), now, session.officialFeed?.state);
       const record = session.pendingPosition;
-      return passedPhase({
+      const changed = lock.vehicleId !== session.lock.vehicleId;
+      const next = {
         ...session, lock, pendingPosition: undefined,
         history: record && lock.last === pending ? historyWith(session.history, record) : session.history,
         stopCalls: record && lock.last === pending ? stopCallsWith(session, record) : session.stopCalls,
-      });
+        ...(changed ? { gpsPass: undefined } : {}),
+      };
+      return passedPhase(changed && session.gpsPass ? clearUnsupportedPassedPhase(next) : next);
     }
     case 'reject_pending': {
       const lock = ageLock(reduceLock(session.lock, { type: 'reject_pending' }), now, session.officialFeed?.state);
       // Keeping the original bus re-checks its accepted stop reports, as confirming does (Codex, #332).
-      return passedPhase({ ...session, lock, pendingPosition: undefined });
+      return passedPhase(clearUnsupportedPassedPhase({ ...session, lock, pendingPosition: undefined }));
     }
     case 'start_waiting':
       return session.phase === 'viewing' && now >= session.lastActionAt

@@ -16,7 +16,8 @@ import { useFitWords } from './useFitWords';
 import { DepartureTimes } from './DepartureTimes';
 import { UsualRange } from './UsualRange';
 import { versionParts } from './versionPill';
-import { ARRIVAL_KEY, observedDestinationArrival, readLastArrival, saveLastArrival } from '../domain/destinationArrival';
+import { ARRIVAL_KEY, gpsDestinationArrival, observedDestinationArrival, readLastArrival, saveLastArrival } from '../domain/destinationArrival';
+import { lockedRideGpsPass } from '../domain/lockedRideGps';
 import { ArrivalResult } from './DestinationArrival';
 import { Fragment, lazy, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { dataStrings } from './dataStrings';
@@ -35,7 +36,7 @@ import { alightableIndex, dropIndex, isNyTerminal, samePlace } from '../domain/p
 import { gateFor, withPrintedCheck, type GateAnswer, type GatePosting } from '../domain/gate';
 import { PRINTED_165_GATES, is165 } from '../data/printed165Gates';
 import { isNjtHoliday } from '../domain/holidays';
-import { clampFutureStamps, createBusSession, reduceBusSession, terminalIndicesFor, type BusSession, type BusSessionEvent } from '../domain/busLock';
+import { clampFutureStamps, createBusSession, reduceBusSession, terminalIndicesFor, passedEvidence, type BusSession, type BusSessionEvent } from '../domain/busLock';
 import { forgetLock, loadLock, saveLock, savedSessions, type SavedLock } from '../domain/lockStore';
 import { clearHistory, historyDayType, loadHistory, pruneHistory, recordSession, sameHistory, summarize, type PastReport } from '../domain/reportHistory';
 import { cacheDepartureLists, departuresOn, nextDepartures, tripArrivalAt, tripStopTimes } from '../domain/schedule';
@@ -548,10 +549,16 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
   // Runs after the complete feed packet (including cancellations/skips) has updated the session.
   useEffect(() => {
     setActiveLock(current => {
-      if (!current || current.session.phase === 'following') return current;
+      if (!current || ds.meta.demo) return current;
+      let { session } = current;
       const index = dropIndex(ds, current.dep.pattern, current.leg.toStopId, current.dep.stopIndex + 1);
-      const arrival = observedDestinationArrival(ds, current.session, index, lockNow);
-      return arrival ? { ...current, session: reduceBusSession(current.session, { type: 'destination_arrival', arrival, now: lockNow }) } : current;
+      const value = lockedRideGpsPass(ds, session, index);
+      if (value) session = reduceBusSession(session, { type: 'gps_pass', value });
+      if (session.phase !== 'following') {
+        const arrival = observedDestinationArrival(ds, session, index, lockNow) ?? gpsDestinationArrival(ds, session, index, lockNow);
+        if (arrival) session = reduceBusSession(session, { type: 'destination_arrival', arrival, now: lockNow });
+      }
+      return session === current.session ? current : { ...current, session };
     });
   }, [activeLock?.session, lockNow, ds]);
   useEffect(() => {
@@ -1785,7 +1792,8 @@ function DepartureDetail({ ctx, dep, leg, pastReports, busSession, lockedLive, a
     <section>
       <BusCheck ds={ds} dep={dep} toStopId={leg.toStopId} lang={ctx.lang} t={t} now={ctx.now} api={LIVE_API}
         routeBadge={<RouteBadge ds={ds} routeId={dep.route.id} />} place={stopName(leg.toStopId)} stopName={stopName(dep.pattern.stopIds[dep.stopIndex]!)}
-        lock={busSession ? undefined : { another: anotherLock, onLock, onUnlockOther: onUnlock }} locked={!!busSession} lockedLive={lockedLive} lockedVehicleId={busSession?.lock.vehicleId} />
+        lock={busSession ? undefined : { another: anotherLock, onLock, onUnlockOther: onUnlock }} locked={!!busSession} lockedLive={lockedLive} lockedVehicleId={busSession?.lock.vehicleId}
+        lockedPassed={busSession?.phase === 'passed' ? passedEvidence(busSession)?.source : undefined} />
       {alightNote && <p className="warn small" role="note">{alightNote}</p>}
       {ds.meta.transcribed && isNjtHoliday(dep.serviceDate) && <p className="warn small" role="note">{t.holidayOn}</p>}
       {clockChange && <p className="warn small" role="note">{clockChange === 'back' ? t.clockBackTrip : t.clockAheadTrip}</p>}

@@ -8,7 +8,7 @@ import { isNyTerminal } from './place';
 import { LIVE_MAX_AGE_MS, validServiceDate } from './liveBus';
 export interface DestinationArrival {
   tripInstanceId: string; stopId: string; stopIndex: number; destination: string; route: string;
-  source: 'njt_stopped_at' | 'rider'; at: number; recordedAt: number; scheduledAt?: number; vehicleId?: string;
+  source: 'njt_stopped_at' | 'gps_estimate' | 'rider'; at: number; recordedAt: number; scheduledAt?: number; vehicleId?: string;
 }
 const time = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0 && Number.isFinite(new Date(v).getTime());
 const text = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0 && v.length <= 300 && !/[\u0000-\u001f\u007f]/.test(v);
@@ -17,9 +17,9 @@ export function validDestinationArrival(v: unknown): v is DestinationArrival {
   const a = v as DestinationArrival, date = typeof a.tripInstanceId === 'string' && a.tripInstanceId.split('@');
   return !!date && date.length === 2 && text(date[0]) && validServiceDate(date[1]!) && text(a.stopId) && text(a.destination) && text(a.route)
     && Number.isInteger(a.stopIndex) && a.stopIndex > 0 && a.stopIndex < 5000
-    && ['njt_stopped_at', 'rider'].includes(a.source) && time(a.at) && time(a.recordedAt) && a.at <= a.recordedAt
+    && ['njt_stopped_at', 'gps_estimate', 'rider'].includes(a.source) && time(a.at) && time(a.recordedAt) && a.at <= a.recordedAt
     && (a.scheduledAt === undefined || time(a.scheduledAt)) && (a.vehicleId === undefined || text(a.vehicleId))
-    && (a.source !== 'njt_stopped_at' || text(a.vehicleId));
+    && (a.source === 'rider' || text(a.vehicleId));
 }
 function base(ds: Dataset, s: BusSession, index: number, now: number) {
   const dep = s.departure, stop = byId(ds).stops.get(dep.pattern.stopIds[index] ?? '');
@@ -34,21 +34,43 @@ export function reportedDestinationArrival(ds: Dataset, s: BusSession, index: nu
   const value = base(ds, s, index, now);
   return value && { ...value, source: 'rider', at: now, ...(s.lock.vehicleId ? { vehicleId: s.lock.vehicleId } : {}) };
 }
-/** First fresh official STOPPED_AT sample at the exact selected drop-off, not an exact arrival instant. */
-export function observedDestinationArrival(ds: Dataset, s: BusSession, index: number, now: number): DestinationArrival | undefined {
+const freshAt = (at: number, now: number) => at <= now && now - at <= LIVE_MAX_AGE_MS;
+function freshOfficialPosition(ds: Dataset, s: BusSession, index: number, now: number) {
   if (s.phase === 'following' || ds.meta.demo || s.destinationArrival || ['left', 'ended'].includes(s.phase) || s.lock.status !== 'tracked'
-    || s.officialFeed?.state !== 'ok' || s.stopChanges?.indices.includes(index)) return;
-  const value = base(ds, s, index, now), last = s.lock.last;
+    || s.officialFeed?.state !== 'ok' || !freshAt(s.officialFeed.checkedAt, now) || s.stopChanges?.indices.includes(index)) return;
+  const last = s.lock.last;
   const record = [...s.history].reverse().find(p => p.source === 'official' && p.tripInstanceId === s.departure.tripInstanceId
     && p.vehicleId === s.lock.vehicleId && p.observedAt === last?.observedAt);
-  if (!value || !record || record.observedAt < s.lock.lockedAt || record.observedAt > now || now - record.observedAt > LIVE_MAX_AGE_MS
-    || record.receivedAt > now || now - record.receivedAt > LIVE_MAX_AGE_MS || s.officialFeed.checkedAt > now || now - s.officialFeed.checkedAt > LIVE_MAX_AGE_MS
-    || record.stopCall?.stopIndex !== index || record.stopCall.stopId !== value.stopId || record.stopCall.status !== 'stopped_at') return;
+  return record && record.observedAt >= s.lock.lockedAt && freshAt(record.observedAt, now) && freshAt(record.receivedAt, now) ? record : undefined;
+}
+/** Automatic arrival evidence in a New York terminal counts only at the trip's final stop, after any staging stops. */
+const staging = (ds: Dataset, s: BusSession, index: number) =>
+  isNyTerminal(byId(ds).stops.get(s.departure.pattern.stopIds[index] ?? '')?.terminal) && index !== s.departure.pattern.stopIds.length - 1;
+/** First fresh official STOPPED_AT sample at the exact selected drop-off, not an exact arrival instant. */
+export function observedDestinationArrival(ds: Dataset, s: BusSession, index: number, now: number): DestinationArrival | undefined {
+  const record = freshOfficialPosition(ds, s, index, now);
+  const call = record?.stopCall;
+  if (!record || !call || call.stopIndex !== index || call.status !== 'stopped_at') return;
+  const value = base(ds, s, index, now);
+  if (!value || call.stopId !== value.stopId) return;
   const stop = byId(ds).stops.get(value.stopId)!;
-  // Use the final terminal call for automatic arrival evidence, after any staging calls.
-  if (isNyTerminal(stop.terminal) && index !== s.departure.pattern.stopIds.length - 1) return;
+  if (staging(ds, s, index)) return;
   if (stop.lat === undefined || stop.lon === undefined || distanceM(record, { lat: stop.lat, lon: stop.lon }) > 60) return;
   return { ...value, source: 'njt_stopped_at', vehicleId: record.vehicleId, at: record.observedAt };
+}
+
+/**
+ * The final stop can only be counted by gpsPasses at a fix there. Middle stops can also be bracketed. The recorded pass
+ * must be at this stop itself: once the bus is recorded further along, its time belongs to that later stop, so the
+ * arrival here stays unknown rather than borrowing it.
+ */
+export function gpsDestinationArrival(ds: Dataset, s: BusSession, index: number, now: number): DestinationArrival | undefined {
+  const gps = s.gpsPass, record = freshOfficialPosition(ds, s, index, now);
+  if (!gps || !record || gps.vehicleId !== record.vehicleId || gps.reached !== index || staging(ds, s, index)
+    || gps.at < s.lock.lockedAt
+    || gps.observedAt > record.observedAt || !freshAt(gps.observedAt, now)) return;
+  const value = base(ds, s, index, now);
+  return value && { ...value, source: 'gps_estimate', vehicleId: gps.vehicleId, at: gps.at };
 }
 export const ARRIVAL_KEY = 'arriba.arrival.v1';
 export const ARRIVAL_RETENTION_MS = 7 * 86400_000;

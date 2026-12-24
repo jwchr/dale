@@ -10,13 +10,16 @@ import { displayStopName, type Strings, type Lang } from './i18n';
 export function ArrivalResult({ value, ds, t, lang, tz }: { value: Arrival; ds: Dataset; t: Strings; lang: Lang; tz: string }) {
   const a = t.arrival, clock = (at: number) => formatTime12(at, tz, lang);
   const destination = ds.stops.find(s => s.id === value.stopId)?.terminal === 'GWB' ? t.commuteGwb : stopNameCase(value.destination);
+  const estimate = value.source === 'gps_estimate';
+  const label = estimate ? a.gps : value.source === 'rider' ? a.rider : a.official;
+  const note = estimate ? a.gpsNote : value.source === 'rider' ? a.riderNote : a.officialNote;
   return <>
     <p><strong>{routeLabel(value.route, t.gateTurnpikeExpress)} · {destination}</strong></p>
     <p className="small">{new Intl.DateTimeFormat(lang, { timeZone: tz, dateStyle: 'medium' }).format(value.at)}</p>
     <dl className="arrival-times">{value.scheduledAt !== undefined && <div><dt>{a.scheduled}</dt><dd>{clock(value.scheduledAt)}</dd></div>}
-      <div><dt>{value.source === 'rider' ? a.rider : a.official}</dt><dd>{clock(value.at)}</dd></div></dl>
+      <div><dt>{label}</dt><dd>{estimate ? '~' : ''}{clock(value.at)}</dd></div></dl>
     {value.scheduledAt !== undefined && <p className="arrival-difference">{a.difference(Math.trunc((value.at - value.scheduledAt) / 60000))}</p>}
-    <p className="small">{value.source === 'rider' ? a.riderNote : a.officialNote}</p>
+    <p className="small">{note}</p>
     <p className="small muted">{a.local}</p>
   </>;
 }
