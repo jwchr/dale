@@ -263,7 +263,9 @@ export class LatestReadings {
     const near = (a?: number, b?: number) => a === b || (a !== undefined && b !== undefined && a - b < SAVED_REFRESH_MS);
     const same = last && last.text === next.text && last.lastFailure === next.lastFailure
       && near(next.receivedAt, last.receivedAt) && near(next.failedAt, last.failedAt);
-    if (same) return;
+    // A write still in flight may carry an older copy (a failure that has since cleared), so a reading that
+    // matches the last stored one still moves the change count while one is pending (Neon on #530).
+    if (same && !this.pending.has(name)) return;
     this.pending.set(name, ++this.version);
   }
 

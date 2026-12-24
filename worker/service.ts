@@ -864,10 +864,13 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       // not awaited, so it never holds up raw history; a failed write stays pending for the next run.
       const unsaved = this.latest.unsaved();
       if (unsaved) {
-        try {
-          void Promise.all(Object.entries(unsaved.entries).map(([key, value]) => this.ctx.storage.put(key, value)))
-            .then(() => this.latest.stored(unsaved.version, unsaved.entries), () => { /* The page copy is a convenience. */ });
-        } catch { /* Same: a synchronous failure only leaves the change pending. */ }
+        // Each feed is marked stored when its own write lands, so one failing feed never makes the others write again (Neon on #530).
+        for (const [key, value] of Object.entries(unsaved.entries)) {
+          try {
+            void this.ctx.storage.put(key, value)
+              .then(() => this.latest.stored(unsaved.version, { [key]: value }), () => { /* The page copy is a convenience. */ });
+          } catch { /* Same: a synchronous failure only leaves that feed pending. */ }
+        }
       }
       if (this.ghostBoard && ghostTerminals && busDvState && busDv) {
         this.ghostBoard.sampleTerminals(ghostTerminals, busDvState.locations ?? [], busDv.boardSamples,

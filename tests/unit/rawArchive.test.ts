@@ -1656,8 +1656,9 @@ describe('raw collection through the bus Worker', () => {
     let crossingResponse: (() => Response) | undefined;
     const urls: string[] = [];
     const saved = new Map<string, unknown>(); let alarmAt: number | null = null, heldPut: Promise<void> | undefined;
+    const failingPuts = new Set<string>(), putKeys: string[] = [];
     const storage = { ...h.storage, get: async <T,>(key: string) => structuredClone(saved.get(key)) as T | undefined,
-      put: async (key: string, value: unknown) => { const copy = structuredClone(value), gate = heldPut; heldPut = undefined; if (gate) await gate; saved.set(key, copy); },
+      put: async (key: string, value: unknown) => { putKeys.push(key); if (failingPuts.has(key)) throw new Error('synthetic storage failure'); const copy = structuredClone(value), gate = heldPut; heldPut = undefined; if (gate) await gate; saved.set(key, copy); },
       getAlarm: async () => alarmAt, setAlarm: async (at: number) => { alarmAt = at; }, deleteAlarm: async () => { alarmAt = null; } };
     const fetchImpl = (async (url: RequestInfo | URL, init?: RequestInit) => {
       urls.push(String(url));
@@ -1725,7 +1726,7 @@ describe('raw collection through the bus Worker', () => {
       jsonErrors,
       busDvPositions: (positions: NonNullable<typeof busDvPositions>) => { busDvPositions = positions; },
       crossings: (respond: () => Response) => { crossingResponse = respond; },
-      restart: () => { object = new Feed(ctx, env); }, feed: () => object as unknown as { journal: { pruneVerified(now: number): void }; rawArchive: { capture(...a: unknown[]): Promise<void> } }, hang: () => { hang = true; }, holdNextPut: (gate: Promise<void>) => { heldPut = gate; }, alarm: async () => { await (object as unknown as { ready: Promise<void> }).ready; alarmAt = null; return object.alarm(); }, get alarmAt() { return alarmAt; }, moveAlarm: (at: number) => { alarmAt = at; }, health: async () => (await (await object.fetch(new Request('https://test/v1/collection'))).json()).collection };
+      restart: () => { object = new Feed(ctx, env); }, feed: () => object as unknown as { journal: { pruneVerified(now: number): void }; rawArchive: { capture(...a: unknown[]): Promise<void> } }, hang: () => { hang = true; }, holdNextPut: (gate: Promise<void>) => { heldPut = gate; }, failPut: (key: string) => { failingPuts.add(key); }, putKeys, alarm: async () => { await (object as unknown as { ready: Promise<void> }).ready; alarmAt = null; return object.alarm(); }, get alarmAt() { return alarmAt; }, moveAlarm: (at: number) => { alarmAt = at; }, health: async () => (await (await object.fetch(new Request('https://test/v1/collection'))).json()).collection };
   }
 
   const readLive = '/v1/live?trip=T1&date=20261104';
@@ -2107,6 +2108,22 @@ describe('raw collection through the bus Worker', () => {
     h.time(NOW + 11 * 60_000); await h.poll();
     h.restart();
     expect(source(await packet())).toMatchObject({ receivedAt: NOW, failedAt: NOW + 11 * 60_000, lastFailure: 'http-error' });
+  });
+
+  it('a Data page save that keeps failing for one feed does not make the other feeds save again (Neon on #530)', async () => {
+    const h = await service(true, false, true, null, undefined, false, false, true, true);
+    h.failPut('latest-raw:crossingTimes');
+    await h.poll(); await new Promise(resolve => setTimeout(resolve, 0));
+    const first = h.putKeys.filter(key => key.startsWith('latest-raw:'));
+    expect(first.length).toBeGreaterThan(1);
+    expect(first).toContain('latest-raw:crossingTimes');
+    h.putKeys.length = 0;
+    h.time(NOW + 60_000); await h.poll(); await new Promise(resolve => setTimeout(resolve, 0));
+    // Feeds take turns, so the second run writes the newly polled feeds plus the one whose save failed, never the stored ones again.
+    const second = h.putKeys.filter(key => key.startsWith('latest-raw:'));
+    expect(second).toContain('latest-raw:crossingTimes');
+    expect(second.filter(key => first.includes(key))).toEqual(['latest-raw:crossingTimes']);
+    expect(h.saved.has('latest-raw:crossingTimes')).toBe(false);
   });
   it('saves one National Weather Service bundle per minute when WEATHER_RAW is on, after the crossings', async () => {
     const h = await service(true, true, true, null, undefined, false, false, true, true); await h.poll();

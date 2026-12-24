@@ -310,6 +310,20 @@ describe('Newest readings in memory', () => {
     expect(latest.unsaved()?.entries['latest-raw:njtBusAdvisories']).toMatchObject({ failedAt: now + 11 * 60_000, lastFailure: 'timeout' });
   });
 
+  it('saves a recovered answer that came back while the failure was still being written (Neon on #530)', () => {
+    const latest = new LatestReadings();
+    latest.accept('njtBusAdvisories', now, advisory);
+    saveAll(latest);
+    latest.fail('njtBusAdvisories', 'timeout', now + 60_000);
+    const failing = latest.unsaved()!;
+    // The same answer as the stored one returns before the failure's write finishes.
+    latest.accept('njtBusAdvisories', now + 120_000, advisory);
+    latest.stored(failing.version, failing.entries);
+    const entry = latest.unsaved()?.entries['latest-raw:njtBusAdvisories'];
+    expect(entry).toMatchObject({ receivedAt: now + 120_000 });
+    expect(entry).not.toHaveProperty('lastFailure');
+  });
+
   it('does not save a very large answer, so storage limits are never reached', () => {
     const latest = new LatestReadings();
     latest.accept('njtBusAdvisories', now, rss('<item><title>Detour</title><description>' + 'x'.repeat(1_600_000) + '</description></item>'));
