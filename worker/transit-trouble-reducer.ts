@@ -105,7 +105,8 @@ export interface TroubleWork {
   predictionOmissions: number; archiveGaps: number; lastAttempt: number; lastHealthy: number;
   through: number; continuitySeeded: boolean;
   /** Private stop-line positions by trip, bus and stop sequence. Only normally accepted fixes bound a pass. */
-  gps: Record<string, [carry: GpsCarry, clean: boolean]>;
+  /** `sourceAt` is the newest NJ Transit time folded for this bus, which a receipt-clamped fix can repeat later. */
+  gps: Record<string, [carry: GpsCarry, clean: boolean, sourceAt?: number]>;
   ghost?: GhostTrips;
   ghostAdjacent?: GhostBoardWindow[];
   ghostNeighbors?: GhostTrips;
@@ -145,7 +146,8 @@ function sampleStop(work: TroubleWork, day: Window, ds: Dataset, p: Presence, i:
   const prev = saved && at - saved.at < 2 * DAY_MS ? saved : undefined;
   const sameBusAndStop = prev?.bus === p.bus && prev.stop === stop;
   const sameSource = gps === !!prev?.gps;
-  if (prev && sameBusAndStop && (gps && !prev.gps || sameSource && prev.at < at)) return;
+  // A GPS arrival an earlier day already counted stays there: an official call after midnight must not move it into this day.
+  if (prev && sameBusAndStop && (gps && !prev.gps || sameSource && prev.at < at || !gps && prev.gps && prev.at < day.start)) return;
   const trip = p.match.trip, calendar = ds.calendars[trip.serviceId]!;
   const dayType = isNjtHoliday(p.serviceDate) ? 'holiday' : dayTypeOf(calendar, p.serviceDate);
   const scheduled = trip.estimated?.includes(i) ? undefined : tripArrivalAt(ds, trip, p.serviceDate, i);
@@ -404,12 +406,15 @@ export function foldPoll(work: TroubleWork, day: Window, attempt: number, batch?
     const { line } = p.match, key = JSON.stringify([p.instance, p.bus, line.fingerprint]);
     const saved = work.gps[key], before = saved?.[0];
     if (before && at <= (before[3] ?? before[0])) continue;
+    // A fix stamped ahead of our clock is first moved back to receipt time, then repeats at its own time.
+    // The repeat is the same fix: it must not move the carry's clock and shrink the next bracket (Neon, #519).
+    if (saved?.[2] !== undefined && sourceAt <= saved[2]) continue;
     const { passes, carry } = gpsPasses(line.stops, [{ at, lat: observation.lat, lon: observation.lon }], before);
     if (carry) {
       // A reset can advance the carry's clock without establishing a real arrival bound.
       const clean = carry[0] === at && carry[3] === undefined
         && (before === undefined || (before[3] === undefined && at - before[0] <= GPS_BRACKET_MS));
-      work.gps[key] = [carry, clean];
+      work.gps[key] = [carry, clean, sourceAt];
     }
     for (const pass of passes) {
       // gpsPasses excludes stop 0: a waiting bus there gives no departure time.

@@ -280,7 +280,7 @@ describe('Transit Trouble GPS stop samples', () => {
     run.poll(gpsBatch(ds, start, 0.5));
     run.poll(gpsBatch(ds, start + interval, 3.5));
     expect(run.result().stopSamples).toBe(0);
-    expect(Object.values(run.work.gps)[0]).toEqual([[start, expect.any(Number), -1, start + interval, expect.any(Number)], false]);
+    expect(Object.values(run.work.gps)[0]).toEqual([[start, expect.any(Number), -1, start + interval, expect.any(Number)], false, start + interval]);
   });
 
   it('measures a six-minute-late interpolated pass from fixes 30 seconds apart', () => {
@@ -289,6 +289,21 @@ describe('Transit Trouble GPS stop samples', () => {
     run.poll(gpsBatch(ds, at + 15_000, 1.4));
     expect(run.work.stops[stopKey(1)]).toMatchObject({ at, delay: 360_000 });
     expect(run.result()).toMatchObject({ stopSamples: 1, measuredBuses: 1, late5: 1, late10: 0 });
+  });
+
+  it('a repeat of a fix NJ Transit stamped ahead of our clock does not shrink the next bracket (Neon, #519)', () => {
+    const ds = gpsFixture(), run = replay(ds), at = start + 7 * 60_000;
+    // The fix is first moved back to receipt time, then repeats at its own time: the real gap to the next fix is 60 s.
+    run.poll(gpsBatch(ds, at, 0.6, at + 20_000));
+    run.poll(gpsBatch(ds, at + interval, 0.6, at + 20_000));
+    expect(Object.values(run.work.gps)[0]).toEqual([[at, expect.any(Number), -1], true, at + 20_000]);
+    run.poll(gpsBatch(ds, at + 2 * interval, 1.4, at + 2 * interval + 20_000));
+    expect(run.work.stops[stopKey(1)]).toMatchObject({ gps: true, delay: null });
+    expect(run.result()).toMatchObject({ stopSamples: 0, measuredBuses: 0 });
+    // The next fix 30 s later brackets its pass exactly and measures again.
+    run.poll(gpsBatch(ds, at + 3 * interval, 2.2, at + 3 * interval + 20_000));
+    expect(run.work.stops[stopKey(2)]?.delay).toEqual(expect.any(Number));
+    expect(run.result()).toMatchObject({ stopSamples: 1, measuredBuses: 1 });
   });
 
   it('counts a cold-start at-stop fix as a stop pass with no measured delay', () => {
@@ -432,6 +447,19 @@ describe('Transit Trouble GPS stop samples', () => {
     }
   });
 
+  it('an official call after midnight does not move a GPS arrival the day before already counted (CodeRabbit, #519)', () => {
+    const ds = gpsFixture(), context = matchContext(ds), at = start + 7 * 60_000, midnight = at - 5_000;
+    const whole = dayWindow(date), before = { start: whole.start, end: midnight }, after = { start: midnight, end: whole.end };
+    const first = newWork();
+    for (const row of [gpsBatch(ds, at - interval, 0.6), gpsBatch(ds, at, 1.4)]) foldPoll(first, before, row.receivedAt, row, context);
+    expect(first.stops[stopKey(1)]).toMatchObject({ at: at - 15_000, gps: true });
+    expect(finishDay(first, date, before).stopSamples).toBe(1);
+    const next = newWork(first.stops, true);
+    for (const row of [gpsBatch(ds, at, 1.4), gpsBatch(ds, at + interval, 1.4, at + interval, 1)]) foldPoll(next, after, row.receivedAt, row, context);
+    expect(next.stops[stopKey(1)]).toMatchObject({ at: at - 15_000, gps: true });
+    expect(finishDay(next, date, after).stopSamples).toBe(0);
+  });
+
   it('joins on agency time and uses observed time when the archive clamps a fix to its receipt', () => {
     const ds = gpsFixture(), run = replay(ds), at = start + 7 * 60_000;
     run.poll(gpsBatch(ds, at - interval, 0.5, at - 15_000));
@@ -472,7 +500,7 @@ describe('Transit Trouble GPS stop samples', () => {
     run.poll(gpsBatch(ds, start + interval, 3));
     run.poll(gpsBatch(ds, start + 2 * interval, 3));
     expect(run.work.stops[stopKey(3)]).toBeUndefined();
-    expect(Object.values(run.work.gps)[0]).toEqual([[start + 2 * interval, 3, -1], false]);
+    expect(Object.values(run.work.gps)[0]).toEqual([[start + 2 * interval, 3, -1], false, start + 2 * interval]);
     run.poll(gpsBatch(ds, start + 3 * interval, 3));
     expect(run.work.stops[stopKey(3)]).toMatchObject({ delay: null });
   });
@@ -482,7 +510,7 @@ describe('Transit Trouble GPS stop samples', () => {
     run.poll(gpsBatch(ds, start, 3.5));
     run.poll(gpsBatch(ds, reset, 2));
     expect(run.work.stops[stopKey(2)]).toBeUndefined();
-    expect(Object.values(run.work.gps)[0]).toEqual([[reset, 2, -1], false]);
+    expect(Object.values(run.work.gps)[0]).toEqual([[reset, 2, -1], false, reset]);
     run.poll(gpsBatch(ds, reset + interval, 2));
     expect(run.work.stops[stopKey(2)]).toMatchObject({ delay: null });
   });

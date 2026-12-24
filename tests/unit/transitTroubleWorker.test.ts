@@ -222,6 +222,20 @@ describe('Transit Trouble replay and endpoint with real SQLite', () => {
     h.db.prepare('UPDATE dale_trouble_scratch SET body=? WHERE method=? AND kind=? AND part=0')
       .run(JSON.stringify(legacy), METHOD_VERSION, 'work');
     h.r2.limitPage(Infinity);
+    // An old deferral must not outlive the restart, and the restart commits in a step of its own (Neon, #519).
+    const old = h.control();
+    if (old.job.ghostStart !== undefined) {
+      old.job.ghostReplayFrom = old.job.ghostStart;
+      h.db.prepare('UPDATE dale_trouble_control SET body=? WHERE method=?').run(JSON.stringify(old), METHOD_VERSION);
+    }
+    await h.start().step(now, 5000);
+    now += 60_000;
+    const reset = JSON.parse(h.scratch('work')) as TroubleWork, cursor = h.control().job;
+    expect(reset).toMatchObject({ gps: {}, polls: 0, lastAttempt: 0 });
+    expect(Boolean(reset.ghost)).toBe(!prior);
+    expect(cursor).toMatchObject({ date, partition: '2026-12-01' });
+    expect(cursor.after).toBeUndefined();
+    expect(cursor.ghostReplayFrom).toBeUndefined();
     await finish({ ...baseline, job: baseline.start() }, nextMorning, '2026-12-01');
     await finish({ ...h, job: h.start() }, now, '2026-12-01');
     const actual = scanStored(h), expected = scanStored(baseline);
