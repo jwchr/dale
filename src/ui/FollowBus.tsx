@@ -1,8 +1,8 @@
 import { useEffect, useRef } from 'react';
-import type { BusSession, BusSessionEvent } from '../domain/busLock';
+import { passedEvidence, type BusSession, type BusSessionEvent } from '../domain/busLock';
 import type { EarlierBus } from '../domain/earlierBuses';
 import { LIVE_MAX_AGE_MS } from '../domain/liveBus';
-import { alightableIndex, canBoardAt, samePlace } from '../domain/place';
+import { alightableIndex, canBoardAt } from '../domain/place';
 import { tripStopTimes } from '../domain/schedule';
 import type { Dataset, Departure } from '../domain/types';
 import { ButtonLabel } from './BilingualButtons';
@@ -70,20 +70,18 @@ export function FollowStops({ ds, dep, session, lang, now, live, origin, toStopI
   const { lock, departure } = session;
   // Kept apart from the 120-entry GPS history, so a long ride still knows which stops are behind the bus (Greptile, #348).
   const calls = (session.stopCalls ?? []).filter(p => p.tripInstanceId === departure.tripInstanceId && p.vehicleId === lock.vehicleId
-    && dep.pattern.stopIds[p.stopCall!.stopIndex] === p.stopCall!.stopId).sort((a, b) => a.observedAt - b.observedAt);
+    && dep.pattern.stopIds[p.stopCall!.stopIndex] === p.stopCall!.stopId && !session.stopChanges?.indices.includes(p.stopCall!.stopIndex));
   const furthest = calls.reduce<typeof calls[number] | undefined>((best, p) =>
     !best || p.stopCall!.stopIndex >= best.stopCall!.stopIndex ? p : best, undefined);
-  // A later official call at a different place is the evidence for the passed message.
-  let passedIndex = dep.stopIndex;
-  while (passedIndex + 1 < dep.pattern.stopIds.length && samePlace(ds, dep.pattern.stopIds[passedIndex + 1]!, dep.pattern.stopIds[dep.stopIndex]!)) passedIndex++;
-  const passedReport = calls.slice().reverse().find(p => p.stopCall!.stopIndex > passedIndex);
+  const passed = session.phase === 'passed' ? passedEvidence(session) : undefined;
   const gps = origin && ['gps', 'gps-estimate'].includes(origin.bus.stop.evidence?.kind ?? '') ? origin.bus.stop.evidence! : undefined;
   const originTime = gps?.at ?? origin?.bus.stop.scheduledAt;
   const originName = origin && stopName(dep.pattern.stopIds[origin.index]!);
   const stillComing = !gps && origin && furthest?.stopCall && lock.status === 'tracked'
     && now - furthest.observedAt <= LIVE_MAX_AGE_MS && furthest.stopCall.stopIndex < origin.index ? furthest : undefined;
   const originIndex = origin ? origin.index - Number(!!stillComing) : dep.stopIndex - 1;
-  const from = Math.max(departure.stopIndex ?? originIndex, furthest?.stopCall?.stopIndex ?? -1);
+  const from = Math.max(departure.stopIndex ?? originIndex, furthest?.stopCall?.stopIndex ?? -1,
+    passed?.source === 'gps' ? session.gpsPass!.reached : -1);
   const times = tripStopTimes(ds, dep);
   const snapshot = live?.snapshot;
   const predictions = snapshot?.updates.state === 'ok' && !snapshot.cancelledAt && now - snapshot.receivedAt <= LIVE_MAX_AGE_MS
@@ -100,9 +98,9 @@ export function FollowStops({ ds, dep, session, lang, now, live, origin, toStopI
       <span className="small muted earlier-source">{stillComing ? `${s.report} · ${age(stillComing.observedAt)}`
         : <EarlierSource bus={origin.bus} ds={ds} lang={lang} now={now} />}</span>
     </p>}
-    {session.phase === 'passed' && <p className="warn" role="status">
+    {passed && <p className="warn" role="status">
       <strong>{s.alreadyPassed(stopName(dep.pattern.stopIds[dep.stopIndex]!))}</strong>
-      <span className="small earlier-source">{s.report}{passedReport && <> · {age(passedReport.observedAt)}</>}</span>
+      <span className="small earlier-source">{passed.source === 'gps' ? s.gpsPassSource : s.report} · {age(passed.observedAt)}</span>
     </p>}
     <FollowMap ds={ds} dep={dep} session={session} lang={lang} now={now} from={from} predictionFor={predictionFor} />
     <h2>{s.nextStops}</h2>

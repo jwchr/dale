@@ -16,7 +16,8 @@ import { useFitWords } from './useFitWords';
 import { DepartureTimes } from './DepartureTimes';
 import { UsualRange } from './UsualRange';
 import { versionParts } from './versionPill';
-import { ARRIVAL_KEY, observedDestinationArrival, readLastArrival, saveLastArrival } from '../domain/destinationArrival';
+import { ARRIVAL_KEY, gpsDestinationArrival, observedDestinationArrival, readLastArrival, saveLastArrival } from '../domain/destinationArrival';
+import { lockedRideGpsPass } from '../domain/lockedRideGps';
 import { ArrivalResult } from './DestinationArrival';
 import { Fragment, lazy, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { dataStrings } from './dataStrings';
@@ -548,10 +549,16 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
   // Runs after the complete feed packet (including cancellations/skips) has updated the session.
   useEffect(() => {
     setActiveLock(current => {
-      if (!current || current.session.phase === 'following') return current;
-      const index = dropIndex(ds, current.dep.pattern, current.leg.toStopId, current.dep.stopIndex + 1);
-      const arrival = observedDestinationArrival(ds, current.session, index, lockNow);
-      return arrival ? { ...current, session: reduceBusSession(current.session, { type: 'destination_arrival', arrival, now: lockNow }) } : current;
+      if (!current || ds.meta.demo) return current;
+      let { session } = current;
+      const value = lockedRideGpsPass(ds, session);
+      if (value) session = reduceBusSession(session, { type: 'gps_pass', value });
+      if (session.phase !== 'following') {
+        const index = dropIndex(ds, current.dep.pattern, current.leg.toStopId, current.dep.stopIndex + 1);
+        const arrival = observedDestinationArrival(ds, session, index, lockNow) ?? gpsDestinationArrival(ds, session, index, lockNow);
+        if (arrival) session = reduceBusSession(session, { type: 'destination_arrival', arrival, now: lockNow });
+      }
+      return session === current.session ? current : { ...current, session };
     });
   }, [activeLock?.session, lockNow, ds]);
   useEffect(() => {

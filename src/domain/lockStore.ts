@@ -5,7 +5,8 @@ import { validDestinationArrival } from './destinationArrival';
 // A saved lock is only offered back (never resumed silently) and only while it still matches the
 // loaded schedule, its trip, and its day. The invented demo is never saved.
 import type { BusSession } from './busLock';
-import { clampFutureStamps, terminalIndicesFor } from './busLock';
+import { clampFutureStamps, clearUnsupportedPassedPhase, terminalIndicesFor } from './busLock';
+import { validLockedRideGpsPass } from './lockedRideGps';
 import { KEPT_MAX } from './lock';
 import type { Dataset, Departure } from './types';
 import { tripTimeAt } from './schedule';
@@ -50,9 +51,12 @@ export function loadLock<L>(store: Store, ds: Dataset, now: number): SavedLock<L
     if (saved && saved.v === 1 && saved.feedVersion === ds.meta.feedVersion && validFor(ds, saved, now)) {
       // Rebuilt from the schedule every time, so a lock saved before this field existed still treats
       // back-to-back Port Authority stops as one place on Resume (Greptile on #332).
-      const { terminalIndices: _old, ...rest } = clampFutureStamps(saved.session, now);
+      const { terminalIndices: _old, gpsPass, ...rest } = clampFutureStamps(saved.session, now);
       const terminalIndices = terminalIndicesFor(ds, saved.dep.pattern.stopIds, saved.dep.stopIndex);
-      return { ...saved, session: terminalIndices.length ? { ...rest, terminalIndices } : rest };
+      const session = terminalIndices.length ? { ...rest, terminalIndices } : rest;
+      if (gpsPass === undefined) return { ...saved, session };
+      return { ...saved, session: validLockedRideGpsPass(gpsPass, session)
+        ? { ...session, gpsPass } : clearUnsupportedPassedPhase(session) };
     }
   } catch { /* Corrupt nested state must not prevent the app from opening. */ }
   forgetLock(store);
