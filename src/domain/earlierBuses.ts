@@ -48,6 +48,11 @@ export function parseEarlierQuery(params: URLSearchParams, ds: Dataset): Earlier
   return { route, stop, direction: Number(direction) as 0 | 1 };
 }
 
+function dropStopPredictions(row: EarlierTrip, index: number) {
+  delete row.predictions[`${index}:arrival`];
+  delete row.predictions[`${index}:departure`];
+}
+
 export function createEarlierDomain(ds: Dataset) {
   const trips = new Map(ds.trips.map(t => [t.id, t])), patterns = new Map(ds.patterns.map(p => [p.id, p]));
   const routes = new Map(ds.routes.map(r => [r.id, r]));
@@ -111,6 +116,7 @@ export function createEarlierDomain(ds: Dataset) {
       if (!m || !Number.isSafeInteger(call.stopIndex) || typeof call.stopId !== 'string' || m.pattern.stopIds[call.stopIndex] !== call.stopId) continue;
       const row = state.trips[o.tripInstanceId] ??= { gps: {}, predictions: {} };
       row.gps[call.stopIndex] = Math.min(row.gps[call.stopIndex] ?? Infinity, o.observedAt);
+      dropStopPredictions(row, call.stopIndex);
       if (!row.progress || call.stopIndex > row.progress[1] || (call.stopIndex === row.progress[1] && o.observedAt > row.progress[0]))
         row.progress = [o.observedAt, call.stopIndex];
     }
@@ -123,6 +129,7 @@ export function createEarlierDomain(ds: Dataset) {
       for (const pass of r.passes) {
         const est = row.est ??= {};
         est[pass.stopIndex] = Math.min(est[pass.stopIndex] ?? Infinity, pass.at);
+        dropStopPredictions(row, pass.stopIndex);
         if (!row.progress || pass.stopIndex > row.progress[1]) row.progress = [pass.at, pass.stopIndex];
       }
     }
@@ -135,10 +142,11 @@ export function createEarlierDomain(ds: Dataset) {
       // Cancellation/skips invalidate predictions, never observations. Missing reports do neither.
       if (u.cancelled) { row.predictions = {}; row.cancelledAt = u.observedAt; continue; }
       if (u.observedAt === row.cancelledAt) continue;
-      for (const index of u.skippedStops ?? []) { delete row.predictions[`${index}:arrival`]; delete row.predictions[`${index}:departure`]; }
+      for (const index of u.skippedStops ?? []) dropStopPredictions(row, index);
       for (const p of u.predictions ?? []) {
         if (!Number.isSafeInteger(p.stopIndex) || !m.pattern.stopIds[p.stopIndex] || !['arrival', 'departure'].includes(p.kind)
           || !validAt(p.observedAt) || p.observedAt !== u.observedAt || !Number.isSafeInteger(p.at) || p.at <= 0 || (u.skippedStops ?? []).includes(p.stopIndex)) continue;
+        if (row.gps[p.stopIndex] !== undefined || row.est?.[p.stopIndex] !== undefined) continue;
         const key = `${p.stopIndex}:${p.kind}`;
         if (p.observedAt > (row.predictions[key]?.observedAt ?? 0)) row.predictions[key] = { stopIndex: p.stopIndex, kind: p.kind, at: p.at, observedAt: p.observedAt };
       }

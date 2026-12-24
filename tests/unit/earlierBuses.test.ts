@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it } from 'vitest';
 import { createEarlierDomain, parseEarlierAnswer, parseEarlierQuery, type EarlierQuery, type EarlierState } from '../../src/domain/earlierBuses';
+import type { Trip } from '../../src/domain/types';
 import { EarlierBuses, EARLIER_MAX_BYTES, EARLIER_MAX_TRIPS } from '../../worker/earlier-buses';
 import { HistoryJournal, historyContextKey, type HistoryStorage } from '../../worker/history-journal';
 import { createFeedClass, createRouter } from '../../worker/service';
@@ -17,24 +18,54 @@ const prediction = (clock = '07:46') => ({ tripInstanceId: 'T1@20261104', observ
   { stopIndex: 2, at: at(clock), observedAt: at('07:10'), kind: 'arrival' as const }] });
 const dbs: DatabaseSync[] = [];
 afterEach(() => dbs.splice(0).forEach(db => db.close()));
-function harness(data = ds) {
-  const db = new DatabaseSync(':memory:'); dbs.push(db); let fail = false, size = 4096;
+function harness(data = ds, contextKey = 'ctx') {
+  const db = new DatabaseSync(':memory:'); dbs.push(db); let failOn = '', size = 4096;
   const storage: HistoryStorage = {
     sql: { get databaseSize() { return size; }, exec(q, ...b) {
-      if (fail && q.startsWith('INSERT INTO dale_earlier_buses')) throw Error('synthetic crash');
+      if (failOn && q.startsWith(failOn)) throw Error('synthetic crash');
       const rows = db.prepare(q).all(...b) as Record<string, unknown>[];
       return { toArray: () => rows };
     } },
     transactionSync<T>(cb: () => T): T { db.exec('BEGIN'); try { const out = cb(); db.exec('COMMIT'); return out; } catch (e) { db.exec('ROLLBACK'); throw e; } },
   };
-  new HistoryJournal(storage, data, 'ctx');
-  const projection = new EarlierBuses(storage, data, 'ctx');
-  const insert = (attempt: number, records: unknown[], context = 'ctx', extra = {}) => {
+  new HistoryJournal(storage, data, contextKey);
+  const projection = new EarlierBuses(storage, data, contextKey);
+  const insert = (attempt: number, records: unknown[], context = contextKey, extra = {}) => {
     const text = JSON.stringify({ records, ...extra });
     db.prepare('INSERT INTO dale_history_batches(attempt,received_at,feed_version,context_key,bytes,body) VALUES(?,?,?,?,?,?)')
       .run(attempt, attempt, ds.meta.feedVersion, context, text.length, text);
   };
-  return { db, storage, projection, insert, databaseSize: (n: number) => { size = n; }, crash: (v: boolean) => { fail = v; } };
+  const parts = () => db.prepare('SELECT body FROM dale_earlier_buses_parts ORDER BY part').all().map(row => String(row.body));
+  const body = () => parts().join('');
+  return { db, storage, projection, insert, parts, body, saved: () => JSON.parse(body()) as EarlierState,
+    databaseSize: (n: number) => { size = n; },
+    crash: (enabled: boolean, statement = 'INSERT INTO dale_earlier_buses_parts') => { failOn = enabled ? statement : ''; } };
+}
+
+function longRuns(stopCount: number, tripCount = 3400) {
+  const data = structuredClone(ds), original = data.trips.find(t => t.id === 'T1')!;
+  const pattern = data.patterns.find(p => p.id === original.patternId)!;
+  const start = data.stops.find(s => s.id === '1')!, terminal = data.stops.find(s => s.id === '3')!;
+  const stops = [start, ...Array.from({ length: stopCount - 1 }, (_, i) => ({
+    ...(i === stopCount - 2 ? terminal : start), id: `SYN-STOP-${i}`, lat: start.lat! + (i + 1) * 0.001, lon: start.lon!,
+  }))];
+  data.stops.push(...stops.slice(1));
+  data.patterns.push({ ...pattern, id: 'SYN-PATTERN', stopIds: stops.map(s => s.id) });
+  const trips = Array.from({ length: tripCount }, (_, i) => {
+    const startSeconds = 7 * 3600 + Math.floor(14 * 3600 * i / (tripCount - 1));
+    const times = stops.map((_, index) => startSeconds + index * 30);
+    return { ...original, patternId: 'SYN-PATTERN', id: `SYN-TRIP-${i}`, times, arrivals: times, estimated: [] };
+  });
+  data.trips.push(...trips);
+  // Three minutes between fixes brackets up to 48 stops without exceeding the GPS speed limit.
+  const fixStops = stops.filter((_, i) => i % 48 === 0 || i === stops.length - 1);
+  const fixes = (runs: Trip[], date: string, endAt: (trip: Trip) => number) => runs.flatMap(trip => {
+    const end = endAt(trip);
+    return fixStops.map(({ lat, lon }, i) => ({ observation: {
+      tripInstanceId: `${trip.id}@${date}`, observedAt: end - (fixStops.length - 1 - i) * 180_000, lat, lon,
+    } }));
+  });
+  return { data, trips, fixes };
 }
 
 it('reports earliest official GPS sample and latest prediction separately; replay is idempotent and private', () => {
@@ -50,6 +81,39 @@ it('reports earliest official GPS sample and latest prediction separately; repla
   expect(answer.items[0]!.portAuthority!.evidence).toMatchObject({ kind: 'gps', minutesLate: 3 });
   expect(parseEarlierAnswer(answer, query)).toEqual(answer);
   expect(JSON.stringify(answer)).not.toMatch(/PRIVATE|vehicle|tripInstance|T1@|lat|lon|context/);
+});
+
+it('discards both prediction kinds for stopped calls and GPS passes while keeping the newest unpassed prediction', () => {
+  const domain = createEarlierDomain(ds), state = fresh(), id = 'T1@20261104';
+  const predictions = (observedAt: number, predictedAt: number) => ({ tripInstanceId: id, observedAt,
+    predictions: [0, 1, 2].flatMap(stopIndex => (['arrival', 'departure'] as const).map(kind => ({
+      stopIndex, kind, at: predictedAt, observedAt,
+    }))) });
+  domain.fold(state, { tripChanges: [predictions(at('07:10'), at('07:46'))] }, now);
+  const row = state.trips[id]!;
+  expect(Object.keys(row.predictions)).toHaveLength(6);
+  domain.fold(state, { records: [sample(0, '07:03')] }, now);
+  expect(Object.keys(row.predictions).sort()).toEqual(['1:arrival', '1:departure', '2:arrival', '2:departure']);
+  const terminal = ds.stops.find(s => s.id === '3')!;
+  domain.fold(state, { records: [{ observation: { tripInstanceId: id, observedAt: at('07:44'), lat: terminal.lat, lon: terminal.lon } }] }, now);
+  expect(Object.keys(row.predictions).sort()).toEqual(['1:arrival', '1:departure']);
+  const latest = predictions(at('07:45'), at('07:47'));
+  domain.fold(state, { tripChanges: [latest, predictions(at('07:40'), at('07:48'))] }, now);
+  expect(Object.keys(row.predictions).sort()).toEqual(['1:arrival', '1:departure']);
+
+  // The old fold kept every newest prediction, even where the answer preferred a GPS time.
+  const legacy = structuredClone(state);
+  legacy.trips[id]!.predictions = Object.fromEntries(latest.predictions.map(p => [`${p.stopIndex}:${p.kind}`, p]));
+  const middleQuery = { ...query, stop: '2' };
+  expect(domain.answer(state, query, now)).toEqual(domain.answer(legacy, query, now));
+  expect(domain.answer(state, middleQuery, now)).toEqual(domain.answer(legacy, middleQuery, now));
+  expect(domain.answer(state, query, now).items[0]).toMatchObject({
+    stop: { evidence: { kind: 'gps', at: at('07:03') } },
+    portAuthority: { evidence: { kind: 'gps-estimate', at: at('07:44') } },
+  });
+  expect(domain.answer(state, middleQuery, now).items[0]?.stop.evidence).toMatchObject({
+    kind: 'prediction', at: at('07:47'), sourceAt: at('07:45'),
+  });
 });
 
 it('never converts a missing stop call, future report, first sighting at the boarding stop, or wrong stop into departure', () => {
@@ -295,6 +359,98 @@ it('returns only the latest five exact scheduled trips', () => {
   expect(answer.items.map(i => i.stop.scheduledAt)).toEqual([5, 4, 3, 2, 1].map(i => at('07:00') + i * 60_000));
 });
 
+it('keeps a full day of GPS estimates across parts and lists the latest departure after restart', () => {
+  const { data, trips, fixes } = longRuns(49), h = harness(data);
+  const latest = at('22:00'), earlier = latest - 30_000;
+  const scheduledEnd = (trip: Trip) => at('00:00') + trip.times.at(-1)! * 1000;
+  const earlyRecords = fixes(trips.slice(0, -1), '20261104', scheduledEnd);
+  const latestRecords = fixes(trips.slice(-1), '20261104', scheduledEnd);
+  h.insert(earlier, earlyRecords);
+  h.projection.fold(earlier, () => true);
+  h.insert(latest, latestRecords);
+  h.projection.fold(latest + 300_000, () => true);
+
+  const saved = h.saved();
+  expect(saved).toMatchObject({ checkpoint: latest, through: latest, gap: false });
+  expect(Object.keys(saved.trips)).toHaveLength(3400);
+  expect(Object.keys(saved.trips['SYN-TRIP-3399@20261104']!.est!)).toHaveLength(48);
+  expect(Buffer.byteLength(h.body())).toBeGreaterThan(1_800_000);
+  expect(h.parts().length).toBeGreaterThan(1);
+  expect(h.parts().every(part => Buffer.byteLength(part) < 2_000_000)).toBe(true);
+
+  const queryNow = latest + 300_000;
+  const domain = createEarlierDomain(data);
+  const expected = { ...fresh(), coverageStart: earlier, through: latest, checkpoint: latest };
+  domain.fold(expected, { records: earlyRecords }, queryNow);
+  domain.fold(expected, { records: latestRecords }, queryNow);
+  expect(h.body() === JSON.stringify(expected)).toBe(true);
+  const answer = new EarlierBuses(h.storage, data, 'ctx').answer(query, queryNow);
+  expect(answer).toEqual(h.projection.answer(query, queryNow));
+  expect(answer?.items).toHaveLength(5);
+  expect(answer?.items[0]).toMatchObject({ stop: { scheduledAt: at('21:00') },
+    portAuthority: { evidence: { kind: 'gps-estimate', at: at('21:24') } } });
+});
+
+it('removes stale higher parts on a smaller commit and rolls back all parts if the delete fails', () => {
+  const { data, trips, fixes } = longRuns(49, 800), h = harness(data);
+  const tomorrow = Date.parse('2026-11-05T03:00:00-05:00');
+  h.insert(now, fixes(trips, '20261104', () => now));
+  h.projection.fold(now, () => true);
+  const before = h.parts();
+  expect(before.length).toBeGreaterThan(2);
+
+  h.insert(tomorrow, []);
+  h.crash(true, 'DELETE FROM dale_earlier_buses_parts');
+  h.projection.fold(tomorrow, () => true);
+  expect(h.parts()).toEqual(before);
+  expect(h.projection.answer(query, now)?.through).toBe(now);
+  h.crash(false);
+  const reservations: number[] = [];
+  h.projection.fold(tomorrow + 30_000, units => { reservations.push(units); return true; });
+  expect(h.parts()).toHaveLength(1);
+  expect(reservations).toEqual([before.length]); // One rewritten part and every deleted row.
+  expect(h.saved()).toMatchObject({ checkpoint: tomorrow, gap: false });
+  expect(h.saved().trips).toEqual({});
+  expect(new EarlierBuses(h.storage, data, 'ctx').answer(query, tomorrow)?.items).toEqual([]);
+});
+
+it('reads and preserves the legacy row, then prefers the new parts with intact surrogate pairs', () => {
+  const prefix = '{"v":1,"context":"';
+  const context = 'x'.repeat(249_999 - prefix.length) + '🚍'; // Put the high surrogate at the end of the first part.
+  const h = harness(ds, context), first = at('07:03'), next = first + 30_000;
+  const legacy = { ...fresh(), context, checkpoint: first, through: first, coverageStart: first, gap: true };
+  createEarlierDomain(ds).fold(legacy, { records: [sample(0, '07:03'), sample(1, '07:03')] }, first);
+  const original = JSON.stringify(legacy);
+  h.db.prepare('INSERT INTO dale_earlier_buses(id,body) VALUES(1,?)').run(original);
+  expect(h.parts()).toEqual([]);
+  expect(h.projection.answer(query, now)).toMatchObject({ through: first, gap: true, items: [{ route: '165' }] });
+
+  h.insert(next, []);
+  h.projection.fold(now, () => true);
+  expect(h.parts()).toHaveLength(2);
+  expect(h.db.prepare('SELECT body FROM dale_earlier_buses WHERE id=1').get()?.body === original).toBe(true);
+  expect(h.body() === JSON.stringify({ ...legacy, checkpoint: next, through: next })).toBe(true);
+  expect(new EarlierBuses(h.storage, ds, context).answer(query, now)).toEqual(h.projection.answer(query, now));
+});
+
+it('reserves a write for each part plus the delete and keeps the checkpoint on refusal', () => {
+  const { data, trips, fixes } = longRuns(49, 800), h = harness(data);
+  const first = now - 30_000;
+  h.insert(first, []);
+  h.projection.fold(first, () => true);
+  const before = h.parts(), reservations: number[] = [];
+  h.insert(now, fixes(trips, '20261104', () => now));
+  h.projection.fold(now + 300_000, units => { reservations.push(units); return false; });
+  expect(h.parts()).toEqual(before);
+  expect(h.projection.answer(query, now)?.through).toBe(first);
+  const restarted = new EarlierBuses(h.storage, data, 'ctx');
+  expect(restarted.answer(query, now)?.through).toBe(first);
+  restarted.fold(now, units => { reservations.push(units); return true; });
+  expect(h.parts().length).toBeGreaterThan(2);
+  expect(reservations).toEqual([h.parts().length + 1, h.parts().length + 1]);
+  expect(h.saved().checkpoint).toBe(now);
+});
+
 it('refuses unsafe storage but advances an oversized trip page with an explicit gap', () => {
   const h = harness(); let reserves = 0;
   h.insert(at('07:03'), [sample(0, '07:03')]); h.insert(at('07:43'), [sample(2, '07:43')]);
@@ -316,7 +472,7 @@ it('refuses unsafe storage but advances an oversized trip page with an explicit 
   full.projection.fold(now, () => { beyondLimitReserves++; return true; });
   expect(beyondLimitReserves).toBe(1);
   expect(full.projection.answer(query, now)).toMatchObject({ gap: true, through: at('07:03') + EARLIER_MAX_TRIPS, items: [] });
-  const saved = JSON.parse(String(full.db.prepare('SELECT body FROM dale_earlier_buses').get()!.body));
+  const saved = full.saved();
   expect(saved.checkpoint).toBe(at('07:03') + EARLIER_MAX_TRIPS);
   expect(Object.keys(saved.trips).length).toBeLessThanOrEqual(EARLIER_MAX_TRIPS);
   full.insert(at('07:43'), [], 'ctx');
@@ -326,25 +482,46 @@ it('refuses unsafe storage but advances an oversized trip page with an explicit 
 });
 
 
-it('omits an oversized byte page atomically, retains prior evidence, then continues replay after restart', () => {
-  const data = structuredClone(ds), trip = data.trips.find(t => t.id === 'T1')!;
-  const pattern = data.patterns.find(p => p.id === trip.patternId)!;
-  pattern.stopIds.push(...Array.from({ length: Math.ceil(EARLIER_MAX_BYTES / 60) }, () => '1'));
+it('drops all predictions to fit a page while keeping its new GPS evidence and leaving gap false', () => {
+  const { data, trips } = longRuns(100, 1200), h = harness(data);
+  const first = at('07:03'), next = first + 30_000;
+  h.insert(first, [], 'ctx', { tripChanges: [prediction()] });
+  h.projection.fold(now, () => true);
+  expect(h.saved().trips['T1@20261104']?.predictions).toHaveProperty('2:arrival');
+  const updates = { tripChanges: trips.map(trip => ({ tripInstanceId: `${trip.id}@20261104`, observedAt: next,
+    predictions: trip.times.map((_, stopIndex) => ({ stopIndex, kind: 'arrival', observedAt: next, at: at('07:45') })) })) };
+  const records = [sample(0, '07:03'), sample(1, '07:03')];
+  const unbounded = h.saved();
+  createEarlierDomain(data).fold(unbounded, { records, ...updates }, now);
+  expect(Buffer.byteLength(JSON.stringify(unbounded))).toBeGreaterThan(EARLIER_MAX_BYTES);
+
+  h.insert(next, records, 'ctx', updates);
+  h.projection.fold(now + 300_000, () => true);
+  const saved = h.saved();
+  expect(saved).toMatchObject({ checkpoint: next, through: next, gap: false });
+  expect(Object.values(saved.trips).every(row => Object.keys(row.predictions).length === 0)).toBe(true);
+  expect(new EarlierBuses(h.storage, data, 'ctx').answer(query, now)?.items[0]?.stop.evidence).toMatchObject({ kind: 'gps', at: first });
+});
+
+it('omits an oversized GPS page atomically, retains prior evidence, then continues replay after restart', () => {
+  const { data, trips, fixes } = longRuns(180);
   const h = harness(data);
   h.insert(at('07:03'), [sample(0, '07:03')]);
   h.projection.fold(now, () => true);
-  const before = String(h.db.prepare('SELECT body FROM dale_earlier_buses').get()!.body);
-  h.insert(at('07:04'), [], 'ctx', { tripChanges: [{ tripInstanceId: 'T1@20261104', observedAt: at('07:04'),
-    predictions: pattern.stopIds.map((_, stopIndex) => ({ stopIndex, at: at('07:45'), observedAt: at('07:04'), kind: 'arrival' })) }] });
+  const before = h.body(), records = fixes(trips, '20261104', () => at('07:03'));
+  const unbounded = h.saved();
+  createEarlierDomain(data).fold(unbounded, { records }, now);
+  expect(Buffer.byteLength(JSON.stringify(unbounded))).toBeGreaterThan(EARLIER_MAX_BYTES);
+  h.insert(at('07:04'), records);
   h.projection.fold(now + 300000, () => false);
-  expect(h.db.prepare('SELECT body FROM dale_earlier_buses').get()!.body).toBe(before);
+  expect(h.body()).toBe(before);
   h.crash(true); new EarlierBuses(h.storage, data, 'ctx').fold(now + 300000, () => true);
-  expect(h.db.prepare('SELECT body FROM dale_earlier_buses').get()!.body).toBe(before);
+  expect(h.body()).toBe(before);
   h.crash(false); new EarlierBuses(h.storage, data, 'ctx').fold(now + 300000, () => true);
-  const row = String(h.db.prepare('SELECT body FROM dale_earlier_buses').get()!.body), saved = JSON.parse(row);
+  const saved = h.saved();
   expect(saved).toMatchObject({ checkpoint: at('07:04'), through: at('07:04'), gap: true });
   expect(saved.trips).toEqual(JSON.parse(before).trips);
-  expect(Buffer.byteLength(row)).toBeLessThanOrEqual(1000000);
+  expect(Buffer.byteLength(h.body())).toBeLessThanOrEqual(1000000);
   h.insert(at('07:43'), [sample(2, '07:43')]);
   const restarted = new EarlierBuses(h.storage, data, 'ctx');
   restarted.fold(now + 600000, () => true);
@@ -406,32 +583,28 @@ it('uses the 3 a.m. Eastern clock hour on both clock-change days (CodeRabbit #42
 
 it.each(['trips', 'bytes'] as const)('prunes restored trips at advanced Eastern through after repeated %s overflows', limit => {
   const midnight = Date.parse('2026-11-05T00:00:00-05:00'), before = midnight - 30_000;
-  const data = structuredClone(ds), trip = data.trips.find(t => t.id === 'T1')!;
+  const oversized = limit === 'bytes' ? longRuns(180) : undefined;
+  const data = oversized?.data ?? structuredClone(ds), trip = data.trips.find(t => t.id === 'T1')!;
   if (limit === 'trips') data.trips.push(...Array.from({ length: EARLIER_MAX_TRIPS + 1 }, (_, i) => ({ ...trip, id: `OVERFLOW${i}` })));
-  const pattern = data.patterns.find(p => p.id === trip.patternId)!;
-  if (limit === 'bytes') pattern.stopIds.push(...Array.from({ length: Math.ceil(EARLIER_MAX_BYTES / 60) }, () => '1'));
   const h = harness(data);
   h.insert(before, [sample(0, '07:03', 'T1@20261103'), sample(0, '07:03')], 'ctx', { tripChanges: [{
     tripInstanceId: 'T2@20261104', observedAt: before,
     predictions: [{ stopIndex: 0, kind: 'departure', at: midnight + 13 * 60_000, observedAt: before }],
   }] });
   h.projection.fold(before, () => true);
-  const read = () => JSON.parse(String(h.db.prepare('SELECT body FROM dale_earlier_buses').get()!.body)) as EarlierState;
-  const initial = read();
+  const initial = h.saved();
   expect(Object.keys(initial.trips).sort()).toEqual(['T1@20261103', 'T1@20261104', 'T2@20261104']);
   const retained = { 'T1@20261104': initial.trips['T1@20261104'], 'T2@20261104': initial.trips['T2@20261104'] };
   // The first oversized page straddles midnight. Subsequent oversized pages must not resurrect old trips.
   h.insert(midnight - 15_000, []);
   for (const pageAt of [midnight, midnight + 300_000]) {
-    const records = limit === 'trips' ? data.trips.filter(t => t.id.startsWith('OVERFLOW')).map(t => ({ observation: {
+    const records = oversized ? oversized.fixes(oversized.trips, '20261105', () => pageAt) : data.trips.filter(t => t.id.startsWith('OVERFLOW')).map(t => ({ observation: {
       tripInstanceId: `${t.id}@20261105`, observedAt: pageAt, stopCall: { status: 'stopped_at', stopIndex: 0, stopId: '1' },
-    } })) : [];
-    const tripChanges = limit === 'bytes' ? [{ tripInstanceId: 'T1@20261105', observedAt: pageAt,
-      predictions: pattern.stopIds.map((_, stopIndex) => ({ stopIndex, kind: 'arrival', at: pageAt, observedAt: pageAt })) }] : [];
-    h.insert(pageAt, records, 'ctx', { tripChanges });
+    } }));
+    h.insert(pageAt, records);
     // Delayed replay must prune for through (Nov 5), not the processing clock (Nov 6).
     new EarlierBuses(h.storage, data, 'ctx').fold(pageAt + 86_400_000, () => true);
-    const saved = read();
+    const saved = h.saved();
     expect(saved).toMatchObject({ checkpoint: pageAt, through: pageAt, coverageStart: midnight, gap: true });
     expect(saved.trips).toEqual(retained);
     expect(Object.keys(saved.trips).length).toBeLessThanOrEqual(EARLIER_MAX_TRIPS);
@@ -443,7 +616,7 @@ it.each([NaN, -1, 1800000000])('refuses unsafe database size %s without checkpoi
   const h = harness(); h.insert(at('07:03'), []); h.databaseSize(size);
   let reserves = 0; h.projection.fold(now, () => { reserves++; return true; });
   expect(reserves).toBe(0);
-  expect(h.db.prepare('SELECT body FROM dale_earlier_buses').get()).toBeUndefined();
+  expect(h.parts()).toEqual([]);
 });
 
 it('lists a bus from GPS positions alone, with an estimated Port Authority time, and keeps no coordinates (docs/plans/2026-12-03-gps-arrivals.md)', () => {
@@ -499,7 +672,7 @@ it('a delayed replay keeps earlier evidence for a trip a later batch reports aga
   h.insert(nov5('00:10'), [], 'ctx', { tripChanges: [{ tripInstanceId: 'T1@20261104', observedAt: nov5('00:10'), predictions: [] }] });
   // Processed after 3 a.m.: pruning after the first batch by this clock used to drop the 7:03 boarding.
   h.projection.fold(nov5('03:30'), () => true);
-  const saved = JSON.parse(String((h.db.prepare('SELECT body FROM dale_earlier_buses').get() as { body: string }).body));
+  const saved = h.saved();
   expect(saved.through).toBe(nov5('00:10'));
   expect(saved.trips['T1@20261104']).toMatchObject({ gps: { 0: at('07:03') }, updatedAt: nov5('00:10') });
 });
@@ -517,7 +690,7 @@ it('reads the saved projection once and queries oldest history only when initial
   h.projection.fold(now + 600_000, () => true);
   expect(h.projection.answer(query, now + 600_000)?.through).toBe(now + 30_000);
   expect(queries.filter(sql => sql.includes('SELECT MIN(attempt)'))).toHaveLength(1);
-  expect(queries.filter(sql => sql.includes('SELECT body FROM dale_earlier_buses'))).toHaveLength(1);
+  expect(queries.filter(sql => sql === 'SELECT body FROM dale_earlier_buses_parts ORDER BY part')).toHaveLength(1);
 });
 
 it('retains tomorrow’s spring-forward service evidence for departures scheduled today', () => {

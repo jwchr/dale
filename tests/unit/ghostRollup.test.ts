@@ -207,11 +207,25 @@ describe('nightly No GPS detected classification', () => {
 
   it('flags exactly three of the last seven scheduled runs, excludes an eighth miss, and keeps directions separate', () => {
     const days = Array.from({ length: 8 }, (_, i) => day(i + 1,
-      [0, 2, 5, 7].includes(i) ? 'boardNoGps' : 'gpsNotMoved', [0, 1, 3].includes(i) ? 'boardNoGps' : 'neither'));
+      [0, 2, 5, 7].includes(i) ? 'boardNoGps' : 'gpsNotMoved', [0, 1, 3].includes(i) ? 'boardNoGps' : 'moved'));
     expect(oftenMissing(days, '166')).toEqual([{ key: days[7]!.trips[0]!.key, scheduledAt: AT,
       datesMissed: ['2026-12-08', '2026-12-06', '2026-12-03'] }]);
     expect(oftenMissing(days.slice(0, 7), '166').map(flag => flag.key[1])).toEqual([0, 1]);
-    expect(oftenMissing(Array.from({ length: 7 }, (_, i) => day(i + 1, 'gpsNotMoved')), '166')).toEqual([]);
+    expect(oftenMissing(Array.from({ length: 7 }, (_, i) => day(i + 1, 'gpsNotMoved', 'gpsNotMoved')), '166')).toEqual([]);
+  });
+
+  it('counts a run with no bus GPS that the board never listed, like the Stats headline, but not on a day with no GPS record', () => {
+    // Forward: never on the board on days 1, 3 and 5. Reverse: GPS that did not move, or unknown, is never a miss.
+    const days = Array.from({ length: 7 }, (_, i) => day(i + 1, [0, 2, 4].includes(i) ? 'neither' : 'moved', i % 2 ? 'gpsNotMoved' : 'gpsUnknown'));
+    expect(oftenMissing(days, '166')).toEqual([{ key: days[0]!.trips[0]!.key, scheduledAt: AT,
+      datesMissed: ['2026-12-05', '2026-12-03', '2026-12-01'] }]);
+    // Two such days are under the threshold of three.
+    expect(oftenMissing(days.map((d, i) => i === 4 ? day(5, 'moved', 'moved') : d), '166')).toEqual([]);
+    // With no GPS record that day, only a trip the board listed counts.
+    const outage = days.map((d, i) => i === 4 ? { ...d, gpsCoverage: 'missing' as const } : d);
+    expect(oftenMissing(outage, '166')).toEqual([]);
+    const listed = days.map((d, i) => i === 4 ? { ...day(5, 'boardNoGps', 'moved'), gpsCoverage: 'missing' as const } : d);
+    expect(oftenMissing(listed, '166').map(flag => flag.datesMissed)).toEqual([['2026-12-05', '2026-12-03', '2026-12-01']]);
   });
 
   it('drops a key with no run for more than 35 days, and a holiday key only after 400', () => {
@@ -233,7 +247,7 @@ describe('nightly No GPS detected classification', () => {
 
   it('CR15 LGc does not revive expired misses when a recurring trip returns with GPS', () => {
     const runs: GhostRuns = {};
-    for (const n of [1, 2, 3]) appendGhostRuns(runs, day(n, 'boardNoGps'));
+    for (const n of [1, 2, 3]) appendGhostRuns(runs, day(n, 'boardNoGps', 'moved'));
     expect(oftenMissingRuns(runs, '166', '2026-12-03')).toHaveLength(1);
     const returned = { ...day(4, 'moved'), date: '2027-01-11' };
     appendGhostRuns(runs, returned);
@@ -570,7 +584,7 @@ it('serves owner-only directions, named stops, missing days and prior runs withi
   expect(bucket.get).not.toHaveBeenCalled();
   const latest = day(8, 'boardNoGps'); available.set(rollupKey(latest.date), encode(latest));
   const runs: GhostRuns = {};
-  [day(2, 'boardNoGps'), day(5, 'boardNoGps'), latest].forEach(value => appendGhostRuns(runs, value));
+  [day(2, 'boardNoGps', 'moved'), day(5, 'boardNoGps', 'moved'), latest].forEach(value => appendGhostRuns(runs, value));
   db.exec('CREATE TABLE dale_trouble_scratch (method INTEGER, kind TEXT, part INTEGER, body TEXT)');
   db.prepare("INSERT INTO dale_trouble_scratch VALUES(?,'ghost-runs',0,?)").run(METHOD_VERSION, JSON.stringify(runs));
   const response = await get('route=166&days=2', SECRET);
@@ -1008,7 +1022,7 @@ describe('Ghost rollup round four', () => {
     'CR3 retires %s flags after the inclusive limit at Eastern midnight even when the archive stops', async (kind, today) => {
       const { bucket } = fakeR2(), runs: GhostRuns = {};
       for (const n of [2, 3, 4]) {
-        const value = day(n, 'boardNoGps');
+        const value = day(n, 'boardNoGps', 'moved');
         value.trips[0]!.key[5] = kind;
         appendGhostRuns(runs, value);
       }
@@ -1024,7 +1038,7 @@ describe('Ghost rollup round four', () => {
   it('CR4 applies newer fetched days in order without reapplying or mutating the checkpoint', async () => {
     const { bucket, available } = fakeR2(), runs: GhostRuns = {};
     for (const n of [5, 6, 7, 8]) {
-      const value = day(n, n === 8 ? 'moved' : 'boardNoGps');
+      const value = day(n, n === 8 ? 'moved' : 'boardNoGps', 'moved');
       value.trips[0]!.scheduledAt = east('08:10:00', value.date);
       available.set(rollupKey(value.date), encode(value));
       if (n <= 6) appendGhostRuns(runs, value);
@@ -1718,7 +1732,7 @@ describe('Ghost rollup round eight', () => {
 it('CR9-1 marks known skipped days inside a last-seven-runs window as incomplete', async () => {
   const { bucket, available } = fakeR2(), runs: GhostRuns = {};
   for (const n of [1, 2, 3, 4, 8]) {
-    const value = day(n, n <= 3 ? 'boardNoGps' : 'moved');
+    const value = day(n, n <= 3 ? 'boardNoGps' : 'moved', 'moved');
     appendGhostRuns(runs, value);
     available.set(rollupKey(value.date), encode(value));
   }
@@ -1734,7 +1748,7 @@ it('CR9-1 marks known skipped days inside a last-seven-runs window as incomplete
 
   // Seven newer runs make the skipped days irrelevant to these keys. They cannot rule out an unseen key.
   for (let n = 9; n <= 14; n++) {
-    const value = day(n, 'moved');
+    const value = day(n, 'moved', 'moved');
     appendGhostRuns(runs, value);
     available.set(rollupKey(value.date), encode(value));
   }

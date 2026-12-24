@@ -254,7 +254,9 @@ export function appendGhostRuns(recent: GhostRuns, day: GhostRollup, stops?: Rea
     if (prior && retired(prior, day.date)) delete recent[key];
     const group = recent[key] ??= { key: trip.key, scheduledAt: trip.scheduledAt, runs: [] };
     const sameDay = group.runs[0]?.[0] === day.date;
-    const missed = trip.bucket === 'boardNoGps';
+    // No bus GPS, on the departure board or not: the same rule as the Stats headline (Jeff, Dec 23, 2026). A trip
+    // the board never listed has no other evidence, so a day with no GPS record at all is not a miss for it.
+    const missed = trip.bucket === 'boardNoGps' || (trip.bucket === 'neither' && day.gpsCoverage !== 'missing');
     if (sameDay) group.runs[0]![1] ||= missed;
     else {
       group.scheduledAt = trip.scheduledAt;
