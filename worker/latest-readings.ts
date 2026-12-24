@@ -195,10 +195,79 @@ export function parseLatestReading(name: string, text: string): LatestItem[] | u
 }
 
 type Reading = Pick<LatestSource, 'items' | 'receivedAt' | 'failedAt' | 'lastFailure'>;
+/** One feed's last raw answer and last failure, kept in private Durable Object storage so a restart can rebuild its reading. */
+export interface SavedReading { receivedAt?: number; text?: string; failedAt?: number; lastFailure?: string }
+export const SAVED_PREFIX = 'latest-raw:';
+/**
+ * Durable Object storage takes at most 2 MB in one value, and stores a string with any non-Latin-1 character at two
+ * bytes per character, so 750,000 characters is at most 1.5 MB whatever the text (CodeRabbit on #530).
+ */
+const MAX_SAVED_TEXT = 750_000;
+/** All saved answers together, in UTF-16 code units (about 8 MB of memory), well inside the 128 MB isolate (Codex on #530). */
+export const MAX_TOTAL_SAVED_TEXT = 4_000_000;
+/** The storage key of every feed's saved answer, read back once at startup. */
+export const savedKeys = () => definitions.map(({ name }) => SAVED_PREFIX + name);
+/** An unchanged answer still refreshes its saved time this often, so a restored age is at most this much too old. */
+export const SAVED_REFRESH_MS = 10 * 60_000;
+const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 
-/** Only the newest accepted display reading of each source lives here. No history or I/O. */
+/** Only the newest accepted display reading of each source lives here; the Worker saves each feed's last raw answer. */
 export class LatestReadings {
   private readonly readings = new Map<string, Reading>();
+  private readonly saved = new Map<string, SavedReading>();
+  /** Feeds whose saved copy is behind, each with the change count it was last marked at. */
+  private readonly pending = new Map<string, number>();
+  private version = 0;
+  private readonly lastSaved = new Map<string, SavedReading>();
+  private savedText = 0;
+
+  /**
+   * Rebuilds readings from the raw answers saved before a restart, through the same parser a live answer takes, so a
+   * restored reading can only be one the live path would show. Each keeps its own time, so the page shows its true age.
+   */
+  restore(entries: Map<string, unknown>, now: number): void {
+    // A saved time later than now (the clock moved back) is skipped: it would block newer answers and look too fresh.
+    const plausible = (value: unknown): value is number => finite(value) && value > 0 && value <= now;
+    for (const [key, value] of entries) {
+      const name = key.slice(SAVED_PREFIX.length);
+      if (!key.startsWith(SAVED_PREFIX) || !sourcesByName.has(name) || !value || typeof value !== 'object') continue;
+      const { receivedAt, text, failedAt, lastFailure } = value as Record<string, unknown>;
+      if (typeof text === 'string' && plausible(receivedAt)) this.accept(name, receivedAt, text);
+      if (typeof lastFailure === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(lastFailure) && plausible(failedAt)) this.fail(name, lastFailure, failedAt);
+      this.lastSaved.set(name, { ...this.saved.get(name) });
+    }
+    this.pending.clear();
+  }
+
+  /** The saved copies that are behind, keyed for storage, with the change count to pass to stored(). */
+  unsaved(): { version: number; entries: Record<string, SavedReading> } | undefined {
+    if (!this.pending.size) return;
+    const entries: Record<string, SavedReading> = {};
+    for (const name of this.pending.keys()) entries[SAVED_PREFIX + name] = this.saved.get(name)!;
+    return { version: this.version, entries };
+  }
+
+  /** Marks the copies passed in that version as stored; a feed that changed again since stays pending. */
+  stored(version: number, entries: Record<string, SavedReading>): void {
+    for (const key of Object.keys(entries)) {
+      const name = key.slice(SAVED_PREFIX.length);
+      if ((this.pending.get(name) ?? Infinity) <= version) { this.pending.delete(name); this.lastSaved.set(name, entries[key]!); }
+    }
+  }
+
+  private remember(name: string, next: SavedReading): void {
+    this.savedText += (next.text?.length ?? 0) - (this.saved.get(name)?.text?.length ?? 0);
+    this.saved.set(name, next);
+    const last = this.lastSaved.get(name);
+    // Write when the answer or failure changed, or a saved time is getting old; an identical poll otherwise waits.
+    const near = (a?: number, b?: number) => a === b || (a !== undefined && b !== undefined && a - b < SAVED_REFRESH_MS);
+    const same = last && last.text === next.text && last.lastFailure === next.lastFailure
+      && near(next.receivedAt, last.receivedAt) && near(next.failedAt, last.failedAt);
+    // A write still in flight may carry an older copy (a failure that has since cleared), so a reading that
+    // matches the last stored one still moves the change count while one is pending (Neon on #530).
+    if (same && !this.pending.has(name)) return;
+    this.pending.set(name, ++this.version);
+  }
 
   accept(name: string, receivedAt: number, text: string): void {
     const prior = this.readings.get(name);
@@ -209,6 +278,10 @@ export class LatestReadings {
     const failure = prior?.failedAt !== undefined && prior.failedAt > receivedAt
       ? { failedAt: prior.failedAt, lastFailure: prior.lastFailure } : {};
     this.readings.set(name, { receivedAt, items, ...failure });
+    // A very large answer (over 750,000 characters), or one past the total for all feeds, is not saved; after a restart that feed waits for its
+    // next answer, as before.
+    const room = MAX_TOTAL_SAVED_TEXT - this.savedText + (this.saved.get(name)?.text?.length ?? 0);
+    this.remember(name, { receivedAt, ...(text.length <= Math.min(MAX_SAVED_TEXT, room) && { text }), ...failure });
   }
 
   fail(name: string, lastFailure: string, failedAt: number): void {
@@ -216,6 +289,7 @@ export class LatestReadings {
     const prior = this.readings.get(name) ?? { items: [] };
     if (failedAt < Math.max(prior.receivedAt ?? 0, prior.failedAt ?? 0)) return;
     this.readings.set(name, { ...prior, failedAt, lastFailure });
+    this.remember(name, { ...this.saved.get(name), failedAt, lastFailure });
   }
 
   body(at: number): string {

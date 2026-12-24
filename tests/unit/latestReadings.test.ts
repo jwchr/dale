@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { LatestResponse } from '../../src/domain/latestReadings';
-import { LatestReadings, LATEST_MAX_BYTES, parseLatestReading } from '../../worker/latest-readings';
+import { LatestReadings, LATEST_MAX_BYTES, MAX_TOTAL_SAVED_TEXT, parseLatestReading, savedKeys } from '../../worker/latest-readings';
 
 const now = Date.UTC(2026, 11, 18, 17);
 const parse = (name: string, data: unknown) => parseLatestReading(name, JSON.stringify(data));
@@ -229,5 +229,134 @@ describe('Newest readings in memory', () => {
       expect(body).toContain('"omitted"');
       expect(Buffer.byteLength(body), `${over} bytes over`).toBeLessThanOrEqual(LATEST_MAX_BYTES);
     }
+  });
+
+  const saveAll = (latest: LatestReadings, store = new Map<string, unknown>()) => {
+    const unsaved = latest.unsaved();
+    if (unsaved) { for (const [key, value] of Object.entries(unsaved.entries)) store.set(key, structuredClone(value)); latest.stored(unsaved.version, unsaved.entries); }
+    return store;
+  };
+  const advisory = rss('<item><title>Detour</title><link>https://www.njtransit.com/item</link></item>');
+
+  it('rebuilds the same page after a restart, each reading with its own times', () => {
+    const latest = new LatestReadings();
+    latest.accept('njtBusAdvisories', now - 120_000, advisory);
+    latest.fail('nws-alerts', 'http-error', now - 60_000);
+    latest.accept('crossingTimes', now - 90_000, JSON.stringify([{ crossingDisplayName: 'Sample Tunnel', routeTravelTime: 12 }]));
+    latest.fail('crossingTimes', 'timeout', now - 30_000);
+    const restored = new LatestReadings();
+    restored.restore(saveAll(latest), now);
+    expect(packet(restored)).toEqual(packet(latest));
+    expect(packet(restored).sources.find(s => s.name === 'njtBusAdvisories')).toMatchObject({ receivedAt: now - 120_000, items: [{ title: 'Detour' }] });
+    expect(restored.unsaved()).toBeUndefined();
+  });
+
+  it('skips a saved time ahead of the clock, so it never blocks a newer answer or looks too fresh (Codex on #530)', () => {
+    const latest = new LatestReadings();
+    latest.accept('njtBusAdvisories', now + 45_000, advisory);
+    latest.fail('nws-alerts', 'http-error', now + 45_000);
+    const restored = new LatestReadings();
+    restored.restore(saveAll(latest), now);
+    expect(packet(restored).sources.find(s => s.name === 'njtBusAdvisories')).toEqual(packet(new LatestReadings()).sources.find(s => s.name === 'njtBusAdvisories'));
+    expect(packet(restored).sources.find(s => s.name === 'nws-alerts')?.failedAt).toBeUndefined();
+    restored.accept('njtBusAdvisories', now + 1_000, rss('<item><title>Newer</title></item>'));
+    expect(packet(restored).sources.find(s => s.name === 'njtBusAdvisories')).toMatchObject({ receivedAt: now + 1_000, items: [{ title: 'Newer' }] });
+  });
+
+  it('restores only what the live parser shows from the saved raw answer', () => {
+    const raw = JSON.stringify([{ crossingDisplayName: 'Sample Tunnel', infomationalText: '<b>Delays</b> contact&#64;example.invalid',
+      author: 'Synthetic Staff', vehicleId: 'synthetic-bus' }]);
+    const restored = new LatestReadings();
+    restored.restore(new Map([['latest-raw:crossingTimes', { receivedAt: now - 1_000, text: raw }]]), now);
+    const shown = packet(restored).sources.find(s => s.name === 'crossingTimes')!;
+    expect(shown.items).toEqual(parseLatestReading('crossingTimes', raw));
+    expect(JSON.stringify(shown)).not.toMatch(/Synthetic Staff|synthetic-bus|example\.invalid|<b>/);
+  });
+
+  it.each([['an unknown feed', 'latest-raw:noSuchFeed', { receivedAt: now, text: advisory }],
+    ['another key', 'state-v1', { receivedAt: now, text: advisory }],
+    ['a future receivedAt', 'latest-raw:njtBusAdvisories', { receivedAt: now + 61_000, text: advisory }],
+    ['a zero receivedAt', 'latest-raw:njtBusAdvisories', { receivedAt: 0, text: advisory }],
+    ['a text that is not a string', 'latest-raw:njtBusAdvisories', { receivedAt: now, text: 12 }],
+    ['a bad failure code', 'latest-raw:njtBusAdvisories', { failedAt: now, lastFailure: 'Bad Code' }],
+    ['a value that is not an object', 'latest-raw:njtBusAdvisories', 'text'],
+  ] as const)('skips a saved answer with %s and keeps the others', (_label, key, value) => {
+    const restored = new LatestReadings();
+    restored.restore(new Map<string, unknown>([[key, value], ['latest-raw:nws-alerts', { receivedAt: now - 5_000, text: JSON.stringify({ features: [] }) }]]), now);
+    const body = packet(restored);
+    expect(body.sources.find(s => s.name === 'njtBusAdvisories')).toEqual(expect.objectContaining({ items: [] }));
+    expect(body.sources.find(s => s.name === 'njtBusAdvisories')).not.toHaveProperty('receivedAt');
+    expect(body.sources.find(s => s.name === 'njtBusAdvisories')).not.toHaveProperty('failedAt');
+    expect(body.sources.find(s => s.name === 'nws-alerts')?.receivedAt).toBe(now - 5_000);
+  });
+
+  it('saves a feed when its answer or failure changes, or every 10 minutes for the same answer', () => {
+    const latest = new LatestReadings();
+    latest.accept('njtBusAdvisories', now, advisory);
+    const first = latest.unsaved()!;
+    expect(Object.keys(first.entries)).toEqual(['latest-raw:njtBusAdvisories']);
+    // A change after the copy was taken stays pending when that copy is stored.
+    latest.accept('njtBusAdvisories', now + 30_000, rss('<item><title>New detour</title></item>'));
+    latest.stored(first.version, first.entries);
+    expect(latest.unsaved()?.entries['latest-raw:njtBusAdvisories']?.text).toContain('New detour');
+    saveAll(latest);
+    expect(latest.unsaved()).toBeUndefined();
+    latest.accept('njtBusAdvisories', now + 60_000, rss('<item><title>New detour</title></item>'));
+    expect(latest.unsaved()).toBeUndefined();
+    latest.accept('njtBusAdvisories', now + 30_000 + 10 * 60_000, rss('<item><title>New detour</title></item>'));
+    expect(latest.unsaved()?.entries['latest-raw:njtBusAdvisories']?.receivedAt).toBe(now + 30_000 + 10 * 60_000);
+    saveAll(latest);
+    latest.fail('njtBusAdvisories', 'timeout', now + 11 * 60_000);
+    expect(latest.unsaved()?.entries['latest-raw:njtBusAdvisories']).toMatchObject({ failedAt: now + 11 * 60_000, lastFailure: 'timeout' });
+  });
+
+  it('saves a recovered answer that came back while the failure was still being written (Neon on #530)', () => {
+    const latest = new LatestReadings();
+    latest.accept('njtBusAdvisories', now, advisory);
+    saveAll(latest);
+    latest.fail('njtBusAdvisories', 'timeout', now + 60_000);
+    const failing = latest.unsaved()!;
+    // The same answer as the stored one returns before the failure's write finishes.
+    latest.accept('njtBusAdvisories', now + 120_000, advisory);
+    latest.stored(failing.version, failing.entries);
+    const entry = latest.unsaved()?.entries['latest-raw:njtBusAdvisories'];
+    expect(entry).toMatchObject({ receivedAt: now + 120_000 });
+    expect(entry).not.toHaveProperty('lastFailure');
+  });
+
+  it('does not save a very large answer, so storage limits are never reached', () => {
+    const latest = new LatestReadings();
+    latest.accept('njtBusAdvisories', now, rss('<item><title>Detour</title><description>' + 'x'.repeat(1_600_000) + '</description></item>'));
+    const entry = latest.unsaved()?.entries['latest-raw:njtBusAdvisories'];
+    expect(entry).toEqual({ receivedAt: now });
+    expect(packet(latest).sources.find(s => s.name === 'njtBusAdvisories')?.items[0]?.title).toBe('Detour');
+  });
+
+  it('keeps all saved answers together under the memory total, and frees room when an answer shrinks (Codex on #530)', () => {
+    const latest = new LatestReadings();
+    const big = (title: string) => rss(`<item><title>${title}</title><description>${'x'.repeat(700_000)}</description></item>`);
+    const names = savedKeys().map(key => key.slice('latest-raw:'.length)).filter(name => parseLatestReading(name, advisory)?.length);
+    const count = Math.ceil(MAX_TOTAL_SAVED_TEXT / 700_000) + 1, used = names.slice(0, count);
+    expect(used).toHaveLength(count);
+    used.forEach((name, index) => latest.accept(name, now, big('Feed ' + index)));
+    const entries = latest.unsaved()!.entries;
+    const saved = Object.values(entries).reduce((sum, entry) => sum + (entry.text?.length ?? 0), 0);
+    expect(saved).toBeLessThanOrEqual(MAX_TOTAL_SAVED_TEXT);
+    const last = used.at(-1)!;
+    expect(entries['latest-raw:' + last]).toEqual({ receivedAt: now });
+    expect(packet(latest).sources.find(s => s.name === last)?.items[0]?.title).toBe('Feed ' + (count - 1));
+    latest.accept(used[0]!, now + 1_000, advisory);
+    latest.accept(last, now + 2_000, big('Again'));
+    expect(latest.unsaved()!.entries['latest-raw:' + last]?.text).toContain('Again');
+  });
+
+  it('counts the saved-answer limit in characters, so a non-Latin-1 answer stays under 2 MB (CodeRabbit on #530)', () => {
+    const latest = new LatestReadings();
+    latest.accept('njtBusAdvisories', now, rss(`<item><title>Snow</title><description>${'\u96ea'.repeat(760_000)}</description></item>`));
+    expect(latest.unsaved()?.entries['latest-raw:njtBusAdvisories']).toEqual({ receivedAt: now });
+    latest.accept('njtBusAdvisories', now + 1_000, rss(`<item><title>Snow</title><description>${'\u96ea'.repeat(700_000)}</description></item>`));
+    const text = latest.unsaved()?.entries['latest-raw:njtBusAdvisories']?.text;
+    expect(text).toBeDefined();
+    expect(text!.length * 2).toBeLessThanOrEqual(1_500_000);
   });
 });

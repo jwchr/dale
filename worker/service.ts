@@ -14,7 +14,7 @@ import { BOARD_TARGET_MS, BusDvArchive, busDvCoverageStatus, newBusDvState, type
 import type { DvRow } from './gates';
 import { TrafficArchive, type TrafficState } from './traffic-archive';
 import { WeatherArchive, type WeatherState } from './weather-archive';
-import { LatestReadings } from './latest-readings';
+import { LatestReadings, savedKeys } from './latest-readings';
 import { LATEST_PATH } from '../src/domain/latestReadings';
 import { createNormalizer, type NormalizedFeed } from './normalize';
 import { departureIndex, readWorkerDepartures, summarizeDepartures } from './departures';
@@ -79,6 +79,7 @@ interface Saved { gateBudget?: RequestBudget; busBudget?: RequestBudget; railGtf
   midPollAt?: number; vehicles?: SavedFeed; updates?: SavedFeed }
 /** Raw-only bus alerts give up sooner than the live feeds' 15 seconds (Neon Nov26 e, #301 P2). */
 const PABT_KEY = 'pabt-v1';
+/** The Data page's newest readings (/v1/latest), saved so a restart does not blank the page. */
 const GHOST_BOARD_HEALTH_RESET = 'ghost-board-health-reset-v1';
 const ALERTS_TIMEOUT_MS = 8_000;
 const unavailable = (): NormalizedFeed => ({ feed: { state: 'unavailable' }, observations: [], updates: [] });
@@ -195,6 +196,13 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       this.ready = ctx.blockConcurrencyWhile(async () => {
         const stored = await ctx.storage.get<Saved>('state-v1');
         this.pabt = await ctx.storage.get<SavedPabtBoard>(PABT_KEY);
+        // Readings keep their own receivedAt, so the page shows their true age after a restart.
+        // One saved answer at a time, so at most one unchecked answer is in memory at once (Codex on #530).
+        const restoredAt = clock();
+        for (const key of savedKeys()) {
+          try { this.latest.restore(new Map([[key, await ctx.storage.get(key)]]), restoredAt); }
+          catch { /* An unreadable saved answer only means that feed fills again when it answers. */ }
+        }
         if (stored && Number.isFinite(stored.authAt) && Number.isFinite(stored.pollAt)) {
           const failure = stored.failures?.authentication;
           // A login cut off mid-call left its time but neither a token nor a failure record (Neon, #486).
@@ -851,6 +859,19 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
           this.updateDataChecks(now, checkedAt, checks, newCoverage, riverAsked);
         } catch { /* Collection is independent. */ }
       }
+      // The Data page's readings: each feed's last raw answer, overwritten in the same flush as this run's state save
+      // below, only when it changed (or every 10 minutes for a repeated answer). Written after the raw archive step and
+      // not awaited, so it never holds up raw history; a failed write stays pending for the next run.
+      const unsaved = this.latest.unsaved();
+      if (unsaved) {
+        // Each feed is marked stored when its own write lands, so one failing feed never makes the others write again (Neon on #530).
+        for (const [key, value] of Object.entries(unsaved.entries)) {
+          try {
+            void this.ctx.storage.put(key, value)
+              .then(() => this.latest.stored(unsaved.version, { [key]: value }), () => { /* The page copy is a convenience. */ });
+          } catch { /* Same: a synchronous failure only leaves that feed pending. */ }
+        }
+      }
       if (this.ghostBoard && ghostTerminals && busDvState && busDv) {
         this.ghostBoard.sampleTerminals(ghostTerminals, busDvState.locations ?? [], busDv.boardSamples,
           clock(), BOARD_TARGET_MS + HISTORY_INTERVAL_MS);
@@ -869,6 +890,8 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       if (url.pathname === LATEST_PATH) {
         if (request.method !== 'GET') return new Response('Method not allowed', { status: 405, headers: { allow: 'GET' } });
         if (hasQuery(url)) return new Response('Invalid latest query', { status: 400 });
+        // The saved copy is read back while starting; memory alone still answers if that start failed.
+        await this.ready.catch(() => undefined);
         return new Response(this.latest.body(clock()), {
           headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=30' },
         });
