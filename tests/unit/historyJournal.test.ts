@@ -390,9 +390,9 @@ it.each(['predictions', 'unmatched coordinates', 'GPS records'] as const)('makes
     { ...update, tripInstanceId: 'synthetic-legacy@20261104', predictions: [{ ...prediction, at: NOW + 1 }] }]);
   const expectedChanges = updates.updates.map(({ predictions: _predictions, ...change }) => change);
   const expected = { ...JSON.parse(record(false, updates)), omissionReason: 'predictions-payload-limit' };
-  // Optional per-batch counts are always the first thing to go (Codex rounds 2 and 3).
-  delete expected.quality.diagnostics; delete expected.quality.duplicates; delete expected.quality.rejected;
+  // Predictions that cannot fit cost nothing else; trimming evidence starts with the optional counts (Codex rounds 2, 3 and 6).
   if (fallback !== 'predictions') {
+    delete expected.quality.diagnostics; delete expected.quality.duplicates; delete expected.quality.rejected;
     expected.quality.ghostFixesOmitted = true;
     if (fallback === 'GPS records') {
       expected.omissionReason = 'payload-limit';
@@ -543,6 +543,31 @@ it('leaves a cheap prediction row out before giving up the census and trip chang
   expect(body.tripChanges).toEqual([update]);
   expect(body.census).toHaveLength(compact.census.length);
   expect(body.quality.censusAvailable).not.toBe(false);
+});
+
+it('sizes the evidence again when only the prediction marker overflows, dropping counts before GPS (Codex round 6)', () => {
+  const predictions = Array.from({ length: 200 }, (_, i) => ({ ...prediction, at: NOW + 60_000 + i * 1000 }));
+  const record = (pad: number) => {
+    const { db, journal } = harness(true), poll = feed();
+    poll.presence![0]!.tripId += 'p'.repeat(pad);
+    journal.setEnabled(true, NOW);
+    journal.complete(journal.beginAttempt(NOW)!, poll, NOW, updatesFeed([{ ...update, predictions }]));
+    return String(db.prepare('SELECT body FROM dale_history_batches').get()!.body);
+  };
+  const roomy = JSON.parse(record(0));
+  const evidence = Buffer.byteLength(JSON.stringify({ ...roomy, tripChanges: [update] }));
+  const marker = Buffer.byteLength(',"omissionReason":"predictions-payload-limit"');
+  // With its counts, the evidence fits 10 bytes under the cap, but not with the marker; the rows cost more than the marker.
+  const text = record(MAX_BATCH_BYTES - 10 - evidence), body = JSON.parse(text);
+  const counts = Buffer.byteLength(JSON.stringify(roomy.quality)) - Buffer.byteLength(JSON.stringify({ ...roomy.quality, diagnostics: undefined, duplicates: undefined, rejected: undefined }));
+  expect(marker).toBeGreaterThan(10);
+  expect(Buffer.byteLength(JSON.stringify(roomy)) - Buffer.byteLength(JSON.stringify({ ...roomy, tripChanges: [update] }))).toBeGreaterThan(counts);
+  expect(Buffer.byteLength(text)).toBeLessThanOrEqual(MAX_BATCH_BYTES);
+  expect(body.omissionReason).toBe('predictions-payload-limit');
+  expect(body.tripChanges).toEqual([update]);
+  expect(body.records).toHaveLength(1);
+  expect(body.census).toHaveLength(roomy.census.length);
+  expect(body.quality).not.toHaveProperty('diagnostics');
 });
 
 it('drops optional counts rather than refusing a save the journal has room for without them (Codex round 3)', () => {

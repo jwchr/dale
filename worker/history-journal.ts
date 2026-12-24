@@ -20,6 +20,8 @@ const MAX_JOURNAL_BYTES = 400_000_000, MAX_DATABASE_BYTES = 2_000_000_000;
 // Predictions are optional and the raw originals keep them, so they must never cause a refused save:
 // above 80% of the journal limit, or while the archive is 15 minutes or more behind, a batch has none.
 const PREDICTION_JOURNAL_FRACTION = 0.8, PREDICTION_ARCHIVE_LAG_MS = 15 * 60_000;
+// The bytes a batch's prediction omission marker adds to its JSON.
+const PREDICTION_MARKER = ',"omissionReason":"predictions-payload-limit"';
 // Plan #523 rollout: the first deploy ships the reader with the rows writer off; a second deploy turns it on.
 export const PREDICTION_ROWS_WRITER = false;
 // Conservative per-attempt reservation covers journal insert/metadata,
@@ -312,91 +314,109 @@ export class HistoryJournal {
       const payload = { v: HISTORY_BATCH_VERSION, feedVersion: this.feedVersion, contextKey: this.contextKey, receivedAt, quality, census, tripChanges, records: selected.records,
         ghostConflicts: selected.conflicts || selected.outOfOrder ? selected.ghostConflicts : undefined };
       const encoder = new TextEncoder();
-      const overLimit = (body: string) => encoder.encode(body).byteLength > MAX_BATCH_BYTES;
-      let omitted = ghostFixesOmitted ?? false;
+      const size = (body: string) => encoder.encode(body).byteLength;
       const { diagnostics: _diagnostics, duplicates: _duplicates, rejected: _rejected, ...requiredQuality } = quality;
-      let fullQuality: Partial<typeof quality> = quality;
+      const withoutPredictions = () => tripChanges.map(({ predictions: _predictions, predictionRows: _predictionRows, ...change }) => change);
+      const ghostConflicts = payload.ghostConflicts;
+      let omitted = ghostFixesOmitted ?? false, fullQuality: Partial<typeof quality> = quality, max = MAX_BATCH_BYTES;
+      const overLimit = (body: string) => size(body) > max;
       const encode = (omissionReason?: string, batchQuality: Partial<typeof quality> = fullQuality) => {
         const body = JSON.stringify({ ...payload, quality: { ...batchQuality, ghostFixesOmitted: omitted || undefined }, omissionReason });
         return omitted && quality.censusAvailable && overLimit(body)
           ? JSON.stringify({ ...payload, quality: { ...batchQuality, censusAvailable: CENSUS_WITH_GHOST_OMISSION }, omissionReason })
           : body;
       };
-      let omissionReason = omitForJournal ? 'predictions-payload-limit' : undefined;
-      let body = encode(omissionReason);
-      const ghostConflicts = payload.ghostConflicts;
-      // The optional per-batch counts are always the first thing to go, whether the batch is over its own cap
-      // or over the journal's remaining room (Codex review rounds 2 and 3). Plan #523's order follows.
-      if (overLimit(body) || state.bytes + encoder.encode(body).byteLength > MAX_JOURNAL_BYTES) {
-        fullQuality = requiredQuality;
-        body = encode(omissionReason);
-      }
-      // A missing conflict list tells private replay to discard any still-fresh provisional fix.
-      if (payload.ghostConflicts && overLimit(body)) {
-        payload.ghostConflicts = undefined;
-        body = encode(omissionReason);
-      }
-      const withoutPredictions = () => tripChanges.map(({ predictions: _predictions, predictionRows: _predictionRows, ...change }) => change);
-      if (savePredictions && hasPredictions && overLimit(body)) {
-        const keptConflicts = payload.ghostConflicts;
-        payload.tripChanges = withoutPredictions();
-        payload.ghostConflicts = ghostConflicts;
-        let without = encode('predictions-payload-limit');
-        if (payload.ghostConflicts && overLimit(without)) {
-          payload.ghostConflicts = undefined;
-          without = encode('predictions-payload-limit');
+      // Sizes the evidence without predictions, leaving `room` bytes under the cap and the journal's space.
+      const fit = (room: number) => {
+        max = MAX_BATCH_BYTES - room;
+        omitted = ghostFixesOmitted ?? false;
+        fullQuality = quality;
+        Object.assign(payload, { census, tripChanges: withoutPredictions(), records: selected.records, ghostConflicts });
+        let body = encode(), trimmed = false, reason: 'payload-limit' | undefined;
+        // The optional per-batch counts are always the first thing to go, whether the batch is over its own cap
+        // or over the journal's remaining room (Codex review rounds 2 and 3).
+        if (overLimit(body) || state.bytes + size(body) + room > MAX_JOURNAL_BYTES) {
+          fullQuality = requiredQuality;
+          body = encode();
         }
-        // Leaving predictions out must shrink the batch: a few rows can cost fewer bytes than the omission marker (Codex round 4).
-        if (encoder.encode(without).byteLength < encoder.encode(body).byteLength) {
-          omissionReason = 'predictions-payload-limit';
-          body = without;
-        } else {
-          payload.tripChanges = tripChanges;
-          payload.ghostConflicts = keptConflicts;
-        }
-      }
-      if (overLimit(body)) {
-        const trimmed = withoutUnmatchedFixes(census);
-        if (trimmed) {
-          omitted = true;
-          payload.census = trimmed;
-          body = encode(omissionReason);
-          if (ghostConflicts) {
-            payload.ghostConflicts = ghostConflicts;
-            const withConflicts = encode(omissionReason);
-            if (overLimit(withConflicts)) payload.ghostConflicts = undefined;
-            else body = withConflicts;
-          }
-        }
-      }
-      if (overLimit(body) || encoder.encode(JSON.stringify(selected.watermarks)).byteLength > 256_000) {
-        state.reason = 'payload-limit';
-        payload.records = [];
-        payload.ghostConflicts = ghostConflicts;
-        body = encode('payload-limit');
+        // A missing conflict list tells private replay to discard any still-fresh provisional fix.
         if (payload.ghostConflicts && overLimit(body)) {
           payload.ghostConflicts = undefined;
-          body = encode('payload-limit');
-        }
-        // A row kept above because it cost less than its marker now goes before the census and trip changes do:
-        // this marker is already written, so leaving predictions out always shrinks the batch (Codex round 5).
-        if (overLimit(body) && savePredictions && hasPredictions) {
-          payload.tripChanges = withoutPredictions();
-          payload.ghostConflicts = ghostConflicts;
-          body = encode('payload-limit');
-          if (payload.ghostConflicts && overLimit(body)) {
-            payload.ghostConflicts = undefined;
-            body = encode('payload-limit');
-          }
+          body = encode();
         }
         if (overLimit(body)) {
-          // Without a census, the conflict markers alone let replay drop the earlier fixes they contradict.
-          const minimal = (conflicts?: [string, number][]) => JSON.stringify({ v: HISTORY_BATCH_VERSION, feedVersion: this.feedVersion, contextKey: this.contextKey, receivedAt,
-            quality: { ...quality, censusAvailable: false, ghostFixesOmitted: omitted || undefined }, omissionReason: 'payload-limit', records: [], ghostConflicts: conflicts });
-          body = minimal(ghostConflicts);
-          if (overLimit(body)) body = minimal();
+          const smaller = withoutUnmatchedFixes(census);
+          if (smaller) {
+            omitted = trimmed = true;
+            payload.census = smaller;
+            body = encode();
+            if (ghostConflicts) {
+              payload.ghostConflicts = ghostConflicts;
+              const withConflicts = encode();
+              if (overLimit(withConflicts)) payload.ghostConflicts = undefined;
+              else body = withConflicts;
+            }
+          }
+        }
+        if (overLimit(body) || size(JSON.stringify(selected.watermarks)) > 256_000) {
+          reason = 'payload-limit';
+          trimmed = true;
+          // This marker also covers left-out predictions, so the full cap applies from here.
+          max = MAX_BATCH_BYTES;
+          payload.records = [];
+          payload.ghostConflicts = ghostConflicts;
+          body = encode(reason);
+          if (payload.ghostConflicts && overLimit(body)) {
+            payload.ghostConflicts = undefined;
+            body = encode(reason);
+          }
+          if (overLimit(body)) {
+            // Without a census, the conflict markers alone let replay drop the earlier fixes they contradict.
+            const minimal = (conflicts?: [string, number][]) => JSON.stringify({ v: HISTORY_BATCH_VERSION, feedVersion: this.feedVersion, contextKey: this.contextKey, receivedAt,
+              quality: { ...quality, censusAvailable: false, ghostFixesOmitted: omitted || undefined }, omissionReason: 'payload-limit', records: [], ghostConflicts: conflicts });
+            body = minimal(ghostConflicts);
+            if (overLimit(body)) body = minimal();
+          }
+        }
+        max = MAX_BATCH_BYTES;
+        return { body, trimmed, reason };
+      };
+      // Predictions are optional, so the evidence is sized first without them (plan #523: they never cost it).
+      let { body, trimmed, reason } = fit(0);
+      if (hasPredictions && reason === undefined) {
+        const keptConflicts = payload.ghostConflicts;
+        let full: string | undefined;
+        // Kept only beside untrimmed evidence, after dropping the optional counts and then the ghost conflicts.
+        if (savePredictions && !trimmed) {
+          payload.tripChanges = tripChanges;
+          for (const [batchQuality, conflicts] of [[fullQuality, keptConflicts], [requiredQuality, keptConflicts], [requiredQuality, undefined]] as const) {
+            payload.ghostConflicts = conflicts;
+            const candidate = encode(undefined, batchQuality), bytes = size(candidate);
+            if (bytes <= MAX_BATCH_BYTES && state.bytes + bytes <= MAX_JOURNAL_BYTES) { full = candidate; break; }
+          }
+          payload.tripChanges = withoutPredictions();
+          payload.ghostConflicts = keptConflicts;
+        }
+        body = full ?? encode('predictions-payload-limit');
+        if (full === undefined && (overLimit(body) || state.bytes + size(body) > MAX_JOURNAL_BYTES)) {
+          // Rare: the evidence fits but the marker does not. Size the evidence again with room for whichever
+          // costs less, the marker or the predictions themselves (a few rows can cost less: Codex round 4).
+          payload.tripChanges = tripChanges;
+          const rows = savePredictions && !trimmed ? size(encode()) - size(body) + PREDICTION_MARKER.length : Infinity;
+          const keepRows = rows < PREDICTION_MARKER.length;
+          ({ body, trimmed, reason } = fit(keepRows ? rows : PREDICTION_MARKER.length));
+          if (reason === undefined) {
+            if (keepRows) payload.tripChanges = tripChanges;
+            body = encode(keepRows ? undefined : 'predictions-payload-limit');
+            // A guard only: the rows cost exactly what was measured, so this is not expected to run.
+            if (overLimit(body)) {
+              ({ body, reason } = fit(PREDICTION_MARKER.length));
+              if (reason === undefined) body = encode('predictions-payload-limit');
+            }
+          }
         }
       }
+      if (reason) state.reason = reason;
       const bytes = encoder.encode(body).byteLength;
       if (this.databaseFull() || state.bytes + bytes > MAX_JOURNAL_BYTES) state.reason = 'storage-limit';
       else {
