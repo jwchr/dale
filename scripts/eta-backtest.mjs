@@ -1,7 +1,8 @@
 // Run from the repository root with its installed dependencies (Node 22).
 // ETA_BACKTEST_READER=http://127.0.0.1:8787 node scripts/eta-backtest.mjs --from 2026-11-08 --to 2026-11-14 --out /tmp/eta-backtest.json
 // Both dates are inclusive UTC archive days. Use a new output file outside the repository's worktrees.
-// The reader must serve GET /list?prefix=... and GET /get?key=... and stay on localhost.
+// The reader must serve GET /list?prefix=...[&cursor=...] (one page: { objects: [key, size][], cursor? })
+// and GET /get?key=... and stay on localhost.
 // The JSON is aggregate-only. A "read-cap" stop means it describes a partial replay.
 import { execFileSync } from 'node:child_process';
 import { realpath, writeFile } from 'node:fs/promises';
@@ -57,23 +58,25 @@ async function main() {
   const { runnerImport } = await import('vite');
   const { module: { runEtaBacktest } } = await runnerImport(join(repo, 'scripts/eta-backtest-core.ts'), { root: repo });
 
-  async function request(endpoint, param, value) {
+  async function request(endpoint, params) {
     const url = new URL(endpoint, base);
-    url.searchParams.set(param, value);
+    for (const [param, value] of Object.entries(params)) if (value !== undefined) url.searchParams.set(param, value);
     const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(30_000) });
     if (response.ok) return response;
     await response.body?.cancel();
     if (endpoint !== '/get' || response.status !== 404) throw new Error('reader-response-failed');
   }
   const reader = {
-    async list(prefix) {
-      const listing = await (await request('/list', 'prefix', prefix)).json();
-      if (!Array.isArray(listing) || !listing.every(row => Array.isArray(row) && row.length === 2
-        && typeof row[0] === 'string' && Number.isSafeInteger(row[1]) && row[1] >= 0)) throw new Error('reader-list-invalid');
-      return listing;
+    async list(prefix, cursor) {
+      const page = await (await request('/list', { prefix, cursor })).json();
+      const objects = page?.objects, next = page?.cursor;
+      if (!Array.isArray(objects) || objects.length > 1000 || !objects.every(row => Array.isArray(row) && row.length === 2
+        && typeof row[0] === 'string' && Number.isSafeInteger(row[1]) && row[1] >= 0)
+        || (next !== undefined && (typeof next !== 'string' || !next || next.length > 2048 || next === cursor))) throw new Error('reader-list-invalid');
+      return { objects, ...(next ? { cursor: next } : {}) };
     },
     async get(key) {
-      const response = await request('/get', 'key', key);
+      const response = await request('/get', { key });
       return response && new Uint8Array(await response.arrayBuffer());
     },
   };

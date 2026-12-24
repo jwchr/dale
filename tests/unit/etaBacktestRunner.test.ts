@@ -41,10 +41,13 @@ function fakeArchive() {
   const objects = new Map<string, Uint8Array>();
   const missing = new Set<string>();
   const calls: string[] = [];
+  const paging = { size: 1000 };
   const reader: EtaBacktestReader = {
-    async list(prefix) {
+    async list(prefix, cursor) {
       calls.push(prefix);
-      return [...objects].filter(([key]) => key.startsWith(prefix)).reverse().map(([key, bytes]) => [key, bytes.length]);
+      const all = [...objects].filter(([key]) => key.startsWith(prefix)).reverse().map(([key, bytes]) => [key, bytes.length] as const);
+      const start = Number(cursor ?? 0), end = start + paging.size;
+      return { objects: all.slice(start, end), ...(end < all.length ? { cursor: String(end) } : {}) };
     },
     async get(key) {
       calls.push(key);
@@ -71,7 +74,7 @@ function fakeArchive() {
     const day = new Date(attempt).toISOString().slice(0, 10);
     return seal(body, `v1/${day}/batches/${attempt}-`, 'batch', context.version, attempt, context.receipt);
   }
-  return { reader, objects, missing, calls, schedule, batch };
+  return { reader, objects, missing, calls, paging, schedule, batch };
 }
 
 it('matches the archive schedule key format for a fixed feed version and raw digest', async () => {
@@ -97,7 +100,8 @@ it('orders UTC days and attempts, carries one GPS bracket across batches, and sc
   ]);
   expect(report).toMatchObject({
     daysRead: 2, objectsRead: 8, reads: 10, eventsCounted: 2, eventsSkipped: { 'unknown-trip': 1 },
-    windows: { share: 0.5, tightShare: 0.5, medianSeconds: 60, p90Seconds: 60, bracketMedianSeconds: 120, bracketP90Seconds: 120 },
+    // The one bracketed pass sits 60 seconds from each fix: a 120 second bracket, so it is not tight.
+    windows: { share: 0.5, tightShare: 0, medianSeconds: 60, p90Seconds: 60, bracketMedianSeconds: 120, bracketP90Seconds: 120 },
   });
   for (const { all, bracketed } of Object.values(report.scores)) {
     expect(all.allRoutes.scores[0]).toMatchObject({ predicted: 2, mae: 210, medianAbs: 210, p90Abs: 282, coverage80: null });
@@ -114,18 +118,19 @@ it('orders UTC days and attempts, carries one GPS bracket across batches, and sc
   }
 });
 
-it('reports GPS window percentiles and includes 60 seconds but excludes 61 from tight scores', async () => {
+it('reports GPS window percentiles and keeps a 60 second whole bracket in tight scores but not a 62 second one', async () => {
   const archive = fakeArchive(), context = archive.schedule();
-  archive.batch(midnight - 60_000, context, [
-    record(midnight - 60_000, 23.1314),
-    record(midnight - 62_000, 23.1314, undefined, 'synthetic-second-trip'),
+  // Both buses pass the stop halfway between their fixes: 30 + 30 seconds, and 31 + 31 seconds.
+  archive.batch(midnight - 30_000, context, [
+    record(midnight - 30_000, 23.1314),
+    record(midnight - 32_000, 23.1314, undefined, 'synthetic-second-trip'),
   ]);
-  archive.batch(midnight + 60_000, context, [
-    record(midnight + 60_000, 23.1354),
-    record(midnight + 60_000, 23.1354, undefined, 'synthetic-second-trip'),
+  archive.batch(midnight + 30_000, context, [
+    record(midnight + 30_000, 23.1354),
+    record(midnight + 30_000, 23.1354, undefined, 'synthetic-second-trip'),
   ]);
   const report = await runEtaBacktest(archive.reader, from, to);
-  expect(report.windows).toEqual({ share: 1, tightShare: 0.5, medianSeconds: 60.5, p90Seconds: 60.9, bracketMedianSeconds: 121, bracketP90Seconds: 121.8 });
+  expect(report.windows).toEqual({ share: 1, tightShare: 0.5, medianSeconds: 30.5, p90Seconds: 30.9, bracketMedianSeconds: 61, bracketP90Seconds: 61.8 });
   for (const { bracketed, tight } of Object.values(report.scores)) {
     expect(bracketed.allRoutes.scores[0]).toMatchObject({ predicted: 2 });
     expect(tight.allRoutes.scores[0]).toMatchObject({ predicted: 1, mae: 300 });
@@ -244,6 +249,20 @@ it('counts both list and get against the read cap and keeps completed batches', 
   expect(archive.calls).toEqual([]);
 });
 
+it('counts every page of a long listing against the read cap', async () => {
+  const archive = fakeArchive(), context = archive.schedule();
+  archive.batch(midnight, context);
+  archive.paging.size = 1;
+  const whole = await runEtaBacktest(archive.reader, to, to);
+  // Two keys under the day's prefix (batch and manifest) are two list pages, then four object reads.
+  expect(whole).toMatchObject({ reads: 6, daysRead: 1, objectsRead: 4, eventsCounted: 1 });
+  expect(whole).not.toHaveProperty('stopped');
+  archive.calls.length = 0;
+  const capped = await runEtaBacktest(archive.reader, to, to, { readCap: 1 });
+  expect(capped).toMatchObject({ stopped: 'read-cap', reads: 1, daysRead: 0, objectsRead: 0, eventsCounted: 0 });
+  expect(archive.calls).toHaveLength(1);
+});
+
 it('rejects invalid UTC dates before reading', async () => {
   const archive = fakeArchive();
   await expect(runEtaBacktest(archive.reader, '2026-11-31', '2026-12-01')).rejects.toThrow('inclusive UTC date range');
@@ -286,7 +305,7 @@ it('runs via the installed TypeScript loader and writes a count-only report usin
     const key = `v1/${to}/batches/${midnight}-${'a'.repeat(64)}.json.gz`;
     const preload = mockedFetch(`
       if (url.hostname !== '127.0.0.1' || options.redirect !== 'error') throw new Error('Unexpected reader request');
-      if (url.pathname === '/list' && url.searchParams.get('prefix') === 'v1/${to}/batches/') return Response.json([['${key}', 123]]);
+      if (url.pathname === '/list' && url.searchParams.get('prefix') === 'v1/${to}/batches/') return Response.json({ objects: [['${key}', 123]] });
       if (url.pathname === '/get' && url.searchParams.get('key') === '${key}.manifest.json') return new Response(null, { status: 404 });
       throw new Error('Unexpected reader request');
     `);

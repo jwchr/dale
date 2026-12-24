@@ -9,7 +9,8 @@ import { MAX_BATCH_BYTES } from '../worker/history-journal';
 import { object, readBatch, utcDate } from '../worker/transit-trouble-reducer';
 
 export interface EtaBacktestReader {
-  list(prefix: string): Promise<readonly (readonly [key: string, size: number])[]>;
+  /** One page of at most 1,000 keys; `cursor` asks for the next page, and a returned `cursor` means there is one. */
+  list(prefix: string, cursor?: string): Promise<{ objects: readonly (readonly [key: string, size: number])[]; cursor?: string }>;
   get(key: string): Promise<Uint8Array | undefined>;
 }
 
@@ -32,7 +33,7 @@ export async function scheduleArchiveKey(version: string, hash: string): Promise
   return `v1/schedules/${versionHash.slice(0, 24)}/${hash}.json.gz`;
 }
 
-function batchReceipts(listing: Awaited<ReturnType<EtaBacktestReader['list']>>, prefix: string, day: string) {
+function batchReceipts(listing: Awaited<ReturnType<EtaBacktestReader['list']>>['objects'], prefix: string, day: string) {
   const receipts = new Map<number, Receipt>();
   for (const [key] of listing) {
     const match = key.startsWith(prefix) && RECEIPT_KEY.exec(key.slice(prefix.length));
@@ -139,8 +140,15 @@ export async function runEtaBacktest(reader: EtaBacktestReader, from: string, to
     const end = Date.parse(to + 'T00:00:00Z');
     for (let at = Date.parse(from + 'T00:00:00Z'); at <= end; at += DAY_MS) {
       const day = utcDate(at), prefix = `v1/${day}/batches/`;
-      reserveRead();
-      const listing = await reader.list(prefix);
+      // Every page is one storage list call, so each one counts against the read cap.
+      const listing: (readonly [string, number])[] = [];
+      let cursor: string | undefined;
+      do {
+        reserveRead();
+        const page = await reader.list(prefix, cursor);
+        listing.push(...page.objects);
+        cursor = page.cursor;
+      } while (cursor);
       daysRead++;
       for (const { key, attempt, hash, conflict } of batchReceipts(listing, prefix, day)) {
         if (conflict) { objectsSkipped['manifest-mismatch']++; continue; }
@@ -169,7 +177,8 @@ export async function runEtaBacktest(reader: EtaBacktestReader, from: string, to
   }
 
   const bracketed = events.filter((event): event is ArrivalEvent & { windowSeconds: number } => event.windowSeconds !== undefined);
-  const tight = bracketed.filter(event => event.windowSeconds <= TIGHT_WINDOW_SECONDS);
+  // Tight means the whole bracket: the wait since the earlier fix plus the wait until the later one.
+  const tight = bracketed.filter(event => event.windowSeconds + (event.lateSeconds ?? 0) <= TIGHT_WINDOW_SECONDS);
   const windows = bracketed.map(event => event.windowSeconds).sort((a, b) => a - b);
   const brackets = bracketed.map(event => event.windowSeconds + (event.lateSeconds ?? 0)).sort((a, b) => a - b);
   const routes = [...new Set(events.map(event => event.key.route))].sort();
