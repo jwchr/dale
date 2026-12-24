@@ -1,7 +1,7 @@
 import { STATS_OFTEN_MAX, STATS_ZONE, YESTERDAY_ROUTES, isStatsDate, statsClock, statsDate, type AvailableStats, type GhostStats, type StatsRecords, type StatsResponse, type YesterdayRoute, type YesterdayStats } from '../src/domain/stats';
 import { addDays, localYmd } from '../src/domain/time';
 import { DATABASE_HEADROOM_BYTES } from './arrival-confidence';
-import { MISSING_RUNS, ghostRunsCurrent, oftenMissingRuns, TROUBLE_ROUTES, type GhostRollup } from './ghost-rollup';
+import { ghostRunsComplete, ghostRunsCurrent, oftenMissingRuns, TROUBLE_ROUTES, type GhostRollup } from './ghost-rollup';
 import type { HistoryBucket } from './history-archive';
 import type { HistoryJournal, HistoryStorage } from './history-journal';
 import { OwnerHistory } from './owner-history';
@@ -288,8 +288,8 @@ export class StatsStore {
       })) return null;
       const flagged = new Set(TROUBLE_ROUTES.flatMap(route => oftenMissingRuns(checkpoint.runs, route, latest.date))
         .map(trip => JSON.stringify(trip.key)));
-      // After a restart an empty list is not yet evidence: wait until a weekly trip has had all its kept runs.
-      if (flagged.size === 0 && checkpoint.ruleSince! > shift(latest.date, -MISSING_RUNS * 7)) return null;
+      // After a restart an empty list is not yet evidence while an erased key could still hide a miss.
+      if (flagged.size === 0 && !ghostRunsComplete(checkpoint)) return null;
       // Route, time, last stop name and the run pattern only: no trip or stop IDs leave the Worker.
       return Object.values(checkpoint.runs).filter(group => flagged.has(JSON.stringify(group.key))).map(group => ({
         route: group.key[0], scheduledAt: group.scheduledAt, to: group.stopNames?.[1]?.slice(0, 80) || null,

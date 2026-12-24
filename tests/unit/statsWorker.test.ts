@@ -448,12 +448,12 @@ it.each([
 });
 
 it.each([
-  ['a restart newer than seven weeks', '2026-11-01', null],
-  ['a restart older than seven weeks', '2026-10-01', []],
-] as const)('an empty Often missing list after %s shows as %j', async (_, ruleSince, expected) => {
+  ['an erased key still pending', { '["166"]': '2026-12-01' }, null],
+  ['every erased key settled', {}, []],
+] as const)('an empty Often missing list with %s shows as %j', async (_, pending, expected) => {
   const h = harness(); seedHistory(h);
   const row = h.db.prepare("SELECT body FROM dale_trouble_scratch WHERE kind='ghost-runs'").get() as { body: string };
-  h.db.prepare("UPDATE dale_trouble_scratch SET body=? WHERE kind='ghost-runs'").run(JSON.stringify({ ...JSON.parse(row.body), runs: {}, ruleSince }));
+  h.db.prepare("UPDATE dale_trouble_scratch SET body=? WHERE kind='ghost-runs'").run(JSON.stringify({ ...JSON.parse(row.body), runs: {}, pending }));
   await h.alarm();
   expect((await h.json()).ghost).toMatchObject({ through: '2026-12-06', oftenMissing: expected });
 });
