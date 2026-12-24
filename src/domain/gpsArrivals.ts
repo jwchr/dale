@@ -8,6 +8,14 @@ import type { Stop } from './types';
 
 /** Two fixes further apart than this never bracket a stop: the bus could have done anything in between. */
 export const GPS_BRACKET_MS = 3 * 60_000;
+export const GPS_CONTINUITY_MS = 30 * 60_000, MAX_GPS_CONTINUITY = 2000;
+
+/** FNV-1a over the stop IDs, so a changed stop sequence cannot reuse an old position. */
+export const stopsKey = (stopIds: readonly string[]) => {
+  let h = 0x811c9dc5;
+  for (const ch of stopIds.join('\u0001')) h = Math.imul(h ^ ch.charCodeAt(0), 0x01000193) >>> 0;
+  return h.toString(36);
+};
 
 export interface GpsFix { at: number; lat: number; lon: number }
 /** Carried between calls: [time of last accepted fix, its position as a fractional stop index, highest stop counted],

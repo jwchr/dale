@@ -194,7 +194,7 @@ export function Stats({ api, lang, now }: { api: string; lang: Lang; now: number
         <p className="small muted">{s.runsNote}</p>
       </> : unavailable}
       {y && data.yesterday?.partial && <p className="small muted">{s.yPartial}</p>}
-      {source(s.gpsSchedule, y && data.yesterday ? s.from(date(data.yesterday.date)) : undefined)}
+      {source(s.ySource, y && data.yesterday ? s.from(date(data.yesterday.date)) : undefined)}
     </section>
 
     <section className="card sm-section">

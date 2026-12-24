@@ -5,7 +5,7 @@ import { byId } from './datasetIndex.ts';
 // estimated from the bus's own GPS (`gpsPasses`, docs/plans/2026-12-03-gps-arrivals.md). Nothing here keeps or returns vehicle
 // IDs, coordinates, trip IDs or per-trip rows; a cell holds only counts, a service-date set and three records.
 import { MIN_HISTORY, observedArrivals, type ObservedArrival } from './etaBacktest';
-import { gpsPasses, validFix, type GpsCarry, type GpsFix } from './gpsArrivals';
+import { GPS_CONTINUITY_MS, MAX_GPS_CONTINUITY, gpsPasses, stopsKey, validFix, type GpsCarry, type GpsFix } from './gpsArrivals';
 import { isNjtHoliday } from './holidays';
 import type { VehicleObservation } from './lock';
 import { validServiceDate } from './liveBus';
@@ -128,15 +128,9 @@ export type Continuity = Record<string, [number, string, number]>;
  * Keyed by trip and a fingerprint of its stop sequence, so a position is never read against another schedule's stops.
  */
 export type GpsContinuity = Record<string, GpsCarry>;
-/** FNV-1a over the stop ids: a schedule that changes a trip's stops gives a different key (Codex review on #383). */
-const stopsKey = (stopIds: readonly string[]) => {
-  let h = 0x811c9dc5;
-  for (const ch of stopIds.join('\u0001')) h = Math.imul(h ^ ch.charCodeAt(0), 0x01000193) >>> 0;
-  return h.toString(36);
-};
-const CONTINUITY_MS = 30 * 60_000, MAX_CONTINUITY = 2000;
 const bounded = <T extends [number, ...unknown[]]>(map: Record<string, T>, newest: number) =>
-  Object.fromEntries(Object.entries(map).filter(([, [at]]) => newest - at <= CONTINUITY_MS).sort((a, b) => b[1][0] - a[1][0]).slice(0, MAX_CONTINUITY)) as Record<string, T>;
+  Object.fromEntries(Object.entries(map).filter(([, [at]]) => newest - at <= GPS_CONTINUITY_MS)
+    .sort((a, b) => b[1][0] - a[1][0]).slice(0, MAX_GPS_CONTINUITY)) as Record<string, T>;
 
 /** Stop passes estimated from each corridor trip's GPS fixes, in the same shape as an observed stop call. */
 function gpsArrivals(ds: Dataset, samples: readonly VehicleObservation[], gps: GpsContinuity): { arrivals: ObservedArrival[]; gps: GpsContinuity } {

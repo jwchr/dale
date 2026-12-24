@@ -1,12 +1,13 @@
 // Private per-day sets. Only finishDay's fixed aggregate fields can be published.
 import { dayTypeOf } from '../src/domain/arrivalConfidence';
+import { GPS_BRACKET_MS, GPS_CONTINUITY_MS, MAX_GPS_CONTINUITY, gpsPasses, stopsKey, validFix, type GpsCarry } from '../src/domain/gpsArrivals';
 import { isNjtHoliday } from '../src/domain/holidays';
 import { LIVE_MAX_AGE_MS, LIVE_SOURCE, validServiceDate, validVehicleId } from '../src/domain/liveBus';
 import { isServiceActive, tripArrivalAt } from '../src/domain/schedule';
 import { CLOCK_SKEW_MS } from './normalize';
 import { CENSUS_WITH_GHOST_OMISSION, HISTORY_BATCH_VERSION } from './history-journal';
 import { addDays, localHour, parseYmd, weekdayIndex, zonedWallTime } from '../src/domain/time';
-import type { Dataset } from '../src/domain/types';
+import type { Dataset, Stop as ScheduleStop } from '../src/domain/types';
 
 import { DAY_TYPES, EASTERN, ghostBusId, isTroubleRoute, position, type GhostBoardWindow, type GhostTrips, type TroubleRoute } from './ghost-rollup';
 export { DAY_TYPES, EASTERN, isTroubleRoute, TROUBLE_ROUTES } from './ghost-rollup';
@@ -55,17 +56,30 @@ export function readBatch(value: unknown, attempt: number): TroubleBatch | undef
     ...(Array.isArray(b.ghostConflicts) ? { ghostConflicts: b.ghostConflicts } : {}) };
 }
 
+interface StopLine {
+  stops: (ScheduleStop | undefined)[];
+  fingerprint: string;
+}
 interface Match {
   route: Route; direction: 0 | 1; routeId: string; trip: Dataset['trips'][number]; stopIds: string[];
+  line: StopLine;
 }
 export function matchContext(ds: Dataset) {
   const routes = new Map(ds.routes.map((r) => [r.id, r]));
   const patterns = new Map(ds.patterns.map((p) => [p.id, p]));
+  const stops = new Map(ds.stops.map((stop) => [stop.id, stop]));
+  const lines = new Map<string, StopLine>();
   const matches = new Map<string, Match>();
   for (const trip of ds.trips) {
     const pattern = patterns.get(trip.patternId), route = pattern && routes.get(pattern.routeId);
-    if (route && pattern && isTroubleRoute(route.shortName) && (pattern.directionId === 0 || pattern.directionId === 1))
-      matches.set(trip.id, { route: route.shortName, direction: pattern.directionId, routeId: route.feedRouteId ?? route.id, trip, stopIds: pattern.stopIds });
+    if (route && pattern && isTroubleRoute(route.shortName) && (pattern.directionId === 0 || pattern.directionId === 1)) {
+      let line = lines.get(pattern.id);
+      if (!line) {
+        line = { stops: pattern.stopIds.map(id => stops.get(id)), fingerprint: stopsKey(pattern.stopIds) };
+        lines.set(pattern.id, line);
+      }
+      matches.set(trip.id, { route: route.shortName, direction: pattern.directionId, routeId: route.feedRouteId ?? route.id, trip, stopIds: pattern.stopIds, line });
+    }
   }
   // Split routes can share one feed ID while still excluding unrelated routes.
   const routeNames = new Map<string, string[]>();
@@ -81,7 +95,7 @@ export function matchContext(ds: Dataset) {
 
 interface Stop {
   bus: string; at: number; stop: string; delay: number | null; group: string;
-  rush: boolean; conflict?: boolean;
+  rush: boolean; conflict?: boolean; gps?: true;
 }
 export interface TroubleWork {
   buses: Record<string, true>;
@@ -90,6 +104,8 @@ export interface TroubleWork {
   peak: number; polls: number; usablePolls: number; gaps: number; exclusions: number;
   predictionOmissions: number; archiveGaps: number; lastAttempt: number; lastHealthy: number;
   through: number; continuitySeeded: boolean;
+  /** Private stop-line positions by trip, bus and stop sequence. Only normally accepted fixes bound a pass. */
+  gps: Record<string, [carry: GpsCarry, clean: boolean]>;
   ghost?: GhostTrips;
   ghostAdjacent?: GhostBoardWindow[];
   ghostNeighbors?: GhostTrips;
@@ -107,7 +123,7 @@ export interface TroubleWork {
 }
 export function newWork(stops: TroubleWork['stops'] = {}, continuitySeeded = false): TroubleWork {
   return { buses: {}, stops, uncertain: {}, peak: 0, polls: 0, usablePolls: 0, gaps: 0, exclusions: 0,
-    predictionOmissions: 0, archiveGaps: 0, lastAttempt: 0, lastHealthy: 0, through: 0, continuitySeeded };
+    predictionOmissions: 0, archiveGaps: 0, lastAttempt: 0, lastHealthy: 0, through: 0, continuitySeeded, gps: {} };
 }
 
 type Presence = { bus: string; instance: string; at: number; match: Match; serviceDate: string };
@@ -121,6 +137,32 @@ function qualified(row: Row, receivedAt: number, context: ReturnType<typeof matc
   return { bus: busKey(vehicleId), instance: tripInstanceId, at: observedAt, match, serviceDate };
 }
 const reportKey = (p: Presence) => JSON.stringify([p.bus, p.instance, p.at]);
+
+function sampleStop(work: TroubleWork, day: Window, ds: Dataset, p: Presence, i: number, at: number, canMeasure: boolean, gps: boolean) {
+  if (at >= day.end) return;
+  const stop = p.match.stopIds[i]!, key = JSON.stringify([p.instance, i]);
+  const saved = work.stops[key];
+  const prev = saved && at - saved.at < 2 * DAY_MS ? saved : undefined;
+  const sameBusAndStop = prev?.bus === p.bus && prev.stop === stop;
+  const sameSource = gps === !!prev?.gps;
+  if (prev && sameBusAndStop && (gps && !prev.gps || sameSource && prev.at < at)) return;
+  const trip = p.match.trip, calendar = ds.calendars[trip.serviceId]!;
+  const dayType = isNjtHoliday(p.serviceDate) ? 'holiday' : dayTypeOf(calendar, p.serviceDate);
+  const scheduled = trip.estimated?.includes(i) ? undefined : tripArrivalAt(ds, trip, p.serviceDate, i);
+  const delay = scheduled !== undefined && canMeasure ? at - scheduled : null;
+  if (prev && (!sameBusAndStop || (sameSource && prev.at === at && prev.delay !== null && delay !== null && prev.delay !== delay))) {
+    prev.conflict = true;
+    if (inDay(at, day)) {
+      work.exclusions++;
+      work.uncertain[p.bus] = true;
+      work.uncertain[prev.bus] = true;
+    }
+    return;
+  }
+  if (!prev || at < prev.at || (!gps && prev.gps))
+    work.stops[key] = { bus: p.bus, at, stop, delay, group: `${p.match.route}|${p.match.direction}|${dayType}`,
+      rush: scheduled !== undefined && isRush(scheduled, p.serviceDate, dayType), conflict: prev?.conflict, ...(gps ? { gps: true } : {}) };
+}
 
 /** Older replay checkpoints stored one route instead of a list. */
 type GhostRouteHint = { routes?: readonly string[]; route?: string };
@@ -253,6 +295,8 @@ export function foldGhostPoll(work: TroubleWork, day: Window, attempt: number, b
 
 export function foldPoll(work: TroubleWork, day: Window, attempt: number, batch?: TroubleBatch, context?: ReturnType<typeof matchContext>,
   ghost?: { record: RecordGhostFix; troubleStart: number; earlyStart: number }) {
+  // Journal rows arrive in attempt order. A retry can repeat a committed poll, including its coverage counts.
+  if (work.lastAttempt > 0 && attempt <= work.lastAttempt) return;
   const receiptEnd = day.end + LIVE_MAX_AGE_MS;
   if (ghost) {
     foldGhostPoll(work, day, attempt, batch, context, ghost);
@@ -261,6 +305,8 @@ export function foldPoll(work: TroubleWork, day: Window, attempt: number, batch?
   }
   const lastAttempt = work.lastAttempt;
   work.lastAttempt = attempt;
+  for (const [key, [carry]] of Object.entries(work.gps))
+    if (attempt - carry[0] > GPS_CONTINUITY_MS) delete work.gps[key];
   const close = lastAttempt > 0 && attempt - lastAttempt <= MAX_POLL_GAP;
   if (!close && attempt >= day.start && lastAttempt < receiptEnd) work.gaps++;
   const inside = inDay(attempt, day);
@@ -281,11 +327,11 @@ export function foldPoll(work: TroubleWork, day: Window, attempt: number, batch?
     if (attempt >= day.start - MAX_POLL_GAP && attempt <= receiptEnd) work.gaps++;
     return;
   }
-  if (inside) work.usablePolls++;
-  if ((predictionsOnly || interrupted || !paced) && attempt >= day.start - MAX_POLL_GAP && attempt <= receiptEnd) {
+  if (inside) {
+    work.usablePolls++;
     if (predictionsOnly) work.predictionOmissions++;
-    work.gaps++;
   }
+  if ((interrupted || !paced) && attempt >= day.start - MAX_POLL_GAP && attempt <= receiptEnd) work.gaps++;
   work.lastHealthy = paced ? attempt : 0;
   if (attempt >= day.start && attempt <= receiptEnd && (priorHealthy || attempt - day.start <= MAX_POLL_GAP))
     work.through = attempt;
@@ -334,41 +380,46 @@ export function foldPoll(work: TroubleWork, day: Window, attempt: number, batch?
 
   for (const value of batch.records) {
     const record = object(value), observation = object(record?.observation), call = object(observation?.stopCall);
-    if (!record || !observation || !call || !isTroubleRoute(record.route)) continue;
+    if (!record || !observation || !isTroubleRoute(record.route) || (observation.stopCall !== undefined && !call)) continue;
     const at = observation.observedAt;
     // The census preserves the agency clock; GPS can clamp a slightly early report to receipt time.
     const sourceAt = observation.sourceAt ?? at;
     const p = matches.get(JSON.stringify([typeof observation.vehicleId === 'string' ? busKey(observation.vehicleId) : null, observation.tripInstanceId, sourceAt]));
-    const i = call.stopIndex;
-    if (!p || !fresh(at, received) || !freshSource(sourceAt, received) || !integer(i) || i < 0 || call.status !== 'stopped_at'
-      || typeof call.stopId !== 'string' || p.match.stopIds[i] !== call.stopId || record.source !== LIVE_SOURCE
+    // Census and conflict checks already count the exclusions for GPS-only records without a match.
+    if (!p && !call) continue;
+    if (!p || !fresh(at, received) || !freshSource(sourceAt, received) || record.source !== LIVE_SOURCE
       || record.feedVersion !== batch.feedVersion || record.receivedAt !== received || record.generatedAt !== q.generatedAt
       || record.serviceDate !== p.serviceDate || record.route !== p.match.route || record.direction !== p.match.direction) {
       if (inside) work.exclusions++;
       continue;
     }
-    if (at >= day.end) continue;
-    const key = JSON.stringify([p.instance, i]);
-    const saved = work.stops[key];
-    const prev = saved && at - saved.at < 2 * DAY_MS ? saved : undefined;
-    if (prev && prev.bus === p.bus && prev.stop === call.stopId && prev.at < at) continue;
-    const trip = p.match.trip, calendar = context.ds.calendars[trip.serviceId]!;
-    const dayType = isNjtHoliday(p.serviceDate) ? 'holiday' : dayTypeOf(calendar, p.serviceDate);
-    const scheduled = trip.estimated?.includes(i) ? undefined : tripArrivalAt(context.ds, trip, p.serviceDate, i);
-    const delay = scheduled !== undefined && priorHealthy ? at - scheduled : null;
-    if (prev && (prev.bus !== p.bus || prev.stop !== call.stopId
-      || (prev.at === at && prev.delay !== null && delay !== null && prev.delay !== delay))) {
-      prev.conflict = true;
-      if (inDay(at, day)) {
-        work.exclusions++;
-        work.uncertain[p.bus] = true;
-        work.uncertain[prev.bus] = true;
-      }
+    if (call) {
+      const i = call.stopIndex;
+      if (call.status === 'stopped_at' && integer(i) && i >= 0 && typeof call.stopId === 'string' && p.match.stopIds[i] === call.stopId)
+        sampleStop(work, day, context.ds, p, i, at, priorHealthy, false);
+      else if (inside) work.exclusions++;
       continue;
     }
-    if (!prev || at < prev.at)
-      work.stops[key] = { bus: p.bus, at, stop: call.stopId, delay, group: `${p.match.route}|${p.match.direction}|${dayType}`,
-        rush: scheduled !== undefined && isRush(scheduled, p.serviceDate, dayType), conflict: prev?.conflict };
+    if (!validFix(observation)) continue;
+    const { line } = p.match, key = JSON.stringify([p.instance, p.bus, line.fingerprint]);
+    const saved = work.gps[key], before = saved?.[0];
+    if (before && at <= (before[3] ?? before[0])) continue;
+    const { passes, carry } = gpsPasses(line.stops, [{ at, lat: observation.lat, lon: observation.lon }], before);
+    if (carry) {
+      // A reset can advance the carry's clock without establishing a real arrival bound.
+      const clean = carry[0] === at && carry[3] === undefined
+        && (before === undefined || (before[3] === undefined && at - before[0] <= GPS_BRACKET_MS));
+      work.gps[key] = [carry, clean];
+    }
+    for (const pass of passes) {
+      // gpsPasses excludes stop 0: a waiting bus there gives no departure time.
+      const measured = priorHealthy && saved?.[1] === true && pass.notBefore !== undefined && at - pass.notBefore <= MAX_POLL_GAP;
+      sampleStop(work, day, context.ds, p, pass.stopIndex, pass.at, measured, true);
+    }
+  }
+  if (Object.keys(work.gps).length > MAX_GPS_CONTINUITY) {
+    work.gps = Object.fromEntries(Object.entries(work.gps)
+      .sort(([, [a]], [, [b]]) => b[0] - a[0]).slice(0, MAX_GPS_CONTINUITY));
   }
 }
 

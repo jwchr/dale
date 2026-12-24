@@ -10,9 +10,10 @@ import { createFeedClass, createRouter } from '../../worker/service';
 import { readTrouble, TransitTrouble, TROUBLE_LIMITS } from '../../worker/transit-trouble';
 import { TroubleArchive } from '../../worker/transit-trouble-archive';
 import { GhostBoardStore } from '../../worker/ghost-board-store';
-import { dayWindow, utcDate, type TroubleBatch } from '../../worker/transit-trouble-reducer';
-import { parseTroubleSummary, TROUBLE_PATH } from '../../worker/transit-trouble-summary';
-import { batch, date, east, fixture, LOCATION, point, SECRET, service, STOP, TRIP, VEHICLE } from '../helpers/transitTrouble';
+import { readGhostRollup, rollupKey } from '../../worker/owner-routes';
+import { dayWindow, utcDate, type TroubleBatch, type TroubleWork } from '../../worker/transit-trouble-reducer';
+import { METHOD_VERSION, parseTroubleSummary, TROUBLE_PATH } from '../../worker/transit-trouble-summary';
+import { batch, date, east, fixture, gpsBatch, gpsFixture, LOCATION, point, SECRET, service, STOP, TRIP, VEHICLE } from '../helpers/transitTrouble';
 
 const hashes = (body: Uint8Array | string) => createHash('sha256').update(body).digest('hex');
 const utf8 = (body: object) => new TextEncoder().encode(JSON.stringify(body));
@@ -130,7 +131,7 @@ const statusKeys = ['operation', 'methodVersion', 'reason', 'pendingDate', 'last
 
 function summary(h: Pick<Harness, 'db'>) {
   const exists = h.db.prepare("SELECT name FROM sqlite_master WHERE name='dale_trouble_summary'").get();
-  return exists ? parseTroubleSummary(h.db.prepare('SELECT body FROM dale_trouble_summary WHERE method=2').get()?.body) : undefined;
+  return exists ? parseTroubleSummary(h.db.prepare('SELECT body FROM dale_trouble_summary WHERE method=?').get(METHOD_VERSION)?.body) : undefined;
 }
 function privacy(value: unknown) {
   const text = JSON.stringify(value);
@@ -167,6 +168,83 @@ async function finish(h: Harness, now: number, wantedDate: string, max = 30) {
 }
 
 describe('Transit Trouble replay and endpoint with real SQLite', () => {
+  it('restores GPS carry from SQLite after each archived poll page', async () => {
+    const ds = gpsFixture(), h = jobHarness(ds), at = east('08:06:45');
+    h.r2.limitPage(1);
+    for (const [i, position] of [0.6, 1.4, 2].entries()) {
+      const time = at + i * 30_000;
+      h.r2.poll(time, gpsBatch(ds, time, position), h.ctx);
+    }
+    for (let i = 0; i < 12 && !summary(h); i++) await h.startJob().step(nextMorning + i * 60_000, 5000);
+    expect(scanStored(h).latestDay).toMatchObject({ stopSamples: 2, measuredBuses: 1, worstDelayMs: 360_000, late5: 1 });
+  });
+
+  it.each(['a pending earlier rollup', 'an active ghost roster'] as const)('restarts an old mid-day checkpoint with %s', async (scenario) => {
+    const ds = gpsFixture(), previousDay = '2026-11-30', earlierKey = rollupKey(previousDay), at = east('08:06:45');
+    const make = async () => {
+      const h = jobHarness(ds), now = east('00:15:00');
+      let blocked = scenario === 'a pending earlier rollup';
+      const bucket = { ...h.r2.bucket, async put(key: string, body: ArrayBuffer) {
+        if (blocked && key === earlierKey) throw new Error('synthetic rollup write failure');
+        await h.r2.bucket.put(key, body);
+      } };
+      const archive = new HistoryArchive(h.storage, h.journal, bucket);
+      const board = new GhostBoardStore(h.storage, () => true, { since: east('00:00:00', previousDay), failures: [] });
+      const start = () => new TransitTrouble(h.storage, h.journal, bucket, { ds, board, archive, bucket });
+      const control = () => JSON.parse(String(h.db.prepare('SELECT body FROM dale_trouble_control WHERE method=?').get(METHOD_VERSION)!.body));
+      const scratch = (kind: string) => h.db.prepare('SELECT body FROM dale_trouble_scratch WHERE method=? AND kind=? ORDER BY part')
+        .all(METHOD_VERSION, kind).map(row => String(row.body)).join('');
+      populate(h, east('08:00:00', previousDay), 1, h.ctx, '20261130');
+      await finish({ ...h, job: start() }, now, previousDay);
+      expect(Boolean(control().ghostPending)).toBe(blocked);
+      for (const [i, position] of [0.6, 1.4, 2, 2.3].entries())
+        h.r2.poll(at + i * 30_000, gpsBatch(ds, at + i * 30_000, position), h.ctx);
+      return { ...h, start, control, scratch, unblock: () => { blocked = false; } };
+    };
+    const baseline = await make(), h = await make();
+    const prior = h.control().ghostPending;
+    const priorScratch = h.scratch(prior ? 'ghost-pending' : 'ghost-runs');
+    expect(priorScratch).not.toBe('');
+    h.r2.limitPage(2);
+    let now = nextMorning;
+    for (let page = 0; page < 8; page++, now += 60_000) {
+      await h.start().step(now, 5000);
+      const work = h.scratch('work');
+      if (work && JSON.parse(work).lastAttempt >= at + 30_000) break;
+    }
+    expect(h.control().job).toMatchObject({ date, after: expect.any(String) });
+    const { gps, ...legacy } = JSON.parse(h.scratch('work')) as TroubleWork;
+    expect(legacy.lastAttempt).toBe(at + 30_000);
+    expect(Boolean(legacy.ghost)).toBe(!prior);
+    expect(Object.values(gps).some(([, clean]) => clean)).toBe(true);
+    expect(Object.values(legacy.stops)).toEqual(expect.arrayContaining([expect.objectContaining({ gps: true, delay: 360_000 })]));
+    legacy.stops = {};
+    h.db.prepare('UPDATE dale_trouble_scratch SET body=? WHERE method=? AND kind=? AND part=0')
+      .run(JSON.stringify(legacy), METHOD_VERSION, 'work');
+    h.r2.limitPage(Infinity);
+    await finish({ ...baseline, job: baseline.start() }, nextMorning, '2026-12-01');
+    await finish({ ...h, job: h.start() }, now, '2026-12-01');
+    const actual = scanStored(h), expected = scanStored(baseline);
+    expect(actual.latestDay).toEqual(expected.latestDay);
+    expect(actual.running).toEqual(expected.running);
+    expect(actual).toMatchObject({ methodVersion: 2, latestDay: { stopSamples: 2, measuredBuses: 1, late5: 1 },
+      running: { firstDate: previousDay, busDays: 2 } });
+    if (prior) {
+      expect(h.control().ghostPending).toEqual(prior);
+      expect(h.scratch('ghost-pending')).toBe(priorScratch);
+      h.unblock();
+      await h.start().step(now + 30 * 60_000, 5000);
+      expect(h.control().ghostPending).toBeUndefined();
+      expect(await readGhostRollup(h.r2.bucket, previousDay)).toMatchObject({ date: previousDay });
+      expect(JSON.parse(h.scratch('ghost-runs')).through).toBe(previousDay);
+    } else {
+      const rollup = await readGhostRollup(h.r2.bucket, '2026-12-01');
+      expect(rollup).toMatchObject({ date: '2026-12-01' });
+      expect(rollup).toEqual(await readGhostRollup(baseline.r2.bucket, '2026-12-01'));
+      expect(JSON.parse(h.scratch('ghost-runs')).through).toBe('2026-12-01');
+    }
+  });
+
   it.each(['before', 'after'] as const)('5: aborts %s every page and final commit, then resumes from the same archive', async (position) => {
     const baseline = jobHarness(), h = jobHarness(), at = east('08:04:30');
     for (const fixture of [baseline, h]) populate(fixture, at, 70);
@@ -175,7 +253,7 @@ describe('Transit Trouble replay and endpoint with real SQLite', () => {
     const fired = new Set<string>();
     const beforeFault = (kind: 'page' | 'final', where: 'before' | 'after') => {
       if (position !== where) return;
-      const checkpoint = h.db.prepare('SELECT body FROM dale_trouble_control WHERE method=2').get();
+      const checkpoint = h.db.prepare('SELECT body FROM dale_trouble_control WHERE method=?').get(METHOD_VERSION);
       const job = JSON.parse(String(checkpoint!.body)).job;
       const key = kind === 'final' ? 'final' : JSON.stringify([job.partition, job.after, job.finished]);
       if (fired.has(key)) return;

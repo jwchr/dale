@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { LIVE_SOURCE } from '../../src/domain/liveBus';
-import { dayWindow, finishDay, foldPoll, isRush, matchContext, newWork, type TroubleBatch, type TroubleWork } from '../../worker/transit-trouble-reducer';
+import { MAX_POLL_GAP, dayWindow, finishDay, foldPoll, isRush, matchContext, newWork, type TroubleBatch, type TroubleWork } from '../../worker/transit-trouble-reducer';
 import { updateSummary } from '../../worker/transit-trouble-summary';
 import { replayPreroll } from '../../worker/transit-trouble';
 
-import { batch, date, east, fixture, point, service, TRIP } from '../helpers/transitTrouble';
+import { batch, date, east, fixture, gpsBatch, gpsFixture, point, service, TRIP, VEHICLE } from '../helpers/transitTrouble';
 
 function horizon(ds = fixture(), d = date, work = newWork()) {
   const window = dayWindow(d), context = matchContext(ds);
@@ -209,7 +209,7 @@ describe('Transit Trouble measurement, Eastern days and coverage', () => {
         else run.poll(t);
       }
       const result = run.result();
-      expect(result.coverage.status).toBe(kind === 'empty' ? 'complete' : 'partial');
+      expect(result.coverage.status).toBe(kind === 'empty' || kind === 'predictions' ? 'complete' : 'partial');
       expect(result.busesSeen).toBe(kind === 'empty' ? 0 : kind === 'predictions' ? 1 : null);
       expect(result.late5).toBe(null);
     });
@@ -239,5 +239,277 @@ describe('Transit Trouble measurement, Eastern days and coverage', () => {
     const holiday = horizon(ds, '20261225'), at = east('08:10:00', '2026-12-25'), p = point(at, '20261225');
     holiday.poll(at - 30_000); holiday.poll(at, [p], [p]);
     expect(holiday.result().rush[0]).toMatchObject({ dayType: 'holiday', rush: { measuredBuses: 0 }, normal: { measuredBuses: 1 } });
+  });
+});
+
+describe('Transit Trouble GPS stop samples', () => {
+  const interval = 30_000;
+  const start = east('08:00:00');
+  const stopKey = (index: number) => JSON.stringify([TRIP + '@' + date, index]);
+  function replay(ds = gpsFixture(), work = newWork()) {
+    const window = dayWindow(date), context = matchContext(ds);
+    return {
+      work,
+      poll: (row: TroubleBatch) => foldPoll(work, window, row.receivedAt, row, context),
+      miss: (at: number) => foldPoll(work, window, at),
+      result: () => finishDay(work, date, window),
+    };
+  }
+  const runPolls = (ds: ReturnType<typeof gpsFixture>, offset: number) => [
+    batch(ds, start + offset - interval),
+    ...Array.from({ length: 9 }, (_, i) => gpsBatch(ds, start + offset + i * interval, i / 2)),
+  ];
+
+  it('counts a run six minutes late on a five-stop line', () => {
+    const ds = gpsFixture(), run = replay(ds);
+    runPolls(ds, 360_000).forEach(run.poll);
+    const report = run.result();
+    expect(report).toMatchObject({ measuredBuses: 1, late5: 1, late10: 0 });
+    expect(report.stopSamples).toBeGreaterThan(0);
+    expect(Math.abs(report.worstDelayMs! - 360_000)).toBeLessThanOrEqual(interval);
+  });
+
+  it('counts the same run on time', () => {
+    const ds = gpsFixture(), run = replay(ds);
+    runPolls(ds, 0).forEach(run.poll);
+    expect(run.result()).toMatchObject({ measuredBuses: 1, late5: 0, late10: 0, worstDelayMs: null });
+  });
+
+  it('refuses an impossible jump and keeps the last accepted fix', () => {
+    const ds = gpsFixture(), run = replay(ds);
+    run.poll(gpsBatch(ds, start, 0.5));
+    run.poll(gpsBatch(ds, start + interval, 3.5));
+    expect(run.result().stopSamples).toBe(0);
+    expect(Object.values(run.work.gps)[0]).toEqual([[start, expect.any(Number), -1, start + interval, expect.any(Number)], false]);
+  });
+
+  it('measures a six-minute-late interpolated pass from fixes 30 seconds apart', () => {
+    const ds = gpsFixture(), run = replay(ds), at = start + 7 * 60_000;
+    run.poll(gpsBatch(ds, at - 15_000, 0.6));
+    run.poll(gpsBatch(ds, at + 15_000, 1.4));
+    expect(run.work.stops[stopKey(1)]).toMatchObject({ at, delay: 360_000 });
+    expect(run.result()).toMatchObject({ stopSamples: 1, measuredBuses: 1, late5: 1, late10: 0 });
+  });
+
+  it('counts a cold-start at-stop fix as a stop pass with no measured delay', () => {
+    const ds = gpsFixture(), run = replay(ds);
+    run.poll(batch(ds, start));
+    run.poll(gpsBatch(ds, start + interval, 1));
+    expect(run.work.stops[stopKey(1)]).toMatchObject({ delay: null });
+    expect(run.result()).toMatchObject({ stopSamples: 0, measuredBuses: 0, unknownLatenessBuses: 1 });
+  });
+
+  it.each([interval, MAX_POLL_GAP + 1, 181_000])('samples the last stop after a %i ms fix interval', (gap) => {
+    const ds = gpsFixture(), run = replay(ds);
+    const at = start + 10 * 60_000;
+    run.poll(gpsBatch(ds, at - gap, 3.5));
+    if (gap > interval) run.poll(batch(ds, at - interval));
+    run.poll(gpsBatch(ds, at, 4));
+    expect(run.work.stops[stopKey(4)]).toMatchObject({ at, delay: gap <= MAX_POLL_GAP ? 360_000 : null });
+  });
+
+  it('does not sample the terminal when the trip ends without an at-stop fix', () => {
+    const ds = gpsFixture(), run = replay(ds);
+    run.poll(gpsBatch(ds, start, 3.2));
+    run.poll(gpsBatch(ds, start + interval, 3.8));
+    expect(run.work.stops[stopKey(4)]).toBeUndefined();
+  });
+
+  it('does not measure passes after a missing poll and a healthy poll without the bus', () => {
+    const ds = gpsFixture(7), run = replay(ds);
+    run.poll(gpsBatch(ds, start, 3));
+    run.miss(start + MAX_POLL_GAP);
+    run.poll(batch(ds, start + 2 * MAX_POLL_GAP));
+    run.poll(gpsBatch(ds, start + 3 * MAX_POLL_GAP, 6));
+    for (const index of [4, 5, 6]) expect(run.work.stops[stopKey(index)]).toMatchObject({ delay: null });
+  });
+
+  it('does not measure passes after the GPS time stalls for 2 minutes 50 seconds', () => {
+    const ds = gpsFixture(7), run = replay(ds);
+    run.poll(gpsBatch(ds, start, 3));
+    for (let t = start + interval; t < start + 170_000; t += interval) run.poll(gpsBatch(ds, t, 3, start));
+    expect(Object.values(run.work.gps)[0]?.[0][0]).toBe(start);
+    run.poll(gpsBatch(ds, start + 170_000, 6));
+    for (const index of [4, 5, 6]) expect(run.work.stops[stopKey(index)]).toMatchObject({ delay: null });
+  });
+
+  it('keeps separate GPS carries for two buses and flags a later shared stop as a conflict', () => {
+    const ds = gpsFixture(7), run = replay(ds), other = 'SYNTH_SECOND_BUS';
+    run.poll(gpsBatch(ds, start, 2));
+    run.poll(gpsBatch(ds, start + interval, 5, start + interval, undefined, other));
+    expect(run.work.stops[stopKey(3)]).toBeUndefined();
+    expect(run.work.stops[stopKey(4)]).toBeUndefined();
+    expect(Object.values(run.work.gps).map(([carry]) => carry[0])).toEqual([start, start + interval]);
+    run.poll(gpsBatch(ds, start + interval + MAX_POLL_GAP, 3));
+    run.poll(gpsBatch(ds, start + interval + 2 * MAX_POLL_GAP, 4));
+    run.poll(gpsBatch(ds, start + interval + 3 * MAX_POLL_GAP, 5));
+    expect(run.work.stops[stopKey(5)]).toMatchObject({ conflict: true });
+    expect(run.work.uncertain).toEqual({ [':' + VEHICLE]: true, [':' + other]: true });
+  });
+
+  it('resumes a JSON checkpoint and replays one poll without changing carry or the day report', () => {
+    const ds = gpsFixture(), run = replay(ds), polls = runPolls(ds, 360_000), split = 4;
+    polls.slice(0, split).forEach(run.poll);
+    const checkpoint = JSON.stringify(run.work), restored = replay(ds, JSON.parse(checkpoint));
+    restored.poll(polls[split - 1]!);
+    expect(JSON.stringify(restored.work)).toBe(checkpoint);
+    polls.slice(split).forEach(run.poll);
+    polls.slice(split).forEach(restored.poll);
+    expect(restored.result()).toEqual(run.result());
+    expect(restored.work.gps).toEqual(run.work.gps);
+    const complete = JSON.stringify(restored.work);
+    polls.forEach(restored.poll);
+    expect(JSON.stringify(restored.work)).toBe(complete);
+  });
+
+  it('does not advance carry when the same agency fix appears in a later poll', () => {
+    const ds = gpsFixture(), run = replay(ds);
+    run.poll(gpsBatch(ds, start, 0.5));
+    run.poll(gpsBatch(ds, start + interval, 1));
+    const before = JSON.stringify([run.work.gps, run.work.stops]);
+    run.poll(gpsBatch(ds, start + 2 * interval, 1, start + interval));
+    expect(JSON.stringify([run.work.gps, run.work.stops])).toBe(before);
+  });
+
+  it('starts fresh when the stop sequence changes and drops carry after 30 minutes', () => {
+    const ds = gpsFixture(), run = replay(ds);
+    run.poll(gpsBatch(ds, start, 0.5));
+    const changed = gpsFixture();
+    changed.stops[1]!.id = changed.patterns[0]!.stopIds[1] = 'new-synthetic-stop';
+    const next = replay(changed, run.work);
+    next.poll(gpsBatch(changed, start + interval, 1.5));
+    expect(Object.keys(next.work.gps!)).toHaveLength(2);
+    expect(next.result().stopSamples).toBe(0);
+    next.poll(batch(changed, start + interval + 30 * 60_000 + 1));
+    expect(Object.keys(next.work.gps!)).toHaveLength(0);
+  });
+
+  it('keeps only the 2,000 newest GPS trip carries in a checkpoint', () => {
+    const ds = gpsFixture(), run = replay();
+    run.work.gps = Object.fromEntries(Array.from({ length: 2_000 }, (_, i) => [
+      `synthetic-previous-trip-${i}`, [[start - 2_000 + i, 0, -1], true],
+    ]));
+    run.poll(gpsBatch(ds, start, 0.5));
+    expect(Object.keys(run.work.gps)).toHaveLength(2_000);
+    expect(run.work.gps['synthetic-previous-trip-0']).toBeUndefined();
+    expect(Object.values(run.work.gps)[0]?.[0][0]).toBe(start);
+  });
+
+  it('does not measure a stop with a schedule-estimated arrival or conflicting bus claims', () => {
+    const ds = gpsFixture(), at = start + 7 * 60_000;
+    ds.trips[0]!.estimated = [1];
+    const estimated = replay(ds);
+    estimated.poll(gpsBatch(ds, at - interval, 0.5));
+    estimated.poll(gpsBatch(ds, at, 1));
+    expect(estimated.work.stops[stopKey(1)]).toMatchObject({ delay: null });
+
+    const conflicted = replay(ds), row = gpsBatch(ds, at, 1);
+    conflicted.poll(gpsBatch(ds, at - interval, 0.5));
+    row.census!.push(point(at, date, TRIP, 'SYNTH_SECOND_BUS'));
+    conflicted.poll(row);
+    expect(conflicted.work.stops[stopKey(1)]).toBeUndefined();
+    expect(Object.values(conflicted.work.gps)[0]?.[0][0]).toBe(at - interval);
+  });
+
+  it('does not sample a bus waiting ten minutes at stop 0 and leaving on time', () => {
+    const ds = gpsFixture(), run = replay(ds);
+    for (let i = 20; i >= 1; i--) run.poll(gpsBatch(ds, start - i * interval, 0));
+    runPolls(ds, 0).slice(1).forEach(run.poll);
+    expect(run.work.stops[stopKey(0)]).toBeUndefined();
+    expect(run.result()).toMatchObject({ stopSamples: 4, measuredBuses: 1, late5: 0, worstDelayMs: null });
+  });
+
+  it('keeps the official stop sample over GPS regardless of which arrives first', () => {
+    for (const officialFirst of [true, false]) {
+      const ds = gpsFixture(), run = replay(ds), at = start + 7 * 60_000;
+      run.poll(gpsBatch(ds, at - interval, 0.6));
+      run.poll(gpsBatch(ds, at, 1.4, at, officialFirst ? 1 : undefined));
+      if (!officialFirst) expect(run.work.stops[stopKey(1)]).toMatchObject({ at: at - 15_000, gps: true });
+      run.poll(gpsBatch(ds, at + interval, 1.4, at + interval, officialFirst ? undefined : 1));
+      expect(run.work.stops[stopKey(1)]).toMatchObject({ at: officialFirst ? at : at + interval });
+      expect(run.work.stops[stopKey(1)]?.gps).toBeUndefined();
+      expect(run.result()).toMatchObject({ measuredBuses: 1, late5: 1, stopSamples: 1 });
+    }
+  });
+
+  it('joins on agency time and uses observed time when the archive clamps a fix to its receipt', () => {
+    const ds = gpsFixture(), run = replay(ds), at = start + 7 * 60_000;
+    run.poll(gpsBatch(ds, at - interval, 0.5, at - 15_000));
+    run.poll(gpsBatch(ds, at, 1, at + 15_000));
+    expect(run.work.stops[stopKey(1)]).toMatchObject({ at, delay: 360_000 });
+  });
+
+  it('counts an excluded stale GPS bus only once', () => {
+    const ds = gpsFixture(), run = replay(ds);
+    run.poll(gpsBatch(ds, start, 1, start - 121_000));
+    expect(run.result().coverage.exclusions).toBe(1);
+  });
+
+  it('counts a matched GPS record that fails record-level validation once', () => {
+    const ds = gpsFixture(), run = replay(ds), row = gpsBatch(ds, start, 1);
+    row.records = [{ ...(row.records[0] as object), receivedAt: start - 1 }];
+    run.poll(row);
+    expect(run.result()).toMatchObject({ busesSeen: 1, stopSamples: 0, coverage: { exclusions: 1 } });
+  });
+
+  it('keeps only the interpolated pass before Eastern midnight', () => {
+    const ds = gpsFixture(), run = replay(ds), midnight = dayWindow(date).end;
+    const next = dayWindow('20261202'), nextWork = newWork(), context = matchContext(ds);
+    for (const row of [gpsBatch(ds, midnight - 20_000, 0.8), gpsBatch(ds, midnight + 25_000, 2.2)]) {
+      run.poll(row);
+      foldPoll(nextWork, next, row.receivedAt, row, context);
+    }
+    expect(run.work.stops[stopKey(1)]?.at).toBeLessThan(midnight);
+    expect(run.work.stops[stopKey(2)]).toBeUndefined();
+    expect(nextWork.stops[stopKey(2)]?.at).toBeGreaterThanOrEqual(midnight);
+    expect(run.result()).toMatchObject({ stopSamples: 1, measuredBuses: 1 });
+    expect(finishDay(nextWork, '20261202', next).stopSamples).toBe(1);
+  });
+
+  it('does not measure a stop after two agreeing refused fixes reset the position', () => {
+    const ds = gpsFixture(), run = replay(ds);
+    run.poll(gpsBatch(ds, start, 0.2));
+    run.poll(gpsBatch(ds, start + interval, 3));
+    run.poll(gpsBatch(ds, start + 2 * interval, 3));
+    expect(run.work.stops[stopKey(3)]).toBeUndefined();
+    expect(Object.values(run.work.gps)[0]).toEqual([[start + 2 * interval, 3, -1], false]);
+    run.poll(gpsBatch(ds, start + 3 * interval, 3));
+    expect(run.work.stops[stopKey(3)]).toMatchObject({ delay: null });
+  });
+
+  it('does not measure a stop after a backward fix resets the position following a long gap', () => {
+    const ds = gpsFixture(), run = replay(ds), reset = start + 181_000;
+    run.poll(gpsBatch(ds, start, 3.5));
+    run.poll(gpsBatch(ds, reset, 2));
+    expect(run.work.stops[stopKey(2)]).toBeUndefined();
+    expect(Object.values(run.work.gps)[0]).toEqual([[reset, 2, -1], false]);
+    run.poll(gpsBatch(ds, reset + interval, 2));
+    expect(run.work.stops[stopKey(2)]).toMatchObject({ delay: null });
+  });
+
+  it('measures a short GPS bracket from a paced interrupted poll to a healthy poll', () => {
+    const ds = gpsFixture(), run = replay(ds), interrupted = gpsBatch(ds, start, 0.6);
+    interrupted.quality.collectorInterruptions = 1;
+    run.poll(interrupted);
+    run.poll(gpsBatch(ds, start + interval, 1.4));
+    expect(run.work.stops[stopKey(1)]).toMatchObject({ at: start + 15_000, delay: -45_000 });
+    expect(run.result().measuredBuses).toBe(1);
+  });
+
+  it('keeps complete coverage when predictions are omitted from every poll', () => {
+    const run = horizon();
+    for (let t = run.window.start - interval; t <= run.window.end + 120_000; t += interval)
+      run.poll(t, [], [], { omissionReason: 'predictions-payload-limit' });
+    const { coverage } = run.result();
+    expect(coverage).toMatchObject({ status: 'complete', gaps: 0, polls: 2880, predictionOmissions: 2880 });
+  });
+
+  it('counts a payload-limit omission as a gap', () => {
+    const run = horizon(), at = start;
+    run.poll(at - interval);
+    const before = run.work.gaps;
+    run.poll(at, [], [], { omissionReason: 'payload-limit' });
+    expect(run.work.gaps).toBe(before + 1);
+    expect(run.result().coverage.predictionOmissions).toBe(0);
   });
 });
