@@ -275,7 +275,7 @@ export class StatsStore {
     const weekDays = days.slice(start, start + 7).filter((day): day is GhostRollup => day !== null);
     const oftenMissing = attempt(() => {
       const checkpoint = readGhostRuns(this.storage);
-      // Runs judged under an older rule wait for the next nightly save to judge them again.
+      // Runs judged under an older rule restart at the next nightly save.
       if (!checkpoint?.through || checkpoint.through !== latest.date || !ghostRunsCurrent(checkpoint)) return null;
       // A skipped day matters only while some kept run history reaches back to it; older skips no longer change any row.
       const oldest = Object.values(checkpoint.runs).reduce((min, group) => {

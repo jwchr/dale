@@ -327,7 +327,7 @@ function seedHistory(h: ReturnType<typeof harness>, coverage: DayReport['coverag
   const run = { key, scheduledAt: STATS_NOW - 1000, stopNames: ['SYNTH_FIRST_NAME', 'SYNTH_LAST_NAME'],
     runs: [['2026-12-06', true], ['2026-12-05', false], ['2026-12-04', true], ['2026-12-03', true]] };
   h.db.prepare('INSERT INTO dale_trouble_scratch VALUES(?,?,?,?)').run(METHOD_VERSION, 'ghost-runs', 0,
-    JSON.stringify({ through: '2026-12-06', runs: { SYNTH_REFERENCE: run }, rule: GHOST_MISS_RULE, ruleThrough: '2026-12-06' }));
+    JSON.stringify({ through: '2026-12-06', runs: { SYNTH_REFERENCE: run }, rule: GHOST_MISS_RULE, ruleSince: '2026-11-01', ruleThrough: '2026-12-06' }));
   for (let i = 1; i <= 7; i++) {
     const date = new Date(Date.parse('2026-12-07T00:00:00Z') - i * 86400_000).toISOString().slice(0, 10);
     const moves = [{ key, scheduledAt: STATS_NOW, bucket: 'moved' as const }];

@@ -246,38 +246,16 @@ export function makeGhostRollup(date: string, schedule: GhostTrips, gpsCoverage:
 export type GhostRuns = Record<string, { key: TripKey; scheduledAt: number; stopNames?: [string, string]; runs: [string, boolean][] }>;
 /** The rule that marks a run missed. A checkpoint saved under another rule is judged again from its archived rollups. */
 export const GHOST_MISS_RULE = 2;
-/** ruleThrough is the last date this Worker judged under the rule; an older Worker that appended later days leaves it behind. */
-export type GhostRunsCheckpoint = { through: string | undefined; runs: GhostRuns; rule?: number; ruleThrough?: string };
+/** ruleSince is the first date judged under the rule; ruleThrough the last. An older Worker that added later days leaves ruleThrough behind. */
+export type GhostRunsCheckpoint = { through: string | undefined; runs: GhostRuns; rule?: number; ruleSince?: string; ruleThrough?: string };
 /** True when every saved run was judged under the current rule. */
-export const ghostRunsCurrent = (checkpoint: GhostRunsCheckpoint) =>
-  checkpoint.rule === GHOST_MISS_RULE && checkpoint.ruleThrough === checkpoint.through;
+export const ghostRunsCurrent = (checkpoint: GhostRunsCheckpoint) => checkpoint.rule === GHOST_MISS_RULE
+  && checkpoint.ruleSince !== undefined && checkpoint.ruleThrough === checkpoint.through;
 
 // No bus GPS, on the departure board or not: the same rule as the Stats headline (Jeff, Dec 23, 2026). A trip
 // the board never listed has no other evidence, so a day with no GPS record at all is not a miss for it.
 const ghostMissed = (bucket: GhostRollup['trips'][number]['bucket'], day: GhostRollup) =>
   bucket === 'boardNoGps' || (bucket === 'neither' && day.gpsCoverage !== 'missing');
-
-/** Every date a checkpoint holds a run for, oldest first. */
-export const ghostRunDates = (runs: GhostRuns) =>
-  [...new Set(Object.values(runs).flatMap(group => group.runs.map(([date]) => date)))].sort();
-
-/** Judge saved runs again under the current rule from each date's archived rollup. A date or trip with no rollup keeps its saved answer. */
-export function rejudgeGhostRuns(runs: GhostRuns, days: readonly (GhostRollup | null)[]) {
-  const byDate = new Map<string, Map<string, boolean>>();
-  for (const day of days) {
-    if (!day) continue;
-    const missed = new Map<string, boolean>();
-    for (const trip of day.trips) {
-      const key = JSON.stringify(trip.key);
-      missed.set(key, (missed.get(key) ?? false) || ghostMissed(trip.bucket, day));
-    }
-    byDate.set(day.date, missed);
-  }
-  for (const [key, group] of Object.entries(runs)) for (const run of group.runs) {
-    const missed = byDate.get(run[0])?.get(key);
-    if (missed !== undefined) run[1] = missed;
-  }
-}
 
 /** Add one finished service day. A recurring key contributes at most one run per date. */
 export function appendGhostRuns(recent: GhostRuns, day: GhostRollup, stops?: ReadonlyMap<string, string>) {

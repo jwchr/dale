@@ -2,7 +2,7 @@ import { archiveUsage, debitArchiveUsage } from './archive-ledger';
 import { DATABASE_HEADROOM_BYTES } from './arrival-confidence';
 import { CLOCK_SKEW_MS } from './normalize';
 import type { Dataset } from '../src/domain/types';
-import { GHOST_AFTER_MS, GHOST_BEFORE_MS, GHOST_MISS_RULE, appendGhostRuns, ghostRunDates, ghostRunsCurrent, rejudgeGhostRuns, ghostFixRecorder, ghostSchedule, makeGhostRollup, matchGhostBoards, reconcileGhostBoardGps,
+import { GHOST_AFTER_MS, GHOST_BEFORE_MS, GHOST_MISS_RULE, appendGhostRuns, ghostRunsCurrent, ghostFixRecorder, ghostSchedule, makeGhostRollup, matchGhostBoards, reconcileGhostBoardGps,
   type GhostBoardWindow, type GhostRollup, type GhostRuns, type GhostRunsCheckpoint, type GhostTrips } from './ghost-rollup';
 import type { GhostBoardStore } from './ghost-board-store';
 import { GHOST_ROLLUP_MAX_BYTES, parseGhostRollup, readGhostRollup, rollupKey, type GhostSkippedDay } from './owner-routes';
@@ -906,33 +906,19 @@ export class TransitTrouble {
       if (saved === undefined) return;
       if (!saved) throw new Error('ghost-rollup-readback');
       // The validated immutable object is authoritative, including after a lost put acknowledgement.
-      const checkpoint = ghostRunsCheckpoint(this.storage) ?? { runs: {}, through: undefined, rule: GHOST_MISS_RULE };
-      if (!ghostRunsCurrent(checkpoint)) {
-        // Runs saved under an older rule, or appended by an older Worker, are judged again from their archived days.
-        // A failed or slow read keeps that day's saved answer and leaves the rule unset, so the next save tries
-        // again (judging is repeatable) and the new day is still added. The reads carry the counter and usage writes.
-        const dates = ghostRunDates(checkpoint.runs);
-        if (dates.length && !this.reserve(state, now, 2, 0, 0, dates.length, 0, true)) return;
-        let failed = false;
-        clearTimeout(timer);
-        const days = await Promise.race([
-          Promise.all(dates.map(day => readGhostRollup(input.bucket, day).catch(() => { failed = true; return null; }))),
-          new Promise<null>(resolve => {
-            timer = setTimeout(() => resolve(null), Math.max(0, deadline - performance.now()));
-          })]);
-        if (!days) failed = true;
-        else rejudgeGhostRuns(checkpoint.runs, days);
-        checkpoint.rule = failed ? undefined : GHOST_MISS_RULE;
-      }
+      const checkpoint = ghostRunsCheckpoint(this.storage) ?? { runs: {}, through: undefined };
       if (!checkpoint.through || saved.date > checkpoint.through) {
+        if (!ghostRunsCurrent(checkpoint)) {
+          // Runs judged under an older rule, or added by an older Worker, start again under the current rule.
+          // The archived daily rollups keep every day's evidence; only this derived run history restarts.
+          Object.assign(checkpoint, { runs: {}, rule: GHOST_MISS_RULE, ruleSince: saved.date });
+        }
         const names = new Map(Object.values(work?.ghost ?? {}).flatMap(trip => [
           [trip.key[2], trip.stopNames[0]], [trip.key[3], trip.stopNames[1]],
         ] as const));
         appendGhostRuns(checkpoint.runs, saved, names);
-        checkpoint.through = saved.date;
+        checkpoint.through = checkpoint.ruleThrough = saved.date;
       }
-      if (checkpoint.rule === GHOST_MISS_RULE) checkpoint.ruleThrough = checkpoint.through;
-      else delete checkpoint.ruleThrough;
       const runBody = JSON.stringify(checkpoint), runBytes = bytes(runBody);
       const pendingRows = job.rows ?? state.workRows;
       // The pending rows are deleted in the same transaction, so only the new runs record and the carry remain.
