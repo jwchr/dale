@@ -632,4 +632,13 @@ describe('saved confidence answers', () => {
     const wider = { ...ready, lastServiceDate: '2026-11-09' };
     expect(parseConfidenceAnswer(wider, key)).toEqual(wider);
   });
+
+  it('measures an hour-wide answer by its days, not its arrivals (Neon on #534)', () => {
+    const pooled = summarize(undefined, key, 'synthetic', {
+      '421|1': fill(WEEKDAYS.slice(0, 4).map((d) => event(d, 0))), '422|1': fill(WEEKDAYS.slice(3, 5).map((d) => event(d, 60))) });
+    expect(pooled).toMatchObject({ state: 'ready', scope: 'hour', days: 5, samples: 6,
+      firstServiceDate: '2026-11-02', lastServiceDate: '2026-11-06' });
+    expect(parseConfidenceAnswer(pooled, key)).toEqual(pooled);
+    expect(parseConfidenceAnswer({ ...pooled, lastServiceDate: '2026-11-05' }, key)).toBeUndefined();
+  });
 });
