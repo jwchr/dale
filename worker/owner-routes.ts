@@ -1,7 +1,7 @@
 import { validServiceDate } from '../src/domain/liveBus';
 import { addDays, formatTime12, localYmd } from '../src/domain/time';
 import type { Dataset } from '../src/domain/types';
-import { DAY_TYPES, EASTERN, GHOST_BUCKETS, RETIRED_DAYS, RETIRED_HOLIDAY_DAYS, ghostRunsCurrent, TROUBLE_ROUTES, appendGhostRuns, isTroubleRoute, oftenMissingRuns,
+import { DAY_TYPES, EASTERN, GHOST_BUCKETS, RETIRED_HOLIDAY_DAYS, ghostRunsCurrent, TROUBLE_ROUTES, appendGhostRuns, isTroubleRoute, oftenMissingRuns,
   type GhostRunsCheckpoint, type GhostGroup, type GhostRollup, type TroubleRoute } from './ghost-rollup';
 import type { HistoryBucket } from './history-archive';
 import { isoDate, object } from './transit-trouble-reducer';
@@ -89,9 +89,9 @@ export async function readOwnerRoutes(bucket: Pick<HistoryBucket, 'get'>, ds: Da
       timer = setTimeout(() => reject(new Error('ghost-rollup-timeout')), READ_TIMEOUT_MS);
     });
     const beforeWindow = isoDate(addDays(dates.at(-1)!.replaceAll('-', ''), -1));
-    // Run history restarts when the miss rule changes; until it spans the retirement window it may lack misses.
+    // Run history restarts when the miss rule changes; until it spans the longest (holiday) retirement window it may lack misses.
     let oftenMissingHistoryIncomplete = !checkpoint?.through || checkpoint.through < beforeWindow || !ghostRunsCurrent(checkpoint)
-      || checkpoint.ruleSince! > isoDate(addDays(dates[0]!.replaceAll('-', ''), -RETIRED_DAYS));
+      || checkpoint.ruleSince! > isoDate(addDays(dates[0]!.replaceAll('-', ''), -RETIRED_HOLIDAY_DAYS));
     const rollups = await Promise.all(dates.map(date => Promise.race([readGhostRollup(bucket, date), timeout])));
     const stops = new Map(ds.stops.map(stop => [stop.id, stop.name]));
     const recent = structuredClone(checkpoint?.runs ?? {});

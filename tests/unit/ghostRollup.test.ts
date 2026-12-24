@@ -586,7 +586,7 @@ it('serves owner-only directions, named stops, missing days and prior runs withi
   const runs: GhostRuns = {};
   [day(2, 'boardNoGps', 'moved'), day(5, 'boardNoGps', 'moved'), latest].forEach(value => appendGhostRuns(runs, value));
   db.exec('CREATE TABLE dale_trouble_scratch (method INTEGER, kind TEXT, part INTEGER, body TEXT)');
-  db.prepare("INSERT INTO dale_trouble_scratch VALUES(?,'ghost-runs',0,?)").run(METHOD_VERSION, JSON.stringify({ through: latest.date, runs, rule: GHOST_MISS_RULE, ruleSince: '2026-01-01', ruleThrough: latest.date }));
+  db.prepare("INSERT INTO dale_trouble_scratch VALUES(?,'ghost-runs',0,?)").run(METHOD_VERSION, JSON.stringify({ through: latest.date, runs, rule: GHOST_MISS_RULE, ruleSince: '2025-01-01', ruleThrough: latest.date }));
   const response = await get('route=166&days=2', SECRET);
   expect(response.status).toBe(200);
   expect(response.headers.get('cache-control')).toBe('private, no-store');
@@ -1029,7 +1029,7 @@ describe('Ghost rollup round four', () => {
       // Dec 4, 2026 + 35 days = Jan 8, 2027, and +400 days = Jan 8, 2028.
       const boundary = east('00:00:00', today);
       const flags = async (now: number) => (await (await readOwnerRoutes(bucket, schedule(), { route: '166', days: 1 },
-        now, undefined, { runs, through: '2026-12-04', rule: GHOST_MISS_RULE, ruleSince: '2026-01-01', ruleThrough: '2026-12-04' })).json()).oftenMissing;
+        now, undefined, { runs, through: '2026-12-04', rule: GHOST_MISS_RULE, ruleSince: '2025-01-01', ruleThrough: '2026-12-04' })).json()).oftenMissing;
       expect(await flags(boundary)).toHaveLength(1);
       expect(await flags(boundary + 86_400_000)).toEqual([]);
       expect(Object.values(runs).some(group => group.runs.length === 3)).toBe(true);
@@ -1046,7 +1046,7 @@ describe('Ghost rollup round four', () => {
     const original = structuredClone(runs);
     const query = { route: '166', days: 2 } as const;
     const response = await readOwnerRoutes(bucket, schedule(), query, east('00:05:00', '2026-12-09'),
-      undefined, { runs, through: '2026-12-06', rule: GHOST_MISS_RULE, ruleSince: '2026-01-01', ruleThrough: '2026-12-06' });
+      undefined, { runs, through: '2026-12-06', rule: GHOST_MISS_RULE, ruleSince: '2025-01-01', ruleThrough: '2026-12-06' });
     expect(await response.json()).toMatchObject({ days: [{ date: '2026-12-08' }, { date: '2026-12-07' }], oftenMissingHistoryIncomplete: false, oftenMissing: [{
       scheduledAt: east('08:10:00', '2026-12-08'), datesMissed: ['2026-12-07', '2026-12-06', '2026-12-05'],
     }] });
@@ -1059,6 +1059,10 @@ describe('Ghost rollup round four', () => {
     const restarted = await readOwnerRoutes(bucket, schedule(), query, east('00:05:00', '2026-12-09'), undefined,
       { runs, through: '2026-12-06', rule: GHOST_MISS_RULE, ruleSince: '2026-11-04', ruleThrough: '2026-12-06' });
     expect(await restarted.json()).toMatchObject({ oftenMissingHistoryIncomplete: true });
+    // A holiday-only trip keeps runs for 400 days, so a restart 65 days ago may still hide its misses (Codex #525 round 3).
+    const holidayGap = await readOwnerRoutes(bucket, schedule(), query, east('00:05:00', '2026-12-09'), undefined,
+      { runs, through: '2026-12-06', rule: GHOST_MISS_RULE, ruleSince: '2026-10-01', ruleThrough: '2026-12-06' });
+    expect(await holidayGap.json()).toMatchObject({ oftenMissingHistoryIncomplete: true });
   });
 
   it.each(['paused', 'empty', 'malformed', 'zero board share', 'between board samples'] as const)('tracks board coverage for a %s sample without blocking raw saving', async kind => {
@@ -1825,7 +1829,7 @@ it('CR10-1 releases an oversized unwritten rollup and publishes the next private
 it('CR10-2 reports skipped Mondays that could hide a whole group', async () => {
   const { bucket, available } = fakeR2(), runs: GhostRuns = {};
   const skipped = ['2026-11-23', '2026-11-30', '2026-12-07'];
-  const checkpoint = { runs, through: undefined as string | undefined, rule: GHOST_MISS_RULE, ruleSince: '2026-01-01', ruleThrough: undefined as string | undefined };
+  const checkpoint = { runs, through: undefined as string | undefined, rule: GHOST_MISS_RULE, ruleSince: '2025-01-01', ruleThrough: undefined as string | undefined };
   const read = async () => (await readOwnerRoutes(bucket, schedule(), { route: '166', days: 1 },
     east('09:00:00', '2026-12-08'), undefined, checkpoint, skipped)).json();
   expect(await read()).toMatchObject({ days: [{ date: skipped[2], status: 'missing' }],
@@ -1849,7 +1853,7 @@ it('CR11-1 expires a skipped day only after the 400-day retirement horizon', asy
   const read = async (today: string) => {
     const completed = isoDate(addDays(today.replaceAll('-', ''), -1));
     const response = await readOwnerRoutes(bucket, schedule(), { route: '166', days: 1 }, east('00:05:00', today),
-      undefined, { runs: {}, through: completed, rule: GHOST_MISS_RULE, ruleSince: '2026-01-01', ruleThrough: completed }, skipped);
+      undefined, { runs: {}, through: completed, rule: GHOST_MISS_RULE, ruleSince: '2025-01-01', ruleThrough: completed }, skipped);
     expect(response.status).toBe(200);
     return response.json();
   };
@@ -2262,7 +2266,7 @@ describe('Ghost rollup round thirteen (CodeRabbit, #428)', () => {
       available.set(rollupKey(value.date), encode(value));
     }
     const read = async () => (await readOwnerRoutes(bucket, schedule(), { route: '166', days: 1 },
-      east('09:00:00', '2026-12-08'), undefined, { runs, through: '2026-12-06', rule: GHOST_MISS_RULE, ruleSince: '2026-01-01', ruleThrough: '2026-12-06' }, [])).json();
+      east('09:00:00', '2026-12-08'), undefined, { runs, through: '2026-12-06', rule: GHOST_MISS_RULE, ruleSince: '2025-01-01', ruleThrough: '2026-12-06' }, [])).json();
     expect(await read()).toMatchObject({ days: [{ date: '2026-12-07', status: 'missing' }], oftenMissingHistoryIncomplete: true });
     // A valid archived day with no trips is complete history.
     available.set(rollupKey('2026-12-07'), encode(makeGhostRollup('2026-12-07', {}, 'complete', 'complete')));
@@ -2557,7 +2561,7 @@ describe('Ghost rollup round fourteen', () => {
   it('CR14-3 reads just one requested day when the checkpoint is absent or behind', async () => {
     const { bucket, available } = fakeR2(), value = day(8, 'moved');
     available.set(rollupKey(value.date), encode(value));
-    for (const checkpoint of [undefined, { through: '2026-12-06', runs: {}, rule: GHOST_MISS_RULE, ruleSince: '2026-01-01', ruleThrough: '2026-12-06' }]) {
+    for (const checkpoint of [undefined, { through: '2026-12-06', runs: {}, rule: GHOST_MISS_RULE, ruleSince: '2025-01-01', ruleThrough: '2026-12-06' }]) {
       bucket.get.mockClear();
       const response = await readOwnerRoutes(bucket, schedule(), { route: '166', days: 1 },
         east('00:05:00', '2026-12-09'), undefined, checkpoint);

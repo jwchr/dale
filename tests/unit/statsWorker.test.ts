@@ -447,6 +447,17 @@ it.each([
   expect((await h.json()).ghost).toMatchObject({ through: '2026-12-06', latest: 2, oftenMissing: null });
 });
 
+it.each([
+  ['a restart newer than seven weeks', '2026-11-01', null],
+  ['a restart older than seven weeks', '2026-10-01', []],
+] as const)('an empty Often missing list after %s shows as %j', async (_, ruleSince, expected) => {
+  const h = harness(); seedHistory(h);
+  const row = h.db.prepare("SELECT body FROM dale_trouble_scratch WHERE kind='ghost-runs'").get() as { body: string };
+  h.db.prepare("UPDATE dale_trouble_scratch SET body=? WHERE kind='ghost-runs'").run(JSON.stringify({ ...JSON.parse(row.body), runs: {}, ruleSince }));
+  await h.alarm();
+  expect((await h.json()).ghost).toMatchObject({ through: '2026-12-06', oftenMissing: expected });
+});
+
 it('counts only board-listed trips in the headline on a day with no bus GPS record', async () => {
   const h = harness(); seedHistory(h);
   const latest = JSON.parse(new TextDecoder().decode(h.objects.get(rollupKey('2026-12-06'))));
