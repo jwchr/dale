@@ -802,6 +802,8 @@ export class RawArchive {
     }
     prepared = admittedCandidates;
     if (recovery === 'budget') {
+      // New originals are lost when recovery stops on the budget, so they count as missing like any other refusal.
+      this.state.missing += prepared.length;
       this.dropBoards(prepared);
       if (overflowChanged && this.credit(0, 0, 0, now)) await this.checkpoint();
       return;
@@ -836,8 +838,8 @@ export class RawArchive {
       }
       return;
     }
-    // Finished hours close on their own reservation, so new originals waiting for budget never hold
-    // them open. Their bytes were kept back when their originals were reserved (keepBytes below).
+    // Finished hours close on their own reservation even when the budget refuses new originals.
+    // Their bytes were kept back when their originals were reserved (keepBytes below).
     const closing = closingHours.size > 0 && r2.available && now >= this.recoverAfter
       && this.credit(closingHours.size * 4096, closingHours.size, closingHours.size, now);
     // New originals/manifests and readbacks, keeping 4096 bytes for every ledger still open afterwards.
@@ -846,9 +848,12 @@ export class RawArchive {
       ...prepared.map(p => hour(p.item.manifest.receivedAt))]);
     const bytes = prepared.reduce((sum, p) => sum + p.original.gzip.byteLength + 4096, 0);
     const admitted = prepared.length > 0 && this.credit(bytes, 2 * prepared.length, 2 * prepared.length, now, stillOpen.size * 4096);
-    if (!admitted) this.dropBoards(prepared);
+    if (!admitted && prepared.length) {
+      this.state.missing += prepared.length;
+      this.dropBoards(prepared);
+    }
     if (!closing && !admitted && !moved.length) {
-      // New originals wait for budget; recovered acknowledgments still need saving.
+      // Refused originals are lost; recovered acknowledgments still need saving.
       if ((recovery === 'attempted' || overflowChanged) && this.credit(0, 0, 0, now)) await this.checkpoint();
       return;
     }

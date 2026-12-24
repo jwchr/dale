@@ -167,18 +167,20 @@ export class ArrivalConfidence {
     // First fold: the first 15 retained minutes only seed continuity, so a bus already stopped is not a new arrival.
     if (checkpoint === undefined) checkpoint = Number(oldest) - 1;
     else if (Number(oldest) > checkpoint + 45_000) { missed = 1; continuity = {}; gps = {}; }
-    const rows = this.storage.sql.exec('SELECT attempt,context_key,body FROM dale_history_batches WHERE attempt>? ORDER BY attempt LIMIT ?', checkpoint, MAX_FOLD_BATCHES).toArray();
-    if (!rows.length) { this.nextCheckAt = now + FOLD_MS; return; }
+    const rows = this.storage.sql.exec('SELECT attempt,context_key,body FROM dale_history_batches WHERE attempt>? ORDER BY attempt LIMIT ?', checkpoint, MAX_FOLD_BATCHES);
     const samples: VehicleObservation[] = [], seedOnly: VehicleObservation[] = [];
-    let other = 0;
-    for (const row of rows) {
+    let count = 0, other = 0, last = checkpoint;
+    // The Worker cursor is iterable. Keep parsed samples so raw bodies are released one row at a time.
+    for (const row of rows as typeof rows & Iterable<Record<string, unknown>>) {
+      count++; last = Number(row.attempt);
       if (String(row.context_key) !== this.contextKey) { other++; continue; }
       const list = batchSamples(JSON.parse(String(row.body)));
-      (firstFold && Number(row.attempt) <= Number(oldest) + FIRST_CONTEXT_MS ? seedOnly : samples).push(...list);
+      (firstFold && last <= Number(oldest) + FIRST_CONTEXT_MS ? seedOnly : samples).push(...list);
     }
+    if (!count) { this.nextCheckAt = now + FOLD_MS; return; }
     const seed = seedOnly.length ? deriveArrivals(this.ds, seedOnly, continuity, gps) : { continuity, gps };
     const derived = deriveArrivals(this.ds, samples, seed.continuity, seed.gps);
-    const last = Number(rows[rows.length - 1]!.attempt), more = rows.length === MAX_FOLD_BATCHES;
+    const more = count === MAX_FOLD_BATCHES;
     const result = this.apply(derived.events, now, reserve, { update: (m) => {
       m.checkpoint = last; m.continuity = derived.continuity; m.gps = derived.gps; m.folds++; m.lastFoldAt = now; m.reason = 'ready';
       m.possibleGaps += missed; m.otherSchedule += other;

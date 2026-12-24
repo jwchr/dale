@@ -19,7 +19,12 @@ function harness() {
   const db = new DatabaseSync(':memory:'); databases.push(db);
   const storage: HistoryStorage = {
     sql: { get databaseSize() { return Number(db.prepare('PRAGMA page_count').get()!.page_count) * Number(db.prepare('PRAGMA page_size').get()!.page_size); }, exec(query, ...bindings) {
-      const rows = db.prepare(query).all(...bindings) as Record<string, unknown>[];
+      const statement = db.prepare(query);
+      if (query.startsWith('SELECT attempt,context_key,body FROM dale_history_batches WHERE attempt>?')) return {
+        [Symbol.iterator]: () => statement.iterate(...bindings),
+        toArray: () => { throw new Error('fold must iterate batch bodies'); },
+      };
+      const rows = statement.all(...bindings) as Record<string, unknown>[];
       return { toArray: () => rows };
     } },
     transactionSync<T>(callback: () => T): T {
@@ -86,6 +91,18 @@ describe('live fold inside the collector', () => {
     expect(h.confidence.answer(key)).toMatchObject({ samples: 5 });
     const stored = JSON.stringify(h.db.prepare('SELECT * FROM dale_arrival_rows').all()) + JSON.stringify(h.db.prepare('SELECT * FROM dale_arrival_meta').all());
     expect(stored).not.toMatch(/SECRET|40\.91|74\.05|vehicle|"lat"|"lon"/);
+  });
+  it('streams three batches into the same stored weekday aggregate and checkpoints another schedule', () => {
+    const h = harness();
+    insert(h.db, at(WEEKDAYS[0]!, '06:50'), [record(`T1@${WEEKDAYS[0]!}`, at(WEEKDAYS[0]!, '06:50'), [0, '1'])]);
+    insert(h.db, at(WEEKDAYS[5]!, '07:03'), WEEKDAYS.slice(1).map(date => record(`T1@${date}`, at(date, '07:03'), [0, '1'])));
+    const last = at('20261110', '07:03');
+    insert(h.db, last, [record('T1@20261110', last, [0, '1'])], 'older-schedule');
+    h.confidence.fold(NOW, h.spare);
+    const answer = h.confidence.answer(key);
+    expect(answer).toMatchObject({ state: 'ready', samples: 5, firstServiceDate: '2026-11-03', lastServiceDate: '2026-11-09',
+      oneMinute: expect.arrayContaining([expect.objectContaining({ fromMinute: 3, count: 5 })]) });
+    expect(h.confidence.status()).toMatchObject({ folds: 1, arrivals: 5, rows: 1, cells: 1, otherSchedule: 1, checkpointAt: last });
   });
   it('a refused write budget keeps the checkpoint and the next fold catches up; other schedules are skipped and counted', () => {
     const h = harness();

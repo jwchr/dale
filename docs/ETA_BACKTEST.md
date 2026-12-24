@@ -16,7 +16,7 @@ Before Dale shows any "smarter" arrival estimate, prove on held-out days that it
   - `rolling28`: median delay over the previous 28 days for the same key.
   - `allHistory`: median delay over all earlier days for the same key.
 - **No leakage:** a prediction uses only service days strictly before the day it predicts.
-- **Abstain:** history baselines abstain with fewer than 5 earlier samples.
+- **Abstain:** history baselines abstain with fewer than 5 earlier service days.
 - **Metrics:** count predicted and abstained, mean / median / 90th-percentile absolute error in seconds, and how often the observed delay fell inside the 10th-90th percentile range (target about 80%).
 
 ## Step 2: run on the private history (separate, risky change)

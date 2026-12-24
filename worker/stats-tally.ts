@@ -9,7 +9,8 @@ import { compileCountyShapes, type CountyShapes } from './county-shapes';
 import type { TrainFleet } from './train-fleet';
 
 const NORTH = new Set(['bergen', 'essex', 'hudson', 'morris', 'passaic', 'sussex', 'union', 'warren']);
-const MIN_FIX_GAP = 10_000, MAX_FIX_GAP = 180_000, MAX_MPH = 70;
+// Poll-time jitter of about 15 s on a 30 s step can inflate highway speeds; real teleports are far above 100 mph.
+const MIN_FIX_GAP = 10_000, MAX_FIX_GAP = 180_000, MAX_MPH = 100;
 /** Most whole no-GPS days one rollover records (a month); older ones in a longer outage are left out. */
 const STATS_MISSED_DAYS_MAX = 31;
 /** A saved tally up to this far ahead of the clock is kept, so a backward clock correction does not drop it. */
