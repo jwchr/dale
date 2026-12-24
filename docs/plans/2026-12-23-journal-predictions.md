@@ -50,7 +50,8 @@ scripts and data stay outside the repo (raw feed data is never committed).
 2. Full order when a batch is still too large (today it is ghost conflicts, unmatched positions, predictions,
    records): (1) ghost conflicts, (2) predictions (reason `predictions-payload-limit`, as today), (3) unmatched
    positions, (4) records (`payload-limit`). Only steps 2 and 3 swap. Ghost conflict markers dropped in step 1 are
-   put back when the batch fits after step 2, as they are today when it fits after step 1.
+   tried again after each later step (2, 3 and 4) and kept whenever they fit, as today's code does after each of
+   its steps, so replay never loses a marker that had room.
 3. Readers: `earlierBuses.fold` reads `predictionRows` and the old `predictions` (old batches stay readable for
    good). A row that is not an array of three safe whole numbers with kind 0 or 1 is skipped, never guessed; the
    rest of that trip change still folds. Offsets count from `observedAt` in epoch milliseconds, so clock changes do
@@ -116,6 +117,12 @@ History collection is risky: this plan and the code each get two outside reviews
 the owner's yes. Undo: first ship a Worker with the new reader and the 400 MB journal limit, and the writer turned
 off; a second deploy turns the writer on. Rolling back the writer then never needs an older reader, and never drops
 the journal limit below a backlog that built up during an outage. If the previous Worker version is restored anyway, it cannot read
-`predictionRows` and its Earlier buses checkpoint moves past those batches, so for that day Earlier buses shows no
-NJ Transit prediction for the buses in that window; it never reads them again, and its list starts fresh the next
-day. Nothing wrong is shown, the batches themselves keep the rows, and the raw originals are untouched.
+`predictionRows` and its Earlier buses checkpoint moves past those batches without their predictions. A trip
+then keeps the last prediction the old reader saw before the new writer started (a cancellation or skipped stop
+in those batches still clears it), so where a bus has no GPS evidence Earlier buses can show that older
+prediction, labeled with its own older source time, never as newer. Trip evidence also carries past midnight for
+overnight service, so those older predictions can last into the next morning until the trips are pruned.
+The restored version writes the old `predictions` form again, so this affects only batches written between the
+writer deploy and the rollback. Recovery needs no data change: the retained predictions age out as their trips are
+pruned; the skipped rows are behind the checkpoint, so no reader goes back to them. The batches keep the rows, and
+the raw originals are untouched.
