@@ -350,7 +350,7 @@ it('uses whole-second rows per trip and preserves all objects for a trip with an
   expect(state.trips[update.tripInstanceId]?.predictions).toEqual({ '2:departure': negative });
 });
 
-it('drops optional counts, then ghost conflicts, if that leaves room for prediction rows', () => {
+it('never drops ghost conflicts to make room for prediction rows (Codex round 8)', () => {
   const poll = feed();
   const point = { ...poll.observations[0]!, vehicleId: 'synthetic-conflict' };
   poll.observations.push(point, { ...point, lat: 0 });
@@ -371,11 +371,11 @@ it('drops optional counts, then ghost conflicts, if that leaves room for predict
   expect(rows).toBeGreaterThan(extras + Buffer.byteLength(',"omissionReason":"predictions-payload-limit"'));
   poll.presence![0]!.tripId += 'p'.repeat(MAX_BATCH_BYTES - Buffer.byteLength(JSON.stringify(withoutConflicts)));
   const text = record(), body = JSON.parse(text);
-  expect(Buffer.byteLength(text)).toBe(MAX_BATCH_BYTES);
-  expect(body).not.toHaveProperty('ghostConflicts');
-  expect(body.quality).not.toHaveProperty('diagnostics');
-  expect(body).not.toHaveProperty('omissionReason');
-  expect(body.tripChanges).toEqual(roomy.tripChanges);
+  // Only dropping the conflicts would fit the rows; the conflicts stay and the rows give way to the marker.
+  expect(body.ghostConflicts).toEqual(ghostConflicts);
+  expect(body.omissionReason).toBe('predictions-payload-limit');
+  expect(body.tripChanges).toHaveLength(roomy.tripChanges.length);
+  expect(body.tripChanges).not.toEqual(roomy.tripChanges);
   expect(body.records).toHaveLength(roomy.records.length);
 });
 

@@ -390,16 +390,15 @@ export class HistoryJournal {
       if (hasPredictions && reason === undefined) {
         const keptConflicts = payload.ghostConflicts;
         let full: string | undefined;
-        // Kept only beside untrimmed evidence, after dropping the optional counts and then the ghost conflicts.
+        // Kept only beside untrimmed evidence, after dropping the optional counts. The ghost conflict list is
+        // evidence (replay drops provisional GPS fixes without it), so predictions never cost it (Codex round 8).
         if (savePredictions && !trimmed) {
           payload.tripChanges = tripChanges;
-          for (const [batchQuality, conflicts] of [[fullQuality, keptConflicts], [requiredQuality, keptConflicts], [requiredQuality, undefined]] as const) {
-            payload.ghostConflicts = conflicts;
+          for (const batchQuality of [fullQuality, requiredQuality]) {
             const candidate = encode(undefined, batchQuality), bytes = size(candidate);
             if (bytes <= MAX_BATCH_BYTES && state.bytes + bytes <= MAX_JOURNAL_BYTES) { full = candidate; break; }
           }
           payload.tripChanges = withoutPredictions();
-          payload.ghostConflicts = keptConflicts;
         }
         // The reserved room always holds the marker.
         body = full ?? encode('predictions-payload-limit');
