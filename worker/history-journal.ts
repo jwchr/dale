@@ -337,13 +337,21 @@ export class HistoryJournal {
         body = encode(omissionReason);
       }
       if (savePredictions && hasPredictions && overLimit(body)) {
+        const keptConflicts = payload.ghostConflicts;
         payload.tripChanges = tripChanges.map(({ predictions: _predictions, predictionRows: _predictionRows, ...change }) => change);
-        omissionReason = 'predictions-payload-limit';
         payload.ghostConflicts = ghostConflicts;
-        body = encode(omissionReason);
-        if (payload.ghostConflicts && overLimit(body)) {
+        let without = encode('predictions-payload-limit');
+        if (payload.ghostConflicts && overLimit(without)) {
           payload.ghostConflicts = undefined;
-          body = encode(omissionReason);
+          without = encode('predictions-payload-limit');
+        }
+        // Leaving predictions out must shrink the batch: a few rows can cost fewer bytes than the omission marker (Codex round 4).
+        if (encoder.encode(without).byteLength < encoder.encode(body).byteLength) {
+          omissionReason = 'predictions-payload-limit';
+          body = without;
+        } else {
+          payload.tripChanges = tripChanges;
+          payload.ghostConflicts = keptConflicts;
         }
       }
       if (overLimit(body)) {

@@ -3,7 +3,7 @@ import { writeFileSync } from 'node:fs';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createEarlierDomain, type EarlierState } from '../../src/domain/earlierBuses';
-import { HistoryJournal, MAX_BATCH_BYTES, PREDICTION_ROWS_WRITER, type HistoryStorage } from '../../worker/history-journal';
+import { CENSUS_WITH_GHOST_OMISSION, HistoryJournal, MAX_BATCH_BYTES, PREDICTION_ROWS_WRITER, type HistoryStorage } from '../../worker/history-journal';
 import { createNormalizer, type NormalizedFeed } from '../../worker/normalize';
 import { readBatch } from '../../worker/transit-trouble-reducer';
 import { liveDataset as ds, NOW, binaryFeed, vehicle } from '../helpers/liveBus';
@@ -489,6 +489,34 @@ it.each(['predictions fit once counts go', 'only the marker overflows'] as const
     expect(body.omissionReason).toBe('predictions-payload-limit');
     expect(body.tripChanges).toEqual([update]);
   }
+});
+
+it('keeps a prediction row that costs fewer bytes than the omission marker, and the GPS record with it (Codex round 4)', () => {
+  const unmatched = { vehicleId: 'synthetic-unmatched', tripId: 'synthetic', observedAt: NOW, qualification: 'unmatched' as const, lat: 12.3456789, lon: -12.3456789 };
+  const record = (pad: number) => {
+    const { db, journal } = harness(true), poll = feed();
+    poll.presence!.push({ ...unmatched });
+    poll.presence![0]!.tripId += 'p'.repeat(pad);
+    journal.setEnabled(true, NOW);
+    journal.complete(journal.beginAttempt(NOW)!, poll, NOW, updatesFeed([{ ...update, predictions: [prediction] }]));
+    return String(db.prepare('SELECT body FROM dale_history_batches').get()!.body);
+  };
+  const compact = JSON.parse(record(0));
+  delete compact.quality.diagnostics; delete compact.quality.duplicates; delete compact.quality.rejected;
+  const bare = Buffer.byteLength(JSON.stringify({ ...compact, tripChanges: [update] }));
+  const rows = Buffer.byteLength(JSON.stringify(compact)) - bare;
+  const marker = Buffer.byteLength(',"omissionReason":"predictions-payload-limit"'), coordinates = Buffer.byteLength(',"lat":12.3456789,"lon":-12.3456789');
+  // The case Codex built: the batch fits exactly without its row, trimming coordinates covers the row but not the marker.
+  expect(rows).toBeLessThan(coordinates);
+  expect(coordinates).toBeLessThan(marker);
+  const text = record(MAX_BATCH_BYTES - bare), body = JSON.parse(text);
+  expect(Buffer.byteLength(text)).toBeLessThanOrEqual(MAX_BATCH_BYTES);
+  expect(body).not.toHaveProperty('omissionReason');
+  expect(body.tripChanges).toEqual(compact.tripChanges);
+  expect(body.records).toHaveLength(1);
+  // The trimmed census says so, in full or (at the cap) through the compact census flag.
+  expect(body.quality.ghostFixesOmitted === true || body.quality.censusAvailable === CENSUS_WITH_GHOST_OMISSION).toBe(true);
+  expect(body.census.at(-1)).not.toHaveProperty('lat');
 });
 
 it('drops optional counts rather than refusing a save the journal has room for without them (Codex round 3)', () => {
