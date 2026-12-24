@@ -625,10 +625,11 @@ export class TransitTrouble {
       ? { record: retainGhostBoardFixes(work.ghost, work),
         troubleStart, earlyStart: ghostEarlyStart(work.ghost, window.start) } : undefined;
     let processed = 0, batches = 0, stepEnd: StepEnd = 'page-done';
-    const tally = (end: StepEnd) => {
+    const tally = (end: StepEnd, saved = true) => {
       // Rebuilt from clean counts each time, so a damaged saved field can never make a step throw (Codex on #531).
       const stats: ReplayStats = state.replay = replayHealth(state.replay), read = page.stats();
-      stats.steps++; stats.batches += batches; stats.rawBytes += read.rawBytes; stats.contextLoads += read.contextLoads;
+      // A page that is replayed again later adds no batches now, so each batch counts once (Codex on #531).
+      stats.steps++; if (saved) stats.batches += batches; stats.rawBytes += read.rawBytes; stats.contextLoads += read.contextLoads;
       stats.ms += Math.max(0, Math.round(performance.now() - started));
       stats.ends[end] = (stats.ends[end] ?? 0) + 1;
     };
@@ -671,7 +672,7 @@ export class TransitTrouble {
         retry.failures++;
         retry.retryAt = now + Math.min(60 * MINUTE, MINUTE * 2 ** Math.min(retry.failures - 1, 6));
         state.reason = error.reason;
-        tally(stepEnd);
+        tally(stepEnd, false);
         if (this.reserve(state, now, 2)) this.pause(error.reason, now, retry.retryAt);
         return;
       }

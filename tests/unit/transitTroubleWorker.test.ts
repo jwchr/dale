@@ -772,8 +772,12 @@ it('7d: a page whose save rolls back is not counted, and skipped conflicting pol
   const saved = JSON.parse((h.storage.sql.exec('SELECT body FROM dale_trouble_control').toArray()[0] as { body: string }).body);
   expect(saved.replay?.steps ?? 0).toBe(0);
   fail = false;
-  for (let i = 1; i <= 10; i++) await h.job.step(nextMorning + i * 60_000, 5000);
-  const health = h.job.health(nextMorning + 11 * 60_000);
+  // One archive read fails partway through a page, so that page is replayed again after its backoff.
+  let gets = 0;
+  h.r2.onGet(() => { if (++gets === 4) throw new Error('read'); });
+  for (let i = 1; i <= 10; i++) await h.job.step(nextMorning + i * 60 * 60_000, 5000);
+  expect(gets).toBeGreaterThan(4);
+  const health = h.job.health(nextMorning + 11 * 60 * 60_000);
   if (!('replay' in health)) throw new Error('Transit Trouble health has no replay counters');
   expect(health.replay.batches).toBe(4);
 });
