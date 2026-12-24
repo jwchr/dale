@@ -68,6 +68,7 @@ describe('enabled collector preservation without migration or mutation', () => {
     expect(() => preservesEnabled(before, { ...after, byteLimit: 399_999_999 })).toThrow();
     expect(() => preservesEnabled(before, { ...after, byteLimit: 400_000_001 })).toThrow();
     expect(() => preservesEnabled({ ...before, byteLimit: 400_000_000 }, { ...after, byteLimit: 250_000_000 })).toThrow();
+    expect(() => preservesEnabled({ ...before, byteLimit: 399_999_999 }, { ...after, byteLimit: 400_000_000 })).toThrow();
     expect(() => preservesEnabled(before, { ...after, archive: { ...after.archive, reservedBytes: 0 } })).toThrow();
     // D86: the archive ceiling may rise to the approved 500 GB guard, never above it and never down.
     expect(preservesEnabled(before, { ...after, archive: { ...after.archive, byteLimit: 500_000_000_000 } }, NOW)).toBe(true);

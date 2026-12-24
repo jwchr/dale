@@ -325,6 +325,12 @@ export class HistoryJournal {
       let omissionReason = omitForJournal ? 'predictions-payload-limit' : undefined;
       let body = encode(omissionReason);
       const ghostConflicts = payload.ghostConflicts;
+      // The optional per-batch counts are always the first thing to go, whether the batch is over its own cap
+      // or over the journal's remaining room (Codex review rounds 2 and 3). Plan #523's order follows.
+      if (overLimit(body) || state.bytes + encoder.encode(body).byteLength > MAX_JOURNAL_BYTES) {
+        fullQuality = requiredQuality;
+        body = encode(omissionReason);
+      }
       // A missing conflict list tells private replay to discard any still-fresh provisional fix.
       if (payload.ghostConflicts && overLimit(body)) {
         payload.ghostConflicts = undefined;
@@ -338,17 +344,6 @@ export class HistoryJournal {
         if (payload.ghostConflicts && overLimit(body)) {
           payload.ghostConflicts = undefined;
           body = encode(omissionReason);
-        }
-      }
-      // Optional per-batch counts go before any GPS evidence; the conflict list gets another try in the room they free.
-      if (overLimit(body)) {
-        fullQuality = requiredQuality;
-        body = encode(omissionReason);
-        if (ghostConflicts && !payload.ghostConflicts) {
-          payload.ghostConflicts = ghostConflicts;
-          const withConflicts = encode(omissionReason);
-          if (overLimit(withConflicts)) payload.ghostConflicts = undefined;
-          else body = withConflicts;
         }
       }
       if (overLimit(body)) {
@@ -373,10 +368,6 @@ export class HistoryJournal {
         if (payload.ghostConflicts && overLimit(body)) {
           payload.ghostConflicts = undefined;
           body = encode('payload-limit');
-        }
-        if (overLimit(body)) {
-          // Make room for the omission reason before dropping a census or a trip change that still fits.
-          body = encode('payload-limit', requiredQuality);
         }
         if (overLimit(body)) {
           // Without a census, the conflict markers alone let replay drop the earlier fixes they contradict.

@@ -350,7 +350,7 @@ it('uses whole-second rows per trip and preserves all objects for a trip with an
   expect(state.trips[update.tripInstanceId]?.predictions).toEqual({ '2:departure': negative });
 });
 
-it('drops ghost conflicts first if that leaves room for prediction rows', () => {
+it('drops optional counts, then ghost conflicts, if that leaves room for prediction rows', () => {
   const poll = feed();
   const point = { ...poll.observations[0]!, vehicleId: 'synthetic-conflict' };
   poll.observations.push(point, { ...point, lat: 0 });
@@ -362,10 +362,12 @@ it('drops ghost conflicts first if that leaves room for prediction rows', () => 
   };
   const { ghostConflicts, ...withoutConflicts } = JSON.parse(record());
   expect(ghostConflicts).toEqual([[point.vehicleId, point.observedAt]]);
+  delete withoutConflicts.quality.diagnostics; delete withoutConflicts.quality.duplicates; delete withoutConflicts.quality.rejected;
   poll.presence![0]!.tripId += 'p'.repeat(MAX_BATCH_BYTES - Buffer.byteLength(JSON.stringify(withoutConflicts)));
   const text = record(), body = JSON.parse(text);
   expect(Buffer.byteLength(text)).toBe(MAX_BATCH_BYTES);
   expect(body).not.toHaveProperty('ghostConflicts');
+  expect(body.quality).not.toHaveProperty('diagnostics');
   expect(body).not.toHaveProperty('omissionReason');
   expect(body.tripChanges).toEqual([{ ...update, predictionRows: [[2, 60, 0]] }]);
 });
@@ -388,9 +390,9 @@ it.each(['predictions', 'unmatched coordinates', 'GPS records'] as const)('makes
     { ...update, tripInstanceId: 'synthetic-legacy@20261104', predictions: [{ ...prediction, at: NOW + 1 }] }]);
   const expectedChanges = updates.updates.map(({ predictions: _predictions, ...change }) => change);
   const expected = { ...JSON.parse(record(false, updates)), omissionReason: 'predictions-payload-limit' };
+  // Optional per-batch counts are always the first thing to go (Codex rounds 2 and 3).
+  delete expected.quality.diagnostics; delete expected.quality.duplicates; delete expected.quality.rejected;
   if (fallback !== 'predictions') {
-    // Optional per-batch counts go before any GPS evidence (Codex round 2).
-    delete expected.quality.diagnostics; delete expected.quality.duplicates; delete expected.quality.rejected;
     expected.quality.ghostFixesOmitted = true;
     if (fallback === 'GPS records') {
       expected.omissionReason = 'payload-limit';
@@ -456,8 +458,7 @@ it.each(['no trip updates', 'trip updates without predictions'] as const)('never
   expect(body.tripChanges).toEqual(kind === 'no trip updates' ? [] : [update]);
 });
 
-it('sheds optional quality counts, never GPS records, when only the omission marker overflows', () => {
-  const marker = Buffer.byteLength(',"omissionReason":"predictions-payload-limit"');
+it.each(['predictions fit once counts go', 'only the marker overflows'] as const)('keeps GPS records and coordinates when %s (Codex rounds 2 and 3)', kind => {
   const predictions = Array.from({ length: 4 }, (_, i) => ({ ...prediction, at: NOW + 60_000 + i * 1000 }));
   const unmatched = { vehicleId: 'synthetic-unmatched', tripId: 'synthetic', observedAt: NOW, qualification: 'unmatched' as const, lat: 12.3456789, lon: -12.3456789 };
   const record = (keep: boolean, pad: number) => {
@@ -468,18 +469,46 @@ it('sheds optional quality counts, never GPS records, when only the omission mar
     journal.complete(journal.beginAttempt(NOW)!, poll, NOW, updatesFeed([{ ...update, predictions }]));
     return String(db.prepare('SELECT body FROM dale_history_batches').get()!.body);
   };
-  const bare = Buffer.byteLength(record(false, 0)), rows = Buffer.byteLength(record(true, 0)) - bare;
+  const marker = Buffer.byteLength(',"omissionReason":"predictions-payload-limit"');
+  const roomy = JSON.parse(record(true, 0)), compact = structuredClone(roomy);
+  delete compact.quality.diagnostics; delete compact.quality.duplicates; delete compact.quality.rejected;
+  const compactBytes = Buffer.byteLength(JSON.stringify(compact)), rows = compactBytes - Buffer.byteLength(JSON.stringify({ ...compact, tripChanges: [update] }));
   expect(rows).toBeGreaterThan(marker);
-  const pad = MAX_BATCH_BYTES - bare - marker + 1;
+  // Exactly at the cap with rows and compact counts, or one byte over it.
+  const pad = MAX_BATCH_BYTES - compactBytes + (kind === 'only the marker overflows' ? 1 : 0);
   const text = record(true, pad), body = JSON.parse(text);
   expect(Buffer.byteLength(text)).toBeLessThanOrEqual(MAX_BATCH_BYTES);
-  expect(body.omissionReason).toBe('predictions-payload-limit');
   expect(body.records).toHaveLength(1);
-  expect(body.tripChanges).toEqual([update]);
   expect(body.quality).not.toHaveProperty('diagnostics');
-  // Optional counts go before unmatched coordinates too (Codex round 2).
   expect(body.quality).not.toHaveProperty('ghostFixesOmitted');
   expect(body.census.at(-1)).toEqual(unmatched);
+  if (kind === 'predictions fit once counts go') {
+    expect(body).not.toHaveProperty('omissionReason');
+    expect(body.tripChanges).toEqual(compact.tripChanges);
+  } else {
+    expect(body.omissionReason).toBe('predictions-payload-limit');
+    expect(body.tripChanges).toEqual([update]);
+  }
+});
+
+it('drops optional counts rather than refusing a save the journal has room for without them (Codex round 3)', () => {
+  const record = (journalBytes: number) => {
+    const { db, journal } = harness(true);
+    journal.setEnabled(true, NOW);
+    db.prepare("UPDATE dale_history_meta SET body=json_set(body, '$.bytes', ?)").run(journalBytes);
+    journal.complete(journal.beginAttempt(NOW)!, feed(), NOW, updatesFeed([{ ...update, predictions: [prediction] }]));
+    const row = db.prepare('SELECT body FROM dale_history_batches').get();
+    return { body: row ? String(row.body) : undefined, status: journal.status(NOW) };
+  };
+  const roomy = JSON.parse(record(399_000_000).body!), compact = structuredClone(roomy);
+  expect(roomy.omissionReason).toBe('predictions-payload-limit');
+  delete compact.quality.diagnostics; delete compact.quality.duplicates; delete compact.quality.rejected;
+  const room = Buffer.byteLength(JSON.stringify(compact));
+  expect(Buffer.byteLength(JSON.stringify(roomy))).toBeGreaterThan(room);
+  const tight = record(400_000_000 - room);
+  expect(tight.status.reason).not.toBe('storage-limit');
+  expect(JSON.parse(tight.body!)).toEqual(compact);
+  expect(record(400_000_000 - room + 1).status.reason).toBe('storage-limit');
 });
 
 it.each(['rows', 'objects'] as const)('never lets trips without predictions cost GPS records with the %s writer', mode => {
@@ -498,7 +527,7 @@ it.each(['rows', 'objects'] as const)('never lets trips without predictions cost
   expect(record(true, pad)).toBe(without);
 });
 
-it('tries the ghost conflict list again once optional counts make room (Codex round 2)', () => {
+it('keeps the ghost conflict list when dropping optional counts makes room (Codex round 2)', () => {
   const record = (pad: number) => {
     const { db, journal } = harness(), poll = feed();
     const point = { ...poll.observations[0]!, vehicleId: 'synthetic-conflict' };
