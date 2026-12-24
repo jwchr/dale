@@ -64,7 +64,7 @@ No new vendor, package, paid feature, public export or scheduler. The Mac daily 
 | --- | --- |
 | Historical evidence/context | Retained indefinitely in immutable private R2; no R2 delete/TTL. Only verified local hot copies can be pruned |
 | Hot window | Six hours, keeping maximum-size poll bundles below local caps. Unarchived rows/context never expire |
-| Bundle |128,000UTF-8 bytes; oversized input produces a quality-only omission and does not acknowledge omitted observations |
+| Bundle |512,000UTF-8 bytes; oversized input produces a quality-only omission and does not acknowledge omitted observations |
 | Canonical context |16,000,000 bytes/version, Unicode-safe chunks; whole context and checkpoint commit atomically before first evidence |
 | Private payload |250,000,000 bytes including retained canonical context; pause without deleting evidence |
 | Actual SQLite | Pause at 2,000,000,000 bytes including internal storage/page overhead (D106, Dec 13, 2026; was 500,000,000 on the Free plan); Workers Paid allows 10 GB per object, so a wide margin remains |

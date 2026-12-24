@@ -87,7 +87,7 @@ it('unions both fall 1 AM hours and waits until Eastern 3 AM to roll', () => {
 });
 
 it.each([
-  [9, 60, 0], [10, 60, 1], [180, 60, 1], [181, 60, 0], [180, 70.1, 0], [180, 69.9, 1], [10, 1000, 0],
+  [9, 60, 0], [10, 60, 1], [180, 60, 1], [181, 60, 0], [180, 100.1, 0], [180, 99.9, 1], [10, 1000, 0],
 ])('measures %s-second %s-mph equatorial movement only inside the gap and speed limits', (seconds, mph, accepted) => {
   const start = at('08:00:00'), tally = createStatsTally({ now: start });
   // Independent oracle: at the equator one full turn is 40,030 km (mean-radius sphere).
@@ -98,6 +98,18 @@ it.each([
     tally.addVehicleAnswer(giveAnswer([bus('1', 0.1 + index * delta)]), time);
   }
   expect(tally.snapshot(start + 30 * seconds * 1000).regions.nj?.miles).toBe(Math.round(29 * segmentMiles * accepted));
+});
+
+it.each([
+  [0.75, expect.closeTo(0.75, 2)],
+  [1, 0],
+])('counts the accepted miles for a %s-mile step in 30 seconds', (miles, expected) => {
+  const start = at('08:00:00'), tally = createStatsTally({ now: start });
+  // Use the equatorial circumference and read the unrounded checkpoint total.
+  const delta = miles * 1.609344 / 40_030 * 360;
+  tally.addVehicleAnswer(giveAnswer([bus('1', 0.1)]), start);
+  tally.addVehicleAnswer(giveAnswer([bus('1', 0.1 + delta)]), start + 30_000);
+  expect(JSON.parse(tally.serialize()).private.nj.miles).toEqual(expected);
 });
 
 it('credits the newer fix’s county and route and keeps coordinates out of the public part of the checkpoint', () => {

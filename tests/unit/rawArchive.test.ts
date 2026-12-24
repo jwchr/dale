@@ -1097,6 +1097,17 @@ describe('private as-received raw archives', () => {
     expect(h.objects.size).toBe(4);
     expect(h.raw.status().hoursUTC[0]!.feeds.getVehiclePositions).toMatchObject({ count: 2, identical: 1 });
   });
+  it('counts a new original missing when recovery of an older one stops on the budget (review, Dec 23, 2026)', async () => {
+    const h = await harness(); h.fail('.pb.gz'); await h.raw.capture([input()], NOW, []);
+    expect(h.state.pending).toHaveLength(1);
+    const missing = h.raw.status().missing;
+    h.state.credit.bytes = 0; h.state.credit.a = 0; h.state.credit.b = 0; h.state.credit.writes = 0;
+    const reservation = vi.spyOn(h.archive, 'reserveRaw').mockReturnValue('sql-write-budget');
+    h.fail(''); await h.raw.capture([input(NOW + 30_000, new Uint8Array([255, 0, 64, 201, 17]))], NOW + 30_000, []);
+    reservation.mockRestore();
+    expect(h.state.pending).toHaveLength(1);
+    expect(h.raw.status().missing).toBe(missing + 1);
+  });
   it.each(['same-receipt', 'committed-predecessor'])('does not remember a credit-denied response: %s', async retry => {
     const h = await harness(), changed = new Uint8Array([255, 0, 64, 201, 17]);
     await h.raw.capture([input()], NOW, []);
@@ -1253,8 +1264,9 @@ describe('private as-received raw archives', () => {
     expect(archiveUsage(sql, at)).toEqual({ a: before.a + 1, b: before.b + 1 });
     expect(JSON.parse(String(h.db.prepare('SELECT body FROM dale_archive_meta').get()!.body)).reservedBytes).toBe(meta.reservedBytes);
   });
-  it('closes a finished hourly ledger at the raw byte stop while new originals wait (Neon, #278)', async () => {
+  it('closes a finished hourly ledger at the raw byte stop and counts the refused original missing (Neon, #278)', async () => {
     const h = await harness(); await h.raw.capture([input()], NOW, []); h.finish();
+    const missing = h.raw.status().missing;
     // Only the 4096 bytes kept back for the open ledger remain, and no new 8 MB block can be bought.
     h.state.credit.bytes = 4096;
     const meta = JSON.parse(String(h.db.prepare('SELECT body FROM dale_archive_meta').get()!.body));
@@ -1264,6 +1276,7 @@ describe('private as-received raw archives', () => {
     expect([...h.objects.keys()].filter(k => k.includes('/ledgers/'))).toHaveLength(1);
     expect(h.raw.status().hoursUTC).toHaveLength(0); expect(h.state.pending).toHaveLength(0);
     expect([...h.objects.keys()].filter(k => k.endsWith('.pb.gz'))).toHaveLength(1);
+    expect(h.raw.status().missing).toBe(missing + 1);
   });
   it('closes a ledger whose first close failed at the byte stop, buying only the bytes it needs (Neon Nov24 c, #278)', async () => {
     const h = await harness(); await h.raw.capture([input()], NOW, []); h.finish();
@@ -1277,16 +1290,22 @@ describe('private as-received raw archives', () => {
     expect(after.reservedBytes).toBeLessThan(498_000_000_000);
   });
   it('takes a new original only when its hourly ledger can still be closed afterwards (Neon, #278)', async () => {
-    const probe = await harness(); await probe.raw.capture([input()], NOW, []);
+    const probe = await harness(), admittedMissing = probe.raw.status().missing;
+    await probe.raw.capture([input()], NOW, []);
+    expect(probe.raw.status().missing).toBe(admittedMissing);
     const gzipBytes = probe.objects.get([...probe.objects.keys()].find(k => k.endsWith('.pb.gz'))!)!.byteLength;
     const h = await harness(); expect(h.archive.reserveRaw(0, 64, 64, 128, NOW)).toBeUndefined();
     // Enough for the original and its manifest, but not the 4096 bytes its ledger will need.
     h.state.credit = { ...h.state.credit, bytes: gzipBytes + 4096 };
     const meta = JSON.parse(String(h.db.prepare('SELECT body FROM dale_archive_meta').get()!.body));
     meta.reservedBytes = 497_999_999_000; h.db.prepare('UPDATE dale_archive_meta SET body=?').run(JSON.stringify(meta));
+    const missing = h.raw.status().missing;
     await h.raw.capture([input()], NOW, []);
     expect(h.raw.status().reason).toBe('free-storage-budget'); expect(h.objects.size).toBe(0);
     expect(h.raw.status().hoursUTC).toHaveLength(0);
+    expect(h.raw.status().missing).toBe(missing + 1);
+    await h.raw.capture([], NOW + 30_000, []);
+    expect(h.raw.status().missing).toBe(missing + 1);
   });
   it('does not close an hour whose original arrived just before the hour turned (Neon, #278)', async () => {
     const h = await harness(), hourStart = Date.parse('2026-11-05T13:00:00Z');

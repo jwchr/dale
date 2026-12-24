@@ -118,6 +118,17 @@ it('folds a bounded page, persists through journal pruning, and exposes gaps wit
   expect(h.projection.answer(query, now + 330_000)!.items).toHaveLength(1);
 });
 
+it.each([
+  ['predictions-payload-limit', 'ok', false],
+  ['payload-limit', 'ok', true],
+  [undefined, 'unavailable', true],
+])('reports gaps for omission %s and feed state %s: %s', (omissionReason, feedState, gap) => {
+  const h = harness();
+  h.insert(at('07:03'), [sample(0, '07:03')], 'ctx', { omissionReason, quality: { feedState } });
+  h.projection.fold(now, () => true);
+  expect(h.projection.answer(query, now)).toMatchObject({ gap });
+});
+
 it('retains normalized predictions only when opted in; original journal transaction is unchanged', () => {
   const h = harness(), journal = new HistoryJournal(h.storage, ds, 'ctx', true);
   journal.setEnabled(true, NOW);

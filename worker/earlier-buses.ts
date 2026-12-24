@@ -59,7 +59,8 @@ export class EarlierBuses {
           next.gap = false;
         } else if (attempt > next.checkpoint + 45_000) next.gap = true;
         const batch = JSON.parse(String(row.body));
-        if (batch.omissionReason || (batch.quality && batch.quality.feedState !== 'ok')) next.gap = true;
+        if ((batch.omissionReason && batch.omissionReason !== 'predictions-payload-limit')
+          || (batch.quality && batch.quality.feedState !== 'ok')) next.gap = true;
         if (String(row.context_key) === this.context) this.domain.fold(next, batch, now, false);
         else next.gap = true;
         next.checkpoint = attempt; next.through = attempt;
