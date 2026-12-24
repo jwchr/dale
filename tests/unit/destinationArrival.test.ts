@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { DestinationArrival } from '../../src/ui/DestinationArrival';
 import { strings } from '../../src/ui/i18n';
 import { createBusSession, reduceBusSession, clampFutureStamps } from '../../src/domain/busLock';
-import { observedDestinationArrival, reportedDestinationArrival, saveLastArrival, readLastArrival, ARRIVAL_KEY, ARRIVAL_RETENTION_MS } from '../../src/domain/destinationArrival';
+import { gpsDestinationArrival, observedDestinationArrival, reportedDestinationArrival, validDestinationArrival, saveLastArrival, readLastArrival, ARRIVAL_KEY, ARRIVAL_RETENTION_MS } from '../../src/domain/destinationArrival';
 import { departuresOn } from '../../src/domain/schedule';
 import { createNormalizer } from '../../worker/normalize';
 import { parseLiveSnapshot, LIVE_SOURCE } from '../../src/domain/liveBus';
@@ -160,4 +160,203 @@ describe('one minimal local arrival result', () => {
     expect(map.has(ARRIVAL_KEY)).toBe(true);
     expect(readLastArrival(store, arrival.recordedAt + 60_000)).toEqual(arrival);
   });
+});
+
+describe('destination arrival boundaries', () => {
+  it('accepts a rider confirmation at the last action time and refuses invalid destinations and earlier times', () => {
+    const s = { ...session(), phase: 'onboard' as const, lastActionAt: NOW };
+    expect(reportedDestinationArrival(ds, s, 2, NOW)).toMatchObject({ source: 'rider', at: NOW, vehicleId: 'bus-A' });
+    expect(reportedDestinationArrival(ds, s, 1, NOW)).toBeUndefined();
+    expect(reportedDestinationArrival(ds, s, 0, NOW)).toBeUndefined();
+    expect(reportedDestinationArrival(ds, s, 99, NOW)).toBeUndefined();
+    expect(reportedDestinationArrival(ds, s, 2, NOW - 1)).toBeUndefined();
+    expect(reportedDestinationArrival(ds, s, 2, Infinity)).toBeUndefined();
+    expect(reportedDestinationArrival({ ...ds, trips: [] }, s, 2, NOW)).toBeUndefined();
+    const noDropOff = { ...s, departure: { ...s.departure, pattern: { ...s.departure.pattern, noDropOff: [2] } } };
+    expect(reportedDestinationArrival(ds, noDropOff, 2, NOW)).toBeUndefined();
+  });
+
+  it.each(['needs_confirmation', 'cancelled', 'ended'] as const)('refuses a rider confirmation when the lock is %s', status => {
+    const s = session();
+    expect(reportedDestinationArrival(ds, { ...s, phase: 'onboard', lock: { ...s.lock, status } }, 2, NOW)).toBeUndefined();
+  });
+
+  it('records a rider-confirmed stop without inventing its unavailable scheduled arrival', () => {
+    const schedule = { ...ds, trips: ds.trips.map(t => ({ ...t, arrivals: undefined })) };
+    expect(reportedDestinationArrival(schedule, { ...session(), phase: 'onboard' }, 2, NOW)).toMatchObject({
+      source: 'rider', at: NOW, stopId: '3',
+    });
+    expect(reportedDestinationArrival(schedule, { ...session(), phase: 'onboard' }, 2, NOW)).not.toHaveProperty('scheduledAt');
+  });
+
+  it('requires both fresh official timestamps, a fresh feed, and a fix no earlier than the lock', () => {
+    const s = session();
+    const record = { ...s.history[0]!, observedAt: NOW - 120_000, receivedAt: NOW - 120_000 };
+    const fresh = {
+      ...s, history: [record], lock: { ...s.lock, last: record, lockedAt: record.observedAt },
+      officialFeed: { state: 'ok' as const, checkedAt: NOW - 120_000 },
+    };
+    expect(observedDestinationArrival(ds, fresh, 2, NOW)).toMatchObject({ at: record.observedAt });
+    const oldFix = { ...record, observedAt: NOW - 120_001 };
+    for (const invalid of [
+      { ...fresh, officialFeed: undefined },
+      { ...fresh, officialFeed: { ...fresh.officialFeed, checkedAt: NOW - 120_001 } },
+      { ...fresh, history: [{ ...record, receivedAt: NOW - 120_001 }] },
+      { ...fresh, history: [{ ...record, receivedAt: NOW + 1 }] },
+      { ...fresh, history: [oldFix], lock: { ...fresh.lock, last: oldFix, lockedAt: oldFix.observedAt } },
+      { ...fresh, lock: { ...fresh.lock, lockedAt: record.observedAt + 1 } },
+      { ...fresh, lock: { ...fresh.lock, last: undefined } },
+      { ...fresh, phase: 'left' as const },
+      { ...fresh, phase: 'ended' as const },
+    ]) expect(observedDestinationArrival(ds, invalid, 2, NOW)).toBeUndefined();
+  });
+
+  it('uses only official history for the locked trip, vehicle and observation time', () => {
+    const s = session();
+    const record = s.history[0]!;
+    for (const patched of [
+      { ...record, source: 'demo' as const },
+      { ...record, tripInstanceId: 'T1@20261105' as const },
+      { ...record, vehicleId: 'bus-B' },
+      { ...record, observedAt: record.observedAt - 1 },
+    ]) expect(observedDestinationArrival(ds, { ...s, history: [patched] }, 2, NOW)).toBeUndefined();
+    const earlierReceipt = { ...record, receivedAt: NOW - 120_001 };
+    expect(observedDestinationArrival(ds, { ...s, history: [earlierReceipt, record] }, 2, NOW))
+      .toMatchObject({ at: record.observedAt, vehicleId: 'bus-A' });
+  });
+
+  it('requires STOPPED_AT at the exact stop with known coordinates and within 60 metres', () => {
+    for (const stopCall of [
+      { stopId: '3', stopIndex: 1, status: 'stopped_at' },
+      { stopId: '2', stopIndex: 2, status: 'stopped_at' },
+      { stopId: '3', stopIndex: 2, status: 'in_transit_to' },
+    ]) expect(observedDestinationArrival(ds, session({ stopCall }), 2, NOW)).toBeUndefined();
+    for (const missing of [{ lat: undefined }, { lon: undefined }]) {
+      const schedule = { ...ds, stops: ds.stops.map(p => p.id === '3' ? { ...p, ...missing } : p) };
+      expect(observedDestinationArrival(schedule, session(), 2, NOW)).toBeUndefined();
+    }
+    // An equatorial meridian offset on the 6,371 km sphere gives known distances.
+    const equator = { ...ds, stops: ds.stops.map(p => p.id === '3' ? { ...p, lat: 0, lon: -74 } : p) };
+    const latitude = (metres: number) => (metres * 180) / (6_371_000 * Math.PI);
+    expect(observedDestinationArrival(equator, session({ lat: latitude(60), lon: -74 }), 2, NOW))
+      .toMatchObject({ source: 'njt_stopped_at', stopId: '3' });
+    expect(observedDestinationArrival(equator, session({ lat: latitude(60.01), lon: -74 }), 2, NOW)).toBeUndefined();
+  });
+
+  it('records only the selected GPS pass supported by the locked vehicle’s current evidence', () => {
+    const s = session();
+    const observedAt = s.lock.last!.observedAt;
+    const gpsPass = { vehicleId: 'bus-A', reached: 2, at: s.lock.lockedAt, observedAt, carry: [observedAt, 2, 2] as [number, number, number] };
+    expect(gpsDestinationArrival(ds, { ...s, gpsPass }, 2, NOW)).toMatchObject({
+      at: s.lock.lockedAt, source: 'gps_estimate', stopId: '3', vehicleId: 'bus-A',
+    });
+    for (const invalid of [
+      { vehicleId: 'bus-B' }, { reached: 3 }, { at: s.lock.lockedAt - 1 },
+      { observedAt: observedAt + 1 }, { observedAt: NOW - 120_001 },
+    ]) expect(gpsDestinationArrival(ds, { ...s, gpsPass: { ...gpsPass, ...invalid } }, 2, NOW)).toBeUndefined();
+    expect(gpsDestinationArrival(ds, { ...s, gpsPass: { ...gpsPass, reached: 99 } }, 99, NOW)).toBeUndefined();
+  });
+});
+
+describe('validating saved destination arrivals', () => {
+  const arrival = () => ({ ...observedDestinationArrival(ds, session(), 2, NOW)!, source: 'rider' as const, vehicleId: undefined });
+
+  it.each([null, 4, 'arrival', undefined])('rejects a saved arrival that is not an object (%s)', value => {
+    expect(validDestinationArrival(value)).toBe(false);
+  });
+
+  it('rejects a callable value with arrival fields', () => {
+    expect(validDestinationArrival(Object.assign(() => undefined, arrival()))).toBe(false);
+  });
+
+  it.each([
+    { tripInstanceId: 1 }, { tripInstanceId: 'T1@20261104@extra' }, { tripInstanceId: '@20261104' }, { tripInstanceId: 'T1@20260230' },
+    { stopId: '' }, { destination: '   ' }, { route: '165\u0000' }, { route: 'a'.repeat(301) },
+    { stopIndex: 0 }, { stopIndex: 5000 }, { stopIndex: 1.5 },
+    { source: '' }, { source: 'gps_estimate' }, { source: 'njt_stopped_at' },
+    { scheduledAt: 0 }, { scheduledAt: '2026-11-04' }, { scheduledAt: 1.5 }, { scheduledAt: 8_640_000_000_000_001 },
+    { recordedAt: NOW - 16_000 }, { at: 0 }, { vehicleId: ' ' }, { vehicleId: 0 },
+  ])('rejects a saved arrival with invalid fields %j', field => {
+    expect(validDestinationArrival({ ...arrival(), ...field })).toBe(false);
+  });
+
+  it('accepts the inclusive text and time limits and rider arrivals without a vehicle', () => {
+    const full = { ...arrival(), destination: 'a'.repeat(300), stopIndex: 4999, at: 1, recordedAt: 1, scheduledAt: undefined };
+    expect(validDestinationArrival(full)).toBe(true);
+    expect(validDestinationArrival({ ...full, source: 'gps_estimate', vehicleId: 'bus-A' })).toBe(true);
+  });
+
+  it('keeps the result through exactly seven days and discards expired or corrupt results', () => {
+    const a = arrival();
+    const store = { getItem: vi.fn(() => JSON.stringify(a)), removeItem: vi.fn(), setItem: vi.fn() };
+    expect(readLastArrival(store, NOW + 604_800_000)).toEqual(a);
+    expect(store.removeItem).not.toHaveBeenCalled();
+    expect(readLastArrival(store, NOW + 604_800_001)).toBeUndefined();
+    expect(store.removeItem).toHaveBeenCalledWith('arriba.arrival.v1');
+    store.getItem.mockReturnValueOnce('null');
+    expect(readLastArrival(store, NOW)).toBeUndefined();
+    expect(store.removeItem).toHaveBeenCalledTimes(2);
+    store.getItem.mockReturnValueOnce(JSON.stringify({ clearedAt: NOW }));
+    expect(readLastArrival(store, NOW)).toBeUndefined();
+    expect(store.removeItem).toHaveBeenCalledTimes(2);
+  });
+
+  it('accepts unavailable storage and preserves named and legacy dismissals', () => {
+    const a = arrival();
+    expect(readLastArrival(undefined, NOW)).toBeUndefined();
+    expect(saveLastArrival(undefined, a, NOW)).toBe(true);
+    expect(saveLastArrival(undefined, undefined, NOW)).toBe(true);
+    expect(saveLastArrival(undefined, { ...a, stopIndex: 0 }, NOW)).toBe(false);
+
+    let stored: string | null = null;
+    const store = {
+      getItem: () => stored, setItem: (_key: string, value: string) => { stored = value; }, removeItem: () => { stored = null; },
+    };
+    // The saved key must survive even though the corrected clock is earlier than the old arrival.
+    stored = JSON.stringify({ clearedAt: NOW, dismissed: `${a.tripInstanceId}/${a.stopId}/${a.at}` });
+    expect(saveLastArrival(store, undefined, NOW - 1)).toBe(true);
+    expect(saveLastArrival(store, a, NOW + 2)).toBe(false);
+
+    stored = JSON.stringify({ clearedAt: NOW, dismissed: [
+      `${a.tripInstanceId}/${a.stopId}/${a.at}`, ...Array.from({ length: 10 }, (_, i) => i),
+    ] });
+    expect(saveLastArrival(store, undefined, NOW + 1)).toBe(true);
+    expect(saveLastArrival(store, a, NOW + 2)).toBe(false);
+
+    stored = JSON.stringify({ clearedAt: NOW });
+    expect(saveLastArrival(store, a, NOW)).toBe(false);
+    expect(saveLastArrival(store, { ...a, recordedAt: NOW - 1 }, NOW)).toBe(false);
+    expect(saveLastArrival(store, { ...a, recordedAt: NOW + 1 }, NOW + 1)).toBe(true);
+  });
+});
+
+it('rejects exact automatic arrivals at a New York terminal staging stop', () => {
+  const stage = ds.stops.find(p => p.id === '2')!;
+  const schedule = { ...ds, stops: ds.stops.map(p => p.id === '2' ? { ...p, terminal: 'PABT' as const } : p) };
+  const departure = departuresOn(schedule, { stopId: '1', date: '20261104' }).find(d => d.tripId === 'T1')!;
+  const s = {
+    ...session({ lat: stage.lat, lon: stage.lon, stopCall: { stopId: '2', stopIndex: 1, status: 'stopped_at' } }),
+    departure,
+  };
+  expect(observedDestinationArrival(schedule, s, 1, NOW)).toBeUndefined();
+  expect(observedDestinationArrival(ds, s, 1, NOW)).toMatchObject({ stopId: '2', source: 'njt_stopped_at' });
+});
+
+it('keeps recent dismissal keys when saving more arrivals and forgets only the oldest beyond ten', () => {
+  let stored: string | null = null;
+  const store = {
+    getItem: () => stored, setItem: (_key: string, value: string) => { stored = value; }, removeItem: () => { stored = null; },
+  };
+  const arrival = observedDestinationArrival(ds, session(), 2, NOW)!;
+  const arrivals = Array.from({ length: 11 }, (_, i) => ({ ...arrival, at: NOW + i, recordedAt: NOW + i }));
+  expect(saveLastArrival(store, undefined, NOW)).toBe(true);
+  expect(saveLastArrival(store, arrivals[0]!, NOW + 1)).toBe(false);
+  for (const a of arrivals) {
+    expect(saveLastArrival(store, undefined, a.recordedAt, a)).toBe(true);
+  }
+  expect(saveLastArrival(store, undefined, NOW + 11)).toBe(true);
+  expect(saveLastArrival(store, arrivals[1]!, NOW + 11)).toBe(false);
+  expect(saveLastArrival(store, arrivals[0]!, NOW + 12)).toBe(true);
+  expect(saveLastArrival(store, arrivals[1]!, NOW + 13)).toBe(false);
+  expect(readLastArrival(store, NOW + 13)).toEqual(arrivals[0]);
 });

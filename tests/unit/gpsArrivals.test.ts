@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { GPS_BRACKET_MS, gpsPasses, validFix, type GpsFix } from '../../src/domain/gpsArrivals';
+import { deriveArrivals, type GpsContinuity } from '../../src/domain/arrivalConfidence';
+import { liveDataset } from '../helpers/liveBus';
 import type { Stop } from '../../src/domain/types';
 
 const MIN = 60_000;
@@ -160,5 +162,138 @@ describe('stop passes from bus GPS (docs/plans/2026-12-03-gps-arrivals.md)', () 
 
   it('returns nothing for stops without locations', () => {
     expect(gpsPasses([{ id: 'A', name: 'A' }, { id: 'B', name: 'B' }], [fix(0.5, T0)]).passes).toEqual([]);
+  });
+});
+
+describe('GPS pass boundaries', () => {
+  it('counts a slightly short at-stop fix once, then times the next stop between fixes', () => {
+    const { passes } = gpsPasses(stops, [fix(0.96, T0), fix(2.5, T0 + MIN)]);
+    expect(passes).toEqual([
+      { stopIndex: 1, at: T0, how: 'at-stop' },
+      { stopIndex: 2, at: T0 + 40_519, notBefore: T0, notAfter: T0 + MIN, how: 'between-fixes' },
+    ]);
+  });
+
+  it('brackets a middle stop when the later fix projects exactly to it but is too far sideways to be at it', () => {
+    const later = { ...fix(1, T0 + MIN), lon: -73.9988 };
+    expect(gpsPasses(stops, [fix(0.5, T0), later]).passes).toEqual([
+      { stopIndex: 1, at: T0 + MIN, notBefore: T0, notAfter: T0 + MIN, how: 'between-fixes' },
+    ]);
+  });
+
+  it('interpolates by distance when the two sides of a stop have different lengths', () => {
+    const uneven = [0, 0.005, 0.01, 0.03, 0.04].map((lat, i) => ({ ...stops[i]!, lat }));
+    expect(gpsPasses(uneven, [
+      { lat: 0.0075, lon: -74, at: T0 }, { lat: 0.02, lon: -74, at: T0 + MIN },
+    ]).passes).toEqual([
+      { stopIndex: 2, at: T0 + 12_000, notBefore: T0, notAfter: T0 + MIN, how: 'between-fixes' },
+    ]);
+  });
+
+  it('keeps the three-minute bracket inclusive and will not infer a pass one millisecond later', () => {
+    expect(ids(gpsPasses(stops, [fix(0.5, T0), fix(1.5, T0 + 180_000)]))).toEqual([1]);
+    expect(ids(gpsPasses(stops, [fix(0.5, T0), fix(1.5, T0 + 180_001)]))).toEqual([]);
+  });
+
+  it('ignores invalid timestamps and replays of both accepted and refused timestamps', () => {
+    const sideways = { ...fix(1, T0), lon: -73.9988 };
+    expect(gpsPasses(stops, [sideways, fix(1, T0), fix(1, T0 + 0.5), fix(1, T0 + MIN)]).passes).toEqual([
+      { stopIndex: 1, at: T0 + MIN, notBefore: T0, how: 'at-stop' },
+    ]);
+    expect(gpsPasses(stops, [fix(0.5, T0), fix(0, T0 + 30_000), fix(1, T0 + 30_000), fix(1, T0 + MIN)]).passes).toEqual([
+      { stopIndex: 1, at: T0 + MIN, notBefore: T0, how: 'at-stop' },
+    ]);
+    const offRoute = { ...fix(1, T0 + MIN), lon: -73.98 };
+    expect(gpsPasses(stops, [fix(0.5, T0), offRoute, fix(1, T0 + MIN)]).passes).toEqual([
+      { stopIndex: 1, at: T0 + MIN, notBefore: T0, how: 'at-stop' },
+    ]);
+  });
+
+  it('accepts a fix at exactly 35 metres per second after allowing for 50 metres of noise', () => {
+    const firstSegmentM = (stops[1]!.lat! - stops[0]!.lat!) * 110_540;
+    expect(gpsPasses(stops, [fix(1, T0 + 2_000)], [T0, (firstSegmentM - 120) / firstSegmentM, -1]).passes)
+      .toEqual([{ stopIndex: 1, at: T0 + 2_000, notBefore: T0, how: 'at-stop' }]);
+  });
+
+  it('uses a fix exactly 50 metres back without shifting the estimated stop position backward', () => {
+    const firstSegmentM = (stops[1]!.lat! - stops[0]!.lat!) * 110_540;
+    expect(gpsPasses(stops, [fix(0, T0 + 30_000), fix(1.5, T0 + 90_000)],
+      [T0, 50 / firstSegmentM, -1]).passes).toEqual([
+      { stopIndex: 1, at: T0 + 69_378, notBefore: T0 + 30_000, notAfter: T0 + 90_000, how: 'between-fixes' },
+    ]);
+  });
+
+  it('recovers after a long impossible jump and infers only the subsequent pass', () => {
+    const spread = stops.map((s, i) => ({ ...s, lat: i * 0.1 }));
+    const at = T0 + 180_001;
+    const { passes } = gpsPasses(spread, [
+      { lat: 0.01, lon: -74, at: T0 }, { lat: 0.19, lon: -74, at }, { lat: 0.201, lon: -74, at: at + MIN },
+    ]);
+    expect(passes).toEqual([{ stopIndex: 2, at: at + 54_545, notBefore: at, notAfter: at + MIN, how: 'between-fixes' }]);
+  });
+
+  it('uses two consistent backward fixes to recover and times the next pass from the new position', () => {
+    const { passes } = gpsPasses(stops, [
+      fix(3.3, T0), fix(2.2, T0 + 30_000), fix(2.25, T0 + MIN), fix(3, T0 + 2 * MIN),
+    ]);
+    expect(passes).toEqual([{ stopIndex: 3, at: T0 + 2 * MIN, notBefore: T0 + MIN, how: 'at-stop' }]);
+  });
+
+  it.each([
+    [{ lat: -90, lon: 0 }, true],
+    [{ lat: 90, lon: 0 }, true],
+    [{ lat: 0, lon: -180 }, true],
+    [{ lat: 0, lon: 180 }, true],
+    [{ lat: 90.0001, lon: 20 }, false],
+    [{ lat: 1, lon: -180.0001 }, false],
+    [{ lat: 1, lon: Infinity }, false],
+    [{ lat: '40.9', lon: -74 }, false],
+    [{ lat: 40.9, lon: '-74' }, false],
+    [{ lat: 0, lon: 0 }, false],
+  ] as const)('validates the geographic fix %j as %s', (coords, valid) => {
+    expect(validFix(coords)).toBe(valid);
+  });
+});
+
+describe('GPS pass continuity used in arrival history', () => {
+  const observedAt = Date.parse('2026-11-04T12:10:00Z');
+  const tripInstanceId = 'T1@20261104';
+  const sample = (position: number, at: number) => {
+    const { lat, lon } = fix(position, at);
+    return { lat, lon, observedAt: at, tripInstanceId, vehicleId: 'bus-A' };
+  };
+  const schedule = (ids: string[]) => ({
+    ...liveDataset,
+    stops: ids.map((id, i) => ({ ...stops[i]!, id })),
+    patterns: liveDataset.patterns.map(p => p.id === 'P1' ? { ...p, stopIds: ids } : p),
+    trips: liveDataset.trips.map(t => t.id === 'T1' ? { ...t, estimated: [] } : t),
+  });
+
+  it('does not invent a pass when stop IDs change but have the same unseparated text', () => {
+    const first = deriveArrivals(schedule(['A', 'BC', 'S3']), [sample(0.5, observedAt)]);
+    const next = sample(1.5, observedAt + MIN);
+    expect(deriveArrivals(schedule(['AB', 'C', 'S3']), [next], {}, first.gps).events).toEqual([]);
+    expect(deriveArrivals(schedule(['A', 'BC', 'S3']), [next], {}, first.gps).events)
+      .toMatchObject([{ key: { stopId: 'BC' } }]);
+  });
+
+  it('reads the same stop sequence from saved history after restart', () => {
+    // Saved carry for T1 at stop 2 on the existing three-stop fixture.
+    const saved: GpsContinuity = { ['T1@20261104\u00001wqes6z']: [observedAt, 1, 1] };
+    expect(deriveArrivals(schedule(['1', '2', '3']), [sample(1, observedAt + MIN)], {}, saved).events).toEqual([]);
+  });
+
+  it('leaves an arrival unknown when the schedule is missing a stop in its pattern', () => {
+    expect(gpsPasses([stops[0], undefined, stops[2]], [fix(0.5, T0), fix(1.5, T0 + MIN)]).passes).toEqual([]);
+  });
+
+  it('retains a previously counted GPS pass through 30 minutes of unrelated observations', () => {
+    const ds = schedule(['1', '2', '3']);
+    const first = deriveArrivals(ds, [sample(1, observedAt)]);
+    expect(first.events).toMatchObject([{ key: { stopId: '2' } }]);
+    const next = observedAt + 1_800_000;
+    const otherTrip = { ...sample(0, next), tripInstanceId: 'other@20261104' };
+    const retained = deriveArrivals(ds, [otherTrip], {}, first.gps);
+    expect(deriveArrivals(ds, [sample(1, next + 1)], {}, retained.gps).events).toEqual([]);
   });
 });

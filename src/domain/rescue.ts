@@ -10,7 +10,7 @@ import { byId } from './datasetIndex';
 import { distanceM, hasCoordinates, twinOf } from './direction';
 import { isNjtHoliday } from './holidays';
 import { isNyTerminal, samePlace } from './place';
-import { cacheDepartureLists, departuresOn, tripStopTimes, tripTimeAt } from './schedule';
+import { cacheDepartureLists, departuresOn, tripArrivalAt, tripTimeAt } from './schedule';
 import { addDays, localYmd, parseYmd, zonedWallTime } from './time';
 import { withRescueSchedule, type RescueSchedule } from './rescueSchedule';
 import type { Dataset, Departure, Pattern, Stop } from './types';
@@ -154,7 +154,10 @@ export function rescueOptions(corridor: Dataset, fromStopId: string, homeStopId:
   const near = new Map<string, RescueNearHome>();
   const line = new Map<string, RescueOption>();
 
-  const departing = new Map(boards.map(board => [board.id, [today, addDays(today, 1), addDays(today, 2)]
+  // Just after midnight, a bus that left in the last minute is still on yesterday's list (Codex mutation tests).
+  const graceDay = localYmd(now - 60_000, tz);
+  const dates = [...(graceDay !== today ? [graceDay] : []), today, addDays(today, 1), addDays(today, 2)];
+  const departing = new Map(boards.map(board => [board.id, dates
     .map(date => departuresOn(ds, { stopId: board.id, date }))] as const));
   for (const board of boards) {
     for (const list of departing.get(board.id)!) {
@@ -171,7 +174,7 @@ export function rescueOptions(corridor: Dataset, fromStopId: string, homeStopId:
             if (distance && i > dep.stopIndex && !dep.pattern.noDropOff?.includes(i)
                 && (best < 0 || nearDistanceM(distance) < nearDistanceM(nearStops.get(ids[best]!)!))) best = i;
           });
-          const at = best < 0 ? undefined : tripStopTimes(ds, dep)[best];
+          const at = best < 0 ? undefined : arrivalAt(ds, dep, best);
           if (!at) continue;
           const option: RescueNearHome = {
             dep, boardStopId: board.id, acrossFromBoard: board.id !== from.id, alightStopId: ids[best]!, acrossFromHome: false,
@@ -182,7 +185,7 @@ export function rescueOptions(corridor: Dataset, fromStopId: string, homeStopId:
           if (!prev || (prev.acrossFromBoard && !option.acrossFromBoard)) near.set(dep.tripInstanceId, option);
           continue;
         }
-        const at = tripStopTimes(ds, dep)[alightIndex];
+        const at = arrivalAt(ds, dep, alightIndex);
         if (!at) continue;
         const option: RescueOption = {
           dep, boardStopId: board.id, acrossFromBoard: board.id !== from.id,
@@ -260,6 +263,14 @@ export function rescueOptions(corridor: Dataset, fromStopId: string, homeStopId:
 
 type StopRef = Pick<Stop, 'id' | 'terminal'>;
 
+/** When the bus reaches stop `i`: NJ Transit's scheduled arrival where it gives one, else the departure time.
+ *  A rider gets off on arrival, so a change of bus waits from then (Codex mutation tests). */
+function arrivalAt(ds: Dataset, dep: Pick<Departure, 'tripId' | 'serviceDate'>, i: number): { at: number; estimated: boolean } | undefined {
+  const trip = byId(ds).trips.get(dep.tripId);
+  if (!trip || trip.times[i] === undefined) return undefined;
+  return { at: tripArrivalAt(ds, trip, dep.serviceDate, i) ?? tripTimeAt(ds, trip, dep.serviceDate, i), estimated: trip.estimated?.includes(i) ?? false };
+}
+
 /** Keep the first ordinary home/twin call; a New York terminal uses its final allowed arrival call. */
 // `allow` limits the calls that count, so an unusable later call never hides a usable earlier one.
 function homeDropIndex(ds: Dataset, pattern: Pattern, homes: StopRef[], from: number, allow?: (stopId: string) => boolean): number {
@@ -303,11 +314,7 @@ function oneChange(ds: Dataset, boards: StopRef[], homes: StopRef[], fromId: str
     if (list) list.push(x); else tripsByPattern.set(x.patternId, [x]);
   }
   type Onward = { next: Departure; h: number; end: { at: number; estimated: boolean } };
-  const tripById = byId(ds).trips;
-  const timeAt = (d: Departure, i: number) => {
-    const trip = tripById.get(d.tripId);
-    return trip && trip.times[i] !== undefined ? { at: tripTimeAt(ds, trip, d.serviceDate, i), estimated: trip.estimated?.includes(i) ?? false } : undefined;
-  };
+  const timeAt = (d: Departure, i: number) => arrivalAt(ds, d, i);
   const cache = new Map<string, Onward[]>();
   const onward = (stopId: string, date: string) => {
     const key = `${stopId}|${date}`;
@@ -331,7 +338,8 @@ function oneChange(ds: Dataset, boards: StopRef[], homes: StopRef[], fromId: str
   const tag = (dep: Departure) => ({ sameLine: dep.route.id === usualRouteId, lastOnLine: false, ...(widerRouteIds.has(dep.route.id) ? { wider: true } : {}) });
   const best = new Map<string, RescueTransfer>();
   for (const board of boards) {
-    for (const list of departing.get(board.id)!.slice(0, 2)) {
+    // Every list but the one two days out: the grace-minute list after midnight, today and tomorrow.
+    for (const list of departing.get(board.id)!.slice(0, -1)) {
       for (const dep of list) {
         if (dep.departs < now - 60_000 || dep.departs > until || dep.departs >= beat) continue;
         const ids = dep.pattern.stopIds;
