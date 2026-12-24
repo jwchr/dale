@@ -226,8 +226,10 @@ export class LatestReadings {
       const name = key.slice(SAVED_PREFIX.length);
       if (!key.startsWith(SAVED_PREFIX) || !sourcesByName.has(name) || !value || typeof value !== 'object') continue;
       const { receivedAt, text, failedAt, lastFailure } = value as Record<string, unknown>;
-      if (typeof text === 'string' && plausible(receivedAt)) this.accept(name, receivedAt, text);
-      if (typeof lastFailure === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(lastFailure) && plausible(failedAt)) this.fail(name, lastFailure, failedAt);
+      // A time up to a minute ahead (the clock moved back) is shown as now, so it never blocks a newer answer (Codex on #530).
+      if (typeof text === 'string' && plausible(receivedAt)) this.accept(name, Math.min(receivedAt, now), text);
+      if (typeof lastFailure === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(lastFailure) && plausible(failedAt))
+        this.fail(name, lastFailure, Math.min(failedAt, now));
       this.lastSaved.set(name, { ...this.saved.get(name) });
     }
     this.pending.clear();

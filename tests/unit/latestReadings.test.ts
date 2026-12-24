@@ -251,6 +251,18 @@ describe('Newest readings in memory', () => {
     expect(restored.unsaved()).toBeUndefined();
   });
 
+  it('shows a saved time a little ahead of the clock as now, so a newer answer is never blocked (Codex on #530)', () => {
+    const latest = new LatestReadings();
+    latest.accept('njtBusAdvisories', now + 45_000, advisory);
+    latest.fail('nws-alerts', 'http-error', now + 45_000);
+    const restored = new LatestReadings();
+    restored.restore(saveAll(latest), now);
+    expect(packet(restored).sources.find(s => s.name === 'njtBusAdvisories')).toMatchObject({ receivedAt: now });
+    expect(packet(restored).sources.find(s => s.name === 'nws-alerts')).toMatchObject({ failedAt: now });
+    restored.accept('njtBusAdvisories', now + 1_000, rss('<item><title>Newer</title></item>'));
+    expect(packet(restored).sources.find(s => s.name === 'njtBusAdvisories')).toMatchObject({ receivedAt: now + 1_000, items: [{ title: 'Newer' }] });
+  });
+
   it('restores only what the live parser shows from the saved raw answer', () => {
     const raw = JSON.stringify([{ crossingDisplayName: 'Sample Tunnel', infomationalText: '<b>Delays</b> contact&#64;example.invalid',
       author: 'Synthetic Staff', vehicleId: 'synthetic-bus' }]);
