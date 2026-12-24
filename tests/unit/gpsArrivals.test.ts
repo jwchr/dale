@@ -66,6 +66,52 @@ describe('stop passes from bus GPS (docs/plans/2026-12-03-gps-arrivals.md)', () 
     expect(carry).toHaveLength(3);
   });
 
+  it.each([
+    ['recovers when refused fixes are exactly three minutes apart', GPS_BRACKET_MS, [1]],
+    ['does not recover when refused fixes are one millisecond over three minutes apart', GPS_BRACKET_MS + 1, []],
+  ] as const)('%s', (_description, elapsed, expected) => {
+    const firstRefused = T0 + 30_000;
+    const secondRefused = firstRefused + elapsed;
+    expect(ids(gpsPasses(stops, [
+      fix(3.5, T0), fix(0.5, firstRefused), fix(0.6, secondRefused), fix(1, secondRefused + MIN),
+    ]))).toEqual(expected);
+  });
+
+  it('does not recover when the second refused fix jumps backward beyond GPS noise', () => {
+    expect(ids(gpsPasses(stops, [
+      fix(3.5, T0), fix(0.6, T0 + 30_000), fix(0.5, T0 + 45_000), fix(1, T0 + MIN),
+    ]))).toEqual([]);
+  });
+
+  it('does not recover when two refused fixes require an impossible speed', () => {
+    expect(ids(gpsPasses(stops, [
+      fix(3.5, T0), fix(0.5, T0 + 30_000), fix(1.5, T0 + 31_000), fix(2, T0 + MIN),
+    ]))).toEqual([]);
+  });
+
+  // The first segment runs due north. Use fractions of its length to seed exact metre
+  // boundaries in the carried fix, without rounding the new fix's coordinates.
+  const firstSegmentM = (stops[1]!.lat! - stops[0]!.lat!) * 110_540;
+
+  it('recovers when the second refused fix is exactly 50 metres back', () => {
+    expect(ids(gpsPasses(stops, [fix(0, T0 + 40_000), fix(1, T0 + 100_000)],
+      [T0, 3.5, -1, T0 + 30_000, 50 / firstSegmentM]))).toEqual([1]);
+  });
+
+  it('recovers at exactly 35 metres per second after allowing for GPS noise', () => {
+    // 120 metres in two seconds, with 50 metres allowed for GPS noise.
+    expect(ids(gpsPasses(stops, [fix(1, T0 + 32_000), fix(2, T0 + 92_000)],
+      [T0, 3.5, -1, T0 + 30_000, (firstSegmentM - 120) / firstSegmentM]))).toEqual([2]);
+  });
+
+  it('counts passes in observation order when fixes arrive out of order', () => {
+    const r = gpsPasses(stops, [fix(2, T0 + 2 * MIN), fix(0, T0), fix(1, T0 + MIN)]);
+    expect(r.passes).toEqual([
+      { stopIndex: 1, at: T0 + MIN, notBefore: T0, how: 'at-stop' },
+      { stopIndex: 2, at: T0 + 2 * MIN, notBefore: T0 + MIN, how: 'at-stop' },
+    ]);
+  });
+
   it('small backward jitter inside GPS noise does not block the next stop', () => {
     expect(ids(gpsPasses(stops, [fix(1.2, T0), fix(1.18, T0 + MIN), fix(2.4, T0 + 2 * MIN)]))).toEqual([2]);
   });

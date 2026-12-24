@@ -345,7 +345,7 @@ test('onboard fresh GPS stays observed, highlights current not upcoming stop, an
  await expect(ride.getByTestId('signal-warning')).toHaveCount(0);
  const time=NOW+31000;
  body=packet(time,{updatedAt:NOW-600000,predictions:[],observations:[{...body.observations[0]!,observedAt:time,lat:(boarding.lat!+destination.lat!)/2,lon:(boarding.lon!+destination.lon!)/2}]});
- await page.clock.fastForward(12000);
+ await page.clock.fastForward(31000);
  await expect(strip.locator('[data-current="true"]')).toHaveCount(0);
  await expect(ride.locator('.progress-source')).toContainText("From the bus's GPS");
  await expect(ride.getByTestId('signal-warning')).toHaveCount(0);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { busOnTrip, clampMilestones, fixPosition, scheduledAt, stopReached, TAP_MAX_AGE_MS, timetablePosition, tripProgress, type Fix } from '../../src/domain/tripProgress';
+import { busOnTrip, clampMilestones, fixPosition, metres, scheduledAt, stopReached, TAP_MAX_AGE_MS, timetablePosition, tripProgress, type Fix } from '../../src/domain/tripProgress';
 import type { Stop } from '../../src/domain/types';
 
 const MIN = 60_000;
@@ -94,6 +94,12 @@ describe('trip progress while riding (owner request 2026-11-04)', () => {
     expect(stopReached(stops, 0, { lat: 40.912, lon: -74.0, at: 0, accuracyM: 20 }, 1.2)).toBeUndefined();
     expect(stopReached(stops, 0, { ...at(1), accuracyM: 100 }, 1)).toBeUndefined();
     expect(stopReached(stops, 0, at(1), undefined)).toBeUndefined();
+  });
+
+  it('scales an east-west distance at Bergen County latitude', () => {
+    // 111,320 metres per degree at the equator × 0.756 (cosine at 40.9°) × 0.01° ≈ 842 metres.
+    const distance = metres({ lat: 40.9, lon: -74 }, { lat: 40.9, lon: -73.99 });
+    expect(Math.abs(distance - 842)).toBeLessThan(8.42);
   });
 
   it('on a street that doubles back, a fix near B never marks the later stop on the parallel side', () => {

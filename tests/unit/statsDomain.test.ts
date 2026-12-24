@@ -40,6 +40,13 @@ it('accepts ordered missing-GPS gaps inside the service day and rejects any othe
   ]) expect(parseStats({ ...sample, gaps })).toBeUndefined();
 });
 
+it('rejects a weekly trip breakdown that exceeds the scheduled total by one', () => {
+  const sample = statsSample();
+  const week = { scheduled: 100, moved: 70, gpsNotMoved: 7, boardNoGps: 10, neither: 13 };
+  expect(parseStats({ ...sample, ghost: { ...sample.ghost!, week } })).toBeDefined();
+  expect(parseStats({ ...sample, ghost: { ...sample.ghost!, week: { ...week, scheduled: 99 } } })).toBeUndefined();
+});
+
 it('accepts often-missing trip rows and rejects IDs, unknown routes, bad runs and long lists', () => {
   const sample = statsSample(), trip = sample.ghost!.oftenMissing![0]!;
   const withTrips = (oftenMissing: unknown) => ({ ...sample, ghost: { ...sample.ghost, oftenMissing } });
