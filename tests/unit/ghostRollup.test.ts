@@ -1053,8 +1053,11 @@ describe('Ghost rollup round four', () => {
     expect(bucket.get).toHaveBeenCalledTimes(2);
     expect(runs).toEqual(original);
     // Runs saved under the old miss rule are not yet judged again, so the history is marked incomplete (Neon 23n).
-    const stale = await readOwnerRoutes(bucket, schedule(), query, east('00:05:00', '2026-12-09'), undefined, { runs, through: '2026-12-06' });
-    expect(await stale.json()).toMatchObject({ oftenMissingHistoryIncomplete: true });
+    // Their flags are not mixed with newer days either: only the two newer archive days fold, too few to flag (Neon #525 round 3).
+    for (const extra of [{}, { rule: GHOST_MISS_RULE, ruleSince: '2025-01-01', ruleThrough: '2026-12-05' }]) {
+      const stale = await readOwnerRoutes(bucket, schedule(), query, east('00:05:00', '2026-12-09'), undefined, { runs, through: '2026-12-06', ...extra });
+      expect(await stale.json()).toMatchObject({ oftenMissingHistoryIncomplete: true, oftenMissing: [] });
+    }
     // A restarted history with a key whose erased runs could still hide a miss is incomplete.
     const restarted = await readOwnerRoutes(bucket, schedule(), query, east('00:05:00', '2026-12-09'), undefined,
       { runs, through: '2026-12-06', rule: GHOST_MISS_RULE, ruleSince: '2026-11-04', ruleThrough: '2026-12-06', pending: { '["166"]': '2026-11-03' } });
@@ -1773,7 +1776,7 @@ it('CR9-1 marks known skipped days inside a last-seven-runs window as incomplete
   const skipped = ['2026-12-05', '2026-12-06', '2026-12-07'];
   const read = async (through: string, today: string) => {
     const response = await readOwnerRoutes(bucket, schedule(), { route: '166', days: 1 },
-      east('09:00:00', today), undefined, { runs, through }, skipped);
+      east('09:00:00', today), undefined, { runs, through, rule: GHOST_MISS_RULE, ruleSince: '2025-01-01', ruleThrough: through }, skipped);
     expect(response.status).toBe(200);
     return response.json();
   };

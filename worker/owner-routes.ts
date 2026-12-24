@@ -1,7 +1,7 @@
 import { validServiceDate } from '../src/domain/liveBus';
 import { addDays, formatTime12, localYmd } from '../src/domain/time';
 import type { Dataset } from '../src/domain/types';
-import { DAY_TYPES, EASTERN, GHOST_BUCKETS, RETIRED_HOLIDAY_DAYS, ghostRunsComplete, TROUBLE_ROUTES, appendGhostRuns, isTroubleRoute, oftenMissingRuns,
+import { DAY_TYPES, EASTERN, GHOST_BUCKETS, RETIRED_HOLIDAY_DAYS, ghostRunsComplete, ghostRunsCurrent, TROUBLE_ROUTES, appendGhostRuns, isTroubleRoute, oftenMissingRuns,
   type GhostRunsCheckpoint, type GhostGroup, type GhostRollup, type TroubleRoute } from './ghost-rollup';
 import type { HistoryBucket } from './history-archive';
 import { isoDate, object } from './transit-trouble-reducer';
@@ -93,7 +93,8 @@ export async function readOwnerRoutes(bucket: Pick<HistoryBucket, 'get'>, ds: Da
     let oftenMissingHistoryIncomplete = !checkpoint?.through || checkpoint.through < beforeWindow || !ghostRunsComplete(checkpoint);
     const rollups = await Promise.all(dates.map(date => Promise.race([readGhostRollup(bucket, date), timeout])));
     const stops = new Map(ds.stops.map(stop => [stop.id, stop.name]));
-    const recent = structuredClone(checkpoint?.runs ?? {});
+    // Runs judged under an older rule, or behind an older Worker's days, are never mixed with this rule's (Neon #525 round 3).
+    const recent = checkpoint && ghostRunsCurrent(checkpoint) ? structuredClone(checkpoint.runs) : {};
     const missing = new Map((skippedDays ?? []).map(day => typeof day === 'string'
       ? [day, 'prior-rollup-pending'] as const : [day.date, day.reason] as const));
     // The response lists newest first. Fold only newer archive days, in chronological order.
