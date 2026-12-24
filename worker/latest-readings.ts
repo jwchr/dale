@@ -196,14 +196,18 @@ export function parseLatestReading(name: string, text: string): LatestItem[] | u
 
 type Reading = Pick<LatestSource, 'items' | 'receivedAt' | 'failedAt' | 'lastFailure' | 'omitted'>;
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+// A restored copy is checked as strictly as the page checks /v1/latest, so one bad source never blanks the page.
 const savedItem = (value: unknown): value is LatestItem => !!object(value)
-  && Object.values(value as Row).every(field => typeof field === 'string' || typeof field === 'boolean' || finite(field));
+  && Object.entries(value as Row).every(([key, field]) => /^[A-Za-z][A-Za-z0-9]{0,39}$/.test(key)
+    && ((typeof field === 'string' && field.length <= 4000) || typeof field === 'boolean' || finite(field)));
+const failureCode = (value: unknown) => typeof value === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(value);
 
 /** Only the newest accepted display reading of each source lives here. No history or I/O: the Worker saves body() as one capped copy. */
 export class LatestReadings {
   private readonly readings = new Map<string, Reading>();
-  /** True when a reading or failure changed since the last saved copy (see takeChanged). */
-  private changed = false;
+  /** Counts changes, so a failed save keeps them pending (see unsaved). */
+  private version = 0;
+  private savedVersion = 0;
 
   /**
    * Reads back the copy saved before a restart: the same capped packet /v1/latest serves, so every reading keeps
@@ -221,19 +225,23 @@ export class LatestReadings {
       const { receivedAt, failedAt, lastFailure, omitted, items } = source;
       if (!Array.isArray(items) || !items.every(savedItem) || items.length > MAX_ITEMS) continue;
       if (!finite(receivedAt) && !finite(failedAt)) continue;
+      if (omitted !== undefined && !(Number.isSafeInteger(omitted) && (omitted as number) >= 0)) continue;
+      if ((failedAt !== undefined || lastFailure !== undefined) && !(finite(failedAt) && failureCode(lastFailure))) continue;
       this.readings.set(name, {
         items, ...(finite(receivedAt) && { receivedAt }),
-        ...(finite(failedAt) && typeof lastFailure === 'string' && { failedAt, lastFailure }),
-        ...(finite(omitted) && omitted > 0 && { omitted }),
+        ...(finite(failedAt) && failureCode(lastFailure) && { failedAt, lastFailure: lastFailure as string }),
+        ...(typeof omitted === 'number' && omitted > 0 && { omitted }),
       });
     }
   }
 
-  /** Whether anything changed since the last call, for the Worker's throttled saved copy. */
-  takeChanged(): boolean {
-    const changed = this.changed;
-    this.changed = false;
-    return changed;
+  /** The change count to pass to saved() once a copy is stored, or undefined when nothing changed since. */
+  unsaved(): number | undefined {
+    return this.version === this.savedVersion ? undefined : this.version;
+  }
+
+  saved(version: number): void {
+    this.savedVersion = Math.max(this.savedVersion, version);
   }
 
   accept(name: string, receivedAt: number, text: string): void {
@@ -245,7 +253,7 @@ export class LatestReadings {
     const failure = prior?.failedAt !== undefined && prior.failedAt > receivedAt
       ? { failedAt: prior.failedAt, lastFailure: prior.lastFailure } : {};
     this.readings.set(name, { receivedAt, items, ...failure });
-    this.changed = true;
+    this.version++;
   }
 
   fail(name: string, lastFailure: string, failedAt: number): void {
@@ -253,7 +261,7 @@ export class LatestReadings {
     const prior = this.readings.get(name) ?? { items: [] };
     if (failedAt < Math.max(prior.receivedAt ?? 0, prior.failedAt ?? 0)) return;
     this.readings.set(name, { ...prior, failedAt, lastFailure });
-    this.changed = true;
+    this.version++;
   }
 
   body(at: number): string {

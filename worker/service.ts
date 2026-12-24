@@ -203,8 +203,10 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         this.pabt = await ctx.storage.get<SavedPabtBoard>(PABT_KEY);
         // Readings keep their own receivedAt, so the page shows their true age after a restart.
         try {
-          const latest = await ctx.storage.get<string>(LATEST_KEY);
-          if (typeof latest === 'string') this.latest.restore(latest);
+          const latest = await ctx.storage.get<{ savedAt?: unknown; body?: unknown }>(LATEST_KEY);
+          if (typeof latest?.body === 'string') this.latest.restore(latest.body);
+          // The five-minute pause survives restarts, so the copy is written at most 288 times a day.
+          if (typeof latest?.savedAt === 'number' && Number.isFinite(latest.savedAt)) this.latestSavedAt = Math.min(latest.savedAt, clock());
         } catch { /* An unreadable saved copy only means the page fills again as feeds answer. */ }
         if (stored && Number.isFinite(stored.authAt) && Number.isFinite(stored.pollAt)) {
           const failure = stored.failures?.authentication;
@@ -845,9 +847,14 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       }
       // The Data page's readings: one capped copy, written only when something changed, at most every 5 minutes.
       const latestAt = clock();
-      if (latestAt - this.latestSavedAt >= LATEST_SAVE_MS && this.latest.takeChanged()) {
+      const unsaved = this.latest.unsaved();
+      if (unsaved !== undefined && latestAt - this.latestSavedAt >= LATEST_SAVE_MS) {
+        // A failed write keeps the change pending and is retried after the same pause.
         this.latestSavedAt = latestAt;
-        try { await this.ctx.storage.put(LATEST_KEY, this.latest.body(latestAt)); } catch { this.saved.rawArchive!.failures++; }
+        try {
+          await this.ctx.storage.put(LATEST_KEY, { savedAt: latestAt, body: this.latest.body(latestAt) });
+          this.latest.saved(unsaved);
+        } catch { /* The page copy is a convenience; collection and its failure counts are unaffected. */ }
       }
       if (this.rawArchive) {
         // One capture at a time: live buses above never wait, only this archive step does, so a receipt

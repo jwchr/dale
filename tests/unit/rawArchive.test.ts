@@ -2097,6 +2097,11 @@ describe('raw collection through the bus Worker', () => {
     h.restart();
     expect(source(await packet())).toEqual({ name: 'crossingTimes', group: 'crossings', agency: 'Port Authority', receivedAt: NOW,
       items: [{ crossingDisplayName: 'Sample Tunnel', routeTravelTime: 12 }] });
+    // The five-minute pause survives the restart, so a failure 2 minutes after the save is not written yet (Codex on #530).
+    h.time(NOW + 2 * 60_000);
+    await h.poll();
+    h.restart();
+    expect(source(await packet())).not.toHaveProperty('failedAt');
     h.time(NOW + 6 * 60_000);
     await h.poll();
     h.restart();

@@ -239,7 +239,7 @@ describe('Newest readings in memory', () => {
     const restored = new LatestReadings();
     restored.restore(latest.body(now));
     expect(packet(restored)).toEqual(packet(latest));
-    expect(restored.takeChanged()).toBe(false);
+    expect(restored.unsaved()).toBeUndefined();
 
     const saved = JSON.parse(latest.body(now)) as LatestResponse;
     const tamper = (change: (source: Record<string, unknown>) => void) => {
@@ -255,6 +255,15 @@ describe('Newest readings in memory', () => {
     expect(tamper(source => { delete source.receivedAt; delete source.failedAt; })).toEqual(blank);
     expect(tamper(source => { source.receivedAt = 'yesterday'; delete source.failedAt; })).toEqual(blank);
     expect(tamper(source => { source.name = 'unknownFeed'; })).toEqual(blank);
+    expect(tamper(source => { source.omitted = 1.5; })).toEqual(blank);
+    expect(tamper(source => { source.lastFailure = 'Bad <b>code</b>'; })).toEqual(blank);
+    expect(tamper(source => { source.items = [{ 'bad key': 1 }]; })).toEqual(blank);
+    // One bad source leaves the others readable (Codex on #530).
+    const copy = structuredClone(saved);
+    (copy.sources.find(source => source.name === 'crossingTimes') as unknown as Record<string, unknown>).omitted = 1.5;
+    const partial = new LatestReadings();
+    partial.restore(JSON.stringify(copy));
+    expect(packet(partial).sources.find(source => source.name === 'nws-alerts')?.receivedAt).toBe(now - 30_000);
     for (const text of ['{', '[]', JSON.stringify({ v: 2, sources: saved.sources })]) {
       const fresh = new LatestReadings();
       fresh.restore(text);
@@ -262,16 +271,24 @@ describe('Newest readings in memory', () => {
     }
   });
 
-  it('marks a change for the throttled saved copy only when a reading or failure is taken', () => {
+  it('keeps a change pending until a saved copy is stored', () => {
     const latest = new LatestReadings();
-    expect(latest.takeChanged()).toBe(false);
+    expect(latest.unsaved()).toBeUndefined();
     latest.accept('crossingTimes', now, JSON.stringify([{ routeTravelTime: 12 }]));
-    expect(latest.takeChanged()).toBe(true);
-    expect(latest.takeChanged()).toBe(false);
+    const first = latest.unsaved();
+    expect(first).toBeDefined();
+    // A failed write never calls saved(), so the change stays pending.
+    expect(latest.unsaved()).toBe(first);
+    latest.saved(first!);
+    expect(latest.unsaved()).toBeUndefined();
     latest.accept('crossingTimes', now - 60_000, JSON.stringify([{ routeTravelTime: 9 }]));
-    expect(latest.takeChanged()).toBe(false);
+    expect(latest.unsaved()).toBeUndefined();
     latest.fail('crossingTimes', 'http-error', now + 1_000);
-    expect(latest.takeChanged()).toBe(true);
+    const second = latest.unsaved();
+    latest.accept('nws-alerts', now + 2_000, JSON.stringify({ features: [] }));
+    // A change made while a copy was being written stays pending after that write.
+    latest.saved(second!);
+    expect(latest.unsaved()).toBeDefined();
   });
 
   it('keeps a restored omitted count and still stays under the cap when newer feeds grow', () => {
