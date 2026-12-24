@@ -105,7 +105,7 @@ function pathArrivals(value: Row | undefined): LatestItem[] | undefined {
       for (const message of messages) result.push(select({
         consideredStation: station.consideredStation, label: destination.label,
         headSign: message.headSign, arrivalTimeMessage: message.arrivalTimeMessage, lastUpdated: message.lastUpdated,
-      }, ['consideredStation', 'label', 'headSign', 'arrivalTimeMessage', 'lastUpdated']));
+      }, PATH_FIELDS));
     }
   }
   return result;
@@ -128,6 +128,14 @@ function parseRss(text: string): LatestItem[] | undefined {
     return item;
   });
 }
+const PATH_FIELDS = ['consideredStation', 'label', 'headSign', 'arrivalTimeMessage', 'lastUpdated'];
+const OBSERVATION_FIELDS = ['station', 'timestamp', 'textDescription', 'temperature', 'windSpeed', 'visibility'];
+/** The fields each parser can show; a restored copy is held to the same list (Codex round 3). */
+const SHOWN: Record<Parser, readonly string[]> = {
+  rss: [...RSS_FIELDS, 'link'], crossingTimes: CROSSING_FIELDS, alerts: ALERT_FIELDS, incidents: INCIDENT_FIELDS,
+  pathArrivals: PATH_FIELDS, nwsAlerts: WEATHER_ALERT_FIELDS, observation: OBSERVATION_FIELDS,
+  forecastHourly: [...FORECAST_FIELDS, 'probabilityOfPrecipitation'],
+};
 function parseJson(source: SourceDefinition, data: unknown): LatestItem[] | undefined {
   const body = object(data);
   switch (source.parser) {
@@ -148,7 +156,7 @@ function parseJson(source: SourceDefinition, data: unknown): LatestItem[] | unde
         station: source.station, timestamp: row.timestamp, textDescription: row.textDescription,
         temperature: measure(row.temperature, 'degC'), windSpeed: measure(row.windSpeed, 'km_h-1'),
         visibility: measure(row.visibility, 'm'),
-      }, ['station', 'timestamp', 'textDescription', 'temperature', 'windSpeed', 'visibility'])];
+      }, OBSERVATION_FIELDS)];
     }
     case 'forecastHourly': return rows(object(body?.properties)?.periods)?.slice(0, 12).map(row => ({
       ...select(row, FORECAST_FIELDS),
@@ -208,8 +216,6 @@ export class LatestReadings {
   /** Counts changes, so a failed save keeps them pending (see unsaved). */
   private version = 0;
   private savedVersion = 0;
-  /** The change that gave a source its first reading: saved without waiting, so a restart cannot lose it (Codex round 2). */
-  private firstVersion = 0;
 
   /**
    * Reads back the copy saved before a restart: the same capped packet /v1/latest serves, so every reading keeps
@@ -225,14 +231,19 @@ export class LatestReadings {
     for (const value of sources) {
       const source = object(value);
       const name = source?.name;
-      if (!source || typeof name !== 'string' || !sourcesByName.has(name) || this.readings.has(name)) continue;
+      const definition = typeof name === 'string' ? sourcesByName.get(name) : undefined;
+      if (!source || !definition || this.readings.has(name as string)) continue;
       const { receivedAt, failedAt, lastFailure, omitted, items } = source;
       if (!Array.isArray(items) || !items.every(savedItem) || items.length > MAX_ITEMS) continue;
+      // Only fields this source's parser shows, and only agency links, so a bad copy cannot publish anything else.
+      const shown = new Set(SHOWN[definition.parser].map(field => field.toLowerCase()));
+      if (!items.every(item => Object.entries(item).every(([key, field]) => shown.has(key.toLowerCase())
+        && (key !== 'link' || (typeof field === 'string' && agencyRssLink(field) === field))))) continue;
       if (!finite(receivedAt) && !finite(failedAt)) continue;
       if ((receivedAt !== undefined && !plausible(receivedAt)) || (failedAt !== undefined && !plausible(failedAt))) continue;
       if (omitted !== undefined && !(Number.isSafeInteger(omitted) && (omitted as number) >= 0)) continue;
       if ((failedAt !== undefined || lastFailure !== undefined) && !(finite(failedAt) && failureCode(lastFailure))) continue;
-      this.readings.set(name, {
+      this.readings.set(name as string, {
         items, ...(finite(receivedAt) && { receivedAt }),
         ...(finite(failedAt) && failureCode(lastFailure) && { failedAt, lastFailure: lastFailure as string }),
         ...(typeof omitted === 'number' && omitted > 0 && { omitted }),
@@ -243,11 +254,6 @@ export class LatestReadings {
   /** The change count to pass to saved() once a copy is stored, or undefined when nothing changed since. */
   unsaved(): number | undefined {
     return this.version === this.savedVersion ? undefined : this.version;
-  }
-
-  /** True while a source's first reading is not yet in a saved copy. */
-  urgent(): boolean {
-    return this.firstVersion > this.savedVersion;
   }
 
   saved(version: number): void {
@@ -264,7 +270,6 @@ export class LatestReadings {
       ? { failedAt: prior.failedAt, lastFailure: prior.lastFailure } : {};
     this.readings.set(name, { receivedAt, items, ...failure });
     this.version++;
-    if (prior?.receivedAt === undefined) this.firstVersion = this.version;
   }
 
   fail(name: string, lastFailure: string, failedAt: number): void {

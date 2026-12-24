@@ -291,27 +291,25 @@ describe('Newest readings in memory', () => {
     expect(latest.unsaved()).toBeDefined();
   });
 
-  it('marks only a source\'s first reading as needing a save at once (Codex round 2)', () => {
+  it.each([['a field its parser never shows', { vehicleId: 'synthetic-bus' }], ['a link off the agency sites', { link: 'https://example.invalid/x' }],
+    ['a field from another parser', { routeTravelTime: 12 }]] as const)('skips a saved source with %s (Codex round 3)', (_label, extra) => {
     const latest = new LatestReadings();
-    latest.fail('crossingTimes', 'http-error', now);
-    expect(latest.urgent()).toBe(false);
-    latest.accept('crossingTimes', now + 1_000, JSON.stringify([{ routeTravelTime: 12 }]));
-    expect(latest.urgent()).toBe(true);
-    latest.accept('nws-alerts', now + 2_000, JSON.stringify({ features: [] }));
-    // A save that started before the second first reading leaves it urgent.
-    latest.saved(latest.unsaved()! - 1);
-    expect(latest.urgent()).toBe(true);
-    latest.saved(latest.unsaved()!);
-    expect(latest.urgent()).toBe(false);
-    latest.accept('crossingTimes', now + 3_000, JSON.stringify([{ routeTravelTime: 9 }]));
-    latest.fail('nws-alerts', 'http-error', now + 4_000);
-    expect(latest.unsaved()).toBeDefined();
-    expect(latest.urgent()).toBe(false);
-    // A restored reading is not a first reading.
+    latest.accept('njtBusAdvisories', now, '<rss><channel><item><title>Detour</title><link>https://www.njtransit.com/item</link></item></channel></rss>');
+    latest.accept('nws-alerts', now, JSON.stringify({ features: [] }));
+    const copy = JSON.parse(latest.body(now));
+    const advisories = copy.sources.find((s: { name: string }) => s.name === 'njtBusAdvisories');
+    expect(advisories.items).toEqual([{ title: 'Detour', link: 'https://www.njtransit.com/item' }]);
+    const clean = new LatestReadings();
+    clean.restore(JSON.stringify(copy), now);
+    expect(JSON.parse(clean.body(now)).sources.find((s: { name: string }) => s.name === 'njtBusAdvisories').items).toEqual(advisories.items);
+    Object.assign(advisories.items[0], extra);
     const restored = new LatestReadings();
-    restored.restore(latest.body(now + 5_000), now + 5_000);
-    restored.accept('crossingTimes', now + 6_000, JSON.stringify([{ routeTravelTime: 8 }]));
-    expect(restored.urgent()).toBe(false);
+    restored.restore(JSON.stringify(copy), now);
+    const body = JSON.parse(restored.body(now));
+    expect(body.sources.find((s: { name: string }) => s.name === 'njtBusAdvisories').items).toEqual([]);
+    const [key, value] = Object.entries(extra)[0]!;
+    expect(JSON.stringify(body)).not.toContain(JSON.stringify({ [key]: value }).slice(1, -1));
+    expect(body.sources.find((s: { name: string }) => s.name === 'nws-alerts').receivedAt).toBe(now);
   });
 
   it.each([['a future receivedAt', { receivedAt: now + 61_000 }], ['a future failedAt', { failedAt: now + 61_000, lastFailure: 'http-error' }],

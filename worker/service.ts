@@ -81,8 +81,6 @@ interface Saved { gateBudget?: RequestBudget; busBudget?: RequestBudget; railGtf
 const PABT_KEY = 'pabt-v1';
 /** The Data page's newest readings (/v1/latest), saved so a restart does not blank the page. */
 const LATEST_KEY = 'latest-v1';
-/** At most one saved copy per 5 minutes: about 288 small writes a day, and a restart loses at most 5 minutes of updates. */
-const LATEST_SAVE_MS = 5 * 60_000;
 const GHOST_BOARD_HEALTH_RESET = 'ghost-board-health-reset-v1';
 const ALERTS_TIMEOUT_MS = 8_000;
 const unavailable = (): NormalizedFeed => ({ feed: { state: 'unavailable' }, observations: [], updates: [] });
@@ -192,8 +190,6 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
     /** When this Durable Object instance started, in memory only: /v1/status shows it so restarts can be counted (Dec 5 gate gaps). */
     private readonly bootedAt = clock();
     private readonly latest = new LatestReadings();
-    /** When the saved copy of the Data page's readings was last written, in memory only. */
-    private latestSavedAt = 0;
     constructor(ctx: State, env: Env) {
       this.ctx = ctx; this.env = env;
       // Live trains (#80) keep their own token and pace; they never trigger a bus refresh.
@@ -205,8 +201,6 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         try {
           const latest = await ctx.storage.get<{ savedAt?: unknown; body?: unknown }>(LATEST_KEY);
           if (typeof latest?.body === 'string') this.latest.restore(latest.body, clock());
-          // The five-minute pause survives restarts, so the copy is written at most 288 times a day.
-          if (typeof latest?.savedAt === 'number' && Number.isFinite(latest.savedAt)) this.latestSavedAt = Math.min(latest.savedAt, clock());
         } catch { /* An unreadable saved copy only means the page fills again as feeds answer. */ }
         if (stored && Number.isFinite(stored.authAt) && Number.isFinite(stored.pollAt)) {
           const failure = stored.failures?.authentication;
@@ -864,17 +858,16 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
           this.updateDataChecks(now, checkedAt, checks, newCoverage, riverAsked);
         } catch { /* Collection is independent. */ }
       }
-      // The Data page's readings: one capped copy, written only when something changed, at most every 5 minutes,
-      // or at once for a source's first reading. Written after the raw archive step, so it can never hold up raw history.
-      const latestAt = clock();
+      // The Data page's readings: one capped copy, overwritten in the same flush as this run's state save below, only
+      // when a reading changed (Codex round 3: no pause to get out of step with the rotating feeds). Written after the
+      // raw archive step and not awaited, so it never holds up raw history; a failed write is retried next run.
       const unsaved = this.latest.unsaved();
-      if (unsaved !== undefined && (this.latest.urgent() || latestAt - this.latestSavedAt >= LATEST_SAVE_MS)) {
-        // A failed write keeps the change pending and is retried after the same pause.
-        this.latestSavedAt = latestAt;
+      if (unsaved !== undefined) {
+        const latestAt = clock();
         try {
-          await this.ctx.storage.put(LATEST_KEY, { savedAt: latestAt, body: this.latest.body(latestAt) });
-          this.latest.saved(unsaved);
-        } catch { /* The page copy is a convenience; collection and its failure counts are unaffected. */ }
+          void this.ctx.storage.put(LATEST_KEY, { savedAt: latestAt, body: this.latest.body(latestAt) })
+            .then(() => this.latest.saved(unsaved), () => { /* The page copy is a convenience; collection is unaffected. */ });
+        } catch { /* Same: a synchronous failure only leaves the change pending. */ }
       }
       if (this.ghostBoard && ghostTerminals && busDvState && busDv) {
         this.ghostBoard.sampleTerminals(ghostTerminals, busDvState.locations ?? [], busDv.boardSamples,
