@@ -950,15 +950,17 @@ describe('CodeRabbit round three on #428', () => {
 
   it('CR7 omission metadata fits even when the bare batch has ten bytes left', () => {
     const normalize = createNormalizer(fixture());
+    // With prediction saving on, every batch keeps room for the prediction marker, so its evidence cap is that much lower.
+    const cap = MAX_BATCH_BYTES - Buffer.byteLength(',"omissionReason":"predictions-payload-limit"');
     const batchBytes = (count: number) => Buffer.byteLength(recordCappedBatch(normalize(vehiclePacket(count), 'vehicles', AT)));
     const small = batchBytes(3000);
     const perRow = batchBytes(3001) - small;
-    let count = 3000 + Math.floor((MAX_BATCH_BYTES - 10 - small) / perRow);
-    while (batchBytes(count) > MAX_BATCH_BYTES - 10) count--;
-    const padding = MAX_BATCH_BYTES - 10 - batchBytes(count);
+    let count = 3000 + Math.floor((cap - 10 - small) / perRow);
+    while (batchBytes(count) > cap - 10) count--;
+    const padding = cap - 10 - batchBytes(count);
     const packet = vehiclePacket(count, 'p'.repeat(padding)), feed = normalize(packet, 'vehicles', AT, true);
     const bare = normalize(packet, 'vehicles', AT);
-    expect(Buffer.byteLength(recordCappedBatch(bare))).toBe(MAX_BATCH_BYTES - 10);
+    expect(Buffer.byteLength(recordCappedBatch(bare))).toBe(cap - 10);
     expect(feed.presence?.[1]).toHaveProperty('lat');
     const stored = recordCappedBatch(feed);
     const archived = JSON.parse(stored);

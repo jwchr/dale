@@ -20,8 +20,8 @@ const MAX_JOURNAL_BYTES = 400_000_000, MAX_DATABASE_BYTES = 2_000_000_000;
 // Predictions are optional and the raw originals keep them, so they must never cause a refused save:
 // above 80% of the journal limit, or while the archive is 15 minutes or more behind, a batch has none.
 const PREDICTION_JOURNAL_FRACTION = 0.8, PREDICTION_ARCHIVE_LAG_MS = 15 * 60_000;
-// The bytes a batch's prediction omission marker adds to its JSON.
-const PREDICTION_MARKER = ',"omissionReason":"predictions-payload-limit"';
+// The bytes a batch's prediction omission marker adds to its JSON: `,"omissionReason":"predictions-payload-limit"`.
+const PREDICTION_MARKER_BYTES = JSON.stringify({ omissionReason: 'predictions-payload-limit' }).length - 1;
 // Plan #523 rollout: the first deploy ships the reader with the rows writer off; a second deploy turns it on.
 export const PREDICTION_ROWS_WRITER = false;
 // Conservative per-attempt reservation covers journal insert/metadata,
@@ -382,7 +382,11 @@ export class HistoryJournal {
         return { body, trimmed, reason };
       };
       // Predictions are optional, so the evidence is sized first without them (plan #523: they never cost it).
-      let { body, trimmed, reason } = fit(0);
+      // With prediction saving on, every batch, with or without predictions, keeps room for the omission marker
+      // under both caps, so no batch's evidence depends on its predictions (Codex rounds 4, 6 and 7).
+      const reserve = this.keepPredictions ? PREDICTION_MARKER_BYTES : 0;
+      let { body, trimmed, reason } = fit(reserve);
+      const evidenceBytes = size(body);
       if (hasPredictions && reason === undefined) {
         const keptConflicts = payload.ghostConflicts;
         let full: string | undefined;
@@ -397,28 +401,13 @@ export class HistoryJournal {
           payload.tripChanges = withoutPredictions();
           payload.ghostConflicts = keptConflicts;
         }
+        // The reserved room always holds the marker.
         body = full ?? encode('predictions-payload-limit');
-        if (full === undefined && (overLimit(body) || state.bytes + size(body) > MAX_JOURNAL_BYTES)) {
-          // Rare: the evidence fits but the marker does not. Size the evidence again with room for whichever
-          // costs less, the marker or the predictions themselves (a few rows can cost less: Codex round 4).
-          payload.tripChanges = tripChanges;
-          const rows = savePredictions && !trimmed ? size(encode()) - size(body) + PREDICTION_MARKER.length : Infinity;
-          const keepRows = rows < PREDICTION_MARKER.length;
-          ({ body, trimmed, reason } = fit(keepRows ? rows : PREDICTION_MARKER.length));
-          if (reason === undefined) {
-            if (keepRows) payload.tripChanges = tripChanges;
-            body = encode(keepRows ? undefined : 'predictions-payload-limit');
-            // A guard only: the rows cost exactly what was measured, so this is not expected to run.
-            if (overLimit(body)) {
-              ({ body, reason } = fit(PREDICTION_MARKER.length));
-              if (reason === undefined) body = encode('predictions-payload-limit');
-            }
-          }
-        }
       }
       if (reason) state.reason = reason;
       const bytes = encoder.encode(body).byteLength;
-      if (this.databaseFull() || state.bytes + bytes > MAX_JOURNAL_BYTES) state.reason = 'storage-limit';
+      // A poll is kept or refused on its evidence alone, the same with or without predictions.
+      if (this.databaseFull() || state.bytes + evidenceBytes + reserve > MAX_JOURNAL_BYTES || state.bytes + bytes > MAX_JOURNAL_BYTES) state.reason = 'storage-limit';
       else {
         // Empty/error polls retain quality evidence too, so a recovered feed does
         // not erase prior missing-date, stale-feed or rejected-report intervals.

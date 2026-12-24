@@ -354,22 +354,29 @@ it('drops optional counts, then ghost conflicts, if that leaves room for predict
   const poll = feed();
   const point = { ...poll.observations[0]!, vehicleId: 'synthetic-conflict' };
   poll.observations.push(point, { ...point, lat: 0 });
+  const predictions = Array.from({ length: 40 }, (_, i) => ({ ...prediction, at: NOW + 60_000 + i * 1000 }));
   const record = () => {
     const { db, journal } = harness(true);
     journal.setEnabled(true, NOW);
-    journal.complete(journal.beginAttempt(NOW)!, poll, NOW, updatesFeed([{ ...update, predictions: [prediction] }]));
+    journal.complete(journal.beginAttempt(NOW)!, poll, NOW, updatesFeed([{ ...update, predictions }]));
     return String(db.prepare('SELECT body FROM dale_history_batches').get()!.body);
   };
-  const { ghostConflicts, ...withoutConflicts } = JSON.parse(record());
+  const roomy = JSON.parse(record());
+  const { ghostConflicts, ...withoutConflicts } = roomy;
   expect(ghostConflicts).toEqual([[point.vehicleId, point.observedAt]]);
   delete withoutConflicts.quality.diagnostics; delete withoutConflicts.quality.duplicates; delete withoutConflicts.quality.rejected;
+  // The rows outweigh the reserved marker room plus the counts and conflicts, so the evidence alone fits with all of them.
+  const rows = Buffer.byteLength(JSON.stringify(roomy)) - Buffer.byteLength(JSON.stringify({ ...roomy, tripChanges: [update] }));
+  const extras = Buffer.byteLength(JSON.stringify(roomy)) - Buffer.byteLength(JSON.stringify(withoutConflicts));
+  expect(rows).toBeGreaterThan(extras + Buffer.byteLength(',"omissionReason":"predictions-payload-limit"'));
   poll.presence![0]!.tripId += 'p'.repeat(MAX_BATCH_BYTES - Buffer.byteLength(JSON.stringify(withoutConflicts)));
   const text = record(), body = JSON.parse(text);
   expect(Buffer.byteLength(text)).toBe(MAX_BATCH_BYTES);
   expect(body).not.toHaveProperty('ghostConflicts');
   expect(body.quality).not.toHaveProperty('diagnostics');
   expect(body).not.toHaveProperty('omissionReason');
-  expect(body.tripChanges).toEqual([{ ...update, predictionRows: [[2, 60, 0]] }]);
+  expect(body.tripChanges).toEqual(roomy.tripChanges);
+  expect(body.records).toHaveLength(roomy.records.length);
 });
 
 it.each(['predictions', 'unmatched coordinates', 'GPS records'] as const)('makes room through %s in order', fallback => {
@@ -491,32 +498,40 @@ it.each(['predictions fit once counts go', 'only the marker overflows'] as const
   }
 });
 
-it('keeps a prediction row that costs fewer bytes than the omission marker, and the GPS record with it (Codex round 4)', () => {
+it.each([1, 200])('with prediction saving on, keeps the same evidence with or without %i predictions near both caps (Codex rounds 4, 6 and 7)', count => {
+  const predictions = Array.from({ length: count }, (_, i) => ({ ...prediction, at: NOW + 60_000 + i * 1000 }));
   const unmatched = { vehicleId: 'synthetic-unmatched', tripId: 'synthetic', observedAt: NOW, qualification: 'unmatched' as const, lat: 12.3456789, lon: -12.3456789 };
-  const record = (pad: number) => {
+  const record = (withPredictions: boolean, pad: number, journalBytes?: number) => {
     const { db, journal } = harness(true), poll = feed();
     poll.presence!.push({ ...unmatched });
     poll.presence![0]!.tripId += 'p'.repeat(pad);
     journal.setEnabled(true, NOW);
-    journal.complete(journal.beginAttempt(NOW)!, poll, NOW, updatesFeed([{ ...update, predictions: [prediction] }]));
-    return String(db.prepare('SELECT body FROM dale_history_batches').get()!.body);
+    if (journalBytes !== undefined) db.prepare("UPDATE dale_history_meta SET body=json_set(body, '$.bytes', ?)").run(journalBytes);
+    journal.complete(journal.beginAttempt(NOW)!, poll, NOW, updatesFeed([{ ...update, predictions: withPredictions ? predictions : [] }]));
+    const row = db.prepare('SELECT body FROM dale_history_batches').get();
+    return { text: row ? String(row.body) : undefined, reason: journal.status(NOW).reason };
   };
-  const compact = JSON.parse(record(0));
+  const same = (pad: number, journalBytes?: number) => {
+    const plain = record(false, pad, journalBytes), rich = record(true, pad, journalBytes);
+    expect(rich.reason).toBe(plain.reason);
+    expect(rich.text === undefined).toBe(plain.text === undefined);
+    if (!plain.text || !rich.text) return;
+    const a = JSON.parse(plain.text), b = JSON.parse(rich.text);
+    expect(Buffer.byteLength(rich.text)).toBeLessThanOrEqual(MAX_BATCH_BYTES);
+    expect(b.records).toEqual(a.records);
+    expect(b.census).toEqual(a.census);
+    expect([b.quality.ghostFixesOmitted, b.quality.censusAvailable]).toEqual([a.quality.ghostFixesOmitted, a.quality.censusAvailable]);
+    // Left-out predictions are always marked, unless the whole batch already is.
+    if (a.omissionReason === 'payload-limit') expect(b.omissionReason).toBe('payload-limit');
+    else expect(b.omissionReason === 'predictions-payload-limit' || b.tripChanges.some((c: { predictionRows?: unknown }) => c.predictionRows)).toBe(true);
+  };
+  const base = Buffer.byteLength(record(false, 0).text!);
+  // Batch cap: from 120 bytes under to 10 over, byte by byte across the reserved room.
+  for (let d = -120; d <= 10; d += count === 1 ? 1 : 5) same(MAX_BATCH_BYTES - base + d);
+  // Journal end: Codex round 7's case, the evidence exactly filling what is left, and the bytes around it.
+  const compact = JSON.parse(record(false, 0).text!);
   delete compact.quality.diagnostics; delete compact.quality.duplicates; delete compact.quality.rejected;
-  const bare = Buffer.byteLength(JSON.stringify({ ...compact, tripChanges: [update] }));
-  const rows = Buffer.byteLength(JSON.stringify(compact)) - bare;
-  const marker = Buffer.byteLength(',"omissionReason":"predictions-payload-limit"'), coordinates = Buffer.byteLength(',"lat":12.3456789,"lon":-12.3456789');
-  // The case Codex built: the batch fits exactly without its row, trimming coordinates covers the row but not the marker.
-  expect(rows).toBeLessThan(coordinates);
-  expect(coordinates).toBeLessThan(marker);
-  const text = record(MAX_BATCH_BYTES - bare), body = JSON.parse(text);
-  expect(Buffer.byteLength(text)).toBeLessThanOrEqual(MAX_BATCH_BYTES);
-  expect(body).not.toHaveProperty('omissionReason');
-  expect(body.tripChanges).toEqual(compact.tripChanges);
-  expect(body.records).toHaveLength(1);
-  // The trimmed census says so, in full or (at the cap) through the compact census flag.
-  expect(body.quality.ghostFixesOmitted === true || body.quality.censusAvailable === CENSUS_WITH_GHOST_OMISSION).toBe(true);
-  expect(body.census.at(-1)).not.toHaveProperty('lat');
+  for (const size of [base, Buffer.byteLength(JSON.stringify(compact))]) for (let d = -60; d <= 10; d += 5) same(0, 400_000_000 - size + d);
 });
 
 it('leaves a cheap prediction row out before giving up the census and trip changes (Codex round 5)', () => {
@@ -545,7 +560,7 @@ it('leaves a cheap prediction row out before giving up the census and trip chang
   expect(body.quality.censusAvailable).not.toBe(false);
 });
 
-it('sizes the evidence again when only the prediction marker overflows, dropping counts before GPS (Codex round 6)', () => {
+it('drops counts before GPS to make room for the prediction marker (Codex round 6)', () => {
   const predictions = Array.from({ length: 200 }, (_, i) => ({ ...prediction, at: NOW + 60_000 + i * 1000 }));
   const record = (pad: number) => {
     const { db, journal } = harness(true), poll = feed();
@@ -600,10 +615,12 @@ it.each(['rows', 'objects'] as const)('never lets trips without predictions cost
     return String(h.db.prepare('SELECT body FROM dale_history_batches').get()!.body);
   };
   const pad = MAX_BATCH_BYTES - Buffer.byteLength(record(false, 0));
-  const without = record(false, pad);
+  const without = record(false, pad), saved = JSON.parse(record(true, pad));
   expect(Buffer.byteLength(without)).toBe(MAX_BATCH_BYTES);
   expect(JSON.parse(without).records).toHaveLength(1);
-  expect(record(true, pad)).toBe(without);
+  // Prediction saving keeps room for its marker in every batch, so only the optional counts give way here.
+  const { diagnostics: _d, duplicates: _u, rejected: _r, ...required } = JSON.parse(without).quality;
+  expect(saved).toEqual({ ...JSON.parse(without), quality: required });
 });
 
 it('keeps the ghost conflict list when dropping optional counts makes room (Codex round 2)', () => {
