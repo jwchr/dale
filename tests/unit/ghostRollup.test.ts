@@ -829,8 +829,9 @@ describe('CodeRabbit round three on #428', () => {
     expect(encode(archived).byteLength).toBeLessThanOrEqual(MAX_BATCH_BYTES);
     expect(archived.census).toEqual(bare.presence);
     expect(archived.records).toEqual([expect.objectContaining({ observation: feed.observations[0] })]);
-    expect(archived.tripChanges[0].predictions).toEqual([prediction]);
-    expect(archived).not.toHaveProperty('omissionReason');
+    expect(archived.tripChanges[0]).not.toHaveProperty('predictionRows');
+    expect(archived.tripChanges[0]).not.toHaveProperty('predictions');
+    expect(archived.omissionReason).toBe('predictions-payload-limit');
     expect(archived.quality).toMatchObject({ censusAvailable: true, ghostFixesOmitted: true });
     const work = newWork(), publicOnly = newWork(), window = dayWindow(date), context = matchContext(ds);
     const record = vi.fn();
@@ -916,7 +917,7 @@ describe('CodeRabbit round three on #428', () => {
 
   function recordCappedBatch(feed: NormalizedFeed, updates?: NormalizedFeed) {
     const ds = fixture(), { db, storage } = sqlite();
-    const journal = new HistoryJournal(storage, ds, ds.meta.feedVersion, true);
+    const journal = new HistoryJournal(storage, ds, ds.meta.feedVersion, true, true);
     journal.setEnabled(true, AT);
     journal.complete(journal.beginAttempt(AT)!, feed, AT, updates);
     return String(db.prepare('SELECT body FROM dale_history_batches').get()?.body);
@@ -930,7 +931,7 @@ describe('CodeRabbit round three on #428', () => {
     const changes = { feed: feed.feed, observations: [], updates: [cancel] };
     const censusOnly = { ...bare, observations: [] };
     const small = JSON.parse(recordCappedBatch(censusOnly, changes));
-    const { predictions: _predictions, ...event } = small.tripChanges[0];
+    const { predictionRows: _predictionRows, ...event } = small.tripChanges[0];
     const eventBytes = encode(event).byteLength + 1;
     const n = Math.floor((MAX_BATCH_BYTES - slack - encode({ ...small, tripChanges: [] }).byteLength) / eventBytes);
     const expectedChanges = Array.from({ length: n }, () => event);
@@ -949,15 +950,17 @@ describe('CodeRabbit round three on #428', () => {
 
   it('CR7 omission metadata fits even when the bare batch has ten bytes left', () => {
     const normalize = createNormalizer(fixture());
+    // With prediction saving on, every batch keeps room for the prediction marker, so its evidence cap is that much lower.
+    const cap = MAX_BATCH_BYTES - Buffer.byteLength(',"omissionReason":"predictions-payload-limit"');
     const batchBytes = (count: number) => Buffer.byteLength(recordCappedBatch(normalize(vehiclePacket(count), 'vehicles', AT)));
     const small = batchBytes(3000);
     const perRow = batchBytes(3001) - small;
-    let count = 3000 + Math.floor((MAX_BATCH_BYTES - 10 - small) / perRow);
-    while (batchBytes(count) > MAX_BATCH_BYTES - 10) count--;
-    const padding = MAX_BATCH_BYTES - 10 - batchBytes(count);
+    let count = 3000 + Math.floor((cap - 10 - small) / perRow);
+    while (batchBytes(count) > cap - 10) count--;
+    const padding = cap - 10 - batchBytes(count);
     const packet = vehiclePacket(count, 'p'.repeat(padding)), feed = normalize(packet, 'vehicles', AT, true);
     const bare = normalize(packet, 'vehicles', AT);
-    expect(Buffer.byteLength(recordCappedBatch(bare))).toBe(MAX_BATCH_BYTES - 10);
+    expect(Buffer.byteLength(recordCappedBatch(bare))).toBe(cap - 10);
     expect(feed.presence?.[1]).toHaveProperty('lat');
     const stored = recordCappedBatch(feed);
     const archived = JSON.parse(stored);
@@ -2795,7 +2798,7 @@ describe('Ghost rollup round sixteen', () => {
     const prediction = { stopIndex: 1, at: at + MINUTE, observedAt: at, kind: 'arrival' as const };
     const updates: NormalizedFeed = { feed: { state: 'ok', timestamp: at }, observations: [], updates: [{
       tripInstanceId: instance, observedAt: at, cancelled: false, skippedStops: [],
-      predictions: Array.from({ length: Math.ceil(MAX_BATCH_BYTES / 50) }, () => prediction),
+      predictions: Array.from({ length: Math.ceil(MAX_BATCH_BYTES / 8) }, () => prediction),
     }] };
     const poll: NormalizedFeed = {
       feed: { state: 'ok', timestamp: at }, updates: [], presence: [],

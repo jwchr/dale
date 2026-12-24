@@ -116,6 +116,23 @@ it('discards both prediction kinds for stopped calls and GPS passes while keepin
   });
 });
 
+it('skips malformed rows and skipped stops and gives rows priority over old objects', () => {
+  const domain = createEarlierDomain(ds), state = fresh();
+  const legacy = prediction();
+  const skippedStops = [1];
+  const skipped = { ...legacy.predictions[0]!, stopIndex: 1 };
+  const oldState = fresh();
+  domain.fold(oldState, { tripChanges: [{ ...legacy, skippedStops, predictions: [...legacy.predictions, skipped] }] }, now);
+  expect(oldState.trips[legacy.tripInstanceId]?.predictions).toEqual({ '2:arrival': legacy.predictions[0] });
+  domain.fold(state, { tripChanges: [{ ...legacy, skippedStops, predictions: [{ ...skipped, stopIndex: 0 }],
+    predictionRows: [[0, 60], [0, 60, 0, 0], [0, 1.5, 0], [0, 60, 2], '0,60,0', [0, '60', 0],
+      [0, Number.MAX_SAFE_INTEGER + 1, 0], [0, Number.MAX_SAFE_INTEGER, 0], [2, 2160, 0], [1, 2160, 0]] }] }, now);
+  expect(state.trips).toEqual(oldState.trips);
+  const malformed = fresh();
+  domain.fold(malformed, { tripChanges: [{ ...legacy, predictionRows: 'bad container' }] }, now);
+  expect(malformed.trips[legacy.tripInstanceId]?.predictions).toEqual({});
+});
+
 it('never converts a missing stop call, future report, first sighting at the boarding stop, or wrong stop into departure', () => {
   const d = createEarlierDomain(ds), state = fresh();
   d.fold(state, { records: [sample(0, '07:03'), sample(1, '09:00'), { observation: { tripInstanceId: 'T1@20261104', observedAt: at('07:30') } },
@@ -194,14 +211,14 @@ it.each([
 });
 
 it('retains normalized predictions only when opted in; original journal transaction is unchanged', () => {
-  const h = harness(), journal = new HistoryJournal(h.storage, ds, 'ctx', true);
+  const h = harness(), journal = new HistoryJournal(h.storage, ds, 'ctx', true, true);
   journal.setEnabled(true, NOW);
   const attempt = journal.beginAttempt(NOW)!;
   const feed: NormalizedFeed = { feed: { state: 'ok', timestamp: NOW }, observations: [], updates: [] };
   journal.complete(attempt, feed, NOW, { ...feed, updates: [{ ...prediction(), observedAt: NOW, predictions: prediction().predictions.map(p => ({ ...p, observedAt: NOW })), cancelled: false, skippedStops: [] }] });
   const body = JSON.parse(String(h.db.prepare('SELECT body FROM dale_history_batches').get()!.body));
-  expect(body.tripChanges[0].predictions).toHaveLength(1);
-  expect(body.tripChanges[0].predictions[0]).toMatchObject({ kind: 'arrival', observedAt: NOW });
+  expect(body.tripChanges[0].predictionRows).toEqual([[2, (at('07:46') - NOW) / 1000, 0]]);
+  expect(body.tripChanges[0]).not.toHaveProperty('predictions');
 });
 
 it('starts a new schedule at its own first batch, without claiming coverage from the old schedule', () => {

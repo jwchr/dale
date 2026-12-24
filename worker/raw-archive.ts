@@ -803,6 +803,7 @@ export class RawArchive {
     prepared = admittedCandidates;
     if (recovery === 'budget') {
       // New originals are lost when recovery stops on the budget, so they count as missing like any other refusal.
+      // A budget stop can lose this health count on restart before the next checkpoint. Saved data is unaffected.
       this.state.missing += prepared.length;
       this.dropBoards(prepared);
       if (overflowChanged && this.credit(0, 0, 0, now)) await this.checkpoint();
@@ -849,6 +850,7 @@ export class RawArchive {
     const bytes = prepared.reduce((sum, p) => sum + p.original.gzip.byteLength + 4096, 0);
     const admitted = prepared.length > 0 && this.credit(bytes, 2 * prepared.length, 2 * prepared.length, now, stillOpen.size * 4096);
     if (!admitted && prepared.length) {
+      // A budget stop can lose this health count on restart before the next checkpoint. Saved data is unaffected.
       this.state.missing += prepared.length;
       this.dropBoards(prepared);
     }

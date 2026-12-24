@@ -568,7 +568,7 @@ export class TransitTrouble {
         this.retryAt = retryAt;
       }
       let body = JSON.stringify(work);
-      if (work.ghost && !fits(body)) { job.ghostSkip = 'storage-limit'; dropGhost(); body = JSON.stringify(work); }
+      if (work.ghost && (job.ghostSkip || !fits(body))) { job.ghostSkip ??= 'storage-limit'; dropGhost(); body = JSON.stringify(work); }
       if (!fits(body)) { this.pause('storage-limit', now); return; }
       if (!this.reserve(state, now, 3 + Math.max(state.workRows, Math.ceil(body.length / PART)))) return;
       const reset = job;
