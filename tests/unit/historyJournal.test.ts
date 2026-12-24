@@ -343,7 +343,8 @@ it('uses whole-second rows per trip and preserves all objects for a trip with an
     { ...update, predictions: [negative] }, ...legacy, { ...empty, predictions: [] },
   ]));
   const body = JSON.parse(String(db.prepare('SELECT body FROM dale_history_batches').get()!.body));
-  expect(body.tripChanges).toEqual([{ ...update, predictionRows: [[2, -30, 1]] }, ...legacy, { ...empty, predictionRows: [] }]);
+  // A trip with no predictions carries no empty list (Codex round 2: empty lists must never cost GPS records).
+  expect(body.tripChanges).toEqual([{ ...update, predictionRows: [[2, -30, 1]] }, ...legacy, empty]);
   const state: EarlierState = { v: 1, context: 'ctx', checkpoint: 0, coverageStart: 0, through: NOW, gap: false, trips: {} };
   createEarlierDomain(ds).fold(state, body, NOW);
   expect(state.trips[update.tripInstanceId]?.predictions).toEqual({ '2:departure': negative });
@@ -388,6 +389,8 @@ it.each(['predictions', 'unmatched coordinates', 'GPS records'] as const)('makes
   const expectedChanges = updates.updates.map(({ predictions: _predictions, ...change }) => change);
   const expected = { ...JSON.parse(record(false, updates)), omissionReason: 'predictions-payload-limit' };
   if (fallback !== 'predictions') {
+    // Optional per-batch counts go before any GPS evidence (Codex round 2).
+    delete expected.quality.diagnostics; delete expected.quality.duplicates; delete expected.quality.rejected;
     expected.quality.ghostFixesOmitted = true;
     if (fallback === 'GPS records') {
       expected.omissionReason = 'payload-limit';
@@ -450,14 +453,16 @@ it.each(['no trip updates', 'trip updates without predictions'] as const)('never
   journal.complete(journal.beginAttempt(NOW)!, feed(), NOW, kind === 'no trip updates' ? undefined : updatesFeed([{ ...update, predictions: [] }]));
   const body = JSON.parse(String(db.prepare('SELECT body FROM dale_history_batches WHERE attempt=?').get(NOW)!.body));
   expect(body).not.toHaveProperty('omissionReason');
-  expect(body.tripChanges).toEqual(kind === 'no trip updates' ? [] : [{ ...update, predictionRows: [] }]);
+  expect(body.tripChanges).toEqual(kind === 'no trip updates' ? [] : [update]);
 });
 
 it('sheds optional quality counts, never GPS records, when only the omission marker overflows', () => {
   const marker = Buffer.byteLength(',"omissionReason":"predictions-payload-limit"');
   const predictions = Array.from({ length: 4 }, (_, i) => ({ ...prediction, at: NOW + 60_000 + i * 1000 }));
+  const unmatched = { vehicleId: 'synthetic-unmatched', tripId: 'synthetic', observedAt: NOW, qualification: 'unmatched' as const, lat: 12.3456789, lon: -12.3456789 };
   const record = (keep: boolean, pad: number) => {
     const { db, journal } = harness(keep), poll = feed();
+    poll.presence!.push({ ...unmatched });
     poll.presence![0]!.tripId += 'p'.repeat(pad);
     journal.setEnabled(true, NOW);
     journal.complete(journal.beginAttempt(NOW)!, poll, NOW, updatesFeed([{ ...update, predictions }]));
@@ -472,6 +477,48 @@ it('sheds optional quality counts, never GPS records, when only the omission mar
   expect(body.records).toHaveLength(1);
   expect(body.tripChanges).toEqual([update]);
   expect(body.quality).not.toHaveProperty('diagnostics');
+  // Optional counts go before unmatched coordinates too (Codex round 2).
+  expect(body.quality).not.toHaveProperty('ghostFixesOmitted');
+  expect(body.census.at(-1)).toEqual(unmatched);
+});
+
+it.each(['rows', 'objects'] as const)('never lets trips without predictions cost GPS records with the %s writer', mode => {
+  const cancels = updatesFeed(Array.from({ length: 12 }, (_, i) => ({ ...update, tripInstanceId: `synthetic-cancel-${i}@20261104`, cancelled: true, predictions: [] })));
+  const record = (keep: boolean, pad: number) => {
+    const h = harness(), journal = keep ? new HistoryJournal(h.storage, ds, ds.meta.feedVersion, true, mode === 'rows') : h.journal, poll = feed();
+    poll.presence![0]!.tripId += 'p'.repeat(pad);
+    journal.setEnabled(true, NOW);
+    journal.complete(journal.beginAttempt(NOW)!, poll, NOW, cancels);
+    return String(h.db.prepare('SELECT body FROM dale_history_batches').get()!.body);
+  };
+  const pad = MAX_BATCH_BYTES - Buffer.byteLength(record(false, 0));
+  const without = record(false, pad);
+  expect(Buffer.byteLength(without)).toBe(MAX_BATCH_BYTES);
+  expect(JSON.parse(without).records).toHaveLength(1);
+  expect(record(true, pad)).toBe(without);
+});
+
+it('tries the ghost conflict list again once optional counts make room (Codex round 2)', () => {
+  const record = (pad: number) => {
+    const { db, journal } = harness(), poll = feed();
+    const point = { ...poll.observations[0]!, vehicleId: 'synthetic-conflict' };
+    poll.observations.push(point, { ...point, lat: 0 });
+    poll.diagnostics = { entities: 123_456_789, knownTrips: 123_456_789, corridorRoutes: 123_456_789, missingServiceDates: 123_456_789, missingObservationTimes: 123_456_789 };
+    poll.presence![0]!.tripId += 'p'.repeat(pad);
+    journal.setEnabled(true, NOW);
+    journal.complete(journal.beginAttempt(NOW)!, poll, NOW);
+    return String(db.prepare('SELECT body FROM dale_history_batches').get()!.body);
+  };
+  const roomy = JSON.parse(record(0)), compact = structuredClone(roomy);
+  expect(roomy.ghostConflicts).toHaveLength(1);
+  delete compact.quality.diagnostics; delete compact.quality.duplicates; delete compact.quality.rejected;
+  const freed = Buffer.byteLength(JSON.stringify(roomy)) - Buffer.byteLength(JSON.stringify(compact));
+  expect(freed).toBeGreaterThan(Buffer.byteLength(JSON.stringify({ ghostConflicts: roomy.ghostConflicts })));
+  const pad = MAX_BATCH_BYTES - Buffer.byteLength(JSON.stringify(compact));
+  compact.census[0].tripId += 'p'.repeat(pad);
+  const text = record(pad);
+  expect(Buffer.byteLength(text)).toBe(MAX_BATCH_BYTES);
+  expect(JSON.parse(text)).toEqual(compact);
 });
 
 it('writes the old prediction objects while the rows writer is off (first deploy of plan #523)', () => {

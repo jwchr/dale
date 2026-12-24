@@ -305,7 +305,7 @@ export class HistoryJournal {
         || (oldestWaiting !== null && receivedAt - oldestWaiting >= PREDICTION_ARCHIVE_LAG_MS));
       const savePredictions = this.keepPredictions && !omitForJournal;
       const tripChanges: HistoryTripChange[] = liveUpdates.map(u => ({ tripInstanceId: u.tripInstanceId, observedAt: u.observedAt, ...(u.sourceAt !== undefined ? { sourceAt: u.sourceAt } : {}),
-            cancelled: u.cancelled, skippedStops: [...u.skippedStops], ...(savePredictions ? this.predictionRows ? encodePredictions(u) : { predictions: copyPredictions(u) } : {}) }));
+            cancelled: u.cancelled, skippedStops: [...u.skippedStops], ...(savePredictions && u.predictions.length > 0 ? this.predictionRows ? encodePredictions(u) : { predictions: copyPredictions(u) } : {}) }));
       const census: VehiclePresence[] = (feed.presence ?? []).map(p => ({ vehicleId: p.vehicleId, tripId: p.tripId, tripInstanceId: p.tripInstanceId, routeId: p.routeId,
         observedAt: p.observedAt, qualification: p.qualification, lat: p.lat, lon: p.lon }));
       state.reason = selected.feedUsable ? 'collecting' : 'feed-gap';
@@ -314,7 +314,9 @@ export class HistoryJournal {
       const encoder = new TextEncoder();
       const overLimit = (body: string) => encoder.encode(body).byteLength > MAX_BATCH_BYTES;
       let omitted = ghostFixesOmitted ?? false;
-      const encode = (omissionReason?: string, batchQuality: Partial<typeof quality> = quality) => {
+      const { diagnostics: _diagnostics, duplicates: _duplicates, rejected: _rejected, ...requiredQuality } = quality;
+      let fullQuality: Partial<typeof quality> = quality;
+      const encode = (omissionReason?: string, batchQuality: Partial<typeof quality> = fullQuality) => {
         const body = JSON.stringify({ ...payload, quality: { ...batchQuality, ghostFixesOmitted: omitted || undefined }, omissionReason });
         return omitted && quality.censusAvailable && overLimit(body)
           ? JSON.stringify({ ...payload, quality: { ...batchQuality, censusAvailable: CENSUS_WITH_GHOST_OMISSION }, omissionReason })
@@ -338,6 +340,17 @@ export class HistoryJournal {
           body = encode(omissionReason);
         }
       }
+      // Optional per-batch counts go before any GPS evidence; the conflict list gets another try in the room they free.
+      if (overLimit(body)) {
+        fullQuality = requiredQuality;
+        body = encode(omissionReason);
+        if (ghostConflicts && !payload.ghostConflicts) {
+          payload.ghostConflicts = ghostConflicts;
+          const withConflicts = encode(omissionReason);
+          if (overLimit(withConflicts)) payload.ghostConflicts = undefined;
+          else body = withConflicts;
+        }
+      }
       if (overLimit(body)) {
         const trimmed = withoutUnmatchedFixes(census);
         if (trimmed) {
@@ -351,12 +364,6 @@ export class HistoryJournal {
             else body = withConflicts;
           }
         }
-      }
-      const { diagnostics: _diagnostics, duplicates: _duplicates, rejected: _rejected, ...requiredQuality } = quality;
-      if (omissionReason && overLimit(body)) {
-        // The omission marker itself can tip a batch over; shed optional counts before any GPS record.
-        const compact = encode(omissionReason, requiredQuality);
-        if (!overLimit(compact)) body = compact;
       }
       if (overLimit(body) || encoder.encode(JSON.stringify(selected.watermarks)).byteLength > 256_000) {
         state.reason = 'payload-limit';
