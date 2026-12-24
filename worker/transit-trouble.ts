@@ -2,7 +2,7 @@ import { archiveUsage, debitArchiveUsage } from './archive-ledger';
 import { DATABASE_HEADROOM_BYTES } from './arrival-confidence';
 import { CLOCK_SKEW_MS } from './normalize';
 import type { Dataset } from '../src/domain/types';
-import { GHOST_AFTER_MS, GHOST_BEFORE_MS, appendGhostRuns, ghostFixRecorder, ghostSchedule, makeGhostRollup, matchGhostBoards, reconcileGhostBoardGps,
+import { GHOST_AFTER_MS, GHOST_BEFORE_MS, appendGhostRuns, ghostRunsCurrent, restartGhostRuns, settleGhostPending, ghostFixRecorder, ghostSchedule, makeGhostRollup, matchGhostBoards, reconcileGhostBoardGps,
   type GhostBoardWindow, type GhostRollup, type GhostRuns, type GhostRunsCheckpoint, type GhostTrips } from './ghost-rollup';
 import type { GhostBoardStore } from './ghost-board-store';
 import { GHOST_ROLLUP_MAX_BYTES, parseGhostRollup, readGhostRollup, rollupKey, type GhostSkippedDay } from './owner-routes';
@@ -908,11 +908,15 @@ export class TransitTrouble {
       // The validated immutable object is authoritative, including after a lost put acknowledgement.
       const checkpoint = ghostRunsCheckpoint(this.storage) ?? { runs: {}, through: undefined };
       if (!checkpoint.through || saved.date > checkpoint.through) {
+        // Runs judged under an older rule, or added by an older Worker, start again under the current rule.
+        // The archived daily rollups keep every day's evidence; only this derived run history restarts.
+        if (!ghostRunsCurrent(checkpoint)) restartGhostRuns(checkpoint, saved.date);
         const names = new Map(Object.values(work?.ghost ?? {}).flatMap(trip => [
           [trip.key[2], trip.stopNames[0]], [trip.key[3], trip.stopNames[1]],
         ] as const));
         appendGhostRuns(checkpoint.runs, saved, names);
-        checkpoint.through = saved.date;
+        settleGhostPending(checkpoint, saved.date);
+        checkpoint.through = checkpoint.ruleThrough = saved.date;
       }
       const runBody = JSON.stringify(checkpoint), runBytes = bytes(runBody);
       const pendingRows = job.rows ?? state.workRows;

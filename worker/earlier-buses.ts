@@ -4,9 +4,24 @@ import type { Dataset } from '../src/domain/types';
 import type { HistoryStorage } from './history-journal';
 import { DATABASE_HEADROOM_BYTES, type SpareWrites } from './arrival-confidence';
 
-// Keep the corridor's private row for yesterday and today under SQLite's 2 MB row limit.
-export const EARLIER_MAX_BYTES = 1_800_000, EARLIER_MAX_TRIPS = 6000, EARLIER_BATCHES = 24;
+// A full corridor weekday with GPS estimates and predictions ahead is about 4.2 MB. Allow room for
+// yesterday's trips before 3 a.m. Eastern, and keep each SQLite row well below its 2 MB limit.
+export const EARLIER_MAX_BYTES = 9_000_000, EARLIER_MAX_TRIPS = 6000, EARLIER_BATCHES = 24;
+const PART_UNITS = 250_000;
 const INTERVAL = 300_000;
+
+function splitBody(body: string): string[] {
+  const parts: string[] = [];
+  for (let from = 0; from < body.length;) {
+    let to = from + PART_UNITS;
+    const next = body.charCodeAt(to);
+    if (next >= 0xDC00 && next <= 0xDFFF) to++;
+    parts.push(body.slice(from, to));
+    from = to;
+  }
+  return parts;
+}
+
 /** Private daily projection of journal evidence. Reads never fetch, fold, write or access R2. */
 export class EarlierBuses {
   private nextAt = 0;
@@ -16,13 +31,20 @@ export class EarlierBuses {
   constructor(private storage: HistoryStorage, private ds: Dataset, private context: string) {
     this.domain = createEarlierDomain(ds);
     storage.sql.exec('CREATE TABLE IF NOT EXISTS dale_earlier_buses (id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL)');
+    storage.sql.exec('CREATE TABLE IF NOT EXISTS dale_earlier_buses_parts (part INTEGER PRIMARY KEY, body TEXT NOT NULL)');
   }
   private read(): EarlierState | undefined {
     if (this.state !== undefined) return this.state ?? undefined;
-    const body = this.storage.sql.exec('SELECT body FROM dale_earlier_buses WHERE id=1').toArray()[0]?.body;
-    if (!body) { this.state = null; return; }
-    const state = JSON.parse(String(body)) as EarlierState;
-    this.state = state.v === 1 && state.context === this.context ? state : null;
+    // The single-row copy stays for a rolled-back Worker, which may save it after the parts. Keep the newer one.
+    const parts = this.storage.sql.exec('SELECT body FROM dale_earlier_buses_parts ORDER BY part').toArray();
+    const legacy = this.storage.sql.exec('SELECT body FROM dale_earlier_buses WHERE id=1').toArray()[0]?.body;
+    const valid = (body: unknown) => {
+      if (!body) return;
+      const state = JSON.parse(String(body)) as EarlierState;
+      return state.v === 1 && state.context === this.context ? state : undefined;
+    };
+    const split = valid(parts.map(row => row.body).join('')), single = valid(legacy);
+    this.state = (split && single ? (single.checkpoint > split.checkpoint ? single : split) : split ?? single) ?? null;
     return this.state ?? undefined;
   }
   answer(query: EarlierQuery, now: number) {
@@ -67,17 +89,35 @@ export class EarlierBuses {
       }
       // Prune once for the whole page, as of its last batch, like the overflow path below (CodeRabbit #424).
       next.trips = this.domain.prune(next.trips, next.through);
+      const encoder = new TextEncoder();
       let body = JSON.stringify(next);
-      if (new TextEncoder().encode(body).byteLength > EARLIER_MAX_BYTES || Object.keys(next.trips).length > EARLIER_MAX_TRIPS) {
+      let bytes = encoder.encode(body).byteLength;
+      if (bytes > EARLIER_MAX_BYTES) {
+        // Predictions are optional. Keep the page's GPS evidence if it fits on its own.
+        for (const trip of Object.values(next.trips)) trip.predictions = {};
+        body = JSON.stringify(next);
+        bytes = encoder.encode(body).byteLength;
+      }
+      if (bytes > EARLIER_MAX_BYTES || Object.keys(next.trips).length > EARLIER_MAX_TRIPS) {
         // Omit this page's derived evidence explicitly, preserving the prior bounded evidence.
         // The checkpoint must pass the page so later polls can still be folded.
         next.trips = this.domain.prune(state?.trips ?? {}, next.through); next.gap = true;
         body = JSON.stringify(next);
+        bytes = encoder.encode(body).byteLength;
       }
       const size = this.storage.sql.databaseSize;
-      if (new TextEncoder().encode(body).byteLength > EARLIER_MAX_BYTES || Object.keys(next.trips).length > EARLIER_MAX_TRIPS
-        || !Number.isSafeInteger(size) || size < 0 || size >= DATABASE_HEADROOM_BYTES || !reserve(2, now)) return;
-      this.storage.transactionSync(() => this.storage.sql.exec('INSERT INTO dale_earlier_buses(id,body) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body', body));
+      if (bytes > EARLIER_MAX_BYTES || Object.keys(next.trips).length > EARLIER_MAX_TRIPS
+        || !Number.isSafeInteger(size) || size < 0 || size >= DATABASE_HEADROOM_BYTES) return;
+      const parts = splitBody(body);
+      const stale = Number(this.storage.sql.exec('SELECT COUNT(*) AS n FROM dale_earlier_buses_parts WHERE part>=?', parts.length).toArray()[0]!.n);
+      // Budget every rewritten part, each deleted row and the counter's own write.
+      if (!reserve(1 + parts.length + stale, now)) return;
+      this.storage.transactionSync(() => {
+        for (const [part, text] of parts.entries()) {
+          this.storage.sql.exec('INSERT INTO dale_earlier_buses_parts(part,body) VALUES(?,?) ON CONFLICT(part) DO UPDATE SET body=excluded.body', part, text);
+        }
+        this.storage.sql.exec('DELETE FROM dale_earlier_buses_parts WHERE part>=?', parts.length);
+      });
       this.state = next;
       // At most one bounded fold per existing 30-second alarm while catching up.
       this.nextAt = now + (rows.length === EARLIER_BATCHES || localYmd(next.through, this.ds.meta.timezone) !== today ? 30_000 : INTERVAL);

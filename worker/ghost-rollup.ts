@@ -244,7 +244,48 @@ export function makeGhostRollup(date: string, schedule: GhostTrips, gpsCoverage:
 }
 
 export type GhostRuns = Record<string, { key: TripKey; scheduledAt: number; stopNames?: [string, string]; runs: [string, boolean][] }>;
-export type GhostRunsCheckpoint = { through: string | undefined; runs: GhostRuns };
+/** The rule that marks a run missed. A checkpoint saved under another rule is judged again from its archived rollups. */
+export const GHOST_MISS_RULE = 2;
+/** ruleSince is the first date judged under the rule; ruleThrough the last. An older Worker that added later days leaves ruleThrough behind. */
+/** pending maps each run key erased by a restart to its newest erased run date, until it can no longer hide a miss. */
+export type GhostRunsCheckpoint = { through: string | undefined; runs: GhostRuns; rule?: number; ruleSince?: string; ruleThrough?: string;
+  pending?: Record<string, string> };
+/** True when every saved run was judged under the current rule. */
+export const ghostRunsCurrent = (checkpoint: GhostRunsCheckpoint) => checkpoint.rule === GHOST_MISS_RULE
+  && checkpoint.ruleSince !== undefined && checkpoint.ruleThrough === checkpoint.through;
+
+// No bus GPS, on the departure board or not: the same rule as the Stats headline (Jeff, Dec 23, 2026). A trip
+// the board never listed has no other evidence, so a day with no GPS record at all is not a miss for it.
+const ghostMissed = (bucket: GhostRollup['trips'][number]['bucket'], day: GhostRollup) =>
+  bucket === 'boardNoGps' || (bucket === 'neither' && day.gpsCoverage !== 'missing');
+
+/** Start the derived runs again under the current rule from date, remembering every key whose runs were erased. */
+export function restartGhostRuns(checkpoint: GhostRunsCheckpoint, date: string) {
+  const pending = { ...checkpoint.pending };
+  for (const [id, group] of Object.entries(checkpoint.runs)) {
+    const last = group.runs[0]?.[0];
+    if (last) pending[id] = last; // Kept runs are always newer than an earlier restart's erased ones.
+  }
+  Object.assign(checkpoint, { runs: {}, rule: GHOST_MISS_RULE, ruleSince: date, pending });
+}
+
+/** An erased key stops mattering once its last MISSING_RUNS runs are all new, or once its erased runs would have been
+ * retired before it ran again (or by now, if it has not run again). */
+export function settleGhostPending(checkpoint: GhostRunsCheckpoint, date: string) {
+  for (const [id, last] of Object.entries(checkpoint.pending ?? {})) {
+    const group = Object.hasOwn(checkpoint.runs, id) ? checkpoint.runs[id] : undefined;
+    let key: unknown;
+    try { key = JSON.parse(id); } catch { key = undefined; }
+    // Only a well-formed non-holiday key gets the shorter window; anything else keeps the longer one.
+    const holiday = !(Array.isArray(key) && typeof key[5] === 'string' && key[5] !== 'holiday');
+    const firstNew = group?.runs.at(-1)?.[0] ?? date;
+    if ((group?.runs.length ?? 0) >= MISSING_RUNS || daysBetween(last, firstNew) > (holiday ? RETIRED_HOLIDAY_DAYS : RETIRED_DAYS)) delete checkpoint.pending![id];
+  }
+}
+
+/** The run history holds every run the Often missing rule can still look at. */
+export const ghostRunsComplete = (checkpoint: GhostRunsCheckpoint) => ghostRunsCurrent(checkpoint)
+  && Object.keys(checkpoint.pending ?? {}).length === 0;
 
 /** Add one finished service day. A recurring key contributes at most one run per date. */
 export function appendGhostRuns(recent: GhostRuns, day: GhostRollup, stops?: ReadonlyMap<string, string>) {
@@ -254,7 +295,7 @@ export function appendGhostRuns(recent: GhostRuns, day: GhostRollup, stops?: Rea
     if (prior && retired(prior, day.date)) delete recent[key];
     const group = recent[key] ??= { key: trip.key, scheduledAt: trip.scheduledAt, runs: [] };
     const sameDay = group.runs[0]?.[0] === day.date;
-    const missed = trip.bucket === 'boardNoGps';
+    const missed = ghostMissed(trip.bucket, day);
     if (sameDay) group.runs[0]![1] ||= missed;
     else {
       group.scheduledAt = trip.scheduledAt;
