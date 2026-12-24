@@ -200,6 +200,8 @@ export interface SavedReading { receivedAt?: number; text?: string; failedAt?: n
 export const SAVED_PREFIX = 'latest-raw:';
 /** Durable Object storage takes at most 2 MB in one value. */
 const MAX_SAVED_TEXT = 1_500_000;
+/** All saved answers together, in UTF-16 code units (about 8 MB of memory), well inside the 128 MB isolate (Codex on #530). */
+export const MAX_TOTAL_SAVED_TEXT = 4_000_000;
 /** The storage key of every feed's saved answer, read back once at startup. */
 export const savedKeys = () => definitions.map(({ name }) => SAVED_PREFIX + name);
 /** An unchanged answer still refreshes its saved time this often, so a restored age is at most this much too old. */
@@ -214,22 +216,21 @@ export class LatestReadings {
   private readonly pending = new Map<string, number>();
   private version = 0;
   private readonly lastSaved = new Map<string, SavedReading>();
+  private savedText = 0;
 
   /**
    * Rebuilds readings from the raw answers saved before a restart, through the same parser a live answer takes, so a
    * restored reading can only be one the live path would show. Each keeps its own time, so the page shows its true age.
    */
   restore(entries: Map<string, unknown>, now: number): void {
-    // A saved time can never be later than now (plus a minute of clock skew): a future time would freeze the source.
-    const plausible = (value: unknown): value is number => finite(value) && value > 0 && value <= now + 60_000;
+    // A saved time later than now (the clock moved back) is skipped: it would block newer answers and look too fresh.
+    const plausible = (value: unknown): value is number => finite(value) && value > 0 && value <= now;
     for (const [key, value] of entries) {
       const name = key.slice(SAVED_PREFIX.length);
       if (!key.startsWith(SAVED_PREFIX) || !sourcesByName.has(name) || !value || typeof value !== 'object') continue;
       const { receivedAt, text, failedAt, lastFailure } = value as Record<string, unknown>;
-      // A time up to a minute ahead (the clock moved back) is shown as now, so it never blocks a newer answer (Codex on #530).
-      if (typeof text === 'string' && plausible(receivedAt)) this.accept(name, Math.min(receivedAt, now), text);
-      if (typeof lastFailure === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(lastFailure) && plausible(failedAt))
-        this.fail(name, lastFailure, Math.min(failedAt, now));
+      if (typeof text === 'string' && plausible(receivedAt)) this.accept(name, receivedAt, text);
+      if (typeof lastFailure === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(lastFailure) && plausible(failedAt)) this.fail(name, lastFailure, failedAt);
       this.lastSaved.set(name, { ...this.saved.get(name) });
     }
     this.pending.clear();
@@ -252,6 +253,7 @@ export class LatestReadings {
   }
 
   private remember(name: string, next: SavedReading): void {
+    this.savedText += (next.text?.length ?? 0) - (this.saved.get(name)?.text?.length ?? 0);
     this.saved.set(name, next);
     const last = this.lastSaved.get(name);
     // Write when the answer or failure changed, or a saved time is getting old; an identical poll otherwise waits.
@@ -271,8 +273,10 @@ export class LatestReadings {
     const failure = prior?.failedAt !== undefined && prior.failedAt > receivedAt
       ? { failedAt: prior.failedAt, lastFailure: prior.lastFailure } : {};
     this.readings.set(name, { receivedAt, items, ...failure });
-    // A very large answer is not saved; after a restart that feed waits for its next answer, as before.
-    this.remember(name, { receivedAt, ...(text.length <= MAX_SAVED_TEXT && { text }), ...failure });
+    // A very large answer, or one past the total for all feeds, is not saved; after a restart that feed waits for its
+    // next answer, as before.
+    const room = MAX_TOTAL_SAVED_TEXT - this.savedText + (this.saved.get(name)?.text?.length ?? 0);
+    this.remember(name, { receivedAt, ...(text.length <= Math.min(MAX_SAVED_TEXT, room) && { text }), ...failure });
   }
 
   fail(name: string, lastFailure: string, failedAt: number): void {

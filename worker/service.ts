@@ -197,10 +197,12 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         const stored = await ctx.storage.get<Saved>('state-v1');
         this.pabt = await ctx.storage.get<SavedPabtBoard>(PABT_KEY);
         // Readings keep their own receivedAt, so the page shows their true age after a restart.
-        try {
-          const keys = savedKeys(), values = await Promise.all(keys.map(key => ctx.storage.get(key)));
-          this.latest.restore(new Map(keys.map((key, index) => [key, values[index]])), clock());
-        } catch { /* An unreadable saved answer only means the page fills again as feeds answer. */ }
+        // One saved answer at a time, so at most one unchecked answer is in memory at once (Codex on #530).
+        const restoredAt = clock();
+        for (const key of savedKeys()) {
+          try { this.latest.restore(new Map([[key, await ctx.storage.get(key)]]), restoredAt); }
+          catch { /* An unreadable saved answer only means that feed fills again when it answers. */ }
+        }
         if (stored && Number.isFinite(stored.authAt) && Number.isFinite(stored.pollAt)) {
           const failure = stored.failures?.authentication;
           // A login cut off mid-call left its time but neither a token nor a failure record (Neon, #486).

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { LatestResponse } from '../../src/domain/latestReadings';
-import { LatestReadings, LATEST_MAX_BYTES, parseLatestReading } from '../../worker/latest-readings';
+import { LatestReadings, LATEST_MAX_BYTES, MAX_TOTAL_SAVED_TEXT, parseLatestReading } from '../../worker/latest-readings';
 
 const now = Date.UTC(2026, 11, 18, 17);
 const parse = (name: string, data: unknown) => parseLatestReading(name, JSON.stringify(data));
@@ -251,14 +251,14 @@ describe('Newest readings in memory', () => {
     expect(restored.unsaved()).toBeUndefined();
   });
 
-  it('shows a saved time a little ahead of the clock as now, so a newer answer is never blocked (Codex on #530)', () => {
+  it('skips a saved time ahead of the clock, so it never blocks a newer answer or looks too fresh (Codex on #530)', () => {
     const latest = new LatestReadings();
     latest.accept('njtBusAdvisories', now + 45_000, advisory);
     latest.fail('nws-alerts', 'http-error', now + 45_000);
     const restored = new LatestReadings();
     restored.restore(saveAll(latest), now);
-    expect(packet(restored).sources.find(s => s.name === 'njtBusAdvisories')).toMatchObject({ receivedAt: now });
-    expect(packet(restored).sources.find(s => s.name === 'nws-alerts')).toMatchObject({ failedAt: now });
+    expect(packet(restored).sources.find(s => s.name === 'njtBusAdvisories')).toEqual(packet(new LatestReadings()).sources.find(s => s.name === 'njtBusAdvisories'));
+    expect(packet(restored).sources.find(s => s.name === 'nws-alerts')?.failedAt).toBeUndefined();
     restored.accept('njtBusAdvisories', now + 1_000, rss('<item><title>Newer</title></item>'));
     expect(packet(restored).sources.find(s => s.name === 'njtBusAdvisories')).toMatchObject({ receivedAt: now + 1_000, items: [{ title: 'Newer' }] });
   });
@@ -316,5 +316,21 @@ describe('Newest readings in memory', () => {
     const entry = latest.unsaved()?.entries['latest-raw:njtBusAdvisories'];
     expect(entry).toEqual({ receivedAt: now });
     expect(packet(latest).sources.find(s => s.name === 'njtBusAdvisories')?.items[0]?.title).toBe('Detour');
+  });
+
+  it('keeps all saved answers together under the memory total, and frees room when an answer shrinks (Codex on #530)', () => {
+    const latest = new LatestReadings();
+    const big = (title: string) => rss(`<item><title>${title}</title><description>${'x'.repeat(1_400_000)}</description></item>`);
+    latest.accept('njtBusAdvisories', now, big('One'));
+    latest.accept('incidents', now, big('Two'));
+    latest.accept('njtRailAdvisories', now, big('Three'));
+    const entries = latest.unsaved()!.entries;
+    const saved = Object.values(entries).reduce((sum, entry) => sum + (entry.text?.length ?? 0), 0);
+    expect(saved).toBeLessThanOrEqual(MAX_TOTAL_SAVED_TEXT);
+    expect(entries['latest-raw:njtRailAdvisories']).toEqual({ receivedAt: now });
+    expect(packet(latest).sources.find(s => s.name === 'njtRailAdvisories')?.items[0]?.title).toBe('Three');
+    latest.accept('njtBusAdvisories', now + 1_000, advisory);
+    latest.accept('njtRailAdvisories', now + 2_000, big('Three again'));
+    expect(latest.unsaved()!.entries['latest-raw:njtRailAdvisories']?.text).toContain('Three again');
   });
 });
