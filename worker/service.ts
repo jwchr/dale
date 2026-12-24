@@ -204,7 +204,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         // Readings keep their own receivedAt, so the page shows their true age after a restart.
         try {
           const latest = await ctx.storage.get<{ savedAt?: unknown; body?: unknown }>(LATEST_KEY);
-          if (typeof latest?.body === 'string') this.latest.restore(latest.body);
+          if (typeof latest?.body === 'string') this.latest.restore(latest.body, clock());
           // The five-minute pause survives restarts, so the copy is written at most 288 times a day.
           if (typeof latest?.savedAt === 'number' && Number.isFinite(latest.savedAt)) this.latestSavedAt = Math.min(latest.savedAt, clock());
         } catch { /* An unreadable saved copy only means the page fills again as feeds answer. */ }
@@ -845,17 +845,6 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         this.pabt = { ...busDv.pabtBoard, dvRows: busDv.pabtDvRows };
         try { await this.ctx.storage.put(PABT_KEY, this.pabt); } catch { this.saved.rawArchive!.failures++; }
       }
-      // The Data page's readings: one capped copy, written only when something changed, at most every 5 minutes.
-      const latestAt = clock();
-      const unsaved = this.latest.unsaved();
-      if (unsaved !== undefined && latestAt - this.latestSavedAt >= LATEST_SAVE_MS) {
-        // A failed write keeps the change pending and is retried after the same pause.
-        this.latestSavedAt = latestAt;
-        try {
-          await this.ctx.storage.put(LATEST_KEY, { savedAt: latestAt, body: this.latest.body(latestAt) });
-          this.latest.saved(unsaved);
-        } catch { /* The page copy is a convenience; collection and its failure counts are unaffected. */ }
-      }
       if (this.rawArchive) {
         // One capture at a time: live buses above never wait, only this archive step does, so a receipt
         // the halfway answer is still uploading is never recovered twice (Codex and CodeRabbit on #327).
@@ -874,6 +863,18 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
             request.method === 'getVehicleLocations' && request.mode === 'RL');
           this.updateDataChecks(now, checkedAt, checks, newCoverage, riverAsked);
         } catch { /* Collection is independent. */ }
+      }
+      // The Data page's readings: one capped copy, written only when something changed, at most every 5 minutes,
+      // or at once for a source's first reading. Written after the raw archive step, so it can never hold up raw history.
+      const latestAt = clock();
+      const unsaved = this.latest.unsaved();
+      if (unsaved !== undefined && (this.latest.urgent() || latestAt - this.latestSavedAt >= LATEST_SAVE_MS)) {
+        // A failed write keeps the change pending and is retried after the same pause.
+        this.latestSavedAt = latestAt;
+        try {
+          await this.ctx.storage.put(LATEST_KEY, { savedAt: latestAt, body: this.latest.body(latestAt) });
+          this.latest.saved(unsaved);
+        } catch { /* The page copy is a convenience; collection and its failure counts are unaffected. */ }
       }
       if (this.ghostBoard && ghostTerminals && busDvState && busDv) {
         this.ghostBoard.sampleTerminals(ghostTerminals, busDvState.locations ?? [], busDv.boardSamples,

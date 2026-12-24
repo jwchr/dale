@@ -237,7 +237,7 @@ describe('Newest readings in memory', () => {
     latest.fail('crossingTimes', 'http-error', now - 60_000);
     latest.accept('nws-alerts', now - 30_000, JSON.stringify({ features: [] }));
     const restored = new LatestReadings();
-    restored.restore(latest.body(now));
+    restored.restore(latest.body(now), now);
     expect(packet(restored)).toEqual(packet(latest));
     expect(restored.unsaved()).toBeUndefined();
 
@@ -246,7 +246,7 @@ describe('Newest readings in memory', () => {
       const copy = structuredClone(saved);
       change(copy.sources.find(source => source.name === 'crossingTimes') as unknown as Record<string, unknown>);
       const fresh = new LatestReadings();
-      fresh.restore(JSON.stringify(copy));
+      fresh.restore(JSON.stringify(copy), now);
       return packet(fresh).sources.find(source => source.name === 'crossingTimes');
     };
     const blank = { name: 'crossingTimes', group: 'crossings', agency: 'Port Authority', items: [] };
@@ -262,11 +262,11 @@ describe('Newest readings in memory', () => {
     const copy = structuredClone(saved);
     (copy.sources.find(source => source.name === 'crossingTimes') as unknown as Record<string, unknown>).omitted = 1.5;
     const partial = new LatestReadings();
-    partial.restore(JSON.stringify(copy));
+    partial.restore(JSON.stringify(copy), now);
     expect(packet(partial).sources.find(source => source.name === 'nws-alerts')?.receivedAt).toBe(now - 30_000);
     for (const text of ['{', '[]', JSON.stringify({ v: 2, sources: saved.sources })]) {
       const fresh = new LatestReadings();
-      fresh.restore(text);
+      fresh.restore(text, now);
       expect(packet(fresh).sources.every(source => source.receivedAt === undefined && source.items.length === 0)).toBe(true);
     }
   });
@@ -291,6 +291,50 @@ describe('Newest readings in memory', () => {
     expect(latest.unsaved()).toBeDefined();
   });
 
+  it('marks only a source\'s first reading as needing a save at once (Codex round 2)', () => {
+    const latest = new LatestReadings();
+    latest.fail('crossingTimes', 'http-error', now);
+    expect(latest.urgent()).toBe(false);
+    latest.accept('crossingTimes', now + 1_000, JSON.stringify([{ routeTravelTime: 12 }]));
+    expect(latest.urgent()).toBe(true);
+    latest.accept('nws-alerts', now + 2_000, JSON.stringify({ features: [] }));
+    // A save that started before the second first reading leaves it urgent.
+    latest.saved(latest.unsaved()! - 1);
+    expect(latest.urgent()).toBe(true);
+    latest.saved(latest.unsaved()!);
+    expect(latest.urgent()).toBe(false);
+    latest.accept('crossingTimes', now + 3_000, JSON.stringify([{ routeTravelTime: 9 }]));
+    latest.fail('nws-alerts', 'http-error', now + 4_000);
+    expect(latest.unsaved()).toBeDefined();
+    expect(latest.urgent()).toBe(false);
+    // A restored reading is not a first reading.
+    const restored = new LatestReadings();
+    restored.restore(latest.body(now + 5_000), now + 5_000);
+    restored.accept('crossingTimes', now + 6_000, JSON.stringify([{ routeTravelTime: 8 }]));
+    expect(restored.urgent()).toBe(false);
+  });
+
+  it.each([['a future receivedAt', { receivedAt: now + 61_000 }], ['a future failedAt', { failedAt: now + 61_000, lastFailure: 'http-error' }],
+    ['a zero receivedAt', { receivedAt: 0 }]] as const)('skips a saved source with %s (Codex round 2)', (_label, times) => {
+    const latest = new LatestReadings();
+    latest.accept('crossingTimes', now, JSON.stringify([{ routeTravelTime: 12 }]));
+    latest.accept('nws-alerts', now, JSON.stringify({ features: [] }));
+    const copy = JSON.parse(latest.body(now));
+    const crossing = copy.sources.find((s: { name: string }) => s.name === 'crossingTimes');
+    delete crossing.receivedAt;
+    Object.assign(crossing, times);
+    const restored = new LatestReadings();
+    restored.restore(JSON.stringify(copy), now);
+    const body = JSON.parse(restored.body(now));
+    expect(body.sources.find((s: { name: string }) => s.name === 'crossingTimes').items).toEqual([]);
+    expect(body.sources.find((s: { name: string }) => s.name === 'nws-alerts').receivedAt).toBe(now);
+    // One minute of clock skew is allowed.
+    Object.assign(crossing, { receivedAt: now + 60_000 }); delete crossing.failedAt; delete crossing.lastFailure;
+    const skewed = new LatestReadings();
+    skewed.restore(JSON.stringify(copy), now);
+    expect(JSON.parse(skewed.body(now)).sources.find((s: { name: string }) => s.name === 'crossingTimes').receivedAt).toBe(now + 60_000);
+  });
+
   it('keeps a restored omitted count and still stays under the cap when newer feeds grow', () => {
     const big = (title: string, width: number) => rss(Array.from({ length: 100 }, (_, n) =>
       `<item><title>${title} ${n}</title><description>${'雪'.repeat(width)}</description></item>`).join(''));
@@ -299,7 +343,7 @@ describe('Newest readings in memory', () => {
       first.accept(name, now - 100_000 + 10_000 * i, big(name, 600));
     }
     const restored = new LatestReadings();
-    restored.restore(first.body(now));
+    restored.restore(first.body(now), now);
     const before = packet(restored).sources.find(source => source.name === 'incidents');
     expect(before?.omitted).toBe(100);
     restored.accept('activeConstruction', now, big('activeConstruction', 600));

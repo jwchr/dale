@@ -208,12 +208,16 @@ export class LatestReadings {
   /** Counts changes, so a failed save keeps them pending (see unsaved). */
   private version = 0;
   private savedVersion = 0;
+  /** The change that gave a source its first reading: saved without waiting, so a restart cannot lose it (Codex round 2). */
+  private firstVersion = 0;
 
   /**
    * Reads back the copy saved before a restart: the same capped packet /v1/latest serves, so every reading keeps
    * its own receivedAt and the page shows its true age, never a fresh one. Anything unreadable is skipped.
    */
-  restore(text: string): void {
+  restore(text: string, now: number): void {
+    // A saved time can never be later than now (plus a minute of clock skew): a future time would freeze the source.
+    const plausible = (value: unknown): value is number => finite(value) && value > 0 && value <= now + 60_000;
     let packet: unknown;
     try { packet = JSON.parse(text); } catch { return; }
     const sources = object(packet)?.v === 1 ? object(packet)?.sources : undefined;
@@ -225,6 +229,7 @@ export class LatestReadings {
       const { receivedAt, failedAt, lastFailure, omitted, items } = source;
       if (!Array.isArray(items) || !items.every(savedItem) || items.length > MAX_ITEMS) continue;
       if (!finite(receivedAt) && !finite(failedAt)) continue;
+      if ((receivedAt !== undefined && !plausible(receivedAt)) || (failedAt !== undefined && !plausible(failedAt))) continue;
       if (omitted !== undefined && !(Number.isSafeInteger(omitted) && (omitted as number) >= 0)) continue;
       if ((failedAt !== undefined || lastFailure !== undefined) && !(finite(failedAt) && failureCode(lastFailure))) continue;
       this.readings.set(name, {
@@ -238,6 +243,11 @@ export class LatestReadings {
   /** The change count to pass to saved() once a copy is stored, or undefined when nothing changed since. */
   unsaved(): number | undefined {
     return this.version === this.savedVersion ? undefined : this.version;
+  }
+
+  /** True while a source's first reading is not yet in a saved copy. */
+  urgent(): boolean {
+    return this.firstVersion > this.savedVersion;
   }
 
   saved(version: number): void {
@@ -254,6 +264,7 @@ export class LatestReadings {
       ? { failedAt: prior.failedAt, lastFailure: prior.lastFailure } : {};
     this.readings.set(name, { receivedAt, items, ...failure });
     this.version++;
+    if (prior?.receivedAt === undefined) this.firstVersion = this.version;
   }
 
   fail(name: string, lastFailure: string, failedAt: number): void {

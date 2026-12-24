@@ -2093,19 +2093,26 @@ describe('raw collection through the bus Worker', () => {
     expect(h.calls).toHaveLength(bucketCalls);
     expect(h.saved).toEqual(saved);
     // A restart keeps the last saved copy with its own times, so the page shows its true age, not a blank page.
-    // The NOW + 60 s failure came within 5 minutes of that save, so the copy still holds only the good reading.
+    // A source's first reading is saved at once (Codex round 2 on #530): rail advisories and construction first answered
+    // at NOW + 60 s, so the copy written then also holds that poll's crossing failure.
     h.restart();
     expect(source(await packet())).toEqual({ name: 'crossingTimes', group: 'crossings', agency: 'Port Authority', receivedAt: NOW,
-      items: [{ crossingDisplayName: 'Sample Tunnel', routeTravelTime: 12 }] });
-    // The five-minute pause survives the restart, so a failure 2 minutes after the save is not written yet (Codex on #530).
-    h.time(NOW + 2 * 60_000);
+      failedAt: NOW + 60_000, lastFailure: 'http-error', items: [{ crossingDisplayName: 'Sample Tunnel', routeTravelTime: 12 }] });
+    expect((await packet()).sources.find(feed => feed.name === 'njtRailAdvisories')?.receivedAt).toBe(NOW + 60_000);
+    // Feeds that take turns give first readings through minute 4, each saved at once; after that, with no
+    // first reading, the five-minute pause holds, across a restart too (Codex rounds 1 and 2 on #530).
+    for (const minute of [2, 3, 4]) { h.time(NOW + minute * 60_000); await h.poll(); }
+    h.restart();
+    expect(source(await packet())).toMatchObject({ failedAt: NOW + 4 * 60_000 });
+    expect((await packet()).sources.find(feed => feed.name === 'activeIncidents')?.receivedAt).toBe(NOW + 4 * 60_000);
+    h.time(NOW + 5 * 60_000);
     await h.poll();
     h.restart();
-    expect(source(await packet())).not.toHaveProperty('failedAt');
-    h.time(NOW + 6 * 60_000);
+    expect(source(await packet())).toMatchObject({ failedAt: NOW + 4 * 60_000 });
+    h.time(NOW + 9 * 60_000);
     await h.poll();
     h.restart();
-    expect(source(await packet())).toMatchObject({ receivedAt: NOW, failedAt: NOW + 6 * 60_000, lastFailure: 'http-error',
+    expect(source(await packet())).toMatchObject({ receivedAt: NOW, failedAt: NOW + 9 * 60_000, lastFailure: 'http-error',
       items: [{ crossingDisplayName: 'Sample Tunnel', routeTravelTime: 12 }] });
   });
   it('saves one National Weather Service bundle per minute when WEATHER_RAW is on, after the crossings', async () => {
