@@ -336,9 +336,10 @@ export class HistoryJournal {
         payload.ghostConflicts = undefined;
         body = encode(omissionReason);
       }
+      const withoutPredictions = () => tripChanges.map(({ predictions: _predictions, predictionRows: _predictionRows, ...change }) => change);
       if (savePredictions && hasPredictions && overLimit(body)) {
         const keptConflicts = payload.ghostConflicts;
-        payload.tripChanges = tripChanges.map(({ predictions: _predictions, predictionRows: _predictionRows, ...change }) => change);
+        payload.tripChanges = withoutPredictions();
         payload.ghostConflicts = ghostConflicts;
         let without = encode('predictions-payload-limit');
         if (payload.ghostConflicts && overLimit(without)) {
@@ -376,6 +377,17 @@ export class HistoryJournal {
         if (payload.ghostConflicts && overLimit(body)) {
           payload.ghostConflicts = undefined;
           body = encode('payload-limit');
+        }
+        // A row kept above because it cost less than its marker now goes before the census and trip changes do:
+        // this marker is already written, so leaving predictions out always shrinks the batch (Codex round 5).
+        if (overLimit(body) && savePredictions && hasPredictions) {
+          payload.tripChanges = withoutPredictions();
+          payload.ghostConflicts = ghostConflicts;
+          body = encode('payload-limit');
+          if (payload.ghostConflicts && overLimit(body)) {
+            payload.ghostConflicts = undefined;
+            body = encode('payload-limit');
+          }
         }
         if (overLimit(body)) {
           // Without a census, the conflict markers alone let replay drop the earlier fixes they contradict.

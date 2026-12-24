@@ -519,6 +519,32 @@ it('keeps a prediction row that costs fewer bytes than the omission marker, and 
   expect(body.census.at(-1)).not.toHaveProperty('lat');
 });
 
+it('leaves a cheap prediction row out before giving up the census and trip changes (Codex round 5)', () => {
+  const record = (pad: number) => {
+    const { db, journal } = harness(true), poll = feed();
+    poll.presence![0]!.tripId += 'p'.repeat(pad);
+    journal.setEnabled(true, NOW);
+    journal.complete(journal.beginAttempt(NOW)!, poll, NOW, updatesFeed([{ ...update, predictions: [prediction] }]));
+    return String(db.prepare('SELECT body FROM dale_history_batches').get()!.body);
+  };
+  const compact = JSON.parse(record(0));
+  delete compact.quality.diagnostics; delete compact.quality.duplicates; delete compact.quality.rejected;
+  expect(compact.records).toHaveLength(1);
+  expect(compact.census.every((p: { qualification: string }) => p.qualification !== 'unmatched')).toBe(true);
+  const rows = Buffer.byteLength(JSON.stringify(compact)) - Buffer.byteLength(JSON.stringify({ ...compact, tripChanges: [update] }));
+  const marker = Buffer.byteLength(',"omissionReason":"predictions-payload-limit"');
+  expect(rows).toBeLessThan(marker);
+  // Codex's case: without GPS records and without the row the batch is 10 bytes under the cap; with the row, over it.
+  const bare = Buffer.byteLength(JSON.stringify({ ...compact, tripChanges: [update], records: [], omissionReason: 'payload-limit' }));
+  const text = record(MAX_BATCH_BYTES - 10 - bare), body = JSON.parse(text);
+  expect(Buffer.byteLength(text)).toBe(MAX_BATCH_BYTES - 10);
+  expect(body.omissionReason).toBe('payload-limit');
+  expect(body.records).toEqual([]);
+  expect(body.tripChanges).toEqual([update]);
+  expect(body.census).toHaveLength(compact.census.length);
+  expect(body.quality.censusAvailable).not.toBe(false);
+});
+
 it('drops optional counts rather than refusing a save the journal has room for without them (Codex round 3)', () => {
   const record = (journalBytes: number) => {
     const { db, journal } = harness(true);
