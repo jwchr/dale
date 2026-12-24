@@ -441,6 +441,39 @@ it.each([[undefined, true], [14 * 60_000 + 59_999, true], [15 * 60_000, false], 
     expect(body.census).toEqual(poll.presence);
   });
 
+it.each(['no trip updates', 'trip updates without predictions'] as const)('never marks predictions left out with %s', kind => {
+  const { db, journal } = harness(true);
+  journal.setEnabled(true, NOW);
+  db.prepare("UPDATE dale_history_meta SET body=json_set(body, '$.bytes', ?)").run(320_000_001);
+  db.prepare('INSERT INTO dale_history_batches(attempt,received_at,feed_version,context_key,bytes,body) VALUES(?,?,?,?,?,?)')
+    .run(NOW - 3600_000, NOW - 3600_000, ds.meta.feedVersion, ds.meta.feedVersion, 2, '{}');
+  journal.complete(journal.beginAttempt(NOW)!, feed(), NOW, kind === 'no trip updates' ? undefined : updatesFeed([{ ...update, predictions: [] }]));
+  const body = JSON.parse(String(db.prepare('SELECT body FROM dale_history_batches WHERE attempt=?').get(NOW)!.body));
+  expect(body).not.toHaveProperty('omissionReason');
+  expect(body.tripChanges).toEqual(kind === 'no trip updates' ? [] : [{ ...update, predictionRows: [] }]);
+});
+
+it('sheds optional quality counts, never GPS records, when only the omission marker overflows', () => {
+  const marker = Buffer.byteLength(',"omissionReason":"predictions-payload-limit"');
+  const predictions = Array.from({ length: 4 }, (_, i) => ({ ...prediction, at: NOW + 60_000 + i * 1000 }));
+  const record = (keep: boolean, pad: number) => {
+    const { db, journal } = harness(keep), poll = feed();
+    poll.presence![0]!.tripId += 'p'.repeat(pad);
+    journal.setEnabled(true, NOW);
+    journal.complete(journal.beginAttempt(NOW)!, poll, NOW, updatesFeed([{ ...update, predictions }]));
+    return String(db.prepare('SELECT body FROM dale_history_batches').get()!.body);
+  };
+  const bare = Buffer.byteLength(record(false, 0)), rows = Buffer.byteLength(record(true, 0)) - bare;
+  expect(rows).toBeGreaterThan(marker);
+  const pad = MAX_BATCH_BYTES - bare - marker + 1;
+  const text = record(true, pad), body = JSON.parse(text);
+  expect(Buffer.byteLength(text)).toBeLessThanOrEqual(MAX_BATCH_BYTES);
+  expect(body.omissionReason).toBe('predictions-payload-limit');
+  expect(body.records).toHaveLength(1);
+  expect(body.tripChanges).toEqual([update]);
+  expect(body.quality).not.toHaveProperty('diagnostics');
+});
+
 it('writes the old prediction objects while the rows writer is off (first deploy of plan #523)', () => {
   expect(PREDICTION_ROWS_WRITER).toBe(false);
   const h = harness(), journal = new HistoryJournal(h.storage, ds, ds.meta.feedVersion, true);

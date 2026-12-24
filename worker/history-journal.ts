@@ -293,17 +293,19 @@ export class HistoryJournal {
         censusAvailable: feed.presence !== undefined,
         updateFeedState: updates?.feed.state ?? 'unavailable', updateGeneratedAt: updates?.feed.timestamp,
         duplicates: selected.duplicates, rejected: selected.rejected, conflicts: selected.conflicts, outOfOrder: selected.outOfOrder };
-      const oldestWaiting = this.keepPredictions ? this.oldestUnarchivedAt() : null;
-      const omitForJournal = this.keepPredictions && (state.bytes > PREDICTION_JOURNAL_FRACTION * MAX_JOURNAL_BYTES
-        || (oldestWaiting !== null && receivedAt - oldestWaiting >= PREDICTION_ARCHIVE_LAG_MS));
-      const savePredictions = this.keepPredictions && !omitForJournal;
       // Preserve known cancellations/skips and their source clock as context,
       // separately from GPS evidence. #250 optionally retains bounded normalized predictions too.
-      const tripChanges: HistoryTripChange[] = updates?.feed.state === 'ok' && updates.feed.timestamp !== undefined
+      const liveUpdates = updates?.feed.state === 'ok' && updates.feed.timestamp !== undefined
         && updates.feed.timestamp <= receivedAt && receivedAt - updates.feed.timestamp <= LIVE_MAX_AGE_MS
-        ? updates.updates.filter(u => u.observedAt <= receivedAt && receivedAt - u.observedAt <= LIVE_MAX_AGE_MS)
-          .map(u => ({ tripInstanceId: u.tripInstanceId, observedAt: u.observedAt, ...(u.sourceAt !== undefined ? { sourceAt: u.sourceAt } : {}),
-            cancelled: u.cancelled, skippedStops: [...u.skippedStops], ...(savePredictions ? this.predictionRows ? encodePredictions(u) : { predictions: copyPredictions(u) } : {}) })) : [];
+        ? updates.updates.filter(u => u.observedAt <= receivedAt && receivedAt - u.observedAt <= LIVE_MAX_AGE_MS) : [];
+      // Only a batch that had predictions to keep is ever marked as leaving them out.
+      const hasPredictions = this.keepPredictions && liveUpdates.some(u => u.predictions.length > 0);
+      const oldestWaiting = hasPredictions ? this.oldestUnarchivedAt() : null;
+      const omitForJournal = hasPredictions && (state.bytes > PREDICTION_JOURNAL_FRACTION * MAX_JOURNAL_BYTES
+        || (oldestWaiting !== null && receivedAt - oldestWaiting >= PREDICTION_ARCHIVE_LAG_MS));
+      const savePredictions = this.keepPredictions && !omitForJournal;
+      const tripChanges: HistoryTripChange[] = liveUpdates.map(u => ({ tripInstanceId: u.tripInstanceId, observedAt: u.observedAt, ...(u.sourceAt !== undefined ? { sourceAt: u.sourceAt } : {}),
+            cancelled: u.cancelled, skippedStops: [...u.skippedStops], ...(savePredictions ? this.predictionRows ? encodePredictions(u) : { predictions: copyPredictions(u) } : {}) }));
       const census: VehiclePresence[] = (feed.presence ?? []).map(p => ({ vehicleId: p.vehicleId, tripId: p.tripId, tripInstanceId: p.tripInstanceId, routeId: p.routeId,
         observedAt: p.observedAt, qualification: p.qualification, lat: p.lat, lon: p.lon }));
       state.reason = selected.feedUsable ? 'collecting' : 'feed-gap';
@@ -326,7 +328,7 @@ export class HistoryJournal {
         payload.ghostConflicts = undefined;
         body = encode(omissionReason);
       }
-      if (savePredictions && tripChanges.length && overLimit(body)) {
+      if (savePredictions && hasPredictions && overLimit(body)) {
         payload.tripChanges = tripChanges.map(({ predictions: _predictions, predictionRows: _predictionRows, ...change }) => change);
         omissionReason = 'predictions-payload-limit';
         payload.ghostConflicts = ghostConflicts;
@@ -350,6 +352,12 @@ export class HistoryJournal {
           }
         }
       }
+      const { diagnostics: _diagnostics, duplicates: _duplicates, rejected: _rejected, ...requiredQuality } = quality;
+      if (omissionReason && overLimit(body)) {
+        // The omission marker itself can tip a batch over; shed optional counts before any GPS record.
+        const compact = encode(omissionReason, requiredQuality);
+        if (!overLimit(compact)) body = compact;
+      }
       if (overLimit(body) || encoder.encode(JSON.stringify(selected.watermarks)).byteLength > 256_000) {
         state.reason = 'payload-limit';
         payload.records = [];
@@ -361,7 +369,6 @@ export class HistoryJournal {
         }
         if (overLimit(body)) {
           // Make room for the omission reason before dropping a census or a trip change that still fits.
-          const { diagnostics: _diagnostics, duplicates: _duplicates, rejected: _rejected, ...requiredQuality } = quality;
           body = encode('payload-limit', requiredQuality);
         }
         if (overLimit(body)) {
