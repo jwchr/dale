@@ -36,12 +36,12 @@ table in the pull request that finishes an item, and delete the file when every 
 
 | # | Item | Where | Status |
 | --- | --- | --- | --- |
-| B1 | Slow storage must not stall the next NJ Transit requests: a save that times out goes to the hold, and the poll moves on | `worker/raw-archive.ts` | in progress, #483 |
+| B1 | Slow storage must not stall the next NJ Transit requests: a save that times out goes to the hold, and the poll moves on | `worker/raw-archive.ts` | done, #483 |
 | B2 | A rider's request waits at most 2 to 3 seconds for an in-progress NJ Transit fetch, then gets the saved answer with its age | `worker/service.ts` | open |
 | B3 | "Saving raw data" light reads the age of the newest save, not only the reason code | `worker/` health | open |
-| B4 | No false red light after a backup episode; backlog drains at least as fast as answers arrive | `worker/raw-archive.ts` | in progress, #483 |
-| B5 | Train board keeps the last good board through one failed call | `worker/` rail board | open |
-| B6 | One failed NJ Transit login retries sooner than an hour | `worker/` bus login | open |
+| B4 | No false red light after a backup episode; backlog drains at least as fast as answers arrive | `worker/raw-archive.ts` | done, #483 |
+| B5 | Train board keeps the last good board through one failed call | `worker/` rail board | done, #486 |
+| B6 | One failed NJ Transit login retries sooner than an hour | `worker/` bus login | done, #486 |
 | B7 | Rate limit on public reads; minimum length for the owner secret; stop recording wrong codes past the cap | `worker/service.ts`, `owner-history.ts`, `ride-alerts.ts` | open |
 | B8 | Transit Trouble reads the fresh local copy like the other stats jobs (short plan first); weather and miles filled in | `worker/transit-trouble-summary.ts` | open |
 | B9 | Cheaper proof than a full read-back after every save (plan first); a read-back drill script that opens a raw file from the archive (G4 changes how saves are proved; plan them together) | `worker/raw-archive.ts`, `scripts/` | open |
@@ -61,15 +61,15 @@ terms do not allow it gets an owner-key page instead.
 
 | # | Item | Status |
 | --- | --- | --- |
-| C1 | Worker route for the newest saved answer per source (Port Authority crossing times and crossing alerts, 511NJ incidents, Port Authority crossing and terminal incidents, PATH arrivals and alerts, NJ Transit bus, rail and light rail advisories and customer notices, weather) | in progress, #482 |
-| C2 | App pages, one per feed, plus the link at the bottom of the main page; English and Spanish; source and age on every page | in progress, #482 |
+| C1 | Worker route for the newest saved answer per source (Port Authority crossing times and crossing alerts, 511NJ incidents, Port Authority crossing and terminal incidents, PATH arrivals and alerts, NJ Transit bus, rail and light rail advisories and customer notices, weather) | done, #482 |
+| C2 | App pages, one per feed, plus the link at the bottom of the main page; English and Spanish; source and age on every page | done, #482 |
 | C3 | Then: an alert line on the saved trip and a tunnel line on the dashboard, replacing "Dale doesn't check NJ Transit alerts yet." | open |
 
 ## D. Finished features to turn on
 
 | # | Item | Status |
 | --- | --- | --- |
-| D1 | "Get me to New York" (`VITE_NY_NOW`) and same-hour history (`VITE_HOUR_POOL`): two site settings, then a live check | open |
+| D1 | "Get me to New York" (`VITE_NY_NOW`) and same-hour history (`VITE_HOUR_POOL`): two site settings, then a live check | "Get me to New York" is on; same-hour history (`VITE_HOUR_POOL`) is still open |
 
 ## E. Approved features never built
 
@@ -83,12 +83,12 @@ terms do not allow it gets an owner-key page instead.
 | E6 | Gate countdown without GPS; hide direction buttons while in New York; Chase page redesign | D96, D97, D98 | See the decisions | open |
 | E7 | "Get me close" and "To my doorstep" | D88 | See the decision | open |
 | E8 | Chase by car: which stop the car can still reach first; open that stop in Google Maps (a map link or the phone's share sheet, which Android Auto picks up) | chat, Nov-Dec | Chase by car names the stop to drive to with routed drive minutes, and one tap opens it in Google Maps | open |
-| E9 | Alert when a gate is assigned; gate-change notice | chat, Nov 28 | While Dale is open, following a Port Authority bus shows its gate, and a banner and one buzz tell the rider when a gate is posted or changes | done Dec 25 (alerts on a locked phone still need the owner's secrets) |
-| E10 | Top speed, current speed and Dale's own arrival estimate on the bus check page | chat, Nov 28 | The bus check page shows the bus's current and top speed and Dale's estimate next to NJ Transit's, each labeled with its source | open |
+| E9 | Alert when a gate is assigned; gate-change notice | chat, Nov 28 | While Dale is open, following a Port Authority bus shows its gate, and a banner and one buzz tell the rider when a gate is posted or changes | done Dec 25, #557 (alerts on a locked phone still need the owner's secrets) |
+| E10 | Top speed, current speed and Dale's own arrival estimate on the bus check page | chat, Nov 28 | The bus check page shows the bus's current and top speed and Dale's estimate next to NJ Transit's, each labeled with its source | done, #558 |
 | E11 | Desktop layout (the app is phone width on a big screen) | chat, Dec 2 | A wide screen matches the Dec 2 desktop mock-up Jeff liked, and the 390 px phone layout is unchanged | open |
 | E12 | Rider toggle, top right, between the two household riders, with each one's top places first | chat, Dec 4 | What each side shows is settled with Jeff first (his Dec 4 question is still open); then the toggle switches riders and puts that rider's places first | open |
 | E13 | Data page totals for the past day, 7 days and month (today "N/A"); Stats link easier to reach | chat | No "N/A" for a period that has saved data; Stats is one tap from the main page | open |
-| E14 | Fare zones on the main page | chat, Dec 5 | The main page shows the fare zone of the saved trip's start and end stops | open |
+| E14 | Fare zones on the main page | chat, Dec 5 | The main page shows the fare zone of the saved trip's start and end stops | done, #560 |
 | E15 | Detour watching | chat | A saved trip shows a line when NJ Transit posts a detour for its route | open |
 | E16 | Storm center | chat | One page collects active weather alerts and road conditions for the commute, each with source and age | open |
 | E17 | Train lateness stats | chat | Stats shows train lateness by line like it does for buses, with the sample size | open |
@@ -111,7 +111,7 @@ math. Rows in its order of value; Worker rows follow the B rules.
 | # | Item | Done when | Status |
 | --- | --- | --- | --- |
 | G1 | Daily copy of closed archive days to the Mac | Each closed day is copied and its file count and hashes checked against the archive | open |
-| G2 | Stats lateness rebuilt on GPS arrivals, one count per trip at one fixed stop (today it reads "stopped at" reports NJ Transit does not send) | Stats shows trips checked, 5+ and 10+ late and the worst trip from GPS arrivals, with a new method version | open |
+| G2 | Stats lateness rebuilt on GPS arrivals, one count per trip at one fixed stop (today it reads "stopped at" reports NJ Transit does not send) | Stats shows trips checked, 5+ and 10+ late and the worst trip from GPS arrivals, with a new method version | done, #519 and #539 |
 | G3 | Accuracy check: NJ Transit's predictions and the "Usually" range scored against GPS arrivals (offline script, private archive) | A dated result file gives error by how far ahead the prediction was, and the range's real coverage | open |
 | G4 | Raw archive packed per feed every 15 minutes, each answer kept byte for byte with its own hash (plan first) (plan together with B9) | Plan reviewed; then packs restore every answer exactly and writes drop by about 95% | open |
 | G5 | "Measured on N of the last M scheduled days" on the history card and the dashboard range | The card names measured and scheduled days; no-show days are never folded into the histogram | open |

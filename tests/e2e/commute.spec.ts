@@ -242,6 +242,7 @@ test.describe('real data', () => {
     await expect(card.locator('.dep-time')).toContainText(['~8:20 AM', '9:10 AM', '~8:20 AM']);
     await expect(card.locator('.destination-clock .dep-arrival-scheduled').first()).toContainText('9:00 AM');
     await expect(card).toContainText('Estimated by Dale');
+    await expect(card.locator('.dash-zones')).toHaveCount(0); // no fare table in this dataset
 
     await card.locator('.dep').first().click();
     await openMoreDetails(page);
@@ -426,12 +427,14 @@ test.describe('printed timetable data (route 165)', () => {
     const card = page.locator('article[data-favorite-id]');
     await expect(card.locator('.dep-time')).toHaveCount(3);
     await expect(card.locator('.route-badge').first()).toHaveText('165');
+    await expect(card.locator('.dash-zones')).toHaveText('165 fare: zone 5 to zone 1');
 
     // Return trip: board at Port Authority, get off at the same corner's twin on the Westwood-bound side.
     await page.getByRole('button', { name: /Reverse/ }).click();
     await expect(card.locator('[data-end="from"] .highway-name')).toHaveText('New York');
     await expect(card.locator('[data-end="to"] .highway-name')).toHaveText('Westwood');
     await expect(card.locator('[data-end="to"] .commute-stop')).toHaveText('Broadway at Irvington St.');
+    await expect(card.locator('.dash-zones')).toHaveText('165 fare: zone 1 to zone 5');
     // Leaving Port Authority, each row names the gate and says it is the printed rule, not a posted gate.
     await expect(card.locator('.dep-gate')).toHaveCount(3);
     await expect(card.locator('.dep-gate').first()).toHaveText(/^Gate (212|311|312|310)(, door \d+)? · printed rule$/);

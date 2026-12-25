@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 // @ts-expect-error deployment script is ESM
 import { addOfficialFares, addZoneChecks, crossStreets, MIN_ANCHORS, town } from '../../scripts/official-fares.mjs';
 import { parseDataset } from '../../src/domain/dataset';
-import { fareBetween } from '../../src/domain/fare';
+import { fareBetween, tripZones } from '../../src/domain/fare';
 import { strings } from '../../src/ui/i18n';
 import type { Dataset } from '../../src/domain/types';
 
@@ -374,5 +374,48 @@ describe('fare zone label', () => {
     expect(strings.en.fareZones(2, 4)).toBe('2 to 4 zones');
     expect(strings.es.fareZones(2, 3)).toBe('2 o 3 zonas');
     expect(strings.es.fareZones(2, 4)).toBe('entre 2 y 4 zonas');
+  });
+});
+
+describe('fare zones of a saved trip', () => {
+  const ds = run(official()).ds;
+
+  // Trips saved in the app carry no route list: any route between the two stops will do.
+  it("gives each end's own zone, in the direction of travel", () => {
+    expect(tripZones(ds, [], 'A16', 'P1')).toEqual({ route: '165', from: [5, 5], to: [1, 1] });
+    expect(tripZones(ds, [], 'P1', 'A16')).toEqual({ route: '165', from: [1, 1], to: [5, 5] });
+    expect(tripZones(ds, ['R165'], 'P1', 'A16')).toEqual({ route: '165', from: [1, 1], to: [5, 5] });
+  });
+
+  it('keeps both zones of a stop on a boundary', () => {
+    expect(tripZones(ds, [], 'A3', 'P1')).toEqual({ route: '165', from: [2, 3], to: [1, 1] });
+  });
+
+  it('names the 165 when other routes share the trip, and for its express', () => {
+    expect(tripZones(ds, ['R163', 'R165'], 'P1', 'A1')?.route).toBe('165');
+    expect(tripZones(ds, ['R165T'], 'A1', 'P1')?.route).toBe('165');
+  });
+
+  it('says nothing when no 165 carries riders between the stops, even though both have a zone', () => {
+    expect(tripZones(ds, ['R163'], 'P1', 'A1')).toBeUndefined();
+    expect(tripZones(ds, ['R165'], 'A1', 'P1')).toBeUndefined(); // only the 165T runs that way here
+    expect(tripZones({ ...ds, patterns: ds.patterns.filter(p => p.routeId === 'R163') }, [], 'P1', 'A1')).toBeUndefined();
+    const closed = (over: object) => ({ ...ds, patterns: ds.patterns.map(p => p.id === 'out' ? { ...p, ...over } : p) });
+    expect(tripZones(closed({ noPickup: [0] }), [], 'P1', 'A1')).toBeUndefined();
+    expect(tripZones(closed({ noDropOff: [1] }), [], 'P1', 'A1')).toBeUndefined();
+  });
+
+  it('says nothing for a stop with no zone, no fare table or no price', () => {
+    expect(tripZones(ds, [], 'missing', 'P1')).toBeUndefined();
+    expect(tripZones(official(), [], 'A16', 'P1')).toBeUndefined();
+    const { 5: _, ...adult } = ds.publishedFares!.toFromNewYork.adult as Record<string, number>;
+    const unpriced = { ...ds, publishedFares: { ...ds.publishedFares!, toFromNewYork: { ...ds.publishedFares!.toFromNewYork, adult } } };
+    expect(tripZones(unpriced, [], 'A16', 'P1')).toBeUndefined();
+  });
+
+  it('reads plainly in both languages', () => {
+    expect(strings.en.fareTripZones('165', [5, 5], [1, 1])).toBe('165 fare: zone 5 to zone 1');
+    expect(strings.en.fareTripZones('165', [2, 3], [1, 1])).toBe('165 fare: zone 2 or 3 to zone 1');
+    expect(strings.es.fareTripZones('165', [2, 3], [1, 1])).toBe('Tarifa 165: de zona 2 o 3 a zona 1');
   });
 });
