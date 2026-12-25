@@ -74,6 +74,23 @@ test('Pages serializes publishing and only deploys the newest app code on main',
   }
 });
 
+test('the test result is green only when the unit tests and every browser half pass', () => {
+  const { jobs } = workflow('ci.yml');
+  const gate = jobs.test;
+  assert.deepEqual(gate.needs, ['unit', 'browser']);
+  assert.match(gate.if, /!cancelled\(\)/);
+  assert.equal(gate.steps.length, 1);
+  assert.deepEqual(gate.steps[0].env, { UNIT: '${{ needs.unit.result }}', BROWSER: '${{ needs.browser.result }}' });
+  for (const UNIT of ['success', 'failure', 'cancelled', 'skipped', '']) for (const BROWSER of ['success', 'failure', 'cancelled', 'skipped', '']) {
+    const { status } = spawnSync('bash', ['-eo', 'pipefail', '-c', gate.steps[0].run], { env: { ...process.env, UNIT, BROWSER } });
+    assert.equal(status === 0, UNIT === 'success' && BROWSER === 'success', `unit ${UNIT}, browser ${BROWSER}`);
+  }
+  // Every test file runs exactly once: the halves are 1..n, and each run asks for its own part of n.
+  const { half } = jobs.browser.strategy.matrix;
+  assert.deepEqual(half, half.map((_, index) => index + 1));
+  assert.ok(jobs.browser.steps.some(step => step.run === `npm run test:e2e -- --shard=\${{ matrix.half }}/${half.length}`));
+});
+
 test('a file renamed from app code into docs still counts as an app change', () => {
   const guard = workflow('ci.yml').jobs.pages.steps.find(step => step.id === 'main-tip');
   const filter = guard.run.match(/compare[^\n]*\n\s*--jq '([^']+)'/)[1];
@@ -96,12 +113,15 @@ test('an omitted Worker dispatch mode selects read-only qualification', () => {
 });
 
 test('CI installs the headless Chromium shell and keeps every test command', () => {
-  const commands = workflow('ci.yml').jobs.test.steps.map(step => step.run);
-  for (const command of ['npm run check', 'npm test', 'npm run worker:check', 'npm run build:test']) {
+  const { unit, browser } = workflow('ci.yml').jobs;
+  const commands = unit.steps.map(step => step.run), pages = browser.steps.map(step => step.run);
+  for (const command of ['node --test scripts/check-workflows.test.mjs', 'npm run check', 'npm test', 'npm run worker:check']) {
     assert.ok(commands.includes(command), command);
   }
-  const browser = commands.indexOf('npx playwright install --with-deps --only-shell chromium');
-  assert.ok(browser >= 0 && browser < commands.indexOf('npm run test:e2e'));
+  const run = pages.findIndex(command => command?.startsWith('npm run test:e2e'));
+  for (const command of ['npm run build:test', 'npx playwright install --with-deps --only-shell chromium']) {
+    assert.ok(pages.includes(command) && pages.indexOf(command) < run, command);
+  }
 });
 
 // Module specifiers a source file loads at run time: static, re-export, side-effect and dynamic imports.
