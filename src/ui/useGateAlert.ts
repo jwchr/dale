@@ -43,8 +43,10 @@ export function useGateAlert(bus: GateBus | undefined, known: boolean, answer: G
   const matches = (posted: PostedGate) => posted.gate === gate && (!posted.door || !door || posted.door === door);
   const outdated = !!banner && (banner.key !== key || known && !matches(banner.alert.gate));
   // Unknown (the phone was locked, or a check failed) hides the banner but does not count as the rider's OK.
-  const visibleBanner = banner && known && !outdated
-    ? { ...banner.alert, gate: door ? { ...banner.alert.gate, door } : banner.alert.gate } : undefined;
+  // It names only the door posted now (Codex, #557). A door change with no door posted now has nothing to say.
+  const doorOnly = banner?.alert.from?.gate === gate && !door;
+  const visibleBanner = banner && gate !== undefined && known && !outdated && !doorOnly
+    ? { ...banner.alert, gate: { gate, ...(door ? { door } : {}) } } : undefined;
 
   useEffect(() => {
     if (outdated) setBanner(undefined);

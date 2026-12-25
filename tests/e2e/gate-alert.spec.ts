@@ -253,7 +253,20 @@ test('locking the phone or a late door number does not dismiss an alert the ride
   await expect(banner(page)).toHaveCount(0);
   await state.poll([gate212]);
   await expect(banner(page).getByRole('alert')).toHaveText(localized.en.posted);
+  // A door NJ Transit takes back leaves the banner too, without another buzz.
+  await state.poll([gate('212')]);
+  await expect(banner(page).getByRole('alert')).toHaveText('Gate 212 is posted for your 165 bus at 7:15 AM.');
   expect(await buzzes(page)).toBe(1);
+  await state.poll([gate('212', { door: '2' })]);
+  await expect(banner(page).getByRole('alert')).toHaveText('Your 165 bus at 7:15 AM moved to gate 212, door 2. It was gate 212, door 1.');
+  expect(await buzzes(page)).toBe(2);
+  // With no door posted, "moved to gate 212, it was gate 212" would make no sense, so the banner waits.
+  await state.poll([gate('212')]);
+  await expect(banner(page)).toHaveCount(0);
+  await expect(followedGate(page).locator('.gate-big')).toHaveText('Gate 212');
+  await state.poll([gate('212', { door: '2' })]);
+  await banner(page).getByRole('button', { name: 'OK' }).click();
+  await state.poll([gate212]);
   await banner(page).getByRole('button', { name: 'OK' }).click();
   await state.poll([gate212]);
   await expect(banner(page)).toHaveCount(0);
