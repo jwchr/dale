@@ -73,7 +73,7 @@ it('keeps a bus on its trip in all three rider answers after the main feed drops
   h.drop(); await h.poll();
   const before = h.upstream.length;
   expect((await h.live()).observations).toEqual([{ tripInstanceId: 'T1@20261104', vehicleId: 'bus-A', observedAt: h.now(), lat: 40.803, lon: -74.04, via: 'busdv2' }]);
-  expect(await h.buses()).toEqual([expect.objectContaining({ trip: 'T1@20261104', lat: 40.803, observedAt: h.now() })]);
+  expect(await h.buses()).toEqual([expect.objectContaining({ trip: 'T1@20261104', lat: 40.803, observedAt: h.now(), via: 'busdv2' })]);
   h.restart('on');
   expect((await h.departure()).gps).toMatchObject({ vehicleId: 'bus-A', via: 'busdv2', observedAt: h.now() });
   expect(h.upstream).toHaveLength(before);
@@ -82,7 +82,8 @@ it('keeps a bus on its trip in all three rider answers after the main feed drops
 it('adds the dropped bus beside the buses the main feed still lists', async () => {
   const h = harness('on');
   h.addOther(); await h.poll(); h.drop(); await h.poll();
-  expect((await h.buses()).map((b: { trip: string }) => b.trip)).toEqual(['T1@20261104', 'T2@20261104']);
+  // Only the bus the second feed placed says so.
+  expect((await h.buses()).map((b: { trip: string; via?: string }) => [b.trip, b.via])).toEqual([['T1@20261104', 'busdv2'], ['T2@20261104', undefined]]);
 });
 
 it('keeps status counts and the saved main feed free of second-feed positions', async () => {

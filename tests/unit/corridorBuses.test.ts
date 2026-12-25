@@ -70,11 +70,13 @@ describe('reading the Worker answer', () => {
   it('accepts a well-formed answer and drops fields it does not know', () => {
     expect(readCorridorBuses({ ...packet, extra: 1, buses: [{ ...bus, vehicleId: '7001' }] })).toEqual(packet);
     expect(readCorridorBuses({ ...packet, buses: [] })?.buses).toEqual([]);
+    const second = { ...packet, buses: [{ ...bus, via: 'busdv2' }] };
+    expect(readCorridorBuses(second)).toEqual(second);
   });
   it('refuses anything malformed rather than showing part of it', () => {
     for (const bad of [null, 'x', { ...packet, v: 2 }, { ...packet, source: '' }, { ...packet, buses: 'no' },
       { ...packet, buses: [{ ...bus, lat: 91 }] }, { ...packet, buses: [{ ...bus, lon: 'a' }] }, { ...packet, buses: [{ ...bus, route: '' }] },
-      { ...packet, buses: [{ ...bus, observedAt: 0 }] }, { ...packet, buses: [null] },
+      { ...packet, buses: [{ ...bus, observedAt: 0 }] }, { ...packet, buses: [null] }, { ...packet, buses: [{ ...bus, via: 'other' }] },
       { ...packet, buses: Array.from({ length: CORRIDOR_BUSES_MAX + 1 }, () => bus) }]) {
       expect(readCorridorBuses(bad)).toBeUndefined();
     }
