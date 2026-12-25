@@ -17,11 +17,10 @@ concurrency:
 permissions:
   contents: read
 jobs:
-  test:
+  unit:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
-    # The full suite takes about 8 minutes on GitHub's runner and grows with each screen; 10 cut off a passing run (#219).
-    timeout-minutes: 25
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -35,9 +34,43 @@ jobs:
       - run: npm run check
       - run: npm test
       - run: npm run worker:check
+  # The browser tests are most of the wait, so two machines take half of the test files each.
+  browser:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    # The whole suite took about 8 minutes on one runner and grows with each screen; 10 once cut off a passing run (#219).
+    timeout-minutes: 20
+    strategy:
+      # Let the other half finish, so one run shows every failure.
+      fail-fast: false
+      matrix:
+        half: [1, 2]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
       - run: npm run build:test
       - run: npx playwright install --with-deps --only-shell chromium
-      - run: npm run test:e2e
+      - run: npm run test:e2e -- --shard=${{ matrix.half }}/2
+  # The one result to look at before merging, and what publishing waits for. It runs even when a part failed, so a failed,
+  # skipped or timed-out part is a red "test" and never a missing one.
+  test:
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    needs: [unit, browser]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          UNIT: ${{ needs.unit.result }}
+          BROWSER: ${{ needs.browser.result }}
+        run: |
+          echo "unit: $UNIT, browser: $BROWSER"
+          [[ "$UNIT" == success && "$BROWSER" == success ]]
   # Build and deploy are separate jobs. On Dec 2, 2026 four main runs failed because deploy-pages, in the same job, asked
   # GitHub for the artifact under a second after upload and got "Found 0 artifact(s)". A separate job starts later, and
   # the latest run at the tip of main can retry a failed deploy with its original artifact.
