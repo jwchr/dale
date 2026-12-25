@@ -41,13 +41,22 @@ export function tripLines(ds: Dataset, routeIds: readonly string[], fromStopId: 
 
 const MONTH_DAYS = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? (\d{1,2}\b(?:\s*(?:[-–—,&]|and|to|thru|through)\s*\d{1,2}\b(?!\s*(?::|[ap]\.?m)))*)(?:,? (\d{4})\b)?/gi;
 
-/** Every "December 31, 2026", "Dec 02, 2026" or "December 18-20, 2026" in the text, as YYYYMMDD.
- *  A date without a year takes the next year written after it. */
-function writtenDates(text: string, fallbackYear?: string): string[] {
-  let year = fallbackYear;
-  return [...text.matchAll(MONTH_DAYS)].reverse().flatMap(([, month, days, own]) => {
-    year = own ?? year;
-    return year ? days!.match(/\d+/g)!.map(day => `${year}${String(MONTHS.indexOf(month!.toLowerCase()) + 1).padStart(2, '0')}${day.padStart(2, '0')}`) : [];
+const dayNumber = (ymd: string) => Date.UTC(+ymd.slice(0, 4), +ymd.slice(4, 6) - 1, +ymd.slice(6)) / 86_400_000;
+
+/** Every "December 31, 2026", "Dec 02, 2026" or "December 18-20, 2026" in the text, as YYYYMMDD. A day written without
+ *  a year is the one nearest the next full date, else the last full date, else the posting: "December 31, 2026 through
+ *  January 2" ends in 2027. With none of those it is left out. */
+function writtenDates(text: string, posted?: string): string[] {
+  const written = [...text.matchAll(MONTH_DAYS)].map(([, month, days, year]) => ({
+    year, days: days!.match(/\d+/g)!.map(day => `${String(MONTHS.indexOf(month!.toLowerCase()) + 1).padStart(2, '0')}${day.padStart(2, '0')}`),
+  }));
+  const full = (date: typeof written[number] | undefined) => date && `${date.year}${date.days[0]}`;
+  return written.flatMap(({ year, days }, at) => {
+    if (year) return days.map(day => year + day);
+    const near = full(written.slice(at).find(date => date.year)) ?? full(written.slice(0, at).filter(date => date.year).at(-1)) ?? posted;
+    if (!near) return [];
+    const away = (ymd: string) => Math.abs(dayNumber(ymd) - dayNumber(near));
+    return days.map(day => [-1, 0, 1].map(step => `${+near.slice(0, 4) + step}${day}`).sort((a, b) => away(a) - away(b))[0]!);
   });
 }
 
@@ -57,7 +66,7 @@ function writtenDates(text: string, fallbackYear?: string): string[] {
  */
 export function noticeCurrent(text: string, posted: string | undefined, today: string): boolean {
   if (/until further notice/i.test(text)) return true;
-  const dates = writtenDates(text, posted?.slice(0, 4)), last = dates.sort().at(-1);
+  const dates = writtenDates(text, posted), last = dates.sort().at(-1);
   if (last && !/\b(effective|beginning|begins|starting|starts)\b/i.test(text)) return last >= today;
   const since = [last, posted].filter((date): date is string => !!date).sort().at(-1);
   return !since || addDays(since, EFFECTIVE_DAYS) >= today;

@@ -39,6 +39,14 @@ describe('noticeCurrent', () => {
   ])('%s: %s', (text, shown) => expect(noticeCurrent(text, undefined, today)).toBe(shown));
   it.each(['Detour – December 16, 20:30 to 23:00', 'Detour – December 16, 8 p.m. to 11 PM', 'Detour – December 16 to 20 PM'])(
     'a clock time without a year after it is not a day either: %s', text => expect(noticeCurrent(text, '20261215', today)).toBe(false));
+  it.each([
+    ['Detour – December 31, 2026 through January 2', undefined],
+    ['Detour – December 31 through January 2, 2027', undefined],
+    ['Detour – December 31 through January 2', '20261230'],
+  ])('a range over New Year ends on its last day, whichever year is left out: %s', (text, posted) => {
+    expect(noticeCurrent(text, posted, '20270102')).toBe(true);
+    expect(noticeCurrent(text, posted, '20270103')).toBe(false);
+  });
   it('each day keeps its own year', () => {
     expect(noticeCurrent('Detour – Thursday, December 31, 2026 through Saturday, January 2, 2027', undefined, '20270110')).toBe(false);
   });
