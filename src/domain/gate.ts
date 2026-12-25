@@ -8,7 +8,7 @@
 import type { WeekdayType } from './time';
 import type { PublishedGates, TripInstanceId } from './types';
 
-/** How long a posted gate is shown. The Worker reads gates from the Port Authority board it saves every 2 minutes,
+/** How long a posted gate is shown. The Worker reads gates from the Port Authority board it saves about every 90 seconds,
  * so 3 minutes keeps a posted gate on screen between boards. */
 export const GATE_MAX_AGE_MS = 180_000;
 

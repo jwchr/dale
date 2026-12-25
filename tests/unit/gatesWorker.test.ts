@@ -57,16 +57,16 @@ describe('gates in the existing corridor alarm', () => {
     h.deniedRoutes.add('165'); h.setTime(NOW + 60_000); await h.object.alarm();
     expect((h.saved.get('gates-v1') as { token?: unknown }).token).toBeUndefined();
   });
-  it('collects once per minute, keeps its own token across a cold start, and leases requests in one write', async () => {
+  it('collects once per minute, keeps its own token across a cold start, and reserves each poll in one write', async () => {
     const h = harness(); let puts = 0; const put = h.ctx.storage.put; h.ctx.storage.put = async (k, v) => { puts++; return put(k, v); };
     await h.object.alarm();
     expect(h.calls.filter(c => c.url.endsWith('getBusDV'))).toHaveLength(1);
     expect((await h.read()).postings[0]).toMatchObject({ gate: '222', door: '3', boardingIndex: 0, ageMs: 0 });
     await h.object.alarm(); expect(h.calls).toHaveLength(2);
-    // A restart loses only memory: no new authentication, at most one board call, still inside the durable lease.
+    // A restart loses only memory: no new authentication, at most one board call, reserved first.
     await h.cold().alarm(); expect(h.calls).toHaveLength(3); expect(h.calls.filter(c => c.url.endsWith('authenticateUser'))).toHaveLength(1);
     puts = 0; for (let i = 1; i <= 15; i++) { h.setTime(NOW + i * 60_000); await h.object.alarm(); }
-    expect(h.calls).toHaveLength(18); expect(puts).toBeLessThanOrEqual(1);
+    expect(h.calls).toHaveLength(18); expect(puts).toBeLessThanOrEqual(15);
     const state = h.saved.get('state-v1') as Record<string, unknown>; expect(state.token).toBeUndefined(); expect(Object.values((state.busBudget as { hours: Record<string, number> } | undefined)?.hours ?? {})).toEqual([]);
   });
   it('paces consecutive failed logins across routes and restart', async () => {
@@ -211,8 +211,14 @@ describe('gates in the existing corridor alarm', () => {
     expect(h.calls).toHaveLength(5762);
     const state = h.saved.get('state-v1') as { gateBudget: { hours: Record<string, number> } };
     const reserved = Object.values(state.gateBudget.hours).reduce((a, b) => a + b, 0);
-    // Every call was reserved first; leases add at most one unspent lease.
-    expect(reserved).toBeGreaterThanOrEqual(5762); expect(reserved).toBeLessThanOrEqual(5762 + 40);
+    // Every call was reserved first, and nothing was reserved that was not asked.
+    expect(reserved).toBe(5762);
+  }, 30_000);
+  it('a restart every minute reserves only what it asks, so the day never runs out on unsent requests (Dec 25, 2026)', async () => {
+    const h = harness({ ds: fourRoutes() });
+    for (let i = 0; i < 600; i++) { h.setTime(NOW + i * 60_000); await h.cold().alarm(); }
+    expect((await h.read()).routes.some((r: { state: string }) => r.state === 'quota-paused')).toBe(false);
+    expect(gateTotal(h)).toBe(h.calls.length);
   }, 30_000);
   it('keeps rolling limits across Eastern midnight and the 25-hour fall day while accounting by Eastern day', () => {
     const budget: import('../../worker/request-budget').RequestBudget = { hours: {} };
@@ -256,7 +262,7 @@ describe('gates in the existing corridor alarm', () => {
     h.ctx.storage.put = async (k, v) => { if (k === 'state-v1' && fail) throw new Error('synthetic storage failure'); return put(k, v); };
     await h.object.alarm(); expect(h.calls).toEqual([]);
     fail = false; h.setTime(NOW + 60_000); await h.object.alarm();
-    expect(h.calls).toHaveLength(2); expect(gateTotal(h)).toBe(40);
+    expect(h.calls).toHaveLength(2); expect(gateTotal(h)).toBe(2);
   });
   it('a state save that starts while a budget save is pending keeps the reserved requests (Neon review #296, Nov26 c)', async () => {
     const h = harness(); await h.read(); const put = h.ctx.storage.put; let raced = false;
@@ -268,11 +274,17 @@ describe('gates in the existing corridor alarm', () => {
       await put(k, v); return put(k, other);
     };
     await h.object.alarm(); expect(raced).toBe(true); expect(h.calls.length).toBeGreaterThan(0);
-    h.cold(); await h.read(); expect(gateTotal(h)).toBe(40);
+    h.cold(); await h.read(); expect(gateTotal(h)).toBe(2);
   });
-  it('drops lease credit after an hour and reserves again, so every request stays in the ceiling (CodeRabbit #296)', async () => {
-    const h = harness({ ds: fourRoutes() }); await h.object.alarm(); expect(gateTotal(h)).toBe(40);
-    h.setTime(NOW + 3600_000); await h.object.alarm(); expect(gateTotal(h)).toBe(80);
+  it('drops unspent credit after an hour and reserves again, so every request stays in the ceiling (CodeRabbit #296)', async () => {
+    // One slow answer uses up the poll's time, so three of its four reserved boards are left as credit.
+    const h = harness({ ds: fourRoutes() }); let release!: () => void;
+    h.block(new Promise<void>(r => { release = r; })); const pending = h.object.alarm();
+    for (let i = 0; i < 1000 && !h.calls.some(c => c.url.endsWith('getBusDV')); i++) await Promise.resolve();
+    h.setTime(NOW + 30_000); release(); await pending; h.block();
+    expect(h.calls).toHaveLength(2); expect(gateTotal(h)).toBe(5);
+    h.setTime(NOW + 3600_000 + 30_000); await h.object.alarm();
+    expect(h.calls).toHaveLength(6); expect(gateTotal(h)).toBe(9);
   });
   it('makes no upstream call when durable storage fails', async () => {
     const h = harness({ failStore: true }); await h.object.alarm(); expect(h.calls).toEqual([]);

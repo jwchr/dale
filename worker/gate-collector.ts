@@ -3,7 +3,7 @@ import { localYmd } from '../src/domain/time';
 import { authenticateBusDv, loginBlocked, njtRequest, NjtError, recentLogins, safeNjtFailure, type Credentials } from './njt-client';
 import { gateCandidates, GATE_MAX_AGE_MS, matchGateRows, rowRoute, newGateDiagnostics, parseDvResponse, type DvRow, type GateDiagnostics, type Posting } from './gates';
 
-interface RouteState { lastAttemptAt?: number; lastSuccessAt?: number; /** When the whole Port Authority board last answered this route. */ boardAt?: number; state: 'ready' | 'empty' | 'unavailable' | 'quota-paused'; reason?: string; postings: Posting[]; diagnostics: GateDiagnostics }
+interface RouteState { lastAttemptAt?: number; lastSuccessAt?: number; state: 'ready' | 'empty' | 'unavailable' | 'quota-paused'; reason?: string; postings: Posting[]; diagnostics: GateDiagnostics }
 /** Gate auth storage keeps the BUSDV2 token and failed-auth cooldown. Postings expire in 180 s and stay in memory.
  * On restart, the Worker rebuilds postings from the saved Port Authority board while it is fresh. */
 export interface GateAuthState { token?: { value: string; expiresAt: number }; authAt?: number; authFailures?: number;
@@ -11,17 +11,18 @@ export interface GateAuthState { token?: { value: string; expiresAt: number }; a
   authMints?: number[] }
 interface GateStorage { get<T>(key: string): Promise<T | undefined>; put(key: string, value: unknown): Promise<void> }
 /** Requests reserved durably in one write and spent from memory, so a gate poll costs no storage write per request.
- * Unspent credit is lost on restart, which only makes the rolling ceiling more conservative. */
+ * One write reserves what this poll still has to ask, at most this many. The Worker restarts every minute or so and
+ * a restart loses unspent credit, so a fixed lease of 40 used up the day's 6,500 on requests never sent (Dec 25, 2026). */
 const LEASE = 40;
 /** Gate work shares the corridor alarm, so one alarm spends at most this long on boards. It ends well before the
  * 15-second halfway position save and the 30-second history poll; routes left over go first next minute (Codex, Greptile #296). */
 export const GATE_BUDGET_MS = 10_000;
-/** After the whole Port Authority board posts a gate for a route, the per-route request waits this long. The alarm
- * checks gates at least once a minute and a gate may be shown for 3 minutes (GATE_MAX_AGE_MS), so the wait ends one
- * alarm minute plus a 5-second request margin before the board's gate expires: a late board never leaves a gap.
- * With the board every 2 minutes, the check between two boards is skipped most of the time (Dec 13, 2026 review:
- * the old 1-minute wait asked NJ Transit again between every two boards; Codex review #451: 150 seconds let a gate
- * expire before the route asked for itself). */
+/** While the whole Port Authority board is this fresh, no route is asked by itself. The board is the same NJ Transit call
+ * without a route, and it lists every departure for the next three hours (saved boards of Dec 22, 2026: up to 1,021
+ * rows, all with a gate), so a route's own answer for the next hour adds nothing. The alarm checks gates at least once
+ * a minute and a gate may be shown for 3 minutes (GATE_MAX_AGE_MS), so the wait ends one alarm minute plus a 5-second
+ * request margin before the board's gates expire: a late board never leaves a gap (Codex review #451). The next board
+ * is asked well before that (PABT_GATE_MS), so routes ask for themselves only when boards fail. */
 export const BOARD_COVERS_MS = GATE_MAX_AGE_MS - 60_000 - 5_000;
 /** A request needs at least this much of the budget left to start. */
 const MIN_REQUEST_MS = 2_000;
@@ -33,6 +34,8 @@ export class GateCollector {
   /** When the unspent credit was reserved. The rolling ceiling forgets a reservation after 24 hours, so old credit is dropped. */
   private creditAt = 0;
   private pending?: Promise<void>;
+  /** When the newest whole Port Authority board with rows on it arrived. */
+  private boardAt?: number;
   private readonly pabtRoutes: string[];
   constructor(private ds: Dataset, private storage: GateStorage, private env: Credentials & { LIVE_GATES?: string },
     private reserve: (count: number, now: number) => Promise<boolean>, private fetchImpl: typeof fetch, private clock: () => number,
@@ -57,13 +60,13 @@ export class GateCollector {
     if (!this.spare()) throw new NjtError('sql-write-budget');
     await this.storage.put('gates-v1', state);
   }
-  /** Spend reserved credit; reserve a lease (or just what is needed, near the ceiling) before any network I/O. */
-  private async take(count: number, now: number): Promise<boolean> {
+  /** Spend reserved credit; reserve this poll's remaining requests (or just what is needed, near the ceiling) before any network I/O. */
+  private async take(count: number, remaining: number, now: number): Promise<boolean> {
     // Credit older than an hour (or from a clock that moved back) is dropped, long before its reservation
     // leaves the 24-hour window, so every request stays counted in the shared ceiling (CodeRabbit #296).
     if (now < this.creditAt || now - this.creditAt >= 3600_000) this.credit = 0;
     if (this.credit < count) {
-      const lease = Math.max(count, LEASE);
+      const lease = Math.max(count, Math.min(LEASE, remaining));
       if (await this.reserve(lease, now)) this.credit = lease;
       else if (lease > count && await this.reserve(count, now)) this.credit = count;
       else return false;
@@ -82,22 +85,23 @@ export class GateCollector {
     const tried = (route: string) => this.routes[route]?.lastAttemptAt ?? -Infinity;
     const routes = [...new Set(candidates.filter(c => c.at >= startedAt && c.at < startedAt + 3600_000).map(c => c.route))]
       .sort((a, b) => tried(a) - tried(b) || (a < b ? -1 : a > b ? 1 : 0));
-    for (const route of routes) {
+    for (const [index, route] of routes.entries()) {
       const now = this.clock();
+      // A board that arrived while this poll was asking covers the routes that are left too.
+      if (this.boardAt !== undefined && now >= this.boardAt && now - this.boardAt < BOARD_COVERS_MS) break;
       // Out of budget (or a clock that moved back): stop, so the alarm is free for positions and history.
       if (now < startedAt || deadline - now < MIN_REQUEST_MS) break;
       if (!candidates.some(c => c.route === route && c.at >= now && c.at < now + 3600_000)) continue;
       const r = this.routes[route] ??= { state: 'unavailable', postings: [], diagnostics: newGateDiagnostics(now) };
       // A clock that moved backwards also waits (negative difference).
       if (r.lastAttemptAt !== undefined && now - r.lastAttemptAt < 60_000) continue;
-      if (r.boardAt !== undefined && now >= r.boardAt && now - r.boardAt < BOARD_COVERS_MS) continue;
       r.lastAttemptAt = now;
       if (r.diagnostics.day !== localYmd(now, 'America/New_York')) r.diagnostics = newGateDiagnostics(now);
       const needsAuth = !this.auth.token || this.auth.token.expiresAt <= now;
       try {
         const authFailures = this.auth.authFailures ?? 0, authMints = recentLogins(this.auth.authMints, now);
         if (needsAuth && loginBlocked(now, this.auth.authAt, authFailures, !this.auth.token, authMints)) throw new NjtError('authentication-cooldown');
-        if (!await this.take(needsAuth ? 2 : 1, now)) throw new NjtError('request-ceiling');
+        if (!await this.take(needsAuth ? 2 : 1, routes.length - index + Number(needsAuth), now)) throw new NjtError('request-ceiling');
         if (needsAuth) {
           // Save the attempt first, and take the delay in memory only after that write succeeds.
           const attempt = { ...this.auth, authAt: now, authFailures: authFailures + 1, authMints: [...authMints, now] };
@@ -126,34 +130,31 @@ export class GateCollector {
       }
     }
   }
-  /** Gates from a whole Port Authority board fetched elsewhere. Routes on the board count as answered, so the
-   * per-route poll waits (BOARD_COVERS_MS) and spends nothing; a route the board does not post a gate for is left to that poll. */
+  /** Gates from a whole Port Authority board fetched elsewhere. It answers every route with a trip to board, also one
+   * it posts no gate for, so the per-route poll waits (BOARD_COVERS_MS) and spends nothing. */
   ingestBoard(rows: DvRow[], receivedAt: number) {
     if (this.env.LIVE_GATES !== 'enabled' || !Number.isFinite(receivedAt)) return;
     const now = this.clock();
     // A board from the future (clock moved back) or older than a gate may be shown is not used.
     if (receivedAt > now || now - receivedAt >= GATE_MAX_AGE_MS) return;
-    const candidates = gateCandidates(this.ds, receivedAt), byRoute = new Map<string, DvRow[]>(), covered = new Set<string>();
+    // An empty board says nothing about any route, so routes still ask for themselves.
+    if (!rows.length) return;
+    this.boardAt = Math.max(this.boardAt ?? -Infinity, receivedAt);
+    const candidates = gateCandidates(this.ds, receivedAt), byRoute = new Map<string, DvRow[]>();
     // Grouped by variant (165T, 165P), which the board posts under the base number "165".
     for (const row of rows) { const route = rowRoute(row); if (typeof route === 'string') byRoute.set(route, [...byRoute.get(route) ?? [], row]); }
-    for (const [route, routeRows] of byRoute) {
-      const routeCandidates = candidates.filter(c => c.route === route);
-      if (!routeCandidates.length) continue;
+    for (const route of new Set(candidates.map(c => c.route))) {
+      const routeRows = byRoute.get(route) ?? [], routeCandidates = candidates.filter(c => c.route === route);
       const r = this.routes[route] ??= { state: 'unavailable', postings: [], diagnostics: newGateDiagnostics(receivedAt) };
       // Never replace newer evidence with an older board.
       if (r.lastSuccessAt !== undefined && receivedAt < r.lastSuccessAt) continue;
       if (r.diagnostics.day !== localYmd(receivedAt, 'America/New_York')) r.diagnostics = newGateDiagnostics(receivedAt);
       const postings = matchGateRows(routeRows, routeCandidates, receivedAt, r.diagnostics);
-      // Board rows that match no trip never blank a gate already posted; it still expires by age, and the
-      // route asks for itself next minute because the board did not cover it (Neon review #451).
-      if (!postings.length && r.postings.length) continue;
+      // A board that matches none of the route's trips never blanks a gate already posted; it still expires by age (Neon review #451).
+      if (!postings.length && r.postings.some(p => receivedAt - p.receivedAt < GATE_MAX_AGE_MS)) continue;
       r.postings = postings; r.lastSuccessAt = receivedAt; r.lastAttemptAt = Math.max(r.lastAttemptAt ?? -Infinity, receivedAt);
       r.state = postings.length ? 'ready' : 'empty'; delete r.reason;
-      // Only a posted gate covers the route; rows that matched no trip (another terminal, no gate yet) leave it to its own request.
-      if (postings.length) { r.boardAt = receivedAt; covered.add(route); }
     }
-    // A newer board that no longer posts a gate for a route ends that route's wait (Codex review #451).
-    for (const [route, r] of Object.entries(this.routes)) if (!covered.has(route) && r.boardAt !== undefined && receivedAt >= r.boardAt) delete r.boardAt;
   }
   answer() {
     if (this.env.LIVE_GATES !== 'enabled') return { v: 1, available: false };
