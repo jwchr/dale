@@ -294,7 +294,7 @@ it('retains stops from before UTC midnight for 24 hours and ignores older server
     'Dale has left bus records out of 2 saved polls because a batch was too large, most recently in the last 24 hours.',
     "Earlier buses could not save all its data in the last 24 hours because the day's database writes ran out. It saved data again afterward.",
     'Road times stopped at Dale’s daily request allowance in the last 24 hours.',
-    'Stats stopped at a limit in the last 24 hours because its work allowance for the day ran out.',
+    'Stats hit a limit in the last 24 hours because its work allowance for the day ran out.',
   ]);
   for (const t of [NOW - 24 * 3_600_000, NOW + 1]) expect(limitProblems({ ...health, limits: events(t) }, NOW)).toEqual([]);
   expect(limitProblems(health, NOW)).toEqual([]);

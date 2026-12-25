@@ -381,6 +381,7 @@ function addRecentLimits(problems: string[], limits: NonNullable<LimitHealth['li
   if (event && recent(event.at) && !(event.job === 'earlier-buses' && event.at === earlier?.at)) {
     const job = Object.hasOwn(LIMIT_JOBS, event.job) ? LIMIT_JOBS[event.job] : 'A saving job';
     const reason = Object.hasOwn(STOPPED, event.reason) ? STOPPED[event.reason] : 'the server did not say which limit';
-    problems.push(`${job} stopped at a limit in the last 24 hours because ${reason}.`);
+    // The job may have carried on with less, such as a day counted without a neighbor's schedule, so this never says it stopped.
+    problems.push(`${job} hit a limit in the last 24 hours because ${reason}.`);
   }
 }
