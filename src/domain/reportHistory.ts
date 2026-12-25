@@ -5,7 +5,7 @@ import { byId } from './datasetIndex.ts';
 // from the invented demo. No position is stored, only the stop and times the rider already chose.
 import { reportId, type BusSession, type CapacityLevel, type RiderReportKind } from './busLock';
 import type { Dataset, Departure, LockableDeparture } from './types';
-import { isNjtHoliday } from './holidays';
+import { isNjtHoliday, isNjtHolidayItself } from './holidays';
 import { weekdayType, type WeekdayType } from './time';
 import { tripTimeAt } from './schedule';
 
@@ -39,7 +39,8 @@ export const MAX_CLEARED_IDS = 2000;
 const KINDS = new Set(['no_bus', 'arrived', 'passed_without_stopping', 'capacity']);
 const LEVELS = new Set(['seats', 'standing', 'full']);
 
-export const historyDayType = (date: string): DayType => isNjtHoliday(date) ? 'holiday' : weekdayType(date);
+/** Only a holiday itself is its own kind of day: Christmas Eve and New Year's Eve run weekday-style service. */
+export const historyDayType = (date: string): DayType => isNjtHolidayItself(date) ? 'holiday' : weekdayType(date);
 
 /** The scheduled slot of a departure: its stop time in the trip, in minutes of the service day. */
 export function slotOf(ds: Dataset, dep: LockableDeparture): number | undefined {
@@ -230,7 +231,7 @@ export function summarize(ds: Dataset, history: readonly PastReport[], dep: Depa
   if (slot === undefined) return undefined;
   const stopId = dep.pattern.stopIds[dep.stopIndex];
   const dayType = historyDayType(dep.serviceDate);
-  const same = history.filter((p) => p.session !== excludeSession && p.date !== dep.serviceDate && p.stopId === stopId && p.routeId === dep.route.id && p.slot === slot && (isNjtHoliday(p.date) ? 'holiday' : p.dayType) === dayType);
+  const same = history.filter((p) => p.session !== excludeSession && p.date !== dep.serviceDate && p.stopId === stopId && p.routeId === dep.route.id && p.slot === slot && historyDayType(p.date) === dayType);
   if (!same.length) return undefined;
   const sessions = (kind: PastReport['kind']) => new Set(same.filter((p) => p.kind === kind).map((p) => p.session));
   // One arrival per ride: the first one the rider reported.

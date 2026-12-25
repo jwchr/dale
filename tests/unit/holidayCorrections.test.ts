@@ -71,6 +71,27 @@ it('is applied to the downloaded schedule, while the saved copy keeps NJ Transit
   expect(kept).toBe(text);
 });
 
+it('puts back a line NJ Transit\'s file left out on New Year\'s Day, only while no garage runs it', () => {
+  const NYD = '20270101', SAT = 'IRONBOND-614-Saturday';
+  const feed355 = (change?: (ds: Dataset) => void) => {
+    const ds = nyDataset(2, [{ ...nyTrip('sat-355', [0, 5, 30]), serviceId: SAT }, { ...nyTrip('sun-355', [9, 14, 39]), serviceId: 'MEADLAND-614-Sunday' }]);
+    const cal = (day: number): Dataset['calendars'][string] => ({ days: [0, 1, 2, 3, 4, 5, 6].map((d) => d === day) as Dataset['calendars'][string]['days'], start: '20261223', end: '20270122', added: [], removed: [] });
+    ds.calendars = { [SAT]: cal(5), 'MEADLAND-614-Sunday': cal(6) };
+    change?.(ds);
+    return ds;
+  };
+  const ds = withHolidayCorrections(feed355());
+  expect(running(ds, NYD)).toEqual(['sat-355']);
+  expect(dayTypeOf(ds.calendars[SAT]!, NYD)).toBe('saturday');
+  expect(onlyByCorrection(ds, 'sat-355', NYD)).toBe(true);
+  for (const change of [
+    (d: Dataset) => { d.calendars['MEADLAND-614-Sunday']!.added.push(NYD); },
+    (d: Dataset) => { d.calendars['IRONBOND-NYR'] = { ...d.calendars[SAT]!, days: [false, false, false, false, false, false, false], added: [NYD] }; },
+    (d: Dataset) => { d.calendars[SAT]!.removed.push(NYD); },
+    (d: Dataset) => { d.calendars[SAT]!.added.push(NYD); },
+  ]) { const fixed = feed355(change); expect(withHolidayCorrections(fixed)).toBe(fixed); }
+});
+
 it('gives every correction a real date, two calendars and NJ Transit\'s own page as its source', () => {
   for (const c of HOLIDAY_CORRECTIONS) {
     expect(c.date).toMatch(/^20\d{6}$/); expect(c.wrong).not.toBe(c.right);

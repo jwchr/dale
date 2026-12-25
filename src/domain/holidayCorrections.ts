@@ -3,26 +3,39 @@ import { isServiceActive } from './schedule';
 import type { Dataset, ServiceCalendar } from './types';
 
 /**
- * Days on which NJ Transit's schedule file runs a garage's normal weekday buses although NJ Transit's own published
- * holiday table says otherwise. Each entry only swaps two calendars that are already in the file, so no trip or time
- * is ever made up. An entry does nothing once NJ Transit fixes the file; delete it when its day has passed.
+ * Days on which NJ Transit's schedule file disagrees with NJ Transit's own published holiday table: a garage left on
+ * its normal weekday buses (`wrong`), or a line left out altogether (no `wrong`). Each entry only turns calendars that are
+ * already in the file on or off, so no trip or time is ever made up. An entry does nothing once NJ Transit fixes the file; delete it when its day has passed.
  */
-export interface HolidayCorrection { date: string; wrong: string; right: string; source: string }
+export interface HolidayCorrection { date: string; wrong?: string; right: string; source: string }
 export const HOLIDAY_CORRECTIONS: readonly HolidayCorrection[] = [
   // Every other garage switches to Sunday service on Christmas Day; the Oradell garage (127, 144, 162, 163, 164, 166,
   // 167T, 177X) was left on weekdays. The table lists 163, 164 and 166 as Sunday and 144, 162 and 177 as no service.
   { date: '20261225', wrong: 'ORADELL-614-WeekDay', right: 'ORADELL-614-Sunday',
     source: 'https://www.njtransit.com/bus-holiday-schedules/christmas-day-12252026' },
+  // The Ironbound garage runs the 355 on Saturdays and the Meadowlands garage on Sundays. On New Year's Day the file has
+  // Ironbound on Sunday and Meadowlands on Saturday service, so no 355 at all; the table lists the 355 as Saturday.
+  { date: '20270101', right: 'IRONBOND-614-Saturday',
+    source: 'https://www.njtransit.com/bus-holiday-schedules/new-years-day-112027' },
 ];
+
+/** The routes with a trip on one of the calendars `on` picks. */
+const linesOf = (ds: Dataset, on: (serviceId: string) => boolean) =>
+  [...new Set(ds.trips.filter((t) => ds.calendars[t.serviceId] && on(t.serviceId)).map((t) => byId(ds).patterns.get(t.patternId)?.routeId))];
 
 /** The schedule with those days put right. Returns the same object when nothing applies; never changes its input. */
 export function withHolidayCorrections<T extends Dataset>(ds: T, corrections = HOLIDAY_CORRECTIONS): T {
   let calendars: Record<string, ServiceCalendar> | undefined;
   for (const { date, wrong, right } of corrections) {
-    const from = (calendars ?? ds.calendars)[wrong], to = (calendars ?? ds.calendars)[right];
-    if (!from || !to || !isServiceActive(from, date) || isServiceActive(to, date) || to.removed.includes(date)) continue;
-    calendars = { ...(calendars ?? ds.calendars),
-      [wrong]: { ...from, added: from.added.filter((d) => d !== date), removed: [...from.removed, date] },
+    const now = calendars ?? ds.calendars, to = now[right], garage = right.split('-')[0] + '-';
+    // Only the one wrong calendar may be running for this garage; anything else means NJ Transit changed the file.
+    const running = Object.keys(now).filter((id) => id.startsWith(garage) && isServiceActive(now[id]!, date));
+    if (!to || to.removed.includes(date) || running.join() !== (wrong ?? '')) continue;
+    // A line that was left out is only put back while no garage runs it that day.
+    if (!wrong && linesOf(ds, (id) => id !== right && isServiceActive(now[id]!, date)).some((r) => linesOf(ds, (id) => id === right).includes(r))) continue;
+    const from = wrong ? now[wrong] : undefined;
+    calendars = { ...now,
+      ...(wrong && from ? { [wrong]: { ...from, added: from.added.filter((d) => d !== date), removed: [...from.removed, date] } } : {}),
       [right]: { ...to, added: [...to.added, date], corrected: [...(to.corrected ?? []), date] } };
   }
   return calendars ? { ...ds, calendars } : ds;
