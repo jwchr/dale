@@ -6,6 +6,7 @@ import { byId } from './datasetIndex.ts';
 // IDs, coordinates, trip IDs or per-trip rows; a cell holds only counts, a service-date set and three records.
 import { MIN_HISTORY, observedArrivals, type ObservedArrival } from './etaBacktest';
 import { GPS_CONTINUITY_MS, MAX_GPS_CONTINUITY, gpsPasses, stopsKey, validFix, type GpsCarry, type GpsFix } from './gpsArrivals';
+import { tripNamesWrong } from './holidayCorrections';
 import { isNjtHolidayItself } from './holidays';
 import type { VehicleObservation } from './lock';
 import { validServiceDate } from './liveBus';
@@ -114,7 +115,7 @@ export function arrivalEvents(ds: Dataset, arrivals: readonly ObservedArrival[])
     if (!onCorridorLine(route.shortName)) { skip('outside-corridor'); continue; }
     if (pattern.stopIds[a.stopIndex] !== a.stopId) { skip('stop-mismatch'); continue; }
     const calendar = ds.calendars[trip.serviceId];
-    if (!validServiceDate(serviceDate) || !calendar || !isServiceActive(calendar, serviceDate)) { skip('inactive-date'); continue; }
+    if (!validServiceDate(serviceDate) || !calendar || !isServiceActive(calendar, serviceDate) || tripNamesWrong(trip.serviceId, serviceDate)) { skip('inactive-date'); continue; }
     const seconds = trip.times[a.stopIndex];
     if (seconds === undefined || !Number.isSafeInteger(seconds) || seconds < 0 || seconds >= 48 * 3600 || trip.estimated?.includes(a.stopIndex)) { skip('estimated-time'); continue; }
     const day = dayIndex(serviceDate);

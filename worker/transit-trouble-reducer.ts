@@ -1,6 +1,7 @@
 // Private per-day sets. Only finishDay's fixed aggregate fields can be published.
 import { dayTypeOf } from '../src/domain/arrivalConfidence';
 import { GPS_BRACKET_MS, GPS_CONTINUITY_MS, MAX_GPS_CONTINUITY, gpsPasses, stopsKey, validFix, type GpsCarry } from '../src/domain/gpsArrivals';
+import { tripNamesWrong } from '../src/domain/holidayCorrections';
 import { isNjtHoliday } from '../src/domain/holidays';
 import { LIVE_MAX_AGE_MS, LIVE_SOURCE, validServiceDate, validVehicleId } from '../src/domain/liveBus';
 import { isServiceActive, tripArrivalAt } from '../src/domain/schedule';
@@ -169,7 +170,7 @@ function sampleStop(work: TroubleWork, day: Window, ds: Dataset, p: Presence, i:
   if (prev && sameBusAndStop && (gps && !prev.gps || sameSource && prev.at < at || !gps && prev.gps && prev.at < day.start)) return;
   const trip = p.match.trip, calendar = ds.calendars[trip.serviceId]!;
   const dayType = isNjtHoliday(p.serviceDate) ? 'holiday' : dayTypeOf(calendar, p.serviceDate);
-  const scheduled = trip.estimated?.includes(i) ? undefined : tripArrivalAt(ds, trip, p.serviceDate, i);
+  const scheduled = trip.estimated?.includes(i) || tripNamesWrong(trip.serviceId, p.serviceDate) ? undefined : tripArrivalAt(ds, trip, p.serviceDate, i);
   const delay = scheduled !== undefined && canMeasure ? at - scheduled : null;
   if (prev && (!sameBusAndStop || (sameSource && prev.at === at && prev.delay !== null && delay !== null && prev.delay !== delay))) {
     prev.conflict = true;
