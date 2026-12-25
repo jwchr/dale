@@ -18,6 +18,9 @@ nights that feed drops most buses at midnight Eastern. Measured in the private r
 
 New trips after midnight still appear. Trips already under way do not come back.
 
+Likely cause, not confirmed by NJ Transit: the feed drops a trip that is not on the new day's timetable. Over the four
+midnights with a drop, 175 of the 176 dropped buses on Dale's routes were on such a trip. 56 buses on such trips stayed.
+
 ## What NJ Transit still sends
 
 The Worker already polls BUSDV2 `getVehicleLocations` about every 30 seconds for Stats and the live map. Each row has
@@ -42,12 +45,15 @@ A BUSDV2 row becomes a bus position for a trip only when all of these hold:
    or without the trailing letter. (BUSDV2 says 163 for a 163T trip: 456 of 3,748 corridor rows on Dec 25 differ only
    that way, and no row differs otherwise.)
 3. The service date resolves with the existing `resolveOmittedDate`: exactly one active date fits, or the row is not used.
-4. The bus number is valid, the coordinates are valid, and no other row in the same answer puts another bus on that
+   The answer must also come between 10 minutes before the trip's first departure and 60 minutes after its last one. The
+   wider 3-hour margin of `resolveOmittedDate` only tells one service day from the next.
+4. The bus number is valid, the coordinates are valid and not 0,0, and no other row in the same answer puts another bus on that
    trip or this bus on another trip. Repeated identical rows count once.
 5. **Age.** The time is when Dale first received these coordinates for this bus, never the poll time. A bus that has not
    moved therefore ages and goes stale after two minutes, as now. A new place counts only when the answer before it came
-   at most 90 seconds earlier; after a longer gap or a Worker restart, memory starts over and rows wait until the bus
-   moves. A bus missing from one answer is forgotten.
+   at most 90 seconds earlier; after a longer gap or a Worker restart, memory starts over. This is kept per bus, in the one
+   Durable Object that polls: any bus without an earlier place, whether new, back after a gap or first seen after a
+   restart, has no time until a later answer shows it somewhere else. A bus missing from one answer is forgotten.
 
 The position keeps a source mark (`busdv2`). The bus page's source line says the position is from NJ Transit's second
 bus feed and that its age is when Dale received it. No new screen or setting.
@@ -90,7 +96,18 @@ The Worker variable `SECOND_FEED_GPS` turns it off without a code change.
 - After midnight the age rule keeps 122 to 178 of the buses only the second feed has, and leaves out 3 to 5.
 - Before midnight no bus was in the second feed without having been in the main feed.
 
-So an unmoved bus ages, and rule 1 does not need to wait for the main feed to have listed the bus first.
+So an unmoved bus ages.
+
+Small moves count as new positions. On Dec 23, of 4,987 second-feed moves under 25 meters where the main feed also had
+the bus, 4,972 came with a main-feed GPS time under a minute old. A place that shifts a few meters is a working GPS on a
+standing bus; a dead one repeats the same numbers. A distance threshold would call live buses stale.
+
+**Daytime.** The rule runs all day, so it was replayed on Wednesday, Dec 23: 7:20 to 7:50 AM, 1:00 to 1:20 PM and 4:45 to
+5:15 PM, 155 answers, with 130 to 467 buses a poll on Dale's routes in the main feed. Without the time limit in rule 3 it
+added 12 buses for one poll each. Six were in the morning, more than 10 minutes before a trip the main feed had not
+listed yet; the time limit removes them. Six were in the afternoon, on trips under way that the main feed had listed
+before. No finished trip was ever added. So rule 1 does not ask for an earlier sighting in the main feed: that memory
+would be lost in a restart, and one restart just after midnight would then switch the backup off for the night.
 
 The built rule was then replayed on saved answers around four midnights. Buses on Dale's routes:
 
