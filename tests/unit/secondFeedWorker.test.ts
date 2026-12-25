@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it } from 'vitest';
 import { parseLiveSnapshot } from '../../src/domain/liveBus';
 import { createFeedClass, createRouter } from '../../worker/service';
-import { binaryFeed, liveDataset as ds, NOW, vehicle } from '../helpers/liveBus';
+import { binaryFeed, descriptor, liveDataset as ds, NOW, vehicle } from '../helpers/liveBus';
 
 const databases: DatabaseSync[] = [];
 afterEach(() => { for (const db of databases.splice(0)) db.close(); });
@@ -11,7 +11,7 @@ afterEach(() => { for (const db of databases.splice(0)) db.close(); });
 function harness(flag?: string) {
   const db = new DatabaseSync(':memory:'); databases.push(db);
   const values = new Map<string, unknown>(), objects = new Map<string, ArrayBuffer>(), upstream: string[] = [];
-  let alarm: number | null = null, now = NOW, listed = true, lat = 40.80, mainDown = false;
+  let alarm: number | null = null, now = NOW, listed = true, lat = 40.80, mainDown = false, other = false;
   const storage = {
     sql: { get databaseSize() { return 64_000; }, exec(query: string, ...parameters: (string | number | null)[]) {
       const rows = db.prepare(query).all(...parameters);
@@ -37,24 +37,29 @@ function harness(flag?: string) {
       ? [{ VehicleID: 'bus-A', VehicleRoute: '165', VehicleInternalTripNumber: 'T1', VehicleLat: String(lat), VehicleLong: '-74.04' }] : []);
     if (method === 'getVehiclePositions') {
       if (mainDown) return new Response(null, { status: 500 });
-      return new Response(new Uint8Array(binaryFeed(listed ? [{ id: 'v', vehicle: vehicle({ timestamp: now / 1000 - 5, position: { latitude: lat, longitude: -74.04 } }) }] : [], { timestamp: now / 1000 })).buffer);
+      return new Response(new Uint8Array(binaryFeed([
+        ...(listed ? [{ id: 'v', vehicle: vehicle({ timestamp: now / 1000 - 5, position: { latitude: lat, longitude: -74.04 } }) }] : []),
+        ...(other ? [{ id: 'w', vehicle: vehicle({ trip: { ...descriptor, tripId: 'T2' }, vehicle: { id: 'bus-B' }, timestamp: now / 1000 - 5, position: { latitude: 40.9, longitude: -74.05 } }) }] : []),
+      ], { timestamp: now / 1000 })).buffer);
     }
     if (method === 'getTripUpdates') return new Response(new Uint8Array(binaryFeed([], { timestamp: now / 1000 })).buffer);
     return Response.json([]);
   };
   const Feed = createFeedClass(ds, fetch, () => now), router = createRouter(ds);
   const ctx = { storage, blockConcurrencyWhile: async <T,>(fn: () => Promise<T>) => fn(), waitUntil: () => { /* Finished by the next poll. */ } };
-  const env = { HISTORY_COLLECTION: 'enabled', RAW_ARCHIVE: 'enabled', BUSDV_RAW: 'enabled', ...(flag ? { SECOND_FEED_GPS: flag } : {}),
+  const env = { HISTORY_COLLECTION: 'enabled', RAW_ARCHIVE: 'enabled', BUSDV_RAW: 'enabled', SECOND_FEED_GPS: flag,
     NJT_API_USERNAME: 'synthetic', NJT_API_PASSWORD: 'synthetic', HISTORY_ARCHIVE: bucket,
     FEED: { idFromName: () => 'one', get: () => actor } };
-  const actor = new Feed(ctx, env);
+  // Cloudflare drops the idle object between polls, so every poll here starts a new one from the saved state.
+  let actor = new Feed(ctx, env);
   const json = async (path: string) => {
     const response = await router.fetch(new Request(`https://worker.invalid${path}`, { headers: { origin: 'https://jwchr.github.io' } }), env);
     expect(response.status).toBe(200);
     return response.json();
   };
-  const poll = async (step = 30_000) => { now += step; lat = Math.round((lat + 0.001) * 1000) / 1000; await actor.alarm(); };
-  return { upstream, poll, values, now: () => now, drop: () => { listed = false; }, breakMain: () => { mainDown = true; },
+  const poll = async (step = 30_000) => { now += step; lat = Math.round((lat + 0.001) * 1000) / 1000; actor = new Feed(ctx, env); await actor.alarm(); };
+  const restart = (flag?: string) => { env.SECOND_FEED_GPS = flag; actor = new Feed(ctx, env); };
+  return { upstream, poll, restart, values, now: () => now, drop: () => { listed = false; }, addOther: () => { other = true; }, breakMain: () => { mainDown = true; },
     live: async () => parseLiveSnapshot(await json('/v1/live?trip=T1&date=20261104'), ds, 'T1', '20261104', now),
     buses: async () => (await json('/v1/buses')).buses,
     departure: async () => (await json(`/v1/departures?q=${encodeURIComponent(JSON.stringify([{ tripId: 'T1', serviceDate: '20261104', stopIndex: 0, toStopIndex: 2 }]))}`)).items[0],
@@ -69,16 +74,23 @@ it('keeps a bus on its trip in all three rider answers after the main feed drops
   const before = h.upstream.length;
   expect((await h.live()).observations).toEqual([{ tripInstanceId: 'T1@20261104', vehicleId: 'bus-A', observedAt: h.now(), lat: 40.803, lon: -74.04, via: 'busdv2' }]);
   expect(await h.buses()).toEqual([expect.objectContaining({ trip: 'T1@20261104', lat: 40.803, observedAt: h.now() })]);
+  h.restart('on');
   expect((await h.departure()).gps).toMatchObject({ vehicleId: 'bus-A', via: 'busdv2', observedAt: h.now() });
   expect(h.upstream).toHaveLength(before);
 });
 
-it('keeps status counts and saved state on the main feed alone', async () => {
+it('adds the dropped bus beside the buses the main feed still lists', async () => {
+  const h = harness('on');
+  h.addOther(); await h.poll(); h.drop(); await h.poll();
+  expect((await h.buses()).map((b: { trip: string }) => b.trip)).toEqual(['T1@20261104', 'T2@20261104']);
+});
+
+it('keeps status counts and the saved main feed free of second-feed positions', async () => {
   const h = harness('on');
   await h.poll(); h.drop(); await h.poll();
   expect((await h.live()).observations).toHaveLength(1);
   expect(await h.status()).toMatchObject({ reportingBuses: 0, exampleTrip: null });
-  expect(JSON.stringify(h.values.get('state-v1'))).not.toContain('"via"');
+  expect(h.values.get('state-v1')).toMatchObject({ vehicles: { observations: [] }, secondFeed: { buses: { 'bus-A': { trip: 'T1@20261104' } } } });
 });
 
 it('changes nothing while the switch is off', async () => {
@@ -87,7 +99,17 @@ it('changes nothing while the switch is off', async () => {
     await h.poll(); h.drop(); await h.poll();
     expect((await h.live()).observations).toEqual([]);
     expect(await h.buses()).toEqual([]);
+    expect(h.values.get('state-v1')).toMatchObject({ vehicles: { observations: [] } });
+    expect((h.values.get('state-v1') as { secondFeed?: unknown }).secondFeed).toBeUndefined();
   }
+});
+
+it('drops the saved positions when the switch is turned off', async () => {
+  const h = harness('on');
+  await h.poll(); h.drop(); await h.poll();
+  expect(await h.buses()).toHaveLength(1);
+  h.restart();
+  expect(await h.buses()).toEqual([]);
 });
 
 it('adds no bus once the main feed itself is down', async () => {

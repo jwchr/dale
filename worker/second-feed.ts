@@ -2,14 +2,25 @@ import { validVehicleId, LIVE_MAX_AGE_MS } from '../src/domain/liveBus';
 import type { VehicleObservation } from '../src/domain/lock';
 import { tripInstanceId, type Dataset } from '../src/domain/types';
 import { isVehicleLocationRow, locationFix, locationRoute, locationVehicleId } from './busdv-archive';
+import { tripTimeAt } from '../src/domain/schedule';
 import type { NormalizedFeed } from './normalize';
 import { resolveOmittedDate } from './service-date';
 
 /** Longest wait between two answers that still says when a bus reached a new place. Polls run about every 30 s. */
 export const SECOND_FEED_MAX_GAP_MS = 90_000;
+/**
+ * A row counts only from shortly before its trip starts until an hour after it should end. This feed names the next
+ * trip early (seen on saved rush-hour answers: buses more than 10 minutes ahead of a trip the main feed had not listed).
+ */
+export const SECOND_FEED_EARLY_MS = 10 * 60_000, SECOND_FEED_LATE_MS = 60 * 60_000;
 /** BUSDV2 gives the plain route number for a lettered trip: 163 for 163T. */
 const plainRoute = (value: string) => value.replace(/[A-Z]+$/, '');
-type Place = { lat: number; lon: number; at?: number };
+/**
+ * What one answer said about each bus on Dale's trips. `at` is when its place first arrived, unknown until it moves;
+ * `trip` is set once both trip and time are known. The caller saves this between answers: Cloudflare drops the idle
+ * object after about 10 seconds, so nearly every answer is read by a fresh one.
+ */
+export interface SecondFeedState { at: number; buses: Record<string, { lat: number; lon: number; at?: number; trip?: string }> }
 
 /**
  * Bus positions from NJ Transit's second bus feed (BUSDV2 getVehicleLocations), which keeps buses that the main feed
@@ -20,7 +31,6 @@ type Place = { lat: number; lon: number; at?: number };
 export function createSecondFeed(ds: Dataset) {
   const trips = new Map(ds.trips.map(t => [t.id, t])), patterns = new Map(ds.patterns.map(p => [p.id, p]));
   const routes = new Map(ds.routes.map(r => [r.id, r]));
-  let places = new Map<string, Place>(), lastAt: number | undefined;
 
   const tripNumber = (row: Record<string, unknown>) => String(row.VehicleInternalTripNumber ?? '').trim();
   /** The trip a row names, when its route agrees and exactly one service date fits. */
@@ -30,14 +40,16 @@ export function createSecondFeed(ds: Dataset) {
     const named = locationRoute(row);
     if (!trip || !route || !named || (named !== route.shortName && named !== plainRoute(route.shortName))) return;
     const date = resolveOmittedDate(ds, trip, at);
-    return date && tripInstanceId(trip.id, date);
+    if (!date || at < tripTimeAt(ds, trip, date, 0) - SECOND_FEED_EARLY_MS
+      || at > tripTimeAt(ds, trip, date, trip.times.length - 1) + SECOND_FEED_LATE_MS) return;
+    return tripInstanceId(trip.id, date);
   }
 
-  /** Read one answer. Returns the positions whose trip and time are both known. */
-  return function take(rows: readonly unknown[], receivedAt: number): VehicleObservation[] {
+  /** Read one answer, given what the answer before it said. */
+  return function take(rows: readonly unknown[], receivedAt: number, prior?: SecondFeedState): SecondFeedState {
     // An answer older than the last one read says nothing about now.
-    if (lastAt !== undefined && receivedAt <= lastAt) return [];
-    const dated = lastAt !== undefined && receivedAt - lastAt <= SECOND_FEED_MAX_GAP_MS;
+    if (prior && receivedAt <= prior.at) return prior;
+    const before = prior && receivedAt - prior.at <= SECOND_FEED_MAX_GAP_MS ? prior.buses : {};
     const seen = new Map<string, { row: Record<string, unknown>; lat: number; lon: number } | null>();
     const buses = new Map<string, Set<string>>();
     for (const row of rows) {
@@ -51,32 +63,39 @@ export function createSecondFeed(ds: Dataset) {
       else if (other && (!fix || other.lat !== fix.lat || other.lon !== fix.lon
         || tripNumber(other.row) !== number || locationRoute(other.row) !== locationRoute(row))) seen.set(id, null);
     }
-    const next = new Map<string, Place>(), found: VehicleObservation[] = [];
+    const next: SecondFeedState = { at: receivedAt, buses: {} };
     for (const [vehicleId, hit] of seen) {
-      if (!hit) continue;
-      const { row, lat, lon } = hit, before = dated ? places.get(vehicleId) : undefined;
-      const same = before && before.lat === lat && before.lon === lon;
+      // Only buses on Dale's trips are kept, so the saved copy stays small.
+      if (!hit || !trips.has(tripNumber(hit.row))) continue;
+      const { row, lat, lon } = hit, last = Object.hasOwn(before, vehicleId) ? before[vehicleId] : undefined;
       // A bus seen for the first time may have stood there for hours: its time is unknown until it moves.
-      const place: Place = same ? before : { lat, lon, ...(before && { at: receivedAt }) };
-      next.set(vehicleId, place);
+      const at = last && (last.lat !== lat || last.lon !== lon) ? receivedAt : last?.at;
       // Two buses on one trip number: which one runs it is unknown.
-      const id = place.at !== undefined && buses.get(tripNumber(row))!.size === 1 ? tripOf(row, receivedAt) : undefined;
-      if (id) found.push({ tripInstanceId: id, vehicleId, observedAt: place.at!, lat, lon, via: 'busdv2' });
+      const trip = at !== undefined && buses.get(tripNumber(row))!.size === 1 ? tripOf(row, receivedAt) : undefined;
+      next.buses[vehicleId] = { lat, lon, ...(at !== undefined && { at }), ...(trip && { trip }) };
     }
-    places = next; lastAt = receivedAt;
-    return found;
+    return next;
   };
 }
 
+/** The saved buses whose trip and time are both known. */
+export const secondPositions = (state: SecondFeedState | undefined): VehicleObservation[] =>
+  Object.entries(state?.buses ?? {}).flatMap(([vehicleId, { lat, lon, at, trip }]) => at !== undefined && trip
+    ? [{ tripInstanceId: trip, vehicleId, observedAt: at, lat, lon, via: 'busdv2' as const }] : []);
+
 /**
- * The second feed's positions that may stand in for a gap in the main feed. The main feed wins for every trip and
- * every bus it still reports on, and a main feed that is itself missing or old gets no stand-ins.
+ * The main feed with the second feed's positions filled in where it has a gap. The main feed wins for every trip and
+ * every bus it still reports on; its own old report of a filled-in trip or bus is left out, so the two are never mixed.
+ * A main feed that is itself missing or old gets nothing.
  */
-export function standIns(main: NormalizedFeed | undefined, second: readonly VehicleObservation[], now: number): VehicleObservation[] {
-  if (main?.feed.state !== 'ok') return [];
+export function withStandIns(main: NormalizedFeed, second: readonly VehicleObservation[], now: number): NormalizedFeed {
   const current = (at: number | undefined) => at !== undefined && now - at <= LIVE_MAX_AGE_MS;
+  if (main.feed.state !== 'ok' || !current(main.feed.timestamp)) return main;
   const trips = new Set<string>(), buses = new Set<string>();
   for (const o of main.observations) if (current(o.observedAt)) { trips.add(o.tripInstanceId); buses.add(o.vehicleId); }
   for (const p of main.presence ?? []) if (current(p.observedAt)) buses.add(p.vehicleId);
-  return second.filter(o => current(o.observedAt) && o.observedAt <= now && !trips.has(o.tripInstanceId) && !buses.has(o.vehicleId));
+  const extra = second.filter(o => current(o.observedAt) && o.observedAt <= now && !trips.has(o.tripInstanceId) && !buses.has(o.vehicleId));
+  if (!extra.length) return main;
+  const newTrips = new Set(extra.map(o => o.tripInstanceId)), newBuses = new Set(extra.map(o => o.vehicleId));
+  return { ...main, observations: [...main.observations.filter(o => !newTrips.has(o.tripInstanceId) && !newBuses.has(o.vehicleId)), ...extra] };
 }

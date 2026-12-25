@@ -17,8 +17,7 @@ import { WeatherArchive, type WeatherState } from './weather-archive';
 import { LatestReadings, savedKeys } from './latest-readings';
 import { LATEST_PATH } from '../src/domain/latestReadings';
 import { createNormalizer, type NormalizedFeed } from './normalize';
-import { createSecondFeed, standIns } from './second-feed';
-import type { VehicleObservation } from '../src/domain/lock';
+import { createSecondFeed, secondPositions, withStandIns, type SecondFeedState } from './second-feed';
 import { departureIndex, readWorkerDepartures, summarizeDepartures } from './departures';
 import { BUSES_PATH, describeTrips, summarizeCorridorBuses } from '../src/domain/corridorBuses';
 import { HistoryJournal, historyContextKey, HISTORY_INTERVAL_MS, type HistoryStorage } from './history-journal';
@@ -82,6 +81,8 @@ interface Saved { gateBudget?: RequestBudget; busBudget?: RequestBudget; railGtf
   /** Private: holds BUSDV2's own token. Never exposed by any endpoint. */
   busDv?: BusDvState; traffic?: TrafficState; weather?: WeatherState; rawArchive?: RawArchiveState; transportVersion?: number; failures?: ConnectionFailures; feedVersion?: string; token?: { value: string; expiresAt: number }; authAt: number; authFailures?: number; authMints?: number[]; pollAt: number; historyAt?: number;
   dataChecks?: DataCheckState;
+  /** Buses from the BUSDV2 answer raw collection already asked for; set only while SECOND_FEED_GPS is on. */
+  secondFeed?: SecondFeedState;
   /** Private ghost-bus board index health (timing only, no board rows or vehicle IDs). */
   ghostBoardHealth?: BoardIndexHealth & { rawCollector?: true; resetId?: string };
   /** The poll whose extra halfway bus positions answer was already tried (Jeff, Nov 27, 2026: "Yes, every 15 s"). */
@@ -120,13 +121,10 @@ function liveFeed(saved: SavedFeed | undefined, now: number): NormalizedFeed {
 export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, clock = Date.now, region: unknown = null) {
   const normalize = createNormalizer(ds);
   const regionRoutes = readRegionRoutes(region, ds.meta.feedVersion);
-  const describeTrip = describeTrips(ds);
+  const describeTrip = describeTrips(ds), takeSecond = createSecondFeed(ds);
   let ghostTerminals: ReadonlySet<string> | undefined;
   return class Feed {
     private saved: Saved = { transportVersion: 2, feedVersion: ds.meta.feedVersion, authAt: 0, pollAt: 0 };
-    /** Positions from the BUSDV2 answer raw collection already asked for, in memory only: a restart starts over. */
-    private takeSecond = createSecondFeed(ds);
-    private second: VehicleObservation[] = [];
     private pending?: Promise<void>;
     private liveReady?: Promise<void>;
     private gates!: GateCollector;
@@ -226,6 +224,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
             ...stored, transportVersion: 2, feedVersion: ds.meta.feedVersion,
             authFailures: stored.authFailures ?? (failedLastLogin ? 1 : 0),
             ...(stored.feedVersion === ds.meta.feedVersion ? {} : { vehicles: undefined, updates: undefined }),
+            ...(stored.feedVersion === ds.meta.feedVersion && env.SECOND_FEED_GPS === 'on' ? {} : { secondFeed: undefined }),
           };
           // Legacy redirect:'error' failed during workerd Request construction, before any
           // NJ Transit request. Release only that known failure once; preserve real denials,
@@ -503,10 +502,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
     /** Bus positions for riders: the main feed, plus second-feed positions for trips and buses it has stopped listing.
      * History, arrival samples and the status counts keep reading the main feed alone. */
     private riderVehicles(now: number): NormalizedFeed {
-      const main = liveFeed(this.saved.vehicles, now);
-      if (this.env.SECOND_FEED_GPS !== 'on') return main;
-      const extra = standIns(main, this.second, now);
-      return extra.length ? { ...main, observations: [...main.observations, ...extra] } : main;
+      return withStandIns(liveFeed(this.saved.vehicles, now), secondPositions(this.saved.secondFeed), now);
     }
     /** The /v1/live answer for one trip instance and optional locked vehicle, from the latest poll. */
     private snapshot(trip: string, date: string, vehicle: string | null, now: number): LiveBusSnapshot {
@@ -694,7 +690,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       const busDv = busDvState && new BusDvArchive(busDvState, this.env, fetchImpl, clock, undefined, !!this.ghostBoard,
         (rows, at) => {
           statsAnswer = { rows, at };
-          if (this.env.SECOND_FEED_GPS === 'on') try { this.second = this.takeSecond(rows, at); } catch { this.second = []; }
+          if (this.env.SECOND_FEED_GPS === 'on') try { this.saved.secondFeed = takeSecond(rows, at, this.saved.secondFeed); } catch { delete this.saved.secondFeed; }
         });
       if (busDvState) {
         // Position polls and the extra PABT board can continue while the rotation is stalled.
