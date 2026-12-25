@@ -353,15 +353,17 @@ export class TransitTrouble {
     if (state.day !== utc) Object.assign(state, { day: utc, steps: 0, ghostSteps: 0, writes: 0, a: 0, b: 0, replay: undefined });
     const share = this.oldStep && (state.ghostNewestCounted ?? '') < isoDate(addDays(localYmd(nextUtc(now) - DAILY_START - 1, EASTERN), -1))
       ? NEWEST_SHARE : { steps: 0, writes: 0, a: 0, b: 0 };
-    const wait = (allowance: GhostAllowance, reason: Reason) => {
+    // The day's own counters come back at the UTC reset. Database size and the journal's spare writes can
+    // free up any minute (the spare share grows through the day), so those are asked again a minute later.
+    const wait = (allowance: GhostAllowance, reason: Reason, retryAt = nextUtc(now)) => {
       if (this.oldStep) {
         this.oldAllowance = allowance;
-        if (allowance !== 'storage-space') this.oldWaitUntil = nextUtc(now);
+        if (allowance !== 'storage-space') this.oldWaitUntil = retryAt;
       }
-      return this.pause(reason, now, nextUtc(now));
+      return this.pause(reason, now, retryAt);
     };
     if (ghostStep && (state.ghostSteps ?? 0) + steps + share.steps > TROUBLE_LIMITS.ghostSteps) return wait('ghost-steps', 'step-limit');
-    if (this.storage.sql.databaseSize >= TROUBLE_LIMITS.database) return wait('storage-space', 'storage-limit');
+    if (this.storage.sql.databaseSize >= TROUBLE_LIMITS.database) return wait('storage-space', 'storage-limit', now + MINUTE);
     if (!ghostStep && state.steps + steps > TROUBLE_LIMITS.steps) return this.pause('step-limit', now, nextUtc(now));
     if (state.writes + writes + share.writes > TROUBLE_LIMITS.writes) return wait('database-writes', 'sql-budget');
     if (state.a + a + ha + share.a > TROUBLE_LIMITS.a) return wait('class-a', 'r2-budget');
@@ -372,7 +374,7 @@ export class TransitTrouble {
       if (row.a + a + ha + share.a > A_LIMIT - CORRIDOR_RESERVE.a) return wait('class-a', 'r2-budget');
       if (row.b + b + hb + share.b > B_LIMIT - CORRIDOR_RESERVE.b) return wait('class-b', 'r2-budget');
     }
-    if (!this.journal.reserveSpareWrites(writes, now, KEEP_WRITES + share.writes)) return wait('database-writes', 'sql-budget');
+    if (!this.journal.reserveSpareWrites(writes, now, KEEP_WRITES + share.writes)) return wait('database-writes', 'sql-budget', now + MINUTE);
     return this.storage.transactionSync(() => {
       if (archiveBytes && !this.ghost?.archive.reserveDerivedBytes(archiveBytes)) return wait('storage-space', 'r2-budget');
       if (a || b) debitArchiveUsage(this.storage.sql, now, a, b);

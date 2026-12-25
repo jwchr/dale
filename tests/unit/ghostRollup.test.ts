@@ -3478,6 +3478,27 @@ describe('recount from saved originals', () => {
     expect(h.board.sightings(planned(), oldNow)).toHaveLength(1);
   });
 
+  it.each(['public day', 'old day'] as const)('asks for spare database writes again a minute later, not at the reset: %s', async kind => {
+    const h = replayHarness();
+    if (kind === 'old day') {
+      await old(h);
+      await ticks(h, oldNow, 4, () => !!h.control().ghostOld?.rebuild);
+    } else await h.start().step(oldNow, 5000);
+    const at = oldNow + 5 * MINUTE, job = h.start();
+    job.health(at);
+    const reads = h.bucket.list.mock.calls.length + h.bucket.get.mock.calls.length;
+    const before = JSON.stringify(h.control());
+    const debit = vi.spyOn(h.journal, 'reserveSpareWrites').mockReturnValue(false);
+    await job.step(at, 5000);
+    expect(job.health(at).reason).toBe('sql-budget');
+    debit.mockRestore();
+    // The same running job, a minute later the same UTC day.
+    await job.step(at + MINUTE, 5000);
+    expect(job.health(at + MINUTE).reason).not.toBe('sql-budget');
+    expect(JSON.stringify(h.control())).not.toBe(before);
+    expect(h.bucket.list.mock.calls.length + h.bucket.get.mock.calls.length).toBeGreaterThan(reads);
+  });
+
   it.each([
     ['ghostSteps', TROUBLE_LIMITS.ghostSteps - 500, 'ghost-steps'],
     ['writes', TROUBLE_LIMITS.writes - 5500 - 1, 'database-writes'],
