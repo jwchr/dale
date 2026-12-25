@@ -89,3 +89,25 @@ test('About & sources says it could not read the status when the Worker answer i
   await expect(checks.getByRole('listitem').filter({ hasText: 'Could not check' })).toHaveCount(5);
   await expect(page.locator('.data-usage')).not.toContainText('Every source');
 });
+
+for (const { name, phoneOff, savedAgo, light } of [
+  { name: '15 minutes fast', phoneOff: 15 * 60_000, savedAgo: 30_000, light: 'Working' },
+  { name: '15 minutes slow', phoneOff: -15 * 60_000, savedAgo: 12 * 60_000, light: 'Not working: nothing saved in the last 10 minutes' },
+]) test(`the saving light goes by the server's clock on a phone ${name}`, async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('arriba.settings.v1', JSON.stringify({ skin: 'household', lang: 'en', theme: 'light' })));
+  await page.clock.install({ time: NOW + phoneOff });
+  await page.route(API + '/v1/schedule', route => route.fulfill({ json: liveDataset }));
+  await page.route(API + '/v1/departures?**', route => route.abort('failed'));
+  await page.route(API + '/v1/geometry?**', route => route.abort('failed'));
+  const { rawArchive } = collection.collection;
+  await page.route(API + '/v1/collection', route => route.fulfill({
+    json: { ...collection, collection: { ...collection.collection, rawArchive: { ...rawArchive, lastSavedAt: NOW - savedAgo } } },
+    headers: { 'access-control-allow-origin': '*', 'access-control-expose-headers': 'x-dale-answered-at', 'x-dale-answered-at': String(NOW) },
+  }));
+  await page.route(API + '/v1/status', route => route.fulfill({ json: status }));
+  await page.goto('/?live=1');
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.locator('main').getByRole('button', { name: 'About & sources', exact: true }).click();
+  await page.getByRole('button', { name: 'See everything we record' }).click();
+  await expect(page.locator('.data-usage').getByRole('status').getByRole('listitem').filter({ hasText: 'Saving raw data' })).toHaveText(new RegExp(`${light}$`));
+});

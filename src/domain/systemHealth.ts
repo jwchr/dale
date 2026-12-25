@@ -30,7 +30,7 @@ const NOT_WORKING: [string, string] = ['Not working', 'No funciona'];
 const STUCK_MS = 2 * 3_600_000;
 // Raw answers are saved about every 30 seconds, day and night. A stop that set no reason leaves 'ready' in place, so the
 // newest save's age decides; 10 minutes leaves room for a server update.
-const RAW_QUIET_MS = 10 * 60_000;
+export const RAW_QUIET_MS = 10 * 60_000;
 
 const obj = (v: unknown): Record<string, unknown> | null => v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null;
 const str = (v: unknown) => typeof v === 'string' ? v : null;

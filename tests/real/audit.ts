@@ -5,6 +5,7 @@ import { FEED_RULES } from '../../worker/data-checks';
 import { dayTypeOf, type ServiceDayType } from '../../src/domain/arrivalConfidence';
 import { CORRIDOR_LINES, corridorLine } from '../../src/domain/corridor';
 import { byId } from '../../src/domain/datasetIndex';
+import { RAW_QUIET_MS } from '../../src/domain/systemHealth';
 import { isNjtHoliday, isNjtHolidayItself } from '../../src/domain/holidays';
 import { tripNamesWrong } from '../../src/domain/holidayCorrections';
 import { isServiceActive } from '../../src/domain/schedule';
@@ -217,7 +218,7 @@ export interface LimitHealth {
   collection?: { reason?: string; bytes?: number; byteLimit?: number; databaseBytes?: number; databaseByteLimit?: number;
     reservedWrites?: number; dailyWriteReservationLimit?: number;
     dataChecks?: { flags?: string[] };
-    rawArchive?: { reason?: string; missing?: number; stuck?: number };
+    rawArchive?: { reason?: string; missing?: number; stuck?: number; lastSavedAt?: number | null };
     archive?: { reason?: string; reservedBytes?: number; rawByteLimit?: number; classAReserved32Days?: number; rawClassALimit32Days?: number;
       classBReserved32Days?: number; rawClassBLimit32Days?: number } };
   arrivalConfidence?: { reason?: string; bytes?: number; byteLimit?: number; refusedRowLimit?: number; possibleGaps?: number; failures?: number };
@@ -229,7 +230,7 @@ export interface LimitHealth {
   gates?: { enabled?: boolean; routes?: { state?: string }[] };
   status?: { updateDiagnostics?: { trimmedUpdates?: number } };
   pabtGates?: { truncated?: boolean };
-  latest?: { omitted?: number; sources?: { omitted?: number }[] };
+  latest?: { sources?: { omitted?: number }[] };
   fleet?: { omitted?: number };
   limits?: {
     lastBoardIndexFailureAt?: number | null;
@@ -298,6 +299,9 @@ export function limitProblems({ collection: c, arrivalConfidence: a, transitTrou
   const lost = c?.rawArchive?.missing;
   if (lost === undefined) problems.push('The server did not say how many raw answers were lost.');
   else if (lost > LOST_BEFORE_BACKUPS) problems.push(`${lost - LOST_BEFORE_BACKUPS} raw answers were lost for good since the backups went live.`);
+  // Older servers do not send the time.
+  const savedAt = c?.rawArchive?.lastSavedAt;
+  if (savedAt !== undefined && !(savedAt !== null && now - savedAt < RAW_QUIET_MS)) problems.push('The raw archive saved nothing in the last 10 minutes.');
   if (c?.rawArchive?.stuck) problems.push(`${c.rawArchive.stuck} raw answers are stuck and not archived.`);
   if (a?.refusedRowLimit) problems.push(`${a.refusedRowLimit} arrival history updates were refused for space.`);
   if (a?.possibleGaps === undefined) problems.push('The server did not say how many possible gaps arrival history has.');
@@ -323,8 +327,8 @@ export function limitProblems({ collection: c, arrivalConfidence: a, transitTrou
   if (trimmed !== undefined && trimmed > 0) problems.push(`Dale left ${trimmed} trip updates out of its latest live answer because it was too large.`);
   if (pabtGates && typeof pabtGates.truncated !== 'boolean') problems.push('The server did not say whether it left out any Port Authority gate rows.');
   else if (pabtGates?.truncated) problems.push('Dale left rows out of the Port Authority gate board because it was too large.');
-  if (latest?.omitted && latest.omitted > 0) problems.push(`Dale left ${latest.omitted} readings out of its latest data answer at the row limit.`);
-  // The answer's own total counts only the row limit; what the size limit cut is counted on each source.
+  // The answer's own total is not a problem: the Saved data page shows the newest readings on purpose and says so. What the
+  // size limit cut is counted on each source.
   const cutForSize = (latest?.sources ?? []).reduce((sum, source) => sum + (source.omitted ?? 0), 0);
   if (cutForSize > 0) problems.push(`Dale left ${cutForSize} readings out of its latest data answer because it was too large.`);
   if (fleet?.omitted && fleet.omitted > 0) problems.push(`Dale left ${fleet.omitted} bus or train positions out of the live map answer at a row limit.`);

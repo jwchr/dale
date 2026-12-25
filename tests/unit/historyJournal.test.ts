@@ -741,7 +741,7 @@ describe('D106 shared database room', () => {
   it('keeps every side store under one 1.8 GB headroom below the 2 GB journal guard', async () => {
     const { DATABASE_HEADROOM_BYTES, MAX_CONFIDENCE_BYTES } = await import('../../worker/arrival-confidence');
     const { TROUBLE_LIMITS } = await import('../../worker/transit-trouble');
-    expect(MAX_CONFIDENCE_BYTES).toBe(400_000_000);
+    expect(MAX_CONFIDENCE_BYTES).toBe(900_000_000);
     expect(DATABASE_HEADROOM_BYTES).toBe(1_800_000_000);
     expect(TROUBLE_LIMITS.database).toBe(DATABASE_HEADROOM_BYTES);
   });

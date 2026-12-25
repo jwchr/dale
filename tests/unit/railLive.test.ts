@@ -328,6 +328,14 @@ describe('/v1/rail route', () => {
     expect(forwarded).toEqual(['https://w.example/v1/rail?station=EX']);
   });
 
+  it('says when it answered the saved-data page, so a wrong phone clock never colors the saving light', async () => {
+    const env = { FEED: { idFromName: () => 'id', get: () => ({ fetch: async () => Response.json({ v: 1 }) }) } };
+    const before = Date.now();
+    const response = await router.fetch(new Request('https://w.example/v1/collection'), env as never);
+    expect(Number(response.headers.get('x-dale-answered-at'))).toBeGreaterThanOrEqual(before);
+    expect(response.headers.get('access-control-expose-headers')).toBe('x-dale-answered-at');
+  });
+
   it('exposes when the response was sent independently of when the cached board was received', async () => {
     const answeredAt = Date.parse('2026-11-19T02:11:00Z');
     const board = { v: 1, state: 'ok', receivedAt: answeredAt - 20_000, departures: [] };
