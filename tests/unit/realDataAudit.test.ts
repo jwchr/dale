@@ -128,14 +128,13 @@ it('has a complete, readable table for every holiday typed in', () => {
 
 it('catches a job that stopped without an error', () => {
   const now = Date.parse('2026-12-26T13:07:00Z'), hour = 3_600_000;
-  const health = (saved: number, finished: number, pendingDate: string | null) =>
-    ({ collection: { lastSuccessAt: now - saved * hour }, transitTrouble: { lastSuccessAt: now - finished * hour, pendingDate } });
-  expect(stuckJobProblems(health(0.01, 20, '2026-12-25'), now)).toEqual([]);
-  expect(stuckJobProblems(health(0.01, 20, null), now)).toEqual([]);
+  const health = (saved: number, finished: number, lastCompletedDate: string) =>
+    ({ collection: { lastSuccessAt: now - saved * hour }, transitTrouble: { lastSuccessAt: now - finished * hour }, running: { lastCompletedDate } });
+  expect(stuckJobProblems(health(0.01, 20, '2026-12-24'), now)).toEqual([]);
   // Three days behind and still finishing days is catching up, not stuck.
-  expect(stuckJobProblems(health(0.01, 5, '2026-12-22'), now)).toEqual([]);
-  expect(stuckJobProblems(health(0.01, 37, '2026-12-23'), now)).toEqual(['Stats has not finished a day for 37 hours.']);
-  expect(stuckJobProblems(health(0.01, 5, '2026-12-20'), now)).toEqual(['Stats is still working on 2026-12-20.']);
-  expect(stuckJobProblems(health(2, 20, null), now)).toEqual(['Dale has not saved a bus answer in 120 minutes.']);
+  expect(stuckJobProblems(health(0.01, 5, '2026-12-21'), now)).toEqual([]);
+  expect(stuckJobProblems(health(0.01, 37, '2026-12-22'), now)).toEqual(['Stats has not finished a day for 37 hours.']);
+  expect(stuckJobProblems(health(0.01, 5, '2026-12-19'), now)).toEqual(['The newest finished Stats day is 2026-12-19.']);
+  expect(stuckJobProblems(health(2, 20, '2026-12-24'), now)).toEqual(['Dale has not saved a bus answer in 120 minutes.']);
   expect(stuckJobProblems({}, now)).toEqual(['Dale has no saved bus answer.', 'Stats has not finished a day yet.']);
 });

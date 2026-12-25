@@ -174,10 +174,11 @@ export function hiddenBusProblems(fleetRoutes: readonly string[], shownRoutes: r
   return problems;
 }
 
-/** The parts of /v1/collection that say whether saving and the nightly Stats job still move. */
+/** From /v1/collection and /v1/transit-trouble: whether saving and the nightly Stats job still move. */
 export interface JobHealth {
   collection?: { lastSuccessAt?: number | null };
-  transitTrouble?: { pendingDate?: string | null; lastSuccessAt?: number | null };
+  transitTrouble?: { lastSuccessAt?: number | null };
+  running?: { lastCompletedDate?: string };
 }
 const MINUTE = 60_000, HOUR = 60 * MINUTE;
 /** Jobs that stopped without an error (Stats sat on one day, spending its reads, and only a person looking found it). */
@@ -187,9 +188,10 @@ export function stuckJobProblems(health: JobHealth, now: number): string[] {
   const problems: string[] = [];
   const saving = since(health.collection?.lastSuccessAt), stats = since(health.transitTrouble?.lastSuccessAt);
   if (saving > 30 * MINUTE) problems.push(saving === Infinity ? 'Dale has no saved bus answer.' : `Dale has not saved a bus answer in ${Math.floor(saving / MINUTE)} minutes.`);
-  // Stats finishes one day a night, so 36 hours without one means it is stuck; 4 days behind means it is not keeping up.
+  // Stats finishes one day a night, so 36 hours without one means it is stuck. The newest finished day says whether it
+  // keeps up; the day being worked on does not, because a job that has caught up goes back to repair old days.
   if (stats > 36 * HOUR) problems.push(`Stats has not finished a day ${ago(stats)}.`);
-  const pending = health.transitTrouble?.pendingDate;
-  if (pending && now - Date.parse(`${pending}T00:00:00Z`) > 5 * 24 * HOUR) problems.push(`Stats is still working on ${pending}.`);
+  const newest = health.running?.lastCompletedDate;
+  if (newest && now - Date.parse(`${newest}T00:00:00Z`) > 6 * 24 * HOUR) problems.push(`The newest finished Stats day is ${newest}.`);
   return problems;
 }

@@ -87,7 +87,9 @@ it('shows the buses NJ Transit has on the road', async () => {
 });
 
 it('is still saving buses and finishing Stats days', async () => {
-  expect(stuckJobProblems(await get('/v1/collection') as JobHealth, Date.now())).toEqual([]);
+  const health = { ...await get('/v1/collection') as JobHealth, running: (await get('/v1/transit-trouble') as JobHealth).running };
+  expect(health.running?.lastCompletedDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  expect(stuckJobProblems(health, Date.now())).toEqual([]);
 });
 
 /** Two buses a line, a third and two thirds through its day, each at a stop halfway along with a time NJ Transit gives. */
