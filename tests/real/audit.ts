@@ -223,7 +223,7 @@ export interface LimitHealth {
   arrivalConfidence?: { reason?: string; bytes?: number; byteLimit?: number; refusedRowLimit?: number; possibleGaps?: number; failures?: number };
   transitTrouble?: { reason?: string; coverage?: { polls?: number; predictionOmissions?: number; status?: string; archiveGaps?: number } | null;
     budget?: Partial<Record<BudgetCounter, number>> & { limits?: Partial<Record<BudgetCounter, number>> };
-    scratch?: { peakBytes?: number; byteLimit?: number }; ghostPendingDate?: string | null; ghostDaysSkipped?: { date: string; reason: string; retriedAt?: number }[] };
+    scratch?: { peakBytes?: number; byteLimit?: number }; ghostPendingDate?: string | null; ghostDaysSkipped?: { date: string; reason: string; retriedAt?: number; againAt?: number }[] };
   gates?: { enabled?: boolean; routes?: { state?: string }[] };
   status?: { updateDiagnostics?: { trimmedUpdates?: number } };
   pabtGates?: { truncated?: boolean };
@@ -257,7 +257,8 @@ const STOPPED: Record<string, string> = { 'payload-limit': 'the newest answer wa
 const GHOST_GIVEN_UP: Record<string, string> = { 'storage-limit': 'its space was full', 'archive-timeout': 'reading the archive took too long', 'rollup-invalid': 'the saved count did not check out',
   'prior-rollup-pending': 'the count for the day before was still unfinished',
   'schedule-context-unavailable': 'the saved schedule for that day could not be read or did not match',
-  'context-limit': 'finding the saved schedule hit a read, time or size limit' };
+  'context-limit': 'finding the saved schedule hit a read, time or size limit',
+  'archive-errors': 'the archive kept failing', 'boards-expired': 'the gate boards it needs were no longer kept' };
 /** Reasons `refillGhost` in worker/transit-trouble.ts gives one more try. */
 const GHOST_TRIED_AGAIN = new Set(['prior-rollup-pending', 'storage-limit', 'context-limit']);
 /** Space or a daily allowance that is nearly used up, and work already dropped because of one. Every line here is something
@@ -336,10 +337,10 @@ export function limitProblems({ collection: c, arrivalConfidence: a, transitTrou
   if (limits) addRecentLimits(problems, limits, now);
   // A server from before these fields leaves them out. A week is long enough to hear about a day that cannot be counted again.
   const pending = t?.ghostPendingDate, age = (date: string) => now - Date.parse(`${date}T00:00:00Z`), skipped = t?.ghostDaysSkipped ?? [];
-  for (const { date, reason, retriedAt } of skipped) {
+  for (const { date, reason, retriedAt, againAt } of skipped) {
     if (!Object.hasOwn(GHOST_GIVEN_UP, reason) || age(date) >= 8 * 24 * HOUR || date === pending) continue;
     // Only a server that also names the unfinished day has the second try.
-    problems.push(pending !== undefined && GHOST_TRIED_AGAIN.has(reason) && !retriedAt
+    problems.push(pending !== undefined && (againAt || (GHOST_TRIED_AGAIN.has(reason) && !retriedAt))
       ? `The ghost-bus count for ${date} is still missing: ${GHOST_GIVEN_UP[reason]}. Dale tries it again from the saved originals.`
       : `The ghost-bus count for ${date} was given up: ${GHOST_GIVEN_UP[reason]}.`);
   }

@@ -192,6 +192,10 @@ it('says when a limit is nearly used up or has already dropped something', () =>
     with_((h) => { Object.assign(h.transitTrouble, { ghostDaysSkipped: [{ date, reason, ...more }], ghostPendingDate }); });
   expect(skipped('2026-12-18', 'storage-limit', { retriedAt: NOW - 9 * 3_600_000 })).toEqual(['The ghost-bus count for 2026-12-18 was given up: its space was full.']);
   expect(skipped('2026-12-24', 'archive-timeout')).toEqual(['The ghost-bus count for 2026-12-24 was given up: reading the archive took too long.']);
+  expect(skipped('2026-12-24', 'boards-expired')).toEqual(['The ghost-bus count for 2026-12-24 was given up: the gate boards it needs were no longer kept.']);
+  expect(skipped('2026-12-24', 'archive-errors')).toEqual(['The ghost-bus count for 2026-12-24 was given up: the archive kept failing.']);
+  expect(skipped('2026-12-24', 'archive-errors', { againAt: NOW + 3_600_000 })).toEqual(['The ghost-bus count for 2026-12-24 is still missing: '
+    + 'the archive kept failing. Dale tries it again from the saved originals.']);
   expect(skipped('2026-12-24', 'rollup-invalid')).toHaveLength(1);
   // A count that stops at a limit holds up the next day's, which is then skipped under this reason and not the limit's.
   expect(skipped('2026-12-24', 'prior-rollup-pending')).toEqual(['The ghost-bus count for 2026-12-24 is still missing: '

@@ -3849,6 +3849,45 @@ describe('recount from saved originals', () => {
     else expect(h.control().ghostSkippedDays).toContainEqual(expect.objectContaining({ date: rollupDate, reason: 'archive-errors' }));
   });
 
+  it.each([true, false])('a day dropped after failed readbacks gets one more turn a day later (archive back: %s)', async back => {
+    const h = replayHarness();
+    await old(h);
+    vi.spyOn(h.board, 'keeps').mockReturnValue(true);
+    h.seal(AT, batch(h.ds, AT));
+    const get = h.bucket.get.getMockImplementation()!;
+    let broken = true;
+    h.bucket.get.mockImplementation(key => broken && h.available.has(key) && key === rollupKey(rollupDate) ? Promise.reject(new Error('synthetic readback failure')) : get(key));
+    const skipped = () => (h.control().ghostSkippedDays ?? []).find((day: { date: string }) => day.date === rollupDate);
+    let at = oldNow;
+    const run = async (until: () => boolean) => {
+      for (let i = 0; i < 400 && !until(); i++) {
+        await h.start().step(at, 5000);
+        at = Math.max(at + MINUTE, h.control().ghostOld?.archiveRetryAt ?? 0);
+      }
+      expect(until()).toBe(true);
+    };
+    await run(() => skipped()?.reason === 'archive-errors');
+    const { againAt } = skipped();
+    expect(againAt).toBeGreaterThan(at + 23 * 60 * MINUTE);
+    expect(h.start().health(at)).toMatchObject({ ghostDaysSkipped: [expect.objectContaining({ date: rollupDate, againAt })] });
+    // Not before its time, so an archive that is still down is not asked all day long.
+    await h.start().step(againAt - MINUTE, 5000);
+    expect(h.control().ghostOld?.date).not.toBe(rollupDate.replaceAll('-', ''));
+    broken = !back;
+    at = againAt;
+    await run(() => h.control().ghostOld?.date === rollupDate.replaceAll('-', ''));
+    if (back) {
+      await run(() => !!h.control().ghostV2Dates?.includes(rollupDate));
+      return;
+    }
+    await run(() => !h.control().ghostOld && skipped()?.reason === 'archive-errors');
+    expect(skipped().againAt).toBe(0);
+    for (let day = 1; day <= 3; day++) {
+      await h.start().step(at + day * 24 * 60 * MINUTE, 5000);
+      expect(h.control().ghostOld?.date).not.toBe(rollupDate.replaceAll('-', ''));
+    }
+  });
+
   it('starts the public day while a second-feed retry waits out its backoff', async () => {
     const ds = schedule(5 * 60), h = replayHarness(ds), first = east('00:03:00');
     h.seal(first, batch(ds, first));

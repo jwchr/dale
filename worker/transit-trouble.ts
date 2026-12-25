@@ -190,11 +190,13 @@ function wrongGhostContext(job: Pick<Job, 'date' | 'ghostContext' | 'ghostFeedVe
 
 /** Longer than the board rows a second try needs are kept. */
 const GHOST_SKIPS_KEPT = 40;
-function noteGhostSkip(state: Control, date: string, reason: GhostSkippedDay['reason']) {
+function noteGhostSkip(state: Control, date: string, reason: GhostSkippedDay['reason'], now: number) {
   const days = state.ghostSkippedDays ?? [], old = days.find(day => typeof day !== 'string' && day.date === date);
+  // The archive may only have been unreachable, and the count may even be saved, so the day gets one more turn a day later.
+  const againAt = typeof old === 'object' && old.againAt !== undefined ? old.againAt : reason === 'archive-errors' ? now + DAY_MS : undefined;
   state.ghostSkippedDays = [...days.filter(day => (typeof day === 'string' ? day : day.date) !== date).slice(1 - GHOST_SKIPS_KEPT),
     { date, reason, ...(typeof old === 'object' && old.retriedAt ? { retriedAt: old.retriedAt } : {}),
-      ...(typeof old === 'object' && old.recounted ? { recounted: true as const } : {}) }];
+      ...(typeof old === 'object' && old.recounted ? { recounted: true as const } : {}), ...(againAt === undefined ? {} : { againAt }) }];
 }
 const nextUtc = (now: number) => Date.parse(nextUtcDay(utcDate(now)) + 'T00:00:00Z');
 const budgetLimits = { steps: TROUBLE_LIMITS.steps, sqlWritesReserved: TROUBLE_LIMITS.writes,
@@ -1038,14 +1040,16 @@ export class TransitTrouble {
 
   /** Oldest eligible skipped day first. Once those are done, find one legacy count per UTC day. */
   private async refillGhost(state: Control, now: number, deadline: number) {
-    const day = state.ghostSkippedDays?.filter((day): day is GhostSkippedDay => typeof day !== 'string' && !day.recounted && !day.filled
-      && (day.reason === 'prior-rollup-pending' || day.reason === 'storage-limit' || day.reason === 'context-limit'))
+    const day = state.ghostSkippedDays?.filter((day): day is GhostSkippedDay => typeof day !== 'string' && !day.filled
+      && (day.reason === 'archive-errors' ? !!day.againAt && now >= day.againAt
+        : !day.recounted && (day.reason === 'prior-rollup-pending' || day.reason === 'storage-limit' || day.reason === 'context-limit')))
       .sort((a, b) => a.date.localeCompare(b.date))[0];
     if (day) {
       if (!this.reserve(state, now, 2, 1, 0, 0, 0, true, true)) return;
       day.retriedAt = now;
       // A try by an older Worker had neither the rebuilt boards nor the second feed, so it does not use up this one.
       day.recounted = true;
+      if (day.reason === 'archive-errors') day.againAt = 0;
       state.ghostOld = { date: day.date.replaceAll('-', ''), backlog: false, rows: 0, unarchived: false, probePreroll: replayPreroll(true) };
       this.save(state);
       return;
@@ -1130,7 +1134,7 @@ export class TransitTrouble {
         delete state.ghostOldBytes;
         delete state.ghostOldEvicted;
       } else if (pending.rows === undefined) state.workRows = 0;
-      if (!pending.fromV1) noteGhostSkip(state, isoDate(pending.date), reason);
+      if (!pending.fromV1) noteGhostSkip(state, isoDate(pending.date), reason, now);
       delete state[slot];
       this.save(state);
     });
@@ -1580,7 +1584,7 @@ export class TransitTrouble {
     if (!this.reserve(state, now, 2 + (restart ? rebuild.rows : 0), 0, 0, 0, 0, true, true)) return;
     this.storage.transactionSync(() => {
       state.ghostV2Dates = dates;
-      noteGhostSkip(state, date, 'rollup-invalid');
+      noteGhostSkip(state, date, 'rollup-invalid', now);
       if (restart) {
         this.writeScratch('ghost-runs-rebuild', '', rebuild.rows);
         if (dates.length) state.ghostRunRebuild = { rows: 0, bytes: 0 };
@@ -1679,7 +1683,7 @@ export class TransitTrouble {
         else {
           // Keep missed private days visible for the owner's 14-day window without queuing more replay work.
           const skipped = !keepGhost && (job.ghostSkip ?? (ghostPending ? 'storage-limit' : undefined));
-          if (skipped) noteGhostSkip(state, report.date, skipped);
+          if (skipped) noteGhostSkip(state, report.date, skipped, now);
           state.carryRows = this.writeScratch('carry', carry, state.carryRows);
           state.carryBytes = carryBytes;
           state.carryDate = carry ? job.date : undefined;
@@ -1735,7 +1739,7 @@ export class TransitTrouble {
         scratch: { peakBytes: Math.max(count(state?.scratchPeak?.bytes), count(state?.scratchPeak?.before)), byteLimit: TROUBLE_LIMITS.scratch },
         // Days whose ghost-bus count was given up, so the real-data check can tell Jeff when it was for lack of space or time.
         ghostDaysSkipped: (state?.ghostSkippedDays ?? []).flatMap(day => typeof day === 'string' || day.filled ? []
-          : [{ date: day.date, reason: day.reason, ...(day.retriedAt ? { retriedAt: day.retriedAt } : {}) }]),
+          : [{ date: day.date, reason: day.reason, ...(day.retriedAt ? { retriedAt: day.retriedAt } : {}), ...(day.againAt ? { againAt: day.againAt } : {}) }]),
         ghostPendingDate: state?.ghostPending && validServiceDate(state.ghostPending.date) ? isoDate(state.ghostPending.date) : null,
         ghostOldDate: state?.ghostOld && validServiceDate(state.ghostOld.date) ? isoDate(state.ghostOld.date) : null,
         ghostProgress: this.ghostProgress(state?.ghostPending),
