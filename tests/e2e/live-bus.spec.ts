@@ -43,6 +43,8 @@ function packet(now = NOW, patch: Partial<LiveBusSnapshot> = {}): LiveBusSnapsho
     observations: [{ tripInstanceId: 'T1@20261104', vehicleId: 'bus-A', observedAt: now - 15_000, lat: 40.89, lon: -74.04 }],
     updatedAt: now - 20_000, predictions: [{ stopIndex: 1, at: NOW + 300_000, observedAt: now - 20_000, kind: 'departure' }], skippedStops: [], ...patch };
 }
+/** The next check is set only once the first answer is in, so a clock jump before that skips the check it is meant to reach. */
+const firstAnswer = (page: Page) => expect(page.getByTestId('live-bus-status')).toContainText('LIVE REPORT');
 const saved = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem('arriba.lock.v1.g2') ?? 'null'));
 
 test('a fresh report between clock ticks binds immediately; a future receipt still fails closed', async ({ page }) => {
@@ -184,7 +186,7 @@ for (const offset of [-86_400_000, 86_400_000]) test(`live reports use the app c
 
 
 test('destination arrival requires an exact official stopped-at report and retains the first time through ride end', async ({ page }) => {
-  let body = packet(); await setup(page, () => body);
+  let body = packet(); await setup(page, () => body); await firstAnswer(page);
   await page.getByRole('button', { name: 'I’m waiting at this stop', exact: true }).click();
   await page.getByRole('button', { name: 'Bus arrived', exact: true }).click();
   await expect(page.locator('.destination-arrival')).toContainText('Arrival not confirmed');
@@ -213,7 +215,7 @@ const gpsOnly = (now: number, lat: number, lon: number) => packet(now, { observa
 
 test('GPS alone tells a waiting rider the locked bus is past their stop, as Dale’s estimate', async ({ page }) => {
   const stop = liveDataset.stops.find(s => s.id === '3')!;
-  let body = gpsOnly(NOW, stop.lat! + 0.0025, stop.lon! - 0.0015); await setup(page, () => body);
+  let body = gpsOnly(NOW, stop.lat! + 0.0025, stop.lon! - 0.0015); await setup(page, () => body); await firstAnswer(page);
   await page.getByRole('button', { name: 'I’m waiting at this stop', exact: true }).click();
   // One fix near the far end proves nothing yet.
   expect((await saved(page)).session.phase).toBe('waiting');
@@ -235,7 +237,7 @@ test('GPS alone tells a waiting rider the locked bus is past their stop, as Dale
 
 test('GPS alone records a boarded rider’s arrival as an estimate', async ({ page }) => {
   const stop = liveDataset.stops.find(s => s.id === '3')!;
-  let body = gpsOnly(NOW, stop.lat! + 0.0025, stop.lon! - 0.0015); await setup(page, () => body);
+  let body = gpsOnly(NOW, stop.lat! + 0.0025, stop.lon! - 0.0015); await setup(page, () => body); await firstAnswer(page);
   await page.getByRole('button', { name: 'I’m waiting at this stop', exact: true }).click();
   await page.getByRole('button', { name: 'Bus arrived', exact: true }).click(); await page.getByRole('button', { name: 'I boarded', exact: true }).click();
   const result = page.getByRole('dialog').locator('.destination-arrival');
