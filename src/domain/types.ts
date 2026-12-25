@@ -129,6 +129,8 @@ export interface ServiceCalendar {
   end: string;
   added: string[];
   removed: string[];
+  /** Dates added by Dale, not by the schedule file (see holidayCorrections.ts). Never in a downloaded file. */
+  corrected?: string[];
 }
 
 /** A scheduled trip on a specific service date: the unit we lock onto. */

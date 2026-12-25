@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { clockSample, liveNow, noteServerClock } from '../data/appClock';
 import { LIVE_ANSWERED_AT_HEADER } from '../domain/serverClock';
 import { parseLiveSnapshot, LIVE_MAX_AGE_MS, type LiveBusSnapshot } from '../domain/liveBus';
+import { onlyByCorrection } from '../domain/holidayCorrections';
 import type { Dataset } from '../domain/types';
 import type { BusSession, BusSessionEvent } from '../domain/busLock';
 export type LiveRequestState = 'checking' | 'available' | 'missing' | 'ambiguous' | 'unreachable';
@@ -16,6 +17,7 @@ export function useLiveBus(ds: Dataset, session: BusSession | undefined, api: st
     if (!enabled || !session || !api) return;
     let stopped = false, running = false, ctl: AbortController | undefined, next: ReturnType<typeof setTimeout> | undefined;
     const id = session.id, trip = session.departure.tripId, date = session.departure.serviceDate, instance = session.departure.tripInstanceId;
+    if (onlyByCorrection(ds, trip, date)) { setResult({ id, state: 'missing' }); return; }
     setResult({ id, state: 'checking' });
     async function poll() {
       if (stopped || running || !isVisible()) return;
