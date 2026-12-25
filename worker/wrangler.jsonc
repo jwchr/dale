@@ -10,6 +10,7 @@
   "vars": { "LIVE_GATES": "enabled", "HISTORY_COLLECTION": "disabled", "ARRIVAL_CONFIDENCE": "public", "EARLIER_BUSES": "public", "TRANSIT_TROUBLE": "on", "RAW_ARCHIVE": "enabled", "RAIL_GTFSRT_RAW": "enabled", "RAILDATA_RAW": "enabled", "BUSDV_RAW": "enabled", "TRAFFIC_RAW": "enabled", "WEATHER_RAW": "enabled", "RAW_OVERFLOW": "enabled" },
   "r2_buckets": [{ "binding": "HISTORY_ARCHIVE", "bucket_name": "dale-history" }],
   "observability": { "enabled": false },
+  "triggers": { "crons": ["*/5 * * * *"] },
   "durable_objects": { "bindings": [{ "name": "FEED", "class_name": "BusFeed" }, { "name": "ROUTING_GATE", "class_name": "RoutingGate" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["BusFeed"] }, { "tag": "v2", "new_sqlite_classes": ["RoutingGate"] }]
 }

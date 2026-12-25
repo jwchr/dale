@@ -20,7 +20,9 @@ function deployment(scenario: string) {
     fs.readFileSync = (path, ...args) => String(path).includes('generated/corridor') ? (scenario === 'local-context-change' ? JSON.stringify({...JSON.parse(text), meta:{...JSON.parse(text).meta,builtAt:'changed'}}) : text)
       : String(path).includes('generated/preservation') ? JSON.stringify(receipt)
       // The live Worker has the backup on but the file leaves it out: the deploy must refuse instead of turning it off unseen.
-      : scenario === 'overflow-live-on' && String(path).includes('wrangler.jsonc') ? String(originalRead(path, ...args)).replace(', "RAW_OVERFLOW": "enabled"', '') : originalRead(path, ...args);
+      : scenario === 'overflow-live-on' && String(path).includes('wrangler.jsonc') ? String(originalRead(path, ...args)).replace(', "RAW_OVERFLOW": "enabled"', '')
+      // Without the backup timer a deploy would remove it, so the deploy must refuse.
+      : scenario === 'no-timer' && String(path).includes('wrangler.jsonc') ? String(originalRead(path, ...args)).replace('"crons": ["*/5 * * * *"]', '"crons": []') : originalRead(path, ...args);
     cp.spawnSync = (exe, args) => {
       assert.equal(exe, process.execPath); assert.ok(args.includes('HISTORY_COLLECTION:enabled')); assert.ok(!args.includes('HISTORY_COLLECTION:disabled')); assert.ok(!args.includes('--secrets-file')); assert.equal(args[args.indexOf('--durable-objects-code-update-mode')+1], 'deferred 300s');
       uploaded++; clock += scenario === 'slow-ack' ? 45000 : 10000; acknowledgedAt = clock;
@@ -81,7 +83,7 @@ function deployment(scenario: string) {
     await import(${JSON.stringify(entry)});
     if(temporary)assert.equal(fs.existsSync(temporary),false);
     if(['ok','slow-ack','late-valid'].includes(scenario)){assert.ok(clock > acknowledgedAt + 300000, 'EARLY_OLD_ACTOR_SUCCESS');assert.ok(actorReads.length>0&&actorReads.every(at=>at>acknowledgedAt+300000));}
-    assert.equal(uploaded,['wrong-version','local-context-change','disabled','quota','raw-before-bad','overflow-live-on'].includes(scenario)?0:1);
+    assert.equal(uploaded,['wrong-version','local-context-change','disabled','quota','raw-before-bad','overflow-live-on','no-timer'].includes(scenario)?0:1);
     assert.ok(!calls.some(p=>/authenticate|getGTFS|VehiclePositions|TripUpdates|v1\\/status|v1\\/live/.test(p)));
   `], { env: { NODE_NO_WARNINGS: '1', GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/main', GITHUB_REPOSITORY: 'jwchr/dale', GITHUB_SHA: 'a'.repeat(40),
     HISTORY_COLLECTION_MODE: 'preserve-enabled', HISTORY_CANONICAL_CONTEXT: context, HISTORY_EXPECTED_WORKER_VERSION: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
@@ -99,11 +101,11 @@ it.each(['ok', 'slow-ack', 'late-valid', 'raw-already-on', 'guard-500'])('actual
   expect(r.stdout).toContain('Existing enabled collector preserved'); expect(r.stdout).toContain('not proof of zero interruption');
   expect(r.stdout + r.stderr).not.toMatch(/PRIVATE_SENTINEL|FORBIDDEN|AssertionError/);
 });
-it.each(['wrong-version', 'local-context-change', 'disabled', 'quota', 'served-context-change', 'archive-regression', 'namespace-change', 'no-native-progress', 'early-only', 'old-actor-late-receipt', 'raw-off', 'raw-before-bad', 'overflow-mismatch', 'overflow-live-on', 'guard-20','gates-mismatch','earlier-mismatch','trouble-mismatch'])('actual native preservation refuses %s without any stop/activation/automatic rollback or secret leak', scenario => {
+it.each(['no-timer', 'wrong-version', 'local-context-change', 'disabled', 'quota', 'served-context-change', 'archive-regression', 'namespace-change', 'no-native-progress', 'early-only', 'old-actor-late-receipt', 'raw-off', 'raw-before-bad', 'overflow-mismatch', 'overflow-live-on', 'guard-20','gates-mismatch','earlier-mismatch','trouble-mismatch'])('actual native preservation refuses %s without any stop/activation/automatic rollback or secret leak', scenario => {
   const r = deployment(scenario); expect(r.error).toBeUndefined(); expect(r.status).toBe(1);
   if (scenario === 'overflow-mismatch') expect(r.stderr).toContain('uploaded-raw-switch-invalid');
   // Live overflow on while the file leaves it out: refuse before any upload (CodeRabbit, #473).
-  if (scenario === 'overflow-live-on') expect(r.stderr).toContain('worker-existing-configuration-mismatch');
+  if (scenario === 'overflow-live-on' || scenario === 'no-timer') expect(r.stderr).toContain('worker-existing-configuration-mismatch');
   expect(r.stdout).not.toContain('Existing enabled collector preserved');
   expect(r.stdout + r.stderr).not.toMatch(/PRIVATE_SENTINEL|FORBIDDEN|AssertionError|https:/);
 });
