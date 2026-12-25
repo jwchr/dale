@@ -18,7 +18,7 @@ const buzzes = (page: Page) => page.evaluate(() => Number(document.documentEleme
 test.use({ serviceWorkers: 'block', viewport: { width: 390, height: 844 } });
 
 async function setup(page: Page, lang: Lang = 'en', initial: GateReply = [], theme = 'light') {
-  let reply = initial, calls = 0;
+  let reply = initial, calls = 0, routeState = 'ready';
   const schedule = structuredClone(dataset);
   const trip = schedule.trips[0]!;
   schedule.trips.push({ ...trip, id: 'other', times: trip.times.map(time => time + 3600) });
@@ -41,7 +41,7 @@ async function setup(page: Page, lang: Lang = 'en', initial: GateReply = [], the
         calls++;
         if (reply === 'failure') return route.abort('failed');
         return route.fulfill({ headers, json: reply === 'unavailable' ? { v: 1, available: false }
-          : { v: 1, schemaVersion: 1, feedVersion: schedule.meta.feedVersion, postings: reply } });
+          : { v: 1, schemaVersion: 1, feedVersion: schedule.meta.feedVersion, routes: [{ route: '165', state: routeState }], postings: reply } });
       default: return route.abort('failed');
     }
   });
@@ -55,6 +55,7 @@ async function setup(page: Page, lang: Lang = 'en', initial: GateReply = [], the
   return {
     calls: () => calls,
     reply: (next: GateReply) => { reply = next; },
+    route: (state: 'ready' | 'unavailable' | 'quota-paused' | 'stale') => { routeState = state; },
     async poll(next: GateReply) {
       reply = next;
       const before = calls;
@@ -271,6 +272,28 @@ for (const failure of ['failure', 'unavailable'] as const) {
     expect(await buzzes(page)).toBe(0);
   });
 }
+
+test("a failed check of the bus's own route never reads as no gate, and the gate still alerts afterwards", async ({ page }) => {
+  const state = await setup(page), words = strings.en.gateWatch;
+  await follow(page);
+  await expect(followedGate(page)).toHaveText(words.none);
+  for (const failed of ['unavailable', 'quota-paused', 'stale'] as const) {
+    state.route(failed);
+    await state.poll([]);
+    await expect(followedGate(page)).toHaveText(words.unavailable);
+    state.route('ready');
+    await state.poll([]);
+    await expect(followedGate(page)).toHaveText(words.none);
+  }
+  // A gate posted moments ago is still shown when the next check of its route fails.
+  await state.poll([gate212]);
+  await expect(banner(page).getByRole('alert')).toHaveText(localized.en.posted);
+  state.route('unavailable');
+  await state.poll([{ ...gate212, ageMs: 31_000 }]);
+  await expect(banner(page).getByRole('alert')).toHaveText(localized.en.posted);
+  await expect(followedGate(page).locator('.gate-big')).toHaveText('Gate 212, door 1');
+  expect(await buzzes(page)).toBe(1);
+});
 
 test('a different trip or a different boarding call never supplies a gate for the lock', async ({ page }) => {
   const state = await setup(page);

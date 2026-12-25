@@ -103,14 +103,20 @@ describe('phone monotonic gate freshness', () => {
   it('distinguishes an available empty receipt from an unavailable service', () => {
     const empty = parseLiveGates({ ...packet(0), postings: [] }, dataset, 0, 500);
     const unavailable = parseLiveGates({ v: 1, available: false }, dataset, 0, 500);
-    expect(empty).toEqual({ available: true, postings: [], arrivedAt: 500 });
-    expect(unavailable).toEqual({ available: false, postings: [], arrivedAt: 500 });
+    expect(empty).toEqual({ available: true, postings: [], answered: [], arrivedAt: 500 });
+    expect(unavailable).toEqual({ available: false, postings: [], answered: [], arrivedAt: 500 });
     expect(gateReceiptKnown(undefined, 500)).toBe(false);
     expect(gateReceiptKnown(unavailable, 500)).toBe(false);
     expect(gateReceiptKnown(empty, 499)).toBe(false);
     expect(gateReceiptKnown(empty, 500)).toBe(true);
     expect(gateReceiptKnown(empty, 500 + GATE_MAX_AGE_MS - 1)).toBe(true);
     expect(gateReceiptKnown(empty, 500 + GATE_MAX_AGE_MS)).toBe(false);
+  });
+  it('lists only the routes NJ Transit has just answered for', () => {
+    const routes = [['165', 'ready'], ['166', 'empty'], ['167', 'stale'], ['168', 'unavailable'], ['320', 'quota-paused'], [355, 'ready']]
+      .map(([route, state]) => ({ route, state }));
+    expect(parseLiveGates({ ...packet(0), routes }, dataset, 0, 500).answered).toEqual(['165', '166']);
+    expect(parseLiveGates({ ...packet(0), routes: [null, 'x'] }, dataset, 0, 500).answered).toEqual([]);
   });
   it('keeps a receipt known even after its individually older posting expires', () => {
     const receipt = parseLiveGates(packet(GATE_MAX_AGE_MS - 1), dataset, 0, 500);

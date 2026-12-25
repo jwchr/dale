@@ -78,7 +78,7 @@ import { useLiveBus, type LiveRequestState } from './useLiveBus';
 import { LiveBusStatus } from './LiveBusStatus';
 import { MyBusFallback } from './MyBusFallback';
 import { useLiveGates } from './useLiveGates';
-import { useGateAlert, watchedGateBus } from './useGateAlert';
+import { followedGateKnown, useGateAlert, watchedGateBus } from './useGateAlert';
 import { FollowedGateLine, GateAlertBanner } from './GateAlertBanner';
 import { useLiveDepartures } from './useLiveDepartures';
 import { departureEvidence, departureKey, requestFor, type DepartureEvidence } from '../domain/liveDepartures';
@@ -628,9 +628,10 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
   const screenGateDemand = useMemo(() => screen.name === 'home' ? favorites.some(f => hasGateDepartures(legFor(ds, f, reversedIds.has(f.id))))
     : screen.name === 'departure' || screen.name === 'boarding' ? hasPabt(screen.dep.pattern.stopIds[screen.dep.stopIndex]!)
       : screen.name === 'rescue' ? hasPabt(screen.fromStopId) : false, [screen, favorites, reversedIds, ds, now]);
-  const { postings: liveGatePostings, known: gatesKnown } = useLiveGates(ds, LIVE_API, !!watchedBus || screenGateDemand);
+  const liveGates = useLiveGates(ds, LIVE_API, !!watchedBus || screenGateDemand), liveGatePostings = liveGates.postings;
   const watchedGate = watchedBus && departureGate(ds, watchedBus.dep, liveGatePostings);
   const postedGate = watchedGate?.status === 'posted' ? watchedGate : undefined;
+  const gatesKnown = !!watchedBus && followedGateKnown(watchedBus.dep, now, liveGates, !!postedGate);
   const gateAlert = useGateAlert(watchedBus, gatesKnown, watchedGate);
   const openEarlier: Ctx['openEarlier'] = (selection, button) => {
     justLeftFocus.current = { screen, index: Array.from(document.querySelectorAll('.just-left, .just-left-all')).indexOf(button) };

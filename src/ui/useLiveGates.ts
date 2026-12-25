@@ -45,5 +45,5 @@ export function useLiveGates(ds: Dataset, api: string | undefined, demand: boole
   }, [snapshot, expiry]);
   const receipt = enabled && snapshot?.ds === ds && document.visibilityState !== 'hidden' ? snapshot.receipt : undefined;
   const now = performance.now();
-  return { postings: currentGatePostings(receipt, now), known: gateReceiptKnown(receipt, now) };
+  return { postings: currentGatePostings(receipt, now), known: gateReceiptKnown(receipt, now), answered: receipt?.answered ?? [] };
 }

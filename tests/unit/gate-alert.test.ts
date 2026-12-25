@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createBusSession, type BusSession } from '../../src/domain/busLock';
 import { gateAlertStep } from '../../src/domain/gateAlert';
 import { nextDepartures } from '../../src/domain/schedule';
-import { watchedGateBus } from '../../src/ui/useGateAlert';
+import { followedGateKnown, watchedGateBus } from '../../src/ui/useGateAlert';
 import { dataset, NOW } from '../helpers/gates';
 
 const gate212 = { gate: '212' };
@@ -87,5 +87,21 @@ describe('which followed bus is watched for a gate', () => {
     expect(watchedGateBus(dataset, undefined, bus(), NOW)).toBeUndefined();
     const elsewhere = { ...dataset, stops: dataset.stops.map(({ terminal: _terminal, ...stop }) => stop) };
     expect(watchedGateBus(elsewhere, 'api', bus(), NOW)).toBeUndefined();
+  });
+});
+
+describe('whether "no gate" is a real answer for the followed bus', () => {
+  const dep = nextDepartures(dataset, { stopId: 'p', toStopId: 'd' }, NOW, 1)[0]!;
+  const ready = { known: true, answered: ['165'] }, failed = { known: true, answered: ['166'] };
+
+  it('needs a fresh answer for its own route once it leaves within the hour', () => {
+    expect(followedGateKnown(dep, NOW, ready, false)).toBe(true);
+    expect(followedGateKnown(dep, NOW, failed, false)).toBe(false);
+    expect(followedGateKnown(dep, NOW, { known: false, answered: ['165'] }, true)).toBe(false);
+  });
+  it('keeps a gate that is still posted, and a bus too far off to be checked has none yet', () => {
+    expect(followedGateKnown(dep, NOW, failed, true)).toBe(true);
+    expect(followedGateKnown(dep, dep.departs - 55 * 60_000, failed, false)).toBe(false);
+    expect(followedGateKnown(dep, dep.departs - 55 * 60_000 - 1, failed, false)).toBe(true);
   });
 });

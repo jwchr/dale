@@ -4,12 +4,13 @@ import { validServiceDate } from '../domain/liveBus';
 import { isServiceActive } from '../domain/schedule';
 import type { Dataset } from '../domain/types';
 
-export interface LiveGateReceipt { available: boolean; postings: GatePosting[]; arrivedAt: number }
+/** `answered`: the routes NJ Transit has just answered for. Any other route's empty list proves nothing. */
+export interface LiveGateReceipt { available: boolean; postings: GatePosting[]; answered: string[]; arrivedAt: number }
 /** Narrow, bounded public contract. Reject the entire snapshot if any posting is malformed. */
 export function parseLiveGates(value: unknown, ds: Dataset, requestMs: number, arrivedAt: number): LiveGateReceipt {
   if (!value || typeof value !== 'object' || !Number.isFinite(requestMs) || requestMs < 0 || !Number.isFinite(arrivedAt)) throw new Error('Invalid gate snapshot');
   const v = value as Record<string, unknown>;
-  if (v.v === 1 && v.available === false) return { available: false, postings: [], arrivedAt };
+  if (v.v === 1 && v.available === false) return { available: false, postings: [], answered: [], arrivedAt };
   if (v.v !== 1 || v.schemaVersion !== 1 || v.feedVersion !== ds.meta.feedVersion || !Array.isArray(v.postings) || v.postings.length > 2000) throw new Error('Invalid gate snapshot');
   const { trips, patterns, stops } = byId(ds);
   const seen = new Set<string>();
@@ -31,7 +32,11 @@ export function parseLiveGates(value: unknown, ds: Dataset, requestMs: number, a
     seen.add(key);
     return { tripInstanceId: id, boardingIndex: i as number, ...parsed, source: 'njt-departurevision', observedAt: 0, ageMs: p.ageMs + requestMs };
   });
-  return { available: true, postings, arrivedAt };
+  const answered = (Array.isArray(v.routes) ? v.routes : []).flatMap((raw: unknown) => {
+    const r = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
+    return typeof r.route === 'string' && (r.state === 'ready' || r.state === 'empty') ? [r.route] : [];
+  });
+  return { available: true, postings, answered, arrivedAt };
 }
 export function gateReceiptKnown(receipt: LiveGateReceipt | undefined, monoNow: number): boolean {
   if (!receipt?.available) return false;

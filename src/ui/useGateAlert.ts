@@ -18,6 +18,14 @@ export function watchedGateBus(ds: Dataset, api: string | undefined, lock: GateB
   return byId(ds).stops.get(dep.pattern.stopIds[dep.stopIndex] ?? '')?.terminal === 'PABT' ? lock : undefined;
 }
 
+/** NJ Transit is asked about buses leaving within the hour, so a later bus has no gate yet whatever its route's
+ * last check said. The five minutes leave time for that first check. */
+const GATE_CHECK_LEAD_MS = 55 * 60_000;
+/** Whether "no gate" is a real answer for this bus. A failed or old check of its route is not one (CodeRabbit, #557). */
+export function followedGateKnown(dep: Departure, now: number, snapshot: { known: boolean; answered: readonly string[] }, posted: boolean): boolean {
+  return snapshot.known && (posted || dep.departs - now > GATE_CHECK_LEAD_MS || snapshot.answered.includes(dep.route.shortName));
+}
+
 interface RetainedWatch { key: string; startedAt: number; watch?: GateWatch; lastAlert?: GateAlert }
 // Keep evidence through remounts of the same lock, never a history of previous locks.
 const watches = new Map<string, RetainedWatch>();
