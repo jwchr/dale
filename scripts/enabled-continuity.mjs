@@ -179,14 +179,19 @@ export async function waitForTransitionProgress(before, read, acknowledgedAt, { 
   if (!stamp(acknowledgedAt) || acknowledgedAt > clock()) fail();
   const boundaryAt = acknowledgedAt + CODE_DEFERRAL_MS, deadline = acknowledgedAt + TRANSITION_PROOF_MS;
   const remaining = deadline - clock(); if (remaining <= 0) fail();
+  let refused = 0;
   const checkpoint = await waitForReadiness(async timeoutMs => {
     const at = clock();
     if (at <= boundaryAt) return undefined; // Do not poll the actor during deferral.
     const left = deadline - at; if (left <= 0) return undefined;
-    const current = await read(Math.min(timeoutMs, left));
+    // One refused read is not a stopped collector: about 1 in 25 lands on a save in progress (live, Dec 24, 2026),
+    // and it failed two good deploys. Read again until the same deadline; only a healthy read can pass.
+    let current;
+    try { current = await read(Math.min(timeoutMs, left)); } catch { refused++; return undefined; }
     if (clock() >= deadline) return undefined;
-    return preservesEnabled(before, current, boundaryAt) ? current : undefined;
+    return preservesEnabled(before, current, boundaryAt) ? current : undefined; // Lost evidence still throws at once.
   }, { clock, ...(sleep ? { sleep } : {}), timeoutMs: remaining, intervalMs: 5000 });
+  if (refused) console.log(`Health reads refused after the deferral: ${refused}.`);
   if (!checkpoint || !preservesEnabled(before, checkpoint, boundaryAt)) fail();
   return { checkpoint, acknowledgedAt, boundaryAt };
 }
