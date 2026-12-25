@@ -42,6 +42,7 @@ A BUSDV2 row becomes a bus position for a trip only when all of these hold:
 1. The main feed's own answer is good (`ok`), and under two minutes old it has neither a position for that trip instance
    nor any report of that bus, on any trip. The main feed always wins. When a position is filled in, the main
    feed's own older report of that trip or bus is left out, so the two are never mixed.
+   A trip the main feed names on a bus without a usable place is also the main feed's: nothing is filled in for it.
 2. The row's trip number is a trip in Dale's current schedule, and its `VehicleRoute` is that trip's route number, with
    or without the trailing letter. (BUSDV2 says 163 for a 163T trip: 456 of 3,748 corridor rows on Dec 25 differ only
    that way, and no row differs otherwise.)
