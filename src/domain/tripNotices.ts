@@ -1,0 +1,109 @@
+import { alightableIndex, boardIndex, canBoardAt } from './place';
+import { addDays } from './time';
+import type { LatestItem, LatestResponse, LatestSource } from './latestReadings';
+import { agencyRssLink } from './latestReadings';
+import type { Dataset } from './types';
+
+/** How long a "stop moved, effective ..." notice stays news on the main page. The Saved data page keeps all of them. */
+const EFFECTIVE_DAYS = 30;
+/** NJ Transit's list is polled about every 15 minutes, so a reading older than this no longer says what is posted. */
+const NOTICES_MAX_AGE_MS = 6 * 60 * 60_000;
+/** Port Authority's crossing times move with traffic: an older reading is left out, never shown as the time now. */
+export const TUNNEL_MAX_AGE_MS = 15 * 60_000;
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+
+export interface TripNotice {
+  /** NJ Transit's own words, never rewritten. */
+  text: string;
+  /** The rider's lines this notice names, in schedule order. */
+  lines: string[];
+  link?: string;
+  /** YYYYMMDD NJ Transit posted it, when it says so. */
+  posted?: string;
+  detour: boolean;
+}
+
+/** NJ Transit posts a notice under the line's number alone: the 165P, 165R and 165T are all "BUS 165". */
+const lineNumber = (shortName: string) => /^\d+/.exec(shortName)?.[0] ?? shortName;
+
+/** The line numbers that carry a rider from the first stop to the second. A saved trip with no route list takes any line. */
+export function tripLines(ds: Dataset, routeIds: readonly string[], fromStopId: string, toStopId: string): string[] {
+  const names = new Map(ds.routes.map(route => [route.id, lineNumber(route.shortName)]));
+  const lines = new Set<string>();
+  for (const pattern of ds.patterns) {
+    const line = names.get(pattern.routeId);
+    if (!line || lines.has(line) || (routeIds.length && !routeIds.includes(pattern.routeId))) continue;
+    const board = boardIndex(ds, pattern, fromStopId);
+    if (board >= 0 && canBoardAt(ds, pattern, board) && alightableIndex(ds, pattern, toStopId, board + 1) >= 0) lines.add(line);
+  }
+  return [...lines].sort((a, b) => Number(a) - Number(b));
+}
+
+/** Every "December 31, 2026" or "Dec 02, 2026" in the text, as YYYYMMDD. A date without a year takes the next year written after it. */
+function writtenDates(text: string, fallbackYear?: string): string[] {
+  const found = [...text.matchAll(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? (\d{1,2})\b(?:,? (\d{4})\b)?/gi)];
+  let year = fallbackYear;
+  return found.reverse().flatMap(([, month, day, own]) => {
+    year = own ?? year;
+    return year ? [`${year}${String(MONTHS.indexOf(month!.toLowerCase()) + 1).padStart(2, '0')}${day!.padStart(2, '0')}`] : [];
+  });
+}
+
+/**
+ * Whether a notice still matters on this day. One that names only days that have all passed is over. One about a lasting
+ * change ("effective ...") stays 30 days past its date or its posting. Anything Dale cannot date stays, as NJ Transit still lists it.
+ */
+export function noticeCurrent(text: string, posted: string | undefined, today: string): boolean {
+  if (/until further notice/i.test(text)) return true;
+  const dates = writtenDates(text, posted?.slice(0, 4)), last = dates.sort().at(-1);
+  if (last && !/\b(effective|beginning|begins|starting|starts)\b/i.test(text)) return last >= today;
+  const since = [last, posted].filter((date): date is string => !!date).sort().at(-1);
+  return !since || addDays(since, EFFECTIVE_DAYS) >= today;
+}
+
+const sourceNamed = (data: LatestResponse, name: string, now: number, maxAge: number): LatestSource | undefined => {
+  const source = data.sources.find(entry => entry.name === name);
+  return source?.receivedAt !== undefined && now - source.receivedAt <= maxAge ? source : undefined;
+};
+
+/** NJ Transit's posted bus notices for these lines, one entry per notice, detours first and then newest first as listed. */
+export function tripNotices(data: LatestResponse, lines: readonly string[], today: string, now: number): TripNotice[] {
+  const notices = new Map<string, TripNotice>();
+  for (const { title, description, pubDate, link } of sourceNamed(data, 'njtBusAdvisories', now, NOTICES_MAX_AGE_MS)?.items ?? []) {
+    const line = typeof title === 'string' ? /^BUS (\d+)[A-Z]* - /i.exec(title)?.[1] : undefined;
+    if (!line || !lines.includes(line) || typeof description !== 'string' || !description.trim()) continue;
+    const text = description.replace(/\s+/g, ' ').trim();
+    const posted = typeof pubDate === 'string' ? writtenDates(pubDate)[0] : undefined;
+    if (!noticeCurrent(text, posted, today)) continue;
+    const seen = notices.get(text);
+    if (seen) { if (!seen.lines.includes(line)) seen.lines.push(line); continue; }
+    const url = typeof link === 'string' ? agencyRssLink(link) : undefined;
+    notices.set(text, { text, lines: [line], ...(url && { link: url }), ...(posted && { posted }), detour: /\bdetours?\b/i.test(text) });
+  }
+  const all = [...notices.values()];
+  for (const notice of all) notice.lines.sort((a, b) => Number(a) - Number(b));
+  return [...all.filter(n => n.detour), ...all.filter(n => !n.detour)];
+}
+
+/** Minutes since midnight for Port Authority's "12:57 PM"; undefined for anything else. */
+function clockMinutes(value: LatestItem[string] | undefined): number | undefined {
+  const m = typeof value === 'string' ? /^(\d{1,2}):(\d{2})\s*([ap])m$/i.exec(value.trim()) : null;
+  if (!m || Number(m[1]) < 1 || Number(m[1]) > 12 || Number(m[2]) > 59) return;
+  return Number(m[1]) % 12 * 60 + Number(m[2]) + (m[3]!.toLowerCase() === 'p' ? 720 : 0);
+}
+
+/**
+ * Port Authority's Lincoln Tunnel reading for the way the rider is going, or nothing when there is no current one.
+ * Both clocks must be recent: when Dale got it, and the time Port Authority wrote on it.
+ */
+export function tunnelReading(data: LatestResponse, toNewYork: boolean, now: number, minuteOfDay: number): LatestItem | undefined {
+  const item = sourceNamed(data, 'crossingTimes', now, TUNNEL_MAX_AGE_MS)?.items.find(entry =>
+    entry.crossingDisplayName === 'Lincoln Tunnel' && entry.travelDirection === (toNewYork ? 'ToNY' : 'ToNJ'));
+  const at = clockMinutes(item?.timeStamp);
+  if (!item || at === undefined) return;
+  const age = (minuteOfDay - at + 1440) % 1440;
+  // A clock a few minutes ahead of the phone's is still current.
+  if (age > TUNNEL_MAX_AGE_MS / 60_000 && age < 1435) return;
+  const minutes = Number(item.routeTravelTime);
+  return item.isCrossingClosed === true || (item.isDataAvailable !== false && Number.isFinite(minutes) && minutes > 0) ? item : undefined;
+}
