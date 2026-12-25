@@ -80,6 +80,8 @@ export const replayPreroll = (cold: boolean) => cold ? COLD_PREROLL : PREROLL;
 interface Control {
   day: string; steps: number; ghostSteps?: number; writes: number; a: number; b: number;
   aggregateBytes: number; ghostRunRows?: number; ghostRunBytes?: number; workRows: number; carryRows: number; carryBytes: number; carryDate?: string;
+  /** The saved carry holds only trips that could still report. Unset for one saved before that limit (Dec 25, 2026). */
+  carryLimited?: boolean;
   nextDate: string; lastRepairOn?: string; job?: Job; ghostPending?: GhostPending; ghostSkippedDays?: (string | GhostSkippedDay)[];
   reason: Reason; lastAttemptAt?: number; lastSuccessAt?: number; latest?: DayReport['coverage']; replay?: ReplayStats;
 }
@@ -327,6 +329,19 @@ export class TransitTrouble {
     return rows;
   }
 
+  /** Trim a carry saved before it was limited, in a step of its own, before any day, repair or ghost count needs the room.
+   *  Left whole, it stopped a repair for good and cost a new day its ghost count (Neon on #548). */
+  private limitCarry(state: Control, now: number) {
+    const carry = JSON.stringify(carriedStops(this.scratch<TroubleWork['stops']>('carry') ?? {}, dayWindow(state.carryDate!).end));
+    if (!this.reserve(state, now, 3 + Math.max(state.carryRows, Math.ceil(carry.length / PART)))) return;
+    this.storage.transactionSync(() => {
+      state.carryRows = this.writeScratch('carry', carry, state.carryRows);
+      state.carryBytes = bytes(carry);
+      state.carryLimited = true;
+      this.save(state);
+    });
+  }
+
   /** Bytes of private ghost work still waiting in scratch; they share the scratch budget with new work. */
   private ghostPendingBytes(state: Control) {
     const pending = state.ghostPending;
@@ -459,6 +474,7 @@ export class TransitTrouble {
     const due = addDays(localYmd(now - DAILY_START, EASTERN), -1);
     if (!this.prepare(now, due)) return;
     const state = this.read() ?? newControl(utcDate(now), due);
+    if (state.carryDate && state.carryBytes && !state.carryLimited) { this.limitCarry(state, now); return; }
     let job = state.job;
     if (job?.awaitingArchive) {
       const waiting = dayWindow(job.date);
@@ -562,10 +578,9 @@ export class TransitTrouble {
     const savedWork = !legacyPending ? this.scratch<TroubleWork>('work') : undefined;
     const work = savedWork?.gps !== undefined ? savedWork
       : newWork(seeded ? this.scratch<TroubleWork['stops']>('carry') : undefined, seeded);
-    let trimmedCarry: string | undefined;
     const fits = (body: string) => {
       const size = bytes(body);
-      return size + (trimmedCarry === undefined ? state.carryBytes : bytes(trimmedCarry)) + (state.ghostRunBytes ?? 0) + this.ghostPendingBytes(state) <= TROUBLE_LIMITS.scratch
+      return size + state.carryBytes + (state.ghostRunBytes ?? 0) + this.ghostPendingBytes(state) <= TROUBLE_LIMITS.scratch
         && this.storage.sql.databaseSize + size < TROUBLE_LIMITS.database;
     };
     const dropGhost = () => {
@@ -690,9 +705,8 @@ export class TransitTrouble {
 
     let body = JSON.stringify(work);
     if (!fits(body)) {
-      // A day started before the carry was limited holds two whole earlier days, in its work and in the saved carry.
+      // A day started before the carry was limited still holds two whole earlier days in its work.
       work.stops = carriedStops(work.stops, window.start);
-      if (seeded) trimmedCarry = JSON.stringify(carriedStops(this.scratch<TroubleWork['stops']>('carry') ?? {}, window.start));
       body = JSON.stringify(work);
     }
     if (work.ghost && (next.ghostSkip || !fits(body))) {
@@ -703,13 +717,9 @@ export class TransitTrouble {
     if (!fits(body)) { this.pause('storage-limit', now); return; }
     // Keep the old job/cursor in the reservation row until the private scratch and new cursor commit together.
     const writeRows = legacyPending ? state.workRows + Math.ceil(body.length / PART) : Math.max(state.workRows, Math.ceil(body.length / PART));
-    if (!this.reserve(state, now, 3 + writeRows + (trimmedCarry === undefined ? 0 : state.carryRows))) return;
+    if (!this.reserve(state, now, 3 + writeRows)) return;
     this.storage.transactionSync(() => {
       if (legacyPending) this.separateGhostWork(state, legacyPending);
-      if (trimmedCarry !== undefined) {
-        state.carryRows = this.writeScratch('carry', trimmedCarry, state.carryRows);
-        state.carryBytes = bytes(trimmedCarry);
-      }
       state.workRows = this.writeScratch('work', body, state.workRows);
       state.job = next;
       // Counted only with the cursor it describes, so a rolled-back page is not counted as done (Codex on #531).
@@ -1073,6 +1083,7 @@ export class TransitTrouble {
           state.carryRows = this.writeScratch('carry', carry, state.carryRows);
           state.carryBytes = carryBytes;
           state.carryDate = carry ? job.date : undefined;
+          state.carryLimited = true;
           state.nextDate = addDays(job.date, 1);
         }
         state.aggregateBytes = totalBytes;

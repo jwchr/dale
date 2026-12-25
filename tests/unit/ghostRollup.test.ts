@@ -2742,6 +2742,27 @@ describe('Ghost rollup round fourteen', () => {
     expect(readGhostRuns(h.storage)?.through).toBe('2026-12-04');
   });
 
+  it('counts the first night after the update even with a carry saved before the limit (Neon, #548)', async () => {
+    const ds = schedule(26 * 3600), h = replayHarness(ds);
+    await run(h, east('07:00:00', '2026-12-02'), 30);
+    expect(await h.latest()).toBe(rollupDate);
+    expect(h.control().ghostPending).toBeUndefined();
+    // Put back a carry as the old code saved it: a whole earlier day of finished trips, over half the workspace.
+    const stops = Object.fromEntries(Array.from({ length: 60_000 }, (_, i) => [JSON.stringify([`old-${i >> 6}@20261130`, i & 63]),
+      { bus: ':' + VEHICLE, at: east('12:00:00', '2026-11-30'), stop: 'a stop', delay: 60_000, group: '165|0|weekday', rush: false }]));
+    const parts = JSON.stringify(stops).match(/.{1,250000}/g)!, state = h.control();
+    delete state.carryLimited;
+    h.db.prepare("DELETE FROM dale_trouble_scratch WHERE kind='carry'").run();
+    parts.forEach((part, i) => h.db.prepare('INSERT INTO dale_trouble_scratch(method,kind,part,body) VALUES(?,?,?,?)').run(METHOD_VERSION, 'carry', i, part));
+    h.db.prepare('UPDATE dale_trouble_control SET body=? WHERE method=?')
+      .run(JSON.stringify({ ...state, carryRows: parts.length, carryBytes: parts.join('').length }), METHOD_VERSION);
+    expect(2 * parts.join('').length).toBeGreaterThan(TROUBLE_LIMITS.scratch);
+    await run(h, east('07:00:00', '2026-12-03'), 30);
+    expect(await h.latest()).toBe('2026-12-02');
+    expect(h.control().ghostSkippedDays ?? []).toEqual([]);
+    expect(h.available.has(rollupKey('2026-12-02'))).toBe(true);
+  });
+
   it('a broken pending ghost day never holds the late-bus summary back during a backlog', async () => {
     const ds = schedule(26 * 3600), h = replayHarness(ds), get = h.bucket.get.getMockImplementation()!;
     h.bucket.get.mockImplementation(async key => {

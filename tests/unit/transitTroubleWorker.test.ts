@@ -376,6 +376,44 @@ describe('Transit Trouble replay and endpoint with real SQLite', () => {
     expect(scanStored(h).latestDay.busesSeen).toBe(1);
   });
 
+  /** Saved days as they were written before the carry was limited: two whole earlier days, more than half the workspace. */
+  const oldStops = (day: string) => Object.fromEntries(Array.from({ length: 60_000 }, (_, i) => [JSON.stringify([`old-${i >> 6}@${day.replaceAll('-', '')}`, i & 63]),
+    { bus: ':' + VEHICLE, at: east('12:00:00', day), stop: 'a stop', delay: 60_000, group: '165|0|weekday', rush: false }]));
+  const scratchOf = (h: Pick<Harness, 'db'>) => ({
+    control: () => JSON.parse(String(h.db.prepare('SELECT body FROM dale_trouble_control').get()!.body)),
+    save: (state: unknown) => h.db.prepare('UPDATE dale_trouble_control SET body=?').run(JSON.stringify(state)),
+    read: (kind: string) => h.db.prepare('SELECT body FROM dale_trouble_scratch WHERE method=? AND kind=? ORDER BY part')
+      .all(METHOD_VERSION, kind).map(row => String(row.body)).join(''),
+    write: (kind: string, body: string) => {
+      h.db.prepare('DELETE FROM dale_trouble_scratch WHERE method=? AND kind=?').run(METHOD_VERSION, kind);
+      const parts = body.match(/.{1,250000}/g)!;
+      parts.forEach((part, i) => h.db.prepare('INSERT INTO dale_trouble_scratch(method,kind,part,body) VALUES(?,?,?,?)').run(METHOD_VERSION, kind, i, part));
+      return parts.length;
+    },
+  });
+  /** Put back an old, unlimited carry: `days` whole days of stops, and no sign that it was ever limited. */
+  const unlimitCarry = (h: Pick<Harness, 'db'>, ...days: string[]) => {
+    const s = scratchOf(h), state = s.control();
+    const carry = JSON.stringify(Object.assign(JSON.parse(s.read('carry')) as object, ...days.map(oldStops)));
+    delete state.carryLimited;
+    s.save({ ...state, carryRows: s.write('carry', carry), carryBytes: carry.length });
+    return carry.length;
+  };
+
+  it('repairs an old day while a carry from before the limit fills the workspace (Neon, #548)', async () => {
+    const h = jobHarness();
+    populate(h, east('08:04:30'), 40);
+    await finish(h, nextMorning, '2026-12-01');
+    const s = scratchOf(h), day = () => h.db.prepare("SELECT repair_at, repairs FROM dale_trouble_days WHERE day='2026-12-01'").get()!;
+    expect(unlimitCarry(h, '2026-11-29', '2026-11-30')).toBeGreaterThan(TROUBLE_LIMITS.scratch);
+    s.save({ ...s.control(), nextDate: '20261220' });
+    const due = Number(day().repair_at), job = h.startJob();
+    for (let i = 0; i < 10 && day().repairs !== 1; i++) await job.step(due + i * 60_000, 5000);
+    expect(day().repairs).toBe(1);
+    expect(s.control().carryBytes).toBe(s.read('carry').length);
+    expect(s.control().carryBytes).toBeLessThan(10_000);
+  });
+
   it('gets past a day whose saved work and carry hold two whole earlier days', async () => {
     // Stuck on Dec 21, 2026: every step read a page, found no room to save it, and read it again.
     const h = jobHarness(), clean = jobHarness(), at = east('08:04:30');
@@ -386,29 +424,17 @@ describe('Transit Trouble replay and endpoint with real SQLite', () => {
       populate(x, at, 40);
     }
     for (let i = 0; i < 4; i++) for (const x of [h, clean]) await x.job.step(nextMorning + i * 60_000, 5000);
-    const read = (kind: string) => h.db.prepare('SELECT body FROM dale_trouble_scratch WHERE method=? AND kind=? ORDER BY part')
-      .all(METHOD_VERSION, kind).map(row => String(row.body)).join('');
-    const write = (kind: string, body: string) => {
-      h.db.prepare('DELETE FROM dale_trouble_scratch WHERE method=? AND kind=?').run(METHOD_VERSION, kind);
-      const parts = body.match(/.{1,250000}/g)!;
-      parts.forEach((part, i) => h.db.prepare('INSERT INTO dale_trouble_scratch(method,kind,part,body) VALUES(?,?,?,?)').run(METHOD_VERSION, kind, i, part));
-      return parts.length;
-    };
-    const earlier = Object.fromEntries(Array.from({ length: 60_000 }, (_, i) => [JSON.stringify([`old-${i >> 6}@20261129`, i & 63]),
-      { bus: ':' + VEHICLE, at: east('12:00:00', '2026-11-29'), stop: 'a stop', delay: 60_000, group: '165|0|weekday', rush: false }]));
-    const control = () => JSON.parse(String(h.db.prepare('SELECT body FROM dale_trouble_control').get()!.body));
+    const { read, write, control, save } = scratchOf(h), earlier = oldStops('2026-11-29');
+    expect(control().job.date).toBe(date);
+    const carryLength = unlimitCarry(h, '2026-11-29');
+    expect(2 * carryLength).toBeGreaterThan(TROUBLE_LIMITS.scratch);
     const work = JSON.parse(read('work')) as TroubleWork, state = control();
-    expect(state.job.date).toBe(date);
-    const carry = JSON.stringify({ ...JSON.parse(read('carry')) as object, ...earlier });
-    state.workRows = write('work', JSON.stringify({ ...work, stops: { ...earlier, ...work.stops } }));
-    state.carryRows = write('carry', carry);
-    state.carryBytes = carry.length;
-    expect(2 * carry.length).toBeGreaterThan(TROUBLE_LIMITS.scratch);
-    h.db.prepare('UPDATE dale_trouble_control SET body=?').run(JSON.stringify(state));
+    save({ ...state, workRows: write('work', JSON.stringify({ ...work, stops: { ...earlier, ...work.stops } })) });
     const stuckAt = state.job.after;
     const job = h.startJob();
-    await job.step(nextMorning + 4 * 60_000, 5000);
-    expect(job.health(nextMorning + 4 * 60_000).reason).not.toBe('storage-limit');
+    // One step limits the saved carry; the next finds room, limits the work and moves on.
+    for (let i = 0; i < 2; i++) await job.step(nextMorning + 4 * 60_000 + i, 5000);
+    expect(job.health(nextMorning + 4 * 60_000 + 1).reason).not.toBe('storage-limit');
     expect(control().job.after).not.toBe(stuckAt);
     expect(control().carryBytes).toBe(read('carry').length);
     expect(control().carryBytes).toBeLessThan(10_000);
