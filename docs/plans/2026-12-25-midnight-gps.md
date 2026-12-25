@@ -1,0 +1,85 @@
+# Keep a bus's GPS after midnight (plan)
+
+Status: plan, nothing built. Jeff, Dec 25, 2026, 12:16 AM: "Why does the app say NJ Transit GPS unavailable when I
+logged onto the bus? You said you have GPS." The bus was on the road; NJ Transit's main feed had stopped listing it.
+
+## What happens
+
+Dale reads bus positions for its bus screens and Bus Lock from the GTFS-Realtime feed (`getVehiclePositions`). On many
+nights that feed drops most buses at midnight Eastern. Measured in the private raw archive:
+
+| Midnight that began | Buses before | Buses after | Dropped |
+|---|---|---|---|
+| Dec 19 | 280 | 61 | 78% |
+| Dec 20 | 275 | 66 | 76% |
+| Dec 22, Dec 23 | no drop | | |
+| Dec 24 | 286 | 173 | 40% |
+| Dec 25 | 266 | 75 | 72% |
+
+New trips after midnight still appear. Trips already under way do not come back.
+
+## What NJ Transit still sends
+
+The Worker already polls BUSDV2 `getVehicleLocations` about every 30 seconds for Stats and the live map. Each row has
+the bus number and `VehicleInternalTripNumber`. Compared with the main feed, bus by bus, around two midnights:
+
+- The trip number equals the main feed's trip ID in every comparison but one: Dec 25, 0 different in the seven answers
+  compared; Dec 20, 1,418 same and 1 different. The one can be a bus changing trips between two polls (not checked).
+- Of the buses the main feed dropped, BUSDV2 still listed 184 of 192 (Dec 25) and 205 of 210 (Dec 20) on the same trip
+  a minute later.
+- Rows carry no time of their own. In 39 polls on Dec 25, 14% of rows had not moved for more than two minutes.
+- `VehicleScheduledDeparture` jumps by a day at midnight for a trip under way, so it must not be used for the date.
+
+So this needs no guess about which trip a bus is on, and no extra NJ Transit request.
+
+## Rule
+
+A BUSDV2 row becomes a bus position for a trip only when all of these hold:
+
+1. The main feed's own answer is good (`ok`), and it has no position for that trip instance under two minutes old. The
+   main feed always wins; the two are never mixed for one trip.
+2. The row's trip number is a trip in Dale's current schedule, and its `VehicleRoute` is that trip's route.
+3. The service date resolves with the existing `resolveOmittedDate`: exactly one active date fits, or the row is not used.
+4. The bus number is valid, the coordinates are valid, and no other row in the same answer puts another bus on that
+   trip or this bus on another trip. Repeated identical rows count once.
+5. **Age.** The time is when Dale first received these coordinates for this bus, never the poll time. A bus that has not
+   moved therefore ages and goes stale after two minutes, as now. The first answer after a Worker restart has no
+   earlier place to compare, so its rows wait until the bus moves.
+
+The position keeps a source mark (`busdv2`). The bus page's source line says the position is from NJ Transit's second
+bus feed and that its age is when Dale received it. No new screen or setting.
+
+## What does not change
+
+- Bus Lock: `src/domain/lock.ts` is not touched. Another bus on the trip still asks the rider.
+- Predictions and cancellations come only from trip updates.
+- The arrival history, Stats and private archive do not learn from these positions: their times are less exact.
+- `/v1/fleet` and the live map stay as they are.
+
+## Steps
+
+1. Pure function `src/domain/secondFeed.ts` with unit tests for each rule, plus a replay of saved Dec 20 and Dec 25
+   answers run locally. No recorded answer goes into the repository.
+2. Worker: keep the first-received time for corridor rows and add the positions to `/v1/live`, `/v1/departures` and
+   `/v1/buses`. Older app copies must still accept the answers. Live-feed change: two outside reviews, and Jeff's yes
+   before the deploy.
+3. App: the source line. Real screenshots go to Jeff.
+
+A Worker variable turns it off without a code change.
+
+## Done means
+
+- On a replay of Dec 25, the buses still in BUSDV2 on the same trip keep a position across midnight, and none is put on
+  a trip the row does not name.
+- With the main feed healthy, every answer is the same as today.
+- After the deploy, a real midnight drop is watched and the result written in `docs/HANDOFF.md`.
+
+## Open questions for reviewers
+
+- Is "first received at these coordinates" the right age, or should an unmoved bus that is still listed count as fresh?
+- Should rule 1 wait for the main feed to be missing a bus it listed earlier, so a bus never in that feed is not added?
+
+## Checked before building
+
+- Dale already reads, saves and parses this feed (`worker/busdv-archive.ts`, `worker/stats-tally.ts`); both are reused.
+- No library decides this; it is a rule about two NJ Transit feeds. No new dependency, request, account or cost.
