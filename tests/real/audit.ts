@@ -204,7 +204,7 @@ export interface LimitHealth {
     archive?: { reason?: string; reservedBytes?: number; rawByteLimit?: number; classAReserved32Days?: number; rawClassALimit32Days?: number;
       classBReserved32Days?: number; rawClassBLimit32Days?: number } };
   arrivalConfidence?: { reason?: string; bytes?: number; byteLimit?: number; refusedRowLimit?: number };
-  transitTrouble?: { reason?: string; coverage?: { polls?: number; predictionOmissions?: number } | null };
+  transitTrouble?: { reason?: string; coverage?: { polls?: number; predictionOmissions?: number } | null; ghostDaysSkipped?: { date: string; reason: string }[] };
 }
 /** Raw answers lost before the backups went live on Dec 12, 2026. They cannot come back; any more is news. */
 export const LOST_BEFORE_BACKUPS = 110;
@@ -214,9 +214,11 @@ const LIMIT_WARNING = 0.8;
 const STOPPED: Record<string, string> = { 'payload-limit': 'the newest answer was too large', 'storage-limit': 'its space is full', 'context-limit': 'the schedule file is too large',
   'quota-paused': 'the day\'s database writes ran out', 'sql-budget': 'the day\'s database writes ran out', 'sql-write-budget': 'the day\'s database writes ran out', 'write-budget': 'the day\'s database writes ran out',
   'step-limit': 'its work allowance for the day ran out', 'r2-budget': 'its archive reads or writes ran out', 'free-operation-budget': 'its archive reads or writes ran out', 'free-storage-budget': 'the archive is full' };
+/** Why a day's ghost-bus count was given up, for the reasons that are Dale's own doing (`ghostSkippedDays` in worker/transit-trouble.ts). */
+const GHOST_GIVEN_UP: Record<string, string> = { 'storage-limit': 'its space was full', 'archive-timeout': 'reading the archive took too long', 'rollup-invalid': 'the saved count did not check out' };
 /** Space or a daily allowance that is nearly used up, and work already dropped because of one. Every line here is something
  *  Jeff must hear about the same day, with the fix, instead of a note in a code comment. */
-export function limitProblems({ collection: c, arrivalConfidence: a, transitTrouble: t }: LimitHealth): string[] {
+export function limitProblems({ collection: c, arrivalConfidence: a, transitTrouble: t }: LimitHealth, now: number): string[] {
   const problems: string[] = [], archive = c?.archive;
   const room: [string, number | undefined, number | undefined][] = [
     ['Bus answers waiting to be archived', c?.bytes, c?.byteLimit],
@@ -248,5 +250,10 @@ export function limitProblems({ collection: c, arrivalConfidence: a, transitTrou
   const day = t?.coverage;
   if (day?.predictionOmissions === undefined) problems.push('The server did not say how many tidy copies are missing NJ Transit\'s predictions.');
   else if (day.predictionOmissions) problems.push(`NJ Transit's predictions did not fit in ${day.predictionOmissions} of ${day.polls} tidy copies on the last day Stats finished. The original answers have them.`);
+  // A server from before this field leaves it out. A week is long enough to hear about a day once it cannot be counted again.
+  for (const { date, reason } of t?.ghostDaysSkipped ?? []) {
+    if (GHOST_GIVEN_UP[reason] && now - Date.parse(`${date}T00:00:00Z`) < 8 * 24 * HOUR)
+      problems.push(`The ghost-bus count for ${date} was given up: ${GHOST_GIVEN_UP[reason]}.`);
+  }
   return problems;
 }
