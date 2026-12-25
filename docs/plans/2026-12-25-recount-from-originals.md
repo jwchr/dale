@@ -34,7 +34,9 @@ the step's deadline before each bundle, and never holds two bundles in memory. A
 - **An old day has its own slot.** Its record, cursor and working data live in `ghostOld` with their own scratch rows, never in
   `ghostPending`, which stays for the newest days only. Nothing on the newest day's path reads `ghostOld`, so a waiting old day can
   never skip, hold back or replace a new one. One old day at a time, and it steps only when no newer day has work to do. If both do not
-  fit in scratch, the old day's working data is dropped and that day starts over later, with its one retry still unused, and the status page says so.
+  fit in scratch, only the old day's replay data is dropped. Its record keeps the rebuild cursor and span (the rebuilt rows are in the
+  board table, not in scratch) and its one retry, so it repeats only the replay, about 360 steps with the second feed, which fits in
+  the 524 left in any one UTC day. The status page says when that happens.
 - The rebuilt span `{from, to, complete}` and the cursor are saved in that old-day record in the same transaction as the work,
   and go away with it. Nothing is added to `BoardIndexHealth`, which rides in a different save,
   so a restart can never keep the day's one retry as used and lose its span.
@@ -118,7 +120,8 @@ as that allowance, by name.
 - An old day never takes a step that leaves too few steps, writes, Class A lists or Class B reads for the newest day: one test for
   each allowance, and the newest day is counted in all four.
 - With an old day waiting half done, two newer days come due: both are counted, neither is skipped, and the old day then goes on from its
-  cursor. The same when scratch is too small for both.
+  cursor. When scratch is too small for both,
+  the old day keeps its cursor and span and repeats only the replay.
 - A bundle over the row cap makes the day partial and moves on; a spent write allowance keeps the cursor and loses no row.
 - With a v1 history through Dec 24, a v2 count of Dec 8 starts the history over, and an owner request never adds a v1 count to it.
 - Dec 24 is counted first and Dec 8 rebuilt after it: the run history then holds both, in date order, with the right stop names. A
