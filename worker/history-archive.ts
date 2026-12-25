@@ -8,11 +8,12 @@ export interface HistoryBucket {
   get(key: string): Promise<ArchiveObject | null>;
 }
 // D86, paid R2 (Jeff, Nov 26, 2026, on raising the guards: "Yeah, okay, sure, do that to Cloudflare. I just signed up for
-// some $5 plan, but sure, I don't care."). Fixed ceilings, never unlimited: 500 GB stored is at most about $7.35 a month
-// (R2 Standard, $0.015 per GB-month above the free 10 GB); 3,000,000 Class A per guard window is at most about $9 a month
+// some $5 plan, but sure, I don't care."). D120 (Jeff, Dec 25, 2026) raised storage from 500 GB to 1 TB. Fixed ceilings,
+// never unlimited: 1 TB stored is at most about $18.32 a month (R2 Standard, $0.0185 per GB-month from March 15, 2027, $0.015 before,
+// above the free 10 GB); 3,000,000 Class A per guard window is at most about $9 a month
 // above the free 1,000,000 ($4.50 per million); 9,000,000 Class B stays inside the free 10,000,000 a month.
-// At Nov 26 rates (about 2.5 GB and 40,000 Class A a day) the 500 GB guard lasts about 6 months.
-const BYTE_LIMIT = 500_000_000_000;
+// At Dec 25 rates (about 2.6 GB a day, 15% of 500 GB used) the 1 TB guard lasts until about December 2027.
+const BYTE_LIMIT = 1_000_000_000_000;
 export const A_LIMIT = 3_000_000, B_LIMIT = 9_000_000;
 // Corridor history feeds Dale's predictions, so statewide raw saving stops early and leaves it room
 // (Jeff, Nov 24, 2026, D78): 2 GB of storage and 150,000 of each operation class per guard window.

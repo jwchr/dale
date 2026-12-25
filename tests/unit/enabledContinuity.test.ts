@@ -70,24 +70,40 @@ describe('enabled collector preservation without migration or mutation', () => {
     expect(() => preservesEnabled({ ...before, byteLimit: 400_000_000 }, { ...after, byteLimit: 250_000_000 })).toThrow();
     expect(() => preservesEnabled({ ...before, byteLimit: 399_999_999 }, { ...after, byteLimit: 400_000_000 })).toThrow();
     expect(() => preservesEnabled(before, { ...after, archive: { ...after.archive, reservedBytes: 0 } })).toThrow();
-    // D86: the archive ceiling may rise to the approved 500 GB guard, never above it and never down.
-    expect(preservesEnabled(before, { ...after, archive: { ...after.archive, byteLimit: 500_000_000_000 } }, NOW)).toBe(true);
-    expect(() => preservesEnabled(before, { ...after, archive: { ...after.archive, byteLimit: 500_000_000_001 } })).toThrow();
+    // D120: the archive ceiling may rise to the approved 1 TB guard, never above it and never down.
+    expect(preservesEnabled(before, { ...after, archive: { ...after.archive, byteLimit: 1_000_000_000_000 } }, NOW)).toBe(true);
+    expect(() => preservesEnabled(before, { ...after, archive: { ...after.archive, byteLimit: 1_000_000_000_001 } })).toThrow();
     expect(() => preservesEnabled(before, { ...after, archive: { ...after.archive, byteLimit: 8_999_999_999 } })).toThrow();
     expect(() => preservesEnabled(before, { ...after, archive: { ...after.archive, classALimit32Days: 800_001 } })).toThrow();
     expect(() => preservesEnabled(before, { ...after, archive: { ...after.archive, byteLimit: 20_000_000_000 } })).toThrow();
     // D78: raw limits arrive with the corridor reserve, then never change.
-    const big = { ...after.archive, byteLimit: 500_000_000_000 };
-    const raw78 = { ...big, rawByteLimit: 498_000_000_000, rawClassALimit32Days: 650_000, rawClassBLimit32Days: 7_850_000 };
+    const big = { ...after.archive, byteLimit: 1_000_000_000_000 };
+    const raw78 = { ...big, rawByteLimit: 998_000_000_000, rawClassALimit32Days: 650_000, rawClassBLimit32Days: 7_850_000 };
     expect(preservesEnabled(before, { ...after, archive: raw78 }, NOW)).toBe(true);
-    expect(() => preservesEnabled(before, { ...after, archive: { ...raw78, rawByteLimit: 500_000_000_000 } })).toThrow();
+    expect(() => preservesEnabled(before, { ...after, archive: { ...raw78, rawByteLimit: 1_000_000_000_000 } })).toThrow();
     expect(() => preservesEnabled(before, { ...after, archive: { ...raw78, rawClassALimit32Days: 650_001 } })).toThrow();
-    const live = { ...before, archive: { ...before.archive, byteLimit: 500_000_000_000, rawByteLimit: 498_000_000_000, rawClassALimit32Days: 650_000, rawClassBLimit32Days: 7_850_000 } };
+    const live = { ...before, archive: { ...before.archive, byteLimit: 1_000_000_000_000, rawByteLimit: 998_000_000_000, rawClassALimit32Days: 650_000, rawClassBLimit32Days: 7_850_000 } };
     expect(preservesEnabled(live, { ...after, archive: raw78 }, NOW)).toBe(true);
     expect(() => preservesEnabled(live, { ...after, archive: { ...raw78, rawClassBLimit32Days: 7_000_000 } })).toThrow();
     expect(() => preservesEnabled(live, { ...after, archive: big })).toThrow();
-    // A rollback keeps the 500 GB guard: lowering it is refused (turn RAW_ARCHIVE off instead).
+    // A rollback keeps the 1 TB guard: lowering it is refused (turn RAW_ARCHIVE off instead).
     expect(() => preservesEnabled(live, { ...after, archive: { ...raw78, byteLimit: 9_000_000_000 } })).toThrow();
+  });
+  it('moves a live 500 GB server to 1 TB with its matching raw limit, and never back (D120)', () => {
+    const at = (byteLimit: number, rawByteLimit: number) => ({ byteLimit, classALimit32Days: 3_000_000, classBLimit32Days: 9_000_000, ...APPROVED_RAW_LIMITS, rawByteLimit });
+    const live = collection(); Object.assign(live.archive, at(500_000_000_000, 498_000_000_000));
+    const before = enabledCheckpoint(live, ds.meta.feedVersion, NOW);
+    const next = (byteLimit: number, rawByteLimit: number) => {
+      const c = collection(); c.bytes = 500; c.completedAttempt = NOW + 20000; c.lastAttemptAt = NOW + 20000; c.lastSuccessAt = NOW + 20000;
+      c.observations++; c.batches++; c.reservedWrites += 12; c.alarmAt = NOW + 50000;
+      c.archive.verifiedObjects++; c.archive.reservedBytes += 500; c.archive.lastSuccessAt = NOW + 21000;
+      Object.assign(c.archive, at(byteLimit, rawByteLimit)); return enabledCheckpoint(c, ds.meta.feedVersion, NOW + 22000);
+    };
+    const tb = next(1_000_000_000_000, 998_000_000_000);
+    expect(preservesEnabled(before, tb, NOW)).toBe(true);
+    expect(() => preservesEnabled(before, next(1_000_000_000_000, 999_000_000_000), NOW)).toThrow();
+    expect(() => preservesEnabled(before, next(750_000_000_000, 748_000_000_000), NOW)).toThrow();
+    expect(() => preservesEnabled({ ...before, archive: { ...before.archive, byteLimit: 1_000_000_000_000, rawByteLimit: 998_000_000_000 } }, next(500_000_000_000, 498_000_000_000), NOW)).toThrow();
   });
   it('lets the Class A guard rise only to the approved 3,000,000 and raw limits move only to the approved set (D86)', () => {
     const c = collection(); c.archive.classALimit32Days = 500_000;
@@ -95,18 +111,18 @@ describe('enabled collector preservation without migration or mutation', () => {
     const raw = collection(); raw.bytes = 500; raw.completedAttempt = NOW + 20000; raw.lastAttemptAt = NOW + 20000; raw.lastSuccessAt = NOW + 20000;
     raw.observations++; raw.batches++; raw.reservedWrites += 12; raw.alarmAt = NOW + 50000;
     raw.archive.verifiedObjects++; raw.archive.reservedBytes += 500; raw.archive.lastSuccessAt = NOW + 21000;
-    Object.assign(raw.archive, { byteLimit: 500_000_000_000, classALimit32Days: 3_000_000, classBLimit32Days: 9_000_000, ...APPROVED_RAW_LIMITS });
+    Object.assign(raw.archive, { byteLimit: 1_000_000_000_000, classALimit32Days: 3_000_000, classBLimit32Days: 9_000_000, ...APPROVED_RAW_LIMITS });
     const after = enabledCheckpoint(raw, ds.meta.feedVersion, NOW + 22000);
     expect(preservesEnabled(before, after, NOW)).toBe(true);
     expect(() => preservesEnabled(before, { ...after, archive: { ...after.archive, classALimit32Days: 3_100_000 } })).toThrow();
     expect(() => preservesEnabled(before, { ...after, archive: { ...after.archive, classALimit32Days: 2_900_000 } })).toThrow();
     // Once at 3,000,000 it never falls back.
-    const live = { ...before, archive: { ...before.archive, byteLimit: 500_000_000_000, classALimit32Days: 3_000_000, rawByteLimit: 498_000_000_000, rawClassALimit32Days: 350_000, rawClassBLimit32Days: 7_850_000 } };
+    const live = { ...before, archive: { ...before.archive, byteLimit: 1_000_000_000_000, classALimit32Days: 3_000_000, rawByteLimit: 998_000_000_000, rawClassALimit32Days: 350_000, rawClassBLimit32Days: 7_850_000 } };
     expect(preservesEnabled(live, after, NOW)).toBe(true);
     expect(() => preservesEnabled(live, { ...after, archive: { ...after.archive, classALimit32Days: 500_000, rawClassALimit32Days: 350_000 } })).toThrow();
     expect(() => preservesEnabled(live, { ...after, archive: { ...after.archive, rawClassALimit32Days: 2_000_000 } })).toThrow();
     // A guard already above the approved value (a later owner decision) never falls back to it (Neon, #278).
-    const higher = { ...live, archive: { ...live.archive, byteLimit: 600_000_000_000, classALimit32Days: 3_500_000 } };
+    const higher = { ...live, archive: { ...live.archive, byteLimit: 1_100_000_000_000, classALimit32Days: 3_500_000 } };
     expect(() => preservesEnabled(higher, after, NOW)).toThrow();
     expect(() => preservesEnabled(higher, { ...after, archive: { ...after.archive, classALimit32Days: 3_500_000 } }, NOW)).toThrow();
     // Raw limits already above the approved set never fall back to it either (Neon Nov24 c, #278).

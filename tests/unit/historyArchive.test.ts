@@ -95,7 +95,7 @@ describe('verified permanent private archive', () => {
   });
   it.each(['bytes', 'classA', 'classB', 'sql'])('makes zero bucket calls when the %s free budget is exhausted', async budget => {
     const h = await harness();
-    if (budget === 'bytes') h.db.prepare('INSERT INTO dale_archive_meta(id,body) VALUES(1,?)').run(JSON.stringify({ v: 1, reservedBytes: 500_000_000_000, verifiedObjects: 0, failures: 0, reason: 'waiting' }));
+    if (budget === 'bytes') h.db.prepare('INSERT INTO dale_archive_meta(id,body) VALUES(1,?)').run(JSON.stringify({ v: 1, reservedBytes: 1_000_000_000_000, verifiedObjects: 0, failures: 0, reason: 'waiting' }));
     else if (budget === 'sql') {
       h.db.prepare('UPDATE dale_history_budget SET reserved=?').run(1_000_000);
     } else h.db.prepare('INSERT INTO dale_archive_days(day,class_a,class_b) VALUES(?,?,?)').run('2026-10-31', budget === 'classA' ? 3_000_000 : 0, budget === 'classB' ? 9_000_000 : 0);
@@ -167,7 +167,7 @@ describe('verified permanent private archive', () => {
   });
   it('keeps archiving corridor history inside the reserve that statewide raw saving cannot use', async () => {
     const h = await harness();
-    h.db.prepare('INSERT INTO dale_archive_meta(id,body) VALUES(1,?)').run(JSON.stringify({ v: 1, reservedBytes: 499_000_000_000, verifiedObjects: 0, failures: 0, reason: 'ready' }));
+    h.db.prepare('INSERT INTO dale_archive_meta(id,body) VALUES(1,?)').run(JSON.stringify({ v: 1, reservedBytes: 999_000_000_000, verifiedObjects: 0, failures: 0, reason: 'ready' }));
     h.db.prepare('INSERT INTO dale_archive_days(day,class_a,class_b) VALUES(?,?,?)').run('2026-10-31', 2_900_000, 8_900_000);
     expect(h.archive.reserveRaw(1, 2, 2, 0, NOW)).toBe('free-storage-budget');
     await h.archive.flush(NOW);

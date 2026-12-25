@@ -1214,7 +1214,7 @@ describe('private as-received raw archives', () => {
     // The budget is nearly used up: a new original needs a fresh 8 MB block, which is refused.
     h.state.credit.bytes = 0;
     const meta = JSON.parse(String(h.db.prepare('SELECT body FROM dale_archive_meta').get()!.body));
-    meta.reservedBytes = 497_999_999_000; h.db.prepare('UPDATE dale_archive_meta SET body=?').run(JSON.stringify(meta));
+    meta.reservedBytes = 997_999_999_000; h.db.prepare('UPDATE dale_archive_meta SET body=?').run(JSON.stringify(meta));
     await h.raw.capture([input(NOW + 30_000, new Uint8Array([255, 0, 64, 201, 17]))], NOW + 30_000, []);
     expect(h.raw.status().reason).toBe('free-storage-budget');
     expect(h.state.pending).toHaveLength(0); expect(h.objects.size).toBe(2);
@@ -1228,7 +1228,7 @@ describe('private as-received raw archives', () => {
     // grant is left, so recovery must buy operations (no bytes) from the archive.
     Object.assign(h.state.credit, { bytes: 0, a: 0, b: 0, writes: 0 });
     const meta = JSON.parse(String(h.db.prepare('SELECT body FROM dale_archive_meta').get()!.body));
-    meta.reservedBytes = 498_500_000_000; h.db.prepare('UPDATE dale_archive_meta SET body=?').run(JSON.stringify(meta));
+    meta.reservedBytes = 998_500_000_000; h.db.prepare('UPDATE dale_archive_meta SET body=?').run(JSON.stringify(meta));
     await h.raw.capture([input(NOW + 30_000, new Uint8Array([255, 0, 64, 201, 17]))], NOW + 30_000, []);
     expect(h.state.pending).toHaveLength(0);
     expect([...h.objects.keys()].filter(k => k.endsWith('.manifest.json'))).toHaveLength(1);
@@ -1237,7 +1237,7 @@ describe('private as-received raw archives', () => {
     expect(h.raw.status().reason).toBe('free-storage-budget');
     expect([...h.objects.keys()].filter(k => k.endsWith('.pb.gz'))).toHaveLength(1);
     const after = JSON.parse(String(h.db.prepare('SELECT body FROM dale_archive_meta').get()!.body));
-    expect(after.reservedBytes).toBe(498_500_000_000);
+    expect(after.reservedBytes).toBe(998_500_000_000);
   });
   it('recovers with an exact zero-byte grant when the operation block will not fit', async () => {
     const h = await harness();
@@ -1250,7 +1250,7 @@ describe('private as-received raw archives', () => {
     debitArchiveUsage(sql, at, A_LIMIT - CORRIDOR_RESERVE.a - 16 - used.a, B_LIMIT - CORRIDOR_RESERVE.b - 16 - used.b);
     const before = archiveUsage(sql, at);
     const meta = JSON.parse(String(h.db.prepare('SELECT body FROM dale_archive_meta').get()!.body));
-    meta.reservedBytes = 498_500_000_000;
+    meta.reservedBytes = 998_500_000_000;
     h.db.prepare('UPDATE dale_archive_meta SET body=?').run(JSON.stringify(meta));
     const sqlGuard = vi.spyOn(h.journal, 'reserveRawWrites').mockReturnValue(false);
     await h.raw.capture([], at, []);
@@ -1270,7 +1270,7 @@ describe('private as-received raw archives', () => {
     // Only the 4096 bytes kept back for the open ledger remain, and no new 8 MB block can be bought.
     h.state.credit.bytes = 4096;
     const meta = JSON.parse(String(h.db.prepare('SELECT body FROM dale_archive_meta').get()!.body));
-    meta.reservedBytes = 497_999_999_000; h.db.prepare('UPDATE dale_archive_meta SET body=?').run(JSON.stringify(meta));
+    meta.reservedBytes = 997_999_999_000; h.db.prepare('UPDATE dale_archive_meta SET body=?').run(JSON.stringify(meta));
     await h.raw.capture([input(NOW + 3600_000)], NOW + 3600_000, []);
     expect(h.raw.status().reason).toBe('free-storage-budget');
     expect([...h.objects.keys()].filter(k => k.includes('/ledgers/'))).toHaveLength(1);
@@ -1283,11 +1283,11 @@ describe('private as-received raw archives', () => {
     // The ledger's 4096 bytes were spent on a failed put; 10,000 bytes remain, less than one 8 MB block.
     h.state.credit.bytes = 0;
     const meta = JSON.parse(String(h.db.prepare('SELECT body FROM dale_archive_meta').get()!.body));
-    meta.reservedBytes = 497_999_990_000; h.db.prepare('UPDATE dale_archive_meta SET body=?').run(JSON.stringify(meta));
+    meta.reservedBytes = 997_999_990_000; h.db.prepare('UPDATE dale_archive_meta SET body=?').run(JSON.stringify(meta));
     await h.raw.capture([], NOW + 3600_000, []);
     expect([...h.objects.keys()].filter(k => k.includes('/ledgers/'))).toHaveLength(1);
     const after = JSON.parse(String(h.db.prepare('SELECT body FROM dale_archive_meta').get()!.body));
-    expect(after.reservedBytes).toBeLessThan(498_000_000_000);
+    expect(after.reservedBytes).toBeLessThan(998_000_000_000);
   });
   it('takes a new original only when its hourly ledger can still be closed afterwards (Neon, #278)', async () => {
     const probe = await harness(), admittedMissing = probe.raw.status().missing;
@@ -1298,7 +1298,7 @@ describe('private as-received raw archives', () => {
     // Enough for the original and its manifest, but not the 4096 bytes its ledger will need.
     h.state.credit = { ...h.state.credit, bytes: gzipBytes + 4096 };
     const meta = JSON.parse(String(h.db.prepare('SELECT body FROM dale_archive_meta').get()!.body));
-    meta.reservedBytes = 497_999_999_000; h.db.prepare('UPDATE dale_archive_meta SET body=?').run(JSON.stringify(meta));
+    meta.reservedBytes = 997_999_999_000; h.db.prepare('UPDATE dale_archive_meta SET body=?').run(JSON.stringify(meta));
     const missing = h.raw.status().missing;
     await h.raw.capture([input()], NOW, []);
     expect(h.raw.status().reason).toBe('free-storage-budget'); expect(h.objects.size).toBe(0);
@@ -1321,7 +1321,7 @@ describe('private as-received raw archives', () => {
   });
   it.each(['bytes', 'classA', 'classB', 'sql'])('stops raw storage at the shared %s guard without bucket calls', async guard => {
     const h = await harness();
-    if (guard === 'bytes') h.db.prepare('INSERT INTO dale_archive_meta(id,body) VALUES(1,?)').run(JSON.stringify({ v: 1, reservedBytes: 499_999_999_999, verifiedObjects: 0, failures: 0, reason: 'ready' }));
+    if (guard === 'bytes') h.db.prepare('INSERT INTO dale_archive_meta(id,body) VALUES(1,?)').run(JSON.stringify({ v: 1, reservedBytes: 999_999_999_999, verifiedObjects: 0, failures: 0, reason: 'ready' }));
     else if (guard === 'sql') {
       h.db.prepare('UPDATE dale_history_budget SET reserved=?').run(1_000_000);
     } else h.db.prepare('INSERT INTO dale_archive_days(day,class_a,class_b) VALUES(?,?,?)').run(new Date(NOW).toISOString().slice(0, 10), guard === 'classA' ? 3_000_000 : 0, guard === 'classB' ? 9_000_000 : 0);
@@ -1331,11 +1331,11 @@ describe('private as-received raw archives', () => {
   });
   it.each(['bytes', 'classA', 'classB'])('stops raw storage at the corridor reserve (%s)', async guard => {
     const h = await harness(), day = new Date(NOW).toISOString().slice(0, 10);
-    if (guard === 'bytes') h.db.prepare('INSERT INTO dale_archive_meta(id,body) VALUES(1,?)').run(JSON.stringify({ v: 1, reservedBytes: 497_999_999_000, verifiedObjects: 0, failures: 0, reason: 'ready' }));
+    if (guard === 'bytes') h.db.prepare('INSERT INTO dale_archive_meta(id,body) VALUES(1,?)').run(JSON.stringify({ v: 1, reservedBytes: 997_999_999_000, verifiedObjects: 0, failures: 0, reason: 'ready' }));
     else h.db.prepare('INSERT INTO dale_archive_days(day,class_a,class_b) VALUES(?,?,?)').run(day, guard === 'classA' ? 2_850_000 : 0, guard === 'classB' ? 8_850_000 : 0);
     await h.raw.capture([input()], NOW, []);
     expect(h.calls).toEqual([]); expect(h.raw.status().reason).toBe(guard === 'bytes' ? 'free-storage-budget' : 'free-operation-budget');
-    expect(h.archive.status(NOW)).toMatchObject({ rawByteLimit: 498_000_000_000, rawClassALimit32Days: 2_850_000, rawClassBLimit32Days: 8_850_000 });
+    expect(h.archive.status(NOW)).toMatchObject({ rawByteLimit: 998_000_000_000, rawClassALimit32Days: 2_850_000, rawClassBLimit32Days: 8_850_000 });
   });
   it.each(['getVehiclePositions', 'rail-getVehiclePositions'] as const)('saves other feeds after %s errors and holds them during recovery backoff', async failed => {
     const h = await harness(); h.fail(`/${failed}/`);
@@ -2210,7 +2210,7 @@ describe('raw collection through the bus Worker', () => {
     const state = h.saved.get('state-v1') as { rawArchive: RawArchiveState };
     state.rawArchive.reason = 'free-storage-budget'; state.rawArchive.budgetAt = NOW + 30_000; state.rawArchive.credit.bytes = 0;
     const meta = JSON.parse(String(h.db.prepare('SELECT body FROM dale_archive_meta').get()!.body));
-    meta.reservedBytes = 498_500_000_000; h.db.prepare('UPDATE dale_archive_meta SET body=?').run(JSON.stringify(meta));
+    meta.reservedBytes = 998_500_000_000; h.db.prepare('UPDATE dale_archive_meta SET body=?').run(JSON.stringify(meta));
     // Each poll's new bus originals are refused at the byte stop; rail stays paused.
     h.restart(); h.time(NOW + 60_000); await h.poll(); expect(h.railCalls).toBe(3);
     h.time(NOW + 1_800_000); await h.poll(); expect(h.railCalls).toBe(3);
