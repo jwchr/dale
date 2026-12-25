@@ -233,6 +233,8 @@ for (const lang of ['en', 'es'] as const) test(`the dashboard keeps separate sav
   }, lang);
   await page.goto('/?printed=1&now=2026-11-04T23:58');
   const local = page.locator('[data-favorite-id="a"]'), turnpike = page.locator('[data-favorite-id="b"]');
+  // White on the photo: the general navy heading color made it unreadable.
+  await expect(page.locator('.dash-other-title')).toHaveCSS('color', 'rgb(255, 255, 255)');
   await expect(local.locator('.dep .route-badge').first()).toHaveText('165');
   await expect(turnpike.locator('.dep .route-badge').first()).toHaveAttribute('data-express', 'true');
   const date = local.locator('.dep .boarding-clock .dep-date').first();
@@ -355,4 +357,54 @@ for (const lang of ['en', 'es'] as const) test(`the version pill stays at the to
       expect(box.y + box.height, `${lang} ${tab} pill in the top row`).toBeGreaterThan(mark.y);
     }
   }
+});
+
+// The Dec 2 desktop mock-up: buses on the left, the map and the trip on the right, under a header as wide as both.
+const box = async (page: Page, selector: string) => (await page.locator(selector).first().boundingBox())!;
+
+test('a wide screen shows the Dashboard in two columns, and other screens keep their phone width', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await setup(page, 'live');
+  const direction = await box(page, '.dash-direction'), arrivals = await box(page, '.dash-arrivals');
+  const map = await box(page, '.dash-connection'), trip = await box(page, '.dash-trip');
+  expect(arrivals.x).toBeCloseTo(direction.x, 0);
+  expect(arrivals.y).toBeGreaterThan(direction.y + direction.height);
+  expect(map.x).toBeGreaterThan(arrivals.x + arrivals.width);
+  expect(map.y).toBeCloseTo(direction.y, 0);
+  expect(trip.x).toBeCloseTo(map.x, 0);
+  expect(trip.y).toBeGreaterThan(map.y + map.height);
+  // Side by side, both columns fit; neither runs off the page.
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  // The photo reaches both edges (it is 3 wide by 4 tall, sized by its height).
+  const photo = page.locator('.photo-backdrop');
+  await expect(photo).toBeVisible();
+  const [height, width] = await photo.evaluate((e) => {
+    const probe = document.createElement('div');
+    probe.style.cssText = `position:absolute;visibility:hidden;height:${getComputedStyle(e).backgroundSize.replace(/^auto /, '')}`;
+    e.append(probe);
+    const tall = probe.getBoundingClientRect().height;
+    probe.remove();
+    return [tall, e.getBoundingClientRect().width];
+  });
+  expect(height * 3 / 4).toBeGreaterThanOrEqual(width);
+  const header = await box(page, '.top');
+  await page.locator('.tab[data-tab="household"]').click();
+  await expect(page.locator('main .dash-arrivals')).toHaveCount(0);
+  const main = await box(page, 'main');
+  expect(main.width).toBeLessThanOrEqual(528);
+  expect(Math.abs(main.x + main.width / 2 - 640)).toBeLessThan(10);
+  expect((await box(page, '.top')).width).toBeCloseTo(header.width, 0);
+});
+
+test('a phone and a tablet keep one column', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await setup(page, 'live');
+  const oneColumn = async () => {
+    const arrivals = await box(page, '.dash-arrivals'), map = await box(page, '.dash-connection');
+    expect(map.x).toBeCloseTo(arrivals.x, 0);
+    expect(map.y).toBeGreaterThan(arrivals.y + arrivals.height);
+  };
+  await oneColumn();
+  await page.setViewportSize({ width: 980, height: 800 });
+  await oneColumn();
 });

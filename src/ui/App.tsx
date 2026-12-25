@@ -1320,7 +1320,8 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, updatedAt, evidence
     const next = rows.find(r => r.live?.kind !== 'cancelled' && r.live?.kind !== 'boarding-skipped' && r.live?.kind !== 'destination-skipped');
     return (
       <article className="card fav fav-dashboard" data-favorite-id={fav.id} aria-label={customName ? `${fav.label}: ${fullLeg}` : fullLeg}>
-        {!editing && <>
+        {/* Two columns on a wide screen, as in the Dec 2 mock-up; on a phone the wrappers take no part in the layout. */}
+        {!editing && <div className="dash-col">
           <DirectionPanel t={t} choices={choices} fromLabel={fromLabel} onFrom={leg ? () => onChoose('from', 'stop') : undefined} onLocation={dash.onLocation}
             zones={leg && !legGone ? tripZones(ds, leg.routeIds, leg.fromStopId, leg.toStopId) : undefined}>
             {leg && !legGone && !ds.meta.demo && <TripNotices api={LIVE_API} ds={ds} lang={ctx.lang} now={now} routeIds={leg.routeIds} fromStopId={leg.fromStopId} toStopId={leg.toStopId} />}
@@ -1342,8 +1343,9 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, updatedAt, evidence
             {leg && to && <button type="button" className="dash-fullday dash-rescue rescue-chip" onClick={() => onRescue(leg, to.terminal ? 'other' : 'home', leg.routeIds.length === 1 ? leg.routeIds[0] : undefined)}>
               <RescueIcon /><span><ButtonLabel translate={other => nyNowLabel(to.terminal, other, hasStopLocations(ds))}>{nyNowLabel(to.terminal, t, hasStopLocations(ds))}</ButtonLabel></span><ArrowRight /></button>}
           </section>
-          {leg && next && <HomeConnection ds={ds} t={t} lang={ctx.lang} now={now} dep={next.d} toStopId={leg.toStopId} gps={dash.gps(next.d, leg.toStopId)} onDetails={() => onDeparture(next.d, leg)} />}
-        </>}
+        </div>}
+        <div className="dash-col">
+          {!editing && leg && next && <HomeConnection ds={ds} t={t} lang={ctx.lang} now={now} dep={next.d} toStopId={leg.toStopId} gps={dash.gps(next.d, leg.toStopId)} onDetails={() => onDeparture(next.d, leg)} />}
         {!tripShown
           ? <button type="button" className="dash-panel dash-trip-open" aria-expanded={false} autoFocus={tripToggled.current} onClick={() => { tripToggled.current = true; setTripOpen(true); }}><span>{d.editTrip}</span><ArrowRight /></button>
           : <section className="dash-panel dash-trip" aria-label={d.yourTrip}>
@@ -1356,6 +1358,7 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, updatedAt, evidence
             {leg && deps.length > 0 && <p className="muted small tap-hint">{t.tapHint}</p>}
           </>}
         </section>}
+        </div>
       </article>
     );
   }

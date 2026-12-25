@@ -13,6 +13,7 @@ html:has(.trip-selection .save-bar) { scroll-padding-block-end: calc(var(--tab-b
 /* The first saved trip is a column of panels rather than one card. */
 .fav.fav-dashboard { background: none; border: 0; box-shadow: none; padding: 0; margin: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px;
   -webkit-backdrop-filter: none; backdrop-filter: none; }
+.dash-col { display: contents; }
 .dash-panel { background: var(--glass); border: 1px solid var(--glass-border); border-radius: var(--radius); padding: 14px; box-shadow: var(--glass-shadow); min-inline-size: 0; }
 .dash-eyebrow { margin: 0; font-size: .72rem; font-weight: 800; letter-spacing: .2em; text-transform: uppercase; color: var(--muted); }
 .dash-title { margin: 2px 0 0; font-size: 1.55rem; font-weight: 850; line-height: 1.12; letter-spacing: -0.015em; }
@@ -230,3 +231,13 @@ body:has(.sim-gps) { padding-block-start: 2rem; }
 .trip-notice-list > p { margin: 10px 0 6px; }
 .trip-tunnel { margin: 4px 0 0; }
 .trip-tunnel span { display: block; }
+
+/* A wide screen (Dec 2 mock-up): the header spans the page and the first saved trip sits in two columns. Set in rem, so
+   enlarged text keeps the single column. Every other screen keeps its phone width under the wide header. */
+@media (min-width: 62rem) {
+  .app:not(.app-live-map) { --app-width: 68rem; }
+  .app:not(.app-live-map) > :is(main:not(:has(.dash-arrivals)), .foot) { inline-size: 100%; max-inline-size: 528px; margin-inline: auto; }
+  .fav.fav-dashboard:has(.dash-arrivals) { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+  .fav-dashboard:has(.dash-arrivals) > .dash-col { display: flex; flex-direction: column; gap: 12px; min-inline-size: 0; }
+  main:has(.dash-arrivals) > .fav-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; align-items: start; }
+}
