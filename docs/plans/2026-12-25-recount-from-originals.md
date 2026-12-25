@@ -25,8 +25,13 @@ at the step's deadline, and never holds two bundles in memory. A bundle is about
 - When a skipped day may be retried but its rows were pruned, read that day's bundles first (day start minus
   `BOARD_LOOKBACK_MS` to its last run plus `GHOST_AFTER_MS`), parse with the existing `busDvBoardSightings`, and save
   with the existing `GhostBoardStore.save`. Same parser, same table, same primary key, so a repeat adds nothing.
-- Then record the rebuilt span `[from, to, complete]` in `BoardIndexHealth`. `keeps` accepts a day that lies inside one
-  rebuilt span; `coverage` uses that span's own verdict instead of the live failure list.
+- Then record the rebuilt span `[from, to, complete]` in `BoardIndexHealth`. Two gates then change, and only
+  for time inside a rebuilt span:
+  - `keeps` gets an end as well as a start. A pruned day passes only when the whole day window it is asked about, from the
+    lookback to the last run's end, lies inside one rebuilt span. A span that covers only part of the day does not pass.
+  - `coverage` answers `complete` when the whole trip window lies inside one rebuilt span whose `complete` is true. That check
+    comes before the `samplingSince` and failure-list checks, which describe live saving and say nothing about a rebuilt
+    day. A window partly or fully outside every span, or inside one that is not complete, gets today's answer.
 - `complete` is false when a bundle is missing its manifest or fails a checksum, a board answer cannot be read, or an
   origin terminal went unanswered longer than the live rule allows. The count is then published as partial, as today.
 - The usual refill then runs unchanged. The one-retry limit still applies to the count; the rebuild keeps its own cursor,
