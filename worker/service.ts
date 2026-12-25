@@ -17,6 +17,8 @@ import { WeatherArchive, type WeatherState } from './weather-archive';
 import { LatestReadings, savedKeys } from './latest-readings';
 import { LATEST_PATH } from '../src/domain/latestReadings';
 import { createNormalizer, type NormalizedFeed } from './normalize';
+import { createSecondFeed, standIns } from './second-feed';
+import type { VehicleObservation } from '../src/domain/lock';
 import { departureIndex, readWorkerDepartures, summarizeDepartures } from './departures';
 import { BUSES_PATH, describeTrips, summarizeCorridorBuses } from '../src/domain/corridorBuses';
 import { HistoryJournal, historyContextKey, HISTORY_INTERVAL_MS, type HistoryStorage } from './history-journal';
@@ -53,7 +55,7 @@ interface Storage extends Partial<HistoryStorage> {
   getAlarm?(): Promise<number | null>; setAlarm?(at: number): Promise<void>; deleteAlarm?(): Promise<void>;
 }
 interface State { storage: Storage; blockConcurrencyWhile<T>(fn: () => Promise<T>): Promise<T>; waitUntil?(work: Promise<unknown>): void }
-interface Env extends Credentials, RideEnv, RoutingEnv { LIVE_GATES?: string; RAW_ARCHIVE?: string; RAW_OVERFLOW?: string; RAIL_GTFSRT_RAW?: string; RAILDATA_RAW?: string; BUSDV_RAW?: string; TRAFFIC_RAW?: string; WEATHER_RAW?: string; HISTORY_COLLECTION?: string; HISTORY_CADENCE_TEST_UNTIL?: string; ARRIVAL_BACKFILL?: string; ARRIVAL_CONFIDENCE?: string; EARLIER_BUSES?: string; TRANSIT_TROUBLE?: string; OWNER_HISTORY_SECRET?: string; HISTORY_ARCHIVE?: HistoryBucket; FEED: { idFromName(name: string): unknown; get(id: unknown): { fetch(request: Request): Promise<Response> } } }
+interface Env extends Credentials, RideEnv, RoutingEnv { LIVE_GATES?: string; RAW_ARCHIVE?: string; RAW_OVERFLOW?: string; RAIL_GTFSRT_RAW?: string; RAILDATA_RAW?: string; BUSDV_RAW?: string; SECOND_FEED_GPS?: string; TRAFFIC_RAW?: string; WEATHER_RAW?: string; HISTORY_COLLECTION?: string; HISTORY_CADENCE_TEST_UNTIL?: string; ARRIVAL_BACKFILL?: string; ARRIVAL_CONFIDENCE?: string; EARLIER_BUSES?: string; TRANSIT_TROUBLE?: string; OWNER_HISTORY_SECRET?: string; HISTORY_ARCHIVE?: HistoryBucket; FEED: { idFromName(name: string): unknown; get(id: unknown): { fetch(request: Request): Promise<Response> } } }
 const OWNER_OVERFLOW_PROBE_PATH = '/v1/owner/raw-overflow-probe';
 /** Internal only: the five-minute backup timer asks the feed object to restart a stopped alarm. The public router refuses it.
  * A Stats address with a query, because for five minutes after a deploy the feed object still runs the previous code:
@@ -122,6 +124,9 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
   let ghostTerminals: ReadonlySet<string> | undefined;
   return class Feed {
     private saved: Saved = { transportVersion: 2, feedVersion: ds.meta.feedVersion, authAt: 0, pollAt: 0 };
+    /** Positions from the BUSDV2 answer raw collection already asked for, in memory only: a restart starts over. */
+    private takeSecond = createSecondFeed(ds);
+    private second: VehicleObservation[] = [];
     private pending?: Promise<void>;
     private liveReady?: Promise<void>;
     private gates!: GateCollector;
@@ -495,9 +500,17 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         await rides.watch(this.env, deadline);
       } catch { /* A failed ride check is retried on the next alarm; it never reveals a ride. */ }
     }
+    /** Bus positions for riders: the main feed, plus second-feed positions for trips and buses it has stopped listing.
+     * History, arrival samples and the status counts keep reading the main feed alone. */
+    private riderVehicles(now: number): NormalizedFeed {
+      const main = liveFeed(this.saved.vehicles, now);
+      if (this.env.SECOND_FEED_GPS !== 'on') return main;
+      const extra = standIns(main, this.second, now);
+      return extra.length ? { ...main, observations: [...main.observations, ...extra] } : main;
+    }
     /** The /v1/live answer for one trip instance and optional locked vehicle, from the latest poll. */
     private snapshot(trip: string, date: string, vehicle: string | null, now: number): LiveBusSnapshot {
-      const id = `${trip}@${date}`, vehicles = liveFeed(this.saved.vehicles, now), updates = liveFeed(this.saved.updates, now);
+      const id = `${trip}@${date}`, vehicles = this.riderVehicles(now), updates = liveFeed(this.saved.updates, now);
       const candidates = updates.updates.filter((u) => u.tripInstanceId === id).sort((a, b) => b.observedAt - a.observedAt);
       const update = candidates.length === 1 ? candidates[0] : undefined;
       // Keep distinct buses and reassignment evidence, but never choose an arbitrary
@@ -679,7 +692,10 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       let statsAnswer: { rows: unknown[]; at: number } | undefined;
       const busDvState = busDvDue ? this.saved.busDv ??= newBusDvState() : undefined;
       const busDv = busDvState && new BusDvArchive(busDvState, this.env, fetchImpl, clock, undefined, !!this.ghostBoard,
-        (rows, at) => { statsAnswer = { rows, at }; });
+        (rows, at) => {
+          statsAnswer = { rows, at };
+          if (this.env.SECOND_FEED_GPS === 'on') try { this.second = this.takeSecond(rows, at); } catch { this.second = []; }
+        });
       if (busDvState) {
         // Position polls and the extra PABT board can continue while the rotation is stalled.
         const sweepStart = busDvState.boardSweepAt ?? busDvState.boardRotationAt ?? busDvState.lastPollAt;
@@ -1040,7 +1056,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       }
       // Saved positions only: never a demand refresh or an extra NJ Transit request. One per reporting bus, no vehicle numbers.
       if (url.pathname === BUSES_PATH) {
-        const now = clock(), vehicles = liveFeed(this.saved.vehicles, now);
+        const now = clock(), vehicles = this.riderVehicles(now);
         return Response.json({ v: 1, source: LIVE_SOURCE, feedVersion: ds.meta.feedVersion, receivedAt: now,
           vehicles: aged(vehicles, now), buses: summarizeCorridorBuses(vehicles.observations, describeTrip, now),
         }, { headers: { 'cache-control': 'no-store' } });
@@ -1064,7 +1080,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       if (url.pathname === '/v1/departures') {
         const queries = readWorkerDepartures(ds, url.searchParams.get('q'));
         return Response.json({ v: 1, source: LIVE_SOURCE, feedVersion: ds.meta.feedVersion, receivedAt: now,
-          vehicles: age(vehicles), updates: age(updates), items: summarizeDepartures(ds, queries, vehicles, updates, now),
+          vehicles: age(vehicles), updates: age(updates), items: summarizeDepartures(ds, queries, this.riderVehicles(now), updates, now),
         }, { headers: { 'cache-control': 'no-store' } });
       }
       if (url.pathname === '/v1/status') {

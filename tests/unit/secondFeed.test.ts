@@ -16,7 +16,7 @@ const moved = (rows: Record<string, unknown>[], ds = liveDataset) => {
 
 describe('positions from the second bus feed', () => {
   it('puts a bus on the trip its row names, timed when the new place first arrived', () => {
-    expect(moved([row()]).found).toEqual([{ tripInstanceId: 'T1@20261104', vehicleId: 'bus-A', observedAt: NOW, lat: 40.89, lon: -74.04 }]);
+    expect(moved([row()]).found).toEqual([{ tripInstanceId: 'T1@20261104', vehicleId: 'bus-A', observedAt: NOW, lat: 40.89, lon: -74.04, via: 'busdv2' }]);
   });
   it('lets a bus that stays put grow old instead of looking fresh on every answer', () => {
     const { take } = moved([row()]);

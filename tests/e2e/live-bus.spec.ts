@@ -434,3 +434,16 @@ for (const still of [false, true]) {
     else expect(seen.length).toBeGreaterThan(1);
   });
 }
+
+for (const lang of ['en', 'es']) test(`a place from NJ Transit's second bus feed counts as live GPS and says where it came from (${lang})`, async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await setup(page, async () => {
+    const now = await page.evaluate(() => Date.now()), sample = packet(now);
+    return { ...sample, observations: [{ ...sample.observations[0]!, via: 'busdv2' }] };
+  }, lang);
+  const card = page.getByTestId('live-bus-status');
+  await expect(card).toContainText(lang === 'en' ? 'NJ TRANSIT GPS · LIVE REPORT' : 'GPS DE NJ TRANSIT · REPORTE EN VIVO');
+  await expect(card).toContainText(lang === 'en' ? 'the main NJ Transit feed is not listing this bus' : 'la fuente principal de NJ Transit no muestra este autobús');
+  await expect.poll(async () => (await saved(page))?.session?.lock.vehicleId).toBe('bus-A');
+  if (process.env.SHOT_DIR) { await card.scrollIntoViewIfNeeded(); await page.screenshot({ path: `${process.env.SHOT_DIR}/second-${lang}.png` }); }
+});

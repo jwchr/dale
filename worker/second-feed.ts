@@ -61,7 +61,7 @@ export function createSecondFeed(ds: Dataset) {
       next.set(vehicleId, place);
       // Two buses on one trip number: which one runs it is unknown.
       const id = place.at !== undefined && buses.get(tripNumber(row))!.size === 1 ? tripOf(row, receivedAt) : undefined;
-      if (id) found.push({ tripInstanceId: id, vehicleId, observedAt: place.at!, lat, lon });
+      if (id) found.push({ tripInstanceId: id, vehicleId, observedAt: place.at!, lat, lon, via: 'busdv2' });
     }
     places = next; lastAt = receivedAt;
     return found;

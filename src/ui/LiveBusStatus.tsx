@@ -33,7 +33,7 @@ export function LiveBusStatus({ state, snapshot, dep, now, t, lang, tz, lockStat
       ? <p><strong>{l.prediction(predictionTime)}</strong><br />{l.predictionAge(Math.max(0, Math.floor((now - prediction.observedAt) / 1000)))}{prediction.at < now && <><br />{l.predictionPast}</>}</p>
       : <p>{l.predictionMissing}</p>}
     {hasStopChanges && !skipped && <p className="warn">{t.ride.uncertain.service_change}</p>}
-    <p className="small">{l.source}</p>
+    <p className="small">{newest?.via === 'busdv2' ? l.secondSource : l.source}</p>
     <MyBusFallback key="mybus-fallback" ds={ds} dep={dep} lang={lang} />
   </aside>;
 }
