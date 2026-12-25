@@ -13,62 +13,92 @@ where we think a bus isn't there but it really is? ... Does that need to be reca
    that is at most 25 of 856 weekday runs, 32 of 473 Saturday runs and 16 of 334 Sunday runs.
 3. **"How late this bus usually is"** learns nothing from those same after-midnight arrivals.
 
-No ghost-bus count has been published yet, so nothing wrong is on screen. Dec 8 rows must be rebuilt **before Jan 7, 2027**,
-when they pass the index's 30-day limit.
+No ghost-bus count has been published yet, so nothing wrong is on screen. The rebuild of Dec 8 must **start by Jan 5, 2027**:
+its rows pass the index's 30-day limit on Jan 7, and a rebuild never starts with less than a day to spare.
 
 ## Design
-One new reader, `worker/ghost-originals.ts`, opens raw `busdv-poll` bundles for a time range, one at a time, with its
-manifest and both checksums, and hands each to a callback. It has a cursor that is saved with the work it describes, stops
-at the step's deadline, and never holds two bundles in memory. A bundle is about 0.7 MB unpacked, so 20 a step.
+One new reader, `worker/ghost-originals.ts`, opens raw `busdv-poll` bundles for a list of time ranges, one at a time, with its
+manifest and both checksums, and hands each to a callback. It has a cursor that is saved with the work it describes, checks
+the step's deadline before each bundle, and never holds two bundles in memory. A bundle is about 0.7 MB unpacked, so at most
+20 a step.
 
 **A. Rebuild a pruned board index** (`refillGhost`)
-- When a skipped day may be retried but its rows were pruned, read that day's bundles first (day start minus
-  `BOARD_LOOKBACK_MS` to its last run plus `GHOST_AFTER_MS`), parse with the existing `busDvBoardSightings`, and save
-  with the existing `GhostBoardStore.save`. Same parser, same table, same primary key, so a repeat adds nothing.
-- Then record the rebuilt span `[from, to, complete]` in `BoardIndexHealth`. Two gates then change, and only
-  for time inside a rebuilt span:
-  - `keeps` gets an end as well as a start. A pruned day passes only when the whole day window it is asked about, from the
-    lookback to the last run's end, lies inside one rebuilt span. A span that covers only part of the day does not pass.
-  - `coverage` answers `complete` when the whole trip window lies inside one rebuilt span whose `complete` is true. That check
-    comes before the `samplingSince` and failure-list checks, which describe live saving and say nothing about a rebuilt
-    day. A window partly or fully outside every span, or inside one that is not complete, gets today's answer.
+- When a skipped day may be retried but its rows were pruned, load that day's pinned schedule and its neighbors first
+  (`seedGhost`), then read the bundles from `BOARD_LOOKBACK_MS` before the earliest trip to `GHOST_AFTER_MS` after the last one,
+  **counting the neighboring days' trips within 40 minutes**, because `coverage` and the bus matching use those too. Parse with
+  the existing `busDvBoardSightings` and save with the existing `GhostBoardStore.save`. Same parser, same table, same primary
+  key, so a repeat adds nothing.
+- The rebuilt span `{from, to, complete}` and the cursor live **in that day's own pending record** in the Stats database, saved in
+  the same transaction as the work, and go away with it. Nothing is added to `BoardIndexHealth`, which rides in a different save,
+  so a restart can never keep the day's one retry as used and lose its span.
+- `coverage` takes that span for this day only. It answers `complete` when the whole window it checks lies inside the span, the
+  span is `complete`, and its start is still inside `BOARD_KEEP_MS`. That check comes before the `samplingSince` and
+  failure-list checks, which describe live saving. Any other window gets today's answer.
+- A rebuild never starts when the span's start is older than `BOARD_KEEP_MS` less one day, since `save` and `prune` drop such
+  rows; the day is then skipped with that reason.
 - `complete` is false when a bundle is missing its manifest or fails a checksum, a board answer cannot be read, or an
   origin terminal went unanswered longer than the live rule allows. The count is then published as partial, as today.
-- The usual refill then runs unchanged. The one-retry limit still applies to the count; the rebuild keeps its own cursor,
-  backs off on archive errors, and gives up with a stated reason after 5 failures in a row without progress.
+- The usual refill then runs unchanged. The one-retry limit still applies to the count. Archive errors wait 1, 2, 4, 8 and 16
+  minutes, and the fifth in a row without progress gives the day up with a stated reason. A used-up allowance or full space only
+  waits; it never counts toward the five.
 
 **B. Fill after-midnight GPS** (private ghost work only)
 - After the main replay of a day and before its count is written, list the runs with no main-feed GPS in their
   -10/+30 minute window whose window touches midnight to 4 AM Eastern. If there are none, do nothing.
-- Otherwise read the bundles from 2 minutes before the first such window to the end of the last, through the existing
-  `createSecondFeed` with that day's pinned schedule. It already refuses unknown times, two buses on one trip, a wrong route
-  and ambiguous dates. Accepted places go in as GPS for exactly those runs, marked `via: 'busdv2'`.
-- The main feed always wins, a run is only ever moved from "no GPS" to a GPS bucket, and the saved count says how many runs
-  used the second feed. The method version changes so an old and a new count are never mixed.
+- Otherwise turn those windows, each starting 2 minutes early, into **separate merged ranges** (gaps of 5 minutes or less are
+  joined). A service day has early runs at both ends, so one long range would read the whole daytime for nothing.
+- Read each range through the existing `createSecondFeed` with that day's pinned schedule. It already refuses unknown times, two
+  buses on one trip, a wrong route and ambiguous dates. Its state (`SecondFeedState`) is saved in the cursor between steps, because
+  it needs the answer before to say when a bus moved.
+- **The main feed always wins, for the trip and for the bus**, as `withStandIns` does live. The same ranges of tidy batches are
+  read beside the bundles, and a second-feed place is refused when the main feed reported that bus or that trip within
+  `LIVE_MAX_AGE_MS`, with a place or without one. A bus still running trip A can therefore never mark trip B as moved.
+- Accepted places go in as GPS for exactly those runs, marked `via: 'busdv2'`. A run is only ever moved from "no GPS" to a GPS
+  bucket, and the saved count says how many runs used the second feed.
+- **Versions.** The public Stats `METHOD_VERSION` stays as it is: changing it would replay every public day and drop the list of
+  skipped days. The private count gets its own: new files at `rollups/v2/<date>.json`, the v1 files stay untouched, and
+  `GHOST_MISS_RULE` goes up so the run history starts again from v2 counts only. Days already counted under v1 are counted again
+  under v2 while their originals and board rows allow, oldest first, after the skipped days. A date is read from v2, else from v1
+  and then labeled as counted before the second feed.
 
 **C. Late-night arrivals in the lateness history**
 - Live: the arrival fold also takes the second feed's accepted places after midnight, for trips the main feed is not
   reporting. A place's time is when Dale received it, up to about 30 seconds late, so it is a sample like any other GPS one.
-- Past: the same reader fills Nov 8 to today for midnight to 4 AM only. Every cell counts a service date once, so a repeat
-  adds nothing. This part ships after A and B and is skipped for a date it has already counted.
+- Past: the same reader fills Nov 8 to today for 11:58 PM to 4 AM only (the 2 early minutes give the second feed its first
+  answer), with **each date's own archived schedule**, since trip numbers change with every schedule file; a date whose schedule
+  cannot be read is skipped with that reason. `tripNamesWrong` dates are already refused by the arrival fold
+  (`src/domain/arrivalConfidence.ts`), and a test covers it here. Every cell counts a service date once, so a repeat adds
+  nothing. This part ships after A and B and is skipped for a date it has already counted.
 
 ## Limits
-| | Per old day | Allowed |
-|---|---|---|
-| Bundle reads (Class B, 2 each) | about 5,600 | Stats' 180,000 a day; 8.85 million per 32 days |
-| Lists (Class A) | about 150 | Stats' 6,144 a day |
-| Steps | about 140 | the ghost job's 1,024 a day |
-| Database writes | about 2,000 to 4,000 new rows, once | 49,152 a day |
+| Per old day | Board rebuild (A) | Normal ghost replay | Second feed (B) | Total | Allowed a day |
+|---|---|---|---|---|---|
+| Ghost steps | about 140 | about 335 | about 25 | about 500 | 1,024 |
+| Class B reads | about 5,600 | about 23,000 | about 1,000 | about 30,000 | 180,000 |
+| Class A lists | about 150 | about 670 | about 30 | about 850 | 6,144 |
+| Database writes | about 2,000 to 4,000 new rows, once | about 3,400 | under 100 | under 8,000 | 49,152 |
 
-Nine days are about 1,300 steps, so two nights. No new NJ Transit request, no new paid service, nothing public changes until
-a count passes its existing checks. A used-up allowance is reported as that allowance, by name.
+These are estimates from the measured live step (about 10 writes, 2 Class A and 69 Class B); the first rebuilt day replaces them.
+An old day starts only when at least 700 ghost steps are left: about 500 for it and 200 for the newest day's own count, which must
+never be skipped because an old day is in the way. That is one old day per UTC day, so Dec 8 to 21 take about two weeks, oldest
+first, and every one starts before its own 30-day limit if this is live by Jan 1. All reservations go through the Stats job's
+own `reserve` with the same headroom as other optional archive work, so live saving always comes first. No new NJ Transit
+request, no new paid service, nothing public changes until a count passes its existing checks. A used-up allowance is reported
+as that allowance, by name.
 
 ## Tests that must fail on a planted mistake
 - A pruned day is rebuilt from bundles and gives the same count as a day whose rows were never pruned.
 - A restart after any step neither repeats a write nor skips a bundle; a missing or damaged bundle makes the day partial.
-- A rebuilt span never makes a neighboring day count as kept.
+- A rebuilt span never makes a neighboring day count as kept, and never answers `complete` once its start passes 30 days.
+- A day whose first trip is minutes after midnight, with a neighbor trip 35 minutes earlier, is rebuilt as `complete`, and the
+  neighbor's bus is not credited to this day's trip.
+- A restart right after the rebuild finishes still knows the span.
+- An old day never starts with too few steps left, and the newest day is never skipped because of one.
 - A run crossing midnight, seen only in the second feed, moves from "no GPS" to "moved"; a daytime run with no main-feed GPS
-  does not; two buses on one trip number do not; the main feed's own GPS is never replaced.
+  does not; two buses on one trip number do not; the main feed's own GPS is never replaced. A bus the main feed reports on
+  another trip does not move this one. A movement on the first bundle of a step still counts.
+- Early runs at both ends of a service day read two short ranges, not the day between them.
+- A v1 count is never returned as a v2 count, and the public Stats days and the skipped-day list survive the update.
 - Dec 24 to 25 stays out of the counts where its trip names were wrong (`tripNamesWrong`).
 
 ## Order
