@@ -9,7 +9,7 @@ import { unzipSync, strFromU8 } from 'fflate';
 import { authenticate, njtRequest } from '../worker/njt-client.ts';
 import { parseDataset } from '../src/domain/dataset.ts';
 import { buildDataset, corridorShortNames } from './gtfs-lib.mjs';
-import { buildRouteGeometryWithReport, GeometryError, geometryFailureDiagnostic } from './route-geometry.mjs';
+import { buildRouteGeometryWithReport, GeometryError, geometryFailureDiagnostic, geometryLeftOut } from './route-geometry.mjs';
 import { addStopCities } from './stop-cities.mjs';
 import { addOfficialFares, addZoneChecks } from './official-fares.mjs';
 import { localYmd } from '../src/domain/time.ts';
@@ -117,8 +117,8 @@ try {
     const report = buildRouteGeometryWithReport(files, ds, sourceSHA256);
     geometry = report.geometry;
     if (retained && !Object.keys(geometry.trips).length) throw new GeometryError('no-matched-trips', 'No matched geometry; do not update an enabled recorder', report.counts);
-    const { matchedTrips, outputShapes, unitFactor } = report.counts;
-    if (matchedTrips) console.log(`Route geometry (aggregate counts only): ${JSON.stringify({ matchedTrips, outputShapes, unitFactor })}`);
+    const { datasetTrips, matchedTrips, tripEndClamped, outputShapes, unitFactor } = report.counts;
+    if (matchedTrips) console.log(`Route geometry (aggregate counts only): ${JSON.stringify({ datasetTrips, matchedTrips, tripEndClamped, outputShapes, unitFactor, leftOut: geometryLeftOut(report.counts) })}`);
   } catch (error) {
     if (!rollover) throw error;
     geometry = rolloverGeometryFallback(error);

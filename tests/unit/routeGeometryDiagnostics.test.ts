@@ -5,7 +5,7 @@ import { distanceM } from '../../src/domain/direction';
 import { parseRouteGeometry, MAX_GEOMETRY_TRIPS as PARSE_TRIPS } from '../../src/domain/routeDistance';
 import {
   buildRouteGeometry, buildRouteGeometryWithReport, GeometryError, geometryFailureDiagnostic,
-  GEOMETRY_COUNT_KEYS, GEOMETRY_FAILURE_REASONS, MAX_GEOMETRY_TRIPS,
+  GEOMETRY_COUNT_KEYS, GEOMETRY_FAILURE_REASONS, geometryLeftOut, MAX_GEOMETRY_TRIPS,
 // @ts-expect-error pure ESM build helper without declaration files
 } from '../../scripts/route-geometry.mjs';
 import { geometryV1 } from '../helpers/geometryV1';
@@ -304,5 +304,46 @@ describe('diagnostic allowlist', () => {
     const diagnostic = geometryFailureDiagnostic(error);
     expect(diagnostic.counts).toBeNull(); expectPrivate(diagnostic);
     expect(diagnostic.reason).toBe(error instanceof GeometryError ? 'no-matched-trips' : 'unexpected-exception');
+  });
+});
+
+// NJ Transit rounds stop measures to 0.001 mile while shapes are in feet, so a last stop can round past the end of its shape.
+describe('a last stop just past the end of its shape', () => {
+  const FEET = 3.28084, end = (AB + BC) * FEET, past = (m: number) => (AB + BC + m) / MILE;
+  const build = (stop: [number, number, number], change?: (ds: Dataset) => void) => {
+    // Trip B always fits, so the miles-to-feet factor is chosen as it is with the real file; trip A is the one under test.
+    const f = files(), ds = dataset(); measures(f, [0, AB * FEET, end], [0, AB / MILE, past(-40)]); change?.(ds);
+    f['stop_times.txt'] = f['stop_times.txt']!.replace(/(PRIVTRIP_A,PRIVSTOP_([ABC]),\d),[^\n]+/g, (_, row: string, id: string) => `${row},${stop['ABC'.indexOf(id)]}`);
+    const report = buildRouteGeometryWithReport(f, ds, SHA);
+    return { ...report, ds };
+  };
+  it.each([[0.8, 'rounding'], [90, 'the 100 m allowance']])('keeps the trip and ends it at the end of the shape (%s m, %s)', (over) => {
+    const { geometry, counts, ds } = build([0, AB / MILE, past(over)]);
+    expect(counts).toMatchObject({ matchedTrips: 2, tripEndClamped: 1, tripMeasureOutOfRange: 0 });
+    const parsed = parseRouteGeometry(JSON.parse(JSON.stringify(geometry)), ds), trip = parsed.trips.PRIVTRIP_A!;
+    expect(trip.stopMeters[2]).toBe(parsed.shapes[trip.shapeId]!.points.at(-1)![2]);
+    expect(Math.abs(trip.stopMeters[2]! - (AB + BC))).toBeLessThan(5);
+    expect(geometryLeftOut(counts)).toEqual({});
+  });
+  it('leaves an ordinary last stop alone', () => {
+    const { geometry, counts } = build([0, AB / MILE, past(-40)]);
+    expect(counts).toMatchObject({ matchedTrips: 2, tripEndClamped: 0 });
+    expect(geometryV1(geometry).trips.PRIVTRIP_A.stopMeters[2]).toBeCloseTo(AB + BC - 40, -1);
+  });
+  it('still leaves out a trip that runs well past the shape', () => {
+    const { counts } = build([0, AB / MILE, past(130)]);
+    expect(counts).toMatchObject({ matchedTrips: 1, tripEndClamped: 0, tripMeasureOutOfRange: 1 });
+    expect(geometryLeftOut(counts)).toEqual({ tripMeasureOutOfRange: 1 });
+  });
+  it('still leaves out a trip whose last stop is far from the end of the shape', () => {
+    const { counts } = build([0, AB / MILE, past(1)], ds => { ds.stops[2]!.lat = C.lat + 0.00075; });
+    // The stop stands 83 m past the end: within 100 m of the end is fine, so move it a little further.
+    expect(counts).toMatchObject({ matchedTrips: 1, tripEndClamped: 1 });
+    const farther = build([0, AB / MILE, past(1)], ds => { ds.stops[2]!.lon = C.lon + 0.00125; }).counts;
+    expect(farther).toMatchObject({ matchedTrips: 0, tripEndClamped: 0 });
+  });
+  it('still leaves out a trip whose middle stop is past the end', () => {
+    const { counts } = build([0, past(1), past(1)]);
+    expect(counts).toMatchObject({ matchedTrips: 1, tripEndClamped: 0, tripMeasureOutOfRange: 1 });
   });
 });

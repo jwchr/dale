@@ -58,7 +58,7 @@ const RATIOS = [['farRatioX1', 1], ['farRatioX3_281', 3.28084], ['farRatioX0_304
 // Aggregate evidence for a trip already rejected for tripStopDistance at call `failed`, with stop measures scaled by the
 // chosen unit factor (so ratio 1 means the files agree after it). Counts only; never changes output.
 function stopDistanceEvidence(points, calls, stops, failed, factor, bump) {
-  const scaled = call => { const raw = number(call.shape_dist_traveled); return raw === undefined ? undefined : raw * factor; };
+  const scaled = call => stopMeasure(points, call, factor, call === calls.at(-1)).measure;
   bump(failed === 0 ? 'farFirstAtFirstStop' : failed === calls.length - 1 ? 'farFirstAtLastStop' : 'farFirstAtMiddleStop');
   const far = [], checked = [];
   for (let i = 0; i < calls.length; i++) {
@@ -80,6 +80,15 @@ function stopDistanceEvidence(points, calls, stops, failed, factor, bump) {
   const match = RATIOS.find(([, target]) => near(ratio, target, 0.1));
   bump(match ? match[0] : 'farRatioOther');
 }
+// NJ Transit rounds stop measures to 0.001 mile, so a trip's last stop can land just past the end of its own shape.
+// That measure means the end of the shape. The stop must still stand within 100 m of it, like every other stop.
+const END_SLACK_M = 100;
+function stopMeasure(points, call, factor, last) {
+  const raw = number(call.shape_dist_traveled), measure = raw === undefined ? undefined : raw * factor, end = points.at(-1);
+  if (measure === undefined || !last || measure <= end.measure) return { measure };
+  const over = (measure - end.measure) * end.m / (end.measure - points[0].measure);
+  return over <= END_SLACK_M ? { measure: end.measure, atEnd: true } : { measure };
+}
 function mappedPoint(points, d) {
   if (d === undefined || d < points[0].measure || d > points.at(-1).measure) return;
   let lo = 0, hi = points.length - 1;
@@ -99,7 +108,8 @@ export const GEOMETRY_COUNT_KEYS = Object.freeze([
   'shapeTooFewPoints', 'shapeInvalidCoordinate', 'shapeInvalidMeasure', 'shapeInvalidSequence', 'shapeNonIncreasingMeasure', 'shapeLength',
   'tripDuplicate', 'tripUnsafeId', 'tripNoShape', 'tripNoPattern', 'tripCallCount',
   'tripInvalidSequence', 'tripStopMismatch', 'tripMissingMeasure', 'tripMeasureOutOfRange', 'tripStopCoordinates', 'tripBackward', 'tripStopDistance',
-  'matchedTrips', 'outputShapes',
+  // tripEndClamped: matched trips whose last stop was read as the end of the shape (see END_SLACK_M).
+  'matchedTrips', 'tripEndClamped', 'outputShapes',
   // 1 + index into UNIT_FACTORS of the factor used (1 = same units); 0 when no trip reached the check.
   'unitFactor',
   // Unit evidence for each valid shape: its measure span divided by its own road length in meters, within 5%.
@@ -115,6 +125,9 @@ export const GEOMETRY_COUNT_KEYS = Object.freeze([
   // Near the line only: its stop_times measure divided by the shape measure at that nearest point, within 10%.
   'farRatioX1', 'farRatioX3_281', 'farRatioX0_3048', 'farRatioX1000', 'farRatioX0_001',
   'farRatioX1609', 'farRatioX0_000621', 'farRatioX5280', 'farRatioX0_000189', 'farRatioOther', 'farRatioUnknown']);
+/** Why trips were left out of a file that was still delivered: only the reasons that happened, counts only. */
+export const geometryLeftOut = counts => Object.fromEntries(GEOMETRY_COUNT_KEYS.filter(key => /^(trip(?!ShapeColumn|EndClamped)|shape(TooFew|Invalid|NonIncreasing|Length))/.test(key) && counts[key] > 0)
+  .map(key => [key, counts[key]]));
 const MAX_COUNT = 1_000_000;
 export class GeometryError extends Error {
   constructor(reason, message, counts) {
@@ -158,10 +171,10 @@ export function buildRouteGeometryWithReport(files, ds, sourceSHA256) {
 export const UNIT_FACTORS = Object.freeze([1, 5280, 1 / 5280, 1000, 1 / 1000, 3.28084, 0.3048, 1609.344, 1 / 1609.344]);
 // The strict per-trip check with stop measures scaled by `factor`. Pure: counts nothing.
 function checkTrip({ shape, pattern, calls }, stops, factor) {
-  const stopMeters = []; let previous = -1, previousSequence = -1;
+  const stopMeters = []; let previous = -1, previousSequence = -1, endClamped = false;
   for (let i = 0; i < calls.length; i++) {
-    const call = calls[i], stop = stops.get(call.stop_id), raw = number(call.shape_dist_traveled);
-    const measure = raw === undefined ? undefined : raw * factor, point = mappedPoint(shape.points, measure);
+    const call = calls[i], stop = stops.get(call.stop_id);
+    const { measure, atEnd } = stopMeasure(shape.points, call, factor, i === calls.length - 1), point = mappedPoint(shape.points, measure);
     const sequence = number(call.stop_sequence);
     if (sequence === undefined || !Number.isInteger(sequence) || sequence <= previousSequence) return { rejected: 'tripInvalidSequence' };
     if (call.stop_id !== pattern.stopIds[i]) return { rejected: 'tripStopMismatch' };
@@ -171,8 +184,9 @@ function checkTrip({ shape, pattern, calls }, stops, factor) {
     if (point.m < previous) return { rejected: 'tripBackward' };
     if (meters([stop.lat, stop.lon], [point.lat, point.lon]) > 100) return { rejected: 'tripStopDistance', failed: i };
     stopMeters.push(round(point.m, 10)); previous = point.m; previousSequence = sequence;
+    if (atEnd) endClamped = true;
   }
-  return { stopMeters };
+  return { stopMeters, endClamped };
 }
 function derive(files, ds, sourceSHA256, counts, bump) {
   if (!labelFitsSource(ds, sourceSHA256)) throw new GeometryError('source-mismatch', 'Geometry source mismatch', counts);
@@ -249,7 +263,7 @@ function derive(files, ds, sourceSHA256, counts, bump) {
   }
   const factor = UNIT_FACTORS[chosen], pathIds = new Map();
   for (const c of candidates) {
-    const { rejected, failed, stopMeters } = checkTrip(c, stops, factor);
+    const { rejected, failed, stopMeters, endClamped } = checkTrip(c, stops, factor);
     if (rejected) { bump(rejected); if (rejected === 'tripStopDistance') stopDistanceEvidence(c.shape.points, c.calls, stops, failed, factor, bump); continue; }
     const shapeId = c.shape.canonicalId, pathKey = JSON.stringify([shapeId, c.pattern.stopIds, stopMeters]);
     let pathId = pathIds.get(pathKey);
@@ -259,7 +273,7 @@ function derive(files, ds, sourceSHA256, counts, bump) {
       output.paths[pathId] = { shapeId, stopIds: [...c.pattern.stopIds], stopMeters };
     }
     output.trips[c.source.trip_id] = pathId;
-    bump('matchedTrips');
+    bump('matchedTrips'); if (endClamped) bump('tripEndClamped');
   }
   counts.outputShapes = Object.keys(output.shapes).length;
   if (counts.outputShapes > MAX_OUTPUT_SHAPES) throw new GeometryError('shape-limit', 'Geometry size limit', counts);
