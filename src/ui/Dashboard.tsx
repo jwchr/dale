@@ -44,8 +44,8 @@ export function BetaPill({ parts, title }: { parts: string[]; title?: string }) 
 
 export interface DirectionChoice { key: string; label: string; icon: 'ny' | 'nj'; pressed: boolean; onPress: () => void }
 /** The two big direction buttons, then the stop the rider leaves from and the near-me shortcut. */
-export function DirectionPanel({ t, choices, fromLabel, onFrom, onLocation, zones }: {
-  t: Strings; choices: DirectionChoice[]; fromLabel?: string; onFrom?: () => void; onLocation?: () => void; zones?: TripZones;
+export function DirectionPanel({ t, choices, fromLabel, onFrom, onLocation, zones, children }: {
+  t: Strings; choices: DirectionChoice[]; fromLabel?: string; onFrom?: () => void; onLocation?: () => void; zones?: TripZones; children?: ReactNode;
 }) {
   return <div className="dash-panel dash-direction">
     <div className="dash-direction-buttons" role="group" aria-label={t.dash.direction}>
@@ -59,6 +59,7 @@ export function DirectionPanel({ t, choices, fromLabel, onFrom, onLocation, zone
       {onLocation && <button type="button" className="dash-locate" onClick={onLocation}><Locate /><span>{t.dash.useLocation}</span></button>}
     </div>}
     {zones && <p className="dash-zones">{t.fareTripZones(zones.route, zones.from, zones.to)}</p>}
+    {children}
   </div>;
 }
 

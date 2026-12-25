@@ -151,10 +151,10 @@ describe('briefing clocks and unavailable alerts', () => {
     expect(sourceAge(built, now + 60000)).toBe(86460000);
   });
   for (const state of ['disabled','unverified','timeout','denied','429','malformed','offline','failed'] as const) {
-    it(`${state}: exact bilingual unavailable message, even after an attempted check`, () => {
+    it(`${state}: exact bilingual pointer to the posted notices, even after an attempted check`, () => {
       expect(alertsStatus({ state, attemptedAt: now }, now)).toBe('unavailable');
-      expect(commuteBriefingStrings.en.alerts).toBe("Dale doesn't check NJ Transit alerts yet.");
-      expect(commuteBriefingStrings.es.alerts).toBe('Dale aún no consulta las alertas de NJ Transit.');
+      expect(commuteBriefingStrings.en.alerts).toBe("NJ Transit's posted notices for your first saved trip are on the Dashboard.");
+      expect(commuteBriefingStrings.es.alerts).toBe('Los avisos publicados por NJ Transit para tu primer viaje guardado están en Inicio.');
     });
   }
   it('only fresh verified known coverage allows empty; stale, expired and invalid timestamps stay unavailable', () => {

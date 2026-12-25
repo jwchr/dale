@@ -1,0 +1,63 @@
+import { useCallback, useEffect, useState } from 'react';
+import { LATEST_GROUPS, LATEST_PATH, type LatestResponse } from '../domain/latestReadings';
+
+const TIMEOUT_MS = 10_000;
+
+function isLatestResponse(data: LatestResponse | null): data is LatestResponse {
+  return data?.v === 1 && Number.isFinite(data.at) && Array.isArray(data.sources)
+    && data.sources.every(source => source && typeof source.name === 'string' && typeof source.agency === 'string'
+      && LATEST_GROUPS.includes(source.group) && Array.isArray(source.items)
+      && (source.omitted === undefined || (Number.isInteger(source.omitted) && source.omitted >= 0))
+      && source.items.every(item => item && !Array.isArray(item) && typeof item === 'object'
+        && Object.values(item).every(value => ['string', 'boolean', 'number'].includes(typeof value))));
+}
+
+/**
+ * The newest saved reading of every agency feed, read again on this interval while the app is on screen.
+ * `undefined` until the first answer, `null` when the last read failed. With `keepLast`, one failed read keeps the
+ * answer already on screen; whoever shows it checks each reading's own age. A new `page` reads again at once.
+ */
+export function useLatest(api: string | undefined, refreshMs: number, { keepLast = false, page }: { keepLast?: boolean; page?: string } = {}): [LatestResponse | null | undefined, () => void] {
+  const [data, setData] = useState<LatestResponse | null>();
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (!api) return;
+    let refresh: ReturnType<typeof setInterval> | undefined;
+    let active: AbortController | undefined;
+    const failed = () => setData(last => keepLast && last ? last : null);
+    async function load() {
+      if (active || document.visibilityState === 'hidden') return;
+      const controller = new AbortController();
+      active = controller;
+      const deadline = setTimeout(() => controller.abort(), TIMEOUT_MS);
+      try {
+        const response = await fetch(api + LATEST_PATH, { signal: controller.signal });
+        const next = response.ok ? await response.json() as LatestResponse : null;
+        if (active === controller) { if (isLatestResponse(next)) setData(next); else failed(); }
+      } catch {
+        if (active === controller) failed();
+      } finally {
+        clearTimeout(deadline);
+        if (active === controller) active = undefined;
+      }
+    }
+    const stop = () => {
+      clearInterval(refresh);
+      active?.abort();
+      active = undefined;
+    };
+    const onVisibility = () => {
+      stop();
+      if (document.visibilityState === 'hidden') return;
+      void load();
+      refresh = setInterval(load, refreshMs);
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    onVisibility();
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      stop();
+    };
+  }, [api, attempt, refreshMs, keepLast, page]);
+  return [data, useCallback(() => setAttempt(prev => prev + 1), [])];
+}

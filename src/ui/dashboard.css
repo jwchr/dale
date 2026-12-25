@@ -219,3 +219,14 @@ body:has(.sim-gps) { padding-block-start: 2rem; }
 .dash-trip-open { display: flex; align-items: center; justify-content: center; gap: 8px; inline-size: 100%; min-block-size: 48px; margin: 0; padding: 12px 14px;
   color: inherit; font: inherit; font-weight: 650; cursor: pointer; }
 .dash-trip-actions { display: inline-flex; align-items: center; gap: 6px; }
+
+/* NJ Transit's notices and the tunnel time for the saved trip, lined up with the fare zones under the stop's name. */
+.trip-notices { padding: 0 6px 6px calc(18px + 1.25em); font-size: .86rem; }
+.trip-notice-list { margin-block-start: 6px; }
+.trip-notice-list summary { min-block-size: 44px; padding-block: 12px; cursor: pointer; font-weight: 700; overflow-wrap: anywhere; }
+.trip-notice-list ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.trip-notice-list .link { display: flow-root; min-block-size: 44px; padding-block: 10px 2px; }
+.trip-notice-list li { display: grid; overflow-wrap: anywhere; }
+.trip-notice-list > p { margin: 10px 0 6px; }
+.trip-tunnel { margin: 4px 0 0; }
+.trip-tunnel span { display: block; }

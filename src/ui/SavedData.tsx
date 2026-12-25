@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
-import { agencyRssLink, LATEST_GROUPS, LATEST_PATH, type LatestItem, type LatestResponse, type LatestSource } from '../domain/latestReadings';
+import { useEffect, useRef } from 'react';
+import { agencyRssLink, LATEST_GROUPS, type LatestItem, type LatestSource } from '../domain/latestReadings';
 import { crossingLine, lastTryFailed, readingAge, readingTime } from './dataFormat';
 import { dataStrings, forecastPlaces } from './dataStrings';
 import { strings, type Lang } from './i18n';
+import { useLatest } from './useLatest';
 import './savedData.css';
 
-const REFRESH_MS = 60_000, TIMEOUT_MS = 10_000;
+const REFRESH_MS = 60_000;
 const titleKeys = ['title', 'subject', 'event', 'headsign', 'textdescription', 'shortforecast'];
 const proseKeys = ['description', 'message', 'sentmessage', 'headline', ...titleKeys];
 const timeKeys = ['senttime', 'startdate', 'updateddate', 'lastupdated', 'pubdate', 'effective', 'expires', 'timestamp', 'starttime'];
@@ -29,68 +30,19 @@ function SourceAge({ source, now, lang }: { source: LatestSource; now: number; l
   return <><span className="nowrap saved-data-failed">{dataStrings[lang].failed}</span>{source.receivedAt !== undefined && <> · {age}</>}</>;
 }
 
-function isLatestResponse(data: LatestResponse | null): data is LatestResponse {
-  return data?.v === 1 && Number.isFinite(data.at) && Array.isArray(data.sources)
-    && data.sources.every(source => source && typeof source.name === 'string' && typeof source.agency === 'string'
-      && LATEST_GROUPS.includes(source.group) && Array.isArray(source.items)
-      && (source.omitted === undefined || (Number.isInteger(source.omitted) && source.omitted >= 0))
-      && source.items.every(item => item && !Array.isArray(item) && typeof item === 'object'
-        && Object.values(item).every(value => ['string', 'boolean', 'number'].includes(typeof value))));
-}
-
 export function SavedData({ api, lang, name, now, onOpen }: {
   api?: string; lang: Lang; name?: string; now: number; onOpen: (name: string) => void;
 }) {
   const s = dataStrings[lang], heading = useRef<HTMLHeadingElement>(null);
-  const [data, setData] = useState<LatestResponse | null>();
-  const [attempt, setAttempt] = useState(0);
+  const [data, retry] = useLatest(api, REFRESH_MS, { page: name });
   useEffect(() => { heading.current?.focus({ preventScroll: true }); }, [name]);
-
-  useEffect(() => {
-    if (!api) return;
-    let refresh: ReturnType<typeof setInterval> | undefined;
-    let active: AbortController | undefined;
-    async function load() {
-      if (active || document.visibilityState === 'hidden') return;
-      const controller = new AbortController();
-      active = controller;
-      const deadline = setTimeout(() => controller.abort(), TIMEOUT_MS);
-      try {
-        const response = await fetch(api + LATEST_PATH, { signal: controller.signal });
-        const next = response.ok ? await response.json() as LatestResponse : null;
-        if (active === controller) setData(isLatestResponse(next) ? next : null);
-      } catch {
-        if (active === controller) setData(null);
-      } finally {
-        clearTimeout(deadline);
-        if (active === controller) active = undefined;
-      }
-    }
-    const stop = () => {
-      clearInterval(refresh);
-      active?.abort();
-      active = undefined;
-    };
-    const onVisibility = () => {
-      stop();
-      if (document.visibilityState === 'hidden') return;
-      void load();
-      refresh = setInterval(load, REFRESH_MS);
-    };
-    document.addEventListener('visibilitychange', onVisibility);
-    onVisibility();
-    return () => {
-      document.removeEventListener('visibilitychange', onVisibility);
-      stop();
-    };
-  }, [api, name, attempt]);
 
   const source = name ? data?.sources.find(entry => entry.name === name) : undefined;
   return <section className="saved-data">
     <h1 tabIndex={-1} ref={heading}>{name ? sourceName(name, lang) : s.title}</h1>
     {(!api || data === null || (name && data && !source)) ? <div className="card">
       <p role="status">{s.unavailable}</p>
-      <button type="button" onClick={() => setAttempt(prev => prev + 1)}>{s.retry}</button>
+      <button type="button" onClick={retry}>{s.retry}</button>
     </div> : data === undefined ? <p role="status">{s.loading}</p> : source ? <>
       <p className="muted">{agencyName(source, lang)} · <SourceAge source={source} now={now} lang={lang} /></p>
       {source.group === 'transit-notices' && <p className="small muted">{strings[lang].notRealTime}</p>}
