@@ -2538,6 +2538,46 @@ describe('raw collection through the bus Worker', () => {
       h.time(NOW + 28_500); await h.alarm();
       expect(bus(h, 'getVehiclePositions')).toBe(1); expect(h.alarmAt).toBe(NOW + 30_000);
     });
+    describe('the nightly summary step gets its full time', () => {
+      // The poll and the halfway answer each move the clock by the time they took; the step only records what it was given.
+      async function timed(rawEnabled: boolean, pollMs: number, halfwayMs = 2_000) {
+        const h = await service(true, false, rawEnabled, null), steps: [number, number][] = [];
+        const feed = h.feed() as unknown as { ready: Promise<void>; archive: { flush(now: number): Promise<void> };
+          trouble: unknown; midPositions(): Promise<void> };
+        await feed.ready;
+        feed.trouble = { step: async (now: number, left: number) => { steps.push([now - NOW, left]); } };
+        const flush = feed.archive.flush.bind(feed.archive), mid = feed.midPositions.bind(feed);
+        let pollAt = NOW;
+        feed.archive.flush = async now => { await flush(now); h.time(pollAt + pollMs); };
+        feed.midPositions = async () => { await mid(); h.time(pollAt + 15_000 + halfwayMs); };
+        const wake = async (at: number) => { if (at % 30_000 === 0) pollAt = NOW + at; h.time(NOW + at); await h.alarm(); };
+        return { h, steps, wake };
+      }
+      it('leaves the step to the halfway wake when a slow poll has too little time, on every poll', async () => {
+        const { h, steps, wake } = await timed(true, 11_000);
+        await wake(0);
+        expect(steps).toEqual([]); expect(h.alarmAt).toBe(NOW + 15_000);
+        await wake(15_000);
+        expect(steps).toEqual([[17_000, 12_000]]); expect(h.alarmAt).toBe(NOW + 30_000);
+        await wake(30_000); await wake(45_000);
+        expect(steps).toEqual([[17_000, 12_000], [47_000, 12_000]]);
+      });
+      it('still runs the step after a quick poll, and on a halfway wake with less than a full step left', async () => {
+        const { steps, wake } = await timed(true, 9_000, 11_000);
+        await wake(0); await wake(15_000);
+        expect(steps).toEqual([[9_000, 5_000], [26_000, 3_000]]);
+      });
+      it('runs the step after a slow poll when no halfway wake is coming', async () => {
+        const { h, steps, wake } = await timed(false, 11_000);
+        await wake(0);
+        expect(h.alarmAt).toBe(NOW + 30_000); expect(steps).toEqual([[11_000, 18_000]]);
+      });
+      it('skips the step when the halfway answer used more than half the interval', async () => {
+        const { h, steps, wake } = await timed(true, 11_000, 15_001);
+        await wake(0); await wake(15_000);
+        expect(steps).toEqual([]); expect(h.alarmAt).not.toBeNull();
+      });
+    });
     it('does nothing extra while raw saving is off', async () => {
       const h = await service(true, false, false, null); await h.alarm();
       expect(h.alarmAt).toBe(NOW + 30_000);

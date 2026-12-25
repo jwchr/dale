@@ -37,6 +37,7 @@ import { TransitTrouble, readGhostRuns, readGhostSkippedDays, readTrouble, troub
 import { GhostBoardStore, type BoardIndexHealth } from './ghost-board-store';
 import { ghostOriginBoards } from './ghost-rollup';
 import { OWNER_ROUTES_PATH, ownerRoutesError, ownerRoutesQuery, privateOwnerHeaders, readOwnerRoutes } from './owner-routes';
+import { STEP_MS } from './transit-trouble-archive';
 import { METHOD_VERSION, TROUBLE_PATH } from './transit-trouble-summary';
 import { parseConfidenceQuery } from '../src/domain/arrivalConfidence';
 import { createRoadTimesHandler, ROAD_PATH, type RoutingEnv } from './road-times';
@@ -418,7 +419,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       const collect = !half && collecting && (onlyHistory || !this.journal || this.historyAt === null || this.historyAt <= clock());
       // Gates run beside history, so a slow DepartureVision board never delays a history poll; gate failures
       // never interrupt the G2 collector or archive. Reads never invoke this.
-      const troubleStarted = collect && this.trouble ? clock() : undefined;
+      const troubleStarted = (half || collect) && this.trouble ? clock() : undefined;
       const gatesRun = this.gates.poll().catch(() => { /* the next paced alarm retries */ });
       try {
         if (half) {
@@ -464,8 +465,12 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
           const alarmAt = await this.ctx.storage.getAlarm?.();
           const now = clock(), interval = this.journal.intervalMs(now);
           // The next normal wake is already scheduled, including a possible halfway positions wake.
-          if (alarmAt != null && now - troubleStarted <= interval / 2)
-            await this.trouble.step(now, alarmAt - now - 1_000);
+          if (alarmAt != null && now - troubleStarted <= interval / 2) {
+            const left = alarmAt - now - 1_000;
+            // Steps are limited per day, so each should get its full time. A poll often leaves only 2 seconds before the
+            // halfway wake, so it leaves the step to that wake. With no halfway wake next, a poll has the time itself.
+            if (half || left >= STEP_MS) await this.trouble.step(now, left);
+          }
         } catch { /* Derived work cannot change collection or cause an alarm retry. */ }
       }
     }
