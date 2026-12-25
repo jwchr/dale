@@ -66,6 +66,7 @@ html:has(.trip-selection .save-bar) { scroll-padding-block-end: calc(var(--tab-b
 .dep-board > .dep-main { grid-area: main; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; padding: 0 4px; font-size: .8rem; color: var(--muted); min-inline-size: 0; }
 /* One short line under each board: "7:03 AM → 7:43 AM  Scheduled only". The stop names stay for screen readers
    (the board already names the destination); live rows keep their badges, original times and source age. */
+/* The usual range has its own line, so the arrival time stays beside the first clock in every row. */
 .dep.dep-board .dep-paired { display: grid; grid-template-columns: repeat(2, minmax(0, max-content)); justify-content: start; align-items: start; gap: 0 10px; }
 .dep.dep-board .dep-paired .dep-clock { display: flex; flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 0 5px; grid-row: auto; min-inline-size: 0; }
 .dep.dep-board .dep-paired .destination-clock::before { content: '\2192' / ''; color: var(--muted); font-weight: 700; }
@@ -87,14 +88,16 @@ html:has(.trip-selection .save-bar) { scroll-padding-block-end: calc(var(--tab-b
 @container (max-width: 15rem) {
   .dep.dep-board { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'led' 'tile' 'main'; }
   .dep-board > .dep-led { flex-wrap: wrap; }
+  .dep-board .dep-led .route-badge { padding-block-start: .2em; }
   .dep-tile { display: flex; gap: 6px; align-items: baseline; justify-content: center; }
   .dep.dep-board .dep-paired { grid-template-columns: minmax(0, 1fr); }
+  .dep-usual { order: 0; }
 }
 
 .dash-fullday { font-size: .95rem; display: flex; align-items: center; gap: 10px; inline-size: 100%; margin: 12px 0 0; padding: 12px 4px 4px; border: 0; border-block-start: 1px solid var(--line);
   border-radius: 0; background: none; color: var(--text); font-weight: 600; text-align: start; }
 .dash-fullday + .dash-fullday { margin-block-start: 4px; }
-.dash-fullday > span { flex: 1 1 auto; min-inline-size: 0; overflow-wrap: anywhere; }
+.dash-fullday > span:not([aria-hidden]) { flex: 1 1 auto; min-inline-size: 0; overflow-wrap: anywhere; }
 
 /* Your connection. */
 .dash-outline { display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 999px; background: transparent; border: 1.5px solid currentColor;

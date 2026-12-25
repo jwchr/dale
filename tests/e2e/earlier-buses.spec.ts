@@ -81,6 +81,11 @@ for (const lang of ['en', 'es'] as const) test(`all-routes history keeps source 
 for (const lang of ['en', 'es'] as const) test(`outbound history omits the inapplicable terminal (${lang})`, async ({ page }) => {
   await setup(page, lang, 'ready', { outbound: true });
   await expect(page.locator('.just-left')).toContainText(lang === 'es' ? 'GPS de NJ Transit' : 'NJ Transit GPS');
+  // The arrow after "See all buses that left today" sits at the row's right edge, not in the middle.
+  // On a wide screen, and measured from the arrow's start: a stretched arrow box still ends at the edge.
+  await page.setViewportSize({ width: 1280, height: 850 });
+  const fromEdge = await page.locator('.just-left-all').evaluate(row => row.getBoundingClientRect().right - row.querySelector('[aria-hidden]')!.getBoundingClientRect().left);
+  expect(fromEdge).toBeLessThan(40);
   const card = await openEarlier(page, lang);
   await expect(card.locator('dl dt')).toHaveCount(1);
   await expect(card.locator('dl')).not.toContainText('Port Authority');

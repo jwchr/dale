@@ -78,7 +78,7 @@ test('Dashboard shows punctuality and exact-stop arrival ranges in English and S
   });
 
   const row = (id: string) => page.locator(`.dep-boards > li[data-trip-instance="${id}@20261104"]`);
-  const firstRange = row('on-time').locator('.boarding-clock .dep-usual');
+  const firstRange = row('on-time').locator('.dep-usual');
   const failedRange = row('late').locator('.dep-usual');
   const checkBadges = async (lang: 'en' | 'es') => {
     for (const item of cases) {
@@ -92,6 +92,11 @@ test('Dashboard shows punctuality and exact-stop arrival ranges in English and S
     await expect(row('scheduled').locator('.ontime')).toHaveCount(0);
     await expect(row('on-time').getByRole('button')).toHaveAccessibleName(lang === 'en' ? /Live\..*On time/ : /En vivo\..*A tiempo/);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    // The usual range has its own line under both clocks, so it never pushes the arrival time to the side.
+    const at = async (part: string) => (await row('on-time').locator(part).boundingBox())!;
+    const [usual, first, second] = [await at('.dep-usual'), await at('.boarding-clock'), await at('.destination-clock')];
+    expect(usual.y).toBeGreaterThanOrEqual(Math.max(first.y + first.height, second.y + second.height) - 1);
+    expect(usual.x).toBeCloseTo(first.x, 0);
   };
 
   try {

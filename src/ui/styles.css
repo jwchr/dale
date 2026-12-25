@@ -601,9 +601,10 @@ main { flex: 1; padding-bottom: 24px; }
 .dep-source, .dep-reason { display: block; }
 .dep-paired { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px 4px; }
 .dep-clock { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-inline-size: 0; }
+/* The usual range takes its own line under both clocks; stacked clocks keep it under the first one. */
+.dep-usual { display: block; grid-column: 1 / -1; order: 1; font-size: .8rem; color: var(--muted); }
 @supports (grid-template-rows: subgrid) {
   .dep-clock { display: grid; grid-template-rows: subgrid; grid-row: span 4; align-items: start; }
-  .boarding-clock:has(.dep-usual) { grid-row: span 5; }
 }
 .dep-clock > span { max-inline-size: 100%; min-inline-size: 0; overflow-wrap: anywhere; }
 .dep-clock-line { display: flex; align-items: flex-start; gap: 2px; }
@@ -620,6 +621,7 @@ main { flex: 1; padding-bottom: 24px; }
    Larger text/narrower cards read sequentially beside the badge instead of splitting digits. */
 @container (max-width: 14rem) {
   .dep-paired { grid-template-columns: minmax(0, 1fr); }
+  .dep-usual { order: 0; }
 }
 
 /* At enlarged text sizes, keep full clocks readable rather than splitting digits. */
@@ -627,6 +629,7 @@ main { flex: 1; padding-bottom: 24px; }
   .fav:not(.fav-dashboard) .deps .dep > .dep-route { grid-row: 1; }
   .fav:not(.fav-dashboard) .deps .dep > .dep-main { grid-column: 1 / -1; grid-row: 2; }
   .dep-paired { grid-template-columns: minmax(0, 1fr); }
+  .dep-usual { order: 0; }
 }
 
 .live-symbol { width: 1.1em; height: 1.1em; display: inline-block; vertical-align: -.15em; flex: 0 0 auto; margin-inline-end: .3em; }
@@ -771,7 +774,6 @@ main { flex: 1; padding-bottom: 24px; }
 .routes-boards > li { margin-block-end: 10px; }
 .routes-row-foot { display: flex; justify-content: end; padding: 4px 4px 0; }
 .routes-lock { display: inline-flex; align-items: center; gap: 6px; min-block-size: 44px; padding: 6px 12px; font-size: .92rem; margin-inline-start: auto; border-radius: 10px; font-weight: 600; max-inline-size: 100%; min-inline-size: 0; text-align: start; overflow-wrap: anywhere; }
-.routes-stop .dash-fullday > span { flex: 1 1 auto; min-inline-size: 0; overflow-wrap: anywhere; }
 .routes-lock .icon-next { inline-size: 1em; block-size: 1em; }
 
 .just-left, .earlier-buses, .follow-bus, .follow-stops, .chase-follow { font-size: 1rem; }
@@ -908,8 +910,6 @@ main { flex: 1; padding-bottom: 24px; }
 .ontime-late { color: #2a1400; background: #ffb454; }
 .ontime-very-late { color: #fff; background: #c62828; }
 .ontime-early { color: #1a0b2e; background: #c9a7ff; }
-.dep-usual { display: block; font-size: .8rem; color: var(--muted); }
-.dep-board .dep-usual { flex-basis: 100%; }
 @media (forced-colors: active) { .ontime { border: 1px solid CanvasText; background: Canvas; color: CanvasText; } }
 .travel-mode button:disabled { opacity: .45; cursor: not-allowed; }
 .follow-map { margin: 12px 0; }
