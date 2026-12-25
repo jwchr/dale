@@ -2751,7 +2751,7 @@ describe('Ghost rollup round fourteen', () => {
     const stops = Object.fromEntries(Array.from({ length: 60_000 }, (_, i) => [JSON.stringify([`old-${i >> 6}@20261130`, i & 63]),
       { bus: ':' + VEHICLE, at: east('12:00:00', '2026-11-30'), stop: 'a stop', delay: 60_000, group: '165|0|weekday', rush: false }]));
     const parts = JSON.stringify(stops).match(/.{1,250000}/g)!, state = h.control();
-    delete state.carryLimited;
+    delete state.carryLimitedDate;
     h.db.prepare("DELETE FROM dale_trouble_scratch WHERE kind='carry'").run();
     parts.forEach((part, i) => h.db.prepare('INSERT INTO dale_trouble_scratch(method,kind,part,body) VALUES(?,?,?,?)').run(METHOD_VERSION, 'carry', i, part));
     h.db.prepare('UPDATE dale_trouble_control SET body=? WHERE method=?')

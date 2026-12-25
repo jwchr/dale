@@ -391,12 +391,11 @@ describe('Transit Trouble replay and endpoint with real SQLite', () => {
       return parts.length;
     },
   });
-  /** Put back an old, unlimited carry: `days` whole days of stops, and no sign that it was ever limited. */
+  /** Put back a carry an older Worker saved after a rollback: `days` whole days of stops, last limited on an earlier day. */
   const unlimitCarry = (h: Pick<Harness, 'db'>, ...days: string[]) => {
     const s = scratchOf(h), state = s.control();
     const carry = JSON.stringify(Object.assign(JSON.parse(s.read('carry')) as object, ...days.map(oldStops)));
-    delete state.carryLimited;
-    s.save({ ...state, carryRows: s.write('carry', carry), carryBytes: carry.length });
+    s.save({ ...state, carryLimitedDate: '20261120', carryRows: s.write('carry', carry), carryBytes: carry.length });
     return carry.length;
   };
 

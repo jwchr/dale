@@ -80,8 +80,9 @@ export const replayPreroll = (cold: boolean) => cold ? COLD_PREROLL : PREROLL;
 interface Control {
   day: string; steps: number; ghostSteps?: number; writes: number; a: number; b: number;
   aggregateBytes: number; ghostRunRows?: number; ghostRunBytes?: number; workRows: number; carryRows: number; carryBytes: number; carryDate?: string;
-  /** The saved carry holds only trips that could still report. Unset for one saved before that limit (Dec 25, 2026). */
-  carryLimited?: boolean;
+  /** The day of the last carry limited to trips that could still report. An older Worker saves whole carries and leaves
+   *  this alone, so a carry of any other day is still whole (CodeRabbit on #548). */
+  carryLimitedDate?: string;
   nextDate: string; lastRepairOn?: string; job?: Job; ghostPending?: GhostPending; ghostSkippedDays?: (string | GhostSkippedDay)[];
   reason: Reason; lastAttemptAt?: number; lastSuccessAt?: number; latest?: DayReport['coverage']; replay?: ReplayStats;
 }
@@ -337,7 +338,7 @@ export class TransitTrouble {
     this.storage.transactionSync(() => {
       state.carryRows = this.writeScratch('carry', carry, state.carryRows);
       state.carryBytes = bytes(carry);
-      state.carryLimited = true;
+      state.carryLimitedDate = state.carryDate;
       this.save(state);
     });
   }
@@ -474,7 +475,7 @@ export class TransitTrouble {
     const due = addDays(localYmd(now - DAILY_START, EASTERN), -1);
     if (!this.prepare(now, due)) return;
     const state = this.read() ?? newControl(utcDate(now), due);
-    if (state.carryDate && state.carryBytes && !state.carryLimited) { this.limitCarry(state, now); return; }
+    if (state.carryDate && state.carryBytes && state.carryLimitedDate !== state.carryDate) { this.limitCarry(state, now); return; }
     let job = state.job;
     if (job?.awaitingArchive) {
       const waiting = dayWindow(job.date);
@@ -1083,7 +1084,7 @@ export class TransitTrouble {
           state.carryRows = this.writeScratch('carry', carry, state.carryRows);
           state.carryBytes = carryBytes;
           state.carryDate = carry ? job.date : undefined;
-          state.carryLimited = true;
+          state.carryLimitedDate = state.carryDate;
           state.nextDate = addDays(job.date, 1);
         }
         state.aggregateBytes = totalBytes;
