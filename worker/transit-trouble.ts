@@ -100,6 +100,9 @@ const ghostReceiptEnd = (trips: GhostBoardWindow[], earliest: number) =>
   trips.reduce((end, trip) => Math.max(end, trip.scheduledAt + GHOST_AFTER_MS + LIVE_MAX_AGE_MS), earliest);
 const hasInWindowGhostFix = (trips: GhostTrips) => Object.values(trips).some(trip => [trip.gps, trip.boardGps].some(gps =>
   Object.values(gps?.vehicles ?? {}).some(vehicle => vehicle.inWindow)));
+/** The day's label forgives short gaps. The ghost count does not: a bus could have shown up during one. */
+const strictCoverage = ({ status, gaps, archiveGaps }: DayReport['coverage']): GhostRollup['gpsCoverage'] =>
+  status === 'complete' && (gaps || archiveGaps) ? 'partial' : status;
 function ghostGpsCoverage(job: GhostPending, work: TroubleWork, trips: GhostTrips, coverage: GhostRollup['gpsCoverage'], window: ReturnType<typeof dayWindow>) {
   const extendedGap = work.ghostHasGap || (ghostEarlyStart(trips, window.start) < window.start && !work.ghostEarlyDone)
     || (job.ghostEnd !== undefined && job.ghostEnd > window.end + LIVE_MAX_AGE_MS
@@ -886,7 +889,7 @@ export class TransitTrouble {
         if (!work?.ghost) throw new Error('ghost-rollup-scratch');
         const trips = work.ghost, window = dayWindow(job.date);
         const coverage = 'gpsCoverage' in work ? work.gpsCoverage
-          : ghostGpsCoverage(job, work, trips, finishDay(work, job.date, window).coverage.status, window);
+          : ghostGpsCoverage(job, work, trips, strictCoverage(finishDay(work, job.date, window).coverage), window);
         let boardRevision = input.board.revision;
         let boardChanged = true;
         try {
@@ -1020,13 +1023,13 @@ export class TransitTrouble {
     const pendingWork: GhostArchiveWork | undefined = ghostPending && {
       // The neighbor roster stays until the rollup is written, so a changed board can be joined again then.
       ghost: work.ghost, ghostAdjacent: work.ghostAdjacent, ghostNeighbors: work.ghostNeighbors, deferredBoardFixes: work.deferredBoardFixes,
-      gpsCoverage: ghostGpsCoverage(ghostPending, work, work.ghost!, report.coverage.status, window),
+      gpsCoverage: ghostGpsCoverage(ghostPending, work, work.ghost!, strictCoverage(report.coverage), window),
     };
     if (ghostPending?.replay && pendingWork) {
       const restart = ghostPending.replay.start === ghostPending.ghostStart;
       if (restart) for (const trip of Object.values(work.ghost ?? {})) { delete trip.gps; delete trip.boardGps; }
       if (restart) delete pendingWork.deferredBoardFixes;
-      pendingWork.gpsCoverage = report.coverage.status;
+      pendingWork.gpsCoverage = strictCoverage(report.coverage);
       pendingWork.replay = { ...newWork(), through: work.through, ghostFixes: restart ? {} : work.ghostFixes,
         ghostAssignments: restart ? undefined : work.ghostAssignments,
         ghostHasGap: !restart && work.ghostHasGap, ghostEarlyThrough: restart ? undefined : work.ghostEarlyThrough,

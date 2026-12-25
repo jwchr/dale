@@ -215,7 +215,8 @@ const STOPPED: Record<string, string> = { 'payload-limit': 'the newest answer wa
   'quota-paused': 'the day\'s database writes ran out', 'sql-budget': 'the day\'s database writes ran out', 'sql-write-budget': 'the day\'s database writes ran out', 'write-budget': 'the day\'s database writes ran out',
   'step-limit': 'its work allowance for the day ran out', 'r2-budget': 'its archive reads or writes ran out', 'free-operation-budget': 'its archive reads or writes ran out', 'free-storage-budget': 'the archive is full' };
 /** Why a day's ghost-bus count was given up, for the reasons that are Dale's own doing (`ghostSkippedDays` in worker/transit-trouble.ts). */
-const GHOST_GIVEN_UP: Record<string, string> = { 'storage-limit': 'its space was full', 'archive-timeout': 'reading the archive took too long', 'rollup-invalid': 'the saved count did not check out' };
+const GHOST_GIVEN_UP: Record<string, string> = { 'storage-limit': 'its space was full', 'archive-timeout': 'reading the archive took too long', 'rollup-invalid': 'the saved count did not check out',
+  'prior-rollup-pending': 'the count for the day before was still unfinished' };
 /** Space or a daily allowance that is nearly used up, and work already dropped because of one. Every line here is something
  *  Jeff must hear about the same day, with the fix, instead of a note in a code comment. */
 export function limitProblems({ collection: c, arrivalConfidence: a, transitTrouble: t }: LimitHealth, now: number): string[] {

@@ -177,6 +177,8 @@ it('says when a limit is nearly used up or has already dropped something', () =>
   expect(skipped('2026-12-18', 'storage-limit')).toEqual(['The ghost-bus count for 2026-12-18 was given up: its space was full.']);
   expect(skipped('2026-12-24', 'archive-timeout')).toEqual(['The ghost-bus count for 2026-12-24 was given up: reading the archive took too long.']);
   expect(skipped('2026-12-24', 'rollup-invalid')).toHaveLength(1);
+  // A count that stops at a limit holds up the next day's, which is then given up under this reason and not the limit's.
+  expect(skipped('2026-12-24', 'prior-rollup-pending')).toEqual(['The ghost-bus count for 2026-12-24 was given up: the count for the day before was still unfinished.']);
   // Too old to act on, or waiting on something that is not a limit.
   expect(skipped('2026-12-16', 'storage-limit')).toEqual([]);
   expect(skipped('2026-12-24', 'schedule-context-unavailable')).toEqual([]);

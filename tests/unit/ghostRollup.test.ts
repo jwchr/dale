@@ -2057,7 +2057,8 @@ describe('Deferred ghost rollups', () => {
     ['Neon k P2 keeps complete overnight GPS coverage after a late board row', 'complete', 'moved', false],
     ['Neon k P2 marks a failed board refresh partial', 'partial', 'moved', true],
     ['CR15 HBG marks an in-window legacy GPS poll partial without changing public coverage', 'partial', 'boardNoGps', false],
-  ] as const)('%s', async (_label, gpsCoverage, bucket, failed) => {
+    ['one missed daytime poll leaves the day complete but its ghost count partial', 'partial', 'moved', false, 1],
+  ] as const)('%s', async (_label, gpsCoverage, bucket, failed, gaps: number = 0) => {
     const departure = east('00:45:00', '2026-12-02'), fixAt = departure - 5 * MINUTE;
     const receiptEnd = dayWindow(date).end + LIVE_MAX_AGE_MS;
     const ds = schedule(24 * 3600 + 45 * 60);
@@ -2077,7 +2078,7 @@ describe('Deferred ghost rollups', () => {
     // Use a complete daytime checkpoint, so only the overnight replay can lower GPS coverage.
     const saved = h.db.prepare("SELECT body FROM dale_trouble_scratch WHERE kind='work' AND part=0").get()!;
     const work = JSON.parse(String(saved.body));
-    Object.assign(work, { gaps: 0, holes: 0, missedMs: 0, through: receiptEnd, lastGood: receiptEnd });
+    Object.assign(work, { gaps, holes: 0, missedMs: gaps * 30_000, through: receiptEnd, lastGood: receiptEnd });
     h.db.prepare("UPDATE dale_trouble_scratch SET body=? WHERE kind='work' AND part=0").run(JSON.stringify(work));
     await h.start().step(now, 5000);
     expect((await readTrouble(h.storage).json()).latestDay.coverage.status).toBe('complete');
@@ -2101,6 +2102,20 @@ describe('Deferred ghost rollups', () => {
       trips: expect.arrayContaining([expect.objectContaining({ scheduledAt: departure, bucket })]),
     });
   });
+
+  it.each([['complete', {}], ['partial', { gaps: 1, missedMs: 30_000 }], ['partial', { archiveGaps: 1, missedMs: 30_000 }]] as const)(
+    'gives a day with no overnight trips %s ghost coverage after %j', async (gpsCoverage, missed) => {
+      const receiptEnd = dayWindow(date).end + LIVE_MAX_AGE_MS, h = replayHarness(schedule());
+      h.seal(AT, batch(h.ds, AT));
+      let now = nextMorning;
+      do { await h.start().step(now, 5000); now += MINUTE; } while (now < nextMorning + 9 * MINUTE && !h.control().job?.finished);
+      const work = JSON.parse(String(h.db.prepare("SELECT body FROM dale_trouble_scratch WHERE kind='work' AND part=0").get()!.body));
+      Object.assign(work, { gaps: 0, archiveGaps: 0, holes: 0, missedMs: 0, through: receiptEnd, lastGood: receiptEnd, ghostHasGap: false, ...missed });
+      h.db.prepare("UPDATE dale_trouble_scratch SET body=? WHERE kind='work' AND part=0").run(JSON.stringify(work));
+      await finishReplay(h, now);
+      expect((await readTrouble(h.storage).json()).latestDay.coverage.status).toBe('complete');
+      expect(readRollup(h)).toMatchObject({ gpsCoverage });
+    });
 
   it.each(['board-only', 'recovered during replay', 'exact'] as const)('joins a late next-date boarding with overlapping %s GPS', async evidence => {
     const ds = schedule(24 * 3600 + 30 * 60);
