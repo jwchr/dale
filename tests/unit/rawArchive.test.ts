@@ -1829,6 +1829,33 @@ describe('raw collection through the bus Worker', () => {
     expect(await h.health()).toMatchObject({ incompleteAttempt: false, completedAttempt: NOW, batches: 1 });
   });
 
+  it.each([
+    ['answers with the fresh saved buses after 2.5 seconds', 30_000, true],
+    ['keeps waiting when the saved buses are too old to show', 10 * 60_000, false],
+  ] as const)('a rider read during a slow NJ Transit answer %s', async (_name, later, answered) => {
+    const h = await service(); await h.health(); await h.poll();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let release!: () => void;
+    try {
+      h.time(NOW + later);
+      h.holdNextPut(new Promise<void>(resolve => { release = resolve; }));
+      const demand = h.read(readLive).then(response => response.json());
+      const joined = h.read(readLive).then(response => response.json());
+      await vi.advanceTimersByTimeAsync(2_499);
+      expect(await Promise.race([demand, nextTurn()])).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      const saved = expect.objectContaining({ vehicles: expect.objectContaining({ state: 'ok' }), observations: [expect.objectContaining({ observedAt: NOW - 15_000 })] });
+      for (const read of [demand, joined]) expect(await Promise.race([read, nextTurn()])).toEqual(answered ? saved : undefined);
+      // The slow poll goes on and is saved after the rider was answered.
+      const batches = (await h.health()).batches;
+      release();
+      await h.finishDemand(); await Promise.all([demand, joined]);
+      expect(await h.health()).toMatchObject({ incompleteAttempt: false, completedAttempt: NOW + later });
+      expect(batches).toBe(1);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { release?.(); vi.useRealTimers(); }
+  });
+
   it('settles a rider read when the poll throws before saving the bus snapshot', async () => {
     const h = await service(); await h.health();
     let rejectPaceWrite!: (reason: Error) => void;

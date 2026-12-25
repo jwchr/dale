@@ -339,7 +339,12 @@ it('reuses the PABT route index when answering and reporting gate health', async
 it('does not recheck a future alarm on a paced request and rearms after dispatch', async () => {
   const h = harness();
   const req = h.request('/v1/live?trip=synthetic&date=20261104');
+  // The first read starts a poll, which sets the alarm once more after the answer; let it finish before counting.
+  let polled: Promise<unknown> | undefined;
+  Object.assign(h.ctx, { waitUntil: (work: Promise<unknown>) => { polled = work; } });
   await h.object.fetch(req);
+  expect(polled).toBeDefined();
+  await polled;
   let checks = 0;
   const getAlarm = h.ctx.storage.getAlarm;
   h.ctx.storage.getAlarm = () => { checks++; return getAlarm(); };
