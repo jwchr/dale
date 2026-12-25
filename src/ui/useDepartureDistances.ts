@@ -36,7 +36,8 @@ export function useDepartureDistances(ds: Dataset, api: string | undefined, quer
     const key = departureKey(query), current = batch?.items.find(item => departureKey(item.query) === key);
     if (current?.problem || current?.gpsProblem || current?.cancelledAt || current?.boardingSkipped || current?.destinationSkipped) return;
     const fix = saved.fixes.get(key);
-    const value = reportedRouteDistance(ds, geometry, query.tripId, query.serviceDate, query.stopIndex, fix?.gps, now, fix?.receivedAt ?? now);
-    return value && (!batch || batch.vehicles.state !== 'ok' || !current?.gps) ? { ...value, stale: true } : value;
+    if (!fix) return;
+    const value = reportedRouteDistance(ds, geometry, query.tripId, query.serviceDate, query.stopIndex, fix.gps, now, fix.receivedAt);
+    return value && { ...value, vehicleId: fix.gps.vehicleId, stale: value.stale || !batch || batch.vehicles.state !== 'ok' || !current?.gps };
   };
 }

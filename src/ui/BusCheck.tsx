@@ -3,7 +3,7 @@
 // road route from consecutive GPS fixes, and nothing live is shown once its source goes quiet.
 import { useEffect, useId, useMemo, useState } from 'react';
 import { confidenceKeyFor, historyDeparture, type ConfidenceAnswer } from '../domain/arrivalConfidence';
-import { addRoadSample, LATE_BANDS, sampleKeyFor, lastKnownSpeeds, lateBands, minutesLate, nearestStop, roadSpeeds, usualBand, type RoadSample, type RoadSpeeds } from '../domain/busCheck';
+import { addRoadSample, LATE_BANDS, sampleKeyFor, lastKnownSpeeds, lateBands, minutesLate, nearestStop, roadEstimate, roadSpeeds, usualBand, type RoadSample, type RoadSpeeds } from '../domain/busCheck';
 import { departureBatchFromLock, departureEvidence, departureKey, requestFor } from '../domain/liveDepartures';
 import { byId } from '../domain/datasetIndex';
 import type { LiveBusSnapshot } from '../domain/liveBus';
@@ -57,15 +57,16 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
   // An exact-bus lock never switches buses silently: another bus's GPS counts only after the rider confirms it.
   const otherBus = !!lockedVehicleId && !!item?.gps && item.gps.vehicleId !== lockedVehicleId;
   const evidence = otherBus && rawEvidence ? { ...rawEvidence, gpsObservedAt: undefined, gpsVia: undefined } : rawEvidence;
-  const distance = otherBus ? undefined : rawDistance;
   const vehicle = otherBus ? undefined : item?.gps?.vehicleId;
+  // The distance hook may still hold the old vehicle's fix when a poll reports a different bus.
+  const distance = !otherBus && rawDistance?.vehicleId === vehicle ? rawDistance : undefined;
 
   // Road distance at each distinct official fix, for speed. Reset when the bus or the vehicle changes.
   const tripKey = `${dep.tripInstanceId}@${dep.stopIndex}`;
   const [seenVehicle, setSeenVehicle] = useState<{ trip: string; id?: string }>({ trip: tripKey });
   useEffect(() => { if (vehicle) setSeenVehicle(prev => prev.trip === tripKey && prev.id === vehicle ? prev : { trip: tripKey, id: vehicle }); }, [tripKey, vehicle]);
   // A newly locked bus never inherits another vehicle's samples or last spot, even before its own GPS arrives.
-  const seenId = seenVehicle.trip === tripKey ? seenVehicle.id : undefined;
+  const seenId = vehicle ?? (seenVehicle.trip === tripKey ? seenVehicle.id : undefined);
   const sampleKey = sampleKeyFor(tripKey, seenId, lockedVehicleId);
   const [samples, setSamples] = useState<{ trip: string; list: RoadSample[] }>({ trip: sampleKey, list: [] });
   const sampleAt = distance && !distance.stale ? distance.observedAt : undefined, sampleMeters = distance?.meters;
@@ -103,6 +104,8 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
   // A bus that passed the stop, was cancelled or skips it is not coming, so it never shows as alive.
   const over = !!lockedPassed || evidence?.kind === 'cancelled' || evidence?.kind === 'passed' || evidence?.kind === 'boarding-skipped' || evidence?.kind === 'destination-skipped';
   const alive = gpsAt !== undefined && !over;
+  // Older samples alone are not enough: once the newest GPS has no road distance to the stop (past it, or off the route), there is no arrival to estimate.
+  const estimate = alive && sampleAt !== undefined ? roadEstimate(list, now) : undefined;
   const clock = (at: number) => formatTime12(at, ds.meta.timezone, lang);
   const boarding = evidence?.boarding;
 
@@ -173,6 +176,7 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
           {gpsLine && <p className="bus-check-gps">{gpsLine}</p>}
           {lastLine && <p className="bus-check-gps bus-check-last">{lastLine}</p>}
           {predictedLine && <p className="bus-check-note">{predictedLine}</p>}
+          {estimate && <p className="bus-check-note">{s.estimate(Math.max(0, Math.round((estimate.at - now) / 60_000)), clock(estimate.at).replaceAll(' ', '\u00a0'), estimate.minutes)}</p>}
           {estimatedNote && <p className="bus-check-note">{estimatedNote}</p>}
         </div>
       </div>
@@ -203,6 +207,7 @@ function Speeds({ v, s, empty, nowLabel, avgLabel, stale }: { v: RoadSpeeds; s: 
   return <div className="bus-check-speed" data-stale={stale || undefined}>
     <div><p className="bus-check-num">{num(v.nowMph)}</p><p className="bus-check-lbl">{nowLabel}</p></div>
     <div><p className="bus-check-num">{num(v.averageMph)}</p><p className="bus-check-lbl">{avgLabel}</p></div>
+    <div><p className="bus-check-num">{num(v.topMph)}</p><p className="bus-check-lbl">{(stale ? s.lastTop : s.speedTop)(v.topMinutes)}</p></div>
   </div>;
 }
 

@@ -57,6 +57,117 @@ async function setup(page: Page, lang: 'en' | 'es', opts: { noGeometry?: boolean
   return state;
 }
 
+async function advanceGps(page: Page, state: Awaited<ReturnType<typeof setup>>, fraction: number) {
+  state.now += 60_000; state.observedAt += 60_000; Object.assign(state, at(fraction));
+  const poll = page.waitForResponse(r => r.url().includes('/v1/departures?'));
+  await page.clock.fastForward(60_000);
+  await poll;
+}
+
+for (const lang of ['en', 'es'] as const) test(`bus check shows Dale's labeled estimate and top speed after moving fixes (${lang})`, async ({ page }) => {
+  const en = lang === 'en';
+  await page.setViewportSize({ width: 390, height: 900 });
+  const state = await setup(page, lang), check = page.locator('.bus-check'), hero = check.locator('.bus-check-hero');
+  const prediction = en ? /Time from NJ Transit's prediction/ : /Hora del pronóstico de NJ Transit/;
+  const estimate = hero.getByText(en ? /^Dale's estimate:/ : /^Estimación de Dale:/);
+  const tiles = check.locator('.bus-check-speed > div'), top = tiles.last();
+  await expect(hero.getByText(prediction)).toBeVisible();
+  await expect(hero.locator('.bus-check-miles')).toBeVisible();
+  await expect(tiles).toHaveCount(3);
+  await expect(top).toHaveText(en ? 'Measuring…Top speed' : 'Midiendo…Velocidad máxima');
+  // "Measuring…" stays one whole word in the narrowest tile.
+  // Wider letters stand in for a phone whose font is wider than this computer's (it broke on GitHub's Linux font).
+  for (const spacing of ['0px', '1.5px']) for (const width of [320, 360, 382, 383, 384, 390, 412]) {
+    await page.setViewportSize({ width, height: 900 });
+    await tiles.locator('.bus-check-measuring').evaluateAll((els, value) => els.forEach(el => { (el as HTMLElement).style.letterSpacing = value; }), spacing);
+    expect(await tiles.locator('.bus-check-measuring').evaluateAll(els => els.map(el => el.getClientRects().length)), `${width}px, ${spacing}`).toEqual([1, 1, 1]);
+    expect(await tiles.evaluateAll(els => els.every(el => el.scrollWidth <= el.clientWidth)), `${width}px, ${spacing}: fits its tile`).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${width}px, ${spacing}: fits the screen`).toBe(true);
+  }
+  await expect(estimate).toHaveCount(0);
+  for (const fraction of [0.48, 0.56, 0.64, 0.72]) await advanceGps(page, state, fraction);
+  await expect(top).toContainText(en ? 'Top speed, last 4 min' : 'Máxima, últimos 4 min');
+  await expect(estimate).toHaveCount(0);
+  await advanceGps(page, state, 0.8);
+  // Traveling 0.4 of the segment in 5 minutes leaves 0.2, or 2:30 at that pace.
+  // The last fix is 7:24:48 AM, so Dale should display an arrival of 7:27 AM.
+  await expect(estimate).toHaveText(en ? "Dale's estimate: about 2 min (7:27 AM), from its speed over the last 5 min"
+    : 'Estimación de Dale: unos 2 min (7:27 a. m.), según su velocidad en los últimos 5 min');
+  await expect(hero.locator('.bus-check-note')).toHaveText([prediction, en ? /^Dale's estimate:/ : /^Estimación de Dale:/]);
+  await expect(hero.locator('.bus-check-big')).toHaveText(en ? '4 min away' : 'A 4 min');
+  await expect(hero.getByRole('status')).not.toContainText(en ? "Dale's estimate" : 'Estimación de Dale');
+  await expect(tiles).toHaveCount(3);
+  await expect(top).toContainText(en ? 'Top speed, last 5 min' : 'Máxima, últimos 5 min');
+  await expect(top.locator('.bus-check-num')).toHaveText(/^\d+ mph/);
+  const rows = await tiles.evaluateAll(els => els.map(el => el.getBoundingClientRect().top));
+  expect(new Set(rows).size).toBe(1);
+  expect((await new AxeBuilder({ page }).include('.bus-check').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations).toEqual([]);
+  // A phone set to dark mode keeps the light look, so every color must stay readable on it.
+  await page.emulateMedia({ colorScheme: 'dark' });
+  expect((await new AxeBuilder({ page }).include('.bus-check').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations).toEqual([]);
+  await page.emulateMedia({ colorScheme: 'light' });
+  await check.screenshot({ path: `test-results/bus-check-estimate-${lang}.png` });
+  if (en) {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await check.screenshot({ path: 'test-results/bus-check-estimate-desktop.png' });
+  }
+  await page.setViewportSize({ width: 320, height: 900 });
+  await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await check.screenshot({ path: `test-results/bus-check-estimate-large-${lang}.png` });
+
+  state.now += 4 * 60_000;
+  await page.clock.fastForward(4 * 60_000);
+  await expect(hero).toHaveAttribute('data-alive', 'false');
+  await expect(estimate).toHaveCount(0);
+  await expect(check.locator('.bus-check-speed')).toHaveAttribute('data-stale', 'true');
+  await expect(tiles).toHaveCount(3);
+  await expect(top).toContainText(en ? 'Top speed before GPS stopped, 5 min' : 'Máxima antes de perder el GPS, 5 min');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await check.screenshot({ path: `test-results/bus-check-estimate-quiet-large-${lang}.png` });
+});
+
+test("CodeRabbit #558: Dale's estimate goes away once GPS puts the bus past the stop, and the speeds stay", async ({ page }) => {
+  const state = await setup(page, 'en'), check = page.locator('.bus-check');
+  const estimate = check.getByText(/^Dale's estimate:/), tiles = check.locator('.bus-check-speed > div');
+  await expect(check.locator('.bus-check-miles')).toBeVisible();
+  for (const fraction of [0.48, 0.56, 0.64, 0.72, 0.8]) await advanceGps(page, state, fraction);
+  await expect(estimate).toBeVisible();
+  await advanceGps(page, state, 1.1);
+  await expect(estimate).toHaveCount(0);
+  await expect(check.locator('.bus-check-hero')).toHaveAttribute('data-alive', 'true');
+  await expect(tiles.last()).toContainText(/^\d+ mph/);
+});
+
+test("Dale's estimate goes away once NJ Transit says the bus passed the stop, even with fresh GPS short of it", async ({ page }) => {
+  const state = await setup(page, 'en'), check = page.locator('.bus-check');
+  const estimate = check.getByText(/^Dale's estimate:/);
+  await expect(check.locator('.bus-check-miles')).toBeVisible();
+  for (const fraction of [0.48, 0.56, 0.64, 0.72, 0.8]) await advanceGps(page, state, fraction);
+  await expect(estimate).toBeVisible();
+  state.departIn = -60_000;
+  await advanceGps(page, state, 0.84);
+  await expect(check.locator('.bus-check-hero')).toHaveAttribute('data-alive', 'false');
+  await expect(estimate).toHaveCount(0);
+});
+
+test("Dale's estimate and top speed reset when the reporting vehicle changes", async ({ page }) => {
+  const state = await setup(page, 'en'), check = page.locator('.bus-check');
+  const estimate = check.getByText(/^Dale's estimate:/), tiles = check.locator('.bus-check-speed > div');
+  await expect(check.locator('.bus-check-miles')).toBeVisible();
+  for (const fraction of [0.48, 0.56, 0.64, 0.72, 0.8]) await advanceGps(page, state, fraction);
+  await expect(estimate).toBeVisible();
+  await expect(tiles.last()).toContainText(/^\d+ mph/);
+  state.vehicleId = 'bus-B';
+  await advanceGps(page, state, 0.82);
+  await expect(check.locator('.bus-check-hero')).toHaveAttribute('data-alive', 'true');
+  await expect(estimate).toHaveCount(0);
+  await expect(tiles.last()).toHaveText('Measuring…Top speed');
+  await advanceGps(page, state, 0.87);
+  await expect(tiles.first()).toContainText(/^\d+ mph/);
+  await expect(tiles.last()).toHaveText('Measuring…Top speed'); // one pair for the second vehicle
+});
+
 for (const lang of ['en', 'es'] as const) test(`bus check shows a live bus, its road distance and speed, then goes gray when GPS stops (${lang})`, async ({ page }) => {
   const en = lang === 'en';
   await page.setViewportSize({ width: 390, height: 900 });
@@ -67,7 +178,7 @@ for (const lang of ['en', 'es'] as const) test(`bus check shows a live bus, its 
   // Neon Dec02 a: the countdown names its source and age.
   await expect(hero).toContainText(en ? /Time from NJ Transit's prediction · \d+ seconds ago/ : /Hora del pronóstico de NJ Transit · hace \d+ segundos/);
   await expect(hero.locator('.bus-check-miles')).toHaveText(en ? /^\d+\.\d mi by road$/ : /^\d+\.\d mi por carretera$/);
-  await expect(hero.locator('.bus-check-gps')).toHaveText(en ? 'GPS live · 12 seconds ago' : 'GPS en vivo · hace 12 segundos');
+  await expect(hero.locator('.bus-check-gps')).toHaveText(en ? /^GPS live · 1[2-9] seconds ago$/ : /^GPS en vivo · hace 1[2-9] segundos$/); // a slow computer lets a second or two pass
   // One fix is not a speed: never guess.
   await expect(check.locator('.bus-check-speed .bus-check-num').first()).toHaveText(en ? 'Measuring…' : 'Midiendo…');
 
@@ -134,9 +245,14 @@ test('a bus NJ Transit says already passed the stop never shows as alive, even w
   await page.setViewportSize({ width: 390, height: 900 });
   const state = await setup(page, 'en'), check = page.locator('.bus-check'), hero = check.locator('.bus-check-hero');
   await expect(hero).toHaveAttribute('data-alive', 'true');
-  state.departIn = -60_000; state.now += 30_000; state.observedAt += 30_000;
-  await page.clock.fastForward(30_000);
+  await expect(hero.locator('.bus-check-miles')).toBeVisible();
+  for (const fraction of [0.48, 0.56, 0.64, 0.72, 0.8]) await advanceGps(page, state, fraction);
+  const estimate = hero.getByText(/^Dale's estimate:/);
+  await expect(estimate).toBeVisible();
+  state.departIn = -60_000;
+  await advanceGps(page, state, 0.88);
   await expect(hero.locator('.bus-check-sub')).toHaveText(/already passed your stop/);
+  await expect(estimate).toHaveCount(0);
   await expect(hero).toHaveAttribute('data-alive', 'false');
   await expect(check.locator('.bus-check-speed')).toHaveCount(0);
   await expect(hero.locator('.bus-check-gps')).toHaveCount(0);
