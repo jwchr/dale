@@ -195,3 +195,58 @@ export function stuckJobProblems(health: JobHealth, now: number): string[] {
   if (newest && now - Date.parse(`${newest}T00:00:00Z`) > 6 * 24 * HOUR) problems.push(`The newest finished Stats day is ${newest}.`);
   return problems;
 }
+
+/** What /v1/collection says about space and dropped work. Only the fields read here. */
+export interface LimitHealth {
+  collection?: { reason?: string; bytes?: number; byteLimit?: number; databaseBytes?: number; databaseByteLimit?: number;
+    reservedWrites?: number; dailyWriteReservationLimit?: number;
+    rawArchive?: { reason?: string; missing?: number; stuck?: number };
+    archive?: { reason?: string; reservedBytes?: number; rawByteLimit?: number; classAReserved32Days?: number; rawClassALimit32Days?: number;
+      classBReserved32Days?: number; rawClassBLimit32Days?: number } };
+  arrivalConfidence?: { reason?: string; bytes?: number; byteLimit?: number; refusedRowLimit?: number };
+  transitTrouble?: { reason?: string; coverage?: { polls?: number; predictionOmissions?: number } | null };
+}
+/** Raw answers lost before the backups went live on Dec 12, 2026. They cannot come back; any more is news. */
+export const LOST_BEFORE_BACKUPS = 110;
+const LIMIT_WARNING = 0.8;
+/** What each saving job says when a limit stopped it (`reason` in worker/history-journal.ts, raw-archive.ts, history-archive.ts,
+ *  arrival-confidence.ts and transit-trouble.ts). Any other reason named after a limit is reported as it stands. */
+const STOPPED: Record<string, string> = { 'payload-limit': 'the newest answer was too large', 'storage-limit': 'its space is full', 'context-limit': 'the schedule file is too large',
+  'quota-paused': 'the day\'s database writes ran out', 'sql-budget': 'the day\'s database writes ran out', 'sql-write-budget': 'the day\'s database writes ran out', 'write-budget': 'the day\'s database writes ran out',
+  'step-limit': 'its work allowance for the day ran out', 'r2-budget': 'its archive reads or writes ran out', 'free-operation-budget': 'its archive reads or writes ran out', 'free-storage-budget': 'the archive is full' };
+/** Space or a daily allowance that is nearly used up, and work already dropped because of one. Every line here is something
+ *  Jeff must hear about the same day, with the fix, instead of a note in a code comment. */
+export function limitProblems({ collection: c, arrivalConfidence: a, transitTrouble: t }: LimitHealth): string[] {
+  const problems: string[] = [], archive = c?.archive;
+  const room: [string, number | undefined, number | undefined][] = [
+    ['Bus answers waiting to be archived', c?.bytes, c?.byteLimit],
+    ['The server database', c?.databaseBytes, c?.databaseByteLimit],
+    // Optional saving is turned away from about 90%, to keep room for the rest of the day, so zero left would be too late.
+    ['Database writes today', c?.reservedWrites, c?.dailyWriteReservationLimit],
+    ['The private archive', archive?.reservedBytes, archive?.rawByteLimit],
+    ['Archive writes over 32 days', archive?.classAReserved32Days, archive?.rawClassALimit32Days],
+    ['Archive reads over 32 days', archive?.classBReserved32Days, archive?.rawClassBLimit32Days],
+    ['Arrival history', a?.bytes, a?.byteLimit],
+  ];
+  for (const [name, used, limit] of room) {
+    // A renamed field must not turn this check off without a word.
+    if (used === undefined || !limit) problems.push(`${name}: the server did not say how much is used.`);
+    else if (used >= limit * LIMIT_WARNING) problems.push(`${name}: ${Math.floor(used / limit * 100)}% of the limit is used.`);
+  }
+  const jobs: [string, string | undefined][] = [['Saving bus answers', c?.reason], ['The raw archive', c?.rawArchive?.reason],
+    ['The archive of tidy copies', archive?.reason], ['Arrival history', a?.reason], ['Stats', t?.reason]];
+  for (const [name, reason] of jobs) {
+    if (!reason) problems.push(`${name}: the server did not say how it is doing.`);
+    else if (/limit|budget|quota/.test(reason)) problems.push(`${name} stopped at a limit: ${STOPPED[reason] ?? reason}.`);
+  }
+  const lost = c?.rawArchive?.missing;
+  if (lost === undefined) problems.push('The server did not say how many raw answers were lost.');
+  else if (lost > LOST_BEFORE_BACKUPS) problems.push(`${lost - LOST_BEFORE_BACKUPS} raw answers were lost for good since the backups went live.`);
+  if (c?.rawArchive?.stuck) problems.push(`${c.rawArchive.stuck} raw answers are stuck and not archived.`);
+  if (a?.refusedRowLimit) problems.push(`${a.refusedRowLimit} arrival history updates were refused for space.`);
+  // Counted when Stats reads a finished day, because a save without its predictions still reports itself as a good save.
+  const day = t?.coverage;
+  if (day?.predictionOmissions === undefined) problems.push('The server did not say how many tidy copies are missing NJ Transit\'s predictions.');
+  else if (day.predictionOmissions) problems.push(`NJ Transit's predictions did not fit in ${day.predictionOmissions} of ${day.polls} tidy copies on the last day Stats finished. The original answers have them.`);
+  return problems;
+}
