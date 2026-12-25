@@ -7,7 +7,7 @@ import { parseDataset } from '../../src/domain/dataset';
 import { LIVE_MAX_AGE_MS, LIVE_SOURCE } from '../../src/domain/liveBus';
 import { addDays } from '../../src/domain/time';
 import { BOARD_TARGET_MS, BUSDV_REQUEST_LIMIT, busDvBoardSightings, newBusDvState, VEHICLE_MODES, type BusDvState } from '../../worker/busdv-archive';
-import { BOARD_KEEP_MS, GhostBoardStore } from '../../worker/ghost-board-store';
+import { BOARD_KEEP_MS, GhostBoardStore, type BoardIndexHealth } from '../../worker/ghost-board-store';
 import { appendGhostRuns, GHOST_MISS_RULE, ghostBucket, ghostBusId, ghostFixRecorder, ghostSchedule, makeGhostRollup, matchGhostBoards,
   oftenMissing, oftenMissingRuns, ghostRunsComplete, restartGhostRuns, settleGhostPending, type GhostBucket, type GhostRollup, type GhostRuns, type GhostRunsCheckpoint, type GhostTrips } from '../../worker/ghost-rollup';
 import { A_LIMIT, CORRIDOR_RESERVE, HistoryArchive, type HistoryBucket } from '../../worker/history-archive';
@@ -781,21 +781,7 @@ describe('CodeRabbit fixes on #428', () => {
     // A replay later than the keep has lost some rows, so it is never complete (CodeRabbit, #428).
     const from = Math.min(...Object.values(trips).map(trip => trip.scheduledAt)) - 60 * MINUTE, nineDays = 9 * 86_400_000;
     expect(board.coverage(trips, from + nineDays)).toBe('complete');
-    // A Worker from before Dec 25, 2026 pruned after 9 days, so past that only an older row proves nothing is gone.
     expect(board.coverage(trips, from + nineDays + 1)).toBe('partial');
-    const later = (hours: number, ms = 0) => from + hours * 60 * MINUTE + ms;
-    board.save([later(0, 1), later(16, -1), later(16)].map(scheduledAt => ({ ...aBoard, scheduledAt })), AT);
-    expect(board.coverage(trips, from + nineDays + 1)).toBe('partial');
-    board.save([{ ...aBoard, scheduledAt: from }], AT);
-    expect(board.coverage(trips, from + nineDays + 1)).toBe('complete');
-    // Rows of one receipt saved late, after the rest of its day was pruned, prove nothing either (CodeRabbit, #555).
-    for (const rows of [[from], [from, later(16, -1)], [from, later(16)]]) {
-      const late = new GhostBoardStore(sqlite().storage, () => true, { ...state, failures: [] });
-      late.save(rows.map(scheduledAt => ({ ...aBoard, scheduledAt })), AT);
-      expect(late.coverage(trips, from + nineDays + 1)).toBe('partial');
-    }
-    expect(board.coverage(trips, from + BOARD_KEEP_MS)).toBe('complete');
-    expect(board.coverage(trips, from + BOARD_KEEP_MS + 1)).toBe('partial');
     board.failed(AT - 2 * 60 * MINUTE);
     expect(board.coverage(trips, AT)).toBe('complete');
     board.failed(AT + 5 * MINUTE);
@@ -809,6 +795,35 @@ describe('CodeRabbit fixes on #428', () => {
     expect(state.failures[0]![0]).toBe(AT - 2 * 60 * MINUTE);
     board.failed(AT + BOARD_KEEP_MS + 2 * 60 * MINUTE);
     expect(state.failures[0]![1]).toBeGreaterThanOrEqual(AT + 2 * 60 * MINUTE);
+  });
+
+  it('trusts old board days only while no older Worker could have pruned them', () => {
+    const { storage } = sqlite(), day = 24 * 60 * MINUTE, state: BoardIndexHealth = { since: 0, samplingSince: 0, failures: [] };
+    const board = new GhostBoardStore(storage, () => true, state);
+    // The first check-in vouches for the 9 days every Worker keeps, then holds that line as time passes.
+    board.prune(AT);
+    let now = AT;
+    const run = (until: number) => { while (now < until) board.prune(now += 5 * MINUTE); };
+    run(AT + 2 * day);
+    expect(board.keeps(AT - 9 * day, now)).toBe(true);
+    expect(board.keeps(AT - 9 * day - 1, now)).toBe(false);
+    // A restart keeps the line. A longer silence may have been an older Worker, so only the newest 9 days count again,
+    // whatever rows a late receipt adds back (CodeRabbit, #555).
+    const saved = () => new GhostBoardStore(storage, () => true, JSON.parse(JSON.stringify(state)));
+    expect(saved().keeps(AT - 9 * day, now + 5 * MINUTE)).toBe(true);
+    const back = now + 5 * MINUTE + 1, late = saved();
+    for (let hour = -1; hour < 25; hour++) late.save([{ ...aBoard, scheduledAt: AT - 9 * day + hour * 60 * MINUTE }], back);
+    for (const at of [back, back + MINUTE]) {
+      expect(late.keeps(AT - 9 * day, at)).toBe(false);
+      expect(late.keeps(back - 9 * day - 1, at)).toBe(false);
+      expect(late.keeps(back - 9 * day + MINUTE, at)).toBe(true);
+      late.prune(at);
+    }
+    expect(late.keeps(back - 9 * day, back + MINUTE)).toBe(true);
+    // This Worker's own 30 days still end it.
+    run(AT + 21 * day);
+    expect(board.keeps(AT - 9 * day, now)).toBe(true);
+    expect(board.keeps(AT - 9 * day, now + 1)).toBe(false);
   });
 
   it('CR15 LGW merges both nested failures and reports the end of the outage', () => {

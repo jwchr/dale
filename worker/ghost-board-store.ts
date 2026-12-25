@@ -4,8 +4,10 @@ import { DATABASE_HEADROOM_BYTES } from './arrival-confidence';
 
 /** Long enough to recount a skipped day after Stats fell behind. Rows were pruned after 9 days until Dec 25, 2026. */
 export const BOARD_KEEP_MS = 30 * 86_400_000;
-const BOARD_ALWAYS_KEPT_MS = 9 * 86_400_000;
-const DAY_THIRD_MS = 8 * 3_600_000;
+const OLD_KEEP_MS = 9 * 86_400_000;
+/** This Worker checks in every minute. A longer silence may have been an older Worker, which pruned after 9 days;
+ *  switching Workers twice takes longer than this. */
+const KEPT_GAP_MS = 5 * 60_000;
 export const BOARD_SIGHTINGS_PER_BUNDLE = 512;
 const PRUNE_PAGE = 256;
 const QUERY_CAP = 20_000;
@@ -27,6 +29,8 @@ export interface BoardIndexHealth {
   samplingSince?: number;
   /** Latest receipt, or when the watch started if the terminal has yet to answer. */
   sampledAt?: Record<string, number>;
+  /** Every board row scheduled from `from` on was still here at `at`, the last check-in. */
+  kept?: { from: number; at: number };
 }
 
 /** Private derived evidence. The primary key serves the replay's scheduled-time range query. */
@@ -94,16 +98,13 @@ export class GhostBoardStore {
     return this.health.failures.some(([start, end]) => start <= to && end >= from) ? 'partial' : 'complete';
   }
 
-  /** Board rows for the 24 hours after `from` are still here. An older Worker pruned them after 9 days, so past that an
-   *  older row and rows in every third of the day must prove it: one receipt recovered late can add rows from a pruned
-   *  day, but only an hour or two of them (CodeRabbit, #555). */
-  keeps(from: number, now: number) {
-    if (from >= now - BOARD_ALWAYS_KEPT_MS) return true;
-    if (from < now - BOARD_KEEP_MS || !this.exists()) return false;
-    const oldest = this.storage.sql.exec('SELECT MIN(scheduled_at) AS at FROM dale_ghost_board').toArray()[0]?.at;
-    if (typeof oldest !== 'number' || oldest > from) return false;
-    return [0, 1, 2].every(third => this.storage.sql.exec('SELECT 1 FROM dale_ghost_board WHERE scheduled_at>=? AND scheduled_at<? LIMIT 1',
-      from + third * DAY_THIRD_MS, from + (third + 1) * DAY_THIRD_MS).toArray().length);
+  /** No Worker has pruned board rows scheduled from `from` on. The rows themselves cannot prove it: a receipt recovered
+   *  late can add some back (CodeRabbit, #555). */
+  keeps(from: number, now: number) { return from >= Math.max(this.keptFrom(now), now - BOARD_KEEP_MS); }
+
+  private keptFrom(now: number) {
+    const kept = this.health.kept;
+    return kept && now - kept.at <= KEPT_GAP_MS ? kept.from : now - OLD_KEEP_MS;
   }
 
   private exists() {
@@ -149,6 +150,7 @@ export class GhostBoardStore {
   }
 
   prune(now: number) {
+    this.health.kept = { from: this.keptFrom(now), at: now };
     if (now < this.nextPrune || !this.exists()) return;
     this.nextPrune = now + MINUTE;
     const cutoff = now - BOARD_KEEP_MS;
