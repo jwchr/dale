@@ -454,7 +454,7 @@ describe('Transit Trouble replay and endpoint with real SQLite', () => {
     expect(h.startJob().health(at + 86_400_000)).toMatchObject({ scratch: { peakBytes: most, byteLimit: TROUBLE_LIMITS.scratch } });
     for (let i = 0; i < 3; i++) await h.job.step(at + 86_400_000 + i * 60_000, 5000);
     const peak = control().scratchPeak;
-    expect(peak).toMatchObject({ date: '20261202', before: most });
+    expect(peak).toMatchObject({ day: '2026-12-03', before: most });
     expect(peak.bytes).toBeLessThan(most);
     expect(h.job.health(at + 86_400_000 + 180_000)).toMatchObject({ scratch: { peakBytes: most, byteLimit: TROUBLE_LIMITS.scratch } });
   });

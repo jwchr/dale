@@ -15,8 +15,8 @@ export const ownerRoutesError = (error: string, status: number) => Response.json
 
 type OwnerRoutesQuery = { route: TroubleRoute; days: number };
 export type GhostSkippedDay = { date: string; reason: 'prior-rollup-pending' | 'storage-limit' | 'schedule-context-unavailable' | 'archive-timeout' | 'rollup-invalid';
-  /** The day got its second try from the saved originals, and that try wrote its count too late for the run history. */
-  retried?: true; filled?: true };
+  /** When the day got its second try from the saved originals, and that the try wrote its count too late for the run history. */
+  retriedAt?: number; filled?: true };
 export function ownerRoutesQuery(url: URL): OwnerRoutesQuery | undefined {
   const p = url.searchParams, route = p.get('route'), days = p.get('days') ?? '7';
   if (url.href.length > 512 || p.getAll('route').length !== 1 || p.getAll('days').length > 1

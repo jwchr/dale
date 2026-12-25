@@ -1539,8 +1539,8 @@ describe('Ghost rollup round seven', () => {
       await run(h, nextMorning + (20 + step) * MINUTE, 1);
       expect(h.control().ghostPending).toBeUndefined();
     }
-    expect(h.control().ghostSkippedDays).toEqual([{ date: rollupDate, reason: 'storage-limit', retried: true }]);
-    expect(h.start().health(nextMorning)).toMatchObject({ ghostDaysSkipped: [{ date: rollupDate, reason: 'storage-limit', retried: true }] });
+    expect(h.control().ghostSkippedDays).toEqual([{ date: rollupDate, reason: 'storage-limit', retriedAt: expect.any(Number) }]);
+    expect(h.start().health(nextMorning)).toMatchObject({ ghostDaysSkipped: [{ date: rollupDate, reason: 'storage-limit', retriedAt: expect.any(Number) }] });
     expect(h.available.has(rollupKey(rollupDate))).toBe(false);
   });
 
@@ -2878,11 +2878,28 @@ describe('Ghost rollup round fourteen', () => {
     expect(readGhostRuns(h.storage)?.through).toBe(order === 'before' ? '2026-12-03' : '2026-12-04');
   });
 
+  it('counts the space a second try needs toward the peak the check warns about', async () => {
+    const h = await skippedDays(), at = east('09:00:00', '2026-12-04');
+    h.mend();
+    const state = h.control();
+    delete state.scratchPeak;
+    h.db.prepare('UPDATE dale_trouble_control SET body=? WHERE method=?').run(JSON.stringify(state), METHOD_VERSION);
+    let most = 0, private_ = 0;
+    for (let i = 0; i < 30; i++) {
+      await run(h, at + i * MINUTE, 1);
+      const held = h.db.prepare('SELECT kind, SUM(LENGTH(CAST(body AS BLOB))) AS n FROM dale_trouble_scratch GROUP BY kind').all() as { kind: string; n: number }[];
+      const total = held.reduce((sum, { n }) => sum + n, 0);
+      if (total > most) { most = total; private_ = held.find(({ kind }) => kind === 'ghost-pending')?.n ?? 0; }
+    }
+    expect(private_).toBeGreaterThan(0);
+    expect(h.start().health(at + 30 * MINUTE)).toMatchObject({ scratch: { peakBytes: most } });
+  });
+
   it('gives a skipped day one more try only, and only while its board rows are kept', async () => {
     const h = await skippedDays(), at = east('09:00:00', '2026-12-04');
     h.mend();
     const state = h.control();
-    state.ghostSkippedDays[0].retried = true;
+    state.ghostSkippedDays[0].retriedAt = at - MINUTE;
     h.db.prepare('UPDATE dale_trouble_control SET body=? WHERE method=?').run(JSON.stringify(state), METHOD_VERSION);
     vi.spyOn(h.board, 'keeps').mockImplementation(from => from < east('00:00:00', '2026-12-03') - 2 * 60 * MINUTE);
     await run(h, at, 30);

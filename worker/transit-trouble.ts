@@ -90,8 +90,8 @@ interface Control {
   carryLimitedDate?: string;
   nextDate: string; lastRepairOn?: string; job?: Job; ghostPending?: GhostPending; ghostSkippedDays?: (string | GhostSkippedDay)[];
   reason: Reason; lastAttemptAt?: number; lastSuccessAt?: number; latest?: DayReport['coverage']; replay?: ReplayStats;
-  /** The most scratch the day in work has needed, and the day worked on before it. */
-  scratchPeak?: { date: string; bytes: number; before: number };
+  /** The most scratch held on a UTC day, public and private work together, and on the working day before it. */
+  scratchPeak?: { day: string; bytes: number; before: number };
 }
 /** How a public replay step ended: its whole page was read, it stopped early (and why), or it failed and backs off. */
 const STEP_ENDS = ['page-done', 'deadline', 'io-timeout', 'raw-cap', 'context-load', 'archive-retry', 'context-limit'] as const;
@@ -161,7 +161,7 @@ const GHOST_SKIPS_KEPT = 40;
 function noteGhostSkip(state: Control, date: string, reason: GhostSkippedDay['reason']) {
   const days = state.ghostSkippedDays ?? [], old = days.find(day => typeof day !== 'string' && day.date === date);
   state.ghostSkippedDays = [...days.filter(day => (typeof day === 'string' ? day : day.date) !== date).slice(1 - GHOST_SKIPS_KEPT),
-    { date, reason, ...(typeof old === 'object' && old.retried ? { retried: true as const } : {}) }];
+    { date, reason, ...(typeof old === 'object' && old.retriedAt ? { retriedAt: old.retriedAt } : {}) }];
 }
 const nextUtc = (now: number) => Date.parse(nextUtcDay(utcDate(now)) + 'T00:00:00Z');
 const emptyHealth = (reason: Reason) => ({ operation: 'transit-trouble', methodVersion: METHOD_VERSION, reason });
@@ -238,6 +238,8 @@ export class TransitTrouble {
   private stepFailures = 0;
   // Health sees only committed control state, and a write invalidates it even if its transaction rolls back.
   private healthControl?: { state: Control | undefined };
+  /** Scratch was written since the last save, which then measures it once for the peak. */
+  private scratchChanged = false;
 
   constructor(private readonly storage: HistoryStorage, private readonly journal: HistoryJournal, reader: ArchiveReader, private readonly ghost?: GhostJobInputs) {
     this.archive = new TroubleArchive(reader);
@@ -262,6 +264,12 @@ export class TransitTrouble {
 
   private save(state: Control) {
     this.healthControl = undefined;
+    if (this.scratchChanged) {
+      this.scratchChanged = false;
+      const used = Number(this.storage.sql.exec('SELECT COALESCE(SUM(LENGTH(CAST(body AS BLOB))),0) AS n FROM dale_trouble_scratch WHERE method=?',
+        METHOD_VERSION).toArray()[0]?.n ?? 0), peak = state.scratchPeak;
+      state.scratchPeak = peak?.day === state.day ? { ...peak, bytes: Math.max(peak.bytes, used) } : { day: state.day, bytes: used, before: count(peak?.bytes) };
+    }
     this.storage.sql.exec('INSERT INTO dale_trouble_control(method,body) VALUES(?,?) ON CONFLICT(method) DO UPDATE SET body=excluded.body',
       METHOD_VERSION, JSON.stringify(state));
   }
@@ -332,6 +340,7 @@ export class TransitTrouble {
   private scratch<T>(kind: 'carry' | 'work' | 'ghost-pending'): T | undefined { return readScratch<T>(this.storage, kind); }
 
   private writeScratch(kind: 'carry' | 'work' | 'ghost-pending' | 'ghost-runs', value: string, previous: number) {
+    this.scratchChanged = true;
     let rows = 0;
     for (let from = 0; from < value.length; rows++) {
       let to = from + PART;
@@ -596,10 +605,9 @@ export class TransitTrouble {
     const savedWork = !legacyPending ? this.scratch<TroubleWork>('work') : undefined;
     const work = savedWork?.gps !== undefined ? savedWork
       : newWork(seeded ? this.scratch<TroubleWork['stops']>('carry') : undefined, seeded);
-    const scratchUse = (size: number) => size + state.carryBytes + (state.ghostRunBytes ?? 0) + this.ghostPendingBytes(state);
     const fits = (body: string) => {
       const size = bytes(body);
-      return scratchUse(size) <= TROUBLE_LIMITS.scratch
+      return size + state.carryBytes + (state.ghostRunBytes ?? 0) + this.ghostPendingBytes(state) <= TROUBLE_LIMITS.scratch
         && this.storage.sql.databaseSize + size < TROUBLE_LIMITS.database;
     };
     const dropGhost = () => {
@@ -734,9 +742,6 @@ export class TransitTrouble {
       body = JSON.stringify(work);
     }
     if (!fits(body)) { this.pause('storage-limit', now); return; }
-    const peak = state.scratchPeak, sameJob = peak?.date === next.date;
-    const scratchPeak = { date: next.date, bytes: Math.max(scratchUse(bytes(body)), sameJob ? count(peak?.bytes) : 0),
-      before: count(sameJob ? peak?.before : peak?.bytes) };
     // Keep the old job/cursor in the reservation row until the private scratch and new cursor commit together.
     const writeRows = legacyPending ? state.workRows + Math.ceil(body.length / PART) : Math.max(state.workRows, Math.ceil(body.length / PART));
     if (!this.reserve(state, now, 3 + writeRows)) return;
@@ -744,7 +749,6 @@ export class TransitTrouble {
       if (legacyPending) this.separateGhostWork(state, legacyPending);
       state.workRows = this.writeScratch('work', body, state.workRows);
       state.job = next;
-      state.scratchPeak = scratchPeak;
       // Counted only with the cursor it describes, so a rolled-back page is not counted as done (Codex on #531).
       tally(stepEnd);
       this.save(state);
@@ -803,12 +807,12 @@ export class TransitTrouble {
     if (state.day === utcDate(now) && ([[state.ghostSteps, limits.ghostSteps], [state.writes, limits.writes], [state.a, limits.a], [state.b, limits.b]] as const)
       .some(([used, limit]) => (used ?? 0) * 2 > limit)) return;
     const compact = (day: GhostSkippedDay) => day.date.replaceAll('-', '');
-    const day = state.ghostSkippedDays?.find((day): day is GhostSkippedDay => typeof day !== 'string' && !day.retried
+    const day = state.ghostSkippedDays?.find((day): day is GhostSkippedDay => typeof day !== 'string' && !day.retriedAt
       && (day.reason === 'prior-rollup-pending' || day.reason === 'storage-limit')
       // Without its terminal-board rows a day would count buses as missing that the board had linked to a GPS.
       && this.ghost!.board.keeps(dayWindow(compact(day)).start - BOARD_LOOKBACK_MS, now));
     if (!day || !this.reserve(state, now, 2)) return;
-    day.retried = true;
+    day.retriedAt = now;
     state.ghostPending = { date: compact(day), backlog: false, rows: 0, unarchived: false, probePreroll: replayPreroll(true) };
     this.save(state);
   }
@@ -1168,7 +1172,7 @@ export class TransitTrouble {
         scratch: { peakBytes: Math.max(count(state?.scratchPeak?.bytes), count(state?.scratchPeak?.before)), byteLimit: TROUBLE_LIMITS.scratch },
         // Days whose ghost-bus count was given up, so the real-data check can tell Jeff when it was for lack of space or time.
         ghostDaysSkipped: (state?.ghostSkippedDays ?? []).flatMap(day => typeof day === 'string' || day.filled ? []
-          : [{ date: day.date, reason: day.reason, ...(day.retried ? { retried: true } : {}) }]),
+          : [{ date: day.date, reason: day.reason, ...(day.retriedAt ? { retriedAt: day.retriedAt } : {}) }]),
         // The day whose count is still unfinished: every later day waits behind it, or is skipped.
         ghostPendingDate: state?.ghostPending && validServiceDate(state.ghostPending.date) ? isoDate(state.ghostPending.date) : null,
         replay: replayHealth(sameDay ? state?.replay : undefined) };

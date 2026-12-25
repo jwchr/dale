@@ -205,7 +205,7 @@ export interface LimitHealth {
       classBReserved32Days?: number; rawClassBLimit32Days?: number } };
   arrivalConfidence?: { reason?: string; bytes?: number; byteLimit?: number; refusedRowLimit?: number };
   transitTrouble?: { reason?: string; coverage?: { polls?: number; predictionOmissions?: number } | null;
-    scratch?: { peakBytes?: number; byteLimit?: number }; ghostPendingDate?: string | null; ghostDaysSkipped?: { date: string; reason: string; retried?: true }[] };
+    scratch?: { peakBytes?: number; byteLimit?: number }; ghostPendingDate?: string | null; ghostDaysSkipped?: { date: string; reason: string; retriedAt?: number }[] };
 }
 /** Raw answers lost before the backups went live on Dec 12, 2026. They cannot come back; any more is news. */
 export const LOST_BEFORE_BACKUPS = 110;
@@ -258,14 +258,17 @@ export function limitProblems({ collection: c, arrivalConfidence: a, transitTrou
   else if (day.predictionOmissions) problems.push(`NJ Transit's predictions did not fit in ${day.predictionOmissions} of ${day.polls} tidy copies on the last day Stats finished. The original answers have them.`);
   // A server from before these fields leaves them out. A week is long enough to hear about a day that cannot be counted again.
   const pending = t?.ghostPendingDate, age = (date: string) => now - Date.parse(`${date}T00:00:00Z`), skipped = t?.ghostDaysSkipped ?? [];
-  for (const { date, reason, retried } of skipped) {
+  for (const { date, reason, retriedAt } of skipped) {
     if (!GHOST_GIVEN_UP[reason] || age(date) >= 8 * 24 * HOUR || date === pending) continue;
-    problems.push(GHOST_TRIED_AGAIN.has(reason) && !retried
+    // Only a server that also names the unfinished day has the second try.
+    problems.push(pending !== undefined && GHOST_TRIED_AGAIN.has(reason) && !retriedAt
       ? `The ghost-bus count for ${date} is still missing: ${GHOST_GIVEN_UP[reason]}. Dale tries it again from the saved originals.`
       : `The ghost-bus count for ${date} was given up: ${GHOST_GIVEN_UP[reason]}.`);
   }
   // From Dec 8 to 20, 2026 one unfinished day stopped every later count, and nothing said so.
-  if (pending && age(pending) > 4 * 24 * HOUR && !skipped.some(({ date }) => date === pending))
+  // A second try is of an old day, so it counts from its own start; it needs hours, not a day.
+  const retriedAt = skipped.find(({ date }) => date === pending)?.retriedAt;
+  if (pending && (retriedAt ? now - retriedAt > 24 * HOUR : age(pending) > 4 * 24 * HOUR))
     problems.push(`The ghost-bus count for ${pending} is still unfinished, and later days wait behind it.`);
   return problems;
 }
