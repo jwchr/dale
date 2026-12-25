@@ -40,7 +40,8 @@ So this needs no guess about which trip a bus is on, and no extra NJ Transit req
 A BUSDV2 row becomes a bus position for a trip only when all of these hold:
 
 1. The main feed's own answer is good (`ok`), and under two minutes old it has neither a position for that trip instance
-   nor any report of that bus, on any trip. The main feed always wins; the two are never mixed for one trip or bus.
+   nor any report of that bus, on any trip. The main feed always wins. When a position is filled in, the main
+   feed's own older report of that trip or bus is left out, so the two are never mixed.
 2. The row's trip number is a trip in Dale's current schedule, and its `VehicleRoute` is that trip's route number, with
    or without the trailing letter. (BUSDV2 says 163 for a 163T trip: 456 of 3,748 corridor rows on Dec 25 differ only
    that way, and no row differs otherwise.)
@@ -51,16 +52,19 @@ A BUSDV2 row becomes a bus position for a trip only when all of these hold:
    trip or this bus on another trip. Repeated identical rows count once.
 5. **Age.** The time is when Dale first received these coordinates for this bus, never the poll time. A bus that has not
    moved therefore ages and goes stale after two minutes, as now. A new place counts only when the answer before it came
-   at most 90 seconds earlier; after a longer gap or a Worker restart, memory starts over. This is kept per bus, in the one
-   Durable Object that polls: any bus without an earlier place, whether new, back after a gap or first seen after a
-   restart, has no time until a later answer shows it somewhere else. A bus missing from one answer is forgotten.
+   at most 90 seconds earlier; after a longer gap, memory starts over. Any bus without an earlier place, whether new or back
+   after a gap, has no time until a later answer shows it somewhere else. A bus missing from one answer is forgotten.
+   The memory is the last answer only, for buses on Dale's trips, saved in the Durable Object's private `state-v1`:
+   Cloudflare drops the idle object about 10 seconds after each poll, so memory kept only in the object would be gone
+   before every answer. It rides on a write each poll already makes. Largest seen: 36 KB, 452 buses, Dec 23 rush hour;
+   both main feeds together may take 1.4 MB of the 2 MB one saved value can hold.
 
 The position keeps a source mark (`busdv2`). The bus page's source line says the position is from NJ Transit's second
 bus feed and that its age is when Dale received it. No new screen or setting.
 
 ## What does not change
 
-- Bus Lock: `src/domain/lock.ts` is not touched. Another bus on the trip still asks the rider.
+- Bus Lock: the rules in `src/domain/lock.ts` are not touched; a position only gains its source mark. Another bus on the trip still asks the rider.
 - Predictions and cancellations come only from trip updates.
 - The arrival history, Stats and private archive do not learn from these positions: their times are less exact.
 - `/v1/fleet` and the live map stay as they are.
@@ -106,10 +110,11 @@ standing bus; a dead one repeats the same numbers. A distance threshold would ca
 5:15 PM, 155 answers, with 130 to 467 buses a poll on Dale's routes in the main feed. Without the time limit in rule 3 it
 added 12 buses for one poll each. Six were in the morning, more than 10 minutes before a trip the main feed had not
 listed yet; the time limit removes them. Six were in the afternoon, on trips under way that the main feed had listed
-before. No finished trip was ever added. So rule 1 does not ask for an earlier sighting in the main feed: that memory
-would be lost in a restart, and one restart just after midnight would then switch the backup off for the night.
+before. No finished trip was ever added. So rule 1 does not ask for an earlier sighting in the main feed: these replays show no
+wrong bus it would have kept out, and it would be one more thing to save.
 
-The built rule was then replayed on saved answers around four midnights. Buses on Dale's routes:
+The built rule was then replayed on saved answers around four midnights, with its memory saved and read back by a fresh
+reader after every answer, as on the server. Buses on Dale's routes:
 
 | Midnight that began | Main feed, just before | Main feed, 1 minute after | Added by the rule | Added before midnight |
 |---|---|---|---|---|
@@ -118,8 +123,8 @@ The built rule was then replayed on saved answers around four midnights. Buses o
 | Dec 24 | 69 | 25 | 38 | 0 |
 | Dec 25 | 57 | 26 | 30 | 0 |
 
-Where both feeds had a bus, the trip was the same 1,745 times and different once (Dec 25: the bus had just changed
-trips, and the main feed wins there). Dec 19 and 20 were replayed with the current schedule and its start date moved
+Where both feeds had a bus, the trip was the same all 1,242 times. In the Dec 23 daytime hours it was the same 35,985
+times and different 6 times; the main feed wins there. Dec 19 and 20 were replayed with the current schedule and its start date moved
 back, because the schedule of that week was not kept on the laptop; every sampled trip number was found in it.
 
 ## Checked before building
