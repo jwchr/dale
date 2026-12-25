@@ -36,6 +36,7 @@ export interface FleetPacket {
   receivedAt: number;
   sourceAt: number;
   vehicles: FleetVehicle[];
+  omitted?: number;
 }
 
 export type FleetKind = FleetVehicle['kind'] | 'train';
@@ -49,11 +50,13 @@ export interface FleetPacket2 {
   receivedAt: number;
   sources: Partial<Record<FleetKind, { source: string; sourceAt: number }>>;
   vehicles: FleetVehicle2[];
+  omitted?: number;
 }
 
 const text = (v: unknown, max: number): v is string => typeof v === 'string' && !!v && v.length <= max && v === v.trim();
 export const isFleetRoute = (v: unknown): v is string => text(v, 12);
 const inRange = (v: unknown, min: number, max: number): v is number => typeof v === 'number' && v >= min && v <= max;
+const omission = (v: unknown) => typeof v === 'number' && Number.isSafeInteger(v) && v > 0 ? { omitted: v } : {};
 const instant = (v: unknown): v is number => inRange(v, 0, 8.64e15) && Number.isSafeInteger(v);
 
 /** A malformed answer is unusable in full. Only the public fields are returned. */
@@ -73,7 +76,7 @@ export function readFleet(value: unknown): FleetPacket | undefined {
     keys.add(key);
     vehicles.push({ key, kind, route, lat, lon, at });
   }
-  return { v: 1, source: p.source, receivedAt: p.receivedAt, sourceAt: p.sourceAt, vehicles };
+  return { v: 1, source: p.source, receivedAt: p.receivedAt, sourceAt: p.sourceAt, vehicles, ...omission(p.omitted) };
 }
 
 const isFleetKind = (kind: unknown): kind is FleetKind => kind === 'bus' || kind === 'lightrail' || kind === 'train';
@@ -103,13 +106,13 @@ export function readFleet2(value: unknown): FleetPacket2 | undefined {
     keys.add(key);
     vehicles.push({ key, kind, route, lat, lon, at });
   }
-  return { v: 2, receivedAt: p.receivedAt, sources, vehicles };
+  return { v: 2, receivedAt: p.receivedAt, sources, vehicles, ...omission(p.omitted) };
 }
 
 /** The original bus and light rail positions came from the same answer. */
-export function fleetFromV1({ receivedAt, source, sourceAt, vehicles }: FleetPacket): FleetPacket2 {
+export function fleetFromV1({ receivedAt, source, sourceAt, vehicles, omitted }: FleetPacket): FleetPacket2 {
   const shared = { source, sourceAt };
-  return { v: 2, receivedAt, sources: { bus: shared, lightrail: shared }, vehicles };
+  return { v: 2, receivedAt, sources: { bus: shared, lightrail: shared }, vehicles, ...omission(omitted) };
 }
 
 export function readAnyFleet(value: unknown): FleetPacket2 | undefined {

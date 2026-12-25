@@ -6,10 +6,10 @@ export const MAX_TRAINS = 400;
 /** Real train ids are a few characters; a longer one is not a train and would bloat the saved list. */
 const MAX_ID = 120;
 type TrainFix = { id: string; route: string; lat: number; lon: number; at: number };
-export type TrainFleet = { sourceAt: number; fixes: TrainFix[] };
+export type TrainFleet = { sourceAt: number; fixes: TrainFix[]; omitted?: number };
 
 /** Decode the already-fetched answer. The IDs stay in the Worker. */
-export function readTrainPositions(bytes: Uint8Array, receivedAt: number): TrainFix[] | undefined {
+export function readTrainPositions(bytes: Uint8Array, receivedAt: number): Omit<TrainFleet, 'sourceAt'> | undefined {
   try {
     const fixes = new Map<string, TrainFix>();
     for (const entity of bindings.transit_realtime.FeedMessage.decode(bytes).entity) {
@@ -25,14 +25,15 @@ export function readTrainPositions(bytes: Uint8Array, receivedAt: number): Train
       if (at > (fixes.get(id)?.at ?? 0)) fixes.set(id, { id, route: line.code, lat: pos.latitude, lon: pos.longitude, at });
     }
     // The list is saved with the stats checkpoint, so it stays small: the newest reports win.
-    return [...fixes.values()].sort((a, b) => b.at - a.at).slice(0, MAX_TRAINS);
+    const omitted = fixes.size - MAX_TRAINS;
+    return { fixes: [...fixes.values()].sort((a, b) => b.at - a.at).slice(0, MAX_TRAINS), ...(omitted > 0 && { omitted }) };
   } catch { return undefined; }
 }
 
 /** A saved copy that does not have exactly this shape is dropped; the next answer replaces it. */
 export function readSavedTrains(value: unknown): TrainFleet | undefined {
   if (!value || typeof value !== 'object') return;
-  const { sourceAt, fixes } = value as Record<string, unknown>;
+  const { sourceAt, fixes, omitted } = value as Record<string, unknown>;
   if (!Number.isSafeInteger(sourceAt) || (sourceAt as number) <= 0 || !Array.isArray(fixes) || fixes.length > MAX_TRAINS) return;
   const kept: TrainFix[] = [];
   for (const raw of fixes) {
@@ -42,5 +43,5 @@ export function readSavedTrains(value: unknown): TrainFleet | undefined {
       || !Number.isSafeInteger(at) || (at as number) <= 0 || (at as number) > (sourceAt as number)) return;
     kept.push({ id, route, lat: lat as number, lon: lon as number, at: at as number });
   }
-  return { sourceAt: sourceAt as number, fixes: kept };
+  return { sourceAt: sourceAt as number, fixes: kept, ...(typeof omitted === 'number' && Number.isSafeInteger(omitted) && omitted > 0 && { omitted }) };
 }

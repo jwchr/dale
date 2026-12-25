@@ -20,7 +20,7 @@ import { createNormalizer, type NormalizedFeed } from './normalize';
 import { createSecondFeed, secondPositions, withStandIns, type SecondFeedState } from './second-feed';
 import { departureIndex, readWorkerDepartures, summarizeDepartures } from './departures';
 import { BUSES_PATH, describeTrips, summarizeCorridorBuses } from '../src/domain/corridorBuses';
-import { HistoryJournal, historyContextKey, HISTORY_INTERVAL_MS, type HistoryStorage } from './history-journal';
+import { HistoryJournal, historyContextKey, HISTORY_INTERVAL_MS, type HistoryStorage, type LimitJob, type LimitReason, type LimitStop } from './history-journal';
 import { HistoryArchive, type HistoryBucket } from './history-archive';
 import { RawArchive, newRawArchiveState, noteRawCheckFailure, rawBudgetPausesRail, startRailBudgetRetry, type RawArchiveState, type RawCheckPoll, type RawFeed, type RawResponse } from './raw-archive';
 import { RawHeldStore, type RawHeldStorage } from './raw-held';
@@ -30,7 +30,7 @@ import { filterRegionRaw, readRegionRoutes } from './region-raw';
 import { RideAlerts, RIDE_PATH, type RideEnv } from './ride-alerts';
 import { RailBoards, RAIL_STATIONS } from './rail';
 import { ArrivalConfidence } from './arrival-confidence';
-import { EarlierBuses } from './earlier-buses';
+import { EarlierBuses, type EarlierRefusal } from './earlier-buses';
 import { OwnerHistory, OWNER_HISTORY_PATH, ownerAuthorization, ownerQuery } from './owner-history';
 import { parseEarlierQuery } from '../src/domain/earlierBuses';
 import { ArrivalBackfill, type ArchiveReader } from './arrival-backfill';
@@ -41,7 +41,7 @@ import { OWNER_ROUTES_PATH, ownerRoutesError, ownerRoutesQuery, privateOwnerHead
 import { STEP_MS } from './transit-trouble-archive';
 import { METHOD_VERSION, TROUBLE_PATH } from './transit-trouble-summary';
 import { parseConfidenceQuery } from '../src/domain/arrivalConfidence';
-import { createRoadTimesHandler, ROAD_PATH, type RoutingEnv } from './road-times';
+import { createRoadTimesHandler, ROAD_PATH, roadTimesHealth, type RoutingEnv } from './road-times';
 import { STATS_PATH } from '../src/domain/stats';
 import { FLEET2_PATH, FLEET3_PATH, FLEET_CACHE_S, FLEET_PATH, fleetMaxAgeMs } from '../src/domain/fleet';
 import { StatsStore, STATS_OFF } from './stats-store';
@@ -81,6 +81,8 @@ interface Saved { gateBudget?: RequestBudget; busBudget?: RequestBudget; railGtf
   /** Private: holds BUSDV2's own token. Never exposed by any endpoint. */
   busDv?: BusDvState; traffic?: TrafficState; weather?: WeatherState; rawArchive?: RawArchiveState; transportVersion?: number; failures?: ConnectionFailures; feedVersion?: string; token?: { value: string; expiresAt: number }; authAt: number; authFailures?: number; authMints?: number[]; pollAt: number; historyAt?: number;
   dataChecks?: DataCheckState;
+  lastLimit?: LimitStop;
+  earlierRefusal?: EarlierRefusal;
   /** Buses from the BUSDV2 answer raw collection already asked for; set only while SECOND_FEED_GPS is on. */
   secondFeed?: SecondFeedState;
   /** Private ghost-bus board index health (timing only, no board rows or vehicle IDs). */
@@ -198,7 +200,32 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
     private historyAt: number | null = null;
     /** When this Durable Object instance started, in memory only: /v1/status shows it so restarts can be counted (Dec 5 gate gaps). */
     private readonly bootedAt = clock();
-    private readonly latest = new LatestReadings();
+    private readonly latest = new LatestReadings(this.noteLimit('latest-readings'));
+
+    /** Kept in the saved relay state. It rides on that state's next normal save (every poll starts with one), so a refusal never
+     *  adds a database write of its own. */
+    private noteLimit(job: LimitJob) {
+      return (reason: LimitReason, at: number) => {
+        if (at >= (this.saved.lastLimit?.at ?? 0)) this.saved.lastLimit = { job, reason, at };
+      };
+    }
+    private async limits(now: number) {
+      let journal: ReturnType<HistoryJournal['limits']> | undefined, earlierSuccess: number | undefined;
+      try { journal = this.journal?.limits(now); } catch { /* Collection health still answers. */ }
+      try { earlierSuccess = this.earlier?.lastSuccessAt(); } catch { /* The projection is unreadable. */ }
+      const raw = this.saved.rawArchive?.lastLimit;
+      const rawLimit = raw && { job: 'raw-archive' as const, reason: raw.reason, at: raw.at };
+      const lastLimit = [rawLimit, journal?.lastLimit, this.saved.lastLimit]
+        .reduce<LimitStop | undefined>((last, event) => event && (!last || event.at >= last.at) ? event : last, undefined);
+      const earlier = this.saved.earlierRefusal, dropped = journal?.droppedBatches;
+      return {
+        lastBoardIndexFailureAt: this.ghostBoard?.lastFailureAt ?? null,
+        earlierBuses: { lastSuccessAt: earlierSuccess ?? null, lastRefusal: earlier ? { reason: earlier.reason, at: earlier.at } : null },
+        droppedBatches: { count: dropped?.count ?? 0, lastAt: dropped?.lastAt ?? null },
+        roadTimes: await roadTimesHealth(this.env) ?? { lastRefusal: null },
+        lastLimit: lastLimit ? { job: lastLimit.job, reason: lastLimit.reason, at: lastLimit.at } : null,
+      };
+    }
     constructor(ctx: State, env: Env) {
       this.ctx = ctx; this.env = env;
       // Live trains (#80) keep their own token and pace; they never trigger a bus refresh.
@@ -262,26 +289,32 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
             const contextKey = await historyContextKey(ds);
             this.journal = new HistoryJournal(ctx.storage as HistoryStorage, ds, contextKey, env.EARLIER_BUSES === 'public');
             if (env.EARLIER_BUSES === 'public') {
-              try { this.earlier = new EarlierBuses(ctx.storage as HistoryStorage, ds, contextKey); } catch { /* unavailable */ }
+              try {
+                const note = this.noteLimit('earlier-buses');
+                this.earlier = new EarlierBuses(ctx.storage as HistoryStorage, ds, contextKey, refusal => {
+                  this.saved.earlierRefusal = refusal;
+                  if (refusal.reason !== 'error' && refusal.reason !== 'future-batch') note(refusal.reason, refusal.at);
+                });
+              } catch { this.saved.earlierRefusal = { reason: 'error', at: clock() }; }
             }
             // Derived aggregates never stop collection: a failure here only leaves the endpoint unavailable.
             try {
-              this.confidence = new ArrivalConfidence(ctx.storage as HistoryStorage, ds, contextKey);
+              this.confidence = new ArrivalConfidence(ctx.storage as HistoryStorage, ds, contextKey, this.noteLimit('arrival-history'));
               if (env.HISTORY_COLLECTION === 'enabled' && env.ARRIVAL_BACKFILL && typeof reader?.list === 'function' && typeof reader.get === 'function')
-                this.backfill = new ArrivalBackfill(ctx.storage as HistoryStorage, this.confidence, reader as ArchiveReader, ds, contextKey, env.ARRIVAL_BACKFILL);
+                this.backfill = new ArrivalBackfill(ctx.storage as HistoryStorage, this.confidence, reader as ArchiveReader, ds, contextKey, env.ARRIVAL_BACKFILL, Date.now, this.noteLimit('arrival-history'));
             } catch { this.confidence = undefined; this.backfill = undefined; }
             this.journal.setEnabled(env.HISTORY_COLLECTION === 'enabled', clock());
             this.journal.setCadenceTest(env.HISTORY_CADENCE_TEST_UNTIL, clock());
             if (env.HISTORY_COLLECTION === 'enabled' && this.rawSaving && env.BUSDV_RAW === 'enabled' && env.HISTORY_ARCHIVE) {
               const at = clock();
-              this.stats = new StatsStore(ctx.storage as Storage & HistoryStorage, this.journal, at, env.HISTORY_ARCHIVE, env.TRANSIT_TROUBLE === 'on');
+              this.stats = new StatsStore(ctx.storage as Storage & HistoryStorage, this.journal, at, env.HISTORY_ARCHIVE, env.TRANSIT_TROUBLE === 'on', this.noteLimit('stats'));
               await this.stats.restore(at).catch(() => { /* An unavailable checkpoint never stops collection. */ });
             }
             // A reset can happen before refresh persists its cache. The durable
             // attempt reservation remains the conservative shared pace anchor.
             this.saved.pollAt = Math.max(this.saved.pollAt, this.journal.status(clock()).lastAttemptAt ?? 0);
             if (env.HISTORY_ARCHIVE && env.HISTORY_COLLECTION === 'enabled') {
-              this.archive = new HistoryArchive(ctx.storage as HistoryStorage, this.journal, env.HISTORY_ARCHIVE);
+              this.archive = new HistoryArchive(ctx.storage as HistoryStorage, this.journal, env.HISTORY_ARCHIVE, this.noteLimit('tidy-archive'));
               if (env.TRANSIT_TROUBLE === 'on' && typeof reader?.list === 'function') {
                 if (boardEnabled) {
                   const boardResetId = await ctx.storage.get<string>(GHOST_BOARD_HEALTH_RESET).catch(() => null);
@@ -296,7 +329,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
                   if (health !== priorBoardHealth) await ctx.storage.put('state-v1', this.saved).catch(() => {});
                 }
                 const ghost = this.ghostBoard && { ds, board: this.ghostBoard, bucket: env.HISTORY_ARCHIVE, archive: this.archive };
-                this.trouble = new TransitTrouble(ctx.storage as HistoryStorage, this.journal, reader as HistoryBucket & ArchiveReader, ghost);
+                this.trouble = new TransitTrouble(ctx.storage as HistoryStorage, this.journal, reader as HistoryBucket & ArchiveReader, ghost, this.noteLimit('transit-trouble'));
               }
             }
             // Statewide raw saving shares the 39 GB archive guard (D79) with corridor history, behind a
@@ -819,8 +852,8 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
           for (const { feed, code, at } of result.failures) recordFailure(feed, code, at);
           const answer = result.responses.find(response => response.feed === 'rail-getVehiclePositions');
           if (answer) {
-            const fixes = readTrainPositions(answer.bytes, answer.receivedAt);
-            if (fixes) this.stats?.setTrains({ sourceAt: answer.receivedAt, fixes });
+            const trains = readTrainPositions(answer.bytes, answer.receivedAt);
+            if (trains) this.stats?.setTrains({ sourceAt: answer.receivedAt, ...trains });
           }
         } catch { this.saved.rawArchive!.failures++; }
       }
@@ -862,7 +895,11 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       if (busDv?.pabtDvRows) this.gates.ingestBoard(busDv.pabtDvRows.rows, busDv.pabtDvRows.at);
       if (busDv?.pabtBoard) {
         this.pabt = { ...busDv.pabtBoard, dvRows: busDv.pabtDvRows };
-        try { await this.ctx.storage.put(PABT_KEY, this.pabt); } catch { this.saved.rawArchive!.failures++; }
+        // The matching rows can contain longer upstream strings than the display rows. Save the display board
+        // even if the combined value is unusually large. Live gate matching already received the full rows.
+        const value = this.pabt.dvRows && 2 * JSON.stringify(this.pabt).length > 1_700_000 ? busDv.pabtBoard : this.pabt;
+        if (value !== this.pabt) this.noteLimit('pabt-gates')('storage-limit', clock());
+        try { await this.ctx.storage.put(PABT_KEY, value); } catch { this.saved.rawArchive!.failures++; }
       }
       if (this.rawArchive) {
         // One capture at a time: live buses above never wait, only this archive step does, so a receipt
@@ -1014,7 +1051,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         try { collection = this.journal ? { ...this.journal.status(clock()), error: this.collectionError,
           ...await this.alarms(), rawArchive: this.rawStatus(), busDvCoverage: busDvCoverageStatus(this.saved.busDv), dataChecks: this.wrongDataStatus(), archive: this.archive?.status(clock()) ?? { configured: !!this.env.HISTORY_ARCHIVE, enabled: false } } : { enabled: false, reason: this.collectionError ? 'storage-unavailable' : 'disabled', dataChecks: this.wrongDataStatus() }; }
         catch { collection = { enabled: this.env.HISTORY_COLLECTION === 'enabled', reason: 'storage-unavailable', error: true, dataChecks: this.wrongDataStatus() }; }
-        return Response.json({ v: 1, collection, gates: this.gates.health(), rideAlerts: this.rideHealth(), arrivalConfidence: this.confidenceHealth(),
+        return Response.json({ v: 1, collection, limits: await this.limits(clock()), gates: this.gates.health(), rideAlerts: this.rideHealth(), arrivalConfidence: this.confidenceHealth(),
           ...(this.env.TRANSIT_TROUBLE === 'on' ? { transitTrouble: this.trouble?.health(clock()) ?? {
             operation: 'transit-trouble', methodVersion: METHOD_VERSION, reason: this.env.HISTORY_COLLECTION === 'enabled' ? 'storage-unavailable' : 'paused',
           } } : {}) }, { headers: { 'cache-control': 'no-store' } });

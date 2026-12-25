@@ -853,8 +853,8 @@ describe('Port Authority gate page (Jeff, Nov 28, 2026: "Dale served the gate hi
     const parsed = pabtGateRows(encode(JSON.stringify(many)))!;
     expect(parsed.truncated).toBe(true);
     expect(parsed.total).toBe(PABT_ROWS_MAX + 50);
-    expect(parsed.rows.length).toBeLessThanOrEqual(PABT_ROWS_MAX);
-    expect(JSON.stringify(parsed).length).toBeLessThan(110_000);
+    expect(parsed.rows).toHaveLength(3_000);
+    expect(new TextEncoder().encode(JSON.stringify(parsed.rows)).length).toBeLessThan(PABT_BYTES_MAX);
   });
   it('asks Port Authority at least every 2 minutes on top of the rotation, once per poll, and saves its rows', async () => {
     const h = harness(300);
@@ -875,8 +875,8 @@ describe('Port Authority gate page (Jeff, Nov 28, 2026: "Dale served the gate hi
     expect(JSON.stringify(h.state)).not.toContain('CRESSKILL');
   });
   it('counts the size cap in UTF-8 bytes, so accented text cannot push the saved board past it (Codex, Greptile on #339)', () => {
-    const many = { DVTrip: Array.from({ length: PABT_ROWS_MAX }, (_, n) => ({ public_route: String(100 + n % 900), header: 'É'.repeat(70),
-      sched_dep_time: '11/29/2026 03:35:00 AM', lanegate: String(n % 90), departurestatus: 'in 4 mins' })) };
+    const many = { DVTrip: Array.from({ length: PABT_ROWS_MAX }, (_, n) => ({ public_route: String(100 + n % 900), header: '雪'.repeat(75),
+      sched_dep_time: '11/29/2026 03:35:00 AM', lanegate: String(n % 90), departurestatus: '終'.repeat(75) })) };
     const parsed = pabtGateRows(encode(JSON.stringify(many)))!;
     expect(parsed.truncated).toBe(true);
     expect(new TextEncoder().encode(JSON.stringify(parsed.rows)).length).toBeLessThanOrEqual(PABT_BYTES_MAX);

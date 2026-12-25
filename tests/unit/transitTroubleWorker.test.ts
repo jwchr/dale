@@ -371,6 +371,14 @@ describe('Transit Trouble replay and endpoint with real SQLite', () => {
     await restarted.step(nextMorning + 120_000, 5000);
     expect(restarted.health(nextMorning + 120_000).reason).toBe('sql-budget');
     expect(h.r2.usage.a).toBe(0);
+    h.db.prepare("UPDATE dale_trouble_control SET body=json_set(body,'$.writes',0,'$.steps',?)").run(TROUBLE_LIMITS.steps);
+    const stepsOnly = h.startJob();
+    await stepsOnly.step(nextMorning + 180_000, 5000);
+    expect(stepsOnly.health(nextMorning + 180_000)).toMatchObject({ reason: 'step-limit', budget: {
+      steps: TROUBLE_LIMITS.steps, limits: { steps: TROUBLE_LIMITS.steps, sqlWritesReserved: TROUBLE_LIMITS.writes,
+        classAReserved: TROUBLE_LIMITS.a, classBReserved: TROUBLE_LIMITS.b },
+    } });
+    expect(h.r2.usage.a).toBe(0);
     const nextUtc = Date.parse('2026-12-03T00:00:02Z');
     await finish({ ...h, job: restarted }, nextUtc, '2026-12-01');
     expect(scanStored(h).latestDay.busesSeen).toBe(1);
@@ -770,7 +778,7 @@ it('7: a statewide-size day of polls finishes inside one UTC day of step budget,
   for (; now < lastStep && summary(h)?.latestDay.date !== '2026-12-01'; now += 60_000) await h.job.step(now, 5000);
   expect(summary(h)?.latestDay).toMatchObject({ date: '2026-12-01', coverage: { status: 'complete' } });
   const health = h.job.health(now);
-  if (!('budget' in health)) throw new Error('Transit Trouble health has no budget');
+  if (!('replay' in health)) throw new Error('Transit Trouble health has no replay counters');
   const { budget } = health;
   expect(budget.steps).toBeLessThanOrEqual(TROUBLE_LIMITS.steps);
   expect(budget.classAReserved).toBeLessThanOrEqual(TROUBLE_LIMITS.a);

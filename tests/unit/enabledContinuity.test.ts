@@ -102,6 +102,7 @@ describe('enabled collector preservation without migration or mutation', () => {
     const tb = next(1_000_000_000_000, 998_000_000_000);
     expect(preservesEnabled(before, tb, NOW)).toBe(true);
     expect(() => preservesEnabled(before, next(1_000_000_000_000, 999_000_000_000), NOW)).toThrow();
+    expect(() => preservesEnabled(before, next(1_000_000_000_000, 498_000_000_000), NOW)).toThrow();
     expect(() => preservesEnabled(before, next(750_000_000_000, 748_000_000_000), NOW)).toThrow();
     expect(() => preservesEnabled({ ...before, archive: { ...before.archive, byteLimit: 1_000_000_000_000, rawByteLimit: 998_000_000_000 } }, next(500_000_000_000, 498_000_000_000), NOW)).toThrow();
   });

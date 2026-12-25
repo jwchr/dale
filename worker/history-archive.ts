@@ -49,7 +49,8 @@ async function verifyLossless(compressed: Uint8Array<ArrayBuffer>, raw: Uint8Arr
  * No list/head/delete, multipart upload, public URL or new credential is used. */
 export class HistoryArchive {
   private pending?: Promise<void>;
-  constructor(private storage: HistoryStorage, private journal: HistoryJournal, private bucket: HistoryBucket) {
+  constructor(private storage: HistoryStorage, private journal: HistoryJournal, private bucket: HistoryBucket,
+    private stopped?: (reason: 'sql-write-budget' | 'free-storage-budget' | 'free-operation-budget', at: number) => void) {
     storage.sql.exec('CREATE TABLE IF NOT EXISTS dale_archive_meta (id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL)');
     storage.sql.exec('CREATE TABLE IF NOT EXISTS dale_archive_days (day TEXT PRIMARY KEY, class_a INTEGER NOT NULL, class_b INTEGER NOT NULL) WITHOUT ROWID');
   }
@@ -65,11 +66,13 @@ export class HistoryArchive {
     this.storage.sql.exec('INSERT INTO dale_archive_meta(id,body) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body', JSON.stringify(state));
   }
   private reserve(bytes: number, now: number) {
-    if (!this.journal.reserveStorageWrites(8, now)) return false;
+    if (!this.journal.reserveStorageWrites(8, now)) { this.stopped?.('sql-write-budget', now); return false; }
     return this.storage.transactionSync(() => {
       const state = this.read(), totals = archiveUsage(this.storage.sql, now);
       if (state.reservedBytes + bytes > BYTE_LIMIT || totals.a + 2 > A_LIMIT || totals.b + 2 > B_LIMIT) {
-        state.reason = state.reservedBytes + bytes > BYTE_LIMIT ? 'free-storage-budget' : 'free-operation-budget';
+        const reason = state.reservedBytes + bytes > BYTE_LIMIT ? 'free-storage-budget' : 'free-operation-budget';
+        state.reason = reason;
+        this.stopped?.(reason, now);
         // The 33-day window drops a day only at UTC midnight, so retry then rather than a full day later (Neon DEEP Nov 26, B1-5).
         state.nextAt = Date.parse(date(now) + 'T00:00:00Z') + DAY; this.write(state); return false;
       }

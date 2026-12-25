@@ -50,7 +50,8 @@ export class ArrivalConfidence {
   private nextCheckAt = 0;
   /** Why the last apply() refused, so health names the real limit (Neon DEEP Nov 26). */
   private refusal: 'storage-limit' | 'write-budget' = 'write-budget';
-  constructor(private readonly storage: HistoryStorage, private readonly ds: Dataset, private readonly contextKey: string) {
+  constructor(private readonly storage: HistoryStorage, private readonly ds: Dataset, private readonly contextKey: string,
+    private readonly stopped?: (reason: 'storage-limit' | 'write-budget', at: number) => void) {
     storage.sql.exec('CREATE TABLE IF NOT EXISTS dale_arrival_meta (id INTEGER PRIMARY KEY CHECK(id IN (1,2)), body TEXT NOT NULL)');
     storage.sql.exec('CREATE TABLE IF NOT EXISTS dale_arrival_rows (route TEXT NOT NULL, direction INTEGER NOT NULL, day_type TEXT NOT NULL, hour INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY(route,direction,day_type,hour)) WITHOUT ROWID');
   }
@@ -131,8 +132,8 @@ export class ArrivalConfidence {
     }
     const size = this.storage.sql.databaseSize;
     // Leave the collector's own 2 GB database guard well clear, and keep these aggregates within their own cap.
-    if (writes.length && (!Number.isSafeInteger(size) || size >= DATABASE_HEADROOM_BYTES || meta.bytes + delta > MAX_CONFIDENCE_BYTES)) { this.refusal = 'storage-limit'; return undefined; }
-    if (!reserve(writes.length + 2 + (options.extraUnits ?? 0), now, options.keep)) { this.refusal = 'write-budget'; return undefined; }
+    if (writes.length && (!Number.isSafeInteger(size) || size >= DATABASE_HEADROOM_BYTES || meta.bytes + delta > MAX_CONFIDENCE_BYTES)) { this.refusal = 'storage-limit'; this.stopped?.(this.refusal, now); return undefined; }
+    if (!reserve(writes.length + 2 + (options.extraUnits ?? 0), now, options.keep)) { this.refusal = 'write-budget'; this.stopped?.(this.refusal, now); return undefined; }
     this.storage.transactionSync(() => {
       for (const w of writes) {
         const id = rowId(w.key);

@@ -29,7 +29,8 @@ function harness(data = ds, contextKey = 'ctx') {
     transactionSync<T>(cb: () => T): T { db.exec('BEGIN'); try { const out = cb(); db.exec('COMMIT'); return out; } catch (e) { db.exec('ROLLBACK'); throw e; } },
   };
   new HistoryJournal(storage, data, contextKey);
-  const projection = new EarlierBuses(storage, data, contextKey);
+  const refusals: unknown[] = [];
+  const projection = new EarlierBuses(storage, data, contextKey, event => refusals.push(event));
   const insert = (attempt: number, records: unknown[], context = contextKey, extra = {}) => {
     const text = JSON.stringify({ records, ...extra });
     db.prepare('INSERT INTO dale_history_batches(attempt,received_at,feed_version,context_key,bytes,body) VALUES(?,?,?,?,?,?)')
@@ -37,7 +38,7 @@ function harness(data = ds, contextKey = 'ctx') {
   };
   const parts = () => db.prepare('SELECT body FROM dale_earlier_buses_parts ORDER BY part').all().map(row => String(row.body));
   const body = () => parts().join('');
-  return { db, storage, projection, insert, parts, body, saved: () => JSON.parse(body()) as EarlierState,
+  return { db, storage, projection, refusals, insert, parts, body, saved: () => JSON.parse(body()) as EarlierState,
     databaseSize: (n: number) => { size = n; },
     crash: (enabled: boolean, statement = 'INSERT INTO dale_earlier_buses_parts') => { failOn = enabled ? statement : ''; } };
 }
@@ -400,7 +401,7 @@ it('keeps a full day of GPS estimates across parts and lists the latest departur
   const expected = { ...fresh(), coverageStart: earlier, through: latest, checkpoint: latest };
   domain.fold(expected, { records: earlyRecords }, queryNow);
   domain.fold(expected, { records: latestRecords }, queryNow);
-  expect(h.body() === JSON.stringify(expected)).toBe(true);
+  expect(h.body() === JSON.stringify({ ...expected, lastSuccessAt: queryNow })).toBe(true);
   const answer = new EarlierBuses(h.storage, data, 'ctx').answer(query, queryNow);
   expect(answer).toEqual(h.projection.answer(query, queryNow));
   expect(answer?.items).toHaveLength(5);
@@ -446,7 +447,7 @@ it('reads and preserves the legacy row, then prefers the new parts with intact s
   h.projection.fold(now, () => true);
   expect(h.parts()).toHaveLength(2);
   expect(h.db.prepare('SELECT body FROM dale_earlier_buses WHERE id=1').get()?.body === original).toBe(true);
-  expect(h.body() === JSON.stringify({ ...legacy, checkpoint: next, through: next })).toBe(true);
+  expect(h.body() === JSON.stringify({ ...legacy, checkpoint: next, through: next, lastSuccessAt: now })).toBe(true);
   expect(new EarlierBuses(h.storage, ds, context).answer(query, now)).toEqual(h.projection.answer(query, now));
 });
 
@@ -487,6 +488,7 @@ it('refuses unsafe storage but advances an oversized trip page with an explicit 
   h.databaseSize(1_800_000_000);
   h.projection.fold(now, () => { reserves++; return true; });
   expect(reserves).toBe(0); expect(h.projection.answer(query, now)).toBeUndefined();
+  expect(h.refusals).toEqual([{ reason: 'storage-limit', at: now }]);
   // D106: the old 450 MB room no longer stops it; the shared headroom is 1.8 GB.
   h.databaseSize(450_000_000); h.projection.fold(now + 300_000, () => { reserves++; return true; });
   expect(reserves).toBe(1); expect(h.projection.answer(query, now + 300_000)!.items).toHaveLength(1);
@@ -501,6 +503,7 @@ it('refuses unsafe storage but advances an oversized trip page with an explicit 
   let beyondLimitReserves = 0;
   full.projection.fold(now, () => { beyondLimitReserves++; return true; });
   expect(beyondLimitReserves).toBe(1);
+  expect(full.refusals).toEqual([{ reason: 'payload-limit', at: now }]);
   expect(full.projection.answer(query, now)).toMatchObject({ gap: true, through: at('07:03') + EARLIER_MAX_TRIPS, items: [] });
   const saved = full.saved();
   expect(saved.checkpoint).toBe(at('07:03') + EARLIER_MAX_TRIPS);
@@ -739,4 +742,19 @@ it('retains tomorrow’s spring-forward service evidence for departures schedule
     { stop: { scheduledAt: Date.parse('2027-03-14T04:10:00Z'), evidence: { minutesLate: 3 } } },
   ]);
   expect(domain.answer(state, { ...query, stop: '2' }, testNow).items).toEqual([]);
+});
+
+it('reports future evidence and failed writes without punishing an empty queue or advancing the checkpoint', () => {
+  const h = harness();
+  h.projection.fold(now, () => true);
+  expect(h.refusals).toEqual([]);
+  h.insert(now + 45_000, []);
+  h.projection.fold(now + 30_000, () => true);
+  h.crash(true);
+  h.projection.fold(now + 60_000, () => true);
+  expect(h.refusals).toEqual([{ reason: 'future-batch', at: now + 30_000 }, { reason: 'error', at: now + 60_000 }]);
+  expect(h.projection.lastSuccessAt()).toBeUndefined();
+  h.crash(false);
+  h.projection.fold(now + 90_000, () => true);
+  expect(h.projection.lastSuccessAt()).toBe(now + 90_000);
 });

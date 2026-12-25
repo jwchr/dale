@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { RoutingGate, UPSTREAM_PER_DAY, UPSTREAM_PER_HOUR, type RoutingEnv } from '../../worker/road-times';
-import { createRouter } from '../../worker/service';
+import { RoutingGate, UPSTREAM_PER_DAY, UPSTREAM_PER_HOUR, type RoutingEnv, type GateStorage } from '../../worker/road-times';
+import { createFeedClass, createRouter } from '../../worker/service';
 import { ROAD_PHONE_TIMEOUT, ROAD_WORKER_DEADLINE } from '../../src/domain/nyNow';
 import { NY_NOW, NY_ORIGIN, nyDataset, roadStop } from '../helpers/nyNow';
 
@@ -13,10 +13,10 @@ const proxy = () => new Proxy({}, { get: () => { throw new Error('Routing must n
 const aborted = () => new DOMException('Aborted', 'AbortError');
 // The gate's own storage holds only the FOSSGIS call times, under one key.
 function gateState(saved?: number[]) {
-  const data = new Map<string, number[]>(saved ? [['upstream-calls', saved]] : []);
+  const data = new Map<string, Parameters<GateStorage['put']>[1]>(saved ? [['upstream-calls', saved]] : []);
   const storage = {
     get: vi.fn(async (key: string) => { expect(key).toBe('upstream-calls'); return data.get(key); }),
-    put: vi.fn(async (key: string, value: number[]) => { expect(key).toBe('upstream-calls'); data.set(key, [...value]); }),
+    put: vi.fn(async (key: string, value: Parameters<GateStorage['put']>[1]) => { expect(key).toBe('upstream-calls'); data.set(key, [...value]); }),
     sync: vi.fn(async () => undefined),
   };
   return { storage, data };
@@ -294,8 +294,22 @@ it('keeps the FOSSGIS call caps across a gate restart, and fails closed when its
   const state = gateState();
   expect(await search(new RoutingGate(state, settings, upstream, () => clock))).toBe(200);
   expect(state.data.get('upstream-calls')).toHaveLength(1);
-  const restarted = gateState(Array.from({ length: UPSTREAM_PER_HOUR - 2 }, () => clock - 60_000).concat(state.data.get('upstream-calls')!));
+  const restarted = gateState(Array.from({ length: UPSTREAM_PER_HOUR - 2 }, () => clock - 60_000).concat(state.data.get('upstream-calls')!.filter((value): value is number => typeof value === 'number')));
   expect(await search(new RoutingGate(restarted, settings, upstream, () => clock))).toBe(429);
+  const health = new Request(new URL('/health', path));
+  const read = (store: typeof restarted) => new RoutingGate(store, settings, upstream, () => clock).fetch(health).then(res => res.json());
+  expect(await read(restarted)).toEqual({ lastRefusal: { reason: 'hourly-cap', at: clock } });
+  const daily = gateState(Array.from({ length: UPSTREAM_PER_DAY - 1 }, () => clock - 2 * 3_600_000));
+  expect(await search(new RoutingGate(daily, settings, upstream, () => clock))).toBe(429);
+  expect(await read(daily)).toEqual({ lastRefusal: { reason: 'daily-cap', at: clock } });
+  const gate = new RoutingGate(daily, settings, upstream, () => clock);
+  const Feed = createFeedClass(nyDataset(), upstream, () => clock);
+  const worker = new Feed({
+    storage: { get: async () => undefined, put: async () => {} },
+    blockConcurrencyWhile: async fn => fn(),
+  }, { ROUTING_GATE: { idFromName: () => 'gate', get: () => gate } } as never);
+  const publicAnswer = await worker.fetch(new Request(new URL('/v1/collection', path))).then(res => res.json());
+  expect(publicAnswer.limits.roadTimes).toEqual({ lastRefusal: { reason: 'daily-cap', at: clock } });
   expect(upstream).toHaveBeenCalledTimes(1);
   // Saved times older than a day no longer count.
   const old = gateState(Array.from({ length: UPSTREAM_PER_DAY }, () => clock - 25 * 60 * 60_000));

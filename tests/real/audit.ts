@@ -1,3 +1,4 @@
+import { FEED_RULES } from '../../worker/data-checks';
 // Checks of what Dale says against NJ Transit's real files, tables and live feeds. Pure: the caller fetches. Every
 // problem is one plain sentence with counts, lines and dates only, never a trip, a vehicle or a position, because the
 // check's log is public. tests/unit/realDataAudit.test.ts plants each mistake these were written for.
@@ -215,16 +216,38 @@ export function stuckJobProblems(health: JobHealth, now: number): string[] {
 export interface LimitHealth {
   collection?: { reason?: string; bytes?: number; byteLimit?: number; databaseBytes?: number; databaseByteLimit?: number;
     reservedWrites?: number; dailyWriteReservationLimit?: number;
+    dataChecks?: { flags?: string[] };
     rawArchive?: { reason?: string; missing?: number; stuck?: number };
     archive?: { reason?: string; reservedBytes?: number; rawByteLimit?: number; classAReserved32Days?: number; rawClassALimit32Days?: number;
       classBReserved32Days?: number; rawClassBLimit32Days?: number } };
-  arrivalConfidence?: { reason?: string; bytes?: number; byteLimit?: number; refusedRowLimit?: number };
-  transitTrouble?: { reason?: string; coverage?: { polls?: number; predictionOmissions?: number } | null;
+  arrivalConfidence?: { reason?: string; bytes?: number; byteLimit?: number; refusedRowLimit?: number; possibleGaps?: number; failures?: number };
+  transitTrouble?: { reason?: string; coverage?: { polls?: number; predictionOmissions?: number; status?: string; archiveGaps?: number } | null;
+    budget?: Partial<Record<BudgetCounter, number>> & { limits?: Partial<Record<BudgetCounter, number>> };
     scratch?: { peakBytes?: number; byteLimit?: number }; ghostPendingDate?: string | null; ghostDaysSkipped?: { date: string; reason: string; retriedAt?: number }[] };
+  gates?: { enabled?: boolean; routes?: { state?: string }[] };
+  status?: { updateDiagnostics?: { trimmedUpdates?: number } };
+  pabtGates?: { truncated?: boolean };
+  latest?: { omitted?: number };
+  fleet?: { omitted?: number };
+  limits?: {
+    lastBoardIndexFailureAt?: number | null;
+    earlierBuses?: { lastSuccessAt?: number | null; lastRefusal?: Refusal | null };
+    droppedBatches?: { count: number; lastAt: number | null };
+    roadTimes?: { lastRefusal?: Refusal | null };
+    lastLimit?: (Refusal & { job: string }) | null;
+  };
 }
+type Refusal = { reason: string; at: number };
+type BudgetCounter = 'steps' | 'sqlWritesReserved' | 'classAReserved' | 'classBReserved';
+const BUDGET_NAMES: Record<BudgetCounter, string> = {
+  steps: 'Stats’ daily step allowance', sqlWritesReserved: 'Stats’ daily database write allowance',
+  classAReserved: 'Stats’ daily archive listing and write allowance', classBReserved: 'Stats’ daily archive read allowance',
+};
 /** Raw answers lost before the backups went live on Dec 12, 2026. They cannot come back; any more is news. */
 export const LOST_BEFORE_BACKUPS = 110;
 const LIMIT_WARNING = 0.8;
+/** The one known gap as of Dec 25, 2026. */
+const KNOWN_ARRIVAL_GAPS = 1;
 /** What each saving job says when a limit stopped it (`reason` in worker/history-journal.ts, raw-archive.ts, history-archive.ts,
  *  arrival-confidence.ts and transit-trouble.ts). Any other reason named after a limit is reported as it stands. */
 const STOPPED: Record<string, string> = { 'payload-limit': 'the newest answer was too large', 'storage-limit': 'its space is full', 'context-limit': 'the schedule file is too large',
@@ -232,12 +255,14 @@ const STOPPED: Record<string, string> = { 'payload-limit': 'the newest answer wa
   'step-limit': 'its work allowance for the day ran out', 'r2-budget': 'its archive reads or writes ran out', 'free-operation-budget': 'its archive reads or writes ran out', 'free-storage-budget': 'the archive is full' };
 /** Why a day's ghost-bus count was given up, for the reasons that are Dale's own doing (`ghostSkippedDays` in worker/transit-trouble.ts). */
 const GHOST_GIVEN_UP: Record<string, string> = { 'storage-limit': 'its space was full', 'archive-timeout': 'reading the archive took too long', 'rollup-invalid': 'the saved count did not check out',
-  'prior-rollup-pending': 'the count for the day before was still unfinished' };
+  'prior-rollup-pending': 'the count for the day before was still unfinished',
+  'schedule-context-unavailable': 'the saved schedule for that day could not be read or did not match',
+  'context-limit': 'finding the saved schedule hit a read, time or size limit' };
 /** Reasons `refillGhost` in worker/transit-trouble.ts gives one more try. */
-const GHOST_TRIED_AGAIN = new Set(['prior-rollup-pending', 'storage-limit']);
+const GHOST_TRIED_AGAIN = new Set(['prior-rollup-pending', 'storage-limit', 'context-limit']);
 /** Space or a daily allowance that is nearly used up, and work already dropped because of one. Every line here is something
  *  Jeff must hear about the same day, with the fix, instead of a note in a code comment. */
-export function limitProblems({ collection: c, arrivalConfidence: a, transitTrouble: t }: LimitHealth, now: number): string[] {
+export function limitProblems({ collection: c, arrivalConfidence: a, transitTrouble: t, gates, status, pabtGates, latest, fleet, limits }: LimitHealth, now: number): string[] {
   const problems: string[] = [], archive = c?.archive;
   const room: [string, number | undefined, number | undefined][] = [
     ['Bus answers waiting to be archived', c?.bytes, c?.byteLimit],
@@ -251,6 +276,11 @@ export function limitProblems({ collection: c, arrivalConfidence: a, transitTrou
     // A server from before this field leaves the whole part out.
     ...(t?.scratch ? [['Stats\' working space', t.scratch.peakBytes, t.scratch.byteLimit] as [string, number | undefined, number | undefined]] : []),
   ];
+  const budget = t?.budget;
+  if (budget?.limits) {
+    for (const counter of Object.keys(BUDGET_NAMES) as BudgetCounter[])
+      room.push([BUDGET_NAMES[counter], budget[counter], budget.limits[counter]]);
+  }
   for (const [name, used, limit] of room) {
     // A renamed field must not turn this check off without a word.
     if (used === undefined || !limit) problems.push(`${name}: the server did not say how much is used.`);
@@ -267,14 +297,44 @@ export function limitProblems({ collection: c, arrivalConfidence: a, transitTrou
   else if (lost > LOST_BEFORE_BACKUPS) problems.push(`${lost - LOST_BEFORE_BACKUPS} raw answers were lost for good since the backups went live.`);
   if (c?.rawArchive?.stuck) problems.push(`${c.rawArchive.stuck} raw answers are stuck and not archived.`);
   if (a?.refusedRowLimit) problems.push(`${a.refusedRowLimit} arrival history updates were refused for space.`);
+  if (a?.possibleGaps === undefined) problems.push('The server did not say how many possible gaps arrival history has.');
+  else if (a.possibleGaps > KNOWN_ARRIVAL_GAPS) problems.push(`Arrival history has ${a.possibleGaps} possible gaps, up from the one known gap.`);
+  if (a?.failures === undefined) problems.push('The server did not say how many arrival history failures there were.');
+  else if (a.failures > 0) problems.push(`Arrival history failed ${a.failures} times.`);
+  if (a?.reason === 'error') problems.push('Arrival history stopped with an error.');
+  const flags = c?.dataChecks?.flags;
+  if (!Array.isArray(flags)) problems.push('The server did not say whether the feeds answered and could be read.');
+  else for (const flag of flags) {
+    const match = typeof flag === 'string' && /^(feed-no-answer|feed-unreadable):(.+)$/.exec(flag);
+    if (!match) continue;
+    const feed = Object.hasOwn(FEED_RULES, match[2]!) ? match[2] : 'An unrecognized feed';
+    problems.push(match[1] === 'feed-no-answer' ? `${feed} did not answer.` : `${feed} gave an unreadable answer.`);
+  }
+  if (!Array.isArray(gates?.routes) || typeof gates.enabled !== 'boolean') problems.push('The server did not say which routes have live gates ready.');
+  else {
+    const paused = gates.routes.filter(route => route?.state === 'quota-paused').length;
+    if (paused) problems.push(`Live gates stopped at the request allowance for ${paused} route(s).`);
+    if (gates.enabled && !gates.routes.some(route => route?.state === 'ready')) problems.push('Live gates are on, but no route is ready.');
+  }
+  const trimmed = status?.updateDiagnostics?.trimmedUpdates;
+  if (trimmed !== undefined && trimmed > 0) problems.push(`Dale left ${trimmed} trip updates out of its latest live answer because it was too large.`);
+  if (pabtGates && typeof pabtGates.truncated !== 'boolean') problems.push('The server did not say whether it left out any Port Authority gate rows.');
+  else if (pabtGates?.truncated) problems.push('Dale left rows out of the Port Authority gate board because it was too large.');
+  if (latest?.omitted && latest.omitted > 0) problems.push(`Dale left ${latest.omitted} readings out of its latest data answer at the row limit.`);
+  if (fleet?.omitted && fleet.omitted > 0) problems.push(`Dale left ${fleet.omitted} bus or train positions out of the live map answer at a row limit.`);
   // Counted when Stats reads a finished day, because a save without its predictions still reports itself as a good save.
   const day = t?.coverage;
+  if (day?.status === undefined) problems.push('The server did not say how complete the last finished Stats day was.');
+  else if (day.status !== 'complete') problems.push(`Stats ${day.status === 'missing' ? 'has no' : 'has incomplete'} coverage for its last finished day.`);
+  if (day?.archiveGaps === undefined) problems.push('The server did not say how many archive gaps the last finished Stats day had.');
+  else if (day.archiveGaps > 0) problems.push(`Stats hit ${day.archiveGaps} archive gaps on its last finished day.`);
   if (day?.predictionOmissions === undefined) problems.push('The server did not say how many tidy copies are missing NJ Transit\'s predictions.');
   else if (day.predictionOmissions) problems.push(`NJ Transit's predictions did not fit in ${day.predictionOmissions} of ${day.polls} tidy copies on the last day Stats finished. The original answers have them.`);
+  if (limits) addRecentLimits(problems, limits, now);
   // A server from before these fields leaves them out. A week is long enough to hear about a day that cannot be counted again.
   const pending = t?.ghostPendingDate, age = (date: string) => now - Date.parse(`${date}T00:00:00Z`), skipped = t?.ghostDaysSkipped ?? [];
   for (const { date, reason, retriedAt } of skipped) {
-    if (!GHOST_GIVEN_UP[reason] || age(date) >= 8 * 24 * HOUR || date === pending) continue;
+    if (!Object.hasOwn(GHOST_GIVEN_UP, reason) || age(date) >= 8 * 24 * HOUR || date === pending) continue;
     // Only a server that also names the unfinished day has the second try.
     problems.push(pending !== undefined && GHOST_TRIED_AGAIN.has(reason) && !retriedAt
       ? `The ghost-bus count for ${date} is still missing: ${GHOST_GIVEN_UP[reason]}. Dale tries it again from the saved originals.`
@@ -286,4 +346,37 @@ export function limitProblems({ collection: c, arrivalConfidence: a, transitTrou
   if (pending && (retriedAt ? now - retriedAt > 24 * HOUR : age(pending) > 4 * 24 * HOUR))
     problems.push(`The ghost-bus count for ${pending} is still unfinished, and later days wait behind it.`);
   return problems;
+}
+
+const LIMIT_JOBS: Record<string, string> = {
+  'bus-history': 'Saving bus answers', 'raw-archive': 'The raw archive', 'tidy-archive': 'The archive of tidy copies',
+  'arrival-history': 'Arrival history', 'earlier-buses': 'Earlier buses', stats: 'Saving Stats totals', 'transit-trouble': 'Stats',
+  'pabt-gates': 'Saving gate matching rows', 'latest-readings': 'Saving the latest readings',
+};
+const EARLIER_REFUSALS: Record<string, string> = { 'future-batch': 'a saved answer was dated in the future', error: 'the saved data could not be processed' };
+function addRecentLimits(problems: string[], limits: NonNullable<LimitHealth['limits']>, now: number) {
+  const recent = (at: number | null | undefined) => typeof at === 'number' && at > now - 24 * HOUR && at <= now;
+  if (recent(limits.lastBoardIndexFailureAt)) problems.push('Dale could not index a saved board for ghost-bus counts in the last 24 hours.');
+  const dropped = limits.droppedBatches;
+  if (dropped && dropped.count > 0 && recent(dropped.lastAt))
+    problems.push(`Dale has left bus records out of ${dropped.count} saved polls because a batch was too large, most recently in the last 24 hours.`);
+  const earlier = limits.earlierBuses?.lastRefusal;
+  if (earlier && recent(earlier.at)) {
+    const code = earlier.reason;
+    const reason = Object.hasOwn(EARLIER_REFUSALS, code) ? EARLIER_REFUSALS[code]
+      : Object.hasOwn(STOPPED, code) ? STOPPED[code] : 'the server did not say why';
+    const saved = limits.earlierBuses?.lastSuccessAt;
+    const recovery = saved === earlier.at ? ' The checkpoint still advanced.'
+      : typeof saved === 'number' && saved > earlier.at ? ' It saved data again afterward.' : '';
+    problems.push(`Earlier buses could not save all its data in the last 24 hours because ${reason}.${recovery}`);
+  }
+  const road = limits.roadTimes?.lastRefusal;
+  if (road && recent(road.at) && (road.reason === 'hourly-cap' || road.reason === 'daily-cap'))
+    problems.push(`Road times stopped at Dale’s ${road.reason === 'hourly-cap' ? 'hourly' : 'daily'} request allowance in the last 24 hours.`);
+  const event = limits.lastLimit;
+  if (event && recent(event.at) && !(event.job === 'earlier-buses' && event.at === earlier?.at)) {
+    const job = Object.hasOwn(LIMIT_JOBS, event.job) ? LIMIT_JOBS[event.job] : 'A saving job';
+    const reason = Object.hasOwn(STOPPED, event.reason) ? STOPPED[event.reason] : 'the server did not say which limit';
+    problems.push(`${job} stopped at a limit in the last 24 hours because ${reason}.`);
+  }
 }

@@ -90,8 +90,8 @@ export interface PabtGateRow { route: string; header: string; sched: string; gat
 /** Port Authority's board is asked at least this often, so a posted gate is never more than about 2 minutes old
  * (Jeff, Nov 28, 2026: "Dale served the gate himself", for the travel helper's 166 trip). */
 export const PABT_GATE_MS = 2 * 60_000;
-/** Kept well under a Durable Object value's 128 KiB, even at rush hour (Neon Nov28 j). */
-export const PABT_ROWS_MAX = 800, PABT_BYTES_MAX = 100_000;
+/** BusFeed uses SQLite storage. Leave room for the matching rows in the same saved value. */
+export const PABT_ROWS_MAX = 3_000, PABT_BYTES_MAX = 750_000;
 const PABT_FIELD_MAX = 80;
 /** Gate rows from a getBusDV board. Odd or missing text becomes "", never a guess; vehicle_id is never kept.
  * A board whose rows all fail to read is undefined, so it never replaces the last good board with nothing. */
@@ -107,6 +107,7 @@ function parsedPabtGateRows(value: unknown): Omit<PabtBoard, 'at'> | undefined {
     return t.length <= PABT_FIELD_MAX ? t : '';
   };
   // Counted in UTF-8 bytes, as storage counts them, not string length (Codex, Greptile on #339).
+  const encoder = new TextEncoder();
   let found = false, total = 0, bytesUsed = 2, truncated = false;
   for (const board of boards) {
     const rows = board && typeof board === 'object' ? (board as { DVTrip?: unknown }).DVTrip : undefined;
@@ -118,7 +119,7 @@ function parsedPabtGateRows(value: unknown): Omit<PabtBoard, 'at'> | undefined {
       const r = row as Record<string, unknown>, route = text(r.public_route), sched = text(r.sched_dep_time);
       if (!route || !sched) continue;
       const kept: PabtGateRow = { route, header: text(r.header), sched, gate: text(r.lanegate), status: text(r.departurestatus) };
-      const size = new TextEncoder().encode(JSON.stringify(kept)).length + 1;
+      const size = encoder.encode(JSON.stringify(kept)).length + Number(out.length > 0);
       if (out.length >= PABT_ROWS_MAX || bytesUsed + size > PABT_BYTES_MAX) { truncated = true; continue; }
       out.push(kept); bytesUsed += size;
     }

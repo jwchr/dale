@@ -105,7 +105,8 @@ export class StatsStore {
   private trains?: TrainFleet;
   private trainsUnsaved = false;
   constructor(private storage: Storage, private budget: Budget, now: number,
-    private bucket?: HistoryBucket, private troubleEnabled = false) {
+    private bucket?: HistoryBucket, private troubleEnabled = false,
+    private stopped?: (reason: 'storage-limit' | 'write-budget', at: number) => void) {
     this.tally = createStatsTally({ now, counties: NJ_COUNTIES });
   }
 
@@ -181,8 +182,10 @@ export class StatsStore {
 
   private reserveStatsWrite(now: number) {
     const size = this.storage.sql.databaseSize;
-    return Number.isSafeInteger(size) && size < DATABASE_HEADROOM_BYTES
-      && this.budget.reserveSpareWrites(1, now, KEEP_WRITES);
+    const hasSpace = Number.isSafeInteger(size) && size < DATABASE_HEADROOM_BYTES;
+    if (hasSpace && this.budget.reserveSpareWrites(1, now, KEEP_WRITES)) return true;
+    this.stopped?.(hasSpace ? 'write-budget' : 'storage-limit', now);
+    return false;
   }
 
   private async persist(now: number, days: ReturnType<typeof this.tally.finishedDays>) {

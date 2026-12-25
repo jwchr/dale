@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { HistoryJournal } from '../../worker/history-journal';
 import { createFeedClass } from '../../worker/service';
 // @ts-expect-error Native deployment helper intentionally has no declaration.
 import { disabledArchiveEvidence, preservesArchiveEvidence } from '../../scripts/disabled-archive-evidence.mjs';
@@ -38,8 +39,9 @@ function harness(enabled = true, blocked?: Promise<void>) {
   const env = { NJT_API_USERNAME: 'synthetic', NJT_API_PASSWORD: 'synthetic', HISTORY_COLLECTION: enabled ? 'enabled' : 'disabled',
     FEED: { idFromName: () => 'one', get: () => object } };
   const object = new Feed(ctx, env);
-  const health = async (target = object) => (await (await target.fetch(new Request('https://test/v1/collection'))).json()).collection;
-  return { object, env, Feed, ctx, db, calls, health, clock: (value: number) => { now = value; },
+  const collection = async (target = object) => (await target.fetch(new Request('https://test/v1/collection'))).json();
+  const health = async (target = object) => (await collection(target)).collection;
+  return { object, env, Feed, ctx, db, calls, health, collection, clock: (value: number) => { now = value; },
     alarm: async (target = object) => { alarmAt = null; await target.alarm(); } };
 }
 describe('collector and existing relay lifecycle', () => {
@@ -96,6 +98,50 @@ describe('collector and existing relay lifecycle', () => {
     await h.object.fetch(new Request('https://test/v1/status')); expect(h.calls).toHaveLength(3);
     expect((await h.health()).observations).toBe(0);
   });
+
+  it('keeps the journal limit across UTC midnight, a healthy poll and a cold start from legacy state', async () => {
+    const h = harness(), midnight = Date.parse('2026-11-05T00:00:00Z'), at = midnight - 30_000;
+    h.clock(at);
+    const initial = await h.collection();
+    expect(initial.limits).toEqual({ lastBoardIndexFailureAt: null, earlierBuses: { lastSuccessAt: null, lastRefusal: null },
+      droppedBatches: { count: 0, lastAt: null }, roadTimes: { lastRefusal: null }, lastLimit: null });
+    h.db.prepare('UPDATE dale_history_budget SET reserved=?').run(1_000_000);
+    await h.alarm();
+    h.clock(midnight);
+    const restarted = new h.Feed(h.ctx, h.env);
+    await h.alarm(restarted);
+    const result = await h.collection(new h.Feed(h.ctx, h.env));
+    expect(result.collection.reason).toBe('collecting');
+    expect(result.limits).toEqual({ ...initial.limits, lastLimit: { job: 'bus-history', reason: 'quota-paused', at } });
+  });
+
+  it('keeps Earlier buses’ refusal on restart and records its next successful checkpoint', async () => {
+    const h = harness(), env = { ...h.env, EARLIER_BUSES: 'public' };
+    // The saved relay and history rows predate the new fields.
+    await h.alarm();
+    const worker = new h.Feed(h.ctx, env);
+    const original = HistoryJournal.prototype.reserveSpareWrites;
+    const refuseOnce = vi.spyOn(HistoryJournal.prototype, 'reserveSpareWrites').mockImplementation(function (this: HistoryJournal, ...args) {
+      return refuseOnce.mock.calls.length === 1 ? false : original.apply(this, args);
+    });
+    const refusedAt = NOW + 30_000;
+    try { h.clock(refusedAt); await h.alarm(worker); } finally { refuseOnce.mockRestore(); }
+    const refusal = { reason: 'write-budget', at: refusedAt };
+    const stopped = (await h.collection(worker)).limits;
+    expect(stopped.earlierBuses).toEqual({ lastSuccessAt: null, lastRefusal: refusal });
+    expect(stopped.lastLimit).toEqual({ job: 'earlier-buses', ...refusal });
+    // The next poll's own save carries the refusal, so it survives a restart without a write of its own.
+    const savedAt = NOW + 60_000;
+    h.clock(savedAt); await h.alarm(worker);
+    const saved = (await h.ctx.storage.get<Record<string, unknown>>('state-v1'))!;
+    const privateFields = { sourceReference: 'synthetic private reference' };
+    await h.ctx.storage.put('state-v1', { ...saved, earlierRefusal: { ...saved.earlierRefusal as object, ...privateFields },
+      lastLimit: { ...saved.lastLimit as object, ...privateFields } });
+    const restarted = (await h.collection(new h.Feed(h.ctx, env))).limits;
+    expect(restarted.earlierBuses).toEqual({ lastSuccessAt: savedAt, lastRefusal: refusal });
+    expect(restarted.lastLimit).toEqual({ job: 'earlier-buses', ...refusal });
+  });
+
 });
 
 describe('owner-bounded three-minute five-second cadence test',()=>{

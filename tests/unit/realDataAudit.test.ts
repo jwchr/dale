@@ -2,7 +2,7 @@
 import { expect, it } from 'vitest';
 import { CORRIDOR_LINES } from '../../src/domain/corridor';
 import type { Dataset } from '../../src/domain/types';
-import { countedDays, covers, dayTypeProblems, garageLeftBehind, hiddenBusProblems, historyProblems, holidayTableProblems, limitProblems, lostGateProblems, missingTables, sameService, stuckJobProblems } from '../real/audit';
+import { countedDays, covers, dayTypeProblems, garageLeftBehind, hiddenBusProblems, historyProblems, holidayTableProblems, limitProblems, lostGateProblems, missingTables, sameService, stuckJobProblems, type LimitHealth } from '../real/audit';
 import { HOLIDAY_TABLES, type HolidayTable } from '../real/holidayTables';
 import { nyDataset, nyTrip } from '../helpers/nyNow';
 
@@ -149,12 +149,14 @@ it('catches a job that stopped without an error', () => {
 });
 
 const NOW = Date.parse('2026-12-25T12:00:00Z');
-it('says when a limit is nearly used up or has already dropped something', () => {
-  const healthy = () => ({
-    collection: { reason: 'collecting', bytes: 104, byteLimit: 400, databaseBytes: 262, databaseByteLimit: 2000, reservedWrites: 68, dailyWriteReservationLimit: 1000, rawArchive: { reason: 'ready', missing: 110, stuck: 0 },
+const healthy = () => ({
+    gates: { enabled: true, routes: [{ state: 'ready' }] },
+    collection: { dataChecks: { flags: [] as string[] }, reason: 'collecting', bytes: 104, byteLimit: 400, databaseBytes: 262, databaseByteLimit: 2000, reservedWrites: 68, dailyWriteReservationLimit: 1000, rawArchive: { reason: 'ready', missing: 110, stuck: 0 },
       archive: { reason: 'ready', reservedBytes: 75, rawByteLimit: 498, classAReserved32Days: 1_812, rawClassALimit32Days: 2_850,
         classBReserved32Days: 3_014, rawClassBLimit32Days: 8_850 } },
-    arrivalConfidence: { reason: 'ready', bytes: 134, byteLimit: 400, refusedRowLimit: 0 }, transitTrouble: { reason: 'ready', coverage: { polls: 2787, predictionOmissions: 0 } } });
+    arrivalConfidence: { reason: 'ready', bytes: 134, byteLimit: 400, refusedRowLimit: 0, possibleGaps: 1, failures: 0 },
+    transitTrouble: { reason: 'ready', coverage: { polls: 2787, predictionOmissions: 0, status: 'complete', archiveGaps: 0 } } });
+it('says when a limit is nearly used up or has already dropped something', () => {
   expect(limitProblems(healthy(), NOW)).toEqual([]);
   const with_ = (change: (h: ReturnType<typeof healthy>) => void) => { const h = healthy(); change(h); return limitProblems(h, NOW); };
   expect(with_((h) => { h.arrivalConfidence.bytes = 319; })).toEqual([]);
@@ -207,7 +209,106 @@ it('says when a limit is nearly used up or has already dropped something', () =>
   expect(unfinished(null)).toEqual([]);
   // Too old to act on, or waiting on something that is not a limit.
   expect(skipped('2026-12-16', 'storage-limit')).toEqual([]);
-  expect(skipped('2026-12-24', 'schedule-context-unavailable')).toEqual([]);
   // An answer without these fields is a problem of its own, never a pass.
-  expect(limitProblems({}, NOW)).toHaveLength(14);
+  expect(limitProblems({}, NOW)).toHaveLength(20);
+});
+
+it('names no-answer and unreadable feeds and ignores agency quality warnings', () => {
+  const health = healthy();
+  health.collection.dataChecks.flags = ['feed-no-answer:getTripUpdates', 'feed-unreadable:getVehiclePositions',
+    'busdv-repeats', 'river-line-low', 'feed-empty:getAlerts', 'feed-unchanged:getVehiclePositions'];
+  expect(limitProblems(health, NOW)).toEqual(['getTripUpdates did not answer.', 'getVehiclePositions gave an unreadable answer.']);
+});
+
+it('checks both coverage and archive gaps on the last finished Stats day', () => {
+  const health = healthy();
+  Object.assign(health.transitTrouble.coverage, { status: 'partial', archiveGaps: 2 });
+  expect(limitProblems(health, NOW)).toEqual([
+    'Stats has incomplete coverage for its last finished day.', 'Stats hit 2 archive gaps on its last finished day.',
+  ]);
+  health.transitTrouble.coverage.status = 'complete';
+  expect(limitProblems(health, NOW)).toEqual(['Stats hit 2 archive gaps on its last finished day.']);
+});
+
+it('warns at exactly 80 percent of every reported Stats allowance, with 79 percent and older budgets quiet', () => {
+  const values = (n: number) => ({ steps: n, sqlWritesReserved: n, classAReserved: n, classBReserved: n });
+  const health = (n: number, limits?: ReturnType<typeof values>): LimitHealth => {
+    const base = healthy();
+    return { ...base, transitTrouble: { ...base.transitTrouble, budget: { ...values(n), limits } } };
+  };
+  expect(limitProblems(health(80), NOW)).toEqual([]);
+  expect(limitProblems(health(79, values(100)), NOW)).toEqual([]);
+  expect(limitProblems(health(80, values(100)), NOW)).toEqual([
+    'Stats’ daily step allowance: 80% of the limit is used.',
+    'Stats’ daily database write allowance: 80% of the limit is used.',
+    'Stats’ daily archive listing and write allowance: 80% of the limit is used.',
+    'Stats’ daily archive read allowance: 80% of the limit is used.',
+  ]);
+});
+
+it('reports new arrival-history gaps, counted failures and an active error independently', () => {
+  const health = healthy();
+  expect(limitProblems(health, NOW)).toEqual([]);
+  Object.assign(health.arrivalConfidence, { possibleGaps: 2, failures: 3, reason: 'error' });
+  expect(limitProblems(health, NOW)).toEqual([
+    'Arrival history has 2 possible gaps, up from the one known gap.',
+    'Arrival history failed 3 times.', 'Arrival history stopped with an error.',
+  ]);
+});
+
+it('reports quota-paused routes independently of readiness and allows unavailable lines beside a ready one', () => {
+  const health = healthy();
+  health.gates.routes.push({ state: 'unavailable' });
+  expect(limitProblems(health, NOW)).toEqual([]);
+  health.gates.routes.push({ state: 'quota-paused' });
+  expect(limitProblems(health, NOW)).toEqual(['Live gates stopped at the request allowance for 1 route(s).']);
+  health.gates.routes = [{ state: 'empty' }, { state: 'stale' }, { state: 'unavailable' }];
+  expect(limitProblems(health, NOW)).toEqual(['Live gates are on, but no route is ready.']);
+  health.gates.enabled = false;
+  expect(limitProblems(health, NOW)).toEqual([]);
+});
+
+it('reports cuts on the status, board, readings and fleet answers', () => {
+  const health: LimitHealth = { ...healthy(), status: { updateDiagnostics: { trimmedUpdates: 7 } },
+    pabtGates: { truncated: true }, latest: { omitted: 4 }, fleet: { omitted: 2 } };
+  expect(limitProblems(health, NOW)).toEqual([
+    'Dale left 7 trip updates out of its latest live answer because it was too large.',
+    'Dale left rows out of the Port Authority gate board because it was too large.',
+    'Dale left 4 readings out of its latest data answer at the row limit.',
+    'Dale left 2 bus or train positions out of the live map answer at a row limit.',
+  ]);
+  expect(limitProblems({ ...healthy(), status: {}, pabtGates: { truncated: false }, fleet: { omitted: 0 } }, NOW)).toEqual([]);
+});
+
+it('retains stops from before UTC midnight for 24 hours and ignores older servers, old events and future events', () => {
+  const at = NOW - 23 * 3_600_000, health = healthy();
+  const events = (time: number): LimitHealth['limits'] => ({
+    lastBoardIndexFailureAt: time, droppedBatches: { count: 2, lastAt: time },
+    earlierBuses: { lastRefusal: { reason: 'write-budget', at: time }, lastSuccessAt: time + 10 },
+    roadTimes: { lastRefusal: { reason: 'daily-cap', at: time } },
+    lastLimit: { job: 'transit-trouble', reason: 'step-limit', at: time },
+  });
+  expect(limitProblems({ ...health, limits: events(at) }, NOW)).toEqual([
+    'Dale could not index a saved board for ghost-bus counts in the last 24 hours.',
+    'Dale has left bus records out of 2 saved polls because a batch was too large, most recently in the last 24 hours.',
+    "Earlier buses could not save all its data in the last 24 hours because the day's database writes ran out. It saved data again afterward.",
+    'Road times stopped at Dale’s daily request allowance in the last 24 hours.',
+    'Stats stopped at a limit in the last 24 hours because its work allowance for the day ran out.',
+  ]);
+  for (const t of [NOW - 24 * 3_600_000, NOW + 1]) expect(limitProblems({ ...health, limits: events(t) }, NOW)).toEqual([]);
+  expect(limitProblems(health, NOW)).toEqual([]);
+});
+
+it('reports a missing saved schedule and says when a context limit gets one retry', () => {
+  const check = (reason: string) => {
+    const base = healthy();
+    return limitProblems({ ...base, transitTrouble: { ...base.transitTrouble, ghostPendingDate: null,
+      ghostDaysSkipped: [{ date: '2026-12-24', reason }] } }, NOW);
+  };
+  expect(check('schedule-context-unavailable')).toEqual([
+    'The ghost-bus count for 2026-12-24 was given up: the saved schedule for that day could not be read or did not match.',
+  ]);
+  expect(check('context-limit')).toEqual([
+    'The ghost-bus count for 2026-12-24 is still missing: finding the saved schedule hit a read, time or size limit. Dale tries it again from the saved originals.',
+  ]);
 });

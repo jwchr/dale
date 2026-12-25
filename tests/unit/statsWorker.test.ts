@@ -711,6 +711,8 @@ it('retries a refused day insert after restart without replacing an already fini
   expect((await h.checkpoint()).pending).toHaveLength(1);
   expect(reserve.mock.calls.filter(([, , keep]) => keep === 2500).map(([units]) => units)).toEqual([1, 1, 1, 1, 1]);
   expect(h.db.prepare('SELECT day FROM dale_stats_days').all()).toHaveLength(0);
+  const health = await (await h.request('/v1/collection')).json();
+  expect(health.limits.lastLimit).toEqual({ job: 'stats', reason: 'write-budget', at: start + 360_000 });
   h.time(start + 660_000); h.restart(); h.failPut(); await h.alarm();
   const row = h.db.prepare('SELECT body FROM dale_stats_days').get();
   expect(JSON.parse(String(row?.body)).regions.nj.distinct).toBe(2);

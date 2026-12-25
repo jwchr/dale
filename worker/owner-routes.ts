@@ -14,7 +14,7 @@ export const privateOwnerHeaders = { 'cache-control': 'private, no-store', 'vary
 export const ownerRoutesError = (error: string, status: number) => Response.json({ error }, { status, headers: privateOwnerHeaders });
 
 type OwnerRoutesQuery = { route: TroubleRoute; days: number };
-export type GhostSkippedDay = { date: string; reason: 'prior-rollup-pending' | 'storage-limit' | 'schedule-context-unavailable' | 'archive-timeout' | 'rollup-invalid';
+export type GhostSkippedDay = { date: string; reason: 'prior-rollup-pending' | 'storage-limit' | 'context-limit' | 'schedule-context-unavailable' | 'archive-timeout' | 'rollup-invalid';
   /** When the day got its second try from the saved originals, and that the try wrote its count too late for the run history. */
   retriedAt?: number; filled?: true };
 export function ownerRoutesQuery(url: URL): OwnerRoutesQuery | undefined {

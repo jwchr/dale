@@ -77,6 +77,7 @@ export interface RawArchiveState {
    *  error is a sourceError instead: nothing was lost on our side (Jeff, Nov 30, 2026: "why do we have 47 errors?").
    *  sourceErrors is absent in older checkpoints, whose failures still include source errors from before this split. */
   pending: Pending[]; reason: string; failures: number; missing: number; blockedSecrets: number; sourceErrors?: number;
+  lastLimit?: { reason: 'free-storage-budget' | 'free-operation-budget' | 'sql-write-budget'; at: number };
   /** When a storage, operation or SQL guard last refused raw saving (absent in older checkpoints). */
   budgetAt?: number;
   /** Records in each stream's last saved answer, for the status page (absent in older checkpoints). */
@@ -299,6 +300,8 @@ export class RawArchive {
         // A refusal during a budget stop keeps the stop's start, so bus refusals every poll never push back
         // statewide rail's hourly retry (CodeRabbit, #278). startRailBudgetRetry re-arms it at each retry.
         if (!BUDGET_REASONS.includes(this.state.reason) || this.state.budgetAt === undefined) this.state.budgetAt = now;
+        if (reason === 'free-storage-budget' || reason === 'free-operation-budget' || reason === 'sql-write-budget')
+          this.state.lastLimit = { reason, at: now };
         this.state.reason = reason; return false;
       }
       c.bytes += addBytes; c.a += addA; c.b += addB; c.writes += addWrites;
@@ -495,12 +498,12 @@ export class RawArchive {
     // Near a budget stop, recover the largest batch that still fits before giving up (Neon, #483).
     const cost = (items: Pending[]) => items.map(item => this.recoveryCost(item))
       .reduce((t, c) => ({ a: t.a + c.a, b: t.b + c.b }), { a: 0, b: 0 });
-    const before = { reason: this.state.reason, budgetAt: this.state.budgetAt };
+    const before = { reason: this.state.reason, budgetAt: this.state.budgetAt, lastLimit: this.state.lastLimit };
     for (let total = cost(recovering); !this.credit(0, total.a, total.b, now); total = cost(recovering)) {
       if (recovering.length === 1) return 'budget';
       recovering = recovering.slice(0, Math.ceil(recovering.length / 2));
       // A smaller batch that fits is not a budget stop, so the refusal above must not show as one.
-      this.state.reason = before.reason; this.state.budgetAt = before.budgetAt;
+      Object.assign(this.state, before);
     }
     const costs = new Map(recovering.map(item => [item, this.recoveryCost(item)]));
     await this.checkpoint();

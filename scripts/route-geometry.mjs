@@ -4,7 +4,7 @@ import { isLineListLabel, labelFitsSource } from './schedule-label.mjs';
 // Same version 2 caps as src/domain/routeDistance.ts. The file stores each distinct shape and stop path
 // once and maps every trip to its path.
 export const MAX_GEOMETRY_TRIPS = 20_000;
-const MAX_SOURCE_SHAPES = 4096, MAX_OUTPUT_SHAPES = 1024, MAX_OUTPUT_PATHS = 4096, MAX_POINTS = 100_000, MAX_BYTES = 4_000_000;
+const MAX_SOURCE_SHAPES = 4096, MAX_OUTPUT_SHAPES = 1024, MAX_OUTPUT_PATHS = 4096, MAX_POINTS = 100_000, MAX_GEOMETRY_BYTES = 4_000_000;
 const meters = (a, b) => {
   const rad = Math.PI / 180, p = (b[0] - a[0]) * rad, q = (b[1] - a[1]) * rad;
   const x = Math.sin(p / 2) ** 2 + Math.cos(a[0] * rad) * Math.cos(b[0] * rad) * Math.sin(q / 2) ** 2;
@@ -130,10 +130,11 @@ export const geometryLeftOut = counts => Object.fromEntries(GEOMETRY_COUNT_KEYS.
   .map(key => [key, counts[key]]));
 const MAX_COUNT = 1_000_000;
 export class GeometryError extends Error {
-  constructor(reason, message, counts) {
+  constructor(reason, message, counts, bytes) {
     super(message);
     this.reason = GEOMETRY_FAILURE_REASONS.includes(reason) ? reason : 'unexpected-exception';
     this.counts = counts;
+    if (this.reason === 'byte-limit') this.bytes = bytes;
   }
 }
 // Header-only presence check; never throws and never reads beyond the first line.
@@ -151,7 +152,9 @@ export function geometryFailureDiagnostic(error) {
     if (!Number.isSafeInteger(value) || value < 0 || value > MAX_COUNT) return { v: 3, reason, counts: null };
     counts[key] = value;
   }
-  return { v: 3, reason, counts };
+  const bytes = error instanceof GeometryError && reason === 'byte-limit' && Number.isSafeInteger(error.bytes)
+    && error.bytes > MAX_GEOMETRY_BYTES ? { bytes: error.bytes, byteLimit: MAX_GEOMETRY_BYTES } : {};
+  return { v: 3, reason, counts, ...bytes };
 }
 export function buildRouteGeometry(files, ds, sourceSHA256) {
   return buildRouteGeometryWithReport(files, ds, sourceSHA256).geometry;
@@ -278,6 +281,8 @@ function derive(files, ds, sourceSHA256, counts, bump) {
   counts.outputShapes = Object.keys(output.shapes).length;
   if (counts.outputShapes > MAX_OUTPUT_SHAPES) throw new GeometryError('shape-limit', 'Geometry size limit', counts);
   if (pathIds.size > MAX_OUTPUT_PATHS) throw new GeometryError('trip-limit', 'Geometry size limit', counts);
-  if (Buffer.byteLength(JSON.stringify(output)) > MAX_BYTES) throw new GeometryError('byte-limit', 'Geometry size limit', counts);
+  const bytes = Buffer.byteLength(JSON.stringify(output));
+  if (bytes > MAX_GEOMETRY_BYTES)
+    throw new GeometryError('byte-limit', `Route geometry is ${bytes} bytes. The Worker accepts at most ${MAX_GEOMETRY_BYTES} bytes.`, counts, bytes);
   return output;
 }

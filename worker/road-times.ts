@@ -17,10 +17,25 @@ export const UPSTREAM_PER_DAY = 1000;
 
 type Trip = { origin: Coordinates; stops: RoadStop[] };
 const CALLS_KEY = 'upstream-calls';
-export type GateStorage = { get(key: string): Promise<unknown>; put(key: string, value: number[]): Promise<void>; sync(): Promise<void> };
+export type RoadRefusal = { reason: 'hourly-cap' | 'daily-cap'; at: number };
+type CallState = (number | RoadRefusal)[];
+export type GateStorage = { get(key: string): Promise<unknown>; put(key: string, value: CallState): Promise<void>; sync(): Promise<void> };
 type RoutingSettings = { ROUTING_BASE_URL?: string; ROUTING_CONTACT?: string };
 export interface RoutingEnv extends RoutingSettings {
   ROUTING_GATE?: { idFromName(name: string): unknown; get(id: unknown): { fetch(request: Request): Promise<Response> } };
+}
+
+export async function roadTimesHealth(env: RoutingEnv): Promise<{ lastRefusal: RoadRefusal | null } | undefined> {
+  if (!env.ROUTING_GATE) return;
+  try {
+    const response = await env.ROUTING_GATE.get(env.ROUTING_GATE.idFromName('fossgis'))
+      .fetch(new Request('https://routing-gate.internal/health', { signal: AbortSignal.timeout(2000) }));
+    if (!response.ok) return;
+    const { lastRefusal } = await response.json() as { lastRefusal?: RoadRefusal };
+    return { lastRefusal: lastRefusal && Number.isSafeInteger(lastRefusal.at)
+      && (lastRefusal.reason === 'hourly-cap' || lastRefusal.reason === 'daily-cap')
+      ? { reason: lastRefusal.reason, at: lastRefusal.at } : null };
+  } catch { /* Health from this binding never blocks the collection answer. */ }
 }
 
 const error = (status: number, code = 'routing_unavailable') => Response.json({ error: code }, { status });
@@ -133,11 +148,27 @@ export class RoutingGate {
   private lastCallStart?: number;
   private lastCallEnd = 0;
   private calls: number[] = [];
-  private loaded = false;
+  private lastRefusal?: RoadRefusal;
+  private loadPending?: Promise<void>;
+
+  private load() {
+    return this.loadPending ??= this.state.storage.get(CALLS_KEY).then(saved => {
+      // Keep the call-time array: older Workers filter out the optional non-numeric last entry on rollback.
+      if (!Array.isArray(saved)) return;
+      this.calls = saved.filter((n): n is number => Number.isFinite(n));
+      const refusal = saved.at(-1) as Partial<RoadRefusal> | undefined;
+      if (refusal && typeof refusal.at === 'number' && Number.isSafeInteger(refusal.at) && (refusal.reason === 'hourly-cap' || refusal.reason === 'daily-cap'))
+        this.lastRefusal = { reason: refusal.reason, at: refusal.at };
+    }).catch(error => { this.loadPending = undefined; throw error; });
+  }
 
   constructor(private readonly state: { storage: GateStorage }, private readonly env: RoutingSettings, private readonly fetchImpl: typeof fetch = fetch, private readonly clock = Date.now) {}
 
   async fetch(request: Request): Promise<Response> {
+    if (request.method === 'GET' && new URL(request.url).pathname === '/health') {
+      try { await this.load(); } catch { return error(503); }
+      return Response.json({ lastRefusal: this.lastRefusal ?? null });
+    }
     // Private binding. The public Worker constructs this body from an allowlist.
     const { origin, stops, deadline } = await request.json() as Trip & { deadline: number };
     const remaining = deadline - this.clock();
@@ -158,21 +189,19 @@ export class RoutingGate {
     try {
       if (signal.aborted || this.clock() >= deadline) return stopped();
       // Fail closed before any upstream call when a search could pass either cap.
-      if (!this.loaded) {
-        // After a restart, read the saved call times before any upstream call; fail closed if storage cannot be read.
-        try {
-          const saved = await this.state.storage.get(CALLS_KEY);
-          this.calls = [...(Array.isArray(saved) ? saved.filter((n): n is number => Number.isFinite(n)) : []), ...this.calls];
-          this.loaded = true;
-        } catch {
-          console.warn('road_times_cap_store');
-          return error(503);
-        }
+      // Read the saved call times before any upstream call; fail closed if storage cannot be read.
+      try { await this.load(); } catch {
+        console.warn('road_times_cap_store');
+        return error(503);
       }
       const at = this.clock();
       this.calls = this.calls.filter(time => time > at - 24 * HOUR);
       const lastHour = this.calls.filter(time => time > at - HOUR).length;
       if (lastHour + 2 > UPSTREAM_PER_HOUR || this.calls.length + 2 > UPSTREAM_PER_DAY) {
+        this.lastRefusal = { reason: this.calls.length + 2 > UPSTREAM_PER_DAY ? 'daily-cap' : 'hourly-cap', at };
+        // No work goes upstream on a refusal, so save the event in the existing cap checkpoint here.
+        try { await this.state.storage.put(CALLS_KEY, [...this.calls, this.lastRefusal]); }
+        catch { console.warn('road_times_cap_store'); }
         console.warn('road_times_cap');
         return error(429, 'routing_limit');
       }
@@ -239,7 +268,7 @@ export class RoutingGate {
       // sync() waits for the flush: Cloudflare holds outgoing requests until then, so the start below is the real one.
       const nextCalls = [...this.calls, deadline];
       try {
-        await this.state.storage.put(CALLS_KEY, nextCalls);
+        await this.state.storage.put(CALLS_KEY, this.lastRefusal ? [...nextCalls, this.lastRefusal] : nextCalls);
         await this.state.storage.sync();
       } catch { throw new UpstreamError('road_times_cap_store'); }
       this.calls = nextCalls;

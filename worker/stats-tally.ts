@@ -118,7 +118,9 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
       }
       vehicles.sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
     }
-    return { v: 1, source: FLEET_SOURCE, receivedAt: now, sourceAt, vehicles: vehicles.slice(0, FLEET_MAX) };
+    const omitted = vehicles.length - FLEET_MAX;
+    return { v: 1, source: FLEET_SOURCE, receivedAt: now, sourceAt, vehicles: vehicles.slice(0, FLEET_MAX),
+      ...(omitted > 0 && { omitted }) };
   }
 
   function fleet2(now: number, trains?: TrainFleet, trainMaxAgeMs = FLEET_MAX_AGE_MS): FleetPacket2 | undefined | null {
@@ -132,15 +134,17 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
     fleetSeed ??= crypto.randomUUID();
     const keyDay = statsClock(trains.sourceAt).day;
     const keys = new Set(packet.vehicles.map(vehicle => vehicle.key));
+    let omitted = (packet.omitted ?? 0) + (trains.omitted ?? 0);
     for (const { id, route, lat, lon, at } of trains.fixes) {
-      if (packet.vehicles.length >= FLEET_MAX) break;
       // The answer itself must be fresh (above); on /v3/fleet a train's own report may be older (D118).
       if (at > trains.sourceAt || now - at > trainMaxAgeMs) continue;
       const key = fleetKey(fleetSeed, keyDay, `train:${id}`);
       if (keys.has(key)) continue;
       keys.add(key);
+      if (packet.vehicles.length >= FLEET_MAX) { omitted++; continue; }
       packet.vehicles.push({ key, kind: 'train', route, lat: round5(lat), lon: round5(lon), at });
     }
+    if (omitted > 0) packet.omitted = omitted;
     return packet;
   }
 

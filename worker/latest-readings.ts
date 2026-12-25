@@ -178,7 +178,7 @@ function itemTime(item: LatestItem): number | undefined {
   }
 }
 
-export function parseLatestReading(name: string, text: string): LatestItem[] | undefined {
+function parseReading(name: string, text: string): { items: LatestItem[]; omitted?: number } | undefined {
   const source = sourcesByName.get(name);
   if (!source) return;
   try {
@@ -188,13 +188,17 @@ export function parseLatestReading(name: string, text: string): LatestItem[] | u
     const display = items.filter(item => Object.keys(item).length);
     // A nonempty answer with nothing to show (an error record, say) keeps the last good items (CodeRabbit, #482).
     if (items.length && !display.length) return;
-    if (display.length <= MAX_ITEMS) return display;
-    return display.map(item => ({ item, at: itemTime(item) })).sort((a, b) => (b.at ?? 0) - (a.at ?? 0))
-      .slice(0, MAX_ITEMS).map(({ item }) => item);
+    if (display.length <= MAX_ITEMS) return { items: display };
+    const newest = display.map(item => ({ item, at: itemTime(item) })).sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
+    return { items: newest.slice(0, MAX_ITEMS).map(({ item }) => item), omitted: display.length - MAX_ITEMS };
   } catch { /* The private collector's acceptance and saved response are independent. */ }
 }
 
-type Reading = Pick<LatestSource, 'items' | 'receivedAt' | 'failedAt' | 'lastFailure'>;
+export function parseLatestReading(name: string, text: string): LatestItem[] | undefined {
+  return parseReading(name, text)?.items;
+}
+
+type Reading = Pick<LatestSource, 'items' | 'receivedAt' | 'failedAt' | 'lastFailure' | 'omitted'>;
 /** One feed's last raw answer and last failure, kept in private Durable Object storage so a restart can rebuild its reading. */
 export interface SavedReading { receivedAt?: number; text?: string; failedAt?: number; lastFailure?: string }
 export const SAVED_PREFIX = 'latest-raw:';
@@ -221,6 +225,8 @@ export class LatestReadings {
   private readonly lastSaved = new Map<string, SavedReading>();
   private savedText = 0;
 
+  constructor(private readonly stopped?: (reason: 'payload-limit' | 'storage-limit', at: number) => void) {}
+
   /**
    * Rebuilds readings from the raw answers saved before a restart, through the same parser a live answer takes, so a
    * restored reading can only be one the live path would show. Each keeps its own time, so the page shows its true age.
@@ -232,7 +238,7 @@ export class LatestReadings {
       const name = key.slice(SAVED_PREFIX.length);
       if (!key.startsWith(SAVED_PREFIX) || !sourcesByName.has(name) || !value || typeof value !== 'object') continue;
       const { receivedAt, text, failedAt, lastFailure } = value as Record<string, unknown>;
-      if (typeof text === 'string' && plausible(receivedAt)) this.accept(name, receivedAt, text);
+      if (typeof text === 'string' && plausible(receivedAt)) this.accept(name, receivedAt, text, true);
       if (typeof lastFailure === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(lastFailure) && plausible(failedAt)) this.fail(name, lastFailure, failedAt);
       this.lastSaved.set(name, { ...this.saved.get(name) });
     }
@@ -269,19 +275,21 @@ export class LatestReadings {
     this.pending.set(name, ++this.version);
   }
 
-  accept(name: string, receivedAt: number, text: string): void {
+  accept(name: string, receivedAt: number, text: string, restoring = false): void {
     const prior = this.readings.get(name);
     if (prior?.receivedAt !== undefined && prior.receivedAt > receivedAt) return;
-    const items = parseLatestReading(name, text);
+    const reading = parseReading(name, text);
     // An answer with nothing readable keeps the last good items but shows that the last try failed (Greptile, #482).
-    if (!items) { this.fail(name, 'unreadable', receivedAt); return; }
+    if (!reading) { this.fail(name, 'unreadable', receivedAt); return; }
     const failure = prior?.failedAt !== undefined && prior.failedAt > receivedAt
       ? { failedAt: prior.failedAt, lastFailure: prior.lastFailure } : {};
-    this.readings.set(name, { receivedAt, items, ...failure });
+    this.readings.set(name, { receivedAt, ...reading, ...failure });
     // A very large answer (over 750,000 characters), or one past the total for all feeds, is not saved; after a restart that feed waits for its
     // next answer, as before.
     const room = MAX_TOTAL_SAVED_TEXT - this.savedText + (this.saved.get(name)?.text?.length ?? 0);
-    this.remember(name, { receivedAt, ...(text.length <= Math.min(MAX_SAVED_TEXT, room) && { text }), ...failure });
+    const fits = text.length <= Math.min(MAX_SAVED_TEXT, room);
+    if (!fits && !restoring) this.stopped?.(text.length > MAX_SAVED_TEXT ? 'payload-limit' : 'storage-limit', receivedAt);
+    this.remember(name, { receivedAt, ...(fits && { text }), ...failure });
   }
 
   fail(name: string, lastFailure: string, failedAt: number): void {
@@ -293,9 +301,14 @@ export class LatestReadings {
   }
 
   body(at: number): string {
-    const packet: LatestResponse = { v: 1, at, sources: definitions.map(({ name, group, agency }) => ({
-      name, group, agency, items: [], ...this.readings.get(name),
-    })) };
+    let omittedRows = 0;
+    const sources = definitions.map(({ name, group, agency }) => {
+      const { omitted = 0, ...reading } = this.readings.get(name) ?? {};
+      omittedRows += omitted;
+      return { name, group, agency, items: [], ...reading };
+    });
+    // Source-level counts already drive the page's size warning. The new row-cap total is for health checks.
+    const packet: LatestResponse = { v: 1, at, sources, ...(omittedRows > 0 && { omitted: omittedRows }) };
     const encoder = new TextEncoder();
     const body = JSON.stringify(packet);
     let bytes = encoder.encode(body).byteLength;
