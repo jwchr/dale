@@ -371,6 +371,14 @@ describe('Transit Trouble replay and endpoint with real SQLite', () => {
     await restarted.step(nextMorning + 120_000, 5000);
     expect(restarted.health(nextMorning + 120_000).reason).toBe('sql-budget');
     expect(h.r2.usage.a).toBe(0);
+    h.db.prepare("UPDATE dale_trouble_control SET body=json_set(body,'$.writes',0,'$.steps',?)").run(TROUBLE_LIMITS.steps);
+    const stepsOnly = h.startJob();
+    await stepsOnly.step(nextMorning + 180_000, 5000);
+    expect(stepsOnly.health(nextMorning + 180_000)).toMatchObject({ reason: 'step-limit', budget: {
+      steps: TROUBLE_LIMITS.steps, limits: { steps: TROUBLE_LIMITS.steps, sqlWritesReserved: TROUBLE_LIMITS.writes,
+        classAReserved: TROUBLE_LIMITS.a, classBReserved: TROUBLE_LIMITS.b },
+    } });
+    expect(h.r2.usage.a).toBe(0);
     const nextUtc = Date.parse('2026-12-03T00:00:02Z');
     await finish({ ...h, job: restarted }, nextUtc, '2026-12-01');
     expect(scanStored(h).latestDay.busesSeen).toBe(1);
@@ -770,7 +778,7 @@ it('7: a statewide-size day of polls finishes inside one UTC day of step budget,
   for (; now < lastStep && summary(h)?.latestDay.date !== '2026-12-01'; now += 60_000) await h.job.step(now, 5000);
   expect(summary(h)?.latestDay).toMatchObject({ date: '2026-12-01', coverage: { status: 'complete' } });
   const health = h.job.health(now);
-  if (!('budget' in health)) throw new Error('Transit Trouble health has no budget');
+  if (!('replay' in health)) throw new Error('Transit Trouble health has no replay counters');
   const { budget } = health;
   expect(budget.steps).toBeLessThanOrEqual(TROUBLE_LIMITS.steps);
   expect(budget.classAReserved).toBeLessThanOrEqual(TROUBLE_LIMITS.a);
@@ -825,6 +833,23 @@ it('7b: the step counters name a deadline stop and reset at UTC midnight', async
   expect(fresh.replay.steps).toBe(1);
   // Yesterday's end counts are not carried over either (Codex on #531).
   expect(Object.values(fresh.replay.ends).reduce((sum, n) => sum + n, 0)).toBe(1);
+});
+
+it('7b2: a page too slow to read anything is retried and never noted as a spent day allowance', async () => {
+  const h = jobHarness(), at = dayWindow(date).start + 60_000, p = point(at, date), stops: string[] = [];
+  h.r2.poll(at, batch(h.ds, at, [p], [p]), h.ctx);
+  const realNow = performance.now.bind(performance);
+  let late = 0;
+  // The first listing uses up the whole step.
+  const slow = { ...h.r2.bucket, list: async (...args: Parameters<typeof h.r2.bucket.list>) => { late = 10_000; return h.r2.bucket.list(...args); } };
+  const job = new TransitTrouble(h.storage, h.journal, slow, undefined, reason => stops.push(reason));
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => realNow() + late);
+  try { await job.step(nextMorning, 5000); } finally { clock.mockRestore(); }
+  const health = job.health(nextMorning);
+  if (!('replay' in health)) throw new Error('Transit Trouble health has no replay counters');
+  expect(health.replay).toMatchObject({ steps: 1, batches: 0 });
+  expect(health).toMatchObject({ reason: 'archive-retry', retryAt: nextMorning + 60_000 });
+  expect(stops).toEqual([]);
 });
 
 it('7c: a damaged saved step counter never stops the next step (Codex on #531)', async () => {

@@ -30,7 +30,7 @@ export class TroubleArchive {
   constructor(private readonly bucket: ArchiveReader) {}
 
   /** Pin the first receipt, or search one replay step for a receipt that names the prior service date.
-   *  null means the context could not be verified or the scan did not exhaust the range. */
+   *  null means the scan hit a limit; unavailable means a receipt or its schedule could not be verified. */
   async firstContext(start: number, end: number, deadline: number, matches?: (batch: TroubleBatch) => boolean) {
     if (end <= start) return;
     const page = this.page(start, end - 1, deadline);
@@ -46,7 +46,7 @@ export class TroubleArchive {
           let mismatch = false;
           const value = await page.read(row, matches && (batch => !(mismatch = !matches(batch))));
           if (matches && !value) { unreadable ||= !mismatch; continue; }
-          return value?.context ? { batch: value.batch, context: value.context } : null;
+          return value?.context ? { batch: value.batch, context: value.context } : 'unavailable' as const;
         }
         if (listing.exhausted) break;
         const next = listing.rows.at(-1)?.after ?? listing.after;
@@ -54,7 +54,7 @@ export class TroubleArchive {
         after = next;
       }
     }
-    if (unreadable) return null;
+    if (unreadable) return 'unavailable' as const;
   }
 
   page(start: number, end: number, deadline: number) {

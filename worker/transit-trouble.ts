@@ -10,7 +10,7 @@ import { LIVE_MAX_AGE_MS, validServiceDate } from '../src/domain/liveBus';
 import { addDays, localYmd } from '../src/domain/time';
 import { type ArchiveReader } from './arrival-backfill';
 import { A_LIMIT, B_LIMIT, CORRIDOR_RESERVE, type HistoryArchive, type HistoryBucket } from './history-archive';
-import { HISTORY_HOT_MS, type HistoryJournal, type HistoryStorage } from './history-journal';
+import { HISTORY_HOT_MS, type HistoryJournal, type HistoryStorage, type LimitReason } from './history-journal';
 import { ArchiveFailure, BATCHES_PER_STEP, LISTS_PER_STEP, STEP_MS, TroubleArchive, type StepCause } from './transit-trouble-archive';
 import { DAY_MS, EASTERN, MAX_POLL_GAP, carriedStops, dayWindow, finishDay, flushGhostFixes, foldGhostPoll, foldPoll, integer, isoDate, newWork, object, utcDate,
   type DayReport, type GhostFixRow, type TroubleBatch, type TroubleWork } from './transit-trouble-reducer';
@@ -164,7 +164,10 @@ function noteGhostSkip(state: Control, date: string, reason: GhostSkippedDay['re
     { date, reason, ...(typeof old === 'object' && old.retriedAt ? { retriedAt: old.retriedAt } : {}) }];
 }
 const nextUtc = (now: number) => Date.parse(nextUtcDay(utcDate(now)) + 'T00:00:00Z');
-const emptyHealth = (reason: Reason) => ({ operation: 'transit-trouble', methodVersion: METHOD_VERSION, reason });
+const budgetLimits = { steps: TROUBLE_LIMITS.steps, sqlWritesReserved: TROUBLE_LIMITS.writes,
+  classAReserved: TROUBLE_LIMITS.a, classBReserved: TROUBLE_LIMITS.b };
+const emptyHealth = (reason: Reason) => ({ operation: 'transit-trouble', methodVersion: METHOD_VERSION, reason,
+  budget: { steps: 0, sqlWritesReserved: 0, classAReserved: 0, classBReserved: 0, limits: budgetLimits } });
 const count = (v: unknown) => integer(v) && v >= 0 ? v : 0;
 /** Today's public replay step counters: totals plus how each step ended, all counts (no keys, times or IDs). */
 const replayHealth = (stats: ReplayStats | undefined): ReplayStats & { ends: Record<StepEnd, number> } => {
@@ -241,7 +244,7 @@ export class TransitTrouble {
   /** Scratch was written since the last save, which then measures it once for the peak. */
   private scratchChanged = false;
 
-  constructor(private readonly storage: HistoryStorage, private readonly journal: HistoryJournal, reader: ArchiveReader, private readonly ghost?: GhostJobInputs) {
+  constructor(private readonly storage: HistoryStorage, private readonly journal: HistoryJournal, reader: ArchiveReader, private readonly ghost?: GhostJobInputs, private readonly stopped?: (reason: LimitReason, at: number) => void) {
     this.archive = new TroubleArchive(reader);
   }
 
@@ -311,8 +314,8 @@ export class TransitTrouble {
     if (state.day !== utc) Object.assign(state, { day: utc, steps: 0, ghostSteps: 0, writes: 0, a: 0, b: 0, replay: undefined });
     if (ghostStep && (state.ghostSteps ?? 0) + steps > TROUBLE_LIMITS.ghostSteps) return this.pause('step-limit', now, nextUtc(now));
     if (this.storage.sql.databaseSize >= TROUBLE_LIMITS.database) return this.pause('storage-limit', now);
-    if (state.writes + writes > TROUBLE_LIMITS.writes || (!ghostStep && state.steps + steps > TROUBLE_LIMITS.steps))
-      return this.pause('sql-budget', now, nextUtc(now));
+    if (!ghostStep && state.steps + steps > TROUBLE_LIMITS.steps) return this.pause('step-limit', now, nextUtc(now));
+    if (state.writes + writes > TROUBLE_LIMITS.writes) return this.pause('sql-budget', now, nextUtc(now));
     if (state.a + a + ha > TROUBLE_LIMITS.a || state.b + b + hb > TROUBLE_LIMITS.b) return this.pause('r2-budget', now, nextUtc(now));
     if (a || b) {
       const row = archiveUsage(this.storage.sql, now);
@@ -333,6 +336,8 @@ export class TransitTrouble {
   }
 
   private pause(reason: Reason, now: number, retryAt = now + MINUTE): false {
+    if (reason === 'step-limit' || reason === 'sql-budget' || reason === 'r2-budget'
+      || reason === 'storage-limit' || reason === 'context-limit') this.stopped?.(reason, now);
     this.reason = reason; this.retryAt = retryAt;
     return false;
   }
@@ -406,7 +411,8 @@ export class TransitTrouble {
   private async seedGhost(state: Control, job: Job, now: number, deadline: number) {
     const input = this.ghost!, date = job.date, window = dayWindow(date);
     const start = window.start - job.preroll!;
-    const skip = () => { job.ghostSkip = 'schedule-context-unavailable'; };
+    const skip = (reason: GhostSkippedDay['reason'] = 'schedule-context-unavailable') => { job.ghostSkip = reason; };
+    const noteLimit = () => { this.stopped?.('context-limit', now); };
     // Three Eastern dates, at most two UTC partitions and one sibling check per partition.
     // Reserve before probing. Optional probes cannot put the public replay into backoff.
     if (!this.reserve(state, now, 2, 1, 12, 12, 0, true, true)) return;
@@ -414,27 +420,37 @@ export class TransitTrouble {
       this.archive.firstContext(day.start, Math.min(day.end, now), deadline, matches);
     try {
       const current = await probe(window);
-      if (current === null) return skip();
+      if (current === null) { noteLimit(); return skip('context-limit'); }
+      if (current === 'unavailable') return skip();
       const nextDate = addDays(date, 1), previousDate = addDays(date, -1);
       // Each call has its own page counters. The reservation above already covers all three dates.
-      const [next, previous] = await Promise.all([probe(dayWindow(nextDate)), probe(dayWindow(previousDate))]);
+      // A neighbor whose schedule is over the size limit answers null, like a read limit: this day is still counted.
+      const neighbor = (...args: Parameters<typeof probe>) => probe(...args).catch(error => {
+        if (!(error instanceof ArchiveFailure) || error.reason !== 'context-limit') throw error;
+        return null;
+      });
+      const [nextContext, priorContext] = await Promise.all([neighbor(dayWindow(nextDate)), neighbor(dayWindow(previousDate))]);
+      const next = nextContext === 'unavailable' ? undefined : nextContext ?? undefined;
+      const previous = priorContext === 'unavailable' ? undefined : priorContext ?? undefined;
+      let limited = nextContext === null || priorContext === null;
       // An overnight batch that explicitly names this service date can pin a day without daytime receipts.
       let dated = current ?? (next && referencesServiceDate(next.batch, date) ? next : undefined);
       let overnightIncomplete = false;
-      if (!dated && next !== undefined) {
+      if (!dated && nextContext !== undefined) {
         // Reserve one bounded scan, including possible sibling listings and one schedule load.
         // This belongs to the private probe and does not debit a public replay step.
-        const reserved = this.reserve(state, now, 2, 0, 2 * LISTS_PER_STEP, READS, 0, true, true);
-        const overnight = reserved ? await probe(dayWindow(nextDate), batch => referencesServiceDate(batch, date)).catch(error => {
-          if (!(error instanceof ArchiveFailure) || error.reason !== 'context-limit') throw error;
-          return null;
-        }) : null;
-        dated = overnight ?? undefined;
-        overnightIncomplete = overnight === null;
+        // A spent allowance is not a size limit: nothing was read, so the day waits for the allowance to come back.
+        if (!this.reserve(state, now, 2, 0, 2 * LISTS_PER_STEP, READS, 0, true, true)) return;
+        const overnight = await neighbor(dayWindow(nextDate), batch => referencesServiceDate(batch, date));
+        limited ||= overnight === null;
+        overnightIncomplete = overnight === null || overnight === 'unavailable';
+        dated = overnight === 'unavailable' ? undefined : overnight ?? undefined;
       }
+      // A limit on a neighboring date only leaves the board match partial. The day itself is still counted.
+      if (limited) noteLimit();
       // A board-only day with no dated GPS receipt uses the installed schedule if its calendar covers the date.
       const ds = dated?.context.ds ?? input.ds;
-      if (!dated && !(Date.parse(ds.meta.builtAt) <= window.start)) return skip();
+      if (!dated && !(Date.parse(ds.meta.builtAt) <= window.start)) return skip(limited ? 'context-limit' : undefined);
       if (!Object.values(ds.calendars).some(calendar => calendar.added.includes(date) || (date >= calendar.start && date <= calendar.end))) return skip();
       const trips = ghostSchedule(ds, date), currentTrips = Object.values(trips);
       const ghostStart = currentTrips.reduce((from, trip) =>
@@ -446,7 +462,7 @@ export class TransitTrouble {
       const neighbors = (day: string, schedule: Dataset) => Object.fromEntries(Object.entries(ghostSchedule(schedule, day))
         .filter(([, trip]) => currentTrips.some(current => Math.abs(current.scheduledAt - trip.scheduledAt) <= span)));
       const adjacentRoster = { ...neighbors(previousDate, previous?.context.ds ?? input.ds), ...neighbors(nextDate, next?.context.ds ?? input.ds) };
-      job.boardContextIncomplete = previous === null || next === null || overnightIncomplete;
+      job.boardContextIncomplete = limited || priorContext === 'unavailable' || nextContext === 'unavailable' || overnightIncomplete;
       const adjacent = await this.joinGhostBoards(job, trips, adjacentRoster, now);
       const ghostReadyAt = ghostReceiptEnd(Object.values(adjacentRoster), ghostEnd);
       Object.assign(job, { ghostStart, ghostEnd, ghostContext: dated?.batch.contextKey, ghostFeedVersion: ds.meta.feedVersion,
@@ -454,8 +470,9 @@ export class TransitTrouble {
       if (now <= ghostReadyAt) job.ghostReplayFrom = window.end + LIVE_MAX_AGE_MS + 1;
       return { trips, adjacent, adjacentRoster };
     } catch (error) {
+      // A slow read is not a limit: the caller keeps the day and tries it again.
       if (!(error instanceof ArchiveFailure) || error.reason !== 'context-limit') throw error;
-      return skip();
+      noteLimit(); return skip('context-limit');
     }
   }
 
@@ -723,9 +740,11 @@ export class TransitTrouble {
         const retry = state.job!;
         retry.failures++;
         retry.retryAt = now + Math.min(60 * MINUTE, MINUTE * 2 ** Math.min(retry.failures - 1, 6));
-        state.reason = error.reason;
+        // One slow page is an archive retry. 'step-limit' is only for a day's spent step allowance (Neon on #565).
+        const reason = error.reason === 'step-limit' ? 'archive-retry' : error.reason;
+        state.reason = reason;
         tally(stepEnd, false);
-        if (this.reserve(state, now, 2)) this.pause(error.reason, now, retry.retryAt);
+        if (this.reserve(state, now, 2)) this.pause(reason, now, retry.retryAt);
         return;
       }
     }
@@ -808,7 +827,7 @@ export class TransitTrouble {
       .some(([used, limit]) => (used ?? 0) * 2 > limit)) return;
     const compact = (day: GhostSkippedDay) => day.date.replaceAll('-', '');
     const day = state.ghostSkippedDays?.filter((day): day is GhostSkippedDay => typeof day !== 'string' && !day.retriedAt
-      && (day.reason === 'prior-rollup-pending' || day.reason === 'storage-limit')
+      && (day.reason === 'prior-rollup-pending' || day.reason === 'storage-limit' || day.reason === 'context-limit')
       // Without its terminal-board rows a day would count buses as missing that the board had linked to a GPS.
       && this.ghost!.board.keeps(dayWindow(compact(day)).start - BOARD_LOOKBACK_MS, now))
       // The list is in the order days were skipped, which is not always date order (CodeRabbit, #555).
@@ -1169,7 +1188,7 @@ export class TransitTrouble {
           predictionOmissions: count(coverage.predictionOmissions), continuity: coverage.continuity === 'seeded' ? 'seeded' : 'uncertain',
         } : null,
         budget: { steps: sameDay ? count(state?.steps) : 0, sqlWritesReserved: sameDay ? count(state?.writes) : 0,
-          classAReserved: sameDay ? count(state?.a) : 0, classBReserved: sameDay ? count(state?.b) : 0 },
+          classAReserved: sameDay ? count(state?.a) : 0, classBReserved: sameDay ? count(state?.b) : 0, limits: budgetLimits },
         // A finished day leaves its room again, so its peak is kept for the real-data check to warn before a day no longer fits.
         scratch: { peakBytes: Math.max(count(state?.scratchPeak?.bytes), count(state?.scratchPeak?.before)), byteLimit: TROUBLE_LIMITS.scratch },
         // Days whose ghost-bus count was given up, so the real-data check can tell Jeff when it was for lack of space or time.

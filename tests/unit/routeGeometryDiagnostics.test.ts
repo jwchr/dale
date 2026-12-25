@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Dataset } from '../../src/domain/types';
 import baseline from '../fixtures/route-geometry-baseline.json';
 import { distanceM } from '../../src/domain/direction';
-import { parseRouteGeometry, MAX_GEOMETRY_TRIPS as PARSE_TRIPS } from '../../src/domain/routeDistance';
+import { parseRouteGeometry, MAX_GEOMETRY_TRIPS as PARSE_TRIPS, MAX_GEOMETRY_BYTES } from '../../src/domain/routeDistance';
 import {
   buildRouteGeometry, buildRouteGeometryWithReport, GeometryError, geometryFailureDiagnostic,
   GEOMETRY_COUNT_KEYS, GEOMETRY_FAILURE_REASONS, geometryLeftOut, MAX_GEOMETRY_TRIPS,
@@ -347,3 +347,21 @@ describe('a last stop just past the end of its shape', () => {
     expect(counts).toMatchObject({ matchedTrips: 1, tripEndClamped: 0, tripMeasureOutOfRange: 1 });
   });
 });
+
+it('refuses route geometry over the Worker’s UTF-8 byte limit with a counts-only diagnostic', () => {
+  const tripIds = Array.from({ length: 11_000 }, (_, i) => '雪'.repeat(123) + String(i).padStart(5, '0'));
+  const f = files();
+  const repeat = (name: string, lines: number) => {
+    const [header, ...template] = f[name]!.trimEnd().split('\n');
+    f[name] = header + '\n' + tripIds.flatMap(id => template.slice(0, lines).map(row => row.replace('PRIVTRIP_A', id))).join('\n');
+  };
+  repeat('trips.txt', 1);
+  repeat('stop_times.txt', 3);
+  const error = failure(() => buildRouteGeometry(f, dataset(tripIds), SHA));
+  expect(error.message).toContain(`The Worker accepts at most ${MAX_GEOMETRY_BYTES} bytes.`);
+  const diagnostic = geometryFailureDiagnostic(error);
+  expect(diagnostic).toMatchObject({ reason: 'byte-limit', byteLimit: MAX_GEOMETRY_BYTES });
+  expect(diagnostic.bytes).toBeGreaterThan(MAX_GEOMETRY_BYTES);
+  expect(JSON.stringify(diagnostic)).not.toMatch(SECRETS);
+  expect(JSON.stringify(diagnostic)).not.toContain('雪');
+}, 30_000);

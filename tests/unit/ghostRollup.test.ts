@@ -18,7 +18,7 @@ import { newRawArchiveState, RawArchive } from '../../worker/raw-archive';
 import { createFeedClass, createRouter } from '../../worker/service';
 import { readGhostRuns, readTrouble, retainGhostBoardFixes, TransitTrouble, TROUBLE_LIMITS } from '../../worker/transit-trouble';
 import { METHOD_VERSION } from '../../worker/transit-trouble-summary';
-import { TroubleArchive } from '../../worker/transit-trouble-archive';
+import { ArchiveFailure, BATCHES_PER_STEP, TroubleArchive } from '../../worker/transit-trouble-archive';
 import { MAX_POLL_GAP, dayWindow, flushGhostFixes, foldPoll, isoDate, matchContext, newWork, readBatch, utcDate, type TroubleBatch } from '../../worker/transit-trouble-reducer';
 import { batch, date, east, fixture, point, SECRET, service, STOP, TRIP, VEHICLE } from '../helpers/transitTrouble';
 
@@ -126,7 +126,7 @@ function replayHarness(ds = schedule()) {
   const seal = journalContext(ds, r2);
   const control = () => JSON.parse(String(db.prepare('SELECT body FROM dale_trouble_control WHERE method=?').get(METHOD_VERSION)?.body));
   const latest = async () => (await readTrouble(storage).json()).latestDay?.date;
-  return { ...r2, db, storage, archive, board, start, seal, control, latest, ds };
+  return { ...r2, db, storage, journal, archive, board, start, seal, control, latest, ds };
 }
 
 function bundle(seenAt: number, vehicle_id: string | null = VEHICLE) {
@@ -1830,6 +1830,37 @@ describe('Ghost rollup round eight', () => {
       expect.objectContaining({ key: expect.arrayContaining(['24:10']), scheduledAt: named, bucket: 'neither' }),
     ]);
   });
+
+  it('waits for the read allowance when it runs out before the overnight search, and never calls it a size limit', async () => {
+    const old = schedule(24 * 3600 + 10 * 60), installed = schedule();
+    installed.meta.feedVersion = 'synthetic-overnight-allowance';
+    installed.meta.builtAt = new Date(nextMorning - MINUTE).toISOString();
+    const h = replayHarness(installed), seal = journalContext(old, h);
+    const named = east('00:10:00', '2026-12-02');
+    // An unrelated receipt comes first, so the day's own schedule needs the overnight search.
+    const other = east('00:00:00', '2026-12-02');
+    h.seal(other, batch(installed, other, [point(other, '20261202')]));
+    seal(named, batch(old, named, [], [], { census: [{ ...point(named), ...fix(named, 0.6) }] }));
+    const stops: string[] = [];
+    const worker = new TransitTrouble(h.storage, h.journal, h.bucket,
+      { ds: installed, board: h.board, archive: h.archive, bucket: h.bucket }, reason => stops.push(reason));
+    // The first try only meets a slow read, so the day waits with its search still to do.
+    const slow = vi.spyOn(TroubleArchive.prototype, 'firstContext').mockRejectedValueOnce(new ArchiveFailure('step-limit', 'io-timeout'));
+    try { await worker.step(nextMorning, 5_000); } finally { slow.mockRestore(); }
+    stops.length = 0;
+    // Every step starts with room for one public page or the first three dates, but not for the overnight search after them.
+    const almostSpent = h.db.prepare("UPDATE dale_trouble_control SET body=json_set(body,'$.b',?)");
+    for (let i = 5; i < 15 && !stops.length; i++) {
+      almostSpent.run(TROUBLE_LIMITS.b - 12 - (2 * BATCHES_PER_STEP + 2));
+      await worker.step(nextMorning + i * MINUTE, 5_000);
+    }
+    expect(stops).toEqual(['r2-budget']);
+    expect(h.control().job?.ghostSkip).toBeUndefined();
+    expect(h.control().ghostPending).toMatchObject({ date });
+    // The allowance is back the next UTC day, and the day is counted.
+    for (let i = 0; i <= 40; i++) await worker.step(nextMorning + 24 * 60 * MINUTE + i * MINUTE, 5_000);
+    expect(h.available.get(rollupKey(rollupDate)), JSON.stringify(h.control())).toBeDefined();
+  });
 });
 
 it('CR9-1 marks known skipped days inside a last-seven-runs window as incomplete', async () => {
@@ -2386,7 +2417,7 @@ describe('Ghost rollup round thirteen (CodeRabbit, #428)', () => {
     expect(await scan()).toBeUndefined();
     // One receipt's compressed bytes are lost: it might have matched, so the scan is not proof of absence.
     r2.available.delete(second.manifest.slice(0, -'.manifest.json'.length));
-    expect(await scan()).toBeNull();
+    expect(await scan()).toBe('unavailable');
   });
 
   it('CR13-5 flags an unrecognized member of a mixed board response and keeps the other member rows', () => {
@@ -2772,6 +2803,56 @@ describe('Ghost rollup round fourteen', () => {
     expect(ghostBucket(trips[instance]!)).toBe('boardNoGps');
   });
 
+  it.each([
+    ['read allowance', null, 'context-limit'],
+    ['schedule size', new ArchiveFailure('context-limit'), 'context-limit'],
+    ['unreadable schedule', 'unavailable', 'schedule-context-unavailable'],
+  ] as const)('records a ghost skip for %s and keeps the reason on restart', async (_, answer, reason) => {
+    const h = replayHarness();
+    const probe = vi.spyOn(TroubleArchive.prototype, 'firstContext').mockImplementationOnce(async () => {
+      if (answer instanceof Error) throw answer;
+      return answer;
+    });
+    try { await h.start().step(nextMorning, 5000); } finally { probe.mockRestore(); }
+    const control = h.control();
+    expect(control.job?.ghostSkip).toBe(reason);
+    // Old checkpoints could still contain plain dates instead of reason records.
+    control.ghostSkippedDays = ['2026-11-30'];
+    h.db.prepare('UPDATE dale_trouble_control SET body=? WHERE method=?').run(JSON.stringify(control), METHOD_VERSION);
+    const restarted = h.start();
+    let at = nextMorning + MINUTE;
+    for (; at <= nextMorning + 10 * MINUTE && !(h.control().ghostSkippedDays ?? []).some((day: unknown) => typeof day === 'object'); at += MINUTE)
+      await restarted.step(at, 5000);
+    expect(h.start().health(at)).toMatchObject({ ghostDaysSkipped: [{ date: rollupDate, reason }] });
+  });
+
+  it.each([
+    ['a slow read of the day itself', '2026-12-01', new ArchiveFailure('step-limit', 'io-timeout')],
+    ['a read limit on the next day', '2026-12-02', null],
+    ['a read limit on the day before', '2026-11-30', null],
+    ['a schedule over the size limit on the next day', '2026-12-02', new ArchiveFailure('context-limit')],
+    ['a schedule over the size limit on the day before', '2026-11-30', new ArchiveFailure('context-limit')],
+  ] as const)('still counts a ghost day after %s', async (_, probed, answer) => {
+    const h = replayHarness(), at0 = dayWindow(probed.replaceAll('-', '')).start;
+    h.seal(AT, batch(h.ds, AT, [], [], { census: [{ ...point(AT), ...fix(AT, 0.6) }] }));
+    const real = TroubleArchive.prototype.firstContext;
+    let hit = 0;
+    const probe = vi.spyOn(TroubleArchive.prototype, 'firstContext').mockImplementation(function (this: TroubleArchive, ...args) {
+      // The slow read happens once; a read or size limit is met every time.
+      if (args[0] !== at0 || (hit++ && answer?.reason === 'step-limit')) return real.apply(this, args);
+      return answer ? Promise.reject(answer) : Promise.resolve(answer);
+    });
+    try {
+      // Checked after every step: a day skipped and then tried again would look fine at the end.
+      for (let step = 0; step < 10; step++) {
+        await run(h, nextMorning + step * 2 * 60_000, 1);
+        expect(h.control().ghostSkippedDays ?? []).toEqual([]);
+      }
+      expect(hit).toBeGreaterThan(0);
+      expect(archived(h)).toMatchObject({ trips: [{ bucket: 'moved' }, { bucket: 'neither' }] });
+    } finally { probe.mockRestore(); }
+  });
+
   it('CR14-7 checkpoints a failed private schedule probe and recovers after the public day', async () => {
     const h = replayHarness(), get = h.bucket.get.getMockImplementation()!;
     h.seal(AT, batch(h.ds, AT, [], [], { census: [{ ...point(AT), ...fix(AT, 0.6) }] }));
@@ -2900,6 +2981,17 @@ describe('Ghost rollup round fourteen', () => {
     // Counted in date order, a day joins the run history. Behind a newer day it cannot, so it stays a hole there.
     expect(h.dates()).toEqual(order === 'before' ? [] : ['2026-12-02', '2026-12-03']);
     expect(readGhostRuns(h.storage)?.through).toBe(order === 'before' ? '2026-12-03' : '2026-12-04');
+  });
+
+  it('retries a context-limited ghost day from a pre-upgrade checkpoint with board coverage', async () => {
+    const h = await skippedDays(), at = east('09:00:00', '2026-12-04');
+    h.mend();
+    const state = h.control();
+    state.ghostSkippedDays[0].reason = 'context-limit';
+    state.ghostSkippedDays.push('2026-11-30');
+    h.db.prepare('UPDATE dale_trouble_control SET body=? WHERE method=?').run(JSON.stringify(state), METHOD_VERSION);
+    await run(h, at, 90);
+    expect(h.available.has(rollupKey('2026-12-02'))).toBe(true);
   });
 
   it('counts the space a second try needs toward the peak the check warns about', async () => {

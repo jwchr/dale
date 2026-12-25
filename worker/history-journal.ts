@@ -37,6 +37,11 @@ export async function historyContextKey(ds: Dataset) {
   const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(ds)));
   return ds.meta.feedVersion + ':' + [...new Uint8Array(hash)].map(n => n.toString(16).padStart(2, '0')).join('');
 }
+export type LimitReason = 'payload-limit' | 'storage-limit' | 'quota-paused' | 'context-limit' | 'step-limit'
+  | 'sql-budget' | 'write-budget' | 'r2-budget' | 'free-storage-budget' | 'free-operation-budget' | 'sql-write-budget';
+export type LimitJob = 'bus-history' | 'tidy-archive' | 'raw-archive' | 'arrival-history' | 'earlier-buses' | 'stats' | 'transit-trouble' | 'pabt-gates' | 'latest-readings';
+export type LimitStop = { job: LimitJob; reason: LimitReason; at: number };
+export type DroppedBatches = { count: number; lastAt: number };
 type Reason = 'disabled' | 'starting' | 'collecting' | 'feed-gap' | 'quota-paused' | 'payload-limit' | 'storage-limit' | 'schedule-context-unavailable';
 interface InterruptedAttempt { attemptAt: number; detectedAt: number; contextKey?: string; contextUnknown: boolean }
 interface WindowAttribution { expiresAt: number; count: number; unknownDetails: number }
@@ -67,6 +72,7 @@ interface JournalState {
   lastAttemptContextKey?: string; lastRecordedInterruptionAt?: number; pendingCollectorInterruptions?: PendingInterruptions;
   lastSuccessAt?: number; lastObservationAt?: number; gapSince?: number;
   observations: number; batches: number; bytes: number; duplicates: number; rejected: number; conflicts: number; outOfOrder: number;
+  lastLimit?: LimitStop; droppedBatches?: DroppedBatches;
   budgetDay: string; reservedWrites: number; watermarks: Record<string, HistoryWatermark>;
 }
 const day = (now: number) => new Date(now).toISOString().slice(0, 10);
@@ -259,12 +265,12 @@ export class HistoryJournal {
         return;
       }
       if (this.databaseFull()) {
-        if (capturedInterruption || state.reason !== 'storage-limit') { state.reason = 'storage-limit'; state.gapSince ??= now; this.write(state); }
+        if (capturedInterruption || state.reason !== 'storage-limit') { state.reason = 'storage-limit'; state.gapSince ??= now; state.lastLimit = { job: 'bus-history', reason: state.reason, at: now }; this.write(state); }
         return;
       }
       if (day(now) !== state.budgetDay) { state.budgetDay = day(now); state.reservedWrites = 0; }
       if (state.reservedWrites + WRITE_RESERVATION > DAILY_WRITE_BUDGET) {
-        if (capturedInterruption || state.reason !== 'quota-paused') { state.reason = 'quota-paused'; state.gapSince ??= now; this.write(state); }
+        if (capturedInterruption || state.reason !== 'quota-paused') { state.reason = 'quota-paused'; state.gapSince ??= now; state.lastLimit = { job: 'bus-history', reason: state.reason, at: now }; this.write(state); }
         return;
       }
       if (state.lastAttemptAt !== undefined && state.completedAttempt !== state.lastAttemptAt) state.gapSince ??= state.lastAttemptAt;
@@ -412,6 +418,8 @@ export class HistoryJournal {
         // not erase prior missing-date, stale-feed or rejected-report intervals.
         this.storage.sql.exec('INSERT INTO dale_history_batches(attempt,received_at,feed_version,context_key,bytes,body) VALUES(?,?,?,?,?,?)',
           attempt, receivedAt, this.feedVersion, this.contextKey, bytes, body);
+        if (reason === 'payload-limit' && selected.records.length)
+          state.droppedBatches = { count: (state.droppedBatches?.count ?? 0) + 1, lastAt: receivedAt };
         if (state.pendingCollectorInterruptions) {
           if (test && pendingAttribution) {
             test.summary ??= emptyCadenceSummary();
@@ -430,6 +438,8 @@ export class HistoryJournal {
         state.lastSuccessAt = receivedAt; delete state.gapSince;
       }
       if (state.reason !== 'collecting') state.gapSince ??= receivedAt;
+      if (state.reason === 'storage-limit' || state.reason === 'payload-limit')
+        state.lastLimit = { job: 'bus-history', reason: state.reason, at: receivedAt };
       this.write(state);
     });
   }
@@ -567,8 +577,12 @@ export class HistoryJournal {
       if (changed) this.write(state);
     });
   }
+  limits(now: number) {
+    const { lastLimit, droppedBatches } = this.readMeta(now);
+    return { lastLimit, droppedBatches };
+  }
   status(now: number) {
-    const { watermarks: _privateCheckpoint, cadenceClocks: _privateCadenceClocks, pendingCollectorInterruptions: _privateInterruptions, lastRecordedInterruptionAt: _privateInterruptionCheckpoint, lastAttemptContextKey: _privateAttemptContext, ...state } = this.read(now);
+    const { lastLimit: _lastLimit, droppedBatches: _droppedBatches, watermarks: _privateCheckpoint, cadenceClocks: _privateCadenceClocks, pendingCollectorInterruptions: _privateInterruptions, lastRecordedInterruptionAt: _privateInterruptionCheckpoint, lastAttemptContextKey: _privateAttemptContext, ...state } = this.read(now);
     const interval = this.effectiveInterval(state, now);
     const oldest = this.storage.sql.exec('SELECT attempt FROM dale_history_batches ORDER BY attempt LIMIT 1').toArray()[0];
     return { ...state, pendingInterruptionCount: interruptionCount(_privateInterruptions), ...(state.cadenceTest ? { cadenceTest: { expiresAt: state.cadenceTest.expiresAt, attempts: state.cadenceTest.attempts,

@@ -662,11 +662,18 @@ it.each([['compact rows by default (second deploy of plan #523)', undefined], ['
 it('still applies the payload fallback when GPS cannot fit without optional predictions', () => {
   const h = harness(), journal = new HistoryJournal(h.storage, ds, ds.meta.feedVersion, true), many = feed();
   many.observations = Array.from({ length: Math.ceil(MAX_BATCH_BYTES / 250) }, (_, i) => ({ ...many.observations[0]!, vehicleId: `synthetic-${i}` }));
-  journal.setEnabled(true, NOW); journal.complete(journal.beginAttempt(NOW)!, many, NOW);
+  journal.setEnabled(true, NOW);
+  expect(journal.limits(NOW)).toEqual({});
+  journal.complete(journal.beginAttempt(NOW)!, many, NOW);
+  journal.complete(NOW, many, NOW);
   const row = h.db.prepare('SELECT body,bytes FROM dale_history_batches').get()!;
   expect(JSON.parse(String(row.body))).toMatchObject({ records: [], omissionReason: 'payload-limit' });
   expect(row.bytes).toBeLessThanOrEqual(MAX_BATCH_BYTES);
   expect(journal.status(NOW)).toMatchObject({ observations: 0, reason: 'payload-limit' });
+  const restarted = new HistoryJournal(h.storage, ds, ds.meta.feedVersion, true);
+  expect(restarted.limits(NOW + 24 * 3_600_000)).toEqual({
+    droppedBatches: { count: 1, lastAt: NOW }, lastLimit: { job: 'bus-history', reason: 'payload-limit', at: NOW },
+  });
 });
 
 it('carries the legacy reservation into the small budget row without rewriting journal metadata for optional reservations', () => {

@@ -106,6 +106,8 @@ it('drops empty or oversized routes and caps the key-sorted statewide answer', (
   const packet = tally.fleet(start)!;
   expect(packet.vehicles).toHaveLength(FLEET_MAX);
   expect(packet.vehicles.every(v => v.route === '163')).toBe(true);
+  expect(packet.omitted).toBe(1);
+  expect(tally.fleet2(start)?.omitted).toBe(1);
   const keys = packet.vehicles.map(v => v.key);
   expect(keys).toEqual([...new Set(keys)].sort());
   expect(readFleet(packet)).toEqual(packet);
@@ -175,10 +177,11 @@ it('serves a train whose report is minutes old while the answer is fresh, and dr
 it('keeps the combined fleet within the cap and still names an empty rail answer', () => {
   const tally = createStatsTally({ now: start });
   tally.addVehicleRows(Array.from({ length: FLEET_MAX - 1 }, (_, n) => bus(`synthetic-${n}`, 0.1, 0.2)), start);
-  const packet = tally.fleet2(start, { sourceAt: start, fixes: ['SYNTH_ONE', 'SYNTH_TWO'].map(id => ({
+  const packet = tally.fleet2(start, { sourceAt: start, omitted: 3, fixes: ['SYNTH_ONE', 'SYNTH_TWO'].map(id => ({
     id, route: 'PASC', lat: 0.2, lon: 0.1, at: start,
   })) })!;
   expect(packet.vehicles).toHaveLength(FLEET_MAX);
   expect(packet.vehicles.filter(vehicle => vehicle.kind === 'train')).toHaveLength(1);
+  expect(readFleet2(packet)?.omitted).toBe(4);
   expect(tally.fleet2(start, { sourceAt: start, fixes: [] })?.sources.train).toEqual({ source: FLEET_TRAIN_SOURCE, sourceAt: start });
 });

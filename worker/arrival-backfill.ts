@@ -54,7 +54,8 @@ export class ArrivalBackfill {
   private deferred?: { key: string; body: { contextKey: string; feedVersion: string } };
   private stepError = false;
   constructor(private readonly storage: HistoryStorage, private readonly confidence: ArrivalConfidence, private readonly bucket: ArchiveReader,
-    private readonly ds: Dataset, private readonly contextKey: string, private readonly setting: string | undefined, private readonly timer: () => number = Date.now) {
+    private readonly ds: Dataset, private readonly contextKey: string, private readonly setting: string | undefined, private readonly timer: () => number = Date.now,
+    private readonly stopped?: (reason: 'write-budget' | 'r2-budget', at: number) => void) {
     storage.sql.exec('CREATE TABLE IF NOT EXISTS dale_archive_days (day TEXT PRIMARY KEY, class_a INTEGER NOT NULL, class_b INTEGER NOT NULL) WITHOUT ROWID');
   }
   private read(): BackfillState | undefined {
@@ -122,11 +123,15 @@ export class ArrivalBackfill {
     // Three units, one per row this step pays for: the journal's own reservation row, the R2 ledger row and the
     // backfill state row (in apply mode that row is written inside the aggregate transaction). Live folds and a
     // rollover keep their margin.
-    if (!reserve(STEP_BOOKKEEPING_WRITES, now, BACKFILL_KEEP_WRITES)) { this.nextStepAt = now + 3600_000; return; }
+    if (!reserve(STEP_BOOKKEEPING_WRITES, now, BACKFILL_KEEP_WRITES)) {
+      this.stopped?.('write-budget', now); this.nextStepAt = now + 3600_000; return;
+    }
     if (now >= state.deadline) { state.state = 'expired'; state.finishedAt = now; this.save(state); return; }
     if (state.day > utcDay(now)) { state.state = 'done'; state.finishedAt = now; this.save(state); return; }
     // One list, up to 120 batch reads and one schedule read.
-    if (!this.reserveOperations(1, BACKFILL_STEP_OBJECTS + 1, now)) { this.nextStepAt = now + 3600_000; this.save(state); return; }
+    if (!this.reserveOperations(1, BACKFILL_STEP_OBJECTS + 1, now)) {
+      this.stopped?.('r2-budget', now); this.nextStepAt = now + 3600_000; this.save(state); return;
+    }
     // One deadline for the whole step: listing, batch reads and the schedule load all share it.
     this.stepEnd = this.timer() + BACKFILL_STEP_MS;
     const next: BackfillState = structuredClone(state);

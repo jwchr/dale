@@ -105,9 +105,13 @@ it('is still saving buses and finishing Stats days', async () => {
 it('has room left everywhere it saves, and has dropped nothing', async () => {
   // A Stats job that is out of room says "waiting" for a few seconds at each new try, so one look can miss it.
   const problems = new Set<string>();
+  const [status, pabtGates, latest, fleet] = await Promise.all([
+    get('/v1/status'), get('/v1/pabt-gates'), get('/v1/latest'), get('/v3/fleet'),
+  ]) as [LimitHealth['status'], LimitHealth['pabtGates'], LimitHealth['latest'], LimitHealth['fleet']];
   for (let look = 0; look < 3; look++) {
     if (look) await wait(15);
-    for (const problem of limitProblems(await get('/v1/collection') as LimitHealth, Date.now())) problems.add(problem);
+    const health = await get('/v1/collection') as LimitHealth;
+    for (const problem of limitProblems({ ...health, status, pabtGates, latest, fleet }, Date.now())) problems.add(problem);
   }
   expect([...problems]).toEqual([]);
 });

@@ -143,6 +143,11 @@ describe('Saved data parser', () => {
     expect(parsed).toHaveLength(100);
     expect(parsed[0]).toEqual({ title: 'x'.repeat(600), pubDate: new Date(now + 104 * 60_000).toUTCString() });
     expect(parsed[99]?.pubDate).toBe(new Date(now + 5 * 60_000).toUTCString());
+    const latest = new LatestReadings();
+    latest.accept('incidents', now, rss(items.join('')));
+    expect(JSON.parse(latest.body(now))).toMatchObject({ omitted: 5 });
+    latest.accept('incidents', now + 1000, rss(items.slice(0, 100).join('')));
+    expect(JSON.parse(latest.body(now + 1000))).not.toHaveProperty('omitted');
   });
 
   it('uses the Eastern clock to keep the newest alerts from the same date', () => {

@@ -19,6 +19,8 @@ export interface LatestResponse {
   v: 1;
   at: number;
   sources: LatestSource[];
+  /** Items past the per-feed row cap, in addition to any omissions on individual sources. */
+  omitted?: number;
 }
 
 export function agencyRssLink(value: string): string | undefined {

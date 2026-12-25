@@ -3,13 +3,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GATE_MAX_AGE_MS } from '../../worker/gates';
 import { createFeedClass } from '../../worker/service';
 import { NOW, dataset, row } from '../helpers/gates';
+import { parsePabtBoard } from '../../src/domain/pabtBoard';
 import { binaryFeed } from '../helpers/liveBus';
 
 const dvRow = row();
 const databases: DatabaseSync[] = [];
 afterEach(() => { for (const db of databases.splice(0)) db.close(); });
 
-function harness() {
+function harness(boardSize = 1, trackGhost = false) {
   let now = NOW - 1000, alarm: number | null = null;
   const objects = new Map<string, ArrayBuffer>();
   const saved = new Map<string, unknown>([['state-v1', { authAt: 0, pollAt: 0, transportVersion: 2,
@@ -34,7 +35,7 @@ function harness() {
     if (method === 'getBusDV') {
       const body = init?.body as FormData;
       if (body.get('stop') !== 'PABT' || body.get('route') !== '') throw new Error('Expected the whole Port Authority board');
-      return Response.json({ DVTrip: [{ ...dvRow, header: '165 SYNTHETIC', vehicle_id: 'synthetic-private-field' }] });
+      return Response.json({ DVTrip: Array.from({ length: boardSize }, () => ({ ...dvRow, header: '165 SYNTHETIC', vehicle_id: 'synthetic-private-field' })) });
     }
     return String(url).includes('/BUSDV2/') ? Response.json([]) : new Response(new Uint8Array(binaryFeed([])));
   });
@@ -42,7 +43,9 @@ function harness() {
   const ctx = { storage, blockConcurrencyWhile: async <T,>(fn: () => Promise<T>) => fn() };
   const env = { NJT_API_USERNAME: 'synthetic-user', NJT_API_PASSWORD: 'synthetic-password', LIVE_GATES: 'enabled',
     HISTORY_COLLECTION: 'enabled', RAW_ARCHIVE: 'enabled', BUSDV_RAW: 'enabled',
+    ...(trackGhost && { TRANSIT_TROUBLE: 'on' }),
     HISTORY_ARCHIVE: {
+      ...(trackGhost && { async list() { return { objects: [], truncated: false }; } }),
       async put(key: string, body: ArrayBuffer) { if (!objects.has(key)) objects.set(key, body.slice(0)); },
       async get(key: string) { const body = objects.get(key); return body ? { size: body.byteLength, arrayBuffer: async () => body.slice(0) } : null; },
     }, FEED: { idFromName: () => 'one', get: () => object } };
@@ -126,4 +129,23 @@ describe('Port Authority gates across a Worker restart', () => {
     h.restart(30_000);
     expect((await h.read('/v1/status')).bootedAt).toBe(new Date(NOW + 30_000).toISOString());
   });
+});
+
+it('serves all 891 Port Authority rows after a cold start, through the app parser', async () => {
+  const h = harness(891); await h.collect();
+  h.net.mockClear(); h.restart(30_000);
+  const board = await h.read('/v1/pabt-gates');
+  expect(board).toMatchObject({ boardRows: 891, truncated: false });
+  expect(parsePabtBoard(board)?.rows).toHaveLength(891);
+  expect(h.net).not.toHaveBeenCalled();
+});
+
+it('reads the last board indexing failure from the saved coverage checkpoint', async () => {
+  const h = harness(1, true);
+  const stored = h.saved.get('state-v1') as object;
+  h.saved.set('state-v1', { ...stored, ghostBoardHealth: { rawCollector: true, since: NOW - 60_000, failures: [[NOW - 1000, NOW]] } });
+  h.restart(30_000);
+  const { limits } = await h.read('/v1/collection');
+  expect(limits.lastBoardIndexFailureAt).toBe(NOW);
+  expect(h.net).not.toHaveBeenCalled();
 });

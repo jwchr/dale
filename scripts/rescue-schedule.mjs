@@ -133,6 +133,6 @@ export function buildRescueSchedule(files, corridorDs, { onlyShortNames, maxRout
   const bytes = Buffer.byteLength(JSON.stringify(schedule));
   const summary = { ...report, routes: ds.routes.length, trips: ds.trips.length, stops: ds.stops.length,
     stopsWithLocation: ds.stops.filter((s) => typeof s.lat === 'number').length, fares: fares.state, bytes };
-  if (bytes > RESCUE_SCHEDULE_MAX_BYTES) return { schedule: null, report: { ...summary, state: 'too_large' } };
+  if (bytes > RESCUE_SCHEDULE_MAX_BYTES) return { schedule: null, report: { ...summary, state: 'too_large', byteLimit: RESCUE_SCHEDULE_MAX_BYTES } };
   return { schedule, report: { ...summary, state: 'ready' } };
 }
