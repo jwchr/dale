@@ -9,7 +9,7 @@ import type { WeekdayType } from './time';
 import type { PublishedGates, TripInstanceId } from './types';
 
 /** How long a posted gate is shown. The Worker reads gates from the Port Authority board it saves every 2 minutes,
- * so 3 minutes keeps a posted gate on screen between boards; its age is always shown with it. */
+ * so 3 minutes keeps a posted gate on screen between boards. */
 export const GATE_MAX_AGE_MS = 180_000;
 
 export interface GatePosting {
@@ -119,12 +119,4 @@ export function withPrintedCheck(
   const rule = publishedGateFor(published, service, serviceMinutes, dayType);
   if (!rule || rule.gate === answer.gate) return answer;
   return { ...answer, printed: { gate: rule.gate, ...(rule.door === undefined ? {} : { door: rule.door }), source: rule.source, effective: rule.effective } };
-}
-
-/** A change worth a notification: a new posting for the same trip with a different gate or door. */
-export function gateChanged(prev: GateAnswer, next: GateAnswer): boolean {
-  if (next.status !== 'posted') return false;
-  if (prev.status === 'posted') return prev.gate !== next.gate || (prev.door ?? '') !== (next.door ?? '');
-  if (prev.status === 'usual' || prev.status === 'published') return prev.gate !== next.gate;
-  return false;
 }

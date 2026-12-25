@@ -40,6 +40,7 @@ interface Props {
   onEvent: (event: BusSessionEvent) => void;
   onAdvanceDemo: (minutes: number) => void;
   onUnlock: () => void;
+  gateLine?: ReactNode;
   /** Backup buses while waiting (issue #59): gate line, route badge, and opening one (never changing the lock). */
   gateText: (o: RescueOption) => string | undefined;
   badge: (routeId: string) => ReactNode;
@@ -50,7 +51,7 @@ interface Props {
 }
 
 /** The view accepts evidence; it never polls NJ Transit or requests the rider's location. */
-export function BusLockPanel({ ds, session, alightIndex, now, t, lang, keepAwake, onKeepAwake, onEvent, onAdvanceDemo, onUnlock, gateText, badge, onOpenBackup, onAlternatives, onPenn, followControls }: Props) {
+export function BusLockPanel({ ds, session, alightIndex, now, t, lang, keepAwake, onKeepAwake, onEvent, onAdvanceDemo, onUnlock, gateLine, gateText, badge, onOpenBackup, onAlternatives, onPenn, followControls }: Props) {
   const b = t.busLock;
   const { departure: dep, lock } = session;
   const heading = useRef<HTMLHeadingElement>(null);
@@ -125,6 +126,7 @@ export function BusLockPanel({ ds, session, alightIndex, now, t, lang, keepAwake
           : lock.status === 'tracked' && lastRecord?.source === 'demo' ? b.demoLive : t.lockStatus[lock.status]}
         {lock.status === 'tracked' && last && <span className="lock-status-age"> · {b.age(Math.max(0, Math.floor((now - last.observedAt) / 1000)))}</span>}
       </p>
+      {gateLine}
       {!ds.meta.demo && !ds.meta.realtime && <p className="muted small">{b.liveUnavailable}</p>}
 
       {session.phase !== 'onboard' && <RouteDistance value={routeDistance} lang={lang} now={now} />}
