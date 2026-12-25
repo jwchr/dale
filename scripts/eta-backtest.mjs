@@ -1,4 +1,4 @@
-// Run from the repository root with its installed dependencies (Node 22).
+// Run from the repository root with its installed dependencies (Node 24).
 // With ETA_BACKTEST_READER and ETA_READER_TOKEN set, run:
 // node scripts/eta-backtest.mjs --from 2026-11-08 --to 2026-11-14 --out /tmp/eta-report.json --ledger /tmp/eta-ledger.json --worker-class-b COUNT
 // Both dates are inclusive UTC archive days. Use a new output file outside the repository's worktrees.
