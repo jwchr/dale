@@ -11,7 +11,7 @@ import { isNjtHoliday } from '../../src/domain/holidays';
 import { departuresOn } from '../../src/domain/schedule';
 import { addDays, localYmd, weekdayType } from '../../src/domain/time';
 import type { Dataset, Departure } from '../../src/domain/types';
-import { covers, dayTypeProblems, garageLeftBehind, hiddenBusProblems, historyProblems, holidayTableProblems, missingTables, type HistoryAnswer } from './audit';
+import { covers, dayTypeProblems, garageLeftBehind, hiddenBusProblems, historyProblems, holidayTableProblems, missingTables, stuckJobProblems, type HistoryAnswer, type JobHealth } from './audit';
 import { HOLIDAY_TABLES, KNOWN_DAY_TYPES } from './holidayTables';
 
 const api = process.env.DALE_WORKER_URL?.replace(/\/$/, '');
@@ -84,6 +84,10 @@ it('shows the buses NJ Transit has on the road', async () => {
     if (!problems.length) break;
   }
   expect(problems).toEqual([]);
+});
+
+it('is still saving buses and finishing Stats days', async () => {
+  expect(stuckJobProblems(await get('/v1/collection') as JobHealth, Date.now())).toEqual([]);
 });
 
 /** Two buses a line, a third and two thirds through its day, each at a stop halfway along with a time NJ Transit gives. */
