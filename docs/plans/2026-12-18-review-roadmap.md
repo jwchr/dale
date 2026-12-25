@@ -63,7 +63,7 @@ terms do not allow it gets an owner-key page instead.
 | --- | --- | --- |
 | C1 | Worker route for the newest saved answer per source (Port Authority crossing times and crossing alerts, 511NJ incidents, Port Authority crossing and terminal incidents, PATH arrivals and alerts, NJ Transit bus, rail and light rail advisories and customer notices, weather) | done, #482 |
 | C2 | App pages, one per feed, plus the link at the bottom of the main page; English and Spanish; source and age on every page | done, #482 |
-| C3 | Then: an alert line on the saved trip and a tunnel line on the dashboard, replacing "Dale doesn't check NJ Transit alerts yet." | open |
+| C3 | Then: an alert line on the saved trip and a tunnel line on the dashboard, replacing "Dale doesn't check NJ Transit alerts yet." | done, #561 |
 
 ## D. Finished features to turn on
 
@@ -89,7 +89,7 @@ terms do not allow it gets an owner-key page instead.
 | E12 | Rider toggle, top right, between the two household riders, with each one's top places first | chat, Dec 4 | What each side shows is settled with Jeff first (his Dec 4 question is still open); then the toggle switches riders and puts that rider's places first | open |
 | E13 | Data page totals for the past day, 7 days and month (today "N/A"); Stats link easier to reach | chat | No "N/A" for a period that has saved data; Stats is one tap from the main page | open |
 | E14 | Fare zones on the main page | chat, Dec 5 | The main page shows the fare zone of the saved trip's start and end stops | done, #560 |
-| E15 | Detour watching | chat | A saved trip shows a line when NJ Transit posts a detour for its route | open |
+| E15 | Detour watching | chat | A saved trip shows a line when NJ Transit posts a detour for its route | done, #561 (with C3) |
 | E16 | Storm center | chat | One page collects active weather alerts and road conditions for the commute, each with source and age | open |
 | E17 | Train lateness stats | chat | Stats shows train lateness by line like it does for buses, with the sample size | open |
 

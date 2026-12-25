@@ -69,6 +69,7 @@ import { HowSure } from './HowSure';
 import { BusCheck } from './BusCheck';
 import { busCheckStrings } from './busCheckStrings';
 import { EarlierBuses, EarlierBusList, type EarlierSelection } from './EarlierBuses';
+import { TripNotices } from './TripNotices';
 import { FollowBus, FollowStops, type FollowOrigin } from './FollowBus';
 import type { EarlierBus } from '../domain/earlierBuses';
 import { liveApiUrl, type LiveBusSnapshot } from '../domain/liveBus';
@@ -1321,7 +1322,9 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, updatedAt, evidence
       <article className="card fav fav-dashboard" data-favorite-id={fav.id} aria-label={customName ? `${fav.label}: ${fullLeg}` : fullLeg}>
         {!editing && <>
           <DirectionPanel t={t} choices={choices} fromLabel={fromLabel} onFrom={leg ? () => onChoose('from', 'stop') : undefined} onLocation={dash.onLocation}
-            zones={leg && !legGone ? tripZones(ds, leg.routeIds, leg.fromStopId, leg.toStopId) : undefined} />
+            zones={leg && !legGone ? tripZones(ds, leg.routeIds, leg.fromStopId, leg.toStopId) : undefined}>
+            {leg && !legGone && !ds.meta.demo && <TripNotices api={LIVE_API} ds={ds} lang={ctx.lang} now={now} routeIds={leg.routeIds} fromStopId={leg.fromStopId} toStopId={leg.toStopId} />}
+          </DirectionPanel>
           <section className="dash-panel dash-arrivals" aria-labelledby={`${evidencePrefix}-arrivals`}>
             <div className="dash-section-head">
               <div><p className="dash-eyebrow">{d.atYourStop}</p><h2 className="dash-title" id={`${evidencePrefix}-arrivals`}>{from?.terminal ? d.nextDepartures : d.nextArrivals}</h2></div>

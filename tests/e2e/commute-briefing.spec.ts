@@ -38,7 +38,7 @@ async function setup(page: Page, dataset: Dataset, lang = 'en', pin = PIN, notic
     if (url.origin === API) {
       if (url.pathname === '/v1/schedule') return route.fulfill({ json: dataset, headers: { 'access-control-allow-origin': '*' } });
       if (url.pathname === '/v1/schedule-version') return route.fulfill({ json: { v: 1, version: sha256(JSON.stringify(dataset)) }, headers: { 'access-control-allow-origin': '*' } });
-      if (!['/v1/departures','/v1/geometry','/v1/arrival-confidence','/v1/earlier-buses'].includes(url.pathname)) unexpected.push(url.pathname);
+      if (!['/v1/departures','/v1/geometry','/v1/arrival-confidence','/v1/earlier-buses','/v1/latest'].includes(url.pathname)) unexpected.push(url.pathname);
       return route.abort();
     }
     if (url.hostname === 'localhost' || url.hostname === '127.0.0.1') return route.continue();
@@ -172,7 +172,7 @@ for (const lang of ['en','es']) {
     await page.setViewportSize({ width: 320, height: 900 });
     await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
     const briefing = region(page), notice = briefing.locator('.commute-change');
-    await expect(briefing).toContainText(lang === 'en' ? "Dale doesn't check NJ Transit alerts yet." : 'Dale aún no consulta las alertas de NJ Transit.');
+    await expect(briefing).toContainText(lang === 'en' ? "NJ Transit's posted notices for your first saved trip are on the Dashboard." : 'Los avisos publicados por NJ Transit para tu primer viaje guardado están en Inicio.');
     await expect(notice).toContainText('fictional-v2');
     await expect(notice).toContainText(lang === 'en' ? 'Build age: 1 hr' : 'Antigüedad del archivo: hace 1 h');
     await notice.locator('summary').focus(); await page.keyboard.press('Enter');
@@ -212,7 +212,7 @@ for (const lang of ['en','es']) {
     await page.setViewportSize({ width: 320, height: 900 });
     await expect(region(page)).toContainText(lang === 'en' ? 'covered calendar has no matching scheduled departures' : 'calendario cubierto no tiene salidas programadas');
     await expect(region(page)).toContainText(lang === 'en' ? 'not a cancellation notice' : 'No es un aviso de cancelación');
-    await expect(region(page)).toContainText(lang === 'en' ? "Dale doesn't check NJ Transit alerts yet." : 'Dale aún no consulta las alertas de NJ Transit.');
+    await expect(region(page)).toContainText(lang === 'en' ? "NJ Transit's posted notices for your first saved trip are on the Dashboard." : 'Los avisos publicados por NJ Transit para tu primer viaje guardado están en Inicio.');
   });
   test(`${lang}: printed holiday warns without creating holiday times`, async ({ page }) => {
     const ds = fixture(); ds.meta.transcribed = { issued: '20260701', documentId: 'fictional-test' };
@@ -233,7 +233,7 @@ for (const lang of ['en','es']) {
     await page.reload(); await openSchedules(page); await expect(region(page).locator('.commute-change')).toHaveCount(1);
     await region(page).locator('.briefing-commute summary').click();
     await expect(region(page)).toContainText(lang === 'en' ? 'Offline saved schedule' : 'Horario guardado sin conexión');
-    await expect(region(page)).toContainText(lang === 'en' ? "Dale doesn't check NJ Transit alerts yet." : 'Dale aún no consulta las alertas de NJ Transit.');
+    await expect(region(page)).toContainText(lang === 'en' ? "NJ Transit's posted notices for your first saved trip are on the Dashboard." : 'Los avisos publicados por NJ Transit para tu primer viaje guardado están en Inicio.');
     await expect(region(page)).toContainText(lang === 'en' ? 'Offline copy saved:' : 'Copia sin conexión guardada:');
     await expect(region(page)).toContainText(lang === 'en' ? 'Last successful schedule check unknown' : 'Última consulta exitosa del horario desconocida');
     await page.goto(`/?live=1&now=${encodeURIComponent('2026-11-21T10:00:00-05:00')}`);
