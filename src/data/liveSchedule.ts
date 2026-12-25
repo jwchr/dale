@@ -40,15 +40,15 @@ async function untilAbort<T>(work: Promise<T>, signal: AbortSignal): Promise<T> 
 }
 
 /**
- * The server's schedule version when it differs from the one this page loaded; undefined when it is the same
- * or cannot be told (offline, no version known). Live bus data is matched to one schedule, so a page that
- * keeps an old schedule after the server switched gets no live data until it loads the new one.
+ * Whether the server still has the schedule this page loaded: 'same', the server's version when it moved on, or
+ * undefined when it cannot be told (offline, no version known). Live bus data is matched to one schedule, so a
+ * page that keeps an old schedule after the server switched gets no live data until it loads the new one.
  */
-export async function newerScheduleVersion(api: string | undefined): Promise<string | undefined> {
+export async function checkLoadedSchedule(api: string | undefined): Promise<'same' | { newer: string } | undefined> {
   if (!api || !loadedVersion) return undefined;
   try {
     const version = await serverVersion(api, AbortSignal.timeout(VERSION_TIMEOUT_MS));
-    return version && version !== loadedVersion ? version : undefined;
+    return !version ? undefined : version === loadedVersion ? 'same' : { newer: version };
   } catch { return undefined; }
 }
 

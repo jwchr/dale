@@ -9,11 +9,13 @@ const HOLD = 'dale-update-hold';
 export const AWAY_MS = 60_000;
 export const CHECK_EVERY_MS = 10 * 60_000;
 const TICK_MS = 30_000;
+/** An untouched page still counts as just opened this long: a saved schedule's check and download end within it. */
+const JUST_OPENED_MS = 20_000;
 const PAGE_TIMEOUT_MS = 8_000;
 
 let holds = 0;
 let reloadWanted = false;
-let settle: (() => void) | undefined;
+let settle: ((forSchedule?: boolean) => void) | undefined;
 
 /** Nothing reloads or swaps workers until the returned function is called. Other tabs honor it too. */
 export function holdUpdates(): () => void {
@@ -36,7 +38,7 @@ export function holdUpdates(): () => void {
 /** Reload at the next safe moment. */
 export function reloadWhenSafe(): void {
   reloadWanted = true;
-  settle?.();
+  settle?.(true);
 }
 
 export interface UpdateEnv {
@@ -88,7 +90,8 @@ const browserEnv = (): UpdateEnv => ({
 /** `reg` is the offline worker's registration; without one (no support, or it failed) only `reloadWhenSafe` acts. */
 export function watchForUpdates(reg?: { readonly waiting: { postMessage(message: unknown): void } | null; update(): Promise<unknown> }, env: UpdateEnv = browserEnv()): void {
   let hadController = env.controlled();
-  let lastInput = env.now(), inputs = 0, hiddenAt: number | undefined, checkedAt = env.now();
+  const openedAt = env.now();
+  let lastInput = openedAt, inputs = 0, hiddenAt: number | undefined, checkedAt = env.now();
   let stale = false, asked = false, busy = false, again = false, reloaded = false;
   const run = async () => {
     if (reloaded) return;
@@ -113,7 +116,10 @@ export function watchForUpdates(reg?: { readonly waiting: { postMessage(message:
       if (again) { again = false; void run(); }
     }
   };
-  settle = () => { if (!env.visible() || env.now() - lastInput >= AWAY_MS) void run(); };
+  settle = (forSchedule = false) => {
+    const justOpened = forSchedule && inputs === 0 && env.now() - openedAt < JUST_OPENED_MS;
+    if (!env.visible() || justOpened || env.now() - lastInput >= AWAY_MS) void run();
+  };
   const lookForNewBuild = () => {
     if (env.now() - checkedAt < CHECK_EVERY_MS) return;
     checkedAt = env.now();
