@@ -454,9 +454,12 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       }
       return false;
     }
-    /** With nothing fresh saved, a rider waits for the whole answer: an empty one would be worse than a slow one. */
+    /** With nothing saved that is still fresh when the limit ends, a rider waits for the whole answer: an empty or
+     * stale one would be worse than a slow one. One fresh feed is enough: a feed that fails once keeps its last
+     * answer (keepFresh), so a missing one has been failing for two minutes, and waiting on it would slow every read. */
     private riderWait(): Promise<void> | undefined {
-      const fresh = (feed: SavedFeed | undefined) => aged(liveFeed(feed, clock()), clock()).state === 'ok';
+      const atLimit = clock() + RIDER_WAIT_MS;
+      const fresh = (feed: SavedFeed | undefined) => aged(liveFeed(feed, atLimit), atLimit).state === 'ok';
       if (!fresh(this.saved.vehicles) && !fresh(this.saved.updates)) return this.liveReady;
       let timer: ReturnType<typeof setTimeout> | undefined;
       const limit = new Promise<void>(resolve => { timer = setTimeout(resolve, RIDER_WAIT_MS); });
