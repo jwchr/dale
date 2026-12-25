@@ -1510,6 +1510,7 @@ describe('Ghost rollup round seven', () => {
     await run(h, nextMorning + MINUTE);
     expect(await h.latest()).toBe(rollupDate);
     expect(h.control().ghostSkippedDays).toContainEqual({ date: rollupDate, reason: 'storage-limit' });
+    expect(h.start().health(nextMorning)).toMatchObject({ ghostDaysSkipped: [{ date: rollupDate, reason: 'storage-limit' }] });
     expect(h.available.has(rollupKey(rollupDate))).toBe(false);
   });
 

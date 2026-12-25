@@ -127,7 +127,7 @@ function jobHarness(ds = fixture()) {
 }
 type Harness = ReturnType<typeof jobHarness>;
 const nextMorning = east('00:15:00', '2026-12-02');
-const statusKeys = ['operation', 'methodVersion', 'reason', 'pendingDate', 'lastAttemptAt', 'lastSuccessAt', 'retryAt', 'stale', 'coverage', 'budget', 'replay'].sort();
+const statusKeys = ['operation', 'methodVersion', 'reason', 'pendingDate', 'lastAttemptAt', 'lastSuccessAt', 'retryAt', 'stale', 'coverage', 'budget', 'ghostDaysSkipped', 'replay'].sort();
 
 function summary(h: Pick<Harness, 'db'>) {
   const exists = h.db.prepare("SELECT name FROM sqlite_master WHERE name='dale_trouble_summary'").get();

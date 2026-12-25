@@ -1121,6 +1121,8 @@ export class TransitTrouble {
         } : null,
         budget: { steps: sameDay ? count(state?.steps) : 0, sqlWritesReserved: sameDay ? count(state?.writes) : 0,
           classAReserved: sameDay ? count(state?.a) : 0, classBReserved: sameDay ? count(state?.b) : 0 },
+        // Days whose ghost-bus count was given up, so the real-data check can tell Jeff when it was for lack of space or time.
+        ghostDaysSkipped: (state?.ghostSkippedDays ?? []).flatMap(day => typeof day === 'string' ? [] : [{ date: day.date, reason: day.reason }]),
         replay: replayHealth(sameDay ? state?.replay : undefined) };
     } catch (error) {
       return { ...emptyHealth(this.reason ?? (error instanceof StepFailure ? error.reason : 'storage-unavailable')),
