@@ -149,7 +149,9 @@ describe('scheduled match and day type', () => {
     expect(dayTypeOf(only('20261226'), '20261226')).toBe('saturday');
     // Christmas 2026 is a Friday, so it is also "the Friday before New Year's": still the holiday.
     expect(dayTypeOf(only('20261225'), '20261225')).toBe('sunday');
-    expect(dayTypeOf(only('20270101'), '20270101')).toBe('sunday');
+    // New Year's Day runs Saturday service (NJ Transit's holiday table), unlike Thanksgiving and Christmas.
+    expect(dayTypeOf(only('20270101'), '20270101')).toBe('saturday');
+    expect(dayTypeOf(only('20261225', '20270101'), '20261225')).toBe('sunday');
   });
   it('matches arrivals to NJ Transit scheduled times only, and counts every exclusion', () => {
     const base = { stopIndex: 0, stopId: '1' };

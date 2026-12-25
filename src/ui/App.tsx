@@ -35,6 +35,7 @@ import { fareBetween } from '../domain/fare';
 import { alightableIndex, dropIndex, isNyTerminal, samePlace } from '../domain/place';
 import { gateFor, withPrintedCheck, type GateAnswer, type GatePosting } from '../domain/gate';
 import { PRINTED_165_GATES, is165 } from '../data/printed165Gates';
+import { dayTypeOf } from '../domain/arrivalConfidence';
 import { isNjtHoliday } from '../domain/holidays';
 import { clampFutureStamps, createBusSession, reduceBusSession, terminalIndicesFor, passedEvidence, type BusSession, type BusSessionEvent } from '../domain/busLock';
 import { forgetLock, loadLock, saveLock, savedSessions, type SavedLock } from '../domain/lockStore';
@@ -1735,8 +1736,10 @@ function departureGate(ds: Dataset, dep: Departure, postings: GatePosting[]): Ga
   const { stops, trips } = byId(ds);
   const boardStop = stops.get(dep.pattern.stopIds[dep.stopIndex] ?? '');
   if (boardStop?.terminal !== 'PABT') return undefined;
-  const serviceMinute = Math.round((trips.get(dep.tripId)?.times[dep.stopIndex] ?? 0) / 60);
-  const dayType = weekdayType(dep.serviceDate);
+  const trip = trips.get(dep.tripId), calendar = trip && ds.calendars[trip.serviceId];
+  const serviceMinute = Math.round((trip?.times[dep.stopIndex] ?? 0) / 60);
+  // The kind of day the bus really runs: a Sunday bus on a Friday Christmas follows the Sunday gate rules.
+  const dayType = calendar ? dayTypeOf(calendar, dep.serviceDate) : weekdayType(dep.serviceDate);
   const answer = gateFor(dep.tripInstanceId, dep.pattern.id, serviceMinute, dayType, ds.meta.demo ? [] : postings, ds.meta.demo ? demoUsualGates : [], ds.publishedGates, dep.pattern.variant, dep.stopIndex);
   // The live schedule has no printed gates; the 165's printed rules ride along only to flag a disagreement (D112).
   const printed = ds.publishedGates ?? (is165(ds.routes.find(r => r.id === dep.pattern.routeId)?.shortName) ? PRINTED_165_GATES : undefined);

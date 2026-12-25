@@ -97,6 +97,17 @@ it.each(['en', 'es'] as const)('keeps the Port Authority gate and ticket warning
   expect(pabt).toContain('301');
 });
 
+it('gives a Sunday bus on a Friday Christmas its Sunday gate', () => {
+  const ds = fixture(), date = '20261225';
+  ds.calendars = { daily: { days: [false, false, false, false, false, false, true], start: '20261223', end: '20270122', added: [date], removed: [] } };
+  ds.publishedGates = { source: 'Synthetic', effective: '20260101', rules: [
+    { service: 'local', dayTypes: ['weekday'], gate: '111', fromMin: 0, toMin: 1439 }, { service: 'local', dayTypes: ['sunday'], gate: '222', fromMin: 0, toMin: 1439 }] };
+  const [dep] = departuresOn(ds, { stopId: 'pabt', date });
+  const html = renderToStaticMarkup(createElement(DepartureGateCard, { ds, dep: dep!, postings: [], lang: 'en', t: strings.en }));
+  expect(html).toContain('222');
+  expect(html).not.toContain('111');
+});
+
 it('never sends a rider to a GWB platform where the bus lets no one off (CodeRabbit #424)', () => {
   const ds = fixture(), p = ds.patterns.find(p => p.id === 'bridge-out')!;
   // A platform the bus does not call at counts as the same station.

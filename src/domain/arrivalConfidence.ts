@@ -69,7 +69,8 @@ const typeOfWeekday = (i: number): ServiceDayType => (i < 5 ? 'weekday' : i === 
 /**
  * The day type as the schedule defines it: the trip's own service calendar. Weekly flags that are all Monday-Friday,
  * only Saturday or only Sunday decide it. A dates-only calendar (NJ Transit's feed style) takes the type of a strict
- * majority of its dates; one made only of NJ Transit holidays is Sunday-holiday service. The days around a holiday
+ * majority of its dates; one made only of NJ Transit holidays is Sunday-holiday service, except New Year's Day, which
+ * runs Saturday service (njtransit.com/bus-holiday-schedules/new-years-day-112027). The days around a holiday
  * (Christmas Eve, New Year's Eve) are not holidays here: they keep their own weekday. Otherwise the service date's
  * own weekday decides.
  */
@@ -80,7 +81,8 @@ export function dayTypeOf(calendar: ServiceCalendar, serviceDate: string): Servi
     const flagged = calendar.days.map((on, i) => (on ? typeOfWeekday(i) : null)).filter((t): t is ServiceDayType => t !== null);
     if (flagged.length) type = flagged.every((t) => t === flagged[0]) ? flagged[0]! : null;
     else if (calendar.added.length) {
-      if (calendar.added.every(isNjtHolidayItself)) type = 'sunday';
+      if (calendar.added.every((d) => d.endsWith('0101'))) type = 'saturday';
+      else if (calendar.added.every(isNjtHolidayItself)) type = 'sunday';
       else {
         const tally = new Map<ServiceDayType, number>();
         for (const date of calendar.added) { const t = weekdayType(date); tally.set(t, (tally.get(t) ?? 0) + 1); }

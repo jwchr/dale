@@ -1,0 +1,103 @@
+// Compares what Dale says today with NJ Transit's own published tables and live feeds (Jeff, Dec 25, 2026: "check that
+// you can't keep making all these mistakes"). Reads only Dale's public endpoints and asks NJ Transit for nothing.
+// Saves nothing, and prints only counts, lines and dates; never the server's address, a trip, a vehicle or a position.
+import { beforeAll, expect, it } from 'vitest';
+import { confidenceKeyFor, confidenceQueryString } from '../../src/domain/arrivalConfidence';
+import { corridorLine, CORRIDOR_LINES } from '../../src/domain/corridor';
+import { parseDataset } from '../../src/domain/dataset';
+import { byId } from '../../src/domain/datasetIndex';
+import { withHolidayCorrections } from '../../src/domain/holidayCorrections';
+import { isNjtHoliday } from '../../src/domain/holidays';
+import { departuresOn } from '../../src/domain/schedule';
+import { addDays, localYmd, weekdayType } from '../../src/domain/time';
+import type { Dataset, Departure } from '../../src/domain/types';
+import { dayTypeProblems, garageLeftBehind, hiddenBusProblems, historyProblems, holidayTableProblems, missingTables, type HistoryAnswer } from './audit';
+import { HOLIDAY_TABLES } from './holidayTables';
+
+const api = process.env.DALE_WORKER_URL?.replace(/\/$/, '');
+async function get(path: string): Promise<unknown> {
+  if (!api) throw new Error('Set DALE_WORKER_URL (the repository variable) to run this check.');
+  for (let attempt = 1; ; attempt++) {
+    // The error of a failed request can name the server's address, so it is replaced, not passed on.
+    const response = await fetch(api + path, { signal: AbortSignal.timeout(45_000), redirect: 'error' }).catch(() => undefined);
+    if (response?.ok) return response.json();
+    if (attempt === 3) throw new Error(`Dale's server did not answer ${path.split('?')[0]} (${response?.status ?? 'no connection'}).`);
+    await wait(5);
+  }
+}
+const say = (line: string) => void process.stdout.write(line + '\n');
+const wait = (seconds: number) => new Promise((resolve) => setTimeout(resolve, seconds * 1000));
+
+let ds: Dataset;
+const today = localYmd(Date.now(), 'America/New_York');
+beforeAll(async () => { ds = withHolidayCorrections(parseDataset(await get('/v1/schedule'))); });
+
+it('has NJ Transit\'s table for every holiday in the next week', () => {
+  expect(missingTables(HOLIDAY_TABLES, today)).toEqual([]);
+});
+
+it('runs the service NJ Transit\'s tables list on each holiday', () => {
+  const dates = Object.keys(HOLIDAY_TABLES).filter((d) => d >= today && departuresExist(d));
+  expect(dates.flatMap((d) => holidayTableProblems(ds, d, HOLIDAY_TABLES[d]!))).toEqual([]);
+});
+
+it('leaves no garage on its usual timetable when the others change', () => {
+  expect(garageLeftBehind(ds, today, 28, HOLIDAY_TABLES)).toEqual([]);
+});
+
+it('files every bus under the right kind of day', () => {
+  expect(dayTypeProblems(ds, today, 28, HOLIDAY_TABLES)).toEqual([]);
+});
+
+it('has a history for buses on lines it has counted long enough', async () => {
+  const answers: HistoryAnswer[] = [], tally = new Map<string, [ready: number, all: number]>();
+  for (const type of ['weekday', 'saturday', 'sunday'] as const) {
+    const date = Array.from({ length: 21 }, (_, i) => addDays(today, i + 1)).find((d) => !isNjtHoliday(d) && weekdayType(d) === type && departuresExist(d));
+    if (!date) continue;
+    const queries = sample(date);
+    for (let i = 0; i < queries.length; i += 6) answers.push(...await Promise.all(queries.slice(i, i + 6).map(async ({ line, query }) => {
+      const { state } = await get('/v1/arrival-confidence?' + query) as { state?: unknown };
+      if (state !== 'ready' && state !== 'insufficient') throw new Error(`Dale's history answer for a ${line} bus was not understood.`);
+      return { line, dayType: type, ready: state === 'ready' };
+    })));
+  }
+  for (const a of answers) { const [r, n] = tally.get(a.dayType) ?? [0, 0]; tally.set(a.dayType, [r + Number(a.ready), n + 1]); }
+  say('Buses with a history: ' + [...tally].map(([type, [r, n]]) => `${type} ${r} of ${n}`).join(', '));
+  expect(answers.length).toBeGreaterThan(0);
+  expect(historyProblems(answers, today)).toEqual([]);
+});
+
+it('shows the buses NJ Transit has on the road', async () => {
+  let problems: string[] = [];
+  // Two looks a minute apart: one late feed is not a mistake in Dale.
+  for (const look of [1, 2]) {
+    if (look === 2) await wait(60);
+    const fleet = await get('/v1/fleet') as { vehicles: { kind: string; route: string }[] };
+    const shown = await get('/v1/buses') as { buses: { route: string }[] };
+    const buses = fleet.vehicles.filter((v) => v.kind === 'bus' && corridorLine(v.route)).map((v) => v.route);
+    problems = hiddenBusProblems(buses, shown.buses.map((b) => b.route));
+    say(`Look ${look}: NJ Transit's all-bus feed has ${buses.length} buses on Dale's lines, Dale shows ${shown.buses.length}.`);
+    if (!problems.length) break;
+  }
+  expect(problems).toEqual([]);
+});
+
+function departuresExist(date: string) {
+  const { start, end } = Object.values(ds.calendars).filter((c) => c.start <= c.end).reduce((a, c) => ({ start: c.start < a.start ? c.start : a.start, end: c.end > a.end ? c.end : a.end }), { start: '99999999', end: '00000000' });
+  return date >= start && date <= end;
+}
+
+/** Two buses a line, a third and two thirds through its day, each at a stop halfway along with a time NJ Transit gives. */
+function sample(date: string): { line: string; query: string }[] {
+  const { patterns, routes } = byId(ds), byLine = new Map<string, Departure[]>();
+  const middles = new Map(ds.patterns.map((p) => [p.id, Math.floor(p.stopIds.length / 2)]));
+  for (const dep of departuresOn(ds, { date, stopIds: new Set(ds.patterns.map((p) => p.stopIds[middles.get(p.id)!]!)) })) {
+    const line = corridorLine(routes.get(patterns.get(dep.pattern.id)?.routeId ?? '')?.shortName);
+    // After midnight a date's list still holds the evening before's last buses.
+    if (line && dep.serviceDate === date && dep.stopIndex === middles.get(dep.pattern.id)) byLine.set(line, [...(byLine.get(line) ?? []), dep]);
+  }
+  return CORRIDOR_LINES.flatMap((line) => {
+    const keys = (byLine.get(line) ?? []).map((dep) => confidenceKeyFor(ds, dep)).filter((k) => k !== undefined);
+    return [1, 2].flatMap((n) => { const key = keys[Math.floor(keys.length * n / 3)]; return key ? [{ line, query: confidenceQueryString(key) }] : []; });
+  });
+}

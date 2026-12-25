@@ -1,0 +1,161 @@
+// Checks of what Dale says against NJ Transit's real files, tables and live feeds. Pure: the caller fetches. Every
+// problem is one plain sentence with counts, lines and dates only, never a trip, a vehicle or a position, because the
+// check's log is public. tests/unit/realDataAudit.test.ts plants each mistake these were written for.
+import { dayTypeOf, type ServiceDayType } from '../../src/domain/arrivalConfidence';
+import { CORRIDOR_LINES, corridorLine } from '../../src/domain/corridor';
+import { byId } from '../../src/domain/datasetIndex';
+import { isNjtHoliday, isNjtHolidayItself } from '../../src/domain/holidays';
+import { isServiceActive } from '../../src/domain/schedule';
+import { addDays, weekdayType } from '../../src/domain/time';
+import type { Dataset } from '../../src/domain/types';
+import type { HolidayTable, ServiceKind } from './holidayTables';
+
+type Trip = Dataset['trips'][number];
+const lineOf = (ds: Dataset, trip: Trip) => {
+  const { patterns, routes } = byId(ds);
+  return corridorLine(routes.get(patterns.get(trip.patternId)?.routeId ?? '')?.shortName);
+};
+const daysFrom = (from: string, days: number) => Array.from({ length: days }, (_, i) => addDays(from, i));
+const list = (lines: Iterable<string>) => [...lines].sort().join(', ');
+
+/** Every covered line's trips on a date, each as its direction and start time. */
+export function serviceByLine(ds: Dataset, date: string): Map<string, string[]> {
+  const rows = new Map<string, string[]>();
+  for (const trip of ds.trips) {
+    const calendar = ds.calendars[trip.serviceId], line = calendar && isServiceActive(calendar, date) ? lineOf(ds, trip) : undefined;
+    if (!line) continue;
+    const trips = rows.get(line) ?? [];
+    trips.push(`${byId(ds).patterns.get(trip.patternId)!.directionId} ${trip.times[0]}`);
+    rows.set(line, trips);
+  }
+  return rows;
+}
+
+/**
+ * The same service, give or take a tenth of its trips: a holiday timetable adds a few late buses or runs a minute
+ * slower, while a wrong kind of day differs by far more.
+ */
+export function sameService(a: readonly string[], b: readonly string[], allowed = 0.1): boolean {
+  const left = new Map<string, number>();
+  for (const trip of a) left.set(trip, (left.get(trip) ?? 0) + 1);
+  let shared = 0;
+  for (const trip of b) { const n = left.get(trip) ?? 0; if (n > 0) { shared++; left.set(trip, n - 1); } }
+  return Math.max(a.length, b.length) - shared <= Math.max(a.length, b.length) * allowed;
+}
+
+/** The first ordinary (not holiday-listed) dates of each day type from `from` on: what a normal day looks like. */
+function ordinaryDays(from: string): Record<ServiceDayType, string[]> {
+  const days: Record<ServiceDayType, string[]> = { weekday: [], saturday: [], sunday: [] };
+  for (const date of daysFrom(from, 28)) if (!isNjtHoliday(date) && days[weekdayType(date)].length < 2) days[weekdayType(date)].push(date);
+  return days;
+}
+
+/** Lines whose service on a holiday is not the kind NJ Transit's table names. */
+export function holidayTableProblems(ds: Dataset, date: string, table: HolidayTable): string[] {
+  const service = serviceByLine(ds, date);
+  const normal = Object.fromEntries(Object.entries(ordinaryDays(addDays(date, 1))).map(([type, dates]) => [type, dates.map((d) => serviceByLine(ds, d))])) as Record<ServiceDayType, Map<string, string[]>[]>;
+  const listed = new Map(Object.entries(table.lines).flatMap(([kind, lines]) => lines!.split(' ').map((line) => [line, kind as ServiceKind] as const)));
+  const problems: string[] = [], wrong = new Map<ServiceKind, string[]>();
+  const missing = CORRIDOR_LINES.filter((line) => !listed.has(line));
+  if (missing.length) problems.push(`${date}: NJ Transit's table is not typed in for ${list(missing)}.`);
+  for (const [line, kind] of listed) {
+    const trips = service.get(line), like = (type: ServiceDayType, allowed?: number) => trips !== undefined && normal[type].some((day) => sameService(day.get(line) ?? [], trips, allowed));
+    // "Special" is its own timetable: it only has to run, and not be exactly an ordinary weekday left in by mistake.
+    const right = kind === 'none' ? trips === undefined : kind === 'special' ? trips !== undefined && !like('weekday', 0) : like(kind);
+    if (!right) wrong.set(kind, [...(wrong.get(kind) ?? []), line]);
+  }
+  for (const [kind, lines] of wrong) problems.push(`${date}: NJ Transit's table says ${kind} service, Dale shows something else: ${list(lines)}.`);
+  return problems;
+}
+
+/** Holidays in the next `days` days with no table to compare with. */
+export function missingTables(tables: Readonly<Record<string, HolidayTable>>, today: string, days = 7): string[] {
+  return daysFrom(today, days + 1).filter((date) => isNjtHolidayItself(date) && !tables[date])
+    .map((date) => `${date} is a holiday within ${days} days: read NJ Transit's holiday bus table and type it into tests/real/holidayTables.ts.`);
+}
+
+/**
+ * Days when most garages leave their usual timetable but one stays on it: how NJ Transit's file kept the Oradell
+ * garage on weekday buses for Christmas 2026. The garage is the part of the service id before the first dash.
+ * A date with a published table is checked line by line instead.
+ */
+export function garageLeftBehind(ds: Dataset, today: string, days: number, tables: Readonly<Record<string, HolidayTable>> = {}): string[] {
+  const used = new Set(ds.trips.filter((trip) => lineOf(ds, trip)).map((trip) => trip.serviceId));
+  const running = (date: string) => {
+    const garages = new Map<string, string[]>();
+    for (const id of [...used].sort()) if (ds.calendars[id] && isServiceActive(ds.calendars[id], date)) garages.set(id.split('-')[0]!, [...(garages.get(id.split('-')[0]!) ?? []), id]);
+    return garages;
+  };
+  const problems: string[] = [];
+  for (const date of daysFrom(today, days)) {
+    if (tables[date]) continue;
+    const usualDate = [7, 14, 21, 28, -7, -14].map((n) => addDays(date, n)).find((d) => !isNjtHoliday(d) && running(d).size > 0);
+    if (!usualDate) continue;
+    const now = running(date), usual = running(usualDate);
+    if (now.size === 0) continue;
+    const same = [...usual].filter(([garage, ids]) => ids.join() === now.get(garage)?.join()).map(([garage]) => garage);
+    if (usual.size >= 3 && same.length > 0 && same.length * 3 <= usual.size) problems.push(`${date}: ${usual.size - same.length} of ${usual.size} garages leave their usual timetable but ${list(same)} stays on it.`);
+  }
+  return problems;
+}
+
+/** Dates whose buses Dale would file under the wrong kind of day, so their history looks empty and gate rules are wrong. */
+export function dayTypeProblems(ds: Dataset, today: string, days: number, tables: Readonly<Record<string, HolidayTable>>): string[] {
+  const problems: string[] = [];
+  for (const date of daysFrom(today, days)) {
+    const kinds = tables[date]?.lines;
+    // Only a holiday's table can say what it runs; without one there is nothing to compare with.
+    if (isNjtHolidayItself(date) && !kinds) continue;
+    const want: ServiceDayType = !isNjtHolidayItself(date) ? weekdayType(date) : kinds?.saturday ? 'saturday' : kinds?.sunday ? 'sunday' : 'weekday';
+    let trips = 0, wrong = 0;
+    for (const trip of ds.trips) {
+      const calendar = ds.calendars[trip.serviceId];
+      if (!calendar || !isServiceActive(calendar, date) || !lineOf(ds, trip)) continue;
+      trips++;
+      if (dayTypeOf(calendar, date) !== want) wrong++;
+    }
+    if (wrong > 0) problems.push(`${date}: ${wrong} of ${trips} buses are filed as something other than ${want}.`);
+  }
+  return problems;
+}
+
+/** Since when Dale's server has counted arrivals for a line (it began with three lines and added the rest in December). */
+export const countedSince = (line: string) => ['163', '164', '165'].includes(line) ? '20261108' : '20261207';
+/** How many ordinary days of one kind Dale has counted for a line. */
+export const countedDays = (line: string, type: ServiceDayType, today: string) => {
+  let days = 0;
+  for (let date = countedSince(line); date < today; date = addDays(date, 1)) if (!isNjtHoliday(date) && weekdayType(date) === type) days++;
+  return days;
+};
+export interface HistoryAnswer { line: string; dayType: ServiceDayType; ready: boolean }
+/** A bus needs 5 counted days; two extra allow for days its bus was not seen. */
+export const DAYS_FOR_HISTORY = 7;
+/** Kinds of day counted long enough for a history, where most buses still say "not enough trips". */
+export function historyProblems(answers: readonly HistoryAnswer[], today: string): string[] {
+  const groups = new Map<string, HistoryAnswer[]>();
+  for (const a of answers) if (countedDays(a.line, a.dayType, today) >= DAYS_FOR_HISTORY) {
+    const key = `${a.dayType} buses counted since ${countedSince(a.line)}`;
+    groups.set(key, [...(groups.get(key) ?? []), a]);
+  }
+  return [...groups].flatMap(([key, group]) => {
+    const empty = group.filter((a) => !a.ready).length;
+    return empty * 2 > group.length ? [`${empty} of ${group.length} ${key} say "not enough trips".`] : [];
+  });
+}
+
+/** Lines where NJ Transit's all-bus feed has buses on the road and Dale's trip screens show few of them. */
+export function hiddenBusProblems(fleetRoutes: readonly string[], shownRoutes: readonly string[]): string[] {
+  const count = (routes: readonly string[]) => {
+    const lines = new Map<string, number>();
+    for (const route of routes) { const line = corridorLine(route); if (line) lines.set(line, (lines.get(line) ?? 0) + 1); }
+    return lines;
+  };
+  const fleet = count(fleetRoutes), shown = count(shownRoutes);
+  const total = [...fleet.values()].reduce((a, b) => a + b, 0);
+  const seen = [...fleet].reduce((sum, [line, n]) => sum + Math.min(n, shown.get(line) ?? 0), 0);
+  const problems: string[] = [];
+  if (total >= 8 && seen * 3 < total * 2) problems.push(`NJ Transit's all-bus feed has ${total} buses on Dale's lines; Dale's trip screens show ${seen} of them.`);
+  const gone = [...fleet].filter(([line, n]) => n >= 3 && !shown.has(line)).map(([line]) => line);
+  if (gone.length) problems.push(`NJ Transit has 3 or more buses out on ${list(gone)} and Dale shows none.`);
+  return problems;
+}
