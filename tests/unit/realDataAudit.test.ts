@@ -2,7 +2,7 @@
 import { expect, it } from 'vitest';
 import { CORRIDOR_LINES } from '../../src/domain/corridor';
 import type { Dataset } from '../../src/domain/types';
-import { countedDays, covers, dayTypeProblems, garageLeftBehind, hiddenBusProblems, historyProblems, holidayTableProblems, limitProblems, missingTables, sameService, stuckJobProblems } from '../real/audit';
+import { countedDays, covers, dayTypeProblems, garageLeftBehind, hiddenBusProblems, historyProblems, holidayTableProblems, limitProblems, lostGateProblems, missingTables, sameService, stuckJobProblems } from '../real/audit';
 import { HOLIDAY_TABLES, type HolidayTable } from '../real/holidayTables';
 import { nyDataset, nyTrip } from '../helpers/nyNow';
 
@@ -116,6 +116,15 @@ it('catches buses that vanish from Dale while NJ Transit still has them', () => 
     "NJ Transit's all-bus feed has 8 buses on Dale's lines; Dale's trip screens show 5 of them.",
     'NJ Transit has 3 or more buses out on 164 and Dale shows none.']);
   expect(hiddenBusProblems(['165', '165'], [])).toEqual([]);
+});
+
+it('catches posted gates the app leaves out, except for a garage NJ Transit names wrongly that day', () => {
+  const ds = nyDataset(1, [nyTrip('a', [0, 5, 30]), { ...nyTrip('b', [1, 6, 31]), serviceId: 'ORADELL-614-WeekDay' }]);
+  const posted = [`a@${XMAS}`, `b@${XMAS}`];
+  expect(lostGateProblems(ds, posted, posted)).toEqual([]);
+  expect(lostGateProblems(ds, posted, [`a@${XMAS}`])).toEqual([]);
+  expect(lostGateProblems(ds, posted, [])).toEqual(['Dale leaves out 1 of 2 gates NJ Transit has posted (165).']);
+  expect(lostGateProblems(ds, [`b@${EVE}`], [])).toHaveLength(1);
 });
 
 it('has a complete, readable table for every holiday typed in', () => {

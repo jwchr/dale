@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { gateCandidates, matchGateRows, newGateDiagnostics, parseDvResponse, parseSchedDepTime } from '../../worker/gates';
 import { GATE_MAX_AGE_MS, gateFor, parseLaneGate } from '../../src/domain/gate';
 import { currentAnsweredRoutes, currentGatePostings, gateReceiptKnown, parseLiveGates } from '../../src/data/liveGates';
+import { withHolidayCorrections } from '../../src/domain/holidayCorrections';
 import { strings } from '../../src/ui/i18n';
 import { tripTimeAt } from '../../src/domain/schedule';
 import type { Dataset } from '../../src/domain/types';
@@ -164,6 +165,19 @@ describe('phone monotonic gate freshness', () => {
   });
   it('rejects wrong versions, duplicate postings, malformed gates and non-terminal calls', () => {
     for (const change of [{ feedVersion: 'other' }, { postings: [{ ...packet(0).postings[0], gate: 'A1' }] }, { postings: [...packet(0).postings, ...packet(0).postings] }, { postings: [{ ...packet(0).postings[0], boardingIndex: 2 }] }]) expect(() => parseLiveGates({ ...packet(0), ...change }, dataset, 0, 0)).toThrow();
+  });
+  it("keeps every other line's gate when NJ Transit names a bus the corrected holiday schedule has off", () => {
+    const daily = dataset.calendars.daily!, weekday = { ...daily, days: [true, true, true, true, true, false, false] as typeof daily.days };
+    const file: Dataset = { ...dataset, trips: [...dataset.trips, { ...dataset.trips[0]!, id: 'week', serviceId: 'ORADELL-614-WeekDay' }, { ...dataset.trips[0]!, id: 'sun', serviceId: 'ORADELL-614-Sunday' }],
+      calendars: { daily, 'ORADELL-614-WeekDay': weekday, 'ORADELL-614-Sunday': { ...daily, days: [false, false, false, false, false, false, true] } } };
+    const ds = withHolidayCorrections(file);
+    expect(ds).not.toBe(file);
+    const post = (tripInstanceId: string, change = {}) => ({ ...packet(0).postings[0]!, tripInstanceId, ...change });
+    const read = (...postings: object[]) => parseLiveGates({ ...packet(0), postings }, ds, 0, 0).postings.map(p => p.tripInstanceId);
+    expect(read(post('week@20261225'), post('t@20261225'))).toEqual(['t@20261225']);
+    expect(read(post('week@20261224'), post('t@20261224'))).toEqual(['week@20261224', 't@20261224']);
+    // A bus that is off that day still has to be well formed.
+    for (const bad of [[post('week@20261225', { gate: 'A1' })], [post('week@20261225'), post('week@20261225')], [post('week@20261301')]]) expect(() => read(...bad)).toThrow('Invalid gate posting');
   });
   it('uses EN/ES receipt ages, minutes and latency wording', () => {
     expect(strings.en.gateReceiptAge(40_000)).toBe('40 sec ago'); expect(strings.es.gateReceiptAge(40_000)).toBe('hace 40 s');

@@ -95,13 +95,18 @@ describe('whether "no gate" is a real answer for the followed bus', () => {
   const ready = { known: true, answered: ['165'] }, failed = { known: true, answered: ['166'] };
 
   it('needs a fresh answer for its own route once it leaves within the hour', () => {
-    expect(followedGateKnown(dep, NOW, ready, false)).toBe(true);
-    expect(followedGateKnown(dep, NOW, failed, false)).toBe(false);
-    expect(followedGateKnown(dep, NOW, { known: false, answered: ['165'] }, true)).toBe(false);
+    expect(followedGateKnown(dataset, dep, NOW, ready, false)).toBe(true);
+    expect(followedGateKnown(dataset, dep, NOW, failed, false)).toBe(false);
+    expect(followedGateKnown(dataset, dep, NOW, { known: false, answered: ['165'] }, true)).toBe(false);
   });
   it('keeps a gate that is still posted, and a bus too far off to be checked has none yet', () => {
-    expect(followedGateKnown(dep, NOW, failed, true)).toBe(true);
-    expect(followedGateKnown(dep, dep.departs - 55 * 60_000, failed, false)).toBe(false);
-    expect(followedGateKnown(dep, dep.departs - 55 * 60_000 - 1, failed, false)).toBe(true);
+    expect(followedGateKnown(dataset, dep, NOW, failed, true)).toBe(true);
+    expect(followedGateKnown(dataset, dep, dep.departs - 55 * 60_000, failed, false)).toBe(false);
+    expect(followedGateKnown(dataset, dep, dep.departs - 55 * 60_000 - 1, failed, false)).toBe(true);
+  });
+  it('never says "no gate yet" for a bus that runs only by a holiday correction', () => {
+    const corrected = (date: string) => ({ ...dataset, calendars: { daily: { ...dataset.calendars.daily!, corrected: [date] } } });
+    expect(followedGateKnown(corrected('20261126'), dep, NOW, ready, false)).toBe(false);
+    expect(followedGateKnown(corrected('20261127'), dep, NOW, ready, false)).toBe(true);
   });
 });
