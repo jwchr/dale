@@ -329,7 +329,7 @@ describe('wrangler wiring and private temporary files', () => {
     for (const line of workflow.split('\n').filter(line => line.includes('uses:'))) expect(existing).toContain(line.trim());
     expect(workflow).toContain("cron: '17 9 * * *'"); expect(workflow).toContain('workflow_dispatch:');
     expect(workflow).toContain('contents: read'); expect(workflow).toContain('group: dale-static-gtfs-archive');
-    expect(workflow).toContain('cancel-in-progress: false'); expect(workflow).toContain('node-version: 22');
+    expect(workflow).toContain('cancel-in-progress: false'); expect(workflow).toContain('node-version: 24');
     expect(workflow).toContain('run: npm ci'); expect(workflow).toContain('persist-credentials: false');
     expect(workflow).toContain("github.ref == 'refs/heads/main' && github.repository == 'jwchr/dale'");
     for (const name of ['NJT_API_USERNAME', 'NJT_API_PASSWORD', 'CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_ACCOUNT_ID'])
