@@ -15,3 +15,11 @@ export const HOLIDAY_TABLES: Readonly<Record<string, HolidayTable>> = {
     saturday: '127 128 154 156 158 159 160 161 163 164 165 166 167 168 171 175 178 181 182 186 188 190 191 192 195 355',
     none: '109 144 145 148 151 153 155 157 162 177 199 321' } },
 };
+
+/**
+ * Buses knowingly filed under the wrong kind of day, as `date line`. On New Year's Eve 2026 the 355 runs its Sunday trips
+ * on a one-day calendar it shares with lines on weekday service, so the calendar cannot say Sunday. Its "How sure are we?"
+ * card finds little history that day; its times and live position are right. Putting it on the Sunday calendar would
+ * cost the live position (see onlyByCorrection). Delete the entry when its day has passed.
+ */
+export const KNOWN_DAY_TYPES: readonly string[] = ['20261231 355'];

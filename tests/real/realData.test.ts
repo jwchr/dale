@@ -11,8 +11,8 @@ import { isNjtHoliday } from '../../src/domain/holidays';
 import { departuresOn } from '../../src/domain/schedule';
 import { addDays, localYmd, weekdayType } from '../../src/domain/time';
 import type { Dataset, Departure } from '../../src/domain/types';
-import { dayTypeProblems, garageLeftBehind, hiddenBusProblems, historyProblems, holidayTableProblems, missingTables, type HistoryAnswer } from './audit';
-import { HOLIDAY_TABLES } from './holidayTables';
+import { covers, dayTypeProblems, garageLeftBehind, hiddenBusProblems, historyProblems, holidayTableProblems, missingTables, type HistoryAnswer } from './audit';
+import { HOLIDAY_TABLES, KNOWN_DAY_TYPES } from './holidayTables';
 
 const api = process.env.DALE_WORKER_URL?.replace(/\/$/, '');
 async function get(path: string): Promise<unknown> {
@@ -32,12 +32,16 @@ let ds: Dataset;
 const today = localYmd(Date.now(), 'America/New_York');
 beforeAll(async () => { ds = withHolidayCorrections(parseDataset(await get('/v1/schedule'))); });
 
+it('has a schedule that reaches the next week', () => {
+  expect([today, addDays(today, 7)].filter((d) => !covers(ds, d))).toEqual([]);
+});
+
 it('has NJ Transit\'s table for every holiday in the next week', () => {
   expect(missingTables(HOLIDAY_TABLES, today)).toEqual([]);
 });
 
 it('runs the service NJ Transit\'s tables list on each holiday', () => {
-  const dates = Object.keys(HOLIDAY_TABLES).filter((d) => d >= today && departuresExist(d));
+  const dates = Object.keys(HOLIDAY_TABLES).filter((d) => d >= today && covers(ds, d));
   expect(dates.flatMap((d) => holidayTableProblems(ds, d, HOLIDAY_TABLES[d]!))).toEqual([]);
 });
 
@@ -46,13 +50,13 @@ it('leaves no garage on its usual timetable when the others change', () => {
 });
 
 it('files every bus under the right kind of day', () => {
-  expect(dayTypeProblems(ds, today, 28, HOLIDAY_TABLES)).toEqual([]);
+  expect(dayTypeProblems(ds, today, 28, HOLIDAY_TABLES, KNOWN_DAY_TYPES)).toEqual([]);
 });
 
 it('has a history for buses on lines it has counted long enough', async () => {
   const answers: HistoryAnswer[] = [], tally = new Map<string, [ready: number, all: number]>();
   for (const type of ['weekday', 'saturday', 'sunday'] as const) {
-    const date = Array.from({ length: 21 }, (_, i) => addDays(today, i + 1)).find((d) => !isNjtHoliday(d) && weekdayType(d) === type && departuresExist(d));
+    const date = Array.from({ length: 21 }, (_, i) => addDays(today, i + 1)).find((d) => !isNjtHoliday(d) && weekdayType(d) === type && covers(ds, d));
     if (!date) continue;
     const queries = sample(date);
     for (let i = 0; i < queries.length; i += 6) answers.push(...await Promise.all(queries.slice(i, i + 6).map(async ({ line, query }) => {
@@ -81,11 +85,6 @@ it('shows the buses NJ Transit has on the road', async () => {
   }
   expect(problems).toEqual([]);
 });
-
-function departuresExist(date: string) {
-  const { start, end } = Object.values(ds.calendars).filter((c) => c.start <= c.end).reduce((a, c) => ({ start: c.start < a.start ? c.start : a.start, end: c.end > a.end ? c.end : a.end }), { start: '99999999', end: '00000000' });
-  return date >= start && date <= end;
-}
 
 /** Two buses a line, a third and two thirds through its day, each at a stop halfway along with a time NJ Transit gives. */
 function sample(date: string): { line: string; query: string }[] {

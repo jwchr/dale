@@ -99,22 +99,33 @@ export function garageLeftBehind(ds: Dataset, today: string, days: number, table
   return problems;
 }
 
+/** Whether the schedule reaches a date, from its calendars' ranges and the single dates they add. */
+export function covers(ds: Dataset, date: string): boolean {
+  const ends = Object.values(ds.calendars).flatMap((c) => [...(c.start <= c.end ? [c.start, c.end] : []), ...c.added]).sort();
+  return ends.length > 0 && date >= ends[0]! && date <= ends.at(-1)!;
+}
+
 /** Dates whose buses Dale would file under the wrong kind of day, so their history looks empty and gate rules are wrong. */
-export function dayTypeProblems(ds: Dataset, today: string, days: number, tables: Readonly<Record<string, HolidayTable>>): string[] {
+export function dayTypeProblems(ds: Dataset, today: string, days: number, tables: Readonly<Record<string, HolidayTable>>, known: readonly string[] = []): string[] {
   const problems: string[] = [];
   for (const date of daysFrom(today, days)) {
     const kinds = tables[date]?.lines;
     // Only a holiday's table can say what it runs; without one there is nothing to compare with.
     if (isNjtHolidayItself(date) && !kinds) continue;
-    const want: ServiceDayType = !isNjtHolidayItself(date) ? weekdayType(date) : kinds?.saturday ? 'saturday' : kinds?.sunday ? 'sunday' : 'weekday';
-    let trips = 0, wrong = 0;
+    const usual: ServiceDayType = !isNjtHolidayItself(date) ? weekdayType(date) : kinds?.saturday ? 'saturday' : kinds?.sunday ? 'sunday' : 'weekday';
+    // One date can mix kinds (New Year's Eve 2026: 355 on Sunday service, the rest on weekday or special), so a line's own row decides.
+    const listed = (line: string) => (['weekday', 'saturday', 'sunday'] as const).find((kind) => kinds?.[kind]?.split(' ').includes(line)) ?? usual;
+    const tally = new Map<ServiceDayType, { trips: number; wrong: number; lines: Set<string> }>();
     for (const trip of ds.trips) {
       const calendar = ds.calendars[trip.serviceId];
-      if (!calendar || !isServiceActive(calendar, date) || !lineOf(ds, trip)) continue;
-      trips++;
-      if (dayTypeOf(calendar, date) !== want) wrong++;
+      const line = calendar && isServiceActive(calendar, date) ? lineOf(ds, trip) : undefined;
+      if (!calendar || !line || known.includes(`${date} ${line}`)) continue;
+      const want = listed(line), t = tally.get(want) ?? { trips: 0, wrong: 0, lines: new Set<string>() };
+      t.trips++;
+      if (dayTypeOf(calendar, date) !== want) { t.wrong++; t.lines.add(line); }
+      tally.set(want, t);
     }
-    if (wrong > 0) problems.push(`${date}: ${wrong} of ${trips} buses are filed as something other than ${want}.`);
+    for (const [want, t] of tally) if (t.wrong > 0) problems.push(`${date}: ${t.wrong} of ${t.trips} ${want} buses are filed as something else: ${list(t.lines)}.`);
   }
   return problems;
 }

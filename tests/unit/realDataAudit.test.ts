@@ -2,7 +2,7 @@
 import { expect, it } from 'vitest';
 import { CORRIDOR_LINES } from '../../src/domain/corridor';
 import type { Dataset } from '../../src/domain/types';
-import { countedDays, dayTypeProblems, garageLeftBehind, hiddenBusProblems, historyProblems, holidayTableProblems, missingTables, sameService } from '../real/audit';
+import { countedDays, covers, dayTypeProblems, garageLeftBehind, hiddenBusProblems, historyProblems, holidayTableProblems, missingTables, sameService } from '../real/audit';
 import { HOLIDAY_TABLES, type HolidayTable } from '../real/holidayTables';
 import { nyDataset, nyTrip } from '../helpers/nyNow';
 
@@ -64,10 +64,25 @@ it('allows a tenth of a line\'s trips to differ and no more', () => {
 it('catches buses filed under the wrong kind of day', () => {
   expect(dayTypeProblems(schedule(), EVE, 8, { [XMAS]: sunday })).toEqual([]);
   // Christmas on weekday calendars asks for weekday history.
-  expect(dayTypeProblems(schedule(leftOn(XMAS)), EVE, 8, { [XMAS]: sunday })).toEqual(['20261225: 3 of 9 buses are filed as something other than sunday.']);
+  expect(dayTypeProblems(schedule(leftOn(XMAS)), EVE, 8, { [XMAS]: sunday })).toEqual(['20261225: 3 of 9 sunday buses are filed as something else: 165.']);
   // The old mistake: a table naming another kind of day than the one Dale files the buses under.
-  expect(dayTypeProblems(schedule(), EVE, 8, { [XMAS]: table({ saturday: '164 165', none: others }) })).toEqual(['20261225: 8 of 8 buses are filed as something other than saturday.']);
+  expect(dayTypeProblems(schedule(), EVE, 8, { [XMAS]: table({ saturday: '164 165', none: others }) })).toEqual(['20261225: 8 of 8 saturday buses are filed as something else: 164, 165.']);
   expect(dayTypeProblems(schedule(), EVE, 8, {})).toEqual([]);
+});
+
+it('judges each line by its own row when one day mixes kinds of service', () => {
+  const eve = { [EVE]: table({ sunday: '165', special: '164', none: others }) };
+  expect(dayTypeProblems(schedule(), EVE, 1, eve)).toEqual(['20261224: 4 of 4 sunday buses are filed as something else: 165.']);
+  expect(dayTypeProblems(schedule(), EVE, 1, eve, ['20261224 165'])).toEqual([]);
+  expect(dayTypeProblems(schedule(), EVE, 1, eve, ['20261231 165', '20261224 164'])).toHaveLength(1);
+});
+
+it('knows how far a schedule reaches, also when only single added dates cover a day', () => {
+  const ds = schedule();
+  expect([covers(ds, '20261130'), covers(ds, '20261201'), covers(ds, '20270131'), covers(ds, '20270201')]).toEqual([false, true, true, false]);
+  const datesOnly = schedule((d) => { d.calendars = { X: { days: [false, false, false, false, false, false, false], start: '99999999', end: '00000000', added: [EVE, XMAS], removed: [] } }; });
+  expect([covers(datesOnly, '20261223'), covers(datesOnly, EVE), covers(datesOnly, XMAS), covers(datesOnly, '20261226')]).toEqual([false, true, true, false]);
+  expect(covers(schedule((d) => { d.calendars = {}; }), EVE)).toBe(false);
 });
 
 it('asks for a holiday\'s table a week ahead', () => {
