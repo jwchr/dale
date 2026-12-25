@@ -807,10 +807,12 @@ export class TransitTrouble {
     if (state.day === utcDate(now) && ([[state.ghostSteps, limits.ghostSteps], [state.writes, limits.writes], [state.a, limits.a], [state.b, limits.b]] as const)
       .some(([used, limit]) => (used ?? 0) * 2 > limit)) return;
     const compact = (day: GhostSkippedDay) => day.date.replaceAll('-', '');
-    const day = state.ghostSkippedDays?.find((day): day is GhostSkippedDay => typeof day !== 'string' && !day.retriedAt
+    const day = state.ghostSkippedDays?.filter((day): day is GhostSkippedDay => typeof day !== 'string' && !day.retriedAt
       && (day.reason === 'prior-rollup-pending' || day.reason === 'storage-limit')
       // Without its terminal-board rows a day would count buses as missing that the board had linked to a GPS.
-      && this.ghost!.board.keeps(dayWindow(compact(day)).start - BOARD_LOOKBACK_MS, now));
+      && this.ghost!.board.keeps(dayWindow(compact(day)).start - BOARD_LOOKBACK_MS, now))
+      // The list is in the order days were skipped, which is not always date order (CodeRabbit, #555).
+      .sort((a, b) => a.date.localeCompare(b.date))[0];
     if (!day || !this.reserve(state, now, 2)) return;
     day.retriedAt = now;
     state.ghostPending = { date: compact(day), backlog: false, rows: 0, unarchived: false, probePreroll: replayPreroll(true) };

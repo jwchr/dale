@@ -730,6 +730,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       const busBudget = this.saved.busBudget ??= { hours: {} };
       const busAllowed = !authCooldown && reserveRequests(busBudget, needsAuth ? 3 : 2, now);
       const alertsAllowed = busAllowed && busAlerts && reserveRequests(busBudget, 1, now);
+      this.ghostBoard?.checkIn(clock());
       // Persist the pace limit before I/O, so an eviction cannot multiply upstream requests.
       await this.ctx.storage.put('state-v1', this.saved);
       this.saved.failures = { ...this.saved.failures };

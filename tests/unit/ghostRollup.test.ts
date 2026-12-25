@@ -801,9 +801,9 @@ describe('CodeRabbit fixes on #428', () => {
     const { storage } = sqlite(), day = 24 * 60 * MINUTE, state: BoardIndexHealth = { since: 0, samplingSince: 0, failures: [] };
     const board = new GhostBoardStore(storage, () => true, state);
     // The first check-in vouches for the 9 days every Worker keeps, then holds that line as time passes.
-    board.prune(AT);
+    board.checkIn(AT);
     let now = AT;
-    const run = (until: number) => { while (now < until) board.prune(now += 5 * MINUTE); };
+    const run = (until: number) => { while (now < until) board.checkIn(now += 5 * MINUTE); };
     run(AT + 2 * day);
     expect(board.keeps(AT - 9 * day, now)).toBe(true);
     expect(board.keeps(AT - 9 * day - 1, now)).toBe(false);
@@ -817,7 +817,7 @@ describe('CodeRabbit fixes on #428', () => {
       expect(late.keeps(AT - 9 * day, at)).toBe(false);
       expect(late.keeps(back - 9 * day - 1, at)).toBe(false);
       expect(late.keeps(back - 9 * day + MINUTE, at)).toBe(true);
-      late.prune(at);
+      late.checkIn(at);
     }
     expect(late.keeps(back - 9 * day, back + MINUTE)).toBe(true);
     // This Worker's own 30 days still end it.
@@ -1144,6 +1144,8 @@ describe('Ghost rollup round four', () => {
     const saved = await storage.get<{ ghostBoardHealth: ReturnType<typeof health> }>('state-v1');
     const usedBoard = fetchImpl.mock.calls.some(([url]) => String(url).endsWith('/getBusDV'));
     expect(usedBoard).toBe(kind === 'empty' || kind === 'malformed');
+    // Every poll saves how far back the board rows are kept, even one whose saving is paused.
+    expect(saved!.ghostBoardHealth).toMatchObject({ kept: { from: AT - 9 * 24 * 60 * MINUTE, at: AT } });
     const board = new GhostBoardStore(storage, () => true, saved!.ghostBoardHealth);
     expect(board.coverage(planned(), AT)).toBe(kind === 'empty' || kind === 'between board samples' ? 'complete' : 'partial');
     expect([...available.keys()].some(key => key.includes('/getVehiclePositions/') && key.endsWith('.pb.gz'))).toBe(true);
@@ -2932,6 +2934,21 @@ describe('Ghost rollup round fourteen', () => {
     await run(h, at + 60 * MINUTE, 60);
     expect(h.available.has(rollupKey('2026-12-02'))).toBe(false);
     expect(h.available.has(rollupKey('2026-12-03'))).toBe(true);
+  });
+
+  it('tries the oldest skipped day first, whatever order the days were skipped in', async () => {
+    const h = await skippedDays(), at = east('09:00:00', '2026-12-04');
+    h.mend();
+    const state = h.control();
+    state.ghostSkippedDays.reverse();
+    h.db.prepare('UPDATE dale_trouble_control SET body=? WHERE method=?').run(JSON.stringify(state), METHOD_VERSION);
+    const tried: string[] = [];
+    for (let i = 0; i < 60; i++) {
+      await run(h, at + i * MINUTE, 1);
+      const day = h.control().ghostPending?.date;
+      if (day && day !== date && day !== tried.at(-1)) tried.push(day);
+    }
+    expect(tried).toEqual(['20261202', '20261203']);
   });
 
   it('starts no second try once half of a daily allowance is used', async () => {

@@ -5,7 +5,7 @@ import { DATABASE_HEADROOM_BYTES } from './arrival-confidence';
 /** Long enough to recount a skipped day after Stats fell behind. Rows were pruned after 9 days until Dec 25, 2026. */
 export const BOARD_KEEP_MS = 30 * 86_400_000;
 const OLD_KEEP_MS = 9 * 86_400_000;
-/** This Worker checks in every minute. A longer silence may have been an older Worker, which pruned after 9 days;
+/** This Worker checks in at every poll. A longer silence may have been an older Worker, which pruned after 9 days;
  *  switching Workers twice takes longer than this. */
 const KEPT_GAP_MS = 5 * 60_000;
 export const BOARD_SIGHTINGS_PER_BUNDLE = 512;
@@ -102,6 +102,9 @@ export class GhostBoardStore {
    *  late can add some back (CodeRabbit, #555). */
   keeps(from: number, now: number) { return from >= Math.max(this.keptFrom(now), now - BOARD_KEEP_MS); }
 
+  /** Call right before saving the Worker's state, so a restart between polls still finds it (Codex, #555). */
+  checkIn(now: number) { this.health.kept = { from: this.keptFrom(now), at: now }; }
+
   private keptFrom(now: number) {
     const kept = this.health.kept;
     return kept && now - kept.at <= KEPT_GAP_MS ? kept.from : now - OLD_KEEP_MS;
@@ -150,7 +153,6 @@ export class GhostBoardStore {
   }
 
   prune(now: number) {
-    this.health.kept = { from: this.keptFrom(now), at: now };
     if (now < this.nextPrune || !this.exists()) return;
     this.nextPrune = now + MINUTE;
     const cutoff = now - BOARD_KEEP_MS;
