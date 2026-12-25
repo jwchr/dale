@@ -5,6 +5,7 @@ import { DATABASE_HEADROOM_BYTES } from './arrival-confidence';
 /** Long enough to recount a skipped day after Stats fell behind. Rows were pruned after 9 days until Dec 25, 2026. */
 export const BOARD_KEEP_MS = 30 * 86_400_000;
 const BOARD_ALWAYS_KEPT_MS = 9 * 86_400_000;
+const DAY_THIRD_MS = 8 * 3_600_000;
 export const BOARD_SIGHTINGS_PER_BUNDLE = 512;
 const PRUNE_PAGE = 256;
 const QUERY_CAP = 20_000;
@@ -93,12 +94,16 @@ export class GhostBoardStore {
     return this.health.failures.some(([start, end]) => start <= to && end >= from) ? 'partial' : 'complete';
   }
 
-  /** Board rows since `from` are still here. Past 9 days only an older row proves it: an older Worker pruned them sooner. */
+  /** Board rows for the 24 hours after `from` are still here. An older Worker pruned them after 9 days, so past that an
+   *  older row and rows in every third of the day must prove it: one receipt recovered late can add rows from a pruned
+   *  day, but only an hour or two of them (CodeRabbit, #555). */
   keeps(from: number, now: number) {
     if (from >= now - BOARD_ALWAYS_KEPT_MS) return true;
     if (from < now - BOARD_KEEP_MS || !this.exists()) return false;
     const oldest = this.storage.sql.exec('SELECT MIN(scheduled_at) AS at FROM dale_ghost_board').toArray()[0]?.at;
-    return typeof oldest === 'number' && oldest <= from;
+    if (typeof oldest !== 'number' || oldest > from) return false;
+    return [0, 1, 2].every(third => this.storage.sql.exec('SELECT 1 FROM dale_ghost_board WHERE scheduled_at>=? AND scheduled_at<? LIMIT 1',
+      from + third * DAY_THIRD_MS, from + (third + 1) * DAY_THIRD_MS).toArray().length);
   }
 
   private exists() {

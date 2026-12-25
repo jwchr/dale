@@ -783,10 +783,17 @@ describe('CodeRabbit fixes on #428', () => {
     expect(board.coverage(trips, from + nineDays)).toBe('complete');
     // A Worker from before Dec 25, 2026 pruned after 9 days, so past that only an older row proves nothing is gone.
     expect(board.coverage(trips, from + nineDays + 1)).toBe('partial');
-    board.save([{ ...aBoard, scheduledAt: from + 1 }], AT);
+    const later = (hours: number, ms = 0) => from + hours * 60 * MINUTE + ms;
+    board.save([later(0, 1), later(16, -1), later(16)].map(scheduledAt => ({ ...aBoard, scheduledAt })), AT);
     expect(board.coverage(trips, from + nineDays + 1)).toBe('partial');
     board.save([{ ...aBoard, scheduledAt: from }], AT);
     expect(board.coverage(trips, from + nineDays + 1)).toBe('complete');
+    // Rows of one receipt saved late, after the rest of its day was pruned, prove nothing either (CodeRabbit, #555).
+    for (const rows of [[from], [from, later(16, -1)], [from, later(16)]]) {
+      const late = new GhostBoardStore(sqlite().storage, () => true, { ...state, failures: [] });
+      late.save(rows.map(scheduledAt => ({ ...aBoard, scheduledAt })), AT);
+      expect(late.coverage(trips, from + nineDays + 1)).toBe('partial');
+    }
     expect(board.coverage(trips, from + BOARD_KEEP_MS)).toBe('complete');
     expect(board.coverage(trips, from + BOARD_KEEP_MS + 1)).toBe('partial');
     board.failed(AT - 2 * 60 * MINUTE);
