@@ -60,14 +60,20 @@ function writtenDates(text: string, posted?: string): string[] {
   });
 }
 
+const ONE_DATE = String.raw`(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day,? )?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? \d{1,2}\b`;
+/** "through December 2", "December 1 to December 2" or "December 1-2": the notice says when it ends. "Monday through Friday" does not. */
+const END_DATE = new RegExp(String.raw`\b(?:through|thru|until|ending|ends)(?: on)? ${ONE_DATE}`
+  + String.raw`|${ONE_DATE}(?:,? \d{4})? ?(?:to|[-–—]) ?${ONE_DATE}`
+  + String.raw`|${ONE_DATE} ?(?:to|thru|through|until|[-–—]) ?\d{1,2}\b(?! ?(?::|[ap]\.?m))`, 'i');
+
 /**
- * Whether a notice still matters on this day. One that names only days that have all passed is over. One about a lasting
- * change ("effective ...") stays 30 days past its date or its posting. Anything Dale cannot date stays, as NJ Transit still lists it.
+ * Whether a notice still matters on this day. One that names only days that have all passed is over, and so is one past the
+ * end date it gives. One about a lasting change ("effective ...") stays 30 days past its date or its posting. Anything Dale cannot date stays, as NJ Transit still lists it.
  */
 export function noticeCurrent(text: string, posted: string | undefined, today: string): boolean {
   if (/until further notice/i.test(text)) return true;
   const dates = writtenDates(text, posted), last = dates.sort().at(-1);
-  if (last && !/\b(effective|beginning|begins|starting|starts)\b/i.test(text)) return last >= today;
+  if (last && (END_DATE.test(text) || !/\b(effective|beginning|begins|starting|starts)\b/i.test(text))) return last >= today;
   const since = [last, posted].filter((date): date is string => !!date).sort().at(-1);
   return !since || addDays(since, EFFECTIVE_DAYS) >= today;
 }
