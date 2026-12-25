@@ -139,14 +139,15 @@ it('catches a job that stopped without an error', () => {
   expect(stuckJobProblems({}, now)).toEqual(['Dale has no saved bus answer.', 'Stats has not finished a day yet.']);
 });
 
+const NOW = Date.parse('2026-12-25T12:00:00Z');
 it('says when a limit is nearly used up or has already dropped something', () => {
   const healthy = () => ({
     collection: { reason: 'collecting', bytes: 104, byteLimit: 400, databaseBytes: 262, databaseByteLimit: 2000, reservedWrites: 68, dailyWriteReservationLimit: 1000, rawArchive: { reason: 'ready', missing: 110, stuck: 0 },
       archive: { reason: 'ready', reservedBytes: 75, rawByteLimit: 498, classAReserved32Days: 1_812, rawClassALimit32Days: 2_850,
         classBReserved32Days: 3_014, rawClassBLimit32Days: 8_850 } },
     arrivalConfidence: { reason: 'ready', bytes: 134, byteLimit: 400, refusedRowLimit: 0 }, transitTrouble: { reason: 'ready', coverage: { polls: 2787, predictionOmissions: 0 } } });
-  expect(limitProblems(healthy())).toEqual([]);
-  const with_ = (change: (h: ReturnType<typeof healthy>) => void) => { const h = healthy(); change(h); return limitProblems(h); };
+  expect(limitProblems(healthy(), NOW)).toEqual([]);
+  const with_ = (change: (h: ReturnType<typeof healthy>) => void) => { const h = healthy(); change(h); return limitProblems(h, NOW); };
   expect(with_((h) => { h.arrivalConfidence.bytes = 319; })).toEqual([]);
   expect(with_((h) => { h.arrivalConfidence.bytes = 320; })).toEqual(['Arrival history: 80% of the limit is used.']);
   expect(with_((h) => { h.collection.bytes = 400; })).toEqual(['Bus answers waiting to be archived: 100% of the limit is used.']);
@@ -172,6 +173,15 @@ it('says when a limit is nearly used up or has already dropped something', () =>
   expect(with_((h) => { h.transitTrouble.reason = 'storage-limit'; })).toEqual(['Stats stopped at a limit: its space is full.']);
   expect(with_((h) => { h.transitTrouble.coverage.predictionOmissions = 1914; }))
     .toEqual(['NJ Transit\'s predictions did not fit in 1914 of 2787 tidy copies on the last day Stats finished. The original answers have them.']);
+  const skipped = (date: string, reason: string) => with_((h) => { Object.assign(h.transitTrouble, { ghostDaysSkipped: [{ date, reason }] }); });
+  expect(skipped('2026-12-18', 'storage-limit')).toEqual(['The ghost-bus count for 2026-12-18 was given up: its space was full.']);
+  expect(skipped('2026-12-24', 'archive-timeout')).toEqual(['The ghost-bus count for 2026-12-24 was given up: reading the archive took too long.']);
+  expect(skipped('2026-12-24', 'rollup-invalid')).toHaveLength(1);
+  // A count that stops at a limit holds up the next day's, which is then given up under this reason and not the limit's.
+  expect(skipped('2026-12-24', 'prior-rollup-pending')).toEqual(['The ghost-bus count for 2026-12-24 was given up: the count for the day before was still unfinished.']);
+  // Too old to act on, or waiting on something that is not a limit.
+  expect(skipped('2026-12-16', 'storage-limit')).toEqual([]);
+  expect(skipped('2026-12-24', 'schedule-context-unavailable')).toEqual([]);
   // An answer without these fields is a problem of its own, never a pass.
-  expect(limitProblems({})).toHaveLength(14);
+  expect(limitProblems({}, NOW)).toHaveLength(14);
 });

@@ -185,16 +185,63 @@ describe('Transit Trouble measurement, Eastern days and coverage', () => {
     expect(run.result()).toMatchObject({ busesSeen: 1, measuredBuses: 1, worstDelayMs: 599_999, late5: 1, late10: 0 });
   });
 
-  it('4: a stale bus last seen before midnight, reported in the lookahead poll, keeps the day partial (CodeRabbit on #380)', () => {
+  it('4: a stale bus last seen before midnight, reported in the lookahead poll, keeps the bus count unknown (CodeRabbit on #380)', () => {
     const run = horizon();
     const { start, end } = run.window;
     for (let t = start - 30_000; t <= end + 120_000; t += 30_000) {
       if (t === end + 90_000) run.poll(t, [{ ...point(end - 1), qualification: 'stale' }]);
       else run.poll(t);
     }
-    const result = run.result();
-    expect(result.coverage.status).toBe('partial');
-    expect(result.busesSeen).toBe(null);
+    expect(run.result()).toMatchObject({ busesSeen: null, coverage: { status: 'complete', gaps: 1, exclusions: 1 } });
+  });
+
+  it.each([[1, 'complete'], [4, 'complete'], [5, 'partial'], [9, 'partial']] as const)(
+    '4: %s of 10 buses with an old GPS place for over two minutes leave the day %s, and none of them is counted', (stale, status) => {
+      const run = horizon(), { start, end } = run.window, at = start + 60_000;
+      for (let t = start - 30_000; t <= end + 120_000; t += 30_000) {
+        const buses = Array.from({ length: 10 }, (_, i) => ({ ...point(t, date, TRIP, `SYNTH_BUS_${i}`), tripId: `outside-${i}`,
+          tripInstanceId: `outside-${i}@${date}`, ...(i < stale ? { qualification: 'stale' } : {}) }));
+        run.poll(t, t >= at && t < at + 4 * 30_000 ? buses : []);
+      }
+      expect(run.result()).toMatchObject({ busesSeen: null, coverage: { status, gaps: status === 'partial' ? 4 : 0, exclusions: 40 } });
+    });
+
+  it.each([[3, 'complete'], [4, 'partial']] as const)('4: %s missed answers in a row leave the day %s', (missed, status) => {
+    const run = horizon(), { start, end } = run.window, at = start + 60 * 60_000;
+    for (let t = start - 30_000; t <= end + 120_000; t += 30_000)
+      run.poll(t, [], [], t >= at && t < at + missed * 30_000 ? { omissionReason: 'payload-limit' } : {});
+    expect(run.result().coverage).toMatchObject({ status, gaps: missed });
+  });
+
+  it.each([[28, 'complete'], [29, 'partial']] as const)('4: %s single missed answers across the day leave it %s', (missed, status) => {
+    const run = horizon(), { start, end } = run.window;
+    let i = 0;
+    for (let t = start - 30_000; t <= end + 120_000; t += 30_000, i++)
+      run.poll(t, [], [], i % 50 === 10 && i / 50 < missed ? { omissionReason: 'payload-limit' } : {});
+    expect(run.result().coverage).toMatchObject({ status, gaps: missed });
+  });
+
+  it.each([[14, 'complete'], [15, 'partial']] as const)('4: %s pairs of polls that were never made leave the day %s (Codex on #553)', (pairs, status) => {
+    const run = horizon(), { start, end } = run.window;
+    let i = 0;
+    for (let t = start - 30_000; t <= end + 120_000; t += 30_000, i++)
+      if (!((i % 50 === 10 || i % 50 === 11) && i / 50 < pairs)) run.poll(t);
+    expect(run.result().coverage).toMatchObject({ status, gaps: pairs });
+  });
+
+  it('4: a failed poll just before midnight, with none read before it, leaves a full day complete (Codex on #553)', () => {
+    const run = horizon(), { start, end } = run.window;
+    for (let t = start - 30_000; t <= end + 120_000; t += 30_000) run.poll(t, [], [], t < start ? { omissionReason: 'payload-limit' } : {});
+    expect(run.result().coverage).toMatchObject({ status: 'complete', gaps: 1 });
+  });
+
+  it.each([[true, 'partial'], [false, 'complete']] as const)('4: a day read partly before gaps were timed keeps the strict rule for that part (a gap in it: %s)', (gap, status) => {
+    const run = horizon(), { start, end } = run.window, at = start + 60 * 60_000;
+    for (let t = start - 30_000; t <= end + 120_000; t += 30_000) {
+      run.poll(t, [], [], gap && t === at ? { omissionReason: 'payload-limit' } : {});
+      if (t === at) { delete run.work.lastGood; delete run.work.holes; delete run.work.missedMs; }
+    }
+    expect(run.result().coverage).toMatchObject({ status, gaps: Number(gap) });
   });
 
   it.each(['empty', 'gap', 'no-first', 'no-last', 'stale-feed', 'stale-census', 'missing-census', 'interrupted', 'predictions', 'payload'] as const)(
@@ -204,9 +251,9 @@ describe('Transit Trouble measurement, Eastern days and coverage', () => {
       const at = start + 60_000;
       const quality = batch(fixture(), at).quality;
       for (let t = start - 30_000; t <= end + 120_000; t += 30_000) {
-        if ((kind === 'no-first' && t < start + 60_000) || (kind === 'no-last' && t >= end - 60_000)) continue;
-        if (t !== at) { run.poll(t); continue; }
-        if (kind === 'gap') run.poll(t + 16_000);
+        if ((kind === 'no-first' && t < start + 90_000) || (kind === 'no-last' && t >= end - 60_000)) continue;
+        if (t < at || t >= at + 4 * 30_000) { run.poll(t); continue; }
+        if (kind === 'gap') continue;
         else if (kind === 'stale-feed') run.poll(t, [], [], { quality: { ...quality, generatedAt: t - 120_001 } });
         else if (kind === 'stale-census') run.poll(t, [{ ...point(t), qualification: 'stale' }]);
         else if (kind === 'missing-census') run.poll(t, [], [], { quality: { ...quality, censusAvailable: false } });
@@ -216,8 +263,10 @@ describe('Transit Trouble measurement, Eastern days and coverage', () => {
         else run.poll(t);
       }
       const result = run.result();
-      expect(result.coverage.status).toBe(kind === 'empty' || kind === 'predictions' ? 'complete' : 'partial');
-      expect(result.busesSeen).toBe(kind === 'empty' ? 0 : kind === 'predictions' ? 1 : null);
+      // An interruption note arrives with a good answer; the time it cost shows up as missing polls.
+      const complete = kind === 'empty' || kind === 'predictions' || kind === 'interrupted';
+      expect(result.coverage).toMatchObject({ status: complete ? 'complete' : 'partial', gaps: kind === 'interrupted' ? 4 : complete ? 0 : expect.any(Number) });
+      expect(result.busesSeen).toBe(kind === 'predictions' ? 1 : complete ? 0 : null);
       expect(result.late5).toBe(null);
     });
 

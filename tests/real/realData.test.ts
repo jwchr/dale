@@ -97,7 +97,7 @@ it('has room left everywhere it saves, and has dropped nothing', async () => {
   const problems = new Set<string>();
   for (let look = 0; look < 3; look++) {
     if (look) await wait(15);
-    for (const problem of limitProblems(await get('/v1/collection') as LimitHealth)) problems.add(problem);
+    for (const problem of limitProblems(await get('/v1/collection') as LimitHealth, Date.now())) problems.add(problem);
   }
   expect([...problems]).toEqual([]);
 });
