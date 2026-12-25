@@ -1,6 +1,6 @@
 # Keep a bus's GPS after midnight (plan)
 
-Status: plan, nothing built. Jeff, Dec 25, 2026, 12:16 AM: "Why does the app say NJ Transit GPS unavailable when I
+Status: built on branch `midnight-gps`, not deployed. Jeff, Dec 25, 2026, 12:16 AM: "Why does the app say NJ Transit GPS unavailable when I
 logged onto the bus? You said you have GPS." The bus was on the road; NJ Transit's main feed had stopped listing it.
 
 ## What happens
@@ -36,8 +36,8 @@ So this needs no guess about which trip a bus is on, and no extra NJ Transit req
 
 A BUSDV2 row becomes a bus position for a trip only when all of these hold:
 
-1. The main feed's own answer is good (`ok`), and it has no position for that trip instance under two minutes old. The
-   main feed always wins; the two are never mixed for one trip.
+1. The main feed's own answer is good (`ok`), and under two minutes old it has neither a position for that trip instance
+   nor any report of that bus, on any trip. The main feed always wins; the two are never mixed for one trip or bus.
 2. The row's trip number is a trip in Dale's current schedule, and its `VehicleRoute` is that trip's route number, with
    or without the trailing letter. (BUSDV2 says 163 for a 163T trip: 456 of 3,748 corridor rows on Dec 25 differ only
    that way, and no row differs otherwise.)
@@ -45,8 +45,9 @@ A BUSDV2 row becomes a bus position for a trip only when all of these hold:
 4. The bus number is valid, the coordinates are valid, and no other row in the same answer puts another bus on that
    trip or this bus on another trip. Repeated identical rows count once.
 5. **Age.** The time is when Dale first received these coordinates for this bus, never the poll time. A bus that has not
-   moved therefore ages and goes stale after two minutes, as now. The first answer after a Worker restart has no
-   earlier place to compare, so its rows wait until the bus moves.
+   moved therefore ages and goes stale after two minutes, as now. A new place counts only when the answer before it came
+   at most 90 seconds earlier; after a longer gap or a Worker restart, memory starts over and rows wait until the bus
+   moves. A bus missing from one answer is forgotten.
 
 The position keeps a source mark (`busdv2`). The bus page's source line says the position is from NJ Transit's second
 bus feed and that its age is when Dale received it. No new screen or setting.
@@ -60,14 +61,14 @@ bus feed and that its age is when Dale received it. No new screen or setting.
 
 ## Steps
 
-1. Pure function `src/domain/secondFeed.ts` with unit tests for each rule, plus a replay of saved Dec 20 and Dec 25
+1. Pure rule in `worker/second-feed.ts` with unit tests for each rule, plus a replay of saved
    answers run locally. No recorded answer goes into the repository.
 2. Worker: keep the first-received time for corridor rows and add the positions to `/v1/live`, `/v1/departures` and
-   `/v1/buses`. Older app copies must still accept the answers. Live-feed change: two outside reviews, and Jeff's yes
+   `/v1/buses`. Ride alerts read the same answer as `/v1/live`, so they get the positions too. Older app copies must still accept the answers. Live-feed change: two outside reviews, and Jeff's yes
    before the deploy.
 3. App: the source line. Real screenshots go to Jeff.
 
-A Worker variable turns it off without a code change.
+The Worker variable `SECOND_FEED_GPS` turns it off without a code change.
 
 ## Done means
 
@@ -89,8 +90,20 @@ A Worker variable turns it off without a code change.
 - After midnight the age rule keeps 122 to 178 of the buses only the second feed has, and leaves out 3 to 5.
 - Before midnight no bus was in the second feed without having been in the main feed.
 
-So an unmoved bus ages, and rule 1 does not need to wait for the main feed to have listed the bus first. Two midnights
-were compared for trip numbers and one for age; step 1 replays Dec 19, 20 and 24 for age too.
+So an unmoved bus ages, and rule 1 does not need to wait for the main feed to have listed the bus first.
+
+The built rule was then replayed on saved answers around four midnights. Buses on Dale's routes:
+
+| Midnight that began | Main feed, just before | Main feed, 1 minute after | Added by the rule | Added before midnight |
+|---|---|---|---|---|
+| Dec 19 | 63 | 16 | 43 | 0 |
+| Dec 20 | 66 | 16 | 45 | 0 |
+| Dec 24 | 69 | 25 | 38 | 0 |
+| Dec 25 | 57 | 26 | 30 | 0 |
+
+Where both feeds had a bus, the trip was the same 1,745 times and different once (Dec 25: the bus had just changed
+trips, and the main feed wins there). Dec 19 and 20 were replayed with the current schedule and its start date moved
+back, because the schedule of that week was not kept on the laptop; every sampled trip number was found in it.
 
 ## Checked before building
 
