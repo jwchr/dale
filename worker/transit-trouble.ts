@@ -995,7 +995,8 @@ export class TransitTrouble {
 
   private finish(state: Control, job: Job, work: TroubleWork, now: number, ghostPending?: GhostPending) {
     const window = dayWindow(job.date);
-    if (job.backlog) work.archiveGaps = Math.max(1, work.archiveGaps);
+    // Not every save had reached the archive, and nothing says how many are missing, so the day stays partial.
+    if (job.backlog) Object.assign(work, { archiveGaps: Math.max(1, work.archiveGaps), holes: Math.max(1, work.holes ?? 0) });
     const report = finishDay(work, job.date, window);
     const body = JSON.stringify(report), size = bytes(body);
     const previousRow = this.storage.sql.exec('SELECT body FROM dale_trouble_summary WHERE method=?', METHOD_VERSION).toArray()[0];
