@@ -298,6 +298,17 @@ describe('Transit Trouble measurement, Eastern days and coverage', () => {
   });
 });
 
+describe('Transit Trouble on a day NJ Transit named the wrong trips', () => {
+  it.each([['ORADELL-1-WeekDay', 0, null], ['WESTWOOD-1-WeekDay', 1, 1]] as const)('sees the bus on %s and measures %i of its lateness', (serviceId, measuredBuses, late5) => {
+    const ds = fixture();
+    ds.calendars[serviceId] = ds.calendars.calendar!;
+    for (const trip of ds.trips) trip.serviceId = serviceId;
+    const run = horizon(ds, '20261225'), at = east('08:10:00', '2026-12-25'), p = point(at, '20261225');
+    run.poll(at - 30_000); run.poll(at, [p], [p]);
+    expect(run.result()).toMatchObject({ busesSeen: 1, measuredBuses, late5 });
+  });
+});
+
 describe('Transit Trouble counts each trip once in the route groups', () => {
   const at = (time: string) => east(time);
   /** One bus stops at the given stop of each trip, at the given time. */

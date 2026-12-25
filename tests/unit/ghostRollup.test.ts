@@ -192,6 +192,21 @@ describe('nightly No GPS detected classification', () => {
     expect(returnTrip.onBoard).toBe(true);
   });
 
+  it('expects no trip that NJ Transit named wrongly: the Oradell garage on Christmas Day 2026 only', () => {
+    const named = (serviceId: string, day: string) => {
+      const ds = schedule();
+      ds.calendars[serviceId] = ds.calendars.calendar!;
+      for (const trip of ds.trips) trip.serviceId = serviceId;
+      return Object.keys(ghostSchedule(ds, day)).length;
+    };
+    expect(named('ORADELL-1-WeekDay', '20261225')).toBe(0);
+    expect(named('WESTWOOD-1-WeekDay', '20261225')).toBe(2);
+    expect(named('ORADELL-1-WeekDay', '20261224')).toBe(2);
+    // The day's count leaves those trips out, so it never claims to be complete.
+    expect(makeGhostRollup('2026-12-25', {}, 'complete', 'complete').gpsCoverage).toBe('partial');
+    expect(makeGhostRollup('2026-12-24', {}, 'complete', 'complete').gpsCoverage).toBe('complete');
+  });
+
   it('uses GTFS service dates, including a next-calendar-day departure and both clock-change boundaries', () => {
     const ds = schedule(24 * 3600 + 10 * 60);
     const overnight = ghostSchedule(ds, date)[instance]!;

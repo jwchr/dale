@@ -50,3 +50,15 @@ export function onlyByCorrection(ds: Dataset, tripId: string, serviceDate: strin
   const trip = byId(ds).trips.get(tripId);
   return !!trip && !!ds.calendars[trip.serviceId]?.corrected?.includes(serviceDate);
 }
+
+/**
+ * Days when NJ Transit's own systems named the wrong trips for a whole garage. On Christmas Day 2026 the Oradell garage
+ * drove its Sunday buses, as the holiday table says, while the schedule file, the terminal board and the live feed all
+ * named weekday trips. Measured against those, nearly every bus is missing and the rest are up to 47 minutes late, so
+ * such a trip says nothing about ghost buses, lateness or arrival history. The bus itself still counts as seen.
+ */
+const WRONG_TRIP_NAMES: readonly { date: string; garage: string }[] = [{ date: '20261225', garage: 'ORADELL-' }];
+export const tripNamesWrong = (serviceId: string, serviceDate: string): boolean =>
+  WRONG_TRIP_NAMES.some(({ date, garage }) => date === serviceDate && serviceId.startsWith(garage));
+/** True when a day leaves such trips out, so its counts are incomplete and must say so. */
+export const hasWrongTripNames = (serviceDate: string): boolean => WRONG_TRIP_NAMES.some(({ date }) => date === serviceDate);

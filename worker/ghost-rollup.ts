@@ -1,5 +1,6 @@
 import { dayTypeOf } from '../src/domain/arrivalConfidence';
 import { distanceM } from '../src/domain/direction';
+import { hasWrongTripNames, tripNamesWrong } from '../src/domain/holidayCorrections';
 import { isNjtHoliday } from '../src/domain/holidays';
 import { LIVE_MAX_AGE_MS, validVehicleId } from '../src/domain/liveBus';
 import { isServiceActive, timeBaseOf } from '../src/domain/schedule';
@@ -82,7 +83,7 @@ export function ghostSchedule(ds: Dataset, date: string): GhostTrips {
   const result: GhostTrips = {};
   for (const trip of ds.trips) {
     const calendar = ds.calendars[trip.serviceId];
-    if (!calendar || !isServiceActive(calendar, date)) continue;
+    if (!calendar || !isServiceActive(calendar, date) || tripNamesWrong(trip.serviceId, date)) continue;
     const pattern = patterns.get(trip.patternId), route = pattern && routes.get(pattern.routeId);
     if (!pattern || !isTroubleRoute(route) || (pattern.directionId !== 0 && pattern.directionId !== 1)) continue;
     const first = stops.get(pattern.stopIds[0]!), last = stops.get(pattern.stopIds.at(-1)!);
@@ -239,7 +240,7 @@ export function makeGhostRollup(date: string, schedule: GhostTrips, gpsCoverage:
     group.scheduled++;
     return { key: trip.key, scheduledAt: trip.scheduledAt, bucket };
   });
-  if (gpsCoverage === 'complete' && trips.some(trip => trip.bucket === 'gpsUnknown')) gpsCoverage = 'partial';
+  if (gpsCoverage === 'complete' && (hasWrongTripNames(date.replaceAll('-', '')) || trips.some(trip => trip.bucket === 'gpsUnknown'))) gpsCoverage = 'partial';
   return { date, gpsCoverage, boardCoverage, groups, trips };
 }
 

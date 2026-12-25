@@ -340,6 +340,18 @@ describe('countable arrival boundaries', () => {
     expect(result.skipped).toEqual({ 'implausible-delay': 2 });
   });
 
+  it('leaves out trips NJ Transit named wrongly: the Oradell garage on Christmas Day 2026 only', () => {
+    const counted = (serviceId: string, day: string) => {
+      const copy = structuredClone(ds);
+      copy.calendars[serviceId] = { days: [true, true, true, true, true, true, true], start: '20260101', end: '20271231', added: [], removed: [] };
+      copy.trips.find(t => t.id === 'T1')!.serviceId = serviceId;
+      return arrivalEvents(copy, [{ ...observation, tripInstanceId: `T1@${day}`, observedAt: at(day, '07:00:00') }]).events.length;
+    };
+    expect(counted('ORADELL-1-WeekDay', '20261225')).toBe(0);
+    expect(counted('WESTWOOD-1-WeekDay', '20261225')).toBe(1);
+    expect(counted('ORADELL-1-WeekDay', '20261224')).toBe(1);
+  });
+
   it('distinguishes broken trip references from missing calendars and invalid service dates', () => {
     const copy = structuredClone(ds);
     copy.trips.push({ ...trip, id: 'A' }, { ...trip, id: 'NO_PATTERN', patternId: 'missing' },
