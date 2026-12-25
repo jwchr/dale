@@ -778,8 +778,15 @@ describe('CodeRabbit fixes on #428', () => {
     const trips = planned();
     expect(board.coverage({}, AT)).toBe('complete');
     expect(board.coverage(trips, AT)).toBe('complete');
-    // A replay later than the 9-day keep has lost some rows, so it is never complete (CodeRabbit, #428).
-    const from = Math.min(...Object.values(trips).map(trip => trip.scheduledAt)) - 60 * MINUTE;
+    // A replay later than the keep has lost some rows, so it is never complete (CodeRabbit, #428).
+    const from = Math.min(...Object.values(trips).map(trip => trip.scheduledAt)) - 60 * MINUTE, nineDays = 9 * 86_400_000;
+    expect(board.coverage(trips, from + nineDays)).toBe('complete');
+    // A Worker from before Dec 25, 2026 pruned after 9 days, so past that only an older row proves nothing is gone.
+    expect(board.coverage(trips, from + nineDays + 1)).toBe('partial');
+    board.save([{ ...aBoard, scheduledAt: from + 1 }], AT);
+    expect(board.coverage(trips, from + nineDays + 1)).toBe('partial');
+    board.save([{ ...aBoard, scheduledAt: from }], AT);
+    expect(board.coverage(trips, from + nineDays + 1)).toBe('complete');
     expect(board.coverage(trips, from + BOARD_KEEP_MS)).toBe('complete');
     expect(board.coverage(trips, from + BOARD_KEEP_MS + 1)).toBe('partial');
     board.failed(AT - 2 * 60 * MINUTE);
@@ -1209,8 +1216,10 @@ describe('Ghost rollup round four', () => {
     for (let step = 0; step < 280; step++) {
       if (step === 4 || step === 100) trouble = h.start();
       await trouble.step(afterReset + step * MINUTE, 5000);
+      // Most of the day's private steps are already used, so the rest run out inside this loop.
+      if (step === 0) h.db.prepare("UPDATE dale_trouble_control SET body=json_set(body,'$.ghostSteps',?)").run(TROUBLE_LIMITS.ghostSteps - 199);
     }
-    expect.soft(h.bucket.get.mock.calls.filter(([key]) => key === rollupKey(rollupDate))).toHaveLength(TROUBLE_LIMITS.ghostSteps);
+    expect.soft(h.bucket.get.mock.calls.filter(([key]) => key === rollupKey(rollupDate))).toHaveLength(200);
     expect.soft(h.control().steps).toBe(0);
     expect.soft(h.control().ghostSteps).toBe(TROUBLE_LIMITS.ghostSteps);
     h.bucket.get.mockImplementation(get);
@@ -1267,7 +1276,8 @@ describe('Ghost rollup round four', () => {
     expect(h.control().ghostPending?.date).toBe(date);
     for (let step = 1; step < 8; step++) await trouble.step(following + step * MINUTE, 5000);
     expect(await h.latest()).toBe('2026-12-02');
-    expect(h.control().ghostPending).toBeUndefined();
+    // The recovered day is done. What may be pending now is Dec 2's own second try.
+    expect(h.control().ghostPending?.date).not.toBe(date);
     const checkpoint = readGhostRuns(h.storage);
     expect(checkpoint?.through).toBe(rollupDate);
     expect(Object.values(checkpoint!.runs).find(group => group.key[1] === 0)?.runs).toEqual([[rollupDate, true]]);
@@ -1524,8 +1534,13 @@ describe('Ghost rollup round seven', () => {
     h.seal(AT, batch(h.ds, AT));
     await run(h, nextMorning + MINUTE);
     expect(await h.latest()).toBe(rollupDate);
-    expect(h.control().ghostSkippedDays).toContainEqual({ date: rollupDate, reason: 'storage-limit' });
-    expect(h.start().health(nextMorning)).toMatchObject({ ghostDaysSkipped: [{ date: rollupDate, reason: 'storage-limit' }] });
+    // There was no room on its second try either, and there is no third.
+    for (let step = 0; step < 4; step++) {
+      await run(h, nextMorning + (20 + step) * MINUTE, 1);
+      expect(h.control().ghostPending).toBeUndefined();
+    }
+    expect(h.control().ghostSkippedDays).toEqual([{ date: rollupDate, reason: 'storage-limit', retried: true }]);
+    expect(h.start().health(nextMorning)).toMatchObject({ ghostDaysSkipped: [{ date: rollupDate, reason: 'storage-limit', retried: true }] });
     expect(h.available.has(rollupKey(rollupDate))).toBe(false);
   });
 
@@ -1871,6 +1886,9 @@ it('CR10-2 reports skipped Mondays that could hide a whole group', async () => {
   for (const date of skipped.slice(0, 2)) appendGhostRuns(runs, { ...day(1, 'moved'), date });
   expect(await read()).toMatchObject({ days: [{ date: skipped[2], status: 'available' }],
     oftenMissingHistoryIncomplete: false, oftenMissing: [] });
+  // Counted late, after a newer day was already added: its count shows, but the run history never saw it.
+  checkpoint.through = checkpoint.ruleThrough = '2026-12-07';
+  expect(await read()).toMatchObject({ days: [{ date: skipped[2], status: 'available' }], oftenMissingHistoryIncomplete: true });
 });
 
 it('CR11-1 expires a skipped day only after the 400-day retirement horizon', async () => {
@@ -2821,6 +2839,73 @@ describe('Ghost rollup round fourteen', () => {
     await run(h, east('07:00:00', '2026-12-05'), 60);
     expect(await h.latest()).toBe('2026-12-04');
     expect(h.control().ghostPending?.date).toBe(date);
+  });
+
+  /** Four days counted, except the first (its private write kept failing) and the days skipped behind it. */
+  async function skippedDays() {
+    const ds = schedule(), h = replayHarness(ds), get = h.bucket.get.getMockImplementation()!;
+    // A real bus on two of the days, so a counted day differs from an empty one.
+    for (const day of ['2026-12-01', '2026-12-02']) for (let i = 0; i < 3; i++) {
+      const at = east('08:10:00', day) + i * MINUTE;
+      h.seal(at, batch(ds, at, [], [], { census: [{ ...point(at), ...fix(at, i * 0.4), tripInstanceId: `${TRIP}@${day.replaceAll('-', '')}` }] }));
+    }
+    let broken = true;
+    h.bucket.get.mockImplementation(async key => {
+      if (broken && key === rollupKey(rollupDate)) throw new Error('synthetic private R2 outage');
+      return get(key);
+    });
+    await h.start().step(nextMorning, 5000);
+    await run(h, east('07:00:00', '2026-12-04'), 60);
+    expect(await h.latest()).toBe('2026-12-03');
+    const dates = () => (h.control().ghostSkippedDays ?? []).map((day: { date: string }) => day.date);
+    expect(dates()).toEqual(['2026-12-02', '2026-12-03']);
+    return { ...h, dates, mend: () => { broken = false; } };
+  }
+
+  it.each([['before', '2026-12-04'], ['after', '2026-12-05']])('counts the days skipped behind a stuck one from the saved originals, %s a newer day is counted', async (order, on) => {
+    const h = await skippedDays(), at = east('09:00:00', on);
+    expect(h.start().health(at)).toMatchObject({ ghostPendingDate: rollupDate });
+    h.mend();
+    await run(h, at, 90);
+    for (const day of ['2026-12-01', '2026-12-02', '2026-12-03']) expect(h.available.has(rollupKey(day)), day).toBe(true);
+    const saved = JSON.parse(new TextDecoder().decode(h.available.get(rollupKey('2026-12-02')) as Uint8Array));
+    expect(saved.trips.map((trip: { bucket: string }) => trip.bucket)).toContain('moved');
+    // A count made this way never claims to be complete.
+    expect(saved.gpsCoverage).toBe('partial');
+    expect(h.start().health(at)).toMatchObject({ ghostDaysSkipped: [], ghostPendingDate: null });
+    // Counted in date order, a day joins the run history. Behind a newer day it cannot, so it stays a hole there.
+    expect(h.dates()).toEqual(order === 'before' ? [] : ['2026-12-02', '2026-12-03']);
+    expect(readGhostRuns(h.storage)?.through).toBe(order === 'before' ? '2026-12-03' : '2026-12-04');
+  });
+
+  it('gives a skipped day one more try only, and only while its board rows are kept', async () => {
+    const h = await skippedDays(), at = east('09:00:00', '2026-12-04');
+    h.mend();
+    const state = h.control();
+    state.ghostSkippedDays[0].retried = true;
+    h.db.prepare('UPDATE dale_trouble_control SET body=? WHERE method=?').run(JSON.stringify(state), METHOD_VERSION);
+    vi.spyOn(h.board, 'keeps').mockImplementation(from => from < east('00:00:00', '2026-12-03') - 2 * 60 * MINUTE);
+    await run(h, at, 30);
+    expect(h.available.has(rollupKey('2026-12-02'))).toBe(false);
+    expect(h.available.has(rollupKey('2026-12-03'))).toBe(false);
+    expect(h.dates()).toEqual(['2026-12-02', '2026-12-03']);
+    vi.mocked(h.board.keeps).mockRestore();
+    await run(h, at + 60 * MINUTE, 60);
+    expect(h.available.has(rollupKey('2026-12-02'))).toBe(false);
+    expect(h.available.has(rollupKey('2026-12-03'))).toBe(true);
+  });
+
+  it('starts no second try once half of a daily allowance is used', async () => {
+    const h = await skippedDays(), at = east('09:00:00', '2026-12-04');
+    h.mend();
+    await run(h, at, 1);
+    expect(h.control().ghostPending).toBeUndefined();
+    const state = h.control();
+    state.ghostSteps = TROUBLE_LIMITS.ghostSteps / 2 + 1;
+    h.db.prepare('UPDATE dale_trouble_control SET body=? WHERE method=?').run(JSON.stringify(state), METHOD_VERSION);
+    await run(h, at + MINUTE, 5);
+    expect(h.control().ghostPending).toBeUndefined();
+    expect(h.dates()).toHaveLength(2);
   });
 
   it('CR14-budget lets the last reserved private step finish its immutable write', async () => {

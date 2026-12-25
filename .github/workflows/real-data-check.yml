@@ -3,7 +3,9 @@ name: Real data check
 # endpoints, saves nothing and asks NJ Transit for nothing. A red run is a wrong day, missing history or hidden buses.
 on:
   schedule:
-    # 8:07 AM and 5:37 PM Eastern in winter, an hour later in summer.
+    # 12:25 AM, 8:07 AM and 5:37 PM Eastern in winter, an hour later in summer. NJ Transit's main bus feed drops the
+    # evening's last buses at midnight, so the first run looks for buses Dale hides then.
+    - cron: '25 5 * * *'
     - cron: '7 13 * * *'
     - cron: '37 22 * * *'
   workflow_dispatch:

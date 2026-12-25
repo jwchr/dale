@@ -127,7 +127,7 @@ function jobHarness(ds = fixture()) {
 }
 type Harness = ReturnType<typeof jobHarness>;
 const nextMorning = east('00:15:00', '2026-12-02');
-const statusKeys = ['operation', 'methodVersion', 'reason', 'pendingDate', 'lastAttemptAt', 'lastSuccessAt', 'retryAt', 'stale', 'coverage', 'budget', 'ghostDaysSkipped', 'replay'].sort();
+const statusKeys = ['operation', 'methodVersion', 'reason', 'pendingDate', 'lastAttemptAt', 'lastSuccessAt', 'retryAt', 'stale', 'coverage', 'budget', 'scratch', 'ghostDaysSkipped', 'ghostPendingDate', 'replay'].sort();
 
 function summary(h: Pick<Harness, 'db'>) {
   const exists = h.db.prepare("SELECT name FROM sqlite_master WHERE name='dale_trouble_summary'").get();
@@ -440,6 +440,24 @@ describe('Transit Trouble replay and endpoint with real SQLite', () => {
     for (const x of [{ ...h, job }, clean]) await finish(x, nextMorning + 5 * 60_000, '2026-12-01', 60);
     expect(scanStored(h).latestDay).toEqual(scanStored(clean).latestDay);
   }, 60_000);
+
+  it('reports the most scratch a day needed, and keeps it while the next, smaller day is in work', async () => {
+    const h = jobHarness(), { read, control } = scratchOf(h), at = nextMorning;
+    h.r2.limitPage(2);
+    populate(h, east('08:00:00'), 12);
+    const used = async (now: number) => { await h.job.step(now, 5000); return read('work').length + (read('work') ? control().carryBytes : 0); };
+    let most = 0;
+    for (let i = 0; i < 40 && !summary(h); i++) most = Math.max(most, await used(at + i * 60_000));
+    expect(summary(h)?.latestDay.date).toBe('2026-12-01');
+    expect(most).toBeGreaterThan(0);
+    // The day is finished and its work is gone, but the check must still see how close it came.
+    expect(h.startJob().health(at + 86_400_000)).toMatchObject({ scratch: { peakBytes: most, byteLimit: TROUBLE_LIMITS.scratch } });
+    for (let i = 0; i < 3; i++) await h.job.step(at + 86_400_000 + i * 60_000, 5000);
+    const peak = control().scratchPeak;
+    expect(peak).toMatchObject({ date: '20261202', before: most });
+    expect(peak.bytes).toBeLessThan(most);
+    expect(h.job.health(at + 86_400_000 + 180_000)).toMatchObject({ scratch: { peakBytes: most, byteLimit: TROUBLE_LIMITS.scratch } });
+  });
 
   it('7: bounds context/scratch/database size, retries archive errors with fixed health codes', async () => {
     const h = jobHarness(), at = east('08:05:00'), now = nextMorning;

@@ -2,7 +2,9 @@ import { GHOST_AFTER_MS, type BoardSighting, type GhostBoardWindow, type GhostRo
 import type { HistoryStorage } from './history-journal';
 import { DATABASE_HEADROOM_BYTES } from './arrival-confidence';
 
-export const BOARD_KEEP_MS = 9 * 86_400_000;
+/** Long enough to recount a skipped day after Stats fell behind. Rows were pruned after 9 days until Dec 25, 2026. */
+export const BOARD_KEEP_MS = 30 * 86_400_000;
+const BOARD_ALWAYS_KEPT_MS = 9 * 86_400_000;
 export const BOARD_SIGHTINGS_PER_BUNDLE = 512;
 const PRUNE_PAGE = 256;
 const QUERY_CAP = 20_000;
@@ -15,7 +17,7 @@ const FAILURE_MERGE_MS = 10 * MINUTE;
 const FAILURE_SPANS = 50;
 /** A trip's board row repeats on every poll until it leaves, so only a failure from an hour before the first
  *  trip to the -10/+30 window's end can lose one. */
-const BOARD_LOOKBACK_MS = 60 * MINUTE;
+export const BOARD_LOOKBACK_MS = 60 * MINUTE;
 
 /** Board index health. It rides in the Worker's saved state, which every poll already writes, so a failure costs
  *  no extra write and survives a restart (CodeRabbit, #428). since is when indexing began. */
@@ -87,8 +89,16 @@ export class GhostBoardStore {
     const from = Math.min(...times) - BOARD_LOOKBACK_MS, to = Math.max(...times) + GHOST_AFTER_MS;
     // No terminal watch yet (saved state from before it, or no board polling) is unknown, never complete (Neon, #428).
     const sampling = this.health.samplingSince;
-    if (sampling === undefined || Math.max(this.health.since, sampling) > from || from < now - BOARD_KEEP_MS) return 'partial';
+    if (sampling === undefined || Math.max(this.health.since, sampling) > from || !this.keeps(from, now)) return 'partial';
     return this.health.failures.some(([start, end]) => start <= to && end >= from) ? 'partial' : 'complete';
+  }
+
+  /** Board rows since `from` are still here. Past 9 days only an older row proves it: an older Worker pruned them sooner. */
+  keeps(from: number, now: number) {
+    if (from >= now - BOARD_ALWAYS_KEPT_MS) return true;
+    if (from < now - BOARD_KEEP_MS || !this.exists()) return false;
+    const oldest = this.storage.sql.exec('SELECT MIN(scheduled_at) AS at FROM dale_ghost_board').toArray()[0]?.at;
+    return typeof oldest === 'number' && oldest <= from;
   }
 
   private exists() {

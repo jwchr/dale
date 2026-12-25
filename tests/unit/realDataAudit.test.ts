@@ -173,12 +173,24 @@ it('says when a limit is nearly used up or has already dropped something', () =>
   expect(with_((h) => { h.transitTrouble.reason = 'storage-limit'; })).toEqual(['Stats stopped at a limit: its space is full.']);
   expect(with_((h) => { h.transitTrouble.coverage.predictionOmissions = 1914; }))
     .toEqual(['NJ Transit\'s predictions did not fit in 1914 of 2787 tidy copies on the last day Stats finished. The original answers have them.']);
-  const skipped = (date: string, reason: string) => with_((h) => { Object.assign(h.transitTrouble, { ghostDaysSkipped: [{ date, reason }] }); });
-  expect(skipped('2026-12-18', 'storage-limit')).toEqual(['The ghost-bus count for 2026-12-18 was given up: its space was full.']);
+  const statsRoom = (scratch: object) => with_((h) => { Object.assign(h.transitTrouble, { scratch }); });
+  expect(statsRoom({ peakBytes: 12_700_000, byteLimit: 16_000_000 })).toEqual([]);
+  expect(statsRoom({ peakBytes: 12_800_000, byteLimit: 16_000_000 })).toEqual(['Stats\' working space: 80% of the limit is used.']);
+  expect(statsRoom({})).toEqual(['Stats\' working space: the server did not say how much is used.']);
+  const skipped = (date: string, reason: string, more: object = {}, ghostPendingDate?: string) =>
+    with_((h) => { Object.assign(h.transitTrouble, { ghostDaysSkipped: [{ date, reason, ...more }], ghostPendingDate }); });
+  expect(skipped('2026-12-18', 'storage-limit', { retried: true })).toEqual(['The ghost-bus count for 2026-12-18 was given up: its space was full.']);
   expect(skipped('2026-12-24', 'archive-timeout')).toEqual(['The ghost-bus count for 2026-12-24 was given up: reading the archive took too long.']);
   expect(skipped('2026-12-24', 'rollup-invalid')).toHaveLength(1);
-  // A count that stops at a limit holds up the next day's, which is then given up under this reason and not the limit's.
-  expect(skipped('2026-12-24', 'prior-rollup-pending')).toEqual(['The ghost-bus count for 2026-12-24 was given up: the count for the day before was still unfinished.']);
+  // A count that stops at a limit holds up the next day's, which is then skipped under this reason and not the limit's.
+  expect(skipped('2026-12-24', 'prior-rollup-pending')).toEqual(['The ghost-bus count for 2026-12-24 is still missing: '
+    + 'the count for the day before was still unfinished. Dale tries it again from the saved originals.']);
+  // Being counted again right now.
+  expect(skipped('2026-12-18', 'prior-rollup-pending', { retried: true }, '2026-12-18')).toEqual([]);
+  const unfinished = (ghostPendingDate: string | null) => with_((h) => { Object.assign(h.transitTrouble, { ghostPendingDate }); });
+  expect(unfinished('2026-12-07')).toEqual(['The ghost-bus count for 2026-12-07 is still unfinished, and later days wait behind it.']);
+  expect(unfinished('2026-12-24')).toEqual([]);
+  expect(unfinished(null)).toEqual([]);
   // Too old to act on, or waiting on something that is not a limit.
   expect(skipped('2026-12-16', 'storage-limit')).toEqual([]);
   expect(skipped('2026-12-24', 'schedule-context-unavailable')).toEqual([]);
