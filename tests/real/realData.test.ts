@@ -2,6 +2,7 @@
 // you can't keep making all these mistakes"). Reads only Dale's public endpoints and asks NJ Transit for nothing.
 // Saves nothing, and prints only counts, lines and dates; never the server's address, a trip, a vehicle or a position.
 import { beforeAll, expect, it } from 'vitest';
+import { parseLiveGates } from '../../src/data/liveGates';
 import { confidenceKeyFor, confidenceQueryString } from '../../src/domain/arrivalConfidence';
 import { corridorLine, CORRIDOR_LINES } from '../../src/domain/corridor';
 import { parseDataset } from '../../src/domain/dataset';
@@ -11,7 +12,7 @@ import { isNjtHoliday } from '../../src/domain/holidays';
 import { departuresOn } from '../../src/domain/schedule';
 import { addDays, localYmd, weekdayType } from '../../src/domain/time';
 import type { Dataset, Departure } from '../../src/domain/types';
-import { covers, dayTypeProblems, garageLeftBehind, hiddenBusProblems, historyProblems, holidayTableProblems, limitProblems, missingTables, stuckJobProblems, type HistoryAnswer, type JobHealth, type LimitHealth } from './audit';
+import { covers, dayTypeProblems, garageLeftBehind, hiddenBusProblems, historyProblems, holidayTableProblems, limitProblems, lostGateProblems, missingTables, stuckJobProblems, type HistoryAnswer, type JobHealth, type LimitHealth } from './audit';
 import { HOLIDAY_TABLES, KNOWN_DAY_TYPES } from './holidayTables';
 
 const api = process.env.DALE_WORKER_URL?.replace(/\/$/, '');
@@ -84,6 +85,15 @@ it('shows the buses NJ Transit has on the road', async () => {
     if (!problems.length) break;
   }
   expect(problems).toEqual([]);
+});
+
+it('shows every gate NJ Transit has posted', async () => {
+  const answer = await get('/v1/gates') as { available?: boolean; postings?: { tripInstanceId: string }[] };
+  const posted = (answer.postings ?? []).map((p) => p.tripInstanceId);
+  // The reader's own error says what it refused, never which bus.
+  const read = parseLiveGates(answer, ds, 0, 0).postings.map((p) => p.tripInstanceId);
+  say(`Gates: NJ Transit has ${posted.length} posted, Dale shows ${read.length}.`);
+  expect(lostGateProblems(ds, posted, read)).toEqual([]);
 });
 
 it('is still saving buses and finishing Stats days', async () => {

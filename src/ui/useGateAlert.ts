@@ -3,6 +3,7 @@ import { byId } from '../domain/datasetIndex';
 import type { BusSession } from '../domain/busLock';
 import type { GateAnswer } from '../domain/gate';
 import { gateAlertStep, type GateAlert, type GateWatch, type PostedGate } from '../domain/gateAlert';
+import { onlyByCorrection } from '../domain/holidayCorrections';
 import type { Dataset, Departure } from '../domain/types';
 import { readRidePrefs } from './RideMode';
 import { chime } from './stopAlertOutputs';
@@ -21,9 +22,10 @@ export function watchedGateBus(ds: Dataset, api: string | undefined, lock: GateB
 /** NJ Transit is asked about buses leaving within the hour, so a later bus has no gate yet whatever its route's
  * last check said. The five minutes leave time for that first check. */
 const GATE_CHECK_LEAD_MS = 55 * 60_000;
-/** Whether "no gate" is a real answer for this bus. A failed or old check of its route is not one (CodeRabbit, #557). */
-export function followedGateKnown(dep: Departure, now: number, snapshot: { known: boolean; answered: readonly string[] }, posted: boolean): boolean {
-  return snapshot.known && (posted || dep.departs - now > GATE_CHECK_LEAD_MS || snapshot.answered.includes(dep.route.shortName));
+/** Whether "no gate" is a real answer for this bus. A failed or old check of its route is not one (CodeRabbit, #557),
+ * nor is one for a bus that runs only by a holiday correction: NJ Transit posts its gate under another bus. */
+export function followedGateKnown(ds: Dataset, dep: Departure, now: number, snapshot: { known: boolean; answered: readonly string[] }, posted: boolean): boolean {
+  return snapshot.known && !onlyByCorrection(ds, dep.tripId, dep.serviceDate) && (posted || dep.departs - now > GATE_CHECK_LEAD_MS || snapshot.answered.includes(dep.route.shortName));
 }
 
 interface RetainedWatch { key: string; startedAt: number; watch?: GateWatch; lastAlert?: GateAlert }

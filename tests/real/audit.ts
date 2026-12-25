@@ -5,6 +5,7 @@ import { dayTypeOf, type ServiceDayType } from '../../src/domain/arrivalConfiden
 import { CORRIDOR_LINES, corridorLine } from '../../src/domain/corridor';
 import { byId } from '../../src/domain/datasetIndex';
 import { isNjtHoliday, isNjtHolidayItself } from '../../src/domain/holidays';
+import { tripNamesWrong } from '../../src/domain/holidayCorrections';
 import { isServiceActive } from '../../src/domain/schedule';
 import { addDays, weekdayType } from '../../src/domain/time';
 import type { Dataset } from '../../src/domain/types';
@@ -172,6 +173,20 @@ export function hiddenBusProblems(fleetRoutes: readonly string[], shownRoutes: r
   const gone = [...fleet].filter(([line, n]) => n >= 3 && !shown.has(line)).map(([line]) => line);
   if (gone.length) problems.push(`NJ Transit has 3 or more buses out on ${list(gone)} and Dale shows none.`);
   return problems;
+}
+
+/** Lines whose posted gates the app's own reader leaves out. NJ Transit names the wrong buses for a whole garage on some
+ * holidays; only those may be missing. On Christmas Day 2026 they hid every line's gates. */
+export function lostGateProblems(ds: Dataset, posted: readonly string[], read: readonly string[]): string[] {
+  const kept = new Set(read), lost = new Map<string, number>();
+  for (const id of posted) {
+    const at = id.lastIndexOf('@'), trip = byId(ds).trips.get(id.slice(0, at));
+    if (kept.has(id) || trip && tripNamesWrong(trip.serviceId, id.slice(at + 1))) continue;
+    const line = trip && lineOf(ds, trip) || 'other lines';
+    lost.set(line, (lost.get(line) ?? 0) + 1);
+  }
+  const total = [...lost.values()].reduce((a, b) => a + b, 0);
+  return total ? [`Dale leaves out ${total} of ${posted.length} gates NJ Transit has posted (${list(lost.keys())}).`] : [];
 }
 
 /** From /v1/collection and /v1/transit-trouble: whether saving and the nightly Stats job still move. */

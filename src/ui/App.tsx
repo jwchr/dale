@@ -631,7 +631,7 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
   const liveGates = useLiveGates(ds, LIVE_API, !!watchedBus || screenGateDemand), liveGatePostings = liveGates.postings;
   const watchedGate = watchedBus && departureGate(ds, watchedBus.dep, liveGatePostings);
   const postedGate = watchedGate?.status === 'posted' ? watchedGate : undefined;
-  const gatesKnown = !!watchedBus && followedGateKnown(watchedBus.dep, now, liveGates, !!postedGate);
+  const gatesKnown = !!watchedBus && followedGateKnown(ds, watchedBus.dep, now, liveGates, !!postedGate);
   const gateAlert = useGateAlert(watchedBus, gatesKnown, watchedGate);
   const openEarlier: Ctx['openEarlier'] = (selection, button) => {
     justLeftFocus.current = { screen, index: Array.from(document.querySelectorAll('.just-left, .just-left-all')).indexOf(button) };
