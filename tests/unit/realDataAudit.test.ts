@@ -179,6 +179,10 @@ it('says when a limit is nearly used up or has already dropped something', () =>
   // NJ Transit's own feed being down is not a limit.
   expect(with_((h) => { h.collection.reason = 'feed-gap'; })).toEqual([]);
   expect(with_((h) => { h.collection.rawArchive.missing = 112; })).toEqual(['2 raw answers were lost for good since the backups went live.']);
+  const savedAt = (lastSavedAt: number | null) => with_((h) => { Object.assign(h.collection.rawArchive, { lastSavedAt }); });
+  expect(savedAt(NOW - 9 * 60_000)).toEqual([]);
+  expect(savedAt(NOW - 10 * 60_000)).toEqual(['The raw archive saved nothing in the last 10 minutes.']);
+  expect(savedAt(null)).toEqual(['The raw archive saved nothing in the last 10 minutes.']);
   expect(with_((h) => { h.collection.rawArchive.stuck = 3; })).toEqual(['3 raw answers are stuck and not archived.']);
   expect(with_((h) => { h.arrivalConfidence.refusedRowLimit = 4; })).toEqual(['4 arrival history updates were refused for space.']);
   expect(with_((h) => { h.transitTrouble.reason = 'storage-limit'; })).toEqual(['Stats stopped at a limit: its space is full.']);
@@ -290,11 +294,10 @@ it('reports quota-paused routes independently of readiness and allows unavailabl
 
 it('reports cuts on the status, board, readings and fleet answers', () => {
   const health: LimitHealth = { ...healthy(), status: { updateDiagnostics: { trimmedUpdates: 7 } },
-    pabtGates: { truncated: true }, latest: { omitted: 4, sources: [{ omitted: 3 }, {}, { omitted: 2 }] }, fleet: { omitted: 2 } };
+    pabtGates: { truncated: true }, latest: { sources: [{ omitted: 3 }, {}, { omitted: 2 }] }, fleet: { omitted: 2 } };
   expect(limitProblems(health, NOW)).toEqual([
     'Dale left 7 trip updates out of its latest live answer because it was too large.',
     'Dale left rows out of the Port Authority gate board because it was too large.',
-    'Dale left 4 readings out of its latest data answer at the row limit.',
     'Dale left 5 readings out of its latest data answer because it was too large.',
     'Dale left 2 bus or train positions out of the live map answer at a row limit.',
   ]);

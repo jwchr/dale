@@ -82,12 +82,12 @@ Two small SQLite tables in the existing Durable Object:
 
 **Live fold.** Inside the existing collection alarm, after the poll, archive flush and hot prune, once an hour (every 5 minutes while catching up) Dale reads up to 240 new private batches from the 6-hour hot table and adds their arrivals. It runs last and never throws into collection. It writes only from spare daily write budget (`reserveSpareWrites`): every remaining 30-second poll of the day, the rollover margin and the caller's own reserve are kept first. If there is no spare budget, the database is near its guard, or the aggregates reach their cap, it waits and keeps its checkpoint, so nothing is lost while the batches are still in the hot table. If the hot table moved past the checkpoint (collection paused or a long refusal), it counts a `possibleGaps` and starts fresh from the oldest retained batch. Batches recorded under an older schedule are skipped and counted (`otherSchedule`); the backfill can recover them. The first fold uses its first 15 retained minutes only to learn which buses were already stopped.
 
-**Limits.** A row stops growing at 1 MB (new arrivals for it are refused and counted). All aggregates stop at 400 MB (D106). Nothing is added once the SQLite database reaches 1.8 GB, which keeps the collector's own 2 GB guard clear.
+**Limits.** A row stops growing at 1 MB (new arrivals for it are refused and counted). All aggregates stop at 900 MB (D121). Nothing is added once the SQLite database reaches 1.8 GB, which keeps the collector's own 2 GB guard clear.
 
 ## Cost estimate
 
 - **Writes.** Each fold touches about 10 to 20 rows plus 2 state writes. At 24 folds a day that is about 300 to 500 of the roughly 5,900 spare units per day. Normal collection uses about 69,100 of the 75,000 daily units.
-- **Storage.** About 300 to 400 bytes per cell, plus about 46 bytes per cell per year for the service-date bitmap. With about 75,000 cells (every corridor stop time on all three day types) that is about 30 MB in the first year, under the 400 MB cap.
+- **Storage.** About 300 to 400 bytes per cell, plus about 46 bytes per cell per year for the service-date bitmap. With about 75,000 cells (every corridor stop time on all three day types) that was planned as about 30 MB in the first year. Measured Dec 25, 2026: 411,149 cells and 134.7 MB, growing about 3.5 MB a day, so the 900 MB cap has room until about the end of July 2027 at that pace.
 - **R2.** The live fold makes no R2 calls. The backfill is below.
 - **Requests.** The endpoint makes no NJ Transit request.
 

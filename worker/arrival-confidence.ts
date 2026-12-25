@@ -13,7 +13,8 @@ import type { HistoryStorage } from './history-journal';
 
 export const CONFIDENCE_SOURCE = `${LIVE_SOURCE}, measured by Dale`;
 export const FOLD_MS = 3600_000, CATCH_UP_MS = 300_000, MAX_FOLD_BATCHES = 240, FIRST_CONTEXT_MS = 15 * 60_000;
-export const MAX_ROW_BYTES = 1_000_000, MAX_CONFIDENCE_BYTES = 400_000_000, DATABASE_HEADROOM_BYTES = 1_800_000_000;
+// D121: 900 MB beside the 400 MB journal still leaves the other side stores about 500 MB under the shared 1.8 GB room.
+export const MAX_ROW_BYTES = 1_000_000, MAX_CONFIDENCE_BYTES = 900_000_000, DATABASE_HEADROOM_BYTES = 1_800_000_000;
 /** Reserve units from the collector's spare daily write margin; false = not now. `keep` leaves margin for others. */
 export type SpareWrites = (units: number, now: number, keep?: number) => boolean;
 export interface FoldCounters { arrivals: number; duplicates: number; refusedRowLimit: number; skipped: Record<string, number> }

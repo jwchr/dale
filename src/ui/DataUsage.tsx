@@ -4,6 +4,8 @@ import { formatTime12, localYmd } from '../domain/time';
 import { formatBytes as size, hourlyPace, isFresh, parseCollection, type CollectionStats } from '../domain/collectionStats';
 import { flagWords, HEALTH_WORDS, itemLight, itemRecords, RECORDED_SOURCES, type Light } from '../domain/recordedSources';
 import { systemHealth } from '../domain/systemHealth';
+import { LIVE_ANSWERED_AT_HEADER } from '../domain/serverClock';
+import { clockSample, noteServerClock, serverNow } from '../data/appClock';
 
 // Settings → "See everything we record". Every source and every kind of data saved from it, each with a light from the
 // Worker's own feed check (Jeff, Dec 3, 2026). Counts and sizes come only from the Worker's public /v1/collection;
@@ -15,7 +17,7 @@ const Dot = ({ light }: { light: Light | 'note' }) => <span className={`health-d
 export function DataUsage({ api, lang, tz }: { api: string; lang: Lang; tz: string }) {
   const [attempt, setAttempt] = useState(0);
   const [s, setS] = useState<CollectionStats | null>(null);
-  const [readAt, setReadAt] = useState(0); // when the answer arrived: every pace and age is measured from it, not from later renders
+  const [readAt, setReadAt] = useState(0); // when the answer arrived, on the Worker's clock: every pace and age is measured from it, not from later renders
   const [err, setErr] = useState(false);
   const [body, setBody] = useState<unknown>(null); // the raw /v1/collection answer, for the five checks
   const [status, setStatus] = useState<unknown>(null); // /v1/status; stays null when it fails, so its checks say "Could not check"
@@ -27,7 +29,9 @@ export function DataUsage({ api, lang, tz }: { api: string; lang: Lang; tz: stri
     // A new address or retry starts clean so neither request can show a previous answer.
     setS(null); setErr(false); setBody(null); setStatus(null); setStatusDone(false); setReadAt(0);
     const read = async (path: string) => {
+      const sentAt = clockSample();
       const response = await fetch(api + path, { cache: 'no-store', signal: controller.signal });
+      noteServerClock(response.headers.get(LIVE_ANSWERED_AT_HEADER), sentAt); // before the body, so a slow body is not a slow phone clock
       return response.ok ? response.json() : null;
     };
     const statusRequest = read('/v1/status').then(d => { if (live) setStatus(d); }).catch(() => {})
@@ -35,9 +39,9 @@ export function DataUsage({ api, lang, tz }: { api: string; lang: Lang; tz: stri
     const collectionRequest = read('/v1/collection').then(d => {
       const parsed = parseCollection(d);
       if (!live) return;
-      setReadAt(Date.now()); setBody(d); // the five checks read the raw answer even when the statistics cannot (CodeRabbit on #391)
+      setReadAt(serverNow(Date.now())); setBody(d); // the five checks read the raw answer even when the statistics cannot (CodeRabbit on #391)
       if (parsed) setS(parsed); else setErr(true);
-    }).catch(() => { if (live) { setReadAt(Date.now()); setErr(true); } });
+    }).catch(() => { if (live) { setReadAt(serverNow(Date.now())); setErr(true); } });
     void Promise.all([statusRequest, collectionRequest]).finally(() => clearTimeout(deadline));
     return () => {
       live = false;
@@ -53,7 +57,7 @@ export function DataUsage({ api, lang, tz }: { api: string; lang: Lang; tz: stri
   const when = (t: number) => readAt && localYmd(t, tz) !== localYmd(readAt, tz)
     ? `${new Intl.DateTimeFormat(lang === 'es' ? 'es-US' : 'en-US', { timeZone: tz, month: 'short', day: 'numeric' }).format(t)}, ${time(t)}` : time(t);
   // The five checks stay on screen when the statistics cannot load: an unreachable recorder shows "Could not check" (CodeRabbit on #391).
-  const checks = systemHealth(status, body, readAt || Date.now());
+  const checks = systemHealth(status, body, readAt || serverNow(Date.now()));
   const bad = checks.filter(c => c.light === 'problem').length;
   const unchecked = checks.filter(c => c.light === 'unknown').length;
   const healthCard = (

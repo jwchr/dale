@@ -421,7 +421,7 @@ it.each(['/v1/status', '/v1/collection'])('ends Loading when %s stalls and offer
     const status = { vehicles: { state: 'ok' }, updates: { state: 'ok' } };
     const collection = { collection: { startedAt: NOW - 86_400_000, archive: { reservedBytes: 0 }, rawArchive: { hoursUTC: [{ hour: '2026-11-04T12', feeds: {} }] } } };
     if (url.endsWith(stalled) && stalls) return Promise.resolve({
-      ok: true,
+      ok: true, headers: new Headers(),
       json: () => new Promise((_, reject) => init.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))),
     } as Response);
     return Promise.resolve(Response.json(isStatus ? status : collection));

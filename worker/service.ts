@@ -1352,7 +1352,7 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
         headers.set('content-type', 'application/json');
         const body = await response.text();
         if (url.pathname === LATEST_PATH && response.ok) headers.set('cache-control', 'public, max-age=30');
-        if (response.ok && (isFleetPath(url.pathname) || ['/v1/live', '/v1/departures', '/v1/rail', BUSES_PATH].includes(url.pathname))) {
+        if (response.ok && (isFleetPath(url.pathname) || ['/v1/live', '/v1/departures', '/v1/rail', '/v1/collection', BUSES_PATH].includes(url.pathname))) {
           headers.set(LIVE_ANSWERED_AT_HEADER, String(Date.now()));
           headers.set('access-control-expose-headers', LIVE_ANSWERED_AT_HEADER);
         }
