@@ -141,10 +141,10 @@ it('catches a job that stopped without an error', () => {
 
 it('says when a limit is nearly used up or has already dropped something', () => {
   const healthy = () => ({
-    collection: { reason: 'collecting', bytes: 104, byteLimit: 400, databaseBytes: 262, databaseByteLimit: 2000, reservedWrites: 68, dailyWriteReservationLimit: 1000, rawArchive: { missing: 110, stuck: 0 },
-      archive: { reservedBytes: 75, rawByteLimit: 498, classAReserved32Days: 1_812, rawClassALimit32Days: 2_850,
+    collection: { reason: 'collecting', bytes: 104, byteLimit: 400, databaseBytes: 262, databaseByteLimit: 2000, reservedWrites: 68, dailyWriteReservationLimit: 1000, rawArchive: { reason: 'ready', missing: 110, stuck: 0 },
+      archive: { reason: 'ready', reservedBytes: 75, rawByteLimit: 498, classAReserved32Days: 1_812, rawClassALimit32Days: 2_850,
         classBReserved32Days: 3_014, rawClassBLimit32Days: 8_850 } },
-    arrivalConfidence: { bytes: 134, byteLimit: 400, refusedRowLimit: 0 }, transitTrouble: { reason: 'ready', coverage: { polls: 2787, predictionOmissions: 0 } } });
+    arrivalConfidence: { reason: 'ready', bytes: 134, byteLimit: 400, refusedRowLimit: 0 }, transitTrouble: { reason: 'ready', coverage: { polls: 2787, predictionOmissions: 0 } } });
   expect(limitProblems(healthy())).toEqual([]);
   const with_ = (change: (h: ReturnType<typeof healthy>) => void) => { const h = healthy(); change(h); return limitProblems(h); };
   expect(with_((h) => { h.arrivalConfidence.bytes = 319; })).toEqual([]);
@@ -155,17 +155,23 @@ it('says when a limit is nearly used up or has already dropped something', () =>
   expect(with_((h) => { h.collection.archive.classAReserved32Days = 2_800; })).toEqual(['Archive writes over 32 days: 98% of the limit is used.']);
   expect(with_((h) => { h.collection.archive.classBReserved32Days = 8_000; })).toEqual(['Archive reads over 32 days: 90% of the limit is used.']);
   expect(with_((h) => { h.collection.reservedWrites = 800; })).toEqual(['Database writes today: 80% of the limit is used.']);
-  expect(with_((h) => { h.collection.reason = 'payload-limit'; })).toEqual(['The newest bus answer is missing from the tidy copy: it was too large.']);
-  expect(with_((h) => { h.collection.reason = 'storage-limit'; })).toEqual(['The newest bus answer is missing from the tidy copy: its space is full.']);
-  expect(with_((h) => { h.collection.reason = 'quota-paused'; })).toEqual(['The newest bus answer is missing from the tidy copy: the day\'s database writes ran out.']);
+  expect(with_((h) => { h.collection.reason = 'payload-limit'; })).toEqual(['Saving bus answers stopped at a limit: the newest answer was too large.']);
+  expect(with_((h) => { h.collection.reason = 'storage-limit'; })).toEqual(['Saving bus answers stopped at a limit: its space is full.']);
+  expect(with_((h) => { h.collection.reason = 'quota-paused'; })).toEqual(['Saving bus answers stopped at a limit: the day\'s database writes ran out.']);
+  for (const reason of ['step-limit', 'sql-budget', 'r2-budget', 'context-limit'])
+    expect(with_((h) => { h.transitTrouble.reason = reason; })).toEqual([expect.stringMatching(/^Stats stopped at a limit: [a-z' ]+ (ran out|too large)\.$/)]);
+  for (const reason of ['free-storage-budget', 'free-operation-budget', 'sql-write-budget'])
+    expect(with_((h) => { h.collection.rawArchive.reason = reason; })).toEqual([expect.stringMatching(/^The raw archive stopped at a limit: .+ (full|ran out)\.$/)]);
+  expect(with_((h) => { h.arrivalConfidence.reason = 'write-budget'; })).toEqual(['Arrival history stopped at a limit: the day\'s database writes ran out.']);
+  expect(with_((h) => { h.collection.archive.reason = 'new-limit'; })).toEqual(['The archive of tidy copies stopped at a limit: new-limit.']);
   // NJ Transit's own feed being down is not a limit.
   expect(with_((h) => { h.collection.reason = 'feed-gap'; })).toEqual([]);
   expect(with_((h) => { h.collection.rawArchive.missing = 112; })).toEqual(['2 raw answers were lost for good since the backups went live.']);
   expect(with_((h) => { h.collection.rawArchive.stuck = 3; })).toEqual(['3 raw answers are stuck and not archived.']);
   expect(with_((h) => { h.arrivalConfidence.refusedRowLimit = 4; })).toEqual(['4 arrival history updates were refused for space.']);
-  expect(with_((h) => { h.transitTrouble.reason = 'storage-limit'; })).toEqual(['Stats ran out of workspace and cannot finish a day.']);
+  expect(with_((h) => { h.transitTrouble.reason = 'storage-limit'; })).toEqual(['Stats stopped at a limit: its space is full.']);
   expect(with_((h) => { h.transitTrouble.coverage.predictionOmissions = 1914; }))
     .toEqual(['NJ Transit\'s predictions did not fit in 1914 of 2787 tidy copies on the last day Stats finished. The original answers have them.']);
   // An answer without these fields is a problem of its own, never a pass.
-  expect(limitProblems({})).toHaveLength(9);
+  expect(limitProblems({})).toHaveLength(14);
 });
