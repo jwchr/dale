@@ -168,6 +168,32 @@ describe('bounded read-only departure batch on the existing relay', () => {
     const text = await results[0]!.text(); expect(text).not.toContain('synthetic-private');
     expect(parseDepartureBatch(JSON.parse(text), ds, [q], NOW).items[0]?.departure?.at).toBe(NOW + 300_000); expect(calls).toHaveLength(3);
   });
+  it('gives a rider the live time of every bus in a full rush hour, also after a server restart', async () => {
+    // 400 buses with 60 stops each: unpacked, the saved copy was too large and the farthest buses lost their times.
+    const big = structuredClone(ds), base = big.trips.find(t => t.id === 'T1')!, pattern = big.patterns.find(p => p.id === base.patternId)!;
+    const count = 60, buses = 400, stop = big.stops.find(s => s.id === '2')!;
+    const stops = Array.from({ length: count }, (_, i) => ({ ...stop, id: `R${i}` })); big.stops.push(...stops);
+    big.patterns.push({ ...pattern, id: 'rush', stopIds: stops.map(s => s.id), stopSequences: stops.map((_, i) => i + 1) });
+    const trips = Array.from({ length: buses }, (_, n) => ({ ...base, id: `RUSH${n}`, patternId: 'rush', times: stops.map((_, i) => base.times[0]! + n * 10 + i * 60) }));
+    big.trips.push(...trips);
+    const entities = trips.map((t, n) => ({ id: t.id, tripUpdate: update({ trip: { ...descriptor, tripId: t.id }, stopTimeUpdate: stops.map((s, i) => {
+      const time = NOW / 1000 + n * 10 + i * 60; return { stopSequence: i + 1, stopId: s.id, arrival: { time }, departure: { time } }; }) }) }));
+    const saved = new Map<string, unknown>(), ctx = { storage: { get: async <T,>(key: string) => structuredClone(saved.get(key)) as T | undefined, put: async (key: string, value: unknown) => { saved.set(key, structuredClone(value)); } }, blockConcurrencyWhile: async <T,>(f: () => Promise<T>) => f() };
+    let online = true;
+    const net = (async (url: RequestInfo | URL) => { if (!online) throw new Error('offline'); return String(url).endsWith('authenticateUser') ? Response.json({ Authenticated: true, UserToken: 'synthetic-private' })
+      : new Response(new Uint8Array(binaryFeed(String(url).endsWith('getVehiclePositions') ? [] : entities)).buffer); }) as typeof fetch;
+    const Feed = createFeedClass(big, net, () => NOW), router = createRouter(big);
+    const last = { tripId: `RUSH${buses - 1}`, serviceDate: '20261104', stopIndex: 1, toStopIndex: 5 };
+    const ask = async () => {
+      const env = { NJT_API_USERNAME: 'synthetic', NJT_API_PASSWORD: 'synthetic', FEED: { idFromName: () => 'one', get: () => object } };
+      const object: InstanceType<typeof Feed> = new Feed(ctx, env);
+      const answer = await (await router.fetch(new Request('https://dale-live.test.workers.dev/v1/departures?q=' + encodeURIComponent(JSON.stringify([last]))), env)).json();
+      return parseDepartureBatch(answer, big, [last], NOW).items[0]?.departure?.at;
+    };
+    expect(await ask()).toBe(NOW + (buses - 1) * 10_000 + 60_000);
+    online = false;
+    expect(await ask()).toBe(NOW + (buses - 1) * 10_000 + 60_000);
+  });
 });
 
 
