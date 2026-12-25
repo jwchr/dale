@@ -204,7 +204,7 @@ export interface LimitHealth {
     archive?: { reservedBytes?: number; rawByteLimit?: number; classAReserved32Days?: number; rawClassALimit32Days?: number;
       classBReserved32Days?: number; rawClassBLimit32Days?: number } };
   arrivalConfidence?: { bytes?: number; byteLimit?: number; refusedRowLimit?: number };
-  transitTrouble?: { reason?: string };
+  transitTrouble?: { reason?: string; coverage?: { polls?: number; predictionOmissions?: number } | null };
 }
 /** Raw answers lost before the backups went live on Dec 12, 2026. They cannot come back; any more is news. */
 export const LOST_BEFORE_BACKUPS = 110;
@@ -238,5 +238,9 @@ export function limitProblems({ collection: c, arrivalConfidence: a, transitTrou
   if (c?.rawArchive?.stuck) problems.push(`${c.rawArchive.stuck} raw answers are stuck and not archived.`);
   if (a?.refusedRowLimit) problems.push(`${a.refusedRowLimit} arrival history updates were refused for space.`);
   if (t?.reason === 'storage-limit') problems.push('Stats ran out of workspace and cannot finish a day.');
+  // Counted when Stats reads a finished day, because a save without its predictions still reports itself as a good save.
+  const day = t?.coverage;
+  if (day?.predictionOmissions === undefined) problems.push('The server did not say how many tidy copies are missing NJ Transit\'s predictions.');
+  else if (day.predictionOmissions) problems.push(`NJ Transit's predictions did not fit in ${day.predictionOmissions} of ${day.polls} tidy copies on the last day Stats finished. The original answers have them.`);
   return problems;
 }

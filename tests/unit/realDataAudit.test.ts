@@ -144,7 +144,7 @@ it('says when a limit is nearly used up or has already dropped something', () =>
     collection: { reason: 'collecting', bytes: 104, byteLimit: 400, databaseBytes: 262, databaseByteLimit: 2000, reservedWrites: 68, dailyWriteReservationLimit: 1000, rawArchive: { missing: 110, stuck: 0 },
       archive: { reservedBytes: 75, rawByteLimit: 498, classAReserved32Days: 1_812, rawClassALimit32Days: 2_850,
         classBReserved32Days: 3_014, rawClassBLimit32Days: 8_850 } },
-    arrivalConfidence: { bytes: 134, byteLimit: 400, refusedRowLimit: 0 }, transitTrouble: { reason: 'ready' } });
+    arrivalConfidence: { bytes: 134, byteLimit: 400, refusedRowLimit: 0 }, transitTrouble: { reason: 'ready', coverage: { polls: 2787, predictionOmissions: 0 } } });
   expect(limitProblems(healthy())).toEqual([]);
   const with_ = (change: (h: ReturnType<typeof healthy>) => void) => { const h = healthy(); change(h); return limitProblems(h); };
   expect(with_((h) => { h.arrivalConfidence.bytes = 319; })).toEqual([]);
@@ -164,6 +164,8 @@ it('says when a limit is nearly used up or has already dropped something', () =>
   expect(with_((h) => { h.collection.rawArchive.stuck = 3; })).toEqual(['3 raw answers are stuck and not archived.']);
   expect(with_((h) => { h.arrivalConfidence.refusedRowLimit = 4; })).toEqual(['4 arrival history updates were refused for space.']);
   expect(with_((h) => { h.transitTrouble.reason = 'storage-limit'; })).toEqual(['Stats ran out of workspace and cannot finish a day.']);
+  expect(with_((h) => { h.transitTrouble.coverage.predictionOmissions = 1914; }))
+    .toEqual(['NJ Transit\'s predictions did not fit in 1914 of 2787 tidy copies on the last day Stats finished. The original answers have them.']);
   // An answer without these fields is a problem of its own, never a pass.
-  expect(limitProblems({})).toHaveLength(8);
+  expect(limitProblems({})).toHaveLength(9);
 });
