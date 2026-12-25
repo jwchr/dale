@@ -38,7 +38,7 @@ table in the pull request that finishes an item, and delete the file when every 
 | --- | --- | --- | --- |
 | B1 | Slow storage must not stall the next NJ Transit requests: a save that times out goes to the hold, and the poll moves on | `worker/raw-archive.ts` | done, #483 |
 | B2 | A rider's request waits at most 2 to 3 seconds for an in-progress NJ Transit fetch, then gets the saved answer with its age | `worker/service.ts` | open |
-| B3 | "Saving raw data" light reads the age of the newest save, not only the reason code | `worker/` health | done Dec 25, #NNN |
+| B3 | "Saving raw data" light reads the age of the newest save, not only the reason code | `worker/` health | done Dec 25, #571 |
 | B4 | No false red light after a backup episode; backlog drains at least as fast as answers arrive | `worker/raw-archive.ts` | done, #483 |
 | B5 | Train board keeps the last good board through one failed call | `worker/` rail board | done, #486 |
 | B6 | One failed NJ Transit login retries sooner than an hour | `worker/` bus login | done, #486 |
