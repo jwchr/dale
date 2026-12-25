@@ -49,4 +49,17 @@ describe('systemHealth', () => {
     expect(systemHealth(status('ok', 'ok'), archiving(now - 3 * 3_600_000), now)[3]).toMatchObject({ light: 'problem', why: ['Not working: an upload stopped partway', 'No funciona: una subida se detuvo a medias'] });
     expect(systemHealth(status('ok', 'ok'), archiving(undefined), now)[3]?.light).toBe('problem');
   });
+
+  it('raw saving that quietly stopped is a problem even when the reason still says ready', () => {
+    const now = 1_800_000_000_000;
+    const saved = (raw: object) => ({ v: 1, collection: { rawArchive: { reason: 'ready', ...raw }, archive: { reason: 'ready' } }, arrivalConfidence: { arrivals: 5 } });
+    const light = (raw: object) => systemHealth(status('ok', 'ok'), saved(raw), now)[2];
+    expect(light({ lastSavedAt: now - 30_000 })?.light).toBe('ok');
+    expect(light({ lastSavedAt: now - 9 * 60_000 })?.light).toBe('ok');
+    expect(light({ lastSavedAt: now - 10 * 60_000 })).toMatchObject({ light: 'problem', why: ['Not working: nothing saved in the last 10 minutes', 'No funciona: nada guardado en los últimos 10 minutos'] });
+    expect(light({ lastSavedAt: null })?.light).toBe('problem');
+    expect(light({})?.light).toBe('ok'); // an older server does not say
+    // A named reason keeps its own words.
+    expect(light({ reason: 'sql-write-budget', lastSavedAt: now - 3_600_000 })?.why[0]).toBe('Paused: daily write limit reached');
+  });
 });

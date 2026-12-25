@@ -124,6 +124,21 @@ describe('raw archive durability', () => {
     expect(rows(h.db)).toEqual([]);
   });
 
+  it('says when the newest answer of any feed was saved, and never moves it for an answer that was lost', async () => {
+    const h = await harness();
+    expect(h.raw.status().lastSavedAt).toBeNull();
+    await h.raw.capture([input()], NOW, []);
+    expect(h.raw.status().lastSavedAt).toBe(NOW);
+    await h.raw.capture([{ ...input(NOW + 30_000), feed: 'getTripUpdates' }], NOW + 30_000, []);
+    expect(h.raw.status().lastSavedAt).toBe(NOW + 30_000);
+    // Nothing new to save, and an answer refused for safety, both leave the time where it was.
+    await h.raw.capture([], NOW + 60_000, []);
+    await h.raw.capture([input(NOW + 90_000, new TextEncoder().encode('synthetic-secret'))], NOW + 90_000, ['synthetic-secret']);
+    expect(h.raw.status()).toMatchObject({ lastSavedAt: NOW + 30_000, blockedSecrets: 1 });
+    h.restart();
+    expect(h.raw.status().lastSavedAt).toBe(NOW + 30_000);
+  });
+
   it('A2 discards corrupted chunks without uploading them', async () => {
     const h = await harness(); h.fail('.pb.gz'); await h.raw.capture([input()], NOW, []);
     h.db.exec('UPDATE dale_raw_held SET gzip=zeroblob(length(gzip))');

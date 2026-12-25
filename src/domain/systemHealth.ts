@@ -28,6 +28,9 @@ const NOT_WORKING: [string, string] = ['Not working', 'No funciona'];
 // worker/history-archive.ts marks 'archiving' when a batch starts and replaces it when the upload ends. A normal upload is
 // working; one that started over 2 hours ago and never finished (the Worker stopped mid-upload) is a problem (CodeRabbit on #391).
 const STUCK_MS = 2 * 3_600_000;
+// Raw answers are saved about every 30 seconds, day and night. A stop that set no reason leaves 'ready' in place, so the
+// newest save's age decides; 10 minutes leaves room for a server update.
+const RAW_QUIET_MS = 10 * 60_000;
 
 const obj = (v: unknown): Record<string, unknown> | null => v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null;
 const str = (v: unknown) => typeof v === 'string' ? v : null;
@@ -43,6 +46,10 @@ function saving(key: string, en: string, es: string, part: Record<string, unknow
     const at = typeof part?.lastAttemptAt === 'number' ? part.lastAttemptAt : null;
     return at !== null && now - at < STUCK_MS ? { key, en, es, light: 'ok', why: ['Working: saving now', 'Funciona: guardando ahora'] }
       : { key, en, es, light: 'problem', why: ['Not working: an upload stopped partway', 'No funciona: una subida se detuvo a medias'] };
+  }
+  // A server from before this field leaves it out; then the reason alone decides, as before.
+  if (reason === 'ready' && part && 'lastSavedAt' in part && !(typeof part.lastSavedAt === 'number' && now - part.lastSavedAt < RAW_QUIET_MS)) {
+    return { key, en, es, light: 'problem', why: ['Not working: nothing saved in the last 10 minutes', 'No funciona: nada guardado en los últimos 10 minutos'] };
   }
   return { key, en, es, light: reason === 'ready' ? 'ok' : 'problem', why: reason === 'ready' ? WORKING : SAVE_WORDS[reason] ?? NOT_WORKING };
 }

@@ -446,7 +446,9 @@ export class RawArchive {
   }
   /** Only safe totals leave the private checkpoint. Hashes, keys and bodies stay private. */
   status() {
-    return { configured: true, reason: this.state.reason, failures: this.state.failures, sourceErrors: this.state.sourceErrors ?? 0, missing: this.state.missing,
+    // When the newest answer was saved (or kept for the next upload), so a stop that set no reason still shows.
+    const lastSavedAt = Object.values(this.state.lastAt).reduce<number | null>((newest, at) => Math.max(newest ?? 0, at ?? 0), null);
+    return { configured: true, reason: this.state.reason, lastSavedAt, failures: this.state.failures, sourceErrors: this.state.sourceErrors ?? 0, missing: this.state.missing,
       blockedSecrets: this.state.blockedSecrets, pending: this.state.pending.length, stuck: this.state.stuck?.length ?? 0, stuckRecovered: this.state.stuckRecovered ?? 0, retrySaved: this.state.retrySaved ?? 0,
       heldSaved: this.state.heldSaved ?? 0, heldNow: this.held.size + (this.durable?.count() ?? 0), errors: this.state.errors ?? {},
       overflowNow: this.durable?.overflowCount() ?? 0, overflowSaved: this.state.overflowSaved ?? 0,
