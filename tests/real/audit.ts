@@ -199,9 +199,10 @@ export function stuckJobProblems(health: JobHealth, now: number): string[] {
 /** What /v1/collection says about space and dropped work. Only the fields read here. */
 export interface LimitHealth {
   collection?: { bytes?: number; byteLimit?: number; databaseBytes?: number; databaseByteLimit?: number;
+    reservedWrites?: number; dailyWriteReservationLimit?: number;
     rawArchive?: { missing?: number; stuck?: number };
     archive?: { reservedBytes?: number; rawByteLimit?: number; classAReserved32Days?: number; rawClassALimit32Days?: number;
-      classBReserved32Days?: number; rawClassBLimit32Days?: number; sqlWriteBudgetRemaining?: number } };
+      classBReserved32Days?: number; rawClassBLimit32Days?: number } };
   arrivalConfidence?: { bytes?: number; byteLimit?: number; refusedRowLimit?: number };
   transitTrouble?: { reason?: string };
 }
@@ -215,6 +216,8 @@ export function limitProblems({ collection: c, arrivalConfidence: a, transitTrou
   const room: [string, number | undefined, number | undefined][] = [
     ['Bus answers waiting to be archived', c?.bytes, c?.byteLimit],
     ['The server database', c?.databaseBytes, c?.databaseByteLimit],
+    // Optional saving is turned away from about 90%, to keep room for the rest of the day, so zero left would be too late.
+    ['Database writes today', c?.reservedWrites, c?.dailyWriteReservationLimit],
     ['The private archive', archive?.reservedBytes, archive?.rawByteLimit],
     ['Archive writes over 32 days', archive?.classAReserved32Days, archive?.rawClassALimit32Days],
     ['Archive reads over 32 days', archive?.classBReserved32Days, archive?.rawClassBLimit32Days],
@@ -225,8 +228,6 @@ export function limitProblems({ collection: c, arrivalConfidence: a, transitTrou
     if (used === undefined || !limit) problems.push(`${name}: the server did not say how much is used.`);
     else if (used >= limit * LIMIT_WARNING) problems.push(`${name}: ${Math.floor(used / limit * 100)}% of the limit is used.`);
   }
-  if (archive?.sqlWriteBudgetRemaining === undefined) problems.push('The server did not say how many database writes are left today.');
-  else if (archive.sqlWriteBudgetRemaining <= 0) problems.push('The server has no database writes left today.');
   const lost = c?.rawArchive?.missing;
   if (lost === undefined) problems.push('The server did not say how many raw answers were lost.');
   else if (lost > LOST_BEFORE_BACKUPS) problems.push(`${lost - LOST_BEFORE_BACKUPS} raw answers were lost for good since the backups went live.`);

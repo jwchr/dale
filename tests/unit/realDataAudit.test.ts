@@ -141,9 +141,9 @@ it('catches a job that stopped without an error', () => {
 
 it('says when a limit is nearly used up or has already dropped something', () => {
   const healthy = () => ({
-    collection: { bytes: 104, byteLimit: 400, databaseBytes: 262, databaseByteLimit: 2000, rawArchive: { missing: 110, stuck: 0 },
+    collection: { bytes: 104, byteLimit: 400, databaseBytes: 262, databaseByteLimit: 2000, reservedWrites: 68, dailyWriteReservationLimit: 1000, rawArchive: { missing: 110, stuck: 0 },
       archive: { reservedBytes: 75, rawByteLimit: 498, classAReserved32Days: 1_812, rawClassALimit32Days: 2_850,
-        classBReserved32Days: 3_014, rawClassBLimit32Days: 8_850, sqlWriteBudgetRemaining: 934_597 } },
+        classBReserved32Days: 3_014, rawClassBLimit32Days: 8_850 } },
     arrivalConfidence: { bytes: 134, byteLimit: 400, refusedRowLimit: 0 }, transitTrouble: { reason: 'ready' } });
   expect(limitProblems(healthy())).toEqual([]);
   const with_ = (change: (h: ReturnType<typeof healthy>) => void) => { const h = healthy(); change(h); return limitProblems(h); };
@@ -154,7 +154,7 @@ it('says when a limit is nearly used up or has already dropped something', () =>
   expect(with_((h) => { h.collection.archive.reservedBytes = 450; })).toEqual(['The private archive: 90% of the limit is used.']);
   expect(with_((h) => { h.collection.archive.classAReserved32Days = 2_800; })).toEqual(['Archive writes over 32 days: 98% of the limit is used.']);
   expect(with_((h) => { h.collection.archive.classBReserved32Days = 8_000; })).toEqual(['Archive reads over 32 days: 90% of the limit is used.']);
-  expect(with_((h) => { h.collection.archive.sqlWriteBudgetRemaining = 0; })).toEqual(['The server has no database writes left today.']);
+  expect(with_((h) => { h.collection.reservedWrites = 800; })).toEqual(['Database writes today: 80% of the limit is used.']);
   expect(with_((h) => { h.collection.rawArchive.missing = 112; })).toEqual(['2 raw answers were lost for good since the backups went live.']);
   expect(with_((h) => { h.collection.rawArchive.stuck = 3; })).toEqual(['3 raw answers are stuck and not archived.']);
   expect(with_((h) => { h.arrivalConfidence.refusedRowLimit = 4; })).toEqual(['4 arrival history updates were refused for space.']);
