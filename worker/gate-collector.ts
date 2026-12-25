@@ -83,7 +83,11 @@ export class GateCollector {
     const startedAt = this.clock(), deadline = startedAt + budgetMs, candidates = gateCandidates(this.ds, startedAt);
     // Least recently tried first, so a slow board never starves the routes after it.
     const tried = (route: string) => this.routes[route]?.lastAttemptAt ?? -Infinity;
+    // A route asked less than a minute ago waits; it is left out here so nothing is reserved for it (Neon review #574).
+    // A clock that moved backwards also waits (negative difference).
+    const waits = (route: string, now: number) => now - tried(route) < 60_000;
     const routes = [...new Set(candidates.filter(c => c.at >= startedAt && c.at < startedAt + 3600_000).map(c => c.route))]
+      .filter(route => !waits(route, startedAt))
       .sort((a, b) => tried(a) - tried(b) || (a < b ? -1 : a > b ? 1 : 0));
     for (const [index, route] of routes.entries()) {
       const now = this.clock();
@@ -92,9 +96,8 @@ export class GateCollector {
       // Out of budget (or a clock that moved back): stop, so the alarm is free for positions and history.
       if (now < startedAt || deadline - now < MIN_REQUEST_MS) break;
       if (!candidates.some(c => c.route === route && c.at >= now && c.at < now + 3600_000)) continue;
+      if (waits(route, now)) continue;
       const r = this.routes[route] ??= { state: 'unavailable', postings: [], diagnostics: newGateDiagnostics(now) };
-      // A clock that moved backwards also waits (negative difference).
-      if (r.lastAttemptAt !== undefined && now - r.lastAttemptAt < 60_000) continue;
       r.lastAttemptAt = now;
       if (r.diagnostics.day !== localYmd(now, 'America/New_York')) r.diagnostics = newGateDiagnostics(now);
       const needsAuth = !this.auth.token || this.auth.token.expiresAt <= now;
@@ -137,12 +140,13 @@ export class GateCollector {
     const now = this.clock();
     // A board from the future (clock moved back) or older than a gate may be shown is not used.
     if (receivedAt > now || now - receivedAt >= GATE_MAX_AGE_MS) return;
-    // An empty board says nothing about any route, so routes still ask for themselves.
-    if (!rows.length) return;
-    this.boardAt = Math.max(this.boardAt ?? -Infinity, receivedAt);
-    const candidates = gateCandidates(this.ds, receivedAt), byRoute = new Map<string, DvRow[]>();
+    const byRoute = new Map<string, DvRow[]>();
     // Grouped by variant (165T, 165P), which the board posts under the base number "165".
-    for (const row of rows) { const route = rowRoute(row); if (typeof route === 'string') byRoute.set(route, [...byRoute.get(route) ?? [], row]); }
+    for (const row of rows) { const route = rowRoute(row); if (typeof route === 'string' && route.trim()) byRoute.set(route, [...byRoute.get(route) ?? [], row]); }
+    // An empty board, or one with no readable route on it (Neon review #574), says nothing, so routes still ask for themselves.
+    if (!byRoute.size) return;
+    this.boardAt = Math.max(this.boardAt ?? -Infinity, receivedAt);
+    const candidates = gateCandidates(this.ds, receivedAt);
     for (const route of new Set(candidates.map(c => c.route))) {
       const routeRows = byRoute.get(route) ?? [], routeCandidates = candidates.filter(c => c.route === route);
       const r = this.routes[route] ??= { state: 'unavailable', postings: [], diagnostics: newGateDiagnostics(receivedAt) };

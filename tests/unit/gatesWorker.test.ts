@@ -237,6 +237,20 @@ describe('gates in the existing corridor alarm', () => {
     const used = Object.values((h.saved.get('state-v1') as { gateBudget: { hours: Record<string, number> } }).gateBudget.hours).reduce((a, b) => a + b, 0);
     expect(used).toBeGreaterThanOrEqual(3);
   });
+  it('a route that joins between polls reserves one request, not one for every route still waiting (Neon review #574)', async () => {
+    const ds = fourRoutes();
+    // 165T leaves at 8:00:20, so it joins the next-hour list 30 seconds after the first poll at 7:00.
+    ds.trips = ds.trips.filter(t => t.patternId !== 'p165T');
+    ds.trips.push({ id: 'late', patternId: 'p165T', serviceId: 'daily', times: [8 * 3600 + 20, 8 * 3600 + 320, 9 * 3600] });
+    const h = harness({ ds });
+    const reserved = () => Object.values((h.saved.get('state-v1') as { gateBudget: { hours: Record<string, number> } }).gateBudget.hours).reduce((a, b) => a + b, 0);
+    await h.object.alarm();
+    expect(h.calls.filter(c => c.url.endsWith('getBusDV')).map(c => c.route)).toEqual(['163', '164', '165']);
+    expect(reserved()).toBe(4); // one login and three boards
+    h.setTime(NOW + 30_000); await h.object.alarm();
+    expect(h.calls.filter(c => c.url.endsWith('getBusDV')).map(c => c.route)).toEqual(['163', '164', '165', '165T']);
+    expect(reserved()).toBe(5);
+  });
   it('fails closed at DV and combined BUSDV2 rolling ceilings, including across restart', async () => {
     // Gates share BUSDV2's 40,000 with the BUSDV2 board sampler (busDv.budget), not the bus GTFS-RT budget.
     const full = (count: number) => ({ hours: { [Math.floor(NOW / 3600_000)]: count }, lastAt: NOW });

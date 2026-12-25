@@ -95,6 +95,14 @@ describe('live gates from the saved Port Authority board (no request of their ow
     expect(c.fetched.some(url => url.endsWith('getBusDV'))).toBe(true);
   });
 
+  it('a board with no readable route covers nothing, and routes ask for themselves (Neon review #574)', async () => {
+    const c = collector(true, true); c.setTime(at);
+    c.gates.ingestBoard([row({ public_route: undefined }), row({ public_route: '' })], at);
+    expect(c.gates.answer().routes?.map(r => [r.route, r.state])).toEqual([['165', 'unavailable']]);
+    await c.gates.poll();
+    expect(c.fetched.some(url => url.endsWith('getBusDV'))).toBe(true);
+  });
+
   it('keeps a posted gate when a newer board lists the route but matches none of its trips', async () => {
     const c = collector(true, true); c.setTime(at);
     c.gates.ingestBoard([row()], at);
