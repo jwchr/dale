@@ -198,7 +198,7 @@ export function stuckJobProblems(health: JobHealth, now: number): string[] {
 
 /** What /v1/collection says about space and dropped work. Only the fields read here. */
 export interface LimitHealth {
-  collection?: { bytes?: number; byteLimit?: number; databaseBytes?: number; databaseByteLimit?: number;
+  collection?: { reason?: string; bytes?: number; byteLimit?: number; databaseBytes?: number; databaseByteLimit?: number;
     reservedWrites?: number; dailyWriteReservationLimit?: number;
     rawArchive?: { missing?: number; stuck?: number };
     archive?: { reservedBytes?: number; rawByteLimit?: number; classAReserved32Days?: number; rawClassALimit32Days?: number;
@@ -209,6 +209,8 @@ export interface LimitHealth {
 /** Raw answers lost before the backups went live on Dec 12, 2026. They cannot come back; any more is news. */
 export const LOST_BEFORE_BACKUPS = 110;
 const LIMIT_WARNING = 0.8;
+/** Reasons the tidy copy of the newest bus answer was left out or cut down (worker/history-journal.ts). */
+const NOT_SAVED: Record<string, string> = { 'payload-limit': 'it was too large', 'storage-limit': 'its space is full', 'quota-paused': 'the day\'s database writes ran out' };
 /** Space or a daily allowance that is nearly used up, and work already dropped because of one. Every line here is something
  *  Jeff must hear about the same day, with the fix, instead of a note in a code comment. */
 export function limitProblems({ collection: c, arrivalConfidence: a, transitTrouble: t }: LimitHealth): string[] {
@@ -228,6 +230,8 @@ export function limitProblems({ collection: c, arrivalConfidence: a, transitTrou
     if (used === undefined || !limit) problems.push(`${name}: the server did not say how much is used.`);
     else if (used >= limit * LIMIT_WARNING) problems.push(`${name}: ${Math.floor(used / limit * 100)}% of the limit is used.`);
   }
+  const refused = NOT_SAVED[c?.reason ?? ''];
+  if (refused) problems.push(`The newest bus answer is missing from the tidy copy: ${refused}.`);
   const lost = c?.rawArchive?.missing;
   if (lost === undefined) problems.push('The server did not say how many raw answers were lost.');
   else if (lost > LOST_BEFORE_BACKUPS) problems.push(`${lost - LOST_BEFORE_BACKUPS} raw answers were lost for good since the backups went live.`);
