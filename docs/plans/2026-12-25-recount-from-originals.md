@@ -60,6 +60,13 @@ the step's deadline before each bundle, and never holds two bundles in memory. A
   `GHOST_MISS_RULE` goes up so the run history starts again from v2 counts only. Days already counted under v1 are counted again
   under v2 while their originals and board rows allow, oldest first, after the skipped days. A date is read from v2, else from v1
   and then labeled as counted before the second feed.
+- **Run history in date order.** Today a count joins the run history only when its date is after `checkpoint.through`, so a rebuilt
+  Dec 8 saved after Dec 24 would never join it. When a v2 count older than `through` is saved, the history is built again from the
+  saved v2 counts, oldest date first, one count a step, in its own scratch row with its own cursor. The history in use stays as it
+  is until the new one has reached the newest saved v2 count, then one transaction swaps it in, so newer v2 counts are never lost
+  or missing in between. A count saved during the rebuild is simply read at its place, or starts the rebuild again when its date was
+  already passed. The history takes its stop names from the day's working data, so the v2 file saves those names too. A rebuild
+  reads one small file per v2 day (under 60 reads), and a date with no v2 count stays listed as a hole.
 
 **C. Late-night arrivals in the lateness history**
 - Live: the arrival fold also takes the second feed's accepted places after midnight, for trips the main feed is not
@@ -79,8 +86,10 @@ the step's deadline before each bundle, and never holds two bundles in memory. A
 | Database writes | about 2,000 to 4,000 new rows, once | about 3,400 | under 100 | under 8,000 | 49,152 |
 
 These are estimates from the measured live step (about 10 writes, 2 Class A and 69 Class B); the first rebuilt day replaces them.
-An old day starts only when at least 700 ghost steps are left: about 500 for it and 200 for the newest day's own count, which must
-never be skipped because an old day is in the way. That is one old day per UTC day, so Dec 8 to 21 take about two weeks, oldest
+An old day must never use what the newest day's own count needs, in any allowance. Until the newest day is counted, an old day starts
+only when what is left covers both: 850 ghost steps, 12,000 writes, 1,600 Class A lists and 55,000 Class B reads (its own total plus
+one normal ghost replay). Once the newest day is counted, its own total is enough. The check runs again before each old-day step,
+and the old day waits, keeping its place, when the newest day's share would be touched. That is one old day per UTC day, so Dec 8 to 21 take about two weeks, oldest
 first, and every one starts before its own 30-day limit if this is live by Jan 1. All reservations go through the Stats job's
 own `reserve` with the same headroom as other optional archive work, so live saving always comes first. No new NJ Transit
 request, no new paid service, nothing public changes until a count passes its existing checks. A used-up allowance is reported
@@ -93,7 +102,10 @@ as that allowance, by name.
 - A day whose first trip is minutes after midnight, with a neighbor trip 35 minutes earlier, is rebuilt as `complete`, and the
   neighbor's bus is not credited to this day's trip.
 - A restart right after the rebuild finishes still knows the span.
-- An old day never starts with too few steps left, and the newest day is never skipped because of one.
+- An old day never starts, or goes on, with too few steps, writes, Class A lists or Class B reads left for the newest day: one test for
+  each allowance, and the newest day is counted in all four.
+- Dec 24 is counted first and Dec 8 rebuilt after it: the run history then holds both, in date order, with the right stop names. A
+  restart in the middle of that history rebuild keeps the old history in use and loses no count.
 - A run crossing midnight, seen only in the second feed, moves from "no GPS" to "moved"; a daytime run with no main-feed GPS
   does not; two buses on one trip number do not; the main feed's own GPS is never replaced. A bus the main feed reports on
   another trip does not move this one. A movement on the first bundle of a step still counts.
