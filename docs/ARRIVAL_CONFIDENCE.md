@@ -127,7 +127,7 @@ Two small SQLite tables in the existing Durable Object:
 
 - Two trips with the same route, direction, stop, scheduled minute and day type on the same date count as one.
 - A timetable change that moves a trip's time starts a new cell. Old cells stay until a later cleanup.
-- Day type for a calendar that lists only dates (no weekdays) uses those dates: NJ Transit holidays mean Sunday-holiday, otherwise the most common day type.
+- Day type for a calendar that lists only dates (no weekdays) uses those dates: NJ Transit holidays mean Sunday-holiday, otherwise the most common day type. Days only next to a holiday (Christmas Eve, New Year's Eve) count as their own weekday, because NJ Transit runs weekday-style service then. Before December 25, 2026 they counted as Sunday-holiday, so Christmas Eve 2026 arrivals are saved under Sunday.
 - `possibleGaps` can count after a planned collection pause. It is a signal, not an error.
 - An official `stopped_at` arrival can be up to one poll (30 seconds) after the bus really arrived. A GPS estimate between two positions can be off by more, up to the time between them (at most 3 minutes). `uncertainty.meanWindowSeconds` shows the typical gap.
 - Only routes 163, 164, 165 and 165T are counted.

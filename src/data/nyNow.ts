@@ -2,6 +2,7 @@ import { departureEvidence, departureKey, parseDepartureBatch, type DepartureBat
 import { clockSample, noteServerClock } from './appClock';
 import { LIVE_ANSWERED_AT_HEADER } from '../domain/serverClock';
 import { nyNowDepartureKey, nyNowLiveBatches, ROAD_BATCH_SIZE, ROAD_PHONE_TIMEOUT, type Coordinates, type NyNowDeparture, type RoadAnswer, type RoadStop } from '../domain/nyNow';
+import { onlyByCorrection } from '../domain/holidayCorrections';
 import type { Dataset } from '../domain/types';
 import { localYmd } from '../domain/time';
 
@@ -102,7 +103,8 @@ export async function loadNyLive(ds: Dataset, candidates: readonly NyNowDepartur
   // that leaves within the next 4 hours (after-midnight buses, and the spring-forward eve, where a
   // next-day trip timed before 01:00 leaves before midnight). Buses on a later day stay scheduled.
   const at = now(), serviceDate = localYmd(at, ds.meta.timezone);
-  const batches = nyNowLiveBatches(candidates.filter(c => c.dep.serviceDate <= serviceDate || c.dep.departs - at <= NEXT_DAY_LIVE));
+  const batches = nyNowLiveBatches(candidates.filter(c => (c.dep.serviceDate <= serviceDate || c.dep.departs - at <= NEXT_DAY_LIVE)
+    && !onlyByCorrection(ds, c.dep.tripId, c.dep.serviceDate)));
   const answers: LiveRun['answers'] = new Map();
   const failedTrips = new Set<string>();
   for (const rows of batches) {

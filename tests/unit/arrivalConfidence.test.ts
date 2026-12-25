@@ -141,6 +141,16 @@ describe('scheduled match and day type', () => {
     expect(dayTypeOf(cal([false, false, false, false, false, false, false], ['20261101', '20261108', '20261115', '20261126']), '20261126')).toBe('sunday');
     expect(dayTypeOf(cal([true, true, true, true, true, true, true]), '20261107')).toBe('saturday');
   });
+  it('keeps the days around a holiday on their own weekday, and the holiday itself on Sunday', () => {
+    const only = (...added: string[]): ServiceCalendar => ({ days: [false, false, false, false, false, false, false], start: '99999999', end: '00000000', added, removed: [] });
+    expect(dayTypeOf(only('20261224'), '20261224')).toBe('weekday');
+    expect(dayTypeOf(only('20261231'), '20261231')).toBe('weekday');
+    expect(dayTypeOf(only('20261224', '20261231'), '20261231')).toBe('weekday');
+    expect(dayTypeOf(only('20261226'), '20261226')).toBe('saturday');
+    // Christmas 2026 is a Friday, so it is also "the Friday before New Year's": still the holiday.
+    expect(dayTypeOf(only('20261225'), '20261225')).toBe('sunday');
+    expect(dayTypeOf(only('20270101'), '20270101')).toBe('sunday');
+  });
   it('matches arrivals to NJ Transit scheduled times only, and counts every exclusion', () => {
     const base = { stopIndex: 0, stopId: '1' };
     const copy = structuredClone(ds);

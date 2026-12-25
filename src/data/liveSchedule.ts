@@ -1,4 +1,5 @@
 import { parseDataset } from '../domain/dataset';
+import { withHolidayCorrections } from '../domain/holidayCorrections';
 import type { Dataset } from '../domain/types';
 import { sha256Hex } from './sha256';
 
@@ -76,7 +77,7 @@ export async function loadLiveSchedule(api: string | undefined, signal: AbortSig
   const validate = (raw: unknown) => {
     const ds = parseDataset(raw);
     if (ds.meta.realtime?.provider !== 'njt-bus-g2') throw new Error('Incompatible live schedule');
-    return ds;
+    return withHolidayCorrections(ds);
   };
   let cache: Cache | undefined;
   const readSaved = async () => {

@@ -88,3 +88,12 @@ export function isNjtHoliday(date: string): boolean {
   }
   return dates.has(date);
 }
+
+/**
+ * A holiday itself, not a day only listed because it is next to one. NJ Transit runs weekday-style service on
+ * Christmas Eve and New Year's Eve (their file: 82% and 71% of trips at weekday times, 10% at Sunday times).
+ * Christmas can also be "the Friday before New Year's"; it still counts as the holiday.
+ */
+export function isNjtHolidayItself(date: string): boolean {
+  return holidayEntries(parseYmd(date)[0]).some(([d, , kind]) => d === date && kind === undefined);
+}
