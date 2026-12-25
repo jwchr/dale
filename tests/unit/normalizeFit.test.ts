@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fitSaved, NORMALIZED_MAX_BYTES, type NormalizedFeed, type NormalizedUpdate } from '../../worker/normalize';
+import { fitSaved, NORMALIZED_MAX_BYTES, packPredictions, unpackPredictions, type NormalizedFeed, type NormalizedUpdate } from '../../worker/normalize';
 
 const NOW = Date.parse('2026-12-03T16:20:00Z');
 // Made-up trips with full stop lists, like the 31-line feed of Dec 3, 2026 that went over the limit.
@@ -53,4 +53,40 @@ it('accounts for UTF-8 and separators at the exact cap without serializing the w
     payload.unresolvedDateTrips[0] += 'x';
     expect(fitSaved(payload, NOW)).toBeUndefined();
   } finally { stringify.mockRestore(); }
+});
+
+describe('predictions as saved', () => {
+  // Sized like the Dec 23, 2026 rush hour: 521 buses, an arrival and a departure at each stop still ahead (10 to 65, about 37 on average).
+  const rush = (buses: number) => feed(Array.from({ length: buses }, (_, n) => ({ ...trip(n, n % 90), predictions: Array.from({ length: 10 + n % 56 }, (_, i) =>
+    (['arrival', 'departure'] as const).map(kind => ({ stopIndex: i, at: NOW + (n % 90 + i) * 60_000 + (kind === 'arrival' ? 0 : 1000), observedAt: NOW - 20_000, kind }))).flat() })));
+  it('keep every bus of a rush hour under the limit, and come back exactly', () => {
+    const all = rush(521), saved = packPredictions(all, NOW);
+    expect(size(all)).toBeGreaterThan(3 * NORMALIZED_MAX_BYTES);
+    expect(size(saved)).toBeLessThanOrEqual(NORMALIZED_MAX_BYTES);
+    expect(saved.diagnostics!.trimmedUpdates).toBeUndefined();
+    // Saved state is copied to storage and back; a restarted server reads that copy.
+    expect(unpackPredictions(structuredClone(saved)).updates).toEqual(all.updates);
+  });
+  it('still keep the nearest buses and count the rest past the limit', () => {
+    const all = rush(1600), saved = packPredictions(all, NOW);
+    expect(size(saved)).toBeLessThanOrEqual(NORMALIZED_MAX_BYTES);
+    expect(saved.diagnostics!.trimmedUpdates).toBe(1600 - saved.updates.length);
+    expect(saved.updates.length).toBeGreaterThan(521);
+    expect(saved.updates.some(u => u.tripInstanceId === 'trip-0:20261203')).toBe(true);
+    expect(saved.updates.some(u => u.tripInstanceId === 'trip-89:20261203')).toBe(false);
+  });
+  it('come back exactly when the report time is this server\'s clock, or a time is not a whole second', () => {
+    const odd = feed([{ ...trip(1, 5), observedAt: NOW + 417 }, { ...trip(2, 5), predictions: [{ stopIndex: 3, at: NOW + 1500, observedAt: NOW - 20_000, kind: 'arrival' }] }]);
+    odd.updates[0]!.predictions.forEach(p => { p.observedAt = NOW + 417; });
+    const saved = packPredictions(odd, NOW);
+    expect(saved.updates.map(u => u.predictions.length)).toEqual([0, 1]); // the part-second one is saved as it is
+    expect(unpackPredictions(structuredClone(saved)).updates).toEqual(odd.updates);
+  });
+  it('read as no current prediction, never an error, in an older server version', () => {
+    expect(packPredictions(feed([trip(1, 5)]), NOW).updates[0]).toMatchObject({ predictions: [], cancelled: false, skippedStops: [] });
+  });
+  it('read a state saved before packing as it is', () => {
+    const old = feed([trip(1, 5), trip(2, 9, true)]);
+    expect(unpackPredictions(old).updates).toEqual(old.updates);
+  });
 });

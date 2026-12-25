@@ -29,7 +29,8 @@ export function withoutUnmatchedFixes(census: VehiclePresence[]): VehiclePresenc
 /** Over the limit, a prediction feed keeps the trips whose predictions are nearest to now and says how many it left out,
  *  so more lines on the road never blank every prediction (Dec 3, 2026: 31 lines made the whole feed "invalid").
  *  Cancellations are always kept first. A left-out trip reads as "no current prediction"; vehicles are never trimmed. */
-export function fitSaved(output: NormalizedFeed, now: number, noteGhostOmission?: () => void): NormalizedFeed | undefined {
+export function fitSaved(output: NormalizedFeed, now: number, noteGhostOmission?: () => void,
+  savedForm: (update: NormalizedUpdate) => NormalizedUpdate = update => update): NormalizedFeed | undefined {
   // Account for each array member once, including its comma. Only the small envelope is re-encoded.
   const { presence, observations, updates, ...fields } = output;
   const base = { ...fields, observations: [], updates: [], ...(presence && { presence: [] }) };
@@ -37,7 +38,7 @@ export function fitSaved(output: NormalizedFeed, now: number, noteGhostOmission?
     - Number(rows.length > 0);
   const observationBytes = rowsSize(observations);
   const fixed = byteLength(base) + observationBytes;
-  const sizes = updates.map(u => byteLength(u) + 1);
+  const sizes = updates.map(u => byteLength(savedForm(u)) + 1);
   const updateBytes = sizes.reduce((sum, size) => sum + size, 0) - Number(updates.length > 0);
   if (fixed + updateBytes + (presence ? rowsSize(presence) : 0) <= NORMALIZED_MAX_BYTES) return output;
   if (presence) {
@@ -69,6 +70,35 @@ export function fitSaved(output: NormalizedFeed, now: number, noteGhostOmission?
   if (budget < 0) return;
   return { ...output, updates: kept, diagnostics: { ...output.diagnostics!, trimmedUpdates: updates.length - kept.length } };
 }
+
+/** A saved update: its predictions as one string of [stop, seconds after the report, 0 arrival or 1 departure] numbers.
+ *  `predictions` stays there, empty, so an older Worker version reads "no current prediction" instead of failing. */
+interface PackedUpdate extends NormalizedUpdate { packed?: string }
+function packUpdate(update: NormalizedUpdate): PackedUpdate {
+  const base = Math.floor(update.observedAt / 1000), rows: number[] = [];
+  for (const { stopIndex, at, observedAt, kind } of update.predictions) {
+    // A prediction that would not come back exactly the same stays as it is.
+    if (at % 1000 !== 0 || observedAt !== update.observedAt) return update;
+    rows.push(stopIndex, at / 1000 - base, kind === 'arrival' ? 0 : 1);
+  }
+  return rows.length ? { ...update, predictions: [], packed: JSON.stringify(rows) } : update;
+}
+function unpackUpdate({ packed, ...update }: PackedUpdate): NormalizedUpdate {
+  if (packed === undefined) return update;
+  const base = Math.floor(update.observedAt / 1000), rows = JSON.parse(packed) as number[], predictions: LivePrediction[] = [];
+  for (let i = 0; i < rows.length; i += 3)
+    predictions.push({ stopIndex: rows[i]!, at: (base + rows[i + 1]!) * 1000, observedAt: update.observedAt, kind: rows[i + 2] === 0 ? 'arrival' : 'departure' });
+  return { ...update, predictions };
+}
+/** The prediction feed as saved. Unpacked, a rush hour takes 2.9 MB, so the limit dropped 432 of 521 buses' predictions
+ *  (Dec 23, 2026, 7:30 AM ET); packed it takes 0.46 MB. Past the limit it still keeps the nearest trips and counts the rest. */
+export function packPredictions<T extends NormalizedFeed>(feed: T, now: number): T {
+  const packed = new Map(feed.updates.map(update => [update, packUpdate(update)]));
+  const fitted = fitSaved(feed, now, undefined, update => packed.get(update)!);
+  if (!fitted) return { ...feed, feed: { state: 'invalid' }, unresolvedDateTrips: [], updates: [] };
+  return { ...feed, ...fitted, updates: fitted.updates.map(update => packed.get(update)!) };
+}
+export const unpackPredictions = (feed: NormalizedFeed): NormalizedFeed => ({ ...feed, updates: feed.updates.map(unpackUpdate) });
 
 export function createNormalizer(ds: Dataset) {
   const trips = new Map(ds.trips.map((t) => [t.id, t])), patterns = new Map(ds.patterns.map((p) => [p.id, p]));
@@ -189,7 +219,8 @@ export function createNormalizer(ds: Dataset) {
         }
       }
       output.unresolvedDateTrips = [...unresolvedDateTrips];
-      return fitSaved(output, now, noteGhostOmission) ?? empty;
+      // Predictions are fitted where they are saved (packPredictions), so the rider's answer never depends on the unpacked size.
+      return kind === 'updates' ? output : fitSaved(output, now, noteGhostOmission) ?? empty;
     } catch { return empty; }
   };
 }
