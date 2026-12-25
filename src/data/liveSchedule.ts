@@ -9,8 +9,11 @@ const SCHEDULE_GRACE_MS = 800;
 /** A background download after the saved copy opened has its own limit: the opening timer no longer covers it (Neon, A12). */
 const REFRESH_DOWNLOAD_MS = 15_000;
 
-type ScheduleRefresh = 'same' | 'offline' | { result: 'updated'; version: string };
-type ScheduleLoad = { ds: Dataset; fromCache?: boolean; savedAt?: number; checkedAt?: number; refresh?: Promise<ScheduleRefresh> };
+/** 'unsaved': a newer schedule arrived, but this phone would not keep it, so the old saved one stays on screen. */
+type ScheduleRefresh = 'same' | 'offline' | 'unsaved' | { result: 'updated'; version: string };
+type ScheduleLoad = { ds: Dataset; fromCache?: boolean; savedAt?: number; checkedAt?: number; refresh?: Promise<ScheduleRefresh>;
+  /** The schedule on screen is current, but this phone would not keep it: the next opening needs a connection. */
+  unsaved?: true };
 
 /** The version of the schedule this page last loaded, when known. */
 let loadedVersion: string | undefined;
@@ -107,9 +110,16 @@ export async function loadLiveSchedule(api: string | undefined, signal: AbortSig
     signal.throwIfAborted();
     return { ds, checkedAt, text, version };
   };
-  const save = (text: string, version: string | undefined) => cache?.put(url, new Response(text, { headers: {
-    'content-type': 'application/json', 'x-arriba-saved-at': String(Date.now()), ...(version ? { [VERSION_HEADER]: version } : {}),
-  } }));
+  /** False when this phone would not keep it (full, or storage blocked): the rider is told, since a later opening would miss it. */
+  const save = async (text: string, version: string | undefined): Promise<boolean> => {
+    if (!cache) return false;
+    try {
+      await cache.put(url, new Response(text, { headers: {
+        'content-type': 'application/json', 'x-arriba-saved-at': String(Date.now()), ...(version ? { [VERSION_HEADER]: version } : {}),
+      } }));
+      return true;
+    } catch { return false; }
+  };
 
   try {
     if (saved && savedVersion) {
@@ -148,7 +158,7 @@ export async function loadLiveSchedule(api: string | undefined, signal: AbortSig
       const finishRefresh = async (fresh: Awaited<ReturnType<typeof download>>): Promise<ScheduleRefresh> => {
         refreshSignal.throwIfAborted();
         // A schedule that passed the checks is kept even when no version could be worked out for it.
-        await save(fresh.text, fresh.version);
+        if (!await save(fresh.text, fresh.version)) return 'unsaved';
         if (!fresh.version) return 'offline';
         return fresh.version === savedVersion ? 'same' : { result: 'updated', version: fresh.version };
       };
@@ -168,16 +178,14 @@ export async function loadLiveSchedule(api: string | undefined, signal: AbortSig
       const early = await Promise.race([work, grace]).finally(() => clearTimeout(graceTimer));
       if (early === graceElapsed) return backgroundRefresh(work.then(finishRefresh));
       loadedVersion = early.version;
-      try { await save(early.text, early.version); } catch { /* Offline storage is optional; the current verified data remains usable. */ }
-      return { ds: early.ds, checkedAt: early.checkedAt };
+      const kept = await save(early.text, early.version);
+      return { ds: early.ds, checkedAt: early.checkedAt, ...(kept ? {} : { unsaved: true }) };
     }
 
     const { ds, checkedAt, text, version } = await download(signal);
     loadedVersion = version;
-    try {
-      await save(text, version);
-    } catch { /* Offline storage is optional; the current verified data remains usable. */ }
-    return { ds, checkedAt };
+    const kept = await save(text, version);
+    return { ds, checkedAt, ...(kept ? {} : { unsaved: true }) };
   } catch {
     // The caller guards obsolete loads. A timed-out network still gets the saved static schedule: the newest
     // one, since another tab may have saved a newer copy while this request waited (CodeRabbit, #423).

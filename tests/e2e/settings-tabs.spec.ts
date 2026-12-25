@@ -81,6 +81,7 @@ test('settings changes still work when this browser refuses to save them', async
   await page.getByRole('button', { name: t.dash.tabs.household, exact: true }).click();
   await page.getByRole('button', { name: '5', exact: true }).click();
   await page.getByRole('button', { name: t.slogans.rotate, exact: true }).click();
+  await expect(page.locator('.status-line')).toHaveText(t.changesNotKept);
   // Both in-memory choices hold; the second change did not reset the first.
   await expect(page.getByRole('button', { name: '5', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('button', { name: t.slogans.rotate, exact: true })).toHaveAttribute('aria-pressed', 'true');
