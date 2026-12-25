@@ -68,7 +68,7 @@ export function RideMode({ routeDistance, ds, session, alightIndex, now, t, lang
   const [prefs, setPrefs] = useState(readPrefs);
   const setPref = (p: Partial<typeof prefs>) => setPrefs((old) => {
     const next = { ...old, ...p };
-    try { setItemNoted(window.localStorage, PREFS, JSON.stringify(next)); } catch { /* the screen says it was not saved */ }
+    try { setItemNoted(() => window.localStorage, PREFS, JSON.stringify(next)); } catch { /* the screen says it was not saved */ }
     return next;
   });
   const canVibrate = typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function';

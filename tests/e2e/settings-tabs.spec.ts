@@ -70,6 +70,19 @@ for (const lang of ['en', 'es'] as const) test(`a change saves only its own sett
   await expect(page.getByRole('button', { name: t.slogans.rotate, exact: true })).toHaveAttribute('aria-pressed', 'true');
 });
 
+test('a browser that blocks storage completely says a settings change is not kept', async ({ page }) => {
+  const t = strings.en;
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('blocked', 'SecurityError'); } });
+  });
+  await page.goto('/?printed=1&now=2026-11-04T07:50');
+  await page.getByRole('button', { name: t.dash.tabs.household, exact: true }).click();
+  await expect(page.locator('.status-line')).toHaveCount(0);
+  await page.getByRole('button', { name: '5', exact: true }).click();
+  await expect(page.locator('.status-line')).toHaveText(t.changesNotKept);
+  await expect(page.getByRole('button', { name: '5', exact: true })).toHaveAttribute('aria-pressed', 'true');
+});
+
 test('settings changes still work when this browser refuses to save them', async ({ page }) => {
   const t = strings.en;
   // An older saved record exists, and this browser now refuses every new save (CodeRabbit on #187).

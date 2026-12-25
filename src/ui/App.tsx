@@ -143,7 +143,7 @@ try {
 const storageKey = (key: string) => liveMode && ['arriba.favorites.v1', 'arriba.lock.v1', ARRIVAL_KEY].includes(key) ? key + '.g2' : key;
 const store = rawStore ? {
   getItem: (key: string) => rawStore.getItem(storageKey(key)),
-  setItem: (key: string, value: string) => setItemNoted(rawStore, storageKey(key), value),
+  setItem: (key: string, value: string) => setItemNoted(() => rawStore, storageKey(key), value),
   removeItem: (key: string) => rawStore.removeItem(storageKey(key)),
 } : undefined;
 const MOVE_DONE_KEY = 'arriba.printedMoveDone.v1';
@@ -312,7 +312,7 @@ function useSettings() {
     try { const raw = store?.getItem('arriba.settings.v1'); if (raw != null) { JSON.parse(raw); base = readSettings(); } } catch { /* unreadable: keep this tab's values */ }
     for (const k of changed) pending.current.add(k);
     const merged = withPending(base, next);
-    try { store?.setItem('arriba.settings.v1', JSON.stringify(merged)); pending.current.clear(); } catch { /* not saved: kept as pending */ }
+    try { setItemNoted(() => store, 'arriba.settings.v1', JSON.stringify(merged)); pending.current.clear(); } catch { /* not saved: kept as pending */ }
     adopted.current.add(merged);
     setSettings(merged);
   }, [settings]);

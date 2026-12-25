@@ -11,9 +11,14 @@ export function noteSave(key: string, ok: boolean): void {
   if (before !== refused.size > 0) queueMicrotask(() => { for (const listener of listeners) listener(); });
 }
 
-/** Save, note how it went, and still throw, so each caller keeps its own handling. */
-export function setItemNoted(storage: Pick<Storage, 'setItem'>, key: string, value: string): void {
-  try { storage.setItem(key, value); } catch (error) { noteSave(key, false); throw error; }
+/** Save, note how it went, and still throw, so each caller keeps its own handling.
+ *  Takes a function because a browser that blocks storage throws as soon as `window.localStorage` is read. */
+export function setItemNoted(storage: () => Pick<Storage, 'setItem'> | undefined, key: string, value: string): void {
+  try {
+    const open = storage();
+    if (!open) throw new Error('This browser blocks saving.');
+    open.setItem(key, value);
+  } catch (error) { noteSave(key, false); throw error; }
   noteSave(key, true);
 }
 
