@@ -376,6 +376,46 @@ describe('Transit Trouble replay and endpoint with real SQLite', () => {
     expect(scanStored(h).latestDay.busesSeen).toBe(1);
   });
 
+  it('gets past a day whose saved work and carry hold two whole earlier days', async () => {
+    // Stuck on Dec 21, 2026: every step read a page, found no room to save it, and read it again.
+    const h = jobHarness(), clean = jobHarness(), at = east('08:04:30');
+    for (const x of [h, clean]) {
+      x.r2.limitPage(2);
+      populate(x, east('08:00:00', '2026-11-30'), 1, x.ctx, '20261130');
+      await finish(x, east('00:15:00'), '2026-11-30');
+      populate(x, at, 40);
+    }
+    for (let i = 0; i < 4; i++) for (const x of [h, clean]) await x.job.step(nextMorning + i * 60_000, 5000);
+    const read = (kind: string) => h.db.prepare('SELECT body FROM dale_trouble_scratch WHERE method=? AND kind=? ORDER BY part')
+      .all(METHOD_VERSION, kind).map(row => String(row.body)).join('');
+    const write = (kind: string, body: string) => {
+      h.db.prepare('DELETE FROM dale_trouble_scratch WHERE method=? AND kind=?').run(METHOD_VERSION, kind);
+      const parts = body.match(/.{1,250000}/g)!;
+      parts.forEach((part, i) => h.db.prepare('INSERT INTO dale_trouble_scratch(method,kind,part,body) VALUES(?,?,?,?)').run(METHOD_VERSION, kind, i, part));
+      return parts.length;
+    };
+    const earlier = Object.fromEntries(Array.from({ length: 60_000 }, (_, i) => [JSON.stringify([`old-${i >> 6}@20261129`, i & 63]),
+      { bus: ':' + VEHICLE, at: east('12:00:00', '2026-11-29'), stop: 'a stop', delay: 60_000, group: '165|0|weekday', rush: false }]));
+    const control = () => JSON.parse(String(h.db.prepare('SELECT body FROM dale_trouble_control').get()!.body));
+    const work = JSON.parse(read('work')) as TroubleWork, state = control();
+    expect(state.job.date).toBe(date);
+    const carry = JSON.stringify({ ...JSON.parse(read('carry')) as object, ...earlier });
+    state.workRows = write('work', JSON.stringify({ ...work, stops: { ...earlier, ...work.stops } }));
+    state.carryRows = write('carry', carry);
+    state.carryBytes = carry.length;
+    expect(2 * carry.length).toBeGreaterThan(TROUBLE_LIMITS.scratch);
+    h.db.prepare('UPDATE dale_trouble_control SET body=?').run(JSON.stringify(state));
+    const stuckAt = state.job.after;
+    const job = h.startJob();
+    await job.step(nextMorning + 4 * 60_000, 5000);
+    expect(job.health(nextMorning + 4 * 60_000).reason).not.toBe('storage-limit');
+    expect(control().job.after).not.toBe(stuckAt);
+    expect(control().carryBytes).toBe(read('carry').length);
+    expect(control().carryBytes).toBeLessThan(10_000);
+    for (const x of [{ ...h, job }, clean]) await finish(x, nextMorning + 5 * 60_000, '2026-12-01', 60);
+    expect(scanStored(h).latestDay).toEqual(scanStored(clean).latestDay);
+  });
+
   it('7: bounds context/scratch/database size, retries archive errors with fixed health codes', async () => {
     const h = jobHarness(), at = east('08:05:00'), now = nextMorning;
     populate(h, at, 3);

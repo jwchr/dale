@@ -1149,7 +1149,7 @@ describe('Ghost rollup round four', () => {
     const rows = h.db.prepare("SELECT body FROM dale_trouble_scratch WHERE kind='work' ORDER BY part").all();
     const work = JSON.parse(rows.map(row => row.body).join(''));
     // Inflate the finished public work and its retained stop independently without using any captured data.
-    work.stops.synthetic = { bus: VEHICLE, at: dayWindow(date).start - 1, stop: 's'.repeat(6_000_000), delay: null, group: '', rush: false };
+    work.stops[JSON.stringify(['synthetic@20261201', 0])] = { bus: VEHICLE, at: dayWindow(date).end, stop: 's'.repeat(6_000_000), delay: null, group: '', rush: false };
     work.uncertain['s'.repeat(5_000_000)] = true;
     const parts = JSON.stringify(work).match(/.{1,250000}/g)!;
     h.db.prepare("DELETE FROM dale_trouble_scratch WHERE kind='work'").run();

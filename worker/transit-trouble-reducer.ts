@@ -122,6 +122,18 @@ export interface TroubleWork {
   ghostEarlyThrough?: number;
   ghostEarlyDone?: boolean;
 }
+/** How long before a day's end a trip's last new stop still matters to the next day. NJ Transit's bus reports carry no
+ *  service date, so a trip can report only until 3 hours after its scheduled end (service-date.ts). On Dec 20 and 21, 2026
+ *  the longest a trip kept reporting after its last new stop was 173 minutes; this allows twice that. */
+export const CARRY_MS = 6 * 3_600_000;
+/** The stops of trips that could still report after `end`. A weekday holds about 40,000 stops, so two whole days of them
+ *  outgrew the 16 MB workspace and stopped the replay for good (Dec 25, 2026). */
+export function carriedStops(stops: TroubleWork['stops'], end: number): TroubleWork['stops'] {
+  const rows = Object.entries(stops).map(([key, stop]) => [key, stop, (JSON.parse(key) as [string, number])[0]] as const);
+  const recent = new Set<string>();
+  for (const [, stop, instance] of rows) if (stop.at >= end - CARRY_MS) recent.add(instance);
+  return Object.fromEntries(rows.filter(([, , instance]) => recent.has(instance)));
+}
 export function newWork(stops: TroubleWork['stops'] = {}, continuitySeeded = false): TroubleWork {
   return { buses: {}, stops, uncertain: {}, peak: 0, polls: 0, usablePolls: 0, gaps: 0, exclusions: 0,
     predictionOmissions: 0, archiveGaps: 0, lastAttempt: 0, lastHealthy: 0, through: 0, continuitySeeded, gps: {} };

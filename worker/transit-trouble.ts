@@ -12,7 +12,7 @@ import { type ArchiveReader } from './arrival-backfill';
 import { A_LIMIT, B_LIMIT, CORRIDOR_RESERVE, type HistoryArchive, type HistoryBucket } from './history-archive';
 import { HISTORY_HOT_MS, type HistoryJournal, type HistoryStorage } from './history-journal';
 import { ArchiveFailure, BATCHES_PER_STEP, LISTS_PER_STEP, STEP_MS, TroubleArchive, type StepCause } from './transit-trouble-archive';
-import { DAY_MS, EASTERN, MAX_POLL_GAP, dayWindow, finishDay, flushGhostFixes, foldGhostPoll, foldPoll, integer, isoDate, newWork, object, utcDate,
+import { DAY_MS, EASTERN, MAX_POLL_GAP, carriedStops, dayWindow, finishDay, flushGhostFixes, foldGhostPoll, foldPoll, integer, isoDate, newWork, object, utcDate,
   type DayReport, type GhostFixRow, type TroubleBatch, type TroubleWork } from './transit-trouble-reducer';
 import { DAY_ROW_LIMIT, METHOD_VERSION, parseTroubleSummary, SUMMARY_LIMIT, updateSummary } from './transit-trouble-summary';
 
@@ -562,9 +562,10 @@ export class TransitTrouble {
     const savedWork = !legacyPending ? this.scratch<TroubleWork>('work') : undefined;
     const work = savedWork?.gps !== undefined ? savedWork
       : newWork(seeded ? this.scratch<TroubleWork['stops']>('carry') : undefined, seeded);
+    let trimmedCarry: string | undefined;
     const fits = (body: string) => {
       const size = bytes(body);
-      return size + state.carryBytes + (state.ghostRunBytes ?? 0) + this.ghostPendingBytes(state) <= TROUBLE_LIMITS.scratch
+      return size + (trimmedCarry === undefined ? state.carryBytes : bytes(trimmedCarry)) + (state.ghostRunBytes ?? 0) + this.ghostPendingBytes(state) <= TROUBLE_LIMITS.scratch
         && this.storage.sql.databaseSize + size < TROUBLE_LIMITS.database;
     };
     const dropGhost = () => {
@@ -688,6 +689,12 @@ export class TransitTrouble {
     }
 
     let body = JSON.stringify(work);
+    if (!fits(body)) {
+      // A day started before the carry was limited holds two whole earlier days, in its work and in the saved carry.
+      work.stops = carriedStops(work.stops, window.start);
+      if (seeded) trimmedCarry = JSON.stringify(carriedStops(this.scratch<TroubleWork['stops']>('carry') ?? {}, window.start));
+      body = JSON.stringify(work);
+    }
     if (work.ghost && (next.ghostSkip || !fits(body))) {
       next.ghostSkip ??= 'storage-limit';
       dropGhost();
@@ -696,9 +703,13 @@ export class TransitTrouble {
     if (!fits(body)) { this.pause('storage-limit', now); return; }
     // Keep the old job/cursor in the reservation row until the private scratch and new cursor commit together.
     const writeRows = legacyPending ? state.workRows + Math.ceil(body.length / PART) : Math.max(state.workRows, Math.ceil(body.length / PART));
-    if (!this.reserve(state, now, 3 + writeRows)) return;
+    if (!this.reserve(state, now, 3 + writeRows + (trimmedCarry === undefined ? 0 : state.carryRows))) return;
     this.storage.transactionSync(() => {
       if (legacyPending) this.separateGhostWork(state, legacyPending);
+      if (trimmedCarry !== undefined) {
+        state.carryRows = this.writeScratch('carry', trimmedCarry, state.carryRows);
+        state.carryBytes = bytes(trimmedCarry);
+      }
       state.workRows = this.writeScratch('work', body, state.workRows);
       state.job = next;
       // Counted only with the cursor it describes, so a rolled-back page is not counted as done (Codex on #531).
@@ -981,8 +992,7 @@ export class TransitTrouble {
     if (previousRow && !previous) throw new StepFailure('summary-invalid');
     const old = this.storage.sql.exec('SELECT body,bytes,repairs FROM dale_trouble_days WHERE method=? AND day=?', METHOD_VERSION, report.date).toArray()[0];
     const replaced = old && JSON.parse(String(old.body)) as DayReport;
-    let carry = job.repairing ? '' : JSON.stringify(Object.fromEntries(Object.entries(work.stops)
-      .filter(([, stop]) => stop.at >= window.end - 2 * DAY_MS)));
+    let carry = job.repairing ? '' : JSON.stringify(carriedStops(work.stops, window.end));
     let carryBytes = bytes(carry);
     // An older pending rollup may already have an immutable object awaiting checkpoint. Preserve it
     // and use the existing cold-start preroll for tomorrow if there is no room for a replacement carry.
