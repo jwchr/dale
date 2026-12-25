@@ -24,8 +24,8 @@ export function DepartureTimes({ evidence, boarding, boardingEstimated, arrival,
       {liveBoard && showBoardingSource && <strong className="badge-live">{t.dash.live}</strong>}
       {status && <strong className={`ontime ontime-${status.state}`}>{badgeText}</strong>}
       {liveBoard && <span className="dep-original">{r.scheduleShort} {time(boarding, boardingEstimated)}</span>}
-      {usual}
     </span>
+    {usual}
     <span className="dep-clock destination-clock">
       <span className="dep-place">{destination}</span>
       <span className="dep-clock-line">{(liveArrival || arrival) && signal(!!liveArrival)}{liveArrival ? <span className="dep-arrival-time">{time(liveArrival.at, false)}</span>

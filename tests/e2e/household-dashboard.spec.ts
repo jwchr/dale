@@ -171,6 +171,13 @@ test.describe('the home map', () => {
     expect(sent).toEqual([]);
   });
 
+  test('the river’s name stays inside the map', async ({ page }) => {
+    await setup(page, 'gps');
+    const [map, river] = await Promise.all(['.connection-map', '.connection-map .cm-river'].map(selector => page.locator(selector).first().evaluate(node => node.getBoundingClientRect().toJSON())));
+    expect(river.top).toBeGreaterThan(map.top + 2);
+    expect(river.bottom).toBeLessThan(map.bottom);
+  });
+
   test('without GPS the bus dot is a labeled timetable estimate', async ({ page }) => {
     await setup(page, 'failed', 'es');
     await expect(page.getByTestId('map-bus')).toHaveAttribute('data-live', 'false');

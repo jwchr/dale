@@ -171,7 +171,7 @@ export function ConnectionMap({ t, nj, ny, eastbound, county, bus, you }: { t: S
     <path d="M232 144H624" fill="none" stroke="#cfe0c3" strokeWidth="6" strokeLinecap="round" />
     {end && <>
       <path d="M452 0C470 40 478 72 462 112S428 176 430 236H492C490 182 516 144 530 102S520 34 516 0Z" fill="url(#cm-river)" />
-      <text className="cm-river" x="0" y="0" transform="translate(489 120) rotate(-76)">{d.hudson.toUpperCase()}</text>
+      <text className="cm-river" x="0" y="0" textAnchor="middle" transform="translate(500 78) rotate(-76)">{d.hudson.toUpperCase()}</text>
       <text className="cm-area" x="548" y="66">{d.manhattan.toUpperCase()}</text>
     </>}
     <text className="cm-area" x="44" y="38">{(county ? d.county(county) : d.newJersey).toUpperCase()}</text>
