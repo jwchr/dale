@@ -26,10 +26,12 @@
 .skin-backdrop[data-skin='household'] {
   --household-photo: url('/backgrounds/lincoln-tunnel-helix-1991.webp');
   --household-photo-position: 50% 60%;
-  --household-photo-size: auto max(135%, 106vw * 1.25);
+  --household-photo-size: auto max(135%, 106vw * 4 / 3);
 }
 .skin-backdrop[data-skin='household'] .photo-backdrop { inset: 0; background-image: var(--household-photo); background-position: var(--household-photo-position);
   background-size: var(--household-photo-size); filter: none; }
+/* A wide window shows the photo's full width: aim higher, at the ramp and the bus lot, above the blank billboard. */
+@media (min-width: 62rem) { .skin-backdrop[data-skin='household'] { --household-photo-position: 50% 25%; } }
 
 /* Header straight on the photo (no band): "d" mark, lowercase wordmark, a thin divider, the slogan, the Beta pill. */
 :root[data-look='household'] .top { --text: #ffffff; --muted: #eef3ef; --focus: #ffd23f; color: #fff; position: relative;
@@ -217,7 +219,8 @@
 :root[data-look='household'] .connection-map { border-radius: 14px; box-shadow: inset 0 0 0 1px rgba(15, 47, 92, 0.08); }
 :root[data-look='household'] .map-status { color: #14243a; font-size: .84rem; }
 
-:root[data-look='household'] .dash-other-title { color: #fff; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8); }
+/* h2 is named so the white wins over the general heading color; navy could not be read on the photo. */
+:root[data-look='household'] h2.dash-other-title { color: #fff; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8); }
 :root[data-look='household'] .dash-trip { padding-block: 12px; }
 
 /* Bottom tab bar: frosted cream, dark outline icons, the open tab in dark green with a short underline. */
@@ -225,6 +228,11 @@
 :root[data-look='household'] .tab { color: #33475f; font-size: .68em; font-weight: 500; padding-inline: 0; letter-spacing: -0.01em; }
 :root[data-look='household'] .tab[aria-current='page'] { color: #0057a8; font-weight: 700; }
 :root[data-look='household'] .tab[aria-current='page']::after { inset-inline: 18%; block-size: 3px; background: #0057a8; }
+
+/* On a wide screen the header's soft shade runs edge to edge instead of stopping at the columns. */
+@media (min-width: 62rem) and (forced-colors: none) and (prefers-reduced-transparency: no-preference) {
+  :root[data-look='household'] .app:not(.app-live-map) > .top { background: none; border-image: linear-gradient(180deg, rgba(10, 30, 22, 0.55), rgba(10, 30, 22, 0.3) 70%, rgba(10, 30, 22, 0)) fill 0 / 0 / 0 100vw; }
+}
 
 /* Comfort and contrast fallbacks. */
 @media (prefers-reduced-transparency: reduce) {
