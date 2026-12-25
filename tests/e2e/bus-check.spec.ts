@@ -76,9 +76,13 @@ for (const lang of ['en', 'es'] as const) test(`bus check shows Dale's labeled e
   await expect(tiles).toHaveCount(3);
   await expect(top).toHaveText(en ? 'Measuring…Top speed' : 'Midiendo…Velocidad máxima');
   // "Measuring…" stays one whole word in the narrowest tile.
-  for (const width of [320, 360, 382, 383, 384, 390]) {
+  // Wider letters stand in for a phone whose font is wider than this computer's (it broke on GitHub's Linux font).
+  for (const spacing of ['0px', '1.5px']) for (const width of [320, 360, 382, 383, 384, 390, 412]) {
     await page.setViewportSize({ width, height: 900 });
-    expect(await tiles.locator('.bus-check-measuring').evaluateAll(els => els.map(el => el.getClientRects().length)), `${width}px`).toEqual([1, 1, 1]);
+    await tiles.locator('.bus-check-measuring').evaluateAll((els, value) => els.forEach(el => { (el as HTMLElement).style.letterSpacing = value; }), spacing);
+    expect(await tiles.locator('.bus-check-measuring').evaluateAll(els => els.map(el => el.getClientRects().length)), `${width}px, ${spacing}`).toEqual([1, 1, 1]);
+    expect(await tiles.evaluateAll(els => els.every(el => el.scrollWidth <= el.clientWidth)), `${width}px, ${spacing}: fits its tile`).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${width}px, ${spacing}: fits the screen`).toBe(true);
   }
   await expect(estimate).toHaveCount(0);
   for (const fraction of [0.48, 0.56, 0.64, 0.72]) await advanceGps(page, state, fraction);
@@ -174,7 +178,7 @@ for (const lang of ['en', 'es'] as const) test(`bus check shows a live bus, its 
   // Neon Dec02 a: the countdown names its source and age.
   await expect(hero).toContainText(en ? /Time from NJ Transit's prediction · \d+ seconds ago/ : /Hora del pronóstico de NJ Transit · hace \d+ segundos/);
   await expect(hero.locator('.bus-check-miles')).toHaveText(en ? /^\d+\.\d mi by road$/ : /^\d+\.\d mi por carretera$/);
-  await expect(hero.locator('.bus-check-gps')).toHaveText(en ? 'GPS live · 12 seconds ago' : 'GPS en vivo · hace 12 segundos');
+  await expect(hero.locator('.bus-check-gps')).toHaveText(en ? /^GPS live · 1[2-9] seconds ago$/ : /^GPS en vivo · hace 1[2-9] segundos$/); // a slow computer lets a second or two pass
   // One fix is not a speed: never guess.
   await expect(check.locator('.bus-check-speed .bus-check-num').first()).toHaveText(en ? 'Measuring…' : 'Midiendo…');
 

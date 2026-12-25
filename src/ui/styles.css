@@ -834,10 +834,10 @@ main { flex: 1; padding-bottom: 24px; }
 .bus-check-gps { margin-top: 6px !important; font-size: 0.85rem; font-weight: 600; color: var(--muted); }
 .bus-check-hero[data-alive='true'] .bus-check-gps { color: var(--bc-green-ink); }
 .bus-check-speed { display: flex; flex-wrap: wrap; overflow-wrap: anywhere; gap: 10px; margin-top: 10px; }
-.bus-check-speed > div { flex: 1 1 min(6.25rem, 100%); min-inline-size: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 12px 10px; }
+.bus-check-speed > div { flex: 1 1 min(6.25rem, 100%); min-inline-size: min-content; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 12px 10px; }
 .bus-check-num { font-size: 1.75rem; font-weight: 800; line-height: 1.1; }
 .bus-check-num small { font-size: 0.95rem; font-weight: 600; color: var(--muted); }
-.bus-check-measuring { font-size: 0.8rem; font-weight: 600; color: var(--muted); }
+.bus-check-measuring { white-space: nowrap; font-size: 0.8rem; font-weight: 600; color: var(--muted); }
 .bus-check-lbl { margin-top: 4px !important; font-size: 0.85rem; color: var(--muted); }
 .bus-check-note { margin-top: 6px !important; font-size: 0.85rem; color: var(--muted); }
 .bus-check-speed + .bus-check-note { padding-inline: 14px; }
