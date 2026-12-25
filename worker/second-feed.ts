@@ -93,9 +93,10 @@ export function withStandIns(main: NormalizedFeed, second: readonly VehicleObser
   if (main.feed.state !== 'ok' || !current(main.feed.timestamp)) return main;
   const trips = new Set<string>(), buses = new Set<string>();
   for (const o of main.observations) if (current(o.observedAt)) { trips.add(o.tripInstanceId); buses.add(o.vehicleId); }
-  // A bus reported without a usable place still holds its bus number and its trip, whatever the service date.
+  // A bus reported without a usable place, or without a time in this fresh answer, still holds its bus number and its
+  // trip, whatever the service date.
   const named = new Set<string>();
-  for (const p of main.presence ?? []) if (current(p.observedAt)) { buses.add(p.vehicleId); if (p.tripId) named.add(p.tripId); }
+  for (const p of main.presence ?? []) if (p.observedAt === undefined || current(p.observedAt)) { buses.add(p.vehicleId); if (p.tripId) named.add(p.tripId); }
   const extra = second.filter(o => current(o.observedAt) && o.observedAt <= now && !trips.has(o.tripInstanceId)
     && !named.has(o.tripInstanceId.slice(0, o.tripInstanceId.lastIndexOf('@'))) && !buses.has(o.vehicleId));
   if (!extra.length) return main;
