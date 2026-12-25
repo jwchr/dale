@@ -69,6 +69,10 @@ says "Not available yet", never a guess. English and Spanish, 12-hour times, Eas
   therefore says "Bus runs checked" with the note "A bus counts once for each direction, in rush hour and in other
   hours", never "buses", and adds the 5+ and 10+ minute counts the same way. A distinct-bus count per route would
   need Transit Trouble to keep a new private set and is not in this plan.
+  Changed December 24, 2026: that count marked a bus late for the whole day after one late stop (December 19 read 83 of
+  93 late). Each trip now counts once, late if any of its stops was, in rush or other hours by its first counted stop.
+  The trips are already in the private stop keys, so no new set is stored. The note now says "Each trip counts once, by
+  its most delayed stop."
 - Section 6: the newest ghost rollups in R2 (`rollups/v1/<date>.json`) from #428, always finished days. One request
   reads at most 9 dates, today and the 8 days before it. Today never has a rollup, so the newest is yesterday's or,
   before that is written, the day before's; if neither exists there is no ghost section. Then it reads the 7 days

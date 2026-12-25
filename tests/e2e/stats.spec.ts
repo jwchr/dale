@@ -42,7 +42,7 @@ for (const lang of ['en', 'es'] as const) test(`shows live-shaped stats and sour
   await expect(stats).toContainText('131,400');
   await expect(stats).toContainText(es ? 'del camino a la Luna' : 'of the way to the Moon');
   await expect(stats).toContainText(es ? 'Recorridos revisados' : 'Bus runs checked');
-  await expect(stats).toContainText(es ? 'Un autobús cuenta una vez por cada sentido' : 'A bus counts once for each direction');
+  await expect(stats).toContainText(es ? 'Cada viaje cuenta una vez' : 'Each trip counts once');
   await expect(stats.getByRole('button', { name: '165T', exact: true })).toHaveCount(0);
   await expect(stats).toContainText(es ? /9\s*viajes\s*Sin GPS detectado el 6\sdic\s2026, sus líneas/ : /9\s*trips\s*No GPS detected on Dec\s6,\s2026, your lines/);
   await expect(stats).toContainText(es ? 'Más millas en un día' : 'Most miles in a day');
