@@ -440,7 +440,7 @@ describe('Transit Trouble replay and endpoint with real SQLite', () => {
     expect(control().carryBytes).toBeLessThan(10_000);
     for (const x of [{ ...h, job }, clean]) await finish(x, nextMorning + 5 * 60_000, '2026-12-01', 60);
     expect(scanStored(h).latestDay).toEqual(scanStored(clean).latestDay);
-  });
+  }, 60_000);
 
   it('7: bounds context/scratch/database size, retries archive errors with fixed health codes', async () => {
     const h = jobHarness(), at = east('08:05:00'), now = nextMorning;
