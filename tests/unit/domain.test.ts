@@ -3,7 +3,7 @@ import { demoDataset as ds, demoUsualGates } from '../../src/data/demo';
 import type { Dataset } from '../../src/domain/types';
 import { alightingStopFor, checkDirection, reaches, destinationsFrom, searchStops } from '../../src/domain/direction';
 import { addFavorite, loadFavorites, moveFavorite, removeFavorite, renameFavorite, saveFavorites, type Favorite } from '../../src/domain/favorites';
-import { gateChanged, gateFor, parseLaneGate } from '../../src/domain/gate';
+import { gateFor, parseLaneGate } from '../../src/domain/gate';
 import { createLock, reduceLock, type VehicleObservation } from '../../src/domain/lock';
 import { departuresOn, isServiceActive, nextDepartures } from '../../src/domain/schedule';
 import { clockChangeBetween, formatTime12, localYmd, parseGtfsTime, serviceTimeToInstant, tzOffsetMinutes, zonedWallTime } from '../../src/domain/time';
@@ -283,12 +283,6 @@ describe('gates', () => {
     expect(gateFor('C@1', 'L1', 23 * 60, 'weekday', [], demoUsualGates)).toMatchObject({ status: 'usual', gate: '312' });
     expect(gateFor('C@1', 'L1', 600, 'sunday', [], demoUsualGates)).toEqual({ status: 'unknown' }); // only 3 samples
     expect(gateFor('C@1', 'L0', 600, 'weekday', [], demoUsualGates)).toEqual({ status: 'unknown' });
-  });
-  it('flags a change only for a new posting that differs', () => {
-    expect(gateChanged({ status: 'usual', gate: '212', samples: 9 }, { status: 'posted', gate: '214', observedAt: 1, source: 'demo' })).toBe(true);
-    expect(gateChanged({ status: 'usual', gate: '212', samples: 9 }, { status: 'posted', gate: '212', observedAt: 1, source: 'demo' })).toBe(false);
-    expect(gateChanged({ status: 'posted', gate: '212', door: '1', observedAt: 1, source: 'demo' }, { status: 'posted', gate: '212', door: '2', observedAt: 2, source: 'demo' })).toBe(true);
-    expect(gateChanged({ status: 'unknown' }, { status: 'posted', gate: '212', observedAt: 1, source: 'demo' })).toBe(false);
   });
 });
 

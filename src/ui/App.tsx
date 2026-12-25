@@ -78,6 +78,8 @@ import { useLiveBus, type LiveRequestState } from './useLiveBus';
 import { LiveBusStatus } from './LiveBusStatus';
 import { MyBusFallback } from './MyBusFallback';
 import { useLiveGates } from './useLiveGates';
+import { followedGateKnown, useGateAlert, watchedGateBus } from './useGateAlert';
+import { FollowedGateLine, GateAlertBanner } from './GateAlertBanner';
 import { useLiveDepartures } from './useLiveDepartures';
 import { departureEvidence, departureKey, requestFor, type DepartureEvidence } from '../domain/liveDepartures';
 import { upcomingCandidates, upcomingRequests, selectUpcoming, type UpcomingSet } from '../domain/upcoming';
@@ -622,10 +624,15 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
   const stopName = (id: string) => displayStopName(ds.stops.find(s => s.id === id), t);
   const hasPabt = (id: string) => ds.stops.some(s => s.id === id && s.terminal === 'PABT');
   const hasGateDepartures = (leg: Leg | undefined) => !!leg && hasPabt(leg.fromStopId) && nextDepartures(ds, { stopId: leg.fromStopId, toStopId: leg.toStopId, routeIds: leg.routeIds }, now, 1).length > 0;
-  const gateDemand = useMemo(() => screen.name === 'home' ? favorites.some(f => hasGateDepartures(legFor(ds, f, reversedIds.has(f.id))))
+  const watchedBus = watchedGateBus(ds, LIVE_API, activeLock, now);
+  const screenGateDemand = useMemo(() => screen.name === 'home' ? favorites.some(f => hasGateDepartures(legFor(ds, f, reversedIds.has(f.id))))
     : screen.name === 'departure' || screen.name === 'boarding' ? hasPabt(screen.dep.pattern.stopIds[screen.dep.stopIndex]!)
       : screen.name === 'rescue' ? hasPabt(screen.fromStopId) : false, [screen, favorites, reversedIds, ds, now]);
-  const liveGatePostings = useLiveGates(ds, LIVE_API, gateDemand);
+  const liveGates = useLiveGates(ds, LIVE_API, !!watchedBus || screenGateDemand), liveGatePostings = liveGates.postings;
+  const watchedGate = watchedBus && departureGate(ds, watchedBus.dep, liveGatePostings);
+  const postedGate = watchedGate?.status === 'posted' ? watchedGate : undefined;
+  const gatesKnown = !!watchedBus && followedGateKnown(watchedBus.dep, now, liveGates, !!postedGate);
+  const gateAlert = useGateAlert(watchedBus, gatesKnown, watchedGate);
   const openEarlier: Ctx['openEarlier'] = (selection, button) => {
     justLeftFocus.current = { screen, index: Array.from(document.querySelectorAll('.just-left, .just-left-all')).indexOf(button) };
     setScreen({ name: 'earlier', selection });
@@ -687,6 +694,8 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
   return (
     <BilingualButtons enabled={settings.bilingualButtons} lang={settings.lang}><div className={`app${settings.bilingualButtons ? ' bilingual-buttons' : ''}${screen.name === 'live-map' ? ' app-live-map' : ''}`}>
       <SkinBackdrop skin={settings.skin} />
+      <GateAlertBanner alert={gateAlert.banner} dep={watchedBus?.dep} posted={postedGate} dismiss={gateAlert.dismiss}
+        t={t} tz={tz} lang={settings.lang} />
       <AppHeader rail={screen.name === 'penn'}>
         {screen.name !== 'home' && screen.name !== 'penn' && <button className="icon-btn" data-back onClick={back} aria-label={t.back}>‹</button>}
         {/* #113: the Dale wordmark stays visible on every screen, beside Back where there is one. */}
@@ -796,6 +805,9 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
         {departureScreen && (
           <DepartureDetail key={`${departureScreen.dep.tripInstanceId}/${departureScreen.dep.stopIndex}`} ctx={ctx} dep={departureScreen.dep} leg={departureScreen.leg} pastReports={pastReports}
             busSession={lockOnScreen ? activeLock?.session : undefined} lockedLive={lockOnScreen ? liveBus : undefined} anotherLock={!!activeLock && !lockOnScreen}
+            followedGate={lockOnScreen && watchedBus ? <FollowedGateLine t={t} posted={postedGate} known={gatesKnown} slow={gateAlert.slow}
+              last={gateAlert.lastGate} changedFrom={gateAlert.changedFrom}
+              fallback={watchedGate?.status === 'usual' || watchedGate?.status === 'published' ? gateLine(t, watchedGate) : undefined} /> : undefined}
             followControls={lockOnScreen && followProps && ['waiting', 'passed'].includes(followProps.session.phase) ? <>
               {followProps.session.phase === 'passed' && <FollowStops {...followProps} />}
               <button type="button" className="chase-follow" onClick={justFollow}><ButtonLabel translate={other => other.earlierBuses.justFollow}>{t.earlierBuses.justFollow}</ButtonLabel></button>
@@ -1784,7 +1796,7 @@ export function DepartureGateCard({ ds, dep, postings, t, lang }: {
   );
 }
 
-function DepartureDetail({ ctx, dep, leg, pastReports, busSession, lockedLive, anotherLock, lockNow, keepAwake, onKeepAwake, onLockEvent, onAdvanceDemo, onLock, onUnlock, onReturn, onRescue, onBoarding, onOpenBackup, onPenn, followControls }: {
+function DepartureDetail({ ctx, dep, leg, pastReports, busSession, lockedLive, anotherLock, lockNow, keepAwake, onKeepAwake, onLockEvent, onAdvanceDemo, onLock, onUnlock, onReturn, onRescue, onBoarding, onOpenBackup, onPenn, followControls, followedGate }: {
   ctx: Ctx; dep: Departure; leg: Leg; pastReports: PastReport[]; busSession?: BusSession; lockedLive?: { state: LiveRequestState; snapshot?: LiveBusSnapshot; judgedAt?: number }; anotherLock: boolean; lockNow: number;
   keepAwake: boolean; onKeepAwake: (value: boolean) => void; onLockEvent: (event: BusSessionEvent) => void;
   onAdvanceDemo: (minutes: number) => void; onLock: () => void; onUnlock: () => void;
@@ -1794,6 +1806,7 @@ function DepartureDetail({ ctx, dep, leg, pastReports, busSession, lockedLive, a
   onBoarding: () => void;
   onPenn: () => void;
   followControls?: ReactNode;
+  followedGate?: ReactNode;
 }) {
   const { ds, t, stopName } = ctx;
   const times = tripStopTimes(ds, dep);
@@ -1824,7 +1837,7 @@ function DepartureDetail({ ctx, dep, leg, pastReports, busSession, lockedLive, a
       {clockChange && <p className="warn small" role="note">{clockChange === 'back' ? t.clockBackTrip : t.clockAheadTrip}</p>}
       {busSession && <BusLockPanel ds={ds} session={busSession} alightIndex={alightIndex} now={lockNow} t={t} lang={ctx.lang}
         keepAwake={keepAwake} onKeepAwake={onKeepAwake} onEvent={onLockEvent} onAdvanceDemo={onAdvanceDemo} onUnlock={onUnlock}
-        gateText={(o) => { const g = departureGate(ds, o.dep, ctx.gates); return g && gateLine(t, g); }}
+        gateLine={followedGate} gateText={(o) => { const g = departureGate(ds, o.dep, ctx.gates); return g && gateLine(t, g); }}
         badge={(routeId) => <RouteBadge ds={ds} routeId={routeId} />} onOpenBackup={onOpenBackup} onAlternatives={onRescue} onPenn={onPenn} followControls={followControls} />}
       <button type="button" className="bus-check-more" aria-expanded={more} aria-controls="departure-more" onClick={() => setMore(!more)}>{more ? bc.less : bc.more}</button>
       {more && <div id="departure-more">
