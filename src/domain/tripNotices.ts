@@ -39,13 +39,15 @@ export function tripLines(ds: Dataset, routeIds: readonly string[], fromStopId: 
   return [...lines].sort((a, b) => Number(a) - Number(b));
 }
 
-/** Every "December 31, 2026" or "Dec 02, 2026" in the text, as YYYYMMDD. A date without a year takes the next year written after it. */
+const MONTH_DAYS = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? (\d{1,2}\b(?:\s*(?:[-–—,&]|and|to|thru|through)\s*\d{1,2}\b(?!\s*(?::|[ap]\.?m)))*)(?:,? (\d{4})\b)?/gi;
+
+/** Every "December 31, 2026", "Dec 02, 2026" or "December 18-20, 2026" in the text, as YYYYMMDD.
+ *  A date without a year takes the next year written after it. */
 function writtenDates(text: string, fallbackYear?: string): string[] {
-  const found = [...text.matchAll(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? (\d{1,2})\b(?:,? (\d{4})\b)?/gi)];
   let year = fallbackYear;
-  return found.reverse().flatMap(([, month, day, own]) => {
+  return [...text.matchAll(MONTH_DAYS)].reverse().flatMap(([, month, days, own]) => {
     year = own ?? year;
-    return year ? [`${year}${String(MONTHS.indexOf(month!.toLowerCase()) + 1).padStart(2, '0')}${day!.padStart(2, '0')}`] : [];
+    return year ? days!.match(/\d+/g)!.map(day => `${year}${String(MONTHS.indexOf(month!.toLowerCase()) + 1).padStart(2, '0')}${day.padStart(2, '0')}`) : [];
   });
 }
 
