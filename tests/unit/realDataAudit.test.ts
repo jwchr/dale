@@ -2,7 +2,7 @@
 import { expect, it } from 'vitest';
 import { CORRIDOR_LINES } from '../../src/domain/corridor';
 import type { Dataset } from '../../src/domain/types';
-import { countedDays, covers, dayTypeProblems, garageLeftBehind, hiddenBusProblems, historyProblems, holidayTableProblems, missingTables, sameService, stuckJobProblems } from '../real/audit';
+import { countedDays, covers, dayTypeProblems, garageLeftBehind, hiddenBusProblems, historyProblems, holidayTableProblems, limitProblems, missingTables, sameService, stuckJobProblems } from '../real/audit';
 import { HOLIDAY_TABLES, type HolidayTable } from '../real/holidayTables';
 import { nyDataset, nyTrip } from '../helpers/nyNow';
 
@@ -137,4 +137,28 @@ it('catches a job that stopped without an error', () => {
   expect(stuckJobProblems(health(0.01, 5, '2026-12-19'), now)).toEqual(['The newest finished Stats day is 2026-12-19.']);
   expect(stuckJobProblems(health(2, 20, '2026-12-24'), now)).toEqual(['Dale has not saved a bus answer in 120 minutes.']);
   expect(stuckJobProblems({}, now)).toEqual(['Dale has no saved bus answer.', 'Stats has not finished a day yet.']);
+});
+
+it('says when a limit is nearly used up or has already dropped something', () => {
+  const healthy = () => ({
+    collection: { bytes: 104, byteLimit: 400, databaseBytes: 262, databaseByteLimit: 2000, rawArchive: { missing: 110, stuck: 0 },
+      archive: { reservedBytes: 75, rawByteLimit: 498, classAReserved32Days: 1_812, rawClassALimit32Days: 2_850,
+        classBReserved32Days: 3_014, rawClassBLimit32Days: 8_850, sqlWriteBudgetRemaining: 934_597 } },
+    arrivalConfidence: { bytes: 134, byteLimit: 400, refusedRowLimit: 0 }, transitTrouble: { reason: 'ready' } });
+  expect(limitProblems(healthy())).toEqual([]);
+  const with_ = (change: (h: ReturnType<typeof healthy>) => void) => { const h = healthy(); change(h); return limitProblems(h); };
+  expect(with_((h) => { h.arrivalConfidence.bytes = 319; })).toEqual([]);
+  expect(with_((h) => { h.arrivalConfidence.bytes = 320; })).toEqual(['Arrival history: 80% of the limit is used.']);
+  expect(with_((h) => { h.collection.bytes = 400; })).toEqual(['Bus answers waiting to be archived: 100% of the limit is used.']);
+  expect(with_((h) => { h.collection.databaseBytes = 1700; })).toEqual(['The server database: 85% of the limit is used.']);
+  expect(with_((h) => { h.collection.archive.reservedBytes = 450; })).toEqual(['The private archive: 90% of the limit is used.']);
+  expect(with_((h) => { h.collection.archive.classAReserved32Days = 2_800; })).toEqual(['Archive writes over 32 days: 98% of the limit is used.']);
+  expect(with_((h) => { h.collection.archive.classBReserved32Days = 8_000; })).toEqual(['Archive reads over 32 days: 90% of the limit is used.']);
+  expect(with_((h) => { h.collection.archive.sqlWriteBudgetRemaining = 0; })).toEqual(['The server has no database writes left today.']);
+  expect(with_((h) => { h.collection.rawArchive.missing = 112; })).toEqual(['2 raw answers were lost for good since the backups went live.']);
+  expect(with_((h) => { h.collection.rawArchive.stuck = 3; })).toEqual(['3 raw answers are stuck and not archived.']);
+  expect(with_((h) => { h.arrivalConfidence.refusedRowLimit = 4; })).toEqual(['4 arrival history updates were refused for space.']);
+  expect(with_((h) => { h.transitTrouble.reason = 'storage-limit'; })).toEqual(['Stats ran out of workspace and cannot finish a day.']);
+  // An answer without these fields is a problem of its own, never a pass.
+  expect(limitProblems({})).toHaveLength(8);
 });

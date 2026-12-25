@@ -195,3 +195,43 @@ export function stuckJobProblems(health: JobHealth, now: number): string[] {
   if (newest && now - Date.parse(`${newest}T00:00:00Z`) > 6 * 24 * HOUR) problems.push(`The newest finished Stats day is ${newest}.`);
   return problems;
 }
+
+/** What /v1/collection says about space and dropped work. Only the fields read here. */
+export interface LimitHealth {
+  collection?: { bytes?: number; byteLimit?: number; databaseBytes?: number; databaseByteLimit?: number;
+    rawArchive?: { missing?: number; stuck?: number };
+    archive?: { reservedBytes?: number; rawByteLimit?: number; classAReserved32Days?: number; rawClassALimit32Days?: number;
+      classBReserved32Days?: number; rawClassBLimit32Days?: number; sqlWriteBudgetRemaining?: number } };
+  arrivalConfidence?: { bytes?: number; byteLimit?: number; refusedRowLimit?: number };
+  transitTrouble?: { reason?: string };
+}
+/** Raw answers lost before the backups went live on Dec 12, 2026. They cannot come back; any more is news. */
+export const LOST_BEFORE_BACKUPS = 110;
+const LIMIT_WARNING = 0.8;
+/** Space or a daily allowance that is nearly used up, and work already dropped because of one. Every line here is something
+ *  Jeff must hear about the same day, with the fix, instead of a note in a code comment. */
+export function limitProblems({ collection: c, arrivalConfidence: a, transitTrouble: t }: LimitHealth): string[] {
+  const problems: string[] = [], archive = c?.archive;
+  const room: [string, number | undefined, number | undefined][] = [
+    ['Bus answers waiting to be archived', c?.bytes, c?.byteLimit],
+    ['The server database', c?.databaseBytes, c?.databaseByteLimit],
+    ['The private archive', archive?.reservedBytes, archive?.rawByteLimit],
+    ['Archive writes over 32 days', archive?.classAReserved32Days, archive?.rawClassALimit32Days],
+    ['Archive reads over 32 days', archive?.classBReserved32Days, archive?.rawClassBLimit32Days],
+    ['Arrival history', a?.bytes, a?.byteLimit],
+  ];
+  for (const [name, used, limit] of room) {
+    // A renamed field must not turn this check off without a word.
+    if (used === undefined || !limit) problems.push(`${name}: the server did not say how much is used.`);
+    else if (used >= limit * LIMIT_WARNING) problems.push(`${name}: ${Math.floor(used / limit * 100)}% of the limit is used.`);
+  }
+  if (archive?.sqlWriteBudgetRemaining === undefined) problems.push('The server did not say how many database writes are left today.');
+  else if (archive.sqlWriteBudgetRemaining <= 0) problems.push('The server has no database writes left today.');
+  const lost = c?.rawArchive?.missing;
+  if (lost === undefined) problems.push('The server did not say how many raw answers were lost.');
+  else if (lost > LOST_BEFORE_BACKUPS) problems.push(`${lost - LOST_BEFORE_BACKUPS} raw answers were lost for good since the backups went live.`);
+  if (c?.rawArchive?.stuck) problems.push(`${c.rawArchive.stuck} raw answers are stuck and not archived.`);
+  if (a?.refusedRowLimit) problems.push(`${a.refusedRowLimit} arrival history updates were refused for space.`);
+  if (t?.reason === 'storage-limit') problems.push('Stats ran out of workspace and cannot finish a day.');
+  return problems;
+}
