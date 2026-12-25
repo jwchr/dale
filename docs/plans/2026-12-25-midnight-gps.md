@@ -50,7 +50,8 @@ A BUSDV2 row becomes a bus position for a trip only when all of these hold:
    The answer must also come between 10 minutes before the trip's first departure and 60 minutes after its last one. The
    wider 3-hour margin of `resolveOmittedDate` only tells one service day from the next.
 4. The bus number is valid, the coordinates are valid and not 0,0, and no other row in the same answer puts another bus on that
-   trip or this bus on another trip. Repeated identical rows count once.
+   trip or this bus on another trip. Identical repeated rows count once; when
+   two rows for one bus differ in place, trip or route, that bus is left out of that answer.
 5. **Age.** The time is when Dale first received these coordinates for this bus, never the poll time. A bus that has not
    moved therefore ages and goes stale after two minutes, as now. A new place counts only when the answer before it came
    at most 90 seconds earlier; after a longer gap, memory starts over. Any bus without an earlier place, whether new or back
@@ -85,7 +86,7 @@ The Worker variable `SECOND_FEED_GPS` turns it off without a code change.
 
 - On a replay of Dec 25, the buses still in BUSDV2 on the same trip keep a position across midnight, and none is put on
   a trip the row does not name.
-- With the main feed healthy, every answer is the same as today.
+- For every trip or bus the main feed reports on (rule 1), the answer is the same as today.
 - After the deploy, a real midnight drop is watched and the result written in `docs/HANDOFF.md`.
 
 ## Measured for the age rule
