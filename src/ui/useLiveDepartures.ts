@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { clockSample, liveNow, noteServerClock } from '../data/appClock';
 import { LIVE_ANSWERED_AT_HEADER } from '../domain/serverClock';
 import { departureKey, MAX_DEPARTURE_QUERIES, parseDepartureBatch, type DepartureBatch, type DepartureRequest } from '../domain/liveDepartures';
+import { onlyByCorrection } from '../domain/holidayCorrections';
 import type { Dataset } from '../domain/types';
 
 /** `carried`: an older answer kept for the rows it covers while the new request is on its way. */
@@ -12,7 +13,8 @@ export type LiveDepartures = Result & { requested: ReadonlySet<string> };
 export function useLiveDepartures(ds: Dataset, requests: DepartureRequest[], api: string | undefined, now: number): LiveDepartures | undefined {
   const enabled = !ds.meta.demo && !ds.meta.transcribed && ds.meta.realtime?.provider === 'njt-bus-g2';
   const clock = useRef(now); clock.current = now;
-  const queries = [...new Map(requests.map(q => [departureKey(q), q])).values()].slice(0, MAX_DEPARTURE_QUERIES);
+  const askable = requests.filter(q => !onlyByCorrection(ds, q.tripId, q.serviceDate));
+  const queries = [...new Map(askable.map(q => [departureKey(q), q])).values()].slice(0, MAX_DEPARTURE_QUERIES);
   const key = JSON.stringify(queries);
   const [result, setResult] = useState<(Result & { api: string; ds: Dataset })>();
   useEffect(() => {
@@ -54,7 +56,7 @@ export function useLiveDepartures(ds: Dataset, requests: DepartureRequest[], api
   }, [enabled, api, ds, key]);
   if (!enabled) return undefined;
   const requested = new Set(queries.map(departureKey));
-  if (!api) return { key, state: 'unavailable', requested };
+  if (!api || (requests.length && !queries.length)) return { key, state: 'unavailable', requested };
   if (queries.length && result?.api === api && result.ds === ds) {
     if (result.key === key) return { key, state: result.state, batch: result.batch, requested };
     if (result.batch) {
