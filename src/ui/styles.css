@@ -56,7 +56,7 @@ h1 { font-size: 1.5rem; margin: 8px 0 12px; }
 h2 { font-size: 1.1rem; margin: 16px 0 8px; }
 p { margin: 6px 0; }
 
-.app { max-width: 560px; margin: 0 auto; min-height: 100dvh; display: flex; flex-direction: column; padding: 0 16px env(safe-area-inset-bottom); }
+.app { --app-width: 560px; max-width: var(--app-width); margin: 0 auto; min-height: 100dvh; display: flex; flex-direction: column; padding: 0 16px env(safe-area-inset-bottom); }
 main { flex: 1; padding-bottom: 24px; }
 /* Flush with the top edge, so nothing scrolls into view above it. */
 .top { display: flex; justify-content: space-between; align-items: center; padding: calc(8px + env(safe-area-inset-top)) 16px 8px; margin: 0 -16px 8px; position: sticky; top: 0; z-index: 2;
@@ -196,6 +196,29 @@ main { flex: 1; padding-bottom: 24px; }
 .guide-steps li { margin: 6px 0; }
 .gate-big { font-size: 1.5rem; font-weight: 900; margin: 4px 0; }
 .gate-card[data-status='usual'] .gate-big, .gate-card[data-status='published'] .gate-big { font-weight: 700; }
+.gate-alert-banner {
+  position: fixed; z-index: 60; inset-block-start: calc(env(safe-area-inset-top) + 8px);
+  inset-inline: 0; margin-inline: auto; inline-size: calc(min(100%, var(--app-width)) - 32px);
+  /* 5.5rem keeps the bottom menu reachable, at 200% text too. */
+  max-block-size: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 16px - 5.5rem);
+  display: flex; gap: 8px;
+  overflow: auto; overflow-wrap: anywhere; padding: 10px 12px; background: var(--surface);
+  color: var(--text); border: 2px solid var(--brand); border-radius: var(--radius); box-shadow: var(--glass-shadow);
+}
+.gate-alert-banner [role='alert'] { flex: 1 0 0; min-inline-size: 0; }
+.gate-alert-message { font-weight: 700; }
+.gate-alert-banner button {
+  flex: none; align-self: start; position: sticky; inset-block-start: 0;
+  min-inline-size: 44px; min-block-size: 44px; border-color: currentColor;
+}
+.gate-last { font-weight: 700; }
+.gate-alert-banner .gate-disagree-card, .followed-gate .gate-disagree-card {
+  border: 0; background: var(--warn-bg); color: var(--warn-ink); font-size: .85rem; line-height: 1.3; font-weight: 600;
+}
+@media (max-width: 480px) {
+  .gate-alert-banner:has(.gate-disagree-card) { flex-direction: column; }
+  .gate-alert-banner:has(.gate-disagree-card) button { align-self: end; inset-block-start: auto; inset-block-end: 0; }
+}
 .lock-status { font-weight: 700; }
 .lock-status[data-status='vanished'], .lock-status[data-status='needs_confirmation'] { color: var(--alert); }
 

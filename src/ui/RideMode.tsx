@@ -46,7 +46,7 @@ interface Props {
 // Per-viewer conveniences only; the page works the same when storage is unavailable.
 const PREFS = 'arriba.ride.v1';
 type RidePrefs = { large: boolean; vibrate: boolean; awake: boolean; sound: boolean; notify: boolean };
-const readPrefs = (): RidePrefs => {
+export const readRidePrefs = (): RidePrefs => {
   try {
     const p = JSON.parse(window.localStorage.getItem(PREFS) ?? '{}') as Partial<RidePrefs>;
     return { large: p.large !== false, vibrate: p.vibrate === true, awake: p.awake === true, sound: p.sound === true, notify: p.notify === true };
@@ -65,7 +65,7 @@ export function RideMode({ routeDistance, ds, session, alightIndex, now, t, lang
   const dep = { ...session.departure, stopIndex: session.departure.stopIndex ?? 0 };
   const stopName = (id: string) => displayStopName(ds.stops.find((s) => s.id === id), t, id);
   const clock = (at: number) => formatTime12(at, ds.meta.timezone, lang);
-  const [prefs, setPrefs] = useState(readPrefs);
+  const [prefs, setPrefs] = useState(readRidePrefs);
   const setPref = (p: Partial<typeof prefs>) => setPrefs((old) => {
     const next = { ...old, ...p };
     try { setItemNoted(() => window.localStorage, PREFS, JSON.stringify(next)); } catch { /* the screen says it was not saved */ }

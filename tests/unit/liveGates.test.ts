@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { gateCandidates, matchGateRows, newGateDiagnostics, parseDvResponse, parseSchedDepTime } from '../../worker/gates';
-import { gateFor, parseLaneGate } from '../../src/domain/gate';
-import { currentGatePostings, parseLiveGates } from '../../src/data/liveGates';
+import { GATE_MAX_AGE_MS, gateFor, parseLaneGate } from '../../src/domain/gate';
+import { currentAnsweredRoutes, currentGatePostings, gateReceiptKnown, parseLiveGates } from '../../src/data/liveGates';
 import { strings } from '../../src/ui/i18n';
 import { tripTimeAt } from '../../src/domain/schedule';
 import type { Dataset } from '../../src/domain/types';
@@ -100,6 +100,39 @@ describe('exact trip and boarding-call match', () => {
 
 describe('phone monotonic gate freshness', () => {
   const packet = (ageMs: number) => ({ v: 1, schemaVersion: 1, feedVersion: dataset.meta.feedVersion, postings: [{ tripInstanceId: 't@20261126', boardingIndex: 0, gate: '311', source: 'njt-departurevision', ageMs }] });
+  it('distinguishes an available empty receipt from an unavailable service', () => {
+    const empty = parseLiveGates({ ...packet(0), postings: [] }, dataset, 0, 500);
+    const unavailable = parseLiveGates({ v: 1, available: false }, dataset, 0, 500);
+    expect(empty).toEqual({ available: true, postings: [], answered: [], arrivedAt: 500 });
+    expect(unavailable).toEqual({ available: false, postings: [], answered: [], arrivedAt: 500 });
+    expect(gateReceiptKnown(undefined, 500)).toBe(false);
+    expect(gateReceiptKnown(unavailable, 500)).toBe(false);
+    expect(gateReceiptKnown(empty, 499)).toBe(false);
+    expect(gateReceiptKnown(empty, 500)).toBe(true);
+    expect(gateReceiptKnown(empty, 500 + GATE_MAX_AGE_MS - 1)).toBe(true);
+    expect(gateReceiptKnown(empty, 500 + GATE_MAX_AGE_MS)).toBe(false);
+  });
+  it('lists only the routes NJ Transit has just answered for', () => {
+    const routes = [['165', 'ready'], ['166', 'empty'], ['167', 'stale'], ['168', 'unavailable'], ['320', 'quota-paused'], [355, 'ready']]
+      .map(([route, state]) => ({ route, state, lastSuccessAt: NOW }));
+    const answered = (routes: unknown[], generatedAt: unknown = NOW) => currentAnsweredRoutes(parseLiveGates({ ...packet(0), generatedAt, routes }, dataset, 0, 500), 500);
+    expect(answered(routes)).toEqual(['165', '166']);
+    expect(answered([null, 'x', { route: '165', state: 'empty' }, { route: '165', state: 'empty', lastSuccessAt: NOW + 1 }])).toEqual([]);
+    for (const generatedAt of [null, 'x']) expect(answered(routes, generatedAt)).toEqual([]);
+  });
+  it("stops counting a route's answer once its own check is three minutes old, not the reply", () => {
+    const route = (ageMs: number, requestMs = 0) => parseLiveGates({ ...packet(0), generatedAt: NOW, routes: [{ route: '165', state: 'empty', lastSuccessAt: NOW - ageMs }] }, dataset, requestMs, 500);
+    expect(currentAnsweredRoutes(route(GATE_MAX_AGE_MS - 1000), 1499)).toEqual(['165']);
+    expect(currentAnsweredRoutes(route(GATE_MAX_AGE_MS - 1000), 1500)).toEqual([]);
+    expect(gateReceiptKnown(route(GATE_MAX_AGE_MS - 1000), 1500)).toBe(true);
+    expect(currentAnsweredRoutes(route(GATE_MAX_AGE_MS - 1000, 1000), 500)).toEqual([]); // the request's own time counts
+    expect(currentAnsweredRoutes(route(0), 499)).toEqual([]);
+  });
+  it('keeps a receipt known even after its individually older posting expires', () => {
+    const receipt = parseLiveGates(packet(GATE_MAX_AGE_MS - 1), dataset, 0, 500);
+    expect(gateReceiptKnown(receipt, 501)).toBe(true);
+    expect(currentGatePostings(receipt, 501)).toEqual([]);
+  });
   it('indexes a trip once even when its ID contains @ and snapshots are polled again', () => {
     const ds = structuredClone(dataset);
     ds.trips[0]!.id = 'agency@trip';
