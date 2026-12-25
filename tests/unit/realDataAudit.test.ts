@@ -53,6 +53,15 @@ it('catches a line that runs when the table says none, is missing when it should
     .toEqual([expect.stringContaining('special service, Dale shows something else: 165.')]);
 });
 
+it('compares only with days the schedule reaches, before or after the holiday', () => {
+  const ends = (start: string, end: string) => schedule((ds) => { for (const c of Object.values(ds.calendars)) if (c.start <= c.end) { c.start = start; c.end = end; } });
+  // Ends on the holiday: the Sundays before it are the ones to compare with.
+  expect(holidayTableProblems(ends('20261201', XMAS), XMAS, sunday)).toEqual([]);
+  expect(holidayTableProblems(ends(XMAS, '20261228'), XMAS, sunday)).toEqual([]);
+  // No Sunday at all: it says so instead of calling the buses wrong.
+  expect(holidayTableProblems(ends('20261223', XMAS), XMAS, sunday)).toEqual(['20261225: the schedule has no ordinary sunday to compare with.']);
+});
+
 it('allows a tenth of a line\'s trips to differ and no more', () => {
   const day = Array.from({ length: 20 }, (_, i) => `0 ${i}`);
   expect(sameService(day, [...day.slice(2), '0 90', '0 91'])).toBe(true);

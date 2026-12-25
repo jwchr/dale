@@ -43,27 +43,30 @@ export function sameService(a: readonly string[], b: readonly string[], allowed 
   return Math.max(a.length, b.length) - shared <= Math.max(a.length, b.length) * allowed;
 }
 
-/** The first ordinary (not holiday-listed) dates of each day type from `from` on: what a normal day looks like. */
-function ordinaryDays(from: string): Record<ServiceDayType, string[]> {
+/** The nearest ordinary (not holiday-listed) dates of each day type that the schedule reaches, later ones first: what a normal day looks like. */
+function ordinaryDays(ds: Dataset, holiday: string): Record<ServiceDayType, string[]> {
   const days: Record<ServiceDayType, string[]> = { weekday: [], saturday: [], sunday: [] };
-  for (const date of daysFrom(from, 28)) if (!isNjtHoliday(date) && days[weekdayType(date)].length < 2) days[weekdayType(date)].push(date);
+  const near = [...daysFrom(addDays(holiday, 1), 28), ...daysFrom(addDays(holiday, -28), 28).reverse()];
+  for (const date of near) if (covers(ds, date) && !isNjtHoliday(date) && days[weekdayType(date)].length < 2) days[weekdayType(date)].push(date);
   return days;
 }
 
 /** Lines whose service on a holiday is not the kind NJ Transit's table names. */
 export function holidayTableProblems(ds: Dataset, date: string, table: HolidayTable): string[] {
   const service = serviceByLine(ds, date);
-  const normal = Object.fromEntries(Object.entries(ordinaryDays(addDays(date, 1))).map(([type, dates]) => [type, dates.map((d) => serviceByLine(ds, d))])) as Record<ServiceDayType, Map<string, string[]>[]>;
+  const normal = Object.fromEntries(Object.entries(ordinaryDays(ds, date)).map(([type, dates]) => [type, dates.map((d) => serviceByLine(ds, d))])) as Record<ServiceDayType, Map<string, string[]>[]>;
   const listed = new Map(Object.entries(table.lines).flatMap(([kind, lines]) => lines!.split(' ').map((line) => [line, kind as ServiceKind] as const)));
-  const problems: string[] = [], wrong = new Map<ServiceKind, string[]>();
+  const problems: string[] = [], wrong = new Map<ServiceKind, string[]>(), noNormal = new Set<ServiceDayType>();
   const missing = CORRIDOR_LINES.filter((line) => !listed.has(line));
   if (missing.length) problems.push(`${date}: NJ Transit's table is not typed in for ${list(missing)}.`);
   for (const [line, kind] of listed) {
+    if (kind !== 'none' && kind !== 'special' && !normal[kind].length) { noNormal.add(kind); continue; }
     const trips = service.get(line), like = (type: ServiceDayType, allowed?: number) => trips !== undefined && normal[type].some((day) => sameService(day.get(line) ?? [], trips, allowed));
     // "Special" is its own timetable: it only has to run, and not be exactly an ordinary weekday left in by mistake.
     const right = kind === 'none' ? trips === undefined : kind === 'special' ? trips !== undefined && !like('weekday', 0) : like(kind);
     if (!right) wrong.set(kind, [...(wrong.get(kind) ?? []), line]);
   }
+  for (const kind of noNormal) problems.push(`${date}: the schedule has no ordinary ${kind} to compare with.`);
   for (const [kind, lines] of wrong) problems.push(`${date}: NJ Transit's table says ${kind} service, Dale shows something else: ${list(lines)}.`);
   return problems;
 }
