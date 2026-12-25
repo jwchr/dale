@@ -18,7 +18,7 @@ const buzzes = (page: Page) => page.evaluate(() => Number(document.documentEleme
 test.use({ serviceWorkers: 'block', viewport: { width: 390, height: 844 } });
 
 async function setup(page: Page, lang: Lang = 'en', initial: GateReply = [], theme = 'light') {
-  let reply = initial, calls = 0, routeState = 'ready';
+  let reply = initial, calls = 0, routeState = 'ready', checkedAgoMs = 0;
   const schedule = structuredClone(dataset);
   const trip = schedule.trips[0]!;
   schedule.trips.push({ ...trip, id: 'other', times: trip.times.map(time => time + 3600) });
@@ -41,7 +41,7 @@ async function setup(page: Page, lang: Lang = 'en', initial: GateReply = [], the
         calls++;
         if (reply === 'failure') return route.abort('failed');
         return route.fulfill({ headers, json: reply === 'unavailable' ? { v: 1, available: false }
-          : { v: 1, schemaVersion: 1, feedVersion: schedule.meta.feedVersion, routes: [{ route: '165', state: routeState }], postings: reply } });
+          : { v: 1, schemaVersion: 1, feedVersion: schedule.meta.feedVersion, generatedAt: NOW, routes: [{ route: '165', state: routeState, lastSuccessAt: NOW - checkedAgoMs }], postings: reply } });
       default: return route.abort('failed');
     }
   });
@@ -56,6 +56,7 @@ async function setup(page: Page, lang: Lang = 'en', initial: GateReply = [], the
     calls: () => calls,
     reply: (next: GateReply) => { reply = next; },
     route: (state: 'ready' | 'unavailable' | 'quota-paused' | 'stale') => { routeState = state; },
+    checkedAgo: (ms: number) => { checkedAgoMs = ms; },
     async poll(next: GateReply) {
       reply = next;
       const before = calls;
@@ -285,6 +286,13 @@ test("a failed check of the bus's own route never reads as no gate, and the gate
     await state.poll([]);
     await expect(followedGate(page)).toHaveText(words.none);
   }
+  // A check that was already 175 seconds old stops counting five seconds later, without waiting for the next poll.
+  state.checkedAgo(175_000);
+  await state.poll([]);
+  await expect(followedGate(page)).toHaveText(words.none);
+  await page.clock.fastForward(6_000);
+  await expect(followedGate(page)).toHaveText(words.unavailable);
+  state.checkedAgo(0);
   // A gate posted moments ago is still shown when the next check of its route fails.
   await state.poll([gate212]);
   await expect(banner(page).getByRole('alert')).toHaveText(localized.en.posted);

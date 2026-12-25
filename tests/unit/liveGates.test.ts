@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { gateCandidates, matchGateRows, newGateDiagnostics, parseDvResponse, parseSchedDepTime } from '../../worker/gates';
 import { GATE_MAX_AGE_MS, gateFor, parseLaneGate } from '../../src/domain/gate';
-import { currentGatePostings, gateReceiptKnown, parseLiveGates } from '../../src/data/liveGates';
+import { currentAnsweredRoutes, currentGatePostings, gateReceiptKnown, parseLiveGates } from '../../src/data/liveGates';
 import { strings } from '../../src/ui/i18n';
 import { tripTimeAt } from '../../src/domain/schedule';
 import type { Dataset } from '../../src/domain/types';
@@ -114,9 +114,19 @@ describe('phone monotonic gate freshness', () => {
   });
   it('lists only the routes NJ Transit has just answered for', () => {
     const routes = [['165', 'ready'], ['166', 'empty'], ['167', 'stale'], ['168', 'unavailable'], ['320', 'quota-paused'], [355, 'ready']]
-      .map(([route, state]) => ({ route, state }));
-    expect(parseLiveGates({ ...packet(0), routes }, dataset, 0, 500).answered).toEqual(['165', '166']);
-    expect(parseLiveGates({ ...packet(0), routes: [null, 'x'] }, dataset, 0, 500).answered).toEqual([]);
+      .map(([route, state]) => ({ route, state, lastSuccessAt: NOW }));
+    const answered = (routes: unknown[], generatedAt: unknown = NOW) => currentAnsweredRoutes(parseLiveGates({ ...packet(0), generatedAt, routes }, dataset, 0, 500), 500);
+    expect(answered(routes)).toEqual(['165', '166']);
+    expect(answered([null, 'x', { route: '165', state: 'empty' }, { route: '165', state: 'empty', lastSuccessAt: NOW + 1 }])).toEqual([]);
+    for (const generatedAt of [null, 'x']) expect(answered(routes, generatedAt)).toEqual([]);
+  });
+  it("stops counting a route's answer once its own check is three minutes old, not the reply", () => {
+    const route = (ageMs: number, requestMs = 0) => parseLiveGates({ ...packet(0), generatedAt: NOW, routes: [{ route: '165', state: 'empty', lastSuccessAt: NOW - ageMs }] }, dataset, requestMs, 500);
+    expect(currentAnsweredRoutes(route(GATE_MAX_AGE_MS - 1000), 1499)).toEqual(['165']);
+    expect(currentAnsweredRoutes(route(GATE_MAX_AGE_MS - 1000), 1500)).toEqual([]);
+    expect(gateReceiptKnown(route(GATE_MAX_AGE_MS - 1000), 1500)).toBe(true);
+    expect(currentAnsweredRoutes(route(GATE_MAX_AGE_MS - 1000, 1000), 500)).toEqual([]); // the request's own time counts
+    expect(currentAnsweredRoutes(route(0), 499)).toEqual([]);
   });
   it('keeps a receipt known even after its individually older posting expires', () => {
     const receipt = parseLiveGates(packet(GATE_MAX_AGE_MS - 1), dataset, 0, 500);

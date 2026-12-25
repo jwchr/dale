@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { Dataset } from '../domain/types';
 import { GATE_MAX_AGE_MS } from '../domain/gate';
-import { currentGatePostings, gateReceiptKnown, loadLiveGates, type LiveGateReceipt } from '../data/liveGates';
+import { currentAnsweredRoutes, currentGatePostings, gateReceiptKnown, loadLiveGates, type LiveGateReceipt } from '../data/liveGates';
 
 /** One corridor snapshot for visible PABT departures or a followed PABT bus. */
 export function useLiveGates(ds: Dataset, api: string | undefined, demand: boolean) {
@@ -38,12 +38,12 @@ export function useLiveGates(ds: Dataset, api: string | undefined, demand: boole
     const receipt = snapshot?.receipt;
     if (!receipt?.available) return;
     const remainingAge = GATE_MAX_AGE_MS - (performance.now() - receipt.arrivedAt);
-    const remaining = [remainingAge, ...receipt.postings.map(p => remainingAge - p.ageMs)].filter(ms => ms > 0);
+    const remaining = [remainingAge, ...[...receipt.postings, ...receipt.answered].map(p => remainingAge - p.ageMs)].filter(ms => ms > 0);
     if (!remaining.length) return;
     const timeout = setTimeout(() => tick(n => n + 1), Math.ceil(Math.min(...remaining)));
     return () => clearTimeout(timeout);
   }, [snapshot, expiry]);
   const receipt = enabled && snapshot?.ds === ds && document.visibilityState !== 'hidden' ? snapshot.receipt : undefined;
   const now = performance.now();
-  return { postings: currentGatePostings(receipt, now), known: gateReceiptKnown(receipt, now), answered: receipt?.answered ?? [] };
+  return { postings: currentGatePostings(receipt, now), known: gateReceiptKnown(receipt, now), answered: currentAnsweredRoutes(receipt, now) };
 }

@@ -4,8 +4,8 @@ import { validServiceDate } from '../domain/liveBus';
 import { isServiceActive } from '../domain/schedule';
 import type { Dataset } from '../domain/types';
 
-/** `answered`: the routes NJ Transit has just answered for. Any other route's empty list proves nothing. */
-export interface LiveGateReceipt { available: boolean; postings: GatePosting[]; answered: string[]; arrivedAt: number }
+/** `answered`: the routes NJ Transit answered for, and how old each answer is. Any other route's empty list proves nothing. */
+export interface LiveGateReceipt { available: boolean; postings: GatePosting[]; answered: { route: string; ageMs: number }[]; arrivedAt: number }
 /** Narrow, bounded public contract. Reject the entire snapshot if any posting is malformed. */
 export function parseLiveGates(value: unknown, ds: Dataset, requestMs: number, arrivedAt: number): LiveGateReceipt {
   if (!value || typeof value !== 'object' || !Number.isFinite(requestMs) || requestMs < 0 || !Number.isFinite(arrivedAt)) throw new Error('Invalid gate snapshot');
@@ -34,7 +34,8 @@ export function parseLiveGates(value: unknown, ds: Dataset, requestMs: number, a
   });
   const answered = (Array.isArray(v.routes) ? v.routes : []).flatMap((raw: unknown) => {
     const r = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
-    return typeof r.route === 'string' && (r.state === 'ready' || r.state === 'empty') ? [r.route] : [];
+    const ageMs = Number(v.generatedAt) - Number(r.lastSuccessAt ?? NaN) + requestMs;
+    return typeof r.route === 'string' && (r.state === 'ready' || r.state === 'empty') && ageMs >= 0 ? [{ route: r.route, ageMs }] : [];
   });
   return { available: true, postings, answered, arrivedAt };
 }
@@ -46,6 +47,11 @@ export function gateReceiptKnown(receipt: LiveGateReceipt | undefined, monoNow: 
 export function currentGatePostings(receipt: LiveGateReceipt | undefined, monoNow: number): GatePosting[] {
   if (!receipt || !Number.isFinite(monoNow) || monoNow < receipt.arrivedAt) return [];
   return receipt.postings.map(p => ({ ...p, ageMs: p.ageMs + monoNow - receipt.arrivedAt, ageMeasuredAt: monoNow })).filter(p => p.ageMs < GATE_MAX_AGE_MS);
+}
+/** Routes whose own check is still current; its age keeps running after the receipt arrives (CodeRabbit, #557). */
+export function currentAnsweredRoutes(receipt: LiveGateReceipt | undefined, monoNow: number): string[] {
+  if (!receipt || !(monoNow >= receipt.arrivedAt)) return [];
+  return receipt.answered.filter(r => r.ageMs + monoNow - receipt.arrivedAt < GATE_MAX_AGE_MS).map(r => r.route);
 }
 export async function loadLiveGates(api: string, ds: Dataset, signal: AbortSignal): Promise<LiveGateReceipt> {
   const start = performance.now();
