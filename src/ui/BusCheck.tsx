@@ -104,7 +104,8 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
   // A bus that passed the stop, was cancelled or skips it is not coming, so it never shows as alive.
   const over = !!lockedPassed || evidence?.kind === 'cancelled' || evidence?.kind === 'passed' || evidence?.kind === 'boarding-skipped' || evidence?.kind === 'destination-skipped';
   const alive = gpsAt !== undefined && !over;
-  const estimate = alive ? roadEstimate(list, now) : undefined;
+  // Older samples alone are not enough: once the newest GPS has no road distance to the stop (past it, or off the route), there is no arrival to estimate.
+  const estimate = alive && sampleAt !== undefined ? roadEstimate(list, now) : undefined;
   const clock = (at: number) => formatTime12(at, ds.meta.timezone, lang);
   const boarding = evidence?.boarding;
 

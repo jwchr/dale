@@ -1,7 +1,6 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
 import { addToCell, summarize, type ArrivalEvent, type ConfidenceCell, type ConfidenceKey } from '../../src/domain/arrivalConfidence';
-import * as busCheck from '../../src/domain/busCheck';
 import { addRoadSample, lastKnownSpeeds, sampleKeyFor, lateBands, minutesLate, nearestStop, roadEstimate, roadSpeeds, usualBand, type RoadSample } from '../../src/domain/busCheck';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -278,32 +277,6 @@ it('shows the map straight away, with no Show the map button', () => {
     expect(html).toContain('class="bus-check-map"');
     expect(html).not.toContain(t.progress.showMap);
     expect(html).not.toContain('aria-expanded');
-  }
-});
-
-it("hides Dale's available estimate for a bus with fresh GPS that NJ Transit says has passed", () => {
-  const dep = departuresOn(liveDataset, { stopId: '2', date: '20261104' }).find(d => d.tripId === 'T1')!;
-  const observedAt = NOW - 12_000;
-  const feed = { state: 'ok' as const, timestamp: observedAt };
-  // Server rendering has no collected fixes. Supply an available estimate to exercise the page's visibility rule.
-  const estimate = vi.spyOn(busCheck, 'roadEstimate').mockReturnValue({ at: NOW + 600_000, minutes: 5 });
-  try {
-    const render = (predictionAt: number) => renderToStaticMarkup(createElement(BusCheck, {
-      ds: liveDataset, dep, toStopId: '3', lang: 'en', t: strings.en, now: NOW, api: 'https://dale-live.test.workers.dev',
-      routeBadge: null, place: 'Destination', stopName: 'Boarding Stop', locked: true, lockedVehicleId: 'fixture-bus',
-      lockedLive: { state: 'available', snapshot: {
-        v: 1, source: LIVE_SOURCE, feedVersion: liveDataset.meta.feedVersion, receivedAt: NOW, tripInstanceId: dep.tripInstanceId,
-        vehicles: feed, updates: feed, updatedAt: observedAt, skippedStops: [],
-        observations: [{ tripInstanceId: dep.tripInstanceId, vehicleId: 'fixture-bus', observedAt, lat: 40.9, lon: -74 }],
-        predictions: [{ stopIndex: dep.stopIndex, observedAt, at: predictionAt, kind: 'departure' }],
-      } },
-    }));
-    expect(render(NOW + 180_000)).toContain('Dale&#x27;s estimate: about 10\u00a0min (7:30\u00a0AM), from its speed over the last 5\u00a0min');
-    const passed = render(NOW - 60_000);
-    expect(passed).toContain(busCheckStrings.en.passed);
-    expect(passed).not.toContain('Dale&#x27;s estimate');
-  } finally {
-    estimate.mockRestore();
   }
 });
 

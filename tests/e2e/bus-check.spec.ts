@@ -123,6 +123,30 @@ for (const lang of ['en', 'es'] as const) test(`bus check shows Dale's labeled e
   await check.screenshot({ path: `test-results/bus-check-estimate-quiet-large-${lang}.png` });
 });
 
+test("CodeRabbit #558: Dale's estimate goes away once GPS puts the bus past the stop, and the speeds stay", async ({ page }) => {
+  const state = await setup(page, 'en'), check = page.locator('.bus-check');
+  const estimate = check.getByText(/^Dale's estimate:/), tiles = check.locator('.bus-check-speed > div');
+  await expect(check.locator('.bus-check-miles')).toBeVisible();
+  for (const fraction of [0.48, 0.56, 0.64, 0.72, 0.8]) await advanceGps(page, state, fraction);
+  await expect(estimate).toBeVisible();
+  await advanceGps(page, state, 1.1);
+  await expect(estimate).toHaveCount(0);
+  await expect(check.locator('.bus-check-hero')).toHaveAttribute('data-alive', 'true');
+  await expect(tiles.last()).toContainText(/^\d+ mph/);
+});
+
+test("Dale's estimate goes away once NJ Transit says the bus passed the stop, even with fresh GPS short of it", async ({ page }) => {
+  const state = await setup(page, 'en'), check = page.locator('.bus-check');
+  const estimate = check.getByText(/^Dale's estimate:/);
+  await expect(check.locator('.bus-check-miles')).toBeVisible();
+  for (const fraction of [0.48, 0.56, 0.64, 0.72, 0.8]) await advanceGps(page, state, fraction);
+  await expect(estimate).toBeVisible();
+  state.departIn = -60_000;
+  await advanceGps(page, state, 0.84);
+  await expect(check.locator('.bus-check-hero')).toHaveAttribute('data-alive', 'false');
+  await expect(estimate).toHaveCount(0);
+});
+
 test("Dale's estimate and top speed reset when the reporting vehicle changes", async ({ page }) => {
   const state = await setup(page, 'en'), check = page.locator('.bus-check');
   const estimate = check.getByText(/^Dale's estimate:/), tiles = check.locator('.bus-check-speed > div');
