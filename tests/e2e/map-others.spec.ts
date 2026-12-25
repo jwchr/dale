@@ -32,6 +32,16 @@ test('other reporting buses are counted under the map; an old report is left out
   await expect(dialog.locator('[data-others]')).toHaveAttribute('data-others', '2');
 });
 
+test('buses placed by the second NJ Transit feed are credited to it, with what their time means', async ({ page }) => {
+  let first = 'main';
+  const dialog = await ride(page, now => ({ v: 1, source: 'NJ Transit GTFS-RT G2', receivedAt: now, buses: [
+    { ...bus('other-1@20261104', '165', now - 5_000), via: 'busdv2' }, { ...bus('other-2@20261104', '163', now - 20_000), ...(first === 'second' && { via: 'busdv2' }) }] }));
+  await expect(dialog.locator('.map-others')).toHaveText(/^2 other buses live · NJ Transit GTFS-RT G2 · 1 from NJ Transit bus locations \(BUSDV2\), timed when Dale received it · newest\s\d/);
+  first = 'second';
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(dialog.locator('.map-others')).toHaveText(/^2 other buses live · NJ Transit bus locations \(BUSDV2\), timed when Dale received them · newest\s\d/);
+});
+
 test('no bus list answer means no count and no dots', async ({ page }) => {
   const dialog = await ride(page, () => undefined);
   await expect(dialog.locator('.map-views')).toBeVisible();

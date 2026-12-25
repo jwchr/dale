@@ -21,6 +21,6 @@ export function StreetMap({ loadingText, fleet, ...props }: RouteMapProps & { lo
       : <MapBoundary fallback={<p className="warn small" role="note">{props.failedText}</p>}>
         <Suspense fallback={<p className="small">{loadingText}</p>}><RouteMap {...props} others={other?.buses} presentation={view} /></Suspense>
       </MapBoundary>}
-    {other && view !== 'line' && <p className="small map-others">{text.others(other.buses.length, other.source, clock.format(other.newestAt))}</p>}
+    {other && view !== 'line' && <p className="small map-others">{text.others(other.buses.length, text.othersSource(other.source, other.buses.filter(b => b.via).length, other.buses.length), clock.format(other.newestAt))}</p>}
   </div>;
 }

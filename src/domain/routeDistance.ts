@@ -97,7 +97,7 @@ export function parseRouteGeometry(raw: unknown, ds: Dataset): RouteGeometry {
     shapes: raw.shapes as RouteGeometry['shapes'], trips: out };
 }
 
-export interface ReportedRouteDistance { meters: number; observedAt: number; stale: boolean }
+export interface ReportedRouteDistance { meters: number; observedAt: number; stale: boolean; via?: VehicleObservation['via'] }
 const OFF_ROUTE_M = 100, TIE_MARGIN_M = 20, SEPARATE_PROGRESS_M = 100;
 /** Project onto actual source road segments. Returned progress is observed, never timetable motion. */
 function roadProgress(points: [number, number, number][], fix: VehicleObservation, anchor?: number): number | undefined {
@@ -146,5 +146,5 @@ export function reportedRouteDistance(ds: Dataset, geometry: RouteGeometry | und
   const at = roadProgress(shape.points, fix, anchor), target = trip.stopMeters[targetIndex];
   if (at === undefined || target === undefined || at > target + 50) return;
   return { meters: Math.max(0, target - at), observedAt: fix.observedAt,
-    stale: Math.max(now, receivedAt) - fix.observedAt > LIVE_MAX_AGE_MS };
+    stale: Math.max(now, receivedAt) - fix.observedAt > LIVE_MAX_AGE_MS, ...(fix.via && { via: fix.via }) };
 }

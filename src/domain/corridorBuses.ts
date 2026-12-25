@@ -21,6 +21,8 @@ export interface CorridorBus {
   lon: number;
   /** When the bus reported this position (epoch ms), so the app can show its age. */
   observedAt: number;
+  /** Set when the place is from NJ Transit's second bus feed, whose time is when Dale received it. */
+  via?: 'busdv2';
 }
 
 export interface CorridorBusesPacket { v: 1; source: string; receivedAt: number; buses: CorridorBus[] }
@@ -63,7 +65,7 @@ export function summarizeCorridorBuses(observations: readonly VehicleObservation
     if (unsure.has(o.vehicleId) || claims.get(o.tripInstanceId) !== 1) continue;
     const at = o.tripInstanceId.lastIndexOf('@'), known = at > 0 ? describe(o.tripInstanceId.slice(0, at)) : undefined;
     if (!known) continue;
-    buses.push({ trip: o.tripInstanceId, route: known.route, headsign: known.headsign, lat: round5(o.lat), lon: round5(o.lon), observedAt: o.observedAt });
+    buses.push({ trip: o.tripInstanceId, route: known.route, headsign: known.headsign, lat: round5(o.lat), lon: round5(o.lon), observedAt: o.observedAt, ...(o.via && { via: o.via }) });
   }
   buses.sort((a, b) => a.route.localeCompare(b.route) || a.trip.localeCompare(b.trip));
   return buses.slice(0, CORRIDOR_BUSES_MAX);
@@ -82,8 +84,9 @@ export function readCorridorBuses(value: unknown): CorridorBusesPacket | undefin
     if (!raw || typeof raw !== 'object') return undefined;
     const b = raw as Record<string, unknown>;
     if (!text(b.trip, 120) || !text(b.route, 12) || typeof b.headsign !== 'string' || b.headsign.length > 160
-      || !inRange(b.lat, -90, 90) || !inRange(b.lon, -180, 180) || !inRange(b.observedAt, 1, 8.64e15)) return undefined;
-    buses.push({ trip: b.trip, route: b.route, headsign: b.headsign, lat: b.lat, lon: b.lon, observedAt: b.observedAt });
+      || !inRange(b.lat, -90, 90) || !inRange(b.lon, -180, 180) || !inRange(b.observedAt, 1, 8.64e15)
+      || (b.via !== undefined && b.via !== 'busdv2')) return undefined;
+    buses.push({ trip: b.trip, route: b.route, headsign: b.headsign, lat: b.lat, lon: b.lon, observedAt: b.observedAt, ...(b.via === 'busdv2' && { via: 'busdv2' as const }) });
   }
   return { v: 1, source: p.source, receivedAt: p.receivedAt, buses };
 }

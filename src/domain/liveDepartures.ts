@@ -101,7 +101,9 @@ export function departureBatchFromLock(ds: Dataset, query: DepartureRequest, sna
 }
 export type DepartureEvidenceKind = 'live' | 'checking' | 'unavailable' | 'stale' | 'ambiguous' | 'date-unknown' | 'no-prediction' | 'passed' | 'cancelled' | 'boarding-skipped' | 'destination-skipped' | 'limited';
 /** `reportedAt`: when NJ Transit posted a cancellation or skipped stop, so the row can show its age. */
-export interface DepartureEvidence { kind: DepartureEvidenceKind; boarding?: LivePrediction; arrival?: LivePrediction; gpsObservedAt?: number; reportedAt?: number }
+export interface DepartureEvidence { kind: DepartureEvidenceKind; boarding?: LivePrediction; arrival?: LivePrediction; gpsObservedAt?: number; reportedAt?: number;
+  /** Set when the place comes from NJ Transit's second feed, which gives no time: gpsObservedAt is then when Dale first received that place. */
+  gpsVia?: 'busdv2' }
 /** Freshness is evaluated at render time too, so a suspended/failed poll cannot prolong Live. */
 /** `carried`: the batch is an older answer kept while a new request (with rows it never covered) is on its way. */
 export function departureEvidence(batch: DepartureBatch | undefined, item: DepartureReport | undefined, now: number, carried = false): DepartureEvidence {
@@ -115,16 +117,17 @@ export function departureEvidence(batch: DepartureBatch | undefined, item: Depar
   if (!fresh(batch.receivedAt)) return { kind: 'stale' };
   if (!item) return { kind: carried ? 'checking' : 'limited' };
   const gpsObservedAt = batch.vehicles.state === 'ok' && fresh(batch.vehicles.timestamp) && fresh(item.gpsObservedAt) ? item.gpsObservedAt : undefined;
-  if (item.problem === 'ambiguous') return { kind: 'ambiguous', gpsObservedAt };
-  if (batch.updates.state !== 'ok') return { kind: batch.updates.state === 'stale' ? 'stale' : 'unavailable', gpsObservedAt };
-  if (!fresh(batch.updates.timestamp)) return { kind: 'stale', gpsObservedAt };
-  if (fresh(item.cancelledAt)) return { kind: 'cancelled', gpsObservedAt, reportedAt: item.cancelledAt };
-  if (fresh(item.updatedAt) && item.destinationSkipped) return { kind: 'destination-skipped', gpsObservedAt, reportedAt: item.updatedAt };
-  if (fresh(item.updatedAt) && item.boardingSkipped) return { kind: 'boarding-skipped', gpsObservedAt, reportedAt: item.updatedAt };
+  const gps = { gpsObservedAt, ...(gpsObservedAt !== undefined && item.gps?.via === 'busdv2' && { gpsVia: 'busdv2' as const }) };
+  if (item.problem === 'ambiguous') return { kind: 'ambiguous', ...gps };
+  if (batch.updates.state !== 'ok') return { kind: batch.updates.state === 'stale' ? 'stale' : 'unavailable', ...gps };
+  if (!fresh(batch.updates.timestamp)) return { kind: 'stale', ...gps };
+  if (fresh(item.cancelledAt)) return { kind: 'cancelled', ...gps, reportedAt: item.cancelledAt };
+  if (fresh(item.updatedAt) && item.destinationSkipped) return { kind: 'destination-skipped', ...gps, reportedAt: item.updatedAt };
+  if (fresh(item.updatedAt) && item.boardingSkipped) return { kind: 'boarding-skipped', ...gps, reportedAt: item.updatedAt };
   const prediction = (p: LivePrediction | undefined) => p && fresh(p.observedAt) && p.at >= checkedAt ? p : undefined;
   const boarding = prediction(item.departure) ?? prediction(item.boardingArrival), arrival = prediction(item.arrival);
   // A fresh report wins over a stale one (Gemini Flash, #280): a stale departure must not hide a fresh arrival report.
   const report = (p: LivePrediction | undefined) => p && fresh(p.observedAt) ? p : undefined;
   const boardingReport = report(item.departure) ?? report(item.boardingArrival);
-  return { kind: boarding ? 'live' : item.problem === 'date-unknown' ? 'date-unknown' : boardingReport && boardingReport.at < checkedAt ? 'passed' : 'no-prediction', boarding, arrival, gpsObservedAt };
+  return { kind: boarding ? 'live' : item.problem === 'date-unknown' ? 'date-unknown' : boardingReport && boardingReport.at < checkedAt ? 'passed' : 'no-prediction', boarding, arrival, ...gps };
 }

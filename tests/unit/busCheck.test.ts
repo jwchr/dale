@@ -182,6 +182,10 @@ it('announces the prediction and GPS state once while the visible GPS age keeps 
     expect(first).toContain(busCheckStrings[lang].gpsLive(12));
     expect(later).toContain(busCheckStrings[lang].gpsLive(43));
     expect(readStatus(render(NOW + 31_000, { ...snapshot, observations: [] }))).toContain(busCheckStrings[lang].heartQuiet);
+    // NJ Transit's second feed gives no time, so its age says it counts from receipt (Codex, #546).
+    const second = render(NOW, { ...snapshot, observations: snapshot.observations.map(o => ({ ...o, via: 'busdv2' as const })) });
+    expect(second).toContain(busCheckStrings[lang].gpsReceived(12));
+    expect(second).not.toContain(busCheckStrings[lang].gpsLive(12));
   }
 });
 

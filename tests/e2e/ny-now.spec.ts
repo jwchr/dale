@@ -93,7 +93,7 @@ async function setup(page: Page, language: 'en' | 'es' = 'en', {
           arrival: prediction(nyAt(69), q.toStopIndex, 'arrival'), gpsObservedAt: observed,
           gps: { tripInstanceId: q.tripId + '@' + q.serviceDate, vehicleId: 'fixture-bus', observedAt: observed, ...NY_ORIGIN } };
         if (q.tripId === 'scheduled-0') return { updatedAt: observed, gpsObservedAt: observed,
-          gps: { tripInstanceId: q.tripId + '@' + q.serviceDate, vehicleId: 'fixture-bus-2', observedAt: observed, ...NY_ORIGIN } };
+          gps: { tripInstanceId: q.tripId + '@' + q.serviceDate, vehicleId: 'fixture-bus-2', observedAt: observed, ...NY_ORIGIN, via: 'busdv2' } };
         return {};
       });
       return route.fulfill({ json, headers: cors });
@@ -184,6 +184,8 @@ for (const lang of ['en', 'es'] as const) {
     await expect(card(page, 'scheduled-0').getByRole('button', { name: new RegExp(s.gps) })).toBeVisible();
     await expect(card(page, 'scheduled-0').locator('.ny-step').nth(1).locator('.ny-clock-source')).toHaveText(s.qualifier);
     await expect(card(page, 'scheduled-0').locator('.ny-step').nth(2).locator('.ny-clock-source')).toHaveText(s.qualifier);
+    // A place from NJ Transit's second feed, which gives no time, says what its age counts from (Codex, #546).
+    await expect(card(page, 'scheduled-0').locator('.ny-source')).toContainText(s.gps === 'Live GPS' ? 'second feed' : 'segunda fuente');
     await expect(card(page, 'early').locator('.ny-source')).toHaveCount(0);
     await expect(card(page, 'early').locator('.ny-scheduled')).toHaveText(s.scheduled);
     await expect(page.getByRole('link', { name: s.osm })).toHaveAttribute('href', 'https://www.openstreetmap.org/copyright');

@@ -51,6 +51,7 @@ describe('reported route distance — locally drafted negative/edge contract cas
     const f = fixture(); parseRouteGeometry(f.geometry, f.ds); const result = evaluate(f)!;
     expect(result.meters).toBeCloseTo(AB + BC, 4); expect(result.meters).toBeGreaterThan(distanceM(A, C) * 1.3);
     expect(result).toEqual({ meters: result.meters, observedAt: f.fix.observedAt, stale: false });
+    f.fix.via = 'busdv2'; expect(evaluate(f)).toEqual({ ...result, via: 'busdv2' });
   });
 
   it('projects an off-centre fix onto a diagonal road at Bergen County latitude', () => {
