@@ -1,7 +1,7 @@
 export const commuteBriefingStrings = {
   en: {
     heading: 'What changed for my commute', date: 'Travel date', allDay: 'All day · Eastern time',
-    alerts: "Dale doesn't check NJ Transit alerts yet.",
+    alerts: "NJ Transit's posted notices for your first saved trip are on the Dashboard.",
     checkOfficial: 'Check NJ Transit alerts',
     scheduled: (n: number) => `${n} matching scheduled ${n === 1 ? 'departure' : 'departures'}. This is calendar service, not a live service check.`,
     'no-service': 'The covered calendar has no matching scheduled departures. This is not a cancellation notice.',
@@ -21,7 +21,7 @@ export const commuteBriefingStrings = {
   },
   es: {
     heading: 'Qué cambió para mi viaje', date: 'Fecha del viaje', allDay: 'Todo el día · hora del Este',
-    alerts: 'Dale aún no consulta las alertas de NJ Transit.',
+    alerts: 'Los avisos publicados por NJ Transit para tu primer viaje guardado están en Inicio.',
     checkOfficial: 'Consultar alertas de NJ Transit',
     scheduled: (n: number) => `${n} ${n === 1 ? 'salida programada que coincide' : 'salidas programadas que coinciden'}. Es servicio del calendario, no una consulta del servicio en vivo.`,
     'no-service': 'El calendario cubierto no tiene salidas programadas que coincidan. No es un aviso de cancelación.',
