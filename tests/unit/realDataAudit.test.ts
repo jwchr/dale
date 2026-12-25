@@ -203,6 +203,22 @@ it('says when a limit is nearly used up or has already dropped something', () =>
   // The server live before the second try existed must not promise one.
   const old = with_((h) => { Object.assign(h.transitTrouble, { ghostDaysSkipped: [{ date: '2026-12-24', reason: 'storage-limit' }] }); });
   expect(old).toEqual(['The ghost-bus count for 2026-12-24 was given up: its space was full.']);
+  // An old day is reported for a week from when it was given up, not from the day it counts.
+  expect(skipped('2026-12-08', 'archive-timeout', { at: NOW - 3_600_000 })).toEqual(['The ghost-bus count for 2026-12-08 was given up: reading the archive took too long.']);
+  expect(skipped('2026-12-08', 'archive-timeout', { at: NOW - 8 * 86_400_000 })).toEqual([]);
+  // While its recount runs, it is not given up.
+  expect(with_((h) => { Object.assign(h.transitTrouble, { ghostPendingDate: null, ghostOldDate: '2026-12-18',
+    ghostDaysSkipped: [{ date: '2026-12-18', reason: 'storage-limit', retriedAt: NOW, at: NOW - 3_600_000 }] }); })).toEqual([]);
+  const dropped = (at: number) => with_((h) => { Object.assign(h.transitTrouble, { ghostRecountsDropped: [{ date: '2026-12-02', reason: 'boards-expired', at }] }); });
+  expect(dropped(NOW - 3_600_000)).toEqual(['The better ghost-bus recount for 2026-12-02 was given up: the gate boards it needs were no longer kept. Its first count stays.']);
+  expect(dropped(NOW - 8 * 86_400_000)).toEqual([]);
+  const again_ = (more: object) => with_((h) => { Object.assign(h.transitTrouble, { ghostRecountsDropped: [{ date: '2026-12-02', reason: 'archive-errors', at: NOW, ...more }] }); });
+  expect(again_({ againAt: NOW + 3_600_000 })).toEqual(['The better ghost-bus recount for 2026-12-02 was given up: the archive kept failing. '
+    + 'Its first count stays, and Dale tries the recount again.']);
+  const recounting = (days: number) => with_((h) => { Object.assign(h.transitTrouble, { ghostOldDate: '2026-12-02', ghostOldSince: NOW - days * 86_400_000,
+    ghostRecountsDropped: [{ date: '2026-12-02', reason: 'archive-errors', at: NOW }] }); });
+  expect(recounting(2)).toEqual([]);
+  expect(recounting(4)).toEqual(['The ghost-bus recount for 2026-12-02 is still unfinished after 3 days, and older days wait behind it.']);
   // Being counted again right now, however old the day is, until the second try itself takes too long.
   const again = (hours: number) => skipped('2026-12-18', 'prior-rollup-pending', { retriedAt: NOW - hours * 3_600_000 }, '2026-12-18');
   expect(again(23)).toEqual([]);

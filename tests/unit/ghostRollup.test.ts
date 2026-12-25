@@ -1563,7 +1563,7 @@ describe('Ghost rollup round seven', () => {
       await run(h, nextMorning + (20 + step) * MINUTE, 1);
       expect(h.control().ghostPending).toBeUndefined();
     }
-    expect(h.control().ghostSkippedDays).toEqual([{ date: rollupDate, reason: 'storage-limit', retriedAt: expect.any(Number), recounted: true }]);
+    expect(h.control().ghostSkippedDays).toEqual([{ date: rollupDate, reason: 'storage-limit', retriedAt: expect.any(Number), recounted: true, at: expect.any(Number) }]);
     expect(h.start().health(nextMorning)).toMatchObject({ ghostDaysSkipped: [{ date: rollupDate, reason: 'storage-limit', retriedAt: expect.any(Number) }] });
     expect(h.available.has(rollupKey(rollupDate))).toBe(false);
   });
@@ -1602,7 +1602,7 @@ describe('Ghost rollup round seven', () => {
     expect(h.available.has(rollupKey(rollupDate))).toBe(false);
     if (timeout) {
       await run(h, east('07:00:00', '2026-12-02'));
-      expect(h.control().ghostSkippedDays).toContainEqual({ date: rollupDate, reason: 'archive-timeout' });
+      expect(h.control().ghostSkippedDays).toContainEqual({ date: rollupDate, reason: 'archive-timeout', at: expect.any(Number) });
       expect(h.available.has(rollupKey(rollupDate))).toBe(false);
     } else {
       h.seal(late, batch(ds, late, [], [], { census: [{ ...point(late), ...fix(late, 0.6) }] }));
@@ -1732,7 +1732,7 @@ describe('Ghost rollup round seven', () => {
     expect(await h.latest()).toBe(rollupDate);
     if (missing) {
       expect(h.available.has(rollupKey(rollupDate))).toBe(false);
-      expect(h.control().ghostSkippedDays).toContainEqual({ date: rollupDate, reason: 'schedule-context-unavailable' });
+      expect(h.control().ghostSkippedDays).toContainEqual({ date: rollupDate, reason: 'schedule-context-unavailable', at: expect.any(Number) });
     } else {
       expect(readRollup(h).trips).toEqual([
         expect.objectContaining({ scheduledAt: AT, bucket: 'moved', key: expect.arrayContaining([STOP]) }),
@@ -1917,7 +1917,7 @@ it('CR10-1 releases an oversized unwritten rollup and publishes the next private
   expect(await h.latest()).toBe(rollupDate);
   expect(h.bucket.put).not.toHaveBeenCalled();
   expect(h.control().ghostPending).toBeUndefined();
-  expect(h.control().ghostSkippedDays).toContainEqual({ date: rollupDate, reason: 'storage-limit' });
+  expect(h.control().ghostSkippedDays).toContainEqual({ date: rollupDate, reason: 'storage-limit', at: expect.any(Number) });
   expect(h.db.prepare("SELECT body FROM dale_trouble_scratch WHERE kind='ghost-pending'").all()).toEqual([]);
 
   const following = east('00:15:00', '2026-12-03');
@@ -3587,6 +3587,70 @@ describe('recount from saved originals', () => {
     expect(h.available.get(rollupKey(rollupDate, 1))).toBe(legacy);
   });
 
+  it.each([true, false])('a recount of a first count dropped after failed readbacks gets one more turn (archive back: %s)', async back => {
+    const h = replayHarness();
+    await old(h);
+    const state = h.control();
+    state.ghostSkippedDays = [];
+    setControl(h, state);
+    vi.spyOn(h.board, 'keeps').mockReturnValue(true);
+    h.seal(AT, batch(h.ds, AT));
+    const { secondFeedRuns: _second, ...legacy } = day(1, 'neither');
+    legacy.trips = legacy.trips.map(({ key, scheduledAt, bucket }) => ({ key, scheduledAt, bucket }));
+    h.available.set(rollupKey(rollupDate, 1), encode(legacy));
+    const get = h.bucket.get.getMockImplementation()!;
+    let broken = true, at = oldNow;
+    h.bucket.get.mockImplementation(key => broken && h.available.has(key) && key === rollupKey(rollupDate) ? Promise.reject(new Error('synthetic readback failure')) : get(key));
+    const compact = rollupDate.replaceAll('-', ''), dropped = () => h.control().ghostRecountsDropped?.[0];
+    const run = async (until: () => boolean) => {
+      for (let i = 0; i < 400 && !until(); i++) {
+        await h.start().step(at, 5000);
+        at = Math.max(at + MINUTE, h.control().ghostOld?.archiveRetryAt ?? 0);
+      }
+      expect(until()).toBe(true);
+    };
+    await run(() => !!dropped());
+    const { againAt } = dropped();
+    expect(h.control().ghostV2Dates ?? []).not.toContain(rollupDate);
+    expect(againAt).toBeGreaterThan(at + 23 * 60 * MINUTE);
+    await h.start().step(againAt - MINUTE, 5000);
+    expect(h.control().ghostOld?.date).not.toBe(compact);
+    broken = !back;
+    at = againAt;
+    await run(() => h.control().ghostOld?.date === compact);
+    expect(h.start().health(at)).toMatchObject({ ghostOldDate: rollupDate, ghostOldSince: expect.any(Number) });
+    if (back) {
+      // The count that was saved all along joins the run history, and nothing is reported any more.
+      await run(() => !!h.control().ghostV2Dates?.includes(rollupDate));
+      expect(h.control().ghostRecountsDropped).toEqual([]);
+      return;
+    }
+    await run(() => !h.control().ghostOld);
+    expect(h.control().ghostRecountsDropped).toEqual([{ date: rollupDate, reason: 'archive-errors', at: expect.any(Number), againAt: 0 }]);
+    for (let day = 1; day <= 3; day++) {
+      await h.start().step(at + day * 24 * 60 * MINUTE, 5000);
+      expect(h.control().ghostOld?.date).not.toBe(compact);
+    }
+  });
+
+  it('reports a recount that was given up while the day keeps its first count', async () => {
+    const h = replayHarness();
+    await old(h);
+    const state = h.control();
+    state.ghostSkippedDays = [];
+    setControl(h, state);
+    // No saved original can be read for the boards, so the first count is the better one.
+    vi.spyOn(h.board, 'keeps').mockReturnValue(false);
+    const { secondFeedRuns: _second, ...legacy } = day(1, 'neither');
+    legacy.trips = legacy.trips.map(({ key, scheduledAt, bucket }) => ({ key, scheduledAt, bucket }));
+    h.available.set(rollupKey(rollupDate, 1), encode(legacy));
+    await ticks(h, oldNow, 60, () => !!h.control().ghostRecountsDropped);
+    expect(await read(h)).toMatchObject({ version: 1 });
+    expect(h.start().health(oldNow)).toMatchObject({ ghostDaysSkipped: [], ghostOldDate: null,
+      ghostRecountsDropped: [{ date: rollupDate, reason: 'archive-timeout', at: expect.any(Number) }] });
+    expect(h.control().ghostRecountsDropped[0].at).toBeGreaterThanOrEqual(oldNow);
+  });
+
   it.each(['failed', 'filled'] as const)('recounts a day an older Worker already tried, once, when that try %s', async outcome => {
     const h = replayHarness();
     await old(h);
@@ -3882,6 +3946,9 @@ describe('recount from saved originals', () => {
     }
     await run(() => !h.control().ghostOld && skipped()?.reason === 'archive-errors');
     expect(skipped().againAt).toBe(0);
+    // The time it was given up for good, which the real-data check goes by, not the day it counts.
+    expect(skipped().at).toBeGreaterThanOrEqual(againAt);
+    expect(h.start().health(at)).toMatchObject({ ghostDaysSkipped: [{ date: rollupDate, reason: 'archive-errors', at: skipped().at }] });
     for (let day = 1; day <= 3; day++) {
       await h.start().step(at + day * 24 * 60 * MINUTE, 5000);
       expect(h.control().ghostOld?.date).not.toBe(rollupDate.replaceAll('-', ''));
@@ -3921,7 +3988,7 @@ describe('recount from saved originals', () => {
       await ticks(h, now, 12, () => !h.control().ghostRunRebuild);
       expect(h.control().ghostRunRebuild).toBeUndefined();
       expect(h.control().ghostV2Dates).toEqual(good);
-      expect(h.control().ghostSkippedDays).toEqual([{ date: bad, reason: 'rollup-invalid' }]);
+      expect(h.control().ghostSkippedDays).toEqual([{ date: bad, reason: 'rollup-invalid', at: expect.any(Number) }]);
       const history = readGhostRuns(h.storage)!;
       expect(history).toMatchObject({ through: good.at(-1), ruleSince: good[0] });
       expect(Object.values(history.runs).find(run => run.key[1] === 0)?.runs.map(([date]) => date)).toEqual([...good].reverse());

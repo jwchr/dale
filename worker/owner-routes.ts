@@ -21,7 +21,9 @@ export type GhostSkippedDay = { date: string; reason: 'prior-rollup-pending' | '
   /** This version of the recount has had its turn; a day tried only by an older Worker gets another. */
   recounted?: true;
   /** When a day the archive would not save or read back gets its one more turn; 0 once that turn is used. */
-  againAt?: number };
+  againAt?: number;
+  /** When it was last given up. A recount can be given up weeks after its day, so the real-data check goes by this. */
+  at?: number };
 export function ownerRoutesQuery(url: URL): OwnerRoutesQuery | undefined {
   const p = url.searchParams, route = p.get('route'), days = p.get('days') ?? '7';
   if (url.href.length > 512 || p.getAll('route').length !== 1 || p.getAll('days').length > 1

@@ -223,7 +223,9 @@ export interface LimitHealth {
   arrivalConfidence?: { reason?: string; bytes?: number; byteLimit?: number; refusedRowLimit?: number; possibleGaps?: number; failures?: number };
   transitTrouble?: { reason?: string; coverage?: { polls?: number; predictionOmissions?: number; status?: string; archiveGaps?: number } | null;
     budget?: Partial<Record<BudgetCounter, number>> & { limits?: Partial<Record<BudgetCounter, number>> };
-    scratch?: { peakBytes?: number; byteLimit?: number }; ghostPendingDate?: string | null; ghostDaysSkipped?: { date: string; reason: string; retriedAt?: number; againAt?: number }[] };
+    scratch?: { peakBytes?: number; byteLimit?: number }; ghostPendingDate?: string | null; ghostOldDate?: string | null; ghostOldSince?: number | null;
+    ghostDaysSkipped?: { date: string; reason: string; retriedAt?: number; againAt?: number; at?: number }[];
+    ghostRecountsDropped?: { date: string; reason: string; at: number; againAt?: number }[] };
   gates?: { enabled?: boolean; routes?: { state?: string }[] };
   status?: { updateDiagnostics?: { trimmedUpdates?: number } };
   pabtGates?: { truncated?: boolean };
@@ -337,13 +339,22 @@ export function limitProblems({ collection: c, arrivalConfidence: a, transitTrou
   if (limits) addRecentLimits(problems, limits, now);
   // A server from before these fields leaves them out. A week is long enough to hear about a day that cannot be counted again.
   const pending = t?.ghostPendingDate, age = (date: string) => now - Date.parse(`${date}T00:00:00Z`), skipped = t?.ghostDaysSkipped ?? [];
-  for (const { date, reason, retriedAt, againAt } of skipped) {
-    if (!Object.hasOwn(GHOST_GIVEN_UP, reason) || age(date) >= 8 * 24 * HOUR || date === pending) continue;
+  // An old day can be given up weeks later, so the week runs from then; a server without that time goes by the day itself.
+  const recent = (date: string, at?: number) => (at ? now - at : age(date)) < 8 * 24 * HOUR;
+  for (const { date, reason, retriedAt, againAt, at } of skipped) {
+    if (!Object.hasOwn(GHOST_GIVEN_UP, reason) || !recent(date, at) || date === pending || date === t?.ghostOldDate) continue;
     // Only a server that also names the unfinished day has the second try.
     problems.push(pending !== undefined && (againAt || (GHOST_TRIED_AGAIN.has(reason) && !retriedAt))
       ? `The ghost-bus count for ${date} is still missing: ${GHOST_GIVEN_UP[reason]}. Dale tries it again from the saved originals.`
       : `The ghost-bus count for ${date} was given up: ${GHOST_GIVEN_UP[reason]}.`);
   }
+  for (const { date, reason, at, againAt } of t?.ghostRecountsDropped ?? []) {
+    if (!recent(date, at) || date === t?.ghostOldDate) continue;
+    problems.push(`The better ghost-bus recount for ${date} was given up: ${GHOST_GIVEN_UP[reason] ?? 'the server did not say why'}. Its first count stays${againAt ? ', and Dale tries the recount again' : ''}.`);
+  }
+  // An old day takes about a day of the leftover allowance, and the newest day goes first.
+  if (t?.ghostOldDate && t.ghostOldSince && now - t.ghostOldSince > 3 * 24 * HOUR)
+    problems.push(`The ghost-bus recount for ${t.ghostOldDate} is still unfinished after 3 days, and older days wait behind it.`);
   // From Dec 8 to 20, 2026 one unfinished day stopped every later count, and nothing said so.
   // A second try is of an old day, so it counts from its own start; it needs hours, not a day.
   const retriedAt = skipped.find(({ date }) => date === pending)?.retriedAt;

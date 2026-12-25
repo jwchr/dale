@@ -101,6 +101,8 @@ type GhostPending = Pick<Job, 'date' | 'boardCoverage' | 'boardEvidence' | 'boar
   archiveRetryAt?: number;
   replayRestarted?: true;
   fromV1?: true;
+  /** When an old day's recount began, so the real-data check can say when one is stuck. */
+  startedAt?: number;
 };
 type GhostArchiveWork = Pick<TroubleWork, 'ghost' | 'ghostAdjacent' | 'ghostNeighbors' | 'deferredBoardFixes'> & {
   gpsCoverage: GhostRollup['gpsCoverage']; replay?: TroubleWork; second?: SecondReplay;
@@ -120,6 +122,7 @@ interface Control {
   nextDate: string; lastRepairOn?: string; job?: Job; ghostPending?: GhostPending; ghostSkippedDays?: (string | GhostSkippedDay)[];
   ghostOld?: GhostPending; ghostOldRows?: number; ghostOldBytes?: number; ghostOldEvicted?: true;
   ghostV2Dates?: string[]; ghostNewestCounted?: string; ghostV1On?: string; ghostV1After?: string;
+  ghostRecountsDropped?: { date: string; reason: GhostSkippedDay['reason']; at: number; againAt?: number }[];
   ghostRunRebuild?: { rows: number; bytes: number; through?: string };
   reason: Reason; lastAttemptAt?: number; lastSuccessAt?: number; latest?: DayReport['coverage']; replay?: ReplayStats;
   /** The most scratch held on a UTC day, public and private work together, and on the working day before it. */
@@ -195,8 +198,15 @@ function noteGhostSkip(state: Control, date: string, reason: GhostSkippedDay['re
   // The archive may only have been unreachable, and the count may even be saved, so the day gets one more turn a day later.
   const againAt = typeof old === 'object' && old.againAt !== undefined ? old.againAt : reason === 'archive-errors' ? now + DAY_MS : undefined;
   state.ghostSkippedDays = [...days.filter(day => (typeof day === 'string' ? day : day.date) !== date).slice(1 - GHOST_SKIPS_KEPT),
-    { date, reason, ...(typeof old === 'object' && old.retriedAt ? { retriedAt: old.retriedAt } : {}),
+    { date, reason, at: now, ...(typeof old === 'object' && old.retriedAt ? { retriedAt: old.retriedAt } : {}),
       ...(typeof old === 'object' && old.recounted ? { recounted: true as const } : {}), ...(againAt === undefined ? {} : { againAt }) }];
+}
+/** The day's first count stays, so it is not a skipped day, but giving up its recount is still reported, and one the archive
+ *  failed gets its one more turn like a skipped day (Codex and CodeRabbit on #569). */
+function noteRecountDropped(state: Control, date: string, reason: GhostSkippedDay['reason'], now: number) {
+  const days = state.ghostRecountsDropped ?? [], old = days.find(day => day.date === date);
+  const againAt = old?.againAt ?? (reason === 'archive-errors' ? now + DAY_MS : undefined);
+  state.ghostRecountsDropped = [...days.filter(day => day !== old).slice(1 - GHOST_SKIPS_KEPT), { date, reason, at: now, ...(againAt === undefined ? {} : { againAt }) }];
 }
 const nextUtc = (now: number) => Date.parse(nextUtcDay(utcDate(now)) + 'T00:00:00Z');
 const budgetLimits = { steps: TROUBLE_LIMITS.steps, sqlWritesReserved: TROUBLE_LIMITS.writes,
@@ -1050,7 +1060,16 @@ export class TransitTrouble {
       // A try by an older Worker had neither the rebuilt boards nor the second feed, so it does not use up this one.
       day.recounted = true;
       if (day.reason === 'archive-errors') day.againAt = 0;
-      state.ghostOld = { date: day.date.replaceAll('-', ''), backlog: false, rows: 0, unarchived: false, probePreroll: replayPreroll(true) };
+      state.ghostOld = { date: day.date.replaceAll('-', ''), backlog: false, rows: 0, unarchived: false, startedAt: now, probePreroll: replayPreroll(true) };
+      this.save(state);
+      return;
+    }
+    const dropped = state.ghostRecountsDropped?.find(day => day.againAt && now >= day.againAt);
+    if (dropped) {
+      if (!this.reserve(state, now, 2, 1, 0, 0, 0, true, true)) return;
+      dropped.againAt = 0;
+      state.ghostOld = { date: dropped.date.replaceAll('-', ''), backlog: false, rows: 0, unarchived: false, startedAt: now,
+        fromV1: true, probePreroll: replayPreroll(true) };
       this.save(state);
       return;
     }
@@ -1068,7 +1087,7 @@ export class TransitTrouble {
       if (state.ghostV2Dates?.includes(date) || state.ghostSkippedDays?.some(day => typeof day !== 'string' && day.date === date && !!day.recounted)) continue;
       state.ghostV1On = utcDate(now);
       state.ghostOld = { date: date.replaceAll('-', ''), backlog: false, rows: 0, unarchived: false,
-        fromV1: true, probePreroll: replayPreroll(true) };
+        startedAt: now, fromV1: true, probePreroll: replayPreroll(true) };
       break;
     }
     if (!page.truncated) state.ghostV1On = utcDate(now);
@@ -1134,7 +1153,7 @@ export class TransitTrouble {
         delete state.ghostOldBytes;
         delete state.ghostOldEvicted;
       } else if (pending.rows === undefined) state.workRows = 0;
-      if (!pending.fromV1) noteGhostSkip(state, isoDate(pending.date), reason, now);
+      (pending.fromV1 ? noteRecountDropped : noteGhostSkip)(state, isoDate(pending.date), reason, now);
       delete state[slot];
       this.save(state);
     });
@@ -1518,6 +1537,7 @@ export class TransitTrouble {
       delete state[slot];
       state.ghostV2Dates = knownDates;
       if (job.fromV1) state.ghostV1On = utcDate(now);
+      state.ghostRecountsDropped = state.ghostRecountsDropped?.filter(day => day.date !== saved.date);
       if (!outOfOrder) state.ghostSkippedDays = state.ghostSkippedDays?.filter(day => (typeof day === 'string' ? day : day.date) !== saved.date);
       else for (const day of state.ghostSkippedDays ?? []) if (typeof day !== 'string' && day.date === saved.date) day.filled = true;
       this.save(state);
@@ -1739,9 +1759,12 @@ export class TransitTrouble {
         scratch: { peakBytes: Math.max(count(state?.scratchPeak?.bytes), count(state?.scratchPeak?.before)), byteLimit: TROUBLE_LIMITS.scratch },
         // Days whose ghost-bus count was given up, so the real-data check can tell Jeff when it was for lack of space or time.
         ghostDaysSkipped: (state?.ghostSkippedDays ?? []).flatMap(day => typeof day === 'string' || day.filled ? []
-          : [{ date: day.date, reason: day.reason, ...(day.retriedAt ? { retriedAt: day.retriedAt } : {}), ...(day.againAt ? { againAt: day.againAt } : {}) }]),
+          : [{ date: day.date, reason: day.reason, ...(day.retriedAt ? { retriedAt: day.retriedAt } : {}), ...(day.againAt ? { againAt: day.againAt } : {}), ...(day.at ? { at: day.at } : {}) }]),
+        // Days that keep their first count because the better recount was given up.
+        ghostRecountsDropped: (state?.ghostRecountsDropped ?? []).map(({ date, reason, at, againAt }) => ({ date, reason, at, ...(againAt ? { againAt } : {}) })),
         ghostPendingDate: state?.ghostPending && validServiceDate(state.ghostPending.date) ? isoDate(state.ghostPending.date) : null,
         ghostOldDate: state?.ghostOld && validServiceDate(state.ghostOld.date) ? isoDate(state.ghostOld.date) : null,
+        ghostOldSince: count(state?.ghostOld?.startedAt) || null,
         ghostProgress: this.ghostProgress(state?.ghostPending),
         ghostOldProgress: this.ghostProgress(state?.ghostOld, state?.ghostOldEvicted),
         ghostRunHistoryRebuilding: !!state?.ghostRunRebuild,
