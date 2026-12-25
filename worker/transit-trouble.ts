@@ -424,7 +424,12 @@ export class TransitTrouble {
       if (current === 'unavailable') return skip();
       const nextDate = addDays(date, 1), previousDate = addDays(date, -1);
       // Each call has its own page counters. The reservation above already covers all three dates.
-      const [nextContext, priorContext] = await Promise.all([probe(dayWindow(nextDate)), probe(dayWindow(previousDate))]);
+      // A neighbor whose schedule is over the size limit answers null, like a read limit: this day is still counted.
+      const neighbor = (...args: Parameters<typeof probe>) => probe(...args).catch(error => {
+        if (!(error instanceof ArchiveFailure) || error.reason !== 'context-limit') throw error;
+        return null;
+      });
+      const [nextContext, priorContext] = await Promise.all([neighbor(dayWindow(nextDate)), neighbor(dayWindow(previousDate))]);
       const next = nextContext === 'unavailable' ? undefined : nextContext ?? undefined;
       const previous = priorContext === 'unavailable' ? undefined : priorContext ?? undefined;
       let limited = nextContext === null || priorContext === null;
@@ -434,11 +439,9 @@ export class TransitTrouble {
       if (!dated && nextContext !== undefined) {
         // Reserve one bounded scan, including possible sibling listings and one schedule load.
         // This belongs to the private probe and does not debit a public replay step.
-        const reserved = this.reserve(state, now, 2, 0, 2 * LISTS_PER_STEP, READS, 0, true, true);
-        const overnight = reserved ? await probe(dayWindow(nextDate), batch => referencesServiceDate(batch, date)).catch(error => {
-          if (!(error instanceof ArchiveFailure) || error.reason !== 'context-limit') throw error;
-          return null;
-        }) : null;
+        // A spent allowance is not a size limit: nothing was read, so the day waits for the allowance to come back.
+        if (!this.reserve(state, now, 2, 0, 2 * LISTS_PER_STEP, READS, 0, true, true)) return;
+        const overnight = await neighbor(dayWindow(nextDate), batch => referencesServiceDate(batch, date));
         limited ||= overnight === null;
         overnightIncomplete = overnight === null || overnight === 'unavailable';
         dated = overnight === 'unavailable' ? undefined : overnight ?? undefined;
@@ -737,9 +740,11 @@ export class TransitTrouble {
         const retry = state.job!;
         retry.failures++;
         retry.retryAt = now + Math.min(60 * MINUTE, MINUTE * 2 ** Math.min(retry.failures - 1, 6));
-        state.reason = error.reason;
+        // One slow page is an archive retry. 'step-limit' is only for a day's spent step allowance (Neon on #565).
+        const reason = error.reason === 'step-limit' ? 'archive-retry' : error.reason;
+        state.reason = reason;
         tally(stepEnd, false);
-        if (this.reserve(state, now, 2)) this.pause(error.reason, now, retry.retryAt);
+        if (this.reserve(state, now, 2)) this.pause(reason, now, retry.retryAt);
         return;
       }
     }

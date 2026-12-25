@@ -227,13 +227,13 @@ export interface LimitHealth {
   gates?: { enabled?: boolean; routes?: { state?: string }[] };
   status?: { updateDiagnostics?: { trimmedUpdates?: number } };
   pabtGates?: { truncated?: boolean };
-  latest?: { omitted?: number };
+  latest?: { omitted?: number; sources?: { omitted?: number }[] };
   fleet?: { omitted?: number };
   limits?: {
     lastBoardIndexFailureAt?: number | null;
     earlierBuses?: { lastSuccessAt?: number | null; lastRefusal?: Refusal | null };
     droppedBatches?: { count: number; lastAt: number | null };
-    roadTimes?: { lastRefusal?: Refusal | null };
+    roadTimes?: { lastRefusal?: Refusal | null; unavailable?: boolean };
     lastLimit?: (Refusal & { job: string }) | null;
   };
 }
@@ -321,6 +321,9 @@ export function limitProblems({ collection: c, arrivalConfidence: a, transitTrou
   if (pabtGates && typeof pabtGates.truncated !== 'boolean') problems.push('The server did not say whether it left out any Port Authority gate rows.');
   else if (pabtGates?.truncated) problems.push('Dale left rows out of the Port Authority gate board because it was too large.');
   if (latest?.omitted && latest.omitted > 0) problems.push(`Dale left ${latest.omitted} readings out of its latest data answer at the row limit.`);
+  // The answer's own total counts only the row limit; what the size limit cut is counted on each source.
+  const cutForSize = (latest?.sources ?? []).reduce((sum, source) => sum + (source.omitted ?? 0), 0);
+  if (cutForSize > 0) problems.push(`Dale left ${cutForSize} readings out of its latest data answer because it was too large.`);
   if (fleet?.omitted && fleet.omitted > 0) problems.push(`Dale left ${fleet.omitted} bus or train positions out of the live map answer at a row limit.`);
   // Counted when Stats reads a finished day, because a save without its predictions still reports itself as a good save.
   const day = t?.coverage;
@@ -370,6 +373,7 @@ function addRecentLimits(problems: string[], limits: NonNullable<LimitHealth['li
       : typeof saved === 'number' && saved > earlier.at ? ' It saved data again afterward.' : '';
     problems.push(`Earlier buses could not save all its data in the last 24 hours because ${reason}.${recovery}`);
   }
+  if (limits.roadTimes?.unavailable) problems.push('Dale could not read whether road times hit a limit.');
   const road = limits.roadTimes?.lastRefusal;
   if (road && recent(road.at) && (road.reason === 'hourly-cap' || road.reason === 'daily-cap'))
     problems.push(`Road times stopped at Dale’s ${road.reason === 'hourly-cap' ? 'hourly' : 'daily'} request allowance in the last 24 hours.`);

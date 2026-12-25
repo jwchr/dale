@@ -835,6 +835,23 @@ it('7b: the step counters name a deadline stop and reset at UTC midnight', async
   expect(Object.values(fresh.replay.ends).reduce((sum, n) => sum + n, 0)).toBe(1);
 });
 
+it('7b2: a page too slow to read anything is retried and never noted as a spent day allowance', async () => {
+  const h = jobHarness(), at = dayWindow(date).start + 60_000, p = point(at, date), stops: string[] = [];
+  h.r2.poll(at, batch(h.ds, at, [p], [p]), h.ctx);
+  const realNow = performance.now.bind(performance);
+  let late = 0;
+  // The first listing uses up the whole step.
+  const slow = { ...h.r2.bucket, list: async (...args: Parameters<typeof h.r2.bucket.list>) => { late = 10_000; return h.r2.bucket.list(...args); } };
+  const job = new TransitTrouble(h.storage, h.journal, slow, undefined, reason => stops.push(reason));
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => realNow() + late);
+  try { await job.step(nextMorning, 5000); } finally { clock.mockRestore(); }
+  const health = job.health(nextMorning);
+  if (!('replay' in health)) throw new Error('Transit Trouble health has no replay counters');
+  expect(health.replay).toMatchObject({ steps: 1, batches: 0 });
+  expect(health).toMatchObject({ reason: 'archive-retry', retryAt: nextMorning + 60_000 });
+  expect(stops).toEqual([]);
+});
+
 it('7c: a damaged saved step counter never stops the next step (Codex on #531)', async () => {
   const h = jobHarness(), { start, end } = dayWindow(date);
   for (let at = start - 30_000; at <= end + 120_000; at += 30_000) {
