@@ -76,10 +76,21 @@ A Worker variable turns it off without a code change.
 - With the main feed healthy, every answer is the same as today.
 - After the deploy, a real midnight drop is watched and the result written in `docs/HANDOFF.md`.
 
-## Open questions for reviewers
+## Measured for the age rule
 
-- Is "first received at these coordinates" the right age, or should an unmoved bus that is still listed count as fresh?
-- Should rule 1 wait for the main feed to be missing a bus it listed earlier, so a bus never in that feed is not added?
+39 second-feed answers, Dec 25 from 11:55 PM to 12:15 AM, against the main feed's own GPS times (before midnight):
+
+- A new place arrives 6 seconds after the main feed's GPS time for the same place (median; 9 at the 90th percentile, 24
+  at the 99th). So "first received" is close to the real age.
+- Buses that had not moved for over two minutes while the main feed still reported them: 49 of 49 were really standing
+  still.
+- One bus stopped reporting in the main feed before midnight; its row stayed in the second feed, unmoved, for at least
+  five more minutes. Counting an unmoved row as fresh would have shown that old place as current.
+- After midnight the age rule keeps 122 to 178 of the buses only the second feed has, and leaves out 3 to 5.
+- Before midnight no bus was in the second feed without having been in the main feed.
+
+So an unmoved bus ages, and rule 1 does not need to wait for the main feed to have listed the bus first. Two midnights
+were compared for trip numbers and one for age; step 1 replays Dec 19, 20 and 24 for age too.
 
 ## Checked before building
 
