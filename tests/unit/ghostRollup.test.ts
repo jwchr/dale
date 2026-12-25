@@ -2159,6 +2159,22 @@ describe('Deferred ghost rollups', () => {
     expect(readRollup(h)).toMatchObject({ boardCoverage: 'complete', trips: [{ bucket }, { bucket: 'boardNoGps' }] });
   });
 
+  it.each([[false, 'complete'], [true, 'partial']] as const)('a day finished while some saves had not reached the archive (%s) is %s', async (backlog, status) => {
+    const h = replayHarness(schedule(5 * 60));
+    h.seal(AT, batch(h.ds, AT));
+    let now = nextMorning;
+    do { await h.start().step(now, 5000); now += MINUTE; } while (now < nextMorning + 8 * MINUTE && !h.control().job?.finished);
+    const control = h.control(), end = dayWindow(date).end + LIVE_MAX_AGE_MS;
+    expect(control.job?.finished).toBe(true);
+    control.job.backlog = backlog;
+    h.db.prepare('UPDATE dale_trouble_control SET body=? WHERE method=?').run(JSON.stringify(control), METHOD_VERSION);
+    const row = h.db.prepare("SELECT body FROM dale_trouble_scratch WHERE kind='work' AND part=0").get()!;
+    h.db.prepare("UPDATE dale_trouble_scratch SET body=? WHERE kind='work' AND part=0").run(JSON.stringify({
+      ...JSON.parse(String(row.body)), polls: 2800, usablePolls: 2800, gaps: 0, archiveGaps: 0, holes: 0, through: end, lastGood: end }));
+    await h.start().step(now, 5000);
+    expect((await readTrouble(h.storage).json()).latestDay.coverage).toMatchObject({ status, archiveGaps: Number(backlog) });
+  });
+
   it.each(['missing', 'complete'] as const)('uses the trip roster to qualify %s GPS coverage after a deferred replay', async status => {
     const h = replayHarness(schedule(5 * 60));
     const early = east('23:57:00', '2026-11-30');
