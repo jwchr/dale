@@ -4,7 +4,7 @@ import { MAX_POLL_GAP, dayWindow, finishDay, foldPoll, isRush, matchContext, new
 import { updateSummary } from '../../worker/transit-trouble-summary';
 import { replayPreroll } from '../../worker/transit-trouble';
 
-import { batch, date, east, fixture, gpsBatch, gpsFixture, point, service, TRIP, VEHICLE } from '../helpers/transitTrouble';
+import { batch, date, east, fixture, gpsBatch, gpsFixture, point, service, STOP, TRIP, VEHICLE } from '../helpers/transitTrouble';
 
 function horizon(ds = fixture(), d = date, work = newWork()) {
   const window = dayWindow(d), context = matchContext(ds);
@@ -239,6 +239,55 @@ describe('Transit Trouble measurement, Eastern days and coverage', () => {
     const holiday = horizon(ds, '20261225'), at = east('08:10:00', '2026-12-25'), p = point(at, '20261225');
     holiday.poll(at - 30_000); holiday.poll(at, [p], [p]);
     expect(holiday.result().rush[0]).toMatchObject({ dayType: 'holiday', rush: { measuredBuses: 0 }, normal: { measuredBuses: 1 } });
+  });
+});
+
+describe('Transit Trouble counts each trip once in the route groups', () => {
+  const at = (time: string) => east(time);
+  /** One bus stops at the given stop of each trip, at the given time. */
+  function day(trips: ReturnType<typeof service>[], stops: [trip: string, index: number, time: string, bus?: string][]) {
+    const ds = fixture(undefined, trips), run = horizon(ds);
+    for (const [trip, index, time, bus] of stops) {
+      const t = at(time), p = point(t, date, trip, bus), saved = batch(ds, t, [p], [p]);
+      const record = saved.records[0] as { observation: Record<string, unknown> };
+      record.observation.stopCall = { status: 'stopped_at', stopId: ds.patterns[0]!.stopIds[index], stopIndex: index };
+      run.poll(t - 30_000);
+      foldPoll(run.work, run.window, t, saved, matchContext(ds));
+    }
+    return run.result();
+  }
+
+  it('one late trip does not make the bus\'s other trips late', () => {
+    const report = day([service(12 * 3600, 'a'), service(13 * 3600, 'b'), service(14 * 3600, 'c')],
+      [['a', 0, '12:00:00'], ['b', 0, '13:11:00'], ['c', 0, '14:01:00']]);
+    expect(report).toMatchObject({ measuredBuses: 1, late5: 1, late10: 1, stopSamples: 3 });
+    expect(report.rush).toHaveLength(1);
+    expect(report.rush[0]!.normal).toEqual({ measuredBuses: 3, late5: 1, late10: 1, worstDelayMs: 660_000 });
+  });
+
+  it('a trip with several late stops is one late trip, by its most delayed stop', () => {
+    const report = day([service(12 * 3600, 'a')], [['a', 0, '12:06:00'], ['a', 1, '12:27:00']]);
+    expect(report.rush[0]!.normal).toEqual({ measuredBuses: 1, late5: 1, late10: 1, worstDelayMs: 720_000 });
+    const recovered = day([service(12 * 3600, 'a')], [['a', 0, '12:12:00'], ['a', 1, '12:16:00']]);
+    expect(recovered.rush[0]!.normal).toEqual({ measuredBuses: 1, late5: 1, late10: 1, worstDelayMs: 720_000 });
+  });
+
+  it('a trip that runs past the end of rush hour counts once, where it started, whichever stop was saved first', () => {
+    // Due at 9:50 (rush) and 10:05 (other hours).
+    const trip = service(9 * 3600 + 50 * 60, 'a');
+    const { rush: [group] } = day([trip], [['a', 0, '09:50:00'], ['a', 1, '10:12:00']]);
+    expect(group!.rush).toEqual({ measuredBuses: 1, late5: 1, late10: 0, worstDelayMs: 420_000 });
+    expect(group!.normal.measuredBuses).toBe(0);
+    const ds = fixture(undefined, [trip]), run = horizon(ds);
+    const saved = (delay: number, rush: boolean) => ({ bus: 'v', at: at('10:00:00'), stop: STOP, delay, group: '165|0|weekday', rush });
+    const work = { ...run.work, stops: { [JSON.stringify(['a@' + date, 1])]: saved(420_000, false), [JSON.stringify(['a@' + date, 0])]: saved(0, true) } };
+    expect(finishDay(work, date, run.window).rush[0]).toMatchObject({ rush: { measuredBuses: 1, late5: 1 }, normal: { measuredBuses: 0 } });
+  });
+
+  it('two buses that share one trip are still one trip', () => {
+    const report = day([service(12 * 3600, 'a')], [['a', 0, '12:00:00'], ['a', 1, '12:21:00', 'SYNTH_SECOND_BUS']]);
+    expect(report).toMatchObject({ measuredBuses: 2, late5: 1 });
+    expect(report.rush[0]!.normal).toEqual({ measuredBuses: 1, late5: 1, late10: 0, worstDelayMs: 360_000 });
   });
 });
 

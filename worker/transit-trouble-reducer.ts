@@ -428,6 +428,8 @@ export function foldPoll(work: TroubleWork, day: Window, attempt: number, batch?
   }
 }
 
+/** Day totals count buses. Inside a route's rush and normal groups `measuredBuses` counts trips: the stored field keeps its
+ * name because renaming it would reject every saved day. */
 export interface Bucket { measuredBuses: number; late5: number; late10: number; worstDelayMs: number | null }
 export interface RushGroup {
   route: Route; direction: 0 | 1; dayType: DayType; rush: Bucket; normal: Bucket;
@@ -468,16 +470,24 @@ export function dailyRush(group: RushGroup, complete: boolean): DailyRush {
 }
 export function finishDay(work: TroubleWork, date: string, w: Window): DayReport {
   const measured = new Map<string, number>();
-  const windows = new Map<string, [Map<string, number>, Map<string, number>]>();
+  // One entry per trip, so a bus that makes ten trips is ten chances to be late, not one. The first counted stop decides
+  // the group and rush or normal, so a trip that runs past the end of rush hour is not counted twice.
+  const trips = new Map<string, { first: number; group: string; rush: boolean; delay: number }>();
   const uncertain = new Set(Object.keys(work.uncertain));
   let stopSamples = 0;
-  for (const stop of Object.values(work.stops)) {
+  for (const [key, stop] of Object.entries(work.stops)) {
     if (!inDay(stop.at, w)) continue;
     if (stop.conflict || stop.delay === null) { uncertain.add(stop.bus); continue; }
     putWorst(measured, stop.bus, stop.delay);
-    if (!windows.has(stop.group)) windows.set(stop.group, [new Map(), new Map()]);
-    putWorst(windows.get(stop.group)![stop.rush ? 0 : 1], stop.bus, stop.delay);
+    const [instance, index] = JSON.parse(key) as [string, number], trip = trips.get(instance);
+    const start = trip && trip.first < index ? trip : { first: index, group: stop.group, rush: stop.rush };
+    trips.set(instance, { first: start.first, group: start.group, rush: start.rush, delay: Math.max(trip?.delay ?? -Infinity, stop.delay) });
     stopSamples++;
+  }
+  const windows = new Map<string, [Map<string, number>, Map<string, number>]>();
+  for (const [instance, trip] of trips) {
+    if (!windows.has(trip.group)) windows.set(trip.group, [new Map(), new Map()]);
+    windows.get(trip.group)![trip.rush ? 0 : 1].set(instance, trip.delay);
   }
   const totals = bucket(measured);
   const gaps = work.gaps + Number(work.through < w.end + LIVE_MAX_AGE_MS - MAX_POLL_GAP);
