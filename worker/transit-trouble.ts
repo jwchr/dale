@@ -959,7 +959,8 @@ export class TransitTrouble {
       if (pending.rows === undefined) state.workRows = 0;
       state.ghostOldBytes = this.scratchBytes('ghost-old');
       state.ghostOldRows = rows;
-      state.ghostOld = { ...pending, rows };
+      // A retry saved before start times were kept counts as started now, so a stuck one is still reported.
+      state.ghostOld = { ...pending, rows, startedAt: pending.startedAt ?? now };
       delete state.ghostPending;
       this.save(state);
     });

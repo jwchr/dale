@@ -3651,6 +3651,18 @@ describe('recount from saved originals', () => {
     expect(h.control().ghostRecountsDropped[0].at).toBeGreaterThanOrEqual(oldNow);
   });
 
+  it('gives a try an older Worker left running a start time, so a stuck one is still reported', async () => {
+    const h = replayHarness();
+    await old(h);
+    const state = h.control();
+    Object.assign(state.ghostSkippedDays[0], { retriedAt: oldNow - MINUTE });
+    state.ghostPending = { date: rollupDate.replaceAll('-', ''), backlog: false, rows: 0, unarchived: false };
+    setControl(h, state);
+    await ticks(h, oldNow, 1, () => !!h.control().ghostOld);
+    expect(h.control().ghostPending).toBeUndefined();
+    expect(h.start().health(oldNow)).toMatchObject({ ghostOldDate: rollupDate, ghostOldSince: oldNow });
+  });
+
   it.each(['failed', 'filled'] as const)('recounts a day an older Worker already tried, once, when that try %s', async outcome => {
     const h = replayHarness();
     await old(h);
