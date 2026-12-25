@@ -9,21 +9,23 @@ import { MAX_SPEED_MPS } from './rideGuide';
 /** One official fix, as road meters left to the rider's stop at the moment NJ Transit observed it. */
 export interface RoadSample { meters: number; observedAt: number }
 export const SPEED_WINDOW_MS = 5 * 60_000;
+export const ESTIMATE_WINDOW_MS = 15 * 60_000;
 /** Two fixes closer than this are too noisy for a speed; farther apart and "now" is no longer now. */
 export const MIN_GAP_MS = 10_000, MAX_GAP_MS = 3 * 60_000;
 /** The average needs at least this much time between its two ends. */
 export const MIN_AVERAGE_MS = 2 * 60_000;
 /** GPS can wobble backwards a little at a stop; more than this means the fixes disagree, so no speed. */
 export const BACKWARD_NOISE_M = 60;
-const MAX_SAMPLES = 60, MPS_TO_MPH = 3600 / 1609.344;
+const MAX_SAMPLES = (ESTIMATE_WINDOW_MS + MAX_GAP_MS) / MIN_GAP_MS + 1;
+const METERS_PER_MILE = 1609.344, MPS_TO_MPH = 3600 / METERS_PER_MILE, MIN_ESTIMATE_MPS = 2 * METERS_PER_MILE / 3600;
 
-/** Keep fixes in time order, one per observation time, only as far back as the average needs. */
+/** Keep fixes in time order, with enough slack to pair a fix at the start of the speed window. */
 export function addRoadSample(list: readonly RoadSample[], sample: RoadSample): RoadSample[] {
   if (!Number.isFinite(sample.meters) || sample.meters < 0 || !Number.isSafeInteger(sample.observedAt)) return [...list];
   if (list.some(s => s.observedAt === sample.observedAt)) return [...list];
   const all = [...list, sample].sort((a, b) => a.observedAt - b.observedAt);
   const newest = all[all.length - 1]!.observedAt;
-  return all.filter(s => newest - s.observedAt <= SPEED_WINDOW_MS + MAX_GAP_MS).slice(-MAX_SAMPLES);
+  return all.filter(s => newest - s.observedAt <= ESTIMATE_WINDOW_MS + MAX_GAP_MS).slice(-MAX_SAMPLES);
 }
 
 function mph(from: RoadSample, to: RoadSample): number | undefined {
@@ -33,21 +35,61 @@ function mph(from: RoadSample, to: RoadSample): number | undefined {
   return mps > MAX_SPEED_MPS ? undefined : Math.round(mps * MPS_TO_MPH);
 }
 
-export interface RoadSpeeds { nowMph?: number; averageMph?: number; averageMinutes?: number }
-/** Speed now (the two newest fixes) and the average over up to the last five minutes. Empty when GPS is old. */
+function speedPair(samples: readonly RoadSample[], index: number): { from: RoadSample; speed: number } | undefined {
+  const to = samples[index]!;
+  // Use the newest earlier fix far enough back to measure, even if other fixes are closer.
+  for (let i = index - 1; i >= 0; i--) {
+    const from = samples[i]!, gap = to.observedAt - from.observedAt;
+    if (gap < MIN_GAP_MS) continue;
+    if (gap > MAX_GAP_MS) return;
+    const speed = mph(from, to);
+    return speed === undefined ? undefined : { from, speed };
+  }
+}
+
+export interface RoadSpeeds { nowMph?: number; averageMph?: number; averageMinutes?: number; topMph?: number; topMinutes?: number }
+/** Current speed, five-minute average and recent top speed. Empty when GPS is old. */
 export function roadSpeeds(samples: readonly RoadSample[], now: number, maxAgeMs = LIVE_MAX_AGE_MS): RoadSpeeds {
   const last = samples[samples.length - 1];
   if (!last || now - last.observedAt > maxAgeMs) return {};
   const out: RoadSpeeds = {};
-  // The newest earlier fix far enough back to measure (fixes a few seconds apart are skipped, not a reason to stop).
-  const before = [...samples.slice(0, -1)].reverse().find(s => last.observedAt - s.observedAt >= MIN_GAP_MS);
-  if (before && last.observedAt - before.observedAt <= MAX_GAP_MS) { const v = mph(before, last); if (v !== undefined) out.nowMph = v; }
+  const cutoff = last.observedAt - ESTIMATE_WINDOW_MS;
+  let count = 0, top = 0, start = last.observedAt;
+  for (let i = samples.length - 1; i >= 0 && samples[i]!.observedAt >= cutoff; i--) {
+    const pair = speedPair(samples, i);
+    if (!pair) continue;
+    if (i === samples.length - 1) out.nowMph = pair.speed;
+    top = Math.max(top, pair.speed);
+    // A reading at the edge can use an older anchor, but the displayed window stays within 15 minutes.
+    start = Math.max(cutoff, pair.from.observedAt);
+    count++;
+  }
+  if (count >= 2) { out.topMph = top; out.topMinutes = Math.max(1, Math.floor((last.observedAt - start) / 60_000)); }
   const first = samples.find(s => last.observedAt - s.observedAt <= SPEED_WINDOW_MS);
   if (first && last.observedAt - first.observedAt >= MIN_AVERAGE_MS) {
     const v = mph(first, last);
     if (v !== undefined) { out.averageMph = v; out.averageMinutes = Math.round((last.observedAt - first.observedAt) / 60_000); }
   }
   return out;
+}
+
+/** Estimate from net progress in the newest uninterrupted stretch of official road fixes. */
+export function roadEstimate(samples: readonly RoadSample[], now: number, maxAgeMs = LIVE_MAX_AGE_MS): { at: number; minutes: number } | undefined {
+  const last = samples[samples.length - 1];
+  if (!last || now - last.observedAt > maxAgeMs) return;
+  let first = last;
+  for (let i = samples.length - 2; i >= 0; i--) {
+    const prev = samples[i]!;
+    if (last.observedAt - prev.observedAt > ESTIMATE_WINDOW_MS || first.observedAt - prev.observedAt > MAX_GAP_MS) break;
+    first = prev;
+  }
+  const elapsed = last.observedAt - first.observedAt;
+  if (elapsed < SPEED_WINDOW_MS) return;
+  const speed = (first.meters - last.meters) / (elapsed / 1000);
+  if (speed < MIN_ESTIMATE_MPS || speed > MAX_SPEED_MPS) return;
+  const at = last.observedAt + 1000 * last.meters / speed;
+  if (at - now > 60 * 60_000) return;
+  return { at: Math.max(now, at), minutes: Math.round(elapsed / 60_000) };
 }
 
 /** Minutes vs the timetable, rounded; positive is late. */

@@ -609,8 +609,6 @@ main { flex: 1; padding-bottom: 24px; }
 .live-symbol { width: 1.1em; height: 1.1em; display: inline-block; vertical-align: -.15em; flex: 0 0 auto; margin-inline-end: .3em; }
 .live-symbol[data-live='true'] { color: #087443; filter: drop-shadow(0 0 3px rgba(50, 215, 120, .5)); }
 .live-symbol[data-live='false'] { color: var(--alert); }
-:root[data-theme='dark'] .live-symbol[data-live='true'] { color: #89f3ac; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme='light']) .live-symbol[data-live='true'] { color: #89f3ac; } }
 .live-glow { text-shadow: 0 0 9px rgba(60, 215, 125, .35); }
 @keyframes live-broadcast { 0%, 100% { opacity: .65; transform: scale(.94); } 50% { opacity: 1; transform: scale(1.06); } }
 @media (prefers-reduced-motion: no-preference) { :root:not([data-live-motion='off']) .live-symbol[data-live='true'] { animation: live-broadcast 2.4s ease-in-out infinite; } }
@@ -797,8 +795,6 @@ main { flex: 1; padding-bottom: 24px; }
 
 /* Bus check (Dec 2, 2026 mock-up v2): live heart, speed tiles, simple map and past-trips bar. */
 .bus-check { --bc-green: #3ddc84; --bc-green-ink: #12733c; --bc-amber: #f2b134; --bc-orange: #e8833a; --bc-red: #e05a4f; --bc-quiet: #8a96a6; margin-bottom: 12px; }
-:root[data-theme='dark'] .bus-check { --bc-green-ink: #5fe39a; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme='light']) .bus-check { --bc-green-ink: #5fe39a; } }
 .bus-check p { margin: 0; }
 .bus-check-top { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 4px 0 14px; }
 .bus-check-place { font-size: 1.15rem; font-weight: 700; }
@@ -814,11 +810,11 @@ main { flex: 1; padding-bottom: 24px; }
 .bus-check-miles { margin-top: 4px !important; font-size: 1rem; font-weight: 600; }
 .bus-check-gps { margin-top: 6px !important; font-size: 0.85rem; font-weight: 600; color: var(--muted); }
 .bus-check-hero[data-alive='true'] .bus-check-gps { color: var(--bc-green-ink); }
-.bus-check-speed { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr)); overflow-wrap: anywhere; gap: 10px; margin-top: 10px; }
-.bus-check-speed > div { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 12px 14px; }
+.bus-check-speed { display: flex; flex-wrap: wrap; overflow-wrap: anywhere; gap: 10px; margin-top: 10px; }
+.bus-check-speed > div { flex: 1 1 min(6.25rem, 100%); min-inline-size: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 12px 10px; }
 .bus-check-num { font-size: 1.75rem; font-weight: 800; line-height: 1.1; }
 .bus-check-num small { font-size: 0.95rem; font-weight: 600; color: var(--muted); }
-.bus-check-measuring { font-size: 1.05rem; font-weight: 600; color: var(--muted); }
+.bus-check-measuring { font-size: 0.8rem; font-weight: 600; color: var(--muted); }
 .bus-check-lbl { margin-top: 4px !important; font-size: 0.85rem; color: var(--muted); }
 .bus-check-note { margin-top: 6px !important; font-size: 0.85rem; color: var(--muted); }
 .bus-check-speed + .bus-check-note { padding-inline: 14px; }
@@ -871,15 +867,6 @@ main { flex: 1; padding-bottom: 24px; }
 .data-usage .health-why { display: block; font-size: 0.85rem; color: #4d6b55; }
 .data-usage .health-why.problem { color: #b42318; font-weight: 500; }
 .data-usage .health-why.unknown { color: #6b7280; }
-/* Dark theme: the light-mode inks are too dark on a dark card (Neon on #391). */
-:root[data-theme='dark'] .data-usage .health-why { color: #89f3ac; }
-:root[data-theme='dark'] .data-usage .health-why.problem { color: var(--alert); }
-:root[data-theme='dark'] .data-usage .health-why.unknown { color: var(--muted); }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme='light']) .data-usage .health-why { color: #89f3ac; }
-  :root:not([data-theme='light']) .data-usage .health-why.problem { color: var(--alert); }
-  :root:not([data-theme='light']) .data-usage .health-why.unknown { color: var(--muted); }
-}
 .data-usage .health-count { display: flex; flex-direction: column; align-items: flex-end; text-align: end; flex: none; }
 .data-usage .health-count .muted { font-size: 0.8rem; }
 .health-dot { flex: none; inline-size: 12px; block-size: 12px; border-radius: 50%; margin-top: 0.3em; background: #6b7280; }

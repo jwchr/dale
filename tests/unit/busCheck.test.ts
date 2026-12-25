@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { readdirSync, readFileSync } from 'node:fs';
 import { addToCell, summarize, type ArrivalEvent, type ConfidenceCell, type ConfidenceKey } from '../../src/domain/arrivalConfidence';
-import { addRoadSample, lastKnownSpeeds, sampleKeyFor, lateBands, minutesLate, nearestStop, roadSpeeds, usualBand, type RoadSample } from '../../src/domain/busCheck';
+import * as busCheck from '../../src/domain/busCheck';
+import { addRoadSample, lastKnownSpeeds, sampleKeyFor, lateBands, minutesLate, nearestStop, roadEstimate, roadSpeeds, usualBand, type RoadSample } from '../../src/domain/busCheck';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { LIVE_SOURCE, type LiveBusSnapshot } from '../../src/domain/liveBus';
@@ -42,6 +44,8 @@ describe('road speed from official GPS', () => {
     const short = roadSpeeds(build([at(0, 2), at(60, 1.8)]), T0 + 60_000);
     expect(short.nowMph).toBe(12);
     expect(short.averageMph).toBeUndefined(); // only one minute of history
+    expect(short.topMph).toBeUndefined();
+    expect(short.topMinutes).toBeUndefined();
   });
 
   it('reads a stopped bus as 0, small GPS wobble backwards as 0, and fixes that disagree as no speed', () => {
@@ -58,8 +62,84 @@ describe('road speed from official GPS', () => {
     list = addRoadSample(list, { observedAt: T0 + 90_000, meters: Number.NaN });
     list = addRoadSample(list, { observedAt: T0 + 90_500, meters: -1 });
     expect(list).toHaveLength(2);
-    list = addRoadSample(list, at(60 + 8 * 60, 0.5));
-    expect(list.map(s => s.observedAt - T0)).toEqual([60_000, 540_000]); // anything over 8 min older than the newest is gone
+    list = addRoadSample(list, at(60 + 18 * 60, 0.5));
+    expect(list.map(s => s.observedAt - T0)).toEqual([60_000, 1_140_000]); // 15 min plus 3 min of slack
+  });
+
+  it('keeps 15 minutes of 10-second fixes plus slack and still averages the last five minutes', () => {
+    const list = build(Array.from({ length: 110 }, (_, i) => at(i * 10, (110 - i) / 10 + Math.max(0, 79 - i) / 20)));
+    expect(list).toHaveLength(109);
+    expect(list[0]!.observedAt).toBe(T0 + 10_000);
+    // 0.15 miles per fix earlier (54 mph), then 0.1 miles per fix in the last 5 min (36 mph).
+    expect(roadSpeeds(list, T0 + 1_090_000)).toMatchObject({ nowMph: 36, averageMph: 36, averageMinutes: 5, topMph: 54, topMinutes: 15 });
+    expect(roadSpeeds(list, T0 + 1_090_000 + 120_001)).toEqual({});
+  });
+
+  it('includes a top reading at the 15-minute edge, with an earlier anchor, and ignores a faster reading before it', () => {
+    const list = build([at(-40, 6), at(-10, 5.5), at(0, 5.375), at(720, 4), at(840, 3.5), at(900, 3.35)]);
+    expect(roadSpeeds(list, T0 + 900_000)).toMatchObject({ nowMph: 9, topMph: 45, topMinutes: 15 });
+  });
+
+  it('shares the current-speed pair rule, skips a refused 120 mph pair, and never puts top below now', () => {
+    const list = build([at(0, 5), at(30, 4), at(35, 3.99), at(60, 3.9), at(90, 3.7)]);
+    expect(roadSpeeds(list, T0 + 90_000, 0)).toEqual({ nowMph: 24, topMph: 24, topMinutes: 1 });
+    expect(roadSpeeds(list.slice(0, -1), T0 + 60_000)).toEqual({ nowMph: 13 }); // only one usable pair
+    const brief = build([at(0, 3), at(30, 2.875), at(35, 2.75)]);
+    expect(roadSpeeds(brief, T0 + 35_000)).toEqual({ nowMph: 26, topMph: 26, topMinutes: 1 }); // last two fixes are only 5 s apart
+    const stopped = build([at(0, 3), at(60, 3), at(175, 3)]);
+    expect(roadSpeeds(stopped, T0 + 175_000)).toMatchObject({ nowMph: 0, topMph: 0, topMinutes: 2 });
+  });
+});
+
+describe('arrival estimate from official GPS', () => {
+  it('requires 5:00 of progress and measures the arrival from the last fix', () => {
+    const estimates = (sec: number) => roadEstimate([at(0, 2), at(150, 1.5), at(sec, 1)], T0 + 310_000);
+    expect(estimates(299)).toBeUndefined();
+    // 1 mile in 5 minutes is 12 mph. One mile left takes 5 more minutes: 7:40 + 5 + 5 = 7:50 AM.
+    expect(estimates(300)).toEqual({ at: T0 + 600_000, minutes: 5 });
+    expect(estimates(334)).toBeUndefined(); // 184 seconds between the final two fixes
+    expect(roadEstimate([at(0, 2), at(180, 1.5), at(334, 1)], T0 + 334_000)?.minutes).toBe(6);
+  });
+
+  it('includes the 15-minute edge and ignores older fixes', () => {
+    const list = build([at(-1, 20), ...Array.from({ length: 6 }, (_, i) => at(i * 180, 7 - i))]);
+    expect(roadEstimate(list, T0 + 900_000)).toEqual({ at: T0 + 1_260_000, minutes: 15 });
+  });
+
+  it('uses only fixes after the last gap over three minutes and still needs five minutes', () => {
+    const list = build([at(0, 30), at(119, 25), at(300, 2), at(480, 1.4), at(600, 1)]);
+    expect(roadEstimate(list, T0 + 600_000)).toEqual({ at: T0 + 900_000, minutes: 5 });
+    expect(roadEstimate([...list.slice(0, -1), at(599, 1)], T0 + 599_000)).toBeUndefined();
+  });
+
+  it('rejects backward progress and uses the unrounded 2 mph and 35 m/s speed limits', () => {
+    const estimateAtSpeed = (mps: number) => roadEstimate([
+      { observedAt: T0, meters: 300 * mps }, { observedAt: T0 + 150_000, meters: 150 * mps }, at(300, 0),
+    ], T0 + 300_000);
+    expect(roadEstimate([at(0, 1), at(150, 1.5), at(300, 2)], T0 + 300_000)).toBeUndefined();
+    expect(estimateAtSpeed(0)).toBeUndefined();
+    expect(estimateAtSpeed(1.99 * MILE / 3600)).toBeUndefined();
+    expect(estimateAtSpeed(2 * MILE / 3600)).toEqual({ at: T0 + 300_000, minutes: 5 });
+    expect(estimateAtSpeed(35)).toBeDefined();
+    expect(estimateAtSpeed(35.01)).toBeUndefined();
+  });
+
+  it('accepts exactly 60 minutes from now, rejects anything farther, and clamps an elapsed arrival to now', () => {
+    const list = [3900, 3750, 3600].map((meters, i) => ({ meters, observedAt: T0 + i * 150_000 }));
+    // 300 m in 300 s leaves 3600 m at 1 m/s. The arrival is 3600 s after the last fix.
+    expect(roadEstimate(list, T0 + 300_000)).toEqual({ at: T0 + 3_900_000, minutes: 5 });
+    expect(roadEstimate(list.map(s => ({ ...s, meters: s.meters + 1 })), T0 + 300_000)).toBeUndefined();
+    const near = list.map(s => ({ ...s, meters: s.meters - 3599 }));
+    expect(roadEstimate(near, T0 + 302_000)).toEqual({ at: T0 + 302_000, minutes: 5 });
+  });
+
+  it('withholds the estimate once the newest fix is stale, with an optional age limit', () => {
+    const list = [at(0, 2), at(150, 1.5), at(300, 1)];
+    expect(roadEstimate([], T0)).toBeUndefined();
+    expect(roadEstimate(list, T0 + 420_000)).toBeDefined();
+    expect(roadEstimate(list, T0 + 420_001)).toBeUndefined();
+    expect(roadEstimate(list, T0 + 301_000, 1000)).toBeDefined();
+    expect(roadEstimate(list, T0 + 301_001, 1000)).toBeUndefined();
   });
 });
 
@@ -199,4 +279,36 @@ it('shows the map straight away, with no Show the map button', () => {
     expect(html).not.toContain(t.progress.showMap);
     expect(html).not.toContain('aria-expanded');
   }
+});
+
+it("hides Dale's available estimate for a bus with fresh GPS that NJ Transit says has passed", () => {
+  const dep = departuresOn(liveDataset, { stopId: '2', date: '20261104' }).find(d => d.tripId === 'T1')!;
+  const observedAt = NOW - 12_000;
+  const feed = { state: 'ok' as const, timestamp: observedAt };
+  // Server rendering has no collected fixes. Supply an available estimate to exercise the page's visibility rule.
+  const estimate = vi.spyOn(busCheck, 'roadEstimate').mockReturnValue({ at: NOW + 600_000, minutes: 5 });
+  try {
+    const render = (predictionAt: number) => renderToStaticMarkup(createElement(BusCheck, {
+      ds: liveDataset, dep, toStopId: '3', lang: 'en', t: strings.en, now: NOW, api: 'https://dale-live.test.workers.dev',
+      routeBadge: null, place: 'Destination', stopName: 'Boarding Stop', locked: true, lockedVehicleId: 'fixture-bus',
+      lockedLive: { state: 'available', snapshot: {
+        v: 1, source: LIVE_SOURCE, feedVersion: liveDataset.meta.feedVersion, receivedAt: NOW, tripInstanceId: dep.tripInstanceId,
+        vehicles: feed, updates: feed, updatedAt: observedAt, skippedStops: [],
+        observations: [{ tripInstanceId: dep.tripInstanceId, vehicleId: 'fixture-bus', observedAt, lat: 40.9, lon: -74 }],
+        predictions: [{ stopIndex: dep.stopIndex, observedAt, at: predictionAt, kind: 'departure' }],
+      } },
+    }));
+    expect(render(NOW + 180_000)).toContain('Dale&#x27;s estimate: about 10\u00a0min (7:30\u00a0AM), from its speed over the last 5\u00a0min');
+    const passed = render(NOW - 60_000);
+    expect(passed).toContain(busCheckStrings.en.passed);
+    expect(passed).not.toContain('Dale&#x27;s estimate');
+  } finally {
+    estimate.mockRestore();
+  }
+});
+
+it('keeps no dark-mode colors for single parts of a page: the one look is light, so they turn unreadable on dark phones', () => {
+  const dir = new URL('../../src/ui/', import.meta.url);
+  for (const file of readdirSync(dir).filter(name => name.endsWith('.css')))
+    expect(readFileSync(new URL(file, dir), 'utf8'), file).not.toMatch(/:root(\[data-theme='dark'\]|:not\(\[data-theme='light'\]\)) +[^\s{]/);
 });
