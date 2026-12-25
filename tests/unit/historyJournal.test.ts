@@ -646,13 +646,14 @@ it('keeps the ghost conflict list when dropping optional counts makes room (Code
   expect(JSON.parse(text)).toEqual(compact);
 });
 
-it('writes the old prediction objects while the rows writer is off (first deploy of plan #523)', () => {
-  expect(PREDICTION_ROWS_WRITER).toBe(false);
-  const h = harness(), journal = new HistoryJournal(h.storage, ds, ds.meta.feedVersion, true);
+it.each([['compact rows by default (second deploy of plan #523)', undefined], ['the old objects with the rows writer off', false]] as const)('writes predictions as %s, and Earlier buses reads them the same', (_name, rows) => {
+  expect(PREDICTION_ROWS_WRITER).toBe(true);
+  const h = harness(), journal = new HistoryJournal(h.storage, ds, ds.meta.feedVersion, true, rows);
   journal.setEnabled(true, NOW);
   journal.complete(journal.beginAttempt(NOW)!, feed(), NOW, updatesFeed([{ ...update, predictions: [prediction] }]));
   const body = JSON.parse(String(h.db.prepare('SELECT body FROM dale_history_batches').get()!.body));
-  expect(body.tripChanges).toEqual([{ ...update, predictions: [prediction] }]);
+  expect(body.tripChanges).toEqual([rows === false ? { ...update, predictions: [prediction] }
+    : { ...update, predictionRows: [[prediction.stopIndex, (prediction.at - update.observedAt) / 1000, 0]] }]);
   const state: EarlierState = { v: 1, context: 'ctx', checkpoint: 0, coverageStart: 0, through: NOW, gap: false, trips: {} };
   createEarlierDomain(ds).fold(state, body, NOW);
   expect(state.trips[update.tripInstanceId]?.predictions).toEqual({ '2:arrival': prediction });

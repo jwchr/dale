@@ -22,8 +22,8 @@ const MAX_JOURNAL_BYTES = 400_000_000, MAX_DATABASE_BYTES = 2_000_000_000;
 const PREDICTION_JOURNAL_FRACTION = 0.8, PREDICTION_ARCHIVE_LAG_MS = 15 * 60_000;
 // The bytes a batch's prediction omission marker adds to its JSON: `,"omissionReason":"predictions-payload-limit"`.
 const PREDICTION_MARKER_BYTES = JSON.stringify({ omissionReason: 'predictions-payload-limit' }).length - 1;
-// Plan #523 rollout: the first deploy ships the reader with the rows writer off; a second deploy turns it on.
-export const PREDICTION_ROWS_WRITER = false;
+// Plan #523 rollout, second deploy: the reader has been live since Dec 24, 2026, so the rows writer is on.
+export const PREDICTION_ROWS_WRITER = true;
 // Conservative per-attempt reservation covers journal insert/metadata,
 // existing relay cache writes, authentication rollover and one alarm reschedule.
 // 1,000,000 SQL rows written a day on Workers Paid (D85; 31 days is 31 million, inside the 50 million included
