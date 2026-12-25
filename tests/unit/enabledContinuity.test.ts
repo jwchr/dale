@@ -202,6 +202,38 @@ describe('post-acknowledgement transition readiness', () => {
     expect(result.checkpoint.archive.lastSuccessAt).toBeGreaterThan(result.boundaryAt);
     expect(readTimes.length).toBeGreaterThan(1); // fresh receipts for an old attempt did NOT qualify
   });
+  // After the deferral: a healthy read of a collector that kept saving.
+  const progressed = (clock: number) => {
+    const raw = collection(); raw.alarmAt = clock + 30000; raw.lastAttemptAt = raw.completedAttempt = clock - 1000;
+    raw.lastSuccessAt = clock - 500; raw.archive.lastSuccessAt = clock - 100; raw.archive.verifiedObjects++; raw.observations++;
+    return raw;
+  };
+  it('reads again after a refused read, and a healthy read then passes', async () => {
+    const before = enabledCheckpoint(collection(), ds.meta.feedVersion, NOW); let clock = NOW, reads = 0;
+    const result = await waitForTransitionProgress(before, async () => {
+      if (++reads === 1) throw new Error('timed out');
+      const raw = progressed(clock); if (reads === 2) raw.stale = true;
+      return enabledCheckpoint(raw, ds.meta.feedVersion, clock);
+    }, NOW, { clock: () => clock, sleep: async (ms: number) => { clock += ms; } });
+    expect(reads).toBe(3);
+    expect(result.checkpoint.completedAttempt).toBeGreaterThan(result.boundaryAt);
+  });
+  it('still fails when no read is healthy by the deadline', async () => {
+    const before = enabledCheckpoint(collection(), ds.meta.feedVersion, NOW); let clock = NOW, reads = 0;
+    await expect(waitForTransitionProgress(before, async () => {
+      reads++; return enabledCheckpoint({ ...progressed(clock), enabled: false }, ds.meta.feedVersion, clock);
+    }, NOW, { clock: () => clock, sleep: async (ms: number) => { clock += ms; } })).rejects.toThrow('enabled-continuity-unverified');
+    expect(reads).toBeGreaterThan(10);
+    expect(clock).toBeLessThanOrEqual(NOW + TRANSITION_PROOF_MS);
+  });
+  it('fails at once when a healthy read shows saved evidence went backwards', async () => {
+    const before = enabledCheckpoint(collection(), ds.meta.feedVersion, NOW); let clock = NOW, reads = 0;
+    await expect(waitForTransitionProgress(before, async () => {
+      reads++; const raw = progressed(clock); raw.observations = before.observations - 1;
+      return enabledCheckpoint(raw, ds.meta.feedVersion, clock);
+    }, NOW, { clock: () => clock, sleep: async (ms: number) => { clock += ms; } })).rejects.toThrow();
+    expect(reads).toBe(1);
+  });
   it('caps reads by the absolute remaining deadline and refuses a valid result that arrives at expiry', async () => {
     const before = enabledCheckpoint(collection(), ds.meta.feedVersion, NOW); let clock = NOW; let finalTimeout: number | undefined;
     await expect(waitForTransitionProgress(before, async (timeoutMs: number) => {
