@@ -55,6 +55,12 @@ interface Storage extends Partial<HistoryStorage> {
 interface State { storage: Storage; blockConcurrencyWhile<T>(fn: () => Promise<T>): Promise<T>; waitUntil?(work: Promise<unknown>): void }
 interface Env extends Credentials, RideEnv, RoutingEnv { LIVE_GATES?: string; RAW_ARCHIVE?: string; RAW_OVERFLOW?: string; RAIL_GTFSRT_RAW?: string; RAILDATA_RAW?: string; BUSDV_RAW?: string; TRAFFIC_RAW?: string; WEATHER_RAW?: string; HISTORY_COLLECTION?: string; HISTORY_CADENCE_TEST_UNTIL?: string; ARRIVAL_BACKFILL?: string; ARRIVAL_CONFIDENCE?: string; EARLIER_BUSES?: string; TRANSIT_TROUBLE?: string; OWNER_HISTORY_SECRET?: string; HISTORY_ARCHIVE?: HistoryBucket; FEED: { idFromName(name: string): unknown; get(id: unknown): { fetch(request: Request): Promise<Response> } } }
 const OWNER_OVERFLOW_PROBE_PATH = '/v1/owner/raw-overflow-probe';
+/** Internal only: the five-minute backup timer asks the feed object to restart a stopped alarm. The public router refuses it.
+ * A Stats address with a query, because for five minutes after a deploy the feed object still runs the previous code:
+ * that code refuses this one without asking NJ Transit, while an unknown path would start a poll (CodeRabbit on #540). */
+const WAKE_PATH = STATS_PATH + '?wake=1';
+/** Older than this, a missing alarm means the chain stopped; a running alarm (which also reads as none) polled just now. */
+const WAKE_AFTER_MS = 120_000;
 // URL.search is also empty for a bare question mark.
 const hasQuery = (url: URL) => url.href.startsWith(url.origin + url.pathname + '?');
 const FLEET_CACHE = `public, max-age=${FLEET_CACHE_S}, must-revalidate`;
@@ -892,6 +898,13 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
     }
     async fetch(request: Request): Promise<Response> {
       const url = new URL(request.url);
+      if (url.pathname + url.search === WAKE_PATH) {
+        // Cloudflare drops an alarm after its last failed retry (about two minutes), so a longer storage outage would
+        // end saving until someone opens the app. This only sets the usual alarm again; it never polls by itself.
+        await this.ready;
+        if (clock() - this.saved.pollAt > WAKE_AFTER_MS && await this.ctx.storage.getAlarm?.() === null) await this.arm();
+        return new Response(null, { status: 204 });
+      }
       if (url.pathname === LATEST_PATH) {
         if (request.method !== 'GET') return new Response('Method not allowed', { status: 405, headers: { allow: 'GET' } });
         if (hasQuery(url)) return new Response('Invalid latest query', { status: 400 });
@@ -1116,6 +1129,11 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
   const schedule = JSON.stringify(ds), { trips } = departureIndex(ds);
   let scheduleVersion: Promise<string> | undefined;
   return {
+    /** The Cron Trigger in wrangler.jsonc: a backup for the feed object's own alarm (docs/HISTORY_COLLECTION.md). */
+    async scheduled(_controller: unknown, env: Pick<Env, 'FEED'>): Promise<void> {
+      try { await env.FEED.get(env.FEED.idFromName('corridor-v1')).fetch(new Request('https://internal' + WAKE_PATH)); }
+      catch { /* The next run, five minutes later, tries again. */ }
+    },
     async fetch(request: Request, env: Env): Promise<Response> {
       const origin = request.headers.get('origin'), url = new URL(request.url);
       const headers = new Headers({ 'access-control-allow-origin': 'https://jwchr.github.io', 'vary': 'Origin', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });

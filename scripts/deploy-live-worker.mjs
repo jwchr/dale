@@ -81,6 +81,7 @@ async function run() {
     || !isDeepStrictEqual(config.compatibility_flags, ['nodejs_compat', 'enable_request_signal'])
     || !isDeepStrictEqual(before.runtime.compatibility_flags, firstRoutingUpload ? ['nodejs_compat'] : config.compatibility_flags)
     || !isDeepStrictEqual(config.migrations, knownMigrations)
+    || !isDeepStrictEqual(config.triggers, { crons: ['*/5 * * * *'] })
     || !isDeepStrictEqual(config.durable_objects?.bindings, [{ name: 'FEED', class_name: 'BusFeed' }, { name: 'ROUTING_GATE', class_name: 'RoutingGate' }])
     || !firstRoutingUpload && (before.runtime.migration_tag !== 'v2' || !routingNamespaceOk(routingGate))
     || routingSettings.some(b => b.type !== 'plain_text' || typeof b.text !== 'string')
