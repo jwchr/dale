@@ -18,7 +18,7 @@ import { newRawArchiveState, RawArchive } from '../../worker/raw-archive';
 import { createFeedClass, createRouter } from '../../worker/service';
 import { readGhostRuns, readTrouble, retainGhostBoardFixes, TransitTrouble, TROUBLE_LIMITS } from '../../worker/transit-trouble';
 import { METHOD_VERSION } from '../../worker/transit-trouble-summary';
-import { ArchiveFailure, TroubleArchive } from '../../worker/transit-trouble-archive';
+import { ArchiveFailure, BATCHES_PER_STEP, TroubleArchive } from '../../worker/transit-trouble-archive';
 import { MAX_POLL_GAP, dayWindow, flushGhostFixes, foldPoll, isoDate, matchContext, newWork, readBatch, utcDate, type TroubleBatch } from '../../worker/transit-trouble-reducer';
 import { batch, date, east, fixture, point, SECRET, service, STOP, TRIP, VEHICLE } from '../helpers/transitTrouble';
 
@@ -126,7 +126,7 @@ function replayHarness(ds = schedule()) {
   const seal = journalContext(ds, r2);
   const control = () => JSON.parse(String(db.prepare('SELECT body FROM dale_trouble_control WHERE method=?').get(METHOD_VERSION)?.body));
   const latest = async () => (await readTrouble(storage).json()).latestDay?.date;
-  return { ...r2, db, storage, archive, board, start, seal, control, latest, ds };
+  return { ...r2, db, storage, journal, archive, board, start, seal, control, latest, ds };
 }
 
 function bundle(seenAt: number, vehicle_id: string | null = VEHICLE) {
@@ -1830,6 +1830,37 @@ describe('Ghost rollup round eight', () => {
       expect.objectContaining({ key: expect.arrayContaining(['24:10']), scheduledAt: named, bucket: 'neither' }),
     ]);
   });
+
+  it('waits for the read allowance when it runs out before the overnight search, and never calls it a size limit', async () => {
+    const old = schedule(24 * 3600 + 10 * 60), installed = schedule();
+    installed.meta.feedVersion = 'synthetic-overnight-allowance';
+    installed.meta.builtAt = new Date(nextMorning - MINUTE).toISOString();
+    const h = replayHarness(installed), seal = journalContext(old, h);
+    const named = east('00:10:00', '2026-12-02');
+    // An unrelated receipt comes first, so the day's own schedule needs the overnight search.
+    const other = east('00:00:00', '2026-12-02');
+    h.seal(other, batch(installed, other, [point(other, '20261202')]));
+    seal(named, batch(old, named, [], [], { census: [{ ...point(named), ...fix(named, 0.6) }] }));
+    const stops: string[] = [];
+    const worker = new TransitTrouble(h.storage, h.journal, h.bucket,
+      { ds: installed, board: h.board, archive: h.archive, bucket: h.bucket }, reason => stops.push(reason));
+    // The first try only meets a slow read, so the day waits with its search still to do.
+    const slow = vi.spyOn(TroubleArchive.prototype, 'firstContext').mockRejectedValueOnce(new ArchiveFailure('step-limit', 'io-timeout'));
+    try { await worker.step(nextMorning, 5_000); } finally { slow.mockRestore(); }
+    stops.length = 0;
+    // Every step starts with room for one public page or the first three dates, but not for the overnight search after them.
+    const almostSpent = h.db.prepare("UPDATE dale_trouble_control SET body=json_set(body,'$.b',?)");
+    for (let i = 5; i < 15 && !stops.length; i++) {
+      almostSpent.run(TROUBLE_LIMITS.b - 12 - (2 * BATCHES_PER_STEP + 2));
+      await worker.step(nextMorning + i * MINUTE, 5_000);
+    }
+    expect(stops).toEqual(['r2-budget']);
+    expect(h.control().job?.ghostSkip).toBeUndefined();
+    expect(h.control().ghostPending).toMatchObject({ date });
+    // The allowance is back the next UTC day, and the day is counted.
+    for (let i = 0; i <= 40; i++) await worker.step(nextMorning + 24 * 60 * MINUTE + i * MINUTE, 5_000);
+    expect(h.available.get(rollupKey(rollupDate)), JSON.stringify(h.control())).toBeDefined();
+  });
 });
 
 it('CR9-1 marks known skipped days inside a last-seven-runs window as incomplete', async () => {
@@ -2799,14 +2830,16 @@ describe('Ghost rollup round fourteen', () => {
     ['a slow read of the day itself', '2026-12-01', new ArchiveFailure('step-limit', 'io-timeout')],
     ['a read limit on the next day', '2026-12-02', null],
     ['a read limit on the day before', '2026-11-30', null],
+    ['a schedule over the size limit on the next day', '2026-12-02', new ArchiveFailure('context-limit')],
+    ['a schedule over the size limit on the day before', '2026-11-30', new ArchiveFailure('context-limit')],
   ] as const)('still counts a ghost day after %s', async (_, probed, answer) => {
     const h = replayHarness(), at0 = dayWindow(probed.replaceAll('-', '')).start;
     h.seal(AT, batch(h.ds, AT, [], [], { census: [{ ...point(AT), ...fix(AT, 0.6) }] }));
     const real = TroubleArchive.prototype.firstContext;
     let hit = 0;
     const probe = vi.spyOn(TroubleArchive.prototype, 'firstContext').mockImplementation(function (this: TroubleArchive, ...args) {
-      // The slow read happens once; a read limit is met every time.
-      if (args[0] !== at0 || (hit++ && answer)) return real.apply(this, args);
+      // The slow read happens once; a read or size limit is met every time.
+      if (args[0] !== at0 || (hit++ && answer?.reason === 'step-limit')) return real.apply(this, args);
       return answer ? Promise.reject(answer) : Promise.resolve(answer);
     });
     try {

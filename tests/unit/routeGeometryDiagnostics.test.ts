@@ -363,4 +363,5 @@ it('refuses route geometry over the Worker’s UTF-8 byte limit with a counts-on
   expect(diagnostic).toMatchObject({ reason: 'byte-limit', byteLimit: MAX_GEOMETRY_BYTES });
   expect(diagnostic.bytes).toBeGreaterThan(MAX_GEOMETRY_BYTES);
   expect(JSON.stringify(diagnostic)).not.toMatch(SECRETS);
+  expect(JSON.stringify(diagnostic)).not.toContain('雪');
 }, 30_000);

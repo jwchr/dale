@@ -270,14 +270,15 @@ it('reports quota-paused routes independently of readiness and allows unavailabl
 
 it('reports cuts on the status, board, readings and fleet answers', () => {
   const health: LimitHealth = { ...healthy(), status: { updateDiagnostics: { trimmedUpdates: 7 } },
-    pabtGates: { truncated: true }, latest: { omitted: 4 }, fleet: { omitted: 2 } };
+    pabtGates: { truncated: true }, latest: { omitted: 4, sources: [{ omitted: 3 }, {}, { omitted: 2 }] }, fleet: { omitted: 2 } };
   expect(limitProblems(health, NOW)).toEqual([
     'Dale left 7 trip updates out of its latest live answer because it was too large.',
     'Dale left rows out of the Port Authority gate board because it was too large.',
     'Dale left 4 readings out of its latest data answer at the row limit.',
+    'Dale left 5 readings out of its latest data answer because it was too large.',
     'Dale left 2 bus or train positions out of the live map answer at a row limit.',
   ]);
-  expect(limitProblems({ ...healthy(), status: {}, pabtGates: { truncated: false }, fleet: { omitted: 0 } }, NOW)).toEqual([]);
+  expect(limitProblems({ ...healthy(), status: {}, pabtGates: { truncated: false }, latest: { sources: [{}] }, fleet: { omitted: 0 } }, NOW)).toEqual([]);
 });
 
 it('retains stops from before UTC midnight for 24 hours and ignores older servers, old events and future events', () => {
@@ -297,6 +298,12 @@ it('retains stops from before UTC midnight for 24 hours and ignores older server
   ]);
   for (const t of [NOW - 24 * 3_600_000, NOW + 1]) expect(limitProblems({ ...health, limits: events(t) }, NOW)).toEqual([]);
   expect(limitProblems(health, NOW)).toEqual([]);
+});
+
+it('says when road time limits could not be read', () => {
+  const roadTimes = (unavailable?: true) => limitProblems({ ...healthy(), limits: { roadTimes: { lastRefusal: null, unavailable } } }, NOW);
+  expect(roadTimes(true)).toEqual(['Dale could not read whether road times hit a limit.']);
+  expect(roadTimes()).toEqual([]);
 });
 
 it('reports a missing saved schedule and says when a context limit gets one retry', () => {
