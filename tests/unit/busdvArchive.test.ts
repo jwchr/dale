@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { boardLocations, BusDvArchive, BUSDV_FEEDS, BUSDV_REQUEST_LIMIT, STATEWIDE_RADIUS, VEHICLE_AREAS, VEHICLE_MODES,
   TRIP_STOPS_PER_HOUR, busDvCoverage, busDvCoverageStatus, busDvLocationCodes, busDvTripRefs, newBusDvState,
   pabtGateRows, PABT_BYTES_MAX, PABT_GATE_MS, PABT_ROWS_MAX, type BusDvPlan, type PabtBoard, type BusDvState } from '../../worker/busdv-archive';
+import { BOARD_COVERS_MS } from '../../worker/gate-collector';
 import { HISTORY_INTERVAL_MS } from '../../worker/history-journal';
 
 // Acceptance evidence: the day simulations check every mode, board gap (including the start/end
@@ -856,7 +857,7 @@ describe('Port Authority gate page (Jeff, Nov 28, 2026: "Dale served the gate hi
     expect(parsed.rows).toHaveLength(3_000);
     expect(new TextEncoder().encode(JSON.stringify(parsed.rows)).length).toBeLessThan(PABT_BYTES_MAX);
   });
-  it('asks Port Authority at least every 2 minutes on top of the rotation, once per poll, and saves its rows', async () => {
+  it('asks Port Authority every 90 seconds, before the live gates would ask by route, on top of the rotation, once per poll, and saves its rows', async () => {
     const h = harness(300);
     h.answers.getBusDV = call => Response.json(call.fields.stop === 'PABT' ? board : { DVTrip: [] });
     const pabtAt: number[] = [];
@@ -868,8 +869,9 @@ describe('Port Authority gate page (Jeff, Nov 28, 2026: "Dale served the gate hi
       if (asks.length) pabtAt.push(NOW + offset);
     }
     const gaps = pabtAt.slice(1).map((t, n) => t - pabtAt[n]!);
-    expect(Math.max(...gaps)).toBeLessThanOrEqual(PABT_GATE_MS);
-    expect(pabtAt.length).toBeLessThanOrEqual(HOUR / PABT_GATE_MS + 1);
+    expect(new Set(gaps)).toEqual(new Set([90_000]));
+    // A slow answer (12 seconds) and the next alarm still leave the board fresh enough that no route is asked by itself.
+    expect(90_000 + 12_000).toBeLessThan(BOARD_COVERS_MS);
     expect(h.pabt!.rows[0]).toEqual(expect.objectContaining({ route: '166', gate: '80' }));
     expect(JSON.stringify(h.pabt)).not.toContain('9999');
     expect(JSON.stringify(h.state)).not.toContain('CRESSKILL');

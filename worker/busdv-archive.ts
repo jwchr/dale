@@ -87,9 +87,12 @@ export interface BusDvState {
 export interface PabtBoard { at: number; rows: PabtGateRow[]; total: number; truncated: boolean }
 /** One Port Authority board row as NJ Transit sent it: route, destination, scheduled time, gate, status. */
 export interface PabtGateRow { route: string; header: string; sched: string; gate: string; status: string }
-/** Port Authority's board is asked at least this often, so a posted gate is never more than about 2 minutes old
+/** Port Authority's board is asked again after this long: at the third 30-second poll, so about every 90 seconds even when
+ * polls run a little early. That is before the live gates would ask for each route by itself (BOARD_COVERS_MS, 115
+ * seconds): about 10 more boards an hour instead of a request for every route every two minutes
+ * (Dec 25, 2026). A posted gate is never more than about 2 minutes old
  * (Jeff, Nov 28, 2026: "Dale served the gate himself", for the travel helper's 166 trip). */
-export const PABT_GATE_MS = 2 * 60_000;
+export const PABT_GATE_MS = 80_000;
 /** BusFeed uses SQLite storage. Leave room for the matching rows in the same saved value. */
 export const PABT_ROWS_MAX = 3_000, PABT_BYTES_MAX = 750_000;
 const PABT_FIELD_MAX = 80;

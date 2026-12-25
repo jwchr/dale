@@ -74,19 +74,33 @@ describe('live gates from the saved Port Authority board (no request of their ow
     expect(BOARD_COVERS_MS).toBeGreaterThan(60_000);
   });
 
-  it('does not wait on the board when a newer board drops the route or posts no gate for it', async () => {
-    // A newer board without the route ends the wait.
-    const dropped = collector(true, true); dropped.setTime(at);
-    dropped.gates.ingestBoard([row()], at);
-    dropped.setTime(at + 30_000); dropped.gates.ingestBoard([row({ public_route: '999' })], at + 30_000);
-    dropped.setTime(at + 61_000); await dropped.gates.poll();
-    expect(dropped.fetched.some(url => url.endsWith('getBusDV'))).toBe(true);
-    // A row for the route that names another terminal posts no gate, so it never starts a wait.
-    const rejected = collector(true, true); rejected.setTime(at);
-    rejected.gates.ingestBoard([row({ timing_point_id: 'ELSEWHERE' })], at);
-    expect(rejected.gates.answer().postings).toEqual([]);
-    rejected.setTime(at + 61_000); await rejected.gates.poll();
-    expect(rejected.fetched.some(url => url.endsWith('getBusDV'))).toBe(true);
+  it('a fresh whole board answers every route, also one it posts no gate for, so nothing is asked (Dec 25, 2026)', async () => {
+    // The board is the same NJ Transit call without a route: a route it leaves out has no gate to give.
+    for (const other of [row({ public_route: '999' }), row({ timing_point_id: 'ELSEWHERE' })]) {
+      const c = collector(true, true); c.setTime(at);
+      c.gates.ingestBoard([other], at);
+      expect(c.gates.answer().postings).toEqual([]);
+      expect(c.gates.answer().routes).toEqual([{ route: '165', state: 'empty', lastSuccessAt: at, lastAttemptAt: at }]);
+      c.setTime(at + 61_000); await c.gates.poll();
+      c.setTime(at + BOARD_COVERS_MS - 1); await c.gates.poll();
+      expect(c.reserved).toEqual([]); expect(c.fetched).toEqual([]);
+      c.setTime(at + BOARD_COVERS_MS); await c.gates.poll();
+      expect(c.fetched.some(url => url.endsWith('getBusDV'))).toBe(true);
+    }
+  });
+
+  it('an empty board covers nothing, and routes ask for themselves', async () => {
+    const c = collector(true, true); c.setTime(at);
+    c.gates.ingestBoard([], at); await c.gates.poll();
+    expect(c.fetched.some(url => url.endsWith('getBusDV'))).toBe(true);
+  });
+
+  it('a board with no readable route covers nothing, and routes ask for themselves (Neon review #574)', async () => {
+    const c = collector(true, true); c.setTime(at);
+    c.gates.ingestBoard([row({ public_route: undefined }), row({ public_route: '' })], at);
+    expect(c.gates.answer().routes?.map(r => [r.route, r.state])).toEqual([['165', 'unavailable']]);
+    await c.gates.poll();
+    expect(c.fetched.some(url => url.endsWith('getBusDV'))).toBe(true);
   });
 
   it('keeps a posted gate when a newer board lists the route but matches none of its trips', async () => {
@@ -96,13 +110,15 @@ describe('live gates from the saved Port Authority board (no request of their ow
     const answer = c.gates.answer();
     expect(answer.postings).toEqual([{ tripInstanceId: 't@20261126', boardingIndex: 0, gate: '222', door: '3', source: 'njt-departurevision', ageMs: 30_000 }]);
     expect(answer.routes).toEqual([{ route: '165', state: 'ready', lastSuccessAt: at, lastAttemptAt: at }]);
-    // That board did not cover the route, so the route asks for itself instead of waiting.
-    c.setTime(at + 61_000); await c.gates.poll();
-    expect(c.fetched.some(url => url.endsWith('getBusDV'))).toBe(true);
-    expect(c.gates.answer().postings?.[0]?.gate).toBe('400');
+    // The kept gate expires by its own age, and the next board without one then says so.
+    const later = at + GATE_MAX_AGE_MS;
+    c.setTime(later); c.gates.ingestBoard([row({ timing_point_id: 'ELSEWHERE' })], later);
+    expect(c.gates.answer().postings).toEqual([]);
+    expect(c.gates.answer().routes).toEqual([{ route: '165', state: 'empty', lastSuccessAt: later, lastAttemptAt: later }]);
+    expect(c.fetched).toEqual([]);
   });
 
-  it('keeps a board gate shown until the next 2-minute board, then lets it expire', () => {
+  it('keeps a board gate shown until the next board, then lets it expire', () => {
     const c = collector(); c.setTime(at);
     c.gates.ingestBoard([row()], at);
     c.setTime(at + GATE_MAX_AGE_MS - 1); expect(c.gates.answer().postings).toHaveLength(1);
