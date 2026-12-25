@@ -38,7 +38,9 @@ A BUSDV2 row becomes a bus position for a trip only when all of these hold:
 
 1. The main feed's own answer is good (`ok`), and it has no position for that trip instance under two minutes old. The
    main feed always wins; the two are never mixed for one trip.
-2. The row's trip number is a trip in Dale's current schedule, and its `VehicleRoute` is that trip's route.
+2. The row's trip number is a trip in Dale's current schedule, and its `VehicleRoute` is that trip's route number, with
+   or without the trailing letter. (BUSDV2 says 163 for a 163T trip: 456 of 3,748 corridor rows on Dec 25 differ only
+   that way, and no row differs otherwise.)
 3. The service date resolves with the existing `resolveOmittedDate`: exactly one active date fits, or the row is not used.
 4. The bus number is valid, the coordinates are valid, and no other row in the same answer puts another bus on that
    trip or this bus on another trip. Repeated identical rows count once.
