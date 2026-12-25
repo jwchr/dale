@@ -227,7 +227,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         lastBoardIndexFailureAt: this.ghostBoard?.lastFailureAt ?? null,
         earlierBuses: { lastSuccessAt: earlierSuccess ?? null, lastRefusal: earlier ? { reason: earlier.reason, at: earlier.at } : null },
         droppedBatches: { count: dropped?.count ?? 0, lastAt: dropped?.lastAt ?? null },
-        roadTimes: await roadTimesHealth(this.env) ?? { lastRefusal: null },
+        roadTimes: await roadTimesHealth(this.env),
         lastLimit: lastLimit ? { job: lastLimit.job, reason: lastLimit.reason, at: lastLimit.at } : null,
       };
     }

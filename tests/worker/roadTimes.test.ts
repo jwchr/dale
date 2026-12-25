@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { RoutingGate, UPSTREAM_PER_DAY, UPSTREAM_PER_HOUR, type RoutingEnv, type GateStorage } from '../../worker/road-times';
+import { RoutingGate, roadTimesHealth, UPSTREAM_PER_DAY, UPSTREAM_PER_HOUR, type RoutingEnv, type GateStorage } from '../../worker/road-times';
 import { createFeedClass, createRouter } from '../../worker/service';
 import { ROAD_PHONE_TIMEOUT, ROAD_WORKER_DEADLINE } from '../../src/domain/nyNow';
 import { NY_NOW, NY_ORIGIN, nyDataset, roadStop } from '../helpers/nyNow';
@@ -310,6 +310,11 @@ it('keeps the FOSSGIS call caps across a gate restart, and fails closed when its
   }, { ROUTING_GATE: { idFromName: () => 'gate', get: () => gate } } as never);
   const publicAnswer = await worker.fetch(new Request(new URL('/v1/collection', path))).then(res => res.json());
   expect(publicAnswer.limits.roadTimes).toEqual({ lastRefusal: { reason: 'daily-cap', at: clock } });
+  // A gate that errors or cannot be reached is not reported as fine. No gate at all is.
+  const readGate = (answer: () => Promise<Response>) => roadTimesHealth({ ROUTING_GATE: { idFromName: () => 'gate', get: () => ({ fetch: answer }) } });
+  for (const answer of [async () => new Response(null, { status: 500 }), async () => { throw new Error('gate down'); }])
+    expect(await readGate(answer)).toEqual({ lastRefusal: null, unavailable: true });
+  expect(await roadTimesHealth({})).toEqual({ lastRefusal: null });
   expect(upstream).toHaveBeenCalledTimes(1);
   // Saved times older than a day no longer count.
   const old = gateState(Array.from({ length: UPSTREAM_PER_DAY }, () => clock - 25 * 60 * 60_000));

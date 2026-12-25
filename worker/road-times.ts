@@ -25,17 +25,17 @@ export interface RoutingEnv extends RoutingSettings {
   ROUTING_GATE?: { idFromName(name: string): unknown; get(id: unknown): { fetch(request: Request): Promise<Response> } };
 }
 
-export async function roadTimesHealth(env: RoutingEnv): Promise<{ lastRefusal: RoadRefusal | null } | undefined> {
-  if (!env.ROUTING_GATE) return;
+export async function roadTimesHealth(env: RoutingEnv): Promise<{ lastRefusal: RoadRefusal | null; unavailable?: true }> {
+  if (!env.ROUTING_GATE) return { lastRefusal: null };
   try {
     const response = await env.ROUTING_GATE.get(env.ROUTING_GATE.idFromName('fossgis'))
       .fetch(new Request('https://routing-gate.internal/health', { signal: AbortSignal.timeout(2000) }));
-    if (!response.ok) return;
+    if (!response.ok) return { lastRefusal: null, unavailable: true };
     const { lastRefusal } = await response.json() as { lastRefusal?: RoadRefusal };
     return { lastRefusal: lastRefusal && Number.isSafeInteger(lastRefusal.at)
       && (lastRefusal.reason === 'hourly-cap' || lastRefusal.reason === 'daily-cap')
       ? { reason: lastRefusal.reason, at: lastRefusal.at } : null };
-  } catch { /* Health from this binding never blocks the collection answer. */ }
+  } catch { return { lastRefusal: null, unavailable: true }; } // Never blocks the collection answer, and never reads as fine.
 }
 
 const error = (status: number, code = 'routing_unavailable') => Response.json({ error: code }, { status });
