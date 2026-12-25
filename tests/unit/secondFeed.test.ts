@@ -115,6 +115,13 @@ describe('when a second-feed position may stand in', () => {
   it('leaves a trip alone when the main feed has another bus on it', () => {
     expect(standIns(main([{ vehicle: { id: 'bus-B' } }]), second, NOW)).toEqual([]);
   });
+  it('leaves a trip alone when the main feed names another bus on it without a usable place', () => {
+    const noPlace = { vehicle: { id: 'bus-B' }, position: undefined };
+    expect(standIns(main([noPlace]), second, NOW)).toEqual([]);
+    expect(standIns(main([{ ...noPlace, trip: { ...descriptor, startDate: undefined } }]), second, NOW)).toEqual([]);
+    expect(standIns(main([{ ...noPlace, trip: { ...descriptor, tripId: 'T2' } }]), second, NOW)).toEqual(second);
+    expect(standIns(main([{ ...noPlace, timestamp: (NOW - LIVE_MAX_AGE_MS) / 1000 - 1 }]), second, NOW)).toEqual(second);
+  });
   it('leaves a bus alone when the main feed has it on another trip, known to Dale or not', () => {
     expect(standIns(main([{ trip: { ...descriptor, tripId: 'elsewhere' } }]), second, NOW)).toEqual([]);
   });
