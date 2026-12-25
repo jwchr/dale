@@ -136,11 +136,13 @@ export class GhostBoardStore {
     if (!rebuild && current.length > BOARD_SIGHTINGS_PER_BUNDLE) return 'too-many';
     if (this.storage.sql.databaseSize >= DATABASE_CAP || (current.length && !this.prepare(now, rebuild))) return 'wait';
     // A rebuild supplies only rows from individually capped bundles. Deduplicate them before querying
-    // the same primary keys as the live writer, keeping the first sighting.
+    // the same primary keys as the live writer, keeping the first sighting and, like it, a direction learned later.
     const deduped = new Map<string, BoardSighting>();
     if (rebuild) for (const row of current) {
       const key = JSON.stringify([row.scheduledAt, row.stop, row.route, row.bus]);
-      if (!deduped.has(key)) deduped.set(key, row);
+      const first = deduped.get(key);
+      if (!first) deduped.set(key, row);
+      else if (first.direction === null && row.direction !== null) deduped.set(key, { ...first, direction: row.direction });
     }
     const rows = rebuild ? [...deduped.values()] : current;
     const fresh: BoardSighting[] = [];

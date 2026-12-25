@@ -355,10 +355,12 @@ export class TransitTrouble {
       ? NEWEST_SHARE : { steps: 0, writes: 0, a: 0, b: 0 };
     // The day's own counters come back at the UTC reset. Database size and the journal's spare writes can
     // free up any minute (the spare share grows through the day), so those are asked again a minute later.
+    // An old day waiting for its turn is the plan, not a stopped job: `ghostOldProgress` shows it, and it raises
+    // no limit warning. Only a lack of space does (Neon on #569).
     const wait = (allowance: GhostAllowance, reason: Reason, retryAt = nextUtc(now)) => {
       if (this.oldStep) {
         this.oldAllowance = allowance;
-        if (allowance !== 'storage-space') this.oldWaitUntil = retryAt;
+        if (allowance !== 'storage-space') { this.oldWaitUntil = retryAt; return false; }
       }
       return this.pause(reason, now, retryAt);
     };
@@ -864,8 +866,14 @@ export class TransitTrouble {
     const onlySecond = pending.probePreroll === undefined && !pending.rebuild && !pending.replay && !pending.secondDone;
     let readingSecond = false;
     try {
-      if (pending.archiveRetryAt && now < pending.archiveRetryAt) return;
-      const stuck = (pending.archiveFailures ?? 0) >= 5;
+      if (pending.archiveRetryAt && now < pending.archiveRetryAt) {
+        // Say why nothing moved, so the public day starts instead of waiting out the backoff (CodeRabbit on #569).
+        if (slot === 'ghostPending') this.reason = 'rollup-archive-retry';
+        return;
+      }
+      // Once a count may already be saved, dropping the day would hide it, so its readback gets about 17 hours
+      // instead of 31 minutes. Still bounded: a file that never reads must not hold up the older days (Neon on #569).
+      const stuck = (pending.archiveFailures ?? 0) >= (pending.archivePutAttempted ? 10 : 5);
       if (stuck && !onlySecond) {
         this.skipUnwrittenGhost(state, pending, now, 'archive-errors', slot);
         return;
@@ -890,7 +898,11 @@ export class TransitTrouble {
         if (stuck) { this.finishWithoutSecondFeed(state, pending, now, slot); return; }
         const complete = await this.replaySecondFeed(state, pending, work, now, deadline, slot);
         readingSecond = false;
-        if (complete) await this.archiveGhost(state, pending, complete, now, deadline, slot);
+        if (complete) {
+          // No trip needs the second feed. Say so, or a failed save counts against that feed and marks the day partial.
+          pending.secondDone = true;
+          await this.archiveGhost(state, pending, complete, now, deadline, slot);
+        }
       } else await this.archiveGhost(state, pending, work, now, deadline, slot);
     } catch (error) {
       if (slot === 'ghostPending') this.pause('rollup-archive-retry', now);
@@ -1482,6 +1494,7 @@ export class TransitTrouble {
     if (!old && !this.freeScratchFor(state, now, foreground)) return;
     const runRows = update ? Math.max(state.ghostRunRows ?? 0, Math.ceil(runBody.length / PART)) : 0;
     if (!this.reserve(state, now, 2 + runRows + pendingRows + (discardRebuild ? rebuilding.rows : 0), 0, 0, 0, 0, true, true)) return;
+    const newer = !old && saved.date > (state.ghostNewestCounted ?? '');
     this.storage.transactionSync(() => {
       if (update) {
         state.ghostRunRows = this.writeScratch('ghost-runs', runBody, state.ghostRunRows ?? 0);
@@ -1496,7 +1509,7 @@ export class TransitTrouble {
         delete state.ghostOldEvicted;
       } else {
         if (job.rows === undefined) state.workRows = 0;
-        if (saved.date > (state.ghostNewestCounted ?? '')) state.ghostNewestCounted = saved.date;
+        if (newer) state.ghostNewestCounted = saved.date;
       }
       delete state[slot];
       state.ghostV2Dates = knownDates;
@@ -1505,6 +1518,8 @@ export class TransitTrouble {
       else for (const day of state.ghostSkippedDays ?? []) if (typeof day !== 'string' && day.date === saved.date) day.filled = true;
       this.save(state);
     });
+    // The newest day no longer needs its share, so an old day waiting for it may go on now.
+    if (newer) this.oldWaitUntil = 0;
     this.reason = undefined;
   }
 
@@ -1515,14 +1530,25 @@ export class TransitTrouble {
     const oldest = isoDate(addDays(newest.replaceAll('-', ''), -RETIRED_HOLIDAY_DAYS));
     const date = dates.find(date => date >= oldest && date > (rebuild.through ?? ''));
     if (!date || !this.reserve(state, now, 2, 1, 0, 1, 0, true, true)) return;
-    const day = await archiveIO(deadline)(() => readGhostRollupVersion(this.ghost!.bucket, date, 2));
-    if (!day) throw new ArchiveFailure('archive-retry');
+    // A file that is gone or is not a count never reads, so its day is left out and named; any other failure is retried.
+    const day = await archiveIO(deadline)(() => readGhostRollupVersion(this.ghost!.bucket, date, 2).catch((error: Error) => {
+      if (error.message === 'ghost-rollup-invalid' || error.message === 'ghost-rollup-size') return null;
+      throw error;
+    }));
+    if (!day) { this.dropGhostRunDay(state, date, now); return; }
     const checkpoint = this.scratch<GhostRunsCheckpoint>('ghost-runs-rebuild') ?? { through: undefined, runs: {} };
     if (!checkpoint.through) restartGhostRuns(checkpoint, date);
     appendGhostRuns(checkpoint.runs, day);
     checkpoint.through = checkpoint.ruleThrough = date;
-    const body = JSON.stringify(checkpoint), size = bytes(body);
     const done = date === newest;
+    const replaced = done ? this.scratch<GhostRunsCheckpoint>('ghost-runs') : undefined;
+    if (replaced) {
+      // Runs the old history judged or erased may still hide a miss, so they stay noted across the swap (Neon on #569).
+      if (!ghostRunsCurrent(replaced)) restartGhostRuns(replaced, date);
+      checkpoint.pending = { ...replaced.pending };
+      settleGhostPending(checkpoint, date);
+    }
+    const body = JSON.stringify(checkpoint), size = bytes(body);
     const active = done ? 0 : state.ghostRunBytes ?? 0;
     if (size + active + state.carryBytes > TROUBLE_LIMITS.scratch
       || this.storage.sql.databaseSize + size >= TROUBLE_LIMITS.database) {
@@ -1542,6 +1568,24 @@ export class TransitTrouble {
         const covered = new Set(dates);
         state.ghostSkippedDays = state.ghostSkippedDays?.filter(day => !covered.has(typeof day === 'string' ? day : day.date));
       } else state.ghostRunRebuild = { rows, bytes: size, through: date };
+      this.save(state);
+    });
+  }
+
+  /** Leave an unreadable count out of the run history, or that one day holds up every later one (CodeRabbit on #569). */
+  private dropGhostRunDay(state: Control, date: string, now: number) {
+    const rebuild = state.ghostRunRebuild!, dates = state.ghostV2Dates!.filter(day => day !== date);
+    // The newest day ends the rebuild. Without it, start over so the day before it does.
+    const restart = !dates.some(day => day > date);
+    if (!this.reserve(state, now, 2 + (restart ? rebuild.rows : 0), 0, 0, 0, 0, true, true)) return;
+    this.storage.transactionSync(() => {
+      state.ghostV2Dates = dates;
+      noteGhostSkip(state, date, 'rollup-invalid');
+      if (restart) {
+        this.writeScratch('ghost-runs-rebuild', '', rebuild.rows);
+        if (dates.length) state.ghostRunRebuild = { rows: 0, bytes: 0 };
+        else delete state.ghostRunRebuild;
+      }
       this.save(state);
     });
   }

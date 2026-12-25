@@ -3484,13 +3484,21 @@ describe('recount from saved originals', () => {
       await old(h);
       await ticks(h, oldNow, 4, () => !!h.control().ghostOld?.rebuild);
     } else await h.start().step(oldNow, 5000);
-    const at = oldNow + 5 * MINUTE, job = h.start();
+    const stopped = vi.fn(), at = oldNow + 5 * MINUTE;
+    const job = new TransitTrouble(h.storage, h.journal, h.bucket, { ds: h.ds, board: h.board, archive: h.archive, bucket: h.bucket }, stopped);
     job.health(at);
     const reads = h.bucket.list.mock.calls.length + h.bucket.get.mock.calls.length;
     const before = JSON.stringify(h.control());
     const debit = vi.spyOn(h.journal, 'reserveSpareWrites').mockReturnValue(false);
     await job.step(at, 5000);
-    expect(job.health(at).reason).toBe('sql-budget');
+    // Only the public day's wait is a stopped job. An old day waiting its turn raises no limit warning (Neon on #569).
+    if (kind === 'public day') {
+      expect(job.health(at).reason).toBe('sql-budget');
+      expect(stopped).toHaveBeenCalledWith('sql-budget', at);
+    } else {
+      expect(job.health(at)).toMatchObject({ reason: 'waiting', ghostOldProgress: { allowance: 'database-writes' } });
+      expect(stopped).not.toHaveBeenCalled();
+    }
     debit.mockRestore();
     // The same running job, a minute later the same UTC day.
     await job.step(at + MINUTE, 5000);
@@ -3520,8 +3528,13 @@ describe('recount from saved originals', () => {
     expect(waiting.health(beforeDue + MINUTE)).toMatchObject({ ghostOldProgress: { allowance } });
     expect(h.bucket.list).not.toHaveBeenCalled();
     expect(h.control().ghostOld.probePreroll).toBeDefined();
-    await ticks(h, beforeDue + 10 * MINUTE, 25, () => h.available.has(rollupKey('2026-12-13')));
+    // The same running job counts the newest day, then goes on with the old one the same UTC day, not at the reset (Neon on #569).
+    let at = beforeDue + 10 * MINUTE;
+    for (; at < beforeDue + 35 * MINUTE && !h.available.has(rollupKey('2026-12-13')); at += MINUTE) await waiting.step(at, 5000);
     expect(await read(h, '2026-12-13')).toMatchObject({ version: 2 });
+    for (const end = at + 5 * MINUTE; at < end; at += MINUTE) await waiting.step(at, 5000);
+    expect(utcDate(at)).toBe(utcDate(beforeDue));
+    expect(h.control().ghostOld?.probePreroll).toBeUndefined();
   });
 
   it.each([false, true])('an old job with a board cursor yields to two newer days, with scratch pressure %s', async pressure => {
@@ -3604,7 +3617,9 @@ describe('recount from saved originals', () => {
     newer.trips[0]!.stopNames = ['Synthetic newer origin', 'Synthetic newer terminus'];
     appendGhostRuns(history, newer);
     if (version === 2) h.available.set(rollupKey(date24), encode(newer));
-    const checkpoint = { through: date24, ruleThrough: date24, ruleSince: date24, rule: version === 1 ? GHOST_MISS_RULE - 1 : GHOST_MISS_RULE, runs: history };
+    const erased = { [JSON.stringify(['999', 1, 'x', 'y', '09:00', 'weekday'])]: '2026-12-07' };
+    const checkpoint = { through: date24, ruleThrough: date24, ruleSince: date24, rule: version === 1 ? GHOST_MISS_RULE - 1 : GHOST_MISS_RULE, runs: history,
+      ...(version === 2 ? { pending: erased } : {}) };
     h.db.prepare("INSERT INTO dale_trouble_scratch VALUES(?,'ghost-runs',0,?)").run(METHOD_VERSION, JSON.stringify(checkpoint));
     const state = h.control();
     state.ghostRunRows = 1; state.ghostRunBytes = encode(checkpoint).byteLength;
@@ -3623,7 +3638,8 @@ describe('recount from saved originals', () => {
       expect(h.control().ghostRunRebuild.through).toBe(date8);
       expect(readGhostRuns(h.storage)).toEqual(checkpoint);
       await h.start().step(now + 36 * MINUTE, 5000);
-      expect(readGhostRuns(h.storage)).toMatchObject({ through: date24, ruleSince: date8 });
+      // A run the replaced history erased may still hide a miss, so the owner page keeps saying so (Neon on #569).
+      expect(readGhostRuns(h.storage)).toMatchObject({ through: date24, ruleSince: date8, pending: erased });
       const run = Object.values(readGhostRuns(h.storage)!.runs).find(run => run.key[1] === 0);
       expect(run).toMatchObject({ runs: [[date24, false], [date8, false]], stopNames: newer.trips[0]!.stopNames });
       expect(h.control().ghostSkippedDays).toEqual([]);
@@ -3806,6 +3822,100 @@ describe('recount from saved originals', () => {
     await h.start().step(at + elapsed * MINUTE, 5000);
     expect(h.control().ghostOld).toBeUndefined();
     expect(h.control().ghostSkippedDays).toMatchObject([{ date: rollupDate, reason: 'archive-errors' }]);
+  });
+
+  it.each([[7, true], [10, false]] as const)('after %i failed readbacks of a count that may be saved, the day is still being read: %s', async (failures, kept) => {
+    const h = replayHarness();
+    await old(h);
+    vi.spyOn(h.board, 'keeps').mockReturnValue(true);
+    h.seal(AT, batch(h.ds, AT));
+    const get = h.bucket.get.getMockImplementation()!;
+    let broken = true;
+    h.bucket.get.mockImplementation(key => broken && h.available.has(key) && key === rollupKey(rollupDate) ? Promise.reject(new Error('synthetic readback failure')) : get(key));
+    let at = oldNow;
+    for (let i = 0; i < 200 && (h.control().ghostOld?.archiveFailures ?? 0) < failures; i++) {
+      await h.start().step(at, 5000);
+      at = Math.max(at + MINUTE, h.control().ghostOld?.archiveRetryAt ?? 0);
+    }
+    expect(h.available.has(rollupKey(rollupDate))).toBe(true);
+    // Nothing was missing from the second feed, so its failures are the archive's and the day is not marked partial.
+    expect(h.control().ghostOld).toMatchObject({ secondDone: true, archivePutAttempted: true });
+    expect(h.control().ghostOld.secondPartial).toBeUndefined();
+    broken = !kept;
+    // The last waits run into the next day, whose own count goes first.
+    await ticks(h, at, 40, () => !h.control().ghostOld);
+    expect(h.control().ghostOld).toBeUndefined();
+    if (kept) expect(h.control().ghostV2Dates).toEqual([rollupDate]);
+    else expect(h.control().ghostSkippedDays).toContainEqual(expect.objectContaining({ date: rollupDate, reason: 'archive-errors' }));
+  });
+
+  it('starts the public day while a second-feed retry waits out its backoff', async () => {
+    const ds = schedule(5 * 60), h = replayHarness(ds), first = east('00:03:00');
+    h.seal(first, batch(ds, first));
+    await h.start().step(nextMorning, 5000);
+    await ticks(h, east('01:10:00', '2026-12-02'), 40, () => !!h.control().ghostPending && !h.control().ghostPending.replay);
+    const state = h.control(), behind = east('00:15:00', '2026-12-03');
+    expect(state.nextDate).toBe('20261202');
+    Object.assign(state.ghostPending, { archiveFailures: 5, archiveRetryAt: behind + 16 * MINUTE });
+    setControl(h, state);
+    await h.start().step(behind, 5000);
+    expect(h.control().ghostPending).toMatchObject({ date, archiveFailures: 5 });
+    expect(h.control().job?.date).toBe('20261202');
+  });
+
+  describe('a saved count the run-history rebuild cannot read', () => {
+    const dates = ['2026-12-08', '2026-12-10', '2026-12-24'] as const, now = east('08:00:00', '2026-12-26');
+    const rebuilding = async (saved: readonly string[]) => {
+      const h = replayHarness();
+      await old(h, now, saved[0]);
+      const state = h.control();
+      Object.assign(state, { ghostSkippedDays: [], ghostV2Dates: saved, ghostRunRebuild: { rows: 0, bytes: 0 }, ghostV1On: utcDate(now) });
+      setControl(h, state);
+      for (const date of saved) h.available.set(rollupKey(date), encode(day(Number(date.slice(8)), 'moved')));
+      return h;
+    };
+
+    it.each([['gone', 1], ['not JSON', 1], ['another day', 1], ['gone', 2], ['empty', 2]] as const)('leaves out a %s file at place %i and finishes with the others', async (kind, place) => {
+      const h = await rebuilding(dates), bad = dates[place], good = dates.filter(date => date !== bad);
+      if (kind === 'gone') h.available.delete(rollupKey(bad));
+      else h.available.set(rollupKey(bad), kind === 'not JSON' ? new Uint8Array([0xff, 0x7b]) : kind === 'empty' ? new Uint8Array() : encode(day(8, 'moved')));
+      await ticks(h, now, 12, () => !h.control().ghostRunRebuild);
+      expect(h.control().ghostRunRebuild).toBeUndefined();
+      expect(h.control().ghostV2Dates).toEqual(good);
+      expect(h.control().ghostSkippedDays).toEqual([{ date: bad, reason: 'rollup-invalid' }]);
+      const history = readGhostRuns(h.storage)!;
+      expect(history).toMatchObject({ through: good.at(-1), ruleSince: good[0] });
+      expect(Object.values(history.runs).find(run => run.key[1] === 0)?.runs.map(([date]) => date)).toEqual([...good].reverse());
+    });
+
+    it('ends the rebuild when no readable count is left', async () => {
+      const h = await rebuilding(['2026-12-08']);
+      h.available.delete(rollupKey('2026-12-08'));
+      await h.start().step(now, 5000);
+      expect(h.control()).toMatchObject({ ghostV2Dates: [], ghostSkippedDays: [{ date: '2026-12-08', reason: 'rollup-invalid' }] });
+      expect(h.control().ghostRunRebuild).toBeUndefined();
+    });
+
+    it('keeps the day when only the read failed', async () => {
+      const h = await rebuilding(dates), get = h.bucket.get.getMockImplementation()!;
+      let broken = true;
+      h.bucket.get.mockImplementation(key => broken && key === rollupKey(dates[1]) ? Promise.reject(new Error('synthetic read failure')) : get(key));
+      await ticks(h, now, 10, () => false);
+      expect(h.control()).toMatchObject({ ghostV2Dates: dates, ghostSkippedDays: [], ghostRunRebuild: { through: dates[0] } });
+      broken = false;
+      await ticks(h, now + 10 * MINUTE, 5, () => !h.control().ghostRunRebuild);
+      expect(readGhostRuns(h.storage)).toMatchObject({ through: dates[2], ruleSince: dates[0] });
+    });
+  });
+
+  it('a rebuilt board keeps the first sighting and a direction named later, like the live index', () => {
+    const live = replayHarness(), rebuilt = replayHarness();
+    const rows = [{ ...aBoard }, { ...aBoard, direction: 1 as const, seenAt: AT }, { ...aBoard, direction: null, seenAt: AT + MINUTE }];
+    for (const row of rows) expect(live.board.save([row], AT)).toBe('saved');
+    expect(rebuilt.board.save(rows, AT, { reserve: () => true, checkpoint: () => {} })).toBe('saved');
+    const read = (h: Harness) => h.db.prepare('SELECT * FROM dale_ghost_board').all();
+    expect(read(rebuilt)).toEqual(read(live));
+    expect(read(rebuilt)).toMatchObject([{ direction: 1, first_seen: AT - MINUTE }]);
   });
 
   it('moves an old retry saved in the previous Worker slot without losing its replay checkpoint', async () => {

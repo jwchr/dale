@@ -83,7 +83,9 @@ export async function readGhostRollupVersion(bucket: Pick<HistoryBucket, 'get'>,
   if (file.size < 1 || file.size > GHOST_ROLLUP_MAX_BYTES) throw new Error('ghost-rollup-size');
   const body = await file.arrayBuffer();
   if (body.byteLength !== file.size) throw new Error('ghost-rollup-truncated');
-  const rollup = parseGhostRollup(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body)), date, version);
+  let saved: unknown;
+  try { saved = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body)); } catch { /* Not a saved count: invalid below. */ }
+  const rollup = parseGhostRollup(saved, date, version);
   if (!rollup) throw new Error('ghost-rollup-invalid');
   return { ...rollup, version };
 }
