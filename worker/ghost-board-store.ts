@@ -2,7 +2,12 @@ import { GHOST_AFTER_MS, type BoardSighting, type GhostBoardWindow, type GhostRo
 import type { HistoryStorage } from './history-journal';
 import { DATABASE_HEADROOM_BYTES } from './arrival-confidence';
 
-export const BOARD_KEEP_MS = 9 * 86_400_000;
+/** Long enough to recount a skipped day after Stats fell behind. Rows were pruned after 9 days until Dec 25, 2026. */
+export const BOARD_KEEP_MS = 30 * 86_400_000;
+const OLD_KEEP_MS = 9 * 86_400_000;
+/** This Worker checks in at every poll. A longer silence may have been an older Worker, which pruned after 9 days;
+ *  switching Workers twice takes longer than this. */
+const KEPT_GAP_MS = 5 * 60_000;
 export const BOARD_SIGHTINGS_PER_BUNDLE = 512;
 const PRUNE_PAGE = 256;
 const QUERY_CAP = 20_000;
@@ -15,7 +20,7 @@ const FAILURE_MERGE_MS = 10 * MINUTE;
 const FAILURE_SPANS = 50;
 /** A trip's board row repeats on every poll until it leaves, so only a failure from an hour before the first
  *  trip to the -10/+30 window's end can lose one. */
-const BOARD_LOOKBACK_MS = 60 * MINUTE;
+export const BOARD_LOOKBACK_MS = 60 * MINUTE;
 
 /** Board index health. It rides in the Worker's saved state, which every poll already writes, so a failure costs
  *  no extra write and survives a restart (CodeRabbit, #428). since is when indexing began. */
@@ -24,6 +29,8 @@ export interface BoardIndexHealth {
   samplingSince?: number;
   /** Latest receipt, or when the watch started if the terminal has yet to answer. */
   sampledAt?: Record<string, number>;
+  /** Every board row scheduled from `from` on was still here at `at`, the last check-in. */
+  kept?: { from: number; at: number };
 }
 
 /** Private derived evidence. The primary key serves the replay's scheduled-time range query. */
@@ -87,8 +94,20 @@ export class GhostBoardStore {
     const from = Math.min(...times) - BOARD_LOOKBACK_MS, to = Math.max(...times) + GHOST_AFTER_MS;
     // No terminal watch yet (saved state from before it, or no board polling) is unknown, never complete (Neon, #428).
     const sampling = this.health.samplingSince;
-    if (sampling === undefined || Math.max(this.health.since, sampling) > from || from < now - BOARD_KEEP_MS) return 'partial';
+    if (sampling === undefined || Math.max(this.health.since, sampling) > from || !this.keeps(from, now)) return 'partial';
     return this.health.failures.some(([start, end]) => start <= to && end >= from) ? 'partial' : 'complete';
+  }
+
+  /** No Worker has pruned board rows scheduled from `from` on. The rows themselves cannot prove it: a receipt recovered
+   *  late can add some back (CodeRabbit, #555). */
+  keeps(from: number, now: number) { return from >= Math.max(this.keptFrom(now), now - BOARD_KEEP_MS); }
+
+  /** Call right before saving the Worker's state, so a restart between polls still finds it (Codex, #555). */
+  checkIn(now: number) { this.health.kept = { from: this.keptFrom(now), at: now }; }
+
+  private keptFrom(now: number) {
+    const kept = this.health.kept;
+    return kept && now - kept.at <= KEPT_GAP_MS ? kept.from : now - OLD_KEEP_MS;
   }
 
   private exists() {

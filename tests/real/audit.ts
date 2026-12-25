@@ -204,7 +204,8 @@ export interface LimitHealth {
     archive?: { reason?: string; reservedBytes?: number; rawByteLimit?: number; classAReserved32Days?: number; rawClassALimit32Days?: number;
       classBReserved32Days?: number; rawClassBLimit32Days?: number } };
   arrivalConfidence?: { reason?: string; bytes?: number; byteLimit?: number; refusedRowLimit?: number };
-  transitTrouble?: { reason?: string; coverage?: { polls?: number; predictionOmissions?: number } | null; ghostDaysSkipped?: { date: string; reason: string }[] };
+  transitTrouble?: { reason?: string; coverage?: { polls?: number; predictionOmissions?: number } | null;
+    scratch?: { peakBytes?: number; byteLimit?: number }; ghostPendingDate?: string | null; ghostDaysSkipped?: { date: string; reason: string; retriedAt?: number }[] };
 }
 /** Raw answers lost before the backups went live on Dec 12, 2026. They cannot come back; any more is news. */
 export const LOST_BEFORE_BACKUPS = 110;
@@ -217,6 +218,8 @@ const STOPPED: Record<string, string> = { 'payload-limit': 'the newest answer wa
 /** Why a day's ghost-bus count was given up, for the reasons that are Dale's own doing (`ghostSkippedDays` in worker/transit-trouble.ts). */
 const GHOST_GIVEN_UP: Record<string, string> = { 'storage-limit': 'its space was full', 'archive-timeout': 'reading the archive took too long', 'rollup-invalid': 'the saved count did not check out',
   'prior-rollup-pending': 'the count for the day before was still unfinished' };
+/** Reasons `refillGhost` in worker/transit-trouble.ts gives one more try. */
+const GHOST_TRIED_AGAIN = new Set(['prior-rollup-pending', 'storage-limit']);
 /** Space or a daily allowance that is nearly used up, and work already dropped because of one. Every line here is something
  *  Jeff must hear about the same day, with the fix, instead of a note in a code comment. */
 export function limitProblems({ collection: c, arrivalConfidence: a, transitTrouble: t }: LimitHealth, now: number): string[] {
@@ -230,6 +233,8 @@ export function limitProblems({ collection: c, arrivalConfidence: a, transitTrou
     ['Archive writes over 32 days', archive?.classAReserved32Days, archive?.rawClassALimit32Days],
     ['Archive reads over 32 days', archive?.classBReserved32Days, archive?.rawClassBLimit32Days],
     ['Arrival history', a?.bytes, a?.byteLimit],
+    // A server from before this field leaves the whole part out.
+    ...(t?.scratch ? [['Stats\' working space', t.scratch.peakBytes, t.scratch.byteLimit] as [string, number | undefined, number | undefined]] : []),
   ];
   for (const [name, used, limit] of room) {
     // A renamed field must not turn this check off without a word.
@@ -251,10 +256,19 @@ export function limitProblems({ collection: c, arrivalConfidence: a, transitTrou
   const day = t?.coverage;
   if (day?.predictionOmissions === undefined) problems.push('The server did not say how many tidy copies are missing NJ Transit\'s predictions.');
   else if (day.predictionOmissions) problems.push(`NJ Transit's predictions did not fit in ${day.predictionOmissions} of ${day.polls} tidy copies on the last day Stats finished. The original answers have them.`);
-  // A server from before this field leaves it out. A week is long enough to hear about a day once it cannot be counted again.
-  for (const { date, reason } of t?.ghostDaysSkipped ?? []) {
-    if (GHOST_GIVEN_UP[reason] && now - Date.parse(`${date}T00:00:00Z`) < 8 * 24 * HOUR)
-      problems.push(`The ghost-bus count for ${date} was given up: ${GHOST_GIVEN_UP[reason]}.`);
+  // A server from before these fields leaves them out. A week is long enough to hear about a day that cannot be counted again.
+  const pending = t?.ghostPendingDate, age = (date: string) => now - Date.parse(`${date}T00:00:00Z`), skipped = t?.ghostDaysSkipped ?? [];
+  for (const { date, reason, retriedAt } of skipped) {
+    if (!GHOST_GIVEN_UP[reason] || age(date) >= 8 * 24 * HOUR || date === pending) continue;
+    // Only a server that also names the unfinished day has the second try.
+    problems.push(pending !== undefined && GHOST_TRIED_AGAIN.has(reason) && !retriedAt
+      ? `The ghost-bus count for ${date} is still missing: ${GHOST_GIVEN_UP[reason]}. Dale tries it again from the saved originals.`
+      : `The ghost-bus count for ${date} was given up: ${GHOST_GIVEN_UP[reason]}.`);
   }
+  // From Dec 8 to 20, 2026 one unfinished day stopped every later count, and nothing said so.
+  // A second try is of an old day, so it counts from its own start; it needs hours, not a day.
+  const retriedAt = skipped.find(({ date }) => date === pending)?.retriedAt;
+  if (pending && (retriedAt ? now - retriedAt > 24 * HOUR : age(pending) > 4 * 24 * HOUR))
+    problems.push(`The ghost-bus count for ${pending} is still unfinished, and later days wait behind it.`);
   return problems;
 }

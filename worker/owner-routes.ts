@@ -14,7 +14,9 @@ export const privateOwnerHeaders = { 'cache-control': 'private, no-store', 'vary
 export const ownerRoutesError = (error: string, status: number) => Response.json({ error }, { status, headers: privateOwnerHeaders });
 
 type OwnerRoutesQuery = { route: TroubleRoute; days: number };
-export type GhostSkippedDay = { date: string; reason: 'prior-rollup-pending' | 'storage-limit' | 'schedule-context-unavailable' | 'archive-timeout' | 'rollup-invalid' };
+export type GhostSkippedDay = { date: string; reason: 'prior-rollup-pending' | 'storage-limit' | 'schedule-context-unavailable' | 'archive-timeout' | 'rollup-invalid';
+  /** When the day got its second try from the saved originals, and that the try wrote its count too late for the run history. */
+  retriedAt?: number; filled?: true };
 export function ownerRoutesQuery(url: URL): OwnerRoutesQuery | undefined {
   const p = url.searchParams, route = p.get('route'), days = p.get('days') ?? '7';
   if (url.href.length > 512 || p.getAll('route').length !== 1 || p.getAll('days').length > 1
@@ -102,8 +104,8 @@ export async function readOwnerRoutes(bucket: Pick<HistoryBucket, 'get'>, ds: Da
       // An unwritten day newer than the checkpoint (a pending or retrying rollup) leaves the flags without it.
       if (!day && (!checkpoint?.through || dates[i]! > checkpoint.through)) oftenMissingHistoryIncomplete = true;
       if (!day) continue;
-      missing.delete(day.date);
-      if (!checkpoint?.through || day.date > checkpoint.through) appendGhostRuns(recent, day, stops);
+      // A day filled in late has a rollup but no place in the run history, so it still counts as uncovered there.
+      if (!checkpoint?.through || day.date > checkpoint.through) { missing.delete(day.date); appendGhostRuns(recent, day, stops); }
     }
     if (missing.size && !oftenMissingHistoryIncomplete) {
       // A run stored for the date proves its whole archived roster was applied. Seven newer runs

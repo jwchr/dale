@@ -4,7 +4,7 @@ import { CLOCK_SKEW_MS } from './normalize';
 import type { Dataset } from '../src/domain/types';
 import { GHOST_AFTER_MS, GHOST_BEFORE_MS, appendGhostRuns, ghostRunsCurrent, restartGhostRuns, settleGhostPending, ghostFixRecorder, ghostSchedule, makeGhostRollup, matchGhostBoards, reconcileGhostBoardGps,
   type GhostBoardWindow, type GhostRollup, type GhostRuns, type GhostRunsCheckpoint, type GhostTrips } from './ghost-rollup';
-import type { GhostBoardStore } from './ghost-board-store';
+import { BOARD_LOOKBACK_MS, type GhostBoardStore } from './ghost-board-store';
 import { GHOST_ROLLUP_MAX_BYTES, parseGhostRollup, readGhostRollup, rollupKey, type GhostSkippedDay } from './owner-routes';
 import { LIVE_MAX_AGE_MS, validServiceDate } from '../src/domain/liveBus';
 import { addDays, localYmd } from '../src/domain/time';
@@ -24,9 +24,14 @@ import { DAY_ROW_LIMIT, METHOD_VERSION, parseTroubleSummary, SUMMARY_LIMIT, upda
 // from the same caps, so one restarted day left the summary stuck. Three times the steps clear about four days a UTC day.
 // Private ghost steps get their own cap: the last tracked weekday bus starts near 3:35 AM, so one ghost day reads about
 // 500 polls past midnight (about 45 pages, then its boards and rollup). The old eight a day could never finish one.
-// These are ceilings; a caught-up day stops when its work is done. If every credit were used every day, a 32-day window
-// would add about 98,000 Class A and 2.6 million Class B, inside D86.
-export const TROUBLE_LIMITS = { steps: 1536, ghostSteps: 256, writes: 16_384, a: 4096, b: 120_000, database: DATABASE_HEADROOM_BYTES,
+// These are ceilings; a caught-up day stops when its work is done.
+// Dec 25, 2026: 256 ghost steps could not finish one day replayed from its originals (about 335 steps), so every later day
+// was skipped, and 16,384 writes ran out before the steps did. Live, a step reserves about 10 writes, 2 Class A and 69
+// Class B, so these fit every step allowed; a big day's step writes up to about 60 rows. All 32 days at the full ceiling
+// would be 197,000 Class A and 5.8 million Class B, and the 32-day guards in history-archive.ts still stop it first.
+export const TROUBLE_LIMITS = { steps: 1536, ghostSteps: 1024, writes: 49_152, a: 6144, b: 180_000, database: DATABASE_HEADROOM_BYTES,
+  // Scratch was measured on a real weekday (Dec 21, 2026): a step needs about 25 MB for the schedule plus about five times
+  // the saved work, so work of 16 MB already takes about 100 MB of the 128 MB a Worker gets, and 32 MB cannot run at all.
   aggregates: 32_000_000, scratch: 16_000_000, wallMs: STEP_MS, cpuMs: 100 } as const;
 const MINUTE = 60_000, PREROLL = 5 * MINUTE, COLD_PREROLL = 45 * MINUTE, DAILY_START = 15 * MINUTE, KEEP_WRITES = 2500;
 const DAY_REPAIR_LIMIT = 2;
@@ -85,6 +90,8 @@ interface Control {
   carryLimitedDate?: string;
   nextDate: string; lastRepairOn?: string; job?: Job; ghostPending?: GhostPending; ghostSkippedDays?: (string | GhostSkippedDay)[];
   reason: Reason; lastAttemptAt?: number; lastSuccessAt?: number; latest?: DayReport['coverage']; replay?: ReplayStats;
+  /** The most scratch held on a UTC day, public and private work together, and on the working day before it. */
+  scratchPeak?: { day: string; bytes: number; before: number };
 }
 /** How a public replay step ended: its whole page was read, it stopped early (and why), or it failed and backs off. */
 const STEP_ENDS = ['page-done', 'deadline', 'io-timeout', 'raw-cap', 'context-load', 'archive-retry', 'context-limit'] as const;
@@ -149,8 +156,12 @@ function wrongGhostContext(job: Pick<Job, 'date' | 'ghostContext' | 'ghostFeedVe
   return !contextAvailable || (job.ghostContext ? batch.contextKey !== job.ghostContext : batch.feedVersion !== job.ghostFeedVersion);
 }
 
+/** Longer than the board rows a second try needs are kept. */
+const GHOST_SKIPS_KEPT = 40;
 function noteGhostSkip(state: Control, date: string, reason: GhostSkippedDay['reason']) {
-  state.ghostSkippedDays = [...(state.ghostSkippedDays ?? []).filter(day => (typeof day === 'string' ? day : day.date) !== date).slice(-13), { date, reason }];
+  const days = state.ghostSkippedDays ?? [], old = days.find(day => typeof day !== 'string' && day.date === date);
+  state.ghostSkippedDays = [...days.filter(day => (typeof day === 'string' ? day : day.date) !== date).slice(1 - GHOST_SKIPS_KEPT),
+    { date, reason, ...(typeof old === 'object' && old.retriedAt ? { retriedAt: old.retriedAt } : {}) }];
 }
 const nextUtc = (now: number) => Date.parse(nextUtcDay(utcDate(now)) + 'T00:00:00Z');
 const emptyHealth = (reason: Reason) => ({ operation: 'transit-trouble', methodVersion: METHOD_VERSION, reason });
@@ -227,6 +238,8 @@ export class TransitTrouble {
   private stepFailures = 0;
   // Health sees only committed control state, and a write invalidates it even if its transaction rolls back.
   private healthControl?: { state: Control | undefined };
+  /** Scratch was written since the last save, which then measures it once for the peak. */
+  private scratchChanged = false;
 
   constructor(private readonly storage: HistoryStorage, private readonly journal: HistoryJournal, reader: ArchiveReader, private readonly ghost?: GhostJobInputs) {
     this.archive = new TroubleArchive(reader);
@@ -251,6 +264,12 @@ export class TransitTrouble {
 
   private save(state: Control) {
     this.healthControl = undefined;
+    if (this.scratchChanged) {
+      this.scratchChanged = false;
+      const used = Number(this.storage.sql.exec('SELECT COALESCE(SUM(LENGTH(CAST(body AS BLOB))),0) AS n FROM dale_trouble_scratch WHERE method=?',
+        METHOD_VERSION).toArray()[0]?.n ?? 0), peak = state.scratchPeak;
+      state.scratchPeak = peak?.day === state.day ? { ...peak, bytes: Math.max(peak.bytes, used) } : { day: state.day, bytes: used, before: count(peak?.bytes) };
+    }
     this.storage.sql.exec('INSERT INTO dale_trouble_control(method,body) VALUES(?,?) ON CONFLICT(method) DO UPDATE SET body=excluded.body',
       METHOD_VERSION, JSON.stringify(state));
   }
@@ -321,6 +340,7 @@ export class TransitTrouble {
   private scratch<T>(kind: 'carry' | 'work' | 'ghost-pending'): T | undefined { return readScratch<T>(this.storage, kind); }
 
   private writeScratch(kind: 'carry' | 'work' | 'ghost-pending' | 'ghost-runs', value: string, previous: number) {
+    this.scratchChanged = true;
     let rows = 0;
     for (let from = 0; from < value.length; rows++) {
       let to = from + PART;
@@ -504,7 +524,10 @@ export class TransitTrouble {
         ? this.storage.sql.exec('SELECT day FROM dale_trouble_days WHERE method=? AND repair_at<=? AND repairs<? ORDER BY repair_at,day LIMIT 1',
           METHOD_VERSION, now, DAY_REPAIR_LIMIT).toArray()[0]?.day : undefined;
       const date = state.nextDate <= due ? state.nextDate : typeof repair === 'string' ? repair.replaceAll('-', '') : undefined;
-      if (!date) { this.retryAt = now + MINUTE; return; }
+      if (!date) {
+        if (this.ghost && !state.ghostPending) this.refillGhost(state, now);
+        this.retryAt = now + MINUTE; return;
+      }
       const repairing = typeof repair === 'string', preroll = replayPreroll(repairing || state.carryDate !== addDays(date, -1));
       const window = dayWindow(date);
       const start = window.start - preroll;
@@ -777,6 +800,25 @@ export class TransitTrouble {
     });
   }
 
+  /** Give a day whose count was dropped for lack of time or room one more try from the saved originals, oldest first,
+   *  once no newer day waits. It starts only while half of each daily allowance is left, so the next day's own count has room. */
+  private refillGhost(state: Control, now: number) {
+    const limits = TROUBLE_LIMITS;
+    if (state.day === utcDate(now) && ([[state.ghostSteps, limits.ghostSteps], [state.writes, limits.writes], [state.a, limits.a], [state.b, limits.b]] as const)
+      .some(([used, limit]) => (used ?? 0) * 2 > limit)) return;
+    const compact = (day: GhostSkippedDay) => day.date.replaceAll('-', '');
+    const day = state.ghostSkippedDays?.filter((day): day is GhostSkippedDay => typeof day !== 'string' && !day.retriedAt
+      && (day.reason === 'prior-rollup-pending' || day.reason === 'storage-limit')
+      // Without its terminal-board rows a day would count buses as missing that the board had linked to a GPS.
+      && this.ghost!.board.keeps(dayWindow(compact(day)).start - BOARD_LOOKBACK_MS, now))
+      // The list is in the order days were skipped, which is not always date order (CodeRabbit, #555).
+      .sort((a, b) => a.date.localeCompare(b.date))[0];
+    if (!day || !this.reserve(state, now, 2)) return;
+    day.retriedAt = now;
+    state.ghostPending = { date: compact(day), backlog: false, rows: 0, unarchived: false, probePreroll: replayPreroll(true) };
+    this.save(state);
+  }
+
   /** Release scratch only when the day can safely be recorded as unwritten. */
   private skipUnwrittenGhost(state: Control, pending: GhostPending, now: number, reason: GhostSkippedDay['reason']) {
     const rows = pending.rows ?? state.workRows;
@@ -966,7 +1008,8 @@ export class TransitTrouble {
       if (!saved) throw new Error('ghost-rollup-readback');
       // The validated immutable object is authoritative, including after a lost put acknowledgement.
       const checkpoint = ghostRunsCheckpoint(this.storage) ?? { runs: {}, through: undefined };
-      if (!checkpoint.through || saved.date > checkpoint.through) {
+      const inOrder = !checkpoint.through || saved.date > checkpoint.through;
+      if (inOrder) {
         // Runs judged under an older rule, or added by an older Worker, start again under the current rule.
         // The archived daily rollups keep every day's evidence; only this derived run history restarts.
         if (!ghostRunsCurrent(checkpoint)) restartGhostRuns(checkpoint, saved.date);
@@ -990,6 +1033,9 @@ export class TransitTrouble {
         this.writeScratch(job.rows === undefined ? 'work' : 'ghost-pending', '', pendingRows);
         if (job.rows === undefined) state.workRows = 0;
         delete state.ghostPending;
+        // A second try that wrote its count. A day older than the run history stays listed as a hole in that history.
+        if (inOrder) state.ghostSkippedDays = state.ghostSkippedDays?.filter(day => typeof day === 'string' || day.date !== saved.date);
+        else for (const day of state.ghostSkippedDays ?? []) if (typeof day !== 'string' && day.date === saved.date) day.filled = true;
         this.save(state);
       });
       this.reason = undefined;
@@ -1124,8 +1170,13 @@ export class TransitTrouble {
         } : null,
         budget: { steps: sameDay ? count(state?.steps) : 0, sqlWritesReserved: sameDay ? count(state?.writes) : 0,
           classAReserved: sameDay ? count(state?.a) : 0, classBReserved: sameDay ? count(state?.b) : 0 },
+        // A finished day leaves its room again, so its peak is kept for the real-data check to warn before a day no longer fits.
+        scratch: { peakBytes: Math.max(count(state?.scratchPeak?.bytes), count(state?.scratchPeak?.before)), byteLimit: TROUBLE_LIMITS.scratch },
         // Days whose ghost-bus count was given up, so the real-data check can tell Jeff when it was for lack of space or time.
-        ghostDaysSkipped: (state?.ghostSkippedDays ?? []).flatMap(day => typeof day === 'string' ? [] : [{ date: day.date, reason: day.reason }]),
+        ghostDaysSkipped: (state?.ghostSkippedDays ?? []).flatMap(day => typeof day === 'string' || day.filled ? []
+          : [{ date: day.date, reason: day.reason, ...(day.retriedAt ? { retriedAt: day.retriedAt } : {}) }]),
+        // The day whose count is still unfinished: every later day waits behind it, or is skipped.
+        ghostPendingDate: state?.ghostPending && validServiceDate(state.ghostPending.date) ? isoDate(state.ghostPending.date) : null,
         replay: replayHealth(sameDay ? state?.replay : undefined) };
     } catch (error) {
       return { ...emptyHealth(this.reason ?? (error instanceof StepFailure ? error.reason : 'storage-unavailable')),
