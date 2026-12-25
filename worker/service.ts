@@ -16,7 +16,7 @@ import { TrafficArchive, type TrafficState } from './traffic-archive';
 import { WeatherArchive, type WeatherState } from './weather-archive';
 import { LatestReadings, savedKeys } from './latest-readings';
 import { LATEST_PATH } from '../src/domain/latestReadings';
-import { createNormalizer, type NormalizedFeed } from './normalize';
+import { createNormalizer, fitSaved, packPredictions, unpackPredictions, type NormalizedFeed } from './normalize';
 import { createSecondFeed, secondPositions, withStandIns, type SecondFeedState } from './second-feed';
 import { departureIndex, readWorkerDepartures, summarizeDepartures } from './departures';
 import { BUSES_PATH, describeTrips, summarizeCorridorBuses } from '../src/domain/corridorBuses';
@@ -114,9 +114,14 @@ function keepFresh(previous: SavedFeed | undefined, polled: SavedFeed, now: numb
   return now < retainUntil ? { ...previous, retainUntil } : polled;
 }
 
+/** Each saved feed is unpacked once, however many riders read it. */
+const unpackedFeeds = new WeakMap<SavedFeed, NormalizedFeed>();
 function liveFeed(saved: SavedFeed | undefined, now: number): NormalizedFeed {
   // A read can cross the retention deadline before the next poll is due.
-  return saved && (saved.retainUntil === undefined || now < saved.retainUntil) ? saved : unavailable();
+  if (!saved || (saved.retainUntil !== undefined && now >= saved.retainUntil)) return unavailable();
+  let feed = unpackedFeeds.get(saved);
+  if (!feed) unpackedFeeds.set(saved, feed = unpackPredictions(saved));
+  return feed;
 }
 
 /** One private object serializes demand/alarm polling and token reuse. Collection is explicitly enabled by reviewed deployment. */
@@ -428,7 +433,9 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
           const polled = await this.refresh(markLiveReady);
           if (attempt !== undefined) {
             try {
-              this.journal!.complete(attempt, polled.vehicles, clock(), polled.updates,
+              const savedAt = clock();
+              // The tidy copy keeps its own size limit and the nearest trips, as before; the raw originals hold every prediction.
+              this.journal!.complete(attempt, polled.vehicles, savedAt, fitSaved(polled.updates, savedAt),
                 this.upstreamVehicleAttempts > beforeVehicleAttempts, polled.ghostFixesOmitted);
               this.collectionError = false;
             }
@@ -683,7 +690,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
     }
     private saveLive(feeds: BusFeeds, now: number) {
       this.saved.vehicles = keepFresh(this.saved.vehicles, feeds.vehicles, now);
-      this.saved.updates = keepFresh(this.saved.updates, feeds.updates, now);
+      this.saved.updates = keepFresh(this.saved.updates, packPredictions(feeds.updates, now), now);
     }
     private boardGap(at: number, until = at) {
       try { this.ghostBoard?.failed(at, until); } catch { /* Private index health never interrupts raw collection. */ }
