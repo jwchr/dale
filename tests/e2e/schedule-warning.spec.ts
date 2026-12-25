@@ -95,6 +95,8 @@ test('a page in use is not reloaded: it says a newer schedule is ready', async (
   await expect(page.getByRole('navigation').first()).toBeVisible();
   await page.mouse.click(5, 5);
   await expect(page.locator('.status-line')).toHaveText(NEWER);
+  // Its own background: plain text here is unreadable on the photo behind the page.
+  await expect(page.locator('.status-line')).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   expect(loads).toBe(1);
   await page.screenshot({ path: test.info().outputPath('newer.png') });
 });

@@ -873,7 +873,7 @@ function FeedStatus({ ctx }: { ctx: Ctx }) {
   if (expired) return <p className="status-line" data-level="warn" role="alert">{t.feedExpired(fmtYmd(validThrough, lang))}</p>;
   if (!online) return <p className="status-line" data-level="warn" role="status">{t.offline(fmtYmd(Number.isNaN(built) ? validThrough : localYmd(built, tz), lang))}</p>;
   // Online as far as the browser knows, but the service worker gave up on a slow or failed network and used its saved copy.
-  if (scheduleCheck === 'newer') return <p className="status-line" role="status">{t.newerSchedule}</p>;
+  if (scheduleCheck === 'newer') return <p className="status-line" data-level="warn" role="status">{t.newerSchedule}</p>;
   if (fromCache && scheduleCheck !== 'asking') {
     const line = savedAt !== undefined ? t.savedCopy(fmtYmd(localYmd(savedAt, tz), lang), formatTime12(savedAt, tz, lang)) : t.savedCopyUnknown;
     return <p className="status-line" data-level="warn" role="status">{line}</p>;
