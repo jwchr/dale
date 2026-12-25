@@ -263,7 +263,7 @@ export class StatsStore {
     // Dates run from today back 8 days. Today never has a rollup, so the newest is yesterday's or, before that is
     // written, the day before; if neither exists there is no ghost section. Then read the 7 days ending on it.
     const dates = Array.from({ length: 9 }, (_, i) => shift(today, -i));
-    if (!new OwnerHistory(this.storage).reserve(0, dates.length, now,
+    if (!new OwnerHistory(this.storage).reserve(0, 2 * dates.length, now,
       (units, at) => this.budget.reserveReadWrites(units, at, KEEP_WRITES))) return null;
     const days: (GhostRollup | null)[] = [];
     let start = -1;

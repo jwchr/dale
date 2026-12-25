@@ -38,6 +38,7 @@ export interface GhostTrip {
   onBoard: boolean;
   gps?: { vehicles: Record<string, GpsVehicle>; firstFixAt: number; maxKm?: number };
   boardGps?: GhostTrip['gps'];
+  secondGps?: GhostTrip['gps'];
 }
 export type GhostTrips = Record<string, GhostTrip>;
 export type GhostBoardWindow = Pick<GhostTrip, 'scheduledAt' | 'boardBuses'>;
@@ -47,7 +48,8 @@ export type GhostRollup = { date: string; gpsCoverage: 'complete' | 'partial' | 
   /** 'partial' when a board sighting may have been lost (an index failure, or tracking that began too late), so a
    *  trip in 'neither' may really belong in 'boardNoGps' (CodeRabbit, #428). */
   boardCoverage: 'complete' | 'partial'; groups: GhostGroup[];
-  trips: { key: TripKey; scheduledAt: number; bucket: GhostBucket }[] };
+  secondFeedRuns?: number;
+  trips: { key: TripKey; scheduledAt: number; bucket: GhostBucket; stopNames?: [string, string]; via?: 'busdv2' }[] };
 
 /** Both sides of the private board-number join use the same trimmed ID (CodeRabbit, #428). */
 export function ghostBusId(value: unknown): string | undefined {
@@ -229,24 +231,28 @@ export function ghostFixRecorder(trips: GhostTrips, adjacent: GhostBoardWindow[]
 }
 
 export function makeGhostRollup(date: string, schedule: GhostTrips, gpsCoverage: GhostRollup['gpsCoverage'],
-  boardCoverage: GhostRollup['boardCoverage']): GhostRollup {
+  boardCoverage: GhostRollup['boardCoverage'], version?: 2): GhostRollup {
   const groups: GhostGroup[] = TROUBLE_ROUTES.flatMap(route => ([0, 1] as const).map(direction =>
     ({ route, direction, moved: 0, gpsNotMoved: 0, boardNoGps: 0, neither: 0, gpsUnknown: 0, scheduled: 0 })));
+  let secondFeedRuns = 0;
   const trips = Object.values(schedule).map(trip => {
     const [route, direction] = trip.key;
     const group = groups[TROUBLE_ROUTES.indexOf(route) * 2 + direction]!;
-    const bucket = ghostBucket(trip);
+    let bucket = ghostBucket(trip);
+    const standIn = version === 2 && !!trip.secondGps && (bucket === 'boardNoGps' || bucket === 'neither');
+    if (standIn) { bucket = ghostBucket({ ...trip, gps: trip.secondGps, boardGps: undefined }); secondFeedRuns++; }
     group[bucket]++;
     group.scheduled++;
-    return { key: trip.key, scheduledAt: trip.scheduledAt, bucket };
+    return { key: trip.key, scheduledAt: trip.scheduledAt, bucket, ...(version === 2 && { stopNames: trip.stopNames }),
+      ...(standIn && { via: 'busdv2' as const }) };
   });
   if (gpsCoverage === 'complete' && (hasWrongTripNames(date.replaceAll('-', '')) || trips.some(trip => trip.bucket === 'gpsUnknown'))) gpsCoverage = 'partial';
-  return { date, gpsCoverage, boardCoverage, groups, trips };
+  return { date, gpsCoverage, boardCoverage, groups, trips, ...(version === 2 && { secondFeedRuns }) };
 }
 
 export type GhostRuns = Record<string, { key: TripKey; scheduledAt: number; stopNames?: [string, string]; runs: [string, boolean][] }>;
 /** The rule that marks a run missed. A checkpoint saved under another rule is judged again from its archived rollups. */
-export const GHOST_MISS_RULE = 2;
+export const GHOST_MISS_RULE = 3;
 /** ruleSince is the first date judged under the rule; ruleThrough the last. An older Worker that added later days leaves ruleThrough behind. */
 /** pending maps each run key erased by a restart to its newest erased run date, until it can no longer hide a miss. */
 export type GhostRunsCheckpoint = { through: string | undefined; runs: GhostRuns; rule?: number; ruleSince?: string; ruleThrough?: string;
@@ -308,7 +314,7 @@ export function appendGhostRuns(recent: GhostRuns, day: GhostRollup, stops?: Rea
     if (sameDay) group.runs[0]![1] ||= missed;
     else {
       group.scheduledAt = trip.scheduledAt;
-      const first = stops?.get(trip.key[2]), last = stops?.get(trip.key[3]);
+      const first = trip.stopNames?.[0] ?? stops?.get(trip.key[2]), last = trip.stopNames?.[1] ?? stops?.get(trip.key[3]);
       if (first && last) group.stopNames = [first, last];
       group.runs.unshift([day.date, missed]);
       if (group.runs.length > MISSING_RUNS) group.runs.pop();

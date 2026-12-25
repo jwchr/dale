@@ -21,6 +21,20 @@ export type StepCause = 'deadline' | 'io-timeout' | 'raw-cap' | 'context-load';
 export class ArchiveFailure extends Error {
   constructor(readonly reason: 'archive-retry' | 'step-limit' | 'context-limit', readonly cause?: StepCause) { super(reason); }
 }
+export function archiveIO(deadline: number) {
+  return async <T>(fn: () => Promise<T>): Promise<T> => {
+    const left = deadline - performance.now();
+    if (left <= 0) throw new ArchiveFailure('step-limit', 'deadline');
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([fn(), new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new ArchiveFailure('step-limit', 'io-timeout')), left);
+      })]);
+    } catch (error) {
+      throw error instanceof ArchiveFailure ? error : new ArchiveFailure('archive-retry');
+    } finally { if (timer !== undefined) clearTimeout(timer); }
+  };
+}
 const decode = (bytes: ArrayBuffer | Uint8Array<ArrayBuffer>): unknown => JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
 type Receipt = { key: string; attempt: number; hash: string; conflict: boolean; after: string };
 type Context = ReturnType<typeof matchContext>;
@@ -59,18 +73,7 @@ export class TroubleArchive {
 
   page(start: number, end: number, deadline: number) {
     let contextLoads = 0, rawRead = 0;
-    const io = async <T>(fn: () => Promise<T>): Promise<T> => {
-      const left = deadline - performance.now();
-      if (left <= 0) throw new ArchiveFailure('step-limit', 'deadline');
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      try {
-        return await Promise.race([fn(), new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new ArchiveFailure('step-limit', 'io-timeout')), left);
-        })]);
-      } catch (error) {
-        throw error instanceof ArchiveFailure ? error : new ArchiveFailure('archive-retry');
-      } finally { if (timer !== undefined) clearTimeout(timer); }
-    };
+    const io = archiveIO(deadline);
     const get = async (key: string, maxBytes: number, context = false) => {
       const file = await io(() => this.bucket.get(key));
       if (!file) return;
@@ -108,12 +111,12 @@ export class TroubleArchive {
       const bytes = await get(key + MANIFEST, 4096);
       try { return bytes && object(decode(bytes)); } catch { return; }
     };
-    const schedule = async (version: string, contextKey: string, pointer: unknown) => {
+    const schedule = async (version: string, contextKey: string, pointer: unknown, pinned = false) => {
       if (version.length < 1 || version.length > 256 || !contextKey.startsWith(version + ':')) return;
       const hash = contextKey.slice(version.length + 1);
       if (!/^[a-f0-9]{64}$/.test(hash)) return;
       const key = `v1/schedules/${(await io(() => digest(new TextEncoder().encode(version)))).slice(0, 24)}/${hash}.json.gz`;
-      if (pointer !== key + MANIFEST) return;
+      if (!pinned && pointer !== key + MANIFEST) return;
       if (this.cached?.key === key) return this.cached.context;
       if (contextLoads >= 1) throw new ArchiveFailure('step-limit', 'context-load');
       contextLoads++;
@@ -134,8 +137,16 @@ export class TroubleArchive {
       if (performance.now() >= deadline) throw new ArchiveFailure('step-limit', 'deadline');
       return context;
     };
+    const readBatchOnly = async (receipt: Receipt) => {
+      if (receipt.conflict) return;
+      const manifest = await manifestFor(receipt.key);
+      if (!manifest || manifest.kind !== 'batch' || manifest.attempt !== receipt.attempt) return;
+      const batch = readBatch(await unpack(receipt.key, manifest, receipt.hash, MAX_BATCH_BYTES), receipt.attempt);
+      if (batch && batch.feedVersion === manifest.feedVersion) return { batch, pointer: manifest.contextManifestKey };
+    };
     return {
       /** Raw batch bytes requested (by manifest size) and schedule loads tried so far, for the public step counters. */
+      pinnedSchedule: (version: string, key: string) => schedule(version, key, undefined, true),
       stats: () => ({ rawBytes: rawRead, contextLoads }),
       list: async (partition: string, after?: string) => {
         const prefix = `v1/${partition}/batches/`;
@@ -168,13 +179,12 @@ export class TroubleArchive {
         return { rows: rows.slice(0, BATCHES_PER_STEP), exhausted: (!listed.truncated || pastEnd) && rows.length <= BATCHES_PER_STEP,
           after: rows.length === 0 ? listed.objects.at(-1)?.key : undefined };
       },
+      readBatchOnly,
       read: async (receipt: Receipt, matches?: (batch: TroubleBatch) => boolean) => {
-        if (receipt.conflict) return;
-        const manifest = await manifestFor(receipt.key);
-        if (!manifest || manifest.kind !== 'batch' || manifest.attempt !== receipt.attempt) return;
-        const batch = readBatch(await unpack(receipt.key, manifest, receipt.hash, MAX_BATCH_BYTES), receipt.attempt);
-        if (!batch || batch.feedVersion !== manifest.feedVersion || (matches && !matches(batch))) return;
-        const context = await schedule(batch.feedVersion, batch.contextKey, manifest.contextManifestKey);
+        const value = await readBatchOnly(receipt);
+        if (!value || (matches && !matches(value.batch))) return;
+        const { batch, pointer } = value;
+        const context = await schedule(batch.feedVersion, batch.contextKey, pointer);
         return { batch, context };
       },
     };

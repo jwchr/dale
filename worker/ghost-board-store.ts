@@ -8,6 +8,8 @@ const OLD_KEEP_MS = 9 * 86_400_000;
 /** This Worker checks in at every poll. A longer silence may have been an older Worker, which pruned after 9 days;
  *  switching Workers twice takes longer than this. */
 const KEPT_GAP_MS = 5 * 60_000;
+export type RebuiltBoardSpan = { from: number; to: number; complete: boolean };
+type RebuildWrite = { reserve: (units: number) => boolean; checkpoint: () => void };
 export const BOARD_SIGHTINGS_PER_BUNDLE = 512;
 const PRUNE_PAGE = 256;
 const QUERY_CAP = 20_000;
@@ -88,10 +90,11 @@ export class GhostBoardStore {
 
   /** 'partial' when indexing began too late, or failed, for any of these trips' board rows, or when a replay
    *  runs so late that some of those rows (or their failure spans) were already pruned (CodeRabbit, #428). */
-  coverage(trips: GhostTrips, now: number, adjacent: GhostBoardWindow[] = []): GhostRollup['boardCoverage'] {
+  coverage(trips: GhostTrips, now: number, adjacent: GhostBoardWindow[] = [], rebuilt?: RebuiltBoardSpan): GhostRollup['boardCoverage'] {
     const times = [...Object.values(trips), ...adjacent].map(trip => trip.scheduledAt);
     if (!times.length) return 'complete';
     const from = Math.min(...times) - BOARD_LOOKBACK_MS, to = Math.max(...times) + GHOST_AFTER_MS;
+    if (rebuilt?.complete && rebuilt.from >= now - BOARD_KEEP_MS && rebuilt.from <= from && rebuilt.to >= to) return 'complete';
     // No terminal watch yet (saved state from before it, or no board polling) is unknown, never complete (Neon, #428).
     const sampling = this.health.samplingSince;
     if (sampling === undefined || Math.max(this.health.since, sampling) > from || !this.keeps(from, now)) return 'partial';
@@ -114,9 +117,9 @@ export class GhostBoardStore {
     return this.ready ||= this.storage.sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='dale_ghost_board'").toArray().length > 0;
   }
 
-  private prepare(now: number) {
+  private prepare(now: number, rebuild?: RebuildWrite) {
     if (this.exists()) return true;
-    if (!this.reserve(8, now, KEEP_WRITES)) return false;
+    if (!(rebuild ? rebuild.reserve(8) : this.reserve(8, now, KEEP_WRITES))) return false;
     this.storage.transactionSync(() => {
       // Expiry uses the primary key's leading scheduled time, so no second index is written per row.
       this.storage.sql.exec(`CREATE TABLE IF NOT EXISTS dale_ghost_board (
@@ -126,30 +129,44 @@ export class GhostBoardStore {
     return this.ready = true;
   }
 
-  save(sightings: BoardSighting[], now: number): boolean {
+  save(sightings: BoardSighting[], now: number, rebuild?: RebuildWrite): 'saved' | 'wait' | 'too-many' {
     const cutoff = now - BOARD_KEEP_MS;
     const current = sightings.filter(row => row.scheduledAt >= cutoff);
-    if (!current.length) return true;
-    if (current.length > BOARD_SIGHTINGS_PER_BUNDLE || this.storage.sql.databaseSize >= DATABASE_CAP || !this.prepare(now)) return false;
-    // A board repeats the same rows every poll. Only a new row (or a first known direction) costs a write.
-    // One SQL call, with exact primary-key lookups for the requested keys only.
-    const candidates = JSON.stringify(current.map(row => [row.scheduledAt, row.stop, row.route, row.bus, row.direction]));
-    const fresh = this.storage.sql.exec(`SELECT input.key AS i FROM json_each(?) AS input
-      LEFT JOIN dale_ghost_board AS old ON old.scheduled_at=json_extract(input.value,'$[0]')
-        AND old.stop=json_extract(input.value,'$[1]') AND old.route=json_extract(input.value,'$[2]')
-        AND old.bus=json_extract(input.value,'$[3]')
-      WHERE old.scheduled_at IS NULL OR (old.direction IS NULL AND json_extract(input.value,'$[4]') IS NOT NULL) ORDER BY input.key`, candidates)
-      .toArray().map(row => current[Number(row.i)]!);
-    if (!fresh.length) return true;
-    if (!this.reserve(1 + fresh.length, now, KEEP_WRITES)) return false;
+    if (!rebuild && !current.length) return 'saved';
+    if (!rebuild && current.length > BOARD_SIGHTINGS_PER_BUNDLE) return 'too-many';
+    if (this.storage.sql.databaseSize >= DATABASE_CAP || (current.length && !this.prepare(now, rebuild))) return 'wait';
+    // A rebuild supplies only rows from individually capped bundles. Deduplicate them before querying
+    // the same primary keys as the live writer, keeping the first sighting and, like it, a direction learned later.
+    const deduped = new Map<string, BoardSighting>();
+    if (rebuild) for (const row of current) {
+      const key = JSON.stringify([row.scheduledAt, row.stop, row.route, row.bus]);
+      const first = deduped.get(key);
+      if (!first) deduped.set(key, row);
+      else if (first.direction === null && row.direction !== null) deduped.set(key, { ...first, direction: row.direction });
+    }
+    const rows = rebuild ? [...deduped.values()] : current;
+    const fresh: BoardSighting[] = [];
+    for (let start = 0; start < rows.length; start += BOARD_SIGHTINGS_PER_BUNDLE) {
+      const slice = rows.slice(start, start + BOARD_SIGHTINGS_PER_BUNDLE);
+      const candidates = JSON.stringify(slice.map(row => [row.scheduledAt, row.stop, row.route, row.bus, row.direction]));
+      for (const row of this.storage.sql.exec(`SELECT input.key AS i FROM json_each(?) AS input
+        LEFT JOIN dale_ghost_board AS old ON old.scheduled_at=json_extract(input.value,'$[0]')
+          AND old.stop=json_extract(input.value,'$[1]') AND old.route=json_extract(input.value,'$[2]')
+          AND old.bus=json_extract(input.value,'$[3]')
+        WHERE old.scheduled_at IS NULL OR (old.direction IS NULL AND json_extract(input.value,'$[4]') IS NOT NULL) ORDER BY input.key`, candidates).toArray())
+        fresh.push(slice[Number(row.i)]!);
+    }
+    if (!rebuild && !fresh.length) return 'saved';
+    if (!(rebuild ? rebuild.reserve(1 + fresh.length) : this.reserve(1 + fresh.length, now, KEEP_WRITES))) return 'wait';
     this.storage.transactionSync(() => {
       for (const row of fresh) this.storage.sql.exec(`INSERT INTO dale_ghost_board(scheduled_at, stop, route, bus, direction, first_seen)
         VALUES(?,?,?,?,?,?) ON CONFLICT(scheduled_at, stop, route, bus) DO UPDATE SET direction=excluded.direction
         WHERE dale_ghost_board.direction IS NULL AND excluded.direction IS NOT NULL`,
       row.scheduledAt, row.stop, row.route, row.bus, row.direction, row.seenAt);
+      rebuild?.checkpoint();
     });
-    this.revision++;
-    return true;
+    if (fresh.length) this.revision++;
+    return 'saved';
   }
 
   prune(now: number) {

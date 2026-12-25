@@ -223,7 +223,9 @@ export interface LimitHealth {
   arrivalConfidence?: { reason?: string; bytes?: number; byteLimit?: number; refusedRowLimit?: number; possibleGaps?: number; failures?: number };
   transitTrouble?: { reason?: string; coverage?: { polls?: number; predictionOmissions?: number; status?: string; archiveGaps?: number } | null;
     budget?: Partial<Record<BudgetCounter, number>> & { limits?: Partial<Record<BudgetCounter, number>> };
-    scratch?: { peakBytes?: number; byteLimit?: number }; ghostPendingDate?: string | null; ghostDaysSkipped?: { date: string; reason: string; retriedAt?: number }[] };
+    scratch?: { peakBytes?: number; byteLimit?: number }; ghostPendingDate?: string | null; ghostOldDate?: string | null; ghostOldSince?: number | null;
+    ghostDaysSkipped?: { date: string; reason: string; retriedAt?: number; againAt?: number; at?: number }[];
+    ghostRecountsDropped?: { date: string; reason: string; at: number; againAt?: number }[] };
   gates?: { enabled?: boolean; routes?: { state?: string }[] };
   status?: { updateDiagnostics?: { trimmedUpdates?: number } };
   pabtGates?: { truncated?: boolean };
@@ -250,14 +252,15 @@ const LIMIT_WARNING = 0.8;
 const KNOWN_ARRIVAL_GAPS = 1;
 /** What each saving job says when a limit stopped it (`reason` in worker/history-journal.ts, raw-archive.ts, history-archive.ts,
  *  arrival-confidence.ts and transit-trouble.ts). Any other reason named after a limit is reported as it stands. */
-const STOPPED: Record<string, string> = { 'payload-limit': 'the newest answer was too large', 'storage-limit': 'its space is full', 'context-limit': 'the schedule file is too large',
+const STOPPED: Record<string, string> = { 'payload-limit': 'the newest answer was too large', 'storage-limit': 'its space is full', 'context-limit': 'finding the saved schedule hit a read, time or size limit',
   'quota-paused': 'the day\'s database writes ran out', 'sql-budget': 'the day\'s database writes ran out', 'sql-write-budget': 'the day\'s database writes ran out', 'write-budget': 'the day\'s database writes ran out',
   'step-limit': 'its work allowance for the day ran out', 'r2-budget': 'its archive reads or writes ran out', 'free-operation-budget': 'its archive reads or writes ran out', 'free-storage-budget': 'the archive is full' };
 /** Why a day's ghost-bus count was given up, for the reasons that are Dale's own doing (`ghostSkippedDays` in worker/transit-trouble.ts). */
 const GHOST_GIVEN_UP: Record<string, string> = { 'storage-limit': 'its space was full', 'archive-timeout': 'reading the archive took too long', 'rollup-invalid': 'the saved count did not check out',
   'prior-rollup-pending': 'the count for the day before was still unfinished',
   'schedule-context-unavailable': 'the saved schedule for that day could not be read or did not match',
-  'context-limit': 'finding the saved schedule hit a read, time or size limit' };
+  'context-limit': 'finding the saved schedule hit a read, time or size limit',
+  'archive-errors': 'the archive kept failing', 'boards-expired': 'the gate boards it needs were no longer kept' };
 /** Reasons `refillGhost` in worker/transit-trouble.ts gives one more try. */
 const GHOST_TRIED_AGAIN = new Set(['prior-rollup-pending', 'storage-limit', 'context-limit']);
 /** Space or a daily allowance that is nearly used up, and work already dropped because of one. Every line here is something
@@ -336,13 +339,22 @@ export function limitProblems({ collection: c, arrivalConfidence: a, transitTrou
   if (limits) addRecentLimits(problems, limits, now);
   // A server from before these fields leaves them out. A week is long enough to hear about a day that cannot be counted again.
   const pending = t?.ghostPendingDate, age = (date: string) => now - Date.parse(`${date}T00:00:00Z`), skipped = t?.ghostDaysSkipped ?? [];
-  for (const { date, reason, retriedAt } of skipped) {
-    if (!Object.hasOwn(GHOST_GIVEN_UP, reason) || age(date) >= 8 * 24 * HOUR || date === pending) continue;
+  // An old day can be given up weeks later, so the week runs from then; a server without that time goes by the day itself.
+  const recent = (date: string, at?: number) => (at ? now - at : age(date)) < 8 * 24 * HOUR;
+  for (const { date, reason, retriedAt, againAt, at } of skipped) {
+    if (!Object.hasOwn(GHOST_GIVEN_UP, reason) || !recent(date, at) || date === pending || date === t?.ghostOldDate) continue;
     // Only a server that also names the unfinished day has the second try.
-    problems.push(pending !== undefined && GHOST_TRIED_AGAIN.has(reason) && !retriedAt
+    problems.push(pending !== undefined && (againAt || (GHOST_TRIED_AGAIN.has(reason) && !retriedAt))
       ? `The ghost-bus count for ${date} is still missing: ${GHOST_GIVEN_UP[reason]}. Dale tries it again from the saved originals.`
       : `The ghost-bus count for ${date} was given up: ${GHOST_GIVEN_UP[reason]}.`);
   }
+  for (const { date, reason, at, againAt } of t?.ghostRecountsDropped ?? []) {
+    if (!recent(date, at) || date === t?.ghostOldDate) continue;
+    problems.push(`The better ghost-bus recount for ${date} was given up: ${GHOST_GIVEN_UP[reason] ?? 'the server did not say why'}. Its first count stays${againAt ? ', and Dale tries the recount again' : ''}.`);
+  }
+  // An old day takes about a day of the leftover allowance, and the newest day goes first.
+  if (t?.ghostOldDate && t.ghostOldSince && now - t.ghostOldSince > 3 * 24 * HOUR)
+    problems.push(`The ghost-bus recount for ${t.ghostOldDate} is still unfinished after 3 days, and older days wait behind it.`);
   // From Dec 8 to 20, 2026 one unfinished day stopped every later count, and nothing said so.
   // A second try is of an old day, so it counts from its own start; it needs hours, not a day.
   const retriedAt = skipped.find(({ date }) => date === pending)?.retriedAt;
