@@ -8,7 +8,7 @@ const START = Date.UTC(2026, 11, 24, 17), MINUTE = 60_000;
 const databases: DatabaseSync[] = [];
 afterEach(() => { for (const db of databases.splice(0)) db.close(); });
 
-function harness(collection = 'enabled') {
+function harness(collection = 'enabled', gates?: string) {
   const db = new DatabaseSync(':memory:'); databases.push(db);
   const values = new Map<string, unknown>(), upstream: string[] = [], paths: string[] = [];
   let now = START, alarm: number | null = null, sets = 0, storageDown = false, held: Promise<void> | undefined;
@@ -38,8 +38,8 @@ function harness(collection = 'enabled') {
   const bucket = { get: async () => null, put: async () => null };
   const Feed = createFeedClass(ds, net, () => now);
   let object: InstanceType<typeof Feed>;
-  const env = { NJT_API_USERNAME: 'synthetic-user', NJT_API_PASSWORD: 'synthetic-password', HISTORY_COLLECTION: collection, HISTORY_ARCHIVE: bucket,
-    FEED: { idFromName: (name: string) => name, get: () => ({ fetch: (request: Request) => { paths.push(new URL(request.url).pathname); return object.fetch(request); } }) } };
+  const env = { NJT_API_USERNAME: 'synthetic-user', NJT_API_PASSWORD: 'synthetic-password', HISTORY_COLLECTION: collection, LIVE_GATES: gates, HISTORY_ARCHIVE: bucket,
+    FEED: { idFromName: (name: string) => name, get: () => ({ fetch: (request: Request) => { paths.push(new URL(request.url).pathname + new URL(request.url).search); return object.fetch(request); } }) } };
   object = new Feed({ storage, blockConcurrencyWhile: async <T,>(fn: () => Promise<T>) => fn() }, env as never);
   const router = createRouter(ds);
   return { env, router, upstream, paths, get object() { return object; }, get alarm() { return alarm; }, get sets() { return sets; }, get now() { return now; },
@@ -96,15 +96,30 @@ describe('backup timer for the saving alarm', () => {
     expect(h.alarm).toBeNull(); expect(h.sets).toBe(0); expect(h.upstream).toEqual([]);
   });
 
+  it('restores the live gates alarm while collection is off, and still asks NJ Transit for nothing', async () => {
+    const h = harness('disabled', 'enabled'); await h.object.fetch(new Request('https://test/v1/collection'));
+    h.wait(10 * MINUTE); h.lose(); await h.wake();
+    expect(h.alarm).toBeGreaterThan(h.now); expect(h.upstream).toEqual([]);
+  });
+
+  it('uses an address that a feed object without the wake refuses, never one that starts a poll', async () => {
+    // For five minutes after a deploy the old feed object answers the new timer. Any other Stats query stands in for it.
+    const h = harness(); await h.object.fetch(new Request('https://test/v1/collection'));
+    h.wait(10 * MINUTE); h.paths.length = 0; await h.wake();
+    expect(h.paths).toEqual(['/v1/stats?wake=1']);
+    const response = await h.object.fetch(new Request('https://internal/v1/stats?other=1'));
+    expect(response.status).toBe(400); expect(h.upstream).toEqual([]);
+  });
+
   it('never throws, and the public cannot reach the wake path', async () => {
     const h = harness(); await h.object.fetch(new Request('https://test/v1/collection'));
     await h.fire(); h.wait(10 * MINUTE); h.lose(); h.paths.length = 0;
-    for (const method of ['GET', 'POST']) for (const path of ['/internal/wake', '//internal/wake', '/internal/wake?x=1']) {
+    for (const method of ['GET', 'POST']) for (const path of ['/v1/stats?wake=1', '/v1/stats?wake=1&x=1', '//v1/stats?wake=1', '/v1/stats%3Fwake=1']) {
       const response = await h.router.fetch(new Request('https://test' + path, { method }), h.env as never);
       expect(response.status).toBeGreaterThanOrEqual(400);
     }
     expect(h.paths).toEqual([]); expect(h.alarm).toBeNull();
     await expect(h.router.scheduled({}, { FEED: { idFromName: () => { throw new Error('synthetic'); }, get: () => { throw new Error('synthetic'); } } })).resolves.toBeUndefined();
-    await h.wake(); expect(h.paths).toEqual(['/internal/wake']); expect(h.alarm).toBeGreaterThan(h.now);
+    await h.wake(); expect(h.paths).toEqual(['/v1/stats?wake=1']); expect(h.alarm).toBeGreaterThan(h.now);
   });
 });
