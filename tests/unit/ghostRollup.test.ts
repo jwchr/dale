@@ -2077,7 +2077,7 @@ describe('Deferred ghost rollups', () => {
     // Use a complete daytime checkpoint, so only the overnight replay can lower GPS coverage.
     const saved = h.db.prepare("SELECT body FROM dale_trouble_scratch WHERE kind='work' AND part=0").get()!;
     const work = JSON.parse(String(saved.body));
-    Object.assign(work, { gaps: 0, holes: 0, through: receiptEnd, lastGood: receiptEnd });
+    Object.assign(work, { gaps: 0, holes: 0, missedMs: 0, through: receiptEnd, lastGood: receiptEnd });
     h.db.prepare("UPDATE dale_trouble_scratch SET body=? WHERE kind='work' AND part=0").run(JSON.stringify(work));
     await h.start().step(now, 5000);
     expect((await readTrouble(h.storage).json()).latestDay.coverage.status).toBe('complete');
@@ -2170,7 +2170,7 @@ describe('Deferred ghost rollups', () => {
     h.db.prepare('UPDATE dale_trouble_control SET body=? WHERE method=?').run(JSON.stringify(control), METHOD_VERSION);
     const row = h.db.prepare("SELECT body FROM dale_trouble_scratch WHERE kind='work' AND part=0").get()!;
     h.db.prepare("UPDATE dale_trouble_scratch SET body=? WHERE kind='work' AND part=0").run(JSON.stringify({
-      ...JSON.parse(String(row.body)), polls: 2800, usablePolls: 2800, gaps: 0, archiveGaps: 0, holes: 0, through: end, lastGood: end }));
+      ...JSON.parse(String(row.body)), polls: 2800, usablePolls: 2800, gaps: 0, archiveGaps: 0, holes: 0, missedMs: 0, through: end, lastGood: end }));
     await h.start().step(now, 5000);
     expect((await readTrouble(h.storage).json()).latestDay.coverage).toMatchObject({ status, archiveGaps: Number(backlog) });
   });
@@ -2196,7 +2196,7 @@ describe('Deferred ghost rollups', () => {
       const work = JSON.parse(String(row.body));
       work.usablePolls = 1;
       work.through = work.lastGood = dayWindow(date).end + LIVE_MAX_AGE_MS;
-      Object.assign(work, { gaps: 0, holes: 0 });
+      Object.assign(work, { gaps: 0, holes: 0, missedMs: 0 });
       h.db.prepare("UPDATE dale_trouble_scratch SET body=? WHERE kind='work' AND part=0").run(JSON.stringify(work));
     }
 

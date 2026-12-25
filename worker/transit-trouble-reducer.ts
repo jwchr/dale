@@ -12,6 +12,7 @@ import type { Dataset, Stop as ScheduleStop } from '../src/domain/types';
 import { DAY_TYPES, EASTERN, ghostBusId, isTroubleRoute, position, type GhostBoardWindow, type GhostTrips, type TroubleRoute } from './ghost-rollup';
 export { DAY_TYPES, EASTERN, isTroubleRoute, TROUBLE_ROUTES } from './ghost-rollup';
 export const MAX_POLL_GAP = 45_000;
+const POLL_MS = 30_000;
 export const DAY_MS = 86_400_000;
 type Route = TroubleRoute;
 type DayType = typeof DAY_TYPES[number];
@@ -104,8 +105,9 @@ export interface TroubleWork {
   peak: number; polls: number; usablePolls: number; gaps: number; exclusions: number;
   predictionOmissions: number; archiveGaps: number; lastAttempt: number; lastHealthy: number;
   through: number; continuitySeeded: boolean;
-  /** The last good poll, and how many times the day went without one for longer than a GPS place stays current. */
-  lastGood?: number; holes?: number;
+  /** The last good poll, how many times the day went without one for longer than a GPS place stays current, and the time
+   *  lost between good polls. Work saved before these were counted lacks them. */
+  lastGood?: number; holes?: number; missedMs?: number;
   /** Private stop-line positions by trip, bus and stop sequence. Only normally accepted fixes bound a pass. */
   /** `sourceAt` is the newest NJ Transit time folded for this bus, which a receipt-clamped fix can repeat later. */
   gps: Record<string, [carry: GpsCarry, clean: boolean, sourceAt?: number]>;
@@ -141,7 +143,7 @@ export function carriedStops(stops: TroubleWork['stops'], end: number): TroubleW
 }
 export function newWork(stops: TroubleWork['stops'] = {}, continuitySeeded = false): TroubleWork {
   return { buses: {}, stops, uncertain: {}, peak: 0, polls: 0, usablePolls: 0, gaps: 0, exclusions: 0,
-    predictionOmissions: 0, archiveGaps: 0, lastAttempt: 0, lastHealthy: 0, through: 0, continuitySeeded, gps: {} };
+    predictionOmissions: 0, archiveGaps: 0, lastAttempt: 0, lastHealthy: 0, through: 0, continuitySeeded, holes: 0, missedMs: 0, gps: {} };
 }
 
 type Presence = { bus: string; instance: string; at: number; match: Match; serviceDate: string };
@@ -315,8 +317,11 @@ export function foldGhostPoll(work: TroubleWork, day: Window, attempt: number, b
 /** One missed answer loses nothing: the next one comes 30 seconds later, and a GPS place stays current for two minutes. */
 function noteGoodPoll(work: TroubleWork, day: Window, attempt: number) {
   // Work saved before this was counted keeps the strict rule for what it already read.
-  work.holes ??= work.gaps + work.archiveGaps;
-  if (attempt >= day.start && attempt - Math.max(work.lastGood ?? 0, day.start - MAX_POLL_GAP) > LIVE_MAX_AGE_MS) work.holes++;
+  if (work.holes === undefined) { work.holes = work.gaps + work.archiveGaps; work.lastGood = attempt; }
+  const since = attempt - Math.max(work.lastGood ?? 0, day.start - MAX_POLL_GAP);
+  // Time, not a count of failed polls: a poll that was never made leaves no row to count.
+  if (attempt >= day.start && since > MAX_POLL_GAP) work.missedMs = (work.missedMs ?? 0) + since - POLL_MS;
+  if (attempt >= day.start && since > LIVE_MAX_AGE_MS) work.holes++;
   work.lastGood = attempt;
 }
 
@@ -520,10 +525,10 @@ export function finishDay(work: TroubleWork, date: string, w: Window): DayReport
   }
   const totals = bucket(measured);
   const gaps = work.gaps + Number(work.through < w.end + LIVE_MAX_AGE_MS - MAX_POLL_GAP);
-  // Short gaps stay in the count, but the day is partial only when more than a hundredth of it, or over two minutes in a row, is missing.
+  // Short gaps stay in the count, but the day is partial only when more than a hundredth of its time, or over two minutes in a row, is missing.
   const ended = (work.lastGood ?? 0) >= w.end + LIVE_MAX_AGE_MS - MAX_POLL_GAP;
   const status = !work.usablePolls && !Object.keys(work.buses).length ? 'missing'
-    : !ended || (work.holes ?? 1) || gaps + work.archiveGaps > work.polls / 100 ? 'partial' : 'complete';
+    : !ended || (work.holes ?? 1) || (work.missedMs ?? 0) > (w.end - w.start) / 100 ? 'partial' : 'complete';
   const seen = Object.keys(work.buses);
   const knowCounts = seen.length > 0 || (status === 'complete' && work.exclusions === 0);
   const rush = [...windows.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([key, [busy, normal]]) => {

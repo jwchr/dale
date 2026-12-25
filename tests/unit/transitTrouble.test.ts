@@ -221,13 +221,27 @@ describe('Transit Trouble measurement, Eastern days and coverage', () => {
     expect(run.result().coverage).toMatchObject({ status, gaps: missed });
   });
 
-  it('4: a day read partly before gaps were timed keeps the strict rule for that part', () => {
-    const run = horizon(), { start, end } = run.window, at = start + 60_000;
+  it.each([[14, 'complete'], [15, 'partial']] as const)('4: %s pairs of polls that were never made leave the day %s (Codex on #553)', (pairs, status) => {
+    const run = horizon(), { start, end } = run.window;
+    let i = 0;
+    for (let t = start - 30_000; t <= end + 120_000; t += 30_000, i++)
+      if (!((i % 50 === 10 || i % 50 === 11) && i / 50 < pairs)) run.poll(t);
+    expect(run.result().coverage).toMatchObject({ status, gaps: pairs });
+  });
+
+  it('4: a failed poll just before midnight, with none read before it, leaves a full day complete (Codex on #553)', () => {
+    const run = horizon(), { start, end } = run.window;
+    for (let t = start - 30_000; t <= end + 120_000; t += 30_000) run.poll(t, [], [], t < start ? { omissionReason: 'payload-limit' } : {});
+    expect(run.result().coverage).toMatchObject({ status: 'complete', gaps: 1 });
+  });
+
+  it.each([[true, 'partial'], [false, 'complete']] as const)('4: a day read partly before gaps were timed keeps the strict rule for that part (a gap in it: %s)', (gap, status) => {
+    const run = horizon(), { start, end } = run.window, at = start + 60 * 60_000;
     for (let t = start - 30_000; t <= end + 120_000; t += 30_000) {
-      run.poll(t, [], [], t === at ? { omissionReason: 'payload-limit' } : {});
-      if (t === at) { delete run.work.lastGood; delete run.work.holes; }
+      run.poll(t, [], [], gap && t === at ? { omissionReason: 'payload-limit' } : {});
+      if (t === at) { delete run.work.lastGood; delete run.work.holes; delete run.work.missedMs; }
     }
-    expect(run.result().coverage).toMatchObject({ status: 'partial', gaps: 1 });
+    expect(run.result().coverage).toMatchObject({ status, gaps: Number(gap) });
   });
 
   it.each(['empty', 'gap', 'no-first', 'no-last', 'stale-feed', 'stale-census', 'missing-census', 'interrupted', 'predictions', 'payload'] as const)(
@@ -237,7 +251,7 @@ describe('Transit Trouble measurement, Eastern days and coverage', () => {
       const at = start + 60_000;
       const quality = batch(fixture(), at).quality;
       for (let t = start - 30_000; t <= end + 120_000; t += 30_000) {
-        if ((kind === 'no-first' && t < start + 60_000) || (kind === 'no-last' && t >= end - 60_000)) continue;
+        if ((kind === 'no-first' && t < start + 90_000) || (kind === 'no-last' && t >= end - 60_000)) continue;
         if (t < at || t >= at + 4 * 30_000) { run.poll(t); continue; }
         if (kind === 'gap') continue;
         else if (kind === 'stale-feed') run.poll(t, [], [], { quality: { ...quality, generatedAt: t - 120_001 } });
