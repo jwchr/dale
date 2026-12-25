@@ -459,6 +459,8 @@ const mockedFetch = (body: string) => `data:text/javascript,${encodeURIComponent
 const forbiddenFetch = mockedFetch('throw new Error("Unexpected request in guard test");');
 const syntheticToken = 'aB0123456789cDef'.repeat(2);
 const currentMonth = new Date().toISOString().slice(0, 7);
+/** For tests that start several programs in a row: a busy GitHub machine passed Vitest's 5 seconds on Dec 25, 2026. */
+const SPAWN_LIMIT = 30_000;
 function runCli(base: string, out: string, preload = forbiddenFetch, {
   token = syntheticToken, ledger = join(dirname(out), 'test-ledger.json'), worker = '0',
   readCap, first = to,
@@ -558,7 +560,7 @@ it('refuses exhausted budgets and allows the exact headroom limit using the less
     expect(fromLedger.status).toBe(0);
     expect(JSON.parse(await readFile(ledger, 'utf8'))).toEqual({ month: currentMonth, reads: 500_000 });
   } finally { await rm(dir, { recursive: true, force: true }); }
-});
+}, SPAWN_LIMIT);
 
 it('resets the old UTC month and records a failed reader request without leaking its error or replacing a report', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'eta-cli-ledger-'));
@@ -622,4 +624,4 @@ it('renames complete files and keeps the reserved read cap when publishing the f
     expect(spent.status).toBe(1);
     expect(spent.stderr).toContain('No reads remain in the backtest cap.');
   } finally { await rm(dir, { recursive: true, force: true }); }
-});
+}, SPAWN_LIMIT);
