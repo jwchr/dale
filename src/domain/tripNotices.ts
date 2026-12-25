@@ -39,7 +39,11 @@ export function tripLines(ds: Dataset, routeIds: readonly string[], fromStopId: 
   return [...lines].sort((a, b) => Number(a) - Number(b));
 }
 
-const MONTH_DAYS = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? (\d{1,2}\b(?:\s*(?:[-–—,&]|and|to|thru|through)\s*\d{1,2}\b(?!\s*(?::|[ap]\.?m)))*)(?:,? (\d{4})\b)?/gi;
+const MONTH = '(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\.?';
+/** The words and signs that lead to a last day. One list, so a range that counts as an end date is always read whole. */
+const TO = 'to|thru|through|until|[-–—]';
+const NOT_CLOCK = String.raw`(?!\s*(?::|[ap]\.?m))`;
+const MONTH_DAYS = new RegExp(String.raw`\b(${MONTH}) (\d{1,2}\b(?:\s*(?:${TO}|[,&]|and)\s*\d{1,2}\b${NOT_CLOCK})*)(?:,? (\d{4})\b)?`, 'gi');
 
 const dayNumber = (ymd: string) => Date.UTC(+ymd.slice(0, 4), +ymd.slice(4, 6) - 1, +ymd.slice(6)) / 86_400_000;
 
@@ -48,7 +52,7 @@ const dayNumber = (ymd: string) => Date.UTC(+ymd.slice(0, 4), +ymd.slice(4, 6) -
  *  January 2" ends in 2027. With none of those it is left out. */
 function writtenDates(text: string, posted?: string): string[] {
   const written = [...text.matchAll(MONTH_DAYS)].map(([, month, days, year]) => ({
-    year, days: days!.match(/\d+/g)!.map(day => `${String(MONTHS.indexOf(month!.toLowerCase()) + 1).padStart(2, '0')}${day.padStart(2, '0')}`),
+    year, days: days!.match(/\d+/g)!.map(day => `${String(MONTHS.indexOf(month!.slice(0, 3).toLowerCase()) + 1).padStart(2, '0')}${day.padStart(2, '0')}`),
   }));
   const full = (date: typeof written[number] | undefined) => date && `${date.year}${date.days[0]}`;
   return written.flatMap(({ year, days }, at) => {
@@ -60,11 +64,11 @@ function writtenDates(text: string, posted?: string): string[] {
   });
 }
 
-const ONE_DATE = String.raw`(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day,? )?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? \d{1,2}\b`;
+const ONE_DATE = String.raw`(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day,? )?${MONTH} \d{1,2}\b`;
 /** "through December 2", "December 1 to December 2" or "December 1-2": the notice says when it ends. "Monday through Friday" does not. */
 const END_DATE = new RegExp(String.raw`\b(?:through|thru|until|ending|ends)(?: on)? ${ONE_DATE}`
   + String.raw`|${ONE_DATE}(?:,? \d{4})? ?(?:to|[-–—]) ?${ONE_DATE}`
-  + String.raw`|${ONE_DATE} ?(?:to|thru|through|until|[-–—]) ?\d{1,2}\b(?! ?(?::|[ap]\.?m))`, 'i');
+  + String.raw`|${ONE_DATE}\s*(?:${TO})\s*\d{1,2}\b${NOT_CLOCK}`, 'i');
 
 /**
  * Whether a notice still matters on this day. One that names only days that have all passed is over, and so is one past the
