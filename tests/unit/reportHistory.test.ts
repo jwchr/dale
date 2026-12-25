@@ -59,6 +59,21 @@ describe('personal report history (issue #57)', () => {
     expect(summarize(official, legacy, sameBus('20261225'))?.rides).toBe(1);
   });
 
+  it('counts Christmas Eve and New Year\'s Eve as the ordinary weekdays they are', () => {
+    const official = structuredClone(ds);
+    delete official.meta.transcribed;
+    official.meta.realtime = { provider: 'njt-bus-g2' };
+    const store = memory(), usual = sameBus('20261021');
+    recordSession(store, official, ride(usual, 'a', arrived(2)), usual.departs + 10 * MIN);
+    const saved = loadHistory(store, usual.departs + 20 * MIN);
+    expect(summarize(official, saved, sameBus('20261224'))?.rides).toBe(1);
+    expect(summarize(official, saved, sameBus('20261231'))?.rides).toBe(1);
+    expect(summarize(official, saved, sameBus('20261225'))).toBeUndefined();
+    // A Christmas Eve ride an older copy of the app filed as a holiday counts too.
+    const eve = saved.map(report => ({ ...report, dayType: 'holiday' as const, date: '20261224' }));
+    expect(summarize(official, eve, sameBus('20261230'))?.rides).toBe(1);
+  });
+
   it('never keeps the demo, drops damaged and old entries, and can be cleared', () => {
     const store = memory();
     const demoDep = departuresOn(demoDataset, { stopId: demoDataset.stops[0]!.id, date: '20261104' })[0];
