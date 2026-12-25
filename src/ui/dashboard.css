@@ -34,6 +34,8 @@ html:has(.trip-selection .save-bar) { scroll-padding-block-end: calc(var(--tab-b
 .dash-from { min-inline-size: 0; }
 .dash-from-text { min-inline-size: 0; overflow-wrap: anywhere; }
 .dash-locate { margin-inline-start: auto; }
+/* The trip's fare zones, lined up under the stop's name (past its pin). */
+.dash-zones { margin: 0; padding: 0 6px 6px calc(18px + 1.25em); color: var(--muted); font-size: .86rem; }
 
 /* LIVE only with live data; SCHEDULED otherwise. */
 .status-pill { display: inline-flex; align-items: center; gap: 7px; margin: 4px 0 0; padding: 6px 12px; border-radius: 999px; font-size: .78rem; font-weight: 800; letter-spacing: .14em;

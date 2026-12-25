@@ -739,6 +739,10 @@ const en = {
   ticketWarning: 'Ticket required before boarding at Port Authority. Tap & Ride bank cards are not accepted here.',
   buyTicket: 'Buy a ticket in the NJ Transit app',
   fareTitle: 'Fare',
+  fareTripZones: (route: string, from: readonly [number, number], to: readonly [number, number]) => {
+    const zone = ([lo, hi]: readonly [number, number]) => (lo === hi ? `zone ${lo}` : `zone ${lo} or ${hi}`);
+    return `${route} fare: ${zone(from)} to ${zone(to)}`;
+  },
   fareZones: (min: number, max: number) => (min === max ? `${min} ${min === 1 ? 'zone' : 'zones'}` : max - min === 1 ? `${min} or ${max} zones` : `${min} to ${max} zones`),
   fareAdult: 'Adult',
   fareReduced: 'Child 5-11 or senior 62+',
@@ -1555,6 +1559,10 @@ const es: Strings = {
   ticketWarning: 'Necesitas boleto antes de subir en Port Authority. En el autobús no se puede pagar con Tap & Ride (tarjeta sin contacto) al salir de aquí.',
   buyTicket: 'Comprar boleto en la app de NJ Transit',
   fareTitle: 'Tarifa',
+  fareTripZones: (route: string, from: readonly [number, number], to: readonly [number, number]) => {
+    const zone = ([lo, hi]: readonly [number, number]) => (lo === hi ? `zona ${lo}` : `zona ${lo} o ${hi}`);
+    return `Tarifa ${route}: de ${zone(from)} a ${zone(to)}`;
+  },
   fareZones: (min: number, max: number) => (min === max ? `${min} ${min === 1 ? 'zona' : 'zonas'}` : max - min === 1 ? `${min} o ${max} zonas` : `entre ${min} y ${max} zonas`),
   fareAdult: 'Adulto',
   fareReduced: 'Niño de 5 a 11 años o persona de 62 años o más',

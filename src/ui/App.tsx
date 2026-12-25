@@ -31,7 +31,7 @@ import { ARRIVE_BY_WINDOW_MS, arriveByDeadline, arriveByPick, canWalkTo, earlies
 import { nextExpress } from '../domain/nextExpress';
 import { farDayLabel, nextExpressTime } from './nextExpressTime';
 import { onTimeState } from '../domain/onTime';
-import { fareBetween } from '../domain/fare';
+import { fareBetween, tripZones } from '../domain/fare';
 import { alightableIndex, dropIndex, isNyTerminal, samePlace } from '../domain/place';
 import { gateFor, withPrintedCheck, type GateAnswer, type GatePosting } from '../domain/gate';
 import { PRINTED_165_GATES, is165 } from '../data/printed165Gates';
@@ -1320,7 +1320,8 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, updatedAt, evidence
     return (
       <article className="card fav fav-dashboard" data-favorite-id={fav.id} aria-label={customName ? `${fav.label}: ${fullLeg}` : fullLeg}>
         {!editing && <>
-          <DirectionPanel t={t} choices={choices} fromLabel={fromLabel} onFrom={leg ? () => onChoose('from', 'stop') : undefined} onLocation={dash.onLocation} />
+          <DirectionPanel t={t} choices={choices} fromLabel={fromLabel} onFrom={leg ? () => onChoose('from', 'stop') : undefined} onLocation={dash.onLocation}
+            zones={leg && !legGone ? tripZones(ds, leg.routeIds, leg.fromStopId, leg.toStopId) : undefined} />
           <section className="dash-panel dash-arrivals" aria-labelledby={`${evidencePrefix}-arrivals`}>
             <div className="dash-section-head">
               <div><p className="dash-eyebrow">{d.atYourStop}</p><h2 className="dash-title" id={`${evidencePrefix}-arrivals`}>{from?.terminal ? d.nextDepartures : d.nextArrivals}</h2></div>

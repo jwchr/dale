@@ -2,6 +2,7 @@
 // Original artwork only, drawn as inline SVG: no NJ Transit or Port Authority marks. The New Jersey outline
 // is hand-drawn from the state's real border points (simplified); the route map is schematic, not to scale.
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import type { TripZones } from '../domain/fare';
 import type { Strings } from './i18n';
 
 const stroke = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.75, strokeLinecap: 'round', strokeLinejoin: 'round' } as const;
@@ -43,8 +44,8 @@ export function BetaPill({ parts, title }: { parts: string[]; title?: string }) 
 
 export interface DirectionChoice { key: string; label: string; icon: 'ny' | 'nj'; pressed: boolean; onPress: () => void }
 /** The two big direction buttons, then the stop the rider leaves from and the near-me shortcut. */
-export function DirectionPanel({ t, choices, fromLabel, onFrom, onLocation }: {
-  t: Strings; choices: DirectionChoice[]; fromLabel?: string; onFrom?: () => void; onLocation?: () => void;
+export function DirectionPanel({ t, choices, fromLabel, onFrom, onLocation, zones }: {
+  t: Strings; choices: DirectionChoice[]; fromLabel?: string; onFrom?: () => void; onLocation?: () => void; zones?: TripZones;
 }) {
   return <div className="dash-panel dash-direction">
     <div className="dash-direction-buttons" role="group" aria-label={t.dash.direction}>
@@ -57,6 +58,7 @@ export function DirectionPanel({ t, choices, fromLabel, onFrom, onLocation }: {
         : <p className="dash-from"><Pin /><span className="dash-from-text">{t.dash.from} {fromLabel}</span></p>}
       {onLocation && <button type="button" className="dash-locate" onClick={onLocation}><Locate /><span>{t.dash.useLocation}</span></button>}
     </div>}
+    {zones && <p className="dash-zones">{t.fareTripZones(zones.route, zones.from, zones.to)}</p>}
   </div>;
 }
 
