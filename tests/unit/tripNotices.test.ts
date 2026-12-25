@@ -33,6 +33,24 @@ describe('noticeCurrent', () => {
     ['Detour – December 16 through 20, 2026', true],
     ['Service Adjustments – December 15, 16 & 31, 2026', true],
     ['Detour – December 14-16, 2026', false],
+    // An end date ends it, also when it says "beginning" or "effective" (Codex on #566).
+    ['Bus Detour for Route No. 165 beginning December 1, 2026 through December 2, 2026', false],
+    ['Detour – Beginning Tuesday, December 1, 2026 through Friday, December 18, 2026', true],
+    ['Detour – Effective December 1, 7 AM, until Thursday, December 17, 2026', false],
+    ['Detour – Beginning December 1 to December 2, 2026', false],
+    ['Detour – Starting December 1-2, 2026', false],
+    ['Detour – Starting December 1 through 17, 2026', false],
+    // Every way of writing the last day is read, so a detour still running stays up (Codex on #568).
+    ['Detour beginning December 1 until 17, 2026', false],
+    ['Detour beginning December 1 until 18, 2026', true],
+    ['Detour beginning December 1 thru 18, 2026', true],
+    ['Detour beginning December 1 to 18, 2026', true],
+    ['Detour beginning December 1–18, 2026', true],
+    // These name no end date, so the change lasts.
+    ['Stops Changed – Effective December 1, 2026, Monday through Friday', true],
+    ['Stops Changed – Effective December 1, 2026, 7 AM to 9 AM', true],
+    ['Stops Changed – Effective Tuesday, December 1 and Wednesday, December 2, 2026', true],
+    ['Stops Changed – Effective December 1 to 9 PM', true],
     // A clock time after the day is not a day.
     ['Detour – December 16, 2026, 8 AM to 11 PM', false],
     ['Route No. 165: elevator out of service', true],
@@ -54,6 +72,11 @@ describe('noticeCurrent', () => {
     expect(noticeCurrent('Stop Relocated – Effective Immediately', '20261118', today)).toBe(true); // 30 days
     expect(noticeCurrent('Stop Relocated – Effective Immediately', '20261117', today)).toBe(false);
     expect(noticeCurrent('Detour – December 17', '20261216', today)).toBe(false);
+  });
+  it.each(['until', 'through', 'thru', 'to', '-', '–'])('a detour posted on its first day stays up to its last one: December 1 %s 18', word => {
+    const text = `Detour beginning December 1 ${word} 18, 2026`;
+    expect(noticeCurrent(text, '20261201', today)).toBe(true);
+    expect(noticeCurrent(text, '20261201', '20261219')).toBe(false);
   });
 });
 
