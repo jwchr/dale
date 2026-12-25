@@ -28,8 +28,15 @@ the step's deadline before each bundle, and never holds two bundles in memory. A
   **counting the neighboring days' trips within 40 minutes**, because `coverage` and the bus matching use those too. Parse with
   the existing `busDvBoardSightings` and save with the existing `GhostBoardStore.save`. Same parser, same table, same primary
   key, so a repeat adds nothing.
-- The rebuilt span `{from, to, complete}` and the cursor live **in that day's own pending record** in the Stats database, saved in
-  the same transaction as the work, and go away with it. Nothing is added to `BoardIndexHealth`, which rides in a different save,
+- `GhostBoardStore.save` answers with a plain yes or no today. It will answer `saved`, `wait` (allowance or space) or `too-many` (a
+  bundle over the 512-row cap). `wait` leaves the cursor where it is; `too-many` makes the span incomplete and moves on. Live saving
+  treats both as the failure it is now.
+- **An old day has its own slot.** Its record, cursor and working data live in `ghostOld` with their own scratch rows, never in
+  `ghostPending`, which stays for the newest days only. Nothing on the newest day's path reads `ghostOld`, so a waiting old day can
+  never skip, hold back or replace a new one. One old day at a time, and it steps only when no newer day has work to do. If both do not
+  fit in scratch, the old day's working data is dropped and that day starts over later, with its one retry still unused, and the status page says so.
+- The rebuilt span `{from, to, complete}` and the cursor are saved in that old-day record in the same transaction as the work,
+  and go away with it. Nothing is added to `BoardIndexHealth`, which rides in a different save,
   so a restart can never keep the day's one retry as used and lose its span.
 - `coverage` takes that span for this day only. It answers `complete` when the whole window it checks lies inside the span, the
   span is `complete`, and its start is still inside `BOARD_KEEP_MS`. That check comes before the `samplingSince` and
@@ -38,7 +45,7 @@ the step's deadline before each bundle, and never holds two bundles in memory. A
   rows; the day is then skipped with that reason.
 - `complete` is false when a bundle is missing its manifest or fails a checksum, a board answer cannot be read, or an
   origin terminal went unanswered longer than the live rule allows. The count is then published as partial, as today.
-- The usual refill then runs unchanged. The one-retry limit still applies to the count. Archive errors wait 1, 2, 4, 8 and 16
+- The usual replay and count then run on that old-day record. The one-retry limit still applies to the count. Archive errors wait 1, 2, 4, 8 and 16
   minutes, and the fifth in a row without progress gives the day up with a stated reason. A used-up allowance or full space only
   waits; it never counts toward the five.
 
@@ -59,7 +66,11 @@ the step's deadline before each bundle, and never holds two bundles in memory. A
   skipped days. The private count gets its own: new files at `rollups/v2/<date>.json`, the v1 files stay untouched, and
   `GHOST_MISS_RULE` goes up so the run history starts again from v2 counts only. Days already counted under v1 are counted again
   under v2 while their originals and board rows allow, oldest first, after the skipped days. A date is read from v2, else from v1
-  and then labeled as counted before the second feed.
+  and then labeled as counted before the second feed. `readGhostRollup` says which version it read, and `readOwnerRoutes` adds
+  only v2 counts to the run history; a date with only a v1 count is listed as not covered. Until every date in reach has a v2 count, that
+  request reserves two Class B reads a date, since it may open both files.
+- **The first v2 count starts the history over**, whatever its date: the check for the older rule comes before the date check in
+  `archiveGhost`, which today only looks at the rule for a newer date.
 - **Run history in date order.** Today a count joins the run history only when its date is after `checkpoint.through`, so a rebuilt
   Dec 8 saved after Dec 24 would never join it. When a v2 count older than `through` is saved, the history is built again from the
   saved v2 counts, oldest date first, one count a step, in its own scratch row with its own cursor. The history in use stays as it
@@ -86,11 +97,13 @@ the step's deadline before each bundle, and never holds two bundles in memory. A
 | Database writes | about 2,000 to 4,000 new rows, once | about 3,400 | under 100 | under 8,000 | 49,152 |
 
 These are estimates from the measured live step (about 10 writes, 2 Class A and 69 Class B); the first rebuilt day replaces them.
-An old day must never use what the newest day's own count needs, in any allowance. Until the newest day is counted, an old day starts
-only when what is left covers both: 850 ghost steps, 12,000 writes, 1,600 Class A lists and 55,000 Class B reads (its own total plus
-one normal ghost replay). Once the newest day is counted, its own total is enough. The check runs again before each old-day step,
-and the old day waits, keeping its place, when the newest day's share would be touched. That is one old day per UTC day, so Dec 8 to 21 take about two weeks, oldest
-first, and every one starts before its own 30-day limit if this is live by Jan 1. All reservations go through the Stats job's
+**One rule protects the newest day, in every allowance.** An old-day step runs only when what is left after it still covers the
+newest day's share, until that day is counted: 500 ghost steps, 5,500 writes, 1,000 Class A lists and 35,000 Class B reads, which is
+about one and a half normal ghost replays. There is no separate start rule: this replaces the "half of each allowance is left" check
+in `refillGhost`. Otherwise the old day waits in its slot, keeps its place and goes on after the next reset. A newest day that needs even
+more than its share is not lost: it stays in its own slot and finishes after the reset, as today. That leaves an old day 524 to 1,024
+steps a UTC day against the 500 or so it needs, so about one old day per UTC day, and Dec 8 to 21 take about two weeks, oldest
+first. Every one starts before its own 30-day limit if this is live by Jan 1. All reservations go through the Stats job's
 own `reserve` with the same headroom as other optional archive work, so live saving always comes first. No new NJ Transit
 request, no new paid service, nothing public changes until a count passes its existing checks. A used-up allowance is reported
 as that allowance, by name.
@@ -102,8 +115,12 @@ as that allowance, by name.
 - A day whose first trip is minutes after midnight, with a neighbor trip 35 minutes earlier, is rebuilt as `complete`, and the
   neighbor's bus is not credited to this day's trip.
 - A restart right after the rebuild finishes still knows the span.
-- An old day never starts, or goes on, with too few steps, writes, Class A lists or Class B reads left for the newest day: one test for
+- An old day never takes a step that leaves too few steps, writes, Class A lists or Class B reads for the newest day: one test for
   each allowance, and the newest day is counted in all four.
+- With an old day waiting half done, two newer days come due: both are counted, neither is skipped, and the old day then goes on from its
+  cursor. The same when scratch is too small for both.
+- A bundle over the row cap makes the day partial and moves on; a spent write allowance keeps the cursor and loses no row.
+- With a v1 history through Dec 24, a v2 count of Dec 8 starts the history over, and an owner request never adds a v1 count to it.
 - Dec 24 is counted first and Dec 8 rebuilt after it: the run history then holds both, in date order, with the right stop names. A
   restart in the middle of that history rebuild keeps the old history in use and loses no count.
 - A run crossing midnight, seen only in the second feed, moves from "no GPS" to "moved"; a daytime run with no main-feed GPS
