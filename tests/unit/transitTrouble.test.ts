@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { LIVE_SOURCE } from '../../src/domain/liveBus';
 import { CARRY_MS, MAX_POLL_GAP, carriedStops, dayWindow, finishDay, foldPoll, isRush, matchContext, newWork, type TroubleBatch, type TroubleWork } from '../../worker/transit-trouble-reducer';
+import { yesterday } from '../../worker/stats-store';
 import { updateSummary } from '../../worker/transit-trouble-summary';
 import { replayPreroll } from '../../worker/transit-trouble';
 
@@ -306,6 +307,14 @@ describe('Transit Trouble on a day NJ Transit named the wrong trips', () => {
     const run = horizon(ds, '20261225'), at = east('08:10:00', '2026-12-25'), p = point(at, '20261225');
     run.poll(at - 30_000); run.poll(at, [p], [p]);
     expect(run.result()).toMatchObject({ busesSeen: 1, measuredBuses, late5 });
+  });
+
+  it.each([['20261225', true], ['20261224', false]] as const)('Stats labels a fully saved %s incomplete: %s', (d, partial) => {
+    const day = horizon(fixture(), d).result();
+    day.coverage = { ...day.coverage, status: 'complete' };
+    const sql = { exec: () => ({ toArray: () => [{ body: JSON.stringify(day) }] }) };
+    const iso = `2026-12-${d.slice(6)}`;
+    expect(yesterday({ sql } as unknown as Parameters<typeof yesterday>[0], iso)).toMatchObject({ date: iso, partial });
   });
 });
 

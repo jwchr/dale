@@ -1,4 +1,5 @@
 import { STATS_OFTEN_MAX, STATS_ZONE, YESTERDAY_ROUTES, isStatsDate, statsClock, statsDate, type AvailableStats, type GhostStats, type StatsRecords, type StatsResponse, type YesterdayRoute, type YesterdayStats } from '../src/domain/stats';
+import { hasWrongTripNames } from '../src/domain/holidayCorrections';
 import { addDays, localYmd } from '../src/domain/time';
 import { DATABASE_HEADROOM_BYTES } from './arrival-confidence';
 import { ghostRunsComplete, ghostRunsCurrent, oftenMissingRuns, TROUBLE_ROUTES, type GhostRollup } from './ghost-rollup';
@@ -27,7 +28,7 @@ function restoreCheckpoint(tally: ReturnType<typeof createStatsTally>, saved: Ch
   return Number.isSafeInteger(saved.at) && saved.at <= now + STATS_CLOCK_SKEW_MS && tally.restore(saved.tally, now);
 }
 
-function yesterday(storage: HistoryStorage, date: string): YesterdayStats | null {
+export function yesterday(storage: Pick<HistoryStorage, 'sql'>, date: string): YesterdayStats | null {
   const body = storage.sql.exec('SELECT body FROM dale_trouble_days WHERE method=? AND day=?', METHOD_VERSION, date).toArray()[0]?.body;
   const day = parseTroubleDay(body);
   if (!day || day.date !== date || day.coverage.status === 'missing') return null;
@@ -47,7 +48,8 @@ function yesterday(storage: HistoryStorage, date: string): YesterdayStats | null
     for (const key of ['runsChecked', 'late5', 'late10'] as const) total[key] = total.rush[key] + total.normal[key];
     routes[route] = total.runsChecked ? total : null;
   }
-  return { date, partial: day.coverage.status === 'partial', routes };
+  // The saved day keeps its own coverage, so a day with left-out trips is not replayed again as if polls were missing.
+  return { date, partial: day.coverage.status === 'partial' || hasWrongTripNames(date.replaceAll('-', '')), routes };
 }
 
 const attempt = <T>(read: () => T): T | null => {
