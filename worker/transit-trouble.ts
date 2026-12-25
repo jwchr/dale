@@ -193,7 +193,8 @@ const GHOST_SKIPS_KEPT = 40;
 function noteGhostSkip(state: Control, date: string, reason: GhostSkippedDay['reason']) {
   const days = state.ghostSkippedDays ?? [], old = days.find(day => typeof day !== 'string' && day.date === date);
   state.ghostSkippedDays = [...days.filter(day => (typeof day === 'string' ? day : day.date) !== date).slice(1 - GHOST_SKIPS_KEPT),
-    { date, reason, ...(typeof old === 'object' && old.retriedAt ? { retriedAt: old.retriedAt } : {}) }];
+    { date, reason, ...(typeof old === 'object' && old.retriedAt ? { retriedAt: old.retriedAt } : {}),
+      ...(typeof old === 'object' && old.recounted ? { recounted: true as const } : {}) }];
 }
 const nextUtc = (now: number) => Date.parse(nextUtcDay(utcDate(now)) + 'T00:00:00Z');
 const budgetLimits = { steps: TROUBLE_LIMITS.steps, sqlWritesReserved: TROUBLE_LIMITS.writes,
@@ -1023,12 +1024,14 @@ export class TransitTrouble {
 
   /** Oldest eligible skipped day first. Once those are done, find one legacy count per UTC day. */
   private async refillGhost(state: Control, now: number, deadline: number) {
-    const day = state.ghostSkippedDays?.filter((day): day is GhostSkippedDay => typeof day !== 'string' && !day.retriedAt && !day.filled
+    const day = state.ghostSkippedDays?.filter((day): day is GhostSkippedDay => typeof day !== 'string' && !day.recounted && !day.filled
       && (day.reason === 'prior-rollup-pending' || day.reason === 'storage-limit' || day.reason === 'context-limit'))
       .sort((a, b) => a.date.localeCompare(b.date))[0];
     if (day) {
       if (!this.reserve(state, now, 2, 1, 0, 0, 0, true, true)) return;
       day.retriedAt = now;
+      // A try by an older Worker had neither the rebuilt boards nor the second feed, so it does not use up this one.
+      day.recounted = true;
       state.ghostOld = { date: day.date.replaceAll('-', ''), backlog: false, rows: 0, unarchived: false, probePreroll: replayPreroll(true) };
       this.save(state);
       return;
@@ -1044,7 +1047,7 @@ export class TransitTrouble {
       if (!date || !validServiceDate(date.replaceAll('-', '')) || date <= (state.ghostV1After ?? '')
         || date.replaceAll('-', '') >= state.nextDate) continue;
       state.ghostV1After = date;
-      if (state.ghostV2Dates?.includes(date) || state.ghostSkippedDays?.some(day => typeof day !== 'string' && day.date === date && !!day.retriedAt)) continue;
+      if (state.ghostV2Dates?.includes(date) || state.ghostSkippedDays?.some(day => typeof day !== 'string' && day.date === date && !!day.recounted)) continue;
       state.ghostV1On = utcDate(now);
       state.ghostOld = { date: date.replaceAll('-', ''), backlog: false, rows: 0, unarchived: false,
         fromV1: true, probePreroll: replayPreroll(true) };

@@ -17,7 +17,9 @@ export const ownerRoutesError = (error: string, status: number) => Response.json
 type OwnerRoutesQuery = { route: TroubleRoute; days: number };
 export type GhostSkippedDay = { date: string; reason: 'prior-rollup-pending' | 'storage-limit' | 'context-limit' | 'schedule-context-unavailable' | 'archive-timeout' | 'rollup-invalid' | 'boards-expired' | 'archive-errors';
   /** When the day got its second try from the saved originals, and that the try wrote its count too late for the run history. */
-  retriedAt?: number; filled?: true };
+  retriedAt?: number; filled?: true;
+  /** This version of the recount has had its turn; a day tried only by an older Worker gets another. */
+  recounted?: true };
 export function ownerRoutesQuery(url: URL): OwnerRoutesQuery | undefined {
   const p = url.searchParams, route = p.get('route'), days = p.get('days') ?? '7';
   if (url.href.length > 512 || p.getAll('route').length !== 1 || p.getAll('days').length > 1

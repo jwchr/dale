@@ -1563,7 +1563,7 @@ describe('Ghost rollup round seven', () => {
       await run(h, nextMorning + (20 + step) * MINUTE, 1);
       expect(h.control().ghostPending).toBeUndefined();
     }
-    expect(h.control().ghostSkippedDays).toEqual([{ date: rollupDate, reason: 'storage-limit', retriedAt: expect.any(Number) }]);
+    expect(h.control().ghostSkippedDays).toEqual([{ date: rollupDate, reason: 'storage-limit', retriedAt: expect.any(Number), recounted: true }]);
     expect(h.start().health(nextMorning)).toMatchObject({ ghostDaysSkipped: [{ date: rollupDate, reason: 'storage-limit', retriedAt: expect.any(Number) }] });
     expect(h.available.has(rollupKey(rollupDate))).toBe(false);
   });
@@ -3015,7 +3015,7 @@ describe('Ghost rollup round fourteen', () => {
     const h = await skippedDays(), at = east('09:00:00', '2026-12-04');
     h.mend();
     const state = h.control();
-    state.ghostSkippedDays[0].retriedAt = at - MINUTE;
+    Object.assign(state.ghostSkippedDays[0], { retriedAt: at - MINUTE, recounted: true });
     h.db.prepare('UPDATE dale_trouble_control SET body=? WHERE method=?').run(JSON.stringify(state), METHOD_VERSION);
     vi.spyOn(h.board, 'keeps').mockImplementation(from => from < east('00:00:00', '2026-12-03') - 2 * 60 * MINUTE);
     await run(h, at, 30);
@@ -3551,6 +3551,26 @@ describe('recount from saved originals', () => {
     await ticks(h, oldNow + 86_400_000, 40, () => h.available.has(rollupKey('2026-12-02')));
     expect(await read(h, '2026-12-02')).toMatchObject({ version: 2 });
     expect(h.available.get(rollupKey(rollupDate, 1))).toBe(legacy);
+  });
+
+  it.each(['failed', 'filled'] as const)('recounts a day an older Worker already tried, once, when that try %s', async outcome => {
+    const h = replayHarness();
+    await old(h);
+    vi.spyOn(h.board, 'keeps').mockReturnValue(true);
+    h.seal(AT, batch(h.ds, AT));
+    const state = h.control();
+    Object.assign(state.ghostSkippedDays[0], { retriedAt: oldNow - MINUTE, ...(outcome === 'filled' ? { filled: true } : {}) });
+    setControl(h, state);
+    if (outcome === 'filled') {
+      const { secondFeedRuns: _second, ...legacy } = day(1, 'neither');
+      legacy.trips = legacy.trips.map(({ key, scheduledAt, bucket }) => ({ key, scheduledAt, bucket }));
+      h.available.set(rollupKey(rollupDate, 1), encode(legacy));
+    }
+    await ticks(h, oldNow, 40);
+    expect(await read(h)).toMatchObject({ version: 2 });
+    await ticks(h, oldNow + 86_400_000, 20, () => false);
+    expect(h.control().ghostOld).toBeUndefined();
+    expect(h.bucket.put.mock.calls.filter(([key]) => key === rollupKey(rollupDate))).toHaveLength(1);
   });
 
   it.each([1, 2])('restarts history in date order with a Dec 24 version %i checkpoint', async version => {
