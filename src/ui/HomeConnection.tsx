@@ -87,7 +87,7 @@ export function HomeConnection({ ds, t, lang, now, dep, toStopId, gps, onDetails
       <p className="small map-bus-status" data-bus={bus.kind}>
         {(bus.kind === 'gps' || bus.kind === 'estimate') && <span className="map-key map-key-bus" aria-hidden="true" />}
         <strong>{d.busKey(route)}: </strong>
-        {bus.kind === 'gps' ? <><LiveIndicator live />{t.progress.mapDotSeen} {d.busSeen(Math.max(0, Math.floor((now - bus.observedAt) / 1000)))}</>
+        {bus.kind === 'gps' ? <><LiveIndicator live />{t.progress.mapDotSeen} {(gps?.via ? d.busReceived : d.busSeen)(Math.max(0, Math.floor((now - bus.observedAt) / 1000)))}</>
           : bus.kind === 'estimate' ? <><LiveIndicator live={false} />{t.confidence.estimated}</>
           : bus.kind === 'not-started' ? t.live.rows.notStarted(formatTime12(bus.startsAt, ds.meta.timezone, lang))
           : t.live.positionUnknown}

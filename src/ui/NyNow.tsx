@@ -83,6 +83,7 @@ export function NyNowCard({ option, fastest, home, town, stop, color, open, onTo
       {predictionAt !== undefined
         ? <p className="ny-source">{t.live.rows.sourceAge(age(predictionAt))}</p>
         : feedIssue && <p className="ny-feed-status">{feedIssue}</p>}
+      {gpsAt !== undefined && evidence?.gpsVia && <p className="ny-source">{s.gpsReceived}</p>}
       {road && leaveBy !== undefined && <div className="ny-step">
         <ClockTiles at={leaveBy} text={clock(leaveBy)} />
         <span>{home ? s.leaveHome : Math.abs(leaveBy - now) <= 60_000 ? s.leaveNow : s.leaveHere}{dayTag(leaveBy)}<span className="ny-drive">

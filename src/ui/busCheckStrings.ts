@@ -11,6 +11,8 @@ const en = {
   coming: 'Coming',
   byRoad: (miles: string) => `${miles} mi by road`,
   gpsLive: (sec: number) => `GPS live · ${sec} ${sec === 1 ? 'second' : 'seconds'} ago`,
+  // NJ Transit's second feed gives no time, so the age says what it counts from.
+  gpsReceived: (sec: number) => `GPS live · place first received ${sec} ${sec === 1 ? 'second' : 'seconds'} ago from NJ Transit’s second feed`,
   predicted: (sec: number) => `Time from NJ Transit's prediction · ${sec} ${sec === 1 ? 'second' : 'seconds'} ago`,
   noGpsFor: (min: number) => (min < 1 ? 'No GPS for under a minute' : `No GPS for ${min} min`),
   noGpsYet: 'No GPS from this bus yet',
@@ -71,6 +73,7 @@ const es: BusCheckStrings = {
   coming: 'En camino',
   byRoad: (miles) => `${miles} mi por carretera`,
   gpsLive: (sec) => `GPS en vivo · hace ${sec} ${sec === 1 ? 'segundo' : 'segundos'}`,
+  gpsReceived: (sec) => `GPS en vivo · lugar recibido por primera vez hace ${sec} ${sec === 1 ? 'segundo' : 'segundos'} de la segunda fuente de NJ Transit`,
   predicted: (sec) => `Hora del pronóstico de NJ Transit · hace ${sec} ${sec === 1 ? 'segundo' : 'segundos'}`,
   noGpsFor: (min) => (min < 1 ? 'Sin GPS por menos de un minuto' : `Sin GPS por ${min} min`),
   noGpsYet: 'Todavía no hay GPS de este autobús',

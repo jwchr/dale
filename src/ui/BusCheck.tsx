@@ -56,7 +56,7 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
   const rawDistance = useDepartureDistances(ds, api, requests, batch, now)(request);
   // An exact-bus lock never switches buses silently: another bus's GPS counts only after the rider confirms it.
   const otherBus = !!lockedVehicleId && !!item?.gps && item.gps.vehicleId !== lockedVehicleId;
-  const evidence = otherBus && rawEvidence ? { ...rawEvidence, gpsObservedAt: undefined } : rawEvidence;
+  const evidence = otherBus && rawEvidence ? { ...rawEvidence, gpsObservedAt: undefined, gpsVia: undefined } : rawEvidence;
   const distance = otherBus ? undefined : rawDistance;
   const vehicle = otherBus ? undefined : item?.gps?.vehicleId;
 
@@ -125,7 +125,7 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
     sub = boarding ? s.late(minutesLate(boarding.at, dep.departs)) : alive ? s.coming : undefined;
   }
   if (live && live.state === 'available' && !over) {
-    gpsLine = alive ? s.gpsLive(Math.max(0, Math.round((now - gpsAt) / 1000)))
+    gpsLine = alive ? (evidence?.gpsVia ? s.gpsReceived : s.gpsLive)(Math.max(0, Math.round((now - gpsAt) / 1000)))
       : lastGps !== undefined ? s.noGpsFor(Math.floor(Math.max(0, now - lastGps) / 60_000)) : s.noGpsYet;
   }
   const showsPrediction = !!boarding && big !== scheduled;
