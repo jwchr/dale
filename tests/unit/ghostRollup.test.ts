@@ -13,7 +13,7 @@ import { appendGhostRuns, GHOST_MISS_RULE, ghostBucket, ghostBusId, ghostFixReco
 import { A_LIMIT, CORRIDOR_RESERVE, HistoryArchive, type HistoryBucket } from '../../worker/history-archive';
 import { HISTORY_INTERVAL_MS, HistoryJournal, MAX_BATCH_BYTES, type HistoryStorage } from '../../worker/history-journal';
 import { createNormalizer, NORMALIZED_MAX_BYTES, type NormalizedFeed } from '../../worker/normalize';
-import { GHOST_ROLLUP_MAX_BYTES, parseGhostRollup, readOwnerRoutes, rollupKey } from '../../worker/owner-routes';
+import { GHOST_ROLLUP_MAX_BYTES, parseGhostRollup, readGhostRollup, readOwnerRoutes, rollupKey } from '../../worker/owner-routes';
 import { newRawArchiveState, RawArchive } from '../../worker/raw-archive';
 import { createFeedClass, createRouter } from '../../worker/service';
 import { readGhostRuns, readTrouble, retainGhostBoardFixes, TransitTrouble, TROUBLE_LIMITS } from '../../worker/transit-trouble';
@@ -50,7 +50,7 @@ const testFix = (trips: GhostTrips, at: number, km?: number, bus?: string, insta
 
 function day(n: number, forward: GhostBucket, reverse: GhostBucket = 'neither') {
   const trips = planned();
-  const rollup = makeGhostRollup(`2026-12-${String(n).padStart(2, '0')}`, trips, 'complete', 'complete');
+  const rollup = makeGhostRollup(`2026-12-${String(n).padStart(2, '0')}`, trips, 'complete', 'complete', 2);
   const buckets = [forward, reverse];
   for (const [i, trip] of rollup.trips.entries()) {
     const bucket = buckets[i]!;
@@ -224,7 +224,7 @@ describe('nightly No GPS detected classification', () => {
     const days = Array.from({ length: 8 }, (_, i) => day(i + 1,
       [0, 2, 5, 7].includes(i) ? 'boardNoGps' : 'gpsNotMoved', [0, 1, 3].includes(i) ? 'boardNoGps' : 'moved'));
     expect(oftenMissing(days, '166')).toEqual([{ key: days[7]!.trips[0]!.key, scheduledAt: AT,
-      datesMissed: ['2026-12-08', '2026-12-06', '2026-12-03'] }]);
+      datesMissed: ['2026-12-08', '2026-12-06', '2026-12-03'], stopNames: planned()[instance]!.stopNames }]);
     expect(oftenMissing(days.slice(0, 7), '166').map(flag => flag.key[1])).toEqual([0, 1]);
     expect(oftenMissing(Array.from({ length: 7 }, (_, i) => day(i + 1, 'gpsNotMoved', 'gpsNotMoved')), '166')).toEqual([]);
   });
@@ -233,7 +233,7 @@ describe('nightly No GPS detected classification', () => {
     // Forward: never on the board on days 1, 3 and 5. Reverse: GPS that did not move, or unknown, is never a miss.
     const days = Array.from({ length: 7 }, (_, i) => day(i + 1, [0, 2, 4].includes(i) ? 'neither' : 'moved', i % 2 ? 'gpsNotMoved' : 'gpsUnknown'));
     expect(oftenMissing(days, '166')).toEqual([{ key: days[0]!.trips[0]!.key, scheduledAt: AT,
-      datesMissed: ['2026-12-05', '2026-12-03', '2026-12-01'] }]);
+      datesMissed: ['2026-12-05', '2026-12-03', '2026-12-01'], stopNames: planned()[instance]!.stopNames }]);
     // Two such days are under the threshold of three.
     expect(oftenMissing(days.map((d, i) => i === 4 ? day(5, 'moved', 'moved') : d), '166')).toEqual([]);
     // With no GPS record that day, only a trip the board listed counts.
@@ -289,7 +289,7 @@ it('indexes 30 verified bundles as one sighting per route and prunes only older 
   const { db, storage } = sqlite(), { bucket } = fakeR2();
   const reserve = vi.fn(() => true), board = new GhostBoardStore(storage, reserve, health());
   const rawState = newRawArchiveState();
-  const index = { save: (rows: ReturnType<typeof busDvBoardSightings>, now: number) => board.save(rows, now), failed: vi.fn() };
+  const index = { save: (rows: ReturnType<typeof busDvBoardSightings>, now: number) => board.save(rows, now) === 'saved', failed: vi.fn() };
   const archive = new RawArchive(rawState, { reserveRaw: () => undefined }, bucket, async () => {}, index);
   const first = AT - MINUTE;
   expect(bundle(first, null).boardSightings.map(row => [row.route, row.bus, row.direction])).toEqual([['166', '', null], ['165T', '', null]]);
@@ -311,7 +311,7 @@ it('indexes 30 verified bundles as one sighting per route and prunes only older 
 it('waits for raw archive readback and indexes a pending board after restart without changing the bundle', async () => {
   const { db, storage } = sqlite(), { bucket, available } = fakeR2();
   const board = new GhostBoardStore(storage, () => true, health()), rawState = newRawArchiveState();
-  const index = { save: (rows: ReturnType<typeof busDvBoardSightings>, now: number) => board.save(rows, now), failed: vi.fn() };
+  const index = { save: (rows: ReturnType<typeof busDvBoardSightings>, now: number) => board.save(rows, now) === 'saved', failed: vi.fn() };
   const start = (state: typeof rawState) => new RawArchive(state, { reserveRaw: () => undefined }, bucket, async () => {}, index);
   const put = bucket.put.getMockImplementation()!;
   const response = bundle(AT);
@@ -334,7 +334,7 @@ describe('board rows that are dropped mark the ghost count partial (Neon, #428)'
   const setup = () => {
     const { storage } = sqlite(), r2 = fakeR2(), state = health();
     const board = new GhostBoardStore(storage, () => true, state), rawState = newRawArchiveState();
-    const index = { save: vi.fn((rows: ReturnType<typeof busDvBoardSightings>, now: number) => board.save(rows, now)), failed: vi.fn((at: number) => board.failed(at)) };
+    const index = { save: vi.fn((rows: ReturnType<typeof busDvBoardSightings>, now: number) => board.save(rows, now) === 'saved'), failed: vi.fn((at: number) => board.failed(at)) };
     const reserveRaw = vi.fn((..._args: unknown[]): string | undefined => undefined);
     const start = (raw = rawState, checkpoint = async () => {}) => new RawArchive(raw, { reserveRaw }, r2.bucket, checkpoint, index);
     return { ...r2, state, rawState, index, start, reserveRaw };
@@ -497,7 +497,7 @@ it('recovers the overnight rollup after a lost put acknowledgement with bytes fo
   matchGhostBoards(expectedTrips, [{ ...aBoard, direction: 1, stop: 'PABT', bus: alternateBus, scheduledAt: at, seenAt: at - MINUTE }]);
   testFix(expectedTrips, seen, 0, alternateBus, null);
   const limit = archive.status(nextMorning).rawByteLimit;
-  const oneCopy = encode(makeGhostRollup(rollupDate, expectedTrips, 'partial', 'complete')).byteLength;
+  const oneCopy = encode(makeGhostRollup(rollupDate, expectedTrips, 'partial', 'complete', 2)).byteLength;
   expect(archive.reserveRaw(limit - oneCopy - 1, 0, 0, 1, nextMorning)).toBeUndefined();
   let now = seen + 3 * MINUTE;
   for (let step = 0; step < 10 && !r2.available.has(key); step++, now += MINUTE) await job.step(now, 5000);
@@ -514,7 +514,7 @@ it('recovers the overnight rollup after a lost put acknowledgement with bytes fo
   expect(Object.values(readGhostRuns(storage)!.runs).map(trip => trip.runs)).toEqual([[[rollupDate, false]], [[rollupDate, false]]]);
   expect(bucket.put.mock.calls.map(([key]) => key)).toEqual([key]);
   expect(archive.status(now).reservedBytes).toBe(limit - 1);
-  expect(bucket.list.mock.calls.every(([query]) => query.prefix.startsWith('v1/') && !query.prefix.includes('raw/'))).toBe(true);
+  expect(bucket.list.mock.calls.some(([query]) => query.prefix.startsWith('v1/'))).toBe(true);
 });
 
 it('publishes consecutive public days even when private rollup storage stays full', async () => {
@@ -610,10 +610,10 @@ it('serves owner-only directions, named stops, missing days and prior runs withi
     { date: '2026-12-07', status: 'missing' },
   ], oftenMissingHistoryIncomplete: false, oftenMissing: [{ route: '166', direction: 0, firstStop: ds.stops[0]!.name, lastStop: ds.stops[1]!.name, scheduledTime: '8:10 AM', scheduledAt: AT,
     datesMissed: ['2026-12-08', '2026-12-05', '2026-12-02'] }] });
-  expect(bucket.get.mock.calls).toEqual([[rollupKey('2026-12-08')], [rollupKey('2026-12-07')]]);
+  expect(bucket.get.mock.calls).toEqual([[rollupKey('2026-12-08')], [rollupKey('2026-12-07')], [rollupKey('2026-12-07', 1)]]);
   bucket.get.mockClear();
   expect((await get('route=166', SECRET)).status).toBe(200);
-  expect(bucket.get).toHaveBeenCalledTimes(7);
+  expect(bucket.get).toHaveBeenCalledTimes(13);
   expect(bucket.list).not.toHaveBeenCalled();
   expect(unexpectedFetch).not.toHaveBeenCalled();
   available.set(rollupKey(latest.date), encode({ ...latest, vehicleId: VEHICLE }));
@@ -1563,7 +1563,7 @@ describe('Ghost rollup round seven', () => {
       await run(h, nextMorning + (20 + step) * MINUTE, 1);
       expect(h.control().ghostPending).toBeUndefined();
     }
-    expect(h.control().ghostSkippedDays).toEqual([{ date: rollupDate, reason: 'storage-limit', retriedAt: expect.any(Number) }]);
+    expect(h.control().ghostSkippedDays).toEqual([{ date: rollupDate, reason: 'storage-limit', retriedAt: expect.any(Number), recounted: true, at: expect.any(Number) }]);
     expect(h.start().health(nextMorning)).toMatchObject({ ghostDaysSkipped: [{ date: rollupDate, reason: 'storage-limit', retriedAt: expect.any(Number) }] });
     expect(h.available.has(rollupKey(rollupDate))).toBe(false);
   });
@@ -1602,7 +1602,7 @@ describe('Ghost rollup round seven', () => {
     expect(h.available.has(rollupKey(rollupDate))).toBe(false);
     if (timeout) {
       await run(h, east('07:00:00', '2026-12-02'));
-      expect(h.control().ghostSkippedDays).toContainEqual({ date: rollupDate, reason: 'archive-timeout' });
+      expect(h.control().ghostSkippedDays).toContainEqual({ date: rollupDate, reason: 'archive-timeout', at: expect.any(Number) });
       expect(h.available.has(rollupKey(rollupDate))).toBe(false);
     } else {
       h.seal(late, batch(ds, late, [], [], { census: [{ ...point(late), ...fix(late, 0.6) }] }));
@@ -1732,7 +1732,7 @@ describe('Ghost rollup round seven', () => {
     expect(await h.latest()).toBe(rollupDate);
     if (missing) {
       expect(h.available.has(rollupKey(rollupDate))).toBe(false);
-      expect(h.control().ghostSkippedDays).toContainEqual({ date: rollupDate, reason: 'schedule-context-unavailable' });
+      expect(h.control().ghostSkippedDays).toContainEqual({ date: rollupDate, reason: 'schedule-context-unavailable', at: expect.any(Number) });
     } else {
       expect(readRollup(h).trips).toEqual([
         expect.objectContaining({ scheduledAt: AT, bucket: 'moved', key: expect.arrayContaining([STOP]) }),
@@ -1917,7 +1917,7 @@ it('CR10-1 releases an oversized unwritten rollup and publishes the next private
   expect(await h.latest()).toBe(rollupDate);
   expect(h.bucket.put).not.toHaveBeenCalled();
   expect(h.control().ghostPending).toBeUndefined();
-  expect(h.control().ghostSkippedDays).toContainEqual({ date: rollupDate, reason: 'storage-limit' });
+  expect(h.control().ghostSkippedDays).toContainEqual({ date: rollupDate, reason: 'storage-limit', at: expect.any(Number) });
   expect(h.db.prepare("SELECT body FROM dale_trouble_scratch WHERE kind='ghost-pending'").all()).toEqual([]);
 
   const following = east('00:15:00', '2026-12-03');
@@ -1934,7 +1934,7 @@ it('CR10-2 reports skipped Mondays that could hide a whole group', async () => {
     east('09:00:00', '2026-12-08'), undefined, checkpoint, skipped)).json();
   expect(await read()).toMatchObject({ days: [{ date: skipped[2], status: 'missing' }],
     oftenMissingHistoryIncomplete: true, oftenMissing: [] });
-  for (const date of skipped.slice(1)) available.set(rollupKey(date), encode(makeGhostRollup(date, {}, 'complete', 'complete')));
+  for (const date of skipped.slice(1)) available.set(rollupKey(date), encode(makeGhostRollup(date, {}, 'complete', 'complete', 2)));
   expect(await read()).toMatchObject({ oftenMissingHistoryIncomplete: true });
   // The prior Mondays lie outside the one-day read. Their stored runs prove their rosters were applied.
   checkpoint.through = checkpoint.ruleThrough = '2026-12-06';
@@ -1951,7 +1951,7 @@ it('CR11-1 expires a skipped day only after the 400-day retirement horizon', asy
   // Both read windows hold valid rollups with no trips, so only the old skipped day is in question.
   for (let n = 1; n <= 15; n++) {
     const date = isoDate(addDays('20280107', -n));
-    available.set(rollupKey(date), encode(makeGhostRollup(date, {}, 'complete', 'complete')));
+    available.set(rollupKey(date), encode(makeGhostRollup(date, {}, 'complete', 'complete', 2)));
   }
   const read = async (today: string) => {
     const completed = isoDate(addDays(today.replaceAll('-', ''), -1));
@@ -1978,11 +1978,11 @@ it.each([256, 257])('CR16-4 archives a valid schedule with a %i-character stop I
   expect(bytes, JSON.stringify(h.control().ghostSkippedDays)).toBeDefined();
   expect(bytes!.byteLength).toBeLessThan(GHOST_ROLLUP_MAX_BYTES);
   expect(readGhostRuns(h.storage)?.through).toBe(rollupDate);
-  const rollup = parseGhostRollup(JSON.parse(new TextDecoder().decode(bytes)), rollupDate)!;
+  const rollup = parseGhostRollup(JSON.parse(new TextDecoder().decode(bytes)), rollupDate, 2)!;
   const trip = rollup.trips.find(trip => trip.key[1] === 0)!;
   expect(trip.key[2]).toBe(longer);
   trip.key[2] = ' \t ';
-  expect(parseGhostRollup(rollup, rollupDate)).toBeUndefined();
+  expect(parseGhostRollup(rollup, rollupDate, 2)).toBeUndefined();
 });
 
 it.each([['23:45:00', 'missing', 'neither'], ['23:57:00', 'partial', 'moved']] as const)(
@@ -2404,7 +2404,7 @@ describe('Ghost rollup round thirteen (CodeRabbit, #428)', () => {
       east('09:00:00', '2026-12-08'), undefined, { runs, through: '2026-12-06', rule: GHOST_MISS_RULE, ruleSince: '2025-01-01', ruleThrough: '2026-12-06' }, [])).json();
     expect(await read()).toMatchObject({ days: [{ date: '2026-12-07', status: 'missing' }], oftenMissingHistoryIncomplete: true });
     // A valid archived day with no trips is complete history.
-    available.set(rollupKey('2026-12-07'), encode(makeGhostRollup('2026-12-07', {}, 'complete', 'complete')));
+    available.set(rollupKey('2026-12-07'), encode(makeGhostRollup('2026-12-07', {}, 'complete', 'complete', 2)));
     expect(await read()).toMatchObject({ days: [{ date: '2026-12-07', status: 'available' }], oftenMissingHistoryIncomplete: false });
   });
 
@@ -2433,7 +2433,7 @@ describe('Ghost rollup round thirteen (CodeRabbit, #428)', () => {
   it('CR13-7 applies the board metadata cap after recovery frees pending receipts', async () => {
     const { storage } = sqlite(), { bucket } = fakeR2();
     const board = new GhostBoardStore(storage, () => true, health()), rawState = newRawArchiveState();
-    const index = { save: vi.fn((rows: ReturnType<typeof busDvBoardSightings>, now: number) => board.save(rows, now)), failed: vi.fn() };
+    const index = { save: vi.fn((rows: ReturnType<typeof busDvBoardSightings>, now: number) => board.save(rows, now) === 'saved'), failed: vi.fn() };
     const start = (state: typeof rawState) => new RawArchive(state, { reserveRaw: () => undefined }, bucket, async () => {}, index);
     // Each bundle carries about 40 KB of board rows, so two never fit the 64 KB checkpoint cap together.
     const big = (at: number) => {
@@ -2978,8 +2978,8 @@ describe('Ghost rollup round fourteen', () => {
     // A count made this way never claims to be complete.
     expect(saved.gpsCoverage).toBe('partial');
     expect(h.start().health(at)).toMatchObject({ ghostDaysSkipped: [], ghostPendingDate: null });
-    // Counted in date order, a day joins the run history. Behind a newer day it cannot, so it stays a hole there.
-    expect(h.dates()).toEqual(order === 'before' ? [] : ['2026-12-02', '2026-12-03']);
+    // The older days also join the rebuilt history.
+    expect(h.dates()).toEqual([]);
     expect(readGhostRuns(h.storage)?.through).toBe(order === 'before' ? '2026-12-03' : '2026-12-04');
   });
 
@@ -3005,27 +3005,24 @@ describe('Ghost rollup round fourteen', () => {
       await run(h, at + i * MINUTE, 1);
       const held = h.db.prepare('SELECT kind, SUM(LENGTH(CAST(body AS BLOB))) AS n FROM dale_trouble_scratch GROUP BY kind').all() as { kind: string; n: number }[];
       const total = held.reduce((sum, { n }) => sum + n, 0);
-      if (total > most) { most = total; private_ = held.find(({ kind }) => kind === 'ghost-pending')?.n ?? 0; }
+      if (total > most) { most = total; private_ = held.find(({ kind }) => kind === 'ghost-old')?.n ?? 0; }
     }
     expect(private_).toBeGreaterThan(0);
     expect(h.start().health(at + 30 * MINUTE)).toMatchObject({ scratch: { peakBytes: most } });
   });
 
-  it('gives a skipped day one more try only, and only while its board rows are kept', async () => {
+  it('gives a skipped day one more try and recounts pruned boards as partial when the bundles are absent', async () => {
     const h = await skippedDays(), at = east('09:00:00', '2026-12-04');
     h.mend();
     const state = h.control();
-    state.ghostSkippedDays[0].retriedAt = at - MINUTE;
+    Object.assign(state.ghostSkippedDays[0], { retriedAt: at - MINUTE, recounted: true });
     h.db.prepare('UPDATE dale_trouble_control SET body=? WHERE method=?').run(JSON.stringify(state), METHOD_VERSION);
     vi.spyOn(h.board, 'keeps').mockImplementation(from => from < east('00:00:00', '2026-12-03') - 2 * 60 * MINUTE);
     await run(h, at, 30);
     expect(h.available.has(rollupKey('2026-12-02'))).toBe(false);
-    expect(h.available.has(rollupKey('2026-12-03'))).toBe(false);
-    expect(h.dates()).toEqual(['2026-12-02', '2026-12-03']);
-    vi.mocked(h.board.keeps).mockRestore();
-    await run(h, at + 60 * MINUTE, 60);
-    expect(h.available.has(rollupKey('2026-12-02'))).toBe(false);
     expect(h.available.has(rollupKey('2026-12-03'))).toBe(true);
+    expect((await readGhostRollup(h.bucket, '2026-12-03'))?.boardCoverage).toBe('partial');
+    expect(h.dates()).toEqual(['2026-12-02']);
   });
 
   it('tries the oldest skipped day first, whatever order the days were skipped in', async () => {
@@ -3037,19 +3034,20 @@ describe('Ghost rollup round fourteen', () => {
     const tried: string[] = [];
     for (let i = 0; i < 60; i++) {
       await run(h, at + i * MINUTE, 1);
-      const day = h.control().ghostPending?.date;
+      const day = h.control().ghostOld?.date;
       if (day && day !== date && day !== tried.at(-1)) tried.push(day);
     }
     expect(tried).toEqual(['20261202', '20261203']);
   });
 
-  it('starts no second try once half of a daily allowance is used', async () => {
+  it('starts no second try when it would leave fewer than 500 ghost steps', async () => {
     const h = await skippedDays(), at = east('09:00:00', '2026-12-04');
     h.mend();
     await run(h, at, 1);
     expect(h.control().ghostPending).toBeUndefined();
     const state = h.control();
-    state.ghostSteps = TROUBLE_LIMITS.ghostSteps / 2 + 1;
+    state.ghostSteps = TROUBLE_LIMITS.ghostSteps - 500;
+    delete state.ghostNewestCounted;
     h.db.prepare('UPDATE dale_trouble_control SET body=? WHERE method=?').run(JSON.stringify(state), METHOD_VERSION);
     await run(h, at + MINUTE, 5);
     expect(h.control().ghostPending).toBeUndefined();
@@ -3325,4 +3323,801 @@ describe('Often missing restart (Codex #525 round 4)', () => {
       settleGhostPending(checkpoint, date);
       expect(id in checkpoint.pending!).toBe(kept);
     });
+});
+
+describe('recount from saved originals', () => {
+  type Harness = ReturnType<typeof replayHarness>;
+  const oldNow = east('08:00:00', '2026-12-14');
+  const setControl = (h: Harness, state: ReturnType<Harness['control']>) =>
+    h.db.prepare('UPDATE dale_trouble_control SET body=? WHERE method=?').run(JSON.stringify(state), METHOD_VERSION);
+  const read = async (h: Harness, day = rollupDate) => readGhostRollup(h.bucket, day);
+  const old = async (h: Harness, now = oldNow, day = rollupDate) => {
+    await h.start().step(nextMorning, 5000);
+    const state = h.control();
+    delete state.job;
+    state.workRows = 0;
+    state.nextDate = utcDate(now).replaceAll('-', '');
+    state.ghostSkippedDays = [{ date: day, reason: 'prior-rollup-pending' }];
+    h.db.exec("DELETE FROM dale_trouble_scratch WHERE kind IN ('work','ghost-pending')");
+    delete state.ghostPending;
+    setControl(h, state);
+  };
+  const ticks = async (h: Harness, now: number, limit: number, done = () => h.available.has(rollupKey(rollupDate))) => {
+    for (let i = 0; i < limit && !done(); i++) await h.start().step(now + i * MINUTE, 5000);
+  };
+  type RawMember = { method: string; stop?: string; mode?: string; status: string; receivedAt: number; text: string };
+  const raw = (h: Harness, at: number, responses: RawMember[], padding?: string) => {
+    const bytes = encode({ v: 1, source: 'NJ Transit BUSDV2', responses, padding }), zipped = new Uint8Array(gzipSync(bytes));
+    const sha256 = sha(bytes), key = `raw/v1/${utcDate(at)}/busdv-poll/${at}-${sha256}.json.gz`;
+    h.available.set(key, zipped);
+    h.available.set(key + '.manifest.json', encode({ v: 1, feed: 'busdv-poll', receivedAt: at, count: 1, rawBytes: bytes.byteLength,
+      gzipBytes: zipped.byteLength, sha256, gzipSHA256: sha(zipped), identical: 0, upstreamHeaderTimestamp: null }));
+    return { key, rawBytes: bytes.byteLength, gzipBytes: zipped.byteLength };
+  };
+  const boardMember = (at: number, stop: string, rows: object[] = []): RawMember =>
+    ({ method: 'getBusDV', stop, status: 'ok', receivedAt: at, text: JSON.stringify({ DVTrip: rows }) });
+  const boardRow = (scheduled: string, vehicle = VEHICLE) => ({ public_route: '166', sched_dep_time: scheduled, vehicle_id: vehicle });
+  const feedMember = (at: number, rows: object[]): RawMember =>
+    ({ method: 'getVehicleLocations', mode: 'BUS', status: 'ok', receivedAt: at, text: JSON.stringify(rows) });
+  const vehicle = (lat: number, id = VEHICLE, trip = TRIP) =>
+    ({ VehicleID: id, VehicleRoute: '166', VehicleInternalTripNumber: trip, VehicleLat: lat, VehicleLong: 0 });
+  const fillBoardWindow = (h: Harness, from: number, to: number, dayTime: string, neighbor?: string) => {
+    const keys: string[] = [];
+    for (let at = from; at <= to; at += 30_000) keys.push(raw(h, at, [
+      boardMember(at, STOP, at === from + 5 * MINUTE ? [boardRow(dayTime, neighbor ? alternateBus : VEHICLE), ...(neighbor ? [boardRow(neighbor, alternateBus)] : [])] : []),
+      boardMember(at, 'PABT'),
+    ]).key);
+    return keys;
+  };
+
+  it('rebuilds pruned boards to the same count and keeps the span across a restart', async () => {
+    const baseline = replayHarness(), rebuilt = replayHarness();
+    for (const h of [baseline, rebuilt]) {
+      await old(h);
+      h.seal(AT, batch(h.ds, AT, [], [], { census: [{ ...point(AT, date, 'other'), ...fix(AT, 0.6, VEHICLE, null), qualification: 'unmatched' }] }));
+    }
+    vi.spyOn(baseline.board, 'keeps').mockReturnValue(true);
+    baseline.board.save([aBoard], AT);
+    const originals = fillBoardWindow(rebuilt, AT - 60 * MINUTE, AT + 30 * MINUTE, '12/01/2026 08:10:00 AM');
+    await ticks(rebuilt, oldNow, 12, () => !!rebuilt.control().ghostOld?.rebuilt);
+    expect(rebuilt.control().ghostOld).toMatchObject({ rebuilt: { from: AT - 60 * MINUTE, to: AT + 30 * MINUTE, complete: true } });
+    await ticks(rebuilt, oldNow + 15 * MINUTE, 20);
+    await ticks(baseline, oldNow, 35);
+    expect(await read(rebuilt)).toEqual(await read(baseline));
+    expect((await read(rebuilt))?.trips[0]).toMatchObject({ bucket: 'moved' });
+    expect(originals.every(key => rebuilt.available.has(key) && rebuilt.available.has(key + '.manifest.json'))).toBe(true);
+    expect(rebuilt.bucket.put.mock.calls.map(([key]) => key)).toEqual([rollupKey(rollupDate)]);
+  });
+
+  it.each(['manifest', 'checksum', 'both objects'] as const)('retries an interrupted transaction and marks a %s loss partial without skipping a bundle', async loss => {
+    const h = replayHarness();
+    await old(h);
+    h.seal(AT, batch(h.ds, AT));
+    const keys = fillBoardWindow(h, AT - 60 * MINUTE, AT + 30 * MINUTE, '12/01/2026 08:10:00 AM');
+    if (loss === 'manifest') h.available.delete(keys[33]! + '.manifest.json');
+    else if (loss === 'checksum') h.available.set(keys[33]!, new Uint8Array([1, 2, 3]));
+    else {
+      h.available.delete(keys[33]!);
+      h.available.delete(keys[33]! + '.manifest.json');
+    }
+    await ticks(h, oldNow, 4, () => !!h.control().ghostOld?.rebuild);
+    const before = h.control().ghostOld.rebuild.cursor, original = h.storage.sql.exec;
+    let interrupted = false;
+    const exec = vi.spyOn(h.storage.sql, 'exec').mockImplementation((sql, ...args) => {
+      if (!interrupted && sql.startsWith('INSERT INTO dale_trouble_control')
+        && JSON.parse(String(args[1])).ghostOld?.rebuild?.cursor.after) {
+        interrupted = true;
+        throw new Error('synthetic interrupted transaction');
+      }
+      return original(sql, ...args);
+    });
+    try { await h.start().step(oldNow + 5 * MINUTE, 5000); } finally { exec.mockRestore(); }
+    expect(interrupted).toBe(true);
+    expect(h.control().ghostOld.rebuild.cursor).toEqual(before);
+    expect(h.board.sightings(planned(), oldNow)).toHaveLength(0);
+    await ticks(h, oldNow + 6 * MINUTE, 30);
+    expect(h.board.sightings(planned(), oldNow)).toHaveLength(1);
+    expect(await read(h)).toMatchObject({ boardCoverage: 'partial', trips: [{ bucket: 'boardNoGps' }, { bucket: 'neither' }] });
+  });
+
+  it('reports partial boards when an origin did not answer within the live interval', async () => {
+    const h = replayHarness();
+    await old(h);
+    h.seal(AT, batch(h.ds, AT));
+    for (let at = AT - 60 * MINUTE; at <= AT + 30 * MINUTE; at += 30_000) {
+      raw(h, at, [boardMember(at, STOP)]);
+    }
+    await ticks(h, oldNow, 14, () => !!h.control().ghostOld?.rebuilt);
+    expect(h.start().health(oldNow)).toMatchObject({ ghostOldProgress: { lastArchiveError: 'board-gap' } });
+    await ticks(h, oldNow + 20 * MINUTE, 20);
+    expect(await read(h)).toMatchObject({ boardCoverage: 'partial' });
+  });
+
+  it('certifies only the rebuilt span and only while its oldest rows are inside retention', () => {
+    const h = replayHarness(), span = { from: AT - 60 * MINUTE, to: AT + 30 * MINUTE, complete: true };
+    expect(h.board.coverage(planned(), oldNow, [], span)).toBe('complete');
+    expect(h.board.coverage(ghostSchedule(h.ds, '20261202'), oldNow, [], span)).toBe('partial');
+    expect(h.board.coverage(planned(), span.from + BOARD_KEEP_MS + 1, [], span)).toBe('partial');
+  });
+
+  it('includes a 35-minute neighbor across midnight and keeps its bus off the current trip', async () => {
+    const ds = schedule(5 * 60), h = replayHarness(ds), start = dayWindow(date).start, departure = start + 5 * MINUTE;
+    ds.trips = [ds.trips[0]!, { ...service(23 * 3600 + 30 * 60, 'synthetic-prior'), serviceId: 'previous' }];
+    ds.calendars.calendar!.removed = ['20261130', '20261202'];
+    ds.calendars.previous = { ...ds.calendars.calendar!, start: '20261130', end: '20261130', removed: [] };
+    const seal = journalContext(ds, h);
+    seal(start - 2 * MINUTE, batch(ds, start - 2 * MINUTE, [], [], {
+      census: [{ ...point(start - 2 * MINUTE, date, 'unmatched', alternateBus), ...fix(start - 2 * MINUTE, 0.6, alternateBus, null), qualification: 'unmatched' }],
+    }));
+    seal(departure, batch(ds, departure));
+    await old(h);
+    fillBoardWindow(h, start - 90 * MINUTE, start + 35 * MINUTE, '12/01/2026 12:05:00 AM', '11/30/2026 11:30:00 PM');
+    await ticks(h, oldNow, 40);
+    expect(await read(h)).toMatchObject({ boardCoverage: 'complete', trips: [{ bucket: 'boardNoGps' }] });
+  });
+
+  it('keeps the cursor when write units are refused and advances past an oversized board', async () => {
+    const h = replayHarness();
+    await old(h);
+    h.seal(AT, batch(h.ds, AT));
+    const from = AT - 60 * MINUTE;
+    fillBoardWindow(h, from, AT + 30 * MINUTE, '12/01/2026 08:10:00 AM');
+    raw(h, from + 10_000, [boardMember(from + 10_000, STOP,
+      Array.from({ length: 513 }, (_, i) => boardRow('12/01/2026 08:10:00 AM', 'SYNTH_ROW_' + i)))]);
+    await ticks(h, oldNow, 4, () => !!h.control().ghostOld?.rebuild);
+    const before = h.control().ghostOld.rebuild.cursor, reserve = h.journal.reserveSpareWrites.bind(h.journal);
+    const debit = vi.spyOn(h.journal, 'reserveSpareWrites').mockImplementationOnce(reserve).mockReturnValue(false);
+    const waiting = h.start();
+    await waiting.step(oldNow + 5 * MINUTE, 5000);
+    expect(waiting.health(oldNow + 5 * MINUTE)).toMatchObject({ ghostOldProgress: { phase: 'boards', allowance: 'database-writes' } });
+    expect(h.control().ghostOld.rebuild.cursor).toEqual(before);
+    expect(h.control().ghostOld.archiveFailures).toBeUndefined();
+    debit.mockRestore();
+    await ticks(h, oldNow + 6 * MINUTE, 30);
+    expect(await read(h)).toMatchObject({ boardCoverage: 'partial', trips: [{ bucket: 'boardNoGps' }, { bucket: 'neither' }] });
+    expect(h.board.sightings(planned(), oldNow)).toHaveLength(1);
+  });
+
+  it.each(['public day', 'old day'] as const)('asks for spare database writes again a minute later, not at the reset: %s', async kind => {
+    const h = replayHarness();
+    if (kind === 'old day') {
+      await old(h);
+      await ticks(h, oldNow, 4, () => !!h.control().ghostOld?.rebuild);
+    } else await h.start().step(oldNow, 5000);
+    const stopped = vi.fn(), at = oldNow + 5 * MINUTE;
+    const job = new TransitTrouble(h.storage, h.journal, h.bucket, { ds: h.ds, board: h.board, archive: h.archive, bucket: h.bucket }, stopped);
+    job.health(at);
+    const reads = h.bucket.list.mock.calls.length + h.bucket.get.mock.calls.length;
+    const before = JSON.stringify(h.control());
+    const debit = vi.spyOn(h.journal, 'reserveSpareWrites').mockReturnValue(false);
+    await job.step(at, 5000);
+    // Only the public day's wait is a stopped job. An old day waiting its turn raises no limit warning (Neon on #569).
+    if (kind === 'public day') {
+      expect(job.health(at).reason).toBe('sql-budget');
+      expect(stopped).toHaveBeenCalledWith('sql-budget', at);
+    } else {
+      expect(job.health(at)).toMatchObject({ reason: 'waiting', ghostOldProgress: { allowance: 'database-writes' } });
+      expect(stopped).not.toHaveBeenCalled();
+    }
+    debit.mockRestore();
+    // The same running job, a minute later the same UTC day.
+    await job.step(at + MINUTE, 5000);
+    expect(job.health(at + MINUTE).reason).not.toBe('sql-budget');
+    expect(JSON.stringify(h.control())).not.toBe(before);
+    expect(h.bucket.list.mock.calls.length + h.bucket.get.mock.calls.length).toBeGreaterThan(reads);
+  });
+
+  it.each([
+    ['ghostSteps', TROUBLE_LIMITS.ghostSteps - 500, 'ghost-steps'],
+    ['writes', TROUBLE_LIMITS.writes - 5500 - 1, 'database-writes'],
+    ['a', TROUBLE_LIMITS.a - 1000 - 2, 'class-a'],
+    ['b', TROUBLE_LIMITS.b - 35000 - 66, 'class-b'],
+  ] as const)('reserves the newest day share of %s before the old day can read or step', async (field, used, allowance) => {
+    const h = replayHarness(), beforeDue = east('00:05:00', '2026-12-14');
+    await old(h, beforeDue);
+    const due = h.control();
+    due.nextDate = '20261213';
+    setControl(h, due);
+    await h.start().step(beforeDue, 5000);
+    const state = h.control();
+    state[field] = used;
+    setControl(h, state);
+    h.bucket.list.mockClear();
+    const waiting = h.start();
+    await waiting.step(beforeDue + MINUTE, 5000);
+    expect(waiting.health(beforeDue + MINUTE)).toMatchObject({ ghostOldProgress: { allowance } });
+    expect(h.bucket.list).not.toHaveBeenCalled();
+    expect(h.control().ghostOld.probePreroll).toBeDefined();
+    // The same running job counts the newest day, then goes on with the old one the same UTC day, not at the reset (Neon on #569).
+    let at = beforeDue + 10 * MINUTE;
+    for (; at < beforeDue + 35 * MINUTE && !h.available.has(rollupKey('2026-12-13')); at += MINUTE) await waiting.step(at, 5000);
+    expect(await read(h, '2026-12-13')).toMatchObject({ version: 2 });
+    for (const end = at + 5 * MINUTE; at < end; at += MINUTE) await waiting.step(at, 5000);
+    expect(utcDate(at)).toBe(utcDate(beforeDue));
+    expect(h.control().ghostOld?.probePreroll).toBeUndefined();
+  });
+
+  it.each([false, true])('an old job with a board cursor yields to two newer days, with scratch pressure %s', async pressure => {
+    const h = replayHarness();
+    await old(h);
+    h.seal(AT, batch(h.ds, AT));
+    fillBoardWindow(h, AT - 60 * MINUTE, AT + 30 * MINUTE, '12/01/2026 08:10:00 AM');
+    await ticks(h, oldNow, 14, () => pressure ? !!h.control().ghostOld?.rebuilt : !!h.control().ghostOld?.rebuild?.cursor.after);
+    const state = h.control(), span = state.ghostOld.rebuilt, cursor = state.ghostOld.rebuild?.cursor;
+    expect(pressure ? span?.complete : cursor?.after).toBeTruthy();
+    if (pressure) {
+      // Simulate old replay occupying almost all shared scratch before foreground work arrives.
+      state.ghostOldBytes = TROUBLE_LIMITS.scratch;
+      setControl(h, state);
+    }
+    let now = oldNow + 20 * MINUTE;
+    for (const day of ['2026-12-14', '2026-12-15']) {
+      now = east('00:15:00', isoDate(addDays(day.replaceAll('-', ''), 1)));
+      await ticks(h, now, 20, () => h.available.has(rollupKey(day)));
+      expect(await read(h, day)).toMatchObject({ version: 2 });
+      expect(h.control().ghostSkippedDays.map((d: {date: string}) => d.date)).toEqual([rollupDate]);
+      expect(h.control().ghostOld.rebuilt).toEqual(span);
+      expect(h.control().ghostOld.rebuild?.cursor).toEqual(cursor);
+    }
+    expect(!!h.control().ghostOldEvicted).toBe(pressure);
+    h.bucket.get.mockClear();
+    await ticks(h, now + 30 * MINUTE, 35);
+    expect(await read(h)).toMatchObject({ boardCoverage: 'complete' });
+    expect(h.bucket.get.mock.calls.some(([key]) => key.startsWith('raw/'))).toBe(!pressure);
+  });
+
+  it('discovers and migrates one v1 date per UTC day after skipped jobs', async () => {
+    const h = replayHarness();
+    await old(h);
+    const state = h.control();
+    state.ghostSkippedDays = [];
+    setControl(h, state);
+    vi.spyOn(h.board, 'keeps').mockReturnValue(true);
+    for (const n of [1, 2]) {
+      const value = day(n, 'neither'), { secondFeedRuns: _second, ...legacy } = value;
+      legacy.trips = legacy.trips.map(({ key, scheduledAt, bucket }) => ({ key, scheduledAt, bucket }));
+      h.available.set(rollupKey(value.date, 1), encode(legacy));
+    }
+    await ticks(h, oldNow, 30, () => false);
+    expect(await read(h)).toMatchObject({ version: 2 });
+    expect(await read(h, '2026-12-02')).toMatchObject({ version: 1 });
+    const legacy = h.available.get(rollupKey(rollupDate, 1));
+    await ticks(h, oldNow + 86_400_000, 40, () => h.available.has(rollupKey('2026-12-02')));
+    expect(await read(h, '2026-12-02')).toMatchObject({ version: 2 });
+    expect(h.available.get(rollupKey(rollupDate, 1))).toBe(legacy);
+  });
+
+  it.each([true, false])('a recount of a first count dropped after failed readbacks gets one more turn (archive back: %s)', async back => {
+    const h = replayHarness();
+    await old(h);
+    const state = h.control();
+    state.ghostSkippedDays = [];
+    setControl(h, state);
+    vi.spyOn(h.board, 'keeps').mockReturnValue(true);
+    h.seal(AT, batch(h.ds, AT));
+    const { secondFeedRuns: _second, ...legacy } = day(1, 'neither');
+    legacy.trips = legacy.trips.map(({ key, scheduledAt, bucket }) => ({ key, scheduledAt, bucket }));
+    h.available.set(rollupKey(rollupDate, 1), encode(legacy));
+    const get = h.bucket.get.getMockImplementation()!;
+    let broken = true, at = oldNow;
+    h.bucket.get.mockImplementation(key => broken && h.available.has(key) && key === rollupKey(rollupDate) ? Promise.reject(new Error('synthetic readback failure')) : get(key));
+    const compact = rollupDate.replaceAll('-', ''), dropped = () => h.control().ghostRecountsDropped?.[0];
+    const run = async (until: () => boolean) => {
+      for (let i = 0; i < 400 && !until(); i++) {
+        await h.start().step(at, 5000);
+        at = Math.max(at + MINUTE, h.control().ghostOld?.archiveRetryAt ?? 0);
+      }
+      expect(until()).toBe(true);
+    };
+    await run(() => !!dropped());
+    const { againAt } = dropped();
+    expect(h.control().ghostV2Dates ?? []).not.toContain(rollupDate);
+    expect(againAt).toBeGreaterThan(at + 23 * 60 * MINUTE);
+    await h.start().step(againAt - MINUTE, 5000);
+    expect(h.control().ghostOld?.date).not.toBe(compact);
+    broken = !back;
+    at = againAt;
+    await run(() => h.control().ghostOld?.date === compact);
+    expect(h.start().health(at)).toMatchObject({ ghostOldDate: rollupDate, ghostOldSince: expect.any(Number) });
+    if (back) {
+      // The count that was saved all along joins the run history, and nothing is reported any more.
+      await run(() => !!h.control().ghostV2Dates?.includes(rollupDate));
+      expect(h.control().ghostRecountsDropped).toEqual([]);
+      return;
+    }
+    await run(() => !h.control().ghostOld);
+    expect(h.control().ghostRecountsDropped).toEqual([{ date: rollupDate, reason: 'archive-errors', at: expect.any(Number), againAt: 0 }]);
+    for (let day = 1; day <= 3; day++) {
+      await h.start().step(at + day * 24 * 60 * MINUTE, 5000);
+      expect(h.control().ghostOld?.date).not.toBe(compact);
+    }
+  });
+
+  it('reports a recount that was given up while the day keeps its first count', async () => {
+    const h = replayHarness();
+    await old(h);
+    const state = h.control();
+    state.ghostSkippedDays = [];
+    setControl(h, state);
+    // No saved original can be read for the boards, so the first count is the better one.
+    vi.spyOn(h.board, 'keeps').mockReturnValue(false);
+    const { secondFeedRuns: _second, ...legacy } = day(1, 'neither');
+    legacy.trips = legacy.trips.map(({ key, scheduledAt, bucket }) => ({ key, scheduledAt, bucket }));
+    h.available.set(rollupKey(rollupDate, 1), encode(legacy));
+    await ticks(h, oldNow, 60, () => !!h.control().ghostRecountsDropped);
+    expect(await read(h)).toMatchObject({ version: 1 });
+    expect(h.start().health(oldNow)).toMatchObject({ ghostDaysSkipped: [], ghostOldDate: null,
+      ghostRecountsDropped: [{ date: rollupDate, reason: 'archive-timeout', at: expect.any(Number) }] });
+    expect(h.control().ghostRecountsDropped[0].at).toBeGreaterThanOrEqual(oldNow);
+  });
+
+  it('gives a try an older Worker left running a start time, so a stuck one is still reported', async () => {
+    const h = replayHarness();
+    await old(h);
+    const state = h.control();
+    Object.assign(state.ghostSkippedDays[0], { retriedAt: oldNow - MINUTE });
+    state.ghostPending = { date: rollupDate.replaceAll('-', ''), backlog: false, rows: 0, unarchived: false };
+    setControl(h, state);
+    await ticks(h, oldNow, 1, () => !!h.control().ghostOld);
+    expect(h.control().ghostPending).toBeUndefined();
+    expect(h.start().health(oldNow)).toMatchObject({ ghostOldDate: rollupDate, ghostOldSince: oldNow });
+  });
+
+  it.each(['failed', 'filled'] as const)('recounts a day an older Worker already tried, once, when that try %s', async outcome => {
+    const h = replayHarness();
+    await old(h);
+    vi.spyOn(h.board, 'keeps').mockReturnValue(true);
+    h.seal(AT, batch(h.ds, AT));
+    const state = h.control();
+    Object.assign(state.ghostSkippedDays[0], { retriedAt: oldNow - MINUTE, ...(outcome === 'filled' ? { filled: true } : {}) });
+    setControl(h, state);
+    if (outcome === 'filled') {
+      const { secondFeedRuns: _second, ...legacy } = day(1, 'neither');
+      legacy.trips = legacy.trips.map(({ key, scheduledAt, bucket }) => ({ key, scheduledAt, bucket }));
+      h.available.set(rollupKey(rollupDate, 1), encode(legacy));
+    }
+    await ticks(h, oldNow, 40);
+    expect(await read(h)).toMatchObject({ version: 2 });
+    await ticks(h, oldNow + 86_400_000, 20, () => false);
+    expect(h.control().ghostOld).toBeUndefined();
+    expect(h.bucket.put.mock.calls.filter(([key]) => key === rollupKey(rollupDate))).toHaveLength(1);
+  });
+
+  it.each([1, 2])('restarts history in date order with a Dec 24 version %i checkpoint', async version => {
+    const h = replayHarness(), date8 = '2026-12-08', date24 = '2026-12-24', now = east('08:00:00', '2026-12-26');
+    await old(h, now, date8);
+    vi.spyOn(h.board, 'keeps').mockReturnValue(true);
+    const newer = day(24, 'moved'), history: GhostRuns = {};
+    if (version === 1) h.available.set(rollupKey(date24, 1), encode(makeGhostRollup(date24, planned(), 'complete', 'complete')));
+    else h.available.set(rollupKey(date24), encode(newer));
+    newer.trips[0]!.stopNames = ['Synthetic newer origin', 'Synthetic newer terminus'];
+    appendGhostRuns(history, newer);
+    if (version === 2) h.available.set(rollupKey(date24), encode(newer));
+    const erased = { [JSON.stringify(['999', 1, 'x', 'y', '09:00', 'weekday'])]: '2026-12-07' };
+    const checkpoint = { through: date24, ruleThrough: date24, ruleSince: date24, rule: version === 1 ? GHOST_MISS_RULE - 1 : GHOST_MISS_RULE, runs: history,
+      ...(version === 2 ? { pending: erased } : {}) };
+    h.db.prepare("INSERT INTO dale_trouble_scratch VALUES(?,'ghost-runs',0,?)").run(METHOD_VERSION, JSON.stringify(checkpoint));
+    const state = h.control();
+    state.ghostRunRows = 1; state.ghostRunBytes = encode(checkpoint).byteLength;
+    if (version === 2) state.ghostV2Dates = [date24];
+    setControl(h, state);
+    await ticks(h, now, 30, () => h.available.has(rollupKey(date8)));
+    if (version === 1) {
+      expect(readGhostRuns(h.storage)).toMatchObject({ through: date8, rule: GHOST_MISS_RULE });
+      const response = await readOwnerRoutes(h.bucket, h.ds, { route: '166', days: 1 }, east('08:00:00', '2026-12-25'), undefined, checkpoint);
+      expect(await response.json()).toMatchObject({ days: [{ version: 1, label: 'Counted before the second feed' }],
+        notCovered: [date24], oftenMissing: [], oftenMissingHistoryIncomplete: true });
+    } else {
+      expect(readGhostRuns(h.storage)).toEqual(checkpoint);
+      expect(h.control().ghostRunRebuild).toBeDefined();
+      await h.start().step(now + 35 * MINUTE, 5000);
+      expect(h.control().ghostRunRebuild.through).toBe(date8);
+      expect(readGhostRuns(h.storage)).toEqual(checkpoint);
+      await h.start().step(now + 36 * MINUTE, 5000);
+      // A run the replaced history erased may still hide a miss, so the owner page keeps saying so (Neon on #569).
+      expect(readGhostRuns(h.storage)).toMatchObject({ through: date24, ruleSince: date8, pending: erased });
+      const run = Object.values(readGhostRuns(h.storage)!.runs).find(run => run.key[1] === 0);
+      expect(run).toMatchObject({ runs: [[date24, false], [date8, false]], stopNames: newer.trips[0]!.stopNames });
+      expect(h.control().ghostSkippedDays).toEqual([]);
+    }
+  });
+
+  it('keeps the active history through a new count saved while the shadow history catches up', async () => {
+    const h = replayHarness(), date8 = '2026-12-08', date24 = '2026-12-24', date26 = '2026-12-26';
+    const now = east('08:00:00', '2026-12-26');
+    await old(h, now, date8);
+    vi.spyOn(h.board, 'keeps').mockReturnValue(true);
+    const newer = day(24, 'moved'), history: GhostRuns = {};
+    h.available.set(rollupKey(date24), encode(newer));
+    appendGhostRuns(history, newer);
+    const active = { through: date24, ruleThrough: date24, ruleSince: date24, rule: GHOST_MISS_RULE, runs: history };
+    h.db.prepare("INSERT INTO dale_trouble_scratch VALUES(?,'ghost-runs',0,?)").run(METHOD_VERSION, JSON.stringify(active));
+    const state = h.control();
+    state.ghostRunRows = 1; state.ghostRunBytes = encode(active).byteLength; state.ghostV2Dates = [date24];
+    setControl(h, state);
+    await ticks(h, now, 30, () => h.available.has(rollupKey(date8)));
+    await h.start().step(now + 31 * MINUTE, 5000);
+    expect(h.control().ghostRunRebuild.through).toBe(date8);
+
+    const next = east('00:15:00', '2026-12-27');
+    await ticks(h, next, 15, () => h.available.has(rollupKey(date26)));
+    expect(readGhostRuns(h.storage)).toMatchObject({ through: date26, ruleSince: date24 });
+    expect(h.control().ghostRunRebuild.through).toBe(date8);
+    await ticks(h, next + 20 * MINUTE, 5, () => !h.control().ghostRunRebuild);
+    expect(readGhostRuns(h.storage)).toMatchObject({ through: date26, ruleSince: date8 });
+    const run = Object.values(readGhostRuns(h.storage)!.runs).find(run => run.key[1] === 0);
+    // Dec 26 is a Saturday fixture and therefore a separate recurring key.
+    expect(run?.runs.map(([day]) => day)).toEqual([date24, date8]);
+    expect(Object.values(readGhostRuns(h.storage)!.runs).some(run => run.runs[0]?.[0] === date26)).toBe(true);
+  });
+
+  it('uses a movement from the first bundle after restart and lets main reports win by bus and trip', async () => {
+    const ds = schedule(24 * 3600 + 10 * 60), h = replayHarness(ds);
+    const base = east('00:00:00', '2026-12-02'), scheduled = base + 10 * MINUTE;
+    ds.trips = [ds.trips[0]!, service(12 * 3600, 'synthetic-day'), service(24 * 3600 + 11 * 60, 'synthetic-duplicate'),
+      service(24 * 3600 + 12 * 60, 'synthetic-block-bus'), service(24 * 3600 + 13 * 60, 'synthetic-block-trip'),
+      service(24 * 3600 + 14 * 60, 'synthetic-main')];
+    const seal = journalContext(ds, h), buses = ['SYNTH_DUPE_A', 'SYNTH_DUPE_B', 'SYNTH_REASSIGNED', 'SYNTH_OTHER', 'SYNTH_MAIN'];
+    seal(AT, batch(ds, AT));
+    for (let n = 0; n <= 23; n++) {
+      const at = base - 2 * MINUTE + n * 30_000;
+      const lat = n < 20 ? 0.00001 : 0.03;
+      raw(h, at, [feedMember(at, [vehicle(lat), vehicle(lat, buses[0], 'synthetic-duplicate'), vehicle(lat, buses[1], 'synthetic-duplicate'),
+        vehicle(lat, buses[2], 'synthetic-block-bus'), vehicle(lat, buses[3], 'synthetic-block-trip'), vehicle(lat, buses[4], 'synthetic-main')])]);
+      if (n === 19 || n === 20) {
+        const reports = [
+          { ...point(at, date, 'synthetic-day', buses[2]), qualification: 'invalid-position-or-time' },
+          { ...point(at, date, 'synthetic-block-trip', 'SYNTH_POSITIONLESS'), qualification: 'invalid-position-or-time' },
+          { ...point(at, date, 'synthetic-main', buses[4]), lat: 0, lon: 0 },
+        ];
+        seal(at, batch(ds, at, [], [], { census: n === 19 ? reports : [] }));
+      }
+    }
+    // There is real movement during the daytime too. The recount does not read those answers.
+    const daytime = east('12:00:00');
+    raw(h, daytime, [feedMember(daytime, [vehicle(0.01, 'SYNTH_DAY', 'synthetic-day')])]);
+    raw(h, daytime + 30_000, [feedMember(daytime + 30_000, [vehicle(0.05, 'SYNTH_DAY', 'synthetic-day')])]);
+    await ticks(h, scheduled + 55 * MINUTE, 35);
+    expect(await read(h)).toMatchObject({ secondFeedRuns: 1, trips: [
+      { bucket: 'moved', via: 'busdv2' }, { bucket: 'neither' }, { bucket: 'neither' },
+      { bucket: 'neither' }, { bucket: 'neither' }, { bucket: 'gpsNotMoved' },
+    ] });
+    expect(h.bucket.get.mock.calls.filter(([key]) => key.startsWith('raw/')).every(([key]) => key.startsWith('raw/v1/2026-12-02/'))).toBe(true);
+  });
+
+  describe('when the second feed cannot be read for the newest day', () => {
+    const now = east('01:10:00', '2026-12-02');
+    const failRaw = (h: Harness) => {
+      const list = h.bucket.list.getMockImplementation()!;
+      h.bucket.list.mockImplementation(query => query.prefix.startsWith('raw/')
+        ? Promise.reject(new Error('synthetic archive I/O failure')) : list(query));
+    };
+    const counted = async (h: Harness) => {
+      expect(h.control().ghostSkippedDays ?? []).toEqual([]);
+      expect(await read(h)).toMatchObject({ gpsCoverage: 'partial', secondFeedRuns: 0 });
+    };
+
+    it('gives up only the second feed after five failures, then counts the day', async () => {
+      const ds = schedule(5 * 60), h = replayHarness(ds), first = east('00:03:00');
+      h.seal(first, batch(ds, first));
+      failRaw(h);
+      await ticks(h, now, 60);
+      await counted(h);
+      expect(h.control().ghostPending).toBeUndefined();
+    });
+
+    it('counts the day when the saved schedule for the second feed is gone', async () => {
+      const ds = schedule(5 * 60), h = replayHarness(ds), first = east('00:03:00');
+      h.seal(first, batch(ds, first));
+      const get = h.bucket.get.getMockImplementation()!;
+      let list = 0;
+      h.bucket.get.mockImplementation(async key => key.startsWith('v1/schedules/') && h.control().ghostPending && !h.control().ghostPending.replay && ++list ? null : get(key));
+      await ticks(h, now, 60);
+      expect(list).toBeGreaterThan(0);
+      await counted(h);
+    });
+  });
+
+  it('keeps main GPS when a fresh board join gives that run a main fix after second-feed replay', () => {
+    const trips = planned(), second = planned();
+    testFix(trips, AT, 0.1);
+    testFix(second, AT, 0.9);
+    trips[instance]!.secondGps = second[instance]!.gps;
+    expect(makeGhostRollup(rollupDate, trips, 'complete', 'complete', 2)).toMatchObject({
+      secondFeedRuns: 0, trips: [{ bucket: 'gpsNotMoved' }, { bucket: 'neither' }],
+    });
+  });
+
+  it('walks both overnight ranges without opening the raw originals between them', async () => {
+    const ds = schedule(5 * 60), h = replayHarness(ds);
+    ds.trips = [ds.trips[0]!, service(24 * 3600 + 10 * 60, 'synthetic-late')];
+    const seal = journalContext(ds, h);
+    seal(AT, batch(ds, AT));
+    const first = east('00:03:00'), last = east('00:10:00', '2026-12-02');
+    for (const [at, named] of [[first, TRIP], [last, 'synthetic-late']] as const) {
+      raw(h, at, [feedMember(at, [vehicle(0.0001, VEHICLE, named)])]);
+      raw(h, at + 30_000, [feedMember(at + 30_000, [vehicle(0.03, VEHICLE, named)])]);
+    }
+    const midday = raw(h, AT, [feedMember(AT, [])]);
+    await ticks(h, last + 55 * MINUTE, 35);
+    expect(await read(h)).toMatchObject({ secondFeedRuns: 2, trips: [{ via: 'busdv2' }, { via: 'busdv2' }] });
+    expect(h.bucket.get.mock.calls.flat()).not.toContain(midday.key);
+  });
+
+  it('never folds three v1 misses into the owner flags', async () => {
+    const { bucket, available } = fakeR2();
+    for (const n of [6, 7, 8]) {
+      const value = day(n, 'boardNoGps'), { secondFeedRuns: _second, ...legacy } = value;
+      legacy.trips = legacy.trips.map(({ key, scheduledAt, bucket }) => ({ key, scheduledAt, bucket }));
+      available.set(rollupKey(value.date, 1), encode(legacy));
+    }
+    const result = await readOwnerRoutes(bucket, schedule(), { route: '166', days: 3 }, east('08:00:00', '2026-12-09'));
+    expect(await result.json()).toMatchObject({ days: [{ version: 1 }, { version: 1 }, { version: 1 }],
+      notCovered: ['2026-12-08', '2026-12-07', '2026-12-06'], oftenMissing: [] });
+  });
+
+  it('preserves public summaries and skipped dates while excluding the wrong Christmas trip names', async () => {
+    const ds = schedule(24 * 3600 + 5 * 60), h = replayHarness(ds), now = east('02:00:00', '2026-12-26');
+    ds.trips[0]!.serviceId = 'ORADELL-synthetic';
+    ds.calendars['ORADELL-synthetic'] = ds.calendars.calendar!;
+    const seal = journalContext(ds, h);
+    const christmas = east('08:05:00', '2026-12-25');
+    seal(christmas, batch(ds, christmas, [], [], { census: [{ ...point(christmas, '20261225'), lat: 0.03, lon: 0 }] }));
+    await old(h, now);
+    const state = h.control();
+    state.nextDate = '20261225';
+    state.ghostSkippedDays = ['2026-12-06', { date: '2026-12-08', reason: 'schedule-context-unavailable' }];
+    setControl(h, state);
+    await ticks(h, now, 30, () => h.available.has(rollupKey('2026-12-25')));
+    expect(await read(h, '2026-12-25')).toMatchObject({ version: 2, trips: [{ key: ['166', 1, secondStop, STOP, '24:05', 'holiday'] }] });
+    expect(await h.latest()).toBe('2026-12-25');
+    expect(h.control().ghostSkippedDays).toEqual(state.ghostSkippedDays);
+    expect(h.start().health(now).methodVersion).toBe(2);
+  });
+  it('waits 1, 2, 4, 8 and 16 minutes after consecutive archive errors, then gives up', async () => {
+    const h = replayHarness();
+    await old(h);
+    h.seal(AT, batch(h.ds, AT));
+    await ticks(h, oldNow, 4, () => !!h.control().ghostOld?.rebuild);
+    const list = h.bucket.list.getMockImplementation()!;
+    h.bucket.list.mockImplementation(query => query.prefix.startsWith('raw/')
+      ? Promise.reject(new Error('synthetic archive I/O failure')) : list(query));
+    const at = oldNow + 5 * MINUTE;
+    let elapsed = 0;
+    for (const [index, delay] of [1, 2, 4, 8, 16].entries()) {
+      const time = at + elapsed * MINUTE;
+      await h.start().step(time, 5000);
+      expect(h.control().ghostOld).toMatchObject({ archiveFailures: index + 1, archiveRetryAt: time + delay * MINUTE, issue: 'archive-retry' });
+      if (delay > 1) {
+        const before = h.bucket.list.mock.calls.length;
+        await h.start().step(time + MINUTE, 5000);
+        expect(h.bucket.list.mock.calls.length).toBe(before);
+      }
+      elapsed += delay;
+    }
+    await h.start().step(at + elapsed * MINUTE, 5000);
+    expect(h.control().ghostOld).toBeUndefined();
+    expect(h.control().ghostSkippedDays).toMatchObject([{ date: rollupDate, reason: 'archive-errors' }]);
+  });
+
+  it.each([[7, true], [10, false]] as const)('after %i failed readbacks of a count that may be saved, the day is still being read: %s', async (failures, kept) => {
+    const h = replayHarness();
+    await old(h);
+    vi.spyOn(h.board, 'keeps').mockReturnValue(true);
+    h.seal(AT, batch(h.ds, AT));
+    const get = h.bucket.get.getMockImplementation()!;
+    let broken = true;
+    h.bucket.get.mockImplementation(key => broken && h.available.has(key) && key === rollupKey(rollupDate) ? Promise.reject(new Error('synthetic readback failure')) : get(key));
+    let at = oldNow;
+    for (let i = 0; i < 200 && (h.control().ghostOld?.archiveFailures ?? 0) < failures; i++) {
+      await h.start().step(at, 5000);
+      at = Math.max(at + MINUTE, h.control().ghostOld?.archiveRetryAt ?? 0);
+    }
+    expect(h.available.has(rollupKey(rollupDate))).toBe(true);
+    // Nothing was missing from the second feed, so its failures are the archive's and the day is not marked partial.
+    expect(h.control().ghostOld).toMatchObject({ secondDone: true, archivePutAttempted: true });
+    expect(h.control().ghostOld.secondPartial).toBeUndefined();
+    broken = !kept;
+    // The last waits run into the next day, whose own count goes first.
+    await ticks(h, at, 40, () => !h.control().ghostOld);
+    expect(h.control().ghostOld).toBeUndefined();
+    if (kept) expect(h.control().ghostV2Dates).toEqual([rollupDate]);
+    else expect(h.control().ghostSkippedDays).toContainEqual(expect.objectContaining({ date: rollupDate, reason: 'archive-errors' }));
+  });
+
+  it.each([true, false])('a day dropped after failed readbacks gets one more turn a day later (archive back: %s)', async back => {
+    const h = replayHarness();
+    await old(h);
+    vi.spyOn(h.board, 'keeps').mockReturnValue(true);
+    h.seal(AT, batch(h.ds, AT));
+    const get = h.bucket.get.getMockImplementation()!;
+    let broken = true;
+    h.bucket.get.mockImplementation(key => broken && h.available.has(key) && key === rollupKey(rollupDate) ? Promise.reject(new Error('synthetic readback failure')) : get(key));
+    const skipped = () => (h.control().ghostSkippedDays ?? []).find((day: { date: string }) => day.date === rollupDate);
+    let at = oldNow;
+    const run = async (until: () => boolean) => {
+      for (let i = 0; i < 400 && !until(); i++) {
+        await h.start().step(at, 5000);
+        at = Math.max(at + MINUTE, h.control().ghostOld?.archiveRetryAt ?? 0);
+      }
+      expect(until()).toBe(true);
+    };
+    await run(() => skipped()?.reason === 'archive-errors');
+    const { againAt } = skipped();
+    expect(againAt).toBeGreaterThan(at + 23 * 60 * MINUTE);
+    expect(h.start().health(at)).toMatchObject({ ghostDaysSkipped: [expect.objectContaining({ date: rollupDate, againAt })] });
+    // Not before its time, so an archive that is still down is not asked all day long.
+    await h.start().step(againAt - MINUTE, 5000);
+    expect(h.control().ghostOld?.date).not.toBe(rollupDate.replaceAll('-', ''));
+    broken = !back;
+    at = againAt;
+    await run(() => h.control().ghostOld?.date === rollupDate.replaceAll('-', ''));
+    if (back) {
+      await run(() => !!h.control().ghostV2Dates?.includes(rollupDate));
+      return;
+    }
+    await run(() => !h.control().ghostOld && skipped()?.reason === 'archive-errors');
+    expect(skipped().againAt).toBe(0);
+    // The time it was given up for good, which the real-data check goes by, not the day it counts.
+    expect(skipped().at).toBeGreaterThanOrEqual(againAt);
+    expect(h.start().health(at)).toMatchObject({ ghostDaysSkipped: [{ date: rollupDate, reason: 'archive-errors', at: skipped().at }] });
+    for (let day = 1; day <= 3; day++) {
+      await h.start().step(at + day * 24 * 60 * MINUTE, 5000);
+      expect(h.control().ghostOld?.date).not.toBe(rollupDate.replaceAll('-', ''));
+    }
+  });
+
+  it('starts the public day while a second-feed retry waits out its backoff', async () => {
+    const ds = schedule(5 * 60), h = replayHarness(ds), first = east('00:03:00');
+    h.seal(first, batch(ds, first));
+    await h.start().step(nextMorning, 5000);
+    await ticks(h, east('01:10:00', '2026-12-02'), 40, () => !!h.control().ghostPending && !h.control().ghostPending.replay);
+    const state = h.control(), behind = east('00:15:00', '2026-12-03');
+    expect(state.nextDate).toBe('20261202');
+    Object.assign(state.ghostPending, { archiveFailures: 5, archiveRetryAt: behind + 16 * MINUTE });
+    setControl(h, state);
+    await h.start().step(behind, 5000);
+    expect(h.control().ghostPending).toMatchObject({ date, archiveFailures: 5 });
+    expect(h.control().job?.date).toBe('20261202');
+  });
+
+  describe('a saved count the run-history rebuild cannot read', () => {
+    const dates = ['2026-12-08', '2026-12-10', '2026-12-24'] as const, now = east('08:00:00', '2026-12-26');
+    const rebuilding = async (saved: readonly string[]) => {
+      const h = replayHarness();
+      await old(h, now, saved[0]);
+      const state = h.control();
+      Object.assign(state, { ghostSkippedDays: [], ghostV2Dates: saved, ghostRunRebuild: { rows: 0, bytes: 0 }, ghostV1On: utcDate(now) });
+      setControl(h, state);
+      for (const date of saved) h.available.set(rollupKey(date), encode(day(Number(date.slice(8)), 'moved')));
+      return h;
+    };
+
+    it.each([['gone', 1], ['not JSON', 1], ['another day', 1], ['gone', 2], ['empty', 2]] as const)('leaves out a %s file at place %i and finishes with the others', async (kind, place) => {
+      const h = await rebuilding(dates), bad = dates[place], good = dates.filter(date => date !== bad);
+      if (kind === 'gone') h.available.delete(rollupKey(bad));
+      else h.available.set(rollupKey(bad), kind === 'not JSON' ? new Uint8Array([0xff, 0x7b]) : kind === 'empty' ? new Uint8Array() : encode(day(8, 'moved')));
+      await ticks(h, now, 12, () => !h.control().ghostRunRebuild);
+      expect(h.control().ghostRunRebuild).toBeUndefined();
+      expect(h.control().ghostV2Dates).toEqual(good);
+      expect(h.control().ghostSkippedDays).toEqual([{ date: bad, reason: 'rollup-invalid', at: expect.any(Number) }]);
+      const history = readGhostRuns(h.storage)!;
+      expect(history).toMatchObject({ through: good.at(-1), ruleSince: good[0] });
+      expect(Object.values(history.runs).find(run => run.key[1] === 0)?.runs.map(([date]) => date)).toEqual([...good].reverse());
+    });
+
+    it('ends the rebuild when no readable count is left', async () => {
+      const h = await rebuilding(['2026-12-08']);
+      h.available.delete(rollupKey('2026-12-08'));
+      await h.start().step(now, 5000);
+      expect(h.control()).toMatchObject({ ghostV2Dates: [], ghostSkippedDays: [{ date: '2026-12-08', reason: 'rollup-invalid' }] });
+      expect(h.control().ghostRunRebuild).toBeUndefined();
+    });
+
+    it('keeps the day when only the read failed', async () => {
+      const h = await rebuilding(dates), get = h.bucket.get.getMockImplementation()!;
+      let broken = true;
+      h.bucket.get.mockImplementation(key => broken && key === rollupKey(dates[1]) ? Promise.reject(new Error('synthetic read failure')) : get(key));
+      await ticks(h, now, 10, () => false);
+      expect(h.control()).toMatchObject({ ghostV2Dates: dates, ghostSkippedDays: [], ghostRunRebuild: { through: dates[0] } });
+      broken = false;
+      await ticks(h, now + 10 * MINUTE, 5, () => !h.control().ghostRunRebuild);
+      expect(readGhostRuns(h.storage)).toMatchObject({ through: dates[2], ruleSince: dates[0] });
+    });
+  });
+
+  it('a rebuilt board keeps the first sighting and a direction named later, like the live index', () => {
+    const live = replayHarness(), rebuilt = replayHarness();
+    const rows = [{ ...aBoard }, { ...aBoard, direction: 1 as const, seenAt: AT }, { ...aBoard, direction: null, seenAt: AT + MINUTE }];
+    for (const row of rows) expect(live.board.save([row], AT)).toBe('saved');
+    expect(rebuilt.board.save(rows, AT, { reserve: () => true, checkpoint: () => {} })).toBe('saved');
+    const read = (h: Harness) => h.db.prepare('SELECT * FROM dale_ghost_board').all();
+    expect(read(rebuilt)).toEqual(read(live));
+    expect(read(rebuilt)).toMatchObject([{ direction: 1, first_seen: AT - MINUTE }]);
+  });
+
+  it('moves an old retry saved in the previous Worker slot without losing its replay checkpoint', async () => {
+    const h = replayHarness();
+    await old(h);
+    vi.spyOn(h.board, 'keeps').mockReturnValue(true);
+    h.seal(AT, batch(h.ds, AT));
+    await ticks(h, oldNow, 5, () => !!h.control().ghostOld?.replay);
+    const state = h.control(), pending = state.ghostOld;
+    h.db.exec("UPDATE dale_trouble_scratch SET kind='ghost-pending' WHERE kind='ghost-old'");
+    state.ghostPending = pending;
+    delete state.ghostOld;
+    delete state.ghostOldRows;
+    delete state.ghostOldBytes;
+    setControl(h, state);
+    const before = h.bucket.put.mock.calls.length;
+    await h.start().step(oldNow + 10 * MINUTE, 5000);
+    expect(h.control().ghostPending).toBeUndefined();
+    expect(h.control().ghostOld).toMatchObject({ date });
+    await ticks(h, oldNow + 11 * MINUTE, 20);
+    expect(h.control().ghostPending).toBeUndefined();
+    expect(h.control().ghostOld).toBeUndefined();
+    expect(h.bucket.put.mock.calls.slice(before).map(([key]) => key)).toEqual([rollupKey(rollupDate)]);
+  });
+
+  it('measures a full-size synthetic service day against the existing caps', async () => {
+    const ds = schedule(), h = replayHarness(ds), window = dayWindow(date);
+    // 856 scheduled runs, one original per 30 seconds, about 700 KB per raw bundle and 168 KB per tidy poll.
+    ds.trips = Array.from({ length: 856 }, (_, i) => service(5 * 60 + i * 101, 'synthetic-run-' + i));
+    ds.calendars.calendar!.start = date;
+    ds.calendars.calendar!.end = date;
+    const rawPad = 'x'.repeat(699_600), tidyPad = 'x'.repeat(167_600), seal = journalContext(ds, h);
+    const rawFrom = window.start - 55 * MINUTE, rawTo = window.start + (5 * 60 + 855 * 101) * 1000 + 30 * MINUTE;
+    let rawBytes = 0, gzipBytes = 0, tidyBytes = 0, originals = 0, tripIndex = 0;
+    const boardTime = (seconds: number) => {
+      const instant = new Date(Date.UTC(2026, 11, 1) + seconds * 1000).toISOString();
+      const hour = Number(instant.slice(11, 13));
+      return `${instant.slice(5, 7)}/${instant.slice(8, 10)}/2026 ${String(hour % 12 || 12).padStart(2, '0')}:${instant.slice(14, 19)} ${hour < 12 ? 'AM' : 'PM'}`;
+    };
+    for (let at = rawFrom; at <= rawTo + 30_000; at += 30_000) {
+      const next = ds.trips[tripIndex]?.times[0], rows = [];
+      if (next !== undefined && at >= window.start + (next - 600) * 1000) {
+        for (let i = 0; i < 3; i++) rows.push(boardRow(boardTime(next), `SYNTH_BOARD_${tripIndex}_${i}`));
+        tripIndex++;
+      }
+      const saved = raw(h, at, [boardMember(at, STOP, rows), feedMember(at, [])], rawPad);
+      rawBytes += saved.rawBytes; gzipBytes += saved.gzipBytes; originals++;
+      if (at < window.start - 45 * MINUTE) continue;
+      const tidy = seal(at, batch(ds, at, [], [], { pad: tidyPad } as Partial<TroubleBatch>));
+      const info = JSON.parse(new TextDecoder().decode(h.available.get(tidy.manifest)));
+      tidyBytes += info.rawBytes;
+    }
+    await old(h);
+    // The public summary is caught up. Its newest v2 count has already been written on this UTC date.
+    const state = h.control();
+    state.ghostNewestCounted = '2026-12-13';
+    setControl(h, state);
+    // Run continuously within one UTC day and restart the Worker repeatedly along the way.
+    let turns = 0, oldBoards = 0, replay = 0, second = 0, lastSteps = 0;
+    let job = h.start();
+    for (; turns < 800 && !h.available.has(rollupKey(rollupDate)); turns++) {
+      if (turns % 23 === 0) job = h.start();
+      const prior = h.control().ghostOld;
+      await job.step(oldNow + turns * MINUTE, 5000);
+      const steps = h.control().ghostSteps ?? 0;
+      if (prior?.rebuild) oldBoards += steps - lastSteps;
+      else if (prior?.replay) replay += steps - lastSteps;
+      else if (prior && !prior.probePreroll && !prior.secondDone) second += steps - lastSteps;
+      lastSteps = steps;
+    }
+    const result = await read(h);
+    expect(result).toMatchObject({ version: 2, boardCoverage: 'complete', secondFeedRuns: 0 });
+    expect(result?.trips).toHaveLength(856);
+    const measured = h.control();
+    expect(measured.ghostSteps).toBeLessThanOrEqual(TROUBLE_LIMITS.ghostSteps);
+    expect(measured.writes).toBeLessThanOrEqual(TROUBLE_LIMITS.writes);
+    expect(measured.a).toBeLessThanOrEqual(TROUBLE_LIMITS.a);
+    expect(measured.b).toBeLessThanOrEqual(TROUBLE_LIMITS.b);
+    const boardRows = h.db.prepare('SELECT COUNT(*) AS n FROM dale_ghost_board').get()!.n;
+    expect(boardRows).toBe(3 * 856);
+    // Fixed counters only. This output records local measurements for the task summary.
+    console.info('Synthetic recount measurement', { originals, rawBytes, gzipBytes, tidyBytes, boardRows, turns, oldBoards, replay, second,
+      steps: measured.ghostSteps, writes: measured.writes, classA: measured.a, classB: measured.b,
+      scratchBytes: measured.scratchPeak.bytes, rollupBytes: h.available.get(rollupKey(rollupDate))!.byteLength });
+  }, 120_000);
+
 });

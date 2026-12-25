@@ -313,6 +313,7 @@ export function foldGhostPoll(work: TroubleWork, day: Window, attempt: number, b
     if (!usable || attempt - (work.ghostThrough ?? work.through) > MAX_POLL_GAP) work.ghostHasGap = true;
     if (usable) work.ghostThrough = attempt;
   }
+  return !!usable;
 }
 
 /** One missed answer loses nothing: the next one comes 30 seconds later, and a GPS place stays current for two minutes. */
