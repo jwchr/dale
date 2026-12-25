@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { LIVE_SOURCE } from '../../src/domain/liveBus';
-import { MAX_POLL_GAP, dayWindow, finishDay, foldPoll, isRush, matchContext, newWork, type TroubleBatch, type TroubleWork } from '../../worker/transit-trouble-reducer';
+import { CARRY_MS, MAX_POLL_GAP, carriedStops, dayWindow, finishDay, foldPoll, isRush, matchContext, newWork, type TroubleBatch, type TroubleWork } from '../../worker/transit-trouble-reducer';
 import { updateSummary } from '../../worker/transit-trouble-summary';
 import { replayPreroll } from '../../worker/transit-trouble';
 
@@ -149,6 +149,13 @@ describe('Transit Trouble measurement, Eastern days and coverage', () => {
     following.poll(midnight + 10_000, [point(midnight + 10_000)], [point(midnight + 10_000)]);
     expect(early.result().stopSamples).toBe(1);
     expect(following.result()).toMatchObject({ busesSeen: 1, stopSamples: 0, late5: null, coverage: { continuity: 'seeded' } });
+  });
+
+  it('3: carries every stop of a trip that could still report, and nothing older', () => {
+    const { end } = dayWindow(date), stop = (at: number) => ({ bus: ':b', at, stop: 's', delay: 0, group: '165|0|weekday', rush: false });
+    const key = (trip: string, i: number) => JSON.stringify([`${trip}@${date}`, i]);
+    const stops = { [key('late', 1)]: stop(end - 2 * CARRY_MS), [key('late', 2)]: stop(end - CARRY_MS), [key('done', 1)]: stop(end - CARRY_MS - 1) };
+    expect(Object.keys(carriedStops(stops, end))).toEqual([key('late', 1), key('late', 2)]);
   });
 
   it('3: a replay without carry reads back far enough that a bus stopped before midnight is not a new arrival (CodeRabbit on #380)', () => {

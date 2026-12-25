@@ -12,7 +12,7 @@ import { type ArchiveReader } from './arrival-backfill';
 import { A_LIMIT, B_LIMIT, CORRIDOR_RESERVE, type HistoryArchive, type HistoryBucket } from './history-archive';
 import { HISTORY_HOT_MS, type HistoryJournal, type HistoryStorage } from './history-journal';
 import { ArchiveFailure, BATCHES_PER_STEP, LISTS_PER_STEP, STEP_MS, TroubleArchive, type StepCause } from './transit-trouble-archive';
-import { DAY_MS, EASTERN, MAX_POLL_GAP, dayWindow, finishDay, flushGhostFixes, foldGhostPoll, foldPoll, integer, isoDate, newWork, object, utcDate,
+import { DAY_MS, EASTERN, MAX_POLL_GAP, carriedStops, dayWindow, finishDay, flushGhostFixes, foldGhostPoll, foldPoll, integer, isoDate, newWork, object, utcDate,
   type DayReport, type GhostFixRow, type TroubleBatch, type TroubleWork } from './transit-trouble-reducer';
 import { DAY_ROW_LIMIT, METHOD_VERSION, parseTroubleSummary, SUMMARY_LIMIT, updateSummary } from './transit-trouble-summary';
 
@@ -80,6 +80,9 @@ export const replayPreroll = (cold: boolean) => cold ? COLD_PREROLL : PREROLL;
 interface Control {
   day: string; steps: number; ghostSteps?: number; writes: number; a: number; b: number;
   aggregateBytes: number; ghostRunRows?: number; ghostRunBytes?: number; workRows: number; carryRows: number; carryBytes: number; carryDate?: string;
+  /** The day of the last carry limited to trips that could still report. An older Worker saves whole carries and leaves
+   *  this alone, so a carry of any other day is still whole (CodeRabbit on #548). */
+  carryLimitedDate?: string;
   nextDate: string; lastRepairOn?: string; job?: Job; ghostPending?: GhostPending; ghostSkippedDays?: (string | GhostSkippedDay)[];
   reason: Reason; lastAttemptAt?: number; lastSuccessAt?: number; latest?: DayReport['coverage']; replay?: ReplayStats;
 }
@@ -327,6 +330,19 @@ export class TransitTrouble {
     return rows;
   }
 
+  /** Trim a carry saved before it was limited, in a step of its own, before any day, repair or ghost count needs the room.
+   *  Left whole, it stopped a repair for good and cost a new day its ghost count (Neon on #548). */
+  private limitCarry(state: Control, now: number) {
+    const carry = JSON.stringify(carriedStops(this.scratch<TroubleWork['stops']>('carry') ?? {}, dayWindow(state.carryDate!).end));
+    if (!this.reserve(state, now, 3 + Math.max(state.carryRows, Math.ceil(carry.length / PART)))) return;
+    this.storage.transactionSync(() => {
+      state.carryRows = this.writeScratch('carry', carry, state.carryRows);
+      state.carryBytes = bytes(carry);
+      state.carryLimitedDate = state.carryDate;
+      this.save(state);
+    });
+  }
+
   /** Bytes of private ghost work still waiting in scratch; they share the scratch budget with new work. */
   private ghostPendingBytes(state: Control) {
     const pending = state.ghostPending;
@@ -459,6 +475,7 @@ export class TransitTrouble {
     const due = addDays(localYmd(now - DAILY_START, EASTERN), -1);
     if (!this.prepare(now, due)) return;
     const state = this.read() ?? newControl(utcDate(now), due);
+    if (state.carryDate && state.carryBytes && state.carryLimitedDate !== state.carryDate) { this.limitCarry(state, now); return; }
     let job = state.job;
     if (job?.awaitingArchive) {
       const waiting = dayWindow(job.date);
@@ -688,6 +705,11 @@ export class TransitTrouble {
     }
 
     let body = JSON.stringify(work);
+    if (!fits(body)) {
+      // A day started before the carry was limited still holds two whole earlier days in its work.
+      work.stops = carriedStops(work.stops, window.start);
+      body = JSON.stringify(work);
+    }
     if (work.ghost && (next.ghostSkip || !fits(body))) {
       next.ghostSkip ??= 'storage-limit';
       dropGhost();
@@ -981,8 +1003,7 @@ export class TransitTrouble {
     if (previousRow && !previous) throw new StepFailure('summary-invalid');
     const old = this.storage.sql.exec('SELECT body,bytes,repairs FROM dale_trouble_days WHERE method=? AND day=?', METHOD_VERSION, report.date).toArray()[0];
     const replaced = old && JSON.parse(String(old.body)) as DayReport;
-    let carry = job.repairing ? '' : JSON.stringify(Object.fromEntries(Object.entries(work.stops)
-      .filter(([, stop]) => stop.at >= window.end - 2 * DAY_MS)));
+    let carry = job.repairing ? '' : JSON.stringify(carriedStops(work.stops, window.end));
     let carryBytes = bytes(carry);
     // An older pending rollup may already have an immutable object awaiting checkpoint. Preserve it
     // and use the existing cold-start preroll for tomorrow if there is no room for a replacement carry.
@@ -1063,6 +1084,7 @@ export class TransitTrouble {
           state.carryRows = this.writeScratch('carry', carry, state.carryRows);
           state.carryBytes = carryBytes;
           state.carryDate = carry ? job.date : undefined;
+          state.carryLimitedDate = state.carryDate;
           state.nextDate = addDays(job.date, 1);
         }
         state.aggregateBytes = totalBytes;

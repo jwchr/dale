@@ -11,7 +11,7 @@ import { isNjtHoliday } from '../../src/domain/holidays';
 import { departuresOn } from '../../src/domain/schedule';
 import { addDays, localYmd, weekdayType } from '../../src/domain/time';
 import type { Dataset, Departure } from '../../src/domain/types';
-import { covers, dayTypeProblems, garageLeftBehind, hiddenBusProblems, historyProblems, holidayTableProblems, missingTables, stuckJobProblems, type HistoryAnswer, type JobHealth } from './audit';
+import { covers, dayTypeProblems, garageLeftBehind, hiddenBusProblems, historyProblems, holidayTableProblems, limitProblems, missingTables, stuckJobProblems, type HistoryAnswer, type JobHealth, type LimitHealth } from './audit';
 import { HOLIDAY_TABLES, KNOWN_DAY_TYPES } from './holidayTables';
 
 const api = process.env.DALE_WORKER_URL?.replace(/\/$/, '');
@@ -90,6 +90,16 @@ it('is still saving buses and finishing Stats days', async () => {
   const health = { ...await get('/v1/collection') as JobHealth, running: (await get('/v1/transit-trouble') as JobHealth).running };
   expect(health.running?.lastCompletedDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   expect(stuckJobProblems(health, Date.now())).toEqual([]);
+});
+
+it('has room left everywhere it saves, and has dropped nothing', async () => {
+  // A Stats job that is out of room says "waiting" for a few seconds at each new try, so one look can miss it.
+  const problems = new Set<string>();
+  for (let look = 0; look < 3; look++) {
+    if (look) await wait(15);
+    for (const problem of limitProblems(await get('/v1/collection') as LimitHealth)) problems.add(problem);
+  }
+  expect([...problems]).toEqual([]);
 });
 
 /** Two buses a line, a third and two thirds through its day, each at a stop halfway along with a time NJ Transit gives. */
