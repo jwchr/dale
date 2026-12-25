@@ -171,7 +171,7 @@ it('says when a limit is nearly used up or has already dropped something', () =>
   expect(with_((h) => { h.collection.reason = 'storage-limit'; })).toEqual(['Saving bus answers stopped at a limit: its space is full.']);
   expect(with_((h) => { h.collection.reason = 'quota-paused'; })).toEqual(['Saving bus answers stopped at a limit: the day\'s database writes ran out.']);
   for (const reason of ['step-limit', 'sql-budget', 'r2-budget', 'context-limit'])
-    expect(with_((h) => { h.transitTrouble.reason = reason; })).toEqual([expect.stringMatching(/^Stats stopped at a limit: [a-z' ]+ (ran out|too large)\.$/)]);
+    expect(with_((h) => { h.transitTrouble.reason = reason; })).toEqual([expect.stringMatching(/^Stats stopped at a limit: [a-z', ]+ (ran out|size limit)\.$/)]);
   for (const reason of ['free-storage-budget', 'free-operation-budget', 'sql-write-budget'])
     expect(with_((h) => { h.collection.rawArchive.reason = reason; })).toEqual([expect.stringMatching(/^The raw archive stopped at a limit: .+ (full|ran out)\.$/)]);
   expect(with_((h) => { h.arrivalConfidence.reason = 'write-budget'; })).toEqual(['Arrival history stopped at a limit: the day\'s database writes ran out.']);

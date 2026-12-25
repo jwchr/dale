@@ -334,7 +334,8 @@ function seedHistory(h: ReturnType<typeof harness>, coverage: DayReport['coverag
     const extra = GHOST_BUCKETS.slice(1).map((bucket, index) => ({
       key: ['165', 0, 'SYNTH_FIRST_' + index, 'SYNTH_LAST', '07:42', 'weekday'] as TripKey, scheduledAt: STATS_NOW, bucket,
     }));
-    const rollup: GhostRollup = { date, gpsCoverage: 'complete', boardCoverage: 'complete', trips: [...moves, ...extra],
+    const rollup: GhostRollup = { date, gpsCoverage: 'complete', boardCoverage: 'complete', secondFeedRuns: 0,
+      trips: [...moves, ...extra].map(trip => ({ ...trip, stopNames: ['Synthetic first', 'Synthetic last'] })),
       groups: TROUBLE_ROUTES.flatMap(route => ([0, 1] as const).map(direction => {
         const num = route === '165' && direction === 0 ? 1 : 0;
         return { route, direction, scheduled: 5 * num, moved: num, gpsNotMoved: num, boardNoGps: num, neither: num, gpsUnknown: num };
@@ -389,7 +390,7 @@ it('collects only from the BUS answer, caches and projects aggregate data only',
   expect(h.upstream).toHaveLength(calls);
   h.time(STATS_NOW + 60_000);
   expect((await h.json()).generatedAt).toBe(STATS_NOW + 60_000);
-  expect(h.get.mock.calls.filter(([key]) => key.startsWith('rollups/'))).toHaveLength(8);
+  expect(h.get.mock.calls.filter(([key]) => key.startsWith('rollups/'))).toHaveLength(9);
   const completedToday = JSON.parse(new TextDecoder().decode(h.objects.get(rollupKey('2026-12-06'))));
   completedToday.date = '2026-12-07';
   h.objects.set(rollupKey(completedToday.date), new TextEncoder().encode(JSON.stringify(completedToday)).buffer);

@@ -344,7 +344,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
               this.saved.rawArchive ??= newRawArchiveState();
               this.rawArchive = new RawArchive(this.saved.rawArchive, this.archive, env.HISTORY_ARCHIVE,
                 () => ctx.storage.put('state-v1', this.saved), this.ghostBoard && {
-                  save: (rows, now) => this.ghostBoard!.save(rows, now),
+                  save: (rows, now) => this.ghostBoard!.save(rows, now) === 'saved',
                   failed: receivedAt => { this.ghostBoard!.failed(receivedAt); },
                 }, held, env.RAW_OVERFLOW === 'enabled');
             }
@@ -1014,7 +1014,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         try {
           const storage = this.ctx.storage as HistoryStorage;
           const checkpoint = readGhostRuns(storage);
-          const reads = query.days;
+          const reads = 2 * query.days;
           if (!new OwnerHistory(storage).reserve(0, reads, now,
             (units, at) => journal.reserveReadWrites(units, at, 2500))) return ownerRoutesError('archive-budget', 503);
           return await readOwnerRoutes(bucket, ds, query, now, this.ghostBoard, checkpoint, readGhostSkippedDays(storage));
