@@ -24,6 +24,7 @@ import { useScreenWakeLock } from './useScreenWakeLock';
 import { LockedAlertsSetting } from './LockedAlertsSetting';
 import { useLockedAlertsView } from './lockedRideAlerts';
 import { canChime, canSpeak, chime, notify, notifyPermission, notifySupport, primeSound, requestNotify, soundPrimed, speak, stopSpeech } from './stopAlertOutputs';
+import { setItemNoted } from './phoneSave';
 
 interface Props {
   routeDistance?: ReportedRouteDistance;
@@ -67,7 +68,7 @@ export function RideMode({ routeDistance, ds, session, alightIndex, now, t, lang
   const [prefs, setPrefs] = useState(readPrefs);
   const setPref = (p: Partial<typeof prefs>) => setPrefs((old) => {
     const next = { ...old, ...p };
-    try { window.localStorage.setItem(PREFS, JSON.stringify(next)); } catch { /* not saved */ }
+    try { setItemNoted(() => window.localStorage, PREFS, JSON.stringify(next)); } catch { /* the screen says it was not saved */ }
     return next;
   });
   const canVibrate = typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function';

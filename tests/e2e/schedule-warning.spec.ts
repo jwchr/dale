@@ -100,3 +100,28 @@ test('a page in use is not reloaded: it says a newer schedule is ready', async (
   expect(loads).toBe(1);
   await page.screenshot({ path: test.info().outputPath('newer.png') });
 });
+
+/** The phone is full: the browser refuses to keep a schedule, on this page and after a reload. */
+const fullPhone = (page: Page) => page.addInitScript(() => {
+  Cache.prototype.put = () => Promise.reject(new DOMException('full', 'QuotaExceededError'));
+});
+
+test('a full phone is told the newer schedule could not be saved, not that the network is slow', async ({ page }) => {
+  const server = await savedOnce(page), lines = await recordLines(page);
+  await fullPhone(page);
+  server.schedule = body('new-2'); server.versionDelay = 1_500;
+  await page.reload();
+  await expect(page.locator('.status-line')).toHaveText('A newer schedule came in, but this phone could not save it. Showing the one saved 11/4/2026. If the phone is full, free up space, then reopen Dale.');
+  expect(await usedVersion(page)).toBe('old-1');
+  expect(lines.filter(line => line === SLOW)).toEqual([]);
+  await page.screenshot({ path: test.info().outputPath('full.png') });
+});
+
+test('a full phone still opens the current schedule, and is told it was not saved', async ({ page }) => {
+  const server = await savedOnce(page);
+  await fullPhone(page);
+  server.schedule = body('new-2');
+  await page.reload();
+  await expect(page.locator('.status-line')).toHaveText('Dale can’t save the bus schedule on this phone, so it needs a connection each time it opens. A full phone or private browsing can cause this.');
+  expect(await usedVersion(page)).toBe('old-1');
+});

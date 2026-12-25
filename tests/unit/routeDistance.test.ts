@@ -1,3 +1,6 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { RouteDistance } from '../../src/ui/RouteDistance';
 import { createRouter } from '../../worker/service';
 import { loadRouteGeometry } from '../../src/domain/loadRouteGeometry';
 import { describe, expect, it, vi } from 'vitest';
@@ -268,4 +271,14 @@ describe('compact version 2 geometry', () => {
     const response = await createRouter(f.ds, raw).fetch(new Request(`https://dale-live.test.workers.dev/v1/geometry?feedVersion=${VERSION}`), env);
     expect(response.status).toBe(200); expect(await response.text()).toBe(JSON.stringify(raw));
   });
+});
+
+it('says an old second-feed place counts from when Dale received it, not from the bus GPS', () => {
+  const line = (stale: boolean, via?: 'busdv2', lang: 'en' | 'es' = 'en') => renderToStaticMarkup(createElement(RouteDistance,
+    { value: { meters: 2000, observedAt: NOW - 121_000, stale, ...(via && { via }) }, lang, now: NOW }));
+  expect(line(false, 'busdv2')).toContain('NJT GPS, received 121s');
+  expect(line(true, 'busdv2')).toContain('Last NJT GPS, received 121s');
+  expect(line(true, 'busdv2', 'es')).toContain('Último GPS NJT, recibido hace 121s');
+  expect(line(true)).toContain('Last NJT GPS 121s');
+  expect(line(false)).toContain('<span>NJT GPS 121s');
 });

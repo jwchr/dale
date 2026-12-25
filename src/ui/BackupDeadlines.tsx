@@ -8,6 +8,7 @@ import type { RescueOption } from '../domain/rescue';
 import { formatTime12 } from '../domain/time';
 import type { Dataset } from '../domain/types';
 import { displayStopName, type Lang, type Strings } from './i18n';
+import { setItemNoted } from './phoneSave';
 
 // A per-viewer convenience; works the same without storage.
 const KEY = 'arriba.backupAfter.v1';
@@ -25,7 +26,7 @@ interface Props {
 export function BackupDeadlines({ ds, session, alightIndex, now, t, lang, gateText, badge, onOpen }: Props) {
   const b = t.backupBuses;
   const [late, setLate] = useState(readLate);
-  const choose = (n: LateChoice) => { setLate(n); try { window.localStorage.setItem(KEY, String(n)); } catch { /* not saved */ } };
+  const choose = (n: LateChoice) => { setLate(n); try { setItemNoted(() => window.localStorage, KEY, String(n)); } catch { /* the screen says it was not saved */ } };
   // The list is worked out once a minute (the clock ticks every second during a lock); the session's
   // own changes (reports, lock status) re-run it. Minutes left always use the live clock, rounded
   // down, so they are never a minute optimistic, and a bus that has just left drops off at once.

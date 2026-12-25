@@ -72,6 +72,7 @@ import { EarlierBuses, EarlierBusList, type EarlierSelection } from './EarlierBu
 import { FollowBus, FollowStops, type FollowOrigin } from './FollowBus';
 import type { EarlierBus } from '../domain/earlierBuses';
 import { liveApiUrl, type LiveBusSnapshot } from '../domain/liveBus';
+import { setItemNoted, useSaveRefused } from './phoneSave';
 import { checkLoadedSchedule, loadLiveSchedule, mayReloadForSchedule } from '../data/liveSchedule';
 import { useLiveBus, type LiveRequestState } from './useLiveBus';
 import { LiveBusStatus } from './LiveBusStatus';
@@ -142,7 +143,7 @@ try {
 const storageKey = (key: string) => liveMode && ['arriba.favorites.v1', 'arriba.lock.v1', ARRIVAL_KEY].includes(key) ? key + '.g2' : key;
 const store = rawStore ? {
   getItem: (key: string) => rawStore.getItem(storageKey(key)),
-  setItem: (key: string, value: string) => rawStore.setItem(storageKey(key), value),
+  setItem: (key: string, value: string) => setItemNoted(() => rawStore, storageKey(key), value),
   removeItem: (key: string) => rawStore.removeItem(storageKey(key)),
 } : undefined;
 const MOVE_DONE_KEY = 'arriba.printedMoveDone.v1';
@@ -170,8 +171,8 @@ type DatasetState =
   /** `fromCache` when the service worker answered from its saved copy; `savedAt` (ms) when it knows when that copy was saved. */
   | { status: 'ready'; ds: Dataset; fromCache?: boolean | undefined; savedAt?: number | undefined; checkedAt?: number; check?: ScheduleCheck };
 
-/** A saved copy the server has not confirmed: still 'asking' (too early to call the network slow), or a 'newer' one is saved and waits for a reload. */
-type ScheduleCheck = 'asking' | 'newer' | undefined;
+/** A saved copy the server has not confirmed: still 'asking' (too early to call the network slow), or a 'newer' one is saved and waits for a reload. 'unsaved': this phone would not keep the current schedule. */
+type ScheduleCheck = 'asking' | 'newer' | 'unsaved' | undefined;
 
 /** The app gives up on a load after this long even without a service worker (first visit, slow tunnel). */
 const LOAD_TIMEOUT_MS = 15_000;
@@ -207,10 +208,10 @@ function useDataset(): [DatasetState, () => void] {
     setState({ status: 'loading' });
     if (liveMode) {
       const refreshCtl = new AbortController();
-      loadLiveSchedule(LIVE_API, ctl.signal, refreshCtl.signal).then(async ({ refresh, ...s }) => {
+      loadLiveSchedule(LIVE_API, ctl.signal, refreshCtl.signal).then(async ({ refresh, unsaved, ...s }) => {
         clearTimeout(timer);
         if (!live) return;
-        setState({ status: 'ready', ...s, ds: withTownNames(s.ds), check: refresh ? 'asking' : undefined });
+        setState({ status: 'ready', ...s, ds: withTownNames(s.ds), check: refresh ? 'asking' : unsaved ? 'unsaved' : undefined });
         if (!refresh) return;
 
         const settled = (check: ScheduleCheck) => setState((prev) => prev.status === 'ready' ? { ...prev, check } : prev);
@@ -221,7 +222,7 @@ function useDataset(): [DatasetState, () => void] {
         // The saved copy stays marked as saved unless the server confirms it; a newer schedule waits for a safe reload.
         if (typeof result === 'object') { settled('newer'); reloadForSchedule(result.version); }
         else if (result === 'same') setState(confirmed);
-        else settled(undefined);
+        else settled(result === 'unsaved' ? 'unsaved' : undefined);
       })
         .catch(() => { if (live) setState({ status: 'error' }); }).finally(() => clearTimeout(timer));
       return () => { live = false; ctl.abort(); refreshCtl.abort(); clearTimeout(timer); };
@@ -311,7 +312,7 @@ function useSettings() {
     try { const raw = store?.getItem('arriba.settings.v1'); if (raw != null) { JSON.parse(raw); base = readSettings(); } } catch { /* unreadable: keep this tab's values */ }
     for (const k of changed) pending.current.add(k);
     const merged = withPending(base, next);
-    try { store?.setItem('arriba.settings.v1', JSON.stringify(merged)); pending.current.clear(); } catch { /* not saved: kept as pending */ }
+    try { setItemNoted(() => store, 'arriba.settings.v1', JSON.stringify(merged)); pending.current.clear(); } catch { /* not saved: kept as pending */ }
     adopted.current.add(merged);
     setSettings(merged);
   }, [settings]);
@@ -606,7 +607,7 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
   }, [activeLock?.session.reports]); // eslint-disable-line react-hooks/exhaustive-deps
   // A trip the phone could not save looks saved until the next open, so say so; and ask the browser not to
   // clear Dale's saved trips when the phone runs low on space.
-  const [saveFailed, setSaveFailed] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false), saveRefused = useSaveRefused();
   useEffect(() => {
     const ok = saveFavorites(store, favorites);
     setSaveFailed(!ok && favorites.length > 0);
@@ -728,6 +729,7 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
         {liveBus && activeLock && lockOnScreen && <LiveBusStatus ds={ds} state={liveBus.state} hasStopChanges={!!activeLock.session.stopChanges?.indices.length} skippedKnown={activeLock.session.stopChanges?.indices.includes(activeLock.dep.stopIndex)} lockStatus={activeLock.session.lock.status} lockVehicleId={activeLock.session.lock.vehicleId} lastObservedAt={activeLock.session.lock.last?.observedAt} snapshot={liveBus.snapshot} dep={activeLock.dep} now={lockNow} t={t} lang={settings.lang} tz={tz} />}
         {screen.name === 'penn' && <PennGuide t={t} demo={ds.meta.demo} model={journey} railOnly={screen.railOnly} api={LIVE_API} lang={settings.lang} now={now} />}
         {screen.name === 'home' && saveFailed && <p className="status-line" data-level="warn" role="status">{t.saveFailed}</p>}
+        {saveRefused && !(screen.name === 'home' && saveFailed) && screen.name !== 'live-map' && <p className="status-line" data-level="warn" role="status">{t.changesNotKept}</p>}
         {screen.name === 'home' && (
           <Home ctx={ctx} favorites={favorites} count={settings.count} setFavorites={setFavorites} reversedIds={reversedIds} toggleReversed={toggleReversed}
             printedCommutes={moveDone ? [] : printedCommutes} onFind={() => setScreen({ name: 'search' })} onMoveDone={finishMove}
@@ -875,6 +877,9 @@ function FeedStatus({ ctx }: { ctx: Ctx }) {
   if (!online) return <p className="status-line" data-level="warn" role="status">{t.offline(fmtYmd(Number.isNaN(built) ? validThrough : localYmd(built, tz), lang))}</p>;
   // Online as far as the browser knows, but the service worker gave up on a slow or failed network and used its saved copy.
   if (scheduleCheck === 'newer') return <p className="status-line" data-level="warn" role="status">{t.newerSchedule}</p>;
+  // The network is fine: what is missing is room, or permission, to save on this phone.
+  if (scheduleCheck === 'unsaved') return <p className="status-line" data-level="warn" role="status">{!fromCache ? t.scheduleNotKept
+    : savedAt !== undefined ? t.newerNotKept(fmtYmd(localYmd(savedAt, tz), lang)) : t.newerNotKeptUnknown}</p>;
   if (fromCache && scheduleCheck !== 'asking') {
     const line = savedAt !== undefined ? t.savedCopy(fmtYmd(localYmd(savedAt, tz), lang), formatTime12(savedAt, tz, lang)) : t.savedCopyUnknown;
     return <p className="status-line" data-level="warn" role="status">{line}</p>;

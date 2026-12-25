@@ -8,6 +8,6 @@ export function RouteDistance({ value, lang, now, onboard = false }: { value?: R
   return <span className="route-distance" data-stale={value.stale} data-observed-at={value.observedAt}>
     {/* Under 0.05 mi would read "0.0 mi away": say where the bus is instead. */}
     {miles === '0.0' ? <span>{t.here}</span> : <span>≈ {miles} <span aria-hidden="true">mi</span><span className="sr-only">{t.units}</span> {onboard ? t.remaining : t.away}</span>}
-    {' · '}<span>{value.stale ? t.stale : value.via ? t.received : t.gps} {age}s</span>
+    {' · '}<span>{value.via ? (value.stale ? t.staleReceived : t.received) : value.stale ? t.stale : t.gps} {age}s</span>
   </span>;
 }

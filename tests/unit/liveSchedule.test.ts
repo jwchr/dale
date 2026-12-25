@@ -164,6 +164,35 @@ it('keeps a valid background download even when it cannot be hashed (Greptile, #
   expect(await saved.clone().text()).toBe(updatedBody);
 });
 
+it('says a newer schedule could not be saved, not that the network is down, and keeps the old copy', async () => {
+  seed();
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const waiting = delayedVersion(updatedVersion, 2_000);
+  fetchMock.mockResolvedValueOnce(new Response(updatedBody));
+  cache.put.mockRejectedValueOnce(new DOMException('full', 'QuotaExceededError'));
+  const { refresh } = await openAtGrace(loadLiveSchedule(api, new AbortController().signal), waiting);
+  await vi.advanceTimersByTimeAsync(1_200);
+  await expect(refresh).resolves.toBe('unsaved');
+  expect(entries.get(scheduleUrl)?.headers.get(versionHeader)).toBe(version);
+});
+
+it('uses a schedule the phone will not keep, and says it was not saved', async () => {
+  const signal = new AbortController().signal, full = new DOMException('full', 'QuotaExceededError');
+  // First opening, nothing saved yet.
+  fetchMock.mockResolvedValueOnce(new Response(body));
+  cache.put.mockRejectedValueOnce(full);
+  expect(await loadLiveSchedule(api, signal)).toEqual({ ds: dataset, checkedAt: now, unsaved: true });
+  // No storage at all.
+  fetchMock.mockResolvedValueOnce(new Response(body));
+  open.mockRejectedValueOnce(new DOMException('blocked', 'SecurityError'));
+  expect(await loadLiveSchedule(api, signal)).toEqual({ ds: dataset, checkedAt: now, unsaved: true });
+  // An older one is saved and the newer one arrives quickly.
+  seed();
+  fetchMock.mockResolvedValueOnce(Response.json({ v: 1, version: updatedVersion })).mockResolvedValueOnce(new Response(updatedBody));
+  cache.put.mockRejectedValueOnce(full);
+  expect(await loadLiveSchedule(api, signal)).toEqual({ ds: updated, checkedAt: now, unsaved: true });
+});
+
 it('gives a stalled background download 15 seconds, then reports offline and keeps the old copy (Neon, A12)', async () => {
   seed();
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
