@@ -71,7 +71,7 @@ import { EarlierBuses, EarlierBusList, type EarlierSelection } from './EarlierBu
 import { FollowBus, FollowStops, type FollowOrigin } from './FollowBus';
 import type { EarlierBus } from '../domain/earlierBuses';
 import { liveApiUrl, type LiveBusSnapshot } from '../domain/liveBus';
-import { loadLiveSchedule, mayReloadForSchedule, newerScheduleVersion } from '../data/liveSchedule';
+import { checkLoadedSchedule, loadLiveSchedule, mayReloadForSchedule } from '../data/liveSchedule';
 import { useLiveBus, type LiveRequestState } from './useLiveBus';
 import { LiveBusStatus } from './LiveBusStatus';
 import { MyBusFallback } from './MyBusFallback';
@@ -167,12 +167,22 @@ type DatasetState =
   | { status: 'loading' }
   | { status: 'error' }
   /** `fromCache` when the service worker answered from its saved copy; `savedAt` (ms) when it knows when that copy was saved. */
-  | { status: 'ready'; ds: Dataset; fromCache?: boolean | undefined; savedAt?: number | undefined; checkedAt?: number };
+  | { status: 'ready'; ds: Dataset; fromCache?: boolean | undefined; savedAt?: number | undefined; checkedAt?: number; check?: ScheduleCheck };
+
+/** A saved copy the server has not confirmed: still 'asking' (too early to call the network slow), or a 'newer' one is saved and waits for a reload. */
+type ScheduleCheck = 'asking' | 'newer' | undefined;
 
 /** The app gives up on a load after this long even without a service worker (first visit, slow tunnel). */
 const LOAD_TIMEOUT_MS = 15_000;
 const SCHEDULE_CHECK_MS = 10 * 60_000;
+/** While the page says the network is slow, ask again this often so the warning goes away once the network is back. */
+const SCHEDULE_RETRY_MS = 60_000;
+/** The saved schedule opens after 0.8 s without an answer. The server often needs a second, so the network is called slow only after this much more. */
+const SLOW_NETWORK_MS = 3_000;
 const RELOADED_FOR_KEY = 'dale.scheduleReload.v1';
+
+/** The server confirmed the schedule on screen: it is no longer just a saved copy. */
+const confirmed = (prev: DatasetState): DatasetState => prev.status === 'ready' ? { ...prev, fromCache: false, check: undefined, checkedAt: Date.now() } : prev;
 
 function reloadForSchedule(version: string) {
   let store: Storage;
@@ -199,14 +209,18 @@ function useDataset(): [DatasetState, () => void] {
       loadLiveSchedule(LIVE_API, ctl.signal, refreshCtl.signal).then(async ({ refresh, ...s }) => {
         clearTimeout(timer);
         if (!live) return;
-        setState({ status: 'ready', ...s, ds: withTownNames(s.ds) });
+        setState({ status: 'ready', ...s, ds: withTownNames(s.ds), check: refresh ? 'asking' : undefined });
         if (!refresh) return;
 
+        const settled = (check: ScheduleCheck) => setState((prev) => prev.status === 'ready' ? { ...prev, check } : prev);
+        const slow = setTimeout(() => { if (live) settled(undefined); }, SLOW_NETWORK_MS);
         const result = await refresh;
+        clearTimeout(slow);
         if (!live) return;
         // The saved copy stays marked as saved unless the server confirms it; a newer schedule waits for a safe reload.
-        if (typeof result === 'object') reloadForSchedule(result.version);
-        else if (result === 'same') setState((prev) => prev.status === 'ready' ? { ...prev, fromCache: false, checkedAt: Date.now() } : prev);
+        if (typeof result === 'object') { settled('newer'); reloadForSchedule(result.version); }
+        else if (result === 'same') setState(confirmed);
+        else settled(undefined);
       })
         .catch(() => { if (live) setState({ status: 'error' }); }).finally(() => clearTimeout(timer));
       return () => { live = false; ctl.abort(); refreshCtl.abort(); clearTimeout(timer); };
@@ -230,21 +244,23 @@ function useDataset(): [DatasetState, () => void] {
   // The server's schedule can change while Dale stays open (a home-screen app is rarely closed). Live buses are
   // matched to one schedule, so an old one silently loses them: reload at the next safe moment, a few tries per version.
   const watching = liveMode && !demo && state.status === 'ready';
+  const unconfirmed = state.status === 'ready' && !!state.fromCache && !state.check;
   useEffect(() => {
     if (!watching) return;
     let live = true;
     let last = Date.now();
     const check = () => {
-      if (document.visibilityState !== 'visible' || Date.now() - last < SCHEDULE_CHECK_MS) return;
+      if (document.visibilityState !== 'visible' || Date.now() - last < (unconfirmed ? SCHEDULE_RETRY_MS : SCHEDULE_CHECK_MS)) return;
       last = Date.now();
-      void newerScheduleVersion(LIVE_API).then((version) => {
-        if (live && version) reloadForSchedule(version);
+      void checkLoadedSchedule(LIVE_API).then((answer) => {
+        if (!live || !answer) return;
+        if (answer === 'same') { if (unconfirmed) setState(confirmed); } else reloadForSchedule(answer.newer);
       });
     };
     document.addEventListener('visibilitychange', check);
     const timer = setInterval(check, 60_000);
     return () => { live = false; document.removeEventListener('visibilitychange', check); clearInterval(timer); };
-  }, [watching]);
+  }, [watching, unconfirmed]);
   return [state, () => setAttempt((n) => n + 1)];
 }
 
@@ -334,7 +350,7 @@ function AppContent() {
   if (data.status !== 'ready' || guide || offlineAbout) return <LoadScreen status={data.status} onRetry={retry} guide={guide}
     about={offlineAbout} onAbout={setOfflineAbout}
     journey={journey} onGuide={(value) => { if (value === 'penn') journey.selectMode('train'); setGuide(value); }} onBack={() => { returning.current = true; setGuide(undefined); }} />;
-  return <Main ds={data.ds} fromCache={data.fromCache} savedAt={data.savedAt} checkedAt={data.checkedAt} journey={journey} />;
+  return <Main ds={data.ds} fromCache={data.fromCache} scheduleCheck={data.check} savedAt={data.savedAt} checkedAt={data.checkedAt} journey={journey} />;
 }
 
 function LoadScreen({ status, onRetry, guide, onGuide, onBack, journey, about, onAbout }: {
@@ -392,7 +408,7 @@ function LoadScreen({ status, onRetry, guide, onGuide, onBack, journey, about, o
   );
 }
 
-function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fromCache?: boolean | undefined; savedAt?: number | undefined; checkedAt?: number; journey: JourneyModel }) {
+function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { ds: Dataset; fromCache?: boolean | undefined; scheduleCheck?: ScheduleCheck; savedAt?: number | undefined; checkedAt?: number; journey: JourneyModel }) {
   cacheDepartureLists(ds);
   const tz = ds.meta.timezone;
   const [activeLock, setActiveLock] = useState<ActiveLock | undefined>();
@@ -613,7 +629,7 @@ function Main({ ds, fromCache, savedAt, checkedAt, journey }: { ds: Dataset; fro
     setScreen({ name: 'earlier', selection });
   };
   // startFollowing is declared below; the arrow only runs on a click, after it exists.
-  const ctx: Ctx = { ds, tz, now, t, lang: settings.lang, stopName, fromCache, savedAt, gates: liveGatePostings, openEarlier,
+  const ctx: Ctx = { ds, tz, now, t, lang: settings.lang, stopName, fromCache, scheduleCheck, savedAt, gates: liveGatePostings, openEarlier,
     chaseEarlier: activeLock ? undefined : (dep, bus, selection) => startFollowing(dep, bus, selection) };
 
   const unlock = () => {
@@ -836,12 +852,12 @@ const money = (c: { min: number; max: number }) => {
   return c.min === c.max ? d(c.min) : `${d(c.min)}–${d(c.max)}`;
 };
 
-interface Ctx { gates: GatePosting[]; ds: Dataset; tz: string; now: number; t: Strings; lang: Lang; stopName: (id: string) => string; fromCache?: boolean | undefined; savedAt?: number | undefined; openEarlier: (selection: EarlierSelection, button: HTMLButtonElement) => void;
+interface Ctx { gates: GatePosting[]; ds: Dataset; tz: string; now: number; t: Strings; lang: Lang; stopName: (id: string) => string; fromCache?: boolean | undefined; scheduleCheck?: ScheduleCheck; savedAt?: number | undefined; openEarlier: (selection: EarlierSelection, button: HTMLButtonElement) => void;
   chaseEarlier?: ((dep: Departure, bus: EarlierBus, selection: EarlierSelection) => void) | undefined }
 
 /** Offline state and schedule validity, so a stale or expired feed is never mistaken for "no buses". */
 function FeedStatus({ ctx }: { ctx: Ctx }) {
-  const { ds, t, now, tz, lang, fromCache, savedAt } = ctx;
+  const { ds, t, now, tz, lang, fromCache, scheduleCheck, savedAt } = ctx;
   const [online, setOnline] = useState(() => (typeof navigator === 'undefined' ? true : navigator.onLine));
   useEffect(() => {
     const up = () => setOnline(true);
@@ -857,7 +873,8 @@ function FeedStatus({ ctx }: { ctx: Ctx }) {
   if (expired) return <p className="status-line" data-level="warn" role="alert">{t.feedExpired(fmtYmd(validThrough, lang))}</p>;
   if (!online) return <p className="status-line" data-level="warn" role="status">{t.offline(fmtYmd(Number.isNaN(built) ? validThrough : localYmd(built, tz), lang))}</p>;
   // Online as far as the browser knows, but the service worker gave up on a slow or failed network and used its saved copy.
-  if (fromCache) {
+  if (scheduleCheck === 'newer') return <p className="status-line" data-level="warn" role="status">{t.newerSchedule}</p>;
+  if (fromCache && scheduleCheck !== 'asking') {
     const line = savedAt !== undefined ? t.savedCopy(fmtYmd(localYmd(savedAt, tz), lang), formatTime12(savedAt, tz, lang)) : t.savedCopyUnknown;
     return <p className="status-line" data-level="warn" role="status">{line}</p>;
   }

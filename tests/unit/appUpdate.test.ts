@@ -136,6 +136,29 @@ describe('app update watcher', () => {
     expect(reloads).toBe(1);
   });
 
+  it('reloads for a changed schedule right away when Dale was just opened and not touched yet', async () => {
+    await start(false);
+    now += 5_000;
+    mod.reloadWhenSafe();
+    await flush();
+    expect(reloads).toBe(1);
+  });
+
+  it('waits when the untouched page has been open for a while, or a bus is followed', async () => {
+    const hold = await start(false);
+    const release = hold();
+    mod.reloadWhenSafe();
+    await flush();
+    expect(reloads).toBe(0); // following a bus
+    now += 20_000;
+    release();
+    mod.reloadWhenSafe();
+    await flush();
+    expect(reloads).toBe(0); // someone may be reading it
+    await tick(40_000);
+    expect(reloads).toBe(1);
+  });
+
   it('takes over on returning after a minute away, not on a quick app switch', async () => {
     await start();
     waiting = true; // installed while the app was open
