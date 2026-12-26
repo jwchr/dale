@@ -29,7 +29,7 @@ table in the pull request that finishes an item, and delete the file when every 
 | A10 | Stale text (measured lines, "Preview only", "milestone M3"); two Spanish fits | string files, `styles.css` | done, #480 |
 | A11 | Fall-back hour in leave-by; saved-lock and live-answer hardening | `src/domain/leaveBy.ts`, `lockStore.ts` | done, #480 |
 | A12 | Opening shows the saved copy first and checks in the background (today it can wait 7 seconds) | `public/sw.js`, `src/data/liveSchedule.ts` | done, #487 |
-| A13 | Phone Back on a quick second press (Android): test on a phone first, fix if real | `src/ui/App.tsx` | open |
+| A13 | Phone Back on a quick second press (Android): test on a phone first, fix if real | `src/ui/App.tsx` | done Dec 26 (#599): two quick presses go back two screens; a look on a real phone is still to come |
 | A15 | "Scheduled only" explanation opens on tap, not only on hover | `src/ui/App.tsx` | done, #501 |
 
 ## B. Worker fixes (each deploy needs Jeff's yes and two outside reviews)
@@ -78,7 +78,7 @@ terms do not allow it gets an owner-key page instead.
 | E1 | Count of scheduled trips that showed up; per-route score of NJ Transit's estimates | D102 | Stats shows, per route and day, scheduled trips vs trips seen live, and how far NJ Transit's estimates were off, with the sample size | open |
 | E2 | Smooth chase map dot | D102 | The bus dot glides between reports instead of jumping, and never moves past the last reported position | done, #501 |
 | E3 | Bus crowding; per-car train crowding | D102 | Where the feed carries crowding, the bus or train shows it with source and age; where it does not, nothing is shown | done, #579, live Dec 26 |
-| E4 | Lincoln Tunnel helix traffic, refreshed by tapping the time (its outside data source goes through the Control Center's API list first) | D102 | See the item | open |
+| E4 | Lincoln Tunnel helix traffic, refreshed by tapping the time (its outside data source goes through the Control Center's API list first) | D102 | See the item | built: the tunnel line under a saved trip is a button that asks Port Authority's reading again. No new source was needed: that reading runs along Route 495 from the Turnpike to New York, helix included |
 | E5 | Trains and PATH in Get me home (`docs/plans/2026-12-10-trains-and-path-home.md`) | D103 | See the plan | in progress: the train timetable and trip finder #592; the train cards are next |
 | E6 | Gate countdown without GPS; hide direction buttons while in New York; Chase page redesign | D96, D97, D98 | See the decisions | open |
 | E7 | "Get me close" and "To my doorstep" | D88 | See the decision | open |
@@ -91,7 +91,7 @@ terms do not allow it gets an owner-key page instead.
 | E14 | Fare zones on the main page | chat, Dec 5 | The main page shows the fare zone of the saved trip's start and end stops | done, #560 |
 | E15 | Detour watching | chat | A saved trip shows a line when NJ Transit posts a detour for its route | done, #561 (with C3) |
 | E16 | Storm center | chat | One page collects active weather alerts and road conditions for the commute, each with source and age | done Dec 26 (#588), live |
-| E17 | Train lateness stats | chat | Stats shows train lateness by line like it does for buses, with the sample size | open |
+| E17 | Train lateness stats | chat | Stats shows train lateness by line like it does for buses, with the sample size | plan merged (#598, `docs/plans/2026-12-26-train-lateness.md`); counting rules being built |
 
 ## F. Housekeeping
 
