@@ -43,7 +43,8 @@ function harness(data = ds, contextKey = 'ctx') {
     crash: (enabled: boolean, statement = 'INSERT INTO dale_earlier_buses_parts') => { failOn = enabled ? statement : ''; } };
 }
 
-function longRuns(stopCount: number, tripCount = 3400) {
+/** Trips spread from 7 a.m. to 9 p.m., or all ending together at `endsAt` seconds, for tests that report them all at once. */
+function longRuns(stopCount: number, tripCount = 3400, endsAt?: number) {
   const data = structuredClone(ds), original = data.trips.find(t => t.id === 'T1')!;
   const pattern = data.patterns.find(p => p.id === original.patternId)!;
   const start = data.stops.find(s => s.id === '1')!, terminal = data.stops.find(s => s.id === '3')!;
@@ -53,7 +54,7 @@ function longRuns(stopCount: number, tripCount = 3400) {
   data.stops.push(...stops.slice(1));
   data.patterns.push({ ...pattern, id: 'SYN-PATTERN', stopIds: stops.map(s => s.id) });
   const trips = Array.from({ length: tripCount }, (_, i) => {
-    const startSeconds = 7 * 3600 + Math.floor(14 * 3600 * i / (tripCount - 1));
+    const startSeconds = endsAt === undefined ? 7 * 3600 + Math.floor(14 * 3600 * i / (tripCount - 1)) : endsAt - (stopCount - 1) * 30;
     const times = stops.map((_, index) => startSeconds + index * 30);
     return { ...original, patternId: 'SYN-PATTERN', id: `SYN-TRIP-${i}`, times, arrivals: times, estimated: [] };
   });
@@ -410,7 +411,7 @@ it('keeps a full day of GPS estimates across parts and lists the latest departur
 });
 
 it('removes stale higher parts on a smaller commit and rolls back all parts if the delete fails', () => {
-  const { data, trips, fixes } = longRuns(49, 800), h = harness(data);
+  const { data, trips, fixes } = longRuns(49, 800, (now - at('00:00')) / 1000), h = harness(data);
   const tomorrow = Date.parse('2026-11-05T03:00:00-05:00');
   h.insert(now, fixes(trips, '20261104', () => now));
   h.projection.fold(now, () => true);
@@ -465,7 +466,7 @@ it('Codex #525 keeps the newer copy when a rolled-back Worker saved the single r
 });
 
 it('reserves a write for each part plus the deletes and the counter and keeps the checkpoint on refusal', () => {
-  const { data, trips, fixes } = longRuns(49, 800), h = harness(data);
+  const { data, trips, fixes } = longRuns(49, 800, (now - at('00:00')) / 1000), h = harness(data);
   const first = now - 30_000;
   h.insert(first, []);
   h.projection.fold(first, () => true);
@@ -537,7 +538,7 @@ it('drops all predictions to fit a page while keeping its new GPS evidence and l
 });
 
 it('omits an oversized GPS page atomically, retains prior evidence, then continues replay after restart', () => {
-  const { data, trips, fixes } = longRuns(180);
+  const { data, trips, fixes } = longRuns(180, 3400, 7 * 3600 + 180);
   const h = harness(data);
   h.insert(at('07:03'), [sample(0, '07:03')]);
   h.projection.fold(now, () => true);
@@ -616,7 +617,7 @@ it('uses the 3 a.m. Eastern clock hour on both clock-change days (CodeRabbit #42
 
 it.each(['trips', 'bytes'] as const)('prunes restored trips at advanced Eastern through after repeated %s overflows', limit => {
   const midnight = Date.parse('2026-11-05T00:00:00-05:00'), before = midnight - 30_000;
-  const oversized = limit === 'bytes' ? longRuns(180) : undefined;
+  const oversized = limit === 'bytes' ? longRuns(180, 3400, 300) : undefined;
   const data = oversized?.data ?? structuredClone(ds), trip = data.trips.find(t => t.id === 'T1')!;
   if (limit === 'trips') data.trips.push(...Array.from({ length: EARLIER_MAX_TRIPS + 1 }, (_, i) => ({ ...trip, id: `OVERFLOW${i}` })));
   const h = harness(data);
@@ -677,6 +678,19 @@ it('lists a bus from GPS positions alone, with an estimated Port Authority time,
   expect(d.answer(state, query, now).items[0]!.portAuthority!.evidence).toMatchObject({ kind: 'gps', at: at('07:43') });
 });
 
+it('does not list a bus parked at the last stop under a trip that has not started (Dec 26, 2026)', () => {
+  const d = createEarlierDomain(ds), state = fresh(), end = ds.stops.find(s => s.id === '3')!, middle = ds.stops.find(s => s.id === '2')!;
+  const fix = (clock: string, p: { lat?: number; lon?: number }) => ({ observation: { tripInstanceId: 'T1@20261104', vehicleId: 'synthetic', lat: p.lat, lon: p.lon, observedAt: at(clock) } });
+  // NJ Transit's 7:00 trip, reported from 4:30 on by the bus still waiting where the trip will end.
+  d.fold(state, { records: ['04:30', '05:30', '06:30', '06:58', '07:04'].map(clock => fix(clock, end)) }, now);
+  expect(d.answer(state, query, now).items).toEqual([]);
+  // It saves nothing, so parked buses never take the places other trips need.
+  expect(state.trips).toEqual({});
+  // The run itself still counts, at its own time.
+  d.fold(state, { records: [fix('07:21', middle), fix('07:43', end)] }, now);
+  expect(d.answer(state, query, now).items).toMatchObject([{ portAuthority: { evidence: { kind: 'gps-estimate', at: at('07:43'), minutesLate: 3 } } }]);
+});
+
 it('rejects an estimated time whose source time differs from it', () => {
   const d = createEarlierDomain(ds), state = fresh();
   d.fold(state, { records: [sample(0, '07:03'), sample(2, '07:43')] }, now);
@@ -685,6 +699,53 @@ it('rejects an estimated time whose source time differs from it', () => {
   expect(parseEarlierAnswer(bad, query)).toBeUndefined();
   const ok = structuredClone(answer); ok.items[0]!.stop.evidence = { ...ok.items[0]!.stop.evidence!, kind: 'gps-estimate' };
   expect(parseEarlierAnswer(ok, query)).toEqual(ok);
+});
+
+it('follows each bus on a trip by itself, across restarts, and keeps no bus number (Dec 26, 2026)', () => {
+  const h = harness(), tripInstanceId = 'T1@20261104';
+  const start = ds.stops.find(s => s.id === '1')!, middle = ds.stops.find(s => s.id === '2')!;
+  const place = (clock: string, vehicleId: string, share: number) => {
+    const lat = start.lat! + (middle.lat! - start.lat!) * share, lon = start.lon! + (middle.lon! - start.lon!) * share;
+    h.insert(at(clock), [{ observation: { tripInstanceId, vehicleId, observedAt: at(clock), lat, lon } }]);
+    new EarlierBuses(h.storage, ds, 'ctx').fold(at(clock), () => true);
+  };
+  // One bus still short of the stop, the other already past it: read as one bus, the stop would count in between.
+  place('07:17', 'PRIVATE-FIRST-BUS', 0.9); place('07:18', 'PRIVATE-OTHER-BUS', 0.2);
+  expect(h.saved().trips[tripInstanceId]?.est).toBeUndefined();
+  expect(Object.keys(h.saved().trips[tripInstanceId]!.fixes!)).toHaveLength(2);
+  place('07:19', 'PRIVATE-FIRST-BUS', 1);
+  expect(h.saved().trips[tripInstanceId]?.est).toEqual({ 1: at('07:19') });
+  place('07:20', 'PRIVATE-OTHER-BUS', 1);
+  expect(h.saved().trips[tripInstanceId]?.est).toEqual({ 1: at('07:19') });
+  expect(h.body()).not.toMatch(/PRIVATE/);
+  // A bus silent for over 30 minutes is forgotten.
+  place('07:51', 'PRIVATE-OTHER-BUS', 1);
+  expect(Object.keys(h.saved().trips[tripInstanceId]!.fixes!)).toHaveLength(1);
+});
+
+it('judges the age of a saved position by its own bus, not another on the same trip (CodeRabbit #611)', () => {
+  const d = createEarlierDomain(ds), state = fresh(), id = 'T1@20261104', stop = (n: number) => ds.stops.find(s => s.id === String(n))!;
+  const place = (clock: string, vehicleId: string, position: number) => {
+    const a = stop(Math.floor(position) + 1), b = stop(Math.floor(position) + 2), share = position % 1;
+    return { observation: { tripInstanceId: id, vehicleId, observedAt: at(clock), lat: a.lat! + (b.lat! - a.lat!) * share, lon: a.lon! + (b.lon! - a.lon!) * share } };
+  };
+  d.fold(state, { records: [place('07:18', 'one', 0.8)] }, now);
+  // The first bus passes stop 1 between its own two positions, while the other's report is half an hour newer.
+  d.fold(state, { records: [place('07:20', 'one', 1.1), place('07:49', 'two', 0.5)] }, now);
+  expect(state.trips[id]!.est?.[1]).toBeGreaterThan(at('07:18'));
+  expect(state.trips[id]!.est?.[1]).toBeLessThan(at('07:20'));
+  // Then the silent one ages out, and a rejected position alone never keeps it.
+  d.fold(state, { records: [place('07:51', 'two', 0.5)] }, now);
+  expect(Object.keys(state.trips[id]!.fixes!)).toHaveLength(1);
+});
+
+it('hands the one position kept before buses were told apart to the first bus seen', () => {
+  const d = createEarlierDomain(ds), state = fresh(), id = 'T1@20261104', middle = ds.stops.find(s => s.id === '2')!;
+  state.trips[id] = { gps: {}, predictions: {}, fix: [at('07:18'), 0.9, -1] };
+  d.fold(state, { records: [{ observation: { tripInstanceId: id, vehicleId: 'synthetic', observedAt: at('07:19'), lat: middle.lat!, lon: middle.lon! } }] }, now);
+  expect(state.trips[id]).toMatchObject({ est: { 1: at('07:19') } });
+  expect(state.trips[id]).not.toHaveProperty('fix');
+  expect(Object.values(state.trips[id]!.fixes!)).toEqual([[at('07:19'), expect.any(Number), 1]]);
 });
 
 it('brackets a stop between fixes that arrive in different batches', () => {
