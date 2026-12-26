@@ -162,12 +162,13 @@ it('scores a later bus on a route with no accepted delay-history pass', async ()
   expect(report.njtEstimates.atStop.byRoute['165T']?.[5]).toMatchObject({ scored: 1, medianSeconds: 0 });
 });
 
-async function twoRuns(secondStops: number, ofTrips = 1) {
+async function twoRuns(secondStops: number, ofTrips = 1, called = false) {
   const archive = fakeArchive(), context = archive.schedule('synthetic-longer', undefined, ds => extendLine(ds, 7));
   const at = midnight - 300_000;
   archive.batch(at, context, Array.from({ length: ofTrips - 1 }, (_, i) => record(at, 0, undefined, `synthetic-count-${i}`)), undefined, {
     tripChanges: [liveChange(at, { predictionRows: Array.from({ length: 6 }, (_, i) => [i + 1, 300, 0]) })],
   });
+  if (called) archive.batch(midnight - 60_000, context, [record(midnight - 60_000, 0, stopCall, tripId, serviceDate, '')]);
   for (let index = 1; index <= 6; index++) {
     const winnerAt = midnight + (index - 1) * 120_000, otherAt = winnerAt + 10_000, lon = 23.1234 + index * 0.01;
     archive.batch(winnerAt, context, [record(winnerAt, lon)]);
@@ -184,6 +185,18 @@ it.each([[4, 6, 0], [5, 0, 1]])('uses distinct at-stop passes to apply the exclu
   expect(report.njtEstimates.multiVehicleTripsExcluded).toBe(excluded);
   expect(report.njtEstimates.all.allRoutes[5]!.scored).toBe(scored);
   expect(JSON.stringify(report)).not.toContain('synthetic-other-run');
+});
+
+it('counts the stops each bus passed even where a stop call decides the arrival (CodeRabbit, #618)', async () => {
+  const { report: two } = await twoRuns(5, 1, true);
+  expect(two.eventsCounted).toBe(6);
+  expect(two.njtEstimates.multiVehicleTripsExcluded).toBe(1);
+  expect(two.njtEstimates.all.allRoutes[5]!.scored).toBe(0);
+  // With one bus the stop call still decides that stop, and the stop is scored once.
+  const { report: one } = await twoRuns(0, 1, true);
+  expect(one.njtEstimates.multiVehicleTripsExcluded).toBe(0);
+  expect(one.njtEstimates.stopCall.allRoutes[5]!.scored).toBe(1);
+  expect(one.njtEstimates.all.allRoutes[5]!.scored).toBe(6);
 });
 
 it('reports pre-coverage exclusions in the overall share and reports each scored day separately', async () => {

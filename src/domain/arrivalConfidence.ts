@@ -237,8 +237,7 @@ export function deriveArrivals(ds: Dataset, samples: readonly VehicleObservation
   const called = new Set(all.map((a) => `${a.tripInstanceId}\u0000${a.stopIndex}`));
   const allPasses = observePass && new Map<ObservedArrival, string>();
   const fromGps = gpsArrivals(ds, samples, gps, allPasses);
-  const withoutStopCall = (a: ObservedArrival) => !called.has(`${a.tripInstanceId}\u0000${a.stopIndex}`);
-  arrivals.push(...fromGps.arrivals.filter(withoutStopCall));
+  arrivals.push(...fromGps.arrivals.filter((a) => !called.has(`${a.tripInstanceId}\u0000${a.stopIndex}`)));
   const next: Continuity = { ...continuity };
   let newest = 0;
   for (const s of samples) {
@@ -250,9 +249,10 @@ export function deriveArrivals(ds: Dataset, samples: readonly VehicleObservation
     observePass(event, a, scheduledAt, allPasses?.get(a) ?? '');
   } : observe);
   if (observePass && allPasses) {
-    // The estimate replay also needs the GPS passes that lost the history's first-at-this-stop rule.
-    const first = new Set(fromGps.arrivals);
-    const later = [...allPasses.keys()].filter(a => !first.has(a) && withoutStopCall(a));
+    // The estimate replay also needs the GPS passes the history leaves out: a later bus at the stop, or a stop that
+    // has its own stop call. They show how many stops each bus passed, which decides whether a trip has two real runs.
+    const kept = new Set(arrivals);
+    const later = [...allPasses.keys()].filter(a => !kept.has(a));
     if (later.length) arrivalEvents(ds, later, (event, a, scheduledAt) => observePass(event, a, scheduledAt, allPasses.get(a)!));
   }
   return { ...history, continuity: bounded(next, newest), gps: bounded(fromGps.gps, newest) };
