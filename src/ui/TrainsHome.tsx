@@ -4,7 +4,7 @@ import { liveNow } from '../data/appClock';
 import type { LiveTrainsSnapshot } from '../data/liveTrains';
 import { loadWalks } from '../data/rescueSchedule';
 import { loadRailSchedule, roadDrives } from '../data/trainsHome';
-import { liveTrainTimes, trainDelay, type LiveTrainTimes } from '../domain/liveTrainTimes';
+import { liveTrainTimes, trainDelay, trainsShown, type LiveTrainTimes } from '../domain/liveTrainTimes';
 import { railLineByCode, inkOn } from '../domain/railLines';
 import type { RailSchedule, RailTrip } from '../domain/railSchedule';
 import type { Drive, RoadPoint } from '../domain/roads';
@@ -75,7 +75,7 @@ export function useTrainsToNy(origin: RoadPoint | undefined, window: NyNowWindow
   const trains = useTrainReadings(schedule, foundTrains, visible, Math.floor(now / 60_000))
     .filter(({ train, times }) => window && train.leaveBy - times.earlyMs >= window.start);
   return {
-    trains: mode === 'arrive' ? trains.slice(-TRAINS_SHOWN) : trains.slice(0, TRAINS_SHOWN),
+    trains: trainsShown(trains, TRAINS_SHOWN, mode === 'arrive' ? window?.end : undefined),
     mapDate: found?.mapDate,
     outside: result?.state === 'outside-timetable',
     noDrive: drives !== undefined && !drives.some(Boolean),

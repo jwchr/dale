@@ -480,6 +480,25 @@ test('Arrive by moves a train to the end as soon as it gets in too late, never f
   await expect(train.locator('.ny-fastest')).toHaveCount(0);
 });
 
+test('Arrive by keeps a train that is in time when three later ones run too late', async ({ page }) => {
+  const rail = railFixture(nearStation, eastOf(NY_ORIGIN, 60_000), NY_DATE, [
+    { number: '91', calls: [[NEAR, 435], [PENN, 455]] }, { number: '92', calls: [[NEAR, 445], [PENN, 465]] },
+    { number: '93', calls: [[NEAR, 450], [PENN, 470]] }, { number: '94', calls: [[NEAR, 455], [PENN, 475]] },
+  ]);
+  await setup(page, 'en', { rail, roads: street });
+  await page.clock.setFixedTime(NY_NOW);
+  await page.route(NY_API + '/v1/trains', route => route.fulfill({ headers: cors, json: { v: 1, source: LIVE_TRAINS_SOURCE, receivedAt: NY_NOW, feedAt: NY_NOW, state: 'live',
+    trains: [445, 450, 455].map((at, i) => ({ n: String(92 + i), d: NY_DATE, s: [['near', (at + 40) * 60 - 7 * 3_600, 2_400]] })) } satisfies LiveTrainReading }));
+  await page.goto(appRoute);
+  await page.getByRole('button', { name: words.en.entry, exact: true }).click();
+  await page.getByRole('button', { name: words.en.arrive, exact: true }).click();
+  const all = page.locator('.ny-card'), train = all.filter({ has: page.locator('.train-line') });
+  await expect(train).toHaveCount(3);
+  await expect(train.filter({ hasText: '40 min late' })).toHaveCount(2);
+  await expect(train.first()).toContainText('7:35 am');
+  await expect(all.last()).toContainText('40 min late');
+});
+
 test('Get me to New York lists the next train when the first three run early and are gone', async ({ page }) => {
   const rail = railFixture(nearStation, eastOf(NY_ORIGIN, 60_000), NY_DATE, [
     { number: '91', calls: [[NEAR, 429], [PENN, 440]] }, { number: '92', calls: [[NEAR, 430], [PENN, 441]] },
