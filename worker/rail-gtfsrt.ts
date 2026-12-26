@@ -1,5 +1,5 @@
 import { njtRequest, NjtError, RAW_RESPONSE_MAX_BYTES, safeNjtFailure, type Credentials } from './njt-client';
-import { HISTORY_INTERVAL_MS } from './history-journal';
+import { nextPollAt } from './history-journal';
 import { reserveRequests, type RequestBudget } from './request-budget';
 import { ARCHIVE_CONNECTIONS, ARCHIVE_START_MS, ARCHIVE_TURN_MS, inPool } from './pool';
 import type { RawResponse, RawFeed } from './raw-archive';
@@ -23,7 +23,7 @@ export class RailGtfsrt {
 
   prepare(now: number): RailPlan | undefined {
     const s = this.state;
-    if (now < (s.pausedUntil ?? 0) || (s.pollAt !== undefined && now - s.pollAt < HISTORY_INTERVAL_MS)) return;
+    if (now < (s.pausedUntil ?? 0) || (s.pollAt !== undefined && now < nextPollAt(s.pollAt))) return;
     if (!this.env.NJT_API_USERNAME?.trim() || !this.env.NJT_API_PASSWORD?.trim()) { s.reason = 'configuration-missing'; return; }
     const token = s.token && now >= s.token.at && now - s.token.at < 23 * HOUR ? s.token.value : undefined;
     s.mints = s.mints.filter(at => now - at < DAY);

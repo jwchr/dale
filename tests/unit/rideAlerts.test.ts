@@ -8,6 +8,7 @@ import {
 } from '../../worker/ride-alerts';
 import { HistoryArchive } from '../../worker/history-archive';
 import { HistoryJournal } from '../../worker/history-journal';
+import { RideAlerts } from '../../worker/ride-alerts';
 import { fromBase64Url, loadVapid, sendPush, toBase64Url, PUSH_TIMEOUT_MS, PUSH_TTL_SECONDS, VAPID_SUBJECT } from '../../worker/web-push';
 import { liveDataset, NOW, binaryFeed, descriptor } from '../helpers/liveBus';
 import { createBusSession, reduceBusSession, type BusSession } from '../../src/domain/busLock';
@@ -394,7 +395,8 @@ describe('ride checks', () => {
     for (let i = 0; i < 6; i++) { h.advance(10_000); if (h.alarmAt()! <= h.now()) await h.alarm(); }
     const polls = h.calls.filter((c) => c.endpoint === 'getVehiclePositions').map((c) => c.at);
     expect(polls.length).toBeGreaterThan(1);
-    for (let i = 1; i < polls.length; i++) expect(polls[i]! - polls[i - 1]!).toBeGreaterThanOrEqual(30_000);
+    // One poll in each half minute of the clock, however late the last one started.
+    expect(new Set(polls.map((at) => Math.floor(at / 30_000))).size).toBe(polls.length);
     // A demand read in between shares the same pace.
     await h.api('/v1/live?trip=T1&date=20261104');
     expect(h.calls.filter((c) => c.endpoint === 'getVehiclePositions').length).toBe(polls.length);
@@ -852,6 +854,73 @@ describe('history collection with rides', () => {
       expect(gated.attempts).toEqual(plain.attempts);
       if (full) { expect(plain.flushes.length).toBe(3); expect(gated.alarms).toBeGreaterThan(100); }
     });
+
+  it('never lets a late ride check take the turn of a history run that is due off the half minute (Neon on #591)', async () => {
+    const h = await harness({ collection: true });
+    const hour = Math.ceil(NOW / 3600_000) * 3600_000;
+    h.feed.stop = 0.5;
+    h.clock(hour + 55_000);
+    await h.api('/v1/collection'); h.setFull(true); await h.start(); await h.alarm();
+    const due = hour + 3600_000 + 56_000, polls = () => h.calls.filter((c) => c.endpoint === 'getVehiclePositions').map((c) => c.at);
+    while (h.alarmAt()! < due - 60_000) { h.clock(h.alarmAt()!); await h.alarm(); }
+    // The next ride check wakes 21 seconds late: 35 seconds before the history run, but its poll would block until 4 after.
+    h.setFull(false); h.clock(due - 35_000); await h.alarm();
+    expect(polls().at(-1)).toBeLessThan(due - 35_000);
+    expect(h.alarmAt()).toBe(due);
+    h.clock(due); await h.alarm();
+    expect(polls().at(-1)).toBe(due);
+  });
+
+  it('keeps the journal and the pace on one half minute when the clock moves while an attempt starts (Neon on #591)', async () => {
+    const h = await harness({ collection: true });
+    const minute = Math.ceil(NOW / 60_000) * 60_000, begin = HistoryJournal.prototype.beginAttempt;
+    vi.spyOn(HistoryJournal.prototype, 'beginAttempt').mockImplementation(function (this: HistoryJournal, now: number) {
+      const attempt = begin.call(this, now); h.advance(1); return attempt;
+    });
+    try {
+      // At 20.000 seconds the next poll is due at 30; one millisecond later it would be due at 60.
+      h.clock(minute + 20_000); await h.api('/v1/collection'); await h.alarm();
+      expect(h.alarmAt()).toBe(minute + 30_000);
+      h.clock(minute + 30_000); await h.alarm();
+      expect(h.calls.filter((c) => c.endpoint === 'getVehiclePositions').map((c) => c.at)).toEqual([minute + 20_001, minute + 30_001]);
+      expect(h.alarmAt()).toBe(minute + 60_000);
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  /** A ride and a history run that is due at 56 seconds past the minute, as after an hour at the storage limit. */
+  async function offGridHistory() {
+    const h = await harness({ collection: true });
+    const hour = Math.ceil(NOW / 3600_000) * 3600_000, due = hour + 3600_000 + 56_000;
+    h.feed.stop = 0.5;
+    h.clock(hour + 55_000);
+    await h.api('/v1/collection'); h.setFull(true); await h.start(); await h.alarm();
+    while (h.alarmAt()! < due - 90_000) { h.clock(h.alarmAt()!); await h.alarm(); }
+    return { h, due };
+  }
+
+  it('a ride check that crosses the moment the history run is due leaves the poll to that run (Neon on #591)', async () => {
+    const { h, due } = await offGridHistory(), attempts: number[] = [];
+    const begin = HistoryJournal.prototype.beginAttempt, purge = RideAlerts.prototype.purge;
+    vi.spyOn(HistoryJournal.prototype, 'beginAttempt').mockImplementation(function (this: HistoryJournal, now: number) {
+      const attempt = begin.call(this, now); if (attempt !== undefined) attempts.push(attempt); return attempt;
+    });
+    vi.spyOn(RideAlerts.prototype, 'purge').mockImplementationOnce(function (this: RideAlerts, now: number) { h.advance(1); return purge.call(this, now); });
+    try {
+      h.setFull(false); h.clock(due - 1); await h.alarm();
+      expect(h.now()).toBe(due);
+      h.clock(h.alarmAt()!); await h.alarm();
+      expect(attempts).toEqual([due + 1000]);
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('does not wake for a ride check that the history run would hold back by the time it wakes (Neon on #591)', async () => {
+    const { h, due } = await offGridHistory();
+    // A slow push ends 19.5 seconds past the minute, so the overdue ride check could wake at 20.5 at the earliest.
+    h.feed.stop = 2; h.setPush(503); h.setPushDelay(49_500);
+    h.clock(due - 86_000); await h.alarm();
+    expect(h.now()).toBe(due - 36_500);
+    expect(h.alarmAt()).toBe(due);
+  });
 
   it('with collection off and gates on, health reports no history alarm and the gate alarm apart (CodeRabbit #296)', async () => {
     const h = await harness({ collection: false, gates: true });
