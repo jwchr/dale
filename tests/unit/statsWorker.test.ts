@@ -1127,14 +1127,14 @@ it('rejects PATH queries and wrong methods and shares the public rate limit', as
   expect(h.upstream).toEqual([]);
 });
 
-it('serves past PATH rows while the packet is fresh and makes a stale PATH packet unavailable', async () => {
+it('serves past PATH rows for five minutes after the newest one, however recently PATH repeated them', async () => {
   const h = harness(STATS_NOW, false, true);
   await h.alarm();
-  h.time(STATS_NOW + 300_000);
+  h.time(PATH_AT + 300_000);
   expect(await (await h.request(LIVE_PATH)).json()).toMatchObject({
     receivedAt: STATS_NOW, state: 'live', trains: [{ expectedAt: PATH_AT / 1000 + 123 }, { expectedAt: PATH_AT / 1000 + 10 }],
   });
-  h.time(STATS_NOW + 300_001);
+  h.time(PATH_AT + 300_001);
   h.restart();
   const stale = await h.request(LIVE_PATH);
   expect(stale.headers.get('cache-control')).toBe('no-store');

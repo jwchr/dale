@@ -1,6 +1,6 @@
 import { liveApiUrl } from '../domain/liveBus';
 import {
-  currentPathRow, freshPathReading, LIVE_PATH, LIVE_PATH_MAX_AGE_MS, LIVE_PATH_MAX_BYTES, parseLivePath, unavailablePath,
+  currentPathRow, freshPathReading, LIVE_PATH, LIVE_PATH_MAX_BYTES, livePathUntil, parseLivePath, unavailablePath,
   type LivePathPacket, type PathArrival,
 } from '../domain/livePath';
 import { createLiveRailLoader, type LiveRailPage } from './liveRailLoader';
@@ -27,7 +27,7 @@ export function createLivePathLoader(api: string | undefined, page?: LiveRailPag
   return createLiveRailLoader<LivePathPacket, LivePathSnapshot>({
     path: LIVE_PATH, maxBytes: LIVE_PATH_MAX_BYTES, parse: parseLivePath, snapshot,
     freshUntil: (packet, now) => packet.state === 'live' && freshPathReading(packet, now)
-      ? packet.receivedAt + LIVE_PATH_MAX_AGE_MS : undefined,
+      ? livePathUntil(packet) : undefined,
     madeAt: packet => packet.receivedAt,
     unavailable: packet => unavailablePath(packet.state === 'live' ? packet : undefined),
   }, api, page, request);

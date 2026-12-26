@@ -27,8 +27,11 @@ export type LivePathPacket = LivePathReading | {
 export const isPathStation = (value: unknown): value is Station => stations.some(station => station === value);
 export const validPathReceipt = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && value <= 8.64e15;
-export const freshPathReading = ({ receivedAt }: LivePathReading, now: number) =>
-  now - receivedAt <= LIVE_PATH_MAX_AGE_MS && receivedAt - now <= FUTURE_MS;
+/** PATH can keep sending the same board, so a reading is as old as its newest row, or its receipt when it has none. */
+export const livePathUntil = ({ receivedAt, trains }: LivePathReading) =>
+  (trains.length ? Math.min(receivedAt, Math.max(...trains.map(train => train.at)) * 1000) : receivedAt) + LIVE_PATH_MAX_AGE_MS;
+export const freshPathReading = (reading: LivePathReading, now: number) =>
+  now <= livePathUntil(reading) && reading.receivedAt - now <= FUTURE_MS;
 
 /** PATH dates each row itself, and a row can already be minutes old when Dale reads it. */
 export const currentPathRow = ({ expectedAt, at }: PathArrival, now: number) =>

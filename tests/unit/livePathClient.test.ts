@@ -70,6 +70,17 @@ it('drops one PATH row at its own five minutes while the rest of the answer stay
   stop();
 });
 
+it('stops calling a board live five minutes after its newest row, however recently PATH repeated it', async () => {
+  const frozen = { ...packet, trains: [{ ...packet.trains[1]!, expectedAt: NOW / 1000 + 600, at: NOW / 1000 - 299 }] };
+  const listen = vi.fn<(snapshot: LivePathSnapshot) => void>();
+  const stop = createLivePathLoader(API, undefined, vi.fn(async () => Response.json(frozen)))(listen);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(listen.mock.lastCall![0].state).toBe('live');
+  await vi.advanceTimersByTimeAsync(1001);
+  expect(listen.mock.lastCall![0]).toMatchObject({ state: 'unavailable', receivedAt: NOW, trains: [] });
+  stop();
+});
+
 it('asks past the browser cache and never steps back to an older answer', async () => {
   const older = { ...packet, receivedAt: NOW - 60_000, trains: [] };
   const asked: (string | undefined)[] = [];
