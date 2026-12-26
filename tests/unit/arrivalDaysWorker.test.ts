@@ -252,6 +252,22 @@ describe('arrival history by day in the Worker: scheduled stop times', () => {
     expect(dates(h.db)['20261104']).toMatchObject({ done: 2, gaps: 1, context: 'new' });
   });
 
+  it('a date marked complete turns incomplete when a replay cannot read another of its schedules', () => {
+    const h = harness();
+    expect(noteAll(h.confidence, '20261104')).toBe('saved');
+    expect(dates(h.db)['20261104']).toMatchObject({ done: 1, context: 'ctx' });
+    const before = dates(h.db)['20261104'], rows = h.db.prepare('SELECT * FROM dale_arrival_days').all();
+    const replay = () => h.confidence.noteDate(ds, 'ctx', '20261104', NOW, yes, { recheck: true, incomplete: true });
+    expect(replay()).toBe('saved');
+    expect(dates(h.db)['20261104']).toEqual({ ...before, done: 2, gaps: 1 });
+    expect(h.db.prepare('SELECT * FROM dale_arrival_days').all()).toEqual(rows);
+    expect(h.confidence.status()).toMatchObject({ days: { scheduledDates: 0, incompleteDates: 1 } });
+    // Once is enough, and a later note without the flag does not make it complete again.
+    const marked = dump(h.db);
+    expect([replay(), noteAll(h.confidence, '20261104')]).toEqual(['done', 'done']);
+    expect(dump(h.db)).toBe(marked);
+  });
+
   it('a date whose row is full or unreadable finishes as incomplete, never as a fully known schedule', () => {
     for (const body of [JSON.stringify({ v: 1, svc: ['WK'], slots: { ['x'.repeat(MAX_ROW_BYTES - 40)]: [''] } }), '{"v":1,"svc":']) {
       const h = harness(), id = daysRowId(key, '20261104');
