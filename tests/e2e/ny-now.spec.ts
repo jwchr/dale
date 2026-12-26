@@ -361,6 +361,21 @@ const trainWords = {
   es: { boards: 'El tren sale de la estación de Near', tight: 'Poco tiempo: 3 min para cambiar de tren en Secaucus', onward: 'Northeast Corridor sale a las 7:38 am', penn: 'Llega a New York Penn Station', total: 'Tiempo total: 12 min / 8 min en tren',
     outside: 'No se muestran trenes: el itinerario de trenes de Dale no cubre este día.', noDrive: 'No se muestran trenes: no hay tiempo de manejo a una estación desde aquí.' },
 };
+test('a train leaves the list the moment its leave-by time passes, like a bus', async ({ page }) => {
+  await page.clock.install({ time: nyAt(16.5) });
+  await setup(page, 'en', { rail: trains, roads: street });
+  // No pinned ?now=, so Dale's clock follows the page clock.
+  await page.goto('/ny-now-test/?live=1');
+  await page.getByRole('button', { name: words.en.entry, exact: true }).click();
+  const train = page.locator('.ny-card').filter({ has: page.locator('.train-line') });
+  await expect(train).toHaveCount(2);
+  await expect(train.first()).toContainText(trainWords.en.boards);
+  // The first train needs the rider to leave at 7:17:00; at 7:17:4x it is gone, with the minute still 7:17.
+  await page.clock.fastForward(60_000);
+  await expect(train).toHaveCount(1);
+  await expect(train).toContainText(trainWords.en.onward);
+});
+
 for (const lang of ['en', 'es'] as const) {
   const s = words[lang], r = trainWords[lang];
   test(`${lang} puts trains among the buses by arrival, with the drive worked out on the phone`, async ({ page }) => {

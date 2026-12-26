@@ -248,8 +248,7 @@ export function NyNow(props: Props) {
 
   const live = liveResult?.search === liveSearch ? liveResult.live : undefined;
   const options = road && window ? nyNowOptions(candidates, window, roads, c => nyLiveEvidence(live, c, now), live?.failedTrips) : [];
-  const railWindow = passed ? undefined : nyNowWindow(mode, minute, at);
-  const rail = useTrainsToNy(ds.meta.demo ? undefined : origin, railWindow);
+  const rail = useTrainsToNy(ds.meta.demo ? undefined : origin, window);
   const fastestBus = fastestNyNow(options);
   const busTotal = options.find(option => option.dep.tripInstanceId === fastestBus)?.total ?? Infinity;
   const quickest = rail.trains.reduce<TrainToNy | undefined>((best, train) =>

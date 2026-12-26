@@ -41,7 +41,8 @@ export function useTrainsToNy(origin: RoadPoint | undefined, window: NyNowWindow
   const result = useMemo(() => schedule && drives && mode && start !== undefined && end !== undefined
     ? trainsToNy(schedule, stations, drives, { mode, start, end }) : undefined, [schedule, stations, drives, mode, start, end]);
   return {
-    trains: result?.state === 'ok' ? result.trains : [],
+    // The search runs once a minute; a train whose leave-by time has passed since then is dropped at once, as buses are.
+    trains: result?.state === 'ok' && window ? result.trains.filter(train => train.leaveBy >= window.start) : [],
     mapDate: found?.mapDate,
     outside: result?.state === 'outside-timetable',
     noDrive: drives !== undefined && !drives.some(Boolean),
