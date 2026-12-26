@@ -8,34 +8,54 @@ Jeff asked for train lateness on Stats like the buses have. This plan says what 
 - A finished train stays in the feed for a short while with its real times. In one hour read at full detail, all 42 trains that left the feed had a last-stop time that had already passed. Reading only one answer every 5 minutes missed 3 of those 42 and was off by up to 325 seconds, so sampling is not good enough: every saved answer is read.
 - The Princeton Shuttle reports a delay of exactly 0 at every stop of all 89 trains. That is "not measured", not "on time". No other line does this.
 - One train had no line. It is counted as "line unknown" and never guessed.
+- In 383 answers across that service day the feed's own clock (`header.timestamp`) always moved forward and was at most 20 seconds behind the save. The last train arrived at 1:26 AM.
+- The train number (the entity's `id`, the same as the vehicle label) was there for all 798 trains and never appeared twice in one answer. The `trip_id` was empty for 3 trains, and 2 of those were in the same answers, so `trip_id` cannot tell trains apart.
+- Just after midnight, 6 of the next morning's trains were listed with their stops in the wrong order for about 5 minutes, then corrected. So the last stop is the one with the latest scheduled time, not the last one in the list.
+- No train's list got shorter during its run.
 
 ## What riders get
-On Stats, a **Trains** part under the bus numbers, one row per line: trains measured, on time, median minutes late, "9 in 10 within N min", and canceled, for the same day choices the bus numbers use. The line's own color, as on the live map. Lines without real delay reports say "NJ Transit doesn't report delays for this line". The layout is checked in the real app with real numbers, and Jeff sees that picture.
+On Stats, a **Trains** part under the bus numbers, one row per line, for the same day choices the bus numbers use:
+- on time, median minutes late, and "9 in 10 within N min", out of the trains measured
+- counts for trains measured, not measured, cut short and canceled, and "line unknown" when it is not zero, so the counts add up to the trains NJ Transit reported
+
+The line's own color, as on the live map. Lines without real delay reports say "NJ Transit doesn't report delays for this line". Every string in English and Spanish. The layout is checked in the real app with real numbers, and Jeff sees that picture.
 
 ## Counting rules
-1. A train is one `trip_id` on one `start_date`. Its day is that service date, so a 12:40 AM train belongs to the evening before.
-2. Lateness is the delay at the last stop the train served, from the newest answer in which that stop's time had passed (`arrival.time <= header timestamp`). An estimate for a stop still ahead is never counted as a result.
+"Newest" always means the largest feed `header.timestamp`, never the save time. An answer older than one already used for a train changes nothing for it; with equal times, the first one saved wins.
+
+1. A train is one train number (the entity's `id`) on one `start_date`, never the `trip_id`. Its last stop is the listed stop with the latest scheduled time. Its day D is that service date, so a 12:40 AM train belongs to the evening before. Day D is read from 4:00 AM Eastern on D to 4:00 AM Eastern on D+1, keeping only trains whose `start_date` is D. Both ends exist once on clock-change days, when the window is 23 or 25 hours.
+2. Lateness is the delay at the last stop the train served, from the newest answer that lists that stop, and only if that stop's time had passed in it (`arrival.time <= header.timestamp`). If a newer answer moves the stop back into the future, the earlier "arrived" reading is dropped. An estimate for a stop still ahead is never counted as a result.
 3. "On time" means no more than 5 minutes 59 seconds late at the last stop. That is NJ Transit's own rule: "A train is reported late if it arrives at its final station stop more than 5:59 minutes later" ([its April 2026 board report](https://content.njtransit.com/sites/default/files/board/edreport/edreport-April-2026.pdf)). The delay is in whole seconds, so 359 is on time and 360 is late.
 4. Trains whose last stop was never seen reached count as "not measured", with the number shown. They are never on time and never dropped silently.
-5. Canceled means NJ Transit marked the train canceled in the newest answer that lists it. It counts in "canceled" only, not in the lateness numbers. A canceled train that comes back is a normal train.
-6. A train whose last stop was skipped is measured at the last stop it did serve and counted as "cut short", separate from on time.
-7. A line where every train of the day reports exactly 0 at every stop is "not measured" for that day. The rule looks at the data, not at a list of names, so it ends by itself if NJ Transit starts reporting.
+5. Canceled means the newest answer that lists the train marks it canceled. It counts in "canceled" only, not in the lateness numbers. A canceled train that comes back is a normal train.
+6. "Cut short" means the train's last planned stop is marked skipped in the newest answer, or was listed earlier and is gone while the train went on being reported. Passed stops stay in the list, so a missing one means a change. If a stop with the same or a later scheduled time takes its place, the list was corrected and the train is not cut short. A cut-short train has its own count and is in neither the on-time share nor the median and "9 in 10". If the stop comes back, the train is normal again. Step 1 checks every such train of three saved days by hand.
+7. A line is "not measured" for a day when it has at least one train with a delay value and every delay value of its trains that ran is exactly 0. Canceled trains and stops without a delay value are left out of that test. The rule looks at the data, not at a list of names, so it ends by itself if NJ Transit starts reporting. Over several days, only the measured days count, and the row says how many ("measured 5 of 7 days").
 8. Early is early: a negative delay at the last stop is kept as it is and counts as on time.
-9. A day counts only when its saved answers have no gap over 10 minutes between 4:00 AM and 2:00 AM Eastern the next day. Otherwise the day shows as partial with its real hours.
+9. A day counts as complete only when the feed's own times have no gap over 10 minutes inside the 4:00 AM to 4:00 AM window, both ends included. Using the feed's times also catches a feed that keeps answering with an old, frozen copy. Otherwise the day shows as partial with its real hours.
 10. Scheduled trains that never appear in the feed are not called canceled. Counting them needs the timetable of that date and is left out here; the screen says "trains NJ Transit reported".
+11. The median and "9 in 10" of several days come from added-up counts, never from the days' own medians. Each line and day keeps the number of trains per whole minute of lateness (early, 0, 1, ... 120, over 120), plus the exact on-time count, because 5:59 falls inside a minute.
 
 ## How it is built
-1. **Counting rules (pure TypeScript in `src/domain/`).** A small fold over decoded answers, tests first, one per rule, plus a repeated answer, answers out of order, and both clock-change days. Then a run over three saved days on this Mac, checked by hand for ten trains against the raw answers. Once a full month is counted, Dale's on-time share is set beside NJ Transit's published share for the same month as an outside check; a gap over 3 points is explained before the numbers go on screen.
-2. **Nightly job in the Worker.** Reads the finished day's saved originals with the reader the ghost-bus count already uses (single files and packs, hash checked), a bounded number per step, with the place saved between steps. The result is one small table row per line and day in the Stats store, plus one compact result file in the private archive with its method version. The numbers come out again the same if a day is run twice.
-   - It has its own daily allowance, measured in step 1 and set to about twice the need. About 2,800 file reads a day now, about 100 once saves are packed. It never takes from the bus counts' allowance, and running out is reported on `/v1/collection`.
-   - Memory: one decoded answer (72 KB) and one small record per open train.
-   - Older days back to the first saved train updates are then counted a few a night, newest first.
-3. **Stats screen.** The Trains part above, from the public Stats answer, by line only. Train numbers are not published there.
+1. **Counting rules (pure TypeScript in `src/domain/`).** A small fold over decoded answers, tests first, one per rule, plus a repeated answer, answers out of order, a frozen feed, a time that moves back into the future, two trains with an empty `trip_id`, stops in the wrong order, a stop after a restart, and both clock-change days. Then a run over three saved days on this Mac, checked by hand for ten trains against the raw answers. Once a full month is counted, Dale's on-time share is set beside NJ Transit's published share for the same month as an outside check; a gap over 3 points is explained before the numbers go on screen.
+2. **Nightly job in the Worker.** Reads the finished day's saved originals with the reader the ghost-bus count already uses (single files and packs, hash checked), a bounded number per step.
+   - After every step it saves everything needed to go on in one write: the place in the archive, the record of every train so far, and the gap state. A restart goes on from there and loses or repeats nothing.
+   - The Stats rows (one per line and day, with the counts of rule 11) are written once, together, after the last step, replacing any earlier rows of that day. Until then the day is not shown. A day run twice gives the same numbers.
+   - One compact result file goes to the private archive. Its name holds the date, the method version and the hash of its content, so an equal result is not written again and a different one never overwrites the first.
+   - It has its own daily allowance. A hash-checked single file costs two reads (the file and its receipt), so an unpacked day is about 5,600 reads and 90 list calls. Packed, it is about 200 reads. The allowance is one day's real need, measured in step 1, plus a quarter for retries. It never takes from the bus counts' allowance, the bus counts run first each night, and running out is reported on `/v1/collection`.
+   - Memory: one decoded answer (72 KB) and one small record per train of the day (about 750).
+   - Older days, back to the first saved train updates, wait until `rail-getTripUpdates` is saved in packs. Already saved single files stay as they are, so those days cost the full 5,600 reads each: one older day a night at most, inside the same allowance, newest first, and only after the newest day is done.
+3. **Stats screen.** The Trains part above in English and Spanish, from the public Stats answer, by line only. Train numbers are not published there.
 
 ## Risks
 - The job writes to the store the bus numbers use. It gets its own table; the bus tables are not touched. Two outside reviews, as for all history work.
 - NJ Transit may stop sending `delay`. Then `time` minus `scheduledTime` gives the same number; if neither is there the train is "not measured".
 - Stops in the feed carry the timetable of that day, so a weekly timetable switch needs no special handling.
+
+## Checked before building
+- [NJ Transit's board reports](https://content.njtransit.com/sites/default/files/board/edreport/edreport-April-2026.pdf): public, monthly PDFs, no daily numbers by line. Used as the outside check, not as the source.
+- [gtfs-realtime-bindings](https://github.com/MobilityData/gtfs-realtime-bindings) (Apache 2.0, kept up by MobilityData): already in Dale and reads these answers. No new dependency.
+- [TransitApp ETA-Accuracy-Benchmark](https://github.com/TransitApp/ETA-Accuracy-Benchmark) (no license listed): scores predictions, not finished arrivals, so it fits the estimate score (E1), not this.
+- Dale's own archive reader and step runner for the ghost-bus count: reused.
 
 ## Not in this plan
 - Lateness at each station, and "this train is usually N minutes late" on the train cards. Both can come from the same result files later.
