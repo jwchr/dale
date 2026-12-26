@@ -29,6 +29,13 @@ in the buses-that-left list: "I authorize those things"). Risky: history collect
    541 of the main buses' 5,358 passes on those trips and moved 141 by more than a minute; following
    each bus by itself and counting the first at each stop lost none. Letting the first bus own the
    trip lost 553, so that rule was tried and dropped.
+   Also changed Dec 26, 2026: a position counts only once the bus can be on that trip's run. NJ Transit
+   reports a bus under its next trip while it still waits at the last stop or finishes the run before,
+   so inbound buses "reached" Port Authority up to three hours early, and their real run was then
+   refused as already done. Now nothing counts from more than 3 minutes before the first scheduled
+   departure, nor at the last stop in the first half of the scheduled run. On the same 700 saves,
+   passes went from 41,571 to 50,125; those over 30 minutes early went from 553 to 0, and trips with
+   three or more passes near their time from 977 to 1,265 of 1,428.
 3. **Backfill**: the archived history batches (since Nov 8) already keep lat/lon for Dale's routes.
    The existing `ARRIVAL_BACKFILL` replay runs the same derivation, dry-run first, then apply, inside
    its current read and write budgets. No raw-archive reads, no new storage, no new vendor.

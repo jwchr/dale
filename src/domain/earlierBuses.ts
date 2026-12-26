@@ -4,7 +4,7 @@ import { addDays, localHour, localYmd } from './time';
 import { validServiceDate, type LivePrediction } from './liveBus';
 import type { Dataset, Departure, Pattern, Trip } from './types';
 import { boardIndex, placeIndex, samePlace } from './place';
-import { GPS_CONTINUITY_MS, busTag, gpsPasses, validFix, type GpsCarry, type GpsFix } from './gpsArrivals';
+import { GPS_CONTINUITY_MS, busTag, gpsPasses, onTripRun, validFix, type GpsCarry, type GpsFix } from './gpsArrivals';
 
 export interface EarlierQuery { route: string; stop: string; direction: 0 | 1 }
 export interface EarlierTime {
@@ -140,11 +140,12 @@ export function createEarlierDomain(ds: Dataset) {
       const m = keep(id); if (!m) continue;
       const row = state.trips[id] ??= { gps: {}, predictions: {} };
       const line = m.pattern.stopIds.map(s => stopById.get(s));
+      const startsAt = tripTimeAt(ds, m.trip, m.date, 0), endsAt = tripTimeAt(ds, m.trip, m.date, line.length - 1);
       // By the reports' own time, not the clock: a replay reads batches that are hours old.
       const newest = Math.max(...[...buses.values()].flat().map(f => f.at));
       const saved: Record<string, GpsCarry> = Object.fromEntries(Object.entries(row.fixes ?? {}).filter(([, c]) => newest - c[0] <= GPS_CONTINUITY_MS));
       for (const [bus, list] of buses) {
-        const r = gpsPasses(line, list, saved[bus] ?? row.fix);
+        const r = gpsPasses(line, list.filter(f => onTripRun(f, startsAt, endsAt, line.at(-1))), saved[bus] ?? row.fix);
         delete row.fix;
         if (r.carry) saved[bus] = r.carry;
         for (const pass of r.passes) {

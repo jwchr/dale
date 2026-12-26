@@ -5,7 +5,7 @@ import { byId } from './datasetIndex.ts';
 // estimated from the bus's own GPS (`gpsPasses`, docs/plans/2026-12-03-gps-arrivals.md). Nothing here keeps or returns vehicle
 // IDs, coordinates, trip IDs or per-trip rows; a cell holds only counts, a service-date set and three records.
 import { MIN_HISTORY, observedArrivals, type ObservedArrival } from './etaBacktest';
-import { GPS_CONTINUITY_MS, MAX_GPS_CONTINUITY, gpsPasses, stopsKey, validFix, type GpsCarry, type GpsFix, type GpsPass } from './gpsArrivals';
+import { GPS_CONTINUITY_MS, MAX_GPS_CONTINUITY, gpsPasses, onTripRun, stopsKey, validFix, type GpsCarry, type GpsFix, type GpsPass } from './gpsArrivals';
 import { tripNamesWrong } from './holidayCorrections';
 import { isNjtHolidayItself } from './holidays';
 import type { VehicleObservation } from './lock';
@@ -193,13 +193,15 @@ function gpsArrivals(ds: Dataset, samples: readonly VehicleObservation[], gps: G
     // Outside the corridor or unknown: arrivalEvents would skip it anyway, so no projection work is spent on it.
     if (!pattern || !route || !onCorridorLine(route.shortName)) continue;
     const line = pattern.stopIds.map((id) => stops.get(id)), first = new Map<number, GpsPass>();
+    const date = tripInstanceId.slice(tripInstanceId.lastIndexOf('@') + 1);
+    const startsAt = tripTimeAt(ds, trip!, date, 0), endsAt = tripTimeAt(ds, trip!, date, pattern.stopIds.length - 1);
     const trail = `${tripInstanceId}\u0000${stopsKey(pattern.stopIds)}`;
     for (const [bus, fixes] of buses) {
       const key = bus ? `${trail}\u0000${bus}` : trail;
       // A position saved before buses were told apart (Dec 2026) goes to the first bus seen, once.
       const before = next[key] ?? next[trail];
       delete next[trail];
-      const r = gpsPasses(line, fixes, before);
+      const r = gpsPasses(line, fixes.filter((f) => onTripRun(f, startsAt, endsAt, line.at(-1))), before);
       if (r.carry) next[key] = r.carry;
       for (const p of r.passes) if (p.at < (first.get(p.stopIndex)?.at ?? Infinity)) first.set(p.stopIndex, p);
     }

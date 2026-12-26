@@ -160,6 +160,16 @@ export function historyProblems(answers: readonly HistoryAnswer[], today: string
   });
 }
 
+/** More than this early at a stop, and the bus was not on that trip yet: it was parked, or on its run before. */
+const TOO_EARLY_MIN = 45;
+type SeenTime = { evidence: { kind: string; minutesLate: number | null } | null } | null;
+/** Buses "Earlier buses" shows as gone long before their trip could have got there (Dec 26, 2026: 150 to 170 min early). */
+export function tooEarlyProblems(answers: readonly { line: string; items: readonly { stop: SeenTime; portAuthority: SeenTime }[] }[]): string[] {
+  const lines = answers.filter((a) => a.items.some((bus) => [bus.stop, bus.portAuthority].some((t) =>
+    t?.evidence && t.evidence.kind !== 'prediction' && (t.evidence.minutesLate ?? 0) < -TOO_EARLY_MIN))).map((a) => a.line);
+  return lines.length ? [`Dale lists a bus as gone more than ${TOO_EARLY_MIN} minutes before its time on ${list([...new Set(lines)])}.`] : [];
+}
+
 /** Lines where NJ Transit's all-bus feed has buses on the road and Dale's trip screens show few of them. */
 export function hiddenBusProblems(fleetRoutes: readonly string[], shownRoutes: readonly string[]): string[] {
   const count = (routes: readonly string[]) => {

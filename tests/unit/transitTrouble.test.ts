@@ -431,6 +431,16 @@ describe('Transit Trouble GPS stop samples', () => {
     expect(run.result()).toMatchObject({ stopSamples: 1, measuredBuses: 1 });
   });
 
+  it('counts the run, not the wait at the last stop before it (Dec 26, 2026)', () => {
+    const ds = gpsFixture(), run = replay(ds), early = start - 60 * 60_000;
+    for (let i = 0; i < 4; i++) run.poll(gpsBatch(ds, early + i * interval, 4));
+    expect(run.work.stops).toEqual({});
+    expect(run.work.gps).toEqual({});
+    runPolls(ds, 360_000).forEach(run.poll);
+    expect(run.result()).toMatchObject({ measuredBuses: 1, late5: 1, late10: 0 });
+    expect(run.work.stops[stopKey(4)]?.at).toBeGreaterThan(start);
+  });
+
   it('counts a cold-start at-stop fix as a stop pass with no measured delay', () => {
     const ds = gpsFixture(), run = replay(ds);
     run.poll(batch(ds, start));
@@ -456,20 +466,20 @@ describe('Transit Trouble GPS stop samples', () => {
   });
 
   it('does not measure passes after a missing poll and a healthy poll without the bus', () => {
-    const ds = gpsFixture(7), run = replay(ds);
-    run.poll(gpsBatch(ds, start, 3));
-    run.miss(start + MAX_POLL_GAP);
-    run.poll(batch(ds, start + 2 * MAX_POLL_GAP));
-    run.poll(gpsBatch(ds, start + 3 * MAX_POLL_GAP, 6));
+    const ds = gpsFixture(7), run = replay(ds), from = start + 10 * 60_000;
+    run.poll(gpsBatch(ds, from, 3));
+    run.miss(from + MAX_POLL_GAP);
+    run.poll(batch(ds, from + 2 * MAX_POLL_GAP));
+    run.poll(gpsBatch(ds, from + 3 * MAX_POLL_GAP, 6));
     for (const index of [4, 5, 6]) expect(run.work.stops[stopKey(index)]).toMatchObject({ delay: null });
   });
 
   it('does not measure passes after the GPS time stalls for 2 minutes 50 seconds', () => {
-    const ds = gpsFixture(7), run = replay(ds);
-    run.poll(gpsBatch(ds, start, 3));
-    for (let t = start + interval; t < start + 170_000; t += interval) run.poll(gpsBatch(ds, t, 3, start));
-    expect(Object.values(run.work.gps)[0]?.[0][0]).toBe(start);
-    run.poll(gpsBatch(ds, start + 170_000, 6));
+    const ds = gpsFixture(7), run = replay(ds), from = start + 10 * 60_000;
+    run.poll(gpsBatch(ds, from, 3));
+    for (let t = from + interval; t < from + 170_000; t += interval) run.poll(gpsBatch(ds, t, 3, from));
+    expect(Object.values(run.work.gps)[0]?.[0][0]).toBe(from);
+    run.poll(gpsBatch(ds, from + 170_000, 6));
     for (const index of [4, 5, 6]) expect(run.work.stops[stopKey(index)]).toMatchObject({ delay: null });
   });
 

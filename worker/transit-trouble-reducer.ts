@@ -1,10 +1,10 @@
 // Private per-day sets. Only finishDay's fixed aggregate fields can be published.
 import { dayTypeOf } from '../src/domain/arrivalConfidence';
-import { GPS_BRACKET_MS, GPS_CONTINUITY_MS, MAX_GPS_CONTINUITY, gpsPasses, stopsKey, validFix, type GpsCarry } from '../src/domain/gpsArrivals';
+import { GPS_BRACKET_MS, GPS_CONTINUITY_MS, MAX_GPS_CONTINUITY, gpsPasses, onTripRun, stopsKey, validFix, type GpsCarry } from '../src/domain/gpsArrivals';
 import { tripNamesWrong } from '../src/domain/holidayCorrections';
 import { isNjtHoliday } from '../src/domain/holidays';
 import { LIVE_MAX_AGE_MS, LIVE_SOURCE, validServiceDate, validVehicleId } from '../src/domain/liveBus';
-import { isServiceActive, tripArrivalAt } from '../src/domain/schedule';
+import { isServiceActive, tripArrivalAt, tripTimeAt } from '../src/domain/schedule';
 import { CLOCK_SKEW_MS } from './normalize';
 import { CENSUS_WITH_GHOST_OMISSION, HISTORY_BATCH_VERSION } from './history-journal';
 import { addDays, localHour, parseYmd, weekdayIndex, zonedWallTime } from '../src/domain/time';
@@ -439,13 +439,16 @@ export function foldPoll(work: TroubleWork, day: Window, attempt: number, batch?
       continue;
     }
     if (!validFix(observation)) continue;
+    const point = { at, lat: observation.lat, lon: observation.lon };
+    if (!onTripRun(point, tripTimeAt(context.ds, p.match.trip, p.serviceDate, 0),
+      tripTimeAt(context.ds, p.match.trip, p.serviceDate, p.match.stopIds.length - 1), p.match.line.stops.at(-1))) continue;
     const { line } = p.match, key = JSON.stringify([p.instance, p.bus, line.fingerprint]);
     const saved = work.gps[key], before = saved?.[0];
     if (before && at <= (before[3] ?? before[0])) continue;
     // A fix stamped ahead of our clock is first moved back to receipt time, then repeats at its own time.
     // The repeat is the same fix: it must not move the carry's clock and shrink the next bracket (Neon, #519).
     if (saved?.[2] !== undefined && sourceAt <= saved[2]) continue;
-    const { passes, carry } = gpsPasses(line.stops, [{ at, lat: observation.lat, lon: observation.lon }], before);
+    const { passes, carry } = gpsPasses(line.stops, [point], before);
     if (carry) {
       // A reset can advance the carry's clock without establishing a real arrival bound.
       const clean = carry[0] === at && carry[3] === undefined

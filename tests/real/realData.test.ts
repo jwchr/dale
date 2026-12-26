@@ -12,7 +12,7 @@ import { isNjtHoliday } from '../../src/domain/holidays';
 import { departuresOn } from '../../src/domain/schedule';
 import { addDays, localYmd, weekdayType } from '../../src/domain/time';
 import type { Dataset, Departure } from '../../src/domain/types';
-import { covers, dayTypeProblems, garageLeftBehind, hiddenBusProblems, historyProblems, holidayTableProblems, limitProblems, lostGateProblems, missingTables, stuckJobProblems, type HistoryAnswer, type JobHealth, type LimitHealth } from './audit';
+import { covers, dayTypeProblems, garageLeftBehind, hiddenBusProblems, historyProblems, holidayTableProblems, limitProblems, lostGateProblems, missingTables, stuckJobProblems, tooEarlyProblems, type HistoryAnswer, type JobHealth, type LimitHealth } from './audit';
 import { HOLIDAY_TABLES, KNOWN_DAY_TYPES } from './holidayTables';
 
 const api = process.env.DALE_WORKER_URL?.replace(/\/$/, '');
@@ -70,6 +70,21 @@ it('has a history for buses on lines it has counted long enough', async () => {
   say('Buses with a history: ' + [...tally].map(([type, [r, n]]) => `${type} ${r} of ${n}`).join(', '));
   expect(answers.length).toBeGreaterThan(0);
   expect(historyProblems(answers, today)).toEqual([]);
+});
+
+it('lists no bus as gone long before its trip could have got there', async () => {
+  const queries = [...new Map(sample(today).map(({ line, query }) => {
+    const q = new URLSearchParams(query), short = ['route', 'stop', 'direction'].map((k) => `${k}=${encodeURIComponent(q.get(k)!)}`).join('&');
+    return [short, line] as const;
+  }))];
+  const answers: { line: string; items: Parameters<typeof tooEarlyProblems>[0][number]['items'] }[] = [];
+  for (let i = 0; i < queries.length; i += 6) answers.push(...await Promise.all(queries.slice(i, i + 6).map(async ([query, line]) => {
+    const { items } = await get('/v1/earlier-buses?' + query) as { items?: (typeof answers)[number]['items'] };
+    if (!Array.isArray(items)) throw new Error(`Dale's earlier-buses answer for the ${line} was not understood.`);
+    return { line, items };
+  })));
+  say(`Earlier buses: ${answers.reduce((n, a) => n + a.items.length, 0)} listed at ${answers.length} stops.`);
+  expect(tooEarlyProblems(answers)).toEqual([]);
 });
 
 it('shows the buses NJ Transit has on the road', async () => {

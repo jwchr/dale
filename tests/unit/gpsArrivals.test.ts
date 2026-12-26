@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GPS_BRACKET_MS, busTag, gpsPasses, validFix, type GpsFix } from '../../src/domain/gpsArrivals';
+import { GPS_BRACKET_MS, busTag, gpsPasses, onTripRun, validFix, type GpsFix } from '../../src/domain/gpsArrivals';
 import { deriveArrivals, type GpsContinuity } from '../../src/domain/arrivalConfidence';
 import { liveDataset } from '../helpers/liveBus';
 import { metres } from '../../src/domain/tripProgress';
@@ -15,6 +15,17 @@ const fix = (p: number, at: number): GpsFix => ({ lat: 40.9 + p * 0.01, lon: -74
 const ids = (r: ReturnType<typeof gpsPasses>) => r.passes.map((p) => p.stopIndex);
 
 describe('stop passes from bus GPS (docs/plans/2026-12-03-gps-arrivals.md)', () => {
+  it('counts a fix for a trip only once the run can have reached it (Dec 26, 2026)', () => {
+    const end = T0 + 40 * MIN, on = (p: number, minute: number) => onTripRun(fix(p, T0 + minute * MIN), T0, end, stops.at(-1));
+    // Hours before the start the bus is parked, or still on its last trip; from three minutes before, it is on this one.
+    expect([-180, -10, -4].map((m) => on(1, m))).toEqual([false, false, false]);
+    expect([-3, 0, 5].map((m) => on(1, m))).toEqual([true, true, true]);
+    // Still at the last stop in the first half of the run: it has yet to drive out to its first stop.
+    expect([-3, 0, 19].map((m) => on(4, m))).toEqual([false, false, false]);
+    expect([20, 40, 90].map((m) => on(4, m))).toEqual([true, true, true]);
+    expect(onTripRun(fix(4, T0), T0, end, { id: 'S4', name: 'Stop 4' })).toBe(true);
+  });
+
   it('counts a stop when a fix is at it, at that fix time', () => {
     const r = gpsPasses(stops, [fix(0.5, T0), fix(1, T0 + MIN)]);
     expect(r.passes).toEqual([{ stopIndex: 1, at: T0 + MIN, notBefore: T0, how: 'at-stop' }]);
@@ -280,6 +291,12 @@ describe('a trip two buses report (Dec 26, 2026)', () => {
       const r = deriveArrivals(ds, [s], {}, gps); gps = JSON.parse(JSON.stringify(r.gps)); return arrivals(r);
     });
     expect(seen.sort()).toEqual(alone);
+  });
+
+  it('does not count the wait at the last stop before the run, nor let it hide the run (Dec 26, 2026)', () => {
+    const waiting = [-60, -40, -20, -10, 0].map(m => sample('A', 4, m));
+    expect(arrivals(deriveArrivals(ds, waiting))).toEqual([]);
+    expect(arrivals(deriveArrivals(ds, [...waiting, ...running('A', 1)]))).toEqual(alone.map(([id, at]) => [id, (at as number) + 1]));
   });
 
   it('counts no stop between one bus and the other', () => {
