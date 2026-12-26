@@ -16,7 +16,8 @@ export function decodeTrainLatenessFeed(bytes: Uint8Array, savedAt: number): Tra
   try {
     const decoded = rt.FeedMessage.decode(bytes);
     const timestamp = seconds(decoded.header.timestamp);
-    if (timestamp === undefined) return;
+    // A partial answer would make missing stops look removed.
+    if (timestamp === undefined || decoded.header.incrementality !== rt.FeedHeader.Incrementality.FULL_DATASET) return;
     const trains: TrainUpdate[] = [];
     for (const entity of decoded.entity) {
       const update = entity.tripUpdate;

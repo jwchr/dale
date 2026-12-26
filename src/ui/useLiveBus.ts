@@ -64,7 +64,7 @@ export function useLiveBus(ds: Dataset, session: BusSession | undefined, api: st
           callback.current({ type: 'official_skips', tripInstanceId: instance, indices: snapshot.skippedStops, observedAt: snapshot.updatedAt, now });
         }
         if (snapshot.updates.state === 'ok' && snapshot.cancelledAt && snapshot.cancelledAt <= now && now - snapshot.cancelledAt <= LIVE_MAX_AGE_MS && now - snapshot.receivedAt <= LIVE_MAX_AGE_MS) {
-          callback.current({ type: 'official_cancellation', tripInstanceId: instance, now });
+          callback.current({ type: 'official_cancellation', tripInstanceId: instance, observedAt: snapshot.cancelledAt, now });
         }
         setResult({ id, state, snapshot, judgedAt: now });
       } catch {
