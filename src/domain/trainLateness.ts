@@ -32,7 +32,7 @@ export interface TrainUpdateFeed {
 
 interface Terminal {
   stopId: string;
-  /** Its own scheduled time, kept if a later answer leaves it out; that of the stop before it if it never had one. */
+  /** Its own scheduled time, kept if a later answer leaves it out; null if it never had one. */
   scheduledTime: number | null;
   /** The other stops of the answer that last listed this one. */
   others: string[];
@@ -87,21 +87,21 @@ function updateTrain(previous: TrainRecord | undefined, update: TrainUpdate, tim
   if (!update.canceled) {
     // The last stop is the last one listed. A few answers list stops out of order, so a stop scheduled earlier than one
     // before it is passed over. A stop with no schedule belongs with the stop listed before it.
-    let last: TrainStop | undefined, scheduledTime: number | null = null, inOrder = true;
+    let last: TrainStop | undefined, latest = -Infinity, inOrder = true;
     for (const stop of update.stops) {
       const delay = stopDelay(stop);
       hadDelay ||= delay !== undefined;
       hadNonzeroDelay ||= delay !== undefined && delay !== 0;
       const at = stop.scheduledTime ?? stop.departureScheduledTime;
-      if (at !== undefined) inOrder = scheduledTime === null || at >= scheduledTime;
+      if (at !== undefined) inOrder = at >= latest;
       if (!inOrder) continue;
       last = stop;
-      scheduledTime = at ?? scheduledTime;
+      latest = at ?? latest;
     }
     if (last) {
       const { stopId } = last;
       const own = last.scheduledTime ?? last.departureScheduledTime;
-      if (own === undefined && terminal?.stopId === stopId) scheduledTime = terminal.scheduledTime ?? scheduledTime;
+      const scheduledTime = own ?? (terminal?.stopId === stopId ? terminal.scheduledTime : null);
       const gone = terminal && !update.stops.some(stop => stop.stopId === terminal!.stopId) ? terminal : null;
       // Only a new stop shown to be scheduled at the same time or later corrects the list.
       const corrected = gone !== null && !gone.others.includes(stopId)
