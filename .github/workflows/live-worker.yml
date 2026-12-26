@@ -8,7 +8,7 @@ on:
         type: choice
         required: true
         default: qualify-enabled
-        options: [disabled, enabled, inspect, restore-disabled, cadence-test, cadence-cleanup, preserve-enabled, rollover-enabled, rollback-enabled, qualify-enabled, schedule-check, backfill-dry-run, backfill-apply, backfill-clear]
+        options: [disabled, enabled, inspect, restore-disabled, cadence-test, cadence-cleanup, preserve-enabled, rollover-enabled, rollback-enabled, qualify-enabled, schedule-check, backfill-dry-run, backfill-apply, backfill-check, backfill-clear]
       canonical_context_key:
         description: 'preserve-enabled/rollover-enabled/rollback-enabled: operator-verified current feedVersion:SHA256 canonical context (rollover-enabled: the schedule being replaced)'
         type: string
@@ -26,7 +26,7 @@ on:
         type: string
         required: false
       backfill_first_day:
-        description: 'backfill-dry-run/backfill-apply only: start at this day (YYYY-MM-DD) instead of 2026-11-08, to carry on where an earlier one stopped'
+        description: 'backfill-dry-run/backfill-apply/backfill-check only: start at this day (YYYY-MM-DD) instead of 2026-11-08, to carry on where an earlier one stopped'
         type: string
         required: false
 permissions:

@@ -10,8 +10,8 @@ import { readActiveWorkerIdentity, workerProofDiagnostic } from './worker-conten
 
 export const FLAG = 'ARRIVAL_BACKFILL';
 const HOUR = 3_600_000;
-// The Worker refuses a lease more than 48 hours away; dry run gets 24 hours, apply 46 (room for clock skew).
-export const LEASE_MS = { 'dry-run': 24 * HOUR, apply: 46 * HOUR };
+// The Worker refuses a lease more than 48 hours away; dry run gets 24 hours, apply and check 46 (room for clock skew).
+export const LEASE_MS = { 'dry-run': 24 * HOUR, apply: 46 * HOUR, check: 46 * HOUR };
 const REASONS = new Set(['manual-main-required', 'configuration-invalid', 'health-unavailable', 'lease-precondition', 'identity-changed', 'lease-setting-unverified', 'lease-preservation-unverified']);
 class LeaseFailure extends Error { constructor(reason) { super('arrival-backfill-lease-failed'); this.reason = REASONS.has(reason) ? reason : 'unexpected-failure'; } }
 const failure = reason => new LeaseFailure(reason);
@@ -21,11 +21,11 @@ export function safeLeaseFailure(error) {
 }
 const byName = list => [...list].sort((a, b) => a.name.localeCompare(b.name));
 
-/** mode: 'dry-run' | 'apply' sets a new lease, from `firstDay` (YYYY-MM-DD) when one is given; 'clear' removes it. Returns the new lease text, or null when cleared. */
+/** mode: 'dry-run' | 'apply' | 'check' sets a new lease, from `firstDay` (YYYY-MM-DD) when one is given; 'clear' removes it. Returns the new lease text, or null when cleared. */
 export async function setArrivalBackfillLease(env, mode, { firstDay = '', fetchImpl = fetch, clock = Date.now, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)) } = {}) {
   if (env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || env.GITHUB_REF !== 'refs/heads/main' || env.GITHUB_REPOSITORY !== 'jwchr/dale') throw failure('manual-main-required');
   const url = liveApiUrl(env.DALE_WORKER_URL);
-  if (!url || !env.CLOUDFLARE_ACCOUNT_ID || !env.CLOUDFLARE_API_TOKEN || !['dry-run', 'apply', 'clear'].includes(mode)) throw failure('configuration-invalid');
+  if (!url || !env.CLOUDFLARE_ACCOUNT_ID || !env.CLOUDFLARE_API_TOKEN || !['dry-run', 'apply', 'check', 'clear'].includes(mode)) throw failure('configuration-invalid');
   // The Worker's own rule decides whether the lease is one it will follow, so a mistyped day never becomes a lease that does nothing.
   const text = `${mode}:${clock() + (LEASE_MS[mode] ?? 0)}${firstDay ? ':' + firstDay : ''}`;
   if (mode === 'clear' ? firstDay : !parseBackfillLease(text)) throw failure('configuration-invalid');
