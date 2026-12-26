@@ -121,6 +121,7 @@ export function officialSeconds(trip: Trip, stopIndex: number): number | undefin
 
 export type SkipReason = 'unknown-trip' | 'outside-corridor' | 'stop-mismatch' | 'inactive-date' | 'estimated-time' | 'implausible-delay';
 type ArrivalObserver = (event: ArrivalEvent, observation: ObservedArrival, scheduledAt: number) => void;
+type PassObserver = (event: ArrivalEvent, observation: ObservedArrival, scheduledAt: number, busTag: string) => void;
 /** Match each observed arrival to its scheduled time. Only NJ Transit's own times count, never Dale's estimates. */
 export function arrivalEvents(ds: Dataset, arrivals: readonly ObservedArrival[], observe?: ArrivalObserver): { events: ArrivalEvent[]; skipped: Partial<Record<SkipReason, number>> } {
   const trips = new Map(ds.trips.map((t) => [t.id, t])), patterns = new Map(ds.patterns.map((p) => [p.id, p]));
@@ -175,7 +176,7 @@ const bounded = <T extends [number, ...unknown[]]>(map: Record<string, T>, newes
  * Stop passes estimated from each corridor trip's GPS fixes, in the same shape as an observed stop call. Every bus
  * that reports a trip is followed on its own, and the first one at a stop counts.
  */
-function gpsArrivals(ds: Dataset, samples: readonly VehicleObservation[], gps: GpsContinuity): { arrivals: ObservedArrival[]; gps: GpsContinuity } {
+function gpsArrivals(ds: Dataset, samples: readonly VehicleObservation[], gps: GpsContinuity, allPasses?: Map<ObservedArrival, string>) {
   const trips = new Map(ds.trips.map((t) => [t.id, t])), patterns = new Map(ds.patterns.map((p) => [p.id, p]));
   const routes = new Map(ds.routes.map((r) => [r.id, r])), stops = new Map(ds.stops.map((s) => [s.id, s]));
   const byTrip = new Map<string, Map<string, GpsFix[]>>();
@@ -192,7 +193,10 @@ function gpsArrivals(ds: Dataset, samples: readonly VehicleObservation[], gps: G
     const route = pattern && routes.get(pattern.routeId);
     // Outside the corridor or unknown: arrivalEvents would skip it anyway, so no projection work is spent on it.
     if (!pattern || !route || !onCorridorLine(route.shortName)) continue;
-    const line = pattern.stopIds.map((id) => stops.get(id)), first = new Map<number, GpsPass>();
+    const line = pattern.stopIds.map((id) => stops.get(id)), first = new Map<number, ObservedArrival>();
+    const arrival = (p: GpsPass): ObservedArrival => ({ tripInstanceId, stopIndex: p.stopIndex,
+      stopId: pattern.stopIds[p.stopIndex]!, observedAt: p.at, how: p.how,
+      ...(p.notBefore !== undefined ? { notBefore: p.notBefore } : {}), ...(p.notAfter !== undefined ? { notAfter: p.notAfter } : {}) });
     const date = tripInstanceId.slice(tripInstanceId.lastIndexOf('@') + 1);
     const startsAt = tripTimeAt(ds, trip!, date, 0), endsAt = tripTimeAt(ds, trip!, date, pattern.stopIds.length - 1);
     const trail = `${tripInstanceId}\u0000${stopsKey(pattern.stopIds)}`;
@@ -205,10 +209,15 @@ function gpsArrivals(ds: Dataset, samples: readonly VehicleObservation[], gps: G
       delete next[trail];
       const r = gpsPasses(line, fixes, before);
       if (r.carry) next[key] = r.carry;
-      for (const p of r.passes) if (p.at < (first.get(p.stopIndex)?.at ?? Infinity)) first.set(p.stopIndex, p);
+      for (const p of r.passes) {
+        const earliest = p.at < (first.get(p.stopIndex)?.observedAt ?? Infinity);
+        if (!earliest && !allPasses) continue;
+        const a = arrival(p);
+        if (earliest) first.set(p.stopIndex, a);
+        allPasses?.set(a, bus);
+      }
     }
-    for (const p of first.values()) arrivals.push({ tripInstanceId, stopIndex: p.stopIndex, stopId: pattern.stopIds[p.stopIndex]!, observedAt: p.at, how: p.how,
-      ...(p.notBefore !== undefined ? { notBefore: p.notBefore } : {}), ...(p.notAfter !== undefined ? { notAfter: p.notAfter } : {}) });
+    for (const a of first.values()) arrivals.push(a);
   }
   return { arrivals, gps: next };
 }
@@ -218,22 +227,35 @@ function gpsArrivals(ds: Dataset, samples: readonly VehicleObservation[], gps: G
  * decides arrivals from explicit stop calls; an arrival whose first stopped sample is a carried-over one was already
  * counted before. GPS stop passes fill in the rest; a stop with an explicit stop call in the same samples keeps that.
  */
-export function deriveArrivals(ds: Dataset, samples: readonly VehicleObservation[], continuity: Continuity = {}, gps: GpsContinuity = {}, observe?: ArrivalObserver) {
+export function deriveArrivals(ds: Dataset, samples: readonly VehicleObservation[], continuity: Continuity = {}, gps: GpsContinuity = {},
+  observe?: ArrivalObserver, observePass?: PassObserver) {
   const carried: VehicleObservation[] = Object.entries(continuity).map(([tripInstanceId, [observedAt, stopId, stopIndex]]) =>
     ({ tripInstanceId, vehicleId: '', observedAt, lat: 0, lon: 0, stopCall: { status: 'stopped_at', stopId, stopIndex } }));
   const fresh = new Set(samples.filter((s) => s.stopCall).map((s) => `${s.tripInstanceId}\u0000${s.observedAt}\u0000${s.stopCall!.stopIndex}`));
   const all = observedArrivals([...carried, ...samples]);
   const arrivals = all.filter((a) => fresh.has(`${a.tripInstanceId}\u0000${a.observedAt}\u0000${a.stopIndex}`));
   const called = new Set(all.map((a) => `${a.tripInstanceId}\u0000${a.stopIndex}`));
-  const fromGps = gpsArrivals(ds, samples, gps);
-  arrivals.push(...fromGps.arrivals.filter((a) => !called.has(`${a.tripInstanceId}\u0000${a.stopIndex}`)));
+  const allPasses = observePass && new Map<ObservedArrival, string>();
+  const fromGps = gpsArrivals(ds, samples, gps, allPasses);
+  const withoutStopCall = (a: ObservedArrival) => !called.has(`${a.tripInstanceId}\u0000${a.stopIndex}`);
+  arrivals.push(...fromGps.arrivals.filter(withoutStopCall));
   const next: Continuity = { ...continuity };
   let newest = 0;
   for (const s of samples) {
     newest = Math.max(newest, s.observedAt);
     if (s.stopCall && s.observedAt >= (next[s.tripInstanceId]?.[0] ?? -Infinity)) next[s.tripInstanceId] = [s.observedAt, s.stopCall.stopId, s.stopCall.stopIndex];
   }
-  return { ...arrivalEvents(ds, arrivals, observe), continuity: bounded(next, newest), gps: bounded(fromGps.gps, newest) };
+  const history = arrivalEvents(ds, arrivals, observePass ? (event, a, scheduledAt) => {
+    observe?.(event, a, scheduledAt);
+    observePass(event, a, scheduledAt, allPasses?.get(a) ?? '');
+  } : observe);
+  if (observePass && allPasses) {
+    // The estimate replay also needs the GPS passes that lost the history's first-at-this-stop rule.
+    const first = new Set(fromGps.arrivals);
+    const later = [...allPasses.keys()].filter(a => !first.has(a) && withoutStopCall(a));
+    if (later.length) arrivalEvents(ds, later, (event, a, scheduledAt) => observePass(event, a, scheduledAt, allPasses.get(a)!));
+  }
+  return { ...history, continuity: bounded(next, newest), gps: bounded(fromGps.gps, newest) };
 }
 
 const better = (a: RecordTuple, b: RecordTuple, score: (t: RecordTuple) => number) =>

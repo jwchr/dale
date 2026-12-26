@@ -1,4 +1,4 @@
-import type { ArrivalEvent, Continuity } from './arrivalConfidence';
+import { isoDate, type ArrivalEvent, type Continuity } from './arrivalConfidence';
 import { byId } from './datasetIndex';
 import { readPredictionRows } from './earlierBuses';
 import { compareEstimate, NJT_HORIZONS, scoreNjtEstimates, type EstimateOutcome, type ObservedArrival } from './etaBacktest';
@@ -9,36 +9,42 @@ import { validServiceDate } from './time';
 import type { Dataset } from './types';
 
 export const MULTIPLE_VEHICLES = Symbol('multiple-vehicles');
+export const SECOND_BUS_MIN_STOPS = 5;
 
 type Estimate = Pick<LivePrediction, 'at' | 'kind'>;
-interface OpenStop { kept: Map<number, Estimate>; latest?: number; frozen?: boolean }
+interface EstimateSnapshot { kept: Map<number, Estimate>; latest: number }
+interface OpenStop { live: EstimateSnapshot; frozen: Map<PassAction, EstimateSnapshot> }
 interface EstimatePass { route: string; how: ArrivalEvent['how']; outcomes: EstimateOutcome[] }
-interface EstimateTrip { stops: Map<string, OpenStop | null>; passes: EstimatePass[]; cancelledAt?: number }
+interface Candidate { order: number; score?: EstimatePass }
+interface EstimateBus { firstAt: number; stopIds: Set<string>; passes: Map<number, Candidate> }
+interface EstimateTrip { stops: Map<string, OpenStop>; buses: Map<string, EstimateBus>; cancelledAt?: number }
+interface PassAction { stopKey: string; event: ArrivalEvent; observation: ObservedArrival; scheduledAt: number; candidate: Candidate; cutoff?: number }
 type EstimateAction = { at: number; id: string } & (
   { update: Record<string, unknown>; stopIds: readonly string[]; omitted: boolean; receivedAt: number }
-  | { stopKey: string; event: ArrivalEvent; observation: ObservedArrival; scheduledAt: number }
-  | { stopKey: string });
+  | { pass: PassAction; freeze: boolean });
+interface EstimateDay { pending: EstimateAction[]; trips: Map<string, EstimateTrip> }
+interface CompletedDay { passes: EstimatePass[]; trips: number; ofTrips: number; tripsWithMultipleVehicles: number }
 
 const estimateStopKey = (index: number, stopId: string) => JSON.stringify([index, stopId]);
+const tripShare = (trips: number, ofTrips: number) => ({ trips, ofTrips, share: ofTrips ? trips / ofTrips : null });
 
-function invalidateEstimate(trip: EstimateTrip, key: string) {
-  const stop = trip.stops.get(key);
-  if (stop?.frozen) {
-    stop.kept.clear();
-    delete stop.latest;
-  } else if (stop) trip.stops.delete(key);
+function openTrip(day: EstimateDay, id: string) {
+  let trip = day.trips.get(id);
+  if (!trip) day.trips.set(id, trip = { stops: new Map(), buses: new Map() });
+  return trip;
 }
 
 export class EstimateReplay {
-  private readonly days = new Map<string, { pending: EstimateAction[]; trips: Map<string, EstimateTrip> }>();
-  private readonly completed = new Map<string, EstimatePass[]>();
-  private readonly multiVehicleTrips = new Map<string, number>();
+  private readonly days = new Map<string, EstimateDay>();
+  private readonly completed = new Map<string, CompletedDay>();
+  private passOrder = 0;
   private malformedRows = 0;
   private omittedBatches = 0;
 
-  private queue(date: string, action: EstimateAction) {
-    if (!this.days.has(date)) this.days.set(date, { pending: [], trips: new Map() });
-    this.days.get(date)!.pending.push(action);
+  private openDay(date: string) {
+    let day = this.days.get(date);
+    if (!day) this.days.set(date, day = { pending: [], trips: new Map() });
+    return day;
   }
 
   noteOmission() { this.omittedBatches++; }
@@ -54,29 +60,37 @@ export class EstimateReplay {
       const trip = trips.get(id.slice(0, split)), pattern = trip && patterns.get(trip.patternId);
       if (!pattern) continue;
       // Invalid update clocks still need their malformed prediction rows counted.
-      this.queue(date, { at: integer(observedAt) && observedAt > 0 && observedAt <= receivedAt ? observedAt : receivedAt,
+      this.openDay(date).pending.push({ at: integer(observedAt) && observedAt > 0 && observedAt <= receivedAt ? observedAt : receivedAt,
         id, update, stopIds: pattern.stopIds, omitted, receivedAt });
     }
   }
 
-  pass(event: ArrivalEvent, observation: ObservedArrival, scheduledAt: number, oldest: string) {
+  pass(event: ArrivalEvent, observation: ObservedArrival, scheduledAt: number, oldest: string, busTag = '') {
     if (event.serviceDate < oldest) return;
-    const id = observation.tripInstanceId, stopKey = estimateStopKey(observation.stopIndex, observation.stopId);
-    if (observation.notBefore !== undefined && observation.notBefore < event.arrivedAt) {
-      this.queue(event.serviceDate, { at: observation.notBefore, id, stopKey });
-    }
-    this.queue(event.serviceDate, { at: event.arrivedAt, id, stopKey, event, observation, scheduledAt });
+    const day = this.openDay(event.serviceDate), id = observation.tripInstanceId;
+    const trip = openTrip(day, id);
+    let bus = trip.buses.get(busTag);
+    if (!bus) trip.buses.set(busTag, bus = { firstAt: event.arrivedAt, stopIds: new Set(), passes: new Map() });
+    bus.firstAt = Math.min(bus.firstAt, event.arrivedAt);
+    bus.stopIds.add(observation.stopId);
+    if (bus.passes.has(observation.stopIndex)) return;
+    const candidate = { order: this.passOrder++ };
+    bus.passes.set(observation.stopIndex, candidate);
+    const cutoff = observation.notBefore !== undefined && observation.notBefore < event.arrivedAt ? observation.notBefore : undefined;
+    const pass: PassAction = { stopKey: estimateStopKey(observation.stopIndex, observation.stopId), event, observation, scheduledAt, candidate, cutoff };
+    if (cutoff !== undefined) day.pending.push({ at: cutoff, id, pass, freeze: true });
+    day.pending.push({ at: event.arrivedAt, id, pass, freeze: false });
   }
 
   private foldUpdate(trip: EstimateTrip, { at, update, stopIds, omitted, receivedAt }: Extract<EstimateAction, { update: unknown }>) {
     const skips = new Set(Array.isArray(update.skippedStops) ? update.skippedStops : []);
     const validClock = integer(update.observedAt) && update.observedAt > 0 && update.observedAt <= receivedAt;
     if (validClock && update.cancelled === true) {
-      for (const key of trip.stops.keys()) invalidateEstimate(trip, key);
+      trip.stops.clear();
       trip.cancelledAt = at;
     }
     if (validClock) for (const index of skips) {
-      if (integer(index) && stopIds[index] !== undefined) invalidateEstimate(trip, estimateStopKey(index, stopIds[index]));
+      if (integer(index) && stopIds[index] !== undefined) trip.stops.delete(estimateStopKey(index, stopIds[index]));
     }
     if (omitted) return;
     const invalid = () => { this.malformedRows++; };
@@ -93,18 +107,17 @@ export class EstimateReplay {
       if (!prior || (kind === 'arrival' && prior.kind === 'departure')) preferred.set(index, { at: time, kind });
     }
     for (const [index, estimate] of preferred) {
-      const key = estimateStopKey(index, stopIds[index]!), state = trip.stops.get(key);
-      if (state === null || state?.frozen) continue;
+      const key = estimateStopKey(index, stopIds[index]!);
       const remaining = (estimate.at - at) / 60_000;
-      const stop = state ?? { kept: new Map<number, Estimate>(), latest: remaining };
-      stop.latest = remaining;
+      let stop = trip.stops.get(key);
+      if (!stop) trip.stops.set(key, stop = { live: { kept: new Map(), latest: remaining }, frozen: new Map() });
+      stop.live.latest = remaining;
       const horizon = Math.ceil(remaining);
-      if (NJT_HORIZONS.some(n => n === horizon) && !stop.kept.has(horizon)) stop.kept.set(horizon, estimate);
-      trip.stops.set(key, stop);
+      if (NJT_HORIZONS.some(n => n === horizon) && !stop.live.kept.has(horizon)) stop.live.kept.set(horizon, estimate);
     }
   }
 
-  private flush(day: { pending: EstimateAction[]; trips: Map<string, EstimateTrip> }, before: number, continuity: Continuity = {}) {
+  private flush(day: EstimateDay, before: number, continuity: Continuity = {}) {
     const ready: EstimateAction[] = [], pending: EstimateAction[] = [];
     // Each trip waits only for its own earlier stop call, so one quiet bus never holds back the rest of the state.
     for (const action of day.pending) (action.at < Math.min(before, continuity[action.id]?.[0] ?? Infinity) ? ready : pending).push(action);
@@ -113,22 +126,25 @@ export class EstimateReplay {
     // cancellation can still withdraw a kept estimate, but no new estimate qualifies.
     ready.sort((a, b) => a.at - b.at || Number('update' in a) - Number('update' in b));
     for (const action of ready) {
-      const trip: EstimateTrip = day.trips.get(action.id) ?? { stops: new Map(), passes: [] };
-      day.trips.set(action.id, trip);
+      const trip = openTrip(day, action.id);
       if ('update' in action) { this.foldUpdate(trip, action); continue; }
-      const stop = trip.stops.get(action.stopKey);
-      if (!('event' in action)) {
-        if (stop !== null) trip.stops.set(action.stopKey, { ...stop, kept: stop?.kept ?? new Map(), frozen: true });
+      const { pass } = action;
+      const stop = trip.stops.get(pass.stopKey);
+      if (action.freeze) {
+        // Keep the trip's live estimates available for other buses' cutoffs. A withdrawal deletes
+        // the whole stop state, including any snapshots for passes that have yet to happen.
+        if (stop) stop.frozen.set(pass, { ...stop.live, kept: new Map(stop.live.kept) });
         continue;
       }
-      const { event, observation, scheduledAt } = action;
+      const { event, observation, scheduledAt } = pass;
+      const snapshot = pass.cutoff === undefined ? stop?.live : stop?.frozen.get(pass);
+      stop?.frozen.delete(pass);
       const outcomes = NJT_HORIZONS.map((horizon): EstimateOutcome => {
-        const estimate = stop?.kept.get(horizon);
+        const estimate = snapshot?.kept.get(horizon);
         if (estimate) return compareEstimate(event, estimate, scheduledAt, observation.notBefore, observation.notAfter);
-        return stop?.latest === undefined ? 'none' : stop.latest > horizon ? 'passed-first' : 'skipped-over';
+        return snapshot === undefined ? 'none' : snapshot.latest > horizon ? 'passed-first' : 'skipped-over';
       });
-      trip.passes.push({ route: event.key.route, how: event.how, outcomes });
-      trip.stops.set(action.stopKey, null);
+      pass.candidate.score = { route: event.key.route, how: event.how, outcomes };
     }
   }
 
@@ -141,31 +157,61 @@ export class EstimateReplay {
   }
 
   closeDates(oldest: string, vehicles: ReadonlyMap<string, ReadonlyMap<string, string | typeof MULTIPLE_VEHICLES>>) {
-    for (const [date, buses] of vehicles) {
-      if (date < oldest) this.multiVehicleTrips.set(date, [...buses.values()].filter(vehicle => vehicle === MULTIPLE_VEHICLES).length);
-    }
-    for (const [date, day] of this.days) {
+    for (const date of new Set([...vehicles.keys(), ...this.days.keys()])) {
       if (date >= oldest) continue;
-      this.flush(day, Infinity);
+      const day = this.days.get(date), observations = vehicles.get(date);
+      if (day) this.flush(day, Infinity);
       const passes: EstimatePass[] = [];
-      for (const [id, trip] of day.trips) {
-        if (vehicles.get(date)?.get(id) !== MULTIPLE_VEHICLES) for (const pass of trip.passes) passes.push(pass);
+      let trips = 0, tripsWithMultipleVehicles = 0;
+      for (const tag of observations?.values() ?? []) if (tag === MULTIPLE_VEHICLES) tripsWithMultipleVehicles++;
+      for (const trip of day?.trips.values() ?? []) {
+        const ranked = [...trip.buses].filter(([tag]) => tag).sort(([aTag, a], [bTag, b]) =>
+          b.stopIds.size - a.stopIds.size || a.firstAt - b.firstAt || aTag.localeCompare(bTag, 'en'));
+        const [winner, second] = ranked;
+        if (second && second[1].stopIds.size >= SECOND_BUS_MIN_STOPS) { trips++; continue; }
+        // Busless passes supply stops without a selected pass. Preserve first-report precedence
+        // for overlapping stops on a trip with at most one bus producing tagged passes.
+        const selected = new Map(winner?.[1].passes);
+        for (const [index, candidate] of trip.buses.get('')?.passes ?? []) {
+          const chosen = selected.get(index);
+          if (!chosen || (!second && candidate.order < chosen.order)) selected.set(index, candidate);
+        }
+        for (const { score } of selected.values()) if (score) passes.push(score);
       }
-      if (passes.length) this.completed.set(date, passes);
+      this.completed.set(date, { passes, trips, ofTrips: observations?.size ?? 0, tripsWithMultipleVehicles });
       this.days.delete(date);
     }
   }
 
   report(covered: ReadonlySet<string>, routes: readonly string[]) {
-    const passes = [...this.completed].flatMap(([date, list]) => covered.has(date) ? list : []);
-    const multiVehicleTripsExcluded = [...this.multiVehicleTrips].reduce((sum, [date, count]) => sum + (covered.has(date) ? count : 0), 0);
+    const passes: EstimatePass[] = [];
+    const estimateRoutes = new Set(routes);
+    let trips = 0, ofTrips = 0, tripsWithMultipleVehicles = 0, multiVehicleTripsExcluded = 0;
+    for (const day of this.completed.values()) {
+      trips += day.trips;
+      ofTrips += day.ofTrips;
+      tripsWithMultipleVehicles += day.tripsWithMultipleVehicles;
+    }
+    const multiVehicleTripsByServiceDay = Object.fromEntries([...covered].sort().map(date => {
+      const day = this.completed.get(date);
+      if (day) {
+        multiVehicleTripsExcluded += day.trips;
+        for (const pass of day.passes) {
+          passes.push(pass);
+          estimateRoutes.add(pass.route);
+        }
+      }
+      return [isoDate(date), tripShare(day?.trips ?? 0, day?.ofTrips ?? 0)];
+    }));
+    const sortedRoutes = [...estimateRoutes].sort();
     const score = (list: readonly EstimatePass[]) => Object.fromEntries(NJT_HORIZONS.map((n, i) => [n, scoreNjtEstimates(list.map(p => p.outcomes[i]!))]));
     const group = (list: readonly EstimatePass[]) => {
-      const byRoute = new Map(routes.map(route => [route, [] as EstimatePass[]]));
+      const byRoute = new Map(sortedRoutes.map(route => [route, [] as EstimatePass[]]));
       for (const pass of list) byRoute.get(pass.route)!.push(pass);
       return { allRoutes: score(list), byRoute: Object.fromEntries([...byRoute].map(([route, group]) => [route, score(group)])) };
     };
-    return { malformedRows: this.malformedRows, omittedBatches: this.omittedBatches, multiVehicleTripsExcluded,
+    return { malformedRows: this.malformedRows, omittedBatches: this.omittedBatches, multiVehicleTripsExcluded, tripsWithMultipleVehicles,
+      multiVehicleTrips: tripShare(trips, ofTrips), multiVehicleTripsByServiceDay,
       betweenFixes: group(passes.filter(pass => pass.how === 'between-fixes')),
       atStop: group(passes.filter(pass => pass.how === 'at-stop')),
       // Neither: a pass from NJ Transit's own stop call, so the three groups add up to `all`.
