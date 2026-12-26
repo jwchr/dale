@@ -71,13 +71,201 @@ function fakeArchive() {
     const saved = seal(encode(dataset), `v1/schedules/${hash(version).slice(0, 24)}/`, 'schedule', version);
     return { ...saved, contextKey: `${version}:${saved.rawSHA256}`, version };
   }
-  function batch(attempt: number, context: ReturnType<typeof schedule>, records = [record(attempt, middleLon, stopCall)], raw?: Uint8Array) {
-    const body = raw ?? encode({ v: 2, records, receivedAt: attempt, quality: {}, feedVersion: context.version, contextKey: context.contextKey });
+  function batch(attempt: number, context: ReturnType<typeof schedule>, records = [record(attempt, middleLon, stopCall)], raw?: Uint8Array,
+    extra?: { tripChanges: unknown[]; omissionReason?: string }) {
+    const body = raw ?? encode({ v: 2, records, receivedAt: attempt, quality: {}, feedVersion: context.version, contextKey: context.contextKey, ...extra });
     const day = new Date(attempt).toISOString().slice(0, 10);
     return seal(body, `v1/${day}/batches/${attempt}-`, 'batch', context.version, attempt, context.receipt);
   }
   return { reader, objects, missing, calls, paging, schedule, batch };
 }
+
+const secondTrip = 'synthetic-second-trip';
+const liveChange = (observedAt: number, change: object, trip = tripId, date = serviceDate) =>
+  ({ tripInstanceId: `${trip}@${date}`, observedAt, ...change });
+const prediction = (observedAt: number, at: number, kind = 'arrival', stopIndex = 1) => ({ observedAt, at, kind, stopIndex });
+
+it('keeps the first estimate in each exact window and prefers arrival over departure in either format', async () => {
+  const archive = fakeArchive(), without = fakeArchive(), context = archive.schedule(), otherContext = without.schedule();
+  const save = (at: number, records: ReturnType<typeof record>[], tripChanges: unknown[] = []) => {
+    archive.batch(at, context, records, undefined, { tripChanges });
+    without.batch(at, otherContext, records);
+  };
+  for (const n of [5, 10, 15, 20, 30]) {
+    const at = midnight - (n + 5) * 60_000;
+    // An estimate on the lower endpoint is outside the window. Later readings inside it must not replace the first.
+    save(at - 1000, [], [liveChange(at - 1000, { predictionRows: [[1, (n - 1) * 60, 0]] })]);
+    save(at, [], [liveChange(at, n === 10 ? { predictions: [prediction(at, at + (n - 2) * 60_000, 'departure'), prediction(at, at + n * 60_000)] }
+      : { predictionRows: [[1, (n - 2) * 60, 1], [1, n * 60, 0]] }),
+    liveChange(at, { predictionRows: [[1, n * 60, 1]] }, secondTrip)]);
+    for (let revision = 1; revision <= 4; revision++) {
+      const later = at + revision * 5000;
+      save(later, [], [liveChange(later, { predictionRows: [[1, n * 60 - revision, 0]] })]);
+    }
+  }
+  save(midnight - 30000, [record(midnight - 30000, 23.1314), record(midnight - 30000, 23.1314, undefined, secondTrip)]);
+  save(midnight + 30000, [record(midnight + 30000, 23.1354), record(midnight + 30000, middleLon, undefined, secondTrip)]);
+  save(midnight + 60_000, [], [liveChange(midnight + 60_000, { cancelled: true }),
+    liveChange(midnight + 60_000, { skippedStops: [1] }, secondTrip)]);
+  const { njtEstimates, ...legacy } = await runEtaBacktest(archive.reader, from, to);
+  const { njtEstimates: _absent, ...withoutPredictions } = await runEtaBacktest(without.reader, from, to);
+  expect(JSON.stringify(legacy)).toBe(JSON.stringify(withoutPredictions));
+  for (const n of [5, 10, 15, 20, 30]) {
+    expect(njtEstimates.betweenFixes.allRoutes[n]).toMatchObject({
+      scored: 1, kinds: { arrival: 1, departure: 0 }, medianSeconds: 300, medianAbsSeconds: 300, medianAbsBest: 270, medianAbsWorst: 330,
+      p90AbsSeconds: 300, within1Min: 0, within3Min: 0, earlyOver1Min: 0,
+      schedule: { medianAbsSeconds: 300, clearlyBetter: null },
+    });
+    expect(njtEstimates.atStop.byRoute['166']![n]).toMatchObject({ scored: 1, kinds: { arrival: 0, departure: 1 }, medianSeconds: 330, medianAbsBest: null });
+    expect(njtEstimates.all.allRoutes[n]).toMatchObject({ scored: 2, kinds: { arrival: 1, departure: 1 }, medianSeconds: 315 });
+  }
+  for (const marker of [tripId, secondTrip, vehicleId, stopId, context.key, String(midnight), String(commonLat)]) {
+    expect(JSON.stringify(njtEstimates)).not.toContain(marker);
+  }
+});
+
+it('uses the exact earlier fix as a strict cutoff and classifies from the latest eligible estimate', async () => {
+  const archive = fakeArchive(), context = archive.schedule(), lower = midnight - 30_250;
+  archive.batch(lower - 30_000, context, [], undefined, { tripChanges: [
+    liveChange(lower - 30_000, { predictionRows: [[1, 360, 0]] }),
+  ] });
+  archive.batch(lower, context, [record(lower, 23.1314), record(lower, 23.1314, undefined, secondTrip)], undefined, { tripChanges: [
+    liveChange(lower, { predictionRows: [[1, 300, 0]] }), liveChange(lower, { predictionRows: [[1, 300, 0]] }, secondTrip),
+  ] });
+  archive.batch(lower + 1000, context, [], undefined, { tripChanges: [liveChange(lower + 1000, { predictionRows: [[1, 230, 0]] })] });
+  archive.batch(midnight + 30_000, context, [record(midnight + 30_000, 23.1354), record(midnight + 30_000, 23.1354, undefined, secondTrip)]);
+  const { njtEstimates: { betweenFixes } } = await runEtaBacktest(archive.reader, from, to);
+  expect(betweenFixes.byRoute['165T']![5]).toMatchObject({ scored: 0, abstained: { 'passed-first': 1, 'skipped-over': 0, none: 0 } });
+  expect(betweenFixes.byRoute['166']![5]).toMatchObject({ scored: 0, abstained: { 'passed-first': 0, 'skipped-over': 0, none: 1 } });
+  expect(betweenFixes.allRoutes[5]).toMatchObject({ medianSeconds: null, medianAbsSeconds: null, medianAbsBest: null, medianAbsWorst: null,
+    p90AbsSeconds: null, within1Min: null, within3Min: null, earlyOver1Min: null, schedule: { medianAbsSeconds: null, clearlyBetter: null } });
+});
+
+it('distinguishes a skipped window, a bus that passed first, and missing saved estimates, including an omitted batch', async () => {
+  const archive = fakeArchive(), third = 'synthetic-third-trip';
+  const context = archive.schedule('synthetic-abstentions', undefined, ds => ds.trips.push({ ...ds.trips[0]!, id: third }));
+  const first = midnight - 360_000, later = midnight - 180_000;
+  archive.batch(first, context, [], undefined, { tripChanges: [
+    liveChange(first, { predictionRows: [[1, 360, 0]] }), liveChange(first, { predictionRows: [[1, 360, 0]] }, secondTrip),
+  ] });
+  archive.batch(later, context, [], undefined, { tripChanges: [liveChange(later, { predictionRows: [[1, 240, 0]] })] });
+  archive.batch(later + 1000, context, [], undefined, { omissionReason: 'predictions-payload-limit', tripChanges: [
+    liveChange(later + 1000, {}, tripId), liveChange(later + 1000, { predictionRows: [[1, 300, 0]] }, third),
+  ] });
+  archive.batch(midnight, context, [tripId, secondTrip, third].map(id => record(midnight, middleLon, undefined, id)), undefined, {
+    tripChanges: [liveChange(midnight, { predictionRows: [[1, 300, 0]] }, third)], // At an unbounded pass, equality still excludes it.
+  });
+  const { njtEstimates } = await runEtaBacktest(archive.reader, from, to);
+  expect(njtEstimates.omittedBatches).toBe(1);
+  expect(njtEstimates.atStop.allRoutes[5]).toMatchObject({ scored: 0, abstained: { 'passed-first': 1, 'skipped-over': 1, none: 1 } });
+  expect(njtEstimates.atStop.byRoute['165T']![5]!.abstained).toEqual({ 'passed-first': 0, 'skipped-over': 1, none: 1 });
+});
+
+it('drops cancelled trips and skipped stops before the pass, keeps other stops, and counts malformed rows', async () => {
+  const archive = fakeArchive(), context = archive.schedule(), at = midnight - 360_000;
+  archive.batch(at, context, [], undefined, { tripChanges: [
+    liveChange(at, { predictionRows: [[1, 300, 0], [2, 300, 1], [-1, 300, 0], [3, 300, 0], [1, 1.5, 0], [1, -at, 0], [1, 300, 2], [1, 300]] }),
+    liveChange(at, { predictions: [prediction(at, at + 300_000), prediction(at, at + 300_000, 'departure', 2),
+      prediction(at, 0), prediction(at, at + 0.5), prediction(at - 1, at + 300_000), prediction(at, at + 300_000, 'departure', 1.5)] }, secondTrip),
+    liveChange(at - 0.5, { predictionRows: [[1, 300, 0]] }),
+  ] });
+  archive.batch(at + 60_000, context, [], undefined, { tripChanges: [
+    liveChange(at + 60_000, { skippedStops: [1], predictionRows: [[1, 300, 0]] }),
+    liveChange(at + 60_000, { cancelled: true, predictionRows: [[1, 300, 0], [2, 300, 1]] }, secondTrip),
+  ] });
+  archive.batch(midnight, context, [record(midnight, middleLon), record(midnight, middleLon, undefined, secondTrip)]);
+  archive.batch(midnight + 120_000, context, [record(midnight + 120_000, 23.1434), record(midnight + 120_000, 23.1434, undefined, secondTrip)]);
+  const { njtEstimates } = await runEtaBacktest(archive.reader, from, to);
+  expect(njtEstimates.malformedRows).toBe(11);
+  expect(njtEstimates.atStop.allRoutes[5]).toMatchObject({ scored: 1, abstained: { none: 3 }, kinds: { arrival: 0, departure: 1 } });
+  expect(njtEstimates.atStop.byRoute['166']![5]).toMatchObject({ scored: 0, abstained: { none: 2 } });
+});
+
+it('honors skips and cancellations after the lower GPS bound but before the measured pass', async () => {
+  const archive = fakeArchive(), context = archive.schedule(), at = midnight - 300_000, lower = midnight - 30_000;
+  archive.batch(at, context, [], undefined, { tripChanges: [liveChange(at, { predictionRows: [[1, 300, 0]] }),
+    liveChange(at, { predictionRows: [[1, 300, 0]] }, secondTrip)] });
+  archive.batch(lower, context, [record(lower, 23.1314), record(lower, 23.1314, undefined, secondTrip)]);
+  const cancel = midnight - 5000;
+  archive.batch(cancel, context, [], undefined, { omissionReason: 'predictions-payload-limit', tripChanges: [
+    liveChange(cancel, { skippedStops: [1] }), liveChange(cancel, { cancelled: true }, secondTrip),
+  ] });
+  archive.batch(midnight + 30_000, context, [record(midnight + 30_000, 23.1354), record(midnight + 30_000, 23.1354, undefined, secondTrip)]);
+  const { njtEstimates } = await runEtaBacktest(archive.reader, from, to);
+  expect(njtEstimates.betweenFixes.allRoutes[5]).toMatchObject({ scored: 0, abstained: { none: 2 } });
+  expect(njtEstimates.omittedBatches).toBe(1);
+});
+
+it('discards scores when a second vehicle reports later, while the legacy report keeps its original pass', async () => {
+  const archive = fakeArchive(), context = archive.schedule(), at = midnight - 300_000;
+  archive.batch(at, context, [], undefined, { tripChanges: [liveChange(at, { predictionRows: [[1, 300, 0]] }),
+    liveChange(at, { predictionRows: [[1, 300, 1]] }, secondTrip)] });
+  archive.batch(midnight, context, [record(midnight, middleLon), record(midnight, middleLon, undefined, secondTrip)]);
+  const next = midnight + 86_400_000;
+  archive.batch(next, context, [record(next, 23.1374, undefined, tripId, serviceDate, 'synthetic-replacement')]);
+  const report = await runEtaBacktest(archive.reader, from, '2026-11-12');
+  expect(report.multiVehicleTrips.trips).toBe(1);
+  expect(report.njtEstimates.multiVehicleTripsExcluded).toBe(1);
+  expect(report.scores.cell.all.allRoutes.scores[0]?.predicted).toBe(2);
+  expect(report.njtEstimates.all.allRoutes[5]).toMatchObject({ scored: 1, kinds: { arrival: 0, departure: 1 } });
+  expect(report.njtEstimates.all.byRoute['165T']![5]).toMatchObject({ scored: 0, abstained: { 'passed-first': 0, 'skipped-over': 0, none: 0 } });
+});
+
+it('counts omitted batches and trips with two buses only where estimates are scored', async () => {
+  const archive = fakeArchive(), context = archive.schedule(), unknown = archive.schedule('synthetic-missing');
+  archive.missing.add(unknown.key);
+  const omitted = { omissionReason: 'predictions-payload-limit', tripChanges: [] };
+  archive.batch(midnight - 60_000, unknown, [], undefined, omitted);
+  archive.batch(midnight, context, [record(midnight, middleLon)], undefined, omitted);
+  archive.batch(midnight + 60_000, context, [record(midnight + 60_000, 23.1374, undefined, tripId, serviceDate, 'synthetic-replacement')]);
+  const full = await runEtaBacktest(archive.reader, from, to);
+  expect(full.objectsSkipped['unknown-schedule']).toBe(1);
+  expect(full.njtEstimates).toMatchObject({ omittedBatches: 1, multiVehicleTripsExcluded: 1 });
+  // The later folder alone does not cover the trip's service date, so nothing was left out of its scores.
+  const partial = await runEtaBacktest(archive.reader, to, to);
+  expect(partial.multiVehicleTrips.trips).toBe(1);
+  expect(partial.njtEstimates.multiVehicleTripsExcluded).toBe(0);
+});
+
+it('reports passes from explicit stop calls apart, so the groups add up to all passes', async () => {
+  const archive = fakeArchive(), context = archive.schedule(), at = midnight - 300_000;
+  archive.batch(at, context, [], undefined, { tripChanges: [liveChange(at, { predictionRows: [[1, 300, 0]] }),
+    liveChange(at, { predictionRows: [[1, 300, 0]] }, secondTrip)] });
+  archive.batch(midnight, context, [record(midnight, middleLon, stopCall), record(midnight, middleLon, undefined, secondTrip)]);
+  const { njtEstimates } = await runEtaBacktest(archive.reader, from, to);
+  const scored = (group: 'betweenFixes' | 'atStop' | 'stopCall' | 'all') => njtEstimates[group].allRoutes[5]!.scored;
+  expect([scored('betweenFixes'), scored('atStop'), scored('stopCall'), scored('all')]).toEqual([0, 1, 1, 2]);
+});
+
+it.each([
+  { date: '20261109', start: from, end: '2026-11-11', hour: 47, pass: '2026-11-11T04:00:00Z' },
+  { date: '20261101', start: '2026-11-01', end: '2026-11-02', hour: 18, pass: '2026-11-01T23:00:00Z' },
+])('scores only fully covered service dates, including GTFS hour $hour on $date', async ({ date, start, end, hour, pass }) => {
+  const archive = fakeArchive(), at = Date.parse(pass), first = at - 360_000;
+  const context = archive.schedule('synthetic-service-clock', hour * 3600, ds => {
+    ds.calendars.weekdays!.added.push(date);
+    // Include an early trip so starting on the late UTC folder is visibly incomplete for the overnight case.
+    if (hour === 47) ds.trips[1]!.times = [6 * 3600, 7 * 3600, 8 * 3600];
+    else ds.trips[1]!.times[2] = 21 * 3600;
+  });
+  // First observation may come many hours before the pass. The later one must not replace it.
+  const initial = hour === 47 ? Date.parse(start + 'T12:00:00Z') : first;
+  archive.batch(initial, context, [], undefined, { tripChanges: [liveChange(initial, { predictionRows: [[1, 300, 0]] }, tripId, date)] });
+  if (hour === 47) archive.batch(first, context, [], undefined, { tripChanges: [liveChange(first, { predictionRows: [[1, 300, 0]] }, tripId, date)] });
+  archive.batch(at, context, [record(at, middleLon, undefined, tripId, date)]);
+  const incompleteFolder = hour === 47 ? end : start;
+  const incomplete = await runEtaBacktest(archive.reader, incompleteFolder, incompleteFolder);
+  expect(incomplete.njtEstimates.all.allRoutes[5]).toMatchObject({ scored: 0, abstained: { none: 0 } });
+  expect(incomplete.passesHistoryOnly).toBe(1);
+  const complete = await runEtaBacktest(archive.reader, start, end);
+  expect(complete.njtEstimates.atStop.allRoutes[5]).toMatchObject({ scored: 1, medianSeconds: (at - initial) / 1000 - 300,
+    schedule: { medianAbsSeconds: 0 } });
+  // The next folder prunes this trip date. Even a stale report of a different bus cannot alter the final score.
+  const later = new Date(Date.parse(end + 'T00:00:00Z') + 86_400_000 * 3), afterPrune = later.toISOString().slice(0, 10);
+  archive.batch(+later, context, [record(+later, 23.1374, undefined, tripId, date, 'synthetic-stale-vehicle')]);
+  const longer = await runEtaBacktest(archive.reader, start, afterPrune);
+  expect(longer.njtEstimates.all.allRoutes[5]).toEqual(complete.njtEstimates.all.allRoutes[5]);
+});
 
 it('matches the archive schedule key format for a fixed feed version and raw digest', async () => {
   const version = 'synthetic-version-é';

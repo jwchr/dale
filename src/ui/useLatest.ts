@@ -3,6 +3,8 @@ import { LATEST_GROUPS, LATEST_PATH, type LatestResponse } from '../domain/lates
 
 const TIMEOUT_MS = 10_000;
 
+export type LatestRead = 'reading' | 'ok' | 'failed';
+
 function isLatestResponse(data: LatestResponse | null): data is LatestResponse {
   return data?.v === 1 && Number.isFinite(data.at) && Array.isArray(data.sources)
     && data.sources.every(source => source && typeof source.name === 'string' && typeof source.agency === 'string'
@@ -16,24 +18,27 @@ function isLatestResponse(data: LatestResponse | null): data is LatestResponse {
  * The newest saved reading of every agency feed, read again on this interval while the app is on screen.
  * `undefined` until the first answer, `null` when the last read failed. With `keepLast`, one failed read keeps the
  * answer already on screen; whoever shows it checks each reading's own age. A new `page` reads again at once.
+ * The last value says how the newest read is going, for a button that asks again.
  */
-export function useLatest(api: string | undefined, refreshMs: number, { keepLast = false, page }: { keepLast?: boolean; page?: string } = {}): [LatestResponse | null | undefined, () => void] {
+export function useLatest(api: string | undefined, refreshMs: number, { keepLast = false, page }: { keepLast?: boolean; page?: string } = {}): [LatestResponse | null | undefined, () => void, LatestRead] {
   const [data, setData] = useState<LatestResponse | null>();
   const [attempt, setAttempt] = useState(0);
+  const [read, setRead] = useState<LatestRead>('reading');
   useEffect(() => {
     if (!api) return;
     let refresh: ReturnType<typeof setInterval> | undefined;
     let active: AbortController | undefined;
-    const failed = () => setData(last => keepLast && last ? last : null);
+    const failed = () => { setData(last => keepLast && last ? last : null); setRead('failed'); };
     async function load() {
       if (active || document.visibilityState === 'hidden') return;
       const controller = new AbortController();
       active = controller;
+      setRead('reading');
       const deadline = setTimeout(() => controller.abort(), TIMEOUT_MS);
       try {
         const response = await fetch(api + LATEST_PATH, { signal: controller.signal });
         const next = response.ok ? await response.json() as LatestResponse : null;
-        if (active === controller) { if (isLatestResponse(next)) setData(next); else failed(); }
+        if (active === controller) { if (isLatestResponse(next)) { setData(next); setRead('ok'); } else failed(); }
       } catch {
         if (active === controller) failed();
       } finally {
@@ -59,5 +64,5 @@ export function useLatest(api: string | undefined, refreshMs: number, { keepLast
       stop();
     };
   }, [api, attempt, refreshMs, keepLast, page]);
-  return [data, useCallback(() => setAttempt(prev => prev + 1), [])];
+  return [data, useCallback(() => setAttempt(prev => prev + 1), []), read];
 }

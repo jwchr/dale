@@ -153,6 +153,8 @@ const store = rawStore ? {
   setItem: (key: string, value: string) => setItemNoted(() => rawStore, storageKey(key), value),
   removeItem: (key: string) => rawStore.removeItem(storageKey(key)),
 } : undefined;
+/** How many screens above home the browser's history is at (an older Dale saved `true` for its single marker). */
+const historyMark = (): number => Number((history.state as { dale?: number | true } | null)?.dale ?? 0);
 const MOVE_DONE_KEY = 'arriba.printedMoveDone.v1';
 function sourceHref(live: boolean): string {
   const url = new URL(location.href);
@@ -512,25 +514,31 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
   };
   /** Update the current screen's entry (for example the timetable's chosen day) without adding history. */
   const updateTop = (s: Screen) => setStack((st) => [...st.slice(0, -1), s]);
-  // The phone's or browser's own Back steps back inside Dale instead of leaving it mid-ride. Only a
-  // marker goes into the browser history; no stop, trip or location is put in the URL or state.
+  // The phone's or browser's own Back steps back inside Dale instead of leaving it mid-ride. Each screen above
+  // home has its own numbered marker in the browser history, added when the rider opens it: Chrome on Android
+  // skips the whole app if a marker is added right after a Back press, so Back never adds one. Only the number
+  // is kept; no stop, trip or location is put in the URL or state.
   const depth = useRef(stack.length);
   depth.current = stack.length;
-  // Our own history.back() (consuming the marker on the way home) must not pop a screen the rider
-  // opens before its popstate arrives.
+  // While our own history.go() is on its way, its popstate must not pop a screen the rider opens meanwhile.
   const ownPop = useRef(false);
-  useEffect(() => {
-    if (stack.length > 1 && !history.state?.dale) history.pushState({ dale: true }, '');
-    if (stack.length === 1 && history.state?.dale) { ownPop.current = true; history.back(); }
-  }, [stack.length]);
+  const matchHistory = () => {
+    if (ownPop.current) return;
+    const wanted = depth.current - 1;
+    for (let mark = historyMark() + 1; mark <= wanted; mark++) history.pushState({ dale: mark }, '');
+    if (historyMark() > wanted) { ownPop.current = true; history.go(wanted - historyMark()); }
+  };
+  useEffect(matchHistory, [stack.length]);
   useEffect(() => {
     const onPop = () => {
-      if (ownPop.current) { ownPop.current = false; if (depth.current > 1 && !history.state?.dale) history.pushState({ dale: true }, ''); return; }
-      if (depth.current > 1) back();
+      const mark = historyMark();
+      if (!ownPop.current && mark < depth.current - 1) { setStack((st) => st.slice(0, mark + 1)); return; }
+      ownPop.current = false;
+      matchHistory();
     };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [reversedIds, setReversedIds] = useState<Set<string>>(() => new Set());
   const toggleReversed = (id: string) => setReversedIds((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const t = strings[settings.lang];

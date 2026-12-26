@@ -12,6 +12,10 @@ export const tripNoticeStrings = {
     posted: (date: string) => `Posted ${date}`,
     newTab: 'opens NJ Transit',
     tunnelAt: (time: string) => `Port Authority, ${time}`,
+    tunnelName: 'Lincoln Tunnel + helix',
+    refresh: 'Refresh',
+    checking: 'Port Authority, checking…',
+    checkFailed: (at: string) => `${at}, check failed`,
   },
   es: {
     notice: (lines: readonly string[]) => `Aviso de NJ Transit para la ${list('es', lines)}`,
@@ -21,5 +25,9 @@ export const tripNoticeStrings = {
     posted: (date: string) => `Publicado el ${date}`,
     newTab: 'abre NJ Transit',
     tunnelAt: (time: string) => `Port Authority, ${time}`,
+    tunnelName: 'Lincoln Tunnel + hélice',
+    refresh: 'Actualizar',
+    checking: 'Port Authority, comprobando…',
+    checkFailed: (at: string) => `${at}, sin respuesta`,
   },
 };

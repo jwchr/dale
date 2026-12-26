@@ -203,6 +203,22 @@ describe('service worker', () => {
     expect(calls.map(({ url }) => url).sort()).toEqual(Object.keys(files).sort());
   });
 
+  it('saves the road graph on demand and never reuses a different graph version', async () => {
+    const old = '/dale/data/roads.dat?v=1-1', updated = '/dale/data/roads.dat?v=2-1';
+    const at = (path: string) => ORIGIN + path;
+    registerWorker('test-build', '/dale/', { all: ['assets/index-chase.js', 'assets/roads.worker-chase.js'] });
+    net = async (url) => new Response(url === at('/dale/') ? '<script src="/dale/assets/index-chase.js"></script>' : 'asset');
+    await lifecycle('install');
+    expect(calls.map(call => call.url)).not.toEqual(expect.arrayContaining([expect.stringMatching(/roads\.(dat|worker-)/)]));
+    net = async () => new Response('old graph');
+    const first = handle(get(old));
+    expect(await (await first.res!).text()).toBe('old graph');
+    await Promise.all(first.kept);
+    net = () => Promise.reject(new TypeError('offline'));
+    expect(await (await answer(get(old))).text()).toBe('old graph');
+    await expect(answer(get(updated))).rejects.toThrow('offline');
+  });
+
   it('opens the saved script offline even when the host answers Vary: Origin and the page asks with crossorigin', async () => {
     saved.set(`${ORIGIN}/dale/assets/index-abc.js`, new Response('js', { headers: { vary: 'Origin' } }));
     expect(await (await answer(get('/dale/assets/index-abc.js', 'cors'))).text()).toBe('js');

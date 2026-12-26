@@ -55,7 +55,10 @@ async function setup(page: Page, lang: 'en' | 'es', opts: { noGeometry?: boolean
   await expect(row).toBeVisible();
   await expect(row.locator('.load-full')).toHaveText(opts.full ? [strings[lang].live.rows.full] : []);
   // The badge gives the GPS report's own source and age, unless the road-miles line already does (Codex, #579).
-  await expect(row.locator('.load-source')).toHaveText(opts.full && opts.noGeometry ? [strings[lang].live.rows.fullSource(Math.round((state.now - state.observedAt) / 1000))] : []);
+  // The page's clock keeps running while it loads, so on a slow machine the age can be a few seconds more.
+  const age = Math.round((state.now - state.observedAt) / 1000);
+  const sources = Array.from({ length: 6 }, (_, extra) => strings[lang].live.rows.fullSource(age + extra));
+  await expect(row.locator('.load-source')).toHaveText(opts.full && opts.noGeometry ? [new RegExp(`^(${sources.join('|')})$`)] : []);
   if (opts.full) await row.screenshot({ path: `test-results/row-full-${lang}${opts.noGeometry ? '-aged' : ''}.png` });
   await row.getByRole('button').first().click();
   return state;

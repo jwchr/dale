@@ -120,8 +120,9 @@ export function officialSeconds(trip: Trip, stopIndex: number): number | undefin
 }
 
 export type SkipReason = 'unknown-trip' | 'outside-corridor' | 'stop-mismatch' | 'inactive-date' | 'estimated-time' | 'implausible-delay';
+type ArrivalObserver = (event: ArrivalEvent, observation: ObservedArrival, scheduledAt: number) => void;
 /** Match each observed arrival to its scheduled time. Only NJ Transit's own times count, never Dale's estimates. */
-export function arrivalEvents(ds: Dataset, arrivals: readonly ObservedArrival[]): { events: ArrivalEvent[]; skipped: Partial<Record<SkipReason, number>> } {
+export function arrivalEvents(ds: Dataset, arrivals: readonly ObservedArrival[], observe?: ArrivalObserver): { events: ArrivalEvent[]; skipped: Partial<Record<SkipReason, number>> } {
   const trips = new Map(ds.trips.map((t) => [t.id, t])), patterns = new Map(ds.patterns.map((p) => [p.id, p]));
   const routes = new Map(ds.routes.map((r) => [r.id, r]));
   const events: ArrivalEvent[] = [], skipped: Partial<Record<SkipReason, number>> = {};
@@ -138,7 +139,8 @@ export function arrivalEvents(ds: Dataset, arrivals: readonly ObservedArrival[])
     const seconds = officialSeconds(trip, a.stopIndex);
     if (seconds === undefined) { skip('estimated-time'); continue; }
     const day = dayIndex(serviceDate);
-    const delaySeconds = Math.round((a.observedAt - tripTimeAt(ds, trip, serviceDate, a.stopIndex)) / 1000);
+    const scheduledAt = tripTimeAt(ds, trip, serviceDate, a.stopIndex);
+    const delaySeconds = Math.round((a.observedAt - scheduledAt) / 1000);
     if (!(day >= 0 && day < MAX_DAY_INDEX) || delaySeconds < -MAX_EARLY_SECONDS || delaySeconds > MAX_LATE_SECONDS) { skip('implausible-delay'); continue; }
     const window = a.notBefore !== undefined ? Math.round((a.observedAt - a.notBefore) / 1000) : undefined;
     // An at-stop pass has no later fix, so its true time has no upper bound (plan docs/ETA_BACKTEST.md).
@@ -152,6 +154,7 @@ export function arrivalEvents(ds: Dataset, arrivals: readonly ObservedArrival[])
     const arrival = trip.arrivals?.[a.stopIndex];
     if (arrival != null && arrival !== seconds) Object.defineProperty(event, 'arrivalDiffSeconds', { value: seconds - arrival });
     events.push(event);
+    observe?.(event, a, scheduledAt);
   }
   return { events, skipped };
 }
@@ -197,7 +200,7 @@ function gpsArrivals(ds: Dataset, samples: readonly VehicleObservation[], gps: G
  * decides arrivals from explicit stop calls; an arrival whose first stopped sample is a carried-over one was already
  * counted before. GPS stop passes fill in the rest; a stop with an explicit stop call in the same samples keeps that.
  */
-export function deriveArrivals(ds: Dataset, samples: readonly VehicleObservation[], continuity: Continuity = {}, gps: GpsContinuity = {}) {
+export function deriveArrivals(ds: Dataset, samples: readonly VehicleObservation[], continuity: Continuity = {}, gps: GpsContinuity = {}, observe?: ArrivalObserver) {
   const carried: VehicleObservation[] = Object.entries(continuity).map(([tripInstanceId, [observedAt, stopId, stopIndex]]) =>
     ({ tripInstanceId, vehicleId: '', observedAt, lat: 0, lon: 0, stopCall: { status: 'stopped_at', stopId, stopIndex } }));
   const fresh = new Set(samples.filter((s) => s.stopCall).map((s) => `${s.tripInstanceId}\u0000${s.observedAt}\u0000${s.stopCall!.stopIndex}`));
@@ -212,7 +215,7 @@ export function deriveArrivals(ds: Dataset, samples: readonly VehicleObservation
     newest = Math.max(newest, s.observedAt);
     if (s.stopCall && s.observedAt >= (next[s.tripInstanceId]?.[0] ?? -Infinity)) next[s.tripInstanceId] = [s.observedAt, s.stopCall.stopId, s.stopCall.stopIndex];
   }
-  return { ...arrivalEvents(ds, arrivals), continuity: bounded(next, newest), gps: bounded(fromGps.gps, newest) };
+  return { ...arrivalEvents(ds, arrivals, observe), continuity: bounded(next, newest), gps: bounded(fromGps.gps, newest) };
 }
 
 const better = (a: RecordTuple, b: RecordTuple, score: (t: RecordTuple) => number) =>
