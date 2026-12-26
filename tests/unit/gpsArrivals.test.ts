@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GPS_BRACKET_MS, gpsPasses, validFix, type GpsFix } from '../../src/domain/gpsArrivals';
+import { GPS_BRACKET_MS, busTag, gpsPasses, onTripRun, validFix, type GpsFix } from '../../src/domain/gpsArrivals';
 import { deriveArrivals, type GpsContinuity } from '../../src/domain/arrivalConfidence';
 import { liveDataset } from '../helpers/liveBus';
 import { metres } from '../../src/domain/tripProgress';
@@ -15,6 +15,17 @@ const fix = (p: number, at: number): GpsFix => ({ lat: 40.9 + p * 0.01, lon: -74
 const ids = (r: ReturnType<typeof gpsPasses>) => r.passes.map((p) => p.stopIndex);
 
 describe('stop passes from bus GPS (docs/plans/2026-12-03-gps-arrivals.md)', () => {
+  it('counts a fix for a trip only once the run can have reached it (Dec 26, 2026)', () => {
+    const end = T0 + 40 * MIN, on = (p: number, minute: number) => onTripRun(fix(p, T0 + minute * MIN), T0, end, stops.at(-1));
+    // Hours before the start the bus is parked, or still on its last trip; from three minutes before, it is on this one.
+    expect([-180, -10, -4].map((m) => on(1, m))).toEqual([false, false, false]);
+    expect([-3, 0, 5].map((m) => on(1, m))).toEqual([true, true, true]);
+    // Still at the last stop in the first half of the run: it has yet to drive out to its first stop.
+    expect([-3, 0, 19].map((m) => on(4, m))).toEqual([false, false, false]);
+    expect([20, 40, 90].map((m) => on(4, m))).toEqual([true, true, true]);
+    expect(onTripRun(fix(4, T0), T0, end, { id: 'S4', name: 'Stop 4' })).toBe(true);
+  });
+
   it('counts a stop when a fix is at it, at that fix time', () => {
     const r = gpsPasses(stops, [fix(0.5, T0), fix(1, T0 + MIN)]);
     expect(r.passes).toEqual([{ stopIndex: 1, at: T0 + MIN, notBefore: T0, how: 'at-stop' }]);
@@ -256,6 +267,77 @@ describe('GPS pass boundaries', () => {
     [{ lat: 0, lon: 0 }, false],
   ] as const)('validates the geographic fix %j as %s', (coords, valid) => {
     expect(validFix(coords)).toBe(valid);
+  });
+});
+
+describe('a trip two buses report (Dec 26, 2026)', () => {
+  const tripInstanceId = 'T1@20261104', start = Date.parse('2026-11-04T12:00:00Z');
+  const ds = { ...liveDataset, stops, patterns: liveDataset.patterns.map(p => p.id === 'P1' ? { ...p, stopIds: stops.map(s => s.id) } : p),
+    trips: liveDataset.trips.map(t => t.id === 'T1' ? { ...t, times: stops.map((_, i) => 7 * 3600 + i * 60), arrivals: undefined, estimated: [] } : t) };
+  const sample = (vehicleId: string, position: number, minutes: number) => ({ tripInstanceId, vehicleId,
+    lat: 40.9 + position * 0.01, lon: -74.0, observedAt: start + minutes * MIN });
+  const arrivals = (r: ReturnType<typeof deriveArrivals>) => r.events.map(e => [e.key.stopId, (e.arrivedAt - start) / MIN]).sort();
+  // Reports once a minute, one stop a minute, each stop passed half a minute after a report.
+  const running = (bus: string, from = 0) => [0.5, 1.5, 2.5, 3.5].map((p, i) => sample(bus, p, from + i));
+  const alone = [['S1', 0.5], ['S2', 1.5], ['S3', 2.5]];
+
+  it('a second bus waiting at the far end does not hide the stops of the bus that runs', () => {
+    const parked = [0, 1, 2, 3].map(m => sample('B', 3.6, m + 0.25));
+    expect(arrivals(deriveArrivals(ds, running('A')))).toEqual(alone);
+    expect(arrivals(deriveArrivals(ds, [...running('A'), ...parked]))).toEqual(alone);
+    // The same one report at a time, the way the live collector saves them.
+    let gps: GpsContinuity = {};
+    const seen = [...parked, ...running('A')].sort((a, b) => a.observedAt - b.observedAt).flatMap(s => {
+      const r = deriveArrivals(ds, [s], {}, gps); gps = JSON.parse(JSON.stringify(r.gps)); return arrivals(r);
+    });
+    expect(seen.sort()).toEqual(alone);
+  });
+
+  it('does not count the wait at the last stop before the run, nor let it hide the run (Dec 26, 2026)', () => {
+    const waiting = [-60, -40, -20, -10, 0].map(m => sample('A', 4, m));
+    expect(arrivals(deriveArrivals(ds, waiting))).toEqual([]);
+    expect(arrivals(deriveArrivals(ds, [...waiting, ...running('A', 1)]))).toEqual(alone.map(([id, at]) => [id, (at as number) + 1]));
+  });
+
+  it('counts no stop between one bus and the other', () => {
+    expect(arrivals(deriveArrivals(ds, [sample('A', 0.5, 0), sample('B', 2.5, 2)]))).toEqual([]);
+  });
+
+  it('gives a stop both buses pass the earlier time, whichever is read first', () => {
+    const later = running('B', 1);
+    expect(arrivals(deriveArrivals(ds, [...running('A'), ...later]))).toEqual(alone);
+    expect(arrivals(deriveArrivals(ds, [...later, ...running('A')]))).toEqual(alone);
+  });
+
+  /** The saved position as it was before Dec 26, 2026: its key ended at the stops, with no bus. */
+  const savedBefore = (first: ReturnType<typeof sample>): GpsContinuity =>
+    Object.fromEntries(Object.entries(deriveArrivals(ds, [first]).gps).map(([key, carry]) => [key.split('\u0000').slice(0, 2).join('\u0000'), carry]));
+
+  it('continues a position saved before buses were told apart, for one bus only', () => {
+    const [first, second] = running('');
+    const next = deriveArrivals(ds, [{ ...second!, vehicleId: 'A' }, sample('B', 3.5, 1)], {}, savedBefore(first!));
+    expect(arrivals(next)).toEqual([['S1', 0.5]]);
+    expect(Object.keys(next.gps).map(k => k.split('\u0000')[2]).sort()).toEqual(['A', 'B']);
+  });
+
+  it('does not hand that saved position to a bus that only waits at the last stop', () => {
+    const [first, second] = running('');
+    const next = deriveArrivals(ds, [sample('B', 4, 0.6), { ...second!, vehicleId: 'A' }], {}, savedBefore(first!));
+    expect(arrivals(next)).toEqual([['S1', 0.5]]);
+  });
+
+  it('does not hand the position of a bus with no number to one that has it (Neon #611)', () => {
+    const [first, second] = running(''), before = deriveArrivals(ds, [first!]);
+    expect(arrivals(deriveArrivals(ds, [{ ...second!, vehicleId: 'A' }], {}, before.gps))).toEqual([]);
+    expect(arrivals(deriveArrivals(ds, [second!], {}, before.gps))).toEqual([['S1', 0.5]]);
+  });
+
+  it('tells buses apart by a short tag that is not the bus number', () => {
+    expect(busTag('4417')).toMatch(/^[0-9a-z]{1,4}$/);
+    expect(busTag('4417')).not.toBe('4417');
+    expect(busTag('4417')).toBe(busTag('4417'));
+    expect(new Set(Array.from({ length: 200 }, (_, i) => busTag(String(4400 + i)))).size).toBe(200);
+    for (const bad of [undefined, null, 4417, '', 'x'.repeat(257)]) expect(busTag(bad)).toBe('');
   });
 });
 

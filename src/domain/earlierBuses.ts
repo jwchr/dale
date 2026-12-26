@@ -4,7 +4,7 @@ import { addDays, localHour, localYmd } from './time';
 import { validServiceDate, type LivePrediction } from './liveBus';
 import type { Dataset, Departure, Pattern, Trip } from './types';
 import { boardIndex, placeIndex, samePlace } from './place';
-import { gpsPasses, validFix, type GpsCarry, type GpsFix } from './gpsArrivals';
+import { GPS_CONTINUITY_MS, busTag, gpsPasses, onTripRun, validFix, type GpsCarry, type GpsFix } from './gpsArrivals';
 
 export interface EarlierQuery { route: string; stop: string; direction: 0 | 1 }
 export interface EarlierTime {
@@ -30,7 +30,10 @@ export interface EarlierTrip {
   gps: Record<string, number>;
   /** Stop passes estimated from GPS positions, by stop index. */
   est?: Record<string, number>;
-  /** gpsPasses carry: a time, a position along the trip and the highest stop counted. Never coordinates. */
+  /** gpsPasses carry of each bus reporting the trip, by `busTag`: a time, a position along the trip and the highest
+   * stop counted. Never coordinates. */
+  fixes?: Record<string, GpsCarry>;
+  /** The one carry kept before buses were told apart (Dec 2026); the first bus seen takes it over. */
   fix?: GpsCarry;
   predictions: Record<string, LivePrediction>;
   updatedAt?: number;
@@ -99,7 +102,7 @@ export function createEarlierDomain(ds: Dataset) {
     // last scheduled call is the latest boarding any rider can have (CodeRabbit #424).
     const runsToday = (m: { trip: Trip; pattern: Pattern; date: string }) =>
       localYmd(tripTimeAt(ds, m.trip, m.date, m.pattern.stopIds.length - 1), tz) === today;
-    const reportedToday = (row: EarlierTrip) => [row.progress?.[0], row.updatedAt, row.cancelledAt, row.fix?.[0],
+    const reportedToday = (row: EarlierTrip) => [row.progress?.[0], row.updatedAt, row.cancelledAt, row.fix?.[0], ...Object.values(row.fixes ?? {}).map(c => c[0]),
       ...Object.values(row.gps), ...Object.values(row.est ?? {}), ...Object.values(row.predictions).map(p => p.observedAt)]
       .some(at => typeof at === 'number' && Number.isFinite(at) && localYmd(at, tz) === today);
     return Object.fromEntries(Object.entries(rows).filter(([id, row]) => {
@@ -110,16 +113,16 @@ export function createEarlierDomain(ds: Dataset) {
   /** `pruneAfter` false lets a replay of stored batches prune once at the end (CodeRabbit #424): pruning after each
    * batch by the processing clock dropped late-night evidence that a later batch in the same replay reports again. */
   function fold(state: EarlierState, raw: unknown, now: number, pruneAfter = true) {
-    const batch = raw as { records?: { observation?: { tripInstanceId?: string; observedAt?: number; lat?: number; lon?: number; stopCall?: { status: string; stopIndex: number; stopId: string } } }[];
+    const batch = raw as { records?: { observation?: { tripInstanceId?: string; vehicleId?: string; observedAt?: number; lat?: number; lon?: number; stopCall?: { status: string; stopIndex: number; stopId: string } } }[];
       tripChanges?: { tripInstanceId: string; observedAt: number; cancelled?: boolean; skippedStops?: number[]; predictions?: LivePrediction[]; predictionRows?: unknown }[] };
     const keep = keepAt(now);
     const validAt = (at: unknown): at is number => typeof at === 'number' && Number.isSafeInteger(at) && at > 0 && at <= now;
-    const fixes = new Map<string, GpsFix[]>();
+    const fixes = new Map<string, Map<string, GpsFix[]>>();
     for (const r of batch.records ?? []) {
       const o = r.observation, call = o?.stopCall;
       if (o && typeof o.tripInstanceId === 'string' && validAt(o.observedAt) && validFix({ lat: o.lat, lon: o.lon })) {
-        const id = o.tripInstanceId, list = fixes.get(id) ?? [];
-        list.push({ at: o.observedAt, lat: o.lat as number, lon: o.lon as number }); fixes.set(id, list);
+        const id = o.tripInstanceId, bus = busTag(o.vehicleId), buses = fixes.get(id) ?? new Map<string, GpsFix[]>(), list = buses.get(bus) ?? [];
+        list.push({ at: o.observedAt, lat: o.lat as number, lon: o.lon as number }); buses.set(bus, list); fixes.set(id, buses);
       }
       if (!o || typeof o.tripInstanceId !== 'string' || !validAt(o.observedAt) || !call || call.status !== 'stopped_at') continue;
       const m = keep(o.tripInstanceId);
@@ -132,17 +135,31 @@ export function createEarlierDomain(ds: Dataset) {
         row.progress = [o.observedAt, call.stopIndex];
     }
     // NJ Transit never sends STOPPED_AT, so most passes come from positions. The carry holds no coordinates.
-    for (const [id, list] of fixes) {
+    // Each bus reporting a trip is followed on its own, and the first one at a stop counts.
+    for (const [id, buses] of fixes) {
       const m = keep(id); if (!m) continue;
-      const row = state.trips[id] ??= { gps: {}, predictions: {} };
-      const r = gpsPasses(m.pattern.stopIds.map(s => stopById.get(s)), list, row.fix);
-      if (r.carry) row.fix = r.carry;
-      for (const pass of r.passes) {
-        const est = row.est ??= {};
-        est[pass.stopIndex] = Math.min(est[pass.stopIndex] ?? Infinity, pass.at);
-        dropStopPredictions(row, pass.stopIndex);
-        if (!row.progress || pass.stopIndex > row.progress[1]) row.progress = [pass.at, pass.stopIndex];
+      const line = m.pattern.stopIds.map(s => stopById.get(s));
+      const startsAt = tripTimeAt(ds, m.trip, m.date, 0), endsAt = tripTimeAt(ds, m.trip, m.date, line.length - 1);
+      const onRun = [...buses].map(([bus, seen]) => [bus, seen.filter(f => onTripRun(f, startsAt, endsAt, line.at(-1)))] as const)
+        .filter(([, list]) => list.length);
+      // A bus only waiting for the trip saves nothing: it would take a place another trip needs.
+      if (!onRun.length) continue;
+      const row = state.trips[id] ??= { gps: {}, predictions: {} }, saved: Record<string, GpsCarry> = { ...row.fixes };
+      for (const [bus, list] of onRun) {
+        const r = gpsPasses(line, list, saved[bus] ?? row.fix);
+        delete row.fix;
+        if (r.carry) saved[bus] = r.carry;
+        for (const pass of r.passes) {
+          const est = row.est ??= {};
+          est[pass.stopIndex] = Math.min(est[pass.stopIndex] ?? Infinity, pass.at);
+          dropStopPredictions(row, pass.stopIndex);
+          if (!row.progress || pass.stopIndex > row.progress[1]) row.progress = [pass.at, pass.stopIndex];
+        }
       }
+      // By the reports' own time, not the clock: a replay reads batches that are hours old.
+      const newest = Math.max(...onRun.flatMap(([, list]) => list.map(f => f.at)));
+      const kept = Object.entries(saved).filter(([, c]) => newest - c[0] <= GPS_CONTINUITY_MS);
+      if (kept.length) row.fixes = Object.fromEntries(kept); else delete row.fixes;
     }
     for (const u of batch.tripChanges ?? []) {
       if (typeof u.tripInstanceId !== 'string' || !validAt(u.observedAt)) continue;
