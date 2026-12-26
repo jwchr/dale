@@ -1,11 +1,10 @@
+import { FILLER_DELAY } from './liveTrains';
 import { railLineByCode, railLineById, railLines } from './railLines';
 import { STATS_ZONE } from './stats';
 import { serviceTimeToInstant, validServiceDate } from './time';
 
 const HOUR = 3600, MAX_GAP = 600;
 const OVER = 122, ON_TIME_LAST = 6;
-/** NJ Transit fills some last stops with exactly 99 minutes (Gladstone, Dec 23, 2026) while the train runs near time. */
-const FILLER_DELAY = 99 * 60;
 const LINE_CODES = railLines().map(line => line.code);
 
 /** Feed and stop instants are Unix seconds, as in GTFS-RT. Dale's savedAt is Unix milliseconds. */
