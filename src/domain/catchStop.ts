@@ -1,11 +1,13 @@
 import type { Drive } from './roads';
 
+// Dale's own allowances, not measured. Every screen that uses them shows the minutes.
 export const PARK_AND_WALK_MS = 3 * 60_000;
 export const SAFE_MARGIN_MS = 3 * 60_000;
 
 export interface CatchStop {
   readonly index: number;
   readonly stopId: string;
+  /** The caller passes a live time only while it is fresh and not yet past; otherwise the timetable or nothing. */
   readonly bus?: { readonly at: number; readonly source: 'live' | 'schedule' };
 }
 
