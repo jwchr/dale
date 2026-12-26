@@ -13,7 +13,7 @@ import type { RailSchedule, RailTrip } from '../domain/railSchedule';
 import type { Drive, RoadPoint } from '../domain/roads';
 import type { NyNowWindow } from '../domain/nyNow';
 import { stationWalkM } from '../domain/walks';
-import { homeStations, PABT_TO_PENN, trainsHome, trainsToNy, type LastLeg, type TrainHome } from '../domain/trainsHome';
+import { homeStations, PABT_TO_PENN, TRAINS_SEARCHED, TRAINS_SHOWN, trainsHome, trainsToNy, type LastLeg, type TrainHome } from '../domain/trainsHome';
 import type { Lang } from './i18n';
 import { trainsHomeStrings } from './trainsHomeStrings';
 
@@ -102,7 +102,7 @@ export function useTrainsToNy(origin: RoadPoint | undefined, window: NyNowWindow
   const drives = found?.stations === stations ? found.drives : undefined;
   const mode = window?.mode, start = window && Math.floor(window.start / 60_000) * 60_000, end = window && Math.floor(window.end / 60_000) * 60_000;
   const result = useMemo(() => schedule && drives && mode && start !== undefined && end !== undefined
-    ? trainsToNy(schedule, stations, drives, { mode, start, end }) : undefined, [schedule, stations, drives, mode, start, end]);
+    ? trainsToNy(schedule, stations, drives, { mode, start, end }, TRAINS_SEARCHED) : undefined, [schedule, stations, drives, mode, start, end]);
   const foundTrains = result?.state === 'ok' ? result.trains : undefined;
   // The search runs once a minute; a train whose leave-by time has passed since then is dropped at once, as buses are.
   const visible = show && window && foundTrains ? foundTrains.filter(train => train.leaveBy >= window.start) : [];
@@ -121,9 +121,10 @@ export function useTrainsToNy(origin: RoadPoint | undefined, window: NyNowWindow
       ? train => liveTrainTimes(train, schedule.stations, pathTrainBoard) : undefined);
   }, [schedule, drives, stations, pathWindow, pathTrainBoard, usualPath]);
   const path = usePathChoice(searchPath, now, trip => !!window && trip.train.leaveBy >= window.start);
+  const trains = useTrainReadings(schedule, foundTrains, visible, minute, snapshot)
+    .filter(({ train, times }) => window && train.leaveBy - times.earlyMs >= window.start);
   return {
-    trains: useTrainReadings(schedule, foundTrains, visible, minute, snapshot)
-      .filter(({ train, times }) => window && train.leaveBy - times.earlyMs >= window.start),
+    trains: mode === 'arrive' ? trains.slice(-TRAINS_SHOWN) : trains.slice(0, TRAINS_SHOWN),
     path: path && schedule ? { trip: path, times: liveTrainTimes(path.train, schedule.stations, pathTrainBoard) } : undefined,
     mapDate: found?.mapDate,
     outside: result?.state === 'outside-timetable',
@@ -155,7 +156,7 @@ export function useTrainsHome(home: RoadPoint & { id: string } | undefined, now:
     return () => { active = false; stop(); };
   }, [stations, id, lat, lon]);
   const minute = Math.floor(now / 60_000);
-  const result = useMemo(() => schedule && stations.length ? trainsHome(schedule, stations, minute * 60_000, legs?.from) : undefined, [schedule, stations, minute, legs]);
+  const result = useMemo(() => schedule && stations.length ? trainsHome(schedule, stations, minute * 60_000, legs?.from, TRAINS_SEARCHED) : undefined, [schedule, stations, minute, legs]);
   const foundTrains = result?.state === 'ok' ? result.trains : undefined;
   // The search runs once a minute; a train whose leave-by time has passed since then is dropped at once.
   const visible = legs && foundTrains ? foundTrains.filter(train => train.departs - PABT_TO_PENN.minutes * 60_000 >= now) : [];
@@ -164,7 +165,7 @@ export function useTrainsHome(home: RoadPoint & { id: string } | undefined, now:
   const path = usePathChoice(searchPath, now, trip => trip.leaveBy >= now);
   const snapshot = useTrainSnapshot(visible.length > 0);
   const trains = useTrainReadings(schedule, foundTrains, visible, minute, snapshot)
-    .filter(({ times }) => times.boards - PABT_TO_PENN.minutes * 60_000 >= now);
+    .filter(({ times }) => times.boards - PABT_TO_PENN.minutes * 60_000 >= now).slice(0, TRAINS_SHOWN);
   return { outside: result?.state === 'outside-timetable', trains, legs: legs?.from, mapDate: legs?.mapDate, path };
 }
 
