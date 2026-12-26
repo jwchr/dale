@@ -18,6 +18,7 @@ import { BackupPlans } from './BackupPlans';
 import { displayStopName, type Lang, type Strings } from './i18n';
 import { rescueStrings } from './rescueStrings';
 import { trainHomeAt, trainReadingAge, TrainRow, useTrainsHome } from './TrainsHome';
+import { PathHomeLine } from './PathTrip';
 import { trainsHomeStrings } from './trainsHomeStrings';
 import { useRescueSchedule } from './useRescueSchedule';
 
@@ -197,7 +198,7 @@ export function Rescue({ ds, t, lang, now, fromStopId, homeStopId, usualRouteId,
   const list = ways.length ? ways.filter(way => way.at !== undefined).sort((a, b) => a.at! - b.at!).map(way => way.row) : result.options.map(o => row(o));
   const near = ways.length ? ways.filter(way => way.at === undefined).map(way => way.row) : result.nearHome.map(nearRow);
   // The picks and the trains can come from two copies of the map; the line under the list gives the older date.
-  const mapDate = [close && roads?.mapDate, rail.trains.length ? rail.mapDate : undefined]
+  const mapDate = [close && roads?.mapDate, rail.trains.length || rail.path ? rail.mapDate : undefined]
     .filter(date => date !== undefined).sort((a, b) => Date.parse(a) - Date.parse(b))[0];
   const oneBus = sameBus(close, doorstep);
   const trainAge = trainReadingAge(rail.trains, now, lang);
@@ -223,6 +224,7 @@ export function Rescue({ ds, t, lang, now, fromStopId, homeStopId, usualRouteId,
       {loaded.state === 'loading' && <p className="muted small" role="status">{w.loading}</p>}
       {!close && !checkingDrive && !soon.length && !result.nearHome.length && !result.transfers.length && !rail.trains.length && <p className="warn" role="note">{r.none}{missing ? ` ${missing}` : ''}</p>}
       <ol className="rescue-list">{list}</ol>
+      {rail.path && <PathHomeLine {...rail.path} lang={lang} now={now} clock={at => `${day(at)}${clock(at)}`} />}
       {rail.outside && <p className="muted small">{trainsHomeStrings[lang].outside}</p>}
       {mapDate && <p className="muted small">{trainsHomeStrings[lang].roads(mapDate)}</p>}
       {near.length > 0 && (

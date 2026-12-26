@@ -4,8 +4,9 @@ import { buildDataset } from '../../scripts/gtfs-lib.mjs';
 // @ts-expect-error plain ESM script without type declarations
 import { buildRescueSchedule } from '../../scripts/rescue-schedule.mjs';
 import AxeBuilder from '@axe-core/playwright';
+import { LIVE_PATH_SOURCE, type LivePathReading } from '../../src/domain/livePath';
 import { LIVE_TRAINS_SOURCE, type LiveTrainReading } from '../../src/domain/liveTrains';
-import { eastOf, NEAR, NEXT, PENN, railFixture, SECAUCUS, streetMap } from '../helpers/railFixture';
+import { eastOf, HOBOKEN, NEAR, NEXT, PENN, railFixture, SECAUCUS, streetMap } from '../helpers/railFixture';
 import { syntheticGtfs } from '../helpers/syntheticGtfs';
 
 const API = 'https://dale-live.test.workers.dev';
@@ -24,7 +25,7 @@ const walks = {
 
 test.use({ serviceWorkers: 'block' });
 
-async function openRescue(page: Page, serveWalks: (route: Route) => Promise<void>, { from = 'S5', lang = 'en', clock = '' } = {}) {
+async function openRescue(page: Page, serveWalks: (route: Route) => Promise<void>, { from = 'S5', lang = 'en', clock = '', pinned = true } = {}) {
   let requests = 0;
   await page.addInitScript(({ from, lang }) => {
     localStorage.setItem('arriba.favorites.v1.g2', JSON.stringify([
@@ -38,7 +39,7 @@ async function openRescue(page: Page, serveWalks: (route: Route) => Promise<void
   await page.route(API + '/v1/schedule?**', r => r.fulfill({ json: wider }));
   await page.route('**/data/walks.json', r => { requests++; return serveWalks(r); });
   if (clock) await page.clock.setFixedTime(clock);
-  await page.goto(clock ? '/' : '/?now=2026-11-19T18:00');
+  await page.goto(pinned && !clock ? '/?now=2026-11-19T18:00' : '/');
   const chip = page.locator('.rescue-chip').first();
   await expect(chip).toBeVisible();
   expect(requests).toBe(0);
@@ -178,4 +179,66 @@ test('Get me home says when the train timetable does not cover the day, and adds
   await expect(await openRescue(elsewhere, route => route.fulfill({ json: walks }))).toContainText('Side St Near 30 St');
   await expect(elsewhere.locator('.train-dep')).toHaveCount(0);
   expect(asked).toBe(0);
+});
+
+const pathRail = railFixture(near, next, '20261119', [
+  { number: 'hoboken-home', calls: [[HOBOKEN, 1_142], [NEAR, 1_170]] },
+]);
+
+for (const live of [true, false]) test(`Get me home keeps a folded PATH choice with ${live ? 'live times' : 'the usual gap'}`, async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const now = Date.parse('2026-11-19T18:00:00-05:00');
+  await page.clock.install({ time: now });
+  await page.context().route('**/data/rail.json', route => route.fulfill({ json: pathRail }));
+  await page.context().route('**/data/roads.dat*', route => route.fulfill({ body: streetMap(home, 3_500), contentType: 'application/octet-stream' }));
+  const reading: LivePathReading = { v: 1, source: LIVE_PATH_SOURCE, state: 'live', receivedAt: now, trains: [
+    { station: '33S', direction: 'NJ', target: 'HOB', viaHoboken: false, expectedAt: now / 1_000 + 37 * 60, at: now / 1_000 },
+  ] };
+  const headers = { 'access-control-allow-origin': '*' };
+  await page.route(API + '/v1/path', route => live ? route.fulfill({ json: reading, headers }) : route.fulfill({ status: 503, headers }));
+  const response = page.waitForResponse(API + '/v1/path');
+  const rescue = await openRescue(page, route => route.fulfill({ json: stationWalks }), { from: 'S0', pinned: false });
+  const details = rescue.locator('.rescue-list + details.path-trip'), summary = details.locator('summary');
+  const walk = details.getByText('15 min walk to PATH at 33rd St (0.7 mi)');
+  await expect(summary).toContainText('Also by PATH: leave by 6:08 PM, home about 7:43 PM');
+  await expect(details).toHaveJSProperty('open', false);
+  await expect(walk).toBeHidden();
+  await page.addStyleTag({ content: 'html { font-size: 160%; }' });
+  expect((await summary.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await summary.press('Enter');
+  await expect(walk).toBeVisible();
+  await (await response).finished();
+  await page.clock.fastForward(60_000);
+  await expect(details).toHaveJSProperty('open', true);
+  await expect(summary).toBeFocused();
+  if (live) {
+    await expect(summary).toContainText('leave by 6:22 PM');
+    await expect(details).toContainText('PATH to Hoboken at 6:37 PM, about 16 min');
+    await expect(details).toContainText(/PATH times from the Port Authority, \d+\smin ago/);
+    await expect(details).toContainText('8+ min to change, train leaves Hoboken 7:02 PM');
+    await expect(details.locator('.train-line')).toHaveText('Pascack Valley Line');
+  } else {
+    await expect(details).toContainText('PATH to Hoboken about every 10 min, about 21 min ride');
+    await expect(details).toContainText('from boards saved Dec 17 to 23, 2026.');
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+});
+
+test('Get me home in demo has no PATH line or rail requests', async ({ page }) => {
+  const requests: string[] = [];
+  await page.route(/\/v1\/(path|trains)$|\/data\/rail\.json$/, route => {
+    requests.push(route.request().url());
+    return route.abort();
+  });
+  await page.addInitScript(() => {
+    localStorage.setItem('arriba.favorites.v1', JSON.stringify([
+      { id: 'demo-home', label: 'Demo home', fromStopId: 'PABT', toStopId: 'D1', routeIds: ['R165'] },
+    ]));
+  });
+  await page.goto('/?demo=1&now=2026-11-19T18:00');
+  await expect(page.locator('.demo-banner')).toBeVisible();
+  await page.getByRole('button', { name: 'Get me the fuck home now!', exact: true }).click();
+  await expect(page.locator('.rescue')).toBeVisible();
+  await expect(page.locator('.path-trip')).toHaveCount(0);
+  expect(requests).toEqual([]);
 });
