@@ -19,7 +19,8 @@ export const liveMapStrings = {
     picked: (kind: FleetKind, route: string, seconds: number, source: string) =>
       `${enKind[kind]}${kind === 'train' ? ' · ' : ' '}${route} · ${source} update ${seconds < 120 ? `${seconds} ${seconds === 1 ? 'second' : 'seconds'}` : `${Math.floor(seconds / 60)} minutes`} ago`,
     gone: (kind: FleetKind, route: string, othersLive: boolean) => `${enKind[kind]}${kind === 'train' ? ' · ' : ' '}${route}${othersLive ? ' · not reporting' : ''}`,
-    moving: (mph: number) => `Moving · about ${mph} mph`, stopped: 'Stopped', unmeasured: 'Speed not measured yet', stop: 'Stop following',
+    moving: (mph: number) => `Moving · about ${mph} mph`, stopped: 'Stopped', unmeasured: 'Speed not measured yet',
+    load: { empty: 'Almost empty', many: 'Many seats open', few: 'Few seats left', full: 'Full' }, stop: 'Stop following',
     failed: "The map can't load right now (no connection yet, or this device can't draw it).",
     locale: {},
   },
@@ -32,7 +33,8 @@ export const liveMapStrings = {
     picked: (kind: FleetKind, route: string, seconds: number, source: string) =>
       `${esKind[kind]}${kind === 'train' ? ' · ' : ' '}${route} · actualización de ${source} hace ${seconds < 120 ? `${seconds} ${seconds === 1 ? 'segundo' : 'segundos'}` : `${Math.floor(seconds / 60)} minutos`}`,
     gone: (kind: FleetKind, route: string, othersLive: boolean) => `${esKind[kind]}${kind === 'train' ? ' · ' : ' '}${route}${othersLive ? ' · sin reportar' : ''}`,
-    moving: (mph: number) => `En movimiento · unas ${mph} mph`, stopped: 'Detenido', unmeasured: 'Velocidad aún sin medir', stop: 'Dejar de seguir',
+    moving: (mph: number) => `En movimiento · unas ${mph} mph`, stopped: 'Detenido', unmeasured: 'Velocidad aún sin medir',
+    load: { empty: 'Casi vacío', many: 'Muchos asientos libres', few: 'Quedan pocos asientos', full: 'Lleno' }, stop: 'Dejar de seguir',
     failed: 'El mapa no puede cargarse ahora (sin conexión o este dispositivo no puede dibujarlo).',
     locale: {
       'Map.Title': 'Mapa',

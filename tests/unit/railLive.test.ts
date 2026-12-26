@@ -51,6 +51,37 @@ describe('railText', () => {
   });
 });
 
+describe('passenger counts on a station board', () => {
+  const AT = Date.parse('2026-11-19T02:12:00Z');
+  const car = (position: number, percent: number, riders: number) => ({ CAR_NO: `made-up-${position}`, CAR_POSITION: String(position), CUR_PERCENTAGE: String(percent), CUR_PASSENGER_COUNT: String(riders) });
+  // Sections arrive in any order; the cars are numbered from the front.
+  const sections = [{ SECTION_POSITION: 'Back', CARS: [car(3, 71, 80)] }, { SECTION_POSITION: 'Front', CARS: [car(1, 10, 12)] }, { SECTION_POSITION: 'Middle', CARS: [car(2, 40, 48)] }];
+  const count = (over: Record<string, unknown> = {}) => ({ VEHICLE_NO: '1620', LATITUDE: '40.9', LONGITUDE: '-74.0', CREATED_TIME: '18-Nov-2026 09:08:00 PM',
+    CUR_PERCENTAGE: '41', CUR_CAPACITY: 'made-up', CUR_PASSENGER_COUNT: '140', SECTIONS: sections, ...over });
+  const load = (capacity: unknown, over: Record<string, unknown> = {}) => normalizeRailBoard(board([row({ CAPACITY: capacity, ...over })]), 'EX', AT).departures[0]!.load;
+  const at = Date.parse('2026-11-19T02:08:00Z');
+  it('keeps percent full, the count time and each car from the front', () => {
+    expect(load([count()])).toEqual({ percent: 41, at, cars: [10, 40, 71] });
+    expect(JSON.stringify(normalizeRailBoard(board([row({ CAPACITY: [count()] })]), 'EX', AT))).not.toMatch(/140|made-up|40\.9|VEHICLE|CAR_NO/);
+  });
+  it('never shows the count of another train', () => {
+    expect(load([count({ VEHICLE_NO: '1622' })])).toBeUndefined();
+    expect(load([count(), count({ VEHICLE_NO: '1622' })])).toBeUndefined();
+  });
+  it('shows nothing without a count, a time or a sound percent', () => {
+    for (const none of [null, undefined, [], 'x', [null], [count({ CUR_PERCENTAGE: ' ' })], [count({ CUR_PERCENTAGE: '900' })], [count({ CREATED_TIME: '' })], [count({ CREATED_TIME: '18-Nov-2026 09:30:00 PM' })]])
+      expect(load(none)).toBeUndefined();
+  });
+  it('leaves the cars out when one is missing, repeated, unreadable or does not add up', () => {
+    const whole = { percent: 41, at };
+    expect(load([count({ SECTIONS: sections.slice(0, 2) })])).toEqual(whole);
+    expect(load([count({ SECTIONS: [...sections, sections[0]] })])).toEqual(whole);
+    expect(load([count({ CUR_PASSENGER_COUNT: '139' })])).toEqual(whole);
+    expect(load([count({ SECTIONS: [sections[1], sections[2], { SECTION_POSITION: 'Back', CARS: [{ ...car(3, 71, 80), CUR_PERCENTAGE: '?' }] }] })])).toEqual(whole);
+    expect(load([count({ SECTIONS: null })])).toEqual(whole);
+  });
+});
+
 describe('normalizeRailBoard', () => {
   it('accepts the short station name echo and keeps only display fields', () => {
     const out = normalizeRailBoard(board([row()], 'NY', 'New York'), 'NY', 1000);

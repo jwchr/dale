@@ -24,6 +24,12 @@ describe('parseLiveRailBoard', () => {
     expect(parseLiveRailBoard(answer(), 'AS', NOW)).toEqual({ state: 'ok', station: 'AS', receivedAt: NOW - 20_000, stale: false, departures: [dep()] });
     expect(parseLiveRailBoard(answer({ receivedAt: NOW - RAIL_STALE_MS - 1 }), 'AS', NOW)).toMatchObject({ stale: true });
   });
+  it('keeps a passenger count and drops a bad one without losing the train', () => {
+    const load = { percent: 41, at: NOW - 60_000, cars: [10, 72] };
+    const read = (value: unknown) => { const out = parseLiveRailBoard(answer({ departures: [dep({ load: value })] }), 'AS', NOW); return out.state === 'ok' ? out.departures : undefined; };
+    expect(read(load)).toEqual([dep({ load })]);
+    expect(read({ ...load, percent: 'x' })).toEqual([dep()]);
+  });
   it('drops departures that have left, counting NJ Transit delay, and sorts', () => {
     const out = parseLiveRailBoard(answer({ departures: [dep({ trainId: 'B', scheduledAt: NOW + 60_000 }), dep({ trainId: 'GONE', scheduledAt: NOW - 2 * 60_000 }),
       dep({ trainId: 'LATE', scheduledAt: NOW - 2 * 60_000, secondsLate: 300 })] }), 'AS', NOW);

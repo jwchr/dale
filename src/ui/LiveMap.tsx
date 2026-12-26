@@ -378,6 +378,7 @@ export default function LiveMap({ api, lang, now }: { api: string; lang: Lang; n
                 {s.picked(picked.kind, (picked.kind === 'train' && railLineByCode(picked.route)?.name) || bundledMapLabel(picked.route),
                   Math.max(0, Math.round((time - picked.at) / 1000)), sourceName(pickedSource.source))}</p>
               <p className="small live-map-speed">{mph === undefined ? s.unmeasured : mph < 2 ? s.stopped : s.moving(Math.round(mph))}</p>
+              {picked.load && <p className="small live-map-load">{s.load[picked.load]}</p>}
             </div>
             <button type="button" className="ghost" onClick={stopFollowing}>{s.stop}</button>
           </div>}

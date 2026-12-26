@@ -1,3 +1,4 @@
+import { secondFeedLoad } from '../src/domain/crowding';
 import { validVehicleId, LIVE_MAX_AGE_MS } from '../src/domain/liveBus';
 import type { VehicleObservation } from '../src/domain/lock';
 import { tripInstanceId, type Dataset } from '../src/domain/types';
@@ -20,7 +21,7 @@ const plainRoute = (value: string) => value.replace(/[A-Z]+$/, '');
  * `trip` is set once both trip and time are known. The caller saves this between answers: Cloudflare drops the idle
  * object after about 10 seconds, so nearly every answer is read by a fresh one.
  */
-export interface SecondFeedState { at: number; buses: Record<string, { lat: number; lon: number; at?: number; trip?: string }> }
+export interface SecondFeedState { at: number; buses: Record<string, { lat: number; lon: number; at?: number; trip?: string; load?: 'full' }> }
 
 /**
  * Bus positions from NJ Transit's second bus feed (BUSDV2 getVehicleLocations), which keeps buses that the main feed
@@ -72,7 +73,8 @@ export function createSecondFeed(ds: Dataset) {
       const at = last && (last.lat !== lat || last.lon !== lon) ? receivedAt : last?.at;
       // Two buses on one trip number: which one runs it is unknown.
       const trip = at !== undefined && buses.get(tripNumber(row))!.size === 1 ? tripOf(row, receivedAt) : undefined;
-      next.buses[vehicleId] = { lat, lon, ...(at !== undefined && { at }), ...(trip && { trip }) };
+      const load = secondFeedLoad(row.VehiclePassengerLoad);
+      next.buses[vehicleId] = { lat, lon, ...(at !== undefined && { at }), ...(trip && { trip }), ...(load && { load }) };
     }
     return next;
   };
@@ -80,8 +82,8 @@ export function createSecondFeed(ds: Dataset) {
 
 /** The saved buses whose trip and time are both known. */
 export const secondPositions = (state: SecondFeedState | undefined): VehicleObservation[] =>
-  Object.entries(state?.buses ?? {}).flatMap(([vehicleId, { lat, lon, at, trip }]) => at !== undefined && trip
-    ? [{ tripInstanceId: trip, vehicleId, observedAt: at, lat, lon, via: 'busdv2' as const }] : []);
+  Object.entries(state?.buses ?? {}).flatMap(([vehicleId, { lat, lon, at, trip, load }]) => at !== undefined && trip
+    ? [{ tripInstanceId: trip, vehicleId, observedAt: at, lat, lon, via: 'busdv2' as const, ...(load && { load }) }] : []);
 
 /**
  * The main feed with the second feed's positions filled in where it has a gap. The main feed wins for every trip and

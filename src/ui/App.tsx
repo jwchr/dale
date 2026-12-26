@@ -1190,7 +1190,7 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, updatedAt, evidence
   const arrivalPlace = isNyTerminal(to?.terminal) ? nyTerminalName(to.terminal, t) : displayStopName(to, t);
   const historyApi = ds.meta.realtime?.provider === 'njt-bus-g2' && !ds.meta.demo ? LIVE_API : undefined;
   const departureTimes = ({ d, arr, live }: typeof rows[number]) => (
-    <DepartureTimes evidence={live ?? { kind: 'unavailable' }} boarding={d.departs} boardingEstimated={d.estimated} arrival={arr} destination={arrivalPlace} t={t}
+    <DepartureTimes now={now} gpsShownAt={distance(d)?.observedAt} evidence={live ?? { kind: 'unavailable' }} boarding={d.departs} boardingEstimated={d.estimated} arrival={arr} destination={arrivalPlace} t={t}
       usual={historyApi && <UsualRange ds={ds} dep={d} api={historyApi} lang={ctx.lang} />}
       time={(at, estimated) => <DepartureClock ctx={ctx} at={at} estimated={estimated} />} />
   );
@@ -1483,7 +1483,7 @@ function RoutesStop({ ctx, fav, reversed, count, onReverse, onChangeStop, onDepa
             </span>
             <MinutesTile t={t} {...tile} />
             <span className="dep-main">
-              <DepartureTimes evidence={row ?? { kind: 'unavailable' }} boarding={dep.departs} boardingEstimated={dep.estimated}
+              <DepartureTimes now={now} evidence={row ?? { kind: 'unavailable' }} boarding={dep.departs} boardingEstimated={dep.estimated}
                 arrival={arrivalAt(ds, dep, leg.toStopId)} destination={isNyTerminal(to?.terminal) ? nyTerminalName(to.terminal, t) : ctx.stopName(leg.toStopId)}
                 t={t} showBoardingSource
                 time={(at, estimated) => <DepartureClock ctx={ctx} at={at} estimated={estimated} />} />

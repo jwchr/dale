@@ -1,4 +1,5 @@
 // Live train boards from Dale's Worker (`/v1/rail`, docs/RAIL_LIVE.md). Only what NJ Transit sent; nothing guessed.
+import { readTrainCount, type TrainCount } from './crowding';
 import type { StationChoice } from './journeyGuide';
 import type { RailDirection } from './railTimetable';
 
@@ -16,6 +17,8 @@ const GONE_MS = 60_000;
 export interface LiveRailDeparture {
   trainId: string; line: string | null; lineCode: string | null; destination: string | null; scheduledAt: number;
   track: string | null; status: string | null; secondsLate: number | null; updatedAt: number | null;
+  /** NJ Transit's passenger count; left out when there is none or it does not read. */
+  load?: TrainCount;
 }
 export type LiveRailBoard =
   | { state: 'ok'; station: RailBoardCode; receivedAt: number; departures: LiveRailDeparture[]; stale: boolean }
@@ -44,8 +47,9 @@ export function parseLiveRailBoard(raw: unknown, station: RailBoardCode, now: nu
       || Object.values(fields).some((v) => v === undefined)
       || !(x.secondsLate === null || (Number.isSafeInteger(x.secondsLate) && Math.abs(x.secondsLate as number) < 1_000_000))
       || !(x.updatedAt === null || time(x.updatedAt))) return off;
+    const load = readTrainCount(x.load, receivedAt);
     departures.push({ trainId: x.trainId, ...fields as { [K in keyof typeof fields]: string | null }, scheduledAt: x.scheduledAt as number,
-      secondsLate: x.secondsLate as number | null, updatedAt: x.updatedAt as number | null });
+      secondsLate: x.secondsLate as number | null, updatedAt: x.updatedAt as number | null, ...(load && { load }) });
   }
   return railBoardAt({ state: 'ok', station, receivedAt, stale: false, departures: departures.sort((a, b) => a.scheduledAt - b.scheduledAt) }, now);
 }
