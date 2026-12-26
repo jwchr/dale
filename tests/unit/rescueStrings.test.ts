@@ -22,7 +22,7 @@ it('without a mapped walk no number is shown', () => {
 });
 
 it('the list with trains keeps the last bus of the rider’s own line only, and says so', () => {
-  expect(trainsHomeStrings.en.intro('10:05 PM', true)).toContain(', plus the last bus listed on your line. Scheduled');
-  expect(trainsHomeStrings.es.intro('10:05 PM', true)).toContain(', más el último autobús que aparece en tu línea. Solo');
+  expect(trainsHomeStrings.en.intro('10:05 PM', true)).toMatch(/, plus the last bus listed on your line\.$/);
+  expect(trainsHomeStrings.es.intro('10:05 PM', true)).toMatch(/, más el último autobús que aparece en tu línea\.$/);
   expect(trainsHomeStrings.en.intro('10:05 PM', false)).not.toContain('last bus');
 });
