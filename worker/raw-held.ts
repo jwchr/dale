@@ -43,6 +43,11 @@ export class RawHeldStore {
       WHERE feed=? AND received_at=? AND json_extract(manifest, '$.label') IS ? LIMIT 1`, feed, at, label ?? null).toArray().length > 0;
   }
 
+  hasOverflowBetween(feed: string, from: number, to: number) {
+    return this.overflowReady && this.storage.sql.exec(`SELECT 1 FROM dale_raw_overflow
+      WHERE feed=? AND received_at BETWEEN ? AND ? LIMIT 1`, feed, from, to).toArray().length > 0;
+  }
+
   hasOverflowBacklog(feed: string) {
     return this.overflowReady && this.storage.sql.exec(`SELECT 1 FROM dale_raw_overflow
       WHERE feed=? AND json_extract(manifest, '$.probe') IS NULL LIMIT 1`, feed).toArray().length > 0;

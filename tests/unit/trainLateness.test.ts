@@ -217,6 +217,22 @@ describe('train lateness counting', () => {
     expect(counts(foldTrainUpdates(state, feed(tick + 300, answer)))).toEqual([1, 0, 0, 0]);
   });
 
+  it('rule 1 never swaps a last stop that is still listed for one known to come before it', () => {
+    const a = stop('A', START + 60);
+    const state = day(feed(START + 600, [train('T1', [a, stop('Z', START + 1800)])]),
+      feed(START + 700, [train('T1', [a, stop('M', START + 30, 0), { stopId: 'Z', time: START + 1860, skipped: false }])]));
+    expect(counts(state)).toEqual([0, 1, 0, 0]);
+    expect(counts(foldTrainUpdates(state, feed(START + 2000, [train('T1', [a, stop('Z', START + 1800)])])))).toEqual([1, 0, 0, 0]);
+  });
+
+  it('rule 1 takes a known stop as the last one once an answer schedules it after the old last stop', () => {
+    const a = stop('A', START + 60);
+    const state = day(feed(START + 600, [train('T1', [a, stop('M', START + 1200), stop('Z', START + 1800)])]),
+      feed(START + 2000, [train('T1', [a, stop('Z', START + 1800), stop('M', START + 2400)])]));
+    expect(counts(state)).toEqual([0, 1, 0, 0]);
+    expect(counts(foldTrainUpdates(state, feed(START + 2500, [train('T1', [a, stop('Z', START + 1800), stop('M', START + 2400)])])))).toEqual([1, 0, 0, 0]);
+  });
+
   it('rule 6 does not let a new stop with no schedule stand in for a removed last stop', () => {
     const state = day(feed(tick, [train('T1', [stop('Z', tick + 60)])]),
       feed(tick + 300, [train('T1', [{ stopId: 'B', time: tick + 100, delay: 60, skipped: false }])]));
