@@ -213,7 +213,7 @@ The Worker replays saved `rail-getTripUpdates` from the private archive, includi
 
 Each step saves a single SQLite checkpoint containing the archive cursor, train state and unreadable count. The finished day's aggregates replace its prior rows in one transaction after a private content-addressed JSON result is verified in R2. Hash failures and missing originals count as unreadable. Temporary R2 failures back off and retry. The job issues no NJ Transit requests.
 
-The train allowance reserves up to 200 steps, 300 Class A operations, 7,200 Class B operations and 500 SQLite write units per UTC day, subject to shared archive limits, SQLite headroom and the live collection write reserve. A synthetic 2,880-answer day used 73 lists and 5,762 gets with individual files, or 33 lists and 99 gets with packs. Both runs wrote one R2 result file. `/v1/collection` reports the method, progress, counted days, counters, last failure and last refused limit under `trainLateness`. The Stats screen and its public response are a separate E17 step.
+The train allowance reserves up to 200 steps, 300 Class A operations, 7,200 Class B operations and 1,000 SQLite write units per UTC day (a day of individual files reserves about 480, so retries never push work into the next day), subject to shared archive limits, SQLite headroom and the live collection write reserve. A synthetic 2,880-answer day used 73 lists and 5,762 gets with individual files, or 33 lists and 99 gets with packs. Both runs wrote one R2 result file. `/v1/collection` reports the method, progress, counted days, counters, last failure and last refused limit under `trainLateness`. The Stats screen and its public response are a separate E17 step.
 
 ## Daily schedule ZIPs
 

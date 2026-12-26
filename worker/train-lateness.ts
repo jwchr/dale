@@ -16,7 +16,7 @@ import { ArchiveFailure, STEP_MS, archiveIO } from './transit-trouble-archive';
 import { DAY_MS, integer, isoDate, object, utcDate } from './transit-trouble-reducer';
 
 export const TRAIN_LATENESS_METHOD = 1;
-export const TRAIN_LATENESS_LIMITS = { steps: 200, a: 300, b: 7_200, writes: 500 } as const;
+export const TRAIN_LATENESS_LIMITS = { steps: 200, a: 300, b: 7_200, writes: 1_000 } as const;
 const METHOD = TRAIN_LATENESS_METHOD, LIMITS = TRAIN_LATENESS_LIMITS;
 export const TRAIN_LATENESS_FEED = 'rail-getTripUpdates';
 const MINUTE = 60_000, KEEP_WRITES = 2500;
