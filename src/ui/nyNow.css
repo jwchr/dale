@@ -22,6 +22,8 @@
 .ny-fastest { position: absolute; inset-block-start: -.65rem; inset-inline-start: .8rem; background: #b92020; color: white; border-radius: 6px; padding: 2px 6px; font-size: .72rem; font-weight: 800; }
 .ny-sign-row { display: flex; gap: .35rem; align-items: center; }
 .ny-sign.led-bar { flex: 1; display: flex; align-items: center; gap: .3rem; padding: .4rem; min-inline-size: 0; }
+.ny-step:has(.ny-train-line) { align-items: start; } /* The clock stays beside "Train leaves", not beside the change. */
+.ny-train-line { display: block; margin-block-start: .2rem; }
 .ny-sign .led-key { flex: none; margin: 0; font: 800 clamp(1.1rem, 7.5cqi, 1.5rem)/1.1 ui-monospace, monospace; }
 .ny-destination.led-line { font-size: clamp(.78rem, 5.1cqi, 1.05rem); line-height: 1.1; letter-spacing: .02em; }
 .ny-destination small {
@@ -36,7 +38,6 @@
 .ny-gps .live-symbol { inline-size: 1.2em; block-size: 1.2em; flex: none; margin: 0; stroke-width: 2.6; }
 .ny-card .ny-gps .live-symbol, .ny-card .ny-gps .live-symbol[data-live='true'] { color: #8dffb8; }
 .ny-gps small { display: block; font-size: .73rem; font-weight: 500; }
-.ny-scheduled { color: #d0d6de; border: 1px solid #8795a7; border-radius: 12px; padding: .15rem .45rem; font-size: .76rem; }
 .ny-source, .ny-feed-status, .ny-clock-source, .ny-drive, .ny-unknown { color: #bfc9d6; font-size: .8rem; }
 .ny-source, .ny-feed-status { margin: .3rem 0 0; }
 .ny-step { display: grid; grid-template-columns: minmax(6.1rem, max-content) minmax(0, 1fr); align-items: center; gap: .4rem; margin-block: .45rem; font-size: .85rem; }

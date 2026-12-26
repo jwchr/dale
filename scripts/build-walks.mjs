@@ -17,6 +17,8 @@ import { parseDataset } from '../src/domain/dataset.ts';
 import { distanceM, hasCoordinates } from '../src/domain/direction.ts';
 
 const MAX_M = 800;
+/** One mile to the nearest 10 m, as walks are stored: the longest walk offered from a train station to a rider's stop. */
+const STATION_MAX_M = 1_610;
 const SNAP_M = 60;
 const METRES_PER_DEGREE = Math.PI * 6_371_000 / 180;
 const CELL_DEGREES = 0.001;
@@ -177,7 +179,7 @@ class MinHeap {
   }
 }
 
-function distancesFrom(graph, start) {
+function distancesFrom(graph, start, maxM = MAX_M) {
   const distances = new Map([[start.node, start.metres]]);
   const queue = new MinHeap();
   queue.push({ node: start.node, metres: start.metres });
@@ -186,7 +188,7 @@ function distancesFrom(graph, start) {
     if (current.metres !== distances.get(current.node)) continue;
     for (const edge of graph.get(current.node) ?? []) {
       const metres = current.metres + edge.metres;
-      if (metres > MAX_M || metres >= (distances.get(edge.node) ?? Infinity)) continue;
+      if (metres > maxM || metres >= (distances.get(edge.node) ?? Infinity)) continue;
       distances.set(edge.node, metres);
       queue.push({ node: edge.node, metres });
     }
@@ -194,7 +196,29 @@ function distancesFrom(graph, start) {
   return distances;
 }
 
-export function buildWalks(osm, schedule) {
+// Ids of stations inside the graph, apart from every stop id.
+const STATION = 'station:';
+
+// Walks of up to a mile from each train station to the stops around it. A station too far from a mapped path has no row.
+function stationTable(graph, snapped, stations, stops, round5) {
+  const at = {}, walks = {};
+  for (const station of stations) {
+    const start = snapped.get(station.id);
+    if (!start) continue;
+    const distances = distancesFrom(graph, start, STATION_MAX_M);
+    const near = [];
+    for (const stop of stops) {
+      const end = snapped.get(stop.id);
+      const walk = end ? (distances.get(end.node) ?? Infinity) + end.metres : Infinity;
+      if (walk <= STATION_MAX_M) near.push([stop.id, Math.round(walk / 10) * 10]);
+    }
+    at[station.name] = [round5(station.lat), round5(station.lon)];
+    walks[station.name] = near.sort(([a, m], [b, n]) => m - n || byId(a, b)).flat();
+  }
+  return { maxM: STATION_MAX_M, at, walks };
+}
+
+export function buildWalks(osm, schedule, rail) {
   const osmBase = osm?.osm3s?.timestamp_osm_base;
   if (!Number.isFinite(Date.parse(osmBase)) || !Array.isArray(osm?.elements) || osm.remark
       || !osm.elements.some(element => element.type === 'way')) {
@@ -204,12 +228,14 @@ export function buildWalks(osm, schedule) {
     throw new Error('Overpass response has no highway tags. Fetch the full query again, including its last two lines.');
   }
   const stops = schedule.stops.filter(hasCoordinates).sort((a, b) => byId(a.id, b.id));
-  const { graph, snapped, highwayStops } = buildGraph(osm.elements, stops);
+  const stations = (rail?.stations ?? []).filter(hasCoordinates).map(({ name, lat, lon }) => ({ id: STATION + name, name, lat, lon }))
+    .sort((a, b) => byId(a.id, b.id));
+  const { graph, snapped, highwayStops } = buildGraph(osm.elements, [...stops, ...stations]);
   // An empty row still proves a stop was snapped. An absent pair between two snapped stops
   // is outside walking range. An absent row leaves the distance unknown.
-  const neighbours = new Map([...snapped.keys()].map(id => [id, []]));
+  const neighbours = new Map(stops.filter(stop => snapped.has(stop.id)).map(stop => [stop.id, []]));
   const ratios = [];
-  const stats = { stops: schedule.stops.length, snapped: snapped.size, highwayStops, walkingPairs: 0,
+  const stats = { stops: schedule.stops.length, snapped: neighbours.size, highwayStops, walkingPairs: 0,
     straightPairs: 0, outsideWalkingRange: 0, unknownWalkingRange: 0 };
   for (const [i, stop] of stops.entries()) {
     const start = snapped.get(stop.id);
@@ -245,21 +271,23 @@ export function buildWalks(osm, schedule) {
   // the walks of stops that did not move and drop those that did.
   const byStop = new Map(stops.map(s => [s.id, s]));
   const round5 = value => Math.round(value * 1e5) / 1e5;
+  const stationWalks = stationTable(graph, snapped, stations, stops, round5);
   const at = Object.fromEntries([...neighbours.keys()].map(id => [id, [round5(byStop.get(id).lat), round5(byStop.get(id).lon)]]));
   return {
-    table: { v: 1, source: '© OpenStreetMap contributors, ODbL 1.0', osmBase, feedVersion: schedule.meta.feedVersion, maxM: MAX_M, at, walks },
-    stats: { ...stats, medianRatio: ratios.length ? medianRatio : null, p90Ratio: ratios[Math.ceil(ratios.length * 0.9) - 1] ?? null },
+    table: { v: 1, source: '© OpenStreetMap contributors, ODbL 1.0', osmBase, feedVersion: schedule.meta.feedVersion, maxM: MAX_M, at, walks,
+      ...(rail ? { stations: stationWalks } : {}) },
+    stats: { ...stats, ...(rail ? { stations: stations.length, stationsSnapped: Object.keys(stationWalks.at).length } : {}), medianRatio: ratios.length ? medianRatio : null, p90Ratio: ratios[Math.ceil(ratios.length * 0.9) - 1] ?? null },
   };
 }
 
 function main() {
   const started = performance.now();
-  const { values: { osm, schedule, out } } = parseArgs({ options: {
-    osm: { type: 'string' }, schedule: { type: 'string' }, out: { type: 'string' },
+  const { values: { osm, schedule, rail, out } } = parseArgs({ options: {
+    osm: { type: 'string' }, schedule: { type: 'string' }, rail: { type: 'string' }, out: { type: 'string' },
   } });
-  if (!osm || !schedule || !out) throw new Error('Usage: node scripts/build-walks.mjs --osm <overpass.json> --schedule <schedule.json> --out <walks.json>');
+  if (!osm || !schedule || !out) throw new Error('Usage: node scripts/build-walks.mjs --osm <overpass.json> --schedule <schedule.json> [--rail <rail.json>] --out <walks.json>');
   const dataset = parseDataset(JSON.parse(readFileSync(schedule, 'utf8')));
-  const { table, stats } = buildWalks(JSON.parse(readFileSync(osm, 'utf8')), dataset);
+  const { table, stats } = buildWalks(JSON.parse(readFileSync(osm, 'utf8')), dataset, rail && JSON.parse(readFileSync(rail, 'utf8')));
   const json = JSON.stringify(table);
   writeFileSync(out, json);
   const gzipBytes = gzipSync(json).byteLength;

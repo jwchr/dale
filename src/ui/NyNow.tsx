@@ -4,13 +4,17 @@ import { loadNyLive, loadNyRoads, nyLiveEvidence, nyNowRuns, readNyHome, saveNyH
 import { corridorLine } from '../domain/corridor';
 import { fastestNyNow, nyNowCandidates, nyNowDepartures, nyNowOptions, nyNowWallTime, nyNowWindow, withinRoadMiles,
   type Coordinates, type NyNowMode, type NyNowOption } from '../domain/nyNow';
+import { railLineByCode } from '../domain/railLines';
 import { routeHeadsign, routeNumber } from '../domain/routeDisplay';
 import { formatTime12 } from '../domain/time';
 import { parseTowns, townAt } from '../domain/townEntry';
+import { amongRows, type TrainToNy } from '../domain/trainsHome';
 import type { Dataset } from '../domain/types';
 import { BusCheck } from './BusCheck';
 import { displayStopName, type Lang, type Strings } from './i18n';
 import { LiveIndicator } from './LiveIndicator';
+import { LineName, TrainChange, useTrainsToNy } from './TrainsHome';
+import { trainsHomeStrings } from './trainsHomeStrings';
 import './nyNow.css';
 
 type Props = { ds: Dataset; t: Strings; lang: Lang; now: number; api?: string; store?: Pick<Storage, 'getItem' | 'setItem'>;
@@ -32,6 +36,9 @@ function loadTowns() {
     .then(parseTowns)
     .catch(error => { townsPromise = undefined; throw error; });
 }
+
+const nyClock = (at: number, tz: string, lang: Lang) => formatTime12(at, tz, lang)
+  .replace(/\s*(a\.?\s*m\.?|p\.?\s*m\.?)$/i, (_, period: string) => ' ' + period.replace(/[.\s]/g, '').toLowerCase());
 
 function ClockTiles({ at, text }: { at: number; text: string }) {
   const [clock, period] = text.split(' ');
@@ -57,7 +64,7 @@ export function NyNowCard({ option, fastest, home, town, stop, color, open, onTo
     .replace(/^\d+[a-z]*\s*/i, '').replace(/^new york\s*/i, '').replace(/^\s*[·:-]\s*/, '')
     // GWB trips: the sign already names the station, so NJ Transit's English "GW BRIDGE BUS STATION" is not repeated.
     .replace(GWB_SIGN, match => gwb ? '' : match));
-  const clock = (at: number) => formatTime12(at, ds.meta.timezone, lang).replace(/\s*(a\.?\s*m\.?|p\.?\s*m\.?)$/i, (_, period: string) => ' ' + period.replace(/[.\s]/g, '').toLowerCase());
+  const clock = (at: number) => nyClock(at, ds.meta.timezone, lang);
   const duration = (ms: number) => s.minutes(Math.round(ms / 60_000));
   const age = (at: number) => Math.max(0, Math.floor((now - at) / 1000));
   const gpsAt = evidence?.gpsObservedAt;
@@ -76,9 +83,8 @@ export function NyNowCard({ option, fastest, home, town, stop, color, open, onTo
           <span className="led-line ny-destination">{gwb ? t.commuteGwbShort : s.destination}{words && <small>{words}</small>}</span>
         </div>
         {gpsAt !== undefined
-          ? <button type="button" className="ny-gps" aria-expanded={open} onClick={onToggle}><LiveIndicator live />
-            <span>{s.liveGps}<small>{s.seconds(age(gpsAt))}</small></span></button>
-          : predictionAt === undefined && <span className="ny-scheduled">{s.scheduled}</span>}
+          && <button type="button" className="ny-gps" aria-expanded={open} onClick={onToggle}><LiveIndicator live />
+            <span>{s.liveGps}<small>{s.seconds(age(gpsAt))}</small></span></button>}
       </div>
       {predictionAt !== undefined
         ? <p className="ny-source">{t.live.rows.sourceAge(age(predictionAt))}</p>
@@ -102,6 +108,35 @@ export function NyNowCard({ option, fastest, home, town, stop, color, open, onTo
     </article>
     {open && gpsAt !== undefined && <BusCheck ds={ds} dep={dep} toStopId={option.terminalStopId} lang={lang} t={t} now={now} api={api}
       routeBadge={badge(dep.route.id)} place={displayStopName(terminalStop, t)} stopName={stop} />}
+  </li>;
+}
+
+/** A scheduled train to New York Penn, in the same steps as a bus: leave, board, arrive. */
+function NyTrainCard({ train, fastest, home, t, lang, tz, now, isTomorrow }: {
+  train: TrainToNy; fastest: boolean; home: boolean; t: Strings; lang: Lang; tz: string; now: number; isTomorrow: (at: number) => boolean;
+}) {
+  const s = t.nyNow, r = trainsHomeStrings[lang], first = train.legs[0], line = railLineByCode(first.line);
+  const { leaveBy, departs, arrives, drive } = train;
+  const minutes = (ms: number) => s.minutes(Math.round(ms / 60_000));
+  const step = (at: number, words: ReactNode, below?: ReactNode) => <div className="ny-step"><ClockTiles at={at} text={nyClock(at, tz, lang)} />
+    <span>{words}{isTomorrow(at) && <small className="ny-day">{s.tomorrow}</small>}{below}</span></div>;
+  return <li>
+    <article className="ny-card" data-fastest={fastest} style={{ '--ny-stripe': line?.color } as CSSProperties}>
+      {fastest && <span className="ny-fastest">{s.fastest}</span>}
+      <div className="ny-sign-row">
+        <div className="led-bar ny-sign">
+          <span className="led-key">{r.train}</span>
+          <span className="led-line ny-destination">{s.destination}</span>
+        </div>
+      </div>
+      {step(leaveBy, home ? s.leaveHome : Math.abs(leaveBy - now) <= 60_000 ? s.leaveNow : s.leaveHere, <span className="ny-drive">
+        <span>{s.miles((drive.metres / 1609.344).toFixed(1))}</span>{' · '}<span>🚗{s.minutes(Math.ceil(drive.seconds / 60))}</span>
+      </span>)}
+      {step(departs, r.boards(train.station.name), <><span className="ny-train-line"><LineName code={first.line} /></span>
+        <TrainChange train={train} lang={lang} clock={at => nyClock(at, tz, lang)} /></>)}
+      {step(arrives, r.arrivesPenn)}
+      <p className="ny-total">{r.total(minutes(arrives - leaveBy), minutes(arrives - departs))}</p>
+    </article>
   </li>;
 }
 
@@ -211,7 +246,16 @@ export function NyNow(props: Props) {
 
   const live = liveResult?.search === liveSearch ? liveResult.live : undefined;
   const options = road && window ? nyNowOptions(candidates, window, roads, c => nyLiveEvidence(live, c, now), live?.failedTrips) : [];
-  const fastest = fastestNyNow(options);
+  const rail = useTrainsToNy(ds.meta.demo ? undefined : origin, window);
+  const fastestBus = fastestNyNow(options);
+  const busTotal = options.find(option => option.dep.tripInstanceId === fastestBus)?.total ?? Infinity;
+  const quickest = rail.trains.reduce<TrainToNy | undefined>((best, train) =>
+    train.arrives - train.leaveBy < (best ? best.arrives - best.leaveBy : busTotal) ? train : best, undefined);
+  const fastest = quickest ? undefined : fastestBus;
+  // Trains take their place among the buses by the order the rider picked: first there, first to leave, or latest that still makes it.
+  const place = (arrival: number | undefined, leave: number) => arrival === undefined ? Infinity : mode === 'leave' ? leave : mode === 'arrive' ? -arrival : arrival;
+  const rows = amongRows(options, road ? rail.trains : [], option => place(option.arrival, option.leaveBy ?? option.boarding),
+    train => place(train.arrives, train.leaveBy));
   const toggleLine = (line: string) => setHiddenLines(previous => {
     const next = new Set(previous);
     if (next.has(line)) next.delete(line); else next.add(line);
@@ -270,7 +314,13 @@ export function NyNow(props: Props) {
     {(road?.state === 'partial' || (road && nearby.limited)) && <p role="status" className="warn">{s.someStops}</p>}
     {road && window && !options.length && <p role="status">{s.none}</p>}
     <ol className="ny-list">
-      {options.map(option => {
+      {rows.map(entry => {
+        if ('train' in entry) {
+          const { train } = entry;
+          return <NyTrainCard key={`${train.departs}:${train.legs[0]!.trainNumber}`} train={train} fastest={train === quickest} home={from === 'home'}
+            t={t} lang={lang} tz={tz} now={now} isTomorrow={isTomorrow} />;
+        }
+        const option = entry.row;
         const id = option.dep.tripInstanceId;
         const stop = stopsById.get(option.stopId);
         const town = stop?.city ?? (stop?.lat !== undefined && stop.lon !== undefined ? townAt(stop.lat, stop.lon, towns)?.name : undefined);
@@ -281,8 +331,10 @@ export function NyNow(props: Props) {
           onToggle={() => setOpenTrip(openTrip === id ? undefined : id)} />;
       })}
     </ol>
+    {road && (rail.outside || rail.noDrive) && <p className="small">{rail.outside ? trainsHomeStrings[lang].outside : trainsHomeStrings[lang].noDrive}</p>}
     <footer className="ny-notes small muted">
       {road?.state === 'saved' && road.answer && <p>{s.savedDate(road.answer.askedAt, tz)}</p>}
+      {!!rail.trains.length && rail.mapDate && <p>{trainsHomeStrings[lang].roads(rail.mapDate)}</p>}
       <p>{s.roadIntro}<a href="https://www.openstreetmap.org/copyright">{s.osmCredit}</a>{s.roadCredit}</p>
       <p><a href="https://www.openstreetmap.org/fixthemap">{s.mapError}</a></p>
     </footer>

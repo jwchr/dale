@@ -1,11 +1,10 @@
+import { FILLER_DELAY } from './liveTrains';
 import { railLineByCode, railLineById, railLines } from './railLines';
 import { STATS_ZONE } from './stats';
 import { serviceTimeToInstant, validServiceDate } from './time';
 
 const HOUR = 3600, MAX_GAP = 600;
 const OVER = 122, ON_TIME_LAST = 6;
-/** NJ Transit fills some last stops with exactly 99 minutes (Gladstone, Dec 23, 2026) while the train runs near time. */
-const FILLER_DELAY = 99 * 60;
 const LINE_CODES = railLines().map(line => line.code);
 
 /** Feed and stop instants are Unix seconds, as in GTFS-RT. Dale's savedAt is Unix milliseconds. */
@@ -33,7 +32,7 @@ export interface TrainUpdateFeed {
 
 interface Terminal {
   stopId: string;
-  /** Its scheduled time, or that of the stop before it when the feed gives none. */
+  /** Its own scheduled time, kept if a later answer leaves it out; that of the stop before it if it never had one. */
   scheduledTime: number | null;
   /** The other stops of the answer that last listed this one. */
   others: string[];
@@ -101,10 +100,12 @@ function updateTrain(previous: TrainRecord | undefined, update: TrainUpdate, tim
     }
     if (last) {
       const { stopId } = last;
+      const own = last.scheduledTime ?? last.departureScheduledTime;
+      if (own === undefined && terminal?.stopId === stopId) scheduledTime = terminal.scheduledTime ?? scheduledTime;
       const removed = terminal !== null && !update.stops.some(stop => stop.stopId === terminal!.stopId);
       // A new stop scheduled at the same time or later corrects the list. Anything else means the train now ends early.
       const endsEarly = removed && (terminal!.others.includes(stopId)
-        || (terminal!.scheduledTime !== null && (scheduledTime === null || scheduledTime < terminal!.scheduledTime)));
+        || (terminal!.scheduledTime !== null && (own === undefined || own < terminal!.scheduledTime)));
       if (!endsEarly) {
         const status = last.skipped ? 'cut-short' : last.time !== undefined && last.time <= timestamp ? 'reached' : 'ahead';
         terminal = { stopId, scheduledTime, others: update.stops.map(stop => stop.stopId).filter(id => id !== stopId),

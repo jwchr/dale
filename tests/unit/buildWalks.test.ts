@@ -91,3 +91,16 @@ it('refuses a response saved from the old query without highway tags', () => {
   const osm = ways([[0, 0], [100, 0]]);
   expect(() => buildWalks({ ...osm, elements: osm.elements.filter(e => !('tags' in e)) }, schedule([stop('A', 0, 0)]))).toThrow('no highway tags');
 });
+
+it('measures walks of up to a mile from each station, apart from the stop pairs', () => {
+  // A street from Far past Mid to Near station, and one across the tracks that is close in a straight line only.
+  const osm = ways([[0, 0], [2000, 0]], [[0, 100], [500, 100]]);
+  const stops = [stop('Mid', 900, 0), stop('Edge', 1600, 0), stop('Far', 1700, 0), stop('Across', 0, 100)];
+  const rail = { stations: [{ name: 'Near', ...location(0, 0) }, { name: 'No path', ...location(0, 400) }] };
+  const alone = buildWalks(osm, schedule(stops)).table;
+  const { table, stats } = buildWalks(osm, schedule(stops), rail);
+  expect(table.stations).toEqual({ maxM: 1610, at: { Near: [0, 0] }, walks: { Near: ['Mid', 900, 'Edge', 1600] } });
+  expect({ ...table, stations: undefined }).toEqual({ ...alone, stations: undefined });
+  expect(alone).not.toHaveProperty('stations');
+  expect(stats).toMatchObject({ stops: 4, snapped: 4, stations: 2, stationsSnapped: 1 });
+});

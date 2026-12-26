@@ -1,6 +1,7 @@
 name: Real data check
-# Compares what Dale says with NJ Transit's own holiday tables and live feeds (tests/real). It reads only Dale's public
-# endpoints, saves nothing and asks NJ Transit for nothing. A red run is a wrong day, missing history or hidden buses.
+# Compares what Dale says with NJ Transit's own holiday tables and live feeds (tests/real). It reads Dale's public
+# endpoints and NJ Transit's public train timetable file, and saves nothing. A red run is a wrong day, missing history,
+# hidden buses or an old train timetable.
 on:
   schedule:
     # 12:25 AM, 8:07 AM and 5:37 PM Eastern in winter, an hour later in summer. NJ Transit's main bus feed drops the

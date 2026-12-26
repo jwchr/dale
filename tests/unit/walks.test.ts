@@ -1,8 +1,10 @@
+import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
+import { distanceM } from '../../src/domain/direction';
 import { rescueOptions } from '../../src/domain/rescue';
 import { zonedWallTime } from '../../src/domain/time';
 import type { Dataset } from '../../src/domain/types';
-import { parseWalks, walkCovers, walkM } from '../../src/domain/walks';
+import { parseWalks, stationWalkM, walkCovers, walkM } from '../../src/domain/walks';
 
 const now = zonedWallTime(2026, 11, 19, 17, 30, 'America/New_York');
 const ds: Dataset = {
@@ -162,4 +164,30 @@ it('keeps a measured stop exactly 25 metres away and drops a farther stop', () =
   const longitudeAt25Metres = 0.00022483040147968264;
   expect(walkCovers(parsed, { id: 'A', lat: 0, lon: longitudeAt25Metres })).toBe(true);
   expect(walkCovers(parsed, { id: 'A', lat: 0, lon: 0.000225 })).toBe(false);
+});
+
+it('gives a station walk only between a station and a stop that stand where they were measured', () => {
+  const rows = { H: [], Nearby: [] }, station = { name: 'Station', lat: 41.01, lon: -74 };
+  const [home, nearby] = ['H', 'Nearby'].map(id => ds.stops.find(s => s.id === id) as { id: string; lat: number; lon: number });
+  const stations = { maxM: 1610, at: { Station: [41.01, -74] }, walks: { Station: ['H', 1500] } };
+  const walks = parseWalks({ ...metadata, at: atFor(rows), walks: rows, stations });
+  expect(stationWalkM(walks, station, home!)).toBe(1500);
+  expect(stationWalkM(walks, station, nearby!)).toBeUndefined();
+  expect(stationWalkM(walks, { ...station, lat: 41.0103 }, home!)).toBeUndefined();
+  expect(stationWalkM(walks, station, { ...home!, lat: 41.0003 })).toBeUndefined();
+  expect(stationWalkM(table(rows), station, home!)).toBeUndefined();
+  for (const bad of [[], { ...stations, at: {} }, { ...stations, walks: { Station: ['H', 1611] } }]) {
+    expect(() => parseWalks({ ...metadata, at: atFor(rows), walks: rows, stations: bad })).toThrow('Invalid walking distances');
+  }
+});
+
+it('ships station walks for the stations the app offers, none timed along a straight line', () => {
+  const shipped = parseWalks(JSON.parse(readFileSync(new URL('../../public/data/walks.json', import.meta.url), 'utf8')));
+  const rail = JSON.parse(readFileSync(new URL('../../public/data/rail.json', import.meta.url), 'utf8')) as { stations: { name: string; lat: number; lon: number }[] };
+  for (const [name, at] of shipped.stations!.at) {
+    const now = rail.stations.find(station => station.name === name);
+    expect(now && distanceM(at, now), name).toBeLessThan(25);
+    for (const [id, metres] of shipped.stations!.walks.get(name)!) expect(metres, `${name} to ${id}`).toBeGreaterThanOrEqual(distanceM(at, shipped.at.get(id)!) - 10);
+  }
+  expect(shipped.stations!.at.size).toBeGreaterThan(20);
 });

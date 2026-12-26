@@ -216,6 +216,20 @@ describe('train lateness counting', () => {
     expect(counts(state)).toEqual([0, 0, 1, 0]);
   });
 
+  it('rule 6 does not lend a new stop with no schedule the time of the stop before it', () => {
+    const a = stop('A', tick + 60);
+    const state = day(feed(tick, [train('T1', [a, stop('Z', tick + 60)])]),
+      feed(tick + 300, [train('T1', [a, { stopId: 'C', time: tick + 90, delay: 30, skipped: false }])]));
+    expect(counts(state)).toEqual([0, 0, 1, 0]);
+  });
+
+  it.each([[[stop('A', tick + 60)]], [[]]])('rule 6 remembers the last stop’s schedule when a later answer leaves it out', (before) => {
+    const state = day(feed(tick, [train('T1', [...before, stop('Z', tick + 600)])]),
+      feed(tick + 120, [train('T1', [...before, { stopId: 'Z', time: tick + 660, skipped: false }])]),
+      feed(tick + 300, [train('T1', [...before, stop('C', tick + 180)])]));
+    expect(counts(state)).toEqual([0, 0, 1, 0]);
+  });
+
   it('rule 7 counts a cut-short train with a real delay in the line’s knowledge', () => {
     const state = day(feed(tick, [
       train('T1', [stop('Z', START + 60, 0)]),

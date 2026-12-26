@@ -1,6 +1,6 @@
 /** Spanish uses "la" for 1 o'clock times and "las" otherwise. */
 const laLas = (time: string) => `${/^~?1:/.test(time) ? 'la' : 'las'} ${time}`;
-const day = (iso: string, locale: string) => new Date(iso).toLocaleDateString(locale, { timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric' });
+export const day = (iso: string, locale: string) => new Date(iso).toLocaleDateString(locale, { timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric' });
 
 export const earlierBusStrings = {
   en: {

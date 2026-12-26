@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { NY_API, NY_DATE, NY_NOW, NY_ORIGIN, NY_SAVED_DATE, nyAt, nyDataset, nyPacket, nyTrip, prediction, roadTime } from '../helpers/nyNow';
+import { eastOf, NEAR, PENN, railFixture, SECAUCUS, streetMap } from '../helpers/railFixture';
 import type { DepartureRequest } from '../../src/domain/liveDepartures';
 import { NY_HOME_KEY, NY_ROADS_KEY, nyRoadKey } from '../../src/data/nyNow';
 
@@ -48,8 +49,8 @@ const saved = { key: nyRoadKey(NY_ORIGIN, ds.stops.filter(stop => stop.id === 's
   answer: { askedAt: NY_SAVED_DATE, source: 'FOSSGIS OSRM', stops: [roadTime('stop-0'), roadTime('stop-1', 6, 1448, null)] } };
 
 async function setup(page: Page, language: 'en' | 'es' = 'en', {
-  schedule = ds, theme = 'light', ...config
-}: { failure?: boolean; gpsDenied?: boolean; home?: boolean; oldHome?: boolean; schedule?: typeof ds; theme?: 'light' | 'system' } = {}) {
+  schedule = ds, theme = 'light', rail, roads, ...config
+}: { failure?: boolean; gpsDenied?: boolean; home?: boolean; oldHome?: boolean; schedule?: typeof ds; theme?: 'light' | 'system'; rail?: unknown; roads?: Buffer } = {}) {
   await page.addInitScript(({ language, theme, origin, config, homeKey, roadsKey, saved }) => {
     localStorage.setItem('arriba.favorites.v1.g2', JSON.stringify([
       { id: 'ny', label: 'Example commute', fromStopId: 'stop-0', toStopId: 'pabt', routeIds: ['r165'] },
@@ -70,7 +71,7 @@ async function setup(page: Page, language: 'en' | 'es' = 'en', {
   const requests = { roads: 0, live: 0 };
   await page.route('**/*', route => {
     const url = new URL(route.request().url());
-    if (url.protocol === 'http:' && url.hostname === 'localhost') return route.continue();
+    if (url.protocol === 'http:' && url.hostname === 'localhost') return route.fallback(); // Lets the made-up timetable and road map below answer.
     if (url.origin !== NY_API) return route.abort();
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
     if (url.pathname === '/v1/schedule') return route.fulfill({ json: schedule, headers: cors });
@@ -100,6 +101,9 @@ async function setup(page: Page, language: 'en' | 'es' = 'en', {
     }
     return route.fulfill({ status: 503, json: { error: 'fixture_unavailable' }, headers: cors });
   });
+  // The made-up origin is near real stations, so the real timetable is never used here. The road map loads in a web worker.
+  await page.context().route('**/data/rail.json', route => rail ? route.fulfill({ json: rail }) : route.fulfill({ status: 404 }));
+  await page.context().route('**/data/roads.dat*', route => roads ? route.fulfill({ body: roads, contentType: 'application/octet-stream' }) : route.fulfill({ status: 404 }));
   return requests;
 }
 
@@ -187,7 +191,8 @@ for (const lang of ['en', 'es'] as const) {
     // A place from NJ Transit's second feed, which gives no time, says what its age counts from (Codex, #546).
     await expect(card(page, 'scheduled-0').locator('.ny-source')).toContainText(s.gps === 'Live GPS' ? 'second feed' : 'segunda fuente');
     await expect(card(page, 'early').locator('.ny-source')).toHaveCount(0);
-    await expect(card(page, 'early').locator('.ny-scheduled')).toHaveText(s.scheduled);
+    // A scheduled time carries no label (D113).
+    await expect(card(page, 'early').getByText(s.scheduled, { exact: true })).toHaveCount(0);
     await expect(page.getByRole('link', { name: s.osm })).toHaveAttribute('href', 'https://www.openstreetmap.org/copyright');
     await expect(page.getByRole('link', { name: s.map })).toHaveAttribute('href', 'https://www.openstreetmap.org/fixthemap');
     await expect(page.getByText(s.foot, { exact: true })).toBeVisible();
@@ -343,3 +348,91 @@ test('an unset build flag keeps the existing Other ways entry', async ({ page })
   await expect(page.getByRole('heading', { name: words.en.title })).toHaveCount(0);
   expect(requests.roads).toBe(0);
 });
+
+const nearStation = eastOf(NY_ORIGIN, 1_000);
+const street = streetMap(eastOf(NY_ORIGIN, -200), 1_500);
+const trains = railFixture(nearStation, eastOf(NY_ORIGIN, 60_000), NY_DATE, [
+  { number: 'quick', calls: [[NEAR, 441], [PENN, 449]] },
+  { number: 'feeder', calls: [[NEAR, 445], [SECAUCUS, 455]] },
+  { number: 'onward', line: 'NEC', calls: [[SECAUCUS, 458], [PENN, 470]] },
+]);
+const trainWords = {
+  en: { boards: 'Train leaves Near station', tight: 'Tight: 3 min to change trains at Secaucus', onward: 'Northeast Corridor leaves 7:38 am', penn: 'Arrives at New York Penn Station', total: 'Total time: 12 min / 8 min by train',
+    outside: 'Trains are not shown: Dale’s train timetable does not cover this day.', noDrive: 'Trains are not shown: no drive time to a station from here.' },
+  es: { boards: 'El tren sale de la estación de Near', tight: 'Poco tiempo: 3 min para cambiar de tren en Secaucus', onward: 'Northeast Corridor sale a las 7:38 am', penn: 'Llega a New York Penn Station', total: 'Tiempo total: 12 min / 8 min en tren',
+    outside: 'No se muestran trenes: el itinerario de trenes de Dale no cubre este día.', noDrive: 'No se muestran trenes: no hay tiempo de manejo a una estación desde aquí.' },
+};
+test('a train leaves the list the moment its leave-by time passes, like a bus', async ({ page }) => {
+  await page.clock.install({ time: nyAt(16.5) });
+  await setup(page, 'en', { rail: trains, roads: street });
+  // No pinned ?now=, so Dale's clock follows the page clock.
+  await page.goto('/ny-now-test/?live=1');
+  await page.getByRole('button', { name: words.en.entry, exact: true }).click();
+  const train = page.locator('.ny-card').filter({ has: page.locator('.train-line') });
+  await expect(train).toHaveCount(2);
+  await expect(train.first()).toContainText(trainWords.en.boards);
+  // The first train needs the rider to leave at 7:17:00; at 7:17:4x it is gone, with the minute still 7:17.
+  await page.clock.fastForward(60_000);
+  await expect(train).toHaveCount(1);
+  await expect(train).toContainText(trainWords.en.onward);
+});
+
+for (const lang of ['en', 'es'] as const) {
+  const s = words[lang], r = trainWords[lang];
+  test(`${lang} puts trains among the buses by arrival, with the drive worked out on the phone`, async ({ page }) => {
+    const requests = await setup(page, lang, { rail: trains, roads: street });
+    await page.goto(appRoute);
+    await page.getByRole('button', { name: s.entry, exact: true }).click();
+    const all = page.locator('.ny-card'), train = all.filter({ has: page.locator('.train-line') });
+    await expect(all).toHaveCount(ds.trips.length + 2);
+    await expect(train).toHaveCount(2);
+    await expect(page.locator('.ny-notes')).toContainText(lang === 'en' ? '(© OpenStreetMap, Nov 30, 2026)' : '(© OpenStreetMap, 30 nov 2026)');
+    // 7:29 beats every bus; 7:50 comes after the 7:38 express and before the 8:00 bus.
+    await expect(all.nth(0)).toContainText(r.boards);
+    await expect(all.nth(3)).toContainText(r.tight);
+    await expect(all.nth(3)).toContainText(r.onward);
+    // The train to board is named first, then the one after the change.
+    await expect(all.nth(3).locator('.train-line')).toHaveText(['Pascack Valley Line', 'Northeast Corridor']);
+    await expect(train.nth(0).locator('.ny-step time').first()).toHaveAttribute('datetime', '2026-12-04T12:17:00.000Z');
+    await expect(train.nth(0)).toContainText(r.penn);
+    await expect(train.nth(0).locator('.ny-total')).toHaveText(r.total);
+    await expect(train.nth(0).getByText(s.scheduled, { exact: true })).toHaveCount(0);
+    await expect(train.nth(0).getByText(s.fastest, { exact: true })).toBeVisible();
+    await expect(page.locator('.ny-fastest')).toHaveCount(1);
+    // One request for the bus stops' road times, and none for a station.
+    expect(requests.roads).toBe(1);
+
+    for (const size of ['100%', '130%']) {
+      await page.addStyleTag({ content: `html { font-size: ${size}; }` });
+      expect(await page.evaluate(() => [innerWidth, document.documentElement.scrollWidth])).toEqual([390, 390]);
+      const badge = await train.nth(0).locator('.train-line').evaluate(el => ({ lines: el.getClientRects().length, tall: el.getBoundingClientRect().height, line: parseFloat(getComputedStyle(el).lineHeight),
+        inside: el.getBoundingClientRect().right <= el.parentElement!.getBoundingClientRect().right }));
+      expect(badge.tall).toBeLessThan(badge.line * 2);
+      expect(badge.inside).toBe(true);
+      const { violations } = await new AxeBuilder({ page }).include('.ny-list').withTags(['wcag2a', 'wcag2aa']).analyze();
+      expect(violations).toEqual([]);
+      await capture(page, `ny-trains-${lang}-${size.slice(0, 3)}`);
+    }
+  });
+
+  test(`${lang} says why there are no trains, and says nothing when the timetable did not load`, async ({ page }) => {
+    await setup(page, lang, { rail: trains, roads: streetMap(eastOf(NY_ORIGIN, 3_000), 500) });
+    await page.goto(appRoute);
+    await page.getByRole('button', { name: s.entry, exact: true }).click();
+    await expect(page.getByText(r.noDrive)).toBeVisible();
+    await expect(page.locator('.ny-notes')).not.toContainText(/2026\)/);
+    await expect(page.locator('.train-line')).toHaveCount(0);
+    await page.context().unroute('**/data/roads.dat*');
+    await page.context().route('**/data/roads.dat*', route => route.fulfill({ body: street, contentType: 'application/octet-stream' }));
+    await page.goto(appRoute.replace('12-04', '12-05'));
+    await page.getByRole('button', { name: s.entry, exact: true }).click();
+    await expect(page.getByText(r.outside)).toBeVisible();
+    await page.context().unroute('**/data/rail.json');
+    await page.context().route('**/data/rail.json', route => route.fulfill({ status: 404 }));
+    await page.goto(appRoute);
+    await page.getByRole('button', { name: s.entry, exact: true }).click();
+    await expect(page.locator('.ny-card')).toHaveCount(ds.trips.length);
+    await expect(page.getByText(r.outside)).toHaveCount(0);
+    await expect(page.getByText(r.noDrive)).toHaveCount(0);
+  });
+}
