@@ -8,8 +8,8 @@ const NOW = Date.parse('2026-11-04T07:20:00-05:00');
 const TRIP = 'L0-WKDY-420@20261104';
 export const roadRequest = /\/data\/roads\.dat\?v=\d+-\d+$/;
 
-export async function follow(page: Page, lang: 'en' | 'es', { accuracy = 12, denied = false, liveStop = () => 0 }: {
-  accuracy?: number; denied?: boolean; liveStop?: () => number;
+export async function follow(page: Page, lang: 'en' | 'es', { accuracy = 12, denied = false, liveStop = () => 0, skipped = () => [], down = () => false }: {
+  accuracy?: number; denied?: boolean; liveStop?: () => number; skipped?: () => number[]; down?: () => boolean;
 } = {}) {
   const dataset = structuredClone(demoDataset);
   dataset.meta = { ...dataset.meta, demo: false, realtime: { provider: 'njt-bus-g2' } };
@@ -46,6 +46,7 @@ export async function follow(page: Page, lang: 'en' | 'es', { accuracy = 12, den
   await page.route(API + '/**', route => route.fulfill({ status: 503, headers: cors }));
   await page.route(API + '/v1/schedule', route => route.fulfill({ json: dataset, headers: cors }));
   await page.route(API + '/v1/live?**', route => {
+    if (down()) return route.fulfill({ status: 503, headers: cors });
     const stopIndex = liveStop();
     const stopId = ['D1', 'D2', 'D3', 'D4', 'PABT'][stopIndex]!;
     const point = dataset.stops.find(stop => stop.id === stopId)!;
@@ -56,7 +57,7 @@ export async function follow(page: Page, lang: 'en' | 'es', { accuracy = 12, den
         lat: stopIndex === 0 ? 40.88 : point.lat, lon: stopIndex === 0 ? -74.045 : point.lon,
         stopCall: { status: 'stopped_at', stopIndex, stopId } }],
       predictions: [1, 18, 30].map((minutes, i) => ({ stopIndex: i + 1, at: NOW + minutes * 60_000, observedAt: NOW - 10_000, kind: 'departure' })),
-      skippedStops: [],
+      skippedStops: skipped(),
     } });
   });
   await page.goto('/?live=1');

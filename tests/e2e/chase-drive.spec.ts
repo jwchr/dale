@@ -143,6 +143,25 @@ test('drops a 31-second-old fix, recovers on a new fix and keeps the stop after 
   await expect(screen.getByRole('button', { name: 'Stop using my location' })).toBeFocused();
 });
 
+test('a skipped stop keeps its source and age after the live answers stop', async ({ page }) => {
+  let skipped: number[] = [], down = false;
+  const screen = await follow(page, 'en', { skipped: () => skipped, down: () => down });
+  await screen.getByRole('button', { name: 'Catch it by car' }).click();
+  const best = screen.locator('.chase-best');
+  await best.getByRole('button', { name: /Oak St/ }).click();
+  await best.getByRole('button', { name: 'Start tracking' }).click();
+  const dialog = page.getByRole('dialog', { name: /Oak St/ });
+  await expect(dialog.locator('.chase-drive-minutes')).toBeVisible();
+  skipped = [2];
+  await page.clock.fastForward(31_000);
+  await expect(dialog).toContainText('The bus is skipping this stop.');
+  await expect(dialog).toContainText(/NJ Transit report · \d+ sec ago/);
+  down = true;
+  await page.clock.fastForward(180_000);
+  await expect(dialog).toContainText('The bus is skipping this stop.');
+  await expect(dialog).toContainText(/NJ Transit report · 3 min ago/);
+});
+
 test('offers the later stops once the bus has passed this one', async ({ page }) => {
   let stopIndex = 0;
   const screen = await follow(page, 'en', { liveStop: () => stopIndex });

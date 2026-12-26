@@ -192,7 +192,9 @@ export function FollowStops({ ds, dep, session, lang, now, live, origin, toStopI
     const bus = !busProblem && stop?.bus ? keepClockTogether(s.busAtStop(clock(stop.bus.at))) : undefined;
     const stopReport = busProblem === s.passedStop || busProblem === s.reportedAtStop;
     const serviceAt = busProblem === t.live.cancelled ? snapshot?.cancelledAt
-      : busProblem === s.skippedStop && snapshot?.skippedStops.includes(index) ? snapshot.updatedAt : undefined;
+      : busProblem !== s.skippedStop ? undefined
+      // The lock remembers a reported skip after the live answers stop; its report keeps its own time.
+      : snapshot?.skippedStops.includes(index) ? snapshot.updatedAt : session.stopChanges?.observedAt;
     const busSource = bus && stop ? sourceFor(stop)
       : serviceAt !== undefined ? `${s.report} · ${age(serviceAt)}`
       : stopReport && callIndex >= index && furthest ? `${s.report} · ${age(furthest.observedAt)}`
