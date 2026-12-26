@@ -34,8 +34,12 @@ same facts packed by hour keep every arrival separate at a small part of the cos
   across the corridor's 43 services, but the key would allow it. If two services share a slot on one date, the first by name counts.
 
 **Methods**: `s` NJ Transit's own stopped-at sample, `g` GPS estimate (version 1). A later method gets a new letter. One date has one
-entry per slot; a replay with a newer method replaces an older letter, and the same or an older letter changes nothing, so
-replays stay idempotent.
+entry per slot, and one fixed rule picks it, whatever the order or grouping of the batches:
+1. The method ranked higher wins. Today `s` ranks above `g`, because it is NJ Transit's own report of the bus at the stop; a new letter gets
+   its rank when it is added.
+2. With the same method the earlier arrival wins. This covers two buses of one route in one scheduled minute at one stop.
+So the live fold and a replay always end the same, and running either twice changes nothing. The old table kept whichever came first, so
+such pairs can differ from it; the comparison counts them as their own explained kind.
 
 **Reading.** `answer()` reads the slot from each month's row with SQLite's own `json_extract`, so a whole row is never parsed for one card, picks the dates of the asked day type and builds the
 same histogram, records and counts through the existing `bucketIndex` and `summarize` rules. The public answer keeps its shape and
@@ -47,8 +51,8 @@ service date. The span starts later if history began later, and right after the 
 old missing schedule never blanks the line for good. N counts measured dates in the same span. The field is left out for
 pooled "this hour" answers, which mix several slots.
 - The fold adds its own date for the slots it writes. Then **one pass per finished service date** adds that date to every slot that could
-  have been measured, with exactly the rules of `arrivalEvents` (corridor line, service active, trip names right, NJ Transit's own time) and
-  leaving out each trip's first stop, where no arrival is ever counted. It creates a row or a slot that does not exist yet, so an hour
+  have been measured, with exactly the rules of `arrivalEvents` (corridor line, service active, trip names right, NJ Transit's own time).
+  A trip's first stop is included: a GPS pass is never counted there, but NJ Transit's own stopped-at sample can be. It creates a row or a slot that does not exist yet, so an hour
   with no measured arrival at all still counts its scheduled dates.
 - A service date is finished when its last scheduled stop plus 3 hours (`MAX_LATE_SECONDS`) has passed and the fold's checkpoint is past that
   moment, so trips after midnight are in. The pass keeps its own date checkpoint and running it twice changes nothing.
@@ -77,8 +81,8 @@ together) is about 8 MB a month, 100 MB a year. The builder reports the real siz
 3. Proof before the switch, as counts only on `/v1/collection`: slots and arrivals in both tables, slots where the new count is lower, and
    slots whose histogram differs. Every difference, in a count or in a histogram, must be explained (Christmas Eve moves to weekday) or the
    switch does not happen. Record times may differ by up to 1 second (rounding). The old table cannot show which day had which delay, so a
-   second, read-only replay of the archive then checks every arrival against its own slot, date, method and delay in the new table, again at
-   most 138,000 reads. It must find none missing, extra or different: two days with their delays exchanged would fail here. This check keeps its own checkpoint and follows the live fold until both stand at the
+   second, read-only replay of the archive then checks every arrival against its own slot, date, method, scheduled second, delay and sample gap in the new table, again at
+   most 138,000 reads. It applies the same rule first, so it expects the kept entry and never the other one. It must find none missing, extra or different: two days with their delays exchanged would fail here. This check keeps its own checkpoint and follows the live fold until both stand at the
    same batch. The server setting only allows the switch; the object makes it by itself, in one transaction, and only when the check's
    checkpoint equals the fold's, so no unchecked batch can cross it. If a new batch arrived first, that batch is checked first. After the
    switch, answers come from the new table and the old one is no longer written.
@@ -86,7 +90,7 @@ together) is about 8 MB a month, 100 MB a year. The builder reports the real siz
 
 ## Failure cases to test
 - Same batch twice, and a crash between any two steps: no arrival is lost or counted twice.
-- A better method replaces an entry; an older one never does. A malformed row answers "unavailable", never a guess.
+- A higher-ranked method replaces an entry; a lower one never does. A malformed row answers "unavailable", never a guess.
 - Same events through old and new code give the same answer for all three day types, with a planted wrong delay, and two exchanged days, shown to fail.
 - A month boundary, a trip after midnight on the last day of a month, both clock changes, and a schedule change mid-week.
 - A slot scheduled only on Fridays counts Fridays only in M. A holiday counts under the service that ran.
@@ -97,6 +101,8 @@ together) is about 8 MB a month, 100 MB a year. The builder reports the real siz
 - Ten trips scheduled in an hour and nine measured: the tenth slot still gets its scheduled date, exactly once, also after a restart mid-pass.
 - An hour with scheduled trips and no measured arrival in the whole month: its dates still count in M once the slot has an arrival in another month.
 - A slot whose scheduled second changes within the month, and a stop time added under the same service name mid-month: old times and dates stay.
+- Two trips in one slot on one date, and a GPS pass and a stopped-at sample of one trip, in both orders and split over two batches: the same
+  entry each time.
 - A batch that lands between the last check and the switch: the switch waits until that batch is checked.
 - One date without a schedule 70 days ago, and one 10 days ago: the first changes nothing, the second shortens the span.
 
