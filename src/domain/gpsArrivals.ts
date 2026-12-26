@@ -17,6 +17,16 @@ export const stopsKey = (stopIds: readonly string[]) => {
   return h.toString(36);
 };
 
+/**
+ * A short tag that tells apart the buses reporting one trip. NJ Transit sometimes names two buses on the same trip,
+ * and each one's positions must be followed alone: read together, they cross stops neither bus passed. The bus
+ * number itself is not kept.
+ */
+export function busTag(vehicleId: unknown): string {
+  if (typeof vehicleId !== 'string' || !vehicleId || vehicleId.length > 256) return '';
+  return stopsKey([vehicleId]).slice(-4);
+}
+
 export interface GpsFix { at: number; lat: number; lon: number }
 /** Carried between calls: [time of last accepted fix, its position as a fractional stop index, highest stop counted],
  * plus, while one is pending, the time and position of the last refused fix (so recovery works across calls). */

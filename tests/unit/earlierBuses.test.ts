@@ -687,6 +687,37 @@ it('rejects an estimated time whose source time differs from it', () => {
   expect(parseEarlierAnswer(ok, query)).toEqual(ok);
 });
 
+it('follows each bus on a trip by itself, across restarts, and keeps no bus number (Dec 26, 2026)', () => {
+  const h = harness(), tripInstanceId = 'T1@20261104';
+  const start = ds.stops.find(s => s.id === '1')!, middle = ds.stops.find(s => s.id === '2')!;
+  const place = (clock: string, vehicleId: string, share: number) => {
+    const lat = start.lat! + (middle.lat! - start.lat!) * share, lon = start.lon! + (middle.lon! - start.lon!) * share;
+    h.insert(at(clock), [{ observation: { tripInstanceId, vehicleId, observedAt: at(clock), lat, lon } }]);
+    new EarlierBuses(h.storage, ds, 'ctx').fold(at(clock), () => true);
+  };
+  // One bus still short of the stop, the other already past it: read as one bus, the stop would count in between.
+  place('07:17', 'PRIVATE-FIRST-BUS', 0.9); place('07:18', 'PRIVATE-OTHER-BUS', 0.2);
+  expect(h.saved().trips[tripInstanceId]?.est).toBeUndefined();
+  expect(Object.keys(h.saved().trips[tripInstanceId]!.fixes!)).toHaveLength(2);
+  place('07:19', 'PRIVATE-FIRST-BUS', 1);
+  expect(h.saved().trips[tripInstanceId]?.est).toEqual({ 1: at('07:19') });
+  place('07:20', 'PRIVATE-OTHER-BUS', 1);
+  expect(h.saved().trips[tripInstanceId]?.est).toEqual({ 1: at('07:19') });
+  expect(h.body()).not.toMatch(/PRIVATE/);
+  // A bus silent for over 30 minutes is forgotten.
+  place('07:51', 'PRIVATE-OTHER-BUS', 1);
+  expect(Object.keys(h.saved().trips[tripInstanceId]!.fixes!)).toHaveLength(1);
+});
+
+it('hands the one position kept before buses were told apart to the first bus seen', () => {
+  const d = createEarlierDomain(ds), state = fresh(), id = 'T1@20261104', middle = ds.stops.find(s => s.id === '2')!;
+  state.trips[id] = { gps: {}, predictions: {}, fix: [at('07:18'), 0.9, -1] };
+  d.fold(state, { records: [{ observation: { tripInstanceId: id, vehicleId: 'synthetic', observedAt: at('07:19'), lat: middle.lat!, lon: middle.lon! } }] }, now);
+  expect(state.trips[id]).toMatchObject({ est: { 1: at('07:19') } });
+  expect(state.trips[id]).not.toHaveProperty('fix');
+  expect(Object.values(state.trips[id]!.fixes!)).toEqual([[at('07:19'), expect.any(Number), 1]]);
+});
+
 it('brackets a stop between fixes that arrive in different batches', () => {
   const d = createEarlierDomain(ds), state = fresh();
   const stopIds = ds.patterns.find(p => p.id === ds.trips.find(t => t.id === 'T1')!.patternId)!.stopIds;

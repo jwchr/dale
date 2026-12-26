@@ -24,6 +24,11 @@ in the buses-that-left list: "I authorize those things"). Risky: history collect
    projection take GPS-derived events next to STOPPED_AT events, with `kind: 'gps-pass'` so the UI can
    say "about" and the source/age stay visible. Continuity state per trip keeps the last fix
    (position, time), bounded like today's `MAX_CONTINUITY`.
+   Changed Dec 26, 2026: the state is kept per trip and bus. On 700 saves of Thursday, Dec 17, 230 of
+   1,428 trips were reported by more than one bus, most of them for a minute. Mixing their fixes lost
+   541 of the main buses' 5,358 passes on those trips and moved 141 by more than a minute; following
+   each bus by itself and counting the first at each stop lost none. Letting the first bus own the
+   trip lost 553, so that rule was tried and dropped.
 3. **Backfill**: the archived history batches (since Nov 8) already keep lat/lon for Dale's routes.
    The existing `ARRIVAL_BACKFILL` replay runs the same derivation, dry-run first, then apply, inside
    its current read and write budgets. No raw-archive reads, no new storage, no new vendor.
