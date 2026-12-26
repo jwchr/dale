@@ -60,6 +60,10 @@ English and Spanish for every string, 12-hour times, 390 px with no clipping (th
 sign must fit; Spanish "GPS en vivo" included).
 
 ## How it works
+- **Since Dec 26, 2026:** the phone's own road map gives the drives, so every stop within the 3 miles is
+  checked. The 80-stop cap below now covers only what the server is asked: walks, and drives when the
+  phone has no road map (then the "could not be checked" notice shows). Live times are asked only for the
+  5 stops of each bus that let the rider leave latest, not for every stop it passes.
 - **Candidate stops** (pure TypeScript, `src/domain/nyNow.ts`, unit tests): stops before Port
   Authority with pickup, on the corridor base lines, within a 3-mile straight-line prefilter (4,828 m).
   The prefilter only limits the request; riders never see a straight-line distance. Only stops with at

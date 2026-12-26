@@ -723,3 +723,20 @@ test('a server that cannot give walks leaves the drives on screen with no warnin
   await expect(page.getByText(words.en.failed)).toHaveCount(0);
   await expect(page.getByText('Some nearby stops could not be checked')).toHaveCount(0);
 });
+
+for (const map of [true, false]) test(`${map ? 'finds the best of 100 nearby stops from the road map' : 'says some stops went unchecked without the road map'}`, async ({ page }) => {
+  // The bus runs along the street away from the rider, slower than a car, so its last stop lets them leave latest.
+  const schedule = nyDataset(100, [nyTrip('along', [...Array.from({ length: 100 }, (_, i) => 30 + i / 2), 100])]);
+  schedule.stops.forEach((stop, i) => { if (!stop.terminal) Object.assign(stop, eastOf(NY_ORIGIN, i * 30)); });
+  await setup(page, 'en', { schedule, ...(map && { roads: streetMap(NY_ORIGIN, 3_000) }) });
+  await page.route(NY_API + '/v1/road-times', route => route.request().method() === 'OPTIONS' ? route.fallback() : route.fulfill({ headers: cors,
+    json: { ...saved.answer, stops: route.request().postDataJSON().stops.map((stop: { id: string }) => roadTime(stop.id)) } }));
+  // The home screen asks for its own buses first; this waits for the screen's own first check.
+  const asks = (url: string) => JSON.parse(new URL(url).searchParams.get('q') ?? '[]') as DepartureRequest[];
+  const live = page.waitForRequest(request => request.url().startsWith(NY_API + '/v1/departures') && request.method() === 'GET' && asks(request.url()).length === 5);
+  await page.goto(appRoute);
+  await page.getByRole('button', { name: words.en.entry, exact: true }).click();
+  await expect(card(page, 'along').getByText(`Example Avenue ${map ? 99 : 79}`)).toBeVisible();
+  await expect(page.getByText('Some nearby stops could not be checked')).toHaveCount(map ? 0 : 1);
+  expect(asks((await live).url()).map(q => q.stopIndex)).toEqual(map ? [99, 98, 97, 96, 95] : [79, 78, 77, 76, 75]);
+});

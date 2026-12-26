@@ -3,7 +3,7 @@ import { liveNow } from '../data/appClock';
 import { loadNyLive, loadNyRoadTimes, nyLiveEvidence, nyNowRuns, readNyHome, saveNyHome, type LiveRun, type RoadResult } from '../data/nyNow';
 import { corridorLine } from '../domain/corridor';
 import { arrivesInTime, placingArrival, type LiveTrainTimes } from '../domain/liveTrainTimes';
-import { fastestNyNow, nyNowCandidates, nyNowDepartures, nyNowOptions, nyNowWallTime, nyNowWindow, withinRoadMiles,
+import { fastestNyNow, nyNowBestStops, nyNowCandidates, nyNowDepartures, nyNowOptions, nyNowWallTime, nyNowWindow, withinRoadMiles,
   type Coordinates, type NyNowMode, type NyNowOption } from '../domain/nyNow';
 import { railLineByCode } from '../domain/railLines';
 import { routeHeadsign, routeNumber } from '../domain/routeDisplay';
@@ -26,7 +26,7 @@ type Props = { ds: Dataset; t: Strings; lang: Lang; now: number; api?: string; s
 type Fix = { state: 'asking' | 'denied' } | { state: 'found'; point: Coordinates };
 const modes: NyNowMode[] = ['now', 'leave', 'arrive'];
 const stripeColors = ['#4c8dff', '#2ecc71', '#b07cff', '#ff9f1c', '#1fc7c7', '#ff5c8a'];
-const nearbyNone = { stops: [], lines: [], limited: false };
+const nearbyNone = { stops: [], lines: [] };
 let townsPromise: Promise<ReturnType<typeof parseTowns>> | undefined;
 
 function loadTowns() {
@@ -219,8 +219,9 @@ export function NyNow(props: Props) {
     if (!road || !window) return [];
     if (includeLookback) window.lookback = window.start - 2 * 3600_000;
     if (mode === 'now') window.end += 59_999;
-    return nyNowDepartures(ds, stopIds, window, lines);
-  }, [ds, stopIds, lines, mode, minute, at, road, includeLookback]);
+    const departures = nyNowDepartures(ds, stopIds, window, lines);
+    return roads ? nyNowBestStops(departures, roads) : departures;
+  }, [ds, stopIds, roads, lines, mode, minute, at, road, includeLookback]);
   const candidates = window ? discovery.filter(c => c.dep.departs >= window.lookback && c.dep.departs <= window.end) : [];
   const latest = useRef(candidates);
   useLayoutEffect(() => { latest.current = candidates; });
@@ -325,7 +326,7 @@ export function NyNow(props: Props) {
       {!home && props.onOtherBuses && <button type="button" className="chip" onClick={props.onOtherBuses}>{t.rescue.otherWays}</button>}</p>}
     {origin && !road && <p role="status">{s.routing}</p>}
     {(road?.state === 'unavailable' || road?.outage) && <p role="status" className="warn">{s.roadUnavailable}</p>}
-    {(road?.state === 'partial' || (road && nearby.limited)) && <p role="status" className="warn">{s.someStops}</p>}
+    {(road?.state === 'partial' || road?.limited) && <p role="status" className="warn">{s.someStops}</p>}
     {road && window && !options.length && <p role="status">{s.none}</p>}
     <ol className="ny-list">
       {rows.map(entry => {
