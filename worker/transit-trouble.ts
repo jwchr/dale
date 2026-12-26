@@ -297,6 +297,17 @@ export class TransitTrouble {
     this.originals = new GhostOriginals(reader);
   }
 
+  newestDayDone(now: number): boolean {
+    try {
+      if (!this.schemaExists()) return false;
+      const due = addDays(localYmd(now - DAILY_START, EASTERN), -1), date = isoDate(due);
+      const state = this.read();
+      return !!state && state.nextDate > due
+        && (!this.ghost || state.ghostNewestCounted === date || state.ghostV2Dates?.includes(date) === true)
+        && this.storage.sql.exec('SELECT 1 FROM dale_trouble_days WHERE method=? AND day=?', METHOD_VERSION, date).toArray().length > 0;
+    } catch { return false; }
+  }
+
   async step(now: number, timeLeft: number) {
     if (this.pending || now < this.retryAt || timeLeft < 250) return;
     this.pending = true;

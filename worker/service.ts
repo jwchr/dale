@@ -45,7 +45,9 @@ import { STEP_MS } from './transit-trouble-archive';
 import { METHOD_VERSION, TROUBLE_PATH } from './transit-trouble-summary';
 import { parseConfidenceQuery } from '../src/domain/arrivalConfidence';
 import { createRoadTimesHandler, ROAD_PATH, roadTimesHealth, type RoutingEnv } from './road-times';
-import { STATS_PATH } from '../src/domain/stats';
+import { STATS_PATH, STATS_ZONE } from '../src/domain/stats';
+import { localHour } from '../src/domain/time';
+import { TrainLateness, TRAIN_LATENESS_FEED, trainLatenessHealth } from './train-lateness';
 import { FLEET2_PATH, FLEET3_PATH, FLEET_CACHE_S, FLEET_PATH, fleetMaxAgeMs } from '../src/domain/fleet';
 import { StatsStore, STATS_OFF } from './stats-store';
 import { readTrainPositions } from './train-fleet';
@@ -201,6 +203,8 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
     private earlier?: EarlierBuses;
     private backfill?: ArrivalBackfill;
     private trouble?: TransitTrouble;
+    private trainLateness?: TrainLateness;
+    private busAfterTrains = false;
     private stats?: StatsStore;
     private ghostBoard?: GhostBoardStore;
     /**
@@ -360,6 +364,8 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
                 }
                 const ghost = this.ghostBoard && { ds, board: this.ghostBoard, bucket: env.HISTORY_ARCHIVE, archive: this.archive };
                 this.trouble = new TransitTrouble(ctx.storage as HistoryStorage, this.journal, reader as HistoryBucket & ArchiveReader, ghost, this.noteLimit('transit-trouble'), packing && ((from, to) => packing.hasBusDv(from, to)));
+                this.trainLateness = new TrainLateness(ctx.storage as HistoryStorage, this.journal, reader as HistoryBucket & ArchiveReader,
+                  this.archive, packFeeds.has(TRAIN_LATENESS_FEED), this.noteLimit('train-lateness'));
               }
             }
             // Statewide raw saving shares the 39 GB archive guard (D79) with corridor history, behind a
@@ -563,10 +569,22 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
             const left = alarmAt - now - 1_000;
             // Steps are limited per day, so each should get its full time. A poll often leaves only 2 seconds before the
             // halfway wake, so it leaves the step to that wake. With no halfway wake next, a poll has the time itself.
-            if (half || left >= STEP_MS) await this.trouble.step(now, left);
+            if (half || left >= STEP_MS) await this.historyRollupTurn(this.trouble, now, left);
           }
         } catch { /* Derived work cannot change collection or cause an alarm retry. */ }
       }
+    }
+    private historyRollupTurn(bus: TransitTrouble, now: number, left: number) {
+      const trains = this.trainLateness;
+      if (trains?.hasWork(now)) {
+        if (bus.newestDayDone(now)) return trains.step(now, left);
+        if (localHour(now, STATS_ZONE) >= 12 && !this.busAfterTrains) {
+          this.busAfterTrains = true;
+          return trains.step(now, left);
+        }
+      }
+      this.busAfterTrains = false;
+      return bus.step(now, left);
     }
     private async watchRides(deadline: number | null) {
       const rides = this.rides;
@@ -1111,7 +1129,8 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         return Response.json({ v: 1, collection, limits: await this.limits(clock()), gates: this.gates.health(), rideAlerts: this.rideHealth(), arrivalConfidence: this.confidenceHealth(),
           ...(this.env.TRANSIT_TROUBLE === 'on' ? { transitTrouble: this.trouble?.health(clock()) ?? {
             operation: 'transit-trouble', methodVersion: METHOD_VERSION, reason: this.env.HISTORY_COLLECTION === 'enabled' ? 'storage-unavailable' : 'paused',
-          } } : {}) }, { headers: { 'cache-control': 'no-store' } });
+          }, trainLateness: this.trainLateness?.health(clock()) ?? trainLatenessHealth(this.env.HISTORY_COLLECTION === 'enabled'
+            ? 'storage-unavailable' : 'paused') } : {}) }, { headers: { 'cache-control': 'no-store' } });
       }
       if (url.pathname === '/v1/earlier-buses') {
         if (this.env.EARLIER_BUSES !== 'public') return new Response('Not found', { status: 404 });
