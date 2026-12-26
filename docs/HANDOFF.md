@@ -35,7 +35,7 @@ Updated 2026-12-26. Repository `jwchr/dale`; public app https://jwchr.github.io/
 4. Later: more lines (D99), unusual days (`docs/plans/2026-12-05-unusual-days.md`), simpler travel screens (#113), stop photos (#106), tour content (#99), CR2 and CR4 of #431.
 
 ## Known problems
-- **Recount of buses with no GPS, Dec 8 to 21:** running, one old day at a time; about 2 to 3 days from Dec 26. Nothing was lost.
+- **Recount of buses with no GPS, Dec 8 to 21:** running since Dec 26, one old day at a time (`ghostOldDate` in `/v1/collection`). Nothing was lost.
 - **Not yet seen since its fix:** a weekday morning rush with live times for every bus (#566; Monday, Dec 28); a full day at about 2,880 polls a feed (#591); a midnight GPS drop filled from the second feed (#546); a full weekday of Earlier buses (#525); a restart by the backup timer (#540).
 - **`npm run check:real`** (12:25 AM, 8:07 AM and 5:37 PM ET on GitHub) fails on one test until old days with left-out predictions pass out of its window. It checks lines against holiday tables, day types, history, hidden buses, space and daily limits. A scheduled task in Jeff's Claude app emails him when something critical is wrong.
 - **Room:** the archive grows about 2.6 GB a day and stops itself at 998 GB, around December 2027; arrival history has 900 MB, until about the end of July 2027 (the history by day is the lasting fix); the history database allows 1,000,000 writes a UTC day.
