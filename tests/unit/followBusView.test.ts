@@ -31,7 +31,7 @@ it('offers the original stop when an official report places the bus upstream', (
   const upstream = render(reportAt(0));
   expect(upstream).toContain('The bus is still coming to Maple Ave');
   expect(upstream).toContain('NJ Transit report · 5 sec ago');
-  expect(upstream).toMatch(/Wait here.*Maple Ave/);
+  expect(upstream).toMatch(/Intercept.*Maple Ave/);
   const simulated = render(reportAt(0, following, 'demo'));
   expect(simulated).toContain('Scheduled to have left');
   expect(simulated).not.toContain('The bus is still coming');
@@ -42,12 +42,25 @@ it('shows an official passed report in Spanish and offers stops beyond the actua
   expect(passed).toContain('El autobús ya pasó Maple Ave');
   expect(passed).toContain('Informe de NJ Transit · hace 5 s');
   expect(passed).not.toContain('Oak St');
-  expect(passed).toMatch(/Esperar aquí.*Park/);
+  expect(passed).toMatch(/Interceptar.*Park/);
   expect(passed).toContain('Port Authority Bus Terminal');
 });
 
 it('marks a reported final stop and leaves no wait action there', () => {
   const atTerminal = render(reportAt(4));
   expect(atTerminal).toContain('Reported at final stop Port Authority Bus Terminal');
-  expect(atTerminal).not.toContain('Wait here');
+  expect(atTerminal).not.toContain('Intercept');
+});
+
+it('never offers a stop the bus has left by its own GPS, before the rider has a stop of their own', () => {
+  const reached = (vehicleId: string) => render({ ...reportAt(0),
+    gpsPass: { vehicleId, reached: 2, at: now - 60_000, observedAt: now - 5_000, carry: [now - 5_000, 2.4, 2] } });
+  const left = reached('synthetic-bus');
+  expect(left).not.toContain('The bus is still coming');
+  expect(left).not.toMatch(/Intercept[^<]*<[^>]*>[^<]*Maple Ave/);
+  expect(left).not.toContain('Oak St');
+  expect(left).toMatch(/Intercept.*Park/);
+  // Another bus's progress says nothing about this one.
+  expect(reached('other-bus')).toBe(render(reportAt(0)));
+  expect(reached('other-bus')).toContain('Oak St');
 });
