@@ -171,6 +171,10 @@ describe('train lateness counting', () => {
   it('rule 6 never measures a train at the stop before a dropped last stop that lists no schedule', () => {
     const dropped: TrainStop = { stopId: 'Z', skipped: true }, a = stop('A', START + 60);
     expect(counts(day(feed(tick, [train('T1', [a, dropped])])))).toEqual([0, 0, 1, 0]);
+    // It stays cut short when the dropped stop leaves the list, and is measured there if it comes back.
+    const gone = day(feed(tick, [train('T1', [a, dropped])]), feed(tick + 1, [train('T1', [a])]));
+    expect(counts(gone)).toEqual([0, 0, 1, 0]);
+    expect(counts(foldTrainUpdates(gone, feed(tick + 300, [train('T1', [a, stop('Z', tick + 60)])])))).toEqual([1, 0, 0, 0]);
     // A dropped stop on the way does not cut the train short.
     expect(counts(day(feed(tick, [train('T1', [a, { stopId: 'M', skipped: true }, stop('Z', START + 120)])])))).toEqual([1, 0, 0, 0]);
   });
