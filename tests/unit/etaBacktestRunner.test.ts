@@ -211,6 +211,32 @@ it('discards scores when a second vehicle reports later, while the legacy report
   expect(report.njtEstimates.all.byRoute['165T']![5]).toMatchObject({ scored: 0, abstained: { 'passed-first': 0, 'skipped-over': 0, none: 0 } });
 });
 
+it('counts omitted batches and trips with two buses only where estimates are scored', async () => {
+  const archive = fakeArchive(), context = archive.schedule(), unknown = archive.schedule('synthetic-missing');
+  archive.missing.add(unknown.key);
+  const omitted = { omissionReason: 'predictions-payload-limit', tripChanges: [] };
+  archive.batch(midnight - 60_000, unknown, [], undefined, omitted);
+  archive.batch(midnight, context, [record(midnight, middleLon)], undefined, omitted);
+  archive.batch(midnight + 60_000, context, [record(midnight + 60_000, 23.1374, undefined, tripId, serviceDate, 'synthetic-replacement')]);
+  const full = await runEtaBacktest(archive.reader, from, to);
+  expect(full.objectsSkipped['unknown-schedule']).toBe(1);
+  expect(full.njtEstimates).toMatchObject({ omittedBatches: 1, multiVehicleTripsExcluded: 1 });
+  // The later folder alone does not cover the trip's service date, so nothing was left out of its scores.
+  const partial = await runEtaBacktest(archive.reader, to, to);
+  expect(partial.multiVehicleTrips.trips).toBe(1);
+  expect(partial.njtEstimates.multiVehicleTripsExcluded).toBe(0);
+});
+
+it('reports passes from explicit stop calls apart, so the groups add up to all passes', async () => {
+  const archive = fakeArchive(), context = archive.schedule(), at = midnight - 300_000;
+  archive.batch(at, context, [], undefined, { tripChanges: [liveChange(at, { predictionRows: [[1, 300, 0]] }),
+    liveChange(at, { predictionRows: [[1, 300, 0]] }, secondTrip)] });
+  archive.batch(midnight, context, [record(midnight, middleLon, stopCall), record(midnight, middleLon, undefined, secondTrip)]);
+  const { njtEstimates } = await runEtaBacktest(archive.reader, from, to);
+  const scored = (group: 'betweenFixes' | 'atStop' | 'stopCall' | 'all') => njtEstimates[group].allRoutes[5]!.scored;
+  expect([scored('betweenFixes'), scored('atStop'), scored('stopCall'), scored('all')]).toEqual([0, 1, 1, 2]);
+});
+
 it.each([
   { date: '20261109', start: from, end: '2026-11-11', hour: 47, pass: '2026-11-11T04:00:00Z' },
   { date: '20261101', start: '2026-11-01', end: '2026-11-02', hour: 18, pass: '2026-11-01T23:00:00Z' },

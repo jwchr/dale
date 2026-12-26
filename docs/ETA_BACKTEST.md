@@ -60,7 +60,7 @@ When NJ Transit says a bus is 5, 10, 15, 20 or 30 minutes away, how far off is i
 6. A cancellation clears a trip's saved estimates, and a skipped stop clears only that stop's, if the pass has yet to occur. Count and ignore malformed rows. Count batches with predictions left out for size. Those batches cannot tell us whether NJ Transit gave an estimate.
 7. Count and exclude trip instances reported by more than one vehicle on their service date.
 8. Score only fully covered service dates, using the same rule as the rest of the backtest.
-9. The headline set uses GPS passes with two bounding fixes. Report best- and worst-case median absolute errors as well as point scores. Show at-stop and all-pass scores separately.
+9. The headline set uses GPS passes with two bounding fixes. Report best- and worst-case median absolute errors as well as point scores. Show at-stop, explicit stop-call and all-pass scores separately.
 10. Compare with the printed departure time on exactly the same passes. Call a winner only when its worst-case median is strictly below the other's best-case median.
 
 The `njtEstimates` report gives aggregate counts, errors and shares overall and per route for each lead time, including how often a bus came more than a minute early. GPS fixes are about 30 seconds apart at best, and buses without GPS are outside the sample.

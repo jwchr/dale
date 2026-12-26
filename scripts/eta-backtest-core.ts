@@ -57,6 +57,7 @@ function invalidateEstimate(trip: EstimateTrip, key: string) {
 class EstimateReplay {
   private readonly days = new Map<string, { pending: EstimateAction[]; trips: Map<string, EstimateTrip> }>();
   private readonly completed = new Map<string, EstimatePass[]>();
+  private readonly multiVehicleTrips = new Map<string, number>();
   private malformedRows = 0;
   private omittedBatches = 0;
 
@@ -128,9 +129,10 @@ class EstimateReplay {
     }
   }
 
-  private flush(day: { pending: EstimateAction[]; trips: Map<string, EstimateTrip> }, before: number) {
+  private flush(day: { pending: EstimateAction[]; trips: Map<string, EstimateTrip> }, before: number, continuity: Continuity = {}) {
     const ready: EstimateAction[] = [], pending: EstimateAction[] = [];
-    for (const action of day.pending) (action.at < before ? ready : pending).push(action);
+    // Each trip waits only for its own earlier stop call, so one quiet bus never holds back the rest of the state.
+    for (const action of day.pending) (action.at < Math.min(before, continuity[action.id]?.[0] ?? Infinity) ? ready : pending).push(action);
     day.pending = pending;
     // Cutoffs and passes precede updates at the same time. During a GPS bracket a
     // cancellation can still withdraw a kept estimate, but no new estimate qualifies.
@@ -158,12 +160,15 @@ class EstimateReplay {
   advance(attempt: number, continuity: Continuity) {
     // Archived observations can precede the poll by up to LIVE_MAX_AGE_MS; a later fix can reveal a
     // pass whose cutoff is another GPS_BRACKET_MS earlier. Hold only this short input window,
-    // plus any earlier explicit stop-call bound still carried by deriveArrivals.
-    const before = Math.min(attempt - LIVE_MAX_AGE_MS - GPS_BRACKET_MS, ...Object.values(continuity).map(([at]) => at));
-    for (const day of this.days.values()) this.flush(day, before);
+    // plus the same trip's earlier explicit stop-call bound still carried by deriveArrivals.
+    const before = attempt - LIVE_MAX_AGE_MS - GPS_BRACKET_MS;
+    for (const day of this.days.values()) this.flush(day, before, continuity);
   }
 
   closeDates(oldest: string, vehicles: ReadonlyMap<string, ReadonlyMap<string, string | typeof MULTIPLE_VEHICLES>>) {
+    for (const [date, buses] of vehicles) {
+      if (date < oldest) this.multiVehicleTrips.set(date, [...buses.values()].filter(vehicle => vehicle === MULTIPLE_VEHICLES).length);
+    }
     for (const [date, day] of this.days) {
       if (date >= oldest) continue;
       this.flush(day, Infinity);
@@ -176,8 +181,9 @@ class EstimateReplay {
     }
   }
 
-  report(covered: ReadonlySet<string>, routes: readonly string[], multiVehicleTripsExcluded: number) {
+  report(covered: ReadonlySet<string>, routes: readonly string[]) {
     const passes = [...this.completed].flatMap(([date, list]) => covered.has(date) ? list : []);
+    const multiVehicleTripsExcluded = [...this.multiVehicleTrips].reduce((sum, [date, count]) => sum + (covered.has(date) ? count : 0), 0);
     const score = (list: readonly EstimatePass[]) => Object.fromEntries(NJT_HORIZONS.map((n, i) => [n, scoreNjtEstimates(list.map(p => p.outcomes[i]!))]));
     const group = (list: readonly EstimatePass[]) => {
       const byRoute = new Map(routes.map(route => [route, [] as EstimatePass[]]));
@@ -186,7 +192,9 @@ class EstimateReplay {
     };
     return { malformedRows: this.malformedRows, omittedBatches: this.omittedBatches, multiVehicleTripsExcluded,
       betweenFixes: group(passes.filter(pass => pass.how === 'between-fixes')),
-      atStop: group(passes.filter(pass => pass.how === 'at-stop')), all: group(passes) };
+      atStop: group(passes.filter(pass => pass.how === 'at-stop')),
+      // Neither: a pass from NJ Transit's own stop call, so the three groups add up to `all`.
+      stopCall: group(passes.filter(pass => pass.how !== 'between-fixes' && pass.how !== 'at-stop')), all: group(passes) };
   }
 }
 
@@ -353,11 +361,11 @@ export async function runEtaBacktest(reader: EtaBacktestReader, from: string, to
         const batch = readBatch(archive.value, attempt);
         if (!batch) { objectsSkipped.undecodable++; continue; }
         if (batch.feedVersion !== archive.manifest.feedVersion) { objectsSkipped['manifest-mismatch']++; continue; }
-        if (batch.omissionReason === 'predictions-payload-limit') estimates.noteOmission();
         // Load the schedule first: a batch skipped for its schedule, or stopped by the read cap
-        // while loading it, must not count toward trips with more than one vehicle.
+        // while loading it, must not count toward omitted predictions or trips with more than one vehicle.
         const dataset = await schedule(batch.feedVersion, batch.contextKey, archive.manifest.contextManifestKey);
         if (!dataset) { objectsSkipped['unknown-schedule']++; continue; }
+        if (batch.omissionReason === 'predictions-payload-limit') estimates.noteOmission();
         const serviceDates = new Set<string>();
         // batchSamples deliberately removes vehicle IDs. Inspect the verified observations
         // here and retain only the first ID per trip until a different one is seen.
@@ -453,6 +461,6 @@ export async function runEtaBacktest(reader: EtaBacktestReader, from: string, to
     },
     scores: { cell: scores('cell'), hour: scores('hour') },
     ...(stopped ? { stopped, lastFullFolder } : {}),
-    njtEstimates: estimates.report(covered, routes, trips),
+    njtEstimates: estimates.report(covered, routes),
   };
 }
