@@ -573,6 +573,45 @@ test.describe('history (issue #48)', () => {
     await expect(page.getByRole('button', { name: /Reverse/ })).toBeVisible();
     expect(page.url()).toBe(url); // nothing about the trip was put in the address
   });
+
+  // Chrome on Android skips the whole app when a history entry is added right after a Back press, so the second
+  // of two quick presses closed Dale. No entry may be added by Back; each screen gets its own when it is opened.
+  test('two quick Back presses go back two screens and never leave Dale', async ({ page }) => {
+    await page.goto('/?printed=1&now=2026-11-04T07:50');
+    const start = await page.evaluate(() => history.length);
+    const nav = page.getByRole('navigation', { name: 'Main' });
+    const open = async (tab: string) => {
+      await nav.getByRole('button', { name: tab, exact: true }).click();
+      await expect(nav.getByRole('button', { name: tab, exact: true })).toHaveAttribute('aria-current', 'page');
+    };
+    await open('Schedules');
+    await open('Settings');
+    expect(await page.evaluate(() => history.length)).toBe(start + 2);
+    await page.evaluate(() => {
+      const push = history.pushState.bind(history);
+      (window as unknown as { added: number }).added = 0;
+      history.pushState = (...args) => { (window as unknown as { added: number }).added++; push(...args); };
+    });
+    await page.goBack();
+    await expect(nav.getByRole('button', { name: 'Schedules', exact: true })).toHaveAttribute('aria-current', 'page');
+    await page.goBack();
+    await expect(nav.getByRole('button', { name: 'Dashboard', exact: true })).toHaveAttribute('aria-current', 'page');
+    expect(await page.evaluate(() => (window as unknown as { added: number }).added)).toBe(0);
+    expect(await page.evaluate(() => history.state)).toBeNull();
+
+    // Dale's own Back and the Dashboard tab leave the history level with the screen on view.
+    await open('Schedules');
+    await open('Settings');
+    await open('Dashboard');
+    await expect.poll(() => page.evaluate(() => history.state)).toBeNull();
+    await open('Schedules');
+    await open('Settings');
+    await page.getByRole('button', { name: 'Back', exact: true }).first().click();
+    await expect(nav.getByRole('button', { name: 'Schedules', exact: true })).toHaveAttribute('aria-current', 'page');
+    await expect.poll(() => page.evaluate(() => history.state?.dale)).toBe(1);
+    await page.goBack();
+    await expect(nav.getByRole('button', { name: 'Dashboard', exact: true })).toHaveAttribute('aria-current', 'page');
+  });
 });
 
 test.describe('last-bus reminder (issue #58)', () => {
