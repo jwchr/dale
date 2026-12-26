@@ -52,15 +52,16 @@ async function verifyLossless(compressed: Uint8Array<ArrayBuffer>, raw: Uint8Arr
 export class HistoryArchive {
   private pending?: Promise<void>;
   constructor(private storage: HistoryStorage, private journal: HistoryJournal, private bucket: HistoryBucket,
-    private stopped?: (reason: 'sql-write-budget' | 'free-storage-budget' | 'free-operation-budget', at: number) => void) {
+    private stopped?: (reason: 'sql-write-budget' | 'free-storage-budget' | 'free-operation-budget', at: number) => void, private clock: () => number = Date.now) {
     storage.sql.exec('CREATE TABLE IF NOT EXISTS dale_archive_meta (id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL)');
     storage.sql.exec('CREATE TABLE IF NOT EXISTS dale_archive_days (day TEXT PRIMARY KEY, class_a INTEGER NOT NULL, class_b INTEGER NOT NULL) WITHOUT ROWID');
     storage.sql.exec('CREATE TABLE IF NOT EXISTS dale_archive_marks (slot INTEGER PRIMARY KEY, at INTEGER NOT NULL, bytes INTEGER NOT NULL)');
   }
   /** Notes the total once an hour, before that hour's first reservation, so the Data page can say how much was saved
    * in the last day, week and month (E13). One row an hour, inside the units each reservation already holds. */
-  private mark(state: ArchiveState, now: number) {
-    // An upload that began before the hour can reserve after a save in the next one: never date a total before the last mark.
+  private mark(state: ArchiveState, startedAt: number) {
+    // An upload can start before the hour and reserve after it: the total belongs to the moment it is reserved, not to the start.
+    const now = Math.max(startedAt, this.clock());
     if (Math.floor(now / HOUR) <= Math.floor((state.markedAt ?? -HOUR) / HOUR)) return;
     this.storage.sql.exec('INSERT INTO dale_archive_marks(slot,at,bytes) VALUES(?,?,?) ON CONFLICT(slot) DO UPDATE SET at=excluded.at,bytes=excluded.bytes', Math.floor(now / HOUR) % MARK_SLOTS, now, state.reservedBytes);
     state.markedAt = now;

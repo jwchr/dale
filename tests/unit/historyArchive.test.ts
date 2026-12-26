@@ -46,8 +46,8 @@ async function harness() {
         async arrayBuffer() { reads++; return mode === 'truncated' ? body.slice(0, -1).buffer : body.buffer; } };
     },
   };
-  const archive = new HistoryArchive(storage, journal, bucket);
-  return { db, storage, journal, bucket, archive, objects, calls, contextKey, mode: (value: string) => { mode = value; },
+  const clock = { at: 0 }, archive = new HistoryArchive(storage, journal, bucket, undefined, () => clock.at);
+  return { clock, db, storage, journal, bucket, archive, objects, calls, contextKey, mode: (value: string) => { mode = value; },
     ambiguousWrite: () => { throwAfterWrite = true; }, readCount: () => reads };
 }
 describe('verified permanent private archive', () => {
@@ -193,6 +193,13 @@ describe('verified permanent private archive', () => {
     expect(saved(at + 26).day.bytes).toBe(0);
     // Each hour's slot is reused, so the table stays at 32 days.
     expect(Number(h.db.prepare('SELECT COUNT(*) AS n FROM dale_archive_marks').get()!.n)).toBeLessThanOrEqual(768);
+  });
+  it('counts a save under the hour it reserved in, not the hour its upload began', async () => {
+    const HOUR = 3600_000, h = await harness(), began = Date.parse('2026-11-04T10:55:00Z'); h.journal.setEnabled(true, began);
+    expect(h.archive.reserveRaw(10, 0, 0, 0, began - 5 * HOUR)).toBeUndefined();
+    h.clock.at = began + 7 * 60_000;
+    expect(h.archive.reserveRaw(100, 0, 0, 0, began)).toBeUndefined();
+    expect(h.archive.status(began + 24 * HOUR + 5 * 60_000).saved!.day.bytes).toBe(100);
   });
   it('keeps the whole day when a save that began before the hour reserves after a later one', async () => {
     const HOUR = 3600_000, h = await harness(), start = Date.parse('2026-11-04T10:55:00Z'); h.journal.setEnabled(true, start);
