@@ -3,7 +3,7 @@ import { writeFileSync } from 'node:fs';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createEarlierDomain, type EarlierState } from '../../src/domain/earlierBuses';
-import { CENSUS_WITH_GHOST_OMISSION, HistoryJournal, MAX_BATCH_BYTES, PREDICTION_ROWS_WRITER, type HistoryStorage } from '../../worker/history-journal';
+import { CENSUS_WITH_GHOST_OMISSION, HistoryJournal, MAX_BATCH_BYTES, nextPollAt, PREDICTION_ROWS_WRITER, type HistoryStorage } from '../../worker/history-journal';
 import { createNormalizer, type NormalizedFeed } from '../../worker/normalize';
 import { readBatch } from '../../worker/transit-trouble-reducer';
 import { liveDataset as ds, NOW, binaryFeed, vehicle } from '../helpers/liveBus';
@@ -254,13 +254,13 @@ it('attributes a last-window interrupted attempt to its original sample even whe
  const h=harness();h.journal.setEnabled(true,NOW);h.journal.setCadenceTest(String(NOW+180000),NOW);
  h.journal.complete(h.journal.beginAttempt(NOW)!,feed(),NOW);
  h.journal.beginAttempt(NOW+175000);
- const recovery=h.journal.beginAttempt(NOW+205000)!;
+ const recovery=h.journal.beginAttempt(NOW+210000)!;
  h.db.exec("CREATE TRIGGER fail_window_ack BEFORE UPDATE ON dale_history_meta BEGIN SELECT RAISE(ABORT,'synthetic'); END");
- expect(()=>h.journal.complete(recovery,feed(),NOW+205000)).toThrow();
- expect(h.journal.status(NOW+205000).cadenceTest!.summary!.interruptedCollectorAttempts).toBe(0);
+ expect(()=>h.journal.complete(recovery,feed(),NOW+210000)).toThrow();
+ expect(h.journal.status(NOW+210000).cadenceTest!.summary!.interruptedCollectorAttempts).toBe(0);
  h.db.exec('DROP TRIGGER fail_window_ack');
- h.journal.complete(recovery,feed(),NOW+205000);h.journal.complete(recovery,feed(),NOW+205000);
- expect(h.journal.status(NOW+205000).cadenceTest!.summary).toMatchObject({interruptedCollectorAttempts:1,interruptionCoverage:'complete'});
+ h.journal.complete(recovery,feed(),NOW+210000);h.journal.complete(recovery,feed(),NOW+210000);
+ expect(h.journal.status(NOW+210000).cadenceTest!.summary).toMatchObject({interruptedCollectorAttempts:1,interruptionCoverage:'complete'});
  const batch=JSON.parse(String(h.db.prepare('SELECT body FROM dale_history_batches WHERE attempt=?').get(recovery)!.body));
  expect(batch.quality.collectorInterruptions.windowAttribution).toMatchObject({expiresAt:NOW+180000,count:1,unknownDetails:0});
 });
@@ -750,5 +750,49 @@ describe('D106 shared database room', () => {
     Object.defineProperty(h.storage.sql, 'databaseSize', { configurable: true, get: () => 600_000_000 });
     expect(h.journal.beginAttempt(NOW)).toBeDefined();
     expect(h.journal.status(NOW)).toMatchObject({ databaseByteLimit: 2_000_000_000, databaseBytes: 600_000_000 });
+  });
+});
+
+describe('polls on the half minute (G8)', () => {
+  const DAY = 86_400_000, start = Date.parse('2026-11-05T00:00:00Z');
+  /** One day of polls when each starts `late(i)` ms after it was due. */
+  const day = (late: (i: number) => number) => {
+    const polls: number[] = [];
+    for (let due = start; due < start + DAY; due = nextPollAt(polls[polls.length - 1]!)) polls.push(due + late(polls.length));
+    return polls;
+  };
+  const halfMinutes = (polls: number[]) => new Set(polls.map(at => Math.floor(at / 30_000)));
+
+  it('keeps 2,880 polls a day when every one starts a little late', () => {
+    expect(day(() => 720)).toHaveLength(2880);
+    expect(day(i => (i * 7919) % 5000)).toHaveLength(2880);
+  });
+  it('never polls twice in one half minute, and never leaves more than 40 seconds plus the next late start', () => {
+    for (const worst of [9_000, 19_000, 29_000, 58_000]) {
+      const polls = day(i => (i * 7919) % worst), gaps = polls.slice(1).map((at, i) => at - polls[i]!);
+      expect(halfMinutes(polls).size).toBe(polls.length);
+      expect(polls.length).toBeLessThanOrEqual(2880);
+      expect(Math.min(...gaps)).toBeGreaterThanOrEqual(10_000);
+      expect(Math.max(...gaps)).toBeLessThan(40_000 + worst);
+    }
+  });
+  it('waits 10 to 40 seconds after any start, always for a half minute', () => {
+    for (let late = 0; late < 30_000; late += 250) {
+      const next = nextPollAt(start + late);
+      expect(next % 30_000).toBe(0);
+      expect(next - start - late).toBeGreaterThanOrEqual(10_000);
+      expect(next - start - late).toBeLessThan(40_000);
+    }
+  });
+  it('the five-second cadence test still counts from its last start', () => {
+    expect(nextPollAt(start + 1234, 5000)).toBe(start + 6234);
+  });
+  it('the journal opens and reports the next attempt on the half minute', () => {
+    const h = harness(); h.journal.setEnabled(true, NOW);
+    const late = NOW + 900;
+    h.journal.complete(h.journal.beginAttempt(late)!, feed(), late);
+    expect(h.journal.status(late).nextAttemptAt).toBe(NOW + 30_000);
+    expect(h.journal.beginAttempt(NOW + 29_999)).toBeUndefined();
+    expect(h.journal.beginAttempt(NOW + 30_000)).toBe(NOW + 30_000);
   });
 });

@@ -92,7 +92,7 @@ test('Dashboard shows punctuality and exact-stop arrival ranges in English and S
     await expect(row('scheduled').locator('.ontime')).toHaveCount(0);
     await expect(row('on-time').getByRole('button')).toHaveAccessibleName(lang === 'en' ? /Live\..*On time/ : /En vivo\..*A tiempo/);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-    // The usual range has its own line under both clocks, so it never pushes the arrival time to the side.
+    // On a live row the usual range has its own line under both clocks, so it never pushes the arrival time to the side.
     const at = async (part: string) => (await row('on-time').locator(part).boundingBox())!;
     const [usual, first, second] = [await at('.dep-usual'), await at('.boarding-clock'), await at('.destination-clock')];
     expect(usual.y).toBeGreaterThanOrEqual(Math.max(first.y + first.height, second.y + second.height) - 1);

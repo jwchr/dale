@@ -186,6 +186,21 @@ it.each([[8, 438], [30, 130]])('uses the slower side when GPS cannot tell two on
   metres(driveFrom(roads, from, stop, { heading: 90 })[0]?.metres, 130);
 });
 
+it('finds the car on its own side of a wide divided road when GPS puts it nearer the other side', () => {
+  const roads = graph([[0, 0], [1000, 0], [1000, 15], [0, 15]],
+    [[[0, 1], oneWay], [[1, 2], oneWay], [[2, 3], oneWay], [[3, 0], oneWay]]);
+  metres(driveFrom(roads, point(150, 14), [point(280, 0)], { heading: 90 })[0]?.metres, 130);
+});
+
+it('leaves out a junction on the other side of a divided road when the heading says so', () => {
+  const roads = graph([[0, 0], [1000, 0], [1000, 8], [150, 8], [0, 8]],
+    [[[0, 1], oneWay], [[1, 2], oneWay], [[2, 3], oneWay], [[3, 4], oneWay], [[4, 0], oneWay]]);
+  const from = point(150, 1);
+  const stop = [point(280, 0)];
+  metres(driveFrom(roads, from, stop, { heading: 90 })[0]?.metres, 130);
+  metres(driveFrom(roads, from, stop)[0]?.metres, 438);
+});
+
 it('gives no time when a road the car may be on cannot reach the stop in time, or too many roads are in reach', () => {
   const roads = graph([[0, 0], [1000, 0], [1000, 8], [0, 8]],
     [[[0, 1], oneWay], [[1, 2], oneWay], [[2, 3], oneWay], [[3, 0], oneWay]]);

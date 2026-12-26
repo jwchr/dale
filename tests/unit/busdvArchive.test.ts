@@ -3,7 +3,7 @@ import { boardLocations, BusDvArchive, BUSDV_FEEDS, BUSDV_REQUEST_LIMIT, STATEWI
   TRIP_STOPS_PER_HOUR, busDvCoverage, busDvCoverageStatus, busDvLocationCodes, busDvTripRefs, newBusDvState,
   pabtGateRows, PABT_BYTES_MAX, PABT_GATE_MS, PABT_ROWS_MAX, type BusDvPlan, type PabtBoard, type BusDvState } from '../../worker/busdv-archive';
 import { BOARD_COVERS_MS } from '../../worker/gate-collector';
-import { HISTORY_INTERVAL_MS } from '../../worker/history-journal';
+import { HISTORY_INTERVAL_MS, nextPollAt } from '../../worker/history-journal';
 
 // Acceptance evidence: the day simulations check every mode, board gap (including the start/end
 // boundaries), daily mode labels, rolling reservations and renewal across private JSON checkpoints.
@@ -954,9 +954,10 @@ it('paces a small backward clock correction from the new wall time without reset
   h.time(corrected);
   expect(await h.run()).toBeUndefined();
   expect(h.state.budget.hours).toEqual(before);
-  h.time(corrected + HISTORY_INTERVAL_MS - 1);
+  // The next half minute at least 10 seconds after the corrected time.
+  h.time(nextPollAt(corrected) - 1);
   expect(await h.run()).toBeUndefined();
-  h.time(corrected + HISTORY_INTERVAL_MS);
+  h.time(NOW + HISTORY_INTERVAL_MS);
   expect(result(await h.run()).failures).toEqual([]);
   expect(Object.values(h.state.budget.hours).reduce((a, b) => a + b, 0)).toBeGreaterThan(Object.values(before).reduce((a, b) => a + b, 0));
 });

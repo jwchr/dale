@@ -4,6 +4,8 @@ import { ROAD_BATCH_SIZE, ROAD_WORKER_DEADLINE, type Coordinates, type RoadAnswe
 export const ROAD_PATH = '/v1/road-times';
 const DALE_ORIGIN = 'https://jwchr.github.io';
 const DALE_URL = DALE_ORIGIN + '/dale/';
+/** The free routing service in use (D93). It lives in code: as a server setting it was missed at release, and every search failed from Dec 22 to 26. */
+export const ROUTING_BASE = 'https://routing.openstreetmap.de/';
 const MAX_BYTES = 8192;
 const WALK_METERS = 2414;
 const SPACING = 1100;
@@ -248,7 +250,7 @@ export class RoutingGate {
 
   private async table(mode: 'car' | 'foot', origin: Coordinates, stops: RoadStop[], deadline: number, signal: AbortSignal) {
     try {
-      const base = new URL(this.env.ROUTING_BASE_URL ?? '');
+      const base = new URL(this.env.ROUTING_BASE_URL?.trim() || ROUTING_BASE);
       if (base.protocol !== 'https:' || base.username || base.password) throw new UpstreamError('road_times_base_unavailable');
       const coords = [origin, ...stops].map(({ lat, lon }) => `${lon},${lat}`).join(';');
       const url = new URL(`routed-${mode}/table/v1/driving/${coords}`, base.href.replace(/\/?$/, '/'));
@@ -277,7 +279,9 @@ export class RoutingGate {
       // Space the next call from the real start, after the save, so a slow save never shortens the 1.1 s gap.
       this.lastCallStart = this.clock();
       try {
-        const response = await this.fetchImpl(url, { headers, signal, redirect: 'manual', cache: 'no-store' });
+        // Called on its own, never as this.fetchImpl(…): Cloudflare's fetch refuses that with "Illegal invocation".
+        const { fetchImpl } = this;
+        const response = await fetchImpl(url, { headers, signal, redirect: 'manual', cache: 'no-store' });
         if (!response.ok) {
           await response.body?.cancel().catch(() => undefined);
           throw new UpstreamError(`road_times_upstream_${response.status}`);

@@ -163,7 +163,7 @@ describe('owner-bounded three-minute five-second cadence test',()=>{
   expect(exhausted).toMatchObject({enabled:true,effectiveIntervalMs:30000,batches:36});
   h.clock(NOW+180000);active=new h.Feed(h.ctx,env);await h.alarm(active);
   expect(h.calls.filter(c=>c==='getVehiclePositions')).toHaveLength(36);
-  h.clock(NOW+205000);await h.alarm(active);
+  h.clock(NOW+210000);await h.alarm(active);
   expect(h.calls.filter(c=>c==='getVehiclePositions')).toHaveLength(37);
   expect((await h.health(active)).effectiveIntervalMs).toBe(30000);
  });
