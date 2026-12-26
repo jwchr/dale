@@ -62,22 +62,22 @@ function useTrainReadings<T extends RailTrip>(schedule: RailSchedule | undefined
   }) : [];
 }
 
-function usePathChoice<T extends { path: PathTiming }>(search: (rows: readonly PathArrival[]) => T | undefined,
+/** `search` is undefined while there is nothing to search. The live board is asked for whenever there is, because a live train can make the only connection. */
+function usePathChoice<T extends { path: PathTiming }>(search: ((rows: readonly PathArrival[]) => T | undefined) | undefined,
   now: number, stillCatchable: (trip: T) => boolean) {
   const [snapshot, setSnapshot] = useState<LivePathSnapshot>();
   const minute = Math.floor(now / 60_000);
   // Sample the board with the minute search, so polling cannot keep changing the chosen trip.
   const sampled = useMemo(() => {
     const rows = snapshot?.trains;
-    return rows?.length ? { choice: search(rows) } : undefined;
+    return search && rows?.length ? { choice: search(rows) } : undefined;
   }, [search, minute]);
-  const usual = useMemo(() => search([]), [search]);
+  const usual = useMemo(() => search?.([]), [search]);
   const at = liveNow(now);
   const timing = sampled?.choice?.path;
   const usable = sampled && snapshot?.state === 'live' && (timing?.kind !== 'live' || at - timing.at <= LIVE_PATH_MAX_AGE_MS);
   const choice = usable ? sampled.choice : usual;
-  const result = choice && stillCatchable(choice) ? choice : undefined;
-  const wanted = result !== undefined;
+  const wanted = search !== undefined;
   useEffect(() => {
     if (!wanted) return;
     let active = true;
@@ -87,7 +87,7 @@ function usePathChoice<T extends { path: PathTiming }>(search: (rows: readonly P
     }).catch(() => { /* Keep the usual gap if live PATH cannot load. */ });
     return () => { active = false; unsubscribe?.(); };
   }, [wanted]);
-  return result;
+  return choice && stillCatchable(choice) ? choice : undefined;
 }
 
 /** Trains into New York for a rider starting at `origin`. `noDrive`: stations are near, but the road map has no drive to them. */
@@ -107,19 +107,16 @@ export function useTrainsToNy(origin: RoadPoint | undefined, window: NyNowWindow
   // The search runs once a minute; a train whose leave-by time has passed since then is dropped at once, as buses are.
   const visible = show && window && foundTrains ? foundTrains.filter(train => train.leaveBy >= window.start) : [];
   const minute = Math.floor(now / 60_000);
-  const pathWindow = useMemo(() => show && mode && start !== undefined && end !== undefined
-    ? { mode, start, end, now: minute * 60_000 } : undefined, [show, mode, start, end, minute]);
-  const usualPath = useMemo(() => schedule && drives && pathWindow ? pathToNy(schedule, stations, drives, pathWindow, []) : undefined,
-    [schedule, drives, stations, pathWindow]);
-  const snapshot = useTrainSnapshot(visible.length > 0 || !!usualPath);
+  const reachable = show && !!drives?.some(Boolean);
+  const pathWindow = useMemo(() => reachable && mode && start !== undefined && end !== undefined
+    ? { mode, start, end, now: minute * 60_000 } : undefined, [reachable, mode, start, end, minute]);
+  const snapshot = useTrainSnapshot(pathWindow !== undefined);
   const trainBoard = useMemo(() => snapshot, [pathWindow, schedule, drives]);
   const pathTrainBoard = snapshot?.state === 'live' && trainBoard?.state === 'live' ? trainBoard : undefined;
-  const searchPath = useMemo(() => (rows: readonly PathArrival[]) => {
-    if (!schedule || !drives || !pathWindow) return;
-    if (!rows.length && !pathTrainBoard) return usualPath;
-    return pathToNy(schedule, stations, drives, pathWindow, rows, pathTrainBoard
-      ? train => liveTrainTimes(train, schedule.stations, pathTrainBoard) : undefined);
-  }, [schedule, drives, stations, pathWindow, pathTrainBoard, usualPath]);
+  const searchPath = useMemo(() => schedule && drives && pathWindow
+    ? (rows: readonly PathArrival[]) => pathToNy(schedule, stations, drives, pathWindow, rows, pathTrainBoard
+      ? train => liveTrainTimes(train, schedule.stations, pathTrainBoard) : undefined)
+    : undefined, [schedule, drives, stations, pathWindow, pathTrainBoard]);
   const path = usePathChoice(searchPath, now, trip => !!window && trip.train.leaveBy >= window.start);
   const trains = useTrainReadings(schedule, foundTrains, visible, minute, snapshot)
     .filter(({ train, times }) => window && train.leaveBy - times.earlyMs >= window.start);
@@ -160,8 +157,8 @@ export function useTrainsHome(home: RoadPoint & { id: string } | undefined, now:
   const foundTrains = result?.state === 'ok' ? result.trains : undefined;
   // The search runs once a minute; a train whose leave-by time has passed since then is dropped at once.
   const visible = legs && foundTrains ? foundTrains.filter(train => train.departs - PABT_TO_PENN.minutes * 60_000 >= now) : [];
-  const searchPath = useMemo(() => (rows: readonly PathArrival[]) => schedule && legs
-    ? pathHome(schedule, stations, legs.from, minute * 60_000, rows) : undefined, [schedule, stations, legs, minute]);
+  const searchPath = useMemo(() => schedule && legs?.from.size
+    ? (rows: readonly PathArrival[]) => pathHome(schedule, stations, legs.from, minute * 60_000, rows) : undefined, [schedule, stations, legs, minute]);
   const path = usePathChoice(searchPath, now, trip => trip.leaveBy >= now);
   const snapshot = useTrainSnapshot(visible.length > 0);
   const trains = useTrainReadings(schedule, foundTrains, visible, minute, snapshot)

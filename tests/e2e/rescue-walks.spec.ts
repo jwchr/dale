@@ -262,6 +262,24 @@ for (const live of [true, false]) test(`Get me home keeps a folded PATH choice w
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 });
 
+test('Get me home shows a PATH choice only a live PATH train can make', async ({ page }) => {
+  const now = Date.parse('2026-11-19T18:00:00-05:00');
+  await page.clock.install({ time: now });
+  await page.context().route('**/data/rail.json', route => route.fulfill({ json: railFixture(near, next, '20261119', [
+    { number: 'last-one', calls: [[HOBOKEN, 1_124], [NEAR, 1_152]] },
+  ]) }));
+  await page.context().route('**/data/roads.dat*', route => route.fulfill({ body: streetMap(home, 3_500), contentType: 'application/octet-stream' }));
+  await page.route(API + '/v1/path', route => route.fulfill({ headers: { 'access-control-allow-origin': '*' }, json: { v: 1, source: LIVE_PATH_SOURCE, state: 'live', receivedAt: now, trains: [
+    { station: '33S', direction: 'NJ', target: 'HOB', viaHoboken: false, expectedAt: now / 1_000 + 19 * 60, at: now / 1_000 },
+  ] } satisfies LivePathReading }));
+  const response = page.waitForResponse(API + '/v1/path');
+  const rescue = await openRescue(page, route => route.fulfill({ json: stationWalks }), { from: 'S0', pinned: false });
+  // With the usual gap the rider would miss the 6:44 train by minutes.
+  await (await response).finished();
+  await page.clock.fastForward(60_000);
+  await expect(rescue.locator('details.path-trip summary')).toContainText('PATH: leave by 6:04 PM');
+});
+
 test('Get me home in demo has no PATH line or rail requests', async ({ page }) => {
   const requests: string[] = [];
   await page.route(/\/v1\/(path|trains)$|\/data\/rail\.json$/, route => {

@@ -584,7 +584,7 @@ for (const lang of ['en', 'es'] as const) {
 }
 
 const pathRail = railFixture(nearStation, eastOf(NY_ORIGIN, 60_000), NY_DATE, [
-  { number: 'hoboken-ny', calls: [[NEAR, 432], [HOBOKEN, 453]] },
+  { number: '1107', calls: [[NEAR, 432], [HOBOKEN, 453]] },
 ]);
 
 for (const live of [true, false]) test(`Get me to New York keeps a folded PATH choice with ${live ? 'live times' : 'the usual gap'}`, async ({ page }) => {
@@ -620,6 +620,25 @@ for (const live of [true, false]) test(`Get me to New York keeps a folded PATH c
     await expect(details).toContainText('not live (from Dec 17 to 23, 2026).');
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+});
+
+for (const early of ['train', 'PATH'] as const) test(`Arrive by shows the PATH choice only a live ${early} time can make`, async ({ page }) => {
+  await page.clock.install({ time: NY_NOW });
+  await setup(page, 'en', { rail: pathRail, roads: street });
+  await page.route(NY_API + '/v1/path', route => route.fulfill({ headers: cors, json: { v: 1, source: LIVE_PATH_SOURCE, state: 'live', receivedAt: NY_NOW,
+    trains: early === 'PATH' ? [{ station: 'HOB', direction: 'NY', target: '33S', viaHoboken: false, expectedAt: nyAt(42) / 1_000, at: NY_NOW / 1_000 }] : [] } satisfies LivePathReading }));
+  await page.route(NY_API + '/v1/trains', route => route.fulfill({ headers: cors, json: { v: 1, source: LIVE_TRAINS_SOURCE, receivedAt: NY_NOW, feedAt: NY_NOW, state: 'live',
+    trains: early === 'train' ? [{ n: '1107', d: NY_DATE, s: [['near', 720, 0], ['hoboken', 1_800, -180]] }] : [] } satisfies LiveTrainReading }));
+  const answers = Promise.all(['/v1/path', '/v1/trains'].map(path => page.waitForResponse(NY_API + path)));
+  await page.goto('/ny-now-test/?live=1');
+  await page.getByRole('button', { name: words.en.entry, exact: true }).click();
+  await page.getByRole('button', { name: words.en.arrive, exact: true }).click();
+  await page.getByLabel(words.en.time, { exact: true }).fill('08:07');
+  // By the timetable and the usual PATH gap this gets in at 8:08, a minute too late.
+  await expect(page.locator('.ny-card').first()).toBeVisible();
+  await Promise.all((await answers).map(response => response.finished()));
+  await page.clock.fastForward(60_000);
+  await expect(page.locator('details.path-trip summary')).toContainText(`at 33rd St about ${early === 'train' ? '8:05' : '7:59'} AM`);
 });
 
 test('Get me to New York in demo has no PATH line or rail requests', async ({ page }) => {
