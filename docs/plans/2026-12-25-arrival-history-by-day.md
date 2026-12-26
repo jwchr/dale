@@ -21,11 +21,11 @@ same facts packed by hour keep every arrival separate at a small part of the cos
 
 ## Design
 **One new table**, `dale_arrival_days`: key (route, direction, hour, month); body JSON:
-- `slots`: `schedMinute|stopId` to a string of entries, one per service date: day of the month,
+- `slots`: `schedMinute|stopId` to a string of entries, one per service date, nine characters each (built in step 1): day of the month,
   method (1 character), scheduled second of the minute (1 character), seconds late or early, and the seconds since the earlier sample
   when known. 83% of the corridor's scheduled times are not on a whole minute, so without that second a record's clock time could be
   off by up to 59 seconds. It is kept with the arrival, so a schedule change within a month cannot change an older arrival's time.
-- `sched`: for each slot, the dates it was scheduled, as one 31-bit number per service that served it (service names are listed once per
+- After that string, in the same slot (so its name is stored once): the dates the slot was scheduled, as one 31-bit number per service that served it (service names are listed once per
   row). It is kept per slot, not per service, because a new schedule can add or drop a stop time while the service keeps its name.
   The arrival time is the scheduled time (GTFS noon minus 12 hours, the same `tripTimeAt` rule, so
   clock changes are right) plus the delay, to the second, and is not stored.
@@ -68,7 +68,7 @@ were measured, is 50 million arrivals or about 450 MB; at today's average pace (
 stays as a guard. Scheduled slots with no arrival add at most about 25 bytes a month each: 330,000 slots (weekday, Saturday and Sunday
 together) is about 8 MB a month, 100 MB a year. The builder reports the real size from the dry run, and the per-year figure from its last full week.
 - A row covers one month so it stays under the 1 MB row limit. The busiest hour in the live schedule (route 166 toward New York, 7 AM) has
-  2,772 slots: 23 weekdays at about 12 bytes, plus the scheduled dates, is about 0.8 MB if every stop were measured, and about a third are today. A quarter would be 2 MB.
+  2,772 slots: December's 23 weekdays, every stop measured, is 0.66 MB with the built encoder (made-up delays), and about a third are measured today. A quarter would be 2 MB.
 - Writes: the live fold writes its rows twice while both tables run, and the daily pass writes at most about 1,660 rows. The daily limit is
   1,000,000 (the older figures in `docs/ARRIVAL_CONFIDENCE.md` predate it and are corrected in step 2). The dry run reports the real count.
 - If the cap still comes near after a year, whole old months can move to the private archive. That is a later decision, not built here.
@@ -99,7 +99,7 @@ together) is about 8 MB a month, 100 MB a year. The builder reports the real siz
 - Write budget, archive allowance and 900 MB cap reached: the checkpoint stays, health names the limit, nothing is dropped.
 - One row at 1 MB: only that row's new arrivals are refused and counted, as today, and the archive still has them for a replay. It never holds
   up the other rows. To resume, a small change splits that row's month at day 16 (one more key value) and a replay of that month alone puts
-  the refused arrivals in. This is not built ahead of need: 0.8 MB is the most the busiest hour can reach on the live schedule.
+  the refused arrivals in. This is not built ahead of need: 0.66 MB is the most the busiest hour can reach on the live schedule.
 - Ten trips scheduled in an hour and nine measured: the tenth slot still gets its scheduled date, exactly once, also after a restart mid-pass.
 - An hour with scheduled trips and no measured arrival in the whole month: its dates still count in M once the slot has an arrival in another month.
 - A slot whose scheduled second changes within the month, and a stop time added under the same service name mid-month: old times and dates stay.
@@ -109,7 +109,7 @@ together) is about 8 MB a month, 100 MB a year. The builder reports the real siz
 - One date without a schedule 70 days ago, and one 10 days ago: the first changes nothing, the second shortens the span.
 
 ## Steps (each its own PR)
-1. Format, encoder, decoder and equality tests (`src/domain/`, no Worker change).
+1. Format, encoder, decoder and equality tests (`src/domain/arrivalDays.ts`, no Worker change). Built Dec 25, 2026.
 2. Worker: table, double writing, daily pass, replay with a first day, comparison counts. Risky: two outside reviews, and Jeff's yes for the server update.
 3. Dry run, apply, compare, switch. Each lease is a server setting change and needs Jeff's yes.
 4. App: "Measured on N of the last M scheduled days" on both places; real screenshot to Jeff.
