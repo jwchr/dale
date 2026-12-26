@@ -854,6 +854,22 @@ describe('history collection with rides', () => {
       if (full) { expect(plain.flushes.length).toBe(3); expect(gated.alarms).toBeGreaterThan(100); }
     });
 
+  it('never lets a late ride check take the turn of a history run that is due off the half minute (Neon on #591)', async () => {
+    const h = await harness({ collection: true });
+    const hour = Math.ceil(NOW / 3600_000) * 3600_000;
+    h.feed.stop = 0.5;
+    h.clock(hour + 55_000);
+    await h.api('/v1/collection'); h.setFull(true); await h.start(); await h.alarm();
+    const due = hour + 3600_000 + 56_000, polls = () => h.calls.filter((c) => c.endpoint === 'getVehiclePositions').map((c) => c.at);
+    while (h.alarmAt()! < due - 60_000) { h.clock(h.alarmAt()!); await h.alarm(); }
+    // The next ride check wakes 21 seconds late: 35 seconds before the history run, but its poll would block until 4 after.
+    h.setFull(false); h.clock(due - 35_000); await h.alarm();
+    expect(polls().at(-1)).toBeLessThan(due - 35_000);
+    expect(h.alarmAt()).toBe(due);
+    h.clock(due); await h.alarm();
+    expect(polls().at(-1)).toBe(due);
+  });
+
   it('with collection off and gates on, health reports no history alarm and the gate alarm apart (CodeRabbit #296)', async () => {
     const h = await harness({ collection: false, gates: true });
     const collection = (await (await h.api('/v1/collection')).json()).collection;

@@ -2492,6 +2492,14 @@ describe('raw collection through the bus Worker', () => {
       expect(feeds.getVehiclePositions.count).toBe(3); expect(feeds.getTripUpdates.count).toBe(2);
       expect(h.objects.size).toBeGreaterThan(0);
     });
+    it('wakes for the halfway answer on a whole millisecond, never just before it is due (Neon on #591)', async () => {
+      const h = await service(true, false, true, null);
+      h.time(NOW + 501); await h.alarm();
+      const polls = bus(h, 'getVehiclePositions');
+      expect(h.alarmAt).toBe(NOW + 15_250);
+      h.time(h.alarmAt!); await h.alarm();
+      expect(bus(h, 'getVehiclePositions')).toBe(polls + 1);
+    });
     it('the halfway wake runs no history work: no poll attempt or cleanup', async () => {
       const h = await service(true, false, true, null);
       await h.alarm();

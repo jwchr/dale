@@ -396,6 +396,10 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       }
       return history;
     }
+    /** Whether a poll at `at` would still hold the next one back when the history run is due. */
+    private holdsBack(at: number, history: number): boolean {
+      return nextPollAt(at, this.journal?.intervalMs(at)) > history;
+    }
     private alarmArmedAt?: number;
     private async arm(ridesChanged = false) {
       const collecting = !!this.journal && this.env.HISTORY_COLLECTION === 'enabled', rideAt = this.rideWake();
@@ -407,10 +411,9 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         return;
       }
       const history = await this.planHistory(rideAt);
-      // A ride check due within one poll before the history run waits for it, so a ride poll never takes
-      // the history run's turn at the global pace.
+      // A ride check whose poll would hold back the history run waits for that run instead.
       let next = rideAt;
-      if (history !== null) next = rideAt === null || history - Math.max(rideAt, clock()) < POLL_MS ? history : Math.min(history, rideAt);
+      if (history !== null) next = rideAt === null || this.holdsBack(Math.max(rideAt, clock()), history) ? history : Math.min(history, rideAt);
       // With no ride, the extra halfway bus positions answer wakes the alarm first; a ride keeps the 30-second pace.
       const mid = rideAt === null && next !== null ? this.midPositionsAt(clock()) : null;
       if (mid !== null && next !== null && mid < next) next = mid;
@@ -548,9 +551,9 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       try {
         rides.purge(clock());
         if (rides.activeCount() === 0) return;
-        // Within one poll of the history run, the ride waits for that run's poll (see arm) and checks the latest data.
+        // Too close to the history run, the ride waits for that run's poll (see arm) and checks the latest data.
         const now = clock(), history = this.env.HISTORY_COLLECTION === 'enabled' ? this.historyAt : null;
-        if (history === null || history <= now || history - now >= POLL_MS) {
+        if (history === null || history <= now || !this.holdsBack(now, history)) {
           this.poll(true, true);
           await this.pending;
         }
@@ -642,7 +645,8 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       // close to the next poll, so a stopped poll cannot leave a one-second alarm loop.
       if (!pollAt || this.saved.midPollAt === pollAt || now >= nextPollAt(pollAt) - MID_POSITIONS_MARGIN_MS) return null;
       try { if (this.journal.intervalMs(now) !== POLL_MS) return null; } catch { return null; }
-      return pollAt + (nextPollAt(pollAt) - pollAt) / 2;
+      // An alarm keeps whole milliseconds, so a half one would wake before it is due.
+      return Math.floor((pollAt + nextPollAt(pollAt)) / 2);
     }
     /** Whether a stored alarm is the halfway answer's wake: before the next poll, at the normal pace, for a poll that has not had it. */
     private halfwayAlarm(alarm: number | null, now: number): boolean {
