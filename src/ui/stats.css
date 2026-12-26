@@ -77,3 +77,64 @@
 .sm-legend i { width: .65rem; height: .65rem; border-radius: 50%; display: inline-block; box-sizing: border-box; }
 .sm-legend i.ok { background: #2e8b57; }
 .sm-legend i.miss { border: 2px solid #c76a00; margin-inline-start: 6px; }
+
+.sm-trains { container-type: inline-size; }
+.sm-trains .chip { max-inline-size: 100%; overflow-wrap: anywhere; }
+.sm-train-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.8fr) repeat(3, minmax(0, 1fr));
+  align-items: center;
+  gap: .25rem;
+  padding-inline: .25rem;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.sm-train-head, .sm-train-metric-label { font-size: .75rem; font-weight: 600; color: var(--muted); }
+.sm-train-head span:first-child { grid-column: 2; }
+.sm-train-row { border-block-start: 1px solid var(--line); }
+.sm-train-row summary {
+  min-block-size: 44px;
+  padding-block: .3rem;
+  list-style: none;
+  cursor: pointer;
+  font-size: .875rem;
+  font-variant-numeric: tabular-nums;
+}
+.sm-train-row summary::-webkit-details-marker { display: none; }
+.sm-train-row summary:focus-visible { outline-offset: -2px; }
+.sm-train-name {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: .25rem;
+  align-items: center;
+  text-align: start;
+  font-weight: 700;
+  hyphens: auto;
+}
+.sm-train-name::after {
+  content: '';
+  inline-size: .35em;
+  block-size: .35em;
+  border-inline-end: 1px solid currentColor;
+  border-block-end: 1px solid currentColor;
+  transform: rotate(45deg);
+}
+.sm-train-row[open] .sm-train-name::after { transform: rotate(225deg); }
+.sm-train-dot { inline-size: .6em; block-size: .6em; border-radius: 50%; outline: 1px solid var(--text); }
+.sm-train-unknown { grid-column: 2 / -1; color: var(--muted); }
+.sm-train-metric-label {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.stats .sm-train-breakdown { margin: 0 .25rem .4rem; }
+
+/* At larger text sizes the line name gets its own row, with labels alongside its values. */
+@container (width < 15rem) {
+  .sm-train-head { display: none; }
+  .sm-train-row summary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .sm-train-name, .sm-train-unknown { grid-column: 1 / -1; }
+  .sm-train-metric-label { display: block; position: static; inline-size: auto; block-size: auto; overflow: visible; clip-path: none; }
+}

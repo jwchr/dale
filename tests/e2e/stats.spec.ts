@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
-import { SAMPLE_AT, statsSample } from '../helpers/stats';
+import { SAMPLE_AT, statsSample, trainStatsSample } from '../helpers/stats';
 import { strings, type Lang } from '../../src/ui/i18n';
+import { STATS_TRAINS_ACCEPT } from '../../src/domain/stats';
 
 const API = 'https://dale-live.test.workers.dev';
 test.use({ serviceWorkers: 'block' });
@@ -207,6 +208,73 @@ for (const lang of ['en', 'es'] as const) test(`names the date instead of yester
   const { toggle, stats } = await openAbout(page, lang, statsSample(), '2026-12-08T01:30');
   await toggle.click();
   await expect(stats.getByRole('heading', { name: lang === 'es' ? 'Sus líneas del dom, 6 de dic' : 'Your lines on Sun, Dec 6' })).toBeVisible();
+});
+
+for (const lang of ['en', 'es'] as const) test(`shows and expands both train periods in ${lang} at phone widths`, async ({ page }, testInfo) => {
+  const es = lang === 'es';
+  await page.setViewportSize({ width: 390, height: 820 });
+  const { toggle, stats } = await openAbout(page, lang, { ...statsSample(), trains: trainStatsSample() });
+  const requested = page.waitForRequest(r => r.url() === API + '/v1/stats');
+  await toggle.click();
+  expect((await requested).headers().accept).toBe(STATS_TRAINS_ACCEPT);
+  const card = stats.getByRole('region', { name: es ? 'Trenes' : 'Trains', exact: true });
+  await expect(card).toBeVisible();
+  await expect(card.locator('xpath=preceding-sibling::section[1]')).toContainText(es ? 'Sus líneas ayer' : 'Your lines yesterday');
+  await expect(card.getByRole('button', { name: es ? 'Ayer' : 'Yesterday', pressed: true })).toBeVisible();
+  const rows = card.locator('details'), first = rows.first();
+  await expect(first.locator('summary')).toContainText('North Jersey Coast Line');
+  await expect(first.locator('summary')).toContainText(es ? '99 %' : '99%');
+  await expect(first.locator('summary')).toContainText(es ? 'menos de 1 min' : 'under 1 min');
+  await expect(first.locator('summary')).toContainText('≤ 1 min');
+  await first.locator('summary').focus();
+  await page.keyboard.press('Enter');
+  await expect(first.locator('p')).toBeVisible();
+  await expect(first.locator('p')).toHaveText(es
+    ? '200 con medición · 3 sin medición · 2 con recorrido acortado · 1 con cancelación'
+    : '200 measured · 3 not measured · 2 cut short · 1 canceled');
+  const shuttle = rows.filter({ hasText: 'Princeton Shuttle' });
+  await expect(shuttle.locator('summary')).toContainText(es ? 'No se sabe' : 'Not known');
+  await shuttle.locator('summary').click();
+  await expect(shuttle.locator('p')).toHaveText(es
+    ? '4 sin medición · Todos los retrasos que envió NJ Transit fueron de exactamente 0 segundos.'
+    : '4 not measured · Every delay NJ Transit sent was exactly 0.');
+  await expect(card).toContainText(es ? '211 trenes informados por NJ Transit · 1 sin línea conocida · Faltan datos de parte del día'
+    : '211 trains NJ Transit reported · 1 line unknown · Some of the day is missing');
+  await card.screenshot({ path: testInfo.outputPath(`train-stats-${lang}-390.png`), animations: 'disabled' });
+
+  const week = card.getByRole('button', { name: es ? 'Últimos 7 días' : 'Last 7 days' });
+  await week.click();
+  await expect(week).toHaveAttribute('aria-pressed', 'true');
+  await expect(first).toContainText('≤ 6 min');
+  await expect(first.locator('p')).toContainText(es ? 'datos conocidos en 3 de 5 días' : 'known for 3 of 5 days');
+  await expect(rows.filter({ hasText: 'Main/Bergen County Line' }).locator('summary')).toContainText(es ? '1 %' : '1%');
+  await expect(card).toContainText(es ? '5 de 7 días contados · 2 días parciales' : '5 of 7 days counted · 2 days partial');
+  await expect(card.locator('.sm-src')).toContainText(es ? /Datos hasta el 6 dic 2026/ : /Data through Dec 6, 2026/);
+  await page.setViewportSize({ width: 320, height: 820 });
+  const fits = () => card.evaluate(el => [document.documentElement, el, ...el.querySelectorAll('summary, .sm-train-name')]
+    .every(node => node.scrollWidth <= node.clientWidth));
+  await expect.poll(fits).toBe(true);
+  await page.addStyleTag({ content: 'html { font-size: 200%; }' });
+  await expect.poll(fits).toBe(true);
+  await expect(first.locator('summary')).toContainText('North Jersey Coast Line');
+  await card.screenshot({ path: testInfo.outputPath(`train-stats-${lang}-320-large.png`), animations: 'disabled' });
+});
+
+test('dates an older train window and omits the card for an old server', async ({ page }) => {
+  await page.clock.install();
+  const trains = trainStatsSample();
+  trains.yesterday.date = '2026-12-02';
+  Object.assign(trains.week, { from: '2026-11-26', through: '2026-12-02' });
+  const { toggle, stats } = await openAbout(page, 'en', statsSample());
+  await page.unroute(API + '/v1/stats');
+  let served = 0;
+  await page.route(API + '/v1/stats', route => route.fulfill({ json: served++ === 0 ? { ...statsSample(), trains } : statsSample() }));
+  await toggle.click();
+  const card = stats.getByRole('region', { name: 'Trains', exact: true });
+  await expect(card.getByRole('button', { name: 'Wed, Dec 2', pressed: true })).toBeVisible();
+  await page.clock.runFor(61_000);
+  await expect(card).toHaveCount(0);
+  await expect(stats.getByRole('heading', { name: 'On the road right now' })).toBeVisible();
 });
 
 test('downloads About sections only on opening and leaves About usable if a chunk fails', async ({ page }) => {
