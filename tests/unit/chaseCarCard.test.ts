@@ -15,7 +15,7 @@ it('shows the age of the location the driving times came from while a newer one 
   const rows = [{ index: 0, stopId: 'D2', bus: { at: now + 15 * 60_000, source: 'live' as const } }];
   const render = (ready: boolean) => renderToStaticMarkup(createElement(ChaseCarCard, {
     s: strings.en.earlierBuses, id: 'card', now, phone: newer, gps: 'on', reporting: true, hasStops: true,
-    drives: ready ? { key: 'trip', fix: used, result: { state: 'ready', drives: answer } } : undefined,
+    drives: ready ? { key: 'trip', fix: used, result: { state: 'ready', mapDate: '2026-12-26T06:41:58Z', drives: answer } } : undefined,
     result: ready ? catchStops({ now, fix: used, stops: { rows, complete: true }, drives: answer }) : undefined,
     retry: () => {}, retryLocation: () => {}, age: (at: number) => `${(now - at) / 1000} sec ago`,
     stopName: () => 'Maple Ave', renderStop: () => null, renderMissed: () => null,
@@ -23,4 +23,7 @@ it('shows the age of the location the driving times came from while a newer one 
   expect(render(true)).toContain('Your location: 20 sec ago, within 40 ft');
   expect(render(true)).not.toContain('1 sec ago');
   expect(render(false)).toContain('Your location: 1 sec ago');
+  // Each estimate names the road map it came from and that map's own date (Codex, #597).
+  expect(render(true)).toContain('normal roads (© OpenStreetMap, Dec 26, 2026)');
+  expect(render(false)).not.toContain('OpenStreetMap');
 });

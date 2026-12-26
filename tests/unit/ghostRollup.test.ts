@@ -15,6 +15,7 @@ import { A_LIMIT, CORRIDOR_RESERVE, HistoryArchive, type HistoryBucket } from '.
 import { HISTORY_INTERVAL_MS, HistoryJournal, MAX_BATCH_BYTES, type HistoryStorage } from '../../worker/history-journal';
 import { createNormalizer, NORMALIZED_MAX_BYTES, type NormalizedFeed } from '../../worker/normalize';
 import { GHOST_ROLLUP_MAX_BYTES, parseGhostRollup, readGhostRollup, readOwnerRoutes, rollupKey } from '../../worker/owner-routes';
+import { ARCHIVE_TURN_MS } from '../../worker/pool';
 import { newRawArchiveState, RawArchive } from '../../worker/raw-archive';
 import { createFeedClass, createRouter } from '../../worker/service';
 import { readGhostRuns, readTrouble, retainGhostBoardFixes, TransitTrouble, TROUBLE_LIMITS } from '../../worker/transit-trouble';
@@ -117,13 +118,13 @@ function journalContext(ds: ReturnType<typeof schedule>, r2: ReturnType<typeof f
     `v1/${utcDate(at)}/batches/${at}-`, 'batch', { contextManifestKey: ctx.manifest, attempt: at });
 }
 
-function replayHarness(ds = schedule()) {
+function replayHarness(ds = schedule(), heldBusDv?: (from: number, to: number) => boolean) {
   const { storage, db } = sqlite(), r2 = fakeR2(), { bucket } = r2;
   const journal = new HistoryJournal(storage, ds, ds.meta.feedVersion);
   journal.setEnabled(true, AT);
   const archive = new HistoryArchive(storage, journal, bucket);
   const board = new GhostBoardStore(storage, () => true, health());
-  const start = () => new TransitTrouble(storage, journal, bucket, { ds, board, archive, bucket });
+  const start = () => new TransitTrouble(storage, journal, bucket, { ds, board, archive, bucket }, undefined, heldBusDv);
   const seal = journalContext(ds, r2);
   const control = () => JSON.parse(String(db.prepare('SELECT body FROM dale_trouble_control WHERE method=?').get(METHOD_VERSION)?.body));
   const latest = async () => (await readTrouble(storage).json()).latestDay?.date;
@@ -3943,6 +3944,28 @@ describe('recount from saved originals', () => {
     expect(h.bucket.get.mock.calls.flat()).not.toContain(midday.key);
   });
 
+  it.each(['ghostPending', 'ghostOld'] as const)('waits for held BUSDV through the end of the second-feed range in %s', async slot => {
+    const scheduled = east('23:50:00'), rangeEnd = scheduled + 30 * MINUTE + ARCHIVE_TURN_MS;
+    let held = true;
+    const heldBusDv = vi.fn((from: number, to: number) => held && from <= rangeEnd && to >= rangeEnd);
+    const ds = schedule(23 * 3600 + 50 * 60), h = replayHarness(ds, heldBusDv);
+    const now = slot === 'ghostOld' ? oldNow : east('01:10:00', '2026-12-02');
+    if (slot === 'ghostOld') await old(h, now);
+    h.seal(AT, batch(ds, AT));
+    const step = vi.spyOn(GhostOriginals.prototype, 'step');
+    try {
+      await ticks(h, now, 35, () => heldBusDv.mock.results.some(result => result.value === true));
+      expect(step.mock.calls.some(([range]) => range.to === rangeEnd)).toBe(false);
+      expect(heldBusDv).toHaveBeenCalledWith(scheduled - 12 * MINUTE, rangeEnd);
+      expect(h.control()[slot].secondDone).toBeUndefined();
+      held = false;
+      raw(h, scheduled, [feedMember(scheduled, [vehicle(0.0001)])]);
+      raw(h, scheduled + 30_000, [feedMember(scheduled + 30_000, [vehicle(0.03)])]);
+      await ticks(h, now + 36 * MINUTE, 35);
+      expect((await read(h))?.secondFeedRuns).toBe(1);
+    } finally { step.mockRestore(); }
+  });
+
   it('never folds three v1 misses into the owner flags', async () => {
     const { bucket, available } = fakeR2();
     for (const n of [6, 7, 8]) {
@@ -4100,6 +4123,18 @@ describe('recount from saved originals', () => {
     setControl(h, state);
     await h.start().step(behind, 5000);
     expect(h.control().ghostPending).toMatchObject({ date, archiveFailures: 5 });
+    expect(h.control().job?.date).toBe('20261202');
+  });
+
+  it('starts the public day while a second-feed read waits for its pack', async () => {
+    const ds = schedule(5 * 60), h = replayHarness(ds, () => true), first = east('00:03:00');
+    h.seal(first, batch(ds, first));
+    await h.start().step(nextMorning, 5000);
+    await ticks(h, east('01:10:00', '2026-12-02'), 40, () => !!h.control().ghostPending && !h.control().ghostPending.replay);
+    expect(h.control().nextDate).toBe('20261202');
+    expect(h.control().ghostPending.secondDone).toBeUndefined();
+    await h.start().step(east('00:15:00', '2026-12-03'), 5000);
+    expect(h.control().ghostPending).toMatchObject({ date });
     expect(h.control().job?.date).toBe('20261202');
   });
 

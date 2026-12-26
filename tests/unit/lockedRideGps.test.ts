@@ -303,7 +303,7 @@ describe('GPS pass storage and rider-facing evidence', () => {
     const dep = waiting().departure;
     if (dep.stopIndex === null) throw new Error('Fixture has no boarding stop');
     const follow = renderToStaticMarkup(createElement(FollowStops, {
-      ds, dep: { ...dep, stopIndex: dep.stopIndex }, session: s, lang, now, live: undefined, onChooseStop: () => {}, driveBack: { current: undefined },
+      ds, dep: { ...dep, stopIndex: dep.stopIndex }, session: s, lang, now, live: undefined, onChooseStop: () => {}, onDrive: () => {},
     }));
     const backups = renderToStaticMarkup(createElement(BackupDeadlines, {
       ds, session: s, alightIndex: 4, now, t, lang, gateText: () => undefined, badge: () => null, onOpen: () => {},

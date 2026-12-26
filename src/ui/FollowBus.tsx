@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { passedEvidence, type BusSession, type BusSessionEvent } from '../domain/busLock';
 import type { EarlierBus } from '../domain/earlierBuses';
 import { LIVE_MAX_AGE_MS } from '../domain/liveBus';
@@ -28,7 +28,8 @@ interface Props {
   /** The rider's destination: Wait here is offered only before it. */
   toStopId?: string;
   onChooseStop: (dep: Departure) => void;
-  driveBack: RefObject<(() => void) | undefined>;
+  /** The driving view opened (with what closes it) or closed, so the phone's Back closes it first. */
+  onDrive: (close?: () => void) => void;
 }
 
 export function FollowBus({ onUnlock, onEvent, ...props }: Props & {
@@ -72,7 +73,7 @@ export function LockConflict({ session, now, t, onEvent }: {
   </div>;
 }
 
-export function FollowStops({ ds, dep, session, lang, now, live, origin, toStopId, onChooseStop, driveBack }: Props) {
+export function FollowStops({ ds, dep, session, lang, now, live, origin, toStopId, onChooseStop, onDrive }: Props) {
   const t = strings[lang], s = t.earlierBuses;
   const clock = (at: number) => earlierClock(ds, lang, now, at);
   const age = (at: number) => t.busLock.age(Math.max(0, Math.floor((now - at) / 1000)));
@@ -83,15 +84,17 @@ export function FollowStops({ ds, dep, session, lang, now, live, origin, toStopI
     && dep.pattern.stopIds[p.stopCall!.stopIndex] === p.stopCall!.stopId && !session.stopChanges?.indices.includes(p.stopCall!.stopIndex));
   const furthest = calls.reduce<typeof calls[number] | undefined>((best, p) =>
     !best || p.stopCall!.stopIndex >= best.stopCall!.stopIndex ? p : best, undefined);
+  // The bus's own GPS shows how far it has got, whether or not it has passed the rider's stop yet (Codex, #597).
+  const gpsReached = session.gpsPass && session.gpsPass.vehicleId === lock.vehicleId ? session.gpsPass.reached : -1;
   const passed = session.phase === 'passed' ? passedEvidence(session) : undefined;
   const originGps = origin && ['gps', 'gps-estimate'].includes(origin.bus.stop.evidence?.kind ?? '') ? origin.bus.stop.evidence! : undefined;
   const originTime = originGps?.at ?? origin?.bus.stop.scheduledAt;
   const originName = origin && stopName(dep.pattern.stopIds[origin.index]!);
   const stillComing = !originGps && origin && furthest?.stopCall && lock.status === 'tracked'
-    && now - furthest.observedAt <= LIVE_MAX_AGE_MS && furthest.stopCall.stopIndex < origin.index ? furthest : undefined;
+    && now - furthest.observedAt <= LIVE_MAX_AGE_MS && furthest.stopCall.stopIndex < origin.index && gpsReached < origin.index ? furthest : undefined;
   const originIndex = origin ? origin.index - Number(!!stillComing) : dep.stopIndex - 1;
   const from = Math.max(departure.stopIndex ?? originIndex, furthest?.stopCall?.stopIndex ?? -1,
-    passed?.source === 'gps' ? session.gpsPass!.reached : -1);
+    gpsReached);
   const times = tripStopTimes(ds, dep);
   const snapshot = live?.snapshot;
   const predictions = snapshot?.updates.state === 'ok' && !snapshot.cancelledAt && now - snapshot.receivedAt <= LIVE_MAX_AGE_MS
@@ -195,9 +198,10 @@ export function FollowStops({ ds, dep, session, lang, now, live, origin, toStopI
       : stopReport && callIndex >= index && furthest ? `${s.report} · ${age(furthest.observedAt)}`
       : stopReport && gpsReport ? `${s.gpsPassSource} · ${age(gpsReport.observedAt)}`
       : busProblem === s.notReporting && lock.last ? `${s.gpsShort} · ${age(lock.last.observedAt)}` : undefined;
-    return <ChaseDrive {...{ lang, now, name, margin, message, laterStops, bus, busSource, driveBack, triggerId }}
+    return <ChaseDrive {...{ lang, now, name, margin, message, laterStops, bus, busSource, onDrive, triggerId }}
       drive={drive && road && !missed ? s.yourDrive(Math.ceil(drive.seconds / 60), PARK_AND_WALK_MS / 60_000) : undefined}
       phoneSource={drive && road ? s.thisPhone(age(road.fix.at)) : undefined}
+      mapDate={road?.result.state === 'ready' ? road.result.mapDate : undefined}
       fallbackId={`${cardId}-control`} onBack={closeDrive} timezone={ds.meta.timezone} demo={!!ds.meta.demo} />;
   }
   return <section className="follow-stops">

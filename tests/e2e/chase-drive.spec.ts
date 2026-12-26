@@ -69,7 +69,7 @@ for (const lang of ['en', 'es'] as const) {
     await expect(dialog.locator('.chase-drive-bus small')).toHaveText((await best.locator('.earlier-source').textContent())!);
     await expect(dialog.locator('.chase-drive-time')).toContainText(`${es ? 'Manejas' : 'Your drive'} ${drivingMinutes} min + 3 `);
     await expect(dialog.locator('.chase-drive-time')).toContainText(es ? 'Tu ubicación hace' : 'Your location');
-    await expect(dialog).toContainText(es ? 'No incluye el tráfico' : 'Traffic not included');
+    await expect(dialog.locator('.chase-drive-time')).toContainText(es ? /Sin tráfico en vivo \(© OpenStreetMap, .+ 20\d\d\)/ : /No live traffic \(© OpenStreetMap, .+ 20\d\d\)/);
     await expect(dialog.getByRole('button')).toHaveCount(1);
     await expect(dialog.getByRole('link')).toHaveCount(0);
     await expect(dialog.getByRole('status')).toBeEmpty();
@@ -98,7 +98,7 @@ for (const lang of ['en', 'es'] as const) {
     await expect(minutes).toHaveCount(0);
     await expect(dialog).toContainText(es ? 'Tu ubicación todavía no es lo bastante precisa.' : "Your location isn't exact enough yet.");
     await expect(dialog.locator('.chase-drive-problem')).toContainText(es ? 'No se puede saber si llegarás' : "Can't tell if you'll make it");
-    await expect(dialog).not.toContainText(es ? 'No incluye el tráfico' : 'Traffic not included');
+    await expect(dialog).not.toContainText(es ? 'Sin tráfico en vivo' : 'No live traffic');
     await expect(dialog.getByRole('status')).toHaveText(es ? 'Se perdió el seguimiento.' : 'Tracking lost.');
     expect((await speechState(page)).lines).toEqual(beforeOff.lines);
     await page.keyboard.press('Escape');
@@ -181,4 +181,13 @@ test('Back is always in view with 200% text on a phone in portrait and landscape
   await page.goBack();
   await expect(dialog).toHaveCount(0);
   await expect(start).toBeFocused();
+  // The view is one step of its own: opening it adds one, and closing it with its button takes that one back.
+  const steps = () => page.evaluate(() => (history.state as { dale?: number } | null)?.dale ?? 0);
+  const before = await steps();
+  await start.click();
+  await expect.poll(steps).toBe(before + 1);
+  await back.click();
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(steps).toBe(before);
+  await expect(start).toBeVisible();
 });

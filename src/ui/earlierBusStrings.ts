@@ -1,5 +1,6 @@
 /** Spanish uses "la" for 1 o'clock times and "las" otherwise. */
 const laLas = (time: string) => `${/^~?1:/.test(time) ? 'la' : 'las'} ${time}`;
+const day = (iso: string, locale: string) => new Date(iso).toLocaleDateString(locale, { timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric' });
 
 export const earlierBusStrings = {
   en: {
@@ -20,7 +21,8 @@ export const earlierBusStrings = {
     carInaccurate: "Your location isn't exact enough yet.", workingDrive: 'Working out the drive…',
     noCatch: "Your car can't reach any stop before the bus.", unknownCatch: "Can't tell which stops you can reach yet.",
     outsideRoads: 'Your location is outside the road map area.', roadsFailed: "Couldn't load driving times.", retryRoads: 'Try again',
-    trafficNote: "Driving times don't include live traffic.", trafficOut: 'Traffic not included', nothingLater: 'There is no later stop to catch it at.', parkNote: (minutes: number) => `Includes ${minutes} min to park and walk.`,
+    trafficNote: (minutes: number, mapDate: string) => `No live traffic: driving times assume normal roads (© OpenStreetMap, ${day(mapDate, 'en-US')}). Includes ${minutes} min to park and walk.`,
+    trafficOut: (mapDate: string) => `No live traffic (© OpenStreetMap, ${day(mapDate, 'en-US')})`, nothingLater: 'There is no later stop to catch it at.',
     busTime: (time: string) => `Bus ${time}`, youTime: (time: string) => `you ${time}`,
     spare: 'min to spare', tight: 'tight', lateBy: 'min late',
     startTracking: 'Start tracking', trackingHint: 'Big screen for the drive', trackingBack: 'Back', laterStops: 'See later stops',
@@ -66,7 +68,8 @@ export const earlierBusStrings = {
     carInaccurate: 'Tu ubicación todavía no es lo bastante precisa.', workingDrive: 'Calculando el recorrido en auto…',
     noCatch: 'Tu auto no puede llegar a ninguna parada antes que el autobús.', unknownCatch: 'Aún no se sabe a qué paradas puedes llegar.',
     outsideRoads: 'Tu ubicación está fuera del área del mapa vial.', roadsFailed: 'No se pudieron cargar los tiempos de manejo.', retryRoads: 'Intentar de nuevo',
-    trafficNote: 'Los tiempos de manejo no incluyen el tráfico en vivo.', trafficOut: 'No incluye el tráfico', nothingLater: 'No hay otra parada más adelante donde tomarlo.', parkNote: (minutes: number) => `Incluye ${minutes} min para estacionar y caminar.`,
+    trafficNote: (minutes: number, mapDate: string) => `Sin tráfico en vivo: los tiempos de manejo suponen calles normales (© OpenStreetMap, ${day(mapDate, 'es-US')}). Incluye ${minutes} min para estacionar y caminar.`,
+    trafficOut: (mapDate: string) => `Sin tráfico en vivo (© OpenStreetMap, ${day(mapDate, 'es-US')})`, nothingLater: 'No hay otra parada más adelante donde tomarlo.',
     busTime: (time: string) => `Autobús ${time}`, youTime: (time: string) => `tú ${time}`,
     spare: 'min de margen', tight: 'justo', lateBy: 'min tarde',
     startTracking: 'Empezar seguimiento', trackingHint: 'Pantalla grande para manejar', trackingBack: 'Volver', laterStops: 'Ver otras paradas',

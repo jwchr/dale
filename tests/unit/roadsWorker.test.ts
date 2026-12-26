@@ -16,7 +16,7 @@ it('loads and unzips the real graph once, returning drives in trip-stop order', 
   await handle(load);
   await handle({ ...drive, id: 2, from: { lat: 41.1, lon: -74.02 } });
   expect(fetchRoads).toHaveBeenCalledExactlyOnceWith(asset, { cache: 'no-cache', signal: expect.any(AbortSignal) });
-  expect(send.mock.calls[0]?.[0]).toMatchObject({ type: 'drive', id: 1, result: { state: 'ready' } });
+  expect(send.mock.calls[0]?.[0]).toMatchObject({ type: 'drive', id: 1, result: { state: 'ready', mapDate: expect.stringMatching(/^\d{4}-\d\d-\d\dT/) } });
   const routed = send.mock.calls[0]![0].result.drives;
   expect(routed[0]).toBeUndefined();
   expect(routed.slice(1)).toHaveLength(3);

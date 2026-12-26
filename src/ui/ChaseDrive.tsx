@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { chaseSpeech, type ChaseMargin } from '../domain/chaseSpeech';
 import { strings, type Lang } from './i18n';
@@ -6,13 +6,13 @@ import { localVoice, primeSpeech, speak, stopSpeech } from './stopAlertOutputs';
 import { useScreenWakeLock } from './useScreenWakeLock';
 import { versionPill } from './versionPill';
 
-export function ChaseDrive({ lang, now, name, margin, message, laterStops, bus, busSource, drive, phoneSource,
-  driveBack, triggerId, fallbackId, onBack, timezone, demo }: {
+export function ChaseDrive({ lang, now, name, margin, message, laterStops, bus, busSource, drive, mapDate, phoneSource,
+  onDrive, triggerId, fallbackId, onBack, timezone, demo }: {
   lang: Lang; now: number; name: string; margin?: ChaseMargin;
   /** What stands in for the number. It is a state of the bus, why the number is missing, or the drive still being worked out. */
   message: { title: string; detail?: string }; laterStops: boolean;
-  bus?: string; busSource?: string; drive?: string; phoneSource?: string;
-  driveBack: RefObject<(() => void) | undefined>; triggerId: string; fallbackId: string;
+  bus?: string; busSource?: string; drive?: string; mapDate?: string; phoneSource?: string;
+  onDrive: (close?: () => void) => void; triggerId: string; fallbackId: string;
   onBack: () => void; timezone: string; demo: boolean;
 }) {
   const t = strings[lang], s = t.earlierBuses;
@@ -35,15 +35,15 @@ export function ChaseDrive({ lang, now, name, margin, message, laterStops, bus, 
     const overflow = document.body.style.overflow;
     root?.setAttribute('inert', '');
     document.body.style.overflow = 'hidden';
-    driveBack.current = onBack;
+    onDrive(onBack);
     heading.current?.focus();
     return () => {
-      driveBack.current = undefined;
+      onDrive();
       root?.removeAttribute('inert');
       document.body.style.overflow = overflow;
       (document.getElementById(triggerId) ?? document.getElementById(fallbackId))?.focus({ preventScroll: true });
     };
-  }, [driveBack, fallbackId, onBack, triggerId]);
+  }, [onDrive, fallbackId, onBack, triggerId]);
 
   useEffect(() => {
     if (tracking === wasTracking.current) return;
@@ -87,7 +87,7 @@ export function ChaseDrive({ lang, now, name, margin, message, laterStops, bus, 
         </p>}
         <p className="sr-only" role="status">{status}</p>
         {(bus || busSource) && <p className="chase-drive-bus">{bus}{busSource && <small className="muted">{busSource}</small>}</p>}
-        {drive && <p className="chase-drive-time">{drive}<small>{s.trafficOut}</small><small className="muted">{phoneSource}</small></p>}
+        {drive && <p className="chase-drive-time">{drive}{mapDate && <small>{s.trafficOut(mapDate)}</small>}<small className="muted">{phoneSource}</small></p>}
       </div>
     </div>
     <div className="chase-drive-actions">

@@ -18,7 +18,7 @@ function setup() {
   const url = roadFileUrl('/dale/', 'https://example.test/dale/');
   const controller = startCarDrives(url, publish, () => worker);
   const reply = (id: number) => worker.onmessage?.call(worker as unknown as Worker, { data: {
-    type: 'drive', id, result: { state: 'ready', drives: [{ seconds: 60, metres: 400 }] },
+    type: 'drive', id, result: { state: 'ready', mapDate: '2026-12-26T06:41:58Z', drives: [{ seconds: 60, metres: 400 }] },
   } satisfies RoadAnswer } as MessageEvent);
   const sendFix = (phone = fix, clock = now, stops = targets) => controller.update({ fix: phone, now: clock, targets: stops });
   return { sent, publish, worker, controller, reply, sendFix };

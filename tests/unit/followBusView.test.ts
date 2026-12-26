@@ -25,7 +25,7 @@ const reportAt = (index: number, session = following, source: 'official' | 'demo
       lat: 40.86, lon: -74.03, stopCall: { status: 'stopped_at', stopIndex: index, stopId: dep.pattern.stopIds[index]! } },
   });
 const render = (session: typeof following, lang: 'en' | 'es' = 'en') =>
-  renderToStaticMarkup(createElement(FollowStops, { ds, dep, session, lang, now, live: undefined, origin, onChooseStop: () => {}, driveBack: { current: undefined } }));
+  renderToStaticMarkup(createElement(FollowStops, { ds, dep, session, lang, now, live: undefined, origin, onChooseStop: () => {}, onDrive: () => {} }));
 
 it('offers the original stop when an official report places the bus upstream', () => {
   const upstream = render(reportAt(0));
@@ -50,4 +50,17 @@ it('marks a reported final stop and leaves no wait action there', () => {
   const atTerminal = render(reportAt(4));
   expect(atTerminal).toContain('Reported at final stop Port Authority Bus Terminal');
   expect(atTerminal).not.toContain('Intercept');
+});
+
+it('never offers a stop the bus has left by its own GPS, before the rider has a stop of their own', () => {
+  const reached = (vehicleId: string) => render({ ...reportAt(0),
+    gpsPass: { vehicleId, reached: 2, at: now - 60_000, observedAt: now - 5_000, carry: [now - 5_000, 2.4, 2] } });
+  const left = reached('synthetic-bus');
+  expect(left).not.toContain('The bus is still coming');
+  expect(left).not.toMatch(/Intercept[^<]*<[^>]*>[^<]*Maple Ave/);
+  expect(left).not.toContain('Oak St');
+  expect(left).toMatch(/Intercept.*Park/);
+  // Another bus's progress says nothing about this one.
+  expect(reached('other-bus')).toBe(render(reportAt(0)));
+  expect(reached('other-bus')).toContain('Oak St');
 });
