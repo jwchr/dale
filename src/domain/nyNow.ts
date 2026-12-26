@@ -151,7 +151,7 @@ export function withinRoadMiles(stops: readonly RoadTime[]) {
 }
 
 export type NyNowOption = NyNowDeparture & {
-  boarding: number; arrival?: number; leaveBy?: number; total?: number; byBus?: number;
+  boarding: number; arrival?: number; leaveBy?: number; total?: number;
   road?: RoadTime; evidence?: DepartureEvidence; liveBoarding: boolean; liveArrival: boolean;
   predictionAt?: number;
 };
@@ -192,8 +192,7 @@ export function nyNowOptions(candidates: readonly NyNowDeparture[], window: NyNo
     const option: NyNowOption = { ...candidate, boarding, arrival, leaveBy, road, evidence: e,
       liveBoarding: Boolean(liveBoarding), liveArrival: Boolean(liveArrival && arrival !== undefined),
       predictionAt: arrival === undefined ? liveBoarding?.observedAt : predictionAt,
-      total: arrival !== undefined && leaveBy !== undefined ? arrival - leaveBy : undefined,
-      byBus: arrival !== undefined ? arrival - boarding : undefined };
+      total: arrival !== undefined && leaveBy !== undefined ? arrival - leaveBy : undefined };
     const previous = byTrip.get(id);
     if (!previous || leaveTime(option) > leaveTime(previous) || (leaveTime(option) === leaveTime(previous)
       && (option.stopId.localeCompare(previous.stopId) || option.dep.stopIndex - previous.dep.stopIndex) < 0)) byTrip.set(id, option);
