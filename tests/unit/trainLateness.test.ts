@@ -88,6 +88,17 @@ describe('train lateness counting', () => {
     expect(row(state).histogram.slice(1, 3)).toEqual([1, 1]);
   });
 
+  it('does not measure NJ Transit’s 99-minute filler, however it is written', () => {
+    const filler = stop('Z', START + 60, 5940);
+    const state = day(feed(START + 6100, [
+      train('T1', [stop('Y', START, 56), filler]),
+      train('T2', [stop('Y', START, 56), { ...filler, delay: undefined }]),
+      train('T3', [stop('Z', START + 60, 5939)]), train('T4', [stop('Z', START + 60, 5941)]),
+    ]));
+    expect(counts(state)).toEqual([2, 2, 0, 0]);
+    expect(row(day(feed(START + 6100, [train('T1', [filler])]))).knowledge).toBe('no-delay');
+  });
+
   it('rules 3, 8 and 11 bin the exact second boundaries and count early trains as on time', () => {
     const differences = [0, 59, 60, 340, 359, 360, 7259, 7260, -1];
     const state = day(feed(START + 8000, differences.map((delay, index) => train(String(index), [stop('Z', START + 60, delay)]))));
