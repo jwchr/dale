@@ -96,13 +96,23 @@ describe('arrival history by day in the Worker: arrivals', () => {
     h.confidence.apply([event('20261104', 180)], NOW, yes);
     const stored = (t: string) => Number(h.db.prepare(`SELECT SUM(LENGTH(CAST(body AS BLOB))) AS n FROM ${t}`).get()!.n);
     const status = h.confidence.status() as { bytes: number; days: { bytes: number } };
-    expect(status.days.bytes).toBe(stored('dale_arrival_days'));
-    expect(status.bytes).toBe(stored('dale_arrival_rows') + stored('dale_arrival_days'));
+    const byDay = stored('dale_arrival_days') + stored('dale_arrival_dates');
+    expect(status.days.bytes).toBe(byDay);
+    expect(status.bytes).toBe(stored('dale_arrival_rows') + byDay);
     const meta = JSON.parse(String(h.db.prepare('SELECT body FROM dale_arrival_meta').get()!.body));
     meta.days.bytes = MAX_CONFIDENCE_BYTES - meta.bytes - 5;
     h.db.prepare('UPDATE dale_arrival_meta SET body=?').run(JSON.stringify(meta));
     const before = dump(h.db);
-    expect(h.confidence.apply([event('20261105', 60)], NOW, yes)).toBeUndefined();
+    const reserve = vi.fn(yes);
+    expect(h.confidence.apply([event('20261105', 60, { key: { ...key, stopId: '3' } })], NOW, reserve)).toBeUndefined();
+    expect(refusalOf(h.confidence)).toBe('storage-limit');
+    expect(reserve).not.toHaveBeenCalled(); // a refusal known beforehand costs no writes
+    expect(dump(h.db)).toBe(before);
+    // Room for the old history alone is not enough: the rows kept by day undo the whole change.
+    meta.days.bytes = MAX_CONFIDENCE_BYTES - meta.bytes - 20;
+    h.db.prepare('UPDATE dale_arrival_meta SET body=?').run(JSON.stringify(meta));
+    expect(h.confidence.apply([event('20261105', 60)], NOW, reserve)).toBeUndefined();
+    expect(reserve).toHaveBeenCalledTimes(1);
     expect(refusalOf(h.confidence)).toBe('storage-limit');
     expect(dump(h.db)).toBe(before);
     expect(summarize(oldCell(h.db), key, 'synthetic')).toMatchObject({ samples: 1 });
@@ -118,6 +128,28 @@ describe('arrival history by day in the Worker: arrivals', () => {
     expect(h.confidence.status()).toMatchObject({ days: { arrivals: 1, refusedRowLimit: 1, unreadableRows: 1 } });
     expect(h.db.prepare('SELECT COUNT(*) AS n FROM dale_arrival_days WHERE body IN (?,?)').get(full, '{"v":1,"svc":')!.n).toBe(2);
     expect(slotOf(h.db, '20261104', third)!.arrivals).toHaveLength(1);
+  });
+
+  it('after midnight, at a month\'s end and on both clock-change days, each arrival and stop time stays with its service date', () => {
+    const wide = structuredClone(ds);
+    wide.calendars = { WK: { ...ds.calendars.WK!, days: [true, true, true, true, true, true, true] as never, start: '20260301', end: '20261231' } };
+    wide.trips = [{ ...ds.trips.find(t => t.id === 'T2')!, id: 'LATE', serviceId: 'WK', times: [7200, 90_000, 90_600], arrivals: [7200, 90_000, 90_600] }];
+    const pattern = wide.patterns.find(p => p.id === wide.trips[0]!.patternId)!, h = harness();
+    for (const date of ['20260308', '20261101', '20261130', '20261231']) {
+      const events = arrivalEvents(wide, [0, 1].map(stopIndex => ({ tripInstanceId: `LATE@${date}`, stopIndex, stopId: pattern.stopIds[stopIndex]!, how: 'stop-call' as const,
+        observedAt: serviceTimeToInstant(date, wide.trips[0]!.times[stopIndex]!, NY) + 120_000 }))).events;
+      expect(events.map(e => [e.serviceDate, e.key.schedMinute, e.delaySeconds])).toEqual([[date, 120, 120], [date, 1500, 120]]);
+      expect(h.confidence.apply(events, NOW, yes)).toMatchObject({ dayArrivals: 2 });
+      expect(noteAll(h.confidence, date, wide)).toBe('saved');
+      for (const e of events) {
+        const hour = e.key.schedMinute / 60, stored = h.db.prepare('SELECT month FROM dale_arrival_days WHERE hour=? AND body LIKE ?').all(hour, `%"${e.key.schedMinute}|${e.key.stopId}"%`);
+        expect(stored.map(r => r.month)).toContain(date.slice(0, 6));
+        const month = slotOf(h.db, date, e.key)!, day = +date.slice(6);
+        expect(month.arrivals.find(a => a.day === day)).toMatchObject({ delaySeconds: 120 });
+        expect(month.services.get(day)).toBe('WK');
+      }
+    }
+    expect(h.db.prepare('SELECT DISTINCT month FROM dale_arrival_days ORDER BY month').all().map(r => r.month)).toEqual(['202603', '202611', '202612']);
   });
 
   it('never writes more rows than it reserved', () => {
@@ -191,6 +223,22 @@ describe('arrival history by day in the Worker: scheduled stop times', () => {
     expect(dayRow(h.db, '20261104', { ...key, route: '163', schedMinute: 0 })).toBeDefined();
   });
 
+  it('a date whose row is full or unreadable finishes as incomplete, never as a fully known schedule', () => {
+    for (const body of [JSON.stringify({ v: 1, svc: ['WK'], slots: { ['x'.repeat(MAX_ROW_BYTES - 40)]: [''] } }), '{"v":1,"svc":']) {
+      const h = harness(), id = daysRowId(key, '20261104');
+      h.db.prepare('INSERT INTO dale_arrival_days VALUES(?,?,?,?,?)').run(id.route, id.direction, id.hour, id.month, body);
+      expect(noteAll(h.confidence, '20261104')).toBe('saved');
+      expect(h.db.prepare('SELECT COUNT(*) AS n FROM dale_arrival_days WHERE body=?').get(body)!.n).toBe(1);
+      expect(dates(h.db)['20261104']).toMatchObject({ done: 2, gaps: 1 });
+      expect(h.confidence.status()).toMatchObject({ days: { scheduledDates: 0, incompleteDates: 1 } });
+      // It holds nothing up, and a later arrival of a new service does not turn it into a complete date.
+      expect(noteAll(h.confidence, '20261104')).toBe('done');
+      h.confidence.apply([event('20261104', 60, { serviceId: 'NEW', key: { ...key, route: '166' } })], NOW, yes);
+      expect(dates(h.db)['20261104']).toMatchObject({ done: 2, gaps: 1, types: { NEW: 'weekday' } });
+      expect(noteAll(h.confidence, '20261105')).toBe('saved');
+    }
+  });
+
   it('a refused write budget or a full history notes nothing, and the next try does it', () => {
     const h = harness(), before = dump(h.db);
     expect(h.confidence.noteDate(ds, 'ctx', '20261104', NOW, () => false)).toBe('refused');
@@ -200,8 +248,17 @@ describe('arrival history by day in the Worker: scheduled stop times', () => {
     const meta = String(h.db.prepare('SELECT body FROM dale_arrival_meta').get()!.body), full = JSON.parse(meta);
     full.days.bytes = MAX_CONFIDENCE_BYTES;
     h.db.prepare('UPDATE dale_arrival_meta SET body=?').run(JSON.stringify(full));
-    expect(h.confidence.noteDate(ds, 'ctx', '20261104', NOW, yes)).toBe('refused');
+    const reserve = vi.fn(yes);
+    expect(h.confidence.noteDate(ds, 'ctx', '20261104', NOW, reserve)).toBe('refused');
     expect(refusalOf(h.confidence)).toBe('storage-limit');
+    expect(reserve).not.toHaveBeenCalled();
+    // Each day's note waits an hour at a limit instead of trying at every check.
+    h.confidence.noteToday(NOW, reserve);
+    h.db.prepare('UPDATE dale_arrival_meta SET body=?').run(meta);
+    h.confidence.noteToday(NOW + FOLD_MS - 1, reserve);
+    expect(reserve).not.toHaveBeenCalled();
+    h.confidence.noteToday(NOW + FOLD_MS, reserve);
+    expect(reserve).toHaveBeenCalledTimes(1);
     h.db.prepare('UPDATE dale_arrival_meta SET body=?').run(meta);
     expect(noteAll(h.confidence, '20261104')).toBe('saved');
   });
@@ -213,10 +270,13 @@ describe('arrival history by day in the Worker: scheduled stop times', () => {
     expect(reserve).toHaveBeenCalledTimes(2);
     h.confidence.noteToday(NOW + FOLD_MS, reserve);
     expect(reserve).toHaveBeenCalledTimes(2);
-    // A failure never reaches the collector, and is counted.
+    // A failure never reaches the collector, waits an hour, and is counted apart from the live fold's.
     const broken = new ArrivalConfidence(h.storage, { ...ds, meta: { ...ds.meta, timezone: 'Not/AZone' } }, 'ctx');
-    expect(() => broken.noteToday(NOW, yes)).not.toThrow();
-    expect(h.confidence.status()).toMatchObject({ failures: 1 });
+    const { reason, failures } = h.confidence.status();
+    for (const at of [NOW, NOW + FOLD_MS - 1]) expect(() => broken.noteToday(at, yes)).not.toThrow();
+    expect(h.confidence.status()).toMatchObject({ reason, failures, days: { noteFailures: 1 } });
+    broken.noteToday(NOW + FOLD_MS, yes);
+    expect(h.confidence.status()).toMatchObject({ days: { noteFailures: 2 } });
   });
 });
 
@@ -265,6 +325,26 @@ describe('arrival history by day in the Worker: replay from the archive', () => 
     expect(dump(many.db)).toBe(dump(one.db));
   });
 
+  it('a crash inside any one transaction is undone whole, and the repeat gives the same history and counts', async () => {
+    const clean = harness(), a = archive();
+    fill(a, 'ctx');
+    const expected = await run(clean, a, leaseFor('apply')) as unknown as Record<string, number>;
+    let crashed = 0;
+    for (let nth = 1; nth <= 40; nth++) {
+      const h = harness();
+      let calls = 0;
+      const storage = { ...h.storage, sql: h.storage.sql, transactionSync: <T,>(change: () => T): T => h.storage.transactionSync(() => {
+        const result = change();
+        if (++calls === nth) { crashed++; throw new Error('synthetic crash'); }
+        return result;
+      }) };
+      const status = await run({ ...h, storage, confidence: new ArrivalConfidence(storage, ds, 'ctx') }, a, leaseFor('apply'));
+      expect(dump(h.db)).toBe(dump(clean.db));
+      expect(status).toMatchObject({ dayArrivals: expected.dayArrivals, newArrivals: expected.newArrivals, datesNoted: 5, datesWithoutSchedule: expected.datesWithoutSchedule });
+    }
+    expect(crashed).toBeGreaterThan(20);
+  });
+
   it('with a first day it starts there, and a bus already at its stop then is not a new arrival', async () => {
     const h = harness(), a = archive();
     fill(a, 'ctx');
@@ -279,7 +359,7 @@ describe('arrival history by day in the Worker: replay from the archive', () => 
     expect(status).not.toHaveProperty('dayContexts');
   });
 
-  it('a schedule that no longer has the day gives way to that day\'s last one; with none, the day is counted as without', async () => {
+  it('a schedule that no longer has the day gives way to that day\'s next one; with none, the day is counted as without', async () => {
     const h = harness(), a = archive();
     const cover = structuredClone(ds); cover.calendars.WK = { ...cover.calendars.WK!, end: '20261110' };
     const raw = Buffer.from(JSON.stringify({ ...cover, meta: { ...cover.meta, feedVersion: 'short' } })), { createHash } = await import('node:crypto');
@@ -288,6 +368,7 @@ describe('arrival history by day in the Worker: replay from the archive', () => 
     const short = `short:${sha(raw)}`;
     a.putBatch(at('20261111', '06:00'), [], short, 'short');
     a.putBatch(at('20261111', '07:04'), [], 'ctx');
+    a.putBatch(at('20261111', '08:00'), [], `gone:${'0'.repeat(64)}`, 'gone'); // the last one is not in the archive
     a.putBatch(at('20261112', '06:00'), [], short, 'short');
     const status = await run(h, a, leaseFor('apply', '2026-11-11'));
     expect(status).toMatchObject({ datesNoted: 1, datesWithoutSchedule: 2 });

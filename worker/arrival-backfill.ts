@@ -24,6 +24,8 @@ export interface ArchiveReader {
 export const BACKFILL_STEP_OBJECTS = 120, BACKFILL_STEP_MS = 5_000, MAX_LEASE_MS = 48 * 3600_000;
 /** Spare SQLite write units the backfill always leaves for live folds, archive catch-up and a schedule rollover. */
 export const BACKFILL_KEEP_WRITES = 2500, STEP_BOOKKEEPING_WRITES = 3;
+/** Different schedules remembered for one day: the first ones and the newest. */
+const MAX_DAY_CONTEXTS = 8;
 const BATCH_KEY = /^v1\/(\d{4}-\d{2}-\d{2})\/batches\/(\d{13})-([a-f0-9]{64})\.json\.gz$/;
 // Same limit the journal writes with (Codex, #354), so every batch it stores stays readable here.
 const MAX_BATCH_RAW = MAX_BATCH_BYTES, MAX_CONTEXT_RAW = 16_000_000, DAY = 86400_000;
@@ -40,7 +42,7 @@ interface BackfillState extends Counters {
   startAfter?: string;
   /** With a first day: batches before this moment only show where each bus already was, and count nothing. */
   countFrom?: number;
-  /** The first and the last schedule this day's batches were recorded under. */
+  /** The schedules this day's batches were recorded under, in order. */
   dayContexts?: string[];
   /** Every batch of `day` is read; its schedule is being noted. */
   noting?: true;
@@ -186,7 +188,7 @@ export class ArrivalBackfill {
             break;
           }
           const seen = next.dayContexts ??= [];
-          if (seen.at(-1) !== body.contextKey) next.dayContexts = [...seen.slice(0, 1), body.contextKey];
+          if (!seen.includes(body.contextKey)) next.dayContexts = [...seen.slice(0, MAX_DAY_CONTEXTS - 1), body.contextKey];
           const ds = await this.context(body.contextKey, next);
           if (!ds) next.contextUnavailable++;
           else {
@@ -243,7 +245,7 @@ export class ArrivalBackfill {
     const result = ds ? this.confidence.noteDate(ds, contextKey, ymd(next.day), now, reserve, { keep: BACKFILL_KEEP_WRITES, commit: done => { if (done) end('datesNoted'); this.confidence.writeExtra(next); } }) : 'not-covered';
     if (result === 'refused') { this.nextStepAt = now + 3600_000; return; }
     if (result === 'saved' || result === 'more') return;
-    // The schedule in force that evening may no longer have the day; then the last one of the day is tried.
+    // The schedule in force that evening may no longer have the day; then the day's next one is tried.
     if (result === 'not-covered') { next.dayContexts = next.dayContexts!.slice(1); this.save(next); return; }
     end('datesNoted'); this.save(next);
   }

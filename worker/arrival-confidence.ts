@@ -146,6 +146,8 @@ export class ArrivalConfidence {
     const size = this.storage.sql.databaseSize;
     // Leave the collector's own 2 GB database guard well clear, and keep these aggregates within their own cap.
     if (events.length && (!Number.isSafeInteger(size) || size >= DATABASE_HEADROOM_BYTES)) return this.refuse('storage-limit', now);
+    // Known to pass the cap already: refuse before paying for writes. commit() checks again with the rows kept by day.
+    if (delta > 0 && historyBytes(meta) + delta > MAX_CONFIDENCE_BYTES) return this.refuse('storage-limit', now);
     if (!reserve(writes.length + this.days.units(byDay) + 2 + (options.extraUnits ?? 0), now, options.keep)) return this.refuse('write-budget', now);
     return this.commit(now, latest => {
       for (const w of writes) {
@@ -181,14 +183,16 @@ export class ArrivalConfidence {
   noteDate(ds: Dataset, contextKey: string, date: string, now: number, reserve: SpareWrites, options: { keep?: number; commit?: (done: boolean) => void } = {}): 'saved' | 'done' | 'more' | 'not-covered' | 'refused' {
     const step = this.days.nextStep(ds, contextKey, date);
     if (typeof step === 'string') return step;
-    if (this.storage.sql.databaseSize >= DATABASE_HEADROOM_BYTES) { this.refuse('storage-limit', now); return 'refused'; }
+    const size = this.storage.sql.databaseSize;
+    if (!Number.isSafeInteger(size) || size >= DATABASE_HEADROOM_BYTES || historyBytes(this.read()) >= MAX_CONFIDENCE_BYTES) { this.refuse('storage-limit', now); return 'refused'; }
     if (!reserve(step.rows.length + 3, now, options.keep)) { this.refuse('write-budget', now); return 'refused'; }
     if (!this.commit(now, meta => this.days.writeStep(step, meta.days ??= noDays()), () => options.commit?.(step.done))) return 'refused';
     return step.done ? 'saved' : 'more';
   }
   /**
    * Today's scheduled stop times, a part at each call, and yesterday's if they were not finished. Early in the day on
-   * purpose: the next weekly schedule no longer has the days before it. Never throws into collection.
+   * purpose: the next weekly schedule no longer has the days before it. Never throws into collection: a refusal or a
+   * failure waits an hour, and a failure is counted apart from the live fold's.
    */
   noteToday(now: number, reserve: SpareWrites): void {
     if (now < this.nextNoteAt) return;
@@ -197,14 +201,17 @@ export class ArrivalConfidence {
       for (const date of [addDays(today, -1), today]) {
         const result = this.noteDate(this.ds, this.contextKey, date, now, reserve);
         if (result === 'more' || result === 'saved') return;
-        if (result === 'refused') break;
+        if (result === 'refused') { this.nextNoteAt = now + FOLD_MS; return; }
       }
-    } catch { this.noteFailure(now, reserve); }
-    this.nextNoteAt = now + CATCH_UP_MS;
+      this.nextNoteAt = now + CATCH_UP_MS;
+    } catch {
+      this.nextNoteAt = now + FOLD_MS;
+      this.countFailure(now, reserve, meta => { (meta.days ??= noDays()).noteFailures++; });
+    }
   }
   /** Two units: the journal's reservation row and this meta row. With no spare budget the failure goes uncounted. */
-  private noteFailure(now: number, reserve: SpareWrites) {
-    try { if (reserve(2, now)) this.storage.transactionSync(() => { const meta = this.read(); meta.failures++; meta.reason = 'error'; this.write(meta); }); } catch { /* counted next time */ }
+  private countFailure(now: number, reserve: SpareWrites, count: (meta: Meta) => void) {
+    try { if (reserve(2, now)) this.storage.transactionSync(() => { const meta = this.read(); count(meta); this.write(meta); }); } catch { /* counted next time */ }
   }
   /** Hourly live fold over the private hot batches. Never throws into collection; failures back off and are counted. */
   fold(now: number, reserve: SpareWrites): void {
@@ -212,7 +219,7 @@ export class ArrivalConfidence {
     try { this.foldOnce(now, reserve); }
     catch {
       this.nextCheckAt = now + FOLD_MS;
-      this.noteFailure(now, reserve);
+      this.countFailure(now, reserve, meta => { meta.failures++; meta.reason = 'error'; });
     }
   }
   private foldOnce(now: number, reserve: SpareWrites) {

@@ -17,12 +17,14 @@ export interface DaysCounters {
   refusedRowLimit: number;
   /** Times a row could not be read and was left as it was. */
   unreadableRows: number;
+  /** Times noting a date's schedule failed. It is tried again an hour later. */
+  noteFailures: number;
 }
-export const noDays = (): DaysCounters => ({ rows: 0, slots: 0, arrivals: 0, bytes: 0, refusedRowLimit: 0, unreadableRows: 0 });
+export const noDays = (): DaysCounters => ({ rows: 0, slots: 0, arrivals: 0, bytes: 0, refusedRowLimit: 0, unreadableRows: 0, noteFailures: 0 });
 type RowId = ReturnType<typeof daysRowId>;
 type Types = Record<string, ServiceDayType>;
-/** One service date: the day type of each service, and how far its scheduled stop times are noted. */
-interface DateRow { v: 1; types: Types; context?: string; after?: string; lastAt?: number }
+/** One service date: the day type of each service, how far its scheduled stop times are noted, and how many rows could not take theirs. */
+interface DateRow { v: 1; types: Types; context?: string; after?: string; lastAt?: number; gaps?: number }
 export interface DaysBatch {
   rows: Map<string, { id: RowId; arrivals: { slot: string; service: string; arrival: DayArrival }[] }>;
   types: Map<string, Types>;
@@ -65,12 +67,12 @@ export class ArrivalDays {
         if (row.slots[a.slot]![0].length > before) fresh++;
       }
       return { changed, fresh };
-    });
+    }) ?? 0;
     for (const [date, types] of batch.types) {
       const found = this.date(date), known = found?.row.types ?? {};
       // The schedule noted for the date decides a service's day type; an arrival only fills one that is not there yet.
       if (Object.keys(types).every(service => Object.hasOwn(known, service))) continue;
-      this.saveDate(date, found?.done ?? false, { ...(found?.row ?? { v: 1 }), types: { ...types, ...known } });
+      this.saveDate(date, found?.done ?? false, { ...(found?.row ?? { v: 1 }), types: { ...types, ...known } }, counters);
     }
     return added;
   }
@@ -113,22 +115,26 @@ export class ArrivalDays {
     step.done = taken === left.length;
     return step;
   }
-  /** Inside the caller's transaction: at most `step.rows.length + 1` rows. */
+  /**
+   * Inside the caller's transaction: at most `step.rows.length + 1` rows. A full or unreadable row cannot take its stop
+   * times, now or on a retry, so the date still finishes, but as incomplete: it never counts as a fully known schedule.
+   */
   writeStep(step: DateStep, counters: DaysCounters): void {
-    const day = +step.date.slice(6);
-    for (const { id, slots } of step.rows) this.change(id, counters, row => {
+    const day = +step.date.slice(6), before = this.date(step.date)?.row;
+    let gaps = before?.context === step.context ? before.gaps ?? 0 : 0;
+    for (const { id, slots } of step.rows) if (this.change(id, counters, row => {
       let changed = false;
       for (const [slot, service] of slots) changed = addScheduled(row, slot, service, day) || changed;
       return { changed, fresh: 0 };
-    });
-    const before = this.date(step.date)?.row;
-    this.saveDate(step.date, step.done, { v: 1, types: { ...before?.types, ...step.types }, context: step.context, after: step.after,
-      lastAt: Math.max(before?.lastAt ?? 0, step.lastAt + MAX_LATE_SECONDS * 1000) });
+    }) === undefined) gaps++;
+    this.saveDate(step.date, step.done, { v: 1, types: { ...before?.types, ...step.types }, context: step.context, after: step.after, ...(gaps ? { gaps } : {}),
+      lastAt: Math.max(before?.lastAt ?? 0, step.lastAt + MAX_LATE_SECONDS * 1000) }, counters);
   }
-  /** Health: how many service dates have all their scheduled stop times, and the newest of them. */
+  /** Health: how many service dates have all their scheduled stop times, the first and newest of them, and how many finished with some missing. */
   dates() {
     const row = this.storage.sql.exec('SELECT COUNT(*) AS n, MIN(date) AS first, MAX(date) AS last FROM dale_arrival_dates WHERE done=1').toArray()[0];
-    return { scheduledDates: Number(row?.n ?? 0), firstScheduledDate: row?.first ?? null, lastScheduledDate: row?.last ?? null };
+    const incomplete = this.storage.sql.exec('SELECT COUNT(*) AS n FROM dale_arrival_dates WHERE done=2').toArray()[0];
+    return { incompleteDates: Number(incomplete?.n ?? 0), scheduledDates: Number(row?.n ?? 0), firstScheduledDate: row?.first ?? null, lastScheduledDate: row?.last ?? null };
   }
 
   private body(id: RowId): string | undefined {
@@ -141,18 +147,19 @@ export class ArrivalDays {
     if (row?.v !== 1 || !Array.isArray(row.svc) || typeof row.slots !== 'object' || row.slots === null) throw new Error('arrival-days-row-invalid');
     return row;
   }
-  /** Read, change and write one row. A full or unreadable row stays as it is and is counted; it never holds up the others. */
-  private change(id: RowId, counters: DaysCounters, edit: (row: DaysRow) => { changed: boolean; fresh: number }): number {
+  /** Read, change and write one row. A full or unreadable row stays as it is and is counted; it never holds up the others.
+   *  Returns how many arrivals are new, or undefined when the row could not take the change. */
+  private change(id: RowId, counters: DaysCounters, edit: (row: DaysRow) => { changed: boolean; fresh: number }): number | undefined {
     const before = this.body(id);
     let row: DaysRow, slots: number, result: { changed: boolean; fresh: number };
     try {
       row = before === undefined ? emptyDaysRow() : this.parse(before);
       slots = Object.keys(row.slots).length;
       result = edit(row);
-    } catch { counters.unreadableRows++; return 0; }
+    } catch { counters.unreadableRows++; return undefined; }
     if (!result.changed) return 0;
     const text = JSON.stringify(row), size = bytesOf(text);
-    if (size > MAX_ROW_BYTES) { counters.refusedRowLimit += result.fresh; return 0; }
+    if (size > MAX_ROW_BYTES) { counters.refusedRowLimit += result.fresh; return undefined; }
     this.storage.sql.exec('INSERT INTO dale_arrival_days(route,direction,hour,month,body) VALUES(?,?,?,?,?) ON CONFLICT(route,direction,hour,month) DO UPDATE SET body=excluded.body',
       id.route, id.direction, id.hour, id.month, text);
     if (before === undefined) counters.rows++;
@@ -167,10 +174,13 @@ export class ArrivalDays {
     if (!found) return undefined;
     try {
       const row = JSON.parse(String(found.body)) as DateRow;
-      return row?.v === 1 && typeof row.types === 'object' && row.types !== null ? { done: Number(found.done) === 1, row } : undefined;
+      return row?.v === 1 && typeof row.types === 'object' && row.types !== null ? { done: Number(found.done) > 0, row } : undefined;
     } catch { return undefined; }
   }
-  private saveDate(date: string, done: boolean, row: DateRow) {
-    this.storage.sql.exec('INSERT INTO dale_arrival_dates(date,done,body) VALUES(?,?,?) ON CONFLICT(date) DO UPDATE SET done=excluded.done,body=excluded.body', date, done ? 1 : 0, JSON.stringify(row));
+  /** `done` is 0 while stop times are still to be noted, 1 when all are, and 2 when a row could not take its share. */
+  private saveDate(date: string, done: boolean, row: DateRow, counters: DaysCounters) {
+    const before = this.storage.sql.exec('SELECT body FROM dale_arrival_dates WHERE date=?', date).toArray()[0], text = JSON.stringify(row);
+    counters.bytes += bytesOf(text) - (before ? bytesOf(String(before.body)) : 0);
+    this.storage.sql.exec('INSERT INTO dale_arrival_dates(date,done,body) VALUES(?,?,?) ON CONFLICT(date) DO UPDATE SET done=excluded.done,body=excluded.body', date, done ? (row.gaps ? 2 : 1) : 0, text);
   }
 }
