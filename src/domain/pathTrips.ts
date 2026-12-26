@@ -14,7 +14,7 @@ export const VIA_HOBOKEN = 21 * MINUTE;
 /** Same boards: 6.3 min from 33rd to Christopher plus 8.8 in reverse from Hoboken, rounded up. */
 const TO_HOBOKEN = 16 * MINUTE;
 /** Same boards: 11.9 to 14.7 min from Hoboken to 23rd, rounded to 15, plus 2 min to 33rd. */
-const TO_33RD = 17 * MINUTE;
+export const TO_33RD = 17 * MINUTE;
 /** Usual gaps from Dale's saved PATH boards, Dec 17 to 23, 2026, by New York wall-clock hour. */
 const DAY_GAP = 10 * MINUTE, NIGHT_GAP = 30 * MINUTE;
 /** Dale's margin, including the walk. No published NJ Transit minimum was found. */

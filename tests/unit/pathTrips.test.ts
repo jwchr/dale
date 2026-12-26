@@ -219,23 +219,23 @@ describe('PATH disclosure copy', () => {
   const plain = (text: string) => text.replaceAll('\u00a0', ' ');
 
   it('uses the short English summaries and keeps each time together', () => {
-    expect(en.path.summary('5:02 PM', en.home('6:41 PM'))).toBe('Also by PATH: leave by 5:02\u00a0PM, home about 6:41\u00a0PM');
-    expect(plain(en.path.summary('7:10 AM', en.path.streetAt('8:32 AM')))).toBe('Also by PATH: leave by 7:10 AM, 33rd St about 8:32 AM');
+    expect(en.path.summary('5:02 PM', en.home('6:41 PM'))).toBe('PATH: leave by 5:02\u00a0PM, home about 6:41\u00a0PM');
+    expect(plain(en.path.summary('7:10 AM', en.path.streetAt('8:32 AM')))).toBe('PATH: leave by 7:10 AM, at 33rd St about 8:32 AM');
   });
 
   it('distinguishes a live English departure and its age from the usual service estimate', () => {
-    expect(plain(en.path.live(en.path.hoboken, '5:20 PM', 16))).toBe('PATH to Hoboken at 5:20 PM, about 16 min');
+    expect(plain(en.path.live(en.path.hoboken, '5:20 PM', 16))).toBe('PATH to Hoboken at 5:20 PM, about 16 min ride');
     expect(plain(en.path.usual(en.path.hoboken, 10, 21))).toBe('PATH to Hoboken about every 10 min, about 21 min ride');
     expect(plain(en.path.source(2))).toBe('PATH times from the Port Authority, 2 min ago. Ride times are Dale’s own estimate.');
-    expect(en.path.estimate).toBe('PATH ride times and gaps are Dale’s own estimate, from boards saved Dec 17 to 23, 2026.');
+    expect(en.path.estimate).toBe('PATH times are Dale’s own estimate, not live (from Dec 17 to 23, 2026).');
   });
 
   it('localizes the Spanish instructions, live age and estimate and keeps each time together', () => {
     expect(es.path.summary('1:02 p. m.', es.home('6:41 p. m.')))
-      .toBe('También en PATH: sal a más tardar a la 1:02\u00a0p.\u00a0m., en casa cerca de las 6:41\u00a0p.\u00a0m.');
-    expect(plain(es.path.walk(15, 0.7))).toBe('15 min a pie hasta PATH en la calle 33 (0.7 mi)');
-    expect(plain(es.path.change(8, '7:12 a. m.'))).toBe('8+ min para cambiar, el tren sale de Hoboken a las 7:12 a. m.');
-    expect(plain(es.path.live(es.path.street, '7:31 a. m.', 17))).toBe('PATH a la calle 33 a las 7:31 a. m., unos 17 min');
+      .toBe('PATH: sal a más tardar a la 1:02\u00a0p.\u00a0m., en casa cerca de las 6:41\u00a0p.\u00a0m.');
+    expect(plain(es.path.walk(15, 0.7))).toBe('15 min a pie de Port Authority a PATH en la calle 33 (0.7 mi)');
+    expect(plain(`${es.path.change(8)}, ${es.path.train('7:12 a. m.')}`)).toBe('8+ min para cambiar, el tren sale de Hoboken a las 7:12 a. m.');
+    expect(plain(es.path.live(es.path.street, '7:31 a. m.', 17))).toBe('PATH a la calle 33 a las 7:31 a. m., unos 17 min de viaje');
     expect(plain(es.path.usual(es.path.hoboken, 30, 21))).toBe('PATH a Hoboken cada 30 min aproximadamente, unos 21 min de viaje');
     expect(plain(es.path.source(4))).toBe('Horarios de PATH de Port Authority, hace 4 min. Dale estima los tiempos de viaje.');
     expect(es.path.estimate).toContain('del 17 al 23 de diciembre de 2026');

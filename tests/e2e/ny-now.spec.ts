@@ -547,7 +547,7 @@ for (const live of [true, false]) test(`Get me to New York keeps a folded PATH c
   const response = page.waitForResponse(NY_API + '/v1/path');
   await page.getByRole('button', { name: words.en.entry, exact: true }).click();
   const details = page.locator('.ny-list + details.path-trip'), summary = details.locator('summary');
-  await expect(summary).toContainText('Also by PATH: leave by 7:08 AM, 33rd St about 8:08 AM');
+  await expect(summary).toContainText('PATH: leave by 7:08 AM, at 33rd St about 8:08 AM');
   await expect(details).toHaveJSProperty('open', false);
   await expect(details.getByText('Train leaves Near station', { exact: false })).toBeHidden();
   await page.addStyleTag({ content: 'html { font-size: 160%; }' });
@@ -561,11 +561,11 @@ for (const live of [true, false]) test(`Get me to New York keeps a folded PATH c
   await expect(summary).toBeFocused();
   if (live) {
     await expect(summary).toContainText('33rd St about 7:59 AM');
-    await expect(details).toContainText('PATH to 33rd St at 7:42 AM, about 17 min');
+    await expect(details).toContainText('8+ min to change, PATH to 33rd St at 7:42 AM, about 17 min ride, at 33rd St about 7:59 AM');
     await expect(details).toContainText(/PATH times from the Port Authority, \d+\smin ago/);
   } else {
-    await expect(details).toContainText('PATH to 33rd St about every 10 min, 33rd St about 8:08 AM');
-    await expect(details).toContainText('from boards saved Dec 17 to 23, 2026.');
+    await expect(details).toContainText('8+ min to change, PATH to 33rd St about every 10 min, about 17 min ride, at 33rd St about 8:08 AM');
+    await expect(details).toContainText('not live (from Dec 17 to 23, 2026).');
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 });

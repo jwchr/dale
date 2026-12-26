@@ -216,8 +216,8 @@ for (const live of [true, false]) test(`Get me home keeps a folded PATH choice w
   const response = page.waitForResponse(API + '/v1/path');
   const rescue = await openRescue(page, route => route.fulfill({ json: stationWalks }), { from: 'S0', pinned: false });
   const details = rescue.locator('.rescue-list + details.path-trip'), summary = details.locator('summary');
-  const walk = details.getByText('15 min walk to PATH at 33rd St (0.7 mi)');
-  await expect(summary).toContainText('Also by PATH: leave by 6:08 PM, home about 7:43 PM');
+  const walk = details.getByText('15 min walk from Port Authority to PATH at 33rd St (0.7 mi)');
+  await expect(summary).toContainText('PATH: leave by 6:08 PM, home about 7:43 PM');
   await expect(details).toHaveJSProperty('open', false);
   await expect(walk).toBeHidden();
   await page.addStyleTag({ content: 'html { font-size: 160%; }' });
@@ -236,7 +236,7 @@ for (const live of [true, false]) test(`Get me home keeps a folded PATH choice w
     await expect(details.locator('.train-line')).toHaveText('Pascack Valley Line');
   } else {
     await expect(details).toContainText('PATH to Hoboken about every 10 min, about 21 min ride');
-    await expect(details).toContainText('from boards saved Dec 17 to 23, 2026.');
+    await expect(details).toContainText('not live (from Dec 17 to 23, 2026).');
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 });

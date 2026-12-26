@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { liveNow } from '../data/appClock';
 import type { LiveTrainTimes } from '../domain/liveTrainTimes';
-import { HOBOKEN_CHANGE, PABT_TO_PATH, VIA_HOBOKEN, type PathHome, type PathTiming, type PathToNy } from '../domain/pathTrips';
+import { HOBOKEN_CHANGE, PABT_TO_PATH, TO_33RD, VIA_HOBOKEN, type PathHome, type PathTiming, type PathToNy } from '../domain/pathTrips';
 import type { Lang, Strings } from './i18n';
 import { LineName, TrainDepartureNote, trainReadingAge } from './TrainsHome';
 import { trainsHomeStrings } from './trainsHomeStrings';
@@ -31,14 +31,14 @@ export function PathHomeLine({ trip, lang, now, clock }: TripDisplay<PathHome>) 
     <p>{p.walk(PABT_TO_PATH.walk / 60_000, PABT_TO_PATH.miles)}</p>
     <p>{path.kind === 'live' ? p.live(p.hoboken, clock(path.expectedAt), path.ride / 60_000)
       : p.usual(p.hoboken, path.gap / 60_000, VIA_HOBOKEN / 60_000)}</p>
-    <p>{p.change(HOBOKEN_CHANGE / 60_000, clock(train.departs))}{' '}<LineName code={train.legs[0].line} /></p>
+    <p>{p.change(HOBOKEN_CHANGE / 60_000)}{', '}{p.train(clock(train.departs))}{' '}<LineName code={train.legs[0].line} /></p>
     <p>{s.arrives(clock(train.arrives), train.station.name)}{', '}
       {(leg.onFoot ? s.onFoot : s.drive)(leg.minutes, leg.metres)}{', '}<strong>{s.home(clock(homeAt))}</strong></p>
   </PathDetails>;
 }
 
 export function PathToNyLine({ trip, times, lang, now, clock, words, home }: TripDisplay<PathToNy> & {
-  times: LiveTrainTimes;   words: Strings['nyNow']; home: boolean;
+  times: LiveTrainTimes; words: Strings['nyNow']; home: boolean;
 }) {
   const { path, train } = trip, { drive } = train;
   const s = trainsHomeStrings[lang], p = s.path;
@@ -50,7 +50,8 @@ export function PathToNyLine({ trip, times, lang, now, clock, words, home }: Tri
     <p>{s.boards(train.station.name)} <span className="nowrap">{clock(times.boards)}</span>{' '}
       <LineName code={train.legs[0].line} />{' '}<TrainDepartureNote train={train} times={times} lang={lang} clock={clock} /></p>
     <p>{s.arrives(clock(trip.hobokenAt), p.hoboken)}</p>
-    <p>{path.kind === 'live' ? p.live(p.street, clock(path.expectedAt), path.ride / 60_000) : p.usual(p.street, path.gap / 60_000)}
+    <p>{p.change(HOBOKEN_CHANGE / 60_000)}{', '}{path.kind === 'live' ? p.live(p.street, clock(path.expectedAt), path.ride / 60_000)
+      : p.usual(p.street, path.gap / 60_000, TO_33RD / 60_000)}
       {', '}<strong>{p.streetAt(clock(trip.arrivalAt))}</strong></p>
   </PathDetails>;
 }
