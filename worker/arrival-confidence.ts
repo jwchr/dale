@@ -177,11 +177,11 @@ export class ArrivalConfidence {
   }
   /**
    * Note some of a service date's scheduled stop times, so a later answer can say on how many scheduled days a time was
-   * measured. 'saved' after the last part, 'done' when there was nothing
+   * measured. `incomplete` when another schedule of that date cannot be read. 'saved' after the last part, 'done' when there was nothing
    * left to note, 'not-covered' when the schedule has no trip that day, 'refused' at a limit.
    */
-  noteDate(ds: Dataset, contextKey: string, date: string, now: number, reserve: SpareWrites, options: { keep?: number; recheck?: boolean; commit?: (done: boolean) => void } = {}): 'saved' | 'done' | 'more' | 'not-covered' | 'refused' {
-    const step = this.days.nextStep(ds, contextKey, date, options.recheck);
+  noteDate(ds: Dataset, contextKey: string, date: string, now: number, reserve: SpareWrites, options: { keep?: number; recheck?: boolean; incomplete?: boolean; commit?: (done: boolean) => void } = {}): 'saved' | 'done' | 'more' | 'not-covered' | 'refused' {
+    const step = this.days.nextStep(ds, contextKey, date, options.recheck, options.incomplete);
     if (typeof step === 'string') return step;
     const size = this.storage.sql.databaseSize;
     if (!Number.isSafeInteger(size) || size >= DATABASE_HEADROOM_BYTES || historyBytes(this.read()) >= MAX_CONFIDENCE_BYTES) { this.refuse('storage-limit', now); return 'refused'; }

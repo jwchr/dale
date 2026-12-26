@@ -1,4 +1,3 @@
-import { gzipSync } from 'node:zlib';
 import type { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it, vi } from 'vitest';
 import { cellFromDays, daysRowId, lineSchedule, linesOn, readSlot, scheduledDays, type DaysRow } from '../../src/domain/arrivalDays';
@@ -311,7 +310,7 @@ describe('arrival history by day in the Worker: scheduled stop times', () => {
 });
 
 describe('arrival history by day in the Worker: replay from the archive', () => {
-  const LATER = Date.parse('2026-11-14T15:00:00Z'), DATES = ['20261109', '20261110', '20261111', '20261112', '20261113'];
+  const LATER = Date.parse('2026-11-15T15:00:00Z'), DATES = ['20261109', '20261110', '20261111', '20261112', '20261113'];
   let lease = 0;
   const leaseFor = (mode: string, from = '') => `${mode}:${LATER + 24 * 3600_000 + ++lease}${from && ':' + from}`;
   const fill = (a: ReturnType<typeof archive>, context: string, version?: string) => {
@@ -391,17 +390,85 @@ describe('arrival history by day in the Worker: replay from the archive', () => 
 
   it('a schedule that no longer has the day gives way to that day\'s next one; with none, the day is counted as without', async () => {
     const h = harness(), a = archive();
-    const cover = structuredClone(ds); cover.calendars.WK = { ...cover.calendars.WK!, end: '20261110' };
-    const raw = Buffer.from(JSON.stringify({ ...cover, meta: { ...cover.meta, feedVersion: 'short' } })), { createHash } = await import('node:crypto');
-    const sha = (x: Buffer | string) => createHash('sha256').update(x).digest('hex');
-    a.objects.set(`v1/schedules/${sha('short').slice(0, 24)}/${sha(raw)}.json.gz`, gzipSync(raw));
-    const short = `short:${sha(raw)}`;
+    const short = a.putSchedule('short', s => { s.calendars.WK = { ...s.calendars.WK!, end: '20261110' }; });
     a.putBatch(at('20261111', '06:00'), [], short, 'short');
     a.putBatch(at('20261111', '07:04'), [], 'ctx');
     a.putBatch(at('20261111', '08:00'), [], `gone:${'0'.repeat(64)}`, 'gone'); // the last one is not in the archive
     a.putBatch(at('20261112', '06:00'), [], short, 'short');
     const status = await run(h, a, leaseFor('apply', '2026-11-11'));
     expect(status).toMatchObject({ datesNoted: 1, datesWithoutSchedule: 2 });
-    expect(Object.entries(dates(h.db)).map(([d, r]) => [d, r.context])).toEqual([['20261111', 'ctx']]);
+    // One of that day's schedules could not be read, so the day never counts as fully known. Again changes nothing.
+    expect(Object.entries(dates(h.db)).map(([d, r]) => [d, r.context, r.done, r.gaps])).toEqual([['20261111', 'ctx', 2, 1]]);
+    const once = dump(h.db);
+    await run(h, a, leaseFor('apply', '2026-11-11'));
+    expect(dump(h.db)).toBe(once);
+  });
+
+  /** The usual schedule plus one 165 trip leaving stop 1 at `hour`. */
+  const withTrip = (id: string, hour: number) => (s: Dataset) => {
+    const base = s.trips[0]!, by = hour * 3600 - base.times[0]!;
+    s.trips = [...s.trips, { ...base, id, serviceId: 'WK', times: base.times.map(t => t === null ? t : t + by), arrivals: undefined }];
+  };
+  it('a date gets every schedule in force on it, by its Eastern date, and none from the evening before', async () => {
+    const h = harness(), many = harness(), a = archive();
+    const before = a.putSchedule('before', withTrip('OLD', 20)), after = a.putSchedule('after', withTrip('NEW', 25));
+    a.putBatch(at('20261110', '08:00'), [], before, 'before');
+    // The switch comes at 10:26 PM on Nov 10, already Nov 11 in the archive's own days.
+    a.putBatch(at('20261110', '22:25'), [], before, 'before');
+    a.putBatch(at('20261110', '22:26'), [], after, 'after');
+    a.putBatch(at('20261111', '08:00'), [], after, 'after');
+    const setting = leaseFor('apply', '2026-11-10');
+    expect(await run(h, a, setting)).toMatchObject({ datesNoted: 2, datesWithoutSchedule: 2 });
+    const old = { ...key, schedMinute: 1200 }, late = { ...key, schedMinute: 1500 };
+    expect([...slotOf(h.db, '20261110', old)!.services]).toEqual([[10, 'WK']]);
+    expect([...slotOf(h.db, '20261110', late)!.services]).toEqual([[10, 'WK'], [11, 'WK']]);
+    const saved = dates(h.db);
+    expect(Object.entries(saved).map(([d, r]) => [d, r.context, r.done, r.gaps])).toEqual([['20261110', after, 1, undefined], ['20261111', after, 1, undefined]]);
+    expect(saved['20261110'].lastAt).toBeGreaterThan(serviceTimeToInstant('20261110', 25 * 3600, NY));
+    await run(many, a, setting, true);
+    expect(dump(many.db)).toBe(dump(h.db));
+    const once = dump(h.db);
+    await run(h, a, leaseFor('apply', '2026-11-10'));
+    expect(dump(h.db)).toBe(once);
+  });
+
+  it('the live collector and the replay never start each other over, on a day or evening after a schedule switch', async () => {
+    const big = bigSchedule(['163', '164', '165'], 3000);
+    // 3 PM, and 8 PM Eastern, which is already the next day in the archive.
+    for (const start of [Date.parse('2026-11-12T20:00:00Z'), Date.parse('2026-11-13T01:00:00Z')]) {
+      const h = harness(), a = archive(), before = a.putSchedule('before', s => { Object.assign(s, { routes: big.routes, patterns: big.patterns, trips: big.trips }); });
+      for (const date of ['20261110', '20261111', '20261112']) {
+        a.putBatch(at(date, '08:00'), [], before, 'before');
+        a.putBatch(at(date, '12:00'), [], 'live');
+      }
+      const live = new ArrivalConfidence(h.storage, big, 'live');
+      const replay = new ArrivalBackfill(h.storage, live, a.reader, big, 'live', `apply:${start + 24 * 3600_000}:2026-11-10`);
+      let alarms = 0;
+      for (; alarms < 60 && replay.status().state !== 'done'; alarms++) {
+        live.noteToday(start + alarms * 30_000, yes);
+        await replay.step(start + alarms * 30_000, yes);
+      }
+      expect(alarms).toBeLessThan(40);
+      expect(replay.status()).toMatchObject({ state: 'done', datesNoted: 1, datesWithoutSchedule: 0 });
+      expect(Object.entries(dates(h.db)).map(([d, r]) => [d, r.done, r.context])).toEqual([['20261110', 1, 'live'], ['20261111', 1, 'live'], ['20261112', 1, 'live']]);
+    }
+  });
+
+  it('a schedule that fails to load while its date is noted is tried again, and the date waits for it', async () => {
+    const h = harness(), a = archive(), before = a.putSchedule('before', withTrip('OLD', 20));
+    a.putBatch(at('20261112', '08:00'), [], before, 'before');
+    a.putBatch(at('20261112', '09:00'), [], 'ctx');
+    const setting = leaseFor('apply', '2026-11-12'), copy = [...a.objects.keys()].find(k => k.startsWith('v1/schedules/'))!, saved = a.objects.get(copy)!;
+    const fresh = () => new ArrivalBackfill(h.storage, h.confidence, a.reader, ds, 'ctx', setting);
+    let step = 0;
+    while (!JSON.stringify(h.confidence.readExtra() ?? {}).includes('"noting"')) await fresh().step(LATER + step++ * 60_000, h.spare);
+    a.objects.delete(copy);
+    await fresh().step(LATER + step++ * 60_000, h.spare);
+    expect(fresh().status()).toMatchObject({ state: 'running', retryableFailures: 1, datesNoted: 0 });
+    expect(dates(h.db)).toEqual({});
+    a.objects.set(copy, saved);
+    expect(await run(h, a, setting)).toMatchObject({ datesNoted: 1 });
+    expect(dates(h.db)['20261112']).toMatchObject({ done: 1, context: 'ctx' });
+    expect(slotOf(h.db, '20261112', { ...key, schedMinute: 1200 })).toBeDefined();
   });
 });
