@@ -1,14 +1,21 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { passedEvidence, type BusSession, type BusSessionEvent } from '../domain/busLock';
 import type { EarlierBus } from '../domain/earlierBuses';
 import { LIVE_MAX_AGE_MS } from '../domain/liveBus';
-import { alightableIndex, canBoardAt } from '../domain/place';
+import { catchStops } from '../domain/catchStop';
+import { chaseStops, stopPoint, type ChaseRow } from '../domain/chaseStops';
+import { byId } from '../domain/datasetIndex';
+import { chaseFixProblem, driveTargetsKey } from '../data/carDrives';
 import { tripStopTimes } from '../domain/schedule';
 import type { Dataset, Departure } from '../domain/types';
 import { ButtonLabel } from './BilingualButtons';
 import { earlierClock, EarlierSource, followTitle } from './EarlierBuses';
 import { displayStopName, strings, type Lang, type Strings } from './i18n';
 import { FollowMap } from './FollowMap';
+import { ChaseCarCard } from './ChaseCarCard';
+import { Intercept, interceptMargin, interceptTimes } from './Intercept';
+import { useCarDrives } from './useCarDrives';
+import { usePhoneFix } from './usePhoneFix';
 import type { useLiveBus } from './useLiveBus';
 
 export interface FollowOrigin { index: number; bus: EarlierBus }
@@ -44,7 +51,7 @@ export function FollowBus({ onUnlock, onEvent, ...props }: Props & {
       <p className="small warn" role="status">{s.notReporting}{last && <> · {s.gpsShort} · {t.busLock.age(Math.max(0, Math.floor((now - last.observedAt) / 1000)))}</>}</p>)}
     {live?.state === 'ambiguous' && <p className="small warn" role="status">{t.live.ambiguous}</p>}
     <LockConflict session={session} now={now} t={t} onEvent={onEvent} />
-    <FollowStops {...props} />
+    <FollowStops key={dep.tripInstanceId} {...props} />
   </section>;
 }
 
@@ -66,22 +73,24 @@ export function FollowStops({ ds, dep, session, lang, now, live, origin, toStopI
   const t = strings[lang], s = t.earlierBuses;
   const clock = (at: number) => earlierClock(ds, lang, now, at);
   const age = (at: number) => t.busLock.age(Math.max(0, Math.floor((now - at) / 1000)));
-  const stopName = (id: string) => displayStopName(ds.stops.find(z => z.id === id), t);
+  const stopName = (id: string) => displayStopName(byId(ds).stops.get(id), t);
   const { lock, departure } = session;
   // Kept apart from the 120-entry GPS history, so a long ride still knows which stops are behind the bus (Greptile, #348).
   const calls = (session.stopCalls ?? []).filter(p => p.tripInstanceId === departure.tripInstanceId && p.vehicleId === lock.vehicleId
     && dep.pattern.stopIds[p.stopCall!.stopIndex] === p.stopCall!.stopId && !session.stopChanges?.indices.includes(p.stopCall!.stopIndex));
   const furthest = calls.reduce<typeof calls[number] | undefined>((best, p) =>
     !best || p.stopCall!.stopIndex >= best.stopCall!.stopIndex ? p : best, undefined);
+  // The bus's own GPS shows how far it has got, whether or not it has passed the rider's stop yet (Codex, #597).
+  const gpsReached = session.gpsPass && session.gpsPass.vehicleId === lock.vehicleId ? session.gpsPass.reached : -1;
   const passed = session.phase === 'passed' ? passedEvidence(session) : undefined;
-  const gps = origin && ['gps', 'gps-estimate'].includes(origin.bus.stop.evidence?.kind ?? '') ? origin.bus.stop.evidence! : undefined;
-  const originTime = gps?.at ?? origin?.bus.stop.scheduledAt;
+  const originGps = origin && ['gps', 'gps-estimate'].includes(origin.bus.stop.evidence?.kind ?? '') ? origin.bus.stop.evidence! : undefined;
+  const originTime = originGps?.at ?? origin?.bus.stop.scheduledAt;
   const originName = origin && stopName(dep.pattern.stopIds[origin.index]!);
-  const stillComing = !gps && origin && furthest?.stopCall && lock.status === 'tracked'
-    && now - furthest.observedAt <= LIVE_MAX_AGE_MS && furthest.stopCall.stopIndex < origin.index ? furthest : undefined;
+  const stillComing = !originGps && origin && furthest?.stopCall && lock.status === 'tracked'
+    && now - furthest.observedAt <= LIVE_MAX_AGE_MS && furthest.stopCall.stopIndex < origin.index && gpsReached < origin.index ? furthest : undefined;
   const originIndex = origin ? origin.index - Number(!!stillComing) : dep.stopIndex - 1;
   const from = Math.max(departure.stopIndex ?? originIndex, furthest?.stopCall?.stopIndex ?? -1,
-    passed?.source === 'gps' ? session.gpsPass!.reached : -1);
+    gpsReached);
   const times = tripStopTimes(ds, dep);
   const snapshot = live?.snapshot;
   const predictions = snapshot?.updates.state === 'ok' && !snapshot.cancelledAt && now - snapshot.receivedAt <= LIVE_MAX_AGE_MS
@@ -90,11 +99,63 @@ export function FollowStops({ ds, dep, session, lang, now, live, origin, toStopI
   const predictionFor = (index: number) => predictions.filter(p => p.stopIndex === index && p.observedAt <= now
     && now - p.observedAt <= LIVE_MAX_AGE_MS && p.at >= now && !snapshot?.skippedStops.includes(index))
     .sort((a, b) => b.observedAt - a.observedAt || Number(b.kind === 'departure') - Number(a.kind === 'departure'))[0];
-  const next = times.map((time, index) => ({ ...time, index })).filter(({ index }) =>
-    index > from && !session.stopChanges?.indices.includes(index));
+  const skipped = new Set([...(session.stopChanges?.indices ?? []), ...(snapshot?.skippedStops ?? [])]);
+  const next = times.map((time, index) => ({ ...time, index })).filter(({ index }) => index > from && !skipped.has(index));
+  const gpsAge = lock.last ? now - lock.last.observedAt : Infinity;
+  const reporting = lock.status === 'tracked' && gpsAge <= LIVE_MAX_AGE_MS
+    && live?.state !== 'ambiguous' && live?.state !== 'missing' && live?.state !== 'unreachable' && !snapshot?.cancelledAt;
+  const stops = chaseStops({ ds, pattern: dep.pattern, times, from, skipped, toStopId, predictionFor, reporting, now });
+  const eligibleStops = new Map(stops.rows.map(stop => [stop.index, stop]));
+  const canChase = lock.status !== 'cancelled' && eligibleStops.size > 0;
+
+  // The map and the car card share one watch. The car card takes over the map's location button and lines.
+  const [locationMode, setLocationMode] = useState<'off' | 'map' | 'car'>('off');
+  const locationOn = locationMode !== 'off';
+  const [expanded, setExpanded] = useState<string>();
+  const cardId = useId();
+  const [locationTry, setLocationTry] = useState(0);
+  const { phone, gps } = usePhoneFix(locationOn, now, locationTry);
+  const usablePhone = locationOn && gps === 'on' ? phone : undefined;
+  const carOpen = locationMode === 'car';
+  const targets = {
+    key: driveTargetsKey(dep.tripInstanceId, lock.vehicleId, stops.rows),
+    points: [...times.map((_, index) => eligibleStops.get(index)?.point), reporting && lock.last ? stopPoint(lock.last) : undefined],
+    busAt: lock.last?.observedAt,
+  };
+  const { state: drives, retry } = useCarDrives(carOpen && canChase, targets, usablePhone, now);
+  const result = carOpen && reporting && usablePhone && !chaseFixProblem(usablePhone, now)
+    && drives && drives !== 'failed' && drives.result.state === 'ready'
+    ? catchStops({ now, fix: drives.fix, stops, drives: drives.result.drives }) : undefined;
+  const toBus = result?.state === 'ready' && drives && drives !== 'failed' && drives.result.state === 'ready' ? drives.result.drives[times.length] : undefined;
+  const busSeenAt = drives && drives !== 'failed' ? drives.busAt : undefined;
+  const locationFailed = gps === 'denied' || gps === 'failed' || gps === 'unsupported';
+  const driveRows = result?.state === 'ready' ? result.rows : [];
+  const stopLocation = () => {
+    setLocationMode('off');
+    setExpanded(prev => prev?.startsWith('car-') ? undefined : prev);
+  };
+
+  function intercept(index: number, car?: ChaseRow, last = false) {
+    const eligible = eligibleStops.get(index)!;
+    const name = stopName(eligible.stopId), stop = times[index]!;
+    const key = `${car ? 'car' : 'next'}-${JSON.stringify([index, eligible.stopId, eligible.point])}`;
+    const estimate = car ?? driveRows.find(row => row.index === index);
+    const margin = estimate && interceptMargin(s, estimate);
+    const time = interceptTimes(s, clock, eligible.bus?.at, estimate);
+    const source = eligible.predictionAt !== undefined ? `${s.prediction} · ${age(eligible.predictionAt)}`
+      : eligible.bus ? ds.meta.demo ? s.demoSchedule : s.scheduleSource : '';
+    return <Intercept s={s} name={name} point={eligible.point} {...(car ? {} : { times: estimate && (margin ? `${time} · ${margin}` : time) })}
+      open={expanded === key} toggle={() => setExpanded(prev => prev === key ? undefined : key)}
+      onWait={() => { setExpanded(undefined); onChooseStop({ ...dep, stopIndex: index, departs: stop.at, estimated: stop.estimated }); }}>
+      {car && <><strong>{name}</strong>
+        <span className={car.verdict === 'maybe' ? 'chase-line small muted' : 'chase-line chase-margin'}>{margin}</span>
+        <span className="chase-line">{time}{source && <span className="small muted earlier-source">{source}</span>}</span>
+        {last && <span className="chase-last">{s.lastChance}</span>}</>}
+    </Intercept>;
+  }
   return <section className="follow-stops">
     {session.phase === 'following' && origin && originName && originTime != null && <p>
-      {stillComing ? s.stillComing(originName) : gps ? s.leftAt(originName, `${gps.kind === 'gps-estimate' ? '~' : ''}${clock(originTime)}`) : s.scheduledAt(originName, clock(originTime))}
+      {stillComing ? s.stillComing(originName) : originGps ? s.leftAt(originName, `${originGps.kind === 'gps-estimate' ? '~' : ''}${clock(originTime)}`) : s.scheduledAt(originName, clock(originTime))}
       <span className="small muted earlier-source">{stillComing ? `${s.report} · ${age(stillComing.observedAt)}`
         : <EarlierSource bus={origin.bus} ds={ds} lang={lang} now={now} />}</span>
     </p>}
@@ -102,7 +163,25 @@ export function FollowStops({ ds, dep, session, lang, now, live, origin, toStopI
       <strong>{s.alreadyPassed(stopName(dep.pattern.stopIds[dep.stopIndex]!))}</strong>
       <span className="small earlier-source">{passed.source === 'gps' ? s.gpsPassSource : s.report} · {age(passed.observedAt)}</span>
     </p>}
-    <FollowMap ds={ds} dep={dep} session={session} lang={lang} now={now} from={from} predictionFor={predictionFor} />
+    <FollowMap ds={ds} dep={dep} session={session} lang={lang} now={now} from={from} predictionFor={predictionFor}
+      findMe={locationOn} carOpen={carOpen} bestIndex={result?.state === 'ready' ? result.best?.index : undefined} toggleLocation={() => locationOn ? stopLocation() : setLocationMode('map')} phone={locationOn ? phone : undefined} gps={gps} />
+    {(canChase || carOpen) && <div className="chase-controls">
+      <button type="button" className={carOpen ? undefined : 'primary'} aria-expanded={carOpen} aria-controls={cardId}
+        aria-describedby={`${cardId}-privacy`}
+        onClick={() => carOpen ? stopLocation() : setLocationMode('car')}>
+        <ButtonLabel translate={({ earlierBuses: other }) => carOpen ? locationFailed ? other.carClose : other.hideMe : other.catchByCar}>
+          {carOpen ? locationFailed ? s.carClose : s.hideMe : s.catchByCar}
+        </ButtonLabel>
+      </button>
+      <p id={`${cardId}-privacy`} className="small muted">{s.carPrivacy}</p>
+      {carOpen ? <ChaseCarCard {...{ s, now, phone: usablePhone, gps, drives, result, reporting, retry, age, stopName, hasStops: canChase }} id={cardId}
+        retryLocation={() => setLocationTry(prev => prev + 1)}
+        busDrive={toBus && busSeenAt !== undefined ? s.busDrive(Math.ceil(toBus.seconds / 60), clock(busSeenAt)) : undefined}
+        renderMissed={row => <li key={row.index} className="chase-missed"><strong>{stopName(row.stopId)}</strong>
+          <span>{interceptTimes(s, clock, row.bus?.at, row)}</span><span>{s.busFirst}</span></li>}
+        renderStop={(row, best, last) => <li key={row.index} className={best ? 'chase-best' : undefined}>{intercept(row.index, row, last)}</li>} />
+        : <div id={cardId} hidden />}
+    </div>}
     <h2>{s.nextStops}</h2>
     {furthest?.stopCall?.stopIndex === times.length - 1 ? <p>
       {s.lastStop(stopName(furthest.stopCall.stopId), clock(furthest.observedAt))}
@@ -110,17 +189,13 @@ export function FollowStops({ ds, dep, session, lang, now, live, origin, toStopI
     </p> : !next.length ? <p className="muted">{s.noLaterStops}</p> : <ol className="earlier-list">
       {next.map(({ index, stopId, at, estimated }) => {
         const prediction = predictionFor(index);
-        const canWait = canBoardAt(ds, dep.pattern, index) && lock.status !== 'cancelled'
-          && (!toStopId || alightableIndex(ds, dep.pattern, toStopId, index + 1) > index);
+        const canWait = lock.status !== 'cancelled' && eligibleStops.has(index);
         return <li className="follow-stop" key={index}>
           <div><strong>{stopName(stopId)}</strong>
             <div>{!prediction && estimated ? '~' : ''}{clock(prediction?.at ?? at)}</div>
             <div className="small muted">{prediction ? `${s.prediction} · ${age(prediction.observedAt)}` : ds.meta.demo ? s.demoSchedule : s.scheduleSource}</div>
           </div>
-          {canWait && <button type="button" onClick={() => onChooseStop({ ...dep, stopIndex: index, departs: at, estimated })}>
-            <ButtonLabel translate={other => other.earlierBuses.waitHere}>{s.waitHere}</ButtonLabel>
-            <span className="sr-only"> · {stopName(stopId)}</span>
-          </button>}
+          {canWait && intercept(index)}
         </li>;
       })}
     </ol>}

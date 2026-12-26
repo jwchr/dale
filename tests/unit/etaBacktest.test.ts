@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { dayTypeOf, type ArrivalEvent } from '../../src/domain/arrivalConfidence';
-import { backtest, clearlyBetter, delaySamples, observedArrivals, quantile, MIN_HISTORY, type DelaySample } from '../../src/domain/etaBacktest';
+import { backtest, clearlyBetter, compareEstimate, delaySamples, observedArrivals, quantile, scoreNjtEstimates, MIN_HISTORY, type DelaySample } from '../../src/domain/etaBacktest';
 import type { VehicleObservation } from '../../src/domain/lock';
 import type { ServiceCalendar } from '../../src/domain/types';
 
@@ -44,6 +44,34 @@ const lateArrival: ArrivalEvent = {
   key: { route: '165T', direction: 1, stopId: 'test-stop', schedMinute: 1475, dayType: 'weekday' },
   serviceDate: '20261102', arrivedAt: Date.parse('2026-11-03T05:40:00Z'), delaySeconds: 300,
 };
+
+describe('NJ Transit estimate scores', () => {
+  it('reports signed and absolute errors, inclusive minute shares, strictly early misses, and schedule on shared passes', () => {
+    const { arrivedAt } = lateArrival;
+    const outcomes = [-181, -60, 0, 60, 180].map(seconds =>
+      compareEstimate(lateArrival, { at: arrivedAt - seconds * 1000, kind: 'arrival' }, arrivedAt - 90_000));
+    expect(scoreNjtEstimates([...outcomes, 'none'])).toEqual({
+      scored: 5, abstained: { 'passed-first': 0, 'skipped-over': 0, none: 1 }, kinds: { arrival: 5, departure: 0 }, medianSeconds: 0,
+      medianAbsSeconds: 60, medianAbsBest: null, medianAbsWorst: null, p90AbsSeconds: 180.6, within1Min: 0.6, within3Min: 0.8,
+      earlyOver1Min: 0.2, schedule: { medianAbsSeconds: 90, clearlyBetter: null },
+    });
+  });
+
+  it.each([[20_000, null], [20_001, 'njt'], [-20_001, 'njt']] as const)('compares the same pass with the schedule %s ms away', (offset, better) => {
+    const { arrivedAt } = lateArrival;
+    const outcome = compareEstimate(lateArrival, { at: arrivedAt, kind: 'departure' }, arrivedAt + offset, arrivedAt - 10_000, arrivedAt + 10_000);
+    expect(scoreNjtEstimates([outcome, 'passed-first'])).toMatchObject({ scored: 1, medianAbsBest: 0, medianAbsWorst: 10,
+      schedule: { medianAbsSeconds: Math.abs(offset) / 1000, clearlyBetter: better } });
+    const reverse = compareEstimate(lateArrival, { at: arrivedAt + offset, kind: 'departure' }, arrivedAt, arrivedAt - 10_000, arrivedAt + 10_000);
+    expect(scoreNjtEstimates([reverse]).schedule.clearlyBetter).toBe(better ? 'schedule' : null);
+  });
+
+  it('keeps touching subsecond bounds tied', () => {
+    const { arrivedAt } = lateArrival;
+    const outcome = compareEstimate(lateArrival, { at: arrivedAt + 150, kind: 'arrival' }, arrivedAt + 550, arrivedAt - 100, arrivedAt + 300);
+    expect(scoreNjtEstimates([outcome])).toMatchObject({ medianAbsWorst: 0.25, schedule: { medianAbsSeconds: 0.55, clearlyBetter: null } });
+  });
+});
 
 describe('delaySamples', () => {
   it('carries both bounds or neither, including a zero-second side', () => {
