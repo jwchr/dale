@@ -5,7 +5,7 @@ import { LIVE_MAX_AGE_MS } from '../domain/liveBus';
 import { catchStops } from '../domain/catchStop';
 import { chaseStops, stopPoint, type ChaseRow } from '../domain/chaseStops';
 import { byId } from '../domain/datasetIndex';
-import { chaseFixProblem } from '../data/carDrives';
+import { chaseFixProblem, driveTargetsKey } from '../data/carDrives';
 import { tripStopTimes } from '../domain/schedule';
 import type { Dataset, Departure } from '../domain/types';
 import { ButtonLabel } from './BilingualButtons';
@@ -116,7 +116,7 @@ export function FollowStops({ ds, dep, session, lang, now, live, origin, toStopI
   const usablePhone = locationOn && gps === 'on' ? phone : undefined;
   const carOpen = locationMode === 'car';
   const targets = {
-    key: JSON.stringify([dep.tripInstanceId, ...stops.rows.map(({ index, stopId, point }) => [index, stopId, point])]),
+    key: driveTargetsKey(dep.tripInstanceId, lock.vehicleId, stops.rows),
     points: [...times.map((_, index) => eligibleStops.get(index)?.point), reporting && lock.last ? stopPoint(lock.last) : undefined],
     busAt: lock.last?.observedAt,
   };

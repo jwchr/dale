@@ -76,6 +76,6 @@ it('shows minutes that always match the two times on the card, never in the ride
       verdict: marginMs < 0 ? 'late' : marginMs < 180_000 ? 'tight' : 'catch' };
     expect(interceptMargin(strings.en.earlierBuses, row)).toBe(expected);
     const [busShown, youShown] = interceptTimes(strings.en.earlierBuses, minute, row.bus!.at, row).match(/-?\d+/g)!.map(Number);
-    if (row.verdict !== 'tight') expect(Math.abs(busShown! - youShown!)).toBe(parseInt(expected));
+    expect(Math.abs(busShown! - youShown!)).toBe(parseInt(expected));
   }
 });
