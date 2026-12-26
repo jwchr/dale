@@ -14,6 +14,10 @@ export type CarDrivesState = DriveAnswer | 'failed' | undefined;
 /** `busAt` is when GPS saw the bus at the last point; that point may move without starting the answers over. */
 export type DriveTargets = { key: string; points: readonly (RoadPoint | undefined)[]; busAt?: number };
 
+/** A new bus on the same trip starts the answers over too: the drive to its last position is not the old bus's. */
+export const driveTargetsKey = (trip: string, vehicleId: string | undefined, rows: readonly { index: number; stopId: string; point?: RoadPoint }[]) =>
+  JSON.stringify([trip, vehicleId ?? null, ...rows.map(({ index, stopId, point }) => [index, stopId, point])]);
+
 export function roadFileUrl(base: string, page: string): string {
   return new URL(`data/roads.dat?v=${DRIVING_MODEL.version}-${ROAD_FORMAT.version}`, new URL(base, page)).href;
 }

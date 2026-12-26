@@ -8,19 +8,23 @@ type Text = Strings['earlierBuses'];
 
 export function interceptTimes(s: Text, clock: (at: number) => string, busAt: number | undefined, car?: ChaseRow) {
   const bus = s.busTime(busAt === undefined ? s.unknown : clock(busAt));
-  // Rounded up, so the times shown and the minutes to spare always agree. A time never splits across lines.
-  const line = car?.readyAt === undefined ? bus : `${bus} · ${s.youTime(clock(readyMinute(car.readyAt) * 60_000))}`;
+  // A time never splits across lines.
+  const line = car?.readyAt === undefined ? bus : `${bus} · ${s.youTime(clock(readyMinute(car.readyAt, busAt) * 60_000))}`;
   return line.replace(/(\d) ([ap])/gi, '$1\u00a0$2').replace(/([ap]\.) (m\.)/gi, '$1\u00a0$2');
 }
 
-const readyMinute = (at: number) => Math.ceil(at / 60_000);
+/** Rounded up, but never past the bus's own minute when the rider is there first, so the times and the minutes to spare agree. */
+function readyMinute(at: number, busAt?: number) {
+  const up = Math.ceil(at / 60_000);
+  return busAt !== undefined && at <= busAt ? Math.min(up, Math.floor(busAt / 60_000)) : up;
+}
 
 export function interceptMargin(s: Text, car: ChaseRow) {
   if (car.bus?.source === 'schedule') return s.timetableOnly;
   if (!car.bus || car.readyAt === undefined) return undefined;
-  const minutes = Math.floor(car.bus.at / 60_000) - readyMinute(car.readyAt);
+  const minutes = Math.floor(car.bus.at / 60_000) - readyMinute(car.readyAt, car.bus.at);
   if (car.verdict === 'late') return s.lateBy(-minutes);
-  const spare = s.spare(Math.max(0, minutes));
+  const spare = s.spare(minutes);
   return car.verdict === 'tight' ? `${spare} · ${s.tight}` : spare;
 }
 
