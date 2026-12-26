@@ -413,7 +413,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       const history = await this.planHistory(rideAt);
       // A ride check whose poll would hold back the history run waits for that run instead.
       let next = rideAt;
-      if (history !== null) next = rideAt === null || this.holdsBack(Math.max(rideAt, clock()), history) ? history : Math.min(history, rideAt);
+      if (history !== null) next = rideAt === null || this.holdsBack(Math.max(rideAt, clock() + 1000), history) ? history : Math.min(history, rideAt);
       // With no ride, the extra halfway bus positions answer wakes the alarm first; a ride keeps the 30-second pace.
       const mid = rideAt === null && next !== null ? this.midPositionsAt(clock()) : null;
       if (mid !== null && next !== null && mid < next) next = mid;
@@ -428,10 +428,12 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       }
     }
     private poll(background = false, forRides = false) {
-      if (!this.pending && clock() >= nextPollAt(this.saved.pollAt, this.journal?.intervalMs(clock()))) {
+      // One reading for the whole start: a millisecond between two would put the journal and the pace on different half minutes.
+      const now = clock();
+      if (!this.pending && now >= nextPollAt(this.saved.pollAt, this.journal?.intervalMs(now))) {
         let attempt: number | undefined;
         // A ride's poll never starts a history attempt: collection runs only on its own schedule.
-        try { attempt = forRides ? undefined : this.journal?.beginAttempt(clock()); } catch { this.collectionError = true; }
+        try { attempt = forRides ? undefined : this.journal?.beginAttempt(now); } catch { this.collectionError = true; }
         // A paused/disabled collector must not start upstream work on its own. An active ride
         // may, at the same global pace (pollAt above) as a demand read from an open app.
         if (background && attempt === undefined && !forRides) return false;
@@ -439,7 +441,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         this.liveReady = new Promise<void>(resolve => { markLiveReady = resolve; });
         this.pending = (async () => {
           const beforeVehicleAttempts = this.upstreamVehicleAttempts;
-          const polled = await this.refresh(markLiveReady);
+          const polled = await this.refresh(markLiveReady, now);
           if (attempt !== undefined) {
             try {
               const savedAt = clock();
@@ -553,7 +555,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         if (rides.activeCount() === 0) return;
         // Too close to the history run, the ride waits for that run's poll (see arm) and checks the latest data.
         const now = clock(), history = this.env.HISTORY_COLLECTION === 'enabled' ? this.historyAt : null;
-        if (history === null || history <= now || !this.holdsBack(now, history)) {
+        if (history === null || (history > now && !this.holdsBack(now, history))) {
           this.poll(true, true);
           await this.pending;
         }
@@ -727,9 +729,9 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       delete state.pending;
       delete state.boardPendingAt;
     }
-    private async refresh(markLiveReady: () => void): Promise<BusFeeds> {
+    private async refresh(markLiveReady: () => void, now: number): Promise<BusFeeds> {
       this.recoverBusDvPoll();
-      const now = clock(); this.saved.pollAt = now;
+      this.saved.pollAt = now;
       // Only a switched-on archive saves or counts new responses; a draining one just finishes old work.
       const saving = this.rawSaving ? this.rawArchive : undefined;
       const checks: RawCheckPoll = { answers: {}, positions: [] };
