@@ -244,9 +244,9 @@ export class ArrivalBackfill {
     else { next.retries = 0; delete next.retryAt; }
     if (next.check) {
       const check = next.check, to = check.checkedTo ?? 0;
-      const recent = (check.recent ?? []).filter(r => to - r.to <= GPS_CONTINUITY_MS);
-      const entries = this.confidence.checkReplay(events, check.replay, check.matched, new Set(recent.flatMap(r => r.entries)));
-      check.recent = entries.length ? [...recent, { to, entries }] : recent;
+      const recent = check.recent ?? [], entries = this.confidence.checkReplay(events, check.replay, check.matched, new Set(recent.flatMap(r => r.entries)));
+      // Dropped only after use: this step can read more than GPS_CONTINUITY_MS of batches, and its first ones still need them.
+      check.recent = (entries.length ? [...recent, { to, entries }] : recent).filter(r => to - r.to <= GPS_CONTINUITY_MS);
       this.save(next);
       return;
     }
@@ -283,8 +283,8 @@ export class ArrivalBackfill {
   }
   /** What the check found: counts and service dates only. */
   private checkResult({ replay, matched, checkedTo, compared }: CheckState, countFrom: number | undefined, finished: boolean) {
-    // Dates the replay read from start to end. A date's last buses can run until morning, so the newest one is left out.
-    const from = countFrom === undefined ? '' : ymd(utcDay(countFrom)), to = checkedTo === undefined ? '' : addDays(localYmd(checkedTo - 6 * 3600_000, this.ds.meta.timezone), -1);
+    // Dates the replay read from start to end. A date's last buses run until about 4 AM and count up to 3 hours late, so a date is finished at 9 AM.
+    const from = countFrom === undefined ? '' : ymd(utcDay(countFrom)), to = checkedTo === undefined ? '' : addDays(localYmd(checkedTo - 9 * 3600_000, this.ds.meta.timezone), -1);
     const totalsDiffer: Record<string, { saved: number; replayed: number }> = {};
     if (compared && finished) for (const date of [...new Set([...Object.keys(matched), ...Object.keys(compared.arrivals)])].sort()) {
       const saved = compared.arrivals[date] ?? 0, replayed = matched[date] ?? 0;

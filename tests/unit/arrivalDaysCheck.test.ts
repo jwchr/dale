@@ -52,7 +52,7 @@ describe('the check before answers move to the days', () => {
     edit(row);
     db.prepare("UPDATE dale_arrival_days SET body=? WHERE route='165' AND direction=0 AND hour=7").run(JSON.stringify(row));
   }
-  const SLOT = '420|1', clean = { same: 5, kept: 0, missing: 0, different: 0, completeFrom: '20261108', completeTo: '20261112', totalsDiffer: {} };
+  const SLOT = '420|1', clean = { same: 5, kept: 0, missing: 0, different: 0, completeFrom: '20261108', completeTo: '20261111', totalsDiffer: {} };
   /** Read one slot, change its arrivals and pack them again. */
   const repack = (db: DatabaseSync, edit: (a: NonNullable<ReturnType<typeof readSlot>>['arrivals']) => NonNullable<ReturnType<typeof readSlot>>['arrivals']) =>
     change(db, row => { row.slots[SLOT]![0] = edit(readSlot('202611', row.svc, row.slots[SLOT])!.arrivals).map(packArrival).join(''); });
@@ -76,6 +76,8 @@ describe('the check before answers move to the days', () => {
     // A schedule not read before starts a new step.
     const other = a.putSchedule('fixture-twin', copy => { copy.trips.find(t => t.id === 'T1')!.id = 'T9'; });
     a.putBatch(twin + 10_000, [record('T9@20261110', twin, [0, '1'])], other, 'fixture-twin');
+    // The same step reads on for more than half an hour, as a full one does.
+    a.putBatch(twin + 40 * 60_000, [], other, 'fixture-twin');
     for (const restart of [false, true]) expect((await run(h, a, leaseFor('check'), restart)).check).toMatchObject({ ...clean, kept: 1 });
     // Counted twice, it would hide an entry nobody measured.
     change(h.db, row => { row.slots['421|1'] = [packArrival({ day: 10, method: 's', second: 0, delaySeconds: 0 }), 0, 1 << 9]; });
@@ -156,7 +158,7 @@ describe('the check before answers move to the days', () => {
   it('stops where the live fold stands: a later arrival is not saved yet and is not called missing', async () => {
     const { h, a } = await filled(at('20261112', '12:00'));
     repack(h.db, list => list.filter(x => x.day !== 13));
-    expect((await run(h, a, leaseFor('check'))).check).toMatchObject({ same: 4, missing: 0, checkedTo: at('20261112', '07:09'), completeTo: '20261111', totalsDiffer: {} });
+    expect((await run(h, a, leaseFor('check'))).check).toMatchObject({ same: 4, missing: 0, checkedTo: at('20261112', '07:09'), completeTo: '20261110', totalsDiffer: {} });
   });
 
   it('with a first day it judges only the dates it read from the start', async () => {
