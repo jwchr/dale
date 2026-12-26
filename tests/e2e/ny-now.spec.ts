@@ -396,14 +396,16 @@ test('two trips that share a first train stay two cards when the list changes', 
 });
 
 test('Get me to New York uses the live boarding and Penn times in the total', async ({ page }) => {
-  const rail = { ...trains, trips: trains.trips.map(train => train.trainNumber === 'quick' ? { ...train, trainNumber: '91' } : train) };
+  const rail = { ...trains, trips: trains.trips.map(train => train.trainNumber === 'quick' ? { ...train, trainNumber: '91' }
+    : train.trainNumber === 'onward' ? { ...train, trainNumber: '92' } : train) };
   await setup(page, 'en', { rail, roads: street });
   await page.clock.setFixedTime(NY_NOW);
   let release!: () => void;
   const wait = new Promise<void>(resolve => { release = resolve; });
   const feedAt = NY_NOW - 70_000;
   const answer: LiveTrainReading = { v: 1, source: LIVE_TRAINS_SOURCE, receivedAt: NY_NOW, feedAt, state: 'live',
-    trains: [{ n: '91', d: NY_DATE, s: [['near', 1_570, 240], ['penn', 2_170, 360]] }] };
+    trains: [{ n: '91', d: NY_DATE, s: [['near', 1_570, 240], ['penn', 2_225, 415]] },
+      { n: '92', d: NY_DATE, s: [['upper', 2_470, 120]] }] };
   await page.route(NY_API + '/v1/trains', async route => {
     await wait;
     await route.fulfill({ json: answer, headers: cors });
@@ -419,8 +421,10 @@ test('Get me to New York uses the live boarding and Penn times in the total', as
     release();
     await expect(steps.nth(1)).toContainText('4 min late, 7:25 am');
     await expect(steps.first().locator('time')).toHaveAttribute('datetime', '2026-12-04T12:17:00.000Z');
-    await expect(steps.nth(2).locator('time')).toHaveAttribute('datetime', '2026-12-04T12:35:00.000Z');
+    await expect(steps.nth(2).locator('time')).toHaveAttribute('datetime', '2026-12-04T12:35:55.000Z');
+    // 7:17 to 7:35:55 is 18 minutes on the clocks above it.
     await expect(card.locator('.ny-total')).toHaveText('Total time: 18 min / 10 min by train');
+    await expect(page.locator('.train-change')).toContainText('leaves 7:40 am, 2 min late');
     await expect(age).toHaveCount(1);
   } finally {
     release();

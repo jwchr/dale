@@ -171,6 +171,7 @@ main { flex: 1; padding-bottom: 24px; }
 .train-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .train-leave { font-size: 1.05rem; line-height: 1.3; }
 .train-home { color: var(--text); }
+.train-delay { display: inline-block; } /* Wraps as one piece at large text. */
 .train-line { display: inline-block; padding: 1px 8px; border-radius: 6px; font-weight: 800; font-size: .8rem; }
 .train-change { display: grid; gap: 3px; margin-block: 3px; font-size: .85rem; }
 .train-tight { color: #ffd44e; font-weight: 800; } /* Train cards are the dark board in both themes. */

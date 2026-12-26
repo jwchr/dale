@@ -136,7 +136,7 @@ test('Get me home adds a late departure and a later home time when the train fee
     await expect(card).toContainText(trainWords.en.near);
     await expect(age).toHaveCount(0);
     release();
-    await expect(card).toContainText(/6:15 PM\s*·\s*5\smin late, 6:20 PM/);
+    await expect(card).toContainText(/6:15 PM\s*5\smin late, 6:20 PM/);
     await expect(card).toContainText('arrives 7:00 PM at Near station');
     await expect(card).toContainText('home about 7:13 PM');
     await expect(card).toContainText(trainWords.en.by);

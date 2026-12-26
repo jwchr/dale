@@ -41,6 +41,9 @@ function loadTowns() {
 const nyClock = (at: number, tz: string, lang: Lang) => formatTime12(at, tz, lang)
   .replace(/\s*(a\.?\s*m\.?|p\.?\s*m\.?)$/i, (_, period: string) => ' ' + period.replace(/[.\s]/g, '').toLowerCase());
 
+/** Minutes between two times as the clocks show them, so a total always matches the times above it. */
+const shownMinutes = (from: number, to: number) => Math.floor(to / 60_000) - Math.floor(from / 60_000);
+
 function ClockTiles({ at, text }: { at: number; text: string }) {
   const [clock, period] = text.split(' ');
   return <time className="flap-text ny-clock" dateTime={new Date(at).toISOString()}>
@@ -56,7 +59,7 @@ export function NyNowCard({ option, fastest, home, town, stop, color, open, onTo
   open: boolean; onToggle: () => void; isTomorrow: (at: number) => boolean;
 }) {
   const { ds, lang, t, now, api, badge } = props;
-  const { dep, evidence, road, leaveBy, boarding, arrival, predictionAt, liveBoarding, liveArrival, total, byBus } = option;
+  const { dep, evidence, road, leaveBy, boarding, arrival, predictionAt, liveBoarding, liveArrival } = option;
   const s = t.nyNow;
   const terminalStop = ds.stops.find(stop => stop.id === option.terminalStopId);
   const gwb = terminalStop?.terminal === 'GWB';
@@ -66,7 +69,6 @@ export function NyNowCard({ option, fastest, home, town, stop, color, open, onTo
     // GWB trips: the sign already names the station, so NJ Transit's English "GW BRIDGE BUS STATION" is not repeated.
     .replace(GWB_SIGN, match => gwb ? '' : match));
   const clock = (at: number) => nyClock(at, ds.meta.timezone, lang);
-  const duration = (ms: number) => s.minutes(Math.round(ms / 60_000));
   const age = (at: number) => Math.max(0, Math.floor((now - at) / 1000));
   const gpsAt = evidence?.gpsObservedAt;
   // GPS without predictions still uses timetable times, so each time says so.
@@ -105,7 +107,8 @@ export function NyNowCard({ option, fastest, home, town, stop, color, open, onTo
         : <div className="ny-step"><ClockTiles at={arrival} text={clock(arrival)} /><span>{s.arrives(gwb ? t.commuteGwb : t.commutePabt)}{dayTag(arrival)}
           {mixed && !liveArrival && <small className="ny-clock-source">{s.scheduledTime}</small>}</span></div>}
       {road === undefined && <p className="ny-unknown">{s.travelUnknown}</p>}
-      {byBus !== undefined && <p className="ny-total">{total === undefined ? s.byBus(duration(byBus)) : s.total(duration(total), duration(byBus))}</p>}
+      {arrival !== undefined && <p className="ny-total">{leaveBy === undefined ? s.byBus(s.minutes(shownMinutes(boarding, arrival)))
+        : s.total(s.minutes(shownMinutes(leaveBy, arrival)), s.minutes(shownMinutes(boarding, arrival)))}</p>}
     </article>
     {open && gpsAt !== undefined && <BusCheck ds={ds} dep={dep} toStopId={option.terminalStopId} lang={lang} t={t} now={now} api={api}
       routeBadge={badge(dep.route.id)} place={displayStopName(terminalStop, t)} stopName={stop} />}
@@ -118,7 +121,6 @@ function NyTrainCard({ train, times, fastest, home, t, lang, tz, now, isTomorrow
 }) {
   const s = t.nyNow, r = trainsHomeStrings[lang], first = train.legs[0], line = railLineByCode(first.line);
   const { leaveBy, drive } = train, { departs, arrives } = times;
-  const minutes = (ms: number) => s.minutes(Math.round(ms / 60_000));
   const clock = (at: number) => nyClock(at, tz, lang);
   const step = (at: number, words: ReactNode, below?: ReactNode, note?: ReactNode) => <div className="ny-step"><ClockTiles at={at} text={clock(at)} />
     <span>{words}{isTomorrow(at) && <small className="ny-day">{s.tomorrow}</small>}{note}{below}</span></div>;
@@ -138,7 +140,7 @@ function NyTrainCard({ train, times, fastest, home, t, lang, tz, now, isTomorrow
         <TrainChange train={train} times={times} lang={lang} clock={clock} /></>,
         <TrainDepartureNote train={train} times={times} lang={lang} clock={at => `${clock(at)}${isTomorrow(at) ? ` ${s.tomorrow}` : ''}`} />)}
       {step(arrives, r.arrivesPenn)}
-      <p className="ny-total">{r.total(minutes(arrives - leaveBy), minutes(arrives - departs))}</p>
+      <p className="ny-total">{r.total(s.minutes(shownMinutes(leaveBy, arrives)), s.minutes(shownMinutes(departs, arrives)))}</p>
     </article>
   </li>;
 }

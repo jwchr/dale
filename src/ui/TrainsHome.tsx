@@ -121,10 +121,12 @@ export function LineName({ code }: { code: string }) {
 export function TrainChange({ train, times, lang, clock }: { train: RailTrip; times: LiveTrainTimes; lang: Lang; clock: (at: number) => string }) {
   const s = trainsHomeStrings[lang], next = train.legs[1], { change } = times;
   if (!change || !next) return null;
+  const delay = trainDelay(times.legs[1]?.departure, next.departs);
   return <span className="train-change">
     <span>{change.missed ? <strong className="train-tight">{s.missed}</strong> : <>
       {change.tight && <><strong className="train-tight">{s.tight}</strong>{': '}</>}{s.change(Math.floor(change.waitMs / 60_000))}</>}</span>
-    <span><LineName code={next.line} /> {s.next(clock(times.legs[1]?.departure ?? next.departs))}</span>
+    <span><LineName code={next.line} /> {s.next(clock(times.legs[1]?.departure ?? next.departs))}
+      {delay && <>{', '}<span className="nowrap">{s.delay[delay.status](delay.minutes).toLowerCase()}</span></>}</span>
   </span>;
 }
 
@@ -132,7 +134,7 @@ export function TrainDepartureNote({ train, times, lang, clock }: { train: RailT
   const delay = trainDelay(times.legs[0]?.departure, train.departs);
   if (!delay) return null;
   const s = trainsHomeStrings[lang];
-  return <>{' · '}{s.delay[delay.status](delay.minutes)}{delay.status === 'late' && <>{', '}<span className="nowrap">{clock(times.departs)}</span></>}</>;
+  return <span className="train-delay">{s.delay[delay.status](delay.minutes)}{delay.status === 'late' && <>{', '}<span className="nowrap">{clock(times.departs)}</span></>}</span>;
 }
 
 export const trainDepartureClock = (train: RailTrip, times: LiveTrainTimes) =>
@@ -158,7 +160,7 @@ export function TrainRow({ train, times, leg, lang, clock, day }: {
       <div className="dep train-dep">
         <span className="train-head"><span className="route-badge">{s.train}</span><LineName code={first.line} /></span>
         <strong className="train-leave">{s.leaveBy(clock(train.departs - PABT_TO_PENN.minutes * 60_000), PABT_TO_PENN.minutes)}</strong>
-        <span><span className="dep-sub">{s.leaves}</span> <span className="dep-time">{departure(departs)}</span>
+        <span><span className="dep-sub">{s.leaves}</span> <span className="dep-time">{departure(departs)}</span>{' '}
           <span className="dep-sub"><TrainDepartureNote train={train} times={times} lang={lang} clock={departure} /></span></span>
         <TrainChange train={train} times={times} lang={lang} clock={clock} />
         <span className="dep-sub">{s.arrives(clock(times.arrives), train.station.name)}</span>

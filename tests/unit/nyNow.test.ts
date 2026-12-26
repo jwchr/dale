@@ -149,7 +149,7 @@ it('keeps the exact two-minute park-and-walk margin and tests catchability at eq
   const ds = withTrips(nyTrip('too-late-to-leave', [2, 20], 'express'), nyTrip('exact', [3, 40], 'express'));
   const options = nyNowOptions(departures(ds), nowWindow, roads);
   expect(named(options)).toEqual(['exact']);
-  expect(options[0]).toMatchObject({ leaveBy: NY_NOW, total: 40 * NY_MIN, byBus: 37 * NY_MIN });
+  expect(options[0]).toMatchObject({ leaveBy: NY_NOW, total: 40 * NY_MIN });
 });
 
 it('cuts on exact road meters before rounding display miles', () => {
@@ -171,7 +171,7 @@ it('ranks all three modes and keeps the latest-leave stop with a stable stop-id 
     const window = nyNowWindow(mode, NY_NOW, at)!;
     const options = nyNowOptions(departures(ds, window), window, roads);
     expect(named(options)).toEqual(expected);
-    expect(options.find(o => o.dep.tripId === 'first-arrival')).toMatchObject({ stopId: 'stop-0', leaveBy: nyAt(14), total: 31 * NY_MIN, byBus: 28 * NY_MIN });
+    expect(options.find(o => o.dep.tripId === 'first-arrival')).toMatchObject({ stopId: 'stop-0', leaveBy: nyAt(14), total: 31 * NY_MIN });
   }
   const tie = withinRoadMiles([roadTime('stop-1', 5), roadTime('stop-0', 1)]);
   expect(nyNowOptions(departures(ds).reverse(), nowWindow, tie)[0]?.stopId).toBe('stop-0');
@@ -210,7 +210,7 @@ it('validates mixed evidence on each stop before collapsing to one card, includi
       row.dep.stopIndex === 0 ? { kind: 'live', boarding: prediction(nyAt(60), 0) } : { kind: 'boarding-skipped' };
     const result = nyNowOptions(candidates, nowWindow, roadMap, lateBoarding);
     expect(named(result)).toEqual(['known', 't']);
-    expect(result[1]).toMatchObject({ boarding: nyAt(60), arrival: undefined, total: undefined, byBus: undefined, liveBoarding: true, liveArrival: false });
+    expect(result[1]).toMatchObject({ boarding: nyAt(60), arrival: undefined, total: undefined, liveBoarding: true, liveArrival: false });
     expect(named(nyNowOptions(candidates, nyNowWindow('arrive', NY_NOW, nyAt(100))!, roadMap, lateBoarding))).toEqual(['known']);
   }
 });
@@ -227,7 +227,7 @@ it('uses boarding without roads and sorts the fallback by each mode without calc
     const options = nyNowOptions(departures(ds, window), window);
     expect(named(options)).toEqual(expected[mode]);
     expect(options.find(row => row.dep.tripId === 'early-boarding')?.stopId).toBe('stop-1');
-    expect(options.every(o => o.total === undefined && o.leaveBy === undefined && o.byBus !== undefined)).toBe(true);
+    expect(options.every(o => o.total === undefined && o.leaveBy === undefined && o.arrival !== undefined)).toBe(true);
   }
 });
 
