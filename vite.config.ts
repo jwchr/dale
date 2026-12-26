@@ -46,7 +46,9 @@ export default defineConfig(({ command, isPreview }) => ({
       }
       const assets = join(dir, 'assets');
       const files = existsSync(assets) ? readdirSync(assets).sort() : [];
-      const small = files.filter((name) => /\.(js|css|woff2)$/.test(name) && statSync(join(assets, name)).size <= SW_SMALL_BYTES);
+      // Chase downloads its routing worker and graph only after the rider opts in.
+      const small = files.filter((name) => !name.startsWith('roads.worker-')
+        && /\.(js|css|woff2)$/.test(name) && statSync(join(assets, name)).size <= SW_SMALL_BYTES);
       const list = (names: string[]) => names.map((name) => JSON.stringify(`assets/${name}`)).join(',');
       writeFileSync(path, source.replace('__DALE_SW_BUILD__', randomUUID())
         .replace('/*__DALE_SW_FILES__*/', list(files)).replace('/*__DALE_SW_SMALL__*/', list(small)));

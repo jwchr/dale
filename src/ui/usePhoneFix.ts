@@ -94,7 +94,8 @@ export function watchPhoneFix(geo: Geo, doc: Doc, onFix: (fix: ReceivedFix | und
   return () => { stop(); doc.removeEventListener('visibilitychange', onVisibility); };
 }
 
-export function usePhoneFix(enabled: boolean, now: number): { phone?: Fix; gps: GpsState } {
+/** A new `attempt` starts the watch over, for a rider who has just turned location on. */
+export function usePhoneFix(enabled: boolean, now: number, attempt = 0): { phone?: Fix; gps: GpsState } {
   const [received, setReceived] = useState<ReceivedFix | undefined>();
   const [gps, setGps] = useState<GpsState>(enabled ? 'asking' : 'off');
   useEffect(() => {
@@ -105,7 +106,7 @@ export function usePhoneFix(enabled: boolean, now: number): { phone?: Fix; gps: 
     const stop = watchPhoneFix(navigator.geolocation, document, (fix) => { if (fix) setGps('on'); setReceived(fix); },
       (e) => setGps(e.code === e.PERMISSION_DENIED ? 'denied' : 'failed'));
     return () => { stop(); setReceived(undefined); };
-  }, [enabled]);
+  }, [enabled, attempt]);
   const phone = useMemo(() => received && fixOnAppClock(received, now, mono(), serverOffset(), serverOffsetConfirmed()), [received, now]);
   return { phone, gps };
 }

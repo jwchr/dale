@@ -23,7 +23,7 @@ const CONTEXT_RESTORE_MS = 5000;
 const COVERS: [number, number, number, number] = [-74.25, 40.7, -73.9, 41.1];
 
 export interface MapStop { id: string; city?: string; lat: number; lon: number; name: string; current?: boolean; state: 'passed' | 'next' | 'alight' | 'ahead' }
-export interface RouteMapProps { stops: MapStop[]; /** stale: GPS went quiet; drawn gray, without the glow, at its last reported spot. */ bus?: { lat: number; lon: number; stale?: boolean }; /** Other reporting buses on Dale's routes, each with its route number. */ others?: { lat: number; lon: number; route: string }[]; /** The rider's own phone position, opt-in, never sent. */ you?: { lat: number; lon: number }; dark: boolean; label: string; failedText: string; text: MapStrings; presentation?: 'street' | 'transit'; /** Bus check: no view or camera buttons, just the map. */ simple?: boolean }
+export interface RouteMapProps { stops: MapStop[]; /** stale: GPS went quiet; drawn gray, without the glow, at its last reported spot. */ bus?: { lat: number; lon: number; stale?: boolean }; /** Other reporting buses on Dale's routes, each with its route number. */ others?: { lat: number; lon: number; route: string }[]; /** The rider's own phone position, opt-in, never sent. */ you?: { lat: number; lon: number; stale?: boolean }; dark: boolean; label: string; failedText: string; text: MapStrings; presentation?: 'street' | 'transit'; /** Bus check: no view or camera buttons, just the map. */ simple?: boolean }
 
 
 /** Following the bus (owner, #155): the dot sits off-centre, away from where the route goes next, so more of the
@@ -46,7 +46,7 @@ export default function RouteMap({ stops, bus, others, you, dark, label, failedT
   const following = useRef(!simple);
   /** Bus check: frame the bus and the rider's stop once, when GPS first arrives, unless the rider has moved the map. */
   const framedBus = useRef(!!bus);
-  const drawn = useRef({ stops: '', bus: '', you: '' });
+  const drawn = useRef({ stops: '', bus: '' });
   /** Where the bus dot is drawn right now, and the running glide between two reports. */
   const shown = useRef<RouteMapProps['bus']>(undefined);
   const glide = useRef(0);
@@ -154,7 +154,7 @@ export default function RouteMap({ stops, bus, others, you, dark, label, failedT
       shown.current = latest.current.bus; noteBus(latest.current.bus);
       m.addSource('you', { type: 'geojson', data: busData(latest.current.you) });
       m.addSource('others', { type: 'geojson', data: othersData(latest.current.others) });
-      drawn.current = { stops: JSON.stringify(latest.current.stops), bus: JSON.stringify(latest.current.bus) ?? '', you: JSON.stringify(latest.current.you) ?? '' };
+      drawn.current = { stops: JSON.stringify(latest.current.stops), bus: JSON.stringify(latest.current.bus) ?? '' };
       m.addLayer({ id: 'route-casing', type: 'line', source: 'route', paint: { 'line-color': '#000000', 'line-width': 9, 'line-opacity': 0.55 }, layout: { 'line-cap': 'round', 'line-join': 'round' } });
       m.addLayer({ id: 'route', type: 'line', source: 'route', paint: { 'line-color': presentation === 'transit' ? '#007e93' : '#ffb02e', 'line-width': 5 }, layout: { 'line-cap': 'round', 'line-join': 'round' } });
       m.addLayer({
@@ -181,7 +181,7 @@ export default function RouteMap({ stops, bus, others, you, dark, label, failedT
         layout: { 'text-field': ['get', 'route'], 'text-font': ['Noto Sans Medium'], 'text-size': 11, 'text-offset': [0, -1.1], 'text-anchor': 'bottom', 'text-optional': true },
         paint: { 'text-color': inkDark ? '#f2f4f7' : '#111827', 'text-halo-color': inkDark ? '#000000' : '#ffffff', 'text-halo-width': 2.2 } });
       // The rider's phone: a blue dot with a white ring, the usual "you are here" mark, under the bus.
-      m.addLayer({ id: 'you', type: 'circle', source: 'you', paint: { 'circle-radius': 7, 'circle-color': '#1a73e8', 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 3 } });
+      m.addLayer({ id: 'you', type: 'circle', source: 'you', paint: { 'circle-radius': 7, 'circle-color': ['case', ['==', ['get', 'stale'], true], '#9ca3af', '#1a73e8'], 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 3 } });
       m.addLayer({ id: 'bus-glow', type: 'circle', source: 'bus', paint: { 'circle-radius': 16, 'circle-color': '#ffb02e', 'circle-opacity': ['case', ['==', ['get', 'stale'], true], 0, 0.3], 'circle-blur': 0.6 } });
       m.addLayer({ id: 'bus', type: 'circle', source: 'bus', paint: { 'circle-radius': 7, 'circle-color': ['case', ['==', ['get', 'stale'], true], '#9ca3af', '#ffd36e'], 'circle-stroke-color': '#111111', 'circle-stroke-width': 3 } });
     });
@@ -197,13 +197,19 @@ export default function RouteMap({ stops, bus, others, you, dark, label, failedT
     return () => document.removeEventListener('visibilitychange', back);
   }, [failed]);
 
-  // New progress moves the dots and the bus without rebuilding the map.
+  // A phone fix can change only its overlay, independently of any camera or tile decisions.
+  const phoneLat = you?.lat, phoneLon = you?.lon, phoneStale = you?.stale;
+  useEffect(() => {
+    const point = phoneLat === undefined || phoneLon === undefined ? undefined : { lat: phoneLat, lon: phoneLon, stale: phoneStale };
+    if (map.current) updatePhoneDot(map.current, point);
+  }, [phoneLat, phoneLon, phoneStale]);
+
+  // New progress moves the stops and bus without rebuilding the map.
   useEffect(() => {
     const m = map.current;
     // Basemap tiles/glyphs may still be loading after our overlay sources exist.
-    if (!m || !['route', 'stops', 'bus', 'you'].every(id => m.getSource(id))) return;
-    const stopKey = JSON.stringify(stops), busKey = JSON.stringify(bus) ?? '', youKey = JSON.stringify(you) ?? '';
-    if (drawn.current.you !== youKey) { (m.getSource('you') as GeoJSONSource | undefined)?.setData(busData(you)); drawn.current.you = youKey; }
+    if (!m || !['route', 'stops', 'bus'].every(id => m.getSource(id))) return;
+    const stopKey = JSON.stringify(stops), busKey = JSON.stringify(bus) ?? '';
     const stopsChanged = drawn.current.stops !== stopKey, busChanged = drawn.current.bus !== busKey;
     if (stopsChanged) {
       (m.getSource('stops') as GeoJSONSource | undefined)?.setData(stopData(stops));
@@ -231,7 +237,7 @@ export default function RouteMap({ stops, bus, others, you, dark, label, failedT
     // Passing a stop changes which stops lie ahead, so re-aim the lead even if the bus has not moved.
     if ((stopsChanged || busChanged) && following.current && bus) { followBus(m, shown.current ?? bus, stops, Math.max(13.5, m.getZoom())); setView('bus'); }
     if (simple && busChanged) frameBusAndStop(m);
-  }, [stops, bus, you]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [stops, bus]); // eslint-disable-line react-hooks/exhaustive-deps
   const othersKey = JSON.stringify(others) ?? '';
   useEffect(() => { (map.current?.getSource('others') as GeoJSONSource | undefined)?.setData(othersData(others)); if (el.current) el.current.dataset.others = String(others?.length ?? 0); }, [othersKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -296,6 +302,10 @@ function motionOn(): boolean {
 function othersData(others?: { lat: number; lon: number; route: string }[]): FeatureCollection {
   return { type: 'FeatureCollection', features: (others ?? []).map(b => ({ type: 'Feature', properties: { route: b.route }, geometry: { type: 'Point', coordinates: [b.lon, b.lat] } })) };
 }
+export function updatePhoneDot(map: Pick<MapLibreMap, 'getSource'>, you: RouteMapProps['you']) {
+  (map.getSource('you') as GeoJSONSource | undefined)?.setData(busData(you));
+}
+
 function busData(bus?: { lat: number; lon: number; stale?: boolean }): FeatureCollection {
   return { type: 'FeatureCollection', features: bus ? [{ type: 'Feature', properties: { stale: !!bus.stale }, geometry: { type: 'Point', coordinates: [bus.lon, bus.lat] } }] : [] };
 }
