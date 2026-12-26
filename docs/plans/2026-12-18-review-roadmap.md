@@ -45,7 +45,7 @@ table in the pull request that finishes an item, and delete the file when every 
 | B7 | Rate limit on public reads; minimum length for the owner secret; stop recording wrong codes past the cap | `worker/service.ts`, `read-limit.ts`, `owner-history.ts`, `ride-alerts.ts` | done, live Dec 25, 8:46 PM ET (300 requests a minute per address) |
 | B8 | Transit Trouble reads the fresh local copy like the other stats jobs (short plan first); weather and miles filled in | `worker/transit-trouble-summary.ts` | open |
 | B9 | Cheaper proof than a full read-back after every save (plan first); a read-back drill script that opens a raw file from the archive (G4 changes how saves are proved; plan them together) | `worker/raw-archive.ts`, `scripts/` | open |
-| B10 | Road distances, never straight-line, in feet and miles, in Near me and Get me home (was A14; the walking-distance source goes through the "Checked before building" step and is fetched by a Worker route, so it follows the B rules) | `worker/`, `src/ui/rescueStrings.ts`, `i18n.ts` | #584 |
+| B10 | Road distances, never straight-line, in feet and miles, in Near me and Get me home (was A14; the walking-distance source goes through the "Checked before building" step and is fetched by a Worker route, so it follows the B rules) | `worker/`, `src/ui/rescueStrings.ts`, `i18n.ts` | done, #584 |
 
 ## C. Saved data that no screen shows (D108: "make a page for each ... a link on the main page")
 

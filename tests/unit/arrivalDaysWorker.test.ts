@@ -420,6 +420,22 @@ describe('arrival history by day in the Worker: replay from the archive', () => 
     expect(dump(h.db)).toBe(once);
   });
 
+  it.each([[['short', 'gone']], [['gone']]])('a date marked complete turns incomplete when the replay reads only %s of its schedules', async names => {
+    const h = harness(), a = archive();
+    const keys: Record<string, string> = { gone: `gone:${'0'.repeat(64)}`,
+      short: a.putSchedule('short', s => { s.calendars.WK = { ...s.calendars.WK!, end: '20261110' }; }) };
+    expect(noteAll(h.confidence, '20261111')).toBe('saved');
+    const before = dates(h.db)['20261111'], rows = h.db.prepare('SELECT * FROM dale_arrival_days').all();
+    expect(before).toMatchObject({ done: 1, context: 'ctx' });
+    names.forEach((name, i) => a.putBatch(at('20261111', `0${6 + i}:00`), [], keys[name]!, name));
+    expect(await run(h, a, leaseFor('apply', '2026-11-11'))).toMatchObject({ state: 'done' });
+    expect(dates(h.db)['20261111']).toEqual({ ...before, done: 2, gaps: 1 });
+    expect(h.db.prepare('SELECT * FROM dale_arrival_days').all()).toEqual(rows);
+    const once = dump(h.db);
+    await run(h, a, leaseFor('apply', '2026-11-11'));
+    expect(dump(h.db)).toBe(once);
+  });
+
   /** The usual schedule plus one 165 trip leaving stop 1 at `hour`. */
   const withTrip = (id: string, hour: number) => (s: Dataset) => {
     const base = s.trips[0]!, by = hour * 3600 - base.times[0]!;

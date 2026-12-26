@@ -185,7 +185,8 @@ export class ArrivalBackfill {
         // work: two writers with different schedules would each start an unfinished date over (Neon, #581).
         const date = ymd(previousDay(state.day)), contexts = next.dayContexts?.[date] ?? [], readable = contexts.filter(c => c !== NO_SCHEDULE);
         const wanted = next.mode === 'apply' && date >= ymd(state.countFrom === undefined ? BACKFILL_FIRST_DAY : utcDay(state.countFrom)) && date < addDays(this.easternDate(now), -1);
-        if (wanted && readable.length) next.noting = { date, contexts: readable, incomplete: readable.length < contexts.length, covered: false };
+        // With none readable, the date still has to lose a "complete" mark it got earlier.
+        if (wanted && contexts.length) next.noting = { date, contexts: readable.length ? readable : [NO_SCHEDULE], incomplete: readable.length < contexts.length, covered: false };
         else { if (wanted) next.datesWithoutSchedule++; this.endDay(next, now); }
       }
       next.retries = 0; delete next.retryAt;
@@ -286,7 +287,8 @@ export class ArrivalBackfill {
   private async note(state: BackfillState, now: number, reserve: SpareWrites) {
     const next: BackfillState = structuredClone(state), noting = next.noting!, contextKey = noting.contexts[0]!;
     next.steps++; next.lastStepAt = now; next.retries = 0; delete next.retryAt;
-    let ds: Dataset | null | undefined = contextKey === this.contextKey ? this.ds : this.contexts.get(contextKey);
+    const unreadable = contextKey === NO_SCHEDULE;
+    let ds: Dataset | null | undefined = unreadable ? null : contextKey === this.contextKey ? this.ds : this.contexts.get(contextKey);
     if (ds === undefined) {
       if (!this.reserveOperations(0, 1, now)) { this.stopped?.('r2-budget', now); this.nextStepAt = now + 3600_000; return; }
       this.stepEnd = this.timer() + BACKFILL_STEP_MS;
@@ -294,14 +296,14 @@ export class ArrivalBackfill {
       catch (error) { if (!(error instanceof Transient)) throw error; }
     }
     // It was read when its batches were, so a failure now is R2 trouble: try again, never finish the date without it.
-    if (!ds) { this.contexts.delete(contextKey); next.retries = state.retries; this.backOff(next, now); this.save(next); return; }
+    if (!ds && !unreadable) { this.contexts.delete(contextKey); next.retries = state.retries; this.backOff(next, now); this.save(next); return; }
     const finished = (covered: boolean) => {
       noting.contexts.shift(); noting.covered ||= covered;
       if (noting.contexts.length) return;
       next[noting.covered ? 'datesNoted' : 'datesWithoutSchedule']++; this.endDay(next, now);
     };
-    const result = this.confidence.noteDate(ds, contextKey, noting.date, now, reserve, { keep: BACKFILL_KEEP_WRITES, recheck: true, incomplete: noting.incomplete,
-      commit: done => { if (done) finished(true); this.confidence.writeExtra(next); } });
+    const result = this.confidence.noteDate(ds ?? null, contextKey, noting.date, now, reserve, { keep: BACKFILL_KEEP_WRITES, recheck: true, incomplete: noting.incomplete,
+      commit: done => { if (done) finished(!unreadable); this.confidence.writeExtra(next); } });
     if (result === 'refused') { this.nextStepAt = now + 3600_000; return; }
     if (result === 'done' || result === 'not-covered') { finished(result === 'done'); this.save(next); }
   }
