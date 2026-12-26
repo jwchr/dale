@@ -102,8 +102,11 @@ for (const lang of ['en', 'es'] as const) {
     const openAbout = footer.getByRole('button', { name: t.aboutSources, exact: true });
     const back = page.getByRole('button', { name: t.back, exact: true });
     const change = t.commuteChanges.briefing;
-    const liveAge = lang === 'en' ? 'Live from NJ Transit · updated 1 min ago' : 'En vivo de NJ Transit · actualizado hace 1 min';
-    await expect(arrivals.locator('.dash-arrival-source')).toHaveText(liveAge);
+    const liveFrom = lang === 'en' ? 'Live from NJ Transit' : 'En vivo de NJ Transit';
+    const liveAge = lang === 'en' ? 'updated 1 min ago' : 'actualizado hace 1 min';
+    await expect(arrivals.locator('.status-pill .status-word')).toHaveText(liveFrom);
+    await expect(arrivals.locator('.status-pill .status-age')).toHaveText(liveAge);
+    await expect(arrivals.locator('.dash-arrival-source')).toHaveCount(0);
     await expect(arrivals.locator('.dep-source:not(.sr-only)')).toHaveCount(0);
     await expect(arrivals.locator('.dep-source.sr-only')).toHaveText([t.live.rows.sourceAge(20), t.live.rows.sourceAge(67)]);
     await expect(arrivals.locator('.dep-reason')).toContainText([t.live.rows.reasons['no-prediction']]);

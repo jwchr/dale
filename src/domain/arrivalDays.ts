@@ -33,6 +33,8 @@ export function packArrival(a: DayArrival): string {
   const gap = a.gapSeconds !== undefined && inRange(a.gapSeconds, 0, NO_GAP - 1) ? a.gapSeconds : NO_GAP;
   return DIGITS[a.day]! + a.method + DIGITS[a.second]! + pack(a.delaySeconds + MAX_EARLY_SECONDS) + pack(gap);
 }
+/** The arrival as a row gives it back: a gap that is not kept is gone. */
+export const asStored = (a: DayArrival): DayArrival => unpackArrival(packArrival(a), 0);
 function unpackArrival(text: string, at: number): DayArrival {
   const gap = unpack(text, at + 6);
   return { day: DIGITS.indexOf(text[at]!), method: text[at + 1] as ArrivalMethod, second: DIGITS.indexOf(text[at + 2]!),

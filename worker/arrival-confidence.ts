@@ -111,11 +111,11 @@ export class ArrivalConfidence {
     const cells = this.days.cells(key, this.ds.meta.timezone, pool);
     const answer = summarize(cells[cellId(key)], key, CONFIDENCE_SOURCE, pool ? cells : undefined);
     if (answer.state === 'ready' && answer.scope === 'hour') return answer;
-    const meta = this.read(), days = meta.checkpoint === undefined ? undefined : this.days.scheduled(key, meta.checkpoint, meta.days?.since?.[key.route]);
+    const meta = this.read(), days = meta.checkpoint === undefined ? undefined : this.days.scheduled(key, meta.checkpoint, meta.days?.since?.[key.route], this.ds.meta.timezone);
     return days ? { ...answer, scheduledDays: days } : answer;
   }
   /** The proof before the switch: a replayed batch, and then both histories side by side. No write. */
-  checkReplay(events: readonly ArrivalEvent[], out: ReplayCheck, matched: Record<string, number>) { this.days.check(this.days.batch(events), out, matched); }
+  checkReplay(events: readonly ArrivalEvent[], out: ReplayCheck, matched: Record<string, number>, recent: ReadonlySet<string>) { return this.days.check(this.days.batch(events), out, matched, recent); }
   compareHistories(after: HourPlace | undefined, out: OldNew, arrivals: Record<string, number>) { return this.days.compare(after, this.ds.meta.timezone, out, arrivals); }
   /** The newest batch the live fold has counted. */
   foldedTo(): number | undefined { return this.read().checkpoint; }

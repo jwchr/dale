@@ -1332,11 +1332,8 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, updatedAt, evidence
           <section className="dash-panel dash-arrivals" aria-labelledby={`${evidencePrefix}-arrivals`}>
             <div className="dash-section-head">
               <div><p className="dash-eyebrow">{d.atYourStop}</p><h2 className="dash-title" id={`${evidencePrefix}-arrivals`}>{from?.terminal ? d.nextDepartures : d.nextArrivals}</h2></div>
-              <StatusPill t={t} live={anyLive} updatedAt={updatedAt} now={now} />
+              <StatusPill t={t} liveAt={anyLive ? oldestPrediction : undefined} updatedAt={updatedAt} now={now} />
             </div>
-            {anyLive && <p className="dash-arrival-source small muted">
-              {d.liveUpdated(Math.max(0, Math.floor((now - oldestPrediction) / 1000)))}
-            </p>}
             {!leg ? <p className="warn" role="alert">{t.noReturnStop}</p> : legGone ? <p className="warn" role="alert">{t.returnStopGone}</p> : deps.length === 0 ? <p className="muted">{t.noMoreToday}</p>
               : <ul className="deps dep-boards">{rows.map(boardItem)}</ul>}
             {leg && !legGone && <EarlierBuses onOpen={ctx.openEarlier} onChase={ctx.chaseEarlier} ds={ds} stop={leg.fromStopId} toStop={leg.toStopId} routeIds={leg.routeIds} lang={ctx.lang} now={now} api={LIVE_API} />}

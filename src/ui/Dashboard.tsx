@@ -63,10 +63,12 @@ export function DirectionPanel({ t, choices, fromLabel, onFrom, onLocation, zone
   </div>;
 }
 
-/** LIVE when a shown row has a fresh NJ Transit prediction. Otherwise the pill counts the time since Dale last heard
- * from NJ Transit (D113: no "Scheduled" label), or is left out when it never has. Only LIVE is a status region, so a
- * screen reader is not read a counter every second. */
-export function StatusPill({ t, live, updatedAt, now }: { t: Strings; live: boolean; updatedAt?: number; now: number }) {
+/** "Live from NJ Transit" with the data's age in small type under it (D122) when a shown row has a fresh NJ Transit
+ * prediction, saved at `liveAt`. Otherwise the pill counts the time since Dale last heard from NJ Transit (D113: no
+ * "Scheduled" label), or is left out when it never has. Only the live words are a status region, so a screen reader is
+ * not read an age or a counter that keeps changing. */
+export function StatusPill({ t, liveAt, updatedAt, now }: { t: Strings; liveAt?: number; updatedAt?: number; now: number }) {
+  const live = liveAt !== undefined;
   // The app clock ticks every 10 seconds; the counter fills in the seconds between, and only under a minute. It starts
   // again from the clock whenever a newer answer or a clock tick arrives, even when both round to the same second.
   const [since, setSince] = useState({ at: updatedAt, now, extra: 0 });
@@ -80,9 +82,12 @@ export function StatusPill({ t, live, updatedAt, now }: { t: Strings; live: bool
     return () => clearInterval(timer);
   }, [counting, updatedAt, now]);
   if (!live && updatedS === undefined) return null;
-  return <p className="status-pill" data-live={live} role={live ? 'status' : undefined}>
-    <span className="status-dot" aria-hidden="true" /><span className="status-word">{live ? t.dash.live : t.dash.lastUpdate(updatedS!)}</span>
-    {live && <span className="sr-only">. {t.dash.liveNote}</span>}
+  if (live) return <div className="status-pill" data-live="true">
+    <p className="status-live" role="status"><span className="status-dot" aria-hidden="true" /><span className="status-word">{t.dash.liveFrom}</span><span className="sr-only">. {t.dash.liveNote}</span></p>
+    <p className="status-age">{t.dash.updatedAgo(Math.max(0, Math.floor((now - liveAt) / 1000)))}</p>
+  </div>;
+  return <p className="status-pill" data-live="false">
+    <span className="status-dot" aria-hidden="true" /><span className="status-word">{t.dash.lastUpdate(updatedS!)}</span>
   </p>;
 }
 
