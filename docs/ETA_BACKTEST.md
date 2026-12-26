@@ -65,6 +65,39 @@ When NJ Transit says a bus is 5, 10, 15, 20 or 30 minutes away, how far off is i
 
 The `njtEstimates` report gives aggregate counts, errors and shares overall and per route for each lead time, including how often a bus came more than a minute early. GPS fixes are about 30 seconds apart at best, and buses without GPS are outside the sample.
 
+### First result (run Dec 26, 2026, on saves from Dec 14 to 20, 2026)
+
+Six full service days (Dec 14 to 19), 38,843 reads, 790,272 GPS passes; no save was missing, unreadable or without its schedule. Error is the real pass minus NJ Transit's estimate, so plus means the bus came later than it said.
+
+| NJ Transit said | Scored | Usual error | Half were within | Within 1 min | Within 3 min | More than 1 min early | Printed schedule, half within |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 5 min | 8,248 | +52 s | 57 s | 52% | 93% | 3% | 314 s |
+| 10 min | 8,074 | +89 s | 98 s | 31% | 79% | 7% | 293 s |
+| 15 min | 8,092 | +115 s | 126 s | 25% | 66% | 9% | 269 s |
+| 20 min | 8,065 | +128 s | 145 s | 21% | 59% | 10% | 247 s |
+| 30 min | 7,973 | +138 s | 157 s | 22% | 55% | 9% | 206 s |
+
+(Passes between two GPS fixes only. The best-case and worst-case medians differ by about 35 seconds.)
+
+By route when it said 10 minutes, all passes, routes with 1,000 or more scored:
+
+| Route | Scored | Usual error | Within 3 min |
+| --- | --- | --- | --- |
+| 166 | 4,296 | +130 s | 68% |
+| 165 | 2,069 | +68 s | 87% |
+| 190U | 2,050 | +111 s | 71% |
+| 159 | 1,636 | +90 s | 79% |
+| 163 | 1,601 | +83 s | 88% |
+| 190 | 1,359 | +101 s | 71% |
+| 161 | 1,329 | +90 s | 85% |
+
+What this can and cannot say:
+
+- **It leans toward quiet hours.** Until #550 (Dec 25, 2026) a save left out NJ Transit's estimates when they made it too big, and saves are biggest when the most buses run. 15,264 saves had none, so 94% of the passes had no estimate to score. Rush hours are mostly missing.
+- **It is not yet a claim.** 18.5% of the trips were reported by more than one bus and were left out. The plan's limit for a claim is 1%, so the run marks itself blocked (`multi-vehicle`).
+- Six days are too few for the "usually" range: it needs five earlier days of the same kind for each stop and time, so its coverage was not scored. A run over Nov 29 to Dec 25 is under way for that.
+- Buses with no GPS are not in it.
+
 ## Step 3: richer models, only if earned
 
 Weather (NOAA/NWS, no key), incidents (511NJ) and peer buses come later. Each must beat `recent20` on the same held-out days, segment by segment, before it is considered. No paid API and no new service.
