@@ -12,7 +12,7 @@ export const THREE_MILES_M = 4828;
 export const ROAD_BATCH_SIZE = 40;
 /** The most stops one search asks the server about. Drives worked out on the phone have no such limit. */
 export const ROAD_STOP_LIMIT = 2 * ROAD_BATCH_SIZE;
-/** How many stops of one bus get a live check: the best one, and the next best in case the bus skips or has passed it. */
+/** How many of a bus's best stops get a live check at once: the best one, and the next best in case the bus skips or has passed it. */
 export const LIVE_STOPS = 5;
 /** FOSSGIS was seen taking up to about 8 s per call (Dec 4), and a batch makes two calls 1.1 s apart. */
 export const ROAD_WORKER_DEADLINE = 25_000;
@@ -161,8 +161,9 @@ export function withinRoadMiles(stops: readonly RoadTime[]) {
   return new Map(stops.filter(s => s.driveMeters <= THREE_MILES_M).map(s => [s.id, s]));
 }
 
-/** Each bus's best stops, the ones that let the rider leave latest. A late bus is late at all of them, so the order holds. */
-export function nyNowBestStops(candidates: readonly NyNowDeparture[], roads: ReadonlyMap<string, RoadTime>): NyNowDeparture[] {
+/** Each bus's best stops, the ones that let the rider leave latest (a late bus is late at all of them, so the order holds),
+    and its last one here, which tells whether the bus is still coming. */
+export function nyNowFirstStops(candidates: readonly NyNowDeparture[], roads: ReadonlyMap<string, RoadTime>): NyNowDeparture[] {
   const byTrip = new Map<string, { candidate: NyNowDeparture; leaveBy: number }[]>();
   for (const candidate of candidates) {
     const road = roads.get(candidate.stopId);
@@ -171,9 +172,33 @@ export function nyNowBestStops(candidates: readonly NyNowDeparture[], roads: Rea
     stops.push({ candidate, leaveBy: candidate.dep.departs - road.driveMin * MINUTE });
     byTrip.set(id, stops);
   }
-  return [...byTrip.values()].flatMap(stops => stops
-    .sort((a, b) => b.leaveBy - a.leaveBy || a.candidate.stopId.localeCompare(b.candidate.stopId) || a.candidate.dep.stopIndex - b.candidate.dep.stopIndex)
-    .slice(0, LIVE_STOPS).map(stop => stop.candidate));
+  return [...byTrip.values()].flatMap(stops => {
+    const last = lastStop(stops.map(stop => stop.candidate));
+    const best = stops.sort((a, b) => b.leaveBy - a.leaveBy || a.candidate.stopId.localeCompare(b.candidate.stopId) || a.candidate.dep.stopIndex - b.candidate.dep.stopIndex)
+      .slice(0, LIVE_STOPS).map(stop => stop.candidate);
+    return best.includes(last) ? best : [...best, last];
+  });
+}
+
+const lastStop = (rows: readonly NyNowDeparture[]) => rows.reduce((last, row) => row.dep.stopIndex > last.dep.stopIndex ? row : last);
+
+/** For a bus that has passed or skips all its best stops but is still on its way to the last one: its stops not asked about yet. */
+export function nyNowRestStops(all: readonly NyNowDeparture[], first: readonly NyNowDeparture[], now: number, evidence: Evidence): NyNowDeparture[] {
+  const asked = new Set(first), byTrip = new Map<string, NyNowDeparture[]>();
+  for (const row of first) {
+    const id = row.dep.tripInstanceId, rows = byTrip.get(id);
+    if (rows) rows.push(row); else byTrip.set(id, [row]);
+  }
+  const toCome = (row: NyNowDeparture) => {
+    const report = evidence(row);
+    return report?.kind !== 'passed' && (report?.boarding?.at ?? row.dep.departs) >= now;
+  };
+  const coming = new Set([...byTrip].filter(([, rows]) => {
+    const last = lastStop(rows);
+    return toCome(last) && !rows.some(row => excludedTrip(evidence(row))
+      || row !== last && toCome(row) && evidence(row)?.kind !== 'boarding-skipped');
+  }).map(([id]) => id));
+  return all.filter(row => coming.has(row.dep.tripInstanceId) && !asked.has(row));
 }
 
 export type NyNowOption = NyNowDeparture & {

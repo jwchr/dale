@@ -1,7 +1,7 @@
 import { departureEvidence, departureKey, parseDepartureBatch, type DepartureBatch, type DepartureReport } from '../domain/liveDepartures';
 import { clockSample, noteServerClock } from './appClock';
 import { LIVE_ANSWERED_AT_HEADER } from '../domain/serverClock';
-import { nyNowDepartureKey, nyNowLiveBatches, nyNowServerStops, ROAD_BATCH_SIZE, ROAD_PHONE_TIMEOUT, ROAD_STOP_LIMIT, WALK_METERS,
+import { nyNowDepartureKey, nyNowLiveBatches, nyNowRestStops, nyNowServerStops, ROAD_BATCH_SIZE, ROAD_PHONE_TIMEOUT, ROAD_STOP_LIMIT, WALK_METERS,
   type Coordinates, type NyNowDeparture, type NyNowStop, type RoadAnswer, type RoadStop, type RoadTime } from '../domain/nyNow';
 import type { Drive } from '../domain/roads';
 import { roadDrives } from './trainsHome';
@@ -115,7 +115,7 @@ const phoneDrives = (origin: Coordinates, stops: readonly RoadStop[], signal: Ab
  */
 export async function loadNyRoadTimes(input: RoadInput & { stops: readonly NyNowStop[] }, first: (road: RoadResult) => void,
   onPhone = phoneDrives, onServer: (input: RoadInput) => Promise<RoadResult> = loadNyRoads): Promise<RoadResult> {
-  const { origin, stops, signal, now } = input;
+  const { origin, signal, now } = input, stops: readonly NyNowStop[] = input.stops;
   const phone = stops.length ? await onPhone(origin, stops, signal) : undefined;
   signal.throwIfAborted();
   if (!phone) {
@@ -129,7 +129,7 @@ export async function loadNyRoadTimes(input: RoadInput & { stops: readonly NyNow
   }));
   const unreached = stops.filter(({ id }) => !times.has(id)), limited = unreached.length > ROAD_STOP_LIMIT;
   const answer = (): RoadResult => ({ state: 'complete', mapDate: phone.mapDate, ...(limited && { limited }), answer: { askedAt: now, stops: [...times.values()] } });
-  const ask = [...unreached, ...stops.filter(({ id }) => times.has(id) && times.get(id)!.driveMeters <= WALK_METERS)].slice(0, ROAD_STOP_LIMIT);
+  const ask = [...nyNowServerStops(unreached), ...stops.filter(({ id }) => times.has(id) && times.get(id)!.driveMeters <= WALK_METERS)].slice(0, ROAD_STOP_LIMIT);
   if (!ask.length) return answer();
   first(answer());
   const server = await onServer({ ...input, stops: ask });
@@ -176,6 +176,16 @@ export async function loadNyLive(ds: Dataset, candidates: readonly NyNowDepartur
     }
   }
   return { answers, failedTrips };
+}
+
+/** Asks about each bus's first stops, then in the same run about the others of a bus those answers leave without a stop. */
+export async function loadNyLiveStops(ds: Dataset, first: readonly NyNowDeparture[], all: readonly NyNowDeparture[], api: string, now: () => number,
+  signal: AbortSignal, fetchImpl: typeof fetch = fetch): Promise<LiveRun & { asked: ReadonlySet<string> }> {
+  const run = await loadNyLive(ds, first, api, now, signal, fetchImpl), at = now();
+  const rest = nyNowRestStops(all, first, at, row => nyLiveEvidence(run, row, at));
+  const more = await loadNyLive(ds, rest, api, now, signal, fetchImpl);
+  return { answers: new Map([...run.answers, ...more.answers]), failedTrips: new Set([...run.failedTrips, ...more.failedTrips]),
+    asked: new Set([...first, ...rest].map(nyNowDepartureKey)) };
 }
 
 export const nyLiveEvidence = (run: LiveRun | undefined, candidate: NyNowDeparture, now: number) => {

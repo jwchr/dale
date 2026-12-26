@@ -1,9 +1,9 @@
 import { CORRIDOR_LINES } from '../../src/domain/corridor';
 import { describe, expect, it, vi } from 'vitest';
 import { strings } from '../../src/ui/i18n';
-import { loadNyLive, loadNyRoads, loadNyRoadTimes, nyLiveEvidence, nyNowRuns, NY_ROADS_KEY, saveNyHome } from '../../src/data/nyNow';
-import type { DepartureEvidence, DepartureRequest } from '../../src/domain/liveDepartures';
-import { fastestNyNow, LIVE_STOPS, nyNowBestStops, nyNowCandidates, nyNowDepartures, nyNowDepartureKey, nyNowLiveBatches, nyNowOptions, nyNowServerStops, nyNowWallTime,
+import { loadNyLive, loadNyLiveStops, loadNyRoads, loadNyRoadTimes, nyLiveEvidence, nyNowRuns, NY_ROADS_KEY, saveNyHome } from '../../src/data/nyNow';
+import type { DepartureEvidence, DepartureReport, DepartureRequest } from '../../src/domain/liveDepartures';
+import { fastestNyNow, nyNowCandidates, nyNowDepartures, nyNowDepartureKey, nyNowFirstStops, nyNowLiveBatches, nyNowOptions, nyNowServerStops, nyNowWallTime,
   nyNowWindow, withinRoadMiles, ROAD_PHONE_TIMEOUT, ROAD_WORKER_DEADLINE, type NyNowDeparture, type NyNowMode, type NyNowWindow } from '../../src/domain/nyNow';
 import { NY_API, NY_DATE, NY_MIN, NY_NOW, NY_ORIGIN, NY_ZONE, nyAt, nyDataset, nyPacket, nyTrip, prediction, roadStop, roadTime } from '../helpers/nyNow';
 
@@ -83,19 +83,41 @@ it('keeps the 80-stop road limit when all corridor lines have separate nearby st
   expect(CORRIDOR_LINES.every((_, i) => asked.some(stop => stop.id === 'stop-' + (i * 3)))).toBe(true);
 });
 
-it('asks for live times only at the best stops of each bus, and offers the next one when a bus skips the best', () => {
+describe('a bus with more stops than one live check covers', () => {
   // Twelve stops along the line; the drive is shortest to stop-6, so leaving latest means boarding around there.
   const ds = nyDataset(12, [nyTrip('t', [...Array.from({ length: 12 }, (_, i) => 30 + i), 75])]);
   const times = withinRoadMiles(Array.from({ length: 12 }, (_, i) => roadTime('stop-' + i, 3 + 3 * Math.abs(i - 6))));
-  const all = departures(ds), best = nyNowBestStops(all, times);
-  expect(all).toHaveLength(12);
-  expect(best.map(row => row.stopId)).toEqual(['stop-6', 'stop-7', 'stop-5', 'stop-8', 'stop-9']);
-  expect(best).toHaveLength(LIVE_STOPS);
-  const pick = (rows: readonly NyNowDeparture[], skipped: string[]) => nyNowOptions(rows, nowWindow, times,
-    row => skipped.includes(row.stopId) ? { kind: 'boarding-skipped' } as DepartureEvidence : undefined).map(row => row.stopId);
-  for (const skipped of [[], ['stop-6'], ['stop-6', 'stop-7', 'stop-5']]) expect(pick(best, skipped)).toEqual(pick(all, skipped));
-  expect(pick(best, ['stop-6'])).toEqual(['stop-7']);
-  expect(nyNowBestStops(all, new Map([['stop-2', times.get('stop-2')!]])).map(row => row.stopId)).toEqual(['stop-2']);
+  const all = departures(ds), first = nyNowFirstStops(all, times);
+  const stops = (rows: readonly NyNowDeparture[]) => rows.map(row => row.stopId);
+  const check = async (report: (q: DepartureRequest) => Partial<DepartureReport>) => {
+    const asked: number[][] = [];
+    const run = await loadNyLiveStops(ds, first, all, NY_API, () => NY_NOW, signal(), async url => {
+      asked.push(jsonQueries(url).map(q => q.stopIndex).sort((a, b) => a - b));
+      return Response.json(nyPacket(ds, jsonQueries(url), report));
+    });
+    const pick = (rows: readonly NyNowDeparture[]) => stops(nyNowOptions(rows, nowWindow, times, row => nyLiveEvidence(run, row, NY_NOW), run.failedTrips));
+    return { asked, offered: pick(all.filter(row => run.asked.has(nyNowDepartureKey(row)))) };
+  };
+  const updatedAt = nyAt(-2/3), passed = (q: DepartureRequest) => ({ updatedAt, departure: prediction(nyAt(-1), q.stopIndex) });
+
+  it('asks about its best stops and its last one', () => {
+    expect(all).toHaveLength(12);
+    expect(stops(first)).toEqual(['stop-6', 'stop-7', 'stop-5', 'stop-8', 'stop-9', 'stop-11']);
+    expect(stops(nyNowFirstStops(all, new Map([['stop-2', times.get('stop-2')!]])))).toEqual(['stop-2']);
+  });
+  it.each([[[], 'stop-6'], [[6], 'stop-7'], [[6, 7, 5], 'stop-8']] as const)('needs no second check when it skips %j', async (skipped, best) => {
+    expect(await check(q => skipped.includes(q.stopIndex as never) ? { updatedAt, boardingSkipped: true } : {})).toEqual({ asked: [[5, 6, 7, 8, 9, 11]], offered: [best] });
+  });
+  it('asks at once about the others when it has passed all the best ones, and offers the better of what is left', async () => {
+    const report = (q: DepartureRequest) => q.stopIndex < 10 ? passed(q) : { updatedAt, departure: prediction(nyAt(30 + q.stopIndex), q.stopIndex) };
+    expect(await check(report)).toEqual({ asked: [[5, 6, 7, 8, 9, 11], [0, 1, 2, 3, 4, 10]], offered: ['stop-10'] });
+  });
+  it('asks about the others when it skips all the ones asked about', async () => {
+    expect((await check(q => q.stopIndex >= 5 && q.stopIndex !== 10 ? { updatedAt, boardingSkipped: true } : {})).offered).toEqual(['stop-10']);
+  });
+  it.each([['has passed its last stop', passed], ['is cancelled', () => ({ updatedAt, cancelledAt: updatedAt })]])('asks nothing more when it %s', async (_, report) => {
+    expect(await check(report)).toEqual({ asked: [[5, 6, 7, 8, 9, 11]], offered: [] });
+  });
 });
 
 it('includes a morning-only stop in a late-night Home routing run and reuses the complete copy', async () => {
@@ -545,6 +567,15 @@ describe('drives from the road map on the phone', () => {
     expect(walks).not.toHaveProperty('limited');
     expect(await load()).toMatchObject({ state: 'complete', limited: true });
     expect(asked).toEqual([1, 80, 80]);
+  });
+
+  it('keeps every line when the map reaches almost none of the stops', async () => {
+    const many = Array.from({ length: 98 }, (_, i) => ({ ...nyStop(i), lines: [i < 90 ? '165' : '164'] }));
+    const done = await loadNyRoadTimes({ ...input, stops: many, signal: signal() }, vi.fn(),
+      async () => ({ mapDate: '2026-12-01T00:00:00Z', drives: many.map((_, i) => i ? undefined : { metres: 4_000, seconds: 60 }) }),
+      async ({ stops }) => ({ state: 'complete', answer: { askedAt: NY_NOW, stops: stops.map(({ id }) => roadTime(id)) } }));
+    expect(done.answer?.stops.map(stop => stop.id)).toEqual(expect.arrayContaining(['stop-90', 'stop-91', 'stop-92']));
+    expect(done.answer?.stops).toHaveLength(81);
   });
 
   it('turns to the server after five seconds without the map', async () => {
