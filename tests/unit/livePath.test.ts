@@ -80,6 +80,13 @@ it('rejects wrong envelopes, ignores irrelevant-only results, and accepts an emp
   expect(readPathArrivals({ results: [station('HOB', [])] }, -1)).toBeUndefined();
 });
 
+it('treats a board whose every row fails as no reading, so the last good one ages out', () => {
+  const old = { ...message, lastUpdated: '2026-12-26T09:08:00-05:00' };
+  expect(reading(old, old)).toBeUndefined();
+  expect(reading({ ...message, headSign: 'New name' })).toBeUndefined();
+  expect(reading(old, message)).toMatchObject({ trains: [{ station: '33S' }], omitted: 1 });
+});
+
 it('counts rows above the cap and bounds the UTF-8 public answer with fractional times', () => {
   const short = { ...message, lastUpdated: new Date(NOW).toISOString() };
   const rows = reading(...Array(70).fill(short))!;

@@ -53,7 +53,8 @@ export function readPathArrivals(value: unknown, receivedAt: number): LivePathRe
       }
     }
   }
-  if (!found) return;
+  // Rows PATH sent but none usable is a stopped or changed feed, not an empty platform.
+  if (!found || (omitted > 0 && trains.length === 0)) return;
   const packet = (): LivePathReading =>
     ({ v: 1, source: LIVE_PATH_SOURCE, receivedAt, state: 'live', trains, ...(omitted > 0 && { omitted }) });
   while (JSON.stringify(packet()).length > LIVE_PATH_MAX_BYTES) {
