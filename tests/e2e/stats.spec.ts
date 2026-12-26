@@ -224,8 +224,8 @@ for (const lang of ['en', 'es'] as const) test(`shows and expands both train per
   const rows = card.locator('details'), first = rows.first();
   await expect(first.locator('summary')).toContainText('North Jersey Coast');
   await expect(first.locator('summary')).toContainText(es ? '99 %' : '99%');
-  await expect(first.locator('summary')).toContainText('< 1');
-  await expect(first.locator('summary')).toContainText('≤ 1');
+  await expect(first.locator('summary')).toContainText('< 1 min');
+  await expect(first.locator('summary')).toContainText('1 min');
   await first.locator('summary').focus();
   await page.keyboard.press('Enter');
   await expect(first.locator('p')).toBeVisible();
@@ -238,14 +238,14 @@ for (const lang of ['en', 'es'] as const) test(`shows and expands both train per
   await expect(shuttle.locator('p')).toHaveText(es
     ? '4 sin medición · Todos los retrasos que envió NJ Transit fueron de exactamente 0 segundos.'
     : '4 not measured · Every delay NJ Transit sent was exactly 0.');
-  await expect(card).toContainText(es ? '211 trenes informados por NJ Transit · 1 sin línea conocida · Faltan datos de parte del día'
-    : '211 trains NJ Transit reported · 1 line unknown · Some of the day is missing');
+  await expect(card).toContainText(es ? '211 trenes informados por NJ Transit · 1 sin línea indicada · Faltan datos de parte del día'
+    : '211 trains NJ Transit reported · 1 with no line given · Some of the day is missing');
   await card.screenshot({ path: testInfo.outputPath(`train-stats-${lang}-390.png`), animations: 'disabled' });
 
   const week = card.getByRole('button', { name: es ? 'Últimos 7 días' : 'Last 7 days' });
   await week.click();
   await expect(week).toHaveAttribute('aria-pressed', 'true');
-  await expect(first).toContainText('≤ 6');
+  await expect(first).toContainText('6 min');
   await expect(first.locator('p')).toContainText(es ? 'datos conocidos en 3 de 5 días' : 'known for 3 of 5 days');
   await expect(rows.filter({ hasText: 'Main/Bergen County' }).locator('summary')).toContainText(es ? '1 %' : '1%');
   await expect(card).toContainText(es ? '5 de 7 días contados · 2 días parciales' : '5 of 7 days counted · 2 days partial');

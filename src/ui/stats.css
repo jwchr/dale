@@ -101,11 +101,10 @@
   font-variant-numeric: tabular-nums;
 }
 .sm-train-row summary::-webkit-details-marker { display: none; }
-.sm-train-row summary:focus-visible { outline-offset: -2px; }
+.sm-train-row summary:focus-visible { outline-offset: 2px; }
 .sm-train-name {
   display: grid;
-  grid-template-columns: auto fit-content(100%) auto;
-  justify-content: start;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   gap: .4rem;
   padding-inline-end: .1em; /* room for the turned arrow's corner */
   align-items: center;
@@ -122,6 +121,7 @@
 }
 .sm-train-row[open] .sm-train-name::after { transform: rotate(225deg); }
 .sm-train-dot { inline-size: .6em; block-size: .6em; border-radius: 50%; outline: 1px solid var(--text); }
+.sm-train-metric > :last-child { white-space: nowrap; }
 .sm-train-unknown { grid-column: 2 / -1; color: var(--muted); }
 .sm-train-metric-label {
   position: absolute;
@@ -131,7 +131,7 @@
   clip-path: inset(50%);
 }
 /* Lines up with the line name, after the dot and its gap. */
-.stats .sm-train-breakdown { margin: 0 0 .4rem .925rem; }
+.stats .sm-train-breakdown { margin: .25rem 0 .4rem .925rem; }
 
 /* At larger text sizes the line name gets its own row, then each number its own line beside its label. */
 @container (width < 15rem) {

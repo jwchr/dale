@@ -16,10 +16,9 @@ export function TrainStatsCard({ data, lang, now, formatDate, formatWeekday }: {
   const lines = [...window.lines].sort((a, b) => trainLineTotal(b) - trainLineTotal(a));
   const date = data.yesterday.date;
   const labels = [t.onTime, t.typical, t.nineInTen];
-  const delay = (minutes: Exclude<TrainPercentile, null>, upper: boolean) => {
+  const delay = (minutes: Exclude<TrainPercentile, null>) => {
     if (minutes === 'early') return t.early;
     if (minutes === 'over') return t.over;
-    if (upper) return t.within(number(minutes));
     return minutes === 0 ? t.underOne : t.minutes(number(minutes));
   };
   const coverage = weekly ? [
@@ -42,7 +41,7 @@ export function TrainStatsCard({ data, lang, now, formatDate, formatWeekday }: {
     {lines.map(line => {
       const rail = railLineByCode(line.line)!;
       const metrics = line.onTimeShare !== null && line.median !== null && line.nineInTen !== null
-        ? [t.percent(number(trainOnTimePercent(line.onTimeShare))), delay(line.median, false), delay(line.nineInTen, true)] : null;
+        ? [t.percent(number(trainOnTimePercent(line.onTimeShare))), delay(line.median), delay(line.nineInTen)] : null;
       const breakdown = [
         line.measured > 0 && t.measured(number(line.measured)),
         line.notMeasured > 0 && t.notMeasured(number(line.notMeasured)),
