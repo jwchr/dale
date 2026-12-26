@@ -918,7 +918,8 @@ main { flex: 1; padding-bottom: 24px; }
 .ontime { display: inline-block; font-size: .74rem; font-weight: 800; border-radius: 6px; padding: 1px 7px; justify-self: start; max-inline-size: 100%; overflow-wrap: anywhere; }
 .load-full { display: inline-block; justify-self: start; border-radius: 6px; padding: 1px 7px; font-size: .74rem; font-weight: 800; color: #fff; background: #8a1c1c; max-inline-size: 100%; overflow-wrap: anywhere; }
 /* The late tag and "Full" wrap as one, and the timetable time then starts its own line. */
-.dep-tags { display: inline-flex; flex-wrap: wrap; gap: 2px 5px; }
+.dep-tags { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 5px; }
+.load-source { font-size: .75rem; white-space: nowrap; }
 .dep-tags ~ .dep-original { flex-basis: 100%; }
 .bus-check-full { margin-block: 5px !important; font-size: .9rem; }
 .ontime-on-time { color: #06210f; background: #7fe0a0; }

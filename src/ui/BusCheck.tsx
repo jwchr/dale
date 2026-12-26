@@ -1,6 +1,7 @@
 // Bus check (Jeff, Dec 2, 2026: "Yes, build it", mock-up v2): one glance to know the bus is alive and coming.
 // Every live number is NJ Transit's own (GPS and predictions, with their age); speed is measured along the bus's
 // road route from consecutive GPS fixes, and nothing live is shown once its source goes quiet.
+import { FullTag } from './DepartureTimes';
 import { useEffect, useId, useMemo, useState } from 'react';
 import { confidenceKeyFor, historyDeparture, type ConfidenceAnswer } from '../domain/arrivalConfidence';
 import { addRoadSample, LATE_BANDS, sampleKeyFor, lastKnownSpeeds, lateBands, minutesLate, nearestStop, roadEstimate, roadSpeeds, usualBand, type RoadSample, type RoadSpeeds } from '../domain/busCheck';
@@ -173,7 +174,7 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
           <p className="bus-check-big">{big}</p>
           {sub && <p className="bus-check-sub">{sub}</p>}
           {miles && <p className="bus-check-miles">{s.byRoad(miles)}</p>}
-          {alive && !otherBus && evidence?.load === 'full' && <p className="bus-check-full"><strong className="load-full">{t.live.rows.full}</strong> <span className="nowrap">{s.fullSource(Math.max(0, Math.round((now - gpsAt) / 1000)))}</span></p>}
+          {alive && !otherBus && evidence?.load === 'full' && <p className="bus-check-full"><FullTag at={gpsAt} now={now} t={t} /></p>}
           {gpsLine && <p className="bus-check-gps">{gpsLine}</p>}
           {lastLine && <p className="bus-check-gps bus-check-last">{lastLine}</p>}
           {predictedLine && <p className="bus-check-note">{predictedLine}</p>}

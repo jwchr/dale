@@ -54,7 +54,9 @@ async function setup(page: Page, lang: 'en' | 'es', opts: { noGeometry?: boolean
   const row = page.locator('.deps li[data-trip-instance="T1@20261104"]');
   await expect(row).toBeVisible();
   await expect(row.locator('.load-full')).toHaveText(opts.full ? [strings[lang].live.rows.full] : []);
-  if (opts.full) await row.screenshot({ path: `test-results/row-full-${lang}.png` });
+  // The badge gives the GPS report's own source and age, unless the road-miles line already does (Codex, #579).
+  await expect(row.locator('.load-source')).toHaveText(opts.full && opts.noGeometry ? [strings[lang].live.rows.fullSource(Math.round((state.now - state.observedAt) / 1000))] : []);
+  if (opts.full) await row.screenshot({ path: `test-results/row-full-${lang}${opts.noGeometry ? '-aged' : ''}.png` });
   await row.getByRole('button').first().click();
   return state;
 }
@@ -294,7 +296,7 @@ test('Greptile #363: NJ Transit saying the bus skips the destination stop is sho
 
 test('Greptile #363: the last GPS time is kept even when no fix lands on the route map', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 900 });
-  const state = await setup(page, 'en', { noGeometry: true }), hero = page.locator('.bus-check .bus-check-hero');
+  const state = await setup(page, 'en', { noGeometry: true, full: true }), hero = page.locator('.bus-check .bus-check-hero');
   await expect(hero).toHaveAttribute('data-alive', 'true');
   state.gps = false; state.now += 4 * 60_000;
   await page.clock.fastForward(4 * 60_000);

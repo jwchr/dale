@@ -13,7 +13,6 @@ const en = {
   gpsLive: (sec: number) => `GPS live · ${sec} ${sec === 1 ? 'second' : 'seconds'} ago`,
   // NJ Transit's second feed gives no time, so the age says what it counts from.
   gpsReceived: (sec: number) => `GPS live · place first received ${sec} ${sec === 1 ? 'second' : 'seconds'} ago from NJ Transit’s second feed`,
-  fullSource: (sec: number) => `NJ Transit, ${sec} sec ago`,
   predicted: (sec: number) => `Time from NJ Transit's prediction · ${sec} ${sec === 1 ? 'second' : 'seconds'} ago`,
   estimate: (away: number, time: string, min: number) => `Dale's estimate: ${away < 1 ? 'due now' : `about ${away}\u00a0min`} (${time}), from its speed over the last ${min}\u00a0min`,
   noGpsFor: (min: number) => (min < 1 ? 'No GPS for under a minute' : `No GPS for ${min} min`),
@@ -78,7 +77,6 @@ const es: BusCheckStrings = {
   byRoad: (miles) => `${miles} mi por carretera`,
   gpsLive: (sec) => `GPS en vivo · hace ${sec} ${sec === 1 ? 'segundo' : 'segundos'}`,
   gpsReceived: (sec) => `GPS en vivo · lugar recibido por primera vez hace ${sec} ${sec === 1 ? 'segundo' : 'segundos'} de la segunda fuente de NJ Transit`,
-  fullSource: (sec) => `NJ Transit, hace ${sec} s`,
   predicted: (sec) => `Hora del pronóstico de NJ Transit · hace ${sec} ${sec === 1 ? 'segundo' : 'segundos'}`,
   estimate: (away, time, min) => `Estimación de Dale: ${away < 1 ? 'llega ahora' : `unos ${away}\u00a0min`} (${time}), según su velocidad en los últimos ${min}\u00a0min`,
   noGpsFor: (min) => (min < 1 ? 'Sin GPS por menos de un minuto' : `Sin GPS por ${min} min`),
