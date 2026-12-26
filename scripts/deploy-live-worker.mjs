@@ -13,7 +13,7 @@ import { safeNjtFailure, NjtError } from '../worker/njt-client.ts';
 import { liveApiUrl, parseLiveSnapshot } from '../src/domain/liveBus.ts';
 import { stopHistoryCollection, safeStopFailure } from './stop-history-collection.mjs';
 import { readActiveWorkerIdentity, workerProofDiagnostic, workerProofError } from './worker-content-identity.mjs';
-import { verifyUploadedWorker, RAW_SWITCHES, rawSwitchesOk, rawSwitchValueOk, gateSwitchOk, earlierBusesOk, transitTroubleOk, secondFeedGpsOk, publicReadsOk } from './worker-deployment-proof.mjs';
+import { verifyUploadedWorker, RAW_SWITCHES, rawSwitchesOk, rawSwitchValueOk, gateSwitchOk, earlierBusesOk, transitTroubleOk, secondFeedGpsOk, publicReadsOk, readLimitConfigOk } from './worker-deployment-proof.mjs';
 import { disabledArchiveEvidence, preservesArchiveEvidence } from './disabled-archive-evidence.mjs';
 let temporary;
 const ROLLOVER_RECOVERY = 'Schedule rollover not proven; no automatic rollback or stop was attempted. Recovery: if the old schedule is still served, a reviewed rollover-enabled re-run. If the new schedule is served and collection is healthy, preserve-enabled with the pins qualify-enabled reports. If the new context could not be stored (rollover-context-admission-failed), qualify-enabled, preserve-enabled and rollover-enabled all refuse and the actor retries only when rebuilt: after the cause clears (the daily write budget resets at 00:00 UTC; byte capacity needs a reviewed fix), an owner-approved enabled run rebuilds from the current file and redeploys, which rebuilds the actor (untested in production). The existing disabled choice stops collection and preserves all evidence at any time.';
@@ -75,7 +75,7 @@ async function run() {
     || ![undefined, 'public'].includes(config.vars?.EARLIER_BUSES) || !earlierBusesOk(before.bindings)
     || ![undefined, 'on'].includes(config.vars?.TRANSIT_TROUBLE) || !transitTroubleOk(before.bindings)
     || ![undefined, 'on'].includes(config.vars?.SECOND_FEED_GPS) || !secondFeedGpsOk(before.bindings)
-    || config.ratelimits?.length !== 1 || config.ratelimits[0].name !== 'PUBLIC_READS' || !(config.ratelimits[0].simple?.limit >= 60) || !publicReadsOk(before.bindings)
+    || config.ratelimits?.length !== 1 || config.ratelimits[0].name !== 'PUBLIC_READS' || !readLimitConfigOk(config.ratelimits[0]) || !publicReadsOk(before.bindings)
     // A raw switch that is on in the live Worker must be named in the file, so a routine deploy never turns it off unseen (CodeRabbit, #473).
     || RAW_SWITCHES.some(name => config.vars?.[name] === undefined && before.bindings.some(b => b.name === name && b.text === 'enabled'))
     || !rawSwitchesOk(before.bindings) || !RAW_SWITCHES.every(name => config.vars?.[name] === undefined || rawSwitchValueOk(name, config.vars[name]))

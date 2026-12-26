@@ -1,7 +1,10 @@
+import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import { createRouter } from '../../worker/service';
 import { addressKey, tooManyRequests } from '../../worker/read-limit';
 import { ownerAuthorization, OWNER_SECRET_MIN } from '../../worker/owner-history';
+// @ts-expect-error Native deployment helper intentionally has no bundled declaration.
+import { readLimitConfigOk } from '../../scripts/worker-deployment-proof.mjs';
 import { liveDataset as ds } from '../helpers/liveBus';
 
 const ORIGIN = 'https://jwchr.github.io', IP = '203.0.113.7';
@@ -52,8 +55,26 @@ it('counts one IPv6 home line as one address', () => {
   expect(addressKey('2001:DB8:0001:0002::1')).toBe('2001:db8:1:2');
   expect(addressKey('2001:db8::1')).toBe('2001:db8:0:0');
   expect(addressKey('2001:db8:1:3::1')).not.toBe(addressKey('2001:db8:1:2::1'));
-  expect(addressKey('::1')).toBe('0:0:0:0');
+  expect(addressKey('::1')).toBe('0:0:0:0:0:0:0:1');
+  expect(addressKey('::ffff:c000:0201')).not.toBe(addressKey('::ffff:c000:0202')); // the same IPv4 idea, written in hex
   expect(addressKey('::ffff:192.0.2.1')).not.toBe(addressKey('::ffff:192.0.2.2')); // IPv4 inside IPv6 stays one by one
+});
+
+it('counts two devices on one IPv6 home line together when they really ask, and the house next door apart', async () => {
+  const h = harness(limiter(1));
+  expect((await h.ask('/v1/stats', '2001:db8:1:2::1')).status).toBe(200);
+  expect((await h.ask('/v1/stats', '2001:db8:1:2::2')).status).toBe(429);
+  expect((await h.ask('/v1/stats', '2001:db8:1:3::1')).status).toBe(200);
+});
+
+it('refuses a mistyped request limit before anything is uploaded', () => {
+  const entry = { name: 'PUBLIC_READS', namespace_id: '1001', simple: { limit: 300, period: 60 } };
+  expect(readLimitConfigOk(JSON.parse(readFileSync('worker/wrangler.jsonc', 'utf8')).ratelimits[0])).toBe(true);
+  expect(readLimitConfigOk(entry)).toBe(true);
+  for (const wrong of [undefined, { ...entry, namespace_id: 1001 }, { ...entry, namespace_id: '' }, { ...entry, simple: undefined },
+    { ...entry, simple: { limit: 300, period: 10 } }, { ...entry, simple: { limit: 3, period: 60 } }, { ...entry, simple: { limit: '300', period: 60 } }]) {
+    expect(readLimitConfigOk(wrong), JSON.stringify(wrong)).toBe(false);
+  }
 });
 
 it('keeps the owner door closed when its key is too short to be safe', async () => {

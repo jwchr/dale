@@ -8,7 +8,9 @@ export function addressKey(ip: string): string {
   const groups = (text: string) => text ? text.split(':') : [];
   const start = groups(head), end = tail === undefined ? [] : groups(tail);
   const all = tail === undefined ? start : [...start, ...Array(Math.max(0, 8 - start.length - end.length)).fill('0'), ...end];
-  return all.slice(0, 4).map(group => group.replace(/^0+(?=.)/, '')).join(':');
+  const plain = all.map(group => group.replace(/^0+(?=.)/, '')), home = plain.slice(0, 4);
+  // Four zero groups are no home line: that range holds IPv4 written in hex (::ffff:c000:201), so the whole address counts.
+  return (home.every(group => group === '0') ? plain : home).join(':');
 }
 /** True when this address has asked too often. A missing or failing counter never blocks a rider. */
 export async function tooManyRequests(request: Request, limiter?: RateLimiter): Promise<boolean> {

@@ -43,6 +43,10 @@ export const publicReadsOk = (bindings, expected) => {
   return found.length === 1 && found[0].type === 'ratelimit' && String(found[0].namespace_id) === expected.namespace_id
     && found[0].simple?.limit === expected.simple.limit && found[0].simple?.period === expected.simple.period;
 };
+/** The reviewed file's own entry, checked before anything is uploaded. The refusal tells the page to wait 60 seconds, so the
+ *  counter must reset every 60; Cloudflare wants the namespace as digits in quotes. */
+export const readLimitConfigOk = entry => /^[1-9]\d*$/.test(typeof entry?.namespace_id === 'string' ? entry.namespace_id : '')
+  && Number.isSafeInteger(entry.simple?.limit) && entry.simple.limit >= 60 && entry.simple.period === 60;
 export async function verifyUploadedWorker(env, directory, before, options, transition) {
   // Current reviewed bundle has one ESM file; its source map and pinned Wrangler README are not uploaded.
   // Any new auxiliary module requires explicit reviewed manifest support.
