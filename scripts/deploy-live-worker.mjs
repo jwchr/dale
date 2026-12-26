@@ -13,7 +13,7 @@ import { safeNjtFailure, NjtError } from '../worker/njt-client.ts';
 import { liveApiUrl, parseLiveSnapshot } from '../src/domain/liveBus.ts';
 import { stopHistoryCollection, safeStopFailure } from './stop-history-collection.mjs';
 import { readActiveWorkerIdentity, workerProofDiagnostic, workerProofError } from './worker-content-identity.mjs';
-import { verifyUploadedWorker, RAW_SWITCHES, rawSwitchesOk, rawSwitchValueOk, gateSwitchOk, earlierBusesOk, transitTroubleOk, secondFeedGpsOk } from './worker-deployment-proof.mjs';
+import { verifyUploadedWorker, RAW_SWITCHES, rawSwitchesOk, rawSwitchValueOk, gateSwitchOk, earlierBusesOk, transitTroubleOk, secondFeedGpsOk, publicReadsOk } from './worker-deployment-proof.mjs';
 import { disabledArchiveEvidence, preservesArchiveEvidence } from './disabled-archive-evidence.mjs';
 let temporary;
 const ROLLOVER_RECOVERY = 'Schedule rollover not proven; no automatic rollback or stop was attempted. Recovery: if the old schedule is still served, a reviewed rollover-enabled re-run. If the new schedule is served and collection is healthy, preserve-enabled with the pins qualify-enabled reports. If the new context could not be stored (rollover-context-admission-failed), qualify-enabled, preserve-enabled and rollover-enabled all refuse and the actor retries only when rebuilt: after the cause clears (the daily write budget resets at 00:00 UTC; byte capacity needs a reviewed fix), an owner-approved enabled run rebuilds from the current file and redeploys, which rebuilds the actor (untested in production). The existing disabled choice stops collection and preserves all evidence at any time.';
@@ -59,7 +59,7 @@ async function run() {
   try { config = JSON.parse(readFileSync(new URL('../worker/wrangler.jsonc', import.meta.url), 'utf8')); }
   catch { throw workerProofError('hosting-config-preflight-failed'); }
   const routingNames = ['ROUTING_BASE_URL', 'ROUTING_CONTACT'];
-  const existingNames = [...routingNames, 'ROUTING_GATE', 'FEED', 'HISTORY_ARCHIVE', 'NJT_API_USERNAME', 'NJT_API_PASSWORD', 'HISTORY_COLLECTION', 'ARRIVAL_CONFIDENCE', 'LIVE_GATES', 'EARLIER_BUSES', 'TRANSIT_TROUBLE', 'SECOND_FEED_GPS', ...RAW_SWITCHES];
+  const existingNames = [...routingNames, 'ROUTING_GATE', 'FEED', 'HISTORY_ARCHIVE', 'NJT_API_USERNAME', 'NJT_API_PASSWORD', 'HISTORY_COLLECTION', 'ARRIVAL_CONFIDENCE', 'LIVE_GATES', 'EARLIER_BUSES', 'TRANSIT_TROUBLE', 'SECOND_FEED_GPS', 'PUBLIC_READS', ...RAW_SWITCHES];
   const routingSettings = before.bindings.filter(b => routingNames.includes(b.name));
   const routingGate = before.bindings.find(b => b.name === 'ROUTING_GATE');
   const routingNamespaceOk = b => b?.type === 'durable_object_namespace' && typeof b.namespace_id === 'string' && !!b.namespace_id;
@@ -75,6 +75,7 @@ async function run() {
     || ![undefined, 'public'].includes(config.vars?.EARLIER_BUSES) || !earlierBusesOk(before.bindings)
     || ![undefined, 'on'].includes(config.vars?.TRANSIT_TROUBLE) || !transitTroubleOk(before.bindings)
     || ![undefined, 'on'].includes(config.vars?.SECOND_FEED_GPS) || !secondFeedGpsOk(before.bindings)
+    || config.ratelimits?.length !== 1 || config.ratelimits[0].name !== 'PUBLIC_READS' || !(config.ratelimits[0].simple?.limit >= 60) || !publicReadsOk(before.bindings)
     // A raw switch that is on in the live Worker must be named in the file, so a routine deploy never turns it off unseen (CodeRabbit, #473).
     || RAW_SWITCHES.some(name => config.vars?.[name] === undefined && before.bindings.some(b => b.name === name && b.text === 'enabled'))
     || !rawSwitchesOk(before.bindings) || !RAW_SWITCHES.every(name => config.vars?.[name] === undefined || rawSwitchValueOk(name, config.vars[name]))
@@ -162,7 +163,7 @@ async function run() {
   const uploaded = await verifyUploadedWorker(process.env, join(temporary, 'uploaded'), before, undefined, { runtime: targetRuntime, newRoutingGate: firstRoutingUpload });
   if (!uploaded.bindings.some(b => b.name === 'HISTORY_COLLECTION' && b.type === 'plain_text' && b.text === (targetEnabled ? 'enabled' : 'disabled'))) throw workerProofError('uploaded-mode-invalid');
   if (!uploaded.bindings.some(b => b.name === 'ARRIVAL_CONFIDENCE' && b.type === 'plain_text' && b.text === 'public') || !arrivalConfidenceOk(uploaded.bindings)) throw workerProofError('uploaded-arrival-confidence-invalid');
-  if (!gateSwitchOk(uploaded.bindings, config.vars.LIVE_GATES) || !earlierBusesOk(uploaded.bindings, config.vars.EARLIER_BUSES) || !transitTroubleOk(uploaded.bindings, config.vars.TRANSIT_TROUBLE) || !secondFeedGpsOk(uploaded.bindings, config.vars.SECOND_FEED_GPS)) throw workerProofError('worker-upload-bindings-mismatch');
+  if (!gateSwitchOk(uploaded.bindings, config.vars.LIVE_GATES) || !earlierBusesOk(uploaded.bindings, config.vars.EARLIER_BUSES) || !transitTroubleOk(uploaded.bindings, config.vars.TRANSIT_TROUBLE) || !secondFeedGpsOk(uploaded.bindings, config.vars.SECOND_FEED_GPS) || !publicReadsOk(uploaded.bindings, config.ratelimits[0])) throw workerProofError('worker-upload-bindings-mismatch');
   if (!rawSwitchesOk(uploaded.bindings, config.vars ?? {})) throw workerProofError('uploaded-raw-switch-invalid');
   if (!pinned) {
     const health = await fetch(url + '/health', { signal: AbortSignal.timeout(15_000), redirect: 'error' });

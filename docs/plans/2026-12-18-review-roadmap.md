@@ -42,7 +42,7 @@ table in the pull request that finishes an item, and delete the file when every 
 | B4 | No false red light after a backup episode; backlog drains at least as fast as answers arrive | `worker/raw-archive.ts` | done, #483 |
 | B5 | Train board keeps the last good board through one failed call | `worker/` rail board | done, #486 |
 | B6 | One failed NJ Transit login retries sooner than an hour | `worker/` bus login | done, #486 |
-| B7 | Rate limit on public reads; minimum length for the owner secret; stop recording wrong codes past the cap | `worker/service.ts`, `owner-history.ts`, `ride-alerts.ts` | open |
+| B7 | Rate limit on public reads; minimum length for the owner secret; stop recording wrong codes past the cap | `worker/service.ts`, `read-limit.ts`, `owner-history.ts`, `ride-alerts.ts` | built Dec 25 (300 requests a minute per address); starts at the next Worker deploy |
 | B8 | Transit Trouble reads the fresh local copy like the other stats jobs (short plan first); weather and miles filled in | `worker/transit-trouble-summary.ts` | open |
 | B9 | Cheaper proof than a full read-back after every save (plan first); a read-back drill script that opens a raw file from the archive (G4 changes how saves are proved; plan them together) | `worker/raw-archive.ts`, `scripts/` | open |
 | B10 | Road distances, never straight-line, in feet and miles, in Near me and Get me home (was A14; the walking-distance source goes through the "Checked before building" step and is fetched by a Worker route, so it follows the B rules) | `worker/`, `src/ui/rescueStrings.ts`, `i18n.ts` | open |
@@ -120,7 +120,7 @@ math. Rows in its order of value; Worker rows follow the B rules.
 | G8 | Polls on a fixed 30-second grid | Polls per feed per day within 1% of 2,880, and each API still under 40,000 a day | open |
 | G9 | Learning store keeps one small row per measured arrival, with a method version (this is the lasting fix for F2) | Cells are rebuilt from rows by query, and the store has room past Jan 31, 2027 | open |
 | G10 | Daily trend numbers from the 6-hour fresh copy; method changes and backtests on the Mac copy | Stats are never more than a day behind | open |
-| G11 | Small: ghost buses judged by stops passed in order; "miles driven" ignores GPS steps under 25 m | Each with a test | open |
+| G11 | Small: ghost buses judged by stops passed in order; "miles driven" ignores GPS steps under 25 m | Each with a test | measured Dec 25 on saved data, neither helps: on Dec 23 the stops rule would have called at least 20 late buses no-shows and settled at most 9 other trips of 577, and the 25 m rule changes miles by about 0.4%. Waits on Jeff's OK to drop both |
 
 ## Waiting on Jeff (one ask, through the Control Center)
 

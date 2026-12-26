@@ -1752,12 +1752,12 @@ describe('raw collection through the bus Worker', () => {
     const probe = (token?: string, origin?: string) => router.fetch(new Request('https://test/v1/owner/raw-overflow-probe', {
       method: 'POST', headers: { ...(token ? { authorization: 'Bearer ' + token } : {}), ...(origin ? { origin } : {}) },
     }), h.env);
-    h.env.OWNER_HISTORY_SECRET = 'synthetic-owner';
+    h.env.OWNER_HISTORY_SECRET = 'synthetic-owner-key';
     expect((await probe(h.env.OWNER_HISTORY_SECRET)).status).toBe(404);
     h.env.RAW_OVERFLOW = 'enabled'; h.restart();
     expect((await probe()).status).toBe(401);
-    expect((await probe('synthetic-owner', 'https://jwchr.github.io')).status).toBe(403);
-    const armed = await probe('synthetic-owner'), busy = await probe('synthetic-owner');
+    expect((await probe('synthetic-owner-key', 'https://jwchr.github.io')).status).toBe(403);
+    const armed = await probe('synthetic-owner-key'), busy = await probe('synthetic-owner-key');
     expect([armed.status, busy.status]).toEqual([202, 409]);
     // Empty replies carry no JSON content type.
     expect([armed.headers.get('content-type'), busy.headers.get('content-type')]).toEqual([null, null]);

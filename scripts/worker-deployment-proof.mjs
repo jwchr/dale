@@ -35,6 +35,14 @@ const onSwitchOk = name => (bindings, ...expected) => {
 export const transitTroubleOk = onSwitchOk('TRANSIT_TROUBLE');
 // GPS from NJ Transit's second bus feed when the main feed drops a bus (docs/plans/2026-12-25-midnight-gps.md).
 export const secondFeedGpsOk = onSwitchOk('SECOND_FEED_GPS');
+// The per-address request limit (roadmap B7). Before an upload any earlier limit, or none, is fine, so its numbers can change later.
+// After it, `expected` (the reviewed worker/wrangler.jsonc entry) must be live exactly.
+export const publicReadsOk = (bindings, expected) => {
+  const found = bindings.filter(b => b.name === 'PUBLIC_READS');
+  if (!expected) return found.length <= 1 && found.every(b => b.type === 'ratelimit');
+  return found.length === 1 && found[0].type === 'ratelimit' && String(found[0].namespace_id) === expected.namespace_id
+    && found[0].simple?.limit === expected.simple.limit && found[0].simple?.period === expected.simple.period;
+};
 export async function verifyUploadedWorker(env, directory, before, options, transition) {
   // Current reviewed bundle has one ESM file; its source map and pinned Wrangler README are not uploaded.
   // Any new auxiliary module requires explicit reviewed manifest support.
@@ -52,7 +60,8 @@ export async function verifyUploadedWorker(env, directory, before, options, tran
   const current = await readActiveWorkerIdentity(env, options);
   // The declared mode variables and raw switches are checked by name and value by the caller; every other binding must be unchanged.
   if (!gateSwitchOk(before.bindings) || !gateSwitchOk(current.bindings)) throw workerProofError('worker-upload-bindings-mismatch');
-  const others = bindings => bindings.filter(b => b.name !== 'LIVE_GATES' && b.name !== 'HISTORY_COLLECTION' && b.name !== 'ARRIVAL_CONFIDENCE' && b.name !== 'EARLIER_BUSES' && b.name !== 'TRANSIT_TROUBLE' && b.name !== 'SECOND_FEED_GPS' && !RAW_SWITCHES.includes(b.name));
+  if (!publicReadsOk(before.bindings) || !publicReadsOk(current.bindings)) throw workerProofError('worker-upload-bindings-mismatch');
+  const others = bindings => bindings.filter(b => b.name !== 'LIVE_GATES' && b.name !== 'HISTORY_COLLECTION' && b.name !== 'ARRIVAL_CONFIDENCE' && b.name !== 'EARLIER_BUSES' && b.name !== 'TRANSIT_TROUBLE' && b.name !== 'SECOND_FEED_GPS' && b.name !== 'PUBLIC_READS' && !RAW_SWITCHES.includes(b.name));
   if (!isDeepStrictEqual(expected, current.content)) {
     console.error(`Upload module comparison: ${JSON.stringify(workerContentComparison(expected, current.content))}`);
     throw workerProofError('worker-upload-content-mismatch');

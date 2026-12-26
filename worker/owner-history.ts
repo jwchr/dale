@@ -28,11 +28,13 @@ export function ownerQuery(url: URL): OwnerQuery | undefined {
   return p.size <= 1 && [...p.keys()].every(k => k === 'after') && /^\d{1,13}$/.test(after)
     ? { kind: 'hot', after: Number(after) } : undefined;
 }
+/** A shorter value could be guessed, so it leaves the owner door closed. */
+export const OWNER_SECRET_MIN = 16;
 /** Verify with WebCrypto rather than prefix-sensitive string equality. No credential is returned or logged. */
 export async function ownerAuthorization(request: Request, secret?: string): Promise<Response | undefined> {
   const deny = (status: number) => Response.json({ error: status === 404 ? 'Not found' : 'Unauthorized' }, { status,
     headers: { 'cache-control': 'private, no-store', 'vary': 'Authorization', 'x-content-type-options': 'nosniff' } });
-  if (!secret) return deny(404);
+  if (!secret || secret.length < OWNER_SECRET_MIN) return deny(404);
   const supplied = request.headers.get('authorization') ?? '';
   if (supplied.length > 1024) return deny(401);
   const encoder = new TextEncoder();
