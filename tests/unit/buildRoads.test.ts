@@ -79,6 +79,26 @@ it('excludes reversible, conditional closures, and bus-only ways, and reports sk
   expect(stats.restrictionsSkipped).toEqual({ carExcepted: 2, hgvOrBusOnly: 2, missingMember: 1 });
 });
 
+it.each([
+  { 'motor_vehicle:conditional': 'yes @ (06:00-22:00); no @ (22:00-06:00)' },
+  { 'motor_vehicle:conditional': 'private @ 07:00-10:00' },
+  { 'motor_vehicle:conditional': 'destination @ (08:00-20:00)' },
+  { 'motorcar:conditional': 'no @ (07:00-09:00)' },
+  { motorcar: 'no' }, { motorcar: 'private' }, { motor_vehicle: 'destination' },
+])('never drives through a road that is closed to cars at any time: %o', tags => {
+  const { header } = buildRoads(osm(node(1, 0), node(2, 300), node(3, 300, 300),
+    way(1, [1, 2]), way(2, [2, 3]), way(3, [1, 3], tags)), box);
+  expect(header.counts.edges).toBe(2);
+});
+
+it('ignores a mistyped speed limit that would make a drive look far too short', () => {
+  const secondsAt = (maxspeed?: string) => parseRoads(unzipped(buildRoads(osm(node(1, 0), node(2, 300),
+    way(1, [1, 2], maxspeed ? { maxspeed } : {})), box).bytes)).edges[0]!.seconds;
+  expect(secondsAt('350 mph')).toBe(secondsAt());
+  expect(secondsAt('75 mph')).toBeCloseTo(secondsAt() / 3);
+  expect(secondsAt('4 mph')).toBeGreaterThan(secondsAt());
+});
+
 it('refuses partial or unusable input', () => {
   expect(() => buildRoads({ ...osm(), remark: 'timed out' }, box)).toThrow('incomplete Overpass');
   expect(() => buildRoads(osm(node(1, 0), way(1, [1, 2])), box)).toThrow('missing a way node');

@@ -80,6 +80,8 @@ export interface Drive {
 }
 
 const SNAP_M = 60;
+// Roads that cross the edge of the map reach about 0.03 degrees past it.
+const BOX_MARGIN = 0.1;
 const METRES_PER_DEGREE = Math.PI * 6_371_000 / 180;
 const RADIANS = Math.PI / 180;
 const MPH_TO_MPS = 0.44704;
@@ -144,7 +146,8 @@ const canDrive = (edge: RoadEdge | undefined, arc: number) => !!edge && (edge.di
 class RoadReader {
   offset = 0;
   readonly bytes: Uint8Array;
-  constructor(bytes: Uint8Array) { this.bytes = bytes; }
+  readonly box: RoadHeader['box'];
+  constructor(bytes: Uint8Array, box: RoadHeader['box']) { this.bytes = bytes; this.box = box; }
 
   uint() {
     let value = 0;
@@ -172,9 +175,13 @@ class RoadReader {
     const lat = Math.round(previous.lat * ROAD_FORMAT.coordinateScale) + (delta % 2 ? -(delta + 1) / 2 : delta / 2);
     const lon = Math.round(previous.lon * ROAD_FORMAT.coordinateScale) + this.signed();
     const scale = ROAD_FORMAT.coordinateScale;
-    requireValid(Math.abs(lat) <= 90 * scale && Math.abs(lon) <= 180 * scale && tag < 3);
+    const point = { lat: lat / scale, lon: lon / scale };
+    // One damaged byte could otherwise stretch a road across the globe, and indexing it would freeze the phone.
+    const [south, west, north, east] = this.box;
+    requireValid(point.lat >= south - BOX_MARGIN && point.lat <= north + BOX_MARGIN
+      && point.lon >= west - BOX_MARGIN && point.lon <= east + BOX_MARGIN && tag < 3);
     const delay = tag === 1 ? DRIVING_MODEL.signalSeconds : tag === 2 ? DRIVING_MODEL.stopSeconds : 0;
-    return { lat: lat / scale, lon: lon / scale, delay };
+    return { ...point, delay };
   }
 }
 
@@ -225,7 +232,7 @@ export function parseRoads(bytes: ArrayBuffer): RoadGraph {
   const length = new DataView(bytes).getUint32(0, true);
   requireValid(length > 0 && length <= bytes.byteLength - 4);
   const header = readHeader(new Uint8Array(bytes, 4, length));
-  const reader = new RoadReader(new Uint8Array(bytes, 4 + length));
+  const reader = new RoadReader(new Uint8Array(bytes, 4 + length), header.box);
   const { nodes: nodeCount, edges: edgeCount, points, turns: turnCount } = header.counts;
   requireValid(nodeCount * 2 + edgeCount * 5 + points * 2 + turnCount * 3 <= reader.bytes.length);
 
@@ -482,7 +489,8 @@ export function driveFrom(
     for (const index of vertices.get(endNode(edge, arc)) ?? []) remember(index, endSeconds, endMetres);
     const arrival = arc % 2 ? edge.departure + 180 : edge.arrival;
     for (const next of node.out) {
-      if (next === (arc ^ 1) && node.out.length > 1) continue;
+      if (next === (arc ^ 1) && node.out.length > 1
+        && !prefixes.some(prefix => prefix.only && prefix.next.has(next))) continue;
       const nextEdge = graph.edges[next >> 1]!;
       const departure = next % 2 ? nextEdge.arrival + 180 : nextEdge.departure;
       const turn = angleBetween(arrival, departure) > DRIVING_MODEL.turnDegrees ? DRIVING_MODEL.turnSeconds : 0;

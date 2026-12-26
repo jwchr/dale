@@ -22,8 +22,11 @@ const MAX_BYTES = 1_500_000;
 const METRES_PER_DEGREE = Math.PI * 6_371_000 / 180;
 const SCALE = ROAD_FORMAT.coordinateScale;
 const CLASSES = new Map(DRIVING_MODEL.classes.map(({ highway }, i) => [highway, i]));
-const BLOCKED = /^(no|private)$/;
-const CLOSURE = /^\s*no\s*@/;
+// "destination" allows a visit but not driving through, so a route may not use that road as a shortcut.
+const BLOCKED = /^(no|private|destination)$/;
+const CLOSURE = /(?:^|;)\s*(?:no|private|destination)\s*@/;
+const CAR_ACCESS = ['access', 'motor_vehicle', 'motorcar'];
+const MAX_MPH = 75;
 const ENDPOINT = { lat: 0, lon: 0, control: 0 };
 
 function drivingDirection({ oneway, junction, highway }) {
@@ -44,7 +47,8 @@ function conditionalDirection(value) {
 function postedSpeed(value) {
   if (!/^\d+(?:\.\d+)?(?: mph)?$/.test(value ?? '')) return 0;
   const speed = Math.round(Number(value.replace(/ mph$/, '')) * 100);
-  return speed > 0 && speed <= 0xffffffff ? speed : 0;
+  // A typing mistake such as 350 for 35 would promise a drive nobody can make. Fall back to the road class.
+  return speed > 0 && speed <= MAX_MPH * 100 ? speed : 0;
 }
 
 function readOsm(osm, stats) {
@@ -70,11 +74,11 @@ function readOsm(osm, stats) {
     } else if (element.type === 'way') {
       const tags = element.tags ?? {};
       const road = CLASSES.get(tags.highway);
-      if (road === undefined || tags.area === 'yes' || BLOCKED.test(tags.access) || BLOCKED.test(tags.motor_vehicle)) {
+      if (road === undefined || tags.area === 'yes' || CAR_ACCESS.some(key => BLOCKED.test(tags[key]))) {
         stats.waysSkipped.accessOrClass++;
       } else if (tags.oneway === 'reversible') {
         stats.waysSkipped.reversible++;
-      } else if (CLOSURE.test(tags['motor_vehicle:conditional']) || CLOSURE.test(tags['access:conditional'])) {
+      } else if (CAR_ACCESS.some(key => CLOSURE.test(tags[key + ':conditional']))) {
         stats.waysSkipped.conditionalClosure++;
       } else {
         if (!Array.isArray(element.nodes) || element.nodes.length < 2) {

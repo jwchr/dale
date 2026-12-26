@@ -136,6 +136,13 @@ it('keeps a later, legal arrival on the same via edges when the fastest arrival 
   metres(driveFrom(roads, point(800, 0), [stop])[0]?.metres, 600);
 });
 
+it('follows an only-U-turn sign at a junction that has other exits', () => {
+  const roads = graph(crossing, streets, restriction('only_u_turn', 0, 1, 0));
+  const [back, ahead] = driveFrom(roads, point(300, 0), [point(200, 0), point(500, 0)], { heading: 90, maxSeconds: 60 });
+  metres(back?.metres, 300);
+  expect(ahead).toBeUndefined();
+});
+
 it('requires the entire only-turn path through multiple via ways and through splits within a via way', () => {
   const coords: XY[] = [[0, 0], [300, 0], [450, 0], [600, 0], [900, 0], [1200, 0],
     [450, 400], [900, -400]];
@@ -235,6 +242,20 @@ it('rejects invalid lengths, version, non-finite metadata, invalid arc indices, 
     changeHeader(JSON.stringify(header).replace('40.89', '1e400')), changeHeader(JSON.stringify(changedEdgeCount)),
   ]) {
     expect(() => parseRoads(buffer(bad))).toThrow(/^Invalid road map$/);
+  }
+});
+
+it('rejects a damaged point far outside the map before indexing its road, and keeps a road that ends just outside', () => {
+  const { bytes, header } = fixture([[0, 0], [300, 0]], [[[0, 1]]]);
+  const withBox = (box: number[]) => {
+    const raw = Buffer.from(JSON.stringify({ ...header, box }));
+    const prefix = Buffer.alloc(4);
+    prefix.writeUInt32LE(raw.length);
+    return buffer(Buffer.concat([prefix, raw, bytes.subarray(4 + bytes.readUInt32LE(0))]));
+  };
+  expect(parseRoads(withBox([40.95, -74.01, 41, -73.98])).edges).toHaveLength(1);
+  for (const far of [[41.1, -74.01, 41.2, -73.98], [40.6, -74.01, 40.7, -73.98], [40.89, -73.8, 40.92, -73.7], [40.89, -74.3, 40.92, -74.2]]) {
+    expect(() => parseRoads(withBox(far))).toThrow(/^Invalid road map$/);
   }
 });
 
