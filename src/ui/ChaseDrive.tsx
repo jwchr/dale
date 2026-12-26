@@ -1,15 +1,16 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { PARK_AND_WALK_MS } from '../domain/catchStop';
 import { chaseSpeech, type ChaseMargin } from '../domain/chaseSpeech';
 import { strings, type Lang } from './i18n';
 import { localVoice, primeSpeech, speak, stopSpeech } from './stopAlertOutputs';
 import { useScreenWakeLock } from './useScreenWakeLock';
 import { versionPill } from './versionPill';
 
-export function ChaseDrive({ lang, now, name, margin, message, bus, busSource, drive, phoneSource,
+export function ChaseDrive({ lang, now, name, margin, message, laterStops, bus, busSource, drive, phoneSource,
   driveBack, triggerId, fallbackId, onBack, timezone, demo }: {
-  lang: Lang; now: number; name: string; margin?: ChaseMargin; message: string;
+  lang: Lang; now: number; name: string; margin?: ChaseMargin;
+  /** What stands in for the number. It is a state of the bus, why the number is missing, or the drive still being worked out. */
+  message: { title: string; detail?: string }; laterStops: boolean;
   bus?: string; busSource?: string; drive?: string; phoneSource?: string;
   driveBack: RefObject<(() => void) | undefined>; triggerId: string; fallbackId: string;
   onBack: () => void; timezone: string; demo: boolean;
@@ -23,7 +24,11 @@ export function ChaseDrive({ lang, now, name, margin, message, bus, busSource, d
   const wasTracking = useRef(tracking);
   const [status, setStatus] = useState('');
   const unit = margin?.kind === 'late' ? s.lateBy : margin?.kind === 'tight' ? `${s.spare} · ${s.tight}` : s.spare;
-  const line = margin ? `${margin.minutes} ${unit}` : message;
+  const line = margin ? `${margin.minutes} ${unit}` 
+    : message.title === s.cantTell ? message.detail! : [message.title, message.detail].filter(Boolean).join(' ');
+
+  // The direction in brackets gets its own smaller line, so it never leaves half a bracket behind.
+  const [, place = name, direction] = /^(.*\S)\s*(\([^()]*\))$/.exec(name) ?? [];
 
   useLayoutEffect(() => {
     const root = document.getElementById('root');
@@ -73,20 +78,25 @@ export function ChaseDrive({ lang, now, name, margin, message, bus, busSource, d
     <div className="chase-drive-content">
       <small className="chase-drive-version" aria-label={`${t.versionLabel} ${versionPill(timezone)}`}>{versionPill(timezone)}</small>
       {demo && <p className="demo-banner">{t.demoBanner}</p>}
-      <h1 id={titleId} ref={heading} tabIndex={-1}>{name}</h1>
-      <p className="chase-drive-margin" data-kind={margin?.kind}>{margin ? <>
-        <strong className="chase-drive-minutes">{margin.minutes}</strong>{' '}{unit}
-      </> : message}</p>
-      <p className="sr-only" role="status">{status}</p>
-      {(bus || busSource) && <p className="chase-drive-bus">{bus}{busSource && <small className="muted">{busSource}</small>}</p>}
-      {drive && <p className="chase-drive-time">{drive}<small className="muted">{phoneSource}</small></p>}
-      <p className="small muted">{s.trafficNote(PARK_AND_WALK_MS / 60_000)}</p>
+      <h1 id={titleId} ref={heading} tabIndex={-1}>{place}{direction && <>{' '}<small>{direction}</small></>}</h1>
+      <div className="chase-drive-facts">
+        {margin ? <p className="chase-drive-margin" data-kind={margin.kind}>
+          <strong className="chase-drive-minutes" style={{ '--digits': Math.max(2, String(margin.minutes).length) } as CSSProperties}>{margin.minutes}</strong>{' '}{unit}
+        </p> : <p className={message.title === s.workingDrive ? 'chase-drive-margin' : 'chase-drive-problem'}>
+          {message.title}{message.detail && <small>{message.detail}</small>}
+        </p>}
+        <p className="sr-only" role="status">{status}</p>
+        {(bus || busSource) && <p className="chase-drive-bus">{bus}{busSource && <small className="muted">{busSource}</small>}</p>}
+        {drive && <p className="chase-drive-time">{drive}<small>{s.trafficOut}</small><small className="muted">{phoneSource}</small></p>}
+      </div>
+    </div>
+    <div className="chase-drive-actions">
       {/* Checked on every tick: browsers load their voices late. */}
       {localVoice(lang) && <button type="button" className="chase-drive-spoken" role="switch" aria-checked={spoken} aria-label={s.spokenLabel} onClick={() => {
         if (spoken) stopSpeech(); else primeSpeech();
         setSpoken(!spoken);
       }}>{s.spokenLabel}: {s.spoken(spoken)}</button>}
-      <button type="button" className="primary chase-drive-back" onClick={onBack}>{s.trackingBack}</button>
+      <button type="button" className="primary chase-drive-back" onClick={onBack}>{laterStops ? s.laterStops : s.trackingBack}</button>
     </div>
   </section>, document.body);
 }

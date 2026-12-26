@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState, type RefObject } from 
 import { passedEvidence, type BusSession, type BusSessionEvent } from '../domain/busLock';
 import type { EarlierBus } from '../domain/earlierBuses';
 import { LIVE_MAX_AGE_MS } from '../domain/liveBus';
-import { catchStops } from '../domain/catchStop';
+import { PARK_AND_WALK_MS, catchStops } from '../domain/catchStop';
 import { chaseStops, stopPoint, type ChaseRow, type ChaseStop } from '../domain/chaseStops';
 import { byId } from '../domain/datasetIndex';
 import { chaseFixProblem } from '../data/carDrives';
@@ -150,10 +150,10 @@ export function FollowStops({ ds, dep, session, lang, now, live, origin, toStopI
     const source = sourceFor(eligible), triggerId = `${cardId}-track-${car ? 'car' : 'next'}-${index}`;
     return <Intercept s={s} name={name} point={eligible.point} {...(car ? {} : { times: estimate && (margin ? `${time} · ${margin}` : time) })}
       open={expanded === key} toggle={() => setExpanded(prev => prev === key ? undefined : key)}
-      startTracking={carOpen && gps === 'on' && <button type="button" id={triggerId} onClick={() => {
+      startTracking={carOpen && gps === 'on' && <button type="button" className="primary chase-start" id={triggerId} aria-describedby={`${triggerId}-hint`} onClick={() => {
         if (canSpeak()) primeSpeech();
         setTracking({ index, name, triggerId });
-      }}>{s.startTracking}</button>}
+      }}>{s.startTracking}<small id={`${triggerId}-hint`} aria-hidden="true">{s.trackingHint}</small></button>}
       onWait={() => { setExpanded(undefined); onChooseStop({ ...dep, stopIndex: index, departs: stop.at, estimated: stop.estimated }); }}>
       {car && <><strong>{name}</strong>
         <span className={car.verdict === 'maybe' ? 'chase-line small muted' : 'chase-line chase-margin'}>{margin}</span>
@@ -180,8 +180,12 @@ export function FollowStops({ ds, dep, session, lang, now, live, origin, toStopI
     const route = !driveProblem && road?.result.state === 'ready' ? road.result.drives[index] : undefined;
     const drive = route && Number.isFinite(route.seconds) && route.seconds >= 0 ? route : undefined;
     const margin = !busProblem && drive && row ? interceptMinutes(row) : undefined;
-    const message = busProblem ?? driveProblem ?? (drives === 'failed' ? s.roadsFailed
-      : road?.result.state === 'outside' ? s.outsideRoads : !road ? s.workingDrive : !drive ? s.noDrive : s.timetableOnly);
+    const working = !busProblem && !driveProblem && !road && drives !== 'failed';
+    const reason = driveProblem ?? (drives === 'failed' ? s.roadsFailed
+      : road?.result.state === 'outside' ? s.outsideRoads : working ? s.workingDrive : !drive ? s.noDrive : s.timetableOnly);
+    const missed = busProblem === s.passedStop || busProblem === s.skippedStop;
+    const laterStops = missed && [...eligibleStops.keys()].some(later => later > index);
+    const message = busProblem ? { title: busProblem, detail: missed && !laterStops ? s.nothingLater : undefined } : working ? { title: reason } : { title: s.cantTell, detail: reason };
     const bus = !busProblem && stop?.bus ? keepClockTogether(s.busAtStop(clock(stop.bus.at))) : undefined;
     const stopReport = busProblem === s.passedStop || busProblem === s.reportedAtStop;
     const serviceAt = busProblem === t.live.cancelled ? snapshot?.cancelledAt
@@ -191,8 +195,8 @@ export function FollowStops({ ds, dep, session, lang, now, live, origin, toStopI
       : stopReport && callIndex >= index && furthest ? `${s.report} · ${age(furthest.observedAt)}`
       : stopReport && gpsReport ? `${s.gpsPassSource} · ${age(gpsReport.observedAt)}`
       : busProblem === s.notReporting && lock.last ? `${s.gpsShort} · ${age(lock.last.observedAt)}` : undefined;
-    return <ChaseDrive {...{ lang, now, name, margin, message, bus, busSource, driveBack, triggerId }}
-      drive={drive && road ? s.yourDrive(Math.ceil(drive.seconds / 60)) : undefined}
+    return <ChaseDrive {...{ lang, now, name, margin, message, laterStops, bus, busSource, driveBack, triggerId }}
+      drive={drive && road && !missed ? s.yourDrive(Math.ceil(drive.seconds / 60), PARK_AND_WALK_MS / 60_000) : undefined}
       phoneSource={drive && road ? s.thisPhone(age(road.fix.at)) : undefined}
       fallbackId={`${cardId}-control`} onBack={closeDrive} timezone={ds.meta.timezone} demo={!!ds.meta.demo} />;
   }

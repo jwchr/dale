@@ -67,9 +67,9 @@ for (const lang of ['en', 'es'] as const) {
     await expect(dialog.locator('.chase-drive-margin')).toHaveText(margin);
     await expect(dialog.locator('.chase-drive-bus')).toContainText(`${es ? 'Autobús en la parada' : 'Bus at the stop'} ${busTime}`);
     await expect(dialog.locator('.chase-drive-bus small')).toHaveText((await best.locator('.earlier-source').textContent())!);
-    await expect(dialog.locator('.chase-drive-time')).toContainText(`${es ? 'Tu viaje:' : 'Your drive'} ${drivingMinutes} min`);
-    await expect(dialog.locator('.chase-drive-time small')).toContainText(es ? 'Este teléfono hace' : 'This phone');
-    await expect(dialog).toContainText(es ? 'Sin tráfico en vivo' : 'No live traffic');
+    await expect(dialog.locator('.chase-drive-time')).toContainText(`${es ? 'Manejas' : 'Your drive'} ${drivingMinutes} min + 3 `);
+    await expect(dialog.locator('.chase-drive-time')).toContainText(es ? 'Tu ubicación hace' : 'Your location');
+    await expect(dialog).toContainText(es ? 'No incluye el tráfico' : 'Traffic not included');
     await expect(dialog.getByRole('button')).toHaveCount(1);
     await expect(dialog.getByRole('link')).toHaveCount(0);
     await expect(dialog.getByRole('status')).toBeEmpty();
@@ -97,6 +97,8 @@ for (const lang of ['en', 'es'] as const) {
     await phoneFix(page, 101);
     await expect(minutes).toHaveCount(0);
     await expect(dialog).toContainText(es ? 'Tu ubicación todavía no es lo bastante precisa.' : "Your location isn't exact enough yet.");
+    await expect(dialog.locator('.chase-drive-problem')).toContainText(es ? 'No se puede saber si llegarás' : "Can't tell if you'll make it");
+    await expect(dialog).not.toContainText(es ? 'No incluye el tráfico' : 'Traffic not included');
     await expect(dialog.getByRole('status')).toHaveText(es ? 'Se perdió el seguimiento.' : 'Tracking lost.');
     expect((await speechState(page)).lines).toEqual(beforeOff.lines);
     await page.keyboard.press('Escape');
@@ -134,13 +136,32 @@ test('drops a 31-second-old fix, recovers on a new fix and keeps the stop after 
   stopIndex = 3;
   await page.clock.fastForward(31_000);
   await expect(dialog.getByRole('heading')).toContainText('Oak St');
-  await expect(dialog).toContainText('The bus has passed this stop.');
+  await expect(dialog.locator('.chase-drive-problem')).toHaveText('The bus has passed this stop.There is no later stop to catch it at.');
   await expect(minutes).toHaveCount(0);
+  await expect(dialog.locator('.chase-drive-time')).toHaveCount(0);
   await dialog.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(screen.getByRole('button', { name: 'Stop using my location' })).toBeFocused();
 });
 
-test('Back stays reachable with 200% text on a phone in portrait and landscape', async ({ page }) => {
+test('offers the later stops once the bus has passed this one', async ({ page }) => {
+  let stopIndex = 0;
+  const screen = await follow(page, 'en', { liveStop: () => stopIndex });
+  await screen.getByRole('button', { name: 'Catch it by car' }).click();
+  await expect(screen.locator('.chase-best')).toContainText('Oak St');
+  const first = screen.locator('.follow-stop').filter({ has: page.getByRole('button', { name: /^Intercept/ }) }).first();
+  await first.getByRole('button', { name: /^Intercept/ }).click();
+  await first.getByRole('button', { name: 'Start tracking' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('button', { name: 'Back', exact: true })).toBeVisible();
+  stopIndex = 2;
+  await page.clock.fastForward(31_000);
+  await expect(dialog.locator('.chase-drive-problem')).toHaveText('The bus has passed this stop.');
+  await dialog.getByRole('button', { name: 'See later stops', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(screen.locator('.follow-stop').filter({ has: page.getByRole('button', { name: /^Intercept/ }) })).not.toHaveCount(0);
+});
+
+test('Back is always in view with 200% text on a phone in portrait and landscape', async ({ page }) => {
   const screen = await follow(page, 'es');
   await screen.getByRole('button', { name: 'Alcanzarlo en auto' }).click();
   const best = screen.locator('.chase-best');
@@ -153,7 +174,6 @@ test('Back stays reachable with 200% text on a phone in portrait and landscape',
   await page.emulateMedia({ reducedMotion: 'reduce' });
   for (const viewport of [{ width: 390, height: 844 }, { width: 320, height: 640 }, { width: 844, height: 390 }]) {
     await page.setViewportSize(viewport);
-    await back.scrollIntoViewIfNeeded();
     await expect(back).toBeInViewport({ ratio: 1 });
     expect(await dialog.evaluate(el => el.scrollWidth)).toBeLessThanOrEqual(viewport.width);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);

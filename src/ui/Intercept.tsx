@@ -64,8 +64,7 @@ function InterceptPanel({ s, name, point, times, onWait, startTracking }: {
   return <>
     {times && <p>{times}</p>}
     <div className="lock-actions">
-      {startTracking}
-      {links && <a className="primary intercept-maps" href={links.maps} target="_blank" rel="noopener noreferrer">{s.googleMaps}</a>}
+      {links && <a className={startTracking ? 'intercept-maps' : 'primary intercept-maps'} href={links.maps} target="_blank" rel="noopener noreferrer">{s.googleMaps}</a>}
       {links && canShare && <button type="button" onClick={() => void share()}>{s.sendToCar}</button>}
       <button type="button" onClick={onWait}>
         <ButtonLabel translate={other => other.earlierBuses.waitHere}>{s.waitHere}</ButtonLabel>
@@ -74,5 +73,6 @@ function InterceptPanel({ s, name, point, times, onWait, startTracking }: {
     </div>
     <p className="small warn intercept-feedback" role="status">{failed ? s.shareStopFailed : ''}</p>
     <p className="small muted">{links ? s.stopPrivacy : s.stopWithoutPoint}</p>
+    {startTracking}
   </>;
 }

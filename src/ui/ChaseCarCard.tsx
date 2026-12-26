@@ -47,6 +47,6 @@ export function ChaseCarCard({ s, id, now, phone, gps, drives, result, reporting
     <p className={gps === 'on' || gps === 'asking' ? 'small muted' : 'small warn'}>{location}</p>
     {(gps === 'denied' || gps === 'failed') && <button type="button" onClick={retryLocation}>{s.retryRoads}</button>}
     {ready && busDrive && <p className="small muted">{busDrive}</p>}
-    {ready && <p className="small muted">{s.trafficNote(PARK_AND_WALK_MS / 60_000)}</p>}
+    {ready && <p className="small muted">{s.trafficNote} {s.parkNote(PARK_AND_WALK_MS / 60_000)}</p>}
   </section>;
 }
