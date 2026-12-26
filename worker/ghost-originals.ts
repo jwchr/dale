@@ -110,7 +110,10 @@ export class GhostOriginals {
           if ('pack' in candidate) {
             if (processed >= ORIGINALS_PER_STEP || gets >= 2 * ORIGINALS_PER_STEP) return stopped();
             // A pack's first time is a lower bound. Its actual next answer joins the merge after the read.
-            const answers = await this.openPack(candidate.pack, get, io);
+            // Every pack still being read stays whole in memory. The writer never overlaps packs, so past one full pack
+            // of them something is wrong: say so and leave the rest closed, before a Worker's 128 MB runs out (CodeRabbit, #587).
+            const held = queue.reduce((sum, item) => sum + ('row' in item && item.packed ? item.packed.answer.gzip.buffer.byteLength : 0), 0);
+            const answers = held >= RAW_PACK_MAX_BYTES ? 'too-many' : await this.openPack(candidate.pack, get, io);
             if (typeof answers !== 'string') enqueue(this.packedReceipts(prefix, answers, unused));
             else {
               // Reported at once: whatever this pack still held from here on is lost. `bad` keeps it from being opened again.

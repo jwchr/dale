@@ -162,13 +162,22 @@ export async function runRawDrillCli(args, env, request = fetch, print = console
       async list(params) {
         const page = await (await read('/list', params)).json();
         // The reader answers { objects: [[key, size], ...], cursor? }; a cursor means there is more to list.
-        if (!Array.isArray(page?.objects) || !page.objects.every(row => typeof row?.[0] === 'string')
+        if (!Array.isArray(page?.objects) || !page.objects.every(row => Array.isArray(row) && typeof row[0] === 'string')
           || (page.cursor !== undefined && (typeof page.cursor !== 'string' || !page.cursor))) throw new Error('reader-failed');
         return { keys: page.objects.map(row => row[0]), cursor: page.cursor };
       },
       async get(key) {
         const response = await read('/get', { key });
-        return response ? new Uint8Array(await response.arrayBuffer()) : null;
+        if (!response) return null;
+        // Counted while it arrives: a damaged object must not fill the memory before its size is checked.
+        const parts = [];
+        let size = 0;
+        for await (const part of response.body) {
+          size += part.byteLength;
+          if (size > MAX_RAW) throw new Error('reader-failed');
+          parts.push(part);
+        }
+        return new Uint8Array(Buffer.concat(parts, size));
       },
     };
     result = await drill({ bucket, days: values.days?.split(','),
