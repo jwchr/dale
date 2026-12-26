@@ -912,7 +912,7 @@ it('serves live train times across a restart with fleet headers and no extra age
   expect(parseLiveTrains(body)).toEqual(body);
   expect(body).toEqual({
     v: 1, source: LIVE_TRAINS_SOURCE, receivedAt: STATS_NOW, feedAt: STATS_NOW, state: 'live',
-    trains: [{ n: '991', d: '20261207', l: 'PASC', s: [['913', 300, 45]] }],
+    trains: [{ n: '991', d: '20261207', s: [['913', 300, 45]] }],
   });
   expect(await h.storage.get(TRAIN_UPDATES_KEY)).toEqual(body);
   expect(h.upstream).toEqual(calls);

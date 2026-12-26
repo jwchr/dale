@@ -20,7 +20,7 @@ const train = (id = '00091', stops: Stop[] = [stop()], routeId = '10', startDate
 const read = (rows: bindings.transit_realtime.IFeedEntity[], header: Record<string, unknown> = {}) =>
   readTrainUpdates(binaryFeed(rows, { timestamp: NOW / 1000, ...header }), NOW);
 
-it('reports only the public train and stop fields, including delay and an exact track', () => {
+it('reports only train numbers, times and delays, leaving out tracks, lines and canceled trains', () => {
   const packet = read([train('00091', [
     { ...stop(-30), arrival: { time: NOW / 1000 + 120, delay: -45 }, stopTimeProperties: { stopHeadsign: 'Track:4B', assignedStopId: 'private-assignment' } },
     { stopId: '902', arrival: { time: NOW / 1000 - 30, delay: 0 }, stopTimeProperties: { stopHeadsign: 'Train crew note' } },
@@ -29,16 +29,16 @@ it('reports only the public train and stop fields, including delay and an exact 
   expect(packet).toEqual({
     v: 1, source: LIVE_TRAINS_SOURCE, state: 'live', receivedAt: NOW, feedAt: NOW,
     trains: [
-      { n: '91', d: date, l: 'NEC', s: [['901', 180, -30, '4B'], ['902', -30, 0], ['903', null, 112]] },
-      { n: '92', d: date, l: 'PASC', x: true, s: [] },
+      { n: '91', d: date, s: [['901', 180, -30], ['902', -30, 0], ['903', null, 112]] },
     ],
+    omitted: 1,
   });
   expect(readSavedTrainUpdates(packet)).toEqual(packet);
 });
 
-it.each(['track:2', 'Track: 2', 'Track:26/27', 'Track:ABCDE', 'Track:', 'Track:5 ', 'Track:2\n'])('leaves out a headsign of %j', heading => {
-  expect(read([train('91', [{ ...stop(), stopTimeProperties: { stopHeadsign: heading } }])])?.trains[0]?.s)
-    .toEqual([['901', 180, 65]]);
+it('calls exactly 99 minutes unknown, and keeps the delays beside it', () => {
+  expect(read([train('91', [stop(5939), stop(5940), stop(5941), { stopId: '903', departure: { delay: 5940 } }])])?.trains[0]?.s)
+    .toEqual([['901', 180, 5939], ['901', null, null], ['901', 180, 5941], ['903', null, null]]);
 });
 
 it('keeps the positions of malformed and skipped stops without inventing their times', () => {
@@ -53,7 +53,7 @@ it('keeps the positions of malformed and skipped stops without inventing their t
   ])]);
   expect(packet?.trains[0]?.s).toEqual([
     [null, null, null], [null, null, null], ['902', null, null], ['903', 180, null],
-    ['904', null, null, null, true], ['905', null, null], ['906', 300, -15],
+    ['904', null, null], ['905', null, null], ['906', 300, -15],
   ]);
   expect(readSavedTrainUpdates(packet)).toEqual(packet);
 });
@@ -77,8 +77,9 @@ it('treats zero as unknown for PRIN and an entirely zero-only line with three di
     train('101', [stop(0)], '7'), train('102', [stop(0)], '7'), train('103', [{ stopId: '906' }], '7'),
   ]);
   const delays = new Map(packet?.trains.map(train => [train.n, train.s[0]?.[2]]));
+  expect(delays.has('97')).toBe(false);
   expect([...delays]).toEqual(expect.arrayContaining([
-    ['91', null], ['92', null], ['93', null], ['94', null], ['95', 0], ['96', 0], ['97', 90],
+    ['91', null], ['92', null], ['93', null], ['94', null], ['95', 0], ['96', 0],
     ['98', 0], ['99', 0], ['100', 1], ['101', 0], ['102', 0], ['103', null],
   ]));
 });
@@ -90,7 +91,7 @@ it('does not infer zero-only from only the departure, or count canceled or dupli
     train('94', [stop(0)], '11'), train('95', [stop(0)], '11'), train('96', [stop()], '11', date, true),
     train('97', [stop(0)], '14'), train('98', [stop(0)], '14'), train('99', [stop(0)], '14'), train('099', [stop(0)], '14'),
   ]);
-  expect(packet?.trains.filter(train => !train.x).map(train => train.s[0]?.[2])).toEqual(Array(7).fill(0));
+  expect(packet?.trains.map(train => train.s[0]?.[2])).toEqual(Array(7).fill(0));
 });
 
 it.each([
@@ -103,7 +104,7 @@ it.each([
   const feedAt = Date.parse(header);
   const bytes = binaryFeed([train('91', [{ stopId: '901', departure: { time: Date.parse(departure) / 1000 } }], '10', d)],
     { timestamp: feedAt / 1000 });
-  expect(readTrainUpdates(bytes, feedAt + 8_000)?.trains).toEqual([{ n: '91', d, l: 'NEC', s: [['901', delta, null]] }]);
+  expect(readTrainUpdates(bytes, feedAt + 8_000)?.trains).toEqual([{ n: '91', d, s: [['901', delta, null]] }]);
 });
 
 it('rejects unreadable or differential packets and headers outside the allowed time at receipt', () => {
@@ -140,7 +141,7 @@ it('keeps soonest-ending trains under the JSON byte limit in a 749-train synthet
   expect(packet.omitted).toBe(749 - packet.trains.length);
   expect(parseLiveTrains(packet)).toEqual(packet);
   expect(parseLiveTrains({ ...packet, trains: rows.slice(0, 400).map(row => ({
-    n: row.id, d: date, l: 'NEC', s: Array.from({ length: 40 }, () => ['900', 12345, 65, '12A']),
+    n: row.id, d: date, s: Array.from({ length: 40 }, () => ['900', 12345, 65]),
   })) })).toBeUndefined();
   if (process.env.DALE_TRAIN_FIXTURE_SIZE) console.log(JSON.stringify({ inputBytes: binaryFeed(rows).byteLength, size, kept: packet.trains.length, omitted: packet.omitted }));
 });
@@ -152,9 +153,9 @@ it('rejects inconsistent, invalid or extra fields in a saved or app packet', () 
     { ...packet, v: 2 }, { ...packet, source: 'private source' }, { ...packet, crew: 'private' },
     { ...packet, receivedAt: null }, { ...packet, feedAt: NOW / 1000 }, { ...packet, feedAt: NOW + 61_000 },
     { ...packet, omitted: 0 }, { ...packet, omitted: null }, { ...packet, trains: [first, first] },
-    ...[{ n: '091' }, { d: '20261131' }, { l: 'unknown' }, { x: false }, { vehicleId: 'private' },
-      { s: [['901', 180.5, 65]] }, { s: [['901', 180, 65, 'track 2']] }, { s: [['901', 180, null, null, true]] },
-      { s: [['901', 180, 65, null]] }, { s: [[null, 180, 65]] }, { s: [['901', 180, Infinity]] },
+    ...[{ n: '091' }, { d: '20261131' }, { l: 'NEC' }, { x: true }, { vehicleId: 'private' },
+      { s: [['901', 180.5, 65]] }, { s: [['901', 180, 65, '2']] }, { s: [['901', null, null, null, true]] },
+      { s: [['901', 180]] }, { s: [[null, 180, 65]] }, { s: [['901', 180, Infinity]] },
       { s: [undefined] }, { s: Array(1) }, { s: Array(41).fill(['901', 180, 65]) },
     ].map(patch => ({ ...packet, trains: [{ ...first, ...patch }] })),
   ]) {

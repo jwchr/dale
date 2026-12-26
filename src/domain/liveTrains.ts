@@ -1,4 +1,3 @@
-import { railLineByCode } from './railLines';
 import { validServiceDate } from './time';
 
 export const LIVE_TRAINS_PATH = '/v1/trains';
@@ -10,10 +9,9 @@ export const LIVE_TRAINS_MAX_BYTES = 60_000;
 export const LIVE_TRAINS_MAX = 400;
 export const LIVE_TRAIN_MAX_STOPS = 40;
 
-export type LiveTrainStop = readonly [
-  stopId: string | null, seconds: number | null, delay: number | null, track?: string | null, skipped?: true,
-];
-export type LiveTrain = { n: string; d: string; l: string; x?: true; s: readonly LiveTrainStop[] };
+/** Jeff approved train numbers, times and lateness for the public answer, nothing else (D125). */
+export type LiveTrainStop = readonly [stopId: string | null, seconds: number | null, delay: number | null];
+export type LiveTrain = { n: string; d: string; s: readonly LiveTrainStop[] };
 export type LiveTrainReading = {
   v: 1; source: typeof LIVE_TRAINS_SOURCE; receivedAt: number; feedAt: number; state: 'live';
   trains: readonly LiveTrain[]; omitted?: number;
@@ -28,8 +26,6 @@ export function trainNumber(value: unknown): string | undefined {
 }
 export const liveTrainKey = (number: string, date: string) => number + ':' + date;
 export const validTrainStopId = (id: unknown): id is string => typeof id === 'string' && /^[0-9A-Za-z_-]{1,32}$/.test(id);
-export const trainTrack = (text: unknown): string | undefined =>
-  typeof text === 'string' ? /^Track:([a-zA-Z0-9]{1,4})$/.exec(text)?.[1] : undefined;
 export const validTrainDelay = (value: unknown): value is number =>
   typeof value === 'number' && Number.isInteger(value) && value >= -2147483648 && value <= 2147483647;
 export const validTrainTimestamp = (value: unknown): value is number =>
@@ -48,12 +44,10 @@ const only = (value: Record<string, unknown>, fields: readonly string[]) =>
   Object.keys(value).every(key => fields.includes(key));
 
 function validStop(stop: unknown, feedAt: number): stop is LiveTrainStop {
-  if (!Array.isArray(stop) || stop.length < 3 || stop.length > 5) return false;
-  const [id, seconds, delay, track, skipped] = stop;
+  if (!Array.isArray(stop) || stop.length !== 3) return false;
+  const [id, seconds, delay] = stop;
   if (id !== null && !validTrainStopId(id)) return false;
-  if (stop.length === 5) return skipped === true && seconds === null && delay === null && track === null;
-  if (id === null) return stop.length === 3 && seconds === null && delay === null;
-  if (stop.length === 4 && (typeof track !== 'string' || !/^[a-zA-Z0-9]{1,4}$/.test(track))) return false;
+  if (id === null) return seconds === null && delay === null;
   return (seconds === null || (Number.isSafeInteger(seconds) && validTrainTimestamp(feedAt + seconds * 1000)))
     && (delay === null || validTrainDelay(delay));
 }
@@ -75,10 +69,9 @@ export function parseLiveTrains(value: unknown): LiveTrainPacket | undefined {
   if (Object.hasOwn(value, 'omitted') && (typeof omitted !== 'number' || !Number.isSafeInteger(omitted) || omitted <= 0)) return;
   const seen = new Set<string>();
   for (const train of trains) {
-    if (!record(train) || !only(train, ['n', 'd', 'l', 'x', 's'])) return;
-    const { n, d, l, x, s } = train;
+    if (!record(train) || !only(train, ['n', 'd', 's'])) return;
+    const { n, d, s } = train;
     if (typeof n !== 'string' || trainNumber(n) !== n || !validServiceDate(d)
-      || typeof l !== 'string' || !railLineByCode(l) || (Object.hasOwn(train, 'x') && x !== true)
       || !Array.isArray(s) || s.length > LIVE_TRAIN_MAX_STOPS) return;
     for (const stop of s) if (!validStop(stop, feedAt)) return;
     const key = liveTrainKey(n, d);

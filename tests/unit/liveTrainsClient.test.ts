@@ -7,7 +7,7 @@ const { createLiveTrainsLoader } = await import('../../src/data/liveTrains');
 const NOW = Date.parse('2026-11-04T12:20:00Z'), API = 'https://test-worker.invalid';
 const packet: LiveTrainReading = {
   v: 1, source: LIVE_TRAINS_SOURCE, receivedAt: NOW, feedAt: NOW, state: 'live',
-  trains: [{ n: '91', d: '20261103', l: 'NEC', s: [['901', 120, 45]] }],
+  trains: [{ n: '91', d: '20261103', s: [['901', 120, 45]] }],
 };
 class TestPage extends EventTarget {
   hidden = false;
