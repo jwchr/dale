@@ -9,6 +9,9 @@ export type RoadAnswer = { type: 'failed' } | {
   result: { state: 'outside' } | { state: 'ready'; drives: readonly (Drive | undefined)[] };
 };
 
+/** 600 KB: a minute is enough even on a weak signal. Without a limit a stalled download never offers "Try again". */
+export const ROADS_TIMEOUT_MS = 60_000;
+
 export function roadRouting(send: (answer: RoadAnswer) => void, fetchRoads: typeof fetch = fetch) {
   let graph: Promise<RoadGraph> | undefined;
   return async (request: RoadRequest) => {
@@ -16,7 +19,7 @@ export function roadRouting(send: (answer: RoadAnswer) => void, fetchRoads: type
       if (request.type === 'load') {
         graph ??= (async () => {
           if (typeof DecompressionStream === 'undefined') throw new Error('Gzip unavailable');
-          const response = await fetchRoads(request.url, { cache: 'no-cache' });
+          const response = await fetchRoads(request.url, { cache: 'no-cache', signal: AbortSignal.timeout(ROADS_TIMEOUT_MS) });
           if (!response.ok || !response.body) throw new Error('Road map unavailable');
           const unpacked = response.body.pipeThrough(new DecompressionStream('gzip'));
           return parseRoads(await new Response(unpacked).arrayBuffer());
