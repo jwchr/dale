@@ -27,3 +27,10 @@ Anderson Street (AS) and Essex Street (EX) with line PV, Secaucus Lower Level (T
 - A board NJ Transit has replaced with a fullscreen station message (`STATIONMSGS` entry with `MSG_TYPE` "fullscreen" and empty `ITEMS`, per RailData V2.1 section 7 as quoted in review) is `unavailable` with reason `service-message`, not an empty board. Dale never shows agency message text.
 - Secaucus Lower Level (TS) tracks 1 to 4 are shown as signed for riders (G, F, H, E), per RailData V2.1 Appendix II as quoted in review and the `jtarrio/raildata` SpecialTracks table. No other station is translated. No connection is ever guaranteed.
 - Not live until the Worker is deployed (owner told first).
+
+## Live times by train number
+
+- `GET /v1/trains` takes no query. It reuses the Worker’s existing rail GTFS-RT trip update poll and makes zero extra NJ Transit requests. The private raw archive is unchanged. One derived row can be saved per poll from spare write budget.
+- The answer gives NJ Transit as the source, the feed and receipt times in Unix milliseconds, and trains keyed by their public timetable number and agency service date. Stop times are signed seconds from the feed time. A missing time or delay is null. A fifth tuple value of `true` marks a skipped stop. A track is included only when NJ Transit supplies `Track:` followed by one to four letters or digits.
+- After five minutes from the feed time or receipt, whichever is earlier, the answer is `unavailable` with an empty list. Live answers may be cached for 15 seconds. The app also checks the age when reading a cached answer. `omitted` counts train entries excluded by validation, duplicates or size limits.
+- To check after deployment, request `/v1/trains` with no query. Inspect `state`, `feedAt`, `receivedAt` and `omitted`. A request with a query should return 400. When the feed is old or missing, check for an empty list and `cache-control: no-store`. Train cards can load the shared subscriber with `import('../data/liveTrains')` when they need it.
