@@ -1,11 +1,11 @@
-import { agencyRssLink, type LatestGroup, type LatestItem, type LatestResponse, type LatestSource } from '../src/domain/latestReadings';
+import { agencyRssLink, LATEST_MAX_ITEMS, type LatestGroup, type LatestItem, type LatestResponse, type LatestSource } from '../src/domain/latestReadings';
 import { zonedWallTime } from '../src/domain/time';
 import { rssItems } from './latest-rss';
 import { TRAFFIC_SOURCES, withoutBom } from './traffic-archive';
 import { ALERTS, ROTATION, weatherSourceName } from './weather-archive';
 
 export const LATEST_MAX_BYTES = 512 * 1024;
-const MAX_ITEMS = 100, MAX_TEXT = 600;
+const MAX_TEXT = 600;
 const agencies = {
   port: 'Port Authority', roads: '511NJ', transit: 'NJ Transit', weather: 'National Weather Service',
 };
@@ -188,9 +188,9 @@ function parseReading(name: string, text: string): { items: LatestItem[]; omitte
     const display = items.filter(item => Object.keys(item).length);
     // A nonempty answer with nothing to show (an error record, say) keeps the last good items (CodeRabbit, #482).
     if (items.length && !display.length) return;
-    if (display.length <= MAX_ITEMS) return { items: display };
+    if (display.length <= LATEST_MAX_ITEMS) return { items: display };
     const newest = display.map(item => ({ item, at: itemTime(item) })).sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
-    return { items: newest.slice(0, MAX_ITEMS).map(({ item }) => item), omitted: display.length - MAX_ITEMS };
+    return { items: newest.slice(0, LATEST_MAX_ITEMS).map(({ item }) => item), omitted: display.length - LATEST_MAX_ITEMS };
   } catch { /* The private collector's acceptance and saved response are independent. */ }
 }
 
