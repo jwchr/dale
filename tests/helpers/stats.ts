@@ -1,4 +1,4 @@
-import { type AvailableStats, type LineStats, type RegionStats } from '../../src/domain/stats';
+import { type AvailableStats, type LineStats, type RegionStats, type TrainStats } from '../../src/domain/stats';
 
 export const STATS_NOW = Date.parse('2026-12-07T14:16:00-05:00');
 export const SAMPLE_AT = STATS_NOW - 120_000;
@@ -27,5 +27,21 @@ export function statsSample(): AvailableStats {
       { route: '163', scheduledAt: Date.UTC(2026, 11, 6, 22, 5), to: null, runs: [false, true, true, false, true, false, false] }] },
     records: { since: '2026-12-01', worstDelay: { delayMs: 47 * 60_000, since: '2026-11-20', sourceAt: STATS_NOW - 3600_000 },
       busiestDay: { date: '2026-12-05', distinct: 2041 }, mostMiles: { date: '2026-12-04', miles: 152_300 } },
+  };
+}
+
+export function trainStatsSample(): TrainStats {
+  const coast = { line: 'NJCL', measured: 200, notMeasured: 3, cutShort: 2, canceled: 1, knownDays: 1, allDays: 1,
+    onTimeShare: 199 / 200, median: 0, nineInTen: 1 };
+  const shuttle = { line: 'PRIN', measured: 0, notMeasured: 4, cutShort: 0, canceled: 0, knownDays: 0, allDays: 1,
+    onTimeShare: null, median: null, nineInTen: null, zeroOnly: true } as const;
+  return {
+    yesterday: { date: '2026-12-06', partial: true, unknownLine: 1, lines: [shuttle, coast] },
+    week: { from: '2026-11-30', through: '2026-12-06', countedDays: 5, partial: 2, unknownLine: 2, lines: [
+      { ...coast, measured: 450, knownDays: 3, allDays: 5, onTimeShare: 422 / 450, median: 1, nineInTen: 6 },
+      { ...shuttle, notMeasured: 20, allDays: 5 },
+      { ...coast, line: 'MNBN', measured: 200, notMeasured: 0, cutShort: 0, canceled: 0, knownDays: 1, allDays: 5,
+        onTimeShare: 1 / 200, median: 'over', nineInTen: 'over' },
+    ] },
   };
 }

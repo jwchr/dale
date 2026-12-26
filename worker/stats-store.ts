@@ -13,6 +13,7 @@ import { NJ_COUNTIES } from './nj-counties';
 import { readGhostRuns, readGhostSkippedDays } from './transit-trouble';
 import { METHOD_VERSION, parseTroubleDay, parseTroubleSummary } from './transit-trouble-summary';
 import { readSavedTrains, type TrainFleet } from './train-fleet';
+import { TrainStatsStore } from './train-stats';
 
 // Save after every answer (they come about 30 s apart): Cloudflare drops an idle Durable Object from memory after
 // about 10 seconds, so nearly every wake starts from the saved copy. A 5-minute save lost most of Dec 21 and 22, 2026.
@@ -97,7 +98,8 @@ export class StatsStore {
   private saving?: Promise<void>;
   private lastCheckpointAttempt?: number;
   private dayTable = false;
-  private cached?: { until: number; body: Promise<string> };
+  private cached?: { until: number; data: Promise<StatsResponse>; bus?: Promise<string>; withTrains?: Promise<string> };
+  private trainStats: TrainStatsStore;
   private ghostCache?: { day: string; until: number; value: GhostStats | null };
   /** False until the saved checkpoint was read (or found missing), so a failed read never lets a new answer overwrite it. */
   private ready = false;
@@ -108,6 +110,7 @@ export class StatsStore {
     private bucket?: HistoryBucket, private troubleEnabled = false,
     private stopped?: (reason: 'storage-limit' | 'write-budget', at: number) => void) {
     this.tally = createStatsTally({ now, counties: NJ_COUNTIES });
+    this.trainStats = new TrainStatsStore(storage);
   }
 
   private restoring?: Promise<void>;
@@ -219,7 +222,7 @@ export class StatsStore {
   }
 
   /** Null while the saved checkpoint cannot be read, so the caller answers "try again" instead of "not turned on". */
-  async body(now: number): Promise<string | null> {
+  async body(now: number, includeTrains = false): Promise<string | null> {
     if (!this.ready) { try { await this.restore(now); } catch { return null; } }
     const slice = this.tally.snapshot(now);
     if (slice.sourceAt === null || slice.since === null) return JSON.stringify(STATS_OFF);
@@ -228,9 +231,15 @@ export class StatsStore {
     if (slice.sourceAt > now) return null;
     if (!this.cached || now >= this.cached.until) {
       const base = { ...slice, sourceAt: slice.sourceAt, since: slice.since };
-      this.cached = { until: now + CACHE_MS, body: this.build(base).then(body => JSON.stringify(body)) };
+      this.cached = { until: now + CACHE_MS, data: this.build(base) };
     }
-    return this.cached.body;
+    const cache = this.cached;
+    if (!includeTrains) return cache.bus ??= cache.data.then(body => JSON.stringify(body));
+    return cache.withTrains ??= cache.data.then(body => {
+      // A train read failure has no bearing on the bus numbers.
+      const trains = attempt(() => this.trainStats.read());
+      return JSON.stringify(trains ? { ...body, trains } : body);
+    });
   }
 
   private async build(base: Omit<AvailableStats, 'yesterday' | 'ghost' | 'records'>): Promise<StatsResponse> {
