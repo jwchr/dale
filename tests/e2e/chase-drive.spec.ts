@@ -144,8 +144,8 @@ test('drops a 31-second-old fix, recovers on a new fix and keeps the stop after 
 });
 
 test('a pass worked out from GPS is not credited to the earlier report of the bus at the stop', async ({ page }) => {
-  let stopIndex = 0, gps: 'short' | 'past' | undefined;
-  const screen = await follow(page, 'en', { liveStop: () => stopIndex, gps: () => gps });
+  let stopIndex = 0, down = false, gps: 'short' | 'past' | undefined;
+  const screen = await follow(page, 'en', { liveStop: () => stopIndex, gps: () => gps, down: () => down });
   await screen.getByRole('button', { name: 'Catch it by car' }).click();
   const best = screen.locator('.chase-best');
   await best.getByRole('button', { name: /Oak St/ }).click();
@@ -156,7 +156,12 @@ test('a pass worked out from GPS is not credited to the earlier report of the bu
   await page.clock.fastForward(301_000);
   await expect(dialog.locator('.chase-drive-problem')).toHaveText('The bus was reported at this stop.');
   await expect(dialog).toContainText(/NJ Transit report · \d+ sec ago/);
-  gps = 'past';
+  // Known news about this stop stays through a lost connection, as a pass, a skip and a cancellation do.
+  down = true;
+  await page.clock.fastForward(31_000);
+  await expect(dialog).toContainText(/NJ Transit report · (3\d|4\d|5\d) sec ago/);
+  await expect(dialog.locator('.chase-drive-problem')).toHaveText('The bus was reported at this stop.');
+  [gps, down] = ['past', false];
   await page.clock.fastForward(31_000);
   await expect(dialog.locator('.chase-drive-problem')).toContainText('The bus has passed this stop.');
   await expect(dialog).toContainText(/Dale’s estimate from NJ Transit GPS · \d+ sec ago/);

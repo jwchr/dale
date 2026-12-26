@@ -171,8 +171,8 @@ export function FollowStops({ ds, dep, session, lang, now, live, origin, toStopI
     const reached = gpsReport?.reached ?? -1;
     const gpsPassed = gpsReport && (reached > index || (reached === index && gpsReport.at < gpsReport.observedAt));
     const busProblem = lock.status === 'cancelled' ? t.live.cancelled : skipped.has(index) ? s.skippedStop
-      : callIndex > index || gpsPassed ? s.passedStop : !reporting ? s.notReporting
-      : callIndex === index || reached === index ? s.reportedAtStop : !stop?.bus ? s.noBusTime : undefined;
+      : callIndex > index || gpsPassed ? s.passedStop : callIndex === index || reached === index ? s.reportedAtStop
+      : !reporting ? s.notReporting : !stop?.bus ? s.noBusTime : undefined;
     const road = drives && drives !== 'failed' ? drives : undefined;
     const phoneProblem = !usablePhone ? chaseGpsProblem(s, gps) ?? s.carWaiting : locationProblem(usablePhone);
     function locationProblem(fix: NonNullable<typeof usablePhone>) {
