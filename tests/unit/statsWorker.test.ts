@@ -1,13 +1,16 @@
 import { DatabaseSync } from 'node:sqlite';
+import { gunzipSync } from 'node:zlib';
 import { afterEach, expect, it, vi } from 'vitest';
 import { parseStats, YESTERDAY_ROUTES } from '../../src/domain/stats';
 import { FLEET2_PATH, FLEET3_PATH, FLEET_CACHE_S, FLEET_SOURCE, FLEET_TRAIN_SOURCE, FLEET_MAX_AGE_MS, FLEET_PATH, readFleet, readFleet2 } from '../../src/domain/fleet';
 import { LIVE_ANSWERED_AT_HEADER } from '../../src/domain/serverClock';
+import { LIVE_PATH, LIVE_PATH_SOURCE, parseLivePath, type LivePathReading } from '../../src/domain/livePath';
 import { LIVE_TRAINS_PATH, LIVE_TRAINS_SOURCE, parseLiveTrains } from '../../src/domain/liveTrains';
 import { createFeedClass, createRouter } from '../../worker/service';
 import { DATABASE_HEADROOM_BYTES } from '../../worker/arrival-confidence';
 import { StatsStore } from '../../worker/stats-store';
 import { HistoryJournal } from '../../worker/history-journal';
+import { PATH_CHECKPOINT_KEY as PATH_KEY, type SavedReading } from '../../worker/latest-readings';
 import { GHOST_BUCKETS, GHOST_MISS_RULE, TROUBLE_ROUTES, type GhostRollup, type TripKey } from '../../worker/ghost-rollup';
 import { rollupKey } from '../../worker/owner-routes';
 import { METHOD_VERSION, updateSummary } from '../../worker/transit-trouble-summary';
@@ -17,15 +20,24 @@ import { bus, giveAnswer, STATS_NOW } from '../helpers/stats';
 
 const databases: DatabaseSync[] = [];
 const TRAIN_UPDATES_KEY = 'live-trains-v1';
+const PATH_AT = STATS_NOW - 76_000;
+const pathFixture = (headSign = 'Hoboken') => JSON.stringify({
+  results: [{ consideredStation: '33S', destinations: [{ label: 'ToNJ', messages: [
+    { target: 'HOB', headSign, secondsToArrival: '123', lastUpdated: new Date(PATH_AT).toISOString(), arrivalTimeMessage: '2 min',
+      lineColor: 'test color', vehicleId: 'private fixture id' },
+    { target: 'JSQ', headSign: 'Journal Square', secondsToArrival: '10', lastUpdated: new Date(PATH_AT).toISOString() },
+  ] }] }],
+});
 afterEach(() => { vi.restoreAllMocks(); for (const db of databases.splice(0)) db.close(); });
 
-function harness(start = STATS_NOW, railEnabled = false) {
+function harness(start = STATS_NOW, railEnabled = false, trafficEnabled = false) {
   const db = new DatabaseSync(':memory:'); databases.push(db);
   const values = new Map<string, unknown>(), objects = new Map<string, ArrayBuffer>(), upstream: string[] = [];
   let alarm: number | null = null, now = start, failStatsPut = false, failStatsGet = false, failGhostRead = false, failTroubleRead = false;
   let count = 1, lon = 0.1, railInBus = false;
   let railAnswer: 'train' | 'garbage' | 'failed' | 'empty' = 'train', busFails = false;
   let trainUpdate: 'empty' | 'train' | 'garbage' | 'failed' = 'empty', trainFeedAt: number | undefined;
+  let pathText: string | null = pathFixture(), failPathPut = false;
   let onTrainUpdatesPut: (() => Promise<void>) | undefined;
   let onStatsPut: (() => Promise<void>) | undefined;
   const dayInserts: string[] = [];
@@ -35,6 +47,7 @@ function harness(start = STATS_NOW, railEnabled = false) {
       if (failStatsPut) throw new Error('fixture put refused');
     }
     if (key === TRAIN_UPDATES_KEY) await onTrainUpdatesPut?.();
+    if (key === PATH_KEY && failPathPut) throw new Error('fixture PATH put refused');
     values.set(key, structuredClone(data));
   });
   const get = vi.fn(async (key: string) => {
@@ -65,6 +78,10 @@ function harness(start = STATS_NOW, railEnabled = false) {
   const fetch: typeof globalThis.fetch = async (url, init) => {
     const target = new URL(String(url)), method = target.pathname.split('/').pop()!;
     upstream.push(method);
+    if (method === 'ridepath.json') return pathText === null ? new Response(null, { status: 500 }) : new Response(pathText);
+    if (method === 'crossingtimesapi.json') return Response.json([{ crossingDisplayName: 'Test Crossing', routeTravelTime: 12 + (now - start) / 60_000 }]);
+    if (method === 'everbridge' || method === 'incidents') return Response.json({ data: [] });
+    if (method.endsWith('.xml') || method.startsWith('RSS')) return new Response('<rss><channel></channel></rss>');
     if (method === 'authenticateUser') return Response.json({ Authenticated: 'True', UserToken: 'synthetic-token' });
     if (railEnabled && target.pathname.startsWith('/api/GTFSRT/')) {
       if (method === 'getToken') return Response.json({ Authenticated: 'True', UserToken: 'synthetic-rail-token' });
@@ -106,6 +123,7 @@ function harness(start = STATS_NOW, railEnabled = false) {
   const env = {
     HISTORY_COLLECTION: 'enabled', RAW_ARCHIVE: 'enabled', BUSDV_RAW: 'enabled', TRANSIT_TROUBLE: 'on',
     ...(railEnabled ? { RAIL_GTFSRT_RAW: 'enabled' } : {}),
+    ...(trafficEnabled ? { TRAFFIC_RAW: 'enabled' } : {}),
     NJT_API_USERNAME: 'synthetic', NJT_API_PASSWORD: 'synthetic', HISTORY_ARCHIVE: bucket,
     PUBLIC_READS: { limit: vi.fn(async () => ({ success: true })) },
     FEED: { idFromName: () => 'one', get: () => actor },
@@ -126,6 +144,8 @@ function harness(start = STATS_NOW, railEnabled = false) {
     includeRailInBus: () => { railInBus = true; },
     railAnswer: (answer: typeof railAnswer) => { railAnswer = answer; },
     trainUpdate: (answer: typeof trainUpdate, at?: number) => { trainUpdate = answer; trainFeedAt = at; },
+    pathAnswer: (answer: string | null) => { pathText = answer; },
+    failPathSave: () => { failPathPut = true; },
     beforeTrainUpdatesPut: (fn: () => Promise<void>) => { onTrainUpdatesPut = fn; },
     busFails: () => { busFails = true; },
     alarm: async () => { await actor.alarm(); }, restart: (paused = false) => {
@@ -1028,4 +1048,151 @@ it('does not hold the alarm open while saving the derived train row', async () =
     expect(trainWrites(h)).toHaveLength(1);
     expect(await (await h.request(LIVE_TRAINS_PATH)).json()).toMatchObject({ state: 'live', feedAt: STATS_NOW + 30_000 });
   } finally { release(); }
+});
+
+const pathWrites = (h: ReturnType<typeof harness>) => h.put.mock.calls.filter(([key]) => key === PATH_KEY);
+
+it('serves only the PATH allowlist across restart and reuses the unchanged raw traffic archive and cadence', async () => {
+  const h = harness(STATS_NOW, true, true);
+  const missing = await h.request(LIVE_PATH);
+  expect(missing.headers.get('cache-control')).toBe('no-store');
+  expect(await missing.json()).toEqual({ v: 1, source: LIVE_PATH_SOURCE, receivedAt: null, state: 'unavailable', trains: [] });
+  expect(h.upstream).toEqual([]);
+  h.pathAnswer(pathFixture().replace('Journal Square', 'Unknown Fixture'));
+  await h.alarm();
+  expect(pathWrites(h)).toHaveLength(1);
+  const calls = [...h.upstream];
+  expect(calls.filter(name => name === 'ridepath.json')).toHaveLength(1);
+  const key = [...h.objects.keys()].find(key => key.includes('/traffic-poll/') && key.endsWith('.json.gz'))!;
+  expect(key).toBeDefined();
+  const bundle = JSON.parse(gunzipSync(new Uint8Array(h.objects.get(key)!)).toString());
+  expect(bundle.responses.find((row: { source: string }) => row.source === 'pathArrivals').text)
+    .toBe(pathFixture().replace('Journal Square', 'Unknown Fixture'));
+
+  h.time(STATS_NOW + 45_000);
+  h.restart();
+  const response = await h.request(LIVE_PATH), rail = await h.request(LIVE_TRAINS_PATH);
+  expect(response.status).toBe(200);
+  for (const header of ['access-control-allow-origin', 'vary', 'cache-control', 'x-content-type-options', 'access-control-expose-headers', 'content-type']) {
+    expect(response.headers.get(header)).toBe(rail.headers.get(header));
+  }
+  expect(response.headers.get(LIVE_ANSWERED_AT_HEADER)).toMatch(/^\d+$/);
+  const body = await response.json();
+  expect(parseLivePath(body)).toEqual(body);
+  expect(body).toEqual({
+    v: 1, source: LIVE_PATH_SOURCE, receivedAt: STATS_NOW, state: 'live', omitted: 1,
+    trains: [{ station: '33S', direction: 'NJ', target: 'HOB', viaHoboken: false, at: PATH_AT / 1000, expectedAt: PATH_AT / 1000 + 123 }],
+  });
+  // Walk every public field, including rows, independently of the production parser.
+  const fields = (value: unknown, prefix = ''): string[] =>
+    value && typeof value === 'object' ? Object.entries(value).flatMap(([key, child]) => fields(child, prefix + key + '.'))
+      : [prefix.slice(0, -1)];
+  expect(fields(body).sort()).toEqual([
+    'omitted', 'receivedAt', 'source', 'state', 'trains.0.at', 'trains.0.direction', 'trains.0.expectedAt', 'trains.0.station',
+    'trains.0.target', 'trains.0.viaHoboken', 'v',
+  ]);
+  const latest = await (await h.request('/v1/latest')).json();
+  expect(latest.sources.find((source: { name: string }) => source.name === 'pathArrivals').items[0]).toEqual({
+    consideredStation: '33S', label: 'ToNJ', headSign: 'Hoboken', arrivalTimeMessage: '2 min', lastUpdated: new Date(PATH_AT).toISOString(),
+  });
+  expect(h.upstream).toEqual(calls);
+  await h.alarm();
+  expect(h.upstream.filter(name => name === 'ridepath.json')).toHaveLength(1);
+  expect(pathWrites(h)).toHaveLength(1);
+});
+
+it('can rebuild PATH from the original seconds in a legacy latest row', async () => {
+  const h = harness();
+  await h.storage.put(PATH_KEY, { receivedAt: STATS_NOW, text: pathFixture() });
+  h.restart();
+  expect(await (await h.request(LIVE_PATH)).json()).toMatchObject({
+    state: 'live', receivedAt: STATS_NOW, trains: [{ expectedAt: PATH_AT / 1000 + 123 }, { expectedAt: PATH_AT / 1000 + 10 }],
+  });
+  expect(h.upstream).toEqual([]);
+});
+
+it('rejects PATH queries and wrong methods and shares the public rate limit', async () => {
+  const h = harness();
+  for (const query of ['?station=33S', '?']) expect((await h.request(LIVE_PATH + query)).status).toBe(400);
+  for (const method of ['POST', 'HEAD', 'DELETE']) {
+    const response = await h.request(LIVE_PATH, method);
+    expect(response.status).toBe(405);
+    expect(response.headers.get('allow')).toBe('GET');
+  }
+  expect((await h.request(LIVE_PATH, 'OPTIONS')).status).toBe(204);
+  h.rateLimit.mockResolvedValueOnce({ success: false });
+  const limited = await h.request(LIVE_PATH);
+  expect(limited.status).toBe(429);
+  expect(limited.headers.get('retry-after')).toBe('60');
+  expect(h.upstream).toEqual([]);
+});
+
+it('serves past PATH rows while the packet is fresh and makes a stale PATH packet unavailable', async () => {
+  const h = harness(STATS_NOW, false, true);
+  await h.alarm();
+  h.time(STATS_NOW + 300_000);
+  expect(await (await h.request(LIVE_PATH)).json()).toMatchObject({
+    receivedAt: STATS_NOW, state: 'live', trains: [{ expectedAt: PATH_AT / 1000 + 123 }, { expectedAt: PATH_AT / 1000 + 10 }],
+  });
+  h.time(STATS_NOW + 300_001);
+  h.restart();
+  const stale = await h.request(LIVE_PATH);
+  expect(stale.headers.get('cache-control')).toBe('no-store');
+  expect(await stale.json()).toEqual({ v: 1, source: LIVE_PATH_SOURCE, receivedAt: STATS_NOW, state: 'unavailable', trains: [] });
+});
+
+it('refuses a corrupt PATH checkpoint on restart', async () => {
+  const h = harness(STATS_NOW, false, true);
+  await h.alarm();
+  const saved = (await h.storage.get<SavedReading>(PATH_KEY))!;
+  const path = saved.path as LivePathReading;
+  expect(path.trains).toHaveLength(2);
+  await h.storage.put(PATH_KEY, { ...saved, path: { ...path, trains: [{ ...path.trains[0], station: 'WTC' }] } });
+  h.restart();
+  expect(await (await h.request(LIVE_PATH)).json()).toMatchObject({ state: 'unavailable', trains: [] });
+  expect(h.upstream.filter(name => name === 'ridepath.json')).toHaveLength(1);
+});
+
+it('serves PATH from memory when the spare budget is spent and checkpoints an unchanged reply when budget returns', async () => {
+  const h = harness(STATS_NOW, false, true);
+  await h.alarm();
+  expect(pathWrites(h)).toHaveLength(1);
+  const reserve = vi.spyOn(HistoryJournal.prototype, 'reserveSpareWrites').mockReturnValue(false);
+  h.time(STATS_NOW + 60_000);
+  await h.alarm();
+  expect(reserve).toHaveBeenCalledWith(1, STATS_NOW + 60_000);
+  expect(pathWrites(h)).toHaveLength(1);
+  expect(await (await h.request(LIVE_PATH)).json()).toMatchObject({ state: 'live', receivedAt: STATS_NOW + 60_000 });
+  reserve.mockRestore();
+  h.time(STATS_NOW + 120_000);
+  await h.alarm();
+  expect(pathWrites(h)).toHaveLength(2);
+  h.restart();
+  expect(await (await h.request(LIVE_PATH)).json()).toMatchObject({ state: 'live', receivedAt: STATS_NOW + 120_000 });
+});
+
+it('keeps the last good PATH reading through collection, parsing, and save failures', async () => {
+  const h = harness(STATS_NOW, true, true);
+  h.trainUpdate('train');
+  await h.alarm();
+  const first = await (await h.request(LIVE_PATH)).json();
+  for (const [elapsed, input] of [[60_000, null], [120_000, '{"results":[]}']] as const) {
+    h.pathAnswer(input);
+    h.time(STATS_NOW + elapsed);
+    await h.alarm();
+    h.restart();
+    expect(await (await h.request(LIVE_PATH)).json()).toEqual(first);
+    expect(await (await h.request(LIVE_TRAINS_PATH)).json()).toMatchObject({ state: 'live' });
+    expect(readFleet2(await (await h.request(FLEET3_PATH)).json())?.vehicles.some(vehicle => vehicle.kind === 'bus')).toBe(true);
+    const latest = await (await h.request('/v1/latest')).json();
+    expect(latest.sources.find((source: { name: string }) => source.name === 'crossingTimes').receivedAt).toBe(STATS_NOW + elapsed);
+  }
+  expect([...h.objects.keys()].filter(key => key.includes('/traffic-poll/') && key.endsWith('.json.gz'))).toHaveLength(3);
+  h.failPathSave();
+  h.pathAnswer(pathFixture());
+  h.time(STATS_NOW + 180_000);
+  await h.alarm();
+  expect(await (await h.request(LIVE_PATH)).json()).toMatchObject({ state: 'live', receivedAt: STATS_NOW + 180_000 });
+  h.restart();
+  expect(await (await h.request(LIVE_PATH)).json()).toEqual(first);
 });
