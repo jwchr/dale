@@ -10,9 +10,15 @@ import type { VehicleObservation } from '../src/domain/lock';
 import { LIVE_SOURCE } from '../src/domain/liveBus';
 import type { Dataset } from '../src/domain/types';
 import { addDays, localYmd } from '../src/domain/time';
-import { ArrivalDays, MAX_ROW_BYTES, noDays, type DaysCounters } from './arrival-days';
+import type { OldNew, ReplayCheck } from '../src/domain/arrivalDaysCompare';
+import { ArrivalDays, MAX_ROW_BYTES, noDays, type DaysCounters, type HourPlace } from './arrival-days';
 import type { HistoryStorage } from './history-journal';
 
+/**
+ * Which history answers. Both are written, so going from one to the other loses nothing. It becomes true in its own
+ * change, after the replay check and the comparison on the live server show no unexplained difference.
+ */
+export const ANSWER_FROM_DAYS = false;
 export const CONFIDENCE_SOURCE = `${LIVE_SOURCE}, measured by Dale`;
 export const FOLD_MS = 3600_000, CATCH_UP_MS = 300_000, MAX_FOLD_BATCHES = 240, FIRST_CONTEXT_MS = 15 * 60_000;
 // D121: 900 MB beside the 400 MB journal still leaves the other side stores about 500 MB under the shared 1.8 GB room.
@@ -61,7 +67,7 @@ export class ArrivalConfidence {
   /** Why the last apply() refused, so health names the real limit (Neon DEEP Nov 26). */
   private refusal: 'storage-limit' | 'write-budget' = 'write-budget';
   constructor(private readonly storage: HistoryStorage, private readonly ds: Dataset, private readonly contextKey: string,
-    private readonly stopped?: (reason: 'storage-limit' | 'write-budget', at: number) => void) {
+    private readonly stopped?: (reason: 'storage-limit' | 'write-budget', at: number) => void, private readonly fromDays = ANSWER_FROM_DAYS) {
     storage.sql.exec('CREATE TABLE IF NOT EXISTS dale_arrival_meta (id INTEGER PRIMARY KEY CHECK(id IN (1,2)), body TEXT NOT NULL)');
     storage.sql.exec('CREATE TABLE IF NOT EXISTS dale_arrival_rows (route TEXT NOT NULL, direction INTEGER NOT NULL, day_type TEXT NOT NULL, hour INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY(route,direction,day_type,hour)) WITHOUT ROWID');
     this.days = new ArrivalDays(storage);
@@ -93,9 +99,22 @@ export class ArrivalConfidence {
   }
   /** The endpoint's answer for one key: one primary-key read, aggregates only. */
   answer(key: ConfidenceKey, pool = false): ConfidenceAnswer {
+    if (this.fromDays) return this.answerFromDays(key, pool);
     const cells = this.row(key)?.row.cells, id = cellId(key);
     return summarize(cells && Object.hasOwn(cells, id) ? cells[id] : undefined, key, CONFIDENCE_SOURCE, pool ? cells : undefined);
   }
+  private answerFromDays(key: ConfidenceKey, pool: boolean): ConfidenceAnswer {
+    const cells = this.days.cells(key, this.ds.meta.timezone, pool);
+    const answer = summarize(cells[cellId(key)], key, CONFIDENCE_SOURCE, pool ? cells : undefined);
+    if (answer.state === 'ready' && answer.scope === 'hour') return answer;
+    const meta = this.read(), days = meta.checkpoint === undefined ? undefined : this.days.scheduled(key, meta.checkpoint, meta.days?.since?.[key.route], this.ds.meta.timezone);
+    return days ? { ...answer, scheduledDays: days } : answer;
+  }
+  /** The proof before the switch: a replayed batch, and then both histories side by side. No write. */
+  checkReplay(events: readonly ArrivalEvent[], out: ReplayCheck, matched: Record<string, number>, recent: ReadonlySet<string>) { return this.days.check(this.days.batch(events), out, matched, recent); }
+  compareHistories(after: HourPlace | undefined, out: OldNew, arrivals: Record<string, number>) { return this.days.compare(after, this.ds.meta.timezone, out, arrivals); }
+  /** The newest batch the live fold has counted. */
+  foldedTo(): number | undefined { return this.read().checkpoint; }
   /** Dry run: how many events would be new, without any write. */
   countNew(events: readonly ArrivalEvent[]) {
     const cache = new Map<string, ConfidenceRow | undefined>();
@@ -180,7 +199,7 @@ export class ArrivalConfidence {
    * measured. `incomplete` when another schedule of that date cannot be read. 'saved' after the last part, 'done' when there was nothing
    * left to note, 'not-covered' when the schedule has no trip that day, 'refused' at a limit.
    */
-  noteDate(ds: Dataset, contextKey: string, date: string, now: number, reserve: SpareWrites, options: { keep?: number; recheck?: boolean; incomplete?: boolean; commit?: (done: boolean) => void } = {}): 'saved' | 'done' | 'more' | 'not-covered' | 'refused' {
+  noteDate(ds: Dataset | null, contextKey: string, date: string, now: number, reserve: SpareWrites, options: { keep?: number; recheck?: boolean; incomplete?: boolean; commit?: (done: boolean) => void } = {}): 'saved' | 'done' | 'more' | 'not-covered' | 'refused' {
     const step = this.days.nextStep(ds, contextKey, date, options.recheck, options.incomplete);
     if (typeof step === 'string') return step;
     const size = this.storage.sql.databaseSize;

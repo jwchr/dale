@@ -55,6 +55,12 @@ export const emptyRow = (): ConfidenceRow => ({ v: 1, cells: {} });
 export const cellId = (key: ConfidenceKey) => `${key.schedMinute}|${key.stopId}`;
 export const rowId = (key: ConfidenceKey) => ({ route: key.route, direction: key.direction, dayType: key.dayType, hour: Math.floor(key.schedMinute / 60) });
 
+/** The service dates a cell counts, in order. */
+export function datesOf(bits: string): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < bits.length * 4; i++) if (hasDay(bits, i)) out.push(new Date(DATE_EPOCH + i * DAY_MS).toISOString().slice(0, 10).replaceAll('-', ''));
+  return out;
+}
 const dayIndex = (ymd: string) => (Date.UTC(+ymd.slice(0, 4), +ymd.slice(4, 6) - 1, +ymd.slice(6, 8)) - DATE_EPOCH) / DAY_MS;
 function hasDay(bits: string, i: number) {
   const at = i >> 2;
@@ -286,12 +292,14 @@ interface ReadyConfidence {
   source: string; firstServiceDate: string; lastServiceDate: string; oneMinute: ConfidenceBucket[]; fiveMinute: ConfidenceBucket[];
   uncertainty: { boundedSamples: number; meanWindowSeconds: number | null };
 }
+/** On how many of the scheduled days in a span the stop time was measured (`scheduledDays` in arrivalDays.ts). Dates are YYYY-MM-DD. */
+export interface MeasuredDays { measured: number; scheduled: number; from: string; to: string }
 export type ConfidenceAnswer =
-  | { v: 1; state: 'insufficient'; samples: number; minimumSamples: number; query: ConfidenceQueryEcho }
-  | ReadyConfidence & ({ scope?: 'trip'; worst: ConfidenceRecord; best: ConfidenceRecord; earliest: ConfidenceRecord } | PooledScope);
+  | { v: 1; state: 'insufficient'; samples: number; minimumSamples: number; query: ConfidenceQueryEcho; scheduledDays?: MeasuredDays }
+  | ReadyConfidence & ({ scope?: 'trip'; scheduledDays?: MeasuredDays; worst: ConfidenceRecord; best: ConfidenceRecord; earliest: ConfidenceRecord } | PooledScope);
 
 const hhmm = (minute: number) => `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
-const isoDate = (ymd: string) => `${ymd.slice(0, 4)}-${ymd.slice(4, 6)}-${ymd.slice(6, 8)}`;
+export const isoDate = (ymd: string) => `${ymd.slice(0, 4)}-${ymd.slice(4, 6)}-${ymd.slice(6, 8)}`;
 const record = ([delaySeconds, serviceDate, arrivedAt]: RecordTuple): ConfidenceRecord =>
   ({ minutes: Math.trunc(delaySeconds / 60), delaySeconds, serviceDate: isoDate(serviceDate), arrivedAt });
 
