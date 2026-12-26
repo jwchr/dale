@@ -291,7 +291,8 @@ export class TransitTrouble {
   /** Scratch was written since the last save, which then measures it once for the peak. */
   private scratchChanged = false;
 
-  constructor(private readonly storage: HistoryStorage, private readonly journal: HistoryJournal, private readonly reader: ArchiveReader, private readonly ghost?: GhostJobInputs, private readonly stopped?: (reason: LimitReason, at: number) => void) {
+  constructor(private readonly storage: HistoryStorage, private readonly journal: HistoryJournal, private readonly reader: ArchiveReader, private readonly ghost?: GhostJobInputs, private readonly stopped?: (reason: LimitReason, at: number) => void,
+    private readonly heldBusDv?: (from: number, to: number) => boolean) {
     this.archive = new TroubleArchive(reader);
     this.originals = new GhostOriginals(reader);
   }
@@ -871,6 +872,8 @@ export class TransitTrouble {
     const publicRetryAt = this.retryAt;
     this.reason = undefined;
     const pending = state[slot]!;
+    if (slot === 'ghostOld' && (this.recountWaiting(pending.date)
+      || (pending.rebuild && this.heldBusDv?.(pending.rebuild.span.from, pending.rebuild.span.to)))) return;
     // The day is already counted here; only the second feed's extra positions are still missing.
     const onlySecond = pending.probePreroll === undefined && !pending.rebuild && !pending.replay && !pending.secondDone;
     let readingSecond = false;
@@ -1058,6 +1061,11 @@ export class TransitTrouble {
     return !same;
   }
 
+  private recountWaiting(date: string) {
+    const { start, end } = dayWindow(date.replaceAll('-', ''));
+    return this.heldBusDv?.(start - BOARD_LOOKBACK_MS, end + LIVE_MAX_AGE_MS);
+  }
+
   /** Oldest eligible skipped day first. Once those are done, find one legacy count per UTC day. */
   private async refillGhost(state: Control, now: number, deadline: number) {
     const day = state.ghostSkippedDays?.filter((day): day is GhostSkippedDay => typeof day !== 'string' && !day.filled
@@ -1067,7 +1075,7 @@ export class TransitTrouble {
         : !day.recounted && (day.reason === 'prior-rollup-pending' || day.reason === 'storage-limit' || day.reason === 'context-limit')))
       .sort((a, b) => a.date.localeCompare(b.date))[0];
     if (day) {
-      if (!this.reserve(state, now, 2, 1, 0, 0, 0, true, true)) return;
+      if (this.recountWaiting(day.date) || !this.reserve(state, now, 2, 1, 0, 0, 0, true, true)) return;
       day.retriedAt = now;
       // A try by an older Worker had neither the rebuilt boards nor the second feed, so it does not use up this one.
       day.recounted = true;
@@ -1078,7 +1086,7 @@ export class TransitTrouble {
     }
     const dropped = state.ghostRecountsDropped?.find(day => day.againAt && now >= day.againAt);
     if (dropped) {
-      if (!this.reserve(state, now, 2, 1, 0, 0, 0, true, true)) return;
+      if (this.recountWaiting(dropped.date) || !this.reserve(state, now, 2, 1, 0, 0, 0, true, true)) return;
       dropped.againAt = 0;
       state.ghostOld = { date: dropped.date.replaceAll('-', ''), backlog: false, rows: 0, unarchived: false, startedAt: now,
         fromV1: true, probePreroll: replayPreroll(true) };
@@ -1095,8 +1103,12 @@ export class TransitTrouble {
       const date = /^rollups\/v1\/(\d{4}-\d{2}-\d{2})\.json$/.exec(key)?.[1];
       if (!date || !validServiceDate(date.replaceAll('-', '')) || date <= (state.ghostV1After ?? '')
         || date.replaceAll('-', '') >= state.nextDate) continue;
+      if (state.ghostV2Dates?.includes(date) || state.ghostSkippedDays?.some(day => typeof day !== 'string' && day.date === date && !!day.recounted)) {
+        state.ghostV1After = date;
+        continue;
+      }
+      if (this.recountWaiting(date)) { this.save(state); return; }
       state.ghostV1After = date;
-      if (state.ghostV2Dates?.includes(date) || state.ghostSkippedDays?.some(day => typeof day !== 'string' && day.date === date && !!day.recounted)) continue;
       state.ghostV1On = utcDate(now);
       state.ghostOld = { date: date.replaceAll('-', ''), backlog: false, rows: 0, unarchived: false,
         startedAt: now, fromV1: true, probePreroll: replayPreroll(true) };
@@ -1278,6 +1290,12 @@ export class TransitTrouble {
     }
 
     const second = saved.second, range = second.ranges[second.index]!;
+    const rawRange = { ...range, to: range.to + ARCHIVE_TURN_MS };
+    if (this.heldBusDv?.(rawRange.from, rawRange.to)) {
+      // Say why nothing moved, so the public day starts instead of waiting for the pack (CodeRabbit on #594).
+      if (slot === 'ghostPending') this.reason = 'waiting';
+      return;
+    }
     // One raw list, one tidy page (including a possible sibling check), and one pinned schedule pair.
     if (!this.reserve(state, now, 2, 1, 1 + LISTS_PER_STEP, 2 * ORIGINALS_PER_STEP + READS, 0, true, true)) return;
     const mainFrom = range.from - LIVE_MAX_AGE_MS - CLOCK_SKEW_MS;
@@ -1349,7 +1367,7 @@ export class TransitTrouble {
     };
 
     let refused = false;
-    const raw = await this.originals.step({ ...range, to: range.to + ARCHIVE_TURN_MS }, second.raw, deadline, async (at, value) => {
+    const raw = await this.originals.step(rawRange, second.raw, deadline, async (at, value) => {
       if (typeof value === 'string') { note(value); return true; }
       const entry = value.entries.find(entry => entry.method === 'getVehicleLocations' && entry.mode === 'BUS' && entry.status === 'ok');
       if (!entry) return true;

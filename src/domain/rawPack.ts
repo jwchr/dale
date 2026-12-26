@@ -44,14 +44,23 @@ function validateIndex(value: unknown, indexStart: number) {
 }
 
 export function packRawAnswers<T extends RawPackManifest>(answers: readonly { gzip: Uint8Array; manifest: T }[]): Uint8Array<ArrayBuffer> {
+  return encodeRawPack(answers.map(answer => answer.manifest), (i, target) => {
+    const gzip = answers[i]!.gzip;
+    if (gzip.byteLength !== target.byteLength) invalid();
+    target.set(gzip);
+  });
+}
+
+/** Fill each original's range directly, so the writer need not keep the source BLOBs in memory. */
+export function encodeRawPack(manifests: readonly RawPackManifest[], write: (i: number, target: Uint8Array<ArrayBuffer>) => void) {
   let indexStart = 0;
-  const entries = answers.map(({ gzip, manifest }) => {
-    if (manifest.gzipBytes !== gzip.byteLength || Object.hasOwn(manifest, 'start')) return invalid();
+  const entries = manifests.map(manifest => {
+    if (Object.hasOwn(manifest, 'start')) return invalid();
     const start = indexStart;
-    indexStart += gzip.byteLength;
+    indexStart += manifest.gzipBytes;
     return { start, ...manifest };
   });
-  const index = { v: 1, feed: answers[0]?.manifest.feed, answers: entries };
+  const index = { v: 1, feed: manifests[0]?.feed, answers: entries };
   validateIndex(index, indexStart);
   const json = JSON.stringify(index);
   // Count UTF-8 bytes up front so the index can be encoded directly into the output.
@@ -60,11 +69,10 @@ export function packRawAnswers<T extends RawPackManifest>(answers: readonly { gz
     const point = char.codePointAt(0)!;
     indexBytes += point < 0x80 ? 1 : point < 0x800 ? 2 : point < 0x10000 ? 3 : 4;
   }
-  // A bigger pack would be saved and then refused by every reader (CodeRabbit, #587).
   const total = indexStart + indexBytes + FOOTER;
   if (total > RAW_PACK_MAX_BYTES) return invalid();
   const bytes = new Uint8Array(total);
-  for (const [i, { gzip }] of answers.entries()) bytes.set(gzip, entries[i]!.start);
+  for (const [i, entry] of entries.entries()) write(i, bytes.subarray(entry.start, entry.start + entry.gzipBytes));
   new TextEncoder().encodeInto(json, bytes.subarray(indexStart, indexStart + indexBytes));
   const footer = new DataView(bytes.buffer, indexStart + indexBytes);
   footer.setUint32(0, indexBytes);

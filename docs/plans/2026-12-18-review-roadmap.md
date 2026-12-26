@@ -120,7 +120,7 @@ math. Rows in its order of value; Worker rows follow the B rules.
 | G8 | Polls on a fixed 30-second grid | Polls per feed per day within 1% of 2,880, and each API still under 40,000 a day | built December 26, 2026; the count of a full day is checked after the next server update |
 | G9 | Learning store keeps one small row per measured arrival, with a method version (this is the lasting fix for F2) | Cells are rebuilt from rows by query, and the store has room past Jan 31, 2027 | in progress: plan #578; step 1 (row format) #580; step 2 (the server writes both histories) #581; step 3 (checking the two against each other, and switching) #586 |
 | G10 | Daily trend numbers from the 6-hour fresh copy; method changes and backtests on the Mac copy | Stats are never more than a day behind | open |
-| G11 | Small: ghost buses judged by stops passed in order; "miles driven" ignores GPS steps under 25 m | Each with a test | measured Dec 25 on saved data, neither helps: on Dec 23 the stops rule would have called at least 20 late buses no-shows and settled at most 9 other trips of 577, and the 25 m rule changes miles by about 0.4%. Waits on Jeff's OK to drop both |
+| G11 | Small: ghost buses judged by stops passed in order; "miles driven" ignores GPS steps under 25 m | Each with a test | measured Dec 25 on saved data, neither helps: on Dec 23 the stops rule would have called at least 20 late buses no-shows and settled at most 9 other trips of 577, and the 25 m rule changes miles by about 0.4%. **Dropped** (Jeff, Dec 26, 2026, D124) |
 
 ## Waiting on Jeff (one ask, through the Control Center)
 
