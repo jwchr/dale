@@ -3,7 +3,7 @@
 // Pure and deterministic. Uses the app's own projection rules (fixPosition, stopReached), and carries
 // only a position along the trip and a time between calls, never coordinates.
 import { GPS_NOISE_M, MAX_SPEED_MPS } from './rideGuide';
-import { fixPosition, hasLocations, metres, stopReached } from './tripProgress';
+import { AT_STOP_M, fixPosition, hasLocations, metres, stopReached } from './tripProgress';
 import type { Stop } from './types';
 
 /** Two fixes further apart than this never bracket a stop: the bus could have done anything in between. */
@@ -17,7 +17,33 @@ export const stopsKey = (stopIds: readonly string[]) => {
   return h.toString(36);
 };
 
+/**
+ * A short tag that tells apart the buses reporting one trip. NJ Transit sometimes names two buses on the same trip,
+ * and each one's positions must be followed alone: read together, they cross stops neither bus passed. The bus
+ * number itself is not kept.
+ */
+export function busTag(vehicleId: unknown): string {
+  if (typeof vehicleId !== 'string' || !vehicleId || vehicleId.length > 256) return '';
+  return stopsKey([vehicleId]).slice(-4);
+}
+
 export interface GpsFix { at: number; lat: number; lon: number }
+
+/** NJ Transit can label a bus with its next trip while it finishes the one before, often on the same streets the
+ *  other way. Fixes from more than this long before the trip leaves its first stop say nothing about this trip. */
+export const GPS_BEFORE_START_MS = 3 * 60_000;
+
+/**
+ * Whether a fix can belong to the run itself. A bus waiting at Port Authority for its next trip into New York already
+ * reports that trip, sometimes hours ahead: read as progress it had "reached" the last stop, and the real run was
+ * never counted (Dec 26, 2026). So nothing counts from before the start, and a fix at the last stop does not count in
+ * the first half of the scheduled run, when a bus still there has yet to drive out to its first stop.
+ */
+export function onTripRun(fix: GpsFix, startsAt: number, endsAt: number, last: Stop | undefined): boolean {
+  if (fix.at < startsAt - GPS_BEFORE_START_MS) return false;
+  return fix.at >= startsAt + (endsAt - startsAt) / 2 || last?.lat === undefined || last.lon === undefined
+    || metres({ lat: last.lat, lon: last.lon }, fix) > AT_STOP_M;
+}
 /** Carried between calls: [time of last accepted fix, its position as a fractional stop index, highest stop counted],
  * plus, while one is pending, the time and position of the last refused fix (so recovery works across calls). */
 export type GpsCarry = [at: number, position: number, reached: number, refusedAt?: number, refusedPosition?: number];

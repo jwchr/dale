@@ -2,7 +2,7 @@
 import { expect, it } from 'vitest';
 import { CORRIDOR_LINES } from '../../src/domain/corridor';
 import type { Dataset } from '../../src/domain/types';
-import { countedDays, covers, dayTypeProblems, garageLeftBehind, hiddenBusProblems, historyProblems, holidayTableProblems, limitProblems, lostGateProblems, missingTables, sameService, stuckJobProblems, type LimitHealth } from '../real/audit';
+import { countedDays, covers, dayTypeProblems, garageLeftBehind, hiddenBusProblems, historyProblems, holidayTableProblems, limitProblems, lostGateProblems, missingTables, sameService, stuckJobProblems, tooEarlyProblems, type LimitHealth } from '../real/audit';
 import { HOLIDAY_TABLES, type HolidayTable } from '../real/holidayTables';
 import { nyDataset, nyTrip } from '../helpers/nyNow';
 
@@ -116,6 +116,14 @@ it('catches buses that vanish from Dale while NJ Transit still has them', () => 
     "NJ Transit's all-bus feed has 8 buses on Dale's lines; Dale's trip screens show 5 of them.",
     'NJ Transit has 3 or more buses out on 164 and Dale shows none.']);
   expect(hiddenBusProblems(['165', '165'], [])).toEqual([]);
+});
+
+it('catches a bus listed as gone long before its time, but not a prediction or a slightly early bus', () => {
+  const time = (minutesLate: number | null, kind = 'gps-estimate') => ({ evidence: { kind, minutesLate } });
+  const fine = [{ stop: time(-4), portAuthority: time(-45) }, { stop: time(-170, 'prediction'), portAuthority: null }, { stop: time(null), portAuthority: { evidence: null } }];
+  expect(tooEarlyProblems([{ line: '165', items: fine }])).toEqual([]);
+  expect(tooEarlyProblems([{ line: '165', items: fine }, { line: '190', items: [{ stop: time(2), portAuthority: time(-170) }] }]))
+    .toEqual(['Dale lists a bus as gone more than 45 minutes before its time on 190.']);
 });
 
 it('catches posted gates the app leaves out, except for a garage NJ Transit names wrongly that day', () => {

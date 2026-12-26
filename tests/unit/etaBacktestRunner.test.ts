@@ -211,6 +211,16 @@ it('discards scores when a second vehicle reports later, while the legacy report
   expect(report.njtEstimates.all.byRoute['165T']![5]).toMatchObject({ scored: 0, abstained: { 'passed-first': 0, 'skipped-over': 0, none: 0 } });
 });
 
+it('counts a stop once when a second bus on the trip reaches it later', async () => {
+  const archive = fakeArchive(), context = archive.schedule(), later = midnight + 120_000;
+  archive.batch(midnight, context, [record(midnight, middleLon)]);
+  const one = await runEtaBacktest(archive.reader, from, to);
+  archive.batch(later, context, [record(later, middleLon, undefined, tripId, serviceDate, 'synthetic-other-bus')]);
+  const two = await runEtaBacktest(archive.reader, from, to);
+  expect(two.multiVehicleTrips.trips).toBe(1);
+  expect([one.eventsCounted, two.eventsCounted]).toEqual([1, 1]);
+});
+
 it('counts omitted batches and trips with two buses only where estimates are scored', async () => {
   const archive = fakeArchive(), context = archive.schedule(), unknown = archive.schedule('synthetic-missing');
   archive.missing.add(unknown.key);

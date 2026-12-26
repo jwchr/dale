@@ -15,7 +15,7 @@ import { FollowStops } from '../../src/ui/FollowBus';
 import { BackupDeadlines } from '../../src/ui/BackupDeadlines';
 import { strings } from '../../src/ui/i18n';
 
-const NOW = Date.parse('2026-11-04T05:05:00Z');
+const NOW = Date.parse('2026-11-04T05:18:00Z');
 const MIN = 60_000;
 const lon = (index: number) => -74 + index * 0.004;
 const ds: Dataset = {
@@ -94,7 +94,7 @@ describe('GPS passes on an exact locked ride', () => {
 
   it('ignores fixes from before the trip leaves its first stop (review, Dec 23, 2026)', () => {
     // This trip leaves stop A five minutes from now; the same bus label can still be finishing the trip before it.
-    const later: Dataset = { ...ds, trips: [{ ...ds.trips[0]!, times: ds.trips[0]!.times.map(t => t + 600) }] };
+    const later: Dataset = { ...ds, trips: [{ ...ds.trips[0]!, times: ds.trips[0]!.times.map(t => t + 23 * 60) }] };
     const early = learn(observe(observe(waiting(later), 1.5, NOW), 2.5, NOW + MIN), later);
     expect(early.phase).toBe('waiting');
     expect(early.gpsPass).toBeUndefined();
@@ -102,6 +102,14 @@ describe('GPS passes on an exact locked ride', () => {
     const counted = learn(observe(observe(early, 2.6, NOW + 2 * MIN), 3.5, NOW + 3 * MIN), later);
     expect(counted.phase).toBe('passed');
     expect(counted.gpsPass).toMatchObject({ reached: 3, observedAt: NOW + 3 * MIN });
+  });
+
+  it('does not call the bus passed while it still waits at the last stop for this trip (Dec 26, 2026)', () => {
+    // The trip left stop A eight minutes ago on paper; its bus has not left the far end yet.
+    const later: Dataset = { ...ds, trips: [{ ...ds.trips[0]!, times: ds.trips[0]!.times.map(t => t + 10 * 60) }] };
+    const parked = learn(observe(observe(waiting(later), 4, NOW), 4, NOW + MIN), later);
+    expect(parked.phase).toBe('waiting');
+    expect(parked.gpsPass).toBeUndefined();
   });
 
   it('dates the pass from its proving fix when a later fix arrives in the same batch', () => {

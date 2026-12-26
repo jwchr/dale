@@ -1,6 +1,6 @@
 import type { BusSession, PositionRecord } from './busLock';
 import { byId } from './datasetIndex';
-import { gpsPasses, type GpsCarry } from './gpsArrivals';
+import { gpsPasses, onTripRun, type GpsCarry } from './gpsArrivals';
 import { tripStopTimes } from './schedule';
 import type { Dataset, TripInstanceId } from './types';
 
@@ -24,10 +24,6 @@ const isLockedOfficialPosition = (p: PositionRecord, s: BusSession) =>
 
 const carryTime = (carry: GpsCarry) => carry[3] ?? carry[0];
 
-/** NJ Transit can label a bus with its next trip while it finishes the one before, often on the same streets the
- *  other way. Fixes from more than this long before the trip leaves its first stop say nothing about this trip. */
-export const GPS_BEFORE_START_MS = 3 * 60_000;
-
 /** `want` is the rider's drop-off stop index, when known: its own pass time is kept (see below). */
 export function lockedRideGpsPass(ds: Dataset, s: BusSession, want?: number): LockedRideGpsUpdate | undefined {
   const { lock, departure, history } = s;
@@ -42,16 +38,17 @@ export function lockedRideGpsPass(ds: Dataset, s: BusSession, want?: number): Lo
   let start = fixes.length;
   while (start > 0 && fixes[start - 1]!.vehicleId === lock.vehicleId) start--;
   if (start === fixes.length) return;
-  const startsAt = tripStopTimes(ds, departure)[0]?.at;
-  if (startsAt === undefined) return;
+  const times = tripStopTimes(ds, departure), startsAt = times[0]?.at, endsAt = times.at(-1)?.at;
+  if (startsAt === undefined || endsAt === undefined) return;
   const stopById = byId(ds).stops;
   const stops = departure.pattern.stopIds.map(id => stopById.get(id));
   let carry = old?.carry;
   let { reached, at, observedAt } = old ?? { reached: -1, at: 0, observedAt: 0 };
   for (const fix of fixes.slice(start)) {
-    if (!isLockedOfficialPosition(fix, s) || fix.observedAt < startsAt - GPS_BEFORE_START_MS) continue;
+    const point = { at: fix.observedAt, lat: fix.lat, lon: fix.lon };
+    if (!isLockedOfficialPosition(fix, s) || !onTripRun(point, startsAt, endsAt, stops.at(-1))) continue;
     // Evaluate each fix so the pass records the fix that proved it, even when a packet has multiple fixes.
-    const result = gpsPasses(stops, [{ at: fix.observedAt, lat: fix.lat, lon: fix.lon }], carry);
+    const result = gpsPasses(stops, [point], carry);
     carry = result.carry;
     // One lone fix cannot tell a bus that passed from one seen for the first time somewhere along the line, so a
     // pass counts only with an earlier accepted fix behind it (the rule Transit Trouble measures by). A stop NJ

@@ -300,6 +300,7 @@ export async function runEtaBacktest(reader: EtaBacktestReader, from: string, to
   const serviceSpans = new Map<string, ServiceSpan>();
   const vehicles = new Map<string, Map<string, string | typeof MULTIPLE_VEHICLES>>();
   const estimates = new EstimateReplay();
+  const passed = new Map<string, Set<string>>();
   let trips = 0, ofTrips = 0;
   let continuity: Continuity = {}, gps: GpsContinuity = {};
 
@@ -343,6 +344,7 @@ export async function runEtaBacktest(reader: EtaBacktestReader, from: string, to
       const oldest = utcDate(at - 2 * DAY_MS).replaceAll('-', '');
       estimates.closeDates(oldest, vehicles);
       for (const date of vehicles.keys()) if (date < oldest) vehicles.delete(date);
+      for (const date of passed.keys()) if (date < oldest) passed.delete(date);
       // Every page is one storage list call, so each one counts against the read cap.
       const listing: (readonly [string, number])[] = [];
       let cursor: string | undefined;
@@ -367,7 +369,7 @@ export async function runEtaBacktest(reader: EtaBacktestReader, from: string, to
         if (!dataset) { objectsSkipped['unknown-schedule']++; continue; }
         if (batch.omissionReason === 'predictions-payload-limit') estimates.noteOmission();
         const serviceDates = new Set<string>();
-        // batchSamples deliberately removes vehicle IDs. Inspect the verified observations
+        // batchSamples keeps only a short tag of each bus. Inspect the verified observations
         // here and retain only the first ID per trip until a different one is seen.
         for (const record of batch.records) {
           const observation = object(object(record)?.observation);
@@ -398,12 +400,19 @@ export async function runEtaBacktest(reader: EtaBacktestReader, from: string, to
 
         // deriveArrivals calls arrivalEvents against this exact archived schedule.
         estimates.updates(object(archive.value)?.tripChanges, batch.omissionReason === 'predictions-payload-limit', dataset, batch.receivedAt, oldest);
-        const derived = deriveArrivals(dataset, batchSamples(batch), continuity, gps,
-          (event, observation, scheduledAt) => estimates.pass(event, observation, scheduledAt, oldest));
+        // A second bus on the trip can reach a stop later. As in the live history, only the first one counts.
+        const repeats = new Set<ArrivalEvent>();
+        const derived = deriveArrivals(dataset, batchSamples(batch), continuity, gps, (event, observation, scheduledAt) => {
+          const seen = passed.get(event.serviceDate) ?? new Set<string>(), key = `${observation.tripInstanceId}\u0000${observation.stopIndex}`;
+          passed.set(event.serviceDate, seen);
+          if (seen.has(key)) { repeats.add(event); return; }
+          seen.add(key);
+          estimates.pass(event, observation, scheduledAt, oldest);
+        });
         continuity = derived.continuity;
         gps = derived.gps;
         estimates.advance(attempt, continuity);
-        for (const event of derived.events) events.push(event);
+        for (const event of derived.events) if (!repeats.has(event)) events.push(event);
         for (const [reason, count] of Object.entries(derived.skipped) as [SkipReason, number][]) {
           eventsSkipped[reason] = (eventsSkipped[reason] ?? 0) + count;
         }
