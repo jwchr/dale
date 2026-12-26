@@ -12,7 +12,7 @@ function audioContext(): AudioContext | undefined {
   } catch { return undefined; }
 }
 
-export const canSpeak = (): boolean => typeof window !== 'undefined' && 'speechSynthesis' in window && typeof SpeechSynthesisUtterance === 'function';
+export const canSpeak = (): boolean => typeof window !== 'undefined' && !!window.speechSynthesis && typeof SpeechSynthesisUtterance === 'function';
 export const canChime = (): boolean => typeof window !== 'undefined' && (typeof window.AudioContext === 'function' || 'webkitAudioContext' in window);
 
 /**
@@ -25,6 +25,10 @@ export const soundPrimed = (): boolean => primed;
 export function primeSound(): void {
   primed = true;
   try { void audioContext()?.resume(); } catch { /* no sound */ }
+  primeSpeech();
+}
+
+export function primeSpeech(): void {
   try { if (canSpeak()) window.speechSynthesis.speak(new SpeechSynthesisUtterance('')); } catch { /* no speech */ }
 }
 
@@ -47,15 +51,30 @@ export function chime(): void {
   } catch { /* no sound */ }
 }
 
+/** A voice that works on this device alone, so a spoken stop name is never sent anywhere. Android writes en_US for en-US. */
+export function localVoice(lang: Lang): SpeechSynthesisVoice | undefined {
+  if (!canSpeak()) return undefined;
+  const local = window.speechSynthesis.getVoices().filter(voice => voice.localService);
+  const tag = (voice: SpeechSynthesisVoice) => voice.lang.replace('_', '-').toLowerCase();
+  return local.find(voice => tag(voice) === `${lang}-us`) ?? local.find(voice => tag(voice).split('-')[0] === lang);
+}
+
 /** Say one line in the rider's language with the phone's own voice; a newer line replaces an older one. */
-export function speak(text: string, lang: Lang): void {
-  if (!canSpeak()) return;
+export function speak(text: string, lang: Lang, localOnly = false): boolean {
+  if (!canSpeak()) return false;
   try {
+    const engine = window.speechSynthesis;
     const u = new SpeechSynthesisUtterance(text);
     u.lang = lang === 'es' ? 'es-US' : 'en-US';
-    window.speechSynthesis.cancel();
-    window.speechSynthesis.speak(u);
-  } catch { /* no speech */ }
+    if (localOnly) {
+      const voice = localVoice(lang);
+      if (!voice) return false;
+      u.voice = voice;
+    }
+    engine.cancel();
+    engine.speak(u);
+    return true;
+  } catch { return false; }
 }
 
 export type NotifySupport = 'supported' | 'iphone-install' | 'unsupported';
