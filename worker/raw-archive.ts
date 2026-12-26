@@ -320,15 +320,6 @@ export class RawArchive {
       httpMetadata: { contentType, cacheControl: 'private, no-store' } }));
     if (!await this.verifiedRead(r2, ops, key, bytes.byteLength, hex(sum))) throw new Error('raw-size');
   }
-  private async proveCreate(r2: CaptureR2, ops: R2Ops, key: string, bytes: Uint8Array<ArrayBuffer>, contentType: string, sum: ArrayBuffer) {
-    const stored = await r2.run(ops, 'a', () => this.bucket.put(key, bytes.buffer, {
-      onlyIf: { etagDoesNotMatch: '*' }, sha256: sum, storageClass: 'Standard',
-      httpMetadata: { contentType, cacheControl: 'private, no-store' },
-    })) as { size?: number } | null;
-    if (stored !== null) {
-      if (stored?.size !== bytes.byteLength) throw new Error('raw-size');
-    } else if (!await this.verifiedRead(r2, ops, key, bytes.byteLength, hex(sum))) throw new Error('raw-size');
-  }
 
   private async verifiedRead(r2: CaptureR2, ops: R2Ops, key: string, size: number, sha256: string) {
     const bytes = await r2.run(ops, 'b', async () => {
@@ -617,7 +608,7 @@ export class RawArchive {
         writeBudgetStop: at => this.noteBudgetStop('sql-write-budget', at),
         prove: async (ops, key, bytes, type, sum, at) => {
           if (hour(packing.now(at)).slice(0, 10) !== hour(at).slice(0, 10)) throw R2_NOT_STARTED;
-          try { await this.proveCreate(r2, ops, key, bytes, type, sum); }
+          try { await this.put(r2, ops, key, bytes, type, sum); }
           catch (error) {
             if (error !== R2_NOT_STARTED) this.backOffRecovery(packing.now(at));
             throw error;

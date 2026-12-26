@@ -2777,7 +2777,7 @@ describe('raw pack writer', () => {
     const fromPack = readRawPack(bytes).answers;
     expect(fromPack.map(({ gzip }) => new Uint8Array(gunzipSync(gzip)))).toEqual(answers.map(a => a.bytes));
     expect(fromPack.map(({ manifest }) => manifest.sha256)).toEqual(answers.map(a => sha(a.bytes)));
-    expect(h.calls).not.toContain('get:' + key);
+    expect(h.calls.filter(call => call === 'get:' + key)).toHaveLength(1);
     const listed = (prefix: string) => [...h.objects.keys()].filter(key => key.startsWith(prefix)).sort();
     const report = await drill({ bucket: { list: async ({ prefix }: { prefix: string }) => ({ keys: listed(prefix) }),
       get: async (key: string) => h.objects.get(key) ?? null }, days: [day], perFeed: Infinity, feed: 'busdv-poll' });
@@ -2793,6 +2793,23 @@ describe('raw pack writer', () => {
       return true;
     });
     expect(seen).toEqual(answers.map(a => a.receivedAt));
+  });
+
+  it('keeps the held answers until a new pack reads back the same', async () => {
+    const h = await harness({ packs: 'busdv-poll' }), get = h.bucket.get;
+    await h.raw.capture([bus(start)], start + minute, []);
+    h.bucket.get = async key => {
+      const object = await get(key);
+      if (!object || !key.endsWith('.pack')) return object;
+      const bytes = h.objects.get(key)!.slice(); bytes[0]! ^= 1;
+      return { size: bytes.byteLength, arrayBuffer: async () => bytes.buffer };
+    };
+    await h.raw.capture([], start + 17 * minute, []);
+    expect(h.raw.status()).toMatchObject({ packingNow: 1 });
+    h.bucket.get = get;
+    await h.raw.capture([], start + 60 * minute, []);
+    expect(h.raw.status()).toMatchObject({ packingNow: 0 });
+    expect(readRawPack(packed(h)[0]![1]).answers).toHaveLength(1);
   });
 
   it('restores a compressed empty body without dropping its manifest', async () => {

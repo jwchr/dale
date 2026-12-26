@@ -1291,7 +1291,11 @@ export class TransitTrouble {
 
     const second = saved.second, range = second.ranges[second.index]!;
     const rawRange = { ...range, to: range.to + ARCHIVE_TURN_MS };
-    if (this.heldBusDv?.(rawRange.from, rawRange.to)) return;
+    if (this.heldBusDv?.(rawRange.from, rawRange.to)) {
+      // Say why nothing moved, so the public day starts instead of waiting for the pack (CodeRabbit on #594).
+      if (slot === 'ghostPending') this.reason = 'waiting';
+      return;
+    }
     // One raw list, one tidy page (including a possible sibling check), and one pinned schedule pair.
     if (!this.reserve(state, now, 2, 1, 1 + LISTS_PER_STEP, 2 * ORIGINALS_PER_STEP + READS, 0, true, true)) return;
     const mainFrom = range.from - LIVE_MAX_AGE_MS - CLOCK_SKEW_MS;

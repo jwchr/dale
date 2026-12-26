@@ -4126,6 +4126,18 @@ describe('recount from saved originals', () => {
     expect(h.control().job?.date).toBe('20261202');
   });
 
+  it('starts the public day while a second-feed read waits for its pack', async () => {
+    const ds = schedule(5 * 60), h = replayHarness(ds, () => true), first = east('00:03:00');
+    h.seal(first, batch(ds, first));
+    await h.start().step(nextMorning, 5000);
+    await ticks(h, east('01:10:00', '2026-12-02'), 40, () => !!h.control().ghostPending && !h.control().ghostPending.replay);
+    expect(h.control().nextDate).toBe('20261202');
+    expect(h.control().ghostPending.secondDone).toBeUndefined();
+    await h.start().step(east('00:15:00', '2026-12-03'), 5000);
+    expect(h.control().ghostPending).toMatchObject({ date });
+    expect(h.control().job?.date).toBe('20261202');
+  });
+
   describe('a saved count the run-history rebuild cannot read', () => {
     const dates = ['2026-12-08', '2026-12-10', '2026-12-24'] as const, now = east('08:00:00', '2026-12-26');
     const rebuilding = async (saved: readonly string[]) => {
