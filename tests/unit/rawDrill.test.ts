@@ -53,9 +53,9 @@ function archive() {
     const value = await bucket.get(url.searchParams.get('key')!);
     return value ? new Response(value) : new Response(null, { status: 404 });
   });
-  const cli = async () => {
+  const cli = async (args = [`--days=${day}`, '--per-feed=3']) => {
     const print = vi.fn<(line: string) => void>();
-    const code = await runRawDrillCli([`--days=${day}`, '--per-feed=3'], env, fetcher, print);
+    const code = await runRawDrillCli(args, env, fetcher, print);
     expect(print).toHaveBeenCalledTimes(1);
     const [line] = print.mock.calls[0]!;
     for (const secret of [prefix, content, token, key, packedKey]) expect(line).not.toContain(secret);
@@ -131,4 +131,33 @@ it('does not print errors or connect outside localhost on a reader failure', asy
     { feeds: {}, reasons: { 'invalid-arguments': 1 } },
     { feeds: {}, reasons: { 'reader-failed': 1 } },
   ]);
+});
+
+it('checks every answer of the one feed asked for', async () => {
+  const { cli, entries, fetcher } = archive();
+  const at30 = Array.from({ length: 30 }, (_, i) => answer(at + 15 * 60_000 + i * 30_000, `answer ${i}`));
+  const pack = packRawAnswers(at30);
+  entries.set(prefix + rawPackName(at30, hash(pack)), pack);
+  const other = prefix.replace(feed, 'other-feed') + `${at}-${'a'.repeat(64)}.json.gz`;
+  entries.set(other, bytes(content));
+  const { code, report } = await cli([`--days=${day}`, '--per-feed=all', `--feed=${feed}`]);
+  expect(code).toBe(0);
+  expect(report.feeds).toEqual({ [feed]: { single: { checked: 1, bad: 0, reasons: {} }, packed: { checked: 33, bad: 0, reasons: {} } } });
+  expect(fetcher.mock.calls.some(([url]) => url.searchParams.get('key')?.startsWith(other))).toBe(false);
+  expect((await cli([`--days=${day}`, '--per-feed=all'])).code).toBe(1);
+  // A feed name with a typing mistake checks nothing, which is a failure.
+  expect((await cli([`--days=${day}`, '--per-feed=all', '--feed=weather-pol'])).code).toBe(1);
+  expect((await cli([`--days=${day}`, '--per-feed=all', '--feed=../x'])).report.reasons).toEqual({ 'invalid-arguments': 1 });
+});
+
+it('refuses a manifest that asks for more memory than any saved answer needs', async () => {
+  const { bucket, entries, key } = archive();
+  const manifest = JSON.parse(new TextDecoder().decode(entries.get(key + manifestSuffix)));
+  const raw = new Uint8Array(64_000_001), gzip = new Uint8Array(gzipSync(raw));
+  const name = `${prefix}${at}-BUS-${hash(raw)}.json.gz`;
+  entries.clear();
+  entries.set(name, gzip);
+  entries.set(name + manifestSuffix, bytes(JSON.stringify({ ...manifest, sha256: hash(raw), rawBytes: raw.byteLength,
+    gzipSHA256: hash(gzip), gzipBytes: gzip.byteLength })));
+  expect((await drill({ bucket, days: [day], perFeed: 1 })).feeds[feed].single).toMatchObject({ bad: 1, reasons: { 'bundle-invalid': 1 } });
 });

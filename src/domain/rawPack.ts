@@ -1,5 +1,6 @@
 const HASH = /^[a-f0-9]{64}$/;
 const FEED = /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/;
+const LABEL = /^[a-zA-Z0-9_-]+$/;
 const FOOTER = 8, MARK = 0x44504b31; // DPK1
 export const RAW_PACK_NAME = /^(\d{13})-(\d{13})-([a-f0-9]{64})\.pack$/;
 export const RAW_PACK_MAX_BYTES = 20_000_000;
@@ -11,6 +12,8 @@ export interface RawPackManifest {
   receivedAt: number;
   sha256: string;
   gzipBytes: number;
+  /** Sets apart answers a feed receives together, as in today's file names. */
+  label?: string;
 }
 
 type IndexAnswer = RawPackManifest & Record<string, unknown> & { start: number };
@@ -23,16 +26,18 @@ const receipt = (value: unknown): value is number =>
 function validateIndex(value: unknown, indexStart: number) {
   if (!record(value) || value.v !== 1 || typeof value.feed !== 'string' || !FEED.test(value.feed)
     || !Array.isArray(value.answers) || !value.answers.length) return invalid();
-  let end = 0, previousAt = 0, previousHash = '';
+  let end = 0, previous = '';
   for (const answer of value.answers as unknown[]) {
     if (!record(answer) || answer.v !== 1 || answer.feed !== value.feed || answer.start !== end
       || !receipt(answer.receivedAt) || typeof answer.sha256 !== 'string' || !HASH.test(answer.sha256)
       || typeof answer.gzipBytes !== 'number' || !Number.isSafeInteger(answer.gzipBytes)
       || answer.gzipBytes <= 0 || answer.gzipBytes > indexStart - end
-      || answer.receivedAt < previousAt || (answer.receivedAt === previousAt && answer.sha256 <= previousHash)) return invalid();
+      || (answer.label !== undefined && (typeof answer.label !== 'string' || !LABEL.test(answer.label)))) return invalid();
+    // Receipt time, label, hash. A space sorts before every character a label can hold.
+    const position = `${answer.receivedAt} ${(answer.label as string | undefined) ?? ''} ${answer.sha256}`;
+    if (position <= previous) return invalid();
     end += answer.gzipBytes;
-    previousAt = answer.receivedAt;
-    previousHash = answer.sha256;
+    previous = position;
   }
   if (end !== indexStart) return invalid();
   return { feed: value.feed, answers: value.answers as IndexAnswer[], indexStart };
@@ -55,8 +60,10 @@ export function packRawAnswers<T extends RawPackManifest>(answers: readonly { gz
     const point = char.codePointAt(0)!;
     indexBytes += point < 0x80 ? 1 : point < 0x800 ? 2 : point < 0x10000 ? 3 : 4;
   }
-  if (indexBytes > 0xffff_ffff) return invalid();
-  const bytes = new Uint8Array(indexStart + indexBytes + FOOTER);
+  // A bigger pack would be saved and then refused by every reader (CodeRabbit, #587).
+  const total = indexStart + indexBytes + FOOTER;
+  if (total > RAW_PACK_MAX_BYTES) return invalid();
+  const bytes = new Uint8Array(total);
   for (const [i, { gzip }] of answers.entries()) bytes.set(gzip, entries[i]!.start);
   new TextEncoder().encodeInto(json, bytes.subarray(indexStart, indexStart + indexBytes));
   const footer = new DataView(bytes.buffer, indexStart + indexBytes);

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { expect, it } from 'vitest';
-import { RAW_PACK_NAME, packRawAnswers, rawPackName, readRawPack, readRawPackIndex } from '../../src/domain/rawPack';
+import { RAW_PACK_MAX_BYTES, RAW_PACK_NAME, packRawAnswers, rawPackName, readRawPack, readRawPackIndex } from '../../src/domain/rawPack';
 
 const start = Date.parse('2026-12-25T15:00:00Z');
 const hash = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
@@ -71,6 +71,16 @@ it('refuses to pack empty, mixed, unsorted or incorrectly sized inputs', () => {
   }
 });
 
+it('makes a pack up to the size every reader takes, and none bigger', () => {
+  const pack = (gzipBytes: number) => {
+    const small = makeAnswer(0);
+    return packRawAnswers([{ gzip: new Uint8Array(gzipBytes), manifest: { ...small.manifest, gzipBytes } }]);
+  };
+  const around = pack(RAW_PACK_MAX_BYTES - 1000).byteLength - (RAW_PACK_MAX_BYTES - 1000);
+  expect(pack(RAW_PACK_MAX_BYTES - around).byteLength).toBe(RAW_PACK_MAX_BYTES);
+  expect(() => pack(RAW_PACK_MAX_BYTES - around + 1)).toThrow('raw-pack-invalid');
+});
+
 it('requests the footer then the exact tail and validates it without any gzip bytes', () => {
   const bytes = packRawAnswers([makeAnswer(0), makeAnswer(1)]);
   expect(readRawPackIndex(bytes.subarray(-4), bytes.length)).toEqual({ needed: 8 });
@@ -82,4 +92,20 @@ it('requests the footer then the exact tail and validates it without any gzip by
   expect(readRawPackIndex(bytes.subarray(-needed), bytes.length)).toEqual(readRawPackIndex(bytes, bytes.length));
   const gap = changeIndex(bytes, i => { i.answers[1]!.start++; });
   expect(() => readRawPackIndex(gap.subarray(-needed), gap.length)).toThrow('raw-pack-invalid');
+});
+
+it('keeps two answers of one millisecond with different labels, even with the same content', () => {
+  const at = (label?: string, body?: string) => {
+    const answer = makeAnswer(0, body);
+    return { ...answer, manifest: { ...answer.manifest, ...(label === undefined ? {} : { label }) } };
+  };
+  const same = [at(undefined, ''), at('BUS', ''), at('RAIL', '')];
+  expect(readRawPack(packRawAnswers(same)).answers.map(({ manifest }) => manifest.label)).toEqual([undefined, 'BUS', 'RAIL']);
+  // The label decides before the hash does, whichever hash is lower.
+  for (const [a, b] of [['one', 'two'], ['two', 'one']]) {
+    expect(readRawPack(packRawAnswers([at('BUS', a), at('RAIL', b)])).answers).toHaveLength(2);
+    expect(() => packRawAnswers([at('RAIL', a), at('BUS', b)])).toThrow('raw-pack-invalid');
+  }
+  for (const label of ['', 'a b', 'a/b']) expect(() => packRawAnswers([at(label)])).toThrow('raw-pack-invalid');
+  expect(() => packRawAnswers([at('BUS', ''), at('BUS', '')])).toThrow('raw-pack-invalid');
 });

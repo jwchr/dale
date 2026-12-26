@@ -22,7 +22,8 @@ const MINUTE = 60_000;
 const FEED = 'busdv-poll';
 const quarter = (at: number) => Math.floor(at / RAW_PACK_QUARTER_MS) * RAW_PACK_QUARTER_MS;
 export type OriginalRange = { from: number; to: number };
-export type OriginalsCursor = { partition: string; after?: string };
+/** `bad` names the packs of the open quarter already reported as unreadable, so a resumed step reports each one once. */
+export type OriginalsCursor = { partition: string; after?: string; bad?: string[] };
 export type OriginalError = 'manifest-missing' | 'bundle-missing' | 'bundle-invalid' | 'checksum-mismatch' | 'bundle-gap' | 'board-unreadable' | 'board-gap' | 'too-many';
 type Entry = Parameters<typeof busDvBoardSightings>[0][number] & { mode?: string };
 type Receipt = { at: number; position: string; hash: string };
@@ -59,12 +60,20 @@ export class GhostOriginals {
     const stopped = (error?: ArchiveFailure) => ({ done: false, cursor: next, processed, error });
     const get: Get = (key, cap) => this.get(key, cap, io, () => { gets++; });
     try {
-      const listing = await io(() => this.bucket.list({ prefix, startAfter, limit: 1000 }));
-      const lastKey = listing.objects.at(-1)?.key ?? prefix;
+      let listing = await io(() => this.bucket.list({ prefix, startAfter, limit: 1000 }));
+      const objects = [...listing.objects];
+      let lastKey = objects.at(-1)?.key ?? prefix;
       const complete = (at: number) => !listing.truncated || lastKey >= prefix + (quarter(at) + RAW_PACK_QUARTER_MS) + '-';
+      // The quarter to read must be whole, or a crowded one would never be read at all.
+      while (!complete(from) && listing.objects.length) {
+        const after = lastKey;
+        listing = await io(() => this.bucket.list({ prefix, startAfter: after, limit: 1000 }));
+        objects.push(...listing.objects);
+        lastKey = objects.at(-1)!.key;
+      }
       const quarters = new Map<number, Map<string, Candidate>>();
       const unused = (row: Receipt) => row.at >= from && row.at <= range.to && (!next.after || row.position > next.after);
-      for (const { key } of listing.objects) {
+      for (const { key } of objects) {
         if (!key.startsWith(prefix)) continue;
         const name = key.slice(prefix.length), pack = RAW_PACK_NAME.exec(name), single = pack ? null : KEY.exec(name);
         const at = Number((pack ?? single)?.[1]);
@@ -97,7 +106,14 @@ export class GhostOriginals {
           if ('pack' in candidate) {
             if (processed >= ORIGINALS_PER_STEP || gets >= 2 * ORIGINALS_PER_STEP) return stopped();
             // A pack's first time is a lower bound. Its actual next answer joins the merge after the read.
-            enqueue(this.packedReceipts(prefix, candidate.pack, range.from, unused, await this.openPack(candidate.pack, get, io)));
+            const answers = await this.openPack(candidate.pack, get, io);
+            if (typeof answers !== 'string') enqueue(this.packedReceipts(prefix, answers, unused));
+            else if (!next.bad?.includes(candidate.pack.hash)) {
+              // The rest of a pack that opened in an earlier step is lost too, so it is reported from here on.
+              const at = Math.max(candidate.pack.first, from), { hash } = candidate.pack;
+              const row = [receipt(prefix, at, hash), receipt(prefix, at + 1, hash)].find(unused);
+              if (row) enqueue([{ row, answer: answers }].values());
+            }
             continue;
           }
           const { row, packed } = candidate;
@@ -114,11 +130,15 @@ export class GhostOriginals {
             if (!await take(row.at, value)) return stopped();
             processed++;
             next.after = row.position;
+            if (typeof answer === 'string') next.bad = [...next.bad ?? [], row.hash];
           }
           if (packed) enqueue(packed.rest);
         }
         // This quarter is used up. A bare next quarter sorts after all its files, so its packs are not opened again.
-        if (clock + RAW_PACK_QUARTER_MS - 1 <= range.to) next.after = prefix + (clock + RAW_PACK_QUARTER_MS) + '-';
+        if (clock + RAW_PACK_QUARTER_MS - 1 <= range.to) {
+          next.after = prefix + (clock + RAW_PACK_QUARTER_MS) + '-';
+          delete next.bad;
+        }
       }
       if (complete(Math.min(range.to, dayStart + 86_400_000 - 1))) {
         if (cursor.partition === utcDate(range.to)) return { done: true, cursor: next, processed };
@@ -152,13 +172,7 @@ export class GhostOriginals {
     } catch { return 'bundle-invalid'; }
   }
 
-  private *packedReceipts(prefix: string, pack: Pack, from: number, unused: (row: Receipt) => boolean,
-    answers: PackedAnswer[] | OriginalError): Generator<PackedReceipt> {
-    if (typeof answers === 'string') {
-      const row = receipt(prefix, Math.max(pack.first, from), pack.hash);
-      if (unused(row)) yield { row, answer: answers };
-      return;
-    }
+  private *packedReceipts(prefix: string, answers: PackedAnswer[], unused: (row: Receipt) => boolean): Generator<PackedReceipt> {
     for (const answer of answers) {
       const row = receipt(prefix, answer.manifest.receivedAt, answer.manifest.sha256);
       if (unused(row)) yield { row, answer };

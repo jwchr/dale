@@ -343,3 +343,84 @@ it('crosses UTC midnight and orders a pack and a standalone answer by hash in th
   expect(third).toMatchObject({ cursor: { after: standalone + '.manifest.json' }, done: true, processed: 1 });
   expect(bucket.list.mock.calls[1]?.[0].startAfter).toBe(`raw/v1/2026-12-25/busdv-poll/${midnight}`);
 });
+
+it('lists a quarter with more files than one listing holds to its end before using it', async () => {
+  const { bucket, put, reader } = packFixture();
+  // One answer is two files, so 501 of them do not fit in one listing of 1,000.
+  const times = Array.from({ length: 501 }, (_, i) => start + i * 1000);
+  for (const at of times) put(at);
+  const range = { from: start, to: times.at(-1)! }, seen: number[] = [];
+  let cursor = originalsCursor(range), done = false;
+  for (let i = 0; !done && i < 30; i++) {
+    const step = await reader.step(range, cursor, performance.now() + 15_000, at => { seen.push(at); return true; });
+    expect(step.error).toBeUndefined();
+    ({ cursor, done } = step);
+  }
+  expect(done).toBe(true);
+  expect(seen).toEqual(times);
+  expect(bucket.list.mock.calls.slice(0, 2).map(([options]) => options.startAfter?.slice(-14)))
+    .toEqual([expect.stringContaining(String(start)), '.manifest.json']);
+});
+
+it.each(['the pack', 'a standalone answer'])('reports a pack that no longer opens after a step ended on %s', async last => {
+  const { bucket, put, pack, reader } = packFixture();
+  const middle = put(start + 30_000);
+  const key = pack([put(start), put(start + 60_000), put(start + 90_000)]);
+  const tail = start + 120_000;
+  put(tail);
+  const range = { from: start, to: tail }, seen: [number, OriginalError | 'ok'][] = [];
+  const stopAfter = last === 'the pack' ? start : start + 30_000;
+  const first = await reader.step(range, originalsCursor(range), performance.now() + 5000, (at, value) => {
+    if (at > stopAfter) return false;
+    seen.push([at, typeof value === 'string' ? value : 'ok']);
+    return true;
+  });
+  expect(first.done).toBe(false);
+  if (last !== 'the pack') expect(first.cursor.after).toBe(middle + '.manifest.json');
+  const read = bucket.get.getMockImplementation()!;
+  bucket.get.mockImplementation(async name => name === key ? null : read(name));
+  // Two more steps with the pack still gone: the loss is reported once, never skipped and never repeated.
+  const second = await reader.step(range, first.cursor, performance.now() + 5000, (at, value) => {
+    if (at === tail) return false;
+    seen.push([at, typeof value === 'string' ? value : 'ok']);
+    return true;
+  });
+  const third = await reader.step(range, second.cursor, performance.now() + 5000, (at, value) => {
+    seen.push([at, typeof value === 'string' ? value : 'ok']);
+    return true;
+  });
+  expect(third.done).toBe(true);
+  expect(seen.filter(([, value]) => value === 'bundle-missing')).toHaveLength(1);
+  expect(seen.filter(([, value]) => value === 'ok').map(([at]) => at)).toEqual([start, start + 30_000, tail]);
+  expect(seen.map(([at]) => at)).toEqual([...seen.map(([at]) => at)].sort());
+});
+
+it('hands out an answer once when two packs and a single file hold it', async () => {
+  const { put, pack, saved, reader } = packFixture();
+  const times = [start, start + 30_000, start + 60_000];
+  pack([put(times[0]!), put(times[1]!)]);
+  pack([put(times[1]!), put(times[2]!)]);
+  put(times[1]!);
+  expect(saved.size).toBe(4);
+  const range = { from: start, to: times[2]! }, seen: number[] = [];
+  expect((await reader.step(range, originalsCursor(range), performance.now() + 5000, at => { seen.push(at); return true; })).done).toBe(true);
+  expect(seen).toEqual(times);
+});
+
+it.each(['another feed', 'a wrong first time', 'a wrong last time', 'two quarters'])('refuses a pack with %s', async fault => {
+  const { put, saved, reader } = packFixture();
+  const second = fault === 'two quarters' ? start + 15 * minute : start + 60_000;
+  const answers = [put(start), put(second)].map(key => {
+    const manifest = JSON.parse(new TextDecoder().decode(saved.get(key + '.manifest.json'))) as RawPackManifest;
+    return { gzip: saved.get(key)!, manifest: fault === 'another feed' ? { ...manifest, feed: 'weather-poll' } : manifest };
+  });
+  const bytes = packRawAnswers(answers);
+  let name = rawPackName(answers, hash(bytes));
+  if (fault === 'a wrong first time') name = name.replace(String(start), String(start + 1));
+  if (fault === 'a wrong last time') name = name.replace(String(second), String(second + 1));
+  saved.clear();
+  saved.set(`raw/v1/${utcDate(start)}/busdv-poll/${name}`, bytes);
+  const range = { from: start, to: start + 90_000 }, take = vi.fn((_at: number, _value: unknown) => true);
+  await reader.step(range, originalsCursor(range), performance.now() + 5000, take);
+  expect(take.mock.calls.map(([, value]) => value)).toEqual(['bundle-invalid']);
+});
