@@ -30,6 +30,7 @@ import { filterRegionRaw, readRegionRoutes } from './region-raw';
 import { RideAlerts, RIDE_PATH, type RideEnv } from './ride-alerts';
 import { RailBoards, RAIL_STATIONS } from './rail';
 import { ArrivalConfidence } from './arrival-confidence';
+import { scheduleCopies } from './schedule-copy';
 import { EarlierBuses, type EarlierRefusal } from './earlier-buses';
 import { OwnerHistory, OWNER_HISTORY_PATH, ownerAuthorization, ownerQuery } from './owner-history';
 import { tooManyRequests, type RateLimiter } from './read-limit';
@@ -308,7 +309,8 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
             }
             // Derived aggregates never stop collection: a failure here only leaves the endpoint unavailable.
             try {
-              this.confidence = new ArrivalConfidence(ctx.storage as HistoryStorage, ds, contextKey, this.noteLimit('arrival-history'));
+              this.confidence = new ArrivalConfidence(ctx.storage as HistoryStorage, ds, contextKey, this.noteLimit('arrival-history'), undefined,
+                typeof reader?.get === 'function' ? scheduleCopies(ctx.storage as HistoryStorage, reader as ArchiveReader, this.noteLimit('arrival-history')) : undefined);
               if (env.HISTORY_COLLECTION === 'enabled' && env.ARRIVAL_BACKFILL && typeof reader?.list === 'function' && typeof reader.get === 'function')
                 this.backfill = new ArrivalBackfill(ctx.storage as HistoryStorage, this.confidence, reader as ArchiveReader, ds, contextKey, env.ARRIVAL_BACKFILL, Date.now, this.noteLimit('arrival-history'));
             } catch { this.confidence = undefined; this.backfill = undefined; }
@@ -505,7 +507,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
           // A failed prune loses no sighting, so it does not mark any day partial.
           try { this.ghostBoard?.prune(clock()); } catch { /* retried next minute */ }
           try { this.earlier?.fold(clock(), spare); } catch { /* independent derived work */ }
-          try { this.confidence?.fold(clock(), spare); } catch { /* counted inside */ }
+          try { await this.confidence?.foldAll(clock(), spare); } catch { /* counted inside */ }
           try { this.confidence?.noteToday(clock(), spare); } catch { /* counted inside */ }
           try { if (this.archive) await this.backfill?.step(clock(), spare); } catch { /* counted inside */ }
         }
