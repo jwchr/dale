@@ -938,3 +938,54 @@ main { flex: 1; padding-bottom: 24px; }
 .home-toolbar .travel-mode .travel-mode-soon svg { width: 20px; }
 .home-toolbar .travel-mode .travel-mode-soon span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (max-width: 359px) { .home-toolbar .travel-mode .travel-mode-soon { display: none; } }
+
+.chase-controls { margin-block: 12px; }
+.chase-controls button, .chase-stop-toggle, .intercept-toggle, .intercept-panel button, .intercept-maps {
+  min-block-size: 44px;
+  max-inline-size: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.chase-card h2 { margin-block-start: 0; }
+.chase-list { display: grid; gap: 8px; }
+.chase-list > li { padding: 0; border: 1px solid var(--line); border-radius: 10px; }
+.chase-list .chase-best {
+  border: 2px solid var(--brand-text);
+  background: color-mix(in srgb, var(--brand-text) 8%, var(--surface));
+}
+.chase-stop-toggle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .3rem .6rem;
+  inline-size: 100%;
+  border: 0;
+  background: none;
+  text-align: start;
+}
+.chase-stop-toggle > strong { flex: 1 1 0; min-inline-size: 0; }
+/* The arrow says the row opens, and turns when it has. */
+.chase-stop-toggle > strong::after, .intercept-toggle::after {
+  content: '';
+  display: inline-block;
+  inline-size: .45em;
+  block-size: .45em;
+  margin-inline-start: .55em;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: translateY(-.2em) rotate(45deg);
+}
+[aria-expanded="true"] > strong::after, .intercept-toggle[aria-expanded="true"]::after { transform: translateY(.05em) rotate(225deg); }
+.chase-list > .chase-missed { display: grid; gap: .15rem; padding: 10px 14px; color: var(--muted); }
+.chase-line { flex: 1 0 100%; }
+.chase-margin, .chase-last { font-weight: 700; }
+.chase-margin { font-size: 1.35rem; line-height: 1.2; }
+.chase-last { border: 1px solid var(--line); border-radius: 10px; padding: .1rem .6rem; font-size: .85rem; }
+.follow-stop > .intercept-panel { flex: 0 0 100%; }
+.intercept-panel { padding: 0 14px 10px; }
+.follow-stop > .intercept-panel { padding-inline: 0; }
+.intercept-panel p { margin-block: .35rem; }
+.intercept-panel .intercept-feedback:empty { margin: 0; padding: 0; }
+.intercept-panel .lock-actions { grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr)); }
+.intercept-maps { grid-column: 1 / -1; display: grid; place-items: center; padding: 10px 14px; border-radius: 10px; text-align: center; text-decoration: none; }
