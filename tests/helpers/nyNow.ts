@@ -33,7 +33,7 @@ export function nyDataset(stopCount = 2, trips: Trip[] = []): Dataset {
   };
 }
 export function nyTrip(id: string, minutes: number[], patternId = 'local'): Trip {
-  const times = minutes.map(value => (7 * 60 + value) * 60);
+  const times = minutes.map(value => Math.round((7 * 60 + value) * 60));
   return { id, patternId, serviceId: 'daily', times, arrivals: times };
 }
 export const prediction = (at: number, stopIndex: number, kind: 'departure' | 'arrival' = 'departure', observedAt = nyAt(-2/3)): LivePrediction =>

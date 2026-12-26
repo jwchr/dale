@@ -10,7 +10,7 @@ import { useNow } from '../../src/ui/useNow';
 import { createBusSession } from '../../src/domain/busLock';
 import { departuresOn } from '../../src/domain/schedule';
 import { NyNow } from '../../src/ui/NyNow';
-import { loadNyLive, loadNyRoadTimes } from '../../src/data/nyNow';
+import { loadNyLiveStops, loadNyRoadTimes } from '../../src/data/nyNow';
 import { NY_NOW, NY_ORIGIN, nyDataset, nyTrip, roadTime } from '../helpers/nyNow';
 import { strings } from '../../src/ui/i18n';
 import { departureEvidence, departureKey, MAX_DEPARTURE_QUERIES, type DepartureRequest } from '../../src/domain/liveDepartures';
@@ -26,7 +26,7 @@ const hooks = vi.hoisted(() => ({
 }));
 vi.mock('../../src/data/nyNow', async importOriginal => ({
   ...await importOriginal<typeof import('../../src/data/nyNow')>(),
-  loadNyLive: vi.fn(),
+  loadNyLiveStops: vi.fn(),
   loadNyRoadTimes: vi.fn(),
 }));
 vi.mock('react', async importOriginal => ({
@@ -248,21 +248,21 @@ it('restarts the NY Now live polling interval on return to the page', async () =
   vi.stubGlobal('navigator', { geolocation: { getCurrentPosition: (found: (value: unknown) => void) =>
     found({ coords: { latitude: NY_ORIGIN.lat, longitude: NY_ORIGIN.lon } }) } });
   vi.mocked(loadNyRoadTimes).mockResolvedValue({ state: 'complete', answer: { stops: [roadTime('stop-0')], askedAt: NY_NOW } });
-  vi.mocked(loadNyLive).mockReset().mockResolvedValue({ answers: new Map(), failedTrips: new Set() });
+  vi.mocked(loadNyLiveStops).mockReset().mockResolvedValue({ answers: new Map(), failedTrips: new Set(), asked: new Set() });
   const open = () => render(() => NyNow({ ds, t: strings.en, lang: 'en', api, now: NY_NOW, badge: () => null }));
   open();
   open();
   await completed();
   open();
-  expect(loadNyLive).toHaveBeenCalledTimes(1);
+  expect(loadNyLiveStops).toHaveBeenCalledTimes(1);
   await vi.advanceTimersByTimeAsync(29_000);
   doc.change('hidden');
   doc.change('visible');
-  expect(loadNyLive).toHaveBeenCalledTimes(2);
+  expect(loadNyLiveStops).toHaveBeenCalledTimes(2);
   await vi.advanceTimersByTimeAsync(29_999);
-  expect(loadNyLive).toHaveBeenCalledTimes(2);
+  expect(loadNyLiveStops).toHaveBeenCalledTimes(2);
   await vi.advanceTimersByTimeAsync(1);
-  expect(loadNyLive).toHaveBeenCalledTimes(3);
+  expect(loadNyLiveStops).toHaveBeenCalledTimes(3);
 });
 
 it('keeps only overlapping exact departures on an expanded board and uses the original evidence age', async () => {

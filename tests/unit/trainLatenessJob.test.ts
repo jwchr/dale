@@ -247,9 +247,10 @@ describe('nightly train lateness', () => {
     else expect(h.job.health(morning)).toMatchObject({ retryAt: null, lastFailure: null });
     expect(JSON.stringify(h.job.health(morning))).not.toContain('SYNTH_PRIVATE_ERROR');
     if (waits) {
-      h.bucket.get.mockClear();
+      // Every step lists first. A read the failed step had already started may still be finishing, so gets don't count.
+      h.bucket.list.mockClear();
       await h.job.step(morning + MINUTE - 1, 5000);
-      expect(h.bucket.get).not.toHaveBeenCalled();
+      expect(h.bucket.list).not.toHaveBeenCalled();
     }
     h.bucket.get.mockImplementation(get);
     await finish(h, waits ? morning + MINUTE : morning);

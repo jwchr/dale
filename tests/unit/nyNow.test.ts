@@ -1,9 +1,9 @@
 import { CORRIDOR_LINES } from '../../src/domain/corridor';
 import { describe, expect, it, vi } from 'vitest';
 import { strings } from '../../src/ui/i18n';
-import { loadNyLive, loadNyRoads, loadNyRoadTimes, nyLiveEvidence, nyNowRuns, NY_ROADS_KEY, saveNyHome } from '../../src/data/nyNow';
-import type { DepartureEvidence, DepartureRequest } from '../../src/domain/liveDepartures';
-import { fastestNyNow, nyNowCandidates, nyNowDepartures, nyNowDepartureKey, nyNowLiveBatches, nyNowOptions, nyNowWallTime,
+import { loadNyLive, loadNyLiveStops, loadNyRoads, loadNyRoadTimes, nyLiveEvidence, nyNowRuns, NY_ROADS_KEY, saveNyHome } from '../../src/data/nyNow';
+import type { DepartureEvidence, DepartureReport, DepartureRequest } from '../../src/domain/liveDepartures';
+import { fastestNyNow, nyNowCandidates, nyNowDepartures, nyNowDepartureKey, nyNowFirstStops, nyNowLiveBatches, nyNowOptions, nyNowServerStops, nyNowWallTime,
   nyNowWindow, withinRoadMiles, ROAD_PHONE_TIMEOUT, ROAD_WORKER_DEADLINE, type NyNowDeparture, type NyNowMode, type NyNowWindow } from '../../src/domain/nyNow';
 import { NY_API, NY_DATE, NY_MIN, NY_NOW, NY_ORIGIN, NY_ZONE, nyAt, nyDataset, nyPacket, nyTrip, prediction, roadStop, roadTime } from '../helpers/nyNow';
 
@@ -36,7 +36,7 @@ it('only routes pickup calls before Port Authority on a served corridor pattern,
   ds.routes.push({ shortName: '999', id: 'out', longName: 'Outside' });
   ds.patterns.push({ ...pattern, id: 'off-corridor', routeId: 'out', stopIds: ['stop-5', 'pabt'] });
   ds.trips.push(nyTrip('out', [10, 20], 'off-corridor'));
-  expect(nyNowCandidates(ds, NY_ORIGIN)).toMatchObject({ stops: [{ id: 'stop-0' }, { id: 'stop-2' }, { id: 'stop-3' }], lines: ['165'], limited: false });
+  expect(nyNowCandidates(ds, NY_ORIGIN)).toMatchObject({ stops: [{ id: 'stop-0' }, { id: 'stop-2' }, { id: 'stop-3' }], lines: ['165'] });
 });
 
 it('routes a distant sole catchable stop under the cap, even if nearer stops exist', async () => {
@@ -49,14 +49,16 @@ it('routes a distant sole catchable stop under the cap, even if nearer stops exi
   expect(nyNowOptions(departures(ds), nowWindow, withinRoadMiles(road.answer!.stops)).map(row => row.stopId)).toEqual(['stop-78']);
 });
 
-it('caps at 80, reserves the three nearest stops per line, and routes both batches nearest first', async () => {
+it('without the road map asks about 80 stops, with the three nearest of every line, both batches nearest first', async () => {
   const ds = nyDataset(98, [nyTrip('local', [...Array(98).fill(15), 75]), nyTrip('express', [25, 26, 27, 28, 72], 'express')]);
   ds.patterns[1]!.stopIds = ['stop-90', 'stop-91', 'stop-92', 'stop-93', 'pabt'];
   const nearby = nyNowCandidates(ds, NY_ORIGIN);
-  expect(nearby).toMatchObject({ limited: true, lines: ['164', '165'] });
-  expect(nearby.stops.map(s => s.id).slice(76)).toEqual(['stop-76', 'stop-90', 'stop-91', 'stop-92']);
+  expect(nearby.lines).toEqual(['164', '165']);
+  expect(nearby.stops).toHaveLength(98);
+  const asked = nyNowServerStops(nearby.stops);
+  expect(asked.map(s => s.id).slice(76)).toEqual(['stop-76', 'stop-90', 'stop-91', 'stop-92']);
   const batches: string[][] = [];
-  const result = await loadNyRoads({ api: NY_API, origin: NY_ORIGIN, stops: nearby.stops, home: false, store: undefined, signal: signal(), now: NY_NOW },
+  const result = await loadNyRoads({ api: NY_API, origin: NY_ORIGIN, stops: asked, home: false, store: undefined, signal: signal(), now: NY_NOW },
     async (_, init) => {
       const body = JSON.parse(String(init?.body));
       batches.push(body.stops.map((stop: { id: string }) => stop.id));
@@ -64,7 +66,7 @@ it('caps at 80, reserves the three nearest stops per line, and routes both batch
       return roadAnswer(batches.at(-1)!);
     });
   expect(batches.map(batch => batch.length)).toEqual([40, 40]);
-  expect(batches.flat()).toEqual(nearby.stops.map(stop => stop.id));
+  expect(batches.flat()).toEqual(asked.map(stop => stop.id));
   expect(result.answer?.stops).toHaveLength(80);
 });
 
@@ -76,10 +78,56 @@ it('keeps the 80-stop road limit when all corridor lines have separate nearby st
     stopIds: ['stop-' + (index * 3), 'stop-' + (index * 3 + 1), 'stop-' + (index * 3 + 2), 'pabt'],
   }));
   ds.trips = ds.patterns.map(({ id }) => nyTrip(id, [25, 26, 27, 50], id));
-  const result = nyNowCandidates(ds, NY_ORIGIN);
-  expect(result.limited).toBe(true);
-  expect(result.stops).toHaveLength(80);
-  expect(CORRIDOR_LINES.every((_, i) => result.stops.some(stop => stop.id === 'stop-' + (i * 3)))).toBe(true);
+  const asked = nyNowServerStops(nyNowCandidates(ds, NY_ORIGIN).stops);
+  expect(asked).toHaveLength(80);
+  expect(CORRIDOR_LINES.every((_, i) => asked.some(stop => stop.id === 'stop-' + (i * 3)))).toBe(true);
+});
+
+describe('a bus with more stops than one live check covers', () => {
+  // Twelve stops along the line; the drive is shortest to stop-6, so leaving latest means boarding around there.
+  const ds = nyDataset(12, [nyTrip('t', [...Array.from({ length: 12 }, (_, i) => 30 + i), 75])]);
+  const times = withinRoadMiles(Array.from({ length: 12 }, (_, i) => roadTime('stop-' + i, 3 + 3 * Math.abs(i - 6))));
+  const all = departures(ds), first = nyNowFirstStops(all, times);
+  const stops = (rows: readonly NyNowDeparture[]) => rows.map(row => row.stopId);
+  const check = async (report: (q: DepartureRequest) => Partial<DepartureReport>, schedule = ds) => {
+    const asked: number[][] = [], all = departures(schedule), first = nyNowFirstStops(all, times);
+    const run = await loadNyLiveStops(schedule, { first, all, window: nowWindow, roads: times }, NY_API, () => NY_NOW, signal(), async url => {
+      asked.push(jsonQueries(url).map(q => q.stopIndex).sort((a, b) => a - b));
+      return Response.json(nyPacket(schedule, jsonQueries(url), report));
+    });
+    const pick = (rows: readonly NyNowDeparture[]) => stops(nyNowOptions(rows, nowWindow, times, row => nyLiveEvidence(run, row, NY_NOW), run.failedTrips));
+    return { asked, offered: pick(all.filter(row => run.asked.has(nyNowDepartureKey(row)))) };
+  };
+  const updatedAt = nyAt(-2/3), passed = (q: DepartureRequest) => ({ updatedAt, departure: prediction(nyAt(-1), q.stopIndex) });
+
+  it('asks about its best stops and its last one', () => {
+    expect(all).toHaveLength(12);
+    expect(stops(first)).toEqual(['stop-6', 'stop-7', 'stop-5', 'stop-8', 'stop-9', 'stop-11']);
+    expect(stops(nyNowFirstStops(all, new Map([['stop-2', times.get('stop-2')!]])))).toEqual(['stop-2']);
+  });
+  it.each([[[], 'stop-6'], [[6], 'stop-7'], [[6, 7, 5], 'stop-8']] as const)('needs no second check when it skips %j', async (skipped, best) => {
+    expect(await check(q => skipped.includes(q.stopIndex as never) ? { updatedAt, boardingSkipped: true } : {})).toEqual({ asked: [[5, 6, 7, 8, 9, 11]], offered: [best] });
+  });
+  it('asks at once about the others when it has passed all the best ones, and offers the better of what is left', async () => {
+    const report = (q: DepartureRequest) => q.stopIndex < 10 ? passed(q) : { updatedAt, departure: prediction(nyAt(30 + q.stopIndex), q.stopIndex) };
+    expect(await check(report)).toEqual({ asked: [[5, 6, 7, 8, 9, 11], [0, 1, 2, 3, 4, 10]], offered: ['stop-10'] });
+  });
+  it('asks about the others when it skips all the ones asked about', async () => {
+    expect((await check(q => q.stopIndex >= 5 && q.stopIndex !== 10 ? { updatedAt, boardingSkipped: true } : {})).offered).toEqual(['stop-10']);
+  });
+  it('asks about the others when the rider would be too late for all the ones asked about', async () => {
+    // The drive to stop-10 takes 15 minutes, plus 2 to park and walk.
+    const report = (q: DepartureRequest) => ({ updatedAt, departure: prediction(nyAt(q.stopIndex === 10 ? 21 : 2 + q.stopIndex / 10), q.stopIndex) });
+    expect(await check(report)).toEqual({ asked: [[5, 6, 7, 8, 9, 11], [0, 1, 2, 3, 4, 10]], offered: ['stop-10'] });
+  });
+  it('asks about the others of a late bus that has no estimate at its last stop', async () => {
+    const report = (q: DepartureRequest) => q.stopIndex === 11 ? { updatedAt } : q.stopIndex < 10 ? passed(q) : { updatedAt, departure: prediction(nyAt(25), 10) };
+    const late = nyDataset(12, [nyTrip('t', [...Array.from({ length: 12 }, (_, i) => i - 20), 40])]);
+    expect(await check(report, late)).toEqual({ asked: [[5, 6, 7, 8, 9, 11], [0, 1, 2, 3, 4, 10]], offered: ['stop-10'] });
+  });
+  it.each([['has passed its last stop', passed], ['is cancelled', () => ({ updatedAt, cancelledAt: updatedAt })]])('asks nothing more when it %s', async (_, report) => {
+    expect(await check(report)).toEqual({ asked: [[5, 6, 7, 8, 9, 11]], offered: [] });
+  });
 });
 
 it('includes a morning-only stop in a late-night Home routing run and reuses the complete copy', async () => {
@@ -470,7 +518,8 @@ it('waits for a slow road-times answer (20 s) but gives up after the phone timeo
 });
 
 describe('drives from the road map on the phone', () => {
-  const stops = [roadStop(0), roadStop(1), roadStop(2)];
+  const nyStop = (index: number) => ({ ...roadStop(index), lines: ['165'], distanceM: index });
+  const stops = [nyStop(0), nyStop(1), nyStop(2)];
   const input = { api: NY_API, origin: NY_ORIGIN, stops, home: false, store: undefined, now: NY_NOW };
   // Near enough to walk, too far to walk, and one the map cannot drive to.
   const onPhone = async () => ({ mapDate: '2026-12-01T00:00:00Z', drives: [{ metres: 800, seconds: 61 }, { metres: 4_000, seconds: 300 }, undefined] });
@@ -485,7 +534,7 @@ describe('drives from the road map on the phone', () => {
       return { state: 'complete', answer: { askedAt: NY_NOW, stops: [roadTime('stop-0', 9, 900, 10), roadTime('stop-2', 7, 3_000, null)] } };
     });
     expect(first.mock.calls[0]![0]).toMatchObject({ state: 'complete', mapDate: '2026-12-01T00:00:00Z', answer: { stops: [near, far] } });
-    expect(asked).toEqual([['stop-0', 'stop-2']]);
+    expect(asked).toEqual([['stop-2', 'stop-0']]);
     expect(done).toMatchObject({ state: 'complete', answer: { stops: [{ ...near, walkMin: 10 }, far, roadTime('stop-2', 7, 3_000, null)] } });
   });
 
@@ -510,6 +559,33 @@ describe('drives from the road map on the phone', () => {
     await loadNyRoadTimes(all, first, async () => undefined, server);
     expect(server).toHaveBeenCalledExactlyOnceWith(all);
     expect(first).not.toHaveBeenCalled();
+  });
+
+  it('drives to every nearby stop from the map, and says so when the server could only be asked about some', async () => {
+    const many = Array.from({ length: 200 }, (_, i) => nyStop(i)), asked: number[] = [];
+    const server = async ({ stops }: { stops: readonly { id: string }[] }) => {
+      asked.push(stops.length);
+      return { state: 'complete' as const, answer: { askedAt: NY_NOW, stops: stops.map(({ id }) => roadTime(id)) } };
+    };
+    const load = (metres?: number) => loadNyRoadTimes({ ...input, stops: many, signal: signal() }, vi.fn(),
+      async () => metres === undefined ? undefined : { mapDate: '2026-12-01T00:00:00Z', drives: many.map((_, i) => i || metres < 4_000 ? { metres, seconds: 60 } : undefined) }, server);
+    const phone = await load(4_000);
+    expect(phone.answer?.stops).toHaveLength(200);
+    expect(phone).not.toHaveProperty('limited');
+    const walks = await load(800);
+    expect(walks.answer?.stops.filter(stop => stop.walkMin !== null)).toHaveLength(80);
+    expect(walks).not.toHaveProperty('limited');
+    expect(await load()).toMatchObject({ state: 'complete', limited: true });
+    expect(asked).toEqual([1, 80, 80]);
+  });
+
+  it('keeps every line when the map reaches almost none of the stops', async () => {
+    const many = Array.from({ length: 98 }, (_, i) => ({ ...nyStop(i), lines: [i < 90 ? '165' : '164'] }));
+    const done = await loadNyRoadTimes({ ...input, stops: many, signal: signal() }, vi.fn(),
+      async () => ({ mapDate: '2026-12-01T00:00:00Z', drives: many.map((_, i) => i ? undefined : { metres: 4_000, seconds: 60 }) }),
+      async ({ stops }) => ({ state: 'complete', answer: { askedAt: NY_NOW, stops: stops.map(({ id }) => roadTime(id)) } }));
+    expect(done.answer?.stops.map(stop => stop.id)).toEqual(expect.arrayContaining(['stop-90', 'stop-91', 'stop-92']));
+    expect(done.answer?.stops).toHaveLength(81);
   });
 
   it('turns to the server after five seconds without the map', async () => {

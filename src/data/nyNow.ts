@@ -1,7 +1,8 @@
 import { departureEvidence, departureKey, parseDepartureBatch, type DepartureBatch, type DepartureReport } from '../domain/liveDepartures';
 import { clockSample, noteServerClock } from './appClock';
 import { LIVE_ANSWERED_AT_HEADER } from '../domain/serverClock';
-import { nyNowDepartureKey, nyNowLiveBatches, ROAD_BATCH_SIZE, ROAD_PHONE_TIMEOUT, WALK_METERS, type Coordinates, type NyNowDeparture, type RoadAnswer, type RoadStop, type RoadTime } from '../domain/nyNow';
+import { nyNowDepartureKey, nyNowLiveBatches, nyNowRestStops, nyNowServerStops, ROAD_BATCH_SIZE, ROAD_PHONE_TIMEOUT, ROAD_STOP_LIMIT, WALK_METERS,
+  type Coordinates, type NyNowDeparture, type NyNowStop, type NyNowWindow, type RoadAnswer, type RoadStop, type RoadTime } from '../domain/nyNow';
 import type { Drive } from '../domain/roads';
 import { roadDrives } from './trainsHome';
 import { onlyByCorrection } from '../domain/holidayCorrections';
@@ -47,8 +48,8 @@ function readRoadAnswer(value: unknown, stops: readonly RoadStop[]): RoadAnswer 
     stops: answer.stops.map(({ id, driveMin, driveMeters, driveMiles, walkMin }) => ({ id, driveMin, driveMeters, driveMiles, walkMin })) };
 }
 
-/** `mapDate` is the date of Dale's own road map, when the drives come from it. */
-export type RoadResult = { state: 'complete' | 'partial' | 'saved' | 'unavailable'; answer?: Pick<RoadAnswer, 'askedAt' | 'stops'>; outage?: boolean; mapDate?: string };
+/** `mapDate` is the date of Dale's own road map, when the drives come from it. `limited` when some nearby stops were never asked about. */
+export type RoadResult = { state: 'complete' | 'partial' | 'saved' | 'unavailable'; answer?: Pick<RoadAnswer, 'askedAt' | 'stops'>; outage?: boolean; limited?: boolean; mapDate?: string };
 type RoadInput = { api?: string; origin: Coordinates; stops: readonly RoadStop[]; home: boolean; store: Store; signal: AbortSignal; now: number };
 
 // Keyed by both ends of every drive, so a stop that moves under the same ID asks again.
@@ -110,21 +111,25 @@ const phoneDrives = (origin: Coordinates, stops: readonly RoadStop[], signal: Ab
 
 /**
  * Drives come at once from Dale's own road map on the phone and go to `first`. The server is then asked only for walks to the
- * closest stops, and for stops the map cannot drive to. Without the map the server answers for every stop.
+ * closest stops, and for stops the map cannot drive to. Without the map the server answers for the closest stops only.
  */
-export async function loadNyRoadTimes(input: RoadInput, first: (road: RoadResult) => void,
+export async function loadNyRoadTimes(input: RoadInput & { stops: readonly NyNowStop[] }, first: (road: RoadResult) => void,
   onPhone = phoneDrives, onServer: (input: RoadInput) => Promise<RoadResult> = loadNyRoads): Promise<RoadResult> {
-  const { origin, stops, signal, now } = input;
+  const { origin, signal, now } = input, stops: readonly NyNowStop[] = input.stops;
   const phone = stops.length ? await onPhone(origin, stops, signal) : undefined;
   signal.throwIfAborted();
-  if (!phone) return onServer(input);
+  if (!phone) {
+    const asked = nyNowServerStops(stops), road = await onServer({ ...input, stops: asked });
+    return asked.length < stops.length ? { ...road, limited: true } : road;
+  }
   const times = new Map<string, RoadTime>(stops.flatMap(({ id }, i) => {
     const drive = phone.drives[i];
     return drive ? [[id, { id, driveMin: Math.ceil(drive.seconds / 60), driveMeters: drive.metres,
       driveMiles: Math.round(drive.metres / 1609.344 * 10) / 10, walkMin: null }] as const] : [];
   }));
-  const answer = (): RoadResult => ({ state: 'complete', mapDate: phone.mapDate, answer: { askedAt: now, stops: [...times.values()] } });
-  const ask = stops.filter(({ id }) => (times.get(id)?.driveMeters ?? 0) <= WALK_METERS);
+  const unreached = stops.filter(({ id }) => !times.has(id)), limited = unreached.length > ROAD_STOP_LIMIT;
+  const answer = (): RoadResult => ({ state: 'complete', mapDate: phone.mapDate, ...(limited && { limited }), answer: { askedAt: now, stops: [...times.values()] } });
+  const ask = [...nyNowServerStops(unreached), ...stops.filter(({ id }) => times.has(id) && times.get(id)!.driveMeters <= WALK_METERS)].slice(0, ROAD_STOP_LIMIT);
   if (!ask.length) return answer();
   first(answer());
   const server = await onServer({ ...input, stops: ask });
@@ -132,7 +137,7 @@ export async function loadNyRoadTimes(input: RoadInput, first: (road: RoadResult
   // Saved times keep their date on screen. Their outage warning is left out: it says no road times are to be had, and the drives are.
   if (server.state === 'saved' && server.answer) return { ...answer(), state: 'saved', answer: { askedAt: server.answer.askedAt, stops: [...times.values()] } };
   const missed = server.state === 'unavailable' || server.state === 'partial';
-  return { ...answer(), ...(missed && ask.some(({ id }) => !times.has(id)) && { state: 'partial' }) };
+  return { ...answer(), ...(missed && unreached.some(({ id }) => !times.has(id)) && { state: 'partial' }) };
 }
 
 export type LiveRun = {
@@ -171,6 +176,19 @@ export async function loadNyLive(ds: Dataset, candidates: readonly NyNowDepartur
     }
   }
   return { answers, failedTrips };
+}
+
+/** `all` stops of the buses in `window`, and the `first` ones to ask about. */
+export type LiveStops = { first: readonly NyNowDeparture[]; all: readonly NyNowDeparture[]; window: NyNowWindow; roads?: ReadonlyMap<string, RoadTime> };
+
+/** Asks about each bus's first stops, then in the same run about the others of a bus those answers give no way to catch. */
+export async function loadNyLiveStops(ds: Dataset, { first, all, window, roads }: LiveStops, api: string, now: () => number,
+  signal: AbortSignal, fetchImpl: typeof fetch = fetch): Promise<LiveRun & { asked: ReadonlySet<string> }> {
+  const run = await loadNyLive(ds, first, api, now, signal, fetchImpl), at = now();
+  const rest = nyNowRestStops(all, first, window, roads, row => nyLiveEvidence(run, row, at), run.failedTrips);
+  const more = await loadNyLive(ds, rest, api, now, signal, fetchImpl);
+  return { answers: new Map([...run.answers, ...more.answers]), failedTrips: new Set([...run.failedTrips, ...more.failedTrips]),
+    asked: new Set([...first, ...rest].map(nyNowDepartureKey)) };
 }
 
 export const nyLiveEvidence = (run: LiveRun | undefined, candidate: NyNowDeparture, now: number) => {
