@@ -108,7 +108,8 @@ export class ArrivalDays {
   /**
    * The next lines of a date whose scheduled stop times are still to be noted. 'done' when all are, 'not-covered' when
    * this schedule has no trip on that date. A different schedule starts an unfinished date over, which adds nothing twice,
-   * and with `recheck` a finished one too. No schedule (null) stands for one that cannot be read: it notes no line. The earlier schedule's stop times stay: the date was scheduled under both.
+   * and with `recheck` a finished one too. No schedule (null) stands for one that cannot be read: it notes no line.
+   * The earlier schedule's stop times stay: the date was scheduled under both.
    */
   nextStep(ds: Dataset | null, context: string, date: string, recheck = false, incomplete = false): DateStep | 'done' | 'not-covered' {
     const found = this.date(date);
