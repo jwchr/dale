@@ -107,7 +107,7 @@ more than its share is not lost: it stays in its own slot and finishes after the
 steps that left an old day 524 to 1,024 a UTC day against the 500 or so it needs, so Dec 8 to 21 would have taken about nine days
 to two weeks. The first live day (Dec 26) showed that about 77 steps an hour get a turn, so the ceiling is now 2,048 and the clock
 is the brake: about three old days per UTC day, oldest first. Every one starts before its own 30-day limit if this is live by Jan 1. All reservations go through the Stats job's
-own `reserve` with the same headroom as other optional archive work, so live saving always comes first. No new NJ Transit
+own `reserve`, which stops 300,000 Class A and 1,000,000 Class B before raw saving does, so live saving always comes first. No new NJ Transit
 request, no new paid service, nothing public changes until a count passes its existing checks. A used-up allowance is reported
 as that allowance, by name.
 

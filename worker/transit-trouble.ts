@@ -43,6 +43,10 @@ export const TROUBLE_LIMITS = { steps: 1536, ghostSteps: 2048, writes: 49_152, a
   // Scratch was measured on a real weekday (Dec 21, 2026): a step needs about 25 MB for the schedule plus about five times
   // the saved work, so work of 16 MB already takes about 100 MB of the 128 MB a Worker gets, and 32 MB cannot run at all.
   aggregates: 32_000_000, scratch: 16_000_000, wallMs: STEP_MS, cpuMs: 100 } as const;
+// Raw saving stops at the shared limits less the corridor reserve. Stats work stops this much earlier, about 10 days of raw
+// saving's writes (about 28,000 Class A a day), so a recount can never use up the room live answers need (CodeRabbit, #607).
+export const RAW_FIRST = { a: 300_000, b: 1_000_000 } as const;
+export const TROUBLE_LEDGER_LIMITS = { a: A_LIMIT - CORRIDOR_RESERVE.a - RAW_FIRST.a, b: B_LIMIT - CORRIDOR_RESERVE.b - RAW_FIRST.b } as const;
 const MINUTE = 60_000, PREROLL = 5 * MINUTE, COLD_PREROLL = 45 * MINUTE, DAILY_START = 15 * MINUTE, KEEP_WRITES = 2500;
 const DAY_REPAIR_LIMIT = 2;
 // 250,001 UTF-16 code units encode to at most 750,003 bytes.
@@ -386,9 +390,9 @@ export class TransitTrouble {
     if (state.b + b + hb + share.b > TROUBLE_LIMITS.b) return wait('class-b', 'r2-budget');
     if (a || b) {
       const row = archiveUsage(this.storage.sql, now);
-      // Optional replay leaves the entire corridor reserve available for preserving originals.
-      if (row.a + a + ha + share.a > A_LIMIT - CORRIDOR_RESERVE.a) return wait('class-a', 'r2-budget');
-      if (row.b + b + hb + share.b > B_LIMIT - CORRIDOR_RESERVE.b) return wait('class-b', 'r2-budget');
+      // Optional replay stops well before raw saving does: a count can be redone, a live answer that was not saved is gone.
+      if (row.a + a + ha + share.a > TROUBLE_LEDGER_LIMITS.a) return wait('class-a', 'r2-budget');
+      if (row.b + b + hb + share.b > TROUBLE_LEDGER_LIMITS.b) return wait('class-b', 'r2-budget');
     }
     if (!this.journal.reserveSpareWrites(writes, now, KEEP_WRITES + share.writes)) return wait('database-writes', 'sql-budget', now + MINUTE);
     return this.storage.transactionSync(() => {
