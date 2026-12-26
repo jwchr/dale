@@ -30,7 +30,9 @@ export function ChaseCarCard({ s, id, now, phone, gps, drives, result, reporting
   const verdict = best?.verdict === 'catch' ? s.reachable : best?.verdict === 'tight' ? s.tight : s.timetableOnly;
   const fixProblem = phone ? chaseFixProblem(phone, now) : 'invalid';
   const driveFixProblem = drives && drives !== 'failed' && chaseFixProblem(drives.fix, now);
-  const location = driveFixProblem === 'stale' && !fixProblem ? s.carOld : chaseLocationNote(s, phone, gps, now, age);
+  // Times on screen belong to the location they were worked out from, not to a newer one still being routed.
+  const shown = ready && !fixProblem && drives && drives !== 'failed' ? drives.fix : phone;
+  const location = driveFixProblem === 'stale' && !fixProblem ? s.carOld : chaseLocationNote(s, shown, gps, now, age);
   return <section id={id} className="card chase-card" aria-labelledby={`${id}-heading`}>
     <h2 id={`${id}-heading`}>{s.catchTitle}</h2>
     <div className="sr-only" role="status">{best ? `${stopName(best.stopId)} · ${verdict}` : ''}</div>
