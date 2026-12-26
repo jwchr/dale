@@ -58,6 +58,12 @@ describe('train lateness counting', () => {
     expect(counts(state)).toEqual([0, 1, 0, 0]);
   });
 
+  it('rule 1 takes the later-listed stop as the last one when two share a scheduled time', () => {
+    const answer = feed(tick, [train('T1', [stop('Y', START + 60), stop('Z', START + 60, 600)])]);
+    expect(counts(day(answer))).toEqual([0, 1, 0, 0]);
+    expect(counts(day(answer, { ...answer, header: { timestamp: tick + 1 } }))).toEqual([0, 1, 0, 0]);
+  });
+
   it('rule 2 drops an arrival when the newest time moves back into the future', () => {
     const first = day(feed(tick, [train('T1', [arrived])]));
     const revised = foldTrainUpdates(first, feed(tick + 1, [train('T1', [stop('Z', START + 60, 600)])]));

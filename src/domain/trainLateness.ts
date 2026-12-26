@@ -88,8 +88,8 @@ function updateTrain(previous: TrainRecord | undefined, update: TrainUpdate, tim
       const priorTime = terminal?.stopId === stop.stopId ? terminal.scheduledTime : undefined;
       stillListed ||= priorTime !== undefined;
       const scheduledTime = stop.scheduledTime ?? stop.departureScheduledTime ?? priorTime;
-      if (scheduledTime !== undefined && (!last || scheduledTime > last.scheduledTime
-        || (scheduledTime === last.scheduledTime && priorTime !== undefined))) last = { stop, scheduledTime };
+      // The feed lists stops in travel order, so on equal times the later one is the last stop.
+      if (scheduledTime !== undefined && (!last || scheduledTime >= last.scheduledTime)) last = { stop, scheduledTime };
     }
     if (terminal && !stillListed && (!last || last.scheduledTime < terminal.scheduledTime)) {
       if (update.stops.length && terminal.status !== 'reached') {
