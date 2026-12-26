@@ -20,28 +20,35 @@ schedule 46de297361cf). One SQL row each would be up to 159,000 writes a day and
 same facts packed by hour keep every arrival separate at a small part of the cost.
 
 ## Design
-**One new table**, `dale_arrival_days`: key (route, direction, hour, quarter); body JSON:
-- `slots`: `schedMinute|stopId` to a string of entries, one per service date: day number in the quarter (2 characters),
-  method (1 character), seconds late or early, and the seconds since the earlier sample when known. The arrival clock time is the
-  scheduled time plus the delay, so it is not stored.
-- `sched`: the distinct sets of scheduled dates in this row, as bitmaps, and for each slot the number of its set. Slots of the
-  same trips share a set, so this stays small.
-- Day type is not in the key. It is worked out from the date and that date's saved service calendar, kept once per date and
-  service in a small `dale_arrival_dates` table. A wrong day type is then one row to fix, never a replay.
+**One new table**, `dale_arrival_days`: key (route, direction, hour, month); body JSON:
+- `slots`: `schedMinute|stopId` to a string of entries, one per service date: day of the month,
+  method (1 character), seconds late or early, and the seconds since the earlier sample when known.
+- `sched`: the dates each service ran, as (service, 31-bit number), and for each slot the services that serve it with the scheduled
+  second of the minute. 83% of the corridor's scheduled times are not on a whole minute, so without that second a record's clock time
+  could be off by up to 59 seconds. The arrival time is then the scheduled time (GTFS noon minus 12 hours, the same `tripTimeAt` rule, so
+  clock changes are right) plus the delay, to the second, and is not stored.
+- Day type is not in the key. Each slot names its service, and a small `dale_arrival_dates` table holds one day type per date and service.
+  A wrong day type is then one row to fix, never a replay. Checked in the live schedule, Dec 23 to Jan 22: no date mixes two day types
+  across the corridor's 43 services, but the key would allow it. If two services share a slot on one date, the first by name counts.
 
 **Methods**: `s` NJ Transit's own stopped-at sample, `g` GPS estimate (version 1). A later method gets a new letter. One date has one
 entry per slot; a replay with a newer method replaces an older letter, and the same or an older letter changes nothing, so
 replays stay idempotent.
 
-**Reading.** `answer()` reads the slot from each quarter's row, decodes it, picks the dates of the asked day type and builds the
+**Reading.** `answer()` reads the slot from each month's row with SQLite's own `json_extract`, so a whole row is never parsed for one card, picks the dates of the asked day type and builds the
 same histogram, records and counts through the existing `bucketIndex` and `summarize` rules. The public answer keeps its shape and
 gains one optional field, `scheduledDays: {measured, scheduled, from, to}`. An app that does not know the field ignores it, and an app
 that gets no field shows today's text.
 
-**M, scheduled days.** Dates of that day type on which the slot was scheduled, from the first date saved for that slot
-through the last finished service date. The fold marks the dates in rows it writes anyway; one pass after a service day ends
-marks the rows that had no arrival at all. A date whose schedule is not available is not counted, and the answer then leaves the field out
-if it falls inside the span. A date counted in N is always in M, since an arrival only counts on a date its trip ran.
+**M, scheduled days.** Dates of that day type on which the slot was scheduled, over the last 60 days ending at the last finished
+service date. The span starts later if history began later, and right after the newest date in it whose schedule is not available, so one
+old missing schedule never blanks the line for good. N counts measured dates in the same span. The field is left out for
+pooled "this hour" answers, which mix several slots.
+- The fold adds its own date for the slots it writes. Then **one pass per finished service date** adds that date to every slot that could
+  have been measured, with exactly the rules of `arrivalEvents` (corridor line, service active, trip names right, NJ Transit's own time) and
+  leaving out each trip's first stop, where no arrival is ever counted. It covers slots without an arrival inside rows that have some.
+- A service date is finished when its last scheduled stop plus 3 hours (`MAX_LATE_SECONDS`) has passed and the fold's checkpoint is past that
+  moment, so trips after midnight are in. The pass keeps its own date checkpoint and running it twice changes nothing.
 - On screen (history card and dashboard range): "Measured on 14 of the last 17 scheduled days". It never says a bus did not run:
   a day can be missing because NJ Transit sent no GPS or Dale saved none. Missing days are never put in the histogram.
 
@@ -49,31 +56,39 @@ if it falls inside the span. A date counted in N is always in M, since an arriva
 included; method and sample gap add about 3): today's history is about 30 MB. The most a year can add, if every scheduled stop
 were measured, is 50 million arrivals or about 450 MB; at today's average pace (2.5 million in 47 days) about 180 MB. The 900 MB cap
 stays as a guard. The builder reports the real size from the dry run, and the per-year figure from its last full week.
-- A row covers one quarter so it stays under the 1 MB row limit: 800 slots times 65 weekdays times 10 bytes is about 0.5 MB.
-- If the cap still comes near after a year, whole old quarters can move to the private archive. That is a later decision, not built here.
+- A row covers one month so it stays under the 1 MB row limit. The busiest hour in the live schedule (route 166 toward New York, 7 AM) has
+  2,772 slots: 23 weekdays at about 11 bytes is 0.7 MB if every stop were measured, and about a third are today. A quarter would be 2 MB.
+- Writes: the live fold writes its rows twice while both tables run, and the daily pass writes at most about 1,660 rows. The daily limit is
+  1,000,000 (the older figures in `docs/ARRIVAL_CONFIDENCE.md` predate it and are corrected in step 2). The dry run reports the real count.
+- If the cap still comes near after a year, whole old months can move to the private archive. That is a later decision, not built here.
 
 ## Moving over, with nothing lost
-1. New code writes the old table as today and fills the new one from the private archive through the existing lease-controlled
-   backfill (`ARRIVAL_BACKFILL`), from Nov 8, 2026: dry run first, then apply. About 48 days times up to 2,880 batches is at most
-   138,000 reads and 1,150 lists, within its half-cap rule. It uses spare writes only and starts after the Dec 8 to 21 recount has ended.
-2. When the replay reaches the live checkpoint, one transaction moves the live fold to the new table. Before that the old table answers
-   every request, so the card never shows less than today.
+1. From the first deploy the live fold writes **both** tables in one transaction. The old table keeps answering every request.
+2. The existing lease-controlled backfill (`ARRIVAL_BACKFILL`) replays the private archive into the new table, from Nov 8, 2026 up to past
+   the first double-written batch: dry run first, then apply. Overlap is harmless, since a date counts once per slot, so there is no gap
+   to lose arrivals in and no hurry between the proof and the switch. About 48 days times up to 2,880 batches is at most 138,000 reads
+   and 1,150 lists, within its half-cap rule (4.5 million reads). It uses spare writes only and starts after the Dec 8 to 21 recount has ended.
+   Today a new lease starts over at Nov 8; it gets an optional first day (`apply:<deadline>:<YYYY-MM-DD>`), so a second lease carries on.
 3. Proof before the switch, as counts only on `/v1/collection`: slots and arrivals in both tables, slots where the new count is lower, and
-   slots whose histogram differs. A lower count must be explained (Christmas Eve moves to weekday) or the switch does not happen.
-4. The old table stays, no longer written, until Jeff says it may be deleted. Both together stay far under the cap.
+   slots whose histogram differs. A lower count must be explained (Christmas Eve moves to weekday) or the switch does not happen. Record times may
+   differ by up to 1 second (rounding). The switch is one flag: answers come from the new table and the old one is no longer written.
+4. The old table stays until Jeff says it may be deleted. Both together stay far under the cap.
 
 ## Failure cases to test
 - Same batch twice, and a crash between any two steps: no arrival is lost or counted twice.
 - A better method replaces an entry; an older one never does. A malformed row answers "unavailable", never a guess.
 - Same events through old and new code give the same answer for all three day types, with a planted wrong delay shown to fail.
-- A quarter boundary, a trip after midnight on the last day of a quarter, both clock changes, and a schedule change mid-week.
+- A month boundary, a trip after midnight on the last day of a month, both clock changes, and a schedule change mid-week.
 - A slot scheduled only on Fridays counts Fridays only in M. A holiday counts under the service that ran.
-- Write budget, archive allowance, 1 MB row and 900 MB cap reached: the checkpoint stays, health names the limit, nothing is dropped.
-- A row with no arrival on a finished day still gets its scheduled date, exactly once.
+- Write budget, archive allowance and 900 MB cap reached: the checkpoint stays, health names the limit, nothing is dropped.
+- One row at 1 MB: only that row's new arrivals are refused and counted, as today, and the archive still has them for a replay. It never holds
+  up the other rows.
+- Ten trips scheduled in an hour and nine measured: the tenth slot still gets its scheduled date, exactly once, also after a restart mid-pass.
+- One date without a schedule 70 days ago, and one 10 days ago: the first changes nothing, the second shortens the span.
 
 ## Steps (each its own PR)
 1. Format, encoder, decoder and equality tests (`src/domain/`, no Worker change).
-2. Worker: table, double path, replay, comparison counts. Risky: two outside reviews, and Jeff's yes for the server update.
+2. Worker: table, double writing, daily pass, replay with a first day, comparison counts. Risky: two outside reviews, and Jeff's yes for the server update.
 3. Dry run, apply, compare, switch. Each lease is a server setting change and needs Jeff's yes.
 4. App: "Measured on N of the last M scheduled days" on both places; real screenshot to Jeff.
 G7 (holidays and storm days) then becomes a choice of dates when reading, so its separate chunk table (section 2 of
@@ -83,8 +98,9 @@ G7 (holidays and storm days) then becomes a choice of dates when reading, so its
 - Cloudflare D1 or Analytics Engine: a second store to keep in step; the current object already has the data, budget and guards.
 - Parquet or DuckDB files in the archive: good for analysis, too slow for a card that needs one slot in one read.
 - Histogram libraries (HdrHistogram, t-digest): smaller summaries, but they lose the date of each arrival, which is the point here.
+- Gzip inside each row: 3 to 4 times smaller, but every card would unpack a whole row and SQLite could not pick one slot. Not needed at this size.
 - SQLite's own `WITHOUT ROWID` rows per arrival: simplest, rejected for the write count and size above.
 No new package, sign-up or cost.
 
 ## Not decided here
-Deleting the old table, moving old quarters to the archive, and every server update need Jeff's yes.
+Deleting the old table, moving old months to the archive, and every server update need Jeff's yes.
