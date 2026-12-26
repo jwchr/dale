@@ -73,7 +73,9 @@ export function useTrainsHome(home: RoadPoint & { id: string } | undefined, now:
   }, [stations, id, lat, lon]);
   const minute = Math.floor(now / 60_000);
   const result = useMemo(() => schedule && stations.length ? trainsHome(schedule, stations, minute * 60_000, legs?.from) : undefined, [schedule, stations, minute, legs]);
-  return { outside: result?.state === 'outside-timetable', trains: legs && result?.state === 'ok' ? result.trains : [], legs: legs?.from, mapDate: legs?.mapDate };
+  // The search runs once a minute; a train whose leave-by time has passed since then is dropped at once.
+  const trains = legs && result?.state === 'ok' ? result.trains.filter(train => train.departs - PABT_TO_PENN.minutes * 60_000 >= now) : [];
+  return { outside: result?.state === 'outside-timetable', trains, legs: legs?.from, mapDate: legs?.mapDate };
 }
 
 /** The line's name on its own color, as NJ Transit's maps show it. */

@@ -23,7 +23,7 @@ const walks = {
 
 test.use({ serviceWorkers: 'block' });
 
-async function openRescue(page: Page, serveWalks: (route: Route) => Promise<void>, { from = 'S5', lang = 'en' } = {}) {
+async function openRescue(page: Page, serveWalks: (route: Route) => Promise<void>, { from = 'S5', lang = 'en', clock = '' } = {}) {
   let requests = 0;
   await page.addInitScript(({ from, lang }) => {
     localStorage.setItem('arriba.favorites.v1.g2', JSON.stringify([
@@ -36,7 +36,8 @@ async function openRescue(page: Page, serveWalks: (route: Route) => Promise<void
   await page.route(API + '/v1/schedule', r => r.fulfill({ json: corridor }));
   await page.route(API + '/v1/schedule?**', r => r.fulfill({ json: wider }));
   await page.route('**/data/walks.json', r => { requests++; return serveWalks(r); });
-  await page.goto('/?now=2026-11-19T18:00');
+  if (clock) await page.clock.setFixedTime(clock);
+  await page.goto(clock ? '/' : '/?now=2026-11-19T18:00');
   const chip = page.locator('.rescue-chip').first();
   await expect(chip).toBeVisible();
   expect(requests).toBe(0);
@@ -103,6 +104,14 @@ for (const lang of ['en', 'es'] as const) test(`${lang} Get me home from the Por
     const { violations } = await new AxeBuilder({ page }).include('.rescue').withTags(['wcag2a', 'wcag2aa']).analyze();
     expect(violations).toEqual([]);
   }
+});
+
+test('a train goes as soon as its leave-by time has passed, not at the next minute', async ({ page }) => {
+  await page.context().route('**/data/rail.json', route => route.fulfill({ json: rail }));
+  await page.context().route('**/data/roads.dat*', route => route.fulfill({ body: streetMap(home, 3_500), contentType: 'application/octet-stream' }));
+  const rescue = await openRescue(page, route => route.fulfill({ json: stationWalks }), { from: 'S0', clock: '2026-11-19T18:05:20-05:00' });
+  await expect(rescue.locator('.train-dep')).toHaveCount(1);
+  await expect(rescue.locator('.train-dep')).toContainText('6:20 PM');
 });
 
 test('a station with no measured walk to the stop is a drive, never a walk timed along the road', async ({ page }) => {

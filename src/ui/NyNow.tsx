@@ -83,9 +83,8 @@ export function NyNowCard({ option, fastest, home, town, stop, color, open, onTo
           <span className="led-line ny-destination">{gwb ? t.commuteGwbShort : s.destination}{words && <small>{words}</small>}</span>
         </div>
         {gpsAt !== undefined
-          ? <button type="button" className="ny-gps" aria-expanded={open} onClick={onToggle}><LiveIndicator live />
-            <span>{s.liveGps}<small>{s.seconds(age(gpsAt))}</small></span></button>
-          : predictionAt === undefined && <span className="ny-scheduled">{s.scheduled}</span>}
+          && <button type="button" className="ny-gps" aria-expanded={open} onClick={onToggle}><LiveIndicator live />
+            <span>{s.liveGps}<small>{s.seconds(age(gpsAt))}</small></span></button>}
       </div>
       {predictionAt !== undefined
         ? <p className="ny-source">{t.live.rows.sourceAge(age(predictionAt))}</p>
@@ -129,7 +128,6 @@ function NyTrainCard({ train, fastest, home, t, lang, tz, now, isTomorrow }: {
           <span className="led-key">{r.train}</span>
           <span className="led-line ny-destination">{s.destination}</span>
         </div>
-        <span className="ny-scheduled">{s.scheduled}</span>
       </div>
       {step(leaveBy, home ? s.leaveHome : Math.abs(leaveBy - now) <= 60_000 ? s.leaveNow : s.leaveHere, <span className="ny-drive">
         <span>{s.miles((drive.metres / 1609.344).toFixed(1))}</span>{' · '}<span>🚗{s.minutes(Math.ceil(drive.seconds / 60))}</span>

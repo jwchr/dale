@@ -38,7 +38,6 @@
 .ny-gps .live-symbol { inline-size: 1.2em; block-size: 1.2em; flex: none; margin: 0; stroke-width: 2.6; }
 .ny-card .ny-gps .live-symbol, .ny-card .ny-gps .live-symbol[data-live='true'] { color: #8dffb8; }
 .ny-gps small { display: block; font-size: .73rem; font-weight: 500; }
-.ny-scheduled { color: #d0d6de; border: 1px solid #8795a7; border-radius: 12px; padding: .15rem .45rem; font-size: .76rem; }
 .ny-source, .ny-feed-status, .ny-clock-source, .ny-drive, .ny-unknown { color: #bfc9d6; font-size: .8rem; }
 .ny-source, .ny-feed-status { margin: .3rem 0 0; }
 .ny-step { display: grid; grid-template-columns: minmax(6.1rem, max-content) minmax(0, 1fr); align-items: center; gap: .4rem; margin-block: .45rem; font-size: .85rem; }

@@ -191,7 +191,8 @@ for (const lang of ['en', 'es'] as const) {
     // A place from NJ Transit's second feed, which gives no time, says what its age counts from (Codex, #546).
     await expect(card(page, 'scheduled-0').locator('.ny-source')).toContainText(s.gps === 'Live GPS' ? 'second feed' : 'segunda fuente');
     await expect(card(page, 'early').locator('.ny-source')).toHaveCount(0);
-    await expect(card(page, 'early').locator('.ny-scheduled')).toHaveText(s.scheduled);
+    // A scheduled time carries no label (D113).
+    await expect(card(page, 'early').getByText(s.scheduled, { exact: true })).toHaveCount(0);
     await expect(page.getByRole('link', { name: s.osm })).toHaveAttribute('href', 'https://www.openstreetmap.org/copyright');
     await expect(page.getByRole('link', { name: s.map })).toHaveAttribute('href', 'https://www.openstreetmap.org/fixthemap');
     await expect(page.getByText(s.foot, { exact: true })).toBeVisible();
@@ -395,7 +396,7 @@ for (const lang of ['en', 'es'] as const) {
     await expect(train.nth(0).locator('.ny-step time').first()).toHaveAttribute('datetime', '2026-12-04T12:17:00.000Z');
     await expect(train.nth(0)).toContainText(r.penn);
     await expect(train.nth(0).locator('.ny-total')).toHaveText(r.total);
-    await expect(train.nth(0).getByText(s.scheduled, { exact: true })).toBeVisible();
+    await expect(train.nth(0).getByText(s.scheduled, { exact: true })).toHaveCount(0);
     await expect(train.nth(0).getByText(s.fastest, { exact: true })).toBeVisible();
     await expect(page.locator('.ny-fastest')).toHaveCount(1);
     // One request for the bus stops' road times, and none for a station.

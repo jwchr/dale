@@ -110,6 +110,7 @@ it('is still saving buses and finishing Stats days', async () => {
 it('has the train timetable NJ Transit publishes today, for at least two more weeks', async () => {
   const saved = parseRailSchedule(JSON.parse(readFileSync('public/data/rail.json', 'utf8')));
   // A failure here means: download the file, run node scripts/build-rail-schedule.mjs --zip <file> --out public/data/rail.json, and publish.
+  expect(saved.feedStart <= today).toBe(true);
   expect(saved.feedEnd >= addDays(today, 14)).toBe(true);
   const response = await fetch('https://www.njtransit.com/rail_data.zip', { signal: AbortSignal.timeout(45_000) });
   expect(response.status).toBe(200);

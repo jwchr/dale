@@ -66,6 +66,7 @@ export function trainsToNy(schedule: RailSchedule, stations: readonly HomeStatio
     const toPlatform = Math.ceil(drive.seconds / 60) * 60_000 + PARK_AND_WALK;
     const at = window.start + toPlatform;
     if (at > window.end) continue;
+    // A train that leaves earlier but arrives later than the next one is left out, even when the rider sorts by leaving time: it only makes the trip longer.
     const found = railTrips(schedule, { from: station.index, to: penn, at, horizonMs: window.end - at, limit: 1_000 });
     if (found.state === 'outside-timetable') return { state: found.state };
     for (const trip of found.trips) {
