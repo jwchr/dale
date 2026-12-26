@@ -16,6 +16,8 @@ export function DepartureTimes({ evidence, boarding, boardingEstimated, arrival,
   const status = liveBoard && onTimeState(boarding, liveBoard.at);
   const badgeText = status && (status.state === 'on-time' ? t.onTime.label
     : status.state === 'early' ? t.onTime.early(status.minutes) : t.onTime.late(status.minutes));
+  const late = status && <strong className={`ontime ontime-${status.state}`}>{badgeText}</strong>;
+  const full = evidence.load === 'full' && !NOT_COMING.has(evidence.kind) && <strong className="load-full">{r.full}</strong>;
   const signal = (live: boolean) => live ? <LiveIndicator live /> : <svg className="live-symbol scheduled-warning" data-live="false" viewBox="0 0 24 24" role="img" aria-label={r.estimateUnavailable} focusable="false" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
     <path d="M12 4v10" /><circle cx="12" cy="19" r="1" fill="currentColor" />
   </svg>;
@@ -24,8 +26,7 @@ export function DepartureTimes({ evidence, boarding, boardingEstimated, arrival,
       <span className="dep-place">{r.atYourStop}</span>
       <span className="dep-clock-line">{signal(!!liveBoard)}<span className="dep-time">{time(liveBoard?.at ?? boarding, liveBoard ? false : boardingEstimated)}</span></span>
       {liveBoard && showBoardingSource && <strong className="badge-live">{t.dash.live}</strong>}
-      {status && <strong className={`ontime ontime-${status.state}`}>{badgeText}</strong>}
-      {evidence.load === 'full' && !NOT_COMING.has(evidence.kind) && <strong className="load-full">{r.full}</strong>}
+      {full ? <span className="dep-tags">{late}{full}</span> : late}
       {liveBoard && <span className="dep-original">{r.scheduleShort} {time(boarding, boardingEstimated)}</span>}
     </span>
     {usual}

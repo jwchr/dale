@@ -75,6 +75,11 @@ for (const lang of ['en', 'es'] as const) {
     await expect(rows.nth(3).locator('.rail-load')).toHaveCount(0);
     await page.setViewportSize({ width: 390, height: 844 });
     expect(new Set(await boxes.evaluateAll(all => all.map(box => Math.round(box.getBoundingClientRect().top)))).size).toBe(1);
+    // Three digits keep clear space on both sides.
+    expect(await boxes.evaluateAll(all => Math.min(...all.map(box => {
+      const text = document.createRange(); text.selectNodeContents(box);
+      return (box.getBoundingClientRect().width - text.getBoundingClientRect().width) / 2;
+    })))).toBeGreaterThanOrEqual(2);
     expect((await new AxeBuilder({ page }).include('.rail-preview').analyze()).violations).toEqual([]);
     await page.locator('.rail-live').screenshot({ path: `test-results/train-cars-${lang}.png` });
     await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
