@@ -2,7 +2,9 @@ import { expect, test, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { NY_API, NY_DATE, NY_NOW, NY_ORIGIN, NY_SAVED_DATE, nyAt, nyDataset, nyPacket, nyTrip, prediction, roadTime } from '../helpers/nyNow';
 import { eastOf, NEAR, PENN, railFixture, SECAUCUS, streetMap } from '../helpers/railFixture';
+import { hasCoordinates } from '../../src/domain/direction';
 import type { DepartureRequest } from '../../src/domain/liveDepartures';
+import { LIVE_TRAINS_SOURCE, type LiveTrainReading } from '../../src/domain/liveTrains';
 import { NY_HOME_KEY, NY_ROADS_KEY, nyRoadKey } from '../../src/data/nyNow';
 
 test.use({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
@@ -45,7 +47,7 @@ const overnight = nyDataset(2, [
 ]);
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-methods': 'GET, POST, OPTIONS', 'access-control-allow-headers': 'content-type' };
 const appRoute = '/ny-now-test/?live=1&now=2026-12-04T07:00';
-const saved = { key: nyRoadKey(NY_ORIGIN, ds.stops.filter(stop => stop.id === 'stop-0' || stop.id === 'stop-1')),
+const saved = { key: nyRoadKey(NY_ORIGIN, ds.stops.filter(hasCoordinates).filter(stop => stop.id === 'stop-0' || stop.id === 'stop-1')),
   answer: { askedAt: NY_SAVED_DATE, source: 'FOSSGIS OSRM', stops: [roadTime('stop-0'), roadTime('stop-1', 6, 1448, null)] } };
 
 async function setup(page: Page, language: 'en' | 'es' = 'en', {
@@ -375,6 +377,38 @@ test('a train leaves the list the moment its leave-by time passes, like a bus', 
   await page.clock.fastForward(60_000);
   await expect(train).toHaveCount(1);
   await expect(train).toContainText(trainWords.en.onward);
+});
+
+test('Get me to New York uses the live boarding and Penn times in the total', async ({ page }) => {
+  const rail = { ...trains, trips: trains.trips.map(train => train.trainNumber === 'quick' ? { ...train, trainNumber: '91' } : train) };
+  await setup(page, 'en', { rail, roads: street });
+  await page.clock.setFixedTime(NY_NOW);
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  const feedAt = NY_NOW - 70_000;
+  const answer: LiveTrainReading = { v: 1, source: LIVE_TRAINS_SOURCE, receivedAt: NY_NOW, feedAt, state: 'live',
+    trains: [{ n: '91', d: NY_DATE, s: [['near', 1_570, 240], ['penn', 2_170, 360]] }] };
+  await page.route(NY_API + '/v1/trains', async route => {
+    await wait;
+    await route.fulfill({ json: answer, headers: cors });
+  });
+  try {
+    await page.goto(appRoute);
+    await page.getByRole('button', { name: words.en.entry, exact: true }).click();
+    const card = page.locator('.ny-card').filter({ has: page.locator('.train-line') }).filter({ hasNot: page.locator('.train-change') });
+    const steps = card.locator('.ny-step'), age = page.getByText('Live train times from NJ Transit, 1 min ago', { exact: true });
+    await expect(card.locator('.ny-total')).toHaveText(trainWords.en.total);
+    await expect(steps.nth(2).locator('time')).toHaveAttribute('datetime', '2026-12-04T12:29:00.000Z');
+    await expect(age).toHaveCount(0);
+    release();
+    await expect(steps.nth(1)).toContainText('4 min late, 7:25 am');
+    await expect(steps.first().locator('time')).toHaveAttribute('datetime', '2026-12-04T12:17:00.000Z');
+    await expect(steps.nth(2).locator('time')).toHaveAttribute('datetime', '2026-12-04T12:35:00.000Z');
+    await expect(card.locator('.ny-total')).toHaveText('Total time: 18 min / 10 min by train');
+    await expect(age).toHaveCount(1);
+  } finally {
+    release();
+  }
 });
 
 for (const lang of ['en', 'es'] as const) {

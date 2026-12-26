@@ -46,8 +46,8 @@ describe('rail trip search', () => {
     expect(found(s)).toEqual([{
       departs: at('08:00'), arrives: at('08:34'),
       legs: [
-        { line: 'NEC', trainNumber: '3809', headsign: 'Destination', from: penn, to: secaucus, departs: at('08:00'), arrives: at('08:10') },
-        { line: 'PASC', trainNumber: '1605', headsign: 'Destination', from: secaucus, to: home, departs: at('08:15'), arrives: at('08:34') },
+        { line: 'NEC', trainNumber: '3809', date: monday, headsign: 'Destination', from: penn, to: secaucus, departs: at('08:00'), arrives: at('08:10') },
+        { line: 'PASC', trainNumber: '1605', date: monday, headsign: 'Destination', from: secaucus, to: home, departs: at('08:15'), arrives: at('08:34') },
       ],
       change: { station: secaucus, waitMs: MIN_CHANGE_SECAUCUS_MS, tight: false },
     }]);

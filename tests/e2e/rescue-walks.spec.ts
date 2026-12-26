@@ -4,6 +4,7 @@ import { buildDataset } from '../../scripts/gtfs-lib.mjs';
 // @ts-expect-error plain ESM script without type declarations
 import { buildRescueSchedule } from '../../scripts/rescue-schedule.mjs';
 import AxeBuilder from '@axe-core/playwright';
+import { LIVE_TRAINS_SOURCE, type LiveTrainReading } from '../../src/domain/liveTrains';
 import { eastOf, NEAR, NEXT, PENN, railFixture, SECAUCUS, streetMap } from '../helpers/railFixture';
 import { syntheticGtfs } from '../helpers/syntheticGtfs';
 
@@ -111,6 +112,39 @@ test('a train goes as soon as its leave-by time has passed, not at the next minu
   const rescue = await openRescue(page, route => route.fulfill({ json: stationWalks }), { from: 'S0', clock: '2026-11-19T18:05:20-05:00' });
   await expect(rescue.locator('.train-dep')).toHaveCount(1);
   await expect(rescue.locator('.train-dep')).toContainText('6:20 PM');
+});
+
+test('Get me home adds a late departure and a later home time when the train feed answers', async ({ page }) => {
+  const now = '2026-11-19T18:00:00-05:00', feedAt = Date.parse(now);
+  await page.context().route('**/data/rail.json', route => route.fulfill({ json: {
+    ...rail, trips: rail.trips.map(train => train.trainNumber === 'direct' ? { ...train, trainNumber: '00105' } : train),
+  } }));
+  await page.context().route('**/data/roads.dat*', route => route.fulfill({ body: streetMap(home, 3_500), contentType: 'application/octet-stream' }));
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  const answer: LiveTrainReading = { v: 1, source: LIVE_TRAINS_SOURCE, receivedAt: feedAt, feedAt, state: 'live',
+    trains: [{ n: '105', d: '20261119', s: [['penn', 1_200, 300], ['near', 3_600, 600]] }] };
+  await page.route(API + '/v1/trains', async route => {
+    await wait;
+    await route.fulfill({ json: answer, headers: { 'access-control-allow-origin': '*' } });
+  });
+  try {
+    const rescue = await openRescue(page, route => route.fulfill({ json: stationWalks }), { from: 'S0', clock: now });
+    const cards = rescue.locator('.train-dep'), card = cards.filter({ hasText: trainWords.en.by });
+    const age = rescue.getByText('Live train times from NJ Transit, less than a minute ago', { exact: true });
+    await expect(card).toContainText(trainWords.en.walk);
+    await expect(card).toContainText(trainWords.en.near);
+    await expect(age).toHaveCount(0);
+    release();
+    await expect(card).toContainText(/6:15 PM\s*·\s*5\smin late, 6:20 PM/);
+    await expect(card).toContainText('arrives 7:00 PM at Near station');
+    await expect(card).toContainText('home about 7:13 PM');
+    await expect(card).toContainText(trainWords.en.by);
+    await expect(cards.first()).toContainText(trainWords.en.by);
+    await expect(age).toHaveCount(1);
+  } finally {
+    release();
+  }
 });
 
 test('a station with no measured walk to the stop is a drive, never a walk timed along the road', async ({ page }) => {
