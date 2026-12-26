@@ -223,30 +223,59 @@ describe('nightly train lateness', () => {
     sameDay(h, direct(date, [earlier, common]), 1);
   });
 
-  it.each(['rejection', 'timeout'] as const)('backs off a temporary R2 %s without changing saved state', async type => {
+  it.each([['rejection', 0], ['rejection', 2], ['timeout', 0], ['timeout', 2]] as const)(
+    'keeps what it read before a temporary R2 %s after %i files', async (type, before) => {
     const h = harness(), at = window.start;
     const answers = Array.from({ length: 75 }, (_, i) => answer(at + i * 30_000, [train(100 + i, at + i * 30_000, date)]));
     seed(h, answers, 'single');
     await h.job.step(morning, 5000);
-    const checkpoint = h.checkpoint();
-    expect(checkpoint).toBeDefined();
+    const checkpoint = h.checkpoint(), { progress } = h.db.prepare('SELECT progress FROM dale_train_checkpoints').get()!;
     const get = h.bucket.get.getMockImplementation()!;
-    let calls = 0;
+    const failing = `${answers[40 + before]!.manifest.receivedAt}-`;
     h.bucket.get.mockImplementation(key => {
-      if (++calls !== 3) return get(key);
+      if (!key.includes(failing)) return get(key);
       if (type === 'rejection') return Promise.reject(new Error('SYNTH_PRIVATE_ERROR'));
       return new Promise(() => {});
     });
     await h.job.step(morning, type === 'timeout' ? 300 : 5000);
-    expect(h.checkpoint()).toBe(checkpoint);
-    expect(h.job.health(morning)).toMatchObject({ state: 'retrying',
+    if (before) expect(h.db.prepare('SELECT progress FROM dale_train_checkpoints').get()!.progress).toBe(Number(progress) + before * 30_000);
+    else expect(h.checkpoint()).toBe(checkpoint);
+    // Out of time after some files is an ordinary end of a step, so the next one goes straight on.
+    const waits = type === 'rejection' || !before;
+    if (waits) expect(h.job.health(morning)).toMatchObject({ state: 'retrying',
       lastFailure: { reason: type === 'timeout' ? 'archive-timeout' : 'archive-retry', at: morning } });
+    else expect(h.job.health(morning)).toMatchObject({ retryAt: null, lastFailure: null });
     expect(JSON.stringify(h.job.health(morning))).not.toContain('SYNTH_PRIVATE_ERROR');
-    const tries = calls;
-    await h.job.step(morning + MINUTE - 1, 5000);
-    expect(calls).toBe(tries);
+    if (waits) {
+      h.bucket.get.mockClear();
+      await h.job.step(morning + MINUTE - 1, 5000);
+      expect(h.bucket.get).not.toHaveBeenCalled();
+    }
     h.bucket.get.mockImplementation(get);
-    await finish(h, morning + MINUTE);
+    await finish(h, waits ? morning + MINUTE : morning);
+    sameDay(h, direct(date, answers));
+  });
+
+  it('reads a full step of single files in time when every archive read is slow, and never more than it reserved', async () => {
+    const h = harness(), at = window.start;
+    const answers = Array.from({ length: 50 }, (_, i) => answer(at + i * 30_000, [train(100 + i, at + i * 30_000, date)]));
+    seed(h, answers, 'single');
+    const get = h.bucket.get.getMockImplementation()!;
+    let open = 0, most = 0;
+    h.bucket.get.mockImplementation(async key => {
+      most = Math.max(most, ++open);
+      await new Promise(resolve => setTimeout(resolve, 20));
+      open--;
+      return get(key);
+    });
+    // One read after another needs 80 x 20 ms.
+    await h.job.step(morning, 1200);
+    expect(most).toBe(4);
+    expect(h.bucket.get).toHaveBeenCalledTimes(80);
+    expect(h.job.health(morning).budget.used.b).toBe(80);
+    expect(Number(h.db.prepare('SELECT progress FROM dale_train_checkpoints').get()!.progress)).toBe(answers[39]!.manifest.receivedAt);
+    h.bucket.get.mockImplementation(get);
+    await finish(h);
     sameDay(h, direct(date, answers));
   });
 
@@ -532,7 +561,7 @@ describe('nightly train lateness', () => {
     expect(h.read(isoDate(date)).days[0]?.completeness).toEqual({ complete: true, hours, coveredHours: hours, missingStartDates: 0 });
   });
 
-  it('reads after 4 AM only while a train from that day remains, through 6 AM at the latest', async () => {
+  it('counts answers after 4 AM only while a train from that day remains, through 6 AM at the latest', async () => {
     const h = harness(), { start, end, cutoff } = window;
     const ends = [answer(start), answer(end, [train(20, end, date, 120)]),
       answer(end + 120_000, [train(20, end + 120_000, date), train(30, end + 120_000, date, 300)]),
@@ -548,7 +577,6 @@ describe('nightly train lateness', () => {
     seed(endsEarly, [ends[0]!, ends[1]!, final, ignored], 'single');
     await finish(endsEarly);
     sameDay(endsEarly, direct(date, [ends[0]!, ends[1]!, final]));
-    expect(endsEarly.bucket.get.mock.calls.some(([key]) => key.includes(String(ignored.manifest.receivedAt)))).toBe(false);
   });
 
   it('gives the bus newest day priority, yields for trains, and alternates after noon on real actor wakes', async () => {

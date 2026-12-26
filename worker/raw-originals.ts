@@ -32,6 +32,8 @@ export interface RawOriginalSpec<T> {
   maxRaw: number;
   singlePerStep: number;
   packedPerStep: number;
+  /** How many single files are read at once; 1 when absent. Each archive read takes about a tenth of a second on the live Worker. */
+  readAhead?: number;
   validTimestamp(timestamp: unknown): boolean;
   decode(raw: Uint8Array<ArrayBuffer>, at: number, upstreamTimestamp: unknown): T | undefined;
 }
@@ -57,7 +59,7 @@ export class RawOriginals<T> {
       doneBefore(at: number): boolean;
     },
   ): Promise<{ done: boolean; cursor: OriginalsCursor; processed: number; error?: ArchiveFailure }> {
-    const { feed, singlePerStep, packedPerStep } = this.spec;
+    const { feed, singlePerStep, packedPerStep, readAhead = 1 } = this.spec;
     const io = archiveIO(deadline), prefix = `raw/v1/${cursor.partition}/${feed}/`;
     const dayStart = Date.parse(cursor.partition + 'T00:00:00Z');
     const cursorTime = cursor.after?.startsWith(prefix) && /^(\d{13})-/.exec(cursor.after.slice(prefix.length));
@@ -65,9 +67,9 @@ export class RawOriginals<T> {
     // A bare time sorts before both kinds of key at the quarter boundary.
     const startAfter = prefix + quarter(from);
     const next = { ...cursor };
-    let processed = 0, singles = 0, gets = 0, getLimit = 2 * singlePerStep;
+    let processed = 0, singles = 0, getLimit = 2 * singlePerStep;
     const stopped = (error?: ArchiveFailure) => ({ done: false, cursor: next, processed, error });
-    const get: Get = (key, cap) => this.get(key, cap, io, () => { gets++; });
+    const get: Get = (key, cap) => this.get(key, cap, io);
     try {
       let listing = await io(() => this.bucket.list({ prefix, startAfter, limit: 1000 }));
       const objects = [...listing.objects];
@@ -115,7 +117,10 @@ export class RawOriginals<T> {
         getLimit = Math.min(getLimit, Math.min(3, packs) + 2 * singles);
         if (getLimit && !options.reserveReads(getLimit)) return stopped();
       }
+      // Gets already promised to files that are open or being read. A single file promises two.
+      let promised = 0;
       for (const [clock, files] of quarters) {
+        const reading = new Map<string, Promise<Original<T>>>();
         const queue = [...files.values()].sort((a, b) => a.position < b.position ? 1 : a.position > b.position ? -1 : 0);
         const enqueue = (rest: Iterator<PackedReceipt>) => {
           const item = rest.next();
@@ -124,6 +129,21 @@ export class RawOriginals<T> {
           const index = queue.findIndex(candidate => candidate.position <= row.position);
           queue.splice(index < 0 ? queue.length : index, 0, { position: row.position, row, packed: { answer, rest } });
         };
+        /** Starts reading the next single files, in order, within the reads this step has paid for. */
+        const startReading = (first: Candidate) => {
+          for (let i = queue.length; i >= 0 && reading.size < readAhead; i--) {
+            const item = i === queue.length ? first : queue[i]!;
+            if ('pack' in item) return;
+            if (item.packed || !unused(item.row) || reading.has(item.position)) continue;
+            if (singles >= singlePerStep || promised + 2 > getLimit) return;
+            singles++;
+            promised += 2;
+            const value = this.read(item.row, get, io);
+            // A step can stop before it takes a file it began to read; that read's failure is then nobody's.
+            value.catch(() => {});
+            reading.set(item.position, value);
+          }
+        };
         while (queue.length) {
           if (performance.now() >= deadline) return stopped();
           const candidate = queue.pop()!;
@@ -131,7 +151,8 @@ export class RawOriginals<T> {
             return { done: true, cursor: next, processed };
           }
           if ('pack' in candidate) {
-            if (processed >= (options ? packedPerStep : singlePerStep) || gets >= getLimit) return stopped();
+            if (processed >= (options ? packedPerStep : singlePerStep) || promised >= getLimit) return stopped();
+            promised++;
             // A pack's first time is a lower bound. Its actual next answer joins the merge after the read.
             // Every pack still being read stays whole in memory. The writer never overlaps packs, so past one full pack
             // of them something is wrong: say so and leave the rest closed, before a Worker's 128 MB runs out (CodeRabbit, #587).
@@ -151,16 +172,18 @@ export class RawOriginals<T> {
           const { row, packed } = candidate;
           if (unused(row)) {
             // The clock stands still while a Worker computes, so packed answers need a count of their own too.
-            if (processed >= (packed || options ? packedPerStep : singlePerStep)
-              || (!packed && (singles >= singlePerStep || gets + 2 > getLimit))) return stopped();
+            if (processed >= (packed || options ? packedPerStep : singlePerStep)) return stopped();
+            if (!packed) startReading(candidate);
+            const started = packed ? undefined : reading.get(row.position);
+            if (!packed && !started) return stopped();
+            reading.delete(row.position);
             const answer = packed?.answer;
-            const value = answer ? await this.verify(row, answer.manifest, async () => answer.gzip, io) : await this.read(row, get, io);
+            const value = answer ? await this.verify(row, answer.manifest, async () => answer.gzip, io) : await started!;
             if (performance.now() >= deadline) return stopped();
             if (!await take(row.at, value)) return stopped();
             processed++;
-            if (!packed) singles++;
             next.after = row.position;
-          }
+          } else if (!packed) reading.delete(row.position); // A pack held the same answer.
           if (packed) enqueue(packed.rest);
         }
         // This quarter is used up. A bare next quarter sorts after all its files, so its packs are not opened again.
@@ -180,8 +203,8 @@ export class RawOriginals<T> {
     }
   }
 
-  private async get(key: string, cap: number, io: IO, count: () => void) {
-    const file = await io(() => { count(); return this.bucket.get(key); });
+  private async get(key: string, cap: number, io: IO) {
+    const file = await io(() => this.bucket.get(key));
     if (!file) return null;
     if (!integer(file.size) || file.size < 1 || file.size > cap) return;
     const bytes = await io(() => file.arrayBuffer());
