@@ -8,6 +8,7 @@ import type { Dataset } from './types';
 import type { WalkTable } from './walks';
 
 const MAX_DISTANCE_M = 5_000;
+/** Each drive costs the phone a few milliseconds. On the real schedule no stop past these ever got home sooner (568 searches, Dec 26, 2026). */
 const MAX_DRIVES = 24;
 const FASTEST_M_PER_MS = DRIVING_MODEL.maxMph * 0.44704 / 1_000;
 const MIN_SAVING_MS = 5 * 60_000;
@@ -72,6 +73,10 @@ export function closePick(search: HomePickSearch, drives: SearchAnswers | undefi
   }
   return close && worthIt(search, close.homeAt) ? close : undefined;
 }
+
+/** Both picks are one bus: the rider can get off early for the car ride or stay on to the door. D88 shows that as one pick. */
+export const sameBus = (close: ClosePick | undefined, doorstep: RescueOption | undefined) =>
+  !!close && close.option.dep.tripInstanceId === doorstep?.dep.tripInstanceId;
 
 /** The last close pick while new drives are worked out: only if the newest search still has that bus to that stop. */
 export function keptClose(search: HomePickSearch, last: ClosePick | undefined): ClosePick | undefined {
