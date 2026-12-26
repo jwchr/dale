@@ -77,7 +77,7 @@ async function run() {
     || ![undefined, 'on'].includes(config.vars?.SECOND_FEED_GPS) || !secondFeedGpsOk(before.bindings)
     || config.ratelimits?.length !== 1 || config.ratelimits[0].name !== 'PUBLIC_READS' || !readLimitConfigOk(config.ratelimits[0]) || !publicReadsOk(before.bindings)
     // A raw switch that is on in the live Worker must be named in the file, so a routine deploy never turns it off unseen (CodeRabbit, #473).
-    || RAW_SWITCHES.some(name => config.vars?.[name] === undefined && before.bindings.some(b => b.name === name && b.text === 'enabled'))
+    || RAW_SWITCHES.some(name => config.vars?.[name] === undefined && before.bindings.some(b => b.name === name && b.text !== '' && b.text !== 'off'))
     || !rawSwitchesOk(before.bindings) || !RAW_SWITCHES.every(name => config.vars?.[name] === undefined || rawSwitchValueOk(name, config.vars[name]))
     || config.compatibility_date !== before.runtime.compatibility_date
     || !isDeepStrictEqual(config.compatibility_flags, ['nodejs_compat', 'enable_request_signal'])
