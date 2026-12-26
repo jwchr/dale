@@ -250,7 +250,7 @@ export class RoutingGate {
 
   private async table(mode: 'car' | 'foot', origin: Coordinates, stops: RoadStop[], deadline: number, signal: AbortSignal) {
     try {
-      const base = new URL(this.env.ROUTING_BASE_URL ?? ROUTING_BASE);
+      const base = new URL(this.env.ROUTING_BASE_URL?.trim() || ROUTING_BASE);
       if (base.protocol !== 'https:' || base.username || base.password) throw new UpstreamError('road_times_base_unavailable');
       const coords = [origin, ...stops].map(({ lat, lon }) => `${lon},${lat}`).join(';');
       const url = new URL(`routed-${mode}/table/v1/driving/${coords}`, base.href.replace(/\/?$/, '/'));

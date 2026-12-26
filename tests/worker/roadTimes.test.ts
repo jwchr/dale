@@ -50,13 +50,13 @@ beforeEach(() => {
 });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
-it('reaches the routing service on a server where no address was ever set', async () => {
+it.each([undefined, '', '  '])('reaches the routing service on a server where the address is not set (%j)', async address => {
   const asked: string[] = [];
   const upstream = vi.fn<typeof fetch>(async url => {
     asked.push(String(url));
     return String(url).includes('routed-car') ? good([60, 60, 60, 60], [5000, 5000, 5000, 5000]) : good([]);
   });
-  const { send } = setup(upstream, { ROUTING_BASE_URL: undefined, ROUTING_CONTACT: undefined });
+  const { send } = setup(upstream, { ROUTING_BASE_URL: address, ROUTING_CONTACT: undefined });
   const pending = send();
   await vi.advanceTimersByTimeAsync(2_000);
   const response = await pending;
