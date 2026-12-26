@@ -79,8 +79,8 @@ it('has a history for buses on lines it has counted long enough', async () => {
 
 it('lists no bus as gone long before its trip could have got there', async () => {
   const queries = [...new Map(sample(today).map(({ line, query }) => {
-    const q = new URLSearchParams(query), short = ['route', 'stop', 'direction'].map((k) => `${k}=${encodeURIComponent(q.get(k)!)}`).join('&');
-    return [short, line] as const;
+    const q = new URLSearchParams(query);
+    return [new URLSearchParams({ route: q.get('route')!, stop: q.get('stop')!, direction: q.get('dir')! }).toString(), line] as const;
   }))];
   const answers: { line: string; items: Parameters<typeof tooEarlyProblems>[0][number]['items'] }[] = [];
   for (let i = 0; i < queries.length; i += 6) answers.push(...await Promise.all(queries.slice(i, i + 6).map(async ([query, line]) => {
