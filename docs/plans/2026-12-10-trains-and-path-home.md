@@ -29,6 +29,9 @@ Walking legs (Port Authority to Penn or to a PATH station; PATH to the Hoboken p
 
 ## Benefit and cost
 - Benefit: a real choice when the tunnel or the bus is bad, using data Dale already pays nothing for. How often a train beats the bus home is measured after slice 2 from the timetable alone, for every half hour of a weekday evening, and reported to Jeff before slice 3 is built.
+  - Measured Dec 26, 2026 (timetables only, Monday Dec 28, every half hour from 4:00 to 11:30 PM, 16 times; the 165 against the first train with a change of at least 5 minutes; a 10-minute walk between the Port Authority and Penn, routed 0.44 mile). Three places where the bus stop and the station are close: Hackensack at Anderson Street, River Edge, Westwood.
+  - Starting at the Port Authority, the train is never first: 1 to 93 minutes later than the bus, closest at 5:30 and 6:00 PM (Hackensack, 2 and 1 minutes later). Starting at Penn, it is first at 3, 2 and 4 of the 16 times (Hackensack, River Edge, Westwood).
+  - So trains earn their place when the bus is late or the tunnel is jammed, or when the rider is already near Penn. Bus delays and other bus routes are not in this measurement.
 - Cost in NJ Transit calls: slice 4 adds one `getTrainSchedule19Rec` call per added station per minute while the screen is open, shared through the Worker cache; RailData's daily limit is commonly 40,000 per API. The real count is measured on `/v1/collection` after deploy. PATH adds no calls.
 - Storage: no new saved data; PATH answers are already saved.
 

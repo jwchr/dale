@@ -56,7 +56,7 @@ export function DirectionPanel({ t, choices, fromLabel, onFrom, onLocation, zone
     {fromLabel !== undefined && <div className="dash-from-row">
       {onFrom ? <button type="button" className="dash-from" onClick={onFrom}><Pin /><span className="dash-from-text">{t.dash.from} {fromLabel}<span className="sr-only">, {t.dash.changeFrom}</span></span><ChevronDown /></button>
         : <p className="dash-from"><Pin /><span className="dash-from-text">{t.dash.from} {fromLabel}</span></p>}
-      {onLocation && <button type="button" className="dash-locate" onClick={onLocation}><Locate /><span>{t.dash.useLocation}</span></button>}
+      {onLocation && <button type="button" className="dash-locate" onClick={onLocation} aria-label={t.dash.useLocation} title={t.dash.useLocation}><Locate /></button>}
     </div>}
     {zones && <p className="dash-zones">{t.fareTripZones(zones.route, zones.from, zones.to)}</p>}
     {children}
