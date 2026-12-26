@@ -75,7 +75,7 @@ terms do not allow it gets an owner-key page instead.
 
 | # | Item | Decision | Done when | Status |
 | --- | --- | --- | --- | --- |
-| E1 | Count of scheduled trips that showed up; per-route score of NJ Transit's estimates | D102 | Stats shows, per route and day, scheduled trips vs trips seen live, and how far NJ Transit's estimates were off, with the sample size | in progress: the trip count is live; the estimate score is planned in `docs/plans/2026-12-26-estimate-score.md` |
+| E1 | Count of scheduled trips that showed up; per-route score of NJ Transit's estimates | D102 | Stats shows, per route and day, scheduled trips vs trips seen live, and how far NJ Transit's estimates were off, with the sample size | in progress: the trip count is live; the estimate score follows `docs/plans/2026-12-26-estimate-score.md` (steps 1 and 2 done: #611, #615) |
 | E2 | Smooth chase map dot | D102 | The bus dot glides between reports instead of jumping, and never moves past the last reported position | done, #501 |
 | E3 | Bus crowding; per-car train crowding | D102 | Where the feed carries crowding, the bus or train shows it with source and age; where it does not, nothing is shown | done, #579, live Dec 26 |
 | E4 | Lincoln Tunnel helix traffic, refreshed by tapping the time (its outside data source goes through the Control Center's API list first) | D102 | See the item | done (#601), live and checked Dec 26: the tunnel line under a saved trip is a button that asks Port Authority's reading again. No new source was needed: that reading runs along Route 495 from the Turnpike to New York, helix included |
@@ -91,7 +91,7 @@ terms do not allow it gets an owner-key page instead.
 | E14 | Fare zones on the main page | chat, Dec 5 | The main page shows the fare zone of the saved trip's start and end stops | done, #560 |
 | E15 | Detour watching | chat | A saved trip shows a line when NJ Transit posts a detour for its route | done, #561 (with C3) |
 | E16 | Storm center | chat | One page collects active weather alerts and road conditions for the commute, each with source and age | done Dec 26 (#588), live |
-| E17 | Train lateness stats | chat | Stats shows train lateness by line like it does for buses, with the sample size | plan merged (#598, `docs/plans/2026-12-26-train-lateness.md`); counting rules in review (#602); the nightly job and the Stats card are built |
+| E17 | Train lateness stats | chat | Stats shows train lateness by line like it does for buses, with the sample size | plan merged (#598, `docs/plans/2026-12-26-train-lateness.md`); counting rules #602; the nightly count is live since Dec 26 (#613, read speed #617); the Stats card is merged (#616) and shows once a day is counted |
 
 ## F. Housekeeping
 

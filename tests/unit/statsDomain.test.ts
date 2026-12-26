@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
-import { isCalendarYesterday, parseStats } from '../../src/domain/stats';
-import { statsSample } from '../helpers/stats';
+import { isCalendarYesterday, parseStats, trainOnTimePercent } from '../../src/domain/stats';
+import { statsSample, trainStatsSample } from '../helpers/stats';
 
 it('accepts an off answer, a complete answer, and independently unavailable sources', () => {
   expect(parseStats({ statsVersion: 1, state: 'off' })).toEqual({ statsVersion: 1, state: 'off' });
@@ -66,4 +66,32 @@ it('calls a Transit Trouble day yesterday only when it is the previous calendar 
   expect(isCalendarYesterday('2026-12-06', at('2026-12-08T01:30:00-05:00'))).toBe(false);
   expect(isCalendarYesterday('2026-12-07', at('2026-12-08T00:05:00-05:00'))).toBe(true);
   expect(isCalendarYesterday('2026-12-06', at('2026-12-07T23:59:00-05:00'))).toBe(true);
+});
+
+it('accepts the optional train windows as well as the old bus-only answer', () => {
+  const sample = statsSample(), trains = trainStatsSample();
+  expect(parseStats({ ...sample, trains })).toEqual({ ...sample, trains });
+  expect(parseStats(sample)).toEqual(sample);
+  expect(parseStats({ ...sample, unexpected: trains })).toBeUndefined();
+});
+
+it('drops malformed train windows alone', () => {
+  const bus = statsSample(), trains = trainStatsSample(), { yesterday, week } = trains, row = yesterday.lines[1]!;
+  for (const bad of [
+    null, { ...trains, week: { ...week, from: '2026-12-01' } },
+    { ...trains, week: { ...week, partial: 6 } }, { ...trains, week: { ...week, through: '2026-12-05' } },
+    { ...trains, yesterday: { ...yesterday, lines: [row, row] } },
+    { ...trains, yesterday: { ...yesterday, lines: [{ ...row, histogram: [1] }] } },
+    { ...trains, yesterday: { ...yesterday, lines: [{ ...row, line: 'unknown' }] } },
+    { ...trains, yesterday: { ...yesterday, lines: [{ ...row, median: 121 }] } },
+    { ...trains, yesterday: { ...yesterday, lines: [{ ...row, nineInTen: 0 }] } },
+    { ...trains, yesterday: { ...yesterday, lines: [{ ...row, onTimeShare: -0.1 }] } },
+    { ...trains, yesterday: { ...yesterday, lines: [{ ...row, onTimeShare: null }] } },
+    { ...trains, yesterday: { ...yesterday, lines: [{ ...row, allDays: 2 }] } },
+  ]) expect(parseStats({ ...bus, trains: bad })).toEqual(bus);
+  expect(parseStats({ ...bus, serviceDay: 'wrong', trains })).toBeUndefined();
+});
+
+it('only shows 0% or 100% when every measured train had that outcome', () => {
+  expect([0, 1 / 200, 0.584, 199 / 200, 1].map(trainOnTimePercent)).toEqual([0, 1, 58, 99, 100]);
 });

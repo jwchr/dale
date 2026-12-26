@@ -1,6 +1,7 @@
 // Private per-day sets. Only finishDay's fixed aggregate fields can be published.
 import { dayTypeOf } from '../src/domain/arrivalConfidence';
 import { GPS_BRACKET_MS, GPS_CONTINUITY_MS, MAX_GPS_CONTINUITY, gpsPasses, onTripRun, stopsKey, validFix, type GpsCarry } from '../src/domain/gpsArrivals';
+import { integer, object } from '../src/domain/guards';
 import { tripNamesWrong } from '../src/domain/holidayCorrections';
 import { isNjtHoliday } from '../src/domain/holidays';
 import { LIVE_MAX_AGE_MS, LIVE_SOURCE, validServiceDate, validVehicleId } from '../src/domain/liveBus';
@@ -11,6 +12,7 @@ import { addDays, localHour, parseYmd, weekdayIndex, zonedWallTime } from '../sr
 import type { Dataset, Stop as ScheduleStop } from '../src/domain/types';
 
 import { DAY_TYPES, EASTERN, ghostBusId, isTroubleRoute, position, type GhostBoardWindow, type GhostTrips, type TroubleRoute } from './ghost-rollup';
+export { integer, object } from '../src/domain/guards';
 export { DAY_TYPES, EASTERN, isTroubleRoute, TROUBLE_ROUTES } from './ghost-rollup';
 export const MAX_POLL_GAP = 45_000;
 const POLL_MS = 30_000;
@@ -30,9 +32,6 @@ export function isRush(scheduled: number, serviceDate: string, dayType: DayType)
 }
 
 type Row = Record<string, unknown>;
-export const object = (value: unknown): Row | undefined =>
-  value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Row : undefined;
-export const integer = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value);
 const epoch = (value: unknown): value is number => integer(value) && value > 0;
 const fresh = (at: unknown, receivedAt: number): at is number => epoch(at) && at <= receivedAt && receivedAt - at <= LIVE_MAX_AGE_MS;
 /** An NJ Transit clock a little ahead of ours is clock skew, as the collector reads it (normalize.ts, Codex review on #380). */

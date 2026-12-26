@@ -3016,13 +3016,13 @@ describe('raw pack writer', () => {
     const sighting = { scheduledAt: start + minute, seenAt: start, stop: 'synthetic', route: '165' as const, bus: 'test', direction: null };
     await h.raw.capture([{ ...bus(start), boardSightings: [sighting], onAccepted: accepted }], start, []);
     h.restart(false, '');
-    expect(h.packing?.hasBusDv(start, start)).toBe(true);
+    expect(h.packing?.holds('busdv-poll', start, start)).toBe(true);
     expect(h.raw.status()).toMatchObject({ packingNow: 1, heldNow: 0, lastSavedAt: start });
     expect(h.health.failures).toEqual([]);
     expect(h.db.prepare('SELECT first_seen FROM dale_ghost_board').all()).toEqual([{ first_seen: start }]);
     expect(accepted).toHaveBeenCalledTimes(1);
     await h.raw.capture([], start + 17 * minute, []);
-    expect(h.packing?.hasBusDv(start, start)).toBe(false);
+    expect(h.packing?.holds('busdv-poll', start, start)).toBe(false);
   });
 
   it('tells the ghost count about a held board only when its rows changed', async () => {

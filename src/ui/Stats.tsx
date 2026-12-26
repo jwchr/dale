@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import { STATS_PATH, STATS_REGIONS, STATS_ROUTES, STATS_ZONE, YESTERDAY_ROUTES, isCalendarYesterday, parseStats, statsClock, type StatsResponse, type YesterdayRouteId } from '../domain/stats';
+import { STATS_PATH, STATS_REGIONS, STATS_ROUTES, STATS_TRAINS_ACCEPT, STATS_ZONE, YESTERDAY_ROUTES, isCalendarYesterday, parseStats, statsClock, type StatsResponse, type YesterdayRouteId } from '../domain/stats';
 import { formatTime12 } from '../domain/time';
 import { strings, type Lang } from './i18n';
+import { TrainStatsCard } from './TrainStatsCard';
 import './stats.css';
 
 const CHART_REGIONS = ['nj', 'north', 'bergen'] as const;
@@ -22,7 +23,7 @@ export function Stats({ api, lang, now, page }: { api: string; lang: Lang; now: 
       active = ctrl;
       const deadline = setTimeout(() => ctrl.abort(), 10_000);
       try {
-        const result = await fetch(api + STATS_PATH, { signal: ctrl.signal });
+        const result = await fetch(api + STATS_PATH, { signal: ctrl.signal, headers: { accept: STATS_TRAINS_ACCEPT } });
         const body = result.ok ? parseStats(await result.json()) : null;
         if (active !== ctrl) return;
         // A failed refresh keeps the last good numbers; the source-age warning shows once they are old.
@@ -197,6 +198,8 @@ export function Stats({ api, lang, now, page }: { api: string; lang: Lang; now: 
       {y && data.yesterday?.partial && <p className="small muted">{s.yPartial}</p>}
       {source(s.ySource, y && data.yesterday ? s.from(date(data.yesterday.date)) : undefined)}
     </section>
+
+    {data.trains && <TrainStatsCard data={data.trains} lang={lang} now={now} formatDate={date} formatWeekday={weekday} />}
 
     <section className="card sm-section">
       <h3>{s.ghostTitle}</h3>
