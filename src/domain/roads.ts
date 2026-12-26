@@ -80,6 +80,9 @@ export interface Drive {
 }
 
 const SNAP_M = 60;
+// Two roads this close to equally near cannot be told apart by phone GPS.
+const UNSURE_M = 10;
+const MAX_STARTS = 8;
 // Roads that cross the edge of the map reach about 0.03 degrees past it.
 const BOX_MARGIN = 0.1;
 const METRES_PER_DEGREE = Math.PI * 6_371_000 / 180;
@@ -293,21 +296,23 @@ export function parseRoads(bytes: ArrayBuffer): RoadGraph {
   return { header, nodes, edges, turns, grid };
 }
 
-function matchRoad(graph: RoadGraph, point: RoadPoint, maxM: number, forStop: boolean): MatchedRoad | undefined {
+/** Every road in reach, nearest first. */
+function matchRoads(graph: RoadGraph, point: RoadPoint, maxM: number, forStop: boolean): MatchedRoad[] {
   const [south, west, north, east] = graph.header.box;
   if (!(point.lat >= south && point.lat <= north && point.lon >= west && point.lon <= east)
-      || !Number.isFinite(maxM) || maxM < 0) return undefined;
+      || !Number.isFinite(maxM) || maxM < 0) return [];
 
   const cos = Math.cos(point.lat * RADIANS);
   const latRadius = maxM / METRES_PER_DEGREE;
   const lonRadius = latRadius / Math.cos(Math.min(89.9999, Math.abs(point.lat) + latRadius) * RADIANS);
   const seen = new Set<number>();
-  let nearest: MatchedRoad | undefined;
+  const matches: MatchedRoad[] = [];
   const consider = (id: number) => {
     if (seen.has(id)) return;
     seen.add(id);
     const edge = graph.edges[id]!;
     if (forStop && !edge.stop) return;
+    let nearest: MatchedRoad | undefined;
     for (let i = 1; i < edge.shape.length; i++) {
       const a = edge.shape[i - 1]!;
       const b = edge.shape[i]!;
@@ -318,11 +323,12 @@ function matchRoad(graph: RoadGraph, point: RoadPoint, maxM: number, forStop: bo
       const projected = along === 0 ? a : along === 1 ? b
         : { lat: a.lat + along * dy, lon: a.lon + along * (b.lon - a.lon) };
       const metres = distanceM(point, projected);
-      if (metres <= maxM && (!nearest || metres < nearest.metres || (metres === nearest.metres && id < nearest.edge))) {
+      if (metres <= maxM && (!nearest || metres < nearest.metres)) {
         const fraction = along === 0 ? a.fraction : along === 1 ? b.fraction : a.fraction + along * (b.fraction - a.fraction);
         nearest = { edge: id, metres, fraction, heading: bearing(a, b) };
       }
     }
+    if (nearest) matches.push(nearest);
   };
   const left = cell(point.lon - lonRadius);
   const right = cell(point.lon + lonRadius);
@@ -343,11 +349,11 @@ function matchRoad(graph: RoadGraph, point: RoadPoint, maxM: number, forStop: bo
       }
     }
   }
-  return nearest;
+  return matches.sort((a, b) => a.metres - b.metres || a.edge - b.edge);
 }
 
 export function snapToRoad(graph: RoadGraph, point: RoadPoint, { maxM, forStop }: { maxM: number; forStop: boolean }): RoadSnap | undefined {
-  const snap = matchRoad(graph, point, maxM, forStop);
+  const [snap] = matchRoads(graph, point, maxM, forStop);
   if (snap) return { edge: snap.edge, fraction: snap.fraction, metres: snap.metres };
 }
 
@@ -411,6 +417,10 @@ function pushTarget<T>(targets: Map<number, T[]>, key: number, target: T) {
   else targets.set(key, [target]);
 }
 
+/**
+ * Driving time to each stop. When GPS cannot say which of several nearby roads the car is on,
+ * each answer is the slowest of them, and a stop that one of them cannot reach has no answer.
+ */
 export function driveFrom(
   graph: RoadGraph,
   from: RoadPoint,
@@ -419,16 +429,17 @@ export function driveFrom(
 ): (Drive | undefined)[] {
   const results = Array<Drive | undefined>(stops.length).fill(undefined);
   const limit = opts.maxSeconds ?? 45 * 60;
-  const start = matchRoad(graph, from, SNAP_M, false);
-  if (!start || !Number.isFinite(limit) || limit < 0) return results;
+  const headingFits = (bearing: number) => !Number.isFinite(opts.heading) || angleBetween(opts.heading!, bearing) <= 90;
+  const starts = carStarts(graph, from, headingFits);
+  if (!starts.length || starts.length > MAX_STARTS || !Number.isFinite(limit) || limit < 0) return results;
 
   const arcs = new Map<number, { index: number; fraction: number }[]>();
   const vertices = new Map<number, number[]>();
-  let pending = 0;
+  let found = 0;
   for (const [index, stop] of stops.entries()) {
-    const snap = stop && matchRoad(graph, stop, SNAP_M, true);
+    const snap = stop && matchRoads(graph, stop, SNAP_M, true)[0];
     if (!snap) continue;
-    pending++;
+    found++;
     const edge = graph.edges[snap.edge]!;
     if (snap.fraction === 0 || snap.fraction === 1) {
       pushTarget(vertices, snap.fraction === 0 ? edge.a : edge.b, index);
@@ -437,8 +448,38 @@ export function driveFrom(
       if (edge.directions & 2) pushTarget(arcs, snap.edge * 2 + 1, { index, fraction: 1 - snap.fraction });
     }
   }
-  if (!pending) return results;
+  if (!found) return results;
+  const [first, ...others] = starts.map(start => searchFrom(graph, start, { arcs, vertices, found, count: stops.length }, limit, headingFits));
+  return first!.map((drive, i) => others.reduce<Drive | undefined>((slowest, other) =>
+    slowest && other[i] && (other[i]!.seconds > slowest.seconds ? other[i] : slowest), drive));
+}
 
+/** The roads the car may be on. Roads that meet where the car is count once. */
+function carStarts(graph: RoadGraph, from: RoadPoint, headingFits: (bearing: number) => boolean): MatchedRoad[] {
+  const seen = new Set<number>();
+  const matches = matchRoads(graph, from, SNAP_M, false);
+  return matches.filter(match => {
+    if (match.metres > matches[0]!.metres + UNSURE_M) return false;
+    const edge = graph.edges[match.edge]!;
+    if (match.fraction === 0 || match.fraction === 1) {
+      const vertex = match.fraction === 0 ? edge.a : edge.b;
+      return !seen.has(vertex) && !!seen.add(vertex);
+    }
+    return [0, 1].some(direction => canDrive(edge, direction) && headingFits(match.heading + direction * 180));
+  });
+}
+
+interface Targets {
+  readonly arcs: ReadonlyMap<number, readonly { index: number; fraction: number }[]>;
+  readonly vertices: ReadonlyMap<number, readonly number[]>;
+  readonly found: number;
+  readonly count: number;
+}
+
+function searchFrom(graph: RoadGraph, start: MatchedRoad, { arcs, vertices, found, count }: Targets, limit: number,
+  headingFits: (bearing: number) => boolean): (Drive | undefined)[] {
+  const results = Array<Drive | undefined>(count).fill(undefined);
+  let pending = found;
   const queue = new RouteQueue();
   const times = new Float64Array(graph.edges.length * 2).fill(Infinity);
   const variants = new Map<string, number>();
@@ -498,7 +539,6 @@ export function driveFrom(
     }
   };
 
-  const headingFits = (bearing: number) => !Number.isFinite(opts.heading) || angleBetween(opts.heading!, bearing) <= 90;
   const startingEdge = graph.edges[start.edge]!;
   if (start.fraction === 0 || start.fraction === 1) {
     const vertex = start.fraction === 0 ? startingEdge.a : startingEdge.b;

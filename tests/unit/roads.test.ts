@@ -163,7 +163,7 @@ it('allows a U-turn at a dead end and forces a detour at a junction', () => {
 
 it('charges passing signals and stop signs on partial or full edges plus turns above 45 degrees', () => {
   const roads = graph([[0, 0], [150, 0], [300, 0], [300, 150], [300, 400]], [
-    [[0, 1, 2], { highway: 'primary', maxspeed: '40' }],
+    [[0, 1, 2], { highway: 'primary', maxspeed: '40 mph' }],
     [[2, 3, 4], { highway: 'residential', maxspeed: '70 km/h' }],
   ],
   { type: 'node', id: 1, tags: { highway: 'traffic_signals' } },
@@ -172,8 +172,41 @@ it('charges passing signals and stop signs on partial or full edges plus turns a
   const [before, after, turn] = driveFrom(roads, point(30, 0), [point(100, 0), point(250, 0), point(300, 250)]);
   seconds(before?.seconds, 70 / (40 * 0.85 * 0.44704));
   seconds(after?.seconds, 12 + 220 / (40 * 0.85 * 0.44704));
-  seconds(turn?.seconds, 12 + 12 + 6 + 4 + 270 / (40 * 0.85 * 0.44704) + 250 / (25 * 0.8 * 0.44704));
+  seconds(turn?.seconds, 12 + 12 + 6 + 4 + 270 / (40 * 0.85 * 0.44704) + 250 / (70 / 1.609344 * 0.8 * 0.44704));
   seconds(driveFrom(roads, point(250, 0), [point(200, 0)])[0]?.seconds, 50 / (40 * 0.85 * 0.44704));
+});
+
+it.each([[8, 438], [30, 130]])('uses the slower side when GPS cannot tell two one-way roads %i m apart', (gap, expected) => {
+  const roads = graph([[0, 0], [1000, 0], [1000, gap], [0, gap]],
+    [[[0, 1], oneWay], [[1, 2], oneWay], [[2, 3], oneWay], [[3, 0], oneWay]]);
+  const from = point(150, 1);
+  const stop = [point(280, 0)];
+  // The far road starts by driving away: 150 m back, 8 m across, 280 m along.
+  metres(driveFrom(roads, from, stop)[0]?.metres, expected);
+  metres(driveFrom(roads, from, stop, { heading: 90 })[0]?.metres, 130);
+});
+
+it('gives no time when a road the car may be on cannot reach the stop in time, or too many roads are in reach', () => {
+  const roads = graph([[0, 0], [1000, 0], [1000, 8], [0, 8]],
+    [[[0, 1], oneWay], [[1, 2], oneWay], [[2, 3], oneWay], [[3, 0], oneWay]]);
+  expect(driveFrom(roads, point(150, 1), [point(280, 0)], { maxSeconds: 20 })).toEqual([undefined]);
+  expect(driveFrom(roads, point(150, 1), [point(280, 0)], { maxSeconds: 20, heading: 90 })[0]).toBeDefined();
+  const rows = [0, 1, 2, 3, 4, 5, 6, 7, 8];
+  const crowded = graph(rows.flatMap((y): XY[] => [[0, y], [300, y]]), [
+    ...rows.map((_, i): Way => [[2 * i, 2 * i + 1]]),
+    ...rows.slice(1).map((_, i): Way => [[2 * i, 2 * i + 2]]),
+  ]);
+  expect(driveFrom(crowded, point(150, 4), [point(250, 4)])).toEqual([undefined]);
+});
+
+it.each([[[5, 6]], [[1, 9]], [[1]]])('stops at an only-turn whose rest is not in the map (%j)', via => {
+  const cross: XY[] = [[0, 0], [300, 0], [600, 0], [300, 300], [300, -300]];
+  const ways: Way[] = [[[0, 1]], [[1, 2]], [[1, 3]], [[1, 4]]];
+  const from = point(100, 0);
+  const stop = [point(300, 200)];
+  metres(driveFrom(graph(cross, ways), from, stop, { heading: 90 })[0]?.metres, 400);
+  expect(driveFrom(graph(cross, ways, restriction('only_straight_on', 0, via, 9)), from, stop, { heading: 90 })).toEqual([undefined]);
+  metres(driveFrom(graph(cross, ways, restriction('no_straight_on', 0, via, 9)), from, stop, { heading: 90 })[0]?.metres, 400);
 });
 
 it('uses the legal end of a divided road instead of crossing to its opposite side', () => {
@@ -268,7 +301,7 @@ it('routes among a dozen public road points in the supplied file and prints Node
   expect(compressed.byteLength).toBeLessThanOrEqual(1_500_000);
   expect(roads.header).toMatchObject({
     v: 1, model: 1, source: '© OpenStreetMap contributors, ODbL 1.0',
-    osmBase: '2026-12-26T05:05:04Z', box: [40.74, -74.27, 41.01, -73.93],
+    osmBase: '2026-12-26T06:41:58Z', box: [40.74, -74.27, 41.01, -73.93],
   });
   expect(roads.header.counts.edges).toBeGreaterThan(50_000);
   // Public roads in Wayne, Clifton, Rutherford, Fort Lee, Englewood, Teaneck,
@@ -287,7 +320,8 @@ it('routes among a dozen public road points in the supplied file and prints Node
     for (const [index, drive] of drives.entries()) {
       expect(drive, `route from ${points.indexOf(from)} to ${index}`).toBeDefined();
       if (points[index] === from) {
-        expect(drive).toEqual({ seconds: 0, metres: 0 });
+        // Another street within GPS error can add a few seconds.
+        expect(drive!.seconds).toBeLessThan(15);
       } else {
         expect(drive!.metres).toBeGreaterThan(100);
         expect(drive!.seconds).toBeGreaterThan(0);
