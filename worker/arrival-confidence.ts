@@ -9,22 +9,29 @@ import { validFix } from '../src/domain/gpsArrivals';
 import type { VehicleObservation } from '../src/domain/lock';
 import { LIVE_SOURCE } from '../src/domain/liveBus';
 import type { Dataset } from '../src/domain/types';
+import { addDays, localYmd } from '../src/domain/time';
+import { ArrivalDays, MAX_ROW_BYTES, noDays, type DaysCounters } from './arrival-days';
 import type { HistoryStorage } from './history-journal';
 
 export const CONFIDENCE_SOURCE = `${LIVE_SOURCE}, measured by Dale`;
 export const FOLD_MS = 3600_000, CATCH_UP_MS = 300_000, MAX_FOLD_BATCHES = 240, FIRST_CONTEXT_MS = 15 * 60_000;
 // D121: 900 MB beside the 400 MB journal still leaves the other side stores about 500 MB under the shared 1.8 GB room.
-export const MAX_ROW_BYTES = 1_000_000, MAX_CONFIDENCE_BYTES = 900_000_000, DATABASE_HEADROOM_BYTES = 1_800_000_000;
+export const MAX_CONFIDENCE_BYTES = 900_000_000, DATABASE_HEADROOM_BYTES = 1_800_000_000;
 /** Reserve units from the collector's spare daily write margin; false = not now. `keep` leaves margin for others. */
 export type SpareWrites = (units: number, now: number, keep?: number) => boolean;
-export interface FoldCounters { arrivals: number; duplicates: number; refusedRowLimit: number; skipped: Record<string, number> }
-interface Meta extends FoldCounters {
+export interface FoldCounters { arrivals: number; duplicates: number; refusedRowLimit: number; skipped: Record<string, number>; dayArrivals: number }
+interface Meta extends Omit<FoldCounters, 'dayArrivals'> {
   v: 1; reason: 'waiting' | 'ready' | 'write-budget' | 'storage-limit' | 'error';
   checkpoint?: number; continuity: Continuity; gps?: GpsContinuity; folds: number; cells: number; rows: number; bytes: number;
   possibleGaps: number; otherSchedule: number; failures: number; lastFoldAt?: number;
+  /** The same history kept by day (`arrival-days.ts`), written in the same transactions. */
+  days?: DaysCounters;
 }
+/** Both kinds of history share one cap; passing it undoes the whole transaction. */
+class HistoryFull extends Error {}
 const initial = (): Meta => ({ v: 1, reason: 'waiting', continuity: {}, folds: 0, cells: 0, rows: 0, bytes: 0, arrivals: 0, duplicates: 0,
   refusedRowLimit: 0, skipped: {}, possibleGaps: 0, otherSchedule: 0, failures: 0 });
+const historyBytes = (meta: Meta) => meta.bytes + (meta.days?.bytes ?? 0);
 const bytesOf = (text: string) => new TextEncoder().encode(text).byteLength;
 
 /**
@@ -49,12 +56,15 @@ export function batchSamples(body: unknown): VehicleObservation[] {
 
 export class ArrivalConfidence {
   private nextCheckAt = 0;
+  private nextNoteAt = 0;
+  private readonly days: ArrivalDays;
   /** Why the last apply() refused, so health names the real limit (Neon DEEP Nov 26). */
   private refusal: 'storage-limit' | 'write-budget' = 'write-budget';
   constructor(private readonly storage: HistoryStorage, private readonly ds: Dataset, private readonly contextKey: string,
     private readonly stopped?: (reason: 'storage-limit' | 'write-budget', at: number) => void) {
     storage.sql.exec('CREATE TABLE IF NOT EXISTS dale_arrival_meta (id INTEGER PRIMARY KEY CHECK(id IN (1,2)), body TEXT NOT NULL)');
     storage.sql.exec('CREATE TABLE IF NOT EXISTS dale_arrival_rows (route TEXT NOT NULL, direction INTEGER NOT NULL, day_type TEXT NOT NULL, hour INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY(route,direction,day_type,hour)) WITHOUT ROWID');
+    this.days = new ArrivalDays(storage);
   }
   private read(): Meta {
     const row = this.storage.sql.exec('SELECT body FROM dale_arrival_meta WHERE id=1').toArray()[0];
@@ -98,16 +108,16 @@ export class ArrivalConfidence {
       if (seen.has(mark) || alreadyCounted(cells && Object.hasOwn(cells, id) ? cells[id] : undefined, e.serviceDate)) counted++;
       else { fresh++; seen.add(mark); }
     }
-    return { fresh, counted };
+    return { fresh, counted, dayArrivals: this.days.countNew(this.days.batch(events)) };
   }
   /**
-   * Merge events into their rows. Prepares everything first, reserves `rows + 2 + extraUnits` spare writes, then
+   * Merge events into both histories. Reserves the most rows it can write, plus 2 and `extraUnits`, then
    * commits rows, meta and `commit` (the caller's own checkpoint) in one transaction. Returns undefined when the
    * write budget or storage guard refuses, so the caller keeps its checkpoint and retries later.
    */
   apply(events: readonly ArrivalEvent[], now: number, reserve: SpareWrites, options: { keep?: number; extraUnits?: number; update?: (meta: Meta) => void; commit?: (counters: FoldCounters) => void } = {}): FoldCounters | undefined {
     const meta = this.read();
-    const counters: FoldCounters = { arrivals: 0, duplicates: 0, refusedRowLimit: 0, skipped: {} };
+    const counters: FoldCounters = { arrivals: 0, duplicates: 0, refusedRowLimit: 0, skipped: {}, dayArrivals: 0 };
     const rows = new Map<string, { key: ConfidenceKey; row: ConfidenceRow; before: number; isNew: boolean; added: number; newCells: number }>();
     for (const e of events) {
       const rk = JSON.stringify(rowId(e.key));
@@ -131,24 +141,70 @@ export class ArrivalConfidence {
       writes.push({ key: entry.key, text }); delta += size - entry.before; cells += entry.newCells; counters.arrivals += entry.added;
       if (entry.isNew) newRows++;
     }
+    rows.clear(); // the parsed rows are written as text; free them before the rows kept by day are read
+    const byDay = this.days.batch(events);
     const size = this.storage.sql.databaseSize;
     // Leave the collector's own 2 GB database guard well clear, and keep these aggregates within their own cap.
-    if (writes.length && (!Number.isSafeInteger(size) || size >= DATABASE_HEADROOM_BYTES || meta.bytes + delta > MAX_CONFIDENCE_BYTES)) { this.refusal = 'storage-limit'; this.stopped?.(this.refusal, now); return undefined; }
-    if (!reserve(writes.length + 2 + (options.extraUnits ?? 0), now, options.keep)) { this.refusal = 'write-budget'; this.stopped?.(this.refusal, now); return undefined; }
-    this.storage.transactionSync(() => {
+    if (events.length && (!Number.isSafeInteger(size) || size >= DATABASE_HEADROOM_BYTES)) return this.refuse('storage-limit', now);
+    if (!reserve(writes.length + this.days.units(byDay) + 2 + (options.extraUnits ?? 0), now, options.keep)) return this.refuse('write-budget', now);
+    return this.commit(now, latest => {
       for (const w of writes) {
         const id = rowId(w.key);
         this.storage.sql.exec('INSERT INTO dale_arrival_rows(route,direction,day_type,hour,body) VALUES(?,?,?,?,?) ON CONFLICT(route,direction,day_type,hour) DO UPDATE SET body=excluded.body',
           id.route, id.direction, id.dayType, id.hour, w.text);
       }
-      const latest = this.read();
+      counters.dayArrivals = this.days.write(byDay, latest.days ??= noDays());
       latest.bytes += delta; latest.cells += cells; latest.rows += newRows; latest.arrivals += counters.arrivals;
       latest.duplicates += counters.duplicates; latest.refusedRowLimit += counters.refusedRowLimit;
       options.update?.(latest);
-      this.write(latest);
-      options.commit?.(counters);
-    });
-    return counters;
+    }, () => options.commit?.(counters)) && counters;
+  }
+  private refuse(reason: 'storage-limit' | 'write-budget', now: number): undefined { this.refusal = reason; this.stopped?.(reason, now); }
+  /** One transaction: the change, the counters and the caller's own checkpoint. Undone and refused when it would pass the cap. */
+  private commit(now: number, change: (meta: Meta) => void, after?: () => void): true | undefined {
+    try {
+      this.storage.transactionSync(() => {
+        const meta = this.read(), before = historyBytes(meta);
+        change(meta);
+        if (historyBytes(meta) > Math.max(before, MAX_CONFIDENCE_BYTES)) throw new HistoryFull();
+        this.write(meta);
+        after?.();
+      });
+      return true;
+    } catch (error) { if (!(error instanceof HistoryFull)) throw error; return this.refuse('storage-limit', now); }
+  }
+  /**
+   * Note some of a service date's scheduled stop times, so a later answer can say on how many scheduled days a time was
+   * measured. 'saved' after the last part, 'done' when there was nothing
+   * left to note, 'not-covered' when the schedule has no trip that day, 'refused' at a limit.
+   */
+  noteDate(ds: Dataset, contextKey: string, date: string, now: number, reserve: SpareWrites, options: { keep?: number; commit?: (done: boolean) => void } = {}): 'saved' | 'done' | 'more' | 'not-covered' | 'refused' {
+    const step = this.days.nextStep(ds, contextKey, date);
+    if (typeof step === 'string') return step;
+    if (this.storage.sql.databaseSize >= DATABASE_HEADROOM_BYTES) { this.refuse('storage-limit', now); return 'refused'; }
+    if (!reserve(step.rows.length + 3, now, options.keep)) { this.refuse('write-budget', now); return 'refused'; }
+    if (!this.commit(now, meta => this.days.writeStep(step, meta.days ??= noDays()), () => options.commit?.(step.done))) return 'refused';
+    return step.done ? 'saved' : 'more';
+  }
+  /**
+   * Today's scheduled stop times, a part at each call, and yesterday's if they were not finished. Early in the day on
+   * purpose: the next weekly schedule no longer has the days before it. Never throws into collection.
+   */
+  noteToday(now: number, reserve: SpareWrites): void {
+    if (now < this.nextNoteAt) return;
+    try {
+      const today = localYmd(now, this.ds.meta.timezone);
+      for (const date of [addDays(today, -1), today]) {
+        const result = this.noteDate(this.ds, this.contextKey, date, now, reserve);
+        if (result === 'more' || result === 'saved') return;
+        if (result === 'refused') break;
+      }
+    } catch { this.noteFailure(now, reserve); }
+    this.nextNoteAt = now + CATCH_UP_MS;
+  }
+  /** Two units: the journal's reservation row and this meta row. With no spare budget the failure goes uncounted. */
+  private noteFailure(now: number, reserve: SpareWrites) {
+    try { if (reserve(2, now)) this.storage.transactionSync(() => { const meta = this.read(); meta.failures++; meta.reason = 'error'; this.write(meta); }); } catch { /* counted next time */ }
   }
   /** Hourly live fold over the private hot batches. Never throws into collection; failures back off and are counted. */
   fold(now: number, reserve: SpareWrites): void {
@@ -156,8 +212,7 @@ export class ArrivalConfidence {
     try { this.foldOnce(now, reserve); }
     catch {
       this.nextCheckAt = now + FOLD_MS;
-      // Two units: the journal's reservation row and this meta row. With no spare budget the failure goes uncounted.
-      try { if (reserve(2, now)) this.storage.transactionSync(() => { const meta = this.read(); meta.failures++; meta.reason = 'error'; this.write(meta); }); } catch { /* counted next time */ }
+      this.noteFailure(now, reserve);
     }
   }
   private foldOnce(now: number, reserve: SpareWrites) {
@@ -198,8 +253,8 @@ export class ArrivalConfidence {
   }
   /** Health: counts and limits only. */
   status() {
-    const { continuity: _private, gps: _gps, checkpoint, ...meta } = this.read();
-    return { available: true, ...meta, checkpointAt: checkpoint ?? null, minimumSamples: MIN_CONFIDENCE_SAMPLES,
+    const all = this.read(), { continuity: _private, gps: _gps, checkpoint, ...meta } = all;
+    return { available: true, ...meta, bytes: historyBytes(all), days: { ...(meta.days ?? noDays()), ...this.days.dates() }, checkpointAt: checkpoint ?? null, minimumSamples: MIN_CONFIDENCE_SAMPLES,
       byteLimit: MAX_CONFIDENCE_BYTES, rowByteLimit: MAX_ROW_BYTES, foldIntervalMs: FOLD_MS };
   }
 }

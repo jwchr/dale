@@ -12,7 +12,7 @@ import type { VehicleObservation } from './lock';
 import { validServiceDate } from './liveBus';
 import { isServiceActive, tripStopTimes, tripTimeAt } from './schedule';
 import { weekdayType, type WeekdayType } from './time';
-import type { Dataset, Departure, ServiceCalendar } from './types';
+import type { Dataset, Departure, ServiceCalendar, Trip } from './types';
 import { onCorridorLine } from './corridor';
 import { dropIndex } from './place';
 
@@ -102,6 +102,17 @@ export const CONFIDENCE_MEASUREMENT = 'stop-sample-or-gps-estimate' as const;
 const MEASUREMENTS: readonly string[] = ['first-official-stopped-at-sample', CONFIDENCE_MEASUREMENT];
 export type ConfidenceMeasurement = 'first-official-stopped-at-sample' | typeof CONFIDENCE_MEASUREMENT;
 
+/** The trip's calendar when it ran on that service date under its own name; what nobody ran is never counted. */
+export function ranOn(ds: Dataset, trip: Trip, serviceDate: string): ServiceCalendar | undefined {
+  const calendar = ds.calendars[trip.serviceId];
+  return calendar && isServiceActive(calendar, serviceDate) && !tripNamesWrong(trip.serviceId, serviceDate) ? calendar : undefined;
+}
+/** NJ Transit's own scheduled second of the service day at a stop. Undefined when it is missing or Dale's estimate. */
+export function officialSeconds(trip: Trip, stopIndex: number): number | undefined {
+  const seconds = trip.times[stopIndex];
+  return seconds !== undefined && Number.isSafeInteger(seconds) && seconds >= 0 && seconds < 48 * 3600 && !trip.estimated?.includes(stopIndex) ? seconds : undefined;
+}
+
 export type SkipReason = 'unknown-trip' | 'outside-corridor' | 'stop-mismatch' | 'inactive-date' | 'estimated-time' | 'implausible-delay';
 /** Match each observed arrival to its scheduled time. Only NJ Transit's own times count, never Dale's estimates. */
 export function arrivalEvents(ds: Dataset, arrivals: readonly ObservedArrival[]): { events: ArrivalEvent[]; skipped: Partial<Record<SkipReason, number>> } {
@@ -116,10 +127,10 @@ export function arrivalEvents(ds: Dataset, arrivals: readonly ObservedArrival[])
     if (split < 1 || !trip || !pattern || !route) { skip('unknown-trip'); continue; }
     if (!onCorridorLine(route.shortName)) { skip('outside-corridor'); continue; }
     if (pattern.stopIds[a.stopIndex] !== a.stopId) { skip('stop-mismatch'); continue; }
-    const calendar = ds.calendars[trip.serviceId];
-    if (!validServiceDate(serviceDate) || !calendar || !isServiceActive(calendar, serviceDate) || tripNamesWrong(trip.serviceId, serviceDate)) { skip('inactive-date'); continue; }
-    const seconds = trip.times[a.stopIndex];
-    if (seconds === undefined || !Number.isSafeInteger(seconds) || seconds < 0 || seconds >= 48 * 3600 || trip.estimated?.includes(a.stopIndex)) { skip('estimated-time'); continue; }
+    const calendar = validServiceDate(serviceDate) ? ranOn(ds, trip, serviceDate) : undefined;
+    if (!calendar) { skip('inactive-date'); continue; }
+    const seconds = officialSeconds(trip, a.stopIndex);
+    if (seconds === undefined) { skip('estimated-time'); continue; }
     const day = dayIndex(serviceDate);
     const delaySeconds = Math.round((a.observedAt - tripTimeAt(ds, trip, serviceDate, a.stopIndex)) / 1000);
     if (!(day >= 0 && day < MAX_DAY_INDEX) || delaySeconds < -MAX_EARLY_SECONDS || delaySeconds > MAX_LATE_SECONDS) { skip('implausible-delay'); continue; }
@@ -329,9 +340,8 @@ export function parseConfidenceQuery(params: URLSearchParams, ds: Dataset): (Con
  */
 export function confidenceKeyFor(ds: Dataset, dep: Pick<Departure, 'tripId' | 'serviceDate' | 'route' | 'pattern' | 'stopIndex'>): ConfidenceKey | undefined {
   const trip = byId(ds).trips.get(dep.tripId), calendar = trip && ds.calendars[trip.serviceId];
-  const seconds = trip?.times[dep.stopIndex], stopId = dep.pattern.stopIds[dep.stopIndex];
-  if (!trip || !calendar || !stopId || !onCorridorLine(dep.route.shortName) || trip.estimated?.includes(dep.stopIndex)) return;
-  if (seconds === undefined || !Number.isSafeInteger(seconds) || seconds < 0 || seconds >= 48 * 3600) return;
+  const seconds = trip && officialSeconds(trip, dep.stopIndex), stopId = dep.pattern.stopIds[dep.stopIndex];
+  if (!trip || !calendar || !stopId || !onCorridorLine(dep.route.shortName) || seconds === undefined) return;
   return { route: dep.route.shortName, direction: dep.pattern.directionId, stopId, schedMinute: Math.floor(seconds / 60), dayType: dayTypeOf(calendar, dep.serviceDate) };
 }
 

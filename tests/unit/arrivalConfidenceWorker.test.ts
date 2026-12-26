@@ -1,51 +1,19 @@
 import { MAX_CONFIDENCE_BYTES } from '../../worker/arrival-confidence';
 import { A_LIMIT } from '../../worker/history-archive';
-import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { gzipSync } from 'node:zlib';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ArrivalConfidence, FOLD_MS } from '../../worker/arrival-confidence';
-import { ArrivalBackfill, parseBackfillLease, type ArchiveReader } from '../../worker/arrival-backfill';
-import { HistoryJournal, type HistoryStorage } from '../../worker/history-journal';
+import { describe, expect, it, vi } from 'vitest';
+import { FOLD_MS } from '../../worker/arrival-confidence';
+import { parseBackfillLease } from '../../src/domain/backfillLease';
+import { ArrivalBackfill } from '../../worker/arrival-backfill';
 import { createFeedClass, createRouter } from '../../worker/service';
 import { addToCell, cellId, rowId, type ConfidenceCell, type ConfidenceKey } from '../../src/domain/arrivalConfidence';
 import * as arrivalDomain from '../../src/domain/arrivalConfidence';
+import { archive, at, body, databases, harness, insert, record } from '../helpers/arrivalHistory';
 import { liveDataset as ds, NOW } from '../helpers/liveBus';
 
 // Synthetic batches only: invented trips, a fake vehicle id and fake coordinates that must never reach any output.
-const DAILY_WRITE_BUDGET = 1_000_000, databases: DatabaseSync[] = [];
-afterEach(() => { for (const db of databases.splice(0)) db.close(); });
-function harness() {
-  const db = new DatabaseSync(':memory:'); databases.push(db);
-  const storage: HistoryStorage = {
-    sql: { get databaseSize() { return Number(db.prepare('PRAGMA page_count').get()!.page_count) * Number(db.prepare('PRAGMA page_size').get()!.page_size); }, exec(query, ...bindings) {
-      const statement = db.prepare(query);
-      if (query.startsWith('SELECT attempt,context_key,body FROM dale_history_batches WHERE attempt>?')) return {
-        [Symbol.iterator]: () => statement.iterate(...bindings),
-        toArray: () => { throw new Error('fold must iterate batch bodies'); },
-      };
-      const rows = statement.all(...bindings) as Record<string, unknown>[];
-      return { toArray: () => rows };
-    } },
-    transactionSync<T>(callback: () => T): T {
-      db.exec('BEGIN'); try { const result = callback(); db.exec('COMMIT'); return result; }
-      catch (error) { db.exec('ROLLBACK'); throw error; }
-    },
-  };
-  const journal = new HistoryJournal(storage, ds, ds.meta.feedVersion);
-  journal.setEnabled(true, NOW);
-  const spare = (units: number, now: number, keep?: number) => journal.reserveSpareWrites(units, now, keep);
-  return { db, storage, journal, spare, confidence: new ArrivalConfidence(storage, ds, 'ctx') };
-}
-const at = (date: string, hhmm: string) => Date.parse(`${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6)}T${hhmm}:00-05:00`);
-const record = (trip: string, observedAt: number, stop?: [number, string]) => ({ source: 'synthetic', route: '165', direction: 0,
-  observation: { tripInstanceId: trip, vehicleId: 'SECRET-BUS-4417', observedAt, lat: 40.912345, lon: -74.054321,
-    ...(stop ? { stopCall: { status: 'stopped_at', stopIndex: stop[0], stopId: stop[1] } } : {}) } });
-const body = (contextKey: string, records: unknown[], feedVersion = ds.meta.feedVersion) => ({ v: 1, feedVersion, contextKey, records });
-function insert(db: DatabaseSync, attempt: number, records: unknown[], contextKey = 'ctx') {
-  const text = JSON.stringify(body(contextKey, records));
-  db.prepare('INSERT INTO dale_history_batches(attempt,received_at,feed_version,context_key,bytes,body) VALUES(?,?,?,?,?,?)').run(attempt, attempt, ds.meta.feedVersion, contextKey, text.length, text);
-}
+const DAILY_WRITE_BUDGET = 1_000_000;
 const key: ConfidenceKey = { route: '165', direction: 0, stopId: '1', schedMinute: 420, dayType: 'weekday' };
 const WEEKDAYS = ['20261102', '20261103', '20261104', '20261105', '20261106', '20261109'];
 /** One weekday morning: moving at 6:58, first seen stopped at stop 1 at 7:03 (three minutes late). */
@@ -235,39 +203,6 @@ describe('public arrival confidence endpoint', () => {
   });
 });
 
-// A fake private archive in the real key layout, gzip and raw SHA-256 included.
-function archive() {
-  const objects = new Map<string, Uint8Array>();
-  const sha = (raw: Uint8Array | string) => createHash('sha256').update(raw).digest('hex');
-  const putBatch = (attempt: number, records: unknown[], contextKey: string, feedVersion = ds.meta.feedVersion) => {
-    const raw = Buffer.from(JSON.stringify(body(contextKey, records, feedVersion)));
-    const key = `v1/${new Date(attempt).toISOString().slice(0, 10)}/batches/${String(attempt).padStart(13, '0')}-${sha(raw)}.json.gz`;
-    objects.set(key, gzipSync(raw)); return key;
-  };
-  const putSchedule = (version: string) => {
-    const copy = structuredClone(ds); copy.meta.feedVersion = version;
-    const raw = Buffer.from(JSON.stringify(copy)), hash = sha(raw);
-    objects.set(`v1/schedules/${sha(version).slice(0, 24)}/${hash}.json.gz`, gzipSync(raw));
-    return `${version}:${hash}`;
-  };
-  let lists = 0, gets = 0;
-  // Test hooks: make the next R2 call slow, failing or hanging.
-  const hooks: { onList?: () => void; onGet?: (key: string) => Promise<never> | undefined } = {};
-  const reader: ArchiveReader = {
-    async list({ prefix, limit, startAfter }) {
-      lists++; hooks.onList?.();
-      const keys = [...objects.keys()].filter((k) => k.startsWith(prefix) && (!startAfter || k > startAfter)).sort();
-      return { objects: keys.slice(0, limit).map((k) => ({ key: k, size: objects.get(k)!.byteLength })), truncated: keys.length > limit };
-    },
-    async get(k) {
-      gets++;
-      const override = hooks.onGet?.(k); if (override) return override;
-      const bytes = objects.get(k);
-      return bytes ? { size: bytes.byteLength, arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer } : null;
-    },
-  };
-  return { objects, reader, hooks, putBatch, putSchedule, counts: () => ({ lists, gets }) };
-}
 const BACKFILL_DATES = ['20261109', '20261110', '20261111', '20261112', '20261113'];
 const LATER = Date.parse('2026-11-14T15:00:00Z');
 async function runToEnd(backfill: ArrivalBackfill, spare: (u: number, n: number, k?: number) => boolean, start = LATER) {

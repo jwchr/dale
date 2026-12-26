@@ -1,12 +1,14 @@
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
+import { parseBackfillLease } from '../../src/domain/backfillLease';
 const entry = new URL('../../scripts/arrival-backfill-lease.mjs', import.meta.url).href;
 // Each scenario runs the real script against a fake Cloudflare + Worker in a child process (the .ts imports need Node's type stripping).
-function run(scenario: string, mode: string) {
+function run(scenario: string, mode: string, firstDay: string) {
   return spawnSync(process.execPath, ['--input-type=module', '--eval', `
  import assert from 'node:assert/strict';
  const {setArrivalBackfillLease,safeLeaseFailure,LEASE_MS}=await import(${JSON.stringify(entry)});
- const scenario=${JSON.stringify(scenario)},mode=${JSON.stringify(mode)},now=1794144000000;
+ const scenario=${JSON.stringify(scenario)},mode=${JSON.stringify(mode)},firstDay=${JSON.stringify(firstDay)},now=1794144000000;
  let patched=0,sent;
  const existing=scenario==='has-lease'||mode==='clear'?[{name:'ARRIVAL_BACKFILL',type:'plain_text',text:'apply:'+(now+1000)}]:[];
  const base=[{name:'EARLIER_BUSES',type:'plain_text',text:scenario==='earlier-off'?'off':'public'},{name:'FEED',type:'durable_object_namespace',namespace_id:'retained'},{name:'HISTORY_ARCHIVE',type:'r2_bucket',bucket_name:'dale-history'},{name:'HISTORY_COLLECTION',type:'plain_text',text:scenario==='collector-off'?'disabled':'enabled'}];
@@ -33,16 +35,16 @@ function run(scenario: string, mode: string) {
   if(!result)throw Error('FORBIDDEN');return Response.json({success:true,result});
  };
  let lease,reason;
- try{lease=await setArrivalBackfillLease(env,mode,{fetchImpl,clock:()=>now,sleep:async()=>{}});}catch(error){reason=safeLeaseFailure(error);assert.doesNotMatch(reason,/private-sentinel|FORBIDDEN|https:/);}
+ try{lease=await setArrivalBackfillLease(env,mode,{firstDay,fetchImpl,clock:()=>now,sleep:async()=>{}});}catch(error){reason=safeLeaseFailure(error);assert.doesNotMatch(reason,/private-sentinel|FORBIDDEN|https:/);}
  if(sent){
   // Every other binding is sent as inherit, never rewritten.
   assert.deepEqual(sent.filter(b=>b.name!=='ARRIVAL_BACKFILL'),base.map(b=>({name:b.name,type:'inherit'})));
  }
- console.log(JSON.stringify({lease,reason,patched,sent:sent?.find(b=>b.name==='ARRIVAL_BACKFILL')??null,expected:mode==='clear'?null:mode+':'+(now+LEASE_MS[mode])}));
+ console.log(JSON.stringify({lease,reason,patched,sent:sent?.find(b=>b.name==='ARRIVAL_BACKFILL')??null,expected:mode==='clear'?null:mode+':'+(now+LEASE_MS[mode])+(firstDay?':'+firstDay:'')}));
 `], { encoding: 'utf8', timeout: 10000 });
 }
-const out = (scenario: string, mode: string) => {
-  const r = run(scenario, mode);
+const out = (scenario: string, mode: string, firstDay = '') => {
+  const r = run(scenario, mode, firstDay);
   expect(r.error).toBeUndefined();
   expect(r.status, r.stderr).toBe(0);
   expect(r.stdout + r.stderr).not.toContain('private-sentinel');
@@ -99,4 +101,25 @@ it('rejects an unknown mode without a request', () => {
   const o = out('ok', 'forever');
   expect(o.reason).toBe('configuration-invalid');
   expect(o.patched).toBe(0);
+});
+
+it.each(['dry-run', 'apply'])('%s can start at a later day, in the form the Worker reads', mode => {
+  const o = out('ok', mode, '2026-11-20');
+  expect(o.reason).toBeUndefined();
+  expect(o.lease).toBe(o.expected);
+  expect(o.sent.text).toBe(o.expected);
+  expect(parseBackfillLease(o.lease)).toEqual({ mode, deadline: Number(o.lease.split(':')[1]), firstDay: '2026-11-20' });
+});
+
+it.each([['apply', '2026-11-31'], ['apply', '2026-11-07'], ['dry-run', '20261120'], ['apply', '2026-11-20:x'], ['clear', '2026-11-20']])('refuses a day the Worker would not follow, without a request: %s %s', (mode, day) => {
+  const o = out('ok', mode, day);
+  expect(o.reason).toBe('configuration-invalid');
+  expect(o.patched).toBe(0);
+});
+
+it('the workflow passes the day as a value, never as part of the command', () => {
+  const workflow = readFileSync(new URL('../../.github/workflows/live-worker.yml', import.meta.url), 'utf8');
+  expect(workflow).toContain('node scripts/arrival-backfill-lease.mjs "${MODE#backfill-}" "$FIRST_DAY"');
+  expect(workflow).toContain('FIRST_DAY: ${{ inputs.backfill_first_day }}');
+  expect(workflow.match(/inputs\.backfill_first_day/g)).toHaveLength(1);
 });
