@@ -30,6 +30,7 @@ export function ChaseCarCard({ s, id, now, phone, gps, drives, result, reporting
   const verdict = best?.verdict === 'catch' ? s.reachable : best?.verdict === 'tight' ? s.tight : s.timetableOnly;
   const fixProblem = phone ? chaseFixProblem(phone, now) : 'invalid';
   const driveFixProblem = drives && drives !== 'failed' && chaseFixProblem(drives.fix, now);
+  const mapDate = drives && drives !== 'failed' && drives.result.state === 'ready' ? drives.result.mapDate : undefined;
   // Times on screen belong to the location they were worked out from, not to a newer one still being routed.
   const shown = ready && !fixProblem && drives && drives !== 'failed' ? drives.fix : phone;
   const location = driveFixProblem === 'stale' && !fixProblem ? s.carOld : chaseLocationNote(s, shown, gps, now, age);
@@ -49,6 +50,6 @@ export function ChaseCarCard({ s, id, now, phone, gps, drives, result, reporting
     <p className={gps === 'on' || gps === 'asking' ? 'small muted' : 'small warn'}>{location}</p>
     {(gps === 'denied' || gps === 'failed') && <button type="button" onClick={retryLocation}>{s.retryRoads}</button>}
     {ready && busDrive && <p className="small muted">{busDrive}</p>}
-    {ready && <p className="small muted">{s.trafficNote(PARK_AND_WALK_MS / 60_000)}</p>}
+    {ready && mapDate && <p className="small muted">{s.trafficNote(PARK_AND_WALK_MS / 60_000, mapDate)}</p>}
   </section>;
 }
