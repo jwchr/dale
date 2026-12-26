@@ -29,7 +29,7 @@ table in the pull request that finishes an item, and delete the file when every 
 | A10 | Stale text (measured lines, "Preview only", "milestone M3"); two Spanish fits | string files, `styles.css` | done, #480 |
 | A11 | Fall-back hour in leave-by; saved-lock and live-answer hardening | `src/domain/leaveBy.ts`, `lockStore.ts` | done, #480 |
 | A12 | Opening shows the saved copy first and checks in the background (today it can wait 7 seconds) | `public/sw.js`, `src/data/liveSchedule.ts` | done, #487 |
-| A13 | Phone Back on a quick second press (Android): test on a phone first, fix if real | `src/ui/App.tsx` | open |
+| A13 | Phone Back on a quick second press (Android): test on a phone first, fix if real | `src/ui/App.tsx` | built (#599), live Dec 26; a look on the phone is left |
 | A15 | "Scheduled only" explanation opens on tap, not only on hover | `src/ui/App.tsx` | done, #501 |
 
 ## B. Worker fixes (each deploy needs Jeff's yes and two outside reviews)
@@ -82,7 +82,7 @@ terms do not allow it gets an owner-key page instead.
 | E5 | Trains and PATH in Get me home (`docs/plans/2026-12-10-trains-and-path-home.md`) | D103 | See the plan | in progress: the train timetable and trip finder #592; the train cards are next |
 | E6 | Gate countdown without GPS; hide direction buttons while in New York; Chase page redesign | D96, D97, D98 | See the decisions | open |
 | E7 | "Get me close" and "To my doorstep" | D88 | See the decision | open |
-| E8 | Chase by car: which stop the car can still reach first; open that stop in Google Maps (a map link or the phone's share sheet, which Android Auto picks up) | chat, Nov-Dec | Chase by car names the stop to drive to with routed drive minutes, and one tap opens it in Google Maps | in progress: step 1, drive times worked out on the phone, is #590; step 2, the screen, is #597; then the driving view and the owner's car link |
+| E8 | Chase by car: which stop the car can still reach first; open that stop in Google Maps (a map link or the phone's share sheet, which Android Auto picks up) | chat, Nov-Dec | Chase by car names the stop to drive to with routed drive minutes, and one tap opens it in Google Maps | in progress: follow and intercept, then Catch it by car (#590, #597), live Dec 26; the driving screen is next |
 | E9 | Alert when a gate is assigned; gate-change notice | chat, Nov 28 | While Dale is open, following a Port Authority bus shows its gate, and a banner and one buzz tell the rider when a gate is posted or changes | done Dec 25, #557 (alerts on a locked phone still need the owner's secrets) |
 | E10 | Top speed, current speed and Dale's own arrival estimate on the bus check page | chat, Nov 28 | The bus check page shows the bus's current and top speed and Dale's estimate next to NJ Transit's, each labeled with its source | done Dec 25, #558 |
 | E11 | Desktop layout (the app is phone width on a big screen) | chat, Dec 2 | A wide screen matches the Dec 2 desktop mock-up Jeff liked, and the 390 px phone layout is unchanged | done Dec 25, #570 |
@@ -112,7 +112,7 @@ math. Rows in its order of value; Worker rows follow the B rules.
 | --- | --- | --- | --- |
 | G1 | Daily copy of closed archive days to the Mac | Each closed day is copied and its file count and hashes checked against the archive | open |
 | G2 | Stats lateness rebuilt on GPS arrivals, one count per trip at one fixed stop (today it reads "stopped at" reports NJ Transit does not send) | Stats shows trips checked, 5+ and 10+ late and the worst trip from GPS arrivals, with a new method version | done, #519 and #539 |
-| G3 | Accuracy check: NJ Transit's predictions and the "Usually" range scored against GPS arrivals (offline script, private archive) | A dated result file gives error by how far ahead the prediction was, and the range's real coverage | open |
+| G3 | Accuracy check: NJ Transit's predictions and the "Usually" range scored against GPS arrivals (offline script, private archive) | A dated result file gives error by how far ahead the prediction was, and the range's real coverage | in progress: the scoring tool (#600); the first run on saved days is under way |
 | G4 | Raw archive packed per feed every 15 minutes, each answer kept byte for byte with its own hash (plan first) (plan together with B9) | Plan reviewed; then packs restore every answer exactly and writes drop by about 95% | in progress: plan #583; step 1 (readers) #587, live; step 2 (the writer, switched off) #594 |
 | G5 | "Measured on N of the last M scheduled days" on the history card and the dashboard range | The card names measured and scheduled days; no-show days are never folded into the histogram | in progress with G9: the scheduled days are saved from step 2 on; the app line is step 4 of the plan |
 | G6 | Bus check headline from the band holding the middle trip; "It varies" when no band holds most | The headline can no longer contradict the bars | done, #501 |
