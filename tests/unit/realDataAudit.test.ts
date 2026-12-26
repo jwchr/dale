@@ -336,7 +336,7 @@ it('reports a missing saved schedule and says when a context limit gets one retr
       ghostDaysSkipped: [{ date: '2026-12-24', reason }] } }, NOW);
   };
   expect(check('schedule-context-unavailable')).toEqual([
-    'The ghost-bus count for 2026-12-24 was given up: the saved schedule for that day could not be read or did not match.',
+    'The ghost-bus count for 2026-12-24 was given up: the saved schedule for that day could not be read, or two schedules of that day plan different trips.',
   ]);
   expect(check('context-limit')).toEqual([
     'The ghost-bus count for 2026-12-24 is still missing: finding the saved schedule hit a read, time or size limit. Dale tries it again from the saved originals.',

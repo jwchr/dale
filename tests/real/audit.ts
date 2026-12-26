@@ -259,7 +259,7 @@ const STOPPED: Record<string, string> = { 'payload-limit': 'the newest answer wa
 /** Why a day's ghost-bus count was given up, for the reasons that are Dale's own doing (`ghostSkippedDays` in worker/transit-trouble.ts). */
 const GHOST_GIVEN_UP: Record<string, string> = { 'storage-limit': 'its space was full', 'archive-timeout': 'reading the archive took too long', 'rollup-invalid': 'the saved count did not check out',
   'prior-rollup-pending': 'the count for the day before was still unfinished',
-  'schedule-context-unavailable': 'the saved schedule for that day could not be read or did not match',
+  'schedule-context-unavailable': 'the saved schedule for that day could not be read, or two schedules of that day plan different trips',
   'context-limit': 'finding the saved schedule hit a read, time or size limit',
   'archive-errors': 'the archive kept failing', 'boards-expired': 'the gate boards it needs were no longer kept' };
 /** Reasons `refillGhost` in worker/transit-trouble.ts gives one more try. */
