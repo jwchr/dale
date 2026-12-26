@@ -3,7 +3,7 @@
 Owner request: D102, item 2 (Jeff, Dec 10, 2026) asks for a score of NJ Transit's arrival estimates by route on Stats, next to the count of scheduled trips that showed up. The count is live. This is the plan for the score. Risky (reads the private archive, writes to the live store): two outside reviews.
 
 ## What you will see
-On Stats, one line per route, for example: **"When NJ Transit says 10 minutes: 79% came within 3 minutes. Usually 1 min later than it said."** with the number of arrivals checked and the days they cover. One line, not a new screen. It follows the days Stats is already showing: one day when a day is picked, otherwise the last 28 days, so each route has its daily score as E1 asks. A real screenshot goes to Jeff before it is live.
+On Stats, one line per route, for example: **"When NJ Transit says 10 minutes: 79% came within 3 minutes. Usually 1 min later than it said."** with the number of arrivals checked and the days they cover. One line, not a new screen. It sits in the route's "Your lines yesterday" section: that day's score, as E1 asks, and next to it the last 28 days. A real screenshot goes to Jeff before it is live.
 
 - "Usually" is the middle error, in whole minutes. Under 1 minute either way reads "Usually within a minute of what it said".
 - A route with fewer than 100 checked arrivals in the days shown reads "Not enough checked yet" (at 100, the share is good to about 10 points either way at best).
