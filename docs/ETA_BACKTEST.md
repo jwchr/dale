@@ -67,7 +67,7 @@ The `njtEstimates` report gives aggregate counts, errors and shares overall and 
 
 ### First result (run Dec 26, 2026, on saves from Dec 14 to 20, 2026)
 
-Six full service days (Dec 14 to 19), 38,843 reads, 790,272 GPS passes; no save was missing, unreadable or without its schedule. Error is the real pass minus NJ Transit's estimate, so plus means the bus came later than it said.
+Six full service days (Dec 14 to 19), 38,843 reads, 790,272 GPS passes; no listed save was missing its object, unreadable or without its schedule (15,264 had no estimates in them, see below). Error is the real pass minus NJ Transit's estimate, so plus means the bus came later than it said.
 
 | NJ Transit said | Scored | Usual error | Half were within | Within 1 min | Within 3 min | More than 1 min early | Printed schedule, half within |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -90,6 +90,8 @@ By route when it said 10 minutes, all passes, routes with 1,000 or more scored:
 | 163 | 1,601 | +83 s | 88% |
 | 190 | 1,359 | +101 s | 71% |
 | 161 | 1,329 | +90 s | 85% |
+
+"All passes" also counts a fix at the stop, whose real time can be later by an unknown amount, so this table is looser than the first one and is for comparing routes only.
 
 What this can and cannot say:
 
