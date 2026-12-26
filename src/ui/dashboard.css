@@ -38,12 +38,18 @@ html:has(.trip-selection .save-bar) { scroll-padding-block-end: calc(var(--tab-b
 /* The trip's fare zones, lined up under the stop's name (past its pin). */
 .dash-zones { margin: 0; padding: 0 6px 6px calc(18px + 1.25em); color: var(--muted); font-size: .86rem; }
 
-/* LIVE only with live data; SCHEDULED otherwise. */
+/* Live only with live data; otherwise the time since the last update. */
 .status-pill { display: inline-flex; align-items: center; gap: 7px; margin: 4px 0 0; padding: 6px 12px; border-radius: 999px; font-size: .78rem; font-weight: 800; letter-spacing: .14em;
   text-transform: uppercase; background: var(--surface); color: var(--text); border: 1px solid var(--line); max-inline-size: 100%; }
+.status-pill[data-live='true'] { display: inline-block; letter-spacing: normal; text-transform: none; }
+.status-live, .status-age { margin: 0; }
+.status-live { display: flex; align-items: center; gap: 7px; line-height: 1.2; }
+.status-age { margin-block-start: 2px; padding-inline-start: calc(.62rem + 7px); font-size: .62rem; font-weight: 500; line-height: 1.2; }
 .status-word { min-inline-size: 0; overflow-wrap: anywhere; }
 .status-dot { inline-size: .62rem; block-size: .62rem; border-radius: 50%; background: var(--muted); flex: none; }
 .status-pill[data-live='true'] .status-dot { background: #2e7d32; box-shadow: 0 0 0 3px rgba(46, 125, 50, .2); }
+@media (prefers-reduced-motion: no-preference) { :root:not([data-live-motion='off']) .status-pill[data-live='true'] .status-dot { animation: live-dot-flash 2s ease-in-out infinite; } }
+@keyframes live-dot-flash { 50% { opacity: .2; } }
 
 /* LED boards: route and destination on the board, minutes on the tile, clock times underneath. */
 .dep-boards { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
