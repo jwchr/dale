@@ -401,6 +401,15 @@ it.each([0, 45])('lists a quarter with more files than one listing holds to its 
   expect(bucket.list).toHaveBeenCalledTimes(steps + more);
 });
 
+it('ends an empty range without listing a crowded quarter that starts after it', async () => {
+  const { bucket, put, reader } = packFixture(), later = start + 15 * minute;
+  for (let i = 0; i < 501; i++) put(later + i * 1000);
+  const range = { from: start, to: start + 14 * minute }, more = vi.fn(() => false);
+  expect(await reader.step(range, originalsCursor(range), performance.now() + 5000, () => true, more)).toMatchObject({ done: true, processed: 0 });
+  expect(more).not.toHaveBeenCalled();
+  expect(bucket.list).toHaveBeenCalledTimes(1);
+});
+
 it('moves past a quarter it already used up without calling the archive unreadable', async () => {
   const { put, reader } = packFixture();
   const used = put(start) + '.manifest.json', later = start + 15 * minute;

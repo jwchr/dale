@@ -1127,7 +1127,7 @@ export class TransitTrouble {
       rows.push(...rebuildBoardBundle(rebuild, at, value, origins, note).filter(row => origins.has(row.stop)
         && row.scheduledAt >= rebuild.span.from && row.scheduledAt <= rebuild.span.to));
       return true;
-    }, () => this.reserve(state, now, 1, 0, 1, 0, 0, true, true));
+    }, () => this.reserve(state, now, 2, 0, 1, 0, 0, true, true));
     if (!page.processed && page.error) throw page.error;
     if (!page.done && !page.processed && page.cursor.partition === saved.cursor.partition && page.cursor.after === saved.cursor.after) return;
     rebuild.cursor = page.cursor;
@@ -1348,6 +1348,7 @@ export class TransitTrouble {
       return true;
     };
 
+    let refused = false;
     const raw = await this.originals.step({ ...range, to: range.to + ARCHIVE_TURN_MS }, second.raw, deadline, async (at, value) => {
       if (typeof value === 'string') { note(value); return true; }
       const entry = value.entries.find(entry => entry.method === 'getVehicleLocations' && entry.mode === 'BUS' && entry.status === 'ok');
@@ -1369,9 +1370,12 @@ export class TransitTrouble {
         trips[fix.tripInstanceId]!.secondGps = trip.gps;
       }
       return true;
-    }, () => this.reserve(state, now, 1, 0, 1, 0, 0, true, true));
+    }, () => !(refused = !this.reserve(state, now, 2, 0, 1, 0, 0, true, true)));
     if (!mainProgress && !raw.processed && raw.error) throw raw.error;
-    if (!mainProgress && !raw.done && !raw.processed && raw.cursor.partition === second.raw.partition && raw.cursor.after === second.raw.after) throw new ArchiveFailure('step-limit');
+    if (!mainProgress && !raw.done && !raw.processed && raw.cursor.partition === second.raw.partition && raw.cursor.after === second.raw.after) {
+      if (refused) return; // Out of today's allowance, which is not a failure of this feed: reserve() already set the wait.
+      throw new ArchiveFailure('step-limit');
+    }
     second.raw = raw.cursor;
     if (raw.done && range.to - (second.lastAt ?? range.from) > MAX_POLL_GAP * 2) note('bundle-gap');
     const updated: GhostPending = { ...pending, issue, secondPartial: second.partial || pending.secondPartial,

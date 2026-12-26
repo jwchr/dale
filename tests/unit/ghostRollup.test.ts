@@ -3886,6 +3886,25 @@ describe('recount from saved originals', () => {
       expect(h.control().ghostPending).toBeUndefined();
     });
 
+    it('waits for the next allowance, and never gives the feed up, when a crowded quarter needs a listing it cannot pay for', async () => {
+      const ds = schedule(5 * 60), h = replayHarness(ds), first = east('00:03:00');
+      h.seal(first, batch(ds, first));
+      raw(h, first, [feedMember(first, [vehicle(0.0001, VEHICLE, TRIP)])]);
+      raw(h, first + 30_000, [feedMember(first + 30_000, [vehicle(0.03, VEHICLE, TRIP)])]);
+      const paid: boolean[] = [], failures: unknown[] = [], real = GhostOriginals.prototype.step;
+      const step = vi.spyOn(GhostOriginals.prototype, 'step').mockImplementation(async function (this: GhostOriginals, range, cursor, deadline, take, listMore) {
+        failures.push(h.control().ghostPending.archiveFailures);
+        if (paid.length >= 8) return real.call(this, range, cursor, deadline, take, listMore);
+        vi.spyOn(h.journal, 'reserveSpareWrites').mockReturnValueOnce(false);
+        paid.push(listMore!());
+        return { done: false, cursor, processed: 0, error: undefined };
+      });
+      try { await ticks(h, now, 90); } finally { step.mockRestore(); }
+      expect(paid).toEqual(Array(8).fill(false));
+      expect(failures.filter(count => count !== undefined)).toEqual([]);
+      expect(await read(h)).toMatchObject({ secondFeedRuns: 1 });
+    });
+
     it('counts the day when the saved schedule for the second feed is gone', async () => {
       const ds = schedule(5 * 60), h = replayHarness(ds), first = east('00:03:00');
       h.seal(first, batch(ds, first));

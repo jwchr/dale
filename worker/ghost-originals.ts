@@ -68,7 +68,7 @@ export class GhostOriginals {
       const complete = (at: number) => !listing.truncated || lastKey >= prefix + (quarter(at) + RAW_PACK_QUARTER_MS) + '-';
       // The first quarter that holds anything must be whole, or a crowded one would never be read at all.
       const first = Math.max(from, Number(/^\d{13}/.exec(objects[0]?.key.slice(prefix.length) ?? '')?.[0] ?? 0));
-      while (!complete(first) && listing.objects.length) {
+      while (quarter(first) <= quarter(range.to) && !complete(first) && listing.objects.length) {
         if (!listMore()) return stopped();
         const after = lastKey;
         listing = await io(() => this.bucket.list({ prefix, startAfter: after, limit: 1000 }));
