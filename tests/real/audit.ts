@@ -275,6 +275,8 @@ const GHOST_GIVEN_UP: Record<string, string> = { 'storage-limit': 'its space was
   'archive-errors': 'the archive kept failing', 'boards-expired': 'the gate boards it needs were no longer kept' };
 /** Reasons `refillGhost` in worker/transit-trouble.ts gives one more try. */
 const GHOST_TRIED_AGAIN = new Set(['prior-rollup-pending', 'storage-limit', 'context-limit']);
+/** Workers before this time skipped every day with a schedule switch, so `refillGhost` gives such a day one try too. */
+const SCHEDULES_COMPARED_SINCE = Date.parse('2026-12-26T08:00:00Z');
 /** Space or a daily allowance that is nearly used up, and work already dropped because of one. Every line here is something
  *  Jeff must hear about the same day, with the fix, instead of a note in a code comment. */
 export function limitProblems({ collection: c, arrivalConfidence: a, transitTrouble: t, gates, status, pabtGates, latest, fleet, limits }: LimitHealth, now: number): string[] {
@@ -362,8 +364,9 @@ export function limitProblems({ collection: c, arrivalConfidence: a, transitTrou
   const recent = (date: string, at?: number) => (at ? now - at : age(date)) < 8 * 24 * HOUR;
   for (const { date, reason, retriedAt, againAt, at } of skipped) {
     if (!Object.hasOwn(GHOST_GIVEN_UP, reason) || !recent(date, at) || date === pending || date === t?.ghostOldDate) continue;
+    const tried = retriedAt || !(GHOST_TRIED_AGAIN.has(reason) || (reason === 'schedule-context-unavailable' && at && at < SCHEDULES_COMPARED_SINCE));
     // Only a server that also names the unfinished day has the second try.
-    problems.push(pending !== undefined && (againAt || (GHOST_TRIED_AGAIN.has(reason) && !retriedAt))
+    problems.push(pending !== undefined && (againAt || !tried)
       ? `The ghost-bus count for ${date} is still missing: ${GHOST_GIVEN_UP[reason]}. Dale tries it again from the saved originals.`
       : `The ghost-bus count for ${date} was given up: ${GHOST_GIVEN_UP[reason]}.`);
   }

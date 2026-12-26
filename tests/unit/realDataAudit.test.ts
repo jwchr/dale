@@ -344,14 +344,20 @@ it('says when road time limits could not be read', () => {
 });
 
 it('reports a missing saved schedule and says when a context limit gets one retry', () => {
-  const check = (reason: string) => {
+  const check = (reason: string, more: object = {}, now = NOW) => {
     const base = healthy();
     return limitProblems({ ...base, transitTrouble: { ...base.transitTrouble, ghostPendingDate: null,
-      ghostDaysSkipped: [{ date: '2026-12-24', reason }] } }, NOW);
+      ghostDaysSkipped: [{ date: '2026-12-24', reason, ...more }] } }, now);
   };
   expect(check('schedule-context-unavailable')).toEqual([
     'The ghost-bus count for 2026-12-24 was given up: the saved schedule for that day could not be read, or two schedules of that day plan different trips.',
   ]);
+  // Skipped by a server that could not yet compare two schedules, so it still has a try to come, until that try is used.
+  const before = Date.parse('2026-12-26T02:05:59Z'), later = Date.parse('2026-12-26T23:00:00Z');
+  expect(check('schedule-context-unavailable', { at: before }, later)).toEqual(['The ghost-bus count for 2026-12-24 is still missing: '
+    + 'the saved schedule for that day could not be read, or two schedules of that day plan different trips. Dale tries it again from the saved originals.']);
+  expect(check('schedule-context-unavailable', { at: before, retriedAt: later }, later)[0]).toContain('was given up');
+  expect(check('schedule-context-unavailable', { at: later }, later)[0]).toContain('was given up');
   expect(check('context-limit')).toEqual([
     'The ghost-bus count for 2026-12-24 is still missing: finding the saved schedule hit a read, time or size limit. Dale tries it again from the saved originals.',
   ]);
