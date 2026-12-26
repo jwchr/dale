@@ -53,7 +53,8 @@ pooled "this hour" answers, which mix several slots.
   a day can be missing because NJ Transit sent no GPS or Dale saved none. Missing days are never put in the histogram.
 
 **Size** (measured with a trial encoder on made-up delays: 8.3 bytes an arrival at 6 days a slot, 6.2 at 60 days, slot name
-included; method and sample gap add about 3): today's history is about 30 MB. The most a year can add, if every scheduled stop
+included; method and sample gap add about 3): the 2.5 million arrivals that take 134.7 MB today (measured) should take about 30 MB
+in the new form (an estimate). The most a year can add, if every scheduled stop
 were measured, is 50 million arrivals or about 450 MB; at today's average pace (2.5 million in 47 days) about 180 MB. The 900 MB cap
 stays as a guard. The builder reports the real size from the dry run, and the per-year figure from its last full week.
 - A row covers one month so it stays under the 1 MB row limit. The busiest hour in the live schedule (route 166 toward New York, 7 AM) has
@@ -70,19 +71,22 @@ stays as a guard. The builder reports the real size from the dry run, and the pe
    and 1,150 lists, within its half-cap rule (4.5 million reads). It uses spare writes only and starts after the Dec 8 to 21 recount has ended.
    Today a new lease starts over at Nov 8; it gets an optional first day (`apply:<deadline>:<YYYY-MM-DD>`), so a second lease carries on.
 3. Proof before the switch, as counts only on `/v1/collection`: slots and arrivals in both tables, slots where the new count is lower, and
-   slots whose histogram differs. A lower count must be explained (Christmas Eve moves to weekday) or the switch does not happen. Record times may
-   differ by up to 1 second (rounding). The switch is one flag: answers come from the new table and the old one is no longer written.
+   slots whose histogram differs. Every difference, in a count or in a histogram, must be explained (Christmas Eve moves to weekday) or the
+   switch does not happen. Record times may differ by up to 1 second (rounding). The old table cannot show which day had which delay, so a
+   second, read-only replay of the archive then checks every arrival against its own slot, date, method and delay in the new table, again at
+   most 138,000 reads. It must find none missing, extra or different: two days with their delays exchanged would fail here. The switch is one flag: answers come from the new table and the old one is no longer written.
 4. The old table stays until Jeff says it may be deleted. Both together stay far under the cap.
 
 ## Failure cases to test
 - Same batch twice, and a crash between any two steps: no arrival is lost or counted twice.
 - A better method replaces an entry; an older one never does. A malformed row answers "unavailable", never a guess.
-- Same events through old and new code give the same answer for all three day types, with a planted wrong delay shown to fail.
+- Same events through old and new code give the same answer for all three day types, with a planted wrong delay, and two exchanged days, shown to fail.
 - A month boundary, a trip after midnight on the last day of a month, both clock changes, and a schedule change mid-week.
 - A slot scheduled only on Fridays counts Fridays only in M. A holiday counts under the service that ran.
 - Write budget, archive allowance and 900 MB cap reached: the checkpoint stays, health names the limit, nothing is dropped.
 - One row at 1 MB: only that row's new arrivals are refused and counted, as today, and the archive still has them for a replay. It never holds
-  up the other rows.
+  up the other rows. To resume, a small change splits that row's month at day 16 (one more key value) and a replay of that month alone puts
+  the refused arrivals in. This is not built ahead of need: 0.7 MB is the most the busiest hour can reach on the live schedule.
 - Ten trips scheduled in an hour and nine measured: the tenth slot still gets its scheduled date, exactly once, also after a restart mid-pass.
 - One date without a schedule 70 days ago, and one 10 days ago: the first changes nothing, the second shortens the span.
 
