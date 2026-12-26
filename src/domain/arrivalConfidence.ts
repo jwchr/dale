@@ -196,12 +196,14 @@ function gpsArrivals(ds: Dataset, samples: readonly VehicleObservation[], gps: G
     const date = tripInstanceId.slice(tripInstanceId.lastIndexOf('@') + 1);
     const startsAt = tripTimeAt(ds, trip!, date, 0), endsAt = tripTimeAt(ds, trip!, date, pattern.stopIds.length - 1);
     const trail = `${tripInstanceId}\u0000${stopsKey(pattern.stopIds)}`;
-    for (const [bus, fixes] of buses) {
+    for (const [bus, seen] of buses) {
+      const fixes = seen.filter((f) => onTripRun(f, startsAt, endsAt, line.at(-1)));
+      if (!fixes.length) continue;
       const key = bus ? `${trail}\u0000${bus}` : trail;
       // A position saved before buses were told apart (Dec 2026) goes to the first bus seen, once.
       const before = next[key] ?? next[trail];
       delete next[trail];
-      const r = gpsPasses(line, fixes.filter((f) => onTripRun(f, startsAt, endsAt, line.at(-1))), before);
+      const r = gpsPasses(line, fixes, before);
       if (r.carry) next[key] = r.carry;
       for (const p of r.passes) if (p.at < (first.get(p.stopIndex)?.at ?? Infinity)) first.set(p.stopIndex, p);
     }

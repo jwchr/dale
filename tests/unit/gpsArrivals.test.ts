@@ -317,6 +317,12 @@ describe('a trip two buses report (Dec 26, 2026)', () => {
     expect(Object.keys(next.gps).map(k => k.split('\u0000')[2]).sort()).toEqual(['A', 'B']);
   });
 
+  it('does not hand that saved position to a bus that only waits at the last stop', () => {
+    const [first, second] = running(''), before = deriveArrivals(ds, [first!]);
+    const next = deriveArrivals(ds, [sample('B', 4, 0.6), { ...second!, vehicleId: 'A' }], {}, before.gps);
+    expect(arrivals(next)).toEqual([['S1', 0.5]]);
+  });
+
   it('tells buses apart by a short tag that is not the bus number', () => {
     expect(busTag('4417')).toMatch(/^[0-9a-z]{1,4}$/);
     expect(busTag('4417')).not.toBe('4417');

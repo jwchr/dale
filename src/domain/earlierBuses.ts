@@ -144,8 +144,10 @@ export function createEarlierDomain(ds: Dataset) {
       // By the reports' own time, not the clock: a replay reads batches that are hours old.
       const newest = Math.max(...[...buses.values()].flat().map(f => f.at));
       const saved: Record<string, GpsCarry> = Object.fromEntries(Object.entries(row.fixes ?? {}).filter(([, c]) => newest - c[0] <= GPS_CONTINUITY_MS));
-      for (const [bus, list] of buses) {
-        const r = gpsPasses(line, list.filter(f => onTripRun(f, startsAt, endsAt, line.at(-1))), saved[bus] ?? row.fix);
+      for (const [bus, seen] of buses) {
+        const list = seen.filter(f => onTripRun(f, startsAt, endsAt, line.at(-1)));
+        if (!list.length) continue;
+        const r = gpsPasses(line, list, saved[bus] ?? row.fix);
         delete row.fix;
         if (r.carry) saved[bus] = r.carry;
         for (const pass of r.passes) {
