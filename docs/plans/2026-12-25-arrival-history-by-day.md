@@ -22,10 +22,12 @@ same facts packed by hour keep every arrival separate at a small part of the cos
 ## Design
 **One new table**, `dale_arrival_days`: key (route, direction, hour, month); body JSON:
 - `slots`: `schedMinute|stopId` to a string of entries, one per service date: day of the month,
-  method (1 character), seconds late or early, and the seconds since the earlier sample when known.
-- `sched`: the dates each service ran, as (service, 31-bit number), and for each slot the services that serve it with the scheduled
-  second of the minute. 83% of the corridor's scheduled times are not on a whole minute, so without that second a record's clock time
-  could be off by up to 59 seconds. The arrival time is then the scheduled time (GTFS noon minus 12 hours, the same `tripTimeAt` rule, so
+  method (1 character), scheduled second of the minute (1 character), seconds late or early, and the seconds since the earlier sample
+  when known. 83% of the corridor's scheduled times are not on a whole minute, so without that second a record's clock time could be
+  off by up to 59 seconds. It is kept with the arrival, so a schedule change within a month cannot change an older arrival's time.
+- `sched`: for each slot, the dates it was scheduled, as one 31-bit number per service that served it (service names are listed once per
+  row). It is kept per slot, not per service, because a new schedule can add or drop a stop time while the service keeps its name.
+  The arrival time is the scheduled time (GTFS noon minus 12 hours, the same `tripTimeAt` rule, so
   clock changes are right) plus the delay, to the second, and is not stored.
 - Day type is not in the key. Each slot names its service, and a small `dale_arrival_dates` table holds one day type per date and service.
   A wrong day type is then one row to fix, never a replay. Checked in the live schedule, Dec 23 to Jan 22: no date mixes two day types
@@ -46,19 +48,21 @@ old missing schedule never blanks the line for good. N counts measured dates in 
 pooled "this hour" answers, which mix several slots.
 - The fold adds its own date for the slots it writes. Then **one pass per finished service date** adds that date to every slot that could
   have been measured, with exactly the rules of `arrivalEvents` (corridor line, service active, trip names right, NJ Transit's own time) and
-  leaving out each trip's first stop, where no arrival is ever counted. It covers slots without an arrival inside rows that have some.
+  leaving out each trip's first stop, where no arrival is ever counted. It creates a row or a slot that does not exist yet, so an hour
+  with no measured arrival at all still counts its scheduled dates.
 - A service date is finished when its last scheduled stop plus 3 hours (`MAX_LATE_SECONDS`) has passed and the fold's checkpoint is past that
   moment, so trips after midnight are in. The pass keeps its own date checkpoint and running it twice changes nothing.
 - On screen (history card and dashboard range): "Measured on 14 of the last 17 scheduled days". It never says a bus did not run:
   a day can be missing because NJ Transit sent no GPS or Dale saved none. Missing days are never put in the histogram.
 
 **Size** (measured with a trial encoder on made-up delays: 8.3 bytes an arrival at 6 days a slot, 6.2 at 60 days, slot name
-included; method and sample gap add about 3): the 2.5 million arrivals that take 134.7 MB today (measured) should take about 30 MB
+included; method, second and sample gap add about 4): the 2.5 million arrivals that take 134.7 MB today (measured) should take about 30 MB
 in the new form (an estimate). The most a year can add, if every scheduled stop
 were measured, is 50 million arrivals or about 450 MB; at today's average pace (2.5 million in 47 days) about 180 MB. The 900 MB cap
-stays as a guard. The builder reports the real size from the dry run, and the per-year figure from its last full week.
+stays as a guard. Scheduled slots with no arrival add at most about 25 bytes a month each: 330,000 slots (weekday, Saturday and Sunday
+together) is about 8 MB a month, 100 MB a year. The builder reports the real size from the dry run, and the per-year figure from its last full week.
 - A row covers one month so it stays under the 1 MB row limit. The busiest hour in the live schedule (route 166 toward New York, 7 AM) has
-  2,772 slots: 23 weekdays at about 11 bytes is 0.7 MB if every stop were measured, and about a third are today. A quarter would be 2 MB.
+  2,772 slots: 23 weekdays at about 12 bytes, plus the scheduled dates, is about 0.8 MB if every stop were measured, and about a third are today. A quarter would be 2 MB.
 - Writes: the live fold writes its rows twice while both tables run, and the daily pass writes at most about 1,660 rows. The daily limit is
   1,000,000 (the older figures in `docs/ARRIVAL_CONFIDENCE.md` predate it and are corrected in step 2). The dry run reports the real count.
 - If the cap still comes near after a year, whole old months can move to the private archive. That is a later decision, not built here.
@@ -74,7 +78,10 @@ stays as a guard. The builder reports the real size from the dry run, and the pe
    slots whose histogram differs. Every difference, in a count or in a histogram, must be explained (Christmas Eve moves to weekday) or the
    switch does not happen. Record times may differ by up to 1 second (rounding). The old table cannot show which day had which delay, so a
    second, read-only replay of the archive then checks every arrival against its own slot, date, method and delay in the new table, again at
-   most 138,000 reads. It must find none missing, extra or different: two days with their delays exchanged would fail here. The switch is one flag: answers come from the new table and the old one is no longer written.
+   most 138,000 reads. It must find none missing, extra or different: two days with their delays exchanged would fail here. This check keeps its own checkpoint and follows the live fold until both stand at the
+   same batch. The server setting only allows the switch; the object makes it by itself, in one transaction, and only when the check's
+   checkpoint equals the fold's, so no unchecked batch can cross it. If a new batch arrived first, that batch is checked first. After the
+   switch, answers come from the new table and the old one is no longer written.
 4. The old table stays until Jeff says it may be deleted. Both together stay far under the cap.
 
 ## Failure cases to test
@@ -86,8 +93,11 @@ stays as a guard. The builder reports the real size from the dry run, and the pe
 - Write budget, archive allowance and 900 MB cap reached: the checkpoint stays, health names the limit, nothing is dropped.
 - One row at 1 MB: only that row's new arrivals are refused and counted, as today, and the archive still has them for a replay. It never holds
   up the other rows. To resume, a small change splits that row's month at day 16 (one more key value) and a replay of that month alone puts
-  the refused arrivals in. This is not built ahead of need: 0.7 MB is the most the busiest hour can reach on the live schedule.
+  the refused arrivals in. This is not built ahead of need: 0.8 MB is the most the busiest hour can reach on the live schedule.
 - Ten trips scheduled in an hour and nine measured: the tenth slot still gets its scheduled date, exactly once, also after a restart mid-pass.
+- An hour with scheduled trips and no measured arrival in the whole month: its dates still count in M once the slot has an arrival in another month.
+- A slot whose scheduled second changes within the month, and a stop time added under the same service name mid-month: old times and dates stay.
+- A batch that lands between the last check and the switch: the switch waits until that batch is checked.
 - One date without a schedule 70 days ago, and one 10 days ago: the first changes nothing, the second shortens the span.
 
 ## Steps (each its own PR)
