@@ -3,7 +3,7 @@ export const liveStrings = {
     rows: {
       live: 'LIVE ESTIMATE', boardingArrival: 'LIVE ARRIVAL', full: 'Full', fullSource: (sec: number) => `NJ Transit, ${sec} sec ago`, atYourStop: 'Your stop', scheduleShort: 'Schedule',
       sourceAge: (s: number) => `Prediction by NJ Transit ${s}s ago`, reportAge: (s: number) => `NJ Transit report ${s}s ago`, estimateUnavailable: 'Live estimate unavailable',
-      notStarted: (time: string) => `No live estimate yet. Scheduled to start its route at ${time}.`,
+      notStarted: (time: string) => `No live estimate yet. Due to start its route at ${time}.`,
       cancelledShort: 'Cancelled', timePassed: 'Time passed',
       reasons: {
         live: 'Official prediction for your boarding stop.', checking: 'Checking NJ Transit for this stop…', unavailable: 'Live arrival feed unavailable. Showing the schedule.',
