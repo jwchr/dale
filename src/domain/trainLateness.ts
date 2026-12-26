@@ -98,6 +98,10 @@ function updateTrain(previous: TrainRecord | undefined, update: TrainUpdate, tim
       last = stop;
       latest = at ?? latest;
     }
+    // An answer out of order can pass over the known last stop while still listing it. A stop known to come before it
+    // never takes its place.
+    const planned = terminal && update.stops.find(stop => stop.stopId === terminal!.stopId);
+    if (last && planned && terminal!.others.includes(last.stopId)) last = planned;
     if (last) {
       const { stopId } = last;
       const own = last.scheduledTime ?? last.departureScheduledTime;
