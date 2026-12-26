@@ -716,7 +716,9 @@ test('a server that cannot give walks leaves the drives on screen with no warnin
   const refused = page.waitForResponse(response => response.url() === NY_API + '/v1/road-times' && response.request().method() === 'POST');
   await page.goto(appRoute);
   await page.getByRole('button', { name: words.en.entry, exact: true }).click();
-  await refused;
+  // The refusal has reached the screen before the checks below, which the drives alone would already pass.
+  await (await refused).finished();
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
   await expect(card(page, 'fast').locator('.ny-drive')).toContainText('🚗');
   await expect(page.getByText(words.en.failed)).toHaveCount(0);
   await expect(page.getByText('Some nearby stops could not be checked')).toHaveCount(0);

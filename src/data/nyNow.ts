@@ -129,6 +129,8 @@ export async function loadNyRoadTimes(input: RoadInput, first: (road: RoadResult
   first(answer());
   const server = await onServer({ ...input, stops: ask });
   for (const time of server.answer?.stops ?? []) times.set(time.id, { ...times.get(time.id) ?? time, walkMin: time.walkMin });
+  // Saved times keep their date on screen. Their outage warning is left out: it says no road times are to be had, and the drives are.
+  if (server.state === 'saved' && server.answer) return { ...answer(), state: 'saved', answer: { askedAt: server.answer.askedAt, stops: [...times.values()] } };
   const missed = server.state === 'unavailable' || server.state === 'partial';
   return { ...answer(), ...(missed && ask.some(({ id }) => !times.has(id)) && { state: 'partial' }) };
 }

@@ -495,6 +495,13 @@ describe('drives from the road map on the phone', () => {
     expect(await loadNyRoadTimes({ ...input, stops: stops.slice(0, 2), signal: signal() }, vi.fn(), onPhone, down)).toMatchObject({ state: 'complete', answer: { stops: [near, far] } });
   });
 
+  it('gives saved server times with the date they were asked, never as new', async () => {
+    const askedAt = NY_NOW - 86_400_000 * 20;
+    const done = await loadNyRoadTimes({ ...input, signal: signal() }, vi.fn(), onPhone,
+      async () => ({ state: 'saved', outage: true, answer: { askedAt, stops: [roadTime('stop-0', 9, 900, 10), roadTime('stop-2', 7, 3_000, null)] } }));
+    expect(done).toEqual({ state: 'saved', mapDate: '2026-12-01T00:00:00Z', answer: { askedAt, stops: [{ ...near, walkMin: 10 }, far, roadTime('stop-2', 7, 3_000, null)] } });
+  });
+
   it('asks the server nothing when every stop is too far to walk, and for every stop without the map', async () => {
     const server = vi.fn(async () => ({ state: 'complete' as const })), first = vi.fn();
     await loadNyRoadTimes({ ...input, stops: [stops[1]!], signal: signal() }, first, async () => ({ mapDate: '2026-12-01T00:00:00Z', drives: [{ metres: 4_000, seconds: 300 }] }), server);
