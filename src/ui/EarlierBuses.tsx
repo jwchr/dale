@@ -190,9 +190,7 @@ export function EarlierSource({ bus, ds, lang, now, brief }: { bus: EarlierBus; 
   const t = strings[lang], s = t.earlierBuses;
   const gps = fromGps(bus.stop) ? bus.stop.evidence! : undefined;
   if (gps) return <>{gps.kind === 'gps-estimate' ? s.estimated : s.gpsShort} · {t.busLock.age(Math.max(0, Math.floor((now - gps.sourceAt) / 1000)))}</>;
-  const builtAt = Date.parse(ds.meta.builtAt);
-  return <>{!brief && <>{s.scheduledLeft} · </>}{ds.meta.demo ? s.demoSchedule : s.scheduleSource}
-    {Number.isFinite(builtAt) && <> · {s.timetableAge(t.commuteChanges.briefing.age(Math.max(0, Math.floor((now - builtAt) / 60_000))))}</>}</>;
+  return <>{!brief && <>{s.scheduledLeft} · </>}{ds.meta.demo ? s.demoSchedule : s.scheduleSource}</>;
 }
 
 /** Schedule rows cover the day. Available history supplies evidence, never trip identity. */

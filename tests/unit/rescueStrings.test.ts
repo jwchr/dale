@@ -16,8 +16,8 @@ it.each([
 
 it('without a mapped walk no number is shown', () => {
   for (const s of [rescueStrings.en, rescueStrings.es]) {
-    expect(s.near('Main St')).not.toMatch(/\d/);
-    expect(s.near('Main St') + s.walkNote).not.toMatch(/straight|recta/);
+    expect(s.near).not.toMatch(/\d/);
+    expect(s.near + s.walkNote).not.toMatch(/straight|recta/);
   }
 });
 

@@ -59,7 +59,7 @@ test('Get me home shows the mapped walk from the drop-off stop', async ({ page }
 
 test('Get me home shows no distance when walks.json is missing', async ({ page }) => {
   const rescue = await openRescue(page, r => r.fulfill({ status: 404 }));
-  await expect(rescue).toContainText('Gets off at Side St Near 30 St, near your stop. Dale has no walking distance for it.');
+  await expect(rescue).toContainText('at Side St Near 30 StNear your stop, walk time unknown');
   await expect(rescue).toContainText('Dale has no walking distances near this stop right now.');
 });
 

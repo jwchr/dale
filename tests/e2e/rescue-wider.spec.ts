@@ -38,7 +38,7 @@ test.use({ serviceWorkers: 'block' });
 for (const lang of ['en', 'es'] as const) {
   const t = strings[lang], w = rescueStrings[lang];
 
-  test(`wider routes load only when Get me home opens, labeled scheduled and not tracked (${lang})`, async ({ page }) => {
+  test(`wider routes load only when Get me home opens, labeled as another route (${lang})`, async ({ page }) => {
     const asked = await open(page, lang, 'ok');
     await expect(page.locator('.rescue-chip').first()).toBeVisible();
     expect(asked).toEqual(['schedule']);
@@ -48,10 +48,13 @@ for (const lang of ['en', 'es'] as const) {
     expect(asked).toEqual(['schedule', '?extra=rescue&feedVersion=synthetic01']);
     await expect(rescue.locator('.rescue-list li', { hasText: w.widerTag }).first()).toBeVisible();
     await expect(rescue.getByRole('heading', { name: w.nearTitle })).toBeVisible();
-    await expect(rescue).toContainText(lang === 'en' ? 'near your stop. Dale has no walking distance for it.' : 'cerca de tu parada. Dale no tiene la distancia a pie.');
+    await expect(rescue).toContainText(w.near);
     // No straight-line number (B10).
     await expect(rescue).not.toContainText(/\d+ m |straight line|línea recta/);
-    await expect(rescue).toContainText(w.walkNote);
+    // The fine print is folded behind one line, and opens on tap.
+    await expect(rescue.getByText(w.walkNote)).toBeHidden();
+    await rescue.locator('summary', { hasText: w.how }).click();
+    await expect(rescue.getByText(w.walkNote)).toBeVisible();
     // One change of bus at the same stop, sooner than any direct bus (#32 step 2).
     await expect(rescue.getByRole('heading', { name: w.transfersTitle })).toBeVisible();
     const change = rescue.locator('h2', { hasText: w.transfersTitle }).locator('xpath=following-sibling::ol[1]/li').first();

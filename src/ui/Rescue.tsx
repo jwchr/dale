@@ -180,7 +180,7 @@ export function Rescue({ ds, t, lang, now, fromStopId, homeStopId, usualRouteId,
   };
 
   const nearRow = (o: RescueNearHome) => {
-    if (o.walkM === undefined) return row(o, <span className="dep-sub">{w.near(name(o.alightStopId))}</span>);
+    if (o.walkM === undefined) return row(o, <span className="dep-sub">{w.near}</span>);
     const minutes = Math.ceil(o.walkM / 80), at = clock(o.arrives + minutes * 60_000);
     return row(o, <span className="dep-sub">{onFoot.onFoot(minutes, o.walkM)}{label === 'home' && <>{', '}
       <strong className="train-home">{onFoot.home(at)}</strong></>}</span>);
@@ -252,12 +252,17 @@ export function Rescue({ ds, t, lang, now, fromStopId, homeStopId, usualRouteId,
         </>
       )}
       <BackupPlans t={t} />
-      <p className="muted small" role="note">{r.coverage(routeList(result.routesSearched, t.gateTurnpikeExpress))}</p>
-      {result.widerRoutes.length > 0 && <p className="muted small">{w.widerIncluded(routeList(result.widerRoutes, t.gateTurnpikeExpress))}</p>}
       {loaded.state === 'ready' && loaded.savedAt !== undefined && <p className="muted small">{w.savedCopy(clock(loaded.savedAt))}</p>}
       {missing && (close || soon.length > 0 || result.nearHome.length > 0 || result.transfers.length > 0) && <p className="muted small">{missing}</p>}
-      <p className="muted small">{result.limitations.includes('no_walking_or_transfers') ? r.noWalking : result.limitations.includes('walk_straight_line_only') ? w.walkNote : w.mappedWalkNote}</p>
-      {result.limitations.includes('printed_timepoints_only') && <p className="muted small">{r.printed}</p>}
+      <details className="rescue-how">
+        <summary>{w.how}</summary>
+        <div className="muted small">
+          <p>{r.coverage(routeList(result.routesSearched, t.gateTurnpikeExpress))}</p>
+          {result.widerRoutes.length > 0 && <p>{w.widerIncluded(routeList(result.widerRoutes, t.gateTurnpikeExpress))}</p>}
+          <p>{result.limitations.includes('no_walking_or_transfers') ? r.noWalking : result.limitations.includes('walk_straight_line_only') ? w.walkNote : w.mappedWalkNote}</p>
+          {result.limitations.includes('printed_timepoints_only') && <p>{r.printed}</p>}
+        </div>
+      </details>
     </section>
   );
 }

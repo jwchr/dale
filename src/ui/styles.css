@@ -151,7 +151,6 @@ main { flex: 1; padding-bottom: 24px; }
 .dep-right { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; margin-left: auto; }
 .dep-min { font-weight: 700; }
 .badge-sched { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.02em; color: var(--muted); border: 1px dashed var(--muted); border-radius: 6px; padding: 1px 6px; }
-.badge-sched.block { display: inline-block; margin-top: 10px; }
 
 /* Turnpike-inspired route badge: original artwork, not an official shield. */
 .route-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 52px; height: 36px; padding: 0 8px; border-radius: 8px; background: var(--brand); color: #fff; font-weight: 900; font-size: 1.05rem; border: 2px solid #fff; box-shadow: 0 0 0 2px var(--brand); }
@@ -294,7 +293,7 @@ main { flex: 1; padding-bottom: 24px; }
     repeating-linear-gradient(-12deg, transparent 0 5px, var(--paper-line) 5px 6px),
     var(--paper);
 }
-.trip-ticket .muted, .trip-ticket .badge-sched { color: #6b2b27; border-color: #6b2b27; }
+.trip-ticket .muted { color: #6b2b27; border-color: #6b2b27; }
 .trip-ticket .big-time { font-family: ui-monospace, 'SF Mono', Menlo, monospace; letter-spacing: -0.02em; font-size: clamp(1.4rem, 7vw, 1.9rem); overflow-wrap: anywhere; }
 .trip-ticket .row-between { flex-wrap: wrap; column-gap: 16px; }
 .trip-ticket .row-between > div { min-inline-size: 0; max-inline-size: 100%; overflow-wrap: anywhere; }
@@ -632,7 +631,7 @@ main { flex: 1; padding-bottom: 24px; }
 .dep-date { overflow-wrap: anywhere; display: block; font-size: .75rem; font-weight: 400; line-height: 1.3; white-space: normal; }
 .dep-place { font-size: .75rem; font-weight: 650; overflow-wrap: anywhere; }
 .dep-clock .dep-time, .dep-arrival-time, .dep-arrival-scheduled { font-size: 1rem; font-size: clamp(1rem, 6cqi, 1.5rem); font-weight: 800; line-height: 1.2; font-variant-numeric: tabular-nums; }
-.dep-paired .badge-live, .dep-paired .badge-destination-live, .dep-paired .badge-sched { font-size: .68rem; max-inline-size: 100%; white-space: normal; text-align: start; justify-self: start; }
+.dep-paired .badge-live, .dep-paired .badge-destination-live { font-size: .68rem; max-inline-size: 100%; white-space: normal; text-align: start; justify-self: start; }
 .badge-destination-live { border: 1px solid currentColor; border-radius: 4px; padding: 1px 5px; font-weight: 750; }
 .dep-paired .dep-original, .dep-paired .dep-destination-original { margin: 0; font-size: .75rem; line-height: 1.3; }
 
@@ -659,7 +658,7 @@ main { flex: 1; padding-bottom: 24px; }
 @media (prefers-reduced-motion: no-preference) { :root:not([data-live-motion='off']) .live-symbol[data-live='true'] { animation: live-broadcast 2.4s ease-in-out infinite; } }
 :root[data-page-visible='false'] .live-symbol,
 :root[data-page-visible='false'] .stop-list li[data-role='alight']::after { animation-play-state: paused; }
-.dep-paired .badge-live, .dep-paired .badge-destination-live, .dep-paired .badge-sched { display: inline-block; }
+.dep-paired .badge-live, .dep-paired .badge-destination-live { display: inline-block; }
 @media (forced-colors: active) { .live-symbol { color: CanvasText; filter: none; } .live-glow { text-shadow: none; } }
 
 .map-views { margin-block: .5rem; }
@@ -734,9 +733,10 @@ main { flex: 1; padding-bottom: 24px; }
 .route-distance[data-stale="true"] { font-style: italic; }
 
 /* Optional official lookup stays folded until the rider asks for it. */
-.mybus-fallback, .path-trip { margin-block-start: .75rem; color: var(--text); }
-.mybus-fallback > summary, .path-trip > summary { cursor: pointer; font-weight: 700; min-block-size: 44px; padding-block: .6rem; }
-.path-trip > summary { padding-inline-start: 1.15rem; text-indent: -1.15rem; text-wrap: balance; font-size: .95rem; font-weight: 600; }
+.mybus-fallback, .path-trip, .rescue-how { margin-block-start: .75rem; color: var(--text); }
+.mybus-fallback > summary, .path-trip > summary, .rescue-how > summary { cursor: pointer; font-weight: 700; min-block-size: 44px; padding-block: .6rem; }
+.path-trip > summary { padding-inline-start: 1.15rem; text-indent: -1.15rem; text-wrap: balance; }
+.path-trip > summary, .rescue-how > summary { font-size: .95rem; font-weight: 600; }
 .path-trip[open] { margin-block-end: 1rem; }
 .path-trip > div { padding-inline-start: 1.15rem; }
 .path-trip p { margin-block: .4rem; }
