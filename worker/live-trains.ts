@@ -1,6 +1,6 @@
 import bindings from 'gtfs-realtime-bindings';
 import {
-  freshTrainReading, LIVE_TRAIN_MAX_STOPS, LIVE_TRAINS_MAX, LIVE_TRAINS_MAX_BYTES, LIVE_TRAINS_SOURCE, liveTrainKey,
+  FILLER_DELAY, freshTrainReading, LIVE_TRAIN_MAX_STOPS, LIVE_TRAINS_MAX, LIVE_TRAINS_MAX_BYTES, LIVE_TRAINS_SOURCE, liveTrainKey,
   parseLiveTrains, trainNumber, validTrainDelay, validTrainStopId, validTrainTimestamp,
   type LiveTrain, type LiveTrainReading, type LiveTrainStop,
 } from '../src/domain/liveTrains';
@@ -9,13 +9,18 @@ import { validServiceDate } from '../src/domain/time';
 
 const { FeedMessage, FeedHeader, TripDescriptor, TripUpdate } = bindings.transit_realtime;
 const { SKIPPED, NO_DATA } = TripUpdate.StopTimeUpdate.ScheduleRelationship;
-/** NJ Transit fills some last stops with exactly 99 minutes (Gladstone, Dec 23, 2026) while the train runs near time. */
-const FILLER_DELAY = 99 * 60;
+const { CANCELED, DELETED } = TripDescriptor.ScheduleRelationship;
 type Stop = bindings.transit_realtime.TripUpdate.IStopTimeUpdate;
+type StopEvent = bindings.transit_realtime.TripUpdate.IStopTimeEvent;
+
+/** The filler comes as a delay, or as a time with no delay that is 99 minutes after its own schedule. */
+const isFiller = (event?: StopEvent | null) => !!event
+  && (Object.hasOwn(event, 'delay') ? event.delay : Number(event.time) - Number(event.scheduledTime)) === FILLER_DELAY;
 
 function readStop(stop: Stop, feedAt: number): LiveTrainStop {
   const id = validTrainStopId(stop.stopId) ? stop.stopId : null;
-  if (!id || stop.scheduleRelationship === SKIPPED || stop.scheduleRelationship === NO_DATA) return [id, null, null];
+  if (!id || stop.scheduleRelationship === SKIPPED || stop.scheduleRelationship === NO_DATA
+    || isFiller(stop.departure) || isFiller(stop.arrival)) return [id, null, null];
 
   const event = [stop.departure, stop.arrival].find(item => validTrainTimestamp(Number(item?.time) * 1000))
     ?? [stop.departure, stop.arrival].find(item => item && !Object.hasOwn(item, 'time')
@@ -23,14 +28,14 @@ function readStop(stop: Stop, feedAt: number): LiveTrainStop {
   const at = Number(event?.time) * 1000;
   const seconds = validTrainTimestamp(at) ? (at - feedAt) / 1000 : null;
   const delay = event && Object.hasOwn(event, 'delay') && validTrainDelay(event.delay) ? event.delay : null;
-  return delay === FILLER_DELAY ? [id, null, null] : [id, seconds, delay];
+  return [id, seconds, delay];
 }
 
 const isZeroOnly = (stops: readonly Stop[], times: readonly LiveTrainStop[]) => times.length > 0
   && times.every((time, index) => time[2] === 0
     && [stops[index]?.arrival, stops[index]?.departure].every(event => !event || !Object.hasOwn(event, 'delay') || event.delay === 0));
 
-/** Only train numbers, service dates, stop times and delays leave this reader (D125). A canceled train is left out and counted. */
+/** Only train numbers, service dates, stop times and delays leave this reader (D125). A canceled or removed train is left out and counted. */
 export function readTrainUpdates(bytes: Uint8Array, receivedAt: number): LiveTrainReading | undefined {
   try {
     const { header, entity } = FeedMessage.decode(bytes);
@@ -44,7 +49,7 @@ export function readTrainUpdates(bytes: Uint8Array, receivedAt: number): LiveTra
     for (const row of entity) {
       const update = row.tripUpdate, trip = update?.trip;
       const n = trainNumber(row.id), d = trip?.startDate, l = railLineById(trip?.routeId ?? '')?.code;
-      const x = trip?.scheduleRelationship === TripDescriptor.ScheduleRelationship.CANCELED;
+      const x = trip?.scheduleRelationship === CANCELED || trip?.scheduleRelationship === DELETED;
       if (!n || !validServiceDate(d)) {
         if (l && !x && !row.isDeleted) nonZeroLines.add(l);
         omitted++;

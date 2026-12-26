@@ -26,8 +26,10 @@ export function trainNumber(value: unknown): string | undefined {
 }
 export const liveTrainKey = (number: string, date: string) => number + ':' + date;
 export const validTrainStopId = (id: unknown): id is string => typeof id === 'string' && /^[0-9A-Za-z_-]{1,32}$/.test(id);
+/** NJ Transit fills some last stops with exactly 99 minutes (Gladstone, Dec 23, 2026) while the train runs near time. */
+export const FILLER_DELAY = 99 * 60;
 export const validTrainDelay = (value: unknown): value is number =>
-  typeof value === 'number' && Number.isInteger(value) && value >= -2147483648 && value <= 2147483647;
+  typeof value === 'number' && Number.isInteger(value) && value !== FILLER_DELAY && value >= -2147483648 && value <= 2147483647;
 export const validTrainTimestamp = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && value <= 8.64e15;
 export const freshTrainReading = ({ feedAt, receivedAt }: Pick<LiveTrainReading, 'feedAt' | 'receivedAt'>, now: number) =>

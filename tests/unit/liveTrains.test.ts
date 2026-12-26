@@ -8,7 +8,7 @@ import { binaryFeed, NOW } from '../helpers/liveBus';
 
 type Stop = bindings.transit_realtime.TripUpdate.IStopTimeUpdate;
 const { SKIPPED, NO_DATA } = bindings.transit_realtime.TripUpdate.StopTimeUpdate.ScheduleRelationship;
-const { CANCELED } = bindings.transit_realtime.TripDescriptor.ScheduleRelationship;
+const { CANCELED, DELETED } = bindings.transit_realtime.TripDescriptor.ScheduleRelationship;
 const date = '20261104';
 const stop = (delay = 65, seconds = 180, at = NOW): Stop => ({ stopId: '901', departure: { time: at / 1000 + seconds, delay } });
 const train = (id = '00091', stops: Stop[] = [stop()], routeId = '10', startDate = date, canceled = false) => ({
@@ -39,6 +39,25 @@ it('reports only train numbers, times and delays, leaving out tracks, lines and 
 it('calls exactly 99 minutes unknown, and keeps the delays beside it', () => {
   expect(read([train('91', [stop(5939), stop(5940), stop(5941), { stopId: '903', departure: { delay: 5940 } }])])?.trains[0]?.s)
     .toEqual([['901', 180, 5939], ['901', null, null], ['901', 180, 5941], ['903', null, null]]);
+});
+
+it('finds the 99 minutes with no delay given, and on either side of a stop', () => {
+  const at = NOW / 1000;
+  const packet = read([train('91', [
+    { stopId: '901', arrival: { time: at + 60, scheduledTime: at + 60 - 5940 } },
+    { stopId: '902', arrival: { delay: 5940 }, departure: { time: at + 120, delay: 30 } },
+    { stopId: '903', arrival: { time: at + 180, delay: 30 }, departure: { time: at + 180, scheduledTime: at + 180 - 5940 } },
+    { stopId: '904', arrival: { time: at + 240, scheduledTime: at + 240 - 5939 } },
+  ])]);
+  expect(packet?.trains[0]?.s).toEqual([['901', null, null], ['902', null, null], ['903', null, null], ['904', 240, null]]);
+  expect(parseLiveTrains({ ...packet, trains: [{ n: '91', d: date, s: [['901', 180, 5940]] }] })).toBeUndefined();
+});
+
+it('leaves out a train NJ Transit removed, like a canceled one', () => {
+  const removed = train('92');
+  const packet = read([train('91'), { ...removed, tripUpdate: { ...removed.tripUpdate, trip: { ...removed.tripUpdate.trip, scheduleRelationship: DELETED } } }]);
+  expect(packet?.trains.map(({ n }) => n)).toEqual(['91']);
+  expect(packet?.omitted).toBe(1);
 });
 
 it('keeps the positions of malformed and skipped stops without inventing their times', () => {

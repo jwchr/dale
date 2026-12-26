@@ -87,7 +87,9 @@ export function createLiveTrainsLoader(api: string | undefined,
       clearTimeout(timeout);
       active = undefined;
       if (answer && !controller.signal.aborted && listening()) {
-        if (answer.state === 'unavailable' || freshTrainReading(answer, now())) publish(answer);
+        // A server that just restarted can answer from an older saved copy, so times never step back.
+        const older = answer.state === 'live' && packet?.state === 'live' && answer.feedAt < packet.feedAt;
+        if (answer.state === 'unavailable' || (!older && freshTrainReading(answer, now()))) publish(answer);
       }
       tick();
     }
