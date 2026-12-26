@@ -3,6 +3,8 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 import { buildDataset } from '../../scripts/gtfs-lib.mjs';
 // @ts-expect-error plain ESM script without type declarations
 import { buildRescueSchedule } from '../../scripts/rescue-schedule.mjs';
+import AxeBuilder from '@axe-core/playwright';
+import { eastOf, NEAR, NEXT, PENN, railFixture, SECAUCUS, streetMap } from '../helpers/railFixture';
 import { syntheticGtfs } from '../helpers/syntheticGtfs';
 
 const API = 'https://dale-live.test.workers.dev';
@@ -21,13 +23,14 @@ const walks = {
 
 test.use({ serviceWorkers: 'block' });
 
-async function openRescue(page: Page, serveWalks: (route: Route) => Promise<void>) {
+async function openRescue(page: Page, serveWalks: (route: Route) => Promise<void>, { from = 'S5', lang = 'en' } = {}) {
   let requests = 0;
-  await page.addInitScript(() => {
+  await page.addInitScript(({ from, lang }) => {
     localStorage.setItem('arriba.favorites.v1.g2', JSON.stringify([
-      { id: 'home', label: 'Home', fromStopId: 'S5', toStopId: 'S30', routeIds: [] },
+      { id: 'home', label: 'Home', fromStopId: from, toStopId: 'S30', routeIds: [] },
     ]));
-  });
+    localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang, skin: 'clean', theme: 'light', count: 3 }));
+  }, { from, lang });
   await page.route(API + '/v1/geometry?**', r => r.abort('failed'));
   await page.route(API + '/v1/departures?**', r => r.abort('failed'));
   await page.route(API + '/v1/schedule', r => r.fulfill({ json: corridor }));
@@ -54,4 +57,53 @@ test('Get me home shows no distance when walks.json is missing', async ({ page }
   const rescue = await openRescue(page, r => r.fulfill({ status: 404 }));
   await expect(rescue).toContainText('Gets off at Side St Near 30 St, near your stop. Dale has no walking distance for it.');
   await expect(rescue).toContainText('Dale has no walking distances near this stop right now.');
+});
+
+const home = { lat: walks.at.S30![0], lon: walks.at.S30![1] };
+const near = eastOf(home, 1_000), next = eastOf(home, 3_000);
+const rail = railFixture(near, next, '20261119', [
+  { number: 'missed', calls: [[PENN, 1_089], [NEAR, 1_120]] },
+  { number: 'direct', calls: [[PENN, 1_095], [NEAR, 1_130], [NEXT, 1_135]] },
+  { number: 'feeder', line: 'NEC', calls: [[PENN, 1_100], [SECAUCUS, 1_110]] },
+  { number: 'onward', calls: [[SECAUCUS, 1_113], [NEXT, 1_140]] },
+]);
+const trainWords = {
+  en: { leaves: 'from New York Penn, 10 min walk', near: 'arrives 6:50 PM at Near station', walk: 'then 13 min walk to your stop (0.6 mi)',
+    change: 'Change at Secaucus, 3 min (tight)', next: 'arrives 7:00 PM at Next station', car: /then \d+ min by car to your stop \(1\.9 mi\)/, live: 'Scheduled times only, not live.' },
+  es: { leaves: 'desde New York Penn, a 10 min a pie', near: 'llega a las 6:50 PM a la estación Near', walk: 'luego 13 min a pie hasta tu parada (0.6 mi)',
+    change: 'Transbordo en Secaucus, 3 min (justo)', next: 'llega a las 7:00 PM a la estación Next', car: /luego \d+ min en auto hasta tu parada \(1\.9 mi\)/, live: 'Solo horarios programados, no en vivo.' },
+};
+
+for (const lang of ['en', 'es'] as const) test(`${lang} Get me home from the Port Authority lists the trains that can still be caught`, async ({ page }) => {
+  const r = trainWords[lang];
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.context().route('**/data/rail.json', route => route.fulfill({ json: rail }));
+  await page.context().route('**/data/roads.dat*', route => route.fulfill({ body: streetMap(home, 3_500), contentType: 'application/octet-stream' }));
+  const rescue = await openRescue(page, route => route.fulfill({ json: walks }), { from: 'S0', lang });
+  const trains = rescue.locator('.train-dep');
+  await expect(trains).toHaveCount(2);
+  await expect(trains.nth(0)).toContainText('6:15 PM');
+  for (const text of [r.leaves, r.near, r.walk]) await expect(trains.nth(0)).toContainText(text);
+  for (const text of [r.change, r.next, r.car]) await expect(trains.nth(1)).toContainText(text);
+  await expect(rescue).toContainText(r.live);
+  for (const size of ['100%', '130%']) {
+    await page.addStyleTag({ content: `html { font-size: ${size}; }` });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+    const { violations } = await new AxeBuilder({ page }).include('.rescue').withTags(['wcag2a', 'wcag2aa']).analyze();
+    expect(violations).toEqual([]);
+  }
+});
+
+test('Get me home says when the train timetable does not cover the day, and adds no trains from other stops', async ({ page }) => {
+  await page.context().route('**/data/rail.json', route => route.fulfill({ json: railFixture(near, next, '20261230', [{ number: 'later', calls: [[PENN, 1_095], [NEAR, 1_130]] }]) }));
+  const rescue = await openRescue(page, route => route.fulfill({ json: walks }), { from: 'S0' });
+  await expect(rescue).toContainText('Trains are not shown: Dale’s train timetable does not cover this day.');
+  await expect(rescue.locator('.train-dep')).toHaveCount(0);
+  const elsewhere = await page.context().newPage();
+  let asked = 0;
+  await page.context().unroute('**/data/rail.json');
+  await page.context().route('**/data/rail.json', route => { asked++; return route.fulfill({ json: rail }); });
+  await expect(await openRescue(elsewhere, route => route.fulfill({ json: walks }))).toContainText('Side St Near 30 St');
+  await expect(elsewhere.locator('.train-dep')).toHaveCount(0);
+  expect(asked).toBe(0);
 });

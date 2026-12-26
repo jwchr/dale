@@ -1,10 +1,11 @@
 // Trains in "Get me home" (D103): scheduled trains from New York Penn to the stations nearest the rider's stop.
 import { useEffect, useMemo, useState } from 'react';
-import { loadRailSchedule, stationDrives } from '../data/trainsHome';
+import { loadRailSchedule, roadDrives } from '../data/trainsHome';
 import { railLineByCode, inkOn } from '../domain/railLines';
 import type { RailSchedule } from '../domain/railSchedule';
 import type { Drive, RoadPoint } from '../domain/roads';
-import { homeStations, PABT_TO_PENN, trainsHome, type TrainHome } from '../domain/trainsHome';
+import type { NyNowWindow } from '../domain/nyNow';
+import { homeStations, PABT_TO_PENN, trainsHome, trainsToNy, type TrainHome } from '../domain/trainsHome';
 import type { Lang } from './i18n';
 import { trainsHomeStrings, WALKABLE_M } from './trainsHomeStrings';
 
@@ -14,26 +15,50 @@ const lastLeg = ({ metres, seconds }: Drive): LastLeg => metres <= WALKABLE_M
   ? { onFoot: true, minutes: Math.max(1, Math.ceil(metres / 80)), metres }
   : { onFoot: false, minutes: Math.max(1, Math.ceil(seconds / 60)), metres };
 
-/** `home` is undefined when this trip has no train to offer; nothing is loaded then. */
-export function useTrainsHome(home: RoadPoint | undefined, now: number) {
+function useRailSchedule(wanted: boolean) {
   const [schedule, setSchedule] = useState<RailSchedule>();
-  const [legs, setLegs] = useState<ReadonlyMap<number, LastLeg>>(new Map());
-  const wanted = home !== undefined, lat = home?.lat ?? NaN, lon = home?.lon ?? NaN;
   useEffect(() => {
     if (!wanted) return;
     let active = true;
     void loadRailSchedule().then(loaded => { if (active) setSchedule(loaded); });
     return () => { active = false; };
   }, [wanted]);
+  return schedule;
+}
+
+/** Trains into New York for a rider starting at `origin`. `noDrive`: stations are near, but the road map has no drive to them. */
+export function useTrainsToNy(origin: RoadPoint | undefined, window: NyNowWindow | undefined) {
+  const schedule = useRailSchedule(origin !== undefined);
+  const stations = useMemo(() => schedule && origin ? homeStations(schedule, origin) : [], [schedule, origin]);
+  const [found, setFound] = useState<{ stations: typeof stations; drives: readonly (Drive | undefined)[] }>();
+  useEffect(() => {
+    if (!origin || !stations.length) return;
+    return roadDrives([{ from: origin, stops: stations }], drives => setFound({ stations, drives: drives?.[0] ?? [] }));
+  }, [origin, stations]);
+  const drives = found?.stations === stations ? found.drives : undefined;
+  const mode = window?.mode, start = window && Math.floor(window.start / 60_000) * 60_000, end = window && Math.floor(window.end / 60_000) * 60_000;
+  const result = useMemo(() => schedule && drives && mode && start !== undefined && end !== undefined
+    ? trainsToNy(schedule, stations, drives, { mode, start, end }) : undefined, [schedule, stations, drives, mode, start, end]);
+  return {
+    trains: result?.state === 'ok' ? result.trains : [],
+    outside: result?.state === 'outside-timetable',
+    noDrive: drives !== undefined && !drives.some(Boolean),
+  };
+}
+
+/** `home` is undefined when this trip has no train to offer; nothing is loaded then. */
+export function useTrainsHome(home: RoadPoint | undefined, now: number) {
+  const [legs, setLegs] = useState<ReadonlyMap<number, LastLeg>>(new Map());
+  const wanted = home !== undefined, lat = home?.lat ?? NaN, lon = home?.lon ?? NaN;
+  const schedule = useRailSchedule(wanted);
   const stations = useMemo(() => schedule && wanted ? homeStations(schedule, { lat, lon }) : [], [schedule, wanted, lat, lon]);
   useEffect(() => {
     setLegs(new Map());
     if (!stations.length) return;
-    let active = true;
-    void stationDrives(stations, { lat, lon }).then(found => {
-      if (active) setLegs(new Map(stations.flatMap((station, i) => found[i] ? [[station.index, lastLeg(found[i])] as const] : [])));
-    });
-    return () => { active = false; };
+    return roadDrives(stations.map(from => ({ from, stops: [{ lat, lon }] })), found => setLegs(new Map(stations.flatMap((station, i) => {
+      const drive = found?.[i]?.[0];
+      return drive ? [[station.index, lastLeg(drive)] as const] : [];
+    }))));
   }, [stations, lat, lon]);
   const minute = Math.floor(now / 60_000);
   const result = useMemo(() => schedule && stations.length ? trainsHome(schedule, stations, minute * 60_000) : undefined, [schedule, stations, minute]);

@@ -1,4 +1,6 @@
-import { driveFrom, parseRoads, type Drive, type RoadPoint } from '../domain/roads';
+import { roadFileUrl } from './carDrives';
+import type { RoadAnswer, RoadRequest } from './roadRouting';
+import type { Drive, RoadPoint } from '../domain/roads';
 import { parseRailSchedule, type RailSchedule } from '../domain/railSchedule';
 
 let timetable: Promise<RailSchedule | undefined> | undefined;
@@ -11,14 +13,33 @@ export function loadRailSchedule() {
     .then(schedule => { if (!schedule) timetable = undefined; return schedule; });
 }
 
-/** Driving time from each station to the rider's stop, worked out on the phone from Dale's own road map. */
-export async function stationDrives(stations: readonly RoadPoint[], home: RoadPoint): Promise<(Drive | undefined)[]> {
+type RoadWorker = Pick<Worker, 'onmessage' | 'onmessageerror' | 'onerror' | 'postMessage' | 'terminate'>;
+export type DriveSearch = { from: RoadPoint; stops: readonly RoadPoint[] };
+
+/**
+ * Drives worked out on the phone from Dale's own road map, off the screen's thread; no position leaves the phone.
+ * One answer, a list of drives per search; an undefined drive is one the map cannot give. Undefined when the map failed.
+ */
+export function roadDrives(searches: readonly DriveSearch[], done: (drives: (readonly (Drive | undefined)[])[] | undefined) => void,
+  makeWorker = (): RoadWorker => new Worker(new URL('./roads.worker.ts', import.meta.url), { type: 'module' })): () => void {
+  let worker: RoadWorker | undefined;
+  const stop = () => { worker?.terminate(); worker = undefined; };
+  const finish = (drives?: (readonly (Drive | undefined)[])[]) => { if (worker) { stop(); done(drives); } };
   try {
-    const response = await fetch(`${import.meta.env.BASE_URL}data/roads.dat`);
-    if (!response.ok || !response.body) return [];
-    const graph = parseRoads(await new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
-    return stations.map(station => driveFrom(graph, station, [home])[0]);
+    worker = makeWorker();
+    const answers = new Map<number, readonly (Drive | undefined)[]>();
+    worker.onerror = worker.onmessageerror = () => finish();
+    worker.onmessage = ({ data }: MessageEvent<RoadAnswer>) => {
+      if (data.type === 'failed') return finish();
+      answers.set(data.id, data.result.state === 'ready' ? data.result.drives : searches[data.id]!.stops.map(() => undefined));
+      if (answers.size === searches.length) finish(searches.map((_, id) => answers.get(id)!));
+    };
+    const post = (message: RoadRequest) => worker!.postMessage(message);
+    post({ type: 'load', url: roadFileUrl(import.meta.env.BASE_URL, location.href) });
+    searches.forEach(({ from, stops }, id) => post({ type: 'drive', id, from, stops }));
   } catch {
-    return [];
+    stop();
+    done(undefined);
   }
+  return stop;
 }
