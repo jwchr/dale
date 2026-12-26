@@ -1,9 +1,10 @@
 import { expect, test, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { NY_API, NY_DATE, NY_NOW, NY_ORIGIN, NY_SAVED_DATE, nyAt, nyDataset, nyPacket, nyTrip, prediction, roadTime } from '../helpers/nyNow';
-import { eastOf, NEAR, PENN, railFixture, SECAUCUS, streetMap } from '../helpers/railFixture';
+import { eastOf, HOBOKEN, NEAR, PENN, railFixture, SECAUCUS, streetMap } from '../helpers/railFixture';
 import { hasCoordinates } from '../../src/domain/direction';
 import type { DepartureRequest } from '../../src/domain/liveDepartures';
+import { LIVE_PATH_SOURCE, type LivePathReading } from '../../src/domain/livePath';
 import { LIVE_TRAINS_SOURCE, type LiveTrainReading } from '../../src/domain/liveTrains';
 import { NY_HOME_KEY, NY_ROADS_KEY, nyRoadKey } from '../../src/data/nyNow';
 
@@ -581,3 +582,80 @@ for (const lang of ['en', 'es'] as const) {
     await expect(page.getByText(r.noDrive)).toHaveCount(0);
   });
 }
+
+const pathRail = railFixture(nearStation, eastOf(NY_ORIGIN, 60_000), NY_DATE, [
+  { number: '1107', calls: [[NEAR, 432], [HOBOKEN, 453]] },
+]);
+
+for (const live of [true, false]) test(`Get me to New York keeps a folded PATH choice with ${live ? 'live times' : 'the usual gap'}`, async ({ page }) => {
+  await page.clock.install({ time: NY_NOW });
+  await setup(page, 'en', { rail: pathRail, roads: street });
+  const reading: LivePathReading = { v: 1, source: LIVE_PATH_SOURCE, state: 'live', receivedAt: NY_NOW, trains: [
+    { station: 'HOB', direction: 'NY', target: '33S', viaHoboken: false, expectedAt: nyAt(42) / 1_000, at: NY_NOW / 1_000 },
+  ] };
+  await page.route(NY_API + '/v1/path', route => live
+    ? route.fulfill({ json: reading, headers: cors }) : route.fulfill({ status: 503, headers: cors }));
+  await page.goto('/ny-now-test/?live=1');
+  const response = page.waitForResponse(NY_API + '/v1/path');
+  await page.getByRole('button', { name: words.en.entry, exact: true }).click();
+  const details = page.locator('.ny-list + details.path-trip'), summary = details.locator('summary');
+  await expect(summary).toContainText('PATH: leave by 7:08 AM, at 33rd St about 8:08 AM');
+  await expect(details).toHaveJSProperty('open', false);
+  await expect(details.getByText('Train leaves Near station', { exact: false })).toBeHidden();
+  await page.addStyleTag({ content: 'html { font-size: 160%; }' });
+  expect((await summary.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await summary.press('Enter');
+  await expect(details).toContainText('Train leaves Near station 7:12 AM');
+  await expect(details).toContainText('arrives 7:33 AM at Hoboken station');
+  await (await response).finished();
+  await page.clock.fastForward(60_000);
+  await expect(details).toHaveJSProperty('open', true);
+  await expect(summary).toBeFocused();
+  if (live) {
+    await expect(summary).toContainText('33rd St about 7:59 AM');
+    await expect(details).toContainText('8+ min to change, PATH to 33rd St at 7:42 AM, about 17 min ride, at 33rd St about 7:59 AM');
+    await expect(details).toContainText(/PATH times from the Port Authority, \d+\smin ago/);
+  } else {
+    await expect(details).toContainText('8+ min to change, PATH to 33rd St about every 10 min, about 17 min ride, at 33rd St about 8:08 AM');
+    await expect(details).toContainText('not live (from Dec 17 to 23, 2026).');
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+});
+
+for (const early of ['train', 'PATH'] as const) test(`Arrive by shows the PATH choice only a live ${early} time can make`, async ({ page }) => {
+  await page.clock.install({ time: NY_NOW });
+  await setup(page, 'en', { rail: pathRail, roads: street });
+  await page.route(NY_API + '/v1/path', route => route.fulfill({ headers: cors, json: { v: 1, source: LIVE_PATH_SOURCE, state: 'live', receivedAt: NY_NOW,
+    trains: early === 'PATH' ? [{ station: 'HOB', direction: 'NY', target: '33S', viaHoboken: false, expectedAt: nyAt(42) / 1_000, at: NY_NOW / 1_000 }] : [] } satisfies LivePathReading }));
+  await page.route(NY_API + '/v1/trains', route => route.fulfill({ headers: cors, json: { v: 1, source: LIVE_TRAINS_SOURCE, receivedAt: NY_NOW, feedAt: NY_NOW, state: 'live',
+    trains: early === 'train' ? [{ n: '1107', d: NY_DATE, s: [['near', 720, 0], ['hoboken', 1_800, -180]] }] : [] } satisfies LiveTrainReading }));
+  const answers = Promise.all(['/v1/path', '/v1/trains'].map(path => page.waitForResponse(NY_API + path)));
+  await page.goto('/ny-now-test/?live=1');
+  await page.getByRole('button', { name: words.en.entry, exact: true }).click();
+  await page.getByRole('button', { name: words.en.arrive, exact: true }).click();
+  await page.getByLabel(words.en.time, { exact: true }).fill('08:07');
+  // By the timetable and the usual PATH gap this gets in at 8:08, a minute too late.
+  await expect(page.locator('.ny-card').first()).toBeVisible();
+  await Promise.all((await answers).map(response => response.finished()));
+  await page.clock.fastForward(60_000);
+  await expect(page.locator('details.path-trip summary')).toContainText(`at 33rd St about ${early === 'train' ? '8:05' : '7:59'} AM`);
+});
+
+test('Get me to New York in demo has no PATH line or rail requests', async ({ page }) => {
+  await setup(page, 'en', { rail: pathRail, roads: street });
+  const requests: string[] = [];
+  page.on('request', request => {
+    if (/\/v1\/(path|trains)$|\/data\/rail\.json$/.test(request.url())) requests.push(request.url());
+  });
+  await page.addInitScript(() => {
+    localStorage.setItem('arriba.favorites.v1', JSON.stringify([
+      { id: 'demo-ny', label: 'Demo commute', fromStopId: 'D1', toStopId: 'PABT', routeIds: ['R165'] },
+    ]));
+  });
+  await page.goto('/ny-now-test/?demo=1&now=2026-12-04T07:00');
+  await expect(page.locator('.demo-banner')).toBeVisible();
+  await page.getByRole('button', { name: words.en.entry, exact: true }).click();
+  await expect(page.getByRole('heading', { name: words.en.title })).toBeVisible();
+  await expect(page.locator('.path-trip')).toHaveCount(0);
+  expect(requests).toEqual([]);
+});

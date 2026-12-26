@@ -146,6 +146,8 @@ interface RailQuery {
   at: number;
   horizonMs: number;
   limit: number;
+  /** Keep every direct candidate in the search so an onward leg can determine the best trip. */
+  directOnly?: boolean;
 }
 
 type RailResult = { state: 'ok'; trips: RailTrip[] } | { state: 'outside-timetable'; from: number; until: number };
@@ -282,6 +284,7 @@ export function railTrips(schedule: RailSchedule, query: RailQuery): RailResult 
 
   const trips: RailTrip[] = findLegs(schedule, index, from, to, at, until)
     .map(({ leg }) => ({ departs: leg.departs, arrives: leg.arrives, legs: [leg] }));
+  if (query.directOnly) return { state: 'ok', trips: trips.sort((a, b) => a.arrives - b.arrives || b.departs - a.departs).slice(0, limit) };
   const { secaucus } = index;
   if (from !== secaucus && to !== secaucus) {
     const firstLegs = findLegs(schedule, index, from, secaucus, at, until, true);

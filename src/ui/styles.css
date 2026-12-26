@@ -744,8 +744,12 @@ main { flex: 1; padding-bottom: 24px; }
 .route-distance[data-stale="true"] { font-style: italic; }
 
 /* Optional official lookup stays folded until the rider asks for it. */
-.mybus-fallback { margin-block-start: .75rem; color: var(--text); }
-.mybus-fallback > summary { cursor: pointer; font-weight: 700; min-block-size: 44px; padding-block: .6rem; }
+.mybus-fallback, .path-trip { margin-block-start: .75rem; color: var(--text); }
+.mybus-fallback > summary, .path-trip > summary { cursor: pointer; font-weight: 700; min-block-size: 44px; padding-block: .6rem; }
+.path-trip > summary { padding-inline-start: 1.15rem; text-indent: -1.15rem; text-wrap: balance; font-size: .95rem; font-weight: 600; }
+.path-trip[open] { margin-block-end: 1rem; }
+.path-trip > div { padding-inline-start: 1.15rem; }
+.path-trip p { margin-block: .4rem; }
 .mybus-code { user-select: all; font-variant-numeric: tabular-nums; }
 .mybus-actions > a { display: inline-flex; align-items: center; min-block-size: 44px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--brand-text); text-decoration: underline; overflow-wrap: anywhere; }
 .mybus-actions > * { max-inline-size: 100%; }

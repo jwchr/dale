@@ -16,7 +16,7 @@ export function streetMap(start: RoadPoint, metres: number): Buffer {
 }
 
 export type FixtureTrain = { number: string; line?: string; calls: [station: number, minute: number][] };
-export const PENN = 0, SECAUCUS = 1, NEAR = 2, NEXT = 3;
+export const PENN = 0, SECAUCUS = 1, NEAR = 2, NEXT = 3, HOBOKEN = 4;
 
 /** Stations by index: New York Penn, Secaucus, "Near" at `near` and "Next" at `next`. Every train runs on `date`. */
 export const railFixture = (near: RoadPoint, next: RoadPoint, date: string, trains: FixtureTrain[]) => ({
@@ -30,6 +30,6 @@ export const railFixture = (near: RoadPoint, next: RoadPoint, date: string, trai
   ],
   services: [{ id: 'day', dates: [date] }],
   trips: trains.map(({ number, line = 'PASC', calls }) => ({
-    line, trainNumber: number, headsign: 'Test', service: 0, calls: calls.map(([station, minute]) => [station, minute, minute, 0]),
+    line, trainNumber: number, headsign: 'Test', service: 0, calls: calls.map(([station, minute]) => [station, minute, minute, 0] as const),
   })),
 });
