@@ -1,19 +1,20 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { pickDataset, PICK_HOME, PICK_NOW, pickStop, pickTrip } from '../helpers/homePicksFixture';
-import { streetMap } from '../helpers/railFixture';
+import { eastOf, NEAR, PENN, railFixture, streetMap } from '../helpers/railFixture';
 
 const API = 'https://dale-live.test.workers.dev';
 const ROADS = '**/data/roads.dat*';
 const goodRoads = (route: Route) => route.fulfill({ body: streetMap(PICK_HOME, 3_200), contentType: 'application/octet-stream' });
 test.use({ serviceWorkers: 'block' });
 
-async function openRescue(page: Page, { lang = 'en', towardHome = true, doorstepLeaves = 1485, doorstepAt = 1524, across = false, serveRoads = goodRoads }:
-  { lang?: 'en' | 'es'; towardHome?: boolean; doorstepLeaves?: number; doorstepAt?: number; across?: boolean; serveRoads?: (r: Route) => Promise<void> } = {}) {
+async function openRescue(page: Page, { lang = 'en', towardHome = true, doorstepLeaves = 1485, doorstepAt = 1524, across = false, oneBus = false, trains = false, serveRoads = goodRoads }:
+  { lang?: 'en' | 'es'; towardHome?: boolean; doorstepLeaves?: number; doorstepAt?: number; across?: boolean; oneBus?: boolean; trains?: boolean; serveRoads?: (r: Route) => Promise<void> } = {}) {
   const ds = pickDataset();
   if (across) ds.stops.push({ ...pickStop('twin', 20, 'Oak St'), twin: 'home' });
-  pickTrip(ds, 'close-bus', ['start', 'close'], [1472, 1506], { routeId: '166', headsign: 'Maple St' }, { estimated: [1] });
-  pickTrip(ds, 'doorstep-bus', ['start', across ? 'twin' : 'home'], [doorstepLeaves, doorstepAt]);
+  if (oneBus) pickTrip(ds, 'one-bus', ['start', 'close', 'home'], [1472, 1506, 1524]);
+  else pickTrip(ds, 'close-bus', ['start', 'close'], [1472, 1506], { routeId: '166', headsign: 'Maple St' }, { estimated: [1] });
+  if (!oneBus) pickTrip(ds, 'doorstep-bus', ['start', across ? 'twin' : 'home'], [doorstepLeaves, doorstepAt]);
   pickTrip(ds, 'city-bus', ['home', 'start'], [1475, 1520], { headsign: 'New York' });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.addInitScript(({ lang, towardHome }) => {
@@ -24,6 +25,14 @@ async function openRescue(page: Page, { lang = 'en', towardHome = true, doorstep
   await page.route(`${API}/**`, r => r.request().url() === `${API}/v1/schedule`
     ? r.fulfill({ json: ds, headers: { 'access-control-allow-origin': '*' } }) : r.abort('failed'));
   await page.route('**/data/{rail,walks}.json', r => r.fulfill({ status: 404 }));
+  if (trains) {
+    const near = eastOf(PICK_HOME, 1_000);
+    await page.route('**/data/rail.json', r => r.fulfill({ json: { ...railFixture(near, eastOf(PICK_HOME, 3_000), '20261120',
+      [{ number: 'night', calls: [[PENN, 45], [NEAR, 75]] }]), feedStart: '20261119', services: [{ id: 'day', dates: ['20261119', '20261120'] }] } }));
+    await page.route('**/data/walks.json', r => r.fulfill({ json: { v: 1, source: '© OpenStreetMap contributors, ODbL 1.0', osmBase: '2026-11-19T10:00:00Z',
+      feedVersion: 'picks01', maxM: 800, walks: { home: [] }, at: { home: [PICK_HOME.lat, PICK_HOME.lon] },
+      stations: { maxM: 1610, at: { Near: [near.lat, near.lon] }, walks: { Near: ['home', 1_040] } } } }));
+  }
   await page.context().route(ROADS, serveRoads);
   await page.goto(`/?now=${PICK_NOW}`);
   const chip = page.locator('.rescue-chip').first();
@@ -83,6 +92,22 @@ test('close is the only pick when the doorstep bus is outside the search', async
   await expect(rescue.locator('.home-pick')).toContainText(/then a 6\smin car ride.*home about 1:12\sAM/);
   await expect(rescue.getByRole('heading', { name: 'To my doorstep' })).toHaveCount(0);
   await expect(rescue).not.toContainText('No scheduled bus in Dale’s data');
+});
+
+test('one card when both picks are the same bus (D88)', async ({ page }) => {
+  const rescue = await openRescue(page, { oneBus: true });
+  await expect(rescue.locator('.home-picks')).toContainText('min car ride');
+  const card = rescue.locator('.home-pick');
+  await expect(card).toContainText(/then a 6\smin car ride.*home about 1:12\sAM.*To my doorstep\s1:24\sAM/);
+  await expect(card).toHaveCount(1);
+  await expect(card.getByRole('heading', { name: 'Get me close' })).toBeVisible();
+});
+
+test('the map line gives the older date when a train walk and the car ride use two copies of the map', async ({ page }) => {
+  const rescue = await openRescue(page, { trains: true });
+  await expect(rescue.locator('.train-dep')).toHaveCount(1);
+  await expect(rescue.locator('.home-pick').first()).toContainText(/6\smin car ride/);
+  await expect(rescue).toContainText('(© OpenStreetMap, Nov 19, 2026).');
 });
 
 test('the doorstep card says when its bus stops across the street from home', async ({ page }) => {

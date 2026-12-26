@@ -7,7 +7,7 @@ import { loadWalks } from '../data/rescueSchedule';
 import { roadDrives } from '../data/trainsHome';
 import { byId } from '../domain/datasetIndex';
 import { hasCoordinates } from '../domain/direction';
-import { closePick, homePickSearch, homePickSearchTime, keptClose } from '../domain/homePicks';
+import { closePick, homePickSearch, homePickSearchTime, keptClose, sameBus } from '../domain/homePicks';
 import type { RescueNearHome, RescueOption, RescueTransfer } from '../domain/rescue';
 import type { Drive } from '../domain/roads';
 import { formatTime12, localHour, localYmd } from '../domain/time';
@@ -194,7 +194,10 @@ export function Rescue({ ds, t, lang, now, fromStopId, homeStopId, usualRouteId,
   ] : [];
   const list = ways.length ? ways.filter(way => way.at !== undefined).sort((a, b) => a.at! - b.at!).map(way => way.row) : result.options.map(o => row(o));
   const near = ways.length ? ways.filter(way => way.at === undefined).map(way => way.row) : result.nearHome.map(nearRow);
-  const mapDate = close ? roads?.mapDate : rail.trains.length ? rail.mapDate : undefined;
+  // The picks and the trains can come from two copies of the map; the line under the list gives the older date.
+  const mapDate = [close && roads?.mapDate, rail.trains.length ? rail.mapDate : undefined]
+    .filter(date => date !== undefined).sort((a, b) => Date.parse(a) - Date.parse(b))[0];
+  const oneBus = sameBus(close, doorstep);
 
   return (
     <section className="rescue">
@@ -206,8 +209,12 @@ export function Rescue({ ds, t, lang, now, fromStopId, homeStopId, usualRouteId,
           <span className="dep-sub">{w.pickOff} {pickTime(close.option.arrives, close.option.arrivesEstimated)} · {name(close.option.alightStopId)}</span>
           <span className="dep-sub">{w.pickDrive(close.minutes)}</span>
           <strong className="train-home">{w.pickHome(`${day(close.homeAt)}${clock(close.homeAt)}`)}</strong>
+          {oneBus && doorstep && <>
+            <span className="dep-sub">{w.doorstepPick} {pickTime(doorstep.arrives, doorstep.arrivesEstimated)}</span>
+            {doorstep.acrossFromHome && <span className="dep-sub">{r.acrossHome}</span>}
+          </>}
         </>)}
-        {doorstep && pick(w.doorstepPick, doorstep)}
+        {doorstep && !oneBus && pick(w.doorstepPick, doorstep)}
       </div>}
       <p className="small">{(rail.trains.length ? trainsHomeStrings[lang].intro : r.scheduleOnly)(clock(result.searchedUntil), result.options.some((o) => o.lastOnLine))}</p>
       {loaded.state === 'loading' && <p className="muted small" role="status">{w.loading}</p>}
