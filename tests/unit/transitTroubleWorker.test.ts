@@ -735,6 +735,28 @@ it('caches health reads until a write and reports an invalid control row with ex
   expect(job.health(time + 180_000).reason).toBe('ready');
 });
 
+it('does not start an old day recount while that Eastern day still has held BUSDV answers', async () => {
+  const h = jobHarness(), now = nextMorning + 30 * 60_000;
+  await finish(h, nextMorning, '2026-12-01');
+  const read = () => JSON.parse(String(h.db.prepare('SELECT body FROM dale_trouble_control WHERE method=?').get(METHOD_VERSION)!.body));
+  const state = read();
+  state.ghostSkippedDays = [{ date: '2026-11-30', reason: 'prior-rollup-pending' }];
+  h.db.prepare('UPDATE dale_trouble_control SET body=? WHERE method=?').run(JSON.stringify(state), METHOD_VERSION);
+  const board = new GhostBoardStore(h.storage, () => true, { since: now, failures: [] });
+  const archive = new HistoryArchive(h.storage, h.journal, h.r2.bucket);
+  const heldAt = dayWindow('20261130').start + 30_000;
+  let held = true;
+  const startJob = () => new TransitTrouble(h.storage, h.journal, h.r2.bucket, { ds: h.ds, board, archive, bucket: h.r2.bucket }, undefined,
+    (from, to) => held && from <= heldAt && to >= heldAt);
+  await startJob().step(now, 5000);
+  expect(read().ghostOld).toBeUndefined();
+  expect(read().ghostSkippedDays[0].recounted).toBeUndefined();
+  held = false;
+  await startJob().step(now + 60_000, 5000);
+  expect(read().ghostOld).toMatchObject({ date: '20261130' });
+  expect(read().ghostSkippedDays[0].recounted).toBe(true);
+});
+
 it('starts both neighboring-date archive probes under one existing reservation', async () => {
   const h = jobHarness(), at = east('12:00:00', '2026-12-02');
   const archive = new HistoryArchive(h.storage, h.journal, h.r2.bucket);

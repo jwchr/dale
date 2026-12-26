@@ -15,6 +15,7 @@ const PRUNE_PAGE = 256;
 const QUERY_CAP = 20_000;
 const MINUTE = 60_000;
 const KEEP_WRITES = 2500;
+const noBoardWrites = { write: () => {}, changed: false };
 const DATABASE_CAP = DATABASE_HEADROOM_BYTES;
 
 /** Failures within 10 minutes of each other share one span; spans live as long as board rows do, at most 50. */
@@ -130,9 +131,27 @@ export class GhostBoardStore {
   }
 
   save(sightings: BoardSighting[], now: number, rebuild?: RebuildWrite): 'saved' | 'wait' | 'too-many' {
+    const prepared = this.prepareSave(sightings, now, rebuild);
+    if (typeof prepared === 'string') return prepared;
+    if (prepared !== noBoardWrites) {
+      this.storage.transactionSync(prepared.write);
+      if (prepared.changed) this.committed();
+    }
+    return 'saved';
+  }
+
+  /** Reserve before the caller opens the raw-hold transaction. */
+  prepareLiveSave(sightings: BoardSighting[], now: number) {
+    const prepared = this.prepareSave(sightings, now);
+    return typeof prepared === 'string' ? undefined : prepared.write;
+  }
+
+  committed() { this.revision++; }
+
+  private prepareSave(sightings: BoardSighting[], now: number, rebuild?: RebuildWrite): { write: () => void; changed: boolean } | 'wait' | 'too-many' {
     const cutoff = now - BOARD_KEEP_MS;
     const current = sightings.filter(row => row.scheduledAt >= cutoff);
-    if (!rebuild && !current.length) return 'saved';
+    if (!rebuild && !current.length) return noBoardWrites;
     if (!rebuild && current.length > BOARD_SIGHTINGS_PER_BUNDLE) return 'too-many';
     if (this.storage.sql.databaseSize >= DATABASE_CAP || (current.length && !this.prepare(now, rebuild))) return 'wait';
     // A rebuild supplies only rows from individually capped bundles. Deduplicate them before querying
@@ -156,17 +175,16 @@ export class GhostBoardStore {
         WHERE old.scheduled_at IS NULL OR (old.direction IS NULL AND json_extract(input.value,'$[4]') IS NOT NULL) ORDER BY input.key`, candidates).toArray())
         fresh.push(slice[Number(row.i)]!);
     }
-    if (!rebuild && !fresh.length) return 'saved';
+    if (!rebuild && !fresh.length) return noBoardWrites;
     if (!(rebuild ? rebuild.reserve(1 + fresh.length) : this.reserve(1 + fresh.length, now, KEEP_WRITES))) return 'wait';
-    this.storage.transactionSync(() => {
+    const write = () => {
       for (const row of fresh) this.storage.sql.exec(`INSERT INTO dale_ghost_board(scheduled_at, stop, route, bus, direction, first_seen)
         VALUES(?,?,?,?,?,?) ON CONFLICT(scheduled_at, stop, route, bus) DO UPDATE SET direction=excluded.direction
         WHERE dale_ghost_board.direction IS NULL AND excluded.direction IS NOT NULL`,
       row.scheduledAt, row.stop, row.route, row.bus, row.direction, row.seenAt);
       rebuild?.checkpoint();
-    });
-    if (fresh.length) this.revision++;
-    return 'saved';
+    };
+    return { write, changed: fresh.length > 0 };
   }
 
   prune(now: number) {

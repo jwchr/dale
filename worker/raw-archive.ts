@@ -6,17 +6,10 @@ import { countJson, type RecordCount } from './record-count';
 import { inPool } from './pool';
 import { FEED_RULES, isCheckFeed, type FeedAnswers, type TimedCount } from './data-checks';
 import type { RawHeldStore } from './raw-held';
+import { holdRoom, ledgerKey, RawPacking, rawHour as hour, sumRawCounts, type RawFeed } from './raw-packing';
 
 // Alerts are saved raw only (D84: "All the data, save all the data."); nothing in Dale reads them yet.
-export type RawFeed = 'getVehiclePositions' | 'getTripUpdates' | 'getAlerts' | 'rail-getVehiclePositions' | 'rail-getTripUpdates' | 'rail-getAlerts'
-  // RailData (D84): one JSON bundle per poll, the two daily answers whole, and per-method names for failures only.
-  | 'raildata-poll' | 'raildata-getStationList' | 'raildata-getStationSchedule'
-  | 'raildata-getVehicleData' | 'raildata-getTrainSchedule' | 'raildata-getStationMSG'
-  | 'busdv-poll' | 'busdv-getLocations' | 'busdv-getBusRoutes'
-  | 'busdv-authenticateUser' | 'busdv-getVehicleLocations' | 'busdv-getBusDV' | 'busdv-getTripStops'
-  // Crossings and incidents: one JSON bundle a minute, and per-source names for failures only.
-  | 'traffic-poll' | 'panynj-crossingTimes' | 'panynj-crossingAlerts' | '511nj-events' | 'panynj-incidents' | 'panynj-path' | 'njt-rss'
-  | 'weather-poll' | 'nws-alerts' | 'nws-observation' | 'nws-forecast';
+export { type RawFeed } from './raw-packing';
 const isJson = (feed: RawFeed) => feed.startsWith('raildata-') || feed.startsWith('busdv-') || feed === 'traffic-poll' || feed === 'weather-poll';
 export interface RawResponse { feed: RawFeed; bytes: Uint8Array<ArrayBuffer>; receivedAt: number;
   /** Original bus bytes are checked for secrets but never saved after filtering. */
@@ -39,16 +32,21 @@ export function noteRawCheckFailure(checks: RawCheckPoll, stream: string, code: 
     else if (!checks.answers[stream]) checks.answers[stream] = { ...answer, missed: true };
   } catch { /* Archive failure counts are independent of the diagnostics. */ }
 }
-interface Counts { count: number; rawBytes: number; gzipBytes: number; identical: number }
-interface Manifest extends Counts {
+export interface Counts { count: number; rawBytes: number; gzipBytes: number; identical: number }
+export interface Manifest extends Counts {
   v: 1; feed: RawFeed; receivedAt: number; sha256: string; gzipSHA256: string;
   upstreamHeaderTimestamp: number | null;
   filtered?: RegionFilter; label?: string;
 }
-interface Pending { key: string; manifest: Manifest; boardSightings?: BoardSighting[]; originalVerified?: true }
+interface Pending { key: string; ledgerHour?: string; manifest: Manifest; boardSightings?: BoardSighting[]; originalVerified?: true }
 const streamOf = ({ feed, label }: { feed: RawFeed; label?: string }) => label ? `${feed}:${label}` : feed;
 /** save() returns false when the rows were not indexed. failed() takes the bundle's receipt time. */
-interface BoardIndex { save(rows: BoardSighting[], now: number): boolean; failed(receivedAt: number): void }
+interface BoardIndex {
+  save(rows: BoardSighting[], now: number): boolean;
+  failed(receivedAt: number): void;
+  prepare?(rows: BoardSighting[], now: number): (() => void) | undefined;
+  committed?(): void;
+}
 /** A pending original still failing recovery a day after it was received (Neon DEEP Nov 26). */
 const STUCK_MS = 86_400_000, STUCK_KEPT = 64, STUCK_RETRY_MS = 3_600_000, UPLOAD_CONNECTIONS = 4;
 // Keep optional board metadata small even during an extended upload outage. The relay's existing
@@ -68,7 +66,7 @@ export const RECOVER_PER_POLL = 32;
 // After a failed recovery the next tries wait 30 seconds, doubling to at most 8 minutes, so a long R2 outage does not
 // spend one failed get a poll for hours. Any original or manifest that saves resets the wait (Neon Dec03 c on #392).
 export const RECOVER_WAIT_MIN_MS = 30_000, RECOVER_WAIT_MAX_MS = 8 * 60_000;
-interface Ledger { hour: string; feeds: Partial<Record<RawFeed, Counts>>; events?: Partial<Record<RawFeed, Record<string, number>>> }
+export interface Ledger { hour: string; feeds: Partial<Record<RawFeed, Counts>>; events?: Partial<Record<RawFeed, Record<string, number>>> }
 export interface RawArchiveState {
   v: 1; credit: { bytes: number; a: number; b: number; writes: number; day: string };
   /** Keyed by feed, or feed:label for BUSDV2 modes. */
@@ -123,8 +121,6 @@ function updateRecords(records: Record<string, RecordCount>, stream: string, cou
 const hex = (bytes: ArrayBuffer) => [...new Uint8Array(bytes)].map(n => n.toString(16).padStart(2, '0')).join('');
 const digest = async (bytes: Uint8Array<ArrayBuffer>) => crypto.subtle.digest('SHA-256', bytes);
 const hash = async (bytes: Uint8Array<ArrayBuffer>) => hex(await digest(bytes));
-const hour = (at: number) => new Date(at).toISOString().slice(0, 13);
-const totals = (): Counts => ({ count: 0, rawBytes: 0, gzipBytes: 0, identical: 0 });
 const BUDGET_REASONS = ['free-storage-budget', 'free-operation-budget', 'sql-write-budget'];
 /** A budget stop pauses statewide rail fetches for an hour, then lets one poll try again. The reason
  *  alone stays set until a capture succeeds, which never happens if nothing else is saved (audit DL-006). */
@@ -135,7 +131,6 @@ export const rawBudgetPausesRail = (state: RawArchiveState | undefined, now: num
 export const startRailBudgetRetry = (state: RawArchiveState | undefined, now: number) => {
   if (state && BUDGET_REASONS.includes(state.reason)) state.budgetAt = now;
 };
-const ledgerKey = (ledger: Ledger) => `raw/v1/${ledger.hour.slice(0, 10)}/ledgers/${ledger.hour.slice(11)}.json`;
 
 const ERROR_KINDS_KEPT = 40;
 /** A fixed code for a save error: our own raw-* codes, an R2 error number, or one of a few known
@@ -266,7 +261,7 @@ export class RawArchive {
   }
   constructor(private state: RawArchiveState, private archive: Pick<HistoryArchive, 'reserveRaw'>,
     private bucket: HistoryBucket, private checkpoint: () => Promise<void>, private boardIndex?: BoardIndex,
-    private durable?: RawHeldStore, private overflowEnabled = false) {
+    private durable?: RawHeldStore, private overflowEnabled = false, private packing?: RawPacking) {
     if (!overflowEnabled) delete state.overflowProbeArmed;
     // After a restart, a saved original with board rows may wait many polls for recovery, maybe past that night's
     // count, so its receipt time is marked now; saving it later still indexes its rows (CodeRabbit, #428).
@@ -275,7 +270,7 @@ export class RawArchive {
 
   /** `keepBytes` must remain after this use: storage held back so each open hourly ledger can
    *  always be closed, even once the raw byte stop refuses new originals (Neon, #278). */
-  private credit(bytes: number, a: number, b: number, now: number, keepBytes = 0): boolean {
+  private credit(bytes: number, a: number, b: number, now: number, keepBytes = 0, checkpointWrites = 1): boolean {
     const c = this.state.credit, day = new Date(now).toISOString().slice(0, 10);
     // SQL grants are daily. Operation grants expire after the UTC day they were bought in:
     // their durable rolling-day reservation must never be reused after it ages out.
@@ -284,7 +279,7 @@ export class RawArchive {
     let addBytes = c.bytes < need ? Math.ceil((need - c.bytes) / 8_388_608) * 8_388_608 : 0;
     const shortA = Math.max(0, a - c.a), shortB = Math.max(0, b - c.b);
     let addA = shortA ? Math.max(64, shortA) : 0, addB = shortB ? Math.max(64, shortB) : 0;
-    const addWrites = c.writes < 1 ? 128 : 0;
+    const addWrites = c.writes < checkpointWrites ? 128 : 0;
     if (addBytes || addA || addB || addWrites) {
       let reason = this.archive.reserveRaw(addBytes, addA, addB, addWrites, now);
       // At the byte stop a whole 8 MB block may no longer fit; buy only what this step needs, so a ledger
@@ -306,7 +301,7 @@ export class RawArchive {
       }
       c.bytes += addBytes; c.a += addA; c.b += addB; c.writes += addWrites;
     }
-    c.bytes -= bytes; c.a -= a; c.b -= b; c.writes--;
+    c.bytes -= bytes; c.a -= a; c.b -= b; c.writes -= checkpointWrites;
     return true;
   }
   private refundOps({ a, b }: R2Ops) { this.state.credit.a += a; this.state.credit.b += b; }
@@ -318,6 +313,16 @@ export class RawArchive {
       httpMetadata: { contentType, cacheControl: 'private, no-store' } }));
     if (!await this.verifiedRead(r2, ops, key, bytes.byteLength, hex(sum))) throw new Error('raw-size');
   }
+  private async proveCreate(r2: CaptureR2, ops: R2Ops, key: string, bytes: Uint8Array<ArrayBuffer>, contentType: string, sum: ArrayBuffer) {
+    const stored = await r2.run(ops, 'a', () => this.bucket.put(key, bytes.buffer, {
+      onlyIf: { etagDoesNotMatch: '*' }, sha256: sum, storageClass: 'Standard',
+      httpMetadata: { contentType, cacheControl: 'private, no-store' },
+    })) as { size?: number } | null;
+    if (stored !== null) {
+      if (stored?.size !== bytes.byteLength) throw new Error('raw-size');
+    } else if (!await this.verifiedRead(r2, ops, key, bytes.byteLength, hex(sum))) throw new Error('raw-size');
+  }
+
   private async verifiedRead(r2: CaptureR2, ops: R2Ops, key: string, size: number, sha256: string) {
     const bytes = await r2.run(ops, 'b', async () => {
       const object = await this.bucket.get(key);
@@ -367,12 +372,37 @@ export class RawArchive {
   }
   private acknowledge(item: Pending, now: number) {
     this.indexBoard(item, now);
-    const m = item.manifest, h = hour(m.receivedAt);
+    const m = item.manifest, receiptHour = hour(m.receivedAt);
+    const h = this.countHour(item.ledgerHour ?? receiptHour, now);
     const current = this.state.ledgers[h] ??= { hour: h, feeds: {} };
-    const counts = current.feeds[m.feed] ??= totals();
-    for (const name of ['count', 'rawBytes', 'gzipBytes', 'identical'] as const) counts[name] += m[name];
+    sumRawCounts(current, m.feed, m);
+    if (h !== receiptHour) this.addEvent(current, m.feed, 'late:' + receiptHour);
     this.state.pending = this.state.pending.filter(p => p !== item);
   }
+  private countHour(receipt: string, now: number) {
+    return this.packing?.mark(receipt) ? hour(now) : receipt;
+  }
+  private addEvent(ledger: Ledger, feed: RawFeed, code: string) {
+    const events = (ledger.events ??= {})[feed] ??= {};
+    events[code] = (events[code] ?? 0) + 1;
+  }
+  private get packClosing() {
+    return !!this.packing && (this.packing.configured || this.packing.packedCount() > 0 || this.packing.count() > 0
+      || this.packing.marks().some(mark => mark.closedAt === null));
+  }
+  private openHours() {
+    return new Set([...Object.keys(this.state.ledgers), ...this.packing?.hours() ?? [],
+      ...this.state.pending.map(item => item.ledgerHour ?? hour(item.manifest.receivedAt))]
+      .filter(h => !this.packing?.mark(h)));
+  }
+  private newLedgerHour(receipt: string, now: number) {
+    if (this.packing?.mark(receipt)) return hour(now);
+    // A previous Worker could have closed this hour without a seal, or its seal may have expired.
+    if (receipt < hour(now) && (this.packing?.configured || this.packing?.hasTables) && !this.openHours().has(receipt)
+      && !this.durable?.hasOverflowInHour(Date.parse(receipt + ':00:00Z'))) return hour(now);
+    return receipt;
+  }
+
   private recoveryCost(item: Pending) {
     if (item.originalVerified) return { a: 1, b: 1 };
     const kept = this.hasHeld(item.key) ? 1 : 0;
@@ -452,27 +482,28 @@ export class RawArchive {
       blockedSecrets: this.state.blockedSecrets, pending: this.state.pending.length, stuck: this.state.stuck?.length ?? 0, stuckRecovered: this.state.stuckRecovered ?? 0, retrySaved: this.state.retrySaved ?? 0,
       heldSaved: this.state.heldSaved ?? 0, heldNow: this.held.size + (this.durable?.count() ?? 0), errors: this.state.errors ?? {},
       overflowNow: this.durable?.overflowCount() ?? 0, overflowSaved: this.state.overflowSaved ?? 0,
-      hoursUTC: Object.values(this.state.ledgers), records: this.state.records ?? {} };
+      packingNow: this.packing?.count() ?? 0, packedOpen: this.packing?.packedCount() ?? 0,
+      hoursUTC: this.packing?.visibleLedgers(this.state.ledgers) ?? Object.values(this.state.ledgers), records: this.state.records ?? {} };
   }
   /** Fixed codes only, never upstream error text. Oversized streams have no saved/truncated original. */
   recordFailure(feed: RawFeed, code: string, at: number, checks?: RawCheckPoll, stream: string = feed, emptyBody?: true) {
     const safe = ['response-too-large', 'request-ceiling', 'authentication-cooldown', 'sql-write-budget', 'access-denied', 'rate-limited', 'http-error', 'empty-response',
       'timed-out', 'network-error', 'invalid-token', 'invalid-response', 'redirect-refused', 'configuration-missing', 'token-limit'].includes(code) ? code : 'unknown-error';
-    const h = hour(at), ledger = this.state.ledgers[h] ??= { hour: h, feeds: {} };
-    const events = (ledger.events ??= {})[feed] ??= {};
-    events[safe] = (events[safe] ?? 0) + 1;
+    const h = this.countHour(hour(at), this.packing?.now(at) ?? at);
+    const ledger = this.state.ledgers[h] ??= { hour: h, feeds: {} };
+    this.addEvent(ledger, feed, safe);
     this.state.sourceErrors = (this.state.sourceErrors ?? 0) + 1;
     if (safe === 'response-too-large') this.state.missing++;
     if (checks) noteRawCheckFailure(checks, stream, emptyBody ? 'empty-response' : safe, at);
   }
   private reserveOverflowMoves(durable: RawHeldStore, spool: Pending[], room: ReturnType<typeof receiptRoom>, now: number) {
     const queued = new Set([...this.state.pending, ...this.state.stuck ?? []].map(p => p.key));
-    const hours = new Set([...Object.keys(this.state.ledgers), ...this.state.pending.map(p => hour(p.manifest.receivedAt))]);
+    const hours = this.openHours();
     const fullFeeds = new Set<RawFeed>(), moved: Pending[] = [];
     for (const item of spool) {
       const { feed, receivedAt, gzipBytes } = item.manifest;
       if (queued.has(item.key) || fullFeeds.has(feed) || room.full(feed)) continue;
-      const ledgerHour = hour(receivedAt), bytes = gzipBytes + 4096;
+      const ledgerHour = this.countHour(item.ledgerHour ?? hour(receivedAt), now), bytes = gzipBytes + 4096;
       const keep = (hours.size + (hours.has(ledgerHour) ? 0 : 1)) * 4096;
       // Recovery pays for the R2 operations. The move pays for bytes and the later SQLite delete.
       if (room.fullBytes(item) || !this.credit(bytes, 0, 0, now, keep)) {
@@ -562,10 +593,40 @@ export class RawArchive {
     }
     return 'attempted';
   }
+  private drainingPacks = false;
   async capture(responses: RawResponse[], now: number, secrets: string[], checks?: RawCheckPoll): Promise<void> {
+    const r2 = new CaptureR2(Date.now() + R2_CAPTURE_MS);
+    await this.captureSingles(responses, now, secrets, checks, r2);
+    const packing = this.packing;
+    if (!packing || (!packing.hasTables && !packing.configured) || this.drainingPacks) return;
+    this.drainingPacks = true;
+    try {
+      await packing.drain(this.state, now, {
+        available: at => r2.available && at >= this.recoverAfter,
+        blocked: (h, start) => this.state.pending.some(p => (p.ledgerHour ?? hour(p.manifest.receivedAt)) === h)
+          || !!this.durable?.hasOverflowInHour(start),
+        openHours: () => this.openHours(),
+        credit: (bytes, a, b, at, keep, writes) => this.credit(bytes, a, b, at, keep, writes),
+        checkpoint: () => this.checkpoint(),
+        refund: ops => this.refundOps(ops),
+        prove: (ops, key, bytes, type, sum, at) => {
+          if (hour(packing.now(at)).slice(0, 10) !== hour(at).slice(0, 10)) throw R2_NOT_STARTED;
+          return this.proveCreate(r2, ops, key, bytes, type, sum);
+        },
+        failed: async (step, error, at) => {
+          if (error === R2_NOT_STARTED) return;
+          this.state.failures++;
+          this.noteError(step, error, at);
+          this.state.reason = 'archive-error';
+          if (this.credit(0, 0, 0, at)) await this.checkpoint();
+        },
+      });
+    } finally { this.drainingPacks = false; }
+  }
+
+  private async captureSingles(responses: RawResponse[], now: number, secrets: string[], checks: RawCheckPoll | undefined, r2: CaptureR2): Promise<void> {
     // `now` is read just before this call, so time spent here is measured from this point (CodeRabbit, #393).
     const entered = Date.now();
-    const r2 = new CaptureR2(entered + R2_CAPTURE_MS);
     const failuresBefore = this.state.failures, blockedBefore = this.state.blockedSecrets;
     const durable = this.durable;
     const drainingAllowed = now >= this.recoverAfter;
@@ -591,8 +652,8 @@ export class RawArchive {
       if (drainingAllowed) {
         // Read one extra per feed so a truncated spool never looks like the whole backlog.
         spool = durable.overflowBatch(PENDING_PER_FEED + 1).map(({ key, manifest }) => {
-          const { probe, ...receipt } = JSON.parse(manifest) as Manifest & { probe?: true };
-          const item = { key, manifest: receipt };
+          const { probe, ledgerHour, ...receipt } = JSON.parse(manifest) as Manifest & { probe?: true; ledgerHour?: string };
+          const item = { key, manifest: receipt, ...(ledgerHour ? { ledgerHour } : {}) };
           spoolCounts.set(receipt.feed, (spoolCounts.get(receipt.feed) ?? 0) + 1);
           if (!probe) {
             const items = backlog.get(receipt.feed) ?? [];
@@ -612,12 +673,12 @@ export class RawArchive {
     let overflowChanged = false;
     // Stage receipt comparisons until credit and recovery allow the new intents to commit.
     const last = { ...this.state.last }, lastAt = { ...this.state.lastAt };
-    const remember = ({ manifest }: Pending, counted: Record<string, RecordCount>) => {
+    const remember = ({ manifest }: Pending, counted: Record<string, RecordCount>, state = this.state) => {
       const stream = streamOf(manifest);
-      if ((this.state.lastAt[stream] ?? -Infinity) <= manifest.receivedAt) {
-        this.state.last[stream] = manifest.sha256;
-        this.state.lastAt[stream] = manifest.receivedAt;
-        updateRecords(this.state.records ??= {}, stream, counted);
+      if ((state.lastAt[stream] ?? -Infinity) <= manifest.receivedAt) {
+        state.last[stream] = manifest.sha256;
+        state.lastAt[stream] = manifest.receivedAt;
+        updateRecords(state.records ??= {}, stream, counted);
       }
     };
     const observed: RawCheckPoll = { answers: {}, positions: [] };
@@ -648,9 +709,11 @@ export class RawArchive {
         if (response.onAccepted && (duplicate.originalVerified || durable?.has(duplicate.key))) response.onAccepted();
         continue;
       }
-      if (durable?.hasOverflowAnswer(response.feed, response.receivedAt, response.label)) { response.onAccepted?.(); continue; }
+      if (this.packing?.hasAnswer(response.feed, response.receivedAt, response.label) || durable?.hasOverflowAnswer(response.feed, response.receivedAt, response.label)) { response.onAccepted?.(); continue; }
       const full = initialRoom.full(response.feed);
-      if (full && !this.overflowEnabled) {
+      const receiptHour = hour(response.receivedAt), ledgerHour = this.newLedgerHour(receiptHour, now);
+      const pack = ledgerHour === receiptHour && this.packing?.eligible(response.feed, response.receivedAt, now);
+      if (full && !this.overflowEnabled && !pack) {
         this.state.missing++; this.boardLost(response.receivedAt, response); continue;
       }
       if (containsSecret(response.sourceBytes ?? response.bytes, secrets)) { this.state.blockedSecrets++; this.state.reason = 'secret-response-rejected'; this.boardLost(response.receivedAt, response); continue; }
@@ -676,9 +739,9 @@ export class RawArchive {
           upstreamHeaderTimestamp: feedInfo ? feedInfo.timestamp : null, ...(response.filtered ? { filtered: response.filtered } : {}),
           ...(response.label ? { label: response.label } : {}) };
         const key = `raw/v1/${new Date(response.receivedAt).toISOString().slice(0, 10)}/${response.feed}/${response.receivedAt}-${response.label ? `${response.label}-` : ''}${sha256}.${isJson(response.feed) ? 'json' : 'pb'}.gz`;
-        const item: Pending = { key, manifest };
+        const item: Pending = { key, manifest, ...(ledgerHour !== receiptHour ? { ledgerHour } : {}) };
         const receiptFull = initialRoom.fullBytes(item);
-        if (receiptFull && !this.overflowEnabled) {
+        if (receiptFull && !this.overflowEnabled && !pack) {
           this.state.missing++; this.boardLost(response.receivedAt, response); continue;
         }
         // A probe tests the spool without changing the path for other answers.
@@ -729,11 +792,50 @@ export class RawArchive {
         const accepted = response.onAccepted ? [response.onAccepted] : [];
         const observation: RawCheckPoll = { answers: {}, positions: [] };
         await noteObserved(observation);
+        if (pack) {
+          const packing = this.packing!, holdAt = packing.now(now), bytes = holdRoom(manifest);
+          const open = this.openHours();
+          open.add(receiptHour);
+          const boardRows = response.boardSightings;
+          let board: (() => void) | null | undefined = null;
+          if (boardRows?.length && this.boardIndex) {
+            try { board = this.boardIndex.prepare?.(boardRows, holdAt); }
+            catch { board = undefined; }
+          }
+          let kept = false;
+          if (board !== undefined && this.credit(bytes, 0, 0, holdAt, open.size * 4096, 0)) {
+            // Its bytes are set aside by now, so an earlier storage stop is over. A secret refused in this same poll still shows.
+            const over = ['waiting', 'free-storage-budget'].includes(this.state.reason)
+              || (this.state.reason === 'secret-response-rejected' && this.state.blockedSecrets === blockedBefore);
+            const next = { ...this.state, reason: over ? 'ready' : this.state.reason, last: { ...this.state.last }, lastAt: { ...this.state.lastAt }, records: { ...this.state.records } };
+            remember(item, counted, next);
+            if (response.boardIndexDropped) this.boardLost(response.receivedAt);
+            try {
+              kept = packing.hold(manifest, gzip, holdAt, next, board ?? undefined);
+            } catch { /* A refused SQLite commit leaves the original available for the direct path. */ }
+            if (!kept) this.state.credit.bytes += bytes;
+            else {
+              Object.assign(this.state, next);
+              packing.committed(manifest);
+              if (board) this.boardIndex?.committed?.();
+              publishObserved(observation);
+              last[stream] = sha256; lastAt[stream] = response.receivedAt;
+              for (const accept of accepted) accept();
+              continue;
+            }
+          }
+          if (!this.overflowEnabled && (full || receiptFull)) {
+            this.state.missing++;
+            this.boardLost(response.receivedAt, response);
+            continue;
+          }
+        }
         const saveOverflow = (probe: boolean) => {
           let result: 'saved' | 'limit' | 'budget' | undefined;
           try {
             result = durable?.saveOverflow(key, gzip, manifest.gzipSHA256, now, { feed: response.feed, at: response.receivedAt,
-              manifest: JSON.stringify(probe ? { ...manifest, probe: true } : manifest) }) ?? 'budget';
+              manifest: JSON.stringify({ ...manifest, ...(probe ? { probe: true } : {}),
+                ...(item.ledgerHour ? { ledgerHour: item.ledgerHour } : {}) }) }) ?? 'budget';
           } catch (error) {
             this.state.failures++; this.noteError('overflow', error, now);
           }
@@ -826,9 +928,10 @@ export class RawArchive {
     }
     // An hour closes only when nothing from it is pending, including originals received in it this
     // poll before the clock crossed the hour (Neon, #278).
-    const closingHours = new Set(Object.keys(this.state.ledgers).filter(h => h < hour(now)
-      && !this.state.pending.some(p => hour(p.manifest.receivedAt) === h)
-      && !prepared.some(p => hour(p.item.manifest.receivedAt) === h)
+    const packClosing = this.packClosing;
+    const closingHours = new Set(Object.keys(this.state.ledgers).filter(h => !packClosing && !this.packing?.mark(h) && h < hour(now)
+      && !this.state.pending.some(p => (p.ledgerHour ?? hour(p.manifest.receivedAt)) === h)
+      && !prepared.some(p => (p.item.ledgerHour ?? hour(p.item.manifest.receivedAt)) === h)
       && !durable?.hasOverflowInHour(Date.parse(h + ':00:00Z'))));
     const hasArchiveError = () => this.state.pending.some(p => !movedSet.has(p)) || this.state.failures > failuresBefore;
     const updateReason = () => {
@@ -849,9 +952,10 @@ export class RawArchive {
     const closing = closingHours.size > 0 && r2.available && now >= this.recoverAfter
       && this.credit(closingHours.size * 4096, closingHours.size, closingHours.size, now);
     // New originals/manifests and readbacks, keeping 4096 bytes for every ledger still open afterwards.
-    const stillOpen = new Set([...Object.keys(this.state.ledgers).filter(h => !(closing && closingHours.has(h))),
+    const stillOpen = new Set([...Object.keys(this.state.ledgers).filter(h => !this.packing?.mark(h) && !(closing && closingHours.has(h))),
       ...(this.state.overflowSaved || moved.length ? [...this.state.pending, ...moved].map(p => hour(p.manifest.receivedAt)) : []),
-      ...prepared.map(p => hour(p.item.manifest.receivedAt))]);
+      ...prepared.map(p => p.item.ledgerHour ?? hour(p.item.manifest.receivedAt)),
+      ...[...this.packing?.hours() ?? []].filter(h => !this.packing?.mark(h))]);
     const bytes = prepared.reduce((sum, p) => sum + p.original.gzip.byteLength + 4096, 0);
     const admitted = prepared.length > 0 && this.credit(bytes, 2 * prepared.length, 2 * prepared.length, now, stillOpen.size * 4096);
     if (!admitted && prepared.length) {

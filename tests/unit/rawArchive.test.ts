@@ -2,7 +2,7 @@ import { dueSources, TRAFFIC_SOURCES } from '../../worker/traffic-archive';
 import bindings from 'gtfs-realtime-bindings';
 import { DatabaseSync } from 'node:sqlite';
 import { gunzipSync } from 'node:zlib';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { A_LIMIT, B_LIMIT, CORRIDOR_RESERVE, HistoryArchive, type HistoryBucket } from '../../worker/history-archive';
 import { archiveUsage, debitArchiveUsage } from '../../worker/archive-ledger';
@@ -18,6 +18,13 @@ import { VEHICLE_MODES } from '../../worker/busdv-archive';
 import { ALERTS, ROTATION, ROTATION_PER_MINUTE } from '../../worker/weather-archive';
 import { COUNT_MAX_BYTES, countJson } from '../../worker/record-count';
 import { liveDataset as ds, NOW, binaryFeed, vehicle, update } from '../helpers/liveBus';
+import { RawPacking, rawHour, rawPackFeeds } from '../../worker/raw-packing';
+import { readRawPack } from '../../src/domain/rawPack';
+import { GhostBoardStore } from '../../worker/ghost-board-store';
+import { GhostOriginals, originalsCursor } from '../../worker/ghost-originals';
+import { readFileSync } from 'node:fs';
+// @ts-expect-error The Node CLI is an untyped JavaScript entry point.
+import { drill } from '../../scripts/raw-drill.mjs';
 import { LATEST_GROUPS, type LatestResponse } from '../../src/domain/latestReadings';
 const databases: DatabaseSync[] = [];
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); for (const db of databases.splice(0)) db.close(); });
@@ -55,13 +62,19 @@ function sqlite() {
   };
   return { db, storage };
 }
-async function harness({ overflow = false, boardFailed }: {
-  overflow?: boolean; boardFailed?: (at: number) => void;
+async function harness({ overflow = false, boardFailed, packs, atomicBoard = false }: {
+  overflow?: boolean; boardFailed?: (at: number) => void; packs?: string; atomicBoard?: boolean;
 } = {}) {
   const { db, storage } = sqlite();
   const journal = new HistoryJournal(storage, ds, await historyContextKey(ds)); journal.setEnabled(true, NOW);
   const objects = new Map<string, Uint8Array<ArrayBuffer>>(), calls: string[] = [];
   let fail = '', failOnce = '', ambiguous = 0, ambiguousKey = '';
+  let packPut: ((key: string, bytes: Uint8Array<ArrayBuffer>, existed: boolean) => void | Promise<void>) | undefined;
+  const simulateKv = packs !== undefined || atomicBoard;
+  if (simulateKv) db.exec('CREATE TABLE fixture_kv (id INTEGER PRIMARY KEY, body TEXT)');
+  const saveFixture = (state: RawArchiveState) => {
+    if (simulateKv) db.prepare('INSERT OR REPLACE INTO fixture_kv VALUES(1,?)').run(JSON.stringify(state));
+  };
   const bucket: HistoryBucket = {
     async put(key, bytes, options) {
       calls.push('put:' + key);
@@ -72,7 +85,12 @@ async function harness({ overflow = false, boardFailed }: {
       expect(meta.reservedBytes).toBeGreaterThan(bytes.byteLength);
       if (fail && key.includes(fail)) throw new Error('synthetic failure');
       if (failOnce && key.includes(failOnce)) { failOnce = ''; throw new Error('synthetic one-time failure'); }
-      if (!objects.has(key)) objects.set(key, new Uint8Array(bytes.slice(0)));
+      const existed = objects.has(key);
+      if (!existed) objects.set(key, new Uint8Array(bytes.slice(0)));
+      if (simulateKv && (/\.pack$|\/ledgers\//.test(key))) {
+        await packPut?.(key, new Uint8Array(bytes), existed);
+        return existed ? null : { size: bytes.byteLength };
+      }
       // A late answer repeats for the same key, so by default it outlasts the one immediate retry of an original.
       if (ambiguous && (!ambiguousKey || key === ambiguousKey)) { ambiguous--; ambiguousKey = ambiguous ? key : ''; throw new Error('synthetic ambiguous completion'); }
       return null; // Conditional-create collisions still require identical readback.
@@ -82,19 +100,49 @@ async function harness({ overflow = false, boardFailed }: {
       return data ? { size: data.byteLength, arrayBuffer: async () => data.slice().buffer } : null;
     },
   };
-  const archive = new HistoryArchive(storage, journal, bucket);
+  const archive = new HistoryArchive(storage, journal, bucket, undefined, () => NOW);
   let state = newRawArchiveState(), saved = structuredClone(state), checkpoints = 0, failCheckpoint = false, onCheckpoint: (() => void) | undefined;
-  const make = () => new RawArchive(state, archive, bucket, async () => { checkpoints++; onCheckpoint?.(); if (failCheckpoint) { failCheckpoint = false; throw new Error('synthetic checkpoint failure'); } saved = structuredClone(state); },
-    boardFailed && { save: () => true, failed: boardFailed },
-    new RawHeldStore(storage, (units, now) => journal.reserveRawWrites(units, now)), overflow);
+  let packing: RawPacking | undefined;
+  let onSyncCheckpoint: (() => void) | undefined;
+  const health = { since: NOW, failures: [] as [number, number][] };
+  const make = () => {
+    const reserve = (units: number, now: number, keep?: number) => journal.reserveSpareWrites(units, now, keep);
+    packing = packs === undefined ? undefined : new RawPacking(storage, rawPackFeeds(packs), reserve, next => {
+      saveFixture(next);
+      onSyncCheckpoint?.();
+    });
+    const board = atomicBoard ? new GhostBoardStore(storage, reserve, health) : undefined;
+    return new RawArchive(state, archive, bucket, async () => {
+      checkpoints++;
+      onCheckpoint?.();
+      if (failCheckpoint) { failCheckpoint = false; throw new Error('synthetic checkpoint failure'); }
+      saved = structuredClone(state);
+      saveFixture(state);
+    }, board ? {
+      save: (rows, now) => board.save(rows, now) === 'saved',
+      failed: at => board.failed(at),
+      prepare: (rows, now) => board.prepareLiveSave(rows, now),
+      committed: () => board.committed(),
+    } : boardFailed && { save: () => true, failed: boardFailed },
+    new RawHeldStore(storage, (units, now) => journal.reserveRawWrites(units, now)), overflow, packing);
+  };
   let raw = make();
-  return { db, storage, journal, archive, objects, calls, bucket,
-    get raw() { return raw; }, get state() { return state; }, get checkpoints() { return checkpoints; },
+  return { db, storage, journal, archive, objects, calls, bucket, health,
+    get raw() { return raw; }, get state() { return state; }, get checkpoints() { return checkpoints; }, get packing() { return packing; },
+    sqlWrites: () => Number(db.prepare('SELECT total_changes() AS n').get()!.n),
     failNextCheckpoint: () => { failCheckpoint = true; },
     onCheckpoint: (hook?: () => void) => { onCheckpoint = hook; },
-    finish: () => { saved = structuredClone(state); },
-    restart: (enabled = overflow) => { overflow = enabled; state = structuredClone(saved); raw = make(); },
+    onSyncCheckpoint: (hook?: () => void) => { onSyncCheckpoint = hook; },
+    onPackPut: (hook?: typeof packPut) => { packPut = hook; },
+    finish: () => { saved = structuredClone(state); saveFixture(state); },
+    restart: (enabled = overflow, packSetting = packs) => {
+      overflow = enabled; packs = packSetting;
+      const persisted = simulateKv ? db.prepare('SELECT body FROM fixture_kv').get()?.body : undefined;
+      state = persisted ? JSON.parse(String(persisted)) : structuredClone(saved);
+      raw = make();
+    },
     fail: (value: string) => { fail = value; }, failOnce: (value: string) => { failOnce = value; }, ambiguous: (times = 2) => { ambiguous = times; } };
+
 }
 
 describe('raw archive durability', () => {
@@ -2647,5 +2695,411 @@ describe('raw collection through the bus Worker', () => {
   it('does not collect raw data or call rail when history collection is disabled', async () => {
     const h = await service(false); await h.poll();
     expect(h.objects.size).toBe(0); expect(h.railCalls).toBe(0); expect((await h.health()).rawArchive).toBeUndefined();
+  });
+});
+
+describe('raw pack writer', () => {
+  const start = Date.parse('2026-12-25T23:00:00Z'), minute = 60_000, end = start + 60 * minute;
+  const day = '2026-12-25';
+  const packed = (h: Awaited<ReturnType<typeof harness>>) => [...h.objects].filter(([key]) => key.endsWith('.pack'));
+  const ledgerKeyAt = (at: number) => `raw/v1/${rawHour(at).slice(0, 10)}/ledgers/${rawHour(at).slice(11)}.json`;
+  const ledger = (h: Awaited<ReturnType<typeof harness>>, at = start) => {
+    const bytes = h.objects.get(ledgerKeyAt(at));
+    expect(bytes).toBeDefined();
+    return JSON.parse(new TextDecoder().decode(bytes));
+  };
+  const body = (text: string) => new TextEncoder().encode(text);
+  const weather = (at: number, label?: string, bytes = body('[]')): RawResponse =>
+    ({ feed: 'weather-poll', receivedAt: at, label, bytes });
+  const bus = (at: number, i = 0): RawResponse => ({ feed: 'busdv-poll', receivedAt: at, bytes: body(JSON.stringify({
+    v: 1, source: 'NJ Transit BUSDV2', responses: [{ method: 'getVehicleLocations', status: 'ok', mode: 'BUS', receivedAt: at, text: '[]' }], i,
+  })) });
+
+  it('checks the configured list and rejects an unknown feed', () => {
+    const config = JSON.parse(readFileSync(new URL('../../worker/wrangler.jsonc', import.meta.url), 'utf8'));
+    expect(config.vars.RAW_PACKS).toBe('');
+    expect([...rawPackFeeds(' weather-poll ,busdv-poll,weather-poll ')]).toEqual(['weather-poll', 'busdv-poll']);
+    expect(() => rawPackFeeds('weather-poll,weather-typo')).toThrow('raw-pack-config');
+  });
+
+  it('matches the old R2 keys, bodies, ledger, health and SQLite with the switch empty', async () => {
+    const before = await harness(), after = await harness({ packs: '' });
+    for (const h of [before, after]) {
+      h.raw.recordFailure('weather-poll', 'empty-response', start);
+      await h.raw.capture([weather(start), weather(start + 1)], start + 1, []);
+      h.finish(); h.restart();
+      await h.raw.capture([], end + 2 * minute, []);
+    }
+    const tables = (h: typeof before) => Object.fromEntries(h.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name!='fixture_kv' ORDER BY name").all()
+      .map(({ name }) => [name, h.db.prepare(`SELECT * FROM ${name}`).all()]));
+    expect([...after.objects.keys()].sort()).toEqual([...before.objects.keys()].sort());
+    expect(after.objects).toEqual(before.objects);
+    expect(ledger(after)).toEqual(ledger(before));
+    expect(tables(after)).toEqual(tables(before));
+    expect(after.state).toEqual(before.state);
+    expect(after.raw.status()).toEqual(before.raw.status());
+    expect([...after.calls].sort()).toEqual([...before.calls].sort());
+  });
+
+  it('keeps the same ledger totals when one feed switches to packs', async () => {
+    const direct = await harness({ packs: '' }), combined = await harness({ packs: 'weather-poll' });
+    const answers = [weather(start), weather(start + 1), input(start + 2)];
+    for (const h of [direct, combined]) {
+      await h.raw.capture(answers, start + 2, []);
+      await h.raw.capture([weather(start + 3, undefined, body('[1]'))], start + 17 * minute, []);
+      h.finish(); h.restart();
+      await h.raw.capture([], end + 2 * minute, []);
+    }
+    expect(packed(direct)).toHaveLength(0);
+    expect(packed(combined)).toHaveLength(1);
+    expect(ledger(combined)).toEqual(ledger(direct));
+  });
+
+  it.each([1, 2, 30])('restores %i written answers in DPK1 and the drill', async count => {
+    const h = await harness({ packs: 'busdv-poll' });
+    const answers = Array.from({ length: count }, (_, i) => bus(start + i * 1000, i));
+    await h.raw.capture(answers, start + minute, []);
+    h.restart();
+    expect(h.raw.status()).toMatchObject({ packingNow: count, heldNow: 0 });
+    await h.raw.capture([], start + 17 * minute - 1, []);
+    expect(packed(h)).toHaveLength(0);
+    await h.raw.capture([], start + 17 * minute, []);
+    const [key, bytes] = packed(h)[0]!;
+    const fromPack = readRawPack(bytes).answers;
+    expect(fromPack.map(({ gzip }) => new Uint8Array(gunzipSync(gzip)))).toEqual(answers.map(a => a.bytes));
+    expect(fromPack.map(({ manifest }) => manifest.sha256)).toEqual(answers.map(a => sha(a.bytes)));
+    expect(h.calls).not.toContain('get:' + key);
+    const listed = (prefix: string) => [...h.objects.keys()].filter(key => key.startsWith(prefix)).sort();
+    const report = await drill({ bucket: { list: async ({ prefix }: { prefix: string }) => ({ keys: listed(prefix) }),
+      get: async (key: string) => h.objects.get(key) ?? null }, days: [day], perFeed: Infinity, feed: 'busdv-poll' });
+    expect(report.feeds['busdv-poll'].packed).toEqual({ checked: count, bad: 0, reasons: {} });
+    const range = { from: start, to: start + minute };
+    const seen: number[] = [];
+    const reader = new GhostOriginals({ get: h.bucket.get,
+      list: async ({ prefix }) => ({ objects: listed(prefix).map(key => ({ key, size: h.objects.get(key)!.byteLength })), truncated: false }) });
+    await reader.step(range, originalsCursor(range), performance.now() + 5000, (at, answer) => {
+      const bytes = answers.find(answer => answer.receivedAt === at)!.bytes;
+      expect(answer).toEqual({ rawBytes: bytes.byteLength, entries: JSON.parse(new TextDecoder().decode(bytes)).responses });
+      seen.push(at);
+      return true;
+    });
+    expect(seen).toEqual(answers.map(a => a.receivedAt));
+  });
+
+  it('restores a compressed empty body without dropping its manifest', async () => {
+    const h = await harness({ packs: 'weather-poll' });
+    await h.raw.capture([weather(start, undefined, new Uint8Array())], start, []);
+    await h.raw.capture([], start + 17 * minute, []);
+    const [answer] = readRawPack(packed(h)[0]![1]).answers;
+    expect(answer!.manifest.rawBytes).toBe(0);
+    expect(gunzipSync(answer!.gzip).byteLength).toBe(0);
+  });
+
+  it('splits at 8 MB, preserves receipt and label order, and gives a 9 MB answer its own pack', async () => {
+    const h = await harness({ packs: 'weather-poll' });
+    const answers = [weather(start, 'BUS', new Uint8Array(randomBytes(4_100_000))), weather(start, 'NLR', new Uint8Array(randomBytes(4_100_000))),
+      weather(start + 1, undefined, new Uint8Array(randomBytes(9_000_000))), weather(start + 2)];
+    await h.raw.capture([...answers].reverse(), start + 2, []);
+    expect(h.raw.status()).toMatchObject({ packingNow: 4, heldNow: 0 });
+    expect(h.db.prepare('SELECT COUNT(*) AS n FROM dale_raw_packing WHERE received_at=?').get(start + 1)?.n).toBe(7);
+    await h.raw.capture([], start + 17 * minute, []);
+    expect(packed(h)).toHaveLength(3);
+    expect(h.raw.status().packingNow).toBe(1);
+    await h.raw.capture([], start + 17 * minute + 1, []);
+    const restored = packed(h).map(([, bytes]) => readRawPack(bytes).answers);
+    expect(restored.map(entries => entries.length)).toEqual([1, 1, 1, 1]);
+    for (const [i, answer] of answers.entries()) {
+      expect(restored[i]![0]!.manifest.label).toBe(answer.label);
+      expect(sha(new Uint8Array(gunzipSync(restored[i]![0]!.gzip)))).toBe(sha(answer.bytes));
+    }
+  }, 15_000);
+
+  it.each(['before upload', 'after upload', 'after proof'] as const)('restarts %s without losing or duplicating a pack', async point => {
+    const h = await harness({ packs: 'weather-poll' }), due = start + 17 * minute;
+    const first = weather(start), duplicate = weather(start), second = weather(start + minute);
+    await h.raw.capture([first], start, []);
+    h.restart(false, '');
+    await h.raw.capture([duplicate], start + 1, []);
+    h.restart(false, 'weather-poll');
+    await h.raw.capture([second], second.receivedAt, []);
+    if (point === 'before upload') h.failNextCheckpoint();
+    if (point === 'after upload') h.onPackPut(() => { throw new Error('synthetic interruption'); });
+    if (point === 'after proof') vi.spyOn(h.packing!, 'finishPack').mockImplementationOnce(() => { throw new Error('synthetic interruption'); });
+    await h.raw.capture([], due, []).catch(() => {});
+    expect(h.raw.status().packingNow).toBe(2);
+    h.onPackPut();
+    h.restart(false, '');
+    await h.raw.capture([], due + 1, []);
+    expect(packed(h)).toHaveLength(1);
+    expect(readRawPack(packed(h)[0]![1]).answers).toHaveLength(2);
+    expect(h.raw.status()).toMatchObject({ packingNow: 0, packedOpen: 1, reason: 'ready', missing: 0 });
+    await h.raw.capture([], end + 2 * minute, []);
+    expect(ledger(h).feeds['weather-poll'].count).toBe(2);
+    expect(h.raw.status().packedOpen).toBe(0);
+  });
+
+  it.each(['good', 'cut-off', 'wrong'] as const)('only releases held bytes after matching a %s create-only collision', async kind => {
+    const h = await harness({ packs: 'weather-poll' }), due = start + 17 * minute;
+    await h.raw.capture([weather(start)], start, []);
+    h.onPackPut(() => { throw new Error('synthetic interruption'); });
+    await h.raw.capture([], due, []);
+    const [key, bytes] = packed(h)[0]!;
+    if (kind === 'cut-off') h.objects.set(key, bytes.slice(0, -1));
+    if (kind === 'wrong') { const copy = bytes.slice(); copy[0]! ^= 1; h.objects.set(key, copy); }
+    h.onPackPut(); h.restart();
+    await h.raw.capture([], due + 1, []);
+    expect(h.calls.filter(call => call === 'get:' + key)).toHaveLength(1);
+    expect(h.raw.status()).toMatchObject(kind === 'good' ? { packingNow: 0, packedOpen: 1, reason: 'ready' }
+      : { packingNow: 1, packedOpen: 0, reason: 'archive-error' });
+  });
+
+  it.each(['after seal', 'after ledger upload', 'after close mark', 'after checkpoint removal'] as const)(
+    'finishes a mixed ledger once after restarting %s', async point => {
+      const h = await harness({ packs: 'weather-poll' }), now = end + 3 * 86_400_000 + 2 * minute;
+      await h.raw.capture([weather(start), input(start + 1)], start + 1, []);
+      await h.raw.capture([], start + 17 * minute, []);
+      expect(h.raw.status().packedOpen).toBe(1);
+      if (point === 'after seal') vi.spyOn(h.packing!, 'reserveClose').mockImplementationOnce(() => { throw new Error('synthetic interruption'); });
+      if (point === 'after ledger upload') h.onPackPut(() => { throw new Error('synthetic interruption'); });
+      if (point === 'after close mark') h.onCheckpoint(() => {
+        if (!h.state.ledgers[rawHour(start)]) throw new Error('synthetic interruption');
+      });
+      if (point === 'after checkpoint removal') vi.spyOn(h.packing!, 'cleanPacked').mockImplementationOnce(() => { throw new Error('synthetic interruption'); });
+      await h.raw.capture([], now, []).catch(() => {});
+      const key = ledgerKeyAt(start), calls = h.calls.length;
+      h.onCheckpoint(); h.onPackPut();
+      if (point === 'after close mark' || point === 'after checkpoint removal') h.fail('raw/v1');
+      h.restart();
+      await h.raw.capture([], now + 1, []);
+      expect(ledger(h).feeds).toMatchObject({ 'weather-poll': { count: 1 }, getVehiclePositions: { count: 1 } });
+      expect(h.raw.status()).toMatchObject({ packingNow: 0, packedOpen: 0, reason: 'ready' });
+      expect(h.state.ledgers[rawHour(start)]).toBeUndefined();
+      if (point === 'after close mark' || point === 'after checkpoint removal') expect(h.calls.slice(calls)).not.toContain('put:' + key);
+      const closedAt = h.packing!.mark(rawHour(start))?.closedAt;
+      expect(closedAt).toBeDefined();
+      expect(closedAt).toBeGreaterThanOrEqual(now);
+      await h.raw.capture([], now + 48 * 3_600_000 + 1, []);
+      expect(h.packing!.mark(rawHour(start))).toBeUndefined();
+    });
+
+  it('routes a late answer to the open ledger while a sealed ledger uploads', async () => {
+    const h = await harness({ packs: 'weather-poll' }), now = end + 2 * minute;
+    await h.raw.capture([weather(end - minute)], end - minute, []);
+    let reached!: () => void, resume!: () => void;
+    const uploading = new Promise<void>(resolve => { reached = resolve; });
+    const paused = new Promise<void>(resolve => { resume = resolve; });
+    h.onPackPut(async key => { if (key === ledgerKeyAt(start)) { reached(); await paused; } });
+    const run = h.raw.capture([], now, []);
+    await uploading;
+    const late = weather(end - minute + 1);
+    await h.raw.capture([late], now, []);
+    resume(); await run; h.finish(); h.restart();
+    await h.raw.capture([late], now + 1, []);
+    await h.raw.capture([], end + 62 * minute, []);
+    expect(ledger(h).feeds['weather-poll'].count).toBe(1);
+    expect(ledger(h, end)).toMatchObject({ feeds: { 'weather-poll': { count: 1 } },
+      events: { 'weather-poll': { ['late:' + rawHour(start)]: 1 } } });
+    expect(packed(h)).toHaveLength(1);
+  });
+
+  it.each(['sealed', 'marked closed'] as const)('counts a late receipt after restarting with an hour %s', async point => {
+    const h = await harness({ packs: 'weather-poll' }), now = end + 2 * minute;
+    await h.raw.capture([weather(end - minute), input(end - minute)], end - minute, []);
+    if (point === 'sealed') vi.spyOn(h.packing!, 'reserveClose').mockImplementationOnce(() => { throw new Error('synthetic interruption'); });
+    else h.onCheckpoint(() => {
+      if (!h.state.ledgers[rawHour(start)]) throw new Error('synthetic interruption');
+    });
+    await h.raw.capture([], now, []).catch(() => {});
+    const prior = h.objects.get(ledgerKeyAt(start));
+    h.onCheckpoint(); h.restart();
+    const incoming = weather(end - minute + 1);
+    await h.raw.capture([incoming, incoming], now + 1, []);
+    await h.raw.capture([], end + 62 * minute, []);
+    expect(ledger(h).feeds).toMatchObject({ 'weather-poll': { count: 1 }, getVehiclePositions: { count: 1 } });
+    if (prior) expect(h.objects.get(ledgerKeyAt(start))).toEqual(prior);
+    expect(ledger(h, end)).toMatchObject({ feeds: { 'weather-poll': { count: 1 } },
+      events: { 'weather-poll': { ['late:' + rawHour(start)]: 1 } } });
+  });
+
+  it('charges one hold and pack for each changed SQLite row and checkpoint', async () => {
+    const h = await harness({ packs: 'weather-poll' });
+    const before = h.sqlWrites();
+    await h.raw.capture([weather(start)], start, []);
+    const afterHold = h.sqlWrites();
+    await h.raw.capture([], start + 17 * minute, []);
+    expect({ hold: afterHold - before, pack: h.sqlWrites() - afterHold }).toEqual({ hold: 7, pack: 7 });
+  });
+
+  it('waits for :59 answers, buys next-day operations and deletion writes, and retains the ledger bytes at the stop', async () => {
+    const h = await harness({ packs: 'weather-poll' }), now = end + 2 * minute, at = end - minute;
+    const holdStart = h.sqlWrites();
+    await h.raw.capture([weather(at)], at, []);
+    const holdWrites = h.sqlWrites() - holdStart;
+    const heldCredit = h.state.credit.bytes;
+    expect(archiveUsage(h.storage.sql, at)).toEqual({ a: 0, b: 0 });
+    expect(heldCredit).toBeGreaterThanOrEqual(4096);
+    const budget = vi.spyOn(h.journal, 'reserveSpareWrites').mockReturnValue(false);
+    await h.raw.capture([], now, []);
+    expect(h.raw.status().packingNow).toBe(1);
+    expect(packed(h)).toHaveLength(0);
+    expect(h.objects.has(ledgerKeyAt(start))).toBe(false);
+    budget.mockRestore();
+    const meta = JSON.parse(String(h.db.prepare('SELECT body FROM dale_archive_meta').get()!.body));
+    meta.reservedBytes = 1_000_000_000_000 - CORRIDOR_RESERVE.bytes;
+    h.db.prepare('UPDATE dale_archive_meta SET body=?').run(JSON.stringify(meta));
+    const packStart = h.sqlWrites();
+    await h.raw.capture([], now, []);
+    expect(packed(h)).toHaveLength(1);
+    expect(ledger(h).feeds['weather-poll'].count).toBe(1);
+    expect(h.state.credit.bytes).toBe(heldCredit - 4096);
+    expect(h.db.prepare("SELECT class_a FROM dale_archive_days WHERE day='2026-12-25'").get()?.class_a).toBe(0);
+    expect(Number(h.db.prepare("SELECT class_a FROM dale_archive_days WHERE day='2026-12-26'").get()?.class_a)).toBeGreaterThan(0);
+    expect(h.db.prepare('SELECT day FROM dale_history_budget').get()?.day).toBe('2026-12-26');
+    expect(h.raw.status()).toMatchObject({ packingNow: 0, packedOpen: 0 });
+    expect(holdWrites).toBeGreaterThan(2);
+    expect(h.sqlWrites() - packStart).toBeGreaterThan(holdWrites);
+  });
+
+  it('saves directly when SQLite space or the hold write margin is refused', async () => {
+    for (const what of ['space', 'writes', 'transaction'] as const) {
+      const h = await harness({ packs: 'weather-poll' }), accepted = vi.fn();
+      if (what === 'space') vi.spyOn(h.storage.sql, 'databaseSize', 'get').mockReturnValue(DATABASE_HEADROOM_BYTES);
+      if (what === 'writes') expect(h.journal.reserveStorageWrites(875_000, start)).toBe(true);
+      if (what === 'transaction') h.onSyncCheckpoint(() => { throw new Error('synthetic full table'); });
+      await h.raw.capture([{ ...weather(start), onAccepted: accepted }], start, []);
+      expect(h.raw.status()).toMatchObject({ packingNow: 0, pending: 0, missing: 0 });
+      expect(h.state.ledgers[rawHour(start)]!.feeds['weather-poll']?.count).toBe(1);
+      expect(accepted).toHaveBeenCalledTimes(1);
+      expect(h.objects.size).toBe(2);
+    }
+  });
+
+  it('direct-saves a compressed original larger than the existing DPK1 reader limit', async () => {
+    const h = await harness({ packs: 'weather-poll' });
+    const response = weather(start, undefined, new Uint8Array(randomBytes(20_100_000)));
+    await h.raw.capture([response], start, []);
+    expect(h.raw.status()).toMatchObject({ packingNow: 0, pending: 0, missing: 0 });
+    const [, gzip] = [...h.objects.entries()].find(([key]) => key.endsWith('.json.gz'))!;
+    expect(gzip.byteLength).toBeGreaterThan(20_000_000);
+    expect(sha(new Uint8Array(gunzipSync(gzip)))).toBe(sha(response.bytes));
+  }, 15_000);
+
+  it('indexes boards in the hold transaction and keeps coverage across restarts', async () => {
+    const h = await harness({ packs: 'busdv-poll', atomicBoard: true }), accepted = vi.fn();
+    const sighting = { scheduledAt: start + minute, seenAt: start, stop: 'synthetic', route: '165' as const, bus: 'test', direction: null };
+    await h.raw.capture([{ ...bus(start), boardSightings: [sighting], onAccepted: accepted }], start, []);
+    h.restart(false, '');
+    expect(h.packing?.hasBusDv(start, start)).toBe(true);
+    expect(h.raw.status()).toMatchObject({ packingNow: 1, heldNow: 0, lastSavedAt: start });
+    expect(h.health.failures).toEqual([]);
+    expect(h.db.prepare('SELECT first_seen FROM dale_ghost_board').all()).toEqual([{ first_seen: start }]);
+    expect(accepted).toHaveBeenCalledTimes(1);
+    await h.raw.capture([], start + 17 * minute, []);
+    expect(h.packing?.hasBusDv(start, start)).toBe(false);
+  });
+
+  it('keeps four hours of outage receipts and drains a few quarter packs at a time', async () => {
+    const h = await harness({ packs: 'weather-poll', overflow: true });
+    h.fail('.pack');
+    const times = Array.from({ length: 16 }, (_, i) => start + i * 15 * minute);
+    for (const time of times) await h.raw.capture([weather(time)], time, []);
+    const now = start + 4 * 60 * minute;
+    expect(h.raw.status()).toMatchObject({ packingNow: 16, missing: 0 });
+    vi.spyOn(h.packing!, 'hold').mockReturnValue(false);
+    h.fail('raw/v1');
+    await h.raw.capture([weather(now)], now, []);
+    expect(h.raw.status()).toMatchObject({ packingNow: 16, pending: 1, heldNow: 1, missing: 0 });
+    vi.restoreAllMocks();
+    h.finish(); h.restart(true, '');
+    h.fail('');
+    for (let i = 0; i < 6; i++) {
+      const before = packed(h).length;
+      await h.raw.capture([], now + 2 * minute + i, []);
+      expect(packed(h).length - before).toBeLessThanOrEqual(3);
+    }
+    expect(packed(h).flatMap(([, bytes]) => readRawPack(bytes).answers.map(answer => answer.manifest.receivedAt))).toEqual(times);
+    expect(h.raw.status()).toMatchObject({ packingNow: 0, missing: 0, pending: 0 });
+  });
+
+  it.each(['pack', 'ledger'] as const)('spends no SQLite writes on a %s while operations are refused, and ends the stop once it goes through', async what => {
+    const h = await harness({ packs: 'weather-poll' }), due = start + 17 * minute;
+    await h.raw.capture([weather(start)], start, []);
+    if (what === 'ledger') await h.raw.capture([], due, []);
+    const now = what === 'pack' ? due : end + 2 * minute;
+    h.state.credit.a = h.state.credit.b = 0;
+    const refused = vi.spyOn(h.archive, 'reserveRaw').mockReturnValue('free-operation-budget');
+    await h.raw.capture([], now, []);
+    const writes = vi.spyOn(h.journal, 'reserveSpareWrites');
+    for (let i = 1; i <= 3; i++) await h.raw.capture([], now + i, []);
+    expect(writes).not.toHaveBeenCalled();
+    expect(h.raw.status()).toMatchObject({ reason: 'free-operation-budget', packingNow: what === 'pack' ? 1 : 0, missing: 0 });
+    refused.mockRestore();
+    await h.raw.capture([], now + 4, []);
+    expect(h.raw.status()).toMatchObject({ reason: 'ready', packingNow: 0 });
+    expect(h.objects.has(ledgerKeyAt(start))).toBe(what === 'ledger');
+  });
+
+  it('gives the operations back when SQLite refuses the pack', async () => {
+    const h = await harness({ packs: 'weather-poll' }), due = start + 17 * minute;
+    await h.raw.capture([weather(start)], start, []);
+    const refused = vi.spyOn(h.packing!, 'reservePack').mockReturnValue(false);
+    await h.raw.capture([], due, []);
+    const { a, b } = h.state.credit;
+    await h.raw.capture([], due + 1, []);
+    expect(h.state.credit).toMatchObject({ a, b });
+    expect(h.raw.status().packingNow).toBe(1);
+    refused.mockRestore();
+    await h.raw.capture([], due + 2, []);
+    expect(h.raw.status()).toMatchObject({ packingNow: 0, reason: 'ready' });
+  });
+
+  it('ends a storage stop or an old secret warning with a hold, but not a secret refused in the same poll', async () => {
+    const h = await harness({ packs: 'weather-poll' });
+    for (const [i, reason] of (['free-storage-budget', 'secret-response-rejected'] as const).entries()) {
+      h.state.reason = reason;
+      await h.raw.capture([weather(start + i)], start + i, []);
+      expect(h.raw.status()).toMatchObject({ reason: 'ready', packingNow: i + 1 });
+    }
+    await h.raw.capture([weather(start + 2, undefined, body('["hidden-value"]')), weather(start + 3)], start + 3, ['hidden-value']);
+    expect(h.raw.status()).toMatchObject({ reason: 'secret-response-rejected', packingNow: 3, blockedSecrets: 1 });
+  });
+
+  it('keeps an hour open until every late answer in it is saved, also after the switch is emptied', async () => {
+    const feeds = ['weather-poll', 'nws-alerts'] as const, each = RECOVER_PER_POLL / 2 + 2;
+    const h = await harness({ packs: feeds.join() }), now = end + 3 * minute;
+    await h.raw.capture([weather(start)], start, []);
+    await h.raw.capture([], start + 17 * minute, []);
+    await h.raw.capture([], end + 2 * minute, []);
+    h.fail('raw/v1');
+    await h.raw.capture(feeds.flatMap(feed => Array.from({ length: each }, (_, i) => ({ ...weather(start + 1 + i), feed }))), now, []);
+    expect(h.raw.status().pending).toBe(2 * each);
+    h.finish(); h.restart(false, '');
+    h.fail('');
+    await h.raw.capture([], end + 62 * minute, []);
+    expect(h.raw.status().pending).toBeGreaterThan(0);
+    expect(h.objects.has(ledgerKeyAt(end))).toBe(false);
+    for (let i = 1; i <= 3; i++) await h.raw.capture([], end + 62 * minute + i, []);
+    for (const feed of feeds) {
+      expect(ledger(h, end).feeds[feed].count).toBe(each);
+      expect(ledger(h, end).events[feed]).toEqual({ ['late:' + rawHour(start)]: each });
+    }
+  });
+
+  it('keeps an already packed receipt unique and direct-saves a new answer from that quarter', async () => {
+    const h = await harness({ packs: 'weather-poll' }), due = start + 17 * minute;
+    const first = weather(start), last = weather(start + 2), between = weather(start + 1);
+    await h.raw.capture([first, last], start + 2, []);
+    await h.raw.capture([], due, []);
+    h.finish(); h.restart();
+    await h.raw.capture([first, between], due + 1, []);
+    expect(h.raw.status().packingNow).toBe(0);
+    expect(h.objects.size).toBe(3);
+    await h.raw.capture([], end + 2 * minute, []);
+    expect(ledger(h).feeds['weather-poll'].count).toBe(3);
+    const objectCount = h.objects.size;
+    h.finish(); h.restart();
+    await h.raw.capture([first], end + 3 * minute, []);
+    expect(h.objects.size).toBe(objectCount);
+    expect(h.state.ledgers[rawHour(end)]).toBeUndefined();
   });
 });
