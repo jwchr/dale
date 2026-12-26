@@ -252,7 +252,7 @@ export class ArrivalConfidence {
     const contextKey = this.earlier?.contextKey;
     if (contextKey === undefined || !this.copy) return;
     try {
-      this.earlier = { contextKey, ds: await this.copy(contextKey, now) };
+      this.earlier = { contextKey, ds: await this.copy(contextKey, now, reserve) };
       this.fold(now, reserve);
     } catch {
       // Tried again while the batches are in the 6-hour hot table. The checkpoint has not moved.

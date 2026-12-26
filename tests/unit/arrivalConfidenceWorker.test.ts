@@ -133,6 +133,16 @@ describe('live fold inside the collector', () => {
       await confidence.foldAll(NOW + 2 * CATCH_UP_MS, h.spare);
       expect(confidence.status()).toMatchObject({ arrivals: 3, otherSchedule: 0, failures: 2 });
     });
+    it('reads and writes nothing when the spare write budget is used up', async () => {
+      const { h, a, stopped, confidence } = switched(), ledger = () => h.db.prepare('SELECT COUNT(*) AS n FROM dale_archive_days').get()!.n;
+      await confidence.foldAll(NOW, () => false);
+      expect(a.counts().gets).toBe(0);
+      expect(ledger()).toBe(0);
+      expect(stopped).toHaveBeenCalledExactlyOnceWith('write-budget', NOW);
+      expect(confidence.status()).toMatchObject({ folds: 0, checkpointAt: null });
+      await confidence.foldAll(NOW + CATCH_UP_MS, h.spare);
+      expect(confidence.status()).toMatchObject({ arrivals: 3, otherSchedule: 0 });
+    });
     it('skips and counts batches whose schedule has no valid copy, and goes on', async () => {
       const { h, confidence } = switched(true);
       await confidence.foldAll(NOW, h.spare);
