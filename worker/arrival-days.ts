@@ -93,11 +93,12 @@ export class ArrivalDays {
   }
   /**
    * The next lines of a date whose scheduled stop times are still to be noted. 'done' when all are, 'not-covered' when
-   * this schedule has no trip on that date. A different schedule starts the date over, which adds nothing twice.
+   * this schedule has no trip on that date. A different schedule starts an unfinished date over, which adds nothing twice,
+   * and with `recheck` a finished one too. The earlier schedule's stop times stay: the date was scheduled under both.
    */
-  nextStep(ds: Dataset, context: string, date: string): DateStep | 'done' | 'not-covered' {
+  nextStep(ds: Dataset, context: string, date: string, recheck = false): DateStep | 'done' | 'not-covered' {
     const found = this.date(date);
-    if (found?.done) return 'done';
+    if (found?.done && !(recheck && found.row.context !== context)) return 'done';
     const lines = linesOn(ds, date);
     if (!lines.length) return 'not-covered';
     const after = found?.row.context === context ? found.row.after : undefined;
@@ -121,7 +122,7 @@ export class ArrivalDays {
    */
   writeStep(step: DateStep, counters: DaysCounters): void {
     const day = +step.date.slice(6), before = this.date(step.date)?.row;
-    let gaps = before?.context === step.context ? before.gaps ?? 0 : 0;
+    let gaps = before?.gaps ?? 0;
     for (const { id, slots } of step.rows) if (this.change(id, counters, row => {
       let changed = false;
       for (const [slot, service] of slots) changed = addScheduled(row, slot, service, day) || changed;

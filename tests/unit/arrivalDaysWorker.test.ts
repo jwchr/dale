@@ -223,6 +223,36 @@ describe('arrival history by day in the Worker: scheduled stop times', () => {
     expect(dayRow(h.db, '20261104', { ...key, route: '163', schedMinute: 0 })).toBeDefined();
   });
 
+  it('a new schedule later today is noted too, and only then; yesterday keeps the one it ran under', () => {
+    const h = harness(), next = structuredClone(ds), extra = { ...key, schedMinute: 1560 };
+    next.trips = [...next.trips, { ...next.trips[0]!, id: 'LATE', serviceId: 'WK', times: next.trips[0]!.times.map(t => t! - next.trips[0]!.times[0]! + 93_600), arrivals: undefined }];
+    for (let i = 0; i < 3; i++) h.confidence.noteToday(NOW + i, yes);
+    const first = dates(h.db);
+    expect(first['20261104']).toMatchObject({ done: 1, context: 'ctx' });
+    expect(slotOf(h.db, '20261104', extra)).toBeUndefined();
+    const after = new ArrivalConfidence(h.storage, next, 'new'), reserve = vi.fn(yes);
+    for (let i = 0; i < 3; i++) after.noteToday(NOW + i, reserve);
+    expect(reserve).toHaveBeenCalledTimes(1);
+    expect(dates(h.db)['20261104']).toMatchObject({ done: 1, context: 'new' });
+    expect(dates(h.db)['20261104'].lastAt).toBeGreaterThan(first['20261104'].lastAt);
+    expect(dates(h.db)['20261103']).toEqual(first['20261103']);
+    expect([...slotOf(h.db, '20261104', extra)!.services]).toEqual([[4, 'WK']]);
+    expect([...slotOf(h.db, '20261104')!.services]).toEqual([[3, 'WK'], [4, 'WK']]);
+    // A replay finds the date done, whichever schedule it was noted under.
+    expect(noteAll(after, '20261104', ds, 'ctx')).toBe('done');
+  });
+
+  it('a date that lost stop times under one schedule stays incomplete under the next', () => {
+    const h = harness(), id = daysRowId(key, '20261104');
+    h.db.prepare('INSERT INTO dale_arrival_days VALUES(?,?,?,?,?)').run(id.route, id.direction, id.hour, id.month, '{"v":1,"svc":');
+    for (let i = 0; i < 3; i++) h.confidence.noteToday(NOW + i, yes);
+    expect(dates(h.db)['20261104']).toMatchObject({ done: 2, gaps: 1 });
+    const other = { ...ds, trips: ds.trips.map(t => ({ ...t, times: t.times.map(x => x === null ? x : x + 7200), arrivals: undefined })) } as Dataset;
+    const after = new ArrivalConfidence(h.storage, other, 'new');
+    for (let i = 0; i < 3; i++) after.noteToday(NOW + i, yes);
+    expect(dates(h.db)['20261104']).toMatchObject({ done: 2, gaps: 1, context: 'new' });
+  });
+
   it('a date whose row is full or unreadable finishes as incomplete, never as a fully known schedule', () => {
     for (const body of [JSON.stringify({ v: 1, svc: ['WK'], slots: { ['x'.repeat(MAX_ROW_BYTES - 40)]: [''] } }), '{"v":1,"svc":']) {
       const h = harness(), id = daysRowId(key, '20261104');

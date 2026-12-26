@@ -180,8 +180,8 @@ export class ArrivalConfidence {
    * measured. 'saved' after the last part, 'done' when there was nothing
    * left to note, 'not-covered' when the schedule has no trip that day, 'refused' at a limit.
    */
-  noteDate(ds: Dataset, contextKey: string, date: string, now: number, reserve: SpareWrites, options: { keep?: number; commit?: (done: boolean) => void } = {}): 'saved' | 'done' | 'more' | 'not-covered' | 'refused' {
-    const step = this.days.nextStep(ds, contextKey, date);
+  noteDate(ds: Dataset, contextKey: string, date: string, now: number, reserve: SpareWrites, options: { keep?: number; recheck?: boolean; commit?: (done: boolean) => void } = {}): 'saved' | 'done' | 'more' | 'not-covered' | 'refused' {
+    const step = this.days.nextStep(ds, contextKey, date, options.recheck);
     if (typeof step === 'string') return step;
     const size = this.storage.sql.databaseSize;
     if (!Number.isSafeInteger(size) || size >= DATABASE_HEADROOM_BYTES || historyBytes(this.read()) >= MAX_CONFIDENCE_BYTES) { this.refuse('storage-limit', now); return 'refused'; }
@@ -191,7 +191,8 @@ export class ArrivalConfidence {
   }
   /**
    * Today's scheduled stop times, a part at each call, and yesterday's if they were not finished. Early in the day on
-   * purpose: the next weekly schedule no longer has the days before it. Never throws into collection: a refusal or a
+   * purpose: the next weekly schedule no longer has the days before it. A schedule that arrives later today is noted
+   * too; yesterday keeps the one it ran under. Never throws into collection: a refusal or a
    * failure waits an hour, and a failure is counted apart from the live fold's.
    */
   noteToday(now: number, reserve: SpareWrites): void {
@@ -199,7 +200,7 @@ export class ArrivalConfidence {
     try {
       const today = localYmd(now, this.ds.meta.timezone);
       for (const date of [addDays(today, -1), today]) {
-        const result = this.noteDate(this.ds, this.contextKey, date, now, reserve);
+        const result = this.noteDate(this.ds, this.contextKey, date, now, reserve, { recheck: date === today });
         if (result === 'more' || result === 'saved') return;
         if (result === 'refused') { this.nextNoteAt = now + FOLD_MS; return; }
       }
