@@ -33,7 +33,10 @@ export interface TrainUpdateFeed {
 
 interface Terminal {
   stopId: string;
-  scheduledTime: number;
+  /** Its scheduled time, or that of the stop before it when the feed gives none. */
+  scheduledTime: number | null;
+  /** The other stops of the answer that last listed this one. */
+  others: string[];
   status: 'ahead' | 'reached' | 'cut-short';
   delay: number | null;
 }
@@ -83,30 +86,29 @@ function updateTrain(previous: TrainRecord | undefined, update: TrainUpdate, tim
   let hadDelay = previous?.hadDelay ?? false, hadNonzeroDelay = previous?.hadNonzeroDelay ?? false;
   const line = railLineById(update.route ?? '')?.code ?? previous?.line ?? null;
   if (!update.canceled) {
-    let last: { stop: TrainStop; scheduledTime: number } | undefined;
-    let stillListed = false;
+    // The last stop is the last one listed. A few answers list stops out of order, so a stop scheduled earlier than one
+    // before it is passed over. A stop with no schedule keeps its place in the list.
+    let last: TrainStop | undefined, scheduledTime: number | null = null;
     for (const stop of update.stops) {
       const delay = stopDelay(stop);
       hadDelay ||= delay !== undefined;
       hadNonzeroDelay ||= delay !== undefined && delay !== 0;
-      const priorTime = terminal?.stopId === stop.stopId ? terminal.scheduledTime : undefined;
-      stillListed ||= priorTime !== undefined;
-      let scheduledTime = stop.scheduledTime ?? stop.departureScheduledTime;
-      // A dropped stop can arrive with no schedule at all. It keeps its place, one second after the stop before it,
-      // so a dropped last stop is still the terminal when it later leaves the list.
-      if (scheduledTime === undefined && stop.skipped && last) scheduledTime = Math.max(priorTime ?? 0, last.scheduledTime + 1);
-      scheduledTime ??= priorTime;
-      // The feed lists stops in travel order, so on equal times the later one is the last stop.
-      if (scheduledTime !== undefined && (!last || scheduledTime >= last.scheduledTime)) last = { stop, scheduledTime };
+      const at: number | null = stop.scheduledTime ?? stop.departureScheduledTime ?? scheduledTime;
+      if (at !== null && scheduledTime !== null && at < scheduledTime) continue;
+      last = stop;
+      scheduledTime = at;
     }
-    if (terminal && !stillListed && (!last || last.scheduledTime < terminal.scheduledTime)) {
-      if (update.stops.length && terminal.status !== 'reached') {
-        terminal = { ...terminal, status: 'cut-short', delay: null };
-      }
-    } else if (last) {
-      const { stop, scheduledTime } = last;
-      const status = stop.skipped ? 'cut-short' : stop.time !== undefined && stop.time <= timestamp ? 'reached' : 'ahead';
-      terminal = { stopId: stop.stopId, scheduledTime, status, delay: status === 'reached' ? stopDelay(stop) ?? null : null };
+    if (last) {
+      const { stopId } = last;
+      const removed = terminal !== null && !update.stops.some(stop => stop.stopId === terminal!.stopId);
+      // A new stop at the same time or later corrects the list. Anything else means the train now ends early.
+      const endsEarly = removed && (terminal!.others.includes(stopId)
+        || (scheduledTime !== null && terminal!.scheduledTime !== null && scheduledTime < terminal!.scheduledTime));
+      if (!endsEarly) {
+        const status = last.skipped ? 'cut-short' : last.time !== undefined && last.time <= timestamp ? 'reached' : 'ahead';
+        terminal = { stopId, scheduledTime, others: update.stops.map(stop => stop.stopId).filter(id => id !== stopId),
+          status, delay: status === 'reached' ? stopDelay(last) ?? null : null };
+      } else if (terminal!.status !== 'reached') terminal = { ...terminal!, status: 'cut-short', delay: null };
     }
   }
   return { line, canceled: update.canceled, hadDelay, hadNonzeroDelay, terminal };
@@ -153,7 +155,8 @@ function validTrain(value: unknown): value is TrainRecord {
   if ((line !== null && (typeof line !== 'string' || !railLineByCode(line))) || typeof canceled !== 'boolean'
     || typeof hadDelay !== 'boolean' || typeof hadNonzeroDelay !== 'boolean' || (hadNonzeroDelay && !hadDelay)) return false;
   return terminal === null || (record(terminal) && typeof terminal.stopId === 'string' && terminal.stopId.length > 0
-    && epochSeconds(terminal.scheduledTime) && (terminal.status === 'reached' || terminal.status === 'ahead' || terminal.status === 'cut-short')
+    && (terminal.scheduledTime === null || epochSeconds(terminal.scheduledTime))
+    && Array.isArray(terminal.others) && terminal.others.every(id => typeof id === 'string') && (terminal.status === 'reached' || terminal.status === 'ahead' || terminal.status === 'cut-short')
     && (terminal.delay === null || (terminal.status === 'reached' && integer(terminal.delay) && hadDelay
       && (terminal.delay === 0 || hadNonzeroDelay))));
 }
