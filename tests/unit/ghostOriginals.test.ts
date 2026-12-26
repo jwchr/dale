@@ -295,8 +295,8 @@ it.each(['bundle-missing', 'checksum-mismatch', 'bundle-invalid'] as const)(
       });
       const packHash = key.slice(-69, -5);
       expect(page).toMatchObject({ processed: 1, done: false,
-        cursor: { after: `raw/v1/${utcDate(first)}/busdv-poll/${range.from}-${packHash}.json.gz.manifest.json` } });
-      if (fault === 'bundle-missing') bucket.get.mockImplementationOnce(async () => null);
+        cursor: { after: `raw/v1/${utcDate(first)}/busdv-poll/${range.from}-`, bad: [packHash] } });
+      bucket.get.mockClear();
       elapsed = 0;
       const resumed = await reader.step(range, page.cursor, 5000, (at, value) => {
         seen.push([at, typeof value === 'string' ? value : 'ok']);
@@ -304,8 +304,40 @@ it.each(['bundle-missing', 'checksum-mismatch', 'bundle-invalid'] as const)(
       });
       expect(resumed.done).toBe(true);
       expect(seen).toEqual([[range.from, fault], [middle, 'ok'], [later, 'ok']]);
+      expect(bucket.get.mock.calls.map(([name]) => name)).not.toContain(key);
     } finally { time.mockRestore(); }
   });
+
+it('gets past more unreadable packs than one step can open, opening each once', async () => {
+  const { bucket, put, pack, saved, reader } = packFixture();
+  const count = 2 * ORIGINALS_PER_STEP;
+  for (let i = 0; i < count; i++) saved.get(pack([put(start + i, 'a'), put(start + 10 * minute + i, 'b')]))![0]! ^= 1;
+  put(start + 12 * minute);
+  const range = { from: start, to: start + 12 * minute }, seen: (string | number)[] = [];
+  let cursor = originalsCursor(range), done = false;
+  for (let i = 0; i < 6 && !done; i++) ({ cursor, done } = await reader.step(range, cursor, performance.now() + 5000, (at, value) => {
+    seen.push(typeof value === 'string' ? value : at);
+    return true;
+  }));
+  expect(done).toBe(true);
+  expect(seen).toEqual([...Array.from({ length: count }, () => 'checksum-mismatch'), range.to]);
+  expect(bucket.get.mock.calls.filter(([key]) => key.endsWith('.pack'))).toHaveLength(count);
+});
+
+it('reports a pack lost between steps at the last moment of the range, whatever its hash', async () => {
+  for (const payload of 'abcdefgh') {
+    const { bucket, put, pack, reader } = packFixture();
+    const range = { from: start, to: start + minute }, seen: (string | number)[] = [];
+    pack([put(start), put(range.to)]);
+    const single = put(range.to, payload);
+    const take = (at: number, value: unknown) => { seen.push(typeof value === 'string' ? value : at); return true; };
+    bucket.get.mockImplementationOnce(async () => null);
+    const cursor: OriginalsCursor = { ...originalsCursor(range), after: single + '.manifest.json' };
+    const page = await reader.step(range, cursor, performance.now() + 5000, take);
+    expect(page).toMatchObject({ done: true, processed: 1 });
+    expect(seen).toEqual(['bundle-missing']);
+  }
+});
 
 it('uses only quarters proven complete by a truncated listing', async () => {
   const { bucket, put, pack, reader } = packFixture();
@@ -344,22 +376,39 @@ it('crosses UTC midnight and orders a pack and a standalone answer by hash in th
   expect(bucket.list.mock.calls[1]?.[0].startAfter).toBe(`raw/v1/2026-12-25/busdv-poll/${midnight}`);
 });
 
-it('lists a quarter with more files than one listing holds to its end before using it', async () => {
+it.each([0, 45])('lists a quarter with more files than one listing holds to its end, after %s empty minutes', async empty => {
   const { bucket, put, reader } = packFixture();
   // One answer is two files, so 501 of them do not fit in one listing of 1,000.
   const times = Array.from({ length: 501 }, (_, i) => start + i * 1000);
   for (const at of times) put(at);
-  const range = { from: start, to: times.at(-1)! }, seen: number[] = [];
-  let cursor = originalsCursor(range), done = false;
-  for (let i = 0; !done && i < 30; i++) {
-    const step = await reader.step(range, cursor, performance.now() + 15_000, at => { seen.push(at); return true; });
+  const range = { from: start - empty * minute, to: times.at(-1)! }, seen: number[] = [];
+  // Every listing after the first is asked for, and a refusal leaves the cursor where it was.
+  const first = originalsCursor(range), refused = await reader.step(range, first, performance.now() + 15_000, () => true, () => false);
+  expect(refused).toEqual({ done: false, cursor: first, processed: 0, error: undefined });
+  expect(bucket.list).toHaveBeenCalledTimes(1);
+  bucket.list.mockClear();
+  let cursor = first, done = false, steps = 0, more = 0;
+  for (; !done && steps < 30; steps++) {
+    const step = await reader.step(range, cursor, performance.now() + 15_000, at => { seen.push(at); return true; }, () => { more++; return true; });
     expect(step.error).toBeUndefined();
     ({ cursor, done } = step);
   }
   expect(done).toBe(true);
   expect(seen).toEqual(times);
   expect(bucket.list.mock.calls.slice(0, 2).map(([options]) => options.startAfter?.slice(-14)))
-    .toEqual([expect.stringContaining(String(start)), '.manifest.json']);
+    .toEqual([expect.stringContaining(String(range.from)), '.manifest.json']);
+  expect(more).toBeGreaterThan(0);
+  expect(bucket.list).toHaveBeenCalledTimes(steps + more);
+});
+
+it('moves past a quarter it already used up without calling the archive unreadable', async () => {
+  const { put, reader } = packFixture();
+  const used = put(start) + '.manifest.json', later = start + 15 * minute;
+  for (let i = 0; i < 501; i++) put(later + i * 1000);
+  const range = { from: start, to: later + 500_000 };
+  const step = await reader.step(range, { ...originalsCursor(range), after: used }, performance.now() + 15_000, () => true);
+  expect(step.error).toBeUndefined();
+  expect(step.cursor.after).toBe(`raw/v1/${utcDate(later)}/busdv-poll/${later}-`);
 });
 
 it.each(['the pack', 'a standalone answer'])('reports a pack that no longer opens after a step ended on %s', async last => {

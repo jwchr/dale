@@ -32,7 +32,7 @@ type IO = ReturnType<typeof archiveIO>;
 type Get = (key: string, cap: number) => Promise<Uint8Array<ArrayBuffer> | null | undefined>;
 type Pack = { key: string; first: number; last: number; hash: string };
 type PackedAnswer = ReturnType<typeof readRawPack<ArrayBuffer>>['answers'][number];
-type PackedReceipt = { row: Receipt; answer: PackedAnswer | OriginalError };
+type PackedReceipt = { row: Receipt; answer: PackedAnswer };
 type Ready = { position: string; row: Receipt; packed?: { answer: PackedReceipt['answer']; rest: Iterator<PackedReceipt> } };
 type Candidate = Ready | { position: string; pack: Pack };
 const receipt = (prefix: string, at: number, hash: string): Receipt =>
@@ -47,7 +47,9 @@ export class GhostOriginals {
   constructor(private readonly bucket: ArchiveReader) {}
 
   async step(range: OriginalRange, cursor: OriginalsCursor, deadline: number,
-    take: (at: number, value: Original) => boolean | Promise<boolean>
+    take: (at: number, value: Original) => boolean | Promise<boolean>,
+    /** Pays for one more listing. The caller has paid for the first. */
+    listMore: () => boolean = () => true,
   ): Promise<{ done: boolean; cursor: OriginalsCursor; processed: number; error?: ArchiveFailure }> {
     const io = archiveIO(deadline), prefix = `raw/v1/${cursor.partition}/${FEED}/`;
     const dayStart = Date.parse(cursor.partition + 'T00:00:00Z');
@@ -64,8 +66,10 @@ export class GhostOriginals {
       const objects = [...listing.objects];
       let lastKey = objects.at(-1)?.key ?? prefix;
       const complete = (at: number) => !listing.truncated || lastKey >= prefix + (quarter(at) + RAW_PACK_QUARTER_MS) + '-';
-      // The quarter to read must be whole, or a crowded one would never be read at all.
-      while (!complete(from) && listing.objects.length) {
+      // The first quarter that holds anything must be whole, or a crowded one would never be read at all.
+      const first = Math.max(from, Number(/^\d{13}/.exec(objects[0]?.key.slice(prefix.length) ?? '')?.[0] ?? 0));
+      while (!complete(first) && listing.objects.length) {
+        if (!listMore()) return stopped();
         const after = lastKey;
         listing = await io(() => this.bucket.list({ prefix, startAfter: after, limit: 1000 }));
         objects.push(...listing.objects);
@@ -83,7 +87,7 @@ export class GhostOriginals {
         if (!files) quarters.set(clock, files = new Map());
         if (pack) {
           const last = Number(pack[2]);
-          if (Math.max(at, last) >= from) files.set(key, { position: `${prefix}${Math.max(at, from)}-`,
+          if (Math.max(at, last) >= from && !next.bad?.includes(pack[3]!)) files.set(key, { position: `${prefix}${Math.max(at, from)}-`,
             pack: { key, first: at, last, hash: pack[3]! } });
         } else if (single) {
           // Either half in the listing is enough to look for both objects.
@@ -108,11 +112,13 @@ export class GhostOriginals {
             // A pack's first time is a lower bound. Its actual next answer joins the merge after the read.
             const answers = await this.openPack(candidate.pack, get, io);
             if (typeof answers !== 'string') enqueue(this.packedReceipts(prefix, answers, unused));
-            else if (!next.bad?.includes(candidate.pack.hash)) {
-              // The rest of a pack that opened in an earlier step is lost too, so it is reported from here on.
-              const at = Math.max(candidate.pack.first, from), { hash } = candidate.pack;
-              const row = [receipt(prefix, at, hash), receipt(prefix, at + 1, hash)].find(unused);
-              if (row) enqueue([{ row, answer: answers }].values());
+            else {
+              // Reported at once: whatever this pack still held from here on is lost. `bad` keeps it from being opened again.
+              if (performance.now() >= deadline) return stopped();
+              if (!await take(Math.max(candidate.pack.first, from), answers)) return stopped();
+              processed++;
+              next.bad = [...next.bad ?? [], candidate.pack.hash];
+              if (!next.after || candidate.position > next.after) next.after = candidate.position;
             }
             continue;
           }
@@ -122,15 +128,11 @@ export class GhostOriginals {
             if (processed >= (packed ? PACKED_PER_STEP : ORIGINALS_PER_STEP)
               || (!packed && gets + 2 > 2 * ORIGINALS_PER_STEP)) return stopped();
             const answer = packed?.answer;
-            let value: Original;
-            if (typeof answer === 'string') value = answer;
-            else if (answer) value = await this.verify(row, answer.manifest, async () => answer.gzip, io);
-            else value = await this.read(row, get, io);
+            const value = answer ? await this.verify(row, answer.manifest, async () => answer.gzip, io) : await this.read(row, get, io);
             if (performance.now() >= deadline) return stopped();
             if (!await take(row.at, value)) return stopped();
             processed++;
             next.after = row.position;
-            if (typeof answer === 'string') next.bad = [...next.bad ?? [], row.hash];
           }
           if (packed) enqueue(packed.rest);
         }
@@ -144,7 +146,7 @@ export class GhostOriginals {
         if (cursor.partition === utcDate(range.to)) return { done: true, cursor: next, processed };
         return { done: false, cursor: { partition: nextOriginalPartition(cursor.partition) }, processed };
       }
-      return stopped(processed ? undefined : new ArchiveFailure('archive-retry'));
+      return stopped(processed || next.after !== cursor.after ? undefined : new ArchiveFailure('archive-retry'));
     } catch (failure) {
       if (!(failure instanceof ArchiveFailure)) throw failure;
       return stopped(failure);
