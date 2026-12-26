@@ -200,7 +200,7 @@ export function FollowStops({ ds, dep, session, lang, now, live, origin, toStopI
       : stopReport && callIndex >= index && furthest ? `${s.report} · ${age(furthest.observedAt)}`
       : stopReport && gpsReport ? `${s.gpsPassSource} · ${age(gpsReport.observedAt)}`
       : busProblem === s.notReporting && lock.last ? `${s.gpsShort} · ${age(lock.last.observedAt)}` : undefined;
-    return <ChaseDrive {...{ lang, now, name, margin, message, laterStops, busNews: busProblem === s.notReporting ? undefined : busProblem, bus, busSource, onDrive, triggerId }}
+    return <ChaseDrive {...{ lang, now, name, margin, message, laterStops, busNews: busProblem, bus, busSource, onDrive, triggerId }}
       drive={drive && road && !missed ? s.yourDrive(Math.ceil(drive.seconds / 60), PARK_AND_WALK_MS / 60_000) : undefined}
       phoneSource={drive && road ? s.thisPhone(age(road.fix.at)) : undefined}
       mapDate={road?.result.state === 'ready' ? road.result.mapDate : undefined}

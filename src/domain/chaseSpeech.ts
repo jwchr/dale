@@ -3,8 +3,8 @@ type Cue = 'start' | 'margin' | 'lost' | 'returned' | 'bus';
 type Memory = { previous?: ChaseMargin; said?: ChaseMargin; at: number; pending?: 'margin' | 'returned'; bus?: string };
 
 /** The spoken change is measured from the last announcement, so small updates can add up.
- * `bus` is news that ends the chase for this stop (passed, skipped, there now, cancelled). It is said at once, whether or
- * not a number was showing, and once each. */
+ * `bus` is news about the bus itself (passed, skipped, there now, cancelled, not reporting). It is said at once, whether or
+ * not a number was showing, and once each until a number has been said again. */
 export function chaseSpeech(previous: Memory | undefined, margin: ChaseMargin | undefined, now: number, bus?: string): {
   memory?: Memory; cue?: Cue;
 } {
