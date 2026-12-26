@@ -1,7 +1,8 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 import { cellId, parseConfidenceAnswer, type ArrivalEvent, type ConfidenceKey } from '../../src/domain/arrivalConfidence';
-import { packArrival, readSlot, type DaysRow } from '../../src/domain/arrivalDays';
+import { addArrival, emptyDaysRow, packArrival, readSlot, type DaysRow } from '../../src/domain/arrivalDays';
+import { checkArrival } from '../../src/domain/arrivalDaysCompare';
 import { serviceTimeToInstant } from '../../src/domain/time';
 import { ArrivalBackfill } from '../../worker/arrival-backfill';
 import { ArrivalConfidence } from '../../worker/arrival-confidence';
@@ -51,7 +52,7 @@ describe('the check before answers move to the days', () => {
     edit(row);
     db.prepare("UPDATE dale_arrival_days SET body=? WHERE route='165' AND direction=0 AND hour=7").run(JSON.stringify(row));
   }
-  const SLOT = '420|1', clean = { same: 5, kept: 0, missing: 0, different: 0, completeTo: '20261112', totalsDiffer: {} };
+  const SLOT = '420|1', clean = { same: 5, kept: 0, missing: 0, different: 0, completeFrom: '20261108', completeTo: '20261112', totalsDiffer: {} };
   /** Read one slot, change its arrivals and pack them again. */
   const repack = (db: DatabaseSync, edit: (a: NonNullable<ReturnType<typeof readSlot>>['arrivals']) => NonNullable<ReturnType<typeof readSlot>>['arrivals']) =>
     change(db, row => { row.slots[SLOT]![0] = edit(readSlot('202611', row.svc, row.slots[SLOT])!.arrivals).map(packArrival).join(''); });
@@ -68,6 +69,42 @@ describe('the check before answers move to the days', () => {
   it('a restart at every step gives the same result', async () => {
     const { h, a } = await filled(), setting = leaseFor('check');
     expect((await run(h, a, setting, true)).check).toMatchObject(clean);
+  });
+
+  it('two buses in one slot at the same second are one entry, also when a later step reads the second one', async () => {
+    const { h, a } = await filled(), twin = at('20261110', LATE[1]!);
+    // A schedule not read before starts a new step.
+    const other = a.putSchedule('fixture-twin', copy => { copy.trips.find(t => t.id === 'T1')!.id = 'T9'; });
+    a.putBatch(twin + 10_000, [record('T9@20261110', twin, [0, '1'])], other, 'fixture-twin');
+    for (const restart of [false, true]) expect((await run(h, a, leaseFor('check'), restart)).check).toMatchObject({ ...clean, kept: 1 });
+    // Counted twice, it would hide an entry nobody measured.
+    change(h.db, row => { row.slots['421|1'] = [packArrival({ day: 10, method: 's', second: 0, delaySeconds: 0 }), 0, 1 << 9]; });
+    const status = await run(h, a, leaseFor('check'), true);
+    expect(status.check).toMatchObject({ same: 5, kept: 1, totalsDiffer: { 20261110: { saved: 2, replayed: 1 } } });
+    expect(JSON.stringify(status)).not.toContain('420|1');
+  });
+
+  it('the live fold moving on during a check does not count a date twice', async () => {
+    const { h, a } = await filled(at('20261112', '12:00')), setting = leaseFor('check');
+    const move = (checkpoint: number) => {
+      const meta = JSON.parse(String(h.db.prepare('SELECT body FROM dale_arrival_meta WHERE id=1').get()!.body));
+      h.db.prepare('UPDATE dale_arrival_meta SET body=? WHERE id=1').run(JSON.stringify({ ...meta, checkpoint }));
+    };
+    await new ArrivalBackfill(h.storage, h.confidence, a.reader, ds, 'ctx', setting).step(LATER, h.spare);
+    move(LATER);
+    expect((await run(h, a, setting)).check).toMatchObject({ same: 4, checkedTo: at('20261112', '07:09'), totalsDiffer: {} });
+  });
+
+  it('a first day that has not come still compares both histories', async () => {
+    const { h, a } = await filled();
+    expect((await run(h, a, leaseFor('check', '2026-11-20'))).check).toMatchObject({ same: 0, histories: { slots: 1, same: 1 } });
+  });
+
+  it('a gap too long to keep makes no difference', () => {
+    const row = emptyDaysRow(), arrival = { day: 10, method: 'g' as const, second: 0, delaySeconds: 60, gapSeconds: 300_000 };
+    addArrival(row, SLOT, 'WK', arrival);
+    expect(checkArrival(row, '202611', SLOT, arrival)).toBe('same');
+    expect(checkArrival(row, '202611', SLOT, { ...arrival, delaySeconds: 61 })).toBe('kept');
   });
 
   it('finds a missing arrival', async () => {
@@ -101,10 +138,10 @@ describe('the check before answers move to the days', () => {
   });
 
   it('an unreadable row in either history counts once and holds up no other hour', async () => {
-    for (const table of ['dale_arrival_rows', 'dale_arrival_days']) {
+    for (const [table, text] of [['dale_arrival_rows', '{"v":1,'], ['dale_arrival_days', '{"v":1,'], ['dale_arrival_rows', '{"v":1}'], ['dale_arrival_rows', '{"v":2,"cells":{}}']] as const) {
       const { h, a } = await filled();
       h.confidence.apply([event('20261104', 60, { key: { ...key, route: '166' } })], NOW, yes);
-      h.db.prepare(`UPDATE ${table} SET body='{"v":1,' WHERE route='165' AND direction=0 AND hour=7`).run();
+      h.db.prepare(`UPDATE ${table} SET body=? WHERE route='165' AND direction=0 AND hour=7`).run(text);
       const status = await run(h, a, leaseFor('check'));
       expect(status).toMatchObject({ state: 'done', check: { histories: { slots: 2, same: 1, unavailable: 1 } } });
     }
@@ -124,7 +161,7 @@ describe('the check before answers move to the days', () => {
 
   it('with a first day it judges only the dates it read from the start', async () => {
     const { h, a } = await filled();
-    expect((await run(h, a, leaseFor('check', '2026-11-11'))).check).toMatchObject({ same: 3, missing: 0, totalsDiffer: {}, histories: { same: 1 } });
+    expect((await run(h, a, leaseFor('check', '2026-11-11'))).check).toMatchObject({ same: 3, missing: 0, completeFrom: '20261111', totalsDiffer: {}, histories: { same: 1 } });
   });
 
   it('compares every hour once when there are more than one step takes', async () => {
@@ -182,6 +219,19 @@ describe('answers from the days', () => {
     expect(days.answer(key)).toMatchObject({ scheduledDays: { measured: 1, scheduled: 2, from: '2026-11-05', to: '2026-11-06' } });
     h.db.prepare("DELETE FROM dale_arrival_dates WHERE date='20261105'").run();
     expect(days.answer(key)).toMatchObject({ scheduledDays: { measured: 1, scheduled: 1, from: '2026-11-06', to: '2026-11-06' } });
+    // Never an older span when the newest date is the one that is incomplete.
+    h.db.prepare("UPDATE dale_arrival_dates SET done=2 WHERE date='20261106'").run();
+    expect(days.answer(key)).not.toHaveProperty('scheduledDays');
+  });
+
+  it('say nothing about scheduled days once the newest noted date is old', () => {
+    const { h, days } = both(), weekdays = ['20261102', '20261103', '20261104'];
+    for (const date of weekdays) for (let i = 0; i < 20 && h.confidence.noteDate(ds, 'ctx', date, NOW, yes) === 'more'; i++);
+    h.confidence.apply(weekdays.map(d => event(d, 120, { serviceId: 'WK' })), NOW, yes);
+    insert(h.db, at('20261106', '12:00'), []); h.confidence.fold(NOW, yes);
+    expect(days.answer(key)).toMatchObject({ scheduledDays: { measured: 2, scheduled: 2, to: '2026-11-04' } });
+    insert(h.db, at('20261107', '12:00'), []); h.confidence.fold(NOW + 2 * 3600_000, yes);
+    expect(days.answer(key)).not.toHaveProperty('scheduledDays');
   });
 
   it('are never a guess: a slot that cannot be read, or a date with no day type, is an error', () => {

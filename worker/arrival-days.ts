@@ -6,7 +6,7 @@ import { addArrival, addScheduled, cellFromDays, daysRowId, dayArrivalOf, emptyD
   type DayArrival, type DaysRow, type DayTypeLookup, type SlotMonth } from '../src/domain/arrivalDays';
 import { checkArrival, compareHour, type HourRows, type OldNew, type ReplayCheck } from '../src/domain/arrivalDaysCompare';
 import { cellId, isoDate, MAX_LATE_SECONDS, type ArrivalEvent, type ConfidenceCell, type ConfidenceKey, type MeasuredDays, type ServiceDayType } from '../src/domain/arrivalConfidence';
-import { addDays } from '../src/domain/time';
+import { addDays, localYmd } from '../src/domain/time';
 import type { Dataset } from '../src/domain/types';
 import type { HistoryStorage } from './history-journal';
 
@@ -41,6 +41,13 @@ export interface DaysBatch {
 /** Some lines of one date, ready to write. */
 export interface DateStep { date: string; context: string; rows: { id: RowId; slots: [string, string][] }[]; types: Types; lastAt: number; after: string; done: boolean; incomplete: boolean }
 const bytesOf = (text: string) => new TextEncoder().encode(text).byteLength;
+
+/** Throws for an old row that is not in the format, as `ArrivalConfidence` does. */
+function oldCells(text: string): Record<string, ConfidenceCell> {
+  const row = JSON.parse(text) as { v?: unknown; cells?: Record<string, ConfidenceCell> | null };
+  if (row?.v !== 1 || typeof row.cells !== 'object' || row.cells === null) throw new Error('confidence-row-invalid');
+  return row.cells;
+}
 
 export class ArrivalDays {
   constructor(private readonly storage: HistoryStorage) {
@@ -155,23 +162,28 @@ export class ArrivalDays {
     const incomplete = this.storage.sql.exec('SELECT COUNT(*) AS n FROM dale_arrival_dates WHERE done=2').toArray()[0];
     return { incompleteDates: Number(incomplete?.n ?? 0), scheduledDates: Number(row?.n ?? 0), firstScheduledDate: row?.first ?? null, lastScheduledDate: row?.last ?? null };
   }
-  /** Each replayed arrival against its own slot. `matched` gets the kept entries found, by service date. */
-  check(batch: DaysBatch, out: ReplayCheck, matched: Record<string, number>): void {
+  /**
+   * Each replayed arrival against its own slot. `matched` gets the kept entries found, by service date. Two buses in one
+   * slot at the same second are one entry, so `recent` holds the entries found lately. Returns the ones found now.
+   */
+  check(batch: DaysBatch, out: ReplayCheck, matched: Record<string, number>, recent: ReadonlySet<string>): string[] {
+    const found = new Set<string>();
     for (const { id, arrivals } of batch.rows.values()) {
-      const text = this.body(id), seen = new Set<string>();
+      const text = this.body(id);
       let row: DaysRow | undefined;
       try { row = text === undefined ? undefined : this.parse(text); } catch { out.different += arrivals.length; continue; }
       for (const { slot, arrival } of arrivals) {
-        const result = checkArrival(row, id.month, slot, arrival), entry = `${slot}|${arrival.day}`;
-        // Two buses in one slot at the same second are one entry.
-        if (result === 'same' && seen.has(entry)) { out.kept++; continue; }
-        out[result]++;
-        if (result !== 'same') continue;
-        seen.add(entry);
-        const date = id.month + String(arrival.day).padStart(2, '0');
+        const result = checkArrival(row, id.month, slot, arrival);
+        if (result !== 'same') { out[result]++; continue; }
+        const date = id.month + String(arrival.day).padStart(2, '0'), entry = `${id.route}|${id.direction}|${date}|${slot}`;
+        const again = recent.has(entry) || found.has(entry);
+        found.add(entry);
+        if (again) { out.kept++; continue; }
+        out.same++;
         matched[date] = (matched[date] ?? 0) + 1;
       }
     }
+    return [...found];
   }
   /**
    * The next hours of both histories side by side. Returns where to go on, or undefined when every hour is done. Reads only.
@@ -188,7 +200,7 @@ export class ArrivalDays {
       const days = this.storage.sql.exec('SELECT month,body FROM dale_arrival_days WHERE route=? AND direction=? AND hour=? ORDER BY month', ...place).toArray();
       for (const r of [...old, ...days]) bytes += String(r.body).length;
       try {
-        for (const r of old) hour.old[String(r.day_type) as ServiceDayType] = (JSON.parse(String(r.body)) as { cells: Record<string, ConfidenceCell> }).cells;
+        for (const r of old) hour.old[String(r.day_type) as ServiceDayType] = oldCells(String(r.body));
         for (const r of days) hour.months.push({ month: String(r.month), row: this.parse(String(r.body)) });
         compareHour(hour, typeOf, timeZone, out, arrivals);
       } catch { out.slots++; out.unavailable++; } // A row that cannot be read counts once and holds up no other hour.
@@ -210,10 +222,12 @@ export class ArrivalDays {
     return out;
   }
   /** "Measured on N of the last M scheduled days" for one slot, up to the last date that ended before `finishedBy`. */
-  scheduled(key: ConfidenceKey, finishedBy: number, since: string | undefined): MeasuredDays | undefined {
+  scheduled(key: ConfidenceKey, finishedBy: number, since: string | undefined, timeZone: string): MeasuredDays | undefined {
     if (since === undefined) return undefined;
-    const last = this.storage.sql.exec("SELECT MAX(date) AS date FROM dale_arrival_dates WHERE done=1 AND json_extract(body,'$.lastAt')<=?", finishedBy).toArray()[0]?.date;
-    if (typeof last !== 'string') return undefined;
+    // An incomplete newest date counts as the last one too, so the span never ends quietly before it.
+    const last = this.storage.sql.exec("SELECT MAX(date) AS date FROM dale_arrival_dates WHERE done>0 AND json_extract(body,'$.lastAt')<=?", finishedBy).toArray()[0]?.date;
+    // With no schedule noted for the newest dates, "the last M days" would be old ones. One day may still be under way.
+    if (typeof last !== 'string' || last < addDays(localYmd(finishedBy - 6 * 3600_000, timeZone), -2)) return undefined;
     // A line's first date is only partly saved, so the span starts after it.
     const first = addDays(since, 1), from = addDays(last, 1 - SCHEDULED_SPAN_DAYS), start = first > from ? first : from;
     const noted = new Set(this.storage.sql.exec('SELECT date FROM dale_arrival_dates WHERE done=1 AND date BETWEEN ? AND ?', start, last).toArray().map(r => String(r.date)));

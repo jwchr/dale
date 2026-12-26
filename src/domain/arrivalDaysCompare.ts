@@ -1,7 +1,7 @@
 // The proof before the answers move to the history kept by day (docs/plans/2026-12-25-arrival-history-by-day.md, step 3).
 // Counts only. Both checks read the new rows with `readSlot`, never with the code that wrote them.
 import { cellId, datesOf, type ConfidenceCell, type ConfidenceKey, type ServiceDayType } from './arrivalConfidence';
-import { cellFromDays, compareArrivals, readSlot, type DayArrival, type DaysRow, type DayTypeLookup, type SlotMonth } from './arrivalDays';
+import { asStored, cellFromDays, compareArrivals, readSlot, type DayArrival, type DaysRow, type DayTypeLookup, type SlotMonth } from './arrivalDays';
 
 /** `same`: the kept entry itself. `kept`: the rule keeps another arrival of that slot and date. `missing` and `different` must stay 0. */
 export interface ReplayCheck { same: number; kept: number; missing: number; different: number }
@@ -14,7 +14,7 @@ export function checkArrival(row: DaysRow | undefined, month: string, slot: stri
   if (!found) return 'different';
   const kept = found.arrivals.find(a => a.day === arrival.day);
   if (!kept) return 'missing';
-  const order = compareArrivals(kept, arrival);
+  const order = compareArrivals(kept, asStored(arrival));
   return order === 0 ? 'same' : order < 0 ? 'kept' : 'different';
 }
 
