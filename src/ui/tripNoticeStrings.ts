@@ -15,7 +15,7 @@ export const tripNoticeStrings = {
     tunnelName: 'Lincoln Tunnel + helix',
     refresh: 'Refresh',
     checking: 'Port Authority, checking…',
-    checkFailed: (at: string) => `${at}, could not check again`,
+    checkFailed: (at: string) => `${at}, check failed`,
   },
   es: {
     notice: (lines: readonly string[]) => `Aviso de NJ Transit para la ${list('es', lines)}`,
@@ -28,6 +28,6 @@ export const tripNoticeStrings = {
     tunnelName: 'Lincoln Tunnel + hélice',
     refresh: 'Actualizar',
     checking: 'Port Authority, comprobando…',
-    checkFailed: (at: string) => `${at}, no se pudo volver a comprobar`,
+    checkFailed: (at: string) => `${at}, sin respuesta`,
   },
 };

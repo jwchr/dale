@@ -26,10 +26,11 @@ function TunnelLine({ tunnel, lang, refresh, read }: { tunnel: NonNullable<Retur
   const at = s.tunnelAt(readingTime(tunnel.timeStamp as string, lang));
   useEffect(() => { if (asked && read === 'ok') { setAsked(false); setAnswer(at); } }, [read]);
   const shown = !asked ? at : read === 'failed' ? s.checkFailed(at) : s.checking;
-  // The dot and the last number each stay with the words before them on a narrow phone (design check).
+  // The dot and the last number each stay with the words before them on a narrow phone, and the time is bold (design checks).
+  const [before, time, after] = crossingLine({ ...tunnel, crossingDisplayName: s.tunnelName }, lang).replace(' · ', '\u00a0· ').replace(/ (\d+\))$/, '\u00a0$1').split(/(\d[\d,.]* min)/, 3);
   return <>
     <button type="button" className="trip-tunnel" onClick={() => { setAsked(true); refresh(); }}>
-      {crossingLine({ ...tunnel, crossingDisplayName: s.tunnelName }, lang).replace(' · ', '\u00a0· ').replace(/ (\d+\))$/, '\u00a0$1')}{' '}
+      {before}<strong>{time}</strong>{after}{' '}
       <span className="small muted">{shown}<span aria-hidden="true">{'\u00a0'}↻</span><span className="sr-only">. {s.refresh}</span></span>
     </button>
     <span className="sr-only" role="status">{asked ? shown : answer}</span>

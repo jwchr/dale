@@ -91,8 +91,8 @@ test('a tap on the tunnel line asks again, says so, and keeps the last reading w
   await line.click();
   await expect(line).toContainText('checking…');
   release();
-  await expect(line).toContainText('12 min (usually 9) Port Authority, 7:48 AM, could not check again');
-  await expect(page.getByRole('status').filter({ hasText: 'could not check' })).toHaveCount(1);
+  await expect(line).toContainText('12 min (usually 9) Port Authority, 7:48 AM, check failed');
+  await expect(page.getByRole('status').filter({ hasText: 'check failed' })).toHaveCount(1);
   answers = true;
   await line.click();
   await expect(line).toContainText('checking…');
