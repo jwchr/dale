@@ -80,15 +80,17 @@ export function FollowStops({ ds, dep, session, lang, now, live, origin, toStopI
     && dep.pattern.stopIds[p.stopCall!.stopIndex] === p.stopCall!.stopId && !session.stopChanges?.indices.includes(p.stopCall!.stopIndex));
   const furthest = calls.reduce<typeof calls[number] | undefined>((best, p) =>
     !best || p.stopCall!.stopIndex >= best.stopCall!.stopIndex ? p : best, undefined);
+  // The bus's own GPS shows how far it has got, whether or not it has passed the rider's stop yet (Codex, #597).
+  const gpsReached = session.gpsPass && session.gpsPass.vehicleId === lock.vehicleId ? session.gpsPass.reached : -1;
   const passed = session.phase === 'passed' ? passedEvidence(session) : undefined;
   const originGps = origin && ['gps', 'gps-estimate'].includes(origin.bus.stop.evidence?.kind ?? '') ? origin.bus.stop.evidence! : undefined;
   const originTime = originGps?.at ?? origin?.bus.stop.scheduledAt;
   const originName = origin && stopName(dep.pattern.stopIds[origin.index]!);
   const stillComing = !originGps && origin && furthest?.stopCall && lock.status === 'tracked'
-    && now - furthest.observedAt <= LIVE_MAX_AGE_MS && furthest.stopCall.stopIndex < origin.index ? furthest : undefined;
+    && now - furthest.observedAt <= LIVE_MAX_AGE_MS && furthest.stopCall.stopIndex < origin.index && gpsReached < origin.index ? furthest : undefined;
   const originIndex = origin ? origin.index - Number(!!stillComing) : dep.stopIndex - 1;
   const from = Math.max(departure.stopIndex ?? originIndex, furthest?.stopCall?.stopIndex ?? -1,
-    passed?.source === 'gps' ? session.gpsPass!.reached : -1);
+    gpsReached);
   const times = tripStopTimes(ds, dep);
   const snapshot = live?.snapshot;
   const predictions = snapshot?.updates.state === 'ok' && !snapshot.cancelledAt && now - snapshot.receivedAt <= LIVE_MAX_AGE_MS
