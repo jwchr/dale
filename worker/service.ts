@@ -96,6 +96,9 @@ const GHOST_BOARD_HEALTH_RESET = 'ghost-board-health-reset-v1';
 const ALERTS_TIMEOUT_MS = 8_000;
 const unavailable = (): NormalizedFeed => ({ feed: { state: 'unavailable' }, observations: [], updates: [] });
 const POLL_MS = HISTORY_INTERVAL_MS;
+/** How long a rider's request waits for a slow NJ Transit answer while the last saved one is still fresh (B2).
+ * Each saved answer keeps its own time, so the app shows its real age. NJ Transit itself may take 15 seconds. */
+const RIDER_WAIT_MS = 2_500;
 /** Bus positions change about every 15 seconds (Mac backup, Nov 27, 2026: report age p50 7 s, p90 13 s), so
  * saving them every 30 seconds lost about half the reports. One extra raw-only answer halfway between polls
  * (Jeff, Nov 27, 2026: "Yes, every 15 s"). Trip updates and everything else keep the 30-second pace. */
@@ -450,6 +453,17 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         return true;
       }
       return false;
+    }
+    /** With nothing saved that is still fresh when the limit ends, a rider waits for the whole answer: an empty or
+     * stale one would be worse than a slow one. One fresh feed is enough: a feed that fails once keeps its last
+     * answer (keepFresh), so a missing one has been failing for two minutes, and waiting on it would slow every read. */
+    private riderWait(): Promise<void> | undefined {
+      const atLimit = clock() + RIDER_WAIT_MS;
+      const fresh = (feed: SavedFeed | undefined) => aged(liveFeed(feed, atLimit), atLimit).state === 'ok';
+      if (!fresh(this.saved.vehicles) && !fresh(this.saved.updates)) return this.liveReady;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const limit = new Promise<void>(resolve => { timer = setTimeout(resolve, RIDER_WAIT_MS); });
+      return Promise.race([this.liveReady, limit]).finally(() => clearTimeout(timer));
     }
     async alarm(): Promise<void> {
       this.alarmArmedAt = undefined;
@@ -1113,7 +1127,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         // Keep the original alarm timing and let a demand-started pass finish after the response.
         const finishing = this.pending.then(armAfterPoll, () => { this.collectionError = true; return armAfterPoll(); });
         if (started) this.ctx.waitUntil?.(finishing);
-        await this.liveReady;
+        await this.riderWait();
       } else await armAfterPoll();
       const trip = url.searchParams.get('trip')!, date = url.searchParams.get('date')!, vehicle = url.searchParams.get('vehicle');
       const now = clock(), vehicles = liveFeed(this.saved.vehicles, now), updates = liveFeed(this.saved.updates, now);
