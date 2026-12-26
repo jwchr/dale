@@ -23,7 +23,7 @@ const RAW_BYTE_LIMIT = BYTE_LIMIT - CORRIDOR_RESERVE.bytes, RAW_A_LIMIT = A_LIMI
 const DAY = 86400_000, HOUR = 3600_000;
 /** One slot an hour for 32 days, each reused when its hour comes round again, so old marks need no deletes. */
 const MARK_SLOTS = 768;
-interface ArchiveState { v: 1; reservedBytes: number; verifiedObjects: number; failures: number; reason: string; lastAttemptAt?: number; lastSuccessAt?: number; nextAt?: number }
+interface ArchiveState { v: 1; reservedBytes: number; verifiedObjects: number; failures: number; reason: string; lastAttemptAt?: number; lastSuccessAt?: number; nextAt?: number; markedAt?: number }
 const initial = (): ArchiveState => ({ v: 1, reservedBytes: 0, verifiedObjects: 0, failures: 0, reason: 'waiting' });
 const date = (now: number) => new Date(now).toISOString().slice(0, 10);
 const encode = (text: string) => new TextEncoder().encode(text);
@@ -59,11 +59,11 @@ export class HistoryArchive {
   }
   /** Notes the total once an hour, before that hour's first reservation, so the Data page can say how much was saved
    * in the last day, week and month (E13). One row an hour, inside the units each reservation already holds. */
-  private mark(total: number, now: number) {
-    const hour = Math.floor(now / HOUR), slot = hour % MARK_SLOTS;
-    const last = this.storage.sql.exec('SELECT at FROM dale_archive_marks WHERE slot=?', slot).toArray()[0];
-    if (last && Math.floor(Number(last.at) / HOUR) === hour) return;
-    this.storage.sql.exec('INSERT INTO dale_archive_marks(slot,at,bytes) VALUES(?,?,?) ON CONFLICT(slot) DO UPDATE SET at=excluded.at,bytes=excluded.bytes', slot, now, total);
+  private mark(state: ArchiveState, now: number) {
+    // An upload that began before the hour can reserve after a save in the next one: never date a total before the last mark.
+    if (Math.floor(now / HOUR) <= Math.floor((state.markedAt ?? -HOUR) / HOUR)) return;
+    this.storage.sql.exec('INSERT INTO dale_archive_marks(slot,at,bytes) VALUES(?,?,?) ON CONFLICT(slot) DO UPDATE SET at=excluded.at,bytes=excluded.bytes', Math.floor(now / HOUR) % MARK_SLOTS, now, state.reservedBytes);
+    state.markedAt = now;
   }
   /** Storage reserved since 1, 7 and 30 days ago, to the nearest hour. While the marks are younger than that,
    * `since` is the first mark, so a short count never passes for a whole month. Undefined before the first mark. */
@@ -100,7 +100,7 @@ export class HistoryArchive {
         // The 33-day window drops a day only at UTC midnight, so retry then rather than a full day later (Neon DEEP Nov 26, B1-5).
         state.nextAt = Date.parse(date(now) + 'T00:00:00Z') + DAY; this.write(state); return false;
       }
-      this.mark(state.reservedBytes, now);
+      this.mark(state, now);
       state.reservedBytes += bytes; state.lastAttemptAt = now; state.reason = 'archiving';
       debitArchiveUsage(this.storage.sql, now, 2, 2);
       this.write(state); return true;
@@ -130,7 +130,7 @@ export class HistoryArchive {
       const state = this.read(), totals = archiveUsage(this.storage.sql, now);
       if (bytes > 0 && state.reservedBytes + bytes >= RAW_BYTE_LIMIT) return 'free-storage-budget';
       if (totals.a + a > RAW_A_LIMIT || totals.b + b > RAW_B_LIMIT) return 'free-operation-budget';
-      this.mark(state.reservedBytes, now);
+      this.mark(state, now);
       state.reservedBytes += bytes;
       debitArchiveUsage(this.storage.sql, now, a, b);
       this.write(state);
@@ -141,7 +141,7 @@ export class HistoryArchive {
   reserveDerivedBytes(bytes: number, now: number): boolean {
     const state = this.read();
     if (state.reservedBytes + bytes >= RAW_BYTE_LIMIT) return false;
-    this.mark(state.reservedBytes, now);
+    this.mark(state, now);
     state.reservedBytes += bytes;
     this.write(state);
     return true;
@@ -202,7 +202,7 @@ export class HistoryArchive {
     } catch { this.failure(now); }
   }
   status(now: number) {
-    const state = this.read(), totals = archiveUsage(this.storage.sql, now);
+    const { markedAt: _markedAt, ...state } = this.read(), totals = archiveUsage(this.storage.sql, now);
     const sqlWriteBudgetRemaining = this.journal.storageWritesRemaining(now);
     const oldestUnarchivedAt = this.journal.oldestUnarchivedAt();
     return { configured: true, ...state, saved: this.savedLately(state.reservedBytes, now), ...(sqlWriteBudgetRemaining < 8 ? { reason: 'sql-write-budget' } : {}), sqlWriteBudgetRemaining,

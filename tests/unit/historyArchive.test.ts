@@ -194,6 +194,15 @@ describe('verified permanent private archive', () => {
     // Each hour's slot is reused, so the table stays at 32 days.
     expect(Number(h.db.prepare('SELECT COUNT(*) AS n FROM dale_archive_marks').get()!.n)).toBeLessThanOrEqual(768);
   });
+  it('keeps the whole day when a save that began before the hour reserves after a later one', async () => {
+    const HOUR = 3600_000, h = await harness(), start = Date.parse('2026-11-04T10:55:00Z'); h.journal.setEnabled(true, start);
+    expect(h.archive.reserveRaw(10, 0, 0, 0, start - 5 * HOUR)).toBeUndefined();
+    expect(h.archive.reserveRaw(100, 0, 0, 0, start + 6 * 60_000)).toBeUndefined();
+    expect(h.archive.reserveRaw(50, 0, 0, 0, start)).toBeUndefined();
+    const next = h.archive.status(start + 23 * HOUR + 5 * 60_000);
+    expect(next.saved!.day.bytes).toBe(150);
+    expect(next).not.toHaveProperty('markedAt');
+  });
   it('counts what the finished-day files reserve too, when they are the first thing saved in an hour', async () => {
     const HOUR = 3600_000, h = await harness(), start = Date.parse('2026-11-04T00:10:00Z'); h.journal.setEnabled(true, start);
     expect(h.archive.reserveRaw(100, 0, 0, 0, start)).toBeUndefined();
