@@ -101,7 +101,7 @@ const en = {
     leaveHome: 'Leave home', leaveHere: 'Leave from here', leaveNow: 'Leave now', tomorrow: 'tomorrow',
     bus: (stop: string) => `Bus arrives at ${stop}`, arrives: (station: string) => `Arrives at ${station}`,
     total: (total: string, bus: string) => `Total time: ${total} / ${bus} by bus`, byBus: (bus: string) => `${bus} by bus`,
-    miles: (mi: string) => `${mi}mi`, minutes: (n: number) => `${n} min`, seconds: (n: number) => `${n} s`,
+    miles: (mi: string) => `${mi} mi`, minutes: (n: number) => `${n} min`, seconds: (n: number) => `${n} s`,
     roadIntro: 'Road times: estimated from road speeds, no traffic. Data © ',
     osmCredit: 'OpenStreetMap contributors', roadCredit: ' (ODbL), routing by FOSSGIS.',
     mapError: 'Report a map error', savedDate: (at: number, tz: string) => `Road times from ${roadDateFormat('en', tz).format(at)}`,
@@ -922,7 +922,7 @@ const es: Strings = {
     leaveHome: 'Sal de casa', leaveHere: 'Sal de aquí', leaveNow: 'Sal ahora', tomorrow: 'mañana',
     bus: (stop: string) => `El autobús llega a ${stop}`, arrives: (station: string) => `Llega a ${/^Terminal\b/.test(station) ? 'la ' : ''}${station}`,
     total: (total: string, bus: string) => `Tiempo total: ${total} / ${bus} en autobús`, byBus: (bus: string) => `${bus} en autobús`,
-    miles: (mi: string) => `${mi}mi`, minutes: (n: number) => `${n} min`, seconds: (n: number) => `${n} s`,
+    miles: (mi: string) => `${mi} mi`, minutes: (n: number) => `${n} min`, seconds: (n: number) => `${n} s`,
     roadIntro: 'Tiempos de recorrido: estimados por la velocidad de las vías, sin tráfico. Datos © ',
     osmCredit: 'colaboradores de OpenStreetMap', roadCredit: ' (ODbL), rutas de FOSSGIS.',
     mapError: 'Reportar un error del mapa', savedDate: (at: number, tz: string) => {
