@@ -33,7 +33,7 @@ export interface TrainUpdateFeed {
 
 interface Terminal {
   stopId: string;
-  /** Its scheduled time, or that of the stop before it when the feed gives none. */
+  /** Its own scheduled time, kept if a later answer leaves it out; that of the stop before it if it never had one. */
   scheduledTime: number | null;
   /** The other stops of the answer that last listed this one. */
   others: string[];
@@ -101,10 +101,12 @@ function updateTrain(previous: TrainRecord | undefined, update: TrainUpdate, tim
     }
     if (last) {
       const { stopId } = last;
+      const own = last.scheduledTime ?? last.departureScheduledTime;
+      if (own === undefined && terminal?.stopId === stopId) scheduledTime = terminal.scheduledTime ?? scheduledTime;
       const removed = terminal !== null && !update.stops.some(stop => stop.stopId === terminal!.stopId);
       // A new stop scheduled at the same time or later corrects the list. Anything else means the train now ends early.
       const endsEarly = removed && (terminal!.others.includes(stopId)
-        || (terminal!.scheduledTime !== null && (scheduledTime === null || scheduledTime < terminal!.scheduledTime)));
+        || (terminal!.scheduledTime !== null && (own === undefined || own < terminal!.scheduledTime)));
       if (!endsEarly) {
         const status = last.skipped ? 'cut-short' : last.time !== undefined && last.time <= timestamp ? 'reached' : 'ahead';
         terminal = { stopId, scheduledTime, others: update.stops.map(stop => stop.stopId).filter(id => id !== stopId),
