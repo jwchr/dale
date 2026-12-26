@@ -9,7 +9,7 @@ export const NO_RAIL_DROP_OFF = 2;
 export const MAX_RAIL_MINUTE = 48 * 60 - 1;
 
 const MINUTE_MS = 60_000;
-const MIN_CHANGE_MS = 2 * MINUTE_MS;
+export const MIN_CHANGE_MS = 2 * MINUTE_MS;
 export const MIN_CHANGE_SECAUCUS_MS = 5 * MINUTE_MS;
 const MAX_CHANGE_MS = 60 * MINUTE_MS;
 
@@ -122,6 +122,7 @@ export function parseRailSchedule(value: unknown): RailSchedule {
 export interface RailLeg {
   line: string;
   trainNumber: string;
+  date: string;
   headsign: string;
   from: number;
   to: number;
@@ -156,7 +157,6 @@ interface Boarding {
 interface LegInstance {
   leg: RailLeg;
   trip: RailRun;
-  date: string;
 }
 interface RailIndex {
   byStation: Map<number, Boarding[]>[];
@@ -225,8 +225,8 @@ function findLegs(
         for (let i = stop + 1; i < trip.calls.length; i++) {
           const [station, arrival, , flags] = trip.calls[i]!;
           if (station !== to || flags & NO_RAIL_DROP_OFF) continue;
-          found.push({ leg: { line: trip.line, trainNumber: trip.trainNumber, headsign: trip.headsign, from, to,
-            departs, arrives: start + arrival * MINUTE_MS }, trip, date });
+          found.push({ leg: { line: trip.line, trainNumber: trip.trainNumber, date, headsign: trip.headsign, from, to,
+            departs, arrives: start + arrival * MINUTE_MS }, trip });
           // A later visit can make a connection possible after a long wait.
           if (!allArrivals) break;
         }
@@ -242,10 +242,10 @@ function connections(first: LegInstance[], last: LegInstance[], station: number)
   first.sort((a, b) => b.leg.departs - a.leg.departs || a.leg.arrives - b.leg.arrives);
   const byDate = new Map<string, Map<RailRun, Connection>>();
   for (const second of last) {
-    const choices = byDate.get(second.date) ?? new Map<RailRun, Connection>();
-    byDate.set(second.date, choices);
+    const choices = byDate.get(second.leg.date) ?? new Map<RailRun, Connection>();
+    byDate.set(second.leg.date, choices);
     for (const initial of first) {
-      if (initial.date === second.date && initial.leg.trainNumber === second.leg.trainNumber) continue;
+      if (initial.leg.date === second.leg.date && initial.leg.trainNumber === second.leg.trainNumber) continue;
       const waitMs = second.leg.departs - initial.leg.arrives;
       if (!(waitMs >= MIN_CHANGE_MS && waitMs <= MAX_CHANGE_MS)) continue;
       const tight = waitMs < MIN_CHANGE_SECAUCUS_MS;

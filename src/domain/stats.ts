@@ -1,7 +1,10 @@
 import { validServiceDate } from './liveBus';
+import { railLineByCode, railLines } from './railLines';
 import { addDays, localHour, localYmd, parseYmd, zonedWallTime } from './time';
 
 export const STATS_PATH = '/v1/stats';
+// A CORS-safelisted Accept value lets older apps keep their exact bus-only response.
+export const STATS_TRAINS_ACCEPT = 'application/json;profile=dale-train-stats';
 export const STATS_ZONE = 'America/New_York';
 export const STATS_REGIONS = ['nj', 'north', 'bergen', 'lines'] as const;
 export const STATS_ROUTES = ['163', '164', '165', '166'] as const;
@@ -21,6 +24,7 @@ export function statsClock(at: number) {
 /** True when day (YYYY-MM-DD) is the calendar date before now's Eastern date; from midnight to 3 AM the
  * newest finished Transit Trouble day is two calendar days back, so the page names its date instead. */
 export const isCalendarYesterday = (day: string, now: number) => statsDate(addDays(localYmd(now, STATS_ZONE), -1)) === day;
+export const trainWeekStart = (day: string) => statsDate(addDays(day.replaceAll('-', ''), -6));
 /** The instant a service day starts: 3 AM Eastern on that date. */
 export function statsDayStart(day: string) {
   const [y, m, d] = parseYmd(day.replaceAll('-', ''));
@@ -89,12 +93,42 @@ export interface StatsRecords {
   mostMiles: { date: string; miles: number } | null;
   since: string;
 }
+export type TrainPercentile = number | 'early' | 'over' | null;
+export interface TrainLineStats {
+  line: string;
+  measured: number;
+  notMeasured: number;
+  cutShort: number;
+  canceled: number;
+  knownDays: number;
+  allDays: number;
+  onTimeShare: number | null;
+  median: TrainPercentile;
+  nineInTen: TrainPercentile;
+  /** No known days, but at least one day with the all-zero readings of rule 7. */
+  zeroOnly?: true;
+}
+interface TrainWindow {
+  lines: TrainLineStats[];
+  unknownLine: number;
+}
+export interface TrainStats {
+  yesterday: TrainWindow & { date: string; partial: boolean };
+  week: TrainWindow & { from: string; through: string; countedDays: number; partial: number };
+}
+export const trainLineTotal = ({ measured, notMeasured, cutShort, canceled }: TrainLineStats) =>
+  measured + notMeasured + cutShort + canceled;
+export function trainOnTimePercent(share: number) {
+  if (share === 0 || share === 1) return share * 100;
+  return Math.min(99, Math.max(1, Math.round(share * 100)));
+}
 export interface AvailableStats extends StatsSnapshot {
   sourceAt: number;
   since: string;
   yesterday: YesterdayStats | null;
   ghost: GhostStats | null;
   records: StatsRecords | null;
+  trains?: TrainStats;
 }
 export type StatsResponse = AvailableStats | { statsVersion: 1; state: 'off' };
 
@@ -130,17 +164,46 @@ const ghost = shape({ through: isStatsDate, latest: maybe(count), partial: v => 
   week: maybe(shape({ scheduled: count, moved: count, gpsNotMoved: count, boardNoGps: count, neither: count })) });
 const records = shape({ since: isStatsDate, worstDelay: maybe(shape({ delayMs: count, since: maybe(isStatsDate), sourceAt: instant })),
   busiestDay: maybe(shape({ date: isStatsDate, distinct: count })), mostMiles: maybe(shape({ date: isStatsDate, miles: count })) });
+const bounded = (min: number, max: number): Check => v => typeof v === 'number' && count(v) && v >= min && v <= max;
+const percentile = (min: number, max: number) => maybe(v => v === 'early' || v === 'over' || bounded(min, max)(v));
+const trainLineFields = { line: (v: unknown) => typeof v === 'string' && !!railLineByCode(v),
+  measured: count, notMeasured: count, cutShort: count, canceled: count, knownDays: bounded(0, 7), allDays: bounded(1, 7),
+  onTimeShare: maybe(v => typeof v === 'number' && v >= 0 && v <= 1), median: percentile(0, 120), nineInTen: percentile(1, 121) };
+const trainLine = shape(trainLineFields);
+const zeroOnlyLine = shape({ ...trainLineFields, zeroOnly: v => v === true });
+const trainLines: Check = v => Array.isArray(v) && v.length <= railLines().length
+  && Array.from(v).every(row => trainLine(row) || zeroOnlyLine(row));
+const trainWindow = { lines: trainLines, unknownLine: count };
+const trainsShape = shape({
+  yesterday: shape({ ...trainWindow, date: isStatsDate, partial: v => typeof v === 'boolean' }),
+  week: shape({ ...trainWindow, from: isStatsDate, through: isStatsDate, countedDays: bounded(1, 7), partial: bounded(0, 7) }),
+});
+function validTrainWindow(window: TrainWindow, days: number) {
+  return new Set(window.lines.map(row => row.line)).size === window.lines.length && window.lines.every(row =>
+    trainLineTotal(row) > 0 && row.allDays === days && row.knownDays <= row.allDays && (!row.zeroOnly || row.knownDays === 0)
+    && (row.measured === 0 ? row.onTimeShare === null && row.median === null && row.nineInTen === null
+      : row.knownDays > 0 && row.onTimeShare !== null && row.median !== null && row.nineInTen !== null));
+}
+function parseTrains(value: unknown): TrainStats | undefined {
+  if (!trainsShape(value)) return;
+  const trains = value as TrainStats, { yesterday, week } = trains;
+  if (week.through !== yesterday.date || week.from !== trainWeekStart(week.through)
+    || week.partial > week.countedDays || (yesterday.partial && week.partial === 0)
+    || !validTrainWindow(yesterday, 1) || !validTrainWindow(week, week.countedDays)
+    || (week.lines.length === 0 && week.unknownLine === 0)) return;
+  return trains;
+}
 const available = shape({ ...snapshot, yesterday: maybe(yesterday), ghost: maybe(ghost), records: maybe(records) });
 const off = shape({ statsVersion: snapshot.statsVersion, state: v => v === 'off' });
 
 export function parseStats(value: unknown): StatsResponse | undefined {
   if (off(value)) return value as StatsResponse;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return;
+  const { trains: rawTrains, ...bus } = value as Record<string, unknown>;
   // Older version-1 snapshots and checkpoints have no restart note.
-  if (value && typeof value === 'object' && !Array.isArray(value) && !Object.hasOwn(value, 'milesRestartAt')) {
-    value = { ...value, milesRestartAt: null };
-  }
-  if (!available(value)) return;
-  const data = value as AvailableStats;
+  if (!Object.hasOwn(bus, 'milesRestartAt')) bus.milesRestartAt = null;
+  if (!available(bus)) return;
+  const data = bus as unknown as AvailableStats;
   if (data.sourceAt > data.generatedAt || data.since > data.serviceDay || statsClock(data.sourceAt).day !== data.serviceDay) return;
   let after = statsDayStart(data.serviceDay);
   if (data.milesRestartAt !== null && (data.milesRestartAt < after || data.milesRestartAt > data.sourceAt)) return;
@@ -162,5 +225,6 @@ export function parseStats(value: unknown): StatsResponse | undefined {
   }
   const week = data.ghost?.week;
   if (week && week.moved + week.gpsNotMoved + week.boardNoGps + week.neither > week.scheduled) return;
-  return data;
+  const trains = parseTrains(rawTrains);
+  return trains ? { ...data, trains } : data;
 }

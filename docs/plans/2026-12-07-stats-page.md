@@ -174,7 +174,9 @@ Jeff's OK; until then the page says "Stats are not turned on yet".
 Each part of the answer carries its own date or time: `sourceAt` (when the Worker received the last counted GPS
 answer, not a per-bus reading time) for sections 1 to 4,
 `yesterday.date` for section 5, `ghost.through` for section 6, and `records.since` plus `records.worstDelay.sourceAt`
-for section 7. When `sourceAt` is more than 5 minutes old the page shows a stale warning above the live sections; it measures how
+for section 7. Requests with `Accept: application/json;profile=dale-train-stats` can also get optional `trains` windows
+for the latest counted train service day and the seven service dates through that day, with coverage and aggregate counts by line.
+When `sourceAt` is more than 5 minutes old the page shows a stale warning above the live sections; it measures how
 old the last counted answer is.
 The stats code writes no logs, so the checkpoint and its IDs never reach Worker logs.
 
