@@ -1,0 +1,37 @@
+# How good NJ Transit's arrival times are, by route (E1, D102)
+
+Owner request: D102, item 2 (Jeff, Dec 10, 2026) asks for a score of NJ Transit's arrival estimates by route on Stats, next to the count of scheduled trips that showed up. The count is live. This is the plan for the score. Risky (reads the private archive, writes to the live store): two outside reviews.
+
+## What you will see
+On Stats, one line per route, for example: **"When NJ Transit says 10 minutes: 79% came within 3 minutes. Usually 1 min later than it said."** with the number of arrivals checked and the days they cover. One line, not a new screen. A real screenshot goes to Jeff before it is live.
+
+- "Usually" is the middle error, in whole minutes. Under 1 minute either way reads "Usually within a minute of what it said".
+- A route with fewer than 100 checked arrivals in the last 28 days shows "Not enough checked yet" (at 100, the share is good to about 10 points either way at best).
+- The line is about NJ Transit's estimate, never about whether the bus was late against the timetable, which Stats already shows.
+
+## Counting rules
+1. Exactly the rules in `docs/ETA_BACKTEST.md`, steps 1b and 2b. The scoring class moves from `scripts/eta-backtest-core.ts` to `src/domain/` unchanged and both the offline tool and the nightly job use it, so there is one set of rules and the offline tool can check the job.
+2. Only passes between two GPS fixes are scored. A fix at the stop has no honest later bound.
+3. A trip reported by more than one bus is left out and counted, and the number left out is kept with every day. In the first run that was 18.5% of trips, far over the 1% limit in `docs/ETA_BACKTEST.md`, so step 1 below comes first.
+4. One row per service day, route and lead time (5, 10, 15, 20, 30 minutes): the number of arrivals per half minute of error, from 10 minutes early to 30 minutes late with both ends open, and the number with no usable estimate by reason. "Within 3 minutes" is an error from 180 seconds early up to, not including, 180 seconds late. Days are added up from these counts, never from daily medians.
+5. A day counts only when its saves cover it (the backtest's own rule) and at most 5% of them lack the estimates. Days before Dec 26, 2026 are not used: their saves left the estimates out in busy hours, so they would describe quiet hours only.
+
+## How it is built
+1. **Find out why 18.5% of trips show more than one bus, and fix the shared rule.** It may be real bus swaps, a bus still carrying its last trip, or the same bus in both NJ Transit feeds. The app's own arrival history groups buses the same way, so it may have the same fault. Its own reviewed change. Nothing in this plan shows on Stats until the share is under 1%, or a reviewed change to that limit says why the rest is safe to leave out.
+2. **Move the scorer** to `src/domain/`, no change in results: the first run's saved report must come out equal on the same input.
+3. **Nightly job**, built like the train lateness job (`docs/plans/2026-12-26-train-lateness.md`): its own small table, a checkpoint after every step, its own daily allowance, one result file in the archive named by date, method and content hash, and a named reason on `/v1/collection` when it stops. It runs after the bus counts and the train job.
+   - Cost: a day is about 2,880 saves and their receipts, so about 5,800 reads; the allowance is 7,200 reads, 300 list calls and 1,000 writes a day. That is about 230,000 reads in 32 days, inside the same shared limit that already stops Stats work before raw saving (`TROUBLE_LEDGER_LIMITS`, #607).
+   - A trip's estimates are kept only while it runs. When it ends it becomes counts. **Before building the table, the size of that working state is measured on a real weekday**; if it is over 4 MB, only the 10-minute lead time is kept.
+4. **Stats answer and screen.** Totals by route only in the public Stats answer. No trip, bus or stop is in it.
+
+## Other ways looked at
+- **Counting inside the no-GPS recount's nightly read**, which already reads every save once: fewer reads, but its working state already fills 9 to 11 of its 16 MB on a weekday, so there is no safe room.
+- **Counting live as estimates arrive:** no archive reads, but many more writes in the store that saving depends on, and a mistake could not be recounted.
+
+## Checked before building
+- [TransitApp ETA-Accuracy-Benchmark](https://github.com/TransitApp/ETA-Accuracy-Benchmark): no license listed, so read only, nothing copied. It samples estimates by how far away the bus is, allows more error further out, and counts early buses more strictly than late ones, since an early bus is a missed bus. Its limits fall on half minutes, so the rows keep half-minute counts and a score like it can be worked out later without recounting.
+- [gtfs-realtime-bindings](https://github.com/MobilityData/gtfs-realtime-bindings) (Apache 2.0): already in Dale. The saves are already decoded, so nothing new is needed.
+- Dale's own scorer (#600), archive reader and nightly step runner: reused.
+
+## Not in this plan
+- Correcting NJ Transit's times. In the first result buses mostly came one to two minutes later than it said, so a small correction might help, but `docs/ETA_BACKTEST.md` step 3 requires it to win on held-out days first.

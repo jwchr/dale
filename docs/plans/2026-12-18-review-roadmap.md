@@ -44,7 +44,7 @@ table in the pull request that finishes an item, and delete the file when every 
 | B6 | One failed NJ Transit login retries sooner than an hour | `worker/` bus login | done, #486 |
 | B7 | Rate limit on public reads; minimum length for the owner secret; stop recording wrong codes past the cap | `worker/service.ts`, `read-limit.ts`, `owner-history.ts`, `ride-alerts.ts` | done, live Dec 25, 8:46 PM ET (300 requests a minute per address) |
 | B8 | Transit Trouble reads the fresh local copy like the other stats jobs (short plan first); weather and miles filled in | `worker/transit-trouble-summary.ts` | open |
-| B9 | Cheaper proof than a full read-back after every save (plan first); a read-back drill script that opens a raw file from the archive (G4 changes how saves are proved; plan them together) | `worker/raw-archive.ts`, `scripts/` | in progress: plan #583; steps 1 and 2 live (#587, #594); step 3, weather only for two full days, is next |
+| B9 | Cheaper proof than a full read-back after every save (plan first); a read-back drill script that opens a raw file from the archive (G4 changes how saves are proved; plan them together) | `worker/raw-archive.ts`, `scripts/` | in progress: plan #583; steps 1 and 2 live (#587, #594); step 3, weather only (#606), live Dec 26 and running for two full UTC days |
 | B10 | Road distances, never straight-line, in feet and miles, in Near me and Get me home (was A14; the walking-distance source goes through the "Checked before building" step and is fetched by a Worker route, so it follows the B rules) | `worker/`, `src/ui/rescueStrings.ts`, `i18n.ts` | done, #584 |
 
 ## C. Saved data that no screen shows (D108: "make a page for each ... a link on the main page")
@@ -75,7 +75,7 @@ terms do not allow it gets an owner-key page instead.
 
 | # | Item | Decision | Done when | Status |
 | --- | --- | --- | --- | --- |
-| E1 | Count of scheduled trips that showed up; per-route score of NJ Transit's estimates | D102 | Stats shows, per route and day, scheduled trips vs trips seen live, and how far NJ Transit's estimates were off, with the sample size | open |
+| E1 | Count of scheduled trips that showed up; per-route score of NJ Transit's estimates | D102 | Stats shows, per route and day, scheduled trips vs trips seen live, and how far NJ Transit's estimates were off, with the sample size | in progress: the trip count is live; the estimate score is planned in `docs/plans/2026-12-26-estimate-score.md` |
 | E2 | Smooth chase map dot | D102 | The bus dot glides between reports instead of jumping, and never moves past the last reported position | done, #501 |
 | E3 | Bus crowding; per-car train crowding | D102 | Where the feed carries crowding, the bus or train shows it with source and age; where it does not, nothing is shown | done, #579, live Dec 26 |
 | E4 | Lincoln Tunnel helix traffic, refreshed by tapping the time (its outside data source goes through the Control Center's API list first) | D102 | See the item | done (#601), live and checked Dec 26: the tunnel line under a saved trip is a button that asks Port Authority's reading again. No new source was needed: that reading runs along Route 495 from the Turnpike to New York, helix included |
@@ -112,8 +112,8 @@ math. Rows in its order of value; Worker rows follow the B rules.
 | --- | --- | --- | --- |
 | G1 | Daily copy of closed archive days to the Mac | Each closed day is copied and its file count and hashes checked against the archive | open |
 | G2 | Stats lateness rebuilt on GPS arrivals, one count per trip at one fixed stop (today it reads "stopped at" reports NJ Transit does not send) | Stats shows trips checked, 5+ and 10+ late and the worst trip from GPS arrivals, with a new method version | done, #519 and #539 |
-| G3 | Accuracy check: NJ Transit's predictions and the "Usually" range scored against GPS arrivals (offline script, private archive) | A dated result file gives error by how far ahead the prediction was, and the range's real coverage | in progress: the scoring tool (#600); the first run on saved days is under way |
-| G4 | Raw archive packed per feed every 15 minutes, each answer kept byte for byte with its own hash (plan first) (plan together with B9) | Plan reviewed; then packs restore every answer exactly and writes drop by about 95% | in progress: plan #583; steps 1 and 2 live (#587, #594); step 3, weather only for two full days, is next |
+| G3 | Accuracy check: NJ Transit's predictions and the "Usually" range scored against GPS arrivals (offline script, private archive) | A dated result file gives error by how far ahead the prediction was, and the range's real coverage | in progress: the scoring tool (#600) and its first result, in `docs/ETA_BACKTEST.md`; a four-week run for the "Usually" range is under way |
+| G4 | Raw archive packed per feed every 15 minutes, each answer kept byte for byte with its own hash (plan first) (plan together with B9) | Plan reviewed; then packs restore every answer exactly and writes drop by about 95% | in progress: plan #583; steps 1 and 2 live (#587, #594); step 3, weather only (#606), live Dec 26 and running for two full UTC days |
 | G5 | "Measured on N of the last M scheduled days" on the history card and the dashboard range | The card names measured and scheduled days; no-show days are never folded into the histogram | in progress with G9: the scheduled days are saved from step 2 on; the app line is step 4 of the plan |
 | G6 | Bus check headline from the band holding the middle trip; "It varies" when no band holds most | The headline can no longer contradict the bars | done, #501 |
 | G7 | Holidays, Christmas week and storm days kept out of ordinary weekdays (`docs/plans/2026-12-04-unusual-days.md`) | See the plan | open |
