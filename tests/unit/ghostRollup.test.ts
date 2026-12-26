@@ -11,14 +11,14 @@ import { BOARD_KEEP_MS, GhostBoardStore, type BoardIndexHealth } from '../../wor
 import { GhostOriginals } from '../../worker/ghost-originals';
 import { appendGhostRuns, GHOST_MISS_RULE, ghostBucket, ghostBusId, ghostFixRecorder, ghostSchedule, makeGhostRollup, matchGhostBoards,
   oftenMissing, oftenMissingRuns, ghostRunsComplete, restartGhostRuns, settleGhostPending, type GhostBucket, type GhostRollup, type GhostRuns, type GhostRunsCheckpoint, type GhostTrips } from '../../worker/ghost-rollup';
-import { A_LIMIT, CORRIDOR_RESERVE, HistoryArchive, type HistoryBucket } from '../../worker/history-archive';
+import { HistoryArchive, type HistoryBucket } from '../../worker/history-archive';
 import { HISTORY_INTERVAL_MS, HistoryJournal, MAX_BATCH_BYTES, type HistoryStorage } from '../../worker/history-journal';
 import { createNormalizer, NORMALIZED_MAX_BYTES, type NormalizedFeed } from '../../worker/normalize';
 import { GHOST_ROLLUP_MAX_BYTES, parseGhostRollup, readGhostRollup, readOwnerRoutes, rollupKey } from '../../worker/owner-routes';
 import { ARCHIVE_TURN_MS } from '../../worker/pool';
 import { newRawArchiveState, RawArchive } from '../../worker/raw-archive';
 import { createFeedClass, createRouter } from '../../worker/service';
-import { readGhostRuns, readTrouble, retainGhostBoardFixes, TransitTrouble, TROUBLE_LIMITS } from '../../worker/transit-trouble';
+import { readGhostRuns, readTrouble, retainGhostBoardFixes, TransitTrouble, TROUBLE_LEDGER_LIMITS, TROUBLE_LIMITS } from '../../worker/transit-trouble';
 import { METHOD_VERSION } from '../../worker/transit-trouble-summary';
 import { ArchiveFailure, BATCHES_PER_STEP, TroubleArchive } from '../../worker/transit-trouble-archive';
 import { MAX_POLL_GAP, dayWindow, flushGhostFixes, foldPoll, isoDate, matchContext, newWork, readBatch, utcDate, type TroubleBatch } from '../../worker/transit-trouble-reducer';
@@ -2367,9 +2367,9 @@ describe('Ghost rollup round twelve (CodeRabbit, #428)', () => {
   it('CR12-1 skips the private probe instead of spending the public page\'s last R2 credits', async () => {
     const h = replayHarness();
     h.seal(AT, batch(h.ds, AT));
-    // Exactly the private probe's 12 Class A operations are left before the corridor reserve.
+    // Exactly the private probe's 12 Class A operations are left before Stats' own ledger limit.
     h.db.prepare('INSERT INTO dale_archive_days(day,class_a,class_b) VALUES(?,?,?)')
-      .run(utcDate(nextMorning), A_LIMIT - CORRIDOR_RESERVE.a - 12, 0);
+      .run(utcDate(nextMorning), TROUBLE_LEDGER_LIMITS.a - 12, 0);
     await run(h);
     expect(await h.latest()).toBe(rollupDate);
     expect(h.available.has(rollupKey(rollupDate))).toBe(false);

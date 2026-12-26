@@ -54,6 +54,8 @@ export interface BusSession {
   lastReceivedAt?: number;
   /** Known skipped stops remain a warning for this trip until it ends; never assume a detour was undone. */
   stopChanges?: { indices: number[]; observedAt: number };
+  /** When NJ Transit last reported this trip cancelled, kept after the live answers stop. */
+  cancelledAt?: number;
   /** A checked feed gap or a lost connection to Dale is separate from the last vehicle report. */
   officialFeed?: { state: OfficialFeedState; checkedAt: number };
   /** Source and receipt time for the pending identity change, which is not accepted history. */
@@ -121,7 +123,7 @@ export type BusSessionEvent =
   | { type: 'observation'; obs: VehicleObservation; source: PositionSource; receivedAt: number }
   | { type: 'official_skips'; tripInstanceId: TripInstanceId; indices: number[]; observedAt: number; now: number }
   | { type: 'feed_status'; tripInstanceId: TripInstanceId; state: OfficialFeedState; now: number }
-  | { type: 'official_cancellation'; tripInstanceId: TripInstanceId; now: number };
+  | { type: 'official_cancellation'; tripInstanceId: TripInstanceId; observedAt?: number; now: number };
 
 const finiteTime = (n: number): boolean => Number.isFinite(n) && n >= 0;
 const isClosed = (s: BusSession): boolean => s.phase === 'left' || s.phase === 'ended';
@@ -326,7 +328,10 @@ export function reduceBusSession(session: BusSession, event: BusSessionEvent): B
     }
     case 'official_cancellation': {
       const lock = reduceLock(session.lock, event);
-      return lock === session.lock ? session : { ...session, lock: { ...lock, pending: undefined }, pendingPosition: undefined };
+      const reported = event.tripInstanceId === session.departure.tripInstanceId && event.observedAt !== undefined
+        && finiteTime(event.observedAt) && event.observedAt <= now ? Math.max(session.cancelledAt ?? 0, event.observedAt) : session.cancelledAt;
+      if (lock === session.lock && reported === session.cancelledAt) return session;
+      return { ...session, lock: { ...lock, pending: undefined }, pendingPosition: undefined, ...(reported !== undefined ? { cancelledAt: reported } : {}) };
     }
     case 'confirm_pending': {
       const pending = session.lock.pending;
