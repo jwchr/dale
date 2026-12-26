@@ -309,18 +309,27 @@ describe('a trip two buses report (Dec 26, 2026)', () => {
     expect(arrivals(deriveArrivals(ds, [...later, ...running('A')]))).toEqual(alone);
   });
 
+  /** The saved position as it was before Dec 26, 2026: its key ended at the stops, with no bus. */
+  const savedBefore = (first: ReturnType<typeof sample>): GpsContinuity =>
+    Object.fromEntries(Object.entries(deriveArrivals(ds, [first]).gps).map(([key, carry]) => [key.split('\u0000').slice(0, 2).join('\u0000'), carry]));
+
   it('continues a position saved before buses were told apart, for one bus only', () => {
-    const [first, second] = running(''), before = deriveArrivals(ds, [first!]);
-    expect(Object.keys(before.gps)).toEqual([expect.stringMatching(/^T1@20261104\u0000[0-9a-z]+$/)]);
-    const next = deriveArrivals(ds, [{ ...second!, vehicleId: 'A' }, sample('B', 3.5, 1)], {}, before.gps);
+    const [first, second] = running('');
+    const next = deriveArrivals(ds, [{ ...second!, vehicleId: 'A' }, sample('B', 3.5, 1)], {}, savedBefore(first!));
     expect(arrivals(next)).toEqual([['S1', 0.5]]);
     expect(Object.keys(next.gps).map(k => k.split('\u0000')[2]).sort()).toEqual(['A', 'B']);
   });
 
   it('does not hand that saved position to a bus that only waits at the last stop', () => {
-    const [first, second] = running(''), before = deriveArrivals(ds, [first!]);
-    const next = deriveArrivals(ds, [sample('B', 4, 0.6), { ...second!, vehicleId: 'A' }], {}, before.gps);
+    const [first, second] = running('');
+    const next = deriveArrivals(ds, [sample('B', 4, 0.6), { ...second!, vehicleId: 'A' }], {}, savedBefore(first!));
     expect(arrivals(next)).toEqual([['S1', 0.5]]);
+  });
+
+  it('does not hand the position of a bus with no number to one that has it (Neon #611)', () => {
+    const [first, second] = running(''), before = deriveArrivals(ds, [first!]);
+    expect(arrivals(deriveArrivals(ds, [{ ...second!, vehicleId: 'A' }], {}, before.gps))).toEqual([]);
+    expect(arrivals(deriveArrivals(ds, [second!], {}, before.gps))).toEqual([['S1', 0.5]]);
   });
 
   it('tells buses apart by a short tag that is not the bus number', () => {

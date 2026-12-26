@@ -684,6 +684,8 @@ it('does not list a bus parked at the last stop under a trip that has not starte
   // NJ Transit's 7:00 trip, reported from 4:30 on by the bus still waiting where the trip will end.
   d.fold(state, { records: ['04:30', '05:30', '06:30', '06:58', '07:04'].map(clock => fix(clock, end)) }, now);
   expect(d.answer(state, query, now).items).toEqual([]);
+  // It saves nothing, so parked buses never take the places other trips need.
+  expect(state.trips).toEqual({});
   // The run itself still counts, at its own time.
   d.fold(state, { records: [fix('07:21', middle), fix('07:43', end)] }, now);
   expect(d.answer(state, query, now).items).toMatchObject([{ portAuthority: { evidence: { kind: 'gps-estimate', at: at('07:43'), minutesLate: 3 } } }]);
@@ -719,6 +721,22 @@ it('follows each bus on a trip by itself, across restarts, and keeps no bus numb
   // A bus silent for over 30 minutes is forgotten.
   place('07:51', 'PRIVATE-OTHER-BUS', 1);
   expect(Object.keys(h.saved().trips[tripInstanceId]!.fixes!)).toHaveLength(1);
+});
+
+it('judges the age of a saved position by its own bus, not another on the same trip (CodeRabbit #611)', () => {
+  const d = createEarlierDomain(ds), state = fresh(), id = 'T1@20261104', stop = (n: number) => ds.stops.find(s => s.id === String(n))!;
+  const place = (clock: string, vehicleId: string, position: number) => {
+    const a = stop(Math.floor(position) + 1), b = stop(Math.floor(position) + 2), share = position % 1;
+    return { observation: { tripInstanceId: id, vehicleId, observedAt: at(clock), lat: a.lat! + (b.lat! - a.lat!) * share, lon: a.lon! + (b.lon! - a.lon!) * share } };
+  };
+  d.fold(state, { records: [place('07:18', 'one', 0.8)] }, now);
+  // The first bus passes stop 1 between its own two positions, while the other's report is half an hour newer.
+  d.fold(state, { records: [place('07:20', 'one', 1.1), place('07:49', 'two', 0.5)] }, now);
+  expect(state.trips[id]!.est?.[1]).toBeGreaterThan(at('07:18'));
+  expect(state.trips[id]!.est?.[1]).toBeLessThan(at('07:20'));
+  // Then the silent one ages out, and a rejected position alone never keeps it.
+  d.fold(state, { records: [place('07:51', 'two', 0.5)] }, now);
+  expect(Object.keys(state.trips[id]!.fixes!)).toHaveLength(1);
 });
 
 it('hands the one position kept before buses were told apart to the first bus seen', () => {

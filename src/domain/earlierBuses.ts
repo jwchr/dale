@@ -138,15 +138,14 @@ export function createEarlierDomain(ds: Dataset) {
     // Each bus reporting a trip is followed on its own, and the first one at a stop counts.
     for (const [id, buses] of fixes) {
       const m = keep(id); if (!m) continue;
-      const row = state.trips[id] ??= { gps: {}, predictions: {} };
       const line = m.pattern.stopIds.map(s => stopById.get(s));
       const startsAt = tripTimeAt(ds, m.trip, m.date, 0), endsAt = tripTimeAt(ds, m.trip, m.date, line.length - 1);
-      // By the reports' own time, not the clock: a replay reads batches that are hours old.
-      const newest = Math.max(...[...buses.values()].flat().map(f => f.at));
-      const saved: Record<string, GpsCarry> = Object.fromEntries(Object.entries(row.fixes ?? {}).filter(([, c]) => newest - c[0] <= GPS_CONTINUITY_MS));
-      for (const [bus, seen] of buses) {
-        const list = seen.filter(f => onTripRun(f, startsAt, endsAt, line.at(-1)));
-        if (!list.length) continue;
+      const onRun = [...buses].map(([bus, seen]) => [bus, seen.filter(f => onTripRun(f, startsAt, endsAt, line.at(-1)))] as const)
+        .filter(([, list]) => list.length);
+      // A bus only waiting for the trip saves nothing: it would take a place another trip needs.
+      if (!onRun.length) continue;
+      const row = state.trips[id] ??= { gps: {}, predictions: {} }, saved: Record<string, GpsCarry> = { ...row.fixes };
+      for (const [bus, list] of onRun) {
         const r = gpsPasses(line, list, saved[bus] ?? row.fix);
         delete row.fix;
         if (r.carry) saved[bus] = r.carry;
@@ -157,7 +156,10 @@ export function createEarlierDomain(ds: Dataset) {
           if (!row.progress || pass.stopIndex > row.progress[1]) row.progress = [pass.at, pass.stopIndex];
         }
       }
-      if (Object.keys(saved).length) row.fixes = saved;
+      // By the reports' own time, not the clock: a replay reads batches that are hours old.
+      const newest = Math.max(...onRun.flatMap(([, list]) => list.map(f => f.at)));
+      const kept = Object.entries(saved).filter(([, c]) => newest - c[0] <= GPS_CONTINUITY_MS);
+      if (kept.length) row.fixes = Object.fromEntries(kept); else delete row.fixes;
     }
     for (const u of batch.tripChanges ?? []) {
       if (typeof u.tripInstanceId !== 'string' || !validAt(u.observedAt)) continue;
