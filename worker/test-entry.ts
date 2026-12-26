@@ -24,8 +24,10 @@ const fake = (async (url: RequestInfo | URL, init?: RequestInit) => {
 export class BusFeed extends createFeedClass(ds, fake, () => now) {}
 export class RoutingGate extends Gate {
   constructor(state: ConstructorParameters<typeof Gate>[0], env: ConstructorParameters<typeof Gate>[1]) {
-    super(state, env, async (url) => {
-      const target = new URL(String(url));
+    super(state, env, async function (this: unknown, url: RequestInfo | URL, init?: RequestInit) {
+      // Cloudflare's own fetch refuses to be called as a method of another object, so this stand-in does too.
+      if (this !== undefined && this !== globalThis) throw new TypeError('Illegal invocation');
+      const target = new URL(new Request(url, init).url);
       if (target.hostname !== 'routing.example.test') throw new Error('Unexpected routing host');
       const count = target.searchParams.get('destinations')?.split(';').length ?? 0;
       return Response.json({ code: 'Ok', durations: [Array(count).fill(60)], distances: [Array(count).fill(1000)] });
