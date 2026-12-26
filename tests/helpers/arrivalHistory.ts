@@ -52,8 +52,8 @@ export function archive() {
     const key = `v1/${new Date(attempt).toISOString().slice(0, 10)}/batches/${String(attempt).padStart(13, '0')}-${sha(raw)}.json.gz`;
     objects.set(key, gzipSync(raw)); return key;
   };
-  const putSchedule = (version: string) => {
-    const copy = structuredClone(ds); copy.meta.feedVersion = version;
+  const putSchedule = (version: string, change?: (copy: typeof ds) => void) => {
+    const copy = structuredClone(ds); copy.meta.feedVersion = version; change?.(copy);
     const raw = Buffer.from(JSON.stringify(copy)), hash = sha(raw);
     objects.set(`v1/schedules/${sha(version).slice(0, 24)}/${hash}.json.gz`, gzipSync(raw));
     return `${version}:${hash}`;

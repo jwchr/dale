@@ -39,7 +39,7 @@ export interface DaysBatch {
   types: Map<string, Types>;
 }
 /** Some lines of one date, ready to write. */
-export interface DateStep { date: string; context: string; rows: { id: RowId; slots: [string, string][] }[]; types: Types; lastAt: number; after: string; done: boolean }
+export interface DateStep { date: string; context: string; rows: { id: RowId; slots: [string, string][] }[]; types: Types; lastAt: number; after: string; done: boolean; incomplete: boolean }
 const bytesOf = (text: string) => new TextEncoder().encode(text).byteLength;
 
 export class ArrivalDays {
@@ -110,14 +110,14 @@ export class ArrivalDays {
    * this schedule has no trip on that date. A different schedule starts an unfinished date over, which adds nothing twice,
    * and with `recheck` a finished one too. The earlier schedule's stop times stay: the date was scheduled under both.
    */
-  nextStep(ds: Dataset, context: string, date: string, recheck = false): DateStep | 'done' | 'not-covered' {
+  nextStep(ds: Dataset, context: string, date: string, recheck = false, incomplete = false): DateStep | 'done' | 'not-covered' {
     const found = this.date(date);
     if (found?.done && !(recheck && found.row.context !== context)) return 'done';
     const lines = linesOn(ds, date);
     if (!lines.length) return 'not-covered';
     const after = found?.row.context === context ? found.row.after : undefined;
     const left = after === undefined ? lines : lines.filter(l => l.line > after);
-    const step: DateStep = { date, context, rows: [], types: {}, lastAt: 0, after: after ?? '', done: false };
+    const step: DateStep = { date, context, rows: [], types: {}, lastAt: 0, after: after ?? '', done: false, incomplete };
     let stopTimes = 0, taken = 0;
     for (const line of left) {
       if (stopTimes >= NOTE_STOP_TIMES) break;
@@ -136,7 +136,7 @@ export class ArrivalDays {
    */
   writeStep(step: DateStep, counters: DaysCounters): void {
     const day = +step.date.slice(6), before = this.date(step.date)?.row;
-    let gaps = before?.gaps ?? 0;
+    let gaps = Math.max(before?.gaps ?? 0, step.incomplete ? 1 : 0);
     for (const { id, slots } of step.rows) if (this.change(id, counters, row => {
       let changed = false;
       for (const [slot, service] of slots) changed = addScheduled(row, slot, service, day) || changed;
