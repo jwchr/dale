@@ -107,13 +107,18 @@ export function ghostSchedule(ds: Dataset, date: string): GhostTrips {
   return result;
 }
 
-/** True when another saved schedule plans the same runs, under the same trip IDs, for this date. The weekly schedule switch
- *  comes in the middle of a day, and the new file normally repeats that day unchanged. */
+/** A first stop whose GPS place was corrected by less than this is the same stop: a bus counts as moved from 500 m. */
+const SAME_ORIGIN_M = 100;
+/** True when another saved schedule plans the same runs, under the same trip IDs, for this date, so the day's runs can be
+ *  counted with either one. The weekly schedule switch comes in the middle of a day, and the new file normally repeats that
+ *  day unchanged. Everything the count reads from a run is compared; stop names are only shown. */
 export function sameGhostRuns(trips: GhostTrips, ds: Dataset, date: string) {
   const other = ghostSchedule(ds, date), ids = Object.keys(trips);
   return ids.length === Object.keys(other).length && ids.every(id => {
     const trip = trips[id]!, match = Object.hasOwn(other, id) ? other[id]! : undefined;
-    return match?.scheduledAt === trip.scheduledAt && match.endsAt === trip.endsAt && match.key.every((part, i) => part === trip.key[i]);
+    return match?.scheduledAt === trip.scheduledAt && match.endsAt === trip.endsAt && match.key.every((part, i) => part === trip.key[i])
+      && match.boardStops.join() === trip.boardStops.join()
+      && (match.origin && trip.origin ? distanceM(match.origin, trip.origin) < SAME_ORIGIN_M : match.origin === trip.origin);
   });
 }
 

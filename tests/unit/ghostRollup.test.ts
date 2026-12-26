@@ -1724,10 +1724,26 @@ describe('Ghost rollup round seven', () => {
     ['a run that ends later', (ds: ReturnType<typeof schedule>) => { ds.trips[1]!.times = ds.trips[1]!.times.map((at, i, all) => i === all.length - 1 ? at + 60 : at); }, false],
     ['a run dropped', (ds: ReturnType<typeof schedule>) => { ds.trips.pop(); }, false],
     ['a run added', (ds: ReturnType<typeof schedule>) => { ds.trips.push({ ...ds.trips[1]!, id: 'synthetic-extra' }); }, false],
-    ['a run on another route', (ds: ReturnType<typeof schedule>) => {
+    ['a run in the other direction', (ds: ReturnType<typeof schedule>) => {
       const pattern = ds.patterns.find(pattern => pattern.id === ds.trips[1]!.patternId)!;
       pattern.directionId = pattern.directionId === 1 ? 0 : 1;
     }, false],
+    ['its runs on another route', (ds: ReturnType<typeof schedule>) => { ds.routes[0]!.shortName = '165'; }, false],
+    ['another first stop', (ds: ReturnType<typeof schedule>) => {
+      ds.stops.push({ ...ds.stops[0]!, id: 'synthetic-first' });
+      ds.patterns[0]!.stopIds = ['synthetic-first', secondStop];
+    }, false],
+    ['another last stop', (ds: ReturnType<typeof schedule>) => {
+      ds.stops.push({ ...ds.stops[1]!, id: 'synthetic-last' });
+      ds.patterns[0]!.stopIds = [STOP, 'synthetic-last'];
+    }, false],
+    ['a first stop moved 300 m', (ds: ReturnType<typeof schedule>) => { ds.stops[0]!.lat = latitudeFor500m * 0.6; }, false],
+    ['a first stop without a place', (ds: ReturnType<typeof schedule>) => { delete ds.stops[0]!.lat; delete ds.stops[0]!.lon; }, false],
+    ['another board number at the first stop', (ds: ReturnType<typeof schedule>) => { ds.stops[0]!.code = 'SYNTH_OTHER_CODE'; }, false],
+    ['a first stop that is no longer at the terminal', (ds: ReturnType<typeof schedule>) => { delete ds.stops[1]!.terminal; }, false],
+    ['a first stop corrected by 10 m and renamed', (ds: ReturnType<typeof schedule>) => {
+      ds.stops[0]!.name = 'Synthetic new name'; ds.stops[0]!.lat = latitudeFor500m * 0.02;
+    }, true],
   ] as const)('a schedule switched during the day, with %s in the new file', async (_, change, counts) => {
     const before = schedule(), after = schedule(), reverse = Object.keys(planned()).find(id => id !== instance)!;
     after.meta.feedVersion = 'synthetic-switch';
@@ -3902,11 +3918,12 @@ describe('recount from saved originals', () => {
     expect(h.control().ghostSkippedDays).toEqual(state.ghostSkippedDays);
     expect(h.start().health(now).methodVersion).toBe(2);
   });
-  it.each([['the same runs', false], ['other runs', true]] as const)('a day an older Worker skipped for its schedule switch gets one more try: %s', async (_, differs) => {
+  it.each([['the same runs', ''], ['other runs', 'runs'], ['no readable copy of the new schedule', 'copy']] as const)('a day an older Worker skipped for its schedule switch gets one more try: %s', async (_, differs) => {
     const after = schedule();
     after.meta.feedVersion = 'synthetic-switch';
-    if (differs) after.trips.pop();
-    const h = replayHarness(), sealNew = journalContext(after, h);
+    if (differs === 'runs') after.trips.pop();
+    const h = replayHarness(), kept = new Set(h.available.keys()), sealNew = journalContext(after, h);
+    if (differs === 'copy') for (const key of h.available.keys()) if (!kept.has(key)) h.available.delete(key);
     await old(h);
     const skipped = { date: rollupDate, reason: 'schedule-context-unavailable', at: nextMorning, retriedAt: nextMorning, recounted: true };
     setControl(h, { ...h.control(), ghostSkippedDays: [skipped] });
