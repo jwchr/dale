@@ -13,6 +13,7 @@ import { addDays, localYmd } from '../src/domain/time';
 import type { OldNew, ReplayCheck } from '../src/domain/arrivalDaysCompare';
 import { ArrivalDays, MAX_ROW_BYTES, noDays, type DaysCounters, type HourPlace } from './arrival-days';
 import type { HistoryStorage } from './history-journal';
+import type { ScheduleCopy } from './schedule-copy';
 
 /**
  * Which history answers. Both are written, so going from one to the other loses nothing. It becomes true in its own
@@ -64,10 +65,13 @@ export class ArrivalConfidence {
   private nextCheckAt = 0;
   private nextNoteAt = 0;
   private readonly days: ArrivalDays;
+  /** The earlier schedule the next batches were saved under: its key alone until it is loaded, null when it has no valid copy. */
+  private earlier?: { contextKey: string; ds?: Dataset | null };
   /** Why the last apply() refused, so health names the real limit (Neon DEEP Nov 26). */
   private refusal: 'storage-limit' | 'write-budget' = 'write-budget';
   constructor(private readonly storage: HistoryStorage, private readonly ds: Dataset, private readonly contextKey: string,
-    private readonly stopped?: (reason: 'storage-limit' | 'write-budget', at: number) => void, private readonly fromDays = ANSWER_FROM_DAYS) {
+    private readonly stopped?: (reason: 'storage-limit' | 'write-budget', at: number) => void, private readonly fromDays = ANSWER_FROM_DAYS,
+    private readonly copy?: ScheduleCopy) {
     storage.sql.exec('CREATE TABLE IF NOT EXISTS dale_arrival_meta (id INTEGER PRIMARY KEY CHECK(id IN (1,2)), body TEXT NOT NULL)');
     storage.sql.exec('CREATE TABLE IF NOT EXISTS dale_arrival_rows (route TEXT NOT NULL, direction INTEGER NOT NULL, day_type TEXT NOT NULL, hour INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY(route,direction,day_type,hour)) WITHOUT ROWID');
     this.days = new ArrivalDays(storage);
@@ -242,6 +246,20 @@ export class ArrivalConfidence {
       this.countFailure(now, reserve, meta => { meta.failures++; meta.reason = 'error'; });
     }
   }
+  /** The fold in the collection alarm. Batches from before a schedule switch wait here for the schedule they were saved under. */
+  async foldAll(now: number, reserve: SpareWrites): Promise<void> {
+    this.fold(now, reserve);
+    const contextKey = this.earlier?.contextKey;
+    if (contextKey === undefined || !this.copy) return;
+    try {
+      this.earlier = { contextKey, ds: await this.copy(contextKey, now) };
+      this.fold(now, reserve);
+    } catch {
+      // Tried again while the batches are in the 6-hour hot table. The checkpoint has not moved.
+      this.nextCheckAt = now + CATCH_UP_MS;
+      this.countFailure(now, reserve, meta => { meta.failures++; });
+    } finally { this.earlier = undefined; }
+  }
   private foldOnce(now: number, reserve: SpareWrites) {
     const meta = this.read();
     const oldest = this.storage.sql.exec('SELECT MIN(attempt) AS a FROM dale_history_batches').toArray()[0]?.a;
@@ -253,18 +271,27 @@ export class ArrivalConfidence {
     else if (Number(oldest) > checkpoint + 45_000) { missed = 1; continuity = {}; gps = {}; }
     const rows = this.storage.sql.exec('SELECT attempt,context_key,body FROM dale_history_batches WHERE attempt>? ORDER BY attempt LIMIT ?', checkpoint, MAX_FOLD_BATCHES);
     const samples: VehicleObservation[] = [], seedOnly: VehicleObservation[] = [];
-    let count = 0, other = 0, last = checkpoint;
+    let count = 0, other = 0, last = checkpoint, contextKey: string | undefined, ds: Dataset | null = this.ds, switched = false;
     // The Worker cursor is iterable. Keep parsed samples so raw bodies are released one row at a time.
     for (const row of rows as typeof rows & Iterable<Record<string, unknown>>) {
+      // One fold reads batches of one schedule. After a switch the next fold goes on with the next one.
+      if (contextKey === undefined) {
+        contextKey = String(row.context_key);
+        if (contextKey !== this.contextKey) {
+          const copy = this.earlier?.contextKey === contextKey ? this.earlier.ds : undefined;
+          if (copy === undefined && this.copy) { this.earlier = { contextKey }; return; }
+          ds = copy ?? null;
+        }
+      } else if (String(row.context_key) !== contextKey) { switched = true; break; }
       count++; last = Number(row.attempt);
-      if (String(row.context_key) !== this.contextKey) { other++; continue; }
+      if (!ds) { other++; continue; }
       const list = batchSamples(JSON.parse(String(row.body)));
       (firstFold && last <= Number(oldest) + FIRST_CONTEXT_MS ? seedOnly : samples).push(...list);
     }
     if (!count) { this.nextCheckAt = now + FOLD_MS; return; }
-    const seed = seedOnly.length ? deriveArrivals(this.ds, seedOnly, continuity, gps) : { continuity, gps };
-    const derived = deriveArrivals(this.ds, samples, seed.continuity, seed.gps);
-    const more = count === MAX_FOLD_BATCHES;
+    const seed = seedOnly.length ? deriveArrivals(ds ?? this.ds, seedOnly, continuity, gps) : { continuity, gps };
+    const derived = deriveArrivals(ds ?? this.ds, samples, seed.continuity, seed.gps);
+    const more = switched || count === MAX_FOLD_BATCHES;
     const result = this.apply(derived.events, now, reserve, { update: (m) => {
       m.checkpoint = last; m.continuity = derived.continuity; m.gps = derived.gps; m.folds++; m.lastFoldAt = now; m.reason = 'ready';
       m.possibleGaps += missed; m.otherSchedule += other;
