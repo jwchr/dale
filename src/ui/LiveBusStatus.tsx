@@ -20,7 +20,7 @@ export function LiveBusStatus({ state, snapshot, dep, now, t, lang, tz, lockStat
   const skipped = skippedKnown || (updateFresh && snapshot.updatedAt && now - snapshot.updatedAt <= LIVE_MAX_AGE_MS && snapshot.skippedStops.includes(dep.stopIndex));
   const compactPrediction = !snapshot?.cancelledAt && prediction;
   if (shown === 'missing' && !skipped && !hasStopChanges) return <aside className="card live-bus-status warn" data-testid="live-bus-status">
-    <span className="sr-only" role="status">{compactPrediction ? l.gpsMissing : l.missing}</span><strong>{compactPrediction ? l.gpsMissing : l.missing}</strong>
+    <span className="sr-only" role="status">{l.missing}</span><strong>{l.missing}</strong>
     {compactPrediction && <p><strong>{l.prediction(predictionTime)}</strong><br />{l.predictionAge(Math.max(0, Math.floor((now - prediction.observedAt) / 1000)))}</p>}
     <MyBusFallback key="mybus-fallback" ds={ds} dep={dep} lang={lang} />
   </aside>;
@@ -31,7 +31,7 @@ export function LiveBusStatus({ state, snapshot, dep, now, t, lang, tz, lockStat
     {!fresh && shown !== 'checking' && (shown !== 'unreachable' || lockStatus !== 'tracked') && <p>{l.fallback}</p>}
     {skipped ? <p className="warn" role="alert">{l.skipped}</p> : prediction && !snapshot?.cancelledAt
       ? <p><strong>{l.prediction(predictionTime)}</strong><br />{l.predictionAge(Math.max(0, Math.floor((now - prediction.observedAt) / 1000)))}{prediction.at < now && <><br />{l.predictionPast}</>}</p>
-      : <p>{l.predictionMissing}</p>}
+      : <p>{l.rows.reasons['no-prediction']}</p>}
     {hasStopChanges && !skipped && <p className="warn">{t.ride.uncertain.service_change}</p>}
     <p className="small">{newest?.via === 'busdv2' ? l.secondSource : l.source}</p>
     <MyBusFallback key="mybus-fallback" ds={ds} dep={dep} lang={lang} />

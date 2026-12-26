@@ -2,7 +2,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { strings } from '../../src/ui/i18n';
 test.use({ serviceWorkers: 'block' });
-async function demoTrip(page: Page) {
+async function demoTrip(page: Page, lock = true) {
   await page.goto('/?now=2026-11-04T07:50&demo');
   await page.getByRole('button', { name: 'Find a stop', exact: true }).first().click();
   await page.getByRole('searchbox').fill('90002');
@@ -10,7 +10,7 @@ async function demoTrip(page: Page) {
   await page.getByRole('button', { name: /Port Authority Bus Terminal/ }).click();
   await page.getByRole('button', { name: 'Save trip', exact: true }).first().click();
   await page.locator('.dep').first().click();
-  await page.getByRole('button', { name: 'Lock onto this bus' }).click();
+  if (lock) await page.getByRole('button', { name: 'Lock onto this bus' }).click();
 }
 for (const lang of ['en', 'es'] as const) test(`Penn rehearsal, return, storage and accessibility (${lang})`, async ({ page }) => {
   await page.addInitScript((language) => localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang: language })), lang);
@@ -43,6 +43,13 @@ for (const lang of ['en', 'es'] as const) test(`Penn rehearsal, return, storage 
   await page.getByRole('button', { name: j.trainMode, exact: true }).click();
   await expect(page.getByText(j.step(2, 5), { exact: true })).toBeVisible();
 });
+test('without a locked bus, the other-buses screen shows buses only', async ({ page }) => {
+  await demoTrip(page, false);
+  await page.getByRole('button', { name: 'More details' }).click();
+  await page.locator('.rescue-open').click();
+  await expect(page.locator('.rescue-list').first()).toBeVisible();
+  await expect(page.locator('.other-rides')).toHaveCount(0);
+});
 test('GPS loss and an overdue wait offer alternatives while preserving the exact bus', async ({ page }) => {
   await demoTrip(page);
   await expect(page.locator('.signal-warning').getByText(strings.en.confidence.demoLost)).toHaveCount(0);
@@ -51,11 +58,13 @@ test('GPS loss and an overdue wait offer alternatives while preserving the exact
   await page.getByRole('button', { name: 'Simulate GPS observations' }).click();
   await page.getByRole('button', { name: 'Advance 3 minutes' }).click();
   await expect(page.locator('.signal-warning').getByText(strings.en.confidence.demoLost)).toBeVisible();
-  await page.getByText(strings.en.confidence.alternatives, { exact: true }).click();
-  const choice = page.locator('.alternatives');
-  await expect(choice.getByRole('link', { name: 'Open Uber' })).toHaveAttribute('href', 'https://m.uber.com/');
-  await expect(choice.getByRole('link', { name: 'Open Lyft' })).toHaveAttribute('href', 'https://www.lyft.com/rider');
-  await choice.getByRole('button', { name: strings.en.confidence.train }).click();
+  await page.locator('.bus-lock').getByRole('button', { name: strings.en.confidence.otherWays, exact: true }).click();
+  // One place for every other way to go: other buses, cars and the train.
+  const choice = page.locator('.other-rides');
+  await expect(choice.getByRole('link', { name: 'Uber' })).toHaveAttribute('href', 'https://m.uber.com/');
+  await expect(choice.getByRole('link', { name: 'Lyft' })).toHaveAttribute('href', 'https://www.lyft.com/rider');
+  await choice.getByRole('button', { name: 'Penn Station guide', exact: true }).click();
+  await expect(page.getByRole('heading', { name: strings.en.journey.title, exact: true })).toBeVisible();
   await page.getByRole('button', { name: /Return to Bus Lock/ }).click();
   await expect(page.locator('.bus-lock .lock-phase')).toHaveText('Waiting at this stop');
   await page.getByText('Try Bus Lock · invented demo only', { exact: true }).click();
@@ -69,7 +78,7 @@ test('GPS loss and an overdue wait offer alternatives while preserving the exact
   await page.getByRole('button', { name: 'Advance 3 minutes' }).click();
   expect(Number(await page.getByRole('progressbar').getAttribute('value'))).toBeGreaterThan(before);
   await expect(page.getByText(strings.en.confidence.estimated, { exact: true })).toBeVisible();
-  await expect(page.getByText(strings.en.confidence.alternatives, { exact: true })).toBeVisible();
+  await expect(page.locator('.bus-lock').getByRole('button', { name: strings.en.confidence.otherWays, exact: true })).toBeVisible();
 });
 test('a failed basemap archive shows its fallback and leaves ride controls usable', async ({ page }) => {
   await page.route('**/*.pmtiles', (route) => route.fulfill({ status: 503, body: 'unavailable' }));
@@ -116,5 +125,5 @@ test('an overdue wait without any GPS offers alternatives without a moving marke
   await expect(page.locator('.lock-waiting')).toContainText('arrival unconfirmed');
   await expect(page.getByRole('progressbar')).toHaveCount(0);
   await expect(page.locator('.signal-warning')).toHaveCount(0);
-  await expect(page.getByText(strings.en.confidence.alternatives, { exact: true })).toBeVisible();
+  await expect(page.locator('.bus-lock').getByRole('button', { name: strings.en.confidence.otherWays, exact: true })).toBeVisible();
 });

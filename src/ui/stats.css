@@ -45,7 +45,6 @@
 .sm-table tr.total th, .sm-table tr.total td { font-weight: 800; }
 .sm-often { display: flex; flex-direction: column; gap: 4px; background: var(--surface); border: 1px solid var(--line); border-left: 4px solid #c76a00; border-radius: 12px; padding: 10px 12px; margin-top: 6px; }
 .sm-switch .chip { padding: 8px; font-size: .85rem; }
-.stats-toggles { display: flex; flex-wrap: wrap; gap: 8px; }
 .stats { min-width: 0; margin-top: 16px; font-size: 1rem; }
 .stats .sm-big { white-space: nowrap; }
 /* The number never splits; the unit after it may move to the next line at very large text. */
@@ -141,3 +140,4 @@
   .sm-train-metric { display: flex; justify-content: space-between; gap: .5rem; }
   .sm-train-metric-label { position: static; inline-size: auto; block-size: auto; overflow: visible; clip-path: none; }
 }
+.stats h1 { hyphens: auto; overflow-wrap: anywhere; }

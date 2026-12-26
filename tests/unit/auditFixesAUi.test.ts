@@ -67,7 +67,7 @@ it('ranks nearest stops in meters', () => {
   const view = BusLockPanel({
     ds, session, alightIndex: 2, now: dep.departs, t: strings.en, lang: 'en', keepAwake: false,
     onKeepAwake: vi.fn(), onEvent: vi.fn(), onAdvanceDemo: vi.fn(), onUnlock: vi.fn(),
-    gateText: () => undefined, badge: () => null, onOpenBackup: vi.fn(), onAlternatives: vi.fn(), onPenn: vi.fn(),
+    gateText: () => undefined, badge: () => null, onOpenBackup: vi.fn(), onAlternatives: vi.fn(),
   });
   expect(text(view)).toContain(strings.en.busLock.near('Stop B'));
   expect(text(view)).not.toContain(strings.en.busLock.near('Stop A'));

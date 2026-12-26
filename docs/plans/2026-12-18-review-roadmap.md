@@ -100,7 +100,7 @@ terms do not allow it gets an owner-key page instead.
 | F1 | Mac traffic recorder: the "is this excessive?" review, and write it down in `docs/HANDOFF.md` | HANDOFF says whether the recorder runs, how much it pulls a day, and why that is or is not too much | done Dec 22 (HANDOFF) |
 | F2 | Hudson County counts on Stats from a better source; a lasting fix for the learning store cap (fills about Jan 31, 2027) (lasting fix: see G9) | Hudson counts come from a source with real data, and the learning store has room past Jan 31, 2027 | lasting fix in progress with G9: 900 MB since Dec 25 (D121). Hudson counts open |
 | F3 | CI: split the browser tests in two; Node 24 before Apr 30, 2027; replace one helper library to clear the 3 moderate warnings | See the item | split done Dec 25; the warnings are gone (`npm audit`: 0, Dec 25); Node 24 done Dec 25 (#573) |
-| F4 | Simpler: one "what else can I take" place, fewer appearance controls, one sentence set for "no live estimate", one Stats entry | Each of the four exists in one place only | open |
+| F4 | Simpler: one "what else can I take" place, fewer appearance controls, one sentence set for "no live estimate", one Stats entry | Each of the four exists in one place only | done Dec 26, 2026: other buses, cars and Penn on one screen; the unused dark look removed; one set of sentences; Stats opens from the main page only |
 | F5 | Repository settings the builder may change without a secret: auto-delete merged branches, description | See the item | done Dec 22 (settings changed) |
 
 ## G. Methods audit (Jeff, Dec 18: "is there a better way ... are we taking the best approach?")

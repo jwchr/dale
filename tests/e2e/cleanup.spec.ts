@@ -150,7 +150,8 @@ for (const lang of ['en', 'es'] as const) {
     await expect(about.locator('.version-line')).toContainText('Dale ');
     await expect(about.getByRole('link', { name: t.licenses })).toHaveAttribute('href', /licenses\.txt$/);
     await expect(about.getByRole('button', { name: t.seeRecorded, exact: true })).toBeVisible();
-    await expect(about.getByRole('button', { name: t.stats.open, exact: true })).toBeVisible();
+    // Stats has one way in: the link at the foot of the main page.
+    await expect(about.getByRole('button', { name: t.stats.title, exact: true })).toHaveCount(0);
     await screenshot(page, lang, 'after', 'about');
     await back.click();
     await expect(arrivals).toBeVisible();

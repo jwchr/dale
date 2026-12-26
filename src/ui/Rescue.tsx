@@ -35,6 +35,8 @@ interface Props {
   /** The gate line for a departure boarding at Port Authority, with its source; undefined elsewhere. */
   gateText: (o: RescueOption) => string | undefined;
   onOpen: (o: RescueOption) => void;
+  /** Opens the Penn Station guide. Set only while a bus is locked: then this is also where the car and Penn Station choices are. */
+  onPenn?: () => void;
   badge: (routeId: string) => ReactNode;
 }
 
@@ -47,7 +49,7 @@ function HomePickCard({ title, route, children, open }: { title: string; route?:
   </article>;
 }
 
-export function Rescue({ ds, t, lang, now, fromStopId, homeStopId, usualRouteId, label, gateText, onOpen, badge }: Props) {
+export function Rescue({ ds, t, lang, now, fromStopId, homeStopId, usualRouteId, label, gateText, onOpen, onPenn, badge }: Props) {
   const r = t.rescue, w = rescueStrings[lang];
   const loaded = useRescueSchedule(ds);
   const [walkTable, setWalkTable] = useState<WalkTable>();
@@ -205,7 +207,7 @@ export function Rescue({ ds, t, lang, now, fromStopId, homeStopId, usualRouteId,
 
   return (
     <section className="rescue">
-      <h1>{headingHome ? r.title : r.otherWays}</h1>
+      <h1>{headingHome ? r.title : onPenn ? t.confidence.otherWays : r.otherWays}</h1>
       <p className="leg">{r.leg(name(fromStopId), name(homeStopId))}</p>
       {(close || checkingDrive || doorstep) && <div className="home-picks">
         {checkingDrive && <HomePickCard title={w.closePick}><span className="dep-sub" role="status">{w.pickChecking}</span></HomePickCard>}
@@ -220,6 +222,15 @@ export function Rescue({ ds, t, lang, now, fromStopId, homeStopId, usualRouteId,
         </>)}
         {doorstep && !oneBus && pick(w.doorstepPick, doorstep)}
       </div>}
+      {onPenn && <section className="other-rides" aria-labelledby="other-rides-heading">
+        <h2 id="other-rides-heading" className="small">{w.ridesTitle}</h2>
+        <div className="choice-list">
+          <button type="button" onClick={onPenn}>{w.pennGuide}</button>
+          <a className="link" href="https://m.uber.com/" target="_blank" rel="noreferrer">Uber</a>
+          <a className="link" href="https://www.lyft.com/rider" target="_blank" rel="noreferrer">Lyft</a>
+        </div>
+        <p className="muted small">{w.ridesHelp}</p>
+      </section>}
       <p className="small">{(rail.trains.length ? trainsHomeStrings[lang].intro : r.scheduleOnly)(clock(result.searchedUntil), result.options.some((o) => o.lastOnLine))}</p>
       {loaded.state === 'loading' && <p className="muted small" role="status">{w.loading}</p>}
       {!close && !checkingDrive && !soon.length && !result.nearHome.length && !result.transfers.length && !rail.trains.length && <p className="warn" role="note">{r.none}{missing ? ` ${missing}` : ''}</p>}

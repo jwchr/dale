@@ -66,7 +66,7 @@ test('a fresh report between clock ticks binds immediately; a future receipt sti
   expect(first.session.history[0].observedAt).toBe(receivedAt);
   invalidFuture = true;
   await page.clock.fastForward(31_000);
-  await expect(page.getByTestId('live-bus-status')).toContainText('NJ Transit GPS data unavailable — schedule estimates only.');
+  await expect(page.getByTestId('live-bus-status')).toContainText('No live GPS for this bus right now.');
   const after = await saved(page);
   expect(after.session.lock.vehicleId).toBe('bus-A');
   expect(after.session.history).toHaveLength(1);
@@ -81,8 +81,7 @@ test('live GPS/prediction → missing feed → explicitly estimated schedule →
   expect((await saved(page)).session.lock.vehicleId).toBe('bus-A');
   body = null;
   await page.clock.fastForward(31_000);
-  await expect(page.getByTestId('live-bus-status')).toContainText('NJ Transit GPS data unavailable — schedule estimates only.');
-  await expect(page.getByTestId('live-bus-status')).toContainText('NJ Transit GPS data unavailable — schedule estimates only.');
+  await expect(page.getByTestId('live-bus-status')).toContainText('No live GPS for this bus right now.');
   await expect(page.getByTestId('schedule-projection').locator('progress')).toBeVisible();
   expect((await saved(page)).session.history).toHaveLength(1);
   expect((await saved(page)).session.lock.status).toBe('stale');
@@ -103,7 +102,7 @@ test('ambiguous and stale snapshots never bind a bus or claim a current predicti
   expect((await saved(page)).session.history).toHaveLength(0);
   body = packet(NOW, { vehicles: { state: 'stale', timestamp: NOW - 600_000 }, updates: { state: 'stale', timestamp: NOW - 600_000 } });
   await page.clock.fastForward(31_000);
-  await expect(page.getByTestId('live-bus-status')).toContainText('NJ Transit GPS data unavailable');
+  await expect(page.getByTestId('live-bus-status')).toContainText('No live GPS for this bus right now.');
   await expect(page.getByTestId('live-bus-status')).not.toContainText('NJ Transit predicts');
   expect((await saved(page)).session.lock.status).toBe('scheduled_only');
   expect((await saved(page)).session.lock.vehicleId).toBeUndefined();
@@ -130,9 +129,8 @@ test('Spanish live fallback is clear and fits a narrow screen', async ({ page })
   await expect(page.getByTestId('live-bus-status')).toContainText('REPORTE EN VIVO');
   body = null;
   await page.clock.fastForward(31_000);
-  await expect(page.getByTestId('live-bus-status')).toContainText('GPS de NJ Transit no disponible');
+  await expect(page.getByTestId('live-bus-status')).toContainText('No hay GPS en vivo de este autobús ahora.');
   await expect(page.getByTestId('live-bus-status').locator(':scope > p')).toHaveCount(0);
-  await expect(page.getByTestId('live-bus-status')).toContainText('GPS de NJ Transit no disponible — solo estimaciones del horario.');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
@@ -363,7 +361,7 @@ test('onboard fresh GPS stays observed, highlights current not upcoming stop, an
  body=null;
  await page.clock.fastForward(121000);
  await expect(strip.locator('[data-current="true"]')).toHaveCount(0);
- await expect(ride.getByTestId('signal-warning')).toContainText('NJ Transit GPS data unavailable — schedule estimates only.');
+ await expect(ride.getByTestId('signal-warning')).toContainText('No live GPS for this bus right now.');
 });
 
 
@@ -372,9 +370,8 @@ for(const stale of [false,true]) test(`missing GPS retains independently fresh d
  const body=packet(NOW,{observations:stale?packet().observations.map(o=>({...o,observedAt:NOW-600000})):[]});
  await setup(page,()=>body);
  const notice=page.getByTestId('live-bus-status');
- await expect(notice).toContainText('NJ Transit GPS data unavailable.');
+ await expect(notice).toContainText('No live GPS for this bus right now.');
  await expect(notice).toContainText('NJ Transit predicts departure at 7:25 AM');
- await expect(notice).not.toContainText('schedule estimates only');
  await expect(notice).not.toContainText('Refreshes about every');
  await expect(notice.locator(':scope > p')).toHaveCount(1);
 });

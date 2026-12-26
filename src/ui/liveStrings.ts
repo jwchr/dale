@@ -1,14 +1,26 @@
+/** The only sentences for "no live estimate", one per cause; every screen takes its words from here. */
+export const noLive = {
+  en: {
+    gps: 'No live GPS for this bus right now.', estimate: 'NJ Transit has no live estimate for this stop yet.',
+    dale: "Can't reach Dale right now.", njt: 'NJ Transit’s live data is not coming through right now.',
+  },
+  es: {
+    gps: 'No hay GPS en vivo de este autobús ahora.', estimate: 'NJ Transit aún no tiene estimación en vivo para esta parada.',
+    dale: 'No se puede conectar con Dale ahora.', njt: 'Los datos en vivo de NJ Transit no están llegando ahora.',
+  },
+};
+
 export const liveStrings = {
   en: {
     rows: {
       live: 'LIVE ESTIMATE', boardingArrival: 'LIVE ARRIVAL', full: 'Full', fullSource: (sec: number) => `NJ Transit, ${sec} sec ago`, atYourStop: 'Your stop', scheduleShort: 'Schedule',
-      sourceAge: (s: number) => `Prediction by NJ Transit ${s}s ago`, reportAge: (s: number) => `NJ Transit report ${s}s ago`, estimateUnavailable: 'Live estimate unavailable',
+      sourceAge: (s: number) => `Prediction by NJ Transit ${s}s ago`, reportAge: (s: number) => `NJ Transit report ${s}s ago`,
       notStarted: (time: string) => `No live estimate yet. Due to start its route at ${time}.`,
       cancelledShort: 'Cancelled', timePassed: 'Time passed',
       reasons: {
-        live: 'Official prediction for your boarding stop.', checking: 'Checking NJ Transit for this stop…', unavailable: 'Live arrival feed unavailable. Showing the schedule.',
-        stale: 'The live arrival report is too old. Showing the schedule.', ambiguous: 'NJ Transit reports conflict for this trip. Showing the schedule.',
-        'date-unknown': 'NJ Transit omitted the trip date; this report cannot be matched safely.', 'no-prediction': 'NJ Transit has no live estimate for this stop yet.',
+        live: 'Official prediction for your boarding stop.', checking: 'Checking NJ Transit for this stop…', unavailable: noLive.en.njt,
+        stale: noLive.en.njt, ambiguous: 'NJ Transit reports conflict for this trip.',
+        'date-unknown': 'NJ Transit omitted the trip date; this report cannot be matched safely.', 'no-prediction': noLive.en.estimate,
         passed: 'The last predicted time has passed; arrival is not confirmed.', cancelled: 'NJ Transit reports this trip cancelled.',
         'boarding-skipped': 'NJ Transit says this bus will skip your boarding stop.', 'destination-skipped': 'NJ Transit says this bus will skip your destination stop.',
         limited: 'A live estimate was not checked for this row. Open this bus to track it.',
@@ -24,10 +36,10 @@ export const liveStrings = {
     moveDone: 'Done',
     intro: 'Upcoming buses show fresh NJ Transit estimates automatically, or explain why the schedule is the backup. Tap a bus, then Lock onto this bus for GPS. Your printed-schedule commutes are kept separately.',
     confirmation: 'DIFFERENT BUS REPORTED — CONFIRM BEFORE TRACKING', cancelled: 'NJ TRANSIT REPORTS THIS TRIP CANCELLED',
-    checking: 'Checking NJ Transit for this bus…', available: 'NJ TRANSIT GPS · LIVE REPORT', gpsMissing: 'NJ Transit GPS data unavailable.',
-    unreachable: "Can't reach Dale right now.",
+    checking: 'Checking NJ Transit for this bus…', available: 'NJ TRANSIT GPS · LIVE REPORT',
+    unreachable: noLive.en.dale,
     lastGps: (seconds: number) => `Last NJ Transit GPS report was ${seconds} s ago.`,
-    missing: 'NJ Transit GPS data unavailable — schedule estimates only.', ambiguous: 'BUS MATCH UNCERTAIN — SCHEDULE ESTIMATES ONLY',
+    missing: noLive.en.gps, ambiguous: 'BUS MATCH UNCERTAIN',
     fallback: 'A scheduled position is an estimate, not confirmation that the bus has arrived or passed a stop. Your selected trip stays fixed.',
     source: 'Source: NJ Transit GTFS-RT, relayed by Dale. Refreshes about every 30 seconds while the app is visible; source reports can be older.',
     secondSource: 'Source: NJ Transit bus locations (BUSDV2), relayed by Dale, because the main NJ Transit feed is not listing this bus. This source gives no time, so the age counts from when Dale first received this place.',
@@ -35,20 +47,19 @@ export const liveStrings = {
     prediction: (time: string) => `NJ Transit predicts departure at ${time}`,
     predictionAge: (n: number) => `Prediction updated ${n} ${n === 1 ? 'second' : 'seconds'} ago`,
     predictionPast: 'That estimate is in the past. It does not confirm that the bus arrived; check alternatives if it is not here.',
-    predictionMissing: 'No current departure prediction for this stop. Use the scheduled time as a backup.',
     skipped: 'NJ Transit reports that this trip skips your boarding stop. Check an alternative; the selected bus has not been changed.',
     limits: 'Pilot: only exact matches to the current bus feed are tracked. Unknown service dates, ambiguous matches and old feeds stay scheduled-only.',
   },
   es: {
     rows: {
       live: 'ESTIMACIÓN EN VIVO', boardingArrival: 'LLEGADA EN VIVO', full: 'Lleno', fullSource: (sec: number) => `NJ Transit, hace ${sec} s`, atYourStop: 'Tu parada', scheduleShort: 'Horario',
-      sourceAge: (s: number) => `Predicción de NJ Transit hace ${s}s`, reportAge: (s: number) => `Reporte de NJ Transit hace ${s}s`, estimateUnavailable: 'Estimación en vivo no disponible',
+      sourceAge: (s: number) => `Predicción de NJ Transit hace ${s}s`, reportAge: (s: number) => `Reporte de NJ Transit hace ${s}s`,
       notStarted: (time: string) => `Aún no hay estimación en vivo. Su ruta está programada para empezar a las ${time}${time.endsWith('.') ? '' : '.'}`,
       cancelledShort: 'Cancelado', timePassed: 'Hora pasada',
       reasons: {
-        live: 'Predicción oficial para tu parada de salida.', checking: 'Consultando NJ Transit para esta parada…', unavailable: 'Llegadas en vivo no disponibles. Se muestra el horario.',
-        stale: 'El informe de llegada es demasiado antiguo. Se muestra el horario.', ambiguous: 'Los informes de NJ Transit no coinciden. Se muestra el horario.',
-        'date-unknown': 'NJ Transit omitió la fecha del viaje; no se puede identificar con certeza.', 'no-prediction': 'NJ Transit aún no tiene estimación en vivo para esta parada.',
+        live: 'Predicción oficial para tu parada de salida.', checking: 'Consultando NJ Transit para esta parada…', unavailable: noLive.es.njt,
+        stale: noLive.es.njt, ambiguous: 'Los informes de NJ Transit no coinciden.',
+        'date-unknown': 'NJ Transit omitió la fecha del viaje; no se puede identificar con certeza.', 'no-prediction': noLive.es.estimate,
         passed: 'La última hora prevista ya pasó; la llegada no está confirmada.', cancelled: 'NJ Transit informa que este viaje está cancelado.',
         'boarding-skipped': 'NJ Transit informa que este autobús omitirá tu parada de salida.', 'destination-skipped': 'NJ Transit informa que este autobús omitirá tu parada de destino.',
         limited: 'No se consultó una estimación en vivo para esta fila. Abre este autobús para seguirlo.',
@@ -64,10 +75,10 @@ export const liveStrings = {
     moveDone: 'Listo',
     intro: 'Las próximas salidas muestran estimaciones actuales de NJ Transit o explican por qué se usa el horario. Toca un autobús y luego Seguir este autobús para ver el GPS. Tus viajes del horario impreso se guardan por separado.',
     confirmation: 'SE REPORTÓ OTRO AUTOBÚS — CONFIRMA ANTES DE SEGUIRLO', cancelled: 'NJ TRANSIT INDICA QUE ESTE VIAJE ESTÁ CANCELADO',
-    checking: 'Consultando a NJ Transit sobre este autobús…', available: 'GPS DE NJ TRANSIT · REPORTE EN VIVO', gpsMissing: 'GPS de NJ Transit no disponible.',
-    unreachable: 'No se puede conectar con Dale ahora.',
+    checking: 'Consultando a NJ Transit sobre este autobús…', available: 'GPS DE NJ TRANSIT · REPORTE EN VIVO',
+    unreachable: noLive.es.dale,
     lastGps: (seconds: number) => `Último reporte GPS de NJ Transit hace ${seconds} s.`,
-    missing: 'GPS de NJ Transit no disponible — solo estimaciones del horario.', ambiguous: 'AUTOBÚS NO IDENTIFICADO CON CERTEZA — SOLO ESTIMACIONES DEL HORARIO',
+    missing: noLive.es.gps, ambiguous: 'AUTOBÚS NO IDENTIFICADO CON CERTEZA',
     fallback: 'La posición programada es una estimación; no confirma que el autobús haya llegado o pasado una parada. Tu viaje elegido no cambia.',
     source: 'Fuente: GTFS-RT de NJ Transit, retransmitido por Dale. Se consulta aproximadamente cada 30 segundos con la app visible; los reportes pueden ser anteriores.',
     secondSource: 'Fuente: ubicaciones de autobuses de NJ Transit (BUSDV2), retransmitidas por Dale, porque la fuente principal de NJ Transit no muestra este autobús. Esta fuente no da la hora, así que la antigüedad cuenta desde que Dale recibió este lugar por primera vez.',
@@ -75,7 +86,6 @@ export const liveStrings = {
     prediction: (time: string) => `NJ Transit prevé la salida a ${time}`,
     predictionAge: (n: number) => `Predicción actualizada hace ${n} ${n === 1 ? 'segundo' : 'segundos'}`,
     predictionPast: 'Esa estimación ya pasó. No confirma que el autobús haya llegado; consulta alternativas si no está.',
-    predictionMissing: 'No hay una predicción actual de salida para esta parada. Usa el horario programado como respaldo.',
     skipped: 'NJ Transit indica que este viaje no para en tu parada de subida. Consulta otra opción; el autobús elegido no cambió.',
     limits: 'Prueba: solo se siguen coincidencias exactas con los datos actuales. Fechas desconocidas, coincidencias ambiguas y datos antiguos muestran solo el horario.',
   },

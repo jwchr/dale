@@ -8,7 +8,6 @@ import { LiveIndicator } from './LiveIndicator';
 import { DestinationArrival } from './DestinationArrival';
 import { WaitingMap } from './WaitingMap';
 import { gpsLost, offerAlternatives } from '../domain/alternatives';
-import { Alternatives } from './Alternatives';
 import { SignalWarning } from './SignalWarning';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { getScheduleProjection, type BusSession, type BusSessionEvent } from '../domain/busLock';
@@ -46,12 +45,11 @@ interface Props {
   badge: (routeId: string) => ReactNode;
   onOpenBackup: (o: RescueOption) => void;
   onAlternatives: () => void;
-  onPenn: () => void;
   followControls?: ReactNode;
 }
 
 /** The view accepts evidence; it never polls NJ Transit or requests the rider's location. */
-export function BusLockPanel({ ds, session, alightIndex, now, t, lang, keepAwake, onKeepAwake, onEvent, onAdvanceDemo, onUnlock, gateLine, gateText, badge, onOpenBackup, onAlternatives, onPenn, followControls }: Props) {
+export function BusLockPanel({ ds, session, alightIndex, now, t, lang, keepAwake, onKeepAwake, onEvent, onAdvanceDemo, onUnlock, gateLine, gateText, badge, onOpenBackup, onAlternatives, followControls }: Props) {
   const b = t.busLock;
   const { departure: dep, lock } = session;
   const heading = useRef<HTMLHeadingElement>(null);
@@ -136,7 +134,10 @@ export function BusLockPanel({ ds, session, alightIndex, now, t, lang, keepAwake
         {followControls}
         {lock.status !== 'cancelled' && <button type="button" className="chase-follow" onClick={() => record('boarded')}><ButtonLabel translate={other => other.busLock.boarded}>{b.boarded}</ButtonLabel></button>}
       </>}
-      {offerAlternatives(session, now) && <Alternatives t={t} onBuses={onAlternatives} onGuide={onPenn} />}
+      {offerAlternatives(session, now) && <div className="lock-other-ways">
+        <button type="button" onClick={onAlternatives}><ButtonLabel translate={other => other.confidence.otherWays}>{t.confidence.otherWays}</ButtonLabel></button>
+        <p className="muted small">{t.confidence.preserve}</p>
+      </div>}
       <div className="lock-waiting">
         {session.phase !== 'following' && session.phase !== 'passed' && <p className="lock-phase" role="status">{b.phase[session.phase]}</p>}
         {session.phase !== 'passed' && session.waitingSince !== undefined && <p className="small">{b.waitSince(clock(session.waitingSince))}</p>}

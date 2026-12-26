@@ -115,7 +115,7 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
   const day = localYmd(dep.departs, ds.meta.timezone) !== localYmd(now, ds.meta.timezone)
     ? `${new Intl.DateTimeFormat(lang === 'es' ? 'es-US' : 'en-US', { weekday: 'short', timeZone: ds.meta.timezone }).format(dep.departs)} ` : '';
   const scheduled = s.scheduledAt(`${day}${dep.estimated ? '~' : ''}${clock(dep.departs)}`);
-  if (!live) { big = scheduled; sub = s.noLive; gpsLine = s.noLiveHelp; }
+  if (!live) { big = scheduled; sub = s.noGpsYet; }
   else if (live.state === 'checking') { big = scheduled; sub = s.checking; }
   else if (live.state === 'unreachable') { big = scheduled; }
   else if (live.state === 'unavailable') { big = scheduled; sub = s.unavailable; }
@@ -137,7 +137,7 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
     showsPrediction ? t.busCheckPredictedAt(clock(boarding.at)) : scheduled,
     sub,
     live?.state === 'available' && !over ? alive ? s.heartLive : s.heartQuiet : undefined,
-  ].filter(Boolean).join('. ');
+  ].filter(Boolean).map(part => part!.replace(/\.$/, '')).join('. ');
   const predictedLine = showsPrediction ? s.predicted(Math.max(0, Math.round((now - boarding.observedAt) / 1000))) : undefined;
   const estimatedNote = !showsPrediction && dep.estimated ? t.estimatedNote : undefined;
   const miles = alive && distance && !distance.stale ? (distance.meters / 1609.344).toFixed(1) : undefined;

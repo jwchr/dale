@@ -25,7 +25,7 @@ export function DepartureTimes({ evidence, boarding, boardingEstimated, arrival,
     : status.state === 'early' ? t.onTime.early(status.minutes) : t.onTime.late(status.minutes));
   const late = status && <strong className={`ontime ontime-${status.state}`}>{badgeText}</strong>;
   const full = evidence.load === 'full' && !NOT_COMING.has(evidence.kind) && evidence.gpsObservedAt !== undefined && <FullTag at={evidence.gpsObservedAt} now={now} t={t} aged={gpsShownAt === evidence.gpsObservedAt} />;
-  const signal = (live: boolean) => live ? <LiveIndicator live /> : <svg className="live-symbol scheduled-warning" data-live="false" viewBox="0 0 24 24" role="img" aria-label={r.estimateUnavailable} focusable="false" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
+  const signal = (live: boolean) => live ? <LiveIndicator live /> : <svg className="live-symbol scheduled-warning" data-live="false" viewBox="0 0 24 24" role="img" aria-label={evidence.kind === 'unavailable' || evidence.kind === 'stale' ? r.reasons[evidence.kind] : r.reasons['no-prediction']} focusable="false" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
     <path d="M12 4v10" /><circle cx="12" cy="19" r="1" fill="currentColor" />
   </svg>;
   return <span className="dep-paired">
