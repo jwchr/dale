@@ -168,6 +168,13 @@ describe('train lateness counting', () => {
     expect(row(state).histogram.every(n => n === 0)).toBe(true);
   });
 
+  it('rule 6 never measures a train at the stop before a dropped last stop that lists no schedule', () => {
+    const dropped: TrainStop = { stopId: 'Z', skipped: true }, a = stop('A', START + 60);
+    expect(counts(day(feed(tick, [train('T1', [a, dropped])])))).toEqual([0, 0, 1, 0]);
+    // A dropped stop on the way does not cut the train short.
+    expect(counts(day(feed(tick, [train('T1', [a, { stopId: 'M', skipped: true }, stop('Z', START + 120)])])))).toEqual([1, 0, 0, 0]);
+  });
+
   it('rule 7 counts a cut-short train with a real delay in the line’s knowledge', () => {
     const state = day(feed(tick, [
       train('T1', [stop('Z', START + 60, 0)]),

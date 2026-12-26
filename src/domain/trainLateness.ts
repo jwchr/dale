@@ -84,6 +84,8 @@ function updateTrain(previous: TrainRecord | undefined, update: TrainUpdate, tim
   const line = railLineById(update.route ?? '')?.code ?? previous?.line ?? null;
   if (!update.canceled) {
     let last: { stop: TrainStop; scheduledTime: number } | undefined;
+    // A dropped last stop can arrive with no schedule at all. The train then never finished, wherever it was last seen.
+    let droppedAfter = false;
     let stillListed = false;
     for (const stop of update.stops) {
       const delay = stopDelay(stop);
@@ -93,7 +95,11 @@ function updateTrain(previous: TrainRecord | undefined, update: TrainUpdate, tim
       stillListed ||= priorTime !== undefined;
       const scheduledTime = stop.scheduledTime ?? stop.departureScheduledTime ?? priorTime;
       // The feed lists stops in travel order, so on equal times the later one is the last stop.
-      if (scheduledTime !== undefined && (!last || scheduledTime >= last.scheduledTime)) last = { stop, scheduledTime };
+      if (scheduledTime === undefined) droppedAfter ||= stop.skipped;
+      else if (!last || scheduledTime >= last.scheduledTime) {
+        last = { stop, scheduledTime };
+        droppedAfter = false;
+      }
     }
     if (terminal && !stillListed && (!last || last.scheduledTime < terminal.scheduledTime)) {
       if (update.stops.length && terminal.status !== 'reached') {
@@ -101,7 +107,7 @@ function updateTrain(previous: TrainRecord | undefined, update: TrainUpdate, tim
       }
     } else if (last) {
       const { stop, scheduledTime } = last;
-      const status = stop.skipped ? 'cut-short' : stop.time !== undefined && stop.time <= timestamp ? 'reached' : 'ahead';
+      const status = stop.skipped || droppedAfter ? 'cut-short' : stop.time !== undefined && stop.time <= timestamp ? 'reached' : 'ahead';
       terminal = { stopId: stop.stopId, scheduledTime, status, delay: status === 'reached' ? stopDelay(stop) ?? null : null };
     }
   }
