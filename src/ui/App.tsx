@@ -1,3 +1,4 @@
+import { offerAlternatives } from '../domain/alternatives';
 import { byId } from '../domain/datasetIndex';
 import { routeNumber, routeLabel, routeHeadsign, isTurnpikeExpress } from '../domain/routeDisplay';
 import { BilingualButtons, ButtonLabel } from './BilingualButtons';
@@ -102,8 +103,7 @@ const Stats = lazy(() => import('./Stats').then(({ Stats }) => ({ default: Stats
 const SavedData = lazy(() => import('./SavedData').then(({ SavedData }) => ({ default: SavedData })));
 const StormCenter = lazy(() => import('./StormCenter').then(({ StormCenter }) => ({ default: StormCenter })));
 
-type Theme = 'system' | 'light' | 'dark';
-interface Settings { lang: Lang; theme: Theme; count: 3 | 5; skin: Skin; liveMotion: boolean; bilingualButtons: boolean; rotateSlogans: boolean }
+interface Settings { lang: Lang; count: 3 | 5; skin: Skin; liveMotion: boolean; bilingualButtons: boolean; rotateSlogans: boolean }
 interface Leg { fromStopId: string; toStopId: string; routeIds: string[] }
 interface ActiveLock { dep: Departure; leg: Leg; session: BusSession; origin?: FollowOrigin }
 type RescueScreen = { name: 'rescue'; fromStopId: string; homeStopId: string; usualRouteId?: string; label: 'home' | 'other' };
@@ -166,8 +166,8 @@ function sourceHref(live: boolean): string {
 const readSettings = (): Settings => {
   try {
     const s = JSON.parse(store?.getItem('arriba.settings.v1') ?? '{}') as Partial<Settings>;
-    return { bilingualButtons: SPANISH_ON && s.bilingualButtons === true, rotateSlogans: s.rotateSlogans === true, lang: SPANISH_ON && s.lang === 'es' ? 'es' : 'en', theme: s.theme ?? 'system', count: s.count === 5 ? 5 : 3, liveMotion: s.liveMotion !== false, skin: DEFAULT_SKIN };
-  } catch { return { lang: 'en', theme: 'system', count: 3, skin: DEFAULT_SKIN, liveMotion: true, bilingualButtons: false, rotateSlogans: false }; }
+    return { bilingualButtons: SPANISH_ON && s.bilingualButtons === true, rotateSlogans: s.rotateSlogans === true, lang: SPANISH_ON && s.lang === 'es' ? 'es' : 'en', count: s.count === 5 ? 5 : 3, liveMotion: s.liveMotion !== false, skin: DEFAULT_SKIN };
+  } catch { return { lang: 'en', count: 3, skin: DEFAULT_SKIN, liveMotion: true, bilingualButtons: false, rotateSlogans: false }; }
 };
 
 // One choice per page lifetime, shared by loading/retry/navigation mounts. No timers or visibility handlers.
@@ -331,8 +331,6 @@ function useSettings() {
       if (store?.getItem('arriba.settings.v1') !== value) store?.setItem('arriba.settings.v1', value);
     } catch { /* ignore */ }
     document.documentElement.lang = settings.lang;
-    if (settings.theme === 'system') delete document.documentElement.dataset.theme;
-    else document.documentElement.dataset.theme = settings.theme;
     document.documentElement.dataset.skin = settings.skin;
     document.documentElement.dataset.look = settings.skin;
     document.documentElement.dataset.liveMotion = settings.liveMotion ? 'on' : 'off';
@@ -835,7 +833,6 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
             onAdvanceDemo={(minutes) => { if (ds.meta.demo) setDemoAdvanceMs((value) => value + minutes * 60_000); }}
             onLock={() => { if (!activeLock) { setResumable(undefined); setActiveLock({ dep: departureScreen.dep, leg: departureScreen.leg, session: createBusSession(departureScreen.dep, lockNow, undefined, ds) }); } }}
             onReturn={(dep, leg) => setScreen({ name: 'departure', dep, leg })}
-            onPenn={() => setScreen({ name: 'penn' })}
             onBoarding={() => setScreen({ name: 'boarding', dep: departureScreen.dep, leg: departureScreen.leg })}
             onOpenBackup={(o) => setScreen({ name: 'departure', dep: o.dep, leg: { fromStopId: o.boardStopId, toStopId: o.alightStopId, routeIds: [] } })}
             onRescue={() => setScreen({ name: 'rescue', fromStopId: departureScreen.leg.fromStopId, homeStopId: departureScreen.leg.toStopId, usualRouteId: departureScreen.dep.route.id,
@@ -867,7 +864,7 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
         {screen.name === 'rescue' && (
           <Rescue ds={ds} t={t} lang={settings.lang} now={now} fromStopId={screen.fromStopId} homeStopId={screen.homeStopId} usualRouteId={screen.usualRouteId} label={screen.label}
             gateText={(o) => { const g = departureGate(ds, o.dep, ctx.gates); return g && gateLine(t, g); }}
-            badge={(routeId) => <RouteBadge ds={ds} routeId={routeId} />}
+            badge={(routeId) => <RouteBadge ds={ds} routeId={routeId} />} onPenn={activeLock && (() => setScreen({ name: 'penn' }))}
             onOpen={(o) => setScreen({ name: 'departure', dep: o.dep, leg: { fromStopId: o.boardStopId, toStopId: o.alightStopId, routeIds: [] } })} />
         )}
       </main>
@@ -1823,7 +1820,7 @@ export function DepartureGateCard({ ds, dep, postings, t, lang }: {
   );
 }
 
-function DepartureDetail({ ctx, dep, leg, pastReports, busSession, lockedLive, anotherLock, lockNow, keepAwake, onKeepAwake, onLockEvent, onAdvanceDemo, onLock, onUnlock, onReturn, onRescue, onBoarding, onOpenBackup, onPenn, followControls, followedGate }: {
+function DepartureDetail({ ctx, dep, leg, pastReports, busSession, lockedLive, anotherLock, lockNow, keepAwake, onKeepAwake, onLockEvent, onAdvanceDemo, onLock, onUnlock, onReturn, onRescue, onBoarding, onOpenBackup, followControls, followedGate }: {
   ctx: Ctx; dep: Departure; leg: Leg; pastReports: PastReport[]; busSession?: BusSession; lockedLive?: { state: LiveRequestState; snapshot?: LiveBusSnapshot; judgedAt?: number }; anotherLock: boolean; lockNow: number;
   keepAwake: boolean; onKeepAwake: (value: boolean) => void; onLockEvent: (event: BusSessionEvent) => void;
   onAdvanceDemo: (minutes: number) => void; onLock: () => void; onUnlock: () => void;
@@ -1831,7 +1828,6 @@ function DepartureDetail({ ctx, dep, leg, pastReports, busSession, lockedLive, a
   onRescue: () => void;
   onOpenBackup: (o: RescueOption) => void;
   onBoarding: () => void;
-  onPenn: () => void;
   followControls?: ReactNode;
   followedGate?: ReactNode;
 }) {
@@ -1865,7 +1861,7 @@ function DepartureDetail({ ctx, dep, leg, pastReports, busSession, lockedLive, a
       {busSession && <BusLockPanel ds={ds} session={busSession} alightIndex={alightIndex} now={lockNow} t={t} lang={ctx.lang}
         keepAwake={keepAwake} onKeepAwake={onKeepAwake} onEvent={onLockEvent} onAdvanceDemo={onAdvanceDemo} onUnlock={onUnlock}
         gateLine={followedGate} gateText={(o) => { const g = departureGate(ds, o.dep, ctx.gates); return g && gateLine(t, g); }}
-        badge={(routeId) => <RouteBadge ds={ds} routeId={routeId} />} onOpenBackup={onOpenBackup} onAlternatives={onRescue} onPenn={onPenn} followControls={followControls} />}
+        badge={(routeId) => <RouteBadge ds={ds} routeId={routeId} />} onOpenBackup={onOpenBackup} onAlternatives={onRescue} followControls={followControls} />}
       <button type="button" className="bus-check-more" aria-expanded={more} aria-controls="departure-more" onClick={() => setMore(!more)}>{more ? bc.less : bc.more}</button>
       {more && <div id="departure-more">
       {/* A printed timetable gives no sign text, so a transcribed dataset's headsign is Dale's own route-and-destination label, not what the sign reads. */}
@@ -1898,7 +1894,7 @@ function DepartureDetail({ ctx, dep, leg, pastReports, busSession, lockedLive, a
 
       <LastReturnCard ds={ds} outbound={dep} toStopId={leg.toStopId} t={t} lang={ctx.lang} now={ctx.now} onOpen={onReturn} />
       {/* Heading out of New York is heading home; into New York it is just "other buses there". */}
-      <button className="ghost rescue-open" onClick={onRescue}>{ds.stops.find((s) => s.id === leg.toStopId)?.terminal ? t.rescue.otherWays : t.rescue.title}</button>
+      {!(busSession && offerAlternatives(busSession, lockNow)) && <button className="ghost rescue-open" onClick={onRescue}>{ds.stops.find((s) => s.id === leg.toStopId)?.terminal ? t.rescue.otherWays : t.rescue.title}</button>}
 
       {fare && ds.publishedFares && (
         <div className="card fare-card">
@@ -2002,15 +1998,12 @@ function AboutSources({ ds, t, lang, tz, now, historyCount, onClearHistory }: {
     if (focusAfter) setFocusAfter(undefined);
   }, [focusAfter]);
   const [showData, setShowData] = useState(false);
-  const [showStats, setShowStats] = useState(false);
   return (
     <section className="card about-sources">
       <h1 ref={heading} tabIndex={-1}>{t.aboutSources}</h1>
       <p>{t.notAffiliated}</p>
       <p>{ds ? dataNotice(ds, t) : t.notRealTime}</p>
-      <h2>{t.selection.about}</h2>
-      {!ds?.meta.demo && liveMode ? <><p>{t.live.intro}</p><p>{t.live.privacy}</p><p>{t.live.limits}</p></>
-        : <p>{t.dash.scheduledNote}</p>}
+      {!ds?.meta.demo && liveMode && <><h2>{t.selection.about}</h2><p>{t.live.intro}</p><p>{t.live.privacy}</p><p>{t.live.limits}</p></>}
       {!ds?.meta.demo && (liveMode || LIVE_API) && <a className="link" href={sourceHref(!liveMode)}>{liveMode ? t.live.backup : t.live.open}</a>}
       <h2>{t.dataSource}</h2>
       {NY_NOW && <p className="small">{t.nyNow.privacy}</p>}
@@ -2032,11 +2025,7 @@ function AboutSources({ ds, t, lang, tz, now, historyCount, onClearHistory }: {
       <h2>{t.about}</h2>
       <p className="small version-line">{versionLine(t, lang, tz)}</p>
       <p className="small"><a className="link" href={`${import.meta.env.BASE_URL}licenses.txt`}>{t.licenses}</a></p>
-      {LIVE_API && <div className="stats-toggles">
-        <button className="ghost data-toggle" aria-expanded={showData} onClick={() => setShowData(v => !v)}>{t.seeRecorded}</button>
-        <button className="ghost data-toggle" aria-expanded={showStats} aria-controls="dale-stats" onClick={() => setShowStats(v => !v)}>{t.stats.open}</button>
-      </div>}
-      {LIVE_API && <div id="dale-stats" hidden={!showStats}>{showStats && <LazyScreen t={t}><Stats api={LIVE_API} lang={lang} now={now} /></LazyScreen>}</div>}
+      {LIVE_API && <button className="ghost data-toggle" aria-expanded={showData} onClick={() => setShowData(v => !v)}>{t.seeRecorded}</button>}
       {showData && LIVE_API && <LazyScreen t={t}><DataUsage api={LIVE_API} lang={lang} tz={tz} /></LazyScreen>}
     </section>
   );

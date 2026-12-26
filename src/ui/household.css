@@ -1,7 +1,6 @@
 /* Household style (#101), the default for new installs. Owner design reference: docs/design/mockups/01-04.
    Cool blue frosted cards on the Palisades October photo, navy ink, gold accents, LED departure rows with
-   the minutes in their own light tile. Always the light scheme, whatever the light/dark setting (that setting is
-   for Clean): every token the dark theme sets is set again here, so a dark preference never leaks in.
+   the minutes in their own light tile. Always the light scheme: Dale has one look and no dark setting.
    Loaded after skins.css. Original artwork only: no NJ Transit, Port Authority, Parkway or Turnpike logos. */
 :root[data-look='household'] {
   --bg: #d9e4f5; --surface: #e9f0fb; --text: #14243a; --muted: #455a73; --line: #b7c9e2; --heading: #0f2f5c;

@@ -321,7 +321,7 @@ for (const lang of ['en', 'es'] as const) test(`source age follows the destinati
   await page.clock.fastForward(31000);
   const row = current(page);
   await expect(row.locator('.boarding-clock .badge-sched')).toHaveCount(0);
-  await expect(row.locator('.boarding-clock .scheduled-warning')).toHaveAccessibleName(lang === 'en' ? 'Live estimate unavailable' : 'Estimación en vivo no disponible');
+  await expect(row.locator('.boarding-clock .scheduled-warning')).toHaveAccessibleName(strings[lang].live.rows.reasons['no-prediction']);
   await expect(row.locator('.destination-clock .badge-destination-live')).toBeVisible();
   await expect(row.locator('.dep-source.sr-only')).toHaveText(lang === 'en' ? 'Prediction by NJ Transit 20s ago' : 'Predicción de NJ Transit hace 20s');
   state.mode = 'gps-only'; state.now += 31000;

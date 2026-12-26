@@ -1,5 +1,6 @@
 // Bus check (Dec 2, 2026 mock-up v2) wording, English and Spanish. Times are formatted by the caller (12-hour).
 import type { LateBand } from '../domain/busCheck';
+import { noLive } from './liveStrings';
 
 const en = {
   heading: 'Bus check',
@@ -16,11 +17,9 @@ const en = {
   predicted: (sec: number) => `Time from NJ Transit's prediction · ${sec} ${sec === 1 ? 'second' : 'seconds'} ago`,
   estimate: (away: number, time: string, min: number) => `Dale's estimate: ${away < 1 ? 'due now' : `about ${away}\u00a0min`} (${time}), from its speed over the last ${min}\u00a0min`,
   noGpsFor: (min: number) => (min < 1 ? 'No GPS for under a minute' : `No GPS for ${min} min`),
-  noGpsYet: 'No GPS from this bus yet',
+  noGpsYet: noLive.en.gps,
   checking: 'Checking NJ Transit…',
-  unavailable: 'NJ Transit live data is not answering right now',
-  noLive: 'No live GPS for this bus',
-  noLiveHelp: 'Times here are from the timetable.',
+  unavailable: noLive.en.njt,
   passed: 'NJ Transit says this bus already passed your stop',
   passedGps: 'NJ Transit’s GPS shows this bus past your stop (Dale’s estimate)',
   cancelled: 'NJ Transit says this bus is cancelled',
@@ -80,11 +79,9 @@ const es: BusCheckStrings = {
   predicted: (sec) => `Hora del pronóstico de NJ Transit · hace ${sec} ${sec === 1 ? 'segundo' : 'segundos'}`,
   estimate: (away, time, min) => `Estimación de Dale: ${away < 1 ? 'llega ahora' : `unos ${away}\u00a0min`} (${time}), según su velocidad en los últimos ${min}\u00a0min`,
   noGpsFor: (min) => (min < 1 ? 'Sin GPS por menos de un minuto' : `Sin GPS por ${min} min`),
-  noGpsYet: 'Todavía no hay GPS de este autobús',
+  noGpsYet: noLive.es.gps,
   checking: 'Consultando a NJ Transit…',
-  unavailable: 'Los datos en vivo de NJ Transit no responden ahora',
-  noLive: 'No hay GPS en vivo para este autobús',
-  noLiveHelp: 'Los horarios aquí son del itinerario.',
+  unavailable: noLive.es.njt,
   passed: 'NJ Transit dice que este autobús ya pasó por tu parada',
   passedGps: 'Según el GPS de NJ Transit, este autobús ya pasó tu parada (estimación de Dale)',
   cancelled: 'NJ Transit dice que este autobús está cancelado',

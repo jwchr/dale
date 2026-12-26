@@ -6,7 +6,7 @@ import { STATS_TRAINS_ACCEPT } from '../../src/domain/stats';
 const API = 'https://dale-live.test.workers.dev';
 test.use({ serviceWorkers: 'block' });
 
-async function openAbout(page: Page, lang: Lang, body: unknown, pinned = '2026-12-07T14:16') {
+async function openHome(page: Page, lang: Lang, body: unknown, pinned = '2026-12-07T14:16') {
   const t = strings[lang];
   await page.addInitScript(lang => localStorage.setItem('arriba.settings.v1', JSON.stringify({ skin: 'household', lang, theme: 'light' })), lang);
   let statsReads = 0;
@@ -16,19 +16,16 @@ async function openAbout(page: Page, lang: Lang, body: unknown, pinned = '2026-1
   await page.goto(`/?printed=1&now=${pinned}`);
   // Lay out with a wide font (Verdana on a Mac, DejaVu Sans on Linux CI), so a layout that only fits the narrow Mac font fails here too.
   await page.addStyleTag({ content: "body { font-family: Verdana, 'DejaVu Sans', sans-serif !important; }" });
-  await page.getByRole('button', { name: t.dash.tabs.household, exact: true }).click();
-  await page.locator('main').getByRole('button', { name: t.aboutSources, exact: true }).click();
-  const toggle = page.getByRole('button', { name: t.stats.open, exact: true });
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  const link = page.locator('footer.foot').getByRole('button', { name: t.stats.title, exact: true });
+  await expect(link).toBeVisible();
   expect(statsReads).toBe(0);
-  return { toggle, stats: page.locator('#dale-stats'), reads: () => statsReads };
+  return { link, stats: page.locator('main .stats'), reads: () => statsReads };
 }
 
 for (const lang of ['en', 'es'] as const) test(`opens Stats with one tap from the main page in ${lang}`, async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 820 });
-  await openAbout(page, lang, statsSample());
-  await page.getByRole('button', { name: strings[lang].dash.tabs.dashboard, exact: true }).click();
-  await page.locator('footer.foot').getByRole('button', { name: strings[lang].stats.title, exact: true }).click();
+  const { link } = await openHome(page, lang, statsSample());
+  await link.click();
   await expect(page.getByRole('heading', { level: 1, name: strings[lang].stats.title, exact: true })).toBeVisible();
   await expect(page.locator('main .stats')).toContainText(strings[lang].stats.nowTitle);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -39,9 +36,8 @@ for (const lang of ['en', 'es'] as const) test(`opens Stats with one tap from th
 for (const lang of ['en', 'es'] as const) test(`shows live-shaped stats and source dates in ${lang} at 390 px`, async ({ page }, testInfo) => {
   const sample = statsSample();
   await page.setViewportSize({ width: 390, height: 820 });
-  const { toggle, stats } = await openAbout(page, lang, sample);
-  await toggle.click();
-  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  const { link, stats } = await openHome(page, lang, sample);
+  await link.click();
   const es = lang === 'es';
   await expect.poll(() => stats.getByRole('heading').allTextContents()).toEqual(es
     ? ['Estadísticas', 'En la calle ahora mismo', 'Hoy por hora', 'Millas recorridas hoy (aprox.)', 'Hoy hasta ahora',
@@ -101,8 +97,8 @@ for (const lang of ['en', 'es'] as const) test(`shows live-shaped stats and sour
 
 for (const lang of ['en', 'es'] as const) test(`shows the Miles restart note only in Miles in ${lang} at 390 px`, async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 820 });
-  const { toggle, stats } = await openAbout(page, lang, { ...statsSample(), milesRestartAt: SAMPLE_AT });
-  await toggle.click();
+  const { link, stats } = await openHome(page, lang, { ...statsSample(), milesRestartAt: SAMPLE_AT });
+  await link.click();
   const text = lang === 'en' ? 'Miles leave out a restart at 2:14 PM' : 'Las millas no incluyen un reinicio a las 2:14 p. m.';
   const miles = stats.locator('section').filter({ has: page.getByRole('heading', { name: strings[lang].stats.milesTitle }) });
   await expect(miles.getByText(text, { exact: true })).toBeVisible();
@@ -116,39 +112,38 @@ for (const lang of ['en', 'es'] as const) test(`shows the Miles restart note onl
   await miles.screenshot({ path: testInfo.outputPath(`stats-restart-${lang}-390-large.png`), animations: 'disabled' });
 });
 
-test('opens and closes from the keyboard, including the off state', async ({ page }) => {
-  const { toggle, stats, reads } = await openAbout(page, 'en', { statsVersion: 1, state: 'off' });
-  await toggle.focus();
+test('opens and goes back from the keyboard, including the off state', async ({ page }) => {
+  const { link, stats, reads } = await openHome(page, 'en', { statsVersion: 1, state: 'off' });
+  await link.focus();
   await page.keyboard.press('Enter');
-  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   await expect(stats.getByRole('status')).toHaveText('Stats are not turned on yet. They start after Dale’s server update is installed.');
-  await expect(toggle).toBeFocused();
-  await page.keyboard.press('Space');
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  await expect(stats).toBeHidden();
+  await page.getByRole('button', { name: strings.en.back, exact: true }).focus();
+  await page.keyboard.press('Enter');
+  await expect(stats).toHaveCount(0);
+  await expect(link).toBeVisible();
   expect(reads()).toBe(1);
 });
 
 test('shows Spanish off copy', async ({ page }) => {
-  const { toggle, stats } = await openAbout(page, 'es', { statsVersion: 1, state: 'off' });
-  await toggle.click();
+  const { link, stats } = await openHome(page, 'es', { statsVersion: 1, state: 'off' });
+  await link.click();
   await expect(stats.getByRole('status')).toHaveText('Las estadísticas aún no están activadas. Empiezan cuando se instale la actualización del servidor de Dale.');
 });
 
 test('rejects an invalid response rather than showing a bad number', async ({ page }) => {
-  const { toggle, stats } = await openAbout(page, 'es', { ...statsSample(), statsVersion: 2 });
-  await toggle.click();
+  const { link, stats } = await openHome(page, 'es', { ...statsSample(), statsVersion: 2 });
+  await link.click();
   await expect(stats.getByRole('status')).toHaveText('Aún no disponible');
   await expect(stats.locator('.sm-tile')).toHaveCount(0);
 });
 
 test('a failed refresh keeps the last good numbers on screen', async ({ page }) => {
   await page.clock.install();
-  const { toggle, stats, reads } = await openAbout(page, 'en', statsSample());
+  const { link, stats, reads } = await openHome(page, 'en', statsSample());
   await page.unroute(API + '/v1/stats');
   let served = 0;
   await page.route(API + '/v1/stats', route => served++ === 0 ? route.fulfill({ json: statsSample() }) : route.abort('failed'));
-  await toggle.click();
+  await link.click();
   await expect(stats.locator('.sm-tile').first()).toBeVisible();
   const before = await stats.locator('.sm-tile').count();
   await page.clock.runFor(61_000);
@@ -162,8 +157,8 @@ test('marks a stale source and leaves missing county totals unavailable', async 
   const body = statsSample();
   body.regions.north = null;
   body.regions.bergen = null;
-  const { toggle, stats } = await openAbout(page, 'en', body, '2026-12-07T14:20');
-  await toggle.click();
+  const { link, stats } = await openHome(page, 'en', body, '2026-12-07T14:20');
+  await link.click();
   await expect(stats.getByRole('status')).toHaveText('Bus GPS data is more than 5 minutes old');
   await expect(stats).toContainText('Updated 6 min ago');
   await expect(stats.locator('.sm-tile').nth(1)).toContainText('Not available yet');
@@ -176,8 +171,8 @@ test('names a partial day and shows the 165T chip only when it has data', async 
   body.gaps = [{ from: dayStart, to: dayStart + 5 * 60_000 }];
   body.yesterday!.routes['165T'] = body.yesterday!.routes['165'];
   body.yesterday!.partial = true;
-  const { toggle, stats } = await openAbout(page, 'en', body);
-  await toggle.click();
+  const { link, stats } = await openHome(page, 'en', body);
+  await link.click();
   await expect(stats).toContainText(/Partial day: missing 3:00\s?am to 3:05\s?am/i);
   await expect(stats).toContainText('Partial day: some GPS readings are missing.');
   await stats.getByRole('button', { name: '165T', exact: true }).click();
@@ -188,11 +183,11 @@ test('falls back to 165 for good when a refresh removes the chosen 165T chip, ev
   await page.clock.install();
   const first = statsSample();
   first.yesterday!.routes['165T'] = first.yesterday!.routes['165'];
-  const { toggle, stats } = await openAbout(page, 'en', first);
+  const { link, stats } = await openHome(page, 'en', first);
   await page.unroute(API + '/v1/stats');
   let served = 0;
   await page.route(API + '/v1/stats', route => route.fulfill({ json: served++ === 1 ? statsSample() : first }));
-  await toggle.click();
+  await link.click();
   await stats.getByRole('button', { name: '165T', exact: true }).click();
   await page.clock.runFor(61_000);
   await expect.poll(() => served).toBeGreaterThanOrEqual(2);
@@ -205,17 +200,17 @@ test('falls back to 165 for good when a refresh removes the chosen 165T chip, ev
 });
 
 for (const lang of ['en', 'es'] as const) test(`names the date instead of yesterday from midnight to 3 AM in ${lang}`, async ({ page }) => {
-  const { toggle, stats } = await openAbout(page, lang, statsSample(), '2026-12-08T01:30');
-  await toggle.click();
+  const { link, stats } = await openHome(page, lang, statsSample(), '2026-12-08T01:30');
+  await link.click();
   await expect(stats.getByRole('heading', { name: lang === 'es' ? 'Sus líneas del dom, 6 de dic' : 'Your lines on Sun, Dec 6' })).toBeVisible();
 });
 
 for (const lang of ['en', 'es'] as const) test(`shows and expands both train periods in ${lang} at phone widths`, async ({ page }, testInfo) => {
   const es = lang === 'es';
   await page.setViewportSize({ width: 390, height: 820 });
-  const { toggle, stats } = await openAbout(page, lang, { ...statsSample(), trains: trainStatsSample() });
+  const { link, stats } = await openHome(page, lang, { ...statsSample(), trains: trainStatsSample() });
   const requested = page.waitForRequest(r => r.url() === API + '/v1/stats');
-  await toggle.click();
+  await link.click();
   expect((await requested).headers().accept).toBe(STATS_TRAINS_ACCEPT);
   const card = stats.getByRole('region', { name: es ? 'Trenes' : 'Trains', exact: true });
   await expect(card).toBeVisible();
@@ -251,7 +246,8 @@ for (const lang of ['en', 'es'] as const) test(`shows and expands both train per
   await expect(card).toContainText(es ? '5 de 7 días contados · 2 días parciales' : '5 of 7 days counted · 2 days partial');
   await expect(card.locator('.sm-src')).toContainText(es ? /Datos hasta el 6\sdic\s2026/ : /Data through Dec\s6,\s2026/);
   await page.setViewportSize({ width: 320, height: 820 });
-  const tooWide = () => card.evaluate(el => [document.documentElement, el, ...el.querySelectorAll('summary, .sm-train-name')]
+  // The page content, not the bottom menu, whose Spanish words need more than 320 px at 200% in this wide font.
+  const tooWide = () => card.evaluate(el => [document.querySelector('main')!, el, ...el.querySelectorAll('summary, .sm-train-name')]
     .filter(node => node.scrollWidth > node.clientWidth).map(node => `${node.className || node.tagName} ${node.scrollWidth} > ${node.clientWidth}`));
   await expect.poll(tooWide).toEqual([]);
   await page.addStyleTag({ content: 'html { font-size: 200%; }' });
@@ -265,11 +261,11 @@ test('dates an older train window and omits the card for an old server', async (
   const trains = trainStatsSample();
   trains.yesterday.date = '2026-12-02';
   Object.assign(trains.week, { from: '2026-11-26', through: '2026-12-02' });
-  const { toggle, stats } = await openAbout(page, 'en', statsSample());
+  const { link, stats } = await openHome(page, 'en', statsSample());
   await page.unroute(API + '/v1/stats');
   let served = 0;
   await page.route(API + '/v1/stats', route => route.fulfill({ json: served++ === 0 ? { ...statsSample(), trains } : statsSample() }));
-  await toggle.click();
+  await link.click();
   const card = stats.getByRole('region', { name: 'Trains', exact: true });
   await expect(card.getByRole('button', { name: 'Wed, Dec 2', pressed: true })).toBeVisible();
   await page.clock.runFor(61_000);
@@ -277,20 +273,22 @@ test('dates an older train window and omits the card for an old server', async (
   await expect(stats.getByRole('heading', { name: 'On the road right now' })).toBeVisible();
 });
 
-test('downloads About sections only on opening and leaves About usable if a chunk fails', async ({ page }) => {
+test('downloads Stats and the saved-data list only on opening, and a failed Stats chunk leaves the app usable', async ({ page }) => {
   const requested: string[] = [];
   page.on('request', request => {
     const path = new URL(request.url()).pathname;
     if (/\/assets\/(Stats|DataUsage)-.*\.js$/.test(path)) requested.push(path);
   });
-  const { toggle, stats } = await openAbout(page, 'en', statsSample());
+  const { link } = await openHome(page, 'en', statsSample());
   expect(requested).toEqual([]);
   await page.route('**/assets/Stats-*.js', route => route.abort());
-  await toggle.click();
-  await expect(stats.getByRole('status')).toHaveText(strings.en.loadingSectionFailed);
+  await link.click();
+  await expect(page.locator('main').getByRole('status')).toHaveText(strings.en.loadingSectionFailed);
   // Only the Stats chunk is asked for. Vite 8.4 preloads the chunk and then imports it, so a failed chunk can be asked for twice.
   expect(requested.length).toBeGreaterThan(0);
   expect(requested.filter(path => !/\/Stats-[^/]*\.js$/.test(path))).toEqual([]);
+  await page.getByRole('button', { name: strings.en.back, exact: true }).click();
+  await page.locator('footer.foot').getByRole('button', { name: strings.en.aboutSources, exact: true }).click();
   const data = page.getByRole('button', { name: strings.en.seeRecorded, exact: true });
   await data.click();
   await expect.poll(() => requested.some(path => path.includes('/DataUsage-'))).toBe(true);

@@ -142,15 +142,6 @@ for (const lang of ['en', 'es'] as const) {
     expect(violations.map(v => [v.id, v.nodes.map(n => n.target)])).toEqual([]);
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.screenshot({ path: info.outputPath(`changed-${lang}-desktop.png`), scale: 'css' });
-    if (lang === 'es') {
-      // The Household look is always light. Exercise the shared dark theme tokens with its overrides removed.
-      await page.evaluate(() => document.documentElement.removeAttribute('data-look'));
-      await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark');
-      const dark = await new AxeBuilder({ page }).include('.gate-alert-banner').include('.followed-gate')
-        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
-      expect(dark.violations.map(v => [v.id, v.nodes.map(n => n.target)])).toEqual([]);
-      await page.screenshot({ path: info.outputPath('changed-es-dark.png'), scale: 'css' });
-    }
     await page.setViewportSize({ width: 320, height: 844 });
     await banner(page).getByRole('button', { name: 'OK' }).focus();
     await page.keyboard.press('Enter');
