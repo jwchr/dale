@@ -103,7 +103,7 @@ async function harness({ overflow = false, boardFailed, packs, atomicBoard = fal
   };
   const archive = new HistoryArchive(storage, journal, bucket, undefined, () => NOW);
   let state = newRawArchiveState(), saved = structuredClone(state), checkpoints = 0, failCheckpoint = false, onCheckpoint: (() => void) | undefined;
-  let packing: RawPacking | undefined;
+  let packing: RawPacking | undefined, boardStore: GhostBoardStore | undefined;
   let onSyncCheckpoint: (() => void) | undefined;
   const health = { since: NOW, failures: [] as [number, number][] };
   const make = () => {
@@ -112,7 +112,7 @@ async function harness({ overflow = false, boardFailed, packs, atomicBoard = fal
       saveFixture(next);
       onSyncCheckpoint?.();
     });
-    const board = atomicBoard ? new GhostBoardStore(storage, reserve, health) : undefined;
+    const board = boardStore = atomicBoard ? new GhostBoardStore(storage, reserve, health) : undefined;
     return new RawArchive(state, archive, bucket, async () => {
       checkpoints++;
       onCheckpoint?.();
@@ -130,6 +130,7 @@ async function harness({ overflow = false, boardFailed, packs, atomicBoard = fal
   let raw = make();
   return { db, storage, journal, archive, objects, calls, bucket, health,
     get raw() { return raw; }, get state() { return state; }, get checkpoints() { return checkpoints; }, get packing() { return packing; },
+    get boardRevision() { return boardStore?.revision; },
     sqlWrites: () => Number(db.prepare('SELECT total_changes() AS n').get()!.n),
     failNextCheckpoint: () => { failCheckpoint = true; },
     onCheckpoint: (hook?: () => void) => { onCheckpoint = hook; },
@@ -3022,6 +3023,20 @@ describe('raw pack writer', () => {
     expect(accepted).toHaveBeenCalledTimes(1);
     await h.raw.capture([], start + 17 * minute, []);
     expect(h.packing?.hasBusDv(start, start)).toBe(false);
+  });
+
+  it('tells the ghost count about a held board only when its rows changed', async () => {
+    const h = await harness({ packs: 'busdv-poll', atomicBoard: true });
+    const poll = async (at: number, direction: 0 | null) => {
+      const sighting = { scheduledAt: start + 10 * minute, seenAt: at, stop: 'synthetic', route: '165' as const, bus: 'test', direction };
+      await h.raw.capture([{ ...bus(at), boardSightings: [sighting] }], at, []);
+      return h.boardRevision!;
+    };
+    const first = await poll(start, null);
+    expect(first).toBeGreaterThan(0);
+    expect(await poll(start + 1000, null)).toBe(first);
+    expect(await poll(start + 2000, 0)).toBe(first + 1);
+    expect(h.raw.status()).toMatchObject({ packingNow: 3, pending: 0, missing: 0 });
   });
 
   it.each(['hold budget', 'rolled-back hold'] as const)('charges board writes once when direct saving follows a %s', async refusal => {

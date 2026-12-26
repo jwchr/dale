@@ -44,7 +44,8 @@ const streamOf = ({ feed, label }: { feed: RawFeed; label?: string }) => label ?
 interface BoardIndex {
   save(rows: BoardSighting[], now: number): boolean;
   failed(receivedAt: number): void;
-  prepare?(rows: BoardSighting[], now: number): (() => void) | undefined;
+  prepare?(rows: BoardSighting[], now: number): { write: () => void; changed: boolean } | undefined;
+  /** Only after rows really changed: a ghost count that sees it mid-read is marked partial for good (CodeRabbit, #594). */
   committed?(): void;
 }
 /** A pending original still failing recovery a day after it was received (Neon DEEP Nov 26). */
@@ -799,7 +800,12 @@ export class RawArchive {
           const open = this.openHours();
           open.add(receiptHour);
           const boardRows = response.boardSightings, boardIndex = this.boardIndex;
-          const prepareBoard = boardRows?.length && boardIndex ? () => boardIndex.prepare?.(boardRows, holdAt) : undefined;
+          let boardChanged = false;
+          const prepareBoard = boardRows?.length && boardIndex ? () => {
+            const prepared = boardIndex.prepare?.(boardRows, holdAt);
+            boardChanged = prepared?.changed ?? false;
+            return prepared?.write;
+          } : undefined;
           let kept = false;
           if (this.credit(bytes, 0, 0, holdAt, open.size * 4096, 0)) {
             // Its bytes are set aside by now, so an earlier storage stop is over. A secret refused in this same poll still shows.
@@ -815,7 +821,7 @@ export class RawArchive {
             else {
               Object.assign(this.state, next);
               packing.committed(manifest);
-              if (prepareBoard) boardIndex?.committed?.();
+              if (boardChanged) boardIndex?.committed?.();
               publishObserved(observation);
               last[stream] = sha256; lastAt[stream] = response.receivedAt;
               for (const accept of accepted) accept();

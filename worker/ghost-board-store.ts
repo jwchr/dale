@@ -145,7 +145,7 @@ export class GhostBoardStore {
     const ready = this.ready;
     try {
       const prepared = this.prepareSave(sightings, now);
-      return typeof prepared === 'string' ? undefined : prepared.write;
+      return typeof prepared === 'string' ? undefined : prepared;
     } finally { this.ready = ready; }
   }
 
