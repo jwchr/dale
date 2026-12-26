@@ -755,7 +755,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       try {
         if (!this.journal?.reserveSpareWrites(1, now)) return;
         this.savingTrainUpdates = true;
-        // The raw archive and the next poll never wait on this derived copy.
+        // Not awaited, so a slow or failed copy never holds up the raw archive or the next poll's code.
         void this.ctx.storage.put(LIVE_TRAINS_KEY, current).then(() => {
           this.storedTrainUpdates = current;
           this.savingTrainUpdates = false;

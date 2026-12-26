@@ -28,6 +28,7 @@ it('shares one bare fetch between listeners and paces request starts by at least
     expect(this).toBeUndefined();
     expect(String(resource)).toBe(API + '/v1/trains');
     expect(options?.credentials).toBe('omit');
+    expect(options?.cache).toBe('no-store'); // A stored copy's time stamp would move the app's clock back.
     return Response.json(packet);
   });
   const page = new TestPage();
@@ -138,4 +139,21 @@ it('times out a hung request and waits for the next paced attempt', async () => 
   expect(request).toHaveBeenCalledTimes(2);
   stop();
   await vi.advanceTimersByTimeAsync(0);
+});
+
+it('never steps back to an older answer, but still accepts an unavailable one', async () => {
+  const older = { ...packet, feedAt: NOW - 60_000, trains: [{ ...packet.trains[0], s: [['901', 180, 5]] }] };
+  const request = vi.fn()
+    .mockResolvedValueOnce(Response.json(packet))
+    .mockResolvedValueOnce(Response.json(older))
+    .mockResolvedValueOnce(Response.json({ ...older, state: 'unavailable', trains: [] }));
+  const listener = vi.fn<(snapshot: LiveTrainsSnapshot) => void>();
+  const stop = createLiveTrainsLoader(API, undefined, request)(listener);
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(listener.mock.lastCall?.[0].feedAt).toBe(NOW);
+  expect(listener.mock.lastCall?.[0].train('91', '20261103')?.s).toEqual([['901', 120, 45]]);
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(listener.mock.lastCall?.[0].state).toBe('unavailable');
+  stop();
 });
