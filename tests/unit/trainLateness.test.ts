@@ -179,6 +179,30 @@ describe('train lateness counting', () => {
     expect(counts(day(feed(tick, [train('T1', [a, { stopId: 'M', skipped: true }, stop('Z', START + 120)])])))).toEqual([1, 0, 0, 0]);
   });
 
+  it('rule 6 counts a train as cut short when its new last stop shares the removed stop’s scheduled time', () => {
+    const a = stop('A', START + 60), x = stop('X', tick + 60), y = stop('Y', tick + 60);
+    const state = day(feed(tick, [train('T1', [a, x, y, stop('Z', tick + 60)])]), feed(tick + 300, [train('T1', [a, x])]));
+    expect(counts(state)).toEqual([0, 0, 1, 0]);
+  });
+
+  it('rule 1 keeps a later stop ahead of a skipped one with no schedule, even at the same minute', () => {
+    const skipped: TrainStop = { stopId: 'M', skipped: true };
+    expect(counts(day(feed(tick, [train('T1', [stop('A', START + 60), skipped, arrived])])))).toEqual([1, 0, 0, 0]);
+  });
+
+  it('rule 1 takes a trailing stop with no schedule as the last one, reached only by its own time', () => {
+    const answer = [train('T1', [stop('A', START + 60), { stopId: 'Z', time: tick + 60, delay: 60, skipped: false }])];
+    const state = day(feed(tick, answer));
+    expect(counts(state)).toEqual([0, 1, 0, 0]);
+    expect(counts(foldTrainUpdates(state, feed(tick + 60, answer)))).toEqual([1, 0, 0, 0]);
+  });
+
+  it('rule 1 keeps the latest scheduled stop last while an answer lists stops out of order', () => {
+    const a = stop('A', START + 60), z = stop('Z', tick + 60);
+    const state = day(feed(tick, [train('T1', [z, a])]), feed(tick + 1, [train('T1', [a, z])]));
+    expect(counts(state)).toEqual([0, 1, 0, 0]);
+  });
+
   it('rule 7 counts a cut-short train with a real delay in the line’s knowledge', () => {
     const state = day(feed(tick, [
       train('T1', [stop('Z', START + 60, 0)]),
