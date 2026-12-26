@@ -108,7 +108,7 @@ export class TrainLateness {
     private readonly unsaved?: (from: number, to: number) => boolean) {
     this.originals = new RawOriginals(bucket, {
       feed: TRAIN_LATENESS_FEED, extension: 'pb.gz', maxRaw: RAW_RESPONSE_MAX_BYTES,
-      singlePerStep: 40, packedPerStep: 100,
+      singlePerStep: 40, packedPerStep: 100, readAhead: 4,
       validTimestamp: timestamp => integer(timestamp) && timestamp > 0,
       decode(raw, at, timestamp) {
         const value = decodeTrainLatenessFeed(raw, at);
@@ -294,7 +294,8 @@ export class TrainLateness {
       },
       doneBefore: at => at > end && !work.state.running,
     });
-    if (page.error && page.error.cause !== 'deadline') throw page.error;
+    // What was read before a failure is kept. Out of time after some reads is an ordinary end of a step.
+    if (page.error && !page.processed && page.error.cause !== 'deadline') throw page.error;
     if (this.retryAt > now) return;
     work.cursor = page.cursor;
     work.done = page.done;
@@ -310,6 +311,7 @@ export class TrainLateness {
     sql.exec(`INSERT INTO dale_train_checkpoints(method,day,body,progress) VALUES(?,?,?,?)
       ON CONFLICT(method,day) DO UPDATE SET body=excluded.body, progress=excluded.progress, reserved=NULL`,
       METHOD, day, body, work.done ? cutoff : progress);
+    if (page.error?.reason === 'archive-retry') throw page.error;
   }
 
   private async finish(now: number, deadline: number, control: Control, day: string, work: Checkpoint, reserved: unknown) {
