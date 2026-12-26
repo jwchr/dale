@@ -36,7 +36,8 @@ for (const lang of ['en', 'es'] as const) test(`saved trip shows its lines' noti
   await open(page, () => latest([notice('168', stops), notice('165', stops), notice('165', detour), notice('199', 'Route 199 only')]), lang);
   const box = page.locator('.trip-notices'), summary = box.locator('summary');
   await expect(summary).toHaveText(es ? '2 avisos de NJ Transit, 1 sobre un desvío' : '2 NJ Transit notices, 1 about a detour');
-  await expect(box.locator('.trip-tunnel')).toHaveText(es ? 'Lincoln Tunnel hacia NY · 31 min (normalmente 9) Port Authority, 7:48 a. m.' : 'Lincoln Tunnel to NY · 31 min (usually 9) Port Authority, 7:48 AM');
+  await expect(box.locator('.trip-tunnel')).toHaveText(es ? 'Lincoln Tunnel + hélice hacia NY · 31 min (normalmente 9) Port Authority, 7:48 a. m. ↻. Actualizar' : 'Lincoln Tunnel + helix to NY · 31 min (usually 9) Port Authority, 7:48 AM ↻. Refresh');
+  expect((await box.locator('.trip-tunnel').boundingBox())!.height).toBeGreaterThanOrEqual(44);
   expect((await summary.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await expect(box.getByRole('link').first()).toBeHidden();
   await summary.focus();
@@ -65,4 +66,41 @@ test('nothing to say, or no answer, shows no line and never claims there are no 
   await expect(page.locator('article[data-favorite-id] .dep').first()).toBeVisible();
   await expect.poll(() => reads).toBe(3);
   await expect(page.locator('.trip-notices')).toHaveCount(0);
+});
+
+test('a tap on the tunnel line asks again, says so, and keeps the last reading when the answer fails', async ({ page }) => {
+  let min = 31, reads = 0, answers = true, release: () => void = () => {};
+  await page.clock.install();
+  await open(page, () => null);
+  await page.route(api + '/v1/latest', async route => {
+    if (reads++) await new Promise<void>(go => { release = go; });
+    const json = latest([]);
+    json.sources[0]!.items = [tunnel('ToNY', min)];
+    await route.fulfill({ status: answers ? 200 : 503, headers: { 'access-control-allow-origin': '*' }, json });
+  });
+  await page.reload();
+  const line = page.locator('.trip-tunnel');
+  await expect(line).toContainText('31 min');
+  min = 12;
+  await line.click();
+  await expect(line).toContainText('31 min (usually 9) Port Authority, checking…');
+  release();
+  await expect(line).toContainText('12 min (usually 9) Port Authority, 7:48 AM');
+  expect(reads).toBe(2);
+  answers = false;
+  await line.click();
+  await expect(line).toContainText('checking…');
+  release();
+  await expect(line).toContainText('12 min (usually 9) Port Authority, 7:48 AM, could not check again');
+  await expect(page.getByRole('status').filter({ hasText: 'could not check' })).toHaveCount(1);
+  answers = true;
+  await line.click();
+  await expect(line).toContainText('checking…');
+  release();
+  await expect(line).toHaveText(/7:48 AM\s↻\. Refresh$/);
+  // Later reads on their own never say they are checking.
+  await page.clock.runFor(5 * 60_000 + 1000);
+  await expect.poll(() => reads).toBe(5);
+  await expect(line).not.toContainText('checking');
+  release();
 });

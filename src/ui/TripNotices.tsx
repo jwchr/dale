@@ -1,11 +1,11 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { localYmd, parseYmd, tzOffsetMinutes } from '../domain/time';
 import { tripLines, tripNotices, tunnelReading } from '../domain/tripNotices';
 import type { Dataset } from '../domain/types';
 import { crossingLine, readingTime } from './dataFormat';
 import { strings, type Lang } from './i18n';
 import { tripNoticeStrings } from './tripNoticeStrings';
-import { useLatest } from './useLatest';
+import { useLatest, type LatestRead } from './useLatest';
 
 const EASTERN = 'America/New_York';
 /** Dale's server asks the agencies on its own schedule; reading its answer more often than this would show nothing newer. */
@@ -17,6 +17,26 @@ const postedDate = (ymd: string, lang: Lang) => {
 };
 
 /**
+ * Port Authority's Lincoln Tunnel time, which a tap asks for again (D102). Its reading runs along Route 495 from the
+ * Turnpike to New York, so it takes in the helix. Only the rider's own tap shows and says how the check went.
+ */
+function TunnelLine({ tunnel, lang, refresh, read }: { tunnel: NonNullable<ReturnType<typeof tunnelReading>>; lang: Lang; refresh: () => void; read: LatestRead }) {
+  const s = tripNoticeStrings[lang];
+  const [asked, setAsked] = useState(false), [answer, setAnswer] = useState('');
+  const at = s.tunnelAt(readingTime(tunnel.timeStamp as string, lang));
+  useEffect(() => { if (asked && read === 'ok') { setAsked(false); setAnswer(at); } }, [read]);
+  const shown = !asked ? at : read === 'failed' ? s.checkFailed(at) : s.checking;
+  // The dot and the last number each stay with the words before them on a narrow phone (design check).
+  return <>
+    <button type="button" className="trip-tunnel" onClick={() => { setAsked(true); refresh(); }}>
+      {crossingLine({ ...tunnel, crossingDisplayName: s.tunnelName }, lang).replace(' · ', '\u00a0· ').replace(/ (\d+\))$/, '\u00a0$1')}{' '}
+      <span className="small muted">{shown}<span aria-hidden="true">{'\u00a0'}↻</span><span className="sr-only">. {s.refresh}</span></span>
+    </button>
+    <span className="sr-only" role="status">{asked ? shown : answer}</span>
+  </>;
+}
+
+/**
  * Under a saved trip's stop: NJ Transit's posted notices for its lines, and the Lincoln Tunnel's time when the trip uses
  * the Port Authority terminal. Nothing shows when there is nothing to say, and an empty space never means "no notices".
  */
@@ -24,7 +44,7 @@ export function TripNotices({ api, ds, lang, now, routeIds, fromStopId, toStopId
   api?: string; ds: Dataset; lang: Lang; now: number; routeIds: readonly string[]; fromStopId: string; toStopId: string;
 }) {
   const s = tripNoticeStrings[lang];
-  const [data] = useLatest(api, REFRESH_MS, { keepLast: true });
+  const [data, refresh, read] = useLatest(api, REFRESH_MS, { keepLast: true });
   const routes = routeIds.join(' ');
   const lines = useMemo(() => tripLines(ds, routes ? routes.split(' ') : [], fromStopId, toStopId), [ds, routes, fromStopId, toStopId]);
   if (!data) return null;
@@ -37,8 +57,7 @@ export function TripNotices({ api, ds, lang, now, routeIds, fromStopId, toStopId
   const first = notices[0], detours = notices.filter(notice => notice.detour).length;
   if (!first && !tunnel) return null;
   return <div className="trip-notices">
-    {/* The dot and the last number each stay with the words before them on a narrow phone (design check). */}
-    {tunnel && <p className="trip-tunnel">{crossingLine(tunnel, lang).replace(' · ', '\u00a0· ').replace(/ (\d+\))$/, '\u00a0$1')} <span className="small muted">{s.tunnelAt(readingTime(tunnel.timeStamp as string, lang))}</span></p>}
+    {tunnel && <TunnelLine tunnel={tunnel} lang={lang} refresh={refresh} read={read} />}
     {first && <details className="trip-notice-list">
       <summary>{notices.length > 1 ? [s.notices(notices.length), ...(detours ? [s.detours(detours)] : [])].join(', ') : first.detour ? s.detour(named) : s.notice(named)}</summary>
       <ul role="list">{notices.map(notice => <li key={notice.text}>
