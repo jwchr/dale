@@ -51,7 +51,7 @@ test('the list and the doorstep pick never wait for the road map, and the close 
   await expect(rescue).not.toContainText('Checking the drive…');
   await expect(cards.first().locator('.route-badge')).toHaveText('166');
   await expect(cards.first()).toContainText(/Leaves\s12:32\sAM/);
-  await expect(cards.first()).toContainText(/~1:06\sAM, estimated · Maple St/);
+  await expect(cards.first()).toContainText(/Off ~1:06\sAM, estimated · Maple St/);
   await expect(cards.first()).toContainText(/then a 6\smin car ride/);
   await expect(rescue).toContainText('timed without live traffic (© OpenStreetMap, Nov 30, 2026).');
   await expect(cards.first()).toContainText(/home about 1:12\sAM/);
@@ -110,17 +110,18 @@ test('Spanish picks keep the estimated time and local wording', async ({ page })
   const rescue = await openRescue(page, { lang: 'es' });
   const cards = rescue.locator('.home-pick');
   await expect(cards).toHaveCount(2);
-  await expect(cards.first().getByRole('heading', { name: 'Acércame a casa' })).toBeVisible();
-  await expect(cards.first()).toContainText(/~1:06\sa\.\sm\., estimada · Maple St/);
+  await expect(cards.first().getByRole('heading', { name: 'Acércame' })).toBeVisible();
+  await expect(cards.first()).toContainText(/Baja ~1:06\sa\.\sm\., estimada · Maple St/);
   await expect(cards.first()).toContainText(/luego 6\smin en auto/);
-  await expect(cards.first()).toContainText(/en casa aprox\. 1:12\sa\.\sm\./);
-  await expect(cards.last().getByRole('heading', { name: 'Hasta tu puerta' })).toBeVisible();
+  await expect(cards.first()).toContainText(/en casa ~1:12\sa\.\sm\./);
+  await expect(cards.last().getByRole('heading', { name: 'Hasta mi casa' })).toBeVisible();
 });
 
 test('the compact row stacks for enlarged text and small screens without horizontal overflow', async ({ page }) => {
   const rescue = await openRescue(page);
   const cards = rescue.locator('.home-pick');
   await expect(cards).toHaveCount(2);
+  await expect(cards.first()).toContainText('min car ride');
   for (const [width, scale] of [[390, 100], [390, 130], [390, 200], [339, 100]] as const) {
     await page.setViewportSize({ width, height: 844 });
     await page.evaluate(value => { document.documentElement.style.fontSize = `${value}%`; }, scale);

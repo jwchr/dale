@@ -112,7 +112,7 @@ export function Rescue({ ds, t, lang, now, fromStopId, homeStopId, usualRouteId,
     <HomePickCard title={title} route={o.wider ? <span className="route-badge">{routeNumber(o.dep.route.shortName)}</span> : badge(o.dep.route.id)}
       open={o.wider ? undefined : () => onOpen(o)}>
       <span className="dep-time">{w.pickLeaves} {pickTime(o.dep.departs, o.dep.estimated)}</span>
-      {extra ?? <span className="dep-sub">{w.pickArrives} {pickTime(o.arrives, o.arrivesEstimated)}</span>}
+      {extra ?? <strong className="train-home">{w.pickArrives} {pickTime(o.arrives, o.arrivesEstimated)}</strong>}
     </HomePickCard>
   );
 
@@ -200,7 +200,7 @@ export function Rescue({ ds, t, lang, now, fromStopId, homeStopId, usualRouteId,
       {(close || checkingDrive || doorstep) && <div className="home-picks">
         {checkingDrive && <HomePickCard title={w.closePick}><span className="dep-sub" role="status">{w.pickChecking}</span></HomePickCard>}
         {close && pick(w.closePick, close.option, <>
-          <span className="dep-sub">{pickTime(close.option.arrives, close.option.arrivesEstimated)} · {name(close.option.alightStopId)}</span>
+          <span className="dep-sub">{w.pickOff} {pickTime(close.option.arrives, close.option.arrivesEstimated)} · {name(close.option.alightStopId)}</span>
           <span className="dep-sub">{w.pickDrive(close.minutes)}</span>
           <strong className="train-home">{w.pickHome(`${day(close.homeAt)}${clock(close.homeAt)}`)}</strong>
         </>)}
