@@ -48,6 +48,23 @@ Changed Dec 23, 2026 (replaces the manual GitHub Action first planned): the run 
 - The run is read-only: nothing in `dale-history`, the Worker or the app changes. A result changes what riders see only through a later, separately approved change.
 - Reading the private archive is a data-pipeline change: this plan and the code that reads it get outside review (CodeRabbit plus Neon) before the run. The runner changes no file under `worker/` and nothing the Worker saves or serves. Two shared domain files (`src/domain/gpsArrivals.ts`, `src/domain/arrivalConfidence.ts`) gain one optional field each for the later bound; the Worker's own code reads passes and events field by field, so the new fields reach no storage and no response.
 
+## Step 2b: NJ Transit's own estimates
+
+When NJ Transit says a bus is 5, 10, 15, 20 or 30 minutes away, how far off is it?
+
+1. For each trip, stop and lead time, keep the first estimate in the one-minute window ending at that lead time. A 5-minute estimate is more than 4 and at most 5 minutes away.
+2. Use the arrival estimate when both are available, or the departure estimate when it is the only one. Count each kind.
+3. Subtract the estimated time from the GPS pass time in seconds. Positive means the bus came later than predicted.
+4. Use only estimates observed strictly before the earlier GPS bound, or before the pass time if there is no earlier bound.
+5. Count missing windows by reason. `passed-first` means the latest eligible estimate still said more than the requested minutes. `skipped-over` means estimates went below the window without landing in it. `none` means no eligible estimate was saved.
+6. A cancellation clears a trip's saved estimates, and a skipped stop clears only that stop's, if the pass has yet to occur. Count and ignore malformed rows. Count batches with predictions left out for size. Those batches cannot tell us whether NJ Transit gave an estimate.
+7. Count and exclude trip instances reported by more than one vehicle on their service date.
+8. Score only fully covered service dates, using the same rule as the rest of the backtest.
+9. The headline set uses GPS passes with two bounding fixes. Report best- and worst-case median absolute errors as well as point scores. Show at-stop, explicit stop-call and all-pass scores separately.
+10. Compare with the printed departure time on exactly the same passes. Call a winner only when its worst-case median is strictly below the other's best-case median.
+
+The `njtEstimates` report gives aggregate counts, errors and shares overall and per route for each lead time, including how often a bus came more than a minute early. GPS fixes are about 30 seconds apart at best, and buses without GPS are outside the sample.
+
 ## Step 3: richer models, only if earned
 
 Weather (NOAA/NWS, no key), incidents (511NJ) and peer buses come later. Each must beat `recent20` on the same held-out days, segment by segment, before it is considered. No paid API and no new service.

@@ -61,6 +61,19 @@ describe('GPS stop passes across schedules (Codex review on #383)', () => {
     expect(unbounded[0]).not.toHaveProperty('lateSeconds');
   });
 
+  it('supplies exact offline join keys through the observer without adding them to the Worker result', () => {
+    const copy = gpsFixture(), start = at('20261104', '07:39:30');
+    const samples = [gpsFix(start, -73.982), gpsFix(start + 91_000, -73.976)];
+    const baseline = deriveArrivals(copy, samples);
+    const seen: unknown[] = [];
+    const result = deriveArrivals(copy, samples, {}, {}, (event, observed, scheduled) => seen.push({ event, observed, scheduled }));
+    expect(seen).toEqual([{ event: result.events[0], observed: expect.objectContaining({ tripInstanceId: observation.tripInstanceId,
+      stopIndex: 1, notBefore: start, notAfter: start + 91_000 }), scheduled: expect.any(Number) }]);
+    expect(JSON.stringify(result.events)).toBe(JSON.stringify(baseline.events));
+    expect(result.events[0]).not.toHaveProperty('tripInstanceId');
+    expect(result.events[0]).not.toHaveProperty('stopIndex');
+  });
+
   it('a carried GPS position is never read against a schedule with a different stop sequence', () => {
     // A stationary bus between stops 1 and 2. The next schedule inserts stop 0 before stop 1, so the old
     // position (about 0.5) would land before stop 1 on the new line and the same spot two minutes later
