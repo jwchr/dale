@@ -20,6 +20,8 @@ export type GhostSkippedDay = { date: string; reason: 'prior-rollup-pending' | '
   retriedAt?: number; filled?: true;
   /** This version of the recount has had its turn; a day tried only by an older Worker gets another. */
   recounted?: true;
+  /** The day had its try by a Worker that compares both schedules of a switch day, so it is not tried again for that reason. */
+  schedulesCompared?: true;
   /** When a day the archive would not save or read back gets its one more turn; 0 once that turn is used. */
   againAt?: number;
   /** When it was last given up. A recount can be given up weeks after its day, so the real-data check goes by this. */

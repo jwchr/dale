@@ -46,12 +46,12 @@ async function openRescue(page: Page, serveWalks: (route: Route) => Promise<void
 
 test('Get me home shows the mapped walk from the drop-off stop', async ({ page }) => {
   const rescue = await openRescue(page, r => r.fulfill({ json: walks }));
-  await expect(rescue).toContainText('Gets off at Side St Near 30 St, about 6 min walk (410 m) to your stop.');
+  await expect(rescue).toContainText('Gets off at Side St Near 30 St, about 6 min walk (0.3 mi) to your stop.');
   await expect(rescue).toContainText('Walks near home follow mapped streets and paths (OpenStreetMap), not checked on the ground.');
 });
 
-test('Get me home keeps the straight-line wording when walks.json is missing', async ({ page }) => {
+test('Get me home shows no distance when walks.json is missing', async ({ page }) => {
   const rescue = await openRescue(page, r => r.fulfill({ status: 404 }));
-  await expect(rescue).toContainText('Gets off at Side St Near 30 St, 300 m from your stop in a straight line. Not a verified walk.');
-  await expect(rescue).toContainText('Distances near home are straight lines between stops, not verified walking routes.');
+  await expect(rescue).toContainText('Gets off at Side St Near 30 St, near your stop. Dale has no walking distance for it.');
+  await expect(rescue).toContainText('Dale has no walking distances near this stop right now.');
 });
