@@ -6,8 +6,11 @@ export type RoadRequest =
 
 export type RoadAnswer = { type: 'failed' } | {
   type: 'drive'; id: number;
-  result: { state: 'outside' } | { state: 'ready'; drives: readonly (Drive | undefined)[] };
+  result: { state: 'outside' } | { state: 'ready'; mapDate: string; drives: readonly (Drive | undefined)[] };
 };
+
+/** 600 KB: a minute is enough even on a weak signal. Without a limit a stalled download never offers "Try again". */
+export const ROADS_TIMEOUT_MS = 60_000;
 
 export function roadRouting(send: (answer: RoadAnswer) => void, fetchRoads: typeof fetch = fetch) {
   let graph: Promise<RoadGraph> | undefined;
@@ -16,7 +19,7 @@ export function roadRouting(send: (answer: RoadAnswer) => void, fetchRoads: type
       if (request.type === 'load') {
         graph ??= (async () => {
           if (typeof DecompressionStream === 'undefined') throw new Error('Gzip unavailable');
-          const response = await fetchRoads(request.url, { cache: 'no-cache' });
+          const response = await fetchRoads(request.url, { cache: 'no-cache', signal: AbortSignal.timeout(ROADS_TIMEOUT_MS) });
           if (!response.ok || !response.body) throw new Error('Road map unavailable');
           const unpacked = response.body.pipeThrough(new DecompressionStream('gzip'));
           return parseRoads(await new Response(unpacked).arrayBuffer());
@@ -29,7 +32,7 @@ export function roadRouting(send: (answer: RoadAnswer) => void, fetchRoads: type
         const { lat, lon } = request.from;
         const inside = lat >= south && lat <= north && lon >= west && lon <= east;
         send({ type: 'drive', id: request.id, result: inside
-          ? { state: 'ready', drives: driveFrom(roads, request.from, request.stops) }
+          ? { state: 'ready', mapDate: roads.header.osmBase, drives: driveFrom(roads, request.from, request.stops) }
           : { state: 'outside' } });
       }
     } catch {

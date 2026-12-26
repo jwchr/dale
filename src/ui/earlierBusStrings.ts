@@ -1,5 +1,6 @@
 /** Spanish uses "la" for 1 o'clock times and "las" otherwise. */
 const laLas = (time: string) => `${/^~?1:/.test(time) ? 'la' : 'las'} ${time}`;
+const day = (iso: string, locale: string) => new Date(iso).toLocaleDateString(locale, { timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric' });
 
 export const earlierBusStrings = {
   en: {
@@ -20,7 +21,7 @@ export const earlierBusStrings = {
     carInaccurate: "Your location isn't exact enough yet.", workingDrive: 'Working out the drive…',
     noCatch: "Your car can't reach any stop before the bus.", unknownCatch: "Can't tell which stops you can reach yet.",
     outsideRoads: 'Your location is outside the road map area.', roadsFailed: "Couldn't load driving times.", retryRoads: 'Try again',
-    trafficNote: (minutes: number) => `No live traffic: driving times assume normal roads. Includes ${minutes} min to park and walk.`,
+    trafficNote: (minutes: number, mapDate: string) => `No live traffic: driving times assume normal roads (© OpenStreetMap, ${day(mapDate, 'en-US')}). Includes ${minutes} min to park and walk.`,
     busTime: (time: string) => `Bus ${time}`, youTime: (time: string) => `you ${time}`,
     spare: (minutes: number) => `${minutes} min to spare`, tight: 'tight', lateBy: (minutes: number) => `${minutes} min late`,
     reachable: 'Time to spare', timetableOnly: 'Timetable only, not live', lastChance: 'Last stop with time to spare',
@@ -59,7 +60,7 @@ export const earlierBusStrings = {
     carInaccurate: 'Tu ubicación todavía no es lo bastante precisa.', workingDrive: 'Calculando el recorrido en auto…',
     noCatch: 'Tu auto no puede llegar a ninguna parada antes que el autobús.', unknownCatch: 'Aún no se sabe a qué paradas puedes llegar.',
     outsideRoads: 'Tu ubicación está fuera del área del mapa vial.', roadsFailed: 'No se pudieron cargar los tiempos de manejo.', retryRoads: 'Intentar de nuevo',
-    trafficNote: (minutes: number) => `Sin tráfico en vivo: los tiempos de manejo suponen calles normales. Incluye ${minutes} min para estacionar y caminar.`,
+    trafficNote: (minutes: number, mapDate: string) => `Sin tráfico en vivo: los tiempos de manejo suponen calles normales (© OpenStreetMap, ${day(mapDate, 'es-US')}). Incluye ${minutes} min para estacionar y caminar.`,
     busTime: (time: string) => `Autobús ${time}`, youTime: (time: string) => `tú ${time}`,
     spare: (minutes: number) => `${minutes} min de margen`, tight: 'justo', lateBy: (minutes: number) => `${minutes} min tarde`,
     reachable: 'Con tiempo de margen', timetableOnly: 'Solo horario, sin datos en vivo', lastChance: 'Última parada con margen',
