@@ -19,6 +19,10 @@ export const TRAIN_LATENESS_METHOD = 1;
 export const TRAIN_LATENESS_LIMITS = { steps: 200, a: 300, b: 7_200, writes: 1_000 } as const;
 const METHOD = TRAIN_LATENESS_METHOD, LIMITS = TRAIN_LATENESS_LIMITS;
 export const TRAIN_LATENESS_FEED = 'rail-getTripUpdates';
+/** The first service day with any saved rail answer. Nothing can ever appear before it. */
+const FIRST_DAY = '2026-11-25';
+/** A finished day the archive held nothing for. It is kept so older days are still reached, and never shown. */
+const HAS_DATA = "json_extract(body,'$.empty') IS NULL";
 const MINUTE = 60_000, KEEP_WRITES = 2500;
 const midnight = (date: string) => Date.parse(date + 'T00:00:00Z');
 const nextUtc = (now: number) => midnight(utcDate(now)) + DAY_MS;
@@ -35,7 +39,7 @@ const FAILURES = ['archive-retry', 'archive-timeout', 'checkpoint-invalid', 'res
 type Failure = typeof FAILURES[number];
 type Event<T> = { reason: T; at: number };
 type Control = {
-  utc: string; used: Budget; olderDay?: string; emptyNewest?: string; floor?: string;
+  utc: string; used: Budget; olderDay?: string;
   lastFailure?: Event<Failure>; lastLimit?: Event<Refusal>;
 };
 type Checkpoint = { cursor: OriginalsCursor; state: TrainLatenessState; unreadable: number; found: boolean; done: boolean };
@@ -55,7 +59,7 @@ function hasSchema(storage: HistoryStorage) {
 export function readTrainLateness(storage: HistoryStorage, from: string, to: string): { days: SavedTrainDay[]; rows: TrainDayRow[] } {
   if (!dateString(from) || !dateString(to) || from > to || !hasSchema(storage)) return { days: [], rows: [] };
   const read = <T>(table: 'dale_train_days' | 'dale_train_lines') =>
-    storage.sql.exec(`SELECT body FROM ${table} WHERE method=? AND day BETWEEN ? AND ? ORDER BY day${table === 'dale_train_lines' ? ',line' : ''}`,
+    storage.sql.exec(`SELECT body FROM ${table} WHERE method=? AND day BETWEEN ? AND ? AND ${HAS_DATA} ORDER BY day${table === 'dale_train_lines' ? ',line' : ''}`,
       METHOD, from, to).toArray().map(row => JSON.parse(String(row.body)) as T);
   return { days: read<SavedTrainDay>('dale_train_days'), rows: read<TrainDayRow>('dale_train_lines') };
 }
@@ -93,7 +97,8 @@ export class TrainLateness {
 
   constructor(private readonly storage: HistoryStorage, private readonly journal: Pick<HistoryJournal, 'reserveSpareWrites'>,
     private readonly bucket: ArchiveReader & Pick<HistoryBucket, 'put'>, private readonly archive: Pick<HistoryArchive, 'reserveDerivedBytes'>,
-    private readonly packed: boolean, private readonly stopped?: (reason: LimitReason, at: number) => void) {
+    private readonly packed: boolean, private readonly stopped?: (reason: LimitReason, at: number) => void,
+    private readonly unsaved?: (from: number, to: number) => boolean) {
     this.originals = new RawOriginals(bucket, {
       feed: TRAIN_LATENESS_FEED, extension: 'pb.gz', maxRaw: RAW_RESPONSE_MAX_BYTES,
       singlePerStep: 40, packedPerStep: 100,
@@ -120,10 +125,18 @@ export class TrainLateness {
       METHOD, JSON.stringify(control));
   }
 
+  /** The next day to count. `unsaved` means some of its answers are still waiting to reach the archive. */
   private selection(now: number, control: Control) {
+    const next = this.nextDay(now, control);
+    if (!next) return;
+    const { start, cutoff } = trainLatenessWindow(compact(next.day));
+    return { ...next, unsaved: this.unsaved?.(start, cutoff) ?? false };
+  }
+
+  private nextDay(now: number, control: Control) {
     const newest = newestReady(now), sql = this.storage.sql;
     const counted = (day: string) => sql.exec('SELECT 1 FROM dale_train_days WHERE method=? AND day=?', METHOD, day).toArray().length > 0;
-    if (control.emptyNewest !== newest && !counted(newest)) return { day: newest, older: false };
+    if (!counted(newest)) return { day: newest, older: false };
     if (!this.packed) return;
     let day = isoDate(addDays(compact(newest), -1));
     if (counted(day)) {
@@ -135,7 +148,7 @@ export class TrainLateness {
       if (!dateString(gap?.day)) return;
       day = gap.day;
     }
-    if ((control.floor && day <= control.floor) || (control.olderDay && control.olderDay !== day)) return;
+    if (day < FIRST_DAY || (control.olderDay && control.olderDay !== day)) return;
     return { day, older: true };
   }
 
@@ -144,7 +157,8 @@ export class TrainLateness {
     try {
       if (!hasSchema(this.storage)) return true;
       const control = this.readControl(now);
-      return now >= this.limitRetry(control) && !!this.selection(now, control);
+      const next = now >= this.limitRetry(control) ? this.selection(now, control) : undefined;
+      return !!next && !next.unsaved;
     } catch { return true; } // step reports the failure and applies backoff.
   }
 
@@ -235,7 +249,7 @@ export class TrainLateness {
     const control = this.readControl(now);
     if (now < this.limitRetry(control)) return;
     const selection = this.selection(now, control);
-    if (!selection) return;
+    if (!selection || selection.unsaved) return;
     const { day, older } = selection, date = compact(day), sql = this.storage.sql;
     const { start, end, cutoff } = trainLatenessWindow(date), range = { from: start, to: cutoff };
     const saved = sql.exec('SELECT body,progress,reserved FROM dale_train_checkpoints WHERE method=? AND day=?', METHOD, day).toArray()[0];
@@ -246,7 +260,7 @@ export class TrainLateness {
       work = { state: createTrainLatenessState(date), unreadable: 0, found: false, done: false, cursor: originalsCursor(range) };
     }
     if (older) control.olderDay = day;
-    if (work.done) return this.finish(now, deadline, control, day, older, work, saved?.reserved);
+    if (work.done) return this.finish(now, deadline, control, day, work, saved?.reserved);
 
     // Two prepaid bookkeeping rows for the later Class B debit, one for the checkpoint.
     if (!this.reserve(control, now, { steps: 1, a: 1, extra: 3 })) return;
@@ -286,13 +300,14 @@ export class TrainLateness {
       METHOD, day, body, work.done ? cutoff : progress);
   }
 
-  private async finish(now: number, deadline: number, control: Control, day: string, older: boolean, work: Checkpoint, reserved: unknown) {
+  private async finish(now: number, deadline: number, control: Control, day: string, work: Checkpoint, reserved: unknown) {
     const sql = this.storage.sql;
     if (!work.found) {
-      if (!this.reserve(control, now, { steps: 1, extra: 2 })) return;
+      if (!this.reserve(control, now, { steps: 1, extra: 3 })) return;
       this.storage.transactionSync(() => {
-        if (older) control.floor = day; else control.emptyNewest = day;
         this.saveControl(control);
+        sql.exec('INSERT INTO dale_train_days(method,day,body) VALUES(?,?,?) ON CONFLICT(method,day) DO UPDATE SET body=excluded.body',
+          METHOD, day, JSON.stringify({ date: day, empty: true }));
         sql.exec('DELETE FROM dale_train_checkpoints WHERE method=? AND day=?', METHOD, day);
       });
       return;
@@ -338,7 +353,7 @@ export class TrainLateness {
       const choice = control && this.selection(now, control);
       const sql = this.storage.sql;
       const day = choice && sql.exec('SELECT progress FROM dale_train_checkpoints WHERE method=? AND day=?', METHOD, choice.day).toArray()[0];
-      const totals = control && sql.exec('SELECT COUNT(*) AS n,MAX(day) AS newest FROM dale_train_days WHERE method=?', METHOD).toArray()[0];
+      const totals = control && sql.exec(`SELECT COUNT(*) AS n,MAX(day) AS newest FROM dale_train_days WHERE method=? AND ${HAS_DATA}`, METHOD).toArray()[0];
       let inProgress: { day: string; percent: number } | null = null;
       if (choice && day) {
         const { start, end } = trainLatenessWindow(compact(choice.day));
@@ -348,8 +363,8 @@ export class TrainLateness {
       const lastRefusedLimit = healthEvent(this.lastLimit ?? control?.lastLimit, REFUSALS);
       const retryAt = Math.max(this.retryAt, this.limitRetry(control)), waiting = now < retryAt;
       const limited = waiting && lastRefusedLimit && (!lastFailure || lastRefusedLimit.at >= lastFailure.at);
-      return { ...base, state: waiting ? limited ? 'limited' : 'retrying' : choice ? 'counting' : 'waiting',
-        reason: waiting ? limited ? lastRefusedLimit.reason : lastFailure?.reason ?? 'waiting' : choice ? 'counting' : 'waiting',
+      return { ...base, state: waiting ? limited ? 'limited' : 'retrying' : choice && !choice.unsaved ? 'counting' : 'waiting',
+        reason: waiting ? limited ? lastRefusedLimit.reason : lastFailure?.reason ?? 'waiting' : choice?.unsaved ? 'archive-pending' : choice ? 'counting' : 'waiting',
         inProgress, newestCountedDay: dateString(totals?.newest) ? totals.newest : null, countedDays: Number(totals?.n ?? 0),
         budget: { used: control?.used ?? base.budget.used, allowed: LIMITS }, lastFailure, lastRefusedLimit,
         retryAt: waiting ? retryAt : null };

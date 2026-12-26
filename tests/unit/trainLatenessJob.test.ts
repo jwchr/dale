@@ -388,11 +388,13 @@ describe('nightly train lateness', () => {
     expect(h.files()).toHaveLength(1);
   });
 
-  it('takes the newest ready day first, resumes its old cursor only with packs, and remembers the empty boundary', async () => {
+  it('takes the newest ready day first, resumes its old cursor only with packs, and passes an empty day', async () => {
     const h = harness(true), nextDate = '20261202', next = isoDate(nextDate);
     const later = trainLatenessWindow(nextDate);
     const previous = '2026-11-30', prev = answer(trainLatenessWindow('20261130').start + 30_000);
     seed(h, [prev], 'packed');
+    const older = answer(trainLatenessWindow('20261128').start + 30_000);
+    seed(h, [older], 'packed');
     const answers = Array.from({ length: 65 }, (_, i) => answer(window.start + i * 30_000));
     seed(h, answers, 'single');
     const nextAnswer = answer(later.start, [train(8, later.start, nextDate)]);
@@ -422,15 +424,61 @@ describe('nightly train lateness', () => {
     await h.make().step(ready, 5000);
     expect(h.bucket.list).toHaveBeenCalledTimes(afterOld); // A second older day must wait.
     await finish(h, ready + DAY - 3 * 3600_000, previous, true);
-    for (let i = 0; i < 8; i++) await h.make().step(ready + 2 * DAY - 3 * 3600_000, 5000);
-    // Days 3 and 4 have no data. Once the older search reaches 11/29 it must not probe 11/28.
-    expect(h.db.prepare('SELECT json_extract(body,\'$.floor\') AS floor FROM dale_train_control').get()?.floor).toBe('2026-11-29');
-    const olderLists = h.bucket.list.mock.calls.filter(([o]) => o.prefix.includes('2026-11-29')).length;
-    for (const now of [ready + 2 * DAY - 3 * 3600_000, ready + 3 * DAY - 3 * 3600_000]) {
-      for (let i = 0; i < 8; i++) await h.make().step(now, 5000);
+    // 11/29 is empty: it is passed, not shown, and the day before it is still reached.
+    for (let i = 0; i < 4 * 8; i++) await h.make().step(ready + (2 + Math.floor(i / 8)) * DAY - 3 * 3600_000, 5000);
+    sameDay(h, direct('20261128', [older]));
+    expect(h.db.prepare('SELECT day FROM dale_train_days ORDER BY day').all().map(row => row.day))
+      .toEqual(expect.arrayContaining(['2026-11-28', '2026-11-29', previous, day, next]));
+    expect(h.read('2026-11-29')).toEqual({ days: [], rows: [] });
+    expect(h.make().health(ready + 5 * DAY).countedDays).toBe(4);
+    for (let i = 0; i < 6 * 8; i++) await h.make().step(ready + (6 + Math.floor(i / 8)) * DAY - 3 * 3600_000, 5000);
+    // Rail saving began on 11/25, so nothing before that service day is ever looked for.
+    expect(h.db.prepare('SELECT MIN(day) AS day FROM dale_train_days').get()!.day).toBe('2026-11-25');
+    expect(h.bucket.list.mock.calls.every(([o]) => !o.prefix.includes('2026-11-24'))).toBe(true);
+  });
+
+  it('counts a day only after its waiting answers reach the archive, and lets the bus job run meanwhile', async () => {
+    const h = harness(), answers = [answer(window.start), answer(window.start + 30_000, [train(4, window.start + 30_000, date)])];
+    seed(h, [answers[0]!], 'single');
+    let waiting = true;
+    const unsaved = vi.fn((from: number, to: number) => waiting && from === window.start && to === window.cutoff);
+    const make = () => new TrainLateness(h.storage, h.journal, h.bucket, h.archive, false, h.notice, unsaved);
+    for (let i = 0; i < 5; i++) {
+      await make().step(morning, 5000);
+      expect(make().hasWork(morning)).toBe(false);
     }
-    expect(h.bucket.list.mock.calls.filter(([o]) => o.prefix.includes('2026-11-29'))).toHaveLength(olderLists);
-    expect(h.bucket.list.mock.calls.every(([o]) => !o.prefix.includes('2026-11-28'))).toBe(true);
+    expect(h.bucket.list).not.toHaveBeenCalled();
+    expect(h.read().days).toEqual([]);
+    expect(make().health(morning)).toMatchObject({ state: 'waiting', reason: 'archive-pending', retryAt: null });
+    seed(h, [answers[1]!], 'packed');
+    waiting = false;
+    expect(make().hasWork(morning)).toBe(true);
+    for (let i = 0; i < 8; i++) await make().step(morning, 5000);
+    sameDay(h, direct(date, answers));
+  });
+
+  it.each(['pack', 'overflow', 'pending'] as const)('sees a rail answer still waiting as %s on the real actor', async where => {
+    for (const at of [window.start, window.cutoff + 1]) {
+      const h = harness();
+      h.single(answer(window.start));
+      await h.job.step(morning, 5000);
+      if (where === 'pack') {
+        h.db.exec(`CREATE TABLE dale_raw_packing (feed TEXT, quarter INTEGER, received_at INTEGER, label TEXT, piece INTEGER, gzip BLOB, manifest TEXT)`);
+        h.db.prepare('INSERT INTO dale_raw_packing VALUES(?,?,?,?,0,?,?)').run(FEED, at - at % RAW_PACK_QUARTER_MS, at, '', new Uint8Array(1), '{}');
+      } else if (where === 'overflow') {
+        h.db.exec('CREATE TABLE dale_raw_overflow(key TEXT PRIMARY KEY, feed TEXT NOT NULL, received_at INTEGER NOT NULL, manifest TEXT NOT NULL)');
+        h.db.prepare('INSERT INTO dale_raw_overflow VALUES(?,?,?,?)').run('synthetic', FEED, at, '{}');
+      } else {
+        const { newRawArchiveState } = await import('../../worker/raw-archive');
+        const { manifest } = answer(at);
+        await h.storage.put('state-v1', { authAt: 0, pollAt: 0, transportVersion: 2, rawArchive: { ...newRawArchiveState(), pending: [{ key: 'synthetic', manifest }] } });
+      }
+      const actor = new (createFeedClass(h.ds, vi.fn(), () => morning))({ storage: { ...h.storage, kv: { get: vi.fn(), put: vi.fn() } } as never, blockConcurrencyWhile: async fn => fn() }, {
+        HISTORY_COLLECTION: 'enabled', HISTORY_ARCHIVE: h.bucket, TRANSIT_TROUBLE: 'on',
+      } as never);
+      const { trainLateness } = await (await actor.fetch(new Request('https://worker.invalid/v1/collection'))).json();
+      expect(trainLateness.reason).toBe(at === window.start ? 'archive-pending' : 'counting');
+    }
   });
 
   it.each([['20270313', 23], ['20271106', 25]] as const)('uses Eastern wall times for the %s clock change (%s hours)', async (date, hours) => {
