@@ -40,12 +40,12 @@ export interface EarlierState {
   trips: Record<string, EarlierTrip>;
 }
 
-function* readPredictionRows(rows: unknown, observedAt: number): Iterable<LivePrediction> {
-  if (!Array.isArray(rows)) return;
+export function* readPredictionRows(rows: unknown, observedAt: number, invalid?: () => void): Iterable<LivePrediction> {
+  if (!Array.isArray(rows)) { invalid?.(); return; }
   for (const row of rows) {
-    if (!Array.isArray(row) || row.length !== 3) continue;
+    if (!Array.isArray(row) || row.length !== 3) { invalid?.(); continue; }
     const [stopIndex, seconds, kind01] = row;
-    if (!Number.isSafeInteger(stopIndex) || !Number.isSafeInteger(seconds) || (kind01 !== 0 && kind01 !== 1)) continue;
+    if (!Number.isSafeInteger(stopIndex) || !Number.isSafeInteger(seconds) || (kind01 !== 0 && kind01 !== 1)) { invalid?.(); continue; }
     yield { stopIndex, kind: kind01 === 0 ? 'arrival' : 'departure', at: observedAt + seconds * 1000, observedAt };
   }
 }
