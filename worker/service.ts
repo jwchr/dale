@@ -506,6 +506,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
           try { this.ghostBoard?.prune(clock()); } catch { /* retried next minute */ }
           try { this.earlier?.fold(clock(), spare); } catch { /* independent derived work */ }
           try { this.confidence?.fold(clock(), spare); } catch { /* counted inside */ }
+          try { this.confidence?.noteToday(clock(), spare); } catch { /* counted inside */ }
           try { if (this.archive) await this.backfill?.step(clock(), spare); } catch { /* counted inside */ }
         }
       }

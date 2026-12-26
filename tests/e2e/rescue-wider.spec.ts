@@ -48,7 +48,9 @@ for (const lang of ['en', 'es'] as const) {
     expect(asked).toEqual(['schedule', '?extra=rescue&feedVersion=synthetic01']);
     await expect(rescue.locator('.rescue-list li', { hasText: w.widerTag }).first()).toBeVisible();
     await expect(rescue.getByRole('heading', { name: w.nearTitle })).toBeVisible();
-    await expect(rescue).toContainText(lang === 'en' ? 'Not a verified walk.' : 'No es un camino a pie verificado.');
+    await expect(rescue).toContainText(lang === 'en' ? 'near your stop. Dale has no walking distance for it.' : 'cerca de tu parada. Dale no tiene la distancia a pie.');
+    // No straight-line number (B10).
+    await expect(rescue).not.toContainText(/\d+ m |straight line|línea recta/);
     await expect(rescue).toContainText(w.walkNote);
     // One change of bus at the same stop, sooner than any direct bus (#32 step 2).
     await expect(rescue.getByRole('heading', { name: w.transfersTitle })).toBeVisible();

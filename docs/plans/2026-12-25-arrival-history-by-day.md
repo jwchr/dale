@@ -29,7 +29,7 @@ same facts packed by hour keep every arrival separate at a small part of the cos
   row). It is kept per slot, not per service, because a new schedule can add or drop a stop time while the service keeps its name.
   The arrival time is the scheduled time (GTFS noon minus 12 hours, the same `tripTimeAt` rule, so
   clock changes are right) plus the delay, to the second, and is not stored.
-- Day type is not in the key. Each slot names its service, and a small `dale_arrival_dates` table holds one day type per date and service.
+- Day type is not in the key. Each slot names its service, and a small `dale_arrival_dates` table holds one row per date with each service's day type.
   A wrong day type is then one row to fix, never a replay. Checked in the live schedule, Dec 23 to Jan 22: no date mixes two day types
   across the corridor's 43 services, but the key would allow it. If two services share a slot on one date, the first by name counts.
 
@@ -52,12 +52,13 @@ that gets no field shows today's text.
 service date. The span starts later if history began later, and right after the newest date in it whose schedule is not available, so one
 old missing schedule never blanks the line for good. N counts measured dates in the same span. The field is left out for
 pooled "this hour" answers, which mix several slots.
-- The fold adds its own date for the slots it writes. Then **one pass per finished service date** adds that date to every slot that could
+- The fold adds its own date for the slots it writes. Then **one pass per service date** adds that date to every slot that could
   have been measured, with exactly the rules of `arrivalEvents` (corridor line, service active, trip names right, NJ Transit's own time).
   A trip's first stop is included: a GPS pass is never counted there, but NJ Transit's own stopped-at sample can be. It creates a row or a slot that does not exist yet, so an hour
   with no measured arrival at all still counts its scheduled dates.
-- A service date is finished when its last scheduled stop plus 3 hours (`MAX_LATE_SECONDS`) has passed and the fold's checkpoint is past that
-  moment, so trips after midnight are in. The pass keeps its own date checkpoint and running it twice changes nothing.
+- The pass runs at the start of the date (and yesterday's, if unfinished), because the next weekly schedule no longer has the days before it.
+  It keeps its place in the date's row and running it twice changes nothing. The date counts in M only once finished: its last scheduled stop plus
+  3 hours (`MAX_LATE_SECONDS`, saved as `lastAt`) has passed and the fold's checkpoint is past that moment, so trips after midnight are in.
 - On screen (history card and dashboard range): "Measured on 14 of the last 17 scheduled days". It never says a bus did not run:
   a day can be missing because NJ Transit sent no GPS or Dale saved none. Missing days are never put in the histogram.
 
@@ -65,12 +66,12 @@ pooled "this hour" answers, which mix several slots.
 included; method, second and sample gap add about 4): the 2.5 million arrivals that take 134.7 MB today (measured) should take about 30 MB
 in the new form (an estimate). The most a year can add, if every scheduled stop
 were measured, is 50 million arrivals or about 450 MB; at today's average pace (2.5 million in 47 days) about 180 MB. The 900 MB cap
-stays as a guard. Scheduled slots with no arrival add at most about 25 bytes a month each: 330,000 slots (weekday, Saturday and Sunday
+stays as a guard, shared by both histories. Scheduled slots with no arrival add at most about 25 bytes a month each: 330,000 slots (weekday, Saturday and Sunday
 together) is about 8 MB a month, 100 MB a year. The builder reports the real size from the dry run, and the per-year figure from its last full week.
 - A row covers one month so it stays under the 1 MB row limit. The busiest hour in the live schedule (route 166 toward New York, 7 AM) has
   2,772 slots: December's 23 weekdays, every stop measured, is 0.66 MB with the built encoder (made-up delays), and about a third are measured today. A quarter would be 2 MB.
-- Writes: the live fold writes its rows twice while both tables run, and the daily pass writes at most about 1,660 rows. The daily limit is
-  1,000,000 (the older figures in `docs/ARRIVAL_CONFIDENCE.md` predate it and are corrected in step 2). The dry run reports the real count.
+- Writes: the live fold writes its rows twice while both tables run, and the daily pass writes about 1,560 rows on a weekday (measured on the live schedule). The daily limit is
+  1,000,000 (`docs/ARRIVAL_CONFIDENCE.md` is corrected in step 2). The dry run reports the real count.
 - If the cap still comes near after a year, whole old months can move to the private archive. That is a later decision, not built here.
 
 ## Moving over, with nothing lost
@@ -110,8 +111,8 @@ together) is about 8 MB a month, 100 MB a year. The builder reports the real siz
 
 ## Steps (each its own PR)
 1. Format, encoder, decoder and equality tests (`src/domain/arrivalDays.ts`, no Worker change). Built Dec 25, 2026.
-2. Worker: table, double writing, daily pass, replay with a first day, comparison counts. Risky: two outside reviews, and Jeff's yes for the server update.
-3. Dry run, apply, compare, switch. Each lease is a server setting change and needs Jeff's yes.
+2. Worker: tables, double writing, daily pass, replay with a first day. Risky: two outside reviews. Built Dec 25, 2026.
+3. Worker: comparison counts, the read-only check and the switch (risky). Then dry run, apply, compare, switch. Each lease is a server setting change and needs Jeff's yes.
 4. App: "Measured on N of the last M scheduled days" on both places; real screenshot to Jeff.
 G7 (holidays and storm days) then becomes a choice of dates when reading, so its separate chunk table (section 2 of
 `2026-12-04-unusual-days.md`) is no longer needed. That plan is updated when G7 is built.

@@ -116,7 +116,8 @@ export function rescueOptions(corridor: Dataset, fromStopId: string, homeStopId:
   const walkable = hasCoordinates(home);
   const limitations: RescueLimitation[] = ['schedule_only', 'routes_in_data_only'];
   limitations.push(walkable ? 'transfers_same_stop_only' : 'no_walking_or_transfers');
-  // A stop that moved since the walks were measured falls back to the labeled straight line.
+  // A stop that moved since the walks were measured has no walk. The straight line then only picks and sorts nearby
+  // stops; the screen shows no number for it (B10).
   const homeCovered = !!walks && walkCovers(walks, home);
   if (walkable && !homeCovered) limitations.push('walk_straight_line_only');
   if (ds.meta.transcribed) limitations.push('printed_timepoints_only');

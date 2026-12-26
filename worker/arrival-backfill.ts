@@ -3,15 +3,18 @@ import { archiveUsage, debitArchiveUsage } from './archive-ledger';
 import { gunzipCapped } from './bounded-body';
 // One-time replay of the private R2 archive (#91, collected since November 8, 2026) through the same arrival
 // derivation as the live fold. Written, not run: it does nothing unless an operator sets the plain-text Worker
-// setting ARRIVAL_BACKFILL to "dry-run:<deadline ms>" or "apply:<deadline ms>" (at most 48 hours ahead). See
+// setting ARRIVAL_BACKFILL to "dry-run:<deadline ms>" or "apply:<deadline ms>" (at most 48 hours ahead), with an optional
+// first day (":YYYY-MM-DD") to carry on where an earlier one stopped. Apply also notes each day's schedule. See
 // docs/ARRIVAL_CONFIDENCE.md. Each step runs inside the history alarm: one list call and at most 120 object reads,
 // with R2 operations reserved in the archive's own ledger and SQLite writes from the spare daily margin only.
 // Replays are idempotent: every cell counts a service date once. Health shows counts only, never keys or samples.
 import { deriveArrivals, type ArrivalEvent, type Continuity, type GpsContinuity } from '../src/domain/arrivalConfidence';
 import { parseDataset } from '../src/domain/dataset';
+import { BACKFILL_FIRST_DAY, parseBackfillLease, type BackfillLease } from '../src/domain/backfillLease';
 import type { VehicleObservation } from '../src/domain/lock';
+import { addDays, localYmd } from '../src/domain/time';
 import type { Dataset } from '../src/domain/types';
-import { ArrivalConfidence, batchSamples, type SpareWrites } from './arrival-confidence';
+import { ArrivalConfidence, batchSamples, FIRST_CONTEXT_MS, type SpareWrites } from './arrival-confidence';
 import { A_LIMIT, B_LIMIT } from './history-archive';
 import { MAX_BATCH_BYTES, type HistoryStorage } from './history-journal';
 
@@ -19,28 +22,37 @@ export interface ArchiveReader {
   list(options: { prefix: string; limit: number; startAfter?: string }): Promise<{ objects: { key: string; size: number }[]; truncated: boolean }>;
   get(key: string): Promise<{ size: number; arrayBuffer(): Promise<ArrayBuffer> } | null>;
 }
-export const BACKFILL_FIRST_DAY = '2026-11-08', BACKFILL_STEP_OBJECTS = 120, BACKFILL_STEP_MS = 5_000, MAX_LEASE_MS = 48 * 3600_000;
+export const BACKFILL_STEP_OBJECTS = 120, BACKFILL_STEP_MS = 5_000, MAX_LEASE_MS = 48 * 3600_000;
 /** Spare SQLite write units the backfill always leaves for live folds, archive catch-up and a schedule rollover. */
 export const BACKFILL_KEEP_WRITES = 2500, STEP_BOOKKEEPING_WRITES = 3;
-const BATCH_KEY = /^v1\/(\d{4}-\d{2}-\d{2})\/batches\/\d{13}-([a-f0-9]{64})\.json\.gz$/;
+/** Different schedules remembered for one date. One more counts as a schedule that cannot be read. */
+const MAX_DAY_CONTEXTS = 8, NO_SCHEDULE = '';
+const BATCH_KEY = /^v1\/(\d{4}-\d{2}-\d{2})\/batches\/(\d{13})-([a-f0-9]{64})\.json\.gz$/;
 // Same limit the journal writes with (Codex, #354), so every batch it stores stays readable here.
 const MAX_BATCH_RAW = MAX_BATCH_BYTES, MAX_CONTEXT_RAW = 16_000_000, DAY = 86400_000;
-type Mode = 'dry-run' | 'apply';
+type Mode = BackfillLease['mode'];
 interface Counters {
   steps: number; listCalls: number; objectsRead: number; batchesReplayed: number; checksumFailures: number; unreadable: number;
   contextsRead: number; contextUnavailable: number; samples: number; arrivalsDerived: number; newArrivals: number; alreadyCounted: number;
+  /** Arrivals new to the history kept by day, and the days whose schedule was noted there or could not be found. */
+  dayArrivals: number; datesNoted: number; datesWithoutSchedule: number;
   retryableFailures: number; retries: number; skipped: Record<string, number>;
 }
 interface BackfillState extends Counters {
   v: 1; lease: string; mode: Mode; deadline: number; state: 'running' | 'done' | 'expired'; day: string;
-  startAfter?: string; continuity: Continuity; gps?: GpsContinuity; startedAt: number; lastStepAt?: number; finishedAt?: number; retryAt?: number;
+  startAfter?: string;
+  /** With a first day: batches before this moment only show where each bus already was, and count nothing. */
+  countFrom?: number;
+  /** By Eastern date, the schedules its batches were recorded under, in order. NO_SCHEDULE is one that cannot be read. */
+  dayContexts?: Record<string, string[]>;
+  /** An Eastern date whose batches are all read, and its schedules still to be noted. */
+  noting?: { date: string; contexts: string[]; incomplete: boolean; covered: boolean };
+  continuity: Continuity; gps?: GpsContinuity; startedAt: number; lastStepAt?: number; finishedAt?: number; retryAt?: number;
 }
-export function parseBackfillLease(value: unknown): { mode: Mode; deadline: number } | undefined {
-  const m = typeof value === 'string' ? /^(dry-run|apply):([0-9]{13})$/.exec(value) : null;
-  return m ? { mode: m[1] as Mode, deadline: Number(m[2]) } : undefined;
-}
+const ymd = (day: string) => day.replaceAll('-', '');
 const utcDay = (now: number) => new Date(now).toISOString().slice(0, 10);
-const nextDay = (day: string) => utcDay(Date.parse(day + 'T00:00:00Z') + DAY);
+const startOf = (day: string) => Date.parse(day + 'T00:00:00Z');
+const nextDay = (day: string) => utcDay(startOf(day) + DAY), previousDay = (day: string) => utcDay(startOf(day) - DAY);
 /** Retryable R2 trouble (a timeout or an R2 error): the cursor stays before the object, and the step backs off. */
 class Transient extends Error {}
 /** This step's time ran out (not an R2 error), told apart by type rather than by message or clock (Neon Nov26 h). */
@@ -116,7 +128,12 @@ export class ArrivalBackfill {
       if (lease.deadline <= now || lease.deadline - now > MAX_LEASE_MS) return;
       state = { v: 1, lease: this.setting!, mode: lease.mode, deadline: lease.deadline, state: 'running', day: BACKFILL_FIRST_DAY, continuity: {}, startedAt: now,
         steps: 0, listCalls: 0, objectsRead: 0, batchesReplayed: 0, checksumFailures: 0, unreadable: 0, contextsRead: 0, contextUnavailable: 0,
-        samples: 0, arrivalsDerived: 0, newArrivals: 0, alreadyCounted: 0, retryableFailures: 0, retries: 0, skipped: {} };
+        samples: 0, arrivalsDerived: 0, newArrivals: 0, alreadyCounted: 0, dayArrivals: 0, datesNoted: 0, datesWithoutSchedule: 0, retryableFailures: 0, retries: 0, skipped: {} };
+      if (lease.firstDay !== undefined && lease.firstDay > BACKFILL_FIRST_DAY) {
+        // Start 15 minutes early, so a bus already at a stop when the first day begins is not a new arrival.
+        const from = startOf(lease.firstDay), key = from - FIRST_CONTEXT_MS;
+        state.countFrom = from; state.day = utcDay(key); state.startAfter = `v1/${state.day}/batches/${key}`;
+      }
     }
     if (state.state !== 'running') return;
     if (state.retryAt !== undefined && now < state.retryAt && now < state.deadline) { this.nextStepAt = state.retryAt; return; }
@@ -128,6 +145,7 @@ export class ArrivalBackfill {
     }
     if (now >= state.deadline) { state.state = 'expired'; state.finishedAt = now; this.save(state); return; }
     if (state.day > utcDay(now)) { state.state = 'done'; state.finishedAt = now; this.save(state); return; }
+    if (state.noting) return this.note(state, now, reserve);
     // One list, up to 120 batch reads and one schedule read.
     if (!this.reserveOperations(1, BACKFILL_STEP_OBJECTS + 1, now)) {
       this.stopped?.('r2-budget', now); this.nextStepAt = now + 3600_000; this.save(state); return;
@@ -144,7 +162,15 @@ export class ArrivalBackfill {
     const keys = listed.filter((k) => BATCH_KEY.exec(k)?.[1] === state.day).slice(0, BACKFILL_STEP_OBJECTS);
     if (!keys.length) {
       if (listing.truncated && listed.length) next.startAfter = listed[listed.length - 1];
-      else { next.day = nextDay(state.day); delete next.startAfter; if (next.day > utcDay(now)) { next.state = 'done'; next.finishedAt = now; } }
+      else {
+        // An Eastern date ends hours into the next archive day, so the date before `day` now has all its batches. It gets
+        // every schedule that was in force on it, as the live collector does. Today and yesterday are that collector's own
+        // work: two writers with different schedules would each start an unfinished date over (Neon, #581).
+        const date = ymd(previousDay(state.day)), contexts = next.dayContexts?.[date] ?? [], readable = contexts.filter(c => c !== NO_SCHEDULE);
+        const wanted = next.mode === 'apply' && date >= ymd(state.countFrom === undefined ? BACKFILL_FIRST_DAY : utcDay(state.countFrom)) && date < addDays(this.easternDate(now), -1);
+        if (wanted && readable.length) next.noting = { date, contexts: readable, incomplete: readable.length < contexts.length, covered: false };
+        else { if (wanted) next.datesWithoutSchedule++; this.endDay(next, now); }
+      }
       next.retries = 0; delete next.retryAt;
       this.save(next); return;
     }
@@ -166,12 +192,15 @@ export class ArrivalBackfill {
             break;
           }
           const ds = await this.context(body.contextKey, next);
+          const seen = (next.dayContexts ??= {})[this.easternDate(Number(BATCH_KEY.exec(key)![2]))] ??= [];
+          const schedule = ds && (seen.includes(body.contextKey) || seen.length < MAX_DAY_CONTEXTS) ? body.contextKey : NO_SCHEDULE;
+          if (!seen.includes(schedule)) seen.push(schedule);
           if (!ds) next.contextUnavailable++;
           else {
             try {
               const samples = batchSamples(body), derived = deriveArrivals(ds, samples, next.continuity, next.gps ?? {});
               next.batchesReplayed++; next.samples += samples.length;
-              next.continuity = derived.continuity; next.gps = derived.gps; events.push(...derived.events);
+              next.continuity = derived.continuity; next.gps = derived.gps; if (Number(BATCH_KEY.exec(key)![2]) >= (next.countFrom ?? 0)) events.push(...derived.events);
               for (const [reason, n] of Object.entries(derived.skipped)) next.skipped[reason] = (next.skipped[reason] ?? 0) + n;
             } catch { next.unreadable++; }
           }
@@ -189,17 +218,47 @@ export class ArrivalBackfill {
     if (failed) this.backOff(next, now);
     else { next.retries = 0; delete next.retryAt; }
     if (next.mode === 'dry-run') {
-      const { fresh, counted } = this.confidence.countNew(events);
-      next.newArrivals += fresh; next.alreadyCounted += counted;
+      const { fresh, counted, dayArrivals } = this.confidence.countNew(events);
+      next.newArrivals += fresh; next.alreadyCounted += counted; next.dayArrivals += dayArrivals;
       this.save(next);
       return;
     }
     // Rows, aggregate meta and this cursor commit in one transaction, so a crash can only repeat a step, and a
     // repeated step adds nothing because each cell already counted those service dates.
     const applied = this.confidence.apply(events, now, reserve, { keep: BACKFILL_KEEP_WRITES, commit: (counters) => {
-      next.newArrivals += counters.arrivals; next.alreadyCounted += counters.duplicates; this.confidence.writeExtra(next);
+      next.newArrivals += counters.arrivals; next.alreadyCounted += counters.duplicates; next.dayArrivals += counters.dayArrivals; this.confidence.writeExtra(next);
     } });
     if (!applied) { this.deferred = undefined; this.nextStepAt = now + 3600_000; this.save(state); }
+  }
+  private easternDate(at: number) { return localYmd(at, this.ds.meta.timezone); }
+  private endDay(next: BackfillState, now: number) {
+    // Batches of this archive day's evening belong to the Eastern date that ends in the next one.
+    next.dayContexts = Object.fromEntries(Object.entries(next.dayContexts ?? {}).filter(([date]) => date >= ymd(next.day)));
+    next.day = nextDay(next.day); delete next.startAfter; delete next.noting;
+    if (next.day > utcDay(now)) { next.state = 'done'; next.finishedAt = now; }
+  }
+  /** One part of a finished date's scheduled stop times, from each schedule in force on it, one after the other. */
+  private async note(state: BackfillState, now: number, reserve: SpareWrites) {
+    const next: BackfillState = structuredClone(state), noting = next.noting!, contextKey = noting.contexts[0]!;
+    next.steps++; next.lastStepAt = now; next.retries = 0; delete next.retryAt;
+    let ds: Dataset | null | undefined = contextKey === this.contextKey ? this.ds : this.contexts.get(contextKey);
+    if (ds === undefined) {
+      if (!this.reserveOperations(0, 1, now)) { this.stopped?.('r2-budget', now); this.nextStepAt = now + 3600_000; return; }
+      this.stepEnd = this.timer() + BACKFILL_STEP_MS;
+      try { ds = await this.context(contextKey, next); }
+      catch (error) { if (!(error instanceof Transient)) throw error; }
+    }
+    // It was read when its batches were, so a failure now is R2 trouble: try again, never finish the date without it.
+    if (!ds) { this.contexts.delete(contextKey); next.retries = state.retries; this.backOff(next, now); this.save(next); return; }
+    const finished = (covered: boolean) => {
+      noting.contexts.shift(); noting.covered ||= covered;
+      if (noting.contexts.length) return;
+      next[noting.covered ? 'datesNoted' : 'datesWithoutSchedule']++; this.endDay(next, now);
+    };
+    const result = this.confidence.noteDate(ds, contextKey, noting.date, now, reserve, { keep: BACKFILL_KEEP_WRITES, recheck: true, incomplete: noting.incomplete,
+      commit: done => { if (done) finished(true); this.confidence.writeExtra(next); } });
+    if (result === 'refused') { this.nextStepAt = now + 3600_000; return; }
+    if (result === 'done' || result === 'not-covered') { finished(result === 'done'); this.save(next); }
   }
   /** One archived batch: undefined when missing, corrupt or altered (counted). R2 trouble throws Transient. */
   private async readBatch(key: string, next: BackfillState): Promise<{ contextKey: string; feedVersion: string } | undefined> {
@@ -209,7 +268,7 @@ export class ArrivalBackfill {
     try { raw = await this.gunzip(await this.io(object.arrayBuffer()), MAX_BATCH_RAW); }
     catch (error) { if (error instanceof Transient) throw error; next.unreadable++; return; }
     // The archive key carries the raw SHA-256: an altered or truncated object is refused, never replayed.
-    if (await sha(raw) !== BATCH_KEY.exec(key)![2]) { next.checksumFailures++; return; }
+    if (await sha(raw) !== BATCH_KEY.exec(key)![3]) { next.checksumFailures++; return; }
     let body: { contextKey?: unknown; feedVersion?: unknown };
     try { body = JSON.parse(new TextDecoder().decode(raw)); } catch { next.unreadable++; return; }
     if (!body || typeof body.contextKey !== 'string' || typeof body.feedVersion !== 'string') { next.unreadable++; return; }
@@ -247,7 +306,7 @@ export class ArrivalBackfill {
     const state = this.read();
     const diagnostic = this.stepError ? { error: 'step-failed', retryAt: this.nextStepAt } : {};
     if (!state) return { configured: parseBackfillLease(this.setting) !== undefined, state: 'not-started', ...diagnostic };
-    const { continuity: _c, gps: _g, startAfter: _s, lease: _l, ...counts } = state;
+    const { continuity: _c, gps: _g, startAfter: _s, lease: _l, dayContexts: _d, noting: _n, countFrom: _f, ...counts } = state;
     return { configured: parseBackfillLease(this.setting) !== undefined, ...counts, ...diagnostic };
   }
 }

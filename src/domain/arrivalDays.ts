@@ -1,7 +1,10 @@
 // Arrival history kept by day (docs/plans/2026-12-25-arrival-history-by-day.md): every measured arrival stays separate,
 // with its date and how it was measured, next to the dates its stop time was scheduled. Pure: storage is the Worker's.
-import { addToCell, cellId, MAX_EARLY_SECONDS, MAX_LATE_SECONDS, type ArrivalEvent, type ConfidenceCell, type ConfidenceKey, type ServiceDayType } from './arrivalConfidence';
+import { addToCell, cellId, dayTypeOf, MAX_EARLY_SECONDS, MAX_LATE_SECONDS, officialSeconds, ranOn, type ArrivalEvent, type ConfidenceCell, type ConfidenceKey, type ServiceDayType } from './arrivalConfidence';
+import { onCorridorLine } from './corridor';
+import { tripTimeAt } from './schedule';
 import { addDays, parseYmd, serviceTimeToInstant, validServiceDate } from './time';
+import type { Dataset, Trip } from './types';
 
 /** How an arrival was measured, best first: NJ Transit's own stopped-at sample, then Dale's GPS estimate (version 1). */
 export const ARRIVAL_METHODS = ['s', 'g'] as const;
@@ -78,6 +81,48 @@ export function dayArrivalOf(e: ArrivalEvent): { slot: string; service: string; 
   if (e.serviceId === undefined || e.schedSecond === undefined || e.how === undefined) return undefined;
   return { slot: cellId(e.key), service: e.serviceId, arrival: { day: +e.serviceDate.slice(6), method: e.how === 'stop-call' ? 's' : 'g',
     second: e.schedSecond, delaySeconds: e.delaySeconds, ...(e.windowSeconds !== undefined ? { gapSeconds: e.windowSeconds } : {}) } };
+}
+
+/** The stop times of one line on one service date that could have been measured, by the same rules as `arrivalEvents`. */
+export interface LineSchedule {
+  line: string;
+  /** Per direction and hour: each slot with the services that ran it. A slot can repeat. */
+  rows: { direction: 0 | 1; hour: number; slots: [slot: string, service: string][] }[];
+  types: Record<string, ServiceDayType>;
+  /** When the last of these stop times was scheduled. */
+  lastAt: number; stopTimes: number;
+}
+/** Every corridor line with a trip on that date, by name. Empty when this schedule does not cover the date. */
+export function linesOn(ds: Dataset, serviceDate: string): { line: string; trips: Trip[] }[] {
+  const lines = new Map<string, Trip[]>(), routes = new Map(ds.routes.map(r => [r.id, r.shortName]));
+  const lineOf = new Map(ds.patterns.map(p => [p.id, routes.get(p.routeId)]));
+  for (const trip of ds.trips) {
+    const line = lineOf.get(trip.patternId);
+    if (line === undefined || !onCorridorLine(line) || !ranOn(ds, trip, serviceDate)) continue;
+    const trips = lines.get(line);
+    if (trips) trips.push(trip); else lines.set(line, [trip]);
+  }
+  return [...lines].map(([line, trips]) => ({ line, trips })).sort((a, b) => (a.line < b.line ? -1 : 1));
+}
+export function lineSchedule(ds: Dataset, serviceDate: string, { line, trips }: { line: string; trips: readonly Trip[] }): LineSchedule {
+  const patterns = new Map(ds.patterns.map(p => [p.id, p])), rows = new Map<string, LineSchedule['rows'][number]>();
+  const types: LineSchedule['types'] = {};
+  let lastAt = 0, stopTimes = 0;
+  for (const trip of trips) {
+    const pattern = patterns.get(trip.patternId)!, direction = pattern.directionId;
+    types[trip.serviceId] ??= dayTypeOf(ds.calendars[trip.serviceId]!, serviceDate);
+    let last = -1;
+    pattern.stopIds.forEach((stopId, i) => {
+      const seconds = officialSeconds(trip, i);
+      if (seconds === undefined) return;
+      const schedMinute = Math.floor(seconds / 60), hour = Math.floor(schedMinute / 60), id = `${direction}|${hour}`;
+      let row = rows.get(id);
+      if (!row) rows.set(id, row = { direction, hour, slots: [] });
+      row.slots.push([`${schedMinute}|${stopId}`, trip.serviceId]); stopTimes++; last = i;
+    });
+    if (last >= 0) lastAt = Math.max(lastAt, tripTimeAt(ds, trip, serviceDate, last));
+  }
+  return { line, rows: [...rows.values()], types, lastAt, stopTimes };
 }
 
 /** One slot of one month, unpacked. `services` maps each scheduled day to the service that counts: the first by name. */
