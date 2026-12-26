@@ -1,5 +1,5 @@
 import { isCommuteTown } from '../data/commuteTowns';
-import type { LatestItem, LatestResponse, LatestSource } from './latestReadings';
+import { LATEST_MAX_ITEMS, type LatestItem, type LatestResponse, type LatestSource } from './latestReadings';
 import { crossingReading, TUNNEL_MAX_AGE_MS } from './tripNotices';
 
 const MAX_AGE_MS = 15 * 60_000;
@@ -19,6 +19,9 @@ const severityRank = (severity: string) => {
   return rank === -1 ? severityOrder.length : rank;
 };
 const corridorPlace = /\b(?:Lincoln Tunnel|Holland Tunnel|George Washington Bridge|Port Authority Bus Terminal)\b|\(\s*Manhattan\s*\)/i;
+
+// 511NJ passes on its neighbors' reports, and they have a Harrison, a Fairfield and a Newark of their own.
+const otherStateAgency = /^\s*(?:NYS|NYC|Conn|Penn|DelDOT)/i;
 
 type ReadingState = 'current' | 'old' | 'none';
 interface SourceReading {
@@ -50,6 +53,9 @@ function sourceReading(data: LatestResponse, name: string, now: number, maxAge: 
   const ageMs = Math.max(0, now - receivedAt);
   return { state: ageMs <= maxAge ? 'current' : 'old', source, ageMs };
 }
+
+/** Whether rows may be missing, so an empty list cannot be called all clear. */
+const cut = ({ source }: SourceReading) => !!source && (!!source.omitted || source.items.length >= LATEST_MAX_ITEMS);
 
 /** NWS and RSS times carry a zone. An undated or unreadable time cannot establish an age. */
 function agencyTime(value: LatestItem[string] | undefined): number | undefined {
@@ -127,7 +133,7 @@ function roadReports(reading: SourceReading, now: number, weather: boolean): Roa
     const text = typeof description === 'string' ? description : '';
     const posted = agencyTime(pubDate);
     if (!weather && posted !== undefined && now - posted > DAY_MS) continue;
-    const towns = [...text.matchAll(/\(([^()]+)\)/g)];
+    const towns = otherStateAgency.test(text) ? [] : [...text.matchAll(/\(([^()]+)\)/g)];
     if (corridorPlace.test(`${title} ${text}`) || towns.some(([, name]) => isCommuteTown(name!))) {
       reports.push({ title, description: text, posted });
     }
@@ -146,10 +152,10 @@ export function stormCenter(data: LatestResponse, now: number, minuteOfDay: numb
   const reports = [...roadReports(weatherRoads, now, true), ...roadReports(incidents, now, false)];
   const seen = new Set<string>();
   return {
-    weather: { ...weather, items: weather.state === 'current' ? weatherAlerts(weather.source?.items ?? [], now) : [] },
+    weather: { ...weather, omitted: cut(weather), items: weather.state === 'current' ? weatherAlerts(weather.source?.items ?? [], now) : [] },
     crossings: { ...crossing, items: crossingRows(crossing, now, minuteOfDay) },
     roads: {
-      state: roadsState, sources, omitted: sources.some(reading => !!reading.source?.omitted),
+      state: roadsState, sources, omitted: sources.some(cut),
       items: reports.filter(({ title, description }) => {
         const key = JSON.stringify([title.trim(), description.trim()]);
         if (seen.has(key)) return false;

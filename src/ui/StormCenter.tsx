@@ -76,8 +76,8 @@ export function StormCenter({ api, lang, now }: { api: string; lang: Lang; now: 
                 {s.until(easternTime(alert.expires, now, lang), alert.count)}
               </time></p>}
             </li>)}
-          </ul> : !storm.weather.source?.omitted && <p>{s.noAlerts}</p>}
-          {!!storm.weather.source?.omitted && <p className="small muted">{labels.omitted(storm.weather.source.omitted)}</p>}
+          </ul> : !storm.weather.omitted && <p>{s.noAlerts}</p>}
+          {storm.weather.omitted && <p className="small muted">{s.alertsOmitted}</p>}
         </>}
       </section>
       <section className="card saved-data-group">

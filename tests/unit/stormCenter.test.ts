@@ -128,6 +128,26 @@ describe('road reports', () => {
       .toEqual(matches.map(item => item.title));
   });
 
+  it('does not take a neighbor state\'s town for a New Jersey one, but keeps its crossing reports', () => {
+    const items = [
+      road('I-684 northbound', 'NYSDOT - Region 8: Crash on I-684 northbound (Harrison)'),
+      road('NYS Thruway', 'NYSTA - Statewide Ops.: snowplows near Exit 42 (Newark)'),
+      road('I-95 southbound', 'ConnDOT: Crash on I-95 Southbound (Fairfield)'),
+      road('Lincoln Tunnel eastbound', 'NYCDOT: Delays (New York)'),
+      road('NJ 7 northbound', 'NJ DOT - STMC: Crash on NJ 7 (Kearny)'),
+    ];
+    expect(read(source('activeIncidents', items)).roads.items.map(item => item.title))
+      .toEqual(['Lincoln Tunnel eastbound', 'NJ 7 northbound']);
+  });
+
+  it.each([[99, false], [100, true]])('treats a source holding %i items as cut: %s', (count, omitted) => {
+    const elsewhere = Array.from({ length: count }, (_, index) => road(`Report ${index}`, 'NJ DOT - STMC: Crash (Trenton)'));
+    const alerts = Array.from({ length: count }, () => alert('Ocean, NJ'));
+    const storm = read(source('activeIncidents', elsewhere), source('nws-alerts', alerts));
+    expect(storm.roads).toMatchObject({ items: [], omitted });
+    expect(storm.weather).toMatchObject({ items: [], omitted });
+  });
+
   it('orders weather first and newest within each feed, deduplicates, and ignores other feeds', () => {
     const shared = road('Shared report', '(Newark)', now - hour);
     const lastDay = road('Exactly a day old', '(Hoboken)', now - 24 * hour);
