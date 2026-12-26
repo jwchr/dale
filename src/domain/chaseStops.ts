@@ -1,6 +1,6 @@
 import type { CatchStop, catchStops } from './catchStop';
 import { byId } from './datasetIndex';
-import { alightableIndex, canBoardAt } from './place';
+import { canBoardAt, dropIndex } from './place';
 import type { RoadPoint } from './roads';
 import type { Dataset, Pattern } from './types';
 
@@ -24,9 +24,10 @@ export function chaseStops({ ds, pattern, times, from, skipped, toStopId, predic
   const rows = times.flatMap(({ stopId, at }, index): ChaseStop[] => {
     if (index <= from || skipped.has(index) || !canBoardAt(ds, pattern, index)) return [];
     if (toStopId) {
-      let destination = alightableIndex(ds, pattern, toStopId, index + 1);
-      while (skipped.has(destination) && destination > index) {
-        destination = alightableIndex(ds, pattern, toStopId, destination + 1);
+      let destination = dropIndex(ds, pattern, toStopId, index + 1);
+      // A loop can call there twice: go past a skipped call, or one where riders can't get off.
+      while (destination > index && (skipped.has(destination) || pattern.noDropOff?.includes(destination))) {
+        destination = dropIndex(ds, pattern, toStopId, destination + 1);
       }
       if (destination <= index) return [];
     }

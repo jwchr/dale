@@ -25,7 +25,7 @@ for (const lang of ['en', 'es'] as const) {
     await expect(card.getByRole('heading')).toHaveText(es ? '¿Dónde puedes alcanzarlo?' : 'Where can you catch it?');
     await expect(best).toContainText('Oak St');
     await expect(best).toContainText(es ? /\d+ min de margen/ : /\d+ min to spare/);
-    await expect(card).toContainText(es ? 'Última oportunidad para subir' : 'Last chance to board');
+    await expect(card).toContainText(es ? 'Última parada con margen' : 'Last stop with time to spare');
     await expect(card.locator('.chase-missed')).toContainText('Maple Ave');
     await expect(card.locator('.chase-missed')).toContainText(es ? 'El autobús llega antes' : 'Bus gets there first');
     await expect(card.locator('.chase-missed').getByRole('button')).toHaveCount(0);

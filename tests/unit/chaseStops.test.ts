@@ -19,6 +19,17 @@ it('qualifies only boardable calls ahead where the trip can reach the chosen des
   expect(chaseStops({ ...defaults, pattern: { ...pattern, noDropOff: [3] }, toStopId: 'D4' }).rows).toEqual([]);
 });
 
+it('keeps a stop when a loop lets riders off on a later call at the destination', () => {
+  const loop = { ...pattern, stopIds: ['D1', 'D2', 'D4', 'D3', 'D4'], noDropOff: [2], noPickup: [2] };
+  const calls = loop.stopIds.map((stopId, index) => ({ stopId, at: now + index * 60_000 }));
+  const rows = (skipped: number[] = [], noDropOff = [2]) => chaseStops({ ...defaults, times: calls, toStopId: 'D4',
+    pattern: { ...loop, noDropOff }, skipped: new Set(skipped) }).rows.map(s => s.index);
+  expect(rows()).toEqual([1, 3]);
+  expect(rows([2])).toEqual([1, 3]);
+  expect(rows([4])).toEqual([]);
+  expect(rows([], [2, 4])).toEqual([]);
+});
+
 it('uses live ETAs first and keeps past or current timetable entries unknown', () => {
   const list = chaseStops({ ...defaults, predictionFor: index => index === 1 ? { at: now + 120_000, observedAt: now - 1000 } : undefined });
   expect(list.rows.map(s => s.bus)).toEqual([{ at: now + 120_000, source: 'live' }, undefined, { at: now + 60_000, source: 'schedule' }]);
