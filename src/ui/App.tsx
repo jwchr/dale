@@ -518,8 +518,13 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
   // home has its own numbered marker in the browser history, added when the rider opens it: Chrome on Android
   // skips the whole app if a marker is added right after a Back press, so Back never adds one. Only the number
   // is kept; no stop, trip or location is put in the URL or state.
-  const depth = useRef(stack.length);
-  depth.current = stack.length;
+  // The full-screen driving view counts as one more screen on top.
+  const driveBack = useRef<(() => void) | undefined>(undefined);
+  const [driveOpen, setDriveOpen] = useState(false);
+  const onDrive = useCallback((close?: () => void) => { driveBack.current = close; setDriveOpen(!!close); }, []);
+  const levels = stack.length + Number(driveOpen);
+  const depth = useRef(levels);
+  depth.current = levels;
   // While our own history.go() is on its way, its popstate must not pop a screen the rider opens meanwhile.
   const ownPop = useRef(false);
   const matchHistory = () => {
@@ -528,11 +533,11 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
     for (let mark = historyMark() + 1; mark <= wanted; mark++) history.pushState({ dale: mark }, '');
     if (historyMark() > wanted) { ownPop.current = true; history.go(wanted - historyMark()); }
   };
-  useEffect(matchHistory, [stack.length]);
+  useEffect(matchHistory, [levels]);
   useEffect(() => {
     const onPop = () => {
       const mark = historyMark();
-      if (!ownPop.current && mark < depth.current - 1) { setStack((st) => st.slice(0, mark + 1)); return; }
+      if (!ownPop.current && mark < depth.current - 1) { driveBack.current?.(); setStack((st) => st.slice(0, mark + 1)); return; }
       ownPop.current = false;
       matchHistory();
     };
@@ -697,7 +702,7 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
     if (!chaseOnScreen) updateTop({ name: 'locked-trip', sessionId: activeLock.session.id, dep: activeLock.dep, leg: activeLock.leg });
   };
   const followProps = activeLock && { ds, dep: activeLock.dep, session: activeLock.session, origin: activeLock.origin,
-    lang: settings.lang, now: lockNow, live: liveBus, toStopId: activeLock.leg.toStopId, onChooseStop: chooseStop };
+    lang: settings.lang, now: lockNow, live: liveBus, toStopId: activeLock.leg.toStopId, onChooseStop: chooseStop, onDrive };
 
   const toolbar = <div className="home-toolbar"><TravelModeSelector
     mode={screen.name === 'penn' ? 'train' : 'bus'} t={t} onChange={(mode) => {

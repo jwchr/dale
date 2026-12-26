@@ -8,9 +8,13 @@ import type { GpsState } from './usePhoneFix';
 
 type Text = Strings['earlierBuses'];
 
+/** Why the phone gives no location at all, or nothing while it still may. */
+export const chaseGpsProblem = (s: Text, gps: GpsState) => gps === 'denied' ? `${s.meDenied} ${s.carTurnOn}`
+  : gps === 'unsupported' || gps === 'failed' ? s.meFailed : undefined;
+
 function chaseLocationNote(s: Text, phone: Fix | undefined, gps: GpsState, now: number, age: (at: number) => string) {
-  if (gps === 'denied') return `${s.meDenied} ${s.carTurnOn}`;
-  if (gps === 'unsupported' || gps === 'failed') return s.meFailed;
+  const off = chaseGpsProblem(s, gps);
+  if (off) return off;
   const problem = phone ? chaseFixProblem(phone, now) : 'invalid';
   if (problem === 'stale') return s.carOld;
   if (problem === 'inaccurate') return s.carInaccurate;

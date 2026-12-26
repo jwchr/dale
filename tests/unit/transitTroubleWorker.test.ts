@@ -4,10 +4,10 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import bindings from 'gtfs-realtime-bindings';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Dataset } from '../../src/domain/types';
-import { A_LIMIT, CORRIDOR_RESERVE, HistoryArchive } from '../../worker/history-archive';
+import { HistoryArchive } from '../../worker/history-archive';
 import { HistoryJournal, historyContextKey, type HistoryStorage } from '../../worker/history-journal';
 import { createFeedClass, createRouter } from '../../worker/service';
-import { readTrouble, TransitTrouble, TROUBLE_LIMITS } from '../../worker/transit-trouble';
+import { RAW_FIRST, readTrouble, TransitTrouble, TROUBLE_LEDGER_LIMITS, TROUBLE_LIMITS } from '../../worker/transit-trouble';
 import { TroubleArchive } from '../../worker/transit-trouble-archive';
 import { GhostBoardStore } from '../../worker/ghost-board-store';
 import { readGhostRollup, rollupKey } from '../../worker/owner-routes';
@@ -351,6 +351,21 @@ describe('Transit Trouble replay and endpoint with real SQLite', () => {
     expect(h.r2.usage.puts).toBe(0);
   });
 
+  it('stops at its own ledger limit while raw saving still has room, for both operation classes', async () => {
+    for (const kind of ['a', 'b'] as const) {
+      const h = jobHarness();
+      populate(h, east('08:05:00'), 2);
+      h.job.health(nextMorning);
+      const at = { a: 0, b: 0, [kind]: TROUBLE_LEDGER_LIMITS[kind] };
+      h.db.prepare('INSERT INTO dale_archive_days(day,class_a,class_b) VALUES(?,?,?)').run(utcDate(nextMorning), at.a, at.b);
+      await h.job.step(nextMorning, 5000);
+      expect(h.job.health(nextMorning).reason, kind).toBe('r2-budget');
+      expect(h.r2.usage.a, kind).toBe(0);
+      const raw = { a: 1, b: 1, [kind]: RAW_FIRST[kind] };
+      expect(new HistoryArchive(h.storage, h.journal, h.r2.bucket).reserveRaw(1000, raw.a, raw.b, 1, nextMorning), kind).toBeUndefined();
+    }
+  });
+
   it('5 and 7: refuses exhausted SQL/shared R2/daily budgets and recovers without submitting network writes', async () => {
     const h = jobHarness();
     populate(h, east('08:05:00'), 2);
@@ -361,7 +376,7 @@ describe('Transit Trouble replay and endpoint with real SQLite', () => {
     expect(h.job.health(nextMorning).reason).toBe('sql-budget');
     expect(h.r2.usage.a).toBe(0);
     h.journal.reserveSpareWrites = spy;
-    h.db.prepare('INSERT INTO dale_archive_days(day,class_a,class_b) VALUES(?,?,0)').run(utcDate(nextMorning), A_LIMIT - CORRIDOR_RESERVE.a);
+    h.db.prepare('INSERT INTO dale_archive_days(day,class_a,class_b) VALUES(?,?,0)').run(utcDate(nextMorning), TROUBLE_LEDGER_LIMITS.a);
     await h.job.step(nextMorning + 60_000, 5000);
     expect(h.job.health(nextMorning + 60_000).reason).toBe('r2-budget');
     expect(h.r2.usage.a).toBe(0);

@@ -203,6 +203,19 @@ describe('train lateness counting', () => {
     expect(counts(state)).toEqual([0, 1, 0, 0]);
   });
 
+  it('rule 1 passes over a stop with no schedule that follows an out-of-order one', () => {
+    const answer = [train('T1', [stop('Z', tick + 60), stop('A', START + 60), { stopId: 'B', time: START + 120, skipped: false }])];
+    const state = day(feed(tick, answer));
+    expect(counts(state)).toEqual([0, 1, 0, 0]);
+    expect(counts(foldTrainUpdates(state, feed(tick + 300, answer)))).toEqual([1, 0, 0, 0]);
+  });
+
+  it('rule 6 does not let a new stop with no schedule stand in for a removed last stop', () => {
+    const state = day(feed(tick, [train('T1', [stop('Z', tick + 60)])]),
+      feed(tick + 300, [train('T1', [{ stopId: 'B', time: tick + 100, delay: 60, skipped: false }])]));
+    expect(counts(state)).toEqual([0, 0, 1, 0]);
+  });
+
   it('rule 7 counts a cut-short train with a real delay in the line’s knowledge', () => {
     const state = day(feed(tick, [
       train('T1', [stop('Z', START + 60, 0)]),
@@ -360,9 +373,11 @@ describe('train lateness protobuf decoder', () => {
     expect(finishTrainDay(day(decoded)).completeness.missingStartDates).toBe(1);
   });
 
-  it('refuses malformed bytes and a missing feed clock', () => {
+  it('refuses malformed bytes, a missing feed clock and a partial answer', () => {
     expect(decodeTrainLatenessFeed(Uint8Array.of(255), tick * 1000)).toBeUndefined();
     expect(decodeTrainLatenessFeed(wire({ header: { gtfsRealtimeVersion: '2.0' } }), tick * 1000)).toBeUndefined();
+    const partial = { gtfsRealtimeVersion: '2.0', timestamp: tick, incrementality: rt.FeedHeader.Incrementality.DIFFERENTIAL };
+    expect(decodeTrainLatenessFeed(wire({ header: partial }), tick * 1000)).toBeUndefined();
   });
 
   it('does not calculate an arrival delay using the departure schedule', () => {

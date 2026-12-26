@@ -25,7 +25,7 @@ const reportAt = (index: number, session = following, source: 'official' | 'demo
       lat: 40.86, lon: -74.03, stopCall: { status: 'stopped_at', stopIndex: index, stopId: dep.pattern.stopIds[index]! } },
   });
 const render = (session: typeof following, lang: 'en' | 'es' = 'en') =>
-  renderToStaticMarkup(createElement(FollowStops, { ds, dep, session, lang, now, live: undefined, origin, onChooseStop: () => {} }));
+  renderToStaticMarkup(createElement(FollowStops, { ds, dep, session, lang, now, live: undefined, origin, onChooseStop: () => {}, onDrive: () => {} }));
 
 it('offers the original stop when an official report places the bus upstream', () => {
   const upstream = render(reportAt(0));

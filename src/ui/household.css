@@ -92,7 +92,8 @@
 :root[data-look='household'] main > section > h2 { font-size: .78rem; font-weight: 800; letter-spacing: .16em; text-transform: uppercase; margin-block: 18px 8px; }
 
 /* Buttons: filled green for the main action, cream with a thin outline for the rest. */
-:root[data-look='household'] button:not(.dep, .icon-btn, .ghost, .link, .link-cell, .travel-mode button) { border-color: #8a7f62; }
+:root[data-look='household'] button:not(.dep, .icon-btn, .ghost, .link, .link-cell, .travel-mode button),
+:root[data-look='household'] .intercept-maps:not(.primary) { border-color: #8a7f62; }
 :root[data-look='household'] :is(.primary, .chip[aria-pressed='true'], .chip[data-selected='true'], .travel-mode button[aria-pressed='true']) {
   background: var(--brand); color: var(--brand-ink); border-color: var(--brand); box-shadow: 0 2px 6px rgba(15, 47, 92, 0.28); }
 :root[data-look='household'] .travel-mode { background: #f3f7fd; border-color: #cfc6ad; }

@@ -2727,7 +2727,7 @@ describe('raw pack writer', () => {
 
   it('checks the configured list and rejects an unknown feed', () => {
     const config = JSON.parse(readFileSync(new URL('../../worker/wrangler.jsonc', import.meta.url), 'utf8'));
-    expect(config.vars.RAW_PACKS).toBe('');
+    expect([...rawPackFeeds(config.vars.RAW_PACKS)]).toEqual(['weather-poll']);
     expect([...rawPackFeeds(' weather-poll ,busdv-poll,weather-poll ')]).toEqual(['weather-poll', 'busdv-poll']);
     expect(() => rawPackFeeds('weather-poll,weather-typo')).toThrow('raw-pack-config');
   });

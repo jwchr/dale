@@ -87,23 +87,24 @@ function updateTrain(previous: TrainRecord | undefined, update: TrainUpdate, tim
   const line = railLineById(update.route ?? '')?.code ?? previous?.line ?? null;
   if (!update.canceled) {
     // The last stop is the last one listed. A few answers list stops out of order, so a stop scheduled earlier than one
-    // before it is passed over. A stop with no schedule keeps its place in the list.
-    let last: TrainStop | undefined, scheduledTime: number | null = null;
+    // before it is passed over. A stop with no schedule belongs with the stop listed before it.
+    let last: TrainStop | undefined, scheduledTime: number | null = null, inOrder = true;
     for (const stop of update.stops) {
       const delay = stopDelay(stop);
       hadDelay ||= delay !== undefined;
       hadNonzeroDelay ||= delay !== undefined && delay !== 0;
-      const at: number | null = stop.scheduledTime ?? stop.departureScheduledTime ?? scheduledTime;
-      if (at !== null && scheduledTime !== null && at < scheduledTime) continue;
+      const at = stop.scheduledTime ?? stop.departureScheduledTime;
+      if (at !== undefined) inOrder = scheduledTime === null || at >= scheduledTime;
+      if (!inOrder) continue;
       last = stop;
-      scheduledTime = at;
+      scheduledTime = at ?? scheduledTime;
     }
     if (last) {
       const { stopId } = last;
       const removed = terminal !== null && !update.stops.some(stop => stop.stopId === terminal!.stopId);
-      // A new stop at the same time or later corrects the list. Anything else means the train now ends early.
+      // A new stop scheduled at the same time or later corrects the list. Anything else means the train now ends early.
       const endsEarly = removed && (terminal!.others.includes(stopId)
-        || (scheduledTime !== null && terminal!.scheduledTime !== null && scheduledTime < terminal!.scheduledTime));
+        || (terminal!.scheduledTime !== null && (scheduledTime === null || scheduledTime < terminal!.scheduledTime)));
       if (!endsEarly) {
         const status = last.skipped ? 'cut-short' : last.time !== undefined && last.time <= timestamp ? 'reached' : 'ahead';
         terminal = { stopId, scheduledTime, others: update.stops.map(stop => stop.stopId).filter(id => id !== stopId),
