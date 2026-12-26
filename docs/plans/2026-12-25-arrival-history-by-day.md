@@ -38,6 +38,8 @@ entry per slot, and one fixed rule picks it, whatever the order or grouping of t
 1. The method ranked higher wins. Today `s` ranks above `g`, because it is NJ Transit's own report of the bus at the stop; a new letter gets
    its rank when it is added.
 2. With the same method the earlier arrival wins. This covers two buses of one route in one scheduled minute at one stop.
+3. With the same arrival time too, the earlier scheduled second wins, then the smaller sample gap (none given counts as the largest). Two
+   entries equal in all of these are the same entry.
 So the live fold and a replay always end the same, and running either twice changes nothing. The old table kept whichever came first, so
 such pairs can differ from it; the comparison counts them as their own explained kind.
 
@@ -102,7 +104,7 @@ together) is about 8 MB a month, 100 MB a year. The builder reports the real siz
 - An hour with scheduled trips and no measured arrival in the whole month: its dates still count in M once the slot has an arrival in another month.
 - A slot whose scheduled second changes within the month, and a stop time added under the same service name mid-month: old times and dates stay.
 - Two trips in one slot on one date, and a GPS pass and a stopped-at sample of one trip, in both orders and split over two batches: the same
-  entry each time.
+  entry each time, also when both arrive at the same second with different scheduled seconds or gaps.
 - A batch that lands between the last check and the switch: the switch waits until that batch is checked.
 - One date without a schedule 70 days ago, and one 10 days ago: the first changes nothing, the second shortens the span.
 
@@ -115,11 +117,18 @@ G7 (holidays and storm days) then becomes a choice of dates when reading, so its
 `2026-12-04-unusual-days.md`) is no longer needed. That plan is updated when G7 is built.
 
 ## Checked before building
-- Cloudflare D1 or Analytics Engine: a second store to keep in step; the current object already has the data, budget and guards.
-- Parquet or DuckDB files in the archive: good for analysis, too slow for a card that needs one slot in one read.
-- Histogram libraries (HdrHistogram, t-digest): smaller summaries, but they lose the date of each arrival, which is the point here.
-- Gzip inside each row: 3 to 4 times smaller, but every card would unpack a whole row and SQLite could not pick one slot. Not needed at this size.
-- SQLite's own `WITHOUT ROWID` rows per arrival: simplest, rejected for the write count and size above.
+Licenses and last changes read on GitHub, Dec 25, 2026; all are maintained.
+- [Cloudflare D1](https://developers.cloudflare.com/d1/platform/limits/) (a service, no code license; on the plan Dale already has): a second
+  store to keep in step with this one. The current object already has the data, budget and guards. Not used.
+- [Workers Analytics Engine](https://developers.cloudflare.com/analytics/analytics-engine/limits/) (same plan): keeps data for three months only. Not used.
+- [hyparquet](https://github.com/hyparam/hyparquet) (MIT, changed Dec 24, 2026) or [DuckDB](https://github.com/duckdb/duckdb) (MIT, changed Dec 24, 2026)
+  over Parquet files in the archive: good for analysis, too slow for a card that needs one slot in one read. Not used.
+- [HdrHistogramJS](https://github.com/HdrHistogram/HdrHistogramJS) (BSD-2-Clause, changed Dec 16, 2026) and [tdigest](https://github.com/welch/tdigest)
+  (MIT, changed Aug 26, 2026): smaller summaries, but they lose the date of each arrival, which is the point here. Not used.
+- SQLite inside the [Durable Object](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/) (public domain, run by Cloudflare):
+  **used**, with its own [`json_extract`](https://www.sqlite.org/json1.html). One [`WITHOUT ROWID`](https://www.sqlite.org/withoutrowid.html) row per arrival
+  is simplest and was rejected for the write count and size above. Gzip inside each row is 3 to 4 times smaller, but every card would unpack
+  a whole row and SQLite could not pick one slot.
 No new package, sign-up or cost.
 
 ## Not decided here
