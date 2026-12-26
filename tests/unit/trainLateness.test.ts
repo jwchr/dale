@@ -216,6 +216,18 @@ describe('train lateness counting', () => {
     expect(counts(state)).toEqual([0, 0, 1, 0]);
   });
 
+  it('rule 6 keeps a train finished when its reached last stop is replaced by a later one', () => {
+    const done = day(feed(tick, [train('T1', [arrived])]));
+    expect(counts(done)).toEqual([1, 0, 0, 0]);
+    expect(foldTrainUpdates(done, feed(tick + 300, [train('T1', [stop('C', tick + 900)])])).trains).toEqual(done.trains);
+  });
+
+  it('rule 6 counts a train as cut short when neither its removed last stop nor the new one lists a schedule', () => {
+    const state = day(feed(tick, [train('T1', [{ stopId: 'Z', time: tick + 600, delay: 0, skipped: false }])]),
+      feed(tick + 300, [train('T1', [{ stopId: 'B', time: tick + 100, delay: 0, skipped: false }])]));
+    expect(counts(state)).toEqual([0, 0, 1, 0]);
+  });
+
   it('rule 6 does not lend a new stop with no schedule the time of the stop before it', () => {
     const a = stop('A', tick + 60);
     const state = day(feed(tick, [train('T1', [a, stop('Z', tick + 60)])]),

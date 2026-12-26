@@ -102,15 +102,17 @@ function updateTrain(previous: TrainRecord | undefined, update: TrainUpdate, tim
       const { stopId } = last;
       const own = last.scheduledTime ?? last.departureScheduledTime;
       if (own === undefined && terminal?.stopId === stopId) scheduledTime = terminal.scheduledTime ?? scheduledTime;
-      const removed = terminal !== null && !update.stops.some(stop => stop.stopId === terminal!.stopId);
-      // A new stop scheduled at the same time or later corrects the list. Anything else means the train now ends early.
-      const endsEarly = removed && (terminal!.others.includes(stopId)
-        || (terminal!.scheduledTime !== null && (own === undefined || own < terminal!.scheduledTime)));
-      if (!endsEarly) {
+      const gone = terminal && !update.stops.some(stop => stop.stopId === terminal!.stopId) ? terminal : null;
+      // Only a new stop shown to be scheduled at the same time or later corrects the list.
+      const corrected = gone !== null && !gone.others.includes(stopId)
+        && own !== undefined && gone.scheduledTime !== null && own >= gone.scheduledTime;
+      if (gone?.status === 'reached') terminal = gone; // a finished train stays finished
+      else if (gone && !corrected) terminal = { ...gone, status: 'cut-short', delay: null };
+      else {
         const status = last.skipped ? 'cut-short' : last.time !== undefined && last.time <= timestamp ? 'reached' : 'ahead';
         terminal = { stopId, scheduledTime, others: update.stops.map(stop => stop.stopId).filter(id => id !== stopId),
           status, delay: status === 'reached' ? stopDelay(last) ?? null : null };
-      } else if (terminal!.status !== 'reached') terminal = { ...terminal!, status: 'cut-short', delay: null };
+      }
     }
   }
   return { line, canceled: update.canceled, hadDelay, hadNonzeroDelay, terminal };
