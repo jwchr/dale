@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { LIVE_PATH_MAX_BYTES, parseLivePath, unavailablePath } from '../../src/domain/livePath';
+import { LIVE_PATH_MAX_BYTES, LIVE_PATH_SOURCE, parseLivePath, unavailablePath } from '../../src/domain/livePath';
 import { readPathArrivals } from '../../worker/live-path';
 
 const NOW = Date.parse('2026-12-26T09:14:31-05:00');
@@ -70,14 +70,15 @@ it.each([
   expect(parsed?.trains.map(row => row.expectedAt)).toEqual(Array(2).fill(Date.parse(arrival) / 1000));
 });
 
-it('rejects wrong envelopes, ignores irrelevant-only results, and accepts an empty known board', () => {
+it('rejects wrong envelopes, ignores irrelevant-only results, and never calls an empty board live', () => {
   for (const input of [null, [], {}, { results: {} }, { results: [] }, { results: [station('WTC', [message])] },
     { results: [null] }, { results: [{ consideredStation: 'HOB' }] },
     { results: [{ consideredStation: 'HOB', destinations: [{ label: 'ToNY', messages: null }] }] }]) {
     expect(readPathArrivals(input, NOW)).toBeUndefined();
   }
-  expect(readPathArrivals({ results: [station('HOB', [])] }, NOW)).toMatchObject({ state: 'live', trains: [] });
-  expect(readPathArrivals({ results: [station('HOB', [])] }, -1)).toBeUndefined();
+  expect(readPathArrivals({ results: [station('HOB', [])] }, NOW)).toBeUndefined();
+  expect(readPathArrivals({ results: [station('HOB', [message])] }, -1)).toBeUndefined();
+  expect(parseLivePath({ v: 1, source: LIVE_PATH_SOURCE, receivedAt: NOW, state: 'live', trains: [] })).toBeUndefined();
 });
 
 it('treats a board whose every row fails as no reading, so the last good one ages out', () => {

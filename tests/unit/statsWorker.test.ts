@@ -21,11 +21,11 @@ import { bus, giveAnswer, STATS_NOW } from '../helpers/stats';
 const databases: DatabaseSync[] = [];
 const TRAIN_UPDATES_KEY = 'live-trains-v1';
 const PATH_AT = STATS_NOW - 76_000;
-const pathFixture = (headSign = 'Hoboken') => JSON.stringify({
+const pathFixture = (headSign = 'Hoboken', at = PATH_AT) => JSON.stringify({
   results: [{ consideredStation: '33S', destinations: [{ label: 'ToNJ', messages: [
-    { target: 'HOB', headSign, secondsToArrival: '123', lastUpdated: new Date(PATH_AT).toISOString(), arrivalTimeMessage: '2 min',
+    { target: 'HOB', headSign, secondsToArrival: '123', lastUpdated: new Date(at).toISOString(), arrivalTimeMessage: '2 min',
       lineColor: 'test color', vehicleId: 'private fixture id' },
-    { target: 'JSQ', headSign: 'Journal Square', secondsToArrival: '10', lastUpdated: new Date(PATH_AT).toISOString() },
+    { target: 'JSQ', headSign: 'Journal Square', secondsToArrival: '10', lastUpdated: new Date(at).toISOString() },
   ] }] }],
 });
 afterEach(() => { vi.restoreAllMocks(); for (const db of databases.splice(0)) db.close(); });
@@ -1139,6 +1139,20 @@ it('serves past PATH rows for five minutes after the newest one, however recentl
   const stale = await h.request(LIVE_PATH);
   expect(stale.headers.get('cache-control')).toBe('no-store');
   expect(await stale.json()).toEqual({ v: 1, source: LIVE_PATH_SOURCE, receivedAt: STATS_NOW, state: 'unavailable', trains: [] });
+});
+
+it('keeps the newer PATH board when a later answer holds an older one', async () => {
+  const h = harness(STATS_NOW, false, true);
+  await h.alarm();
+  const first = await (await h.request(LIVE_PATH)).json();
+  h.pathAnswer(pathFixture('Hoboken', PATH_AT - 35_000));
+  h.time(STATS_NOW + 60_000);
+  await h.alarm();
+  expect(await (await h.request(LIVE_PATH)).json()).toEqual(first);
+  h.pathAnswer(pathFixture('Hoboken', PATH_AT + 60_000));
+  h.time(STATS_NOW + 120_000);
+  await h.alarm();
+  expect(await (await h.request(LIVE_PATH)).json()).toMatchObject({ state: 'live', receivedAt: STATS_NOW + 120_000 });
 });
 
 it('refuses a corrupt PATH checkpoint on restart', async () => {

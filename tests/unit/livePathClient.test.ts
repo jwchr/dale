@@ -38,7 +38,7 @@ it('uses a bare PATH request and filters past arrivals even from a held cached a
 });
 
 it('expires held snapshots at five minutes and declines a stale live reply', async () => {
-  const nearExpiry = { ...packet, receivedAt: NOW - 299_000, trains: [] };
+  const nearExpiry = { ...packet, receivedAt: NOW - 299_000, trains: packet.trains.map(train => ({ ...train, at: NOW / 1000 - 299 })) };
   const request = vi.fn(async () => Response.json(nearExpiry));
   const listen = vi.fn<(snapshot: LivePathSnapshot) => void>();
   const stop = createLivePathLoader(API, undefined, request)(listen);
@@ -82,7 +82,8 @@ it('stops calling a board live five minutes after its newest row, however recent
 });
 
 it('asks past the browser cache and never steps back to an older answer', async () => {
-  const older = { ...packet, receivedAt: NOW - 60_000, trains: [] };
+  // PATH's newer answer can hold an older board: its receipt is later, its rows are not.
+  const older = { ...packet, receivedAt: NOW + 20_000, trains: packet.trains.map(train => ({ ...train, at: train.at - 60 })) };
   const asked: (string | undefined)[] = [];
   const request = vi.fn(async (_url: RequestInfo | URL, options?: RequestInit) => {
     asked.push(options?.cache);

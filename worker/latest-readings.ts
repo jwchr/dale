@@ -1,5 +1,5 @@
 import { agencyRssLink, LATEST_MAX_ITEMS, type LatestGroup, type LatestItem, type LatestResponse, type LatestSource } from '../src/domain/latestReadings';
-import { parseLivePath, type LivePathReading } from '../src/domain/livePath';
+import { livePathUntil, parseLivePath, type LivePathReading } from '../src/domain/livePath';
 import { zonedWallTime } from '../src/domain/time';
 import { readPathArrivals } from './live-path';
 import { rssItems } from './latest-rss';
@@ -303,7 +303,8 @@ export class LatestReadings {
   private acceptPath(receivedAt: number, text: string): void {
     try {
       const path = readPathArrivals(JSON.parse(withoutBom(text)), receivedAt);
-      if (path && (!this.path || path.receivedAt >= this.path.receivedAt)) this.path = path;
+      // PATH sometimes answers with an older board than a minute ago, so the newer board wins, not the later answer.
+      if (path && (!this.path || livePathUntil(path) >= livePathUntil(this.path))) this.path = path;
     } catch { /* The archive and the Data page have their own checks. */ }
   }
 

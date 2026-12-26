@@ -28,7 +28,6 @@ export function createLiveTrainsLoader(api: string | undefined, page?: LiveRailP
     path: LIVE_TRAINS_PATH, maxBytes: LIVE_TRAINS_MAX_BYTES, parse: parseLiveTrains, snapshot,
     freshUntil: (packet, now) => packet.state === 'live' && freshTrainReading(packet, now)
       ? Math.min(packet.feedAt, packet.receivedAt) + LIVE_TRAINS_MAX_AGE_MS : undefined,
-    madeAt: packet => packet.feedAt,
     unavailable: packet => unavailableTrains(packet.state === 'live' ? packet : undefined),
   }, api, page, request);
 }

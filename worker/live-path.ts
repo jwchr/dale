@@ -24,14 +24,13 @@ export function readPathArrivals(value: unknown, receivedAt: number): LivePathRe
   const results = object(value)?.results;
   if (!Array.isArray(results) || !validPathReceipt(receivedAt)) return;
   const trains: PathArrival[] = [];
-  let found = false, omitted = 0;
+  let omitted = 0;
   for (const result of results) {
     const stationRow = object(result);
     if (typeof stationRow?.consideredStation !== 'string') return;
     const { consideredStation: station, destinations } = stationRow;
     if (!isPathStation(station)) continue;
     if (!Array.isArray(destinations)) return;
-    found = true;
     for (const item of destinations) {
       const group = object(item);
       if (typeof group?.label !== 'string' || !Array.isArray(group.messages)) return;
@@ -53,8 +52,8 @@ export function readPathArrivals(value: unknown, receivedAt: number): LivePathRe
       }
     }
   }
-  // Rows PATH sent but none usable is a stopped or changed feed, not an empty platform.
-  if (!found || (omitted > 0 && trains.length === 0)) return;
+  // Rows carry the only times PATH gives, so a board without one usable row is no reading and the last good one ages out.
+  if (trains.length === 0) return;
   const packet = (): LivePathReading =>
     ({ v: 1, source: LIVE_PATH_SOURCE, receivedAt, state: 'live', trains, ...(omitted > 0 && { omitted }) });
   while (JSON.stringify(packet()).length > LIVE_PATH_MAX_BYTES) {
