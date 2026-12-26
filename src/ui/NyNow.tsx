@@ -337,6 +337,7 @@ export function NyNow(props: Props) {
     {road && (rail.outside || rail.noDrive) && <p className="small">{rail.outside ? trainsHomeStrings[lang].outside : trainsHomeStrings[lang].noDrive}</p>}
     <footer className="ny-notes small muted">
       {road?.state === 'saved' && road.answer && <p>{s.savedDate(road.answer.askedAt, tz)}</p>}
+      {!!rail.trains.length && rail.mapDate && <p>{trainsHomeStrings[lang].roads(rail.mapDate)}</p>}
       <p>{s.roadIntro}<a href="https://www.openstreetmap.org/copyright">{s.osmCredit}</a>{s.roadCredit}</p>
       <p><a href="https://www.openstreetmap.org/fixthemap">{s.mapError}</a></p>
     </footer>

@@ -1,4 +1,5 @@
 import type { Lang } from './i18n';
+import { day } from './earlierBusStrings';
 import { walkLength } from './rescueStrings';
 
 /** By road, so a walk is never timed along a line that is not a street. Up to a mile it is a walk, beyond that a drive. */
@@ -22,6 +23,7 @@ export const trainsHomeStrings = {
     drive: (min: number, metres: number) => `then ${min}${NB}min by car to your stop (${miles(metres)}${NB}mi)`,
     home: (at: string) => `home about ${whole(at)}`,
     intro: (until: string, last: boolean) => `Buses and trains, soonest home first, leaving until ${until}${last ? ', plus the last bus on each route' : ''}. Scheduled times only, not live.`,
+    roads: (mapDate: string) => `Walks and drives are timed without live traffic (© OpenStreetMap, ${day(mapDate, 'en-US')}).`,
     outside: 'Trains are not shown: Dale’s train timetable does not cover this day.',
     noDrive: 'Trains are not shown: no drive time to a station from here.',
     boards: (station: string) => `Train leaves ${station} station`,
@@ -40,6 +42,7 @@ export const trainsHomeStrings = {
     drive: (min: number, metres: number) => `luego ${min}${NB}min en auto hasta tu parada (${miles(metres)}${NB}mi)`,
     home: (at: string) => `en casa cerca de ${laLas(at)}`,
     intro: (until: string, last: boolean) => `Autobuses y trenes, primero el que llega antes a casa, con salida hasta ${`${laLas(until)}${last ? ', más el último autobús de cada ruta' : ''}`.replace(/\.$/, '')}. Solo horarios programados, no en vivo.`,
+    roads: (mapDate: string) => `Los tiempos a pie y en auto no incluyen tráfico en vivo (© OpenStreetMap, ${day(mapDate, 'es-US')}).`,
     outside: 'No se muestran trenes: el itinerario de trenes de Dale no cubre este día.',
     noDrive: 'No se muestran trenes: no hay tiempo de manejo a una estación desde aquí.',
     boards: (station: string) => `El tren sale de la estación de ${station}`,
