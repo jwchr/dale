@@ -5,7 +5,7 @@ import type { Dataset, ServiceCalendar } from './types';
 /**
  * Days on which NJ Transit's schedule file disagrees with NJ Transit's own published holiday table: a garage left on
  * its normal weekday buses (`wrong`), or a line left out altogether (no `wrong`). Each entry only turns calendars that are
- * already in the file on or off, so no trip or time is ever made up. An entry does nothing once NJ Transit fixes the file; delete it when its day has passed.
+ * already in the file on or off, so no trip or time is ever made up. An entry does nothing once NJ Transit fixes the file or its day has passed; the tests use Christmas 2026 as their real example.
  */
 export interface HolidayCorrection { date: string; wrong?: string; right: string; source: string }
 export const HOLIDAY_CORRECTIONS: readonly HolidayCorrection[] = [

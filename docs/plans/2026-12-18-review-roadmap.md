@@ -44,7 +44,7 @@ table in the pull request that finishes an item, and delete the file when every 
 | B6 | One failed NJ Transit login retries sooner than an hour | `worker/` bus login | done, #486 |
 | B7 | Rate limit on public reads; minimum length for the owner secret; stop recording wrong codes past the cap | `worker/service.ts`, `read-limit.ts`, `owner-history.ts`, `ride-alerts.ts` | done, live Dec 25, 8:46 PM ET (300 requests a minute per address) |
 | B8 | Transit Trouble reads the fresh local copy like the other stats jobs (short plan first); weather and miles filled in | `worker/transit-trouble-summary.ts` | open |
-| B9 | Cheaper proof than a full read-back after every save (plan first); a read-back drill script that opens a raw file from the archive (G4 changes how saves are proved; plan them together) | `worker/raw-archive.ts`, `scripts/` | open |
+| B9 | Cheaper proof than a full read-back after every save (plan first); a read-back drill script that opens a raw file from the archive (G4 changes how saves are proved; plan them together) | `worker/raw-archive.ts`, `scripts/` | in progress: plan #583; step 1 (readers) #587, live; step 2 (the writer, switched off) #594 |
 | B10 | Road distances, never straight-line, in feet and miles, in Near me and Get me home (was A14; the walking-distance source goes through the "Checked before building" step and is fetched by a Worker route, so it follows the B rules) | `worker/`, `src/ui/rescueStrings.ts`, `i18n.ts` | done, #584 |
 
 ## C. Saved data that no screen shows (D108: "make a page for each ... a link on the main page")
@@ -77,12 +77,12 @@ terms do not allow it gets an owner-key page instead.
 | --- | --- | --- | --- | --- |
 | E1 | Count of scheduled trips that showed up; per-route score of NJ Transit's estimates | D102 | Stats shows, per route and day, scheduled trips vs trips seen live, and how far NJ Transit's estimates were off, with the sample size | open |
 | E2 | Smooth chase map dot | D102 | The bus dot glides between reports instead of jumping, and never moves past the last reported position | done, #501 |
-| E3 | Bus crowding; per-car train crowding | D102 | Where the feed carries crowding, the bus or train shows it with source and age; where it does not, nothing is shown | built Dec 25; reaches riders with the next Worker deploy |
+| E3 | Bus crowding; per-car train crowding | D102 | Where the feed carries crowding, the bus or train shows it with source and age; where it does not, nothing is shown | done, #579, live Dec 26 |
 | E4 | Lincoln Tunnel helix traffic, refreshed by tapping the time (its outside data source goes through the Control Center's API list first) | D102 | See the item | built: the tunnel line under a saved trip is a button that asks Port Authority's reading again. No new source was needed: that reading runs along Route 495 from the Turnpike to New York, helix included |
-| E5 | Trains and PATH in Get me home (`docs/plans/2026-12-10-trains-and-path-home.md`) | D103 | See the plan | open |
+| E5 | Trains and PATH in Get me home (`docs/plans/2026-12-10-trains-and-path-home.md`) | D103 | See the plan | in progress: the train timetable and trip finder #592; the train cards are next |
 | E6 | Gate countdown without GPS; hide direction buttons while in New York; Chase page redesign | D96, D97, D98 | See the decisions | open |
 | E7 | "Get me close" and "To my doorstep" | D88 | See the decision | open |
-| E8 | Chase by car: which stop the car can still reach first; open that stop in Google Maps (a map link or the phone's share sheet, which Android Auto picks up) | chat, Nov-Dec | Chase by car names the stop to drive to with routed drive minutes, and one tap opens it in Google Maps | open |
+| E8 | Chase by car: which stop the car can still reach first; open that stop in Google Maps (a map link or the phone's share sheet, which Android Auto picks up) | chat, Nov-Dec | Chase by car names the stop to drive to with routed drive minutes, and one tap opens it in Google Maps | in progress: step 1, drive times worked out on the phone, is #590; step 2, the screen, is #597; then the driving view and the owner's car link |
 | E9 | Alert when a gate is assigned; gate-change notice | chat, Nov 28 | While Dale is open, following a Port Authority bus shows its gate, and a banner and one buzz tell the rider when a gate is posted or changes | done Dec 25, #557 (alerts on a locked phone still need the owner's secrets) |
 | E10 | Top speed, current speed and Dale's own arrival estimate on the bus check page | chat, Nov 28 | The bus check page shows the bus's current and top speed and Dale's estimate next to NJ Transit's, each labeled with its source | done Dec 25, #558 |
 | E11 | Desktop layout (the app is phone width on a big screen) | chat, Dec 2 | A wide screen matches the Dec 2 desktop mock-up Jeff liked, and the 390 px phone layout is unchanged | done Dec 25, #570 |
@@ -90,7 +90,7 @@ terms do not allow it gets an owner-key page instead.
 | E13 | Data page totals for the past day, 7 days and month (today "N/A"); Stats link easier to reach | chat | No "N/A" for a period that has saved data; Stats is one tap from the main page | done (#576); the totals count since Dec 25, 8:41 PM ET |
 | E14 | Fare zones on the main page | chat, Dec 5 | The main page shows the fare zone of the saved trip's start and end stops | done, #560 |
 | E15 | Detour watching | chat | A saved trip shows a line when NJ Transit posts a detour for its route | done, #561 (with C3) |
-| E16 | Storm center | chat | One page collects active weather alerts and road conditions for the commute, each with source and age | built Dec 26 |
+| E16 | Storm center | chat | One page collects active weather alerts and road conditions for the commute, each with source and age | done Dec 26 (#588), live |
 | E17 | Train lateness stats | chat | Stats shows train lateness by line like it does for buses, with the sample size | plan merged (#598, `docs/plans/2026-12-26-train-lateness.md`); counting rules being built |
 
 ## F. Housekeeping
@@ -113,11 +113,11 @@ math. Rows in its order of value; Worker rows follow the B rules.
 | G1 | Daily copy of closed archive days to the Mac | Each closed day is copied and its file count and hashes checked against the archive | open |
 | G2 | Stats lateness rebuilt on GPS arrivals, one count per trip at one fixed stop (today it reads "stopped at" reports NJ Transit does not send) | Stats shows trips checked, 5+ and 10+ late and the worst trip from GPS arrivals, with a new method version | done, #519 and #539 |
 | G3 | Accuracy check: NJ Transit's predictions and the "Usually" range scored against GPS arrivals (offline script, private archive) | A dated result file gives error by how far ahead the prediction was, and the range's real coverage | open |
-| G4 | Raw archive packed per feed every 15 minutes, each answer kept byte for byte with its own hash (plan first) (plan together with B9) | Plan reviewed; then packs restore every answer exactly and writes drop by about 95% | open |
+| G4 | Raw archive packed per feed every 15 minutes, each answer kept byte for byte with its own hash (plan first) (plan together with B9) | Plan reviewed; then packs restore every answer exactly and writes drop by about 95% | in progress: plan #583; step 1 (readers) #587, live; step 2 (the writer, switched off) #594 |
 | G5 | "Measured on N of the last M scheduled days" on the history card and the dashboard range | The card names measured and scheduled days; no-show days are never folded into the histogram | in progress with G9: the scheduled days are saved from step 2 on; the app line is step 4 of the plan |
 | G6 | Bus check headline from the band holding the middle trip; "It varies" when no band holds most | The headline can no longer contradict the bars | done, #501 |
 | G7 | Holidays, Christmas week and storm days kept out of ordinary weekdays (`docs/plans/2026-12-04-unusual-days.md`) | See the plan | open |
-| G8 | Polls on a fixed 30-second grid | Polls per feed per day within 1% of 2,880, and each API still under 40,000 a day | built December 26, 2026; the count of a full day is checked after the next server update |
+| G8 | Polls on a fixed 30-second grid | Polls per feed per day within 1% of 2,880, and each API still under 40,000 a day | built December 26, 2026; #591, live Dec 26; a full day's count is checked next |
 | G9 | Learning store keeps one small row per measured arrival, with a method version (this is the lasting fix for F2) | Cells are rebuilt from rows by query, and the store has room past Jan 31, 2027 | in progress: plan #578; step 1 (row format) #580; step 2 (the server writes both histories) #581; step 3 (checking the two against each other, and switching) #586 |
 | G10 | Daily trend numbers from the 6-hour fresh copy; method changes and backtests on the Mac copy | Stats are never more than a day behind | open |
 | G11 | Small: ghost buses judged by stops passed in order; "miles driven" ignores GPS steps under 25 m | Each with a test | measured Dec 25 on saved data, neither helps: on Dec 23 the stops rule would have called at least 20 late buses no-shows and settled at most 9 other trips of 577, and the 25 m rule changes miles by about 0.4%. **Dropped** (Jeff, Dec 26, 2026, D124) |

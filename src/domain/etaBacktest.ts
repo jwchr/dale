@@ -114,13 +114,13 @@ export function realDate(value: string): boolean {
   return /^\d{4}-\d{2}-\d{2}$/.test(value) && validServiceDate(value.replaceAll('-', ''));
 }
 
-type Target = Pick<DelaySample, 'earlySeconds' | 'lateSeconds'> & { delay: number };
+type Target = { delay: number; early?: number; late?: number };
 type PredictionError = { absolute: number; bounds?: { best: number; worst: number } };
 
-function predictionError({ delay, earlySeconds, lateSeconds }: Target, prediction: number): PredictionError {
+function predictionError({ delay, early, late }: Target, prediction: number): PredictionError {
   const absolute = Math.abs(delay - prediction);
-  if (earlySeconds === undefined || lateSeconds === undefined) return { absolute };
-  const low = delay - earlySeconds, high = delay + lateSeconds;
+  if (early === undefined || late === undefined) return { absolute };
+  const low = delay - early, high = delay + late;
   return { absolute, bounds: {
     best: Math.max(0, low - prediction, prediction - high),
     worst: Math.max(Math.abs(low - prediction), Math.abs(high - prediction)),
@@ -151,7 +151,7 @@ export function backtest(samples: readonly DelaySample[], scoredDates?: Readonly
   for (const s of valid) {
     const days = byKey.get(s.key) ?? new Map<string, Target[]>();
     const targets = days.get(s.serviceDate) ?? [];
-    targets.push({ delay: (s.observedAt - s.scheduledAt) / 1000, earlySeconds: s.earlySeconds, lateSeconds: s.lateSeconds });
+    targets.push({ delay: (s.observedAt - s.scheduledAt) / 1000, early: s.earlySeconds, late: s.lateSeconds });
     days.set(s.serviceDate, targets);
     byKey.set(s.key, days);
   }
@@ -194,14 +194,60 @@ export function backtest(samples: readonly DelaySample[], scoredDates?: Readonly
 /** Compare only shared targets, calling a winner when the median error ranges are strictly separated. */
 export function clearlyBetter(scores: readonly BaselineScore[]): { a: Baseline; b: Baseline; better: Baseline | null }[] {
   return scores.flatMap(({ baseline: a, shared: left }, i) =>
-    scores.slice(i + 1).map(({ baseline: b, shared: right }) => {
-      const { medianAbsBest: aBest, medianAbsWorst: aWorst } = left;
-      const { medianAbsBest: bBest, medianAbsWorst: bWorst } = right;
-      let better: Baseline | null = null;
-      if (aBest !== null && aWorst !== null && bBest !== null && bWorst !== null) {
-        if (aWorst < bBest) better = a;
-        else if (bWorst < aBest) better = b;
-      }
-      return { a, b, better };
-    }));
+    scores.slice(i + 1).map(({ baseline: b, shared: right }) => ({ a, b, better: betterMedian(a, left, b, right) })));
+}
+
+function betterMedian<T>(a: T, left: MedianScores, b: T, right: MedianScores): T | null {
+  const { medianAbsBest: aBest, medianAbsWorst: aWorst } = left;
+  const { medianAbsBest: bBest, medianAbsWorst: bWorst } = right;
+  if (aBest === null || aWorst === null || bBest === null || bWorst === null) return null;
+  if (aWorst < bBest) return a;
+  if (bWorst < aBest) return b;
+  return null;
+}
+
+export const NJT_HORIZONS = [5, 10, 15, 20, 30] as const;
+type EstimateKind = 'arrival' | 'departure';
+type EstimateAbstention = 'passed-first' | 'skipped-over' | 'none';
+export type EstimateOutcome = EstimateAbstention | {
+  kind: EstimateKind; milliseconds: number; error: PredictionError; scheduleError: PredictionError;
+};
+
+export function compareEstimate(event: ArrivalEvent, estimate: { at: number; kind: EstimateKind }, scheduledAt: number,
+  notBefore?: number, notAfter?: number): EstimateOutcome {
+  const { arrivedAt } = event;
+  const milliseconds = arrivedAt - estimate.at;
+  // Compare in integer milliseconds so exactly touching error ranges cannot split after conversion to seconds.
+  const bounds = notBefore !== undefined && notAfter !== undefined
+    ? { early: arrivedAt - notBefore, late: notAfter - arrivedAt } : {};
+  return { kind: estimate.kind, milliseconds, error: predictionError({ delay: milliseconds, ...bounds }, 0),
+    scheduleError: predictionError({ delay: arrivedAt - scheduledAt, ...bounds }, 0) };
+}
+
+export function scoreNjtEstimates(outcomes: readonly EstimateOutcome[]) {
+  const abstained = { 'passed-first': 0, 'skipped-over': 0, none: 0 };
+  const kinds = { arrival: 0, departure: 0 };
+  const signed: number[] = [], errors: PredictionError[] = [], scheduleErrors: PredictionError[] = [];
+  let within1 = 0, within3 = 0, early = 0;
+  for (const outcome of outcomes) {
+    if (typeof outcome === 'string') { abstained[outcome]++; continue; }
+    kinds[outcome.kind]++;
+    signed.push(outcome.milliseconds);
+    errors.push(outcome.error);
+    scheduleErrors.push(outcome.scheduleError);
+    if (outcome.error.absolute <= 60_000) within1++;
+    if (outcome.error.absolute <= 180_000) within3++;
+    if (outcome.milliseconds < -60_000) early++;
+  }
+  const { absolute, summary } = summarizeErrors(errors), schedule = summarizeErrors(scheduleErrors).summary;
+  const scored = summary.predicted;
+  const seconds = (ms: number | null) => ms === null ? null : ms / 1000;
+  return {
+    scored, abstained, kinds, medianSeconds: scored ? quantile(signed.sort((a, b) => a - b), 0.5) / 1000 : null,
+    medianAbsSeconds: seconds(summary.medianAbs), medianAbsBest: seconds(summary.medianAbsBest), medianAbsWorst: seconds(summary.medianAbsWorst),
+    p90AbsSeconds: scored ? quantile(absolute, 0.9) / 1000 : null,
+    within1Min: scored ? within1 / scored : null, within3Min: scored ? within3 / scored : null,
+    earlyOver1Min: scored ? early / scored : null,
+    schedule: { medianAbsSeconds: seconds(schedule.medianAbs), clearlyBetter: betterMedian('njt', summary, 'schedule', schedule) },
+  };
 }
