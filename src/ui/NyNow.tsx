@@ -224,8 +224,10 @@ export function NyNow(props: Props) {
   const candidates = window ? discovery.filter(c => c.dep.departs >= window.lookback && c.dep.departs <= window.end) : [];
   const latest = useRef(candidates);
   useLayoutEffect(() => { latest.current = candidates; });
-  // Line toggles fetch again at once but keep the live answers already shown; walking times that come in later change nothing here.
+  // Line toggles, and a stop only the server could reach, fetch again at once but keep the live answers already shown;
+  // walking times that come in later change nothing here.
   const roadReady = road && roadSearch;
+  const reached = stopIds.join();
   const liveSearch = useMemo(() => ({ ds, api, roadReady, mode, at, hhmm }), [ds, api, roadReady, mode, at, hhmm]);
   const [liveRuns] = useState(nyNowRuns);
   const [liveResult, setLiveResult] = useState<{ search: typeof liveSearch; live: LiveRun }>();
@@ -250,7 +252,7 @@ export function NyNow(props: Props) {
       document.removeEventListener('visibilitychange', visible);
       liveRuns.cancel();
     };
-  }, [liveSearch, liveRuns, ds, api, roadReady, lines]);
+  }, [liveSearch, liveRuns, ds, api, roadReady, reached, lines]);
 
   const live = liveResult?.search === liveSearch ? liveResult.live : undefined;
   const options = road && window ? nyNowOptions(candidates, window, roads, c => nyLiveEvidence(live, c, now), live?.failedTrips) : [];

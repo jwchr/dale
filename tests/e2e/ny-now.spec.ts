@@ -686,6 +686,31 @@ for (const lang of ['en', 'es'] as const) test(`${lang} shows drives from the ph
     : 'Datos © colaboradores de OpenStreetMap (ODbL), 30 nov 2026. Tiempos a pie de FOSSGIS.');
 });
 
+test('a stop only the server can drive to gets its live check at once', async ({ page }) => {
+  // The test map has one street; stop-1 is moved too far from it to be reached.
+  const schedule = { ...ds, stops: ds.stops.map(stop => stop.id === 'stop-1' ? { ...stop, lat: NY_ORIGIN.lat + 0.001 } : stop) };
+  await setup(page, 'en', { schedule, roads: streetMap(NY_ORIGIN, 3_000) });
+  let answer = () => {};
+  const held = new Promise<void>(resolve => { answer = resolve; });
+  await page.route(NY_API + '/v1/road-times', async route => {
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+    await held;
+    return route.fulfill({ json: saved.answer, headers: cors });
+  });
+  const checked = new Set<number>();
+  page.on('request', request => {
+    const url = new URL(request.url());
+    if (url.pathname === '/v1/departures' && request.method() === 'GET') for (const q of JSON.parse(url.searchParams.get('q')!) as DepartureRequest[]) checked.add(q.stopIndex);
+  });
+  await page.goto(appRoute);
+  await page.getByRole('button', { name: words.en.entry, exact: true }).click();
+  await expect.poll(() => [...checked]).toEqual([0]);
+  await expect(card(page, 'gps-live').getByText(words.en.source)).toBeVisible();
+  answer();
+  // Well before the next 30-second check.
+  await expect.poll(() => [...checked].sort()).toEqual([0, 1]);
+});
+
 test('a server that cannot give walks leaves the drives on screen with no warning', async ({ page }) => {
   await setup(page, 'en', { roads: streetMap(NY_ORIGIN, 3_000), failure: true });
   const refused = page.waitForResponse(response => response.url() === NY_API + '/v1/road-times' && response.request().method() === 'POST');
