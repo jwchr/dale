@@ -9,92 +9,181 @@ import { CLOCK_SKEW_MS } from './normalize';
 import { ArchiveFailure, archiveIO } from './transit-trouble-archive';
 import { MAX_POLL_GAP, integer, object, utcDate, type TroubleBatch } from './transit-trouble-reducer';
 import { LIVE_MAX_AGE_MS, LIVE_SOURCE } from '../src/domain/liveBus';
+import { RAW_PACK_MAX_BYTES, RAW_PACK_NAME, RAW_PACK_QUARTER_MS, readRawPack } from '../src/domain/rawPack';
 import { addDays, localYmd, parseYmd, zonedWallTime } from '../src/domain/time';
 
 export const ORIGINALS_PER_STEP = 20;
+/** Room to finish an open pack (30 answers), so no pack is read twice. */
+export const PACKED_PER_STEP = 2 * ORIGINALS_PER_STEP;
 const MANIFEST = '.manifest.json';
 const KEY = /^(\d{13})-([a-f0-9]{64})\.json\.gz(?:\.manifest\.json)?$/;
 const MAX_RAW = 16_000_000;
 const MINUTE = 60_000;
+const FEED = 'busdv-poll';
+const quarter = (at: number) => Math.floor(at / RAW_PACK_QUARTER_MS) * RAW_PACK_QUARTER_MS;
 export type OriginalRange = { from: number; to: number };
 export type OriginalsCursor = { partition: string; after?: string };
 export type OriginalError = 'manifest-missing' | 'bundle-missing' | 'bundle-invalid' | 'checksum-mismatch' | 'bundle-gap' | 'board-unreadable' | 'board-gap' | 'too-many';
 type Entry = Parameters<typeof busDvBoardSightings>[0][number] & { mode?: string };
-type Receipt = { at: number; key: string; hash: string };
+type Receipt = { at: number; position: string; hash: string };
 type Original = { entries: Entry[]; rawBytes: number } | OriginalError;
+type IO = ReturnType<typeof archiveIO>;
+type Get = (key: string, cap: number) => Promise<Uint8Array<ArrayBuffer> | null | undefined>;
+type Pack = { key: string; first: number; last: number; hash: string };
+type PackedAnswer = ReturnType<typeof readRawPack<ArrayBuffer>>['answers'][number];
+type PackedReceipt = { row: Receipt; answer: PackedAnswer | OriginalError };
+type Ready = { position: string; row: Receipt; packed?: { answer: PackedReceipt['answer']; rest: Iterator<PackedReceipt> } };
+type Candidate = Ready | { position: string; pack: Pack };
+const receipt = (prefix: string, at: number, hash: string): Receipt =>
+  ({ at, position: `${prefix}${at}-${hash}.json.gz${MANIFEST}`, hash });
+const decode = (body: ArrayBuffer | Uint8Array<ArrayBuffer>): unknown =>
+  JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body));
 export const originalsCursor = (range: OriginalRange): OriginalsCursor => ({ partition: utcDate(range.from) });
 export const nextOriginalPartition = (partition: string) =>
   utcDate(Date.parse(partition + 'T00:00:00Z') + 86_400_000);
 
-/** The raw writer names originals and manifests independently. Either listing entry is enough to detect a missing half. */
 export class GhostOriginals {
   constructor(private readonly bucket: ArchiveReader) {}
 
   async step(range: OriginalRange, cursor: OriginalsCursor, deadline: number,
-    take: (at: number, value: Original) => boolean | Promise<boolean>) {
-    const io = archiveIO(deadline);
-    const prefix = `raw/v1/${cursor.partition}/busdv-poll/`;
-    const startAfter = cursor.after ?? (cursor.partition === utcDate(range.from) ? prefix + (range.from - 1) + '-~' : undefined);
+    take: (at: number, value: Original) => boolean | Promise<boolean>
+  ): Promise<{ done: boolean; cursor: OriginalsCursor; processed: number; error?: ArchiveFailure }> {
+    const io = archiveIO(deadline), prefix = `raw/v1/${cursor.partition}/${FEED}/`;
+    const dayStart = Date.parse(cursor.partition + 'T00:00:00Z');
+    const cursorTime = cursor.after?.startsWith(prefix) && /^(\d{13})-/.exec(cursor.after.slice(prefix.length));
+    const from = Math.max(dayStart, range.from, cursorTime ? Number(cursorTime[1]) : 0);
+    // A bare time sorts before both kinds of key at the quarter boundary.
+    const startAfter = prefix + quarter(from);
     const next = { ...cursor };
-    let processed = 0, pastEnd = false;
-    const listing = await io(() => this.bucket.list({ prefix, startAfter, limit: 2 * ORIGINALS_PER_STEP }));
-    const receipts = new Map<string, Receipt>();
-    for (const { key } of listing.objects) {
-      const match = key.startsWith(prefix) && KEY.exec(key.slice(prefix.length));
-      if (!match || utcDate(Number(match[1])) !== cursor.partition) continue;
-      const at = Number(match[1]);
-      if (at < range.from) continue;
-      if (at > range.to) { pastEnd = true; break; }
-      const original = key.endsWith(MANIFEST) ? key.slice(0, -MANIFEST.length) : key;
-      receipts.set(original, { at, key: original, hash: match[2]! });
-    }
-    let error: ArchiveFailure | undefined;
-    for (const row of receipts.values()) {
-      if (processed === ORIGINALS_PER_STEP || performance.now() >= deadline) break;
-      try {
-        if (!await take(row.at, await this.read(row, io))) break;
-      } catch (failure) {
-        if (!(failure instanceof ArchiveFailure)) throw failure;
-        error = failure;
-        break;
+    let processed = 0, gets = 0;
+    const stopped = (error?: ArchiveFailure) => ({ done: false, cursor: next, processed, error });
+    const get: Get = (key, cap) => this.get(key, cap, io, () => { gets++; });
+    try {
+      const listing = await io(() => this.bucket.list({ prefix, startAfter, limit: 1000 }));
+      const lastKey = listing.objects.at(-1)?.key ?? prefix;
+      const complete = (at: number) => !listing.truncated || lastKey >= prefix + (quarter(at) + RAW_PACK_QUARTER_MS) + '-';
+      const quarters = new Map<number, Map<string, Candidate>>();
+      const unused = (row: Receipt) => row.at >= from && row.at <= range.to && (!next.after || row.position > next.after);
+      for (const { key } of listing.objects) {
+        if (!key.startsWith(prefix)) continue;
+        const name = key.slice(prefix.length), pack = RAW_PACK_NAME.exec(name), single = pack ? null : KEY.exec(name);
+        const at = Number((pack ?? single)?.[1]);
+        if (!Number.isFinite(at) || utcDate(at) !== cursor.partition || at > range.to || !complete(at)) continue;
+        const clock = quarter(at);
+        let files = quarters.get(clock);
+        if (!files) quarters.set(clock, files = new Map());
+        if (pack) {
+          const last = Number(pack[2]);
+          if (Math.max(at, last) >= from) files.set(key, { position: `${prefix}${Math.max(at, from)}-`,
+            pack: { key, first: at, last, hash: pack[3]! } });
+        } else if (single) {
+          // Either half in the listing is enough to look for both objects.
+          const row = receipt(prefix, at, single[2]!);
+          if (unused(row)) files.set(row.position, { position: row.position, row });
+        }
       }
-      processed++;
-      next.after = row.key + MANIFEST;
-    }
-    if (processed === receipts.size) {
-      if (pastEnd || !listing.truncated) {
+      for (const [clock, files] of quarters) {
+        const queue = [...files.values()].sort((a, b) => a.position < b.position ? 1 : a.position > b.position ? -1 : 0);
+        const enqueue = (rest: Iterator<PackedReceipt>) => {
+          const item = rest.next();
+          if (item.done) return;
+          const { row, answer } = item.value;
+          const index = queue.findIndex(candidate => candidate.position <= row.position);
+          queue.splice(index < 0 ? queue.length : index, 0, { position: row.position, row, packed: { answer, rest } });
+        };
+        while (queue.length) {
+          if (performance.now() >= deadline) return stopped();
+          const candidate = queue.pop()!;
+          if ('pack' in candidate) {
+            if (processed >= ORIGINALS_PER_STEP || gets >= 2 * ORIGINALS_PER_STEP) return stopped();
+            // A pack's first time is a lower bound. Its actual next answer joins the merge after the read.
+            enqueue(this.packedReceipts(prefix, candidate.pack, range.from, unused, await this.openPack(candidate.pack, get, io)));
+            continue;
+          }
+          const { row, packed } = candidate;
+          if (unused(row)) {
+            // The clock stands still while a Worker computes, so packed answers need a count of their own too.
+            if (processed >= (packed ? PACKED_PER_STEP : ORIGINALS_PER_STEP)
+              || (!packed && gets + 2 > 2 * ORIGINALS_PER_STEP)) return stopped();
+            const answer = packed?.answer;
+            let value: Original;
+            if (typeof answer === 'string') value = answer;
+            else if (answer) value = await this.verify(row, answer.manifest, async () => answer.gzip, io);
+            else value = await this.read(row, get, io);
+            if (performance.now() >= deadline) return stopped();
+            if (!await take(row.at, value)) return stopped();
+            processed++;
+            next.after = row.position;
+          }
+          if (packed) enqueue(packed.rest);
+        }
+        // This quarter is used up. A bare next quarter sorts after all its files, so its packs are not opened again.
+        if (clock + RAW_PACK_QUARTER_MS - 1 <= range.to) next.after = prefix + (clock + RAW_PACK_QUARTER_MS) + '-';
+      }
+      if (complete(Math.min(range.to, dayStart + 86_400_000 - 1))) {
         if (cursor.partition === utcDate(range.to)) return { done: true, cursor: next, processed };
         return { done: false, cursor: { partition: nextOriginalPartition(cursor.partition) }, processed };
       }
-      const last = listing.objects.at(-1)?.key;
-      if (last && (!next.after || last > next.after)) next.after = last;
-      if (next.after === cursor.after) error = new ArchiveFailure('archive-retry');
+      return stopped(processed ? undefined : new ArchiveFailure('archive-retry'));
+    } catch (failure) {
+      if (!(failure instanceof ArchiveFailure)) throw failure;
+      return stopped(failure);
     }
-    return { done: false, cursor: next, processed, error };
   }
 
-  private async read(row: Receipt, io: ReturnType<typeof archiveIO>): Promise<Original> {
-    const get = async (key: string, cap: number) => {
-      const file = await io(() => this.bucket.get(key));
-      if (!file) return null;
-      if (!integer(file.size) || file.size < 1 || file.size > cap) return;
-      const bytes = await io(() => file.arrayBuffer());
-      if (bytes.byteLength === file.size) return bytes;
-    };
-    const decode = (body: ArrayBuffer | Uint8Array<ArrayBuffer>) => JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body));
-    const manifest = await get(row.key + MANIFEST, 4096);
+  private async get(key: string, cap: number, io: IO, count: () => void) {
+    const file = await io(() => { count(); return this.bucket.get(key); });
+    if (!file) return null;
+    if (!integer(file.size) || file.size < 1 || file.size > cap) return;
+    const bytes = await io(() => file.arrayBuffer());
+    if (bytes.byteLength === file.size) return new Uint8Array(bytes);
+  }
+
+  private async openPack(pack: Pack, get: Get, io: IO): Promise<PackedAnswer[] | OriginalError> {
+    const bytes = await get(pack.key, RAW_PACK_MAX_BYTES);
+    if (bytes === null) return 'bundle-missing';
+    if (!bytes) return 'bundle-invalid';
+    if (await io(() => sha256BytesHex(bytes)) !== pack.hash) return 'checksum-mismatch';
+    try {
+      const { feed, answers } = readRawPack(bytes);
+      if (feed !== FEED || answers[0]!.manifest.receivedAt !== pack.first || answers.at(-1)!.manifest.receivedAt !== pack.last
+        || quarter(pack.first) !== quarter(pack.last)) return 'bundle-invalid';
+      return answers;
+    } catch { return 'bundle-invalid'; }
+  }
+
+  private *packedReceipts(prefix: string, pack: Pack, from: number, unused: (row: Receipt) => boolean,
+    answers: PackedAnswer[] | OriginalError): Generator<PackedReceipt> {
+    if (typeof answers === 'string') {
+      const row = receipt(prefix, Math.max(pack.first, from), pack.hash);
+      if (unused(row)) yield { row, answer: answers };
+      return;
+    }
+    for (const answer of answers) {
+      const row = receipt(prefix, answer.manifest.receivedAt, answer.manifest.sha256);
+      if (unused(row)) yield { row, answer };
+    }
+  }
+
+  private async read(row: Receipt, get: Get, io: IO): Promise<Original> {
+    const manifest = await get(row.position, 4096);
     if (manifest === null) return 'manifest-missing';
     if (!manifest) return 'bundle-invalid';
     let info;
     try { info = object(decode(manifest)); } catch { return 'bundle-invalid'; }
-    if (!info || info.v !== 1 || info.feed !== 'busdv-poll' || info.count !== 1 || info.receivedAt !== row.at
+    return this.verify(row, info, () => get(row.position.slice(0, -MANIFEST.length), MAX_RAW + 65_536), io);
+  }
+
+  private async verify(row: Receipt, info: Record<string, unknown> | undefined,
+    getGzip: () => Promise<Uint8Array<ArrayBuffer> | null | undefined>, io: IO): Promise<Original> {
+    if (!info || info.v !== 1 || info.feed !== FEED || info.count !== 1 || info.receivedAt !== row.at
       || info.upstreamHeaderTimestamp !== null || info.label !== undefined || !integer(info.rawBytes)
       || info.rawBytes < 1 || info.rawBytes > MAX_RAW || !integer(info.gzipBytes)
       || !/^[a-f0-9]{64}$/.test(String(info.gzipSHA256))) return 'bundle-invalid';
     if (info.sha256 !== row.hash) return 'checksum-mismatch';
-    const gzip = await get(row.key, MAX_RAW + 65_536);
+    const gzip = await getGzip();
     if (gzip === null) return 'bundle-missing';
-    if (!gzip || gzip.byteLength !== info.gzipBytes) return 'bundle-invalid';
+    if (!gzip || gzip.byteLength > MAX_RAW + 65_536 || gzip.byteLength !== info.gzipBytes) return 'bundle-invalid';
     if (await io(() => sha256BytesHex(gzip)) !== info.gzipSHA256) return 'checksum-mismatch';
     let raw;
     try { raw = await gunzipCapped(gzip, info.rawBytes, read => io(() => read().catch(() => { throw new Error('gzip-invalid'); })), true); }
