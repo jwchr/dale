@@ -138,9 +138,10 @@ export class HistoryArchive {
     });
   }
   /** The derived job already reserved SQL and R2 operations. Call within its SQL transaction. */
-  reserveDerivedBytes(bytes: number): boolean {
+  reserveDerivedBytes(bytes: number, now: number): boolean {
     const state = this.read();
     if (state.reservedBytes + bytes >= RAW_BYTE_LIMIT) return false;
+    this.mark(state.reservedBytes, now);
     state.reservedBytes += bytes;
     this.write(state);
     return true;

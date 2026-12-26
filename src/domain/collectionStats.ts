@@ -21,9 +21,10 @@ export type CollectionStats = {
 
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
 
+// 8.64e15 is the last moment a Date can hold; showing a later one would throw.
 const span = (v: unknown): SavedSpan | null => {
   const s = v as Partial<SavedSpan> | null | undefined;
-  return s && num(s.bytes) && num(s.since) ? { bytes: s.bytes, since: s.since } : null;
+  return s && num(s.bytes) && num(s.since) && s.since <= 8.64e15 ? { bytes: s.bytes, since: s.since } : null;
 };
 
 export function parseCollection(body: unknown): CollectionStats | null {

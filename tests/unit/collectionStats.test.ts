@@ -32,6 +32,8 @@ describe('parseCollection', () => {
     expect(parseCollection(b)!.saved).toEqual({ day: one, week: one, month: one });
     b.collection.archive.saved = { day: one, week: one, month: { bytes: -1, since: 7 } };
     expect(parseCollection(b)!.saved).toBeNull();
+    b.collection.archive.saved = { day: { bytes: 5, since: 1e20 }, week: one, month: one }; // no date can show that moment
+    expect(parseCollection(b)!.saved).toBeNull();
   });
 
   it("reads the Worker's own feed checks and warnings; an unknown status is 'other', never dropped (Neon on #391)", () => {
