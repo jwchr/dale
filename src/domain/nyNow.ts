@@ -16,6 +16,8 @@ export const ROAD_WORKER_DEADLINE = 25_000;
 /** The phone waits 5 s longer than the Worker (room for a CORS preflight on a slow phone network), so it gets the Worker's answer or its 504. */
 export const ROAD_PHONE_TIMEOUT = ROAD_WORKER_DEADLINE + 5_000;
 export const PARK_AND_WALK = 2 * MINUTE;
+/** Stops up to 1.5 road miles away also get a walking time. */
+export const WALK_METERS = 2414;
 
 export type Coordinates = { lat: number; lon: number };
 export type RoadStop = Coordinates & { id: string };

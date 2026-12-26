@@ -1,4 +1,4 @@
-import { earlierBusStrings } from './earlierBusStrings';
+import { day, earlierBusStrings } from './earlierBusStrings';
 import { bilingualButtonStrings } from './bilingualButtonStrings';
 import { openingSloganStrings } from './openingSloganStrings';
 import { commuteChangeStrings } from './commuteChangeStrings';
@@ -103,9 +103,9 @@ const en = {
     total: (total: string, bus: string) => `Total time: ${total} / ${bus} by bus`, byBus: (bus: string) => `${bus} by bus`,
     miles: (mi: string) => `${mi} mi`, minutes: (n: number) => `${n} min`, seconds: (n: number) => `${n} s`,
     roadIntro: 'Road times: estimated from road speeds, no traffic. Data © ',
-    osmCredit: 'OpenStreetMap contributors', roadCredit: ' (ODbL), routing by FOSSGIS.',
+    osmCredit: 'OpenStreetMap contributors', roadCredit: (mapDate?: string) => mapDate ? ` (ODbL), ${day(mapDate, 'en-US')}. Walking times by FOSSGIS.` : ' (ODbL), routing by FOSSGIS.',
     mapError: 'Report a map error', savedDate: (at: number, tz: string) => `Road times from ${roadDateFormat('en', tz).format(at)}`,
-    privacy: "Get me to New York sends your exact location through Dale's server to FOSSGIS (routing.openstreetmap.de) to get road times. Dale keeps none of it; FOSSGIS keeps it in its server log.",
+    privacy: "Get me to New York sends your exact location through Dale's server to FOSSGIS (routing.openstreetmap.de) to get walking times, and driving times when the road map on your phone can't give them. Dale keeps none of it; FOSSGIS keeps it in its server log.",
     contact: 'Contact',
   },
   earlierBuses: { ...earlierBusStrings.en, gpsPassSource: 'Dale’s estimate from NJ Transit GPS' },
@@ -938,13 +938,13 @@ const es: Strings = {
     total: (total: string, bus: string) => `Tiempo total: ${total} / ${bus} en autobús`, byBus: (bus: string) => `${bus} en autobús`,
     miles: (mi: string) => `${mi} mi`, minutes: (n: number) => `${n} min`, seconds: (n: number) => `${n} s`,
     roadIntro: 'Tiempos de recorrido: estimados por la velocidad de las vías, sin tráfico. Datos © ',
-    osmCredit: 'colaboradores de OpenStreetMap', roadCredit: ' (ODbL), rutas de FOSSGIS.',
+    osmCredit: 'colaboradores de OpenStreetMap', roadCredit: (mapDate?: string) => mapDate ? ` (ODbL), ${day(mapDate, 'es-US')}. Tiempos a pie de FOSSGIS.` : ' (ODbL), rutas de FOSSGIS.',
     mapError: 'Reportar un error del mapa', savedDate: (at: number, tz: string) => {
       const parts = roadDateFormat('es', tz).formatToParts(at);
       const day = parts.find(p => p.type === 'day')?.value, month = parts.find(p => p.type === 'month')?.value;
       return `Tiempos de recorrido del ${day} de ${month?.replace(/\.$/, '')}.`;
     },
-    privacy: 'Llévame a Nueva York envía tu ubicación exacta a FOSSGIS (routing.openstreetmap.de) a través del servidor de Dale para obtener los tiempos de recorrido. Dale no guarda nada; FOSSGIS la guarda en el registro de su servidor.',
+    privacy: 'Llévame a Nueva York envía tu ubicación exacta a FOSSGIS (routing.openstreetmap.de) a través del servidor de Dale para obtener los tiempos a pie, y los tiempos en auto cuando el mapa de tu teléfono no puede darlos. Dale no guarda nada; FOSSGIS la guarda en el registro de su servidor.',
     contact: 'Contacto',
   },
   earlierBuses: { ...earlierBusStrings.es, gpsPassSource: 'Estimación de Dale con datos del GPS de NJ Transit' },

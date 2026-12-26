@@ -1,7 +1,9 @@
 import { departureEvidence, departureKey, parseDepartureBatch, type DepartureBatch, type DepartureReport } from '../domain/liveDepartures';
 import { clockSample, noteServerClock } from './appClock';
 import { LIVE_ANSWERED_AT_HEADER } from '../domain/serverClock';
-import { nyNowDepartureKey, nyNowLiveBatches, ROAD_BATCH_SIZE, ROAD_PHONE_TIMEOUT, type Coordinates, type NyNowDeparture, type RoadAnswer, type RoadStop } from '../domain/nyNow';
+import { nyNowDepartureKey, nyNowLiveBatches, ROAD_BATCH_SIZE, ROAD_PHONE_TIMEOUT, WALK_METERS, type Coordinates, type NyNowDeparture, type RoadAnswer, type RoadStop, type RoadTime } from '../domain/nyNow';
+import type { Drive } from '../domain/roads';
+import { roadDrives } from './trainsHome';
 import { onlyByCorrection } from '../domain/holidayCorrections';
 import type { Dataset } from '../domain/types';
 import { localYmd } from '../domain/time';
@@ -45,7 +47,8 @@ function readRoadAnswer(value: unknown, stops: readonly RoadStop[]): RoadAnswer 
     stops: answer.stops.map(({ id, driveMin, driveMeters, driveMiles, walkMin }) => ({ id, driveMin, driveMeters, driveMiles, walkMin })) };
 }
 
-export type RoadResult = { state: 'complete' | 'partial' | 'saved' | 'unavailable'; answer?: RoadAnswer; outage?: boolean };
+/** `mapDate` is the date of Dale's own road map, when the drives come from it. */
+export type RoadResult = { state: 'complete' | 'partial' | 'saved' | 'unavailable'; answer?: Pick<RoadAnswer, 'askedAt' | 'stops'>; outage?: boolean; mapDate?: string };
 type RoadInput = { api?: string; origin: Coordinates; stops: readonly RoadStop[]; home: boolean; store: Store; signal: AbortSignal; now: number };
 
 // Keyed by both ends of every drive, so a stop that moves under the same ID asks again.
@@ -90,6 +93,44 @@ export async function loadNyRoads({ api, origin, stops, home, store, signal, now
   }
   if (home && answer) save(store, NY_ROADS_KEY, { key, answer });
   return { state: 'complete', answer };
+}
+
+/** The road map is 600 KB; on a signal too weak to bring it in this long, the server is asked instead. */
+const PHONE_MAP_WAIT = 5_000;
+type PhoneDrives = { drives: readonly (Drive | undefined)[]; mapDate: string };
+
+const phoneDrives = (origin: Coordinates, stops: readonly RoadStop[], signal: AbortSignal) => new Promise<PhoneDrives | undefined>(resolve => {
+  const finish = (found?: PhoneDrives) => { clearTimeout(timer); signal.removeEventListener('abort', give); stop(); resolve(found); };
+  const give = () => finish();
+  const timer = setTimeout(give, PHONE_MAP_WAIT);
+  signal.addEventListener('abort', give);
+  let stop = () => {};
+  stop = roadDrives([{ from: origin, stops }], (found, mapDate) => finish(mapDate && found?.[0]?.some(Boolean) ? { drives: found[0], mapDate } : undefined));
+});
+
+/**
+ * Drives come at once from Dale's own road map on the phone and go to `first`. The server is then asked only for walks to the
+ * closest stops, and for stops the map cannot drive to. Without the map the server answers for every stop.
+ */
+export async function loadNyRoadTimes(input: RoadInput, first: (road: RoadResult) => void,
+  onPhone = phoneDrives, onServer: (input: RoadInput) => Promise<RoadResult> = loadNyRoads): Promise<RoadResult> {
+  const { origin, stops, signal, now } = input;
+  const phone = stops.length ? await onPhone(origin, stops, signal) : undefined;
+  signal.throwIfAborted();
+  if (!phone) return onServer(input);
+  const times = new Map<string, RoadTime>(stops.flatMap(({ id }, i) => {
+    const drive = phone.drives[i];
+    return drive ? [[id, { id, driveMin: Math.ceil(drive.seconds / 60), driveMeters: drive.metres,
+      driveMiles: Math.round(drive.metres / 1609.344 * 10) / 10, walkMin: null }] as const] : [];
+  }));
+  const answer = (): RoadResult => ({ state: 'complete', mapDate: phone.mapDate, answer: { askedAt: now, stops: [...times.values()] } });
+  const ask = stops.filter(({ id }) => (times.get(id)?.driveMeters ?? 0) <= WALK_METERS);
+  if (!ask.length) return answer();
+  first(answer());
+  const server = await onServer({ ...input, stops: ask });
+  for (const time of server.answer?.stops ?? []) times.set(time.id, { ...times.get(time.id) ?? time, walkMin: time.walkMin });
+  const missed = server.state === 'unavailable' || server.state === 'partial';
+  return { ...answer(), ...(missed && ask.some(({ id }) => !times.has(id)) && { state: 'partial' }) };
 }
 
 export type LiveRun = {

@@ -1,5 +1,5 @@
 import pkg from '../package.json' with { type: 'json' };
-import { ROAD_BATCH_SIZE, ROAD_WORKER_DEADLINE, type Coordinates, type RoadAnswer, type RoadStop, type RoadTime } from '../src/domain/nyNow';
+import { ROAD_BATCH_SIZE, ROAD_WORKER_DEADLINE, WALK_METERS, type Coordinates, type RoadAnswer, type RoadStop, type RoadTime } from '../src/domain/nyNow';
 
 export const ROAD_PATH = '/v1/road-times';
 const DALE_ORIGIN = 'https://jwchr.github.io';
@@ -7,7 +7,6 @@ const DALE_URL = DALE_ORIGIN + '/dale/';
 /** The free routing service in use (D93). It lives in code: as a server setting it was missed at release, and every search failed from Dec 22 to 26. */
 export const ROUTING_BASE = 'https://routing.openstreetmap.de/';
 const MAX_BYTES = 8192;
-const WALK_METERS = 2414;
 const SPACING = 1100;
 const DEADLINE = ROAD_WORKER_DEADLINE;
 const MINUTE = 60_000;

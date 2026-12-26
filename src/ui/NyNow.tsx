@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { liveNow } from '../data/appClock';
-import { loadNyLive, loadNyRoads, nyLiveEvidence, nyNowRuns, readNyHome, saveNyHome, type LiveRun, type RoadResult } from '../data/nyNow';
+import { loadNyLive, loadNyRoadTimes, nyLiveEvidence, nyNowRuns, readNyHome, saveNyHome, type LiveRun, type RoadResult } from '../data/nyNow';
 import { corridorLine } from '../domain/corridor';
 import { arrivesInTime, placingArrival, type LiveTrainTimes } from '../domain/liveTrainTimes';
 import { fastestNyNow, nyNowCandidates, nyNowDepartures, nyNowOptions, nyNowWallTime, nyNowWindow, withinRoadMiles,
@@ -198,8 +198,8 @@ export function NyNow(props: Props) {
   useEffect(() => {
     if (!roadSearch.origin) return;
     const { origin, from, nearby, api } = roadSearch;
-    void roadRuns.run(signal => loadNyRoads({ api, origin, stops: nearby.stops, home: from === 'home', store, signal, now: nowRef.current }),
-      road => setRoadResult({ search: roadSearch, road }));
+    const show = (road: RoadResult) => setRoadResult({ search: roadSearch, road });
+    void roadRuns.run(signal => loadNyRoadTimes({ api, origin, stops: nearby.stops, home: from === 'home', store, signal, now: nowRef.current }, show), show);
     return () => roadRuns.cancel();
   }, [roadSearch, roadRuns, store]);
 
@@ -224,12 +224,13 @@ export function NyNow(props: Props) {
   const candidates = window ? discovery.filter(c => c.dep.departs >= window.lookback && c.dep.departs <= window.end) : [];
   const latest = useRef(candidates);
   useLayoutEffect(() => { latest.current = candidates; });
-  // Line toggles fetch again at once but keep the live answers already shown.
-  const liveSearch = useMemo(() => ({ ds, api, road, mode, at, hhmm }), [ds, api, road, mode, at, hhmm]);
+  // Line toggles fetch again at once but keep the live answers already shown; walking times that come in later change nothing here.
+  const roadReady = road && roadSearch;
+  const liveSearch = useMemo(() => ({ ds, api, roadReady, mode, at, hhmm }), [ds, api, roadReady, mode, at, hhmm]);
   const [liveRuns] = useState(nyNowRuns);
   const [liveResult, setLiveResult] = useState<{ search: typeof liveSearch; live: LiveRun }>();
   useEffect(() => {
-    if (!api || !road || ds.meta.demo || ds.meta.transcribed || ds.meta.realtime?.provider !== 'njt-bus-g2') return;
+    if (!api || !roadReady || ds.meta.demo || ds.meta.transcribed || ds.meta.realtime?.provider !== 'njt-bus-g2') return;
     const poll = () => {
       if (document.visibilityState === 'hidden' || !latest.current.length) return;
       void liveRuns.run(signal => loadNyLive(ds, latest.current, api, () => liveNow(nowRef.current), signal),
@@ -249,7 +250,7 @@ export function NyNow(props: Props) {
       document.removeEventListener('visibilitychange', visible);
       liveRuns.cancel();
     };
-  }, [liveSearch, liveRuns, ds, api, road, lines]);
+  }, [liveSearch, liveRuns, ds, api, roadReady, lines]);
 
   const live = liveResult?.search === liveSearch ? liveResult.live : undefined;
   const options = road && window ? nyNowOptions(candidates, window, roads, c => nyLiveEvidence(live, c, now), live?.failedTrips) : [];
@@ -347,9 +348,9 @@ export function NyNow(props: Props) {
     {road && (rail.outside || rail.noDrive) && <p className="small">{rail.outside ? trainsHomeStrings[lang].outside : trainsHomeStrings[lang].noDrive}</p>}
     <footer className="ny-notes small muted">
       {road?.state === 'saved' && road.answer && <p>{s.savedDate(road.answer.askedAt, tz)}</p>}
-      {(!!rail.trains.length || rail.path) && rail.mapDate && <p>{trainsHomeStrings[lang].roads(rail.mapDate)}</p>}
+      {!road?.mapDate && (!!rail.trains.length || rail.path) && rail.mapDate && <p>{trainsHomeStrings[lang].roads(rail.mapDate)}</p>}
       {trainAge && <p>{trainAge}</p>}
-      <p>{s.roadIntro}<a href="https://www.openstreetmap.org/copyright">{s.osmCredit}</a>{s.roadCredit}</p>
+      <p>{s.roadIntro}<a href="https://www.openstreetmap.org/copyright">{s.osmCredit}</a>{s.roadCredit(road?.mapDate)}</p>
       <p><a href="https://www.openstreetmap.org/fixthemap">{s.mapError}</a></p>
     </footer>
   </section>;
