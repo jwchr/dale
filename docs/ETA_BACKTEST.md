@@ -94,7 +94,7 @@ By route when it said 10 minutes, all passes, routes with 1,000 or more scored:
 What this can and cannot say:
 
 - **It leans toward quiet hours.** Until #550 (Dec 25, 2026) a save left out NJ Transit's estimates when they made it too big, and saves are biggest when the most buses run. 15,264 saves had none, so 94% of the passes had no estimate to score. Rush hours are mostly missing.
-- **It is not yet a claim.** 18.5% of the trips were reported by more than one bus and were left out. The plan's limit for a claim is 1%, so the run marks itself blocked (`multi-vehicle`). Why it is so high is not known yet. The app's arrival history groups buses the same way, so finding out is the first step in `docs/plans/2026-12-26-estimate-score.md`.
+- **It is not yet a claim.** 18.5% of the trips were reported by more than one bus and were left out. The plan's limit for a claim is 1%, so the run marks itself blocked (`multi-vehicle`). Mostly it looks like a second bus tagged with the wrong trip for a minute; the fix is the first step in `docs/plans/2026-12-26-estimate-score.md`.
 - Six days are too few for the "usually" range: it needs five earlier days of the same kind for each stop and time, so its coverage was not scored. A run over Nov 29 to Dec 25 is under way for that.
 - Buses with no GPS are not in it.
 
