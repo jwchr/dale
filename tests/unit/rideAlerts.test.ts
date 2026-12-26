@@ -394,7 +394,8 @@ describe('ride checks', () => {
     for (let i = 0; i < 6; i++) { h.advance(10_000); if (h.alarmAt()! <= h.now()) await h.alarm(); }
     const polls = h.calls.filter((c) => c.endpoint === 'getVehiclePositions').map((c) => c.at);
     expect(polls.length).toBeGreaterThan(1);
-    for (let i = 1; i < polls.length; i++) expect(polls[i]! - polls[i - 1]!).toBeGreaterThanOrEqual(30_000);
+    // One poll in each half minute of the clock, however late the last one started.
+    expect(new Set(polls.map((at) => Math.floor(at / 30_000))).size).toBe(polls.length);
     // A demand read in between shares the same pace.
     await h.api('/v1/live?trip=T1&date=20261104');
     expect(h.calls.filter((c) => c.endpoint === 'getVehiclePositions').length).toBe(polls.length);

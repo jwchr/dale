@@ -20,7 +20,7 @@ import { createNormalizer, fitSaved, packPredictions, unpackPredictions, type No
 import { createSecondFeed, secondPositions, withStandIns, type SecondFeedState } from './second-feed';
 import { departureIndex, readWorkerDepartures, summarizeDepartures } from './departures';
 import { BUSES_PATH, describeTrips, summarizeCorridorBuses } from '../src/domain/corridorBuses';
-import { HistoryJournal, historyContextKey, HISTORY_INTERVAL_MS, type HistoryStorage, type LimitJob, type LimitReason, type LimitStop } from './history-journal';
+import { HistoryJournal, historyContextKey, HISTORY_INTERVAL_MS, nextPollAt, type HistoryStorage, type LimitJob, type LimitReason, type LimitStop } from './history-journal';
 import { HistoryArchive, type HistoryBucket } from './history-archive';
 import { RawArchive, newRawArchiveState, noteRawCheckFailure, rawBudgetPausesRail, startRailBudgetRetry, type RawArchiveState, type RawCheckPoll, type RawFeed, type RawResponse } from './raw-archive';
 import { RawHeldStore, type RawHeldStorage } from './raw-held';
@@ -104,7 +104,7 @@ const RIDER_WAIT_MS = 2_500;
 /** Bus positions change about every 15 seconds (Mac backup, Nov 27, 2026: report age p50 7 s, p90 13 s), so
  * saving them every 30 seconds lost about half the reports. One extra raw-only answer halfway between polls
  * (Jeff, Nov 27, 2026: "Yes, every 15 s"). Trip updates and everything else keep the 30-second pace. */
-const MID_POSITIONS_MS = 15_000, MID_POSITIONS_LATEST_MS = POLL_MS - 2_000;
+const MID_POSITIONS_MARGIN_MS = 2_000;
 /** Bus logins per rolling day. NJ Transit's RailData guide allows ten token calls a day; the bus guide's own
  * figure is not checked, so bus uses the same ten (Neon DEEP Nov 26: hourly retries alone allowed 24). */
 // A successful fetch never refreshes the agency timestamps. Old retained data remains old.
@@ -378,7 +378,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
     }
     /** When rides next need the alarm: the global poll pace while one is active; null with no ride. */
     private rideWake(): number | null {
-      try { return this.rides?.nextWake(this.saved.pollAt + POLL_MS) ?? null; } catch { return null; }
+      try { return this.rides?.nextWake(nextPollAt(this.saved.pollAt)) ?? null; } catch { return null; }
     }
     /**
      * When the next history run is due, by the same rule as with no ride: the earliest due time asked for since
@@ -425,7 +425,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       }
     }
     private poll(background = false, forRides = false) {
-      if (!this.pending && clock() - this.saved.pollAt >= (this.journal?.intervalMs(clock()) ?? POLL_MS)) {
+      if (!this.pending && clock() >= nextPollAt(this.saved.pollAt, this.journal?.intervalMs(clock()))) {
         let attempt: number | undefined;
         // A ride's poll never starts a history attempt: collection runs only on its own schedule.
         try { attempt = forRides ? undefined : this.journal?.beginAttempt(clock()); } catch { this.collectionError = true; }
@@ -640,14 +640,14 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       if (!this.rawSaving || !this.rawArchive || !this.journal || this.env.HISTORY_COLLECTION !== 'enabled') return null;
       // Only at the normal 30-second pace (a cadence test already polls faster), once per poll, and never
       // close to the next poll, so a stopped poll cannot leave a one-second alarm loop.
-      if (!pollAt || this.saved.midPollAt === pollAt || now >= pollAt + MID_POSITIONS_LATEST_MS) return null;
+      if (!pollAt || this.saved.midPollAt === pollAt || now >= nextPollAt(pollAt) - MID_POSITIONS_MARGIN_MS) return null;
       try { if (this.journal.intervalMs(now) !== POLL_MS) return null; } catch { return null; }
-      return pollAt + MID_POSITIONS_MS;
+      return pollAt + (nextPollAt(pollAt) - pollAt) / 2;
     }
     /** Whether a stored alarm is the halfway answer's wake: before the next poll, at the normal pace, for a poll that has not had it. */
     private halfwayAlarm(alarm: number | null, now: number): boolean {
       const pollAt = this.saved.pollAt;
-      if (alarm === null || !pollAt || this.saved.midPollAt === pollAt || alarm <= pollAt || alarm >= pollAt + POLL_MS) return false;
+      if (alarm === null || !pollAt || this.saved.midPollAt === pollAt || alarm <= pollAt || alarm >= nextPollAt(pollAt)) return false;
       try { return this.journal?.intervalMs(now) === POLL_MS; } catch { return false; }
     }
     private historyNotDue(now: number): boolean {
@@ -682,7 +682,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         const checks: RawCheckPoll = { answers: {}, positions: [] };
         try {
           // Ends before the next regular poll is due, so a slow answer never delays it (CodeRabbit on #327).
-          const timeout = Math.max(1_000, Math.min(15_000, pollAt + MID_POSITIONS_LATEST_MS - clock()));
+          const timeout = Math.max(1_000, Math.min(15_000, nextPollAt(pollAt) - MID_POSITIONS_MARGIN_MS - clock()));
           const bytes = await njtRequest('getVehiclePositions', { token: token!.value }, RAW_RESPONSE_MAX_BYTES, fetchImpl, timeout), receivedAt = clock();
           if (!regionRoutes) raw.push({ feed: 'getVehiclePositions', bytes, receivedAt });
           else {

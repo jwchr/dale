@@ -8,6 +8,14 @@ interface Cursor { toArray(): Record<string, unknown>[] }
 export interface HistorySql { readonly databaseSize: number; exec(query: string, ...bindings: (string | number | null)[]): Cursor }
 export interface HistoryStorage { sql: HistorySql; transactionSync<T>(callback: () => T): T }
 export const HISTORY_INTERVAL_MS = 30_000;
+const MIN_POLL_GAP_MS = 10_000;
+/** When the poll after one at `last` is due: the next half minute on the clock, at least 10 seconds later. Counting
+ * 30 seconds from each start instead added every late start to the next one and lost about 2 polls in 100 (G8).
+ * At most one poll falls in each half minute, so a feed never gets more than 2,880 a day, and the wait is never
+ * over 40 seconds, inside the 45 that Stats counts as a gap. The five-second cadence test keeps counting from
+ * its last start. */
+export const nextPollAt = (last: number, interval = HISTORY_INTERVAL_MS): number =>
+  interval < HISTORY_INTERVAL_MS ? last + interval : Math.ceil((last + MIN_POLL_GAP_MS) / interval) * interval;
 // One journal row per poll. The rush-hour cap leaves room under SQLite's 2 MB row limit.
 export const MAX_BATCH_BYTES = 512_000;
 /** In v2 an absent ghost omission marker means no omission; in v1 it can mean unknown. */
@@ -244,7 +252,7 @@ export class HistoryJournal {
     return this.storage.transactionSync(() => {
       const state = this.read(now);
       const interval = this.effectiveInterval(state, now);
-      if (!state.enabled || (state.lastAttemptAt !== undefined && now - state.lastAttemptAt < interval)) return;
+      if (!state.enabled || (state.lastAttemptAt !== undefined && now < nextPollAt(state.lastAttemptAt, interval))) return;
       let capturedInterruption = false;
       if (state.lastAttemptAt !== undefined && state.completedAttempt !== state.lastAttemptAt && state.lastRecordedInterruptionAt !== state.lastAttemptAt) {
         const pending = state.pendingCollectorInterruptions ??= {details:[],omittedAttemptDetails:0};
@@ -594,6 +602,6 @@ export class HistoryJournal {
       dailyWriteReservationLimit: DAILY_WRITE_BUDGET,
       nextAttemptAt: !state.enabled ? null : state.reason === 'quota-paused' && state.budgetDay === day(now)
         ? Date.parse(day(now) + 'T00:00:00Z') + 86400_000 : ['storage-limit', 'schedule-context-unavailable'].includes(state.reason)
-          ? now + 3600_000 : Math.max(now, (state.lastAttemptAt ?? 0) + interval) };
+          ? now + 3600_000 : Math.max(now, nextPollAt(state.lastAttemptAt ?? 0, interval)) };
   }
 }
