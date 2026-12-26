@@ -54,14 +54,14 @@ export function homePickSearch(corridor: Dataset, from: string, homeId: string, 
 
 export type HomePickSearch = ReturnType<typeof homePickSearch>;
 export type ClosePick = { option: RescueOption; minutes: number; homeAt: number };
-export type HomePicks = { doorstep?: RescueOption; close?: ClosePick };
 type SearchAnswers = readonly (readonly (Drive | undefined)[])[];
 
-/** Undefined drives mean the map failed. While they are pending there is no full answer yet. */
-export function homePicks({ doorstep, candidates }: HomePickSearch, drives: SearchAnswers | 'pending' | undefined): HomePicks | undefined {
-  if (drives === 'pending') return undefined;
+const worthIt = ({ doorstep }: HomePickSearch, homeAt: number) => !doorstep || doorstep.arrives - homeAt >= MIN_SAVING_MS;
+
+/** The bus plus a car ride that gets home first, unless the bus to the door is nearly as fast. No drives means the map failed. */
+export function closePick(search: HomePickSearch, drives: SearchAnswers | undefined): ClosePick | undefined {
   let close: ClosePick | undefined;
-  for (const [i, { option }] of candidates.entries()) {
+  for (const [i, { option }] of search.candidates.entries()) {
     const drive = drives?.[i]?.[0];
     if (!drive) continue;
     const minutes = Math.ceil(drive.seconds / 60);
@@ -70,6 +70,11 @@ export function homePicks({ doorstep, candidates }: HomePickSearch, drives: Sear
       close = { option, minutes, homeAt };
     }
   }
-  if (doorstep && close && doorstep.arrives - close.homeAt < MIN_SAVING_MS) close = undefined;
-  return { doorstep, close };
+  return close && worthIt(search, close.homeAt) ? close : undefined;
+}
+
+/** The last close pick while new drives are worked out: only if the newest search still has that bus to that stop. */
+export function keptClose(search: HomePickSearch, last: ClosePick | undefined): ClosePick | undefined {
+  return last && worthIt(search, last.homeAt) && search.candidates.some(({ option }) => option.alightStopId === last.option.alightStopId
+    && option.dep.tripInstanceId === last.option.dep.tripInstanceId) ? last : undefined;
 }

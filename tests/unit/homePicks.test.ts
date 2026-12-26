@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { homePickSearch, homePickSearchTime, homePicks, type HomePickSearch } from '../../src/domain/homePicks';
+import { closePick, homePickSearch, homePickSearchTime, keptClose, type HomePickSearch } from '../../src/domain/homePicks';
 import type { RescueWider } from '../../src/domain/rescue';
 import { driveFrom, parseRoads } from '../../src/domain/roads';
 import { parseRescueSchedule } from '../../src/domain/rescueSchedule';
@@ -95,8 +95,8 @@ it('adds whole driving minutes rounded up with no pickup allowance', () => {
   const ds = pickDataset();
   pickTrip(ds, 'bus', ['start', 'close'], [1472, 1506]);
   const result = search(ds);
-  expect(homePicks(result, drives(result, { close: 301 }))?.close).toMatchObject({ minutes: 6, homeAt: at(1512) });
-  expect(homePicks(result, drives(result, { close: 300 }))?.close).toMatchObject({ minutes: 5, homeAt: at(1511) });
+  expect(closePick(result, drives(result, { close: 301 }))).toMatchObject({ minutes: 6, homeAt: at(1512) });
+  expect(closePick(result, drives(result, { close: 300 }))).toMatchObject({ minutes: 5, homeAt: at(1511) });
 });
 
 it('routes at most 24 distinct stops by earliest possible home time, using the first bus at each stop', () => {
@@ -133,23 +133,26 @@ it('routes toward home on a real one-way graph and omits a stop with no drive', 
   const roads = parseRoads(Uint8Array.from(gunzipSync(gzip)).buffer);
   const answers = result.searches.map(({ from, stops }) => driveFrom(roads, from, stops));
   expect(answers).toEqual([[undefined], [expect.objectContaining({ seconds: expect.any(Number) })]]);
-  expect(homePicks(result, answers)?.close).toMatchObject({ option: { dep: { tripId: 'close-bus' } }, minutes: 6 });
-  expect(homePicks(result, undefined)).toEqual({ doorstep: undefined, close: undefined });
+  expect(closePick(result, answers)).toMatchObject({ option: { dep: { tripId: 'close-bus' } }, minutes: 6 });
+  expect(result.doorstep).toBeUndefined();
+  expect(closePick(result, undefined)).toBeUndefined();
 });
 
 it('shows close only when it saves at least five minutes, or when there is no doorstep bus', () => {
   const ds = pickDataset();
   pickTrip(ds, 'bus', ['start', 'close'], [1472, 1506]);
   const closeOnly = search(ds);
-  expect(homePicks(closeOnly, drives(closeOnly, { close: 301 }))).toMatchObject({ doorstep: undefined, close: { homeAt: at(1512) } });
+  expect(closeOnly.doorstep).toBeUndefined();
+  expect(closePick(closeOnly, drives(closeOnly, { close: 301 }))).toMatchObject({ homeAt: at(1512) });
   const updated = structuredClone(ds);
   pickTrip(updated, 'direct', ['start', 'home'], [1480, 1517]);
   const both = search(updated);
-  expect(homePicks(both, drives(both, { close: 301 }))).toMatchObject({ doorstep: both.doorstep, close: { homeAt: at(1512) } });
+  expect(both.doorstep?.dep.tripId).toBe('direct');
+  expect(closePick(both, drives(both, { close: 301 }))).toMatchObject({ homeAt: at(1512) });
   for (const seconds of [361, 601, 661]) {
-    expect(homePicks(both, drives(both, { close: seconds }))).toEqual({ doorstep: both.doorstep, close: undefined });
+    expect(closePick(both, drives(both, { close: seconds }))).toBeUndefined();
   }
-  expect(homePicks(both, undefined)).toEqual({ doorstep: both.doorstep, close: undefined });
+  expect(closePick(both, undefined)).toBeUndefined();
 });
 
 it('breaks arrival ties by later departure and lower trip id for both picks', () => {
@@ -160,8 +163,8 @@ it('breaks arrival ties by later departure and lower trip id for both picks', ()
   pickTrip(ds, 'b', ['start', 'third', 'home'], [1480, 1504, 1524]);
   const result = search(ds);
   expect(result.doorstep?.dep.tripId).toBe('b');
-  expect(homePicks(result, drives(result, { close: 360, second: 300, third: 240 }))?.close?.option.dep.tripId).toBe('b');
-  expect(homePicks(result, drives(result, { close: 300, second: 300, third: 240 }))?.close?.option.dep.tripId).toBe('a');
+  expect(closePick(result, drives(result, { close: 360, second: 300, third: 240 }))?.option.dep.tripId).toBe('b');
+  expect(closePick(result, drives(result, { close: 300, second: 300, third: 240 }))?.option.dep.tripId).toBe('a');
 });
 
 it('keeps scheduled arrival and estimated flags at the exact boarding and drop-off calls', () => {
@@ -169,17 +172,33 @@ it('keeps scheduled arrival and estimated flags at the exact boarding and drop-o
   pickTrip(ds, 'bus', ['start', 'close', 'home'], [1475, 1502, 1524], {}, { estimated: [0, 1], arrivals: [null, 1500 * 60, 1520 * 60] });
   const result = search(ds);
   expect(result.doorstep).toMatchObject({ dep: { estimated: true, departs: at(1475) }, arrives: at(1520), arrivesEstimated: false });
-  expect(homePicks(result, drives(result, { close: 300 }))?.close).toMatchObject({ option: { arrives: at(1500), arrivesEstimated: true }, homeAt: at(1505) });
+  expect(closePick(result, drives(result, { close: 300 }))).toMatchObject({ option: { arrives: at(1500), arrivesEstimated: true }, homeAt: at(1505) });
 });
 
-it('publishes no picks while drives are pending and offers none on a search with picks disabled', () => {
+it('offers no picks on a search with picks disabled', () => {
   const ds = pickDataset();
   pickTrip(ds, 'direct', ['start', 'close', 'home'], [1475, 1502, 1524]);
-  expect(homePicks(search(ds), 'pending')).toBeUndefined();
   const away = search(ds, { state: 'loading' }, false);
   expect(away.result.options).toHaveLength(1);
   expect(away.searches).toEqual([]);
-  expect(homePicks(away, undefined)).toEqual({ doorstep: undefined, close: undefined });
+  expect(away.doorstep).toBeUndefined();
+  expect(closePick(away, undefined)).toBeUndefined();
+});
+
+it('keeps the last close pick on a new minute only while its bus is still there and still worth it', () => {
+  const ds = pickDataset();
+  pickTrip(ds, 'bus', ['start', 'close'], [1472, 1506]);
+  const first = search(ds);
+  const close = closePick(first, drives(first, { close: 301 }));
+  expect(close).toBeDefined();
+  const later = (from: typeof ds, minute: number) =>
+    homePickSearch(from, 'start', 'home', at(minute), undefined, { state: 'missing', reason: 'not_offered' }, undefined, true);
+  expect(keptClose(later(ds, 1471), close)).toBe(close);
+  expect(keptClose(later(ds, 1474), close)).toBeUndefined();
+  expect(keptClose(first, undefined)).toBeUndefined();
+  const updated = structuredClone(ds);
+  pickTrip(updated, 'direct', ['start', 'home'], [1474, 1516]);
+  expect(keptClose(later(updated, 1471), close)).toBeUndefined();
 });
 
 it('uses one search time per minute and advances it at the minute boundary', () => {

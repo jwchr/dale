@@ -1,6 +1,6 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { pickDataset, PICK_HOME, PICK_NOW, pickTrip } from '../helpers/homePicksFixture';
+import { pickDataset, PICK_HOME, PICK_NOW, pickStop, pickTrip } from '../helpers/homePicksFixture';
 import { streetMap } from '../helpers/railFixture';
 
 const API = 'https://dale-live.test.workers.dev';
@@ -8,11 +8,12 @@ const ROADS = '**/data/roads.dat*';
 const goodRoads = (route: Route) => route.fulfill({ body: streetMap(PICK_HOME, 3_200), contentType: 'application/octet-stream' });
 test.use({ serviceWorkers: 'block' });
 
-async function openRescue(page: Page, { lang = 'en', towardHome = true, doorstepLeaves = 1485, doorstepAt = 1524, serveRoads = goodRoads }:
-  { lang?: 'en' | 'es'; towardHome?: boolean; doorstepLeaves?: number; doorstepAt?: number; serveRoads?: (r: Route) => Promise<void> } = {}) {
+async function openRescue(page: Page, { lang = 'en', towardHome = true, doorstepLeaves = 1485, doorstepAt = 1524, across = false, serveRoads = goodRoads }:
+  { lang?: 'en' | 'es'; towardHome?: boolean; doorstepLeaves?: number; doorstepAt?: number; across?: boolean; serveRoads?: (r: Route) => Promise<void> } = {}) {
   const ds = pickDataset();
+  if (across) ds.stops.push({ ...pickStop('twin', 20, 'Oak St'), twin: 'home' });
   pickTrip(ds, 'close-bus', ['start', 'close'], [1472, 1506], { routeId: '166', headsign: 'Maple St' }, { estimated: [1] });
-  pickTrip(ds, 'doorstep-bus', ['start', 'home'], [doorstepLeaves, doorstepAt]);
+  pickTrip(ds, 'doorstep-bus', ['start', across ? 'twin' : 'home'], [doorstepLeaves, doorstepAt]);
   pickTrip(ds, 'city-bus', ['home', 'start'], [1475, 1520], { headsign: 'New York' });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.addInitScript(({ lang, towardHome }) => {
@@ -79,9 +80,16 @@ test('a doorstep bus as fast as the car option is the only pick', async ({ page 
 
 test('close is the only pick when the doorstep bus is outside the search', async ({ page }) => {
   const rescue = await openRescue(page, { doorstepLeaves: 1750, doorstepAt: 1800 });
-  await expect(rescue.getByRole('heading', { name: 'Get me close' })).toBeVisible();
+  await expect(rescue.locator('.home-pick')).toContainText(/then a 6\smin car ride.*home about 1:12\sAM/);
   await expect(rescue.getByRole('heading', { name: 'To my doorstep' })).toHaveCount(0);
   await expect(rescue).not.toContainText('No scheduled bus in Dale’s data');
+});
+
+test('the doorstep card says when its bus stops across the street from home', async ({ page }) => {
+  const rescue = await openRescue(page, { across: true });
+  const doorstep = rescue.locator('.home-pick').last();
+  await expect(doorstep.getByRole('heading', { name: 'To my doorstep' })).toBeVisible();
+  await expect(doorstep).toContainText('across the street');
 });
 
 test('a trip into New York shows the normal list and never asks for the road map', async ({ page }) => {

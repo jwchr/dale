@@ -7,7 +7,7 @@ import { loadWalks } from '../data/rescueSchedule';
 import { roadDrives } from '../data/trainsHome';
 import { byId } from '../domain/datasetIndex';
 import { hasCoordinates } from '../domain/direction';
-import { homePickSearch, homePickSearchTime, homePicks, type HomePicks } from '../domain/homePicks';
+import { closePick, homePickSearch, homePickSearchTime, keptClose } from '../domain/homePicks';
 import type { RescueNearHome, RescueOption, RescueTransfer } from '../domain/rescue';
 import type { Drive } from '../domain/roads';
 import { formatTime12, localHour, localYmd } from '../domain/time';
@@ -80,18 +80,18 @@ export function Rescue({ ds, t, lang, now, fromStopId, homeStopId, usualRouteId,
     stop = roadDrives(search.searches, (drives, mapDate) => { clearTimeout(timer); setRoads({ key: driveKey, drives, mapDate }); });
     return () => { clearTimeout(timer); stop?.(); };
   }, [driveKey]);
-  // The list and the doorstep pick never wait for the road map. On a new minute the last full answer stays until the drives are in.
-  const ready = useMemo(() => {
-    if (waitForWider) return undefined;
-    const drives = !driveKey ? undefined : roads?.key === driveKey ? roads.drives : 'pending';
-    const picks = homePicks(search, drives);
-    return picks && { result: search.result, picks, mapDate: roads?.mapDate, ds, fromStopId, homeStopId };
-  }, [waitForWider, search, driveKey, roads, ds, fromStopId, homeStopId]);
-  const [previous, setPrevious] = useState<typeof ready>();
-  useEffect(() => { if (ready) setPrevious(ready); }, [ready]);
-  const shown = ready ?? (previous?.ds === ds && previous.fromStopId === fromStopId && previous.homeStopId === homeStopId ? previous : undefined);
-  const result = shown?.result ?? search.result;
-  const checkingDrive = !shown && search.searches.length > 0;
+  // The list and the doorstep pick are always from the newest search. Only the close pick waits for the road map; on a new
+  // minute the last one stays until the drives are in, as long as its bus can still be caught.
+  const drives = !driveKey ? undefined : roads?.key === driveKey ? roads.drives : 'pending';
+  const pending = waitForWider || drives === 'pending';
+  const answer = useMemo(() => pending ? undefined : { close: closePick(search, drives), ds, fromStopId, homeStopId },
+    [pending, search, drives, ds, fromStopId, homeStopId]);
+  const [previous, setPrevious] = useState<typeof answer>();
+  useEffect(() => { if (answer) setPrevious(answer); }, [answer]);
+  const last = previous?.ds === ds && previous.fromStopId === fromStopId && previous.homeStopId === homeStopId ? previous : undefined;
+  const { result, doorstep } = search;
+  const close = answer ? answer.close : keptClose(search, last?.close);
+  const checkingDrive = !answer && !close && (!last || !!last.close) && search.searches.length > 0;
   const widerSchedule = loaded.state === 'ready' ? loaded.schedule : undefined;
   const stops = useMemo(() => new Map([...ds.stops, ...(widerSchedule?.stops ?? [])].map(s => [s.id, s])), [ds, widerSchedule]);
   const name = (id: string) => displayStopName(stops.get(id), t, id);
@@ -108,11 +108,16 @@ export function Rescue({ ds, t, lang, now, fromStopId, homeStopId, usualRouteId,
     {day(at)}{estimated && <span aria-hidden="true">~</span>}{clock(at)}
     {estimated && <span className="sr-only">, {t.estimatedWord}</span>}
   </>;
+  const across = (o: RescueOption) => <>
+    {o.acrossFromBoard && <span className="dep-sub">{r.acrossBoard(name(o.boardStopId))}</span>}
+    {o.acrossFromHome && <span className="dep-sub">{r.acrossHome}</span>}
+  </>;
   const pick = (title: string, o: RescueOption, extra?: ReactNode) => (
     <HomePickCard title={title} route={o.wider ? <span className="route-badge">{routeNumber(o.dep.route.shortName)}</span> : badge(o.dep.route.id)}
       open={o.wider ? undefined : () => onOpen(o)}>
       <span className="dep-time">{w.pickLeaves} {pickTime(o.dep.departs, o.dep.estimated)}</span>
       {extra ?? <strong className="train-home">{w.pickArrives} {pickTime(o.arrives, o.arrivesEstimated)}</strong>}
+      {across(o)}
     </HomePickCard>
   );
 
@@ -127,8 +132,7 @@ export function Rescue({ ds, t, lang, now, fromStopId, homeStopId, usualRouteId,
           <span className="dep-time">{day(o.dep.departs)}{o.dep.estimated ? '~' : ''}{clock(o.dep.departs)}</span>
           <span className="dep-sub">{r.arrives(`${o.arrivesEstimated ? '~' : ''}${clock(o.arrives)}`, name(o.alightStopId))}</span>
           {extra}
-          {o.acrossFromBoard && <span className="dep-sub">{r.acrossBoard(name(o.boardStopId))}</span>}
-          {o.acrossFromHome && <span className="dep-sub">{r.acrossHome}</span>}
+          {across(o)}
           {gate && <span className="dep-gate">{gate}</span>}
         </span>
         <span className="dep-right">
@@ -190,8 +194,7 @@ export function Rescue({ ds, t, lang, now, fromStopId, homeStopId, usualRouteId,
   ] : [];
   const list = ways.length ? ways.filter(way => way.at !== undefined).sort((a, b) => a.at! - b.at!).map(way => way.row) : result.options.map(o => row(o));
   const near = ways.length ? ways.filter(way => way.at === undefined).map(way => way.row) : result.nearHome.map(nearRow);
-  const mapDate = shown?.picks.close ? shown.mapDate : rail.trains.length ? rail.mapDate : undefined;
-  const { close, doorstep }: HomePicks = shown?.picks ?? { doorstep: search.doorstep };
+  const mapDate = close ? roads?.mapDate : rail.trains.length ? rail.mapDate : undefined;
 
   return (
     <section className="rescue">
