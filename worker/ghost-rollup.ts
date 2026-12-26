@@ -107,6 +107,16 @@ export function ghostSchedule(ds: Dataset, date: string): GhostTrips {
   return result;
 }
 
+/** True when another saved schedule plans the same runs, under the same trip IDs, for this date. The weekly schedule switch
+ *  comes in the middle of a day, and the new file normally repeats that day unchanged. */
+export function sameGhostRuns(trips: GhostTrips, ds: Dataset, date: string) {
+  const other = ghostSchedule(ds, date), ids = Object.keys(trips);
+  return ids.length === Object.keys(other).length && ids.every(id => {
+    const trip = trips[id]!, match = Object.hasOwn(other, id) ? other[id]! : undefined;
+    return match?.scheduledAt === trip.scheduledAt && match.endsAt === trip.endsAt && match.key.every((part, i) => part === trip.key[i]);
+  });
+}
+
 export function matchGhostBoards(trips: GhostTrips, sightings: BoardSighting[]) {
   const byRouteMinute = new Map<string, GhostTrip[]>();
   let ambiguous = false;
