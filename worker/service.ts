@@ -24,6 +24,7 @@ import { HistoryJournal, historyContextKey, HISTORY_INTERVAL_MS, nextPollAt, typ
 import { HistoryArchive, type HistoryBucket } from './history-archive';
 import { RawArchive, newRawArchiveState, noteRawCheckFailure, rawBudgetPausesRail, startRailBudgetRetry, type RawArchiveState, type RawCheckPoll, type RawFeed, type RawResponse } from './raw-archive';
 import { RawHeldStore, type RawHeldStorage } from './raw-held';
+import { RawPacking, rawPackFeeds } from './raw-packing';
 import { busDvInService, checkBusPair, checkCoverage, checkFeeds, checkRiverLine, dataChecksStatus, riverLineTableExpired, scheduledRiverTrips, type DataCheckState, type FeedGroup } from './data-checks';
 import { riverLineTrips } from './generated/river-line-trips';
 import { filterRegionRaw, readRegionRoutes } from './region-raw';
@@ -52,11 +53,12 @@ import { readTrainPositions } from './train-fleet';
 const isFleetPath = (path: string) => path === FLEET_PATH || path === FLEET2_PATH || path === FLEET3_PATH;
 const riverTableLastDate = Object.keys(riverLineTrips).sort().at(-1);
 interface Storage extends Partial<HistoryStorage> {
+  kv?: { put(key: string, value: unknown): void };
   get<T>(key: string): Promise<T | undefined>; put(key: string, value: unknown): Promise<void>;
   getAlarm?(): Promise<number | null>; setAlarm?(at: number): Promise<void>; deleteAlarm?(): Promise<void>;
 }
 interface State { storage: Storage; blockConcurrencyWhile<T>(fn: () => Promise<T>): Promise<T>; waitUntil?(work: Promise<unknown>): void }
-interface Env extends Credentials, RideEnv, RoutingEnv { PUBLIC_READS?: RateLimiter; LIVE_GATES?: string; RAW_ARCHIVE?: string; RAW_OVERFLOW?: string; RAIL_GTFSRT_RAW?: string; RAILDATA_RAW?: string; BUSDV_RAW?: string; SECOND_FEED_GPS?: string; TRAFFIC_RAW?: string; WEATHER_RAW?: string; HISTORY_COLLECTION?: string; HISTORY_CADENCE_TEST_UNTIL?: string; ARRIVAL_BACKFILL?: string; ARRIVAL_CONFIDENCE?: string; EARLIER_BUSES?: string; TRANSIT_TROUBLE?: string; OWNER_HISTORY_SECRET?: string; HISTORY_ARCHIVE?: HistoryBucket; FEED: { idFromName(name: string): unknown; get(id: unknown): { fetch(request: Request): Promise<Response> } } }
+interface Env extends Credentials, RideEnv, RoutingEnv { PUBLIC_READS?: RateLimiter; LIVE_GATES?: string; RAW_ARCHIVE?: string; RAW_OVERFLOW?: string; RAW_PACKS?: string; RAIL_GTFSRT_RAW?: string; RAILDATA_RAW?: string; BUSDV_RAW?: string; SECOND_FEED_GPS?: string; TRAFFIC_RAW?: string; WEATHER_RAW?: string; HISTORY_COLLECTION?: string; HISTORY_CADENCE_TEST_UNTIL?: string; ARRIVAL_BACKFILL?: string; ARRIVAL_CONFIDENCE?: string; EARLIER_BUSES?: string; TRANSIT_TROUBLE?: string; OWNER_HISTORY_SECRET?: string; HISTORY_ARCHIVE?: HistoryBucket; FEED: { idFromName(name: string): unknown; get(id: unknown): { fetch(request: Request): Promise<Response> } } }
 const OWNER_OVERFLOW_PROBE_PATH = '/v1/owner/raw-overflow-probe';
 /** Internal only: the five-minute backup timer asks the feed object to restart a stopped alarm. The public router refuses it.
  * A Stats address with a query, because for five minutes after a deploy the feed object still runs the previous code:
@@ -324,6 +326,23 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
             // A reset can happen before refresh persists its cache. The durable
             // attempt reservation remains the conservative shared pace anchor.
             this.saved.pollAt = Math.max(this.saved.pollAt, this.journal.status(clock()).lastAttemptAt ?? 0);
+            const packFeeds = rawPackFeeds(env.RAW_PACKS);
+            const packing = ctx.storage.kv && env.HISTORY_ARCHIVE && env.HISTORY_COLLECTION === 'enabled'
+              ? new RawPacking(ctx.storage as RawHeldStorage, packFeeds,
+                (units, now, keep) => this.journal!.reserveSpareWrites(units, now, keep),
+                (rawArchive, manifest) => {
+                  const saved = { ...this.saved, rawArchive };
+                  const busDv = this.heldBoardPoll(manifest);
+                  if (busDv) {
+                    saved.busDv = { ...busDv };
+                    delete saved.busDv.boardPendingAt;
+                  }
+                  ctx.storage.kv!.put('state-v1', saved);
+                }, clock, manifest => {
+                  const busDv = this.heldBoardPoll(manifest);
+                  if (busDv) delete busDv.boardPendingAt;
+                })
+              : undefined;
             if (env.HISTORY_ARCHIVE && env.HISTORY_COLLECTION === 'enabled') {
               this.archive = new HistoryArchive(ctx.storage as HistoryStorage, this.journal, env.HISTORY_ARCHIVE, this.noteLimit('tidy-archive'));
               if (env.TRANSIT_TROUBLE === 'on' && typeof reader?.list === 'function') {
@@ -340,7 +359,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
                   if (health !== priorBoardHealth) await ctx.storage.put('state-v1', this.saved).catch(() => {});
                 }
                 const ghost = this.ghostBoard && { ds, board: this.ghostBoard, bucket: env.HISTORY_ARCHIVE, archive: this.archive };
-                this.trouble = new TransitTrouble(ctx.storage as HistoryStorage, this.journal, reader as HistoryBucket & ArchiveReader, ghost, this.noteLimit('transit-trouble'));
+                this.trouble = new TransitTrouble(ctx.storage as HistoryStorage, this.journal, reader as HistoryBucket & ArchiveReader, ghost, this.noteLimit('transit-trouble'), packing && ((from, to) => packing.hasBusDv(from, to)));
               }
             }
             // Statewide raw saving shares the 39 GB archive guard (D79) with corridor history, behind a
@@ -350,14 +369,16 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
             const rawState = this.saved.rawArchive;
             const held = this.archive && env.HISTORY_ARCHIVE
               ? new RawHeldStore(ctx.storage as RawHeldStorage, (units, now) => this.journal!.reserveRawWrites(units, now)) : undefined;
-            const draining = held?.hasOverflowEntries() || (rawState && (rawState.pending.length || rawState.stuck?.length || Object.keys(rawState.ledgers).length));
+            const draining = packing?.hasTables || held?.hasOverflowEntries() || (rawState && (rawState.pending.length || rawState.stuck?.length || Object.keys(rawState.ledgers).length));
             if (this.archive && env.HISTORY_ARCHIVE && (this.rawSaving || draining)) {
               this.saved.rawArchive ??= newRawArchiveState();
               this.rawArchive = new RawArchive(this.saved.rawArchive, this.archive, env.HISTORY_ARCHIVE,
                 () => ctx.storage.put('state-v1', this.saved), this.ghostBoard && {
                   save: (rows, now) => this.ghostBoard!.save(rows, now) === 'saved',
                   failed: receivedAt => { this.ghostBoard!.failed(receivedAt); },
-                }, held, env.RAW_OVERFLOW === 'enabled');
+                  prepare: (rows, now) => this.ghostBoard!.prepareLiveSave(rows, now),
+                  committed: () => this.ghostBoard!.committed(),
+                }, held, env.RAW_OVERFLOW === 'enabled', packing);
             }
             if (env.HISTORY_COLLECTION === 'enabled') {
               // A halfway bus positions alarm is not the history time, so a ride starting after a restart cannot
@@ -718,6 +739,11 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
     }
     private boardGap(at: number, until = at) {
       try { this.ghostBoard?.failed(at, until); } catch { /* Private index health never interrupts raw collection. */ }
+    }
+    private heldBoardPoll(manifest?: { feed: RawFeed; receivedAt: number }) {
+      const busDv = this.saved.busDv, marker = busDv?.boardPendingAt;
+      if (manifest?.feed === 'busdv-poll' && marker !== undefined && marker === this.saved.pollAt
+        && manifest.receivedAt >= marker) return busDv;
     }
     private recoverBusDvPoll() {
       const state = this.saved.busDv, pending = state?.pending;

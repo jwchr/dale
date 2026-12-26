@@ -157,6 +157,16 @@ it('stops reading an object that is far larger than any saved answer', async () 
   expect(sent).toBeLessThan(80_000_000);
 });
 
+it('reports an empty object as damaged, not as a reader failure', async () => {
+  const { cli, fetcher, key } = archive();
+  const answered = fetcher.getMockImplementation()!;
+  fetcher.mockImplementation(async (url, init) => url.searchParams.get('key') === key ? new Response(null) : answered(url, init));
+  const { code, report } = await cli();
+  expect(code).toBe(1);
+  expect(report.feeds[feed].single.bad).toBe(1);
+  expect(Object.keys(report.feeds[feed].single.reasons)).toEqual(['bundle-invalid']);
+});
+
 it('checks every answer of the one feed asked for', async () => {
   const { cli, entries, fetcher } = archive();
   const at30 = Array.from({ length: 30 }, (_, i) => answer(at + 15 * 60_000 + i * 30_000, `answer ${i}`));
