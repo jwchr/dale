@@ -23,7 +23,8 @@
 .ny-sign-row { display: flex; gap: .35rem; align-items: center; }
 .ny-sign.led-bar { flex: 1; display: flex; align-items: center; gap: .3rem; padding: .4rem; min-inline-size: 0; }
 .ny-step:has(.ny-train-line) { align-items: start; } /* The clock stays beside "Train leaves", not beside the change. */
-.ny-train-line { display: block; margin-block-start: .2rem; }
+.ny-train-line, .ny-card .train-delay { display: block; }
+.ny-train-line { margin-block-start: .2rem; }
 .ny-sign .led-key { flex: none; margin: 0; font: 800 clamp(1.1rem, 7.5cqi, 1.5rem)/1.1 ui-monospace, monospace; }
 .ny-destination.led-line { font-size: clamp(.78rem, 5.1cqi, 1.05rem); line-height: 1.1; letter-spacing: .02em; }
 .ny-destination small {
