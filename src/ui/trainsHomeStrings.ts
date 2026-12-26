@@ -2,8 +2,6 @@ import type { Lang } from './i18n';
 import { day } from './earlierBusStrings';
 import { walkLength } from './rescueStrings';
 
-/** By road, so a walk is never timed along a line that is not a street. Up to a mile it is a walk, beyond that a drive. */
-export const WALKABLE_M = 1_609;
 const miles = (metres: number) => (metres / 1609.344).toFixed(1);
 const NB = '\u00a0';
 /** Keeps the hour and AM or PM on one line. */
