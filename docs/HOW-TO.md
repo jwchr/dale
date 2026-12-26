@@ -26,7 +26,7 @@ Dale shows when your NJ Transit bus is coming, from North Jersey to Manhattan an
 ## Check your bus
 - **Next arrivals** lists the next buses at your stop with minutes to go. At a terminal such as Port Authority it says **Next departures**.
 - **Live** means NJ Transit sent a fresh estimate for that bus. **Scheduled** (or **Scheduled only**) means Dale has no fresh live estimate for it, either none came in yet or the last one is too old, so the time is from the timetable.
-- The live list shows its source and age, like "Live from NJ Transit · updated 38s ago". Scheduled rows can appear under live ones.
+- The green pill on the live list shows its source, with the age in small type under it: "Live from NJ Transit", "updated 38s ago". Scheduled rows can appear under live ones.
 - **Bus not reporting. Not confirmed cancelled.** means the bus stopped sending its position. Dale never calls a bus cancelled unless NJ Transit says so.
 
 ## Follow one bus
