@@ -191,13 +191,15 @@ export function FollowStops({ ds, dep, session, lang, now, live, origin, toStopI
     const message = busProblem ? { title: busProblem, detail: missed && !laterStops ? s.nothingLater : undefined } : working ? { title: reason } : { title: s.cantTell, detail: reason };
     const bus = !busProblem && stop?.bus ? keepClockTogether(s.busAtStop(clock(stop.bus.at))) : undefined;
     const stopReport = busProblem === s.passedStop || busProblem === s.reportedAtStop;
-    const serviceAt = busProblem === t.live.cancelled ? snapshot?.cancelledAt
+    // A report of the bus at this stop does not say that it left; then the phone's own GPS reading does.
+    const reportSaysIt = busProblem === s.passedStop ? callIndex > index : callIndex >= index;
+    const serviceAt = busProblem === t.live.cancelled ? snapshot?.cancelledAt ?? session.cancelledAt
       : busProblem !== s.skippedStop ? undefined
-      // The lock remembers a reported skip after the live answers stop; its report keeps its own time.
+      // The lock remembers a reported skip or cancellation after the live answers stop; each report keeps its own time.
       : snapshot?.skippedStops.includes(index) ? snapshot.updatedAt : session.stopChanges?.observedAt;
     const busSource = bus && stop ? sourceFor(stop)
       : serviceAt !== undefined ? `${s.report} · ${age(serviceAt)}`
-      : stopReport && callIndex >= index && furthest ? `${s.report} · ${age(furthest.observedAt)}`
+      : stopReport && reportSaysIt && furthest ? `${s.report} · ${age(furthest.observedAt)}`
       : stopReport && gpsReport ? `${s.gpsPassSource} · ${age(gpsReport.observedAt)}`
       : (busProblem === s.notReporting || busProblem === s.noBusTime) && lock.last ? `${s.gpsShort} · ${age(lock.last.observedAt)}` : undefined;
     return <ChaseDrive {...{ lang, now, name, margin, message, laterStops, busNews: busProblem, bus, busSource, onDrive, triggerId }}

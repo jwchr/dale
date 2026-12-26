@@ -23,7 +23,7 @@ export function ChaseDrive({ lang, now, name, margin, message, busNews, laterSto
   const [spoken, setSpoken] = useState(true);
   const speech = useRef<ReturnType<typeof chaseSpeech>['memory']>(undefined);
   const tracking = !!margin;
-  const wasTracking = useRef(tracking);
+  const before = useRef({ tracking, busNews });
   const [status, setStatus] = useState('');
   const unit = margin?.kind === 'late' ? s.lateBy : margin?.kind === 'tight' ? `${s.spare} · ${s.tight}` : s.spare;
   const line = margin ? `${margin.minutes} ${unit}` 
@@ -48,10 +48,11 @@ export function ChaseDrive({ lang, now, name, margin, message, busNews, laterSto
   }, [onDrive, fallbackId, onBack, triggerId]);
 
   useEffect(() => {
-    if (tracking === wasTracking.current) return;
-    wasTracking.current = tracking;
-    setStatus(tracking ? s.trackingReturned : s.trackingLost);
-  }, [tracking, s]);
+    const was = before.current;
+    if (tracking === was.tracking && busNews === was.busNews) return;
+    before.current = { tracking, busNews };
+    setStatus(tracking ? s.trackingReturned : [was.tracking && s.trackingLost, busNews].filter(Boolean).join(' '));
+  }, [tracking, busNews, s]);
   useEffect(() => {
     if (!spoken) return;
     const silence = () => { if (document.hidden) stopSpeech(); };

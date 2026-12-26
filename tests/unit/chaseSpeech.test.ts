@@ -90,6 +90,16 @@ it('says bus news once when it takes the number away, and says it again after tr
   expect(chaseSpeech(back.memory, undefined, 41_000, 'skipped').cue).toBe('bus');
 });
 
+it('does not repeat earlier bus news when the reports come and go between two statuses', () => {
+  let memory = chaseSpeech(undefined, spare(8), 0).memory;
+  const cues = ['there', 'not reporting', 'there', 'not reporting', 'passed', 'not reporting', 'passed'].map((news, i) => {
+    const next = chaseSpeech(memory, undefined, (i + 1) * 31_000, news);
+    memory = next.memory;
+    return next.cue;
+  });
+  expect(cues).toEqual(['bus', 'bus', undefined, undefined, 'bus', undefined, undefined]);
+});
+
 it('says once that the bus stopped reporting when it comes and goes every second, and again after a real return', () => {
   let memory = chaseSpeech(undefined, spare(8), 0).memory;
   const cues: (string | undefined)[] = [];

@@ -8,8 +8,11 @@ const NOW = Date.parse('2026-11-04T07:20:00-05:00');
 const TRIP = 'L0-WKDY-420@20261104';
 export const roadRequest = /\/data\/roads\.dat\?v=\d+-\d+$/;
 
-export async function follow(page: Page, lang: 'en' | 'es', { accuracy = 12, denied = false, liveStop = () => 0, skipped = () => [], down = () => false, noTimes = () => false }: {
-  accuracy?: number; denied?: boolean; liveStop?: () => number; skipped?: () => number[]; down?: () => boolean; noTimes?: () => boolean;
+export async function follow(page: Page, lang: 'en' | 'es', { accuracy = 12, denied = false, liveStop = () => 0, skipped = () => [], down = () => false, noTimes = () => false, cancelled = () => false, gps = () => undefined }: {
+  accuracy?: number; denied?: boolean; liveStop?: () => number; skipped?: () => number[]; down?: () => boolean; noTimes?: () => boolean; cancelled?: () => boolean;
+  /** Where the bus's GPS puts it: just short of the live stop with the report, or just past it with no report.
+   * Five and five and a half minutes on, since the first position is miles back. */
+  gps?: () => 'short' | 'past' | undefined;
 } = {}) {
   const dataset = structuredClone(demoDataset);
   dataset.meta = { ...dataset.meta, demo: false, realtime: { provider: 'njt-bus-g2' } };
@@ -49,16 +52,20 @@ export async function follow(page: Page, lang: 'en' | 'es', { accuracy = 12, den
   await page.route(API + '/v1/live?**', route => {
     if (down()) return route.fulfill({ status: 503, headers: cors });
     const stopIndex = liveStop();
-    const stopId = ['D1', 'D2', 'D3', 'D4', 'PABT'][stopIndex]!;
+    const stopIds = ['D1', 'D2', 'D3', 'D4', 'PABT'], stopId = stopIds[stopIndex]!;
     const point = dataset.stops.find(stop => stop.id === stopId)!;
+    const side = gps(), beside = dataset.stops.find(stop => stop.id === stopIds[stopIndex + (side === 'past' ? 1 : -1)]) ?? point;
     return route.fulfill({ headers: cors, json: {
-      v: 1, source: LIVE_SOURCE, feedVersion: dataset.meta.feedVersion, tripInstanceId: TRIP, receivedAt: NOW,
+      v: 1, source: LIVE_SOURCE, feedVersion: dataset.meta.feedVersion, tripInstanceId: TRIP, receivedAt: { short: NOW + 300_000, past: NOW + 330_000, none: NOW }[gps() ?? 'none'],
       vehicles: { state: 'ok' }, updates: { state: 'ok' }, updatedAt: NOW - 10_000,
-      observations: [{ tripInstanceId: TRIP, vehicleId: 'synthetic-bus', observedAt: NOW - (stopIndex === 0 ? 5_000 : 1_000),
-        lat: stopIndex === 0 ? 40.88 : point.lat, lon: stopIndex === 0 ? -74.045 : point.lon,
-        stopCall: { status: 'stopped_at', stopIndex, stopId } }],
+      observations: [{ tripInstanceId: TRIP, vehicleId: 'synthetic-bus', ...(side ? {
+        observedAt: side === 'past' ? NOW + 330_000 : NOW + 300_000,
+        lat: point.lat + (beside.lat - point.lat) / 20, lon: point.lon + (beside.lon - point.lon) / 20,
+      } : { observedAt: NOW - (stopIndex === 0 ? 5_000 : 1_000),
+        lat: stopIndex === 0 ? 40.88 : point.lat, lon: stopIndex === 0 ? -74.045 : point.lon }),
+        ...(side !== 'past' && { stopCall: { status: 'stopped_at', stopIndex, stopId } }) }],
       predictions: noTimes() ? [] : [1, 18, 30].map((minutes, i) => ({ stopIndex: i + 1, at: NOW + minutes * 60_000, observedAt: NOW - 10_000, kind: 'departure' })),
-      skippedStops: skipped(),
+      skippedStops: skipped(), ...(cancelled() && { cancelledAt: NOW - 10_000 }),
     } });
   });
   await page.goto('/?live=1');

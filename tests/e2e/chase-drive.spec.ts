@@ -143,6 +143,25 @@ test('drops a 31-second-old fix, recovers on a new fix and keeps the stop after 
   await expect(screen.getByRole('button', { name: 'Stop using my location' })).toBeFocused();
 });
 
+test('a pass worked out from GPS is not credited to the earlier report of the bus at the stop', async ({ page }) => {
+  let stopIndex = 0, gps: 'short' | 'past' | undefined;
+  const screen = await follow(page, 'en', { liveStop: () => stopIndex, gps: () => gps });
+  await screen.getByRole('button', { name: 'Catch it by car' }).click();
+  const best = screen.locator('.chase-best');
+  await best.getByRole('button', { name: /Oak St/ }).click();
+  await best.getByRole('button', { name: 'Start tracking' }).click();
+  const dialog = page.getByRole('dialog', { name: /Oak St/ });
+  await expect(dialog.locator('.chase-drive-minutes')).toBeVisible();
+  [stopIndex, gps] = [2, 'short'];
+  await page.clock.fastForward(301_000);
+  await expect(dialog.locator('.chase-drive-problem')).toHaveText('The bus was reported at this stop.');
+  await expect(dialog).toContainText(/NJ Transit report · \d+ sec ago/);
+  gps = 'past';
+  await page.clock.fastForward(31_000);
+  await expect(dialog.locator('.chase-drive-problem')).toContainText('The bus has passed this stop.');
+  await expect(dialog).toContainText(/Dale’s estimate from NJ Transit GPS · \d+ sec ago/);
+});
+
 test('a skipped stop keeps its source and age after the live answers stop', async ({ page }) => {
   let skipped: number[] = [], down = false;
   const screen = await follow(page, 'en', { skipped: () => skipped, down: () => down });
@@ -159,6 +178,30 @@ test('a skipped stop keeps its source and age after the live answers stop', asyn
   down = true;
   await page.clock.fastForward(180_000);
   await expect(dialog).toContainText('The bus is skipping this stop.');
+  await expect(dialog).toContainText(/NJ Transit report · 3 min ago/);
+});
+
+test('a cancellation keeps its source and age after the live answers stop, and is announced with the voice off', async ({ page }) => {
+  let cancelled = false, down = false;
+  await mockSpeech(page);
+  const screen = await follow(page, 'en', { cancelled: () => cancelled, down: () => down });
+  await screen.getByRole('button', { name: 'Catch it by car' }).click();
+  const best = screen.locator('.chase-best');
+  await best.getByRole('button', { name: /Oak St/ }).click();
+  await best.getByRole('button', { name: 'Start tracking' }).click();
+  const dialog = page.getByRole('dialog', { name: /Oak St/ });
+  await expect(dialog.locator('.chase-drive-minutes')).toBeVisible();
+  await dialog.getByRole('switch').click();
+  await page.evaluate(() => Reflect.get(window, 'chaseTest').fail(1));
+  await expect(dialog.getByRole('status')).toHaveText('Tracking lost.');
+  cancelled = true;
+  await page.clock.fastForward(31_000);
+  await expect(dialog.locator('.chase-drive-problem')).toContainText(/cancel/i);
+  await expect(dialog.getByRole('status')).toHaveText(/cancel/i);
+  await expect(dialog).toContainText(/NJ Transit report · \d+ sec ago/);
+  down = true;
+  await page.clock.fastForward(180_000);
+  await expect(dialog.locator('.chase-drive-problem')).toContainText(/cancel/i);
   await expect(dialog).toContainText(/NJ Transit report · 3 min ago/);
 });
 
