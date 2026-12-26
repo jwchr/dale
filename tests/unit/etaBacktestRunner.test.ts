@@ -85,6 +85,207 @@ const liveChange = (observedAt: number, change: object, trip = tripId, date = se
   ({ tripInstanceId: `${trip}@${date}`, observedAt, ...change });
 const prediction = (observedAt: number, at: number, kind = 'arrival', stopIndex = 1) => ({ observedAt, at, kind, stopIndex });
 
+function extendLine(dataset: Dataset, stopCount: number) {
+  const pattern = dataset.patterns[0]!, trip = dataset.trips[0]!;
+  for (let index = 3; index < stopCount; index++) {
+    const id = `synthetic-stop-${index}`;
+    dataset.stops.push({ id, name: id, lat: commonLat, lon: 23.1234 + index * 0.01 });
+    pattern.stopIds.push(id);
+    trip.times.push(trip.times.at(-1)! + 120);
+  }
+}
+
+it('scores the bus that ran more stops when another bus reports one fix ahead of it', async () => {
+  const archive = fakeArchive(), context = archive.schedule('synthetic-longer', undefined, ds => extendLine(ds, 4));
+  const other = 'synthetic-ahead';
+  const at = midnight - 300_000;
+  archive.batch(at, context, [], undefined, { tripChanges: [liveChange(at, { predictionRows: [[1, 300, 0], [2, 300, 0], [3, 300, 1]] })] });
+  archive.batch(midnight + 30_000, context, [
+    record(midnight + 30_000, 23.1314), record(midnight + 30_000, 23.1534, undefined, tripId, serviceDate, other),
+  ]);
+  archive.batch(midnight + 90_000, context, [record(midnight + 90_000, 23.1354)]);
+  archive.batch(midnight + 210_000, context, [record(midnight + 210_000, 23.1434)]);
+  const report = await runEtaBacktest(archive.reader, from, to);
+  expect(report.eventsCounted).toBe(3);
+  expect(report.njtEstimates.betweenFixes.allRoutes[5]).toMatchObject({ scored: 1, medianSeconds: 60 });
+  expect(report.njtEstimates.atStop.allRoutes[5]).toMatchObject({ scored: 1, medianSeconds: 210, kinds: { arrival: 1, departure: 0 } });
+  expect(report.njtEstimates.all.allRoutes[5]).toMatchObject({ scored: 2, abstained: { none: 0 } });
+});
+
+it('uses the winning bus own cutoff even when both buses pass in the same batch', async () => {
+  const archive = fakeArchive(), context = archive.schedule('synthetic-longer', undefined, ds => extendLine(ds, 4));
+  const revisedAt = midnight + 30_000, cutoff = midnight + 60_000;
+  const first = record(midnight, middleLon, undefined, tripId, serviceDate, 'synthetic-ahead');
+  archive.batch(revisedAt, context, [], undefined, { tripChanges: [liveChange(revisedAt, { predictionRows: [[1, 300, 0]] })] });
+  archive.batch(cutoff, context, [], undefined, { tripChanges: [liveChange(cutoff, { predictionRows: [[1, 600, 0]] })] });
+  archive.batch(midnight + 180_000, context, [record(cutoff, 23.1314), record(midnight + 180_000, 23.1354), first]);
+  archive.batch(midnight + 300_000, context, [record(midnight + 300_000, 23.1434)]);
+  const report = await runEtaBacktest(archive.reader, from, to);
+  expect(report.eventsCounted).toBe(2);
+  expect(report.scores.cell.all.atStop.allRoutes.scores[0]).toMatchObject({ predicted: 2, medianAbs: 150 });
+  expect(report.njtEstimates.betweenFixes.allRoutes[5]).toMatchObject({ scored: 1, medianSeconds: -210 });
+  expect(report.njtEstimates.betweenFixes.allRoutes[10]).toMatchObject({ scored: 0, abstained: { 'skipped-over': 1, none: 0 } });
+});
+
+it('breaks a tie by earliest pass with a stable result when records arrive in reverse order', async () => {
+  async function run(reverse: boolean, simultaneous: boolean) {
+    const archive = fakeArchive(), context = archive.schedule();
+    const at = midnight - 300_000;
+    archive.batch(at, context, [], undefined, { tripChanges: [liveChange(at, { predictionRows: [[1, 300, 0]] })] });
+    const other = 'synthetic-tie-bus';
+    const records = [record(midnight + 30_000, middleLon),
+      record(midnight + (simultaneous ? 0 : 60_000), 23.1314, undefined, tripId, serviceDate, other),
+      record(midnight + (simultaneous ? 60_000 : 120_000), 23.1354, undefined, tripId, serviceDate, other)];
+    archive.batch(midnight + 120_000, context, reverse ? records.reverse() : records);
+    return (await runEtaBacktest(archive.reader, from, to)).njtEstimates;
+  }
+  for (const reverse of [false, true]) {
+    const earliest = await run(reverse, false);
+    expect(earliest.atStop.allRoutes[5]).toMatchObject({ scored: 1, medianSeconds: 30 });
+    expect(earliest.betweenFixes.allRoutes[5]!.scored).toBe(0);
+  }
+  const simultaneous = await run(false, true);
+  expect(simultaneous.all.allRoutes[5]).toMatchObject({ scored: 1, medianSeconds: 30 });
+  expect(await run(true, true)).toEqual(simultaneous);
+});
+
+it('scores a later bus on a route with no accepted delay-history pass', async () => {
+  const archive = fakeArchive(), context = archive.schedule('synthetic-slow-trip', undefined, ds => {
+    ds.trips[0]!.times[0] = ds.trips[0]!.times[1]! - 7200;
+  });
+  const accepted = midnight - 3_890_000, early = accepted - 20_000, published = accepted - 300_000;
+  archive.batch(published, context, [], undefined, { tripChanges: [liveChange(published, { predictionRows: [[1, 300, 0]] })] });
+  archive.batch(accepted, context, [record(accepted, middleLon), record(early, middleLon, undefined, tripId, serviceDate, 'synthetic-too-early')]);
+  const report = await runEtaBacktest(archive.reader, from, to);
+  expect(report.eventsCounted).toBe(0);
+  expect(report.eventsSkipped).toEqual({ 'implausible-delay': 1 });
+  expect(report.njtEstimates.atStop.byRoute['165T']?.[5]).toMatchObject({ scored: 1, medianSeconds: 0 });
+});
+
+async function twoRuns(secondStops: number, ofTrips = 1, called = false, outside = 0) {
+  const archive = fakeArchive(), context = archive.schedule('synthetic-longer', undefined, ds => {
+    extendLine(ds, 7);
+    ds.routes.push({ id: 'outside', shortName: '1', longName: '' });
+    ds.patterns.push({ ...ds.patterns[1]!, id: 'outside', routeId: 'outside' });
+    for (let i = 0; i < ofTrips - 1; i++) ds.trips.push({ ...ds.trips[1]!, id: `synthetic-count-${i}` });
+    for (let i = 0; i < outside; i++) ds.trips.push({ ...ds.trips[1]!, id: `synthetic-outside-${i}`, patternId: 'outside' });
+  });
+  const at = midnight - 300_000;
+  const others = [...Array.from({ length: ofTrips - 1 }, (_, i) => `synthetic-count-${i}`), ...Array.from({ length: outside }, (_, i) => `synthetic-outside-${i}`)];
+  archive.batch(at, context, others.map(id => record(at, middleLon, undefined, id)), undefined, {
+    tripChanges: [liveChange(at, { predictionRows: Array.from({ length: 6 }, (_, i) => [i + 1, 300, 0]) })],
+  });
+  if (called) archive.batch(midnight - 60_000, context, [record(midnight - 60_000, 0, stopCall, tripId, serviceDate, '')]);
+  for (let index = 1; index <= 6; index++) {
+    const winnerAt = midnight + (index - 1) * 120_000, otherAt = winnerAt + 10_000, lon = 23.1234 + index * 0.01;
+    archive.batch(winnerAt, context, [record(winnerAt, lon)]);
+    if (index <= secondStops) archive.batch(otherAt, context, [record(otherAt, lon, undefined, tripId, serviceDate, 'synthetic-other-run')]);
+  }
+  return { archive, context, report: await runEtaBacktest(archive.reader, from, to) };
+}
+
+it.each([[4, 6, 0], [5, 0, 1]])('uses distinct at-stop passes to apply the exclusion at %i stops', async (stops, scored, excluded) => {
+  const { report } = await twoRuns(stops);
+  expect(report.eventsCounted).toBe(6);
+  expect(report.tripsWithMultipleVehicles).toBe(1);
+  expect(report.multiVehicleTrips).toEqual({ trips: excluded, ofTrips: 1, share: excluded });
+  expect(report.njtEstimates.multiVehicleTripsExcluded).toBe(excluded);
+  expect(report.njtEstimates.all.allRoutes[5]!.scored).toBe(scored);
+  expect(JSON.stringify(report)).not.toContain('synthetic-other-run');
+});
+
+it('counts the stops each bus passed even where a stop call decides the arrival (CodeRabbit, #618)', async () => {
+  const { report: two } = await twoRuns(5, 1, true);
+  expect(two.eventsCounted).toBe(6);
+  expect(two.njtEstimates.multiVehicleTripsExcluded).toBe(1);
+  expect(two.njtEstimates.all.allRoutes[5]!.scored).toBe(0);
+  // With one bus the stop call still decides that stop, and the stop is scored once.
+  const { report: one } = await twoRuns(0, 1, true);
+  expect(one.njtEstimates.multiVehicleTripsExcluded).toBe(0);
+  expect(one.njtEstimates.stopCall.allRoutes[5]!.scored).toBe(1);
+  expect(one.njtEstimates.all.allRoutes[5]!.scored).toBe(6);
+});
+
+it('leaves days that were only partly read out of the overall share and reports each scored day separately', async () => {
+  const { archive, context } = await twoRuns(5);
+  const at = midnight + 86_400_000;
+  archive.batch(at, context, [record(at, middleLon, undefined, tripId, '20261110')]);
+  // The first folder holds the first trip's estimates, but the UTC range still covers both service spans.
+  const full = await runEtaBacktest(archive.reader, from, '2026-11-11');
+  expect(full.multiVehicleTripsByServiceDay).toEqual({
+    '2026-11-09': { trips: 1, ofTrips: 1, share: 1 },
+    '2026-11-10': { trips: 0, ofTrips: 1, share: 0 },
+  });
+  const partial = await runEtaBacktest(archive.reader, to, '2026-11-11');
+  expect(partial.multiVehicleTrips).toEqual({ trips: 0, ofTrips: 1, share: 0 });
+  expect(partial).not.toHaveProperty('claimBlocked');
+  expect(partial.multiVehicleTripsByServiceDay).toEqual({ '2026-11-10': { trips: 0, ofTrips: 1, share: 0 } });
+  expect(partial.njtEstimates.multiVehicleTripsExcluded).toBe(0);
+});
+
+it('blocks the claim only when the share of excluded trips exceeds five percent', async () => {
+  const { report: boundary } = await twoRuns(5, 20);
+  expect(boundary.multiVehicleTrips).toEqual({ trips: 1, ofTrips: 20, share: 0.05 });
+  expect(boundary).not.toHaveProperty('claimBlocked');
+  const { report: blocked } = await twoRuns(5, 19);
+  expect(blocked.multiVehicleTrips).toEqual({ trips: 1, ofTrips: 19, share: 1 / 19 });
+  expect(blocked.claimBlocked).toBe('multi-vehicle');
+});
+
+it('keeps trips outside the corridor from thinning out the excluded share (Neon, #618)', async () => {
+  const { report } = await twoRuns(5, 2, false, 90);
+  expect(report.multiVehicleTrips).toEqual({ trips: 1, ofTrips: 2, share: 0.5 });
+  expect(report.claimBlocked).toBe('multi-vehicle');
+});
+
+it('blocks the claim for one bad day whatever the other days hold (Neon, #618)', async () => {
+  // One bad day in many good ones: 1 of 21 trips overall is under the limit, 1 of 1 on that day is not.
+  const archive = fakeArchive(), context = archive.schedule('synthetic-longer', undefined, ds => {
+    extendLine(ds, 7);
+    for (let i = 0; i < 20; i++) ds.trips.push({ ...ds.trips[1]!, id: `synthetic-good-${i}` });
+  });
+  for (let index = 1; index <= 6; index++) {
+    const at = midnight + index * 120_000, lon = 23.1234 + index * 0.01;
+    archive.batch(at, context, [record(at, lon), record(at, lon, undefined, tripId, serviceDate, 'synthetic-other-run')]);
+  }
+  const next = midnight + 86_400_000;
+  archive.batch(next, context, Array.from({ length: 20 }, (_, i) => record(next, middleLon, undefined, `synthetic-good-${i}`, '20261110')));
+  const report = await runEtaBacktest(archive.reader, from, '2026-11-11');
+  expect(report.multiVehicleTrips).toEqual({ trips: 1, ofTrips: 21, share: 1 / 21 });
+  expect(report.claimBlocked).toBe('multi-vehicle');
+});
+
+it('scores the winning bus at a stop another bus called first (Neon, #618)', async () => {
+  const archive = fakeArchive(), context = archive.schedule('synthetic-longer', undefined, ds => extendLine(ds, 7));
+  const at = midnight - 300_000;
+  archive.batch(at, context, [], undefined, { tripChanges: [liveChange(at, { predictionRows: [[1, 300, 0]] })] });
+  archive.batch(midnight + 100_000, context, [
+    record(midnight, 0, stopCall, tripId, serviceDate, 'synthetic-wrong-bus'), record(midnight + 100_000, middleLon),
+  ]);
+  for (let index = 2; index <= 6; index++) {
+    const passedAt = midnight + 100_000 + (index - 1) * 120_000;
+    archive.batch(passedAt, context, [record(passedAt, 23.1234 + index * 0.01)]);
+  }
+  const { njtEstimates } = await runEtaBacktest(archive.reader, from, to);
+  expect(njtEstimates.stopCall.allRoutes[5]!.scored).toBe(0);
+  expect(njtEstimates.atStop.allRoutes[5]).toMatchObject({ scored: 1, medianSeconds: 100 });
+});
+
+it('keeps a busless stop call alongside the winning bus using the existing first report at a stop', async () => {
+  const archive = fakeArchive(), context = archive.schedule('synthetic-longer', undefined, ds => extendLine(ds, 4));
+  const at = midnight - 300_000;
+  archive.batch(at, context, [], undefined, { tripChanges: [liveChange(at, { predictionRows: [[1, 300, 0], [2, 300, 0]] })] });
+  archive.batch(midnight, context, [record(midnight, 0, stopCall, tripId, serviceDate, '')]);
+  archive.batch(midnight + 60_000, context, [record(midnight + 60_000, middleLon)]);
+  archive.batch(midnight + 180_000, context, [record(midnight + 180_000, 23.1434)]);
+  archive.batch(midnight + 240_000, context, [record(midnight + 240_000, 0, undefined, tripId, serviceDate, 'synthetic-other-report')]);
+  const report = await runEtaBacktest(archive.reader, from, to);
+  expect(report.tripsWithMultipleVehicles).toBe(1);
+  expect(report.njtEstimates.stopCall.allRoutes[5]).toMatchObject({ scored: 1, medianSeconds: 0 });
+  expect(report.njtEstimates.atStop.allRoutes[5]).toMatchObject({ scored: 1, medianSeconds: 180 });
+  expect(report.njtEstimates.all.allRoutes[5]!.scored).toBe(2);
+});
+
 it('keeps the first estimate in each exact window and prefers arrival over departure in either format', async () => {
   const archive = fakeArchive(), without = fakeArchive(), context = archive.schedule(), otherContext = without.schedule();
   const save = (at: number, records: ReturnType<typeof record>[], tripChanges: unknown[] = []) => {
@@ -196,7 +397,7 @@ it('honors skips and cancellations after the lower GPS bound but before the meas
   expect(njtEstimates.omittedBatches).toBe(1);
 });
 
-it('discards scores when a second vehicle reports later, while the legacy report keeps its original pass', async () => {
+it('keeps the score and the history pass when a second vehicle reports later without passing a stop', async () => {
   const archive = fakeArchive(), context = archive.schedule(), at = midnight - 300_000;
   archive.batch(at, context, [], undefined, { tripChanges: [liveChange(at, { predictionRows: [[1, 300, 0]] }),
     liveChange(at, { predictionRows: [[1, 300, 1]] }, secondTrip)] });
@@ -204,11 +405,12 @@ it('discards scores when a second vehicle reports later, while the legacy report
   const next = midnight + 86_400_000;
   archive.batch(next, context, [record(next, 23.1374, undefined, tripId, serviceDate, 'synthetic-replacement')]);
   const report = await runEtaBacktest(archive.reader, from, '2026-11-12');
-  expect(report.multiVehicleTrips.trips).toBe(1);
-  expect(report.njtEstimates.multiVehicleTripsExcluded).toBe(1);
+  expect(report.tripsWithMultipleVehicles).toBe(1);
+  expect(report.multiVehicleTrips.trips).toBe(0);
+  expect(report.njtEstimates.multiVehicleTripsExcluded).toBe(0);
   expect(report.scores.cell.all.allRoutes.scores[0]?.predicted).toBe(2);
-  expect(report.njtEstimates.all.allRoutes[5]).toMatchObject({ scored: 1, kinds: { arrival: 0, departure: 1 } });
-  expect(report.njtEstimates.all.byRoute['165T']![5]).toMatchObject({ scored: 0, abstained: { 'passed-first': 0, 'skipped-over': 0, none: 0 } });
+  expect(report.njtEstimates.all.allRoutes[5]).toMatchObject({ scored: 2, kinds: { arrival: 1, departure: 1 } });
+  expect(report.njtEstimates.all.byRoute['165T']![5]).toMatchObject({ scored: 1, medianSeconds: 0 });
 });
 
 it('counts a stop once when a second bus on the trip reaches it later', async () => {
@@ -217,11 +419,11 @@ it('counts a stop once when a second bus on the trip reaches it later', async ()
   const one = await runEtaBacktest(archive.reader, from, to);
   archive.batch(later, context, [record(later, middleLon, undefined, tripId, serviceDate, 'synthetic-other-bus')]);
   const two = await runEtaBacktest(archive.reader, from, to);
-  expect(two.multiVehicleTrips.trips).toBe(1);
+  expect(two.tripsWithMultipleVehicles).toBe(1);
   expect([one.eventsCounted, two.eventsCounted]).toEqual([1, 1]);
 });
 
-it('counts omitted batches and trips with two buses only where estimates are scored', async () => {
+it('counts omitted batches and reports extra buses independently of estimate coverage', async () => {
   const archive = fakeArchive(), context = archive.schedule(), unknown = archive.schedule('synthetic-missing');
   archive.missing.add(unknown.key);
   const omitted = { omissionReason: 'predictions-payload-limit', tripChanges: [] };
@@ -230,10 +432,11 @@ it('counts omitted batches and trips with two buses only where estimates are sco
   archive.batch(midnight + 60_000, context, [record(midnight + 60_000, 23.1374, undefined, tripId, serviceDate, 'synthetic-replacement')]);
   const full = await runEtaBacktest(archive.reader, from, to);
   expect(full.objectsSkipped['unknown-schedule']).toBe(1);
-  expect(full.njtEstimates).toMatchObject({ omittedBatches: 1, multiVehicleTripsExcluded: 1 });
+  expect(full.tripsWithMultipleVehicles).toBe(1);
+  expect(full.njtEstimates).toMatchObject({ omittedBatches: 1, multiVehicleTripsExcluded: 0 });
   // The later folder alone does not cover the trip's service date, so nothing was left out of its scores.
   const partial = await runEtaBacktest(archive.reader, to, to);
-  expect(partial.multiVehicleTrips.trips).toBe(1);
+  expect(partial.tripsWithMultipleVehicles).toBe(1);
   expect(partial.njtEstimates.multiVehicleTripsExcluded).toBe(0);
 });
 
@@ -366,7 +569,7 @@ it('splits every score set by GPS method and uses the exact 60,000 ms tight cuto
   }
 });
 
-it('checks distinct nonempty vehicles per service-date trip and blocks claims only above one percent', async () => {
+it('counts distinct nonempty bus tags per service-date trip without excluding trips with incidental reports', async () => {
   const archive = fakeArchive(), context = archive.schedule();
   archive.batch(midnight - 60_000, context, [
     record(midnight - 60_000, middleLon, undefined, tripId, serviceDate, ''),
@@ -381,15 +584,16 @@ it('checks distinct nonempty vehicles per service-date trip and blocks claims on
     record(later, middleLon, undefined, tripId, serviceDate, 'synthetic-third-vehicle'),
     record(later, middleLon, undefined, tripId, '20261111', 'synthetic-third-vehicle'),
   ]);
-  const boundary = await runEtaBacktest(archive.reader, from, '2026-11-11');
-  expect(boundary.multiVehicleTrips).toEqual({ trips: 1, ofTrips: 100, share: 0.01 });
-  expect(boundary).not.toHaveProperty('claimBlocked');
+  const one = await runEtaBacktest(archive.reader, from, '2026-11-11');
+  expect(one.tripsWithMultipleVehicles).toBe(1);
+  expect(one.multiVehicleTrips).toEqual({ trips: 0, ofTrips: 2, share: 0 });
   archive.batch(later + 1000, context, [
     record(later, middleLon, undefined, 'synthetic-second-trip', serviceDate, 'synthetic-replacement'),
   ]);
-  const blocked = await runEtaBacktest(archive.reader, from, '2026-11-11');
-  expect(blocked).toMatchObject({ multiVehicleTrips: { trips: 2, ofTrips: 100, share: 0.02 }, claimBlocked: 'multi-vehicle' });
-  expect(JSON.stringify(blocked)).not.toContain('synthetic-replacement');
+  const two = await runEtaBacktest(archive.reader, from, '2026-11-11');
+  expect(two).toMatchObject({ tripsWithMultipleVehicles: 2, multiVehicleTrips: { trips: 0, ofTrips: 2, share: 0 } });
+  expect(two).not.toHaveProperty('claimBlocked');
+  expect(JSON.stringify(two)).not.toContain('synthetic-replacement');
 });
 
 it('reports explicit arrival differences and scores every target against arrival when the share exceeds one percent', async () => {
