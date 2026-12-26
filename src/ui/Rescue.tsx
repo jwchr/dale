@@ -7,12 +7,15 @@ import { loadWalks } from '../data/rescueSchedule';
 import { byId } from '../domain/datasetIndex';
 import { hasCoordinates } from '../domain/direction';
 import { rescueOptions, type RescueOption, type RescueTransfer, type RescueWider } from '../domain/rescue';
+import { amongRows, type TrainHome } from '../domain/trainsHome';
 import { formatTime12, localHour, localYmd } from '../domain/time';
 import type { Dataset } from '../domain/types';
 import type { WalkTable } from '../domain/walks';
 import { BackupPlans } from './BackupPlans';
 import { displayStopName, type Lang, type Strings } from './i18n';
 import { rescueStrings } from './rescueStrings';
+import { TrainRow, useTrainsHome } from './TrainsHome';
+import { trainsHomeStrings } from './trainsHomeStrings';
 import { useRescueSchedule } from './useRescueSchedule';
 
 interface Props {
@@ -42,6 +45,11 @@ export function Rescue({ ds, t, lang, now, fromStopId, homeStopId, usualRouteId,
     void loadWalks().then(table => { if (active) setWalkTable(table); });
     return () => { active = false; };
   }, [needsWalks]);
+  // Trains leave from Penn, a measured walk from the Port Authority; from any other start they are not offered.
+  const homeStop = byId(ds).stops.get(homeStopId);
+  const rail = useTrainsHome(label === 'home' && !ds.meta.demo && byId(ds).stops.get(fromStopId)?.terminal === 'PABT' && hasCoordinates(homeStop)
+    ? homeStop : undefined, now);
+  const trainHomeAt = (train: TrainHome) => train.arrives + (rail.legs.get(train.station.index)?.minutes ?? 0) * 60_000;
   // Any schedule version: each stop is checked against where it stood when measured (walkCovers).
   const walks = needsWalks ? walkTable : undefined;
   // Searched once a minute, not on every screen update: the one-change search walks many stops (#225).
@@ -122,10 +130,12 @@ export function Rescue({ ds, t, lang, now, fromStopId, homeStopId, usualRouteId,
     <section className="rescue">
       <h1>{label === 'home' ? r.title : r.otherWays}</h1>
       <p className="leg">{r.leg(name(fromStopId), name(homeStopId))}</p>
-      <p className="small">{r.scheduleOnly(clock(result.searchedUntil), result.options.some((o) => o.lastOnLine))}</p>
+      <p className="small">{(rail.trains.length ? trainsHomeStrings[lang].intro : r.scheduleOnly)(clock(result.searchedUntil), result.options.some((o) => o.lastOnLine))}</p>
       {loaded.state === 'loading' && <p className="muted small" role="status">{w.loading}</p>}
-      {!soon.length && !result.nearHome.length && !result.transfers.length && <p className="warn" role="note">{r.none}{missing ? ` ${missing}` : ''}</p>}
-      <ol className="rescue-list">{result.options.map((o) => row(o))}</ol>
+      {!soon.length && !result.nearHome.length && !result.transfers.length && !rail.trains.length && <p className="warn" role="note">{r.none}{missing ? ` ${missing}` : ''}</p>}
+      <ol className="rescue-list">{amongRows(result.options, rail.trains, o => o.arrives, trainHomeAt).map(item => 'row' in item ? row(item.row)
+        : <TrainRow key={`${item.train.legs.map(leg => leg.trainNumber).join('>')}@${item.train.departs}`} train={item.train} leg={rail.legs.get(item.train.station.index)} lang={lang} clock={clock} day={day} />)}</ol>
+      {rail.outside && <p className="muted small">{trainsHomeStrings[lang].outside}</p>}
       {result.nearHome.length > 0 && (
         <>
           <h2 className="small">{w.nearTitle}</h2>
