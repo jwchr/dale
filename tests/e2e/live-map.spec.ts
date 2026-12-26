@@ -81,7 +81,7 @@ for (const lang of ['en', 'es'] as const) test(`counts and follows a commuter tr
       ? 'Train · Pascack Valley Line · NJ Transit update 100 seconds ago'
       : 'Tren · Pascack Valley Line · actualización de NJ Transit hace 100 segundos', { timeout: 1000 });
   }).toPass({ timeout: 15_000 });
-  await expect(page.locator('.live-map-speed')).toHaveText(lang === 'en' ? / · Few seats left$/ : / · Quedan pocos asientos$/);
+  await expect(page.locator('.live-map-load')).toHaveText(lang === 'en' ? 'Few seats left' : 'Quedan pocos asientos');
   await page.screenshot({ path: `test-results/map-train-load-${lang}.png` });
   const badge = page.locator('.live-map-badge');
   await expect(badge).toHaveText('PASC');

@@ -67,7 +67,7 @@ main { flex: 1; padding-bottom: 24px; }
 .demo-banner { background: var(--warn-bg); color: var(--warn-ink); border-radius: 10px; padding: 8px 12px; font-size: 0.9rem; font-weight: 600; margin-bottom: 8px; }
 .ny-day { display: block; color: #bfc9d6; font-size: .8rem; }
 .foot { color: var(--muted); font-size: 0.75rem; text-align: center; padding: 16px 0 24px; }
-.foot > span { display: block; }
+.foot > span { display: block; margin-block-end: 6px; } /* room for a link's focus ring */
 .foot .link { display: inline-flex; align-items: center; min-block-size: 44px; max-inline-size: 100%; padding: 0 8px; overflow-wrap: anywhere; text-decoration: underline; }
 .chip { min-inline-size: 44px; }
 .about-sources { overflow-wrap: anywhere; }

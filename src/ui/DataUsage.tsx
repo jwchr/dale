@@ -79,6 +79,12 @@ export function DataUsage({ api, lang, tz }: { api: string; lang: Lang; tz: stri
   const totalHour = Object.values(s.feeds).reduce((a, f) => a + f.gzipBytes, 0);
   const total = pace(totalHour);
   const days = (readAt - s.startedAt) / 864e5;
+  // The Worker counts to the nearest hour, so only a start later than that is a count still filling up. While one period
+  // is filling up, a longer one would only repeat its number, so it is left out until the shorter one is whole.
+  const periods = (s.saved ? [[copy.lastDay, s.saved.day, 1], [copy.lastWeek, s.saved.week, 7], [copy.lastMonth, s.saved.month, 30]] as const : [])
+    .map(([title, span, length]) => ({ title, ...span, filling: readAt - span.since < length * 864e5 - 36e5 }))
+    .filter((_, i, all) => i === 0 || !all[i - 1]?.filling);
+  const perDay = periods[0] && !periods[0].filling ? periods[0].bytes : total === null ? null : total * 24; // a whole day is steadier than this hour's pace
   // Problems for the summary: a whole download failing, then each item that is not ok.
   const problems: { key: string; en: string; es: string; why: [string, string] }[] = [];
   const unknown: string[] = [];
@@ -132,10 +138,8 @@ export function DataUsage({ api, lang, tz }: { api: string; lang: Lang; tz: stri
         <table className="small">
           <tbody>
             <tr><td>{copy.nowPerHour}</td><td>{show(total)}</td></tr>
-            <tr><td>{copy.lastDay}</td><td>{na}</td></tr>
-            <tr><td>{copy.lastWeek}</td><td>{na}</td></tr>
-            <tr><td>{copy.lastMonth}</td><td>{na}</td></tr>
-            <tr><td>{copy.monthEstimate}</td><td>{show(total === null ? null : total * 24 * 30)}</td></tr>
+            {periods.map(p => <tr key={p.title}><td>{p.title}{p.filling && <span className="muted high">{copy.countedSince(when(p.since))}</span>}</td><td>{size(p.bytes)}</td></tr>)}
+            <tr><td>{copy.monthEstimate}</td><td>{show(perDay === null ? null : perDay * 30)}</td></tr>
           </tbody>
         </table>
       </div>

@@ -46,8 +46,8 @@ async function harness() {
         async arrayBuffer() { reads++; return mode === 'truncated' ? body.slice(0, -1).buffer : body.buffer; } };
     },
   };
-  const archive = new HistoryArchive(storage, journal, bucket);
-  return { db, storage, journal, bucket, archive, objects, calls, contextKey, mode: (value: string) => { mode = value; },
+  const clock = { at: 0 }, archive = new HistoryArchive(storage, journal, bucket, undefined, () => clock.at);
+  return { clock, db, storage, journal, bucket, archive, objects, calls, contextKey, mode: (value: string) => { mode = value; },
     ambiguousWrite: () => { throwAfterWrite = true; }, readCount: () => reads };
 }
 describe('verified permanent private archive', () => {
@@ -172,6 +172,51 @@ describe('verified permanent private archive', () => {
     expect(h.archive.reserveRaw(1, 2, 2, 0, NOW)).toBe('free-storage-budget');
     await h.archive.flush(NOW);
     expect(h.archive.status(NOW).verifiedObjects).toBe(2); expect(h.calls.length).toBeGreaterThan(0);
+  });
+  it('counts what was reserved in the last day, week and month, and says when a young count began', async () => {
+    const HOUR = 3600_000, h = await harness(), start = Date.parse('2026-11-04T00:10:00Z');
+    h.db.prepare('INSERT INTO dale_archive_meta(id,body) VALUES(1,?)').run(JSON.stringify({ v: 1, reservedBytes: 5_000, verifiedObjects: 0, failures: 0, reason: 'ready' }));
+    expect(h.archive.status(start).saved).toBeUndefined();
+    const save = (hours: number, bytes = 100) => { h.journal.setEnabled(true, start + hours * HOUR); expect(h.archive.reserveRaw(bytes, 0, 0, 0, start + hours * HOUR)).toBeUndefined(); };
+    const saved = (hours: number) => h.archive.status(start + hours * HOUR).saved!;
+    // Twice in the first hour: the first mark holds the total from before both, never the 5,000 already there.
+    save(0); save(0.5);
+    expect(saved(0.6)).toEqual({ day: { bytes: 200, since: start }, week: { bytes: 200, since: start }, month: { bytes: 200, since: start } });
+    for (let hour = 1; hour < 40 * 24; hour++) {
+      if (hour < 900 || hour > 910) save(hour); // eleven hours with nothing saved
+      // A window that starts among those hours counts from the next save.
+      if (hour === 929) expect(saved(hour).day).toEqual({ bytes: (929 - 910) * 100, since: start - 10 * 60_000 + 905 * HOUR });
+    }
+    const at = 40 * 24 - 1, from = (days: number) => start - 10 * 60_000 + (at - days * 24) * HOUR;
+    expect(saved(at)).toEqual({ day: { bytes: 25 * 100, since: from(1) }, week: { bytes: (7 * 24 + 1 - 11) * 100, since: from(7) }, month: { bytes: (30 * 24 + 1 - 11) * 100, since: from(30) } });
+    // Nothing saved in the whole window.
+    expect(saved(at + 26).day.bytes).toBe(0);
+    // Each hour's slot is reused, so the table stays at 32 days.
+    expect(Number(h.db.prepare('SELECT COUNT(*) AS n FROM dale_archive_marks').get()!.n)).toBeLessThanOrEqual(768);
+  });
+  it('counts a save under the hour it reserved in, not the hour its upload began', async () => {
+    const HOUR = 3600_000, h = await harness(), began = Date.parse('2026-11-04T10:55:00Z'); h.journal.setEnabled(true, began);
+    expect(h.archive.reserveRaw(10, 0, 0, 0, began - 5 * HOUR)).toBeUndefined();
+    h.clock.at = began + 7 * 60_000;
+    expect(h.archive.reserveRaw(100, 0, 0, 0, began)).toBeUndefined();
+    expect(h.archive.status(began + 24 * HOUR + 5 * 60_000).saved!.day.bytes).toBe(100);
+  });
+  it('keeps the whole day when a save that began before the hour reserves after a later one', async () => {
+    const HOUR = 3600_000, h = await harness(), start = Date.parse('2026-11-04T10:55:00Z'); h.journal.setEnabled(true, start);
+    expect(h.archive.reserveRaw(10, 0, 0, 0, start - 5 * HOUR)).toBeUndefined();
+    expect(h.archive.reserveRaw(100, 0, 0, 0, start + 6 * 60_000)).toBeUndefined();
+    expect(h.archive.reserveRaw(50, 0, 0, 0, start)).toBeUndefined();
+    const next = h.archive.status(start + 23 * HOUR + 5 * 60_000);
+    expect(next.saved!.day.bytes).toBe(150);
+    expect(next).not.toHaveProperty('markedAt');
+  });
+  it('counts what the finished-day files reserve too, when they are the first thing saved in an hour', async () => {
+    const HOUR = 3600_000, h = await harness(), start = Date.parse('2026-11-04T00:10:00Z'); h.journal.setEnabled(true, start);
+    expect(h.archive.reserveRaw(100, 0, 0, 0, start)).toBeUndefined();
+    expect(h.archive.reserveDerivedBytes(50, start + 25 * HOUR)).toBe(true);
+    expect(h.archive.status(start + 25 * HOUR).saved!.day.bytes).toBe(50);
+    expect(h.archive.reserveRaw(7, 0, 0, 0, start + 26 * HOUR)).toBeUndefined();
+    expect(h.archive.status(start + 26 * HOUR).saved!.day.bytes).toBe(57);
   });
   it('does not reset operation allowance across a calendar-month boundary', async () => {
     const h = await harness(); h.db.prepare('INSERT INTO dale_archive_days(day,class_a,class_b) VALUES(?,?,?)').run('2026-10-31', 3_000_000, 0);

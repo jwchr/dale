@@ -124,7 +124,7 @@ for (const lang of ['en', 'es'] as const) {
     await map.getByRole('button', { name: t.progress.hideMap, exact: true }).click();
     await screenshot(page, lang, 'after', 'dashboard');
 
-    await expect(footer).toHaveText(`${t.footerData} ${t.aboutSources} › ${dataStrings[lang].title} ›`);
+    await expect(footer).toHaveText(`${t.footerData} ${t.aboutSources} › ${t.stats.title} › ${dataStrings[lang].title} ›`);
     await openAbout.click();
     const about = page.locator('.about-sources');
     await expect(about.getByRole('heading', { level: 1 })).toHaveText(t.aboutSources);

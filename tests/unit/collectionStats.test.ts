@@ -25,6 +25,17 @@ describe('parseCollection', () => {
     expect(s.records).toEqual({ getVehiclePositions: { at: 5_000, records: 512 }, getAlerts: { at: 7_000, records: 151 } });
   });
 
+  it('reads how much was saved lately, and nothing from a Worker that does not count it or sends a broken count', () => {
+    const b = body() as { collection: { archive: Record<string, unknown> } }, one = { bytes: 5, since: 7 };
+    expect(parseCollection(b)!.saved).toBeNull();
+    b.collection.archive.saved = { day: one, week: one, month: one, other: 1 };
+    expect(parseCollection(b)!.saved).toEqual({ day: one, week: one, month: one });
+    b.collection.archive.saved = { day: one, week: one, month: { bytes: -1, since: 7 } };
+    expect(parseCollection(b)!.saved).toBeNull();
+    b.collection.archive.saved = { day: { bytes: 5, since: 1e20 }, week: one, month: one }; // no date can show that moment
+    expect(parseCollection(b)!.saved).toBeNull();
+  });
+
   it("reads the Worker's own feed checks and warnings; an unknown status is 'other', never dropped (Neon on #391)", () => {
     const b = body() as { collection: Record<string, unknown> };
     b.collection.dataChecks = { at: 9_000, feeds: { getAlerts: 'ok', getTripUpdates: 'no-answer', odd: 'maybe', n: 3 }, flags: ['river-line-low', 'feed-empty:getAlerts', 4] };
