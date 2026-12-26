@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { expect, it, vi } from 'vitest';
 import { packRawAnswers, rawPackName, type RawPackManifest } from '../../src/domain/rawPack';
@@ -250,6 +250,22 @@ it('rejects an oversized pack before reading the object body', async () => {
   expect(arrayBuffer).not.toHaveBeenCalled();
   expect(take).toHaveBeenCalledExactlyOnceWith(start, 'bundle-invalid');
 });
+
+it('keeps no more than two full packs in memory when damaged saves overlap, and still finishes', async () => {
+  const { bucket, put, pack, reader } = packFixture();
+  const big = () => randomBytes(10_500_000).toString('base64');
+  const range = { from: start, to: start + 5 * 30_000 };
+  // Three packs of about 10.5 MB, each still open when the next one starts.
+  const packs = [0, 1, 2].map(i => pack([put(start + i * 30_000, big()), put(start + (i + 3) * 30_000)]));
+  const seen: (string | number)[] = [];
+  const step = await reader.step(range, originalsCursor(range), performance.now() + 60_000, (at, value) => {
+    seen.push(typeof value === 'string' ? `${value} ${at}` : at);
+    return true;
+  });
+  expect(step.done).toBe(true);
+  expect(seen).toEqual([start, start + 30_000, `too-many ${start + 60_000}`, start + 90_000, start + 120_000]);
+  expect(bucket.get.mock.calls.map(([key]) => key)).toEqual(packs.slice(0, 2));
+}, 30_000);
 
 it.each([false, true])('resumes an old standalone cursor with last-listed-key case %s', async wasLast => {
   const { put, pack, reader } = packFixture();

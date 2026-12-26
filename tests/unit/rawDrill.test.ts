@@ -133,6 +133,30 @@ it('does not print errors or connect outside localhost on a reader failure', asy
   ]);
 });
 
+it('refuses a listing whose rows are bare keys instead of skipping them', async () => {
+  const { cli, fetcher, key } = archive();
+  const answered = fetcher.getMockImplementation()!;
+  fetcher.mockImplementation(async (url, init) => url.pathname === '/list'
+    ? Response.json({ objects: [[key, 1], `${prefix}${at + 1}-${'b'.repeat(64)}.json.gz`] }) : answered(url, init));
+  expect(await cli([`--days=${day}`, '--per-feed=all'])).toEqual({ code: 1, report: { feeds: {}, reasons: { 'reader-failed': 1 } } });
+});
+
+it('stops reading an object that is far larger than any saved answer', async () => {
+  const { cli, fetcher, key } = archive();
+  const answered = fetcher.getMockImplementation()!;
+  let sent = 0;
+  fetcher.mockImplementation(async (url, init) => url.searchParams.get('key') !== key ? answered(url, init)
+    : new Response(new ReadableStream({ pull(controller) {
+      if (sent >= 200_000_000) return controller.close();
+      sent += 4_000_000;
+      controller.enqueue(new Uint8Array(4_000_000));
+    } })));
+  const { code, report } = await cli();
+  expect(code).toBe(1);
+  expect(report.feeds[feed].single).toMatchObject({ bad: 1, reasons: { 'reader-failed': 1 } });
+  expect(sent).toBeLessThan(80_000_000);
+});
+
 it('checks every answer of the one feed asked for', async () => {
   const { cli, entries, fetcher } = archive();
   const at30 = Array.from({ length: 30 }, (_, i) => answer(at + 15 * 60_000 + i * 30_000, `answer ${i}`));
