@@ -121,6 +121,19 @@ describe('Bus Lock waiting evidence', () => {
     expect(s.lock.status).toBe('cancelled');
     expect(getScheduleProjection(s, times, dep.departs).reason).toBe('cancelled');
   });
+
+  it('keeps the newest time NJ Transit reported the cancellation, never one from the future or another trip', () => {
+    const cancel = (s: ReturnType<typeof waiting>, observedAt?: number, tripInstanceId = dep.tripInstanceId) =>
+      reduceBusSession(s, { type: 'official_cancellation', tripInstanceId, observedAt, now: dep.departs });
+    let s = cancel(waiting(), dep.departs + 1);
+    expect(s.lock.status).toBe('cancelled');
+    expect(s.cancelledAt).toBeUndefined();
+    s = cancel(s, dep.departs - MIN);
+    expect(s.cancelledAt).toBe(dep.departs - MIN);
+    for (const same of [cancel(s), cancel(s, dep.departs - 2 * MIN), cancel(s, dep.departs, 'other@20261104')]) expect(same).toBe(s);
+    expect(reduceBusSession(s, { type: 'feed_status', tripInstanceId: dep.tripInstanceId, state: 'unreachable', now: dep.departs }).cancelledAt)
+      .toBe(dep.departs - MIN);
+  });
 });
 
 describe('Bus Lock vehicle evidence', () => {
