@@ -2,11 +2,11 @@
 // https://www.openstreetmap.org/copyright
 // Save the response to this Overpass query, then pass it as --osm:
 // [out:json][timeout:600][maxsize:1500000000];
-// way["highway"~"^(motorway|motorway_link|trunk|trunk_link|primary|primary_link|secondary|secondary_link|tertiary|tertiary_link|unclassified|residential|living_street)$"]["area"!="yes"]["access"!~"^(no|private)$"]["motor_vehicle"!~"^(no|private)$"](40.74,-74.27,41.01,-73.93)->.r;
+// way["highway"~"^(motorway|motorway_link|trunk|trunk_link|primary|primary_link|secondary|secondary_link|tertiary|tertiary_link|unclassified|residential|living_street)$"]["area"!="yes"](40.74,-74.27,41.01,-73.93)->.r;
 // .r out body qt;
 // node(w.r);
 // out skel qt;
-// node(w.r)["highway"~"^(traffic_signals|stop)$"];
+// (node(w.r)["highway"~"^(traffic_signals|stop)$"];node(w.r)["barrier"];node(w.r)["access"];node(w.r)["vehicle"];node(w.r)["motor_vehicle"];node(w.r)["motorcar"];);
 // out tags qt;
 // rel["type"="restriction"](40.74,-74.27,41.01,-73.93);
 // out body qt;
@@ -22,11 +22,14 @@ const MAX_BYTES = 1_500_000;
 const METRES_PER_DEGREE = Math.PI * 6_371_000 / 180;
 const SCALE = ROAD_FORMAT.coordinateScale;
 const CLASSES = new Map(DRIVING_MODEL.classes.map(({ highway }, i) => [highway, i]));
-// "destination" allows a visit but not driving through, so a route may not use that road as a shortcut.
-const BLOCKED = /^(no|private|destination)$/;
-const CLOSURE = /(?:^|;)\s*(?:no|private|destination)\s*@/;
-const CAR_ACCESS = ['access', 'motor_vehicle', 'motorcar'];
-const MAX_MPH = 75;
+// Anything else, such as "destination", "customers" or "delivery", does not let every driver through.
+const OPEN = /^(yes|permissive|designated|public)$/;
+// The most specific tag wins: motorcar=yes opens a road marked access=private.
+const CAR_ACCESS = ['motorcar', 'motor_vehicle', 'vehicle', 'access'];
+const TRUCK_SIZE = /\b(height|width|length|weight|axleload|bogieweight|axles)\b/;
+// A gate, bollard or chain that does not say cars may pass counts as closed: a detour is safer than a locked gate.
+const PASSABLE = /^(toll_booth|entrance|height_restrictor|kerb|cattle_grid|border_control|no)$/;
+const KM_PER_MILE = 1.609344;
 const ENDPOINT = { lat: 0, lon: 0, control: 0 };
 
 function drivingDirection({ oneway, junction, highway }) {
@@ -44,11 +47,32 @@ function conditionalDirection(value) {
   return directions;
 }
 
+function carAccess(tags, direction) {
+  for (const key of CAR_ACCESS) {
+    const value = (direction && tags[`${key}:${direction}`]) ?? tags[key];
+    if (value !== undefined) return OPEN.test(value);
+  }
+}
+
+function closedAtTimes(tags, direction) {
+  return CAR_ACCESS.some(key => [`${key}:conditional`, `${key}:${direction}:conditional`].some(name =>
+    [...(tags[name] ?? '').matchAll(/(?:^|;)\s*([a-z_]+)\s*@\s*(\([^)]*\)|[^;]*)/g)]
+      .some(([, value, condition]) => !OPEN.test(value) && !TRUCK_SIZE.test(condition))));
+}
+
+const directionMask = allowed => Number(allowed('forward')) + 2 * Number(allowed('backward'));
+
+function closedToCars(tags = {}) {
+  const access = carAccess(tags);
+  return access === undefined ? tags.barrier !== undefined && !PASSABLE.test(tags.barrier) : !access;
+}
+
 function postedSpeed(value) {
-  if (!/^\d+(?:\.\d+)?(?: mph)?$/.test(value ?? '')) return 0;
-  const speed = Math.round(Number(value.replace(/ mph$/, '')) * 100);
+  const [, number, unit] = /^(\d+(?:\.\d+)?) ?(mph|km\/h|kmh|kph)?$/.exec(value ?? '') ?? [];
+  // OpenStreetMap speeds without a unit are in km/h.
+  const speed = Math.round(Number(number ?? 0) * 100 / (unit === 'mph' ? 1 : KM_PER_MILE));
   // A typing mistake such as 350 for 35 would promise a drive nobody can make. Fall back to the road class.
-  return speed > 0 && speed <= MAX_MPH * 100 ? speed : 0;
+  return speed > 0 && speed <= DRIVING_MODEL.maxMph * 100 ? speed : 0;
 }
 
 function readOsm(osm, stats) {
@@ -57,6 +81,7 @@ function readOsm(osm, stats) {
   }
   const nodes = new Map();
   const controls = new Map();
+  const closed = new Set();
   const ways = new Map();
   const restrictions = [];
   for (const element of osm.elements) {
@@ -69,29 +94,32 @@ function readOsm(osm, stats) {
         nodes.set(element.id, { lat, lon, hits: 0, junction: -1 });
       }
       const control = element.tags?.highway;
+      if (closedToCars(element.tags)) closed.add(element.id);
       if (control === 'traffic_signals') controls.set(element.id, 1);
       if (control === 'stop' && !controls.has(element.id)) controls.set(element.id, 2);
     } else if (element.type === 'way') {
       const tags = element.tags ?? {};
       const road = CLASSES.get(tags.highway);
-      if (road === undefined || tags.area === 'yes' || CAR_ACCESS.some(key => BLOCKED.test(tags[key]))) {
+      const directions = drivingDirection(tags);
+      const open = directions & directionMask(direction => carAccess(tags, direction) !== false);
+      const always = open & directionMask(direction => !closedAtTimes(tags, direction));
+      if (road === undefined || tags.area === 'yes' || !open) {
         stats.waysSkipped.accessOrClass++;
       } else if (tags.oneway === 'reversible') {
         stats.waysSkipped.reversible++;
-      } else if (CAR_ACCESS.some(key => CLOSURE.test(tags[key + ':conditional']))) {
+      } else if (!always) {
         stats.waysSkipped.conditionalClosure++;
       } else {
         if (!Array.isArray(element.nodes) || element.nodes.length < 2) {
           throw new Error('Invalid Overpass way. Fetch the full query again.');
         }
-        const directions = drivingDirection(tags);
         // A direction must remain legal during every listed time window.
-        const allowed = directions & conditionalDirection(tags['oneway:conditional']);
+        const allowed = always & conditionalDirection(tags['oneway:conditional']);
         if (!allowed) {
           stats.conditionalDirections.dropped++;
           continue;
         }
-        if (allowed !== directions) stats.conditionalDirections.narrowed++;
+        if (allowed !== always) stats.conditionalDirections.narrowed++;
         const speed = postedSpeed(tags.maxspeed);
         ways.set(element.id, {
           ids: element.nodes, road, speed: speed === DRIVING_MODEL.classes[road].mph * 100 ? 0 : speed,
@@ -102,7 +130,10 @@ function readOsm(osm, stats) {
       restrictions.push(element);
     }
   }
-  for (const [id, node] of nodes) node.control = controls.get(id) ?? 0;
+  for (const [id, node] of nodes) {
+    node.control = controls.get(id) ?? 0;
+    node.closed = closed.has(id);
+  }
   for (const way of ways.values()) {
     for (const id of way.ids) {
       const node = nodes.get(id);
@@ -119,6 +150,8 @@ function splitWays(nodes, ways) {
   const junctions = [];
   const edges = [];
   const junction = node => {
+    // Roads that meet at a closed gate each end there, so nothing drives through it.
+    if (node.closed) return junctions.push({ ...node, out: [], in: [] }) - 1;
     if (node.junction === -1) {
       node.junction = junctions.length;
       junctions.push({ ...node, out: [], in: [] });
@@ -130,7 +163,7 @@ function splitWays(nodes, ways) {
     let start = 0;
     for (let i = 1; i < points.length; i++) {
       const point = points[i];
-      if (!point.end && point.hits < 2) continue;
+      if (!point.end && !point.closed && point.hits < 2) continue;
       const a = junction(points[start]);
       const b = junction(point);
       const edge = { a, b, points: points.slice(start, i + 1), way, index: edges.length, order: way.edges.length };
@@ -317,10 +350,13 @@ function pathsThroughWays(start, via, exits) {
       if (arcStart(edge, direction) !== node) continue;
       const along = [...path];
       let i = edge.order;
+      let at = node;
       for (let count = 0; count < size; count++) {
         const next = way.edges[i];
+        if (count && arcStart(next, direction) !== at) break;
+        at = arcEnd(next, direction);
         along.push(arcId(next, direction));
-        walk(arcEnd(next, direction), member + 1, along);
+        walk(at, member + 1, along);
         i += direction ? -1 : 1;
         if (i < 0 || i >= size) {
           if (!closed) break;
@@ -349,7 +385,6 @@ function restrictionGroups(restriction, ways, nodes, arcs) {
   const viaNode = via.length === 1 && via[0].type === 'node';
   if (!viaNode && via.some(m => m.type !== 'way')) return 'unsupportedVia';
   const middle = viaNode ? [] : via.map(m => ways.get(m.ref));
-  if (middle.some(way => !way)) return 'missingRoad';
 
   const arrives = from.flatMap(m => {
     const way = ways.get(m.ref);
@@ -360,7 +395,9 @@ function restrictionGroups(restriction, ways, nodes, arcs) {
   if (viaNode && !(junction >= 0)) return 'missingJunction';
   const exits = new Map();
   const hasTo = to.some(m => ways.has(m.ref));
-  if (!hasTo && !viaNode) return 'missingRoad';
+  // The rest of an only-turn may use a road that is not in the map. Nothing else may be driven, so it stops there.
+  const cutShort = !viaNode && (!hasTo || middle.some(way => !way));
+  if (cutShort && !kinds.some(kind => kind.startsWith('only_'))) return 'missingRoad';
   for (const member of to) {
     const way = ways.get(member.ref);
     if (!way) continue;
@@ -377,6 +414,12 @@ function restrictionGroups(restriction, ways, nodes, arcs) {
     const start = arcEnd(edge, direction);
     if (viaNode && start !== junction) continue;
     const fromArc = arcId(edge, direction);
+    if (cutShort) {
+      if (middle[0] && !wayArcs(middle[0]).some(arc => arcStart(arc.edge, arc.direction) === start)) continue;
+      matched = true;
+      if (arcs[fromArc] >= 0) groups.push({ from: arcs[fromArc], only: true, paths: [{ next: [], blocked: true }] });
+      continue;
+    }
     const paths = viaNode ? (exits.get(start) ?? []).map(arc => [arc]) : pathsThroughWays(start, middle, exits);
     if (!paths.length && (!viaNode || hasTo)) continue;
     matched = true;
