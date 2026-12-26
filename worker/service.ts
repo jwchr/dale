@@ -51,8 +51,11 @@ import { TrainLateness, TRAIN_LATENESS_FEED, trainLatenessHealth } from './train
 import { FLEET2_PATH, FLEET3_PATH, FLEET_CACHE_S, FLEET_PATH, fleetMaxAgeMs } from '../src/domain/fleet';
 import { StatsStore, STATS_OFF } from './stats-store';
 import { readTrainPositions } from './train-fleet';
+import { readSavedTrainUpdates, readTrainUpdates } from './live-trains';
+import { freshTrainReading, LIVE_TRAINS_CACHE, LIVE_TRAINS_PATH, unavailableTrains, type LiveTrainReading } from '../src/domain/liveTrains';
 
 const isFleetPath = (path: string) => path === FLEET_PATH || path === FLEET2_PATH || path === FLEET3_PATH;
+const isFleetOrTrainsPath = (path: string) => isFleetPath(path) || path === LIVE_TRAINS_PATH;
 const riverTableLastDate = Object.keys(riverLineTrips).sort().at(-1);
 interface Storage extends Partial<HistoryStorage> {
   kv?: { put(key: string, value: unknown): void };
@@ -97,6 +100,7 @@ interface Saved { gateBudget?: RequestBudget; busBudget?: RequestBudget; railGtf
   midPollAt?: number; vehicles?: SavedFeed; updates?: SavedFeed }
 /** Raw-only bus alerts give up sooner than the live feeds' 15 seconds (Neon Nov26 e, #301 P2). */
 const PABT_KEY = 'pabt-v1';
+const LIVE_TRAINS_KEY = 'live-trains-v1';
 /** The Data page's newest readings (/v1/latest), saved so a restart does not blank the page. */
 const GHOST_BOARD_HEALTH_RESET = 'ghost-board-health-reset-v1';
 const ALERTS_TIMEOUT_MS = 8_000;
@@ -217,6 +221,9 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
     /** When this Durable Object instance started, in memory only: /v1/status shows it so restarts can be counted (Dec 5 gate gaps). */
     private readonly bootedAt = clock();
     private readonly latest = new LatestReadings(this.noteLimit('latest-readings'));
+    private trainUpdates?: LiveTrainReading;
+    private storedTrainUpdates?: LiveTrainReading;
+    private savingTrainUpdates = false;
 
     /** Kept in the saved relay state. It rides on that state's next normal save (every poll starts with one), so a refusal never
      *  adds a database write of its own. */
@@ -256,6 +263,8 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
           try { this.latest.restore(new Map([[key, await ctx.storage.get(key)]]), restoredAt); }
           catch { /* An unreadable saved answer only means that feed fills again when it answers. */ }
         }
+        try { this.trainUpdates = this.storedTrainUpdates = readSavedTrainUpdates(await ctx.storage.get(LIVE_TRAINS_KEY)); }
+        catch { /* Live trains fill again on the next good poll. */ }
         if (stored && Number.isFinite(stored.authAt) && Number.isFinite(stored.pollAt)) {
           const failure = stored.failures?.authentication;
           // A login cut off mid-call left its time but neither a token nor a failure record (Neon, #486).
@@ -755,6 +764,20 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       this.saved.vehicles = keepFresh(this.saved.vehicles, feeds.vehicles, now);
       this.saved.updates = keepFresh(this.saved.updates, packPredictions(feeds.updates, now), now);
     }
+    private saveTrainUpdates(now: number) {
+      const current = this.trainUpdates;
+      if (!current || current === this.storedTrainUpdates || this.savingTrainUpdates || !freshTrainReading(current, now)) return;
+      const failed = () => { this.savingTrainUpdates = false; this.saved.rawArchive!.failures++; };
+      try {
+        if (!this.journal?.reserveSpareWrites(1, now)) return;
+        this.savingTrainUpdates = true;
+        // Not awaited, so a slow or failed copy never holds up the raw archive or the next poll's code.
+        void this.ctx.storage.put(LIVE_TRAINS_KEY, current).then(() => {
+          this.storedTrainUpdates = current;
+          this.savingTrainUpdates = false;
+        }, failed);
+      } catch { failed(); }
+    }
     private boardGap(at: number, until = at) {
       try { this.ghostBoard?.failed(at, until); } catch { /* Private index health never interrupts raw collection. */ }
     }
@@ -930,6 +953,15 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
             const trains = readTrainPositions(answer.bytes, answer.receivedAt);
             if (trains) this.stats?.setTrains({ sourceAt: answer.receivedAt, ...trains });
           }
+          const updates = result.responses.find(response => response.feed === 'rail-getTripUpdates');
+          if (updates) {
+            const next = readTrainUpdates(updates.bytes, updates.receivedAt), prior = this.trainUpdates;
+            if (!next) this.saved.rawArchive!.failures++;
+            else if (!prior || next.feedAt > prior.feedAt || (next.feedAt === prior.feedAt
+              && (next.omitted !== prior.omitted || JSON.stringify(next.trains) !== JSON.stringify(prior.trains)))) {
+              this.trainUpdates = next;
+            }
+          }
         } catch { this.saved.rawArchive!.failures++; }
       }
       // After the rail feeds, so with RailData and BUSDV2 at most five connections are open at once.
@@ -1019,6 +1051,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       if (statsAnswer) await this.stats?.addVehicleRows(statsAnswer.rows, statsAnswer.at, clock())
         .catch(() => { /* Derived stats cannot interrupt raw collection. */ });
       await this.stats?.saveTrains(clock()).catch(() => { /* The next train answer is saved instead. */ });
+      this.saveTrainUpdates(clock());
       return polled;
     }
     async fetch(request: Request): Promise<Response> {
@@ -1049,10 +1082,16 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         if (result === 'unavailable') return ownerRoutesError('archive-budget', 503);
         return new Response(null, { status: result === 'armed' ? 202 : 409, headers: privateOwnerHeaders });
       }
-      if (isFleetPath(url.pathname)) {
+      if (isFleetOrTrainsPath(url.pathname)) {
         if (request.method !== 'GET') return new Response(null, { status: 405, headers: { allow: 'GET' } });
         if (hasQuery(url)) return new Response(null, { status: 400 });
         await this.ready;
+        if (url.pathname === LIVE_TRAINS_PATH) {
+          const trains = this.trainUpdates;
+          return trains && freshTrainReading(trains, clock())
+            ? Response.json(trains, { headers: { 'cache-control': LIVE_TRAINS_CACHE } })
+            : Response.json(unavailableTrains(trains), { headers: { 'cache-control': 'no-store' } });
+        }
         // Read-only: the same wake as a Stats read, never an NJ Transit request or a demand refresh.
         // /v2/fleet keeps its two-minute trains: an app copy from before D118 rejects a whole answer holding an older one.
         const fleet = url.pathname === FLEET_PATH ? await this.stats?.fleet(clock())
@@ -1297,7 +1336,7 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
         if (url.pathname === ROAD_PATH) return Response.json({ error: 'routing_origin' }, { status: 403, headers });
         return reply('Origin not allowed', 403);
       }
-      if (isFleetPath(url.pathname) && request.method !== 'GET' && request.method !== 'OPTIONS') {
+      if (isFleetOrTrainsPath(url.pathname) && request.method !== 'GET' && request.method !== 'OPTIONS') {
         headers.set('allow', 'GET');
         return reply('Method not allowed', 405);
       }
@@ -1398,9 +1437,10 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
           return reply(body, response.status);
         } catch { return reply('Arrival confidence unavailable', 503); }
       }
-      if (!['/v1/live', '/v1/status', '/v1/departures', '/v1/collection', '/v1/rail', '/v1/gates', '/v1/pabt-gates', BUSES_PATH, STATS_PATH, FLEET_PATH, FLEET2_PATH, FLEET3_PATH, LATEST_PATH].includes(url.pathname)) return reply('Not found', 404);
+      if (!isFleetOrTrainsPath(url.pathname) && !['/v1/live', '/v1/status', '/v1/departures', '/v1/collection', '/v1/rail', '/v1/gates', '/v1/pabt-gates', BUSES_PATH, STATS_PATH, LATEST_PATH].includes(url.pathname)) return reply('Not found', 404);
       if (url.pathname === BUSES_PATH && url.search) return reply('Invalid buses query', 400);
       if (isFleetPath(url.pathname) && hasQuery(url)) return reply('Invalid fleet query', 400);
+      if (url.pathname === LIVE_TRAINS_PATH && hasQuery(url)) return reply('Invalid trains query', 400);
       if (url.pathname === LATEST_PATH && hasQuery(url)) return reply('Invalid latest query', 400);
       if (url.pathname === STATS_PATH && url.search) return reply('Invalid stats query', 400);
       if (url.pathname === '/v1/gates' && url.search) return reply('Invalid gates query', 400);
@@ -1423,7 +1463,7 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
         headers.set('content-type', 'application/json');
         const body = await response.text();
         if (url.pathname === LATEST_PATH && response.ok) headers.set('cache-control', 'public, max-age=30');
-        if (response.ok && (isFleetPath(url.pathname) || ['/v1/live', '/v1/departures', '/v1/rail', '/v1/collection', BUSES_PATH].includes(url.pathname))) {
+        if (response.ok && (isFleetOrTrainsPath(url.pathname) || ['/v1/live', '/v1/departures', '/v1/rail', '/v1/collection', BUSES_PATH].includes(url.pathname))) {
           headers.set(LIVE_ANSWERED_AT_HEADER, String(Date.now()));
           headers.set('access-control-expose-headers', LIVE_ANSWERED_AT_HEADER);
         }
@@ -1436,11 +1476,14 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
         }
         if (isFleetPath(url.pathname)) {
           if (response.status === 200) headers.set('cache-control', FLEET_CACHE);
-          if (response.status === 503) headers.set('retry-after', '60');
         }
+        if (url.pathname === LIVE_TRAINS_PATH && response.ok && response.headers.get('cache-control') === LIVE_TRAINS_CACHE) {
+          headers.set('cache-control', LIVE_TRAINS_CACHE);
+        }
+        if (isFleetOrTrainsPath(url.pathname) && response.status === 503) headers.set('retry-after', '60');
         return reply(body, response.status);
       } catch {
-        if (isFleetPath(url.pathname)) headers.set('retry-after', '60');
+        if (isFleetOrTrainsPath(url.pathname)) headers.set('retry-after', '60');
         return reply('Live feed unavailable', 503);
       }
     },
