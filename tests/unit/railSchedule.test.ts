@@ -131,6 +131,13 @@ describe('rail trip search', () => {
     }
   });
 
+  it('reports coverage when the change on the last night could be to a train of the next, unlisted day', () => {
+    const s = schedule([inbound('late', 1425, 1435), outbound('next day', 10, 40)]);
+    const late = { at: at('23:30', '2026-12-29'), horizonMs: 20 * minute };
+    expect(railTrips(s, query(late))).toEqual({ state: 'outside-timetable', from: late.at, until: late.at + late.horizonMs });
+    expect(numbers(found(s, { ...late, at: at('23:30') }))).toEqual([['late', 'next day']]);
+  });
+
   it('cannot change on a train that skips Secaucus or at a station other than Secaucus', () => {
     const s = schedule([
       train('NEC', 'skips', [call(penn, 480), call(hoboken, 490)]),
