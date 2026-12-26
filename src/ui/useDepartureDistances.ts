@@ -6,6 +6,8 @@ import { reportedRouteDistance } from '../domain/routeDistance';
 import type { Dataset } from '../domain/types';
 import { useRouteGeometry } from './useRouteGeometry';
 interface Fix { gps: VehicleObservation; receivedAt: number }
+/** A waiting bus can fill up without moving: that is the same place, not two reports that disagree. */
+const place = ({ load: _load, ...rest }: VehicleObservation) => JSON.stringify(rest);
 /** Ephemeral exact-query evidence only; poll failures retain a frozen, aging fix. */
 export function useDepartureDistances(ds: Dataset, api: string | undefined, queries: DepartureRequest[], batch: DepartureBatch | undefined, now: number) {
   const geometry = useRouteGeometry(ds, api), identity = JSON.stringify([api, ds.meta.feedVersion]);
@@ -26,7 +28,7 @@ export function useDepartureDistances(ds: Dataset, api: string | undefined, quer
           || batch.receivedAt - item.gps.observedAt > LIVE_MAX_AGE_MS) continue;
         const old = fixes.get(key);
         if (!old || item.gps.observedAt > old.gps.observedAt) fixes.set(key, { gps: item.gps, receivedAt: batch.receivedAt });
-        else if (item.gps.observedAt === old.gps.observedAt && JSON.stringify(item.gps) !== JSON.stringify(old.gps)) fixes.delete(key);
+        else if (item.gps.observedAt === old.gps.observedAt && place(item.gps) !== place(old.gps)) fixes.delete(key);
       }
       return { identity, fixes };
     });

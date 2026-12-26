@@ -77,7 +77,7 @@ terms do not allow it gets an owner-key page instead.
 | --- | --- | --- | --- | --- |
 | E1 | Count of scheduled trips that showed up; per-route score of NJ Transit's estimates | D102 | Stats shows, per route and day, scheduled trips vs trips seen live, and how far NJ Transit's estimates were off, with the sample size | open |
 | E2 | Smooth chase map dot | D102 | The bus dot glides between reports instead of jumping, and never moves past the last reported position | done, #501 |
-| E3 | Bus crowding; per-car train crowding | D102 | Where the feed carries crowding, the bus or train shows it with source and age; where it does not, nothing is shown | open |
+| E3 | Bus crowding; per-car train crowding | D102 | Where the feed carries crowding, the bus or train shows it with source and age; where it does not, nothing is shown | built Dec 25; reaches riders with the next Worker deploy |
 | E4 | Lincoln Tunnel helix traffic, refreshed by tapping the time (its outside data source goes through the Control Center's API list first) | D102 | See the item | open |
 | E5 | Trains and PATH in Get me home (`docs/plans/2026-12-10-trains-and-path-home.md`) | D103 | See the plan | open |
 | E6 | Gate countdown without GPS; hide direction buttons while in New York; Chase page redesign | D96, D97, D98 | See the decisions | open |

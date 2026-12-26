@@ -57,3 +57,15 @@ it('drops a train whose id is too long to be real, when decoded and when read ba
   expect(readSavedTrains({ sourceAt: STATS_NOW, fixes: [fix] })).toBeUndefined();
   expect(readSavedTrains({ sourceAt: STATS_NOW, fixes: [{ ...fix, id: 'x'.repeat(120) }] })?.fixes).toHaveLength(1);
 });
+
+it('keeps how full a train is only when NJ Transit sent it, through a save too', () => {
+  const read = (patch: Report) => readTrainPositions(binaryFeed([row('synthetic-nec', patch)]), STATS_NOW)!.fixes;
+  // The field's default is 0, "empty": a train that sent nothing must not read as an empty one.
+  expect(read({})[0]).not.toHaveProperty('load');
+  expect(read({ occupancyStatus: 0 })[0]!.load).toBe('empty');
+  expect(read({ occupancyStatus: 7 })[0]).not.toHaveProperty('load');
+  const fixes = read({ occupancyStatus: 5 });
+  expect(fixes[0]!.load).toBe('full');
+  expect(readSavedTrains({ sourceAt: STATS_NOW, fixes })).toEqual({ sourceAt: STATS_NOW, fixes });
+  expect(readSavedTrains({ sourceAt: STATS_NOW, fixes: [{ ...fixes[0], load: 'packed' }] })!.fixes[0]).not.toHaveProperty('load');
+});

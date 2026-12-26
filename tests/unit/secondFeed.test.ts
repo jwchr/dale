@@ -27,6 +27,12 @@ describe('positions from the second bus feed', () => {
   it('puts a bus on the trip its row names, timed when the new place first arrived', () => {
     expect(moved([row()]).found).toEqual([{ tripInstanceId: 'T1@20261104', vehicleId: 'bus-A', observedAt: NOW, lat: 40.89, lon: -74.04, via: 'busdv2' }]);
   });
+  it('says a bus is full only while its newest answer does, even when it stays put', () => {
+    const { take, found } = moved([row({ VehiclePassengerLoad: 'HALF_EMPTY' })]);
+    expect(found[0]).not.toHaveProperty('load');
+    expect(take([row({ VehiclePassengerLoad: 'FULL' })], NOW + POLL)[0]).toMatchObject({ load: 'full', observedAt: NOW });
+    expect(take([row({ VehiclePassengerLoad: 'HALF_EMPTY' })], NOW + 2 * POLL)[0]).not.toHaveProperty('load');
+  });
   it('lets a bus that stays put grow old instead of looking fresh on every answer', () => {
     const { take } = moved([row()]);
     let last = take([row()], NOW + POLL);

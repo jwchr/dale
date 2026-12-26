@@ -103,7 +103,9 @@ export type DepartureEvidenceKind = 'live' | 'checking' | 'unavailable' | 'stale
 /** `reportedAt`: when NJ Transit posted a cancellation or skipped stop, so the row can show its age. */
 export interface DepartureEvidence { kind: DepartureEvidenceKind; boarding?: LivePrediction; arrival?: LivePrediction; gpsObservedAt?: number; reportedAt?: number;
   /** Set when the place comes from NJ Transit's second feed, which gives no time: gpsObservedAt is then when Dale first received that place. */
-  gpsVia?: 'busdv2' }
+  gpsVia?: 'busdv2';
+  /** NJ Transit says this bus is full, in the GPS report of `gpsObservedAt`. */
+  load?: 'full' }
 /** Freshness is evaluated at render time too, so a suspended/failed poll cannot prolong Live. */
 /** `carried`: the batch is an older answer kept while a new request (with rows it never covered) is on its way. */
 export function departureEvidence(batch: DepartureBatch | undefined, item: DepartureReport | undefined, now: number, carried = false): DepartureEvidence {
@@ -117,7 +119,8 @@ export function departureEvidence(batch: DepartureBatch | undefined, item: Depar
   if (!fresh(batch.receivedAt)) return { kind: 'stale' };
   if (!item) return { kind: carried ? 'checking' : 'limited' };
   const gpsObservedAt = batch.vehicles.state === 'ok' && fresh(batch.vehicles.timestamp) && fresh(item.gpsObservedAt) ? item.gpsObservedAt : undefined;
-  const gps = { gpsObservedAt, ...(gpsObservedAt !== undefined && item.gps?.via === 'busdv2' && { gpsVia: 'busdv2' as const }) };
+  const gps = { gpsObservedAt, ...(gpsObservedAt !== undefined && item.gps?.via === 'busdv2' && { gpsVia: 'busdv2' as const }),
+    ...(gpsObservedAt !== undefined && item.gps?.load === 'full' && { load: 'full' as const }) };
   if (item.problem === 'ambiguous') return { kind: 'ambiguous', ...gps };
   if (batch.updates.state !== 'ok') return { kind: batch.updates.state === 'stale' ? 'stale' : 'unavailable', ...gps };
   if (!fresh(batch.updates.timestamp)) return { kind: 'stale', ...gps };

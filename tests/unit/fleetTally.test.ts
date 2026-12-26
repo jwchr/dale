@@ -185,3 +185,17 @@ it('keeps the combined fleet within the cap and still names an empty rail answer
   expect(readFleet2(packet)?.omitted).toBe(4);
   expect(tally.fleet2(start, { sourceAt: start, fixes: [] })?.sources.train).toEqual({ source: FLEET_TRAIN_SOURCE, sourceAt: start });
 });
+
+it('lists a full bus as full, forgets it when the next answer does not say so, and keeps it over a restart', () => {
+  const tally = createStatsTally({ now: start });
+  const withLoad = (load: string, lon: number) => rows(lon).map(row => ({ ...row, VehiclePassengerLoad: load }));
+  tally.addVehicleRows(withLoad('FULL', 0.12), start);
+  // NJ Transit's light rail rows never carry a real reading, so only the bus is marked.
+  const loads = (t: typeof tally, at: number) => Object.fromEntries(t.fleet(at)!.vehicles.map(v => [v.kind, v.load]));
+  expect(loads(tally, start)).toEqual({ bus: 'full', lightrail: undefined });
+  const restored = createStatsTally({ now: start + 1000 });
+  expect(restored.restore(tally.serialize())).toBe(true);
+  expect(loads(restored, start + 1000)).toEqual({ bus: 'full', lightrail: undefined });
+  tally.addVehicleRows(withLoad('HALF_EMPTY', 0.13), start + 60_000);
+  expect(loads(tally, start + 60_000)).toEqual({ bus: undefined, lightrail: undefined });
+});
