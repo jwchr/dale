@@ -22,11 +22,12 @@ export async function follow(page: Page, lang: 'en' | 'es', { accuracy = 12, den
       id: 'synthetic-commute', label: 'Test commute', fromStopId: 'D1', toStopId: 'PABT', routeIds: ['R165'],
     }]));
     const state = { watches: 0, stops: 0, update: undefined as ((lat: number, lon: number, ageMs?: number, accuracyM?: number) => void) | undefined,
-      sent: [] as ShareData[], shareError: '' };
+      fail: undefined as ((code: number) => void) | undefined, sent: [] as ShareData[], shareError: '' };
     Reflect.set(window, 'chaseTest', state);
     Object.defineProperty(navigator, 'geolocation', { value: {
       watchPosition(success: PositionCallback, error: PositionErrorCallback) {
         state.watches++;
+        state.fail = code => error({ code, PERMISSION_DENIED: 1 } as GeolocationPositionError);
         state.update = (latitude, longitude, ageMs = 0, accuracyM = accuracy) => success({
           coords: { latitude, longitude, accuracy: accuracyM }, timestamp: Date.now() - ageMs,
         } as GeolocationPosition);

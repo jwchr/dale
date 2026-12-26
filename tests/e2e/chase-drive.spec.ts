@@ -162,6 +162,28 @@ test('a skipped stop keeps its source and age after the live answers stop', asyn
   await expect(dialog).toContainText(/NJ Transit report · 3 min ago/);
 });
 
+test('names a lost location, and says aloud that the bus has passed even with no number showing', async ({ page }) => {
+  let stopIndex = 0;
+  await mockSpeech(page);
+  const screen = await follow(page, 'en', { liveStop: () => stopIndex });
+  await screen.getByRole('button', { name: 'Catch it by car' }).click();
+  const best = screen.locator('.chase-best');
+  await best.getByRole('button', { name: /Oak St/ }).click();
+  await best.getByRole('button', { name: 'Start tracking' }).click();
+  const dialog = page.getByRole('dialog', { name: /Oak St/ });
+  await expect(dialog.locator('.chase-drive-minutes')).toBeVisible();
+  await page.evaluate(() => Reflect.get(window, 'chaseTest').fail(1));
+  await expect(dialog.locator('.chase-drive-problem')).toContainText('Location is off for Dale in your phone settings.');
+  await expect(dialog).not.toContainText('Waiting for your location');
+  const said = async () => (await speechState(page)).lines.map(line => line.text);
+  await expect.poll(said).toEqual([expect.stringMatching(/to spare/), expect.stringMatching(/^Tracking lost\. Location is off for Dale/)]);
+  stopIndex = 3;
+  await page.clock.fastForward(31_000);
+  await expect(dialog.locator('.chase-drive-problem')).toContainText('The bus has passed this stop.');
+  await page.clock.fastForward(31_000);
+  expect((await said()).slice(2)).toEqual([expect.stringMatching(/^Oak St.*\. The bus has passed this stop\. There is no later stop to catch it at\.$/)]);
+});
+
 test('offers the later stops once the bus has passed this one', async ({ page }) => {
   let stopIndex = 0;
   const screen = await follow(page, 'en', { liveStop: () => stopIndex });

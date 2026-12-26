@@ -1,11 +1,14 @@
 export type ChaseMargin = { minutes: number; kind: 'catch' | 'tight' | 'late' };
-type Cue = 'start' | 'margin' | 'lost' | 'returned';
-type Memory = { previous?: ChaseMargin; said?: ChaseMargin; at: number; pending?: 'margin' | 'returned' };
+type Cue = 'start' | 'margin' | 'lost' | 'returned' | 'bus';
+type Memory = { previous?: ChaseMargin; said?: ChaseMargin; at: number; pending?: 'margin' | 'returned'; bus?: string };
 
-/** The spoken change is measured from the last announcement, so small updates can add up. */
-export function chaseSpeech(previous: Memory | undefined, margin: ChaseMargin | undefined, now: number): {
+/** The spoken change is measured from the last announcement, so small updates can add up.
+ * `bus` is news that ends the chase for this stop (passed, skipped, there now, cancelled). It is said at once, whether or
+ * not a number was showing, and once each. */
+export function chaseSpeech(previous: Memory | undefined, margin: ChaseMargin | undefined, now: number, bus?: string): {
   memory?: Memory; cue?: Cue;
 } {
+  if (bus) return bus === previous?.bus ? { memory: { ...previous, previous: undefined } } : { cue: 'bus', memory: { said: previous?.said, at: now, bus } };
   const announce = (cue: Cue) => ({ cue, memory: { previous: margin, said: margin, at: now } });
   if (!previous) return margin ? announce('start') : {};
   // GPS that comes and goes: say it is lost once, until its return has been said.

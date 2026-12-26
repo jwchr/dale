@@ -12,7 +12,7 @@ import { ButtonLabel } from './BilingualButtons';
 import { earlierClock, EarlierSource, followTitle } from './EarlierBuses';
 import { displayStopName, strings, type Lang, type Strings } from './i18n';
 import { FollowMap } from './FollowMap';
-import { ChaseCarCard } from './ChaseCarCard';
+import { ChaseCarCard, chaseGpsProblem } from './ChaseCarCard';
 import { ChaseDrive } from './ChaseDrive';
 import { Intercept, interceptMargin, interceptMinutes, interceptTimes, keepClockTogether } from './Intercept';
 import { canSpeak, primeSpeech } from './stopAlertOutputs';
@@ -174,7 +174,7 @@ export function FollowStops({ ds, dep, session, lang, now, live, origin, toStopI
       : callIndex > index || gpsPassed ? s.passedStop : !reporting ? s.notReporting
       : callIndex === index || reached === index ? s.reportedAtStop : !stop?.bus ? s.notReporting : undefined;
     const road = drives && drives !== 'failed' ? drives : undefined;
-    const phoneProblem = !usablePhone ? s.carWaiting : locationProblem(usablePhone);
+    const phoneProblem = !usablePhone ? chaseGpsProblem(s, gps) ?? s.carWaiting : locationProblem(usablePhone);
     function locationProblem(fix: NonNullable<typeof usablePhone>) {
       const problem = chaseFixProblem(fix, now);
       return problem === 'stale' ? s.carOld : problem === 'inaccurate' ? s.carInaccurate : problem ? s.carWaiting : undefined;
@@ -200,7 +200,7 @@ export function FollowStops({ ds, dep, session, lang, now, live, origin, toStopI
       : stopReport && callIndex >= index && furthest ? `${s.report} · ${age(furthest.observedAt)}`
       : stopReport && gpsReport ? `${s.gpsPassSource} · ${age(gpsReport.observedAt)}`
       : busProblem === s.notReporting && lock.last ? `${s.gpsShort} · ${age(lock.last.observedAt)}` : undefined;
-    return <ChaseDrive {...{ lang, now, name, margin, message, laterStops, bus, busSource, onDrive, triggerId }}
+    return <ChaseDrive {...{ lang, now, name, margin, message, laterStops, busNews: busProblem === s.notReporting ? undefined : busProblem, bus, busSource, onDrive, triggerId }}
       drive={drive && road && !missed ? s.yourDrive(Math.ceil(drive.seconds / 60), PARK_AND_WALK_MS / 60_000) : undefined}
       phoneSource={drive && road ? s.thisPhone(age(road.fix.at)) : undefined}
       mapDate={road?.result.state === 'ready' ? road.result.mapDate : undefined}

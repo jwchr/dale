@@ -62,3 +62,30 @@ it('announces loss immediately and recovery once, even if it first comes back du
   expect(returned.cue).toBe('returned');
   expect(chaseSpeech(returned.memory, spare(8), 62_000).cue).toBeUndefined();
 });
+
+it('says that the bus passed, was skipped or was cancelled even when no number was showing, once each', () => {
+  const start = chaseSpeech(undefined, spare(5), 0);
+  const lost = chaseSpeech(start.memory, undefined, 10_000);
+  expect(lost.cue).toBe('lost');
+  const there = chaseSpeech(lost.memory, undefined, 11_000, 'there');
+  expect(there.cue).toBe('bus');
+  expect(chaseSpeech(there.memory, undefined, 60_000, 'there').cue).toBeUndefined();
+  const passed = chaseSpeech(there.memory, undefined, 61_000, 'passed');
+  expect(passed.cue).toBe('bus');
+  // Live answers that drop out and come back with the same news do not repeat it.
+  const gap = chaseSpeech(passed.memory, undefined, 62_000);
+  expect(gap.cue).toBeUndefined();
+  expect(chaseSpeech(gap.memory, undefined, 100_000, 'passed').cue).toBeUndefined();
+  // Before any number was ever worked out.
+  expect(chaseSpeech(undefined, undefined, 0, 'passed').cue).toBe('bus');
+});
+
+it('says bus news once when it takes the number away, and says it again after tracking came back', () => {
+  const start = chaseSpeech(undefined, spare(5), 0);
+  const skipped = chaseSpeech(start.memory, undefined, 1_000, 'skipped');
+  expect(skipped.cue).toBe('bus');
+  expect(chaseSpeech(skipped.memory, undefined, 2_000).cue).toBeUndefined();
+  const back = chaseSpeech(skipped.memory, spare(4), 40_000);
+  expect(back.cue).toBe('returned');
+  expect(chaseSpeech(back.memory, undefined, 41_000, 'skipped').cue).toBe('bus');
+});

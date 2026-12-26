@@ -6,11 +6,13 @@ import { localVoice, primeSpeech, speak, stopSpeech } from './stopAlertOutputs';
 import { useScreenWakeLock } from './useScreenWakeLock';
 import { versionPill } from './versionPill';
 
-export function ChaseDrive({ lang, now, name, margin, message, laterStops, bus, busSource, drive, mapDate, phoneSource,
+export function ChaseDrive({ lang, now, name, margin, message, busNews, laterStops, bus, busSource, drive, mapDate, phoneSource,
   onDrive, triggerId, fallbackId, onBack, timezone, demo }: {
   lang: Lang; now: number; name: string; margin?: ChaseMargin;
   /** What stands in for the number. It is a state of the bus, why the number is missing, or the drive still being worked out. */
-  message: { title: string; detail?: string }; laterStops: boolean;
+  message: { title: string; detail?: string };
+  /** News of the bus that ends the chase for this stop, so it is spoken even when no number was showing. */
+  busNews?: string; laterStops: boolean;
   bus?: string; busSource?: string; drive?: string; mapDate?: string; phoneSource?: string;
   onDrive: (close?: () => void) => void; triggerId: string; fallbackId: string;
   onBack: () => void; timezone: string; demo: boolean;
@@ -58,11 +60,11 @@ export function ChaseDrive({ lang, now, name, margin, message, laterStops, bus, 
   }, [spoken]);
   useEffect(() => {
     if (!spoken || document.hidden) return;
-    const { memory, cue } = chaseSpeech(speech.current, margin, performance.now());
-    const words = cue === 'start' ? `${name}. ${line}` : cue === 'lost' ? `${s.trackingLost} ${line}`
+    const { memory, cue } = chaseSpeech(speech.current, margin, performance.now(), busNews);
+    const words = cue === 'start' || cue === 'bus' ? `${name}. ${line}` : cue === 'lost' ? `${s.trackingLost} ${line}`
       : cue === 'returned' ? `${s.trackingReturned} ${line}` : line;
     if (!cue || speak(words, lang, true)) speech.current = memory;
-  }, [lang, line, margin, name, now, s, spoken]);
+  }, [busNews, lang, line, margin, name, now, s, spoken]);
 
   return createPortal(<section className="ride-full chase-drive" role="dialog" aria-modal="true" aria-labelledby={titleId}
     onKeyDown={event => {
