@@ -21,7 +21,8 @@ Anderson Street (AS) and Essex Street (EX) with line PV, Secaucus Lower Level (T
 - Each answer is `state: "ok"` with `receivedAt` (Dale's receipt time), or `state: "unavailable"` with a fixed `reason` and `receivedAt: null`.
 
 ## What a rider sees
-- Only what NJ Transit sends: train number, line, destination, scheduled time, track only when NJ Transit names one, NJ Transit's own status words, its delay in seconds and when it last changed the row. GPS, car capacity, colors and messages are dropped.
+- Only what NJ Transit sends: train number, line, destination, scheduled time, track only when NJ Transit names one, NJ Transit's own status words, its delay in seconds and when it last changed the row. GPS, colors and messages are dropped.
+- NJ Transit's passenger count (`CAPACITY`) is kept only as percent full, for the train and for each car front to back, with NJ Transit's own count time. It is shown only when the count names the same train, up to 15 minutes old. Car boxes need every car numbered from 1 up in order, with car counts that add up to the train's. Car numbers, vehicle numbers, head counts and coordinates never leave the Worker.
 - NJ Transit's row times are local clock strings with no stated freshness, so the Train screen (next pull request) shows the age of each answer that has a receipt time and says when live trains are unavailable.
 - A board NJ Transit has replaced with a fullscreen station message (`STATIONMSGS` entry with `MSG_TYPE` "fullscreen" and empty `ITEMS`, per RailData V2.1 section 7 as quoted in review) is `unavailable` with reason `service-message`, not an empty board. Dale never shows agency message text.
 - Secaucus Lower Level (TS) tracks 1 to 4 are shown as signed for riders (G, F, H, E), per RailData V2.1 Appendix II as quoted in review and the `jtarrio/raildata` SpecialTracks table. No other station is translated. No connection is ever guaranteed.

@@ -69,7 +69,7 @@ for (const lang of ['en', 'es'] as const) test(`counts and follows a commuter tr
   page.on('request', request => { if (new URL(request.url()).pathname === FLEET_PATH) legacyRequests.push(request.url()); });
   const v2: FleetPacket2 = { v: 2, receivedAt: AT, sources: {
     bus: { source: fleet.source, sourceAt: AT }, train: { source: FLEET_TRAIN_SOURCE, sourceAt: AT },
-  }, vehicles: [fleet.vehicles[0]!, { key: 'mock-train', kind: 'train', route: 'PASC', lat: 40.89, lon: -74.05, at: AT - 40_000 }] };
+  }, vehicles: [fleet.vehicles[0]!, { key: 'mock-train', kind: 'train', route: 'PASC', lat: 40.89, lon: -74.05, at: AT - 40_000, load: 'few' }] };
   await openMap(page, lang, 404, fleet, v2);
   await expect(page.locator('.live-map-count')).toHaveText(lang === 'en'
     ? /^1 bus and 1 train live · NJ Transit · newest/ : /^1 autobús y 1 tren en vivo · NJ Transit · más reciente/);
@@ -81,6 +81,8 @@ for (const lang of ['en', 'es'] as const) test(`counts and follows a commuter tr
       ? 'Train · Pascack Valley Line · NJ Transit update 100 seconds ago'
       : 'Tren · Pascack Valley Line · actualización de NJ Transit hace 100 segundos', { timeout: 1000 });
   }).toPass({ timeout: 15_000 });
+  await expect(page.locator('.live-map-speed')).toHaveText(lang === 'en' ? / · Few seats left$/ : / · Quedan pocos asientos$/);
+  await page.screenshot({ path: `test-results/map-train-load-${lang}.png` });
   const badge = page.locator('.live-map-badge');
   await expect(badge).toHaveText('PASC');
   await expect(badge).toHaveCSS('background-color', 'rgb(148, 33, 154)');

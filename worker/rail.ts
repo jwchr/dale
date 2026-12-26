@@ -4,6 +4,7 @@ import { BodyTooLarge, readCapped } from './bounded-body';
 // the scalar fields Dale reads are nullable strings; ITEMS, STATIONMSGS, CAPACITY and STOPS are nullable arrays. The date layout and the New York time zone are not stated there; they follow
 // the open-source jtarrio/raildata client (Apache-2.0) and are checked by parsing, never assumed: a row whose time
 // does not parse is dropped and counted. See docs/RAIL_LIVE.md.
+import { isPercentFull, MAX_CARS, type TrainCount } from '../src/domain/crowding';
 import { tzOffsetMinutes } from '../src/domain/time';
 import type { Credentials } from './njt-client';
 import { looksLikeJson } from './pool';
@@ -37,6 +38,8 @@ export interface RailDeparture {
   secondsLate: number | null;
   /** When NJ Transit last changed this row (epoch ms), or null. */
   updatedAt: number | null;
+  /** NJ Transit's own passenger count for this train, when it sends one. */
+  load?: TrainCount;
 }
 /** Secaucus lower-level tracks as signed for riders: NJ Transit RailData V2.1 Appendix II (as quoted in review) and the
  * jtarrio/raildata client's SpecialTracks table agree. Applied to TS only, never to SE. */
@@ -94,7 +97,31 @@ export function railText(value: unknown, max = 64): string | null {
 
 const signedTrack = (station: string, track: string | null) => track && station === 'TS' ? (Object.hasOwn(TS_SIGNED_TRACKS, track) ? TS_SIGNED_TRACKS[track]! : track) : track;
 
-/** One getTrainSchedule19Rec answer, reduced to what the Train screen shows. GPS, capacity, colors and messages are dropped. */
+const digits = (value: unknown) => typeof value === 'string' && /^\d{1,5}$/.test(value.trim()) ? Number(value.trim()) : undefined;
+/**
+ * The passenger count in one board row (CAPACITY). In 796 of 3,319 counts saved on Dec 22, 2026 the count named another
+ * train than the row did, so only a count that names this train is used. Cars are kept only when NJ Transit numbers
+ * them 1, 2, 3 from front to back with none missing and they add up to the train's own total.
+ * Vehicle numbers, car numbers, head counts and coordinates are dropped.
+ */
+function trainCount(capacity: unknown, trainId: string, receivedAt: number): TrainCount | undefined {
+  if (!Array.isArray(capacity) || capacity.length !== 1) return;
+  const count: unknown = capacity[0];
+  if (!object(count) || typeof count.VEHICLE_NO !== 'string' || count.VEHICLE_NO.trim() !== trainId) return;
+  const percent = digits(count.CUR_PERCENTAGE), at = parseRailTime(count.CREATED_TIME);
+  if (!isPercentFull(percent) || at === undefined || at > receivedAt) return;
+  const sections: unknown[] = Array.isArray(count.SECTIONS) ? count.SECTIONS : [];
+  const rows = ['Front', 'Middle', 'Back'].flatMap((place) => sections.flatMap((s) => object(s) && s.SECTION_POSITION === place && Array.isArray(s.CARS) ? s.CARS as unknown[] : []));
+  const cars = rows.flatMap((car, i) => {
+    const full = object(car) && digits(car.CAR_POSITION) === i + 1 ? digits(car.CUR_PERCENTAGE) : undefined;
+    return isPercentFull(full) ? [full] : [];
+  });
+  const riders = rows.reduce<number>((sum, car) => sum + (digits(object(car) ? car.CUR_PASSENGER_COUNT : undefined) ?? NaN), 0);
+  const whole = rows.length > 1 && rows.length <= MAX_CARS && cars.length === rows.length && riders === digits(count.CUR_PASSENGER_COUNT);
+  return { percent, at, ...(whole && { cars }) };
+}
+
+/** One getTrainSchedule19Rec answer, reduced to what the Train screen shows. GPS, colors and messages are dropped. */
 export function normalizeRailBoard(value: unknown, station: string, receivedAt: number): RailBoard {
   // The response's station name is a short form ("New York" for New York Penn Station), so only the code must match.
   if (!object(value) || value.STATION_2CHAR !== station || !('ITEMS' in value)) throw new RailError('unexpected-schema');
@@ -110,10 +137,11 @@ export function normalizeRailBoard(value: unknown, station: string, receivedAt: 
     const scheduledAt = object(row) ? parseRailTime(row.SCHED_DEP_DATE) : undefined;
     if (!object(row) || !/^[A-Za-z0-9]{1,12}$/.test(trainId) || scheduledAt === undefined) { skippedRows++; continue; }
     const late = typeof row.SEC_LATE === 'string' && /^-?\d{1,6}$/.test(row.SEC_LATE.trim()) ? Number(row.SEC_LATE.trim()) : null;
+    const load = trainCount(row.CAPACITY, trainId, receivedAt);
     departures.push({
       trainId, line: railText(row.LINE, 40), lineCode: railText(row.LINECODE, 4), destination: railText(row.DESTINATION),
       scheduledAt, track: signedTrack(station, railText(row.TRACK, 8)), status: railText(row.STATUS, 40), secondsLate: late,
-      updatedAt: parseRailTime(row.LAST_MODIFIED) ?? null,
+      updatedAt: parseRailTime(row.LAST_MODIFIED) ?? null, ...(load && { load }),
     });
   }
   // Rows were sent but none could be read: that is not "no trains".

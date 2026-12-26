@@ -4,6 +4,8 @@ import type { ReactNode } from 'react';
 import type { DepartureEvidence } from '../domain/liveDepartures';
 import { onTimeState } from '../domain/onTime';
 import type { Strings } from './i18n';
+/** A bus that is cancelled, gone or skipping the rider's stop says nothing about room on it. */
+const NOT_COMING = new Set<DepartureEvidence['kind']>(['cancelled', 'passed', 'boarding-skipped', 'destination-skipped']);
 /** The two clocks name their locations and qualify their sources independently. */
 export function DepartureTimes({ evidence, boarding, boardingEstimated, arrival, destination, t, time, usual, showBoardingSource }: {
   evidence: DepartureEvidence; boarding: number; boardingEstimated: boolean;
@@ -23,6 +25,7 @@ export function DepartureTimes({ evidence, boarding, boardingEstimated, arrival,
       <span className="dep-clock-line">{signal(!!liveBoard)}<span className="dep-time">{time(liveBoard?.at ?? boarding, liveBoard ? false : boardingEstimated)}</span></span>
       {liveBoard && showBoardingSource && <strong className="badge-live">{t.dash.live}</strong>}
       {status && <strong className={`ontime ontime-${status.state}`}>{badgeText}</strong>}
+      {evidence.load === 'full' && !NOT_COMING.has(evidence.kind) && <strong className="load-full">{r.full}</strong>}
       {liveBoard && <span className="dep-original">{r.scheduleShort} {time(boarding, boardingEstimated)}</span>}
     </span>
     {usual}

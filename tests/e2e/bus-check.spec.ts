@@ -20,9 +20,9 @@ const geometry: RouteGeometry = { v: 1, feedVersion: VERSION, sourceSHA256: SHA,
 const favorite = { id: 'bus-check-test', label: 'My commute', fromStopId: '2', toStopId: '3', routeIds: ['10'] };
 const at = (f: number) => ({ lat: a.lat! + (b.lat! - a.lat!) * f, lon: a.lon! + (b.lon! - a.lon!) * f });
 
-async function setup(page: Page, lang: 'en' | 'es', opts: { noGeometry?: boolean; fromStopId?: string; now?: number; onConfidence?: (url: string) => void } = {}) {
+async function setup(page: Page, lang: 'en' | 'es', opts: { noGeometry?: boolean; fromStopId?: string; now?: number; full?: boolean; onConfidence?: (url: string) => void } = {}) {
   let lockReads = 0, departureReads = 0;
-  const state = { lockReads: () => lockReads, departureReads: () => departureReads, lockVehicleId: 'bus-A', now: opts.now ?? NOW, observedAt: NOW - 12000, departIn: 4 * 60_000 + 20_000, vehicleId: 'bus-A', gps: true, timeOnly: false, conflict: false, destinationSkipped: false, ...at(0.4) };
+  const state = { lockReads: () => lockReads, departureReads: () => departureReads, lockVehicleId: 'bus-A', now: opts.now ?? NOW, observedAt: NOW - 12000, departIn: 4 * 60_000 + 20_000, vehicleId: 'bus-A', gps: true, full: !!opts.full, timeOnly: false, conflict: false, destinationSkipped: false, ...at(0.4) };
   await page.clock.install({ time: state.now });
   await page.addInitScript(({ favorite, lang }) => {
     localStorage.setItem('arriba.favorites.v1.g2', JSON.stringify([favorite]));
@@ -46,13 +46,15 @@ async function setup(page: Page, lang: 'en' | 'es', opts: { noGeometry?: boolean
       ...(state.destinationSkipped ? { destinationSkipped: true } : {}),
       ...(state.timeOnly ? { gpsObservedAt: state.observedAt } : {}),
       ...(state.conflict ? { gpsObservedAt: state.observedAt, gpsProblem: 'ambiguous' } : {}),
-      ...(state.gps ? { gps: { tripInstanceId: 'T1@20261104', vehicleId: state.vehicleId, observedAt: state.observedAt, lat: state.lat, lon: state.lon }, gpsObservedAt: state.observedAt } : {}) } : { query });
+      ...(state.gps ? { gps: { tripInstanceId: 'T1@20261104', vehicleId: state.vehicleId, observedAt: state.observedAt, lat: state.lat, lon: state.lon, ...(state.full && { load: 'full' }) }, gpsObservedAt: state.observedAt } : {}) } : { query });
     return r.fulfill({ json: { v: 1, source: LIVE_SOURCE, feedVersion: VERSION, receivedAt: state.now,
       vehicles: { state: 'ok', timestamp: state.now - 10000 }, updates: { state: 'ok', timestamp: state.now - 10000 }, items } });
   });
   await page.goto('/?live=1');
   const row = page.locator('.deps li[data-trip-instance="T1@20261104"]');
   await expect(row).toBeVisible();
+  await expect(row.locator('.load-full')).toHaveText(opts.full ? [strings[lang].live.rows.full] : []);
+  if (opts.full) await row.screenshot({ path: `test-results/row-full-${lang}.png` });
   await row.getByRole('button').first().click();
   return state;
 }
@@ -222,6 +224,27 @@ for (const lang of ['en', 'es'] as const) test(`bus check shows a live bus, its 
   await page.getByRole('button', { name: en ? 'Lock onto this bus' : 'Seguir este autobús', exact: true }).click();
   await expect(check.locator('.bus-check-map')).toHaveCount(0);
   await expect(check.locator('.bus-check-hist')).toHaveCount(0);
+});
+
+for (const lang of ['en', 'es'] as const) test(`a bus NJ Transit reports as full says so with its age, until its report ends (${lang})`, async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  const state = await setup(page, lang, { full: true }), line = page.locator('.bus-check-full');
+  await expect(line).toHaveText(lang === 'en' ? /^Full NJ Transit, 1\d sec ago$/ : /^Lleno NJ Transit, hace 1\d s$/);
+  expect((await new AxeBuilder({ page }).include('.bus-check').withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations).toEqual([]);
+  await page.locator('.bus-check').screenshot({ path: `test-results/bus-full-${lang}.png` });
+  await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.locator('.bus-check-hero').screenshot({ path: `test-results/bus-full-large-${lang}.png` });
+  // The same place with a new reading: the words go, the bus stays.
+  state.full = false; await advanceGps(page, state, 0.5);
+  await expect(line).toHaveCount(0);
+  await expect(page.locator('.bus-check-hero')).toHaveAttribute('data-alive', 'true');
+  state.full = true; await advanceGps(page, state, 0.6);
+  await expect(line).toHaveCount(1);
+  // GPS stops: an old report says nothing about room.
+  state.now += 4 * 60_000; await page.clock.fastForward(4 * 60_000);
+  await expect(page.locator('.bus-check-hero')).toHaveAttribute('data-alive', 'false');
+  await expect(line).toHaveCount(0);
 });
 
 test('loads the map without a tap and keeps the live summary stable as ages change', async ({ page }) => {

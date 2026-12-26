@@ -1,4 +1,5 @@
 import bindings from 'gtfs-realtime-bindings';
+import { busLoad } from '../src/domain/crowding';
 import { isServiceActive } from '../src/domain/schedule';
 import { validServiceDate, validVehicleId, LIVE_MAX_AGE_MS, type LiveFeed, type LivePrediction } from '../src/domain/liveBus';
 import { tripInstanceId, type Dataset, type Pattern } from '../src/domain/types';
@@ -186,7 +187,9 @@ export function createNormalizer(ds: Dataset) {
           const stopCall = Object.hasOwn(vehicle, 'currentStatus') && vehicle.currentStatus === 1 && index !== undefined
             && (!!vehicle.stopId || Object.hasOwn(vehicle, 'currentStopSequence'))
             ? { stopId: match.pattern.stopIds[index]!, stopIndex: index, status: 'stopped_at' as const } : undefined;
-          output.observations.push({ tripInstanceId: match.id, vehicleId: vehicle.vehicle.id, observedAt, ...(sourceAt !== observedAt ? { sourceAt } : {}), lat: pos.latitude, lon: pos.longitude, ...(stopCall ? { stopCall } : {}) });
+          // An unsent field reads as 0, so only a sent one counts.
+          const load = Object.hasOwn(vehicle, 'occupancyStatus') ? busLoad(vehicle.occupancyStatus) : undefined;
+          output.observations.push({ tripInstanceId: match.id, vehicleId: vehicle.vehicle.id, observedAt, ...(sourceAt !== observedAt ? { sourceAt } : {}), lat: pos.latitude, lon: pos.longitude, ...(stopCall ? { stopCall } : {}), ...(load && { load }) });
         }
         if (kind === 'updates' && entity.tripUpdate) {
           const update = entity.tripUpdate, sourceAt = seconds(update.timestamp);

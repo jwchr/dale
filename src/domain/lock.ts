@@ -16,6 +16,8 @@ export interface VehicleObservation {
   /** Set when the place came from NJ Transit's second bus feed (BUSDV2). That feed gives no time, so observedAt is
    * when Dale first received this place. */
   via?: 'busdv2';
+  /** NJ Transit says this bus is full, in the same report as the place. No other bus reading is trusted (crowding.ts). */
+  load?: 'full';
   /** Explicit official stop status, only when the stop selector is unambiguous. */
   stopCall?: { stopId: string; stopIndex: number; status: 'stopped_at' };
 }

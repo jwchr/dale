@@ -173,6 +173,7 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
           <p className="bus-check-big">{big}</p>
           {sub && <p className="bus-check-sub">{sub}</p>}
           {miles && <p className="bus-check-miles">{s.byRoad(miles)}</p>}
+          {alive && !otherBus && evidence?.load === 'full' && <p className="bus-check-full"><strong className="load-full">{t.live.rows.full}</strong> {s.fullSource(Math.max(0, Math.round((now - gpsAt) / 1000)))}</p>}
           {gpsLine && <p className="bus-check-gps">{gpsLine}</p>}
           {lastLine && <p className="bus-check-gps bus-check-last">{lastLine}</p>}
           {predictedLine && <p className="bus-check-note">{predictedLine}</p>}
