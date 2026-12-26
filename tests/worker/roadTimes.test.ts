@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { RoutingGate, roadTimesHealth, UPSTREAM_PER_DAY, UPSTREAM_PER_HOUR, type RoutingEnv, type GateStorage } from '../../worker/road-times';
+import { ROUTING_BASE, RoutingGate, roadTimesHealth, UPSTREAM_PER_DAY, UPSTREAM_PER_HOUR, type RoutingEnv, type GateStorage } from '../../worker/road-times';
 import { createFeedClass, createRouter } from '../../worker/service';
 import { ROAD_PHONE_TIMEOUT, ROAD_WORKER_DEADLINE } from '../../src/domain/nyNow';
 import { NY_NOW, NY_ORIGIN, nyDataset, roadStop } from '../helpers/nyNow';
@@ -49,6 +49,22 @@ beforeEach(() => {
   vi.spyOn(console, 'warn').mockImplementation(() => undefined);
 });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+
+it('reaches the routing service on a server where no address was ever set', async () => {
+  const asked: string[] = [];
+  const upstream = vi.fn<typeof fetch>(async url => {
+    asked.push(String(url));
+    return String(url).includes('routed-car') ? good([60, 60, 60, 60], [5000, 5000, 5000, 5000]) : good([]);
+  });
+  const { send } = setup(upstream, { ROUTING_BASE_URL: undefined, ROUTING_CONTACT: undefined });
+  const pending = send();
+  await vi.advanceTimersByTimeAsync(2_000);
+  const response = await pending;
+  expect(response.status).toBe(200);
+  expect((await response.json() as { stops: unknown[] }).stops).toHaveLength(4);
+  expect(asked).toHaveLength(1);
+  expect(asked[0]).toMatch(new RegExp(`^${ROUTING_BASE.replaceAll('.', '\\.')}routed-car/table/v1/driving/`));
+});
 
 it('serves browser preflight, adds shared CORS headers to success, and calls OSRM from the Durable Object', async () => {
   const calls: { url: URL; init?: RequestInit; at: number }[] = [];

@@ -107,8 +107,9 @@ sign must fit; Spanish "GPS en vivo" included).
   correct referrer, one request per second at most, no scraping or heavy use; requests are saved in
   their server log. The Worker sends `User-Agent: Dale/<app version> (+https://jwchr.github.io/dale/; <contact>)`
   and `Referer: https://jwchr.github.io/dale/`. `<contact>` comes from a Worker plain-text setting
-  `ROUTING_CONTACT` set at deploy, never in git; unset, the part is left out. The base URL is a Worker
-  setting `ROUTING_BASE_URL`. Both settings go in deploy-live-worker `existingNames` and the test
+  `ROUTING_CONTACT` set at deploy, never in git; unset, the part is left out. The base URL is a
+  constant in `worker/road-times.ts` (since Dec 26: as a setting it was never set, and every search
+  failed); the Worker setting `ROUTING_BASE_URL` can still replace it. Both settings go in deploy-live-worker `existingNames` and the test
   bindings.
 - **One-per-second gate** (`RoutingGate`, a small Durable Object, one instance, new migration tag
   `v2` with `new_sqlite_classes: ["RoutingGate"]`): a road-times request takes the gate once and
