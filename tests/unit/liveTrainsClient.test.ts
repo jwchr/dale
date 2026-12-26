@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { LiveTrainsSnapshot } from '../../src/data/liveTrains';
 import { resetServerClock } from '../../src/data/appClock';
-import { LIVE_TRAINS_SOURCE, type LiveTrainReading } from '../../src/domain/liveTrains';
+import { LIVE_TRAINS_MAX_AGE_MS, LIVE_TRAINS_SOURCE, type LiveTrainReading } from '../../src/domain/liveTrains';
 
 const { createLiveTrainsLoader } = await import('../../src/data/liveTrains');
 const NOW = Date.parse('2026-11-04T12:20:00Z'), API = 'https://test-worker.invalid';
@@ -108,11 +108,11 @@ it('keeps expired times out of held snapshots, and rejects a stale cached live a
   stop();
 });
 
-it('keeps the last good answer through a bad body, and clears it on a valid unavailable answer', async () => {
+it('keeps the last good answer through a bad body and a restarted server with nothing to show, until it expires', async () => {
   const request = vi.fn()
     .mockResolvedValueOnce(Response.json(packet))
     .mockResolvedValueOnce(Response.json({ ...packet, trains: [{ ...packet.trains[0], d: '20260230' }] }))
-    .mockResolvedValueOnce(Response.json({ ...packet, state: 'unavailable', trains: [] }));
+    .mockImplementation(async () => Response.json({ ...packet, feedAt: null, receivedAt: null, state: 'unavailable', trains: [] }));
   const listener = vi.fn<(snapshot: LiveTrainsSnapshot) => void>();
   const stop = createLiveTrainsLoader(API, undefined, request)(listener);
   await vi.advanceTimersByTimeAsync(0);
@@ -120,6 +120,9 @@ it('keeps the last good answer through a bad body, and clears it on a valid unav
   await vi.advanceTimersByTimeAsync(30_000);
   expect(listener.mock.lastCall?.[0].state).toBe('live');
   await vi.advanceTimersByTimeAsync(30_000);
+  expect(request).toHaveBeenCalledTimes(3);
+  expect(listener.mock.lastCall?.[0].state).toBe('live');
+  await vi.advanceTimersByTimeAsync(LIVE_TRAINS_MAX_AGE_MS);
   expect(listener.mock.lastCall?.[0].state).toBe('unavailable');
   stop();
 });
@@ -141,19 +144,16 @@ it('times out a hung request and waits for the next paced attempt', async () => 
   await vi.advanceTimersByTimeAsync(0);
 });
 
-it('never steps back to an older answer, but still accepts an unavailable one', async () => {
+it('never steps back to an older answer', async () => {
   const older = { ...packet, feedAt: NOW - 60_000, trains: [{ ...packet.trains[0], s: [['901', 180, 5]] }] };
   const request = vi.fn()
     .mockResolvedValueOnce(Response.json(packet))
-    .mockResolvedValueOnce(Response.json(older))
-    .mockResolvedValueOnce(Response.json({ ...older, state: 'unavailable', trains: [] }));
+    .mockResolvedValueOnce(Response.json(older));
   const listener = vi.fn<(snapshot: LiveTrainsSnapshot) => void>();
   const stop = createLiveTrainsLoader(API, undefined, request)(listener);
   await vi.advanceTimersByTimeAsync(30_000);
   expect(request).toHaveBeenCalledTimes(2);
   expect(listener.mock.lastCall?.[0].feedAt).toBe(NOW);
   expect(listener.mock.lastCall?.[0].train('91', '20261103')?.s).toEqual([['901', 120, 45]]);
-  await vi.advanceTimersByTimeAsync(30_000);
-  expect(listener.mock.lastCall?.[0].state).toBe('unavailable');
   stop();
 });

@@ -103,15 +103,16 @@ export class RawOriginals<T> {
         }
       }
       if (options) {
+        // Normal quarter-hour packs hold 30 answers, so a step opens at most three. Count only the
+        // quarters it can reach: a single file later in the day must not reserve reads now.
         let packs = 0, singles = 0;
         for (const files of quarters.values()) {
           for (const entry of files.values()) {
             if ('pack' in entry) packs++; else singles++;
           }
+          if (packs >= 3 || singles >= singlePerStep) break;
         }
-        // Normal quarter-hour packs hold 30 answers. Open at most three on a packs-only
-        // page, so the next step can start at an unopened pack without reserving 80 reads.
-        getLimit = singles ? Math.min(getLimit, packs + 2 * singles) : Math.min(3, packs);
+        getLimit = Math.min(getLimit, Math.min(3, packs) + 2 * singles);
         if (getLimit && !options.reserveReads(getLimit)) return stopped();
       }
       for (const [clock, files] of quarters) {
