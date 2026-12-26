@@ -2,7 +2,7 @@ import { departureEvidence, departureKey, parseDepartureBatch, type DepartureBat
 import { clockSample, noteServerClock } from './appClock';
 import { LIVE_ANSWERED_AT_HEADER } from '../domain/serverClock';
 import { nyNowDepartureKey, nyNowLiveBatches, nyNowRestStops, nyNowServerStops, ROAD_BATCH_SIZE, ROAD_PHONE_TIMEOUT, ROAD_STOP_LIMIT, WALK_METERS,
-  type Coordinates, type NyNowDeparture, type NyNowStop, type RoadAnswer, type RoadStop, type RoadTime } from '../domain/nyNow';
+  type Coordinates, type NyNowDeparture, type NyNowStop, type NyNowWindow, type RoadAnswer, type RoadStop, type RoadTime } from '../domain/nyNow';
 import type { Drive } from '../domain/roads';
 import { roadDrives } from './trainsHome';
 import { onlyByCorrection } from '../domain/holidayCorrections';
@@ -178,11 +178,14 @@ export async function loadNyLive(ds: Dataset, candidates: readonly NyNowDepartur
   return { answers, failedTrips };
 }
 
-/** Asks about each bus's first stops, then in the same run about the others of a bus those answers leave without a stop. */
-export async function loadNyLiveStops(ds: Dataset, first: readonly NyNowDeparture[], all: readonly NyNowDeparture[], api: string, now: () => number,
+/** `all` stops of the buses in `window`, and the `first` ones to ask about. */
+export type LiveStops = { first: readonly NyNowDeparture[]; all: readonly NyNowDeparture[]; window: NyNowWindow; roads?: ReadonlyMap<string, RoadTime> };
+
+/** Asks about each bus's first stops, then in the same run about the others of a bus those answers give no way to catch. */
+export async function loadNyLiveStops(ds: Dataset, { first, all, window, roads }: LiveStops, api: string, now: () => number,
   signal: AbortSignal, fetchImpl: typeof fetch = fetch): Promise<LiveRun & { asked: ReadonlySet<string> }> {
   const run = await loadNyLive(ds, first, api, now, signal, fetchImpl), at = now();
-  const rest = nyNowRestStops(all, first, at, row => nyLiveEvidence(run, row, at));
+  const rest = nyNowRestStops(all, first, window, roads, row => nyLiveEvidence(run, row, at), run.failedTrips);
   const more = await loadNyLive(ds, rest, api, now, signal, fetchImpl);
   return { answers: new Map([...run.answers, ...more.answers]), failedTrips: new Set([...run.failedTrips, ...more.failedTrips]),
     asked: new Set([...first, ...rest].map(nyNowDepartureKey)) };

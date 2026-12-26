@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { liveNow } from '../data/appClock';
-import { loadNyLiveStops, loadNyRoadTimes, nyLiveEvidence, nyNowRuns, readNyHome, saveNyHome, type RoadResult } from '../data/nyNow';
+import { loadNyLiveStops, loadNyRoadTimes, nyLiveEvidence, nyNowRuns, readNyHome, saveNyHome, type LiveStops, type RoadResult } from '../data/nyNow';
 import { corridorLine } from '../domain/corridor';
 import { arrivesInTime, placingArrival, type LiveTrainTimes } from '../domain/liveTrainTimes';
 import { fastestNyNow, nyNowCandidates, nyNowDepartureKey, nyNowDepartures, nyNowFirstStops, nyNowOptions, nyNowWallTime, nyNowWindow, withinRoadMiles,
@@ -221,11 +221,10 @@ export function NyNow(props: Props) {
     if (mode === 'now') window.end += 59_999;
     return nyNowDepartures(ds, stopIds, window, lines);
   }, [ds, stopIds, roads, lines, mode, minute, at, road, includeLookback]);
-  const firstStops = useMemo(() => new Set(roads ? nyNowFirstStops(discovery, roads) : discovery), [discovery, roads]);
   const candidates = window ? discovery.filter(c => c.dep.departs >= window.lookback && c.dep.departs <= window.end) : [];
-  const first = candidates.filter(c => firstStops.has(c));
-  const latest = useRef({ candidates, first });
-  useLayoutEffect(() => { latest.current = { candidates, first }; });
+  const first = roads ? nyNowFirstStops(candidates, roads) : candidates;
+  const latest = useRef<LiveStops>(undefined);
+  useLayoutEffect(() => { latest.current = window && { first, all: candidates, window, roads }; });
   // Line toggles, and a stop only the server could reach, fetch again at once but keep the live answers already shown;
   // walking times that come in later change nothing here.
   const roadReady = road && roadSearch;
@@ -236,9 +235,9 @@ export function NyNow(props: Props) {
   useEffect(() => {
     if (!api || !roadReady || ds.meta.demo || ds.meta.transcribed || ds.meta.realtime?.provider !== 'njt-bus-g2') return;
     const poll = () => {
-      const { candidates, first } = latest.current;
-      if (document.visibilityState === 'hidden' || !first.length) return;
-      void liveRuns.run(signal => loadNyLiveStops(ds, first, candidates, api, () => liveNow(nowRef.current), signal),
+      const stops = latest.current;
+      if (document.visibilityState === 'hidden' || !stops?.first.length) return;
+      void liveRuns.run(signal => loadNyLiveStops(ds, stops, api, () => liveNow(nowRef.current), signal),
         live => setLiveResult({ search: liveSearch, live }));
     };
     let timer: ReturnType<typeof setInterval> | undefined;
@@ -259,6 +258,7 @@ export function NyNow(props: Props) {
 
   const live = liveResult?.search === liveSearch ? liveResult.live : undefined;
   // A stop nobody asked about is left out: its timetable time could show a bus that has already gone.
+  const firstStops = new Set(first);
   const shown = live ? candidates.filter(c => firstStops.has(c) || live.asked.has(nyNowDepartureKey(c))) : first;
   const options = road && window ? nyNowOptions(shown, window, roads, c => nyLiveEvidence(live, c, now), live?.failedTrips) : [];
   const rail = useTrainsToNy(ds.meta.demo ? undefined : origin, window, now, !!road);

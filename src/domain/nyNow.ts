@@ -182,21 +182,24 @@ export function nyNowFirstStops(candidates: readonly NyNowDeparture[], roads: Re
 
 const lastStop = (rows: readonly NyNowDeparture[]) => rows.reduce((last, row) => row.dep.stopIndex > last.dep.stopIndex ? row : last);
 
-/** For a bus that has passed or skips all its best stops but is still on its way to the last one: its stops not asked about yet. */
-export function nyNowRestStops(all: readonly NyNowDeparture[], first: readonly NyNowDeparture[], now: number, evidence: Evidence): NyNowDeparture[] {
+/** For a bus that none of its best stops lets the rider catch, but that may still come to another one: its stops not asked about yet. */
+export function nyNowRestStops(all: readonly NyNowDeparture[], first: readonly NyNowDeparture[], window: NyNowWindow, roads: ReadonlyMap<string, RoadTime> | undefined,
+  evidence: Evidence, failedTrips: ReadonlySet<string>): NyNowDeparture[] {
   const asked = new Set(first), byTrip = new Map<string, NyNowDeparture[]>();
   for (const row of first) {
     const id = row.dep.tripInstanceId, rows = byTrip.get(id);
     if (rows) rows.push(row); else byTrip.set(id, [row]);
   }
-  const toCome = (row: NyNowDeparture) => {
+  const last = new Map([...byTrip].map(([id, rows]) => [id, lastStop(rows)]));
+  const best = first.filter(row => last.get(row.dep.tripInstanceId) !== row);
+  const caught = new Set(nyNowOptions(best, window, roads, evidence, failedTrips).map(option => option.dep.tripInstanceId));
+  const coming = new Set([...last].filter(([id, row]) => {
     const report = evidence(row);
-    return report?.kind !== 'passed' && (report?.boarding?.at ?? row.dep.departs) >= now;
-  };
-  const coming = new Set([...byTrip].filter(([, rows]) => {
-    const last = lastStop(rows);
-    return toCome(last) && !rows.some(row => excludedTrip(evidence(row))
-      || row !== last && toCome(row) && evidence(row)?.kind !== 'boarding-skipped');
+    if (caught.has(id) || failedTrips.has(id) || excludedTrip(report) || report?.kind === 'passed') return false;
+    if (window.mode === 'arrive' && (report?.arrival?.at ?? row.scheduledArrival ?? Infinity) > window.end) return false;
+    if (report?.boarding) return report.boarding.at >= window.start;
+    // No estimate at the last stop: a bus reported at another stop may be running late, so its scheduled time proves nothing.
+    return row.dep.departs >= window.start || byTrip.get(id)!.some(other => ['passed', 'live'].includes(evidence(other)?.kind ?? ''));
   }).map(([id]) => id));
   return all.filter(row => coming.has(row.dep.tripInstanceId) && !asked.has(row));
 }

@@ -89,11 +89,11 @@ describe('a bus with more stops than one live check covers', () => {
   const times = withinRoadMiles(Array.from({ length: 12 }, (_, i) => roadTime('stop-' + i, 3 + 3 * Math.abs(i - 6))));
   const all = departures(ds), first = nyNowFirstStops(all, times);
   const stops = (rows: readonly NyNowDeparture[]) => rows.map(row => row.stopId);
-  const check = async (report: (q: DepartureRequest) => Partial<DepartureReport>) => {
-    const asked: number[][] = [];
-    const run = await loadNyLiveStops(ds, first, all, NY_API, () => NY_NOW, signal(), async url => {
+  const check = async (report: (q: DepartureRequest) => Partial<DepartureReport>, schedule = ds) => {
+    const asked: number[][] = [], all = departures(schedule), first = nyNowFirstStops(all, times);
+    const run = await loadNyLiveStops(schedule, { first, all, window: nowWindow, roads: times }, NY_API, () => NY_NOW, signal(), async url => {
       asked.push(jsonQueries(url).map(q => q.stopIndex).sort((a, b) => a - b));
-      return Response.json(nyPacket(ds, jsonQueries(url), report));
+      return Response.json(nyPacket(schedule, jsonQueries(url), report));
     });
     const pick = (rows: readonly NyNowDeparture[]) => stops(nyNowOptions(rows, nowWindow, times, row => nyLiveEvidence(run, row, NY_NOW), run.failedTrips));
     return { asked, offered: pick(all.filter(row => run.asked.has(nyNowDepartureKey(row)))) };
@@ -114,6 +114,16 @@ describe('a bus with more stops than one live check covers', () => {
   });
   it('asks about the others when it skips all the ones asked about', async () => {
     expect((await check(q => q.stopIndex >= 5 && q.stopIndex !== 10 ? { updatedAt, boardingSkipped: true } : {})).offered).toEqual(['stop-10']);
+  });
+  it('asks about the others when the rider would be too late for all the ones asked about', async () => {
+    // The drive to stop-10 takes 15 minutes, plus 2 to park and walk.
+    const report = (q: DepartureRequest) => ({ updatedAt, departure: prediction(nyAt(q.stopIndex === 10 ? 21 : 2 + q.stopIndex / 10), q.stopIndex) });
+    expect(await check(report)).toEqual({ asked: [[5, 6, 7, 8, 9, 11], [0, 1, 2, 3, 4, 10]], offered: ['stop-10'] });
+  });
+  it('asks about the others of a late bus that has no estimate at its last stop', async () => {
+    const report = (q: DepartureRequest) => q.stopIndex === 11 ? { updatedAt } : q.stopIndex < 10 ? passed(q) : { updatedAt, departure: prediction(nyAt(25), 10) };
+    const late = nyDataset(12, [nyTrip('t', [...Array.from({ length: 12 }, (_, i) => i - 20), 40])]);
+    expect(await check(report, late)).toEqual({ asked: [[5, 6, 7, 8, 9, 11], [0, 1, 2, 3, 4, 10]], offered: ['stop-10'] });
   });
   it.each([['has passed its last stop', passed], ['is cancelled', () => ({ updatedAt, cancelledAt: updatedAt })]])('asks nothing more when it %s', async (_, report) => {
     expect(await check(report)).toEqual({ asked: [[5, 6, 7, 8, 9, 11]], offered: [] });
