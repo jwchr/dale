@@ -162,9 +162,12 @@ export class EstimateReplay {
       const day = this.days.get(date), observations = vehicles.get(date);
       if (day) this.flush(day, Infinity);
       const passes: EstimatePass[] = [];
-      let trips = 0, tripsWithMultipleVehicles = 0;
+      let trips = 0, ofTrips = 0, tripsWithMultipleVehicles = 0;
       for (const tag of observations?.values() ?? []) if (tag === MULTIPLE_VEHICLES) tripsWithMultipleVehicles++;
       for (const trip of day?.trips.values() ?? []) {
+        // Only trips that could be scored: the archive also holds every trip outside the corridor.
+        if (!trip.buses.size) continue;
+        ofTrips++;
         const ranked = [...trip.buses].filter(([tag]) => tag).sort(([aTag, a], [bTag, b]) =>
           b.stopIds.size - a.stopIds.size || a.firstAt - b.firstAt || aTag.localeCompare(bTag, 'en'));
         const [winner, second] = ranked;
@@ -178,7 +181,7 @@ export class EstimateReplay {
         }
         for (const { score } of selected.values()) if (score) passes.push(score);
       }
-      this.completed.set(date, { passes, trips, ofTrips: observations?.size ?? 0, tripsWithMultipleVehicles });
+      this.completed.set(date, { passes, trips, ofTrips, tripsWithMultipleVehicles });
       this.days.delete(date);
     }
   }
@@ -186,16 +189,13 @@ export class EstimateReplay {
   report(covered: ReadonlySet<string>, routes: readonly string[]) {
     const passes: EstimatePass[] = [];
     const estimateRoutes = new Set(routes);
-    let trips = 0, ofTrips = 0, tripsWithMultipleVehicles = 0, multiVehicleTripsExcluded = 0;
-    for (const day of this.completed.values()) {
-      trips += day.trips;
-      ofTrips += day.ofTrips;
-      tripsWithMultipleVehicles += day.tripsWithMultipleVehicles;
-    }
+    let trips = 0, ofTrips = 0, tripsWithMultipleVehicles = 0;
+    for (const day of this.completed.values()) tripsWithMultipleVehicles += day.tripsWithMultipleVehicles;
     const multiVehicleTripsByServiceDay = Object.fromEntries([...covered].sort().map(date => {
       const day = this.completed.get(date);
       if (day) {
-        multiVehicleTripsExcluded += day.trips;
+        trips += day.trips;
+        ofTrips += day.ofTrips;
         for (const pass of day.passes) {
           passes.push(pass);
           estimateRoutes.add(pass.route);
@@ -210,7 +210,7 @@ export class EstimateReplay {
       for (const pass of list) byRoute.get(pass.route)!.push(pass);
       return { allRoutes: score(list), byRoute: Object.fromEntries([...byRoute].map(([route, group]) => [route, score(group)])) };
     };
-    return { malformedRows: this.malformedRows, omittedBatches: this.omittedBatches, multiVehicleTripsExcluded, tripsWithMultipleVehicles,
+    return { malformedRows: this.malformedRows, omittedBatches: this.omittedBatches, multiVehicleTripsExcluded: trips, tripsWithMultipleVehicles,
       multiVehicleTrips: tripShare(trips, ofTrips), multiVehicleTripsByServiceDay,
       betweenFixes: group(passes.filter(pass => pass.how === 'between-fixes')),
       atStop: group(passes.filter(pass => pass.how === 'at-stop')),

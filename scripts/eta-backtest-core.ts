@@ -278,7 +278,7 @@ export async function runEtaBacktest(reader: EtaBacktestReader, from: string, to
   return {
     reads, daysRead, objectsRead, objectsSkipped, eventsCounted: events.length, eventsSkipped,
     multiVehicleTrips, multiVehicleTripsByServiceDay, tripsWithMultipleVehicles,
-    ...(multiVehicleTrips.share !== null && multiVehicleTrips.share > 0.05 ? { claimBlocked: 'multi-vehicle' as const } : {}),
+    ...(Object.values(multiVehicleTripsByServiceDay).some(day => day.share !== null && day.share > 0.05) ? { claimBlocked: 'multi-vehicle' as const } : {}),
     arrivalTarget: { differing: differences.length, share: arrivalShare, medianDiffSeconds: differences.length ? quantile(differences, 0.5) : null },
     scoredServiceDates: { first: scored[0] ?? null, last: scored.at(-1) ?? null, count: scored.length },
     passesHistoryOnly,

@@ -236,6 +236,15 @@ export function deriveArrivals(ds: Dataset, samples: readonly VehicleObservation
   const arrivals = all.filter((a) => fresh.has(`${a.tripInstanceId}\u0000${a.observedAt}\u0000${a.stopIndex}`));
   const called = new Set(all.map((a) => `${a.tripInstanceId}\u0000${a.stopIndex}`));
   const allPasses = observePass && new Map<ObservedArrival, string>();
+  if (allPasses) {
+    // The bus that made each stop call, so the replay never takes one bus's call for another bus's pass.
+    const callers = new Map<string, string>();
+    for (const s of samples) {
+      const key = `${s.tripInstanceId}\u0000${s.observedAt}\u0000${s.stopCall?.stopIndex}`;
+      if (s.stopCall?.status === 'stopped_at' && !callers.has(key)) callers.set(key, s.vehicleId);
+    }
+    for (const a of arrivals) allPasses.set(a, callers.get(`${a.tripInstanceId}\u0000${a.observedAt}\u0000${a.stopIndex}`) ?? '');
+  }
   const fromGps = gpsArrivals(ds, samples, gps, allPasses);
   arrivals.push(...fromGps.arrivals.filter((a) => !called.has(`${a.tripInstanceId}\u0000${a.stopIndex}`)));
   const next: Continuity = { ...continuity };
