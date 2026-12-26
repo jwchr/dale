@@ -66,6 +66,11 @@ export type RescueLimitation = 'schedule_only' | 'routes_in_data_only' | 'no_wal
 /** What the caller knows about the wider official schedule. Absent: not asked for (printed or demo data). */
 export type RescueWider = { state: 'loading' } | { state: 'ready'; schedule: RescueSchedule } | { state: 'missing'; reason: string };
 
+export interface RescueDropoffs {
+  stopIds: ReadonlySet<string>;
+  visit: (option: RescueOption) => void;
+}
+
 export interface RescueResult {
   options: RescueOption[];
   /** Buses that stop near home (never at it), soonest first; empty when stop locations are unknown. */
@@ -104,7 +109,7 @@ const LAST_FOLLOWER_DAYS = 7;
  * arrival first. `usualRouteId` marks same-line options, and the line's last listed trip home today is
  * kept even when later than the horizon or the limit, so a "last chance" is never hidden.
  */
-export function rescueOptions(corridor: Dataset, fromStopId: string, homeStopId: string, now: number, usualRouteId?: string, limit = 6, horizonMs = RESCUE_HORIZON_MS, wider?: RescueWider, walkTable?: WalkTable): RescueResult {
+export function rescueOptions(corridor: Dataset, fromStopId: string, homeStopId: string, now: number, usualRouteId?: string, limit = 6, horizonMs = RESCUE_HORIZON_MS, wider?: RescueWider, walkTable?: WalkTable, dropoffs?: RescueDropoffs): RescueResult {
   // A table measured to a shorter range than the near-home limit would hide reachable stops.
   const walks = walkTable && walkTable.maxM >= NEAR_HOME_M ? walkTable : undefined;
   const { ds, widerRouteIds } = withRescueSchedule(corridor, wider?.state === 'ready' ? wider.schedule : undefined);
@@ -164,10 +169,25 @@ export function rescueOptions(corridor: Dataset, fromStopId: string, homeStopId:
     for (const list of departing.get(board.id)!) {
       for (const dep of list) {
         const ids = dep.pattern.stopIds;
+        const inWindow = dep.departs >= now - 60_000 && dep.departs <= until;
         // A stop the pattern does not let riders off at (GTFS drop_off_type) is never a way home.
         const alightIndex = homeDropIndex(ds, dep.pattern, homes, dep.stopIndex + 1);
+        if (alightIndex < 0 && (!inWindow || (!nearStops.size && !dropoffs?.stopIds.size))) continue;
+        const ride = {
+          dep, boardStopId: board.id, acrossFromBoard: board.id !== from.id,
+          sameLine: dep.route.id === usualRouteId, lastOnLine: false,
+          ...(widerRouteIds.has(dep.route.id) ? { wider: true } : {}),
+        };
+        if (inWindow && dropoffs?.stopIds.size) {
+          for (let i = dep.stopIndex + 1; i < ids.length; i++) {
+            const id = ids[i]!;
+            if (!dropoffs.stopIds.has(id) || dep.pattern.noDropOff?.includes(i)) continue;
+            const at = arrivalAt(ds, dep, i);
+            if (at) dropoffs.visit({ ...ride, alightStopId: id, acrossFromHome: false, arrives: at.at, arrivesEstimated: at.estimated });
+          }
+        }
         if (alightIndex < 0) {
-          if (!nearStops.size || dep.departs < now - 60_000 || dep.departs > until) continue;
+          if (!nearStops.size) continue;
           // Find the closest drop-off that the bus allows.
           let best = -1;
           ids.forEach((id, i) => {
@@ -178,9 +198,8 @@ export function rescueOptions(corridor: Dataset, fromStopId: string, homeStopId:
           const at = best < 0 ? undefined : arrivalAt(ds, dep, best);
           if (!at) continue;
           const option: RescueNearHome = {
-            dep, boardStopId: board.id, acrossFromBoard: board.id !== from.id, alightStopId: ids[best]!, acrossFromHome: false,
-            arrives: at.at, arrivesEstimated: at.estimated, sameLine: dep.route.id === usualRouteId, lastOnLine: false,
-            ...nearStops.get(ids[best]!)!, ...(widerRouteIds.has(dep.route.id) ? { wider: true } : {}),
+            ...ride, alightStopId: ids[best]!, acrossFromHome: false,
+            arrives: at.at, arrivesEstimated: at.estimated, ...nearStops.get(ids[best]!)!,
           };
           const prev = near.get(dep.tripInstanceId);
           if (!prev || (prev.acrossFromBoard && !option.acrossFromBoard)) near.set(dep.tripInstanceId, option);
@@ -189,17 +208,15 @@ export function rescueOptions(corridor: Dataset, fromStopId: string, homeStopId:
         const at = arrivalAt(ds, dep, alightIndex);
         if (!at) continue;
         const option: RescueOption = {
-          dep, boardStopId: board.id, acrossFromBoard: board.id !== from.id,
+          ...ride,
           alightStopId: ids[alightIndex]!, acrossFromHome: !samePlace(ds, ids[alightIndex]!, home.id),
           arrives: at.at, arrivesEstimated: at.estimated,
-          sameLine: dep.route.id === usualRouteId, lastOnLine: false,
-          ...(widerRouteIds.has(dep.route.id) ? { wider: true } : {}),
         };
         if (option.sameLine && dep.departs >= now - 60_000) {
           const prevLine = line.get(dep.tripInstanceId);
           if (!prevLine || (prevLine.acrossFromBoard && !option.acrossFromBoard)) line.set(dep.tripInstanceId, option);
         }
-        if (dep.departs < now - 60_000 || dep.departs > until) continue;
+        if (!inWindow) continue;
         // One entry per trip: prefer boarding at the rider's own stop over the one across the street.
         const prev = found.get(dep.tripInstanceId);
         if (!prev || (prev.acrossFromBoard && !option.acrossFromBoard)) found.set(dep.tripInstanceId, option);

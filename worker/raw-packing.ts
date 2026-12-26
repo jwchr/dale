@@ -89,10 +89,11 @@ export class RawPacking {
     '$.' + JSON.stringify(feed), hour, at, name).toArray().length > 0;
   }
 
-  hasBusDv(from: number, to: number) {
-    return this.packing && this.sql.exec(`SELECT 1 FROM dale_raw_packing WHERE feed='busdv-poll'
+  /** Whether an answer received between these times still waits for its pack. */
+  holds(feed: RawFeed, from: number, to: number) {
+    return this.packing && this.sql.exec(`SELECT 1 FROM dale_raw_packing WHERE feed=?
       AND quarter>=? AND quarter<=? AND received_at>=? AND received_at<=? AND piece=0 LIMIT 1`,
-    quarterAt(from), quarterAt(to), from, to).toArray().length > 0;
+    feed, quarterAt(from), quarterAt(to), from, to).toArray().length > 0;
   }
 
   hasHour(hour: string) {

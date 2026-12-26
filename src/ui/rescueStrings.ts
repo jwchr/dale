@@ -12,6 +12,14 @@ export function walkLength(metres: number, feet: string, miles: string) {
 
 export const rescueStrings = {
   en: {
+    closePick: 'Get me close',
+    pickChecking: 'Checking the drive…',
+    doorstepPick: 'To my doorstep',
+    pickLeaves: 'Leaves',
+    pickArrives: 'Arrives',
+    pickOff: 'Off',
+    pickDrive: (minutes: number) => `then a ${minutes}\u00a0min car ride`,
+    pickHome: (at: string) => `home about ${at}`,
     loading: 'Loading other routes from NJ Transit’s schedule…',
     widerIncluded: (routes: string) => `Also searched: routes that share a stop with your line (${routes}). Scheduled times only; Dale has no live tracking for these routes.`,
     savedCopy: (when: string) => `Other routes are from a copy saved at ${when}.`,
@@ -33,6 +41,14 @@ export const rescueStrings = {
     transferChange: (route: string, at: string, wait: number) => `Change to the ${route} at ${at}, same stop (${wait} min to change).`,
   },
   es: {
+    closePick: 'Acércame',
+    pickChecking: 'Calculando el viaje en auto…',
+    doorstepPick: 'Hasta mi casa',
+    pickLeaves: 'Sale',
+    pickArrives: 'Llega',
+    pickOff: 'Baja',
+    pickDrive: (minutes: number) => `luego ${minutes}\u00a0min en auto`,
+    pickHome: (at: string) => `en casa ~${at.replace(/ /g, '\u00a0')}`,
     loading: 'Cargando otras rutas del horario de NJ Transit…',
     widerIncluded: (routes: string) => `También se buscaron rutas que comparten una parada con tu línea (${routes}). Solo horarios programados; Dale no sigue en vivo estas rutas.`,
     savedCopy: (when: string) => end(`Las otras rutas son de una copia guardada a las ${when}`),
