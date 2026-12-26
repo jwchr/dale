@@ -293,8 +293,13 @@ export class TrainLateness {
     work.done = page.done;
     progress = Math.max(progress, midnight(work.cursor.partition));
     const body = JSON.stringify(work), bytes = new TextEncoder().encode(body).byteLength;
-    if (bytes > MAX_ROW_BYTES) { this.refuse('checkpoint-size', now); return; }
-    if (sql.databaseSize + bytes >= DATABASE_HEADROOM_BYTES) { this.refuse('database-size', now); return; }
+    const refused = bytes > MAX_ROW_BYTES ? 'checkpoint-size' : sql.databaseSize + bytes >= DATABASE_HEADROOM_BYTES ? 'database-size' : undefined;
+    if (refused) {
+      this.refuse(refused, now);
+      // The unwritten checkpoint paid for this row. Remember the stop, or every restart would read the same page again.
+      this.saveControl(control);
+      return;
+    }
     sql.exec(`INSERT INTO dale_train_checkpoints(method,day,body,progress) VALUES(?,?,?,?)
       ON CONFLICT(method,day) DO UPDATE SET body=excluded.body, progress=excluded.progress, reserved=NULL`,
       METHOD, day, body, work.done ? cutoff : progress);
@@ -302,10 +307,13 @@ export class TrainLateness {
 
   private async finish(now: number, deadline: number, control: Control, day: string, work: Checkpoint, reserved: unknown) {
     const sql = this.storage.sql;
+    // A rerun replaces what an earlier count left.
+    const old = Number(sql.exec('SELECT COUNT(*) AS n FROM dale_train_lines WHERE method=? AND day=?', METHOD, day).toArray()[0]?.n ?? 0);
     if (!work.found) {
-      if (!this.reserve(control, now, { steps: 1, extra: 3 })) return;
+      if (!this.reserve(control, now, { steps: 1, extra: old + 3 })) return;
       this.storage.transactionSync(() => {
         this.saveControl(control);
+        sql.exec('DELETE FROM dale_train_lines WHERE method=? AND day=?', METHOD, day);
         sql.exec('INSERT INTO dale_train_days(method,day,body) VALUES(?,?,?) ON CONFLICT(method,day) DO UPDATE SET body=excluded.body',
           METHOD, day, JSON.stringify({ date: day, empty: true }));
         sql.exec('DELETE FROM dale_train_checkpoints WHERE method=? AND day=?', METHOD, day);
@@ -335,7 +343,6 @@ export class TrainLateness {
       file = await io(() => this.bucket.get(key));
     }
     await verify(file);
-    const old = Number(sql.exec('SELECT COUNT(*) AS n FROM dale_train_lines WHERE method=? AND day=?', METHOD, day).toArray()[0]?.n ?? 0);
     if (performance.now() >= deadline || !this.reserve(control, now, { extra: old + rows.length + 2 })) return;
     this.storage.transactionSync(() => {
       sql.exec('DELETE FROM dale_train_lines WHERE method=? AND day=?', METHOD, day);

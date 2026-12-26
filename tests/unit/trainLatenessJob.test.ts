@@ -274,6 +274,48 @@ describe('nightly train lateness', () => {
     sameDay(h, direct(date, answers));
   });
 
+  it('reserves reads only for the packs a step can open when a single file sits later in the day', async () => {
+    const h = harness();
+    const packed = Array.from({ length: 24 }, (_, i) => answer(window.start + i * RAW_PACK_QUARTER_MS, [train(i, window.start + i * RAW_PACK_QUARTER_MS, date)]));
+    const alone = answer(window.start + 25 * RAW_PACK_QUARTER_MS, [train(90, window.start + 25 * RAW_PACK_QUARTER_MS, date)]);
+    seed(h, packed, 'packed');
+    h.single(alone);
+    await h.job.step(morning, 5000);
+    expect(h.bucket.get).toHaveBeenCalledTimes(3);
+    expect(h.job.health(morning).budget.used.b).toBe(3);
+    await finish(h, morning, day, true);
+    sameDay(h, direct(date, [...packed, alone]));
+  });
+
+  it('remembers across a restart that there was no room for the checkpoint, so it does not read the page again', async () => {
+    const h = harness(), item = answer(window.start, [train(24, window.start, date)]);
+    h.single(item);
+    await h.make().step(morning, 5000);
+    h.db.exec('DELETE FROM dale_train_checkpoints');
+    const room = vi.spyOn(h.storage.sql, 'databaseSize', 'get').mockReturnValue(DATABASE_HEADROOM_BYTES - 1);
+    await h.make().step(morning + MINUTE, 5000);
+    expect(h.checkpoint()).toBeUndefined();
+    const lists = h.bucket.list.mock.calls.length;
+    expect(h.make().health(morning + MINUTE)).toMatchObject({ state: 'limited', reason: 'database-size' });
+    await h.make().step(morning + MINUTE + 1, 5000);
+    expect(h.bucket.list).toHaveBeenCalledTimes(lists);
+    room.mockRestore();
+    await finish(h, morning + 3 * MINUTE, day, true);
+    sameDay(h, direct(date, [item]));
+  });
+
+  it('clears the lines of an earlier count when a recount finds nothing saved', async () => {
+    const h = harness(), item = answer(window.start, [train(24, window.start, date)]);
+    const key = h.single(item);
+    await finish(h);
+    expect(h.read().rows.length).toBeGreaterThan(0);
+    h.db.exec('DELETE FROM dale_train_days');
+    h.objects.delete(key); h.objects.delete(key + '.manifest.json');
+    for (let n = 0; n < 8; n++) await h.make().step(morning, 5000);
+    expect(h.db.prepare('SELECT COUNT(*) AS n FROM dale_train_days WHERE day=?').get(day)!.n).toBe(1);
+    expect(h.db.prepare('SELECT COUNT(*) AS n FROM dale_train_lines WHERE day=?').get(day)!.n).toBe(0);
+  });
+
   it('coalesces overlapping steps', async () => {
     const h = harness();
     h.single(answer(window.start));
