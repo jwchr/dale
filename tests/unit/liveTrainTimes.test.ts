@@ -58,12 +58,11 @@ it('keeps the unknown boarding stop scheduled even with a live arrival', () => {
   expect(times.feedAt).toBe(feedAt);
 });
 
-it('keeps the unknown arrival scheduled even with a late boarding stop', () => {
+it('carries a late departure to an arrival NJ Transit gives no time for', () => {
   const s = schedule(direct), planned = trip(s);
   const times = liveTrainTimes(planned, s.stations, snapshot(live([['penn', 720, 120], ['near', null, null]])));
   expect(times.departs).toBe(planned.departs + 2 * minute);
-  expect(times.legs[0]?.arrival).toBeUndefined();
-  expect(times.arrives).toBe(planned.arrives);
+  expect(times.arrives).toBe(planned.arrives + 2 * minute);
 });
 
 it('works out how late a train is from its time when NJ Transit gives no delay', () => {
@@ -71,7 +70,7 @@ it('works out how late a train is from its time when NJ Transit gives no delay',
   const times = liveTrainTimes(planned, s.stations, snapshot(live([['penn', 720, null], ['near', null, 120]])));
   expect(times.departs).toBe(planned.departs + 2 * minute);
   expect(trainDelay(times.legs[0]?.departure, planned.departs)).toEqual({ status: 'late', minutes: 2 });
-  expect(times.arrives).toBe(planned.arrives);
+  expect(times.arrives).toBe(planned.arrives + 2 * minute);
 });
 
 it('uses the timetable and hides the source age when the train is missing', () => {
@@ -108,7 +107,6 @@ it('matches the upper and lower Secaucus stop IDs to their respective legs', () 
   const s = schedule(...connection), planned = trip(s);
   const reading = snapshot(live([['upper', 1_320, 120]]), live([['lower', 1_620, 60]], '92'));
   const times = liveTrainTimes(planned, s.stations, reading);
-  expect(times.legs[0]?.arrival).toBe(feedAt + 22 * minute);
   expect(times.legs[1]?.departure).toBe(feedAt + 27 * minute);
   expect(times.change).toMatchObject({ waitMs: 5 * minute, tight: false });
 });
@@ -141,13 +139,41 @@ it.each([
   const s = schedule(...connection), planned = trip(s);
   const times = liveTrainTimes(planned, s.stations, snapshot(live([['lower', 1_560 + delay, delay]], '92')));
   expect(times.change).toEqual({ waitMs: wait * minute, tight, missed });
+  expect(times.arrives).toBe(missed ? undefined : planned.arrives + Math.max(0, delay) * 1_000);
+});
+
+it.each([[-180, 0], [59, 0], [120, 2], [1_800, 30]])('with no live arrival, a departure %i seconds late arrives %i minutes late', (delay, late) => {
+  const s = schedule(direct), planned = trip(s);
+  const times = liveTrainTimes(planned, s.stations, snapshot(live([['penn', 600 + delay, delay], ['near', null, null]])));
+  expect(times.arrives).toBe(planned.arrives + late * minute);
+});
+
+it.each([
+  [600, 6, false], [1_200, -4, true],
+])('a first train leaving %i seconds late, with no live time for the change, gives a %i-minute wait', (delay, wait, missed) => {
+  const s = schedule({ ...connection[0]!, calls: [[PENN, 480], [SECAUCUS, 490]] }, { number: '92', calls: [[SECAUCUS, 506], [NEAR, 530]] }), planned = trip(s);
+  const times = liveTrainTimes(planned, s.stations, snapshot(live([['penn', 600 + delay, delay], ['upper', null, null]])));
+  expect(times.change).toMatchObject({ waitMs: wait * minute, missed });
   expect(times.arrives).toBe(missed ? undefined : planned.arrives);
 });
 
-it.each([[1_739, true], [1_740, false], [1_800, false]])('with no live arrival, a departure %i seconds late keeps the timetable arrival: %s', (delay, known) => {
-  const s = schedule({ ...direct, calls: [[PENN, 480], [NEAR, 509]] }), planned = trip(s);
-  const times = liveTrainTimes(planned, s.stations, snapshot(live([['penn', 600 + delay, delay], ['near', null, null]])));
-  expect(times.arrives).toBe(known ? planned.arrives : undefined);
+it('a late second train arrives late too, never before it leaves the change', () => {
+  const s = schedule(...connection), planned = trip(s);
+  const times = liveTrainTimes(planned, s.stations, snapshot(live([['lower', 1_560 + 1_800, 1_800], ['near', null, null]], '92')));
+  expect(times.arrives).toBe(planned.arrives + 30 * minute);
+});
+
+it('ignores a live arrival no later than its own departure', () => {
+  const s = schedule(direct), planned = trip(s);
+  const times = liveTrainTimes(planned, s.stations, snapshot(live([['penn', 2_460, 1_860], ['near', 2_400, 0]])));
+  expect(times.arrives).toBe(planned.arrives + 31 * minute);
+});
+
+it('shows the second train at its timetable minute while it is under a minute off', () => {
+  const s = schedule(...connection), planned = trip(s);
+  const times = (off: number) => liveTrainTimes(planned, s.stations, snapshot(live([['lower', 1_560 + off, off]], '92')));
+  expect(times(-30).legs[1]?.departs).toBe(planned.legs[1]!.departs);
+  expect(times(-60).legs[1]?.departs).toBe(planned.legs[1]!.departs - minute);
 });
 
 it('uses the timetable after a reading expires even if the snapshot retains the train', () => {
@@ -162,8 +188,7 @@ it('accepts a time exactly six hours away and rejects one a second past the limi
   const reading = snapshot(live([['penn', 600 + limit, limit], ['near', 2_400 - limit - 1, -limit - 1]]));
   const times = liveTrainTimes(planned, s.stations, reading);
   expect(times.departs).toBe(planned.departs + limit * 1_000);
-  expect(times.arrives).toBeUndefined(); // The timetable's arrival is long past by then.
-  expect(times.legs[0]?.arrival).toBeUndefined();
+  expect(times.arrives).toBe(planned.arrives + limit * 1_000); // The rejected arrival is not used.
 });
 
 it('matches a departure after midnight to the prior service date', () => {

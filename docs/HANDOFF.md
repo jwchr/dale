@@ -4,7 +4,7 @@ Updated 2026-12-26. Repository `jwchr/dale`; public app https://jwchr.github.io/
 
 ## Built and live
 - **Site:** CI publishes main after every merge that changes the app; docs-only merges do not build. The version stamp is top right.
-- **Worker:** last deployed Dec 26 at 11:34 AM ET from 947261dc (#611); the current version is on `/v1/status`. Pins for the next deploy: `expected_worker_version=f63350ac-d4a3-4148-9371-b8cfdb1ce5cb`, `canonical_context_key=46de297361cf:d89c424ca619057b145df59101e92a8caaa0f171bef8db842326c0f6c26f5dfa` (service through 2027-01-22). It cannot go back to 971b578d or older (the 1 TB archive limit).
+- **Worker:** last deployed Dec 26 at 12:45 PM ET from c2d060fe (#612, live PATH times at `/v1/path`); the current version is on `/v1/status`. Pins for the next deploy: `expected_worker_version=7ca4f38a-c5f5-4b5e-9b1e-fa0b7672c9d9`, `canonical_context_key=46de297361cf:d89c424ca619057b145df59101e92a8caaa0f171bef8db842326c0f6c26f5dfa` (service through 2027-01-22). It cannot go back to 971b578d or older (the 1 TB archive limit).
 - **Look:** one blue Household look with the helix photo, English only (Spanish strings kept but off, D109), tilted street map (D110), two columns from about 1,000 px wide (E11).
 - **Dashboard:** saved trips in the rider's order, next buses with NJ Transit's prediction and GPS or the schedule, on-time colors, usual range, fare zones, tunnel time, posted notices and detours for the first saved trip's lines, "Just left", last bus tonight, connection map.
 - **Bus check and Bus Lock:** exact-bus lock, road distance, speeds, Dale's own estimate beside NJ Transit's, "How sure are we?", stop alerts while Dale is open, last bus home.
@@ -28,7 +28,7 @@ Updated 2026-12-26. Repository `jwchr/dale`; public app https://jwchr.github.io/
 - Any new live rail access check needs his yes (`docs/RAIL_API_CHECK.md`). Rider-shared GPS (#105) needs a privacy review and its own OK.
 
 ## Next
-0. The open rows of the roadmap, in its order (D108). Built and in tests or review: the nightly train lateness job (#613) and Trains on Stats (E17), live PATH times (#612, E5 slice 5, D125; then PATH on the trip screens). Packs for the other feeds follow two full days of weather packs and a restore drill (B9, G4).
+0. The open rows of the roadmap, in its order (D108). Built and in tests or review: the nightly train lateness job (#613) and Trains on Stats (E17), PATH on the trip screens (E5 slice 5; the server's live PATH times are live, #612, D125). Packs for the other feeds follow two full days of weather packs and a restore drill (B9, G4).
 1. Bus history kept by day: written beside the old one. After the Dec 8 to 21 recount: `backfill-dry-run`, `backfill-apply`, `backfill-check` (`docs/ARRIVAL_CONFIDENCE.md`), then the switch (`ANSWER_FROM_DAYS`) in its own PR.
 2. Weekly rollover about Dec 31: `qualify-enabled` for fresh pins, then `rollover-enabled`, which needs Jeff's OK (`docs/HISTORY_COLLECTION.md`, D68). Then rerun `npm run check:real`.
 3. After Dec 31 remove the `20261231 355` entry in `KNOWN_DAY_TYPES` and the used holiday tables. Compare live buses with the table on Jan 1. Recheck weekend history Jan 4. Add the MLK Day table from Jan 11.
