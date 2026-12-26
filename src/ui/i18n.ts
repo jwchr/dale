@@ -557,7 +557,7 @@ const en = {
     newYork: 'New York',
     arrivesFirstWhy: (route: string, time: string, later: number, earlier: number, estimated: boolean) =>
       `The ${route} at ${time} ${later > 0 ? `leaves ${later} min later but` : 'leaves at the same time and'} is scheduled to arrive ${estimated ? 'about ' : ''}${earlier} min sooner.`,
-    note: 'Scheduled times, not live. Dale does not remind you in the background; it shows this only while the app is open.',
+    note: 'Dale does not remind you in the background; it shows this only while the app is open.',
   },
   share: {
     open: 'Share a trip update',
@@ -566,7 +566,7 @@ const en = {
     copied: 'Copied.',
     copyFailed: "Couldn't copy. Select the text and copy it yourself.",
     close: 'Close',
-    note: 'Dale sends nothing: you choose who gets it in your own messaging app. Times are scheduled, not live. No GPS location is included; the message names your stop.',
+    note: 'Dale sends nothing: you choose who gets it in your own messaging app. No GPS location is included; the message names your stop.',
     demo: '[DEMO, invented data] ',
     text: (u: TripUpdate, route: string, time: string, stop: string, to?: { stop: string; time: string }): string => tidy((() => {
       const bus = `the ${time} ${route}`;
@@ -616,7 +616,7 @@ const en = {
     left: (n: number) => (n <= 0 ? 'Due to leave now' : n === 1 ? '1 min left to catch it' : `${n} min left to catch it`),
     across: (stop: string) => `From the stop across the street (${stop}): add your time to cross.`,
     none: "No other scheduled bus from here to your stop in the next 2 hours in Dale's data.",
-    keep: 'Your Bus Lock stays on the bus you chose. Opening a backup only shows it; switch only if you decide to. Times are scheduled, not live; add your own time to reach another stop or gate.',
+    keep: 'Your Bus Lock stays on the bus you chose. Opening a backup only shows it; switch only if you decide to. Add your own time to reach another stop or gate.',
   },
   recovery: {
     open: 'Something went wrong?',
@@ -633,7 +633,7 @@ const en = {
     waysBack: (stop: string) => `Ways back to ${stop}`,
     from: (stop: string) => `From ${stop} or the stop across the street, soonest arrival first.`,
     none: "No scheduled bus from there to your stop in the next 4 hours in Dale's data. That does not mean there is no way back.",
-    keep: 'Your stop stays the same and your Bus Lock does not change. Scheduled times only; Dale cannot see where you are.',
+    keep: 'Your stop stays the same and your Bus Lock does not change. Dale cannot see where you are.',
     startOver: 'Start over',
     close: 'Close',
   },
@@ -721,7 +721,7 @@ const en = {
     noReverse: 'A return stop on this line could not be established. Check the destination before choosing another trip.',
     holiday: 'Holiday times are missing from the printed timetable. Confirm the return with NJ Transit.',
     unknownNext: 'The following departure is not established by this schedule.',
-    schedule: 'Scheduled, not a live departure. Applies only to this line and the return stop shown; other ways home are not searched here.',
+    schedule: 'Applies only to this line and the return stop shown; other ways home are not searched here.',
     printed: 'From the printed timetable; its end date is not known. Confirm current service before relying on the final trip.',
     missing: 'Return information is unavailable for this trip.',
   },
@@ -1393,7 +1393,7 @@ const es: Strings = {
     newYork: 'Nueva York',
     arrivesFirstWhy: (route: string, time: string, later: number, earlier: number, estimated: boolean) =>
       `El ${route} de ${laLas(time)} ${later > 0 ? `sale ${later} min más tarde, pero` : 'sale a la misma hora y'} su llegada prevista es ${estimated ? 'unos ' : ''}${earlier} min antes.`,
-    note: 'Horarios, no en vivo. Dale no te avisa en segundo plano; solo muestra esto con la app abierta.',
+    note: 'Dale no te avisa en segundo plano; solo muestra esto con la app abierta.',
   },
   share: {
     open: 'Compartir cómo va el viaje',
@@ -1402,7 +1402,7 @@ const es: Strings = {
     copied: 'Copiado.',
     copyFailed: 'No se pudo copiar. Selecciona el texto y cópialo tú.',
     close: 'Cerrar',
-    note: 'Dale no envía nada: tú eliges a quién mandarlo en tu propia app de mensajes. Las horas son del horario, no en vivo. No incluye tu ubicación GPS; el mensaje nombra tu parada.',
+    note: 'Dale no envía nada: tú eliges a quién mandarlo en tu propia app de mensajes. No incluye tu ubicación GPS; el mensaje nombra tu parada.',
     demo: '[DEMO, datos inventados] ',
     text: (u: TripUpdate, route: string, time: string, stop: string, to?: { stop: string; time: string }): string => tidy((() => {
       const bus = `el ${route} de ${laLas(time)}`;
@@ -1452,7 +1452,7 @@ const es: Strings = {
     left: (n: number) => (n <= 0 ? 'Debe salir ahora' : n === 1 ? 'Queda 1 min para alcanzarlo' : `Quedan ${n} min para alcanzarlo`),
     across: (stop: string) => `Desde la parada de enfrente (${stop}): suma tu tiempo para cruzar.`,
     none: 'No hay otro autobús en el horario de Dale desde aquí hasta tu parada en las próximas 2 horas.',
-    keep: 'Tu Bus Lock sigue en el autobús que elegiste. Abrir uno de respaldo solo lo muestra; cambia solo si tú lo decides. Las horas son del horario, no en vivo; suma tu propio tiempo para llegar a otra parada o puerta.',
+    keep: 'Tu Bus Lock sigue en el autobús que elegiste. Abrir uno de respaldo solo lo muestra; cambia solo si tú lo decides. Suma tu propio tiempo para llegar a otra parada o puerta.',
   },
   recovery: {
     open: '¿Algo salió mal?',
@@ -1469,7 +1469,7 @@ const es: Strings = {
     waysBack: (stop: string) => `Cómo volver a ${stop}`,
     from: (stop: string) => `Desde ${stop} o la parada de enfrente, la llegada más próxima primero.`,
     none: 'No hay ningún autobús en el horario de Dale desde ahí hasta tu parada en las próximas 4 horas. Eso no significa que no haya forma de volver.',
-    keep: 'Tu parada sigue siendo la misma y tu Bus Lock no cambia. Solo horarios; Dale no puede ver dónde estás.',
+    keep: 'Tu parada sigue siendo la misma y tu Bus Lock no cambia. Dale no puede ver dónde estás.',
     startOver: 'Empezar de nuevo',
     close: 'Cerrar',
   },
@@ -1556,7 +1556,7 @@ const es: Strings = {
     noReverse: 'No se pudo establecer una parada de regreso en esta línea. Revisa el destino antes de elegir otro viaje.',
     holiday: 'El horario impreso no incluye las horas de días festivos. Confirma el regreso con NJ Transit.',
     unknownNext: 'Este horario no permite establecer la salida siguiente.',
-    schedule: 'Salida programada, no en vivo. Solo cubre esta línea y la parada de regreso indicada; aquí no se buscan otras formas de llegar a casa.',
+    schedule: 'Solo cubre esta línea y la parada de regreso indicada; aquí no se buscan otras formas de llegar a casa.',
     printed: 'Según el horario impreso; se desconoce su fecha de vencimiento. Confirma el servicio actual antes de depender del último viaje.',
     missing: 'La información de regreso no está disponible para este viaje.',
   },

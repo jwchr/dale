@@ -121,7 +121,7 @@ test('printed last return includes its next-day date, earlier option, following 
   await expect(card.locator('.return-time')).toHaveText('1:10 AM · 11/5/2026');
   await expect(card).toContainText('12:32 AM · 11/5/2026');
   await expect(card).toContainText('5:22 AM · 11/5/2026');
-  await expect(card).toContainText('Scheduled, not a live departure');
+  await expect(card).not.toContainText('not a live departure');
   await page.getByRole('button', { name: 'See this return trip', exact: true }).click();
   await openMoreDetails(page);
   await expect(page.locator('.last-return')).toHaveCount(0);
