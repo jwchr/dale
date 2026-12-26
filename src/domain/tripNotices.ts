@@ -113,13 +113,11 @@ function clockMinutes(value: LatestItem[string] | undefined): number | undefined
   return Number(m[1]) % 12 * 60 + Number(m[2]) + (m[3]!.toLowerCase() === 'p' ? 720 : 0);
 }
 
-/**
- * Port Authority's Lincoln Tunnel reading for the way the rider is going, or nothing when there is no current one.
- * Both clocks must be recent: when Dale got it, and the time Port Authority wrote on it.
- */
-export function tunnelReading(data: LatestResponse, toNewYork: boolean, now: number, minuteOfDay: number): LatestItem | undefined {
-  const item = sourceNamed(data, 'crossingTimes', now, TUNNEL_MAX_AGE_MS)?.items.find(entry =>
-    entry.crossingDisplayName === 'Lincoln Tunnel' && entry.travelDirection === (toNewYork ? 'ToNY' : 'ToNJ'));
+/** Both clocks must be recent: when Dale got the reading, and the time Port Authority wrote on it. */
+export function crossingReading(source: LatestSource | undefined, now: number, minuteOfDay: number,
+  matches: (entry: LatestItem) => boolean): LatestItem | undefined {
+  const current = source?.receivedAt !== undefined && now - source.receivedAt <= TUNNEL_MAX_AGE_MS;
+  const item = current ? source.items.find(matches) : undefined;
   const at = clockMinutes(item?.timeStamp);
   if (!item || at === undefined) return;
   const age = (minuteOfDay - at + 1440) % 1440;
@@ -127,4 +125,10 @@ export function tunnelReading(data: LatestResponse, toNewYork: boolean, now: num
   if (age > TUNNEL_MAX_AGE_MS / 60_000 && age < 1435) return;
   const minutes = Number(item.routeTravelTime);
   return item.isCrossingClosed === true || (item.isDataAvailable !== false && Number.isFinite(minutes) && minutes > 0) ? item : undefined;
+}
+
+/** Port Authority's Lincoln Tunnel reading for the way the rider is going. */
+export function tunnelReading(data: LatestResponse, toNewYork: boolean, now: number, minuteOfDay: number): LatestItem | undefined {
+  return crossingReading(data.sources.find(source => source.name === 'crossingTimes'), now, minuteOfDay, entry =>
+    entry.crossingDisplayName === 'Lincoln Tunnel' && entry.travelDirection === (toNewYork ? 'ToNY' : 'ToNJ'));
 }

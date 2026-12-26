@@ -90,7 +90,7 @@ terms do not allow it gets an owner-key page instead.
 | E13 | Data page totals for the past day, 7 days and month (today "N/A"); Stats link easier to reach | chat | No "N/A" for a period that has saved data; Stats is one tap from the main page | done (#576); the totals count since Dec 25, 8:41 PM ET |
 | E14 | Fare zones on the main page | chat, Dec 5 | The main page shows the fare zone of the saved trip's start and end stops | done, #560 |
 | E15 | Detour watching | chat | A saved trip shows a line when NJ Transit posts a detour for its route | done, #561 (with C3) |
-| E16 | Storm center | chat | One page collects active weather alerts and road conditions for the commute, each with source and age | open |
+| E16 | Storm center | chat | One page collects active weather alerts and road conditions for the commute, each with source and age | built Dec 26 |
 | E17 | Train lateness stats | chat | Stats shows train lateness by line like it does for buses, with the sample size | open |
 
 ## F. Housekeeping
