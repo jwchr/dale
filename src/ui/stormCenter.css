@@ -1,0 +1,6 @@
+.storm-center .saved-data-group > h2 + p { margin-block: 0 8px; }
+.storm-items > li { padding-block: 8px; }
+.storm-items > li + li { border-block-start: 1px solid var(--line); }
+.storm-center button { max-inline-size: 100%; white-space: normal; }
+.storm-items > .storm-urgent { background: var(--warn-bg); color: var(--warn-ink); border-inline-start: 5px solid var(--alert); border-radius: 8px; padding: 10px 12px; }
+.storm-center h1:focus { outline: none; } /* focus moves here for screen readers; it is not a control */

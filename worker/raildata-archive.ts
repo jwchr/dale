@@ -1,4 +1,4 @@
-import { HISTORY_INTERVAL_MS } from './history-journal';
+import { HISTORY_INTERVAL_MS, nextPollAt } from './history-journal';
 import { reserveRequests, type RequestBudget } from './request-budget';
 import { containsSecret } from './busdv-archive';
 import { RAIL_STATIONS, RailError, railArchiveFailure, type RailArchiveMethod } from './rail';
@@ -85,7 +85,7 @@ export class RailDataArchive {
     const cursor = s.cursor % stations.length;
     const day = localYmd(now, EASTERN);
     const plan: RailDataPlan = {
-      vehicles: now - (s.tried.vehicles ?? -Infinity) >= HISTORY_INTERVAL_MS,
+      vehicles: s.tried.vehicles === undefined || now >= nextPollAt(s.tried.vehicles),
       boards: Array.from({ length: boardCount }, (_, n) => stations[(cursor + n) % stations.length]!),
       messages: now - (s.tried.messages ?? -Infinity) >= HOUR,
       list: now - (s.ok.list ?? -Infinity) >= DAY && now - (s.tried.list ?? -Infinity) >= HOUR,

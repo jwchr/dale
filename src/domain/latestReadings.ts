@@ -1,5 +1,7 @@
 export const LATEST_PATH = '/v1/latest';
 export const LATEST_GROUPS = ['crossings', 'incidents', 'transit-notices', 'path', 'weather'] as const;
+/** Each source sends at most this many items; a full list may be missing some. */
+export const LATEST_MAX_ITEMS = 100;
 export type LatestGroup = typeof LATEST_GROUPS[number];
 export type LatestItem = Record<string, string | number | boolean>;
 

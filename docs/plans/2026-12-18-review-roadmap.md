@@ -90,7 +90,7 @@ terms do not allow it gets an owner-key page instead.
 | E13 | Data page totals for the past day, 7 days and month (today "N/A"); Stats link easier to reach | chat | No "N/A" for a period that has saved data; Stats is one tap from the main page | done (#576); the totals count since Dec 25, 8:41 PM ET |
 | E14 | Fare zones on the main page | chat, Dec 5 | The main page shows the fare zone of the saved trip's start and end stops | done, #560 |
 | E15 | Detour watching | chat | A saved trip shows a line when NJ Transit posts a detour for its route | done, #561 (with C3) |
-| E16 | Storm center | chat | One page collects active weather alerts and road conditions for the commute, each with source and age | open |
+| E16 | Storm center | chat | One page collects active weather alerts and road conditions for the commute, each with source and age | built Dec 26 |
 | E17 | Train lateness stats | chat | Stats shows train lateness by line like it does for buses, with the sample size | open |
 
 ## F. Housekeeping
@@ -117,7 +117,7 @@ math. Rows in its order of value; Worker rows follow the B rules.
 | G5 | "Measured on N of the last M scheduled days" on the history card and the dashboard range | The card names measured and scheduled days; no-show days are never folded into the histogram | in progress with G9: the scheduled days are saved from step 2 on; the app line is step 4 of the plan |
 | G6 | Bus check headline from the band holding the middle trip; "It varies" when no band holds most | The headline can no longer contradict the bars | done, #501 |
 | G7 | Holidays, Christmas week and storm days kept out of ordinary weekdays (`docs/plans/2026-12-04-unusual-days.md`) | See the plan | open |
-| G8 | Polls on a fixed 30-second grid | Polls per feed per day within 1% of 2,880, and each API still under 40,000 a day | open |
+| G8 | Polls on a fixed 30-second grid | Polls per feed per day within 1% of 2,880, and each API still under 40,000 a day | built December 26, 2026; the count of a full day is checked after the next server update |
 | G9 | Learning store keeps one small row per measured arrival, with a method version (this is the lasting fix for F2) | Cells are rebuilt from rows by query, and the store has room past Jan 31, 2027 | in progress: plan #578; step 1 (row format) #580; step 2 (the server writes both histories) #581; step 3 (checking the two against each other, and switching) #586 |
 | G10 | Daily trend numbers from the 6-hour fresh copy; method changes and backtests on the Mac copy | Stats are never more than a day behind | open |
 | G11 | Small: ghost buses judged by stops passed in order; "miles driven" ignores GPS steps under 25 m | Each with a test | measured Dec 25 on saved data, neither helps: on Dec 23 the stops rule would have called at least 20 late buses no-shows and settled at most 9 other trips of 577, and the 25 m rule changes miles by about 0.4%. Waits on Jeff's OK to drop both |
