@@ -69,6 +69,14 @@ describe('rail schedule builder', () => {
     expect(schedule.trips.find((t: { trainNumber: string }) => t.trainNumber === '3809').calls.at(-1)[0]).toBe(4);
   });
 
+  it('covers only days on which a listed train runs', () => {
+    const files = feed();
+    files['trips.txt'] += '\ng,main,extra,71,Hoboken\nh,city,far-only,43,OTHER STATION';
+    files['stop_times.txt'] += '\ng,1,glen,05:00:00,05:00:00,0,0\ng,2,hob,05:20:00,05:20:00,0,0\nh,1,penn,05:00:00,05:00:00,0,0\nh,2,other,05:20:00,05:20:00,0,0';
+    files['calendar_dates.txt'] += `\nextra,${tuesday},1\nextra,20270102,1\nextra,20270102,2\nextra,20261226,1\nextra,20261226,2\nfar-only,20270103,1`;
+    expect(buildRailSchedule(files)).toMatchObject({ feedStart: monday, feedEnd: tuesday });
+  });
+
   it('honors a type 2 exception regardless of row order and compares only the next seven service dates', () => {
     const files = feed();
     files['trips.txt'] += '\ng,main,extra,71,Hoboken';

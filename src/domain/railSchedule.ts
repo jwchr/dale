@@ -292,7 +292,9 @@ export function railTrips(schedule: RailSchedule, query: RailQuery): RailResult 
         latest = Math.max(latest, leg.arrives);
       }
       // The first departure is inside the horizon. The connecting departure may be later.
-      const lastLegs = findLegs(schedule, index, secaucus, to, earliest + MIN_CHANGE_MS, latest + MAX_CHANGE_MS);
+      const changeFrom = earliest + MIN_CHANGE_MS, changeUntil = latest + MAX_CHANGE_MS;
+      if (serviceRange(index, changeFrom, changeUntil).last > schedule.feedEnd) return { state: 'outside-timetable', from: at, until };
+      const lastLegs = findLegs(schedule, index, secaucus, to, changeFrom, changeUntil);
       for (const connection of connections(firstLegs, lastLegs, secaucus)) trips.push(connection);
     }
   }

@@ -66,9 +66,8 @@ function uniqueBy(rows, field, file) {
   return byId;
 }
 
-function serviceDates(rows, commuterServices) {
+function serviceDates(rows) {
   const additions = new Map(), removals = new Map();
-  let feedStart = '', feedEnd = '';
   for (const { service_id: id, date, exception_type: type } of rows) {
     if (!id || !validServiceDate(date)) throw new Error('invalid service ID or date in calendar_dates.txt');
     if (type !== '1' && type !== '2') throw new Error(`unknown calendar exception type ${type} in calendar_dates.txt`);
@@ -76,16 +75,10 @@ function serviceDates(rows, commuterServices) {
     const dates = byService.get(id) ?? new Set();
     dates.add(date);
     byService.set(id, dates);
-    // Light rail has its own dates. It must not extend the commuter timetable's coverage.
-    if (type === '1' && commuterServices.has(id)) {
-      if (!feedStart || date < feedStart) feedStart = date;
-      if (!feedEnd || date > feedEnd) feedEnd = date;
-    }
   }
-  const dates = new Map([...additions].map(([id, added]) => [
+  return new Map([...additions].map(([id, added]) => [
     id, [...added].filter(date => !removals.get(id)?.has(date)).sort(),
   ]));
-  return { feedStart, feedEnd, dates };
 }
 
 function callMinutes(time, trip) {
@@ -179,7 +172,7 @@ export function buildRailSchedule(files) {
     if (!trip.block_id || !trip.trip_headsign) throw new Error(`trip ${id} is missing its train number or headsign`);
   }
   const commuterServices = new Set([...trips.values()].map(trip => trip.service_id));
-  const { feedStart, feedEnd, dates } = serviceDates(parseCsv(files['calendar_dates.txt']), commuterServices);
+  const dates = serviceDates(parseCsv(files['calendar_dates.txt']));
   for (const id of commuterServices) {
     if (!dates.get(id)?.length) throw new Error(`service ${id || '(blank)'} has no dates`);
   }
@@ -206,13 +199,15 @@ export function buildRailSchedule(files) {
 
   const serviceIds = [...new Set(retained.map(({ trip }) => trip.service_id))].sort();
   const byService = new Map(serviceIds.map((id, index) => [id, index]));
+  // The timetable covers only days on which a listed train runs: not light rail's days, nor a day taken back.
+  const covered = serviceIds.flatMap(id => dates.get(id)).sort();
   const hash = createHash('sha256');
   for (const name of Object.keys(SCHEMA).sort()) {
     const contents = files[name];
     hash.update(`${name}: ${Buffer.byteLength(contents)}\n`).update(contents);
   }
   const schedule = {
-    version: RAIL_SCHEDULE_VERSION, source: SOURCE, feedStart, feedEnd, sha256: hash.digest('hex'), stations,
+    version: RAIL_SCHEDULE_VERSION, source: SOURCE, feedStart: covered[0], feedEnd: covered.at(-1), sha256: hash.digest('hex'), stations,
     services: serviceIds.map(id => ({ id, dates: dates.get(id) })),
     trips: retained.map(({ trip, stationCalls }) => ({
       line: lineFor(trip.route_id), trainNumber: trip.block_id, headsign: placeNameCase(trip.trip_headsign),
