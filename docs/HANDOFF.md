@@ -28,7 +28,7 @@ Updated 2026-12-26. Repository `jwchr/dale`; public app https://jwchr.github.io/
 - Any new live rail access check needs his yes (`docs/RAIL_API_CHECK.md`). Rider-shared GPS (#105) needs a privacy review and its own OK.
 
 ## Next
-0. The open rows of the roadmap, in its order (D108). Built and in tests or review: tunnel time on a tap (E4), train lateness counts and their nightly job (E17), trains in Get me home and to New York (E5), the driving screen (E8), "Get me close" and "To my doorstep" (E7), weather answers in packs (B9, G4).
+0. The open rows of the roadmap, in its order (D108). Built and in tests or review: train lateness counts and their nightly job (E17), trains in Get me home and to New York (E5), the driving screen (E8), "Get me close" and "To my doorstep" (E7), weather answers in packs (B9, G4).
 1. Bus history kept by day: written beside the old one. After the Dec 8 to 21 recount: `backfill-dry-run`, `backfill-apply`, `backfill-check` (`docs/ARRIVAL_CONFIDENCE.md`), then the switch (`ANSWER_FROM_DAYS`) in its own PR.
 2. Weekly rollover about Dec 31: `qualify-enabled` for fresh pins, then `rollover-enabled`, which needs Jeff's OK (`docs/HISTORY_COLLECTION.md`, D68). Then rerun `npm run check:real`.
 3. After Dec 31 remove the `20261231 355` entry in `KNOWN_DAY_TYPES` and the used holiday tables. Compare live buses with the table on Jan 1. Recheck weekend history Jan 4. Add the MLK Day table from Jan 11.
