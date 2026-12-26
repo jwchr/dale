@@ -58,3 +58,11 @@ it('converts the older bus and light rail fleet using its one shared source', ()
     v: 2, receivedAt: STATS_NOW, sources: { bus: busSource, lightrail: busSource }, vehicles,
   });
 });
+
+it('keeps how full a vehicle is, and an unknown word never costs the vehicle or the list', () => {
+  const full = { ...packet, vehicles: [{ ...bus, load: 'full' }, { ...train, load: 'few' }] };
+  expect(readFleet2(full)).toEqual(full);
+  expect(readFleet2({ ...packet, vehicles: [{ ...bus, load: 'packed' }, { ...train, load: 3 }] })).toEqual(packet);
+  const older = readAnyFleet({ v: 1, receivedAt: STATS_NOW, ...busSource, vehicles: [{ ...bus, load: 'full' }] });
+  expect(older?.vehicles).toEqual([{ ...bus, load: 'full' }]);
+});

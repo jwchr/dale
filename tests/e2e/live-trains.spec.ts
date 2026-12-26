@@ -57,6 +57,37 @@ for (const lang of ['en', 'es'] as const) {
     await expect(page.locator('.rail-sample .rail-option')).toHaveCount(3);
   });
 
+  test(`a train's count shows percent full, its age and every car from the front; an old count is gone (${lang})`, async ({ page }) => {
+    const l = strings[lang].rail.live, cars = [12, 20, 33, 34, 50, 66, 67, 80, 100, 104, 40, 8];
+    await open(page, lang, { AS: board('AS', [dep('1604', 8, { load: { percent: 51, at: NOW - 4 * 60_000, cars } }), dep('1606', 40, { load: { percent: 20, at: NOW - 3 * 60_000 } }),
+      dep('1608', 70, { load: { percent: 90, at: NOW - 16 * 60_000, cars: [90, 90] } }), dep('1610', 100)]) });
+    const rows = page.locator('.rail-live-row');
+    await expect(rows).toHaveCount(4);
+    await expect(rows.nth(0).locator('.rail-load-line')).toHaveText(lang === 'en' ? '51% full · NJ Transit count, 4 min ago' : '51% lleno · conteo de NJ Transit, hace 4 min');
+    const boxes = rows.nth(0).locator('.rail-car');
+    await expect(boxes).toHaveText(cars.map(String));
+    expect(await boxes.evaluateAll(all => all.map(box => (box as HTMLElement).dataset.level))).toEqual(['low', 'low', 'low', 'mid', 'mid', 'mid', 'high', 'high', 'high', 'high', 'mid', 'low']);
+    await expect(rows.nth(0).getByRole('img', { name: l.carsLabel(cars), exact: true })).toBeVisible();
+    // A count without sound cars shows only the train's percent, and one older than 15 minutes shows nothing.
+    await expect(rows.nth(1).locator('.rail-load-line')).toContainText('20%');
+    await expect(rows.nth(1).locator('.rail-cars')).toHaveCount(0);
+    await expect(rows.nth(2).locator('.rail-load')).toHaveCount(0);
+    await expect(rows.nth(3).locator('.rail-load')).toHaveCount(0);
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(new Set(await boxes.evaluateAll(all => all.map(box => Math.round(box.getBoundingClientRect().top)))).size).toBe(1);
+    // Three digits keep clear space on both sides.
+    expect(await boxes.evaluateAll(all => Math.min(...all.map(box => {
+      const text = document.createRange(); text.selectNodeContents(box);
+      return (box.getBoundingClientRect().width - text.getBoundingClientRect().width) / 2;
+    })))).toBeGreaterThanOrEqual(2);
+    expect((await new AxeBuilder({ page }).include('.rail-preview').analyze()).violations).toEqual([]);
+    await page.locator('.rail-live').screenshot({ path: `test-results/train-cars-${lang}.png` });
+    await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+    expect(await noOverflow(page)).toBe(true);
+    expect(await boxes.evaluateAll(all => all.every(box => box.scrollWidth <= box.clientWidth))).toBe(true);
+    await page.locator('.rail-live').screenshot({ path: `test-results/train-cars-large-${lang}.png` });
+  });
+
   test(`coming home shows Penn and the Secaucus Pascack Valley level, and says which one is missing (${lang})`, async ({ page }) => {
     const l = strings[lang].rail.live;
     const asked = await open(page, lang, { TS: board('TS', [dep('1609', 30, { destination: 'Spring Valley' })]) });

@@ -36,6 +36,11 @@ function harness(positions = gps, beforeLogin = () => {}) {
 }
 
 describe('official GTFS-RT normalization', () => {
+  it('says a bus is full only when NJ Transit sends that, never from an unsent field or its usual "few seats"', () => {
+    const load = (patch: Record<string, unknown>) => normalize(binaryFeed([{ id: 'v', vehicle: vehicle(patch) }]), 'vehicles', NOW).observations[0]!;
+    expect(load({ occupancyStatus: 5 }).load).toBe('full');
+    for (const patch of [{}, { occupancyStatus: 0 }, { occupancyStatus: 2 }, { occupancyStatus: 7 }]) expect(load(patch)).not.toHaveProperty('load');
+  });
   it('decodes an exact canonical trip/date/route with its actual timestamp, and explicit stop prediction', () => {
     expect(normalize(gps(), 'vehicles', NOW)).toMatchObject({ feed: { state: 'ok', timestamp: NOW - 10_000 }, observations: [{ tripInstanceId: 'T1@20261104', vehicleId: 'bus-A', observedAt: NOW - 15_000 }] });
     expect(normalize(updates(), 'updates', NOW).updates[0]).toMatchObject({ cancelled: false, predictions: [{ stopIndex: 1, at: NOW + 300_000, observedAt: NOW - 20_000, kind: 'departure' }] });

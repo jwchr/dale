@@ -1,4 +1,5 @@
 import { createHmac } from 'node:crypto';
+import { readLoad, secondFeedLoad, type Load } from '../src/domain/crowding';
 import { distanceM } from '../src/domain/direction';
 import { FLEET_MAX, FLEET_MAX_AGE_MS, FLEET_SOURCE, FLEET_TRAIN_SOURCE, fleetFromV1, isFleetRoute,
   type FleetPacket, type FleetPacket2, type FleetVehicle } from '../src/domain/fleet';
@@ -17,7 +18,7 @@ const STATS_MISSED_DAYS_MAX = 31;
 export const STATS_CLOCK_SKEW_MS = 60 * 60_000;
 const byKey = <K extends string, V>(keys: readonly K[], make: (key: K) => V) =>
   Object.fromEntries(keys.map(key => [key, make(key)])) as Record<K, V>;
-type Fix = NonNullable<ReturnType<typeof locationFix>> & { at: number; route?: string };
+type Fix = NonNullable<ReturnType<typeof locationFix>> & { at: number; route?: string; load?: Load };
 type FinishedRegion = { peak: number; peakAt: number | null; miles: number; distinct: number };
 /** `partial` means some of the day had no bus GPS answer, so its totals are lower bounds. */
 export type StatsDay = { date: string; partial: boolean; milesPartial: boolean; regions: Record<StatsRegion, FinishedRegion | null> };
@@ -114,7 +115,7 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
         // A position last seen on the day before the answer's day keeps yesterday's key out of today's list.
         if (!fix.route || now - fix.at > FLEET_MAX_AGE_MS || statsClock(fix.at).day !== keyDay) continue;
         vehicles.push({ key: fleetKey(fleetSeed, keyDay, id), kind: fix === railFixes.get(id) ? 'lightrail' : 'bus',
-          route: fix.route, lat: round5(fix.lat), lon: round5(fix.lon), at: fix.at });
+          route: fix.route, lat: round5(fix.lat), lon: round5(fix.lon), at: fix.at, ...(fix.load && { load: fix.load }) });
       }
       vehicles.sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
     }
@@ -135,14 +136,14 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
     const keyDay = statsClock(trains.sourceAt).day;
     const keys = new Set(packet.vehicles.map(vehicle => vehicle.key));
     let omitted = (packet.omitted ?? 0) + (trains.omitted ?? 0);
-    for (const { id, route, lat, lon, at } of trains.fixes) {
+    for (const { id, route, lat, lon, at, load } of trains.fixes) {
       // The answer itself must be fresh (above); on /v3/fleet a train's own report may be older (D118).
       if (at > trains.sourceAt || now - at > trainMaxAgeMs) continue;
       const key = fleetKey(fleetSeed, keyDay, `train:${id}`);
       if (keys.has(key)) continue;
       keys.add(key);
       if (packet.vehicles.length >= FLEET_MAX) { omitted++; continue; }
-      packet.vehicles.push({ key, kind: 'train', route, lat: round5(lat), lon: round5(lon), at });
+      packet.vehicles.push({ key, kind: 'train', route, lat: round5(lat), lon: round5(lon), at, ...(load && { load }) });
     }
     if (omitted > 0) packet.omitted = omitted;
     return packet;
@@ -200,7 +201,8 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
       if (seen.has(id)) continue;
       seen.add(id);
       const previous = fixes.get(id);
-      fixes.set(id, place);
+      const load = secondFeedLoad(row.VehiclePassengerLoad);
+      fixes.set(id, load ? { ...place, load } : place);
       const gap = previous ? at - previous.at : 0;
       const miles = previous && gap >= MIN_FIX_GAP && gap <= MAX_FIX_GAP ? distanceM(previous, fix) / 1609.344 : 0;
       const accepted = miles * 3600_000 < MAX_MPH * gap ? miles : 0;
@@ -228,7 +230,7 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
 
   function serialize() {
     // Coordinates, route metadata and the key seed stay outside the public Stats snapshot.
-    const places = (map: Map<string, Fix>) => [...map].map(([id, f]) => [id, f.lat, f.lon, f.at, ...(f.route ? [f.route] : [])]);
+    const places = (map: Map<string, Fix>) => [...map].map(([id, f]) => [id, f.lat, f.lon, f.at, ...(f.load ? [f.route ?? null, f.load] : f.route ? [f.route] : [])]);
     return JSON.stringify({ public: snapshot(sourceAt ?? now), pending, fixes: places(fixes), fleetSeed,
       railFixes: railFixes.size ? places(railFixes) : undefined,
       private: byKey(STATS_REGIONS, key => {
@@ -272,9 +274,9 @@ function createTally(now: number, countyAt?: ReturnType<typeof compileCountyShap
         if (!Array.isArray(rows)) return;
         for (const row of rows) {
           if (!Array.isArray(row)) continue;
-          const [id, lat, lon, seen, route] = row;
+          const [id, lat, lon, seen, route, savedLoad] = row, load = readLoad(savedLoad);
           if (typeof id === 'string' && id && Number.isFinite(lat) && Math.abs(lat) <= 90 && Number.isFinite(lon) && Math.abs(lon) <= 180
-            && Number.isSafeInteger(seen) && seen <= data.sourceAt) map.set(id, { lat, lon, at: seen, route: isFleetRoute(route) ? route : undefined });
+            && Number.isSafeInteger(seen) && seen <= data.sourceAt) map.set(id, { lat, lon, at: seen, route: isFleetRoute(route) ? route : undefined, ...(load && { load }) });
         }
       };
       restorePlaces(fixes, places);

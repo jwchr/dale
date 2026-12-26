@@ -504,6 +504,16 @@ main { flex: 1; padding-bottom: 24px; }
 .rail-live-track { color: #e6cb83; font-weight: 750; }
 .rail-live-status { color: var(--board-ink); font-weight: 750; text-transform: uppercase; }
 .rail-live-late { color: #ffb3b6; font-weight: 750; }
+.rail-load { grid-column: 1 / -1; display: grid; gap: 3px; margin-block-start: 4px; font-size: .78rem; color: var(--board-muted); }
+.rail-load-line strong { color: var(--board-ink); }
+.rail-load-key { font-size: .72rem; }
+/* Twelve cars fit on one line of a phone, three digits included; larger text wraps to the next line. */
+.rail-cars { display: flex; flex-wrap: wrap; gap: 2px; }
+.rail-car { flex: 1 1 1.3rem; max-inline-size: 2.6rem; padding: 2px 3px; border-radius: 3px; text-align: center; font-size: .68rem; letter-spacing: -.02em; font-weight: 750; line-height: 1.4; font-variant-numeric: tabular-nums; color: #101214; }
+.rail-car[data-level='low'] { background: #7fe0a0; }
+.rail-car[data-level='mid'] { background: #ffd166; }
+.rail-car[data-level='high'] { background: #ff9a9e; }
+@media (forced-colors: active) { .rail-car { border: 1px solid CanvasText; color: CanvasText; } }
 .rail-live-empty { margin: 0; padding: 8px 5px; color: var(--board-muted); }
 .rail-sample { margin-block-start: 12px; border-top: 1px solid #67737b; }
 .rail-sample > summary { min-height: 44px; padding-block: 12px; cursor: pointer; color: var(--board-muted); }
@@ -906,11 +916,17 @@ main { flex: 1; padding-bottom: 24px; }
 .results.numbered > li::before { content: attr(data-n); position: absolute; top: 12px; right: 12px; z-index: 1; width: 26px; height: 26px; border-radius: 50%; background: #2f5d3a; color: #fff; font-weight: 700; font-size: 14px; display: grid; place-items: center; pointer-events: none; }
 
 .ontime { display: inline-block; font-size: .74rem; font-weight: 800; border-radius: 6px; padding: 1px 7px; justify-self: start; max-inline-size: 100%; overflow-wrap: anywhere; }
+.load-full { display: inline-block; justify-self: start; border-radius: 6px; padding: 1px 7px; font-size: .74rem; font-weight: 800; color: #fff; background: #8a1c1c; max-inline-size: 100%; overflow-wrap: anywhere; }
+/* The late tag and "Full" wrap as one, and the timetable time then starts its own line. */
+.dep-tags { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 5px; }
+.load-source { font-size: .75rem; white-space: nowrap; }
+.dep-tags ~ .dep-original { flex-basis: 100%; }
+.bus-check-full { margin-block: 5px !important; font-size: .9rem; }
 .ontime-on-time { color: #06210f; background: #7fe0a0; }
 .ontime-late { color: #2a1400; background: #ffb454; }
 .ontime-very-late { color: #fff; background: #c62828; }
 .ontime-early { color: #1a0b2e; background: #c9a7ff; }
-@media (forced-colors: active) { .ontime { border: 1px solid CanvasText; background: Canvas; color: CanvasText; } }
+@media (forced-colors: active) { .ontime, .load-full { border: 1px solid CanvasText; background: Canvas; color: CanvasText; } }
 .travel-mode button:disabled { opacity: .45; cursor: not-allowed; }
 .follow-map { margin: 12px 0; }
 .follow-map h2 { margin: 0 0 6px; font-size: 1rem; }

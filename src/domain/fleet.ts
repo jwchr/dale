@@ -1,3 +1,4 @@
+import { readLoad, type Load } from './crowding';
 import { railLineByCode } from './railLines';
 
 export const FLEET_PATH = '/v1/fleet';
@@ -28,6 +29,8 @@ export interface FleetVehicle {
   lon: number;
   /** Time of the answer that carried this position, in epoch milliseconds. */
   at: number;
+  /** How full NJ Transit says it is, from the same report as the place. */
+  load?: Load;
 }
 
 export interface FleetPacket {
@@ -69,12 +72,12 @@ export function readFleet(value: unknown): FleetPacket | undefined {
   const vehicles: FleetVehicle[] = [], keys = new Set<string>();
   for (const raw of p.vehicles) {
     if (!raw || typeof raw !== 'object') return;
-    const { key, kind, route, lat, lon, at } = raw as Record<string, unknown>;
+    const { key, kind, route, lat, lon, at } = raw as Record<string, unknown>, load = readLoad((raw as Record<string, unknown>).load);
     if (!text(key, 120) || keys.has(key) || (kind !== 'bus' && kind !== 'lightrail') || !isFleetRoute(route)
       || !inRange(lat, -90, 90) || !inRange(lon, -180, 180) || !instant(at)
       || at > p.sourceAt || p.receivedAt - at > FLEET_MAX_AGE_MS) return;
     keys.add(key);
-    vehicles.push({ key, kind, route, lat, lon, at });
+    vehicles.push({ key, kind, route, lat, lon, at, ...(load && { load }) });
   }
   return { v: 1, source: p.source, receivedAt: p.receivedAt, sourceAt: p.sourceAt, vehicles, ...omission(p.omitted) };
 }
@@ -97,14 +100,14 @@ export function readFleet2(value: unknown): FleetPacket2 | undefined {
   const vehicles: FleetVehicle2[] = [], keys = new Set<string>();
   for (const raw of p.vehicles) {
     if (!raw || typeof raw !== 'object') return;
-    const { key, kind, route, lat, lon, at } = raw as Record<string, unknown>;
+    const { key, kind, route, lat, lon, at } = raw as Record<string, unknown>, load = readLoad((raw as Record<string, unknown>).load);
     if (!text(key, 120) || keys.has(key) || !isFleetKind(kind) || !isFleetRoute(route)
       || (kind === 'train' && !railLineByCode(route)) || !inRange(lat, -90, 90) || !inRange(lon, -180, 180) || !instant(at)) return;
     const source = sources[kind];
     // Only a train's own report may be older than two minutes (D118); the answer it came in may not.
     if (!source || p.receivedAt - source.sourceAt > FLEET_MAX_AGE_MS || at > source.sourceAt || p.receivedAt - at > fleetMaxAgeMs(kind)) return;
     keys.add(key);
-    vehicles.push({ key, kind, route, lat, lon, at });
+    vehicles.push({ key, kind, route, lat, lon, at, ...(load && { load }) });
   }
   return { v: 2, receivedAt: p.receivedAt, sources, vehicles, ...omission(p.omitted) };
 }
