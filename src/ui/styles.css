@@ -987,3 +987,15 @@ main { flex: 1; padding-bottom: 24px; }
 .intercept-panel .intercept-feedback:empty { margin: 0; padding: 0; }
 .intercept-panel .lock-actions { grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr)); }
 .intercept-maps { grid-column: 1 / -1; display: grid; place-items: center; padding: 10px 14px; border-radius: 10px; text-align: center; text-decoration: none; }
+
+.chase-drive { z-index: 70; overscroll-behavior: contain; padding-inline: max(16px, env(safe-area-inset-left)) max(16px, env(safe-area-inset-right)); }
+.chase-drive-content { display: flex; flex-direction: column; gap: .65rem; min-block-size: 100%; max-inline-size: 36rem; margin-inline: auto; text-align: center; overflow-wrap: anywhere; }
+.chase-drive-content :is(h1, p) { margin: 0; }
+.chase-drive-version { align-self: end; color: var(--muted); }
+.chase-drive-margin { color: var(--brand-text); font-size: 1.55rem; font-weight: 750; line-height: 1.15; }
+.chase-drive-margin[data-kind='late'] { color: var(--alert); }
+.chase-drive-minutes { display: block; font-size: min(9rem, 27vw); font-variant-numeric: tabular-nums; line-height: 1; }
+.chase-drive-bus, .chase-drive-time { font-size: 1.15rem; font-weight: 700; }
+.chase-drive-content p > small { display: block; font-size: .85rem; font-weight: 400; }
+.chase-drive-spoken { align-self: center; max-inline-size: 100%; }
+.chase-drive-back { margin-block-start: auto; min-block-size: 56px; font-size: 1.15rem; }

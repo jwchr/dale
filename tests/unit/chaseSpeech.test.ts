@@ -1,0 +1,64 @@
+import { expect, it } from 'vitest';
+import { chaseSpeech, type ChaseMargin } from '../../src/domain/chaseSpeech';
+
+const spare = (minutes: number): ChaseMargin => ({ minutes, kind: 'catch' });
+
+it('announces the first reading and waits for two whole minutes of change from the last announcement', () => {
+  const waiting = chaseSpeech(undefined, undefined, 0);
+  expect(waiting.cue).toBeUndefined();
+  const first = chaseSpeech(waiting.memory, spare(8), 0);
+  expect(first.cue).toBe('start');
+  const one = chaseSpeech(first.memory, spare(7), 30_000);
+  expect(one.cue).toBeUndefined();
+  const two = chaseSpeech(one.memory, spare(6), 31_000);
+  expect(two.cue).toBe('margin');
+  expect(chaseSpeech(two.memory, spare(6), 62_000).cue).toBeUndefined();
+});
+
+it('holds a two-minute change until exactly thirty seconds have elapsed', () => {
+  const first = chaseSpeech(undefined, spare(8), 0);
+  const early = chaseSpeech(first.memory, spare(10), 29_999);
+  expect(early.cue).toBeUndefined();
+  expect(chaseSpeech(early.memory, spare(10), 30_000).cue).toBe('margin');
+});
+
+it('announces tight even if the rounded number stays the same, once the limit allows it', () => {
+  const first = chaseSpeech(undefined, spare(3), 0);
+  const tight = { minutes: 3, kind: 'tight' } as const;
+  const crossing = chaseSpeech(first.memory, tight, 5_000);
+  expect(crossing.cue).toBeUndefined();
+  expect(chaseSpeech(crossing.memory, tight, 30_000).cue).toBe('margin');
+  expect(chaseSpeech(crossing.memory, spare(3), 30_000).cue).toBeUndefined();
+});
+
+it('announces becoming late immediately, and quiets repeated late readings', () => {
+  const first = chaseSpeech(undefined, spare(0), 0);
+  const late = chaseSpeech(first.memory, { minutes: 1, kind: 'late' }, 1_000);
+  expect(late.cue).toBe('margin');
+  expect(chaseSpeech(late.memory, { minutes: 3, kind: 'late' }, 2_000).cue).toBeUndefined();
+});
+
+it('says lost and late once when the signal comes and goes every second', () => {
+  for (const reading of [spare(8), { minutes: 2, kind: 'late' } as const]) {
+    let memory = chaseSpeech(undefined, reading, 0).memory;
+    const cues: (string | undefined)[] = [];
+    for (let second = 1; second <= 28; second++) {
+      const next = chaseSpeech(memory, second % 2 ? undefined : reading, second * 1000);
+      memory = next.memory; cues.push(next.cue);
+    }
+    expect(cues.filter(Boolean)).toEqual(['lost']);
+    expect(chaseSpeech(memory, reading, 31_000).cue).toBe('returned');
+  }
+});
+
+it('announces loss immediately and recovery once, even if it first comes back during the cooldown', () => {
+  const first = chaseSpeech(undefined, spare(8), 0);
+  const lost = chaseSpeech(first.memory, undefined, 1_000);
+  expect(lost.cue).toBe('lost');
+  expect(chaseSpeech(lost.memory, undefined, 32_000).cue).toBeUndefined();
+  const early = chaseSpeech(lost.memory, spare(8), 5_000);
+  expect(early.cue).toBeUndefined();
+  const returned = chaseSpeech(early.memory, spare(8), 31_000);
+  expect(returned.cue).toBe('returned');
+  expect(chaseSpeech(returned.memory, spare(8), 62_000).cue).toBeUndefined();
+});

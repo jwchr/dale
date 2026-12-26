@@ -1,9 +1,9 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type RefObject } from 'react';
 import { passedEvidence, type BusSession, type BusSessionEvent } from '../domain/busLock';
 import type { EarlierBus } from '../domain/earlierBuses';
 import { LIVE_MAX_AGE_MS } from '../domain/liveBus';
 import { catchStops } from '../domain/catchStop';
-import { chaseStops, stopPoint, type ChaseRow } from '../domain/chaseStops';
+import { chaseStops, stopPoint, type ChaseRow, type ChaseStop } from '../domain/chaseStops';
 import { byId } from '../domain/datasetIndex';
 import { chaseFixProblem } from '../data/carDrives';
 import { tripStopTimes } from '../domain/schedule';
@@ -13,7 +13,9 @@ import { earlierClock, EarlierSource, followTitle } from './EarlierBuses';
 import { displayStopName, strings, type Lang, type Strings } from './i18n';
 import { FollowMap } from './FollowMap';
 import { ChaseCarCard } from './ChaseCarCard';
-import { Intercept, interceptMargin, interceptTimes } from './Intercept';
+import { ChaseDrive } from './ChaseDrive';
+import { Intercept, interceptMargin, interceptMinutes, interceptTimes, keepClockTogether } from './Intercept';
+import { canSpeak, primeSpeech } from './stopAlertOutputs';
 import { useCarDrives } from './useCarDrives';
 import { usePhoneFix } from './usePhoneFix';
 import type { useLiveBus } from './useLiveBus';
@@ -26,6 +28,7 @@ interface Props {
   /** The rider's destination: Wait here is offered only before it. */
   toStopId?: string;
   onChooseStop: (dep: Departure) => void;
+  driveBack: RefObject<(() => void) | undefined>;
 }
 
 export function FollowBus({ onUnlock, onEvent, ...props }: Props & {
@@ -69,7 +72,7 @@ export function LockConflict({ session, now, t, onEvent }: {
   </div>;
 }
 
-export function FollowStops({ ds, dep, session, lang, now, live, origin, toStopId, onChooseStop }: Props) {
+export function FollowStops({ ds, dep, session, lang, now, live, origin, toStopId, onChooseStop, driveBack }: Props) {
   const t = strings[lang], s = t.earlierBuses;
   const clock = (at: number) => earlierClock(ds, lang, now, at);
   const age = (at: number) => t.busLock.age(Math.max(0, Math.floor((now - at) / 1000)));
@@ -110,6 +113,8 @@ export function FollowStops({ ds, dep, session, lang, now, live, origin, toStopI
   const [locationMode, setLocationMode] = useState<'off' | 'map' | 'car'>('off');
   const locationOn = locationMode !== 'off';
   const [expanded, setExpanded] = useState<string>();
+  const [tracking, setTracking] = useState<{ index: number; name: string; triggerId: string }>();
+  const closeDrive = useCallback(() => setTracking(undefined), []);
   const cardId = useId();
   const [locationTry, setLocationTry] = useState(0);
   const { phone, gps } = usePhoneFix(locationOn, now, locationTry);
@@ -120,7 +125,7 @@ export function FollowStops({ ds, dep, session, lang, now, live, origin, toStopI
     points: [...times.map((_, index) => eligibleStops.get(index)?.point), reporting && lock.last ? stopPoint(lock.last) : undefined],
     busAt: lock.last?.observedAt,
   };
-  const { state: drives, retry } = useCarDrives(carOpen && canChase, targets, usablePhone, now);
+  const { state: drives, retry } = useCarDrives(carOpen && (canChase || !!tracking), targets, usablePhone, now);
   const result = carOpen && reporting && usablePhone && !chaseFixProblem(usablePhone, now)
     && drives && drives !== 'failed' && drives.result.state === 'ready'
     ? catchStops({ now, fix: drives.fix, stops, drives: drives.result.drives }) : undefined;
@@ -132,6 +137,8 @@ export function FollowStops({ ds, dep, session, lang, now, live, origin, toStopI
     setLocationMode('off');
     setExpanded(prev => prev?.startsWith('car-') ? undefined : prev);
   };
+  const sourceFor = (stop: ChaseStop) => stop.predictionAt !== undefined ? `${s.prediction} · ${age(stop.predictionAt)}`
+    : stop.bus ? ds.meta.demo ? s.demoSchedule : s.scheduleSource : '';
 
   function intercept(index: number, car?: ChaseRow, last = false) {
     const eligible = eligibleStops.get(index)!;
@@ -140,10 +147,13 @@ export function FollowStops({ ds, dep, session, lang, now, live, origin, toStopI
     const estimate = car ?? driveRows.find(row => row.index === index);
     const margin = estimate && interceptMargin(s, estimate);
     const time = interceptTimes(s, clock, eligible.bus?.at, estimate);
-    const source = eligible.predictionAt !== undefined ? `${s.prediction} · ${age(eligible.predictionAt)}`
-      : eligible.bus ? ds.meta.demo ? s.demoSchedule : s.scheduleSource : '';
+    const source = sourceFor(eligible), triggerId = `${cardId}-track-${car ? 'car' : 'next'}-${index}`;
     return <Intercept s={s} name={name} point={eligible.point} {...(car ? {} : { times: estimate && (margin ? `${time} · ${margin}` : time) })}
       open={expanded === key} toggle={() => setExpanded(prev => prev === key ? undefined : key)}
+      startTracking={carOpen && gps === 'on' && <button type="button" id={triggerId} onClick={() => {
+        if (canSpeak()) primeSpeech();
+        setTracking({ index, name, triggerId });
+      }}>{s.startTracking}</button>}
       onWait={() => { setExpanded(undefined); onChooseStop({ ...dep, stopIndex: index, departs: stop.at, estimated: stop.estimated }); }}>
       {car && <><strong>{name}</strong>
         <span className={car.verdict === 'maybe' ? 'chase-line small muted' : 'chase-line chase-margin'}>{margin}</span>
@@ -151,7 +161,43 @@ export function FollowStops({ ds, dep, session, lang, now, live, origin, toStopI
         {last && <span className="chase-last">{s.lastChance}</span>}</>}
     </Intercept>;
   }
+  function drivingView({ index, name, triggerId }: NonNullable<typeof tracking>) {
+    const stop = eligibleStops.get(index), row = driveRows.find(candidate => candidate.index === index);
+    const callIndex = furthest?.stopCall?.stopIndex ?? -1;
+    const gpsReport = session.gpsPass?.vehicleId === lock.vehicleId ? session.gpsPass : undefined;
+    const reached = gpsReport?.reached ?? -1;
+    const gpsPassed = gpsReport && (reached > index || (reached === index && gpsReport.at < gpsReport.observedAt));
+    const busProblem = lock.status === 'cancelled' ? t.live.cancelled : skipped.has(index) ? s.skippedStop
+      : callIndex > index || gpsPassed ? s.passedStop : !reporting ? s.notReporting
+      : callIndex === index || reached === index ? s.reportedAtStop : !stop?.bus ? s.notReporting : undefined;
+    const road = drives && drives !== 'failed' ? drives : undefined;
+    const phoneProblem = !usablePhone ? s.carWaiting : locationProblem(usablePhone);
+    function locationProblem(fix: NonNullable<typeof usablePhone>) {
+      const problem = chaseFixProblem(fix, now);
+      return problem === 'stale' ? s.carOld : problem === 'inaccurate' ? s.carInaccurate : problem ? s.carWaiting : undefined;
+    }
+    const driveProblem = phoneProblem ?? (road && locationProblem(road.fix));
+    const route = !driveProblem && road?.result.state === 'ready' ? road.result.drives[index] : undefined;
+    const drive = route && Number.isFinite(route.seconds) && route.seconds >= 0 ? route : undefined;
+    const margin = !busProblem && drive && row ? interceptMinutes(row) : undefined;
+    const message = busProblem ?? driveProblem ?? (drives === 'failed' ? s.roadsFailed
+      : road?.result.state === 'outside' ? s.outsideRoads : !road ? s.workingDrive : !drive ? s.noDrive : s.timetableOnly);
+    const bus = !busProblem && stop?.bus ? keepClockTogether(s.busAtStop(clock(stop.bus.at))) : undefined;
+    const stopReport = busProblem === s.passedStop || busProblem === s.reportedAtStop;
+    const serviceAt = busProblem === t.live.cancelled ? snapshot?.cancelledAt
+      : busProblem === s.skippedStop && snapshot?.skippedStops.includes(index) ? snapshot.updatedAt : undefined;
+    const busSource = bus && stop ? sourceFor(stop)
+      : serviceAt !== undefined ? `${s.report} · ${age(serviceAt)}`
+      : stopReport && callIndex >= index && furthest ? `${s.report} · ${age(furthest.observedAt)}`
+      : stopReport && gpsReport ? `${s.gpsPassSource} · ${age(gpsReport.observedAt)}`
+      : busProblem === s.notReporting && lock.last ? `${s.gpsShort} · ${age(lock.last.observedAt)}` : undefined;
+    return <ChaseDrive {...{ lang, now, name, margin, message, bus, busSource, driveBack, triggerId }}
+      drive={drive && road ? s.yourDrive(Math.ceil(drive.seconds / 60)) : undefined}
+      phoneSource={drive && road ? s.thisPhone(age(road.fix.at)) : undefined}
+      fallbackId={`${cardId}-control`} onBack={closeDrive} timezone={ds.meta.timezone} demo={!!ds.meta.demo} />;
+  }
   return <section className="follow-stops">
+    {tracking && drivingView(tracking)}
     {session.phase === 'following' && origin && originName && originTime != null && <p>
       {stillComing ? s.stillComing(originName) : originGps ? s.leftAt(originName, `${originGps.kind === 'gps-estimate' ? '~' : ''}${clock(originTime)}`) : s.scheduledAt(originName, clock(originTime))}
       <span className="small muted earlier-source">{stillComing ? `${s.report} · ${age(stillComing.observedAt)}`
@@ -164,7 +210,7 @@ export function FollowStops({ ds, dep, session, lang, now, live, origin, toStopI
     <FollowMap ds={ds} dep={dep} session={session} lang={lang} now={now} from={from} predictionFor={predictionFor}
       findMe={locationOn} carOpen={carOpen} bestIndex={result?.state === 'ready' ? result.best?.index : undefined} toggleLocation={() => locationOn ? stopLocation() : setLocationMode('map')} phone={locationOn ? phone : undefined} gps={gps} />
     {(canChase || carOpen) && <div className="chase-controls">
-      <button type="button" className={carOpen ? undefined : 'primary'} aria-expanded={carOpen} aria-controls={cardId}
+      <button type="button" id={`${cardId}-control`} className={carOpen ? undefined : 'primary'} aria-expanded={carOpen} aria-controls={cardId}
         aria-describedby={`${cardId}-privacy`}
         onClick={() => carOpen ? stopLocation() : setLocationMode('car')}>
         <ButtonLabel translate={({ earlierBuses: other }) => carOpen ? locationFailed ? other.carClose : other.hideMe : other.catchByCar}>

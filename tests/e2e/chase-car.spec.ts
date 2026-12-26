@@ -1,62 +1,8 @@
-import { expect, test, type Page } from '@playwright/test';
-import { demoDataset } from '../../src/data/demo';
-import { LIVE_SOURCE } from '../../src/domain/liveBus';
+import { expect, test } from '@playwright/test';
+import { follow, roadRequest } from '../fixtures/chaseFollow';
 import { chasePhone, chaseRoadStops } from '../fixtures/chaseRoads';
 
-const API = 'https://dale-live.test.workers.dev';
-const NOW = Date.parse('2026-11-04T07:20:00-05:00');
-const TRIP = 'L0-WKDY-420@20261104';
-const roadRequest = /\/data\/roads\.dat\?v=\d+-\d+$/;
 test.use({ serviceWorkers: 'block', viewport: { width: 390, height: 844 } });
-
-async function follow(page: Page, lang: 'en' | 'es', accuracy = 12, denied = false) {
-  const dataset = structuredClone(demoDataset);
-  dataset.meta = { ...dataset.meta, demo: false, realtime: { provider: 'njt-bus-g2' } };
-  dataset.stops = dataset.stops.map(stop => ({ ...stop, ...chaseRoadStops[stop.id as keyof typeof chaseRoadStops] }));
-  const cors = { 'access-control-allow-origin': '*' };
-  await page.clock.install({ time: NOW });
-  await page.addInitScript(({ lang, accuracy, denied, point }) => {
-    localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang, skin: 'household', theme: 'light' }));
-    localStorage.setItem('arriba.favorites.v1.g2', JSON.stringify([{
-      id: 'synthetic-commute', label: 'Test commute', fromStopId: 'D1', toStopId: 'PABT', routeIds: ['R165'],
-    }]));
-    const state = { watches: 0, stops: 0, update: undefined as ((lat: number, lon: number) => void) | undefined,
-      sent: [] as ShareData[], shareError: '' };
-    Reflect.set(window, 'chaseTest', state);
-    Object.defineProperty(navigator, 'geolocation', { value: {
-      watchPosition(success: PositionCallback, error: PositionErrorCallback) {
-        state.watches++;
-        state.update = (latitude, longitude) => success({ coords: { latitude, longitude, accuracy }, timestamp: Date.now() } as GeolocationPosition);
-        queueMicrotask(() => {
-          if (denied) error({ code: 1, PERMISSION_DENIED: 1 } as GeolocationPositionError);
-          else state.update?.(point.lat, point.lon);
-        });
-        return state.watches;
-      },
-      clearWatch() { state.stops++; state.update = undefined; },
-    } });
-    Object.defineProperty(navigator, 'share', { value: async (payload: ShareData) => {
-      if (state.shareError) throw new DOMException('Mocked share error', state.shareError);
-      state.sent.push(payload);
-    } });
-  }, { lang, accuracy, denied, point: chasePhone });
-  await page.route(API + '/**', route => route.fulfill({ status: 503, headers: cors }));
-  await page.route(API + '/v1/schedule', route => route.fulfill({ json: dataset, headers: cors }));
-  await page.route(API + '/v1/live?**', route => route.fulfill({ headers: cors, json: {
-    v: 1, source: LIVE_SOURCE, feedVersion: dataset.meta.feedVersion, tripInstanceId: TRIP, receivedAt: NOW,
-    vehicles: { state: 'ok' }, updates: { state: 'ok' }, updatedAt: NOW - 10_000,
-    observations: [{ tripInstanceId: TRIP, vehicleId: 'synthetic-bus', observedAt: NOW - 5_000, lat: 40.88, lon: -74.045,
-      stopCall: { status: 'stopped_at', stopIndex: 0, stopId: 'D1' } }],
-    predictions: [1, 18, 30].map((minutes, i) => ({ stopIndex: i + 1, at: NOW + minutes * 60_000, observedAt: NOW - 10_000, kind: 'departure' })),
-    skippedStops: [],
-  } }));
-  await page.goto('/?live=1');
-  await page.locator('.just-left').click();
-  await page.getByRole('button', { name: lang === 'es' ? /165 hacia New York.*7:00/ : /165 to New York.*7:00/ }).click();
-  const screen = page.locator('.follow-bus');
-  await expect(screen.locator('.follow-stop').nth(1)).toContainText(lang === 'es' ? 'Predicción de NJ Transit' : 'NJ Transit prediction');
-  return screen;
-}
 
 for (const lang of ['en', 'es'] as const) {
   const es = lang === 'es';
@@ -149,7 +95,7 @@ for (const lang of ['en', 'es'] as const) {
 
 for (const denied of [true, false]) {
   test(`${denied ? 'denied location' : 'accuracy worse than 100 meters'} keeps bus stops usable`, async ({ page }) => {
-    const screen = await follow(page, 'en', 101, denied);
+    const screen = await follow(page, 'en', { accuracy: 101, denied });
     await screen.getByRole('button', { name: 'Catch it by car' }).click();
     await expect(screen.locator('.chase-card')).toContainText(denied
       ? 'Location is off for Dale in your phone settings.' : "Your location isn't exact enough yet.");

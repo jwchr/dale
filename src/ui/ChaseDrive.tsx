@@ -1,0 +1,92 @@
+import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
+import { PARK_AND_WALK_MS } from '../domain/catchStop';
+import { chaseSpeech, type ChaseMargin } from '../domain/chaseSpeech';
+import { strings, type Lang } from './i18n';
+import { localVoice, primeSpeech, speak, stopSpeech } from './stopAlertOutputs';
+import { useScreenWakeLock } from './useScreenWakeLock';
+import { versionPill } from './versionPill';
+
+export function ChaseDrive({ lang, now, name, margin, message, bus, busSource, drive, phoneSource,
+  driveBack, triggerId, fallbackId, onBack, timezone, demo }: {
+  lang: Lang; now: number; name: string; margin?: ChaseMargin; message: string;
+  bus?: string; busSource?: string; drive?: string; phoneSource?: string;
+  driveBack: RefObject<(() => void) | undefined>; triggerId: string; fallbackId: string;
+  onBack: () => void; timezone: string; demo: boolean;
+}) {
+  const t = strings[lang], s = t.earlierBuses;
+  useScreenWakeLock(true);
+  const heading = useRef<HTMLHeadingElement>(null), titleId = useId();
+  const [spoken, setSpoken] = useState(true);
+  const speech = useRef<ReturnType<typeof chaseSpeech>['memory']>(undefined);
+  const tracking = !!margin;
+  const wasTracking = useRef(tracking);
+  const [status, setStatus] = useState('');
+  const unit = margin?.kind === 'late' ? s.lateBy : margin?.kind === 'tight' ? `${s.spare} · ${s.tight}` : s.spare;
+  const line = margin ? `${margin.minutes} ${unit}` : message;
+
+  useLayoutEffect(() => {
+    const root = document.getElementById('root');
+    const overflow = document.body.style.overflow;
+    root?.setAttribute('inert', '');
+    document.body.style.overflow = 'hidden';
+    driveBack.current = onBack;
+    heading.current?.focus();
+    return () => {
+      driveBack.current = undefined;
+      root?.removeAttribute('inert');
+      document.body.style.overflow = overflow;
+      (document.getElementById(triggerId) ?? document.getElementById(fallbackId))?.focus({ preventScroll: true });
+    };
+  }, [driveBack, fallbackId, onBack, triggerId]);
+
+  useEffect(() => {
+    if (tracking === wasTracking.current) return;
+    wasTracking.current = tracking;
+    setStatus(tracking ? s.trackingReturned : s.trackingLost);
+  }, [tracking, s]);
+  useEffect(() => {
+    if (!spoken) return;
+    const silence = () => { if (document.hidden) stopSpeech(); };
+    document.addEventListener('visibilitychange', silence);
+    return () => { document.removeEventListener('visibilitychange', silence); stopSpeech(); };
+  }, [spoken]);
+  useEffect(() => {
+    if (!spoken || document.hidden) return;
+    const { memory, cue } = chaseSpeech(speech.current, margin, performance.now());
+    const words = cue === 'start' ? `${name}. ${line}` : cue === 'lost' ? `${s.trackingLost} ${line}`
+      : cue === 'returned' ? `${s.trackingReturned} ${line}` : line;
+    if (!cue || speak(words, lang, true)) speech.current = memory;
+  }, [lang, line, margin, name, now, s, spoken]);
+
+  return createPortal(<section className="ride-full chase-drive" role="dialog" aria-modal="true" aria-labelledby={titleId}
+    onKeyDown={event => {
+      if (event.key === 'Escape') { event.preventDefault(); onBack(); }
+      if (event.key !== 'Tab') return;
+      const buttons = event.currentTarget.querySelectorAll('button');
+      const first = buttons[0], last = buttons[buttons.length - 1];
+      if (event.shiftKey ? event.target === first || event.target === heading.current : event.target === last) {
+        event.preventDefault();
+        (event.shiftKey ? last : first)?.focus();
+      }
+    }}>
+    <div className="chase-drive-content">
+      <small className="chase-drive-version" aria-label={`${t.versionLabel} ${versionPill(timezone)}`}>{versionPill(timezone)}</small>
+      {demo && <p className="demo-banner">{t.demoBanner}</p>}
+      <h1 id={titleId} ref={heading} tabIndex={-1}>{name}</h1>
+      <p className="chase-drive-margin" data-kind={margin?.kind}>{margin ? <>
+        <strong className="chase-drive-minutes">{margin.minutes}</strong>{' '}{unit}
+      </> : message}</p>
+      <p className="sr-only" role="status">{status}</p>
+      {(bus || busSource) && <p className="chase-drive-bus">{bus}{busSource && <small className="muted">{busSource}</small>}</p>}
+      {drive && <p className="chase-drive-time">{drive}<small className="muted">{phoneSource}</small></p>}
+      <p className="small muted">{s.trafficNote(PARK_AND_WALK_MS / 60_000)}</p>
+      {/* Checked on every tick: browsers load their voices late. */}
+      {localVoice(lang) && <button type="button" className="chase-drive-spoken" role="switch" aria-checked={spoken} aria-label={s.spokenLabel} onClick={() => {
+        if (spoken) stopSpeech(); else primeSpeech();
+        setSpoken(!spoken);
+      }}>{s.spokenLabel}: {s.spoken(spoken)}</button>}
+      <button type="button" className="primary chase-drive-back" onClick={onBack}>{s.trackingBack}</button>
+    </div>
+  </section>, document.body);
+}

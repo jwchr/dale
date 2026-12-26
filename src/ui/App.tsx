@@ -519,6 +519,7 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
   // Our own history.back() (consuming the marker on the way home) must not pop a screen the rider
   // opens before its popstate arrives.
   const ownPop = useRef(false);
+  const driveBack = useRef<(() => void) | undefined>(undefined);
   useEffect(() => {
     if (stack.length > 1 && !history.state?.dale) history.pushState({ dale: true }, '');
     if (stack.length === 1 && history.state?.dale) { ownPop.current = true; history.back(); }
@@ -526,6 +527,11 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
   useEffect(() => {
     const onPop = () => {
       if (ownPop.current) { ownPop.current = false; if (depth.current > 1 && !history.state?.dale) history.pushState({ dale: true }, ''); return; }
+      if (driveBack.current) {
+        driveBack.current();
+        if (depth.current > 1 && !history.state?.dale) history.pushState({ dale: true }, '');
+        return;
+      }
       if (depth.current > 1) back();
     };
     window.addEventListener('popstate', onPop);
@@ -689,7 +695,7 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
     if (!chaseOnScreen) updateTop({ name: 'locked-trip', sessionId: activeLock.session.id, dep: activeLock.dep, leg: activeLock.leg });
   };
   const followProps = activeLock && { ds, dep: activeLock.dep, session: activeLock.session, origin: activeLock.origin,
-    lang: settings.lang, now: lockNow, live: liveBus, toStopId: activeLock.leg.toStopId, onChooseStop: chooseStop };
+    lang: settings.lang, now: lockNow, live: liveBus, toStopId: activeLock.leg.toStopId, onChooseStop: chooseStop, driveBack };
 
   const toolbar = <div className="home-toolbar"><TravelModeSelector
     mode={screen.name === 'penn' ? 'train' : 'bus'} t={t} onChange={(mode) => {
