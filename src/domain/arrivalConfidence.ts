@@ -5,7 +5,7 @@ import { byId } from './datasetIndex.ts';
 // estimated from the bus's own GPS (`gpsPasses`, docs/plans/2026-12-03-gps-arrivals.md). Nothing here keeps or returns vehicle
 // IDs, coordinates, trip IDs or per-trip rows; a cell holds only counts, a service-date set and three records.
 import { MIN_HISTORY, observedArrivals, type ObservedArrival } from './etaBacktest';
-import { GPS_CONTINUITY_MS, MAX_GPS_CONTINUITY, gpsPasses, stopsKey, validFix, type GpsCarry, type GpsFix } from './gpsArrivals';
+import { GPS_CONTINUITY_MS, MAX_GPS_CONTINUITY, gpsPasses, onTripRun, stopsKey, validFix, type GpsCarry, type GpsFix, type GpsPass } from './gpsArrivals';
 import { tripNamesWrong } from './holidayCorrections';
 import { isNjtHolidayItself } from './holidays';
 import type { VehicleObservation } from './lock';
@@ -163,33 +163,51 @@ export function arrivalEvents(ds: Dataset, arrivals: readonly ObservedArrival[],
 export type Continuity = Record<string, [number, string, number]>;
 /**
  * Per trip, the last accepted GPS fix as [time, position along the trip, highest stop counted]. Never coordinates.
- * Keyed by trip and a fingerprint of its stop sequence, so a position is never read against another schedule's stops.
+ * Keyed by trip, a fingerprint of its stop sequence and the bus's tag, so a position is never read against another
+ * schedule's stops or another bus on the same trip.
  */
 export type GpsContinuity = Record<string, GpsCarry>;
 const bounded = <T extends [number, ...unknown[]]>(map: Record<string, T>, newest: number) =>
   Object.fromEntries(Object.entries(map).filter(([, [at]]) => newest - at <= GPS_CONTINUITY_MS)
     .sort((a, b) => b[1][0] - a[1][0]).slice(0, MAX_GPS_CONTINUITY)) as Record<string, T>;
 
-/** Stop passes estimated from each corridor trip's GPS fixes, in the same shape as an observed stop call. */
+/**
+ * Stop passes estimated from each corridor trip's GPS fixes, in the same shape as an observed stop call. Every bus
+ * that reports a trip is followed on its own, and the first one at a stop counts.
+ */
 function gpsArrivals(ds: Dataset, samples: readonly VehicleObservation[], gps: GpsContinuity): { arrivals: ObservedArrival[]; gps: GpsContinuity } {
   const trips = new Map(ds.trips.map((t) => [t.id, t])), patterns = new Map(ds.patterns.map((p) => [p.id, p]));
   const routes = new Map(ds.routes.map((r) => [r.id, r])), stops = new Map(ds.stops.map((s) => [s.id, s]));
-  const byTrip = new Map<string, GpsFix[]>();
+  const byTrip = new Map<string, Map<string, GpsFix[]>>();
   for (const s of samples) {
     if (!validFix(s) || !Number.isSafeInteger(s.observedAt)) continue;
-    const list = byTrip.get(s.tripInstanceId), f = { at: s.observedAt, lat: s.lat, lon: s.lon };
-    if (list) list.push(f); else byTrip.set(s.tripInstanceId, [f]);
+    const buses = byTrip.get(s.tripInstanceId) ?? new Map<string, GpsFix[]>(), list = buses.get(s.vehicleId);
+    const f = { at: s.observedAt, lat: s.lat, lon: s.lon };
+    if (list) list.push(f); else buses.set(s.vehicleId, [f]);
+    byTrip.set(s.tripInstanceId, buses);
   }
   const arrivals: ObservedArrival[] = [], next: GpsContinuity = { ...gps };
-  for (const [tripInstanceId, fixes] of byTrip) {
+  for (const [tripInstanceId, buses] of byTrip) {
     const trip = trips.get(tripInstanceId.slice(0, tripInstanceId.lastIndexOf('@'))), pattern = trip && patterns.get(trip.patternId);
     const route = pattern && routes.get(pattern.routeId);
     // Outside the corridor or unknown: arrivalEvents would skip it anyway, so no projection work is spent on it.
     if (!pattern || !route || !onCorridorLine(route.shortName)) continue;
-    const key = `${tripInstanceId}\u0000${stopsKey(pattern.stopIds)}`;
-    const r = gpsPasses(pattern.stopIds.map((id) => stops.get(id)), fixes, gps[key]);
-    if (r.carry) next[key] = r.carry;
-    for (const p of r.passes) arrivals.push({ tripInstanceId, stopIndex: p.stopIndex, stopId: pattern.stopIds[p.stopIndex]!, observedAt: p.at, how: p.how,
+    const line = pattern.stopIds.map((id) => stops.get(id)), first = new Map<number, GpsPass>();
+    const date = tripInstanceId.slice(tripInstanceId.lastIndexOf('@') + 1);
+    const startsAt = tripTimeAt(ds, trip!, date, 0), endsAt = tripTimeAt(ds, trip!, date, pattern.stopIds.length - 1);
+    const trail = `${tripInstanceId}\u0000${stopsKey(pattern.stopIds)}`;
+    for (const [bus, seen] of buses) {
+      const fixes = seen.filter((f) => onTripRun(f, startsAt, endsAt, line.at(-1)));
+      if (!fixes.length) continue;
+      const key = `${trail}\u0000${bus}`;
+      // A position saved before buses were told apart (Dec 2026) goes to the first bus seen, once.
+      const before = next[key] ?? next[trail];
+      delete next[trail];
+      const r = gpsPasses(line, fixes, before);
+      if (r.carry) next[key] = r.carry;
+      for (const p of r.passes) if (p.at < (first.get(p.stopIndex)?.at ?? Infinity)) first.set(p.stopIndex, p);
+    }
+    for (const p of first.values()) arrivals.push({ tripInstanceId, stopIndex: p.stopIndex, stopId: pattern.stopIds[p.stopIndex]!, observedAt: p.at, how: p.how,
       ...(p.notBefore !== undefined ? { notBefore: p.notBefore } : {}), ...(p.notAfter !== undefined ? { notAfter: p.notAfter } : {}) });
   }
   return { arrivals, gps: next };

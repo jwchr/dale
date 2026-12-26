@@ -2,10 +2,11 @@
 // Folds run inside the history alarm, at most hourly, from the private hot batches, and reserve SQLite writes only
 // from the collector's spare daily margin (never the normal collection/archive/prune reservations). Rows are
 // aggregate cells only: no vehicle ID, coordinate, trip ID or raw sample is stored or returned here. Coordinates are
-// read from the batches only to estimate stop passes; continuity keeps a position along the trip, never a coordinate.
+// read from the batches only to estimate stop passes; continuity keeps a position along the trip and a short bus tag
+// (`busTag`) for at most 30 minutes, never a coordinate or a bus number.
 import { addToCell, alreadyCounted, cellId, deriveArrivals, emptyRow, rowId, summarize, MIN_CONFIDENCE_SAMPLES,
   type ArrivalEvent, type ConfidenceAnswer, type ConfidenceKey, type ConfidenceRow, type Continuity, type GpsContinuity } from '../src/domain/arrivalConfidence';
-import { validFix } from '../src/domain/gpsArrivals';
+import { busTag, validFix } from '../src/domain/gpsArrivals';
 import type { VehicleObservation } from '../src/domain/lock';
 import { LIVE_SOURCE } from '../src/domain/liveBus';
 import type { Dataset } from '../src/domain/types';
@@ -42,7 +43,7 @@ const historyBytes = (meta: Meta) => meta.bytes + (meta.days?.bytes ?? 0);
 const bytesOf = (text: string) => new TextEncoder().encode(text).byteLength;
 
 /**
- * Only the normalized stop-call fields and position of a private batch. Vehicle IDs are dropped right here; a
+ * Only the normalized stop-call fields and position of a private batch. A bus number becomes a short tag right here; a
  * coordinate that is not finite, out of range or 0,0 becomes 0,0, which every consumer treats as no fix.
  */
 export function batchSamples(body: unknown): VehicleObservation[] {
@@ -56,7 +57,7 @@ export function batchSamples(body: unknown): VehicleObservation[] {
     const stopCall = call && call.status === 'stopped_at' && typeof call.stopId === 'string' && Number.isSafeInteger(call.stopIndex) && call.stopIndex >= 0
       ? { status: 'stopped_at' as const, stopId: call.stopId, stopIndex: call.stopIndex } : undefined;
     const fix = validFix(o) ? { lat: o.lat, lon: o.lon } : { lat: 0, lon: 0 };
-    out.push({ tripInstanceId: o.tripInstanceId, vehicleId: '', observedAt: o.observedAt!, ...fix, ...(stopCall ? { stopCall } : {}) });
+    out.push({ tripInstanceId: o.tripInstanceId, vehicleId: busTag(o.vehicleId), observedAt: o.observedAt!, ...fix, ...(stopCall ? { stopCall } : {}) });
   }
   return out;
 }
