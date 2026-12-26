@@ -84,6 +84,11 @@ it('treats zero as unknown for PRIN and an entirely zero-only line with three di
   ]));
 });
 
+it('keeps every PRIN delay once one of them is not zero', () => {
+  const packet = read([train('91', [stop(120)], '15'), train('92', [stop(0)], '15')]);
+  expect(packet?.trains.map(train => train.s[0]?.[2])).toEqual([120, 0]);
+});
+
 it('does not infer zero-only from only the departure, or count canceled or duplicate trains toward three', () => {
   const packet = read([
     train('91', [stop(0)], '10'), train('92', [stop(0)], '10'),

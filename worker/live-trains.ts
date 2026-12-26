@@ -78,9 +78,9 @@ export function readTrainUpdates(bytes: Uint8Array, receivedAt: number): LiveTra
     const trains: LiveTrain[] = [];
     let size = JSON.stringify(packet).length;
     for (const { train, line } of candidates) {
-      // PRIN is a known zero-only source. For other lines, require three distinct running trains
-      // and zero at every reported stop in this answer. Do not carry the inference across polls.
-      const zeroOnly = line === 'PRIN' || ((running.get(line) ?? 0) >= 3 && !nonZeroLines.has(line));
+      // Only zeros at every reported stop of a line in this answer are doubted. PRIN is a known zero-only
+      // source with too few trains to count; other lines need three distinct running trains. Do not carry the inference across polls.
+      const zeroOnly = !nonZeroLines.has(line) && (line === 'PRIN' || (running.get(line) ?? 0) >= 3);
       const entry = zeroOnly ? { ...train, s: train.s.map(([id, seconds]): LiveTrainStop => [id, seconds, null]) } : train;
       const entrySize = JSON.stringify(entry).length + (trains.length ? 1 : 0);
       const dropped = omitted + candidates.length - trains.length - 1;

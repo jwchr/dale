@@ -28,6 +28,7 @@ it('shares one bare fetch between listeners and paces request starts by at least
     expect(this).toBeUndefined();
     expect(String(resource)).toBe(API + '/v1/trains');
     expect(options?.credentials).toBe('omit');
+    expect(options?.cache).toBe('no-store'); // A stored copy's time stamp would move the app's clock back.
     return Response.json(packet);
   });
   const page = new TestPage();

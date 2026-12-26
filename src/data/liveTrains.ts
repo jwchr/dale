@@ -76,7 +76,7 @@ export function createLiveTrainsLoader(api: string | undefined,
     let answer: LiveTrainPacket | undefined;
     try {
       const sentAt = clockSample();
-      const response = await request(new URL(LIVE_TRAINS_PATH, api), { credentials: 'omit', redirect: 'error', signal: controller.signal });
+      const response = await request(new URL(LIVE_TRAINS_PATH, api), { cache: 'no-store', credentials: 'omit', redirect: 'error', signal: controller.signal });
       if (response.ok && !controller.signal.aborted) {
         noteServerClock(response.headers.get(LIVE_ANSWERED_AT_HEADER), sentAt);
         const text = await response.text();
