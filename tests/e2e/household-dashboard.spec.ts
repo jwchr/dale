@@ -47,10 +47,20 @@ const pill = (page: Page) => page.locator('.dash-arrivals .status-pill');
 test('the LIVE pill appears only when a shown bus has live NJ Transit data', async ({ page }) => {
   await setup(page, 'live');
   await expect(pill(page)).toHaveAttribute('data-live', 'true');
-  await expect(pill(page)).toContainText('Live');
+  await expect(pill(page).locator('.status-word')).toHaveText('Live from NJ Transit');
+  await expect(pill(page).locator('.status-age')).toHaveText(/^updated \d+s ago$/);
   // A polite status region: a switch between Scheduled and Live is announced, the board is not read out.
-  await expect(pill(page)).toHaveAttribute('role', 'status');
+  // The age keeps changing, so it sits outside the part a screen reader announces.
+  await expect(pill(page).getByRole('status')).toHaveText(/^Live from NJ Transit\. /);
+  await expect(pill(page).getByRole('status').locator('.status-age')).toHaveCount(0);
   await expect(page.locator('.dep-boards > li[data-arrival-kind="live"]').first()).toBeVisible();
+  // The green dot flashes slowly, and stays still for riders who asked for less motion.
+  const dot = pill(page).locator('.status-dot');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await expect(dot).toHaveCSS('animation-name', 'live-dot-flash');
+  await expect(dot).toHaveCSS('animation-duration', '2s');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(dot).toHaveCSS('animation-name', 'none');
 });
 
 // D113: no "Scheduled" label. With no word from NJ Transit at all there is no pill; never LIVE.
@@ -64,6 +74,7 @@ test('with an answer but no live prediction the pill counts the time since the l
   await expect(pill(page)).toHaveAttribute('data-live', 'false');
   await expect(pill(page)).toHaveText(/^Last update: \d+s ago$/);
   await expect(pill(page)).not.toHaveAttribute('role', 'status');
+  await expect(pill(page).locator('.status-age')).toHaveCount(0);
   const first = await pill(page).textContent();
   await page.clock.runFor(5_000);
   await expect(pill(page)).not.toHaveText(first!);
