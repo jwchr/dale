@@ -17,10 +17,12 @@ html:has(.trip-selection .save-bar) { scroll-padding-block-end: calc(var(--tab-b
 .dash-panel { background: var(--glass); border: 1px solid var(--glass-border); border-radius: var(--radius); padding: 14px; box-shadow: var(--glass-shadow); min-inline-size: 0; }
 .dash-eyebrow { margin: 0; font-size: .72rem; font-weight: 800; letter-spacing: .2em; text-transform: uppercase; color: var(--muted); }
 .dash-title { margin: 2px 0 0; font-size: 1.55rem; font-weight: 850; line-height: 1.12; letter-spacing: -0.015em; }
-.dash-section-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 6px 10px; margin-block-end: 10px; }
+.dash-section-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 6px 8px; margin-block-end: 10px; }
 .dash-section-head > div { min-inline-size: 0; }
+/* The update pill sits beside the title (Jeff, Dec 26, 2026); very large text still moves it below. */
+.dash-arrivals .dash-section-head { align-items: flex-end; }
 
-/* Direction buttons, then "From ..." and "Use my location". */
+/* Direction buttons, then one row: "From ..." and the "Use my location" mark (Jeff, Dec 26, 2026: the words took a row of their own). */
 .dash-direction { padding: 10px; }
 .dash-direction-buttons { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr)); gap: 8px; }
 .dash-dir { display: flex; align-items: center; gap: 10px; min-block-size: 52px; padding: 8px 14px; border-radius: 12px; font-weight: 750; font-size: 1.05rem; text-align: start;
@@ -30,18 +32,18 @@ html:has(.trip-selection .save-bar) { scroll-padding-block-end: calc(var(--tab-b
 
 .dash-dir-label { min-inline-size: 0; }
 .dash-dir[aria-pressed='true'] { background: var(--brand); color: var(--brand-ink); border-color: var(--brand); cursor: default; }
-.dash-from-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 10px; margin-block-start: 6px; }
+.dash-from-row { display: flex; align-items: center; justify-content: space-between; gap: 2px 10px; margin-block-start: 6px; }
 .dash-from, .dash-locate { display: inline-flex; align-items: center; gap: 8px; min-block-size: 44px; padding: 6px 4px; margin: 0; border: 0; background: none; color: var(--text); font-size: .95rem; text-align: start; }
 .dash-from { min-inline-size: 0; }
 .dash-from-text { min-inline-size: 0; overflow-wrap: anywhere; }
-.dash-locate { margin-inline-start: auto; }
+.dash-locate { flex: none; justify-content: center; min-inline-size: 44px; margin-inline-start: auto; }
 /* The trip's fare zones, lined up under the stop's name (past its pin). */
-.dash-zones { margin: 0; padding: 0 6px 6px calc(18px + 1.25em); color: var(--muted); font-size: .86rem; }
+.dash-zones { margin: 0; padding: 0 6px 0 calc(18px + 1.25em); color: var(--muted); font-size: .86rem; }
 
 /* Live only with live data; otherwise the time since the last update. */
-.status-pill { display: inline-flex; align-items: center; gap: 7px; margin: 4px 0 0; padding: 6px 12px; border-radius: 999px; font-size: .78rem; font-weight: 800; letter-spacing: .14em;
-  text-transform: uppercase; background: var(--surface); color: var(--text); border: 1px solid var(--line); max-inline-size: 100%; }
-.status-pill[data-live='true'] { display: inline-block; letter-spacing: normal; text-transform: none; }
+.status-pill { display: inline-flex; align-items: center; gap: 7px; margin: 0; padding: 6px 12px; border-radius: 999px; font-size: .78rem; font-weight: 800;
+  background: var(--surface); color: var(--text); border: 1px solid var(--line); max-inline-size: 100%; }
+.status-pill[data-live='true'] { display: inline-block; }
 .status-live, .status-age { margin: 0; }
 .status-live { display: flex; align-items: center; gap: 7px; line-height: 1.2; }
 .status-age { margin-block-start: 2px; padding-inline-start: calc(.62rem + 7px); font-size: .62rem; font-weight: 500; line-height: 1.2; }
@@ -72,10 +74,15 @@ html:has(.trip-selection .save-bar) { scroll-padding-block-end: calc(var(--tab-b
 .dep-board > .dep-main { grid-area: main; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; padding: 0 4px; font-size: .8rem; color: var(--muted); min-inline-size: 0; }
 /* One short line under each board: "7:03 AM → 7:43 AM  Scheduled only". The stop names stay for screen readers
    (the board already names the destination); live rows keep their badges, original times and source age. */
-/* The usual range has its own line, so the arrival time stays beside the first clock in every row. */
 .dep.dep-board .dep-paired { display: grid; grid-template-columns: repeat(2, minmax(0, max-content)); justify-content: start; align-items: start; gap: 0 10px; }
 .dep.dep-board .dep-paired .dep-clock { display: flex; flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 0 5px; grid-row: auto; min-inline-size: 0; }
 .dep.dep-board .dep-paired .destination-clock::before { content: '\2192' / ''; color: var(--muted); font-weight: 700; }
+/* The usual range sits right after the two clocks when the row has only timetable times (Jeff, Dec 26, 2026), and drops to its own
+   line when it would not fit. Live rows keep it under the clocks, so the arrival time stays beside the first clock in every row. */
+@container (min-width: 15.01rem) {
+  .dep.dep-board .dep-paired:not(:has(.dep-original, .dep-destination-original, .ontime)) { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
+  .dep.dep-board > .dep-main { padding-inline-end: 0; }
+}
 .dep-board .dep-place { position: absolute; inline-size: 1px; block-size: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 /* When both clocks are timetable-only, say "Scheduled only" once, after the arrival time. */
 .dep-board .dep-paired:has(.destination-clock > .badge-sched) .boarding-clock > .badge-sched { position: absolute; inline-size: 1px; block-size: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -231,15 +238,14 @@ body:has(.sim-gps) { padding-block-start: 2rem; }
 .dash-trip-actions { display: inline-flex; align-items: center; gap: 6px; }
 
 /* NJ Transit's notices and the tunnel time for the saved trip, lined up with the fare zones under the stop's name. */
-.trip-notices { padding: 0 6px 6px calc(18px + 1.25em); font-size: .86rem; }
-.trip-notice-list { margin-block-start: 6px; }
+.trip-notices { padding: 0 6px 0 calc(18px + 1.25em); font-size: .86rem; }
 .trip-notice-list summary { min-block-size: 44px; padding-block: 12px; cursor: pointer; font-weight: 700; overflow-wrap: anywhere; }
 .trip-notice-list ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .trip-notice-list .link { display: flow-root; min-block-size: 44px; padding-block: 10px 2px; }
 .trip-notice-list li { display: grid; overflow-wrap: anywhere; }
 .trip-notice-list > p { margin: 10px 0 6px; }
-.trip-tunnel { margin: 4px 0 0; }
-.trip-tunnel span { display: block; }
+.trip-tunnel { margin: 2px 0 0; line-height: 1.3; }
+.trip-tunnel span { display: inline-block; }
 
 /* A wide screen (Dec 2 mock-up): the header spans the page and the first saved trip sits in two columns. Set in rem, so
    enlarged text keeps the single column. Every other screen keeps its phone width under the wide header. */
