@@ -203,7 +203,7 @@ export class ArrivalConfidence {
    * measured. `incomplete` when another schedule of that date cannot be read. 'saved' after the last part, 'done' when there was nothing
    * left to note, 'not-covered' when the schedule has no trip that day, 'refused' at a limit.
    */
-  noteDate(ds: Dataset, contextKey: string, date: string, now: number, reserve: SpareWrites, options: { keep?: number; recheck?: boolean; incomplete?: boolean; commit?: (done: boolean) => void } = {}): 'saved' | 'done' | 'more' | 'not-covered' | 'refused' {
+  noteDate(ds: Dataset | null, contextKey: string, date: string, now: number, reserve: SpareWrites, options: { keep?: number; recheck?: boolean; incomplete?: boolean; commit?: (done: boolean) => void } = {}): 'saved' | 'done' | 'more' | 'not-covered' | 'refused' {
     const step = this.days.nextStep(ds, contextKey, date, options.recheck, options.incomplete);
     if (typeof step === 'string') return step;
     const size = this.storage.sql.databaseSize;

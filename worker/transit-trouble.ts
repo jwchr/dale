@@ -2,7 +2,7 @@ import { archiveUsage, debitArchiveUsage } from './archive-ledger';
 import { DATABASE_HEADROOM_BYTES } from './arrival-confidence';
 import { CLOCK_SKEW_MS } from './normalize';
 import type { Dataset } from '../src/domain/types';
-import { GHOST_AFTER_MS, GHOST_BEFORE_MS, RETIRED_HOLIDAY_DAYS, ghostBucket, appendGhostRuns, ghostRunsCurrent, restartGhostRuns, settleGhostPending, ghostFixRecorder, ghostSchedule, makeGhostRollup, matchGhostBoards, reconcileGhostBoardGps,
+import { GHOST_AFTER_MS, GHOST_BEFORE_MS, RETIRED_HOLIDAY_DAYS, ghostBucket, appendGhostRuns, ghostRunsCurrent, restartGhostRuns, settleGhostPending, ghostFixRecorder, ghostSchedule, makeGhostRollup, sameGhostRuns, matchGhostBoards, reconcileGhostBoardGps,
   type GhostBoardWindow, type GhostRollup, type GhostRuns, type GhostRunsCheckpoint, type GhostTrips } from './ghost-rollup';
 import { BOARD_KEEP_MS, BOARD_LOOKBACK_MS, type GhostBoardStore, type RebuiltBoardSpan } from './ghost-board-store';
 import { GHOST_ROLLUP_MAX_BYTES, parseGhostRollup, readGhostRollupVersion, rollupKey, type GhostSkippedDay } from './owner-routes';
@@ -18,7 +18,7 @@ import { GhostOriginals, ORIGINALS_PER_STEP, boardRange, finishBoardRebuild, mai
 import { createSecondFeed, secondPositions, type SecondFeedState } from './second-feed';
 import { ARCHIVE_TURN_MS } from './pool';
 import { vehicleLocationRows } from './busdv-archive';
-import { DAY_MS, EASTERN, MAX_POLL_GAP, carriedStops, dayWindow, finishDay, flushGhostFixes, foldGhostPoll, foldPoll, integer, isoDate, newWork, object, utcDate,
+import { DAY_MS, EASTERN, MAX_POLL_GAP, carriedStops, dayWindow, finishDay, flushGhostFixes, foldGhostPoll, foldPoll, integer, isoDate, newWork, object, utcDate, type matchContext,
   type DayReport, type GhostFixRow, type TroubleBatch, type TroubleWork } from './transit-trouble-reducer';
 import { DAY_ROW_LIMIT, METHOD_VERSION, parseTroubleSummary, SUMMARY_LIMIT, updateSummary } from './transit-trouble-summary';
 
@@ -185,12 +185,6 @@ function referencesServiceDate(batch: TroubleBatch, date: string) {
   return batch.census?.some(matches) || batch.records.some(row => matches(object(row)?.observation));
 }
 
-function wrongGhostContext(job: Pick<Job, 'date' | 'ghostContext' | 'ghostFeedVersion'>, batch: TroubleBatch | undefined,
-  attempt: number, window: ReturnType<typeof dayWindow>, contextAvailable: boolean) {
-  if (!batch || !(attempt >= window.start && attempt < window.end || referencesServiceDate(batch, job.date))) return false;
-  return !contextAvailable || (job.ghostContext ? batch.contextKey !== job.ghostContext : batch.feedVersion !== job.ghostFeedVersion);
-}
-
 /** Longer than the board rows a second try needs are kept. */
 const GHOST_SKIPS_KEPT = 40;
 function noteGhostSkip(state: Control, date: string, reason: GhostSkippedDay['reason'], now: number) {
@@ -199,7 +193,8 @@ function noteGhostSkip(state: Control, date: string, reason: GhostSkippedDay['re
   const againAt = typeof old === 'object' && old.againAt !== undefined ? old.againAt : reason === 'archive-errors' ? now + DAY_MS : undefined;
   state.ghostSkippedDays = [...days.filter(day => (typeof day === 'string' ? day : day.date) !== date).slice(1 - GHOST_SKIPS_KEPT),
     { date, reason, at: now, ...(typeof old === 'object' && old.retriedAt ? { retriedAt: old.retriedAt } : {}),
-      ...(typeof old === 'object' && old.recounted ? { recounted: true as const } : {}), ...(againAt === undefined ? {} : { againAt }) }];
+      ...(typeof old === 'object' && old.recounted ? { recounted: true as const } : {}),
+      ...(reason === 'schedule-context-unavailable' ? { schedulesCompared: true as const } : {}), ...(againAt === undefined ? {} : { againAt }) }];
 }
 /** The day's first count stays, so it is not a skipped day, but giving up its recount is still reported, and one the archive
  *  failed gets its one more turn like a skipped day (Codex and CodeRabbit on #569). */
@@ -277,6 +272,8 @@ interface GhostJobInputs {
 }
 
 export class TransitTrouble {
+  /** The last schedule comparison, because every batch after a switch asks the same question. */
+  private compared?: { ds: Dataset; date: string; ghostContext?: string; ghostFeedVersion?: string; same: boolean };
   private archive: TroubleArchive;
   private originals: GhostOriginals;
   private oldStep = false;
@@ -584,7 +581,7 @@ export class TransitTrouble {
       const { rows, exhausted } = await page.list(utcDate(start));
       for (const row of rows) {
         const value = await page.read(row);
-        const usable = !wrongGhostContext(job, value?.batch, row.attempt, window, !!value?.context);
+        const usable = !this.wrongGhostContext(job, value?.batch, row.attempt, window, value?.context, work.ghost!);
         foldGhostPoll(work, window, row.attempt, usable ? value?.batch : undefined, value?.context, ghost);
       }
       if (!exhausted) work.ghostHasGap = true;
@@ -803,7 +800,7 @@ export class TransitTrouble {
       for (const row of listing.rows) {
         if (performance.now() >= deadline) throw new ArchiveFailure('step-limit', 'deadline');
         const value = await page.read(row);
-        if (work.ghost && !next.ghostSkip && wrongGhostContext(job, value?.batch, row.attempt, window, !!value?.context))
+        if (work.ghost && !next.ghostSkip && this.wrongGhostContext(job, value?.batch, row.attempt, window, value?.context, work.ghost))
           next.ghostSkip = 'schedule-context-unavailable';
         try { foldPoll(work, window, row.attempt, value?.batch, value?.context, ghost); }
         catch { throw new StepFailure('reducer-error'); }
@@ -1048,11 +1045,25 @@ export class TransitTrouble {
       this.retryAt = publicRetryAt;
     }
   }
+  private wrongGhostContext(job: Pick<Job, 'date' | 'ghostContext' | 'ghostFeedVersion'>, batch: TroubleBatch | undefined,
+    attempt: number, window: ReturnType<typeof dayWindow>, context: ReturnType<typeof matchContext> | undefined, trips: GhostTrips) {
+    if (!batch || !(attempt >= window.start && attempt < window.end || referencesServiceDate(batch, job.date))) return false;
+    if (!context) return true;
+    if (job.ghostContext ? batch.contextKey === job.ghostContext : batch.feedVersion === job.ghostFeedVersion) return false;
+    // The schedule was switched during the day. The day still counts when both schedules plan the same runs for it.
+    const { ds } = context, { date, ghostContext, ghostFeedVersion } = job, last = this.compared;
+    if (last?.ds === ds && last.date === date && last.ghostContext === ghostContext && last.ghostFeedVersion === ghostFeedVersion) return !last.same;
+    const same = sameGhostRuns(trips, ds, date);
+    this.compared = { ds, date, ghostContext, ghostFeedVersion, same };
+    return !same;
+  }
 
   /** Oldest eligible skipped day first. Once those are done, find one legacy count per UTC day. */
   private async refillGhost(state: Control, now: number, deadline: number) {
     const day = state.ghostSkippedDays?.filter((day): day is GhostSkippedDay => typeof day !== 'string' && !day.filled
       && (day.reason === 'archive-errors' ? !!day.againAt && now >= day.againAt
+        // Workers before Dec 26, 2026 skipped every day with a schedule switch, so such a day gets one try with the comparison.
+        : day.reason === 'schedule-context-unavailable' ? !day.schedulesCompared
         : !day.recounted && (day.reason === 'prior-rollup-pending' || day.reason === 'storage-limit' || day.reason === 'context-limit')))
       .sort((a, b) => a.date.localeCompare(b.date))[0];
     if (day) {
@@ -1202,7 +1213,7 @@ export class TransitTrouble {
         const listing = await page.list(cursor.partition, cursor.after);
         for (const row of listing.rows) {
           const value = await page.read(row);
-          if (wrongGhostContext(pending, value?.batch, row.attempt, window, !!value?.context)) {
+          if (this.wrongGhostContext(pending, value?.batch, row.attempt, window, value?.context, trips)) {
             this.skipUnwrittenGhost(state, pending, now, 'schedule-context-unavailable', slot);
             return;
           }

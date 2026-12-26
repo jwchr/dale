@@ -108,17 +108,17 @@ export class ArrivalDays {
   /**
    * The next lines of a date whose scheduled stop times are still to be noted. 'done' when all are, 'not-covered' when
    * this schedule has no trip on that date. A different schedule starts an unfinished date over, which adds nothing twice,
-   * and with `recheck` a finished one too. The earlier schedule's stop times stay: the date was scheduled under both.
+   * and with `recheck` a finished one too. No schedule (null) stands for one that cannot be read: it notes no line.
+   * The earlier schedule's stop times stay: the date was scheduled under both.
    */
-  nextStep(ds: Dataset, context: string, date: string, recheck = false, incomplete = false): DateStep | 'done' | 'not-covered' {
+  nextStep(ds: Dataset | null, context: string, date: string, recheck = false, incomplete = false): DateStep | 'done' | 'not-covered' {
     const found = this.date(date);
-    if (found?.done && !(recheck && found.row.context !== context)) {
-      // Nothing is left to note, but a date marked complete before another of its schedules proved unreadable is not.
-      if (!incomplete || found.row.gaps) return 'done';
-      return { date, context: found.row.context ?? context, rows: [], types: {}, lastAt: 0, after: found.row.after ?? '', done: true, incomplete };
-    }
-    const lines = linesOn(ds, date);
-    if (!lines.length) return 'not-covered';
+    // A date marked complete before another of its schedules proved unreadable is not, also when no line is left to note.
+    const reopened: DateStep | undefined = found?.done && incomplete && !found.row.gaps
+      ? { date, context: found.row.context ?? context, rows: [], types: {}, lastAt: 0, after: found.row.after ?? '', done: true, incomplete } : undefined;
+    if (found?.done && !(recheck && found.row.context !== context)) return reopened ?? 'done';
+    const lines = ds ? linesOn(ds, date) : [];
+    if (!ds || !lines.length) return reopened ?? 'not-covered';
     const after = found?.row.context === context ? found.row.after : undefined;
     const left = after === undefined ? lines : lines.filter(l => l.line > after);
     const step: DateStep = { date, context, rows: [], types: {}, lastAt: 0, after: after ?? '', done: false, incomplete };

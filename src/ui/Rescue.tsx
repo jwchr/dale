@@ -131,7 +131,7 @@ export function Rescue({ ds, t, lang, now, fromStopId, homeStopId, usualRouteId,
           <h2 className="small">{w.nearTitle}</h2>
           <ol className="rescue-list">{result.nearHome.map((o) => row(o, (
             <span className="dep-sub">{o.walkM === undefined
-              ? w.near(name(o.alightStopId), Math.round(o.straightLineM / 10) * 10)
+              ? w.near(name(o.alightStopId))
               : w.nearWalk(name(o.alightStopId), Math.ceil(o.walkM / 80), o.walkM)}</span>
           )))}</ol>
         </>
