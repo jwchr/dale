@@ -292,6 +292,28 @@ it('rejects a damaged point far outside the map before indexing its road, and ke
   }
 });
 
+it('rejects a damaged box too wide for one region or touching the date line, and a damaged speed (Neon on #590)', () => {
+  const { bytes, header } = fixture([[0, 0], [300, 0]], [[[0, 1]]]);
+  const withBox = (box: number[]) => {
+    const raw = Buffer.from(JSON.stringify({ ...header, box }));
+    const prefix = Buffer.alloc(4);
+    prefix.writeUInt32LE(raw.length);
+    return buffer(Buffer.concat([prefix, raw, bytes.subarray(4 + bytes.readUInt32LE(0))]));
+  };
+  expect(parseRoads(withBox([40, -75, 42, -73])).edges).toHaveLength(1);
+  for (const bad of [[39.9, -75, 42, -73], [40, -75.1, 42, -73], [-89.99, -180, 89.99, 180]]) {
+    expect(() => parseRoads(withBox(bad))).toThrow(/^Invalid road map$/);
+  }
+  const posted = (mph: number) => parseRoads(buffer(fixture([[0, 0], [300, 0]], [[[0, 1], { maxspeed: `${mph} mph` }]]).bytes));
+  expect(posted(75).edges).toHaveLength(1);
+  const fast = fixture([[0, 0], [300, 0]], [[[0, 1], { maxspeed: '75 mph' }]]).bytes;
+  // 7,500 hundredths of a mile an hour, stored as two bytes; one damaged byte makes it 12,620.
+  const at = fast.indexOf(Buffer.from([0xcc, 0x3a]));
+  expect(at).toBeGreaterThan(0);
+  fast[at + 1] = 0x62;
+  expect(() => parseRoads(buffer(fast))).toThrow(/^Invalid road map$/);
+});
+
 it('routes among a dozen public road points in the supplied file and prints Node timings', () => {
   const compressed = readFileSync(new URL('../../public/data/roads.dat', import.meta.url));
   const bytes = gunzipSync(compressed);

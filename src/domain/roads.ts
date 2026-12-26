@@ -18,6 +18,8 @@ export const DRIVING_MODEL = {
     { highway: 'residential', mph: 25, factor: 0.8, stop: true },
     { highway: 'living_street', mph: 10, factor: 0.8, stop: true },
   ],
+  /** No road near here is posted higher; a faster speed is a typing mistake or a damaged file. */
+  maxMph: 75,
   signalSeconds: 12,
   stopSeconds: 6,
   turnDegrees: 45,
@@ -85,6 +87,8 @@ const UNSURE_M = 10;
 const MAX_STARTS = 8;
 // Roads that cross the edge of the map reach about 0.03 degrees past it.
 const BOX_MARGIN = 0.1;
+// The map is one region. A damaged box could be wide enough for one road to fill the grid and freeze the phone.
+const MAX_BOX_DEGREES = 2;
 const METRES_PER_DEGREE = Math.PI * 6_371_000 / 180;
 const RADIANS = Math.PI / 180;
 const MPH_TO_MPS = 0.44704;
@@ -111,7 +115,8 @@ function readHeader(bytes: Uint8Array): RoadHeader {
     && Number.isFinite(Date.parse(header.osmBase)));
   requireValid(Array.isArray(header.box) && header.box.length === 4 && header.box.every(Number.isFinite));
   const [south, west, north, east] = header.box;
-  requireValid(south > -90 && south < north && north < 90 && west >= -180 && west < east && east <= 180);
+  requireValid(south > -89 && south < north && north < 89 && west > -179 && west < east && east < 179
+    && north - south <= MAX_BOX_DEGREES && east - west <= MAX_BOX_DEGREES);
   const counts = header.counts;
   requireValid(counts && Object.keys(counts).length === 4 && [counts.nodes, counts.edges, counts.points, counts.turns]
     .every(n => Number.isSafeInteger(n) && n >= 0) && counts.nodes > 0 && counts.edges > 0);
@@ -257,7 +262,7 @@ export function parseRoads(bytes: ArrayBuffer): RoadGraph {
     const internal = reader.uint();
     const start = nodes[a];
     const end = nodes[b];
-    requireValid(start && end && road && directions && mph && metres > 0 && internal <= remainingPoints);
+    requireValid(start && end && road && directions && mph && mph <= DRIVING_MODEL.maxMph && metres > 0 && internal <= remainingPoints);
     remainingPoints -= internal;
 
     const shape: ShapePoint[] = [{ lat: start.lat, lon: start.lon, delay: 0, fraction: 0 }];

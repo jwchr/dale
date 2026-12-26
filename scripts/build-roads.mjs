@@ -29,7 +29,6 @@ const CAR_ACCESS = ['motorcar', 'motor_vehicle', 'vehicle', 'access'];
 const TRUCK_SIZE = /\b(height|width|length|weight|axleload|bogieweight|axles)\b/;
 // A gate, bollard or chain that does not say cars may pass counts as closed: a detour is safer than a locked gate.
 const PASSABLE = /^(toll_booth|entrance|height_restrictor|kerb|cattle_grid|border_control|no)$/;
-const MAX_MPH = 75;
 const KM_PER_MILE = 1.609344;
 const ENDPOINT = { lat: 0, lon: 0, control: 0 };
 
@@ -73,7 +72,7 @@ function postedSpeed(value) {
   // OpenStreetMap speeds without a unit are in km/h.
   const speed = Math.round(Number(number ?? 0) * 100 / (unit === 'mph' ? 1 : KM_PER_MILE));
   // A typing mistake such as 350 for 35 would promise a drive nobody can make. Fall back to the road class.
-  return speed > 0 && speed <= MAX_MPH * 100 ? speed : 0;
+  return speed > 0 && speed <= DRIVING_MODEL.maxMph * 100 ? speed : 0;
 }
 
 function readOsm(osm, stats) {
