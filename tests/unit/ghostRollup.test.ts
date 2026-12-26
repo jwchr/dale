@@ -8,6 +8,7 @@ import { LIVE_MAX_AGE_MS, LIVE_SOURCE } from '../../src/domain/liveBus';
 import { addDays } from '../../src/domain/time';
 import { BOARD_TARGET_MS, BUSDV_REQUEST_LIMIT, busDvBoardSightings, newBusDvState, VEHICLE_MODES, type BusDvState } from '../../worker/busdv-archive';
 import { BOARD_KEEP_MS, GhostBoardStore, type BoardIndexHealth } from '../../worker/ghost-board-store';
+import { GhostOriginals } from '../../worker/ghost-originals';
 import { appendGhostRuns, GHOST_MISS_RULE, ghostBucket, ghostBusId, ghostFixRecorder, ghostSchedule, makeGhostRollup, matchGhostBoards,
   oftenMissing, oftenMissingRuns, ghostRunsComplete, restartGhostRuns, settleGhostPending, type GhostBucket, type GhostRollup, type GhostRuns, type GhostRunsCheckpoint, type GhostTrips } from '../../worker/ghost-rollup';
 import { A_LIMIT, CORRIDOR_RESERVE, HistoryArchive, type HistoryBucket } from '../../worker/history-archive';
@@ -3500,6 +3501,41 @@ describe('recount from saved originals', () => {
     expect(await read(h)).toMatchObject({ boardCoverage: 'complete', trips: [{ bucket: 'boardNoGps' }] });
   });
 
+  it('counts every listing of a crowded quarter against the archive allowance', async () => {
+    const h = replayHarness();
+    await old(h);
+    h.seal(AT, batch(h.ds, AT));
+    fillBoardWindow(h, AT - 60 * MINUTE, AT + 30 * MINUTE, '12/01/2026 08:10:00 AM');
+    await ticks(h, oldNow, 4, () => !!h.control().ghostOld?.rebuild);
+    const list = h.bucket.list.getMockImplementation()!;
+    h.bucket.list.mockImplementation(query => list({ ...query, limit: query.prefix.startsWith('raw/') ? 10 : query.limit }));
+    const before = h.control(), worker = h.start();
+    h.bucket.list.mockClear();
+    await worker.step(oldNow + 5 * MINUTE, 5000);
+    const listed = h.bucket.list.mock.calls.filter(([query]) => query.prefix.startsWith('raw/')).length;
+    expect(listed).toBeGreaterThan(2);
+    expect(h.control().a - before.a).toBeGreaterThanOrEqual(h.bucket.list.mock.calls.length);
+    expect(h.control().ghostOld.rebuild.cursor).not.toEqual(before.ghostOld.rebuild.cursor);
+  });
+
+  it('saves a reported pack even when the place in the archive stays the same', async () => {
+    const h = replayHarness();
+    await old(h);
+    h.seal(AT, batch(h.ds, AT));
+    fillBoardWindow(h, AT - 60 * MINUTE, AT + 30 * MINUTE, '12/01/2026 08:10:00 AM');
+    await ticks(h, oldNow, 4, () => !!h.control().ghostOld?.rebuild);
+    const before = h.control().ghostOld.rebuild.cursor, bad = ['a'.repeat(64)];
+    const step = vi.spyOn(GhostOriginals.prototype, 'step').mockImplementation(async (_range, cursor, _deadline, take) => {
+      await take(AT, 'bundle-missing');
+      return { done: false, processed: 1, cursor: { ...cursor, bad } };
+    });
+    try {
+      await h.start().step(oldNow + 5 * MINUTE, 5000);
+      expect(step).toHaveBeenCalled();
+      expect(h.control().ghostOld.rebuild.cursor).toEqual({ ...before, bad });
+    } finally { step.mockRestore(); }
+  });
+
   it('keeps the cursor when write units are refused and advances past an oversized board', async () => {
     const h = replayHarness();
     await old(h);
@@ -3848,6 +3884,25 @@ describe('recount from saved originals', () => {
       await ticks(h, now, 60);
       await counted(h);
       expect(h.control().ghostPending).toBeUndefined();
+    });
+
+    it('waits for the next allowance, and never gives the feed up, when a crowded quarter needs a listing it cannot pay for', async () => {
+      const ds = schedule(5 * 60), h = replayHarness(ds), first = east('00:03:00');
+      h.seal(first, batch(ds, first));
+      raw(h, first, [feedMember(first, [vehicle(0.0001, VEHICLE, TRIP)])]);
+      raw(h, first + 30_000, [feedMember(first + 30_000, [vehicle(0.03, VEHICLE, TRIP)])]);
+      const paid: boolean[] = [], failures: unknown[] = [], real = GhostOriginals.prototype.step;
+      const step = vi.spyOn(GhostOriginals.prototype, 'step').mockImplementation(async function (this: GhostOriginals, range, cursor, deadline, take, listMore) {
+        failures.push(h.control().ghostPending.archiveFailures);
+        if (paid.length >= 8) return real.call(this, range, cursor, deadline, take, listMore);
+        vi.spyOn(h.journal, 'reserveSpareWrites').mockReturnValueOnce(false);
+        paid.push(listMore!());
+        return { done: false, cursor, processed: 0, error: undefined };
+      });
+      try { await ticks(h, now, 90); } finally { step.mockRestore(); }
+      expect(paid).toEqual(Array(8).fill(false));
+      expect(failures.filter(count => count !== undefined)).toEqual([]);
+      expect(await read(h)).toMatchObject({ secondFeedRuns: 1 });
     });
 
     it('counts the day when the saved schedule for the second feed is gone', async () => {
