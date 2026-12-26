@@ -3,6 +3,8 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 import { buildDataset } from '../../scripts/gtfs-lib.mjs';
 // @ts-expect-error plain ESM script without type declarations
 import { buildRescueSchedule } from '../../scripts/rescue-schedule.mjs';
+import AxeBuilder from '@axe-core/playwright';
+import { eastOf, NEAR, NEXT, PENN, railFixture, SECAUCUS, streetMap } from '../helpers/railFixture';
 import { syntheticGtfs } from '../helpers/syntheticGtfs';
 
 const API = 'https://dale-live.test.workers.dev';
@@ -21,19 +23,21 @@ const walks = {
 
 test.use({ serviceWorkers: 'block' });
 
-async function openRescue(page: Page, serveWalks: (route: Route) => Promise<void>) {
+async function openRescue(page: Page, serveWalks: (route: Route) => Promise<void>, { from = 'S5', lang = 'en', clock = '' } = {}) {
   let requests = 0;
-  await page.addInitScript(() => {
+  await page.addInitScript(({ from, lang }) => {
     localStorage.setItem('arriba.favorites.v1.g2', JSON.stringify([
-      { id: 'home', label: 'Home', fromStopId: 'S5', toStopId: 'S30', routeIds: [] },
+      { id: 'home', label: 'Home', fromStopId: from, toStopId: 'S30', routeIds: [] },
     ]));
-  });
+    localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang, skin: 'clean', theme: 'light', count: 3 }));
+  }, { from, lang });
   await page.route(API + '/v1/geometry?**', r => r.abort('failed'));
   await page.route(API + '/v1/departures?**', r => r.abort('failed'));
   await page.route(API + '/v1/schedule', r => r.fulfill({ json: corridor }));
   await page.route(API + '/v1/schedule?**', r => r.fulfill({ json: wider }));
   await page.route('**/data/walks.json', r => { requests++; return serveWalks(r); });
-  await page.goto('/?now=2026-11-19T18:00');
+  if (clock) await page.clock.setFixedTime(clock);
+  await page.goto(clock ? '/' : '/?now=2026-11-19T18:00');
   const chip = page.locator('.rescue-chip').first();
   await expect(chip).toBeVisible();
   expect(requests).toBe(0);
@@ -46,7 +50,8 @@ async function openRescue(page: Page, serveWalks: (route: Route) => Promise<void
 
 test('Get me home shows the mapped walk from the drop-off stop', async ({ page }) => {
   const rescue = await openRescue(page, r => r.fulfill({ json: walks }));
-  await expect(rescue).toContainText('Gets off at Side St Near 30 St, about 6 min walk (0.3 mi) to your stop.');
+  // The walk is part of the trip: the row says when the rider is home, not only when the bus gets there.
+  await expect(rescue).toContainText(/arrives ~7:00 PM at Side St Near 30 St\s*then 6\smin walk to your stop \(0\.3\smi\), home about 7:06\sPM/);
   await expect(rescue).toContainText('Walks near home follow mapped streets and paths (OpenStreetMap), not checked on the ground.');
 });
 
@@ -54,4 +59,90 @@ test('Get me home shows no distance when walks.json is missing', async ({ page }
   const rescue = await openRescue(page, r => r.fulfill({ status: 404 }));
   await expect(rescue).toContainText('Gets off at Side St Near 30 St, near your stop. Dale has no walking distance for it.');
   await expect(rescue).toContainText('Dale has no walking distances near this stop right now.');
+});
+
+const home = { lat: walks.at.S30![0], lon: walks.at.S30![1] };
+const near = eastOf(home, 1_000), next = eastOf(home, 3_000);
+/** The mapped walk from Near is a little longer than the drive; Next is too far to walk. */
+const stationWalks = { ...walks, stations: { maxM: 1610, at: { Near: [near.lat, near.lon], Next: [next.lat, next.lon] }, walks: { Near: ['S30', 1_040], Next: [] } } };
+const rail = railFixture(near, next, '20261119', [
+  { number: 'missed', calls: [[PENN, 1_089], [NEAR, 1_120]] },
+  { number: 'direct', calls: [[PENN, 1_095], [NEAR, 1_130], [NEXT, 1_135]] },
+  { number: 'feeder', line: 'NEC', calls: [[PENN, 1_100], [SECAUCUS, 1_110]] },
+  { number: 'onward', calls: [[SECAUCUS, 1_113], [NEXT, 1_140]] },
+]);
+const trainWords = {
+  en: { at: '6:15 PM', train: 'Train', leaves: 'Train leaves New York Penn', by: 'Leave Port Authority by 6:05 PM, 10 min walk to Penn', near: 'arrives 6:50 PM at Near station',
+    walk: 'then 13 min walk to your stop (0.6 mi), home about 7:03 PM', change: 'Tight: 3 min to change trains at Secaucus', onward: 'Pascack Valley Line leaves 6:33 PM',
+    next: 'arrives 7:00 PM at Next station', car: /then \d+\smin by car to your stop \(1\.9\smi\), home about 7:0\d\sPM/, live: 'Scheduled times only, not live.',
+    roads: 'timed without live traffic (© OpenStreetMap, Nov 19, 2026).' },
+  es: { at: '6:15 p. m.', train: 'Tren', leaves: 'El tren sale de New York Penn', by: 'Sal de Port Authority a más tardar a las 6:05 p. m., 10 min a pie hasta Penn', near: 'llega a las 6:50 p. m. a la estación de Near',
+    walk: 'luego 13 min a pie hasta tu parada (0.6 mi), en casa cerca de las 7:03 p. m.', change: 'Poco tiempo: 3 min para cambiar de tren en Secaucus', onward: 'Pascack Valley Line sale a las 6:33 p. m.',
+    next: 'llega a las 7:00 p. m. a la estación de Next', car: /luego \d+\smin en auto hasta tu parada \(1\.9\smi\), en casa cerca de las 7:0\d\sp\.\sm\./, live: 'Solo horarios programados, no en vivo.',
+    roads: 'no incluyen tráfico en vivo (© OpenStreetMap, 19 nov 2026).' },
+};
+
+for (const lang of ['en', 'es'] as const) test(`${lang} Get me home from the Port Authority lists the trains that can still be caught`, async ({ page }) => {
+  const r = trainWords[lang];
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.context().route('**/data/rail.json', route => route.fulfill({ json: rail }));
+  await page.context().route('**/data/roads.dat*', route => route.fulfill({ body: streetMap(home, 3_500), contentType: 'application/octet-stream' }));
+  const rescue = await openRescue(page, route => route.fulfill({ json: stationWalks }), { from: 'S0', lang });
+  const trains = rescue.locator('.train-dep');
+  await expect(trains).toHaveCount(2);
+  await expect(trains.nth(0)).toContainText(r.at);
+  for (const text of [r.leaves, r.by, r.near, r.walk]) await expect(trains.nth(0)).toContainText(text);
+  for (const text of [r.change, r.onward, r.next, r.car]) await expect(trains.nth(1)).toContainText(text);
+  await expect(trains.locator('.route-badge')).toHaveText([r.train, r.train]);
+  // The train to look for at Penn comes first; the line that goes on home is named at the change.
+  await expect(trains.nth(1).locator('.train-line')).toHaveText(['Northeast Corridor', 'Pascack Valley Line']);
+  await expect(rescue).toContainText(r.live);
+  await expect(rescue).toContainText(r.roads);
+  for (const size of ['100%', '130%']) {
+    await page.addStyleTag({ content: `html { font-size: ${size}; }` });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+    const { violations } = await new AxeBuilder({ page }).include('.rescue').withTags(['wcag2a', 'wcag2aa']).analyze();
+    expect(violations).toEqual([]);
+  }
+});
+
+test('a train goes as soon as its leave-by time has passed, not at the next minute', async ({ page }) => {
+  await page.context().route('**/data/rail.json', route => route.fulfill({ json: rail }));
+  await page.context().route('**/data/roads.dat*', route => route.fulfill({ body: streetMap(home, 3_500), contentType: 'application/octet-stream' }));
+  const rescue = await openRescue(page, route => route.fulfill({ json: stationWalks }), { from: 'S0', clock: '2026-11-19T18:05:20-05:00' });
+  await expect(rescue.locator('.train-dep')).toHaveCount(1);
+  await expect(rescue.locator('.train-dep')).toContainText('6:20 PM');
+});
+
+test('a station with no measured walk to the stop is a drive, never a walk timed along the road', async ({ page }) => {
+  await page.context().route('**/data/rail.json', route => route.fulfill({ json: rail }));
+  await page.context().route('**/data/roads.dat*', route => route.fulfill({ body: streetMap(home, 3_500), contentType: 'application/octet-stream' }));
+  const rescue = await openRescue(page, route => route.fulfill({ json: walks }), { from: 'S0' });
+  await expect(rescue.locator('.train-dep').first()).toContainText(/arrives 6:50\sPM at Near station\s*then \d+\smin by car to your stop \(0\.6\smi\)/);
+  await expect(rescue).toContainText('timed without live traffic (©\u00a0OpenStreetMap, Nov 30, 2026).');
+});
+
+test('a bus to a stop near home that gets the rider home sooner stays above a later train', async ({ page }) => {
+  await page.context().route('**/data/rail.json', route => route.fulfill({ json: railFixture(near, next, '20261119', [{ number: 'late', calls: [[PENN, 1_110], [NEAR, 1_260]] }]) }));
+  await page.context().route('**/data/roads.dat*', route => route.fulfill({ body: streetMap(home, 3_500), contentType: 'application/octet-stream' }));
+  const rescue = await openRescue(page, route => route.fulfill({ json: walks }), { from: 'S0' });
+  await expect(rescue.locator('.train-dep')).toHaveCount(1);
+  const rows = await rescue.locator('li').allTextContents();
+  const bus = rows.findIndex(text => text.includes('Side St Near 30 St')), train = rows.findIndex(text => text.includes('Train leaves New York Penn'));
+  expect(bus).toBeGreaterThanOrEqual(0);
+  expect(train).toBeGreaterThan(bus);
+});
+
+test('Get me home says when the train timetable does not cover the day, and adds no trains from other stops', async ({ page }) => {
+  await page.context().route('**/data/rail.json', route => route.fulfill({ json: railFixture(near, next, '20261230', [{ number: 'later', calls: [[PENN, 1_095], [NEAR, 1_130]] }]) }));
+  const rescue = await openRescue(page, route => route.fulfill({ json: walks }), { from: 'S0' });
+  await expect(rescue).toContainText('Trains are not shown: Dale’s train timetable does not cover this day.');
+  await expect(rescue.locator('.train-dep')).toHaveCount(0);
+  const elsewhere = await page.context().newPage();
+  let asked = 0;
+  await page.context().unroute('**/data/rail.json');
+  await page.context().route('**/data/rail.json', route => { asked++; return route.fulfill({ json: rail }); });
+  await expect(await openRescue(elsewhere, route => route.fulfill({ json: walks }))).toContainText('Side St Near 30 St');
+  await expect(elsewhere.locator('.train-dep')).toHaveCount(0);
+  expect(asked).toBe(0);
 });

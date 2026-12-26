@@ -4,21 +4,21 @@ Updated 2026-12-26. Repository `jwchr/dale`; public app https://jwchr.github.io/
 
 ## Built and live
 - **Site:** CI publishes main after every merge that changes the app; docs-only merges do not build. The version stamp is top right.
-- **Worker:** last deployed Dec 26 from f8bd06f0 (#594); the current version is on `/v1/status`. Pins for the next deploy: `expected_worker_version=d971bf37-7157-4edf-9d2c-b201b1856b0b`, `canonical_context_key=46de297361cf:d89c424ca619057b145df59101e92a8caaa0f171bef8db842326c0f6c26f5dfa` (service through 2027-01-22). It cannot go back to 971b578d or older (the 1 TB archive limit).
+- **Worker:** last deployed Dec 26 from 713b138c (#607); the current version is on `/v1/status`. Pins for the next deploy: `expected_worker_version=df92b363-57a6-415c-8074-d556aad5df1e`, `canonical_context_key=46de297361cf:d89c424ca619057b145df59101e92a8caaa0f171bef8db842326c0f6c26f5dfa` (service through 2027-01-22). It cannot go back to 971b578d or older (the 1 TB archive limit).
 - **Look:** one blue Household look with the helix photo, English only (Spanish strings kept but off, D109), tilted street map (D110), two columns from about 1,000 px wide (E11).
 - **Dashboard:** saved trips in the rider's order, next buses with NJ Transit's prediction and GPS or the schedule, on-time colors, usual range, fare zones, tunnel time, posted notices and detours for the first saved trip's lines, "Just left", last bus tonight, connection map.
 - **Bus check and Bus Lock:** exact-bus lock, road distance, speeds, Dale's own estimate beside NJ Transit's, "How sure are we?", stop alerts while Dale is open, last bus home.
-- **Follow a bus and chase by car (E8):** the followed bus on a map with its next stops; Catch it by car shows which stops ahead the rider can reach first. The drive is worked out on the phone and the phone's place never leaves it (#590, #597). Checked on the live site with a real 165 on Dec 26.
-- **Get me home and Get me to New York:** near-home stops with real walking and driving distances (D93, D119). Phone Back goes back one screen at a time (#599; not yet tried on Jeff's phone).
+- **Follow a bus and chase by car (E8):** the followed bus on a map with its next stops; Catch it by car shows which stops ahead the rider can reach first. The drive is worked out on the phone and the phone's place never leaves it (#590, #597). A driving screen shows the minutes to spare as one big number and says changes out loud (#604); its voice and keep-awake are not yet tried on a real phone.
+- **Get me home and Get me to New York:** near-home stops with real walking and driving distances (D93, D119). Trains are among the choices, by timetable (#603; live times come with E5 slice 4). Phone Back goes back one screen at a time (#599; not yet tried on Jeff's phone).
 - **Live map (D115 to D118):** every reporting NJ Transit bus, light rail car and train, one followed at a time.
 - **PABT gates, Schedules, Find a stop, Train board, Stats, Data usage, Storm center (E16).**
-- **History:** private statewide raw archive in R2 (D84), nightly ghost-bus and lateness counts, arrival history. Raw answers can be read from 15-minute packs; writing packs is built and off (#594).
+- **History:** private statewide raw archive in R2 (D84), nightly ghost-bus and lateness counts, arrival history. Raw answers can be read from 15-minute packs; weather answers are written that way since Dec 26 (#594, #607).
 - **Scoring tool (G3, #600):** scores NJ Transit's own estimates against saved GPS, offline on the owner's Mac.
 - **On Jeff's Mac, not in this repository:** `com.jeff.dale.traffic-recorder` saves free public feeds, about 0.8 GB a day; its drive has room until about mid-April 2027. The DOE ODIN outage feed has been down at its source since Dec 11. Nothing recorded is deleted.
 - **Built, not turned on:** same-hour history (`VITE_HOUR_POOL`); stop alerts with the phone locked (`docs/LOCKED_STOP_ALERTS.md`); unusual-days groups (#419); town borders for Welcome cards (#208).
 
 ## Waiting on the owner
-- Live train and PATH times as public server answers (E5 slices 4 and 5), and whether to drop B8 (weather and miles in Transit Trouble that no screen reads).
+- Whether to drop B8 (weather and miles in Transit Trouble that no screen reads).
 - Same-hour "How sure are we?" (one site setting).
 - Locked-phone stop alerts: two Cloudflare secrets, set right after a weekly rollover, then a real ride.
 - 511NY and TRANSCOM sign-ups, or not. Email to NJ Transit for fare zone data (D74; draft ready).
@@ -28,14 +28,14 @@ Updated 2026-12-26. Repository `jwchr/dale`; public app https://jwchr.github.io/
 - Any new live rail access check needs his yes (`docs/RAIL_API_CHECK.md`). Rider-shared GPS (#105) needs a privacy review and its own OK.
 
 ## Next
-0. The open rows of the roadmap, in its order (D108). Built and in tests or review: train lateness counts and their nightly job (E17), trains in Get me home and to New York (E5), the driving screen (E8), "Get me close" and "To my doorstep" (E7), weather answers in packs (B9, G4).
+0. The open rows of the roadmap, in its order (D108). Built and in tests or review: train lateness counts and their nightly job (E17), live train and PATH times (E5 slices 4 and 5, D125), "Get me close" and "To my doorstep" (E7), two buses on one trip (the first step of E1). Packs for the other feeds follow two full days of weather packs and a restore drill (B9, G4).
 1. Bus history kept by day: written beside the old one. After the Dec 8 to 21 recount: `backfill-dry-run`, `backfill-apply`, `backfill-check` (`docs/ARRIVAL_CONFIDENCE.md`), then the switch (`ANSWER_FROM_DAYS`) in its own PR.
 2. Weekly rollover about Dec 31: `qualify-enabled` for fresh pins, then `rollover-enabled`, which needs Jeff's OK (`docs/HISTORY_COLLECTION.md`, D68). Then rerun `npm run check:real`.
 3. After Dec 31 remove the `20261231 355` entry in `KNOWN_DAY_TYPES` and the used holiday tables. Compare live buses with the table on Jan 1. Recheck weekend history Jan 4. Add the MLK Day table from Jan 11.
 4. Later: more lines (D99), unusual days (`docs/plans/2026-12-05-unusual-days.md`), simpler travel screens (#113), stop photos (#106), tour content (#99), CR2 and CR4 of #431.
 
 ## Known problems
-- **Recount of buses with no GPS, Dec 8 to 21:** running since Dec 26, one old day at a time (`ghostOldDate` in `/v1/collection`). Nothing was lost.
+- **Recount of buses with no GPS, Dec 8 to 21:** running since Dec 26, one old day at a time, about five days in all (`ghostOldDate` in `/v1/collection`). Nothing was lost.
 - **Not yet seen since its fix:** a weekday morning rush with live times for every bus (#566; Monday, Dec 28); a full day at about 2,880 polls a feed (#591); a midnight GPS drop filled from the second feed (#546); a full weekday of Earlier buses (#525); a restart by the backup timer (#540).
 - **`npm run check:real`** (12:25 AM, 8:07 AM and 5:37 PM ET on GitHub) fails on one test until old days with left-out predictions pass out of its window. It checks lines against holiday tables, day types, history, hidden buses, space and daily limits. A scheduled task in Jeff's Claude app emails him when something critical is wrong.
 - **Room:** the archive grows about 2.6 GB a day and stops itself at 998 GB, around December 2027; arrival history has 900 MB, until about the end of July 2027 (the history by day is the lasting fix); the history database allows 1,000,000 writes a UTC day.
