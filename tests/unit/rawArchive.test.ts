@@ -56,8 +56,9 @@ function sqlite() {
         return { toArray: () => rows };
       } },
     transactionSync<T>(callback: () => T): T {
-      db.exec('BEGIN'); try { const result = callback(); db.exec('COMMIT'); return result; }
-      catch (error) { db.exec('ROLLBACK'); throw error; }
+      db.exec('SAVEPOINT transaction_sync');
+      try { const result = callback(); db.exec('RELEASE transaction_sync'); return result; }
+      catch (error) { db.exec('ROLLBACK TO transaction_sync; RELEASE transaction_sync'); throw error; }
     },
   };
   return { db, storage };
@@ -3006,6 +3007,30 @@ describe('raw pack writer', () => {
     expect(h.packing?.hasBusDv(start, start)).toBe(false);
   });
 
+  it.each(['hold budget', 'rolled-back hold'] as const)('charges board writes once when direct saving follows a %s', async refusal => {
+    const h = await harness({ packs: 'busdv-poll', atomicBoard: true });
+    const direct = await harness({ packs: '', atomicBoard: true });
+    // Start with raw archive credit already available so only the hold and board reservations differ.
+    await direct.raw.capture([input(start)], start, []);
+    await h.raw.capture([input(start)], start, []);
+    const now = start + 1;
+    const response = { ...bus(now), boardSightings: [
+      { scheduledAt: now + minute, seenAt: now, stop: 'synthetic', route: '165' as const, bus: 'test', direction: null },
+    ] };
+    if (refusal === 'hold budget') {
+      const reserve = h.journal.reserveSpareWrites.bind(h.journal);
+      vi.spyOn(h.journal, 'reserveSpareWrites').mockImplementation((units, now, keep = 0) => keep < 150_000 && reserve(units, now, keep));
+    } else {
+      h.onSyncCheckpoint(() => { throw new Error('synthetic hold rollback'); });
+    }
+    await direct.raw.capture([response], now, []);
+    await h.raw.capture([response], now, []);
+    expect(h.raw.status()).toMatchObject({ packingNow: 0, pending: 0, missing: 0 });
+    expect(h.db.prepare('SELECT first_seen FROM dale_ghost_board').all()).toEqual([{ first_seen: now }]);
+    expect(h.db.prepare('SELECT reserved FROM dale_history_budget').get()).toEqual(direct.db.prepare('SELECT reserved FROM dale_history_budget').get());
+    expect(h.objects).toEqual(direct.objects);
+  });
+
   it('keeps four hours of outage receipts and drains a few quarter packs at a time', async () => {
     const h = await harness({ packs: 'weather-poll', overflow: true });
     h.fail('.pack');
@@ -3059,6 +3084,104 @@ describe('raw pack writer', () => {
     refused.mockRestore();
     await h.raw.capture([], due + 2, []);
     expect(h.raw.status()).toMatchObject({ packingNow: 0, reason: 'ready' });
+  });
+
+  it.each(['reservePack', 'seal', 'reserveClose'] as const)('refunds unused credit and reports the SQLite write stop at %s', async step => {
+    const h = await harness({ packs: 'weather-poll' }), due = start + 17 * minute;
+    await h.raw.capture([weather(start)], start, []);
+    if (step !== 'reservePack') await h.raw.capture([], due, []);
+    const now = step === 'reservePack' ? due : end + 2 * minute;
+    Object.assign(h.state.credit, { day: new Date(now).toISOString().slice(0, 10), a: 5, b: 5, writes: 5 });
+    const credit = { ...h.state.credit };
+    const refused = vi.spyOn(h.packing!, step).mockReturnValue(false);
+    for (let at = now; at <= now + 1; at++) {
+      await h.raw.capture([], at, []);
+      expect(h.raw.status().reason).toBe('sql-write-budget');
+      expect(h.state.lastLimit).toEqual({ at, reason: 'sql-write-budget' });
+      expect(h.state.budgetAt).toBe(now);
+      expect(h.state.credit).toEqual(step === 'reserveClose' ? { ...credit, bytes: credit.bytes - 4096 } : credit);
+    }
+    refused.mockRestore();
+    await h.raw.capture([], now + 2, []);
+    expect(h.raw.status()).toMatchObject({ packingNow: 0, reason: 'ready' });
+    if (step === 'reservePack') expect(packed(h)).toHaveLength(1);
+    else expect(ledger(h).feeds['weather-poll'].count).toBe(1);
+  });
+
+  it('holds the first answer of an empty prior hour until the ledger can close', async () => {
+    const h = await harness({ packs: 'weather-poll' });
+    await h.raw.capture([weather(end - 500)], end + 500, []);
+    expect(h.raw.status().packingNow).toBe(1);
+    await h.raw.capture([], end + 2 * minute, []);
+    expect(ledger(h)).toMatchObject({ feeds: { 'weather-poll': { count: 1 } } });
+    expect(h.state.ledgers[rawHour(end)]).toBeUndefined();
+  });
+
+  it('lets a sealed ledger upload but keeps the overflow answer’s assigned hour open', async () => {
+    const h = await harness({ packs: 'weather-poll', overflow: true }), now = end + 2 * minute;
+    await h.raw.capture([weather(start)], start, []);
+    vi.spyOn(h.packing!, 'reserveClose').mockReturnValueOnce(false);
+    await h.raw.capture([], now, []);
+    expect(h.packing!.mark(rawHour(start))?.closedAt).toBeNull();
+    expect(await h.raw.armOverflowProbe(() => true)).toBe('armed');
+    await h.raw.capture([input(end - 500), input(now + 1)], now + 1, []);
+    expect(ledger(h).feeds['weather-poll'].count).toBe(1);
+    const refuseMove = vi.spyOn(RawHeldStore.prototype, 'reserveOverflowDelete').mockReturnValue(false);
+    await h.raw.capture([], end + 62 * minute, []);
+    expect(h.raw.status().overflowNow).toBe(1);
+    expect(h.objects.has(ledgerKeyAt(end))).toBe(false);
+    refuseMove.mockRestore();
+    await h.raw.capture([], end + 62 * minute + 1, []);
+    await h.raw.capture([], end + 62 * minute + 2, []);
+    expect(ledger(h, end)).toMatchObject({ feeds: { getVehiclePositions: { count: 2 } },
+      events: { getVehiclePositions: { ['late:' + rawHour(start)]: 1 } } });
+  });
+
+  it('keeps room for one open ledger when a late overflow receipt moves beside a new original', async () => {
+    const h = await harness({ packs: 'weather-poll', overflow: true }), now = end + 2 * minute;
+    await h.raw.capture([weather(start)], start, []);
+    await h.raw.capture([], now, []);
+    expect(await h.raw.armOverflowProbe(() => true)).toBe('armed');
+    await h.raw.capture([input(end - 500)], now + 1, []);
+    const { gzipBytes } = JSON.parse(String(h.db.prepare('SELECT manifest FROM dale_raw_overflow').get()!.manifest));
+    const reserve = h.archive.reserveRaw.bind(h.archive);
+    vi.spyOn(h.archive, 'reserveRaw').mockImplementation((bytes, a, b, writes, at) =>
+      bytes > 0 ? 'free-storage-budget' : reserve(bytes, a, b, writes, at));
+    h.state.credit.bytes = 2 * (gzipBytes + 4096) + 4096;
+    await h.raw.capture([input(now + 2)], now + 2, []);
+    expect(h.raw.status()).toMatchObject({ missing: 0, overflowNow: 0, pending: 1 });
+    expect(h.state.credit.bytes).toBe(4096);
+    await h.raw.capture([], end + 62 * minute, []);
+    expect(ledger(h, end).feeds.getVehiclePositions.count).toBe(2);
+  });
+
+  it.each(['pack', 'ledger'] as const)('backs off failed %s uploads and resets the wait after proof', async step => {
+    const h = await harness({ packs: 'weather-poll' }), due = start + 17 * minute;
+    vi.spyOn(Date, 'now').mockReturnValue(start);
+    await h.raw.capture([weather(start)], start, []);
+    if (step === 'ledger') await h.raw.capture([], due, []);
+    const now = step === 'pack' ? due : end + 2 * minute, wait = RECOVER_WAIT_MIN_MS;
+    const suffix = step === 'pack' ? '.pack' : '/ledgers/';
+    const puts = () => h.calls.filter(call => call.startsWith('put:') && call.includes(suffix)).length;
+    h.fail(suffix);
+    await h.raw.capture([], now, []);
+    await h.raw.capture([], now + wait - 1, []);
+    expect(puts()).toBe(1);
+    await h.raw.capture([], now + wait, []);
+    await h.raw.capture([], now + 3 * wait - 1, []);
+    expect(puts()).toBe(2);
+    h.fail('');
+    await h.raw.capture([], now + 3 * wait, []);
+    expect(h.raw.status().reason).toBe('ready');
+    expect(puts()).toBe(3);
+    const next = step === 'pack' ? due + 15 * minute : now + 60 * minute;
+    const received = step === 'pack' ? start + 15 * minute : end;
+    await h.raw.capture([weather(received)], now + 3 * wait + 1, []);
+    h.fail(suffix);
+    await h.raw.capture([], next, []);
+    expect(puts()).toBe(4);
+    await h.raw.capture([], next + wait, []);
+    expect(puts()).toBe(5);
   });
 
   it('ends a storage stop or an old secret warning with a hold, but not a secret refused in the same poll', async () => {

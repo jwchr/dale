@@ -6,7 +6,7 @@ import { countJson, type RecordCount } from './record-count';
 import { inPool } from './pool';
 import { FEED_RULES, isCheckFeed, type FeedAnswers, type TimedCount } from './data-checks';
 import type { RawHeldStore } from './raw-held';
-import { holdRoom, ledgerKey, RawPacking, rawHour as hour, sumRawCounts, type RawFeed } from './raw-packing';
+import { holdRoom, ledgerKey, RawPacking, rawHour as hour, rawHourDue, sumRawCounts, type RawFeed } from './raw-packing';
 
 // Alerts are saved raw only (D84: "All the data, save all the data."); nothing in Dale reads them yet.
 export { type RawFeed } from './raw-packing';
@@ -221,6 +221,10 @@ export class RawArchive {
   private recoverWait = 0;
   private recoverAfter = -Infinity;
   private recovered() { this.recoverWait = 0; this.recoverAfter = -Infinity; }
+  private backOffRecovery(now: number, elapsed = 0) {
+    this.recoverWait = Math.min(RECOVER_WAIT_MAX_MS, Math.max(RECOVER_WAIT_MIN_MS, this.recoverWait * 2));
+    this.recoverAfter = now + Math.floor(Math.max(0, elapsed) / 1000) * 1000 + this.recoverWait;
+  }
   private hasHeld(key: string) { return this.held.has(key) || !!this.durable?.has(key); }
   /** The return value says whether SQLite holds the bytes. */
   private hold(item: Pending, gzip: Uint8Array<ArrayBuffer>, now: number) {
@@ -292,17 +296,20 @@ export class RawArchive {
         reason = this.archive.reserveRaw(0, addA, addB, addWrites, now);
       }
       if (reason) {
-        // A refusal during a budget stop keeps the stop's start, so bus refusals every poll never push back
-        // statewide rail's hourly retry (CodeRabbit, #278). startRailBudgetRetry re-arms it at each retry.
-        if (!BUDGET_REASONS.includes(this.state.reason) || this.state.budgetAt === undefined) this.state.budgetAt = now;
-        if (reason === 'free-storage-budget' || reason === 'free-operation-budget' || reason === 'sql-write-budget')
-          this.state.lastLimit = { reason, at: now };
-        this.state.reason = reason; return false;
+        this.noteBudgetStop(reason, now);
+        return false;
       }
       c.bytes += addBytes; c.a += addA; c.b += addB; c.writes += addWrites;
     }
     c.bytes -= bytes; c.a -= a; c.b -= b; c.writes -= checkpointWrites;
     return true;
+  }
+  private noteBudgetStop(reason: string, now: number) {
+    // Repeated refusals keep the original stop time so rail gets its hourly retry.
+    if (!BUDGET_REASONS.includes(this.state.reason) || this.state.budgetAt === undefined) this.state.budgetAt = now;
+    if (reason === 'free-storage-budget' || reason === 'free-operation-budget' || reason === 'sql-write-budget')
+      this.state.lastLimit = { reason, at: now };
+    this.state.reason = reason;
   }
   private refundOps({ a, b }: R2Ops) { this.state.credit.a += a; this.state.credit.b += b; }
   /** `known` is the SHA-256 the caller already took of these exact bytes, so each body is hashed once (Neon DEEP Nov 26). */
@@ -398,8 +405,8 @@ export class RawArchive {
   private newLedgerHour(receipt: string, now: number) {
     if (this.packing?.mark(receipt)) return hour(now);
     // A previous Worker could have closed this hour without a seal, or its seal may have expired.
-    if (receipt < hour(now) && (this.packing?.configured || this.packing?.hasTables) && !this.openHours().has(receipt)
-      && !this.durable?.hasOverflowInHour(Date.parse(receipt + ':00:00Z'))) return hour(now);
+    if ((this.packing?.configured || this.packing?.hasTables) && rawHourDue(receipt, now) && !this.openHours().has(receipt)
+      && !this.durable?.hasOverflowInHour(receipt)) return hour(now);
     return receipt;
   }
 
@@ -580,9 +587,7 @@ export class RawArchive {
         ...this.state.pending.filter(p => moved.has(p))];
     }
     if (failed) {
-      this.recoverWait = Math.min(RECOVER_WAIT_MAX_MS, Math.max(RECOVER_WAIT_MIN_MS, this.recoverWait * 2));
-      const slow = Math.floor(Math.max(0, Date.now() - entered) / 1000) * 1000;
-      this.recoverAfter = now + slow + this.recoverWait;
+      this.backOffRecovery(now, Date.now() - entered);
       const stuck = this.state.stuck ??= [];
       this.state.pending = this.state.pending.filter(p => p !== failed);
       if (now - failed.manifest.receivedAt > STUCK_MS && stuck.length < STUCK_KEPT) {
@@ -603,15 +608,21 @@ export class RawArchive {
     try {
       await packing.drain(this.state, now, {
         available: at => r2.available && at >= this.recoverAfter,
-        blocked: (h, start) => this.state.pending.some(p => (p.ledgerHour ?? hour(p.manifest.receivedAt)) === h)
-          || !!this.durable?.hasOverflowInHour(start),
+        blocked: h => this.state.pending.some(p => (p.ledgerHour ?? hour(p.manifest.receivedAt)) === h)
+          || !!this.durable?.hasOverflowInHour(h),
         openHours: () => this.openHours(),
         credit: (bytes, a, b, at, keep, writes) => this.credit(bytes, a, b, at, keep, writes),
         checkpoint: () => this.checkpoint(),
         refund: ops => this.refundOps(ops),
-        prove: (ops, key, bytes, type, sum, at) => {
+        writeBudgetStop: at => this.noteBudgetStop('sql-write-budget', at),
+        prove: async (ops, key, bytes, type, sum, at) => {
           if (hour(packing.now(at)).slice(0, 10) !== hour(at).slice(0, 10)) throw R2_NOT_STARTED;
-          return this.proveCreate(r2, ops, key, bytes, type, sum);
+          try { await this.proveCreate(r2, ops, key, bytes, type, sum); }
+          catch (error) {
+            if (error !== R2_NOT_STARTED) this.backOffRecovery(packing.now(at));
+            throw error;
+          }
+          this.recovered();
         },
         failed: async (step, error, at) => {
           if (error === R2_NOT_STARTED) return;
@@ -796,14 +807,10 @@ export class RawArchive {
           const packing = this.packing!, holdAt = packing.now(now), bytes = holdRoom(manifest);
           const open = this.openHours();
           open.add(receiptHour);
-          const boardRows = response.boardSightings;
-          let board: (() => void) | null | undefined = null;
-          if (boardRows?.length && this.boardIndex) {
-            try { board = this.boardIndex.prepare?.(boardRows, holdAt); }
-            catch { board = undefined; }
-          }
+          const boardRows = response.boardSightings, boardIndex = this.boardIndex;
+          const prepareBoard = boardRows?.length && boardIndex ? () => boardIndex.prepare?.(boardRows, holdAt) : undefined;
           let kept = false;
-          if (board !== undefined && this.credit(bytes, 0, 0, holdAt, open.size * 4096, 0)) {
+          if (this.credit(bytes, 0, 0, holdAt, open.size * 4096, 0)) {
             // Its bytes are set aside by now, so an earlier storage stop is over. A secret refused in this same poll still shows.
             const over = ['waiting', 'free-storage-budget'].includes(this.state.reason)
               || (this.state.reason === 'secret-response-rejected' && this.state.blockedSecrets === blockedBefore);
@@ -811,13 +818,13 @@ export class RawArchive {
             remember(item, counted, next);
             if (response.boardIndexDropped) this.boardLost(response.receivedAt);
             try {
-              kept = packing.hold(manifest, gzip, holdAt, next, board ?? undefined);
+              kept = packing.hold(manifest, gzip, holdAt, next, prepareBoard);
             } catch { /* A refused SQLite commit leaves the original available for the direct path. */ }
             if (!kept) this.state.credit.bytes += bytes;
             else {
               Object.assign(this.state, next);
               packing.committed(manifest);
-              if (board) this.boardIndex?.committed?.();
+              if (prepareBoard) boardIndex?.committed?.();
               publishObserved(observation);
               last[stream] = sha256; lastAt[stream] = response.receivedAt;
               for (const accept of accepted) accept();
@@ -932,7 +939,7 @@ export class RawArchive {
     const closingHours = new Set(Object.keys(this.state.ledgers).filter(h => !packClosing && !this.packing?.mark(h) && h < hour(now)
       && !this.state.pending.some(p => (p.ledgerHour ?? hour(p.manifest.receivedAt)) === h)
       && !prepared.some(p => (p.item.ledgerHour ?? hour(p.item.manifest.receivedAt)) === h)
-      && !durable?.hasOverflowInHour(Date.parse(h + ':00:00Z'))));
+      && !durable?.hasOverflowInHour(h)));
     const hasArchiveError = () => this.state.pending.some(p => !movedSet.has(p)) || this.state.failures > failuresBefore;
     const updateReason = () => {
       // Preserve a budget stop until a capture can take new originals again.
@@ -953,7 +960,8 @@ export class RawArchive {
       && this.credit(closingHours.size * 4096, closingHours.size, closingHours.size, now);
     // New originals/manifests and readbacks, keeping 4096 bytes for every ledger still open afterwards.
     const stillOpen = new Set([...Object.keys(this.state.ledgers).filter(h => !this.packing?.mark(h) && !(closing && closingHours.has(h))),
-      ...(this.state.overflowSaved || moved.length ? [...this.state.pending, ...moved].map(p => hour(p.manifest.receivedAt)) : []),
+      ...(this.state.overflowSaved || moved.length ? [...this.state.pending, ...moved]
+        .map(p => this.countHour(p.ledgerHour ?? hour(p.manifest.receivedAt), now)).filter(h => !this.packing?.mark(h)) : []),
       ...prepared.map(p => p.item.ledgerHour ?? hour(p.item.manifest.receivedAt)),
       ...[...this.packing?.hours() ?? []].filter(h => !this.packing?.mark(h))]);
     const bytes = prepared.reduce((sum, p) => sum + p.original.gzip.byteLength + 4096, 0);

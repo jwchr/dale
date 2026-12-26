@@ -140,13 +140,19 @@ export class GhostBoardStore {
     return 'saved';
   }
 
-  /** Reserve before the caller opens the raw-hold transaction. */
+  /** The raw-hold transaction can roll back the reservation and first-use table creation. */
   prepareLiveSave(sightings: BoardSighting[], now: number) {
-    const prepared = this.prepareSave(sightings, now);
-    return typeof prepared === 'string' ? undefined : prepared.write;
+    const ready = this.ready;
+    try {
+      const prepared = this.prepareSave(sightings, now);
+      return typeof prepared === 'string' ? undefined : prepared.write;
+    } finally { this.ready = ready; }
   }
 
-  committed() { this.revision++; }
+  committed() {
+    this.exists();
+    this.revision++;
+  }
 
   private prepareSave(sightings: BoardSighting[], now: number, rebuild?: RebuildWrite): { write: () => void; changed: boolean } | 'wait' | 'too-many' {
     const cutoff = now - BOARD_KEEP_MS;

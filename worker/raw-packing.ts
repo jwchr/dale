@@ -25,6 +25,7 @@ const PACK_BYTES = 8_000_000, INDEX_ALLOWANCE = 4096, HOLD_KEEP_WRITES = 150_000
 const PACKS_PER_POLL = 3;
 export const rawHour = (at: number) => new Date(at).toISOString().slice(0, 13);
 const hourStart = (hour: string) => Date.parse(hour + ':00:00Z');
+export const rawHourDue = (hour: string, now: number) => now >= hourStart(hour) + HOUR + WAIT;
 export const ledgerKey = (ledger: Ledger) => `raw/v1/${ledger.hour.slice(0, 10)}/ledgers/${ledger.hour.slice(11)}.json`;
 const quarterAt = (at: number) => Math.floor(at / RAW_PACK_QUARTER_MS) * RAW_PACK_QUARTER_MS;
 export const holdRoom = (manifest: Manifest) => manifest.gzipBytes + INDEX_ALLOWANCE;
@@ -40,11 +41,12 @@ type Reserve = (units: number, now: number, keep?: number) => boolean;
 type Ops = { a: number; b: number };
 interface PackDrain {
   available(now: number): boolean;
-  blocked(hour: string, start: number): boolean;
+  blocked(hour: string): boolean;
   openHours(): Set<string>;
   credit(bytes: number, a: number, b: number, now: number, keep?: number, writes?: number): boolean;
   checkpoint(): Promise<void>;
   refund(ops: Ops): void;
+  writeBudgetStop(now: number): void;
   prove(ops: Ops, key: string, bytes: Uint8Array<ArrayBuffer>, type: string, sum: ArrayBuffer, now: number): Promise<void>;
   failed(step: string, error: unknown, now: number): Promise<void>;
 }
@@ -122,7 +124,7 @@ export class RawPacking {
   count() { return this.packing ? Number(this.sql.exec('SELECT COUNT(*) AS n FROM dale_raw_packing WHERE piece=0').toArray()[0]!.n) : 0; }
   packedCount() { return this.packed ? Number(this.sql.exec('SELECT COUNT(*) AS n FROM dale_raw_packed').toArray()[0]!.n) : 0; }
 
-  hold(manifest: Manifest, gzip: Uint8Array<ArrayBuffer>, now: number, next: RawArchiveState, writeBoard?: () => void) {
+  hold(manifest: Manifest, gzip: Uint8Array<ArrayBuffer>, now: number, next: RawArchiveState, prepareBoard?: () => (() => void) | undefined) {
     const text = JSON.stringify(manifest), manifestBytes = encoder.encode(text).byteLength;
     if (!this.eligible(manifest.feed, manifest.receivedAt, now) || manifestBytes + 100 > INDEX_ALLOWANCE
       || gzip.byteLength + manifestBytes + 100 > RAW_PACK_MAX_BYTES
@@ -131,9 +133,12 @@ export class RawPacking {
     const bytes = gzip.byteLength + manifestBytes;
     if (!Number.isSafeInteger(size) || size < 0 || size + bytes + (chunks + 8) * 16_384 > DATABASE_HEADROOM_BYTES
       || this.heldBytes() + bytes > DURABLE_HELD_MAX_BYTES) return false;
-    // Chunk rows, synchronous KV checkpoint and the budget row. First use also creates the table.
-    if (!this.reserve(chunks + 2 + (this.packing ? 0 : 2), now, HOLD_KEEP_WRITES)) return false;
-    this.storage.transactionSync(() => {
+    const kept = this.storage.transactionSync(() => {
+      // Chunk rows, synchronous KV checkpoint and the budget row. First use also creates the table.
+      if (!this.reserve(chunks + 2 + (this.packing ? 0 : 2), now, HOLD_KEEP_WRITES)) return false;
+      // Include board reservations so direct fallback can pay for the board rows after a rollback.
+      const writeBoard = prepareBoard?.();
+      if (prepareBoard && !writeBoard) throw new Error('raw-packboard');
       if (!this.packing) this.sql.exec(`CREATE TABLE dale_raw_packing (
         feed TEXT NOT NULL, quarter INTEGER NOT NULL, received_at INTEGER NOT NULL, label TEXT NOT NULL,
         piece INTEGER NOT NULL, gzip BLOB NOT NULL, manifest TEXT,
@@ -146,9 +151,10 @@ export class RawPacking {
       writeBoard?.();
       this.saveSync(next, manifest);
       if (this.sql.databaseSize > DATABASE_HEADROOM_BYTES) throw new Error('raw-packroom');
+      return true;
     });
-    this.packing = true;
-    return true;
+    if (kept) this.packing = true;
+    return kept;
   }
 
   committed(manifest: Manifest) { this.afterHold?.(manifest); }
@@ -286,6 +292,14 @@ export class RawPacking {
   async drain(state: RawArchiveState, at: number, io: PackDrain) {
     const failuresBefore = state.failures;
     let recovered = false, saved = false, stopped = false;
+    const writeBudgetStop = (now: number, refund = false) => {
+      if (refund) {
+        io.refund({ a: 1, b: 1 });
+        state.credit.writes++;
+      }
+      io.writeBudgetStop(now);
+      stopped = true;
+    };
     const attempt = async (step: string, now: number, action: (ops: Ops) => Promise<void>) => {
       const ops = { a: 1, b: 1 };
       try { await action(ops); }
@@ -318,9 +332,7 @@ export class RawPacking {
       // Operations first: they can be given back, while SQLite writes set aside on every poll of a long stop cannot.
       if (!io.credit(0, 1, 1, now)) { stopped = true; break; }
       if (!this.reservePack(batch, now)) {
-        io.refund({ a: 1, b: 1 });
-        state.lastLimit = { at: now, reason: 'sql-write-budget' };
-        stopped = true;
+        writeBudgetStop(now, true);
         break;
       }
       await io.checkpoint();
@@ -339,12 +351,12 @@ export class RawPacking {
     }
 
     for (const h of [...new Set([...io.openHours(), ...this.marks().filter(mark => mark.closedAt === null).map(mark => mark.hour)])].sort()) {
-      const now = this.now(at), start = hourStart(h);
-      if (!io.available(now) || now < start + HOUR + WAIT || this.hasHour(h)
-        || io.blocked(h, start)) continue;
+      const now = this.now(at), mark = this.mark(h);
+      if (!io.available(now) || !rawHourDue(h, now) || this.hasHour(h)
+        || (!mark && io.blocked(h))) continue;
       const ledger = this.ledger(h, state.ledgers[h]);
       const bytes = encoder.encode(JSON.stringify(ledger));
-      if (!this.mark(h)) {
+      if (!mark) {
         // Spend the kept bytes exactly once, as part of sealing; a retry only buys operations.
         const keep = [...io.openHours()].filter(other => other !== h).length * 4096;
         const room = Math.max(4096, bytes.byteLength);
@@ -352,10 +364,10 @@ export class RawPacking {
         let sealed = false;
         try { sealed = this.seal(h, now, state); }
         finally { if (!sealed) state.credit.bytes += room; }
-        if (!sealed) { stopped = true; continue; }
+        if (!sealed) { writeBudgetStop(now); continue; }
       }
       if (!io.credit(0, 1, 1, now)) { stopped = true; continue; }
-      if (!this.reserveClose(now)) { io.refund({ a: 1, b: 1 }); stopped = true; continue; }
+      if (!this.reserveClose(now)) { writeBudgetStop(now, true); continue; }
       await io.checkpoint();
       if (!await attempt('ledger', now, async ops => {
         await io.prove(ops, ledgerKey(ledger), bytes, 'application/json', await sha256(bytes), now);

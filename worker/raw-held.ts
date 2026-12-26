@@ -53,9 +53,12 @@ export class RawHeldStore {
       WHERE feed=? AND json_extract(manifest, '$.probe') = 1 LIMIT 1`, feed).toArray().length > 0;
   }
 
-  hasOverflowInHour(start: number) {
-    return this.overflowReady && this.storage.sql.exec('SELECT 1 FROM dale_raw_overflow WHERE received_at>=? AND received_at<? LIMIT 1',
-      start, start + 3_600_000).toArray().length > 0;
+  hasOverflowInHour(hour: string) {
+    const start = Date.parse(hour + ':00:00Z');
+    return this.overflowReady && this.storage.sql.exec(`SELECT 1 FROM dale_raw_overflow
+      WHERE json_extract(manifest, '$.ledgerHour')=? OR
+        (json_extract(manifest, '$.ledgerHour') IS NULL AND received_at>=? AND received_at<?) LIMIT 1`,
+      hour, start, start + 3_600_000).toArray().length > 0;
   }
 
   overflowBatch(perFeed: number) {

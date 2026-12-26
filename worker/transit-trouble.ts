@@ -1290,6 +1290,8 @@ export class TransitTrouble {
     }
 
     const second = saved.second, range = second.ranges[second.index]!;
+    const rawRange = { ...range, to: range.to + ARCHIVE_TURN_MS };
+    if (this.heldBusDv?.(rawRange.from, rawRange.to)) return;
     // One raw list, one tidy page (including a possible sibling check), and one pinned schedule pair.
     if (!this.reserve(state, now, 2, 1, 1 + LISTS_PER_STEP, 2 * ORIGINALS_PER_STEP + READS, 0, true, true)) return;
     const mainFrom = range.from - LIVE_MAX_AGE_MS - CLOCK_SKEW_MS;
@@ -1361,7 +1363,7 @@ export class TransitTrouble {
     };
 
     let refused = false;
-    const raw = await this.originals.step({ ...range, to: range.to + ARCHIVE_TURN_MS }, second.raw, deadline, async (at, value) => {
+    const raw = await this.originals.step(rawRange, second.raw, deadline, async (at, value) => {
       if (typeof value === 'string') { note(value); return true; }
       const entry = value.entries.find(entry => entry.method === 'getVehicleLocations' && entry.mode === 'BUS' && entry.status === 'ok');
       if (!entry) return true;
