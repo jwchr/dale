@@ -167,6 +167,13 @@ main { flex: 1; padding-bottom: 24px; }
 
 /* Turnpike-inspired route badge: original artwork, not an official shield. */
 .route-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 52px; height: 36px; padding: 0 8px; border-radius: 8px; background: var(--brand); color: #fff; font-weight: 900; font-size: 1.05rem; border: 2px solid #fff; box-shadow: 0 0 0 2px var(--brand); }
+.train-dep { flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 5px; }
+.train-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.train-leave { font-size: 1.05rem; line-height: 1.3; }
+.train-home { color: var(--text); }
+.train-line { display: inline-block; padding: 1px 8px; border-radius: 6px; font-weight: 800; font-size: .8rem; }
+.train-change { display: grid; gap: 3px; margin-block: 3px; font-size: .85rem; }
+.train-tight { color: #ffd44e; font-weight: 800; } /* Train cards are the dark board in both themes. */
 .route-badge[data-express='true'] { background: #1d1d1d; color: var(--accent); box-shadow: 0 0 0 2px var(--express); }
 
 .search { width: 100%; font: inherit; font-size: 1.1rem; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); color: var(--text); }
@@ -986,4 +993,45 @@ main { flex: 1; padding-bottom: 24px; }
 .intercept-panel p { margin-block: .35rem; }
 .intercept-panel .intercept-feedback:empty { margin: 0; padding: 0; }
 .intercept-panel .lock-actions { grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr)); }
-.intercept-maps { grid-column: 1 / -1; display: grid; place-items: center; padding: 10px 14px; border-radius: 10px; text-align: center; text-decoration: none; }
+.intercept-maps { grid-column: 1 / -1; }
+.intercept-maps:not(.primary) { border: 1px solid var(--line); background: var(--surface); color: inherit; }
+.intercept-panel .lock-actions button { min-block-size: 52px; border: 1px solid var(--line); }
+.chase-start { inline-size: 100%; margin-block-start: .75rem; }
+.intercept-maps { min-block-size: 52px; display: grid; place-items: center; padding: 10px 14px; border-radius: 10px; text-align: center; text-decoration: none; }
+
+.chase-start small { display: block; font-weight: 400; }
+.chase-drive { z-index: 70; display: flex; flex-direction: column; gap: 12px; overflow: hidden; padding-inline: max(16px, env(safe-area-inset-left)) max(16px, env(safe-area-inset-right)); }
+.chase-drive > * { inline-size: 100%; max-inline-size: 36rem; margin-inline: auto; }
+/* Back stays put at the bottom; enlarged text scrolls above it. */
+.chase-drive-content { flex: 1; min-block-size: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: .75rem; padding-block-end: 24px; mask-image: linear-gradient(#000 calc(100% - 24px), transparent); text-align: center; overflow-wrap: anywhere; }
+.chase-drive-content > * { flex: none; }
+.chase-drive-content :is(h1, p) { margin: 0; text-wrap: balance; }
+.chase-drive-content h1 { font-size: min(1.8rem, 9vw); line-height: 1.2; }
+.chase-drive-content :is(h1, p) > small { display: block; font-size: min(max(.6em, 1rem), 6vw); font-weight: 400; }
+.chase-drive-content .chase-drive-version { align-self: end; color: var(--muted); font-size: min(.8rem, 4vw); }
+.chase-drive-facts { display: grid; gap: min(1.25rem, 24px); }
+.chase-drive-margin { color: var(--brand-text); font-size: min(2.2rem, 11vw); font-weight: 750; line-height: 1.15; }
+.chase-drive-margin[data-kind='late'] { color: var(--alert); }
+/* As big as the screen allows, down to the width of its digits. */
+.chase-drive-minutes { display: block; font-size: min(calc(130vw / var(--digits)), max(6rem, 30dvh), 18rem); font-variant-numeric: tabular-nums; line-height: .95; }
+.chase-drive-problem { padding: 1.5rem 1rem; border: 2px solid var(--warn-ink); border-radius: 14px; background: var(--warn-bg); color: var(--warn-ink); font-size: min(2.6rem, 11.5vw); font-weight: 750; line-height: 1.15; }
+.chase-drive-problem::before { content: '⚠\fe0e' / ''; display: block; font-size: min(3.5rem, 16vw); line-height: 1.1; }
+.chase-drive-problem > small { margin-block-start: .75rem; }
+.chase-drive-bus, .chase-drive-time { font-size: min(1.75rem, 8.5vw); font-weight: 700; line-height: 1.25; }
+.chase-drive-actions { flex: none; display: grid; gap: 12px; }
+.chase-drive-spoken { justify-self: center; max-inline-size: 100%; min-block-size: 56px; font-size: min(1.1rem, 7vw); }
+.chase-drive-back { min-block-size: 64px; font-size: min(1.3rem, 8vw); }
+/* A phone on its side: the answer, the bus and the drive stand next to each other. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .chase-drive > * { max-inline-size: none; }
+  .chase-drive-content { gap: .5rem; }
+  .chase-drive-facts { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); align-items: center; }
+  .chase-drive-margin { font-size: min(2rem, 9dvh); }
+  .chase-drive-minutes { font-size: min(calc(40vw / var(--digits)), 40dvh); }
+  .chase-drive-problem { padding: .75rem; font-size: min(2.4rem, 11dvh); }
+  .chase-drive-problem::before { display: none; }
+  .chase-drive-bus, .chase-drive-time { font-size: min(1.75rem, 8dvh); }
+  .chase-drive-actions { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+  .chase-drive-spoken { justify-self: stretch; }
+  .chase-drive-back { min-block-size: 56px; }
+}

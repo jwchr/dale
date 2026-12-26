@@ -1,7 +1,11 @@
 // Compares what Dale says today with NJ Transit's own published tables and live feeds (Jeff, Dec 25, 2026: "check that
-// you can't keep making all these mistakes"). Reads only Dale's public endpoints and asks NJ Transit for nothing.
+// you can't keep making all these mistakes"). Reads Dale's public endpoints and NJ Transit's public train timetable file,
+// and asks NJ Transit's live feeds for nothing.
 // Saves nothing, and prints only counts, lines and dates; never the server's address, a trip, a vehicle or a position.
+import { readFileSync } from 'node:fs';
 import { beforeAll, expect, it } from 'vitest';
+// @ts-expect-error plain ESM script without type declarations
+import { buildRailSchedule, changedRailDates, readRailZip } from '../../scripts/build-rail-schedule.mjs';
 import { parseLiveGates } from '../../src/data/liveGates';
 import { confidenceKeyFor, confidenceQueryString } from '../../src/domain/arrivalConfidence';
 import { corridorLine, CORRIDOR_LINES } from '../../src/domain/corridor';
@@ -9,6 +13,7 @@ import { parseDataset } from '../../src/domain/dataset';
 import { byId } from '../../src/domain/datasetIndex';
 import { withHolidayCorrections } from '../../src/domain/holidayCorrections';
 import { isNjtHoliday } from '../../src/domain/holidays';
+import { parseRailSchedule } from '../../src/domain/railSchedule';
 import { departuresOn } from '../../src/domain/schedule';
 import { addDays, localYmd, weekdayType } from '../../src/domain/time';
 import type { Dataset, Departure } from '../../src/domain/types';
@@ -100,6 +105,16 @@ it('is still saving buses and finishing Stats days', async () => {
   const health = { ...await get('/v1/collection') as JobHealth, running: (await get('/v1/transit-trouble') as JobHealth).running };
   expect(health.running?.lastCompletedDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   expect(stuckJobProblems(health, Date.now())).toEqual([]);
+});
+
+it('has the train timetable NJ Transit publishes today, for at least two more weeks', async () => {
+  const saved = parseRailSchedule(JSON.parse(readFileSync('public/data/rail.json', 'utf8')));
+  // A failure here means: download the file, run node scripts/build-rail-schedule.mjs --zip <file> --out public/data/rail.json, and publish.
+  expect(saved.feedStart <= today).toBe(true);
+  expect(saved.feedEnd >= addDays(today, 14)).toBe(true);
+  const response = await fetch('https://www.njtransit.com/rail_data.zip', { signal: AbortSignal.timeout(45_000) });
+  expect(response.status).toBe(200);
+  expect(changedRailDates(saved, buildRailSchedule(readRailZip(new Uint8Array(await response.arrayBuffer()))), today)).toEqual([]);
 });
 
 it('has room left everywhere it saves, and has dropped nothing', async () => {
