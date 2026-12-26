@@ -3,16 +3,20 @@ import { archiveUsage, debitArchiveUsage } from './archive-ledger';
 import { gunzipCapped } from './bounded-body';
 // One-time replay of the private R2 archive (#91, collected since November 8, 2026) through the same arrival
 // derivation as the live fold. Written, not run: it does nothing unless an operator sets the plain-text Worker
-// setting ARRIVAL_BACKFILL to "dry-run:<deadline ms>" or "apply:<deadline ms>" (at most 48 hours ahead), with an optional
-// first day (":YYYY-MM-DD") to carry on where an earlier one stopped. Apply also notes each day's schedule. See
+// setting ARRIVAL_BACKFILL to "dry-run:<deadline ms>", "apply:<deadline ms>" or "check:<deadline ms>" (at most 48 hours
+// ahead), with an optional first day (":YYYY-MM-DD") to carry on where an earlier one stopped. Apply also notes each
+// day's schedule. Check changes no history: it looks up every replayed arrival, then compares both histories. See
 // docs/ARRIVAL_CONFIDENCE.md. Each step runs inside the history alarm: one list call and at most 120 object reads,
 // with R2 operations reserved in the archive's own ledger and SQLite writes from the spare daily margin only.
 // Replays are idempotent: every cell counts a service date once. Health shows counts only, never keys or samples.
 import { deriveArrivals, type ArrivalEvent, type Continuity, type GpsContinuity } from '../src/domain/arrivalConfidence';
+import { noOldNew, noReplayCheck, type OldNew, type ReplayCheck } from '../src/domain/arrivalDaysCompare';
 import { parseDataset } from '../src/domain/dataset';
 import { BACKFILL_FIRST_DAY, parseBackfillLease, type BackfillLease } from '../src/domain/backfillLease';
 import type { VehicleObservation } from '../src/domain/lock';
+import { addDays, localYmd } from '../src/domain/time';
 import type { Dataset } from '../src/domain/types';
+import type { HourPlace } from './arrival-days';
 import { ArrivalConfidence, batchSamples, FIRST_CONTEXT_MS, type SpareWrites } from './arrival-confidence';
 import { A_LIMIT, B_LIMIT } from './history-archive';
 import { MAX_BATCH_BYTES, type HistoryStorage } from './history-journal';
@@ -37,6 +41,13 @@ interface Counters {
   dayArrivals: number; datesNoted: number; datesWithoutSchedule: number;
   retryableFailures: number; retries: number; skipped: Record<string, number>;
 }
+interface CheckState {
+  replay: ReplayCheck;
+  /** Entries the replay found as they are saved, by service date, and the newest batch it read. */
+  matched: Record<string, number>; checkedTo?: number;
+  /** Second part, after the replay: both histories side by side, and how many arrivals the days hold by service date. */
+  compared?: { histories: OldNew; arrivals: Record<string, number>; after?: HourPlace };
+}
 interface BackfillState extends Counters {
   v: 1; lease: string; mode: Mode; deadline: number; state: 'running' | 'done' | 'expired'; day: string;
   startAfter?: string;
@@ -46,6 +57,7 @@ interface BackfillState extends Counters {
   dayContexts?: string[];
   /** Every batch of `day` is read; its schedule is being noted. */
   noting?: true;
+  check?: CheckState;
   continuity: Continuity; gps?: GpsContinuity; startedAt: number; lastStepAt?: number; finishedAt?: number; retryAt?: number;
 }
 const ymd = (day: string) => day.replaceAll('-', '');
@@ -127,7 +139,8 @@ export class ArrivalBackfill {
       if (lease.deadline <= now || lease.deadline - now > MAX_LEASE_MS) return;
       state = { v: 1, lease: this.setting!, mode: lease.mode, deadline: lease.deadline, state: 'running', day: BACKFILL_FIRST_DAY, continuity: {}, startedAt: now,
         steps: 0, listCalls: 0, objectsRead: 0, batchesReplayed: 0, checksumFailures: 0, unreadable: 0, contextsRead: 0, contextUnavailable: 0,
-        samples: 0, arrivalsDerived: 0, newArrivals: 0, alreadyCounted: 0, dayArrivals: 0, datesNoted: 0, datesWithoutSchedule: 0, retryableFailures: 0, retries: 0, skipped: {} };
+        samples: 0, arrivalsDerived: 0, newArrivals: 0, alreadyCounted: 0, dayArrivals: 0, datesNoted: 0, datesWithoutSchedule: 0, retryableFailures: 0, retries: 0, skipped: {},
+        ...(lease.mode === 'check' ? { check: { replay: noReplayCheck(), matched: {} } } : {}) };
       if (lease.firstDay !== undefined && lease.firstDay > BACKFILL_FIRST_DAY) {
         // Start 15 minutes early, so a bus already at a stop when the first day begins is not a new arrival.
         const from = startOf(lease.firstDay), key = from - FIRST_CONTEXT_MS;
@@ -143,6 +156,7 @@ export class ArrivalBackfill {
       this.stopped?.('write-budget', now); this.nextStepAt = now + 3600_000; return;
     }
     if (now >= state.deadline) { state.state = 'expired'; state.finishedAt = now; this.save(state); return; }
+    if (state.check?.compared) return this.compare(state, now);
     if (state.day > utcDay(now)) { state.state = 'done'; state.finishedAt = now; this.save(state); return; }
     if (state.noting) return this.note(state, now, reserve);
     // One list, up to 120 batch reads and one schedule read.
@@ -158,8 +172,12 @@ export class ArrivalBackfill {
     try { listing = await this.io(this.bucket.list({ prefix, limit: 2 * BACKFILL_STEP_OBJECTS + 2, ...(state.startAfter ? { startAfter: state.startAfter } : {}) })); }
     catch { this.backOff(next, now); this.save(next); return; }
     const listed = listing.objects.map((o) => o.key).filter((k) => typeof k === 'string' && k.startsWith(prefix));
-    const keys = listed.filter((k) => BATCH_KEY.exec(k)?.[1] === state.day).slice(0, BACKFILL_STEP_OBJECTS);
+    const batches = listed.filter((k) => BATCH_KEY.exec(k)?.[1] === state.day).slice(0, BACKFILL_STEP_OBJECTS);
+    // A check ends where the live fold stands: an arrival after that is not saved yet, so it would look missing.
+    const foldedTo = next.check ? this.confidence.foldedTo() ?? 0 : Infinity;
+    const keys = batches.filter((k) => Number(BATCH_KEY.exec(k)![2]) <= foldedTo);
     if (!keys.length) {
+      if (batches.length) { this.startCompare(next); next.retries = 0; delete next.retryAt; this.save(next); return; }
       if (listing.truncated && listed.length) next.startAfter = listed[listed.length - 1];
       // A finished day gets its schedule noted before the next one. Today's is the live collector's own work.
       else if (next.mode === 'apply' && state.day < utcDay(now) && startOf(state.day) >= (state.countFrom ?? 0)) {
@@ -208,10 +226,16 @@ export class ArrivalBackfill {
       }
       if (this.deferred?.key === key) this.deferred = undefined;
       next.startAfter = key; processed++;
+      if (next.check) next.check.checkedTo = Number(BATCH_KEY.exec(key)![2]);
     }
     next.arrivalsDerived += events.length;
     if (failed) this.backOff(next, now);
     else { next.retries = 0; delete next.retryAt; }
+    if (next.check) {
+      this.confidence.checkReplay(events, next.check.replay, next.check.matched);
+      this.save(next);
+      return;
+    }
     if (next.mode === 'dry-run') {
       const { fresh, counted, dayArrivals } = this.confidence.countNew(events);
       next.newArrivals += fresh; next.alreadyCounted += counted; next.dayArrivals += dayArrivals;
@@ -227,7 +251,29 @@ export class ArrivalBackfill {
   }
   private endDay(next: BackfillState, now: number) {
     next.day = nextDay(next.day); delete next.startAfter; delete next.dayContexts; delete next.noting;
-    if (next.day > utcDay(now)) { next.state = 'done'; next.finishedAt = now; }
+    if (next.day <= utcDay(now)) return;
+    if (next.check) this.startCompare(next);
+    else { next.state = 'done'; next.finishedAt = now; }
+  }
+  private startCompare(next: BackfillState) { next.check!.compared = { histories: noOldNew(), arrivals: {} }; }
+  /** A few hours of both histories side by side. Reads only; the one row written is this state. */
+  private compare(state: BackfillState, now: number) {
+    const next: BackfillState = structuredClone(state), compared = next.check!.compared!;
+    next.steps++; next.lastStepAt = now;
+    compared.after = this.confidence.compareHistories(compared.after, compared.histories, compared.arrivals);
+    if (!compared.after) { next.state = 'done'; next.finishedAt = now; }
+    this.save(next);
+  }
+  /** What the check found: counts and service dates only. */
+  private checkResult({ replay, matched, checkedTo, compared }: CheckState, countFrom: number | undefined, finished: boolean) {
+    // Dates the replay read from start to end. A date's last buses can run until morning, so the newest one is left out.
+    const from = countFrom === undefined ? '' : ymd(utcDay(countFrom)), to = checkedTo === undefined ? '' : addDays(localYmd(checkedTo - 6 * 3600_000, this.ds.meta.timezone), -1);
+    const totalsDiffer: Record<string, { saved: number; replayed: number }> = {};
+    if (compared && finished) for (const date of [...new Set([...Object.keys(matched), ...Object.keys(compared.arrivals)])].sort()) {
+      const saved = compared.arrivals[date] ?? 0, replayed = matched[date] ?? 0;
+      if (date >= from && date <= to && saved !== replayed) totalsDiffer[date] = { saved, replayed };
+    }
+    return { ...replay, checkedTo: checkedTo ?? null, ...(compared ? { histories: compared.histories } : {}), ...(finished ? { completeTo: to, totalsDiffer } : {}) };
   }
   /** One part of a finished day's scheduled stop times, from the schedule its batches were recorded under. */
   private async note(state: BackfillState, now: number, reserve: SpareWrites) {
@@ -295,7 +341,7 @@ export class ArrivalBackfill {
     const state = this.read();
     const diagnostic = this.stepError ? { error: 'step-failed', retryAt: this.nextStepAt } : {};
     if (!state) return { configured: parseBackfillLease(this.setting) !== undefined, state: 'not-started', ...diagnostic };
-    const { continuity: _c, gps: _g, startAfter: _s, lease: _l, dayContexts: _d, countFrom: _f, ...counts } = state;
-    return { configured: parseBackfillLease(this.setting) !== undefined, ...counts, ...diagnostic };
+    const { continuity: _c, gps: _g, startAfter: _s, lease: _l, dayContexts: _d, countFrom, check, ...counts } = state;
+    return { configured: parseBackfillLease(this.setting) !== undefined, ...counts, ...(check ? { check: this.checkResult(check, countFrom, state.state === 'done') } : {}), ...diagnostic };
   }
 }

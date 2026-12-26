@@ -85,11 +85,15 @@ together) is about 8 MB a month, 100 MB a year. The builder reports the real siz
    slots whose histogram differs. Every difference, in a count or in a histogram, must be explained (Christmas Eve moves to weekday) or the
    switch does not happen. Record times may differ by up to 1 second (rounding). The old table cannot show which day had which delay, so a
    second, read-only replay of the archive then checks every arrival against its own slot, date, method, scheduled second, delay and sample gap in the new table, again at
-   most 138,000 reads. It applies the same rule first, so it expects the kept entry and never the other one. It must find none missing, extra or different: two days with their delays exchanged would fail here. This check keeps its own checkpoint and follows the live fold until both stand at the
-   same batch. The server setting only allows the switch; the object makes it by itself, in one transaction, and only when the check's
-   checkpoint equals the fold's, so no unchecked batch can cross it. If a new batch arrived first, that batch is checked first. After the
-   switch, answers come from the new table and the old one is no longer written.
-4. The old table stays until Jeff says it may be deleted. Both together stay far under the cap.
+   most 138,000 reads. It applies the same rule first, so it expects the kept entry and never the other one. It must find none missing, extra or different: two days with their delays exchanged would fail here. This check keeps its own checkpoint and stops where
+   the live fold stands; later arrivals are written to both tables in one transaction by the same code that was checked.
+   Run apply before the check: the live fold skips batches recorded under an earlier schedule, and only the replay adds them.
+   Some histograms will differ for a known reason: the old table keeps whichever arrival of a slot and date came first, the new one the
+   better measured (a stop call over a GPS pass, then the earlier). The number of slots and of dates that differ shows how many.
+4. The switch is one constant (`ANSWER_FROM_DAYS`), changed in its own small PR after the numbers are read. Both tables are still written
+   after it, so changing it back loses nothing. (This replaces a switch the object would make by itself: that one was harder to undo.)
+   Writing the old table ends in a later PR.
+5. The old table stays until Jeff says it may be deleted. Both together stay far under the cap.
 
 ## Failure cases to test
 - Same batch twice, and a crash between any two steps: no arrival is lost or counted twice.
@@ -106,13 +110,14 @@ together) is about 8 MB a month, 100 MB a year. The builder reports the real siz
 - A slot whose scheduled second changes within the month, and a stop time added under the same service name mid-month: old times and dates stay.
 - Two trips in one slot on one date, and a GPS pass and a stopped-at sample of one trip, in both orders and split over two batches: the same
   entry each time, also when both arrive at the same second with different scheduled seconds or gaps.
-- A batch that lands between the last check and the switch: the switch waits until that batch is checked.
+- A batch the live fold has not reached yet: the check stops before it and does not call it missing.
+- An unreadable row in either table: counted as unavailable, and the rest is still compared.
 - One date without a schedule 70 days ago, and one 10 days ago: the first changes nothing, the second shortens the span.
 
 ## Steps (each its own PR)
 1. Format, encoder, decoder and equality tests (`src/domain/arrivalDays.ts`, no Worker change). Built Dec 25, 2026.
 2. Worker: tables, double writing, daily pass, replay with a first day. Risky: two outside reviews. Built Dec 25, 2026.
-3. Worker: comparison counts, the read-only check and the switch (risky). Then dry run, apply, compare, switch. Each lease is a server setting change and needs Jeff's yes.
+3. Worker: comparison counts, the read-only check and answers from the new table, still off (risky). Built Dec 25, 2026. Then dry run, apply, check, and the switch in its own PR.
 4. App: "Measured on N of the last M scheduled days" on both places; real screenshot to Jeff.
 G7 (holidays and storm days) then becomes a choice of dates when reading, so its separate chunk table (section 2 of
 `2026-12-04-unusual-days.md`) is no longer needed. That plan is updated when G7 is built.

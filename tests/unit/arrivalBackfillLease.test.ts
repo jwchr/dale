@@ -51,7 +51,7 @@ const out = (scenario: string, mode: string, firstDay = '') => {
   return JSON.parse(r.stdout.trim().split('\n').pop()!);
 };
 
-it.each(['dry-run', 'apply'])('%s sets one plain-text lease and inherits every other setting', mode => {
+it.each(['dry-run', 'apply', 'check'])('%s sets one plain-text lease and inherits every other setting', mode => {
   const o = out('ok', mode);
   expect(o.reason).toBeUndefined();
   expect(o.patched).toBe(1);
@@ -103,7 +103,7 @@ it('rejects an unknown mode without a request', () => {
   expect(o.patched).toBe(0);
 });
 
-it.each(['dry-run', 'apply'])('%s can start at a later day, in the form the Worker reads', mode => {
+it.each(['dry-run', 'apply', 'check'])('%s can start at a later day, in the form the Worker reads', mode => {
   const o = out('ok', mode, '2026-11-20');
   expect(o.reason).toBeUndefined();
   expect(o.lease).toBe(o.expected);

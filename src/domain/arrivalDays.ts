@@ -157,6 +157,17 @@ export function readSlot(month: string, svc: unknown, body: unknown): SlotMonth 
 export type DayTypeLookup = (serviceDate: string, service: string) => ServiceDayType | undefined;
 const dateOf = (month: string, day: number) => month + String(day).padStart(2, '0');
 
+const dayStarts = new Map<string, number>();
+/** The instant service second 0 of a date stands for. Kept, because a comparison asks for the same few dates millions of times. */
+function dayStart(serviceDate: string, timeZone: string): number {
+  const id = `${serviceDate}|${timeZone}`;
+  let start = dayStarts.get(id);
+  if (start === undefined) {
+    if (dayStarts.size >= 1000) dayStarts.clear();
+    dayStarts.set(id, start = serviceTimeToInstant(serviceDate, 0, timeZone));
+  }
+  return start;
+}
 /**
  * The same cell the old table held for one day type, built from the days. 'unavailable' when a date has no known day type;
  * undefined when nothing was measured. The arrival time is the scheduled time plus the delay, to the second.
@@ -167,7 +178,7 @@ export function cellFromDays(months: readonly SlotMonth[], key: ConfidenceKey, t
     const serviceDate = dateOf(month, a.day), type = typeOf(serviceDate, services.get(a.day)!);
     if (!type) return 'unavailable';
     if (type !== key.dayType) continue;
-    const arrivedAt = serviceTimeToInstant(serviceDate, key.schedMinute * 60 + a.second + a.delaySeconds, timeZone);
+    const arrivedAt = dayStart(serviceDate, timeZone) + (key.schedMinute * 60 + a.second + a.delaySeconds) * 1000;
     cell = addToCell(cell, { key, serviceDate, arrivedAt, delaySeconds: a.delaySeconds, ...(a.gapSeconds !== undefined ? { windowSeconds: a.gapSeconds } : {}) });
   }
   return cell;
