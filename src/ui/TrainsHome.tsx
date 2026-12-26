@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { loadRailSchedule, roadDrives } from '../data/trainsHome';
 import { railLineByCode, inkOn } from '../domain/railLines';
-import type { RailSchedule } from '../domain/railSchedule';
+import type { RailSchedule, RailTrip } from '../domain/railSchedule';
 import type { Drive, RoadPoint } from '../domain/roads';
 import type { NyNowWindow } from '../domain/nyNow';
 import { homeStations, PABT_TO_PENN, trainsHome, trainsToNy, type TrainHome } from '../domain/trainsHome';
@@ -46,14 +46,14 @@ export function useTrainsToNy(origin: RoadPoint | undefined, window: NyNowWindow
   };
 }
 
-/** `home` is undefined when this trip has no train to offer; nothing is loaded then. */
+/** `home` is undefined when this trip has no train to offer; nothing is loaded then. Trains wait for the way from the station, so none changes place in the list. */
 export function useTrainsHome(home: RoadPoint | undefined, now: number) {
-  const [legs, setLegs] = useState<ReadonlyMap<number, LastLeg>>(new Map());
+  const [legs, setLegs] = useState<ReadonlyMap<number, LastLeg>>();
   const wanted = home !== undefined, lat = home?.lat ?? NaN, lon = home?.lon ?? NaN;
   const schedule = useRailSchedule(wanted);
   const stations = useMemo(() => schedule && wanted ? homeStations(schedule, { lat, lon }) : [], [schedule, wanted, lat, lon]);
   useEffect(() => {
-    setLegs(new Map());
+    setLegs(undefined);
     if (!stations.length) return;
     return roadDrives(stations.map(from => ({ from, stops: [{ lat, lon }] })), found => setLegs(new Map(stations.flatMap((station, i) => {
       const drive = found?.[i]?.[0];
@@ -62,24 +62,42 @@ export function useTrainsHome(home: RoadPoint | undefined, now: number) {
   }, [stations, lat, lon]);
   const minute = Math.floor(now / 60_000);
   const result = useMemo(() => schedule && stations.length ? trainsHome(schedule, stations, minute * 60_000) : undefined, [schedule, stations, minute]);
-  return { outside: result?.state === 'outside-timetable', trains: result?.state === 'ok' ? result.trains : [], legs };
+  return { outside: result?.state === 'outside-timetable', trains: legs && result?.state === 'ok' ? result.trains : [], legs };
 }
+
+/** The line's name on its own color, as NJ Transit's maps show it. */
+export function LineName({ code }: { code: string }) {
+  const line = railLineByCode(code);
+  return line ? <span className="train-line" style={{ background: line.color, color: inkOn(line.color) }}>{line.name}</span> : null;
+}
+
+/** The change at Secaucus: how long there is, and which line leaves next and when. */
+export function TrainChange({ train: { change, legs }, lang, clock }: { train: RailTrip; lang: Lang; clock: (at: number) => string }) {
+  const s = trainsHomeStrings[lang], next = legs[1];
+  if (!change || !next) return null;
+  return <span className="train-change">
+    <span>{change.tight && <><strong className="train-tight">{s.tight}</strong>{': '}</>}{s.change(Math.round(change.waitMs / 60_000))}</span>
+    <span><LineName code={next.line} /> {s.next(clock(next.departs))}</span>
+  </span>;
+}
+
+/** When a rider on this train gets to their own stop; undefined while the way from the station is not known. */
+export const trainHomeAt = (train: TrainHome, leg: LastLeg | undefined) => leg && train.arrives + leg.minutes * 60_000;
 
 export function TrainRow({ train, leg, lang, clock, day }: {
   train: TrainHome; leg?: LastLeg; lang: Lang; clock: (at: number) => string; day: (at: number) => string;
 }) {
-  const s = trainsHomeStrings[lang], line = railLineByCode(train.legs.at(-1)!.line);
+  const s = trainsHomeStrings[lang], first = train.legs[0], home = trainHomeAt(train, leg);
   return (
     <li>
-      <div className="dep train-dep" style={{ borderInlineStartColor: line?.color }}>
-        <span className="dep-main">
-          {line && <span><span className="train-line" style={{ background: line.color, color: inkOn(line.color) }}>{line.name}</span></span>}
-          <span className="dep-time">{day(train.departs)}{clock(train.departs)}</span>
-          <span className="dep-sub">{s.leaves(PABT_TO_PENN.minutes)}</span>
-          {train.change && <span className="dep-sub">{s.change(Math.round(train.change.waitMs / 60_000), train.change.tight)}</span>}
-          <span className="dep-sub">{s.arrives(clock(train.arrives), train.station.name)}</span>
-          {leg && <span className="dep-sub">{leg.onFoot ? s.onFoot(leg.minutes, leg.metres) : s.drive(leg.minutes, leg.metres)}</span>}
-        </span>
+      <div className="dep train-dep">
+        <span className="train-head"><span className="route-badge">{s.train}</span><LineName code={first.line} /></span>
+        <strong className="train-leave">{s.leaveBy(clock(train.departs - PABT_TO_PENN.minutes * 60_000), PABT_TO_PENN.minutes)}</strong>
+        <span><span className="dep-sub">{s.leaves}</span> <span className="dep-time">{day(train.departs)}{clock(train.departs)}</span></span>
+        <TrainChange train={train} lang={lang} clock={clock} />
+        <span className="dep-sub">{s.arrives(clock(train.arrives), train.station.name)}</span>
+        {leg && home && <span className="dep-sub">{(leg.onFoot ? s.onFoot : s.drive)(leg.minutes, leg.metres)}{', '}
+          <strong className="train-home">{s.home(clock(home))}</strong></span>}
       </div>
     </li>
   );

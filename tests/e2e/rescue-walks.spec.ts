@@ -49,7 +49,8 @@ async function openRescue(page: Page, serveWalks: (route: Route) => Promise<void
 
 test('Get me home shows the mapped walk from the drop-off stop', async ({ page }) => {
   const rescue = await openRescue(page, r => r.fulfill({ json: walks }));
-  await expect(rescue).toContainText('Gets off at Side St Near 30 St, about 6 min walk (0.3 mi) to your stop.');
+  // The walk is part of the trip: the row says when the rider is home, not only when the bus gets there.
+  await expect(rescue).toContainText(/arrives ~7:00 PM at Side St Near 30 St\s*then 6\smin walk to your stop \(0\.3\smi\), home about 7:06\sPM/);
   await expect(rescue).toContainText('Walks near home follow mapped streets and paths (OpenStreetMap), not checked on the ground.');
 });
 
@@ -68,10 +69,12 @@ const rail = railFixture(near, next, '20261119', [
   { number: 'onward', calls: [[SECAUCUS, 1_113], [NEXT, 1_140]] },
 ]);
 const trainWords = {
-  en: { leaves: 'from New York Penn, 10 min walk', near: 'arrives 6:50 PM at Near station', walk: 'then 13 min walk to your stop (0.6 mi)',
-    change: 'Change at Secaucus, 3 min (tight)', next: 'arrives 7:00 PM at Next station', car: /then \d+ min by car to your stop \(1\.9 mi\)/, live: 'Scheduled times only, not live.' },
-  es: { leaves: 'desde New York Penn, a 10 min a pie', near: 'llega a las 6:50 PM a la estación Near', walk: 'luego 13 min a pie hasta tu parada (0.6 mi)',
-    change: 'Transbordo en Secaucus, 3 min (justo)', next: 'llega a las 7:00 PM a la estación Next', car: /luego \d+ min en auto hasta tu parada \(1\.9 mi\)/, live: 'Solo horarios programados, no en vivo.' },
+  en: { at: '6:15 PM', train: 'Train', leaves: 'Train leaves New York Penn', by: 'Leave Port Authority by 6:05 PM, 10 min walk to Penn', near: 'arrives 6:50 PM at Near station',
+    walk: 'then 13 min walk to your stop (0.6 mi), home about 7:03 PM', change: 'Tight: 3 min to change trains at Secaucus', onward: 'Pascack Valley Line leaves 6:33 PM',
+    next: 'arrives 7:00 PM at Next station', car: /then \d+\smin by car to your stop \(1\.9\smi\), home about 7:0\d\sPM/, live: 'Scheduled times only, not live.' },
+  es: { at: '6:15 p. m.', train: 'Tren', leaves: 'El tren sale de New York Penn', by: 'Sal de Port Authority a más tardar a las 6:05 p. m., 10 min a pie hasta Penn', near: 'llega a las 6:50 p. m. a la estación de Near',
+    walk: 'luego 13 min a pie hasta tu parada (0.6 mi), en casa cerca de las 7:03 p. m.', change: 'Poco tiempo: 3 min para cambiar de tren en Secaucus', onward: 'Pascack Valley Line sale a las 6:33 p. m.',
+    next: 'llega a las 7:00 p. m. a la estación de Next', car: /luego \d+\smin en auto hasta tu parada \(1\.9\smi\), en casa cerca de las 7:0\d\sp\.\sm\./, live: 'Solo horarios programados, no en vivo.' },
 };
 
 for (const lang of ['en', 'es'] as const) test(`${lang} Get me home from the Port Authority lists the trains that can still be caught`, async ({ page }) => {
@@ -82,9 +85,12 @@ for (const lang of ['en', 'es'] as const) test(`${lang} Get me home from the Por
   const rescue = await openRescue(page, route => route.fulfill({ json: walks }), { from: 'S0', lang });
   const trains = rescue.locator('.train-dep');
   await expect(trains).toHaveCount(2);
-  await expect(trains.nth(0)).toContainText('6:15 PM');
-  for (const text of [r.leaves, r.near, r.walk]) await expect(trains.nth(0)).toContainText(text);
-  for (const text of [r.change, r.next, r.car]) await expect(trains.nth(1)).toContainText(text);
+  await expect(trains.nth(0)).toContainText(r.at);
+  for (const text of [r.leaves, r.by, r.near, r.walk]) await expect(trains.nth(0)).toContainText(text);
+  for (const text of [r.change, r.onward, r.next, r.car]) await expect(trains.nth(1)).toContainText(text);
+  await expect(trains.locator('.route-badge')).toHaveText([r.train, r.train]);
+  // The train to look for at Penn comes first; the line that goes on home is named at the change.
+  await expect(trains.nth(1).locator('.train-line')).toHaveText(['Northeast Corridor', 'Pascack Valley Line']);
   await expect(rescue).toContainText(r.live);
   for (const size of ['100%', '130%']) {
     await page.addStyleTag({ content: `html { font-size: ${size}; }` });
@@ -92,6 +98,17 @@ for (const lang of ['en', 'es'] as const) test(`${lang} Get me home from the Por
     const { violations } = await new AxeBuilder({ page }).include('.rescue').withTags(['wcag2a', 'wcag2aa']).analyze();
     expect(violations).toEqual([]);
   }
+});
+
+test('a bus to a stop near home that gets the rider home sooner stays above a later train', async ({ page }) => {
+  await page.context().route('**/data/rail.json', route => route.fulfill({ json: railFixture(near, next, '20261119', [{ number: 'late', calls: [[PENN, 1_110], [NEAR, 1_260]] }]) }));
+  await page.context().route('**/data/roads.dat*', route => route.fulfill({ body: streetMap(home, 3_500), contentType: 'application/octet-stream' }));
+  const rescue = await openRescue(page, route => route.fulfill({ json: walks }), { from: 'S0' });
+  await expect(rescue.locator('.train-dep')).toHaveCount(1);
+  const rows = await rescue.locator('li').allTextContents();
+  const bus = rows.findIndex(text => text.includes('Side St Near 30 St')), train = rows.findIndex(text => text.includes('Train leaves New York Penn'));
+  expect(bus).toBeGreaterThanOrEqual(0);
+  expect(train).toBeGreaterThan(bus);
 });
 
 test('Get me home says when the train timetable does not cover the day, and adds no trains from other stops', async ({ page }) => {

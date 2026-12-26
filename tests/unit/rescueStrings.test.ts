@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import { rescueStrings } from '../../src/ui/rescueStrings';
+import { trainsHomeStrings } from '../../src/ui/trainsHomeStrings';
 
 it.each([
   [61, 1, '200 ft', '200 pies'],
@@ -8,8 +9,9 @@ it.each([
   [410, 6, '0.3 mi', '0.3 mi'],
   [800, 10, '0.5 mi', '0.5 mi'],
 ])('a walk of %i metres reads in feet or miles', (metres, min, en, es) => {
-  expect(rescueStrings.en.nearWalk('Main St', min, metres)).toBe(`Gets off at Main St, about ${min} min walk (${en}) to your stop.`);
-  expect(rescueStrings.es.nearWalk('Main St', min, metres)).toBe(`Te deja en Main St, a unos ${min} min a pie (${es}) de tu parada.`);
+  const plain = (text: string) => text.replaceAll('\u00a0', ' ');
+  expect(plain(trainsHomeStrings.en.onFoot(min, metres))).toBe(`then ${min} min walk to your stop (${en})`);
+  expect(plain(trainsHomeStrings.es.onFoot(min, metres))).toBe(`luego ${min} min a pie hasta tu parada (${es})`);
 });
 
 it('without a mapped walk no number is shown', () => {

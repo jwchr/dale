@@ -71,7 +71,7 @@ async function setup(page: Page, language: 'en' | 'es' = 'en', {
   const requests = { roads: 0, live: 0 };
   await page.route('**/*', route => {
     const url = new URL(route.request().url());
-    if (url.protocol === 'http:' && url.hostname === 'localhost') return route.continue();
+    if (url.protocol === 'http:' && url.hostname === 'localhost') return route.fallback(); // Lets the made-up timetable and road map below answer.
     if (url.origin !== NY_API) return route.abort();
     if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
     if (url.pathname === '/v1/schedule') return route.fulfill({ json: schedule, headers: cors });
@@ -356,9 +356,9 @@ const trains = railFixture(nearStation, eastOf(NY_ORIGIN, 60_000), NY_DATE, [
   { number: 'onward', line: 'NEC', calls: [[SECAUCUS, 458], [PENN, 470]] },
 ]);
 const trainWords = {
-  en: { boards: 'Train leaves Near station', tight: 'Change at Secaucus, 3 min (tight)', penn: 'Arrives at New York Penn Station', total: 'Total time: 12 min / 8 min by train',
+  en: { boards: 'Train leaves Near station', tight: 'Tight: 3 min to change trains at Secaucus', onward: 'Northeast Corridor leaves 7:38 am', penn: 'Arrives at New York Penn Station', total: 'Total time: 12 min / 8 min by train',
     outside: 'Trains are not shown: Dale’s train timetable does not cover this day.', noDrive: 'Trains are not shown: no drive time to a station from here.' },
-  es: { boards: 'El tren sale de la estación Near', tight: 'Transbordo en Secaucus, 3 min (justo)', penn: 'Llega a New York Penn Station', total: 'Tiempo total: 12 min / 8 min en tren',
+  es: { boards: 'El tren sale de la estación de Near', tight: 'Poco tiempo: 3 min para cambiar de tren en Secaucus', onward: 'Northeast Corridor sale a las 7:38 am', penn: 'Llega a New York Penn Station', total: 'Tiempo total: 12 min / 8 min en tren',
     outside: 'No se muestran trenes: el itinerario de trenes de Dale no cubre este día.', noDrive: 'No se muestran trenes: no hay tiempo de manejo a una estación desde aquí.' },
 };
 for (const lang of ['en', 'es'] as const) {
@@ -373,6 +373,9 @@ for (const lang of ['en', 'es'] as const) {
     // 7:29 beats every bus; 7:50 comes after the 7:38 express and before the 8:00 bus.
     await expect(all.nth(0)).toContainText(r.boards);
     await expect(all.nth(3)).toContainText(r.tight);
+    await expect(all.nth(3)).toContainText(r.onward);
+    // The train to board is named first, then the one after the change.
+    await expect(all.nth(3).locator('.train-line')).toHaveText(['Pascack Valley Line', 'Northeast Corridor']);
     await expect(train.nth(0).locator('.ny-step time').first()).toHaveAttribute('datetime', '2026-12-04T12:17:00.000Z');
     await expect(train.nth(0)).toContainText(r.penn);
     await expect(train.nth(0).locator('.ny-total')).toHaveText(r.total);
@@ -389,7 +392,7 @@ for (const lang of ['en', 'es'] as const) {
         inside: el.getBoundingClientRect().right <= el.parentElement!.getBoundingClientRect().right }));
       expect(badge.tall).toBeLessThan(badge.line * 2);
       expect(badge.inside).toBe(true);
-      const { violations } = await new AxeBuilder({ page }).include('.ny-list > li:first-child').withTags(['wcag2a', 'wcag2aa']).analyze();
+      const { violations } = await new AxeBuilder({ page }).include('.ny-list').withTags(['wcag2a', 'wcag2aa']).analyze();
       expect(violations).toEqual([]);
       await capture(page, `ny-trains-${lang}-${size.slice(0, 3)}`);
     }

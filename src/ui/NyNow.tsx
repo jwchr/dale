@@ -4,7 +4,7 @@ import { loadNyLive, loadNyRoads, nyLiveEvidence, nyNowRuns, readNyHome, saveNyH
 import { corridorLine } from '../domain/corridor';
 import { fastestNyNow, nyNowCandidates, nyNowDepartures, nyNowOptions, nyNowWallTime, nyNowWindow, withinRoadMiles,
   type Coordinates, type NyNowMode, type NyNowOption } from '../domain/nyNow';
-import { inkOn, railLineByCode } from '../domain/railLines';
+import { railLineByCode } from '../domain/railLines';
 import { routeHeadsign, routeNumber } from '../domain/routeDisplay';
 import { formatTime12 } from '../domain/time';
 import { parseTowns, townAt } from '../domain/townEntry';
@@ -13,7 +13,7 @@ import type { Dataset } from '../domain/types';
 import { BusCheck } from './BusCheck';
 import { displayStopName, type Lang, type Strings } from './i18n';
 import { LiveIndicator } from './LiveIndicator';
-import { useTrainsToNy } from './TrainsHome';
+import { LineName, TrainChange, useTrainsToNy } from './TrainsHome';
 import { trainsHomeStrings } from './trainsHomeStrings';
 import './nyNow.css';
 
@@ -116,8 +116,8 @@ export function NyNowCard({ option, fastest, home, town, stop, color, open, onTo
 function NyTrainCard({ train, fastest, home, t, lang, tz, now, isTomorrow }: {
   train: TrainToNy; fastest: boolean; home: boolean; t: Strings; lang: Lang; tz: string; now: number; isTomorrow: (at: number) => boolean;
 }) {
-  const s = t.nyNow, r = trainsHomeStrings[lang], line = railLineByCode(train.legs[0]!.line);
-  const { leaveBy, departs, arrives, drive, change } = train;
+  const s = t.nyNow, r = trainsHomeStrings[lang], first = train.legs[0], line = railLineByCode(first.line);
+  const { leaveBy, departs, arrives, drive } = train;
   const minutes = (ms: number) => s.minutes(Math.round(ms / 60_000));
   const step = (at: number, words: ReactNode, below?: ReactNode) => <div className="ny-step"><ClockTiles at={at} text={nyClock(at, tz, lang)} />
     <span>{words}{isTomorrow(at) && <small className="ny-day">{s.tomorrow}</small>}{below}</span></div>;
@@ -126,7 +126,7 @@ function NyTrainCard({ train, fastest, home, t, lang, tz, now, isTomorrow }: {
       {fastest && <span className="ny-fastest">{s.fastest}</span>}
       <div className="ny-sign-row">
         <div className="led-bar ny-sign">
-          {line && <span className="train-line" style={{ background: line.color, color: inkOn(line.color) }}>{line.name}</span>}
+          <span className="led-key">{r.train}</span>
           <span className="led-line ny-destination">{s.destination}</span>
         </div>
         <span className="ny-scheduled">{s.scheduled}</span>
@@ -134,7 +134,8 @@ function NyTrainCard({ train, fastest, home, t, lang, tz, now, isTomorrow }: {
       {step(leaveBy, home ? s.leaveHome : Math.abs(leaveBy - now) <= 60_000 ? s.leaveNow : s.leaveHere, <span className="ny-drive">
         <span>{s.miles((drive.metres / 1609.344).toFixed(1))}</span>{' · '}<span>🚗{s.minutes(Math.ceil(drive.seconds / 60))}</span>
       </span>)}
-      {step(departs, r.boards(train.station.name), change && <small className="ny-clock-source">{r.change(Math.round(change.waitMs / 60_000), change.tight)}</small>)}
+      {step(departs, r.boards(train.station.name), <><span className="ny-train-line"><LineName code={first.line} /></span>
+        <TrainChange train={train} lang={lang} clock={at => nyClock(at, tz, lang)} /></>)}
       {step(arrives, r.arrivesPenn)}
       <p className="ny-total">{r.total(minutes(arrives - leaveBy), minutes(arrives - departs))}</p>
     </article>

@@ -22,9 +22,8 @@
 .ny-fastest { position: absolute; inset-block-start: -.65rem; inset-inline-start: .8rem; background: #b92020; color: white; border-radius: 6px; padding: 2px 6px; font-size: .72rem; font-weight: 800; }
 .ny-sign-row { display: flex; gap: .35rem; align-items: center; }
 .ny-sign.led-bar { flex: 1; display: flex; align-items: center; gap: .3rem; padding: .4rem; min-inline-size: 0; }
-/* A train's line name is long: it keeps to one line, and the sign goes under it when they do not both fit. */
-.ny-sign.led-bar:has(> .train-line) { flex-wrap: wrap; }
-.ny-sign > .train-line { white-space: nowrap; }
+.ny-step:has(.ny-train-line) { align-items: start; } /* The clock stays beside "Train leaves", not beside the change. */
+.ny-train-line { display: block; margin-block-start: .2rem; }
 .ny-sign .led-key { flex: none; margin: 0; font: 800 clamp(1.1rem, 7.5cqi, 1.5rem)/1.1 ui-monospace, monospace; }
 .ny-destination.led-line { font-size: clamp(.78rem, 5.1cqi, 1.05rem); line-height: 1.1; letter-spacing: .02em; }
 .ny-destination small {

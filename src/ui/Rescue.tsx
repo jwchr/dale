@@ -6,15 +6,14 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { loadWalks } from '../data/rescueSchedule';
 import { byId } from '../domain/datasetIndex';
 import { hasCoordinates } from '../domain/direction';
-import { rescueOptions, type RescueOption, type RescueTransfer, type RescueWider } from '../domain/rescue';
-import { amongRows, type TrainHome } from '../domain/trainsHome';
+import { rescueOptions, type RescueNearHome, type RescueOption, type RescueTransfer, type RescueWider } from '../domain/rescue';
 import { formatTime12, localHour, localYmd } from '../domain/time';
 import type { Dataset } from '../domain/types';
 import type { WalkTable } from '../domain/walks';
 import { BackupPlans } from './BackupPlans';
 import { displayStopName, type Lang, type Strings } from './i18n';
 import { rescueStrings } from './rescueStrings';
-import { TrainRow, useTrainsHome } from './TrainsHome';
+import { trainHomeAt, TrainRow, useTrainsHome } from './TrainsHome';
 import { trainsHomeStrings } from './trainsHomeStrings';
 import { useRescueSchedule } from './useRescueSchedule';
 
@@ -49,7 +48,6 @@ export function Rescue({ ds, t, lang, now, fromStopId, homeStopId, usualRouteId,
   const homeStop = byId(ds).stops.get(homeStopId);
   const rail = useTrainsHome(label === 'home' && !ds.meta.demo && byId(ds).stops.get(fromStopId)?.terminal === 'PABT' && hasCoordinates(homeStop)
     ? homeStop : undefined, now);
-  const trainHomeAt = (train: TrainHome) => train.arrives + (rail.legs.get(train.station.index)?.minutes ?? 0) * 60_000;
   // Any schedule version: each stop is checked against where it stood when measured (walkCovers).
   const walks = needsWalks ? walkTable : undefined;
   // Searched once a minute, not on every screen update: the one-change search walks many stops (#225).
@@ -126,6 +124,27 @@ export function Rescue({ ds, t, lang, now, fromStopId, homeStopId, usualRouteId,
     );
   };
 
+  const onFoot = trainsHomeStrings[lang];
+  const nearRow = (o: RescueNearHome) => {
+    if (o.walkM === undefined) return row(o, <span className="dep-sub">{w.near(name(o.alightStopId))}</span>);
+    const minutes = Math.ceil(o.walkM / 80), at = clock(o.arrives + minutes * 60_000);
+    return row(o, <span className="dep-sub">{onFoot.onFoot(minutes, o.walkM)}{label === 'home' && <>{', '}
+      <strong className="train-home">{onFoot.home(at)}</strong></>}</span>);
+  };
+  // A train always ends at a station, with a walk or drive after it. With trains there is one list, by when each
+  // way gets the rider to their own stop; only a way whose last part Dale cannot time stays under "near home".
+  const ways: { at: number | undefined; row: ReactNode }[] = rail.trains.length ? [
+    ...result.options.map(o => ({ at: o.arrives, row: row(o) })),
+    ...result.transfers.map(x => ({ at: x.arrives, row: transferRow(x) })),
+    ...result.nearHome.map(o => ({ at: o.walkM === undefined ? undefined : o.arrives + Math.ceil(o.walkM / 80) * 60_000, row: nearRow(o) })),
+    ...rail.trains.map(train => {
+      const leg = rail.legs?.get(train.station.index);
+      return { at: trainHomeAt(train, leg), row: <TrainRow key={`${train.legs.map(part => part.trainNumber).join('>')}@${train.departs}`} train={train} leg={leg} lang={lang} clock={clock} day={day} /> };
+    }),
+  ] : [];
+  const list = ways.length ? ways.filter(way => way.at !== undefined).sort((a, b) => a.at! - b.at!).map(way => way.row) : result.options.map(o => row(o));
+  const near = ways.length ? ways.filter(way => way.at === undefined).map(way => way.row) : result.nearHome.map(nearRow);
+
   return (
     <section className="rescue">
       <h1>{label === 'home' ? r.title : r.otherWays}</h1>
@@ -133,20 +152,15 @@ export function Rescue({ ds, t, lang, now, fromStopId, homeStopId, usualRouteId,
       <p className="small">{(rail.trains.length ? trainsHomeStrings[lang].intro : r.scheduleOnly)(clock(result.searchedUntil), result.options.some((o) => o.lastOnLine))}</p>
       {loaded.state === 'loading' && <p className="muted small" role="status">{w.loading}</p>}
       {!soon.length && !result.nearHome.length && !result.transfers.length && !rail.trains.length && <p className="warn" role="note">{r.none}{missing ? ` ${missing}` : ''}</p>}
-      <ol className="rescue-list">{amongRows(result.options, rail.trains, o => o.arrives, trainHomeAt).map(item => 'row' in item ? row(item.row)
-        : <TrainRow key={`${item.train.legs.map(leg => leg.trainNumber).join('>')}@${item.train.departs}`} train={item.train} leg={rail.legs.get(item.train.station.index)} lang={lang} clock={clock} day={day} />)}</ol>
+      <ol className="rescue-list">{list}</ol>
       {rail.outside && <p className="muted small">{trainsHomeStrings[lang].outside}</p>}
-      {result.nearHome.length > 0 && (
+      {near.length > 0 && (
         <>
           <h2 className="small">{w.nearTitle}</h2>
-          <ol className="rescue-list">{result.nearHome.map((o) => row(o, (
-            <span className="dep-sub">{o.walkM === undefined
-              ? w.near(name(o.alightStopId))
-              : w.nearWalk(name(o.alightStopId), Math.ceil(o.walkM / 80), o.walkM)}</span>
-          )))}</ol>
+          <ol className="rescue-list">{near}</ol>
         </>
       )}
-      {result.transfers.length > 0 && (
+      {!rail.trains.length && result.transfers.length > 0 && (
         <>
           <h2 className="small">{w.transfersTitle}</h2>
           <ol className="rescue-list">{result.transfers.map(transferRow)}</ol>

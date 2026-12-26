@@ -167,8 +167,13 @@ main { flex: 1; padding-bottom: 24px; }
 
 /* Turnpike-inspired route badge: original artwork, not an official shield. */
 .route-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 52px; height: 36px; padding: 0 8px; border-radius: 8px; background: var(--brand); color: #fff; font-weight: 900; font-size: 1.05rem; border: 2px solid #fff; box-shadow: 0 0 0 2px var(--brand); }
-.train-dep { border-inline-start: 6px solid var(--line); }
-.train-line { display: inline-block; padding: 1px 8px; border-radius: 6px; font-weight: 800; }
+.train-dep { flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 5px; }
+.train-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.train-leave { font-size: 1.05rem; line-height: 1.3; }
+.train-home { color: var(--text); }
+.train-line { display: inline-block; padding: 1px 8px; border-radius: 6px; font-weight: 800; font-size: .8rem; }
+.train-change { display: grid; gap: 3px; margin-block: 3px; font-size: .85rem; }
+.train-tight { color: #ffd44e; font-weight: 800; } /* Train cards are the dark board in both themes. */
 .route-badge[data-express='true'] { background: #1d1d1d; color: var(--accent); box-shadow: 0 0 0 2px var(--express); }
 
 .search { width: 100%; font: inherit; font-size: 1.1rem; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); color: var(--text); }
