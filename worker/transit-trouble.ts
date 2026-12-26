@@ -35,7 +35,11 @@ import { DAY_ROW_LIMIT, METHOD_VERSION, parseTroubleSummary, SUMMARY_LIMIT, upda
 // was skipped, and 16,384 writes ran out before the steps did. Live, a step reserves about 10 writes, 2 Class A and 69
 // Class B, so these fit every step allowed; a big day's step writes up to about 60 rows. All 32 days at the full ceiling
 // would be 197,000 Class A and 5.8 million Class B, and the 32-day guards in history-archive.ts still stop it first.
-export const TROUBLE_LIMITS = { steps: 1536, ghostSteps: 1024, writes: 49_152, a: 6144, b: 180_000, database: DATABASE_HEADROOM_BYTES,
+// Dec 26, 2026: an old day costs about 500 private steps (3 Class A and about 100 Class B each), and the newest day about 335,
+// so 1,024 steps recounted little more than one old day a UTC day. Live, about 77 steps an hour get a turn, 1,850 a day, so
+// 2,048 leaves the clock as the only brake. 32 days at these ceilings would be 262,000 Class A and 7.7 million Class B; on
+// Dec 26 the archive held 1.9 of 3 million and 3.3 of 9 million, and its 32-day guards still stop this work first.
+export const TROUBLE_LIMITS = { steps: 1536, ghostSteps: 2048, writes: 49_152, a: 8192, b: 240_000, database: DATABASE_HEADROOM_BYTES,
   // Scratch was measured on a real weekday (Dec 21, 2026): a step needs about 25 MB for the schedule plus about five times
   // the saved work, so work of 16 MB already takes about 100 MB of the 128 MB a Worker gets, and 32 MB cannot run at all.
   aggregates: 32_000_000, scratch: 16_000_000, wallMs: STEP_MS, cpuMs: 100 } as const;
