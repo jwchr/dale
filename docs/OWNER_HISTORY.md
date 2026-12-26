@@ -11,7 +11,8 @@ rider records, ride-alert subscriptions, browser storage or rider GPS.
 `GET /v1/owner/history` is off (404) unless the owner sets the Cloudflare
 **secret** binding `OWNER_HISTORY_SECRET`. There is no default secret, UI
 setting, URL token, account or new credential service. The owner generates a
-strong random value and enters it directly in Cloudflare's secret interface,
+strong random value of at least 16 characters (a shorter one leaves the door
+closed) and enters it directly in Cloudflare's secret interface,
 never in chat, source, a plain Worker variable or the repository. Removing the
 secret turns this door off. Setting/removing it changes the deployed Worker;
 use the existing owner-approved deployment and continuity checks.
