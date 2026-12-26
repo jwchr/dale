@@ -17,7 +17,7 @@ const words = {
     leaveHome: 'Leave home', leaveHere: 'Leave from here', leaveNow: 'Leave now', tomorrow: 'tomorrow',
     failed: 'Road times unavailable', unknown: 'Travel time unknown', date: 'Road times from Nov 30', map: 'Report a map error',
     save: 'Save where I am as Home', other: 'Other buses there',
-    privacy: "Get me to New York sends your exact location through Dale's server to FOSSGIS (routing.openstreetmap.de) to get road times. Dale keeps none of it; FOSSGIS keeps it in its server log.",
+    privacy: "Get me to New York sends your exact location through Dale's server to FOSSGIS (routing.openstreetmap.de) to get walking times, and driving times when the road map on your phone can't give them. Dale keeps none of it; FOSSGIS keeps it in its server log.",
     osm: 'OpenStreetMap contributors',
     foot: 'Road times: estimated from road speeds, no traffic. Data © OpenStreetMap contributors (ODbL), routing by FOSSGIS.' },
   es: { title: '¡Llévame a la ciudad ya!', entry: '¡Llévame a la ciudad ya!', gps: 'GPS en vivo', source: 'Predicción de NJ Transit hace 40s',
@@ -26,7 +26,7 @@ const words = {
     leaveHome: 'Sal de casa', leaveHere: 'Sal de aquí', leaveNow: 'Sal ahora', tomorrow: 'mañana',
     failed: 'Tiempos de recorrido no disponibles', unknown: 'Tiempo de viaje desconocido', date: 'Tiempos de recorrido del 30 de nov.', map: 'Reportar un error del mapa',
     save: 'Guardar donde estoy como Casa', other: 'Otros autobuses hacia allá',
-    privacy: 'Llévame a Nueva York envía tu ubicación exacta a FOSSGIS (routing.openstreetmap.de) a través del servidor de Dale para obtener los tiempos de recorrido. Dale no guarda nada; FOSSGIS la guarda en el registro de su servidor.',
+    privacy: 'Llévame a Nueva York envía tu ubicación exacta a FOSSGIS (routing.openstreetmap.de) a través del servidor de Dale para obtener los tiempos a pie, y los tiempos en auto cuando el mapa de tu teléfono no puede darlos. Dale no guarda nada; FOSSGIS la guarda en el registro de su servidor.',
     osm: 'colaboradores de OpenStreetMap',
     foot: 'Tiempos de recorrido: estimados por la velocidad de las vías, sin tráfico. Datos © colaboradores de OpenStreetMap (ODbL), rutas de FOSSGIS.' },
 };
@@ -532,7 +532,7 @@ for (const lang of ['en', 'es'] as const) {
     const all = page.locator('.ny-card'), train = all.filter({ has: page.locator('.train-line') });
     await expect(all).toHaveCount(ds.trips.length + 2);
     await expect(train).toHaveCount(2);
-    await expect(page.locator('.ny-notes')).toContainText(lang === 'en' ? '(© OpenStreetMap, Nov 30, 2026)' : '(© OpenStreetMap, 30 nov 2026)');
+    await expect(page.locator('.ny-notes')).toContainText(lang === 'en' ? '(ODbL), Nov 30, 2026.' : '(ODbL), 30 nov 2026.');
     // 7:29 beats every bus; 7:50 comes after the 7:38 express and before the 8:00 bus.
     await expect(all.nth(0)).toContainText(r.boards);
     await expect(all.nth(3)).toContainText(r.tight);
@@ -658,4 +658,68 @@ test('Get me to New York in demo has no PATH line or rail requests', async ({ pa
   await expect(page.getByRole('heading', { name: words.en.title })).toBeVisible();
   await expect(page.locator('.path-trip')).toHaveCount(0);
   expect(requests).toEqual([]);
+});
+
+for (const lang of ['en', 'es'] as const) test(`${lang} shows drives from the phone's road map while the server is still working out walks`, async ({ page }) => {
+  const s = words[lang];
+  await setup(page, lang, { roads: streetMap(NY_ORIGIN, 3_000) });
+  let answer = () => {};
+  const held = new Promise<void>(resolve => { answer = resolve; });
+  await page.route(NY_API + '/v1/road-times', async route => {
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+    await held;
+    return route.fulfill({ json: { ...saved.answer, stops: [roadTime('stop-0', 9, 4_000, 6)] }, headers: cors });
+  });
+  await page.goto(appRoute);
+  await page.getByRole('button', { name: s.entry, exact: true }).click();
+  const drive = card(page, 'fast').locator('.ny-drive'), leave = card(page, 'fast').locator('.ny-step').first().locator('time');
+  await expect(drive).toHaveText(/^0\.0\s\S+ · 🚗0\smin$/);
+  const cards = await page.locator('.ny-list > li').evaluateAll(all => all.map(li => li.getAttribute('data-trip-instance')));
+  const at = await leave.getAttribute('datetime');
+  answer();
+  await expect(drive).toHaveText(/🚗0\smin · 🚶6\smin$/);
+  // The walk is added; the drive, the leave time and the order stay as they were.
+  await expect(leave).toHaveAttribute('datetime', at!);
+  expect(await page.locator('.ny-list > li').evaluateAll(all => all.map(li => li.getAttribute('data-trip-instance')))).toEqual(cards);
+  await expect(page.getByText(s.failed)).toHaveCount(0);
+  await expect(page.locator('.ny-notes')).toContainText(lang === 'en' ? 'Data © OpenStreetMap contributors (ODbL), Nov 30, 2026. Walking times by FOSSGIS.'
+    : 'Datos © colaboradores de OpenStreetMap (ODbL), 30 nov 2026. Tiempos a pie de FOSSGIS.');
+});
+
+test('a stop only the server can drive to gets its live check at once', async ({ page }) => {
+  // The test map has one street; stop-1 is moved too far from it to be reached.
+  const schedule = { ...ds, stops: ds.stops.map(stop => stop.id === 'stop-1' ? { ...stop, lat: NY_ORIGIN.lat + 0.001 } : stop) };
+  await setup(page, 'en', { schedule, roads: streetMap(NY_ORIGIN, 3_000) });
+  let answer = () => {};
+  const held = new Promise<void>(resolve => { answer = resolve; });
+  await page.route(NY_API + '/v1/road-times', async route => {
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+    await held;
+    return route.fulfill({ json: saved.answer, headers: cors });
+  });
+  const checked = new Set<number>();
+  page.on('request', request => {
+    const url = new URL(request.url());
+    if (url.pathname === '/v1/departures' && request.method() === 'GET') for (const q of JSON.parse(url.searchParams.get('q')!) as DepartureRequest[]) checked.add(q.stopIndex);
+  });
+  await page.goto(appRoute);
+  await page.getByRole('button', { name: words.en.entry, exact: true }).click();
+  await expect.poll(() => [...checked]).toEqual([0]);
+  await expect(card(page, 'gps-live').getByText(words.en.source)).toBeVisible();
+  answer();
+  // Well before the next 30-second check.
+  await expect.poll(() => [...checked].sort()).toEqual([0, 1]);
+});
+
+test('a server that cannot give walks leaves the drives on screen with no warning', async ({ page }) => {
+  await setup(page, 'en', { roads: streetMap(NY_ORIGIN, 3_000), failure: true });
+  const refused = page.waitForResponse(response => response.url() === NY_API + '/v1/road-times' && response.request().method() === 'POST');
+  await page.goto(appRoute);
+  await page.getByRole('button', { name: words.en.entry, exact: true }).click();
+  // The refusal has reached the screen before the checks below, which the drives alone would already pass.
+  await (await refused).finished();
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  await expect(card(page, 'fast').locator('.ny-drive')).toContainText('🚗');
+  await expect(page.getByText(words.en.failed)).toHaveCount(0);
+  await expect(page.getByText('Some nearby stops could not be checked')).toHaveCount(0);
 });

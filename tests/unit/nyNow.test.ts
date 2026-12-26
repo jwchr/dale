@@ -1,7 +1,7 @@
 import { CORRIDOR_LINES } from '../../src/domain/corridor';
-import { expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { strings } from '../../src/ui/i18n';
-import { loadNyLive, loadNyRoads, nyLiveEvidence, nyNowRuns, NY_ROADS_KEY, saveNyHome } from '../../src/data/nyNow';
+import { loadNyLive, loadNyRoads, loadNyRoadTimes, nyLiveEvidence, nyNowRuns, NY_ROADS_KEY, saveNyHome } from '../../src/data/nyNow';
 import type { DepartureEvidence, DepartureRequest } from '../../src/domain/liveDepartures';
 import { fastestNyNow, nyNowCandidates, nyNowDepartures, nyNowDepartureKey, nyNowLiveBatches, nyNowOptions, nyNowWallTime,
   nyNowWindow, withinRoadMiles, ROAD_PHONE_TIMEOUT, ROAD_WORKER_DEADLINE, type NyNowDeparture, type NyNowMode, type NyNowWindow } from '../../src/domain/nyNow';
@@ -467,4 +467,65 @@ it('waits for a slow road-times answer (20 s) but gives up after the phone timeo
     vi.useRealTimers();
     vi.restoreAllMocks();
   }
+});
+
+describe('drives from the road map on the phone', () => {
+  const stops = [roadStop(0), roadStop(1), roadStop(2)];
+  const input = { api: NY_API, origin: NY_ORIGIN, stops, home: false, store: undefined, now: NY_NOW };
+  // Near enough to walk, too far to walk, and one the map cannot drive to.
+  const onPhone = async () => ({ mapDate: '2026-12-01T00:00:00Z', drives: [{ metres: 800, seconds: 61 }, { metres: 4_000, seconds: 300 }, undefined] });
+  const near = { id: 'stop-0', driveMin: 2, driveMeters: 800, driveMiles: .5, walkMin: null };
+  const far = { id: 'stop-1', driveMin: 5, driveMeters: 4_000, driveMiles: 2.5, walkMin: null };
+
+  it('shows them at once, then adds walks and the stop the map could not reach', async () => {
+    const asked: string[][] = [], first = vi.fn();
+    const done = await loadNyRoadTimes({ ...input, signal: signal() }, first, onPhone, async ({ stops }) => {
+      expect(first).toHaveBeenCalledOnce();
+      asked.push(stops.map(stop => stop.id));
+      return { state: 'complete', answer: { askedAt: NY_NOW, stops: [roadTime('stop-0', 9, 900, 10), roadTime('stop-2', 7, 3_000, null)] } };
+    });
+    expect(first.mock.calls[0]![0]).toMatchObject({ state: 'complete', mapDate: '2026-12-01T00:00:00Z', answer: { stops: [near, far] } });
+    expect(asked).toEqual([['stop-0', 'stop-2']]);
+    expect(done).toMatchObject({ state: 'complete', answer: { stops: [{ ...near, walkMin: 10 }, far, roadTime('stop-2', 7, 3_000, null)] } });
+  });
+
+  it('keeps them when the server fails, and says so only when a stop is left without a time', async () => {
+    const down = async () => ({ state: 'unavailable' as const });
+    expect(await loadNyRoadTimes({ ...input, signal: signal() }, vi.fn(), onPhone, down)).toMatchObject({ state: 'partial', answer: { stops: [near, far] } });
+    expect(await loadNyRoadTimes({ ...input, stops: stops.slice(0, 2), signal: signal() }, vi.fn(), onPhone, down)).toMatchObject({ state: 'complete', answer: { stops: [near, far] } });
+  });
+
+  it('gives saved server times with the date they were asked, never as new', async () => {
+    const askedAt = NY_NOW - 86_400_000 * 20;
+    const done = await loadNyRoadTimes({ ...input, signal: signal() }, vi.fn(), onPhone,
+      async () => ({ state: 'saved', outage: true, answer: { askedAt, stops: [roadTime('stop-0', 9, 900, 10), roadTime('stop-2', 7, 3_000, null)] } }));
+    expect(done).toEqual({ state: 'saved', mapDate: '2026-12-01T00:00:00Z', answer: { askedAt, stops: [{ ...near, walkMin: 10 }, far, roadTime('stop-2', 7, 3_000, null)] } });
+  });
+
+  it('asks the server nothing when every stop is too far to walk, and for every stop without the map', async () => {
+    const server = vi.fn(async () => ({ state: 'complete' as const })), first = vi.fn();
+    await loadNyRoadTimes({ ...input, stops: [stops[1]!], signal: signal() }, first, async () => ({ mapDate: '2026-12-01T00:00:00Z', drives: [{ metres: 4_000, seconds: 300 }] }), server);
+    expect(server).not.toHaveBeenCalled();
+    const all = { ...input, signal: signal() };
+    await loadNyRoadTimes(all, first, async () => undefined, server);
+    expect(server).toHaveBeenCalledExactlyOnceWith(all);
+    expect(first).not.toHaveBeenCalled();
+  });
+
+  it('turns to the server after five seconds without the map', async () => {
+    vi.useFakeTimers();
+    try {
+      const terminate = vi.fn();
+      vi.stubGlobal('Worker', class { postMessage() {} terminate = terminate; });
+      vi.stubGlobal('location', { href: 'https://example.test/' });
+      const server = vi.fn(async () => ({ state: 'complete' as const }));
+      const done = loadNyRoadTimes({ ...input, signal: signal() }, vi.fn(), undefined, server);
+      await vi.advanceTimersByTimeAsync(4_900);
+      expect(server).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(200);
+      await done;
+      expect(server).toHaveBeenCalledOnce();
+      expect(terminate).toHaveBeenCalledOnce();
+    } finally { vi.useRealTimers(); vi.unstubAllGlobals(); }
+  });
 });
