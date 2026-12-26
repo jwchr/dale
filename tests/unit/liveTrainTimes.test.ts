@@ -31,20 +31,26 @@ const snapshot = (...trains: LiveTrain[]): LiveTrainsSnapshot => ({
 });
 
 it.each([
-  [179, 'late', 2], [-119, 'early', 1], [59, 'onTime', 0], [60, 'late', 1], [-59, 'onTime', 0], [-60, 'early', 1],
+  [179, 'late', 2], [-119, 'early', 2], [59, 'onTime', 0], [60, 'late', 1], [-59, 'onTime', 0], [-60, 'early', 1],
 ])('labels a departure delay of %i seconds as %s with %i whole minutes', (delay, status, minutes) => {
   const s = schedule(direct), planned = trip(s);
   const at = planned.departs + delay * 1_000;
   const times = liveTrainTimes(planned, s.stations, snapshot(live([['penn', (at - feedAt) / 1_000, delay]])));
   expect(times.departs).toBe(at);
-  expect(trainDelay(times.legs[0]?.departure?.delay)).toEqual({ status, minutes });
+  expect(trainDelay(times.legs[0]?.departure, planned.departs)).toEqual({ status, minutes });
+});
+
+it('calls a train leaving at its timetable time on time, though NJ Transit reports it a minute early', () => {
+  const s = schedule(direct), planned = trip(s);
+  const times = liveTrainTimes(planned, s.stations, snapshot(live([['penn', 600, -60]])));
+  expect(trainDelay(times.legs[0]?.departure, planned.departs)).toEqual({ status: 'onTime', minutes: 0 });
 });
 
 it('keeps the unknown boarding stop scheduled even with a live arrival', () => {
   const s = schedule(direct), planned = trip(s);
   const times = liveTrainTimes(planned, s.stations, snapshot(live([['hoboken', 720, 120], ['near', 2_580, 180]])));
   expect(times.departs).toBe(planned.departs);
-  expect(trainDelay(times.legs[0]?.departure?.delay)).toBeUndefined();
+  expect(trainDelay(times.legs[0]?.departure, planned.departs)).toBeUndefined();
   expect(times.arrives).toBe(planned.arrives + 3 * minute);
   expect(times.feedAt).toBe(feedAt);
 });
@@ -57,11 +63,11 @@ it('keeps the unknown arrival scheduled even with a late boarding stop', () => {
   expect(times.arrives).toBe(planned.arrives);
 });
 
-it('uses a timestamp with unknown delay without calling it on time', () => {
+it('works out how late a train is from its time when NJ Transit gives no delay', () => {
   const s = schedule(direct), planned = trip(s);
   const times = liveTrainTimes(planned, s.stations, snapshot(live([['penn', 720, null], ['near', null, 120]])));
   expect(times.departs).toBe(planned.departs + 2 * minute);
-  expect(trainDelay(times.legs[0]?.departure?.delay)).toBeUndefined();
+  expect(trainDelay(times.legs[0]?.departure, planned.departs)).toEqual({ status: 'late', minutes: 2 });
   expect(times.arrives).toBe(planned.arrives);
 });
 
@@ -99,8 +105,8 @@ it('matches the upper and lower Secaucus stop IDs to their respective legs', () 
   const s = schedule(...connection), planned = trip(s);
   const reading = snapshot(live([['upper', 1_320, 120]]), live([['lower', 1_620, 60]], '92'));
   const times = liveTrainTimes(planned, s.stations, reading);
-  expect(times.legs[0]?.arrival?.at).toBe(feedAt + 22 * minute);
-  expect(times.legs[1]?.departure?.at).toBe(feedAt + 27 * minute);
+  expect(times.legs[0]?.arrival).toBe(feedAt + 22 * minute);
+  expect(times.legs[1]?.departure).toBe(feedAt + 27 * minute);
   expect(times.change).toMatchObject({ waitMs: 5 * minute, tight: false });
 });
 

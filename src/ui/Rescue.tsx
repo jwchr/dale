@@ -5,6 +5,7 @@ import { routeNumber, routeLabel, routeList, routeHeadsign } from '../domain/rou
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { loadWalks } from '../data/rescueSchedule';
 import { roadDrives } from '../data/trainsHome';
+import { trainKey } from '../domain/trainsHome';
 import { byId } from '../domain/datasetIndex';
 import { hasCoordinates } from '../domain/direction';
 import { closePick, homePickSearch, homePickSearchTime, keptClose } from '../domain/homePicks';
@@ -190,7 +191,7 @@ export function Rescue({ ds, t, lang, now, fromStopId, homeStopId, usualRouteId,
     ...rail.trains.map(({ train, times, rank }) => {
       const leg = rail.legs?.get(train.station.index);
       const at = rank.change?.missed ? Infinity : trainHomeAt(rank, leg);
-      return { at, row: <TrainRow key={`${train.legs.map(part => part.trainNumber).join('>')}@${train.departs}`} train={train} times={times} leg={leg} lang={lang} clock={clock} day={day} /> };
+      return { at, row: <TrainRow key={trainKey(train)} train={train} times={times} leg={leg} lang={lang} clock={clock} day={day} /> };
     }),
   ] : [];
   const list = ways.length ? ways.filter(way => way.at !== undefined).sort((a, b) => a.at! - b.at!).map(way => way.row) : result.options.map(o => row(o));

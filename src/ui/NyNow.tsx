@@ -9,7 +9,7 @@ import { railLineByCode } from '../domain/railLines';
 import { routeHeadsign, routeNumber } from '../domain/routeDisplay';
 import { formatTime12 } from '../domain/time';
 import { parseTowns, townAt } from '../domain/townEntry';
-import { amongRows, type TrainToNy } from '../domain/trainsHome';
+import { amongRows, trainKey, type TrainToNy } from '../domain/trainsHome';
 import type { Dataset } from '../domain/types';
 import { BusCheck } from './BusCheck';
 import { displayStopName, type Lang, type Strings } from './i18n';
@@ -136,7 +136,7 @@ function NyTrainCard({ train, times, fastest, home, t, lang, tz, now, isTomorrow
       </span>)}
       {step(trainDepartureClock(train, times), r.boards(train.station.name), <><span className="ny-train-line"><LineName code={first.line} /></span>
         <TrainChange train={train} times={times} lang={lang} clock={clock} /></>,
-        <TrainDepartureNote times={times} lang={lang} clock={at => `${clock(at)}${isTomorrow(at) ? ` ${s.tomorrow}` : ''}`} />)}
+        <TrainDepartureNote train={train} times={times} lang={lang} clock={at => `${clock(at)}${isTomorrow(at) ? ` ${s.tomorrow}` : ''}`} />)}
       {step(arrives, r.arrivesPenn)}
       <p className="ny-total">{r.total(minutes(arrives - leaveBy), minutes(arrives - departs))}</p>
     </article>
@@ -322,7 +322,7 @@ export function NyNow(props: Props) {
       {rows.map(entry => {
         if ('train' in entry) {
           const { train, times } = entry.train;
-          return <NyTrainCard key={`${train.departs}:${train.legs[0]!.trainNumber}`} train={train} times={times} fastest={entry.train === quickest} home={from === 'home'}
+          return <NyTrainCard key={trainKey(train)} train={train} times={times} fastest={entry.train === quickest} home={from === 'home'}
             t={t} lang={lang} tz={tz} now={now} isTomorrow={isTomorrow} />;
         }
         const option = entry.row;

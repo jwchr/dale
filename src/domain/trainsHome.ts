@@ -84,6 +84,9 @@ export function trainsToNy(schedule: RailSchedule, stations: readonly HomeStatio
   return { state: 'ok', trains: window.mode === 'arrive' ? trains.slice(-limit) : trains.slice(0, limit) };
 }
 
+/** One trip in a list. Two trips can share a first train and differ only after the change. */
+export const trainKey = ({ legs, departs }: RailTrip) => `${legs.map(leg => leg.trainNumber).join('>')}@${departs}`;
+
 /** Puts trains among rows already in their own order: each train goes before the first row that gets home later. */
 export function amongRows<R, T>(rows: readonly R[], trains: readonly T[], rowAt: (row: R) => number, trainAt: (train: T) => number): ({ row: R } | { train: T })[] {
   const out: ({ row: R } | { train: T })[] = [];

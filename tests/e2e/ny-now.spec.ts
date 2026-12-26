@@ -379,6 +379,22 @@ test('a train leaves the list the moment its leave-by time passes, like a bus', 
   await expect(train).toContainText(trainWords.en.onward);
 });
 
+test('two trips that share a first train stay two cards when the list changes', async ({ page }) => {
+  await page.clock.install({ time: nyAt(16.5) });
+  const later = trains.trips.find(train => train.trainNumber === 'onward')!;
+  const rail = { ...trains, trips: [...trains.trips, { ...later, trainNumber: 'later',
+    calls: later.calls.map(([at, arrives, departs, flags]) => [at, arrives + 5, departs + 5, flags] as const) }] };
+  await setup(page, 'en', { rail, roads: street });
+  await page.goto('/ny-now-test/?live=1');
+  await page.getByRole('button', { name: words.en.entry, exact: true }).click();
+  const train = page.locator('.ny-card').filter({ has: page.locator('.train-line') });
+  await expect(train).toHaveCount(3);
+  await page.clock.fastForward(60_000);
+  await expect(train).toHaveCount(2);
+  await expect(train.nth(0)).toContainText('leaves 7:38 am');
+  await expect(train.nth(1)).toContainText('leaves 7:43 am');
+});
+
 test('Get me to New York uses the live boarding and Penn times in the total', async ({ page }) => {
   const rail = { ...trains, trips: trains.trips.map(train => train.trainNumber === 'quick' ? { ...train, trainNumber: '91' } : train) };
   await setup(page, 'en', { rail, roads: street });
