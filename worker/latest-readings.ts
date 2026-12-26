@@ -1,5 +1,7 @@
 import { agencyRssLink, LATEST_MAX_ITEMS, type LatestGroup, type LatestItem, type LatestResponse, type LatestSource } from '../src/domain/latestReadings';
+import { parseLivePath, type LivePathReading } from '../src/domain/livePath';
 import { zonedWallTime } from '../src/domain/time';
+import { readPathArrivals } from './live-path';
 import { rssItems } from './latest-rss';
 import { TRAFFIC_SOURCES, withoutBom } from './traffic-archive';
 import { ALERTS, ROTATION, weatherSourceName } from './weather-archive';
@@ -200,8 +202,10 @@ export function parseLatestReading(name: string, text: string): LatestItem[] | u
 
 type Reading = Pick<LatestSource, 'items' | 'receivedAt' | 'failedAt' | 'lastFailure' | 'omitted'>;
 /** One feed's last raw answer and last failure, kept in private Durable Object storage so a restart can rebuild its reading. */
-export interface SavedReading { receivedAt?: number; text?: string; failedAt?: number; lastFailure?: string }
+export interface SavedReading { receivedAt?: number; text?: string; failedAt?: number; lastFailure?: string; path?: LivePathReading }
 export const SAVED_PREFIX = 'latest-raw:';
+const PATH_SOURCE = 'pathArrivals';
+export const PATH_CHECKPOINT_KEY = SAVED_PREFIX + PATH_SOURCE;
 /**
  * Durable Object storage takes at most 2 MB in one value, and stores a string with any non-Latin-1 character at two
  * bytes per character, so 750,000 characters is at most 1.5 MB whatever the text (CodeRabbit on #530).
@@ -219,6 +223,8 @@ const finite = (value: unknown): value is number => typeof value === 'number' &&
 export class LatestReadings {
   private readonly readings = new Map<string, Reading>();
   private readonly saved = new Map<string, SavedReading>();
+  private path?: LivePathReading;
+  get pathReading() { return this.path; }
   /** Feeds whose saved copy is behind, each with the change count it was last marked at. */
   private readonly pending = new Map<string, number>();
   private version = 0;
@@ -237,7 +243,17 @@ export class LatestReadings {
     for (const [key, value] of entries) {
       const name = key.slice(SAVED_PREFIX.length);
       if (!key.startsWith(SAVED_PREFIX) || !sourcesByName.has(name) || !value || typeof value !== 'object') continue;
-      const { receivedAt, text, failedAt, lastFailure } = value as Record<string, unknown>;
+      const { receivedAt, text, failedAt, lastFailure, path } = value as Record<string, unknown>;
+      if (name === PATH_SOURCE) {
+        // Old copies contain the original seconds. New copies also preserve the last good
+        // projection if a later raw answer passes the Data page's looser display checks.
+        if (Object.hasOwn(value, 'path')) {
+          const packet = parseLivePath(path);
+          if (packet?.state === 'live' && plausible(packet.receivedAt)) this.path = packet;
+        } else if (typeof text === 'string' && text.length <= MAX_SAVED_TEXT && plausible(receivedAt)) {
+          this.acceptPath(receivedAt, text);
+        }
+      }
       if (typeof text === 'string' && plausible(receivedAt)) this.accept(name, receivedAt, text, true);
       if (typeof lastFailure === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(lastFailure) && plausible(failedAt)) this.fail(name, lastFailure, failedAt);
       this.lastSaved.set(name, { ...this.saved.get(name) });
@@ -249,8 +265,17 @@ export class LatestReadings {
   unsaved(): { version: number; entries: Record<string, SavedReading> } | undefined {
     if (!this.pending.size) return;
     const entries: Record<string, SavedReading> = {};
-    for (const name of this.pending.keys()) entries[SAVED_PREFIX + name] = this.saved.get(name)!;
+    for (const name of this.pending.keys()) {
+      const value = this.saved.get(name)!;
+      entries[SAVED_PREFIX + name] = name === PATH_SOURCE && this.path ? { ...value, path: this.path } : value;
+    }
     return { version: this.version, entries };
+  }
+
+  pathCheckpoint(): SavedReading | undefined {
+    const stored = this.lastSaved.get(PATH_SOURCE);
+    // A spare write refreshes only the PATH projection. The Data page's saved age is unchanged.
+    if (stored && this.path) return { ...stored, path: this.path };
   }
 
   /** Marks the copies passed in that version as stored; a feed that changed again since stays pending. */
@@ -275,7 +300,15 @@ export class LatestReadings {
     this.pending.set(name, ++this.version);
   }
 
+  private acceptPath(receivedAt: number, text: string): void {
+    try {
+      const path = readPathArrivals(JSON.parse(withoutBom(text)), receivedAt);
+      if (path && (!this.path || path.receivedAt >= this.path.receivedAt)) this.path = path;
+    } catch { /* The archive and the Data page have their own checks. */ }
+  }
+
   accept(name: string, receivedAt: number, text: string, restoring = false): void {
+    if (name === PATH_SOURCE && !restoring) this.acceptPath(receivedAt, text);
     const prior = this.readings.get(name);
     if (prior?.receivedAt !== undefined && prior.receivedAt > receivedAt) return;
     const reading = parseReading(name, text);
