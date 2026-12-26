@@ -499,7 +499,7 @@ describe('nightly train lateness', () => {
     sameDay(h, direct(date, answers));
   });
 
-  it.each(['pack', 'overflow', 'pending'] as const)('sees a rail answer still waiting as %s on the real actor', async where => {
+  it.each(['pack', 'overflow', 'pending', 'stuck'] as const)('sees a rail answer still waiting as %s on the real actor', async where => {
     for (const at of [window.start, window.cutoff + 1]) {
       const h = harness();
       h.single(answer(window.start));
@@ -513,7 +513,7 @@ describe('nightly train lateness', () => {
       } else {
         const { newRawArchiveState } = await import('../../worker/raw-archive');
         const { manifest } = answer(at);
-        await h.storage.put('state-v1', { authAt: 0, pollAt: 0, transportVersion: 2, rawArchive: { ...newRawArchiveState(), pending: [{ key: 'synthetic', manifest }] } });
+        await h.storage.put('state-v1', { authAt: 0, pollAt: 0, transportVersion: 2, rawArchive: { ...newRawArchiveState(), [where]: [{ key: 'synthetic', manifest }] } });
       }
       const actor = new (createFeedClass(h.ds, vi.fn(), () => morning))({ storage: { ...h.storage, kv: { get: vi.fn(), put: vi.fn() } } as never, blockConcurrencyWhile: async fn => fn() }, {
         HISTORY_COLLECTION: 'enabled', HISTORY_ARCHIVE: h.bucket, TRANSIT_TROUBLE: 'on',

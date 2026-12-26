@@ -378,7 +378,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
                 this.trainLateness = new TrainLateness(ctx.storage as HistoryStorage, this.journal, reader as HistoryBucket & ArchiveReader,
                   this.archive, packFeeds.has(TRAIN_LATENESS_FEED), this.noteLimit('train-lateness'),
                   (from, to) => !!packing?.holds(TRAIN_LATENESS_FEED, from, to) || !!held?.hasOverflowBetween(TRAIN_LATENESS_FEED, from, to)
-                    || !!this.saved.rawArchive?.pending.some(({ manifest: { feed, receivedAt } }) =>
+                    || [...this.saved.rawArchive?.pending ?? [], ...this.saved.rawArchive?.stuck ?? []].some(({ manifest: { feed, receivedAt } }) =>
                       feed === TRAIN_LATENESS_FEED && receivedAt >= from && receivedAt <= to));
               }
             }
