@@ -25,6 +25,10 @@ on:
         description: 'rollback-enabled only: the reference digest printed with that prior independently qualified reference'
         type: string
         required: false
+      backfill_first_day:
+        description: 'backfill-dry-run/backfill-apply only: start at this day (YYYY-MM-DD) instead of 2026-11-08, to carry on where an earlier one stopped'
+        type: string
+        required: false
 permissions:
   contents: read
 concurrency:
@@ -53,9 +57,10 @@ jobs:
           DALE_WORKER_URL: ${{ vars.DALE_WORKER_URL }}
       - name: Set or clear only the arrival-count backfill lease and verify everything else is preserved
         if: startsWith(inputs.history_collection, 'backfill-')
-        run: node scripts/arrival-backfill-lease.mjs "${MODE#backfill-}"
+        run: node scripts/arrival-backfill-lease.mjs "${MODE#backfill-}" "$FIRST_DAY"
         env:
           MODE: ${{ inputs.history_collection }}
+          FIRST_DAY: ${{ inputs.backfill_first_day }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           DALE_WORKER_URL: ${{ vars.DALE_WORKER_URL }}

@@ -221,7 +221,8 @@ export interface LimitHealth {
     rawArchive?: { reason?: string; missing?: number; stuck?: number; lastSavedAt?: number | null };
     archive?: { reason?: string; reservedBytes?: number; rawByteLimit?: number; classAReserved32Days?: number; rawClassALimit32Days?: number;
       classBReserved32Days?: number; rawClassBLimit32Days?: number } };
-  arrivalConfidence?: { reason?: string; bytes?: number; byteLimit?: number; refusedRowLimit?: number; possibleGaps?: number; failures?: number };
+  arrivalConfidence?: { reason?: string; bytes?: number; byteLimit?: number; refusedRowLimit?: number; possibleGaps?: number; failures?: number;
+    days?: { refusedRowLimit?: number; unreadableRows?: number; incompleteDates?: number; noteFailures?: number } };
   transitTrouble?: { reason?: string; coverage?: { polls?: number; predictionOmissions?: number; status?: string; archiveGaps?: number } | null;
     budget?: Partial<Record<BudgetCounter, number>> & { limits?: Partial<Record<BudgetCounter, number>> };
     scratch?: { peakBytes?: number; byteLimit?: number }; ghostPendingDate?: string | null; ghostOldDate?: string | null; ghostOldSince?: number | null;
@@ -304,6 +305,10 @@ export function limitProblems({ collection: c, arrivalConfidence: a, transitTrou
   if (savedAt !== undefined && !(savedAt !== null && now - savedAt < RAW_QUIET_MS)) problems.push('The raw archive saved nothing in the last 10 minutes.');
   if (c?.rawArchive?.stuck) problems.push(`${c.rawArchive.stuck} raw answers are stuck and not archived.`);
   if (a?.refusedRowLimit) problems.push(`${a.refusedRowLimit} arrival history updates were refused for space.`);
+  if (a?.days?.refusedRowLimit) problems.push(`${a.days.refusedRowLimit} arrivals did not fit in the history by day.`);
+  if (a?.days?.unreadableRows) problems.push(`The history by day met an unreadable row ${a.days.unreadableRows} times.`);
+  if (a?.days?.noteFailures) problems.push(`Noting the schedule in the history by day failed ${a.days.noteFailures} times.`);
+  if (a?.days?.incompleteDates) problems.push(`Dates in the history by day missing part of their schedule: ${a.days.incompleteDates}.`);
   if (a?.possibleGaps === undefined) problems.push('The server did not say how many possible gaps arrival history has.');
   else if (a.possibleGaps > KNOWN_ARRIVAL_GAPS) problems.push(`Arrival history has ${a.possibleGaps} possible gaps, up from the one known gap.`);
   if (a?.failures === undefined) problems.push('The server did not say how many arrival history failures there were.');

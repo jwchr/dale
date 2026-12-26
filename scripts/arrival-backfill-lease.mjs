@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { waitForReadiness } from './collection-readiness.mjs';
 import { liveApiUrl } from '../src/domain/liveBus.ts';
+import { parseBackfillLease } from '../src/domain/backfillLease.ts';
 import { readActiveWorkerIdentity, workerProofDiagnostic } from './worker-content-identity.mjs';
 
 export const FLAG = 'ARRIVAL_BACKFILL';
@@ -20,11 +21,14 @@ export function safeLeaseFailure(error) {
 }
 const byName = list => [...list].sort((a, b) => a.name.localeCompare(b.name));
 
-/** mode: 'dry-run' | 'apply' sets a new lease; 'clear' removes it. Returns the new lease text, or null when cleared. */
-export async function setArrivalBackfillLease(env, mode, { fetchImpl = fetch, clock = Date.now, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)) } = {}) {
+/** mode: 'dry-run' | 'apply' sets a new lease, from `firstDay` (YYYY-MM-DD) when one is given; 'clear' removes it. Returns the new lease text, or null when cleared. */
+export async function setArrivalBackfillLease(env, mode, { firstDay = '', fetchImpl = fetch, clock = Date.now, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)) } = {}) {
   if (env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || env.GITHUB_REF !== 'refs/heads/main' || env.GITHUB_REPOSITORY !== 'jwchr/dale') throw failure('manual-main-required');
   const url = liveApiUrl(env.DALE_WORKER_URL);
   if (!url || !env.CLOUDFLARE_ACCOUNT_ID || !env.CLOUDFLARE_API_TOKEN || !['dry-run', 'apply', 'clear'].includes(mode)) throw failure('configuration-invalid');
+  // The Worker's own rule decides whether the lease is one it will follow, so a mistyped day never becomes a lease that does nothing.
+  const text = `${mode}:${clock() + (LEASE_MS[mode] ?? 0)}${firstDay ? ':' + firstDay : ''}`;
+  if (mode === 'clear' ? firstDay : !parseBackfillLease(text)) throw failure('configuration-invalid');
   const identity = () => readActiveWorkerIdentity(env, { fetchImpl });
   const health = async () => {
     const response = await fetchImpl(url + '/v1/collection', { signal: AbortSignal.timeout(15_000), redirect: 'error', cache: 'no-store' });
@@ -43,7 +47,7 @@ export async function setArrivalBackfillLease(env, mode, { fetchImpl = fetch, cl
     const first = await health();
     if (first?.enabled !== true || first.error || !plain('HISTORY_COLLECTION', 'enabled') || !plain('EARLIER_BUSES', 'public')) throw failure('lease-precondition');
   }
-  const lease = mode === 'clear' ? null : `${mode}:${clock() + LEASE_MS[mode]}`;
+  const lease = mode === 'clear' ? null : text;
   const kept = before.bindings.filter(b => b.name !== FLAG);
   const expected = byName(lease ? [...kept, { name: FLAG, type: 'plain_text', text: lease }] : kept);
   if (!isDeepStrictEqual(before, await identity())) throw failure('identity-changed');
@@ -67,7 +71,7 @@ export async function setArrivalBackfillLease(env, mode, { fetchImpl = fetch, cl
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    const lease = await setArrivalBackfillLease(process.env, process.argv[2]);
+    const lease = await setArrivalBackfillLease(process.env, process.argv[2], { firstDay: process.argv[3] ?? '' });
     console.log(lease ? `Backfill lease set: ${lease.split(':')[0]} until ${new Date(Number(lease.split(':')[1])).toISOString()}. Watch /v1/collection arrivalConfidence.backfill until state is done; the Worker may take up to five minutes to pick it up.`
       : 'Backfill lease removed; code, runtime and every other setting unchanged. Normal Worker deploys can run again.');
   } catch (error) {
