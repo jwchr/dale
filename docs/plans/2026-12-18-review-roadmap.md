@@ -82,7 +82,7 @@ terms do not allow it gets an owner-key page instead.
 | E5 | Trains and PATH in Get me home (`docs/plans/2026-12-10-trains-and-path-home.md`) | D103 | See the plan | open |
 | E6 | Gate countdown without GPS; hide direction buttons while in New York; Chase page redesign | D96, D97, D98 | See the decisions | open |
 | E7 | "Get me close" and "To my doorstep" | D88 | See the decision | open |
-| E8 | Chase by car: which stop the car can still reach first; open that stop in Google Maps (a map link or the phone's share sheet, which Android Auto picks up) | chat, Nov-Dec | Chase by car names the stop to drive to with routed drive minutes, and one tap opens it in Google Maps | open |
+| E8 | Chase by car: which stop the car can still reach first; open that stop in Google Maps (a map link or the phone's share sheet, which Android Auto picks up) | chat, Nov-Dec | Chase by car names the stop to drive to with routed drive minutes, and one tap opens it in Google Maps | in progress: step 1 is drive times worked out on the phone; step 2 is the screen; then the driving view and the owner's car link |
 | E9 | Alert when a gate is assigned; gate-change notice | chat, Nov 28 | While Dale is open, following a Port Authority bus shows its gate, and a banner and one buzz tell the rider when a gate is posted or changes | done Dec 25, #557 (alerts on a locked phone still need the owner's secrets) |
 | E10 | Top speed, current speed and Dale's own arrival estimate on the bus check page | chat, Nov 28 | The bus check page shows the bus's current and top speed and Dale's estimate next to NJ Transit's, each labeled with its source | done Dec 25, #558 |
 | E11 | Desktop layout (the app is phone width on a big screen) | chat, Dec 2 | A wide screen matches the Dec 2 desktop mock-up Jeff liked, and the 390 px phone layout is unchanged | done Dec 25, #570 |
@@ -90,7 +90,7 @@ terms do not allow it gets an owner-key page instead.
 | E13 | Data page totals for the past day, 7 days and month (today "N/A"); Stats link easier to reach | chat | No "N/A" for a period that has saved data; Stats is one tap from the main page | done (#576); the totals count since Dec 25, 8:41 PM ET |
 | E14 | Fare zones on the main page | chat, Dec 5 | The main page shows the fare zone of the saved trip's start and end stops | done, #560 |
 | E15 | Detour watching | chat | A saved trip shows a line when NJ Transit posts a detour for its route | done, #561 (with C3) |
-| E16 | Storm center | chat | One page collects active weather alerts and road conditions for the commute, each with source and age | built Dec 26 |
+| E16 | Storm center | chat | One page collects active weather alerts and road conditions for the commute, each with source and age | done Dec 26 (#588), live |
 | E17 | Train lateness stats | chat | Stats shows train lateness by line like it does for buses, with the sample size | open |
 
 ## F. Housekeeping
