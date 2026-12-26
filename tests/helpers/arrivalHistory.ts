@@ -55,7 +55,10 @@ export function archive() {
   const putSchedule = (version: string, change?: (copy: typeof ds) => void) => {
     const copy = structuredClone(ds); copy.meta.feedVersion = version; change?.(copy);
     const raw = Buffer.from(JSON.stringify(copy)), hash = sha(raw);
-    objects.set(`v1/schedules/${sha(version).slice(0, 24)}/${hash}.json.gz`, gzipSync(raw));
+    const key = `v1/schedules/${sha(version).slice(0, 24)}/${hash}.json.gz`, gzip = gzipSync(raw);
+    objects.set(key, gzip);
+    objects.set(`${key}.manifest.json`, Buffer.from(JSON.stringify({ v: 1, kind: 'schedule', feedVersion: version, rawSHA256: hash, rawBytes: raw.byteLength,
+      gzipSHA256: sha(gzip), gzipBytes: gzip.byteLength })));
     return `${version}:${hash}`;
   };
   let lists = 0, gets = 0;

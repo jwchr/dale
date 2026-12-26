@@ -1,7 +1,7 @@
 import { BOARD_SIGHTINGS_PER_BUNDLE } from './ghost-board-store';
 import { isTroubleRoute, type BoardSighting } from './ghost-rollup';
 import { validVehicleId } from '../src/domain/liveBus';
-import { HISTORY_INTERVAL_MS } from './history-journal';
+import { HISTORY_INTERVAL_MS, nextPollAt } from './history-journal';
 import { NjtError, type Credentials } from './njt-client';
 import { BOARD_ROWS_MAX, parsedBoardDvRows, parseSchedDepTime, rowVariant, type DvRow } from './gates';
 import { reserveRequests, type RequestBudget } from './request-budget';
@@ -471,7 +471,7 @@ export class BusDvArchive {
     };
     if (now < (s.pauseUntil ?? 0)) return refusal('rate-limited');
     if (!this.credentials.NJT_API_USERNAME?.trim() || !this.credentials.NJT_API_PASSWORD?.trim()) return refusal('configuration-missing');
-    if (now - (s.lastPollAt ?? -Infinity) < HISTORY_INTERVAL_MS) return;
+    if (s.lastPollAt !== undefined && now < nextPollAt(s.lastPollAt)) return;
     const mint = !s.token || now - s.token.mintedAt >= TOKEN_AGE_MS || now < s.token.mintedAt;
     s.mints = s.mints.filter(at => at > now - DAY);
     // Three logins a day. One refused token re-logs in at once, but the last login waits an hour after

@@ -14,5 +14,5 @@ it.each(['7:51 p.m.', '7:51 p. m.', '1:05 a. m.'])('Spanish sentences ending on 
     expect(text).not.toMatch(/\.\.$/);
     expect(text.endsWith('.')).toBe(true);
   }
-  expect(strings.en.live.rows.notStarted('7:51 PM')).toBe('No live estimate yet. Scheduled to start its route at 7:51 PM.');
+  expect(strings.en.live.rows.notStarted('7:51 PM')).toBe('No live estimate yet. Due to start its route at 7:51 PM.');
 });

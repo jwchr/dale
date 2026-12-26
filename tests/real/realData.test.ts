@@ -130,3 +130,17 @@ function sample(date: string): { line: string; query: string }[] {
     return [1, 2].flatMap((n) => { const key = keys[Math.floor(keys.length * n / 3)]; return key ? [{ line, query: confidenceQueryString(key) }] : []; });
   });
 }
+
+// Both places are public. This check would have caught the search that failed from its release on Dec 22 until Dec 26.
+it('works out road times for "Get me to New York"', async () => {
+  const response = await fetch(`${api}/v1/road-times`, {
+    method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://jwchr.github.io' }, signal: AbortSignal.timeout(45_000),
+    body: JSON.stringify({ origin: { lat: 40.9287, lon: -74.0385 }, stops: [{ id: 'station', lat: 40.9352, lon: -74.0293 }] }),
+  });
+  expect(response.status, 'Road times are down: every bus in "Get me to New York" shows no drive time').toBe(200);
+  const { stops } = await response.json() as { stops: { id: string; driveMeters: number; driveMin: number }[] };
+  expect(stops).toHaveLength(1);
+  expect(stops[0]!.driveMeters).toBeGreaterThan(1_000);
+  expect(stops[0]!.driveMeters).toBeLessThan(5_000);
+  expect(stops[0]!.driveMin).toBeGreaterThan(0);
+});

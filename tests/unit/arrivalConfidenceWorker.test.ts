@@ -1,5 +1,6 @@
-import { MAX_CONFIDENCE_BYTES } from '../../worker/arrival-confidence';
-import { A_LIMIT } from '../../worker/history-archive';
+import { ArrivalConfidence, CATCH_UP_MS, MAX_CONFIDENCE_BYTES } from '../../worker/arrival-confidence';
+import { A_LIMIT, B_LIMIT } from '../../worker/history-archive';
+import { scheduleCopies } from '../../worker/schedule-copy';
 import { DatabaseSync } from 'node:sqlite';
 import { gzipSync } from 'node:zlib';
 import { describe, expect, it, vi } from 'vitest';
@@ -67,10 +68,11 @@ describe('live fold inside the collector', () => {
     const last = at('20261110', '07:03');
     insert(h.db, last, [record('T1@20261110', last, [0, '1'])], 'older-schedule');
     h.confidence.fold(NOW, h.spare);
+    h.confidence.fold(NOW + CATCH_UP_MS, h.spare);
     const answer = h.confidence.answer(key);
     expect(answer).toMatchObject({ state: 'ready', samples: 5, firstServiceDate: '2026-11-03', lastServiceDate: '2026-11-09',
       oneMinute: expect.arrayContaining([expect.objectContaining({ fromMinute: 3, count: 5 })]) });
-    expect(h.confidence.status()).toMatchObject({ folds: 1, arrivals: 5, rows: 1, cells: 1, otherSchedule: 1, checkpointAt: last });
+    expect(h.confidence.status()).toMatchObject({ folds: 2, arrivals: 5, rows: 1, cells: 1, otherSchedule: 1, checkpointAt: last });
   });
   it('a refused write budget keeps the checkpoint and the next fold catches up; other schedules are skipped and counted', () => {
     const h = harness();
@@ -81,8 +83,73 @@ describe('live fold inside the collector', () => {
     expect(h.confidence.status()).toMatchObject({ checkpointAt: null, folds: 0, arrivals: 0, reason: 'waiting' });
     expect(h.db.prepare('SELECT COUNT(*) AS n FROM dale_arrival_rows').get()!.n).toBe(0);
     h.confidence.fold(NOW + FOLD_MS, h.spare);
-    expect(h.confidence.status()).toMatchObject({ folds: 1, arrivals: 6, otherSchedule: 1, reason: 'ready' });
+    h.confidence.fold(NOW + FOLD_MS + CATCH_UP_MS, h.spare);
+    expect(h.confidence.status()).toMatchObject({ folds: 2, arrivals: 6, otherSchedule: 1, reason: 'ready' });
     expect(h.confidence.answer(key)).toMatchObject({ samples: 6 });
+  });
+  describe('a schedule switch between two folds', () => {
+    // Three mornings saved under the earlier schedule, where the bus was due 5 minutes earlier, two under the live one.
+    const switched = (missing = false) => {
+      const h = harness(), a = archive(), older = a.putSchedule('older-version', copy => {
+        const trip = copy.trips.find(t => t.id === 'T1')!; trip.times = trip.times.map(t => t === null ? t : t - 300); delete trip.arrivals;
+      }), stopped = vi.fn();
+      if (missing) a.objects.clear();
+      insert(h.db, at('20261101', '06:00'), [], older);
+      WEEKDAYS.slice(0, 5).forEach((date, i) => {
+        const key = i < 3 ? older : 'ctx';
+        insert(h.db, at(date, '06:58'), [record(`T1@${date}`, at(date, '06:58'))], key);
+        insert(h.db, at(date, '07:03'), [record(`T1@${date}`, at(date, '07:03'), [0, '1'])], key);
+      });
+      return { h, a, stopped, confidence: new ArrivalConfidence(h.storage, ds, 'ctx', undefined, undefined, scheduleCopies(h.storage, a.reader, stopped)) };
+    };
+    it('counts the batches from before it with the schedule they were saved under, and reads that schedule once', async () => {
+      const { h, a, confidence } = switched();
+      await confidence.foldAll(NOW, h.spare);
+      expect(confidence.status()).toMatchObject({ folds: 1, arrivals: 3, otherSchedule: 0, failures: 0, checkpointAt: at(WEEKDAYS[2]!, '07:03') });
+      expect(a.counts()).toEqual({ lists: 0, gets: 2 });
+      expect(h.db.prepare('SELECT SUM(class_b) AS b FROM dale_archive_days').get()!.b).toBe(2);
+      await confidence.foldAll(NOW + CATCH_UP_MS, h.spare);
+      expect(confidence.status()).toMatchObject({ folds: 2, arrivals: 5, otherSchedule: 0, possibleGaps: 0 });
+      const { cells } = JSON.parse(String(h.db.prepare('SELECT body FROM dale_arrival_rows WHERE hour=7').get()!.body)) as { cells: Record<string, ConfidenceCell> };
+      expect(cells[cellId(key)]).toMatchObject({ f: '20261105', l: '20261106' });
+      const earlier = JSON.parse(String(h.db.prepare('SELECT body FROM dale_arrival_rows WHERE hour=6').get()!.body)) as { cells: Record<string, ConfidenceCell> };
+      expect(earlier.cells[cellId({ ...key, schedMinute: 415 })]).toMatchObject({ f: '20261102', l: '20261104' });
+      expect(a.counts()).toEqual({ lists: 0, gets: 2 });
+    });
+    it('waits when the archive does not answer or the request limit is reached, and loses nothing', async () => {
+      const { h, a, stopped, confidence } = switched();
+      a.hooks.onGet = () => Promise.reject(new Error('r2 down'));
+      await confidence.foldAll(NOW, h.spare);
+      expect(confidence.status()).toMatchObject({ folds: 0, arrivals: 0, failures: 1, checkpointAt: null });
+      delete a.hooks.onGet;
+      const { gets } = a.counts();
+      await confidence.foldAll(NOW + CATCH_UP_MS - 1, h.spare);
+      expect(a.counts().gets).toBe(gets);
+      h.db.prepare('UPDATE dale_archive_days SET class_b=?').run(B_LIMIT - 1);
+      await confidence.foldAll(NOW + CATCH_UP_MS, h.spare);
+      expect(a.counts().gets).toBe(gets);
+      expect(stopped).toHaveBeenCalledExactlyOnceWith('r2-budget', NOW + CATCH_UP_MS);
+      h.db.prepare('UPDATE dale_archive_days SET class_b=0').run();
+      await confidence.foldAll(NOW + 2 * CATCH_UP_MS, h.spare);
+      expect(confidence.status()).toMatchObject({ arrivals: 3, otherSchedule: 0, failures: 2 });
+    });
+    it('reads and writes nothing when the spare write budget is used up', async () => {
+      const { h, a, stopped, confidence } = switched(), ledger = () => h.db.prepare('SELECT COUNT(*) AS n FROM dale_archive_days').get()!.n;
+      await confidence.foldAll(NOW, () => false);
+      expect(a.counts().gets).toBe(0);
+      expect(ledger()).toBe(0);
+      expect(stopped).toHaveBeenCalledExactlyOnceWith('write-budget', NOW);
+      expect(confidence.status()).toMatchObject({ folds: 0, checkpointAt: null });
+      await confidence.foldAll(NOW + CATCH_UP_MS, h.spare);
+      expect(confidence.status()).toMatchObject({ arrivals: 3, otherSchedule: 0 });
+    });
+    it('skips and counts batches whose schedule has no valid copy, and goes on', async () => {
+      const { h, confidence } = switched(true);
+      await confidence.foldAll(NOW, h.spare);
+      expect(confidence.status()).toMatchObject({ folds: 1, arrivals: 0, otherSchedule: 7, failures: 0 });
+      await confidence.foldAll(NOW + CATCH_UP_MS, h.spare);
+      expect(confidence.status()).toMatchObject({ folds: 2, arrivals: 2, otherSchedule: 7 });
+    });
   });
   it('names the storage cap when new rows would pass it, not the write budget (Neon DEEP Nov 26)', () => {
     const h = harness();

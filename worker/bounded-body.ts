@@ -26,6 +26,6 @@ export async function readCapped(stream: ReadableStream<Uint8Array>, maxBytes: n
   return bytes;
 }
 
-export function gunzipCapped(bytes: ArrayBuffer, maxBytes: number, wait?: <T>(read: () => Promise<T>) => Promise<T>, exact = false) {
+export function gunzipCapped(bytes: ArrayBuffer | Uint8Array<ArrayBuffer>, maxBytes: number, wait?: <T>(read: () => Promise<T>) => Promise<T>, exact = false) {
   return readCapped(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')), maxBytes, wait, exact);
 }
