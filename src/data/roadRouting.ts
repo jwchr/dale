@@ -6,7 +6,7 @@ export type RoadRequest =
 
 export type RoadAnswer = { type: 'failed' } | {
   type: 'drive'; id: number;
-  result: { state: 'outside' } | { state: 'ready'; drives: readonly (Drive | undefined)[] };
+  result: { state: 'outside' } | { state: 'ready'; mapDate: string; drives: readonly (Drive | undefined)[] };
 };
 
 /** 600 KB: a minute is enough even on a weak signal. Without a limit a stalled download never offers "Try again". */
@@ -32,7 +32,7 @@ export function roadRouting(send: (answer: RoadAnswer) => void, fetchRoads: type
         const { lat, lon } = request.from;
         const inside = lat >= south && lat <= north && lon >= west && lon <= east;
         send({ type: 'drive', id: request.id, result: inside
-          ? { state: 'ready', drives: driveFrom(roads, request.from, request.stops) }
+          ? { state: 'ready', mapDate: roads.header.osmBase, drives: driveFrom(roads, request.from, request.stops) }
           : { state: 'outside' } });
       }
     } catch {

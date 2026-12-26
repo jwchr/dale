@@ -169,6 +169,7 @@ export async function runRawDrillCli(args, env, request = fetch, print = console
       async get(key) {
         const response = await read('/get', { key });
         if (!response) return null;
+        if (!response.body) return new Uint8Array(0);
         // Counted while it arrives: a damaged object must not fill the memory before its size is checked.
         const parts = [];
         let size = 0;
@@ -177,7 +178,8 @@ export async function runRawDrillCli(args, env, request = fetch, print = console
           if (size > MAX_RAW) throw new Error('reader-failed');
           parts.push(part);
         }
-        return new Uint8Array(Buffer.concat(parts, size));
+        const joined = Buffer.concat(parts, size);
+        return new Uint8Array(joined.buffer, joined.byteOffset, joined.byteLength);
       },
     };
     result = await drill({ bucket, days: values.days?.split(','),
