@@ -459,12 +459,10 @@ export function driveFrom(
     slowest && other[i] && (other[i]!.seconds > slowest.seconds ? other[i] : slowest), drive));
 }
 
-/** The roads the car may be on. Roads that meet where the car is count once. */
+/** The roads the car may be on: the nearest one its heading fits, and any other about as near. Roads that meet where the car is count once. */
 function carStarts(graph: RoadGraph, from: RoadPoint, headingFits: (bearing: number) => boolean): MatchedRoad[] {
   const seen = new Set<number>();
-  const matches = matchRoads(graph, from, SNAP_M, false);
-  return matches.filter(match => {
-    if (match.metres > matches[0]!.metres + UNSURE_M) return false;
+  const fitting = matchRoads(graph, from, SNAP_M, false).filter(match => {
     const edge = graph.edges[match.edge]!;
     if (match.fraction === 0 || match.fraction === 1) {
       const vertex = match.fraction === 0 ? edge.a : edge.b;
@@ -472,6 +470,7 @@ function carStarts(graph: RoadGraph, from: RoadPoint, headingFits: (bearing: num
     }
     return [0, 1].some(direction => canDrive(edge, direction) && headingFits(match.heading + direction * 180));
   });
+  return fitting.filter(match => match.metres <= fitting[0]!.metres + UNSURE_M);
 }
 
 /** The bearing on which `arc` sets off. */
