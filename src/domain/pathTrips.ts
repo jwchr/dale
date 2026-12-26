@@ -1,3 +1,4 @@
+import type { LiveTrainTimes } from './liveTrainTimes';
 import { currentPathRow, type PathArrival } from './livePath';
 import { PARK_AND_WALK, type NyNowWindow } from './nyNow';
 import { railTrips, RAIL_TIME_ZONE, type RailSchedule, type RailTrip } from './railSchedule';
@@ -47,6 +48,7 @@ function usualHomeTiming(ready: number, departure: number) {
   }
 }
 
+/** Timetable only for the train: it leaves Hoboken 39 minutes or more after the walk to PATH starts, before NJ Transit lists it. */
 export function pathHome(schedule: RailSchedule, stations: readonly HomeStation[], legs: ReadonlyMap<number, LastLeg>,
   now: number, rows: readonly PathArrival[]): PathHome | undefined {
   const hoboken = schedule.stations.findIndex(station => station.name === 'Hoboken');
@@ -82,7 +84,7 @@ export function pathHome(schedule: RailSchedule, stations: readonly HomeStation[
 type PathWindow = Pick<NyNowWindow, 'mode' | 'start' | 'end'> & { now?: number };
 
 export function pathToNy(schedule: RailSchedule, stations: readonly HomeStation[], drives: readonly (Drive | undefined)[],
-  window: PathWindow, rows: readonly PathArrival[], liveArrival?: (train: RailTrip) => number | undefined): PathToNy | undefined {
+  window: PathWindow, rows: readonly PathArrival[], liveTimes?: (train: RailTrip) => LiveTrainTimes): PathToNy | undefined {
   const hoboken = schedule.stations.findIndex(station => station.name === 'Hoboken');
   if (hoboken < 0) return;
   const live = rows.filter(row => row.station === 'HOB' && row.direction === 'NY' && row.target === '33S'
@@ -99,8 +101,10 @@ export function pathToNy(schedule: RailSchedule, stations: readonly HomeStation[
       limit: Number.MAX_SAFE_INTEGER, directOnly: true });
     if (found.state === 'outside-timetable') return;
     for (const train of found.trips) {
-      const leaveBy = train.departs - toPlatform;
-      const hobokenAt = liveArrival?.(train) ?? train.arrives;
+      const times = liveTimes?.(train);
+      const leaveBy = (times?.boards ?? train.departs) - toPlatform;
+      const hobokenAt = times ? times.arrives : train.arrives;
+      if (hobokenAt === undefined || leaveBy < window.start) continue;
       const ready = hobokenAt + HOBOKEN_CHANGE;
       const row = live.find(path => path.expectedAt >= ready);
       const gap = usualPathGap(ready);

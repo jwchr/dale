@@ -28,14 +28,25 @@ export function liveTrainTimes(trip: RailTrip, stations: RailSchedule['stations'
       arrival: train && feedAt !== null ? liveCall(train, stations[leg.to]!.stopIds, leg.arrives, feedAt) : undefined,
     };
   });
-  const firstArrival = legs[0]?.arrival;
-  const nextDeparture = legs[1]?.departure ?? trip.legs[1]?.departs;
-  const waitMs = firstArrival !== undefined && nextDeparture !== undefined ? nextDeparture - firstArrival : trip.change?.waitMs;
+  // Either train alone can shorten the wait; the timetable stands in for the one without a reading.
+  const next = trip.legs[1];
+  const waitMs = next && (legs[1]?.departure ?? next.departs) - (legs[0]?.arrival ?? trip.legs[0].arrives);
+  const change = waitMs === undefined ? undefined : { waitMs, tight: waitMs < MIN_CHANGE_SECAUCUS_MS, missed: waitMs < MIN_CHANGE_MS };
+  const live = legs[0]?.departure, status = trainDelay(live, trip.departs)?.status;
+  // Less than a minute off shows as on time, so every clock and total starts from the timetable minute.
+  const departs = live !== undefined && status !== 'onTime' ? live : trip.departs;
+  // Be at the station for whichever comes first, the timetable or an early train.
+  const boards = Math.min(departs, trip.departs);
+  const arrives = legs.at(-1)?.arrival ?? trip.arrives;
   return {
     legs,
-    departs: legs[0]?.departure ?? trip.departs,
-    arrives: legs.at(-1)?.arrival ?? trip.arrives,
-    change: waitMs === undefined ? undefined : { waitMs, tight: waitMs < MIN_CHANGE_SECAUCUS_MS, missed: waitMs < MIN_CHANGE_MS },
+    boards,
+    departs,
+    /** How much sooner than the timetable's the rider has to leave. */
+    earlyMs: trip.departs - boards,
+    /** Unknown after a missed connection, or when a late train has already passed the timetable's arrival. */
+    arrives: change?.missed || arrives <= departs ? undefined : arrives,
+    change,
     feedAt: legs.some(leg => leg.departure !== undefined || leg.arrival !== undefined) ? feedAt : null,
   };
 }

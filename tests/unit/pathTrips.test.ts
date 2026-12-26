@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { PathArrival } from '../../src/domain/livePath';
+import type { LiveTrainTimes } from '../../src/domain/liveTrainTimes';
 import { pathHome, pathToNy, usualPathGap } from '../../src/domain/pathTrips';
-import { parseRailSchedule } from '../../src/domain/railSchedule';
+import { parseRailSchedule, type RailTrip } from '../../src/domain/railSchedule';
 import { homeStations, type LastLeg } from '../../src/domain/trainsHome';
 import { trainsHomeStrings } from '../../src/ui/trainsHomeStrings';
 import { eastOf, HOBOKEN, NEAR, NEXT, railFixture, SECAUCUS, type FixtureTrain } from '../helpers/railFixture';
@@ -32,10 +33,13 @@ function getHome(trains: FixtureTrain[], rows: PathArrival[] = [], legs = lastLe
   const schedule = makeSchedule(trains);
   return pathHome(schedule, homeStations(schedule, home), legs, now, rows);
 }
+const timed = (train: RailTrip, arrives: number | undefined = train.arrives, boards = train.departs): LiveTrainTimes => ({
+  legs: [], boards, departs: boards, earlyMs: train.departs - boards, arrives, change: undefined, feedAt: null,
+});
 function getNy(trains: FixtureTrain[], mode: 'now' | 'leave' | 'arrive' = 'now', rows: PathArrival[] = [], end = at('08:30'),
-  liveArrival?: Parameters<typeof pathToNy>[5], start = at('07:00')) {
+  liveTimes?: Parameters<typeof pathToNy>[5], start = at('07:00')) {
   const schedule = makeSchedule(trains);
-  return pathToNy(schedule, homeStations(schedule, home), [drive], { mode, start, end, now: at('07:00') }, rows, liveArrival);
+  return pathToNy(schedule, homeStations(schedule, home), [drive], { mode, start, end, now: at('07:00') }, rows, liveTimes);
 }
 
 describe('home by PATH', () => {
@@ -172,7 +176,7 @@ describe('New York by PATH', () => {
   });
 
   it('uses a late NJ Transit arrival for the connection and keeps the timetable leave-by', () => {
-    const trip = getNy([inbound(430, 450)], 'now', [to33rd('07:40'), to33rd('07:45')], at('08:30'), () => at('07:36'));
+    const trip = getNy([inbound(430, 450)], 'now', [to33rd('07:40'), to33rd('07:45')], at('08:30'), train => timed(train, at('07:36')));
     expect(trip).toMatchObject({
       train: { leaveBy: at('07:04') }, hobokenAt: at('07:36'), arrivalAt: at('08:02'),
       path: { kind: 'live', expectedAt: at('07:45') },
@@ -181,8 +185,19 @@ describe('New York by PATH', () => {
 
   it('keeps earlier direct trips that live arrivals can make faster', () => {
     const trip = getNy([inbound(430, 450, 'first'), inbound(440, 449, 'second')], 'now', [], at('08:30'),
-      train => train.legs[0].trainNumber === 'second' ? at('07:50') : undefined);
+      train => timed(train, train.legs[0].trainNumber === 'second' ? at('07:50') : undefined));
     expect(trip?.train.legs[0].trainNumber).toBe('first');
+  });
+
+  it('leaves sooner for an early train, and drops it once that time has passed', () => {
+    const early = (minutes: number) => getNy([inbound(430, 450)], 'now', [], at('08:30'),
+      train => timed(train, train.arrives, train.departs - minutes * minute))?.train.leaveBy;
+    expect(early(4)).toBe(at('07:00'));
+    expect(early(5)).toBeUndefined();
+  });
+
+  it('drops a train whose arrival at Hoboken is unknown', () => {
+    expect(getNy([inbound(430, 450)], 'now', [], at('08:30'), train => ({ ...timed(train), arrives: undefined }))).toBeUndefined();
   });
 
   it('judges board age at search time, even for a future Leave window', () => {

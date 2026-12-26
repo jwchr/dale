@@ -118,11 +118,12 @@ export function useTrainsToNy(origin: RoadPoint | undefined, window: NyNowWindow
     if (!schedule || !drives || !pathWindow) return;
     if (!rows.length && !pathTrainBoard) return usualPath;
     return pathToNy(schedule, stations, drives, pathWindow, rows, pathTrainBoard
-      ? train => liveTrainTimes(train, schedule.stations, pathTrainBoard).legs[0]?.arrival : undefined);
+      ? train => liveTrainTimes(train, schedule.stations, pathTrainBoard) : undefined);
   }, [schedule, drives, stations, pathWindow, pathTrainBoard, usualPath]);
   const path = usePathChoice(searchPath, now, trip => !!window && trip.train.leaveBy >= window.start);
   return {
-    trains: useTrainReadings(schedule, foundTrains, visible, minute, snapshot),
+    trains: useTrainReadings(schedule, foundTrains, visible, minute, snapshot)
+      .filter(({ train, times }) => window && train.leaveBy - times.earlyMs >= window.start),
     path: path && schedule ? { trip: path, times: liveTrainTimes(path.train, schedule.stations, pathTrainBoard) } : undefined,
     mapDate: found?.mapDate,
     outside: result?.state === 'outside-timetable',
@@ -161,10 +162,10 @@ export function useTrainsHome(home: RoadPoint & { id: string } | undefined, now:
   const searchPath = useMemo(() => (rows: readonly PathArrival[]) => schedule && legs
     ? pathHome(schedule, stations, legs.from, minute * 60_000, rows) : undefined, [schedule, stations, legs, minute]);
   const path = usePathChoice(searchPath, now, trip => trip.leaveBy >= now);
-  const snapshot = useTrainSnapshot(visible.length > 0 || !!path);
-  const trains = useTrainReadings(schedule, foundTrains, visible, minute, snapshot);
-  return { outside: result?.state === 'outside-timetable', trains, legs: legs?.from, mapDate: legs?.mapDate,
-    path: path && schedule ? { trip: path, times: liveTrainTimes(path.train, schedule.stations, snapshot) } : undefined };
+  const snapshot = useTrainSnapshot(visible.length > 0);
+  const trains = useTrainReadings(schedule, foundTrains, visible, minute, snapshot)
+    .filter(({ times }) => times.boards - PABT_TO_PENN.minutes * 60_000 >= now);
+  return { outside: result?.state === 'outside-timetable', trains, legs: legs?.from, mapDate: legs?.mapDate, path };
 }
 
 /** The line's name on its own color, as NJ Transit's maps show it. */
@@ -193,9 +194,6 @@ export function TrainDepartureNote({ train, times, lang, clock }: { train: RailT
   return <span className="train-delay">{s.delay[delay.status](delay.minutes)}{delay.status === 'late' && <>{', '}<span className="nowrap">{clock(times.departs)}</span></>}</span>;
 }
 
-export const trainDepartureClock = (train: RailTrip, times: LiveTrainTimes) =>
-  trainDelay(times.legs[0]?.departure, train.departs)?.status === 'early' ? times.departs : train.departs;
-
 export function trainReadingAge(trains: readonly { times: LiveTrainTimes }[], now: number, lang: Lang) {
   const feedAt = trains.find(({ times }) => times.feedAt !== null)?.times.feedAt;
   if (feedAt == null) return undefined;
@@ -204,22 +202,22 @@ export function trainReadingAge(trains: readonly { times: LiveTrainTimes }[], no
 
 /** When a rider on this train gets to their own stop, if the connection and last leg can be timed. */
 export const trainHomeAt = (times: LiveTrainTimes, leg: LastLeg | undefined) =>
-  leg && !times.change?.missed ? times.arrives + leg.minutes * 60_000 : undefined;
+  leg && times.arrives !== undefined ? times.arrives + leg.minutes * 60_000 : undefined;
 
 export function TrainRow({ train, times, leg, lang, clock, day }: {
   train: TrainHome; times: LiveTrainTimes; leg?: LastLeg; lang: Lang; clock: (at: number) => string; day: (at: number) => string;
 }) {
   const s = trainsHomeStrings[lang], first = train.legs[0], home = trainHomeAt(times, leg);
-  const departs = trainDepartureClock(train, times), departure = (at: number) => `${day(at)}${clock(at)}`;
+  const departure = (at: number) => `${day(at)}${clock(at)}`;
   return (
     <li>
       <div className="dep train-dep">
         <span className="train-head"><span className="route-badge">{s.train}</span><LineName code={first.line} /></span>
-        <strong className="train-leave">{s.leaveBy(clock(train.departs - PABT_TO_PENN.minutes * 60_000), PABT_TO_PENN.minutes)}</strong>
-        <span><span className="dep-sub">{s.leaves}</span> <span className="dep-time">{departure(departs)}</span>{' '}
+        <strong className="train-leave">{s.leaveBy(clock(times.boards - PABT_TO_PENN.minutes * 60_000), PABT_TO_PENN.minutes)}</strong>
+        <span><span className="dep-sub">{s.leaves}</span> <span className="dep-time">{departure(times.boards)}</span>{' '}
           <span className="dep-sub"><TrainDepartureNote train={train} times={times} lang={lang} clock={departure} /></span></span>
         <TrainChange train={train} times={times} lang={lang} clock={clock} />
-        <span className="dep-sub">{s.arrives(clock(times.arrives), train.station.name)}</span>
+        {times.arrives !== undefined && <span className="dep-sub">{s.arrives(clock(times.arrives), train.station.name)}</span>}
         {leg && home && <span className="dep-sub">{(leg.onFoot ? s.onFoot : s.drive)(leg.minutes, leg.metres)}{', '}
           <strong className="train-home">{s.home(clock(home))}</strong></span>}
       </div>
