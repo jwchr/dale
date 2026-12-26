@@ -22,18 +22,22 @@ const postedDate = (ymd: string, lang: Lang) => {
  */
 function TunnelLine({ tunnel, lang, refresh, read }: { tunnel: NonNullable<ReturnType<typeof tunnelReading>>; lang: Lang; refresh: () => void; read: LatestRead }) {
   const s = tripNoticeStrings[lang];
-  const [asked, setAsked] = useState(false), [answer, setAnswer] = useState('');
+  const [tap, setTap] = useState<'none' | 'checking' | 'failed'>('none'), [answer, setAnswer] = useState('');
   const at = s.tunnelAt(readingTime(tunnel.timeStamp as string, lang));
-  useEffect(() => { if (asked && read === 'ok') { setAsked(false); setAnswer(at); } }, [read]);
-  const shown = !asked ? at : read === 'failed' ? s.checkFailed(at) : s.checking;
+  // A tap is over when its read ends, either way: a failed one stays on the line until a newer read works, and Dale's own later reads say nothing.
+  useEffect(() => {
+    if (read === 'ok') { setAnswer(tap === 'checking' ? at : ''); setTap('none'); }
+    else if (read === 'failed' && tap === 'checking') setTap('failed');
+  }, [read]);
+  const shown = tap === 'checking' ? s.checking : tap === 'failed' ? s.checkFailed(at) : at;
   // The dot and the last number each stay with the words before them on a narrow phone, and the time is bold (design checks).
   const [before, time, after] = crossingLine({ ...tunnel, crossingDisplayName: s.tunnelName }, lang).replace(' · ', '\u00a0· ').replace(/ (\d+\))$/, '\u00a0$1').split(/(\d[\d,.]* min)/, 3);
   return <>
-    <button type="button" className="trip-tunnel" onClick={() => { setAsked(true); refresh(); }}>
+    <button type="button" className="trip-tunnel" onClick={() => { setTap('checking'); refresh(); }}>
       {before}<strong>{time}</strong>{after}{' '}
       <span className="small muted">{shown}<span aria-hidden="true">{'\u00a0'}↻</span><span className="sr-only">. {s.refresh}</span></span>
     </button>
-    <span className="sr-only" role="status">{asked ? shown : answer}</span>
+    <span className="sr-only" role="status">{tap === 'none' ? answer : shown}</span>
   </>;
 }
 

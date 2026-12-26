@@ -93,14 +93,21 @@ test('a tap on the tunnel line asks again, says so, and keeps the last reading w
   release();
   await expect(line).toContainText('12 min (usually 9) Port Authority, 7:48 AM, check failed');
   await expect(page.getByRole('status').filter({ hasText: 'check failed' })).toHaveCount(1);
+  // Dale's own next read is silent even after a failed tap; one that works clears the message (Codex, #601).
+  await page.clock.runFor(5 * 60_000 + 1000);
+  await expect.poll(() => reads).toBe(4);
+  await expect(line).toContainText('7:48 AM, check failed');
   answers = true;
+  release();
+  await expect(line).toHaveText(/7:48 AM\s↻\. Refresh$/);
+  await expect(page.getByRole('status').filter({ hasText: '7:48 AM' })).toHaveCount(0);
   await line.click();
   await expect(line).toContainText('checking…');
   release();
   await expect(line).toHaveText(/7:48 AM\s↻\. Refresh$/);
   // Later reads on their own never say they are checking.
   await page.clock.runFor(5 * 60_000 + 1000);
-  await expect.poll(() => reads).toBe(5);
+  await expect.poll(() => reads).toBe(6);
   await expect(line).not.toContainText('checking');
   release();
 });
