@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { createLiveTrainsLoader, type LiveTrainsSnapshot } from '../../src/data/liveTrains';
-import { liveTrainTimes, trainDelay } from '../../src/domain/liveTrainTimes';
+import { arrivesInTime, liveTrainTimes, placingArrival, trainDelay, trainsShown } from '../../src/domain/liveTrainTimes';
 import { LIVE_TRAINS_SOURCE, trainNumber, type LiveTrain, type LiveTrainStop } from '../../src/domain/liveTrains';
 import { parseRailSchedule, railTrips, type RailSchedule } from '../../src/domain/railSchedule';
 import { NEAR, PENN, railFixture, SECAUCUS, type FixtureTrain } from '../helpers/railFixture';
@@ -198,4 +198,27 @@ it('matches a departure after midnight to the prior service date', () => {
   const reading = { ...snapshot(live([['penn', 780, 180]]), live([['penn', 900, 300]], '91', nextDate)), feedAt: clock };
   expect(planned.legs[0].date).toBe(date);
   expect(liveTrainTimes(planned, s.stations, reading).departs).toBe(Date.parse('2026-12-29T05:23:00Z'));
+});
+
+it('places a train by its arrival at the minute search until it falls behind or catches up', () => {
+  const at = (arrives?: number) => ({ arrives });
+  expect(placingArrival(at(110), at(100), 120)).toBe(100);
+  expect(placingArrival(at(130), at(100), 120)).toBeUndefined();
+  expect(placingArrival(at(undefined), at(100), 120)).toBeUndefined();
+  // Too late, or a missed connection, at the search and in time now.
+  expect(placingArrival(at(110), at(130), 120)).toBe(110);
+  expect(placingArrival(at(110), at(undefined), 120)).toBe(110);
+  // No "Arrive by" time.
+  expect(placingArrival(at(130), at(100))).toBe(100);
+  expect(placingArrival(at(130), at(undefined))).toBe(130);
+  expect([arrivesInTime(at(120), 120), arrivesInTime(at(121), 120)]).toEqual([120, undefined]);
+});
+
+it('keeps trains that still make the "Arrive by" time ahead of later ones that no longer do', () => {
+  const trains = [35, 65, 70, undefined, 55].map(arrives => ({ times: { arrives } }));
+  const shown = (limit: number, by?: number) => trainsShown(trains, limit, by).map(train => train.times.arrives);
+  expect(shown(3, 60)).toEqual([undefined, 35, 55]);
+  expect(shown(1, 60)).toEqual([55]);
+  expect(shown(3, 30)).toEqual([70, undefined, 55]);
+  expect(shown(3)).toEqual([35, 65, 70]);
 });

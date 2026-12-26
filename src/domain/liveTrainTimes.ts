@@ -57,6 +57,22 @@ export function liveTrainTimes(trip: RailTrip, stations: RailSchedule['stations'
 
 export type LiveTrainTimes = ReturnType<typeof liveTrainTimes>;
 
+type Arrival = Pick<LiveTrainTimes, 'arrives'>;
+
+/** The arrival, or nothing when it is unknown or after the rider's "Arrive by" time (`by`, absent in the other modes). */
+export const arrivesInTime = ({ arrives }: Arrival, by = Infinity) => arrives !== undefined && arrives <= by ? arrives : undefined;
+
+/** The arrival that places a train in the list: the one from the minute search, so rows keep still between searches, unless the train has fallen behind or caught up since. */
+export const placingArrival = (times: Arrival, rank: Arrival, by?: number) =>
+  arrivesInTime(times, by) === undefined ? undefined : arrivesInTime(rank, by) ?? times.arrives;
+
+/** Those that fit on screen, from trains in the list's order. With an "Arrive by" time, the latest that still make it, then late ones if there is room. */
+export function trainsShown<T extends { times: Arrival }>(trains: readonly T[], limit: number, by?: number): T[] {
+  if (by === undefined) return trains.slice(0, limit);
+  const made = (train: T) => arrivesInTime(train.times, by) !== undefined;
+  return [...trains.filter(train => !made(train)), ...trains.filter(made)].slice(-limit);
+}
+
 /** Against the timetable time on the card: NJ Transit's own delay counts from a schedule that is often a minute later at the first stop. */
 export function trainDelay(live: number | undefined, planned: number) {
   if (live === undefined) return undefined;
