@@ -55,6 +55,13 @@ function hasSchema(storage: HistoryStorage) {
   return !!storage.sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='dale_train_control'").toArray().length;
 }
 
+/** Seven dates suffice to find the newest day and any other days in its calendar week. */
+export function recentTrainLatenessDates(storage: HistoryStorage): string[] {
+  if (!hasSchema(storage)) return [];
+  return storage.sql.exec(`SELECT day FROM dale_train_days WHERE method=? AND ${HAS_DATA} ORDER BY day DESC LIMIT 7`, METHOD)
+    .toArray().map(row => String(row.day));
+}
+
 /** Inclusive ISO dates, using the current method. All lines and coverage, from committed results only. */
 export function readTrainLateness(storage: HistoryStorage, from: string, to: string): { days: SavedTrainDay[]; rows: TrainDayRow[] } {
   if (!dateString(from) || !dateString(to) || from > to || !hasSchema(storage)) return { days: [], rows: [] };

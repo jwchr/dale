@@ -45,7 +45,7 @@ import { STEP_MS } from './transit-trouble-archive';
 import { METHOD_VERSION, TROUBLE_PATH } from './transit-trouble-summary';
 import { parseConfidenceQuery } from '../src/domain/arrivalConfidence';
 import { createRoadTimesHandler, ROAD_PATH, roadTimesHealth, type RoutingEnv } from './road-times';
-import { STATS_PATH, STATS_ZONE } from '../src/domain/stats';
+import { STATS_PATH, STATS_TRAINS_ACCEPT, STATS_ZONE } from '../src/domain/stats';
 import { localHour } from '../src/domain/time';
 import { TrainLateness, TRAIN_LATENESS_FEED, trainLatenessHealth } from './train-lateness';
 import { FLEET2_PATH, FLEET3_PATH, FLEET_CACHE_S, FLEET_PATH, fleetMaxAgeMs } from '../src/domain/fleet';
@@ -1121,10 +1121,11 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
         if (request.method !== 'GET') return new Response(null, { status: 405, headers: { allow: 'GET' } });
         if (url.search) return new Response(null, { status: 400 });
         await this.ready;
-        const body = this.stats ? await this.stats.body(clock()) : JSON.stringify(STATS_OFF);
+        const includeTrains = request.headers.get('accept') === STATS_TRAINS_ACCEPT;
+        const body = this.stats ? await this.stats.body(clock(), includeTrains) : JSON.stringify(STATS_OFF);
         // The saved counter could not be read: say "try again", never "not turned on", so the page keeps its last numbers.
         if (body === null) return new Response(null, { status: 503, headers: { 'cache-control': 'no-store', 'retry-after': '60' } });
-        return new Response(body, { headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=60' } });
+        return new Response(body, { headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=60', vary: 'Accept' } });
       }
       if (url.pathname === TROUBLE_PATH) {
         if (request.method !== 'GET') return new Response(null, { status: 405, headers: { allow: 'GET' } });
@@ -1486,6 +1487,7 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
           headers.set('access-control-expose-headers', LIVE_ANSWERED_AT_HEADER);
         }
         if (url.pathname === STATS_PATH && response.status === 200) {
+          headers.append('vary', 'Accept');
           const cache = response.headers.get('cache-control');
           if (cache === 'public, max-age=60') headers.set('cache-control', cache);
         } else if (url.pathname === STATS_PATH && response.status === 503) {

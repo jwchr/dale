@@ -1,7 +1,9 @@
 import { DatabaseSync } from 'node:sqlite';
 import { gunzipSync } from 'node:zlib';
 import { afterEach, expect, it, vi } from 'vitest';
-import { parseStats, YESTERDAY_ROUTES } from '../../src/domain/stats';
+import { parseStats, STATS_TRAINS_ACCEPT, YESTERDAY_ROUTES } from '../../src/domain/stats';
+import { railLines } from '../../src/domain/railLines';
+import { createTrainLatenessState, finishTrainDay, type TrainDayRow } from '../../src/domain/trainLateness';
 import { FLEET2_PATH, FLEET3_PATH, FLEET_CACHE_S, FLEET_SOURCE, FLEET_TRAIN_SOURCE, FLEET_MAX_AGE_MS, FLEET_PATH, readFleet, readFleet2 } from '../../src/domain/fleet';
 import { LIVE_ANSWERED_AT_HEADER } from '../../src/domain/serverClock';
 import { LIVE_PATH, LIVE_PATH_SOURCE, parseLivePath, type LivePathReading } from '../../src/domain/livePath';
@@ -9,6 +11,7 @@ import { LIVE_TRAINS_PATH, LIVE_TRAINS_SOURCE, parseLiveTrains } from '../../src
 import { createFeedClass, createRouter } from '../../worker/service';
 import { DATABASE_HEADROOM_BYTES } from '../../worker/arrival-confidence';
 import { StatsStore } from '../../worker/stats-store';
+import { TRAIN_LATENESS_METHOD } from '../../worker/train-lateness';
 import { HistoryJournal } from '../../worker/history-journal';
 import { PATH_CHECKPOINT_KEY as PATH_KEY, type SavedReading } from '../../worker/latest-readings';
 import { GHOST_BUCKETS, GHOST_MISS_RULE, TROUBLE_ROUTES, type GhostRollup, type TripKey } from '../../worker/ghost-rollup';
@@ -30,7 +33,7 @@ const pathFixture = (headSign = 'Hoboken', at = PATH_AT) => JSON.stringify({
 });
 afterEach(() => { vi.restoreAllMocks(); for (const db of databases.splice(0)) db.close(); });
 
-function harness(start = STATS_NOW, railEnabled = false, trafficEnabled = false) {
+function harness(start = STATS_NOW, railEnabled = false, trafficEnabled = false, troubleEnabled = true) {
   const db = new DatabaseSync(':memory:'); databases.push(db);
   const values = new Map<string, unknown>(), objects = new Map<string, ArrayBuffer>(), upstream: string[] = [];
   let alarm: number | null = null, now = start, failStatsPut = false, failStatsGet = false, failGhostRead = false, failTroubleRead = false;
@@ -121,7 +124,7 @@ function harness(start = STATS_NOW, railEnabled = false, trafficEnabled = false)
     waitUntil: (work: Promise<unknown>) => { demandWork = work; },
   };
   const env = {
-    HISTORY_COLLECTION: 'enabled', RAW_ARCHIVE: 'enabled', BUSDV_RAW: 'enabled', TRANSIT_TROUBLE: 'on',
+    HISTORY_COLLECTION: 'enabled', RAW_ARCHIVE: 'enabled', BUSDV_RAW: 'enabled', TRANSIT_TROUBLE: troubleEnabled ? 'on' : 'off',
     ...(railEnabled ? { RAIL_GTFSRT_RAW: 'enabled' } : {}),
     ...(trafficEnabled ? { TRAFFIC_RAW: 'enabled' } : {}),
     NJT_API_USERNAME: 'synthetic', NJT_API_PASSWORD: 'synthetic', HISTORY_ARCHIVE: bucket,
@@ -129,8 +132,8 @@ function harness(start = STATS_NOW, railEnabled = false, trafficEnabled = false)
     FEED: { idFromName: () => 'one', get: () => actor },
   };
   let actor = new Feed(ctx, env);
-  const request = (path = '/v1/stats', method = 'GET') => router.fetch(new Request(`https://worker.invalid${path}`,
-    { method, headers: { origin: 'https://jwchr.github.io', 'cf-connecting-ip': '192.0.2.1' } }), env);
+  const request = (path = '/v1/stats', method = 'GET', accept = '*/*') => router.fetch(new Request(`https://worker.invalid${path}`,
+    { method, headers: { origin: 'https://jwchr.github.io', 'cf-connecting-ip': '192.0.2.1', accept } }), env);
   const json = async () => {
     const response = await request();
     expect(response.status).toBe(200);
@@ -156,6 +159,119 @@ function harness(start = STATS_NOW, railEnabled = false, trafficEnabled = false)
     beforeStatsPut: (fn: () => Promise<void>) => { onStatsPut = fn; },
   };
 }
+
+function saveTrainDay(db: DatabaseSync, date: string, {
+  partial = false, unknownLine = 0, lineRows = {}, method = TRAIN_LATENESS_METHOD,
+}: { partial?: boolean; unknownLine?: number; lineRows?: Record<string, Partial<TrainDayRow>>; method?: number } = {}) {
+  db.exec(`CREATE TABLE IF NOT EXISTS dale_train_control(method INTEGER PRIMARY KEY, body TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS dale_train_days(method INTEGER, day TEXT, body TEXT NOT NULL, PRIMARY KEY(method,day)) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS dale_train_lines(method INTEGER, day TEXT, line TEXT, body TEXT NOT NULL, PRIMARY KEY(method,day,line)) WITHOUT ROWID;`);
+  const { rows } = finishTrainDay(createTrainLatenessState(date.replaceAll('-', '')));
+  db.prepare('INSERT INTO dale_train_days VALUES(?,?,?)').run(method, date, JSON.stringify({ date, unknownLine,
+    completeness: { complete: !partial, hours: 24, coveredHours: partial ? 20 : 24, missingStartDates: 0 }, unreadable: 0,
+    archiveKey: 'SYNTH_ONLY_ARCHIVE', hash: 'SYNTH_ONLY_HASH', health: 'SYNTH_ONLY_HEALTH' }));
+  const insert = db.prepare('INSERT INTO dale_train_lines VALUES(?,?,?,?)');
+  for (const row of rows) insert.run(method, date, row.line, JSON.stringify({ ...row, ...lineRows[row.line],
+    trainNumber: 'SYNTH_ONLY_TRAIN', stopId: 'SYNTH_ONLY_STOP' }));
+}
+
+const trainBins = (counts: Record<number, number>) => Array.from({ length: 123 }, (_, bin) => counts[bin] ?? 0);
+
+it('serves two train windows from committed days, while old clients keep the exact bus-only answer', async () => {
+  const h = harness(STATS_NOW, false, false, false);
+  await h.alarm();
+  const legacy = await h.json();
+  const ask = () => h.request('/v1/stats', 'GET', STATS_TRAINS_ACCEPT);
+  expect(await (await ask()).json()).toEqual(legacy);
+  saveTrainDay(h.db, '2026-11-28', { partial: true, unknownLine: 2, lineRows: {
+    NEC: { knowledge: 'known', measured: 5, cutShort: 1, canceled: 1, histogram: trainBins({ 0: 4, 122: 1 }) },
+    PRIN: { knowledge: 'not-known', notMeasured: 6 },
+    NJCL: { notMeasured: 1 },
+    // The same line's second code: riders see one North Jersey Coast Line, counted once a day.
+    NJCLL: { knowledge: 'known', measured: 2, canceled: 1, histogram: trainBins({ 3: 1, 10: 1 }) },
+  } });
+  saveTrainDay(h.db, '2026-11-22', { unknownLine: 1, lineRows: {
+    NEC: { knowledge: 'known', measured: 11, notMeasured: 1, histogram: trainBins({ 6: 3, 7: 8 }) },
+  } });
+  saveTrainDay(h.db, '2026-11-21', { unknownLine: 10 });
+  saveTrainDay(h.db, '2026-12-06', { unknownLine: 100, method: TRAIN_LATENESS_METHOD + 1 });
+  h.time(STATS_NOW + 60_000);
+  const reads = vi.spyOn(h.storage.sql, 'exec');
+  const upstream = [...h.upstream], puts = h.put.mock.calls.length, gets = h.get.mock.calls.length;
+  const response = await ask();
+  expect(response.status).toBe(200);
+  expect(response.headers.get('vary')?.split(',').map(v => v.trim().toLowerCase())).toContain('accept');
+  expect((await h.request()).headers.get('vary')?.toLowerCase()).toContain('accept');
+  const body = await response.text(), json = JSON.parse(body), { trains, ...bus } = json;
+  expect(await h.json()).toEqual(bus);
+  expect(parseStats(json)).toEqual(json);
+  expect(trains).toEqual({
+    yesterday: { date: '2026-11-28', partial: true, unknownLine: 2, lines: [
+      { line: 'NEC', measured: 5, notMeasured: 0, cutShort: 1, canceled: 1, knownDays: 1, allDays: 1,
+        onTimeShare: 4 / 5, median: 'early', nineInTen: 'over' },
+      { line: 'NJCL', measured: 2, notMeasured: 1, cutShort: 0, canceled: 1, knownDays: 1, allDays: 1,
+        onTimeShare: 1 / 2, median: 2, nineInTen: 10 },
+      { line: 'PRIN', measured: 0, notMeasured: 6, cutShort: 0, canceled: 0, knownDays: 0, allDays: 1,
+        onTimeShare: null, median: null, nineInTen: null, zeroOnly: true },
+    ] },
+    week: { from: '2026-11-22', through: '2026-11-28', countedDays: 2, partial: 1, unknownLine: 3, lines: [
+      { line: 'NEC', measured: 16, notMeasured: 1, cutShort: 1, canceled: 1, knownDays: 2, allDays: 2,
+        onTimeShare: 7 / 16, median: 6, nineInTen: 7 },
+      { line: 'NJCL', measured: 2, notMeasured: 1, cutShort: 0, canceled: 1, knownDays: 1, allDays: 2,
+        onTimeShare: 1 / 2, median: 2, nineInTen: 10 },
+      { line: 'PRIN', measured: 0, notMeasured: 6, cutShort: 0, canceled: 0, knownDays: 0, allDays: 2,
+        onTimeShare: null, median: null, nineInTen: null, zeroOnly: true },
+    ] },
+  });
+  expect(body).not.toMatch(/SYNTH_ONLY_|trainNumber|stopId|histogram|archiveKey|hash|allowance|health/i);
+  const trainRowReads = () => reads.mock.calls.filter(([query]) => query.startsWith('SELECT body FROM dale_train_lines')).length;
+  expect(await (await ask()).text()).toBe(body);
+  h.time(STATS_NOW + 121_000);
+  expect((await (await ask()).json()).trains).toEqual(trains);
+  expect(trainRowReads()).toBe(1);
+  expect(h.upstream).toEqual(upstream);
+  expect(h.put).toHaveBeenCalledTimes(puts);
+  expect(h.get).toHaveBeenCalledTimes(gets);
+  expect(reads.mock.calls.every(([sql]) => sql.startsWith('SELECT '))).toBe(true);
+
+  saveTrainDay(h.db, '2026-11-24', { unknownLine: 1 });
+  h.time(STATS_NOW + 182_000);
+  expect((await (await ask()).json()).trains.week).toMatchObject({ through: '2026-11-28', countedDays: 3, unknownLine: 4 });
+  expect(trainRowReads()).toBe(2);
+
+  saveTrainDay(h.db, '2026-11-29', { unknownLine: 2 });
+  h.time(STATS_NOW + 243_000);
+  expect((await (await ask()).json()).trains.yesterday).toEqual({ date: '2026-11-29', partial: false, lines: [], unknownLine: 2 });
+  expect(trainRowReads()).toBe(3);
+});
+
+it('keeps the last counted train day when newer days hold no train data', async () => {
+  const h = harness(STATS_NOW, false, false, false);
+  await h.alarm();
+  saveTrainDay(h.db, '2026-11-21', { lineRows: { NEC: { knowledge: 'known', measured: 5, histogram: trainBins({ 2: 5 }) } } });
+  // The nightly job marks a day it read but found no train answers in; a week of them must not push the real day out.
+  const empty = h.db.prepare('INSERT INTO dale_train_days VALUES(?,?,?)');
+  for (let day = 22; day <= 29; day++) empty.run(TRAIN_LATENESS_METHOD, `2026-11-${day}`, JSON.stringify({ date: `2026-11-${day}`, empty: true }));
+  const { trains } = await (await h.request('/v1/stats', 'GET', STATS_TRAINS_ACCEPT)).json();
+  expect(trains.yesterday).toMatchObject({ date: '2026-11-21', partial: false, lines: [{ line: 'NEC', measured: 5 }] });
+  expect(trains.week).toMatchObject({ through: '2026-11-21', countedDays: 1 });
+});
+
+it('bounds the train answer to the rail catalog and keeps buses if private train rows cannot be read', async () => {
+  const h = harness(STATS_NOW, false, false, false);
+  await h.alarm();
+  saveTrainDay(h.db, '2026-12-06', { lineRows: Object.fromEntries(railLines().map(({ code }) =>
+    [code, { knowledge: 'known', measured: 141, notMeasured: 2, cutShort: 1, canceled: 3, histogram: trainBins({ 4: 103, 7: 38 }) }])) });
+  const ask = () => h.request('/v1/stats', 'GET', STATS_TRAINS_ACCEPT);
+  const answer = await (await ask()).json();
+  expect(parseStats(answer)).toEqual(answer);
+  expect(answer.trains.yesterday.lines).toHaveLength(new Set(railLines().map(line => line.name)).size);
+  expect(answer.trains.week.lines).toHaveLength(answer.trains.yesterday.lines.length);
+  expect(Buffer.byteLength(JSON.stringify(answer.trains))).toBeLessThan(5_000);
+  h.db.prepare('UPDATE dale_train_lines SET body=?').run('invalid JSON');
+  h.restart();
+  expect(await (await ask()).json()).toEqual(await h.json());
+});
 
 it('serves fleet from the checkpoint on a cold wake without any NJ Transit request', async () => {
   const h = harness();
@@ -401,7 +517,7 @@ it('collects only from the BUS answer, caches and projects aggregate data only',
   expect(stats.status).toBe(200);
   expect(stats.headers.get('cache-control')).toBe('public, max-age=60');
   expect(status.headers.get('cache-control')).toBe('no-store');
-  expect(stats.headers.get('vary')).toBe('Origin');
+  expect(stats.headers.get('vary')).toBe('Origin, Accept');
   const json = await stats.json();
   expect(json).toMatchObject({
     regions: { nj: { now: 1 }, north: { now: 0 }, bergen: { now: 0 }, lines: { now: 1 } },
