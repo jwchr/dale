@@ -134,7 +134,6 @@ export async function runEtaBacktest(reader: EtaBacktestReader, from: string, to
   const vehicles = new Map<string, Map<string, string | typeof MULTIPLE_VEHICLES>>();
   const estimates = new EstimateReplay();
   const passed = new Map<string, Set<string>>();
-  let trips = 0, ofTrips = 0;
   let continuity: Continuity = {}, gps: GpsContinuity = {};
 
   const reserveRead = () => {
@@ -202,27 +201,18 @@ export async function runEtaBacktest(reader: EtaBacktestReader, from: string, to
         if (!dataset) { objectsSkipped['unknown-schedule']++; continue; }
         if (batch.omissionReason === 'predictions-payload-limit') estimates.noteOmission();
         const serviceDates = new Set<string>();
-        // batchSamples keeps only a short tag of each bus. Inspect the verified observations
-        // here and retain only the first ID per trip until a different one is seen.
-        for (const record of batch.records) {
-          const observation = object(object(record)?.observation);
-          const id = observation?.tripInstanceId, observedAt = observation?.observedAt;
-          if (typeof id !== 'string' || id.length > 256 || typeof observedAt !== 'number'
-            || !Number.isSafeInteger(observedAt) || observedAt <= 0) continue;
+        // Keep only the first short tag per trip until a different one is seen.
+        const samples = batchSamples(batch);
+        for (const { tripInstanceId: id, vehicleId: tag } of samples) {
           const split = id.lastIndexOf('@'), date = id.slice(split + 1);
           if (split < 1 || !validServiceDate(date)) continue;
           serviceDates.add(date);
           if (date < oldest) continue;
           const byTrip = vehicles.get(date) ?? new Map<string, string | typeof MULTIPLE_VEHICLES>();
           vehicles.set(date, byTrip);
-          const vehicle = typeof observation?.vehicleId === 'string' ? observation.vehicleId : '';
           const first = byTrip.get(id);
-          if (first === undefined) { ofTrips++; byTrip.set(id, vehicle); }
-          else if (first === '' && vehicle) byTrip.set(id, vehicle);
-          else if (first !== MULTIPLE_VEHICLES && vehicle && first !== vehicle) {
-            trips++;
-            byTrip.set(id, MULTIPLE_VEHICLES);
-          }
+          if (first === undefined || first === '') byTrip.set(id, tag);
+          else if (first !== MULTIPLE_VEHICLES && tag && first !== tag) byTrip.set(id, MULTIPLE_VEHICLES);
         }
         serviceDates.add(localYmd(attempt, dataset.meta.timezone));
         for (const date of serviceDates) {
@@ -235,13 +225,12 @@ export async function runEtaBacktest(reader: EtaBacktestReader, from: string, to
         estimates.updates(object(archive.value)?.tripChanges, batch.omissionReason === 'predictions-payload-limit', dataset, batch.receivedAt, oldest);
         // A second bus on the trip can reach a stop later. As in the live history, only the first one counts.
         const repeats = new Set<ArrivalEvent>();
-        const derived = deriveArrivals(dataset, batchSamples(batch), continuity, gps, (event, observation, scheduledAt) => {
+        const derived = deriveArrivals(dataset, samples, continuity, gps, (event, observation) => {
           const seen = passed.get(event.serviceDate) ?? new Set<string>(), key = `${observation.tripInstanceId}\u0000${observation.stopIndex}`;
           passed.set(event.serviceDate, seen);
           if (seen.has(key)) { repeats.add(event); return; }
           seen.add(key);
-          estimates.pass(event, observation, scheduledAt, oldest);
-        });
+        }, (event, observation, scheduledAt, tag) => estimates.pass(event, observation, scheduledAt, oldest, tag));
         continuity = derived.continuity;
         gps = derived.gps;
         estimates.advance(attempt, continuity);
@@ -271,7 +260,7 @@ export async function runEtaBacktest(reader: EtaBacktestReader, from: string, to
   const passesHistoryOnly = events.filter(event => !covered.has(event.serviceDate)).length;
   const differences = events.flatMap(({ arrivalDiffSeconds }) => arrivalDiffSeconds === undefined ? [] : [arrivalDiffSeconds]).sort((a, b) => a - b);
   const arrivalShare = events.length ? differences.length / events.length : null;
-  const vehicleShare = ofTrips ? trips / ofTrips : null;
+  const { multiVehicleTrips, multiVehicleTripsByServiceDay, tripsWithMultipleVehicles, ...njtEstimates } = estimates.report(covered, routes);
   const scores = (keyType: 'cell' | 'hour') => {
     const score = (group: readonly ArrivalEvent[], againstArrival = false) => scoreEvents(group, routes, keyType, scoredDates, againstArrival);
     const split = (group: readonly ArrivalEvent[]) => ({
@@ -288,8 +277,8 @@ export async function runEtaBacktest(reader: EtaBacktestReader, from: string, to
   };
   return {
     reads, daysRead, objectsRead, objectsSkipped, eventsCounted: events.length, eventsSkipped,
-    multiVehicleTrips: { trips, ofTrips, share: vehicleShare },
-    ...(vehicleShare !== null && vehicleShare > 0.01 ? { claimBlocked: 'multi-vehicle' as const } : {}),
+    multiVehicleTrips, multiVehicleTripsByServiceDay, tripsWithMultipleVehicles,
+    ...(Object.values(multiVehicleTripsByServiceDay).some(day => day.share !== null && day.share > 0.05) ? { claimBlocked: 'multi-vehicle' as const } : {}),
     arrivalTarget: { differing: differences.length, share: arrivalShare, medianDiffSeconds: differences.length ? quantile(differences, 0.5) : null },
     scoredServiceDates: { first: scored[0] ?? null, last: scored.at(-1) ?? null, count: scored.length },
     passesHistoryOnly,
@@ -303,6 +292,6 @@ export async function runEtaBacktest(reader: EtaBacktestReader, from: string, to
     },
     scores: { cell: scores('cell'), hour: scores('hour') },
     ...(stopped ? { stopped, lastFullFolder } : {}),
-    njtEstimates: estimates.report(covered, routes),
+    njtEstimates,
   };
 }

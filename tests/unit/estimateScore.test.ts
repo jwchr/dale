@@ -3,7 +3,59 @@ import type { ArrivalEvent } from '../../src/domain/arrivalConfidence';
 import { EstimateReplay, MULTIPLE_VEHICLES } from '../../src/domain/estimateScore';
 import { descriptor, liveDataset, NOW } from '../helpers/liveBus';
 
-it('scores a kept estimate and accounts for withdrawals, malformed rows and excluded trips', () => {
+it.each([{ cancelled: true }, { skippedStops: [1] }])('withdraws estimates for a later bus on %j without affecting a pass already made', withdrawal => {
+  const replay = new EstimateReplay(), serviceDate = descriptor.startDate, template = liveDataset.trips[0]!;
+  const id = 'synthetic-withdrawal', tripInstanceId = `${id}@${serviceDate}`;
+  const dataset = { ...liveDataset, trips: [{ ...template, id }] };
+  const pattern = dataset.patterns.find(p => p.id === template.patternId)!;
+  const route = dataset.routes.find(r => r.id === pattern.routeId)!.shortName;
+  function update(seconds: number, change: object) {
+    const observedAt = NOW + seconds * 1000;
+    replay.updates([{ tripInstanceId, observedAt, ...change }], false, dataset, observedAt, serviceDate);
+  }
+  function pass(index: number, seconds: number, bus: string, cutoff: number) {
+    const stopId = pattern.stopIds[index]!, arrivedAt = NOW + seconds * 1000;
+    const event: ArrivalEvent = { key: { route, stopId, direction: 0, schedMinute: 448, dayType: 'weekday' },
+      serviceDate, arrivedAt, delaySeconds: 0, how: 'between-fixes' };
+    replay.pass(event, { tripInstanceId, stopId, stopIndex: index, observedAt: arrivedAt,
+      notBefore: NOW + cutoff * 1000, notAfter: arrivedAt + 10_000 }, arrivedAt, serviceDate, bus);
+  }
+  update(0, { predictionRows: [[1, 300, 0]] });
+  pass(1, 300, 'bus1', 270);
+  // The later bus has already crossed its cutoff when the withdrawal arrives. A fresh prediction after
+  // the withdrawal must not refill its snapshot, but can supply the third bus's later cutoff.
+  pass(1, 420, 'bus2', 360);
+  update(390, withdrawal);
+  update(400, { predictionRows: [[1, 300, 1]] });
+  pass(1, 470, 'bus3', 440);
+  pass(2, 480, 'bus3', 450);
+  pass(2, 490, 'bus2', 460);
+  replay.closeDates('99999999', new Map());
+  expect(replay.report(new Set([serviceDate]), [route]).all.allRoutes[5]).toMatchObject({
+    scored: 0, abstained: { none: 2 }, kinds: { arrival: 0, departure: 0 },
+  });
+});
+
+it('counts a stop once per bus even if the schedule lists the same stop twice', () => {
+  const replay = new EstimateReplay(), serviceDate = descriptor.startDate, route = '165T';
+  const tripInstanceId = `synthetic-loop@${serviceDate}`;
+  const buses = new Map<string, typeof MULTIPLE_VEHICLES>([[tripInstanceId, MULTIPLE_VEHICLES]]);
+  const stops = ['one', 'two', 'three', 'four', 'one', 'five'];
+  for (const [tag, count] of [['bus1', 6], ['bus2', 5]] as const) {
+    for (let index = 0; index < count; index++) {
+      const stopId = stops[index]!, arrivedAt = NOW + (index * 60 + (tag === 'bus1' ? 0 : 10)) * 1000;
+      const event: ArrivalEvent = { key: { route, direction: 0, stopId, schedMinute: 448, dayType: 'weekday' },
+        serviceDate, arrivedAt, delaySeconds: 0, how: 'at-stop' };
+      replay.pass(event, { tripInstanceId, stopId, stopIndex: index, observedAt: arrivedAt }, arrivedAt, serviceDate, tag);
+    }
+  }
+  replay.closeDates('99999999', new Map([[serviceDate, buses]]));
+  const report = replay.report(new Set([serviceDate]), [route]);
+  expect(report.multiVehicleTripsExcluded).toBe(0);
+  expect(report.atStop.allRoutes[5]).toMatchObject({ scored: 0, abstained: { none: 6 } });
+});
+
+it('scores a kept estimate and accounts for withdrawals, malformed rows and extra bus reports', () => {
   const replay = new EstimateReplay();
   const coveredDate = descriptor.startDate;
   const uncoveredDate = '20261105';
@@ -46,14 +98,14 @@ it('scores a kept estimate and accounts for withdrawals, malformed rows and excl
     [coveredDate, new Map([[tripInstance(twoBuses, coveredDate), MULTIPLE_VEHICLES]])],
   ]));
 
-  const { malformedRows, omittedBatches, multiVehicleTripsExcluded, betweenFixes, all, atStop, stopCall } =
+  const { malformedRows, omittedBatches, multiVehicleTripsExcluded, tripsWithMultipleVehicles, betweenFixes, all, atStop, stopCall } =
     replay.report(new Set([coveredDate]), [route]);
-  expect({ malformedRows, omittedBatches, multiVehicleTripsExcluded }).toEqual({
-    malformedRows: 1, omittedBatches: 0, multiVehicleTripsExcluded: 1,
+  expect({ malformedRows, omittedBatches, multiVehicleTripsExcluded, tripsWithMultipleVehicles }).toEqual({
+    malformedRows: 1, omittedBatches: 0, multiVehicleTripsExcluded: 0, tripsWithMultipleVehicles: 1,
   });
   expect(betweenFixes.allRoutes[10]).toEqual({
-    scored: 1, abstained: { 'passed-first': 0, 'skipped-over': 0, none: 2 },
-    kinds: { arrival: 1, departure: 0 },
+    scored: 2, abstained: { 'passed-first': 0, 'skipped-over': 0, none: 2 },
+    kinds: { arrival: 2, departure: 0 },
     medianSeconds: 60, medianAbsSeconds: 60, medianAbsBest: 40, medianAbsWorst: 85, p90AbsSeconds: 60,
     within1Min: 1, within3Min: 1, earlyOver1Min: 0,
     schedule: { medianAbsSeconds: 180, clearlyBetter: 'njt' },
@@ -63,5 +115,5 @@ it('scores a kept estimate and accounts for withdrawals, malformed rows and excl
   expect(atStop.allRoutes[10]!.scored).toBe(0);
   expect(stopCall.allRoutes[10]!.scored).toBe(0);
   const bothDates = replay.report(new Set([coveredDate, uncoveredDate]), [route]);
-  expect(bothDates.betweenFixes.allRoutes[10]!.scored).toBe(2);
+  expect(bothDates.betweenFixes.allRoutes[10]!.scored).toBe(3);
 });
