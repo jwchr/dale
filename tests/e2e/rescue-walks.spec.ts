@@ -71,10 +71,12 @@ const rail = railFixture(near, next, '20261119', [
 const trainWords = {
   en: { at: '6:15 PM', train: 'Train', leaves: 'Train leaves New York Penn', by: 'Leave Port Authority by 6:05 PM, 10 min walk to Penn', near: 'arrives 6:50 PM at Near station',
     walk: 'then 13 min walk to your stop (0.6 mi), home about 7:03 PM', change: 'Tight: 3 min to change trains at Secaucus', onward: 'Pascack Valley Line leaves 6:33 PM',
-    next: 'arrives 7:00 PM at Next station', car: /then \d+\smin by car to your stop \(1\.9\smi\), home about 7:0\d\sPM/, live: 'Scheduled times only, not live.' },
+    next: 'arrives 7:00 PM at Next station', car: /then \d+\smin by car to your stop \(1\.9\smi\), home about 7:0\d\sPM/, live: 'Scheduled times only, not live.',
+    roads: 'timed without live traffic (© OpenStreetMap, Nov 30, 2026).' },
   es: { at: '6:15 p. m.', train: 'Tren', leaves: 'El tren sale de New York Penn', by: 'Sal de Port Authority a más tardar a las 6:05 p. m., 10 min a pie hasta Penn', near: 'llega a las 6:50 p. m. a la estación de Near',
     walk: 'luego 13 min a pie hasta tu parada (0.6 mi), en casa cerca de las 7:03 p. m.', change: 'Poco tiempo: 3 min para cambiar de tren en Secaucus', onward: 'Pascack Valley Line sale a las 6:33 p. m.',
-    next: 'llega a las 7:00 p. m. a la estación de Next', car: /luego \d+\smin en auto hasta tu parada \(1\.9\smi\), en casa cerca de las 7:0\d\sp\.\sm\./, live: 'Solo horarios programados, no en vivo.' },
+    next: 'llega a las 7:00 p. m. a la estación de Next', car: /luego \d+\smin en auto hasta tu parada \(1\.9\smi\), en casa cerca de las 7:0\d\sp\.\sm\./, live: 'Solo horarios programados, no en vivo.',
+    roads: 'no incluyen tráfico en vivo (© OpenStreetMap, 30 nov 2026).' },
 };
 
 for (const lang of ['en', 'es'] as const) test(`${lang} Get me home from the Port Authority lists the trains that can still be caught`, async ({ page }) => {
@@ -92,6 +94,7 @@ for (const lang of ['en', 'es'] as const) test(`${lang} Get me home from the Por
   // The train to look for at Penn comes first; the line that goes on home is named at the change.
   await expect(trains.nth(1).locator('.train-line')).toHaveText(['Northeast Corridor', 'Pascack Valley Line']);
   await expect(rescue).toContainText(r.live);
+  await expect(rescue).toContainText(r.roads);
   for (const size of ['100%', '130%']) {
     await page.addStyleTag({ content: `html { font-size: ${size}; }` });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);

@@ -154,6 +154,7 @@ export function Rescue({ ds, t, lang, now, fromStopId, homeStopId, usualRouteId,
       {!soon.length && !result.nearHome.length && !result.transfers.length && !rail.trains.length && <p className="warn" role="note">{r.none}{missing ? ` ${missing}` : ''}</p>}
       <ol className="rescue-list">{list}</ol>
       {rail.outside && <p className="muted small">{trainsHomeStrings[lang].outside}</p>}
+      {rail.trains.length > 0 && rail.mapDate && <p className="muted small">{trainsHomeStrings[lang].roads(rail.mapDate)}</p>}
       {near.length > 0 && (
         <>
           <h2 className="small">{w.nearTitle}</h2>

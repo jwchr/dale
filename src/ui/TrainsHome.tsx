@@ -30,10 +30,10 @@ function useRailSchedule(wanted: boolean) {
 export function useTrainsToNy(origin: RoadPoint | undefined, window: NyNowWindow | undefined) {
   const schedule = useRailSchedule(origin !== undefined);
   const stations = useMemo(() => schedule && origin ? homeStations(schedule, origin) : [], [schedule, origin]);
-  const [found, setFound] = useState<{ stations: typeof stations; drives: readonly (Drive | undefined)[] }>();
+  const [found, setFound] = useState<{ stations: typeof stations; drives: readonly (Drive | undefined)[]; mapDate?: string }>();
   useEffect(() => {
     if (!origin || !stations.length) return;
-    return roadDrives([{ from: origin, stops: stations }], drives => setFound({ stations, drives: drives?.[0] ?? [] }));
+    return roadDrives([{ from: origin, stops: stations }], (drives, mapDate) => setFound({ stations, drives: drives?.[0] ?? [], mapDate }));
   }, [origin, stations]);
   const drives = found?.stations === stations ? found.drives : undefined;
   const mode = window?.mode, start = window && Math.floor(window.start / 60_000) * 60_000, end = window && Math.floor(window.end / 60_000) * 60_000;
@@ -41,6 +41,7 @@ export function useTrainsToNy(origin: RoadPoint | undefined, window: NyNowWindow
     ? trainsToNy(schedule, stations, drives, { mode, start, end }) : undefined, [schedule, stations, drives, mode, start, end]);
   return {
     trains: result?.state === 'ok' ? result.trains : [],
+    mapDate: found?.mapDate,
     outside: result?.state === 'outside-timetable',
     noDrive: drives !== undefined && !drives.some(Boolean),
   };
@@ -48,21 +49,21 @@ export function useTrainsToNy(origin: RoadPoint | undefined, window: NyNowWindow
 
 /** `home` is undefined when this trip has no train to offer; nothing is loaded then. Trains wait for the way from the station, so none changes place in the list. */
 export function useTrainsHome(home: RoadPoint | undefined, now: number) {
-  const [legs, setLegs] = useState<ReadonlyMap<number, LastLeg>>();
+  const [legs, setLegs] = useState<{ from: ReadonlyMap<number, LastLeg>; mapDate?: string }>();
   const wanted = home !== undefined, lat = home?.lat ?? NaN, lon = home?.lon ?? NaN;
   const schedule = useRailSchedule(wanted);
   const stations = useMemo(() => schedule && wanted ? homeStations(schedule, { lat, lon }) : [], [schedule, wanted, lat, lon]);
   useEffect(() => {
     setLegs(undefined);
     if (!stations.length) return;
-    return roadDrives(stations.map(from => ({ from, stops: [{ lat, lon }] })), found => setLegs(new Map(stations.flatMap((station, i) => {
+    return roadDrives(stations.map(from => ({ from, stops: [{ lat, lon }] })), (found, mapDate) => setLegs({ mapDate, from: new Map(stations.flatMap((station, i) => {
       const drive = found?.[i]?.[0];
       return drive ? [[station.index, lastLeg(drive)] as const] : [];
-    }))));
+    })) }));
   }, [stations, lat, lon]);
   const minute = Math.floor(now / 60_000);
   const result = useMemo(() => schedule && stations.length ? trainsHome(schedule, stations, minute * 60_000) : undefined, [schedule, stations, minute]);
-  return { outside: result?.state === 'outside-timetable', trains: legs && result?.state === 'ok' ? result.trains : [], legs };
+  return { outside: result?.state === 'outside-timetable', trains: legs && result?.state === 'ok' ? result.trains : [], legs: legs?.from, mapDate: legs?.mapDate };
 }
 
 /** The line's name on its own color, as NJ Transit's maps show it. */

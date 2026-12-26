@@ -107,8 +107,8 @@ describe('drives worked out on the phone', () => {
       expect(worker.postMessage.mock.calls.map(([message]) => message.type)).toEqual(['load', 'drive', 'drive']);
       say(worker, { type: 'drive', id: 1, result: { state: 'outside' } });
       expect(done).not.toHaveBeenCalled();
-      say(worker, { type: 'drive', id: 0, result: { state: 'ready', drives: [drive] } });
-      expect(done).toHaveBeenCalledExactlyOnceWith([[drive], [undefined, undefined]]);
+      say(worker, { type: 'drive', id: 0, result: { state: 'ready', mapDate: '2026-12-26T06:41:58Z', drives: [drive] } });
+      expect(done).toHaveBeenCalledExactlyOnceWith([[drive], [undefined, undefined]], '2026-12-26T06:41:58Z');
       expect(worker.terminate).toHaveBeenCalledOnce();
     } finally { vi.unstubAllGlobals(); }
   });
@@ -119,7 +119,7 @@ describe('drives worked out on the phone', () => {
       const failed = fake(), none = vi.fn();
       roadDrives(searches, none, () => failed);
       say(failed, { type: 'failed' });
-      expect(none).toHaveBeenCalledExactlyOnceWith(undefined);
+      expect(none).toHaveBeenCalledExactlyOnceWith(undefined, undefined);
       expect(failed.terminate).toHaveBeenCalledOnce();
       const stopped = fake(), never = vi.fn();
       roadDrives(searches, never, () => stopped)();

@@ -370,6 +370,7 @@ for (const lang of ['en', 'es'] as const) {
     const all = page.locator('.ny-card'), train = all.filter({ has: page.locator('.train-line') });
     await expect(all).toHaveCount(ds.trips.length + 2);
     await expect(train).toHaveCount(2);
+    await expect(page.locator('.ny-notes')).toContainText(lang === 'en' ? '(© OpenStreetMap, Nov 30, 2026)' : '(© OpenStreetMap, 30 nov 2026)');
     // 7:29 beats every bus; 7:50 comes after the 7:38 express and before the 8:00 bus.
     await expect(all.nth(0)).toContainText(r.boards);
     await expect(all.nth(3)).toContainText(r.tight);
@@ -403,6 +404,7 @@ for (const lang of ['en', 'es'] as const) {
     await page.goto(appRoute);
     await page.getByRole('button', { name: s.entry, exact: true }).click();
     await expect(page.getByText(r.noDrive)).toBeVisible();
+    await expect(page.locator('.ny-notes')).not.toContainText(/2026\)/);
     await expect(page.locator('.train-line')).toHaveCount(0);
     await page.context().unroute('**/data/roads.dat*');
     await page.context().route('**/data/roads.dat*', route => route.fulfill({ body: street, contentType: 'application/octet-stream' }));
