@@ -390,7 +390,7 @@ export class TransitTrouble {
     }
     if (!this.journal.reserveSpareWrites(writes, now, KEEP_WRITES + share.writes)) return wait('database-writes', 'sql-budget', now + MINUTE);
     return this.storage.transactionSync(() => {
-      if (archiveBytes && !this.ghost?.archive.reserveDerivedBytes(archiveBytes)) return wait('storage-space', 'r2-budget');
+      if (archiveBytes && !this.ghost?.archive.reserveDerivedBytes(archiveBytes, now)) return wait('storage-space', 'r2-budget');
       if (a || b) debitArchiveUsage(this.storage.sql, now, a, b);
       state.writes += writes; state.a += a; state.b += b;
       if (ghostStep) state.ghostSteps = (state.ghostSteps ?? 0) + steps;
@@ -1463,7 +1463,7 @@ export class TransitTrouble {
       const attempted = job.archivePutAttempted, reserved = job.archiveReservedBytes ?? 0;
       job.archivePutAttempted = true;
       job.archiveReservedBytes = Math.max(reserved, data.byteLength);
-      if (!this.reserve(state, now, 3, 0, 1, 1, Math.max(0, data.byteLength - reserved), true, true)) {
+      if (!this.reserve(state, now, 4, 0, 1, 1, Math.max(0, data.byteLength - reserved), true, true)) {
         job.archivePutAttempted = attempted;
         if (reserved) job.archiveReservedBytes = reserved; else delete job.archiveReservedBytes;
         return undefined;

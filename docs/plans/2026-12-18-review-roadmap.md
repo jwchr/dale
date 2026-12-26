@@ -87,7 +87,7 @@ terms do not allow it gets an owner-key page instead.
 | E10 | Top speed, current speed and Dale's own arrival estimate on the bus check page | chat, Nov 28 | The bus check page shows the bus's current and top speed and Dale's estimate next to NJ Transit's, each labeled with its source | done Dec 25, #558 |
 | E11 | Desktop layout (the app is phone width on a big screen) | chat, Dec 2 | A wide screen matches the Dec 2 desktop mock-up Jeff liked, and the 390 px phone layout is unchanged | done Dec 25, #570 |
 | E12 | Rider toggle, top right, between the two household riders, with each one's top places first | chat, Dec 4 | What each side shows is settled with Jeff first (his Dec 4 question is still open); then the toggle switches riders and puts that rider's places first | open |
-| E13 | Data page totals for the past day, 7 days and month (today "N/A"); Stats link easier to reach | chat | No "N/A" for a period that has saved data; Stats is one tap from the main page | open |
+| E13 | Data page totals for the past day, 7 days and month (today "N/A"); Stats link easier to reach | chat | No "N/A" for a period that has saved data; Stats is one tap from the main page | built Dec 25; the totals start counting at the next Worker deploy |
 | E14 | Fare zones on the main page | chat, Dec 5 | The main page shows the fare zone of the saved trip's start and end stops | done, #560 |
 | E15 | Detour watching | chat | A saved trip shows a line when NJ Transit posts a detour for its route | done, #561 (with C3) |
 | E16 | Storm center | chat | One page collects active weather alerts and road conditions for the commute, each with source and age | open |

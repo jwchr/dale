@@ -7,7 +7,8 @@ import './stats.css';
 const CHART_REGIONS = ['nj', 'north', 'bergen'] as const;
 const REFRESH_MS = 60_000;
 
-export function Stats({ api, lang, now }: { api: string; lang: Lang; now: number }) {
+export function Stats({ api, lang, now, page }: { api: string; lang: Lang; now: number; page?: boolean }) {
+  const Title = page ? 'h1' : 'h2'; // the page's own heading when Stats is a page
   const [region, setRegion] = useState<typeof CHART_REGIONS[number]>('nj');
   const [route, setRoute] = useState<YesterdayRouteId>('165');
   const [response, setResponse] = useState<StatsResponse | null>();
@@ -62,7 +63,7 @@ export function Stats({ api, lang, now }: { api: string; lang: Lang; now: number
   }, [response, region]);
 
   if (!response || 'state' in response) return <div className="stats">
-    <h2>{s.title}</h2>
+    <Title>{s.title}</Title>
     <p role="status">{response === undefined ? s.loading : response ? s.off : s.unavailable}</p>
   </div>;
 
@@ -104,7 +105,7 @@ export function Stats({ api, lang, now }: { api: string; lang: Lang; now: number
     + (data.gaps.length > 3 ? ' ' + s.more(data.gaps.length - 3) : '');
 
   return <div className="stats">
-    <h2>{s.title}</h2>
+    <Title>{s.title}</Title>
     <p className="muted">{s.intro}</p>
     {old && <p className="status-line" data-level="warn" role="status">{s.stale}</p>}
     {data.gaps.length > 0 && <p className="status-line" data-level="warn">{s.partialDay(gapText)}</p>}
