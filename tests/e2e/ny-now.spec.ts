@@ -191,7 +191,8 @@ for (const lang of ['en', 'es'] as const) {
     // A place from NJ Transit's second feed, which gives no time, says what its age counts from (Codex, #546).
     await expect(card(page, 'scheduled-0').locator('.ny-source')).toContainText(s.gps === 'Live GPS' ? 'second feed' : 'segunda fuente');
     await expect(card(page, 'early').locator('.ny-source')).toHaveCount(0);
-    await expect(card(page, 'early').locator('.ny-scheduled')).toHaveText(s.scheduled);
+    // A scheduled time carries no label (D113).
+    await expect(card(page, 'early').getByText(s.scheduled, { exact: true })).toHaveCount(0);
     await expect(page.getByRole('link', { name: s.osm })).toHaveAttribute('href', 'https://www.openstreetmap.org/copyright');
     await expect(page.getByRole('link', { name: s.map })).toHaveAttribute('href', 'https://www.openstreetmap.org/fixthemap');
     await expect(page.getByText(s.foot, { exact: true })).toBeVisible();
@@ -361,6 +362,21 @@ const trainWords = {
   es: { boards: 'El tren sale de la estación de Near', tight: 'Poco tiempo: 3 min para cambiar de tren en Secaucus', onward: 'Northeast Corridor sale a las 7:38 am', penn: 'Llega a New York Penn Station', total: 'Tiempo total: 12 min / 8 min en tren',
     outside: 'No se muestran trenes: el itinerario de trenes de Dale no cubre este día.', noDrive: 'No se muestran trenes: no hay tiempo de manejo a una estación desde aquí.' },
 };
+test('a train leaves the list the moment its leave-by time passes, like a bus', async ({ page }) => {
+  await page.clock.install({ time: nyAt(16.5) });
+  await setup(page, 'en', { rail: trains, roads: street });
+  // No pinned ?now=, so Dale's clock follows the page clock.
+  await page.goto('/ny-now-test/?live=1');
+  await page.getByRole('button', { name: words.en.entry, exact: true }).click();
+  const train = page.locator('.ny-card').filter({ has: page.locator('.train-line') });
+  await expect(train).toHaveCount(2);
+  await expect(train.first()).toContainText(trainWords.en.boards);
+  // The first train needs the rider to leave at 7:17:00; at 7:17:4x it is gone, with the minute still 7:17.
+  await page.clock.fastForward(60_000);
+  await expect(train).toHaveCount(1);
+  await expect(train).toContainText(trainWords.en.onward);
+});
+
 for (const lang of ['en', 'es'] as const) {
   const s = words[lang], r = trainWords[lang];
   test(`${lang} puts trains among the buses by arrival, with the drive worked out on the phone`, async ({ page }) => {
@@ -380,7 +396,7 @@ for (const lang of ['en', 'es'] as const) {
     await expect(train.nth(0).locator('.ny-step time').first()).toHaveAttribute('datetime', '2026-12-04T12:17:00.000Z');
     await expect(train.nth(0)).toContainText(r.penn);
     await expect(train.nth(0).locator('.ny-total')).toHaveText(r.total);
-    await expect(train.nth(0).getByText(s.scheduled, { exact: true })).toBeVisible();
+    await expect(train.nth(0).getByText(s.scheduled, { exact: true })).toHaveCount(0);
     await expect(train.nth(0).getByText(s.fastest, { exact: true })).toBeVisible();
     await expect(page.locator('.ny-fastest')).toHaveCount(1);
     // One request for the bus stops' road times, and none for a station.

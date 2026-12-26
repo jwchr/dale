@@ -1,19 +1,20 @@
 // Trains in "Get me home" (D103): scheduled trains from New York Penn to the stations nearest the rider's stop.
 import { useEffect, useMemo, useState } from 'react';
+import { loadWalks } from '../data/rescueSchedule';
 import { loadRailSchedule, roadDrives } from '../data/trainsHome';
 import { railLineByCode, inkOn } from '../domain/railLines';
 import type { RailSchedule, RailTrip } from '../domain/railSchedule';
 import type { Drive, RoadPoint } from '../domain/roads';
 import type { NyNowWindow } from '../domain/nyNow';
-import { homeStations, PABT_TO_PENN, trainsHome, trainsToNy, type TrainHome } from '../domain/trainsHome';
+import { stationWalkM } from '../domain/walks';
+import { homeStations, PABT_TO_PENN, trainsHome, trainsToNy, type LastLeg, type TrainHome } from '../domain/trainsHome';
 import type { Lang } from './i18n';
-import { trainsHomeStrings, WALKABLE_M } from './trainsHomeStrings';
+import { trainsHomeStrings } from './trainsHomeStrings';
 
-/** The way from the station to the rider's stop, on foot when it is short enough to walk. */
-export type LastLeg = { onFoot: boolean; minutes: number; metres: number };
-const lastLeg = ({ metres, seconds }: Drive): LastLeg => metres <= WALKABLE_M
-  ? { onFoot: true, minutes: Math.max(1, Math.ceil(metres / 80)), metres }
-  : { onFoot: false, minutes: Math.max(1, Math.ceil(seconds / 60)), metres };
+/** On foot when a walk of up to a mile was measured, else by car. */
+const lastLeg = (walk: number | undefined, drive: Drive | undefined): LastLeg | undefined => walk !== undefined
+  ? { onFoot: true, minutes: Math.max(1, Math.ceil(walk / 80)), metres: walk }
+  : drive && { onFoot: false, minutes: Math.max(1, Math.ceil(drive.seconds / 60)), metres: drive.metres };
 
 function useRailSchedule(wanted: boolean) {
   const [schedule, setSchedule] = useState<RailSchedule>();
@@ -40,7 +41,8 @@ export function useTrainsToNy(origin: RoadPoint | undefined, window: NyNowWindow
   const result = useMemo(() => schedule && drives && mode && start !== undefined && end !== undefined
     ? trainsToNy(schedule, stations, drives, { mode, start, end }) : undefined, [schedule, stations, drives, mode, start, end]);
   return {
-    trains: result?.state === 'ok' ? result.trains : [],
+    // The search runs once a minute; a train whose leave-by time has passed since then is dropped at once, as buses are.
+    trains: result?.state === 'ok' && window ? result.trains.filter(train => train.leaveBy >= window.start) : [],
     mapDate: found?.mapDate,
     outside: result?.state === 'outside-timetable',
     noDrive: drives !== undefined && !drives.some(Boolean),
@@ -48,22 +50,32 @@ export function useTrainsToNy(origin: RoadPoint | undefined, window: NyNowWindow
 }
 
 /** `home` is undefined when this trip has no train to offer; nothing is loaded then. Trains wait for the way from the station, so none changes place in the list. */
-export function useTrainsHome(home: RoadPoint | undefined, now: number) {
+export function useTrainsHome(home: RoadPoint & { id: string } | undefined, now: number) {
   const [legs, setLegs] = useState<{ from: ReadonlyMap<number, LastLeg>; mapDate?: string }>();
-  const wanted = home !== undefined, lat = home?.lat ?? NaN, lon = home?.lon ?? NaN;
+  const wanted = home !== undefined, lat = home?.lat ?? NaN, lon = home?.lon ?? NaN, id = home?.id ?? '';
   const schedule = useRailSchedule(wanted);
   const stations = useMemo(() => schedule && wanted ? homeStations(schedule, { lat, lon }) : [], [schedule, wanted, lat, lon]);
   useEffect(() => {
     setLegs(undefined);
     if (!stations.length) return;
-    return roadDrives(stations.map(from => ({ from, stops: [{ lat, lon }] })), (found, mapDate) => setLegs({ mapDate, from: new Map(stations.flatMap((station, i) => {
-      const drive = found?.[i]?.[0];
-      return drive ? [[station.index, lastLeg(drive)] as const] : [];
-    })) }));
-  }, [stations, lat, lon]);
+    let active = true;
+    const stop = roadDrives(stations.map(from => ({ from, stops: [{ lat, lon }] })), (found, mapDate) => void loadWalks().then(walks => {
+      if (!active) return;
+      const from = new Map(stations.flatMap((station, i) => {
+        const leg = lastLeg(walks && stationWalkM(walks, station, { id, lat, lon }), found?.[i]?.[0]);
+        return leg ? [[station.index, leg] as const] : [];
+      }));
+      // Walks and drives come from two copies of the map; the line under the list gives the older date of those it uses.
+      const dates = [...from.values()].map(leg => leg.onFoot ? walks?.osmBase : mapDate).filter(date => date !== undefined);
+      setLegs({ from, mapDate: dates.sort((a, b) => Date.parse(a) - Date.parse(b))[0] });
+    }));
+    return () => { active = false; stop(); };
+  }, [stations, id, lat, lon]);
   const minute = Math.floor(now / 60_000);
-  const result = useMemo(() => schedule && stations.length ? trainsHome(schedule, stations, minute * 60_000) : undefined, [schedule, stations, minute]);
-  return { outside: result?.state === 'outside-timetable', trains: legs && result?.state === 'ok' ? result.trains : [], legs: legs?.from, mapDate: legs?.mapDate };
+  const result = useMemo(() => schedule && stations.length ? trainsHome(schedule, stations, minute * 60_000, legs?.from) : undefined, [schedule, stations, minute, legs]);
+  // The search runs once a minute; a train whose leave-by time has passed since then is dropped at once.
+  const trains = legs && result?.state === 'ok' ? result.trains.filter(train => train.departs - PABT_TO_PENN.minutes * 60_000 >= now) : [];
+  return { outside: result?.state === 'outside-timetable', trains, legs: legs?.from, mapDate: legs?.mapDate };
 }
 
 /** The line's name on its own color, as NJ Transit's maps show it. */

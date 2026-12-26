@@ -12,6 +12,8 @@ const MAX_STATIONS = 2;
 const HORIZON_MS = 3 * 60 * 60_000;
 
 export type HomeStation = { index: number; name: string; lat: number; lon: number };
+/** The way from the station to the rider's stop. */
+export type LastLeg = { onFoot: boolean; minutes: number; metres: number };
 export type TrainHome = RailTrip & { station: HomeStation };
 export type TrainsHome = { state: 'none' | 'outside-timetable' } | { state: 'ok'; trains: TrainHome[] };
 
@@ -24,8 +26,9 @@ export function homeStations(schedule: RailSchedule, home: RoadPoint): HomeStati
     .map(({ index, name, lat, lon }) => ({ index, name, lat, lon }));
 }
 
-/** The next trains from New York Penn to the stations nearest home, first home first, for a rider at the Port Authority at `now`. */
-export function trainsHome(schedule: RailSchedule, stations: readonly HomeStation[], now: number, limit = 3): TrainsHome {
+/** The next trains from New York Penn to the stations nearest home, first home first, for a rider at the Port Authority at `now`.
+ * `legs` is the way from each station to the rider's stop, by station index; a station without one goes last. */
+export function trainsHome(schedule: RailSchedule, stations: readonly HomeStation[], now: number, legs: ReadonlyMap<number, LastLeg> = new Map(), limit = 3): TrainsHome {
   const penn = schedule.stations.findIndex(station => station.name === PENN_NAME);
   if (penn < 0) return { state: 'none' };
   const trains: TrainHome[] = [];
@@ -35,14 +38,16 @@ export function trainsHome(schedule: RailSchedule, stations: readonly HomeStatio
     trains.push(...found.trips.map(trip => ({ ...trip, station })));
   }
   if (!trains.length) return { state: 'none' };
-  // Two stations on one line get the same trains; each train is listed once, at the station nearer home (they come nearest first).
-  const seen = new Set<string>();
-  const once = trains.filter(train => {
-    const key = `${train.departs}:${train.legs.map(leg => leg.trainNumber).join('>')}`;
-    return !seen.has(key) && seen.add(key);
-  });
-  once.sort((a, b) => a.arrives - b.arrives || b.departs - a.departs);
-  return { state: 'ok', trains: once.slice(0, limit) };
+  const leg = (train: TrainHome) => legs.get(train.station.index);
+  const soonest = (a: TrainHome, b: TrainHome) => Number(!leg(a)) - Number(!leg(b))
+    || a.arrives + (leg(a)?.minutes ?? 0) * 60_000 - b.arrives - (leg(b)?.minutes ?? 0) * 60_000 || b.departs - a.departs;
+  // Two stations on one line get the same trains; each train is listed once, at the station the rider can walk home from, else the one that gets them home first.
+  const once = new Map<string, TrainHome>();
+  for (const train of trains.sort((a, b) => Number(!leg(a)?.onFoot) - Number(!leg(b)?.onFoot) || soonest(a, b))) {
+    const key = `${train.departs}:${train.legs.map(part => part.trainNumber).join('>')}`;
+    if (!once.has(key)) once.set(key, train);
+  }
+  return { state: 'ok', trains: [...once.values()].sort(soonest).slice(0, limit) };
 }
 
 export type TrainToNy = RailTrip & { station: HomeStation; drive: Drive; leaveBy: number };
@@ -61,6 +66,7 @@ export function trainsToNy(schedule: RailSchedule, stations: readonly HomeStatio
     const toPlatform = Math.ceil(drive.seconds / 60) * 60_000 + PARK_AND_WALK;
     const at = window.start + toPlatform;
     if (at > window.end) continue;
+    // A train that leaves earlier but arrives later than the next one is left out, even when the rider sorts by leaving time: it only makes the trip longer.
     const found = railTrips(schedule, { from: station.index, to: penn, at, horizonMs: window.end - at, limit: 1_000 });
     if (found.state === 'outside-timetable') return { state: found.state };
     for (const trip of found.trips) {
@@ -72,7 +78,9 @@ export function trainsToNy(schedule: RailSchedule, stations: readonly HomeStatio
     }
   }
   if (!best.size) return { state: 'none' };
-  const trains = [...best.values()].sort((a, b) => a.arrives - b.arrives || b.leaveBy - a.leaveBy);
+  // The three kept are the first in the order the screen lists them.
+  const trains = [...best.values()].sort((a, b) => window.mode === 'leave' ? a.leaveBy - b.leaveBy || a.arrives - b.arrives
+    : a.arrives - b.arrives || b.leaveBy - a.leaveBy);
   return { state: 'ok', trains: window.mode === 'arrive' ? trains.slice(-limit) : trains.slice(0, limit) };
 }
 

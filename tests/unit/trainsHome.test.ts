@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { roadDrives } from '../../src/data/trainsHome';
 import { parseRailSchedule } from '../../src/domain/railSchedule';
-import { amongRows, homeStations, trainsHome, trainsToNy, type TrainsHome, type TrainsToNy } from '../../src/domain/trainsHome';
+import { amongRows, homeStations, trainsHome, trainsToNy, type TrainsHome, type TrainsToNy, type LastLeg } from '../../src/domain/trainsHome';
 import { eastOf, NEAR, NEXT, PENN, railFixture, SECAUCUS, type FixtureTrain } from '../helpers/railFixture';
 
 const home = { lat: 40.92, lon: -74.03 };
@@ -24,6 +24,8 @@ describe('stations near a rider', () => {
 describe('trains home from the Port Authority', () => {
   const both = (number: string, leaves: number): FixtureTrain => ({ number, calls: [[PENN, leaves], [NEAR, leaves + 40], [NEXT, leaves + 45]] });
 
+  const byCar = (minutes: number): LastLeg => ({ onFoot: false, minutes, metres: minutes * 500 });
+
   it('leaves time to walk to Penn and lists a train once, at the station nearer home', () => {
     const schedule = timetable([both('early', 1029), both('caught', 1030), both('later', 1060)]);
     expect(numbers(trainsHome(schedule, homeStations(schedule, home), at('17:00')))).toEqual([['caught', 'Near'], ['later', 'Near']]);
@@ -35,6 +37,26 @@ describe('trains home from the Port Authority', () => {
       { number: 'third', calls: [[PENN, 1050], [NEAR, 1110]] }, { number: 'fourth', calls: [[PENN, 1060], [NEAR, 1120]] },
     ]);
     expect(numbers(trainsHome(schedule, homeStations(schedule, home), at('17:00')))).toEqual([['fast', 'Near'], ['slow', 'Next'], ['third', 'Near']]);
+  });
+
+  it('counts the way from the station before it picks three, so a later train to a nearer station is not lost', () => {
+    const schedule = timetable([
+      { number: 'n1', calls: [[PENN, 1030], [NEXT, 1070]] }, { number: 'n2', calls: [[PENN, 1031], [NEXT, 1071]] },
+      { number: 'n3', calls: [[PENN, 1032], [NEXT, 1072]] }, { number: 'soonest', calls: [[PENN, 1040], [NEAR, 1075]] },
+    ]);
+    const stations = homeStations(schedule, home), legs = new Map([[stations[0]!.index, byCar(2)], [stations[1]!.index, byCar(15)]]);
+    expect(numbers(trainsHome(schedule, stations, at('17:00'), legs))).toEqual([['soonest', 'Near'], ['n1', 'Next'], ['n2', 'Next']]);
+    // A station with no way home worked out goes after those that have one.
+    expect(numbers(trainsHome(schedule, stations, at('17:00'), new Map([[stations[0]!.index, byCar(60)]])))).toEqual([['soonest', 'Near'], ['n1', 'Next'], ['n2', 'Next']]);
+  });
+
+  it('gets off the same train where the rider is home first', () => {
+    const schedule = timetable([{ number: 'both', calls: [[PENN, 1030], [NEXT, 1070], [NEAR, 1085]] }]), stations = homeStations(schedule, home);
+    const legs = new Map([[stations[0]!.index, byCar(5)], [stations[1]!.index, byCar(10)]]);
+    expect(numbers(trainsHome(schedule, stations, at('17:00'), legs))).toEqual([['both', 'Next']]);
+    // A station the rider can walk home from beats a car ride from the other one, even a few minutes sooner.
+    legs.set(stations[0]!.index, { onFoot: true, minutes: 5, metres: 400 });
+    expect(numbers(trainsHome(schedule, stations, at('17:00'), legs))).toEqual([['both', 'Near']]);
   });
 
   it('says the timetable does not cover the day, which is not the same as no train', () => {
@@ -72,6 +94,13 @@ describe('trains to New York', () => {
     const trains = [430, 440, 450, 460, 480].map((leaves, i) => inbound(String(i + 1), leaves));
     expect(numbers(run(trains, { ...morning, mode: 'arrive' }))).toEqual([['2', 'Near'], ['3', 'Near'], ['4', 'Near']]);
     expect(numbers(run(trains, morning))).toEqual([['1', 'Near'], ['2', 'Near'], ['3', 'Near']]);
+  });
+
+  it('keeps the first to leave for Leave at, the order the screen lists them in', () => {
+    const slow: FixtureTrain = { number: 'slow', calls: [[NEXT, 430], [PENN, 540]] };
+    const trains = [slow, inbound('fast1', 440), inbound('fast2', 445), inbound('fast3', 450)];
+    expect(numbers(run(trains, { mode: 'leave', start: '07:00', end: '11:00' }))).toEqual([['slow', 'Next'], ['fast1', 'Near'], ['fast2', 'Near']]);
+    expect(numbers(run(trains, { mode: 'now', start: '07:00', end: '11:00' }))).toEqual([['fast1', 'Near'], ['fast2', 'Near'], ['fast3', 'Near']]);
   });
 
   it('never offers a station the road map has no drive to', () => {

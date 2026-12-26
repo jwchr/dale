@@ -96,7 +96,7 @@ const en = {
     travelUnknown: 'Travel time unknown', arrivalUnknown: 'Arrival time unknown',
     when: 'When', modes: { now: 'Now', leave: 'Leave at', arrive: 'Arrive by' }, time: 'Time', lines: 'Lines',
     none: 'No buses fit this time and these lines.',
-    fastest: 'Fastest', liveGps: 'Live GPS', gpsReceived: 'GPS from NJ Transit’s second feed: the age counts from when Dale first received this place.', scheduled: 'Scheduled', scheduledTime: 'scheduled',
+    fastest: 'Fastest', liveGps: 'Live GPS', gpsReceived: 'GPS from NJ Transit’s second feed: the age counts from when Dale first received this place.', scheduledTime: 'scheduled',
     destination: 'NEW YORK', turnpike: 'Turnpike Express', routeWords: (words: string) => words,
     leaveHome: 'Leave home', leaveHere: 'Leave from here', leaveNow: 'Leave now', tomorrow: 'tomorrow',
     bus: (stop: string) => `Bus arrives at ${stop}`, arrives: (station: string) => `Arrives at ${station}`,
@@ -915,7 +915,7 @@ const es: Strings = {
     travelUnknown: 'Tiempo de viaje desconocido', arrivalUnknown: 'Hora de llegada desconocida',
     when: 'Cuándo', modes: { now: 'Ahora', leave: 'Salir a las', arrive: 'Llegar antes de' }, time: 'Hora', lines: 'Líneas',
     none: 'No hay autobuses para esta hora y estas líneas.',
-    fastest: 'Más rápido', liveGps: 'GPS en vivo', gpsReceived: 'GPS de la segunda fuente de NJ Transit: la antigüedad cuenta desde que Dale recibió este lugar por primera vez.', scheduled: 'Programado', scheduledTime: 'programado',
+    fastest: 'Más rápido', liveGps: 'GPS en vivo', gpsReceived: 'GPS de la segunda fuente de NJ Transit: la antigüedad cuenta desde que Dale recibió este lugar por primera vez.', scheduledTime: 'programado',
     destination: 'NEW YORK', turnpike: 'Turnpike Expreso',
     routeWords: (words: string) => words.replace(/\bturnpike express\b/gi, 'Turnpike Expreso')
       .replace(/\bexpress\b/gi, 'Expreso').replace(/\bvia\b/gi, 'vía'),
