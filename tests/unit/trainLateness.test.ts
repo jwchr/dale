@@ -145,6 +145,13 @@ describe('train lateness counting', () => {
     expect(totals(state)).toMatchObject({ measured: 1, cutShort: 0, median: 2 });
   });
 
+  it('rule 6 never borrows the schedule of the stop before a last stop that has none (Neon #602)', () => {
+    const unscheduled = { ...stop('B', tick + 1800), scheduledTime: undefined };
+    const state = day(feed(tick, [train('T1', [arrived, unscheduled])]),
+      feed(tick + 600, [train('T1', [arrived, stop('C', START + 360, 0)])]));
+    expect(counts(state)).toEqual([0, 0, 1, 0]);
+  });
+
   it('rule 6 keeps a finished train when the stop drops off and when the stop list then empties', () => {
     const earlier = stop('A', START + 1, 0);
     const state = day(feed(tick, [train('T1', [earlier, arrived])]), feed(tick + 1, [train('T1', [earlier])]));
