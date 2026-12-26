@@ -53,6 +53,7 @@ test('the list and the doorstep pick never wait for the road map, and the close 
   await expect(cards.first()).toContainText(/Leaves\s12:32\sAM/);
   await expect(cards.first()).toContainText(/~1:06\sAM, estimated · Maple St/);
   await expect(cards.first()).toContainText(/then a 6\smin car ride/);
+  await expect(rescue).toContainText('timed without live traffic (© OpenStreetMap, Nov 30, 2026).');
   await expect(cards.first()).toContainText(/home about 1:12\sAM/);
   await expect(cards.last().getByRole('heading', { name: 'To my doorstep' })).toBeVisible();
   await expect(cards.last().locator('.route-badge')).toHaveText('165');

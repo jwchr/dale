@@ -72,12 +72,12 @@ export function Rescue({ ds, t, lang, now, fromStopId, homeStopId, usualRouteId,
   const waitForWider = headingHome && loaded.state === 'loading';
   // Reuse an answer when the search updates but the ordered set of stop-to-home drives stays the same.
   const driveKey = useMemo(() => !waitForWider && search.searches.length ? JSON.stringify(search.searches) : undefined, [waitForWider, search]);
-  const [roads, setRoads] = useState<{ key: string; drives?: (readonly (Drive | undefined)[])[] }>();
+  const [roads, setRoads] = useState<{ key: string; drives?: (readonly (Drive | undefined)[])[]; mapDate?: string }>();
   useEffect(() => {
     if (!driveKey) return;
     let stop: (() => void) | undefined;
     const timer = setTimeout(() => { stop?.(); setRoads({ key: driveKey }); }, 15_000);
-    stop = roadDrives(search.searches, drives => { clearTimeout(timer); setRoads({ key: driveKey, drives }); });
+    stop = roadDrives(search.searches, (drives, mapDate) => { clearTimeout(timer); setRoads({ key: driveKey, drives, mapDate }); });
     return () => { clearTimeout(timer); stop?.(); };
   }, [driveKey]);
   // The list and the doorstep pick never wait for the road map. On a new minute the last full answer stays until the drives are in.
@@ -85,7 +85,7 @@ export function Rescue({ ds, t, lang, now, fromStopId, homeStopId, usualRouteId,
     if (waitForWider) return undefined;
     const drives = !driveKey ? undefined : roads?.key === driveKey ? roads.drives : 'pending';
     const picks = homePicks(search, drives);
-    return picks && { result: search.result, picks, ds, fromStopId, homeStopId };
+    return picks && { result: search.result, picks, mapDate: roads?.mapDate, ds, fromStopId, homeStopId };
   }, [waitForWider, search, driveKey, roads, ds, fromStopId, homeStopId]);
   const [previous, setPrevious] = useState<typeof ready>();
   useEffect(() => { if (ready) setPrevious(ready); }, [ready]);
@@ -190,6 +190,7 @@ export function Rescue({ ds, t, lang, now, fromStopId, homeStopId, usualRouteId,
   ] : [];
   const list = ways.length ? ways.filter(way => way.at !== undefined).sort((a, b) => a.at! - b.at!).map(way => way.row) : result.options.map(o => row(o));
   const near = ways.length ? ways.filter(way => way.at === undefined).map(way => way.row) : result.nearHome.map(nearRow);
+  const mapDate = shown?.picks.close ? shown.mapDate : rail.trains.length ? rail.mapDate : undefined;
   const { close, doorstep }: HomePicks = shown?.picks ?? { doorstep: search.doorstep };
 
   return (
@@ -210,7 +211,7 @@ export function Rescue({ ds, t, lang, now, fromStopId, homeStopId, usualRouteId,
       {!close && !checkingDrive && !soon.length && !result.nearHome.length && !result.transfers.length && !rail.trains.length && <p className="warn" role="note">{r.none}{missing ? ` ${missing}` : ''}</p>}
       <ol className="rescue-list">{list}</ol>
       {rail.outside && <p className="muted small">{trainsHomeStrings[lang].outside}</p>}
-      {rail.trains.length > 0 && rail.mapDate && <p className="muted small">{trainsHomeStrings[lang].roads(rail.mapDate)}</p>}
+      {mapDate && <p className="muted small">{trainsHomeStrings[lang].roads(mapDate)}</p>}
       {near.length > 0 && (
         <>
           <h2 className="small">{w.nearTitle}</h2>
