@@ -58,6 +58,7 @@
 .stats .sm-big { font-size: min(2rem, 12vw); }
 /* Long words (Spanish "Aproximadamente" at large text) break instead of spilling out of their box. */
 .stats .sm-section p { overflow-wrap: break-word; hyphens: auto; }
+.stats .sm-trains p { hyphens: manual; }
 .stats .sm-big small { line-height: 1.15; }
 .stats .sm-section .sm-h3 { font-size: 1rem; margin: 14px 0 4px; }
 .stats .sm-age { overflow-wrap: anywhere; }
@@ -78,14 +79,13 @@
 .sm-legend i.ok { background: #2e8b57; }
 .sm-legend i.miss { border: 2px solid #c76a00; margin-inline-start: 6px; }
 
-.sm-trains { container-type: inline-size; }
+.sm-trains { container-type: inline-size; hyphens: manual; }
 .sm-trains .chip { max-inline-size: 100%; overflow-wrap: anywhere; }
 .sm-train-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.8fr) repeat(3, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr) 2.6rem 3.3rem 3.3rem;
   align-items: center;
   gap: .25rem;
-  padding-inline: .25rem;
   text-align: center;
   overflow-wrap: anywhere;
 }
@@ -104,12 +104,13 @@
 .sm-train-row summary:focus-visible { outline-offset: -2px; }
 .sm-train-name {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  gap: .25rem;
+  grid-template-columns: auto fit-content(100%) auto;
+  justify-content: start;
+  gap: .4rem;
+  padding-inline-end: .1em; /* room for the turned arrow's corner */
   align-items: center;
   text-align: start;
   font-weight: 700;
-  hyphens: auto;
 }
 .sm-train-name::after {
   content: '';
@@ -129,12 +130,14 @@
   overflow: hidden;
   clip-path: inset(50%);
 }
-.stats .sm-train-breakdown { margin: 0 .25rem .4rem; }
+/* Lines up with the line name, after the dot and its gap. */
+.stats .sm-train-breakdown { margin: 0 0 .4rem .925rem; }
 
-/* At larger text sizes the line name gets its own row, with labels alongside its values. */
+/* At larger text sizes the line name gets its own row, then each number its own line beside its label. */
 @container (width < 15rem) {
   .sm-train-head { display: none; }
-  .sm-train-row summary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .sm-train-name, .sm-train-unknown { grid-column: 1 / -1; }
-  .sm-train-metric-label { display: block; position: static; inline-size: auto; block-size: auto; overflow: visible; clip-path: none; }
+  .sm-train-row summary { grid-template-columns: minmax(0, 1fr); text-align: start; }
+  .sm-train-unknown { grid-column: 1; }
+  .sm-train-metric { display: flex; justify-content: space-between; gap: .5rem; }
+  .sm-train-metric-label { position: static; inline-size: auto; block-size: auto; overflow: visible; clip-path: none; }
 }

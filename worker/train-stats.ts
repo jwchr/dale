@@ -4,10 +4,29 @@ import { addTrainDays, type TrainDayRow } from '../src/domain/trainLateness';
 import type { HistoryStorage } from './history-journal';
 import { readTrainLateness, recentTrainLatenessDates, type SavedTrainDay } from './train-lateness';
 
+/** NJ Transit gives two of its lines two codes each. Riders see one line by its name, listed under its first code. */
+const LINES = new Map<string, string[]>();
+for (const { name, code } of railLines()) LINES.set(name, [...LINES.get(name) ?? [], code]);
+
+/** One row a day for a line, whichever of its codes the trains ran under. */
+function dailyRows(rows: readonly TrainDayRow[], codes: readonly string[]): TrainDayRow[] {
+  const days = new Map<string, TrainDayRow>();
+  for (const row of rows) {
+    if (!codes.includes(row.line)) continue;
+    const day = days.get(row.date);
+    days.set(row.date, !day ? row : { ...day,
+      measured: day.measured + row.measured, notMeasured: day.notMeasured + row.notMeasured,
+      cutShort: day.cutShort + row.cutShort, canceled: day.canceled + row.canceled,
+      knowledge: (['known', 'not-known'] as const).find(k => day.knowledge === k || row.knowledge === k) ?? 'no-delay',
+      histogram: day.histogram.map((n, bin) => n + row.histogram[bin]!) });
+  }
+  return [...days.values()];
+}
+
 function totals(days: SavedTrainDay[], rows: TrainDayRow[]) {
   const lines: TrainLineStats[] = [];
-  for (const { code: line } of railLines()) {
-    const lineRows = rows.filter(row => row.line === line);
+  for (const codes of LINES.values()) {
+    const line = codes[0]!, lineRows = dailyRows(rows, codes);
     const { measured, notMeasured, cutShort, canceled, knownDays, allDays, onTimeShare, median, nineInTen } = addTrainDays(lineRows);
     const total = { line, measured, notMeasured, cutShort, canceled, knownDays, allDays, onTimeShare, median, nineInTen };
     if (trainLineTotal(total) === 0) continue;

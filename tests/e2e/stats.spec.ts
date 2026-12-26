@@ -222,10 +222,10 @@ for (const lang of ['en', 'es'] as const) test(`shows and expands both train per
   await expect(card.locator('xpath=preceding-sibling::section[1]')).toContainText(es ? 'Sus líneas ayer' : 'Your lines yesterday');
   await expect(card.getByRole('button', { name: es ? 'Ayer' : 'Yesterday', pressed: true })).toBeVisible();
   const rows = card.locator('details'), first = rows.first();
-  await expect(first.locator('summary')).toContainText('North Jersey Coast Line');
+  await expect(first.locator('summary')).toContainText('North Jersey Coast');
   await expect(first.locator('summary')).toContainText(es ? '99 %' : '99%');
-  await expect(first.locator('summary')).toContainText(es ? 'menos de 1 min' : 'under 1 min');
-  await expect(first.locator('summary')).toContainText('≤ 1 min');
+  await expect(first.locator('summary')).toContainText('< 1');
+  await expect(first.locator('summary')).toContainText('≤ 1');
   await first.locator('summary').focus();
   await page.keyboard.press('Enter');
   await expect(first.locator('p')).toBeVisible();
@@ -245,18 +245,18 @@ for (const lang of ['en', 'es'] as const) test(`shows and expands both train per
   const week = card.getByRole('button', { name: es ? 'Últimos 7 días' : 'Last 7 days' });
   await week.click();
   await expect(week).toHaveAttribute('aria-pressed', 'true');
-  await expect(first).toContainText('≤ 6 min');
+  await expect(first).toContainText('≤ 6');
   await expect(first.locator('p')).toContainText(es ? 'datos conocidos en 3 de 5 días' : 'known for 3 of 5 days');
-  await expect(rows.filter({ hasText: 'Main/Bergen County Line' }).locator('summary')).toContainText(es ? '1 %' : '1%');
+  await expect(rows.filter({ hasText: 'Main/Bergen County' }).locator('summary')).toContainText(es ? '1 %' : '1%');
   await expect(card).toContainText(es ? '5 de 7 días contados · 2 días parciales' : '5 of 7 days counted · 2 days partial');
-  await expect(card.locator('.sm-src')).toContainText(es ? /Datos hasta el 6 dic 2026/ : /Data through Dec 6, 2026/);
+  await expect(card.locator('.sm-src')).toContainText(es ? /Datos hasta el 6\sdic\s2026/ : /Data through Dec\s6,\s2026/);
   await page.setViewportSize({ width: 320, height: 820 });
-  const fits = () => card.evaluate(el => [document.documentElement, el, ...el.querySelectorAll('summary, .sm-train-name')]
-    .every(node => node.scrollWidth <= node.clientWidth));
-  await expect.poll(fits).toBe(true);
+  const tooWide = () => card.evaluate(el => [document.documentElement, el, ...el.querySelectorAll('summary, .sm-train-name')]
+    .filter(node => node.scrollWidth > node.clientWidth).map(node => `${node.className || node.tagName} ${node.scrollWidth} > ${node.clientWidth}`));
+  await expect.poll(tooWide).toEqual([]);
   await page.addStyleTag({ content: 'html { font-size: 200%; }' });
-  await expect.poll(fits).toBe(true);
-  await expect(first.locator('summary')).toContainText('North Jersey Coast Line');
+  await expect.poll(tooWide).toEqual([]);
+  await expect(first.locator('summary')).toContainText('North Jersey Coast');
   await card.screenshot({ path: testInfo.outputPath(`train-stats-${lang}-320-large.png`), animations: 'disabled' });
 });
 

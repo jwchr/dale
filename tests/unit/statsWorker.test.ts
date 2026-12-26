@@ -150,6 +150,8 @@ it('serves two train windows from committed days, while old clients keep the exa
     NEC: { knowledge: 'known', measured: 5, cutShort: 1, canceled: 1, histogram: trainBins({ 0: 4, 122: 1 }) },
     PRIN: { knowledge: 'not-known', notMeasured: 6 },
     NJCL: { notMeasured: 1 },
+    // The same line's second code: riders see one North Jersey Coast Line, counted once a day.
+    NJCLL: { knowledge: 'known', measured: 2, canceled: 1, histogram: trainBins({ 3: 1, 10: 1 }) },
   } });
   saveTrainDay(h.db, '2026-11-22', { unknownLine: 1, lineRows: {
     NEC: { knowledge: 'known', measured: 11, notMeasured: 1, histogram: trainBins({ 6: 3, 7: 8 }) },
@@ -170,16 +172,16 @@ it('serves two train windows from committed days, while old clients keep the exa
     yesterday: { date: '2026-11-28', partial: true, unknownLine: 2, lines: [
       { line: 'NEC', measured: 5, notMeasured: 0, cutShort: 1, canceled: 1, knownDays: 1, allDays: 1,
         onTimeShare: 4 / 5, median: 'early', nineInTen: 'over' },
-      { line: 'NJCL', measured: 0, notMeasured: 1, cutShort: 0, canceled: 0, knownDays: 0, allDays: 1,
-        onTimeShare: null, median: null, nineInTen: null },
+      { line: 'NJCL', measured: 2, notMeasured: 1, cutShort: 0, canceled: 1, knownDays: 1, allDays: 1,
+        onTimeShare: 1 / 2, median: 2, nineInTen: 10 },
       { line: 'PRIN', measured: 0, notMeasured: 6, cutShort: 0, canceled: 0, knownDays: 0, allDays: 1,
         onTimeShare: null, median: null, nineInTen: null, zeroOnly: true },
     ] },
     week: { from: '2026-11-22', through: '2026-11-28', countedDays: 2, partial: 1, unknownLine: 3, lines: [
       { line: 'NEC', measured: 16, notMeasured: 1, cutShort: 1, canceled: 1, knownDays: 2, allDays: 2,
         onTimeShare: 7 / 16, median: 6, nineInTen: 7 },
-      { line: 'NJCL', measured: 0, notMeasured: 1, cutShort: 0, canceled: 0, knownDays: 0, allDays: 2,
-        onTimeShare: null, median: null, nineInTen: null },
+      { line: 'NJCL', measured: 2, notMeasured: 1, cutShort: 0, canceled: 1, knownDays: 1, allDays: 2,
+        onTimeShare: 1 / 2, median: 2, nineInTen: 10 },
       { line: 'PRIN', measured: 0, notMeasured: 6, cutShort: 0, canceled: 0, knownDays: 0, allDays: 2,
         onTimeShare: null, median: null, nineInTen: null, zeroOnly: true },
     ] },
@@ -214,8 +216,8 @@ it('bounds the train answer to the rail catalog and keeps buses if private train
   const ask = () => h.request('/v1/stats', 'GET', STATS_TRAINS_ACCEPT);
   const answer = await (await ask()).json();
   expect(parseStats(answer)).toEqual(answer);
-  expect(answer.trains.yesterday.lines).toHaveLength(railLines().length);
-  expect(answer.trains.week.lines).toHaveLength(railLines().length);
+  expect(answer.trains.yesterday.lines).toHaveLength(new Set(railLines().map(line => line.name)).size);
+  expect(answer.trains.week.lines).toHaveLength(answer.trains.yesterday.lines.length);
   expect(Buffer.byteLength(JSON.stringify(answer.trains))).toBeLessThan(5_000);
   h.db.prepare('UPDATE dale_train_lines SET body=?').run('invalid JSON');
   h.restart();

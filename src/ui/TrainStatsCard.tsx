@@ -54,9 +54,9 @@ export function TrainStatsCard({ data, lang, now, formatDate, formatWeekday }: {
       return <details className="sm-train-row" key={line.line}>
         <summary className="sm-train-grid">
           <span className="sm-train-name"><span className="sm-train-dot" aria-hidden="true" style={{ backgroundColor: rail.color }} />
-            {rail.name}</span>
-          {metrics ? metrics.map((value, i) => <span key={labels[i]}>
-            <span className="sm-train-metric-label">{labels[i]} </span>{value}
+            <span>{rail.name.replace(/( Rail)? Line$/, '')}</span></span>
+          {metrics ? metrics.map((value, i) => <span className="sm-train-metric" key={labels[i]}>
+            <span className="sm-train-metric-label">{labels[i]} </span><span>{value}</span>
           </span>) : <span className="sm-train-unknown">{t.unknown}</span>}
         </summary>
         <p className="small muted sm-train-breakdown">{breakdown}</p>
