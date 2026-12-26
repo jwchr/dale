@@ -176,6 +176,17 @@ main { flex: 1; padding-bottom: 24px; }
 .train-tight { color: #ffd44e; font-weight: 800; } /* Train cards are the dark board in both themes. */
 .route-badge[data-express='true'] { background: #1d1d1d; color: var(--accent); box-shadow: 0 0 0 2px var(--express); }
 
+.home-picks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.375rem), 1fr)); align-items: start; gap: 8px; }
+@media (width < 340px) { .home-picks { grid-template-columns: minmax(0, 1fr); } }
+.dep.home-pick { position: relative; display: grid; gap: 4px; min-inline-size: 0; margin-block: 0; padding: 8px 6px; }
+.home-pick header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.home-pick h2 { margin: 0; font-size: .875rem; line-height: 1.2; overflow-wrap: anywhere; }
+.home-pick .route-badge { min-inline-size: 1.6rem; block-size: auto; padding: 0 2px; font-size: .75rem; }
+.home-pick-times { display: grid; gap: 2px; font-size: .85rem; line-height: 1.25; overflow-wrap: anywhere; }
+.home-pick .dep-time { font-size: .95rem; white-space: normal; }
+.home-pick > button { position: absolute; inset: 0; border: 0; border-radius: inherit; background: transparent; }
+.home-pick:not(:has(> button)):hover { border-color: var(--glass-edge); }
+
 .search { width: 100%; font: inherit; font-size: 1.1rem; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); color: var(--text); }
 .results { list-style: none; padding: 0; }
 .results button { width: 100%; text-align: left; margin: 4px 0; }

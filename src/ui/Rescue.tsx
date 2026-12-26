@@ -2,11 +2,14 @@ import { routeNumber, routeLabel, routeList, routeHeadsign } from '../domain/rou
 // "Get me the fuck home" (issue #32): every scheduled way home in Dale's data, ranked by arrival,
 // with what was searched and what was not. Schedule only: it never claims a bus is running or that
 // no other way exists. Routes from the wider official schedule load only when this screen opens.
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { loadWalks } from '../data/rescueSchedule';
+import { roadDrives } from '../data/trainsHome';
 import { byId } from '../domain/datasetIndex';
 import { hasCoordinates } from '../domain/direction';
-import { rescueOptions, type RescueNearHome, type RescueOption, type RescueTransfer, type RescueWider } from '../domain/rescue';
+import { homePickSearch, homePickSearchTime, homePicks, type HomePicks } from '../domain/homePicks';
+import type { RescueNearHome, RescueOption, RescueTransfer } from '../domain/rescue';
+import type { Drive } from '../domain/roads';
 import { formatTime12, localHour, localYmd } from '../domain/time';
 import type { Dataset } from '../domain/types';
 import type { WalkTable } from '../domain/walks';
@@ -33,6 +36,15 @@ interface Props {
   badge: (routeId: string) => ReactNode;
 }
 
+function HomePickCard({ title, route, children, open }: { title: string; route?: ReactNode; children: ReactNode; open?: () => void }) {
+  const id = useId();
+  return <article className="dep home-pick">
+    <header id={id}><h2>{title}</h2>{route}</header>
+    <div id={`${id}-times`} className="home-pick-times">{children}</div>
+    {open && <button type="button" aria-labelledby={id} aria-describedby={`${id}-times`} onClick={open} />}
+  </article>;
+}
+
 export function Rescue({ ds, t, lang, now, fromStopId, homeStopId, usualRouteId, label, gateText, onOpen, badge }: Props) {
   const r = t.rescue, w = rescueStrings[lang];
   const loaded = useRescueSchedule(ds);
@@ -52,12 +64,34 @@ export function Rescue({ ds, t, lang, now, fromStopId, homeStopId, usualRouteId,
   const walks = needsWalks ? walkTable : undefined;
   // Searched once a minute, not on every screen update: the one-change search walks many stops (#225).
   // The load state is a new object on most renders, so the search is keyed on what it holds.
-  const minute = Math.floor(now / 60_000);
+  const searchTime = homePickSearchTime(now);
   const widerKey = loaded.state === 'ready' ? loaded.schedule : loaded.state === 'missing' ? loaded.reason : 'loading';
-  const result = useMemo(() => {
-    const wider: RescueWider = loaded.state === 'ready' ? { state: 'ready', schedule: loaded.schedule } : loaded;
-    return rescueOptions(ds, fromStopId, homeStopId, minute * 60_000, usualRouteId, undefined, undefined, wider, walks);
-  }, [ds, fromStopId, homeStopId, minute, usualRouteId, widerKey, walks]);
+  const headingHome = label === 'home';
+  const search = useMemo(() => homePickSearch(ds, fromStopId, homeStopId, searchTime, usualRouteId, loaded, walks, headingHome),
+    [ds, fromStopId, homeStopId, searchTime, usualRouteId, widerKey, walks, headingHome]);
+  const waitForWider = headingHome && loaded.state === 'loading';
+  // Reuse an answer when the search updates but the ordered set of stop-to-home drives stays the same.
+  const driveKey = useMemo(() => !waitForWider && search.searches.length ? JSON.stringify(search.searches) : undefined, [waitForWider, search]);
+  const [roads, setRoads] = useState<{ key: string; drives?: (readonly (Drive | undefined)[])[] }>();
+  useEffect(() => {
+    if (!driveKey) return;
+    let stop: (() => void) | undefined;
+    const timer = setTimeout(() => { stop?.(); setRoads({ key: driveKey }); }, 15_000);
+    stop = roadDrives(search.searches, drives => { clearTimeout(timer); setRoads({ key: driveKey, drives }); });
+    return () => { clearTimeout(timer); stop?.(); };
+  }, [driveKey]);
+  // The list and the doorstep pick never wait for the road map. On a new minute the last full answer stays until the drives are in.
+  const ready = useMemo(() => {
+    if (waitForWider) return undefined;
+    const drives = !driveKey ? undefined : roads?.key === driveKey ? roads.drives : 'pending';
+    const picks = homePicks(search, drives);
+    return picks && { result: search.result, picks, ds, fromStopId, homeStopId };
+  }, [waitForWider, search, driveKey, roads, ds, fromStopId, homeStopId]);
+  const [previous, setPrevious] = useState<typeof ready>();
+  useEffect(() => { if (ready) setPrevious(ready); }, [ready]);
+  const shown = ready ?? (previous?.ds === ds && previous.fromStopId === fromStopId && previous.homeStopId === homeStopId ? previous : undefined);
+  const result = shown?.result ?? search.result;
+  const checkingDrive = !shown && search.searches.length > 0;
   const widerSchedule = loaded.state === 'ready' ? loaded.schedule : undefined;
   const stops = useMemo(() => new Map([...ds.stops, ...(widerSchedule?.stops ?? [])].map(s => [s.id, s])), [ds, widerSchedule]);
   const name = (id: string) => displayStopName(stops.get(id), t, id);
@@ -68,6 +102,19 @@ export function Rescue({ ds, t, lang, now, fromStopId, homeStopId, usualRouteId,
   const day = (at: number) => localYmd(at, ds.meta.timezone) === today ? ''
     : `${new Intl.DateTimeFormat(lang === 'es' ? 'es-US' : 'en-US', { weekday: 'short', timeZone: ds.meta.timezone }).format(new Date(at))} `;
   const missing = loaded.state === 'missing' ? w.missing[loaded.reason] : undefined;
+  const onFoot = trainsHomeStrings[lang];
+
+  const pickTime = (at: number, estimated: boolean) => <>
+    {day(at)}{estimated && <span aria-hidden="true">~</span>}{clock(at)}
+    {estimated && <span className="sr-only">, {t.estimatedWord}</span>}
+  </>;
+  const pick = (title: string, o: RescueOption, extra?: ReactNode) => (
+    <HomePickCard title={title} route={o.wider ? <span className="route-badge">{routeNumber(o.dep.route.shortName)}</span> : badge(o.dep.route.id)}
+      open={o.wider ? undefined : () => onOpen(o)}>
+      <span className="dep-time">{w.pickLeaves} {pickTime(o.dep.departs, o.dep.estimated)}</span>
+      {extra ?? <span className="dep-sub">{w.pickArrives} {pickTime(o.arrives, o.arrivesEstimated)}</span>}
+    </HomePickCard>
+  );
 
   // Wider routes are not in the app's own schedule, so their rows are not opened as a trip screen.
   const row = (o: RescueOption, extra?: ReactNode) => {
@@ -124,7 +171,6 @@ export function Rescue({ ds, t, lang, now, fromStopId, homeStopId, usualRouteId,
     );
   };
 
-  const onFoot = trainsHomeStrings[lang];
   const nearRow = (o: RescueNearHome) => {
     if (o.walkM === undefined) return row(o, <span className="dep-sub">{w.near(name(o.alightStopId))}</span>);
     const minutes = Math.ceil(o.walkM / 80), at = clock(o.arrives + minutes * 60_000);
@@ -144,14 +190,24 @@ export function Rescue({ ds, t, lang, now, fromStopId, homeStopId, usualRouteId,
   ] : [];
   const list = ways.length ? ways.filter(way => way.at !== undefined).sort((a, b) => a.at! - b.at!).map(way => way.row) : result.options.map(o => row(o));
   const near = ways.length ? ways.filter(way => way.at === undefined).map(way => way.row) : result.nearHome.map(nearRow);
+  const { close, doorstep }: HomePicks = shown?.picks ?? { doorstep: search.doorstep };
 
   return (
     <section className="rescue">
-      <h1>{label === 'home' ? r.title : r.otherWays}</h1>
+      <h1>{headingHome ? r.title : r.otherWays}</h1>
       <p className="leg">{r.leg(name(fromStopId), name(homeStopId))}</p>
+      {(close || checkingDrive || doorstep) && <div className="home-picks">
+        {checkingDrive && <HomePickCard title={w.closePick}><span className="dep-sub" role="status">{w.pickChecking}</span></HomePickCard>}
+        {close && pick(w.closePick, close.option, <>
+          <span className="dep-sub">{pickTime(close.option.arrives, close.option.arrivesEstimated)} · {name(close.option.alightStopId)}</span>
+          <span className="dep-sub">{w.pickDrive(close.minutes)}</span>
+          <strong className="train-home">{w.pickHome(`${day(close.homeAt)}${clock(close.homeAt)}`)}</strong>
+        </>)}
+        {doorstep && pick(w.doorstepPick, doorstep)}
+      </div>}
       <p className="small">{(rail.trains.length ? trainsHomeStrings[lang].intro : r.scheduleOnly)(clock(result.searchedUntil), result.options.some((o) => o.lastOnLine))}</p>
       {loaded.state === 'loading' && <p className="muted small" role="status">{w.loading}</p>}
-      {!soon.length && !result.nearHome.length && !result.transfers.length && !rail.trains.length && <p className="warn" role="note">{r.none}{missing ? ` ${missing}` : ''}</p>}
+      {!close && !checkingDrive && !soon.length && !result.nearHome.length && !result.transfers.length && !rail.trains.length && <p className="warn" role="note">{r.none}{missing ? ` ${missing}` : ''}</p>}
       <ol className="rescue-list">{list}</ol>
       {rail.outside && <p className="muted small">{trainsHomeStrings[lang].outside}</p>}
       {near.length > 0 && (
@@ -170,7 +226,7 @@ export function Rescue({ ds, t, lang, now, fromStopId, homeStopId, usualRouteId,
       <p className="muted small" role="note">{r.coverage(routeList(result.routesSearched, t.gateTurnpikeExpress))}</p>
       {result.widerRoutes.length > 0 && <p className="muted small">{w.widerIncluded(routeList(result.widerRoutes, t.gateTurnpikeExpress))}</p>}
       {loaded.state === 'ready' && loaded.savedAt !== undefined && <p className="muted small">{w.savedCopy(clock(loaded.savedAt))}</p>}
-      {missing && (soon.length > 0 || result.nearHome.length > 0 || result.transfers.length > 0) && <p className="muted small">{missing}</p>}
+      {missing && (close || soon.length > 0 || result.nearHome.length > 0 || result.transfers.length > 0) && <p className="muted small">{missing}</p>}
       <p className="muted small">{result.limitations.includes('no_walking_or_transfers') ? r.noWalking : result.limitations.includes('walk_straight_line_only') ? w.walkNote : w.mappedWalkNote}</p>
       {result.limitations.includes('printed_timepoints_only') && <p className="muted small">{r.printed}</p>}
     </section>

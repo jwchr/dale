@@ -40,6 +40,7 @@ Updated 2026-12-26. Repository `jwchr/dale`; public app https://jwchr.github.io/
 - Optional: protect `main`. Do not require the `test` check as it stands: docs-only pull requests never start it (D70).
 
 ## Next
+- **D88 (E7):** Get me home now has Get me close and To my doorstep, with scheduled bus times and car rides worked out on the phone (this pull request).
 0. **D108 (Dec 18): fix every review finding and build every dropped feature.** The order of work and the status of each item are in `docs/plans/2026-12-18-review-roadmap.md`; start there. #482 and #483 are merged and deployed (Dec 19 and Dec 21, Jeff's chat OK each time); the current Worker version is on `/v1/status`.
 1. Approved, not built (D102; under D108 each visible one is built first and its real screenshots go to Jeff, no mock-up wait): count of scheduled trips that showed up, a per-route score of how good NJ Transit's arrival estimates are, and Lincoln Tunnel helix traffic with refresh by tapping the time (its outside data source goes through the Control Center's API list first). D103: trains and PATH in Get me home and Get me to New York (plan #433).
 2. After each rollover: compare saved bus answers a day (baseline: 11,131 on Dec 5 ET from the hourly R2 ledgers; that count leaves out logins and failed calls, so true requests are a little higher, still far under 40,000) and history writes a day, and watch for `quota-paused` (the history database allows 1,000,000 writes a UTC day; `/v1/status` shows `sqlWriteBudgetRemaining`).

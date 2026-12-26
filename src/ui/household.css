@@ -120,6 +120,8 @@
 :root[data-look='household'] .route-badge[data-express='true'] { background: var(--led-bg); color: var(--led-ink); box-shadow: none; }
 :root[data-look='household'] .dep .dep-place { color: var(--led-soft); font-size: .7rem; letter-spacing: .05em; text-transform: uppercase; }
 :root[data-look='household'] .dep :is(.dep-time, .dep-arrival-time, .dep-arrival-scheduled) { color: var(--led-ink); text-shadow: 0 0 6px rgba(255, 170, 20, 0.35); }
+:root[data-look='household'] .home-pick h2 { color: inherit; }
+:root[data-look='household'] .home-pick:not(:has(> button)):hover { border-inline-start-color: var(--accent); }
 
 /* Home cards: the button itself is transparent; the board is drawn behind the route and times, and the minutes
    tile stands apart on the right. Wide rows keep route, times and minutes on one line; narrower rows put the
