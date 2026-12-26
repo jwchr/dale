@@ -34,6 +34,8 @@ export interface ConfidenceKey { route: string; direction: 0 | 1; stopId: string
 export interface ArrivalEvent {
   key: ConfidenceKey; serviceDate: string; arrivedAt: number; delaySeconds: number; windowSeconds?: number; lateSeconds?: number;
   how?: ObservedArrival['how']; bracketMs?: number; arrivalDiffSeconds?: number;
+  /** The trip's service, and the scheduled second of the minute, for the history kept by day (`arrivalDays.ts`). */
+  serviceId?: string; schedSecond?: number;
 }
 /** [seconds vs schedule, YYYYMMDD service date, arrival epoch ms]. */
 export type RecordTuple = [number, string, number];
@@ -128,6 +130,7 @@ export function arrivalEvents(ds: Dataset, arrivals: readonly ObservedArrival[])
       serviceDate, arrivedAt: a.observedAt, delaySeconds, ...(window !== undefined && window >= 0 ? { windowSeconds: window, ...(lateSeconds !== undefined ? { lateSeconds } : {}) } : {}) };
     // Backtest metadata is available to direct callers without changing the existing serialized event.
     if (a.how !== undefined) Object.defineProperty(event, 'how', { value: a.how });
+    Object.defineProperties(event, { serviceId: { value: trip.serviceId }, schedSecond: { value: seconds % 60 } });
     if (a.notBefore !== undefined && a.notAfter !== undefined) Object.defineProperty(event, 'bracketMs', { value: a.notAfter - a.notBefore });
     const arrival = trip.arrivals?.[a.stopIndex];
     if (arrival != null && arrival !== seconds) Object.defineProperty(event, 'arrivalDiffSeconds', { value: seconds - arrival });
