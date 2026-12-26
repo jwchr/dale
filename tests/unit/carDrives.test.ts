@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { roadFileUrl, startCarDrives } from '../../src/data/carDrives';
+import { driveTargetsKey, roadFileUrl, startCarDrives } from '../../src/data/carDrives';
 import type { RoadAnswer, RoadRequest } from '../../src/data/roadRouting';
 import { chasePhone } from '../fixtures/chaseRoads';
 
@@ -111,4 +111,17 @@ it('follows the bus without starting over, and dates each drive by the bus posit
   expect(sent[2]).toMatchObject({ stops: [targets.points[0], { lat: 40.81, lon: -74 }] });
   reply(2);
   expect(publish.mock.lastCall?.[0].busAt).toBe(now);
+});
+
+it('starts over when the rider accepts another bus on the same trip with the same stops', () => {
+  const { sent, reply, sendFix, publish } = setup();
+  const rows = [{ index: 1, stopId: 'D2', point: targets.points[0] }];
+  const bus = (vehicleId?: string) => ({ ...targets, key: driveTargetsKey('trip', vehicleId, rows) });
+  sendFix(fix, now, bus('one'));
+  reply(1);
+  sendFix(later(3_000), now + 3_000, bus('one'));
+  expect(sent).toHaveLength(2);
+  sendFix(later(3_000), now + 3_000, bus('two'));
+  expect(publish.mock.lastCall?.[0]).toBeUndefined();
+  expect(sent).toHaveLength(3);
 });
