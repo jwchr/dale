@@ -51,7 +51,12 @@ for (const lang of ['en', 'es'] as const) {
     // The map is always open on the follow screen, and the phone location stays opt-in (Jeff, Dec 21).
     await expect(follow.getByRole('heading', { name: es ? 'Dónde está el autobús' : 'Where the bus is' })).toBeVisible();
     await expect(follow.getByRole('button', { name: es ? 'Mostrarme y cuándo llega a mí' : 'Show me and how soon it reaches me' })).toBeVisible();
-    const wait = follow.getByRole('button', { name: es ? /^Esperar aquí.*Maple/ : /^Wait here.*Maple/ });
+    const intercept = follow.getByRole('button', { name: es ? /^Interceptar.*Maple/ : /^Intercept.*Maple/ });
+    await intercept.focus();
+    await page.keyboard.press('Enter');
+    await expect(intercept).toBeFocused();
+    await expect(intercept).toHaveAttribute('aria-expanded', 'true');
+    const wait = follow.getByRole('button', { name: es ? /^Esperar en esta parada.*Maple/ : /^Wait at this stop.*Maple/ });
     expect((await wait.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     if (process.env.CHASE_SHOTS) await page.screenshot({ path: `${process.env.CHASE_SHOTS}/follow-${lang}.png` });
     await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
@@ -104,19 +109,23 @@ test('exact locked trip uses the existing live poll and an official passed repor
   await page.getByRole('button', { name: /165 to New York.*7:00/ }).click();
   await expect(page.locator('.follow-bus')).toContainText('NJ Transit prediction');
   expect(await savedLock(page)).toBeNull();
-  await page.getByRole('button', { name: /Wait here.*Maple/ }).click();
+  await page.getByRole('button', { name: /Intercept.*Maple/ }).click();
+  await page.getByRole('button', { name: /Wait at this stop.*Maple/ }).click();
   await expect.poll(async () => (await savedLock(page))?.session.phase).toBe('waiting');
   expect(requests).toHaveLength(1);
   await page.clock.runFor(30_000);
   const lock = page.locator('.bus-lock');
   await expect(lock).toContainText('The bus already passed Maple Ave');
   await expect(lock).toContainText('NJ Transit report · 5 sec ago');
+  await expect(lock.getByRole('button', { name: 'Catch it by car' })).toBeVisible();
   await expect(lock.getByRole('heading', { name: 'Backup buses' })).toBeVisible();
   await expect(lock.getByRole('button', { name: 'Just follow', exact: true })).toBeVisible();
   await expect(lock.getByRole('button', { name: 'I boarded', exact: true })).toBeVisible();
-  await expect(lock.getByRole('button', { name: /Wait here.*Oak/ })).toHaveCount(0);
+  await expect(lock.getByRole('button', { name: /Intercept.*Oak/ })).toHaveCount(0);
+  await expect(lock.getByRole('button', { name: /Wait at this stop.*Oak/ })).toHaveCount(0);
   if (process.env.CHASE_SHOTS) await page.screenshot({ path: `${process.env.CHASE_SHOTS}/passed.png` });
-  await lock.getByRole('button', { name: /Wait here.*Park/ }).click();
+  await lock.getByRole('button', { name: /Intercept.*Park/ }).click();
+  await lock.getByRole('button', { name: /Wait at this stop.*Park/ }).click();
   await expect.poll(async () => {
     const saved = await savedLock(page);
     return [saved?.session.phase, saved?.dep.tripId, saved?.dep.serviceDate, saved?.dep.stopIndex, saved?.dep.departs];
