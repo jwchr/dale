@@ -190,7 +190,7 @@ export function Rescue({ ds, t, lang, now, fromStopId, homeStopId, usualRouteId,
     ...result.nearHome.map(o => ({ at: o.walkM === undefined ? undefined : o.arrives + Math.ceil(o.walkM / 80) * 60_000, row: nearRow(o) })),
     ...rail.trains.map(({ train, times, rank }) => {
       const leg = rail.legs?.get(train.station.index);
-      const at = rank.change?.missed ? Infinity : trainHomeAt(rank, leg);
+      const at = rank.arrives === undefined ? Infinity : trainHomeAt(rank, leg);
       return { at, row: <TrainRow key={trainKey(train)} train={train} times={times} leg={leg} lang={lang} clock={clock} day={day} /> };
     }),
   ] : [];

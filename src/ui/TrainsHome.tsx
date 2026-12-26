@@ -73,7 +73,8 @@ export function useTrainsToNy(origin: RoadPoint | undefined, window: NyNowWindow
   // The search runs once a minute; a train whose leave-by time has passed since then is dropped at once, as buses are.
   const visible = show && window && foundTrains ? foundTrains.filter(train => train.leaveBy >= window.start) : [];
   return {
-    trains: useTrainReadings(schedule, foundTrains, visible, Math.floor(now / 60_000)),
+    trains: useTrainReadings(schedule, foundTrains, visible, Math.floor(now / 60_000))
+      .filter(({ train, times }) => window && train.leaveBy - times.earlyMs >= window.start),
     mapDate: found?.mapDate,
     outside: result?.state === 'outside-timetable',
     noDrive: drives !== undefined && !drives.some(Boolean),
@@ -107,7 +108,8 @@ export function useTrainsHome(home: RoadPoint & { id: string } | undefined, now:
   const foundTrains = result?.state === 'ok' ? result.trains : undefined;
   // The search runs once a minute; a train whose leave-by time has passed since then is dropped at once.
   const visible = legs && foundTrains ? foundTrains.filter(train => train.departs - PABT_TO_PENN.minutes * 60_000 >= now) : [];
-  const trains = useTrainReadings(schedule, foundTrains, visible, minute);
+  const trains = useTrainReadings(schedule, foundTrains, visible, minute)
+    .filter(({ times }) => times.boards - PABT_TO_PENN.minutes * 60_000 >= now);
   return { outside: result?.state === 'outside-timetable', trains, legs: legs?.from, mapDate: legs?.mapDate };
 }
 
@@ -137,9 +139,6 @@ export function TrainDepartureNote({ train, times, lang, clock }: { train: RailT
   return <span className="train-delay">{s.delay[delay.status](delay.minutes)}{delay.status === 'late' && <>{', '}<span className="nowrap">{clock(times.departs)}</span></>}</span>;
 }
 
-export const trainDepartureClock = (train: RailTrip, times: LiveTrainTimes) =>
-  trainDelay(times.legs[0]?.departure, train.departs)?.status === 'early' ? times.departs : train.departs;
-
 export function trainReadingAge(trains: readonly { times: LiveTrainTimes }[], now: number, lang: Lang) {
   const feedAt = trains.find(({ times }) => times.feedAt !== null)?.times.feedAt;
   if (feedAt == null) return undefined;
@@ -148,22 +147,22 @@ export function trainReadingAge(trains: readonly { times: LiveTrainTimes }[], no
 
 /** When a rider on this train gets to their own stop, if the connection and last leg can be timed. */
 export const trainHomeAt = (times: LiveTrainTimes, leg: LastLeg | undefined) =>
-  leg && !times.change?.missed ? times.arrives + leg.minutes * 60_000 : undefined;
+  leg && times.arrives !== undefined ? times.arrives + leg.minutes * 60_000 : undefined;
 
 export function TrainRow({ train, times, leg, lang, clock, day }: {
   train: TrainHome; times: LiveTrainTimes; leg?: LastLeg; lang: Lang; clock: (at: number) => string; day: (at: number) => string;
 }) {
   const s = trainsHomeStrings[lang], first = train.legs[0], home = trainHomeAt(times, leg);
-  const departs = trainDepartureClock(train, times), departure = (at: number) => `${day(at)}${clock(at)}`;
+  const departure = (at: number) => `${day(at)}${clock(at)}`;
   return (
     <li>
       <div className="dep train-dep">
         <span className="train-head"><span className="route-badge">{s.train}</span><LineName code={first.line} /></span>
-        <strong className="train-leave">{s.leaveBy(clock(train.departs - PABT_TO_PENN.minutes * 60_000), PABT_TO_PENN.minutes)}</strong>
-        <span><span className="dep-sub">{s.leaves}</span> <span className="dep-time">{departure(departs)}</span>{' '}
+        <strong className="train-leave">{s.leaveBy(clock(times.boards - PABT_TO_PENN.minutes * 60_000), PABT_TO_PENN.minutes)}</strong>
+        <span><span className="dep-sub">{s.leaves}</span> <span className="dep-time">{departure(times.boards)}</span>{' '}
           <span className="dep-sub"><TrainDepartureNote train={train} times={times} lang={lang} clock={departure} /></span></span>
         <TrainChange train={train} times={times} lang={lang} clock={clock} />
-        <span className="dep-sub">{s.arrives(clock(times.arrives), train.station.name)}</span>
+        {times.arrives !== undefined && <span className="dep-sub">{s.arrives(clock(times.arrives), train.station.name)}</span>}
         {leg && home && <span className="dep-sub">{(leg.onFoot ? s.onFoot : s.drive)(leg.minutes, leg.metres)}{', '}
           <strong className="train-home">{s.home(clock(home))}</strong></span>}
       </div>

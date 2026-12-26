@@ -14,7 +14,7 @@ import type { Dataset } from '../domain/types';
 import { BusCheck } from './BusCheck';
 import { displayStopName, type Lang, type Strings } from './i18n';
 import { LiveIndicator } from './LiveIndicator';
-import { LineName, TrainChange, trainDepartureClock, TrainDepartureNote, trainReadingAge, useTrainsToNy } from './TrainsHome';
+import { LineName, TrainChange, TrainDepartureNote, trainReadingAge, useTrainsToNy } from './TrainsHome';
 import { trainsHomeStrings } from './trainsHomeStrings';
 import './nyNow.css';
 
@@ -120,7 +120,7 @@ function NyTrainCard({ train, times, fastest, home, t, lang, tz, now, isTomorrow
   train: TrainToNy; times: LiveTrainTimes; fastest: boolean; home: boolean; t: Strings; lang: Lang; tz: string; now: number; isTomorrow: (at: number) => boolean;
 }) {
   const s = t.nyNow, r = trainsHomeStrings[lang], first = train.legs[0], line = railLineByCode(first.line);
-  const { leaveBy, drive } = train, { departs, arrives } = times;
+  const { drive } = train, { departs, arrives } = times, leaveBy = train.leaveBy - times.earlyMs;
   const clock = (at: number) => nyClock(at, tz, lang);
   const step = (at: number, words: ReactNode, below?: ReactNode, note?: ReactNode) => <div className="ny-step"><ClockTiles at={at} text={clock(at)} />
     <span>{words}{isTomorrow(at) && <small className="ny-day">{s.tomorrow}</small>}{note}{below}</span></div>;
@@ -136,11 +136,12 @@ function NyTrainCard({ train, times, fastest, home, t, lang, tz, now, isTomorrow
       {step(leaveBy, home ? s.leaveHome : Math.abs(leaveBy - now) <= 60_000 ? s.leaveNow : s.leaveHere, <span className="ny-drive">
         <span>{s.miles((drive.metres / 1609.344).toFixed(1))}</span>{' · '}<span>🚗{s.minutes(Math.ceil(drive.seconds / 60))}</span>
       </span>)}
-      {step(trainDepartureClock(train, times), r.boards(train.station.name), <><span className="ny-train-line"><LineName code={first.line} /></span>
+      {step(times.boards, r.boards(train.station.name), <><span className="ny-train-line"><LineName code={first.line} /></span>
         <TrainChange train={train} times={times} lang={lang} clock={clock} /></>,
         <TrainDepartureNote train={train} times={times} lang={lang} clock={at => `${clock(at)}${isTomorrow(at) ? ` ${s.tomorrow}` : ''}`} />)}
-      {step(arrives, r.arrivesPenn)}
-      <p className="ny-total">{r.total(s.minutes(shownMinutes(leaveBy, arrives)), s.minutes(shownMinutes(departs, arrives)))}</p>
+      {arrives === undefined ? <p className="ny-unknown">{s.arrivalUnknown}</p> : <>
+        {step(arrives, r.arrivesPenn)}
+        <p className="ny-total">{r.total(s.minutes(shownMinutes(leaveBy, arrives)), s.minutes(shownMinutes(departs, arrives)))}</p></>}
     </article>
   </li>;
 }
@@ -254,14 +255,16 @@ export function NyNow(props: Props) {
   const rail = useTrainsToNy(ds.meta.demo ? undefined : origin, window, now, !!road);
   const fastestBus = fastestNyNow(options);
   const busTotal = options.find(option => option.dep.tripInstanceId === fastestBus)?.total ?? Infinity;
+  // A late train that no longer makes the "Arrive by" time cannot lead the list or be the fastest.
+  const inTime = ({ arrives }: LiveTrainTimes) => mode === 'arrive' && window && arrives !== undefined && arrives > window.end ? undefined : arrives;
+  const trainTotal = ({ train, times }: (typeof rail.trains)[number]) => (inTime(times) ?? Infinity) - (train.leaveBy - times.earlyMs);
   const quickest = rail.trains.reduce<(typeof rail.trains)[number] | undefined>((best, entry) =>
-    !entry.times.change?.missed && entry.times.arrives - entry.train.leaveBy < (best ? best.times.arrives - best.train.leaveBy : busTotal)
-      ? entry : best, undefined);
+    trainTotal(entry) < (best ? trainTotal(best) : busTotal) ? entry : best, undefined);
   const fastest = quickest ? undefined : fastestBus;
   // Trains take their place among the buses by the order the rider picked: first there, first to leave, or latest that still makes it.
   const place = (arrival: number | undefined, leave: number) => arrival === undefined ? Infinity : mode === 'leave' ? leave : mode === 'arrive' ? -arrival : arrival;
   const rows = amongRows(options, rail.trains, option => place(option.arrival, option.leaveBy ?? option.boarding),
-    ({ train, rank }) => place(rank.change?.missed ? undefined : rank.arrives, train.leaveBy));
+    ({ train, rank }) => place(inTime(rank), train.leaveBy - rank.earlyMs));
   const trainAge = trainReadingAge(rail.trains, now, lang);
   const toggleLine = (line: string) => setHiddenLines(previous => {
     const next = new Set(previous);

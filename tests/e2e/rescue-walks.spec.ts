@@ -147,6 +147,27 @@ test('Get me home adds a late departure and a later home time when the train fee
   }
 });
 
+for (const { name, calls, by, leaves, arrives } of [
+  { name: 'an early train moves the leave-by time up', calls: [['penn', 720, -180], ['near', 2_820, -180]], by: '6:02 PM', leaves: /6:12 PM\s*3\smin early/, arrives: 'arrives 6:47 PM at Near station' },
+  { name: 'a train later than its own timetable arrival shows no arrival', calls: [['penn', 3_300, 2_400], ['near', null, null]], by: '6:05 PM', leaves: /6:15 PM\s*40\smin late, 6:55 PM/, arrives: undefined },
+] satisfies { name: string; calls: LiveTrainReading['trains'][number]['s']; by: string; leaves: RegExp; arrives?: string }[]) {
+  test(`Get me home: ${name}`, async ({ page }) => {
+    const now = '2026-11-19T18:00:00-05:00', feedAt = Date.parse(now);
+    await page.context().route('**/data/rail.json', route => route.fulfill({ json: railFixture(near, next, '20261119', [{ number: '105', calls: [[PENN, 1_095], [NEAR, 1_130]] }]) }));
+    await page.context().route('**/data/roads.dat*', route => route.fulfill({ body: streetMap(home, 3_500), contentType: 'application/octet-stream' }));
+    await page.route(API + '/v1/trains', route => route.fulfill({ headers: { 'access-control-allow-origin': '*' }, json: { v: 1, source: LIVE_TRAINS_SOURCE,
+      receivedAt: feedAt, feedAt, state: 'live', trains: [{ n: '105', d: '20261119', s: calls }] } satisfies LiveTrainReading }));
+    const rescue = await openRescue(page, route => route.fulfill({ json: stationWalks }), { from: 'S0', clock: now }), card = rescue.locator('.train-dep');
+    await expect(card).toContainText(leaves);
+    await expect(card).toContainText(`Leave Port Authority by ${by}`);
+    if (arrives) await expect(card).toContainText(arrives);
+    else {
+      await expect(card).not.toContainText('arrives');
+      await expect(card).not.toContainText('home about');
+    }
+  });
+}
+
 test('a station with no measured walk to the stop is a drive, never a walk timed along the road', async ({ page }) => {
   await page.context().route('**/data/rail.json', route => route.fulfill({ json: rail }));
   await page.context().route('**/data/roads.dat*', route => route.fulfill({ body: streetMap(home, 3_500), contentType: 'application/octet-stream' }));
