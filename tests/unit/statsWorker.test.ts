@@ -225,6 +225,18 @@ it('serves two train windows from committed days, while old clients keep the exa
   expect(trainRowReads()).toBe(3);
 });
 
+it('keeps the last counted train day when newer days hold no train data', async () => {
+  const h = harness(STATS_NOW, false, false);
+  await h.alarm();
+  saveTrainDay(h.db, '2026-11-21', { lineRows: { NEC: { knowledge: 'known', measured: 5, histogram: trainBins({ 2: 5 }) } } });
+  // The nightly job marks a day it read but found no train answers in; a week of them must not push the real day out.
+  const empty = h.db.prepare('INSERT INTO dale_train_days VALUES(?,?,?)');
+  for (let day = 22; day <= 29; day++) empty.run(TRAIN_LATENESS_METHOD, `2026-11-${day}`, JSON.stringify({ date: `2026-11-${day}`, empty: true }));
+  const { trains } = await (await h.request('/v1/stats', 'GET', STATS_TRAINS_ACCEPT)).json();
+  expect(trains.yesterday).toMatchObject({ date: '2026-11-21', partial: false, lines: [{ line: 'NEC', measured: 5 }] });
+  expect(trains.week).toMatchObject({ through: '2026-11-21', countedDays: 1 });
+});
+
 it('bounds the train answer to the rail catalog and keeps buses if private train rows cannot be read', async () => {
   const h = harness(STATS_NOW, false, false);
   await h.alarm();

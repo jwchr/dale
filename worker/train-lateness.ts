@@ -58,7 +58,7 @@ function hasSchema(storage: HistoryStorage) {
 /** Seven dates suffice to find the newest day and any other days in its calendar week. */
 export function recentTrainLatenessDates(storage: HistoryStorage): string[] {
   if (!hasSchema(storage)) return [];
-  return storage.sql.exec('SELECT day FROM dale_train_days WHERE method=? ORDER BY day DESC LIMIT 7', METHOD)
+  return storage.sql.exec(`SELECT day FROM dale_train_days WHERE method=? AND ${HAS_DATA} ORDER BY day DESC LIMIT 7`, METHOD)
     .toArray().map(row => String(row.day));
 }
 
