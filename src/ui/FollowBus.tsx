@@ -172,7 +172,7 @@ export function FollowStops({ ds, dep, session, lang, now, live, origin, toStopI
     const gpsPassed = gpsReport && (reached > index || (reached === index && gpsReport.at < gpsReport.observedAt));
     const busProblem = lock.status === 'cancelled' ? t.live.cancelled : skipped.has(index) ? s.skippedStop
       : callIndex > index || gpsPassed ? s.passedStop : !reporting ? s.notReporting
-      : callIndex === index || reached === index ? s.reportedAtStop : !stop?.bus ? s.notReporting : undefined;
+      : callIndex === index || reached === index ? s.reportedAtStop : !stop?.bus ? s.noBusTime : undefined;
     const road = drives && drives !== 'failed' ? drives : undefined;
     const phoneProblem = !usablePhone ? chaseGpsProblem(s, gps) ?? s.carWaiting : locationProblem(usablePhone);
     function locationProblem(fix: NonNullable<typeof usablePhone>) {
@@ -199,7 +199,7 @@ export function FollowStops({ ds, dep, session, lang, now, live, origin, toStopI
       : serviceAt !== undefined ? `${s.report} · ${age(serviceAt)}`
       : stopReport && callIndex >= index && furthest ? `${s.report} · ${age(furthest.observedAt)}`
       : stopReport && gpsReport ? `${s.gpsPassSource} · ${age(gpsReport.observedAt)}`
-      : busProblem === s.notReporting && lock.last ? `${s.gpsShort} · ${age(lock.last.observedAt)}` : undefined;
+      : (busProblem === s.notReporting || busProblem === s.noBusTime) && lock.last ? `${s.gpsShort} · ${age(lock.last.observedAt)}` : undefined;
     return <ChaseDrive {...{ lang, now, name, margin, message, laterStops, busNews: busProblem, bus, busSource, onDrive, triggerId }}
       drive={drive && road && !missed ? s.yourDrive(Math.ceil(drive.seconds / 60), PARK_AND_WALK_MS / 60_000) : undefined}
       phoneSource={drive && road ? s.thisPhone(age(road.fix.at)) : undefined}

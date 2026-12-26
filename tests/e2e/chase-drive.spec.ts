@@ -204,6 +204,25 @@ test('says aloud that the bus stopped reporting while the phone has no location 
   expect(said.slice(2)).toEqual([expect.stringMatching(/^Oak St.*Bus not reporting/)]);
 });
 
+test('a bus that still reports but has no time for this stop is not called missing', async ({ page }) => {
+  let noTimes = false;
+  await mockSpeech(page);
+  const screen = await follow(page, 'en', { noTimes: () => noTimes });
+  await screen.getByRole('button', { name: 'Catch it by car' }).click();
+  const best = screen.locator('.chase-best');
+  await best.getByRole('button', { name: /Oak St/ }).click();
+  await best.getByRole('button', { name: 'Start tracking' }).click();
+  const dialog = page.getByRole('dialog', { name: /Oak St/ });
+  await expect(dialog.locator('.chase-drive-minutes')).toBeVisible();
+  noTimes = true;
+  await page.clock.fastForward(31_000);
+  await expect(dialog.locator('.chase-drive-problem')).toHaveText('NJ Transit has no arrival time for this stop right now.');
+  await expect(dialog).not.toContainText('Bus not reporting');
+  await expect(dialog).toContainText(/GPS · \d+ sec ago/);
+  await expect(dialog.locator('.chase-drive-minutes')).toHaveCount(0);
+  await expect.poll(async () => (await speechState(page)).lines.at(-1)?.text).toMatch(/^Oak St.*NJ Transit has no arrival time for this stop right now\.$/);
+});
+
 test('offers the later stops once the bus has passed this one', async ({ page }) => {
   let stopIndex = 0;
   const screen = await follow(page, 'en', { liveStop: () => stopIndex });
