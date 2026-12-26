@@ -5,7 +5,7 @@ import type { WiderMissing } from '../data/rescueSchedule';
 const end = (text: string) => text.endsWith('.') ? text : `${text}.`;
 
 /** A walk in the units riders use: feet up to 1,000, then tenths of a mile. */
-function walkLength(metres: number, feet: string, miles: string) {
+export function walkLength(metres: number, feet: string, miles: string) {
   const ft = Math.round(metres / 0.3048 / 10) * 10;
   return ft < 1000 ? `${ft} ${feet}` : `${(metres / 1609.344).toFixed(1)} ${miles}`;
 }
@@ -25,7 +25,6 @@ export const rescueStrings = {
     } satisfies Record<WiderMissing, string>,
     nearTitle: 'Stops near home (not at it)',
     near: (stop: string) => `Gets off at ${stop}, near your stop. Dale has no walking distance for it.`,
-    nearWalk: (stop: string, min: number, metres: number) => `Gets off at ${stop}, about ${min} min walk (${walkLength(metres, 'ft', 'mi')}) to your stop.`,
     mappedWalkNote: 'Walks near home follow mapped streets and paths (OpenStreetMap), not checked on the ground. A change of bus is suggested only at the same stop, with at least 3 minutes to make it, and only when it gets home before every direct bus.',
     widerTag: 'Other route · scheduled, not tracked',
     walkNote: 'Dale has no walking distances near this stop right now. A change of bus is suggested only at the same stop, with at least 3 minutes to make it, and only when it gets home before every direct bus.',
@@ -47,7 +46,6 @@ export const rescueStrings = {
     } satisfies Record<WiderMissing, string>,
     nearTitle: 'Paradas cerca de casa (no en ella)',
     near: (stop: string) => `Te deja en ${stop}, cerca de tu parada. Dale no tiene la distancia a pie.`,
-    nearWalk: (stop: string, min: number, metres: number) => `Te deja en ${stop}, a unos ${min} min a pie (${walkLength(metres, 'pies', 'mi')}) de tu parada.`,
     mappedWalkNote: 'Los caminos a pie cerca de casa siguen calles y senderos de OpenStreetMap y no se han comprobado en el terreno. Un transbordo se sugiere solo en la misma parada, con al menos 3 minutos para hacerlo, y solo cuando llega a casa antes que cualquier autobús directo.',
     widerTag: 'Otra ruta · programada, sin seguimiento',
     walkNote: 'Dale no tiene ahora distancias a pie cerca de esta parada. Un transbordo se sugiere solo en la misma parada, con al menos 3 minutos para hacerlo, y solo cuando llega a casa antes que cualquier autobús directo.',

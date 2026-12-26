@@ -1,6 +1,6 @@
 /** Spanish uses "la" for 1 o'clock times and "las" otherwise. */
 const laLas = (time: string) => `${/^~?1:/.test(time) ? 'la' : 'las'} ${time}`;
-const day = (iso: string, locale: string) => new Date(iso).toLocaleDateString(locale, { timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric' });
+export const day = (iso: string, locale: string) => new Date(iso).toLocaleDateString(locale, { timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric' });
 
 export const earlierBusStrings = {
   en: {
@@ -22,8 +22,16 @@ export const earlierBusStrings = {
     noCatch: "Your car can't reach any stop before the bus.", unknownCatch: "Can't tell which stops you can reach yet.",
     outsideRoads: 'Your location is outside the road map area.', roadsFailed: "Couldn't load driving times.", retryRoads: 'Try again',
     trafficNote: (minutes: number, mapDate: string) => `No live traffic: driving times assume normal roads (© OpenStreetMap, ${day(mapDate, 'en-US')}). Includes ${minutes} min to park and walk.`,
+    trafficOut: (mapDate: string) => `No live traffic (© OpenStreetMap, ${day(mapDate, 'en-US')})`, nothingLater: 'There is no later stop to catch it at.',
     busTime: (time: string) => `Bus ${time}`, youTime: (time: string) => `you ${time}`,
-    spare: (minutes: number) => `${minutes} min to spare`, tight: 'tight', lateBy: (minutes: number) => `${minutes} min late`,
+    spare: 'min to spare', tight: 'tight', lateBy: 'min late',
+    startTracking: 'Start tracking', trackingHint: 'Big screen for the drive', trackingBack: 'Back', laterStops: 'See later stops',
+    cantTell: "Can't tell if you'll make it", busAtStop: (time: string) => `Bus at the stop ${time}`,
+    yourDrive: (minutes: number, park: number) => `Your drive ${minutes} min + ${park} to park and walk`, thisPhone: (age: string) => `Your location ${age}`,
+    spokenLabel: 'Spoken updates', spoken: (on: boolean): string => on ? 'on' : 'off',
+    trackingLost: 'Tracking lost.', trackingReturned: 'Tracking restored.',
+    passedStop: 'The bus has passed this stop.', skippedStop: 'The bus is skipping this stop.',
+    reportedAtStop: 'The bus was reported at this stop.', noBusTime: 'NJ Transit has no arrival time for this stop right now.', noDrive: 'Driving time unavailable.',
     reachable: 'Time to spare', timetableOnly: 'Timetable only, not live', lastChance: 'Last stop with time to spare',
     intercept: 'Intercept', googleMaps: 'Open in Google Maps', sendToCar: 'Send to car',
     shareStopFailed: "Couldn't share this stop.", stopWithoutPoint: 'Map location unavailable for this stop.',
@@ -61,8 +69,16 @@ export const earlierBusStrings = {
     noCatch: 'Tu auto no puede llegar a ninguna parada antes que el autobús.', unknownCatch: 'Aún no se sabe a qué paradas puedes llegar.',
     outsideRoads: 'Tu ubicación está fuera del área del mapa vial.', roadsFailed: 'No se pudieron cargar los tiempos de manejo.', retryRoads: 'Intentar de nuevo',
     trafficNote: (minutes: number, mapDate: string) => `Sin tráfico en vivo: los tiempos de manejo suponen calles normales (© OpenStreetMap, ${day(mapDate, 'es-US')}). Incluye ${minutes} min para estacionar y caminar.`,
+    trafficOut: (mapDate: string) => `Sin tráfico en vivo (© OpenStreetMap, ${day(mapDate, 'es-US')})`, nothingLater: 'No hay otra parada más adelante donde tomarlo.',
     busTime: (time: string) => `Autobús ${time}`, youTime: (time: string) => `tú ${time}`,
-    spare: (minutes: number) => `${minutes} min de margen`, tight: 'justo', lateBy: (minutes: number) => `${minutes} min tarde`,
+    spare: 'min de margen', tight: 'justo', lateBy: 'min tarde',
+    startTracking: 'Empezar seguimiento', trackingHint: 'Pantalla grande para manejar', trackingBack: 'Volver', laterStops: 'Ver otras paradas',
+    cantTell: 'No se puede saber si llegarás', busAtStop: (time: string) => `Autobús en la parada ${time}`,
+    yourDrive: (minutes: number, park: number) => `Manejas ${minutes} min + ${park} para estacionar y caminar`, thisPhone: (age: string) => `Tu ubicación ${age}`,
+    spokenLabel: 'Avisos hablados', spoken: (on: boolean): string => on ? 'sí' : 'no',
+    trackingLost: 'Se perdió el seguimiento.', trackingReturned: 'Se reanudó el seguimiento.',
+    passedStop: 'El autobús ya pasó por esta parada.', skippedStop: 'El autobús se salta esta parada.',
+    reportedAtStop: 'Se registró el autobús en esta parada.', noBusTime: 'NJ Transit no da una hora de llegada para esta parada ahora.', noDrive: 'Tiempo de manejo no disponible.',
     reachable: 'Con tiempo de margen', timetableOnly: 'Solo horario, sin datos en vivo', lastChance: 'Última parada con margen',
     intercept: 'Interceptar', googleMaps: 'Abrir en Google Maps', sendToCar: 'Enviar al auto',
     shareStopFailed: 'No se pudo compartir esta parada.', stopWithoutPoint: 'No hay ubicación en el mapa para esta parada.',
