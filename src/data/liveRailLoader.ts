@@ -13,13 +13,12 @@ interface LiveRailSource<Packet, Snapshot> {
   parse(value: unknown): Packet | undefined;
   /** When the packet expires; undefined when it is not live or already too old. */
   freshUntil(packet: Packet, at: number): number | undefined;
-  madeAt(packet: Packet): number | null;
   unavailable(packet: Packet): Packet;
   snapshot(packet: Packet | undefined, now: () => number): Snapshot;
 }
 
 export function createLiveRailLoader<Packet extends { state: 'live' | 'unavailable' }, Snapshot>(
-  { path, maxBytes, parse, freshUntil, madeAt, unavailable, snapshot }: LiveRailSource<Packet, Snapshot>,
+  { path, maxBytes, parse, freshUntil, unavailable, snapshot }: LiveRailSource<Packet, Snapshot>,
   api: string | undefined, page?: LiveRailPage, request = fetch,
 ) {
   const listeners = new Set<(snapshot: Snapshot) => void>();
@@ -75,9 +74,9 @@ export function createLiveRailLoader<Packet extends { state: 'live' | 'unavailab
       clearTimeout(timeout);
       active = undefined;
       if (answer && !controller.signal.aborted && listening()) {
-        // A server that just restarted can answer from an older saved copy, so times never step back.
-        const older = answer.state === 'live' && packet?.state === 'live' && (madeAt(answer) ?? 0) < (madeAt(packet) ?? 0);
-        if (answer.state === 'unavailable' || (!older && freshUntil(answer, now()) !== undefined)) publish(answer);
+        // A server that just restarted can answer from an older saved copy, or have none, so the answer good for longest stays.
+        const at = now(), held = packet && freshUntil(packet, at), until = freshUntil(answer, at);
+        if (until === undefined ? answer.state === 'unavailable' && held === undefined : until >= (held ?? 0)) publish(answer);
       }
       tick();
     }

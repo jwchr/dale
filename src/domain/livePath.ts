@@ -27,9 +27,9 @@ export type LivePathPacket = LivePathReading | {
 export const isPathStation = (value: unknown): value is Station => stations.some(station => station === value);
 export const validPathReceipt = (value: unknown): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && value <= 8.64e15;
-/** PATH can keep sending the same board, so a reading is as old as its newest row, or its receipt when it has none. */
+/** PATH can keep sending the same board, or an older one, so a reading is only as new as its newest row. */
 export const livePathUntil = ({ receivedAt, trains }: LivePathReading) =>
-  (trains.length ? Math.min(receivedAt, Math.max(...trains.map(train => train.at)) * 1000) : receivedAt) + LIVE_PATH_MAX_AGE_MS;
+  Math.min(receivedAt, Math.max(...trains.map(train => train.at)) * 1000) + LIVE_PATH_MAX_AGE_MS;
 export const freshPathReading = (reading: LivePathReading, now: number) =>
   now <= livePathUntil(reading) && reading.receivedAt - now <= FUTURE_MS;
 
@@ -63,7 +63,8 @@ export function parseLivePath(value: unknown): LivePathPacket | undefined {
     }
     return;
   }
-  if (state !== 'live' || !validPathReceipt(receivedAt)) return;
+  // A board with no rows carries no time of its own, so it is never a live reading.
+  if (state !== 'live' || trains.length === 0 || !validPathReceipt(receivedAt)) return;
   if (Object.hasOwn(value, 'omitted') && (typeof omitted !== 'number' || !Number.isSafeInteger(omitted) || omitted <= 0)) return;
   for (const row of trains) {
     if (!record(row) || !only(row, ['station', 'direction', 'target', 'viaHoboken', 'expectedAt', 'at'])) return;

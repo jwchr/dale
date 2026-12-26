@@ -28,7 +28,6 @@ export function createLivePathLoader(api: string | undefined, page?: LiveRailPag
     path: LIVE_PATH, maxBytes: LIVE_PATH_MAX_BYTES, parse: parseLivePath, snapshot,
     freshUntil: (packet, now) => packet.state === 'live' && freshPathReading(packet, now)
       ? livePathUntil(packet) : undefined,
-    madeAt: packet => packet.receivedAt,
     unavailable: packet => unavailablePath(packet.state === 'live' ? packet : undefined),
   }, api, page, request);
 }
