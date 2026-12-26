@@ -454,20 +454,53 @@ test('Get me to New York leaves sooner for an early train and gives no arrival a
   await expect(change).not.toContainText(trainWords.en.penn);
 });
 
-test('Arrive by puts a train that now gets in too late at the end, never first or fastest', async ({ page }) => {
+test('Arrive by moves a train to the end as soon as it gets in too late, never first or fastest', async ({ page }) => {
   const rail = { ...trains, trips: trains.trips.filter(train => train.trainNumber === 'quick').map(train => ({ ...train, trainNumber: '91' })) };
   await setup(page, 'en', { rail, roads: street });
-  await page.clock.setFixedTime(NY_NOW);
-  await page.route(NY_API + '/v1/trains', route => route.fulfill({ headers: cors, json: { v: 1, source: LIVE_TRAINS_SOURCE, receivedAt: NY_NOW, feedAt: NY_NOW, state: 'live',
-    trains: [{ n: '91', d: NY_DATE, s: [['near', 1_860, 600], ['penn', 4_200, 2_460]] }] } satisfies LiveTrainReading }));
-  await page.goto(appRoute);
+  await page.clock.install({ time: NY_NOW });
+  const reading = (feedAt: number, near: number, penn: number): LiveTrainReading => ({ v: 1, source: LIVE_TRAINS_SOURCE, receivedAt: feedAt, feedAt, state: 'live',
+    trains: [{ n: '91', d: NY_DATE, s: [['near', near, 600], ['penn', penn, null]] }] });
+  let answer = reading(NY_NOW, 1_860, 3_000);
+  await page.route(NY_API + '/v1/trains', route => route.fulfill({ headers: cors, json: answer }));
+  // No pinned ?now=, so Dale's clock follows the page clock.
+  await page.goto('/ny-now-test/?live=1');
   await page.getByRole('button', { name: words.en.entry, exact: true }).click();
   await page.getByRole('button', { name: words.en.arrive, exact: true }).click();
   const all = page.locator('.ny-card'), train = all.filter({ has: page.locator('.train-line') });
+  await expect(train).toContainText('7:50 am');
+  await page.clock.fastForward(60_000);
+  // In at 7:50, it goes before the buses that get in sooner.
+  await expect(all.last()).not.toContainText(trainWords.en.boards);
+  answer = reading(NY_NOW + 60_000, 1_800, 4_140);
+  await page.clock.fastForward(31_000);
   await expect(train).toContainText('8:10 am');
-  await page.clock.setFixedTime(NY_NOW + 61_000);
+  await expect(all.last()).toContainText(trainWords.en.boards);
+  await page.clock.fastForward(60_000);
   await expect(all.last()).toContainText(trainWords.en.boards);
   await expect(train.locator('.ny-fastest')).toHaveCount(0);
+});
+
+test('Get me to New York lists the next train when the first three run early and are gone', async ({ page }) => {
+  const rail = railFixture(nearStation, eastOf(NY_ORIGIN, 60_000), NY_DATE, [
+    { number: '91', calls: [[NEAR, 429], [PENN, 440]] }, { number: '92', calls: [[NEAR, 430], [PENN, 441]] },
+    { number: '93', calls: [[NEAR, 431], [PENN, 442]] }, { number: '94', calls: [[NEAR, 445], [PENN, 456]] },
+  ]);
+  await setup(page, 'en', { rail, roads: street });
+  await page.clock.setFixedTime(NY_NOW);
+  let early = false;
+  await page.route(NY_API + '/v1/trains', async route => {
+    await expect.poll(() => early).toBe(true);
+    await route.fulfill({ headers: cors, json: { v: 1, source: LIVE_TRAINS_SOURCE, receivedAt: NY_NOW, feedAt: NY_NOW, state: 'live',
+      trains: ['91', '92', '93'].map((n, i) => ({ n, d: NY_DATE, s: [['near', (9 + i) * 60 - 480, -480]] })) } satisfies LiveTrainReading });
+  });
+  await page.goto(appRoute);
+  await page.getByRole('button', { name: words.en.entry, exact: true }).click();
+  const train = page.locator('.ny-card').filter({ has: page.locator('.train-line') });
+  await expect(train).toHaveCount(3);
+  await expect(train.filter({ hasText: '7:36 am' })).toHaveCount(0);
+  early = true;
+  await expect(train).toHaveCount(1);
+  await expect(train).toContainText('7:36 am');
 });
 
 for (const lang of ['en', 'es'] as const) {

@@ -264,7 +264,7 @@ export function NyNow(props: Props) {
   // Trains take their place among the buses by the order the rider picked: first there, first to leave, or latest that still makes it.
   const place = (arrival: number | undefined, leave: number) => arrival === undefined ? Infinity : mode === 'leave' ? leave : mode === 'arrive' ? -arrival : arrival;
   const rows = amongRows(options, rail.trains, option => place(option.arrival, option.leaveBy ?? option.boarding),
-    ({ train, rank }) => place(inTime(rank), train.leaveBy - rank.earlyMs));
+    ({ train, times, rank }) => place(inTime(times) === undefined ? undefined : rank.arrives, train.leaveBy - rank.earlyMs));
   const trainAge = trainReadingAge(rail.trains, now, lang);
   const toggleLine = (line: string) => setHiddenLines(previous => {
     const next = new Set(previous);

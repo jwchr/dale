@@ -164,6 +164,27 @@ for (const { name, calls, by, leaves, arrives } of [
   });
 }
 
+test('Get me home lists the next train when the first three run early and are gone', async ({ page }) => {
+  const now = '2026-11-19T18:00:00-05:00', feedAt = Date.parse(now);
+  await page.context().route('**/data/rail.json', route => route.fulfill({ json: railFixture(near, next, '20261119', [
+    { number: '101', calls: [[PENN, 1_091], [NEAR, 1_120]] }, { number: '102', calls: [[PENN, 1_092], [NEAR, 1_121]] },
+    { number: '103', calls: [[PENN, 1_093], [NEAR, 1_122]] }, { number: '104', calls: [[PENN, 1_100], [NEAR, 1_130]] },
+  ]) }));
+  await page.context().route('**/data/roads.dat*', route => route.fulfill({ body: streetMap(home, 3_500), contentType: 'application/octet-stream' }));
+  let early = false;
+  await page.route(API + '/v1/trains', async route => {
+    await expect.poll(() => early).toBe(true);
+    await route.fulfill({ headers: { 'access-control-allow-origin': '*' }, json: { v: 1, source: LIVE_TRAINS_SOURCE, receivedAt: feedAt, feedAt, state: 'live',
+      trains: ['101', '102', '103'].map((n, i) => ({ n, d: '20261119', s: [['penn', (11 + i) * 60 - 240, -240]] })) } satisfies LiveTrainReading });
+  });
+  const rescue = await openRescue(page, route => route.fulfill({ json: stationWalks }), { from: 'S0', clock: now }), cards = rescue.locator('.train-dep');
+  await expect(cards).toHaveCount(3);
+  await expect(cards.filter({ hasText: '6:20 PM' })).toHaveCount(0);
+  early = true;
+  await expect(cards).toHaveCount(1);
+  await expect(cards).toContainText('6:20 PM');
+});
+
 test('a station with no measured walk to the stop is a drive, never a walk timed along the road', async ({ page }) => {
   await page.context().route('**/data/rail.json', route => route.fulfill({ json: rail }));
   await page.context().route('**/data/roads.dat*', route => route.fulfill({ body: streetMap(home, 3_500), contentType: 'application/octet-stream' }));
