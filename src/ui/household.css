@@ -37,7 +37,7 @@
 :root[data-look='household'] .top { --text: #ffffff; --muted: #eef3ef; --focus: #ffd23f; color: #fff; position: relative;
   border-bottom: 0; border-radius: 0; box-shadow: none; -webkit-backdrop-filter: none;
   /* A soft shade only behind the header, so the white wordmark and slogan read over the brightest sky. */
-  background: linear-gradient(180deg, rgba(10, 30, 22, 0.55), rgba(10, 30, 22, 0.3) 70%, rgba(10, 30, 22, 0)); backdrop-filter: none; padding-block: calc(14px + env(safe-area-inset-top)) 12px;
+  background: linear-gradient(180deg, rgba(10, 30, 22, 0.55), rgba(10, 30, 22, 0.3) 70%, rgba(10, 30, 22, 0)); backdrop-filter: none; padding-block: calc(10px + env(safe-area-inset-top)) 4px; margin-block-end: 4px;
   align-items: center; }
 :root[data-look='household'] .top .chip { color: var(--heading); }
 :root[data-look='household'] .top .chip[aria-pressed='true'] { color: var(--brand-ink); border-color: #fff; }
@@ -177,9 +177,11 @@
 :root[data-look='household'] .dash-from-row { margin-block-start: 0; padding-inline: 6px; }
 :root[data-look='household'] :is(.dash-from, .dash-locate) .dash-icon { color: #33475f; }
 
-:root[data-look='household'] .dash-arrivals .dash-section-head { margin-block-end: 12px; }
-:root[data-look='household'] .status-pill { background: #ece7cf; color: #23412f; border: 0; padding: 7px 14px; font-weight: 700; font-size: .74rem; letter-spacing: .16em; }
-:root[data-look='household'] .status-pill[data-live='true'] { padding: 6px 12px 7px 10px; font-size: .76rem; letter-spacing: normal; }
+:root[data-look='household'] .dash-arrivals .dash-section-head { margin-block-end: 8px; }
+/* Small enough for "Next departures" and the live pill to share a phone's row. */
+:root[data-look='household'] .dash-arrivals .dash-title { font-size: 1.3rem; }
+:root[data-look='household'] .status-pill { background: #ece7cf; color: #23412f; border: 0; padding: 7px 12px 7px 10px; font-weight: 700; font-size: .76rem; }
+:root[data-look='household'] .status-pill[data-live='true'] { padding: 6px 12px 7px 10px; }
 :root[data-look='household'] .status-pill .status-dot { background: #8a8370; }
 :root[data-look='household'] .status-pill[data-live='true'] .status-dot { background: #3f8a23; box-shadow: none; }
 

@@ -107,6 +107,16 @@ for (const lang of ['en', 'es'] as const) {
     const liveAge = lang === 'en' ? 'updated 1 min ago' : 'actualizado hace 1 min';
     await expect(arrivals.locator('.status-pill .status-word')).toHaveText(liveFrom);
     await expect(arrivals.locator('.status-pill .status-age')).toHaveText(liveAge);
+    // The pill shares the title's row (Jeff, Dec 26), and so does the location mark with the stop's name.
+    const box = async (part: string) => (await page.locator(part).boundingBox())!;
+    const [title, pill, stop, locate] = [await box('.dash-arrivals .dash-title'), await box('.dash-arrivals .status-pill'), await box('.dash-from'), await box('.dash-locate')];
+    if (lang === 'en') { // The longer Spanish title and pill may take two rows.
+      expect(pill.y).toBeLessThan(title.y + title.height);
+      expect(pill.x).toBeGreaterThanOrEqual(title.x + title.width);
+    }
+    expect(locate.y).toBeLessThan(stop.y + stop.height);
+    expect(locate.width).toBeGreaterThanOrEqual(44);
+    expect(locate.height).toBeGreaterThanOrEqual(44);
     await expect(arrivals.locator('.dash-arrival-source')).toHaveCount(0);
     await expect(arrivals.locator('.dep-source:not(.sr-only)')).toHaveCount(0);
     await expect(arrivals.locator('.dep-source.sr-only')).toHaveText([t.live.rows.sourceAge(20), t.live.rows.sourceAge(67)]);
