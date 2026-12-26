@@ -23,6 +23,18 @@ async function openAbout(page: Page, lang: Lang, body: unknown, pinned = '2026-1
   return { toggle, stats: page.locator('#dale-stats'), reads: () => statsReads };
 }
 
+for (const lang of ['en', 'es'] as const) test(`opens Stats with one tap from the main page in ${lang}`, async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 820 });
+  await openAbout(page, lang, statsSample());
+  await page.getByRole('button', { name: strings[lang].dash.tabs.dashboard, exact: true }).click();
+  await page.locator('footer.foot').getByRole('button', { name: strings[lang].stats.title, exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1, name: strings[lang].stats.title, exact: true })).toBeVisible();
+  await expect(page.locator('main .stats')).toContainText(strings[lang].stats.nowTitle);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.getByRole('button', { name: strings[lang].back, exact: true }).click();
+  await expect(page.locator('footer.foot').getByRole('button', { name: strings[lang].stats.title, exact: true })).toBeVisible();
+});
+
 for (const lang of ['en', 'es'] as const) test(`shows live-shaped stats and source dates in ${lang} at 390 px`, async ({ page }, testInfo) => {
   const sample = statsSample();
   await page.setViewportSize({ width: 390, height: 820 });

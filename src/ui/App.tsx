@@ -119,6 +119,7 @@ type Screen =
   | { name: 'about' }
   | { name: 'live-map' }
   | { name: 'data' }
+  | { name: 'stats' }
   | { name: 'data-feed'; source: string }
   | { name: 'guide' }
   | { name: 'penn'; railOnly?: boolean }
@@ -490,7 +491,7 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
     if (s.name === 'home') return [s];
     const top = st[st.length - 1]!;
     // Tapping Settings (or search, or the guide) again while already there does not stack copies.
-    if (top.name === s.name && ['settings', 'about', 'data', 'search', 'guide', 'penn', 'schedules', 'gates'].includes(s.name)) return st;
+    if (top.name === s.name && ['settings', 'about', 'data', 'stats', 'search', 'guide', 'penn', 'schedules', 'gates'].includes(s.name)) return st;
     // Keep the history short, but never drop home at the bottom: Back must always lead home.
     return st.length >= 20 ? [st[0]!, ...st.slice(2), s] : [...st, s];
   };
@@ -836,6 +837,7 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
           <SavedData api={LIVE_API} lang={settings.lang} name={screen.name === 'data-feed' ? screen.source : undefined}
             now={now} onOpen={source => setScreen({ name: 'data-feed', source })} />
         </LazyScreen>}
+        {screen.name === 'stats' && LIVE_API && <section className="card"><LazyScreen t={t}><Stats page api={LIVE_API} lang={settings.lang} now={now} /></LazyScreen></section>}
         {screen.name === 'guide' && <RiderGuide t={t} />}
         {screen.name === 'boarding' && (
           <BoardingCheck ds={ds} dep={screen.dep} toStopId={screen.leg.toStopId} t={t} lang={settings.lang}
@@ -852,7 +854,8 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
         )}
       </main>
       {screen.name !== 'about' && screen.name !== 'live-map' && activeTab !== 'household' && <SourceFooter t={t} demo={ds.meta.demo} onAbout={() => setScreen({ name: 'about' })}
-        dataLabel={screen.name === 'home' ? dataStrings[settings.lang].title : undefined} onData={() => setScreen({ name: 'data' })} />}
+        links={screen.name === 'home' ? [...(LIVE_API ? [[t.stats.title, () => setScreen({ name: 'stats' })] as const] : []),
+          [dataStrings[settings.lang].title, () => setScreen({ name: 'data' })]] : []} />}
       <TabBar t={t} active={activeTab} onTab={openTab} />
     </div></BilingualButtons>
   );
@@ -1949,12 +1952,12 @@ function SettingsScreen({ t, settings, setSettings, onGuide, onAbout }: {
   );
 }
 
-function SourceFooter({ t, demo, onAbout, dataLabel, onData }: { t: Strings; demo?: boolean; onAbout: () => void; dataLabel?: string; onData?: () => void }) {
-  // The saved-data link sits in the footer so it shares the footer's readable background on every style (D108).
+function SourceFooter({ t, demo, onAbout, links = [] }: { t: Strings; demo?: boolean; onAbout: () => void; links?: (readonly [string, () => void])[] }) {
+  // The saved-data and Stats links sit in the footer so they share the footer's readable background on every style (D108).
   return <footer className="foot">
     <span>{demo ? t.footerDemo : t.footerData}</span>{' '}
     <button type="button" className="link" onClick={onAbout}>{t.aboutSources} <span aria-hidden="true">›</span></button>
-    {dataLabel && onData && <>{' '}<button type="button" className="link" onClick={onData}>{dataLabel} <span aria-hidden="true">›</span></button></>}
+    {links.map(([label, open]) => <Fragment key={label}>{' '}<button type="button" className="link" onClick={open}>{label} <span aria-hidden="true">›</span></button></Fragment>)}
   </footer>;
 }
 

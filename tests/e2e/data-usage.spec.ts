@@ -8,7 +8,9 @@ const API = 'https://dale-live.test.workers.dev';
 const collection = {
   collection: {
     startedAt: NOW - 24 * 864e5,
-    archive: { reservedBytes: 18_500_000_000, reason: 'ready' },
+    archive: { reservedBytes: 18_500_000_000, reason: 'ready',
+      // Counting began six days ago: a whole day is known, the week and the month are still filling up.
+      saved: { day: { bytes: 2_600_000_000, since: NOW - 864e5 }, week: { bytes: 15_400_000_000, since: NOW - 6 * 864e5 }, month: { bytes: 15_400_000_000, since: NOW - 6 * 864e5 } } },
     rawArchive: {
       reason: 'ready',
       hoursUTC: [{ hour: '2026-11-04T12', feeds: { getVehiclePositions: { count: 40, rawBytes: 9_000_000, gzipBytes: 3_000_000 } } }],
@@ -46,6 +48,11 @@ for (const lang of ['en', 'es'] as const) test(`About & sources shows everything
   await expect(page_.getByRole('row', { name: es ? /^Trenes reportando.*Último guardado.*N\/D$/ : /^Trains reporting.*Last saved.*N\/A$/ })).toBeVisible();
   await expect(page_).toContainText('18.5 GB');
   await expect(page_).toContainText(es ? 'en 24 días' : 'in 24 days');
+  // How much was saved lately; a count still filling up says when it began.
+  await expect(page_.getByRole('row', { name: es ? /^Últimas 24 horas ?2.6 GB$/ : /^Last 24 hours ?2.6 GB$/ })).toBeVisible();
+  await expect(page_.getByRole('row', { name: es ? 'Últimos 7 días' : 'Last 7 days' })).toContainText(new RegExp(`${es ? 'Contado desde' : 'Counted since'} .*29.*15\\.4 GB`));
+  await expect(page_.getByRole('row', { name: es ? 'Últimos 30 días' : 'Last 30 days' })).toHaveCount(0); // it would repeat the week's number
+  await expect(page_.getByRole('row', { name: es ? /^Mes, estimado ?78.0 GB$/ : /^Month, estimated ?78.0 GB$/ })).toBeVisible(); // 30 times the last 24 hours
   // Health: the five plain checks, each working or named in plain words.
   const checks = page_.getByRole('status');
   await expect(checks).toContainText(es ? '1 problema' : '1 problem');

@@ -173,6 +173,27 @@ describe('verified permanent private archive', () => {
     await h.archive.flush(NOW);
     expect(h.archive.status(NOW).verifiedObjects).toBe(2); expect(h.calls.length).toBeGreaterThan(0);
   });
+  it('counts what was reserved in the last day, week and month, and says when a young count began', async () => {
+    const HOUR = 3600_000, h = await harness(), start = Date.parse('2026-11-04T00:10:00Z');
+    h.db.prepare('INSERT INTO dale_archive_meta(id,body) VALUES(1,?)').run(JSON.stringify({ v: 1, reservedBytes: 5_000, verifiedObjects: 0, failures: 0, reason: 'ready' }));
+    expect(h.archive.status(start).saved).toBeUndefined();
+    const save = (hours: number, bytes = 100) => { h.journal.setEnabled(true, start + hours * HOUR); expect(h.archive.reserveRaw(bytes, 0, 0, 0, start + hours * HOUR)).toBeUndefined(); };
+    const saved = (hours: number) => h.archive.status(start + hours * HOUR).saved!;
+    // Twice in the first hour: the first mark holds the total from before both, never the 5,000 already there.
+    save(0); save(0.5);
+    expect(saved(0.6)).toEqual({ day: { bytes: 200, since: start }, week: { bytes: 200, since: start }, month: { bytes: 200, since: start } });
+    for (let hour = 1; hour < 40 * 24; hour++) {
+      if (hour < 900 || hour > 910) save(hour); // eleven hours with nothing saved
+      // A window that starts among those hours counts from the next save.
+      if (hour === 929) expect(saved(hour).day).toEqual({ bytes: (929 - 910) * 100, since: start - 10 * 60_000 + 905 * HOUR });
+    }
+    const at = 40 * 24 - 1, from = (days: number) => start - 10 * 60_000 + (at - days * 24) * HOUR;
+    expect(saved(at)).toEqual({ day: { bytes: 25 * 100, since: from(1) }, week: { bytes: (7 * 24 + 1 - 11) * 100, since: from(7) }, month: { bytes: (30 * 24 + 1 - 11) * 100, since: from(30) } });
+    // Nothing saved in the whole window.
+    expect(saved(at + 26).day.bytes).toBe(0);
+    // Each hour's slot is reused, so the table stays at 32 days.
+    expect(Number(h.db.prepare('SELECT COUNT(*) AS n FROM dale_archive_marks').get()!.n)).toBeLessThanOrEqual(768);
+  });
   it('does not reset operation allowance across a calendar-month boundary', async () => {
     const h = await harness(); h.db.prepare('INSERT INTO dale_archive_days(day,class_a,class_b) VALUES(?,?,?)').run('2026-10-31', 3_000_000, 0);
     await h.archive.flush(NOW); expect(h.calls).toEqual([]);
