@@ -98,7 +98,11 @@ export class ArrivalDays {
    */
   nextStep(ds: Dataset, context: string, date: string, recheck = false, incomplete = false): DateStep | 'done' | 'not-covered' {
     const found = this.date(date);
-    if (found?.done && !(recheck && found.row.context !== context)) return 'done';
+    if (found?.done && !(recheck && found.row.context !== context)) {
+      // Nothing is left to note, but a date marked complete before another of its schedules proved unreadable is not.
+      if (!incomplete || found.row.gaps) return 'done';
+      return { date, context: found.row.context ?? context, rows: [], types: {}, lastAt: 0, after: found.row.after ?? '', done: true, incomplete };
+    }
     const lines = linesOn(ds, date);
     if (!lines.length) return 'not-covered';
     const after = found?.row.context === context ? found.row.after : undefined;
