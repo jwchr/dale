@@ -127,7 +127,7 @@ export function TrainChange({ train, times, lang, clock }: { train: RailTrip; ti
   return <span className="train-change">
     <span>{change.missed ? <strong className="train-tight">{s.missed}</strong> : <>
       {change.tight && <><strong className="train-tight">{s.tight}</strong>{': '}</>}{s.change(Math.floor(change.waitMs / 60_000))}</>}</span>
-    <span><LineName code={next.line} /> {s.next(clock(times.legs[1]?.departure ?? next.departs))}
+    <span><LineName code={next.line} /> {s.next(clock(times.legs[1]!.departs))}
       {delay && <>{', '}<span className="nowrap">{s.delay[delay.status](delay.minutes).toLowerCase()}</span></>}</span>
   </span>;
 }
