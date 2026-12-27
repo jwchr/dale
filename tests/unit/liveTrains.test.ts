@@ -20,7 +20,7 @@ const train = (id = '00091', stops: Stop[] = [stop()], routeId = '10', startDate
 const read = (rows: bindings.transit_realtime.IFeedEntity[], header: Record<string, unknown> = {}) =>
   readTrainUpdates(binaryFeed(rows, { timestamp: NOW / 1000, ...header }), NOW);
 
-it('reports only train numbers, times and delays, leaving out tracks, lines and canceled trains', () => {
+it('reports only train numbers, times and delays, cancelled trains and skipped stops, leaving out tracks and lines', () => {
   const packet = read([train('00091', [
     { ...stop(-30), arrival: { time: NOW / 1000 + 120, delay: -45 }, stopTimeProperties: { stopHeadsign: 'Track:4B', assignedStopId: 'private-assignment' } },
     { stopId: '902', arrival: { time: NOW / 1000 - 30, delay: 0 }, stopTimeProperties: { stopHeadsign: 'Train crew note' } },
@@ -29,9 +29,9 @@ it('reports only train numbers, times and delays, leaving out tracks, lines and 
   expect(packet).toEqual({
     v: 1, source: LIVE_TRAINS_SOURCE, state: 'live', receivedAt: NOW, feedAt: NOW,
     trains: [
+      { n: '92', d: date, s: [], x: true },
       { n: '91', d: date, s: [['901', 180, -30], ['902', -30, 0], ['903', null, 112]] },
     ],
-    omitted: 1,
   });
   expect(readSavedTrainUpdates(packet)).toEqual(packet);
 });
@@ -53,14 +53,14 @@ it('finds the 99 minutes with no delay given, and on either side of a stop', () 
   expect(parseLiveTrains({ ...packet, trains: [{ n: '91', d: date, s: [['901', 180, 5940]] }] })).toBeUndefined();
 });
 
-it('leaves out a train NJ Transit removed, like a canceled one', () => {
+it('leaves out a train NJ Transit removed, rather than calling it cancelled', () => {
   const removed = train('92');
   const packet = read([train('91'), { ...removed, tripUpdate: { ...removed.tripUpdate, trip: { ...removed.tripUpdate.trip, scheduleRelationship: DELETED } } }]);
   expect(packet?.trains.map(({ n }) => n)).toEqual(['91']);
   expect(packet?.omitted).toBe(1);
 });
 
-it('keeps the positions of malformed and skipped stops without inventing their times', () => {
+it('keeps the positions of malformed and skipped stops, and calls a stop skipped only when NJ Transit gives its time', () => {
   const packet = read([train('91', [
     { arrival: { time: NOW / 1000 + 20, delay: 999 } },
     { stopId: 'bad id', departure: { time: NOW / 1000 + 30 } },
@@ -68,11 +68,14 @@ it('keeps the positions of malformed and skipped stops without inventing their t
     { stopId: '903', departure: { time: NOW / 1000 + 180 } },
     { ...stop(), stopId: '904', scheduleRelationship: SKIPPED },
     { ...stop(), stopId: '905', scheduleRelationship: NO_DATA },
+    { stopId: '907', scheduleRelationship: SKIPPED }, { stopId: '908', arrival: { time: 0 }, scheduleRelationship: SKIPPED },
+    { stopId: '909', arrival: { time: NOW / 1000 + 9 }, scheduleRelationship: SKIPPED }, { ...stop(), stopId: undefined, scheduleRelationship: SKIPPED },
     { stopId: '906', departure: { time: 0 }, arrival: { time: NOW / 1000 + 300, delay: -15 } },
   ])]);
   expect(packet?.trains[0]?.s).toEqual([
     [null, null, null], [null, null, null], ['902', null, null], ['903', 180, null],
-    ['904', null, null], ['905', null, null], ['906', 300, -15],
+    ['904', null, null, true], ['905', null, null], ['907', null, null], ['908', null, null],
+    ['909', null, null, true], [null, null, null], ['906', 300, -15],
   ]);
   expect(readSavedTrainUpdates(packet)).toEqual(packet);
 });
@@ -96,7 +99,7 @@ it('treats zero as unknown for PRIN and an entirely zero-only line with three di
     train('101', [stop(0)], '7'), train('102', [stop(0)], '7'), train('103', [{ stopId: '906' }], '7'),
   ]);
   const delays = new Map(packet?.trains.map(train => [train.n, train.s[0]?.[2]]));
-  expect(delays.has('97')).toBe(false);
+  expect(packet?.trains[0]).toEqual({ n: '97', d: date, s: [], x: true });
   expect([...delays]).toEqual(expect.arrayContaining([
     ['91', null], ['92', null], ['93', null], ['94', null], ['95', 0], ['96', 0],
     ['98', 0], ['99', 0], ['100', 1], ['101', 0], ['102', 0], ['103', null],
@@ -115,7 +118,15 @@ it('does not infer zero-only from only the departure, or count canceled or dupli
     train('94', [stop(0)], '11'), train('95', [stop(0)], '11'), train('96', [stop()], '11', date, true),
     train('97', [stop(0)], '14'), train('98', [stop(0)], '14'), train('99', [stop(0)], '14'), train('099', [stop(0)], '14'),
   ]);
-  expect(packet?.trains.map(train => train.s[0]?.[2])).toEqual(Array(7).fill(0));
+  expect(packet?.trains.filter(train => !train.x).map(train => train.s[0]?.[2])).toEqual(Array(7).fill(0));
+});
+
+it('puts cancelled trains first, so the 400-train limit never drops one', () => {
+  const packet = read([...Array.from({ length: 400 }, (_, i) => train(String(i + 1), [stop(65, i)])), train('900', [stop()], '10', date, true)]);
+  expect(packet?.trains).toHaveLength(LIVE_TRAINS_MAX);
+  expect(packet?.trains[0]).toEqual({ n: '900', d: date, s: [], x: true });
+  expect(packet?.omitted).toBe(1);
+  expect(read([{ ...train('92', [], '10', date, true), isDeleted: true }, train('93', [], 'unknown', date, true)])).toMatchObject({ trains: [], omitted: 2 });
 });
 
 it.each([
@@ -178,6 +189,8 @@ it('rejects inconsistent, invalid or extra fields in a saved or app packet', () 
     { ...packet, receivedAt: null }, { ...packet, feedAt: NOW / 1000 }, { ...packet, feedAt: NOW + 61_000 },
     { ...packet, omitted: 0 }, { ...packet, omitted: null }, { ...packet, trains: [first, first] },
     ...[{ n: '091' }, { d: '20261131' }, { l: 'NEC' }, { x: true }, { vehicleId: 'private' },
+      { s: [], x: false }, { s: [], x: undefined }, { s: [], x: 1 }, { s: [['901', 180, null, true]] }, { s: [['901', null, 65, true]] },
+      { s: [['901', null, null, false]] }, { s: [['901', null, null, undefined]] }, { s: [[null, null, null, true]] },
       { s: [['901', 180.5, 65]] }, { s: [['901', 180, 65, '2']] }, { s: [['901', null, null, null, true]] },
       { s: [['901', 180]] }, { s: [[null, 180, 65]] }, { s: [['901', 180, Infinity]] },
       { s: [undefined] }, { s: Array(1) }, { s: Array(41).fill(['901', 180, 65]) },

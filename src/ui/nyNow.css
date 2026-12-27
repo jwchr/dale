@@ -50,6 +50,7 @@
 .ny-drive { line-height: 1.25; }
 .ny-drive > span { white-space: nowrap; }
 .ny-total, .ny-unknown { margin: .35rem 0 0; }
+.ny-card.ny-off { margin: 0; border-inline-start-color: #8a93a0; }
 .ny-total { font-weight: 700; font-size: .9rem; }
 .ny-notes p { margin-block: .4rem; }
 .ny-card :focus-visible { outline: 3px solid #ffe6a3; outline-offset: 3px; }

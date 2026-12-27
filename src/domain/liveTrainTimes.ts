@@ -1,6 +1,6 @@
 import type { LiveTrainsSnapshot } from '../data/liveTrains';
-import type { LiveTrain } from './liveTrains';
-import { MIN_CHANGE_MS, MIN_CHANGE_SECAUCUS_MS, type RailSchedule, type RailTrip } from './railSchedule';
+import { liveTrainKey, trainNumber as numberOf, type LiveTrain, type MarkedTrains } from './liveTrains';
+import { MIN_CHANGE_MS, MIN_CHANGE_SECAUCUS_MS, type RailLeg, type RailSchedule, type RailTrip } from './railSchedule';
 
 const MAX_DIFFERENCE_MS = 6 * 60 * 60_000;
 const SECOND_MS = 1_000;
@@ -17,6 +17,29 @@ function liveCall(train: LiveTrain, stopIds: readonly string[], planned: number,
     best = at;
   }
   return best !== undefined && Math.abs(best - planned) <= MAX_DIFFERENCE_MS ? best : undefined;
+}
+
+/** Why a rider cannot take this train: NJ Transit cancelled it, or it is not stopping at the station where they get on or off. */
+export type TrainOff = { kind: 'cancelled' } | { kind: 'skips'; station: number };
+
+export function legOff({ trainNumber, date, from, to }: RailLeg, stations: RailSchedule['stations'], marked: MarkedTrains): TrainOff | undefined {
+  const number = numberOf(trainNumber), train = number && marked.get(liveTrainKey(number, date));
+  if (!train) return undefined;
+  if (train.x) return { kind: 'cancelled' };
+  const station = [from, to].find(index => {
+    const calls = train.s.filter(([id]) => id !== null && stations[index]!.stopIds.includes(id));
+    return calls.length > 0 && calls.every(([, , , skipped]) => skipped);
+  });
+  return station === undefined ? undefined : { kind: 'skips', station };
+}
+
+/** The first train of the trip that the rider cannot take. */
+export function tripOff({ legs }: RailTrip, stations: RailSchedule['stations'], marked: MarkedTrains) {
+  for (const [leg, train] of legs.entries()) {
+    const off = legOff(train, stations, marked);
+    if (off) return { ...off, leg };
+  }
+  return undefined;
 }
 
 export function liveTrainTimes(trip: RailTrip, stations: RailSchedule['stations'], snapshot?: LiveTrainsSnapshot) {

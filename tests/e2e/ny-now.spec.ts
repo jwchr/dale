@@ -455,6 +455,35 @@ test('Get me to New York leaves sooner for an early train and gives no arrival a
   await expect(change).not.toContainText(trainWords.en.penn);
 });
 
+for (const lang of ['en', 'es'] as const) {
+  test(`Get me to New York marks a cancelled train or connection, and it is never the fastest (${lang})`, async ({ page }) => {
+    const rail = { ...trains, trips: trains.trips.map((train, i) => ({ ...train, trainNumber: String(91 + i) })) };
+    await setup(page, lang, { rail, roads: street });
+    await page.clock.install({ time: NY_NOW });
+    const cancelled = (n: string) => ({ n, d: NY_DATE, s: [], x: true as const });
+    let off = [cancelled('91')];
+    await page.route(NY_API + '/v1/trains', route => route.fulfill({ headers: cors, json: { v: 1, source: LIVE_TRAINS_SOURCE, receivedAt: NY_NOW, feedAt: NY_NOW, state: 'live', trains: off } satisfies LiveTrainReading }));
+    await page.goto('/ny-now-test/?live=1');
+    await page.getByRole('button', { name: words[lang].entry, exact: true }).click();
+    const line = page.locator('.train-off'), cards = page.locator('article.ny-card').filter({ has: page.locator('.train-line') });
+    await expect(line).toHaveText(lang === 'en' ? /^Pascack Valley Line Cancelled by NJ\sTransit: 7:21\sam train from Near$/ : /^Pascack Valley Line NJ\sTransit canceló el tren de las 7:21\sam desde Near$/);
+    await expect(cards).toHaveCount(1);
+    await expect(cards).toContainText(trainWords[lang].onward);
+    await expect(page.locator('.ny-off .ny-fastest')).toHaveCount(0);
+    await expect(page.getByText(lang === 'en' ? /^Live train times from NJ Transit, / : /^Horarios de tren en vivo de NJ Transit, /)).toHaveCount(1);
+    await line.locator('xpath=ancestor::ol').screenshot({ path: `test-results/train-off-ny-${lang}.png` });
+    off = [cancelled('93')];
+    await page.clock.fastForward(31_000);
+    await expect(line).toHaveText(lang === 'en' ? /^Northeast Corridor Connection cancelled by NJ\sTransit: 7:25\sam train from Near$/ : /^Northeast Corridor NJ\sTransit canceló la conexión del tren de las 7:25\sam desde Near$/);
+    await expect(cards).toContainText(trainWords[lang].boards);
+    off = [];
+    await page.clock.fastForward(31_000);
+    // A cancelled train that NJ Transit brings back is a train again.
+    await expect(line).toHaveCount(0);
+    await expect(cards).toHaveCount(2);
+  });
+}
+
 test('Arrive by moves a train to the end as soon as it gets in too late, never first or fastest', async ({ page }) => {
   const rail = { ...trains, trips: trains.trips.filter(train => train.trainNumber === 'quick').map(train => ({ ...train, trainNumber: '91' })) };
   await setup(page, 'en', { rail, roads: street });

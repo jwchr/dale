@@ -19,6 +19,9 @@ const isFiller = (event?: StopEvent | null) => !!event
 
 function readStop(stop: Stop, feedAt: number): LiveTrainStop {
   const id = validTrainStopId(stop.stopId) ? stop.stopId : null;
+  // NJ Transit also marks the stops it has not worked out yet as skipped, with no time (seen just after a train is first listed, Dec 23, 2026). A stop it really drops keeps its time.
+  if (id && stop.scheduleRelationship === SKIPPED
+    && [stop.departure, stop.arrival].some(event => validTrainTimestamp(Number(event?.time) * 1000))) return [id, null, null, true];
   if (!id || stop.scheduleRelationship === SKIPPED || stop.scheduleRelationship === NO_DATA
     || isFiller(stop.departure) || isFiller(stop.arrival)) return [id, null, null];
 
@@ -35,7 +38,7 @@ const isZeroOnly = (stops: readonly Stop[], times: readonly LiveTrainStop[]) => 
   && times.every((time, index) => time[2] === 0
     && [stops[index]?.arrival, stops[index]?.departure].every(event => !event || !Object.hasOwn(event, 'delay') || event.delay === 0));
 
-/** Only train numbers, service dates, stop times and delays leave this reader (D125). A canceled or removed train is left out and counted. */
+/** Only train numbers, service dates, stop times, delays, cancelled trains and skipped stops leave this reader (D125, D126). A removed train is left out and counted. */
 export function readTrainUpdates(bytes: Uint8Array, receivedAt: number): LiveTrainReading | undefined {
   try {
     const { header, entity } = FeedMessage.decode(bytes);
@@ -49,7 +52,8 @@ export function readTrainUpdates(bytes: Uint8Array, receivedAt: number): LiveTra
     for (const row of entity) {
       const update = row.tripUpdate, trip = update?.trip;
       const n = trainNumber(row.id), d = trip?.startDate, l = railLineById(trip?.routeId ?? '')?.code;
-      const x = trip?.scheduleRelationship === CANCELED || trip?.scheduleRelationship === DELETED;
+      const canceled = trip?.scheduleRelationship === CANCELED && !row.isDeleted;
+      const x = canceled || trip?.scheduleRelationship === DELETED;
       if (!n || !validServiceDate(d)) {
         if (l && !x && !row.isDeleted) nonZeroLines.add(l);
         omitted++;
@@ -65,8 +69,9 @@ export function readTrainUpdates(bytes: Uint8Array, receivedAt: number): LiveTra
         omitted++;
         continue;
       }
-      const end = s?.reduce((last, stop) => stop[1] ?? last, Infinity) ?? Infinity;
-      unique.set(key, { train: l && s && !x ? { n, d, s } : undefined, line: l, end });
+      // A cancelled train goes first, so the size limits never drop it.
+      const end = canceled ? -Infinity : s?.reduce((last, stop) => stop[1] ?? last, Infinity) ?? Infinity;
+      unique.set(key, { train: l && canceled ? { n, d, s: [], x: true } : l && s && !x ? { n, d, s } : undefined, line: l, end });
     }
 
     const running = new Map<string, number>();
@@ -75,7 +80,7 @@ export function readTrainUpdates(bytes: Uint8Array, receivedAt: number): LiveTra
       if (!candidate) continue;
       const { train, line, end } = candidate;
       if (!train || !line) { omitted++; continue; }
-      running.set(line, (running.get(line) ?? 0) + 1);
+      if (!train.x) running.set(line, (running.get(line) ?? 0) + 1);
       candidates.push({ train, line, end });
     }
     candidates.sort((a, b) => a.end - b.end || Number(a.train.n) - Number(b.train.n) || a.train.d.localeCompare(b.train.d));

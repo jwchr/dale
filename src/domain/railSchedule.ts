@@ -140,6 +140,8 @@ export type RailTrip = { departs: number; arrives: number } & (
   { legs: [RailLeg]; change?: never } | { legs: [RailLeg, RailLeg]; change: RailChange }
 );
 
+export type TrainRuns = (leg: RailLeg) => boolean;
+
 interface RailQuery {
   from: number;
   to: number;
@@ -148,6 +150,8 @@ interface RailQuery {
   limit: number;
   /** Keep every direct candidate in the search so an onward leg can determine the best trip. */
   directOnly?: boolean;
+  /** Trains to leave out of the search, such as those NJ Transit cancelled, so the next best trip takes their place. */
+  runs?: TrainRuns;
 }
 
 type RailResult = { state: 'ok'; trips: RailTrip[] } | { state: 'outside-timetable'; from: number; until: number };
@@ -211,7 +215,7 @@ function serviceRange(index: RailIndex, from: number, until: number) {
 }
 
 function findLegs(
-  schedule: RailSchedule, index: RailIndex, from: number, to: number, at: number, until: number, allArrivals = false,
+  schedule: RailSchedule, index: RailIndex, from: number, to: number, at: number, until: number, runs: TrainRuns = () => true, allArrivals = false,
 ): LegInstance[] {
   const { first, last } = serviceRange(index, at, until);
   const boardings = index.byStation[from]!;
@@ -227,8 +231,8 @@ function findLegs(
         for (let i = stop + 1; i < trip.calls.length; i++) {
           const [station, arrival, , flags] = trip.calls[i]!;
           if (station !== to || flags & NO_RAIL_DROP_OFF) continue;
-          found.push({ leg: { line: trip.line, trainNumber: trip.trainNumber, date, headsign: trip.headsign, from, to,
-            departs, arrives: start + arrival * MINUTE_MS }, trip });
+          const leg = { line: trip.line, trainNumber: trip.trainNumber, date, headsign: trip.headsign, from, to, departs, arrives: start + arrival * MINUTE_MS };
+          if (runs(leg)) found.push({ leg, trip });
           // A later visit can make a connection possible after a long wait.
           if (!allArrivals) break;
         }
@@ -282,12 +286,12 @@ export function railTrips(schedule: RailSchedule, query: RailQuery): RailResult 
 
   if (limit === 0) return { state: 'ok', trips: [] };
 
-  const trips: RailTrip[] = findLegs(schedule, index, from, to, at, until)
+  const trips: RailTrip[] = findLegs(schedule, index, from, to, at, until, query.runs)
     .map(({ leg }) => ({ departs: leg.departs, arrives: leg.arrives, legs: [leg] }));
   if (query.directOnly) return { state: 'ok', trips: trips.sort((a, b) => a.arrives - b.arrives || b.departs - a.departs).slice(0, limit) };
   const { secaucus } = index;
   if (from !== secaucus && to !== secaucus) {
-    const firstLegs = findLegs(schedule, index, from, secaucus, at, until, true);
+    const firstLegs = findLegs(schedule, index, from, secaucus, at, until, query.runs, true);
     if (firstLegs.length) {
       let earliest = Infinity, latest = -Infinity;
       for (const { leg } of firstLegs) {
@@ -297,7 +301,7 @@ export function railTrips(schedule: RailSchedule, query: RailQuery): RailResult 
       // The first departure is inside the horizon. The connecting departure may be later.
       const changeFrom = earliest + MIN_CHANGE_MS, changeUntil = latest + MAX_CHANGE_MS;
       if (serviceRange(index, changeFrom, changeUntil).last > schedule.feedEnd) return { state: 'outside-timetable', from: at, until };
-      const lastLegs = findLegs(schedule, index, secaucus, to, changeFrom, changeUntil);
+      const lastLegs = findLegs(schedule, index, secaucus, to, changeFrom, changeUntil, query.runs);
       for (const connection of connections(firstLegs, lastLegs, secaucus)) trips.push(connection);
     }
   }

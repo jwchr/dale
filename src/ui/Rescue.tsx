@@ -18,7 +18,7 @@ import type { WalkTable } from '../domain/walks';
 import { BackupPlans } from './BackupPlans';
 import { displayStopName, type Lang, type Strings } from './i18n';
 import { rescueStrings } from './rescueStrings';
-import { trainHomeAt, trainReadingAge, TrainRow, useTrainsHome } from './TrainsHome';
+import { trainHomeAt, TrainOffLine, trainReadingAge, TrainRow, useTrainsHome } from './TrainsHome';
 import { PathHomeLine } from './PathTrip';
 import { trainsHomeStrings } from './trainsHomeStrings';
 import { useRescueSchedule } from './useRescueSchedule';
@@ -188,7 +188,8 @@ export function Rescue({ ds, t, lang, now, fromStopId, homeStopId, usualRouteId,
   };
   // A train always ends at a station, with a walk or drive after it. With trains there is one list, by when each
   // way gets the rider to their own stop; only a way whose last part Dale cannot time stays under "near home".
-  const ways: { at: number | undefined; row: ReactNode }[] = rail.trains.length ? [
+  const withTrains = rail.trains.length + rail.off.length > 0;
+  const ways: { at: number | undefined; row: ReactNode }[] = withTrains ? [
     ...result.options.map(o => ({ at: o.arrives, row: row(o) })),
     ...result.transfers.map(x => ({ at: x.arrives, row: transferRow(x) })),
     ...result.nearHome.map(o => ({ at: o.walkM === undefined ? undefined : o.arrives + Math.ceil(o.walkM / 80) * 60_000, row: nearRow(o) })),
@@ -198,6 +199,8 @@ export function Rescue({ ds, t, lang, now, fromStopId, homeStopId, usualRouteId,
       const at = arrives === undefined ? Infinity : trainHomeAt({ arrives }, leg);
       return { at, row: <TrainRow key={trainKey(train)} train={train} times={times} leg={leg} lang={lang} clock={clock} day={day} /> };
     }),
+    ...rail.off.map(entry => ({ at: trainHomeAt(entry.train, rail.legs?.get(entry.train.station.index)) ?? Infinity,
+      row: <li key={trainKey(entry.train)} className="dep train-dep train-gone"><TrainOffLine {...entry} lang={lang} clock={at => `${day(at)}${clock(at)}`} /></li> })),
   ] : [];
   const list = ways.length ? ways.filter(way => way.at !== undefined).sort((a, b) => a.at! - b.at!).map(way => way.row) : result.options.map(o => row(o));
   const near = ways.length ? ways.filter(way => way.at === undefined).map(way => way.row) : result.nearHome.map(nearRow);
@@ -205,7 +208,7 @@ export function Rescue({ ds, t, lang, now, fromStopId, homeStopId, usualRouteId,
   const mapDate = [close && roads?.mapDate, rail.trains.length || rail.path ? rail.mapDate : undefined]
     .filter(date => date !== undefined).sort((a, b) => Date.parse(a) - Date.parse(b))[0];
   const oneBus = sameBus(close, doorstep);
-  const trainAge = trainReadingAge(rail.trains, now, lang);
+  const trainAge = trainReadingAge(rail.feedAt, now, lang);
 
   return (
     <section className="rescue">
@@ -233,7 +236,7 @@ export function Rescue({ ds, t, lang, now, fromStopId, homeStopId, usualRouteId,
         </div>
         <p className="muted small">{w.ridesHelp}</p>
       </section>}
-      <p className="small">{(rail.trains.length ? trainsHomeStrings[lang].intro : r.scheduleOnly)(clock(result.searchedUntil), result.options.some((o) => o.lastOnLine))}</p>
+      <p className="small">{(withTrains ? trainsHomeStrings[lang].intro : r.scheduleOnly)(clock(result.searchedUntil), result.options.some((o) => o.lastOnLine))}</p>
       {loaded.state === 'loading' && <p className="muted small" role="status">{w.loading}</p>}
       {!close && !checkingDrive && !soon.length && !result.nearHome.length && !result.transfers.length && !rail.trains.length && <p className="warn" role="note">{r.none}{missing ? ` ${missing}` : ''}</p>}
       <ol className="rescue-list">{list}</ol>
@@ -247,7 +250,7 @@ export function Rescue({ ds, t, lang, now, fromStopId, homeStopId, usualRouteId,
         </>
       )}
       {trainAge && <p className="muted small">{trainAge}</p>}
-      {!rail.trains.length && result.transfers.length > 0 && (
+      {!withTrains && result.transfers.length > 0 && (
         <>
           <h2 className="small">{w.transfersTitle}</h2>
           <ol className="rescue-list">{result.transfers.map(transferRow)}</ol>

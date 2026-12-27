@@ -16,6 +16,11 @@ export const trainsHomeStrings = {
     change: (min: number) => `${min}${NB}min to change trains at Secaucus`,
     tight: 'Tight',
     missed: 'Connection may be missed',
+    off: {
+      train: (at: string, station?: string) => `${whole(at)} train${station ? ` from ${station}` : ''}`,
+      cancelled: (train: string, connection: boolean) => `${connection ? 'Connection cancelled' : 'Cancelled'} by NJ${NB}Transit: ${train}`,
+      skips: (train: string, connection: boolean, station: string) => `${connection ? 'Connection not stopping' : 'Not stopping'} at ${station} (NJ${NB}Transit): ${train}`,
+    },
     delay: { onTime: () => 'On time', late: (min: number) => `${min}${NB}min late`, early: (min: number) => `${min}${NB}min early` },
     age: (min: number) => `Live train times from NJ Transit, ${min ? `${min}${NB}min ago` : 'less than a minute ago'}`,
     next: (at: string) => `leaves${NB}${whole(at)}`,
@@ -51,6 +56,11 @@ export const trainsHomeStrings = {
     change: (min: number) => `${min}${NB}min para cambiar de tren en Secaucus`,
     tight: 'Poco tiempo',
     missed: 'Es posible que pierdas la conexión',
+    off: {
+      train: (at: string, station?: string) => `tren de ${laLas(at)}${station ? ` desde ${station}` : ''}`,
+      cancelled: (train: string, connection: boolean) => `NJ${NB}Transit canceló ${connection ? 'la conexión del' : 'el'} ${train}`,
+      skips: (train: string, connection: boolean, station: string) => `${connection ? 'La conexión no para' : 'No para'} en ${station} (NJ${NB}Transit): ${train}`,
+    },
     delay: { onTime: () => 'A tiempo', late: (min: number) => `${min}${NB}min de retraso`, early: (min: number) => `${min}${NB}min de adelanto` },
     age: (min: number) => `Horarios de tren en vivo de NJ Transit, hace ${min ? `${min}${NB}min` : 'menos de un minuto'}`,
     next: (at: string) => `sale a ${laLas(at).replace(' ', NB)}`,

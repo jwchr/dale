@@ -9,9 +9,11 @@ export const LIVE_TRAINS_MAX_BYTES = 60_000;
 export const LIVE_TRAINS_MAX = 400;
 export const LIVE_TRAIN_MAX_STOPS = 40;
 
-/** Jeff approved train numbers, times and lateness for the public answer, nothing else (D125). */
-export type LiveTrainStop = readonly [stopId: string | null, seconds: number | null, delay: number | null];
-export type LiveTrain = { n: string; d: string; s: readonly LiveTrainStop[] };
+/** Jeff approved train numbers, times and lateness (D125), cancelled trains and skipped stops (D126) for the public answer, nothing else.
+ * A skipped stop has no time. */
+export type LiveTrainStop = readonly [stopId: string | null, seconds: number | null, delay: number | null, skipped?: true];
+/** `x`: NJ Transit cancelled the whole train; it then lists no stops. */
+export type LiveTrain = { n: string; d: string; s: readonly LiveTrainStop[]; x?: true };
 export type LiveTrainReading = {
   v: 1; source: typeof LIVE_TRAINS_SOURCE; receivedAt: number; feedAt: number; state: 'live';
   trains: readonly LiveTrain[]; omitted?: number;
@@ -35,6 +37,17 @@ export const validTrainTimestamp = (value: unknown): value is number =>
 export const freshTrainReading = ({ feedAt, receivedAt }: Pick<LiveTrainReading, 'feedAt' | 'receivedAt'>, now: number) =>
   now - Math.min(feedAt, receivedAt) <= LIVE_TRAINS_MAX_AGE_MS && Math.max(feedAt, receivedAt) - now <= LIVE_TRAINS_FUTURE_MS;
 
+/** The trains NJ Transit cancelled or runs past a stop, without their times: the text changes only when one of those does. Empty with none. */
+export function trainMarks(trains: readonly LiveTrain[]): string {
+  const marked = trains.filter(({ s, x }) => x || s.some(stop => stop[3]))
+    .map(train => ({ ...train, s: train.s.map(([id, , , skipped]) => skipped ? [id, null, null, true] : [id, null, null]) }))
+    .sort((a, b) => Number(a.n) - Number(b.n) || a.d.localeCompare(b.d));
+  return marked.length ? JSON.stringify(marked) : '';
+}
+export type MarkedTrains = ReadonlyMap<string, LiveTrain>;
+export const readTrainMarks = (marks: string): MarkedTrains =>
+  new Map(marks ? (JSON.parse(marks) as LiveTrain[]).map(train => [liveTrainKey(train.n, train.d), train]) : []);
+
 export function unavailableTrains(last?: LiveTrainReading): Extract<LiveTrainPacket, { state: 'unavailable' }> {
   return { v: 1, source: LIVE_TRAINS_SOURCE, receivedAt: last?.receivedAt ?? null, feedAt: last?.feedAt ?? null,
     state: 'unavailable', trains: [] };
@@ -46,9 +59,10 @@ const only = (value: Record<string, unknown>, fields: readonly string[]) =>
   Object.keys(value).every(key => fields.includes(key));
 
 function validStop(stop: unknown, feedAt: number): stop is LiveTrainStop {
-  if (!Array.isArray(stop) || stop.length !== 3) return false;
-  const [id, seconds, delay] = stop;
+  if (!Array.isArray(stop) || stop.length < 3 || stop.length > 4) return false;
+  const [id, seconds, delay, skipped] = stop;
   if (id !== null && !validTrainStopId(id)) return false;
+  if (stop.length === 4) return skipped === true && id !== null && seconds === null && delay === null;
   if (id === null) return seconds === null && delay === null;
   return (seconds === null || (Number.isSafeInteger(seconds) && validTrainTimestamp(feedAt + seconds * 1000)))
     && (delay === null || validTrainDelay(delay));
@@ -71,10 +85,11 @@ export function parseLiveTrains(value: unknown): LiveTrainPacket | undefined {
   if (Object.hasOwn(value, 'omitted') && (typeof omitted !== 'number' || !Number.isSafeInteger(omitted) || omitted <= 0)) return;
   const seen = new Set<string>();
   for (const train of trains) {
-    if (!record(train) || !only(train, ['n', 'd', 's'])) return;
-    const { n, d, s } = train;
+    if (!record(train) || !only(train, ['n', 'd', 's', 'x'])) return;
+    const { n, d, s, x } = train;
     if (typeof n !== 'string' || trainNumber(n) !== n || !validServiceDate(d)
       || !Array.isArray(s) || s.length > LIVE_TRAIN_MAX_STOPS) return;
+    if (Object.hasOwn(train, 'x') && (x !== true || s.length)) return;
     for (const stop of s) if (!validStop(stop, feedAt)) return;
     const key = liveTrainKey(n, d);
     if (seen.has(key)) return;

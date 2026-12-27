@@ -23,6 +23,19 @@ beforeEach(() => {
 });
 afterEach(() => { vi.useRealTimers(); });
 
+it('gives the cancelled trains and skipped stops only while the reading is fresh', async () => {
+  const page = new TestPage(), listener = vi.fn<(snapshot: LiveTrainsSnapshot) => void>();
+  const marked: LiveTrainReading = { ...packet, trains: [...packet.trains, { n: '92', d: '20261103', s: [], x: true }] };
+  let answer: () => Response = () => Response.json(marked);
+  const stop = createLiveTrainsLoader(API, page, async () => answer())(listener);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(JSON.parse(listener.mock.lastCall![0].marks)).toEqual([marked.trains[1]]);
+  answer = () => new Response('', { status: 503 });
+  await vi.advanceTimersByTimeAsync(LIVE_TRAINS_MAX_AGE_MS + 1_000);
+  expect(listener.mock.lastCall![0]).toMatchObject({ state: 'unavailable', marks: '' });
+  stop();
+});
+
 it('shares one bare fetch between listeners and paces request starts by at least 30 seconds', async () => {
   const request = vi.fn(async function (this: unknown, resource: RequestInfo | URL, options?: RequestInit) {
     expect(this).toBeUndefined();
