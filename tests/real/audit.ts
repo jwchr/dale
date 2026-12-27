@@ -431,7 +431,7 @@ function oldGhostDays(t: LimitHealth['transitTrouble'], now: number): { problems
 const LIMIT_JOBS: Record<string, string> = {
   'bus-history': 'Saving bus answers', 'raw-archive': 'The raw archive', 'tidy-archive': 'The archive of tidy copies',
   'arrival-history': 'Arrival history', 'earlier-buses': 'Earlier buses', stats: 'Saving Stats totals', 'transit-trouble': 'Stats',
-  'train-lateness': 'The nightly train count', 'pabt-gates': 'Saving gate matching rows', 'latest-readings': 'Saving the latest readings',
+  'train-lateness': 'The nightly train count', 'pabt-gates': 'Saving gate matching rows', 'latest-readings': 'Saving the latest readings', 'crossing-history': 'Saving bridge and tunnel times by the half hour',
 };
 const EARLIER_REFUSALS: Record<string, string> = { 'future-batch': 'a saved answer was dated in the future', error: 'the saved data could not be processed' };
 function addRecentLimits(problems: string[], limits: NonNullable<LimitHealth['limits']>, now: number) {

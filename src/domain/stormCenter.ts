@@ -106,7 +106,7 @@ const crossings = [
 ] as const;
 const directions = [{ id: 'ToNY', name: 'newyork', short: 'ny' }, { id: 'ToNJ', name: 'newjersey', short: 'nj' }] as const;
 
-function crossingRows(reading: SourceReading, now: number, minuteOfDay: number) {
+export function crossingRows(reading: SourceReading, now: number, minuteOfDay: number) {
   return crossings.flatMap(({ id, name, level }) => directions.map(direction => ({
     id, direction: direction.id,
     item: reading.state === 'current' ? crossingReading(reading.source, now, minuteOfDay, item => {
