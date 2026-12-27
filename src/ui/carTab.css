@@ -35,5 +35,18 @@
 .car-tunnels .car-min { font-size: 1.45rem; }
 .car-tunnels .car-min small { font-size: .85rem; }
 .car-tunnels .car-pace { margin: 0; text-align: center; }
-@media (forced-colors: active) { .car-sign, .car-pace, .car-road, .car-links a, /* Sits on the sign's top edge like an exit tab, so both levels' minutes stay on one line. */
-.car-faster { position: absolute; inset-block-start: -13px; inset-inline-end: 10px; border: 1px solid CanvasText; box-shadow: none; } }
+.car-days { display: flex; gap: 4px; margin-block-end: 8px; }
+.car-days button { flex: 1 1 auto; min-inline-size: 0; min-block-size: 44px; padding: 4px 2px; border-radius: 10px; font-size: .86rem; font-weight: 700; }
+.car-days button[aria-pressed='true'] { background: var(--brand); color: var(--brand-ink); border-color: var(--brand); }
+.car-tab .car-best { margin-block: 4px 8px; font-weight: 650; }
+.car-pair button { flex-basis: 0; }
+.car-hours { inline-size: 100%; border-collapse: separate; border-spacing: 4px 3px; font-variant-numeric: tabular-nums; }
+.car-hours thead th { padding: 0; font-size: .86rem; font-weight: 750; text-align: center; }
+.car-hours tbody th { inline-size: 3.9rem; padding: 0; font-size: .92rem; font-weight: 700; text-align: start; white-space: nowrap; }
+.car-hours td { padding: 6px 8px; border-radius: 9px; text-align: center; background: var(--surface); }
+.car-hours td strong { display: inline-block; min-inline-size: 1.4em; font-size: 1.2rem; text-align: end; }
+.car-hours td span { display: inline-block; min-inline-size: 3.2em; font-size: .82rem; text-align: start; }
+.car-hours td[data-pace='jammed'] { background: #f6c5bf; color: #4a0d08; }
+.car-hours td[data-pace='slow'] { background: #ffe0ae; color: #3a2300; }
+.car-hours td[data-pace='moving'] { background: #bfeccf; color: #06210f; }
+@media (forced-colors: active) { .car-sign, .car-pace, .car-road, .car-links a, .car-faster, .car-hours td { border: 1px solid CanvasText; box-shadow: none; } }

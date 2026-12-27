@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { drivingNow, type Crossing, type DriveDirection, type DriveReport } from '../domain/driving';
 import { formatTime12, tzOffsetMinutes } from '../domain/time';
 import { carStrings } from './carStrings';
+import { CrossingForecast } from './CrossingForecast';
 import { readingTime } from './dataFormat';
 import type { Lang } from './i18n';
 import { useLatest } from './useLatest';
@@ -79,6 +80,7 @@ export function CarTab({ api, lang, now }: { api: string; lang: Lang; now: numbe
           <Sign crossing={road.lower} name={s.lower} faster={road.faster === 'lower'} s={s} />
         </ul>
       </section>
+      <CrossingForecast api={api} lang={lang} now={now} direction={direction} live={{ upper: road.upper, lower: road.lower, lincoln: road.lincoln, holland: road.holland }} />
       <section className="dash-panel" aria-labelledby="car-way">
         <div className="car-head"><h2 id="car-way" className="car-title">{s.onTheWay}</h2><span className="small muted">511NJ</span></div>
         {road.reports.length > 0 ? <Reports reports={road.reports} lang={lang} s={s} /> : !road.reportsUnavailable && <p className="car-clear">{s.clear[direction]}</p>}

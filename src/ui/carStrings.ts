@@ -15,6 +15,10 @@ export const carStrings = {
     hudson: 'Henry Hudson', hudsonNote: 'to W 96th St', fdr: 'FDR', fdrNote: 'to E 96th St',
     toBridge: 'To the GW Bridge', toBridgeNote: '',
     tunnels: 'If you have to', lincoln: 'Lincoln Tunnel', holland: 'Holland Tunnel', lincolnNote: { ToNY: 'With the helix', ToNJ: '' },
+    ahead: 'How long it will take', aheadDay: 'Day', aheadCrossing: 'Crossing', today: 'Today', time: 'Time', tunnelsShort: 'Tunnels',
+    best: (quick: string, quickMin: number, slow: string, slowMin: number) => `Quickest around ${quick}, about ${quickMin} min. Slowest around ${slow}, about ${slowMin} min.`,
+    aheadNote: (days: number) => `Minutes, with the usual range beside them. Dale's guess from ${days} recent days of Port Authority times.`, holiday: 'Holidays can be very different.',
+    aheadNone: 'Not enough saved days yet.', aheadFailed: 'The forecast is not coming in right now.',
     loading: 'Getting the bridge times…', failed: 'The bridge times are not coming in right now.', retry: 'Try again',
   },
   es: {
@@ -31,6 +35,10 @@ export const carStrings = {
     hudson: 'Henry Hudson', hudsonNote: 'a W 96th St', fdr: 'FDR', fdrNote: 'a E 96th St',
     toBridge: 'Al GW Bridge', toBridgeNote: '',
     tunnels: 'Si no hay otra', lincoln: 'Lincoln Tunnel', holland: 'Holland Tunnel', lincolnNote: { ToNY: 'Con la hélice', ToNJ: '' },
+    ahead: 'Cuánto va a tardar', aheadDay: 'Día', aheadCrossing: 'Cruce', today: 'Hoy', time: 'Hora', tunnelsShort: 'Túneles',
+    best: (quick: string, quickMin: number, slow: string, slowMin: number) => `Lo más rápido, cerca de las ${quick}: unos ${quickMin} min. Lo más lento, cerca de las ${slow}: unos ${slowMin} min.`,
+    aheadNote: (days: number) => `Minutos, con el rango normal al lado. Cálculo de Dale con ${days} días recientes de tiempos de Port Authority.`, holiday: 'Los feriados pueden ser muy distintos.',
+    aheadNone: 'Aún no hay suficientes días guardados.', aheadFailed: 'El pronóstico no está llegando ahora.',
     loading: 'Buscando los tiempos del puente…', failed: 'Los tiempos del puente no están llegando ahora.', retry: 'Reintentar',
   },
 } satisfies Record<Lang, unknown>;
