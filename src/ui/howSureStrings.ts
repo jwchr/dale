@@ -45,6 +45,8 @@ const en = {
   late: (m: number) => `${m} min late`, early: (m: number) => `${m} min early`, onTime: 'Right on time',
   fictional: 'fictional', demoNote: 'Demo · all sample history',
   measured: (from: string, to: string, days: string) => `${days[0]!.toUpperCase()}${days.slice(1)} measured ${from} to ${to}`,
+  /** It never says a bus did not run: NJ Transit may have sent no GPS that day. */
+  scheduledDays: (measured: number, scheduled: number, days: string) => `Measured on ${measured} of the last ${scheduled} scheduled ${days}.`,
   source: 'Source: NJ Transit GPS, measured by Dale',
   explainTitle: 'Confidence explained.',
   explain: 'We look at past arrivals for this route, stop, time of day and type of day. An arrival is the first time NJ Transit\'s own GPS reports the bus stopped at this stop. These are past patterns, not a promise: the data may be incomplete or late.',
@@ -80,6 +82,7 @@ const es: typeof en = {
   late: (m) => `${m} min tarde`, early: (m) => `${m} min antes`, onTime: 'Justo a tiempo',
   fictional: 'ficticio', demoNote: 'Demo · historial de muestra',
   measured: (from, to, days) => `${days[0]!.toUpperCase()}${days.slice(1)} medidos del ${from} al ${to}`,
+  scheduledDays: (measured, scheduled, days) => `Medido en ${measured} de los últimos ${scheduled} ${days} programados.`,
   source: 'Fuente: GPS de NJ Transit, medido por Dale',
   explainTitle: 'Cómo se calcula.',
   explain: 'Miramos llegadas pasadas para esta ruta, parada, hora del día y tipo de día. Una llegada es la primera vez que el GPS de NJ Transit reporta el autobús detenido en esta parada. Son patrones pasados, no una promesa: los datos pueden estar incompletos o atrasados.',

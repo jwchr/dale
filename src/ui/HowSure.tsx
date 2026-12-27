@@ -60,6 +60,7 @@ export function HowSure({ ds, dep: boarding, lang, api, toStopId, place }: Props
     : view.state === 'unavailable' ? { title: s.unavailable, help: s.unavailableHelp }
     : answer?.state === 'insufficient' ? { title: s.building, help: s.buildingCount(answer.samples, answer.minimumSamples) }
     : undefined;
+  const counted = answer && 'scheduledDays' in answer ? answer.scheduledDays : undefined;
 
   return (
     <section className="card how-sure" aria-labelledby="how-sure-heading">
@@ -74,6 +75,7 @@ export function HowSure({ ds, dep: boarding, lang, api, toStopId, place }: Props
         </p>
         {lead && <p className="how-sure-help">{lead.help}</p>}
         {ready?.body}
+        {counted && <p className="muted small how-sure-source">{s.scheduledDays(counted.measured, counted.scheduled, s.days[answer!.query.dayType])}</p>}
       </div>
       <p className="how-sure-explain small"><span aria-hidden="true">ⓘ</span> <span><strong>{s.explainTitle}</strong> {answer?.state === 'ready' && answer.measurement === CONFIDENCE_MEASUREMENT ? s.explainGps : s.explain}</span></p>
     </section>

@@ -5,15 +5,16 @@ import { strings } from '../../src/ui/i18n';
 test.use({ serviceWorkers: 'block' });
 
 // Stop alerts (#176): the phone's voice and notifications are replaced with recorders, so the test sees
-// exactly what would be said and shown. Sound itself is not audible in a headless browser.
+// exactly what would be said and shown. The test browser itself cannot speak (playwright.config.ts).
 async function recordOutputs(page: Page, opts: { iphoneWithoutNotifications?: boolean; deny?: boolean } = {}) {
   await page.addInitScript((o) => {
     const w = window as unknown as Record<string, unknown>;
     w.__spoken = []; w.__notes = [];
     Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: {
       speak: (u: SpeechSynthesisUtterance) => { if (u.text) (w.__spoken as unknown[]).push({ text: u.text, lang: u.lang }); },
-      cancel: () => {},
+      cancel: () => {}, getVoices: () => [],
     } });
+    Object.defineProperty(window, 'SpeechSynthesisUtterance', { configurable: true, value: class { lang = ''; constructor(readonly text = '') {} } });
     if (o.iphoneWithoutNotifications) {
       delete (window as unknown as { Notification?: unknown }).Notification;
       Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Safari/604.1' });
@@ -139,4 +140,9 @@ for (const lang of ['en', 'es'] as const) test(`a saved "sound on" asks for one 
   await expect(note).toBeVisible();
   await ride.locator('h3').first().click();
   await expect(note).toHaveCount(0);
+});
+
+test('the test browser cannot talk out loud', async ({ page }) => {
+  await page.goto('/');
+  expect(await page.evaluate(() => 'speechSynthesis' in window)).toBe(false);
 });

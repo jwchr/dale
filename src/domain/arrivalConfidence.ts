@@ -441,6 +441,14 @@ const BUCKET_SHAPE = (() => {
   return shape.state === 'ready' ? { one: shape.oneMinute, five: shape.fiveMinute } : { one: [], five: [] };
 })();
 
+/** The day count is an extra: left out when it is missing or cannot be true, and the rest of the answer still shows. */
+function measuredDays(d: MeasuredDays | undefined): { scheduledDays?: MeasuredDays } {
+  if (!d || typeof d !== 'object' || !isDate(d.from) || !isDate(d.to)) return {};
+  const span = (Date.parse(d.to) - Date.parse(d.from)) / 86_400_000 + 1;
+  if (!(span >= 1) || !isInt(d.scheduled, 1, span) || !isInt(d.measured, 0, d.scheduled)) return {};
+  return { scheduledDays: { measured: d.measured, scheduled: d.scheduled, from: d.from, to: d.to } };
+}
+
 /**
  * Strict check of the Worker's answer for the asked key. Anything else (another stop or time, a missing field,
  * counts that do not add up) is rejected, so the card shows "unavailable" instead of someone else's pattern.
@@ -453,7 +461,7 @@ export function parseConfidenceAnswer(raw: unknown, key: ConfidenceKey): Confide
   const q = a.query, want = confidenceKeyEcho(key);
   if (!q || q.route !== want.route || q.direction !== want.direction || q.stopId !== want.stopId || q.scheduled !== want.scheduled || q.dayType !== want.dayType) return;
   if (a.state === 'insufficient') return scope !== 'hour' && a.samples < MIN_CONFIDENCE_SAMPLES
-    ? { v: 1, state: 'insufficient', samples: a.samples, minimumSamples: a.minimumSamples, query: want } : undefined;
+    ? { v: 1, state: 'insufficient', samples: a.samples, minimumSamples: a.minimumSamples, query: want, ...measuredDays(a.scheduledDays) } : undefined;
   if (a.state !== 'ready' || a.samples < MIN_CONFIDENCE_SAMPLES || !MEASUREMENTS.includes(a.measurement)) return;
   if (a.scope === 'hour') {
     if (!isInt(a.days, MIN_CONFIDENCE_SAMPLES, a.samples) || a.hour !== rowId(key).hour
@@ -479,5 +487,5 @@ export function parseConfidenceAnswer(raw: unknown, key: ConfidenceKey): Confide
     measurement: a.measurement, source: a.source, firstServiceDate: a.firstServiceDate, lastServiceDate: a.lastServiceDate,
     oneMinute: a.oneMinute.map(bucket), fiveMinute: a.fiveMinute.map(bucket), uncertainty: { boundedSamples: u.boundedSamples, meanWindowSeconds: u.meanWindowSeconds } };
   return a.scope === 'hour' ? { ...ready, scope: 'hour', days: a.days, hour: a.hour }
-    : { ...ready, scope: 'trip', worst: copyRecord(a.worst), best: copyRecord(a.best), earliest: copyRecord(a.earliest) };
+    : { ...ready, scope: 'trip', ...measuredDays(a.scheduledDays), worst: copyRecord(a.worst), best: copyRecord(a.best), earliest: copyRecord(a.earliest) };
 }
