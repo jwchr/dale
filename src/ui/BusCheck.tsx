@@ -115,7 +115,7 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
   const estimate = alive && sampleAt !== undefined ? roadEstimate(list, now) : undefined;
   const clock = (at: number) => formatTime12(at, ds.meta.timezone, lang);
   const boarding = evidence?.boarding;
-  // D96: a bus leaving Port Authority shows the terminal board's gate, and its countdown until the bus's own GPS starts.
+  // D96: a bus leaving Port Authority shows the terminal board's gate, and its countdown until the bus's own GPS and estimate start.
   const atPabt = byId(ds).stops.get(dep.pattern.stopIds[dep.stopIndex]!)?.terminal === 'PABT';
   const { board } = usePabtBoard(atPabt && !over && !ds.meta.demo ? api : undefined);
   const boardAt = board ? boardSavedAt(board.receivedWall, board.ageSeconds, board.receivedOffset, serverOffset()) : 0;
@@ -124,7 +124,7 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
   const gate = parseLaneGate(boardRow?.gate);
   const checked = gate && checkPrintedGate(ds, dep, { status: 'posted', ...gate, observedAt: boardAt, source: 'njt-departurevision' });
   const disagree = checked?.status === 'posted' && checked.printed ? t.gateDisagreeRow(checked.printed.gate) : undefined;
-  const leaves = boardRow && !alive ? boardLeaves(boardRow, boardAt) : undefined;
+  const leaves = boardRow && !(alive && boarding) ? boardLeaves(boardRow, boardAt) : undefined;
 
   let big: string, sub: string | undefined, gpsLine: string | undefined;
   // An overnight bus on another day names its weekday; Dale's own worked-out time keeps its "~".

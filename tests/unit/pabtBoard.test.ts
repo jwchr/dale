@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { boardLeaves, boardRowFor, parsePabtBoard } from '../../src/domain/pabtBoard';
+import { boardLeaves, boardRowFor, parsePabtBoard, withBoard, type PabtStatus } from '../../src/domain/pabtBoard';
 
 const row = (patch: Record<string, unknown> = {}) => ({
   route: '107', header: '107 IRVINGTON', sched: '12/12/2026 05:26:00 PM', gate: '307', status: '05:40 PM', ...patch,
@@ -152,6 +152,28 @@ describe('a trip page and the board (D96)', () => {
     // Another minute is another bus, even 30 seconds away; seconds inside the same minute are not.
     expect(boardRowFor([row({ scheduledAt: at - 30_000 })], '165 WESTWOOD', at)).toBeUndefined();
     expect(boardRowFor([row({ scheduledAt: at + 30_000 })], '165 WESTWOOD', at)).toBeDefined();
+  });
+  it('gives a bus list the board time only while the bus has no GPS estimate of its own', () => {
+    const now = at + 3 * 60_000, bus = { sign: '165 WESTWOOD', departs: at, stopIndex: 0 };
+    const says = (status: PabtStatus, savedAt = now - 60_000) => ({ savedAt, rows: [row({ status })] });
+    const none = { kind: 'no-prediction' as const }, inMinutes = (minutes: number) => says({ kind: 'in', minutes });
+    const listed = (leaves: number) => ({ kind: 'live', boarding: { stopIndex: 0, at: leaves, observedAt: now - 60_000, kind: 'departure' } });
+    // Late by the board's countdown, and still boarding after its minute: the bus stays, and never counts below now.
+    expect(withBoard(none, inMinutes(9), bus, now)).toEqual(listed(now + 8 * 60_000));
+    expect(withBoard(none, says({ kind: 'boarding' }), bus, now)).toEqual(listed(now));
+    // Boarding early, or a countdown that rounds to the timetable, keeps the timetable time.
+    const early = at - 10 * 60_000, soon = { savedAt: early, rows: [row({ status: { kind: 'boarding' } })] };
+    expect(withBoard(none, soon, bus, early).boarding?.at).toBe(at);
+    expect(withBoard(none, { savedAt: early, rows: [row({ status: { kind: 'in', minutes: 11 } })] }, bus, early).boarding?.at).toBe(at);
+    // An estimate with GPS behind it wins; one without gives way to the terminal.
+    const own = { kind: 'live' as const, boarding: { stopIndex: 0, at: now + 60_000, observedAt: now, kind: 'departure' as const } };
+    const tracked = { ...own, gpsObservedAt: now };
+    expect(withBoard(tracked, inMinutes(9), bus, now)).toBe(tracked);
+    expect(withBoard(own, inMinutes(9), bus, now).boarding?.at).toBe(now + 8 * 60_000);
+    // Nothing to add: no board, an old one, another bus, a clock that repeats the timetable, or a bus that is not coming.
+    for (const [evidence, board] of [[none, undefined], [none, says({ kind: 'boarding' }, now - 181_000)], [none, { savedAt: now, rows: [row({ sign: '165T WESTWOOD VIA TURNPIKE' })] }],
+      [none, says({ kind: 'at', at })], [{ kind: 'cancelled' as const }, inMinutes(9)], [{ kind: 'passed' as const }, inMinutes(9)], [{ kind: 'boarding-skipped' as const }, inMinutes(9)]] as const)
+      expect(withBoard(evidence, board && { savedAt: board.savedAt, rows: [...board.rows] }, bus, now)).toBe(evidence);
   });
   it('counts down from when the board was saved, and ignores a clock that only repeats the timetable', () => {
     const saved = at - 20 * 60_000;
