@@ -2,6 +2,7 @@ import { forecastFrom, SLOTS, type CrossingKey, type ForecastResponse, type Half
 import type { LatestItem } from '../src/domain/latestReadings';
 import { crossingRows } from '../src/domain/stormCenter';
 import { addDays, localYmd, tzOffsetMinutes } from '../src/domain/time';
+import { TUNNEL_MAX_AGE_MS } from '../src/domain/tripNotices';
 import type { HistoryStorage, LimitReason } from './history-journal';
 
 const EASTERN = 'America/New_York';
@@ -23,6 +24,8 @@ export class CrossingHistory {
   /** Today, and any earlier date whose last save was refused. */
   private readonly open = new Map<string, Day>();
   private refusedSince?: number;
+  /** When each crossing's own clock was first seen. It gives no date, so a feed stuck since yesterday would look new for a few minutes today. */
+  private readonly clocks = new Map<CrossingKey, { stamp: unknown; since: number }>();
   private made?: { today: string; body: ForecastResponse };
 
   constructor(private readonly storage: HistoryStorage, private readonly reserve: (units: number, now: number) => boolean,
@@ -30,16 +33,20 @@ export class CrossingHistory {
     storage.sql.exec('CREATE TABLE IF NOT EXISTS dale_crossing_days (date TEXT PRIMARY KEY, body TEXT NOT NULL) WITHOUT ROWID');
   }
 
-  /** One accepted Port Authority answer, about once a minute. */
+  /** One accepted Port Authority answer, about once a minute. Never throws: the raw archive must not wait for this. */
   observe(at: number, items: LatestItem[]): void {
     const date = localYmd(at, EASTERN), minuteOfDay = (Math.floor(at / 60_000) + tzOffsetMinutes(at, EASTERN) + 1440) % 1440, slot = Math.floor(minuteOfDay / 30);
     const readings = crossingRows({ state: 'current', source: { name: 'crossingTimes', group: 'crossings', agency: '', receivedAt: at, items } }, at, minuteOfDay)
       .flatMap(({ id, direction, item }) => {
-        const minutes = Number(item?.routeTravelTime);
-        return item && item.isCrossingClosed !== true && Number.isFinite(minutes) && minutes > 0 ? [{ key: `${id}-${direction}` as CrossingKey, minutes }] : [];
+        if (!item) return [];
+        const minutes = Number(item.routeTravelTime), key = `${id}-${direction}` as CrossingKey;
+        if (this.clocks.get(key)?.stamp !== item.timeStamp) this.clocks.set(key, { stamp: item.timeStamp, since: at });
+        const stuck = at - this.clocks.get(key)!.since > TUNNEL_MAX_AGE_MS;
+        return !stuck && item.isCrossingClosed !== true && Number.isFinite(minutes) && minutes > 0 ? [{ key, minutes }] : [];
       });
     if (readings.length) {
-      const day = this.day(date) ?? { middles: {} };
+      let day: Day;
+      try { day = this.day(date) ?? { middles: {} }; } catch { this.stopped('read-failed', at); return; }
       this.open.set(date, day);
       if (day.now?.slot !== slot) day.now = { slot, minutes: {} };
       for (const { key, minutes } of readings) {
@@ -63,7 +70,6 @@ export class CrossingHistory {
     this.refusedSince = undefined;
   }
 
-  /** Never throws: the raw archive must not wait for this. */
   private write(date: string, day: Day, now: number): boolean {
     try {
       if (!this.reserve(1, now)) return false;

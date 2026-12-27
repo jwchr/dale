@@ -66,7 +66,8 @@ describe('keeping each half hour', () => {
     };
     const make = () => new CrossingHistory(storage, () => allowed, reason => stops.push(reason), earlier);
     const saved = () => Object.fromEntries(db.prepare('SELECT date, body FROM dale_crossing_days').all().map(row => [String(row.date), (JSON.parse(String(row.body)) as { middles: HalfHours }).middles]));
-    return { make, saved, stops, allow: (on: boolean) => { allowed = on; }, breakWrites: (on: boolean) => { broken = on; } };
+    const spoil = (date: string) => db.prepare('INSERT INTO dale_crossing_days VALUES(?,?)').run(date, '{');
+    return { make, saved, spoil, stops, allow: (on: boolean) => { allowed = on; }, breakWrites: (on: boolean) => { broken = on; } };
   }
   const at = (clock: string, date = '2026-12-14') => Date.parse(`${date}T${clock}:00-05:00`);
   /** As the live feed sends it: the clock is Eastern, like "5:54 PM". */
@@ -107,6 +108,20 @@ describe('keeping each half hour', () => {
     history.observe(at('00:03', '2026-12-15'), []);
     expect(h.saved()['20261214']!['upper-ToNY']!.slice(46)).toEqual([10, 11]);
     expect(h.saved()['20261215']!['upper-ToNY']![0]).toBe(12);
+  });
+  it('takes nothing from a feed stuck since yesterday when its clock time comes around again', () => {
+    const h = harness(), history = h.make(), stuck = upper(at('17:15'), 40);
+    for (let minute = 0; minute < 3 * 1440; minute++) history.observe(at('17:15') + minute * 60_000, stuck);
+    expect(Object.keys(h.saved())).toEqual(['20261214']);
+    history.observe(at('17:20', '2026-12-17'), upper(at('17:20', '2026-12-17'), 25));
+    expect(h.saved()['20261217']!['upper-ToNY']![34]).toBe(25);
+  });
+  it('reports a saved row it cannot read, and does not throw', () => {
+    const h = harness();
+    h.make();
+    h.spoil('20261214');
+    h.make().observe(at('17:01'), upper(at('17:01'), 50));
+    expect(h.stops).toEqual(['read-failed']);
   });
   it('goes on after a restart inside a half hour, and never trades a saved middle for an older one', () => {
     const h = harness();

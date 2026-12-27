@@ -1005,8 +1005,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       };
       const observeReading = (sourceName: string, at: number, text: string) => {
         this.latest.accept(sourceName, at, text);
-        // Its saved row may be unreadable; the raw answer is saved either way.
-        try { if (sourceName === 'crossingTimes') this.crossingHistory?.observe(at, parseLatestReading(sourceName, text) ?? []); } catch { /* The next answer tries again. */ }
+        if (sourceName === 'crossingTimes') this.crossingHistory?.observe(at, parseLatestReading(sourceName, text) ?? []);
       };
       const priorPath = this.latest.pathReading;
       const trafficWork = traffic && trafficSlot !== undefined ? traffic.collect(trafficSlot, laneStart, observeFailure, observeReading).catch(() => undefined) : undefined;
