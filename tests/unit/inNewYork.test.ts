@@ -13,6 +13,9 @@ describe('inNewYork (D97)', () => {
   });
   it('gives no answer over the river, for a rough fix, or outside the area it knows', () => {
     expect(inNewYork(40.7602, -74.0090, 800)).toBe(false);
+    // About 105 m straight across from the slanted border, but only about 93 m from its nearest point.
+    expect(inNewYork(40.7800, -73.996375, 100)).toBe(false);
+    expect(inNewYork(40.7800, -73.996375, 70)).toBe(true);
     expect(inNewYork(40.7570, -73.9903, 5000)).toBe(false);
     expect(inNewYork(41.0400, -73.8600, 20)).toBe(false);
     expect(inNewYork(40.60, -73.95, 20)).toBe(false);

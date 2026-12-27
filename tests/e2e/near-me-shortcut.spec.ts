@@ -38,7 +38,7 @@ async function countLocationRequests(page: Page) {
     } });
   });
   // Home's own quiet "is this phone in New York" reading (D97) is the only coarse one; it runs only once location is already allowed.
-  return () => page.evaluate(() => (window as Window & { locationRequests?: PositionOptions[] }).locationRequests!.filter(o => o.enableHighAccuracy).length);
+  return (all = false) => page.evaluate(all => (window as Window & { locationRequests?: PositionOptions[] }).locationRequests!.filter(o => all || o.enableHighAccuracy).length, all);
 }
 
 for (const lang of ['en', 'es'] as const) {
@@ -190,7 +190,7 @@ for (const lang of ['en', 'es'] as const) {
     await expect(nearby.getByRole('button', { name: strings[lang].nearMe.button, exact: true })).toBeVisible();
     await expect(nearby.getByRole('status')).toBeEmpty();
     await expect(nearby.getByRole('heading')).toHaveCount(0);
-    expect(await calls()).toBe(0);
+    expect(await calls(true)).toBe(0);
     expect(await nearby.evaluate(el => !!(el.compareDocumentPosition(document.querySelector('search')!) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
   });
 }
