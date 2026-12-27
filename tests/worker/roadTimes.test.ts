@@ -139,7 +139,8 @@ it('rejects missing or wrong origin, GET, and bodies over 8 KB with CORS and fix
     [await send(' '.repeat(8193)), 413, 'routing_size'],
   ] as const) {
     expect(reply.status).toBe(status);
-    expect(reply.headers.get('access-control-allow-origin')).toBe(origin);
+    // A page that is not Dale's is told Dale's own address (D128), so its browser blocks the answer.
+    expect(reply.headers.get('access-control-allow-origin')).toBe(code === 'routing_origin' ? 'https://dale.jeffchristman.com' : origin);
     expect(reply.headers.get('vary')).toBe('Origin');
     expect(await reply.json()).toEqual({ error: code });
   }
