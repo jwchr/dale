@@ -5,7 +5,7 @@ En español: [HOW-TO.es.md](HOW-TO.es.md).
 Dale shows when your NJ Transit bus is coming, from North Jersey to Manhattan and back. It is a free, independent household app, not an NJ Transit app.
 
 ## Open it
-- Go to https://jwchr.github.io/dale/ in Chrome (Android) or Safari (iPhone).
+- Go to `dale.jeffchristman.com` (it opens https://jwchr.github.io/dale/) in Chrome (Android) or Safari (iPhone).
 - Add it to your Home Screen so it opens like an app. On iPhone, alerts while the phone is locked work only from the Home Screen (iOS 16.4 or later).
 - The version and update time are shown at the top of the main screens (not while the schedule first loads).
 

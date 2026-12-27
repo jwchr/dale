@@ -1,6 +1,6 @@
 # Handoff: current state
 
-Updated 2026-12-27. Repository `jwchr/dale`; public app https://jwchr.github.io/dale/. Rules: `CLAUDE.md`. Decisions: `docs/DECISIONS.md`. Order of work: `docs/plans/2026-12-18-review-roadmap.md`. This is a short status page, no diary: what each pull request did is in `git log` and on GitHub, and the long version of this file ended at commit 86bdcd65.
+Updated 2026-12-27. Repository `jwchr/dale`; public app https://jwchr.github.io/dale/, also opened by the short address dale.jeffchristman.com, a Cloudflare forward (D128; never set it as a GitHub Pages custom domain: that moved every page of the site and broke Dale for about 3.5 hours on Dec 27). Rules: `CLAUDE.md`. Decisions: `docs/DECISIONS.md`. Order of work: `docs/plans/2026-12-18-review-roadmap.md`. This is a short status page, no diary: what each pull request did is in `git log` and on GitHub, and the long version of this file ended at commit 86bdcd65.
 
 ## Built and live
 - **Site:** CI publishes main after every merge that changes the app; docs-only merges do not build. The version stamp is top right.
