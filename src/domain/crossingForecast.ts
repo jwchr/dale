@@ -27,7 +27,7 @@ const at = (sorted: number[], part: number) => sorted[Math.round(part * (sorted.
 /**
  * Weekdays are guessed from all recent weekdays, the same weekday counted twice; Saturdays and Sundays each from their own.
  * The half hours on either side count too. On saved days this beat "the same time last week" at every crossing. Holidays
- * and the days beside them are left out, as they look like no ordinary week.
+ * are left out with the days beside them that NJ Transit lists, as they look like no ordinary week.
  */
 export function forecastFrom(days: ReadonlyMap<string, HalfHours>, today: string, now: number): ForecastResponse {
   const dates = Array.from({ length: SPAN_DAYS }, (_, back) => addDays(today, -back - 1)).filter(date => days.has(date) && !isNjtHoliday(date));
