@@ -13,6 +13,8 @@ export default defineConfig({
   retries: 1,
   // Laptop runs print failures and the final count only (a full list is about 830 lines); GitHub keeps the list.
   reporter: process.env.CI ? [['github'], ['list']] : 'dot',
-  use: { baseURL: `http://localhost:${port}`, ...devices['Pixel 7'], timezoneId: 'America/New_York' },
+  use: { baseURL: `http://localhost:${port}`, ...devices['Pixel 7'], timezoneId: 'America/New_York',
+    // Tests must never talk out loud: spoken alerts go straight to macOS, past Playwright's own mute. Specs that check speech bring a stand-in.
+    launchOptions: { args: ['--disable-speech-api'] } },
   webServer: { command: `npx vite preview --port ${port} --strictPort`, port, reuseExistingServer: process.env.PW_REUSE === '1' },
 });

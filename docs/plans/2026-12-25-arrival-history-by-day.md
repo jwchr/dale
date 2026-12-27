@@ -118,7 +118,7 @@ together) is about 8 MB a month, 100 MB a year. The builder reports the real siz
 1. Format, encoder, decoder and equality tests (`src/domain/arrivalDays.ts`, no Worker change). Built Dec 25, 2026.
 2. Worker: tables, double writing, daily pass, replay with a first day. Risky: two outside reviews. Built Dec 25, 2026.
 3. Worker: comparison counts, the read-only check and answers from the new table, still off (risky). Built Dec 25, 2026. Then dry run, apply, check, and the switch in its own PR.
-4. App: "Measured on N of the last M scheduled days" on both places; real screenshot to Jeff. Built Dec 27, 2026: on the card, and with the source behind the dashboard range (hover and screen reader). It shows once the switch is on.
+4. App: "Measured on N of the last M scheduled days" on both places; real screenshot to Jeff. Built Dec 27, 2026: on the card, and with the source behind the dashboard range (hover and screen reader). It names the kind of day ("of the last 17 scheduled weekdays") and shows once the switch is on.
 G7 (holidays and storm days) then becomes a choice of dates when reading, so its separate chunk table (section 2 of
 `2026-12-04-unusual-days.md`) is no longer needed. That plan is updated when G7 is built.
 

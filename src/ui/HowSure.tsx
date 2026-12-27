@@ -1,6 +1,6 @@
 import { routeNumber, routeHeadsign } from '../domain/routeDisplay';
 import { useEffect, useMemo, useState } from 'react';
-import { BUCKET_COUNT, CONFIDENCE_MEASUREMENT, confidenceKeyFor, historyDeparture, summarize, type ConfidenceAnswer, type ConfidenceBucket, type ConfidenceKey, type ConfidenceRecord, type MeasuredDays } from '../domain/arrivalConfidence';
+import { BUCKET_COUNT, CONFIDENCE_MEASUREMENT, confidenceKeyFor, historyDeparture, summarize, type ConfidenceAnswer, type ConfidenceBucket, type ConfidenceKey, type ConfidenceRecord } from '../domain/arrivalConfidence';
 import { addDays, formatTime12 } from '../domain/time';
 import type { Dataset, Departure } from '../domain/types';
 import { loadArrivalConfidence, type ConfidenceResult } from '../data/arrivalConfidence';
@@ -58,8 +58,9 @@ export function HowSure({ ds, dep: boarding, lang, api, toStopId, place }: Props
   const lead = view.state === 'none' ? { title: s.notMeasured, help: s.notMeasuredHelp }
     : view.state === 'off' ? { title: s.off, help: s.offHelp }
     : view.state === 'unavailable' ? { title: s.unavailable, help: s.unavailableHelp }
-    : answer?.state === 'insufficient' ? { title: s.building, help: s.buildingCount(answer.samples, answer.minimumSamples) + scheduled(answer, lang) }
+    : answer?.state === 'insufficient' ? { title: s.building, help: s.buildingCount(answer.samples, answer.minimumSamples) }
     : undefined;
+  const counted = answer && 'scheduledDays' in answer ? answer.scheduledDays : undefined;
 
   return (
     <section className="card how-sure" aria-labelledby="how-sure-heading">
@@ -74,14 +75,12 @@ export function HowSure({ ds, dep: boarding, lang, api, toStopId, place }: Props
         </p>
         {lead && <p className="how-sure-help">{lead.help}</p>}
         {ready?.body}
+        {counted && <p className="muted small how-sure-source">{s.scheduledDays(counted.measured, counted.scheduled, s.days[answer!.query.dayType])}</p>}
       </div>
       <p className="how-sure-explain small"><span aria-hidden="true">ⓘ</span> <span><strong>{s.explainTitle}</strong> {answer?.state === 'ready' && answer.measurement === CONFIDENCE_MEASUREMENT ? s.explainGps : s.explain}</span></p>
     </section>
   );
 }
-
-/** " Measured on 14 of the last 17 scheduled days." It never says a bus did not run: NJ Transit may have sent no GPS that day. */
-const scheduled = (a: { scheduledDays?: MeasuredDays }, lang: Lang) => a.scheduledDays ? ` ${strings[lang].onTime.scheduledDays(a.scheduledDays)}` : '';
 
 interface ReadyProps { a: Ready; s: HowSureStrings; lang: Lang; dep: Departure; clock: (at: number) => string; demo: boolean; size: 1 | 5; setSize: (n: 1 | 5) => void }
 
@@ -145,6 +144,6 @@ function readyContent({ a, s, lang, dep, clock, demo, size, setSize }: ReadyProp
           <p className="muted small">{fmtDate(a.best.serviceDate, lang)}{fictional}</p></div>
       </div>
     </div>}
-    <p className="muted small how-sure-source">{demo ? s.demoNote : s.source} · {s.measured(fmtDate(a.firstServiceDate, lang), fmtDate(a.lastServiceDate, lang), days)}{a.scope !== 'hour' && a.scheduledDays && <>.{scheduled(a, lang)}</>}</p>
+    <p className="muted small how-sure-source">{demo ? s.demoNote : s.source} · {s.measured(fmtDate(a.firstServiceDate, lang), fmtDate(a.lastServiceDate, lang), days)}</p>
   </> };
 }
