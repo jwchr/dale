@@ -14,7 +14,7 @@ const latest = (upper = 50, backup = false): LatestResponse => {
   return { v: 1, at: now, sources: [
     source('crossingTimes', [time('George Washington Bridge', 'ToNY', upper, { facilityModifier: 'Upper' }), time('George Washington Bridge', 'ToNY', 33, { facilityModifier: 'Lower' }),
       time('George Washington Bridge', 'ToNJ', 12, { facilityModifier: 'Upper', routeSpeed: 45 }), time('George Washington Bridge', 'ToNJ', 11, { facilityModifier: 'Lower', routeSpeed: 45 }),
-      time('Lincoln Tunnel', 'ToNY', 43), time('Holland Tunnel', 'ToNY', 9, { isCrossingClosed: true })]),
+      time('Lincoln Tunnel', 'ToNY', 43, { timeStamp: '7:46 AM' }), time('Holland Tunnel', 'ToNY', 9, { isCrossingClosed: true })]),
     source('activeIncidents', []), source('activeCongestion', backup ? [{ title: 'I-95 northbound : Delays', pubDate: 'Wed, 04 Nov 2026 07:30:00 EST',
       description: 'NJ DOT - STMC: Delays on I-95 local lanes northbound North of Exit 69 - I-80 (Teaneck Twp) to George Washington Bridge (Fort Lee) all lanes open to traffic 3 mile delay due to volume' }] : []), source('activeConstruction', []), source('crossingAlerts', []),
   ] };
@@ -47,6 +47,9 @@ for (const lang of ['en', 'es'] as const) test(`the bridge, the hours ahead, the
   await expect(signs.nth(1)).toContainText('33');
   await expect(page.getByText(s.clear.ToNY)).toBeVisible();
   await expect(page.locator('.car-tunnels')).toContainText(s.closed);
+  // Only a time that differs from the one at the top is repeated.
+  await expect(page.locator('.car-tunnels li').first()).toContainText('7:46');
+  await expect(signs.first()).not.toContainText('7:48');
   // 8 AM leans up from its usual 40, as the upper level runs 35 over its usual right now; the evening does not.
   await expect(hours(page).first().locator('td').first()).toHaveText('66 56–86');
   await expect(hours(page).last().locator('td').first()).toHaveText('15 12–20');
@@ -68,6 +71,10 @@ for (const lang of ['en', 'es'] as const) test(`the bridge, the hours ahead, the
   await expect(signs.first()).toContainText('12');
   await expect(page.getByText(s.clear.ToNJ)).toBeVisible();
   await expect(page.locator('.car-links a')).toHaveCount(1);
+  await page.getByRole('button', { name: strings[lang].findStop, exact: true }).click();
+  await expect(signs).toHaveCount(0);
+  await page.goBack();
+  await expect(page.getByRole('button', { name: s.toNJ })).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('a posted backup shows with the bridge and leads to its details', async ({ page }) => {

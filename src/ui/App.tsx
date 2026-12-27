@@ -25,6 +25,7 @@ import { dataStrings } from './dataStrings';
 import { carStrings } from './carStrings';
 import { stormStrings } from './stormStrings';
 import { demoDataset, demoUsualGates } from '../data/demo';
+import type { DriveDirection } from '../domain/crossingForecast';
 import { parseDataset, withTownNames } from '../domain/dataset';
 import { checkDirection, destinationsFrom, hasStopLocations, searchStops } from '../domain/direction';
 import { briefingSelectionKnown } from '../domain/commuteBriefing';
@@ -433,6 +434,8 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
   const now = useNow(tz, activeLock ? 1000 : 10_000);
   const lockNow = now + (ds.meta.demo ? demoAdvanceMs : 0);
   const stormApi = ds.meta.demo ? undefined : LIVE_API;
+  // Kept here so the Car tab comes back the way the rider left it.
+  const [carDirection, setCarDirection] = useState<DriveDirection>('ToNY');
   /** A lock saved on this phone before a refresh or close, offered back (never resumed silently). */
   // Read at once (not after the first render), so a locked-phone ride saved with it is kept until the rider decides.
   const [resumable, setResumable] = useState<SavedLock<Leg> | undefined>(() => loadLock<Leg>(store, ds, now));
@@ -866,7 +869,7 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
             now={now} onOpen={source => setScreen({ name: 'data-feed', source })} />
         </LazyScreen>}
         {screen.name === 'stats' && LIVE_API && <section className="card"><LazyScreen t={t}><Stats page api={LIVE_API} lang={settings.lang} now={now} /></LazyScreen></section>}
-        {screen.name === 'car' && stormApi && <LazyScreen t={t}><CarTab api={stormApi} lang={settings.lang} now={now} /></LazyScreen>}
+        {screen.name === 'car' && stormApi && <LazyScreen t={t}><CarTab api={stormApi} lang={settings.lang} now={now} direction={carDirection} onDirection={setCarDirection} /></LazyScreen>}
         {screen.name === 'storm' && stormApi && <LazyScreen t={t}><StormCenter api={stormApi} lang={settings.lang} now={now} /></LazyScreen>}
         {screen.name === 'guide' && <RiderGuide t={t} />}
         {screen.name === 'boarding' && (

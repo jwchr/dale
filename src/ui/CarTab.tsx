@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import type { DriveDirection } from '../domain/crossingForecast';
 import { drivingNow, type Crossing, type DriveReport } from '../domain/driving';
 import { formatTime12, localYmd, tzOffsetMinutes } from '../domain/time';
@@ -27,11 +26,15 @@ function Time({ crossing, s }: { crossing: Crossing; s: Strings }) {
   return <strong className="car-min">{crossing.minutes}<small> {s.min}</small></strong>;
 }
 
-function Sign({ crossing, name, faster, s }: { crossing: Crossing; name: string; faster: boolean; s: Strings }) {
+/** Its own reading time, only when it is not the one at the top of the page. */
+const ownTime = (crossing: Crossing, shown: string | null | undefined, lang: Lang) => crossing.at && crossing.at !== shown ? readingTime(crossing.at, lang) : undefined;
+
+function Sign({ crossing, name, faster, own, s }: { crossing: Crossing; name: string; faster: boolean; own?: string; s: Strings }) {
   return <li className="car-sign">
     <span className="car-sign-name">{name}</span>{faster && <span className="car-faster">{s.faster}</span>}
     <Time crossing={crossing} s={s} />
     {crossing.usual !== undefined && <span className="car-usual">{s.usually(crossing.usual)}</span>}
+    {own && <span className="car-usual">{own}</span>}
     {crossing.pace && <span className="car-pace" data-pace={crossing.pace}>{s.pace[crossing.pace]} · {s.mph(crossing.mph!)}</span>}
   </li>;
 }
@@ -60,16 +63,15 @@ function Reports({ reports, lang, now, s }: { reports: DriveReport[]; lang: Lang
 }
 
 /** Driving to or from New York (Jeff, Dec 27, 2026): the GW Bridge first, what is posted on the way, then the tunnels. */
-export function CarTab({ api, lang, now }: { api: string; lang: Lang; now: number }) {
+export function CarTab({ api, lang, now, direction, onDirection }: { api: string; lang: Lang; now: number; direction: DriveDirection; onDirection: (way: DriveDirection) => void }) {
   const s = carStrings[lang];
-  const [direction, setDirection] = useState<DriveDirection>('ToNY');
   const [data, refresh, read] = useLatest(api, REFRESH_MS, { keepLast: true });
   const road = data && drivingNow(data, direction, now, Math.floor(now / 60_000 + tzOffsetMinutes(now, EASTERN)) % 1440);
-  const at = road && (road.upper.at ?? road.lower.at), backup = road?.reports.find(report => report.miles);
+  const at = road && (road.upper.at ?? road.lower.at ?? road.lincoln.at ?? road.holland.at), backup = road?.reports.find(report => report.miles);
   return <div className="car-tab">
     <h1 className="sr-only">{s.title}</h1>
     <div className="dash-panel dash-direction"><div className="dash-direction-buttons" role="group" aria-label={s.directions}>
-      {(['ToNY', 'ToNJ'] as const).map(way => <button type="button" key={way} className="dash-dir" aria-pressed={direction === way} onClick={() => setDirection(way)}>
+      {(['ToNY', 'ToNJ'] as const).map(way => <button type="button" key={way} className="dash-dir" aria-pressed={direction === way} onClick={() => onDirection(way)}>
         <span className="dash-dir-label">{way === 'ToNY' ? s.toNY : s.toNJ}</span></button>)}
     </div></div>
     {!road ? <section className="dash-panel" aria-live="polite">
@@ -83,8 +85,8 @@ export function CarTab({ api, lang, now }: { api: string; lang: Lang; now: numbe
             <span aria-hidden="true"> ↻</span><span className="sr-only">. {s.refresh}</span></button></div>
         <p className="car-stretch">{s.bridgeStretch[direction]}</p>
         <ul className="car-signs" role="list">
-          <Sign crossing={road.upper} name={s.upper} faster={road.faster === 'upper'} s={s} />
-          <Sign crossing={road.lower} name={s.lower} faster={road.faster === 'lower'} s={s} />
+          <Sign crossing={road.upper} name={s.upper} faster={road.faster === 'upper'} own={ownTime(road.upper, at, lang)} s={s} />
+          <Sign crossing={road.lower} name={s.lower} faster={road.faster === 'lower'} own={ownTime(road.lower, at, lang)} s={s} />
         </ul>
         {backup && <button type="button" className="link car-backup" onClick={() => document.getElementById('car-way')?.scrollIntoView({ block: 'start' })}>
           <span className="car-road">{backup.road}</span> {headline(backup, s)}<span aria-hidden="true"> ›</span></button>}
@@ -110,7 +112,8 @@ export function CarTab({ api, lang, now }: { api: string; lang: Lang; now: numbe
         <ul className="car-tunnels" role="list">
           {([[road.lincoln, s.lincoln, s.lincolnNote[direction]], [road.holland, s.holland, '']] as const).map(([crossing, name, note]) => <li key={crossing.id}>
             <span><strong>{name}</strong>{note && <span className="small muted">{note}</span>}</span>
-            <span className="car-tunnel-time"><Time crossing={crossing} s={s} />{crossing.usual !== undefined && <span className="small muted">{s.usually(crossing.usual)}</span>}</span>
+            <span className="car-tunnel-time"><Time crossing={crossing} s={s} />{crossing.usual !== undefined && <span className="small muted">{s.usually(crossing.usual)}</span>}
+              {ownTime(crossing, at, lang) && <span className="small muted">{ownTime(crossing, at, lang)}</span>}</span>
             {crossing.pace && <span className="car-pace" data-pace={crossing.pace}>{s.pace[crossing.pace]}</span>}
           </li>)}
         </ul>
