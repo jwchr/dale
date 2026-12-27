@@ -1,6 +1,7 @@
 // Private per-day sets. Only finishDay's fixed aggregate fields can be published.
 import { dayTypeOf } from '../src/domain/arrivalConfidence';
-import { GPS_BRACKET_MS, GPS_CONTINUITY_MS, MAX_GPS_CONTINUITY, gpsPasses, onTripRun, stopsKey, validFix, type GpsCarry } from '../src/domain/gpsArrivals';
+import { GPS_BRACKET_MS, GPS_CONTINUITY_MS, MAX_GPS_CONTINUITY, gpsPasses, stopsKey, validFix, type GpsCarry } from '../src/domain/gpsArrivals';
+import { onTripRun } from '../src/domain/tripProgress';
 import { integer, object } from '../src/domain/guards';
 import { tripNamesWrong } from '../src/domain/holidayCorrections';
 import { isNjtHoliday } from '../src/domain/holidays';

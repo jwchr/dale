@@ -1,7 +1,8 @@
 import { byId } from './datasetIndex.ts';
 import type { Dataset } from './types';
 import type { VehicleObservation } from './lock';
-import { isServiceActive } from './schedule';
+import { isServiceActive, tripTimeAt } from './schedule';
+import { placedOnTrip } from './tripProgress';
 import { distanceM } from './direction';
 import { LIVE_MAX_AGE_MS, validServiceDate, validVehicleId } from './liveBus';
 
@@ -134,6 +135,10 @@ export function reportedRouteDistance(ds: Dataset, geometry: RouteGeometry | und
   if (!canonical || !isServiceActive(ds.calendars[canonical.serviceId], serviceDate)) return;
   const trip = Object.hasOwn(geometry.trips, tripId) ? geometry.trips[tripId] : undefined;
   if (!trip || !Number.isInteger(targetIndex) || targetIndex < 0 || targetIndex >= trip.stopIds.length) return;
+  // A bus still finishing the trip before drives these same streets the other way: no distance on this trip yet.
+  const lastIndex = trip.stopIds.length - 1;
+  if (!placedOnTrip({ lat: fix.lat, lon: fix.lon, at: fix.observedAt }, tripTimeAt(ds, canonical, serviceDate, 0),
+    tripTimeAt(ds, canonical, serviceDate, lastIndex), stops.get(trip.stopIds[0]!), stops.get(trip.stopIds[lastIndex]!))) return;
   const shape = geometry.shapes[trip.shapeId]; if (!shape
     || !mappedStop(shape.points, trip.stopMeters[targetIndex]!, stops.get(trip.stopIds[targetIndex] ?? ''))) return;
   let anchor: number | undefined;

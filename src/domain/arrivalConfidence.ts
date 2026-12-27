@@ -5,7 +5,8 @@ import { byId } from './datasetIndex.ts';
 // estimated from the bus's own GPS (`gpsPasses`, docs/plans/2026-12-03-gps-arrivals.md). Nothing here keeps or returns vehicle
 // IDs, coordinates, trip IDs or per-trip rows; a cell holds only counts, a service-date set and three records.
 import { MIN_HISTORY, observedArrivals, type ObservedArrival } from './etaBacktest';
-import { GPS_CONTINUITY_MS, MAX_GPS_CONTINUITY, gpsPasses, onTripRun, stopsKey, validFix, type GpsCarry, type GpsFix, type GpsPass } from './gpsArrivals';
+import { GPS_CONTINUITY_MS, MAX_GPS_CONTINUITY, gpsPasses, stopsKey, validFix, type GpsCarry, type GpsFix, type GpsPass } from './gpsArrivals';
+import { onTripRun } from './tripProgress';
 import { tripNamesWrong } from './holidayCorrections';
 import { isNjtHolidayItself } from './holidays';
 import type { VehicleObservation } from './lock';

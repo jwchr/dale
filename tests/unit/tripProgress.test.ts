@@ -154,4 +154,16 @@ describe('the next bus on the home map, issue 101', () => {
     expect(busOnTrip(stops, times, T0 - MIN)).toEqual({ kind: 'not-started', startsAt: T0 });
     expect(busOnTrip(stops, [T0], T0)).toEqual({ kind: 'unknown' });
   });
+  // NJ Transit names a bus's next trip while it still waits at, or drives toward, the other end (Dec 27, 2026).
+  it('a bus reporting this trip before it starts is not placed along it', () => {
+    const seen = (lat: number, at: number) => ({ lat, lon: -74.0, observedAt: at });
+    const early = T0 - 20 * MIN;
+    expect(busOnTrip(stops, times, early, seen(40.94, early))).toEqual({ kind: 'not-started', startsAt: T0 });
+    expect(busOnTrip(stops, times, early, seen(40.925, early))).toEqual({ kind: 'not-started', startsAt: T0 });
+    // Already waiting at the first stop: that is where the trip begins.
+    expect(busOnTrip(stops, times, early, seen(40.9, early))).toMatchObject({ kind: 'gps', position: expect.closeTo(0, 2) });
+    // Due out, but still at the far end: neither GPS nor the timetable says where it is on this trip.
+    expect(busOnTrip(stops, times, T0 + 10 * MIN, seen(40.94, T0 + 10 * MIN))).toEqual({ kind: 'unknown' });
+    expect(busOnTrip(stops, times, T0 + 39 * MIN, seen(40.94, T0 + 39 * MIN))).toMatchObject({ kind: 'gps', position: expect.closeTo(4, 2) });
+  });
 });

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { GPS_BRACKET_MS, busTag, gpsPasses, onTripRun, validFix, type GpsFix } from '../../src/domain/gpsArrivals';
+import { GPS_BRACKET_MS, busTag, gpsPasses, validFix, type GpsFix } from '../../src/domain/gpsArrivals';
 import { deriveArrivals, type GpsContinuity } from '../../src/domain/arrivalConfidence';
 import { liveDataset } from '../helpers/liveBus';
-import { metres } from '../../src/domain/tripProgress';
+import { metres, onTripRun } from '../../src/domain/tripProgress';
 import type { Stop } from '../../src/domain/types';
 
 type Located = { lat: number; lon: number };

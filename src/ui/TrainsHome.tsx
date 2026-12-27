@@ -199,7 +199,7 @@ export function trainReadingAge(trains: readonly { times: LiveTrainTimes }[], no
 }
 
 /** When a rider on this train gets to their own stop, if the connection and last leg can be timed. */
-export const trainHomeAt = (times: LiveTrainTimes, leg: LastLeg | undefined) =>
+export const trainHomeAt = (times: Pick<LiveTrainTimes, 'arrives'>, leg: LastLeg | undefined) =>
   leg && times.arrives !== undefined ? times.arrives + leg.minutes * 60_000 : undefined;
 
 export function TrainRow({ train, times, leg, lang, clock, day }: {

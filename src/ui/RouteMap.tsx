@@ -23,7 +23,7 @@ const CONTEXT_RESTORE_MS = 5000;
 const COVERS: [number, number, number, number] = [-74.25, 40.7, -73.9, 41.1];
 
 export interface MapStop { id: string; city?: string; lat: number; lon: number; name: string; current?: boolean; state: 'passed' | 'next' | 'alight' | 'ahead' }
-export interface RouteMapProps { stops: MapStop[]; /** stale: GPS went quiet; drawn gray, without the glow, at its last reported spot. */ bus?: { lat: number; lon: number; stale?: boolean }; /** Other reporting buses on Dale's routes, each with its route number. */ others?: { lat: number; lon: number; route: string }[]; /** The rider's own phone position, opt-in, never sent. */ you?: { lat: number; lon: number; stale?: boolean }; dark: boolean; label: string; failedText: string; text: MapStrings; presentation?: 'street' | 'transit'; /** Bus check: no view or camera buttons, just the map. */ simple?: boolean }
+export interface RouteMapProps { stops: MapStop[]; /** stale: GPS went quiet; drawn gray, without the glow, at its last reported spot. */ bus?: { lat: number; lon: number; stale?: boolean; /** Where the bus really is, but not yet on this trip: never placed between its stops. */ offTrip?: boolean }; /** Other reporting buses on Dale's routes, each with its route number. */ others?: { lat: number; lon: number; route: string }[]; /** The rider's own phone position, opt-in, never sent. */ you?: { lat: number; lon: number; stale?: boolean }; dark: boolean; label: string; failedText: string; text: MapStrings; presentation?: 'street' | 'transit'; /** Bus check: no view or camera buttons, just the map. */ simple?: boolean }
 
 
 /** Following the bus (owner, #155): the dot sits off-centre, away from where the route goes next, so more of the
