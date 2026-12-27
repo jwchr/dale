@@ -37,7 +37,8 @@ async function countLocationRequests(page: Page) {
       },
     } });
   });
-  return () => page.evaluate(() => (window as Window & { locationRequests?: PositionOptions[] }).locationRequests!.length);
+  // Home's own quiet "is this phone in New York" reading (D97) is the only coarse one; it runs only once location is already allowed.
+  return () => page.evaluate(() => (window as Window & { locationRequests?: PositionOptions[] }).locationRequests!.filter(o => o.enableHighAccuracy).length);
 }
 
 for (const lang of ['en', 'es'] as const) {
