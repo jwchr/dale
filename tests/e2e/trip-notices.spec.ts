@@ -31,13 +31,12 @@ async function open(page: Page, answer: () => LatestResponse | null, lang: Lang 
   await expect(page.locator('article[data-favorite-id] .dep').first()).toBeVisible();
 }
 
-for (const lang of ['en', 'es'] as const) test(`saved trip shows its lines' notices and the tunnel its way in ${lang}`, async ({ page }) => {
+for (const lang of ['en', 'es'] as const) test(`saved trip shows its lines' notices and leaves the tunnel to the Car tab in ${lang}`, async ({ page }) => {
   const es = lang === 'es';
   await open(page, () => latest([notice('168', stops), notice('165', stops), notice('165', detour), notice('199', 'Route 199 only')]), lang);
   const box = page.locator('.trip-notices'), summary = box.locator('summary');
+  await expect(page.getByText(/Lincoln Tunnel/)).toHaveCount(0);
   await expect(summary).toHaveText(es ? '2 avisos de NJ Transit, 1 sobre un desvío' : '2 NJ Transit notices, 1 about a detour');
-  await expect(box.locator('.trip-tunnel')).toHaveText(es ? 'Lincoln Tunnel + hélice hacia NY · 31 min (normalmente 9) Port Authority, 7:48 a. m. ↻. Actualizar' : 'Lincoln Tunnel + helix to NY · 31 min (usually 9) Port Authority, 7:48 AM ↻. Refresh');
-  expect((await box.locator('.trip-tunnel').boundingBox())!.height).toBeGreaterThanOrEqual(44);
   expect((await summary.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await expect(box.getByRole('link').first()).toBeHidden();
   await summary.focus();
@@ -47,17 +46,13 @@ for (const lang of ['en', 'es'] as const) test(`saved trip shows its lines' noti
   await expect(box).toContainText(es ? 'Publicado el 2 nov 2026' : 'Posted Nov 2, 2026');
   await expect(box).toContainText(strings[lang].notRealTime);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-
-  await page.getByRole('button', { name: es ? /Nueva Jersey/ : /New Jersey/ }).first().click();
-  await expect(box.locator('.trip-tunnel')).toContainText(es ? 'hacia NJ · 6 min' : 'to NJ · 6 min');
 });
 
 test('nothing to say, or no answer, shows no line and never claims there are no notices', async ({ page }) => {
   let answer: LatestResponse | null = latest([notice('199', 'Route 199 only')]), reads = 0;
   await open(page, () => { reads++; return answer; });
-  await expect(page.locator('.trip-tunnel')).toBeVisible();
-  await expect(page.locator('.trip-notice-list')).toHaveCount(0);
-  expect(reads).toBe(1);
+  await expect.poll(() => reads).toBe(1);
+  await expect(page.locator('.trip-notices')).toHaveCount(0);
   answer = latest([notice('165', detour)]);
   await page.reload();
   await expect(page.locator('.trip-notices summary')).toHaveText('NJ Transit detour notice for the 165');
@@ -66,48 +61,4 @@ test('nothing to say, or no answer, shows no line and never claims there are no 
   await expect(page.locator('article[data-favorite-id] .dep').first()).toBeVisible();
   await expect.poll(() => reads).toBe(3);
   await expect(page.locator('.trip-notices')).toHaveCount(0);
-});
-
-test('a tap on the tunnel line asks again, says so, and keeps the last reading when the answer fails', async ({ page }) => {
-  let min = 31, reads = 0, answers = true, release: () => void = () => {};
-  await page.clock.install();
-  await open(page, () => null);
-  await page.route(api + '/v1/latest', async route => {
-    if (reads++) await new Promise<void>(go => { release = go; });
-    const json = latest([]);
-    json.sources[0]!.items = [tunnel('ToNY', min)];
-    await route.fulfill({ status: answers ? 200 : 503, headers: { 'access-control-allow-origin': '*' }, json });
-  });
-  await page.reload();
-  const line = page.locator('.trip-tunnel');
-  await expect(line).toContainText('31 min');
-  min = 12;
-  await line.click();
-  await expect(line).toContainText('31 min (usually 9) Port Authority, checking…');
-  release();
-  await expect(line).toContainText('12 min (usually 9) Port Authority, 7:48 AM');
-  expect(reads).toBe(2);
-  answers = false;
-  await line.click();
-  await expect(line).toContainText('checking…');
-  release();
-  await expect(line).toContainText('12 min (usually 9) Port Authority, 7:48 AM, check failed');
-  await expect(page.getByRole('status').filter({ hasText: 'check failed' })).toHaveCount(1);
-  // Dale's own next read is silent even after a failed tap; one that works clears the message (Codex, #601).
-  await page.clock.runFor(5 * 60_000 + 1000);
-  await expect.poll(() => reads).toBe(4);
-  await expect(line).toContainText('7:48 AM, check failed');
-  answers = true;
-  release();
-  await expect(line).toHaveText(/7:48 AM\s↻\. Refresh$/);
-  await expect(page.getByRole('status').filter({ hasText: '7:48 AM' })).toHaveCount(0);
-  await line.click();
-  await expect(line).toContainText('checking…');
-  release();
-  await expect(line).toHaveText(/7:48 AM\s↻\. Refresh$/);
-  // Later reads on their own never say they are checking.
-  await page.clock.runFor(5 * 60_000 + 1000);
-  await expect.poll(() => reads).toBe(6);
-  await expect(line).not.toContainText('checking');
-  release();
 });

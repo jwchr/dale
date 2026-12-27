@@ -17,6 +17,8 @@ function useForecast(api: string) {
     const stop = new AbortController();
     fetch(api + FORECAST_PATH, { signal: AbortSignal.any([stop.signal, AbortSignal.timeout(10_000)]) })
       .then(async response => {
+        // A server from before the forecast has nothing to say, which is not a failure.
+        if (response.status === 404) return;
         const next = response.ok ? await response.json() as ForecastResponse : null;
         setData(next?.v === 1 && next.crossings && typeof next.crossings === 'object' ? next : null);
       }).catch(() => { if (!stop.signal.aborted) setData(null); });
@@ -28,10 +30,12 @@ function useForecast(api: string) {
 /** What the coming hours usually look like at the crossings (Jeff, Dec 27, 2026), leaning toward how they run right now. */
 export function CrossingForecast({ api, lang, now, direction, live }: { api: string; lang: Lang; now: number; direction: DriveDirection; live: Record<CrossingId, Crossing> }) {
   const s = carStrings[lang], data = useForecast(api);
-  const [ahead, setAhead] = useState(0), [pair, setPair] = useState<keyof typeof PAIRS>('bridge');
+  const [picked, setPicked] = useState(0), [pair, setPair] = useState<keyof typeof PAIRS>('bridge');
   if (!data) return data === null ? <section className="dash-panel"><h2 className="car-title">{s.ahead}</h2><p className="small muted">{s.aheadFailed}</p></section> : null;
-  const today = localYmd(now, EASTERN), date = addDays(today, ahead), weekday = weekdayIndex(date);
   const minuteOfDay = Math.floor(now / 60_000 + tzOffsetMinutes(now, EASTERN)) % 1440;
+  // From 11 PM no hour of today is left to look at.
+  const nearest = minuteOfDay >= 23 * 60 ? 1 : 0, ahead = Math.max(picked, nearest);
+  const today = localYmd(now, EASTERN), date = addDays(today, ahead), weekday = weekdayIndex(date);
   const first = ahead ? FIRST_HOUR : Math.floor(minuteOfDay / 60) + 1;
   const columns = PAIRS[pair].map(id => {
     const slots = data.crossings[`${id}-${direction}` as CrossingKey]?.[weekday], minutes = live[id].minutes;
@@ -50,7 +54,7 @@ export function CrossingForecast({ api, lang, now, direction, live }: { api: str
   const pace = (cell: HourGuess, fastest: number) => cell.likely <= fastest * 1.5 ? 'moving' : cell.likely <= fastest * 3 ? 'slow' : 'jammed';
   return <section className="dash-panel" aria-labelledby="car-ahead">
     <h2 id="car-ahead" className="car-title">{s.ahead}</h2>
-    <div className="car-days" role="group" aria-label={s.aheadDay}>{Array.from({ length: 7 }, (_, offset) => <button type="button" key={offset} aria-pressed={ahead === offset} onClick={() => setAhead(offset)}
+    <div className="car-days" role="group" aria-label={s.aheadDay}>{Array.from({ length: 7 - nearest }, (_, index) => index + nearest).map(offset => <button type="button" key={offset} aria-pressed={ahead === offset} onClick={() => setPicked(offset)}
       aria-label={offset ? dayName(offset, 'long') : s.today}>{offset ? dayName(offset, 'short') : s.today}</button>)}</div>
     <div className="car-days car-pair" role="group" aria-label={s.aheadCrossing}>{(['bridge', 'tunnels'] as const).map(which => <button type="button" key={which} aria-pressed={pair === which} onClick={() => setPair(which)}>
       {which === 'bridge' ? s.bridge : s.tunnelsShort}</button>)}</div>
