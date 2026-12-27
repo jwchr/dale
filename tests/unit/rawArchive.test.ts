@@ -2813,21 +2813,26 @@ describe('raw pack writer', () => {
     expect(readRawPack(packed(h)[0]![1]).answers).toHaveLength(1);
   });
 
-  it('saves the newer quarters when one can never be built, keeps that one, and saves it once it can be', async () => {
+  it('saves the newer quarters when some can never be built, keeps those, and saves each once it can be', async () => {
     const h = await harness({ packs: 'weather-poll', overflow: true });
-    const times = Array.from({ length: 6 }, (_, i) => start + i * 15 * minute);
+    const times = Array.from({ length: 6 }, (_, i) => start + i * 15 * minute), bad = times.slice(0, 3);
     for (const time of times) await h.raw.capture([weather(time, undefined, body(`[${time}]`))], start, []);
     const damaged = h.db.prepare('UPDATE dale_raw_packing SET gzip=? WHERE received_at=?');
-    const good = h.db.prepare('SELECT gzip FROM dale_raw_packing WHERE received_at=?').get(times[0]!)!.gzip as Uint8Array;
-    damaged.run(good.map(byte => byte ^ 1), times[0]!);
+    const good = bad.map(time => h.db.prepare('SELECT gzip FROM dale_raw_packing WHERE received_at=?').get(time)!.gzip as Uint8Array);
+    bad.forEach((time, i) => damaged.run(good[i]!.map(byte => byte ^ 1), time));
     const saved = () => packed(h).flatMap(([, bytes]) => readRawPack(bytes).answers.map(answer => answer.manifest.receivedAt)).sort();
     // The waits after a failure double, up to an hour.
     let now = start + 3 * 60 * minute;
-    for (let i = 0; i < 12; i++, now += 61 * minute) await h.raw.capture([], now, []);
-    expect(saved()).toEqual(times.slice(1));
-    expect(h.raw.status()).toMatchObject({ packingNow: 1, missing: 0 });
-    damaged.run(good, times[0]!);
-    await h.raw.capture([], now, []);
+    const polls = async (n: number) => { for (let i = 0; i < n; i++, now += 61 * minute) await h.raw.capture([], now, []); };
+    await polls(12);
+    expect(saved()).toEqual(times.slice(3));
+    expect(h.raw.status()).toMatchObject({ packingNow: 3, missing: 0 });
+    // Each repaired one is saved while the others still fail: they take turns.
+    for (const i of [0, 2, 1]) {
+      damaged.run(good[i]!, bad[i]!);
+      await polls(3);
+      expect(saved()).toContain(bad[i]);
+    }
     expect(saved()).toEqual(times);
     expect(h.raw.status()).toMatchObject({ packingNow: 0, missing: 0 });
   });
