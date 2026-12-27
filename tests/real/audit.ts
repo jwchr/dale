@@ -238,6 +238,7 @@ export interface LimitHealth {
     scratch?: { peakBytes?: number; byteLimit?: number }; ghostPendingDate?: string | null; ghostOldDate?: string | null; ghostOldSince?: number | null;
     ghostDaysSkipped?: { date: string; reason: string; retriedAt?: number; againAt?: number; at?: number }[];
     ghostRecountsDropped?: { date: string; reason: string; at: number; againAt?: number }[] };
+  trainLateness?: { countedDays?: number };
   gates?: { enabled?: boolean; routes?: { state?: string }[] };
   status?: { updateDiagnostics?: { trimmedUpdates?: number } };
   pabtGates?: { truncated?: boolean };
@@ -279,7 +280,7 @@ const GHOST_TRIED_AGAIN = new Set(['prior-rollup-pending', 'storage-limit', 'con
 const SCHEDULES_COMPARED_SINCE = Date.parse('2026-12-26T08:00:00Z');
 /** Space or a daily allowance that is nearly used up, and work already dropped because of one. Every line here is something
  *  Jeff must hear about the same day, with the fix, instead of a note in a code comment. */
-export function limitProblems({ collection: c, arrivalConfidence: a, transitTrouble: t, gates, status, pabtGates, latest, fleet, limits }: LimitHealth, now: number): string[] {
+export function limitProblems({ collection: c, arrivalConfidence: a, transitTrouble: t, trainLateness, gates, status, pabtGates, latest, fleet, limits }: LimitHealth, now: number): string[] {
   const problems: string[] = [], archive = c?.archive;
   const room: [string, number | undefined, number | undefined][] = [
     ['Bus answers waiting to be archived', c?.bytes, c?.byteLimit],
@@ -359,6 +360,8 @@ export function limitProblems({ collection: c, arrivalConfidence: a, transitTrou
   else if (day.predictionOmissions) problems.push(`NJ Transit's predictions did not fit in ${day.predictionOmissions} of ${day.polls} tidy copies on the last day Stats finished. The original answers have them.`);
   if (limits) addRecentLimits(problems, limits, now);
   problems.push(...oldGhostDays(t, now).problems);
+  const trains = missingTrainDays(trainLateness, now);
+  if (trains && (trains.unknown || now >= TRAIN_DAYS_DUE)) problems.push(trains.text);
   // An old day takes about a day of the leftover allowance, and the newest day goes first.
   if (t?.ghostOldDate && t.ghostOldSince && now - t.ghostOldSince > 3 * 24 * HOUR)
     problems.push(`The ghost-bus recount for ${t.ghostOldDate} is still unfinished after 3 days, and older days wait behind it.`);
@@ -372,7 +375,20 @@ export function limitProblems({ collection: c, arrivalConfidence: a, transitTrou
 
 /** Old days Dale is still working through from the saved originals. Nothing is lost and nothing is new, so these are told
  *  apart from problems. `limitProblems` still reports a day given up, a day added since yesterday, and a queue that stopped. */
-export const catchingUp = (health: LimitHealth, now: number): string[] => oldGhostDays(health.transitTrouble, now).catchingUp;
+export const catchingUp = (health: LimitHealth, now: number): string[] => {
+  const trains = missingTrainDays(health.trainLateness, now);
+  return [...oldGhostDays(health.transitTrouble, now).catchingUp, ...(trains && !trains.unknown && now < TRAIN_DAYS_DUE ? [trains.text] : [])];
+};
+
+/** On Dec 27, 2026 Stats had counted 2 of the 31 saved days of train answers, and nothing said so. The first service day
+ *  with a saved train answer is Nov 25, 2026; the older days should all be counted by the end of the year. */
+const FIRST_TRAIN_DAY = Date.parse('2026-11-25T00:00:00Z'), TRAIN_DAYS_DUE = Date.parse('2027-01-01T12:00:00Z');
+function missingTrainDays(trains: LimitHealth['trainLateness'], now: number): { text: string; unknown?: true } | undefined {
+  if (trains?.countedDays === undefined) return { text: 'The server did not say how many days of trains are counted.', unknown: true };
+  // Yesterday is counted during today, so only the days up to the one before it are expected.
+  const saved = Math.floor((now - 5 * HOUR - FIRST_TRAIN_DAY) / (24 * HOUR)) - 1, missing = saved - trains.countedDays;
+  return missing > 0 ? { text: `Stats has counted ${trains.countedDays} of ${saved} saved days of trains.` } : undefined;
+}
 
 function oldGhostDays(t: LimitHealth['transitTrouble'], now: number): { problems: string[]; catchingUp: string[] } {
   // A server from before these fields leaves them out. A week is long enough to hear about a day that cannot be counted again.

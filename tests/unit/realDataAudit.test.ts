@@ -163,7 +163,8 @@ const healthy = () => ({
       archive: { reason: 'ready', reservedBytes: 75, rawByteLimit: 498, classAReserved32Days: 1_812, rawClassALimit32Days: 2_850,
         classBReserved32Days: 3_014, rawClassBLimit32Days: 8_850 } },
     arrivalConfidence: { reason: 'ready', bytes: 134, byteLimit: 400, refusedRowLimit: 0, possibleGaps: 1, failures: 0 },
-    transitTrouble: { reason: 'ready', coverage: { polls: 2787, predictionOmissions: 0, status: 'complete', archiveGaps: 0 } } });
+    transitTrouble: { reason: 'ready', coverage: { polls: 2787, predictionOmissions: 0, status: 'complete', archiveGaps: 0 } },
+    trainLateness: { countedDays: 29 } });
 it('says when a limit is nearly used up or has already dropped something', () => {
   expect(limitProblems(healthy(), NOW)).toEqual([]);
   const with_ = (change: (h: ReturnType<typeof healthy>) => void) => { const h = healthy(); change(h); return limitProblems(h, NOW); };
@@ -248,7 +249,7 @@ it('says when a limit is nearly used up or has already dropped something', () =>
   // Too old to act on.
   expect(skipped('2026-12-16', 'archive-timeout')).toEqual([]);
   // An answer without these fields is a problem of its own, never a pass.
-  expect(limitProblems({}, NOW)).toHaveLength(20);
+  expect(limitProblems({}, NOW)).toHaveLength(21);
 });
 
 it('names no-answer and unreadable feeds and ignores agency quality warnings', () => {
@@ -341,6 +342,19 @@ it('says when road time limits could not be read', () => {
   const roadTimes = (unavailable?: true) => limitProblems({ ...healthy(), limits: { roadTimes: { lastRefusal: null, unavailable } } }, NOW);
   expect(roadTimes(true)).toEqual(['Dale could not read whether road times hit a limit.']);
   expect(roadTimes()).toEqual([]);
+});
+
+it('says how many saved days of trains are not counted yet, and calls it a problem once they are due', () => {
+  const look = (countedDays: number | undefined, now: string) => {
+    const health = { ...healthy(), trainLateness: { countedDays } }, at = Date.parse(now);
+    return [limitProblems(health, at), catchingUp(health, at)];
+  };
+  // Dec 27, 2026: 2 of the 31 days through Dec 25 were counted.
+  expect(look(2, '2026-12-27T17:00:00Z')).toEqual([[], ['Stats has counted 2 of 31 saved days of trains.']]);
+  expect(look(31, '2026-12-27T17:00:00Z')).toEqual([[], []]);
+  expect(look(37, '2027-01-02T17:00:00Z')).toEqual([[], []]);
+  expect(look(36, '2027-01-02T17:00:00Z')).toEqual([['Stats has counted 36 of 37 saved days of trains.'], []]);
+  expect(look(undefined, '2026-12-27T17:00:00Z')).toEqual([['The server did not say how many days of trains are counted.'], []]);
 });
 
 it('tells old days still being recounted from a new problem, and reports a recount that stopped', () => {

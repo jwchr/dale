@@ -43,7 +43,7 @@ type Answer = ReturnType<typeof answer>;
 const databases: DatabaseSync[] = [];
 afterEach(() => { vi.restoreAllMocks(); for (const db of databases.splice(0)) db.close(); });
 
-function harness(packed = false) {
+function harness() {
   const db = new DatabaseSync(':memory:'); databases.push(db);
   let peak = 0, alarm: number | null = null;
   const kv = new Map<string, unknown>();
@@ -101,7 +101,7 @@ function harness(packed = false) {
   journal.setEnabled(true, morning);
   const archive = new HistoryArchive(storage, journal, bucket, undefined, () => morning);
   const notice = vi.fn();
-  const make = (isPacked = packed) => new TrainLateness(storage, journal, bucket, archive, isPacked, notice);
+  const make = () => new TrainLateness(storage, journal, bucket, archive, notice);
   const job = make();
   const read = (from = day, to = from) => readTrainLateness(storage, from, to);
   const checkpoint = (dayToRead = day) =>
@@ -498,53 +498,71 @@ describe('nightly train lateness', () => {
     expect(h.files()).toHaveLength(1);
   });
 
-  it('takes the newest ready day first, resumes its old cursor only with packs, and passes an empty day', async () => {
-    const h = harness(true), nextDate = '20261202', next = isoDate(nextDate);
+  it('takes the newest ready day first, then resumes the older one, then every day before it with no wait between', async () => {
+    const h = harness(), nextDate = '20261202', next = isoDate(nextDate);
     const later = trainLatenessWindow(nextDate);
     const previous = '2026-11-30', prev = answer(trainLatenessWindow('20261130').start + 30_000);
-    seed(h, [prev], 'packed');
+    seed(h, [prev], 'single');
     const older = answer(trainLatenessWindow('20261128').start + 30_000);
     seed(h, [older], 'packed');
     const answers = Array.from({ length: 65 }, (_, i) => answer(window.start + i * 30_000));
     seed(h, answers, 'single');
     const nextAnswer = answer(later.start, [train(8, later.start, nextDate)]);
     h.pack([nextAnswer]);
-    const unpacked = h.make(false);
-    await unpacked.step(morning, 5000);
-    const saved = h.checkpoint();
+    await h.job.step(morning, 5000);
     const ready = later.cutoff + 15 * MINUTE;
-    await unpacked.step(ready - 1, 5000);
+    await h.job.step(ready - 1, 5000);
     expect(h.checkpoint(next)).toBeUndefined();
     const preempted = h.checkpoint();
-    expect(preempted).not.toBe(saved);
-    await unpacked.step(ready, 5000);
+    await h.job.step(ready, 5000);
     expect(h.checkpoint()).toBe(preempted);
-    for (let i = 0; i < 5; i++) await unpacked.step(ready, 5000);
+    await finish(h, ready, next);
     sameDay(h, direct(nextDate, [nextAnswer]));
     expect(h.checkpoint()).toBe(preempted);
-    const lists = h.bucket.list.mock.calls.length;
-    await unpacked.step(ready, 5000);
-    expect(h.bucket.list).toHaveBeenCalledTimes(lists);
 
     await finish(h, ready);
     sameDay(h, direct(date, answers));
     expect(h.read(day, next).days.map(row => row.date)).toEqual([day, next]);
     expect(h.read(day, next).rows).toHaveLength(2 * h.read(day).rows.length);
-    const afterOld = h.bucket.list.mock.calls.length;
-    await h.make().step(ready, 5000);
-    expect(h.bucket.list).toHaveBeenCalledTimes(afterOld); // A second older day must wait.
-    await finish(h, ready + DAY - 3 * 3600_000, previous, true);
+    // Single files need no packing first, and the same day goes on to the next older one.
+    await finish(h, ready, previous, true);
+    sameDay(h, direct('20261130', [prev]));
     // 11/29 is empty: it is passed, not shown, and the day before it is still reached.
-    for (let i = 0; i < 4 * 8; i++) await h.make().step(ready + (2 + Math.floor(i / 8)) * DAY - 3 * 3600_000, 5000);
+    await finish(h, ready, '2026-11-28', true);
     sameDay(h, direct('20261128', [older]));
-    expect(h.db.prepare('SELECT day FROM dale_train_days ORDER BY day').all().map(row => row.day))
-      .toEqual(expect.arrayContaining(['2026-11-28', '2026-11-29', previous, day, next]));
     expect(h.read('2026-11-29')).toEqual({ days: [], rows: [] });
-    expect(h.make().health(ready + 5 * DAY).countedDays).toBe(4);
-    for (let i = 0; i < 6 * 8; i++) await h.make().step(ready + (6 + Math.floor(i / 8)) * DAY - 3 * 3600_000, 5000);
+    expect(h.make().health(ready).countedDays).toBe(4);
+    for (let i = 0; i < 30; i++) await h.make().step(ready, 5000);
     // Rail saving began on 11/25, so nothing before that service day is ever looked for.
     expect(h.db.prepare('SELECT MIN(day) AS day FROM dale_train_days').get()!.day).toBe('2026-11-25');
     expect(h.bucket.list.mock.calls.every(([o]) => !o.prefix.includes('2026-11-24'))).toBe(true);
+    expect(h.make().hasWork(ready)).toBe(false);
+  });
+
+  it('starts an older day only with room for all of it, so filling in never hits a limit', async () => {
+    for (const [field, room] of [['steps', 150], ['a', 200], ['b', 8_000], ['writes', 1_000]] as const) {
+      const h = harness(), older = '2026-11-30';
+      seed(h, [answer(trainLatenessWindow('20261130').start + 30_000)], 'single');
+      seed(h, [answer(window.start)], 'single');
+      await finish(h);
+      const use = (used: number) => h.db.prepare("UPDATE dale_train_control SET body=json_set(body, ?, ?)").run('$.used.' + field, used);
+      use(LIMITS[field] - 2 * room + 1);
+      expect(h.make().hasWork(morning), field).toBe(false);
+      for (let i = 0; i < 3; i++) await h.make().step(morning, 5000);
+      expect(h.checkpoint(older)).toBeUndefined();
+      expect(h.make().health(morning)).toMatchObject({ state: 'waiting', reason: 'waiting', lastRefusedLimit: null });
+      use(LIMITS[field] - 2 * room);
+      expect(h.make().hasWork(morning), field).toBe(true);
+      // A day already begun goes on, even with less left.
+      await h.make().step(morning, 5000);
+      expect(h.checkpoint(older)).toBeDefined();
+      use(LIMITS[field] - room);
+      expect(h.make().hasWork(morning), field).toBe(true);
+      expect(h.notice).not.toHaveBeenCalled();
+      // The next UTC day has its room back.
+      use(LIMITS[field]);
+      await finish(h, morning + DAY, older);
+    }
   });
 
   it('counts a day only after its waiting answers reach the archive, and lets the bus job run meanwhile', async () => {
@@ -552,7 +570,7 @@ describe('nightly train lateness', () => {
     seed(h, [answers[0]!], 'single');
     let waiting = true;
     const unsaved = vi.fn((from: number, to: number) => waiting && from === window.start && to === window.cutoff);
-    const make = () => new TrainLateness(h.storage, h.journal, h.bucket, h.archive, false, h.notice, unsaved);
+    const make = () => new TrainLateness(h.storage, h.journal, h.bucket, h.archive, h.notice, unsaved);
     for (let i = 0; i < 5; i++) {
       await make().step(morning, 5000);
       expect(make().hasWork(morning)).toBe(false);
