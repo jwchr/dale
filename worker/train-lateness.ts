@@ -16,7 +16,10 @@ import { ArchiveFailure, STEP_MS, archiveIO } from './transit-trouble-archive';
 import { DAY_MS, integer, isoDate, object, utcDate } from './transit-trouble-reducer';
 
 export const TRAIN_LATENESS_METHOD = 1;
-export const TRAIN_LATENESS_LIMITS = { steps: 200, a: 300, b: 7_200, writes: 1_000 } as const;
+/** One day saved as single files holds up to 3,120 answers in its 26 hours, two reads each, so about 6,240 reads and 100 steps.
+ * Dec 27, 2026: 7,200 reads had no room for the end of the day before, so the count stopped at 94%. These fit two whole days
+ * and their retries. 32 days at this ceiling is 640,000 of the 9 million Class B operations. */
+export const TRAIN_LATENESS_LIMITS = { steps: 400, a: 600, b: 20_000, writes: 2_500 } as const;
 const METHOD = TRAIN_LATENESS_METHOD, LIMITS = TRAIN_LATENESS_LIMITS;
 export const TRAIN_LATENESS_FEED = 'rail-getTripUpdates';
 /** The first service day with any saved rail answer. Nothing can ever appear before it. */
@@ -38,9 +41,13 @@ type Refusal = typeof REFUSALS[number];
 const FAILURES = ['archive-retry', 'archive-timeout', 'checkpoint-invalid', 'result-readback', 'step-failed'] as const;
 type Failure = typeof FAILURES[number];
 type Event<T> = { reason: T; at: number };
+/** `allowed` is the daily limit that stopped the job, so a stop lasts only while that limit stands. */
+type LimitEvent = Event<Refusal> & { allowed?: number };
+const dailyLimit = (reason: Refusal): number | undefined => reason === 'steps' ? LIMITS.steps : reason === 'class-a' ? LIMITS.a
+  : reason === 'class-b' ? LIMITS.b : reason === 'writes' ? LIMITS.writes : undefined;
 type Control = {
   utc: string; used: Budget; olderDay?: string;
-  lastFailure?: Event<Failure>; lastLimit?: Event<Refusal>;
+  lastFailure?: Event<Failure>; lastLimit?: LimitEvent;
 };
 type Checkpoint = { cursor: OriginalsCursor; state: TrainLatenessState; unreadable: number; found: boolean; done: boolean };
 type Day = ReturnType<typeof finishTrainDay>;
@@ -100,7 +107,7 @@ export class TrainLateness {
   private failures = 0;
   private retryAt = 0;
   private lastFailure?: Event<Failure>;
-  private lastLimit?: Event<Refusal>;
+  private lastLimit?: LimitEvent;
 
   constructor(private readonly storage: HistoryStorage, private readonly journal: Pick<HistoryJournal, 'reserveSpareWrites'>,
     private readonly bucket: ArchiveReader & Pick<HistoryBucket, 'put'>, private readonly archive: Pick<HistoryArchive, 'reserveDerivedBytes'>,
@@ -186,11 +193,12 @@ export class TrainLateness {
 
   private limitRetry(control?: Control) {
     const event = healthEvent(control?.lastLimit, REFUSALS);
-    return event ? refusalRetry(event) : 0;
+    // A Worker with another limit tries again at once, instead of waiting for the UTC reset of the old one.
+    return event && control?.lastLimit?.allowed === dailyLimit(event.reason) ? refusalRetry(event) : 0;
   }
 
   private refuse(reason: Refusal, now: number): false {
-    this.lastLimit = { reason, at: now };
+    this.lastLimit = { reason, at: now, allowed: dailyLimit(reason) };
     this.retryAt = refusalRetry(this.lastLimit);
     const kind: LimitReason = reason === 'steps' ? 'step-limit'
       : reason === 'class-a' || reason === 'class-b' || reason === 'archive-space' ? 'r2-budget'

@@ -772,6 +772,45 @@ it('does not start an old day recount while that Eastern day still has held BUSD
   expect(read().ghostSkippedDays[0].recounted).toBe(true);
 });
 
+it('reads four batches at once, hands them over in order, and reports a bad read only when its turn comes', async () => {
+  const h = jobHarness(), at = east('12:00:00');
+  const times = Array.from({ length: 10 }, (_, i) => at + i * 30_000);
+  for (const time of times) h.r2.poll(time, batch(h.ds, time, [point(time, date)], []), h.ctx);
+  let open = 0, most = 0, broken: string | undefined;
+  const bucket = { list: h.r2.bucket.list, get: async (key: string) => {
+    most = Math.max(most, ++open);
+    // Later files answer first, as they can on the live archive.
+    const turn = times.findIndex(time => key.includes(`/${time}-`));
+    await new Promise(resolve => setTimeout(resolve, turn < 0 ? 1 : 12 - turn));
+    open--;
+    if (broken && key.includes(broken)) throw new Error('synthetic R2 failure');
+    return h.r2.bucket.get(key);
+  } };
+  const readAll = async () => {
+    const page = new TroubleArchive(bucket).page(at, times.at(-1)!, performance.now() + 5000), seen: number[] = [];
+    const { rows } = await page.list(utcDate(at));
+    page.readAhead(rows);
+    try {
+      for (const row of rows) {
+        const value = await page.read(row);
+        expect(value?.context).toBeDefined();
+        expect(value?.batch.contextKey).toBe(h.ctx.contextKey);
+        seen.push(row.attempt);
+      }
+    } catch (error) { return { seen, error }; }
+    return { seen, loads: page.stats().contextLoads };
+  };
+  expect(await readAll()).toEqual({ seen: times, loads: 1 });
+  expect(most).toBe(4);
+  broken = `/${times[3]}-`;
+  const failed = await readAll();
+  expect(failed.seen).toEqual(times.slice(0, 3));
+  expect(failed.error).toMatchObject({ reason: 'archive-retry' });
+  // Reads begun and not taken end quietly.
+  await new Promise(resolve => setTimeout(resolve, 40));
+  expect(open).toBe(0);
+});
+
 it('starts both neighboring-date archive probes under one existing reservation', async () => {
   const h = jobHarness(), at = east('12:00:00', '2026-12-02');
   const archive = new HistoryArchive(h.storage, h.journal, h.r2.bucket);
@@ -801,7 +840,7 @@ it('starts both neighboring-date archive probes under one existing reservation',
 
 it('7: a statewide-size day of polls finishes inside one UTC day of step budget, with room to catch up', async () => {
   // Live hot batches averaged about 168 KB raw on Dec 15, 2026 (119,354,647 bytes over 710 batches),
-  // so one replay page stops near 11 polls at its 2 MB raw cap. readBatch ignores the padding field.
+  // so one replay page stops near 29 polls at its 5 MB raw cap. readBatch ignores the padding field.
   const h = jobHarness(), pad = 'x'.repeat(168_000), { start, end } = dayWindow(date);
   for (let at = start - 30_000; at <= end + 120_000; at += 30_000) {
     const p = point(at, date);
@@ -826,7 +865,7 @@ it('7: a statewide-size day of polls finishes inside one UTC day of step budget,
   expect(budget.classAReserved * 4).toBeLessThanOrEqual(TROUBLE_LIMITS.a);
   expect(budget.classBReserved * 4).toBeLessThanOrEqual(TROUBLE_LIMITS.b);
   expect(budget.sqlWritesReserved * 4).toBeLessThanOrEqual(TROUBLE_LIMITS.writes);
-  // The public step counters account for every replay step and every batch, and name the 2 MB page cap as the usual stop.
+  // The public step counters account for every replay step and every batch, and name the 5 MB page cap as the usual stop.
   // The budget also counts the few steps that are not replay pages (such as finishing the day).
   const { replay } = health;
   expect(replay.steps).toBeLessThanOrEqual(budget.steps);

@@ -93,10 +93,10 @@ the step's deadline before each bundle, and never holds two bundles in memory. A
 ## Limits
 | Per old day | Board rebuild (A) | Normal ghost replay | Second feed (B) | Total | Allowed a day |
 |---|---|---|---|---|---|
-| Ghost steps | about 140 | about 335 | about 25 | about 500 | 2,048 (1,024 until Dec 26) |
-| Class B reads | about 5,600 | about 23,000 | about 1,000 | about 30,000 (live: nearer 40,000) | 240,000 (180,000 until Dec 26) |
-| Class A lists | about 150 | about 670 | about 30 | about 850 (live: nearer 1,400) | 8,192 (6,144 until Dec 26) |
-| Database writes | about 2,000 to 4,000 new rows, once | about 3,400 | under 100 | under 8,000 | 49,152 |
+| Ghost steps | about 140 | about 335 | about 25 | about 500 | 6,144 (2,048 until Dec 27) |
+| Class B reads | about 5,600 | about 23,000 | about 1,000 | about 30,000 (live: nearer 40,000) | 360,000 (240,000 until Dec 27) |
+| Class A lists | about 150 | about 670 | about 30 | about 850 (live: nearer 1,400) | 16,384 (8,192 until Dec 27) |
+| Database writes | about 2,000 to 4,000 new rows, once | about 3,400 | under 100 | under 8,000 | 98,304 (49,152 until Dec 27) |
 
 These are estimates from the measured live step (about 10 writes, 2 Class A and 69 Class B); the first rebuilt day replaces them.
 **One rule protects the newest day, in every allowance.** An old-day step runs only when what is left after it still covers the
@@ -105,8 +105,10 @@ about one and a half normal ghost replays. There is no separate start rule: this
 in `refillGhost`. Otherwise the old day waits in its slot, keeps its place and goes on after the next reset. A newest day that needs even
 more than its share is not lost: it stays in its own slot and finishes after the reset, as today. With 1,024
 steps that left an old day 524 to 1,024 a UTC day against the 500 or so it needs, so Dec 8 to 21 would have taken about nine days
-to two weeks. The first live day (Dec 26) showed that about 77 steps an hour get a turn, so the ceiling is now 2,048 and the clock
-is the brake: about three old days per UTC day, oldest first. Every one starts before its own 30-day limit if this is live by Jan 1. All reservations go through the Stats job's
+to two weeks. The first live day (Dec 26) showed that about 77 steps an hour get a turn, so the ceiling became 2,048 and the clock
+was the brake: about three old days per UTC day, oldest first. On Dec 27 an old day began to take several steps per wake while it moves
+(`HISTORY_STEPS_PER_WAKE`), batches are read four at a time, and a page holds 5 MB instead of 2, so a day should need about half the steps;
+the ceilings rose to match. The new pace is an estimate until it is measured live. Every one starts before its own 30-day limit if this is live by Jan 1. All reservations go through the Stats job's
 own `reserve`, which stops 300,000 Class A and 1,000,000 Class B before raw saving does, so live saving always comes first. No new NJ Transit
 request, no new paid service, nothing public changes until a count passes its existing checks. A used-up allowance is reported
 as that allowance, by name.

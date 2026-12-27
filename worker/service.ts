@@ -115,6 +115,8 @@ const RIDER_WAIT_MS = 2_500;
  * saving them every 30 seconds lost about half the reports. One extra raw-only answer halfway between polls
  * (Jeff, Nov 27, 2026: "Yes, every 15 s"). Trip updates and everything else keep the 30-second pace. */
 const MID_POSITIONS_MARGIN_MS = 2_000;
+/** Private counting steps one wake may take. A halfway wake has about 13 seconds left; a step takes 2 to 5. */
+const HISTORY_STEPS_PER_WAKE = 4;
 /** Bus logins per rolling day. NJ Transit's RailData guide allows ten token calls a day; the bus guide's own
  * figure is not checked, so bus uses the same ten (Neon DEEP Nov 26: hourly retries alone allowed 24). */
 // A successful fetch never refreshes the agency timestamps. Old retained data remains old.
@@ -580,21 +582,26 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
           const now = clock(), interval = this.journal.intervalMs(now);
           // The next normal wake is already scheduled, including a possible halfway positions wake.
           if (alarmAt != null && now - troubleStarted <= interval / 2) {
-            const left = alarmAt - now - 1_000;
             // Steps are limited per day, so each should get its full time. A poll often leaves only 2 seconds before the
             // halfway wake, so it leaves the step to that wake. With no halfway wake next, a poll has the time itself.
-            if (half || left >= STEP_MS) await this.historyRollupTurn(this.trouble, now, left);
+            // An old day that moved goes on in the same wake, in whole steps only, so the next answer is never late.
+            for (let step = 0; step < HISTORY_STEPS_PER_WAKE; step++) {
+              const at = clock(), left = alarmAt - at - 1_000;
+              if (!(left >= STEP_MS || half && !step) || !await this.historyRollupTurn(this.trouble, at, left)) break;
+            }
           }
         } catch { /* Derived work cannot change collection or cause an alarm retry. */ }
       }
     }
-    private historyRollupTurn(bus: TransitTrouble, now: number, left: number) {
+    /** True when the bus job can use another step at once. The train count keeps its own pace. */
+    private async historyRollupTurn(bus: TransitTrouble, now: number, left: number): Promise<boolean> {
       const trains = this.trainLateness;
       if (trains?.hasWork(now)) {
-        if (bus.newestDayDone(now)) return trains.step(now, left);
+        if (bus.newestDayDone(now)) { await trains.step(now, left); return false; }
         if (localHour(now, STATS_ZONE) >= 12 && !this.busAfterTrains) {
           this.busAfterTrains = true;
-          return trains.step(now, left);
+          await trains.step(now, left);
+          return false;
         }
       }
       this.busAfterTrains = false;

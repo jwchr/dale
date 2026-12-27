@@ -39,7 +39,10 @@ import { DAY_ROW_LIMIT, METHOD_VERSION, parseTroubleSummary, SUMMARY_LIMIT, upda
 // so 1,024 steps recounted little more than one old day a UTC day. Live, about 77 steps an hour get a turn, 1,850 a day, so
 // 2,048 leaves the clock as the only brake. 32 days at these ceilings would be 262,000 Class A and 7.7 million Class B; on
 // Dec 26 the archive held 1.9 of 3 million and 3.3 of 9 million, and its 32-day guards still stop this work first.
-export const TROUBLE_LIMITS = { steps: 1536, ghostSteps: 2048, writes: 49_152, a: 8192, b: 240_000, database: DATABASE_HEADROOM_BYTES,
+// Dec 27, 2026: old days take several steps per wake (HISTORY_STEPS_PER_WAKE in service.ts) and each step reads about twice as
+// much, so a day needs about 250 steps and 25,000 Class B. These leave room for about ten old days beside the newest day's share.
+// They are for a catch-up: a caught-up job uses a fraction, and the 32-day guards above still stop it before raw saving.
+export const TROUBLE_LIMITS = { steps: 1536, ghostSteps: 6144, writes: 98_304, a: 16_384, b: 360_000, database: DATABASE_HEADROOM_BYTES,
   // Scratch was measured on a real weekday (Dec 21, 2026): a step needs about 25 MB for the schedule plus about five times
   // the saved work, so work of 16 MB already takes about 100 MB of the 128 MB a Worker gets, and 32 MB cannot run at all.
   aggregates: 32_000_000, scratch: 16_000_000, wallMs: STEP_MS, cpuMs: 100 } as const;
@@ -287,6 +290,8 @@ export class TransitTrouble {
   private oldStep = false;
   private oldAllowance?: GhostAllowance;
   private oldWaitUntil = 0;
+  /** An old day's step saved progress, so its next one need not wait a minute. */
+  private oldMoved = false;
   private pending = false;
   private retryAt = 0;
   private ghostRetryAt = 0;
@@ -316,9 +321,11 @@ export class TransitTrouble {
     } catch { return false; }
   }
 
-  async step(now: number, timeLeft: number) {
-    if (this.pending || now < this.retryAt || timeLeft < 250) return;
+  /** True when an old day moved and can take another step at once. */
+  async step(now: number, timeLeft: number): Promise<boolean> {
+    if (this.pending || now < this.retryAt || timeLeft < 250) return false;
     this.pending = true;
+    this.oldMoved = false;
     if (this.stepFailures) { this.reason = undefined; this.healthControl = undefined; }
     try {
       await this.run(now, Math.min(STEP_MS, timeLeft));
@@ -326,7 +333,9 @@ export class TransitTrouble {
     } catch (error) {
       this.reason = error instanceof StepFailure || error instanceof ArchiveFailure ? error.reason : 'step-failed';
       this.retryAt = now + Math.min(60 * MINUTE, MINUTE * 2 ** Math.min(this.stepFailures++, 6));
+      return false;
     } finally { this.pending = false; }
+    return this.oldMoved;
   }
 
   private read(): Control | undefined {
@@ -653,7 +662,7 @@ export class TransitTrouble {
       const date = state.nextDate <= due ? state.nextDate : typeof repair === 'string' ? repair.replaceAll('-', '') : undefined;
       if (!date) {
         if (this.ghost && !state.ghostPending) await this.stepGhostBacklog(state, now, deadline);
-        this.retryAt = now + MINUTE; return;
+        this.retryAt = this.oldMoved ? now : now + MINUTE; return;
       }
       const repairing = typeof repair === 'string', preroll = replayPreroll(repairing || state.carryDate !== addDays(date, -1));
       const window = dayWindow(date);
@@ -816,6 +825,7 @@ export class TransitTrouble {
     };
     try {
       const listing = await page.list(next.partition, next.after);
+      page.readAhead(listing.rows);
       if (ghost && !work.ghostFixes && Object.values(work.ghost!).some(trip => trip.gps || trip.boardGps)) work.ghostHasGap = true;
       for (const row of listing.rows) {
         if (performance.now() >= deadline) throw new ArchiveFailure('step-limit', 'deadline');
@@ -1000,6 +1010,7 @@ export class TransitTrouble {
     }
     delete pending.archiveFailures;
     delete pending.archiveRetryAt;
+    if (slot === 'ghostOld') this.oldMoved = true;
     state[slot] = pending;
     this.save(state);
   }
@@ -1047,7 +1058,8 @@ export class TransitTrouble {
     if (performance.now() >= deadline || nextUtc(now) - now <= STEP_MS || now < this.oldWaitUntil) return;
     this.oldStep = true;
     this.oldAllowance = undefined;
-    const publicRetryAt = this.retryAt;
+    const publicRetryAt = this.retryAt, cursor = () => JSON.stringify([state.ghostOld, state.ghostRunRebuild]), before = cursor();
+    this.reason = undefined;
     try {
       if (state.ghostRunRebuild) await this.rebuildGhostRuns(state, now, deadline);
       else if (state.ghostOld) await this.retryGhost(state, now, deadline, 'ghostOld');
@@ -1059,8 +1071,11 @@ export class TransitTrouble {
         this.save(state);
       }
       this.oldAllowance = allowance;
+      // Anything that waits (an allowance, a backoff, a pack being built) keeps the one-minute pace.
+      this.oldMoved = (this.oldMoved || cursor() !== before) && !allowance && !this.reason && !state.ghostOld?.archiveRetryAt;
     } catch (error) {
       if (!(error instanceof ArchiveFailure)) throw error;
+      this.oldMoved = false;
       this.reason = 'rollup-archive-retry';
     } finally {
       this.oldStep = false;
@@ -1242,6 +1257,7 @@ export class TransitTrouble {
       let processed = 0;
       try {
         const listing = await page.list(cursor.partition, cursor.after);
+        page.readAhead(listing.rows);
         for (const row of listing.rows) {
           const value = await page.read(row);
           if (this.wrongGhostContext(pending, value?.batch, row.attempt, window, value?.context, trips)) {

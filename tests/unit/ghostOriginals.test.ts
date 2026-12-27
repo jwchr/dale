@@ -39,12 +39,12 @@ function fixtureArchive() {
   return { bucket, put, saved };
 }
 
-it('reads no more than 20 bundles in a step, including when a manifest is split across listings', async () => {
+it('reads no more than 30 bundles in a step, including when a manifest is split across listings', async () => {
   const { bucket, put, saved } = fixtureArchive();
-  for (let i = 0; i < 27; i++) put(start + 30_000 * i);
+  for (let i = 0; i < 37; i++) put(start + 30_000 * i);
   saved.delete(put(start + 30_000) + '.manifest.json');
   saved.delete(put(start + 60_000));
-  const range = { from: start, to: start + 26 * 30_000 }, seen: (string | number)[] = [];
+  const range = { from: start, to: start + 36 * 30_000 }, seen: (string | number)[] = [];
   const twoPages = async () => {
     let cursor = originalsCursor(range), done = false;
     for (let i = 0; !done && i < 4; i++) {
@@ -53,14 +53,14 @@ it('reads no more than 20 bundles in a step, including when a manifest is split 
         return true;
       });
       expect(step.processed).toBeLessThanOrEqual(ORIGINALS_PER_STEP);
-      if (i === 0) expect(step.processed).toBe(20);
+      if (i === 0) expect(step.processed).toBe(30);
       cursor = step.cursor;
       done = step.done;
     }
     return done;
   };
   expect(await twoPages()).toBe(true);
-  expect(seen).toEqual(Array.from({ length: 27 }, (_, i) => i === 1 ? 'manifest-missing' : i === 2 ? 'bundle-missing' : start + 30_000 * i));
+  expect(seen).toEqual(Array.from({ length: 37 }, (_, i) => i === 1 ? 'manifest-missing' : i === 2 ? 'bundle-missing' : start + 30_000 * i));
 });
 
 it.each(['gzip', 'raw'])('requires the %s checksum even when the other checksum matches', async which => {
@@ -79,7 +79,7 @@ it.each(['gzip', 'raw'])('requires the %s checksum even when the other checksum 
   expect(result).toHaveBeenCalledExactlyOnceWith(start, 'checksum-mismatch');
 });
 
-it('checks the deadline between bundles and leaves the next one unread', async () => {
+it('checks the deadline between bundles and leaves the next one, already being read, to the next step', async () => {
   const { bucket, put } = fixtureArchive();
   put(start); put(start + 30_000);
   const range = { from: start, to: start + 30_000 };
@@ -89,7 +89,8 @@ it('checks the deadline between bundles and leaves the next one unread', async (
     const step = await new GhostOriginals(bucket).step(range, originalsCursor(range), 10_000, () => { elapsed = 10_000; return true; });
     expect(step.processed).toBe(1);
     expect(step.done).toBe(false);
-    expect(bucket.get).toHaveBeenCalledTimes(2);
+    expect(step.cursor.after).toContain(`/${start}-`);
+    expect(bucket.get).toHaveBeenCalledTimes(4);
   } finally { time.mockRestore(); }
 });
 

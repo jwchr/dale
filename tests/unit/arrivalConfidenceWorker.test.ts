@@ -351,7 +351,28 @@ describe('archive backfill (manual, bounded, idempotent)', () => {
     expect(backfill.status()).toMatchObject({ day: '2026-11-09', contextsRead: 1, batchesReplayed: 1 });
     await runToEnd(backfill, h.spare, LATER + 60_000);
     expect(backfill.status()).toMatchObject({ state: 'done', contextsRead: 4, objectsRead: 4, batchesReplayed: 3, contextUnavailable: 1 });
-    expect(a.counts().gets).toBe(8);
+    // Four batches, four schedules, and three batches read ahead that a stop at a new schedule left for the next step.
+    expect(a.counts().gets).toBe(11);
+  });
+  it('reads four batches at once and replays them in order, whichever answers first', async () => {
+    const run = async (slow: boolean) => {
+      const h = harness(), a = archive();
+      const times = Array.from({ length: 12 }, (_, i) => at('20261109', '06:58') + i * 60_000);
+      const keys = times.map(time => a.putBatch(time, [record('T1@20261109', time, time < at('20261109', '07:04') ? undefined : [0, '1'])], 'ctx', ds.meta.feedVersion));
+      let open = 0, most = 0;
+      if (slow) a.hooks.onGet = async key => {
+        most = Math.max(most, ++open);
+        await new Promise(resolve => setTimeout(resolve, 14 - keys.indexOf(key)));
+        open--;
+      };
+      await runToEnd(new ArrivalBackfill(h.storage, h.confidence, a.reader, ds, 'ctx', `apply:${LATER + 24 * 3600_000}`), h.spare);
+      return { most, gets: a.counts().gets, rows: h.db.prepare('SELECT * FROM dale_arrival_rows').all() };
+    };
+    const together = await run(true), plain = await run(false);
+    expect(together.most).toBe(4);
+    expect(together.gets).toBe(12);
+    expect(together.rows).toEqual(plain.rows);
+    expect(together.rows.length).toBeGreaterThan(0);
   });
   it('records a failed derivation and advances to the next verified batch', async () => {
     const h = harness(), a = archive(), day = '20261109';
@@ -404,7 +425,9 @@ describe('archive backfill (manual, bounded, idempotent)', () => {
     const old = a.putSchedule('older-version');
     ['07:01', '07:02', '07:03'].forEach((t) => a.putBatch(at('20261109', t), [record('T1@20261109', at('20261109', t), [0, '1'])], old, 'older-version'));
     let clock = 0, batchReads = 0;
-    a.hooks.onGet = (k) => { if (k.includes('/batches/') && ++batchReads === 2) clock += 5_000; return undefined; }; // the second batch read finds the step's time used up
+    // The second batch arrives after the first is counted, with the step's time used up.
+    a.hooks.onGet = (k) => k.includes('/batches/') && ++batchReads === 2
+      ? new Promise<void>(resolve => setTimeout(() => { clock += 5_000; resolve(); }, 30)) : undefined;
     const backfill = new ArrivalBackfill(h.storage, h.confidence, a.reader, ds, 'ctx', `dry-run:${LATER + 24 * 3600_000}`, () => clock);
     await backfill.step(LATER, h.spare); // 2026-11-08
     await backfill.step(LATER + 1000, h.spare);

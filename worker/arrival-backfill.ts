@@ -6,7 +6,7 @@ import { gunzipCapped } from './bounded-body';
 // setting ARRIVAL_BACKFILL to "dry-run:<deadline ms>", "apply:<deadline ms>" or "check:<deadline ms>" (at most 48 hours
 // ahead), with an optional first day (":YYYY-MM-DD") to carry on where an earlier one stopped. Apply also notes each
 // day's schedule. Check changes no history: it looks up every replayed arrival, then compares both histories. See
-// docs/ARRIVAL_CONFIDENCE.md. Each step runs inside the history alarm: one list call and at most 120 object reads,
+// docs/ARRIVAL_CONFIDENCE.md. Each step runs inside the history alarm: one list call and at most 200 object reads,
 // with R2 operations reserved in the archive's own ledger and SQLite writes from the spare daily margin only.
 // Replays are idempotent: every cell counts a service date once. Health shows counts only, never keys or samples.
 import { deriveArrivals, type ArrivalEvent, type Continuity, type GpsContinuity } from '../src/domain/arrivalConfidence';
@@ -26,7 +26,9 @@ export interface ArchiveReader {
   list(options: { prefix: string; limit: number; startAfter?: string }): Promise<{ objects: { key: string; size: number }[]; truncated: boolean }>;
   get(key: string): Promise<{ size: number; arrayBuffer(): Promise<ArrayBuffer> } | null>;
 }
-export const BACKFILL_STEP_OBJECTS = 120, BACKFILL_STEP_MS = 5_000, MAX_LEASE_MS = 48 * 3600_000;
+/** One read after another, a live step got through about 50 batches in its 5 seconds (Dec 2026); four at a time, up to about 200. */
+export const BACKFILL_STEP_OBJECTS = 200, BACKFILL_STEP_MS = 5_000, MAX_LEASE_MS = 48 * 3600_000;
+const READ_AHEAD = 4;
 /** Spare SQLite write units the backfill always leaves for live folds, archive catch-up and a schedule rollover. */
 export const BACKFILL_KEEP_WRITES = 2500, STEP_BOOKKEEPING_WRITES = 3;
 /** Different schedules remembered for one date. One more counts as a schedule that cannot be read. */
@@ -167,7 +169,7 @@ export class ArrivalBackfill {
       this.save(state); return;
     }
     if (state.noting) return this.note(state, now, reserve);
-    // One list, up to 120 batch reads and one schedule read.
+    // One list, up to 200 batch reads and one schedule read.
     if (!this.reserveOperations(1, BACKFILL_STEP_OBJECTS + 1, now)) {
       this.stopped?.('r2-budget', now); this.nextStepAt = now + 3600_000; this.save(state); return;
     }
@@ -200,14 +202,25 @@ export class ArrivalBackfill {
     }
     const events: ArrivalEvent[] = [];
     let processed = 0, failed = false;
-    for (const key of keys) {
+    const reading = new Map<string, ReturnType<ArrivalBackfill['readBatch']>>();
+    for (const [i, key] of keys.entries()) {
       if (this.timer() >= this.stepEnd) break;
+      for (const ahead of keys.slice(i, i + READ_AHEAD)) {
+        if (reading.has(ahead) || this.deferred?.key === ahead) continue;
+        const value = this.readBatch(ahead);
+        // A step can stop before it takes a batch it began to read; that read's failure is then nobody's.
+        value.catch(() => {});
+        reading.set(ahead, value);
+      }
       try {
         let body;
         if (this.deferred?.key === key) body = this.deferred.body;
         else {
+          // Counts batches used. The ledger has paid for every read, taken or not.
           next.objectsRead++;
-          body = await this.readBatch(key, next);
+          const value = await reading.get(key)!;
+          reading.delete(key);
+          if (typeof value === 'string') next[value]++; else body = value;
         }
         if (body) {
           // A schedule not yet in memory loads only as the first object of a step, so it has the step's time.
@@ -316,18 +329,18 @@ export class ArrivalBackfill {
     if (result === 'refused') { this.nextStepAt = now + 3600_000; return; }
     if (result === 'done' || result === 'not-covered') { finished(result === 'done'); this.save(next); }
   }
-  /** One archived batch: undefined when missing, corrupt or altered (counted). R2 trouble throws Transient. */
-  private async readBatch(key: string, next: BackfillState): Promise<{ contextKey: string; feedVersion: string } | undefined> {
+  /** One archived batch, or the count it belongs in when it is missing, corrupt or altered. R2 trouble throws Transient. */
+  private async readBatch(key: string): Promise<{ contextKey: string; feedVersion: string } | 'unreadable' | 'checksumFailures'> {
     const object = await this.io(this.bucket.get(key));
-    if (!object || object.size > 4 * MAX_BATCH_RAW) { next.unreadable++; return; }
+    if (!object || object.size > 4 * MAX_BATCH_RAW) return 'unreadable';
     let raw: Uint8Array<ArrayBuffer>;
     try { raw = await this.gunzip(await this.io(object.arrayBuffer()), MAX_BATCH_RAW); }
-    catch (error) { if (error instanceof Transient) throw error; next.unreadable++; return; }
+    catch (error) { if (error instanceof Transient) throw error; return 'unreadable'; }
     // The archive key carries the raw SHA-256: an altered or truncated object is refused, never replayed.
-    if (await sha(raw) !== BATCH_KEY.exec(key)![3]) { next.checksumFailures++; return; }
+    if (await sha(raw) !== BATCH_KEY.exec(key)![3]) return 'checksumFailures';
     let body: { contextKey?: unknown; feedVersion?: unknown };
-    try { body = JSON.parse(new TextDecoder().decode(raw)); } catch { next.unreadable++; return; }
-    if (!body || typeof body.contextKey !== 'string' || typeof body.feedVersion !== 'string') { next.unreadable++; return; }
+    try { body = JSON.parse(new TextDecoder().decode(raw)); } catch { return 'unreadable'; }
+    if (!body || typeof body.contextKey !== 'string' || typeof body.feedVersion !== 'string') return 'unreadable';
     return body as { contextKey: string; feedVersion: string };
   }
   /**

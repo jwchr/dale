@@ -346,6 +346,44 @@ describe('nightly train lateness', () => {
     expect(h.db.prepare('SELECT COUNT(*) AS n FROM dale_train_lines WHERE day=?').get(day)!.n).toBe(0);
   });
 
+  it('counts a leftover day and the next full day of single files inside one UTC day of its own limits', async () => {
+    // Dec 27, 2026: Dec 25 finished late, and Dec 26 then stopped at 94% on the daily read limit.
+    const h = harness(), next = '20261202', nextWindow = trainLatenessWindow(next);
+    const polls = (service: string, { start, cutoff }: typeof window) => {
+      for (let at = start; at <= cutoff; at += 30_000) h.single(answer(at, [train(at % 750, at, service)]));
+    };
+    polls(date, window); polls(next, nextWindow);
+    await h.job.step(morning, 5000);
+    await h.job.step(morning, 5000);
+    expect(h.read().days).toHaveLength(0);
+    const utcMidnight = Date.parse('2026-12-03T00:00:00Z');
+    await finish(h, utcMidnight);
+    await finish(h, nextWindow.cutoff + 15 * MINUTE, isoDate(next));
+    const { used } = h.job.health(nextWindow.cutoff + 15 * MINUTE).budget;
+    expect(used.b).toBeGreaterThan(12_000);
+    expect(h.notice).not.toHaveBeenCalled();
+  }, 60_000);
+
+  it('tries again at once when a Worker with another limit starts, and keeps waiting under the same one', async () => {
+    const h = harness(), item = answer(window.start, [train(24, window.start, date)]);
+    h.single(item);
+    await h.job.step(morning, 5000);
+    await h.job.step(morning, 5000);
+    h.db.prepare("UPDATE dale_train_control SET body=json_set(body, '$.used.b', ?)").run(LIMITS.b);
+    await h.job.step(morning, 5000);
+    expect(h.job.health(morning)).toMatchObject({ state: 'limited', reason: 'class-b' });
+    expect(h.job.health(morning).lastRefusedLimit).toEqual({ reason: 'class-b', at: morning });
+    const calls = h.bucket.list.mock.calls.length;
+    await h.make().step(morning + MINUTE, 5000);
+    expect(h.bucket.list).toHaveBeenCalledTimes(calls);
+    // The stop left by the Worker before this one: 7,200 reads used, and no note of the limit that stopped it.
+    h.db.prepare("UPDATE dale_train_control SET body=json_remove(json_set(body, '$.used.b', 7190), '$.lastLimit.allowed')").run();
+    const updated = h.make();
+    expect(updated.hasWork(morning + MINUTE)).toBe(true);
+    for (let n = 0; n < 5 && !h.read().days.length; n++) await updated.step(morning + MINUTE, 5000);
+    sameDay(h, direct(date, [item]));
+  });
+
   it('coalesces overlapping steps', async () => {
     const h = harness();
     h.single(answer(window.start));
@@ -586,7 +624,7 @@ describe('nightly train lateness', () => {
     const runs: string[] = [];
     let done = false, trains = true;
     vi.spyOn(TransitTrouble.prototype, 'newestDayDone').mockImplementation(() => done);
-    vi.spyOn(TransitTrouble.prototype, 'step').mockImplementation(async () => { runs.push('bus'); });
+    vi.spyOn(TransitTrouble.prototype, 'step').mockImplementation(async () => { runs.push('bus'); return false; });
     vi.spyOn(TrainLateness.prototype, 'hasWork').mockImplementation(() => trains);
     vi.spyOn(TrainLateness.prototype, 'step').mockImplementation(async () => { runs.push('train'); });
     const net: typeof fetch = async url => String(url).endsWith('authenticateUser')
@@ -616,6 +654,29 @@ describe('nightly train lateness', () => {
     await wake('bus');
     await wake('train');
   });
+
+  it.each([[true, 3_000, 4], [true, 9_000, 3], [false, 3_000, 1]] as const)(
+    'one wake gives an old bus day whole steps while it moves (%s, %i ms each): %i, all before the next wake', async (moves, took, steps) => {
+      const h = harness();
+      let now = morning, ran = 0;
+      const lefts: number[] = [];
+      vi.spyOn(TransitTrouble.prototype, 'newestDayDone').mockReturnValue(true);
+      vi.spyOn(TrainLateness.prototype, 'hasWork').mockReturnValue(false);
+      vi.spyOn(TransitTrouble.prototype, 'step').mockImplementation(async (_, left) => { ran++; lefts.push(left); now += took; return moves; });
+      const net: typeof fetch = async url => String(url).endsWith('authenticateUser')
+        ? Response.json({ Authenticated: 'True', UserToken: SECRET }) : new Response(answer(now).raw.buffer);
+      const actor = new (createFeedClass(h.ds, net, () => now))({ storage: h.storage, blockConcurrencyWhile: async fn => fn() }, {
+        HISTORY_COLLECTION: 'enabled', HISTORY_ARCHIVE: h.bucket, TRANSIT_TROUBLE: 'on',
+        NJT_API_USERNAME: SECRET, NJT_API_PASSWORD: SECRET,
+      } as never);
+      await actor.fetch(new Request('https://worker.invalid/v1/collection'));
+      now = Math.max(now, (await h.storage.getAlarm()) ?? now);
+      await h.storage.deleteAlarm();
+      await actor.alarm();
+      expect(ran).toBe(steps);
+      expect(lefts.every(left => left >= 5_000)).toBe(true);
+      expect(now).toBeLessThan((await h.storage.getAlarm())!);
+    });
 
   it('requires the public bus day and the newest ghost count when the ghost reader is enabled', () => {
     const h = harness();
