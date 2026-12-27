@@ -106,6 +106,13 @@ describe('keeping each half hour', () => {
     history.observe(at('14:02'), upper(at('14:02'), 1));
     expect(h.saved()['20261214']!['upper-ToNY']!.slice(20, 28)).toEqual([10, 11, 12, 13, 14, 15, 16, 17]);
   });
+  it('counts a half hour that is saved after the day it belongs to was read', () => {
+    const h = harness({ 20261207: day(20, 47), 20261208: day(20, 47) }), history = h.make();
+    history.observe(at('23:45'), upper(at('23:45'), 40));
+    expect(history.forecast(at('00:00', '2026-12-15'))).toMatchObject({ dates: 2 });
+    history.observe(at('00:01', '2026-12-15'), upper(at('00:01', '2026-12-15'), 12));
+    expect(history.forecast(at('00:02', '2026-12-15'))).toMatchObject({ dates: 3 });
+  });
   it('reports a half hour it has to give up', () => {
     const h = harness(), history = h.make();
     h.allow(false);
