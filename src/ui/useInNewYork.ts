@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from 'react';
 import { inNewYork } from '../domain/inNewYork';
 
 const RECHECK_MS = 5 * 60_000;
+/** A little longer than the recheck, so a routine recheck never blinks the answer it is about to repeat. */
+const STALE_MS = RECHECK_MS + 30_000;
 
 export function useInNewYork(enabled: boolean): boolean {
   const [inside, setInside] = useState(false);
@@ -11,10 +13,12 @@ export function useInNewYork(enabled: boolean): boolean {
   useEffect(() => {
     if (!enabled || !navigator.geolocation || !navigator.permissions) return;
     // Back on the screen after a while: an old answer is dropped, not shown until the new one arrives.
-    if (Date.now() - answeredAt.current > RECHECK_MS) setInside(false);
+    const dropOld = () => { if (Date.now() - answeredAt.current > STALE_MS) setInside(false); };
+    dropOld();
     let stopped = false, reading = 0, permission: PermissionStatus | undefined;
     const read = () => {
       if (stopped || document.visibilityState === 'hidden') return;
+      dropOld();
       const id = ++reading, answer = (yes: boolean) => { if (stopped || id !== reading) return; answeredAt.current = Date.now(); setInside(yes); };
       if (permission?.state !== 'granted') { answer(false); return; }
       navigator.geolocation.getCurrentPosition(({ coords }) => answer(inNewYork(coords.latitude, coords.longitude, coords.accuracy)),
