@@ -59,11 +59,22 @@ describe('reports on the way', () => {
       report('I-80 eastbound : Crash', 'Crash on I-80 eastbound at Exit 34 (Wharton)'),
       report('New Jersey Turnpike/I-95 northbound : Crash', 'Crash on I-95 northbound (Edison Twp)'),
       report('I-95 northbound : Crash', 'ConnDOT: Crash on I-95 northbound (Leonia)'),
-      report('George Washington Bridge eastbound : Delays', 'Delays on George Washington Bridge eastbound'),
       report('George Washington Bridge eastbound : Truck restrictions', 'No trucks over 80 tons'),
       { ...i80, pubDate: '2026-12-26T17:00:00-05:00' },
     ];
     expect(read({ incidents: out }).reports).toEqual([]);
+  });
+  it('leaves a posted bridge or tunnel delay to the live minutes, and shows it when there are none', () => {
+    const posted = [report('George Washington Bridge eastbound : Delays', 'Delays on George Washington Bridge eastbound'), report('Lincoln Tunnel eastbound : Delays', 'Delays on Lincoln Tunnel eastbound')];
+    const times = [bridge('Upper', 'ToNY', 50), bridge('Lower', 'ToNY', 33), row('Lincoln Tunnel', 'ToNY', 43)];
+    expect(read({ congestion: posted, times })).toMatchObject({ reports: [], lincolnReports: [] });
+    expect(read({ congestion: posted })).toMatchObject({ reports: [{ road: 'GW Bridge' }], lincolnReports: [{ road: 'Lincoln Tunnel' }] });
+  });
+  it('tells apart two backups on the same stretch', () => {
+    const express = { ...i95, description: String(i95.description).replace('local', 'express') };
+    const { reports } = read({ congestion: [i95, express] });
+    expect(reports.map(({ text }) => text)).toEqual([reports[0]!.text, reports[0]!.text]);
+    expect(new Set(reports.map(({ id }) => id)).size).toBe(2);
   });
   it('keeps Lincoln Tunnel roads apart, says a report once, and says when reports are not coming in', () => {
     const helix = report('NJ 495 eastbound : Delays', 'Delays on NJ 495 Eastbound from New Jersey Turnpike (Secaucus) to Lincoln Tunnel (Weehawken Twp), All lanes open');
@@ -76,7 +87,9 @@ describe('reports on the way', () => {
   it('adds the Port Authority\'s own open bridge messages, but not "heavy traffic" ones', () => {
     const alert = (SentMessage: string, more: LatestItem = {}): LatestItem => ({ SentMessage, SentDate: '12/27/2026', SentTime: '22:03:46', state: 'Open', ...more });
     const crash = alert('GWB upper level to NY: 1 lane blocked due to an accident. Updates are posted when situations change.');
+    const tidyCrash = String(crash.SentMessage), both = alert('GWB upper level to NY: 2 lanes closed, heavy traffic on the approach.');
+    expect(read({ alerts: [both] }).reports.map(({ text }) => text)).toEqual([both.SentMessage]);
     expect(read({ alerts: [crash, alert('GWB to NY: 40 minute delays due to heavy traffic volume'), alert('GWB to NJ: 1 lane blocked'), { ...crash, state: 'Closed' }, { ...crash, SentTime: '18:00:00' }] }).reports)
-      .toEqual([{ road: 'GW Bridge', kind: '', text: 'GWB upper level to NY: 1 lane blocked due to an accident.', posted: Date.parse('2026-12-27T17:03:46-05:00') }]);
+      .toEqual([{ id: tidyCrash, source: 'Port Authority', road: 'GW Bridge', kind: '', text: 'GWB upper level to NY: 1 lane blocked due to an accident.', posted: Date.parse('2026-12-27T17:03:46-05:00') }]);
   });
 });

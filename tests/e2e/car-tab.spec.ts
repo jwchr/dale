@@ -115,10 +115,11 @@ test('a server without a forecast shows none, and one that fails says so', async
 
 test('the time asks again on a tap and keeps the last minutes when that fails', async ({ page }) => {
   await openCar(page);
-  let release: () => void = () => {}, status = 200;
+  let release: (() => void) | undefined, status = 200;
   await page.unroute(api + '/v1/latest');
   await page.route(api + '/v1/latest', async route => {
     await new Promise<void>(go => { release = go; });
+    release = undefined;
     await route.fulfill({ status, headers: cors, json: latest(21) });
   });
   const refresh = page.locator('.car-refresh'), upper = page.locator('.car-sign').first();
@@ -126,12 +127,14 @@ test('the time asks again on a tap and keeps the last minutes when that fails', 
   await refresh.click();
   await expect(refresh).toContainText('Checking…');
   await expect(upper).toContainText('50');
-  release();
+  await expect.poll(() => !!release).toBe(true);
+  release!();
   await expect(upper).toContainText('21');
   status = 503;
   await refresh.click();
   await expect(refresh).toContainText('Checking…');
-  release();
-  await expect(refresh).toContainText('Check failed');
+  await expect.poll(() => !!release).toBe(true);
+  release!();
+  await expect(refresh).toContainText('Check failed · Port Authority, 7:48 AM');
   await expect(upper).toContainText('21');
 });
