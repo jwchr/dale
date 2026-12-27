@@ -70,6 +70,8 @@ export class CrossingHistory {
       const day = this.read(date) ?? {};
       for (const [key, value] of Object.entries(middles) as [CrossingKey, number][]) (day[key] ??= Array<null>(SLOTS).fill(null))[slot] = value;
       this.storage.sql.exec('INSERT INTO dale_crossing_days(date,body) VALUES(?,?) ON CONFLICT(date) DO UPDATE SET body=excluded.body', date, JSON.stringify(day));
+      // The last half hour of a day, or one that had to wait, can land after that day's forecast was made.
+      if (this.made && date < this.made.today) this.made = undefined;
       return true;
     } catch { return false; }
   }
@@ -79,7 +81,7 @@ export class CrossingHistory {
     return row && JSON.parse(String(row.body)) as HalfHours;
   }
 
-  /** Worked out once a day: only whole past days count. */
+  /** Worked out once a day, and again when a past day gains a half hour. */
   forecast(now: number): ForecastResponse {
     const today = localYmd(now, EASTERN);
     if (this.made?.today === today) return this.made.body;
