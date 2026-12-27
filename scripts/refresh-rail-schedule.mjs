@@ -2,7 +2,7 @@
 // Keeps the published train timetable the same as NJ Transit's, with nobody having to rebuild it by hand.
 //   node scripts/refresh-rail-schedule.mjs --out public/data/rail.json   before each site build (.github/workflows/ci.yml)
 //   node scripts/refresh-rail-schedule.mjs --check                       four times a day (.github/workflows/train-timetable.yml)
-// A file that cannot be read, does not cover today or lost most of its trains is never published: riders keep the last good one.
+// A file that cannot be read, leaves out a day it is needed for or lost most of its trains is never published: riders keep the last good one.
 import { appendFileSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -15,21 +15,30 @@ const SAVED = new URL('../public/data/rail.json', import.meta.url);
 const covers = (schedule, day) => schedule.feedStart <= day && schedule.feedEnd >= day;
 
 /** Why this new timetable must not replace the old one, or undefined when it may. */
-export function railRefusal(next, old, today) {
-  if (!covers(next, today)) return `it runs from ${next.feedStart} to ${next.feedEnd}, which leaves out today`;
+export function railRefusal(next, old, now) {
+  const today = localYmd(now, RAIL_TIME_ZONE);
+  // Last night's trains run until about 3 AM on the day before's timetable.
+  const first = localYmd(now - 4 * 3_600_000, RAIL_TIME_ZONE), last = addDays(today, 6);
+  const runs = `it runs from ${next.feedStart} to ${next.feedEnd}, which leaves out`;
+  if (!covers(next, today)) return `${runs} today`;
+  if (!covers(old, today)) return undefined;
   let before = 0, after = 0;
-  for (let i = 0; i < 7; i++) {
-    const day = addDays(today, i), was = dailyTrains(old, day), now = dailyTrains(next, day);
-    if (was && now) { before += was.length; after += now.length; }
+  for (let day = first; day <= last; day = addDays(day, 1)) {
+    const was = dailyTrains(old, day), will = dailyTrains(next, day);
+    if (!was) continue;
+    if (!will) return `${runs} ${day}`;
+    before += was.length;
+    after += will.length;
   }
   return after * 2 < before ? `it lists ${after} trains for the coming week where the last one had ${before}` : undefined;
 }
 
 /** NJ Transit's timetable when it is good, else the one riders have, else the one saved in the repository. */
-export function pickRailSchedule({ next, live, saved }, today) {
+export function pickRailSchedule({ next, live, saved }, now) {
+  const today = localYmd(now, RAIL_TIME_ZONE);
   // The saved copy is only as new as the last time somebody committed it, so the published one goes first.
   const last = live && (covers(live, today) || !covers(saved, today)) ? live : saved;
-  const refusal = next instanceof Error ? next.message : railRefusal(next, last, today);
+  const refusal = next instanceof Error ? next.message : railRefusal(next, last, now);
   return refusal ? { schedule: last, refusal } : { schedule: next };
 }
 
@@ -49,7 +58,7 @@ async function main() {
   ]);
   const { schedule, refusal } = pickRailSchedule({
     next, live: live instanceof Error ? undefined : live, saved: parseRailSchedule(JSON.parse(readFileSync(SAVED, 'utf8'))),
-  }, localYmd(Date.now(), RAIL_TIME_ZONE));
+  }, Date.now());
   if (live instanceof Error) console.log(`::warning::The published train timetable could not be read: ${live.message}.`);
   if (refusal) console.log(`::${check ? 'error' : 'warning'}::NJ Transit's train timetable was not used: ${refusal}. Riders keep the last good one.`);
   if (out) {
