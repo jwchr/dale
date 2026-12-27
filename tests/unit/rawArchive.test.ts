@@ -2813,6 +2813,25 @@ describe('raw pack writer', () => {
     expect(readRawPack(packed(h)[0]![1]).answers).toHaveLength(1);
   });
 
+  it('saves the newer quarters when one can never be built, keeps that one, and saves it once it can be', async () => {
+    const h = await harness({ packs: 'weather-poll', overflow: true });
+    const times = Array.from({ length: 6 }, (_, i) => start + i * 15 * minute);
+    for (const time of times) await h.raw.capture([weather(time, undefined, body(`[${time}]`))], start, []);
+    const damaged = h.db.prepare('UPDATE dale_raw_packing SET gzip=? WHERE received_at=?');
+    const good = h.db.prepare('SELECT gzip FROM dale_raw_packing WHERE received_at=?').get(times[0]!)!.gzip as Uint8Array;
+    damaged.run(good.map(byte => byte ^ 1), times[0]!);
+    const saved = () => packed(h).flatMap(([, bytes]) => readRawPack(bytes).answers.map(answer => answer.manifest.receivedAt)).sort();
+    // The waits after a failure double, up to an hour.
+    let now = start + 3 * 60 * minute;
+    for (let i = 0; i < 12; i++, now += 61 * minute) await h.raw.capture([], now, []);
+    expect(saved()).toEqual(times.slice(1));
+    expect(h.raw.status()).toMatchObject({ packingNow: 1, missing: 0 });
+    damaged.run(good, times[0]!);
+    await h.raw.capture([], now, []);
+    expect(saved()).toEqual(times);
+    expect(h.raw.status()).toMatchObject({ packingNow: 0, missing: 0 });
+  });
+
   it('restores a compressed empty body without dropping its manifest', async () => {
     const h = await harness({ packs: 'weather-poll' });
     await h.raw.capture([weather(start, undefined, new Uint8Array())], start, []);

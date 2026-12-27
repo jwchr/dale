@@ -23,6 +23,8 @@ export function rawPackFeeds(value = '') {
 const HOUR = 3_600_000, WAIT = 120_000, MARK_KEEP = 48 * HOUR;
 const PACK_BYTES = 8_000_000, INDEX_ALLOWANCE = 4096, HOLD_KEEP_WRITES = 150_000;
 const PACKS_PER_POLL = 3;
+/** Failed packs remembered at once. SQLite here takes 100 values a query, two for each. */
+const ASIDE_MAX = 40;
 export const rawHour = (at: number) => new Date(at).toISOString().slice(0, 13);
 const hourStart = (hour: string) => Date.parse(hour + ':00:00Z');
 export const rawHourDue = (hour: string, now: number) => now >= hourStart(hour) + HOUR + WAIT;
@@ -57,6 +59,8 @@ export class RawPacking {
   private packed: boolean;
   private closed: boolean;
 
+  /** In memory only: after a restart every quarter is tried again, oldest first. */
+  private aside = new Map<string, { feed: RawFeed; quarter: number }>();
   constructor(private storage: RawHeldStorage, private feeds: ReadonlySet<string>, private reserve: Reserve,
     private saveSync: (state: RawArchiveState, manifest?: Manifest) => void, private clock?: () => number,
     private afterHold?: (manifest: Manifest) => void) {
@@ -170,8 +174,11 @@ export class RawPacking {
 
   due(now: number) {
     if (!this.packing) return;
+    // Oldest first, but a pack that failed goes after the others: one that can never be built must not hold them up.
+    const aside = [...this.aside.values()];
     const next = this.sql.exec(`SELECT feed,quarter FROM dale_raw_packing WHERE quarter<=? AND piece=0
-      ORDER BY quarter,feed LIMIT 1`, now - WAIT - RAW_PACK_QUARTER_MS).toArray()[0];
+      ORDER BY ${aside.map(() => '(feed=? AND quarter=?),').join('')}quarter,feed LIMIT 1`,
+    now - WAIT - RAW_PACK_QUARTER_MS, ...aside.flatMap(({ feed, quarter }) => [feed, quarter])).toArray()[0];
     if (!next) return;
     const feed = String(next.feed) as RawFeed, quarter = Number(next.quarter);
     const answers: Held[] = [];
@@ -348,7 +355,11 @@ export class RawPacking {
         const sum = await sha256(bytes), key = this.key(batch, digestHex(sum));
         await io.prove(ops, key, bytes, 'application/octet-stream', sum, now);
         this.finishPack(batch, key);
-      })) break;
+      })) {
+        if (this.aside.size < ASIDE_MAX) this.aside.set(`${batch.feed}/${batch.quarter}`, { feed: batch.feed, quarter: batch.quarter });
+        break;
+      }
+      this.aside.delete(`${batch.feed}/${batch.quarter}`);
     }
 
     for (const h of [...new Set([...io.openHours(), ...this.marks().filter(mark => mark.closedAt === null).map(mark => mark.hour)])].sort()) {
