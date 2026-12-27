@@ -44,3 +44,20 @@ test('a bus that stands still is stopped, and one that goes quiet shows no speed
   await page.clock.fastForward(5 * 60_000);
   await expect(speed).toHaveCount(0);
 });
+
+test('a newest report off the road shows no speed from the report before it', async ({ page }) => {
+  const bus = { meters: 500, at: NOW - 5_000, offRoad: false };
+  const screen = await follow(page, 'en', { moving: () => bus });
+  const speed = screen.locator('.bus-check-speed');
+  const report = async (offRoad: boolean) => {
+    bus.meters += 402.3; bus.at += 30_000; bus.offRoad = offRoad;
+    const answer = page.waitForResponse('**/v1/live?**');
+    await page.clock.fastForward(30_000); await answer;
+  };
+  await report(false); await report(false);
+  await expect(speed.locator('.bus-check-num').first()).toHaveText(/^30\smph/);
+  await report(true);
+  await expect(speed.locator('.bus-check-measuring')).toHaveCount(3);
+  await report(false);
+  await expect(speed.locator('.bus-check-num').first()).toHaveText(/^30\smph/);
+});

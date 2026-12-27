@@ -16,8 +16,8 @@ export async function follow(page: Page, lang: 'en' | 'es', { accuracy = 12, den
   /** Where the bus's GPS puts it: just short of the live stop with the report, or just past it with no report.
    * Five and five and a half minutes on, since the first position is miles back. */
   gps?: () => 'short' | 'past' | undefined;
-  /** The bus on a straight synthetic road through the stops: meters covered since the first stop, and when it said so. */
-  moving?: () => { meters: number; at: number };
+  /** The bus on a straight synthetic road through the stops: meters covered since the first stop, and when it said so; or about a kilometer off that road. */
+  moving?: () => { meters: number; at: number; offRoad?: boolean };
 } = {}) {
   const dataset = structuredClone(demoDataset);
   dataset.meta = { ...dataset.meta, demo: false, realtime: { provider: 'njt-bus-g2' } };
@@ -59,9 +59,9 @@ export async function follow(page: Page, lang: 'en' | 'es', { accuracy = 12, den
   await page.route(API + '/v1/live?**', route => {
     if (down()) return route.fulfill({ status: 503, headers: cors });
     if (road && moving) {
-      const { meters, at } = moving();
+      const { meters, at, offRoad } = moving(), spot = road.at(meters);
       return route.fulfill({ headers: cors, json: { v: 1, source: LIVE_SOURCE, feedVersion: dataset.meta.feedVersion, tripInstanceId: TRIP, receivedAt: at + 2_000,
-        vehicles: { state: 'ok' }, updates: { state: 'ok' }, updatedAt: at, skippedStops: [], observations: [{ tripInstanceId: TRIP, vehicleId: 'synthetic-bus', observedAt: at, ...road.at(meters) }],
+        vehicles: { state: 'ok' }, updates: { state: 'ok' }, updatedAt: at, skippedStops: [], observations: [{ tripInstanceId: TRIP, vehicleId: 'synthetic-bus', observedAt: at, lat: spot.lat + (offRoad ? 0.01 : 0), lon: spot.lon }],
         predictions: [{ stopIndex: 2, at: NOW + 30 * 60_000, observedAt: at, kind: 'departure' }] } });
     }
     const stopIndex = liveStop();
