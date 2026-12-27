@@ -110,6 +110,31 @@ export function metres(a: { lat: number; lon: number }, b: { lat: number; lon: n
   return Math.hypot((a.lon - b.lon) * kx, (a.lat - b.lat) * 110_540);
 }
 
+/** NJ Transit can label a bus with its next trip while it finishes the one before, often on the same streets the
+ *  other way. Fixes from more than this long before the trip leaves its first stop say nothing about this trip. */
+export const GPS_BEFORE_START_MS = 3 * 60_000;
+
+/**
+ * Whether a fix can belong to the run itself. A bus waiting at Port Authority for its next trip into New York already
+ * reports that trip, sometimes hours ahead: read as progress it had "reached" the last stop, and the real run was
+ * never counted (Dec 26, 2026). So nothing counts from before the start, and a fix at the last stop does not count in
+ * the first half of the scheduled run, when a bus still there has yet to drive out to its first stop.
+ */
+export function onTripRun(fix: Pick<Fix, 'at' | 'lat' | 'lon'>, startsAt: number, endsAt: number, last: Stop | undefined): boolean {
+  if (fix.at < startsAt - GPS_BEFORE_START_MS) return false;
+  return fix.at >= startsAt + (endsAt - startsAt) / 2 || last?.lat === undefined || last.lon === undefined
+    || metres({ lat: last.lat, lon: last.lon }, fix) > AT_STOP_M;
+}
+
+/**
+ * Whether a bus's reported position may be drawn along this trip, or measured along its road. As onTripRun, plus a bus
+ * already waiting at the trip's first stop: that is where the trip begins, however early it got there.
+ */
+export function placedOnTrip(fix: Pick<Fix, 'at' | 'lat' | 'lon'>, startsAt: number, endsAt: number, first: Stop | undefined, last: Stop | undefined): boolean {
+  return onTripRun(fix, startsAt, endsAt, last)
+    || first?.id !== last?.id && hasCoordinates(first) && metres(first, fix) <= AT_STOP_M;
+}
+
 export function tripProgress(input: ProgressInput): TripProgress {
   const { stops, times, boardIndex, alightIndex, now, milestones } = input;
   const reachedIndex = Math.max(boardIndex, ...milestones.map((m) => m.index));
@@ -156,8 +181,11 @@ export function tripProgress(input: ProgressInput): TripProgress {
 export type BusOnTrip = { kind: 'gps'; position: number; observedAt: number } | { kind: 'estimate'; position: number } | { kind: 'not-started'; startsAt: number } | { kind: 'unknown' };
 export function busOnTrip(stops: readonly (Stop | undefined)[], times: readonly number[], now: number, gps?: { lat: number; lon: number; observedAt: number }): BusOnTrip {
   const fix = gps && fixPosition(stops, 0, { lat: gps.lat, lon: gps.lon, at: gps.observedAt, accuracyM: 0 }, now);
-  if (gps && fix !== undefined) return { kind: 'gps', position: fix, observedAt: gps.observedAt };
+  const placed = gps && times.length > 1 && placedOnTrip({ ...gps, at: gps.observedAt }, times[0]!, times.at(-1)!, stops[0], stops.at(-1));
+  if (gps && fix !== undefined && placed !== false) return { kind: 'gps', position: fix, observedAt: gps.observedAt };
   if (times.length < 2) return { kind: 'unknown' };
   if (now < times[0]!) return { kind: 'not-started', startsAt: times[0]! };
+  // Due out, but GPS still shows the bus waiting at the far end: the timetable's estimate would be wrong too.
+  if (fix !== undefined) return { kind: 'unknown' };
   return { kind: 'estimate', position: timetablePosition(times, now) };
 }

@@ -11,21 +11,24 @@ useOpenTrip();
 
 const API = 'https://dale-live.test.workers.dev';
 const favorite = { id: 'dash', label: 'My commute', fromStopId: '2', toStopId: '3', routeIds: ['10'] };
-type Mode = 'live' | 'gps' | 'failed' | 'cancelled';
+type Mode = 'live' | 'gps' | 'parked' | 'failed' | 'cancelled';
+
+// The fixture trip's last stop, Port Authority, where its bus waits before the trip starts at 7:00.
+const PARKED = { lat: 40.757, lon: -73.991 };
 
 function batch(queries: DepartureRequest[], mode: Mode, now: number): DepartureBatch {
   const observedAt = now - 20_000;
   const items: DepartureReport[] = queries.map(query => {
     if (query.tripId !== 'T1' || query.serviceDate !== '20261104') return { query };
-    const gps = mode === 'gps' ? { gpsObservedAt: now - 15_000, gps: { tripInstanceId: 'T1@20261104', vehicleId: 'bus-A', observedAt: now - 15_000, lat: 40.875, lon: -74.0425 } } : {};
+    const gps = mode === 'gps' || mode === 'parked' ? { gpsObservedAt: now - 15_000, gps: { tripInstanceId: 'T1@20261104', vehicleId: 'bus-A', observedAt: now - 15_000, ...(mode === 'parked' ? PARKED : { lat: 40.875, lon: -74.0425 }) } } : {};
     const cancelled = mode === 'cancelled' ? { cancelledAt: observedAt } : {};
     return { query, updatedAt: observedAt, ...gps, ...cancelled, departure: { stopIndex: query.stopIndex, at: now + 300_000, observedAt, kind: 'departure' }, arrival: { stopIndex: query.toStopIndex, at: now + 2_400_000, observedAt, kind: 'arrival' } };
   });
   return { v: 1, source: LIVE_SOURCE, feedVersion: liveDataset.meta.feedVersion, receivedAt: now, vehicles: { state: 'ok', timestamp: now - 10_000 }, updates: { state: 'ok', timestamp: observedAt }, items };
 }
 
-async function setup(page: Page, mode: Mode, lang: 'en' | 'es' = 'en') {
-  await page.clock.install({ time: NOW });
+async function setup(page: Page, mode: Mode, lang: 'en' | 'es' = 'en', now = NOW) {
+  await page.clock.install({ time: now });
   await page.addInitScript(({ favorite, lang }) => {
     localStorage.setItem('arriba.favorites.v1.g2', JSON.stringify([favorite]));
     localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang, skin: 'household', theme: 'light', count: 3 }));
@@ -35,7 +38,7 @@ async function setup(page: Page, mode: Mode, lang: 'en' | 'es' = 'en') {
   await page.route(API + '/v1/departures?**', r => {
     if (mode === 'failed') return r.abort('failed');
     const queries = JSON.parse(new URL(r.request().url()).searchParams.get('q')!) as DepartureRequest[];
-    return r.fulfill({ json: batch(queries, mode, NOW), headers: { 'access-control-allow-origin': '*' } });
+    return r.fulfill({ json: batch(queries, mode, now), headers: { 'access-control-allow-origin': '*' } });
   });
   await page.route(API + '/v1/live?**', r => r.abort('failed'));
   await page.goto('/?live=1');
@@ -180,6 +183,14 @@ test.describe('the home map', () => {
     // The phone's location stays on the device: nothing is stored or sent.
     expect(await page.evaluate(() => Object.values(localStorage).some(v => /40\.870|74\.040/.test(v)))).toBe(false);
     expect(sent).toEqual([]);
+  });
+
+  test('a bus waiting at the far end under this trip is not drawn along it', async ({ page }) => {
+    await setup(page, 'parked', 'en', Date.parse('2026-11-04T06:40:00-05:00'));
+    const status = page.locator('.map-bus-status');
+    await expect(status).toHaveAttribute('data-bus', 'not-started');
+    await expect(status).toContainText(/7:00\s*AM/);
+    await expect(page.getByTestId('map-bus')).toHaveCount(0);
   });
 
   test('the river’s name stays inside the map', async ({ page }) => {

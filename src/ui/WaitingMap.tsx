@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import type { Dataset } from '../domain/types';
 import type { BusSession } from '../domain/busLock';
 import { DEFAULT_TIMING } from '../domain/lock';
-import { timetablePosition } from '../domain/tripProgress';
+import { placedOnTrip, timetablePosition } from '../domain/tripProgress';
 import { tripStopTimes } from '../domain/schedule';
 import { StreetMap } from './StreetMap';
 import { mapIsDark } from './SkinBackdrop';
@@ -19,10 +19,11 @@ export function WaitingMap({ ds, session, alightIndex, now, t, estimate }: { ds:
   const last = session.lock.last;
   const official = last && session.history.some((p) => p.source === 'official' && p.vehicleId === last.vehicleId && p.observedAt === last.observedAt);
   const actual = session.lock.status === 'tracked' && last && official && now - last.observedAt <= DEFAULT_TIMING.staleAfterMs;
-  const position = timetablePosition(tripStopTimes(ds, session.departure).map((s) => s.at), now);
+  const times = tripStopTimes(ds, session.departure).map((s) => s.at);
+  const position = timetablePosition(times, now);
   const from = Math.min(stops.length - 2, Math.floor(position)), fraction = position - from;
   const a = stops[from]!, b = stops[from + 1]!;
-  const dot = actual ? last : estimate ? { lat: a.lat! + fraction * (b.lat! - a.lat!), lon: a.lon! + fraction * (b.lon! - a.lon!) } : undefined;
+  const dot = actual ? { lat: last.lat, lon: last.lon, offTrip: !placedOnTrip({ lat: last.lat, lon: last.lon, at: last.observedAt }, times[0]!, times.at(-1)!, stops[0], stops.at(-1)) } : estimate ? { lat: a.lat! + fraction * (b.lat! - a.lat!), lon: a.lon! + fraction * (b.lon! - a.lon!) } : undefined;
   const dark = mapIsDark();
   return <div className="waiting-map">
     <button className="ghost" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? t.progress.hideMap : t.progress.showMap}</button>

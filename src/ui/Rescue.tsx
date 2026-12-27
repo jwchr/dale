@@ -10,6 +10,7 @@ import { byId } from '../domain/datasetIndex';
 import { hasCoordinates } from '../domain/direction';
 import { closePick, homePickSearch, homePickSearchTime, keptClose, sameBus } from '../domain/homePicks';
 import type { RescueNearHome, RescueOption, RescueTransfer } from '../domain/rescue';
+import { placingArrival } from '../domain/liveTrainTimes';
 import type { Drive } from '../domain/roads';
 import { formatTime12, localHour, localYmd } from '../domain/time';
 import type { Dataset } from '../domain/types';
@@ -193,7 +194,8 @@ export function Rescue({ ds, t, lang, now, fromStopId, homeStopId, usualRouteId,
     ...result.nearHome.map(o => ({ at: o.walkM === undefined ? undefined : o.arrives + Math.ceil(o.walkM / 80) * 60_000, row: nearRow(o) })),
     ...rail.trains.map(({ train, times, rank }) => {
       const leg = rail.legs?.get(train.station.index);
-      const at = rank.arrives === undefined ? Infinity : trainHomeAt(rank, leg);
+      const arrives = placingArrival(times, rank);
+      const at = arrives === undefined ? Infinity : trainHomeAt({ arrives }, leg);
       return { at, row: <TrainRow key={trainKey(train)} train={train} times={times} leg={leg} lang={lang} clock={clock} day={day} /> };
     }),
   ] : [];

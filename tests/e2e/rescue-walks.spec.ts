@@ -165,6 +165,33 @@ for (const { name, calls, by, leaves, arrives } of [
   });
 }
 
+test('Get me home moves a train down as soon as its connection is missed, not at the next minute', async ({ page }) => {
+  const now = '2026-11-19T18:00:00-05:00', feedAt = Date.parse(now);
+  await page.context().route('**/data/rail.json', route => route.fulfill({ json: railFixture(near, next, '20261119', [
+    { number: '201', line: 'NEC', calls: [[PENN, 1_095], [SECAUCUS, 1_105]] }, { number: '202', calls: [[SECAUCUS, 1_113], [NEAR, 1_125]] },
+    { number: '203', calls: [[PENN, 1_100], [NEAR, 1_140]] },
+  ]) }));
+  await page.context().route('**/data/roads.dat*', route => route.fulfill({ body: streetMap(home, 3_500), contentType: 'application/octet-stream' }));
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  await page.route(API + '/v1/trains', async route => {
+    await wait;
+    await route.fulfill({ headers: { 'access-control-allow-origin': '*' }, json: { v: 1, source: LIVE_TRAINS_SOURCE, receivedAt: feedAt, feedAt, state: 'live',
+      trains: [{ n: '201', d: '20261119', s: [['penn', 900, 0], ['upper', 2_100, 600]] }] } satisfies LiveTrainReading });
+  });
+  try {
+    const rescue = await openRescue(page, route => route.fulfill({ json: stationWalks }), { from: 'S0', clock: now }), cards = rescue.locator('.train-dep');
+    await expect(cards).toHaveCount(2);
+    await expect(cards.first()).toContainText('6:15 PM');
+    release();
+    // The clock stands still at 6:00: only the live answer moves the card.
+    await expect(cards.first()).toContainText('6:20 PM');
+    await expect(cards.last()).toContainText('6:15 PM');
+  } finally {
+    release();
+  }
+});
+
 test('Get me home lists the next train when the first three run early and are gone', async ({ page }) => {
   const now = '2026-11-19T18:00:00-05:00', feedAt = Date.parse(now);
   await page.context().route('**/data/rail.json', route => route.fulfill({ json: railFixture(near, next, '20261119', [

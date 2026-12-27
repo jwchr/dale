@@ -1,6 +1,7 @@
 import type { BusSession, PositionRecord } from './busLock';
 import { byId } from './datasetIndex';
-import { gpsPasses, onTripRun, type GpsCarry } from './gpsArrivals';
+import { gpsPasses, type GpsCarry } from './gpsArrivals';
+import { onTripRun } from './tripProgress';
 import { tripStopTimes } from './schedule';
 import type { Dataset, TripInstanceId } from './types';
 

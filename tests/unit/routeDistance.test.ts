@@ -57,6 +57,17 @@ describe('reported route distance — locally drafted negative/edge contract cas
     f.fix.via = 'busdv2'; expect(evaluate(f)).toEqual({ ...result, via: 'busdv2' });
   });
 
+  it('gives no distance while the bus is still finishing the trip before this one', () => {
+    // TripA leaves A at midnight ET. Before that, a bus on these streets is on its way to the start, not to the rider.
+    const f = fixture(), start = Date.UTC(2026, 10, 8, 5), at = (observedAt: number, spot = B) => {
+      f.fix = { ...f.fix, ...spot, observedAt }; return evaluate(f, observedAt, observedAt);
+    };
+    expect(at(start - 20 * 60_000)).toBeUndefined();
+    expect(at(start + 60_000)?.meters).toBeCloseTo(BC, 4);
+    // Waiting at the first stop, it starts from there.
+    expect(at(start - 20 * 60_000, A)?.meters).toBeCloseTo(AB + BC, 4);
+  });
+
   it('projects an off-centre fix onto a diagonal road at Bergen County latitude', () => {
     const f = straightRoad({ lat: 40.9, lon: -74 }, { lat: 40.91, lon: -73.99 }, 1394);
     f.fix = { ...f.fix, lat: 40.905, lon: -73.9963 };
