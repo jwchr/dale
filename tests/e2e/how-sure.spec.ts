@@ -92,7 +92,7 @@ for (const lang of ['en', 'es'] as const) for (const scope of ['hour', 'trip'] a
       e: [-120, '20261031', Date.parse('2026-10-31T14:04:00-04:00')], u: [0, 0] }, key, 'Synthetic fixture');
     if (measured.state !== 'ready' || measured.scope !== 'trip') throw new Error('Invalid exact trip test fixture');
     const { worst: _worst, best: _best, earliest: _earliest, ...totals } = measured;
-    const trip = { ...measured, measurement: 'first-official-stopped-at-sample' };
+    const trip = { ...measured, measurement: 'first-official-stopped-at-sample', scheduledDays: { measured: 9, scheduled: 10, from: '2026-09-05', to: '2026-11-07' } };
     const query = new URLSearchParams({ route: '165', stop: 'D2', dir: '0', sched: '14:06', day: 'saturday' });
     await page.route('https://dale-live.test.workers.dev/v1/arrival-confidence?**', (route) => {
       expect(new URL(route.request().url()).searchParams.toString()).toBe(query.toString());
@@ -122,8 +122,23 @@ for (const lang of ['en', 'es'] as const) for (const scope of ['hour', 'trip'] a
         ? ['(2:11 p. m.)', '(2:04 p. m.)']
         : ['(2:11 PM)', '(2:04 PM)']);
     }
+    await expect(card.locator('.how-sure-source')).toContainText(pooled ? '2026' : es ? '2026. Medido en 9 de los últimos 10 días programados.' : '2026. Measured on 9 of the last 10 scheduled days.');
+    if (pooled) await expect(card.locator('.how-sure-source')).not.toContainText(/scheduled days|días programados/);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     if (pooled) expect((await new AxeBuilder({ page }).include('.how-sure').analyze()).violations).toEqual([]);
     await testInfo.attach('How sure card', { body: await card.screenshot(), contentType: 'image/png' });
   });
 }
+
+test('too few measured days: the card says how many of the scheduled days were measured', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  const ds = { ...demoDataset, meta: { ...demoDataset.meta, demo: false } };
+  await page.route('**/data/corridor.json', (route) => route.fulfill({ json: ds }));
+  const key: ConfidenceKey = { route: '165', direction: 0, stopId: 'D2', schedMinute: 14 * 60 + 6, dayType: 'saturday' };
+  await page.route('https://dale-live.test.workers.dev/v1/arrival-confidence?**', (route) =>
+    route.fulfill({ json: { ...summarize(undefined, key, 'Synthetic fixture'), samples: 3, scheduledDays: { measured: 3, scheduled: 8, from: '2026-09-19', to: '2026-11-07' } } }));
+  await lockMapleTrip(page, 'en', '/?printed=1&now=2026-11-07T13:55');
+  const card = page.locator('.how-sure');
+  await expect(card.locator('.how-sure-help').last()).toHaveText('3 of 5 days measured so far for this bus. A pattern appears after 5 days. Measured on 3 of the last 8 scheduled days.');
+  await testInfo.attach('Too few days', { body: await card.screenshot(), contentType: 'image/png' });
+});

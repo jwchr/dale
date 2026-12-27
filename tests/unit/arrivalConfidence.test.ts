@@ -670,6 +670,18 @@ describe('saved confidence answers', () => {
     expect(parseConfidenceAnswer(wider, key)).toEqual(wider);
   });
 
+  it('keeps a possible count of scheduled days, and leaves out one that cannot be true', () => {
+    const ready = readyFixture(), few = { ...summarize(undefined, key, 'synthetic'), samples: 2 };
+    const days = { measured: 14, scheduled: 17, from: '2026-10-15', to: '2026-11-06' };
+    for (const answer of [ready, few]) {
+      for (const scheduledDays of [days, { ...days, measured: 0 }, { ...days, measured: 17 }, { ...days, scheduled: 23 }])
+        expect(parseConfidenceAnswer({ ...answer, scheduledDays }, key)).toEqual({ ...answer, scheduledDays });
+      for (const scheduledDays of [null, 'x', {}, { ...days, measured: 18 }, { ...days, measured: -1 }, { ...days, measured: 1.5 }, { ...days, scheduled: 24 },
+        { ...days, measured: 0, scheduled: 0 }, { ...days, from: '2026-11-07' }, { ...days, to: 'soon' }])
+        expect(parseConfidenceAnswer({ ...answer, scheduledDays }, key), JSON.stringify(scheduledDays)).toEqual(answer);
+    }
+  });
+
   it('measures an hour-wide answer by its days, not its arrivals (Neon on #534)', () => {
     const pooled = summarize(undefined, key, 'synthetic', {
       '421|1': fill(WEEKDAYS.slice(0, 4).map((d) => event(d, 0))), '422|1': fill(WEEKDAYS.slice(3, 5).map((d) => event(d, 60))) });

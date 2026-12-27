@@ -1,4 +1,4 @@
-import type { ConfidenceAnswer, ConfidenceBucket } from './arrivalConfidence';
+import type { ConfidenceAnswer, ConfidenceBucket, MeasuredDays } from './arrivalConfidence';
 
 type OnTimeState = 'early' | 'on-time' | 'late' | 'very-late';
 
@@ -20,7 +20,7 @@ function bucketAtRank(buckets: readonly ConfidenceBucket[], rank: number): Confi
 }
 
 /** The outside edges of the buckets containing the 10th and 90th percentiles. */
-export function usualRange(answer: ConfidenceAnswer): { fromMinute: number; toMinute: number; days: number; first: string; last: string } | undefined {
+export function usualRange(answer: ConfidenceAnswer): { fromMinute: number; toMinute: number; days: number; first: string; last: string; scheduledDays?: MeasuredDays } | undefined {
   if (answer.state !== 'ready' || answer.scope === 'hour' || answer.samples === 0) return;
   const buckets = answer.oneMinute;
   const total = buckets.reduce((sum, bucket) => sum + bucket.count, 0);
@@ -29,5 +29,5 @@ export function usualRange(answer: ConfidenceAnswer): { fromMinute: number; toMi
   const toMinute = bucketAtRank(buckets, Math.ceil(total * 9 / 10))?.toMinute;
   // The overflow buckets do not tell us where the corresponding percentile ends.
   if (fromMinute == null || toMinute == null) return;
-  return { fromMinute, toMinute, days: answer.samples, first: answer.firstServiceDate, last: answer.lastServiceDate };
+  return { fromMinute, toMinute, days: answer.samples, first: answer.firstServiceDate, last: answer.lastServiceDate, scheduledDays: answer.scheduledDays };
 }
