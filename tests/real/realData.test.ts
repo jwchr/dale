@@ -118,8 +118,9 @@ it('shows every gate NJ Transit has posted', async () => {
 
 // On Dec 27, 2026 a web address set up for something else took over Dale's pages, and the server refused the page riders
 // landed on, so the app said "Couldn't load the schedule" while every other check here passed.
-it('opens at an address its own server answers', async () => {
-  const page = await fetch('https://jwchr.github.io/dale/', { signal: AbortSignal.timeout(45_000) });
+// The second is the short address people remember; it only forwards to the first (D128).
+it.each(['https://jwchr.github.io/dale/', 'http://dale.jeffchristman.com/'])('opens from %s at an address its own server answers', async (typed) => {
+  const page = await fetch(typed, { signal: AbortSignal.timeout(45_000) });
   expect(page.status).toBe(200);
   expect(await page.text()).toContain('<title>Dale');
   const { origin, protocol } = new URL(page.url);
