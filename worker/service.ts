@@ -536,6 +536,8 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       // never interrupt the G2 collector or archive. Reads never invoke this.
       const troubleStarted = (half || collect) && this.trouble ? clock() : undefined;
       const spare = (units: number, now: number, keep?: number) => this.journal?.reserveSpareWrites(units, now, keep) ?? false;
+      // Private steps this wake has taken: the running redo's one after a poll, then the counting and the redo below.
+      let steps = 0;
       const gatesRun = this.gates.poll().catch(() => { /* the next paced alarm retries */ });
       try {
         if (half) {
@@ -557,7 +559,7 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
           try { this.earlier?.fold(clock(), spare); } catch { /* independent derived work */ }
           try { await this.confidence?.foldAll(clock(), spare); } catch { /* counted inside */ }
           try { this.confidence?.noteToday(clock(), spare); } catch { /* counted inside */ }
-          try { if (this.archive) await this.backfill?.step(clock(), spare); } catch { /* counted inside */ }
+          try { if (this.archive && await this.backfill?.step(clock(), spare)) steps++; } catch { /* counted inside */ }
         }
       }
       finally {
@@ -585,7 +587,6 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
             // Steps are limited per day, so each should get its full time. A poll often leaves only 2 seconds before the
             // halfway wake, so it leaves the step to that wake. With no halfway wake next, a poll has the time itself.
             // An old day that moved goes on in the same wake, in whole steps only, so the next answer is never late.
-            let steps = 0;
             while (steps < HISTORY_STEPS_PER_WAKE) {
               const at = clock(), left = alarmAt - at - 1_000;
               if (left < STEP_MS && !(half && !steps)) break;

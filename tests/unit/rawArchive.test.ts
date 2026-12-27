@@ -2692,8 +2692,8 @@ describe('raw collection through the bus Worker', () => {
         expect(h.alarmAt).toBe(NOW + 30_000); expect(steps).toEqual([[11_000, 18_000]]);
       });
       /** The late-bus redo under test: each step takes `ms`, and `more` says whether another can follow. */
-      async function withRedo(countingSteps: number, ms: number, more = true) {
-        const t = await timed(true, 11_000), redo: number[] = [];
+      async function withRedo(countingSteps: number, ms: number, more = true, raw = true, pollMs = 11_000) {
+        const t = await timed(raw, pollMs), redo: number[] = [];
         const feed = t.h.feed() as unknown as { trouble: unknown; backfill: unknown };
         let left = countingSteps;
         feed.trouble = { step: async (now: number) => { t.h.time(now + 1_000); return --left > 0; } };
@@ -2713,6 +2713,9 @@ describe('raw collection through the bus Worker', () => {
         expect(busy.redo).toHaveLength(1);
         const waiting = await withRedo(1, 500, false); await waiting.wake(0); waiting.redo.length = 0; await waiting.wake(15_000);
         expect(waiting.redo).toHaveLength(1);
+        // With no halfway wake a poll has the time itself, and its own redo step counts: one, then one count, then two more.
+        const poll = await withRedo(1, 500, true, false, 5_000); await poll.wake(0);
+        expect(poll.redo).toEqual([5_000, 6_500, 7_000]);
       });
       it('skips the step when the halfway answer used more than half the interval', async () => {
         const { h, steps, wake } = await timed(true, 11_000, 15_001);
