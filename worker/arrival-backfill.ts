@@ -257,6 +257,8 @@ export class ArrivalBackfill {
       next.startAfter = key; processed++;
       if (next.check) next.check.checkedTo = Number(BATCH_KEY.exec(key)![2]);
     }
+    // Reads begun but not taken end (by this step's deadline at the latest) before another step can begin its own four.
+    await Promise.allSettled(reading.values());
     next.arrivalsDerived += events.length;
     if (failed) this.backOff(next, now);
     else { next.retries = 0; delete next.retryAt; }

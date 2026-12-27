@@ -333,6 +333,22 @@ describe('archive backfill (manual, bounded, idempotent)', () => {
     const down = { ...a.reader, list: async () => { throw new Error('r2 down'); } };
     expect(await new ArrivalBackfill(h.storage, h.confidence, down, ds, 'ctx', next).step(LATER, h.spare)).toBe(false);
   });
+  it('never reads more than four batches at once, even when one step follows another at once', async () => {
+    const h = harness(), a = archive(), old = a.putSchedule('older-version'), date = BACKFILL_DATES[0]!;
+    a.putBatch(at(date, '07:00'), [], 'ctx');
+    for (const minute of ['01', '02', '03', '04', '05', '06']) a.putBatch(at(date, `07:${minute}`), [], old, 'older-version');
+    let open = 0, most = 0, reads = 0;
+    // The first two batches come at once; the ones read ahead of them are still on their way when the step stops for the schedule.
+    const slow = { ...a.reader, get: async (key: string) => {
+      const wait = key.includes('/schedules/') ? 0 : ++reads > 2 ? 30 : 0;
+      open++; most = Math.max(most, open);
+      try { if (wait) await new Promise(done => setTimeout(done, wait)); return await a.reader.get(key); } finally { open--; }
+    } };
+    const redo = new ArrivalBackfill(h.storage, h.confidence, slow, ds, 'ctx', `dry-run:${LATER + 24 * 3600_000}`);
+    while (await redo.step(LATER, h.spare)) { /* one after the other */ }
+    expect(redo.status()).toMatchObject({ state: 'done', batchesReplayed: 7, contextsRead: 1 });
+    expect(most).toBe(4);
+  });
   it('holds one old schedule at a time, and still remembers which could not be read', async () => {
     const h = harness(), a = archive(), keys = ['first', 'second', 'third'].map(v => a.putSchedule(v));
     const used = [keys[0]!, keys[1]!, 'gone:' + '0'.repeat(64), keys[2]!];
