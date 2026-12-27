@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parsePabtBoard } from '../../src/domain/pabtBoard';
+import { boardLeaves, boardRowFor, parsePabtBoard } from '../../src/domain/pabtBoard';
 
 const row = (patch: Record<string, unknown> = {}) => ({
   route: '107', header: '107 IRVINGTON', sched: '12/12/2026 05:26:00 PM', gate: '307', status: '05:40 PM', ...patch,
@@ -21,12 +21,12 @@ describe('Port Authority board', () => {
     ]));
     expect(parsed).toEqual({
       ageSeconds: 60, truncated: false, rows: [
-        { route: '107', scheduledAt: Date.UTC(2026, 11, 12, 22, 24), destination: '1070 TRANSIT CENTER', gate: null, status: { kind: 'in', minutes: 13 } },
-        { route: '107', scheduledAt: Date.UTC(2026, 11, 12, 22, 26), destination: 'IRVINGTON', gate: '307', status: { kind: 'at', at: Date.UTC(2026, 11, 12, 22, 40) } },
-        { route: '107', scheduledAt: Date.UTC(2026, 11, 12, 22, 28), destination: 'SOUTH ORANGE', gate: null, status: { kind: 'boarding' } },
-        { route: '107', scheduledAt: Date.UTC(2026, 11, 12, 22, 30, 9), destination: 'IRVINGTON', gate: '307', status: { kind: 'at', at: Date.UTC(2026, 11, 12, 22, 30) } },
-        { route: '107', scheduledAt: Date.UTC(2026, 11, 12, 22, 32), destination: 'IRVINGTON', gate: '307', status: { kind: 'other', text: '05:31 PM' } },
-        { route: '107', scheduledAt: Date.UTC(2026, 11, 12, 22, 33), destination: 'IRVINGTON', gate: '307', status: { kind: 'other', text: 'Awaiting update' } },
+        { route: '107', scheduledAt: Date.UTC(2026, 11, 12, 22, 24), destination: '1070 TRANSIT CENTER', sign: '1070 TRANSIT CENTER', gate: null, status: { kind: 'in', minutes: 13 } },
+        { route: '107', scheduledAt: Date.UTC(2026, 11, 12, 22, 26), destination: 'IRVINGTON', sign: '107 IRVINGTON', gate: '307', status: { kind: 'at', at: Date.UTC(2026, 11, 12, 22, 40) } },
+        { route: '107', scheduledAt: Date.UTC(2026, 11, 12, 22, 28), destination: 'SOUTH ORANGE', sign: 'SOUTH ORANGE', gate: null, status: { kind: 'boarding' } },
+        { route: '107', scheduledAt: Date.UTC(2026, 11, 12, 22, 30, 9), destination: 'IRVINGTON', sign: '107 IRVINGTON', gate: '307', status: { kind: 'at', at: Date.UTC(2026, 11, 12, 22, 30) } },
+        { route: '107', scheduledAt: Date.UTC(2026, 11, 12, 22, 32), destination: 'IRVINGTON', sign: '107 IRVINGTON', gate: '307', status: { kind: 'other', text: '05:31 PM' } },
+        { route: '107', scheduledAt: Date.UTC(2026, 11, 12, 22, 33), destination: 'IRVINGTON', sign: '107 IRVINGTON', gate: '307', status: { kind: 'other', text: 'Awaiting update' } },
       ],
     });
   });
@@ -85,7 +85,7 @@ describe('Port Authority board', () => {
 describe('stillUpcoming (Neon Dec12 c P1, CodeRabbit major)', () => {
   const now = Date.UTC(2026, 11, 12, 22, 20); // 5:20 PM Eastern
   const row = (minsAgo: number, status: import('../../src/domain/pabtBoard').PabtStatus) =>
-    ({ route: '165', destination: 'WESTWOOD', scheduledAt: now - minsAgo * 60_000, gate: '307', status });
+    ({ route: '165', destination: 'WESTWOOD', sign: '165 WESTWOOD', scheduledAt: now - minsAgo * 60_000, gate: '307', status });
   it('keeps late buses that have not left and drops old rows with nothing live', async () => {
     const { stillUpcoming } = await import('../../src/domain/pabtBoard');
     const recent = now - 60_000, old = now - 11 * 60_000;
@@ -136,5 +136,29 @@ describe('boardSavedAt (Dec 14 bug hunt: board times use the corrected clock)', 
     expect(pinBoardOffset(pinned, 0)).toBe(pinned); // already pinned: a later correction is ignored
     // The phone clock is later set right (correction 0); the held board's saved time stays put.
     expect(boardSavedAt(pinned.receivedWall, 60, pinned.receivedOffset, 0)).toBe(real - 60_000);
+  });
+});
+
+describe('a trip page and the board (D96)', () => {
+  const at = Date.UTC(2026, 11, 12, 22, 30);
+  type Row = import('../../src/domain/pabtBoard').PabtBoardRow;
+  const row = (patch: Partial<Row> = {}): Row => ({ route: '165', destination: 'WESTWOOD', sign: '165 WESTWOOD', scheduledAt: at, gate: '212_1', status: { kind: 'in', minutes: 15 }, ...patch });
+  it('finds only the row with the same minute and the same sign', () => {
+    const express = row({ sign: '165T WESTWOOD VIA TURNPIKE', destination: '165T WESTWOOD VIA TURNPIKE', gate: '213_2' }), later = row({ scheduledAt: at + 20 * 60_000 });
+    expect(boardRowFor([express, row(), later], '165 Westwood', at)).toEqual(row());
+    expect(boardRowFor([express, later], '165 WESTWOOD', at)).toBeUndefined();
+    expect(boardRowFor([row(), row({ gate: '213_1' })], '165 WESTWOOD', at)).toBeUndefined();
+    expect(boardRowFor([row({ sign: '' })], '', at)).toBeUndefined();
+    // Another minute is another bus, even 30 seconds away; seconds inside the same minute are not.
+    expect(boardRowFor([row({ scheduledAt: at - 30_000 })], '165 WESTWOOD', at)).toBeUndefined();
+    expect(boardRowFor([row({ scheduledAt: at + 30_000 })], '165 WESTWOOD', at)).toBeDefined();
+  });
+  it('counts down from when the board was saved, and ignores a clock that only repeats the timetable', () => {
+    const saved = at - 20 * 60_000;
+    expect(boardLeaves(row(), saved)).toEqual({ at: saved + 15 * 60_000, boarding: false });
+    expect(boardLeaves(row({ status: { kind: 'boarding' } }), saved)).toEqual({ at: saved, boarding: true });
+    expect(boardLeaves(row({ status: { kind: 'at', at } }), saved)).toBeUndefined();
+    expect(boardLeaves(row({ status: { kind: 'at', at: at + 12 * 60_000 } }), saved)).toEqual({ at: at + 12 * 60_000, boarding: false });
+    expect(boardLeaves(row({ status: { kind: 'other', text: 'See agent' } }), saved)).toBeUndefined();
   });
 });

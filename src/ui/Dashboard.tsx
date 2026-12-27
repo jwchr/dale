@@ -44,15 +44,17 @@ export function BetaPill({ parts, title }: { parts: string[]; title?: string }) 
 
 export interface DirectionChoice { key: string; label: string; icon: 'ny' | 'nj'; pressed: boolean; onPress: () => void }
 /** The two big direction buttons, then the stop the rider leaves from and the near-me shortcut. */
-export function DirectionPanel({ t, choices, fromLabel, onFrom, onLocation, zones, children }: {
-  t: Strings; choices: DirectionChoice[]; fromLabel?: string; onFrom?: () => void; onLocation?: () => void; zones?: TripZones; children?: ReactNode;
+export function DirectionPanel({ t, choices, homebound, fromLabel, onFrom, onLocation, zones, children }: {
+  t: Strings; choices: DirectionChoice[]; homebound?: boolean; fromLabel?: string; onFrom?: () => void; onLocation?: () => void; zones?: TripZones; children?: ReactNode;
 }) {
   return <div className="dash-panel dash-direction">
-    <div className="dash-direction-buttons" role="group" aria-label={t.dash.direction}>
+    {/* D97 (Jeff, Dec 6: "hide"): in New York there is only one way to go, so the shown direction is a line, not a choice. */}
+    {homebound ? choices.filter(c => c.pressed).map(c => <p key={c.key} className="dash-homebound"><NewJerseyIcon /><span><strong>{c.label}</strong> <span className="small muted">{t.dash.inNewYork}</span></span></p>)
+    : <div className="dash-direction-buttons" role="group" aria-label={t.dash.direction}>
       {choices.map(c => <button key={c.key} type="button" className="dash-dir" data-dir={c.icon} aria-pressed={c.pressed} onClick={c.pressed ? undefined : c.onPress}>
         {c.icon === 'ny' ? <BuildingIcon /> : <NewJerseyIcon />}<span className="dash-dir-label">{c.label}</span><ArrowUpRight />
       </button>)}
-    </div>
+    </div>}
     {fromLabel !== undefined && <div className="dash-from-row">
       {onFrom ? <button type="button" className="dash-from" onClick={onFrom}><Pin /><span className="dash-from-text">{t.dash.from} {fromLabel}<span className="sr-only">, {t.dash.changeFrom}</span></span><ChevronDown /></button>
         : <p className="dash-from"><Pin /><span className="dash-from-text">{t.dash.from} {fromLabel}</span></p>}

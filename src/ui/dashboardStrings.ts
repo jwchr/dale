@@ -2,6 +2,7 @@
 export const dashboardStrings = {
   en: {
     direction: 'Direction of your saved trip',
+    inNewYork: "You're in New York",
     toNewYork: 'To New York', toNewJersey: 'To New Jersey', toPlace: (place: string) => `To ${place}`,
     from: 'From', changeFrom: 'change the stop you leave from',
     useLocation: 'Use my location',
@@ -61,6 +62,7 @@ export const dashboardStrings = {
   },
   es: {
     direction: 'Dirección de tu viaje guardado',
+    inNewYork: 'Estás en Nueva York',
     toNewYork: 'A Nueva York', toNewJersey: 'A Nueva Jersey', toPlace: (place: string) => `A ${place}`,
     from: 'Desde', changeFrom: 'cambiar la parada de salida',
     useLocation: 'Usar mi ubicación',
