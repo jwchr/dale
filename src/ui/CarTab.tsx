@@ -36,12 +36,18 @@ function Sign({ crossing, name, faster, s }: { crossing: Crossing; name: string;
   </li>;
 }
 
+/** "3 mile backup, local lanes", or nothing when the agency calls it something else. */
+const headline = (report: DriveReport, s: Strings) => {
+  const what = report.miles ? s.backup(report.miles) : /^delays?$/i.test(report.kind) ? s.delays : undefined;
+  return what && [what, report.lanes && s.lanes[report.lanes]].filter(Boolean).join(', ');
+};
+
 function Reports({ reports, lang, s }: { reports: DriveReport[]; lang: Lang; s: Strings }) {
   const row = (report: DriveReport) => {
-    const what = report.miles ? s.backup(report.miles) : /^delays?$/i.test(report.kind) ? s.delays : undefined;
+    const what = headline(report, s);
     return <li key={report.text}>
     <div className="car-report-head"><span className="car-road">{report.road}</span>
-      {what && <strong>{[what, report.lanes && s.lanes[report.lanes]].filter(Boolean).join(', ')}</strong>}</div>
+      {what ? <strong>{what}</strong> : /\w/.test(report.kind) && !/^other$/i.test(report.kind) && <strong lang="en">{report.kind}</strong>}</div>
     <p lang="en">{report.text}</p>
     {report.posted !== undefined && <span className="small muted">{s.posted(formatTime12(report.posted, EASTERN, lang))}</span>}
     </li>;
@@ -59,7 +65,7 @@ export function CarTab({ api, lang, now }: { api: string; lang: Lang; now: numbe
   const [direction, setDirection] = useState<DriveDirection>('ToNY');
   const [data, refresh, read] = useLatest(api, REFRESH_MS, { keepLast: true });
   const road = data && drivingNow(data, direction, now, Math.floor(now / 60_000 + tzOffsetMinutes(now, EASTERN)) % 1440);
-  const at = road && (road.upper.at ?? road.lower.at);
+  const at = road && (road.upper.at ?? road.lower.at), backup = road?.reports.find(report => report.miles);
   return <div className="car-tab">
     <h1 className="sr-only">{s.title}</h1>
     <div className="dash-panel dash-direction"><div className="dash-direction-buttons" role="group" aria-label={s.directions}>
@@ -80,6 +86,8 @@ export function CarTab({ api, lang, now }: { api: string; lang: Lang; now: numbe
           <Sign crossing={road.upper} name={s.upper} faster={road.faster === 'upper'} s={s} />
           <Sign crossing={road.lower} name={s.lower} faster={road.faster === 'lower'} s={s} />
         </ul>
+        {backup && <button type="button" className="link car-backup" onClick={() => document.getElementById('car-way')?.scrollIntoView({ block: 'start' })}>
+          <span className="car-road">{backup.road}</span> {headline(backup, s)}<span aria-hidden="true"> ›</span></button>}
       </section>
       <CrossingForecast api={api} lang={lang} now={now} direction={direction} live={{ upper: road.upper, lower: road.lower, lincoln: road.lincoln, holland: road.holland }} />
       <section className="dash-panel" aria-labelledby="car-way">

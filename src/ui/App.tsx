@@ -22,6 +22,7 @@ import { lockedRideGpsPass } from '../domain/lockedRideGps';
 import { ArrivalResult } from './DestinationArrival';
 import { Fragment, lazy, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { dataStrings } from './dataStrings';
+import { carStrings } from './carStrings';
 import { stormStrings } from './stormStrings';
 import { demoDataset, demoUsualGates } from '../data/demo';
 import { parseDataset, withTownNames } from '../domain/dataset';
@@ -883,7 +884,7 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
         )}
       </main>
       {screen.name !== 'about' && screen.name !== 'live-map' && activeTab !== 'household' && <SourceFooter t={t} demo={ds.meta.demo} onAbout={() => setScreen({ name: 'about' })}
-        note={screen.name === 'storm' ? stormStrings[settings.lang].footer : undefined}
+        note={screen.name === 'storm' ? stormStrings[settings.lang].footer : screen.name === 'car' ? carStrings[settings.lang].footer : undefined}
         links={screen.name === 'home' ? [...(stormApi ? [[stormStrings[settings.lang].title, () => setScreen({ name: 'storm' })] as const] : []),
           ...(LIVE_API ? [[t.stats.title, () => setScreen({ name: 'stats' })] as const] : []),
           [dataStrings[settings.lang].title, () => setScreen({ name: 'data' })]] : []} />}

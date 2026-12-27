@@ -51,6 +51,7 @@ export function CrossingForecast({ api, lang, now, direction, live }: { api: str
   const best = (cells: (HourGuess | null)[]) => Math.min(...cells.map(cell => cell?.likely ?? Infinity));
   const quick = rows.reduce<typeof rows[number] | undefined>((a, b) => !a || best(b.cells) < best(a.cells) ? b : a, undefined);
   const slow = rows.reduce<typeof rows[number] | undefined>((a, b) => !a || best(b.cells) > best(a.cells) ? b : a, undefined);
+  const quickest = columns.filter((_, index) => quick && quick.cells[index]?.likely === best(quick.cells));
   const pace = (cell: HourGuess, fastest: number) => cell.likely <= fastest * 1.5 ? 'moving' : cell.likely <= fastest * 3 ? 'slow' : 'jammed';
   return <section className="dash-panel" aria-labelledby="car-ahead">
     <h2 id="car-ahead" className="car-title">{s.ahead}</h2>
@@ -59,7 +60,10 @@ export function CrossingForecast({ api, lang, now, direction, live }: { api: str
     <div className="car-days car-pair" role="group" aria-label={s.aheadCrossing}>{(['bridge', 'tunnels'] as const).map(which => <button type="button" key={which} aria-pressed={pair === which} onClick={() => setPair(which)}>
       {which === 'bridge' ? s.bridge : s.tunnelsShort}</button>)}</div>
     {rows.length === 0 ? <p className="small muted">{s.aheadNone}</p> : <>
-      {quick && slow && best(slow.cells) - best(quick.cells) >= 3 && <p className="car-best">{s.best(clock(quick.hour), best(quick.cells), clock(slow.hour), best(slow.cells))}</p>}
+      {quick && slow && best(slow.cells) - best(quick.cells) >= 3 && <p className="car-best">
+        <span>{s.quickest(clock(quick.hour), best(quick.cells), quickest.length === 1 ? s.on[quickest[0]!.id] : undefined)} </span>
+        <span>{s.slowest(clock(slow.hour), best(slow.cells), Math.max(...slow.cells.map(cell => cell?.likely ?? 0)))}</span></p>}
+      <p className="small muted">{s.aheadRange}</p>
       <table className="car-hours">
         <thead><tr><th scope="col"><span className="sr-only">{s.time}</span></th>{columns.map(({ id }) => <th key={id} scope="col">{s[id]}</th>)}</tr></thead>
         <tbody>{rows.map(({ hour, cells }) => <tr key={hour}><th scope="row">{clock(hour)}</th>{cells.map((cell, index) => <td key={columns[index]!.id} data-pace={cell ? pace(cell, columns[index]!.fastest) : undefined}>

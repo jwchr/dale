@@ -9,13 +9,14 @@ const api = 'https://dale-live.test.workers.dev', cors = { 'access-control-allow
 const now = Date.parse('2026-11-04T12:50:00Z'); // Wednesday, 7:50 AM Eastern
 const time = (crossingDisplayName: string, travelDirection: string, routeTravelTime: number, more: LatestItem = {}): LatestItem =>
   ({ crossingDisplayName, travelDirection, routeTravelTime, routeTravelTimeHist: 15, routeSpeed: 9, timeStamp: '7:48 AM', isDataAvailable: true, isCrossingClosed: false, ...more });
-const latest = (upper = 50): LatestResponse => {
+const latest = (upper = 50, backup = false): LatestResponse => {
   const source = (name: string, items: LatestItem[]) => ({ name, group: 'crossings' as const, agency: 'x', receivedAt: now - 60_000, items });
   return { v: 1, at: now, sources: [
     source('crossingTimes', [time('George Washington Bridge', 'ToNY', upper, { facilityModifier: 'Upper' }), time('George Washington Bridge', 'ToNY', 33, { facilityModifier: 'Lower' }),
       time('George Washington Bridge', 'ToNJ', 12, { facilityModifier: 'Upper', routeSpeed: 45 }), time('George Washington Bridge', 'ToNJ', 11, { facilityModifier: 'Lower', routeSpeed: 45 }),
       time('Lincoln Tunnel', 'ToNY', 43), time('Holland Tunnel', 'ToNY', 9, { isCrossingClosed: true })]),
-    source('activeIncidents', []), source('activeCongestion', []), source('activeConstruction', []), source('crossingAlerts', []),
+    source('activeIncidents', []), source('activeCongestion', backup ? [{ title: 'I-95 northbound : Delays', pubDate: 'Wed, 04 Nov 2026 07:30:00 EST',
+      description: 'NJ DOT - STMC: Delays on I-95 local lanes northbound North of Exit 69 - I-80 (Teaneck Twp) to George Washington Bridge (Fort Lee) all lanes open to traffic 3 mile delay due to volume' }] : []), source('activeConstruction', []), source('crossingAlerts', []),
   ] };
 };
 /** Usually 15 minutes, 40 from 8 to 9 AM on Wednesdays, and nothing known about Sundays. */
@@ -49,6 +50,9 @@ for (const lang of ['en', 'es'] as const) test(`the bridge, the hours ahead, the
   // 8 AM leans up from its usual 40, as the upper level runs 35 over its usual right now; the evening does not.
   await expect(hours(page).first().locator('td').first()).toHaveText('66 56–86');
   await expect(hours(page).last().locator('td').first()).toHaveText('15 12–20');
+  const clock = (hour: number) => lang === 'en' ? `${hour} AM` : `${hour} a.m.`;
+  await expect(page.locator('.car-best')).toHaveText(`${s.quickest(clock(11), 15)} ${s.slowest(clock(8), 54, 66)}`);
+  await expect(page.locator('.car-backup')).toHaveCount(0);
   await expect(page.locator('.car-links a')).toHaveCount(2);
   for (const href of await page.locator('.car-links a').evaluateAll(links => links.map(link => (link as HTMLAnchorElement).href))) {
     expect(href).toMatch(/^https:\/\/www\.google\.com\/maps\/dir\/\?api=1&travelmode=driving&destination=.*&waypoints=George\+Washington\+Bridge$/);
@@ -64,6 +68,18 @@ for (const lang of ['en', 'es'] as const) test(`the bridge, the hours ahead, the
   await expect(signs.first()).toContainText('12');
   await expect(page.getByText(s.clear.ToNJ)).toBeVisible();
   await expect(page.locator('.car-links a')).toHaveCount(1);
+});
+
+test('a posted backup shows with the bridge and leads to its details', async ({ page }) => {
+  await openCar(page);
+  await page.unroute(api + '/v1/latest');
+  await page.route(api + '/v1/latest', route => route.fulfill({ headers: cors, json: latest(50, true) }));
+  await page.locator('.car-refresh').click();
+  const link = page.locator('.car-backup');
+  await expect(link).toContainText('I-95 3 mile backup, local lanes');
+  await link.click();
+  await expect(page.locator('#car-way')).toBeInViewport();
+  await expect(page.locator('.car-reports li')).toContainText('North of Exit 69 - I-80 (Teaneck Twp) to George Washington Bridge (Fort Lee)');
 });
 
 test('another day shows its usual hours, and a day with nothing saved says so', async ({ page }) => {
