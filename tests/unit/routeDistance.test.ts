@@ -4,7 +4,7 @@ import { RouteDistance } from '../../src/ui/RouteDistance';
 import { createRouter } from '../../worker/service';
 import { loadRouteGeometry } from '../../src/domain/loadRouteGeometry';
 import { describe, expect, it, vi } from 'vitest';
-import { parseRouteGeometry, reportedRouteDistance, type RouteGeometry } from '../../src/domain/routeDistance';
+import { parseRouteGeometry, reportedRouteDistance, roadSamples, type RouteGeometry } from '../../src/domain/routeDistance';
 import type { Dataset } from '../../src/domain/types';
 import type { VehicleObservation } from '../../src/domain/lock';
 import { distanceM } from '../../src/domain/direction';
@@ -55,6 +55,17 @@ describe('reported route distance — locally drafted negative/edge contract cas
     expect(result.meters).toBeCloseTo(AB + BC, 4); expect(result.meters).toBeGreaterThan(distanceM(A, C) * 1.3);
     expect(result).toEqual({ meters: result.meters, observedAt: f.fix.observedAt, stale: false });
     f.fix.via = 'busdv2'; expect(evaluate(f)).toEqual({ ...result, via: 'busdv2' });
+  });
+
+  it('measures each saved report of the followed bus to the last stop, for its speed', () => {
+    const f = fixture(), half = { lat: 40, lon: -73.995 };
+    const at = (minutesAgo: number, place: typeof A, more = {}) => ({ ...f.fix, ...place, observedAt: NOW - minutesAgo * 60_000, receivedAt: NOW - minutesAgo * 60_000 + 5_000, source: 'official', ...more });
+    const history = [at(3, A), at(2, half), at(1.5, half, { source: 'crowdsourced' }), at(1, B, { vehicleId: 'other' }), at(0.5, B)];
+    const samples = roadSamples(f.ds, f.geometry, 'TripA', '20261108', 'synthetic-bus', history);
+    expect(samples.map(s => s.observedAt)).toEqual([3, 2, 0.5].map(m => NOW - m * 60_000));
+    [AB + BC, AB / 2 + BC, BC].forEach((meters, i) => expect(samples[i]!.meters).toBeCloseTo(meters, 0));
+    expect(roadSamples(f.ds, f.geometry, 'TripA', '20261108', undefined, history)).toEqual([]);
+    expect(roadSamples(f.ds, undefined, 'TripA', '20261108', 'synthetic-bus', history)).toEqual([]);
   });
 
   it('gives no distance while the bus is still finishing the trip before this one', () => {

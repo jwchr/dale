@@ -3,9 +3,12 @@ import type { BusSession } from '../domain/busLock';
 import { chaseFixProblem } from '../data/carDrives';
 import { LIVE_MAX_AGE_MS, liveApiUrl } from '../domain/liveBus';
 import { distanceM } from '../domain/direction';
-import { reportedRouteDistance } from '../domain/routeDistance';
+import { addRoadSample, roadSpeeds, type RoadSample } from '../domain/busCheck';
+import { reportedRouteDistance, roadSamples } from '../domain/routeDistance';
 import { tripStopTimes } from '../domain/schedule';
 import type { Dataset, Departure } from '../domain/types';
+import { LiveSpeeds } from './BusSpeeds';
+import { busCheckStrings } from './busCheckStrings';
 import { earlierClock } from './EarlierBuses';
 import { displayStopName, strings, type Lang } from './i18n';
 import { mapIsDark } from './SkinBackdrop';
@@ -48,6 +51,11 @@ export function FollowMap({ ds, dep, session, lang, now, from, predictionFor, fi
   const laterStops = dep.pattern.stopIds.some((_, i) => i > from);
   const record = last ? session.history.slice().reverse().find(p => p.vehicleId === last.vehicleId && p.observedAt === last.observedAt) : undefined;
   const road = nearest && live && record?.source === 'official' ? reportedRouteDistance(ds, geometry, dep.tripId, dep.serviceDate, nearest.index, last, now, record.receivedAt, lock.vehicleId) : undefined;
+  // D98: the bus's speed right under its map, from the road it covered between its own GPS reports. NJ Transit sends no speed.
+  const samples = useMemo(() => roadSamples(ds, geometry, dep.tripId, dep.serviceDate, lock.vehicleId, session.history)
+    .reduce<RoadSample[]>(addRoadSample, []), [ds, geometry, dep.tripId, dep.serviceDate, lock.vehicleId, session.history]);
+  // Speed belongs to the report whose age shows above it; when that report is off the road shape, the speed is unknown.
+  const speeds = last && samples[samples.length - 1]?.observedAt === last.observedAt ? roadSpeeds(samples, now) : {};
   const mapPhone = phone && { lat: phone.lat, lon: phone.lon, stale: carOpen && (gps !== 'on' || !!chaseFixProblem(phone, now)) };
   if (mapStops.length < 2) return null;
   const meText = gps === 'asking' ? s.meAsking : gps === 'denied' ? s.meDenied : gps === 'failed' || gps === 'unsupported' ? s.meFailed : undefined;
@@ -57,6 +65,7 @@ export function FollowMap({ ds, dep, session, lang, now, from, predictionFor, fi
     <StreetMap fleet={{ ds, ownTrip: dep.tripInstanceId }} simple text={t.maps} stops={mapStops} bus={bus} {...(mapPhone ? { you: mapPhone } : {})} dark={typeof document !== 'undefined' && !!mapIsDark()}
       label={t.live.mapLabel} loadingText={t.progress.mapLoading} failedText={t.progress.mapFailed} />
     {bus && last && <p className="small muted">{live ? s.mapBus : s.mapBusOld} · {t.gateReceiptAge(Math.max(0, now - last.observedAt))}</p>}
+    {live && samples.length > 0 && <><LiveSpeeds v={speeds} s={busCheckStrings[lang]} /><p className="small muted">{busCheckStrings[lang].speedHelp}</p></>}
     {!carOpen && <div className="follow-map-me">
       <button type="button" onClick={toggleLocation}>{findMe ? s.hideMe : s.showMe}</button>
       {meText && <p className="small warn" role="status">{meText}</p>}

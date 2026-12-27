@@ -4,7 +4,7 @@
 import { FullTag } from './DepartureTimes';
 import { useEffect, useId, useMemo, useState } from 'react';
 import { confidenceKeyFor, historyDeparture, type ConfidenceAnswer } from '../domain/arrivalConfidence';
-import { addRoadSample, LATE_BANDS, sampleKeyFor, lastKnownSpeeds, lateBands, minutesLate, nearestStop, roadEstimate, roadSpeeds, usualBand, type RoadSample, type RoadSpeeds } from '../domain/busCheck';
+import { addRoadSample, LATE_BANDS, sampleKeyFor, lastKnownSpeeds, lateBands, minutesLate, nearestStop, roadEstimate, roadSpeeds, usualBand, type RoadSample } from '../domain/busCheck';
 import { departureBatchFromLock, departureEvidence, departureKey, requestFor } from '../domain/liveDepartures';
 import { byId } from '../domain/datasetIndex';
 import { parseLaneGate } from '../domain/gate';
@@ -17,6 +17,7 @@ import { serverOffset } from '../data/appClock';
 import { checkPrintedGate } from '../data/printedGateCheck';
 import { loadArrivalConfidence, type ConfidenceResult } from '../data/arrivalConfidence';
 import { ButtonLabel } from './BilingualButtons';
+import { LiveSpeeds, Speeds } from './BusSpeeds';
 import { busCheckStrings, type BusCheckStrings } from './busCheckStrings';
 import { demoAnswer } from './HowSure';
 import { stopNameCase } from '../domain/stopNameCase';
@@ -210,7 +211,7 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
         </div>
       </div>
       {alive && <>
-        <Speeds v={speeds} s={s} empty={s.measuring} nowLabel={speeds.nowMph === 0 ? s.stoppedNow : s.speedNow} avgLabel={s.speedAvg(speeds.averageMinutes && speeds.averageMinutes < 5 ? speeds.averageMinutes : 5)} />
+        <LiveSpeeds v={speeds} s={s} />
         <p className="bus-check-note">{s.speedHelp}</p>
       </>}
       {(lastSpot || lastSpeeds) && <>
@@ -229,15 +230,6 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
       {!locked && <History ds={ds} dep={dep} toStopId={toStopId} place={place} api={api} s={s} />}
     </section>
   );
-}
-
-function Speeds({ v, s, empty, nowLabel, avgLabel, stale }: { v: RoadSpeeds; s: BusCheckStrings; empty: string; nowLabel: string; avgLabel: string; stale?: boolean }) {
-  const num = (mph: number | undefined) => mph !== undefined ? <>{mph} <small aria-hidden="true">{s.mph}</small><span className="sr-only">{s.mphLong}</span></> : <span className="bus-check-measuring">{empty}</span>;
-  return <div className="bus-check-speed" data-stale={stale || undefined}>
-    <div><p className="bus-check-num">{num(v.nowMph)}</p><p className="bus-check-lbl">{nowLabel}</p></div>
-    <div><p className="bus-check-num">{num(v.averageMph)}</p><p className="bus-check-lbl">{avgLabel}</p></div>
-    <div><p className="bus-check-num">{num(v.topMph)}</p><p className="bus-check-lbl">{(stale ? s.lastTop : s.speedTop)(v.topMinutes)}</p></div>
-  </div>;
 }
 
 type View = { state: 'loading' } | { state: 'none' } | ConfidenceResult | { state: 'demo'; answer: Ready };

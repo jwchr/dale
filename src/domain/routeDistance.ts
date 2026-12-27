@@ -153,3 +153,14 @@ export function reportedRouteDistance(ds: Dataset, geometry: RouteGeometry | und
   return { meters: Math.max(0, target - at), observedAt: fix.observedAt,
     stale: Math.max(now, receivedAt) - fix.observedAt > LIVE_MAX_AGE_MS, ...(fix.via && { via: fix.via }) };
 }
+
+/** Road meters left to the trip's last stop at each saved official GPS report of one bus, for its speed. */
+export function roadSamples(ds: Dataset, geometry: RouteGeometry | undefined, tripId: string, serviceDate: string,
+  vehicleId: string | undefined, history: readonly (VehicleObservation & { source: string; receivedAt: number })[]): { meters: number; observedAt: number }[] {
+  const last = (geometry?.trips[tripId]?.stopIds.length ?? 0) - 1;
+  if (last < 1 || vehicleId === undefined) return [];
+  return history.flatMap(fix => {
+    const left = fix.source === 'official' ? reportedRouteDistance(ds, geometry, tripId, serviceDate, last, fix, fix.receivedAt, fix.receivedAt, vehicleId) : undefined;
+    return left ? [{ meters: left.meters, observedAt: left.observedAt }] : [];
+  });
+}
