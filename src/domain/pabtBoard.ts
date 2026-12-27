@@ -1,3 +1,4 @@
+import type { DepartureEvidence } from './liveDepartures';
 import { addDays, parseYmd, tzOffsetMinutes, validServiceDate, zonedWallTime } from './time';
 
 export const PABT_TIME_ZONE = 'America/New_York';
@@ -152,4 +153,19 @@ export function boardLeaves(row: PabtBoardRow, savedAt: number): { at: number; b
   if (status.kind === 'boarding') return { at: savedAt, boarding: true };
   const at = status.kind === 'in' ? countdownTime(status.minutes, savedAt) : status.kind === 'at' && status.at - row.scheduledAt >= 2 * MINUTE_MS ? status.at : undefined;
   return at === undefined ? undefined : { at, boarding: false };
+}
+
+export interface SavedBoard { rows: PabtBoardRow[]; savedAt: number }
+const BOARD_SPEAKS = new Set<DepartureEvidence['kind']>(['live', 'checking', 'unavailable', 'stale', 'ambiguous', 'date-unknown', 'no-prediction', 'limited']);
+
+/** A bus list's evidence with the terminal board's own departure time (D96), so a late or still boarding bus counts to
+ * the time the board gives and stays listed. The bus's own GPS and estimate win; a cancelled, skipped or gone bus is
+ * left alone. Board minutes are whole, so a time within two minutes of the timetable is the timetable's. */
+export function withBoard(evidence: DepartureEvidence, board: SavedBoard | undefined, bus: { sign: string; departs: number; stopIndex: number }, now: number): DepartureEvidence {
+  if (!board || !BOARD_SPEAKS.has(evidence.kind) || (evidence.boarding && evidence.gpsObservedAt !== undefined)) return evidence;
+  if (Math.abs(now - board.savedAt) > BOARD_STALE_MS) return evidence;
+  const row = boardRowFor(board.rows, bus.sign, bus.departs), leaves = row && boardLeaves(row, board.savedAt);
+  if (!leaves) return evidence;
+  const settled = leaves.boarding || Math.abs(leaves.at - bus.departs) < 2 * MINUTE_MS ? bus.departs : leaves.at;
+  return { ...evidence, kind: 'live', boarding: { stopIndex: bus.stopIndex, at: Math.max(now, settled), observedAt: board.savedAt, kind: 'departure' } };
 }

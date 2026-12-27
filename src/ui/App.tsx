@@ -83,6 +83,8 @@ import { MyBusFallback } from './MyBusFallback';
 import { useLiveGates } from './useLiveGates';
 import { followedGateKnown, useGateAlert, watchedGateBus } from './useGateAlert';
 import { useInNewYork } from './useInNewYork';
+import { usePabtBoard } from './usePabtBoard';
+import { boardSavedAt, withBoard } from '../domain/pabtBoard';
 import { FollowedGateLine, GateAlertBanner } from './GateAlertBanner';
 import { useLiveDepartures } from './useLiveDepartures';
 import { departureEvidence, departureKey, requestFor, type DepartureEvidence } from '../domain/liveDepartures';
@@ -989,9 +991,19 @@ let lastHeardAt: number | undefined;
 
 function useLiveDepartureLookup(ds: Dataset, requests: ReturnType<typeof requestFor>[], now: number) {
   const live = useLiveDepartures(ds, requests, LIVE_API, now);
+  // The terminal board is read only while a listed bus starts at Port Authority.
+  const { trips, patterns, stops } = byId(ds);
+  const fromPabt = requests.some(q => stops.get(patterns.get(trips.get(q.tripId)?.patternId ?? '')?.stopIds[q.stopIndex] ?? '')?.terminal === 'PABT');
+  const { board } = usePabtBoard(live && fromPabt ? LIVE_API : undefined);
+  const saved = board ? { rows: board.rows, savedAt: boardSavedAt(board.receivedWall, board.ageSeconds, board.receivedOffset, serverOffset()) } : undefined;
   if (live?.batch?.receivedAt !== undefined) lastHeardAt = live.batch.receivedAt;
   const reports = new Map(live?.batch?.items.map(item => [departureKey(item.query), item]));
   const evidence = (d: Departure, toStopId: string): DepartureEvidence | undefined => {
+    const own = ownEvidence(d, toStopId);
+    return own && stops.get(d.pattern.stopIds[d.stopIndex]!)?.terminal === 'PABT'
+      ? withBoard(own, saved, { sign: d.pattern.headsign, departs: d.departs, stopIndex: d.stopIndex }, now) : own;
+  };
+  const ownEvidence = (d: Departure, toStopId: string): DepartureEvidence | undefined => {
     if (!live) return undefined;
     // A row past the request cap is never asked about, so it says "not checked", not "checking" (Greptile review of #463).
     const key = departureKey(requestFor(ds, d, toStopId)), asked = live.requested.has(key);

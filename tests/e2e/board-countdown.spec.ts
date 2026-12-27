@@ -36,7 +36,7 @@ async function open(page: Page, state: State, lang: 'en' | 'es' = 'en') {
       const queries = JSON.parse(url.searchParams.get('q')!) as DepartureRequest[], at = now - 10_000;
       return route.fulfill({ headers, json: { v: 1, source: LIVE_SOURCE, feedVersion: ds.meta.feedVersion, receivedAt: now, vehicles: { state: 'ok', timestamp: at }, updates: { state: 'ok', timestamp: at },
         items: queries.map(query => ({ query, updatedAt: at, ...(state.cancelled ? { cancelledAt: at } : {}),
-          ...(state.gps && query.tripId === 'soon' ? { gps: { tripInstanceId: `soon@20261212`, vehicleId: 'bus-A', observedAt: at, lat: 40.757, lon: -73.991 }, gpsObservedAt: at } : {}) })) } });
+          ...(state.gps && query.tripId === 'soon' ? { gps: { tripInstanceId: `soon@20261212`, vehicleId: 'bus-A', observedAt: at, lat: 40.757, lon: -73.991 }, gpsObservedAt: at, departure: { stopIndex: query.stopIndex, kind: 'departure', at: now + 15 * 60_000, observedAt: at } } : {}) })) } });
     }
     return route.abort('failed');
   });
@@ -79,6 +79,25 @@ test('a posted gate the printed schedule disagrees with keeps its warning', asyn
   const hero = page.locator('.bus-check-hero');
   await expect(hero.locator('.bus-check-gate')).toHaveText('Gate 212, door 1');
   await expect(hero.locator('.gate-disagree')).toHaveText('Printed schedule says gate 325. Check the signs.');
+});
+
+test('the home list counts to the board time and keeps a bus that is still boarding late', async ({ page }) => {
+  const state: State = { age: 0, now: NOW + 18 * 60_000, rows: [row('05:35', 'All Aboard'), row('05:50', 'in 24 mins', '213_2'), row('06:30', '06:30 PM', '214')] }; // 5:38 PM
+  await open(page, state);
+  await page.goto('/'); await toNj(page);
+  const bus = (id: string) => page.locator(`.dep-boards > li[data-trip-instance="${id}@20261212"]`);
+  await expect(bus('soon')).toContainText('3 min late');
+  await expect(bus('soon')).toHaveAttribute('data-arrival-kind', 'live');
+  await expect(bus('late').locator('.dep-min')).toHaveText('In 24 minutes');
+  await expect(bus('late').locator('.boarding-clock .dep-time')).toHaveText(/6:02\sPM/);
+  await expect(bus('far').locator('.dep-min')).toHaveText('In 52 minutes');
+  await expect(bus('far')).not.toHaveAttribute('data-arrival-kind', 'live');
+  await expect(page.locator('.dep-boards > li').first()).toHaveAttribute('data-trip-instance', 'soon@20261212');
+  // Without the board the timetable is all there is, and the bus past its minute is gone.
+  state.rows = [row('07:30', 'in 55 mins')];
+  const read = page.waitForResponse('**/v1/pabt-gates'); await page.reload(); await toNj(page); await read;
+  await expect(bus('late').locator('.dep-min')).toHaveText('In 12 minutes');
+  await expect(bus('soon')).toHaveCount(0);
 });
 
 test('another bus, an old board, a cancelled bus and live GPS never show the board countdown', async ({ page }) => {
