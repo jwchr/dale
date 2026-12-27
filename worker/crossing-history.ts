@@ -9,9 +9,12 @@ const EASTERN = 'America/New_York';
 const READ_DAYS = 29;
 /** Half hours waiting for a refused write. Four hours of them; after that the oldest is dropped and reported. */
 const MAX_WAITING = 8;
+/** The one row that is no date: the half hour being gathered and any that wait, so a restart loses none of them. */
+const UNFINISHED = 'unfinished';
 
 type Middles = Partial<Record<CrossingKey, number>>;
 interface HalfHour { date: string; slot: number; minutes: Partial<Record<CrossingKey, number[]>> }
+interface Waiting { date: string; slot: number; middles: Middles }
 const middle = (values: number[]) => values.sort((a, b) => a - b)[Math.floor(values.length / 2)]!;
 
 function halfHourOf(at: number) {
@@ -21,17 +24,22 @@ function halfHourOf(at: number) {
 
 /**
  * The middle of each half hour's crossing minutes, kept by date, so the Car tab can say what an hour usually looks like
- * (Jeff, Dec 27, 2026). One small row a date, written once a half hour. Every original answer is in the raw archive too.
+ * (Jeff, Dec 27, 2026). One small row a date, written once a half hour, and one for the half hour under way, written with
+ * each answer (about 1,500 row writes a day). Every original answer is in the raw archive too.
  * `earlier` holds the dates from before this table existed, worked out from that archive.
  */
 export class CrossingHistory {
   private current?: HalfHour;
-  private readonly waiting: { date: string; slot: number; middles: Middles }[] = [];
+  private waiting: Waiting[] = [];
   private made?: { today: string; body: ForecastResponse };
 
   constructor(private readonly storage: HistoryStorage, private readonly reserve: (units: number, now: number) => boolean,
     private readonly stopped: (reason: LimitReason, at: number) => void, private readonly earlier: Record<string, HalfHours> = {}) {
     storage.sql.exec('CREATE TABLE IF NOT EXISTS dale_crossing_days (date TEXT PRIMARY KEY, body TEXT NOT NULL) WITHOUT ROWID');
+    const row = storage.sql.exec('SELECT body FROM dale_crossing_days WHERE date=?', UNFINISHED).toArray()[0];
+    const { current, waiting = [] } = row ? JSON.parse(String(row.body)) as { current?: HalfHour; waiting?: Waiting[] } : {};
+    this.current = current;
+    this.waiting = waiting;
   }
 
   /** One accepted Port Authority answer, about once a minute. */
@@ -44,6 +52,7 @@ export class CrossingHistory {
       if (item && item.isCrossingClosed !== true && Number.isFinite(minutes) && minutes > 0) (this.current.minutes[`${id as 'upper'}-${direction}`] ??= []).push(minutes);
     }
     this.save(at);
+    this.keep(at);
   }
 
   private close() {
@@ -64,12 +73,23 @@ export class CrossingHistory {
     }
   }
 
-  private write({ date, slot, middles }: { date: string; slot: number; middles: Middles }, now: number): boolean {
+  /** After the finished half hours are written, so a restart in between only writes the same middles again. */
+  private keep(now: number): void {
+    try {
+      if (this.reserve(1, now)) this.put(UNFINISHED, { current: this.current, waiting: this.waiting });
+    } catch { /* The next answer tries again; until then only this process holds them. */ }
+  }
+
+  private put(date: string, body: object): void {
+    this.storage.sql.exec('INSERT INTO dale_crossing_days(date,body) VALUES(?,?) ON CONFLICT(date) DO UPDATE SET body=excluded.body', date, JSON.stringify(body));
+  }
+
+  private write({ date, slot, middles }: Waiting, now: number): boolean {
     try {
       if (!this.reserve(1, now)) return false;
       const day = this.read(date) ?? {};
       for (const [key, value] of Object.entries(middles) as [CrossingKey, number][]) (day[key] ??= Array<null>(SLOTS).fill(null))[slot] = value;
-      this.storage.sql.exec('INSERT INTO dale_crossing_days(date,body) VALUES(?,?) ON CONFLICT(date) DO UPDATE SET body=excluded.body', date, JSON.stringify(day));
+      this.put(date, day);
       // The last half hour of a day, or one that had to wait, can land after that day's forecast was made.
       if (this.made && date < this.made.today) this.made = undefined;
       return true;
