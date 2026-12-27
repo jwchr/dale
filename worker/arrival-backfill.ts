@@ -355,6 +355,9 @@ export class ArrivalBackfill {
   private async context(contextKey: string, state: BackfillState): Promise<Dataset | null> {
     if (contextKey === this.contextKey) return this.ds;
     if (this.contexts.has(contextKey)) return this.contexts.get(contextKey)!;
+    // One old schedule in memory at a time, let go before the next is read: each takes about 25 of the object's 128 MB,
+    // beside the current one and the counting job's own.
+    for (const [key, kept] of this.contexts) if (kept) this.contexts.delete(key);
     const split = contextKey.lastIndexOf(':'), version = contextKey.slice(0, split), hash = contextKey.slice(split + 1);
     let ds: Dataset | null = null;
     if (split > 0 && /^[a-f0-9]{64}$/.test(hash)) {
@@ -371,7 +374,6 @@ export class ArrivalBackfill {
         }
       }
     }
-    if (this.contexts.size >= 2) this.contexts.clear();
     this.contexts.set(contextKey, ds);
     return ds;
   }
