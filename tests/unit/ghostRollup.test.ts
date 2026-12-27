@@ -2941,7 +2941,7 @@ describe('Ghost rollup round fourteen', () => {
     expect(archived(h)).toMatchObject({ date: rollupDate });
     expect(h.control().ghostPending).toBeUndefined();
     // The old cap of eight could never finish this night; two such nights fit the new one.
-    expect(h.control().ghostSteps).toBeGreaterThan(40);
+    expect(h.control().ghostSteps).toBeGreaterThan(8);
     expect(h.control().ghostSteps * 2).toBeLessThanOrEqual(TROUBLE_LIMITS.ghostSteps);
   });
 
@@ -3433,6 +3433,43 @@ describe('recount from saved originals', () => {
     expect((await read(rebuilt))?.trips[0]).toMatchObject({ bucket: 'moved' });
     expect(originals.every(key => rebuilt.available.has(key) && rebuilt.available.has(key + '.manifest.json'))).toBe(true);
     expect(rebuilt.bucket.put.mock.calls.map(([key]) => key)).toEqual([rollupKey(rollupDate)]);
+  });
+
+  it('takes its next step at once while the day moves, to the same count, and stops asking when it cannot move', async () => {
+    const paced = replayHarness(), quick = replayHarness();
+    for (const h of [paced, quick]) {
+      await old(h);
+      h.seal(AT, batch(h.ds, AT, [], [], { census: [{ ...point(AT, date, 'other'), ...fix(AT, 0.6, VEHICLE, null), qualification: 'unmatched' }] }));
+      fillBoardWindow(h, AT - 60 * MINUTE, AT + 30 * MINUTE, '12/01/2026 08:10:00 AM');
+    }
+    await ticks(paced, oldNow, 40);
+    const job = quick.start(), steps: number[] = [];
+    for (let i = 0; i < 40 && !quick.available.has(rollupKey(rollupDate)); i++) {
+      let ran = 1;
+      while (await job.step(oldNow + i * MINUTE, 5000)) expect(++ran).toBeLessThan(60);
+      steps.push(ran);
+    }
+    expect(await read(quick)).toEqual(await read(paced));
+    expect(Math.max(...steps)).toBeGreaterThan(3);
+    expect(steps.length).toBeLessThan(paced.control().ghostSteps / 2);
+
+    // Nothing left to count: one look a minute, as before.
+    let idle = 0;
+    for (let i = 60; i < 70; i++) while (await job.step(oldNow + i * MINUTE, 5000)) idle++;
+    expect(idle).toBeLessThan(3);
+
+    const held = replayHarness();
+    await old(held);
+    await held.start().step(oldNow, 5000);
+    const state = held.control();
+    state.ghostB = TROUBLE_LIMITS.b;
+    state.b = TROUBLE_LIMITS.b;
+    setControl(held, state);
+    const waiting = held.start();
+    expect(await waiting.step(oldNow + MINUTE, 5000)).toBe(false);
+    const lists = held.bucket.list.mock.calls.length;
+    expect(await waiting.step(oldNow + MINUTE, 5000)).toBe(false);
+    expect(held.bucket.list).toHaveBeenCalledTimes(lists);
   });
 
   it.each(['manifest', 'checksum', 'both objects'] as const)('retries an interrupted transaction and marks a %s loss partial without skipping a bundle', async loss => {

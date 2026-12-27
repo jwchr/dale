@@ -11,7 +11,8 @@ import { addDays, localYmd, parseYmd, zonedWallTime } from '../src/domain/time';
 import { RawOriginals, decodeOriginalJson, type OriginalRange, type OriginalsCursor, type RawOriginalError } from './raw-originals';
 
 export { originalsCursor, nextOriginalPartition, type OriginalRange, type OriginalsCursor } from './raw-originals';
-export const ORIGINALS_PER_STEP = 20;
+/** A quarter hour of polls, so a step also opens just one pack. */
+export const ORIGINALS_PER_STEP = 30;
 /** Room to finish an open pack (30 answers), so no pack is read twice. */
 export const PACKED_PER_STEP = 2 * ORIGINALS_PER_STEP;
 const MINUTE = 60_000;
@@ -24,7 +25,7 @@ export class GhostOriginals extends RawOriginals<BoardOriginal> {
   constructor(bucket: ArchiveReader) {
     super(bucket, {
       feed: 'busdv-poll', extension: 'json.gz', maxRaw: 16_000_000,
-      singlePerStep: ORIGINALS_PER_STEP, packedPerStep: PACKED_PER_STEP,
+      singlePerStep: ORIGINALS_PER_STEP, packedPerStep: PACKED_PER_STEP, readAhead: 4,
       validTimestamp: timestamp => timestamp === null,
       decode(raw, at) {
         const bundle = object(decodeOriginalJson(raw));

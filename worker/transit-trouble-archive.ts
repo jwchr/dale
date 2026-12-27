@@ -11,7 +11,10 @@ export const BATCHES_PER_STEP = 32;
 export const STEP_MS = 5_000;
 export const LISTS_PER_STEP = 2;
 const CONTEXT_LIMIT = 16_000_000;
-const MAX_PAGE_RAW = 2_000_000;
+/** Room for about 30 live batches (125 to 170 KB each). 2 MB ended four of five steps with time left (Dec 27, 2026). */
+const MAX_PAGE_RAW = 5_000_000;
+/** Batches read at once. One after another took about 200 ms each on the live Worker. */
+const READ_AHEAD = 4;
 const MANIFEST = '.manifest.json';
 const KEY = /^(\d{13})-([a-f0-9]{64})\.json\.gz(?:\.manifest\.json)?$/;
 const PREFIX_END = '~';
@@ -144,7 +147,11 @@ export class TroubleArchive {
       const batch = readBatch(await unpack(receipt.key, manifest, receipt.hash, MAX_BATCH_BYTES), receipt.attempt);
       if (batch && batch.feedVersion === manifest.feedVersion) return { batch, pointer: manifest.contextManifestKey };
     };
+    const ahead = new Map<Receipt, ReturnType<typeof readBatchOnly>>();
+    let upcoming: readonly Receipt[] = [];
     return {
+      /** The caller will read these receipts in this order and has paid for all of them. */
+      readAhead: (rows: readonly Receipt[]) => { upcoming = rows; },
       /** Raw batch bytes requested (by manifest size) and schedule loads tried so far, for the public step counters. */
       pinnedSchedule: (version: string, key: string) => schedule(version, key, undefined, true),
       stats: () => ({ rawBytes: rawRead, contextLoads }),
@@ -181,7 +188,17 @@ export class TroubleArchive {
       },
       readBatchOnly,
       read: async (receipt: Receipt, matches?: (batch: TroubleBatch) => boolean) => {
-        const value = await readBatchOnly(receipt);
+        for (let i = upcoming.indexOf(receipt); i >= 0 && i < upcoming.length && ahead.size < READ_AHEAD; i++) {
+          const row = upcoming[i]!;
+          if (ahead.has(row)) continue;
+          const reading = readBatchOnly(row);
+          // A step can stop before it takes a batch it began to read; that read's failure is then nobody's.
+          reading.catch(() => {});
+          ahead.set(row, reading);
+        }
+        const reading = ahead.get(receipt) ?? readBatchOnly(receipt);
+        ahead.delete(receipt);
+        const value = await reading;
         if (!value || (matches && !matches(value.batch))) return;
         const { batch, pointer } = value;
         const context = await schedule(batch.feedVersion, batch.contextKey, pointer);

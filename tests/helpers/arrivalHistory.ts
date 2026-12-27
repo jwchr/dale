@@ -63,7 +63,7 @@ export function archive() {
   };
   let lists = 0, gets = 0;
   // Test hooks: make the next R2 call slow, failing or hanging.
-  const hooks: { onList?: () => void; onGet?: (key: string) => Promise<never> | undefined } = {};
+  const hooks: { onList?: () => void; onGet?: (key: string) => Promise<void> | undefined } = {};
   const reader: ArchiveReader = {
     async list({ prefix, limit, startAfter }) {
       lists++; hooks.onList?.();
@@ -72,7 +72,7 @@ export function archive() {
     },
     async get(k) {
       gets++;
-      const override = hooks.onGet?.(k); if (override) return override;
+      await hooks.onGet?.(k);
       const bytes = objects.get(k);
       return bytes ? { size: bytes.byteLength, arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer } : null;
     },
