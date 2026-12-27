@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { createLiveTrainsLoader, type LiveTrainsSnapshot } from '../../src/data/liveTrains';
-import { arrivesInTime, liveTrainTimes, placingArrival, trainDelay, trainsShown } from '../../src/domain/liveTrainTimes';
-import { LIVE_TRAINS_SOURCE, trainNumber, type LiveTrain, type LiveTrainStop } from '../../src/domain/liveTrains';
+import { arrivesInTime, legOff, liveTrainTimes, placingArrival, trainDelay, trainsShown, tripOff } from '../../src/domain/liveTrainTimes';
+import { LIVE_TRAINS_SOURCE, readTrainMarks, trainMarks, trainNumber, type LiveTrain, type LiveTrainStop } from '../../src/domain/liveTrains';
 import { parseRailSchedule, railTrips, type RailSchedule } from '../../src/domain/railSchedule';
 import { NEAR, PENN, railFixture, SECAUCUS, type FixtureTrain } from '../helpers/railFixture';
 
@@ -27,7 +27,7 @@ function trip(s: RailSchedule, at = feedAt) {
 
 const live = (s: readonly LiveTrainStop[], n = '91', d = date): LiveTrain => ({ n, d, s });
 const snapshot = (...trains: LiveTrain[]): LiveTrainsSnapshot => ({
-  state: 'live', feedAt, train: (number, day) => trains.find(item => item.n === trainNumber(number) && item.d === day),
+  state: 'live', feedAt, marks: trainMarks(trains), train: (number, day) => trains.find(item => item.n === trainNumber(number) && item.d === day),
 });
 
 it.each([
@@ -174,6 +174,43 @@ it('shows the second train at its timetable minute while it is under a minute of
   const times = (off: number) => liveTrainTimes(planned, s.stations, snapshot(live([['lower', 1_560 + off, off]], '92')));
   expect(times(-30).legs[1]?.departs).toBe(planned.legs[1]!.departs);
   expect(times(-60).legs[1]?.departs).toBe(planned.legs[1]!.departs - minute);
+});
+
+const marks = (...trains: LiveTrain[]) => readTrainMarks(trainMarks(trains));
+
+it('says which train of a trip is cancelled, by number and service date', () => {
+  const s = schedule(...connection), planned = trip(s), cancelled = (n: string, d = date): LiveTrain => ({ n, d, s: [], x: true });
+  expect(tripOff(planned, s.stations, marks(live([['penn', 720, 120]])))).toBeUndefined();
+  expect(tripOff(planned, s.stations, marks(cancelled('91')))).toEqual({ kind: 'cancelled', leg: 0 });
+  expect(tripOff(planned, s.stations, marks(cancelled('92')))).toEqual({ kind: 'cancelled', leg: 1 });
+  expect(tripOff(planned, s.stations, marks(cancelled('91', nextDate), cancelled('93')))).toBeUndefined();
+});
+
+it('counts a skipped stop only where the rider gets on or off, and not when the train also calls there', () => {
+  const s = schedule(...connection), planned = trip(s), off = (stops: readonly LiveTrainStop[]) => legOff(planned.legs[0], s.stations, marks(live(stops)));
+  expect(off([['penn', null, null, true], ['upper', 1_200, 0]])).toEqual({ kind: 'skips', station: PENN });
+  expect(off([['penn', 600, 0], ['upper', null, null, true]])).toEqual({ kind: 'skips', station: SECAUCUS });
+  expect(off([['penn', 600, 0], ['hoboken', null, null, true], ['upper', 1_200, 0]])).toBeUndefined();
+  expect(off([['penn', 600, 0], ['upper', null, null, true], ['lower', 1_200, 0]])).toBeUndefined();
+  // Not worked out yet, or not listed, is not skipped.
+  expect(off([['penn', null, null], ['near', null, null, true]])).toBeUndefined();
+});
+
+it('keeps the same marks while only times change, whatever order the trains come in', () => {
+  const skips = (seconds: number) => live([['penn', seconds, 0], ['near', null, null, true]], '92'), cancelled: LiveTrain = { n: '91', d: date, s: [], x: true };
+  expect(trainMarks([skips(600), live([['penn', 5, 5]], '7'), cancelled])).toBe(trainMarks([cancelled, skips(630)]));
+  expect(trainMarks([live([['penn', null, null]])])).toBe('');
+});
+
+it('finds the next best trip when a train does not run', () => {
+  const s = schedule(direct, ...connection.map(train => ({ ...train, number: `${Number(train.number) + 100}`, calls: train.calls.map(([at, m]) => [at, m + 4] as [number, number]) })));
+  const search = (off?: string) => {
+    const found = railTrips(s, { from: PENN, to: NEAR, at: feedAt, horizonMs: 60 * minute, limit: 3, runs: leg => leg.trainNumber !== off });
+    return found.state === 'ok' ? found.trips.map(({ legs }) => legs.map(leg => leg.trainNumber).join('>')) : [];
+  };
+  expect(search()).toEqual(['91', '191>192']);
+  expect(search('91')).toEqual(['191>192']);
+  expect(search('192')).toEqual(['91']);
 });
 
 it('uses the timetable after a reading expires even if the snapshot retains the train', () => {

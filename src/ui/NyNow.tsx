@@ -15,7 +15,7 @@ import { BusCheck } from './BusCheck';
 import { displayStopName, type Lang, type Strings } from './i18n';
 import { LiveIndicator } from './LiveIndicator';
 import { PathToNyLine } from './PathTrip';
-import { LineName, TrainChange, TrainDepartureNote, trainReadingAge, useTrainsToNy } from './TrainsHome';
+import { LineName, TrainChange, TrainDepartureNote, TrainOffLine, trainReadingAge, useTrainsToNy } from './TrainsHome';
 import { trainsHomeStrings } from './trainsHomeStrings';
 import './nyNow.css';
 
@@ -272,9 +272,9 @@ export function NyNow(props: Props) {
   const fastest = quickest ? undefined : fastestBus;
   // Trains take their place among the buses by the order the rider picked: first there, first to leave, or latest that still makes it.
   const place = (arrival: number | undefined, leave: number) => arrival === undefined ? Infinity : mode === 'leave' ? leave : mode === 'arrive' ? -arrival : arrival;
-  const rows = amongRows(options, rail.trains, option => place(option.arrival, option.leaveBy ?? option.boarding),
-    ({ train, times, rank }) => place(placingArrival(times, rank, by), train.leaveBy - rank.earlyMs));
-  const trainAge = trainReadingAge(rail.trains, now, lang);
+  const rows = amongRows(options, [...rail.trains, ...rail.off], option => place(option.arrival, option.leaveBy ?? option.boarding),
+    entry => 'off' in entry ? place(entry.train.arrives, entry.train.leaveBy) : place(placingArrival(entry.times, entry.rank, by), entry.train.leaveBy - entry.rank.earlyMs));
+  const trainAge = trainReadingAge(rail.feedAt, now, lang);
   const toggleLine = (line: string) => setHiddenLines(previous => {
     const next = new Set(previous);
     if (next.has(line)) next.delete(line); else next.add(line);
@@ -335,6 +335,8 @@ export function NyNow(props: Props) {
     <ol className="ny-list">
       {rows.map(entry => {
         if ('train' in entry) {
+          if ('off' in entry.train) return <li key={trainKey(entry.train.train)}><p className="ny-card ny-off"><TrainOffLine {...entry.train} lang={lang}
+            clock={at => `${nyClock(at, tz, lang)}${isTomorrow(at) ? ` ${s.tomorrow}` : ''}`} /></p></li>;
           const { train, times } = entry.train;
           return <NyTrainCard key={trainKey(train)} train={train} times={times} fastest={entry.train === quickest} home={from === 'home'}
             t={t} lang={lang} tz={tz} now={now} isTomorrow={isTomorrow} />;

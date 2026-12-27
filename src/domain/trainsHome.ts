@@ -1,5 +1,5 @@
 import { distanceM } from './direction';
-import { railTrips, SECAUCUS_NAME, type RailSchedule, type RailTrip } from './railSchedule';
+import { railTrips, SECAUCUS_NAME, type RailSchedule, type RailTrip, type TrainRuns } from './railSchedule';
 import { PARK_AND_WALK, type NyNowWindow } from './nyNow';
 import type { Drive, RoadPoint } from './roads';
 
@@ -32,12 +32,13 @@ export const TRAINS_SEARCHED = 2 * TRAINS_SHOWN;
 
 /** The next trains from New York Penn to the stations nearest home, first home first, for a rider at the Port Authority at `now`.
  * `legs` is the way from each station to the rider's stop, by station index; a station without one goes last. */
-export function trainsHome(schedule: RailSchedule, stations: readonly HomeStation[], now: number, legs: ReadonlyMap<number, LastLeg> = new Map(), limit = TRAINS_SHOWN): TrainsHome {
+export function trainsHome(schedule: RailSchedule, stations: readonly HomeStation[], now: number, legs: ReadonlyMap<number, LastLeg> = new Map(), limit = TRAINS_SHOWN,
+  runs?: TrainRuns): TrainsHome {
   const penn = schedule.stations.findIndex(station => station.name === PENN_NAME);
   if (penn < 0) return { state: 'none' };
   const trains: TrainHome[] = [];
   for (const station of stations) {
-    const found = railTrips(schedule, { from: penn, to: station.index, at: now + PABT_TO_PENN.minutes * 60_000, horizonMs: HORIZON_MS, limit });
+    const found = railTrips(schedule, { from: penn, to: station.index, at: now + PABT_TO_PENN.minutes * 60_000, horizonMs: HORIZON_MS, limit, runs });
     if (found.state === 'outside-timetable') return { state: found.state };
     trains.push(...found.trips.map(trip => ({ ...trip, station })));
   }
@@ -59,7 +60,7 @@ export type TrainsToNy = { state: 'none' | 'outside-timetable' } | { state: 'ok'
 
 /** Trains to New York Penn for a rider driving to one of `stations`; `drives` are the drives there, in the same order. */
 export function trainsToNy(schedule: RailSchedule, stations: readonly HomeStation[], drives: readonly (Drive | undefined)[],
-  window: Pick<NyNowWindow, 'mode' | 'start' | 'end'>, limit = TRAINS_SHOWN): TrainsToNy {
+  window: Pick<NyNowWindow, 'mode' | 'start' | 'end'>, limit = TRAINS_SHOWN, runs?: TrainRuns): TrainsToNy {
   const penn = schedule.stations.findIndex(station => station.name === PENN_NAME);
   if (penn < 0) return { state: 'none' };
   // The same train from two stations is listed once, where the rider can leave latest.
@@ -71,7 +72,7 @@ export function trainsToNy(schedule: RailSchedule, stations: readonly HomeStatio
     const at = window.start + toPlatform;
     if (at > window.end) continue;
     // A train that leaves earlier but arrives later than the next one is left out, even when the rider sorts by leaving time: it only makes the trip longer.
-    const found = railTrips(schedule, { from: station.index, to: penn, at, horizonMs: window.end - at, limit: 1_000 });
+    const found = railTrips(schedule, { from: station.index, to: penn, at, horizonMs: window.end - at, limit: 1_000, runs });
     if (found.state === 'outside-timetable') return { state: found.state };
     for (const trip of found.trips) {
       if (window.mode === 'arrive' && trip.arrives > window.end) continue;

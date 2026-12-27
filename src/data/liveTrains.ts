@@ -1,6 +1,6 @@
 import { liveApiUrl } from '../domain/liveBus';
 import {
-  freshTrainReading, LIVE_TRAINS_MAX_AGE_MS, LIVE_TRAINS_MAX_BYTES, LIVE_TRAINS_PATH, liveTrainKey, parseLiveTrains, trainNumber, unavailableTrains,
+  freshTrainReading, LIVE_TRAINS_MAX_AGE_MS, LIVE_TRAINS_MAX_BYTES, LIVE_TRAINS_PATH, liveTrainKey, parseLiveTrains, trainMarks, trainNumber, unavailableTrains,
   type LiveTrain, type LiveTrainPacket,
 } from '../domain/liveTrains';
 import { createLiveRailLoader, type LiveRailPage } from './liveRailLoader';
@@ -8,14 +8,18 @@ import { createLiveRailLoader, type LiveRailPage } from './liveRailLoader';
 export interface LiveTrainsSnapshot {
   readonly state: LiveTrainPacket['state'];
   readonly feedAt: number | null;
+  /** `trainMarks`: a trip search runs again when this changes, not at every reading. */
+  readonly marks: string;
   train(number: string, serviceDate: string): LiveTrain | undefined;
 }
 function snapshot(packet: LiveTrainPacket | undefined, now: () => number): LiveTrainsSnapshot {
   const byKey = new Map(packet?.trains.map(train => [liveTrainKey(train.n, train.d), train]));
+  const marks = trainMarks(packet?.trains ?? []);
   const live = () => packet?.state === 'live' && freshTrainReading(packet, now());
   return {
     get state() { return live() ? 'live' : 'unavailable'; },
     feedAt: packet?.feedAt ?? null,
+    get marks() { return live() ? marks : ''; },
     train(number, serviceDate) {
       const n = trainNumber(number);
       return n && live() ? byKey.get(liveTrainKey(n, serviceDate)) : undefined;

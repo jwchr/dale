@@ -43,7 +43,7 @@ table in the pull request that finishes an item, and delete the file when every 
 | B5 | Train board keeps the last good board through one failed call | `worker/` rail board | done, #486 |
 | B6 | One failed NJ Transit login retries sooner than an hour | `worker/` bus login | done, #486 |
 | B7 | Rate limit on public reads; minimum length for the owner secret; stop recording wrong codes past the cap | `worker/service.ts`, `read-limit.ts`, `owner-history.ts`, `ride-alerts.ts` | done, live Dec 25, 8:46 PM ET (300 requests a minute per address) |
-| B8 | Transit Trouble reads the fresh local copy like the other stats jobs (short plan first); weather and miles filled in | `worker/transit-trouble-summary.ts` | open |
+| B8 | Transit Trouble reads the fresh local copy like the other stats jobs (short plan first); weather and miles filled in | `worker/transit-trouble-summary.ts` | open: the weather and mileage extras stay on the list (D127); both still answer "unavailable" |
 | B9 | Cheaper proof than a full read-back after every save (plan first); a read-back drill script that opens a raw file from the archive (G4 changes how saves are proved; plan them together) | `worker/raw-archive.ts`, `scripts/` | in progress: plan #583; steps 1 and 2 live (#587, #594); step 3, weather only, is on since Dec 26 (#607) and runs two full days first |
 | B10 | Road distances, never straight-line, in feet and miles, in Near me and Get me home (was A14; the walking-distance source goes through the "Checked before building" step and is fetched by a Worker route, so it follows the B rules) | `worker/`, `src/ui/rescueStrings.ts`, `i18n.ts` | done, #584 |
 

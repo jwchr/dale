@@ -1,7 +1,7 @@
 import type { LiveTrainTimes } from './liveTrainTimes';
 import { currentPathRow, type PathArrival } from './livePath';
 import { PARK_AND_WALK, type NyNowWindow } from './nyNow';
-import { railTrips, RAIL_TIME_ZONE, type RailSchedule, type RailTrip } from './railSchedule';
+import { railTrips, RAIL_TIME_ZONE, type RailSchedule, type RailTrip, type TrainRuns } from './railSchedule';
 import type { Drive } from './roads';
 import { localHour } from './time';
 import type { HomeStation, LastLeg, TrainHome, TrainToNy } from './trainsHome';
@@ -48,9 +48,9 @@ function usualHomeTiming(ready: number, departure: number) {
   }
 }
 
-/** Timetable only for the train: it leaves Hoboken 39 minutes or more after the walk to PATH starts, before NJ Transit lists it. */
+/** Timetable times only for the train: it leaves Hoboken 39 minutes or more after the walk to PATH starts, before NJ Transit gives it live ones. A cancellation can come hours ahead. */
 export function pathHome(schedule: RailSchedule, stations: readonly HomeStation[], legs: ReadonlyMap<number, LastLeg>,
-  now: number, rows: readonly PathArrival[]): PathHome | undefined {
+  now: number, rows: readonly PathArrival[], runs?: TrainRuns): PathHome | undefined {
   const hoboken = schedule.stations.findIndex(station => station.name === 'Hoboken');
   if (hoboken < 0) return;
   const ready = now + PABT_TO_PATH.walk;
@@ -63,7 +63,7 @@ export function pathHome(schedule: RailSchedule, stations: readonly HomeStation[
     const leg = legs.get(station.index);
     if (!leg || station.index === hoboken) continue;
     const found = railTrips(schedule, { from: hoboken, to: station.index, at: ready, horizonMs: HOME_HORIZON,
-      limit: Number.MAX_SAFE_INTEGER, directOnly: true });
+      limit: Number.MAX_SAFE_INTEGER, directOnly: true, runs });
     if (found.state === 'outside-timetable') return;
     for (const train of found.trips) {
       const row = live.find(path => path.expectedAt + path.ride + HOBOKEN_CHANGE <= train.departs);
@@ -84,7 +84,7 @@ export function pathHome(schedule: RailSchedule, stations: readonly HomeStation[
 type PathWindow = Pick<NyNowWindow, 'mode' | 'start' | 'end'> & { now?: number };
 
 export function pathToNy(schedule: RailSchedule, stations: readonly HomeStation[], drives: readonly (Drive | undefined)[],
-  window: PathWindow, rows: readonly PathArrival[], liveTimes?: (train: RailTrip) => LiveTrainTimes): PathToNy | undefined {
+  window: PathWindow, rows: readonly PathArrival[], liveTimes?: (train: RailTrip) => LiveTrainTimes, runs?: TrainRuns): PathToNy | undefined {
   const hoboken = schedule.stations.findIndex(station => station.name === 'Hoboken');
   if (hoboken < 0) return;
   const live = rows.filter(row => row.station === 'HOB' && row.direction === 'NY' && row.target === '33S'
@@ -98,7 +98,7 @@ export function pathToNy(schedule: RailSchedule, stations: readonly HomeStation[
     const at = window.start + toPlatform;
     if (at > window.end) continue;
     const found = railTrips(schedule, { from: station.index, to: hoboken, at, horizonMs: window.end - at,
-      limit: Number.MAX_SAFE_INTEGER, directOnly: true });
+      limit: Number.MAX_SAFE_INTEGER, directOnly: true, runs });
     if (found.state === 'outside-timetable') return;
     for (const train of found.trips) {
       const times = liveTimes?.(train);

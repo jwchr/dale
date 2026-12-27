@@ -13,7 +13,7 @@ function PathDetails({ summary, path, times, lang, now, children }: {
   summary: string; path: PathTiming; times?: LiveTrainTimes; lang: Lang; now: number; children: ReactNode;
 }) {
   const s = trainsHomeStrings[lang].path;
-  const trainAge = times && trainReadingAge([{ times }], now, lang);
+  const trainAge = times && trainReadingAge(times.feedAt, now, lang);
   return <details className="path-trip">
     <summary>{summary}</summary>
     <div className="small">

@@ -162,6 +162,7 @@ main { flex: 1; padding-bottom: 24px; }
 .train-line { display: inline-block; padding: 1px 8px; border-radius: 6px; font-weight: 800; font-size: .8rem; }
 .train-change { display: grid; gap: 3px; margin-block: 3px; font-size: .85rem; }
 .train-tight { color: #ffd44e; font-weight: 800; } /* Train cards are the dark board in both themes. */
+.train-off { font-size: .85rem; line-height: 1.5; }
 .route-badge[data-express='true'] { background: #1d1d1d; color: var(--accent); box-shadow: 0 0 0 2px var(--express); }
 
 .home-picks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.375rem), 1fr)); gap: 8px; margin-block-end: 8px; }

@@ -213,6 +213,42 @@ test('Get me home lists the next train when the first three run early and are go
   await expect(cards).toContainText('6:20 PM');
 });
 
+for (const lang of ['en', 'es'] as const) {
+  test(`Get me home marks cancelled trains and lists the next ones (${lang})`, async ({ page }) => {
+    const now = '2026-11-19T18:00:00-05:00', feedAt = Date.parse(now), d = '20261119';
+    await page.context().route('**/data/rail.json', route => route.fulfill({ json: railFixture(near, next, d, [
+      { number: '101', calls: [[PENN, 1_092], [NEAR, 1_120]] }, { number: '102', calls: [[PENN, 1_097], [NEAR, 1_125]] },
+      { number: '103', calls: [[PENN, 1_102], [NEAR, 1_130], [NEXT, 1_136]] }, { number: '104', calls: [[PENN, 1_107], [NEAR, 1_140]] },
+    ]) }));
+    await page.context().route('**/data/roads.dat*', route => route.fulfill({ body: streetMap(home, 3_500), contentType: 'application/octet-stream' }));
+    let release!: () => void;
+    const wait = new Promise<void>(resolve => { release = resolve; });
+    await page.route(API + '/v1/trains', async route => {
+      await wait;
+      await route.fulfill({ headers: { 'access-control-allow-origin': '*' }, json: { v: 1, source: LIVE_TRAINS_SOURCE, receivedAt: feedAt, feedAt, state: 'live', trains: [
+        { n: '101', d, s: [], x: true }, { n: '102', d, s: [['penn', 1_020, 0], ['near', null, null, true]] }, { n: '103', d, s: [['penn', 1_440, 120], ['near', null, null]] },
+      ] } satisfies LiveTrainReading });
+    });
+    const rescue = await openRescue(page, route => route.fulfill({ json: stationWalks }), { from: 'S0', clock: now, lang });
+    const cards = rescue.locator('div.train-dep'), off = rescue.locator('.train-off');
+    await expect(cards).toHaveCount(3);
+    await expect(off).toHaveCount(0);
+    release();
+    await expect(off).toHaveText(lang === 'en'
+      ? [/^Pascack Valley Line Cancelled by NJ\sTransit: 6:12\sPM train$/, /^Pascack Valley Line Not stopping at Near \(NJ\sTransit\): 6:17\sPM train$/]
+      : [/^Pascack Valley Line NJ\sTransit canceló el tren de las 6:12\sp\.\sm\.$/, /^Pascack Valley Line No para en Near \(NJ\sTransit\): tren de las 6:17\sp\.\sm\.$/]);
+    // The two that can be taken stay, the late one with its live time, and each cancelled one keeps its place by time.
+    await expect(cards).toHaveCount(2);
+    await expect(cards.first()).toContainText('6:24');
+    expect(await rescue.locator('.train-dep').evaluateAll(all => all.map(row => row.tagName))).toEqual(['LI', 'LI', 'DIV', 'DIV']);
+    await page.locator('.rescue-list').first().screenshot({ path: `test-results/train-off-home-${lang}.png` });
+    expect((await new AxeBuilder({ page }).include('.rescue-list').analyze()).violations).toEqual([]);
+    await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    await page.locator('.rescue-list').first().screenshot({ path: `test-results/train-off-home-large-${lang}.png` });
+  });
+}
+
 test('a station with no measured walk to the stop is a drive, never a walk timed along the road', async ({ page }) => {
   await page.context().route('**/data/rail.json', route => route.fulfill({ json: rail }));
   await page.context().route('**/data/roads.dat*', route => route.fulfill({ body: streetMap(home, 3_500), contentType: 'application/octet-stream' }));

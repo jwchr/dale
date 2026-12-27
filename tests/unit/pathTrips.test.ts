@@ -29,18 +29,26 @@ const toHoboken = (expected: string, fields: Partial<PathArrival> = {}): PathArr
 const to33rd = (expected: string, fields: Partial<PathArrival> = {}): PathArrival => ({
   station: 'HOB', direction: 'NY', target: '33S', viaHoboken: false, expectedAt: at(expected) / 1_000, at: at('06:59') / 1_000, ...fields,
 });
-function getHome(trains: FixtureTrain[], rows: PathArrival[] = [], legs = lastLegs, now = at('17:00')) {
+function getHome(trains: FixtureTrain[], rows: PathArrival[] = [], legs = lastLegs, now = at('17:00'), off?: string) {
   const schedule = makeSchedule(trains);
-  return pathHome(schedule, homeStations(schedule, home), legs, now, rows);
+  return pathHome(schedule, homeStations(schedule, home), legs, now, rows, leg => leg.trainNumber !== off);
 }
 const timed = (train: RailTrip, arrives: number | undefined = train.arrives, boards = train.departs): LiveTrainTimes => ({
   legs: [], boards, departs: boards, earlyMs: train.departs - boards, arrives, change: undefined, feedAt: null,
 });
 function getNy(trains: FixtureTrain[], mode: 'now' | 'leave' | 'arrive' = 'now', rows: PathArrival[] = [], end = at('08:30'),
-  liveTimes?: Parameters<typeof pathToNy>[5], start = at('07:00')) {
+  liveTimes?: Parameters<typeof pathToNy>[5], start = at('07:00'), off?: string) {
   const schedule = makeSchedule(trains);
-  return pathToNy(schedule, homeStations(schedule, home), [drive], { mode, start, end, now: at('07:00') }, rows, liveTimes);
+  return pathToNy(schedule, homeStations(schedule, home), [drive], { mode, start, end, now: at('07:00') }, rows, liveTimes, leg => leg.trainNumber !== off);
 }
+
+it('never plans a PATH trip around a train that does not run', () => {
+  const evening = [outbound(1_083, 1_110, 'off'), outbound(1_103, 1_130, 'next')], morning = [inbound(445, 460, 'off'), inbound(455, 470, 'next')];
+  expect(getHome(evening)?.train.legs[0].trainNumber).toBe('off');
+  expect(getHome(evening, [], lastLegs, at('17:00'), 'off')?.train.legs[0].trainNumber).toBe('next');
+  expect(getNy(morning)?.train.legs[0].trainNumber).toBe('off');
+  expect(getNy(morning, 'now', [], at('08:30'), undefined, at('07:00'), 'off')?.train.legs[0].trainNumber).toBe('next');
+});
 
 describe('home by PATH', () => {
   it('catches the rail train with exactly eight minutes to change', () => {
