@@ -472,6 +472,8 @@ main { flex: 1; padding-bottom: 24px; }
 /* Buttons never shrink below their label; if Spanish or large text needs more room, the toggle takes it. */
 .home-toolbar .travel-mode button { flex: 1 1 0; min-width: max-content; gap: 4px; padding: 6px 4px; font-size: .875rem; }
 .home-toolbar .travel-mode svg { width: 20px; height: 18px; }
+/* Three tabs and Find a stop share one row on the narrowest phones: there the words stand alone. */
+@media (max-width: 359px) { .home-toolbar .travel-mode svg { display: none; } }
 .home-toolbar .find-stop { min-width: min(100%, 4.5rem); padding: 6px 8px; font-size: .875rem; }
 .travel-mode svg { width: 40px; height: 26px; flex: none; }
 @media (forced-colors: active) { .travel-mode button[aria-pressed="true"] { border-color: Highlight; color: Highlight; } }
