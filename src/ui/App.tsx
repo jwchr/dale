@@ -1291,9 +1291,10 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, updatedAt, evidence
         : <h2 className="sr-only">{fullLeg}</h2>}
       <div className="commute-places" ref={places}>
         <HighwayPlace place={origin} label={t.commuteFrom} end="from" t={t} onCity={leg ? () => onChoose('from', 'city') : undefined} onStop={leg ? () => onChoose('from', 'stop') : undefined} />
-        <button ref={reverseButton} className="commute-reverse" aria-label={t.reverse} aria-pressed={rev} onClick={reverseTrip}>
+        {/* In New York there is only one way to go (D97), so there is nothing to turn around. */}
+        {!dash?.homebound && <button ref={reverseButton} className="commute-reverse" aria-label={t.reverse} aria-pressed={rev} onClick={reverseTrip}>
           <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M4 8h16m-4-4 4 4-4 4M20 16H4m4-4-4 4 4 4" /></svg>
-        </button>
+        </button>}
         {destination && <HighwayPlace place={destination} label={t.commuteToLabel} end="to" t={t} onCity={() => onChoose('to', 'city')} onStop={() => onChoose('to', 'stop')} />}
       </div>
     </>}

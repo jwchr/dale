@@ -149,6 +149,9 @@ describe('a trip page and the board (D96)', () => {
     expect(boardRowFor([express, later], '165 WESTWOOD', at)).toBeUndefined();
     expect(boardRowFor([row(), row({ gate: '213_1' })], '165 WESTWOOD', at)).toBeUndefined();
     expect(boardRowFor([row({ sign: '' })], '', at)).toBeUndefined();
+    // Another minute is another bus, even 30 seconds away; seconds inside the same minute are not.
+    expect(boardRowFor([row({ scheduledAt: at - 30_000 })], '165 WESTWOOD', at)).toBeUndefined();
+    expect(boardRowFor([row({ scheduledAt: at + 30_000 })], '165 WESTWOOD', at)).toBeDefined();
   });
   it('counts down from when the board was saved, and ignores a clock that only repeats the timetable', () => {
     const saved = at - 20 * 60_000;
