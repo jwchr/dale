@@ -116,6 +116,19 @@ it('shows every gate NJ Transit has posted', async () => {
   expect(lostGateProblems(ds, posted, read)).toEqual([]);
 });
 
+// On Dec 27, 2026 a web address set up for something else took over Dale's pages, and the server refused the page riders
+// landed on, so the app said "Couldn't load the schedule" while every other check here passed.
+it('opens at an address its own server answers', async () => {
+  const page = await fetch('https://jwchr.github.io/dale/', { signal: AbortSignal.timeout(45_000) });
+  expect(page.status).toBe(200);
+  expect(await page.text()).toContain('<title>Dale');
+  const { origin, protocol } = new URL(page.url);
+  expect(protocol, 'Without https a phone blocks location and saved pages').toBe('https:');
+  const answer = await fetch(`${api}/v1/schedule-version`, { headers: { origin }, signal: AbortSignal.timeout(45_000) })
+    .catch(() => { throw new Error('Dale\'s server did not answer'); });
+  expect([answer.status, answer.headers.get('access-control-allow-origin')], 'The app cannot load anything from this address').toEqual([200, origin]);
+});
+
 it('is still saving buses and finishing Stats days', async () => {
   const health = { ...await get('/v1/collection') as JobHealth, running: (await get('/v1/transit-trouble') as JobHealth).running };
   expect(health.running?.lastCompletedDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);

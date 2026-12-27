@@ -358,6 +358,8 @@ it('says how many saved days of trains are not counted yet, and calls it a probl
   expect(look(37, '2027-01-02T17:00:00Z', '2027-01-01')).toEqual([['Stats has counted 36 of 37 saved days of trains.'], []]);
   expect(look(38, '2027-01-02T17:00:00Z', '2027-01-01')).toEqual([[], []]);
   expect(look(37, '2027-01-02T17:00:00Z', '2026-12-31')).toEqual([[], []]);
+  // 12:25 AM on a summer night: June 30 is due, though five hours before is still July 1.
+  expect(look(217, '2027-07-02T00:25:00-04:00')[0]).toContain('Stats has counted 217 of 218 saved days of trains.');
   expect(look(undefined, '2026-12-27T17:00:00Z')).toEqual([['The server did not say how many days of trains are counted.'], []]);
 });
 
