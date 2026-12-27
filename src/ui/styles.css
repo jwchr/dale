@@ -862,6 +862,7 @@ main { flex: 1; padding-bottom: 24px; }
 .bus-check-hero[data-alive='true'] .bus-check-gps { color: var(--bc-green-ink); }
 .bus-check-speed { display: flex; flex-wrap: wrap; overflow-wrap: anywhere; gap: 10px; margin-top: 10px; }
 .bus-check-speed > div { flex: 1 1 min(6.25rem, 100%); min-inline-size: min-content; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 12px 10px; }
+.bus-check-speed p { margin: 0; }
 .bus-check-num { font-size: 1.75rem; font-weight: 800; line-height: 1.1; }
 .bus-check-num small { font-size: 0.95rem; font-weight: 600; color: var(--muted); }
 .bus-check-measuring { white-space: nowrap; font-size: 0.8rem; font-weight: 600; color: var(--muted); }
@@ -946,6 +947,7 @@ main { flex: 1; padding-bottom: 24px; }
 .follow-map { margin: 12px 0; }
 .follow-map h2 { margin: 0 0 6px; font-size: 1rem; }
 .follow-map-me { margin: 8px 0 0; }
+.bus-check-speed + .follow-map-me { margin-top: 16px; }
 /* Car is only a preview: in the home row it is an icon alone so Find a stop keeps its place beside the switch. */
 .home-toolbar .travel-mode .travel-mode-soon { flex: 0 0 auto; min-width: 0; inline-size: 24px; padding: 6px 0; }
 .home-toolbar .travel-mode .travel-mode-soon svg { width: 20px; }
