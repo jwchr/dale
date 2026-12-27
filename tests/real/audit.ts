@@ -9,7 +9,7 @@ import { RAW_QUIET_MS } from '../../src/domain/systemHealth';
 import { isNjtHoliday, isNjtHolidayItself } from '../../src/domain/holidays';
 import { tripNamesWrong } from '../../src/domain/holidayCorrections';
 import { isServiceActive } from '../../src/domain/schedule';
-import { addDays, weekdayType } from '../../src/domain/time';
+import { addDays, localYmd, weekdayType } from '../../src/domain/time';
 import type { Dataset } from '../../src/domain/types';
 import type { HolidayTable, ServiceKind } from './holidayTables';
 
@@ -387,7 +387,8 @@ function missingTrainDays(trains: LimitHealth['trainLateness'], now: number): { 
   if (trains?.countedDays === undefined) return { text: 'The server did not say how many days of trains are counted.', unknown: true };
   // Yesterday is counted during today, so only the days up to the one before it are expected.
   // When yesterday is counted already, it must not stand in for an older day that is missing.
-  const saved = Math.floor((now - 5 * HOUR - FIRST_TRAIN_DAY) / (24 * HOUR)) - 1;
+  const today = localYmd(now, 'America/New_York').replace(/(\d{4})(\d{2})(\d{2})/, '$1-$2-$3');
+  const saved = (Date.parse(`${today}T00:00:00Z`) - FIRST_TRAIN_DAY) / (24 * HOUR) - 1;
   const newest = trains.newestCountedDay ? Date.parse(trains.newestCountedDay + 'T00:00:00Z') : NaN;
   const counted = trains.countedDays - (newest >= FIRST_TRAIN_DAY + saved * 24 * HOUR ? 1 : 0);
   return counted < saved ? { text: `Stats has counted ${counted} of ${saved} saved days of trains.` } : undefined;

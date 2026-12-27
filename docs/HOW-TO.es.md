@@ -5,7 +5,7 @@ In English: [HOW-TO.md](HOW-TO.md).
 Dale muestra cuándo llega tu autobús de NJ Transit, del norte de Nueva Jersey a Manhattan y de vuelta. Es una app gratuita e independiente para el hogar, no una app de NJ Transit.
 
 ## Ábrela
-- Ve a https://jwchr.github.io/dale/ en Chrome (Android) o Safari (iPhone).
+- Ve a `dale.jeffchristman.com` (abre https://jwchr.github.io/dale/) en Chrome (Android) o Safari (iPhone).
 - Agrégala a tu pantalla de inicio para que se abra como una app. En iPhone, las alertas con el teléfono bloqueado solo funcionan desde la pantalla de inicio (iOS 16.4 o posterior).
 - La versión y la hora de actualización se ven arriba en las pantallas principales (no mientras el horario se carga por primera vez).
 
