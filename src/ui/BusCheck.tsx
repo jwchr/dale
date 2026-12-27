@@ -14,6 +14,7 @@ import type { LiveRequestState } from './useLiveBus';
 import { formatTime12, localYmd } from '../domain/time';
 import type { Dataset, Departure } from '../domain/types';
 import { serverOffset } from '../data/appClock';
+import { checkPrintedGate } from '../data/printedGateCheck';
 import { loadArrivalConfidence, type ConfidenceResult } from '../data/arrivalConfidence';
 import { ButtonLabel } from './BilingualButtons';
 import { LiveSpeeds, Speeds } from './BusSpeeds';
@@ -121,6 +122,8 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
   const boardAge = now - boardAt;
   const boardRow = board && !over && boardAge <= BOARD_STALE_MS && boardAge > -BOARD_STALE_MS ? boardRowFor(board.rows, dep.pattern.headsign, dep.departs) : undefined;
   const gate = parseLaneGate(boardRow?.gate);
+  const checked = gate && checkPrintedGate(ds, dep, { status: 'posted', ...gate, observedAt: boardAt, source: 'njt-departurevision' });
+  const disagree = checked?.status === 'posted' && checked.printed ? t.gateDisagreeRow(checked.printed.gate) : undefined;
   const leaves = boardRow && !alive ? boardLeaves(boardRow, boardAt) : undefined;
 
   let big: string, sub: string | undefined, gpsLine: string | undefined;
@@ -155,7 +158,7 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
   const announcement = [
     leaves ? big : showsPrediction ? t.busCheckPredictedAt(clock(boarding.at)) : scheduled,
     sub,
-    gate ? t.gatePosted(gate.gate, gate.door) : undefined,
+    gate ? t.gatePosted(gate.gate, gate.door) : undefined, disagree,
     live?.state === 'available' && !over ? alive ? s.heartLive : s.heartQuiet : undefined,
   ].filter(Boolean).map(part => part!.replace(/\.$/, '')).join('. ');
   const predictedLine = showsPrediction ? s.predicted(Math.max(0, Math.round((now - boarding.observedAt) / 1000))) : undefined;
@@ -194,6 +197,7 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
           <p className="sr-only" role="status" aria-atomic="true">{announcement}</p>
           <p className="bus-check-big">{big}</p>
           {gate && <p className="bus-check-gate">{t.gatePosted(gate.gate, gate.door).replace(/ (?=\S+$)/, '\u00a0')}</p>}
+          {disagree && <p className="bus-check-sub gate-disagree">{disagree}</p>}
           {sub && <p className="bus-check-sub">{sub}</p>}
           {leaves && <p className="bus-check-sub">{scheduled}</p>}
           {miles && <p className="bus-check-miles">{s.byRoad(miles)}</p>}

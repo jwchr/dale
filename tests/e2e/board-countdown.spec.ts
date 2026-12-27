@@ -14,15 +14,16 @@ const time = (h: number, m: number) => [h * 3600 + m * 60, h * 3600 + m * 60 + 3
 const ds: Dataset = { ...dataset,
   stops: dataset.stops.map(s => ({ ...s, ...(s.terminal ? { lat: 40.757, lon: -73.991 } : { lat: 40.88, lon: -74.04 }) })),
   patterns: [{ ...dataset.patterns[0]!, headsign: '165 WESTWOOD' }, { id: 'in', routeId: 'r', directionId: 1, headsign: '165 NEW YORK', stopIds: ['d', 'p'] }],
-  trips: [{ ...dataset.trips[0]!, id: 'soon', times: time(17, 35) }, { ...dataset.trips[0]!, id: 'late', times: time(17, 50) }, { ...dataset.trips[0]!, id: 'far', times: time(18, 30) },
+  trips: [{ ...dataset.trips[0]!, id: 'soon', times: time(17, 35) }, { ...dataset.trips[0]!, id: 'late', times: time(17, 50) }, { ...dataset.trips[0]!, id: 'far', times: time(18, 30) }, { ...dataset.trips[0]!, id: 'night', times: time(22, 30) },
     { ...dataset.trips[0]!, id: 'back', patternId: 'in', times: [17 * 3600 + 2400, 18 * 3600 + 1200] }],
 };
 const row = (at: string, status: string, gate = '212_1', header = '165 WESTWOOD') => ({ route: '165', header, sched: `12/12/2026 ${at}:00 PM`, status, gate });
-interface State { rows: ReturnType<typeof row>[]; age: number; gps?: boolean; cancelled?: boolean }
+interface State { rows: ReturnType<typeof row>[]; age: number; gps?: boolean; cancelled?: boolean; now?: number }
 
 async function open(page: Page, state: State, lang: 'en' | 'es' = 'en') {
-  await page.clock.install({ time: NOW - 60_000 });
-  await page.clock.pauseAt(NOW);
+  const now = state.now ?? NOW;
+  await page.clock.install({ time: now - 60_000 });
+  await page.clock.pauseAt(now);
   await page.addInitScript(lang => {
     localStorage.setItem('arriba.favorites.v1.g2', JSON.stringify([{ id: 'home', label: 'Home', fromStopId: 'd', toStopId: 'p', routeIds: [], returnStops: { fromStopId: 'p', toStopId: 'd' } }]));
     localStorage.setItem('arriba.settings.v1', JSON.stringify({ lang, skin: 'household', theme: 'light', tourSeen: true, count: 3 }));
@@ -32,8 +33,8 @@ async function open(page: Page, state: State, lang: 'en' | 'es' = 'en') {
     if (url.pathname === '/v1/schedule') return route.fulfill({ headers, json: ds });
     if (url.pathname === '/v1/pabt-gates') return route.fulfill({ headers, json: { v: 1, stop: 'PABT', source: 'NJ Transit', ageSeconds: state.age, truncated: false, rows: state.rows } });
     if (url.pathname === '/v1/departures') {
-      const queries = JSON.parse(url.searchParams.get('q')!) as DepartureRequest[], at = NOW - 10_000;
-      return route.fulfill({ headers, json: { v: 1, source: LIVE_SOURCE, feedVersion: ds.meta.feedVersion, receivedAt: NOW, vehicles: { state: 'ok', timestamp: at }, updates: { state: 'ok', timestamp: at },
+      const queries = JSON.parse(url.searchParams.get('q')!) as DepartureRequest[], at = now - 10_000;
+      return route.fulfill({ headers, json: { v: 1, source: LIVE_SOURCE, feedVersion: ds.meta.feedVersion, receivedAt: now, vehicles: { state: 'ok', timestamp: at }, updates: { state: 'ok', timestamp: at },
         items: queries.map(query => ({ query, updatedAt: at, ...(state.cancelled ? { cancelledAt: at } : {}),
           ...(state.gps && query.tripId === 'soon' ? { gps: { tripInstanceId: `soon@20261212`, vehicleId: 'bus-A', observedAt: at, lat: 40.757, lon: -73.991 }, gpsObservedAt: at } : {}) })) } });
     }
@@ -52,6 +53,7 @@ test('a bus with no GPS shows the terminal board: minutes, gate, source and age'
   await expect(hero).toContainText('Scheduled 5:35 PM');
   await expect(hero).toContainText('NJ Transit board · 1 min ago');
   await expect(hero).not.toContainText('late');
+  await expect(hero.locator('.gate-disagree')).toHaveCount(0);
   await page.clock.resume(); // axe waits on timers
   const { violations } = await new AxeBuilder({ page }).include('.bus-check').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
   expect(violations.map(v => v.id)).toEqual([]);
@@ -69,6 +71,14 @@ test('a late bus says so; a clock that repeats the timetable adds only the gate'
   await expect(hero.locator('.bus-check-big')).toHaveText('Scheduled 6:30 PM');
   await page.goBack(); await openTrip(page, 'soon');
   await expect(hero.locator('.bus-check-big')).toHaveText('Boarding now');
+});
+
+test('a posted gate the printed schedule disagrees with keeps its warning', async ({ page }) => {
+  await open(page, { age: 0, rows: [row('10:30', 'in 15 mins')], now: Date.UTC(2026, 11, 13, 3, 15) }); // 10:15 PM
+  await page.goto('/'); await toNj(page); await openTrip(page, 'night');
+  const hero = page.locator('.bus-check-hero');
+  await expect(hero.locator('.bus-check-gate')).toHaveText('Gate 212, door 1');
+  await expect(hero.locator('.gate-disagree')).toHaveText('Printed schedule says gate 325. Check the signs.');
 });
 
 test('another bus, an old board, a cancelled bus and live GPS never show the board countdown', async ({ page }) => {
@@ -103,6 +113,12 @@ for (const [name, place, homebound] of [['Port Authority', { latitude: 40.757, l
       const start = (sel: string) => page.locator(sel).evaluate(el => el.getBoundingClientRect().left);
       expect(Math.abs(await start('.dash-homebound strong') - await start('.dash-from-text'))).toBeLessThanOrEqual(3);
       await expect(out).toBeVisible();
+      // An answer older than five minutes is not reused after another screen: the buttons are back while the phone finds itself.
+      await page.getByRole('button', { name: 'Schedules', exact: true }).click();
+      await page.evaluate(() => { navigator.geolocation.getCurrentPosition = () => undefined; });
+      await page.clock.fastForward(6 * 60_000);
+      await page.getByRole('button', { name: 'Dashboard', exact: true }).click();
+      await expect(page.locator('.dash-dir')).toHaveCount(2);
       // Location turned off: the buttons return with the direction the rider had.
       await context.clearPermissions();
     }

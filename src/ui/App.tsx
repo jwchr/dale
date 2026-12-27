@@ -36,15 +36,14 @@ import { onTimeState } from '../domain/onTime';
 import { fareBetween, tripZones } from '../domain/fare';
 import { homeboundReversed } from '../domain/inNewYork';
 import { alightableIndex, dropIndex, isNyTerminal, samePlace } from '../domain/place';
-import { gateFor, withPrintedCheck, type GateAnswer, type GatePosting } from '../domain/gate';
-import { PRINTED_165_GATES, is165 } from '../data/printed165Gates';
-import { dayTypeOf } from '../domain/arrivalConfidence';
+import { gateFor, type GateAnswer, type GatePosting } from '../domain/gate';
+import { checkPrintedGate, gateServiceTime } from '../data/printedGateCheck';
 import { isNjtHoliday } from '../domain/holidays';
 import { clampFutureStamps, createBusSession, reduceBusSession, terminalIndicesFor, passedEvidence, type BusSession, type BusSessionEvent } from '../domain/busLock';
 import { forgetLock, loadLock, saveLock, savedSessions, type SavedLock } from '../domain/lockStore';
 import { clearHistory, historyDayType, loadHistory, pruneHistory, recordSession, sameHistory, summarize, type PastReport } from '../domain/reportHistory';
 import { cacheDepartureLists, departuresOn, nextDepartures, tripArrivalAt, tripStopTimes } from '../domain/schedule';
-import { addDays, clockChangeBetween, formatTime12, localYmd, weekdayIndex, weekdayType } from '../domain/time';
+import { addDays, clockChangeBetween, formatTime12, localYmd, weekdayIndex } from '../domain/time';
 import { useNow } from './useNow';
 import { onServerClockChange, serverOffset } from '../data/appClock';
 import type { Dataset, Departure, Stop } from '../domain/types';
@@ -1785,17 +1784,10 @@ function Timetable({ ctx, leg, title, date: chosen, onDate, onDeparture }: { ctx
 
 /** The Port Authority gate answer for a departure boarding there (same answer on home and the trip screen); undefined elsewhere. */
 function departureGate(ds: Dataset, dep: Departure, postings: GatePosting[]): GateAnswer | undefined {
-  const { stops, trips } = byId(ds);
-  const boardStop = stops.get(dep.pattern.stopIds[dep.stopIndex] ?? '');
+  const boardStop = byId(ds).stops.get(dep.pattern.stopIds[dep.stopIndex] ?? '');
   if (boardStop?.terminal !== 'PABT') return undefined;
-  const trip = trips.get(dep.tripId), calendar = trip && ds.calendars[trip.serviceId];
-  const serviceMinute = Math.round((trip?.times[dep.stopIndex] ?? 0) / 60);
-  // The kind of day the bus really runs: a Sunday bus on a Friday Christmas follows the Sunday gate rules.
-  const dayType = calendar ? dayTypeOf(calendar, dep.serviceDate) : weekdayType(dep.serviceDate);
-  const answer = gateFor(dep.tripInstanceId, dep.pattern.id, serviceMinute, dayType, ds.meta.demo ? [] : postings, ds.meta.demo ? demoUsualGates : [], ds.publishedGates, dep.pattern.variant, dep.stopIndex);
-  // The live schedule has no printed gates; the 165's printed rules ride along only to flag a disagreement (D112).
-  const printed = ds.publishedGates ?? (is165(ds.routes.find(r => r.id === dep.pattern.routeId)?.shortName) ? PRINTED_165_GATES : undefined);
-  return withPrintedCheck(answer, printed, dep.pattern.variant ?? 'local', serviceMinute, dayType);
+  const { minute, dayType } = gateServiceTime(ds, dep);
+  return checkPrintedGate(ds, dep, gateFor(dep.tripInstanceId, dep.pattern.id, minute, dayType, ds.meta.demo ? [] : postings, ds.meta.demo ? demoUsualGates : [], ds.publishedGates, dep.pattern.variant, dep.stopIndex));
 }
 
 /**
