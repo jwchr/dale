@@ -6,7 +6,8 @@ import { gunzipCapped } from './bounded-body';
 // setting ARRIVAL_BACKFILL to "dry-run:<deadline ms>", "apply:<deadline ms>" or "check:<deadline ms>" (at most 48 hours
 // ahead), with an optional first day (":YYYY-MM-DD") to carry on where an earlier one stopped. Apply also notes each
 // day's schedule. Check changes no history: it looks up every replayed arrival, then compares both histories. See
-// docs/ARRIVAL_CONFIDENCE.md. Each step runs inside the history alarm: one list call and at most 200 object reads,
+// docs/ARRIVAL_CONFIDENCE.md. Steps run inside the history alarms, one after a poll and more in
+// the time a halfway wake has left: one list call and at most 200 object reads,
 // with R2 operations reserved in the archive's own ledger and SQLite writes from the spare daily margin only.
 // Replays are idempotent: every cell counts a service date once. Health shows counts only, never keys or samples.
 import { deriveArrivals, type ArrivalEvent, type Continuity, type GpsContinuity } from '../src/domain/arrivalConfidence';
@@ -104,10 +105,14 @@ export class ArrivalBackfill {
       return true;
     });
   }
-  async step(now: number, reserve: SpareWrites): Promise<void> {
-    if (this.pending || now < this.nextStepAt) return;
+  /** True when another step can follow at once: the lease still runs and this step met no trouble and no limit. */
+  async step(now: number, reserve: SpareWrites): Promise<boolean> {
+    if (this.pending || now < this.nextStepAt) return false;
     this.pending = this.run(now, reserve).then(() => { this.stepError = false; }).catch(() => { this.stepError = true; this.nextStepAt = now + 3600_000; }).finally(() => { this.pending = undefined; });
-    return this.pending;
+    await this.pending;
+    if (this.stepError || now < this.nextStepAt || !parseBackfillLease(this.setting)) return false;
+    const state = this.read();
+    return state?.lease === this.setting && state?.state === 'running';
   }
   private save(state: BackfillState) { this.storage.transactionSync(() => this.confidence.writeExtra(state)); }
   /** Any R2 wait, bounded by what is left of this step's single deadline. A timeout or an R2 error is retryable. */

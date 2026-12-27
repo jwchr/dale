@@ -2691,6 +2691,29 @@ describe('raw collection through the bus Worker', () => {
         await wake(0);
         expect(h.alarmAt).toBe(NOW + 30_000); expect(steps).toEqual([[11_000, 18_000]]);
       });
+      /** The late-bus redo under test: each step takes `ms`, and `more` says whether another can follow. */
+      async function withRedo(countingSteps: number, ms: number, more = true) {
+        const t = await timed(true, 11_000), redo: number[] = [];
+        const feed = t.h.feed() as unknown as { trouble: unknown; backfill: unknown };
+        let left = countingSteps;
+        feed.trouble = { step: async (now: number) => { t.h.time(now + 1_000); return --left > 0; } };
+        feed.backfill = { step: async (now: number) => { redo.push(now - NOW); t.h.time(now + ms); return more; } };
+        return { ...t, redo };
+      }
+      it('gives the late-bus redo the time the counting left on a halfway wake, in whole steps that end before the next poll', async () => {
+        const { redo, wake } = await withRedo(1, 3_000);
+        await wake(0);
+        expect(redo).toEqual([11_000]); // The one step every poll already took; no time is left after it.
+        await wake(15_000);
+        // The answer ends at 17 s and the counting at 18 s. The next poll is at 30 s, so a step may start until 24 s.
+        expect(redo).toEqual([11_000, 18_000, 21_000, 24_000]);
+      });
+      it('takes at most four steps a wake with the counting, and one more only when the redo asks for it', async () => {
+        const busy = await withRedo(3, 500); await busy.wake(0); busy.redo.length = 0; await busy.wake(15_000);
+        expect(busy.redo).toHaveLength(1);
+        const waiting = await withRedo(1, 500, false); await waiting.wake(0); waiting.redo.length = 0; await waiting.wake(15_000);
+        expect(waiting.redo).toHaveLength(1);
+      });
       it('skips the step when the halfway answer used more than half the interval', async () => {
         const { h, steps, wake } = await timed(true, 11_000, 15_001);
         await wake(0); await wake(15_000);

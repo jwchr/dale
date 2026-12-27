@@ -316,6 +316,23 @@ describe('archive backfill (manual, bounded, idempotent)', () => {
     expect(Number(ledger.a)).toBe(a.counts().lists);
     expect(Number(ledger.b)).toBeGreaterThanOrEqual(a.counts().gets);
   });
+  it('says another step can follow only while its lease runs without trouble or a limit', async () => {
+    const h = harness(), a = archive(), lease = `apply:${LATER + 24 * 3600_000}`;
+    for (const date of BACKFILL_DATES) a.putBatch(at(date, '07:04'), [record(`T1@${date}`, at(date, '07:04'), [0, '1'])], 'ctx');
+    const redo = new ArrivalBackfill(h.storage, h.confidence, a.reader, ds, 'ctx', lease);
+    // One step after the other at the same moment, as one wake runs them.
+    let steps = 1;
+    while (await redo.step(LATER, h.spare)) { if (++steps > 60) throw new Error('never stopped'); }
+    expect(redo.status()).toMatchObject({ state: 'done', newArrivals: 5, batchesReplayed: 5 });
+    expect(await redo.step(LATER, h.spare)).toBe(false);
+    // No lease (an unfinished one is still saved), no write budget, and R2 trouble all end it.
+    const next = `apply:${LATER + 24 * 3600_000 + 1}`;
+    expect(await new ArrivalBackfill(h.storage, h.confidence, a.reader, ds, 'ctx', next).step(LATER, h.spare)).toBe(true);
+    expect(await new ArrivalBackfill(h.storage, h.confidence, a.reader, ds, 'ctx', undefined).step(LATER, h.spare)).toBe(false);
+    expect(await new ArrivalBackfill(h.storage, h.confidence, a.reader, ds, 'ctx', next).step(LATER, () => false)).toBe(false);
+    const down = { ...a.reader, list: async () => { throw new Error('r2 down'); } };
+    expect(await new ArrivalBackfill(h.storage, h.confidence, down, ds, 'ctx', next).step(LATER, h.spare)).toBe(false);
+  });
   it('keeps backfilling once raw saving has used more than half of the Class A cap (Neon DEEP Nov 26, B1-4)', async () => {
     const h = harness(), a = archive();
     a.putBatch(at('20261109', '07:04'), [record('T1@20261109', at('20261109', '07:04'), [0, '1'])], 'ctx');
