@@ -21,7 +21,7 @@ const severityRank = (severity: string) => {
 const corridorPlace = /\b(?:Lincoln Tunnel|Holland Tunnel|George Washington Bridge|Port Authority Bus Terminal)\b|\(\s*Manhattan\s*\)/i;
 
 // 511NJ passes on its neighbors' reports, and they have a Harrison, a Fairfield and a Newark of their own.
-const otherStateAgency = /^\s*(?:NYS|NYC|Conn|Penn|DelDOT)/i;
+export const otherStateAgency = /^\s*(?:NYS|NYC|Conn|Penn|DelDOT)/i;
 
 type ReadingState = 'current' | 'old' | 'none';
 interface SourceReading {
@@ -46,7 +46,7 @@ export interface RoadReport {
   posted?: number;
 }
 
-function sourceReading(data: LatestResponse, name: string, now: number, maxAge: number): SourceReading {
+export function sourceReading(data: LatestResponse, name: string, now: number, maxAge: number): SourceReading {
   const source = data.sources.find(entry => entry.name === name);
   const receivedAt = source?.receivedAt;
   if (typeof receivedAt !== 'number' || !Number.isFinite(receivedAt)) return { state: 'none', source };
@@ -55,10 +55,10 @@ function sourceReading(data: LatestResponse, name: string, now: number, maxAge: 
 }
 
 /** Whether rows may be missing, so an empty list cannot be called all clear. */
-const cut = ({ source }: SourceReading) => !!source && (!!source.omitted || source.items.length >= LATEST_MAX_ITEMS);
+export const cut = ({ source }: SourceReading) => !!source && (!!source.omitted || source.items.length >= LATEST_MAX_ITEMS);
 
 /** NWS and RSS times carry a zone. An undated or unreadable time cannot establish an age. */
-function agencyTime(value: LatestItem[string] | undefined): number | undefined {
+export function agencyTime(value: LatestItem[string] | undefined): number | undefined {
   if (typeof value !== 'string' || !/\d:\d{2}/.test(value) || !/(?:Z|[+-]\d{2}:?\d{2}|GMT|UTC|EST|EDT)$/i.test(value.trim())) return;
   const at = Date.parse(value);
   if (Number.isFinite(at)) return at;
@@ -106,7 +106,7 @@ const crossings = [
 ] as const;
 const directions = [{ id: 'ToNY', name: 'newyork', short: 'ny' }, { id: 'ToNJ', name: 'newjersey', short: 'nj' }] as const;
 
-function crossingRows(reading: SourceReading, now: number, minuteOfDay: number) {
+export function crossingRows(reading: SourceReading, now: number, minuteOfDay: number) {
   return crossings.flatMap(({ id, name, level }) => directions.map(direction => ({
     id, direction: direction.id,
     item: reading.state === 'current' ? crossingReading(reading.source, now, minuteOfDay, item => {

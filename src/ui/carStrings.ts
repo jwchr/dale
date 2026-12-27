@@ -1,0 +1,36 @@
+import type { Lang } from './i18n';
+
+export const carStrings = {
+  en: {
+    title: 'Driving', directions: 'Which way', toNY: 'To New York', toNJ: 'To New Jersey',
+    bridge: 'GW Bridge', bridgeStretch: { ToNY: 'I-80 to the Manhattan side', ToNJ: 'Cross Bronx to I-80' },
+    upper: 'Upper level', lower: 'Lower level', min: 'min', usually: (n: number) => `Usually ${n}`, mph: (n: number) => `${n} mph`,
+    pace: { jammed: 'Jammed', slow: 'Slow', moving: 'Moving' }, faster: 'Faster', closed: 'Closed', noTime: 'No time right now',
+    at: (time: string) => `Port Authority, ${time}`, checking: 'Checking…', checkFailed: 'Check failed', refresh: 'Refresh',
+    onTheWay: 'On the way', backup: (miles: string) => `${miles} mile backup`, delays: 'Delays', lanes: { local: 'local lanes', express: 'express lanes' }, posted: (time: string) => `Posted ${time}`,
+    clear: { ToNY: 'No backups or crashes posted on I-80, I-95, the Henry Hudson or the FDR.', ToNJ: 'No backups or crashes posted on the FDR, the Henry Hudson, I-95 or I-80.' },
+    reportsDown: 'Road reports are not coming in right now.', reportsCut: 'There may be more reports than fit here.',
+    more: (n: number) => `${n} more`,
+    door: 'Your whole drive, with traffic', doorNote: 'Google Maps times it from where you are.', newTab: 'opens Google Maps',
+    hudson: 'Henry Hudson', hudsonNote: 'to W 96th St', fdr: 'FDR', fdrNote: 'to E 96th St',
+    toBridge: 'To the GW Bridge', toBridgeNote: '',
+    tunnels: 'If you have to', lincoln: 'Lincoln Tunnel', holland: 'Holland Tunnel', lincolnNote: { ToNY: 'With the helix', ToNJ: '' },
+    loading: 'Getting the bridge times…', failed: 'The bridge times are not coming in right now.', retry: 'Try again',
+  },
+  es: {
+    title: 'En auto', directions: 'Hacia dónde', toNY: 'A Nueva York', toNJ: 'A Nueva Jersey',
+    bridge: 'GW Bridge', bridgeStretch: { ToNY: 'De la I-80 al lado de Manhattan', ToNJ: 'Del Cross Bronx a la I-80' },
+    upper: 'Nivel superior', lower: 'Nivel inferior', min: 'min', usually: (n: number) => `Normal: ${n}`, mph: (n: number) => `${n} mph`,
+    pace: { jammed: 'Atascado', slow: 'Lento', moving: 'Fluido' }, faster: 'Más rápido', closed: 'Cerrado', noTime: 'Sin tiempo ahora',
+    at: (time: string) => `Port Authority, ${time}`, checking: 'Comprobando…', checkFailed: 'Sin respuesta', refresh: 'Actualizar',
+    onTheWay: 'En el camino', backup: (miles: string) => `Fila de ${miles} millas`, delays: 'Demoras', lanes: { local: 'carriles locales', express: 'carriles expresos' }, posted: (time: string) => `Publicado ${time}`,
+    clear: { ToNY: 'Sin filas ni choques publicados en la I-80, la I-95, el Henry Hudson o el FDR.', ToNJ: 'Sin filas ni choques publicados en el FDR, el Henry Hudson, la I-95 o la I-80.' },
+    reportsDown: 'Los avisos de tráfico no están llegando ahora.', reportsCut: 'Puede haber más avisos de los que caben aquí.',
+    more: (n: number) => `${n} más`,
+    door: 'Todo tu viaje, con tráfico', doorNote: 'Google Maps lo calcula desde donde estás.', newTab: 'abre Google Maps',
+    hudson: 'Henry Hudson', hudsonNote: 'a W 96th St', fdr: 'FDR', fdrNote: 'a E 96th St',
+    toBridge: 'Al GW Bridge', toBridgeNote: '',
+    tunnels: 'Si no hay otra', lincoln: 'Lincoln Tunnel', holland: 'Holland Tunnel', lincolnNote: { ToNY: 'Con la hélice', ToNJ: '' },
+    loading: 'Buscando los tiempos del puente…', failed: 'Los tiempos del puente no están llegando ahora.', retry: 'Reintentar',
+  },
+} satisfies Record<Lang, unknown>;

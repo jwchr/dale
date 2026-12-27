@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { LatestItem, LatestResponse } from '../../src/domain/latestReadings';
-import { noticeCurrent, tripLines, tripNotices, tunnelReading } from '../../src/domain/tripNotices';
+import { crossingReading, noticeCurrent, tripLines, tripNotices } from '../../src/domain/tripNotices';
 import type { Dataset } from '../../src/domain/types';
 
 // Synthetic notices in the shape NJ Transit's bus feed uses.
@@ -103,11 +103,12 @@ describe('tripNotices', () => {
   });
 });
 
-describe('tunnelReading', () => {
+describe('crossingReading', () => {
   const ny: LatestItem = { crossingDisplayName: 'Lincoln Tunnel', travelDirection: 'ToNY', routeTravelTime: 12, timeStamp: '11:59 AM', isDataAvailable: true, isCrossingClosed: false };
   const nj: LatestItem = { ...ny, travelDirection: 'ToNJ', routeTravelTime: 6 };
   const tunnel = (items: LatestItem[], toNewYork = true, minute = noon, receivedAt = now - 60_000) =>
-    tunnelReading({ v: 1, at: now, sources: [{ name: 'crossingTimes', group: 'crossings', agency: 'Port Authority', receivedAt, items }] }, toNewYork, now, minute);
+    crossingReading({ name: 'crossingTimes', group: 'crossings', agency: 'Port Authority', receivedAt, items }, now, minute,
+      item => item.crossingDisplayName === 'Lincoln Tunnel' && item.travelDirection === (toNewYork ? 'ToNY' : 'ToNJ'));
   it('reads the rider\'s own direction of the Lincoln Tunnel', () => {
     const holland = { ...ny, crossingDisplayName: 'Holland Tunnel' };
     expect(tunnel([holland, nj, ny])).toBe(ny);

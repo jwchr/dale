@@ -126,9 +126,3 @@ export function crossingReading(source: LatestSource | undefined, now: number, m
   const minutes = Number(item.routeTravelTime);
   return item.isCrossingClosed === true || (item.isDataAvailable !== false && Number.isFinite(minutes) && minutes > 0) ? item : undefined;
 }
-
-/** Port Authority's Lincoln Tunnel reading for the way the rider is going. */
-export function tunnelReading(data: LatestResponse, toNewYork: boolean, now: number, minuteOfDay: number): LatestItem | undefined {
-  return crossingReading(data.sources.find(source => source.name === 'crossingTimes'), now, minuteOfDay, entry =>
-    entry.crossingDisplayName === 'Lincoln Tunnel' && entry.travelDirection === (toNewYork ? 'ToNY' : 'ToNJ'));
-}
