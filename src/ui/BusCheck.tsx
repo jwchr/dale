@@ -7,10 +7,14 @@ import { confidenceKeyFor, historyDeparture, type ConfidenceAnswer } from '../do
 import { addRoadSample, LATE_BANDS, sampleKeyFor, lastKnownSpeeds, lateBands, minutesLate, nearestStop, roadEstimate, roadSpeeds, usualBand, type RoadSample, type RoadSpeeds } from '../domain/busCheck';
 import { departureBatchFromLock, departureEvidence, departureKey, requestFor } from '../domain/liveDepartures';
 import { byId } from '../domain/datasetIndex';
+import { parseLaneGate } from '../domain/gate';
+import { BOARD_STALE_MS, boardLeaves, boardRowFor, boardSavedAt } from '../domain/pabtBoard';
 import type { LiveBusSnapshot } from '../domain/liveBus';
 import type { LiveRequestState } from './useLiveBus';
 import { formatTime12, localYmd } from '../domain/time';
 import type { Dataset, Departure } from '../domain/types';
+import { serverOffset } from '../data/appClock';
+import { checkPrintedGate } from '../data/printedGateCheck';
 import { loadArrivalConfidence, type ConfidenceResult } from '../data/arrivalConfidence';
 import { ButtonLabel } from './BilingualButtons';
 import { busCheckStrings, type BusCheckStrings } from './busCheckStrings';
@@ -22,6 +26,7 @@ import { mapIsDark } from './SkinBackdrop';
 import { StreetMap } from './StreetMap';
 import { useDepartureDistances } from './useDepartureDistances';
 import { useLiveDepartures } from './useLiveDepartures';
+import { usePabtBoard } from './usePabtBoard';
 
 type Ready = Extract<ConfidenceAnswer, { state: 'ready' }>;
 interface Props {
@@ -109,13 +114,29 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
   const estimate = alive && sampleAt !== undefined ? roadEstimate(list, now) : undefined;
   const clock = (at: number) => formatTime12(at, ds.meta.timezone, lang);
   const boarding = evidence?.boarding;
+  // D96: a bus leaving Port Authority shows the terminal board's gate, and its countdown until the bus's own GPS starts.
+  const atPabt = byId(ds).stops.get(dep.pattern.stopIds[dep.stopIndex]!)?.terminal === 'PABT';
+  const { board } = usePabtBoard(atPabt && !over && !ds.meta.demo ? api : undefined);
+  const boardAt = board ? boardSavedAt(board.receivedWall, board.ageSeconds, board.receivedOffset, serverOffset()) : 0;
+  const boardAge = now - boardAt;
+  const boardRow = board && !over && boardAge <= BOARD_STALE_MS && boardAge > -BOARD_STALE_MS ? boardRowFor(board.rows, dep.pattern.headsign, dep.departs) : undefined;
+  const gate = parseLaneGate(boardRow?.gate);
+  const checked = gate && checkPrintedGate(ds, dep, { status: 'posted', ...gate, observedAt: boardAt, source: 'njt-departurevision' });
+  const disagree = checked?.status === 'posted' && checked.printed ? t.gateDisagreeRow(checked.printed.gate) : undefined;
+  const leaves = boardRow && !alive ? boardLeaves(boardRow, boardAt) : undefined;
 
   let big: string, sub: string | undefined, gpsLine: string | undefined;
   // An overnight bus on another day names its weekday; Dale's own worked-out time keeps its "~".
   const day = localYmd(dep.departs, ds.meta.timezone) !== localYmd(now, ds.meta.timezone)
     ? `${new Intl.DateTimeFormat(lang === 'es' ? 'es-US' : 'en-US', { weekday: 'short', timeZone: ds.meta.timezone }).format(dep.departs)} ` : '';
   const scheduled = s.scheduledAt(`${day}${dep.estimated ? '~' : ''}${clock(dep.departs)}`);
-  if (!live) { big = scheduled; sub = s.noGpsYet; }
+  if (leaves) {
+    // Whole minutes, as the terminal's own screens count.
+    big = leaves.boarding ? t.pabtBoard.boarding : s.leavesIn(Math.max(0, Math.round((leaves.at - now) / 60_000)));
+    const late = Math.round((leaves.at - dep.departs) / 60_000);
+    sub = late >= 2 ? s.lateLeaving(late) : undefined;
+  }
+  else if (!live) { big = scheduled; sub = s.noGpsYet; }
   else if (live.state === 'checking') { big = scheduled; sub = s.checking; }
   else if (live.state === 'unreachable') { big = scheduled; }
   else if (live.state === 'unavailable') { big = scheduled; sub = s.unavailable; }
@@ -132,14 +153,16 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
     gpsLine = alive ? (evidence?.gpsVia ? s.gpsReceived : s.gpsLive)(Math.max(0, Math.round((now - gpsAt) / 1000)))
       : lastGps !== undefined ? s.noGpsFor(Math.floor(Math.max(0, now - lastGps) / 60_000)) : s.noGpsYet;
   }
-  const showsPrediction = !!boarding && big !== scheduled;
+  const showsPrediction = !leaves && !!boarding && big !== scheduled;
   const announcement = [
-    showsPrediction ? t.busCheckPredictedAt(clock(boarding.at)) : scheduled,
+    leaves ? big : showsPrediction ? t.busCheckPredictedAt(clock(boarding.at)) : scheduled,
     sub,
+    gate ? t.gatePosted(gate.gate, gate.door) : undefined, disagree,
     live?.state === 'available' && !over ? alive ? s.heartLive : s.heartQuiet : undefined,
   ].filter(Boolean).map(part => part!.replace(/\.$/, '')).join('. ');
   const predictedLine = showsPrediction ? s.predicted(Math.max(0, Math.round((now - boarding.observedAt) / 1000))) : undefined;
-  const estimatedNote = !showsPrediction && dep.estimated ? t.estimatedNote : undefined;
+  const boardLine = leaves ? t.pabtBoard.source(t.gateReceiptAge(Math.max(0, boardAge))) : undefined;
+  const estimatedNote = !showsPrediction && !leaves && dep.estimated ? t.estimatedNote : undefined;
   const miles = alive && distance && !distance.stale ? (distance.meters / 1609.344).toFixed(1) : undefined;
 
   // Map: the pattern's stops, the rider's stop marked, and the bus only while its GPS is live.
@@ -172,11 +195,15 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
         <div>
           <p className="sr-only" role="status" aria-atomic="true">{announcement}</p>
           <p className="bus-check-big">{big}</p>
+          {gate && <p className="bus-check-gate">{t.gatePosted(gate.gate, gate.door).replace(/ (?=\S+$)/, '\u00a0')}</p>}
+          {disagree && <p className="bus-check-sub gate-disagree">{disagree}</p>}
           {sub && <p className="bus-check-sub">{sub}</p>}
+          {leaves && <p className="bus-check-sub">{scheduled}</p>}
           {miles && <p className="bus-check-miles">{s.byRoad(miles)}</p>}
           {alive && !otherBus && evidence?.load === 'full' && <p className="bus-check-full"><FullTag at={gpsAt} now={now} t={t} /></p>}
           {gpsLine && <p className="bus-check-gps">{gpsLine}</p>}
           {lastLine && <p className="bus-check-gps bus-check-last">{lastLine}</p>}
+          {boardLine && <p className="bus-check-note">{boardLine}</p>}
           {predictedLine && <p className="bus-check-note">{predictedLine}</p>}
           {estimate && <p className="bus-check-note">{s.estimate(Math.max(0, Math.round((estimate.at - now) / 60_000)), clock(estimate.at).replaceAll(' ', '\u00a0'), estimate.minutes)}</p>}
           {estimatedNote && <p className="bus-check-note">{estimatedNote}</p>}

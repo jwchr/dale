@@ -179,6 +179,7 @@
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 2px 6px rgba(15, 47, 92, 0.35); }
 :root[data-look='household'] :is(.dash-from, .dash-locate) { color: #14243a; font-weight: 450; font-size: .86rem; }
 :root[data-look='household'] .dash-from-row { margin-block-start: 0; padding-inline: 6px; }
+:root[data-look='household'] .dash-homebound { padding-inline: 10px; }
 :root[data-look='household'] :is(.dash-from, .dash-locate) .dash-icon { color: #33475f; }
 
 :root[data-look='household'] .dash-arrivals .dash-section-head { margin-block-end: 8px; }
