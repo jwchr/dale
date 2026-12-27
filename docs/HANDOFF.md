@@ -44,6 +44,7 @@ Updated 2026-12-26. Repository `jwchr/dale`; public app https://jwchr.github.io/
 - **Holidays:** NJ Transit's file leaves the Oradell garage on weekday buses on Christmas and drops the 355 on New Year's Day. The app corrects both (`src/domain/holidayCorrections.ts`); the Worker reads the file as it is, so corrected buses show scheduled times only. Delete each correction after its day but keep `WRONG_TRIP_NAMES`, which a rebuilt day needs.
 - **New Year's Eve:** the 355's "How sure are we?" card finds little history. Accepted.
 - **"Not enough trips yet" on weekends** for lines counted only since early December; clears by about Jan 3.
+- **Train timetable:** refreshes itself: every publish takes NJ Transit's newest file, and `train-timetable.yml` looks four times a day and publishes when it changed. A broken file is refused and riders keep the last good one (red run). Walks to stations (`walks.json`) are still measured by hand; the real-data check fails if a station is renamed.
 - **Raw history:** 110 polls were lost before Dec 12, none since. To turn off the outage backup set `RAW_OVERFLOW` to `off`; never delete the line.
 - **Cancellation age:** a schedule row drops a cancellation after 2 minutes without a fresh report, while a locked ride keeps it. Unverified against saved history; check before changing.
 - **Clock change:** check how NJ Transit writes 00:00 to 02:59 before March 14, 2027.

@@ -1,5 +1,5 @@
 // Compares what Dale says today with NJ Transit's own published tables and live feeds (Jeff, Dec 25, 2026: "check that
-// you can't keep making all these mistakes"). Reads Dale's public endpoints and NJ Transit's public train timetable file,
+// you can't keep making all these mistakes"). Reads Dale's public endpoints and site, and NJ Transit's public train timetable file,
 // and asks NJ Transit's live feeds for nothing.
 // Saves nothing, and prints only counts, lines and dates; never the server's address, a trip, a vehicle or a position.
 import { readFileSync } from 'node:fs';
@@ -122,14 +122,23 @@ it('is still saving buses and finishing Stats days', async () => {
   expect(stuckJobProblems(health, Date.now())).toEqual([]);
 });
 
-it('has the train timetable NJ Transit publishes today, for at least two more weeks', async () => {
-  const saved = parseRailSchedule(JSON.parse(readFileSync('public/data/rail.json', 'utf8')));
-  // A failure here means: download the file, run node scripts/build-rail-schedule.mjs --zip <file> --out public/data/rail.json, and publish.
-  expect(saved.feedStart <= today).toBe(true);
-  expect(saved.feedEnd >= addDays(today, 14)).toBe(true);
-  const response = await fetch('https://www.njtransit.com/rail_data.zip', { signal: AbortSignal.timeout(45_000) });
-  expect(response.status).toBe(200);
-  expect(changedRailDates(saved, buildRailSchedule(readRailZip(new Uint8Array(await response.arrayBuffer()))), today)).toEqual([]);
+it('gives riders the train timetable NJ Transit publishes, for at least two more weeks', async () => {
+  const [published, zip] = await Promise.all(['https://jwchr.github.io/dale/data/rail.json', 'https://www.njtransit.com/rail_data.zip']
+    .map((url) => fetch(url, { signal: AbortSignal.timeout(45_000) })));
+  expect([published!.status, zip!.status]).toEqual([200, 200]);
+  const riders = parseRailSchedule(await published!.json());
+  expect(riders.feedStart <= today).toBe(true);
+  expect(riders.feedEnd >= addDays(today, 14)).toBe(true);
+  // Walks to stations are measured by hand and matched by name, so a renamed station would quietly stop being offered.
+  const walked = JSON.parse(readFileSync('public/data/walks.json', 'utf8')) as { stations: { at: Record<string, unknown> } };
+  const names = new Set(riders.stations.map((station) => station.name));
+  expect(Object.keys(walked.stations.at).filter((name) => !names.has(name))).toEqual([]);
+  const changed = changedRailDates(riders, buildRailSchedule(readRailZip(new Uint8Array(await zip!.arrayBuffer()))), today);
+  // .github/workflows/train-timetable.yml looks four times a day, so a new file reaches riders the same day. A failure here
+  // means it did not: read that workflow's last run.
+  const newSince = Date.parse(zip!.headers.get('last-modified') ?? '');
+  if (changed.length && Date.now() - newSince < 24 * 3_600_000) say(`Catching up: NJ Transit changed its trains for ${changed.join(', ')} within the last day.`);
+  else expect(changed).toEqual([]);
 });
 
 it('has room left everywhere it saves, and has dropped nothing', async () => {

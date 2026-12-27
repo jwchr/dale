@@ -218,7 +218,7 @@ export function buildRailSchedule(files) {
   return parseRailSchedule(schedule);
 }
 
-function dailyTrains(schedule, date) {
+export function dailyTrains(schedule, date) {
   if (date < schedule.feedStart || date > schedule.feedEnd) return null;
   const active = new Set(schedule.services.flatMap(({ dates }, i) => dates.includes(date) ? [i] : []));
   // Compare the actual day's timetable even if GTFS renumbers an internal service or station index.
@@ -238,6 +238,21 @@ export function changedRailDates(old, next, from) {
   return changes;
 }
 
+/** Writes beside the old file and swaps it in, so a failed write never leaves half a timetable. */
+export function writeRailSchedule(out, schedule) {
+  const json = encodeRailSchedule(schedule);
+  mkdirSync(dirname(out), { recursive: true });
+  const dir = mkdtempSync(join(dirname(out), '.rail-schedule-'));
+  try {
+    const temp = join(dir, 'rail.json');
+    writeFileSync(temp, json);
+    renameSync(temp, out);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  return json;
+}
+
 function main() {
   const { values: { zip, out, check } } = parseArgs({ options: { zip: { type: 'string' }, out: { type: 'string' }, check: { type: 'boolean' } } });
   if (!zip || !out || resolve(zip) === resolve(out)) {
@@ -252,16 +267,7 @@ function main() {
     return;
   }
 
-  const json = encodeRailSchedule(schedule);
-  mkdirSync(dirname(out), { recursive: true });
-  const dir = mkdtempSync(join(dirname(out), '.rail-schedule-'));
-  try {
-    const temp = join(dir, 'rail.json');
-    writeFileSync(temp, json);
-    renameSync(temp, out);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  const json = writeRailSchedule(out, schedule);
   console.log(`Rail timetable: ${Buffer.byteLength(json)} bytes raw, ${gzipSync(json).length} bytes gzipped.`);
 }
 
