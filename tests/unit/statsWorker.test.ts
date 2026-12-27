@@ -21,6 +21,10 @@ import type { DayReport } from '../../worker/transit-trouble-reducer';
 import { binaryFeed, liveDataset as ds } from '../helpers/liveBus';
 import { bus, giveAnswer, STATS_NOW } from '../helpers/stats';
 
+// Tests count their own days; the days recounted from the originals are added only where a test needs them.
+const recounted = vi.hoisted((): [string, number, number][] => []);
+vi.mock('../../worker/stats-recount', () => ({ RECOUNTED_DAYS: recounted }));
+
 const databases: DatabaseSync[] = [];
 const TRAIN_UPDATES_KEY = 'live-trains-v1';
 const PATH_AT = STATS_NOW - 76_000;
@@ -31,7 +35,7 @@ const pathFixture = (headSign = 'Hoboken', at = PATH_AT) => JSON.stringify({
     { target: 'JSQ', headSign: 'Journal Square', secondsToArrival: '10', lastUpdated: new Date(at).toISOString() },
   ] }] }],
 });
-afterEach(() => { vi.restoreAllMocks(); for (const db of databases.splice(0)) db.close(); });
+afterEach(() => { recounted.length = 0; vi.restoreAllMocks(); for (const db of databases.splice(0)) db.close(); });
 
 function harness(start = STATS_NOW, railEnabled = false, trafficEnabled = false, troubleEnabled = true) {
   const db = new DatabaseSync(':memory:'); databases.push(db);
@@ -906,6 +910,27 @@ it('lets a miles-partial day set busiest day and a legacy complete row set most 
   await h.alarm();
   expect((await h.json()).records).toMatchObject({ busiestDay: { date: '2026-12-04', distinct: 100 },
     mostMiles: { date: '2026-12-05', miles: 95 } });
+});
+
+it('takes records from the days counted again from the originals instead of the rows saved for them', async () => {
+  const h = harness();
+  const day = (date: string, distinct: number, miles: number) => JSON.stringify({ date, partial: false, milesPartial: false,
+    regions: { nj: { peak: 1, peakAt: null, miles, distinct }, north: null, bergen: null, lines: null } });
+  h.db.exec('CREATE TABLE dale_stats_days(day TEXT PRIMARY KEY, body TEXT NOT NULL) WITHOUT ROWID');
+  const insert = h.db.prepare('INSERT INTO dale_stats_days VALUES(?,?)');
+  insert.run('2026-12-03', day('2026-12-03', 5_000, 5_000));
+  insert.run('2026-12-05', day('2026-12-05', 80, 300));
+  recounted.push(['2026-12-02', 70, 200], ['2026-12-03', 90, 250], ['2026-12-04', 90, 240]);
+  await h.alarm();
+  expect((await h.json()).records).toMatchObject({ since: '2026-12-02',
+    busiestDay: { date: '2026-12-03', distinct: 90 }, mostMiles: { date: '2026-12-05', miles: 300 } });
+});
+
+it('shows the days counted again before Stats has saved a day of its own', async () => {
+  const h = harness();
+  recounted.push(['2026-12-02', 70, 200], ['2026-12-03', 90, 150]);
+  await h.alarm();
+  expect((await h.json()).records).toMatchObject({ busiestDay: { date: '2026-12-03', distinct: 90 }, mostMiles: { date: '2026-12-02', miles: 200 } });
 });
 
 it.each([

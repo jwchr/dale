@@ -17,9 +17,13 @@ import { DAY_MS, integer, isoDate, object, utcDate } from './transit-trouble-red
 
 export const TRAIN_LATENESS_METHOD = 1;
 /** One day saved as single files holds up to 3,120 answers in its 26 hours, two reads each, so about 6,240 reads and 100 steps.
- * Dec 27, 2026: 7,200 reads had no room for the end of the day before, so the count stopped at 94%. These fit two whole days
- * and their retries. 32 days at this ceiling is 640,000 of the 9 million Class B operations. */
-export const TRAIN_LATENESS_LIMITS = { steps: 400, a: 600, b: 20_000, writes: 2_500 } as const;
+ * Dec 27, 2026: 7,200 reads had no room for the end of the day before, so the count stopped at 94%. These fit about 12 days,
+ * so every saved day since November 25 is counted within about three (31 days are about 195,000 of the 9 million Class B
+ * operations of 32 days), and afterwards one day a night. */
+export const TRAIN_LATENESS_LIMITS = { steps: 2_000, a: 3_000, b: 100_000, writes: 12_500 } as const;
+/** Room for one whole day of single files and its retries. An older day starts only with this much left today, so filling in
+ * old days never runs into a limit or takes the newest day's share. */
+const ONE_DAY = { steps: 150, a: 200, b: 8_000, writes: 1_000 } as const;
 const METHOD = TRAIN_LATENESS_METHOD, LIMITS = TRAIN_LATENESS_LIMITS;
 export const TRAIN_LATENESS_FEED = 'rail-getTripUpdates';
 /** The first service day with any saved rail answer. Nothing can ever appear before it. */
@@ -46,7 +50,7 @@ type LimitEvent = Event<Refusal> & { allowed?: number };
 const dailyLimit = (reason: Refusal): number | undefined => reason === 'steps' ? LIMITS.steps : reason === 'class-a' ? LIMITS.a
   : reason === 'class-b' ? LIMITS.b : reason === 'writes' ? LIMITS.writes : undefined;
 type Control = {
-  utc: string; used: Budget; olderDay?: string;
+  utc: string; used: Budget;
   lastFailure?: Event<Failure>; lastLimit?: LimitEvent;
 };
 type Checkpoint = { cursor: OriginalsCursor; state: TrainLatenessState; unreadable: number; found: boolean; done: boolean };
@@ -111,7 +115,7 @@ export class TrainLateness {
 
   constructor(private readonly storage: HistoryStorage, private readonly journal: Pick<HistoryJournal, 'reserveSpareWrites'>,
     private readonly bucket: ArchiveReader & Pick<HistoryBucket, 'put'>, private readonly archive: Pick<HistoryArchive, 'reserveDerivedBytes'>,
-    private readonly packed: boolean, private readonly stopped?: (reason: LimitReason, at: number) => void,
+    private readonly stopped?: (reason: LimitReason, at: number) => void,
     private readonly unsaved?: (from: number, to: number) => boolean) {
     this.originals = new RawOriginals(bucket, {
       feed: TRAIN_LATENESS_FEED, extension: 'pb.gz', maxRaw: RAW_RESPONSE_MAX_BYTES,
@@ -127,7 +131,7 @@ export class TrainLateness {
   private readControl(now: number): Control {
     const row = this.storage.sql.exec('SELECT body FROM dale_train_control WHERE method=?', METHOD).toArray()[0];
     const control: Control = row ? JSON.parse(String(row.body)) : { utc: utcDate(now), used: zero() };
-    if (control.utc !== utcDate(now)) return { ...control, utc: utcDate(now), used: zero(), olderDay: undefined };
+    if (control.utc !== utcDate(now)) return { ...control, utc: utcDate(now), used: zero() };
     if (!(Object.keys(LIMITS) as (keyof Budget)[]).every(key => count(control.used?.[key]))) throw new Error('train-budget-invalid');
     return control;
   }
@@ -141,17 +145,18 @@ export class TrainLateness {
 
   /** The next day to count. `unsaved` means some of its answers are still waiting to reach the archive. */
   private selection(now: number, control: Control) {
-    const next = this.nextDay(now, control);
+    const next = this.nextDay(now);
     if (!next) return;
+    if (next.older && (Object.keys(LIMITS) as (keyof Budget)[]).some(key => control.used[key] + 2 * ONE_DAY[key] > LIMITS[key])
+      && !this.storage.sql.exec('SELECT 1 FROM dale_train_checkpoints WHERE method=? AND day=?', METHOD, next.day).toArray().length) return;
     const { start, cutoff } = trainLatenessWindow(compact(next.day));
     return { ...next, unsaved: this.unsaved?.(start, cutoff) ?? false };
   }
 
-  private nextDay(now: number, control: Control) {
+  private nextDay(now: number) {
     const newest = newestReady(now), sql = this.storage.sql;
     const counted = (day: string) => sql.exec('SELECT 1 FROM dale_train_days WHERE method=? AND day=?', METHOD, day).toArray().length > 0;
     if (!counted(newest)) return { day: newest, older: false };
-    if (!this.packed) return;
     let day = isoDate(addDays(compact(newest), -1));
     if (counted(day)) {
       // Find the nearest hole, including a day preempted by a newer ready day.
@@ -162,7 +167,7 @@ export class TrainLateness {
       if (!dateString(gap?.day)) return;
       day = gap.day;
     }
-    if (day < FIRST_DAY || (control.olderDay && control.olderDay !== day)) return;
+    if (day < FIRST_DAY) return;
     return { day, older: true };
   }
 
@@ -265,7 +270,7 @@ export class TrainLateness {
     if (now < this.limitRetry(control)) return;
     const selection = this.selection(now, control);
     if (!selection || selection.unsaved) return;
-    const { day, older } = selection, date = compact(day), sql = this.storage.sql;
+    const { day } = selection, date = compact(day), sql = this.storage.sql;
     const { start, end, cutoff } = trainLatenessWindow(date), range = { from: start, to: cutoff };
     const saved = sql.exec('SELECT body,progress,reserved FROM dale_train_checkpoints WHERE method=? AND day=?', METHOD, day).toArray()[0];
     const previous = saved && parseCheckpoint(String(saved.body), date, range);
@@ -274,7 +279,6 @@ export class TrainLateness {
       if (saved) this.lastFailure = { reason: 'checkpoint-invalid', at: now };
       work = { state: createTrainLatenessState(date), unreadable: 0, found: false, done: false, cursor: originalsCursor(range) };
     }
-    if (older) control.olderDay = day;
     if (work.done) return this.finish(now, deadline, control, day, work, saved?.reserved);
 
     // Two prepaid bookkeeping rows for the later Class B debit, one for the checkpoint.
