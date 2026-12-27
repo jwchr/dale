@@ -12,14 +12,12 @@ concurrency:
   group: dale-train-timetable
   cancel-in-progress: false
 jobs:
-  refresh:
+  check:
     if: github.ref == 'refs/heads/main' && github.repository == 'jwchr/dale'
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    permissions:
-      contents: read
-      # Only to start ci.yml on main below, which tests and publishes as usual.
-      actions: write
+    outputs:
+      changed: ${{ steps.timetable.outputs.changed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,8 +29,17 @@ jobs:
       - run: npm ci --ignore-scripts
       - id: timetable
         run: node scripts/refresh-rail-schedule.mjs --check
-      - if: steps.timetable.outputs.changed == 'true'
-        run: gh workflow run ci.yml --ref main
+  # A job of its own, so nothing that reads NJ Transit's file or runs a package ever shares a machine with this token.
+  publish:
+    needs: check
+    if: needs.check.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      # ci.yml tests, builds and publishes main as usual.
+      - run: gh workflow run ci.yml --ref main
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

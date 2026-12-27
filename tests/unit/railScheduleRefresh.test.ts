@@ -1,8 +1,9 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { RailSchedule } from '../../src/domain/railSchedule';
 import { addDays } from '../../src/domain/time';
 // @ts-expect-error The Node build script is plain JavaScript.
-import { pickRailSchedule, railRefusal } from '../../scripts/refresh-rail-schedule.mjs';
+import { pickRailSchedule, railRefusal, readLive } from '../../scripts/refresh-rail-schedule.mjs';
 
 /** 10 AM Eastern on Monday, Dec 28, 2026. */
 const now = Date.parse('2026-12-28T10:00:00-05:00');
@@ -54,6 +55,27 @@ describe('the train timetable riders get', () => {
     // The last one ends sooner still, or is already over: the new one is better either way.
     expect(railRefusal(timetable(100, '20261202', 30), timetable(100, '20261130', 30), now)).toBeUndefined();
     expect(railRefusal(timetable(100, '20261228', 1), timetable(100, '20261127', 31), now)).toBeUndefined();
+  });
+
+  it('never loses all the trains of one day', () => {
+    const full = timetable(100, '20261202', 60), weekend = ['20270102', '20270103'];
+    const next = { ...full, services: full.services.map(service => ({ ...service, dates: service.dates.filter(day => !weekend.includes(day)) })) };
+    expect(railRefusal(next, live, now)).toBe('it has no trains on 20270102');
+    expect(railRefusal(next, next, now)).toBeUndefined();
+  });
+
+  it('is held against the last one\'s final week once that one is over', () => {
+    const over = timetable(100, '20261101', 30);
+    expect(railRefusal(timetable(3, '20261228', 1), over, now)).toBe('it lists 3 trains for the coming week where the last one had 100');
+    expect(railRefusal(timetable(100, '20261228', 60), over, now)).toBeUndefined();
+  });
+
+  it('counts a published one this version cannot read as none', () => {
+    const bytes = (text: string) => new TextEncoder().encode(text);
+    expect(readLive(undefined)).toBeUndefined();
+    expect(readLive(bytes('<html>'))).toBeUndefined();
+    expect(readLive(bytes('{"version":0}'))).toBeUndefined();
+    expect(readLive(readFileSync('public/data/rail.json'))?.trips.length).toBeGreaterThan(100);
   });
 
   it('waits until last night\'s trains are done before taking one that starts today', () => {

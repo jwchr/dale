@@ -4,6 +4,7 @@
 //   node scripts/refresh-rail-schedule.mjs --check                       four times a day (.github/workflows/train-timetable.yml)
 // A file that cannot be read, leaves out a day it is needed for or lost most of its trains is never published: riders keep the last good one.
 import { appendFileSync, readFileSync } from 'node:fs';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { parseRailSchedule, RAIL_TIME_ZONE } from '../src/domain/railSchedule.ts';
@@ -21,12 +22,16 @@ export function railRefusal(next, old, now) {
   const first = localYmd(now - 4 * 3_600_000, RAIL_TIME_ZONE), last = addDays(today, 6);
   const runs = `it runs from ${next.feedStart} to ${next.feedEnd}, which leaves out`;
   if (!covers(next, today)) return `${runs} today`;
-  if (!covers(old, today)) return undefined;
+  // Once the last one is over, any day of the new one helps; its trains are held against the same weekdays of the last one's final weeks.
+  const over = !covers(old, today);
   let before = 0, after = 0;
   for (let day = first; day <= last; day = addDays(day, 1)) {
-    const was = dailyTrains(old, day), will = dailyTrains(next, day);
-    if (!was) continue;
+    let same = day;
+    while (over && same > old.feedEnd) same = addDays(same, -7);
+    const was = dailyTrains(old, same), will = dailyTrains(next, day);
+    if (!was || (over && !will)) continue;
     if (!will) return `${runs} ${day}`;
+    if (was.length && !will.length) return `it has no trains on ${day}`;
     before += was.length;
     after += will.length;
   }
@@ -42,31 +47,58 @@ export function pickRailSchedule({ next, live, saved }, now) {
   return refusal ? { schedule: last, refusal } : { schedule: next };
 }
 
-const download = async url => {
-  const response = await fetch(url, { signal: AbortSignal.timeout(60_000), headers: { 'cache-control': 'no-cache' } });
-  if (!response.ok) throw new Error(`the download answered ${response.status}`);
-  return response;
-};
-const orError = error => error instanceof Error ? error : new Error(String(error));
+async function download(url) {
+  for (let tries = 1; ; tries++) {
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(60_000), headers: { 'cache-control': 'no-cache' } });
+      if (response.ok) return new Uint8Array(await response.arrayBuffer());
+      if (response.status === 404) return undefined;
+      throw new Error(`the download answered ${response.status}`);
+    } catch (error) {
+      if (tries === 3) throw error;
+      await sleep(5_000);
+    }
+  }
+}
+
+/**
+ * The timetable riders have, or undefined when the site has none this version can read. A site that does not answer is an error:
+ * without knowing what riders have, publishing could swap a good timetable for the older saved one.
+ */
+export function readLive(bytes) {
+  if (!bytes) return undefined;
+  try {
+    return parseRailSchedule(JSON.parse(new TextDecoder().decode(bytes)));
+  } catch {
+    return undefined;
+  }
+}
+
+async function readNext() {
+  try {
+    const zip = await download(ZIP);
+    return zip ? buildRailSchedule(readRailZip(zip)) : new Error('the download answered 404');
+  } catch (error) {
+    return error instanceof Error ? error : new Error(String(error));
+  }
+}
 
 async function main() {
   const { values: { out, check } } = parseArgs({ options: { out: { type: 'string' }, check: { type: 'boolean' } } });
   if (!out === !check) throw new Error('Usage: node scripts/refresh-rail-schedule.mjs --out <file> | --check');
-  const [next, live] = await Promise.all([
-    download(ZIP).then(async response => buildRailSchedule(readRailZip(new Uint8Array(await response.arrayBuffer())))).catch(orError),
-    download(LIVE).then(async response => parseRailSchedule(await response.json())).catch(orError),
-  ]);
-  const { schedule, refusal } = pickRailSchedule({
-    next, live: live instanceof Error ? undefined : live, saved: parseRailSchedule(JSON.parse(readFileSync(SAVED, 'utf8'))),
-  }, Date.now());
-  if (live instanceof Error) console.log(`::warning::The published train timetable could not be read: ${live.message}.`);
+  const [next, live] = await Promise.all([readNext(), download(LIVE).then(readLive, error => {
+    throw new Error(`the published timetable could not be read (${error.message}), so nothing was changed`);
+  })]);
+  const saved = parseRailSchedule(JSON.parse(readFileSync(SAVED, 'utf8')));
+  const { schedule, refusal } = pickRailSchedule({ next, live, saved }, Date.now());
+  if (!live) console.log('::warning::The site has no train timetable that can be read.');
   if (refusal) console.log(`::${check ? 'error' : 'warning'}::NJ Transit's train timetable was not used: ${refusal}. Riders keep the last good one.`);
   if (out) {
     writeRailSchedule(out, schedule);
     console.log(`Train timetable ${schedule.feedStart} to ${schedule.feedEnd}, ${schedule.trips.length} trains.`);
     return;
   }
-  const changed = live instanceof Error || live.sha256 !== schedule.sha256;
+  const changed = live?.sha256 !== schedule.sha256;
   console.log(changed ? 'Riders have an older train timetable; the site needs publishing.' : 'Riders have the current train timetable.');
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `changed=${changed}\n`);
   if (refusal) process.exitCode = 1;

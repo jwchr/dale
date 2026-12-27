@@ -78,19 +78,22 @@ test('every publish takes the newest train timetable, and only a changed one sta
   const steps = workflow('ci.yml').jobs['pages-build'].steps;
   const take = steps.findIndex(step => step.run === 'node scripts/refresh-rail-schedule.mjs --out public/data/rail.json');
   assert.ok(take > steps.findIndex(step => step.run === 'npm ci') && take < steps.findIndex(step => step.run === 'npm run build'));
-  // NJ Transit's site being down must not hold back a fix.
-  assert.equal(steps[take]['continue-on-error'], true);
+  // A crash must stop the publish: the saved timetable could replace a newer one.
+  assert.equal(steps[take]['continue-on-error'], undefined);
 
-  const timetable = workflow('train-timetable.yml'), { refresh } = timetable.jobs;
+  const timetable = workflow('train-timetable.yml'), { check, publish } = timetable.jobs;
+  assert.deepEqual(Object.keys(timetable.jobs), ['check', 'publish']);
   assert.deepEqual(timetable.permissions, { contents: 'read' });
-  assert.deepEqual(refresh.permissions, { contents: 'read', actions: 'write' });
-  assert.equal(refresh.if, "github.ref == 'refs/heads/main' && github.repository == 'jwchr/dale'");
-  assert.equal(refresh.steps.find(step => step.id === 'timetable').run, 'node scripts/refresh-rail-schedule.mjs --check');
-  const publish = refresh.steps.at(-1);
-  assert.equal(publish.if, "steps.timetable.outputs.changed == 'true'");
-  assert.equal(publish.run, 'gh workflow run ci.yml --ref main');
-  // The token is only for starting the publish, never for a step that runs downloaded packages or reads NJ Transit's file.
-  assert.deepEqual(refresh.steps.filter(step => JSON.stringify(step).includes('github.token')), [publish]);
+  assert.equal(check.if, "github.ref == 'refs/heads/main' && github.repository == 'jwchr/dale'");
+  assert.equal(check.steps.find(step => step.id === 'timetable').run, 'node scripts/refresh-rail-schedule.mjs --check');
+  assert.deepEqual(check.outputs, { changed: '${{ steps.timetable.outputs.changed }}' });
+  // The job that runs packages and reads NJ Transit's file holds no token that can start anything; the one that does runs nothing else.
+  assert.equal(check.permissions, undefined);
+  assert.ok(!JSON.stringify(check).includes('github.token'));
+  assert.deepEqual(publish.permissions, { actions: 'write' });
+  assert.equal(publish.needs, 'check');
+  assert.equal(publish.if, "needs.check.outputs.changed == 'true'");
+  assert.deepEqual(publish.steps.map(step => step.run ?? step.uses), ['gh workflow run ci.yml --ref main']);
 });
 
 test('the test result is green only when the unit tests and every browser half pass', () => {

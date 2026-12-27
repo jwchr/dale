@@ -90,10 +90,10 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      # Never fails the build: when NJ Transit's file is missing or broken, the last good timetable is published again.
+      # When NJ Transit's file is missing or broken, the last good timetable is published again. This fails, and publishes nothing,
+      # only when the live site can't be read either, since the saved copy could then replace a newer one.
       - name: Take NJ Transit's newest train timetable
         run: node scripts/refresh-rail-schedule.mjs --out public/data/rail.json
-        continue-on-error: true
       - run: npm run build
         env:
           BASE: /dale/
