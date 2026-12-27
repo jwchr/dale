@@ -74,6 +74,28 @@ test('Pages serializes publishing and only deploys the newest app code on main',
   }
 });
 
+test('every publish takes the newest train timetable, and only a changed one starts a publish', () => {
+  const steps = workflow('ci.yml').jobs['pages-build'].steps;
+  const take = steps.findIndex(step => step.run === 'node scripts/refresh-rail-schedule.mjs --out public/data/rail.json');
+  assert.ok(take > steps.findIndex(step => step.run === 'npm ci') && take < steps.findIndex(step => step.run === 'npm run build'));
+  // A crash must stop the publish: the saved timetable could replace a newer one.
+  assert.equal(steps[take]['continue-on-error'], undefined);
+
+  const timetable = workflow('train-timetable.yml'), { check, publish } = timetable.jobs;
+  assert.deepEqual(Object.keys(timetable.jobs), ['check', 'publish']);
+  assert.deepEqual(timetable.permissions, { contents: 'read' });
+  assert.equal(check.if, "github.ref == 'refs/heads/main' && github.repository == 'jwchr/dale'");
+  assert.equal(check.steps.find(step => step.id === 'timetable').run, 'node scripts/refresh-rail-schedule.mjs --check');
+  assert.deepEqual(check.outputs, { changed: '${{ steps.timetable.outputs.changed }}' });
+  // The job that runs packages and reads NJ Transit's file holds no token that can start anything; the one that does runs nothing else.
+  assert.equal(check.permissions, undefined);
+  assert.ok(!JSON.stringify(check).includes('github.token'));
+  assert.deepEqual(publish.permissions, { actions: 'write' });
+  assert.equal(publish.needs, 'check');
+  assert.equal(publish.if, "needs.check.outputs.changed == 'true'");
+  assert.deepEqual(publish.steps.map(step => step.run ?? step.uses), ['gh workflow run ci.yml --ref main']);
+});
+
 test('the test result is green only when the unit tests and every browser half pass', () => {
   const { jobs } = workflow('ci.yml');
   const gate = jobs.test;
