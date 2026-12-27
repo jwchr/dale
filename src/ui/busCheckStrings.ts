@@ -8,6 +8,9 @@ const en = {
   yourStop: (name: string) => `Your stop: ${name}`,
   away: (min: number) => (min < 1 ? 'Due now' : `${min} min away`),
   scheduledAt: (time: string) => `Scheduled ${time}`,
+  // From the Port Authority board (D96), for a bus that has not started its GPS.
+  leavesIn: (min: number) => (min < 1 ? 'Leaving now' : `Leaves in ${min}\u00a0min`),
+  lateLeaving: (min: number) => `Leaving about ${min}\u00a0min late`,
   late: (min: number) => (min >= 1 ? `Coming · about ${min} min late` : min <= -1 ? `Coming · about ${-min} min early` : 'Coming · on time'),
   coming: 'Coming',
   byRoad: (miles: string) => `${miles} mi by road`,
@@ -71,6 +74,8 @@ const es: BusCheckStrings = {
   yourStop: (name) => `Tu parada: ${name}`,
   away: (min) => (min < 1 ? 'Llega ahora' : `A ${min} min`),
   scheduledAt: (time) => `Horario: ${time}`,
+  leavesIn: (min) => (min < 1 ? 'Sale ahora' : `Sale en ${min}\u00a0min`),
+  lateLeaving: (min) => `Sale unos ${min}\u00a0min tarde`,
   late: (min) => (min >= 1 ? `En camino · unos ${min} min tarde` : min <= -1 ? `En camino · unos ${-min} min antes` : 'En camino · a tiempo'),
   coming: 'En camino',
   byRoad: (miles) => `${miles} mi por carretera`,

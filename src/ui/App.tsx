@@ -34,6 +34,7 @@ import { nextExpress } from '../domain/nextExpress';
 import { farDayLabel, nextExpressTime } from './nextExpressTime';
 import { onTimeState } from '../domain/onTime';
 import { fareBetween, tripZones } from '../domain/fare';
+import { homeboundReversed } from '../domain/inNewYork';
 import { alightableIndex, dropIndex, isNyTerminal, samePlace } from '../domain/place';
 import { gateFor, withPrintedCheck, type GateAnswer, type GatePosting } from '../domain/gate';
 import { PRINTED_165_GATES, is165 } from '../data/printed165Gates';
@@ -82,6 +83,7 @@ import { LiveBusStatus } from './LiveBusStatus';
 import { MyBusFallback } from './MyBusFallback';
 import { useLiveGates } from './useLiveGates';
 import { followedGateKnown, useGateAlert, watchedGateBus } from './useGateAlert';
+import { useInNewYork } from './useInNewYork';
 import { FollowedGateLine, GateAlertBanner } from './GateAlertBanner';
 import { useLiveDepartures } from './useLiveDepartures';
 import { departureEvidence, departureKey, requestFor, type DepartureEvidence } from '../domain/liveDepartures';
@@ -543,6 +545,13 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
     return () => window.removeEventListener('popstate', onPop);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [reversedIds, setReversedIds] = useState<Set<string>>(() => new Set());
+  // D97: in New York the first saved trip shows the buses home. The rider's own choice is kept for when they leave.
+  const inNewYork = useInNewYork(screen.name === 'home');
+  const homebound = inNewYork && favorites[0] ? homeboundReversed(ds, favorites[0]) : undefined;
+  const homeReversedIds = useMemo(() => {
+    if (homebound === undefined) return reversedIds;
+    const n = new Set(reversedIds); if (homebound) n.add(favorites[0]!.id); else n.delete(favorites[0]!.id); return n;
+  }, [homebound, reversedIds, favorites]);
   const toggleReversed = (id: string) => setReversedIds((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const t = strings[settings.lang];
   const today = localYmd(now, tz), through = addDays(today, 6);
@@ -642,9 +651,9 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
   const hasPabt = (id: string) => ds.stops.some(s => s.id === id && s.terminal === 'PABT');
   const hasGateDepartures = (leg: Leg | undefined) => !!leg && hasPabt(leg.fromStopId) && nextDepartures(ds, { stopId: leg.fromStopId, toStopId: leg.toStopId, routeIds: leg.routeIds }, now, 1).length > 0;
   const watchedBus = watchedGateBus(ds, LIVE_API, activeLock, now);
-  const screenGateDemand = useMemo(() => screen.name === 'home' ? favorites.some(f => hasGateDepartures(legFor(ds, f, reversedIds.has(f.id))))
+  const screenGateDemand = useMemo(() => screen.name === 'home' ? favorites.some(f => hasGateDepartures(legFor(ds, f, homeReversedIds.has(f.id))))
     : screen.name === 'departure' || screen.name === 'boarding' ? hasPabt(screen.dep.pattern.stopIds[screen.dep.stopIndex]!)
-      : screen.name === 'rescue' ? hasPabt(screen.fromStopId) : false, [screen, favorites, reversedIds, ds, now]);
+      : screen.name === 'rescue' ? hasPabt(screen.fromStopId) : false, [screen, favorites, homeReversedIds, ds, now]);
   const liveGates = useLiveGates(ds, LIVE_API, !!watchedBus || screenGateDemand), liveGatePostings = liveGates.postings;
   const watchedGate = watchedBus && departureGate(ds, watchedBus.dep, liveGatePostings);
   const postedGate = watchedGate?.status === 'posted' ? watchedGate : undefined;
@@ -757,7 +766,7 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
         {screen.name === 'home' && saveFailed && <p className="status-line" data-level="warn" role="status">{t.saveFailed}</p>}
         {saveRefused && !(screen.name === 'home' && saveFailed) && screen.name !== 'live-map' && <p className="status-line" data-level="warn" role="status">{t.changesNotKept}</p>}
         {screen.name === 'home' && (
-          <Home ctx={ctx} favorites={favorites} count={settings.count} setFavorites={setFavorites} reversedIds={reversedIds} toggleReversed={toggleReversed}
+          <Home ctx={ctx} favorites={favorites} count={settings.count} setFavorites={setFavorites} reversedIds={homeReversedIds} toggleReversed={toggleReversed} homebound={homebound !== undefined}
             printedCommutes={moveDone ? [] : printedCommutes} onFind={() => setScreen({ name: 'search' })} onMoveDone={finishMove}
             onGuide={() => setScreen({ name: 'guide' })}
             onChoose={(favoriteId, reversed, end, level) => { pickerFocus.current = { favoriteId, end, level }; setScreen({ name: 'commute', favoriteId, reversed, end, level }); }}
@@ -776,11 +785,11 @@ function Main({ ds, fromCache, scheduleCheck, savedAt, checkedAt, journey }: { d
         {/* A saved trip whose stops or direction no longer match the schedule (for example a missing return) still
             asks for a fix right here, so flipping a trip never leaves the rider with nothing to tap. */}
         {screen.name === 'home' && favorites.filter(f => {
-          const leg = favoriteLeg(ds, f, reversedIds.has(f.id));
+          const leg = favoriteLeg(ds, f, homeReversedIds.has(f.id));
           return !leg || !briefingSelectionKnown(ds, { ...leg, routeIds: f.routeIds });
         }).map(f => <article className="card briefing-commute" key={`fix-${f.id}`}>
           <p>{t.commuteChanges.briefing.missing}</p>
-          <button type="button" onClick={() => setScreen({ name: 'commute', favoriteId: f.id, reversed: reversedIds.has(f.id), end: 'from', level: 'stop' })}>{t.commuteChanges.briefing.reselect}</button>
+          <button type="button" onClick={() => setScreen({ name: 'commute', favoriteId: f.id, reversed: homeReversedIds.has(f.id), end: 'from', level: 'stop' })}>{t.commuteChanges.briefing.reselect}</button>
         </article>)}
         {screen.name === 'home' && lastArrival && <details className="card last-arrival">
           <summary>{t.arrival.last}</summary><ArrivalResult value={lastArrival} ds={ds} t={t} lang={settings.lang} tz={tz} />
@@ -993,7 +1002,9 @@ function useLiveDepartureLookup(ds: Dataset, requests: ReturnType<typeof request
   return { live, reports, evidence, heardAt: lastHeardAt };
 }
 
-function Home({ ctx, favorites, count, setFavorites, reversedIds, toggleReversed, onGuide, onChoose, onAllDay, onDeparture, onRescue, printedCommutes = [], onFind, onMoveDone, onLocation, onLiveMap }: {
+function Home({ ctx, favorites, count, setFavorites, reversedIds, toggleReversed, onGuide, onChoose, onAllDay, onDeparture, onRescue, printedCommutes = [], onFind, onMoveDone, onLocation, onLiveMap, homebound }: {
+  /** The phone is in New York, so the first trip shows the buses home with no direction buttons (D97). */
+  homebound: boolean;
   ctx: Ctx; favorites: Favorite[]; count: number; setFavorites: (fn: (l: Favorite[]) => Favorite[]) => void;
   reversedIds: Set<string>; toggleReversed: (id: string) => void;
   onChoose: (favoriteId: string, reversed: boolean, end: CommutePickEnd, level: 'city' | 'stop') => void;
@@ -1060,7 +1071,7 @@ function Home({ ctx, favorites, count, setFavorites, reversedIds, toggleReversed
         </div>
       </section>}
       {/* The first saved trip is the dashboard from the mock-up (#101); the others keep their cards below it. */}
-      <div className="fav-primary">{card(favorites[0]!, 0, { onLocation, gps: gpsFor, onToggleEdit: () => setEditing(e => !e), onLiveMap })}</div>
+      <div className="fav-primary">{card(favorites[0]!, 0, { onLocation, gps: gpsFor, onToggleEdit: () => setEditing(e => !e), onLiveMap, homebound })}</div>
       {favorites.length > 1 && <>
         <h2 className="dash-other-title">{t.dash.otherTrips}</h2>
         <ol className="fav-list">
@@ -1098,7 +1109,7 @@ function HighwayPlace({ place, label, end, t, onCity, onStop }: { place: { name:
 
 /** Saved commute presentation preserves the selected direction, departure and existing trip actions. */
 /** What only the first card gets: the near-me shortcut, map GPS and the control for editing saved trips. */
-interface DashboardParts { onLocation?: (() => void) | undefined; gps: (d: Departure, toStopId: string) => VehicleObservation | undefined; onToggleEdit: () => void; onLiveMap?: (() => void) | undefined }
+interface DashboardParts { homebound: boolean; onLocation?: (() => void) | undefined; gps: (d: Departure, toStopId: string) => VehicleObservation | undefined; onToggleEdit: () => void; onLiveMap?: (() => void) | undefined }
 
 function boardCountdown(ctx: Ctx, dep: Departure, live: DepartureEvidence | undefined) {
   const { t, now } = ctx;
@@ -1342,7 +1353,7 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, updatedAt, evidence
       <article className="card fav fav-dashboard" data-favorite-id={fav.id} aria-label={customName ? `${fav.label}: ${fullLeg}` : fullLeg}>
         {/* Two columns on a wide screen, as in the Dec 2 mock-up; on a phone the wrappers take no part in the layout. */}
         {!editing && <div className="dash-col">
-          <DirectionPanel t={t} choices={choices} fromLabel={fromLabel} onFrom={leg ? () => onChoose('from', 'stop') : undefined} onLocation={dash.onLocation}
+          <DirectionPanel t={t} choices={choices} homebound={dash.homebound} fromLabel={fromLabel} onFrom={leg ? () => onChoose('from', 'stop') : undefined} onLocation={dash.onLocation}
             zones={leg && !legGone ? tripZones(ds, leg.routeIds, leg.fromStopId, leg.toStopId) : undefined}>
             {leg && !legGone && !ds.meta.demo && <TripNotices api={LIVE_API} ds={ds} lang={ctx.lang} now={now} routeIds={leg.routeIds} fromStopId={leg.fromStopId} toStopId={leg.toStopId} />}
           </DirectionPanel>

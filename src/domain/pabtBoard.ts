@@ -5,6 +5,8 @@ const MAX_ROWS = 3000;
 // The public board limits each field to 80 characters before saving it.
 const MAX_FIELD_LENGTH = 80;
 const MINUTE_MS = 60_000;
+/** A board older than this is marked old on the gates page and is not used on a trip page. */
+export const BOARD_STALE_MS = 180_000;
 
 export type PabtStatus = { kind: 'boarding' } | { kind: 'in'; minutes: number }
   | { kind: 'at'; at: number } | { kind: 'other'; text: string };
@@ -12,6 +14,8 @@ export type PabtStatus = { kind: 'boarding' } | { kind: 'in'; minutes: number }
 export interface PabtBoardRow {
   route: string;
   destination: string;
+  /** The bus's sign exactly as the board prints it; the schedule names a trip with the same text. */
+  sign: string;
   scheduledAt: number;
   gate: string | null;
   status: PabtStatus;
@@ -74,7 +78,7 @@ function parseRow(value: unknown): PabtBoardRow | undefined {
   const destination = firstWord?.toUpperCase() === route.toUpperCase() ? header.slice(route.length).trimStart() : header;
   const gate = row.gate.trim();
   return {
-    route, destination,
+    route, destination, sign: header,
     scheduledAt: scheduledMinuteAt + Number(match[5] ?? 0) * 1000,
     gate: gate && gate.toUpperCase() !== 'EMPTY' ? gate : null,
     status: statusFor(row.status, date, minutes, scheduledMinuteAt),
@@ -129,4 +133,22 @@ export function stillUpcoming(row: PabtBoardRow, now: number, savedAt: number): 
     return now - savedAt <= 10 * MINUTE_MS || (at !== undefined && at >= cutoff);
   }
   return row.scheduledAt >= cutoff || (status.kind === 'at' && status.at >= cutoff);
+}
+
+const signKey = (text: string) => text.toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+/** The board's own row for one scheduled bus: the same minute and the same sign, word for word. Two such rows, or none,
+ * is no answer, so a rider never sees another bus's gate or countdown. */
+export function boardRowFor(rows: PabtBoardRow[], sign: string, departs: number): PabtBoardRow | undefined {
+  const key = signKey(sign), found = rows.filter(row => Math.abs(row.scheduledAt - departs) < MINUTE_MS && signKey(row.sign) === key);
+  return key && found.length === 1 ? found[0] : undefined;
+}
+
+/** When the board says the bus leaves: its countdown, "All Aboard", or a clock time later than the timetable's. A clock
+ * time that only repeats the timetable says nothing new (the board shows one until about 30 minutes before). */
+export function boardLeaves(row: PabtBoardRow, savedAt: number): { at: number; boarding: boolean } | undefined {
+  const { status } = row;
+  if (status.kind === 'boarding') return { at: savedAt, boarding: true };
+  const at = status.kind === 'in' ? countdownTime(status.minutes, savedAt) : status.kind === 'at' && status.at - row.scheduledAt >= 2 * MINUTE_MS ? status.at : undefined;
+  return at === undefined ? undefined : { at, boarding: false };
 }

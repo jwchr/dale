@@ -856,6 +856,7 @@ main { flex: 1; padding-bottom: 24px; }
 .bus-check-top > div, .bus-check-hero > div:last-child { flex: 1 1 10rem; min-inline-size: 0; overflow-wrap: break-word; }
 .bus-check-big { font-size: clamp(1.3rem, 11vw, 2.125rem); font-weight: 800; line-height: 1.05; }
 .bus-check-sub { margin-top: 4px !important; font-size: 1rem; }
+.bus-check-gate { margin-top: 4px !important; font-size: 1.25rem; font-weight: 800; }
 .bus-check-miles { margin-top: 4px !important; font-size: 1rem; font-weight: 600; }
 .bus-check-gps { margin-top: 6px !important; font-size: 0.85rem; font-weight: 600; color: var(--muted); }
 .bus-check-hero[data-alive='true'] .bus-check-gps { color: var(--bc-green-ink); }
