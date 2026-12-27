@@ -24,7 +24,7 @@ Gate cards with photos (GATE-02; D90, owner: "Gate cards are not important") unt
 
 ## Owner additions
 
-Later owner decisions that add to V1 are recorded once, in `docs/DECISIONS.md`: D45 (fare zones, rescue search, last return, capacity, get-off guidance), D48 and D49 (New York Penn guide and supplied timetables; the comparison must cover the final leg from Port Authority to Penn, the full return chain and rider-entered walking time), D51 and D52 (live bus feed), D53 (next 165T cue), D54 (upcoming-first home, destination arrival), D56 and D57 (Bus/Train selector, rail preview), D60 (private history), D90 (bus check and chase first; gate cards out), D99 (more lines), D100 (Stats page). The live server runs on Cloudflare Workers Paid (D85).
+Later owner decisions that add to V1 are recorded once, in `docs/DECISIONS.md` or, once finished, `docs/DECISIONS-archive.md`: D45 (fare zones, rescue search, last return, capacity, get-off guidance), D48 and D49 (New York Penn guide and supplied timetables; the comparison must cover the final leg from Port Authority to Penn, the full return chain and rider-entered walking time), D51 and D52 (live bus feed), D53 (next 165T cue), D54 (upcoming-first home, destination arrival), D56 and D57 (Bus/Train selector, rail preview), D60 (private history), D90 (bus check and chase first; gate cards out), D99 (more lines), D100 (Stats page). The live server runs on Cloudflare Workers Paid (D85).
 
 ## Done means
 Tests prove it (`npm run verify`), the Pages build shows it, and for live features the owner's real rides confirm it (M3 acceptance in the review doc).
