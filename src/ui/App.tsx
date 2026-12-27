@@ -1172,6 +1172,9 @@ function FavoriteCard({ ctx, fav, count, model, liveEnabled, updatedAt, evidence
   // After the form closes, focus returns to the control that opened it.
   const planButton = useRef<HTMLButtonElement>(null);
   const closedForm = useRef(false);
+  // An open form belongs to the direction it was opened for: when the direction changes, by the rider or by location (D97),
+  // it closes unsaved instead of saving into the other direction's plan.
+  useEffect(() => { closedForm.current = false; setPlanning(false); }, [rev]);
   const reverseButton = useRef<HTMLButtonElement>(null);
   const restoreReverseFocus = useRef(false);
   // Changing direction resets the boarding-sign panel and remounts its controls.

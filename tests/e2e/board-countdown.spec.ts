@@ -130,3 +130,28 @@ for (const [name, place, homebound] of [['Port Authority', { latitude: 40.757, l
     await expect(out).toHaveCount(0);
   });
 }
+
+test('a late location answer never saves an open leave plan into the other direction; waking up drops an old answer', async ({ page, context }) => {
+  await context.grantPermissions(['geolocation']);
+  await open(page, { age: 0, rows: [row('05:35', 'in 15 mins')] });
+  await page.addInitScript(() => {
+    const w = window as unknown as { answer?: () => void };
+    navigator.geolocation.getCurrentPosition = ok => { w.answer = () => { w.answer = undefined; ok({ coords: { latitude: 40.757, longitude: -73.9903, accuracy: 30 }, timestamp: Date.now() } as GeolocationPosition); }; };
+  });
+  const answer = async () => { await page.waitForFunction(() => 'answer' in window && !!window.answer); await page.evaluate(() => (window as unknown as { answer: () => void }).answer()); };
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Edit my trip' }).click();
+  await page.getByRole('button', { name: 'Leave by' }).click();
+  const walk = page.getByLabel('Minutes to walk to the stop');
+  await walk.fill('17');
+  await answer();
+  await expect(page.locator('.dash-homebound')).toBeVisible();
+  await expect(walk).toHaveCount(0);
+  expect(await page.evaluate(() => localStorage.getItem('arriba.favorites.v1.g2'))).not.toContain('17');
+  // A routine recheck keeps the answer on screen while the phone finds itself; one older than that is dropped on waking.
+  await page.clock.fastForward(5 * 60_000);
+  await expect(page.locator('.dash-homebound')).toBeVisible();
+  await page.clock.fastForward(60_000);
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(page.locator('.dash-dir')).toHaveCount(2);
+});
