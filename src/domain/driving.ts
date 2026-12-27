@@ -1,9 +1,8 @@
+import type { CrossingId, DriveDirection } from './crossingForecast';
 import type { LatestItem, LatestResponse } from './latestReadings';
 import { agencyTime, crossingRows, cut, otherStateAgency, sourceReading } from './stormCenter';
 import { TUNNEL_MAX_AGE_MS } from './tripNotices';
 
-export type DriveDirection = 'ToNY' | 'ToNJ';
-export type CrossingId = 'upper' | 'lower' | 'lincoln' | 'holland';
 export type Pace = 'jammed' | 'slow' | 'moving';
 export interface Crossing {
   id: CrossingId;

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { drivingNow, type DriveDirection } from '../../src/domain/driving';
+import type { DriveDirection } from '../../src/domain/crossingForecast';
+import { drivingNow } from '../../src/domain/driving';
 import type { LatestItem, LatestResponse } from '../../src/domain/latestReadings';
 
 const now = Date.parse('2026-12-27T17:40:00-05:00'), minute = 17 * 60 + 40;

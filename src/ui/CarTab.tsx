@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { drivingNow, type Crossing, type DriveDirection, type DriveReport } from '../domain/driving';
+import type { DriveDirection } from '../domain/crossingForecast';
+import { drivingNow, type Crossing, type DriveReport } from '../domain/driving';
 import { formatTime12, tzOffsetMinutes } from '../domain/time';
 import { carStrings } from './carStrings';
 import { CrossingForecast } from './CrossingForecast';

@@ -1,4 +1,3 @@
-import type { CrossingId, DriveDirection } from './driving';
 import { isNjtHoliday } from './holidays';
 import { addDays, weekdayIndex } from './time';
 
@@ -7,6 +6,8 @@ export const FORECAST_PATH = '/v1/crossing-forecast';
 export const SLOTS = 48;
 const SPAN_DAYS = 28, MIN_DATES = 2;
 
+export type DriveDirection = 'ToNY' | 'ToNJ';
+export type CrossingId = 'upper' | 'lower' | 'lincoln' | 'holland';
 export type CrossingKey = `${CrossingId}-${DriveDirection}`;
 /** One date: the middle reading of each half hour, Eastern time. */
 export type HalfHours = Partial<Record<CrossingKey, (number | null)[]>>;

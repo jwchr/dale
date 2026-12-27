@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { FORECAST_PATH, hourGuesses, type CrossingKey, type ForecastResponse, type HourGuess } from '../domain/crossingForecast';
-import type { Crossing, CrossingId, DriveDirection } from '../domain/driving';
+import { FORECAST_PATH, hourGuesses, type CrossingId, type CrossingKey, type DriveDirection, type ForecastResponse, type HourGuess } from '../domain/crossingForecast';
+import type { Crossing } from '../domain/driving';
 import { isNjtHoliday } from '../domain/holidays';
 import { addDays, localYmd, parseYmd, tzOffsetMinutes, weekdayIndex } from '../domain/time';
 import { carStrings } from './carStrings';
