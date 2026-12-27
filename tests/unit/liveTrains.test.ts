@@ -111,6 +111,12 @@ it('keeps every PRIN delay once one of them is not zero', () => {
   expect(packet?.trains.map(train => train.s[0]?.[2])).toEqual([120, 0]);
 });
 
+it('a removed row says nothing about its line, even when it is also marked cancelled', () => {
+  const packet = read([train('91', [stop(0)], '15'), { ...train('92', [], '15', date, true), isDeleted: true }]);
+  expect(packet?.trains).toEqual([{ n: '91', d: date, s: [['901', 180, null]] }]);
+  expect(packet?.omitted).toBe(1);
+});
+
 it('does not infer zero-only from only the departure, or count canceled or duplicate trains toward three', () => {
   const packet = read([
     train('91', [stop(0)], '10'), train('92', [stop(0)], '10'),

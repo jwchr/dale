@@ -52,8 +52,8 @@ export function readTrainUpdates(bytes: Uint8Array, receivedAt: number): LiveTra
     for (const row of entity) {
       const update = row.tripUpdate, trip = update?.trip;
       const n = trainNumber(row.id), d = trip?.startDate, l = railLineById(trip?.routeId ?? '')?.code;
+      const x = trip?.scheduleRelationship === CANCELED || trip?.scheduleRelationship === DELETED;
       const canceled = trip?.scheduleRelationship === CANCELED && !row.isDeleted;
-      const x = canceled || trip?.scheduleRelationship === DELETED;
       if (!n || !validServiceDate(d)) {
         if (l && !x && !row.isDeleted) nonZeroLines.add(l);
         omitted++;
