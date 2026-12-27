@@ -50,12 +50,12 @@ describe('saved trips follow Dale to its new address', () => {
   });
 });
 
-it('lets only Dale\'s two addresses use its server', () => {
-  for (const origin of ['https://dale.jeffchristman.com', 'https://jwchr.github.io']) {
+it('lets only Dale\'s own addresses use its server', () => {
+  for (const origin of ['https://dale.jeffchristman.com', 'https://jwchr.github.io', 'http://dale.jeffchristman.com']) {
     expect(isDaleOrigin(origin)).toBe(true);
     expect(allowedOrigin(origin)).toBe(origin);
   }
-  for (const origin of [null, 'http://dale.jeffchristman.com', 'https://jeffchristman.com', 'https://dale.jeffchristman.com.example.com', 'null']) {
+  for (const origin of [null, 'http://jwchr.github.io', 'https://jeffchristman.com', 'https://dale.jeffchristman.com.example.com', 'null']) {
     expect(isDaleOrigin(origin)).toBe(false);
     expect(allowedOrigin(origin)).toBe('https://dale.jeffchristman.com');
   }
