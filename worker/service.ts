@@ -36,7 +36,7 @@ import { EarlierBuses, type EarlierRefusal } from './earlier-buses';
 import { OwnerHistory, OWNER_HISTORY_PATH, ownerAuthorization, ownerQuery } from './owner-history';
 import { tooManyRequests, type RateLimiter } from './read-limit';
 import { parseEarlierQuery } from '../src/domain/earlierBuses';
-import { ArrivalBackfill, type ArchiveReader } from './arrival-backfill';
+import { ArrivalBackfill, BACKFILL_STEP_MS, type ArchiveReader } from './arrival-backfill';
 import { TransitTrouble, readGhostRuns, readGhostSkippedDays, readTrouble, troubleNotReady } from './transit-trouble';
 import { GhostBoardStore, type BoardIndexHealth } from './ghost-board-store';
 import { ghostOriginBoards } from './ghost-rollup';
@@ -535,6 +535,9 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
       // Gates run beside history, so a slow DepartureVision board never delays a history poll; gate failures
       // never interrupt the G2 collector or archive. Reads never invoke this.
       const troubleStarted = (half || collect) && this.trouble ? clock() : undefined;
+      const spare = (units: number, now: number, keep?: number) => this.journal?.reserveSpareWrites(units, now, keep) ?? false;
+      // Private steps this wake has taken: the running redo's one after a poll, then the counting and the redo below.
+      let steps = 0;
       const gatesRun = this.gates.poll().catch(() => { /* the next paced alarm retries */ });
       try {
         if (half) {
@@ -551,13 +554,12 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
           // Cleanup never stops the derived work below (Neon DEEP Nov 26); it retries at the next run.
           try { this.journal?.pruneVerified(clock()); } catch { /* rows stay until proven saved */ }
           // Derived work last, from spare write margin only; it never throws into collection.
-          const spare = (units: number, now: number, keep?: number) => this.journal?.reserveSpareWrites(units, now, keep) ?? false;
           // A failed prune loses no sighting, so it does not mark any day partial.
           try { this.ghostBoard?.prune(clock()); } catch { /* retried next minute */ }
           try { this.earlier?.fold(clock(), spare); } catch { /* independent derived work */ }
           try { await this.confidence?.foldAll(clock(), spare); } catch { /* counted inside */ }
           try { this.confidence?.noteToday(clock(), spare); } catch { /* counted inside */ }
-          try { if (this.archive) await this.backfill?.step(clock(), spare); } catch { /* counted inside */ }
+          try { if (this.archive && await this.backfill?.step(clock(), spare)) steps++; } catch { /* counted inside */ }
         }
       }
       finally {
@@ -585,9 +587,17 @@ export function createFeedClass(ds: Dataset, fetchImpl: typeof fetch = fetch, cl
             // Steps are limited per day, so each should get its full time. A poll often leaves only 2 seconds before the
             // halfway wake, so it leaves the step to that wake. With no halfway wake next, a poll has the time itself.
             // An old day that moved goes on in the same wake, in whole steps only, so the next answer is never late.
-            for (let step = 0; step < HISTORY_STEPS_PER_WAKE; step++) {
+            while (steps < HISTORY_STEPS_PER_WAKE) {
               const at = clock(), left = alarmAt - at - 1_000;
-              if (!(left >= STEP_MS || half && !step) || !await this.historyRollupTurn(this.trouble, at, left)) break;
+              if (left < STEP_MS && !(half && !steps)) break;
+              steps++;
+              if (!await this.historyRollupTurn(this.trouble, at, left)) break;
+            }
+            // Time the counting left goes to the late-bus redo (Dec 27, 2026), whole steps only: at one step per poll it
+            // needed about 6 hours to read the archive once.
+            for (; this.archive && this.backfill && steps < HISTORY_STEPS_PER_WAKE; steps++) {
+              const at = clock();
+              if (alarmAt - at - 1_000 < BACKFILL_STEP_MS || !await this.backfill.step(at, spare)) break;
             }
           }
         } catch { /* Derived work cannot change collection or cause an alarm retry. */ }

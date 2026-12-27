@@ -316,6 +316,52 @@ describe('archive backfill (manual, bounded, idempotent)', () => {
     expect(Number(ledger.a)).toBe(a.counts().lists);
     expect(Number(ledger.b)).toBeGreaterThanOrEqual(a.counts().gets);
   });
+  it('says another step can follow only while its lease runs without trouble or a limit', async () => {
+    const h = harness(), a = archive(), lease = `apply:${LATER + 24 * 3600_000}`;
+    for (const date of BACKFILL_DATES) a.putBatch(at(date, '07:04'), [record(`T1@${date}`, at(date, '07:04'), [0, '1'])], 'ctx');
+    const redo = new ArrivalBackfill(h.storage, h.confidence, a.reader, ds, 'ctx', lease);
+    // One step after the other at the same moment, as one wake runs them.
+    let steps = 1;
+    while (await redo.step(LATER, h.spare)) { if (++steps > 60) throw new Error('never stopped'); }
+    expect(redo.status()).toMatchObject({ state: 'done', newArrivals: 5, batchesReplayed: 5 });
+    expect(await redo.step(LATER, h.spare)).toBe(false);
+    // No lease (an unfinished one is still saved), no write budget, and R2 trouble all end it.
+    const next = `apply:${LATER + 24 * 3600_000 + 1}`;
+    expect(await new ArrivalBackfill(h.storage, h.confidence, a.reader, ds, 'ctx', next).step(LATER, h.spare)).toBe(true);
+    expect(await new ArrivalBackfill(h.storage, h.confidence, a.reader, ds, 'ctx', undefined).step(LATER, h.spare)).toBe(false);
+    expect(await new ArrivalBackfill(h.storage, h.confidence, a.reader, ds, 'ctx', next).step(LATER, () => false)).toBe(false);
+    const down = { ...a.reader, list: async () => { throw new Error('r2 down'); } };
+    expect(await new ArrivalBackfill(h.storage, h.confidence, down, ds, 'ctx', next).step(LATER, h.spare)).toBe(false);
+  });
+  it('never reads more than four batches at once, even when one step follows another at once', async () => {
+    const h = harness(), a = archive(), old = a.putSchedule('older-version'), date = BACKFILL_DATES[0]!;
+    a.putBatch(at(date, '07:00'), [], 'ctx');
+    for (const minute of ['01', '02', '03', '04', '05', '06']) a.putBatch(at(date, `07:${minute}`), [], old, 'older-version');
+    let open = 0, most = 0, reads = 0;
+    // The first two batches come at once; the ones read ahead of them are still on their way when the step stops for the schedule.
+    const slow = { ...a.reader, get: async (key: string) => {
+      const wait = key.includes('/schedules/') ? 0 : ++reads > 2 ? 30 : 0;
+      open++; most = Math.max(most, open);
+      try { if (wait) await new Promise(done => setTimeout(done, wait)); return await a.reader.get(key); } finally { open--; }
+    } };
+    const redo = new ArrivalBackfill(h.storage, h.confidence, slow, ds, 'ctx', `dry-run:${LATER + 24 * 3600_000}`);
+    while (await redo.step(LATER, h.spare)) { /* one after the other */ }
+    expect(redo.status()).toMatchObject({ state: 'done', batchesReplayed: 7, contextsRead: 1 });
+    expect(most).toBe(4);
+  });
+  it('holds one old schedule at a time, and still remembers which could not be read', async () => {
+    const h = harness(), a = archive(), keys = ['first', 'second', 'third'].map(v => a.putSchedule(v));
+    const used = [keys[0]!, keys[1]!, 'gone:' + '0'.repeat(64), keys[2]!];
+    for (const [i, context] of used.entries())
+      a.putBatch(at(BACKFILL_DATES[i]!, '07:04'), [record(`T1@${BACKFILL_DATES[i]}`, at(BACKFILL_DATES[i]!, '07:04'), [0, '1'])], context, context.slice(0, context.lastIndexOf(':')));
+    const redo = new ArrivalBackfill(h.storage, h.confidence, a.reader, ds, 'ctx', `dry-run:${LATER + 24 * 3600_000}`);
+    const kept = (redo as unknown as { contexts: Map<string, unknown> }).contexts;
+    let most = 0;
+    for (let more = true; more;) { more = await redo.step(LATER, h.spare); most = Math.max(most, [...kept.values()].filter(Boolean).length); }
+    expect(redo.status()).toMatchObject({ state: 'done', batchesReplayed: 3, contextUnavailable: 1, contextsRead: 4 });
+    expect(most).toBe(1);
+    expect([...kept.keys()].sort()).toEqual([used[2], used[3]].sort());
+  });
   it('keeps backfilling once raw saving has used more than half of the Class A cap (Neon DEEP Nov 26, B1-4)', async () => {
     const h = harness(), a = archive();
     a.putBatch(at('20261109', '07:04'), [record('T1@20261109', at('20261109', '07:04'), [0, '1'])], 'ctx');
