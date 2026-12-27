@@ -91,7 +91,7 @@ terms do not allow it gets an owner-key page instead.
 | E14 | Fare zones on the main page | chat, Dec 5 | The main page shows the fare zone of the saved trip's start and end stops | done, #560 |
 | E15 | Detour watching | chat | A saved trip shows a line when NJ Transit posts a detour for its route | done, #561 (with C3) |
 | E16 | Storm center | chat | One page collects active weather alerts and road conditions for the commute, each with source and age | done Dec 26 (#588), live |
-| E17 | Train lateness stats | chat | Stats shows train lateness by line like it does for buses, with the sample size | plan merged (#598, `docs/plans/2026-12-26-train-lateness.md`); counting rules #602; the nightly count is live since Dec 26 (#613, read speed #617); the Stats card is merged (#616) and shows once a day is counted |
+| E17 | Train lateness stats | chat | Stats shows train lateness by line like it does for buses, with the sample size | plan merged (#598, `docs/plans/2026-12-26-train-lateness.md`); counting rules #602; the nightly count is live since Dec 26 (#613, read speed #617); done: the Stats card (#616) shows since Dec 26 |
 
 ## F. Housekeeping
 

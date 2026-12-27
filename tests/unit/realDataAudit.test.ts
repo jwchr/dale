@@ -2,7 +2,7 @@
 import { expect, it } from 'vitest';
 import { CORRIDOR_LINES } from '../../src/domain/corridor';
 import type { Dataset } from '../../src/domain/types';
-import { countedDays, covers, dayTypeProblems, garageLeftBehind, hiddenBusProblems, historyProblems, holidayTableProblems, limitProblems, lostGateProblems, missingTables, sameService, stuckJobProblems, tooEarlyProblems, type LimitHealth } from '../real/audit';
+import { catchingUp, countedDays, covers, dayTypeProblems, garageLeftBehind, hiddenBusProblems, historyProblems, holidayTableProblems, limitProblems, lostGateProblems, missingTables, sameService, stuckJobProblems, tooEarlyProblems, type LimitHealth } from '../real/audit';
 import { HOLIDAY_TABLES, type HolidayTable } from '../real/holidayTables';
 import { nyDataset, nyTrip } from '../helpers/nyNow';
 
@@ -212,11 +212,11 @@ it('says when a limit is nearly used up or has already dropped something', () =>
   expect(skipped('2026-12-24', 'archive-timeout')).toEqual(['The ghost-bus count for 2026-12-24 was given up: reading the archive took too long.']);
   expect(skipped('2026-12-24', 'boards-expired')).toEqual(['The ghost-bus count for 2026-12-24 was given up: the gate boards it needs were no longer kept.']);
   expect(skipped('2026-12-24', 'archive-errors')).toEqual(['The ghost-bus count for 2026-12-24 was given up: the archive kept failing.']);
-  expect(skipped('2026-12-24', 'archive-errors', { againAt: NOW + 3_600_000 })).toEqual(['The ghost-bus count for 2026-12-24 is still missing: '
+  expect(skipped('2026-12-24', 'archive-errors', { at: NOW - 3_600_000, againAt: NOW + 3_600_000 })).toEqual(['The ghost-bus count for 2026-12-24 is still missing: '
     + 'the archive kept failing. Dale tries it again from the saved originals.']);
   expect(skipped('2026-12-24', 'rollup-invalid')).toHaveLength(1);
   // A count that stops at a limit holds up the next day's, which is then skipped under this reason and not the limit's.
-  expect(skipped('2026-12-24', 'prior-rollup-pending')).toEqual(['The ghost-bus count for 2026-12-24 is still missing: '
+  expect(skipped('2026-12-24', 'prior-rollup-pending', { at: NOW - 3_600_000 })).toEqual(['The ghost-bus count for 2026-12-24 is still missing: '
     + 'the count for the day before was still unfinished. Dale tries it again from the saved originals.']);
   // The server live before the second try existed must not promise one.
   const old = with_((h) => { Object.assign(h.transitTrouble, { ghostDaysSkipped: [{ date: '2026-12-24', reason: 'storage-limit' }] }); });
@@ -245,8 +245,8 @@ it('says when a limit is nearly used up or has already dropped something', () =>
   expect(unfinished('2026-12-07')).toEqual(['The ghost-bus count for 2026-12-07 is still unfinished, and later days wait behind it.']);
   expect(unfinished('2026-12-24')).toEqual([]);
   expect(unfinished(null)).toEqual([]);
-  // Too old to act on, or waiting on something that is not a limit.
-  expect(skipped('2026-12-16', 'storage-limit')).toEqual([]);
+  // Too old to act on.
+  expect(skipped('2026-12-16', 'archive-timeout')).toEqual([]);
   // An answer without these fields is a problem of its own, never a pass.
   expect(limitProblems({}, NOW)).toHaveLength(20);
 });
@@ -343,6 +343,45 @@ it('says when road time limits could not be read', () => {
   expect(roadTimes()).toEqual([]);
 });
 
+it('tells old days still being recounted from a new problem, and reports a recount that stopped', () => {
+  const HOUR = 3_600_000;
+  type Day = { date: string; reason: string; at?: number; retriedAt?: number; againAt?: number };
+  const look = (ghostDaysSkipped: Day[], more: object = {}) => {
+    const base = healthy(), health = { ...base, transitTrouble: { ...base.transitTrouble, ghostPendingDate: null, ghostDaysSkipped, ...more } };
+    return { problems: limitProblems(health, NOW), catchingUp: catchingUp(health, NOW) };
+  };
+  const waiting = (date: string) => `The ghost-bus count for ${date} is still missing: the count for the day before was still unfinished. Dale tries it again from the saved originals.`;
+  const old = ['2026-12-13', '2026-12-20'].map((date) => ({ date, reason: 'prior-rollup-pending' }));
+  const stopped = 'Old ghost-bus days are still missing, and Dale has not started on one in the last 24 hours.';
+  // One is being counted now, so the rest wait their turn, however old they are.
+  expect(look(old, { ghostOldDate: '2026-12-12', ghostOldSince: NOW - 5 * HOUR })).toEqual({ problems: [], catchingUp: [waiting('2026-12-13'), waiting('2026-12-20')] });
+  // The newest day goes first, and a day begun lately shows the queue moves.
+  expect(look(old, { ghostPendingDate: '2026-12-24' }).problems).toEqual([]);
+  expect(look([...old, { date: '2026-12-12', reason: 'boards-expired', at: NOW - 200 * HOUR, retriedAt: NOW - 23 * HOUR }]).problems).toEqual([]);
+  // Nothing begun in a day: it stopped, and the days it still owes are listed too.
+  expect(look(old)).toEqual({ problems: [stopped], catchingUp: [waiting('2026-12-13'), waiting('2026-12-20')] });
+  expect(look([...old, { date: '2026-12-12', reason: 'boards-expired', at: NOW - 200 * HOUR, retriedAt: NOW - 25 * HOUR }]).problems).toEqual([stopped]);
+  // One day that never ends is the same.
+  expect(look(old, { ghostOldDate: '2026-12-12', ghostOldSince: NOW - 73 * HOUR }).problems)
+    .toEqual(['The ghost-bus recount for 2026-12-12 is still unfinished after 3 days, and older days wait behind it.']);
+  // A day added since yesterday is news once, even while old ones are being counted.
+  const fresh = (hours: number) => look([{ date: '2026-12-24', reason: 'prior-rollup-pending', at: NOW - hours * HOUR }], { ghostOldDate: '2026-12-12', ghostOldSince: NOW });
+  expect(fresh(23)).toEqual({ problems: [waiting('2026-12-24')], catchingUp: [] });
+  expect(fresh(25)).toEqual({ problems: [], catchingUp: [waiting('2026-12-24')] });
+  // A day that used its try is given up, never catching up.
+  expect(look([{ date: '2026-12-20', reason: 'storage-limit', retriedAt: NOW - HOUR }], { ghostOldDate: '2026-12-12', ghostOldSince: NOW }))
+    .toEqual({ problems: ['The ghost-bus count for 2026-12-20 was given up: its space was full.'], catchingUp: [] });
+  // A set time for the next try is kept to, give or take a day.
+  const timed = (againAt: number) => look([{ date: '2026-12-22', reason: 'archive-errors', at: NOW - 60 * HOUR, againAt }]).problems;
+  expect(timed(NOW + 40 * HOUR)).toEqual([]);
+  expect(timed(NOW - 25 * HOUR)).toEqual([stopped]);
+  // The same for a better recount of a day that has its first count.
+  const better = (more: object) => look([], { ghostRecountsDropped: [{ date: '2026-12-02', reason: 'archive-errors', at: NOW - 30 * HOUR, ...more }] });
+  expect(better({ againAt: NOW + HOUR })).toEqual({ problems: [],
+    catchingUp: ['The better ghost-bus recount for 2026-12-02 was given up: the archive kept failing. Its first count stays, and Dale tries the recount again.'] });
+  expect(better({})).toEqual({ problems: ['The better ghost-bus recount for 2026-12-02 was given up: the archive kept failing. Its first count stays.'], catchingUp: [] });
+});
+
 it('reports a missing saved schedule and says when a context limit gets one retry', () => {
   const check = (reason: string, more: object = {}, now = NOW) => {
     const base = healthy();
@@ -358,7 +397,7 @@ it('reports a missing saved schedule and says when a context limit gets one retr
     + 'the saved schedule for that day could not be read, or two schedules of that day plan different trips. Dale tries it again from the saved originals.']);
   expect(check('schedule-context-unavailable', { at: before, retriedAt: later }, later)[0]).toContain('was given up');
   expect(check('schedule-context-unavailable', { at: later }, later)[0]).toContain('was given up');
-  expect(check('context-limit')).toEqual([
+  expect(check('context-limit', { at: NOW - 3_600_000 })).toEqual([
     'The ghost-bus count for 2026-12-24 is still missing: finding the saved schedule hit a read, time or size limit. Dale tries it again from the saved originals.',
   ]);
 });

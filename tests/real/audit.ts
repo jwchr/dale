@@ -358,37 +358,60 @@ export function limitProblems({ collection: c, arrivalConfidence: a, transitTrou
   if (day?.predictionOmissions === undefined) problems.push('The server did not say how many tidy copies are missing NJ Transit\'s predictions.');
   else if (day.predictionOmissions) problems.push(`NJ Transit's predictions did not fit in ${day.predictionOmissions} of ${day.polls} tidy copies on the last day Stats finished. The original answers have them.`);
   if (limits) addRecentLimits(problems, limits, now);
-  // A server from before these fields leaves them out. A week is long enough to hear about a day that cannot be counted again.
-  const pending = t?.ghostPendingDate, age = (date: string) => now - Date.parse(`${date}T00:00:00Z`), skipped = t?.ghostDaysSkipped ?? [];
-  // An old day can be given up weeks later, so the week runs from then; a server without that time goes by the day itself.
-  const recent = (date: string, at?: number) => (at ? now - at : age(date)) < 8 * 24 * HOUR;
-  for (const { date, reason, retriedAt, againAt, at } of skipped) {
-    if (!Object.hasOwn(GHOST_GIVEN_UP, reason) || !recent(date, at) || date === pending || date === t?.ghostOldDate) continue;
-    const tried = retriedAt || !(GHOST_TRIED_AGAIN.has(reason) || (reason === 'schedule-context-unavailable' && at && at < SCHEDULES_COMPARED_SINCE));
-    // Only a server that also names the unfinished day has the second try.
-    problems.push(pending !== undefined && (againAt || !tried)
-      ? `The ghost-bus count for ${date} is still missing: ${GHOST_GIVEN_UP[reason]}. Dale tries it again from the saved originals.`
-      : `The ghost-bus count for ${date} was given up: ${GHOST_GIVEN_UP[reason]}.`);
-  }
-  for (const { date, reason, at, againAt } of t?.ghostRecountsDropped ?? []) {
-    if (!recent(date, at) || date === t?.ghostOldDate) continue;
-    problems.push(`The better ghost-bus recount for ${date} was given up: ${GHOST_GIVEN_UP[reason] ?? 'the server did not say why'}. Its first count stays${againAt ? ', and Dale tries the recount again' : ''}.`);
-  }
+  problems.push(...oldGhostDays(t, now).problems);
   // An old day takes about a day of the leftover allowance, and the newest day goes first.
   if (t?.ghostOldDate && t.ghostOldSince && now - t.ghostOldSince > 3 * 24 * HOUR)
     problems.push(`The ghost-bus recount for ${t.ghostOldDate} is still unfinished after 3 days, and older days wait behind it.`);
   // From Dec 8 to 20, 2026 one unfinished day stopped every later count, and nothing said so.
   // A second try is of an old day, so it counts from its own start; it needs hours, not a day.
-  const retriedAt = skipped.find(({ date }) => date === pending)?.retriedAt;
-  if (pending && (retriedAt ? now - retriedAt > 24 * HOUR : age(pending) > 4 * 24 * HOUR))
+  const pending = t?.ghostPendingDate, retriedAt = t?.ghostDaysSkipped?.find(({ date }) => date === pending)?.retriedAt;
+  if (pending && (retriedAt ? now - retriedAt > 24 * HOUR : now - Date.parse(`${pending}T00:00:00Z`) > 4 * 24 * HOUR))
     problems.push(`The ghost-bus count for ${pending} is still unfinished, and later days wait behind it.`);
   return problems;
+}
+
+/** Old days Dale is still working through from the saved originals. Nothing is lost and nothing is new, so these are told
+ *  apart from problems. `limitProblems` still reports a day given up, a day added since yesterday, and a queue that stopped. */
+export const catchingUp = (health: LimitHealth, now: number): string[] => oldGhostDays(health.transitTrouble, now).catchingUp;
+
+function oldGhostDays(t: LimitHealth['transitTrouble'], now: number): { problems: string[]; catchingUp: string[] } {
+  // A server from before these fields leaves them out. A week is long enough to hear about a day that cannot be counted again.
+  const pending = t?.ghostPendingDate, skipped = t?.ghostDaysSkipped ?? [], dropped = t?.ghostRecountsDropped ?? [];
+  const recent = (at: number | undefined, days = 1) => !!at && now - at < days * 24 * HOUR;
+  // An old day can be given up weeks later, so the week runs from then; a server without that time goes by the day itself.
+  const thisWeek = (date: string, at?: number) => recent(at || Date.parse(`${date}T00:00:00Z`), 8);
+  const problems: string[] = [], waiting: string[] = [];
+  // The newest day goes first, and one old day at a time comes after it.
+  const moving = !!t?.ghostOldDate || !!pending || [...skipped, ...dropped].some((day) => recent(day.at) || recent('retriedAt' in day ? day.retriedAt : undefined));
+  let stopped = false;
+  const wait = (text: string, at?: number, againAt?: number) => {
+    if (recent(at)) problems.push(text);
+    else waiting.push(text);
+    // A day with a set time for its next try is not late until a day after that time.
+    if (!moving && !(againAt && now - againAt < 24 * HOUR)) stopped = true;
+  };
+  for (const { date, reason, retriedAt, againAt, at } of skipped) {
+    if (!Object.hasOwn(GHOST_GIVEN_UP, reason) || date === pending || date === t?.ghostOldDate) continue;
+    const tried = retriedAt || !(GHOST_TRIED_AGAIN.has(reason) || (reason === 'schedule-context-unavailable' && at && at < SCHEDULES_COMPARED_SINCE));
+    // Only a server that also names the unfinished day has the second try.
+    if (pending !== undefined && (againAt || !tried))
+      wait(`The ghost-bus count for ${date} is still missing: ${GHOST_GIVEN_UP[reason]}. Dale tries it again from the saved originals.`, at, againAt);
+    else if (thisWeek(date, at)) problems.push(`The ghost-bus count for ${date} was given up: ${GHOST_GIVEN_UP[reason]}.`);
+  }
+  for (const { date, reason, at, againAt } of dropped) {
+    if (date === t?.ghostOldDate) continue;
+    const text = `The better ghost-bus recount for ${date} was given up: ${GHOST_GIVEN_UP[reason] ?? 'the server did not say why'}. Its first count stays`;
+    if (againAt) wait(`${text}, and Dale tries the recount again.`, at, againAt);
+    else if (thisWeek(date, at)) problems.push(`${text}.`);
+  }
+  if (stopped) problems.push('Old ghost-bus days are still missing, and Dale has not started on one in the last 24 hours.');
+  return { problems, catchingUp: waiting };
 }
 
 const LIMIT_JOBS: Record<string, string> = {
   'bus-history': 'Saving bus answers', 'raw-archive': 'The raw archive', 'tidy-archive': 'The archive of tidy copies',
   'arrival-history': 'Arrival history', 'earlier-buses': 'Earlier buses', stats: 'Saving Stats totals', 'transit-trouble': 'Stats',
-  'pabt-gates': 'Saving gate matching rows', 'latest-readings': 'Saving the latest readings',
+  'train-lateness': 'The nightly train count', 'pabt-gates': 'Saving gate matching rows', 'latest-readings': 'Saving the latest readings',
 };
 const EARLIER_REFUSALS: Record<string, string> = { 'future-batch': 'a saved answer was dated in the future', error: 'the saved data could not be processed' };
 function addRecentLimits(problems: string[], limits: NonNullable<LimitHealth['limits']>, now: number) {
