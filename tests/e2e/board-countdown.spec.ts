@@ -100,6 +100,8 @@ for (const [name, place, homebound] of [['Port Authority', { latitude: 40.757, l
     if (homebound) {
       await expect(home).toHaveText(/To New Jersey\s+You're in New York/);
       await expect(page.locator('.dash-dir')).toHaveCount(0);
+      const start = (sel: string) => page.locator(sel).evaluate(el => el.getBoundingClientRect().left);
+      expect(Math.abs(await start('.dash-homebound strong') - await start('.dash-from-text'))).toBeLessThanOrEqual(3);
       await expect(out).toBeVisible();
       // Location turned off: the buttons return with the direction the rider had.
       await context.clearPermissions();

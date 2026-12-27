@@ -192,7 +192,7 @@ export function BusCheck({ ds, dep, toStopId, lang, t, now, api, routeBadge, pla
         <div>
           <p className="sr-only" role="status" aria-atomic="true">{announcement}</p>
           <p className="bus-check-big">{big}</p>
-          {gate && <p className="bus-check-gate">{t.gatePosted(gate.gate, gate.door)}</p>}
+          {gate && <p className="bus-check-gate">{t.gatePosted(gate.gate, gate.door).replace(/ (?=\S+$)/, '\u00a0')}</p>}
           {sub && <p className="bus-check-sub">{sub}</p>}
           {leaves && <p className="bus-check-sub">{scheduled}</p>}
           {miles && <p className="bus-check-miles">{s.byRoad(miles)}</p>}
