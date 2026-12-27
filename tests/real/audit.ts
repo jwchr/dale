@@ -238,7 +238,7 @@ export interface LimitHealth {
     scratch?: { peakBytes?: number; byteLimit?: number }; ghostPendingDate?: string | null; ghostOldDate?: string | null; ghostOldSince?: number | null;
     ghostDaysSkipped?: { date: string; reason: string; retriedAt?: number; againAt?: number; at?: number }[];
     ghostRecountsDropped?: { date: string; reason: string; at: number; againAt?: number }[] };
-  trainLateness?: { countedDays?: number };
+  trainLateness?: { countedDays?: number; newestCountedDay?: string | null };
   gates?: { enabled?: boolean; routes?: { state?: string }[] };
   status?: { updateDiagnostics?: { trimmedUpdates?: number } };
   pabtGates?: { truncated?: boolean };
@@ -386,8 +386,11 @@ const FIRST_TRAIN_DAY = Date.parse('2026-11-25T00:00:00Z'), TRAIN_DAYS_DUE = Dat
 function missingTrainDays(trains: LimitHealth['trainLateness'], now: number): { text: string; unknown?: true } | undefined {
   if (trains?.countedDays === undefined) return { text: 'The server did not say how many days of trains are counted.', unknown: true };
   // Yesterday is counted during today, so only the days up to the one before it are expected.
-  const saved = Math.floor((now - 5 * HOUR - FIRST_TRAIN_DAY) / (24 * HOUR)) - 1, missing = saved - trains.countedDays;
-  return missing > 0 ? { text: `Stats has counted ${trains.countedDays} of ${saved} saved days of trains.` } : undefined;
+  // When yesterday is counted already, it must not stand in for an older day that is missing.
+  const saved = Math.floor((now - 5 * HOUR - FIRST_TRAIN_DAY) / (24 * HOUR)) - 1;
+  const newest = trains.newestCountedDay ? Date.parse(trains.newestCountedDay + 'T00:00:00Z') : NaN;
+  const counted = trains.countedDays - (newest >= FIRST_TRAIN_DAY + saved * 24 * HOUR ? 1 : 0);
+  return counted < saved ? { text: `Stats has counted ${counted} of ${saved} saved days of trains.` } : undefined;
 }
 
 function oldGhostDays(t: LimitHealth['transitTrouble'], now: number): { problems: string[]; catchingUp: string[] } {

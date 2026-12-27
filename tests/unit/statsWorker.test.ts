@@ -926,6 +926,13 @@ it('takes records from the days counted again from the originals instead of the 
     busiestDay: { date: '2026-12-03', distinct: 90 }, mostMiles: { date: '2026-12-05', miles: 300 } });
 });
 
+it('shows the days counted again before Stats has saved a day of its own', async () => {
+  const h = harness();
+  recounted.push(['2026-12-02', 70, 200], ['2026-12-03', 90, 150]);
+  await h.alarm();
+  expect((await h.json()).records).toMatchObject({ busiestDay: { date: '2026-12-03', distinct: 90 }, mostMiles: { date: '2026-12-02', miles: 200 } });
+});
+
 it.each([
   ['the latest rollup two days back', ['2026-12-06'], { through: '2026-12-05', latest: 2,
     week: { scheduled: 35, moved: 7, gpsNotMoved: 7, boardNoGps: 7, neither: 7 } }],

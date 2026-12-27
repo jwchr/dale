@@ -62,7 +62,9 @@ const attempt = <T>(read: () => T): T | null => {
  *  Days counted again from the saved originals stand in for the rows Stats saved for them. */
 function bestCompleteDay(storage: HistoryStorage, field: 'distinct' | 'miles') {
   const completeMiles = field === 'miles' ? " AND COALESCE(json_extract(body, '$.milesPartial'), 0) = 0" : '';
-  const row = storage.sql.exec(`SELECT day, json_extract(body, '$.regions.nj.${field}') AS value FROM dale_stats_days
+  // The table is made with the first finished day.
+  const saved = storage.sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='dale_stats_days'").toArray().length > 0;
+  const row = !saved ? undefined : storage.sql.exec(`SELECT day, json_extract(body, '$.regions.nj.${field}') AS value FROM dale_stats_days
     WHERE day > ? AND json_extract(body, '$.partial') = 0${completeMiles} ORDER BY value DESC, day LIMIT 1`, RECOUNTED_DAYS.at(-1)?.[0] ?? '').toArray()[0];
   const value = row?.value;
   let best: { date: string; value: number } | null = null;
