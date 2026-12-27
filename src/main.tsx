@@ -1,3 +1,4 @@
+import './data/addressMove'; // First: what it saves is read as the app starts.
 import { Component, StrictMode, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { watchForUpdates } from './data/appUpdate';

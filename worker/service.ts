@@ -1,3 +1,4 @@
+import { allowedOrigin, isDaleOrigin } from './origins';
 import { sha256Hex } from '../src/data/sha256';
 import { parseRouteGeometry, MAX_GEOMETRY_BYTES } from '../src/domain/routeDistance';
 import { parseRescueSchedule, RESCUE_SCHEDULE_MAX_BYTES } from '../src/domain/rescueSchedule';
@@ -1336,7 +1337,7 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
     },
     async fetch(request: Request, env: Env): Promise<Response> {
       const origin = request.headers.get('origin'), url = new URL(request.url);
-      const headers = new Headers({ 'access-control-allow-origin': 'https://jwchr.github.io', 'vary': 'Origin', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+      const headers = new Headers({ 'access-control-allow-origin': allowedOrigin(origin), 'vary': 'Origin', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
       const reply = (body: string | null, status = 200) => new Response(body, { status, headers });
       if (url.pathname === OWNER_OVERFLOW_PROBE_PATH) {
         const denied = await overflowProbeDenied(request, env);
@@ -1367,7 +1368,7 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
       }
       // Before anything reaches the feed object, which every rider shares (roadmap B7).
       if (await tooManyRequests(request, env.PUBLIC_READS)) { headers.set('retry-after', '60'); return reply('Too many requests', 429); }
-      if (origin && origin !== 'https://jwchr.github.io' && (url.pathname !== ROAD_PATH || request.method === 'OPTIONS')) {
+      if (origin && !isDaleOrigin(origin) && (url.pathname !== ROAD_PATH || request.method === 'OPTIONS')) {
         if (url.pathname === ROAD_PATH) return Response.json({ error: 'routing_origin' }, { status: 403, headers });
         return reply('Origin not allowed', 403);
       }

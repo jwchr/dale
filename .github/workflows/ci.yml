@@ -96,7 +96,8 @@ jobs:
         run: node scripts/refresh-rail-schedule.mjs --out public/data/rail.json
       - run: npm run build
         env:
-          BASE: /dale/
+          # Relative, so the same build works at jwchr.github.io/dale/ and at dale.jeffchristman.com/.
+          BASE: ./
           VITE_LIVE_API_URL: ${{ vars.DALE_LIVE_API_URL }}
           VITE_NY_NOW: ${{ vars.VITE_NY_NOW }}
           VITE_HOUR_POOL: ${{ vars.VITE_HOUR_POOL }}
@@ -104,6 +105,8 @@ jobs:
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: dist
+          # The Tesla app's public key lives in .well-known/.
+          include-hidden-files: true
   pages:
     needs: pages-build
     concurrency:

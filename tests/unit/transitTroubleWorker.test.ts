@@ -538,7 +538,7 @@ describe('Transit Trouble replay and endpoint with real SQLite', () => {
     const reply = await router.fetch(request, env as never);
     expect(reply.status).toBe(200);
     expect(reply.headers.get('cache-control')).toBe('public, max-age=600');
-    expect(reply.headers.get('access-control-allow-origin')).toBe('https://jwchr.github.io');
+    expect(reply.headers.get('access-control-allow-origin')).toBe('https://dale.jeffchristman.com');
     const payload = await reply.json();
     expect(payload).toMatchObject({ methodVersion: 2, latestDay: { date: '2026-12-01' },
       weather: { status: 'unavailable' }, miles: { status: 'unavailable' }, source: { en: expect.any(String), es: expect.any(String) } });

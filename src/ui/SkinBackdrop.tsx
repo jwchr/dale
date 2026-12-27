@@ -15,7 +15,9 @@ export function SkinBackdrop({ skin }: { skin: Skin }) {
   const [cssPhoto, setCssPhoto] = useState<string>();
   useLayoutEffect(() => {
     if (!box.current) return;
-    setCssPhoto(/url\(\s*["']?([^"')]+)["']?\s*\)/.exec(getComputedStyle(box.current).getPropertyValue('--household-photo'))?.[1]);
+    const raw = /url\(\s*["']?([^"')]+)["']?\s*\)/.exec(getComputedStyle(box.current).getPropertyValue('--household-photo'))?.[1];
+    // The built address is relative to the stylesheet in assets/, not to the page (D128: one build, two addresses).
+    setCssPhoto(raw && new URL(raw, new URL('assets/', document.baseURI)).href);
   }, []);
   // Only the selected asset is requested; no remote image service or photo rotation.
   const photo = personal ? 'personal' : (cssPhoto?.split('/').pop()?.replace(/\.\w+$/, '') ?? 'household');

@@ -220,7 +220,7 @@ describe('public arrival confidence endpoint', () => {
     const good = await get(query);
     expect(good.status).toBe(200);
     expect(good.headers.get('cache-control')).toBe('public, max-age=600');
-    expect(good.headers.get('access-control-allow-origin')).toBe('https://jwchr.github.io');
+    expect(good.headers.get('access-control-allow-origin')).toBe('https://dale.jeffchristman.com');
     status = 503;
     expect((await get(query)).headers.get('cache-control')).toBe('no-store');
     expect(forwarded).toBe(2);

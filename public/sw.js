@@ -25,6 +25,9 @@ const MAP_CACHE = `arriba-map:${BASE.pathname}`;
 const LEGACY_CACHE = 'arriba-v1';
 const NETWORK_TIMEOUT_MS = 4000;
 const PAGE_GRACE_MS = 800;
+// Dale's address until it moved (D128). GitHub answers it with a redirect once the new address is in use.
+const OLD_HOST = 'jwchr.github.io';
+const NEW_ADDRESS = 'https://dale.jeffchristman.com/';
 // Written by the build (vite.config.ts): every file in assets/, and the small ones worth saving at install.
 const BUILD_FILES = [/*__DALE_SW_FILES__*/];
 const BUILD_SMALL = [/*__DALE_SW_SMALL__*/];
@@ -230,6 +233,7 @@ function pageFirst(req, url) {
   const key = keyFor(req, url);
   const page = fetch(req, { cache: 'no-cache' });
   const complete = page.then(async (res) => {
+    if (res.type === 'opaqueredirect' && url.hostname === OLD_HOST) return movePage();
     if (!res.ok) return res;
     const copy = res.clone();
     const cache = await caches.open(CACHE);
@@ -272,6 +276,26 @@ function pageFirst(req, url) {
     return first instanceof Response ? first : page;
   })();
   return { response, done: complete.then(() => {}, () => {}) };
+}
+
+/**
+ * Opens the new address with this phone's saved trips and settings, which a browser keeps per address
+ * (src/data/addressMove.ts saves them there). They travel after the #, which is never sent to a server.
+ * Not sent: the stop-alert registration and the clock check, which belong to this address.
+ */
+function movePage() {
+  return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Dale</title>
+<p>Dale moved to <a href="${NEW_ADDRESS}">dale.jeffchristman.com</a>.</p>
+<script>
+var data = {};
+try {
+  for (var i = 0; i < localStorage.length; i++) {
+    var key = localStorage.key(i);
+    if (/^(arriba|dale)\\./.test(key) && !/^arriba\\.(rideAlerts|serverClock|probe)/.test(key)) data[key] = localStorage.getItem(key);
+  }
+} catch (error) { data = {}; }
+location.replace('${NEW_ADDRESS}' + location.search + '#dale-move=' + encodeURIComponent(JSON.stringify(data)));
+</script></html>`, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
 }
 
 function networkFirst(req, url) {
