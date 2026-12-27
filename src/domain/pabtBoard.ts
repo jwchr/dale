@@ -140,7 +140,8 @@ const signKey = (text: string) => text.toUpperCase().replace(/[^A-Z0-9]/g, '');
 /** The board's own row for one scheduled bus: the same minute and the same sign, word for word. Two such rows, or none,
  * is no answer, so a rider never sees another bus's gate or countdown. */
 export function boardRowFor(rows: PabtBoardRow[], sign: string, departs: number): PabtBoardRow | undefined {
-  const key = signKey(sign), found = rows.filter(row => Math.abs(row.scheduledAt - departs) < MINUTE_MS && signKey(row.sign) === key);
+  const key = signKey(sign), minute = Math.floor(departs / MINUTE_MS);
+  const found = rows.filter(row => Math.floor(row.scheduledAt / MINUTE_MS) === minute && signKey(row.sign) === key);
   return key && found.length === 1 ? found[0] : undefined;
 }
 
