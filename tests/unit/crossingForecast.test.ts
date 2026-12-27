@@ -58,15 +58,14 @@ describe('keeping each half hour', () => {
     const stops: string[] = [];
     const storage: HistoryStorage = {
       sql: { databaseSize: 4096, exec(q, ...b) {
-        // The row of unfinished work still saves, as when one date's row alone cannot be written.
-        if (broken && q.startsWith('INSERT') && b[0] !== 'unfinished') throw Error('synthetic failure');
+        if (broken && q.startsWith('INSERT')) throw Error('synthetic failure');
         const rows = db.prepare(q).all(...b) as Record<string, unknown>[];
         return { toArray: () => rows };
       } },
       transactionSync: cb => cb(),
     };
     const make = () => new CrossingHistory(storage, () => allowed, reason => stops.push(reason), earlier);
-    const saved = () => Object.fromEntries(db.prepare("SELECT date, body FROM dale_crossing_days WHERE date <> 'unfinished'").all().map(row => [String(row.date), JSON.parse(String(row.body)) as HalfHours]));
+    const saved = () => Object.fromEntries(db.prepare('SELECT date, body FROM dale_crossing_days').all().map(row => [String(row.date), (JSON.parse(String(row.body)) as { middles: HalfHours }).middles]));
     return { make, saved, stops, allow: (on: boolean) => { allowed = on; }, breakWrites: (on: boolean) => { broken = on; } };
   }
   const at = (clock: string, date = '2026-12-14') => Date.parse(`${date}T${clock}:00-05:00`);
@@ -75,20 +74,17 @@ describe('keeping each half hour', () => {
     routeTravelTime: minutes, isCrossingClosed: false, isDataAvailable: true,
     timeStamp: new Date(when).toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' }).replace('\u202f', ' '), ...extra }];
 
-  it('saves the middle reading once, when the half hour ends', () => {
+  it('saves the middle reading of each half hour', () => {
     const h = harness(), history = h.make();
-    for (const [clock, minutes] of [['17:01', 50], ['17:10', 20], ['17:29', 30]] as const) history.observe(at(clock), upper(at(clock), minutes));
-    expect(h.saved()).toEqual({});
-    history.observe(at('17:30'), upper(at('17:30'), 99));
-    expect(h.saved()['20261214']!['upper-ToNY']![34]).toBe(30);
-    expect(h.saved()['20261214']!['upper-ToNY']![35]).toBeNull();
+    for (const [clock, minutes] of [['17:01', 50], ['17:10', 20], ['17:29', 30], ['17:30', 99]] as const) history.observe(at(clock), upper(at(clock), minutes));
+    expect(h.saved()['20261214']!['upper-ToNY']!.slice(33, 37)).toEqual([null, 30, 99, null]);
   });
-  it('files the half hour before midnight under its own date', () => {
+  it('files each reading under its own Eastern date', () => {
     const h = harness(), history = h.make();
     history.observe(at('23:45'), upper(at('23:45'), 11));
     history.observe(at('00:01', '2026-12-15'), upper(at('00:01', '2026-12-15'), 12));
-    expect(h.saved()).toEqual({ 20261214: { 'upper-ToNY': expect.arrayContaining([11]) } });
     expect(h.saved()['20261214']!['upper-ToNY']![47]).toBe(11);
+    expect(h.saved()['20261215']!['upper-ToNY']![0]).toBe(12);
   });
   it('keeps nothing from a closed crossing or an old reading', () => {
     const h = harness(), history = h.make();
@@ -97,41 +93,30 @@ describe('keeping each half hour', () => {
     history.observe(at('17:31'), []);
     expect(h.saved()).toEqual({});
   });
-  it.each(['refused', 'failed'] as const)('holds four hours of %s writes, then saves them all', kind => {
-    const h = harness(), history = h.make(), stop = (on: boolean) => kind === 'refused' ? h.allow(!on) : h.breakWrites(on);
+  it.each(['refused', 'failed'] as const)('holds on to %s saves past midnight, reports them after half an hour, then saves them all', kind => {
+    const h = harness({ 20261207: day(20, 47), 20261208: day(20, 47) }), history = h.make(), stop = (on: boolean) => kind === 'refused' ? h.allow(!on) : h.breakWrites(on);
     stop(true);
-    for (let i = 0; i <= 8; i++) { const when = at('10:01') + i * 1_800_000; history.observe(when, upper(when, 10 + i)); }
+    history.observe(at('23:20'), upper(at('23:20'), 10));
+    history.observe(at('23:45'), upper(at('23:45'), 11));
     expect(h.stops).toEqual([]);
-    stop(false);
-    history.observe(at('14:02'), upper(at('14:02'), 1));
-    expect(h.saved()['20261214']!['upper-ToNY']!.slice(20, 28)).toEqual([10, 11, 12, 13, 14, 15, 16, 17]);
-  });
-  it('counts a half hour that is saved after the day it belongs to was read', () => {
-    const h = harness({ 20261207: day(20, 47), 20261208: day(20, 47) }), history = h.make();
-    history.observe(at('23:45'), upper(at('23:45'), 40));
-    expect(history.forecast(at('00:00', '2026-12-15'))).toMatchObject({ dates: 2 });
     history.observe(at('00:01', '2026-12-15'), upper(at('00:01', '2026-12-15'), 12));
-    expect(history.forecast(at('00:02', '2026-12-15'))).toMatchObject({ dates: 3 });
-  });
-  it('goes on after a restart inside a half hour, and keeps the ones still waiting', () => {
-    const h = harness();
-    h.breakWrites(true);
-    const first = h.make();
-    first.observe(at('16:45'), upper(at('16:45'), 70));
-    first.observe(at('17:01'), upper(at('17:01'), 50));
-    first.observe(at('17:10'), upper(at('17:10'), 20));
-    expect(h.saved()).toEqual({});
-    h.breakWrites(false);
-    const second = h.make();
-    second.observe(at('17:29'), upper(at('17:29'), 30));
-    h.make().observe(at('17:31'), upper(at('17:31'), 99));
-    expect(h.saved()['20261214']!['upper-ToNY']!.slice(33, 36)).toEqual([70, 30, null]);
-  });
-  it('reports a half hour it has to give up', () => {
-    const h = harness(), history = h.make();
-    h.allow(false);
-    for (let i = 0; i <= 9; i++) { const when = at('10:01') + i * 1_800_000; history.observe(when, upper(when, 10 + i)); }
     expect(h.stops).toEqual(['write-budget']);
+    expect(h.saved()).toEqual({});
+    expect(history.forecast(at('00:02', '2026-12-15'))).toMatchObject({ to: '20261214', dates: 3 });
+    stop(false);
+    history.observe(at('00:03', '2026-12-15'), []);
+    expect(h.saved()['20261214']!['upper-ToNY']!.slice(46)).toEqual([10, 11]);
+    expect(h.saved()['20261215']!['upper-ToNY']![0]).toBe(12);
+  });
+  it('goes on after a restart inside a half hour, and never trades a saved middle for an older one', () => {
+    const h = harness();
+    h.make().observe(at('17:01'), upper(at('17:01'), 50));
+    const second = h.make();
+    second.observe(at('17:10'), upper(at('17:10'), 20));
+    second.observe(at('17:20'), upper(at('17:20'), 30));
+    expect(h.saved()['20261214']!['upper-ToNY']![34]).toBe(30);
+    h.make().observe(at('17:31'), upper(at('17:31'), 99));
+    expect(h.saved()['20261214']!['upper-ToNY']!.slice(34, 36)).toEqual([30, 99]);
   });
   it('joins the dates before it to its own, after a restart too, and works the forecast out once a day', () => {
     const earlier = { 20261207: day(20), 20261214: { 'upper-ToNY': Array.from({ length: SLOTS }, (_, i) => i === 20 ? 77 : null) } } as Record<string, HalfHours>;
@@ -141,7 +126,7 @@ describe('keeping each half hour', () => {
     first.observe(at('17:31'), upper(at('17:31'), 41));
     const history = h.make(), body = history.forecast(at('08:00', '2026-12-15'));
     expect(body).toMatchObject({ from: '20261207', to: '20261214', dates: 2 });
-    expect(body.crossings['upper-ToNY']![0]![FIVE_PM]).toEqual([20, 40, 40]);
+    expect(body.crossings['upper-ToNY']![0]![FIVE_PM]).toEqual([20, 40, 41]);
     expect(history.forecast(at('20:00', '2026-12-15'))).toBe(body);
     expect(history.forecast(at('08:00', '2026-12-16'))).not.toBe(body);
   });
