@@ -20,6 +20,7 @@ for (const lang of ['en', 'es'] as const) test(`the chase page shows the bus's s
   await expect(speed.locator('.bus-check-num').first()).toHaveText(/^30\smph/);
   await expect(speed).toContainText(lang === 'es' ? 'Velocidad ahora' : 'Moving now');
   await expect(speed.locator('.bus-check-measuring')).toHaveCount(0);
+  await expect(screen).toContainText(lang === 'es' ? 'Dale calcula la velocidad con el GPS de NJ Transit.' : 'Dale works out speed from NJ Transit GPS.');
   const top = async (selector: string) => (await screen.locator(selector).first().boundingBox())!.y;
   expect(await top('.follow-map .map, .follow-map canvas, .follow-map section, .follow-map h2')).toBeLessThan(await top('.bus-check-speed'));
   expect(await top('.bus-check-speed')).toBeLessThan(await top('.follow-stop'));
