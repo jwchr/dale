@@ -41,14 +41,20 @@ const hours = (page: Page) => page.locator('.car-hours tbody tr');
 for (const lang of ['en', 'es'] as const) test(`the bridge, the hours ahead, the drive and the tunnels, both ways (${lang})`, async ({ page }) => {
   const s = carStrings[lang];
   await openCar(page, { lang });
-  const signs = page.locator('.car-sign');
+  const signs = page.locator('.car-level'), lincoln = page.locator('.car-sign').nth(1);
+  // The bridge and the Lincoln share the top row, half each.
+  const [left, right] = await page.locator('.car-sign').evaluateAll(all => all.map(one => one.getBoundingClientRect()));
+  expect([right!.top - left!.top, right!.width - left!.width, right!.height - left!.height].map(Math.round)).toEqual([0, 0, 0]);
+  expect(right!.left).toBeGreaterThan(left!.right);
+  await expect(lincoln).toContainText('43');
+  await expect(lincoln).toContainText(s.lincolnNote.ToNY);
   await expect(signs.first()).toContainText('50');
   await expect(signs.nth(1)).toContainText(s.faster);
   await expect(signs.nth(1)).toContainText('33');
   await expect(page.getByText(s.clear.ToNY)).toBeVisible();
   await expect(page.locator('.car-tunnels')).toContainText(s.closed);
   // Only a time that differs from the one at the top is repeated.
-  await expect(page.locator('.car-tunnels li').first()).toContainText('7:46');
+  await expect(lincoln).toContainText('7:46');
   await expect(signs.first()).not.toContainText('7:48');
   // 8 AM leans up from its usual 40, as the upper level runs 35 over its usual right now; the evening does not.
   await expect(hours(page).first().locator('td').first()).toHaveText('66 56–86');
@@ -153,7 +159,7 @@ test('the time asks again on a tap and keeps the last minutes when that fails', 
     release = undefined;
     await route.fulfill({ status, headers: cors, json: latest(21) });
   });
-  const refresh = page.locator('.car-refresh'), upper = page.locator('.car-sign').first();
+  const refresh = page.locator('.car-refresh'), upper = page.locator('.car-level').first();
   await expect(refresh).toContainText('Port Authority, 7:48 AM');
   await refresh.click();
   await expect(refresh).toContainText('Checking…');

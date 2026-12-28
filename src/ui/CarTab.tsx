@@ -29,13 +29,14 @@ function Time({ crossing, s }: { crossing: Crossing; s: Strings }) {
 /** Its own reading time, only when it is not the one at the top of the page. */
 const ownTime = (crossing: Crossing, shown: string | null | undefined, lang: Lang) => crossing.at && crossing.at !== shown ? readingTime(crossing.at, lang) : undefined;
 
-function Sign({ crossing, name, faster, own, s }: { crossing: Crossing; name: string; faster: boolean; own?: string; s: Strings }) {
-  return <li className="car-sign">
-    <span className="car-sign-name">{name}</span>{faster && <span className="car-faster">{s.faster}</span>}
-    <Time crossing={crossing} s={s} />
-    {crossing.usual !== undefined && <span className="car-usual">{s.usually(crossing.usual)}</span>}
+const Pace = ({ crossing, s }: { crossing: Crossing; s: Strings }) => crossing.pace ? <span className="car-pace" data-pace={crossing.pace}>{s.pace[crossing.pace]} · {s.mph(crossing.mph!)}</span> : null;
+
+function Level({ crossing, name, faster, own, s }: { crossing: Crossing; name: string; faster: boolean; own?: string; s: Strings }) {
+  return <li className="car-level">
+    <span className="car-level-line"><strong>{name}</strong>{crossing.usual !== undefined && <span className="car-usual">{s.usually(crossing.usual)}</span>}</span>
+    <span className="car-level-line"><Time crossing={crossing} s={s} />{faster && <span className="car-faster">{s.faster}</span>}</span>
     {own && <span className="car-usual">{own}</span>}
-    {crossing.pace && <span className="car-pace" data-pace={crossing.pace}>{s.pace[crossing.pace]} · {s.mph(crossing.mph!)}</span>}
+    <Pace crossing={crossing} s={s} />
   </li>;
 }
 
@@ -69,7 +70,7 @@ function Reports({ reports, lang, now, s }: { reports: DriveReport[]; lang: Lang
   </>;
 }
 
-/** Driving to or from New York (Jeff, Dec 27, 2026): the GW Bridge first, what is posted on the way, then the tunnels. */
+/** Driving to or from New York (Jeff, Dec 27, 2026): the GW Bridge and the Lincoln Tunnel side by side, the hours ahead, then what is posted on the way. */
 export function CarTab({ api, lang, now, direction, onDirection }: { api: string; lang: Lang; now: number; direction: DriveDirection; onDirection: (way: DriveDirection) => void }) {
   const s = carStrings[lang];
   const [data, refresh, read] = useLatest(api, REFRESH_MS, { keepLast: true });
@@ -85,15 +86,22 @@ export function CarTab({ api, lang, now, direction, onDirection }: { api: string
       <p>{data === null ? s.failed : s.loading}</p>
       {data === null && <button type="button" onClick={refresh}>{s.retry}</button>}
     </section> : <>
-      <section className="dash-panel" aria-labelledby="car-bridge">
-        <div className="car-head"><h2 id="car-bridge" className="dash-title">{s.bridge}</h2>
+      <section className="dash-panel" aria-labelledby="car-now">
+        <div className="car-head"><h2 id="car-now" className="dash-title">{s.rightNow}</h2>
           <button type="button" className="link car-refresh" onClick={refresh}>
             {read === 'reading' ? s.checking : [read === 'failed' && s.checkFailed, at && s.at(readingTime(at, lang))].filter(Boolean).join(' · ')}
             <span aria-hidden="true"> ↻</span><span className="sr-only">. {s.refresh}</span></button></div>
-        <ul className="car-signs" role="list">
-          <Sign crossing={road.upper} name={s.upper} faster={road.faster === 'upper'} own={ownTime(road.upper, at, lang)} s={s} />
-          <Sign crossing={road.lower} name={s.lower} faster={road.faster === 'lower'} own={ownTime(road.lower, at, lang)} s={s} />
-        </ul>
+        <div className="car-signs">
+          <div className="car-sign"><h3 className="car-sign-name">{s.bridge}</h3>
+            <ul className="car-levels" role="list">{(['upper', 'lower'] as const).map(level =>
+              <Level key={level} crossing={road[level]} name={s.levels[level]} faster={road.faster === level} own={ownTime(road[level], at, lang)} s={s} />)}</ul></div>
+          <div className="car-sign"><h3 className="car-sign-name">{s.lincoln}</h3>
+            <div className="car-one"><Time crossing={road.lincoln} s={s} />
+            {road.lincoln.usual !== undefined && <span className="car-usual">{s.usually(road.lincoln.usual)}</span>}
+            {s.lincolnNote[direction] && <span className="car-usual">{s.lincolnNote[direction]}</span>}
+            {ownTime(road.lincoln, at, lang) && <span className="car-usual">{ownTime(road.lincoln, at, lang)}</span>}</div>
+            <Pace crossing={road.lincoln} s={s} /></div>
+        </div>
         {backup && <button type="button" className="link car-backup" onClick={() => document.getElementById('car-way')?.scrollIntoView({ block: 'start' })}>
           <span className="car-road">{backup.road}</span> {headline(backup, s)}<span aria-hidden="true"> ›</span></button>}
       </section>
@@ -116,12 +124,12 @@ export function CarTab({ api, lang, now, direction, onDirection }: { api: string
       <section className="dash-panel" aria-labelledby="car-tunnels">
         <h2 id="car-tunnels" className="car-title">{s.tunnels}</h2>
         <ul className="car-tunnels" role="list">
-          {([[road.lincoln, s.lincoln, s.lincolnNote[direction]], [road.holland, s.holland, '']] as const).map(([crossing, name, note]) => <li key={crossing.id}>
-            <span><strong>{name}</strong>{note && <span className="small muted">{note}</span>}</span>
-            <span className="car-tunnel-time"><Time crossing={crossing} s={s} />{crossing.usual !== undefined && <span className="small muted">{s.usually(crossing.usual)}</span>}
-              {ownTime(crossing, at, lang) && <span className="small muted">{ownTime(crossing, at, lang)}</span>}</span>
-            {crossing.pace && <span className="car-pace" data-pace={crossing.pace}>{s.pace[crossing.pace]}</span>}
-          </li>)}
+          <li>
+            <strong>{s.holland}</strong>
+            <span className="car-tunnel-time"><Time crossing={road.holland} s={s} />{road.holland.usual !== undefined && <span className="small muted">{s.usually(road.holland.usual)}</span>}
+              {ownTime(road.holland, at, lang) && <span className="small muted">{ownTime(road.holland, at, lang)}</span>}</span>
+            {road.holland.pace && <span className="car-pace" data-pace={road.holland.pace}>{s.pace[road.holland.pace]}</span>}
+          </li>
         </ul>
         {road.lincolnReports.length > 0 && <Reports reports={road.lincolnReports} lang={lang} now={now} s={s} />}
       </section>
