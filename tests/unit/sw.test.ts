@@ -126,6 +126,25 @@ describe('service worker', () => {
     expect(res.headers.get('x-arriba-saved-at')).toBe('1793600000000');
   });
 
+  it('uses the saved copy when the answer starts and then stalls, and waits for the rest when nothing is saved', async () => {
+    let finish = () => {};
+    net = async () => new Response(new ReadableStream({ start(c) {
+      c.enqueue(new TextEncoder().encode('{"v":'));
+      finish = () => { c.enqueue(new TextEncoder().encode('2}')); c.close(); };
+    } }));
+    const first = handle(get(DATA));
+    const res = await first.res!;
+    finish();
+    expect(await res.text()).toBe('{"v":2}');
+    await Promise.all(first.kept);
+    const second = handle(get(DATA)), old = await second.res!;
+    expect(old.headers.get('x-arriba-from-cache')).toBe('1');
+    expect(await old.text()).toBe('{"v":2}');
+    finish();
+    await Promise.all(second.kept); // the late answer still replaces the saved copy
+    expect(saved.get(`${ORIGIN}${DATA}`)!.headers.get('x-arriba-from-cache')).toBeNull();
+  });
+
   it('keeps waiting for a slow network when nothing is saved (first visit in the tunnel)', async () => {
     net = () => new Promise((r) => setTimeout(() => r(new Response('{"v":3}')), 80));
     const { res, kept } = handle(get(DATA));

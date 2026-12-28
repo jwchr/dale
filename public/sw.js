@@ -278,13 +278,18 @@ function networkFirst(req, url) {
   const fresh = /\.(json|html)$/.test(url.pathname);
   const key = keyFor(req, url);
   const net = fetchAndSave(req, key, fresh ? { cache: 'no-cache' } : undefined);
-  net.response.catch(() => {}); // a failure after the saved copy was used is not an error
+  // The answer counts once its whole body is here: on weak signal the first bytes can arrive and the rest stall.
+  const whole = net.response.then(async (res) => {
+    if (res.ok) await res.clone().blob();
+    return res;
+  });
+  whole.catch(() => {}); // a failure after the saved copy was used is not an error
   const response = (async () => {
     let timer;
     const timedOut = new Promise((resolve) => { timer = setTimeout(resolve, NETWORK_TIMEOUT_MS, 'timeout'); });
     let first;
     try {
-      first = await Promise.race([net.response, timedOut]);
+      first = await Promise.race([whole, timedOut]);
     } catch {
       first = 'failed';
     } finally {

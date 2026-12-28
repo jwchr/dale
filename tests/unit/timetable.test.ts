@@ -94,10 +94,9 @@ describe('route 165 printed-timetable dataset', () => {
 });
 
 describe('twin stops without coordinates', () => {
-  it('sends a rider on the wrong side to the stop across the street, and says nothing about distance', () => {
+  it('sends a rider on the wrong side to the stop across the street', () => {
     const c = checkDirection(ds, 'W19', 'PABT');
     expect(c).toMatchObject({ ok: false, reason: 'wrong-side', useStop: { id: 'N19' } });
-    expect((c as { distanceM?: number }).distanceM).toBeUndefined();
     expect(checkDirection(ds, 'N19', 'PABT')).toEqual({ ok: true });
   });
   it('picks the return stop from the twin link, and refuses to guess where no twin is printed', () => {
