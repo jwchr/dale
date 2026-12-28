@@ -89,8 +89,10 @@ export class CrossingHistory {
     if (open) return open;
     const row = this.storage.sql.exec('SELECT body FROM dale_crossing_days WHERE date=?', date).toArray()[0];
     const day = row && JSON.parse(String(row.body)) as Day;
-    // Rows from Dec 27 and 28, 2026 hold half hours. `earlier` covers them.
-    return day && Object.values(day.middles).some(slots => slots.length !== SLOTS) ? undefined : day;
+    if (!day || Object.values(day.middles).every(slots => slots.length === SLOTS)) return day;
+    // Rows from before this Worker (Dec 27 and 28, 2026) hold half hours. Each stands for its six slots until a reading replaces it, so the day keeps what it had.
+    const fine = (slots: (number | null)[]) => slots.length === SLOTS ? slots : Array.from({ length: SLOTS }, (_, slot) => slots[Math.floor(slot * slots.length / SLOTS)] ?? null);
+    return { middles: Object.fromEntries(Object.entries(day.middles).map(([key, slots]) => [key, fine(slots)])), clocks: day.clocks };
   }
 
   /** Worked out once a day: only whole past days count. */
