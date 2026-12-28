@@ -92,26 +92,22 @@ export function forecastFrom(days: ReadonlyMap<string, DaySlots>, today: string,
 }
 
 /** Every half hour of an answer, as the app read it before Dec 28, 2026. */
-export type HalfHourResponse = Omit<ForecastResponse, 'v'> & { v: 1 };
-export function halfHourly({ crossings, ...rest }: ForecastResponse): HalfHourResponse {
+export function halfHourly({ crossings, ...rest }: ForecastResponse) {
   const every = 30 / SLOT_MINUTES;
   return { ...rest, v: 1, crossings: Object.fromEntries(Object.entries(crossings).map(([key, week]) => [key, week.map(slots => slots.filter((_, slot) => slot % every === 0))])) };
 }
 
-/** How much of today's difference from usual still holds this many minutes from now, measured on saved days. */
-const carry = (ahead: number) => ahead <= 45 ? .75 : ahead <= 90 ? .5 : ahead <= 150 ? .25 : 0;
+/** Half of today's difference from usual is still there an hour from now: near what saved days showed (.7 at 30 minutes, .5 at 60, .25 at 120). */
+const HALF_LIFE_MINUTES = 60;
 
-export interface HourGuess { hour: number; low: number; likely: number; high: number }
-
-/** One crossing's guesses for each hour of a weekday. With `live`, the next hours lean toward how the crossing is running now. */
-export function hourGuesses(slots: readonly (Guess | null)[] | undefined, fromHour: number, live?: { minuteOfDay: number; minutes: number }): (HourGuess | null)[] {
-  const usual = live && slots?.[Math.floor(live.minuteOfDay / 30)];
-  return Array.from({ length: 24 - fromHour }, (_, index) => {
-    const hour = fromHour + index, guess = slots?.[hour * 2];
-    if (!guess) return null;
-    const shift = live && usual ? carry(hour * 60 - live.minuteOfDay) * (live.minutes - usual[1]) : 0;
-    const fastest = Math.min(...slots!.flatMap(slot => slot ? [slot[0]] : []));
-    const [low, likely, high] = guess.map(value => Math.max(fastest, Math.round(value + shift))) as Guess;
-    return { hour, low, likely, high };
+/** One crossing's guesses for a weekday, slot by slot. With `live`, the coming hours lean toward how the crossing is running now. */
+export function dayGuesses(slots: readonly (Guess | null)[] | undefined, live?: { minuteOfDay: number; minutes: number }): (Guess | null)[] {
+  if (!slots) return Array<null>(SLOTS).fill(null);
+  const usual = live && slots[Math.floor(live.minuteOfDay / SLOT_MINUTES)], fastest = Math.min(...slots.flatMap(slot => slot ? [slot[0]] : []));
+  return slots.map((guess, slot) => {
+    const ahead = live ? slot * SLOT_MINUTES - live.minuteOfDay : -1;
+    if (!guess || !live || !usual || ahead < 0) return guess;
+    const shift = .5 ** (ahead / HALF_LIFE_MINUTES) * (live.minutes - usual[1]);
+    return guess.map(value => Math.max(fastest, Math.round(value + shift))) as Guess;
   });
 }
