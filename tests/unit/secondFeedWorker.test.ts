@@ -62,7 +62,7 @@ function harness(flag?: string) {
   const restart = (flag?: string) => { env.SECOND_FEED_GPS = flag; actor = new Feed(ctx, env); };
   /** What each history batch saved: the main feed's records, and the second feed's positions beside them. */
   const batches = () => db.prepare('SELECT body FROM dale_history_batches ORDER BY attempt').all().map(row => JSON.parse(String(row.body)) as { records: unknown[]; census: unknown[]; standIns?: { observedAt: number }[] });
-  return { upstream, poll, restart, values, batches, still: () => { moving = false; }, breakSecond: (down: boolean) => { secondDown = down; }, now: () => now, drop: () => { listed = false; }, addOther: () => { other = true; }, breakMain: () => { mainDown = true; },
+  return { upstream, poll, restart, values, batches, still: () => { moving = false; }, move: () => { moving = true; }, breakSecond: (down: boolean) => { secondDown = down; }, now: () => now, drop: () => { listed = false; }, addOther: () => { other = true; }, breakMain: () => { mainDown = true; },
     live: async () => parseLiveSnapshot(await json('/v1/live?trip=T1&date=20261104'), ds, 'T1', '20261104', now),
     buses: async () => (await json('/v1/buses')).buses,
     departure: async () => (await json(`/v1/departures?q=${encodeURIComponent(JSON.stringify([{ tripId: 'T1', serviceDate: '20261104', stopIndex: 0, toStopIndex: 2 }]))}`)).items[0],
@@ -137,7 +137,9 @@ it('saves a dropped bus beside the main feed\'s records, once for each new place
   h.still(); await h.poll();
   h.breakSecond(true); await h.poll();
   expect(h.batches().slice(3).map(b => b.standIns)).toEqual([undefined, undefined]);
-  expect(h.batches()).toHaveLength(5);
+  h.breakSecond(false); h.move(); await h.poll();
+  expect(h.batches()).toHaveLength(6);
+  expect(h.batches()[5]!.standIns).toEqual([{ ...first, observedAt: h.now(), lat: 40.804 }]);
 });
 
 it('saves no second-feed position while the main feed has the bus, is down, or the switch is off', async () => {
@@ -152,13 +154,12 @@ it('saves no second-feed position while the main feed has the bus, is down, or t
 });
 
 it('forgets the saved positions when the schedule changes, so no old trip is saved under the new one', async () => {
-  const h = harness('on');
-  await h.poll(); h.drop(); h.breakSecond(true);
-  h.values.set('state-v1', { ...h.values.get('state-v1') as object, feedVersion: 'an-older-schedule' });
-  await h.poll();
-  expect(h.batches().filter(b => b.standIns)).toEqual([]);
-  // Without the change of schedule the same place is saved.
-  const same = harness('on');
-  await same.poll(); await same.poll(); same.drop(); await same.poll();
-  expect(same.batches().filter(b => b.standIns)).toHaveLength(1);
+  // The second feed's last place is newer than the main feed's, and its next answer never comes: only the saved place is left.
+  const saved = async (before: (h: ReturnType<typeof harness>) => void) => {
+    const h = harness('on');
+    await h.poll(); await h.poll(); h.drop(); h.breakSecond(true); before(h); await h.poll();
+    return h.batches().flatMap(b => b.standIns ?? []);
+  };
+  expect(await saved(() => { /* the same schedule */ })).toHaveLength(1);
+  expect(await saved(h => { h.values.set('state-v1', { ...h.values.get('state-v1') as object, feedVersion: 'an-older-schedule' }); })).toEqual([]);
 });

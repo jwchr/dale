@@ -653,4 +653,18 @@ describe('GPS stop passes reach the counts through the real batch path', () => {
     expect(live.confidence.answer(terminalKey)).toEqual(main.confidence.answer(terminalKey));
     expect(replay.confidence.answer(terminalKey)).toEqual(main.confidence.answer(terminalKey));
   });
+  it('keeps a later main-feed arrival after a stand-in that was off the route (Codex #662)', async () => {
+    const live = harness(), a = archive(), replay = harness();
+    insert(live.db, at('20261102', '06:00'), [gpsRecord('T0@20261102', at('20261102', '06:00'), 40.87, -74.04)]);
+    for (const date of BACKFILL_DATES) {
+      const start = [gpsRecord(`T1@${date}`, at(date, '07:20'), 40.87, -74.04)], off = [standIn(`T1@${date}`, at(date, '07:43'), 41.2, -74.9)];
+      const end = [gpsRecord(`T1@${date}`, at(date, '07:42'), 40.7571, -73.9911)];
+      insert(live.db, at(date, '07:20'), start); insert(live.db, at(date, '07:43'), [], 'ctx', off); insert(live.db, at(date, '07:44'), end);
+      a.putBatch(at(date, '07:20'), start, 'ctx'); a.putBatch(at(date, '07:43'), [], 'ctx', undefined, off); a.putBatch(at(date, '07:44'), end, 'ctx');
+    }
+    live.confidence.fold(LATER, live.spare);
+    await runToEnd(new ArrivalBackfill(replay.storage, replay.confidence, a.reader, ds, 'ctx', `apply:${LATER + 24 * 3600_000}`), replay.spare);
+    expect(live.confidence.answer(terminalKey)).toMatchObject({ state: 'ready', samples: 5 });
+    expect(replay.confidence.answer(terminalKey)).toEqual(live.confidence.answer(terminalKey));
+  });
 });

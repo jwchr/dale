@@ -288,16 +288,10 @@ export class ArrivalConfidence {
     if (checkpoint === undefined) checkpoint = Number(oldest) - 1;
     else if (Number(oldest) > checkpoint + 45_000) { missed = 1; continuity = {}; gps = {}; }
     const rows = this.storage.sql.exec('SELECT attempt,context_key,body FROM dale_history_batches WHERE attempt>? ORDER BY attempt LIMIT ?', checkpoint, MAX_FOLD_BATCHES);
-    const samples: VehicleObservation[] = [], seedOnly: VehicleObservation[] = [], newest = new Map<string, number>();
-    // One fold reads up to two hours at once. A time that goes back between the two feeds is left out here, as a replay that
-    // reads one batch after another leaves it out, so both work out the same arrivals.
-    const inOrder = (s: VehicleObservation) => {
-      const bus = JSON.stringify([s.tripInstanceId, s.vehicleId]);
-      if (s.observedAt <= (newest.get(bus) ?? 0)) return false;
-      newest.set(bus, s.observedAt); return true;
-    };
+    const events: ArrivalEvent[] = [], skipped: Record<string, number> = {};
     let count = 0, other = 0, last = checkpoint, contextKey: string | undefined, ds: Dataset | null = this.ds, switched = false;
-    // The Worker cursor is iterable. Keep parsed samples so raw bodies are released one row at a time.
+    // Read one batch after another, exactly as the replay does (`ArrivalBackfill.run`), so both work out the same arrivals
+    // whatever order the two feeds' positions come in. The Worker cursor is iterable, so raw bodies are released one at a time.
     for (const row of rows as typeof rows & Iterable<Record<string, unknown>>) {
       // One fold reads batches of one schedule. After a switch the next fold goes on with the next one.
       if (contextKey === undefined) {
@@ -310,17 +304,18 @@ export class ArrivalConfidence {
       } else if (String(row.context_key) !== contextKey) { switched = true; break; }
       count++; last = Number(row.attempt);
       if (!ds) { other++; continue; }
-      const list = arrivalSamples(JSON.parse(String(row.body))).filter(inOrder);
-      (firstFold && last <= Number(oldest) + FIRST_CONTEXT_MS ? seedOnly : samples).push(...list);
+      const derived = deriveArrivals(ds, arrivalSamples(JSON.parse(String(row.body))), continuity, gps);
+      continuity = derived.continuity; gps = derived.gps;
+      if (firstFold && last <= Number(oldest) + FIRST_CONTEXT_MS) continue;
+      events.push(...derived.events);
+      for (const [reason, n] of Object.entries(derived.skipped)) skipped[reason] = (skipped[reason] ?? 0) + n;
     }
     if (!count) { this.nextCheckAt = now + FOLD_MS; return; }
-    const seed = seedOnly.length ? deriveArrivals(ds ?? this.ds, seedOnly, continuity, gps) : { continuity, gps };
-    const derived = deriveArrivals(ds ?? this.ds, samples, seed.continuity, seed.gps);
     const more = switched || count === MAX_FOLD_BATCHES;
-    const result = this.apply(derived.events, now, reserve, { update: (m) => {
-      m.checkpoint = last; m.continuity = derived.continuity; m.gps = derived.gps; m.folds++; m.lastFoldAt = now; m.reason = 'ready';
+    const result = this.apply(events, now, reserve, { update: (m) => {
+      m.checkpoint = last; m.continuity = continuity; m.gps = gps; m.folds++; m.lastFoldAt = now; m.reason = 'ready';
       m.possibleGaps += missed; m.otherSchedule += other;
-      for (const [reason, n] of Object.entries(derived.skipped)) m.skipped[reason] = (m.skipped[reason] ?? 0) + n;
+      for (const [reason, n] of Object.entries(skipped)) m.skipped[reason] = (m.skipped[reason] ?? 0) + n;
     } });
     if (!result) {
       this.nextCheckAt = now + FOLD_MS;
