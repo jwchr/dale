@@ -6,14 +6,8 @@ export function nextExpressTime(at: number, now: number, tz: string, lang: Lang)
   const today = localYmd(now, tz), date = localYmd(at, tz);
   const locale = lang === 'es' ? 'es' : 'en-US';
   const time = formatTime12(at, tz, lang);
-  const t = strings[lang];
-  if (date === today) {
-    const remaining = at - now;
-    return remaining >= 0 && remaining < 60 * 60_000
-      ? `${time} · ${t.inMin(Math.min(59, Math.round(remaining / 60_000)))}`
-      : time;
-  }
-  if (date === addDays(today, 1)) return `${t.tomorrow} ${time}`;
+  if (date === today) return time;
+  if (date === addDays(today, 1)) return `${strings[lang].tomorrow} ${time}`;
   const day = new Intl.DateTimeFormat(locale, {
     timeZone: tz, weekday: 'short', month: 'short', day: 'numeric',
   }).format(at);
