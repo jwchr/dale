@@ -32,6 +32,9 @@ export const VEHICLE_AREAS: Record<Mode, { lat: string; lon: string; radius: str
 };
 export const BUSDV_FEEDS = ['busdv-poll', 'busdv-getLocations', 'busdv-getBusRoutes'] as const;
 export const BOARD_TARGET_MS = 15 * 60_000;
+/** Longer than this between two answers for one board is a gap. One answer that never came is asked again on the next poll,
+ *  and is not a gap: a trip stays listed far longer than that (three boards came 11 seconds late on Dec 28, 2026). */
+export const BOARD_GAP_MS = BOARD_TARGET_MS + 2 * HISTORY_INTERVAL_MS;
 const TOKEN_AGE_MS = 23 * HOUR;
 const BOARD_MAX_BYTES = 2 * 1024 * 1024, OTHER_MAX_BYTES = 8 * 1024 * 1024;
 const ERROR_MAX_BYTES = 16 * 1024;

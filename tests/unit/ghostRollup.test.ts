@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parseDataset } from '../../src/domain/dataset';
 import { LIVE_MAX_AGE_MS, LIVE_SOURCE } from '../../src/domain/liveBus';
 import { addDays } from '../../src/domain/time';
-import { BOARD_TARGET_MS, BUSDV_REQUEST_LIMIT, busDvBoardSightings, newBusDvState, VEHICLE_MODES, type BusDvState } from '../../worker/busdv-archive';
+import { BOARD_GAP_MS, BUSDV_REQUEST_LIMIT, busDvBoardSightings, newBusDvState, VEHICLE_MODES, type BusDvState } from '../../worker/busdv-archive';
 import { BOARD_KEEP_MS, GhostBoardStore, type BoardIndexHealth } from '../../worker/ghost-board-store';
 import { GhostOriginals } from '../../worker/ghost-originals';
 import { appendGhostRuns, GHOST_MISS_RULE, ghostBucket, ghostBusId, ghostFixRecorder, ghostSchedule, makeGhostRollup, matchGhostBoards,
@@ -772,6 +772,19 @@ describe('CodeRabbit fixes on #428', () => {
     board.sampleTerminals(new Set(), [], new Map(), AT - 3 * 60 * MINUTE, 15.5 * MINUTE);
     expect(legacy).toMatchObject({ samplingSince: AT - 3 * 60 * MINUTE });
     expect(board.coverage(trips, AT)).toBe('complete');
+  });
+
+  it('takes a board that answers one poll late as watched, and a longer wait as a gap', () => {
+    const span = (seconds: number) => {
+      const { storage } = sqlite(), state = { since: AT - 3 * 60 * MINUTE, samplingSince: AT - 3 * 60 * MINUTE, failures: [] as [number, number][] };
+      const board = new GhostBoardStore(storage, () => true, state), at = AT + seconds * 1000;
+      board.sampleTerminals(new Set([STOP]), [STOP], new Map([[STOP, AT]]), AT, BOARD_GAP_MS);
+      board.sampleTerminals(new Set([STOP]), [STOP], new Map([[STOP, at]]), at, BOARD_GAP_MS);
+      return [state.failures, board.coverage(planned(), at)];
+    };
+    // Dec 28, 2026, 5:31 AM: three boards timed out at NJ Transit and came with the next poll.
+    expect(span(15 * 60 + 41)).toEqual([[], 'complete']);
+    expect(span(16 * 60 + 1)).toEqual([[[AT, AT + 961_000]], 'partial']);
   });
 
   it('keeps board index failures as merged, pruned, capped spans and reports coverage', () => {
@@ -2658,7 +2671,7 @@ describe('Ghost rollup round thirteen (CodeRabbit, #428)', () => {
   });
 
   it.each([
-    ['CR15 LGN marks a slow rotation partial despite one reserved board each poll', 300, 31],
+    ['CR15 LGN marks a slow rotation partial despite one reserved board each poll', 300, 32],
     ['CR15 LGN keeps a timely full rotation complete and checkpoints only a full wrap', 3, 3],
     ['CR16-5 marks a 29-minute terminal gap partial despite timely sweeps and successful polls', 2, 59],
   ] as const)('%s', async (_label, terminalCount, polls) => {
@@ -2707,7 +2720,7 @@ describe('Ghost rollup round thirteen (CodeRabbit, #428)', () => {
       await feed.alarm();
       checkpoint = (await storage.get<typeof state>('state-v1'))!;
       if (i === 0 && !slow) expect(checkpoint.busDv.boardRotationAt).toBeUndefined();
-      if (!uneven && now - start === BOARD_TARGET_MS + HISTORY_INTERVAL_MS) expect(checkpoint.ghostBoardHealth.failures).toEqual([]);
+      if (!uneven && now - start === BOARD_GAP_MS) expect(checkpoint.ghostBoardHealth.failures).toEqual([]);
     }
     const rotated = requested.filter(stop => stop !== 'PABT');
     if (uneven) {
