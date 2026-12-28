@@ -48,6 +48,15 @@ export const publicReadsOk = (bindings, expected) => {
  *  counter must reset every 60; Cloudflare wants the namespace as digits in quotes. */
 export const readLimitConfigOk = entry => /^[1-9]\d*$/.test(typeof entry?.namespace_id === 'string' ? entry.namespace_id : '')
   && Number.isSafeInteger(entry.simple?.limit) && entry.simple.limit >= 60 && entry.simple.period === 60;
+// Fast chargers come from the private Dale Drive Worker (D132), through its one named entrypoint. Without that name the binding
+// would reach the whole of Dale Drive, so nothing else is accepted, before an upload (when it may still be missing) or after it.
+const CHARGERS = { service: 'dale-drive', entrypoint: 'NearbyChargers' };
+export const chargersOk = (bindings, expected) => {
+  const found = bindings.filter(b => b.name === 'CHARGERS');
+  return found.length <= 1 && (!expected || found.length === 1)
+    && found.every(b => b.type === 'service' && b.service === CHARGERS.service && b.entrypoint === CHARGERS.entrypoint);
+};
+export const chargersConfigOk = services => isDeepStrictEqual(services, [{ binding: 'CHARGERS', ...CHARGERS }]);
 export async function verifyUploadedWorker(env, directory, before, options, transition) {
   // Current reviewed bundle has one ESM file; its source map and pinned Wrangler README are not uploaded.
   // Any new auxiliary module requires explicit reviewed manifest support.
@@ -66,7 +75,8 @@ export async function verifyUploadedWorker(env, directory, before, options, tran
   // The declared mode variables and raw switches are checked by name and value by the caller; every other binding must be unchanged.
   if (!gateSwitchOk(before.bindings) || !gateSwitchOk(current.bindings)) throw workerProofError('worker-upload-bindings-mismatch');
   if (!publicReadsOk(before.bindings) || !publicReadsOk(current.bindings)) throw workerProofError('worker-upload-bindings-mismatch');
-  const others = bindings => bindings.filter(b => b.name !== 'LIVE_GATES' && b.name !== 'HISTORY_COLLECTION' && b.name !== 'ARRIVAL_CONFIDENCE' && b.name !== 'EARLIER_BUSES' && b.name !== 'TRANSIT_TROUBLE' && b.name !== 'SECOND_FEED_GPS' && b.name !== 'PUBLIC_READS' && !RAW_SWITCHES.includes(b.name));
+  if (!chargersOk(before.bindings) || !chargersOk(current.bindings)) throw workerProofError('worker-upload-bindings-mismatch');
+  const others = bindings => bindings.filter(b => b.name !== 'LIVE_GATES' && b.name !== 'HISTORY_COLLECTION' && b.name !== 'ARRIVAL_CONFIDENCE' && b.name !== 'EARLIER_BUSES' && b.name !== 'TRANSIT_TROUBLE' && b.name !== 'SECOND_FEED_GPS' && b.name !== 'PUBLIC_READS' && b.name !== 'CHARGERS' && !RAW_SWITCHES.includes(b.name));
   if (!isDeepStrictEqual(expected, current.content)) {
     console.error(`Upload module comparison: ${JSON.stringify(workerContentComparison(expected, current.content))}`);
     throw workerProofError('worker-upload-content-mismatch');

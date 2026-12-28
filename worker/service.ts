@@ -49,6 +49,8 @@ import { STEP_MS } from './transit-trouble-archive';
 import { METHOD_VERSION, TROUBLE_PATH } from './transit-trouble-summary';
 import { parseConfidenceQuery } from '../src/domain/arrivalConfidence';
 import { checkedWeather } from '../src/domain/comparableDays';
+import { CHARGERS_PATH } from '../src/domain/chargers';
+import { createChargersHandler, type ChargersEnv } from './chargers';
 import { createRoadTimesHandler, ROAD_PATH, roadTimesHealth, type RoutingEnv } from './road-times';
 import { STATS_PATH, STATS_TRAINS_ACCEPT, STATS_ZONE } from '../src/domain/stats';
 import { localHour } from '../src/domain/time';
@@ -71,7 +73,7 @@ interface Storage extends Partial<HistoryStorage> {
   getAlarm?(): Promise<number | null>; setAlarm?(at: number): Promise<void>; deleteAlarm?(): Promise<void>;
 }
 interface State { storage: Storage; blockConcurrencyWhile<T>(fn: () => Promise<T>): Promise<T>; waitUntil?(work: Promise<unknown>): void }
-interface Env extends Credentials, RideEnv, RoutingEnv { PUBLIC_READS?: RateLimiter; LIVE_GATES?: string; RAW_ARCHIVE?: string; RAW_OVERFLOW?: string; RAW_PACKS?: string; RAIL_GTFSRT_RAW?: string; RAILDATA_RAW?: string; BUSDV_RAW?: string; SECOND_FEED_GPS?: string; TRAFFIC_RAW?: string; WEATHER_RAW?: string; HISTORY_COLLECTION?: string; HISTORY_CADENCE_TEST_UNTIL?: string; ARRIVAL_BACKFILL?: string; ARRIVAL_CONFIDENCE?: string; EARLIER_BUSES?: string; TRANSIT_TROUBLE?: string; OWNER_HISTORY_SECRET?: string; HISTORY_ARCHIVE?: HistoryBucket; FEED: { idFromName(name: string): unknown; get(id: unknown): { fetch(request: Request): Promise<Response> } } }
+interface Env extends Credentials, RideEnv, RoutingEnv, ChargersEnv { PUBLIC_READS?: RateLimiter; LIVE_GATES?: string; RAW_ARCHIVE?: string; RAW_OVERFLOW?: string; RAW_PACKS?: string; RAIL_GTFSRT_RAW?: string; RAILDATA_RAW?: string; BUSDV_RAW?: string; SECOND_FEED_GPS?: string; TRAFFIC_RAW?: string; WEATHER_RAW?: string; HISTORY_COLLECTION?: string; HISTORY_CADENCE_TEST_UNTIL?: string; ARRIVAL_BACKFILL?: string; ARRIVAL_CONFIDENCE?: string; EARLIER_BUSES?: string; TRANSIT_TROUBLE?: string; OWNER_HISTORY_SECRET?: string; HISTORY_ARCHIVE?: HistoryBucket; FEED: { idFromName(name: string): unknown; get(id: unknown): { fetch(request: Request): Promise<Response> } } }
 const OWNER_OVERFLOW_PROBE_PATH = '/v1/owner/raw-overflow-probe';
 /** Internal only: the five-minute backup timer asks the feed object to restart a stopped alarm. The public router refuses it.
  * A Stats address with a query, because for five minutes after a deploy the feed object still runs the previous code:
@@ -1358,7 +1360,7 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
       if (new TextEncoder().encode(text).byteLength <= RESCUE_SCHEDULE_MAX_BYTES) { parseRescueSchedule(rawRescue, ds); rescue = text; }
     } catch { /* A malformed or mismatched wider schedule is not served; the corridor schedule is unaffected. */ }
   }
-  const roadTimes = createRoadTimesHandler();
+  const roadTimes = createRoadTimesHandler(), chargers = createChargersHandler();
   const schedule = JSON.stringify(ds), { trips } = departureIndex(ds);
   let scheduleVersion: Promise<string> | undefined;
   return {
@@ -1414,6 +1416,11 @@ export function createRouter(ds: Dataset, rawGeometry?: unknown, rawRescue?: unk
       }
       if (url.pathname === ROAD_PATH) {
         const response = await roadTimes(request, env);
+        headers.set('content-type', 'application/json');
+        return new Response(response.body, { status: response.status, headers });
+      }
+      if (url.pathname === CHARGERS_PATH) {
+        const response = await chargers(request, env);
         headers.set('content-type', 'application/json');
         return new Response(response.body, { status: response.status, headers });
       }
